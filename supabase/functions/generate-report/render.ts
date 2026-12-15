@@ -48,6 +48,7 @@
 // pet + range + section label only — no placeholder URL.
 
 import type {
+  MixRecord,
   MixRow,
   MixShare,
   ReportSnapshot,
@@ -1507,6 +1508,32 @@ function windowProteinSources(snap: ReportSnapshot): Array<ProteinSource | undef
 /** CUL-1979 — an allowed food's source, by the label the contamination fact carries. */
 function permittedSource(t: NonNullable<ReportSnapshot['trial']>, label: string): ProteinSource | undefined {
   return t.permittedFoods.find((f) => f.label === label)?.source
+}
+
+/**
+ * CUL-3169 (QUIET) — appendix B's phrase for a diet food, with a mixed bowl's gaps. A bowl missing
+ * a food from its record listed its visible food's protein ("Soy · ingredient list not captured"),
+ * read as the bowl's whole set beside its own "another food" label. It now names the unknown, and
+ * "not captured" only where a visible food's list truly was not read.
+ */
+function dietProteinPhrase(
+  f: { set: ProteinSetView; kind: PanelKind; gaps?: ProteinGap[] },
+  markOffTrial: boolean,
+): string {
+  const gaps = f.gaps
+  if (!gaps || !gaps.includes('missing_food')) return proteinSetPhrase(f.set, markOffTrial, f.kind)
+  const off = new Set(markOffTrial ? f.set.offTrial : [])
+  const star = (p: string): string => (off.has(p) ? '<b>*</b>' : '')
+  const [main, ...rest] = f.set.proteins
+  const list = main
+    ? `<b>${h(capProtein(main))}</b>${star(main)}${rest.length ? `, also ${rest.map((p) => `${h(capProtein(p))}${star(p)}`).join(', ')}` : ''}`
+    : ''
+  const markers = [
+    ...(gaps.includes('unread') && main ? [f.kind === 'home' ? 'home food &mdash; other ingredients not recorded' : 'ingredient list not captured'] : []),
+    ...(gaps.includes('no_protein') ? [main ? BOWL_PART_UNREAD : 'no protein recorded'] : []),
+    MISSING_FOOD_PROTEIN_MARKER,
+  ]
+  return `${list ? `${list} ` : ''}<span class="rnote">${list ? '&middot; ' : ''}${markers.join('; ')}</span>`
 }
 
 /**
@@ -11192,11 +11219,17 @@ function dayKeyOfIndex(dayIndex: number): string {
  * (T8): a chip's fraction as a fraction, measured amounts as amounts, a typed percentage
  * rounded to 5% with "~". A missing share is "ratio not recorded", never a default 50/50.
  */
-export function shareWord(s: MixShare | null): string {
+export function shareWord(s: MixShare | null, missingFood = false): string {
   if (!s) return 'not in this bowl'
   if (s.shareSource === 'amounts' && s.amountValue !== null && s.amountUnit) {
-    return `${num(s.amountValue)} ${s.amountUnit}`
+    // Plain text: `mixRampText` is escaped whole where it prints, so `num()`'s markup printed as
+    // a literal `<span class="num">` beside the amount (CUL-3169, along the way).
+    return `${s.amountValue} ${s.amountUnit}`
   }
+  // CUL-3169 (QUIET): a bowl missing a food from its record normalised its shares over the foods
+  // it names, so the trial diet beside an unrecorded food printed "~100%". A measured amount
+  // above is true on its own; a share of the whole bowl cannot be read.
+  if (missingFood) return 'share not known'
   if (s.normalizedShare === null) return 'ratio not recorded'
   if (s.shareSource === 'preset') {
     const FRACTIONS: Array<[number, string]> = [[1 / 4, '¼'], [1 / 3, '⅓'], [1 / 2, '½'], [2 / 3, '⅔'], [3 / 4, '¾']]
@@ -11209,12 +11242,29 @@ export function shareWord(s: MixShare | null): string {
 /** Appendix E's ramp for a mix row: every food named with its share in the first bowl
  *  and the last, so a ramp cannot print inverted (spec §7.3). The owner's estimate. */
 export function mixRampText(mix: MixRow): string {
+  // A stored copy without `record` reads its old flag: incomplete was "missing a food".
+  const record = mix.record ?? (mix.incomplete ? 'missing_food' : 'whole')
+  const missing = record === 'missing_food'
   const foods = mix.foods.map((f) => {
-    const a = shareWord(f.first)
-    const b = shareWord(f.last)
+    const a = shareWord(f.first, missing)
+    const b = shareWord(f.last, missing)
     return a === b ? `${f.label} ${a}` : `${f.label} ${a} → ${b}`
   })
-  return `${foods.join(' · ')} (owner’s estimate of what went into the bowl, not of what was eaten)${mix.incomplete ? ' · some bowls are missing a food in the record' : ''}`
+  return `${foods.join(' · ')} (owner’s estimate of what went into the bowl, not of what was eaten)${mixRecordTail(mix, record)}`
+}
+
+/** CUL-3169 — the mix row's record clause, counted, in #1745's unknown-exposure words. Plain
+ *  text, never `num()`: the ramp is escaped whole where it prints. */
+function mixRecordTail(mix: MixRow, record: MixRecord): string {
+  if (record === 'whole') return ''
+  const n = mix.bowls
+  if (record === 'last_recorded') {
+    return n === undefined ? ' · the record of these bowls is incomplete' : ` · the record of ${n === 1 ? 'this bowl' : `these ${n} bowls`} is incomplete`
+  }
+  if (n === undefined) return ' · these bowls held a food missing from the record, so what they carried is unknown'
+  return n === 1
+    ? ' · 1 bowl held a food missing from the record, so what it carried is unknown'
+    : ` · ${n} bowls held a food missing from the record, so what they carried is unknown`
 }
 
 /** The grouped meal-item summary — one row per food fed as meals (label · protein · feedings · span · intake recorded). */
@@ -11262,11 +11312,12 @@ export function mealItemsTable(snap: ReportSnapshot, items: DietSummary['mealIte
       // the one place in the report that showed the contaminated trial diet as clean. Marked
       // off-trial like every other set, because this sheet defines the marker below.
       const ramp = i.mix ? `<br><span class="rnote">${h(mixRampText(i.mix))}</span>` : ''
-      return `<tr><td>${i.foodLabel ? h(i.foodLabel) : '&mdash;'}${ramp}</td><td>${proteinSetCell(
-        i.proteinSet,
-        markOffTrial,
-        i.format === 'human_food' ? 'home' : 'packaged',
-      )}</td><td class="c num">${feedings}</td><td class="num">${span}</td><td>${typical}</td></tr>`
+      // CUL-3169 (QUIET): a mixed bowl's cell names its gaps, a missing food first among them.
+      const kind: PanelKind = i.format === 'human_food' ? 'home' : 'packaged'
+      const proteinCell = i.proteinGaps
+        ? gappedProteinCell(i.proteinSet, i.proteinGaps, markOffTrial, kind, MISSING_FOOD_PROTEIN_MARKER)
+        : proteinSetCell(i.proteinSet, markOffTrial, kind)
+      return `<tr><td>${i.foodLabel ? h(i.foodLabel) : '&mdash;'}${ramp}</td><td>${proteinCell}</td><td class="c num">${feedings}</td><td class="num">${span}</td><td>${typical}</td></tr>`
     })
     .join('')
   return `
@@ -11963,19 +12014,36 @@ function confounderRowHtml(
  */
 function confounderProteinCell(r: ConfounderRow, markOffTrial: boolean): string {
   const kind: PanelKind = r.category === 'human' ? 'home' : 'packaged'
+  return gappedProteinCell(r.proteinSet, r.proteinGaps, markOffTrial, kind, MISSING_FOOD_MARKER)
+}
+
+/**
+ * A set's table cell with its gaps named (appendix C's rule, CUL-3108; appendix E's mixed bowls,
+ * CUL-3169). `missingMarker` is the words for a food missing from the record.
+ */
+function gappedProteinCell(
+  set: ProteinSetView,
+  gaps: ProteinGap[],
+  markOffTrial: boolean,
+  kind: PanelKind,
+  missingMarker: string,
+): string {
   // CUL-2816 (cold read): a bowl whose set names a protein but holds a food with none on file says
   // so; "list not read" alone read as a front-of-pack protein known for every food in it.
-  const partNoProtein = r.proteinGaps.includes('no_protein') && r.proteinSet.proteins.length > 0
-  if (!r.proteinGaps.includes('missing_food') && !partNoProtein) return proteinSetCell(r.proteinSet, markOffTrial, kind)
-  const off = new Set(markOffTrial ? r.proteinSet.offTrial : [])
-  const list = r.proteinSet.proteins.map((p) => `${h(capProtein(p))}${off.has(p) ? '*' : ''}`).join(', ')
+  const partNoProtein = gaps.includes('no_protein') && set.proteins.length > 0
+  if (!gaps.includes('missing_food') && !partNoProtein) return proteinSetCell(set, markOffTrial, kind)
+  const off = new Set(markOffTrial ? set.offTrial : [])
+  const list = set.proteins.map((p) => `${h(capProtein(p))}${off.has(p) ? '*' : ''}`).join(', ')
   const markers = [
-    ...(r.proteinGaps.includes('unread') && list ? [incompleteMarker(kind)] : []),
+    ...(gaps.includes('unread') && list ? [incompleteMarker(kind)] : []),
     ...(partNoProtein ? [BOWL_PART_UNREAD] : []),
-    ...(r.proteinGaps.includes('missing_food') ? [MISSING_FOOD_MARKER] : []),
+    ...(gaps.includes('missing_food') ? [missingMarker] : []),
   ]
   return `${list ? `${list} ` : ''}<span class="rnote">${list ? '&middot; ' : ''}${markers.join('; ')}</span>`
 }
+
+/** CUL-3169 — appendices B and E name what the missing food leaves unknown: its protein. */
+const MISSING_FOOD_PROTEIN_MARKER = 'another food missing from the record, its protein unknown'
 
 /** CUL-3108 — appendix C's marker for a bowl whose record lacks a food. */
 const MISSING_FOOD_MARKER = 'another food missing from the record'
@@ -12535,9 +12603,15 @@ export function dietHistoryAppendix(snap: ReportSnapshot): string {
   // logged as meals), deduped by label, in that order — off-diet treats carry their
   // own set in appendix C's protein column, one row down the same sheet. Primary
   // bold, secondaries subordinate, D10 qualifier inline.
-  const dietFoods: Array<{ label: string; role: string; set: ProteinSetView; kind: PanelKind }> = []
+  const dietFoods: Array<{ label: string; role: string; set: ProteinSetView; kind: PanelKind; gaps?: ProteinGap[] }> = []
   const seenFood = new Set<string>()
-  const pushFood = (label: string | null, role: string, set: ProteinSetView, kind: PanelKind = 'packaged'): void => {
+  const pushFood = (
+    label: string | null,
+    role: string,
+    set: ProteinSetView,
+    kind: PanelKind = 'packaged',
+    gaps?: ProteinGap[],
+  ): void => {
     const name = label?.trim() || null
     // No label means no row a vet could act on — the set still counts everywhere it is
     // aggregated, it just cannot be attributed to a named bag here.
@@ -12551,19 +12625,19 @@ export function dietHistoryAppendix(snap: ReportSnapshot): string {
     const key = `${name.toLowerCase()}||${set.proteins.join(',')}|${set.complete ? 'c' : 'i'}`
     if (seenFood.has(key)) return
     seenFood.add(key)
-    dietFoods.push({ label: name, role, set, kind })
+    dietFoods.push({ label: name, role, set, kind, ...(gaps ? { gaps } : {}) })
   }
   if (d.trial) pushFood(d.trial.foodLabel, 'trial diet', d.trial.proteinSet)
   for (const f of d.freeFed) pushFood(f.foodLabel, 'free-fed', f.proteinSet)
   for (const m of d.mealItems) {
-    pushFood(m.foodLabel, 'fed as meals', m.proteinSet, m.format === 'human_food' ? 'home' : 'packaged')
+    pushFood(m.foodLabel, 'fed as meals', m.proteinSet, m.format === 'human_food' ? 'home' : 'packaged', m.proteinGaps)
   }
   const proteinRows = dietFoods
     .map(
       (f) =>
         `<div class="ptrow"><span class="ptfood">${h(f.label)} <span class="rnote">(${h(
           f.role,
-        )})</span></span><span class="ptset">${proteinSetPhrase(f.set, true, f.kind)}</span></div>`,
+        )})</span></span><span class="ptset">${dietProteinPhrase(f, true)}</span></div>`,
     )
     .join('')
   // CUL-2816 (QUIET): "only the protein on the front of the pack is known" is false of a food with
