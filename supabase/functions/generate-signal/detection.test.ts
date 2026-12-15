@@ -66,6 +66,7 @@ import {
   type HumanFoodProvenance,
 } from './detection.ts'
 import { computePhotoComposition, type PhotoAnalysisInput } from './photoComposition.ts'
+import { templateChronicity } from './phrasing.ts'
 
 // ── Fixture helpers ───────────────────────────────────────────────────────────
 
@@ -2778,6 +2779,97 @@ Deno.test('detectChronicity — B-188: a two-cluster barbell stays SILENT across
       `barbell must stay silent at calendar phase +${phase}d (activeWeeks 2 < 3)`,
     )
   }
+})
+
+// ── CUL-1799: the sentence's week count is the reader's, never the floor's packing ─────────
+//
+// `activeWeeks` (greedy ≥7-day packing, B-188) gates the floor; `episodeWeeks` (distinct 7-day
+// blocks back from the newest onset) is what "N of the last 8 weeks" prints. A steady every-5-
+// or-6-day course is the shape the greedy count understates: each onset under 7 days after the
+// last counted one is folded in, so the card read softer than the weeks a reader counts.
+
+/** A course with an onset every `step` days from today back through the 56-day lookback. */
+const everyNDays = (step: number): SymptomEvent[] => {
+  const out: SymptomEvent[] = []
+  for (let d = 0; d < 56; d += step) out.push(vomitAgo(d))
+  return out
+}
+
+Deno.test('CUL-1799 — every 6 days: the sentence counts 8 of 8 weeks where the floor packs 5', () => {
+  // Onsets 0,6,…,54 days ago. Blocks back from the newest: 0,0,1,2,3,4,5,6,6,7 → all 8.
+  // Greedy anchors: 54,42,30,18,6 → 5 (each skips the onset 6 days later).
+  const [f] = detectChronicity(input({ symptomEvents: everyNDays(6) }))
+  assert.ok(f, 'the course is chronic')
+  assert.equal(f.activeWeeks, 5, 'the floor keeps its own measure, unchanged')
+  assert.equal(f.episodeWeeks, 8, 'the reader counts an episode in every one of the 8 weeks')
+  const t = templateChronicity(f, 'Nyx')
+  assert.match(t, /across 8 of the last 8 weeks/, t)
+  assert.doesNotMatch(t, /across 5 of the last/, 'never the greedy packing on the card')
+})
+
+Deno.test('CUL-1799 — every 5 days: the sentence counts 8 of 8 weeks where the floor packs 6', () => {
+  const [f] = detectChronicity(input({ symptomEvents: everyNDays(5) }))
+  assert.ok(f)
+  assert.equal(f.activeWeeks, 6)
+  assert.equal(f.episodeWeeks, 8)
+  assert.match(templateChronicity(f, 'Nyx'), /across 8 of the last 8 weeks/)
+})
+
+Deno.test('CUL-1799 — a quiet week stays quiet: the block count never invents a week', () => {
+  // Nyx's measured shape (blocks back: 0:1, 1:none, 2:4, 3:2, 4:3, 5:1, 6:1, 7:1) → 7 of 8.
+  const days = [0, 14, 16, 18, 20, 22, 25, 28, 30, 33, 37, 44, 51]
+  const [f] = detectChronicity(input({ symptomEvents: days.map((d) => vomitAgo(d)) }))
+  assert.ok(f)
+  assert.equal(f.episodeWeeks, 7, 'the empty block 1 is not counted')
+  assert.match(templateChronicity(f, 'Nyx'), /across 7 of the last 8 weeks/)
+})
+
+Deno.test('CUL-1799 — phase-stable: the same onsets print the same week count on every calendar day', () => {
+  // Fixed absolute onsets (every 6 days, 1–49 days before the base), `now` slid across 7 days.
+  // Anchored on the newest onset, the count cannot move with `now` (B-188's reason for data anchors).
+  const onsets = [1, 7, 13, 19, 25, 31, 37, 43, 49].map((d) => {
+    const x = new Date(NOW_MS - d * DAY_MS)
+    x.setUTCHours(11, 0, 0, 0)
+    return symptom('vomit', x.toISOString())
+  })
+  const seen = new Set<number>()
+  for (let phase = 0; phase < 7; phase++) {
+    const now = new Date(NOW_MS + phase * DAY_MS).toISOString()
+    const [f] = detectChronicity(input({ symptomEvents: onsets, now }))
+    assert.ok(f, `fires at phase +${phase}d`)
+    seen.add(f.episodeWeeks as number)
+  }
+  assert.deepEqual([...seen], [7], 'one count across every phase')
+})
+
+Deno.test('CUL-1799 — property: the sentence never prints fewer weeks than the floor counts, nor more than the lookback', () => {
+  // Seeded random courses; every one that fires must satisfy activeWeeks ≤ episodeWeeks ≤ 8.
+  let seed = 1799
+  const rand = (): number => {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return seed / 2147483648
+  }
+  const mealEvents: MealEvent[] = []
+  for (let d = 0; d < 56; d++) mealEvents.push(mealAgo(d))
+  let fired = 0
+  let higher = 0
+  for (let trial = 0; trial < 3000; trial++) {
+    const n = 4 + Math.floor(rand() * 20)
+    const symptomEvents: SymptomEvent[] = []
+    for (let i = 0; i < n; i++) {
+      symptomEvents.push(vomitAgo(Math.floor(rand() * 56), Math.floor(rand() * 24), Math.floor(rand() * 60)))
+    }
+    for (const f of detectChronicity(input({ symptomEvents, mealEvents }))) {
+      fired++
+      const w = f.episodeWeeks as number
+      assert.ok(Number.isInteger(w), 'always set by the detector')
+      assert.ok(w >= f.activeWeeks, `episodeWeeks ${w} < activeWeeks ${f.activeWeeks}`)
+      assert.ok(w <= Math.ceil(f.windowDays / 7), `episodeWeeks ${w} past the lookback`)
+      if (w > f.activeWeeks) higher++
+    }
+  }
+  assert.ok(fired > 500, `enough courses fire to mean something (${fired})`)
+  assert.ok(higher > 0, 'the fixture space reaches the case the fix is for')
 })
 
 // ── Detector ⑤: postprandial timing (B-078 — descriptive lane Phase 1) ───────

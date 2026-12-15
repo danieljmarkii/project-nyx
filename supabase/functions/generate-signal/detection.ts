@@ -1505,6 +1505,15 @@ export interface SymptomChronicityFinding extends FindingBase {
   spanDays: number
   /** Phase-stable distribution count: distinct ~weekly periods carrying an episode (not two endpoints, not `now`-dependent — B-188). ≥ minActiveWeeks. */
   activeWeeks: number
+  /**
+   * The number the card's sentence SAYS ("across N of the last 8 weeks"): distinct 7-day
+   * blocks, counted back from the newest onset, that hold an episode (CUL-1799). A reader's
+   * week count, never the floor's measure: `activeWeeks` folds an onset under 7 days after
+   * the last counted one, so a steady every-5-or-6-day course read as fewer weeks than it
+   * shows. Never lower than `activeWeeks` (see countEpisodeWeeks). Optional only so payloads
+   * cached before it read as absent; the detector always sets it.
+   */
+  episodeWeeks?: number
   /** Distinct UTC symptom-days (density/evidence detail). */
   symptomDays: number
   /** Days since the most-recent episode. ≤ ongoingRecencyDays (the "still ongoing" gate). */
@@ -5989,6 +5998,8 @@ interface ChronicityStat {
   spanDays: number
   /** Phase-stable distribution count (countDistributionWeeks); the B-188 replacement for now-anchored buckets. */
   activeWeeks: number
+  /** The sentence's week count (countEpisodeWeeks, CUL-1799). Never read by a floor. */
+  episodeWeeks: number
   symptomDays: number
   daysSinceLastEpisode: number
   /** Epoch ms of the first lookback onset — carried for the firstOnsetIso "since {month}" copy. */
@@ -6036,6 +6047,31 @@ function countDistributionWeeks(onsetsMs: number[]): number {
     }
   }
   return count
+}
+
+/**
+ * The week count the card's SENTENCE prints (CUL-1799): distinct 7-day blocks holding an
+ * episode, the blocks counted back from the NEWEST onset (block k holds onsets with
+ * k·7d ≤ newest − onset < (k+1)·7d). Anchored on the data, never `now`, so it is phase-stable
+ * for the same reason countDistributionWeeks is (B-188): identical onsets print the same
+ * number on every calendar day.
+ *
+ * Why a second count rather than printing countDistributionWeeks: that greedy packing is the
+ * FLOOR's measure (a two-cluster barbell must not reach 3), and it folds any onset under 7
+ * days after the last counted one into the same "week". Read aloud as "N of the last 8
+ * weeks", a steady every-5-or-6-day course printed fewer weeks than a reader counts (Nyx:
+ * vomiting 5 against 7, coughing 6 against 8) — a safety card softer than its record.
+ *
+ * NEVER LOWER than countDistributionWeeks, by construction: the greedy anchors are pairwise
+ * ≥7 days apart and two onsets in one block are <7 days apart, so every anchor sits in its
+ * own block. Bounded by the lookback: every onset is inside the window, so newest − onset <
+ * windowDays and k < ceil(windowDays / 7). detection.test.ts pins both as properties.
+ */
+function countEpisodeWeeks(onsetsMs: number[]): number {
+  if (onsetsMs.length === 0) return 0
+  const weekMs = 7 * MS_PER_DAY
+  const newest = Math.max(...onsetsMs)
+  return new Set(onsetsMs.map((ms) => Math.floor((newest - ms) / weekMs))).size
 }
 
 /**
@@ -6111,6 +6147,7 @@ function computeChronicityStats(
       episodeCount: onsets.length,
       spanDays: Math.floor((lastOnsetMs - firstOnsetMs) / MS_PER_DAY),
       activeWeeks: countDistributionWeeks(onsets),
+      episodeWeeks: countEpisodeWeeks(onsets),
       symptomDays: new Set(onsets.map((ms) => Math.floor(ms / MS_PER_DAY))).size,
       daysSinceLastEpisode: Math.floor((nowMs - lastOnsetMs) / MS_PER_DAY),
       firstOnsetMs,
@@ -6295,6 +6332,7 @@ export function detectChronicity(
     episodeCount: s.episodeCount,
     spanDays: s.spanDays,
     activeWeeks: s.activeWeeks,
+    episodeWeeks: s.episodeWeeks,
     symptomDays: s.symptomDays,
     daysSinceLastEpisode: s.daysSinceLastEpisode,
     firstOnsetIso: new Date(s.firstOnsetMs).toISOString(),
