@@ -481,3 +481,31 @@ describe('insertSimpleEvent — a log removed mid-upload (CUL-639)', () => {
     expect(mockSettle).toHaveBeenCalledWith(true);
   });
 });
+
+
+// ── Nothing after the INSERT may reject (CUL-3177) ───────────────────────────
+// A rejection reads to the caller as "nothing saved", and the owner's retry writes the
+// episode twice. The row is committed before these steps, so a throw in one is logged.
+describe('insertSimpleEvent — the tail after the commit never rejects (CUL-3177)', () => {
+  beforeEach(() => { jest.spyOn(console, 'error').mockImplementation(() => {}); });
+  afterEach(() => { jest.restoreAllMocks(); });
+
+  it('a Signal regen that throws on start: the log still resolves with its row', async () => {
+    mockRegen.mockImplementationOnce(() => { throw new Error('timers'); });
+    const res = await insertSimpleEvent({ ...base });
+    expect(res.eventId).toBe('id-1');
+    expect(mockRunAsync).toHaveBeenCalled();
+  });
+
+  it('a floor re-check that throws on start: the log still resolves, the floor still said', async () => {
+    mockFloorOn = true;
+    const floor = { self: true, tier: 'call_now' };
+    mockPreview.mockResolvedValueOnce(floor);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const queue = require('./incidentFloorQueue');
+    jest.spyOn(queue, 'kickFloorChecks').mockImplementation(() => { throw new Error('require'); });
+    const res = await insertSimpleEvent({ ...base });
+    expect(res.eventId).toBe('id-1');
+    expect(res.floor).toEqual(floor);
+  });
+});

@@ -343,7 +343,19 @@ export function EventTypeSheet({
     // lib/logCopy → describeOccurredAt). Until this, the sheet confirmed a "Found it"
     // vomit with the word "Logged": the app held the window it had just written and
     // said nothing about it, on the surface where the owner is least able to check.
-    setBeatSentence(summarizeLoggedRecord(result.record, result.occurredAtIso));
+    //
+    // CUL-3177 — the row is already on disk when this runs, so nothing here may keep the
+    // sheet on the confirm: a sheet left on 'confirm' offers "Discard this log?" over a
+    // saved row, and an owner who believes it would log the episode twice. The composer
+    // falls back to the type alone, which claims less than the row holds, never more.
+    let sentence: string;
+    try {
+      sentence = summarizeLoggedRecord(result.record, result.occurredAtIso);
+    } catch (e) {
+      console.error('[EventTypeSheet] saved, but the beat sentence failed:', e);
+      sentence = result.record.kind === 'event' ? result.record.typeLabel : 'Saved';
+    }
+    setBeatSentence(sentence);
     // CUL-802 — the same scope the full-screen /log flow routes on, asked with the
     // same predicate: a photo, on a type whose photo gets a read. `confirm` is the
     // type this write was for (captured at grid→confirm), never a re-read.
@@ -352,26 +364,43 @@ export function EventTypeSheet({
     // phone's own floor puts at call now lands on its record too, as a photographed one
     // does. Call today stays on the completion path, said on the beat.
     const photolessCallNow = !!result.floor && result.floor.self && result.floor.tier === 'call_now';
-    setLandOnEventId(
-      (result.hasAttachment && confirm && hasPerIncidentRead(confirm.type)) || photolessCallNow ? result.eventId : null,
-    );
+    const photoGetsRead = result.hasAttachment && !!confirm && hasPerIncidentRead(confirm.type);
+    setLandOnEventId(photoGetsRead || photolessCallNow ? result.eventId : null);
     // CUL-964 — hand the commit to the completion register BEFORE the stage moves, so
     // the beat's first frame already has its payload. The register owns the dwell, the
     // touch pause, the staleness guard and the §5.6 commit haptic from here; what it
     // buys is the Undo, which cannot exist without it (`undo()` refuses on `!payload`,
     // and `reverseLoggedEvent` has exactly one route — C-20).
-    useMomentStore.getState().showSheetBeat({
-      tone,
-      eventId: result.eventId,
-      occurredAt: result.occurredAtIso,
-      hasAttachment: result.hasAttachment,
-      hasNote: result.hasNote,
-      floorLine: result.floor,
+    let offerRead = false;
+    try {
       // CUL-1835, frame D0: a photo whose read the record would ask about, unanswered.
-      offerRead:
-        result.hasAttachment && !!confirm && hasPerIncidentRead(confirm.type) &&
-        !!consentUserId && cachedAiConsent(consentUserId) === null,
-    });
+      offerRead = photoGetsRead && !!consentUserId && cachedAiConsent(consentUserId) === null;
+    } catch (e) {
+      console.error('[EventTypeSheet] saved, but the read offer check failed:', e);
+    }
+    try {
+      useMomentStore.getState().showSheetBeat({
+        tone,
+        eventId: result.eventId,
+        occurredAt: result.occurredAtIso,
+        hasAttachment: result.hasAttachment,
+        hasNote: result.hasNote,
+        floorLine: result.floor,
+        offerRead,
+      });
+    } catch (e) {
+      console.error('[EventTypeSheet] saved, but the beat failed to register:', e);
+      // No payload means no beat: SheetLogBeat paints its floor line off the payload and
+      // only arms its dismissal once the register has taken it, so a beat drawn now would
+      // never say the line and never hand off. Leave at once instead, close first and push
+      // second (CUL-662): a log the phone's floor spoke about lands on the read the line
+      // names (`floor.eventId`, an earlier vomit when not `self`), never on a quiet check.
+      // Without a floor, the landing the beat would have made (a photographed read, CUL-802).
+      const target = result.floor ? result.floor.eventId : photoGetsRead ? result.eventId : null;
+      onClose();
+      if (target) router.push(`/event/${target}`);
+      return;
+    }
     setBeatEventId(result.eventId);
     setStage('done');
   }

@@ -1130,3 +1130,80 @@ describe('Log it becomes its own check (CUL-3162)', () => {
     expect(getAllByText(/^Vomit · /, hidden)[0].props.children).toBe(before);
   });
 });
+
+// ── A saved log never reads as a failed save (CUL-3177) ──────────────────────
+//
+// The try is split at the write. A throw AFTER insertSimpleEvent resolved happens to
+// a row already on disk: it must not say "Couldn't save that", must not hand the pill
+// back, and a second tap must not write a second row for the same episode.
+describe('A saved log never reads as a failed save (CUL-3177)', () => {
+  const hidden = { includeHiddenElements: true } as const;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { useEventStore } = require('../../store/eventStore');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const completionCard = require('../../lib/completionCard');
+  const realPrepend = useEventStore.getState().prependEvent;
+  let alertSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    useEventStore.setState({ prependEvent: realPrepend });
+    jest.restoreAllMocks();
+  });
+
+  async function tapTwice(getByText: (t: string) => unknown, getByTestId: (id: string, o?: object) => any) {
+    await act(async () => { fireEvent.press(getByText('Log it') as never); });
+    await act(async () => { fireEvent.press(getByTestId('confirm-log-it', hidden)); });
+  }
+
+  const afterTheWrite: Array<[string, (onLogged: jest.Mock) => void]> = [
+    ['the timeline row', () => {
+      useEventStore.setState({ prependEvent: () => { throw new Error('store'); } });
+    }],
+    ['the receipt', () => {
+      jest.spyOn(completionCard, 'summarizeLoggedRecord').mockImplementation(() => { throw new Error('bad iso'); });
+    }],
+    ['the host beat', (onLogged) => {
+      onLogged.mockImplementation(() => { throw new Error('host'); });
+    }],
+  ];
+
+  it.each(afterTheWrite)(
+    'a throw in %s: no failure alert, the check is drawn, a second tap writes nothing',
+    async (_label, breakIt) => {
+      const onLogged = jest.fn();
+      breakIt(onLogged);
+      const { getByText, getByTestId, queryByTestId } = render(
+        <SimpleEventConfirm type="vomit" petId="p1" petName="Nyx" onBack={jest.fn()} onLogged={onLogged} />,
+      );
+      await tapTwice(getByText, getByTestId);
+      expect(mockInsert).toHaveBeenCalledTimes(1);
+      expect(alertSpy).not.toHaveBeenCalled();
+      expect(queryByTestId('log-it-check', hidden)).not.toBeNull();
+    },
+  );
+
+  it('the receipt failing leaves the pill on its live sentence, never blank', async () => {
+    jest.spyOn(completionCard, 'summarizeLoggedRecord').mockImplementation(() => { throw new Error('bad iso'); });
+    const { getByText, getByTestId } = renderConfirm('vomit');
+    const sentence = () => within(getByTestId('confirm-log-it', hidden)).getAllByText(/Vomit/, hidden)[0].props.children;
+    const before = sentence();
+    await act(async () => { fireEvent.press(getByText('Log it')); });
+    expect(before).toMatch(/Vomit · /);
+    expect(sentence()).toBe(before);
+  });
+
+  it('a throw from the write itself still alerts, and the retry writes once more', async () => {
+    mockInsert.mockRejectedValueOnce(new Error('offline'));
+    const { getByText, onLogged } = renderConfirm('vomit');
+    await act(async () => { fireEvent.press(getByText('Log it')); });
+    expect(alertSpy).toHaveBeenCalledWith("Couldn't save that", 'Something went wrong. Please try again.');
+    expect(onLogged).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.press(getByText('Log it')); });
+    expect(mockInsert).toHaveBeenCalledTimes(2);
+    expect(onLogged).toHaveBeenCalledTimes(1);
+  });
+});
