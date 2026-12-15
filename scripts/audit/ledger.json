@@ -1,1 +1,7 @@
-[]
+[
+  { "fp": "network-gated-screen|app/(tabs)/profile.tsx|loadMedications", "status": "filed", "issue": "CUL-938", "note": "Already filed 2026-09-11: point the Pet tab's medication loaders at the local mirror. Found again by the first run (HOT11-4).", "date": "2026-12-15" },
+  { "fp": "network-gated-screen|app/(tabs)/profile.tsx|loadPastMedications", "status": "filed", "issue": "CUL-938", "note": "The same issue names loadPastMedications: both loaders move to the local mirror (HOT11-3).", "date": "2026-12-15" },
+  { "fp": "dead-code|app/vet-visits/after.tsx|ContactAfterScreen", "status": "filed", "issue": "CUL-2959", "note": "Already filed: cut the unreachable visit branches out of the contact screen (HOT11-2). The stranded repair call in the same file is a separate finding and is not in that issue.", "date": "2026-12-15" },
+  { "fp": "wasted-server-work|supabase/functions/generate-signal/index.ts|phraseFinding", "status": "filed", "issue": "CUL-1426", "note": "Already filed: add symptom_burden to the template only phrasing list (HOT5-1).", "date": "2026-12-15" },
+  { "fp": "sync-stall|lib/db.ts|sealTransactionsAgainstWipe", "status": "filed", "issue": "CUL-2955", "note": "Already filed as a class: two local saves at the same instant, the second one's failed start rolls the first back (REL2-4).", "date": "2026-12-15" }
+]

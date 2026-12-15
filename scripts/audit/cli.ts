@@ -2,8 +2,9 @@
 // this file reads git and the tool outputs, and prints.
 //
 //   node --experimental-strip-types scripts/audit/cli.ts pack <dir> [--now=YYYY-MM-DD]
-//   node --experimental-strip-types scripts/audit/cli.ts rank <findings.json> [<dir>]
+//   node --experimental-strip-types scripts/audit/cli.ts rank <result.json> [<dir>]
 //   node --experimental-strip-types scripts/audit/cli.ts page <ranked.json> <facts.json> <dir>
+//   node --experimental-strip-types scripts/audit/cli.ts detail <ranked.json> <facts.json>
 //
 // pack   reads git and whatever scripts/audit/collect.sh left in <dir>, and writes
 //        <dir>/pack.json and <dir>/PACK.md: the one frozen evidence pack every lens reads.
@@ -12,6 +13,8 @@
 //        and, given <dir>, the pack's hotspot ranks and the tracked tree. Prints Ranked.
 // page   prints the one page from Ranked, RunFacts (report.ts) and the pack's numbers,
 //        beside the last run's numbers in scripts/audit/vitals.json.
+// detail prints every finding in full under its class, then every attempt that held: the
+//        file a fixing session reads, committed beside the page.
 //
 // It makes no network call. It writes only inside <dir>, which is a scratch folder: the
 // lead commits the page, the ledger and the numbers by hand, in the run's own PR.
@@ -20,9 +23,9 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { fileOf, rank, type Finding, type LedgerEntry } from './findings.ts';
+import { fileOf, rank, rehydrate, rooted, type Edit, type Finding, type LedgerEntry, type Source } from './findings.ts';
 import { coupling, fileStats, hotspots, isSource, isTest, parseNumstat, slices, SOURCE_ROOTS } from './hotspots.ts';
-import { renderPage, suiteSeconds, vitalsTable, type RunFacts, type Vitals } from './report.ts';
+import { renderDetail, renderPage, suiteSeconds, vitalsTable, type RunFacts, type Vitals } from './report.ts';
 
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(HERE, '..', '..');
@@ -217,12 +220,28 @@ const flag = (name: string) => process.argv.find((x) => x.startsWith(`--${name}=
 function main(): number {
   if (cmd === 'pack' && a) return pack(path.resolve(a), flag('now') ?? new Date().toISOString().slice(0, 10));
   if (cmd === 'rank' && a && fs.existsSync(a)) {
-    const raw = JSON.parse(fs.readFileSync(a, 'utf8')) as Finding[] | { findings: Finding[] };
-    const findings = Array.isArray(raw) ? raw : raw.findings;
-    const packed = b ? readJson<{ hotRank: Record<string, number> }>(path.join(b, 'pack.json')) : null;
+    // The workflow's whole result, so the facts come from its sources (`rehydrate`). A bare
+    // array or `{ findings }` still ranks as given.
+    type Result = { final: { findings: Edit[] }; raw: Source[]; followups?: Source[] };
+    const raw = JSON.parse(fs.readFileSync(a, 'utf8')) as Finding[] | { findings: Finding[] } | Result;
+    const findings = Array.isArray(raw) ? raw : 'final' in raw ? rehydrate(raw.final.findings, [...raw.raw, ...(raw.followups ?? [])]) : raw.findings;
+    const packed = b ? readJson<{ hotRank: Record<string, number>; vitals?: { date?: string } }>(path.join(b, 'pack.json')) : null;
     // The pack's rank wins over whatever a lens wrote: the order is git's, not an agent's.
-    for (const f of findings) f.changeRank = packed?.hotRank[fileOf(f.where?.[0] ?? '')];
-    const ranked = rank(findings, readJson<LedgerEntry[]>(LEDGER) ?? [], new Set(git('ls-files').split('\n')));
+    const tree = new Set(git('ls-files').split('\n'));
+    // Every file's commits in the pack's window, source or not: one read of the log.
+    const day = packed?.vitals?.date ?? new Date().toISOString().slice(0, 10);
+    const since = new Date(new Date(`${day}T00:00:00Z`).getTime() - 90 * 86_400_000).toISOString().slice(0, 10);
+    const recent = new Map<string, number>();
+    for (const c of parseNumstat(git('log', '--no-renames', '--numstat', '--date=short', '--pretty=format:--%h--%ad', `--since=${since}`, 'HEAD'))) {
+      for (const file of c.files) recent.set(file, (recent.get(file) ?? 0) + 1);
+    }
+    for (const f of findings) {
+      f.where = (f.where ?? []).map((w) => rooted(w, tree));
+      const home = fileOf(f.where[0] ?? '');
+      f.changeRank = packed?.hotRank[home];
+      f.recentRevs = recent.get(home) ?? 0;
+    }
+    const ranked = rank(findings, readJson<LedgerEntry[]>(LEDGER) ?? [], tree);
     say(JSON.stringify(ranked, null, 1));
     return 0;
   }
@@ -237,7 +256,17 @@ function main(): number {
     say(renderPage(ranked, packed.vitals, facts, (readJson<Vitals[]>(HISTORY) ?? []).at(-1)));
     return 0;
   }
-  say('usage: cli.ts pack <dir> [--now=YYYY-MM-DD] | rank <findings.json> [<dir>] | page <ranked.json> <facts.json> <dir>');
+  if (cmd === 'detail' && a && b) {
+    const ranked = readJson<Parameters<typeof renderDetail>[0]>(a);
+    const facts = readJson<RunFacts>(b);
+    if (!ranked || !facts) {
+      say('detail: could not read the ranked findings or the run facts');
+      return 2;
+    }
+    say(renderDetail(ranked, facts));
+    return 0;
+  }
+  say('usage: cli.ts pack <dir> [--now=YYYY-MM-DD] | rank <result.json> [<dir>] | page <ranked.json> <facts.json> <dir> | detail <ranked.json> <facts.json>');
   return 2;
 }
 
