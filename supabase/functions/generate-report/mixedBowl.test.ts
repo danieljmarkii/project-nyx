@@ -824,3 +824,13 @@ Deno.test('CUL-3169 (along the way) — a measured amount prints as text, never 
   assert.match(row!.food, /Royal Canin Hydrolyzed HP 50 g · Fancy Chicken Pâté 50 g/, 'an amount is true on its own')
   assert.ok(!row!.food.includes('span'), `no escaped markup: ${row!.food}`)
 })
+
+Deno.test('CUL-3169 — a bowl as last recorded says its record is incomplete, never that it is missing a food', () => {
+  const e = mixMeal('2026-06-20', [part(HP, 0.75), part(CHICKEN, 0.25)], { time: '18:00:00', status: 'incomplete' })
+  const last = { ...e, meal: { ...e.meal!, bowl: { ...e.meal!.bowl!, lastRecorded: true } } }
+  const html = renderReport(assembleReport(trialInput([...dailyTrial(), last])))
+  const row = mealRowOf(html, 'Royal Canin Hydrolyzed HP + Fancy Chicken Pâté, mixed (as last recorded; record incomplete)')
+  assert.ok(row)
+  assert.match(row!.food, /· the record of this bowl is incomplete$/)
+  assert.ok(!(row!.food + row!.protein).includes('missing from the record'), 'a last recorded bowl is not "missing a food"')
+})
