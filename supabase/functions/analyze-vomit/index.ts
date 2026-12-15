@@ -98,7 +98,7 @@ const BLOOD = ['none_visible', 'fresh_red', 'coffee_ground', 'unsure'] as const
 const TRISTATE = ['yes', 'no', 'unsure'] as const
 const VISUAL_FLAGS = ['blood', 'suspected_foreign_material'] as const
 
-// 'plant_material' (CUL-1782): plant in a cat's vomit, added after the read (plantContextualRun).
+// 'plant_material' (CUL-1782): plant in a cat's vomit, added after the read (withPlantRule).
 type ContextualFlag = 'repeated_vomiting' | 'feline_reduced_intake' | 'concurrent_lethargy' | 'plant_material'
 
 // ── Types ─────────────────────────────────────────────────────────────────────

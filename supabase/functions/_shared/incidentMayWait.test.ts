@@ -200,6 +200,13 @@ Deno.test('neighbour — a neighbour\'s row: call now, photo finding, model call
   assertStrictEquals(neighbourRefuses(withRow(null, false)), false)
   const read = neighbourRow({ photo_set_key: 'att-n1', ai_raw_payload: { appears_to_show_vomit: true, recommendation: 'monitor', blood_present: 'none_visible', colour: 'yellow', read_photo_set_key: 'att-n1' } })
   assertStrictEquals(neighbourRefuses(withRow(read)), false)
+  // CUL-1782 (pass 2, blocking 3): plant in a settled vomit's contents refuses with no flag
+  // written: an owner's hand-added plant (the column) or a read from before the plant rule (the payload).
+  const payload = read.ai_raw_payload as Row
+  assertStrictEquals(neighbourRefuses(withRow({ ...read, contents: ['foam', 'grass_or_plant'] })), true)
+  assertStrictEquals(neighbourRefuses(withRow({ ...read, contents: '{foam,grass_or_plant}' })), true)
+  assertStrictEquals(neighbourRefuses(withRow({ ...read, ai_raw_payload: { ...payload, contents: ['grass_or_plant'] } })), true)
+  assertStrictEquals(neighbourRefuses(withRow({ ...read, contents: ['foam'], ai_raw_payload: { ...payload, contents: ['foam'] } })), false)
   // Adversarial pass 2: a photographed neighbour whose read never showed the subject, or was
   // written over another photo set (a photo added or replaced since), is an unread photo.
   assertStrictEquals(neighbourRefuses(withRow({ ...read, ai_raw_payload: { ...(read.ai_raw_payload as Row), appears_to_show_vomit: false } })), true)
