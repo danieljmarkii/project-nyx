@@ -932,12 +932,19 @@ export type QuieterOnly = {
 
 // The content a content-held write over a quiet row assumed (CUL-3109): the row's status, photo set stamp
 // and visual_flags (NOT NULL DEFAULT '{}') when the write was decided over it.
-export type HeldContent = { status: string | null; photoSetKey: string | null; visualFlags: readonly string[] }
+// `readKey` is the read's own photo set key in its payload, which completedReadIsCurrentFor trusts
+// before the stamp, as PostgREST's `->>` reads it (absent and JSON null are both NULL): a
+// sibling's current read can leave the stamp where it was and move only this (adversarial pass 2).
+export type HeldContent = { status: string | null; photoSetKey: string | null; readKey: string | null; visualFlags: readonly string[] }
+export const READ_KEY_COLUMN = `ai_raw_payload->>${READ_PHOTO_SET_KEY}`
 export function heldContentOf(row: Record<string, unknown> | null): HeldContent {
   const flags = row?.visual_flags
+  const payload = row?.ai_raw_payload
+  const readKey = payload && typeof payload === 'object' ? (payload as Record<string, unknown>)[READ_PHOTO_SET_KEY] : null
   return {
     status: typeof row?.status === 'string' ? row.status : null,
     photoSetKey: typeof row?.photo_set_key === 'string' ? row.photo_set_key : null,
+    readKey: typeof readKey === 'string' ? readKey : null,
     visualFlags: Array.isArray(flags) ? flags.filter((f): f is string => typeof f === 'string') : [],
   }
 }
@@ -1036,9 +1043,11 @@ export async function applyFailureWrite(
     if ('tier' in decided) content = content.eq('tier', decided.tier as string)
     if (decided.status === 'failed') {
       // Decided over a row with no finished read OF THESE PHOTOS: a sibling's finished read moves
-      // the status, or (over a read of a photo since replaced) the photo set stamp.
+      // the status, or (over a read of a photo since replaced, or a partial one) the photo set
+      // stamp or the read's own key, whichever completedReadIsCurrentFor decided on.
       content = read.status === null ? content.is('status', null) : content.eq('status', read.status)
       content = read.photoSetKey === null ? content.is('photo_set_key', null) : content.eq('photo_set_key', read.photoSetKey)
+      content = read.readKey === null ? content.is(READ_KEY_COLUMN, null) : content.eq(READ_KEY_COLUMN, read.readKey)
     }
     if ('visual_flags' in decided) content = content.eq('visual_flags', pgTextArrayLiteral(read.visualFlags))
     const { error: contentError } = await content.select('id')
