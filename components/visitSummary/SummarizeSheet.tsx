@@ -50,7 +50,7 @@ import {
   type SendSet,
   type TickRowModel,
 } from '../../lib/visitSummaryModel';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 // The Summarize sheet (round 6: B2, B3; spec §4.1 step 3, §4.4; R1).
 //
@@ -99,8 +99,6 @@ function reasonOf(block: RowBlock): string | null {
 }
 
 export function SummarizeSheet({ visible, title, rows, notesLength, questions, onSummarize, onCancel, history }: SummarizeSheetProps) {
-  const sheetAnimation = useSheetAnimationType();
-  const sheetCap = useSheetCap();
   const insets = useSafeAreaInsets();
   // The opening ticks follow the rows (R1's default, or B4's last time's ticks), and the owner's
   // own taps are kept on top of them. A file list that reloads while the sheet is open (the visit
@@ -130,48 +128,50 @@ export function SummarizeSheet({ visible, title, rows, notesLength, questions, o
   }
 
   return (
-    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={onCancel}>
-      <View style={styles.backdrop}>
-        <View style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]} accessibilityViewIsModal testID="summarize-sheet">
-          <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
-            <ThemedText variant="heading" style={styles.title} accessibilityRole="header">{title}</ThemedText>
-            <ThemedText variant="note" style={styles.lead}>{SHEET_LEAD}</ThemedText>
-            {rows.map((row) => {
-              const isTicked = ticked.has(row.key);
-              const block = isTicked ? null : blockOf(row, rows, ticked);
-              const { title: rowTitle, detail } = rowText(row, notesLength, questions);
-              const was = history?.get(row.key);
-              return (
-                <TickRow
-                  key={row.key}
-                  testID={`tick-${row.key}`}
-                  title={rowTitle}
-                  isNew={was === 'new'}
-                  detail={was === 'left_out' ? [detail, TICK_LEFT_OUT].filter((d) => d.length > 0).join(' · ') : detail}
-                  reason={reasonOf(block)}
-                  ticked={isTicked}
-                  dimmed={block !== null}
-                  onToggle={() => toggle(row.key)}
-                />
-              );
-            })}
-            <ThemedText variant="note" style={styles.foot} testID="summarize-sheet-foot">{foot}</ThemedText>
-            {history ? (
-              <ThemedText variant="note" style={styles.updateFoot} testID="summarize-sheet-update-foot">{SHEET_UPDATE_FOOT}</ThemedText>
-            ) : null}
-            <View style={styles.buttons}>
-              <PrimaryButton
-                label={history ? SHEET_UPDATE : SHEET_SUMMARIZE}
-                onPress={() => onSummarize(send)}
-                disabled={!any}
-                testID="summarize-sheet-go"
-              />
-              <PrimaryButton label={SHEET_CANCEL} variant="plain" onPress={onCancel} testID="summarize-sheet-cancel" />
-            </View>
-          </ScrollView>
+    // Rises on the app's motion (CUL-3176).
+    <RisingSheet
+      visible={visible}
+      onRequestClose={onCancel}
+      style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+      testID="summarize-sheet"
+    >
+      <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+        <ThemedText variant="heading" style={styles.title} accessibilityRole="header">{title}</ThemedText>
+        <ThemedText variant="note" style={styles.lead}>{SHEET_LEAD}</ThemedText>
+        {rows.map((row) => {
+          const isTicked = ticked.has(row.key);
+          const block = isTicked ? null : blockOf(row, rows, ticked);
+          const { title: rowTitle, detail } = rowText(row, notesLength, questions);
+          const was = history?.get(row.key);
+          return (
+            <TickRow
+              key={row.key}
+              testID={`tick-${row.key}`}
+              title={rowTitle}
+              isNew={was === 'new'}
+              detail={was === 'left_out' ? [detail, TICK_LEFT_OUT].filter((d) => d.length > 0).join(' · ') : detail}
+              reason={reasonOf(block)}
+              ticked={isTicked}
+              dimmed={block !== null}
+              onToggle={() => toggle(row.key)}
+            />
+          );
+        })}
+        <ThemedText variant="note" style={styles.foot} testID="summarize-sheet-foot">{foot}</ThemedText>
+        {history ? (
+          <ThemedText variant="note" style={styles.updateFoot} testID="summarize-sheet-update-foot">{SHEET_UPDATE_FOOT}</ThemedText>
+        ) : null}
+        <View style={styles.buttons}>
+          <PrimaryButton
+            label={history ? SHEET_UPDATE : SHEET_SUMMARIZE}
+            onPress={() => onSummarize(send)}
+            disabled={!any}
+            testID="summarize-sheet-go"
+          />
+          <PrimaryButton label={SHEET_CANCEL} variant="plain" onPress={onCancel} testID="summarize-sheet-cancel" />
         </View>
-      </View>
-    </Modal>
+      </ScrollView>
+    </RisingSheet>
   );
 }
 
@@ -230,11 +230,6 @@ export function TickRow({ title, detail, reason, ticked, dimmed, onToggle, isNew
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: theme.colorScrim,
-  },
   sheet: {
     maxHeight: '92%',
     backgroundColor: theme.colorSurface,

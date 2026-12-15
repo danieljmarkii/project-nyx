@@ -14,7 +14,7 @@ import {
   type ReportPhoto,
 } from '../../lib/reportPhotoPicker';
 import { readPickerThumbs } from '../../lib/reportPhotoThumbs';
-import { useSheetAnimationType } from '../motion/sheetMotion';
+import { RisingSheet } from '../motion/RisingSheet';
 
 // Vet report v2 PR-23b (CUL-2454; R-10, spec §5.9): leave any photo out before sending.
 //
@@ -37,9 +37,7 @@ export interface PhotoLeaveOutSheetProps {
 }
 
 export function PhotoLeaveOutSheet({ visible, photos, leftOut, onDone, onClose }: PhotoLeaveOutSheetProps) {
-  const sheetAnimation = useSheetAnimationType();
   const insets = useSafeAreaInsets();
-  const sheetCap = useSheetCap();
   const [draft, setDraft] = useState<Set<string>>(() => new Set(leftOut));
   const [thumbs, setThumbs] = useState<Map<string, string>>(() => new Map());
 
@@ -70,69 +68,60 @@ export function PhotoLeaveOutSheet({ visible, photos, leftOut, onDone, onClose }
   const sending = photos.length - normaliseLeftOut(photos, draft).length;
 
   return (
-    <Modal visible={visible} transparent animationType={sheetAnimation} onRequestClose={onClose}>
-      <View style={styles.backdrop}>
-        <Pressable style={styles.scrim} onPress={onClose} accessibilityLabel="Close without changes" />
-        <View
-          style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }, sheetCap]}
-          accessibilityViewIsModal
-          testID="photo-leave-out-sheet"
-        >
-          <View style={styles.grabber} />
-          <SectionLabel label="Photos in this report" header style={styles.title} />
-          <ThemedText style={styles.note}>{PHOTO_PICKER_NOTE}</ThemedText>
-          <ScrollView style={styles.list} bounces={false}>
-            {photos.map((p, i) => {
-              const out = draft.has(p.attachmentId);
-              const title = photoRowTitle(p, todayKey);
-              const flag = photoFlagLine(p.safety);
-              const uri = thumbs.get(p.attachmentId);
-              return (
-                <TouchableOpacity
-                  key={p.attachmentId}
-                  testID={`photo-row-${p.attachmentId}`}
-                  style={[styles.row, i === photos.length - 1 && styles.rowLast]}
-                  onPress={() => toggle(p.attachmentId)}
-                  activeOpacity={0.7}
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: !out }}
-                  accessibilityLabel={`${title}${flag ? `. ${flag}` : ''}. ${out ? 'Left out' : 'Sending'}`}
-                  accessibilityHint={out ? 'Sends this photo with the report' : 'Leaves this photo out of the report'}
-                >
-                  {uri ? (
-                    <Image source={{ uri }} style={[styles.thumb, out && styles.thumbOut]} resizeMode="cover" />
-                  ) : (
-                    <View style={[styles.thumb, styles.thumbEmpty]} />
-                  )}
-                  <View style={styles.rowText}>
-                    <ThemedText style={styles.rowTitle}>{title}</ThemedText>
-                    {flag ? <ThemedText style={styles.rowFlag}>{flag}</ThemedText> : null}
-                  </View>
-                  <ThemedText style={out ? styles.stateOut : styles.stateIn}>{out ? 'Left out' : 'Sending'}</ThemedText>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-          <PrimaryButton
-            label={sending === photos.length ? 'Done' : `Done · sending ${sending} of ${photos.length}`}
-            onPress={() => onDone(normaliseLeftOut(photos, draft))}
-            testID="photo-leave-out-done"
-          />
-        </View>
-      </View>
-    </Modal>
+    // Rises on the app's motion (CUL-3176).
+    <RisingSheet
+      visible={visible}
+      onRequestClose={onClose}
+      onScrimPress={onClose}
+      scrimLabel="Close without changes"
+      style={[styles.sheet, { paddingBottom: insets.bottom + theme.space2 }]}
+      testID="photo-leave-out-sheet"
+    >
+      <View style={styles.grabber} />
+      <SectionLabel label="Photos in this report" header style={styles.title} />
+      <ThemedText style={styles.note}>{PHOTO_PICKER_NOTE}</ThemedText>
+      <ScrollView style={styles.list} bounces={false}>
+        {photos.map((p, i) => {
+          const out = draft.has(p.attachmentId);
+          const title = photoRowTitle(p, todayKey);
+          const flag = photoFlagLine(p.safety);
+          const uri = thumbs.get(p.attachmentId);
+          return (
+            <TouchableOpacity
+              key={p.attachmentId}
+              testID={`photo-row-${p.attachmentId}`}
+              style={[styles.row, i === photos.length - 1 && styles.rowLast]}
+              onPress={() => toggle(p.attachmentId)}
+              activeOpacity={0.7}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: !out }}
+              accessibilityLabel={`${title}${flag ? `. ${flag}` : ''}. ${out ? 'Left out' : 'Sending'}`}
+              accessibilityHint={out ? 'Sends this photo with the report' : 'Leaves this photo out of the report'}
+            >
+              {uri ? (
+                <Image source={{ uri }} style={[styles.thumb, out && styles.thumbOut]} resizeMode="cover" />
+              ) : (
+                <View style={[styles.thumb, styles.thumbEmpty]} />
+              )}
+              <View style={styles.rowText}>
+                <ThemedText style={styles.rowTitle}>{title}</ThemedText>
+                {flag ? <ThemedText style={styles.rowFlag}>{flag}</ThemedText> : null}
+              </View>
+              <ThemedText style={out ? styles.stateOut : styles.stateIn}>{out ? 'Left out' : 'Sending'}</ThemedText>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+      <PrimaryButton
+        label={sending === photos.length ? 'Done' : `Done · sending ${sending} of ${photos.length}`}
+        onPress={() => onDone(normaliseLeftOut(photos, draft))}
+        testID="photo-leave-out-done"
+      />
+    </RisingSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  scrim: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: theme.colorScrim,
-  },
   sheet: {
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,
