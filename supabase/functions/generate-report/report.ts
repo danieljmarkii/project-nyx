@@ -2586,6 +2586,9 @@ export interface DietSummary {
      */
     intakeBreakdown: Array<{ rating: IntakeRating; count: number }>
     proteinSet: ProteinSetView
+    /** CUL-3169 — a mixed bowl row's gaps (`proteinGapsOf`'s reasons). Absent on a single
+     *  food's row and on a stored copy: the set's own `complete` speaks for it. */
+    proteinGaps?: ProteinGap[]
     /** CUL-292 — decides WHICH incompleteness marker is true of this row, nothing else. */
     format: FoodFormat | null
     /** A MIXED BOWL row (CUL-2052): one row per composition, every share named. Its
@@ -3921,6 +3924,9 @@ const MIX_PHASE_SUFFIX: Record<MixPhase, string> = {
 
 interface MixRowBuild {
   incomplete: boolean
+  /** CUL-3169 — the row's bowls; one record state per row (the group key carries it). */
+  bowls: number
+  record: MixRecord
   first: ReportMealBowl
   last: ReportMealBowl
   firstMs: number
@@ -3935,9 +3941,26 @@ export interface MixShare {
   amountUnit: string | null
 }
 
+/**
+ * CUL-3169 — what the record holds of a mix row's bowls, one state per row: `whole` (every
+ * food recorded), `missing_food` (a food is missing, so a normalised share speaks for the
+ * visible foods only), `last_recorded` (no live component, CUL-2096). From `bowl.status`,
+ * the one completeness source appendix C reads (#1745).
+ */
+export type MixRecord = 'whole' | 'missing_food' | 'last_recorded'
+
+export function mixRecordOf(bowl: Pick<ReportMealBowl, 'status' | 'lastRecorded'>): MixRecord {
+  if (bowl.lastRecorded) return 'last_recorded'
+  return bowl.status === 'incomplete' ? 'missing_food' : 'whole'
+}
+
 /** Appendix E's mix row: each food with its share in the first and the last bowl. */
 export interface MixRow {
   incomplete: boolean
+  /** CUL-3169 — how many bowls the row holds, and what the record holds of them. Optional
+   *  for a stored copy: absent reads from `incomplete` (missing a food, count unknown). */
+  bowls?: number
+  record?: MixRecord
   foods: Array<{ label: string; first: MixShare | null; last: MixShare | null }>
 }
 
@@ -3950,6 +3973,8 @@ function mixRowOf(b: MixRowBuild): MixRow {
   }
   return {
     incomplete: b.incomplete,
+    bowls: b.bowls,
+    record: b.record,
     foods: b.first.components.map((c) => ({
       label: componentLabel(c),
       first: shareOf(b.first, c.foodKey),
@@ -5486,6 +5511,23 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   /** A mixed bowl's protein view: the union of its components' own views, each taking
    *  the trial-diet rule only for the component that IS the trial diet. Complete only
    *  when every component's set is (D10): one unread component leaves the bowl open. */
+  /** CUL-3169 (QUIET) — why a bowl's set is incomplete, the reasons appendix C names
+   *  (`proteinGaps`): each food's own gap, and `missing_food` when the record lacks a food.
+   *  A bowl as last recorded says so in its label and is not "missing" a food. */
+  function bowlProteinGaps(bowl: ReportMealBowl): ProteinGap[] {
+    const views = bowl.components.map((c) =>
+      proteinView(c, {
+        isTrialDiet: isReportTrialFood({ foodItemId: c.foodItemId, brand: c.brand, productName: c.productName, format: c.format }),
+      }),
+    )
+    return [
+      ...new Set<ProteinGap>([
+        ...views.flatMap(viewGaps),
+        ...(mixRecordOf(bowl) === 'missing_food' ? (['missing_food'] as const) : []),
+      ]),
+    ]
+  }
+
   function bowlProteinView(bowl: ReportMealBowl): ProteinSetView {
     const views = bowl.components.map((c) =>
       proteinView(c, {
@@ -5585,6 +5627,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       intakes: IntakeRating[]
       proteinSet: ProteinSetView
       mix?: MixRowBuild
+      proteinGaps?: ProteinGap[]
     }
   >()
   for (const e of loggedMeals) {
@@ -5599,7 +5642,11 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       // one ramp let a vet read the in-trial bowl as where the switch ended.
       const dayKey = localDayKey(e.occurredAt, tz)
       const phase = mixPhaseOf(dayKey)
-      const key = `mix|${phase}|${m.bowl.compositionKey}`
+      // CUL-3169 (QUIET): the record state joins the key. Without it a whole bowl and the same
+      // foods with one missing shared a row whose label and shares came from the first bowl, so
+      // an incomplete bowl could print under a "whole" label with a share over its visible foods.
+      const record = mixRecordOf(m.bowl)
+      const key = `mix|${phase}|${record}|${m.bowl.compositionKey}`
       const ms = Date.parse(e.occurredAt)
       const g = mealGroups.get(key)
       if (g) {
@@ -5611,6 +5658,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
           if (dayKey && (g.lastRatedDate === null || dayKey > g.lastRatedDate)) g.lastRatedDate = dayKey
         }
         const mix = g.mix!
+        mix.bowls++
         if (m.bowl.status === 'incomplete') mix.incomplete = true
         if (ms < mix.firstMs) { mix.firstMs = ms; mix.first = m.bowl }
         if (ms > mix.lastMs) { mix.lastMs = ms; mix.last = m.bowl }
@@ -5625,7 +5673,8 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
           lastRatedDate: m.intakeRating != null ? dayKey : null,
           intakes: m.intakeRating != null ? [m.intakeRating] : [],
           proteinSet: bowlProteinView(m.bowl),
-          mix: { incomplete: m.bowl.status === 'incomplete', first: m.bowl, last: m.bowl, firstMs: ms, lastMs: ms },
+          proteinGaps: bowlProteinGaps(m.bowl),
+          mix: { incomplete: m.bowl.status === 'incomplete', bowls: 1, record, first: m.bowl, last: m.bowl, firstMs: ms, lastMs: ms },
         })
       }
       continue
@@ -5701,6 +5750,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       lastRatedDate: g.lastRatedDate,
       intakeBreakdown: intakeBreakdownOf(g.intakes),
       proteinSet: g.proteinSet,
+      ...(g.proteinGaps ? { proteinGaps: g.proteinGaps } : {}),
       ...(g.mix ? { mix: mixRowOf(g.mix) } : {}),
     }))
     .sort((a, b) => b.count - a.count || (a.foodLabel ?? '').localeCompare(b.foodLabel ?? ''))
