@@ -906,7 +906,53 @@ export async function applyAnalysisWriteBack(
 // stored call today and was refused: the louder call fell to the note.
 // `raiseOnly`: the write was decided over a stored call, so it names the call alone
 // (raiseOnlyValues). Required: which shape lands is a safety decision (C-37).
-export type QuieterOnly = { quieterThan: TierRank; mayWait: boolean | null; raiseOnly: boolean }
+//
+// CONTENT IT ASSUMED (CUL-3109). Over a quiet row the rescue also carries a status and flags,
+// decided over the row the catch read: 'failed' because no read of these photos had finished,
+// the flags copied from the read that had. A sibling's calm read completing in the gap makes
+// both untrue, and a write held to rank alone marked that read failed (it left the vet report)
+// or wrote older flags over its cached red flag. So the write goes in two parts:
+//   1. the call and its words (raiseOnlyValues + CALL_WORDS_COLUMNS), held to rank and leave to
+//      wait exactly as before. Whether the call lands is decided by this write alone, so the
+//      content hold never costs it (CUL-2815's pass 1 dropped the call on one more miss reason;
+//      a hold placed after the call cannot).
+//   2. only if 1 landed: the status, flags and stamps, held to the content they assumed (the
+//      status and photo set stamp read, for a 'failed'; the visual_flags read) and to the call 1
+//      just wrote. A miss here writes nothing and is not a miss of the rescue: the row keeps the
+//      sibling's finished read and its flags, under the call.
+// A residual, stated: when 2 misses, 1's words were decided over the flags the catch read, and
+// stand beside the sibling's (they can leave its flag unnamed); the call itself is never quieter.
+export type QuieterOnly = {
+  quieterThan: TierRank
+  mayWait: boolean | null
+  raiseOnly: boolean
+  // What the row held when the write was decided (heldContentOf). Required (C-37).
+  held: HeldContent
+}
+
+// The content a content-held write over a quiet row assumed (CUL-3109): the row's status, photo set stamp
+// and visual_flags (NOT NULL DEFAULT '{}') when the write was decided over it.
+// `readKey` is the read's own photo set key in its payload, which completedReadIsCurrentFor trusts
+// before the stamp, as PostgREST's `->>` reads it (absent and JSON null are both NULL): a
+// sibling's current read can leave the stamp where it was and move only this (adversarial pass 2).
+export type HeldContent = { status: string | null; photoSetKey: string | null; readKey: string | null; visualFlags: readonly string[] }
+export const READ_KEY_COLUMN = `ai_raw_payload->>${READ_PHOTO_SET_KEY}`
+export function heldContentOf(row: Record<string, unknown> | null): HeldContent {
+  const flags = row?.visual_flags
+  const payload = row?.ai_raw_payload
+  const readKey = payload && typeof payload === 'object' ? (payload as Record<string, unknown>)[READ_PHOTO_SET_KEY] : null
+  return {
+    status: typeof row?.status === 'string' ? row.status : null,
+    photoSetKey: typeof row?.photo_set_key === 'string' ? row.photo_set_key : null,
+    readKey: typeof readKey === 'string' ? readKey : null,
+    visualFlags: Array.isArray(flags) ? flags.filter((f): f is string => typeof f === 'string') : [],
+  }
+}
+
+// A Postgres text[] literal for a PostgREST `eq` filter, every element quoted.
+export function pgTextArrayLiteral(values: readonly string[]): string {
+  return `{${values.map((v) => `"${v.replace(/["\\]/g, '\\$&')}"`).join(',')}}`
+}
 
 // Every verdict a writer of this build can store (lib/incidentTier.ts, verdictForTier), in
 // the order the filters name them. Pinned by the suite against the shared ranks.
@@ -935,6 +981,10 @@ export function quieterRowFilters(rank: TierRank): readonly [string, string] {
 // hide cleared (a louder call the owner has not seen), and the error where the rescue notes
 // one. The row keeps its own flags and words until the next read.
 const RAISE_ONLY_COLUMNS = ['recommendation', 'tier', 'may_wait', 'dismissed_at', 'error'] as const
+// The words the call carries in the first part of the write over a quiet row (CUL-3109): a calm read's words
+// left under a raised call would contradict it. Its contextual flags are the record's, true of
+// every version of the row; its visual flags and status are not, and stay off.
+const CALL_WORDS_COLUMNS = ['read_text', 'contextual_flags'] as const
 export function raiseOnlyValues(values: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(RAISE_ONLY_COLUMNS.filter((c) => c in values).map((c) => [c, values[c]]))
 }
@@ -951,26 +1001,58 @@ export async function applyFailureWrite(
     if (decidedOn.quieterThan === TIER_RANK.quiet) return { error: null, missed: true }
     const [quieterVerdict, quieterTier] = quieterRowFilters(decidedOn.quieterThan)
     const { event_id: _e, pet_id: _p, ...decided } = write.values
-    const values = decidedOn.raiseOnly ? raiseOnlyValues(decided) : decided
-    // Held to rank and leave to wait only, never to status (CUL-2815, adversarial pass 1): a
-    // status filter is one more reason to miss, and a run of misses spends the bounded tries
-    // and drops the call. So a 'failed' decided over an unfinished row can still land over a
-    // calm read a sibling completed in the gap; the call is what this write exists to keep.
-    const quiet = client
+    // Held to rank and leave to wait: the hold every content-held write carries.
+    const quieter = (values: Record<string, unknown>) => {
+      const quiet = client
+        .from('event_ai_analysis')
+        .update(values)
+        .eq('event_id', key.eventId)
+        .eq('pet_id', key.petId)
+        .or(quieterVerdict)
+        .or(quieterTier)
+      // The rescue's may_wait was worked out from the stored one (a stored FALSE is the photo's
+      // own evidence and is kept), so a write that names it lands only over the value it read.
+      return !('may_wait' in values)
+        ? quiet
+        : decidedOn.mayWait === null ? quiet.is('may_wait', null) : quiet.eq('may_wait', decidedOn.mayWait)
+    }
+    const sent = async (query: ReturnType<typeof quieter>): Promise<WriteOutcome> => {
+      const { data, error } = await query.select('id')
+      if (error) return { error: error.message, missed: false }
+      return { error: null, missed: !data || data.length === 0 }
+    }
+    // Over a stored call the write names the call alone (raiseOnlyValues): no status, no flags,
+    // so nothing for a sibling's read to be written over.
+    if (decidedOn.raiseOnly) return sent(quieter(raiseOnlyValues(decided)))
+    // Over a quiet row, in two parts (CUL-3109, on QuieterOnly). 1: the call and its words.
+    const callOnly: Record<string, unknown> = { ...raiseOnlyValues(decided) }
+    for (const c of CALL_WORDS_COLUMNS) if (c in decided) callOnly[c] = decided[c]
+    const call = await sent(quieter(callOnly))
+    if (call.missed || call.error) return call
+    // 2: the rest, held to the content it assumed and to the call 1 wrote. Best-effort: its miss
+    // or error leaves the row as the sibling's read left it, under the call, and is not reported.
+    const rest = Object.fromEntries(Object.entries(decided).filter(([c]) => !(c in callOnly)))
+    if (Object.keys(rest).length === 0) return call
+    const { held: read } = decidedOn
+    let content = client
       .from('event_ai_analysis')
-      .update(values)
+      .update(rest)
       .eq('event_id', key.eventId)
       .eq('pet_id', key.petId)
-      .or(quieterVerdict)
-      .or(quieterTier)
-    // The rescue's may_wait was worked out from the stored one (a stored FALSE is the photo's
-    // own evidence and is kept), so a write that names it lands only over the value it read.
-    const held = !('may_wait' in values)
-      ? quiet
-      : decidedOn.mayWait === null ? quiet.is('may_wait', null) : quiet.eq('may_wait', decidedOn.mayWait)
-    const { data, error } = await held.select('id')
-    if (error) return { error: error.message, missed: false }
-    return { error: null, missed: !data || data.length === 0 }
+      .eq('recommendation', decided.recommendation as string)
+    if ('tier' in decided) content = content.eq('tier', decided.tier as string)
+    if (decided.status === 'failed') {
+      // Decided over a row with no finished read OF THESE PHOTOS: a sibling's finished read moves
+      // the status, or (over a read of a photo since replaced, or a partial one) the photo set
+      // stamp or the read's own key, whichever completedReadIsCurrentFor decided on.
+      content = read.status === null ? content.is('status', null) : content.eq('status', read.status)
+      content = read.photoSetKey === null ? content.is('photo_set_key', null) : content.eq('photo_set_key', read.photoSetKey)
+      content = read.readKey === null ? content.is(READ_KEY_COLUMN, null) : content.eq(READ_KEY_COLUMN, read.readKey)
+    }
+    if ('visual_flags' in decided) content = content.eq('visual_flags', pgTextArrayLiteral(read.visualFlags))
+    const { error: contentError } = await content.select('id')
+    if (contentError) console.warn(`the rescue's status and flags were not written: ${contentError.message} (CUL-3109)`)
+    return call
   }
   if (decidedOn !== null) {
     // The key columns are the filter, not values: pet_id is frozen on update (migration 074).
@@ -3130,7 +3212,14 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
           adminClient,
           { eventId, petId: petIdForFailure },
           failureWrite,
-          contentHeld ? { quieterThan: (latestRank + 1) as TierRank, mayWait: latest?.mayWait ?? null, raiseOnly: latestRank !== TIER_RANK.quiet } : latestVersion,
+          contentHeld
+            ? {
+              quieterThan: (latestRank + 1) as TierRank,
+              mayWait: latest?.mayWait ?? null,
+              raiseOnly: latestRank !== TIER_RANK.quiet,
+              held: heldContentOf(latestStoredRow),
+            }
+            : latestVersion,
         )
         if (wrote.missed && failureWrite.mode === 'rescue') {
           // Bounded: a row that still refuses after as many content-held tries as version-held

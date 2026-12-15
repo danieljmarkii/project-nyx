@@ -15,7 +15,7 @@
 // The fake implements PostgREST's upsert as the real one behaves: only the columns sent
 // are written on conflict.
 
-import { assertEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
+import { assertEquals, assertNotEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { photoSetKey } from './engineStamps.ts'
 import { READ_PHOTO_SET_KEY } from './incidentMayWait.ts'
@@ -24,6 +24,7 @@ import { INCIDENT_TIERS, TIER_RANK, tierRank, verdictForTier, verdictRank } from
 import type { FloorTier } from '../../../lib/incidentFloor.ts'
 import {
   applyFailureWrite,
+  type HeldContent,
   KNOWN_VERDICTS,
   parsedEscalation,
   presentRedFlagColumns,
@@ -187,6 +188,26 @@ function parseOrTerm(term: string): (row: Row) => boolean {
   throw new Error(`fake client: unsupported or-term ${term}`)
 }
 
+// PostgREST `eq` as the database applies it. A text[] column is compared as its literal, every
+// element quoted ('{"blood"}'); the column is NOT NULL DEFAULT '{}', so a fixture that omits it
+// holds the empty array (CUL-3109).
+// A column as PostgREST reads it: `col->>key` is the JSON field as text (absent or JSON null is NULL).
+function cell(row: Row, column: string): unknown {
+  const path = /^(\w+)->>(\w+)$/.exec(column)
+  if (!path) return row[column]
+  const json = row[path[1]]
+  const v = json && typeof json === 'object' ? (json as Row)[path[2]] : undefined
+  return v === undefined || v === null ? null : typeof v === 'string' ? v : JSON.stringify(v)
+}
+
+function eqMatches(stored: unknown, filter: unknown): boolean {
+  if (typeof filter === 'string' && filter.startsWith('{') && (Array.isArray(stored) || stored === undefined)) {
+    const quoted = ((stored ?? []) as string[]).map((f) => `"${f.replace(/["\\]/g, '\\$&')}"`)
+    return filter === `{${quoted.join(',')}}`
+  }
+  return stored === filter
+}
+
 class FakeQuery {
   private mode: 'select' | 'update' | 'upsert' = 'select'
   private ignoreDuplicates = false
@@ -201,7 +222,7 @@ class FakeQuery {
   // (CUL-2808: the presence write and the content-held rescue are decided by these filters).
   // The request they build is pinned against the real client at the foot of this file.
   private predicates: Array<(row: Row) => boolean> = []
-  is(column: string, value: unknown) { this.predicates.push((row) => (row[column] ?? null) === value); return this }
+  is(column: string, value: unknown) { this.predicates.push((row) => (cell(row, column) ?? null) === value); return this }
   in() { return this }
   or(filters: string) {
     const terms = splitTopLevel(filters).map(parseOrTerm)
@@ -275,7 +296,7 @@ class FakeQuery {
     if (this.mode === 'update') {
       // PostgREST: an UPDATE touches only rows matching every filter, and returns them
       // (updateAnalysisRow keys on the event's pet and reads the count back, CUL-1203).
-      const matches = !!w.row && Object.entries(this.filters).every(([k, v]) => w.row?.[k] === v) &&
+      const matches = !!w.row && Object.entries(this.filters).every(([k, v]) => eqMatches(cell(w.row!, k), v)) &&
         this.predicates.every((p) => p(w.row!))
       if (!matches) return { data: [], error: null }
       w.writes.push({ mode: this.mode, values: structuredClone(this.values) })
@@ -1759,8 +1780,9 @@ Deno.test('pipeline CUL-2805 — a row that keeps moving under the rescue still 
     beforeAiWrite: (world, n) => { if (n <= 4) commit(world, {}) },
   })
   await run(w)
-  assertStrictEquals(w.aiWriteAttempts, 4)
-  assertEquals(w.writes.map((x) => x.mode), ['update'])
+  // The call and its words, then the status and flags held to the content read (CUL-3109).
+  assertStrictEquals(w.aiWriteAttempts, 5)
+  assertEquals(w.writes.map((x) => x.mode), ['update', 'update'])
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertStrictEquals(w.row?.tier, 'call_today')
   assertStrictEquals(w.row?.status, 'failed')
@@ -2196,7 +2218,8 @@ Deno.test('pipeline CUL-2808 — a stored refusal of leave to wait that lands un
     },
   })
   await run(w)
-  assertStrictEquals(w.aiWriteAttempts, 5)
+  // Write 4 (the call) missed; write 5 lands it and write 6 its status and flags (CUL-3109).
+  assertStrictEquals(w.aiWriteAttempts, 6)
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertStrictEquals(w.row?.may_wait, false)
 })
@@ -2267,7 +2290,7 @@ Deno.test('CUL-2811 — the content-held filters admit a row exactly when its ca
 Deno.test('CUL-2811 — a content-held write that claims no call lands over nothing, and sends nothing', async () => {
   let called = false
   const client = { from: () => { called = true; throw new Error('no request expected') } } as unknown as SupabaseClient
-  const out = await applyFailureWrite(client, { eventId: 'evt-1', petId: 'pet-1' }, { mode: 'rescue', values: { recommendation: 'monitor' } }, { quieterThan: TIER_RANK.quiet, mayWait: null, raiseOnly: false })
+  const out = await applyFailureWrite(client, { eventId: 'evt-1', petId: 'pet-1' }, { mode: 'rescue', values: { recommendation: 'monitor' } }, { quieterThan: TIER_RANK.quiet, mayWait: null, raiseOnly: false, held: { status: null, photoSetKey: null, readKey: null, visualFlags: [] } })
   assertEquals(out, { error: null, missed: true })
   assertStrictEquals(called, false)
 })
@@ -2295,7 +2318,7 @@ async function requestFor(call: (client: SupabaseClient) => Promise<unknown>): P
 
 Deno.test('CUL-2808 — the content-held rescue sends both quiet filters and the leave to wait it read', async () => {
   const write = { mode: 'rescue' as const, values: { event_id: 'evt-1', pet_id: 'pet-1', recommendation: 'worth_a_call', tier: 'call_today', may_wait: null } }
-  const sent = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, write, { quieterThan: TIER_RANK.call_today, mayWait: null, raiseOnly: false }))
+  const sent = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, write, { quieterThan: TIER_RANK.call_today, mayWait: null, raiseOnly: false, held: { status: null, photoSetKey: null, readKey: null, visualFlags: [] } }))
   assertStrictEquals(sent.method, 'PATCH')
   assertEquals(sent.params.getAll('or'), [
     '(recommendation.is.null,recommendation.in.(monitor,not_enough_to_say))',
@@ -2308,17 +2331,17 @@ Deno.test('CUL-2808 — the content-held rescue sends both quiet filters and the
   // The key columns are the filter, never values (pet_id is frozen on update, migration 074).
   assertEquals(Object.keys(sent.body as Row).sort(), ['may_wait', 'recommendation', 'tier'])
 
-  const kept = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { ...write, values: { ...write.values, may_wait: false } }, { quieterThan: TIER_RANK.call_today, mayWait: false, raiseOnly: false }))
+  const kept = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { ...write, values: { ...write.values, may_wait: false } }, { quieterThan: TIER_RANK.call_today, mayWait: false, raiseOnly: false, held: { status: null, photoSetKey: null, readKey: null, visualFlags: [] } }))
   assertStrictEquals(kept.params.get('may_wait'), 'eq.false')
 
   // Flag-off the rescue names no may_wait, so it holds to none.
   const { tier: _t, may_wait: _m, ...flagOff } = write.values
-  const off = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { mode: 'rescue', values: flagOff }, { quieterThan: TIER_RANK.call_today, mayWait: null, raiseOnly: false }))
+  const off = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { mode: 'rescue', values: flagOff }, { quieterThan: TIER_RANK.call_today, mayWait: null, raiseOnly: false, held: { status: null, photoSetKey: null, readKey: null, visualFlags: [] } }))
   assertStrictEquals(off.params.has('may_wait'), false)
   assertStrictEquals(off.params.getAll('or').length, 2)
 
   // CUL-2811: a call now asks for a row whose call is quieter than a call now.
-  const now = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { ...write, values: { ...write.values, tier: 'call_now' } }, { quieterThan: TIER_RANK.call_now, mayWait: true, raiseOnly: false }))
+  const now = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { ...write, values: { ...write.values, tier: 'call_now' } }, { quieterThan: TIER_RANK.call_now, mayWait: true, raiseOnly: false, held: { status: null, photoSetKey: null, readKey: null, visualFlags: [] } }))
   assertEquals(now.params.getAll('or'), [
     '(recommendation.is.null,recommendation.in.(monitor,not_enough_to_say,worth_a_call))',
     '(tier.is.null,tier.in.(call_today,logged,not_enough_to_say))',
@@ -2327,7 +2350,7 @@ Deno.test('CUL-2808 — the content-held rescue sends both quiet filters and the
 
   // Decided over a stored call, the last try sends the call and nothing copied from the row.
   const copied = { ...write.values, tier: 'call_now', read_text: 'COPIED', visual_flags: ['blood'], contextual_flags: ['ctx'], status: 'failed', error: 'boom', dismissed_at: null, rule_version: 'r1' }
-  const raise = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { mode: 'rescue', values: copied }, { quieterThan: TIER_RANK.call_now, mayWait: true, raiseOnly: true }))
+  const raise = await requestFor((c) => applyFailureWrite(c, { eventId: 'evt-1', petId: 'pet-1' }, { mode: 'rescue', values: copied }, { quieterThan: TIER_RANK.call_now, mayWait: true, raiseOnly: true, held: { status: null, photoSetKey: null, readKey: null, visualFlags: [] } }))
   assertEquals(raise.body, { recommendation: 'worth_a_call', tier: 'call_now', may_wait: null, error: 'boom', dismissed_at: null })
   assertStrictEquals(raise.params.get('may_wait'), 'eq.true')
 })
@@ -2766,6 +2789,176 @@ Deno.test('pipeline CUL-2815 — the model\'s own call beside a record flag keep
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertStrictEquals(String(w.row?.read_text).startsWith('PHOTO_CTX:'), true)
   assertStrictEquals(w.row?.status, 'completed')
+})
+
+// ── CUL-3109: the last try never writes over a read a sibling finished in its gap ─────────
+// Before: the content-held try was held to rank and leave to wait only, and carried the status
+// and flags it decided over the row it read. A sibling's calm read completing in the gap was
+// marked failed (it left the report's assessed reads), or its cached red flag was replaced with
+// the flags copied from the read before it. Now the call and its words are written first, held
+// as before, and the status and flags after, held to the content read and the call just written.
+// Writes 1-3 are the version-held tries; 4 is the call, 5 its status and flags.
+
+const SIBLING_CALM_BLOOD = {
+  status: 'completed', recommendation: 'monitor', read_text: 'SIBLING CALM', error: null,
+  visual_flags: ['blood'], photo_set_key: CURRENT_SET,
+}
+// What can land between the call (write 4) and its status and flags (write 5): writes held to
+// nothing the call moves. A sibling's finished read is held to the version it read, which the
+// call just moved, so it lands before write 4 or not at all.
+
+Deno.test('pipeline CUL-3109 — a sibling\'s calm read with a cached red flag completing in the content-held try\'s gap keeps both, with the call', async () => {
+  // The sibling's read before the call; a presence write's flag between the call and the flags.
+  const cases: Array<[string, number, Row]> = [
+    ['a sibling\'s calm read before the content-held try', 4, SIBLING_CALM_BLOOD],
+    ['a red flag written between the call and its flags', 5, { visual_flags: ['blood'] }],
+  ]
+  for (const [label, at, move] of cases) {
+    const w = makeWorld({
+      row: { ...STORED_CALM_CURRENT, visual_flags: [] }, ...CTX_RUN, appConfig: EN3_FOR_OWNER,
+      beforeAiWrite: (world, n) => commit(world, n === at ? move : {}),
+    })
+    await run(w)
+    assertStrictEquals(w.aiWriteAttempts, 5, label)
+    assertStrictEquals(w.row?.recommendation, 'worth_a_call', label)
+    assertStrictEquals(w.row?.tier, 'call_today', label)
+    assertStrictEquals(w.row?.status, 'completed', label)
+    assertEquals(w.row?.visual_flags, ['blood'], label)
+    // The call's words replace the calm read's: never "SIBLING CALM" under a call.
+    assertNotEquals(w.row?.read_text, 'SIBLING CALM', label)
+    assertNotEquals(w.row?.read_text, 'OLD READ', label)
+  }
+})
+
+Deno.test('pipeline CUL-3109 — a sibling\'s calm read completing over a failed row in the content-held try\'s gap is not marked failed', async () => {
+  const sibling = { ...SIBLING_CALM_BLOOD, visual_flags: [] }
+  // The sibling's read before the call; a status alone moving between the call and its status.
+  const cases: Array<[string, number, Row]> = [
+    ['a sibling\'s calm read before the content-held try', 4, sibling],
+    ['a status moving between the call and its status', 5, { status: 'completed', photo_set_key: CURRENT_SET }],
+  ]
+  for (const [label, siblingAt, move] of cases) {
+    const w = makeWorld({
+      row: { ...STORED_CALM_CURRENT, status: 'failed', error: 'boom', visual_flags: [] }, ...CTX_RUN, appConfig: EN3_FOR_OWNER,
+      beforeAiWrite: (world, n) => commit(world, n === siblingAt ? move : {}),
+    })
+    await run(w)
+    assertStrictEquals(w.row?.recommendation, 'worth_a_call', label)
+    assertStrictEquals(w.row?.status, 'completed', label)
+    // Over a read of a photo since replaced, a sibling's read of the photo there now moves only
+    // the stamp (completed over completed): the 'failed' decided over the old read is refused too.
+    const replaced = makeWorld({
+      row: { ...STORED_CALM, photo_set_key: 'a-photo-since-replaced', visual_flags: [] }, ...CTX_RUN, appConfig: EN3_FOR_OWNER,
+      beforeAiWrite: (world, n) => commit(world, n === siblingAt ? move : {}),
+    })
+    await run(replaced)
+    assertStrictEquals(replaced.row?.recommendation, 'worth_a_call', label)
+    assertStrictEquals(replaced.row?.status, 'completed', label)
+    assertStrictEquals(replaced.row?.photo_set_key, CURRENT_SET, label)
+  }
+})
+
+Deno.test('pipeline CUL-3109 — a sibling\'s current read over a partial or replaced-photo read whose stamp is current is not marked failed (adversarial pass 2)', async () => {
+  // The stored read's own key says it is not of the photos there now (a partial read writes
+  // null; a capped write moved the stamp on past a replaced photo's read), so the rescue decides
+  // 'failed'. A sibling's current read leaves status and stamp as they were and moves only the
+  // key: the part-2 hold must see it.
+  for (const [label, staleKey] of [['partial read', null], ['replaced photo', 'a-photo-since-replaced']] as const) {
+    const w = makeWorld({
+      row: { ...STORED_CALM_CURRENT, visual_flags: ['blood'], ai_raw_payload: { ...STORED_CALM.ai_raw_payload, [READ_PHOTO_SET_KEY]: staleKey } },
+      ...CTX_RUN, appConfig: EN3_FOR_OWNER,
+      beforeAiWrite: (world, n) => commit(world, n === 4
+        ? { ...SIBLING_CALM_BLOOD, ai_raw_payload: { blood: 'yes', colour: 'red', [READ_PHOTO_SET_KEY]: CURRENT_SET } }
+        : {}),
+    })
+    await run(w)
+    assertStrictEquals(w.row?.recommendation, 'worth_a_call', label)
+    assertStrictEquals(w.row?.status, 'completed', label)
+    assertEquals(w.row?.visual_flags, ['blood'], label)
+  }
+})
+
+Deno.test('pipeline CUL-3109 — with nobody finishing a read in the gap, the content-held try still writes failed (the retry frame stays)', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALM_CURRENT, status: 'failed', visual_flags: [] }, ...CTX_RUN, appConfig: EN3_FOR_OWNER,
+    beforeAiWrite: (world, n) => { if (n <= 3) commit(world, {}) },
+  })
+  await run(w)
+  assertStrictEquals(w.aiWriteAttempts, 5)
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.status, 'failed')
+})
+
+Deno.test('pipeline CUL-3109 — a row that moves between the call and its status and flags never loses the call (adversarial pass 1)', async () => {
+  // Pass 1's repro against a last-try fallback: a second write carrying the call opened a new
+  // window, and leave to wait moving in it dropped the call. Now whether the call lands is the
+  // first write alone; what moves after it can refuse only the status and flags.
+  for (const move of [{ may_wait: true }, { may_wait: false }, { visual_flags: ['blood'] }, { status: 'completed' }, { recommendation: 'worth_a_call', tier: 'call_now', read_text: 'SIBLING CALL NOW' }]) {
+    const w = makeWorld({
+      row: { ...STORED_CALM_CURRENT, status: 'failed', visual_flags: [], may_wait: null }, ...CTX_RUN, appConfig: EN3_FOR_OWNER,
+      beforeAiWrite: (world, n) => commit(world, n === 5 ? move : {}),
+    })
+    await run(w)
+    assertStrictEquals(effectiveTierRankOf(w.row as { recommendation: string; tier: string }) >= TIER_RANK.call_today, true, JSON.stringify(move))
+    assertStrictEquals(w.row?.recommendation, 'worth_a_call', JSON.stringify(move))
+  }
+})
+
+Deno.test('CUL-3109 — the content-held try over a quiet row sends the call first, then the status and flags held to the content it read', async () => {
+  const values = {
+    event_id: 'evt-1', pet_id: 'pet-1', incident_type: 'vomit', recommendation: 'worth_a_call', tier: 'call_today', may_wait: null,
+    read_text: 'CALL WORDS', visual_flags: ['blood'], contextual_flags: ['ctx'], status: 'failed', error: 'boom', dismissed_at: null, rule_version: 'r1',
+  }
+  const requests = async (held: HeldContent, sentValues: Record<string, unknown>, firstLands: boolean) => {
+    const seen: Array<{ params: URLSearchParams; body: unknown }> = []
+    const client = createClient('http://localhost:54321', 'test-key', {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: {
+        fetch: ((input: Request | URL | string, init?: RequestInit) => {
+          const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+          seen.push({ params: url.searchParams, body: init?.body ? JSON.parse(String(init.body)) : null })
+          const rows = seen.length === 1 && firstLands ? '[{"id":"a1"}]' : '[]'
+          return Promise.resolve(new Response(rows, { status: 200, headers: { 'Content-Type': 'application/json' } }))
+        }) as typeof fetch,
+      },
+    })
+    const out = await applyFailureWrite(client as unknown as SupabaseClient, { eventId: 'evt-1', petId: 'pet-1' }, { mode: 'rescue', values: sentValues }, { quieterThan: TIER_RANK.call_today, mayWait: null, raiseOnly: false, held })
+    return { out, seen }
+  }
+  const held = { status: 'pending', photoSetKey: 'set-1', readKey: 'set-0', visualFlags: ['blood', 'say "x"'] }
+  const { out, seen } = await requests(held, values, true)
+  assertEquals(out, { error: null, missed: false })
+  assertStrictEquals(seen.length, 2)
+  // 1: the call and its words, held to rank and leave to wait only.
+  assertEquals(seen[0].body, { recommendation: 'worth_a_call', tier: 'call_today', may_wait: null, error: 'boom', dismissed_at: null, read_text: 'CALL WORDS', contextual_flags: ['ctx'] })
+  assertStrictEquals(seen[0].params.getAll('or').length, 2)
+  assertStrictEquals(seen[0].params.get('may_wait'), 'is.null')
+  for (const c of ['status', 'photo_set_key', 'visual_flags']) assertStrictEquals(seen[0].params.has(c), false, c)
+  // 2: the status, flags and stamps, held to the content read and the call 1 wrote.
+  assertEquals(seen[1].body, { incident_type: 'vomit', visual_flags: ['blood'], status: 'failed', rule_version: 'r1' })
+  assertStrictEquals(seen[1].params.get('status'), 'eq.pending')
+  assertStrictEquals(seen[1].params.get('photo_set_key'), 'eq.set-1')
+  assertStrictEquals(seen[1].params.get(`ai_raw_payload->>${READ_PHOTO_SET_KEY}`), 'eq.set-0')
+  assertStrictEquals(seen[1].params.get('visual_flags'), 'eq.{"blood","say \\"x\\""}')
+  assertStrictEquals(seen[1].params.get('recommendation'), 'eq.worth_a_call')
+  assertStrictEquals(seen[1].params.get('tier'), 'eq.call_today')
+  assertStrictEquals(seen[1].params.getAll('or').length, 0)
+  // A row read with no status or stamp is held to NULL, never left unheld.
+  const nulls = await requests({ status: null, photoSetKey: null, readKey: null, visualFlags: [] }, values, true)
+  assertStrictEquals(nulls.seen[1].params.get('status'), 'is.null')
+  assertStrictEquals(nulls.seen[1].params.get('photo_set_key'), 'is.null')
+  assertStrictEquals(nulls.seen[1].params.get(`ai_raw_payload->>${READ_PHOTO_SET_KEY}`), 'is.null')
+  assertStrictEquals(nulls.seen[1].params.get('visual_flags'), 'eq.{}')
+  // Decided over a finished read (no status written), only the flags and the call are held.
+  const { status: _s, ...kept } = values
+  const keptSent = await requests(held, kept, true)
+  assertStrictEquals(keptSent.seen[1].params.has('status'), false)
+  assertStrictEquals(keptSent.seen[1].params.has('photo_set_key'), false)
+  assertStrictEquals(keptSent.seen[1].params.has(`ai_raw_payload->>${READ_PHOTO_SET_KEY}`), false)
+  // A call that misses is the rescue's miss, and nothing else is sent.
+  const missed = await requests(held, values, false)
+  assertEquals(missed.out, { error: null, missed: true })
+  assertStrictEquals(missed.seen.length, 1)
 })
 
 // ── CUL-3110: the model's own call keeps "in this photo" over a stored call too ───────────
