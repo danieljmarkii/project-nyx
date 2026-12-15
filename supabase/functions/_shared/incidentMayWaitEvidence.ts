@@ -32,6 +32,8 @@ export const MAY_WAIT_ANALYSIS_COLUMNS = [
   'event_id', 'incident_type', 'status', 'error', 'edited_at', 'recommendation', 'tier', 'may_wait',
   'visual_flags', 'contextual_flags', 'ai_raw_payload', 'photo_set_key',
   'blood_present', 'stool_blood_present', 'foreign_material_present', 'colour', 'stool_colour',
+  // CUL-1782: plant in a vomit's contents refuses may-wait though no flag was written.
+  'contents',
 ] as const
 
 const HOUR = 3_600_000

@@ -14,7 +14,7 @@
 
 import { assertEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { runIncidentAnalysis, type PipelineDeps, type SupabaseClient } from '../_shared/incident-analysis.ts'
-import { buildContextualReadText, VOMIT_DESCRIPTOR, type VomitAnalysis } from './index.ts'
+import { buildCatPlantCompanion, buildCatPlantReadText, buildContextualReadText, buildDogPlantReadText, VOMIT_DESCRIPTOR, type VomitAnalysis } from './index.ts'
 
 type Row = Record<string, unknown>
 const H = 3_600_000
@@ -23,7 +23,7 @@ const PET_ID = 'pet-1'
 const OWNER = 'owner-1'
 
 interface World {
-  species: 'cat' | 'dog'
+  species: 'cat' | 'dog' | 'other'
   vomitMs: number
   others: { event_type: string; occurred_at: string; rating?: string | null }[]
   en0: boolean
@@ -206,7 +206,7 @@ Deno.test('pipeline diff A · 8/19: a late read over unrated meals — same verd
   assertEquals([off.recommendation, on.recommendation], ['worth_a_call', 'worth_a_call'])
   assertEquals(off.engine_flags, [])
   assertEquals(on.engine_flags, ['engines_v3_en0'])
-  assertStrictEquals(on.rule_version, 'f3.vomit5')
+  assertStrictEquals(on.rule_version, 'f3.vomit6')
 })
 
 Deno.test('pipeline diff B · 9/22: foreign material and the intake flag — the photo finding leads, the model\'s words stay out', async () => {
@@ -338,7 +338,7 @@ Deno.test('pipeline EN-5 · 9/4: four unrated meals, a calm photo: the intake wa
   assertEquals(on.contextual_flags, [])
   assertStrictEquals(on.recommendation, 'monitor')
   assertEquals(on.engine_flags, ['engines_v3_en5'])
-  assertStrictEquals(on.rule_version, 'f3.vomit5')
+  assertStrictEquals(on.rule_version, 'f3.vomit6')
 })
 
 Deno.test('pipeline EN-5 · a meal read that fails never reads as quiet: the rule without EN-5 stands', async () => {
@@ -474,4 +474,52 @@ Deno.test('pipeline EN-5 · an answers read that fails reads as UNANSWERED, neve
     ],
   })
   assertEquals((await nineFour(true)).contextual_flags, (await nineFour(false)).contextual_flags)
+})
+
+// ── The plant rule through the real pipeline (CUL-1782; ruled R1a R2a R3B R4, 2026-12-15) ─────
+// Live for every owner: no key on. A calm photo the model calls dietary plant.
+const PLANT: VomitAnalysis = { ...CLEAN, colour: 'green', contents: ['grass_or_plant', 'foam'] }
+
+for (const species of ['cat', 'other'] as const) {
+  Deno.test(`pipeline plant · a ${species} read with plant is worth a call, in the lily words, with no key on`, async () => {
+    const row = await read({ species, vomitMs: Date.now() - 2 * H, others: [], en0: false, vision: PLANT, row: null, writes: 0 })
+    assertStrictEquals(row.recommendation, 'worth_a_call')
+    assertEquals(row.contextual_flags, ['plant_material'])
+    assertStrictEquals(row.read_text, buildCatPlantReadText('Nyx'))
+    assertStrictEquals(row.rule_version, 'f3.vomit6')
+  })
+}
+
+Deno.test('pipeline plant · a dog read with plant keeps Keep an eye out, with its plant line', async () => {
+  const row = await read({ species: 'dog', vomitMs: Date.now() - 2 * H, others: [], en0: false, vision: PLANT, row: null, writes: 0 })
+  assertStrictEquals(row.recommendation, 'monitor')
+  assertEquals(row.contextual_flags, [])
+  assertStrictEquals(row.read_text, buildDogPlantReadText('Nyx'))
+})
+
+Deno.test('pipeline plant · no plant in the photo: the shipped calm read, no plant or lily words', async () => {
+  const row = await read({ species: 'cat', vomitMs: Date.now() - 2 * H, others: [], en0: false, vision: CLEAN, row: null, writes: 0 })
+  assertStrictEquals(row.recommendation, 'monitor')
+  assertEquals(row.contextual_flags, [])
+  assertEquals(/plant|lil(y|ies)/i.test(row.read_text as string), false)
+})
+
+Deno.test('pipeline plant · beside the cat intake flag: both reasons stand, the intake words lead', async () => {
+  const vomitMs = Date.now() - 48 * H
+  const row = await read({
+    species: 'cat', vomitMs, en0: false, vision: PLANT, row: null, writes: 0,
+    others: [2, 5, 8, 12, 16, 20].map((h) => ({ event_type: 'meal', occurred_at: iso(vomitMs - h * H), rating: 'none' })),
+  })
+  assertStrictEquals(row.recommendation, 'worth_a_call')
+  assertEquals(row.contextual_flags, ['feline_reduced_intake', 'plant_material'])
+  assertStrictEquals(row.read_text, `${buildContextualReadText('Nyx', ['feline_reduced_intake'])} ${buildCatPlantCompanion('Nyx')}`)
+})
+
+Deno.test('pipeline plant · the owner\'s stored contents say plant: the flag fires though the model saw none', async () => {
+  const row = await read({
+    species: 'cat', vomitMs: Date.now() - 2 * H, others: [], en0: false, vision: CLEAN, writes: 0,
+    row: { id: 'a1', event_id: EVENT_ID, pet_id: PET_ID, status: 'completed', recommendation: 'monitor', edited_at: '2026-01-01T00:00:00Z', contents: ['grass_or_plant'], contextual_flags: [], visual_flags: [] },
+  })
+  assertStrictEquals(row.recommendation, 'worth_a_call')
+  assertEquals((row.contextual_flags as string[]).includes('plant_material'), true)
 })

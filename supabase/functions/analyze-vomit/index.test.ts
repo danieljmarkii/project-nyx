@@ -32,11 +32,20 @@ import {
   buildEn0PhotoFirstReadText,
   en0VomitCopy,
   vomitContextualRun,
+  buildCatPlantReadText,
+  buildVisualFlagReadText,
+  buildCatPlantCompanion,
+  buildDogPlantReadText,
+  plantAwareCopy,
+  readShowsPlant,
+  withPlantRule,
+  PLANT_FLAG,
   type ContextInput,
   type VomitAnalysis,
   type FunctionCaps,
 } from './index.ts'
 import { deriveIncidentFlags } from '../generate-signal/detection.ts'
+import { NEIGHBOUR_REFUSING_FLAGS } from '../_shared/incidentMayWait.ts'
 import { gatedStatus, presentRedFlagColumns, selectReadText as selectSharedReadText, shouldCollapsePartialRead, type GateState } from '../_shared/incident-analysis.ts'
 import type { IntakeRecord } from './context.ts'
 
@@ -871,7 +880,7 @@ Deno.test('selectReadText — every deterministic template it emits never reassu
 // Pattern 10 unchanged (the model's words never ride a contextual read), and the two reads
 // the issue names, word for word.
 
-type VFlag = 'repeated_vomiting' | 'feline_reduced_intake' | 'concurrent_lethargy'
+type VFlag = 'repeated_vomiting' | 'feline_reduced_intake' | 'concurrent_lethargy' | 'plant_material'
 const EN0_RECORDS: (IntakeRecord | undefined)[] = [
   undefined,
   ...(['before_vomit', 'before_read'] as const).flatMap((window) => [0, 1, 2, 6].map((mealsLogged) => ({ window, mealsLogged }))),
@@ -987,11 +996,17 @@ Deno.test('EN-0 selection — every non-contextual path is VOMIT_COPY\'s, word f
   }
 })
 
-Deno.test('EN-0 gate — flag-off hands the pipeline the flags alone (VOMIT_COPY stands); flag-on, the EN-0 copy', () => {
+Deno.test('EN-0 gate — flag-off hands the pipeline the shipped flags in VOMIT_COPY\'s words; flag-on, the EN-0 copy', () => {
+  // Since CUL-1782 every run carries the plant rule (live, no key), so flag-off is a run whose
+  // flags and words are VOMIT_COPY's, no longer the bare array.
   const off = vomitContextualRun(en0Ctx, { on: [], readOk: true })
   const failed = vomitContextualRun(en0Ctx, { on: [], readOk: false })
-  assertEquals(off, ['feline_reduced_intake'])
-  assertEquals(failed, ['feline_reduced_intake'])
+  for (const run of [off, failed]) {
+    assertEquals(Array.isArray(run), false)
+    if (Array.isArray(run)) return
+    assertEquals(run.flags, ['feline_reduced_intake'])
+    assertStrictEquals(run.copy.contextual('Nyx', run.flags), buildContextualReadText('Nyx', run.flags))
+  }
   const on = vomitContextualRun(en0Ctx, { on: ['engines_v3_en0'], readOk: true })
   assertEquals(Array.isArray(on), false)
   if (Array.isArray(on)) return
@@ -1186,3 +1201,99 @@ Deno.test('CUL-2808 (vomit) — the present values, the companions and the prese
     }
   }
 })
+
+// ── The plant line (CUL-1782; T18's stopgap, ruled R1a R2a R3B R4, 2026-12-15) ─────────────
+
+const PLANT_ANALYSIS = { ...cleanParsedForPlant(), contents: ['grass_or_plant', 'foam'] }
+function cleanParsedForPlant() {
+  return {
+    appears_to_show_vomit: true, colour: 'green', contents: ['foam'], consistency: 'foamy', blood_present: 'none_visible',
+    bile_present: 'no', foreign_material_present: 'no', foreign_material_note: null, description: null,
+    visual_flags: [] as string[], recommendation: 'monitor' as const, read_text: null, confidence: null,
+  }
+}
+const PLANT_STRINGS = [
+  buildCatPlantReadText('Pixel'), buildCatPlantReadText(''), buildCatPlantCompanion('Pixel'), buildDogPlantReadText('Rex'), buildDogPlantReadText(''),
+]
+
+Deno.test('plant · Pattern 8: no plant string reassures, carries a "!", or calls a sign "fine"', () => {
+  for (const t of PLANT_STRINGS) {
+    assertEquals(REASSURE_VOCAB.test(t), false, `reassured: "${t}"`)
+    assertEquals(t.includes('!'), false, t)
+  }
+})
+
+Deno.test('plant · present-only: the model\'s or the owner\'s contents, never an absence', () => {
+  assertEquals(readShowsPlant(PLANT_ANALYSIS, null), true)
+  assertEquals(readShowsPlant(cleanParsedForPlant(), { contents: ['grass_or_plant'] }), true)
+  assertEquals(readShowsPlant(cleanParsedForPlant(), { contents: '{foam,grass_or_plant}' }), true)
+  assertEquals(readShowsPlant(cleanParsedForPlant(), { contents: ['foam'] }), false)
+  assertEquals(readShowsPlant({ contents: null }, null), false)
+  assertEquals(readShowsPlant(null, null), false)
+})
+
+Deno.test('plant · a cat or species "other" with plant gains the flag; a dog keeps its flags and gets its line', () => {
+  for (const species of ['cat', 'other']) {
+    const run = withPlantRule(species, { flags: [], copy: plantAwareCopy({ ...vomitCopyForPlant() }) })
+    const after = run.afterRead!(PLANT_ANALYSIS, null)
+    assertEquals(after.flags, [PLANT_FLAG])
+    assertStrictEquals(after.copy.contextual('Pixel', after.flags), buildCatPlantReadText('Pixel'))
+    // No plant: no flag, and nothing said about plants.
+    const none = run.afterRead!(cleanParsedForPlant(), { contents: ['foam'] })
+    assertEquals(none.flags, [])
+    assertEquals(/plant|lil(y|ies)/i.test(none.copy.monitor('Pixel')), false)
+  }
+  const dog = withPlantRule('dog', { flags: [], copy: vomitCopyForPlant() }).afterRead!(PLANT_ANALYSIS, null)
+  assertEquals(dog.flags, [])
+  assertStrictEquals(dog.copy.monitor('Rex'), buildDogPlantReadText('Rex'))
+})
+
+Deno.test('plant · the hook keeps the words the pipeline hands it (a late raise), and opts its additions in short of a complete read', () => {
+  // B5: the late pass may hold louder words than this run began with; the hook never swaps them back.
+  const late = plantAwareCopy({ ...vomitCopyForPlant(), contextual: () => 'LATE CALL NOW' })
+  for (const species of ['cat', 'other']) {
+    const run = withPlantRule(species, { flags: ['concurrent_lethargy'], copy: vomitCopyForPlant() })
+    assertStrictEquals(run.addsOnIncompleteRead, true)
+    assertStrictEquals(run.afterRead!(PLANT_ANALYSIS, null, late).copy, late)
+    assertStrictEquals(run.afterRead!(cleanParsedForPlant(), null, late).copy, late)
+  }
+  const dog = withPlantRule('dog', { flags: [], copy: vomitCopyForPlant() }).afterRead!(PLANT_ANALYSIS, null, late)
+  assertStrictEquals(dog.copy.contextual, late.contextual)
+  assertStrictEquals(dog.copy.monitor('Rex'), buildDogPlantReadText('Rex'))
+})
+
+Deno.test('plant · the flag forces worth_a_call through the floor (call today under the map)', () => {
+  assertStrictEquals(
+    applyEscalationFloor({ modelRecommendation: 'monitor', appearsToShowVomit: true, hasPhoto: true, visualFlags: [], contextualFlags: [PLANT_FLAG] }),
+    'worth_a_call',
+  )
+})
+
+Deno.test('plant · beside another reason: that reason\'s words lead, the lily sentences follow, nothing is lost', () => {
+  const copy = plantAwareCopy(vomitCopyForPlant())
+  const both = copy.contextual('Pixel', ['repeated_vomiting', PLANT_FLAG])
+  assertStrictEquals(both, `${buildContextualReadText('Pixel', ['repeated_vomiting'])} ${buildCatPlantCompanion('Pixel')}`)
+  // A stored plant flag alone on a later run (capped, floor-only) never borrows another flag's sentence.
+  assertEquals(/low on energy|thrown up/.test(copy.contextual('Pixel', [PLANT_FLAG])), false)
+  // A floor sign in the photo leads with its own clock.
+  const photo = copy.contextualWithPhotoFinding!('Pixel', [PLANT_FLAG], ['suspected_foreign_material'])
+  assertEquals(photo.startsWith("I can see something that doesn't look like food in this photo. That's worth a call to your vet today."), true, photo)
+  assertEquals(photo.endsWith(buildCatPlantCompanion('Pixel')), true, photo)
+  // Beside the model's own call alone (no floor sign), the plant read stands whole and keeps "today" (B2).
+  assertStrictEquals(copy.contextualWithPhotoFinding!('Pixel', [PLANT_FLAG], []), buildCatPlantReadText('Pixel'))
+  // A plant neighbour refuses "may wait" on the reads around it (B6).
+  assertEquals(NEIGHBOUR_REFUSING_FLAGS.includes(PLANT_FLAG), true)
+  // Without the flag the wrapper is the base copy, word for word.
+  assertStrictEquals(copy.contextual('Pixel', ['repeated_vomiting']), buildContextualReadText('Pixel', ['repeated_vomiting']))
+})
+
+function vomitCopyForPlant() {
+  return {
+    contextual: (p: string, f: VFlag[]) => buildContextualReadText(p, f),
+    photoUnreadable: () => 'UNREADABLE',
+    monitor: (p: string) => `MONITOR ${p}`,
+    visualFlagFallback: buildVisualFlagReadText,
+    noFlag: () => 'NOFLAG',
+    contextualWithPhotoFinding: (p: string, f: VFlag[], v: string[]) => `I can see ${v.join(',')} ${buildContextualReadText(p, f, true)}`,
+  }
+}

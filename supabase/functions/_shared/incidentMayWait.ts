@@ -74,7 +74,8 @@ export const WAIT_ALLOWED_FLAGS: Readonly<Record<string, readonly string[]>> = {
 }
 
 /** A neighbour carrying one of these is a call-now sign around the read (CUL-1611). */
-export const NEIGHBOUR_REFUSING_FLAGS: readonly string[] = ['concurrent_lethargy', 'feline_reduced_intake']
+// plant_material (CUL-1782): a neighbour whose read says call now if a lily was possible.
+export const NEIGHBOUR_REFUSING_FLAGS: readonly string[] = ['concurrent_lethargy', 'feline_reduced_intake', 'plant_material']
 
 /** Colours that may be blood, or say nothing (PR-27b's B3 plus decision (b)). */
 export const VOMIT_WAIT_BLOCKING_COLOURS: readonly string[] = ['pink_red', 'dark_red', 'black_coffee_ground', 'mixed', 'unsure']
@@ -277,7 +278,19 @@ export function neighbourRefuses(n: MayWaitNeighbour): boolean {
   if (a.may_wait === false) return true
   if (payloadModelCalled(a.ai_raw_payload)) return true
   if (columnBlockers(a).length > 0) return true
+  if (vomitShowsPlant(n.eventType, a)) return true
   return columnBlockers(payloadAsColumns(n.eventType, a.ai_raw_payload)).length > 0
+}
+
+/** Plant in a vomit neighbour's contents, the owner's column or the model's payload (CUL-1782).
+ *  The flag alone misses a read from before the plant rule and an owner's hand-added plant, and
+ *  a lily may sit behind either. Every species: the neighbour row carries none, so it errs loud. */
+export function vomitShowsPlant(eventType: string, a: Record<string, unknown>): boolean {
+  if (eventType !== 'vomit') return false
+  const payload = a.ai_raw_payload
+  const fromPayload = payload && typeof payload === 'object' ? (payload as Record<string, unknown>).contents : null
+  return [a.contents, fromPayload].some((v) =>
+    Array.isArray(v) ? v.includes('grass_or_plant') : typeof v === 'string' && v.split(/[{},"\s]+/).includes('grass_or_plant'))
 }
 
 /** A rated meal in the week before `atMs`: the owner tracks intake. */
