@@ -360,6 +360,22 @@ describe('remove and the in-place Undo (§5.2, criterion 4)', () => {
     expect(v.queryByTestId('links-undo-l1')).toBeNull();
   });
 
+  it('the fold counts items, not Undo rows: remove from five shows All 4 and the Undo in view', async () => {
+    const five = Array.from({ length: 5 }, (_, i) => link({
+      id: `l${i}`, url: `${DRIVE}${i}`, created_at: new Date(2026, 11, 14, 8, i).toISOString(),
+    }));
+    mockRead.mockResolvedValue(five);
+    mockRemove.mockResolvedValue({ event_id: 'e1', source: 'link', url: `${DRIVE}1` });
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByText('All 5')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    mockRead.mockResolvedValue(five.filter((r) => r.id !== 'l1'));
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-remove')); });
+    await waitFor(() => expect(v.getByText('All 4')).toBeTruthy());
+    expect(v.getByTestId('links-undo-l1')).toBeTruthy();
+    expect(v.queryByTestId('link-card-l1')).toBeNull();
+  });
+
   it('the Undo stays until the owner leaves the record: unmount lapses it', async () => {
     const { dropCachedThumbnail } = jest.requireMock('../../lib/linkPreviewRun') as { dropCachedThumbnail: jest.Mock };
     mockRead.mockResolvedValue([link()]);
