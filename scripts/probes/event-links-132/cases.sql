@@ -182,7 +182,9 @@ SELECT probe('A a space', 'authenticated', :A, ins(:'new', :'ea1', :'a1', 'link'
 SELECT probe('A a newline', 'authenticated', :A, ins(:'new', :'ea1', :'a1', 'link', E'https://example.com/a\nb'), '23514');
 SELECT probe('A a tab in the host', 'authenticated', :A, ins(:'new', :'ea1', :'a1', 'link', E'https://exa\tmple.com/'), '23514');
 SELECT probe('A a leading space', 'authenticated', :A, ins(:'new', :'ea1', :'a1', 'link', ' https://example.com/'), '23514');
-SELECT probe('A a NUL-free control character', 'authenticated', :A, ins(:'new', :'ea1', :'a1', 'link', E'https://example.com/\x01'), '23514');
+SELECT probe('A a backslash in the host (a host-confusion trick)', 'authenticated', :A, ins(:'new', :'ea1', :'a1', 'link', E'https://evil.example\\@drive.google.com/'), '23514');
+SELECT probe('A a port that is not a number', 'authenticated', :A, ins(:'new', :'ea1', :'a1', 'link', 'https://example.com:abc/'), '23514');
+SELECT probe('A a mixed-case scheme', 'authenticated', :A, ins(:'new', :'ea1', :'a1', 'link', 'hTTpS://example.com/'), 'ok:1');
 SELECT probe('A a live link with no address', 'authenticated', :A, ins(:'new', :'ea1', :'a1', 'link', NULL), '23514');
 SELECT probe('A an empty address', 'authenticated', :A, ins(:'new', :'ea1', :'a1', 'link', ''), '23514');
 SELECT probe('A a bad address by update', 'authenticated', :A,

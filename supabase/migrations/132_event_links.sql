@@ -45,15 +45,15 @@
 --
 -- THE ADDRESS PATTERN (spec §3.2; lib/linkAddress.ts, Links PR-03a, CUL-3181)
 -- ------------------------------------------------------------
---   ^https?://  then an authority that is not empty, holds no '@' (no user@
---   part), no space and no control character, and does not open with ':'; then
---   optionally a path, query or fragment holding no space or control character.
---   Case-insensitive. At most 2,048 characters.
--- A bare host ("drive.google.com/...") is given https:// by the phone before
--- it is stored; the database only ever holds the full form. This is the ONE
--- pattern: lib/linkAddress.ts must accept exactly what this CHECK accepts
--- (criterion 7). Change one, change both.
---
+-- LINK_ADDRESS_PATTERN, carried VERBATIM under `~` with the 2,048-character
+-- cap; guards/linkAddressPattern.test.ts (PR-03a) fails the build if the two
+-- drift. In words: http or https in any case; an authority that is not empty
+-- and holds no '@' (no user@ part), no ':' but a numeric port, no backslash, no
+-- space, tab, CR or LF; then optionally a path, query or fragment holding no
+-- space, tab, CR or LF. A bare host ("drive.google.com/...") is given https://
+-- by the phone before it is stored; the database only ever holds the full
+-- form. Change the pattern in lib/linkAddress.ts and here together.
+
 -- THE GUARD (public.enforce_event_link_write, the 105 shape)
 -- ------------------------------------------------------------
 --   UPDATE  id, event_id, pet_id and source are frozen, compared with OLD before
@@ -114,7 +114,9 @@
 --     uncommitted insert. The next write to that link removes it; the phones
 --     scrub it on their next sync (spec §7.3). Trigger: rare (timing).
 --   * The address check is a shape, not a destination: a well-formed address
---     to any host is accepted. What a link opens is the host's business
+--     to any host is accepted. The shared pattern refuses space, tab, CR and LF
+--     but not other control or Unicode space characters; the phone's field
+--     trims a paste and the host decides what such an address opens. What a link opens is the host's business
 --     (spec §5.4, G10); T-5 shows the real host on the card.
 --   * The primary key is frozen, so a stale phone cannot rename a row; an id
 --     another account already holds lands on that row's conflict, where RLS
@@ -172,7 +174,7 @@ CREATE TABLE public.event_links (
       (url IS NOT NULL) = (deleted_at IS NULL)
       AND (url IS NULL OR (
         char_length(url) <= 2048
-        AND url ~* '^https?://[^/?#@:[:space:][:cntrl:]][^/?#@[:space:][:cntrl:]]*([/?#][^[:space:][:cntrl:]]*)?$'
+        AND url ~ '^[Hh][Tt][Tt][Pp]([Ss])?://[^ \t\r\n/?#@:\\]+(:[0-9]{1,5})?([/?#][^ \t\r\n]*)?$'
       ))
     )
   ),
