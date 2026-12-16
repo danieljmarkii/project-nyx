@@ -267,20 +267,24 @@ const VISIT_FORM_INTAKE: readonly string[] = ['all', 'most', 'some'];
 
 /**
  * Whether this log's type takes a read of its own (a photo read) or a floor re-check that
- * can turn it into a call (lib/incidentFloorQueue.ts). On such a log `none` is a read STILL
- * OWED, never "no read expected": a photoless vomit's floor runs on the server after the
- * add, and may land worth a call (the adversarial pass on CUL-3190). A meal's re-check is
- * about OTHER logs, and its own rating is G9's allowlist above.
+ * can turn it into a call (lib/incidentFloorQueue.ts). On such a log the toast NEVER names
+ * a visit, whatever the copy on this phone says today (Team call, Dr. Chen, 2026-12-16, at
+ * the two-pass cap on CUL-3190, the louder of the options): a read can still land after the
+ * add, and not only its own. A calm vomit is re-floored on the server when a lethargy, a
+ * refused cat meal or a second vomit is logged near it, under the neighbour's marker, so no
+ * fact on this phone can say the verdict is final. The History form names no day, so the
+ * cost is a less specific sentence, never a quieter one. A meal's re-check is about OTHER
+ * logs; its own rating is G9's allowlist above.
  */
 export function readOwedOn(eventType: string): boolean {
   if (eventTintCategory(eventType) === 'meal') return false;
   return hasPerIncidentRead(eventType) || owesFloorCheck(eventType);
 }
 
-/** The toast may name a visit only over a finished calm read, or on a log no read is owed on. */
+/** The toast may name a visit only on a log no read is owed on, and only when no verdict on it says otherwise. */
 function readAllowsVisitForm(eventType: string, readState: ReadState): boolean {
-  if (readState === 'calm') return true;
-  return readState === 'none' && !readOwedOn(eventType);
+  if (readOwedOn(eventType)) return false;
+  return readState === 'none' || readState === 'calm';
 }
 
 export interface VisitToastFacts {
