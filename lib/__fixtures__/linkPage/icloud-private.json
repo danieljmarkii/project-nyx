@@ -1,0 +1,24 @@
+{
+  "name": "icloud-private",
+  "provenance": "synthetic",
+  "note": "Synthetic, shaped on the host's documented answer. PR-03b's R-b replaces it with the phone's own recording. A link whose sharing was stopped goes to Apple's sign-in.",
+  "address": "https://www.icloud.com/photos/#0aBcDeFgHiJkLmN",
+  "read": "page",
+  "expect": {
+    "hostName": "iCloud",
+    "mark": "iC",
+    "previewStatus": "private",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://www.icloud.com/photos/",
+      "status": 302,
+      "location": "https://idmsa.apple.com/appleauth/auth/signin",
+      "contentType": "text/html",
+      "body": ""
+    }
+  ]
+}

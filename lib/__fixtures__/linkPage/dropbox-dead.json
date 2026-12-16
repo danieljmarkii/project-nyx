@@ -1,0 +1,23 @@
+{
+  "name": "dropbox-dead",
+  "provenance": "captured",
+  "note": "Captured 2026-12-16 from a cloud container with an iPhone user agent, trimmed to the tags the parser reads. PR-03b's R-b replaces it with the phone's own recording. A dead link: no og tags, and a <title> that must never title a file host's card.",
+  "address": "https://www.dropbox.com/scl/fi/abcdefghijk/IMG_4821.MOV?rlkey=zzz&dl=0",
+  "read": "page",
+  "expect": {
+    "hostName": "Dropbox",
+    "mark": "Db",
+    "previewStatus": "none",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://www.dropbox.com/scl/fi/abcdefghijk/IMG_4821.MOV?rlkey=zzz&dl=0",
+      "status": 200,
+      "contentType": "text/html; charset=utf-8",
+      "body": "<!doctype html><html><head><meta charset=\"utf-8\" /><meta content=\"noindex, nofollow, noimageindex\" name=\"robots\" /><title>Dropbox - Invalid Link - Simplify your life</title></head><body></body></html>"
+    }
+  ]
+}

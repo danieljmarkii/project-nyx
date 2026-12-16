@@ -1,0 +1,23 @@
+{
+  "name": "interstitial-bot-check",
+  "provenance": "synthetic",
+  "note": "Synthetic, from the code review's probe. A bot check served in place of the page never titles a card.",
+  "address": "https://www.example-vet-blog.com/posts/1",
+  "read": "page",
+  "answers": [
+    {
+      "address": "https://www.example-vet-blog.com/posts/1",
+      "status": 200,
+      "contentType": "text/html",
+      "body": "<!doctype html><html><head><title>Just a moment...</title></head><body></body></html>"
+    }
+  ],
+  "expect": {
+    "hostName": "example-vet-blog.com",
+    "mark": "↗",
+    "previewStatus": "none",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  }
+}

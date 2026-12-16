@@ -1,0 +1,23 @@
+{
+  "name": "lookalike-drive",
+  "provenance": "synthetic",
+  "note": "A look-alike host draws the generic tile and its real host, never Drive's mark, whatever the page claims. A file-name title on a non-file host proves nothing, so the kind stays unknown.",
+  "address": "https://drive.google.com.evil.example/file/d/1abc/view",
+  "read": "page",
+  "expect": {
+    "hostName": "drive.google.com.evil.example",
+    "mark": "↗",
+    "previewStatus": "ok",
+    "title": "IMG_4821.MOV",
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://drive.google.com.evil.example/file/d/1abc/view",
+      "status": 200,
+      "contentType": "text/html",
+      "body": "<!doctype html><html><head><meta property=\"og:title\" content=\"IMG_4821.MOV\"><meta property=\"og:site_name\" content=\"Google Drive\"></head><body></body></html>"
+    }
+  ]
+}

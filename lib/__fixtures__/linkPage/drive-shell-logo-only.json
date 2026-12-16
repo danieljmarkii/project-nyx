@@ -1,0 +1,23 @@
+{
+  "name": "drive-shell-logo-only",
+  "provenance": "synthetic",
+  "note": "Synthetic, from the code review's probe. A file host's page with a logo and no file title is its shell, not a preview.",
+  "address": "https://drive.google.com/file/d/1abcdefghijklmnop/view",
+  "read": "page",
+  "answers": [
+    {
+      "address": "https://drive.google.com/file/d/1abcdefghijklmnop/view",
+      "status": 200,
+      "contentType": "text/html",
+      "body": "<!doctype html><html><head><meta property=\"og:image\" content=\"https://ssl.gstatic.com/docs/doclist/images/drive_2022q3_32dp.png\"></head><body></body></html>"
+    }
+  ],
+  "expect": {
+    "hostName": "Google Drive",
+    "mark": "D",
+    "previewStatus": "none",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  }
+}

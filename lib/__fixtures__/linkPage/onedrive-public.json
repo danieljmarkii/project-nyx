@@ -1,0 +1,30 @@
+{
+  "name": "onedrive-public",
+  "provenance": "synthetic",
+  "note": "Synthetic, shaped on the host's documented answer. PR-03b's R-b replaces it with the phone's own recording.",
+  "address": "https://1drv.ms/v/c/abc123/EbNyx0",
+  "read": "page",
+  "expect": {
+    "hostName": "OneDrive",
+    "mark": "O",
+    "previewStatus": "ok",
+    "title": "clip_0412.mp4",
+    "imageUrl": "https://onedrive.live.com/thumb/abc123?width=800",
+    "kind": "video"
+  },
+  "answers": [
+    {
+      "address": "https://1drv.ms/v/c/abc123/EbNyx0",
+      "status": 301,
+      "location": "https://onedrive.live.com/?redeem=aHR0cHM6Ly8xZHJ2",
+      "contentType": "text/html",
+      "body": ""
+    },
+    {
+      "address": "https://onedrive.live.com/?redeem=aHR0cHM6Ly8xZHJ2",
+      "status": 200,
+      "contentType": "text/html",
+      "body": "<!doctype html><html><head><meta property=\"og:title\" content=\"clip_0412.mp4\"><meta property=\"og:image\" content=\"/thumb/abc123?width=800\"><title>Microsoft OneDrive</title></head><body></body></html>"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "oversize",
+  "provenance": "synthetic",
+  "note": "The reader stopped at 512 KB: a killed request is the host card.",
+  "address": "https://www.example-vet-blog.com/posts/reverse-sneezing",
+  "read": "page",
+  "expect": {
+    "hostName": "example-vet-blog.com",
+    "mark": "↗",
+    "previewStatus": "none",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://www.example-vet-blog.com/posts/reverse-sneezing",
+      "status": 200,
+      "contentType": "text/html",
+      "body": "<!doctype html><html><head><meta property=\"og:title\" content=\"Too big to trust\"></head><body></body></html>",
+      "truncated": true
+    }
+  ]
+}
