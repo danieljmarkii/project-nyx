@@ -40,6 +40,7 @@ import { LIVE_EVENT_LINK_FROM_SQL, LIVE_EVENT_LINK_SQL } from './liveClips';
 import { readCopies } from './readCopy';
 import { readStateOf, type ReadState } from './readState';
 import { dayKeyFromIndex, localDayIndexOf, toLocalDayKey } from './utils';
+import { readVetVisitsHome } from './vetVisits';
 import { readLatestVisitBefore } from './visitWindow';
 
 /** With no in-clinic visit before today, the block reaches back this many days (§2.3). */
@@ -267,7 +268,7 @@ export interface VisitToastFacts {
   log: { occurred_at: string; event_type: string; intake_rating: string | null };
   item: { created_at: string };
   readState: ReadState;
-  /** The pet's soonest live booking on or after today, or null. */
+  /** The pet's soonest live booking on or after today (`readVetVisitsHome`'s *next*), or null. */
   bookingAt: string | null;
 }
 
@@ -324,15 +325,13 @@ export async function readVisitToastSentence(itemId: string, now: Date = new Dat
       [itemId],
     );
     if (!row) return VISIT_TOAST_HISTORY;
-    const [window, copies, photos, bookings] = await Promise.all([
+    const [window, copies, photos, visits] = await Promise.all([
       readVisitClipWindow(row.pet_id, now),
       readCopies([row.event_id]),
       db.getAllAsync<{ id: string }>('SELECT id FROM event_attachments WHERE event_id = ? LIMIT 1', [row.event_id]),
-      db.getAllAsync<{ scheduled_at: string }>(
-        `SELECT scheduled_at FROM vet_appointments
-          WHERE pet_id = ? AND deleted_at IS NULL AND cancelled_at IS NULL AND vet_visit_id IS NULL`,
-        [row.pet_id],
-      ),
+      // The soonest live booking on or after today, through the one reader of bookings, so
+      // "live" and "upcoming" mean here what they mean on the vet page (C-40 inside it).
+      readVetVisitsHome(row.pet_id, now),
     ]);
     // `readingOff: false`: an owner's no to photo reading reads as a read still owed, which
     // takes the History form. The louder of the two (G9's team call).
@@ -344,22 +343,11 @@ export async function readVisitToastSentence(itemId: string, now: Date = new Dat
       readingOff: false,
     });
     return visitToastSentence(
-      { window, log: row, item: row, readState, bookingAt: soonestBooking(bookings.map((b) => b.scheduled_at), now) },
+      { window, log: row, item: row, readState, bookingAt: visits.next?.scheduledAt ?? null },
       now,
     );
   } catch (e) {
     console.warn('[visit-clips] toast read failed:', e);
     return VISIT_TOAST_HISTORY;
   }
-}
-
-/** The soonest booking on or after today's local day, parsed, never compared as text (C-40). */
-export function soonestBooking(scheduled: readonly string[], now: Date = new Date()): string | null {
-  let best: { at: string; ms: number } | null = null;
-  for (const at of scheduled) {
-    const ms = Date.parse(at);
-    if (!Number.isFinite(ms) || localDayDelta(new Date(ms), now) < 0) continue;
-    if (best === null || ms < best.ms) best = { at, ms };
-  }
-  return best?.at ?? null;
 }
