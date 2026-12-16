@@ -12,12 +12,12 @@
 
 export const LINK_ADDRESS_MAX = 2048;
 
-// scheme · authority (no user@, no backslash, no space or control character,
-// an optional numeric port) · then an optional path, query or fragment with no
-// space or control character. `\x01-\x20` starts at 1 because Postgres text can
-// never hold a NUL; JS refuses one in `matchesLinkAddressRule` below.
+// scheme · authority (no user@, no backslash, no space, tab or line break, an
+// optional numeric port) · then an optional path, query or fragment with none
+// of those. This exact text is migration 132's CHECK on `event_links.url`
+// (PR-01); change one and the guard reds until the other matches.
 export const LINK_ADDRESS_PATTERN =
-  '^[Hh][Tt][Tt][Pp]([Ss])?://[^\\x01-\\x20\\x7f/?#@:\\\\]+(:[0-9]{1,5})?([/?#][^\\x01-\\x20\\x7f]*)?$';
+  '^[Hh][Tt][Tt][Pp]([Ss])?://[^ \\t\\r\\n/?#@:\\\\]+(:[0-9]{1,5})?([/?#][^ \\t\\r\\n]*)?$';
 
 const ADDRESS_RE = new RegExp(LINK_ADDRESS_PATTERN);
 

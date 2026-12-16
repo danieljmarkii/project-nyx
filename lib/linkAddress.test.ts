@@ -164,15 +164,20 @@ describe('review probes', () => {
     expect(isReadableAddress('https://xn--bcher-kva.example/a')).toBe(true);
   });
 
-  it.each([
-    'https://a.com\u0000/x',
-    'https://a.com/\u000bx',
-    'https://a.com/\u007f',
-    'https://a.com/\ud800x',
-    'https://a.com/x\udc00',
-  ])('the database rule refuses a control character or lone surrogate in %j', (address) => {
-    expect(matchesLinkAddressRule(address)).toBe(false);
-    expect(checkLinkAddress(address).ok).toBe(false);
+  it.each(['https://a.com\u0000/x', 'https://a.com/\ud800x', 'https://a.com/x\udc00'])(
+    'the rule refuses what Postgres text cannot hold, a NUL or a lone surrogate: %j',
+    (address) => {
+      expect(matchesLinkAddressRule(address)).toBe(false);
+      expect(checkLinkAddress(address).ok).toBe(false);
+    },
+  );
+
+  // Other control characters match the pattern on both sides alike (Postgres 16
+  // agreed); they store, and the reader never requests their host. The pattern
+  // is migration 132's literal, so it is not tightened here alone.
+  it('judges another control character the same way the database does', () => {
+    expect(matchesLinkAddressRule('https://a.com/\u000bx')).toBe(true);
+    expect(isReadableAddress('https://a\u000b.com/x')).toBe(false);
   });
 
   it('keeps a real emoji in a path', () => {
