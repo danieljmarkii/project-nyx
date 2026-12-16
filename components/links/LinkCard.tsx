@@ -245,7 +245,6 @@ const styles = StyleSheet.create({
     minHeight: theme.hitTarget,
     justifyContent: 'center',
     marginLeft: theme.space2 + MARK + theme.space2,
-    marginTop: -theme.space1,
   },
   nameItText: {
     ...textStyles.caption,

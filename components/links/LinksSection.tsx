@@ -3,7 +3,7 @@
 //
 // THE GATE IS `LinksSlot`. With the `links` flag off it renders null and mounts nothing
 // beneath it, so no clipboard call, no fetch, no AppState listener and no `event_links`
-// read runs (criterion 8; `LinksSlot.flagOff.test.tsx` proves the zero). Every side effect
+// read runs (criterion 8; `app/event/linksFlagOff.test.tsx` proves the zero). Every side effect
 // of the feature lives under `LinksSection`, never in the screen that holds the slot.
 //
 // WHAT IT DOES
@@ -27,7 +27,6 @@ import { Alert, AppState, Linking, Pressable, StyleSheet, View, type HostInstanc
 import { colorRoles, textStyles, theme } from '../../constants/theme';
 import { useLinksOn } from '../../hooks/useLinksOn';
 import { focusAccessibility } from '../../lib/a11yFocus';
-import { clipDisplayName } from '../../lib/clipName';
 import {
   addEventLink,
   removeEventLink,
@@ -98,7 +97,9 @@ type Slot = { kind: 'card'; item: LiveEventLink; card: LinkCardModel } | { kind:
 const TOAST_AFTER_SHEET_MS = theme.durationSlow;
 
 const ADD_FAILED_LINE = 'That link wasn’t saved. Try again.';
-const UNDO_FAILED_LINE = 'That log was removed, so the link can’t come back to it.';
+const REMOVE_FAILED_LINE = 'That link wasn’t removed. Try again.';
+const UNDO_FAILED_LINE = 'That link didn’t come back. Try Undo again.';
+const COPY_FAILED_LINE = 'Couldn’t copy that link.';
 const LOAD_FAILED_LINE = 'Couldn’t load the videos and links on this log.';
 const COPIED_LINE = 'Link copied.';
 
@@ -123,6 +124,9 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
   const undosRef = useRef<UndoEntry[]>([]);
   undosRef.current = undos;
   const focusUndo = useRef<string | null>(null);
+  // Counts every lapse, so a Remove that was still writing when the owner left the record
+  // knows its Undo lapsed too and never brings back a stale row (BRK-6).
+  const lapses = useRef(0);
   const undoNodes = useRef(new Map<string, HostInstance>());
 
   const load = useCallback(async () => {
@@ -154,6 +158,7 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
   // The Undo lapses when the owner leaves the record (blur or unmount) or the app goes to the
   // background. A lapsed link's cached thumbnail goes with it; a phone clip's file is PR-13's.
   const lapseUndos = useCallback(() => {
+    lapses.current += 1;
     const lapsing = undosRef.current;
     if (lapsing.length === 0) return;
     for (const u of lapsing) dropCachedThumbnail(u.removedId);
@@ -187,59 +192,85 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
   const cards = (items ?? []).map((item) => ({ item, card: linkCardModel(item, note) }));
   const cardById = new Map(cards.map((c) => [c.card.id, c]));
 
-  async function handleAdd(address: string, read: LinkRead) {
-    setAsk(null);
+  /** True when the row landed. The sheet stays up, holding the paste, until it has. */
+  async function handleAdd(address: string, read: LinkRead): Promise<boolean> {
     let id: string;
     try {
       id = await addEventLink({ eventId, address });
     } catch {
       Alert.alert(ADD_FAILED_LINE);
-      return;
+      return false;
     }
+    if (mounted.current) setAsk(null);
     commitRoutine();
     useSnackbarStore.getState().show({ message: ADDED_TOAST_HISTORY }, { delayMs: TOAST_AFTER_SHEET_MS });
-    if (!mounted.current) return;
-    setReading((s) => new Set(s).add(id));
-    setDeveloping((s) => new Set(s).add(id));
-    await load();
-    try {
-      const applied = await applyLinkRead(id, read, { thumbnail: RICH_LINK_CARD_ON });
-      if (!mounted.current || !applied) return;
-      if (applied.offline) setOffline((s) => new Set(s).add(id));
-      if (applied.thumbUri) setThumbs((t) => ({ ...t, [id]: applied.thumbUri }));
-    } catch {
-      // The row is saved; a preview that could not be written leaves the host card (criterion 3).
-    } finally {
-      if (mounted.current) {
-        setReading((s) => without(s, id));
-        void load();
-      }
+    // The read's answer is written whether or not the owner is still here: the row must not
+    // stay `pending` because the record was left (applyLinkRead needs no component).
+    const applying = applyLinkRead(id, read, { thumbnail: RICH_LINK_CARD_ON });
+    if (mounted.current) {
+      // A card added past the fold opens the list, so it never lands hidden behind All N.
+      setExpanded(true);
+      setReading((s) => new Set(s).add(id));
+      setDeveloping((s) => new Set(s).add(id));
+      void load();
     }
+    void (async () => {
+      try {
+        const applied = await applying;
+        if (!mounted.current || !applied) return;
+        if (applied.offline) setOffline((s) => new Set(s).add(id));
+        if (applied.thumbUri) setThumbs((t) => ({ ...t, [id]: applied.thumbUri }));
+      } catch {
+        // The row is saved; a preview that could not be written leaves the host card (criterion 3).
+      } finally {
+        if (mounted.current) {
+          setReading((s) => without(s, id));
+          void load();
+        }
+      }
+    })();
+    return true;
   }
 
   async function handleRemove(entry: { item: LiveEventLink; card: LinkCardModel }) {
-    let held: HeldEventLink | null = null;
+    const lapsesAtTap = lapses.current;
+    let held: HeldEventLink | null;
     try {
       held = await removeEventLink(entry.card.id);
     } catch {
-      held = null;
+      Alert.alert(REMOVE_FAILED_LINE);
+      return;
     }
-    if (held) {
+    if (held && lapses.current === lapsesAtTap && mounted.current) {
       const undo: UndoEntry = { removedId: entry.card.id, createdAt: entry.item.created_at, held, card: entry.card };
       focusUndo.current = entry.card.id;
-      setUndos((u) => [...u, undo]);
+      undosRef.current = [...undosRef.current, undo];
+      setUndos(undosRef.current);
+    } else if (held) {
+      // The owner left while it was removed: its Undo has already lapsed.
+      dropCachedThumbnail(entry.card.id);
     }
-    await load();
+    if (mounted.current) await load();
   }
 
   async function handleUndo(entry: UndoEntry) {
-    setUndos((u) => u.filter((x) => x.removedId !== entry.removedId));
-    dropCachedThumbnail(entry.removedId);
+    // The cap holds on the way back too (§2.1): an item added after the remove may have
+    // filled the log.
+    if (!mayAddMore(liveCount)) {
+      Alert.alert(LINKS_CAP_LINE);
+      return;
+    }
     try {
       await undoRemoveEventLink(entry.held);
     } catch {
+      // The row stays, still holding the link: the owner can try again.
       Alert.alert(UNDO_FAILED_LINE);
+      return;
     }
+    dropCachedThumbnail(entry.removedId);
+    undosRef.current = undosRef.current.filter((x) => x.removedId !== entry.removedId);
+    if (!mounted.current) return;
+    setUndos(undosRef.current);
     await load();
   }
 
@@ -269,23 +300,25 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
     else if (key === 'copy' && entry.card.address) {
       Clipboard.setStringAsync(entry.card.address)
         .then(() => useSnackbarStore.getState().show({ message: COPIED_LINE }, { delayMs: TOAST_AFTER_SHEET_MS }))
-        .catch(() => undefined);
+        .catch(() => Alert.alert(COPY_FAILED_LINE));
     } else if (key === 'remove') void handleRemove(entry);
   }
 
+  const removing = new Set(undos.map((u) => u.removedId));
   const slots: Slot[] = [
-    ...cards.map((c): Slot => ({ kind: 'card', ...c })),
+    // A removed card's slot is its Undo row, never both, even for the frame before the re-read.
+    ...cards.filter((c) => !removing.has(c.card.id)).map((c): Slot => ({ kind: 'card', ...c })),
     ...undos.map((entry): Slot => ({ kind: 'undo', entry })),
   ].sort((a, b) => {
     const at = a.kind === 'card' ? a.item.created_at : a.entry.createdAt;
     const bt = b.kind === 'card' ? b.item.created_at : b.entry.createdAt;
     return Date.parse(at) - Date.parse(bt);
   });
-  const folded = !expanded && slots.length > LINKS_SHOWN_BEFORE_ALL;
+  // The fold counts items, as All N does; an Undo row is shown wherever it falls.
+  const folded = !expanded && liveCount > LINKS_SHOWN_BEFORE_ALL;
   const shown = folded ? slots.slice(0, LINKS_SHOWN_BEFORE_ALL) : slots;
 
   const liveAddresses = (items ?? []).filter((i) => i.source === 'link' && i.url).map((i) => i.url as string);
-  const previewName = clipDisplayName({ source: 'link', label: null, note, title: null, address: null, kind: null }).text;
   const askedEntry = ask && ask.kind !== 'add' ? cardById.get(ask.id) : undefined;
 
   function renderDoor() {
@@ -392,9 +425,9 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
           <AddLinkSheet
             key="add"
             liveAddresses={liveAddresses}
-            previewName={previewName}
+            note={note}
             onCancel={() => setAsk(null)}
-            onAdd={(address, read) => { void handleAdd(address, read); }}
+            onAdd={handleAdd}
           />
         ) : ask?.kind === 'menu' && askedEntry ? (
           <LinkMenuSheet

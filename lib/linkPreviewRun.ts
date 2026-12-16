@@ -18,6 +18,7 @@
 
 import { File } from 'expo-file-system';
 
+import { getDb } from './db';
 import { updateEventLink } from './eventLinks';
 import { linkHostFor } from './linkHosts';
 import type { LinkPreview } from './linkPage';
@@ -43,6 +44,15 @@ export interface AppliedRead {
   offline: boolean;
   /** A cached thumbnail, when the preview was ok and the rich card is on. */
   thumbUri: string | null;
+}
+
+/** Whether the row is still live: a link removed while its read was in flight gets no thumbnail. */
+async function stillLive(rowId: string): Promise<boolean> {
+  const row = await getDb().getFirstAsync<{ id: string }>(
+    'SELECT id FROM event_links WHERE id = ? AND deleted_at IS NULL',
+    [rowId],
+  );
+  return row !== null;
 }
 
 function sessionEnded(epoch: number): boolean {
@@ -83,10 +93,16 @@ export async function applyLinkRead(
   if (!opts.thumbnail || preview.status !== 'ok' || !preview.imageUrl) {
     return { preview, offline, thumbUri: null };
   }
+  if (!(await stillLive(rowId))) return { preview, offline, thumbUri: null };
   const thumb = await readLinkThumbnail(preview.imageUrl, rowId);
   if (sessionEnded(read.epoch)) {
     if (thumb.uri) deleteQuietly(thumb.uri);
     return null;
+  }
+  // Removed while the image was read: no file outlives the row that named it.
+  if (thumb.uri && !(await stillLive(rowId))) {
+    deleteQuietly(thumb.uri);
+    return { preview, offline, thumbUri: null };
   }
   return { preview, offline, thumbUri: thumb.uri };
 }

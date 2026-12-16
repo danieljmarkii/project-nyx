@@ -115,9 +115,10 @@ export function addedDaySpoken(createdAt: string, now: Date = new Date()): strin
 }
 
 /**
- * The address as the menu's header shows it: the host and the path's first and last
- * pieces, the middle elided (`drive.google.com/file/d/…/view`). Never the query or the
- * fragment, which is where a sharing key usually rides.
+ * The address as the menu's header shows it: the host, and the path's first piece only when it
+ * is a short plain word (`file`, `s`, `watch`), then an ellipsis. Never an id, a hash, the query
+ * or the fragment: on Vimeo, YouTube or a share host, the path IS the key to the video (§6), so
+ * nothing past the first plain word is drawn (`drive.google.com/file/…`, `vimeo.com/…`).
  */
 export function shortAddress(address: string): string | null {
   const host = linkAddressHost(address);
@@ -127,9 +128,9 @@ export function shortAddress(address: string): string | null {
   const path = slash === -1 || rest[slash] !== '/' ? '' : rest.slice(slash).split(/[?#]/, 1)[0];
   const parts = path.split('/').filter((p) => p.length > 0);
   const bare = host.replace(/^www\./, '');
-  if (parts.length === 0) return bare;
-  if (parts.length <= 2) return `${bare}/${parts.join('/')}`;
-  return `${bare}/${parts[0]}/${parts[1]}/…/${parts[parts.length - 1]}`;
+  const hasMore = parts.length > 0 || slash !== -1;
+  if (parts.length > 0 && /^[a-z]{1,8}$/.test(parts[0]) && parts.length > 1) return `${bare}/${parts[0]}/…`;
+  return hasMore ? `${bare}/…` : bare;
 }
 
 export type LinkCardKind = 'link' | 'clip_here' | 'clip_elsewhere';

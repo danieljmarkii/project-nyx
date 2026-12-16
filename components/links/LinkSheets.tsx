@@ -20,7 +20,8 @@ import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 
 import { colorRoles, textStyles, theme } from '../../constants/theme';
 import { checkLinkAddress, LINK_ADDRESS_REFUSAL_COPY } from '../../lib/linkAddress';
-import { linkHostFor } from '../../lib/linkHosts';
+import { clipDisplayName } from '../../lib/clipName';
+import { kindFromAddress, linkHostFor } from '../../lib/linkHosts';
 import {
   ADD_LINK_BUTTON,
   ADD_SHEET_HELP,
@@ -53,14 +54,20 @@ function useBottomInset(): number {
 interface AddProps {
   /** The live addresses already on this log: a duplicate is refused with one line. */
   liveAddresses: readonly string[];
-  /** The name the card will carry (the log's note opening, §5.1), shown in the preview. */
-  previewName: string;
+  /** The log's note: the name the card will carry leads with it (§5.1). */
+  note: string | null;
   onCancel: () => void;
-  /** The checked address and the read already running for it. Never waits on the read. */
-  onAdd: (address: string, read: LinkRead) => void;
+  /**
+   * The checked address and the read already running for it. Never waits on the read.
+   * Resolves true once the row landed; false keeps the sheet up with the paste in it.
+   */
+  onAdd: (address: string, read: LinkRead) => Promise<boolean>;
 }
 
-export function AddLinkSheet({ liveAddresses, previewName, onCancel, onAdd }: AddProps) {
+/** A typed address settles before it is read: one request per link, not one per keystroke. */
+export const READ_SETTLE_MS = 400;
+
+export function AddLinkSheet({ liveAddresses, note, onCancel, onAdd }: AddProps) {
   const bottomInset = useBottomInset();
   const [value, setValue] = useState('');
   // null until the clipboard has answered: neither the paste button nor the how-to shows
@@ -90,16 +97,22 @@ export function AddLinkSheet({ liveAddresses, previewName, onCancel, onAdd }: Ad
       setPreview(null);
       return;
     }
-    const next = startLinkRead(address);
-    setRead(next);
+    setRead(null);
     setPreview(null);
     let live = true;
-    next.result.then((r) => { if (live) setPreview(r.preview); }).catch(() => undefined);
-    return () => { live = false; };
+    const timer = setTimeout(() => {
+      const next = startLinkRead(address);
+      setRead(next);
+      next.result.then((r) => { if (live) setPreview(r.preview); }).catch(() => undefined);
+    }, READ_SETTLE_MS);
+    return () => { live = false; clearTimeout(timer); };
   }, [address]);
 
   const refusal = !check.ok && check.reason !== 'empty' ? LINK_ADDRESS_REFUSAL_COPY[check.reason] : null;
   const host = address ? linkHostFor(address) : null;
+  const previewName = address
+    ? clipDisplayName({ source: 'link', label: null, note, title: null, address, kind: kindFromAddress(address) }).text
+    : null;
   const showPaste = clipboardHasUrl === true && Clipboard.isPasteButtonAvailable;
   const showHowTo = clipboardHasUrl === false && value.length === 0;
 
@@ -107,7 +120,9 @@ export function AddLinkSheet({ liveAddresses, previewName, onCancel, onAdd }: Ad
     if (!address || added.current) return;
     // Add is idempotent on the tap (§5.4): a second tap before the sheet leaves adds nothing.
     added.current = true;
-    onAdd(address, read && read.address === address ? read : startLinkRead(address));
+    onAdd(address, read && read.address === address ? read : startLinkRead(address))
+      .then((landed) => { if (!landed) added.current = false; })
+      .catch(() => { added.current = false; });
   }
 
   return (
