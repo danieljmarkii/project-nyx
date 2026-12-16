@@ -153,8 +153,8 @@ export function undoLink(d: FoodLinkDraft): FoodLinkDraft {
 }
 
 /** A preview landing for the link the draft still holds; a late read for a replaced address is dropped. */
-export function previewLanded(d: FoodLinkDraft, addedAt: string, preview: LinkPreview): FoodLinkDraft {
-  if (!d.link || d.link.addedAt !== addedAt) return d;
+export function previewLanded(d: FoodLinkDraft, readFor: FoodLink, preview: LinkPreview): FoodLinkDraft {
+  if (!d.link || d.link.addedAt !== readFor.addedAt || d.link.url !== readFor.url) return d;
   return { ...d, link: withPreview(d.link, preview) };
 }
 

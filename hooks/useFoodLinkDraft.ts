@@ -53,8 +53,8 @@ export function useFoodLinkDraft(): FoodLinkDraftHandle {
     setDraft((d) => putLink(d, link));
     if (link.previewStatus !== 'pending') return;
     const read: Promise<void> = readLinkPreview(address)
-      .then(({ preview }) => setDraft((d) => previewLanded(d, link.addedAt, preview)))
-      .catch(() => setDraft((d) => previewLanded(d, link.addedAt, { status: 'none', title: null, imageUrl: null, kind: 'unknown' })))
+      .then(({ preview }) => setDraft((d) => previewLanded(d, link, preview)))
+      .catch(() => setDraft((d) => previewLanded(d, link, { status: 'none', title: null, imageUrl: null, kind: 'unknown' })))
       .finally(() => { inFlight.current.delete(read); });
     inFlight.current.add(read);
   }, [setDraft]);

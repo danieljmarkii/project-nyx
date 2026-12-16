@@ -65,7 +65,7 @@ import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { useFoodLinkDraft } from '../../hooks/useFoodLinkDraft';
 import { FoodLinkSection } from '../../components/food/FoodLinkSection';
 import {
-  draftDirty, foodLinkFromRow, readFoodLink, writeFoodLink, type FoodLinkColumns,
+  FOOD_LINK_COLUMNS, draftDirty, foodLinkFromRow, readFoodLink, writeFoodLink, type FoodLinkColumns,
 } from '../../lib/foodLink';
 
 const FOOD_FORMATS = [
@@ -123,7 +123,7 @@ interface FoodRow {
 // lib/foodLink.ts ever writes these columns (CUL-3239).
 type FoodRowWithLink = FoodRow & Partial<FoodLinkColumns>;
 
-const SELECT_COLS = 'id, brand, product_name, format, food_type, ingredients_notes, upc_barcode, photo_paths, primary_protein, proteins, ai_extraction_status, ai_extraction_error, ai_extraction_confidence, source, link_url, link_title, link_site_name, link_preview_status, link_added_at';
+const SELECT_COLS = 'id, brand, product_name, format, food_type, ingredients_notes, upc_barcode, photo_paths, primary_protein, proteins, ai_extraction_status, ai_extraction_error, ai_extraction_confidence, source, ' + FOOD_LINK_COLUMNS.join(', ');
 
 export default function FoodDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
