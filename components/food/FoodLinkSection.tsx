@@ -73,7 +73,6 @@ interface Props {
 
 export function FoodLinkSection({ draft, onAdd, onRemove, onUndo }: Props) {
   const [sheet, setSheet] = useState<'add' | 'replace' | null>(null);
-  const showSnackbar = useSnackbarStore((s) => s.show);
   const link = draft.link;
   const stored = link !== null && draft.saved !== null && draft.saved.addedAt === link.addedAt;
   const host = link ? linkHostFor(link.url) : null;
@@ -101,7 +100,7 @@ export function FoodLinkSection({ draft, onAdd, onRemove, onUndo }: Props) {
     if (!link) return;
     try {
       await Clipboard.setStringAsync(link.url);
-      showSnackbar({ message: FOOD_LINK_COPY.copied });
+      useSnackbarStore.getState().show({ message: FOOD_LINK_COPY.copied });
     } catch {
       // A failed copy leaves the clipboard as it was; nothing to undo.
     }
@@ -134,7 +133,7 @@ export function FoodLinkSection({ draft, onAdd, onRemove, onUndo }: Props) {
   };
 
   return (
-    <View testID="food-link-section">
+    <View style={styles.section} testID="food-link-section">
       <SectionLabel label={FOOD_LINK_COPY.section} />
 
       {link && host ? (
@@ -191,7 +190,7 @@ export function FoodLinkSection({ draft, onAdd, onRemove, onUndo }: Props) {
           onAdd={(address) => {
             setSheet(null);
             onAdd(address);
-            showSnackbar({ message: FOOD_LINK_COPY.added });
+            useSnackbarStore.getState().show({ message: FOOD_LINK_COPY.added });
           }}
         />
       ) : null}
@@ -261,6 +260,11 @@ function AddLinkSheet({ replacing, onCancel, onAdd }: {
 }
 
 const styles = StyleSheet.create({
+  // The section sits between the photos and the form's body, so it carries the body's gutter.
+  section: {
+    paddingHorizontal: theme.space3,
+    paddingTop: theme.space2,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

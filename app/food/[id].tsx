@@ -123,7 +123,7 @@ interface FoodRow {
 // lib/foodLink.ts ever writes these columns (CUL-3239).
 type FoodRowWithLink = FoodRow & Partial<FoodLinkColumns>;
 
-const SELECT_COLS = 'id, brand, product_name, format, food_type, ingredients_notes, upc_barcode, photo_paths, primary_protein, proteins, ai_extraction_status, ai_extraction_error, ai_extraction_confidence, source, ' + FOOD_LINK_COLUMNS.join(', ');
+const SELECT_COLS: string = 'id, brand, product_name, format, food_type, ingredients_notes, upc_barcode, photo_paths, primary_protein, proteins, ai_extraction_status, ai_extraction_error, ai_extraction_confidence, source, ' + FOOD_LINK_COLUMNS.join(', ');
 
 export default function FoodDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -210,7 +210,8 @@ export default function FoodDetailScreen() {
         setLoadError(error ? "Couldn't load this food. Check your connection and try again." : 'Food not found');
         return;
       }
-      applyRow(data as FoodRow);
+      // SELECT_COLS is built from FOOD_LINK_COLUMNS, so supabase-js cannot infer the row.
+      applyRow(data as unknown as FoodRowWithLink);
     })();
 
     // Realtime postgres_changes — fires when the Edge Function writes back
@@ -661,7 +662,7 @@ export default function FoodDetailScreen() {
         .maybeSingle();
       if (error) throw error;
       if (data) {
-        applyRow(data as FoodRow);
+        applyRow(data as unknown as FoodRowWithLink);
         return;
       }
     } catch (err) {
@@ -852,14 +853,12 @@ export default function FoodDetailScreen() {
           {/* Links PR-08 (CUL-3189): the food's one link, under its photos (§2.2). The
               screen holds the gate; FoodLinkSection draws every piece of it. */}
           {linksOn && (
-            <View style={styles.linkSection}>
-              <FoodLinkSection
-                draft={foodLink.draft}
-                onAdd={foodLink.add}
-                onRemove={foodLink.remove}
-                onUndo={foodLink.undo}
-              />
-            </View>
+            <FoodLinkSection
+              draft={foodLink.draft}
+              onAdd={foodLink.add}
+              onRemove={foodLink.remove}
+              onUndo={foodLink.undo}
+            />
           )}
 
           <View style={styles.body}>
@@ -1117,10 +1116,6 @@ const styles = StyleSheet.create({
   body: {
     padding: theme.space3,
     gap: theme.space2,
-  },
-  linkSection: {
-    paddingHorizontal: theme.space3,
-    paddingTop: theme.space2,
   },
   centerMessage: {
     flex: 1,
