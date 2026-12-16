@@ -6,6 +6,8 @@ import { fetch as expoFetch } from 'expo/fetch';
 import { linkCardFields, type PageAnswer, type ReadFailure } from './linkPage';
 import {
   PAGE_MAX_BYTES,
+  charsetOf,
+  decodeBody,
   READER_USER_AGENT,
   READ_TIMEOUT_MS,
   THUMBNAIL_MAX_BYTES,
@@ -18,22 +20,35 @@ import {
 
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
 
-const written: { uri: string; bytes: number }[] = [];
+const mockWritten: { uri: string; bytes: number }[] = [];
+const mockOnDisk = new Set<string>();
+const mockFsFault = { write: false };
+const mockDirCreates: unknown[] = [];
 jest.mock('expo-file-system', () => {
   class Directory {
     uri: string;
     constructor(...parts: (string | { uri: string })[]) {
       this.uri = parts.map((p) => (typeof p === 'string' ? p : p.uri)).join('/');
     }
-    create(): void {}
+    create(opts: unknown): void {
+      mockDirCreates.push(opts);
+    }
   }
   class File {
     uri: string;
     constructor(dir: { uri: string }, name: string) {
       this.uri = `${dir.uri}/${name}`;
     }
+    get exists(): boolean {
+      return mockOnDisk.has(this.uri);
+    }
+    delete(): void {
+      mockOnDisk.delete(this.uri);
+    }
     writeSync(bytes: Uint8Array): void {
-      written.push({ uri: this.uri, bytes: bytes.byteLength });
+      if (mockFsFault.write) throw new Error('disk full');
+      mockWritten.push({ uri: this.uri, bytes: bytes.byteLength });
+      mockOnDisk.add(this.uri);
     }
   }
   return { Directory, File, Paths: { cache: { uri: 'cache' }, document: { uri: 'doc' } } };
@@ -106,7 +121,10 @@ function hangUntilAborted(_url: string, init: { signal: AbortSignal }): Promise<
 
 beforeEach(() => {
   fetchMock.mockReset();
-  written.length = 0;
+  mockWritten.length = 0;
+  mockOnDisk.clear();
+  mockDirCreates.length = 0;
+  mockFsFault.write = false;
 });
 
 // ── Every PR-03a fixture, through the real reader ─────────────────────────────
@@ -313,6 +331,8 @@ describe('the reader’s limits', () => {
         expect.objectContaining({ method: 'GET', redirect: 'manual', credentials: 'omit' }),
       );
       expect(init.headers['User-Agent']).toBe(READER_USER_AGENT);
+      // The platform HTTP cache must keep nothing of a read (rls-privacy-reviewer B1).
+      expect(init.headers['Cache-Control']).toBe('no-store');
       expect(Object.keys(init.headers).map((k: string) => k.toLowerCase())).not.toContain('cookie');
     }
     expect(fetchMock.mock.calls[1][0]).toBe('https://www.example.com/next');
@@ -348,7 +368,7 @@ describe('the reader’s limits', () => {
     const { preview } = await readLinkPreview('https://drive.google.com/file/d/SECRETID/view', { onHop: (h) => hops.push(h) });
     expect(preview.status).toBe('private');
     expect(hops).toEqual([
-      { kind: 'page', status: 302, contentType: null, bytes: 0, truncated: false, redirectHost: 'accounts.google.com' },
+      { kind: 'page', status: 302, contentType: null, bytes: 0, truncated: false, redirectHost: 'google.com' },
     ]);
     expect(JSON.stringify(hops)).not.toContain('SECRETID');
   });
@@ -361,27 +381,27 @@ describe('readLinkThumbnail', () => {
     fetchMock.mockResolvedValue(response(200, { 'content-type': 'image/jpeg' }, new Uint8Array(20 * 1024)).res);
     const result = await readLinkThumbnail('https://img.example.com/SECRETID/thumb.jpg', 'link_123');
     expect(result).toEqual({ uri: 'cache/transient/link-thumbs/link_123.jpg', failure: null });
-    expect(written).toEqual([{ uri: 'cache/transient/link-thumbs/link_123.jpg', bytes: 20 * 1024 }]);
+    expect(mockWritten).toEqual([{ uri: 'cache/transient/link-thumbs/link_123.jpg', bytes: 20 * 1024 }]);
     expect(fetchMock.mock.calls[0][1]).toEqual(expect.objectContaining({ credentials: 'omit', redirect: 'manual' }));
   });
 
-  it('an image past 1 MB is dropped: the rest is never pulled, nothing is written', async () => {
+  it('an image past 1 MB is dropped: the rest is never pulled, nothing is mockWritten', async () => {
     const { res, served } = response(200, { 'content-type': 'image/png' }, new Uint8Array(8 * 1024 * 1024));
     fetchMock.mockResolvedValue(res);
     const result = await readLinkThumbnail('https://img.example.com/huge.png', 'link_1');
     expect(result).toEqual({ uri: null, failure: 'too_large' });
     expect(served.cancelled).toBe(true);
     expect(served.pulled).toBeLessThanOrEqual(THUMBNAIL_MAX_BYTES + 64 * 1024);
-    expect(written).toEqual([]);
+    expect(mockWritten).toEqual([]);
   });
 
-  it('a thumbnail that is not an image is never read or written', async () => {
+  it('a thumbnail that is not an image is never read or mockWritten', async () => {
     const { res, served } = response(200, { 'content-type': 'text/html' }, utf8('<html></html>'));
     fetchMock.mockResolvedValue(res);
     const result = await readLinkThumbnail('https://img.example.com/x.jpg', 'link_1');
     expect(result.uri).toBeNull();
     expect(served.pulled).toBe(0);
-    expect(written).toEqual([]);
+    expect(mockWritten).toEqual([]);
   });
 
   it('a thumbnail redirect to a private address is never requested', async () => {
@@ -434,10 +454,146 @@ describe('decodeUtf8 without TextDecoder', () => {
   });
 });
 
+describe('more limits the review asked to pin', () => {
+  it('an oEmbed endpoint that redirects is not followed', async () => {
+    fetchMock.mockResolvedValue(response(302, { location: 'https://www.youtube.com/elsewhere' }, utf8('')).res);
+    const { preview } = await readLinkPreview('https://youtu.be/AbCdEfGhIjK');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(preview.status).toBe('none');
+  });
+
+  it('a hop observer that throws still ends on the host card', async () => {
+    fetchMock.mockResolvedValue(response(200, { 'content-type': 'text/html' }, utf8('<title>Fine</title>')).res);
+    const result = await readLinkPreview('https://www.example.com/', {
+      onHop: () => {
+        throw new Error('observer bug');
+      },
+    });
+    expect(result.preview.status).toBe('none');
+  });
+
+  it('a page in a charset the phone cannot decode keeps the host card, never a garbled title', async () => {
+    const saved = (globalThis as { TextDecoder?: unknown }).TextDecoder;
+    (globalThis as { TextDecoder?: unknown }).TextDecoder = undefined;
+    try {
+      fetchMock.mockResolvedValue(
+        response(200, { 'content-type': 'text/html; charset=shift_jis' }, new Uint8Array([0x3c, 0x74, 0x69, 0x74, 0x6c, 0x65, 0x3e, 0x83, 0x65, 0x3c, 0x2f, 0x74, 0x69, 0x74, 0x6c, 0x65, 0x3e])).res,
+      );
+      const { preview } = await readLinkPreview('https://www.example.jp/');
+      expect(preview.status).toBe('none');
+    } finally {
+      (globalThis as { TextDecoder?: unknown }).TextDecoder = saved;
+    }
+  });
+
+  it('a Latin-1 page decodes in its own charset when the phone can', () => {
+    expect(decodeBody(new Uint8Array([0x43, 0x61, 0x66, 0xe9]), 'text/html; charset=ISO-8859-1')).toBe('Café');
+    expect(decodeBody(new Uint8Array([0x41]), 'text/html; charset=no-such-charset')).toBeNull();
+    expect(charsetOf('text/html; Charset="UTF-8"')).toBe('utf-8');
+    expect(charsetOf('text/html')).toBeNull();
+  });
+
+  it('the thumbnail shares the 5 second budget', async () => {
+    jest.useFakeTimers();
+    try {
+      fetchMock.mockImplementation(hangUntilAborted);
+      const pending = readLinkThumbnail('https://img.example.com/x.jpg', 'link_1');
+      await jest.advanceTimersByTimeAsync(READ_TIMEOUT_MS);
+      expect(await pending).toEqual({ uri: null, failure: 'timeout' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a thumbnail follows at most three redirects', async () => {
+    let n = 0;
+    fetchMock.mockImplementation(async () => {
+      n += 1;
+      return response(302, { location: `https://img.example.com/${n}.jpg` }, utf8('')).res;
+    });
+    expect(await readLinkThumbnail('https://img.example.com/0.jpg', 'link_1')).toEqual({ uri: null, failure: 'too_many_redirects' });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('a thumbnail of exactly 1 MB is kept, and its folder is made with its parents', async () => {
+    fetchMock.mockResolvedValue(response(200, { 'content-type': 'image/png' }, new Uint8Array(THUMBNAIL_MAX_BYTES)).res);
+    expect((await readLinkThumbnail('https://img.example.com/x.png', 'link_1')).uri).toBe('cache/transient/link-thumbs/link_1.png');
+    expect(mockDirCreates).toEqual([{ intermediates: true, idempotent: true }]);
+  });
+
+  it('a re-read in another format leaves no old image behind', async () => {
+    fetchMock.mockResolvedValueOnce(response(200, { 'content-type': 'image/jpeg' }, new Uint8Array(10)).res);
+    fetchMock.mockResolvedValueOnce(response(200, { 'content-type': 'image/png' }, new Uint8Array(10)).res);
+    await readLinkThumbnail('https://img.example.com/x', 'link_1');
+    await readLinkThumbnail('https://img.example.com/x', 'link_1');
+    expect([...mockOnDisk]).toEqual(['cache/transient/link-thumbs/link_1.png']);
+  });
+
+  it('a token in a redirect subdomain never reaches the trace', async () => {
+    fetchMock.mockResolvedValue(response(302, { location: 'https://ucTOKEN123.dl.dropboxusercontent.com/x' }, utf8('')).res);
+    const hops: ReadHop[] = [];
+    await readLinkThumbnail('https://img.example.com/x.jpg', 'link_1', { onHop: (h) => hops.push(h) });
+    expect(hops[0].redirectHost).toBe('dropboxusercontent.com');
+  });
+
+  it('nothing is written while a sign-out is under way', async () => {
+    const fence = jest.requireActual('./signOutWriteFence') as typeof import('./signOutWriteFence');
+    fence.raiseSignOutWriteFence();
+    try {
+      fetchMock.mockResolvedValue(response(200, { 'content-type': 'image/jpeg' }, new Uint8Array(10)).res);
+      expect(await readLinkThumbnail('https://img.example.com/x.jpg', 'link_1')).toEqual({ uri: null, failure: 'write' });
+      expect(mockWritten).toEqual([]);
+    } finally {
+      fence.lowerSignOutWriteFence();
+    }
+  });
+
+  it('a write that fails is reported, never thrown', async () => {
+    mockFsFault.write = true;
+    fetchMock.mockResolvedValue(response(200, { 'content-type': 'image/jpeg' }, new Uint8Array(10)).res);
+    expect(await readLinkThumbnail('https://img.example.com/x.jpg', 'link_1')).toEqual({ uri: null, failure: 'write' });
+  });
+});
+
+describe('decodeUtf8 fallback matches TextDecoder', () => {
+  const Native = (globalThis as { TextDecoder?: typeof TextDecoder }).TextDecoder ?? require('node:util').TextDecoder;
+  it('on 2,000 random byte strings biased toward UTF-8 lead bytes', () => {
+    let seed = 42;
+    const rand = (): number => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed;
+    };
+    const saved = (globalThis as { TextDecoder?: unknown }).TextDecoder;
+    try {
+      for (let t = 0; t < 2000; t += 1) {
+        const len = rand() % 12;
+        const bytes = new Uint8Array(len);
+        for (let i = 0; i < len; i += 1) {
+          const r = rand() % 4;
+          bytes[i] = r === 0 ? 0x41 : r === 1 ? 0x80 + (rand() % 64) : r === 2 ? 0xc0 + (rand() % 64) : rand() % 256;
+        }
+        if (t % 50 === 0) bytes.set([0xef, 0xbb, 0xbf].slice(0, len));
+        const want = new Native('utf-8').decode(bytes);
+        (globalThis as { TextDecoder?: unknown }).TextDecoder = undefined;
+        const got = decodeUtf8(bytes);
+        (globalThis as { TextDecoder?: unknown }).TextDecoder = saved;
+        expect([Array.from(bytes), got]).toEqual([Array.from(bytes), want]);
+      }
+    } finally {
+      (globalThis as { TextDecoder?: unknown }).TextDecoder = saved;
+    }
+  });
+});
+
 // ── Nothing logs an address (§4.2, §6) ─────────────────────────────────────────
 
 describe('the reader never writes an address anywhere', () => {
   // Comments may name what is banned; only code counts.
+  const strip = (f: string): string => fs.readFileSync(f, 'utf8').replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  it('the dev harness, which holds an address in state, logs nothing either', () => {
+    const harness = strip(path.join(__dirname, '..', 'app', 'dev', 'link-reader.tsx'));
+    expect(harness).not.toMatch(/\bconsole\s*\.|Sentry|captureException|analytics/i);
+  });
   const source = fs
     .readFileSync(path.join(__dirname, 'linkPreview.ts'), 'utf8')
     .replace(/\/\/[^\n]*/g, '')

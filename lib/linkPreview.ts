@@ -39,6 +39,7 @@ import {
   type PageAnswer,
   type ReadFailure,
 } from './linkPage';
+import { isSignOutWriteFenceUp } from './signOutWriteFence';
 import { transientDirectory } from './transientFiles';
 
 export const READ_TIMEOUT_MS = 5000;
@@ -193,40 +194,81 @@ async function discard(res: Response): Promise<void> {
   }
 }
 
-/** UTF-8, replacing malformed sequences; Hermes's TextDecoder when present. */
+/** The charset a Content-Type names, lower-cased; null when it names none. */
+export function charsetOf(contentType: string | null): string | null {
+  const m = /;\s*charset\s*=\s*"?([^";\s]+)"?/i.exec(contentType ?? '');
+  return m ? m[1].toLowerCase() : null;
+}
+
+const UTF8_LABELS = new Set(['utf-8', 'utf8', 'unicode-1-1-utf-8', 'us-ascii', 'ascii']);
+
+/**
+ * The body as text, or null when it cannot be read honestly. A page in a charset
+ * this phone cannot decode keeps the host card: a garbled title is worse than none.
+ */
+export function decodeBody(bytes: Uint8Array, contentType: string | null): string | null {
+  const charset = charsetOf(contentType);
+  if (charset === null || UTF8_LABELS.has(charset)) return decodeUtf8(bytes);
+  const TD = (globalThis as { TextDecoder?: typeof TextDecoder }).TextDecoder;
+  if (!TD) return null;
+  try {
+    return new TD(charset).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * UTF-8 as WHATWG's TextDecoder reads it: a leading BOM dropped, each maximal
+ * malformed subpart one U+FFFD. Hermes's TextDecoder when present; this fallback
+ * is pinned against Node's in a differential test.
+ */
 export function decodeUtf8(bytes: Uint8Array): string {
   const TD = (globalThis as { TextDecoder?: typeof TextDecoder }).TextDecoder;
   if (TD) return new TD('utf-8').decode(bytes);
   let out = '';
-  let i = 0;
+  let i = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
   while (i < bytes.length) {
     const b = bytes[i];
-    let cp = 0xfffd;
-    let need = 0;
     if (b < 0x80) {
-      cp = b;
-    } else if (b >= 0xc2 && b < 0xe0) {
+      out += String.fromCharCode(b);
+      i += 1;
+      continue;
+    }
+    let need: number;
+    let cp: number;
+    let lo = 0x80;
+    let hi = 0xbf;
+    if (b >= 0xc2 && b <= 0xdf) {
       need = 1;
       cp = b & 0x1f;
-    } else if (b >= 0xe0 && b < 0xf0) {
+    } else if (b >= 0xe0 && b <= 0xef) {
       need = 2;
       cp = b & 0x0f;
-    } else if (b >= 0xf0 && b < 0xf5) {
+      if (b === 0xe0) lo = 0xa0;
+      if (b === 0xed) hi = 0x9f;
+    } else if (b >= 0xf0 && b <= 0xf4) {
       need = 3;
       cp = b & 0x07;
-    }
-    let ok = true;
-    for (let k = 1; k <= need; k += 1) {
-      const c = bytes[i + k];
-      if (c === undefined || (c & 0xc0) !== 0x80) {
-        ok = false;
-        break;
-      }
-      cp = (cp << 6) | (c & 0x3f);
-    }
-    if (!ok || (need > 0 && ((need === 2 && cp < 0x800) || (need === 3 && (cp < 0x10000 || cp > 0x10ffff)) || (cp >= 0xd800 && cp <= 0xdfff)))) {
-      out += '�';
+      if (b === 0xf0) lo = 0x90;
+      if (b === 0xf4) hi = 0x8f;
+    } else {
+      out += '\ufffd';
       i += 1;
+      continue;
+    }
+    let k = 1;
+    for (; k <= need; k += 1) {
+      const c = bytes[i + k];
+      if (c === undefined || c < lo || c > hi) break;
+      cp = (cp << 6) | (c & 0x3f);
+      lo = 0x80;
+      hi = 0xbf;
+    }
+    if (k <= need) {
+      // The lead and the continuations that were valid so far are one subpart.
+      out += '\ufffd';
+      i += k;
       continue;
     }
     out += String.fromCodePoint(cp);
@@ -235,11 +277,20 @@ export function decodeUtf8(bytes: Uint8Array): string {
   return out;
 }
 
+/**
+ * The redirect's site for the harness trace: its last two labels (three under a short
+ * second level like `co.uk`). Never the full host, since some hosts put a per-file
+ * token in a subdomain.
+ */
 function redirectHostOf(location: string | null, from: string): string | null {
   if (!location) return null;
   const loc = location.trim();
   const absolute = /^[A-Za-z][A-Za-z0-9+.-]*:/.test(loc) ? loc : loc.startsWith('//') ? `https:${loc}` : from;
-  return linkAddressHost(absolute);
+  const host = linkAddressHost(absolute);
+  if (!host) return null;
+  const labels = host.split('.');
+  const keep = labels.length >= 3 && labels[labels.length - 2].length <= 3 && labels[labels.length - 1].length === 2 ? 3 : 2;
+  return labels.slice(-keep).join('.');
 }
 
 interface HopRequest {
@@ -267,7 +318,9 @@ async function requestOnce(fetchFn: FetchFn, req: HopRequest, deadline: Deadline
       method: 'GET',
       redirect: 'manual',
       credentials: 'omit',
-      headers: { 'User-Agent': READER_USER_AGENT, Accept: req.accept },
+      // no-store: the platform's own HTTP disk cache (iOS URLCache, Android's OkHttp cache)
+      // would otherwise keep the request URL and the image outside every sign-out wipe.
+      headers: { 'User-Agent': READER_USER_AGENT, Accept: req.accept, 'Cache-Control': 'no-store', Pragma: 'no-cache' },
       signal: deadline.signal,
     })) as unknown as Response;
   } catch {
@@ -307,7 +360,7 @@ async function requestOnce(fetchFn: FetchFn, req: HopRequest, deadline: Deadline
     status,
     location,
     contentType,
-    body: body.truncated ? null : decodeUtf8(body.bytes),
+    body: body.truncated ? null : decodeBody(body.bytes, contentType),
     truncated: body.truncated,
     raw: body.truncated ? null : body.bytes,
   };
@@ -419,9 +472,18 @@ export async function readLinkThumbnail(
       if (answer.truncated) return { uri: null, failure: 'too_large' };
       if (answer.status < 200 || answer.status >= 300 || !answer.raw) return { uri: null, failure: 'not_image' };
       const ext = IMAGE_EXT[baseType(answer.contentType ?? null)];
+      // A read that outlived the start of a sign-out writes nothing: it belongs to the
+      // account that is leaving (lib/signOutWriteFence.ts).
+      if (isSignOutWriteFenceUp()) return { uri: null, failure: 'write' };
       try {
         const dir = thumbnailDirectory();
         dir.create({ intermediates: true, idempotent: true });
+        // One file per key: a re-read in another format never leaves the old image behind.
+        for (const other of Object.values(IMAGE_EXT)) {
+          if (other === ext) continue;
+          const stale = new File(dir, `${key}.${other}`);
+          if (stale.exists) stale.delete();
+        }
         const file = new File(dir, `${key}.${ext}`);
         file.writeSync(answer.raw);
         return { uri: file.uri, failure: null };

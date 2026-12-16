@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 
 import { theme } from '../../constants/theme';
@@ -45,7 +45,8 @@ export default function LinkReaderHarness() {
   const [rows, setRows] = useState<Row[]>([]);
   const [thumbUri, setThumbUri] = useState<string | null>(null);
 
-  if (!__DEV__) return null;
+  // A release build keeps the route but never this screen: a stray deep link lands Home.
+  if (!__DEV__) return <Redirect href="/" />;
 
   const askHasUrl = async (): Promise<void> => {
     try {
@@ -63,28 +64,32 @@ export default function LinkReaderHarness() {
     }
     setBusy(true);
     setThumbUri(null);
-    const hops: ReadHop[] = [];
-    const result = await readLinkPreview(checked.address, { onHop: (h) => hops.push(h) });
-    const fields = linkCardFields(checked.address, result.preview);
-    let thumb = '-';
-    if (result.preview.status === 'ok' && result.preview.imageUrl) {
-      const t = await readLinkThumbnail(result.preview.imageUrl, 'dev_harness', { onHop: (h) => hops.push(h) });
-      thumb = t.uri ? 'cached' : `none (${t.failure ?? '-'})`;
-      setThumbUri(t.uri);
+    try {
+      const hops: ReadHop[] = [];
+      const result = await readLinkPreview(checked.address, { onHop: (h) => hops.push(h) });
+      const fields = linkCardFields(checked.address, result.preview);
+      let thumb = '-';
+      if (result.preview.status === 'ok' && result.preview.imageUrl) {
+        // A fresh key per read, so the image cache never shows the last link's thumbnail.
+        const t = await readLinkThumbnail(result.preview.imageUrl, `dev_harness_${Date.now()}`, { onHop: (h) => hops.push(h) });
+        thumb = t.uri ? 'cached' : `none (${t.failure ?? '-'})`;
+        setThumbUri(t.uri);
+      }
+      setRows((r) => [
+        {
+          host: linkHostFor(checked.address)?.name ?? '-',
+          status: fields?.previewStatus ?? 'none',
+          title: !!result.preview.title,
+          image: !!result.preview.imageUrl,
+          thumb,
+          failure: result.failure ?? '-',
+          hops,
+        },
+        ...r,
+      ]);
+    } finally {
+      setBusy(false);
     }
-    setRows((r) => [
-      {
-        host: linkHostFor(checked.address)?.name ?? '-',
-        status: fields?.previewStatus ?? 'none',
-        title: !!result.preview.title,
-        image: !!result.preview.imageUrl,
-        thumb,
-        failure: result.failure ?? '-',
-        hops,
-      },
-      ...r,
-    ]);
-    setBusy(false);
   };
 
   const tally = rows.reduce<Record<string, { reads: number; ok: number }>>((acc, row) => {
@@ -149,7 +154,7 @@ export default function LinkReaderHarness() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: theme.colorSurface },
   body: { padding: theme.space2, gap: theme.space1_5 },
-  paste: { width: 160, height: 44 },
+  paste: { width: 160, height: theme.hitTarget },
   thumb: { width: 160, height: 90, borderRadius: theme.radiusSmall, backgroundColor: theme.colorSurfaceSubtle },
   row: { gap: theme.space0_5, paddingVertical: theme.space1, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colorSurfaceSubtle },
 });
