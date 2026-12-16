@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Culprit links</title>
-<meta name="claude:search" content="Mock round 3 for a pet health app feature that lets an owner paste a link to a video kept in Google Drive, Dropbox, iCloud or YouTube onto a logged cough, vomit or meal, or a product link onto a food. Phone frames show the flow, finding the clip at the vet from the visit page or a History filter, food doors, states, and delight moments such as a clipboard return chip and a share sheet. Also called video links, attached links, link previews.">
+<meta name="claude:search" content="Mock rounds 3 and 4 for a pet health app feature that lets an owner paste a link to a video kept in Google Drive, Dropbox, iCloud or YouTube onto a logged cough, vomit or meal, or a product link onto a food. Phone frames show the flow, finding the clip at the vet from the visit page or a History filter, food doors, states, and delight moments such as a clipboard return chip and a share sheet. A newer band proposes picking a clip from Photos that stays on the phone. Also called video links, attached links, link previews.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="mock-round" content="exploratory">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -164,7 +164,7 @@ footer{font-size:13px;color:var(--soft)}
 </svg>
 
 <section class="band">
- <span class="tag">Exploratory round 3 · after the PM's rulings · CUL-3178 · 2026-12-14</span>
+ <span class="tag">Exploratory round 3 · after the PM's rulings · CUL-3178 · 2026-12-14 · a round 4 direction sits first, below</span>
  <h1>Links, round 3: on the record, and in your hand at the vet</h1>
  <p class="lede">An owner films the cat, keeps the clip wherever it already lives, and pastes its link onto the log. Culprit keeps the link, never the video. This round adds the food doors the PM admitted, answers "where is that clip when I'm standing in the exam room", and adds the moments that make it feel built. This page replaces rounds 1 and 2; nothing below is from them.</p>
  <div class="ledger">
@@ -176,6 +176,21 @@ footer{font-size:13px;color:var(--soft)}
  </div>
 </section>
 
+
+<section class="band" style="padding-top:0" id="r4">
+ <span class="tag">Round 4 direction · design first · for the PM's ruling · CUL-3213 · 2026-12-16</span>
+ <h2>Design first: the clip in two taps, playing in your hand</h2>
+ <p class="lede">The PM asked for the best experience first, then the recommendations. The team review found the weak point of round 3 is not the card, it is the trip: film, upload to Drive, share, copy, switch apps, find the log, paste, and then a plain card, because a clip shared from Drive is private by default. Three moves fix the trip. Each is drawn beside the round 3 frame it would replace. Nothing here is ruled; the frames below this band are still round 3.</p>
+ <h2 style="font-size:20px">1 · Pick it from Photos. It stays on this phone.</h2>
+ <p class="lede">No upload and no hosting: Culprit keeps the clip in the app's own storage on the phone, never on a server. It gets a real thumbnail and plays in place, with no signal and no sign-in. A link stays the second door, for clips that live elsewhere.</p>
+ <div class="row" id="r4-pick"></div>
+ <h2 style="font-size:20px;margin-top:34px">2 · Share to Culprit and the copied link, from anywhere</h2>
+ <p class="lede">For a clip that already lives in Drive or Dropbox: Share, Culprit, done. And a link on the clipboard is offered on Home, where the owner actually lands, with Apple's own Paste button, so iOS shows no permission alert.</p>
+ <div class="row" id="r4-share"></div>
+ <h2 style="font-size:20px;margin-top:34px">3 · The private link card, made to look meant</h2>
+ <p class="lede">The PM's own Drive link came back private, so this is the card most owners will see. It leads with the owner's words and offers a name in place; Remove leaves an Undo where the card was.</p>
+ <div class="row" id="r4-card"></div>
+</section>
 <section class="band" style="padding-top:0">
  <h2>The flow, on a cough</h2>
  <p class="lede">A cough is the case for links: a photo shows nothing, a ten second clip shows the vet everything. The door lives on the saved record, never the log sheet, so nothing is asked at the moment of the event (Principle 1).</p>
@@ -328,6 +343,35 @@ document.getElementById('steals').innerHTML=[
  ['The trap: clips behind a paywall','WagWatch puts photos in Premium; Sereno puts video in Pro. <i>Taken, as a promise:</i> links are free, on every log, for good (Pets &gt; $).'],
  ['The trap: hosts break links','Reported, not verified: iCloud share links expire after 30 days. Pocket\'s shutdown took every saved link with it. <i>Taken:</i> a research item for PR-03, and the broken-link state above.']
 ].map(([h,t])=>`<div><b>${h}</b>${t}</div>`).join('');
+// ---- round 4 direction (design first, CUL-3213) ----
+const twoDoors=`<div class="add" style="justify-content:space-between"><span style="display:flex;gap:8px;align-items:center">${ic('film')}Choose a video</span></div><div class="add quiet">${ic('link',14)}or paste a link</div>`;
+const local=(t1,sub)=>`<div class="lk"><div class="th"><span class="pl">${ic('film',20)}</span><span class="du">0:14</span></div><div class="tx"><div class="t1">${t1}</div><div class="t2">On this iPhone</div><div class="t3">${sub}</div></div></div>`;
+const player=`<div style="position:absolute;inset:0;background:#0b0a12;color:#fff"><div class="sb" style="color:#fff"><span>9:41</span><span>●●● ▮</span></div><div style="padding:6px 16px;font-size:13px;font-weight:600;color:#c9c4ff">Done</div><div style="height:420px;margin-top:40px;background:linear-gradient(160deg,#4b4038,#2a2420 60%,#3b302a);display:grid;place-items:center"><span class="pl" style="width:54px;height:54px;border-radius:999px;background:rgba(255,255,255,.88);display:grid;place-items:center;color:#2a2420">${ic('film',26)}</span></div><div style="padding:14px 18px"><div style="height:3px;border-radius:9px;background:rgba(255,255,255,.25)"><i style="display:block;width:38%;height:3px;border-radius:9px;background:#fff"></i></div><div style="display:flex;justify-content:space-between;font-size:11px;color:rgba(255,255,255,.7);margin-top:6px"><span>0:05</span><span>0:14</span></div><div style="font-size:13px;margin-top:14px">Cough · Sun 13 Dec, 3:12 pm</div><div style="font-size:11.5px;color:rgba(255,255,255,.6)">No signal needed. The clip is on this phone.</div></div></div>`;
+document.getElementById('r4-pick').innerHTML=[
+ fig('<b>A1. Two doors, the easy one first.</b> <i>Choose a video</i> opens the Photos picker, which needs no permission. <i>Or paste a link</i> is the round 3 flow, kept whole.',phone(rec(COUGH,twoDoors)),'proposed'),
+ fig('<b>A2. On the record, with its own picture.</b> A real thumbnail and a length. It says where it lives: on this iPhone. Clips are trimmed to a short cap so they stay small.',phone(rec(COUGH,local('Cough, three rounds','Added Sun 13 Dec')+quietAdd.replace('Add another','Add another'))+toast('Added. It\'ll be on Thursday\'s visit, for you to show the vet.')),'proposed'),
+ fig('<b>A3. At the vet: tap, it plays.</b> In place, offline, no Drive sign-in, no hunting. This is the exam room moment the review found untested for links.',phone(player),'proposed'),
+ opt('Option, drawn for the decision · round 3 as ruled: links only','<b>Links only.</b> Eight steps and three apps to get a link, and for a private Drive clip the card is plain. Syncs to every phone; nothing is kept on the device.',phone(rec(VOM,vomPriv+quietAdd)))
+].join('');
+const picker=`<div class="ios" style="background:var(--colorSurface);padding:10px 16px 20px"><div class="grab"></div><p class="sh-t">Add to which log?</p><div class="sh-s">Nyx · the latest is picked</div>`+
+ `<div class="shr new"><span class="gl sym">${ic('cgh')}</span><div>Cough<small>Today, 3:12 pm</small></div><span class="ck">✓</span></div>`+
+ `<div class="shr"><span class="gl meal">${ic('bowl')}</span><div>Dinner<small>Fri 11 Dec · Refused</small></div></div>`+
+ `<div class="shr"><span class="gl sym">${ic('vom')}</span><div>Vomit<small>Wed 2 Dec</small></div></div>`+
+ `<span class="b p">Add to Cough</span></div>`;
+const home=`<div class="dhd">Today</div><div style="padding:0 12px"><div class="li"><span class="gl sym">${ic('cgh')}</span>Cough<span class="s">3:12 pm</span></div><div class="li"><span class="gl meal">${ic('bowl')}</span>Breakfast<span class="s">7:05 am</span></div></div>`;
+document.getElementById('r4-share').innerHTML=[
+ fig('<b>B1. Share, Culprit.</b> From Drive, Dropbox, Photos or Safari. No copy, no paste, no hunting for the log.',phone(`<div style="height:100%;background:#e9e9ef"></div><div class="ios"><div style="font-size:12px;font-weight:600;color:#333">IMG_4821.MOV</div><div class="apps"><div class="ap"><i></i>Messages</div><div class="ap cu"><i>C</i>Culprit</div><div class="ap"><i></i>Mail</div><div class="ap"><i></i>Notes</div></div></div>`),'proposed · moved up from after launch'),
+ fig('<b>B2. One sheet, the latest log picked.</b> One tap to confirm. Nothing is saved before it. The same sheet serves every way in.',phone(`<div style="filter:saturate(.7)">${home}</div><div class="scrim"></div>${picker}`,'sub'),'proposed'),
+ fig('<b>B3. The copied link, offered on Home.</b> Opening Culprit with a link on the clipboard offers it where the owner lands. The button is Apple\'s own Paste control, so no alert; it opens the B2 sheet.',phone(home+`<div class="ret">${ic('link',18)}<div><div style="font-weight:600">Add the link you copied?</div><div class="u">Pick the log next</div></div><span class="a" style="background:var(--colorAction);color:#fff;border-radius:999px;padding:5px 12px">Paste</span><span class="x">✕</span></div>`,'sub'),'proposed · replaces the round 3 return chip'),
+].join('');
+const privNew=`<div class="hc" style="align-items:flex-start"><span class="ic" style="background:#e8f0fe;color:#3d7fd6;font-weight:700;font-size:15px">D</span><div><div class="t1">“Three rounds of honking”</div><div class="t2">Google Drive · opens in Drive</div><div class="t2">Added Sun 13 Dec · <span style="color:var(--colorAction);font-weight:600">Name it</span></div></div><span class="go" style="font-size:18px;letter-spacing:1px">⋯</span></div>`;
+const undoRow=`<div class="hc" style="border-style:dashed"><div><div class="t1" style="font-weight:500;color:var(--colorTextSecondary)">Link removed</div><div class="t2">The video is still in Drive.</div></div><span class="go" style="color:var(--colorAction);font-weight:600;font-size:13px">Undo</span></div>`;
+document.getElementById('r4-card').innerHTML=[
+ fig('<b>C1. The private card.</b> It leads with the owner\'s own note, in quotes, until they name it. The site\'s mark, where it opens, the day. A visible ⋯ holds Rename, Copy and Remove, so nothing hides behind a long press.',phone(rec(COUGH,privNew+quietAdd)),'proposed'),
+ fig('<b>C2. Undo, where the card was.</b> It stays until the owner leaves the record, so nobody races a five second toast.',phone(rec(COUGH,undoRow+quietAdd)),'proposed'),
+ opt('Option, drawn for the decision · round 3 private card','<b>As drawn in round 3.</b> A grey film glyph and <i>Google Drive video</i>: two clips on one day look identical.',phone(rec(COUGH,hostCard('Google Drive video','Opens in Drive · added Sun 13 Dec')+hostCard('Google Drive video','Opens in Drive · added Sun 13 Dec')+quietAdd)))
+].join('');
+
 }
 </script>
 </body>
