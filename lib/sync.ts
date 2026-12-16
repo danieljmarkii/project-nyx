@@ -45,6 +45,7 @@ import {
   formatSyncError,
   formatUploadError,
   withUnsentSuffix,
+  TERMINAL_SYNC_ERROR_CODES,
   MAX_SYNC_ATTEMPTS,
   pushGuardColumn,
   RLS_FILTERED_ERROR,
@@ -55,6 +56,7 @@ import {
   visitReleasedSql,
   incidentFloorPushQueueSql,
   mealComponentsPushQueueSql,
+  eventLinksPushQueueSql,
   PARENT_LINKS,
   REARM_LINKS,
   REARM_ONLY_LINKS,
@@ -136,6 +138,7 @@ type QueueTable =
   | 'looks'
   | 'intake_checks'
   | 'meal_components'
+  | 'event_links'
   | 'events'
   | 'event_attachments'
   | 'vet_visits'
@@ -1578,6 +1581,145 @@ async function drainLooksQueue(): Promise<void> {
     // the next device to compare.
     updated_at: l.updated_at,
   }), childCtx);
+}
+
+// ── Links PR-02 (CUL-3180): the clips and links on a log ─────────────────────────
+
+/**
+ * Push the clips and links on a log (spec docs/nyx-links-requirements.md §7.2; migration 132).
+ *
+ * PARENT-GATED (`parentLandedSql`): 132's guard reads the log first and answers an unseen
+ * one with a TERMINAL 23514, so a link added to a log saved offline waits for the log.
+ *
+ * SORTED BY event_id (CUL-3180, from PR-01): 132's INSERT arm locks each log FOR SHARE, so
+ * two requests writing links on several logs in opposite orders can deadlock (40P01). One
+ * side rolls back whole and its retry lands, but a fixed order keeps it from happening.
+ *
+ * THE PAYLOAD NAMES ITS COLUMNS. Never `local_uri` or `thumb_local_uri`: a phone clip's file
+ * stays on the phone (D-V1, T-11), and its row travels as a marker. Never `created_at`: 132
+ * grants it to no client, and the server stamps it. `updated_at` is sent for the row's own
+ * version (C-23); 132 re-stamps it with the server's time on INSERT and UPDATE (GAP-25), so
+ * no second send is needed for another phone's watermark to see it.
+ *
+ * A REFUSED ROW is settled by adopting the server's row (spec §7.2): when the server already
+ * holds this id, its version is written here and the row is marked synced, so a phone never
+ * keeps a quarantined copy of a row the server answered for. When the server holds nothing,
+ * the refusal stays where the ordinary policy put it (counted as needing the owner); adopting
+ * an absence would remove the owner's link without a word.
+ *
+ * Nothing here reads the `links` flag (GAP-16): the table is pushed, pulled, wiped and
+ * tombstoned whatever it says.
+ */
+export function syncPendingEventLinks(): Promise<void> {
+  return serializeQueuePush('event_links', drainEventLinksQueue);
+}
+
+interface LocalEventLink {
+  id: string; event_id: string; pet_id: string; source: string;
+  url: string | null; title: string | null; label: string | null; site_name: string | null;
+  kind: string | null; preview_status: string | null; duration_s: number | null;
+  device_kind: string | null; holder_id: string | null;
+  updated_at: string; deleted_at: string | null;
+}
+
+/** The push payload. Exported so a test pins what leaves the phone. */
+export function eventLinkRowToRemote(r: LocalEventLink): RemoteUpsertRow {
+  const removed = r.deleted_at !== null;
+  return {
+    id: r.id,
+    event_id: r.event_id,
+    pet_id: r.pet_id,
+    source: r.source,
+    // A removal travels already empty (T-13), whatever the row still says; the server
+    // empties it again (D-L4). A phone clip never sends an address (T-11).
+    url: removed || r.source !== 'link' ? null : r.url,
+    title: removed || r.source !== 'link' ? null : r.title,
+    label: removed ? null : r.label,
+    site_name: removed || r.source !== 'link' ? null : r.site_name,
+    kind: r.kind,
+    preview_status: r.source !== 'link' ? null : r.preview_status,
+    duration_s: r.source === 'device' ? r.duration_s : null,
+    device_kind: r.source === 'device' ? r.device_kind : null,
+    holder_id: removed || r.source !== 'device' ? null : r.holder_id,
+    updated_at: r.updated_at,
+    deleted_at: r.deleted_at,
+  };
+}
+
+/** The columns a pull reads and an adoption writes. EXPLICIT, never `*`. */
+const EVENT_LINK_REMOTE_COLUMNS =
+  'id, event_id, pet_id, source, url, title, label, site_name, kind, preview_status, duration_s, device_kind, holder_id, created_at, updated_at, deleted_at';
+
+interface RemoteEventLink extends LocalEventLink {
+  created_at: string;
+}
+
+async function drainEventLinksQueue(): Promise<void> {
+  const epoch = currentSignOutEpoch();
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) return;
+  const db = getDb();
+  const mark = landingMark();
+  const unsynced = await db.getAllAsync<LocalEventLink>(eventLinksPushQueueSql());
+  if (unsynced.length === 0) return;
+  const childCtx = await childPushContext(db, 'event_links', unsynced, mark);
+  // FR-9: a sign-out since the read means these rows are the last account's. The server would
+  // refuse them under the next account's JWT, but their addresses must not travel at all.
+  if (currentSignOutEpoch() !== epoch) return;
+  await pushRows(db, 'event_links', unsynced, eventLinkRowToRemote, childCtx);
+  await adoptRefusedEventLinks(db, unsynced, epoch);
+}
+
+/**
+ * Spec §7.2: a push the server refuses is settled by adopting the server's row. Only rows
+ * this drain sent and the policy parked (`sync_error` set) are asked about, and each is
+ * written back only while it is still the version that was sent (C-23): an edit typed in
+ * the gap is a new change and goes on the next cycle. Best-effort: a failed read leaves the
+ * rows parked, as before.
+ */
+/**
+ * Which parked rows adoption may settle (code review, CUL-3180). Only a TERMINAL refusal:
+ * a row parked after its retry budget ran out was refused for a reason that may pass on a
+ * later build, and stays parked. And never a local REMOVAL: adopting the server's live copy
+ * over it would bring a removed address back onto the phone, marked sent, with no word.
+ * Such a row stays parked and counted as stuck, which is the loud direction.
+ */
+const ADOPTABLE_LINK_SQL = `synced = 0 AND deleted_at IS NULL AND sync_error IS NOT NULL
+  AND sync_error NOT LIKE '%unsent after%'
+  AND (${TERMINAL_SYNC_ERROR_CODES.map((c) => `sync_error LIKE '${c}:%'`).join(' OR ')})`;
+
+async function adoptRefusedEventLinks(db: Db, sent: readonly LocalEventLink[], epoch: number): Promise<void> {
+  const ids = sent.map((r) => r.id);
+  const parked = await db.getAllAsync<{ id: string }>(
+    `SELECT id FROM event_links
+      WHERE ${ADOPTABLE_LINK_SQL} AND id IN (${ids.map(() => '?').join(',')})`,
+    ids,
+  );
+  if (parked.length === 0) return;
+  const sentVersion = new Map(sent.map((r) => [r.id, r.updated_at]));
+  const { data, error } = await supabase
+    .from('event_links')
+    .select(EVENT_LINK_REMOTE_COLUMNS)
+    .in('id', parked.map((p) => p.id));
+  if (error) {
+    console.warn('[sync] event_links: could not read the refused rows back (left parked):', error.message);
+    return;
+  }
+  for (const r of (data ?? []) as unknown as RemoteEventLink[]) {
+    if (currentSignOutEpoch() !== epoch) return; // FR-9: never write into a wiped store
+    const version = sentVersion.get(r.id);
+    if (version === undefined) continue;
+    await db.runAsync(
+      `UPDATE event_links
+          SET url = ?, title = ?, label = ?, site_name = ?, kind = ?, preview_status = ?,
+              duration_s = ?, device_kind = ?, holder_id = ?, updated_at = ?,
+              deleted_at = ?, synced = 1, sync_attempts = 0, sync_error = NULL
+        WHERE id = ? AND ${ADOPTABLE_LINK_SQL} AND updated_at IS ?`,
+      [r.url, r.title, r.label, r.site_name, r.kind, r.preview_status, r.duration_s,
+       r.device_kind, r.holder_id, r.updated_at, r.deleted_at, r.id, version],
+    );
+    console.warn(`[sync] event_links ${r.id} refused; took the server's row`);
+  }
 }
 
 // Re-point the server-side pets.weight_kg snapshot at a pet's LATEST reading (by
@@ -4484,6 +4626,83 @@ async function hydrateIntakeChecks(db: Db, stale: () => boolean): Promise<void> 
   if (wm) await setWatermark('intake_checks', wm);
 }
 
+async function hydrateEventLinks(db: Db, stale: () => boolean): Promise<void> {
+  // Links PR-02 (CUL-3180): incremental on updated_at, the intake_checks shape. 132 stamps
+  // updated_at with the server's time on INSERT too (GAP-25), so a row a phone pushed late
+  // never sits below another phone's watermark. A removal travels as deleted_at, already
+  // empty (the server's scrub); a hard delete is only the pets / events cascade, whose
+  // parents' own removal reaches this phone first. EXPLICIT COLUMN LIST, and never the
+  // phone-only local_uri / thumb_local_uri, which a pull must not touch. Pulled whatever
+  // the links flag says (GAP-16).
+  const since = await getWatermark('event_links');
+  const floor = watermarkQueryFloor(since);
+  const rows = await fetchAllRows<RemoteEventLink>(
+    'event_links',
+    EVENT_LINK_REMOTE_COLUMNS,
+    floor ? { column: 'updated_at', value: floor } : null,
+  );
+  if (!rows || rows.length === 0) return;
+  // NOT the timestamp LWW the other pulls use (code review, CUL-3180): 132 re-stamps
+  // updated_at with the server's time and the push never reads it back, so a landed row here
+  // keeps the PHONE's stamp. On a phone whose clock runs ahead, "remote strictly newer" then
+  // skipped another phone's later Remove and left a removed address live here. For this
+  // table the server is the authority over every LANDED row: the `WHERE ...synced = 1`
+  // backstop below is what keeps an unsent local change, so every pulled row is written.
+  if (stale()) return;
+  for (const r of rows) {
+    if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
+    // The mutable fields only (132 freezes id, event_id, pet_id and source). created_at is
+    // taken from the server for a row new to this phone and KEPT for one this phone made:
+    // a batch push gives its rows one server now(), and overwriting the adding phone's own
+    // order with that tie would reshuffle the cards it just showed. The
+    // `WHERE ...synced = 1` backstop never clobbers a row with an unpushed local edit, and a
+    // live row never lands over a removal (removed stays removed, as on the server): a pull
+    // that read a row before this phone's Remove landed must not put its address back.
+    await db.runAsync(
+      `INSERT INTO event_links
+        (id, event_id, pet_id, source, url, title, label, site_name, kind, preview_status,
+         duration_s, device_kind, holder_id, created_at, updated_at, deleted_at, synced)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)
+       ON CONFLICT(id) DO UPDATE SET
+         url=excluded.url, title=excluded.title, label=excluded.label, site_name=excluded.site_name,
+         kind=excluded.kind, preview_status=excluded.preview_status, duration_s=excluded.duration_s,
+         device_kind=excluded.device_kind, holder_id=excluded.holder_id,
+         updated_at=excluded.updated_at,
+         deleted_at=excluded.deleted_at, synced=1
+       WHERE event_links.synced = 1
+         AND NOT (event_links.deleted_at IS NOT NULL AND excluded.deleted_at IS NULL)`,
+      [r.id, r.event_id, r.pet_id, r.source, r.url ?? null, r.title ?? null, r.label ?? null,
+       r.site_name ?? null, r.kind ?? null, r.preview_status ?? null, r.duration_s ?? null,
+       r.device_kind ?? null, r.holder_id ?? null, r.created_at, r.updated_at, r.deleted_at ?? null],
+    );
+  }
+  const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
+  if (stale()) return;
+  if (wm) await setWatermark('event_links', wm);
+}
+
+/**
+ * Spec §7.3 (G4, D-L4) on THIS phone: an item whose log this phone holds removed is removed
+ * too, and no removed item keeps an address, title, label, site name or holder. Catches a log
+ * removed on another phone (pulled above) and an item added here, never synced, before its
+ * log was removed elsewhere. `synced` is left as it is: a landed row's server copy was
+ * already swept by 132, and a queued one goes up as this emptied version on its next push.
+ * A clip's local file paths stay for PR-13's sweep. Runs whatever the links flag says.
+ */
+export async function scrubLinksOfRemovedLogs(db: Db): Promise<void> {
+  await db.runAsync(
+    `UPDATE event_links
+        SET deleted_at = COALESCE(deleted_at,
+              (SELECT e.deleted_at FROM events e WHERE e.id = event_links.event_id)),
+            url = NULL, title = NULL, label = NULL, site_name = NULL, holder_id = NULL
+      WHERE (deleted_at IS NULL
+             AND event_id IN (SELECT id FROM events WHERE deleted_at IS NOT NULL))
+         OR (deleted_at IS NOT NULL
+             AND (url IS NOT NULL OR title IS NOT NULL OR label IS NOT NULL
+                  OR site_name IS NOT NULL OR holder_id IS NOT NULL))`,
+  );
+}
+
 async function hydrateEventAttachments(db: Db, stale: () => boolean): Promise<void> {
   // Insert-only (no server updated_at). FR-10: the row carries a storage_path
   // but no on-device file, so local_uri is stored as '' (empty sentinel) and
@@ -5672,6 +5891,12 @@ export async function hydrateFromCloud(): Promise<void> {
   // so the parent is present for the readers that join it.
   await runHydrationStep('intake_checks', () => hydrateIntakeChecks(db, stale));
   if (stale()) return;
+  // Links PR-02 (CUL-3180): event_links names its log (no local FK); after hydrateEvents, so
+  // the scrub below sees every log removal this pull brought. Whatever the links flag says.
+  await runHydrationStep('event_links', () => hydrateEventLinks(db, stale));
+  if (stale()) return;
+  await runHydrationStep('event_links:scrub', () => scrubLinksOfRemovedLogs(db));
+  if (stale()) return;
   await runHydrationStep('event_attachments', () => hydrateEventAttachments(db, stale));
   if (stale()) return;
   // HV-5 (CUL-1162): the per-incident read's copy on the phone. No local FK to events,
@@ -6317,6 +6542,9 @@ async function pushAllQueues(): Promise<void> {
   // Engines v3 PR-30q: an answer waits on its vomit (pushed above); the drain holds it
   // otherwise, because 097's guard refuses an unseen parent with a TERMINAL 23514.
   await syncPendingIntakeChecks();
+  // Links PR-02 (CUL-3180): a link waits on its log (pushed above); the drain holds it
+  // otherwise, because 132's guard refuses an unseen log with a TERMINAL 23514.
+  await syncPendingEventLinks();
   await syncPendingAttachments();
   await syncPendingVetVisits();
   // B-478: no server-side FK to vet_visits is required for a document to land

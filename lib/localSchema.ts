@@ -175,6 +175,45 @@ export const BASE_SCHEMA_SQL = `
       ON meal_components(synced)
       WHERE synced = 0;
 
+    CREATE TABLE IF NOT EXISTS event_links (
+      -- Links PR-02 (CUL-3180; migration 132 is the server side): the clips and links an
+      -- owner attaches to a log, one row per item. source 'link' holds a web address;
+      -- source 'device' is a MARKER for a video kept on a phone (T-11): its file never
+      -- leaves the phone, and no row ever carries its address.
+      -- Mutable (a title arrives after the add, a name is typed, a removal) and
+      -- soft-deleted by deleted_at. A removed row holds no url, title, label, site_name
+      -- or holder_id (D-L4): the removing writer empties them at the tap (T-13) and the
+      -- server empties them again whatever arrives.
+      -- local_uri and thumb_local_uri are THIS PHONE'S file paths for a clip it holds
+      -- (PR-13). Never pushed, never pulled: the push payload names its columns.
+      -- No local FK (the intake_checks reasoning): the drain holds a row until its log has
+      -- landed (parentLandedSql), because 132's guard answers an unseen log with a
+      -- TERMINAL 23514. Every reader goes through lib/liveClips.ts, which joins events.
+      -- No local CHECK, as elsewhere in this mirror. In LOCAL_WIPE_TABLES before events.
+      id              TEXT PRIMARY KEY,
+      event_id        TEXT NOT NULL,
+      pet_id          TEXT NOT NULL,
+      source          TEXT NOT NULL,
+      url             TEXT,
+      title           TEXT,
+      label           TEXT,
+      site_name       TEXT,
+      kind            TEXT,
+      preview_status  TEXT,
+      duration_s      INTEGER,
+      device_kind     TEXT,
+      holder_id       TEXT,
+      local_uri       TEXT,
+      thumb_local_uri TEXT,
+      created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at      TEXT NOT NULL DEFAULT (datetime('now')),
+      deleted_at      TEXT,
+      synced          INTEGER NOT NULL DEFAULT 0,
+      sync_attempts   INTEGER NOT NULL DEFAULT 0,
+      sync_error      TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_event_links_event ON event_links(event_id, created_at);
+
     CREATE TABLE IF NOT EXISTS food_items_cache (
       id              TEXT PRIMARY KEY,
       brand           TEXT NOT NULL,
@@ -1097,6 +1136,9 @@ export const LOCAL_URI_TABLES_SQL = `
 //     table fails the build here too rather than only being *silently handled*.
 export const KNOWN_LOCAL_URI_TABLES = [
   'event_attachments',
+  // Links PR-02 (CUL-3180): a phone clip's file (PR-13 writes it). Its thumb_local_uri and
+  // the clips directory are PR-13's own wipe (spec §7.2, C2), not this derivation's.
+  'event_links',
   'food_photo_uploads',
   'medication_label_uploads',
   'vet_documents',

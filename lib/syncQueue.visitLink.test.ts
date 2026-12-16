@@ -26,6 +26,7 @@ import {
   parentLandedSql,
   incidentFloorPushQueueSql,
   mealComponentsPushQueueSql,
+  eventLinksPushQueueSql,
   visitLandedSql,
   visitReleasedSql,
   type ParentGatedQueue,
@@ -222,6 +223,7 @@ const CHILD_PUSH_QUEUE_SQL: Record<ParentGatedQueue, () => string> = {
   meal_components: () => mealComponentsPushQueueSql(),
   weight_checks: () => shippedSelect('weight_checks'),
   looks: () => shippedSelect('looks'),
+  event_links: () => eventLinksPushQueueSql(),
 };
 
 function pickedChildren(db: Db, child: ParentGatedQueue): string[] {
