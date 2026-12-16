@@ -23,6 +23,7 @@ mutants=(
   'pet_id not frozen|s/AND NEW\.pet_id   IS NOT DISTINCT FROM OLD\.pet_id//'
   'source not frozen|s/AND NEW\.source   IS NOT DISTINCT FROM OLD\.source;/;/'
   'id not frozen|s/ok := NEW\.id       IS NOT DISTINCT FROM OLD\.id\s+AND/ok := /'
+  'no log lock (the insert-vs-removal race, B1)|s/    PERFORM 1 FROM public\.events e WHERE e\.id = NEW\.event_id FOR SHARE;\n//'
   'a removed row can come back|s/NEW\.deleted_at := OLD\.deleted_at;/NULL;/'
   'a live write to a removed log stays live|s/NEW\.deleted_at := now\(\);/NULL;/'
   'a removed log refuses instead|s/NEW\.deleted_at := now\(\);/RAISE EXCEPTION \x27x\x27 USING ERRCODE = \x27check_violation\x27;/'

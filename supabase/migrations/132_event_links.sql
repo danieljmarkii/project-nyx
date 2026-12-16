@@ -108,19 +108,34 @@
 --     and the server holds nothing for it, so nothing is left behind.
 --   * A restored log does not restore its links: removed stays removed. No
 --     surface restores a log today (lib/undoLog.ts is a one-way reversal).
---   * A link written in the same instant as its log's removal can land live:
---     the guard's lookup takes no lock and can read the log before its removal
---     commits, and §3's sweep, run by the removal, cannot see the link's
---     uncommitted insert. The next write to that link removes it; the phones
---     scrub it on their next sync (spec §7.3). Trigger: rare (timing).
+--   * A new link and its log's removal, at once: closed. The guard's INSERT arm
+--     locks the log (FOR SHARE) before it asks whether the log is removed, so
+--     one waits for the other (scripts/probes/event-links-132/race.sh, both
+--     orders). An UPDATE to a live link racing its log's removal is covered by
+--     §3's sweep, which waits on that link's row lock and re-checks it.
 --   * The address check is a shape, not a destination: a well-formed address
 --     to any host is accepted. The shared pattern refuses space, tab, CR and LF
---     but not other control or Unicode space characters; the phone's field
---     trims a paste and the host decides what such an address opens. What a link opens is the host's business
+--     but not other control characters, Unicode spaces, invisible formatting
+--     characters (U+202E, U+200B) or percent-encoding in the host. The card's
+--     real host (T-5) is therefore never read by splitting this string by eye;
+--     lib/linkAddress.ts owns how it is read (PR-03a). What a link opens is the host's business
 --     (spec §5.4, G10); T-5 shows the real host on the card.
 --   * The primary key is frozen, so a stale phone cannot rename a row; an id
 --     another account already holds lands on that row's conflict, where RLS
 --     refuses the UPDATE (42501) before any trigger reads.
+--   * A caller who already knows another account's link id learns that it
+--     exists: a plain INSERT under it meets the primary key (23505), an upsert
+--     meets RLS (42501), DO NOTHING inserts 0 rows. Ids are random and never
+--     shared. Nothing else of the row is returned.
+--   * label is the owner's free text, on a clip too, so an owner may type an
+--     address into it. "A phone clip never carries an address" is about url,
+--     title and site_name; the phone never fills label from a file path (T-15).
+--   * The service role has no caller, so the guard's caller arm skips it. Any
+--     future server writer takes pet_id from the verified caller, never from a
+--     request body (C-27). None exists today: nothing outside this file names
+--     event_links.
+--   * A removed row keeps kind, preview_status, duration_s and device_kind:
+--     none is an address or a name.
 --   * Backups hold a removed address until they age out (BKL-1).
 --   * A hard DELETE: no role but the cascades holds the verb (§4).
 --
@@ -270,6 +285,18 @@ BEGIN
       'event_links: pet_id % must be the caller''s pet and event_id % that pet''s log; id, event_id, pet_id and source never change',
       NEW.pet_id, NEW.event_id
       USING ERRCODE = 'check_violation';
+  END IF;
+
+  -- A new row locks its log before it asks whether the log is removed, so a
+  -- removal of the log cannot commit between this check and the row's own
+  -- commit (rls-privacy-reviewer on 132, B1): the removal waits, and §3's sweep
+  -- then sees this row; or this write waits for the removal, and lands removed.
+  -- FOR SHARE conflicts with the removal's row lock, not with other new links.
+  -- INSERT only: the UPDATE arm already holds this row's lock, and taking the
+  -- log's lock after it would invert §3's order (log, then links). Reached only
+  -- past the caller arm, so it never waits on another account's log.
+  IF TG_OP = 'INSERT' THEN
+    PERFORM 1 FROM public.events e WHERE e.id = NEW.event_id FOR SHARE;
   END IF;
 
   -- A live write to a removed log lands as a removal (G4). Reached only past

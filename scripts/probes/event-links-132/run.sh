@@ -29,3 +29,4 @@ run() { psql -X -q -v ON_ERROR_STOP=1 -d "$db" -f "$1"; }
 run "$here/bootstrap.sql"
 run "${MIGRATION_132:-$root/supabase/migrations/132_event_links.sql}"
 psql -X -q -v ON_ERROR_STOP=1 -d "$db" -P pager=off -f "$here/cases.sql"
+"$here/race.sh" "$db"
