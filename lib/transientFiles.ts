@@ -29,6 +29,27 @@ export const TRANSIENT_DIR = 'transient';
 // without importing the Supabase client.
 export const ATTACHMENT_DIR = 'attachments';
 
+// Links PR-13 (CUL-3222, spec §7.2): the document-directory folder that holds the phone clips,
+// `{id}.mp4` and its `{id}.jpg` thumbnail. Named here, beside the capture folder, so the
+// row-driven file wipe (lib/db.ts) can tell a clip's path apart without importing
+// lib/phoneClips.ts. A clip is the ONLY copy Culprit holds, so the row wipe never deletes one:
+// the folder has its own rule (purge on a chosen sign-out or an account deletion, hold for the
+// same account on a sign-out the owner did not choose, C2), applied by lib/phoneClips.ts.
+export const CLIPS_DIR = 'clips';
+
+/** True for a path inside the phone clips folder (spec §7.2). */
+export function isPhoneClipUri(uri: string | null | undefined): boolean {
+  if (!uri) return false;
+  try {
+    const root = new Directory(Paths.document, CLIPS_DIR).uri.replace(/\/+$/, '');
+    return uri.startsWith(`${root}/`);
+  } catch {
+    // No document directory to compare against: a path that names the folder still counts,
+    // so the row wipe never deletes a clip it cannot place.
+    return /\/clips\//.test(uri);
+  }
+}
+
 export function transientDirectory(): Directory {
   return new Directory(Paths.cache, TRANSIENT_DIR);
 }

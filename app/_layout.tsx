@@ -295,7 +295,9 @@ function RootLayoutTree() {
             // CUL-2573: this wipe has no flush and no warning before it; count what it takes.
             const lostUser = await currentKeepUser();
             useKeepLossStore.getState().note(lostUser, await pendingKeepCount(lostUser));
-            await wipeLocalSession();
+            // Links PR-13 (C2): nobody chose this sign-out, so the phone clips are held for the
+            // account that was signed in; any other account signing in purges them.
+            await wipeLocalSession({ clips: { kind: 'hold', userId: lostUser } });
             await abandonRecovery('failed');
           })().catch((e: unknown) =>
             console.warn('[recovery] resume reconcile failed:', e instanceof Error ? e.message : e));
@@ -364,7 +366,16 @@ function RootLayoutTree() {
         // account has no reports left to keep a copy in.
         const before = useAuthStore.getState();
         await noteSignedOutKeepLoss({ userId: before.session?.user.id ?? null, justDeletedAccount: before.justDeletedAccount });
-        await wipeLocalSession();
+        // Links PR-13 (C2, T-12, criterion 17): a sign-out the owner chose (Settings, after the
+        // clip count in its second alert; the confirm screen's account switch) or an account
+        // deletion purges the phone clips. Any other (a refresh failure, an eviction from another
+        // device, a password reset's local sign-out) holds them for the account that was signed
+        // in: the same account signing back in gets them back, any other purges them.
+        await wipeLocalSession({
+          clips: before.deliberateSignOut || before.justDeletedAccount
+            ? { kind: 'purge' }
+            : { kind: 'hold', userId: before.session?.user.id ?? null },
+        });
         setSession(null);
         const store = useAuthStore.getState();
         // B-280 §6.4 step 8: a SIGNED_OUT while the recovery gate is STILL armed is

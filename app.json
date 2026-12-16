@@ -130,7 +130,8 @@
         {
           "initialOrientation": "PORTRAIT_UP"
         }
-      ]
+      ],
+      "expo-video"
     ]
   }
 }

@@ -288,7 +288,10 @@ export async function discardInterruptedRecovery(): Promise<boolean> {
   // Flush before the wipe, as the handler does (B-430): the death may have come before
   // its flush, and the rows are still the previous owner's to send under their session.
   await flushThenNoteLoss('pre-discard');
-  await wipeLocalSession();
+  // Links PR-13 (C2): a reset link is not a sign-out the owner chose, so the phone clips are
+  // held for the account the folder names; whoever signs in next settles them (any other
+  // account purges them, lib/phoneClips.ts).
+  await wipeLocalSession({ clips: { kind: 'hold', userId: null } });
   if (!(await purgeStoredAuthSession()) || !(await authHoldsNothing())) {
     store.setRecoveryInProgress(true);
     store.setRecoveryScreen('failed');
@@ -441,7 +444,8 @@ export async function handleRecoveryDeepLink(
   // step 4: flush (best-effort, so a co-resident's unsynced queue is not destroyed
   // by the wipe — B-430) then wipe. NO signOut (that deletes the verifier).
   await flushThenNoteLoss('pre-wipe');
-  await wipeLocalSession();
+  // Links PR-13 (C2): held, as at the discard above; the reset's user signing in settles them.
+  await wipeLocalSession({ clips: { kind: 'hold', userId: null } });
 
   // steps 5–8.
   await runExchangeAndFinalize(link.code);
