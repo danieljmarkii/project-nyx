@@ -1,6 +1,7 @@
 # Links PR-12: the build-ready round, and the first read of the phone clip
 
 **Date:** 2026-12-16
+**One thing:** none — dispatched session, not this round's teach row
 **Mode:** DISCOVERY, dispatched. [CUL-3220](https://linear.app/projectnyx/issue/CUL-3220), project *Links: attach what Culprit can't hold*. Outcome: shipped via #1780.
 
 ## What was asked
