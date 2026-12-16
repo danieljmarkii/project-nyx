@@ -1,6 +1,7 @@
 # Siri logging: the team's requirements review, the rulings and spec v1.2
 
 **Date:** 2026-12-15 to 2026-12-16
+**One thing:** T5 L1 — Edge Functions: the server keeps a numbered copy of each function, and "the number did not go up" is a reading, not a verdict · check: pending
 
 Shipped via #1775. Mode DISCOVERY on [CUL-3214](https://linear.app/projectnyx/issue/CUL-3214). The PM asked for the product team to review the Siri logging requirements before the build starts.
 
