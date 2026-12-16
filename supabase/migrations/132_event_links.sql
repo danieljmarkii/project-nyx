@@ -13,8 +13,8 @@
 -- through two doors (D-V1): a pasted web link (a Drive, Dropbox, iCloud or
 -- YouTube address), or a video copied from Photos onto this phone. One table
 -- holds both (T-10). A link row holds its address; a phone clip's row is only a
--- marker (T-11) that says a video exists, how long it is, and which kind of
--- device holds it. The file itself never leaves the phone, and no row ever
+-- marker (T-11) that says a video exists, how long it is, which kind of
+-- device holds it, and which install holds it, by an opaque id (C1). The file itself never leaves the phone, and no row ever
 -- carries a clip's address.
 --
 -- An address can be a key to the video, so this table holds only what the owner
@@ -142,6 +142,12 @@
 --     event_links.
 --   * A removed row keeps kind, preview_status, duration_s and device_kind:
 --     none is an address or a name.
+--   * holder_id is the same value on every clip one install adds, so it ties
+--     an owner's clips to one install. Only the owner reads it (RLS), it is
+--     random, never a device or account name (T-15 holds), and it is NULL on
+--     every link and every removed row. Deleting the app cannot clear it: a
+--     marker can still name an install that is gone, and its card offers
+--     Remove (the C1 residual, CUL-3232).
 --   * Backups hold a removed address until they age out (BKL-1).
 --   * A hard DELETE: no role but the cascades holds the verb (§4).
 --
@@ -183,6 +189,7 @@ CREATE TABLE public.event_links (
   preview_status  TEXT         CHECK (preview_status IN ('ok', 'private', 'none', 'pending')),
   duration_s      INTEGER      CHECK (duration_s >= 0),
   device_kind     TEXT         CHECK (device_kind IN ('iPhone', 'iPad', 'Android')),
+  holder_id       UUID,
   created_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
   deleted_at      TIMESTAMPTZ,
@@ -205,15 +212,16 @@ CREATE TABLE public.event_links (
     source <> 'device'
     OR (url IS NULL AND title IS NULL AND site_name IS NULL AND preview_status IS NULL)
   ),
-  -- A link has no length and no holding device.
+  -- A link has no length, no holding device and no holding install (C1).
   CONSTRAINT el_link_has_no_device CHECK (
-    source <> 'link' OR (duration_s IS NULL AND device_kind IS NULL)
+    source <> 'link' OR (duration_s IS NULL AND device_kind IS NULL AND holder_id IS NULL)
   ),
   -- Belt and braces for the scrub trigger: a removed row holds none of the
-  -- four, whichever role wrote it and whatever trigger is disabled.
+  -- four, and names no holding install, whichever role wrote it and whatever
+  -- trigger is disabled.
   CONSTRAINT el_removed_is_empty CHECK (
     deleted_at IS NULL
-    OR (url IS NULL AND title IS NULL AND label IS NULL AND site_name IS NULL)
+    OR (url IS NULL AND title IS NULL AND label IS NULL AND site_name IS NULL AND holder_id IS NULL)
   )
 );
 
@@ -225,6 +233,8 @@ COMMENT ON COLUMN public.event_links.title IS
   'The title the adding phone''s preview read from the page, at most 200 characters. Never the card''s name unless it passes the file-name test (T-14).';
 COMMENT ON COLUMN public.event_links.label IS
   'The owner''s own name for the item, at most 80 characters, optional and never asked for (D-L5).';
+COMMENT ON COLUMN public.event_links.holder_id IS
+  'C1 (PM, 2026-12-16; CUL-3232): which install holds a phone clip''s file, as an opaque random id made once per install, never derived from the device, its name or the account. NULL on every link, and once the holding install''s file goes (that install clears it; the server clears it on removal). Lets a card say "On your other iPhone" only when a live install other than this one is named.';
 COMMENT ON COLUMN public.event_links.device_kind IS
   'Which kind of device holds a phone clip: iPhone, iPad or Android. Never the device''s given name, which often holds the owner''s (T-15).';
 
@@ -347,6 +357,7 @@ BEGIN
     NEW.title     := NULL;
     NEW.label     := NULL;
     NEW.site_name := NULL;
+    NEW.holder_id := NULL;
   END IF;
   RETURN NEW;
 END;
@@ -357,7 +368,7 @@ REVOKE ALL ON FUNCTION public.event_links_scrub_removed() FROM anon;
 REVOKE ALL ON FUNCTION public.event_links_scrub_removed() FROM authenticated;
 
 COMMENT ON FUNCTION public.event_links_scrub_removed() IS
-  'CUL-3179 (132): BEFORE INSERT OR UPDATE on event_links, after the guard. A row with deleted_at set holds no url, title, label or site_name, whatever the client sent (D-L4). The el_removed_is_empty CHECK backs it up.';
+  'CUL-3179 (132): BEFORE INSERT OR UPDATE on event_links, after the guard. A row with deleted_at set holds no url, title, label, site_name or holder_id, whatever the client sent (D-L4, C1). The el_removed_is_empty CHECK backs it up.';
 
 CREATE TRIGGER trg_event_links_scrub
   BEFORE INSERT OR UPDATE ON public.event_links
@@ -443,10 +454,10 @@ REVOKE DELETE, TRUNCATE ON TABLE public.event_links FROM service_role;
 
 GRANT SELECT ON TABLE public.event_links TO authenticated;
 GRANT INSERT (id, event_id, pet_id, source, url, title, label, site_name, kind, preview_status,
-              duration_s, device_kind, updated_at, deleted_at)
+              duration_s, device_kind, holder_id, updated_at, deleted_at)
   ON TABLE public.event_links TO authenticated;
 GRANT UPDATE (id, event_id, pet_id, source, url, title, label, site_name, kind, preview_status,
-              duration_s, device_kind, updated_at, deleted_at)
+              duration_s, device_kind, holder_id, updated_at, deleted_at)
   ON TABLE public.event_links TO authenticated;
 
 

@@ -80,6 +80,8 @@ INSERT INTO public.event_links (id, event_id, pet_id, source, url, title, label,
   ('bbbbbbbb-2222-4000-8000-000000000001', 'bbbbbbbb-1111-4000-8000-0000000000e1', 'bbbbbbbb-0000-4000-8000-0000000000b1',
    'link', 'https://www.dropbox.com/s/secret/clip.mov', 'clip.mov', 'B''s secret', 'Dropbox', 'video', 'ok', NULL, NULL, NULL);
 
+UPDATE public.event_links SET holder_id = 'aaaaaaaa-5555-4000-8000-000000000001' WHERE id = 'aaaaaaaa-2222-4000-8000-000000000002';
+
 -- Shorthand for statements.
 CREATE FUNCTION ins(id text, ev text, pet text, src text, url text, extra_cols text DEFAULT '', extra_vals text DEFAULT '')
 RETURNS text LANGUAGE sql IMMUTABLE AS $$
@@ -206,6 +208,16 @@ SELECT probe('A a link with a length', 'authenticated', :A,
 -- ── D: a phone clip never with an address ────────────────────────────────────
 SELECT probe('D a clip marker', 'authenticated', :A,
   ins(:'new', :'ea1', :'a1', 'device', NULL, ', duration_s, device_kind, kind', ', 31, ''iPad'', ''video'''), 'ok:1');
+SELECT probe('D a clip names its holding install', 'authenticated', :A,
+  ins(:'new', :'ea1', :'a1', 'device', NULL, ', holder_id, device_kind', ', ''aaaaaaaa-5555-4000-8000-000000000002'', ''iPhone'''),
+  'ok:1|aaaaaaaa-5555-4000-8000-000000000002', format('SELECT holder_id::text FROM public.event_links WHERE id = %L', :'new'));
+SELECT probe('D the holding install clears its id when its file goes', 'authenticated', :A,
+  format('UPDATE public.event_links SET holder_id = NULL WHERE id = %L', :'lad'), 'ok:1|<null>',
+  format('SELECT holder_id::text FROM public.event_links WHERE id = %L', :'lad'));
+SELECT probe('D a link names a holding install', 'authenticated', :A,
+  ins(:'new', :'ea1', :'a1', 'link', 'https://example.com/', ', holder_id', ', ''aaaaaaaa-5555-4000-8000-000000000002'''), '23514');
+SELECT probe('D a holding install added to a link later', 'authenticated', :A,
+  format('UPDATE public.event_links SET holder_id = %L WHERE id = %L', 'aaaaaaaa-5555-4000-8000-000000000002', :'la1'), '23514');
 SELECT probe('D a clip with a web address', 'authenticated', :A,
   ins(:'new', :'ea1', :'a1', 'device', 'https://example.com/v.mp4'), '23514');
 SELECT probe('D a clip with a phone path', 'authenticated', :A,
@@ -236,6 +248,12 @@ SELECT probe('R owner removes a link, sending fresh values', 'authenticated', :A
 SELECT probe('R owner removes a clip (its name goes)', 'authenticated', :A,
   format('UPDATE public.event_links SET deleted_at = now() WHERE id = %L', :'lad'), 'ok:1|∅|∅|∅|∅|true',
   format('SELECT row_of(%L)', :'lad'));
+SELECT probe('R a removed clip names no holding install, even when the phone sends one', 'authenticated', :A,
+  format('UPDATE public.event_links SET deleted_at = now(), holder_id = %L WHERE id = %L', 'aaaaaaaa-5555-4000-8000-000000000001', :'lad'), 'ok:1|<null>',
+  format('SELECT holder_id::text FROM public.event_links WHERE id = %L', :'lad'));
+SELECT probe('R removing a clip''s log clears its holding install', 'authenticated', :A,
+  format('UPDATE public.events SET deleted_at = now() WHERE id = %L', :'ea1'), 'ok:1|<null>',
+  format('SELECT holder_id::text FROM public.event_links WHERE id = %L', :'lad'));
 SELECT probe('R a new row born removed, carrying everything', 'authenticated', :A,
   ins(:'new', :'ea1', :'a1', 'link', 'https://example.com/x', ', title, label, site_name, deleted_at', ', ''t'', ''l'', ''s'', now()'),
   'ok:1|∅|∅|∅|∅|true', format('SELECT row_of(%L)', :'new'));
