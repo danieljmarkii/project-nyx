@@ -47,6 +47,8 @@ let mockLinksOn = false;
 let mockStubSection = false;
 // What the next guarded link write matches: 1 row, or none (another phone moved it).
 let mockLinkWriteMatches = true;
+let mockLinkWriteFails = false;
+let mockFieldWriteFails = false;
 const mockUpdates: Array<{ values: Record<string, unknown>; filters: Array<[string, string, unknown]> }> = [];
 
 jest.mock('expo-router', () => ({
@@ -117,8 +119,11 @@ jest.mock('../../lib/supabase', () => ({
         const q = {
           eq: (c: string, v: unknown) => { call.filters.push(['eq', c, v]); return q; },
           is: (c: string, v: unknown) => { call.filters.push(['is', c, v]); return q; },
-          select: async () => ({ data: mockLinkWriteMatches ? [{ id: 'food-1' }] : [], error: null }),
-          then: (ok: (r: { error: null }) => unknown) => Promise.resolve({ error: null }).then(ok),
+          select: async () => (mockLinkWriteFails
+            ? { data: null, error: { code: '08006' } }
+            : { data: mockLinkWriteMatches ? [{ id: 'food-1' }] : [], error: null }),
+          then: (ok: (r: { error: { code: string } | null }) => unknown) =>
+            Promise.resolve({ error: mockFieldWriteFails ? { code: '08006' } : null }).then(ok),
         };
         return q;
       },
@@ -183,6 +188,8 @@ beforeEach(() => {
   mockLinksOn = false;
   mockStubSection = false;
   mockLinkWriteMatches = true;
+  mockLinkWriteFails = false;
+  mockFieldWriteFails = false;
   mockUpdates.length = 0;
   mockSnackbar.mockClear();
   mockReadLinkPreview.mockClear();
@@ -275,7 +282,7 @@ describe('links on: one link, opened as pasted, Remove and Replace undoable (cri
     const view = await open();
     await act(async () => { fireEvent.press(view.getByText('Paste a link')); });
     await paste(view, 'mailto:vet@example.com');
-    expect(view.getByText('This doesn’t look like a web link. In the app that holds the video, try Share, then Copy link.')).toBeTruthy();
+    expect(view.getByText('This doesn’t look like a web link. Copy the address from the page in your browser.')).toBeTruthy();
     expect(view.queryByTestId('food-link-row')).toBeNull();
   });
 
@@ -316,11 +323,11 @@ describe('links on: one link, opened as pasted, Remove and Replace undoable (cri
     choose('Remove link');
     await act(async () => { fireEvent.press(view.getByTestId('food-link-more')); });
     expect(view.queryByTestId('food-link-row')).toBeNull();
-    expect(view.getByText('Link removed.')).toBeTruthy();
+    expect(view.getByText('Link removed. Save to remove it from this food.')).toBeTruthy();
     expect(view.getByText('Paste a link')).toBeTruthy();
     await act(async () => { fireEvent.press(view.getByTestId('food-link-undo')); });
     expect(view.getByTestId('food-link-row')).toBeTruthy();
-    expect(view.queryByText('Link removed.')).toBeNull();
+    expect(view.queryByText('Link removed. Save to remove it from this food.')).toBeNull();
     await save(view);
     expect(linkWrites()).toEqual([]);
     expect(router.back).toHaveBeenCalledTimes(1);
@@ -348,10 +355,10 @@ describe('links on: one link, opened as pasted, Remove and Replace undoable (cri
     await paste(view, 'https://new.example/food');
     expect(view.getAllByTestId('food-link-row')).toHaveLength(1);
     expect(view.getByText('new.example')).toBeTruthy();
-    expect(view.getByText('Link replaced.')).toBeTruthy();
+    expect(view.getByText('Link replaced. Save to keep the new one.')).toBeTruthy();
     await act(async () => { fireEvent.press(view.getByTestId('food-link-undo')); });
     expect(view.getByText('old.example')).toBeTruthy();
-    expect(view.queryByText('Link replaced.')).toBeNull();
+    expect(view.queryByText('Link replaced. Save to keep the new one.')).toBeNull();
     await save(view);
     expect(linkWrites()).toEqual([]);
   });
@@ -367,5 +374,45 @@ describe('links on: one link, opened as pasted, Remove and Replace undoable (cri
     expect(router.back).not.toHaveBeenCalled();
     // The stored link is shown again (the re-read answered with it).
     expect(view.getByTestId('food-link-row')).toBeTruthy();
+  });
+  it('Save waits for a preview still in flight, and writes its title in the one write', async () => {
+    let answer: (v: unknown) => void = () => {};
+    mockReadLinkPreview.mockImplementationOnce(() => new Promise((r) => { answer = r as (v: unknown) => void; }) as never);
+    const view = await open();
+    await act(async () => { fireEvent.press(view.getByText('Paste a link')); });
+    await paste(view, 'https://harborkitchen.com/pate');
+    await act(async () => { fireEvent.press(view.getByText('Save')); });
+    expect(linkWrites()).toEqual([]);
+    await act(async () => {
+      answer({ preview: { status: 'ok', title: 'Pâté', imageUrl: null, kind: 'page' }, failure: null });
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(linkWrites()).toHaveLength(1);
+    expect(linkWrites()[0].values).toMatchObject({ link_title: 'Pâté', link_preview_status: 'ok' });
+  });
+
+  it('a failed field write stops before the link moves, and says so', async () => {
+    mockRow = foodRow(WITH_LINK);
+    mockFieldWriteFails = true;
+    const view = await open();
+    fireEvent.changeText(view.getByDisplayValue('Harbor Kitchen'), 'Harbor Kitchen Co');
+    choose('Remove link');
+    await act(async () => { fireEvent.press(view.getByTestId('food-link-more')); });
+    await save(view);
+    expect(linkWrites()).toEqual([]);
+    expect(alert).toHaveBeenCalledWith('Could not save', expect.any(String));
+    expect(router.back).not.toHaveBeenCalled();
+  });
+
+  it('a failed link write after the fields saved says the link is the part that did not save', async () => {
+    mockRow = foodRow(WITH_LINK);
+    mockLinkWriteFails = true;
+    const view = await open();
+    fireEvent.changeText(view.getByDisplayValue('Harbor Kitchen'), 'Harbor Kitchen Co');
+    choose('Remove link');
+    await act(async () => { fireEvent.press(view.getByTestId('food-link-more')); });
+    await save(view);
+    expect(alert).toHaveBeenCalledWith('Could not save the link', 'The rest of this food is saved. Try the link again in a moment.');
+    expect(router.back).not.toHaveBeenCalled();
   });
 });

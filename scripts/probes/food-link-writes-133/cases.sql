@@ -100,9 +100,11 @@ SELECT probe_as('A4 stale whole link after a Remove does not come back', 'authen
     $$w('https://one.example/p', 'Page One', 'one.example', 'ok', '2026-12-16T12:00:00.000Z', '2026-12-16T12:00:00+00:00')$$)$q$,
   '1 0 | - · - · -');
 
--- A5: one phone. No title-only write exists; its Replace carries its own title (none yet), and
--- its next Replace starts from the stored date it now holds.
-SELECT probe_as('A5 a Replace never keeps the earlier title', 'authenticated', :A,
+-- A5: one phone. Held by the five-column shape, not by the compare and set (so CAS=off
+-- passes it too, by design): no title-only write exists, each Replace carries its own
+-- title (none yet here), and the next Replace starts from the stored date it now holds.
+-- The one-writer guard (guards/foodLinkWriter.test.ts) is what keeps the shape.
+SELECT probe_as('A5 (structural) a Replace never keeps the earlier title', 'authenticated', :A,
   $q$SELECT steps(
     $$w('https://two.example/p', NULL, 'two.example', 'none', '2026-12-16T13:00:00.000Z', '2026-12-16T12:00:00+00:00')$$,
     $$w('https://three.example/p', 'Page Three', 'three.example', 'ok', '2026-12-16T14:00:00.000Z', '2026-12-16T13:00:00+00:00')$$)$q$,

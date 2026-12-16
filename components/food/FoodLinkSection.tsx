@@ -11,7 +11,7 @@
 // label: a link can be a key to what it points at (§6).
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
-  AccessibilityInfo, ActionSheetIOS, Alert, findNodeHandle, Linking, Modal, Platform, Pressable, StyleSheet, TouchableOpacity, View,
+  AccessibilityInfo, ActionSheetIOS, Alert, findNodeHandle, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, StyleSheet, TouchableOpacity, View,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { colorRoles, theme } from '../../constants/theme';
@@ -21,8 +21,9 @@ import { TextField } from '../ui/TextField';
 import { ThemedText } from '../ui/ThemedText';
 import { useSheetCap } from '../../hooks/useLayoutClass';
 import { useSnackbarStore } from '../../store/snackbarStore';
-import { checkLinkAddress, LINK_ADDRESS_REFUSAL_COPY } from '../../lib/linkAddress';
-import { linkHostFor } from '../../lib/linkHosts';
+import { checkLinkAddress, LINK_ADDRESS_REFUSAL_COPY, type LinkAddressRefusal } from '../../lib/linkAddress';
+import { GENERIC_MARK, linkHostFor } from '../../lib/linkHosts';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { recordWeekday } from '../../lib/recordDates';
 import { toLocalDayKey } from '../../lib/utils';
 import type { FoodLink, FoodLinkDraft } from '../../lib/foodLink';
@@ -39,16 +40,26 @@ export const FOOD_LINK_COPY = {
   cancel: 'Cancel',
   added: 'Link added. Save to keep it.',
   notSaved: 'Not saved yet',
-  removed: 'Link removed.',
-  replaced: 'Link replaced.',
+  // Unlike a log's Remove, this one waits for the form's Save (P2 A), so the row says so.
+  removed: 'Link removed. Save to remove it from this food.',
+  replaced: 'Link replaced. Save to keep the new one.',
   undo: 'Undo',
   copied: 'Link copied.',
+  copyFailed: 'Couldn’t copy that link.',
+  unnamedHost: 'Link',
   openFailed: 'Couldn’t open that link.',
   menuOpen: 'Open',
   menuReplace: 'Replace',
   menuCopy: 'Copy link',
   menuRemove: 'Remove link',
 } as const;
+
+// The shared refusals speak of a video in another app; a food's page is not one.
+export function foodRefusalCopy(reason: LinkAddressRefusal): string {
+  if (reason === 'not_web') return 'This doesn’t look like a web link. Copy the address from the page in your browser.';
+  if (reason === 'too_long') return 'This link is too long to keep. Try copying the page’s address again from your browser.';
+  return LINK_ADDRESS_REFUSAL_COPY[reason];
+}
 
 /** Where a tap takes the owner: the host's own app for a listed host, else the browser. */
 export function opensInLine(link: FoodLink): string {
@@ -75,7 +86,10 @@ export function FoodLinkSection({ draft, onAdd, onRemove, onUndo }: Props) {
   const [sheet, setSheet] = useState<'add' | 'replace' | null>(null);
   const link = draft.link;
   const stored = link !== null && draft.saved !== null && draft.saved.addedAt === link.addedAt;
-  const host = link ? linkHostFor(link.url) : null;
+  // A stored address this phone reads no host from (written by another client) still
+  // draws a row, so it can always be opened, replaced or removed.
+  const host = link ? (linkHostFor(link.url) ?? { id: 'web' as const, name: FOOD_LINK_COPY.unnamedHost, mark: GENERIC_MARK }) : null;
+  const [menuOpen, setMenuOpen] = useState(false);
   // §5.2: focus moves to the in-place Undo row when it appears, so a VoiceOver
   // owner hears what happened and lands on its Undo. No live region (C-44).
   const undoMessage = useRef<ComponentRef<typeof View>>(null);
@@ -102,18 +116,20 @@ export function FoodLinkSection({ draft, onAdd, onRemove, onUndo }: Props) {
       await Clipboard.setStringAsync(link.url);
       useSnackbarStore.getState().show({ message: FOOD_LINK_COPY.copied });
     } catch {
-      // A failed copy leaves the clipboard as it was; nothing to undo.
+      useSnackbarStore.getState().show({ message: FOOD_LINK_COPY.copyFailed });
     }
   };
 
+  const menuActions: Array<{ label: string; run: () => void; destructive?: boolean }> = [
+    { label: FOOD_LINK_COPY.menuOpen, run: () => { void open(); } },
+    { label: FOOD_LINK_COPY.menuReplace, run: () => setSheet('replace') },
+    { label: FOOD_LINK_COPY.menuCopy, run: () => { void copy(); } },
+    { label: FOOD_LINK_COPY.menuRemove, run: onRemove, destructive: true },
+  ];
+
   const menu = (): void => {
     if (!link || !host) return;
-    const actions: Array<{ label: string; run: () => void; destructive?: boolean }> = [
-      { label: FOOD_LINK_COPY.menuOpen, run: () => { void open(); } },
-      { label: FOOD_LINK_COPY.menuReplace, run: () => setSheet('replace') },
-      { label: FOOD_LINK_COPY.menuCopy, run: () => { void copy(); } },
-      { label: FOOD_LINK_COPY.menuRemove, run: onRemove, destructive: true },
-    ];
+    const actions = menuActions;
     if (Platform.OS === 'ios') {
       ActionSheetIOS.showActionSheetWithOptions(
         {
@@ -126,11 +142,11 @@ export function FoodLinkSection({ draft, onAdd, onRemove, onUndo }: Props) {
       );
       return;
     }
-    Alert.alert(host.name, undefined, [
-      ...actions.map((a) => ({ text: a.label, onPress: a.run, style: a.destructive ? ('destructive' as const) : ('default' as const) })),
-      { text: FOOD_LINK_COPY.cancel, style: 'cancel' as const },
-    ]);
+    // Android's Alert keeps three buttons and drops the rest, Remove and Cancel with
+    // them, so the other platforms get the bottom sheet P5 asks for.
+    setMenuOpen(true);
   };
+
 
   return (
     <View style={styles.section} testID="food-link-section">
@@ -147,8 +163,7 @@ export function FoodLinkSection({ draft, onAdd, onRemove, onUndo }: Props) {
             testID="food-link-row"
           >
             <View style={styles.mark}>
-              {/* geist-ok: a one-glyph lettered tile, not prose */}
-              <ThemedText style={styles.markText}>{host.mark}</ThemedText>
+                <ThemedText style={styles.markText}>{host.mark}</ThemedText>
             </View>
             <View style={styles.rowText}>
               <ThemedText variant="bodyStrong" numberOfLines={1}>{host.name}</ThemedText>
@@ -183,14 +198,24 @@ export function FoodLinkSection({ draft, onAdd, onRemove, onUndo }: Props) {
         <TextLink label={FOOD_LINK_COPY.door} onPress={() => setSheet('add')} testID="food-link-door" />
       ) : null}
 
+      {menuOpen && host ? (
+        <MenuSheet
+          title={host.name}
+          actions={menuActions}
+          onClose={() => setMenuOpen(false)}
+        />
+      ) : null}
+
       {sheet ? (
         <AddLinkSheet
           replacing={sheet === 'replace'}
           onCancel={() => setSheet(null)}
           onAdd={(address) => {
             setSheet(null);
+            const replacing = link !== null || draft.undo !== null;
             onAdd(address);
-            useSnackbarStore.getState().show({ message: FOOD_LINK_COPY.added });
+            // A Replace says so in its own Undo row; only a first link needs the toast.
+            if (!replacing) useSnackbarStore.getState().show({ message: FOOD_LINK_COPY.added });
           }}
         />
       ) : null}
@@ -206,11 +231,12 @@ function AddLinkSheet({ replacing, onCancel, onAdd }: {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const sheetCap = useSheetCap();
+  const insets = useSafeAreaInsets();
 
   const submit = (): void => {
     const checked = checkLinkAddress(text);
     if (!checked.ok) {
-      setError(LINK_ADDRESS_REFUSAL_COPY[checked.reason]);
+      setError(foodRefusalCopy(checked.reason));
       return;
     }
     onAdd(checked.address);
@@ -218,8 +244,10 @@ function AddLinkSheet({ replacing, onCancel, onAdd }: {
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onCancel} statusBarTranslucent>
-      <Pressable style={styles.backdrop} onPress={onCancel} accessibilityRole="button" accessibilityLabel={FOOD_LINK_COPY.cancel} />
-      <Pressable style={[styles.sheet, sheetCap]} onPress={() => {}} accessibilityViewIsModal testID="food-link-sheet">
+      <Pressable style={styles.backdrop} onPress={onCancel} accessible={false} />
+      {/* The field is focused on open, so the sheet rides above the keyboard. */}
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.keyboard} pointerEvents="box-none">
+      <Pressable style={[styles.sheet, sheetCap, { paddingBottom: theme.space2 + insets.bottom }]} onPress={() => {}} accessibilityViewIsModal testID="food-link-sheet">
         <ThemedText variant="bodyStrong">{replacing ? FOOD_LINK_COPY.replaceTitle : FOOD_LINK_COPY.addTitle}</ThemedText>
         <ThemedText variant="caption" style={styles.secondary}>{FOOD_LINK_COPY.help}</ThemedText>
         {Clipboard.isPasteButtonAvailable ? (
@@ -255,6 +283,36 @@ function AddLinkSheet({ replacing, onCancel, onAdd }: {
           />
         </View>
       </Pressable>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+/** The ⋯ menu off iOS: the bottom sheet, every action and a Cancel (P5). */
+function MenuSheet({ title, actions, onClose }: {
+  title: string;
+  actions: Array<{ label: string; run: () => void; destructive?: boolean }>;
+  onClose: () => void;
+}) {
+  const sheetCap = useSheetCap();
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+      <Pressable style={styles.backdrop} onPress={onClose} accessible={false} />
+      <View style={styles.keyboard} pointerEvents="box-none">
+        <View style={[styles.sheet, sheetCap, { paddingBottom: theme.space2 + insets.bottom }]} accessibilityViewIsModal testID="food-link-menu">
+          <ThemedText variant="bodyStrong">{title}</ThemedText>
+          {actions.map((a) => (
+            <TextLink
+              key={a.label}
+              label={a.label}
+              tone={a.destructive ? 'destructive' : 'action'}
+              onPress={() => { onClose(); a.run(); }}
+            />
+          ))}
+          <TextLink label={FOOD_LINK_COPY.cancel} tone="quiet" onPress={onClose} />
+        </View>
+      </View>
     </Modal>
   );
 }
@@ -319,11 +377,11 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     backgroundColor: theme.colorScrimBackdrop,
   },
+  keyboard: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
   sheet: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
     backgroundColor: theme.colorSurface,
     borderTopLeftRadius: theme.radiusLarge,
     borderTopRightRadius: theme.radiusLarge,

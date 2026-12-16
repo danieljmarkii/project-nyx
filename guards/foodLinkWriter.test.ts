@@ -57,6 +57,22 @@ describe('only lib/foodLink.ts names a food link column', () => {
     expect(offenders).toEqual([]);
   });
 
+  // A write built from the exported constant names no column (the privacy review's
+  // mutation, lib/sneaky.ts mapping FOOD_LINK_COLUMNS into an update). So the
+  // constant and the column builder are imported only where registered: the screen,
+  // for its select.
+  it('only registered files import the column list or the column builder', () => {
+    const REGISTERED = new Map([[path.join('app', 'food', '[id].tsx'), 'the screen\'s SELECT_COLS read']]);
+    const importers = files
+      .filter((f) => path.relative(ROOT, f) !== THE_WRITER)
+      .filter((f) => /\b(FOOD_LINK_COLUMNS|foodLinkColumns)\b/.test(blankComments(fs.readFileSync(f, 'utf8'))))
+      .map((f) => path.relative(ROOT, f));
+    expect(importers.sort()).toEqual([...REGISTERED.keys()].sort());
+    const screen = blankComments(fs.readFileSync(path.join(ROOT, 'app', 'food', '[id].tsx'), 'utf8'));
+    expect(screen).not.toMatch(/\bfoodLinkColumns\b/);
+    expect(screen.match(/\bFOOD_LINK_COLUMNS\b/g)?.length).toBe(2); // the import and the select
+  });
+
   it('the writer is still the writer: its one update is built from all five columns', () => {
     const src = blankComments(fs.readFileSync(path.join(ROOT, THE_WRITER), 'utf8'));
     expect(src.match(/\.update\(/g)).toHaveLength(1);
