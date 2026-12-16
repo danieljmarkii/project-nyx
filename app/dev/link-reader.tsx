@@ -3,6 +3,7 @@ import { Image, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Redirect, router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
+import { Directory, File, Paths } from 'expo-file-system';
 
 import { theme } from '../../constants/theme';
 import { Header, PrimaryButton, ThemedText, TextField } from '../../components/ui';
@@ -31,6 +32,42 @@ interface Row {
   hops: ReadHop[];
 }
 
+// Step 7 of the device script (CUL-3236): does the platform's own HTTP cache keep the
+// address? Walks the cache folder for the files iOS's URLCache (Cache.db, its -wal,
+// fsCachedData) and Android's OkHttp cache (http-cache) write, and searches their bytes
+// for the address's path. Says only yes or no; never shows what it found.
+function platformCacheHolds(address: string): string {
+  const needle = address.replace(/^https?:\/\/[^/]+/i, '').split('#', 1)[0];
+  if (needle.length < 8) return 'address too short to search';
+  const want = Array.from(needle).map((c) => c.charCodeAt(0) & 0xff);
+  const contains = (bytes: Uint8Array): boolean => {
+    outer: for (let i = 0; i + want.length <= bytes.length; i += 1) {
+      for (let j = 0; j < want.length; j += 1) if (bytes[i + j] !== want[j]) continue outer;
+      return true;
+    }
+    return false;
+  };
+  let scanned = 0;
+  const walk = (dir: Directory, depth: number, inCache: boolean): boolean => {
+    if (depth > 4) return false;
+    for (const entry of dir.list()) {
+      if (entry instanceof Directory) {
+        const cacheDir = inCache || entry.name === 'http-cache' || entry.name === 'fsCachedData';
+        if (walk(entry, depth + 1, cacheDir)) return true;
+      } else if (entry instanceof File && (inCache || entry.name.startsWith('Cache.db'))) {
+        scanned += 1;
+        if (entry.size > 0 && entry.size < 50 * 1024 * 1024 && contains(entry.bytesSync())) return true;
+      }
+    }
+    return false;
+  };
+  try {
+    return walk(Paths.cache, 0, false) ? 'yes, the address is in the platform cache' : `no (${scanned} cache files searched)`;
+  } catch {
+    return 'could not search';
+  }
+}
+
 function hopLine(h: ReadHop): string {
   const to = h.redirectHost ? ` → ${h.redirectHost}` : '';
   const cut = h.truncated ? ' (cut at cap)' : '';
@@ -44,6 +81,7 @@ export default function LinkReaderHarness() {
   const [busy, setBusy] = useState(false);
   const [rows, setRows] = useState<Row[]>([]);
   const [thumbUri, setThumbUri] = useState<string | null>(null);
+  const [cacheCheck, setCacheCheck] = useState('not checked');
 
   // A release build keeps the route but never this screen: a stray deep link lands Home.
   if (!__DEV__) return <Redirect href="/" />;
@@ -125,6 +163,15 @@ export default function LinkReaderHarness() {
         <TextField value={address} onChangeText={setAddress} placeholder="https://" accessibilityLabel="Link to read" />
         <PrimaryButton label="Read" loading={busy} disabled={busy || address.trim().length === 0} onPress={() => void read()} />
         {thumbUri ? <Image source={{ uri: thumbUri }} style={styles.thumb} accessibilityLabel="Fetched thumbnail" /> : null}
+
+        <ThemedText variant="subheading">Step 7 · platform cache</ThemedText>
+        <PrimaryButton
+          label="Search the platform cache for this link"
+          variant="secondary"
+          disabled={address.trim().length === 0}
+          onPress={() => setCacheCheck(platformCacheHolds(address.trim()))}
+        />
+        <ThemedText variant="body">Platform cache: {cacheCheck}</ThemedText>
 
         <ThemedText variant="subheading">Tally (R-e)</ThemedText>
         {Object.entries(tally).map(([host, t]) => (
