@@ -90,6 +90,11 @@ export type Candidate = {
   harm?: HarmKind;
   reading?: { kind: 'loud' | 'polish' | 'other'; quote: string }; // untagged only, quoted
   kind?: 'polish' | 'other'; // a `neither` finding's parked kind
+  // The class stop (findingsCap.ts, CUL-2992): the write path, surface or screen it is one
+  // instance of, read by the dispatcher like `keys`; and whether a class-stop design brief
+  // is already posted on it.
+  surface?: string;
+  classBrief?: boolean;
 };
 
 export type Door = 1 | 2 | 3 | 4;

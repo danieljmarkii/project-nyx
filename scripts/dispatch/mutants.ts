@@ -450,6 +450,22 @@ const MUTANTS: Mutant[] = [
   { check: 'a note naming a ruling brings a decision', file: 'plan.ts', from: 'if (/(?<!\\b(?:no|without|needs no) )\\brulings?\\b/i.test(`${row.what} ${row.note}`)) out.push', to: 'if (false) out.push' },
   { check: 'a note saying it needs no ruling brings none', file: 'plan.ts', from: '/(?<!\\b(?:no|without|needs no) )\\brulings?\\b/i', to: '/\\brulings?\\b/i' },
   { check: 'unattended, an unread queue launches nothing', file: 'fresh.ts', from: "  if (!input.pmQueue) return", to: '  if (false) return' },
+  // The findings cap and the class stop (CUL-2992).
+  { check: 'cap: the fourth finding puts a row over', file: 'findingsCap.ts', from: 'over: counted.length > FINDINGS_CAP', to: 'over: counted.length > FINDINGS_CAP + 1' },
+  { check: 'cap: a safety label is never counted', file: 'findingsCap.ts', from: 'return harm.has(c.id) || hasSafetyLabel(c.labels);', to: 'return harm.has(c.id);' },
+  { check: 'cap: the sort\'s harm read is never counted', file: 'findingsCap.ts', from: 'return harm.has(c.id) || hasSafetyLabel', to: 'return hasSafetyLabel' },
+  { check: 'cap: a finding filed before the launch is not the row\'s', file: 'findingsCap.ts', from: ' && ms(c.createdAt) >= ms(l.at)', to: '' },
+  { check: 'cap: a closed finding is not counted', file: 'findingsCap.ts', from: '.filter((c) => c.open && !issues', to: '.filter((c) => !issues' },
+  { check: 'cap: a relaunch counts from the earliest launch', file: 'findingsCap.ts', from: 'ms(l.at) < ms(prior.at)', to: 'ms(l.at) > ms(prior.at)' },
+  { check: 'cap: over the cap, the stall note is held', file: 'stall.ts', from: 'if (input.overCap?.includes(row)) {', to: 'if (false) {' },
+  { check: 'cap: the planner hands the over rows to the stall read', file: 'plan.ts', from: 'const findingsByRow = findingsPerRow({ alias: me.alias, launches: input.launches,', to: 'const findingsByRow = findingsPerRow({ alias: me.alias, launches: [],' },
+  { check: 'cap: a Live harm row\'s note is never held', file: 'findingsCap.ts', from: '.filter((r) => r.over && !r.safetyRow)', to: '.filter((r) => r.over)' },
+  { check: 'cap: a Gate: row is a safety row', file: 'plan.ts', from: '.filter(([, f]) => hasSafetyLabel(f.labels ?? []))', to: '.filter(() => false)' },
+  { check: 'class stop: the third issue stops a class', file: 'findingsCap.ts', from: 'if (cs.length < CLASS_STOP_AT) continue;', to: 'if (cs.length <= CLASS_STOP_AT) continue;' },
+  { check: 'class stop: the PM\'s ruling resets the count', file: 'findingsCap.ts', from: 'if (ruled && ms(c.createdAt) <= ms(ruled)) continue;', to: '' },
+  { check: 'class stop: a Live harm row is never held', file: 'findingsCap.ts', from: " && !r.issues.some((i) => input.liveHarm.has(i)),", to: ',' },
+  { check: 'class stop: a launched row is never held', file: 'findingsCap.ts', from: " && input.rowState(r.id) === 'unlaunched'", to: '' },
+  { check: 'class stop: it joins the alarms that hold rows', file: 'plan.ts', from: '  alarms.push(\n    ...classStops({', to: '  [].push(\n    ...classStops({' },
 ];
 
 function suiteGreen(): boolean {
