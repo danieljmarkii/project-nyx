@@ -143,11 +143,16 @@
 --   * A removed row keeps kind, preview_status, duration_s and device_kind:
 --     none is an address or a name.
 --   * holder_id is the same value on every clip one install adds, so it ties
---     an owner's clips to one install. Only the owner reads it (RLS), it is
---     random, never a device or account name (T-15 holds), and it is NULL on
---     every link and every removed row. Deleting the app cannot clear it: a
---     marker can still name an install that is gone, and its card offers
---     Remove (the C1 residual, CUL-3232).
+--     an owner's clips to one install. Among clients only the owner reads it
+--     (RLS); the service role and operators can too. The server checks only
+--     its version-4 shape: that it is random and never derived from a device
+--     or account name (T-15) is the phone's promise, proven by the client PR's
+--     test, not by this file. It is NULL on every link and every removed row,
+--     named only when the row is made and frozen but for clearing (the guard). Deleting the app cannot clear
+--     it: a marker can still name an install that is gone, and its card offers
+--     Remove (the C1 residual, CUL-3232). Backups keep it until they age out,
+--     as they keep a removed address (BKL-1). Whether one id may span two
+--     accounts on one install is the PM's ruling (filed on CUL-3179).
 --   * Backups hold a removed address until they age out (BKL-1).
 --   * A hard DELETE: no role but the cascades holds the verb (§4).
 --
@@ -189,7 +194,7 @@ CREATE TABLE public.event_links (
   preview_status  TEXT         CHECK (preview_status IN ('ok', 'private', 'none', 'pending')),
   duration_s      INTEGER      CHECK (duration_s >= 0),
   device_kind     TEXT         CHECK (device_kind IN ('iPhone', 'iPad', 'Android')),
-  holder_id       UUID,
+  holder_id       UUID         CHECK (holder_id IS NULL OR substr(holder_id::text, 15, 1) = '4'),
   created_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
   updated_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
   deleted_at      TIMESTAMPTZ,
@@ -266,6 +271,13 @@ BEGIN
     -- Removed stays removed: released, never refused (128).
     IF ok AND OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS NULL THEN
       NEW.deleted_at := OLD.deleted_at;
+    END IF;
+    -- A holder is named when the row is made, and after that may only stay or
+    -- let go, never come back or move (C1): only the holding install clears
+    -- it, and a stale phone's whole row must not put back an install whose
+    -- file is gone. Released, never refused.
+    IF NEW.holder_id IS NOT NULL AND NEW.holder_id IS DISTINCT FROM OLD.holder_id THEN
+      NEW.holder_id := OLD.holder_id;
     END IF;
   ELSE
     -- The caller's own pet first (when there is a caller); then that pet's log,

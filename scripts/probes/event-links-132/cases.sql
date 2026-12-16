@@ -68,19 +68,17 @@ INSERT INTO public.events (id, pet_id, deleted_at) VALUES
   ('aaaaaaaa-1111-4000-8000-0000000000e3', 'aaaaaaaa-0000-4000-8000-0000000000a1', NULL),
   ('aaaaaaaa-1111-4000-8000-0000000000ed', 'aaaaaaaa-0000-4000-8000-0000000000a1', NOW() - interval '1 day'),
   ('bbbbbbbb-1111-4000-8000-0000000000e1', 'bbbbbbbb-0000-4000-8000-0000000000b1', NULL);
-INSERT INTO public.event_links (id, event_id, pet_id, source, url, title, label, site_name, kind, preview_status, duration_s, device_kind, deleted_at) VALUES
+INSERT INTO public.event_links (id, event_id, pet_id, source, url, title, label, site_name, kind, preview_status, duration_s, device_kind, deleted_at, holder_id) VALUES
   ('aaaaaaaa-2222-4000-8000-000000000001', 'aaaaaaaa-1111-4000-8000-0000000000e1', 'aaaaaaaa-0000-4000-8000-0000000000a1',
-   'link', 'https://drive.google.com/file/d/abc/view', 'IMG_4821.MOV', 'Tuesday cough', 'Google Drive', 'video', 'ok', NULL, NULL, NULL),
+   'link', 'https://drive.google.com/file/d/abc/view', 'IMG_4821.MOV', 'Tuesday cough', 'Google Drive', 'video', 'ok', NULL, NULL, NULL, NULL),
   ('aaaaaaaa-2222-4000-8000-000000000002', 'aaaaaaaa-1111-4000-8000-0000000000e1', 'aaaaaaaa-0000-4000-8000-0000000000a1',
-   'device', NULL, NULL, 'On the rug', NULL, 'video', NULL, 42, 'iPhone', NULL),
+   'device', NULL, NULL, 'On the rug', NULL, 'video', NULL, 42, 'iPhone', NULL, 'aaaaaaaa-5555-4000-8000-000000000001'),
   ('aaaaaaaa-2222-4000-8000-000000000003', 'aaaaaaaa-1111-4000-8000-0000000000e1', 'aaaaaaaa-0000-4000-8000-0000000000a1',
-   'link', NULL, NULL, NULL, NULL, 'page', 'none', NULL, NULL, NOW() - interval '2 hours'),
+   'link', NULL, NULL, NULL, NULL, 'page', 'none', NULL, NULL, NOW() - interval '2 hours', NULL),
   ('aaaaaaaa-2222-4000-8000-000000000004', 'aaaaaaaa-1111-4000-8000-0000000000e3', 'aaaaaaaa-0000-4000-8000-0000000000a1',
-   'link', 'https://youtu.be/xyz', 'A page title', NULL, 'YouTube', 'video', 'ok', NULL, NULL, NULL),
+   'link', 'https://youtu.be/xyz', 'A page title', NULL, 'YouTube', 'video', 'ok', NULL, NULL, NULL, NULL),
   ('bbbbbbbb-2222-4000-8000-000000000001', 'bbbbbbbb-1111-4000-8000-0000000000e1', 'bbbbbbbb-0000-4000-8000-0000000000b1',
-   'link', 'https://www.dropbox.com/s/secret/clip.mov', 'clip.mov', 'B''s secret', 'Dropbox', 'video', 'ok', NULL, NULL, NULL);
-
-UPDATE public.event_links SET holder_id = 'aaaaaaaa-5555-4000-8000-000000000001' WHERE id = 'aaaaaaaa-2222-4000-8000-000000000002';
+   'link', 'https://www.dropbox.com/s/secret/clip.mov', 'clip.mov', 'B''s secret', 'Dropbox', 'video', 'ok', NULL, NULL, NULL, NULL);
 
 -- Shorthand for statements.
 CREATE FUNCTION ins(id text, ev text, pet text, src text, url text, extra_cols text DEFAULT '', extra_vals text DEFAULT '')
@@ -214,10 +212,26 @@ SELECT probe('D a clip names its holding install', 'authenticated', :A,
 SELECT probe('D the holding install clears its id when its file goes', 'authenticated', :A,
   format('UPDATE public.event_links SET holder_id = NULL WHERE id = %L', :'lad'), 'ok:1|<null>',
   format('SELECT holder_id::text FROM public.event_links WHERE id = %L', :'lad'));
+SELECT probe('D a stale phone cannot put a cleared holder back', 'authenticated', :A,
+  format('UPDATE public.event_links SET holder_id = NULL WHERE id = %L; UPDATE public.event_links SET holder_id = %L WHERE id = %L',
+         :'lad', 'aaaaaaaa-5555-4000-8000-000000000001', :'lad'), 'ok:1|<null>',
+  format('SELECT holder_id::text FROM public.event_links WHERE id = %L', :'lad'));
+SELECT probe('D a holder cannot move to another install', 'authenticated', :A,
+  ups(:'lad', :'ea1', :'a1', 'device', NULL, NULL, NULL) || ', holder_id = ''aaaaaaaa-5555-4000-8000-000000000009''',
+  'ok:1|aaaaaaaa-5555-4000-8000-000000000001',
+  format('SELECT holder_id::text FROM public.event_links WHERE id = %L', :'lad'));
+SELECT probe('D a holder that is not a random (v4) id', 'authenticated', :A,
+  ins(:'new', :'ea1', :'a1', 'device', NULL, ', holder_id', ', ''4a6f7264-616e-7320-6950-686f6e652121'''), '23514');
+SELECT probe('D the nil id as a holder', 'authenticated', :A,
+  ins(:'new', :'ea1', :'a1', 'device', NULL, ', holder_id', ', ''00000000-0000-0000-0000-000000000000'''), '23514');
 SELECT probe('D a link names a holding install', 'authenticated', :A,
   ins(:'new', :'ea1', :'a1', 'link', 'https://example.com/', ', holder_id', ', ''aaaaaaaa-5555-4000-8000-000000000002'''), '23514');
-SELECT probe('D a holding install added to a link later', 'authenticated', :A,
-  format('UPDATE public.event_links SET holder_id = %L WHERE id = %L', 'aaaaaaaa-5555-4000-8000-000000000002', :'la1'), '23514');
+SELECT probe('D a holding install added to a link later (released: stays none)', 'authenticated', :A,
+  format('UPDATE public.event_links SET holder_id = %L WHERE id = %L', 'aaaaaaaa-5555-4000-8000-000000000002', :'la1'), 'ok:1|<null>',
+  format('SELECT holder_id::text FROM public.event_links WHERE id = %L', :'la1'));
+SELECT probe('D a holder named after the row is made (released: stays none)', 'authenticated', :A,
+  ins(:'new', :'ea1', :'a1', 'device', NULL) || format('; UPDATE public.event_links SET holder_id = %L WHERE id = %L', 'aaaaaaaa-5555-4000-8000-000000000002', :'new'),
+  'ok:1|<null>', format('SELECT holder_id::text FROM public.event_links WHERE id = %L', :'new'));
 SELECT probe('D a clip with a web address', 'authenticated', :A,
   ins(:'new', :'ea1', :'a1', 'device', 'https://example.com/v.mp4'), '23514');
 SELECT probe('D a clip with a phone path', 'authenticated', :A,

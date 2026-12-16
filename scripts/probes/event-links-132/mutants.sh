@@ -30,6 +30,8 @@ mutants=(
   'the scrub keeps the url|s/NEW\.url       := NULL;//'
   'the scrub keeps the title|s/NEW\.title     := NULL;//'
   'the scrub keeps the label|s/NEW\.label     := NULL;//'
+  'a holder can come back or move|s/      NEW\.holder_id := OLD\.holder_id;\n//'
+  'no v4 shape check|s/CHECK \(holder_id IS NULL OR substr\(holder_id::text, 15, 1\) = \x274\x27\)//'
   'the scrub keeps the holder|s/    NEW\.holder_id := NULL;\n//'
   'a link may name a holder|s/ AND holder_id IS NULL\)\n  \),/)\n  ),/'
   'holder_id not granted|s/duration_s, device_kind, holder_id, updated_at, deleted_at\)\n  ON TABLE public\.event_links TO authenticated;\nGRANT UPDATE/duration_s, device_kind, updated_at, deleted_at)\n  ON TABLE public.event_links TO authenticated;\nGRANT UPDATE/'
