@@ -1,8 +1,8 @@
 # Clips and links: attach what a photo can't show — Requirements
 
-**Version:** 1.3 · two doors (a video kept on the phone, and a pasted link), after the product team's review and the PM's design-first rulings of 2026-12-16; ready to dispatch, with the screen rows waiting on the build-ready mock round (PR-12) | **Last Updated:** 2026-12-16
+**Version:** 1.4 · the PM's picks at the build-ready round (PR-12): the five visual choices, the History edit, and six calls from the light critique of the phone clip frames | **Last Updated:** 2026-12-16
 **Project:** Linear, *Links: attach what Culprit can't hold* (alias *Links*). Discovery: [CUL-3178](https://linear.app/projectnyx/issue/CUL-3178). Review: [CUL-3213](https://linear.app/projectnyx/issue/CUL-3213).
-**Design authority:** `docs/culprit-links-mockups.html`, published at https://claude.ai/artifact/5cd9yVNsy5u4E9JYuX5Dgw. The round 4 direction band (frames A1 to C2) is the ruled direction; the round 3 frames below it stand where round 4 does not replace them. Both are exploratory. **The build-ready round (PR-12) becomes the authority for every screen row when it lands.**
+**Design authority:** `docs/culprit-links-mockups.html`, round 5, **build ready**, published at https://claude.ai/artifact/5cd9yVNsy5u4E9JYuX5Dgw. It is the authority for every screen row; the repo file wins on divergence. Rounds 3 and 4 are in git at `f4beefd8c`; the options the PM did not take are at `d3f28d40f`.
 **Evidence:** the product team's review, `docs/links-critique-2026-12.md` (🧊; its ids, BRK / GAP / WBC / G, are cited inline); owner panels 1 and 2, `docs/links-panel-1-2026-12.md` and `docs/links-panel-2-2026-12.md`; the competitive sweep, `docs/research/2026-12-links-competitive-sweep.md`; the video discovery of 2026-09-10 on [CUL-507](https://linear.app/projectnyx/issue/CUL-507).
 
 ---
@@ -34,6 +34,18 @@
 | **D-V1** | **Two doors.** *Choose a video* copies a clip from Photos into the app on this phone, where it plays in place; Culprit's servers never hold it. *Or paste a link* stays, for clips that live elsewhere. | 2026-12-16. "yes on both doors". Unseats the working assumption of 2026-12-15 that video was out for storage cost: nothing is uploaded, so there is none. |
 | **D-V2** | **Share to Culprit moves up, and a copied link is offered on Home.** One *Add to which log?* sheet serves both. **This replaces the return chip** ruled in on 2026-12-14. | 2026-12-16. "I'll take your recommendation here". |
 | **D-V3** | **The private link card is redrawn:** the owner's own note leads until they name it, a visible ⋯ menu, Undo left where the card was. | 2026-12-16. "I'll take your recommendation here". |
+| **P1** | **The visit block: one row per item, numbered when a log has several; six rows, then *All N*.** | 2026-12-16, at the build-ready round. "Let's go w/ all of your recommendations." |
+| **P2** | **The food link saves with the food's form** (§2.2). | 2026-12-16. |
+| **P3** | **Lettered tiles, never a host's logo or a fetched favicon** (§4.2). | 2026-12-16. |
+| **P4** | **A fetched title is marked *From the page:*** (§5.1). | 2026-12-16. |
+| **P5** | **The ⋯ opens the bottom action sheet** (§5.2). | 2026-12-16. |
+| **H** | **A meal or a run never folds over a live video or link:** the History spec's row table, v1.18. | 2026-12-16. |
+| **C1** | **Each install carries an opaque holder id** (§7.1), so a marker can truthfully say *On your other iPhone*. Unseats T-15's "kind only" as the whole answer: the kind stays, the id is added, and neither carries a name. | 2026-12-16. |
+| **C2** | **A sign-out the owner did not choose holds phone clips for the same account** (§5.4, §7.2). Amends T-12. | 2026-12-16. |
+| **C3** | **Phone clips are excluded from the iPhone backup** (§7.2). | 2026-12-16. |
+| **C4** | **A phone clip says *Only on this iPhone*,** and its menu adds *It isn't saved to your account.* | 2026-12-16. |
+| **C5** | **No glyph tile beside a clip's name under a thumbnail;** a neutral glyph tile only where there is no thumbnail. | 2026-12-16. |
+| **C6** | **The player's caption carries the clip's display name**, as the card does. A persona conflict (Trust and Safety preferred the owner's own name only), ruled A. | 2026-12-16. |
 | **Delight** | Of the four moments ruled in on 2026-12-14: the card that develops and the tick stand; the return chip is replaced by D-V2; Share to Culprit moves up. | 2026-12-14, amended 2026-12-16. |
 
 ### 0.3 Team defaults the PM let stand (2026-12-16)
@@ -108,7 +120,7 @@ A meal with a clip is never softened to *picky* anywhere: the intake chip record
 
 `app/food/[id].tsx` gets one **Link** under the photos (T-9): the food's own page. No phone clip.
 
-- The food screen is a modal edit form. The link is an **inline field in that form**, saved and discarded by the form's own Save, until PR-12 draws the alternative (write at once) beside it and the PM picks (GAP-15).
+- The food screen is a modal edit form. The link is an **inline field in that form**, saved and discarded by the form's own Save and Cancel (P2).
 - With a link: a compact row with the host and its mark, no thumbnail. The ⋯ menu offers *Open*, *Replace*, *Copy link*, *Remove link*. Remove and Replace each keep an in-place Undo while the food is open. All five columns change in one write.
 - It opens exactly as pasted: no store, price, referral tag or tracking is ever added.
 
@@ -120,7 +132,7 @@ A meal with a clip is never softened to *picky* anywhere: the intake chip record
   - **Tap:** a phone clip plays in place; a link opens its host. The ⋯ menu carries *Open the log*.
   - A phone clip held on another device shows *On your other iPhone* and does not pretend to play.
   - One row per item, numbered when a log has several; six rows, then *All N* opening History's filter. Absent when there are none.
-- **(B) History's filter.** *Show only* gains ***With a video or link*** under the heading *Photos, notes and links*. Its count is **logs**, like its neighbours. The log's own row carries a yes-or-no glyph, never a number (BRK-7). A linked meal never folds into a grouped run (GAP-26; PR-12 confirms the one edit to the History spec's row table). Search reads no link field.
+- **(B) History's filter.** *Show only* gains ***With a video or link*** under the heading *Photos, notes and links*. Its count is **logs**, like its neighbours. The log's own row carries a yes-or-no glyph, never a number (BRK-7). A linked meal never folds into a grouped run (GAP-26; the History spec's row table, v1.18, H). Search reads no link field.
 - **The prompt (D-L3).** On add, once per item, the toast says where it will be:
   - a visit booked within 14 days **and** the item passes the block's membership: *Added. It'll be on {weekday}'s visit, for you to show the vet.* (weekday within 6 days, the date beyond, *today's visit* on the day);
   - otherwise: *Added. At the vet, find it in History under With a video or link.*
@@ -186,7 +198,7 @@ A request that times out or is killed resolves to `none`. *The card develops* (�
 - The thumbnail is one more request under the same rules, capped at 1 MB, cached on the phone and never uploaded.
 - No address is ever written to a log, a crash report or analytics.
 
-**The host table** (`lib/linkHosts.ts`, PR-03a; a tested constant): Google Drive, Google Photos, Dropbox, iCloud, OneDrive, YouTube, Vimeo, and a generic page. A host matches by exact name or a dot-boundary suffix, with listed aliases (`youtu.be`), so `drive.google.com.evil.example` never draws Drive's mark. The mark is a lettered tile until PR-12 draws real logos beside it and the PM picks.
+**The host table** (`lib/linkHosts.ts`, PR-03a; a tested constant): Google Drive, Google Photos, Dropbox, iCloud, OneDrive, YouTube, Vimeo, and a generic page. A host matches by exact name or a dot-boundary suffix, with listed aliases (`youtu.be`), so `drive.google.com.evil.example` never draws Drive's mark. The mark is a Culprit-drawn lettered tile, never a host's logo or a fetched favicon (P3).
 
 ### 4.3 Who reads, and who writes (G12)
 
@@ -212,15 +224,15 @@ A request that times out or is killed resolves to `none`. *The card develops* (�
 3. else, for a link, a title that passes a file-name test (`IMG_4821.MOV`); a fetched page title never qualifies (T-14);
 4. else *Video* for a phone clip, or the host table's name for a link (*Google Drive video* only when the kind is proven; else *Google Drive link*, WBC-2).
 
-- **A phone clip:** its thumbnail with a play mark and its length; the display name; *On this iPhone*; *Added {weekday} {day} {month}*, with the year when it is not this year (BKL-2).
-- **A phone clip held elsewhere** (T-11): no thumbnail, *On your other iPhone*, the day. No play mark.
+- **A phone clip:** its thumbnail with a play mark and its length, and no second glyph beside the name (C5); the display name; *Only on this iPhone* (C4); *Added {weekday} {day} {month}*, with the year when it is not this year (BKL-2). While copying: the same card with the shipped Tick and a ⋯ holding *Stop*; nothing syncs until the file and its thumbnail exist. A copy that fails or is cut off settles to *That video didn't save here* with *Choose again* and *Remove*.
+- **A phone clip held elsewhere** (T-11, C1): no thumbnail and no play mark, a neutral device tile, the day, a ⋯ with Rename and Remove video. It says *On your other iPhone* only when the row's holder id names a live install other than this one; otherwise *Saved on an iPhone, not this one*.
 - **A link:** the host's mark; the display name; *{Host} · opens in {Host}*; the day; an inline *Name it* until named. The real host, from the address, is always on the card (T-5). With a preview: a thumbnail, no play mark, and the fetched title on a second line marked as the page's own (*From the page:*), never as the name.
 - **Every card has a visible ⋯** (44pt) holding its menu; nothing hides behind a long press alone (WBC-1). The same actions are accessibility actions.
 
 ### 5.2 Tap, menu, remove
 
-- **Tap:** a phone clip plays in place, full screen, with *Done*; a link opens with `Linking.openURL` (its own app when installed, else Safari). If the open call rejects: *Couldn't open that link.*
-- **⋯ menu,** headed by the name: a clip offers *Play*, *Rename*, *Remove video*; a link offers *Open in {host}*, *Rename*, *Copy link*, *Remove link*. A message line says what remove does: *Remove takes it off this log. The video stays in {host}.* For a clip: *Remove deletes Culprit's copy. Your Photos are untouched.*
+- **Tap:** a phone clip plays in place, full screen, with native controls, sound with the ring switch on silent, *Close* as PhotoViewer has it, and a caption under the video: `{record pet} · {log type} · {day, time}` (the record's pet, never the active pet), then the display name (C6) and *added {day}*; a link opens with `Linking.openURL` (its own app when installed, else Safari). If the open call rejects: *Couldn't open that link.*
+- **⋯ menu,** headed by the name: a clip offers *Play*, *Rename*, *Remove video*; a link offers *Open in {host}*, *Rename*, *Copy link*, *Remove link*. A message line says what remove does: *Remove takes it off this log. The video stays in {host}.* For a clip: *Remove deletes Culprit's copy. It isn't saved to your account. Your Photos are untouched.* The menu is the bottom action sheet (P5).
 - **Rename:** a one-field sheet, empty, never prefilled; 80 characters; clearing it returns the display name.
 - **Remove:** no confirm. **The card's slot keeps an in-place row,** *Link removed. The video is still in {host}.* or *Video removed.*, with **Undo**, until the owner leaves the record or the app goes to the background (BRK-6). Focus moves to that row. No toast carries the only Undo.
 - **Deleting the log** names what goes: *…and its 2 videos and links.*
@@ -235,7 +247,7 @@ A request that times out or is killed resolves to `none`. *The card develops* (�
 
 - **A dead or moved link (G10):** no broken state. A card never re-checks its address and never says the video still exists; the host's own page is the failure state.
 - **A phone clip whose file is gone** (a restore without app data): the card says *This video isn't on this phone any more.* and offers *Remove*.
-- **Signing out (T-12):** the confirm gains *{N} videos kept on this phone will be removed from Culprit.* when there are any. The files, their thumbnails and the link thumbnail cache are deleted with the local tables.
+- **Signing out (T-12, amended by C2):** a sign-out the owner chooses keeps the shipped first alert unchanged; when clips are kept here, the second-stage alert (`unsentSignOutWarning`, given a clip count) always follows and says the N videos are only on this phone and signing back in won't bring them back. On *Sign out anyway* the files, their thumbnails and the link thumbnail cache are deleted with the local tables. A sign-out the owner did not choose (an expired or evicted session) holds `clips/` for the same user id: that account signing back in re-attaches them and Home says so once; another account, or an account deletion, purges them.
 - **Offline at add:** a clip needs no network. A link saves with the host card and *Saved. The preview may show when you're back online.*
 - **A pet switch mid-add, a double tap on Add, a log whose type changes to one with no section:** the add binds to the log it began on; Add is idempotent on the item's id; items on a log that lost its section stay stored and hidden, and return if the type returns (GAP-22).
 
@@ -253,7 +265,7 @@ A request that times out or is killed resolves to `none`. *The card develops* (�
 
 ### 7.1 `event_links` (PR-01)
 
-One row per item: `id`, `event_id` → `events` (cascade), `pet_id` → `pets` (cascade), `source` (`link` · `device`), `url`, `title`, `site_name`, `kind` (`video` · `page` · `unknown`), `preview_status` (`ok` · `private` · `none` · `pending`), `label` (80 characters), `duration_s`, `device_kind` (`iPhone` · `iPad` · `Android`, T-15), `created_at`, `updated_at`, `deleted_at`.
+One row per item: `id`, `event_id` → `events` (cascade), `pet_id` → `pets` (cascade), `source` (`link` · `device`), `url`, `title`, `site_name`, `kind` (`video` · `page` · `unknown`), `preview_status` (`ok` · `private` · `none` · `pending`), `label` (80 characters), `duration_s`, `device_kind` (`iPhone` · `iPad` · `Android`, T-15), `holder_id` (C1: an opaque random id made once per install, never derived from the device or its name; null for a link; the holding install clears it when its file goes), `created_at`, `updated_at`, `deleted_at`.
 
 - **CHECKs.** `source = 'link'`: `url` is present exactly when `deleted_at` is null (a biconditional), and matches the address pattern of §3.2. `source = 'device'`: `url`, `title` and `site_name` are always null.
 - **RLS:** the owner of `pet_id`, every verb; default deny.
@@ -270,7 +282,7 @@ One row per item: `id`, `event_id` → `events` (cascade), `pet_id` → `pets` (
 - A push the server refuses is settled by adopting the server's row.
 - The table is pulled, wiped and tombstoned whatever the flag says; the flag gates doors and new adds only (GAP-16).
 - **One predicate, `lib/liveClips.ts`:** live means the item and its log are both undeleted. Every reader uses it (GAP-18).
-- Phone clip files live under `documentDirectory/clips/`; the directory joins the sign-out wipe and the account deletion.
+- Phone clip files live under `documentDirectory/clips/`, **excluded from the iPhone backup** (C3; confirmed at R-f). The directory joins the chosen sign-out wipe and the account deletion, and is held for the same user id on a sign-out the owner did not choose (C2). Every path that makes an item not live deletes its file and thumbnail, a launch sweep deletes any file no live row names, and the picker's own copy is deleted once the copy succeeds.
 
 ### 7.3 Removal
 
@@ -307,7 +319,7 @@ Each names its owning row.
 14. **(PR-04, PR-14)** The card develops once (a crossfade under Reduce Motion); Add ticks once with `commitRoutine()`.
 15. **(PR-15)** With a link copied, Home offers it through Apple's paste button with no alert; the sheet picks the latest log; nothing saves before confirm; the counted route of §3.3 holds on a phone.
 16. **(PR-11)** Sharing a link from Drive, Dropbox or Safari opens the same sheet and lands the link on the confirmed log.
-17. **(PR-13)** Signing out or deleting the account leaves no clip file or thumbnail on the phone; the sign-out confirm names how many will go.
+17. **(PR-13)** A chosen sign-out or an account deletion leaves no clip file or thumbnail on the phone, and the sign-out warns with the count whenever clips are kept, even with nothing waiting to sync; a sign-out the owner did not choose keeps the clips for the same account and purges them for any other.
 
 ## 9. Evidence, and what it cannot tell
 
@@ -315,7 +327,7 @@ Each names its owning row.
 
 **The team review** (`docs/links-critique-2026-12.md`): nine isolated lenses, a verifier each; ready with conditions. This version carries its fourteen gating changes, by id.
 
-**Not yet tested by anyone:** the phone clip. It was proposed on 2026-12-16, after the panels and the review, so no owner seat and no lens has read frames A1 to A3. PR-12 draws its state set, and the build-ready round is where a panel or a `/design-critique light` reads it before PR-14 builds. Also untested: every platform claim marked as research debt (R-a to R-g), and a real exam room.
+**The phone clip, read once:** a `/design-critique light` on round 5's clip frames (2026-12-16; five lenses, one verifier; ready with conditions, no safety invariant broken). Its fixes are in the round and in §5 and §7; its six calls are C1 to C6. No owner panel has read it yet. Also untested: every platform claim marked as research debt (R-a to R-g), and a real exam room.
 
 ## 10. Timing against the store cut (R-4, G11)
 

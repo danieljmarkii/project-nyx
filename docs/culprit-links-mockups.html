@@ -3,150 +3,256 @@
 <head>
 <meta charset="utf-8">
 <title>Culprit links</title>
-<meta name="claude:search" content="Mock rounds 3 and 4 for a pet health app feature that lets an owner paste a link to a video kept in Google Drive, Dropbox, iCloud or YouTube onto a logged cough, vomit or meal, or a product link onto a food. Phone frames show the flow, finding the clip at the vet from the visit page or a History filter, food doors, states, and delight moments such as a clipboard return chip and a share sheet. A newer band proposes picking a clip from Photos that stays on the phone. Also called video links, attached links, link previews.">
+<meta name="claude:search" content="Build ready mock round for a pet health app feature that lets an owner put a video on a logged cough, vomit or meal, either a clip chosen from Photos and kept on the phone, or a pasted link to a video in Google Drive, Dropbox, iCloud or YouTube, plus one link on a food. Phone frames cover the private Drive link end to end, the phone clip, the section on a long record, the card in every status, the Add to which log sheet, the Home clipboard offer, Share to Culprit, the visit page block, the History filter, the food link, sign out, 320pt, largest text, two pets and VoiceOver order. Five visual choices are drawn side by side for the PM to pick. Also called video links, clips, attached links, link previews.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="mock-round" content="exploratory">
+<meta name="mock-round" content="build-ready">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@500&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="mockups/theme.css">
 <style>
 /* VOICE: calm product studio, clinical restraint; the phones are the subject.
-   IDEA: a design review wall at night: rows of phone frames pinned under a ruling ledger.
-   PICTURE: the current flow, three phones, first on the page.
-   COLOUR and TYPE: page chrome is Culprit night (colorBrandNight with the aurora, text on night, moonlight headlines);
-   never a teal or green chrome. Phones keep the light app as it ships. Geist body, Newsreader titles.
-   LAYOUT: ledger, then bands of phone rows that wrap; options sit in labelled dashed boxes. */
+   A build ready round (.claude/rules/docs.md, the mock round contract, CUL-1894). Every colour,
+   size and shadow is a var(--token) from mockups/theme.css, generated from constants/theme.ts.
+   Page chrome wears Culprit night (PM, 2026-12-11). Phones are pictures of the app in its daylight
+   tokens, drawn at 1pt = 1px and scaled as a whole with zoom. The named exceptions, sizes no token
+   holds: the device frame (390 x 844pt, 320 x 568pt), the system keyboard (291pt / 216pt), and the
+   1px hairline the app writes as borderWidth: 1. Show parts outlines every data-kit tag. */
 :root{color-scheme:dark;--bg:var(--colorBrandNight);--panel:var(--colorBrandNightElevated);--ink:var(--colorTextOnNight);--soft:var(--colorTextOnNightMuted);--faint:var(--colorTextOnNightFaint);--line:var(--colorBorderOnNight);--head:var(--colorMoonlight)}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:radial-gradient(1100px 620px at 12% -8%,var(--colorAuroraViolet),transparent 62%),radial-gradient(900px 560px at 96% 4%,var(--colorAuroraTeal),transparent 60%),radial-gradient(1200px 800px at 50% 110%,var(--colorAuroraIndigo),transparent 70%),var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
-.band{padding:clamp(28px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
-h1,h2{font-family:Newsreader,Georgia,serif;font-weight:500;line-height:1.08;text-wrap:balance;margin:0 0 10px;color:var(--head)}
-h1{font-size:clamp(32px,4.4vw,48px)}h2{font-size:clamp(24px,2.6vw,32px);margin-top:8px}
-p.lede{color:var(--soft);max-width:70ch;margin:0 0 18px}
-code{font-size:.9em;color:var(--ink);background:rgba(196,190,255,.08);padding:1px 5px;border-radius:5px}
-.ledger{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 28px;font-size:14px;color:var(--soft)}
-.ledger b{display:block;font-size:13px;color:var(--head);font-weight:600;margin-bottom:2px}
-.row{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-top:22px}
-figure{margin:0;width:300px;flex:0 1 300px}
-figcaption{font-size:13px;color:var(--soft);margin-top:10px;max-width:300px}
+body{margin:0;background:radial-gradient(1100px 620px at 12% -8%,var(--colorAuroraViolet),transparent 62%),radial-gradient(900px 560px at 96% 4%,var(--colorAuroraTeal),transparent 60%),radial-gradient(1200px 800px at 50% 110%,var(--colorAuroraIndigo),transparent 70%),var(--bg);color:var(--ink);font:var(--textMD)/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{padding:var(--space5) max(5vw,var(--space2));max-width:1240px;margin:0 auto}
+.band+.band{padding-top:var(--space1)}
+h1,h2,h3{font-family:Newsreader,Georgia,serif;font-weight:500;line-height:1.1;text-wrap:balance;margin:0 0 var(--space1);color:var(--head)}
+h1{font-size:clamp(var(--text2XL),4.4vw,calc(var(--space5) - var(--space0_5)))}
+h2{font-size:var(--text2XL)}
+h3{font-size:var(--textXL);margin-top:var(--space4)}
+p{max-width:72ch}
+p.lede{color:var(--soft);margin:0 0 var(--space2)}
+a{color:var(--colorMoonlitTeal)}
+code{font-family:'Geist Mono',ui-monospace,monospace;font-size:.86em;color:var(--ink);background:var(--colorFillOnDark);padding:1px var(--space0_5);border-radius:var(--radiusXS)}
+.sid{font-family:'Geist Mono',ui-monospace,monospace;font-size:var(--textXS);color:var(--faint);letter-spacing:var(--trackingWide)}
+.ledger{background:var(--panel);border:1px solid var(--line);border-radius:var(--radiusMedium);padding:var(--space2) var(--space3);display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:var(--space2) var(--space4);font-size:var(--textSM);color:var(--soft)}
+.ledger b{display:block;font-size:var(--textSM);color:var(--head);font-weight:600;margin-bottom:var(--spaceMicro)}
+.ledger i{color:var(--ink);font-style:normal;font-weight:500}
+.toolbar{display:flex;flex-wrap:wrap;gap:var(--space1);align-items:center;margin:var(--space2) 0 0}
+.toolbar button{font:inherit;font-size:var(--textSM);font-weight:600;color:var(--head);background:var(--panel);border:1px solid var(--line);border-radius:var(--radiusFull);padding:var(--space0_75) var(--space1_5);cursor:pointer;min-height:var(--hitTarget)}
+.toolbar button[aria-pressed="true"]{background:var(--colorMoonlight);color:var(--colorBrandNight)}
+.toc{display:flex;flex-wrap:wrap;gap:var(--space0_75) var(--space1_5);font-size:var(--textSM);margin-top:var(--space1_5)}
+.toc a{color:var(--soft);text-decoration:none;border-bottom:1px solid var(--line)}
+.row{display:flex;flex-wrap:wrap;gap:var(--space3);align-items:flex-start;margin-top:var(--space3)}
+figure{margin:0;flex:0 1 auto;width:min(100%,calc(390px * .74 + var(--space2)))}
+figure.w320{width:min(100%,calc(320px * .74 + var(--space2)))}
+figcaption{font-size:var(--textSM);color:var(--soft);margin-top:var(--space1_5);max-width:300px}
 figcaption b{color:var(--ink);font-weight:600}
-.tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 9px;border-radius:999px;background:rgba(242,238,228,.10);border:1px solid var(--line);color:var(--head);margin-bottom:8px}
-.opt{background:var(--panel);border:1px dashed rgba(196,190,255,.34);border-radius:18px;padding:10px;flex:0 1 320px}
-.opt .tag{background:transparent;border:0;color:var(--faint);padding:0}
-.opt figure{width:320px}
-/* phone: app tokens only */
-.ph{color-scheme:light;width:320px;height:692px;border-radius:38px;border:8px solid #0A0920;background:var(--colorSurface);overflow:hidden;position:relative;font-family:Geist,system-ui,sans-serif;color:var(--colorTextPrimary);box-shadow:0 14px 40px rgba(0,0,0,.45)}
-.ph.sub{background:var(--colorSurfaceSubtle)}
-.sb{height:30px;display:flex;justify-content:space-between;padding:8px 20px 0;font-size:11px;font-weight:600}
-.nav{display:flex;justify-content:space-between;align-items:center;padding:2px 16px 8px;font-size:13px}
-.nav .bk{color:var(--colorAction);font-weight:600}.nav .ed{color:var(--colorAction);font-weight:600}
-.nav .tt{font-weight:600}
-.hero{height:150px;margin:0 0 0;background:radial-gradient(circle at 38% 46%,#c9b48f,transparent 42%),radial-gradient(circle at 62% 58%,#a98d64,transparent 38%),#e3dccd}
-.body{padding:12px 16px}
-.ttl{font-family:Newsreader,serif;font-size:24px;line-height:1.1}
-.when{font-size:12.5px;color:var(--colorTextSecondary);margin-top:3px}
-.rec{font-size:11.5px;color:var(--colorTextTertiary);margin-top:2px}
-.sl{font-size:10.5px;letter-spacing:.06em;color:var(--colorTextTertiary);font-weight:600;margin:16px 0 6px}
-.read{background:var(--colorSurfaceSubtle);border-radius:12px;padding:10px 12px;font-size:12.5px;color:var(--colorTextSecondary)}
-.read i{display:block;height:7px;border-radius:9px;background:var(--colorBorder);margin-top:7px}
-.notes{font-size:13px;color:var(--colorTextPrimary)}
-.add{display:flex;align-items:center;gap:8px;border:1.5px dashed var(--colorBorderStrong);border-radius:12px;padding:10px 12px;font-size:13px;color:var(--colorAction);font-weight:600}
-.add.quiet{border:0;padding:8px 2px 0;font-size:12.5px}
-.lk{border:1px solid var(--colorBorder);border-radius:14px;overflow:hidden;background:var(--colorSurface);margin-bottom:8px}
-.lk .th{height:104px;position:relative;background:linear-gradient(160deg,#4b4038,#2a2420 60%,#3b302a);display:grid;place-items:center}
-.lk .th.prod{background:radial-gradient(circle at 50% 55%,#f4efe4,#d9d0bd 70%);height:96px}
-.lk .th .pl{width:38px;height:38px;border-radius:999px;background:rgba(255,255,255,.88);display:grid;place-items:center;color:#2a2420}
-.lk .th .go{position:absolute;right:8px;top:8px;width:26px;height:26px;border-radius:8px;background:rgba(255,255,255,.88);display:grid;place-items:center;color:#2a2420}
-.lk .t3{font-size:11px;color:var(--colorTextSecondary);margin-top:3px}
-.as .m{font-size:12px!important;color:var(--colorTextSecondary);line-height:1.35}
-.lk .th .du{position:absolute;right:8px;bottom:7px;font-size:10.5px;color:#fff;background:rgba(0,0,0,.55);padding:1px 6px;border-radius:6px}
-.lk .tx{padding:8px 10px 9px}
-.lk .t1{font-size:13px;font-weight:600;line-height:1.25}
-.lk .t2{font-size:11.5px;color:var(--colorTextTertiary);display:flex;align-items:center;gap:6px;margin-top:2px}
-.fav{width:14px;height:14px;border-radius:4px;display:inline-grid;place-items:center;font-size:9px;font-weight:700;color:#fff;flex:none}
-.fav.dr{background:#3d7fd6}.fav.db{background:#2f62d4}.fav.yt{background:#d93a2b}.fav.ch{background:#1c49c2}.fav.ic{background:#8a94a6}
-.hc{display:flex;gap:10px;align-items:center;border:1px solid var(--colorBorder);border-radius:14px;padding:10px;margin-bottom:8px}
-.hc .ic{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;flex:none;background:var(--colorSurfaceSubtle);color:var(--colorTextSecondary)}
-.hc .t1{font-size:13px;font-weight:600}.hc .t2{font-size:11.5px;color:var(--colorTextTertiary)}
-.hc .go{margin-left:auto;color:var(--colorTextTertiary)}
-.sk{border:1px solid var(--colorBorder);border-radius:14px;overflow:hidden;margin-bottom:8px}
-.sk .th{height:104px;background:linear-gradient(90deg,var(--colorSurfaceSubtle),#f0eff3,var(--colorSurfaceSubtle))}
-.sk i{display:block;height:8px;border-radius:9px;background:var(--colorSurfaceSubtle);margin:9px 10px 0}
-.sk i+i{width:50%;margin-bottom:10px}
-.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--colorSurface);border-radius:22px 22px 0 0;padding:10px 16px 18px;box-shadow:0 -6px 24px rgba(0,0,0,.12)}
-.scrim{position:absolute;inset:0;background:rgba(0,0,0,.28)}
-.grab{width:36px;height:4px;border-radius:9px;background:var(--colorBorderStrong);margin:0 auto 10px}
-.sh-t{font-family:Newsreader,serif;font-size:20px;margin:0 0 2px}
-.sh-s{font-size:12px;color:var(--colorTextTertiary);margin-bottom:10px}
-.fld{border:1px solid var(--colorBorderStrong);border-radius:10px;padding:9px 10px;font-size:12.5px;display:flex;gap:8px;align-items:center;margin-bottom:10px}
-.fld .u{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
-.fld .ph0{color:var(--colorTextTertiary);flex:1}
-.pst{font-size:12px;font-weight:600;color:var(--colorAction);border:1px solid var(--colorBorder);border-radius:999px;padding:3px 9px;white-space:nowrap}
-.b{display:block;text-align:center;font-size:13.5px;font-weight:600;padding:11px 0;border-radius:12px;margin-top:8px}
-.b.p{background:var(--colorAction);color:#fff}.b.q{background:var(--colorSurfaceSubtle);color:var(--colorTextSecondary)}
-.b.dis{background:var(--colorSurfaceSubtle);color:var(--colorTextTertiary)}
-.note{font-size:11px;color:var(--colorTextTertiary);margin-top:6px}
-.as{position:absolute;left:10px;right:10px;bottom:12px}
-.as .g{background:var(--colorSurface);border-radius:14px;overflow:hidden;margin-bottom:8px}
-.as .g div{padding:12px;text-align:center;font-size:14px;border-top:1px solid var(--colorBorder)}
-.as .g div:first-child{border-top:0}
-.as .h{font-size:11.5px!important;color:var(--colorTextTertiary)}
-.as .r{color:var(--colorEventSymptom)}
-.as .c{background:var(--colorSurface);border-radius:14px;padding:12px;text-align:center;font-weight:600;font-size:14px;color:var(--colorAction)}
-.toast{position:absolute;left:14px;right:14px;bottom:18px;background:#1d1b33;color:#fff;border-radius:12px;padding:10px 12px;font-size:12.5px;display:flex;justify-content:space-between}
-.toast b{color:#c9c4ff}
-.li{display:flex;gap:10px;align-items:center;background:var(--colorSurface);border-radius:12px;padding:10px 12px;margin-bottom:6px;font-size:13px}
-.li .s{color:var(--colorTextTertiary);font-size:11.5px;margin-left:auto;white-space:nowrap;display:flex;gap:5px;align-items:center}
-.gl{width:28px;height:28px;border-radius:999px;display:grid;place-items:center;flex:none}
+.tag{display:inline-block;font-size:var(--textXS);font-weight:600;padding:var(--spaceMicro) var(--space1);border-radius:var(--radiusFull);background:var(--colorFillOnDark);border:1px solid var(--line);color:var(--head);margin-bottom:var(--space1)}
+.tag.cur{border-color:var(--colorMoonlitTeal);color:var(--colorMoonlitTeal)}
+.opt{background:var(--panel);border:1px dashed var(--colorWatermarkOnNight);border-radius:var(--radiusMedium);padding:var(--space1_5);display:flex;flex-direction:column}
+.opt>.tag{background:transparent;border:0;color:var(--soft);padding:0;font-weight:500}
+.pick{background:var(--panel);border:1px solid var(--line);border-radius:var(--radiusMedium);padding:var(--space2) var(--space3);margin-top:var(--space2);font-size:var(--textSM);color:var(--soft)}
+.pick b{color:var(--head)}
+.pick .rec{color:var(--colorMoonlitTeal);font-weight:600}
+table.t{border-collapse:collapse;font-size:var(--textSM);color:var(--soft);width:100%;margin-top:var(--space2)}
+table.t th,table.t td{border-bottom:1px solid var(--line);padding:var(--space0_75) var(--space1);text-align:left;vertical-align:top}
+table.t th{color:var(--head);font-weight:600}
+table.t td:first-child{color:var(--ink);white-space:nowrap}
+.tw{overflow-x:auto}
+ol.vo{font-size:var(--textSM);color:var(--soft);padding-left:var(--space3);margin:var(--space1) 0}
+ol.vo li{margin:var(--space0_5) 0}
+ol.vo q{color:var(--ink)}
+.vog{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:var(--space2) var(--space4)}
+footer{font-size:var(--textSM);color:var(--soft)}
+
+/* ── the phone: daylight app tokens, 1pt = 1px, scaled by zoom ── */
+.fz{zoom:.74}
+.ph{color-scheme:light;width:390px;height:844px;border-radius:var(--space5);border:var(--space1) solid var(--colorNeutralDark);background:var(--colorSurface);overflow:hidden;position:relative;font-family:Geist,system-ui,sans-serif;color:var(--colorTextPrimary);box-shadow:var(--shadow-lg);display:flex;flex-direction:column;font-size:var(--textMD);line-height:var(--lineHeightBody)}
+.ph.w320{width:320px;height:568px;border-radius:var(--space4)}
+.ph.tall{height:auto;min-height:844px}
+.ph.sub{background:var(--colorNeutralLight)}
+.ph.dark{background:var(--colorNeutralDark);color:var(--colorTextOnDark)}
+.ph .sb{height:var(--space5);flex:none;display:flex;justify-content:space-between;align-items:flex-end;padding:0 var(--space4) var(--space0_75);font-size:var(--textSM);font-weight:600}
+.ph .scr{flex:1;position:relative;overflow:hidden}
+.ph.tall .scr{overflow:visible;padding-bottom:var(--space5)}
+.ph .pad{padding:0 var(--space2)}
+.ph svg{flex:none;vertical-align:middle}
+.hdr{display:flex;justify-content:space-between;align-items:center;height:var(--hitTarget);padding:0 var(--space2);font-size:var(--textMD)}
+.hdr .a{color:var(--colorAction);font-weight:600}
+.hdr .t{font-weight:600}
+.hero{height:calc(var(--layoutTileMax) + var(--space4));background:radial-gradient(circle at 38% 46%,var(--colorMomentGlowLight),transparent 42%),var(--colorChartEmpty)}
+.rt{font-family:Newsreader,serif;font-size:var(--textPageTitle);line-height:var(--lineHeightXL);margin-top:var(--space1_5)}
+.rw{font-size:var(--textSM);color:var(--colorTextSecondary);line-height:var(--lineHeightSM)}
+.rp{font-size:var(--textXS);color:var(--colorTextTertiary)}
+.sl{font-size:var(--textXS);letter-spacing:var(--trackingWidest);color:var(--colorTextTertiary);font-weight:600;margin:var(--space3) 0 var(--space1);text-transform:uppercase}
+.notes{font-size:var(--textMD);line-height:var(--lineHeightBody)}
+.read{background:var(--colorEventSymptomLight);border:1px solid var(--colorEventSymptomBorder);border-radius:var(--radiusMedium);padding:var(--space1_5);font-size:var(--textSM);line-height:var(--lineHeightSM);color:var(--colorEventSymptomInk);margin-top:var(--space2)}
+.read b{display:block;font-size:var(--textMD);margin-bottom:var(--space0_5)}
+.iq{margin-top:var(--space2);font-size:var(--textSM);color:var(--colorTextSecondary)}
+.chips{display:flex;gap:var(--space0_75);flex-wrap:wrap;margin-top:var(--space1)}
+.chip{font-size:var(--textSM);padding:var(--space0_75) var(--space1_5);border-radius:var(--radiusFull);border:1px solid var(--colorBorder);color:var(--colorTextSecondary);min-height:var(--hitTarget);display:inline-flex;align-items:center}
+.chip.on{background:var(--colorEventSymptomLight);border-color:var(--colorEventSymptomBorder);color:var(--colorEventSymptomInk);font-weight:600}
+.chip.onm{background:var(--colorAccentLight);border-color:transparent;color:var(--colorAccentInk);font-weight:600}
+/* doors */
+.door1{display:flex;align-items:center;gap:var(--space1);border:var(--spaceMicro) dashed var(--colorBorderStrong);border-radius:var(--radiusMedium);min-height:calc(var(--hitTarget) + var(--space1));padding:0 var(--space1_5);font-size:var(--textMD);color:var(--colorAction);font-weight:600}
+.door2{display:flex;align-items:center;gap:var(--space0_75);min-height:var(--hitTarget);font-size:var(--textSM);color:var(--colorAction);font-weight:600;padding:0 var(--space0_5)}
+.door2.q{color:var(--colorTextSecondary);font-weight:500}
+/* cards */
+.lc{display:flex;gap:var(--space1_5);align-items:flex-start;border:1px solid var(--colorBorder);border-radius:var(--radiusMedium);padding:var(--space1_5);margin-bottom:var(--space1);background:var(--colorSurface)}
+.lc .mk{width:var(--space5);height:var(--space5);border-radius:var(--radiusSmall);display:grid;place-items:center;flex:none;font-weight:600;font-size:var(--textLG);background:var(--colorEventMedicationLight);color:var(--colorEventMedicationInk)}
+.lc .mk.logo{background:var(--colorSurface);border:1px solid var(--colorBorder);color:var(--colorTextTertiary);font-size:var(--textXS);font-weight:500;text-align:center;line-height:var(--lineHeightXS)}
+.lc .mk.n{background:var(--colorSurfaceSubtle);color:var(--colorTextSecondary)}
+.rail{width:var(--space6);height:var(--spaceMicro);border-radius:var(--radiusFull);background:var(--colorTickIdle);overflow:hidden}
+.rail i{display:block;width:40%;height:100%;background:var(--colorAction)}
+.cap2{font-size:var(--textSM);color:var(--colorTextOnDarkSubtle);line-height:var(--lineHeightSM)}
+.lc .mid{flex:1}
+.lc .n{font-size:var(--textMD);font-weight:600;line-height:var(--lineHeightSMLoose)}
+.lc .h{font-size:var(--textSM);color:var(--colorTextSecondary);line-height:var(--lineHeightSM);margin-top:var(--spaceMicro)}
+.lc .d{font-size:var(--textXS);color:var(--colorTextTertiary);line-height:var(--lineHeightXS);margin-top:var(--spaceMicro);display:flex;gap:var(--space1);align-items:center;flex-wrap:wrap}
+.lc .d .nm{color:var(--colorAction);font-weight:600;font-size:var(--textSM);min-height:var(--hitTarget);display:inline-flex;align-items:center}
+.lc .fp{font-size:var(--textSM);color:var(--colorTextSecondary);line-height:var(--lineHeightSM);margin-top:var(--space0_5)}
+.lc .fp em{font-style:normal;color:var(--colorTextTertiary)}
+.lc .mo{width:var(--hitTarget);height:var(--hitTarget);margin:calc(var(--space1) * -1) calc(var(--space1) * -1) 0 0;display:grid;place-items:center;color:var(--colorTextSecondary);flex:none;font-size:var(--textLG);letter-spacing:var(--trackingWide)}
+.lc .tk{width:var(--hitTarget);height:var(--hitTarget);margin:calc(var(--space1) * -1) calc(var(--space1) * -1) 0 0;display:grid;place-items:center;flex:none}
+.tick{width:var(--space2);height:var(--space2);border-radius:var(--radiusFull);border:var(--spaceMicro) solid var(--colorTickIdle);border-top-color:var(--colorAction)}
+.lc.rich{flex-direction:column;padding:0;gap:0}
+.lc.rich .th{height:calc(var(--layoutTileMax) + var(--space5) + var(--space1_5));width:100%;background:linear-gradient(160deg,var(--colorNeutralMid),var(--colorSurfaceDark));border-radius:var(--radiusMedium) var(--radiusMedium) 0 0}
+.lc.rich .in{display:flex;gap:var(--space1_5);padding:var(--space1_5);width:100%}
+.lc.clip .th{position:relative;display:grid;place-items:center}
+.pl{width:var(--space5);height:var(--space5);border-radius:var(--radiusFull);background:var(--colorTextOnDarkMuted);display:grid;place-items:center;color:var(--colorNeutralDark)}
+.du{position:absolute;right:var(--space1);bottom:var(--space1);font-size:var(--textXS);color:var(--colorTextOnDark);background:var(--colorScrimDark);padding:var(--spaceMicro) var(--space0_75);border-radius:var(--radiusXS)}
+.lc.clip .th.prog{background:var(--colorSurfaceSubtle)}
+.lc.clip .th.prog .pl{background:var(--colorSurface);color:var(--colorTextTertiary)}
+.undo{display:flex;align-items:center;gap:var(--space1_5);border:1px dashed var(--colorBorderStrong);border-radius:var(--radiusMedium);padding:var(--space0_75) var(--space0_75) var(--space0_75) var(--space1_5);margin-bottom:var(--space1);background:var(--colorSurfaceSubtle)}
+.undo .m{flex:1;font-size:var(--textSM);line-height:var(--lineHeightSM);color:var(--colorTextSecondary)}
+.undo .m b{color:var(--colorTextPrimary);font-weight:600;display:block}
+.undo .u{min-width:var(--hitTarget);min-height:var(--hitTarget);display:grid;place-items:center;color:var(--colorAction);font-weight:600;font-size:var(--textMD);padding:0 var(--space1)}
+.qb{font-size:var(--textSM);line-height:var(--lineHeightSM);color:var(--colorTextSecondary);background:var(--colorSurfaceSubtle);border-radius:var(--radiusSmall);padding:var(--space1) var(--space1_5);margin-bottom:var(--space1);display:flex;gap:var(--space1);align-items:flex-start}
+.allN{display:flex;justify-content:space-between;align-items:center;min-height:var(--hitTarget);font-size:var(--textMD);color:var(--colorAction);font-weight:600;border-top:1px solid var(--colorBorder);margin-top:var(--space0_5)}
+.capl{font-size:var(--textSM);color:var(--colorTextSecondary);line-height:var(--lineHeightSM);padding:var(--space1) 0}
+/* overlays */
+.dim{filter:saturate(.7)}
+.scrim{position:absolute;inset:0;background:var(--colorScrim)}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--colorSurface);border-radius:var(--radiusLarge) var(--radiusLarge) 0 0;padding:var(--space1) var(--space2) var(--space2);box-shadow:var(--shadow-lg)}
+.grab{width:var(--space5);height:var(--space0_5);border-radius:var(--radiusFull);background:var(--colorBorderStrong);margin:0 auto var(--space1_5)}
+.st{font-family:Newsreader,serif;font-size:var(--textXL);line-height:var(--lineHeightXL)}
+.ss{font-size:var(--textSM);color:var(--colorTextSecondary);line-height:var(--lineHeightSM);margin:var(--space0_5) 0 var(--space1_5)}
+.fld{display:flex;align-items:center;gap:var(--space1);border:1px solid var(--colorBorderStrong);border-radius:var(--radiusSmall);min-height:var(--hitTarget);padding:0 var(--space0_5) 0 var(--space1_5);font-size:var(--textMD);margin-bottom:var(--space1_5)}
+.fld .v{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fld .ph0{flex:1;color:var(--colorTextTertiary)}
+.fld .car{width:var(--spaceMicro);height:var(--textLG);background:var(--colorAction)}
+.paste{display:inline-flex;align-items:center;gap:var(--space0_5);height:calc(var(--hitTarget) - var(--space1));padding:0 var(--space1_5);border-radius:var(--radiusFull);background:var(--colorAction);color:var(--colorTextOnDark);font-size:var(--textSM);font-weight:600;white-space:nowrap}
+.btn{display:flex;align-items:center;justify-content:center;min-height:calc(var(--hitTarget) + var(--space0_5));border-radius:var(--radiusMedium);font-size:var(--textMD);font-weight:600;background:var(--colorAction);color:var(--colorTextOnDark);margin-top:var(--space1)}
+.btn.off{opacity:var(--opacityDisabled)}
+.btn.q{background:var(--colorSurfaceSubtle);color:var(--colorTextPrimary)}
+.howto{border-top:1px solid var(--colorBorder);padding-top:var(--space1_5);font-size:var(--textSM);line-height:var(--lineHeightSM);color:var(--colorTextSecondary)}
+.howto b{color:var(--colorTextPrimary);font-weight:600}
+.howto div{display:flex;gap:var(--space1);align-items:baseline;margin:var(--space0_75) 0}
+.kb{position:absolute;left:0;right:0;bottom:0;height:291px;background:var(--colorBorderStrong);padding:var(--space1) var(--space0_5);display:grid;grid-template-rows:repeat(4,1fr);gap:var(--space1_5)}
+.w320 .kb{height:216px;gap:var(--space1)}
+.kb div{display:grid;grid-template-columns:repeat(10,1fr);gap:var(--space0_75)}
+.kb i{background:var(--colorSurface);border-radius:var(--radiusXS);box-shadow:var(--shadow-sm)}
+.kb div.sp{grid-template-columns:1fr 1fr 5fr 2fr}
+.toast{position:absolute;left:var(--space1_5);right:var(--space1_5);bottom:calc(var(--space4) + var(--space2));background:var(--colorNeutralMid);color:var(--colorTextOnDark);border-radius:var(--radiusMedium);padding:var(--space1_5) var(--space2);font-size:var(--textSM);line-height:var(--lineHeightSM);box-shadow:var(--shadow-md)}
+.as{position:absolute;left:var(--space1);right:var(--space1);bottom:var(--space3)}
+.as .g{background:var(--colorSurface);border-radius:var(--radiusMedium);overflow:hidden;margin-bottom:var(--space1)}
+.as .g>div{padding:var(--space1_5) var(--space2);text-align:center;font-size:var(--textLG);min-height:calc(var(--hitTarget) + var(--space1_5));border-top:1px solid var(--colorBorder);color:var(--colorAction)}
+.as .g>div:first-child{border-top:0}
+.as .g .hd{font-size:var(--textSM);color:var(--colorTextSecondary);min-height:0;line-height:var(--lineHeightSM)}
+.as .g .hd b{display:block;color:var(--colorTextPrimary)}
+.as .g .hd small{display:block;font-size:var(--textXS);color:var(--colorTextTertiary);margin-top:var(--space0_5)}
+.as .g .r{color:var(--colorDestructive)}
+.as .c{background:var(--colorSurface);border-radius:var(--radiusMedium);padding:var(--space1_5);text-align:center;font-weight:600;font-size:var(--textLG);color:var(--colorAction)}
+.menu{position:absolute;right:var(--space3);width:calc(var(--layoutCompareLabelMax) + var(--space6) + var(--space2));background:var(--colorSurface);border-radius:var(--radiusSmall);box-shadow:var(--shadow-lg);overflow:hidden}
+.menu>div{display:flex;justify-content:space-between;align-items:center;padding:0 var(--space2);min-height:var(--hitTarget);font-size:var(--textMD);border-top:1px solid var(--colorBorder)}
+.menu>div:first-child{border-top:0}
+.menu .r{color:var(--colorDestructive)}
+.menu .hd{font-size:var(--textXS);color:var(--colorTextTertiary);min-height:0;padding:var(--space1) var(--space2)}
+.alert{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);width:calc(var(--layoutTileMax) * 2 + var(--space4));background:var(--colorSurface);border-radius:var(--radiusMedium);text-align:center;box-shadow:var(--shadow-lg);overflow:hidden}
+.alert .b{padding:var(--space2);font-size:var(--textSM);line-height:var(--lineHeightSM)}
+.alert .b b{display:block;font-size:var(--textLG);margin-bottom:var(--space0_5)}
+.alert .b .nw{display:block;margin-top:var(--space1);color:var(--colorTextPrimary);font-weight:500}
+.alert .bt{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--colorBorder)}
+.alert .bt span{padding:var(--space1_5);color:var(--colorAction);font-size:var(--textLG)}
+.alert .bt span+span{border-left:1px solid var(--colorBorder);font-weight:600;color:var(--colorDestructive)}
+/* lists */
+.gl{width:var(--space4);height:var(--space4);border-radius:var(--radiusFull);display:grid;place-items:center;flex:none}
 .gl.sym{background:var(--colorEventSymptomLight);color:var(--colorEventSymptomInk)}
 .gl.meal{background:var(--colorEventMealLight);color:var(--colorAccentInk)}
-.fld2{font-size:13px;padding:8px 0;border-bottom:1px solid var(--colorBorder)}
-.fld2 small{display:block;font-size:10.5px;color:var(--colorTextTertiary);letter-spacing:.04em}
-.offl{font-size:11.5px;color:var(--colorTextSecondary);background:var(--colorSurfaceSubtle);border-radius:10px;padding:8px 10px;margin-bottom:8px}
-.dhd{font-family:Newsreader,serif;font-size:22px;padding:4px 16px 6px}
-footer{font-size:13px;color:var(--soft)}
-@media(max-width:600px){figure,.opt figure{width:100%;flex-basis:100%}.opt{flex-basis:100%}.ph{margin:0 auto}}
-/* round 3 additions */
-.chips{display:flex;gap:6px;flex-wrap:wrap}
-.chip{font-size:12px;padding:5px 10px;border-radius:999px;border:1px solid var(--colorBorder);color:var(--colorTextSecondary)}
-.chip.on{background:var(--colorEventMealLight);border-color:transparent;color:var(--colorAccentInk);font-weight:600}
-.pillrow{display:flex;gap:6px;padding:0 12px 10px}
-.pill{font-size:12px;font-weight:600;padding:5px 11px;border-radius:999px;background:var(--colorSurface);border:1px solid var(--colorBorder);color:var(--colorTextPrimary);display:inline-flex;gap:5px;align-items:center}
-.pill.on{border-color:var(--colorAction);color:var(--colorAction)}
-.shs{font-size:10.5px;letter-spacing:.06em;color:var(--colorTextTertiary);font-weight:600;margin:12px 0 4px}
-.shr{display:flex;align-items:center;gap:8px;font-size:13.5px;padding:9px 0;border-bottom:1px solid var(--colorBorder)}
-.shr .n{margin-left:auto;color:var(--colorTextTertiary);font-size:12px}
-.shr small{display:block;font-size:11px;color:var(--colorTextTertiary)}
-.shr.new{background:linear-gradient(90deg,rgba(91,80,214,.08),transparent);margin:0 -16px;padding:9px 16px}
-.shr .ck{color:var(--colorAction);font-weight:700;margin-left:8px}
-.eyb{font-size:11px;letter-spacing:.05em;font-weight:600;color:var(--colorTextTertiary)}
-.fline{display:flex;gap:14px;font-size:11.5px;color:var(--colorTextTertiary);margin:8px 0 4px}
-.fline b{color:var(--colorTextPrimary)}
-.wr{font-size:12.5px;line-height:1.35;padding:8px 0;border-bottom:1px solid var(--colorBorder);color:var(--colorTextPrimary)}
-.tsv{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--colorBorder);font-size:13px}
-.tsv .w{font-size:11px;color:var(--colorTextTertiary);display:flex;gap:5px;align-items:center;margin-top:1px}
-.tsv .go{margin-left:auto;color:var(--colorAction)}
-.tsv.new{background:linear-gradient(90deg,rgba(91,80,214,.07),transparent);margin:0 -16px;padding:8px 16px}
-.door{display:flex;justify-content:space-between;font-size:13px;padding:10px 0;border-bottom:1px solid var(--colorBorder)}
-.ret{position:absolute;left:12px;right:12px;bottom:18px;background:var(--colorSurface);border:1px solid var(--colorBorder);border-radius:14px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:10px 12px;display:flex;gap:10px;align-items:center;font-size:12.5px}
-.ret .u{font-size:11px;color:var(--colorTextTertiary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
-.ret .a{margin-left:auto;font-weight:600;color:var(--colorAction)}
-.ret .x{color:var(--colorTextTertiary);margin-left:8px}
-.dev{display:grid;gap:8px}
-.dev .st{font-size:10.5px;color:var(--colorTextTertiary);letter-spacing:.04em;font-weight:600}
-.dev .lk{margin-bottom:0}.dev .lk .th{height:64px}.dev .lk .tx{padding:6px 10px}
-.dev .d0 .th{background:var(--colorSurfaceSubtle)}
-.dev .d1 .th{background:linear-gradient(160deg,#4b4038,#2a2420 60%,#3b302a);opacity:.45;filter:blur(3px)}
-.carousel{height:150px;background:radial-gradient(circle at 50% 55%,#f4efe4,#d9d0bd 70%);display:grid;place-items:center;font-size:11px;color:#8b7f68}
-.ios{position:absolute;left:0;right:0;bottom:0;background:#f2f2f7;border-radius:16px 16px 0 0;padding:12px 12px 20px}
-.ios .apps{display:flex;gap:12px;margin:10px 0}
-.ios .ap{width:52px;text-align:center;font-size:10px;color:#333}
-.ios .ap i{display:block;width:52px;height:52px;border-radius:13px;background:#d0d0d8;margin-bottom:4px}
-.ios .ap.cu i{background:#0A0920;display:grid;place-items:center;color:#c9c4ff;font-style:normal;font-family:Newsreader,serif;font-size:22px}
-.ios .ap.cu{font-weight:600}
-.steal{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px}
-.steal div{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;font-size:14px;color:var(--soft)}
-.steal b{display:block;color:var(--head);font-weight:600;margin-bottom:3px}
+.lr{display:flex;gap:var(--space1_5);align-items:center;min-height:calc(var(--hitTarget) + var(--space1_5));border-bottom:1px solid var(--colorBorder);font-size:var(--textMD)}
+.lr .x{flex:1}
+.lr small{display:block;font-size:var(--textXS);color:var(--colorTextTertiary);line-height:var(--lineHeightXS)}
+.lr .ck{color:var(--colorAction);font-weight:600}
+.lr.on{background:var(--colorSurfaceSubtle);margin:0 calc(var(--space2) * -1);padding:0 var(--space2)}
+.vr{display:flex;gap:var(--space1_5);align-items:center;min-height:calc(var(--hitTarget) + var(--space2));border-bottom:1px solid var(--colorBorder)}
+.vr .x{flex:1}
+.vr .l1{font-size:var(--textSM);color:var(--colorTextSecondary);line-height:var(--lineHeightSM)}
+.vr .l2{font-size:var(--textMD);line-height:var(--lineHeightSMLoose);display:flex;gap:var(--space0_75);align-items:center}
+.vr .l3{font-size:var(--textXS);color:var(--colorTextTertiary)}
+.vr .mo{width:var(--hitTarget);height:var(--hitTarget);display:grid;place-items:center;color:var(--colorTextSecondary)}
+.vr.sub{padding-left:calc(var(--space4) + var(--space1_5));min-height:var(--hitTarget)}
+.mini{width:var(--space2);height:var(--space2);border-radius:var(--radiusXS);display:inline-grid;place-items:center;font-size:var(--textMicro);font-weight:600;background:var(--colorEventMedicationLight);color:var(--colorEventMedicationInk);flex:none}
+.mini.clip{background:var(--colorNeutralMid);color:var(--colorTextOnDark)}
+.win{font-size:var(--textXS);color:var(--colorTextTertiary);margin:calc(var(--space0_5) * -1) 0 var(--space1)}
+.qr{display:flex;gap:var(--space1);align-items:center;min-height:var(--hitTarget);border-bottom:1px solid var(--colorBorder);font-size:var(--textMD)}
+.qr i{width:var(--space2);height:var(--space2);border:var(--spaceMicro) solid var(--colorBorderStrong);border-radius:var(--radiusXS);flex:none}
+.eyb{font-size:var(--textXS);letter-spacing:var(--trackingWidest);color:var(--colorTextTertiary);font-weight:600;text-transform:uppercase}
+.vt{font-family:Newsreader,serif;font-size:var(--textPageTitle);line-height:var(--lineHeightXL)}
+.hr{display:flex;gap:var(--space1_5);align-items:center;min-height:var(--hitTarget);padding:var(--space0_5) 0}
+.hr .tm{width:calc(var(--space6) - var(--space0_5));font-size:var(--textXS);color:var(--colorTextTertiary);flex:none}
+.hr .dot{width:var(--space1);height:var(--space1);border-radius:var(--radiusFull);flex:none}
+.hr .dot.m{background:var(--colorEventMeal)}.hr .dot.s{background:var(--colorEventSymptom)}
+.hr .x{flex:1;font-size:var(--textMD);line-height:var(--lineHeightSMLoose)}
+.hr .x small{display:block;font-size:var(--textXS);color:var(--colorTextTertiary)}
+.hr .lg{color:var(--colorTextTertiary)}
+.dh{font-family:Newsreader,serif;font-size:var(--textXL);padding:var(--space1) 0}
+.fpill{display:inline-flex;gap:var(--space0_5);align-items:center;min-height:calc(var(--hitTarget) - var(--space1));padding:0 var(--space1_5);border-radius:var(--radiusFull);border:1px solid var(--colorAction);color:var(--colorAction);font-size:var(--textSM);font-weight:600}
+.home .hh{display:flex;justify-content:space-between;align-items:center;padding:var(--space1) var(--space2)}
+.home .hh b{font-family:Newsreader,serif;font-size:var(--text2XL);font-weight:500}
+.ins{background:var(--colorSurface);border-radius:var(--radiusMedium);box-shadow:var(--shadow-card);padding:var(--space2);margin:0 var(--space2) var(--space1_5);font-size:var(--textSM);color:var(--colorTextSecondary);line-height:var(--lineHeightSM)}
+.ins b{display:block;font-family:Newsreader,serif;font-size:var(--textXL);font-weight:500;color:var(--colorTextPrimary);line-height:var(--lineHeightXL);margin-bottom:var(--space0_5)}
+.ins.con{border:1px solid var(--colorEventSymptomBorder);background:var(--colorEventSymptomLight);color:var(--colorEventSymptomInk)}
+.ins.con b{color:var(--colorEventSymptomInk)}
+.offer{display:flex;gap:var(--space1_5);align-items:center;background:var(--colorSurface);border-radius:var(--radiusMedium);box-shadow:var(--shadow-card);padding:var(--space1) var(--space1) var(--space1) var(--space2);margin:0 var(--space2) var(--space1_5);font-size:var(--textMD)}
+.offer .x{flex:1;font-weight:600}
+.offer .x small{display:block;font-weight:400;font-size:var(--textXS);color:var(--colorTextTertiary)}
+.offer .cl{width:var(--hitTarget);height:var(--hitTarget);display:grid;place-items:center;color:var(--colorTextTertiary)}
+.ios{position:absolute;left:0;right:0;bottom:0;background:var(--colorSurfaceSubtle);border-radius:var(--radiusLarge) var(--radiusLarge) 0 0;padding:var(--space2)}
+.ios .apps{display:flex;gap:var(--space2);margin:var(--space1_5) 0}
+.ios .ap{width:var(--space6);text-align:center;font-size:var(--textXS);color:var(--colorTextSecondary)}
+.ios .ap i{display:block;width:var(--space6);height:var(--space6);border-radius:var(--radiusMedium);background:var(--colorBorderStrong);margin-bottom:var(--space0_5)}
+.ios .ap.cu i{background:var(--colorBrandNight);display:grid;place-items:center;color:var(--colorWatermarkOnNight);font-style:normal;font-family:Newsreader,serif;font-size:var(--text2XL)}
+.ios .ap.cu{font-weight:600;color:var(--colorTextPrimary)}
+.picker{position:absolute;inset:var(--space5) 0 0;background:var(--colorSurface);border-radius:var(--radiusMedium) var(--radiusMedium) 0 0;box-shadow:var(--shadow-lg)}
+.picker .gr{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--spaceMicro);padding-top:var(--space1)}
+.picker .gr i{aspect-ratio:1;background:linear-gradient(160deg,var(--colorNeutralMid),var(--colorSurfaceDark));position:relative}
+.picker .gr i.lt{background:var(--colorChartEmpty)}
+.picker .gr i.sel{outline:var(--railWidth) solid var(--colorAction);outline-offset:calc(var(--railWidth) * -1)}
+.picker .gr i span{position:absolute;right:var(--space0_5);bottom:var(--spaceMicro);font-size:var(--textMicro);color:var(--colorTextOnDark);font-style:normal}
+.player{position:absolute;inset:0;background:var(--colorNeutralDark);color:var(--colorTextOnDark);display:flex;flex-direction:column}
+.player .vid{flex:1;background:linear-gradient(160deg,var(--colorNeutralMid),var(--colorSurfaceDark))}
+.food .fr{display:flex;flex-direction:column;border-bottom:1px solid var(--colorBorder);padding:var(--space1) 0;min-height:var(--hitTarget);font-size:var(--textMD)}
+.food .fr small{font-size:var(--textXS);color:var(--colorTextTertiary);letter-spacing:var(--trackingWide);text-transform:uppercase}
+.food .phs{display:flex;gap:var(--space1);margin:var(--space1) 0}
+.food .phs i{width:calc(var(--layoutTileMax) - var(--space2));height:calc(var(--layoutTileMax) - var(--space2));border-radius:var(--radiusSmall);background:var(--colorChartEmpty)}
+.mh{display:flex;justify-content:space-between;align-items:center;height:calc(var(--hitTarget) + var(--space1));padding:0 var(--space2);border-bottom:1px solid var(--colorBorder);font-size:var(--textMD)}
+.mh .a{color:var(--colorAction)}.mh .s{color:var(--colorAction);font-weight:600}.mh .s.off{opacity:var(--opacityDisabled)}
+.petp{display:inline-flex;gap:var(--space0_5);align-items:center;font-size:var(--textXS);color:var(--colorTextSecondary);background:var(--colorSurfaceSubtle);border-radius:var(--radiusFull);padding:var(--spaceMicro) var(--space1)}
+/* largest text: AX5, fontScale 3.1, no cap in the app */
+.ax .lc .n{font-size:calc(var(--textMD) * 3.1);line-height:1.15}
+.ax .lc .h,.ax .lc .d,.ax .lc .d .nm{font-size:calc(var(--textSM) * 3.1);line-height:1.15}
+.ax .lc{flex-wrap:wrap}
+.ax .rt{font-size:calc(var(--textPageTitle) * 2);line-height:1.1}
+.ax .sl{font-size:calc(var(--textXS) * 3.1)}
+.ax .door1{font-size:calc(var(--textMD) * 3.1);line-height:1.15;padding:var(--space1) var(--space1_5)}
+.ax .notes,.ax .rw{font-size:calc(var(--textMD) * 3.1);line-height:1.15}
+.ax .rp,.ax .win{font-size:calc(var(--textXS) * 3.1);line-height:1.15}
+.ax .door2{font-size:calc(var(--textSM) * 3.1)}
+.ax .vr .l1,.ax .vr .l2{font-size:calc(var(--textSM) * 3.1);line-height:1.15}
+/* show parts */
+body.parts .ph [data-kit]{outline:1px dashed var(--colorAction);outline-offset:-1px;position:relative}
+body.parts .ph [data-kit]::before{content:attr(data-kit);position:absolute;top:0;left:0;z-index:9;font:500 var(--textMicro)/1.25 'Geist Mono',ui-monospace,monospace;color:var(--colorTextOnNight);background:var(--colorBrandNightElevated);padding:1px var(--space0_5);border-radius:0 0 var(--radiusXS) 0;max-width:100%;white-space:normal;pointer-events:none}
+body.parts .ph [data-kit^="new"]{outline-color:var(--colorAttentionRail)}
+body.parts .ph [data-kit^="new"]::before{background:var(--colorAttentionInk);color:var(--colorTextOnDark)}
+body.parts .ph [data-kit^="system"]::before{background:var(--colorNeutralMid);color:var(--colorTextOnDark)}
+@media(max-width:600px){.fz{zoom:.72}figure,figure.w320{width:100%}figcaption{max-width:none}}
 </style>
 </head>
 <body>
@@ -156,222 +262,401 @@ footer{font-size:13px;color:var(--soft)}
  <symbol id="bowl" viewBox="0 0 24 24"><path d="M3 11h18a9 6 0 0 1-18 0zM8 8c1-1 3-1 4 0s3 1 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
  <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.6 0l3-3a4 4 0 0 0-5.6-5.6l-1 1M14 10a4 4 0 0 0-5.6 0l-3 3a4 4 0 0 0 5.6 5.6l1-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
  <symbol id="film" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 9.5v5l4.2-2.5z" fill="currentColor"/></symbol>
+ <symbol id="play" viewBox="0 0 24 24"><path d="M9 6.5v11l9-5.5z" fill="currentColor"/></symbol>
  <symbol id="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
- <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
- <symbol id="out" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M17 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+ <symbol id="down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+ <symbol id="clip" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9 4V3h6v1" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
  <symbol id="off" viewBox="0 0 24 24"><path d="M4 9a12 12 0 0 1 16 0M7.5 12.5a7 7 0 0 1 9 0M10.8 16a2 2 0 0 1 2.4 0M4 4l16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
  <symbol id="filt" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10M10 18h4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+ <symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+ <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+ <symbol id="phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
 </svg>
 
-<section class="band">
- <span class="tag">Exploratory round 3 · after the PM's rulings · CUL-3178 · 2026-12-14 · a round 4 direction sits first, below</span>
- <h1>Links, round 3: on the record, and in your hand at the vet</h1>
- <p class="lede">An owner films the cat, keeps the clip wherever it already lives, and pastes its link onto the log. Culprit keeps the link, never the video. This round adds the food doors the PM admitted, answers "where is that clip when I'm standing in the exam room", and adds the moments that make it feel built. This page replaces rounds 1 and 2; nothing below is from them.</p>
+<section class="band" id="top">
+ <span class="sid">CUL-3220 · PR-12 · ROUND 5 · BUILD READY · RULED 2026-12-16</span>
+ <h1>Videos and links: the build-ready round</h1>
+ <p class="lede">One proposal, drawn whole, that the screen rows are cut from. An owner puts a clip on a cough, a vomit or a meal through one of two doors: <b>Choose a video</b> copies it from Photos onto this phone, where it plays in place, and <b>or paste a link</b> keeps the address of a clip that lives in Drive, Dropbox, iCloud or YouTube. The private Drive link comes first, because it is the common case: the PM's own link answered with a sign-in wall. The PM picked every open choice on 2026-12-16; the options not taken left the page, and the list at the foot records each ruling.</p>
  <div class="ledger">
-  <div><b>PM rulings, and where they landed</b><i>Delight:</i> all four moments are in; Share to Culprit follows launch on its own build. <i>D-L6, A and B:</i> the visit page block and the History filter row, both current below. <i>D-L2 (a):</i> native video waits in its own later milestone. <i>D-L3 (c) plus a prompt:</i> no line anywhere about who can see a link; instead, adding one says where it will be at the vet (flow, frame 3). <i>D-L4 (a):</i> once Undo lapses, a removed link's address leaves Culprit's servers; nothing on screen changes. <i>D-L5 (a):</i> every card carries the day it was added, and holding one offers Rename (States).</div>
-  <div><b>D-L1: incidents and food, with a panel</b>Food is drawn as current: the meal record and the food library. Panel 2 (15 runs, verified) showed the meal and food screens with no doors first. Unaided, 0 of 5 reached for a link; on the meal, all 5 reached for a photo of the bowl, which a meal record cannot hold today. No food door was misread, so no rule fired and the ruling stands. A panel finds misreads; it cannot measure demand.</div>
-  <div><b>Panel 2 moved four things</b>The meal frame said <i>Picked</i> for a sniff and walk away, the softening the intake invariant forbids: it now says <i>Refused</i>. The toast says who acts: <i>for you to show the vet</i>. An unnamed clip on the visit carries the log's note, because 10 of 10 could not match it to what they meant to show. The filter heading reads <i>Photos, notes and links</i>. Both ways back to a clip held at 5 of 5.</div>
-  <div><b>New this round</b>Cough and sneeze get the door: the old gate followed the photo button and missed the two symptoms a clip shows best. Retrieval at the vet, drawn as options. Four delight moments. What other products do here, and what we take.</div>
-  <div><b>Left the page</b>Every round 1 and 2 frame, including the D-L3 and D-L5 option boxes the PM has now ruled (git: <code>a60ef987d</code>). D-L2 has no frame; it is about where the parked native video issue lives, not a screen. After the PM ruled D-L6 (A and B), the Clips shelf left too (git: <code>29304486c</code>).</div>
+  <div><b>What this round is</b>Spec <code>docs/nyx-links-requirements.md</code> v1.3 drawn as the screens will ship, with the state set the mock round contract asks for. This round replaces every frame of rounds 3 and 4 (git: <code>f4beefd8c</code>). Strings are the spec's; each takes the nyx-voice pass in its screen row.</div>
+  <div><b>Rulings, and where they landed</b><i>D-V1</i> two doors: §01, §02. <i>D-V2</i> one <i>Add to which log?</i> sheet, Share and the Home offer: §05; the return chip is gone. <i>D-V3</i> the redrawn private card, a visible ⋯, Undo in place: §01, §04. <i>D-L3</i> no who-can-see line; the add toast: §01, §03. <i>D-L5</i> the day on every card, a name never asked: §04. <i>D-L6</i> the visit block and the filter: §06. <i>D-L1</i> and <i>T-9</i> one link per food: §07.</div>
+  <div><b>Team defaults drawn</b><i>G9</i> on a refused meal or a worth-a-call record the toast never names a visit: §03. <i>G10</i> no broken-link state. <i>G12</i> another phone may fetch a thumbnail once: §04. <i>T-11</i> a clip on another phone shows where it is: §02, §06. <i>T-12</i> sign out names the clips that go: §08. <i>T-14</i> a fetched title never stands as the name: §04.</div>
+  <div><b>Left the page</b>Round 3's flow, retrieval, food, states and delight bands, the return chip, round 4's direction band, and the competitive sweep panel (it lives in <code>docs/research/2026-12-links-competitive-sweep.md</code>). All are in git at <code>f4beefd8c</code>. Nothing on this page is exploratory.</div>
+  <div><b>The PM's picks, 2026-12-16</b>"All of your recommendations", and C6 (a conflict with none) ruled A. P1 B, P2 A, P3 A, P4 A, P5 A, H yes, C1 yes, C2 hold, C3 exclude, C4 A, C5 A, C6 A. The options not taken are in git at <code>d3f28d40f</code>. The foot of the page lists each ruling.</div>
+  <div id="critique-ledger"><b>The light critique on the phone clip frames</b>Five isolated lenses (Designer, Jordan, Dr. Chen, Trust and Safety, the build-ready contract), one verifier, one synthesis, on the renders of §02 and §08: ready with conditions, no safety invariant broken. It moved eleven things on the page and raised six calls for the PM (C1 to C6). §12 lists both.</div>
  </div>
+ <div class="toolbar"><button type="button" id="partsBtn" aria-pressed="false">Show parts</button><span class="sid">Outlines every element with its kit part and token; amber is a <code>new:</code> part the kit lacks; grey is drawn by the system.</span></div>
+ <nav class="toc" aria-label="Sections"><a href="#s01">01 The private link</a><a href="#s02">02 Choose a video</a><a href="#s03">03 A long record</a><a href="#s04">04 The card</a><a href="#s05">05 From anywhere</a><a href="#s06">06 At the vet</a><a href="#s07">07 Food</a><a href="#s08">08 Sign out</a><a href="#s09">09 320pt, largest text, two pets</a><a href="#s10">10 VoiceOver</a><a href="#s11">11 State set</a><a href="#s12">12 Critique</a><a href="#picks">The five picks</a></nav>
 </section>
 
-
-<section class="band" style="padding-top:0" id="r4">
- <span class="tag">Round 4 direction · design first · for the PM's ruling · CUL-3213 · 2026-12-16</span>
- <h2>Design first: the clip in two taps, playing in your hand</h2>
- <p class="lede">The PM asked for the best experience first, then the recommendations. The team review found the weak point of round 3 is not the card, it is the trip: film, upload to Drive, share, copy, switch apps, find the log, paste, and then a plain card, because a clip shared from Drive is private by default. Three moves fix the trip. Each is drawn beside the round 3 frame it would replace. Nothing here is ruled; the frames below this band are still round 3.</p>
- <h2 style="font-size:20px">1 · Pick it from Photos. It stays on this phone.</h2>
- <p class="lede">No upload and no hosting: Culprit keeps the clip in the app's own storage on the phone, never on a server. It gets a real thumbnail and plays in place, with no signal and no sign-in. A link stays the second door, for clips that live elsewhere.</p>
- <div class="row" id="r4-pick"></div>
- <h2 style="font-size:20px;margin-top:34px">2 · Share to Culprit and the copied link, from anywhere</h2>
- <p class="lede">For a clip that already lives in Drive or Dropbox: Share, Culprit, done. And a link on the clipboard is offered on Home, where the owner actually lands, with Apple's own Paste button, so iOS shows no permission alert.</p>
- <div class="row" id="r4-share"></div>
- <h2 style="font-size:20px;margin-top:34px">3 · The private link card, made to look meant</h2>
- <p class="lede">The PM's own Drive link came back private, so this is the card most owners will see. It leads with the owner's words and offers a name in place; Remove leaves an Undo where the card was.</p>
- <div class="row" id="r4-card"></div>
-</section>
-<section class="band" style="padding-top:0">
- <h2>The flow, on a cough</h2>
- <p class="lede">A cough is the case for links: a photo shows nothing, a ten second clip shows the vet everything. The door lives on the saved record, never the log sheet, so nothing is asked at the moment of the event (Principle 1).</p>
- <div class="row" id="flow"></div>
+<section class="band" id="s01">
+ <span class="sid">§01 · PR-04</span>
+ <h2>The private link, end to end: the PM's real case</h2>
+ <p class="lede">The PM's own Drive link, pasted on 2026-12-15, answered a phone's reader with Google's sign-in wall and no title (HTTP 401 on one user agent, a 302 to sign-in on another). So this is the card most owners will see. The address is never drawn in full; it is the key to the video (spec §6).</p>
+ <div class="row" id="r01"></div>
 </section>
 
-<section class="band" style="padding-top:0">
- <h2>Getting back to it at the vet</h2>
- <p class="lede">The PM's question: the clip is buried in one log among hundreds, and the vet is waiting. Two places answer it, and they do different jobs. The visit page is the moment (a booking exists, the clips since the last visit are already gathered); the History filter is the tool (it works with no booking, and for any date). The PM ruled both in (D-L6, A and B); the Clips shelf left the page.</p>
- <div class="row" id="ret"></div>
+<section class="band" id="s02">
+ <span class="sid">§02 · PR-13, PR-14 · READ BY THE LIGHT CRITIQUE</span>
+ <h2>Choose a video: the clip on this phone</h2>
+ <p class="lede">The first door. Nothing is uploaded: the clip is trimmed to a minute, copied into the app's own storage on this phone, and plays in place with no signal. These frames are the ones no owner and no lens had read before this round.</p>
+ <div class="row" id="r02"></div>
 </section>
 
-<section class="band" style="padding-top:0">
- <h2>Food: the meal and the library</h2>
- <p class="lede">Two different jobs. On a meal, the clip is evidence: she sniffed the bowl and walked off, which the intake chips record and a clip shows. Refusal can be a health sign, so this is the food link that matters most. In the library, the link is reference: the product page, the feeding guide. That door reads <i>Paste a link</i>, because a product page is not a video.</p>
- <div class="row" id="food"></div>
+<section class="band" id="s03">
+ <span class="sid">§03 · PR-04</span>
+ <h2>The section on a long record, and on a meal</h2>
+ <p class="lede">On a symptom the section sits under the read and its answers, above Notes; on a meal, between Intake and Notes. Past three items it shows three and <i>All N</i>; at ten it says so and offers no door.</p>
+ <div class="row" id="r03"></div>
 </section>
 
-<section class="band" style="padding-top:0">
- <h2>States</h2>
- <div class="row" id="states"></div>
+<section class="band" id="s04">
+ <span class="sid">§04 · PR-04 · PICK P4 AND P5</span>
+ <h2>The card, in every status</h2>
+ <p class="lede">One anatomy for every status, the same slots in the same order: the mark, the name, the host and where it opens, the day added. The host card is the base; a thumbnail is added only when a preview is in hand, and it never moves a button.</p>
+ <div class="row" id="r04"></div>
+ <div class="pick" id="p4box"></div>
+ <div class="row" id="r04b"></div>
+ <div class="pick" id="p5box"></div>
 </section>
 
-<section class="band" style="padding-top:0">
- <h2>Taking it to the next level</h2>
- <p class="lede">Four moments, smallest first, all ruled in by the PM. The first three ride in the record screen build; the fourth needs a native build, so it ships as its own row right after the beta flag lifts.</p>
- <div class="row" id="delight"></div>
+<section class="band" id="s05">
+ <span class="sid">§05 · PR-15, PR-11</span>
+ <h2>From anywhere: one sheet</h2>
+ <p class="lede"><i>Add to which log?</i> serves the Home offer and Share to Culprit. Nothing is saved until the owner confirms. The record's own door skips it: the log is already known.</p>
+ <div class="row" id="r05"></div>
 </section>
 
-<section class="band" style="padding-top:0" id="steals-band">
- <h2>What others do, and what we take</h2>
- <p class="lede" id="steals-lede">One sweep, 2026-12-14: no pet app found lets an owner paste a link to a clip. Pet apps either take the video into a clinic chat (Digitail, Pawp, Vetster, Vet2Pet) or record it inside a seizure diary (Sereno, Epsy, Seizure Tracker). The patterns worth taking come from those and from general tools that hold links well. Absence in one sweep is not proof; full table in <code>docs/research/2026-12-links-competitive-sweep.md</code>.</p>
- <div class="steal" id="steals"></div>
+<section class="band" id="s06">
+ <span class="sid">§06 · PR-09, PR-10 · PICK P1</span>
+ <h2>At the vet: the visit page and History</h2>
+ <p class="lede">The visit page gathers every clip and link since the last visit in the clinic; History's filter finds them on any day, with no booking. On the Booked face the block sits after the whole <i>To raise</i> list and before Notes; on the Today face, after the <i>To raise</i> questions.</p>
+ <div class="row" id="r06"></div>
+ <div class="pick" id="p1box"></div>
+ <div class="row" id="r06b"></div>
+ <div class="pick" id="histbox"></div>
 </section>
 
-<section class="band" style="padding-top:0">
- <footer>Sample content: a cat named Nyx; dates, times, foods, clinics and file names invented. Today in the sample is Mon 14 Dec; the visit is Thu 17 Dec. Phones are drawn at the 390 × 844 point ratio. Host glyphs are plain lettered tiles; the build uses each site's own icon. Copy is draft and gets a nyx-voice pass at build. Phones use Culprit tokens from <code>docs/mockups/theme.css</code>; this round is exploratory, not build ready. The page chrome is Culprit night; the phones show the light app as it ships.</footer>
+<section class="band" id="s07">
+ <span class="sid">§07 · PR-08 · PICK P2 AND P3</span>
+ <h2>Food: one link, in the food's own form</h2>
+ <p class="lede">The food screen is a modal edit form with its own Save. One link per food: the product page or the feeding guide. No thumbnail, no clip. It opens exactly as pasted.</p>
+ <div class="row" id="r07"></div>
+ <div class="pick" id="p2box"></div>
+ <div class="row" id="r07b"></div>
+ <div class="pick" id="p3box"></div>
+</section>
+
+<section class="band" id="s08">
+ <span class="sid">§08 · PR-13</span>
+ <h2>Signing out</h2>
+ <div class="row" id="r08"></div>
+</section>
+
+<section class="band" id="s09">
+ <span class="sid">§09 · STRESS</span>
+ <h2>320pt, the largest text, and two pets</h2>
+ <p class="lede">The iPhone SE width with the keyboard up, the largest accessibility size (AX5, fontScale 3.1; the app sets no cap), and a home with two pets where the record's pet is not the active one.</p>
+ <div class="row" id="r09"></div>
+</section>
+
+<section class="band" id="s10">
+ <span class="sid">§10 · VOICEOVER</span>
+ <h2>VoiceOver order</h2>
+ <p class="lede">Swipe order, as spoken. Each card is one element, role link or button, its visible strings in visible order, the date in full, the address never spoken. Its menu items are also its accessibility actions.</p>
+ <div class="vog" id="vo"></div>
+</section>
+
+<section class="band" id="s11">
+ <span class="sid">§11 · THE STATE SET</span>
+ <h2>Every state, and where it is drawn</h2>
+ <div class="tw"><table class="t" id="stateset"></table></div>
+</section>
+
+<section class="band" id="s12">
+ <span class="sid">§12 · THE LIGHT CRITIQUE</span>
+ <h2>What the critique of the phone clip frames moved</h2>
+ <div id="critique"></div>
+</section>
+
+<section class="band" id="picks">
+ <span class="sid">THE PICKS · RULED 2026-12-16</span>
+ <h2>What the PM picked</h2>
+ <p class="lede">Ruled on 2026-12-16, by looking: every recommendation, and A on C6, where two lenses disagreed. The options not taken are in git at <code>d3f28d40f</code>.</p>
+ <div class="tw"><table class="t" id="picktable"></table></div>
+</section>
+
+<section class="band">
+ <footer>Sample content: a cat named Nyx and a dog named Biscuit; dates, times, foods, clinics and file names are invented, apart from the PM's Drive link, whose answer is real and whose address is not drawn. Today in the sample is Mon 14 Dec 2026; the visit is Thu 17 Dec; the last in-clinic visit was Tue 3 Nov. Phones are drawn at 390 × 844pt and 320 × 568pt, then scaled as a whole. Host marks are Culprit-drawn lettered tiles unless a box says otherwise. The page chrome is Culprit night; the phones show the light app as it ships.</footer>
 </section>
 
 <script>
 {
-const ic=(id,s=16)=>`<svg width="${s}" height="${s}"><use href="#${id}"/></svg>`;
-const sb=`<div class="sb"><span>9:41</span><span>●●● ▮</span></div>`;
-const nav=(t='',ed='Edit')=>`<div class="nav"><span class="bk">‹ Back</span><span class="tt">${t}</span><span class="ed">${ed}</span></div>`;
-const phone=(inner,cls='',id='')=>`<div class="ph ${cls}"${id?` id="${id}"`:''}>${sb}${inner}</div>`;
-const fig=(cap,p,tag='')=>`<figure>${tag?`<span class="tag">${tag}</span>`:''}${p}<figcaption>${cap}</figcaption></figure>`;
-const opt=(label,cap,p)=>`<div class="opt"><span class="tag">${label}</span>${fig(cap,p)}</div>`;
-const fav=(c,l)=>`<span class="fav ${c}">${l}</span>`;
-const DR=fav('dr','D'), WB=fav('ic','W');
-const rich=(t1,host,f,extra='',th='')=>`<div class="lk"><div class="th${th?' '+th:''}"><span class="go">${ic('out',15)}</span></div><div class="tx"><div class="t1">${t1}</div><div class="t2">${f}${host}</div>${extra?`<div class="t3">${extra}</div>`:''}</div></div>`;
-const hostCard=(t1,t2,glyph='film')=>`<div class="hc"><span class="ic">${ic(glyph,22)}</span><div><div class="t1">${t1}</div><div class="t2">${t2}</div></div><span class="go">${ic('out')}</span></div>`;
-const addRow=(t='Paste a video link')=>`<div class="add">${ic('plus')}${t}</div>`;
-const quietAdd=addRow('Add another').replace('class="add"','class="add quiet"');
+const $=id=>document.getElementById(id);
+const k=s=>` data-kit="${s.replace(/"/g,'&quot;')}"`;
+const ic=(id,s=20)=>`<svg width="${s}" height="${s}" aria-hidden="true"><use href="#${id}"/></svg>`;
+const sb=(dark=false)=>`<div class="sb"${k('system · status bar')}><span>9:41</span><span>●●● ▮</span></div>`;
+const phone=(inner,o={})=>`<div class="fz"><div class="ph ${o.cls||''}"${k('device · '+(o.cls&&o.cls.includes('w320')?'320 × 568pt':'390 × 844pt'))}>${sb()}<div class="scr">${inner}</div></div></div>`;
+const fig=(cap,p,tag='current',o={})=>`<figure class="${o.w||''}"${o.id?` id="${o.id}"`:''}><span class="tag${tag.startsWith('current')?' cur':''}">${tag}</span>${p}<figcaption>${cap}</figcaption></figure>`;
+// The PM ruled every pick on 2026-12-16; the options not taken left the page (git: d3f28d40f).
+const opt=()=>'';
 
-const COUGH={t:'Cough',when:'Sun 13 Dec, 3:12 pm · Nyx',rec:'Logged 3:20 pm',note:'Three rounds of honking, then she settled on the rug.'};
-const VOM={t:'Vomit',when:'Wed 2 Dec, 7:48 am · Nyx',rec:'Logged 8:02 am',note:'Before breakfast, empty stomach. Yellow.'};
-const rec=(L,section,hero=false)=>`${nav()}${hero?'<div class="hero" style="height:120px"></div>':''}<div class="body"><div class="ttl">${L.t}</div><div class="when">${L.when}</div><div class="rec">${L.rec}</div><div class="sl">VIDEOS AND LINKS</div>${section}<div class="sl">NOTES</div><div class="notes">${L.note}</div></div>`;
-// D-L5 (a): the day added on every card; no who-can-see line (D-L3 c)
-const cough1=rich('IMG_4821.MOV','Google Drive · opens in Drive',DR,'Added Sun 13 Dec');
-const coughSheetCard=rich('IMG_4821.MOV','Google Drive · opens in Drive',DR);
-const vomPriv=hostCard('Google Drive video','Opens in Drive · added Wed 2 Dec');
-const urlDrive='drive.google.com/file/d/1aZx…/view';
-const HELP='Paste a link from Google Drive, Dropbox, iCloud, YouTube or any website. The video stays where it is; Culprit keeps the link.';
-const sheetOver=(under,body)=>`<div style="filter:saturate(.7)">${under}</div><div class="scrim"></div><div class="sheet"><div class="grab"></div>${body}</div>`;
-const sheetBody=(title,fieldInner,below,btn)=>`<p class="sh-t">${title}</p><div class="sh-s">${HELP}</div><div class="fld">${fieldInner}</div>${below}${btn}`;
-const toast=(msg,act='')=>`<div class="toast"><span>${msg}</span>${act?`<b>${act}</b>`:''}</div>`;
-const hold=(head,host)=>`<div class="as"><div class="g"><div class="h">${head}</div><div class="m">Remove takes the link off this log. The video stays in ${host}.</div><div>Open in ${host}</div><div>Rename</div><div>Copy link</div><div class="r">Remove link</div></div><div class="c">Cancel</div></div>`;
+// ---- shared parts
+const hdr=(t='',right='Edit',left='‹ Back')=>`<div class="hdr"${k('Header · textMD, colorAction')}><span class="a">${left}</span><span class="t">${t}</span><span class="a">${right}</span></div>`;
+const sl=t=>`<div class="sl"${k('SectionLabel · textXS, colorTextTertiary, trackingWidest')}>${t}</div>`;
+const top=(L)=>`<div class="rt"${k('ThemedText display · textPageTitle')}>${L.t}</div><div class="rw"${k('ThemedText · textSM, colorTextSecondary')}>${L.when}</div><div class="rp"${k('ThemedText · textXS, colorTextTertiary')}>${L.rec}</div>`;
+const notes=t=>sl('Notes')+`<div class="notes"${k('ThemedText · textMD')}>${t}</div>`;
+const doors=()=>`<div${k('new: ClipDoors')}><div class="door1"${k('new: ClipDoors primary · colorAction, colorBorderStrong dashed, radiusMedium, 52pt')}>${ic('film')}Choose a video</div><div class="door2"${k('TextLink · action, 44pt')}>${ic('link',16)}or paste a link</div></div>`;
+const another=()=>`<div class="door2"${k('TextLink · action, 44pt; opens both doors')}>${ic('plus',16)}Add another</div>`;
+const mark=(l='D',logo=false)=>logo?`<span class="mk logo"${k('new: HostMark · host artwork bundled (P3 B)')}>host<br>logo</span>`:`<span class="mk"${k('new: HostMark · lettered tile, colorEventMedicationLight / Ink, radiusSmall')}>${l}</span>`;
+const moreBtn=()=>`<span class="mo"${k('HeaderAction pattern · ⋯, 44pt, colorTextSecondary')} aria-label="More">⋯</span>`;
+// a link card (host card base)
+const linkCard=(o)=>`<div class="lc"${k('new: LinkCard · Card, colorSurface, colorBorder, radiusMedium')}>${mark(o.l||'D',o.logo)}<div class="mid"><div class="n"${k('ThemedText · textMD semibold')}>${o.name}</div><div class="h"${k('ThemedText · textSM, colorTextSecondary')}>${o.host||'Google Drive · opens in Drive'}</div>${o.fp?`<div class="fp"${k('ThemedText · textSM; T-14 marked title')}>${o.fp}</div>`:''}<div class="d"${k('ThemedText · textXS, colorTextTertiary')}><span>${o.day||'Added Mon 14 Dec'}</span>${o.nameIt?`<span class="nm"${k('TextLink · action')}>Name it</span>`:''}</div></div>${o.pending?`<span class="tk"${k('Tick (surfaces/waits)')}><i class="tick"></i></span>`:o.preview?'':moreBtn()}</div>`;
+const richCard=(o)=>`<div class="lc rich"${k('new: LinkCard rich · thumbnail only with a preview in hand')}><div class="th"${k('Image · cached on this phone, never uploaded')}></div><div class="in">${mark(o.l||'Y',o.logo)}<div class="mid"><div class="n">${o.name}</div><div class="h">${o.host}</div>${o.fp?`<div class="fp"${k('ThemedText · textSM, colorTextSecondary; T-14')}>${o.fp}</div>`:''}<div class="d"><span>${o.day||'Added Mon 14 Dec'}</span></div></div>${moreBtn()}</div></div>`;
+const clipCard=(o)=>`<div class="lc rich clip"${k('new: ClipCard · LinkCard text slots, colorSurface, radiusMedium')}><div class="th${o.prog?' prog':''}"${k(o.prog?'new: ClipCard thumb · colorSurfaceSubtle while copying':'Image · thumbnail made on this phone')}>${o.prog?`<span class="rail"${k('Tick (surfaces/waits) · working, bound to the copy')}><i></i></span>`:`<span class="pl"${k('new: PlayMark · colorTextOnDarkMuted')}>${ic('play',22)}</span><span class="du"${k('ThemedText · textXS, colorScrimDark')}>${o.dur||'0:14'}</span>`}</div><div class="in">${o.tile?`<span class="mk"${k('new: HostMark · film glyph tile (C5 B)')}>${ic('film',22)}</span>`:''}<div class="mid"><div class="n"${k('ThemedText · textMD semibold')}>${o.name}</div><div class="h"${k('ThemedText · textSM, colorTextSecondary')}>${o.where||'Only on this iPhone'}</div><div class="d"${k('ThemedText · textXS, colorTextTertiary')}><span>${o.day||'Added Mon 14 Dec'}</span>${o.nameIt?`<span class="nm"${k('TextLink · action')}>Name it</span>`:''}</div></div>${moreBtn()}</div></div>`;
+const elsewhere=(o)=>`<div class="lc"${k('new: ClipCard held elsewhere · no thumbnail, no play mark')}><span class="mk n"${k('new: HostMark · device glyph, colorSurfaceSubtle / colorTextSecondary')}>${ic('phone',22)}</span><div class="mid"><div class="n"${k('ThemedText · textMD semibold')}>${o.name}</div><div class="h"${k('ThemedText · textSM, colorTextSecondary')}>${o.where||'Saved on an iPhone, not this one'}</div><div class="d"${k('ThemedText · textXS, colorTextTertiary')}><span>${o.day||'Added Mon 14 Dec'}</span></div></div>${moreBtn()}</div>`;
+const goneCard=()=>`<div class="lc"${k('new: ClipCard missing file')}><span class="mk n"${k('new: HostMark · neutral missing mark')}>${ic('x',20)}</span><div class="mid"><div class="n"${k('ThemedText · textMD semibold')}>“Three rounds of honking”</div><div class="h"${k('ThemedText · textSM, colorTextSecondary')}>This video isn\'t on this phone any more.</div><div class="d"${k('ThemedText · textXS, colorTextTertiary')}><span>Added Mon 14 Dec</span></div></div>${moreBtn()}</div>`;
+const failCard=()=>`<div class="lc"${k('new: ClipCard copy failed')}><span class="mk n"${k('new: HostMark · neutral')}>${ic('film',22)}</span><div class="mid"><div class="n"${k('ThemedText · textMD semibold')}>That video didn\'t save here</div><div class="h"${k('ThemedText · textSM, colorTextSecondary')}>Nothing was kept. Your Photos are untouched.</div><div class="d"><span class="nm"${k('TextLink · action')}>Choose again</span><span class="nm"${k('TextLink · quiet')} style="color:var(--colorTextSecondary)">Remove</span></div></div></div>`;
+const undo=(b,s)=>`<div class="undo"${k('new: LinkUndoRow · colorSurfaceSubtle, colorBorderStrong dashed; focus lands here')}><div class="m"><b>${b}</b>${s||''}</div><span class="u"${k('TextLink · action, 44pt')}>Undo</span></div>`;
+const qb=t=>`<div class="qb"${k('QuietBand · colorSurfaceSubtle, textSM')}>${ic('off',16)}<span>${t}</span></div>`;
+const toast=t=>`<div class="toast"${k('Snackbar · colorNeutralMid, colorTextOnDark, radiusMedium, shadow-md')}>${t}</div>`;
+const field=(v,o={})=>`<div class="fld"${k('TextField · colorBorderStrong, radiusSmall, 44pt')}>${v?`<span class="v">${v}</span>`:`<span class="ph0">Paste a link</span>`}${o.caret?`<span class="car"></span>`:''}${o.paste?`<span class="paste"${k('system: ClipboardPasteButton (expo-clipboard) · backgroundColor colorAction')}>${ic('clip',14)}Paste</span>`:''}</div>`;
+const btn=(t,cls='')=>`<div class="btn ${cls}"${k('PrimaryButton · colorAction, radiusMedium'+(cls.includes('off')?', disabled opacityDisabled':''))}>${t}</div>`;
+const kb=()=>`<div class="kb"${k('system · keyboard, 291pt at 390 / 216pt at 320')}><div>${'<i></i>'.repeat(10)}</div><div>${'<i></i>'.repeat(10)}</div><div>${'<i></i>'.repeat(10)}</div><div class="sp"><i></i><i></i><i></i><i></i></div></div>`;
+const over=(under,layer)=>`<div class="dim">${under}</div><div class="scrim"${k('colorScrim')}></div>${layer}`;
+const HELP='Paste a link from Google Drive, Dropbox, iCloud, YouTube or any website. The video stays where it is; Culprit keeps the link. If you delete or move the video, the link stops working.';
+const sheet=(inner,style='')=>`<div class="sheet"${style?` style="${style}"`:''}${k('new: LinkAddSheet · colorSurface, radiusLarge, shadow-lg')}><div class="grab"></div>${inner}</div>`;
+const addSheet=(o)=>sheet(`<div class="st"${k('ThemedText display · textXL')}>Add a video link</div><div class="ss"${k('ThemedText · textSM, colorTextSecondary')}>${o.help||HELP}</div>${field(o.v,{paste:o.paste,caret:o.caret})}${o.note?`<div class="capl" style="margin-top:calc(var(--space1) * -1)"${k('ThemedText · textSM, colorTextSecondary')}>${o.note}</div>`:''}${o.below||''}${btn('Add link',o.on?'':'off')}`,o.kb?'bottom:291px':'');
+const actionSheet=(head,sub,addr,rows,msg)=>`<div class="as"${k('system · ActionSheetIOS (P5 A)')}><div class="g"><div class="hd"><b>${head}</b>${sub}${addr?`<small>${addr}</small>`:''}${msg?`<small>${msg}</small>`:''}</div>${rows.map(r=>`<div class="${r[1]||''}">${r[0]}</div>`).join('')}</div><div class="c">Cancel</div></div>`;
 
-document.getElementById('flow').innerHTML=[
- fig('<b>1. The saved cough.</b> Cough has no photo button, so round 2\'s gate never gave it a door. Links now follow the symptom, not the camera: every symptom, Other, and meals. Empty, the section is one dashed row.',phone(rec(COUGH,addRow()),'','f-before'),'current'),
- fig('<b>2. Paste.</b> The Paste chip shows only while the clipboard holds a link the field does not. The preview fills in under the field; Add is live as soon as the link is valid. No line about who can see it (D-L3, ruled).',phone(sheetOver(rec(COUGH,addRow()),sheetBody('Add a video link',`<span class="u">${urlDrive}</span>`,coughSheetCard,'<span class="b p">Add link</span>')),'','f-sheet'),'current'),
- fig('<b>3. Added, and told where it will be.</b> The PM\'s prompt, said once, in the toast: with a visit booked it names the visit. The card arrives the way a print develops (below) with one light tick. It carries the day it was added (D-L5).',phone(rec(COUGH,cough1+quietAdd)+toast('Added. It\'ll be on Thursday\'s visit, for you to show the vet.'),'','f-after'),'current'),
- fig('<b>4. In History.</b> The day\'s row carries a link glyph and a count, so the record says a clip exists without opening it.',phone(`<div class="dhd">Sun 13 Dec</div><div style="padding:0 12px">`+
-   `<div class="li"><span class="gl sym">${ic('cgh')}</span>Cough<span class="s">${ic('link',12)} 1 · 3:12 pm</span></div>`+
-   `<div class="li"><span class="gl meal">${ic('bowl')}</span>Breakfast<span class="s">7:05 am</span></div></div>`,'sub','f-history'),'current')
-].join('');
+// ---- sample data
+const COUGH={t:'Cough',when:'Sun 13 Dec, 3:12 PM · Nyx',rec:'Logged 3:20 PM'};
+const COUGH_NOTE='Three rounds of honking, then she settled on the rug.';
+const ADDR='drive.google.com/file/d/…/view';
+const rec=(L,section,o={})=>`${hdr()}<div class="pad">${o.hero?`<div class="hero"${k('PhotoThumb hero · EVENT_HERO_HEIGHT')} style="margin:0 calc(var(--space2) * -1)"></div>`:''}${top(L)}${o.read||''}${sl('Videos and links')}<div${k('new: LinksSection · app/event/[id].tsx')}>${section}</div>${notes(o.note||COUGH_NOTE)}</div>`;
+const PRIV={name:'“Three rounds of honking”',nameIt:true,day:'Added Mon 14 Dec'};
 
-// retrieval
-const wr=(t)=>`<div class="wr">${t}</div>`;
-const tsv=(g,cls,t,w,n=false)=>`<div class="tsv${n?' new':''}"><span class="gl ${cls}">${ic(g)}</span><div><div>${t}</div><div class="w">${DR}${w}</div></div><span class="go">${ic('out',17)}</span></div>`;
-const visit=`${nav('','⋯')}<div class="body" style="padding-top:2px"><div class="eyb">THU 17 DEC · 10:30 AM</div><div class="ttl">Nyx at Riverside</div><div class="when">Recheck with Dr. Chen</div><div class="fline"><span>Booked</span><b>Today</b><span>Visited</span></div>`+
- `<div class="sl">NOTES</div><div class="fld" style="height:40px"><span class="ph0">What the vet says, as you hear it.</span></div>`+
- `<div class="sl">WORTH RAISING</div>`+wr('Vomited 3 times in the last 21 days, the last on Wed 2 Dec.')+wr('Coughing logged 4 times since Fri 4 Dec.')+
- `<div class="sl">TO SHOW THE VET</div>`+tsv('cgh','sym','Cough · Sun 13 Dec','IMG_4821.MOV · Drive',true)+tsv('bowl','meal','Dinner · Fri 11 Dec','Walked off the bowl · Drive',true)+tsv('vom','sym','Vomit · Wed 2 Dec','“Yellow and foamy, before breakfast” · Drive',true)+`</div>`;
-const sheetRow=(t,n,sub='',cls='',ck=false)=>`<div class="shr ${cls}"><div>${t}${sub?`<small>${sub}</small>`:''}</div><span class="n">${n}</span>${ck?'<span class="ck">✓</span>':''}</div>`;
-const typeSheet=`<div style="filter:saturate(.7)"><div class="dhd">History</div></div><div class="scrim"></div><div class="sheet" style="top:120px"><div class="grab"></div><p class="sh-t">Show only</p>`+
- sheetRow('All types','64','','',true)+sheetRow('All symptoms','18')+sheetRow('Vomit','7')+sheetRow('Cough','4')+
- `<div class="shs">PHOTOS, NOTES AND LINKS</div>`+sheetRow('Photographed','12','2 not read')+sheetRow('With a note','9')+sheetRow('With a video link','3','','new')+`</div>`;
-const filtered=`<div class="dhd">History</div><div class="pillrow"><span class="pill on">${ic('filt',13)} With a video link</span><span class="pill">Last 30 days</span></div><div style="padding:0 12px">`+
- `<div class="eyb" style="padding:4px 2px 6px">SUN 13 DEC</div><div class="li"><span class="gl sym">${ic('cgh')}</span>Cough<span class="s">${ic('link',12)} 1 · 3:12 pm</span></div>`+
- `<div class="eyb" style="padding:8px 2px 6px">FRI 11 DEC</div><div class="li"><span class="gl meal">${ic('bowl')}</span>Dinner<span class="s">${ic('link',12)} 1 · 6:40 pm</span></div>`+
- `<div class="eyb" style="padding:8px 2px 6px">WED 2 DEC</div><div class="li"><span class="gl sym">${ic('vom')}</span>Vomit<span class="s">1 photo · ${ic('link',12)} 1 · 7:48 am</span></div></div>`;
-document.getElementById('ret').innerHTML=[
- fig('<b>(A) The visit page gathers them.</b> A new block, <i>To show the vet</i>, under <i>Worth raising</i>: every log with a link since the last visit, newest first. One tap opens the clip in Drive, not the log. Drawn on the Today face, where a visit day opens: Notes first, then <i>Worth raising</i>, then this. A clip with no name carries the log\'s note, so the vomit row says what it showed. It shows on the Booked face too; the toast in frame 3 points here.',phone(visit,'','f-visit'),'current · D-L6'),
- fig('<b>(B) One more row in History\'s filter.</b> <i>Show only</i> already has <i>Photographed</i> and <i>With a note</i>. <i>With a video link</i> sits beside them, with its count, and the heading names links while the flag is on. Works with no booking.',phone(typeSheet,'sub','f-filter-sheet'),'current · D-L6'),
- fig('<b>(B) Filtered.</b> The pill names what is filtering. Every row has a link; tapping one opens the log, where the card is one more tap.',phone(filtered,'sub','f-filter-list'),'current · D-L6')
-].join('');
-
-// food
-const meal=`${nav()}<div class="body"><div class="ttl">Dinner</div><div class="when">Fri 11 Dec, 6:40 pm · Nyx</div><div class="rec">Logged 6:52 pm</div>`+
- `<div class="sl">FOOD</div><div class="notes">Salmon and Rice Pâté</div><div class="when" style="margin-top:1px">Harbor Kitchen · wet</div>`+
- `<div class="sl">INTAKE</div><div class="chips"><span class="chip on">Refused</span><span class="chip">Picked</span><span class="chip">Some</span><span class="chip">Most</span><span class="chip">All</span></div>`+
- `<div class="sl">VIDEOS AND LINKS</div>${rich('Walked off the bowl','Google Drive · opens in Drive',DR,'IMG_4830.MOV · added Fri 11 Dec')}${quietAdd}`+
- `<div class="sl">NOTES</div><div class="notes">Sniffed it twice and left.</div></div>`;
-const lib=`<div class="nav"><span class="bk">‹ Back</span><span class="tt">Food</span><span class="ed"></span></div><div class="carousel">photo of the can</div><div class="body">`+
- `<div class="sl">LINK</div>${rich('Salmon and Rice Pâté','harborkitchen.com · opens in Safari',WB,'Added Tue 1 Dec','prod')}`+
- `<div class="fld2"><small>BRAND</small>Harbor Kitchen</div><div class="fld2"><small>PRODUCT NAME</small>Salmon and Rice Pâté</div><div class="fld2"><small>FORMAT</small>Wet</div></div>`;
-document.getElementById('food').innerHTML=[
- fig('<b>Meal record.</b> The same section as on a symptom, between Intake and Notes. Renamed by the owner (D-L5), so the card says what happened; the file name drops to the meta line. The intake chip records <i>Refused</i>, because a sniff and walk away is a refusal, never <i>picky</i>; the clip is the evidence behind it.',phone(meal,'','f-meal'),'current · D-L1, panel checks'),
- fig('<b>Food library.</b> Under the photos, one <i>Link</i>: the food\'s own page. Empty, its door says <i>Paste a link</i>, because a product page is not a video; holding the card offers Replace and Remove. One per food, kept on the food itself. The card opens the page exactly as pasted. Culprit adds no store, no price and no tracking to it, because owners in the panel suspected exactly that (Pets &gt; $).',phone(lib,'','f-lib'),'current · D-L1, panel checks')
+// §01
+$('r01').innerHTML=[
+ fig('<b>1. The saved cough, empty.</b> Two doors, the easy one first: <i>Choose a video</i> as the dashed row, <i>or paste a link</i> quiet under it. They live on the saved record, never in the log sheet (T-1).',phone(rec(COUGH,doors())),'current'),
+ fig('<b>2. Nothing on the clipboard.</b> The sheet leads with how to get a link, keyboard up. <i>Add link</i> stays off. The iCloud line shows only if research R-c finds its links do not expire.',phone(over(rec(COUGH,doors()),addSheet({caret:true,kb:true,help:'Paste a link to a video kept in Drive, Dropbox, iCloud or YouTube.',below:`<div class="howto"${k('new: LinkHowTo · textSM')}><b>How to get a link</b><div><span>Google Drive</span><span>Share, then Copy link</span></div><div><span>Photos</span><span>Share, then Copy iCloud Link</span></div></div>`})+kb())),'current'),
+ fig('<b>3. Back with a link copied.</b> Apple\'s own Paste control appears in the field. It raises no permission alert, and Culprit knows only that a link is there, never what it is, until the tap.',phone(over(rec(COUGH,doors()),addSheet({caret:true,kb:true,paste:true,help:HELP}))+kb()),'current'),
+ fig('<b>4. Pasted: the PM\'s link.</b> The reader asks Drive once and gets the sign-in wall, so the card stays the host card: no thumbnail, no title, and no sign-in page ever titles it. The name it will carry is the opening of the log\'s note. <i>Add link</i> never waited.',phone(over(rec(COUGH,doors()),addSheet({v:ADDR,on:true,kb:true,below:linkCard({name:PRIV.name,day:'Added today',preview:true})}))+kb()),'current · the PM\'s real payload',{id:'f-pm'}),
+ fig('<b>5. Added.</b> One light tick (<code>commitRoutine()</code>). The toast says, once, where it will be at the vet. PR-04 ships this History form; the visit form lands with PR-09 (§03). Under D-L3 nothing says who can see the link.',phone(rec(COUGH,linkCard(PRIV)+another())+toast('Added. At the vet, find it in History under <b>With a video or link</b>.')),'current'),
+ fig('<b>6. ⋯ opens the menu.</b> Headed by the name and the host, with the address shortened. Its message line says what Remove does before the red row. Pick P5 sits in §04.',phone(over(rec(COUGH,linkCard(PRIV)+another()),actionSheet('“Three rounds of honking”','Google Drive',ADDR,[['Open in Drive'],['Rename'],['Copy link'],['Remove link','r']],'Remove takes it off this log. The video stays in Google Drive.'))),'current · P5 A'),
+ fig('<b>7. Rename.</b> One field, empty, never prefilled, 80 characters. <i>Save</i> is off while it is empty. Clearing a saved name brings the note back.',phone(over(rec(COUGH,linkCard(PRIV)),sheet(`<div class="st">Rename</div><div class="ss">Only in Culprit. The file in Drive keeps its own name.</div>${field('Cough before the vomit',{caret:true})}${btn('Save')}`,'bottom:291px'))+kb()),'current'),
+ fig('<b>8. Named.</b> The owner\'s words lead; <i>Name it</i> goes. The host and the day stay.',phone(rec(COUGH,linkCard({name:'Cough before the vomit',day:'Added Mon 14 Dec'})+another())),'current'),
+ fig('<b>9. Removed.</b> No confirm. The card\'s slot holds the Undo until the owner leaves the record or the app goes to the background, and VoiceOver focus lands on it. The address left the server at the tap; Undo writes it back as a new row (T-13).',phone(rec(COUGH,undo('Link removed.','The video is still in Google Drive.')+doors())),'current')
 ].join('');
 
-// states
-const renameSheet=`<p class="sh-t">Rename</p><div class="sh-s">Only in Culprit. The file in Drive keeps its name.</div><div class="fld"><span class="u">Cough before the vomit</span></div><span class="b p">Save</span>`;
-document.getElementById('states').innerHTML=[
- fig('<b>Loading.</b> The card holds its shape while the preview is read. Add does not wait for it.',phone(sheetOver(rec(COUGH,addRow()),sheetBody('Add a video link',`<span class="u">${urlDrive}</span>`,`<div class="sk"><div class="th"></div><i></i><i></i></div>`,'<span class="b p">Add link</span>')),'','f-loading'),'current'),
- fig('<b>Private clip.</b> Drive shows a private file to no one but its owner, so there is no thumbnail and no name: the host card, with where it opens and the day added. Under D-L3 (c), nothing explains why.',phone(rec(VOM,vomPriv+quietAdd,true),'','f-private'),'current'),
- fig('<b>Offline.</b> The link saves like any log and syncs later; the preview is read when the phone is back online.',phone(rec(COUGH,`<div class="offl">${ic('off',13)} Saved. The preview shows when you\'re back online.</div>`+hostCard('Dropbox video','Opens in Dropbox · added Sun 13 Dec','link')),'','f-offline'),'current'),
- fig('<b>Not a link.</b> Only web addresses are accepted. Add stays off and the line says why.',phone(sheetOver(rec(COUGH,addRow()),sheetBody('Add a video link',`<span class="u">coughing video sunday</span>`,`<div class="note" style="margin:-4px 0 8px">That isn\'t a web address. Copy the link from Drive\'s Share menu.</div>`,'<span class="b dis">Add link</span>')),'','f-invalid'),'current'),
- fig('<b>Hold a card.</b> The sheet says, before the red row, that the clip stays in Drive. <i>Rename</i> is D-L5, ruled.',phone(rec(COUGH,cough1)+`<div class="scrim"></div>`+hold('IMG_4821.MOV · Google Drive','Google Drive'),'','f-hold'),'current'),
- fig('<b>Rename.</b> Prefilled with nothing, never asked for. The owner\'s words lead the card; the file name moves to the meta line.',phone(sheetOver(rec(COUGH,cough1),renameSheet),'','f-rename'),'current'),
- fig('<b>Removed.</b> The toast names what left and what stayed. Under D-L4 (a), once Undo has gone, the address leaves Culprit\'s servers too.',phone(rec(COUGH,addRow())+toast('Link removed. The video is still in Drive.','Undo'),'','f-removed'),'current'),
- fig('<b>Added, no visit booked.</b> The prompt has nowhere to point but History, so it points there.',phone(rec(COUGH,cough1+quietAdd)+toast('Added. At the vet, find it in History under With a video link.'),'','f-after-nobook'),'current')
+// §02
+const pickerUI=`<div class="picker"${k('system · UIImagePickerController (allowsEditing), videos only; the look is recorded at R-f')}><div class="hdr"><span class="a">Cancel</span><span class="t">Videos</span><span></span></div><div class="gr">${['0:14','0:41','1:52','0:08','0:22','3:05','0:16','0:31','0:09','1:04','0:12','0:27'].map((d,i)=>`<i class="${i%5==2?'lt':''}${i==0?' sel':''}"><span>${d}</span></i>`).join('')}</div></div>`;
+const trimUI=`<div class="player"${k('system · the same picker\'s trim editor (videoMaximumDuration 60)')}><div class="hdr" style="color:var(--colorTextOnDark)"><span>Cancel</span><span class="t">Trim</span><span style="font-weight:600">Choose</span></div><div class="vid" style="margin-top:var(--space3)"></div><div style="margin:var(--space3) var(--space2) 0;height:var(--space5);border:var(--railWidth) solid var(--colorMomentGlow);border-radius:var(--radiusSmall);background:repeating-linear-gradient(90deg,var(--colorNeutralMid) 0 var(--space4),var(--colorSurfaceDark) var(--space4) var(--space6))"></div><div style="text-align:center;font-size:var(--textSM);color:var(--colorTextOnDarkSubtle);margin:var(--space1_5) 0 var(--space5)">Up to 1 minute</div></div>`;
+const CLIP={name:'“Three rounds of honking”',nameIt:true};
+const playerUI=`<div class="player"${k('new: ClipPlayer · expo-video, full screen, colorNeutralDark')}><div class="hdr" style="color:var(--colorTextOnDark)"><span${k('PhotoViewer close · ✕ Close, 44pt')}>${ic('x',18)} Close</span><span></span><span></span></div><div class="vid" style="margin-top:var(--space4)"${k('system · VideoView native controls: play, pause, scrub, replay; plays with the ring switch on silent')}></div><div style="padding:var(--space2) var(--space3) var(--space5)"${k('new: ClipPlayerCaption · textMD / textSM, colorTextOnDark')}><div style="font-size:var(--textMD)">Nyx · Cough · Sun 13 Dec, 3:12 PM</div><div class="cap2">“Three rounds of honking” · added Mon 14 Dec</div></div></div>`;
+$('r02').innerHTML=[
+ fig('<b>1. Choose a video.</b> The system picker, videos only, no permission. With trimming on, iOS opens its older picker, so the exact look is recorded on a phone at R-f; this frame stands for it.',phone(rec(COUGH,doors())+pickerUI),'current',{id:'c-pick'}),
+ fig('<b>2. Trim to a minute.</b> The same picker\'s trim editor caps the clip at 60 seconds; the export is set to a medium size in code, never left at the default. Whether a 3 minute clip is forced through the trim is checked at R-f.',phone(trimUI,{cls:'dark'}),'current',{id:'c-trim'}),
+ fig('<b>3. Copying.</b> Back on the record at once, the card in place with the shipped Tick on its rail, never a spinner page. Its ⋯ offers <i>Stop</i>. Nothing syncs until the file and its thumbnail exist.',phone(rec(COUGH,clipCard({name:'“Three rounds of honking”',where:'Saving to this iPhone',prog:true}))),'current · critique WBC-1, GAP-1',{id:'c-copy'}),
+ fig('<b>4. On the record.</b> Its own thumbnail, a play mark and its length; no second glyph beside the name (C5, ruled). It says where it lives: <i>Only on this iPhone</i> (C4, ruled). One tick, and the toast, which never covers the card\'s where-line.',phone(rec(COUGH,clipCard(CLIP)+another())+toast('Added. At the vet, find it in History under <b>With a video or link</b>.')),'current · C4, C5 ruled',{id:'c-card'}),
+ fig('<b>5. Tap: it plays.</b> Full screen, offline, with sound even on silent. Native controls, nothing drawn over them. The caption names the record\'s pet, the log and its time, then the clip\'s name and the day it was added, so the room knows what it is watching.',phone(playerUI,{cls:'dark'}),'current · critique BRK-2, GAP-6',{id:'c-play'}),
+ fig('<b>6. ⋯ on a clip.</b> <i>Play</i>, <i>Rename</i>, <i>Remove video</i>. The message line says what Remove does and that this is the only copy.',phone(over(rec(COUGH,clipCard(CLIP)),actionSheet('“Three rounds of honking”','Only on this iPhone · 0:14','',[['Play'],['Rename'],['Remove video','r']],'Remove deletes Culprit\'s copy. It isn\'t saved to your account. Your Photos are untouched.'))),'current · C4 A',{id:'c-menu'}),
+ fig('<b>7. Removed.</b> The same in-place Undo. The file is deleted when the Undo lapses, not at the tap.',phone(rec(COUGH,undo('Video removed.','Your Photos are untouched.')+doors())),'current',{id:'c-removed'}),
+ fig('<b>8. On the owner\'s other phone.</b> A marker, never the file (T-11). Each install carries an opaque holder id, cleared at every wipe (C1, ruled), so the card says <i>On your other iPhone</i> only when another live install holds it. With no live holder it reads <i>Saved on an iPhone, not this one</i>. A tap says where in one line; ⋯ offers Rename and Remove video.',phone(rec(COUGH,elsewhere({name:'“Three rounds of honking”',where:'On your other iPhone'})+another())),'current · C1 ruled',{id:'c-else'}),
+ opt('C1 · with a holder id on each install','<b>On your other iPhone.</b> True only if each install stores an opaque id, cleared at every wipe, so a phone can tell <i>another phone has it</i> from <i>nobody has it</i>. Needs a column in PR-01\'s migration (schema, the PM\'s).',phone(rec(COUGH,elsewhere({name:'“Three rounds of honking”',where:'On your other iPhone'})+another()))),
+ fig('<b>9. The file is gone.</b> The row survived but the file did not (the system purged it, or the backup that restored the phone left clips out). A neutral mark, the plain line, and Remove in the ⋯.',phone(rec(COUGH,goneCard())),'current · critique GAP-2',{id:'c-gone'}),
+ fig('<b>10. The copy failed.</b> Cut off by a kill, a full disk or an iCloud download that stalled. On next open it settles to one plain line with <i>Choose again</i> and <i>Remove</i>, never an endless <i>Saving</i>. A clip over a minute that the picker could not trim gets the same card: <i>That video is longer than a minute</i>.',phone(rec(COUGH,failCard())),'current · critique GAP-1',{id:'c-fail'}),
+ fig('<b>11. Little space left.</b> Below 200 MB free the first door says so and names the fix. The link door stays for a clip already in Drive or iCloud. The threshold is research R-g.',phone(rec(COUGH,`<div class="door1" style="opacity:var(--opacityDisabled)"${k('new: ClipDoors primary · disabled')}>${ic('film')}Choose a video</div><div class="capl"${k('ThemedText · textSM, colorTextSecondary')}>Free up space on this iPhone to save a video here. A video already in Drive or iCloud can go on as a link.</div><div class="door2"${k('TextLink · action')}>${ic('link',16)}Paste a link</div>`)),'current · critique WBC-5',{id:'c-space'}),
+ opt('C5 B · keep the film tile','<b>The tile stays beside the name.</b> It repeats the play mark above it and borrows the medication hue. Jordan\'s variant would make it a where-it-lives glyph instead.',phone(rec(COUGH,clipCard({...CLIP,tile:true})+another()))),
+ opt('C4 B · the spec\'s wording','<b>On this iPhone.</b> Shorter, but it reads as where the clip happens to be, not that it is the only copy: deleting Culprit or changing phones loses it with nothing said.',phone(rec(COUGH,clipCard({...CLIP,where:'On this iPhone'})+another())))
 ].join('');
 
-// delight
-const dev=`<div class="dev"><div class="st">0 MS · THE LINK IS SAVED</div><div class="lk d0">${'<div class="th"></div>'}<div class="tx"><div class="t1">Google Drive video</div><div class="t2">${DR}Google Drive · opens in Drive</div></div></div>`+
- `<div class="st">~300 MS · THE PREVIEW ARRIVES</div><div class="lk d1"><div class="th"></div><div class="tx"><div class="t1">IMG_4821.MOV</div><div class="t2">${DR}Google Drive · opens in Drive</div></div></div>`+
- `<div class="st">~600 MS · SETTLED</div>${cough1.replace('<div class="th">','<div class="th" style="height:64px">')}</div>`;
-const shareSheet=`<div style="filter:saturate(.6) brightness(.9)"><div class="hero" style="height:330px;background:linear-gradient(160deg,#4b4038,#2a2420 60%,#3b302a)"></div></div>`+
- `<div class="ios"><div style="font-size:12px;font-weight:600;color:#333">IMG_4821.MOV · Google Drive</div><div class="apps"><div class="ap"><i></i>Messages</div><div class="ap"><i></i>Mail</div><div class="ap cu"><i>C</i>Culprit</div><div class="ap"><i></i>Notes</div></div>`+
- `<div style="background:#fff;border-radius:12px;padding:10px 12px;font-size:12.5px"><div style="font-weight:600;margin-bottom:6px">Add to which log?</div>`+
- `<div class="li" style="padding:6px 0;margin:0"><span class="gl sym">${ic('cgh')}</span>Cough · today, 3:12 pm<span class="s" style="color:var(--colorAction);font-weight:600">Add</span></div>`+
- `<div class="li" style="padding:6px 0;margin:0"><span class="gl sym">${ic('vom')}</span>Vomit · Wed 2 Dec<span class="s"></span></div>`+
- `<div class="li" style="padding:6px 0;margin:0;color:var(--colorAction)">Log a new one…</div></div></div>`;
-document.getElementById('delight').innerHTML=[
- fig('<b>1. The return chip.</b> The owner leaves for Drive to copy the link and comes back. If the clipboard now holds a link, the record offers it once: one tap, no sheet. Checking that the clipboard <i>holds</i> a link does not read it, so iOS shows no paste prompt until the tap.',phone(rec(COUGH,addRow())+`<div class="ret">${DR}<div><div style="font-weight:600">Add the link you copied?</div><div class="u">${urlDrive}</div></div><span class="a">Add</span><span class="x">✕</span></div>`,'','f-return'),'current'),
- fig('<b>2. The card develops.</b> It appears at once as the host card (the link is saved), then the preview fades up through it like a print in a tray, once, never looping. This is the record moving, so it earns its motion (Principle 9). With Reduce Motion, it swaps without the fade.',phone(`${nav()}<div class="body"><div class="ttl">Cough</div><div class="when">Sun 13 Dec, 3:12 pm · Nyx</div><div class="sl">VIDEOS AND LINKS</div>${dev}</div>`,'','f-develop'),'current'),
- fig('<b>3. One tick.</b> Not drawable: the light haptic the app already uses on a confirmed save, on Add. Nothing on Remove; a deletion is not a reward.',phone(rec(COUGH,cough1+quietAdd)+`<div style="position:absolute;left:0;right:0;bottom:34px;text-align:center;font-size:11px;letter-spacing:.06em;color:var(--colorTextTertiary)">· light haptic on Add ·</div>`,'','f-tick'),'current'),
- fig('<b>4. Share to Culprit.</b> From Drive\'s own share sheet, straight onto a log, without copying anything. It needs a share extension, which means a native build step (a config plugin, not leaving Expo). Its own row, after GA.',phone(shareSheet,'','f-share'),'current · after GA')
-].join('');
-document.getElementById('steals').innerHTML=[
- ['Pin the clip to the log, not a chat','Epsy attaches a seizure video to the seizure it shows, "to show your doctor at your next appointment". Clinic tools float clips in chat; Instinct\'s own help tells staff to download each one and upload it to the chart by hand. <i>Taken:</i> the whole design. This is the gap.'],
- ['Placeholder first, fill in later','Apple\'s link preview guidance: show a link icon with the address at once, update when the title arrives, cache what was read. <i>Taken:</i> the card develops (delight 2); never a spinner.'],
- ['Read the preview on the sender\'s phone','iMessage builds previews on the sending device; research in 2020 showed server or receiver previews leak the reader\'s address. <i>Taken:</i> outside evidence for T-3, the preview is read once on the owner\'s phone.'],
- ['A quiet broken link','Raindrop marks a dead link with a small ghost beside the domain, and only on a hard 404 or 410, to avoid false alarms. <i>Taken:</i> the GA state for a clip the owner deleted in Drive, checked when the card is read, never on a schedule.'],
- ['A light label, never required','Clinic upload pages ask "what is this for?"; a hospital portal asks patients to label each upload. <i>Taken:</i> D-L5 (a), Rename on hold, never asked.'],
- ['Share straight onto a record','Todoist\'s share target picks a project, then a task; Raindrop predicts the collection. <i>Taken:</i> Share to Culprit (delight 4) preselects the latest log.'],
- ['One place to find them','Messages keeps every link in a conversation under one <i>See All</i>. <i>Taken:</i> the visit block and the History filter. A per pet shelf is option (C), not proposed.'],
- ['The trap: clips behind a paywall','WagWatch puts photos in Premium; Sereno puts video in Pro. <i>Taken, as a promise:</i> links are free, on every log, for good (Pets &gt; $).'],
- ['The trap: hosts break links','Reported, not verified: iCloud share links expire after 30 days. Pocket\'s shutdown took every saved link with it. <i>Taken:</i> a research item for PR-03, and the broken-link state above.']
-].map(([h,t])=>`<div><b>${h}</b>${t}</div>`).join('');
-// ---- round 4 direction (design first, CUL-3213) ----
-const twoDoors=`<div class="add" style="justify-content:space-between"><span style="display:flex;gap:8px;align-items:center">${ic('film')}Choose a video</span></div><div class="add quiet">${ic('link',14)}or paste a link</div>`;
-const local=(t1,sub)=>`<div class="lk"><div class="th"><span class="pl">${ic('film',20)}</span><span class="du">0:14</span></div><div class="tx"><div class="t1">${t1}</div><div class="t2">On this iPhone</div><div class="t3">${sub}</div></div></div>`;
-const player=`<div style="position:absolute;inset:0;background:#0b0a12;color:#fff"><div class="sb" style="color:#fff"><span>9:41</span><span>●●● ▮</span></div><div style="padding:6px 16px;font-size:13px;font-weight:600;color:#c9c4ff">Done</div><div style="height:420px;margin-top:40px;background:linear-gradient(160deg,#4b4038,#2a2420 60%,#3b302a);display:grid;place-items:center"><span class="pl" style="width:54px;height:54px;border-radius:999px;background:rgba(255,255,255,.88);display:grid;place-items:center;color:#2a2420">${ic('film',26)}</span></div><div style="padding:14px 18px"><div style="height:3px;border-radius:9px;background:rgba(255,255,255,.25)"><i style="display:block;width:38%;height:3px;border-radius:9px;background:#fff"></i></div><div style="display:flex;justify-content:space-between;font-size:11px;color:rgba(255,255,255,.7);margin-top:6px"><span>0:05</span><span>0:14</span></div><div style="font-size:13px;margin-top:14px">Cough · Sun 13 Dec, 3:12 pm</div><div style="font-size:11.5px;color:rgba(255,255,255,.6)">No signal needed. The clip is on this phone.</div></div></div>`;
-document.getElementById('r4-pick').innerHTML=[
- fig('<b>A1. Two doors, the easy one first.</b> <i>Choose a video</i> opens the Photos picker, which needs no permission. <i>Or paste a link</i> is the round 3 flow, kept whole.',phone(rec(COUGH,twoDoors)),'proposed'),
- fig('<b>A2. On the record, with its own picture.</b> A real thumbnail and a length. It says where it lives: on this iPhone. Clips are trimmed to a short cap so they stay small.',phone(rec(COUGH,local('Cough, three rounds','Added Sun 13 Dec')+quietAdd.replace('Add another','Add another'))+toast('Added. It\'ll be on Thursday\'s visit, for you to show the vet.')),'proposed'),
- fig('<b>A3. At the vet: tap, it plays.</b> In place, offline, no Drive sign-in, no hunting. This is the exam room moment the review found untested for links.',phone(player),'proposed'),
- opt('Option, drawn for the decision · round 3 as ruled: links only','<b>Links only.</b> Eight steps and three apps to get a link, and for a private Drive clip the card is plain. Syncs to every phone; nothing is kept on the device.',phone(rec(VOM,vomPriv+quietAdd)))
-].join('');
-const picker=`<div class="ios" style="background:var(--colorSurface);padding:10px 16px 20px"><div class="grab"></div><p class="sh-t">Add to which log?</p><div class="sh-s">Nyx · the latest is picked</div>`+
- `<div class="shr new"><span class="gl sym">${ic('cgh')}</span><div>Cough<small>Today, 3:12 pm</small></div><span class="ck">✓</span></div>`+
- `<div class="shr"><span class="gl meal">${ic('bowl')}</span><div>Dinner<small>Fri 11 Dec · Refused</small></div></div>`+
- `<div class="shr"><span class="gl sym">${ic('vom')}</span><div>Vomit<small>Wed 2 Dec</small></div></div>`+
- `<span class="b p">Add to Cough</span></div>`;
-const home=`<div class="dhd">Today</div><div style="padding:0 12px"><div class="li"><span class="gl sym">${ic('cgh')}</span>Cough<span class="s">3:12 pm</span></div><div class="li"><span class="gl meal">${ic('bowl')}</span>Breakfast<span class="s">7:05 am</span></div></div>`;
-document.getElementById('r4-share').innerHTML=[
- fig('<b>B1. Share, Culprit.</b> From Drive, Dropbox, Photos or Safari. No copy, no paste, no hunting for the log.',phone(`<div style="height:100%;background:#e9e9ef"></div><div class="ios"><div style="font-size:12px;font-weight:600;color:#333">IMG_4821.MOV</div><div class="apps"><div class="ap"><i></i>Messages</div><div class="ap cu"><i>C</i>Culprit</div><div class="ap"><i></i>Mail</div><div class="ap"><i></i>Notes</div></div></div>`),'proposed · moved up from after launch'),
- fig('<b>B2. One sheet, the latest log picked.</b> One tap to confirm. Nothing is saved before it. The same sheet serves every way in.',phone(`<div style="filter:saturate(.7)">${home}</div><div class="scrim"></div>${picker}`,'sub'),'proposed'),
- fig('<b>B3. The copied link, offered on Home.</b> Opening Culprit with a link on the clipboard offers it where the owner lands. The button is Apple\'s own Paste control, so no alert; it opens the B2 sheet.',phone(home+`<div class="ret">${ic('link',18)}<div><div style="font-weight:600">Add the link you copied?</div><div class="u">Pick the log next</div></div><span class="a" style="background:var(--colorAction);color:#fff;border-radius:999px;padding:5px 12px">Paste</span><span class="x">✕</span></div>`,'sub'),'proposed · replaces the round 3 return chip'),
-].join('');
-const privNew=`<div class="hc" style="align-items:flex-start"><span class="ic" style="background:#e8f0fe;color:#3d7fd6;font-weight:700;font-size:15px">D</span><div><div class="t1">“Three rounds of honking”</div><div class="t2">Google Drive · opens in Drive</div><div class="t2">Added Sun 13 Dec · <span style="color:var(--colorAction);font-weight:600">Name it</span></div></div><span class="go" style="font-size:18px;letter-spacing:1px">⋯</span></div>`;
-const undoRow=`<div class="hc" style="border-style:dashed"><div><div class="t1" style="font-weight:500;color:var(--colorTextSecondary)">Link removed</div><div class="t2">The video is still in Drive.</div></div><span class="go" style="color:var(--colorAction);font-weight:600;font-size:13px">Undo</span></div>`;
-document.getElementById('r4-card').innerHTML=[
- fig('<b>C1. The private card.</b> It leads with the owner\'s own note, in quotes, until they name it. The site\'s mark, where it opens, the day. A visible ⋯ holds Rename, Copy and Remove, so nothing hides behind a long press.',phone(rec(COUGH,privNew+quietAdd)),'proposed'),
- fig('<b>C2. Undo, where the card was.</b> It stays until the owner leaves the record, so nobody races a five second toast.',phone(rec(COUGH,undoRow+quietAdd)),'proposed'),
- opt('Option, drawn for the decision · round 3 private card','<b>As drawn in round 3.</b> A grey film glyph and <i>Google Drive video</i>: two clips on one day look identical.',phone(rec(COUGH,hostCard('Google Drive video','Opens in Drive · added Sun 13 Dec')+hostCard('Google Drive video','Opens in Drive · added Sun 13 Dec')+quietAdd)))
+// §03
+const VOMR={t:'Vomit',when:'Mon 14 Dec, 6:20 AM · Nyx',rec:'Logged 6:31 AM'};
+const readBlock=`<div class="read"${k('VomitAnalysisSection · concern wash, colorEventSymptomLight / Ink')}><b>Worth a call</b>Blood-tinged and the third in a week. Call your vet today.</div><div class="iq"${k('IntakeQuestion')}>Has she eaten since?</div><div class="chips"${k('ChipGroup')}><span class="chip">Yes</span><span class="chip on">No</span><span class="chip">Not sure</span></div><div class="iq"${k('CallAnswers')}>Did you call?</div><div class="chips"><span class="chip">I\'ve called</span><span class="chip">Not yet</span></div>`;
+const tenCards=linkCard({name:'“Before breakfast, empty stomach”',day:'Added Mon 14 Dec'})+clipCard({name:'The second one, 6:40',day:'Added Mon 14 Dec'})+linkCard({name:'IMG_4890.MOV',host:'Dropbox · opens in Dropbox',l:'B',day:'Added Mon 14 Dec'});
+const MEAL={t:'Meal',when:'Fri 11 Dec, 6:40 PM · Nyx',rec:'Logged 6:52 PM'};
+const mealRec=(section)=>`${hdr()}<div class="pad">${top(MEAL)}${sl('Food')}<div class="notes">Harbor Kitchen · Salmon and Rice Pâté</div>${sl('Intake')}<div class="chips"${k('IntakeChipRow')}><span class="chip">All</span><span class="chip">Most</span><span class="chip">Some</span><span class="chip">Picked at</span><span class="chip on">Refused</span></div>${sl('Videos and links')}<div${k('new: LinksSection · meal')}>${section}</div>${notes('Sniffed it twice and left.')}</div>`;
+$('r03').innerHTML=[
+ fig('<b>1. A call-tier vomit with ten items, full length.</b> The read and its two answers come first; the section follows them, then Notes. Three cards, then <i>All 10</i>, which opens the rest in place. At ten the cap line replaces the door. Two phones offline can pass ten; then every item shows and the line stays.',phone(rec(VOMR,tenCards+`<div class="allN"${k('DoorRow · expands in place')}><span>All 10</span>${ic('down',18)}</div><div class="capl"${k('ThemedText · textSM, colorTextSecondary')}>That\'s 10, the most one log holds. Remove one to add another.</div>`,{hero:true,read:readBlock,note:'Third this week. Pink streaks.'}),{cls:'tall'}),'current · full length'),
+ fig('<b>2. Added on a worth-a-call record (G9).</b> The toast takes the History form even with a visit booked, so it never sounds like the clip can wait for Thursday. It sits at the foot, clear of the read and the band.',phone(rec(VOMR,clipCard({name:'“Third this week”',day:'Added Mon 14 Dec'})+another(),{read:readBlock,note:'Third this week. Pink streaks.'})+toast('Added. At the vet, find it in History under <b>With a video or link</b>.')),'current · G9'),
+ fig('<b>3. A meal: one quiet row.</b> Panel 2 found no owner reaching for a clip on a meal unaided, so the section is one quiet row between Intake and Notes. The intake chip says <i>Refused</i>; nothing softens it.',phone(mealRec(`<div class="door2 q"${k('TextLink · quiet, 44pt; opens to the two doors')}>${ic('film',16)}Add a video or link</div>`)),'current'),
+ fig('<b>4. Tapped.</b> The quiet row opens in place to the same two doors.',phone(mealRec(doors())),'current'),
+ fig('<b>5. The visit form of the toast (PR-09).</b> A visit is booked within 14 days and the item falls inside the block\'s window, and the record is neither refused nor worth a call: the toast names the day.',phone(rec(COUGH,linkCard(PRIV)+another())+toast('Added. It\'ll be on Thursday\'s visit, for you to show the vet.')),'current · PR-09')
 ].join('');
 
+// §04
+const YT={name:'“Same sound as this video”',host:'YouTube · opens in YouTube',l:'Y'};
+const anatomy=`${hdr()}<div class="pad">${top(COUGH)}${sl('Videos and links')}<div${k('new: LinksSection')}>`+
+ `<div class="sl" style="margin-top:0">OK · with a preview</div>`+richCard({...YT,fp:'<em>From the page:</em> Cat asthma attack or hairball? What to listen for'})+
+ `<div class="sl">PRIVATE · THE PM\'S CASE</div>`+linkCard(PRIV)+
+ `<div class="sl">PENDING · A READ IN FLIGHT</div>`+linkCard({name:'Google Drive link',day:'Added Mon 14 Dec',pending:true})+
+ `<div class="sl">NONE · OFFLINE AT ADD</div>`+qb('Saved. The preview may show when you\'re back online.')+linkCard({name:'Dropbox link',host:'Dropbox · opens in Dropbox',l:'B',nameIt:true})+`</div></div>`;
+$('r04').innerHTML=[
+ fig('<b>Every status, one anatomy.</b> <i>OK:</i> a thumbnail, no play mark, and the page\'s own title marked as the page\'s (P4). <i>Private:</i> the host card. <i>Pending:</i> the host card with the tick in the ⋯ slot. <i>None</i> and <i>offline:</i> the host card; no error. With no note and no name, a link is called by its host: <i>Google Drive link</i>, since a private file\'s kind is never proven.',phone(anatomy,{cls:'tall'}),'current · P4 A'),
+ opt('P4 B · the title in quotes with a label','<b>Quoted, with a small label.</b> The title sits in quotes under the name with <i>Page title</i> in small caps. Reads as a citation, but at a glance it competes with the owner\'s own quoted note.',phone(`${hdr()}<div class="pad">${top(COUGH)}${sl('Videos and links')}${richCard({...YT,fp:'<span style="font-size:var(--textXS);letter-spacing:var(--trackingWide);color:var(--colorTextTertiary)">PAGE TITLE</span><br>“Cat asthma attack or hairball? What to listen for”'})}${linkCard(PRIV)}</div>`)),
+ opt('P4 C · not on the card','<b>Kept off the card.</b> The fetched title shows only in the ⋯ menu\'s header. The card is calmest, but an owner who pasted a stranger\'s video sees nothing that says what it is until they open the menu.',phone(`${hdr()}<div class="pad">${top(COUGH)}${sl('Videos and links')}${richCard(YT)}${linkCard(PRIV)}</div>`))
+].join('');
+$('p4box').innerHTML=`<b>Ruled 2026-12-16: A, <i>From the page:</i>.</b> <b>P4 · How a fetched page title is marked.</b> T-14 rules that text from a page never stands unmarked as a record's name; this is only how the mark looks. <span class="rec">Recommended: A, <i>From the page:</i> as a lead-in.</span> It names the source in plain words on the same line, and a stranger's title can never be mistaken for the owner's note under a worth-a-call read.`;
+const menuB=`<div class="menu" style="top:calc(var(--space6) * 5 - var(--space1))"${k('system · UIMenu anchored to ⋯ (P5 B)')}><div class="hd">“Three rounds of honking” · Google Drive</div><div>Open in Drive<span>${ic('chev',14)}</span></div><div>Rename</div><div>Copy link</div><div class="r">Remove link</div></div>`;
+$('r04b').innerHTML=[
+ fig('<b>P5 A · a sheet from the bottom.</b> The iOS action sheet: the header holds the name, the host, the shortened address and what Remove does, then the actions, then Cancel. It is the shape the app already uses for a record\'s own actions.',phone(over(rec(COUGH,linkCard(PRIV)+another()),actionSheet('“Three rounds of honking”','Google Drive',ADDR,[['Open in Drive'],['Rename'],['Copy link'],['Remove link','r']],'Remove takes it off this log. The video stays in Google Drive.'))),'current · P5 A'),
+ opt('P5 B · a menu at the ⋯','<b>An anchored menu.</b> The native pop-up menu opens beside the ⋯, nearer the thumb and lighter. It has no room for the address or the line that says the video stays in Drive, so Remove says less before it acts.',phone(over(rec(COUGH,linkCard(PRIV)+another()),menuB)))
+].join('');
+$('p5box').innerHTML=`<b>Ruled 2026-12-16: A, the bottom sheet.</b> <b>P5 · The ⋯ menu.</b> The visible ⋯ is ruled (D-V3); this is what it opens. <span class="rec">Recommended: A, the bottom sheet.</span> Remove has no confirm, so the sheet's line that the video stays in Drive is the only warning, and only the sheet has room for it.`;
+
+// §05
+const homeBase=(extra='')=>`<div class="home"><div class="hh"${k('HomeHeader')}><b>Nyx</b><span class="petp">${ic('chev',12)}</span></div>${extra}<div class="ins"${k('InsightCard · colorSurface, shadow-card, radiusMedium')}><b>Coughing, four times since Fri 4 Dec</b>Mostly in the afternoon.</div></div>`;
+const offer=`<div class="offer"${k('new: ClipboardOfferCard · colorSurface, shadow-card, radiusMedium')}>${ic('link',18)}<div class="x">Add the link you copied?<small>You\'ll pick the log next</small></div><span class="paste"${k('system: ClipboardPasteButton · colorAction')}>${ic('clip',14)}Paste</span><span class="cl"${k('HeaderAction · ✕ 44pt')}>${ic('x',16)}</span></div>`;
+const logRow=(g,cls,t,s,on=false)=>`<div class="lr${on?' on':''}"${k('PickerRow pattern · new: LogPickRow')}><span class="gl ${cls}">${ic(g,18)}</span><div class="x">${t}<small>${s}</small></div>${on?'<span class="ck">✓</span>':''}</div>`;
+const whichSheet=(pet='Nyx')=>sheet(`<div class="st">Add to which of ${pet}\'s logs?</div><div class="ss">The latest is picked. Nothing is saved until you add it.</div>${logRow('cgh','sym','Cough','Today, 3:12 PM',true)}${logRow('bowl','meal','Meal · Refused','Fri 11 Dec, 6:40 PM')}${logRow('vom','sym','Vomit','Wed 9 Dec, 7:48 AM')}<div class="allN" style="border-top:0"${k('DoorRow · opens History')}><span>Older logs</span>${ic('chev',16)}</div>${btn('Add to Cough')}`);
+const petRow=(n,s,on)=>`<div class="lr${on?' on':''}"${k('PickerRow pattern')}><span class="gl meal">${n[0]}</span><div class="x">${n}<small>${s}</small></div>${ic('chev',16)}</div>`;
+$('r05').innerHTML=[
+ fig('<b>1. The copied link, on Home.</b> Opening Culprit with a link on the clipboard offers it under the header, never above a safety or concern card. It knows only that a link is there: no host, no address, nothing stored. Its button is Apple\'s Paste control, so no alert. Dismissed, it stays away until the app next comes back from the background.',phone(homeBase(offer),{cls:'sub'}),'current'),
+ fig('<b>2. Add to which log?</b> The pet\'s logs from the last 7 days that take a clip, newest first, the latest picked. Each row has type, day and time; a meal carries its intake word. Cold open to a same-day log: three taps.',phone(over(homeBase(),whichSheet()),{cls:'sub'}),'current'),
+ fig('<b>3. Two pets: whose log first.</b> The sheet asks for the pet, then lists that pet\'s logs. It never assumes the active pet.',phone(over(homeBase(),sheet(`<div class="st">Whose log is it for?</div><div class="ss">A link you copied.</div>${petRow('Nyx','Cat · last log today, 3:12 PM',true)}${petRow('Biscuit','Dog · last log Sat 12 Dec')}`)),{cls:'sub'}),'current'),
+ fig('<b>4. Share to Culprit.</b> From Drive, Dropbox or Safari: Share, Culprit, and the same sheet opens over the host app. v1 takes one web address; a video file shared from Photos is a follow-up.',phone(`<div style="height:100%;background:var(--colorChartEmpty)"></div><div class="ios"${k('system · share sheet')}><div style="font-size:var(--textSM);font-weight:600">IMG_4821.MOV · Google Drive</div><div class="apps"><div class="ap"><i></i>Messages</div><div class="ap cu"><i>C</i>Culprit</div><div class="ap"><i></i>Mail</div><div class="ap"><i></i>Notes</div></div></div>`,{cls:'sub'}),'current · PR-11'),
+ fig('<b>5. Signed out, or Links off.</b> The extension saves nothing and says so. With the flag off for this account, the Home offer never shows and no clipboard call runs.',phone(`<div style="height:100%;background:var(--colorChartEmpty)"></div>`+sheet(`<div class="st">Sign in to add this</div><div class="ss">Open Culprit and sign in, then share it again. Nothing was saved.</div>${btn('Close','q')}`),{cls:'sub'}),'current · PR-11')
+].join('');
+
+// §06
+const vhead=`${hdr('','⋯')}<div class="pad"><div class="eyb">Thu 17 Dec · 10:30 AM</div><div class="vt"${k('VisitPageHeader')}>Nyx at Riverside</div><div class="rw">Recheck with Dr. Chen</div>`;
+const toRaise=`${sl('To raise')}<div${k('QuestionRow ×2')}><div class="qr"><i></i>Is the cough the asthma again?</div><div class="qr"><i></i>Should we change the food?</div></div>`;
+const vrow=(g,cls,l1,l2,m='D',o={})=>`<div class="vr${o.sub?' sub':''}"${k('new: VisitClipRow · 44pt+, tap plays or opens')}>${o.sub?'':`<span class="gl ${cls}">${ic(g,18)}</span>`}<div class="x"><div class="l1">${l1}</div><div class="l2"><span class="mini${m==='▶'?' clip':''}">${m}</span>${l2}</div>${o.l3?`<div class="l3">${o.l3}</div>`:''}</div><span class="mo">⋯</span></div>`;
+const block=(rows,o={})=>`${sl('To show the vet')}<div${k('new: ToShowTheVetBlock · lib/visitClips.ts')}><div class="win"${k('ThemedText · textXS, colorTextTertiary')}>Since the last visit, Tue 3 Nov</div>${rows}${o.all?`<div class="allN"${k('DoorRow · opens History\'s filter')}><span>${o.all}</span>${ic('chev',16)}</div>`:''}</div>`;
+const R=[
+ vrow('cgh','sym','Cough · Sun 13 Dec, 3:12 PM','“Three rounds of honking”'),
+ vrow('vom','sym','Vomit · Mon 14 Dec, 6:20 AM · 1 of 2','“Third this week”','▶'),
+ vrow('vom','sym','Vomit · Mon 14 Dec, 6:20 AM · 2 of 2','The second one, 6:40','▶'),
+ vrow('bowl','meal','Meal · Fri 11 Dec, 6:40 PM · Refused','“Sniffed it twice and left”','D'),
+ vrow('cgh','sym','Cough · Tue 8 Dec, 9:05 PM','Google Drive link','D',{l3:'Added Thu 10 Dec'}),
+ vrow('vom','sym','Vomit · Wed 2 Dec, 7:48 AM','“Before breakfast, empty stomach”','B')
+];
+const booked=(blockHtml)=>`${vhead}${toRaise}${blockHtml}${sl('Notes')}<div class="fld"><span class="ph0">What you want to remember to say.</span></div>${btn('Send the vet report')}</div>`;
+$('r06').innerHTML=[
+ fig('<b>P1 B · one row per item, six, then All N.</b> On a true Booked face with 14 items. Line 1 is History\'s name for the log, its day and time, and a meal\'s intake word; line 2 is the item\'s name with its mark. A log with two items numbers them. Tap plays a clip or opens a link; ⋯ adds <i>Open the log</i>. <i>All 14</i> opens History\'s filter.',phone(booked(block(R.join(''),{all:'All 14'})),{cls:'tall'}),'current · P1 B'),
+ opt('P1 A · one row per log, four, then All N','<b>Grouped by log.</b> Each log is one row with its items under it; four logs, then <i>All 9 logs</i>. Shorter, but a log with three clips pushes <i>Send the vet report</i> as far as three rows do, and a cap counted in logs hides how many clips wait behind it.',phone(booked(block(vrow('cgh','sym','Cough · Sun 13 Dec, 3:12 PM','“Three rounds of honking”')+vrow('vom','sym','Vomit · Mon 14 Dec, 6:20 AM','2 videos','▶')+vrow('','','','“Third this week”','▶',{sub:true})+vrow('','','','The second one, 6:40','▶',{sub:true})+vrow('bowl','meal','Meal · Fri 11 Dec, 6:40 PM · Refused','“Sniffed it twice and left”')+vrow('cgh','sym','Cough · Tue 8 Dec, 9:05 PM','Google Drive link'),{all:'All 9 logs'})),{cls:'tall'}),{w:''}),
+ opt('P1 C · no cap','<b>Every item, the block scrolls with the page.</b> Nothing is hidden, but 14 rows put <i>Send the vet report</i> a long scroll down, under the face\'s one primary action\'s usual seat.',phone(booked(block(R.join('')+R.join('').replace(/Sun 13 Dec/g,'Sat 28 Nov').replace(/Mon 14 Dec/g,'Thu 26 Nov')+R.slice(0,2).join('').replace(/Sun 13 Dec/g,'Fri 6 Nov').replace(/Mon 14 Dec/g,'Thu 5 Nov'))),{cls:'tall'}))
+].join('');
+$('p1box').innerHTML=`<b>Ruled 2026-12-16: B, one row per item, six, then All N.</b> <b>P1 · The visit block's row and its cap.</b> A lens conflict the review left to the PM. <b>Data, Dr. Chen, Jordan:</b> one row per item, numbered, with a stated cap and a total. <b>Motion and IA:</b> one row per log, at most four. <b>Engineering:</b> no cap. <span class="rec">Recommended: B.</span> One row is one thing to tap, the count behind <i>All 14</i> is honest, and six rows keep <i>Send the vet report</i> within a scroll. Criterion 12 is already written for it.`;
+const today=`${hdr('','⋯')}<div class="pad"><div class="eyb">Today · 10:30 AM</div><div class="vt">Nyx at Riverside</div><div class="rw">Recheck with Dr. Chen</div>${sl('Notes')}<div class="fld" style="min-height:calc(var(--hitTarget) * 2)"><span class="ph0">What the vet says, as you hear it.</span></div>${sl('To raise · 0 of 2 asked')}<div class="qr"><i></i>Is the cough the asthma again?</div><div class="qr"><i></i>Should we change the food?</div>${block(R[0]+R[1])}${sl('Paperwork')}<div class="rw">Add what the clinic hands you.</div></div>`;
+const typeSheet=`<div class="dim"><div class="pad"><div class="dh">History</div></div></div><div class="scrim"></div>`+sheet(`<div class="st">Show only</div>${[['All types','64',true],['All symptoms','18'],['Vomit','7'],['Cough','4']].map(r=>`<div class="lr"${k('TypeSheet row')}><div class="x">${r[0]}</div><small>${r[1]}</small>${r[2]?'<span class="ck">&nbsp;✓</span>':''}</div>`).join('')}${sl('Photos, notes and links')}${[['Photographed','12'],['With a note','9'],['With a video or link','5']].map((r,i)=>`<div class="lr${i==2?' on':''}"${k(i==2?'TypeSheet row · new kind, counts logs':'TypeSheet row')}><div class="x">${r[0]}</div><small>${r[1]}</small></div>`).join('')}`,'top:calc(var(--layoutTileMax) + var(--space3))');
+const hrow=(t,dot,x,s='',lk=false)=>`<div class="hr"${k('SpineRowFrame · TIME_W 60pt')}><span class="tm">${t}</span><span class="dot ${dot}"></span><div class="x">${x}${s?`<small>${s}</small>`:''}</div>${lk?`<span class="lg"${k('new: LinkMark · yes or no glyph, never a count')}>${ic('link',16)}</span>`:''}</div>`;
+const filtered=`<div class="pad"><div class="dh">History</div><span class="fpill"${k('FilterChip · on')}>${ic('filt',14)}With a video or link</span>${sl('Mon 14 Dec')}${hrow('6:20 AM','s','Vomit','Worth a call',true)}${sl('Sun 13 Dec')}${hrow('3:12 PM','s','Cough','',true)}${sl('Fri 11 Dec')}${hrow('6:40 PM','m','Meal · Harbor Kitchen · Salmon and Rice Pâté','Refused',true)}</div>`;
+const fold=`<div class="pad"><div class="dh">Sat 12 Dec</div>${hrow('7:05 AM –<br>11:30 AM','m','3 meals · Crunch Dry','3 dry')}${hrow('12:10 PM','m','Meal · Crunch Dry','Most',true)}${hrow('3:40 PM','s','Cough','')}</div>`;
+$('r06b').innerHTML=[
+ fig('<b>The Today face.</b> On the visit day the block follows the <i>To raise</i> questions, under Notes. It stays through the visit\'s local day. With no items since the last visit it is absent; there is no empty block.',phone(today),'current'),
+ fig('<b>History: Show only.</b> <i>With a video or link</i> joins the photos and notes rows under one heading. Its count is logs, like its neighbours.',phone(typeSheet,{cls:'sub'}),'current · PR-10'),
+ fig('<b>Filtered.</b> The pill names the filter. Each row carries the link mark, a yes or no glyph, never a number. Tapping a row opens the log.',phone(filtered,{cls:'sub'}),'current · PR-10'),
+ fig('<b>A linked meal never folds.</b> Four dry meals on Saturday: the three with nothing on them fold into a run; the one with a link stands on its own row with its mark, as a photographed or noted meal does.',phone(fold,{cls:'sub'}),'current · H, to confirm')
+].join('');
+$('histbox').innerHTML=`<b>Ruled 2026-12-16: yes; the edit is written in this PR.</b> <b>H · One edit to the History spec, to confirm.</b> <code>docs/nyx-history-v2-requirements.md</code>, the row table. Meal, <i>Never</i>: "folded into a run when rated below Most, photographed, noted, <b>carrying a live video or link</b>, the meal a timing line measures from, …". A run, <i>Never</i>: "a second product, a symptom, a dose, a photo, a note, <b>a video or link</b>, …". The same fact reaches Home's row, which shares the pipeline. <span class="rec">Recommended: yes.</span> A link inside a folded run has no row to carry its mark, so the clip would vanish from the day.`;
+
+// §07
+const foodForm=(linkHtml,save=true)=>`<div class="mh"${k('Header · modal, Cancel / Save')}><span class="a">Cancel</span><span style="font-weight:600">Food</span><span class="s${save?'':' off'}">Save</span></div><div class="pad food"><div class="phs"${k('PhotoSlot ×2')}><i></i><i></i></div>${sl('Link')}${linkHtml}<div class="fr"${k('TextField')}><small>Brand</small>Harbor Kitchen</div><div class="fr"${k('TextField')}><small>Product name</small>Salmon and Rice Pâté</div><div class="fr"${k('TextField')}><small>Format</small>Wet</div></div>`;
+const foodRow=(o={})=>`<div class="lc"${k('new: FoodLinkRow · compact, no thumbnail')}>${mark(o.l||'W',o.logo)}<div class="mid"><div class="n">${o.name||'harborkitchen.com'}</div><div class="h">${o.host||'Opens in Safari'}</div><div class="d"><span>${o.day||'Added Tue 1 Dec'}</span></div></div>${moreBtn()}</div>`;
+$('r07').innerHTML=[
+ fig('<b>P2 A · Saved with the form.</b> The link is one field of the food\'s form. Paste fills it and the compact row appears; nothing is written until <i>Save</i>, and <i>Cancel</i> drops it. Remove and Replace are edits, so they leave an in-place Undo row that the form\'s Cancel also covers.',phone(foodForm(foodRow({day:'Not saved yet'}))+toast('Link added. Save to keep it.')),'current · P2 A'),
+ opt('P2 B · written at once','<b>Written the moment it is added.</b> The row saves on its own, before <i>Save</i>; Remove and Replace act at once with an in-place Undo that writes the old link back. Online only: offline the door says so in one line. Faster, but the form now has two ways to save, and Cancel no longer undoes everything.',phone(foodForm(foodRow({day:'Added Mon 14 Dec'})+`<div class="capl">Saved to this food.</div>`,false))),
+ fig('<b>Empty.</b> One quiet door, <i>Paste a link</i>, because a product page is not a video. No phone clip on a food.',phone(foodForm(`<div class="door2"${k('TextLink · action, 44pt')}>${ic('link',16)}Paste a link</div>`)),'current'),
+ fig('<b>Removed.</b> The in-place Undo, the same row as on a log. It says only <i>Link removed</i>: a product page is not a video, so nothing claims the page is still there.',phone(foodForm(undo('Link removed.','')+`<div class="door2">${ic('link',16)}Paste a link</div>`)),'current')
+].join('');
+$('p2box').innerHTML=`<b>Ruled 2026-12-16: A, saved with the form.</b> <b>P2 · The food link: saved with the form, or written at once.</b> <b>Designer:</b> with the form, one Save, no sheet over the modal. <b>Data, Engineering:</b> at once, with an Undo that writes the old values back. <b>Trust and Safety:</b> at once, confirmed by the server before the screen changes. <span class="rec">Recommended: A, with the form.</span> The screen is already a form with one Save and one Cancel; a second, silent way to save on the same screen is the surprise. Remove and Replace keep their in-place Undo either way.`;
+const recTile=`${hdr()}<div class="pad">${top(COUGH)}${sl('Videos and links')}`;
+$('r07b').innerHTML=[
+ fig('<b>P3 A · lettered tiles.</b> Culprit draws one tile per host from the host table: D for Drive, B for Dropbox, Y for YouTube, W for any other page. No host artwork in the app, no favicon fetched, nothing for App Review to question.',phone(recTile+linkCard(PRIV)+linkCard({name:'IMG_4890.MOV',host:'Dropbox · opens in Dropbox',l:'B'})+linkCard({name:'“Same sound as this video”',host:'YouTube · opens in YouTube',l:'Y'})+linkCard({name:'Web page link',host:'harborkitchen.com · opens in Safari',l:'W'})+`</div>`),'current · P3 A'),
+ opt('P3 B · each host\'s own logo','<b>The host\'s own mark.</b> Each host\'s logo, bundled in the app (drawn here as a placeholder: the real artwork carries the host\'s own colours). The strongest "this opens in Drive" cue, at the cost of four brands\' artwork in the binary, their usage terms, and no store screenshot showing one.',phone(recTile+linkCard({...PRIV,logo:true})+linkCard({name:'IMG_4890.MOV',host:'Dropbox · opens in Dropbox',logo:true})+linkCard({name:'“Same sound as this video”',host:'YouTube · opens in YouTube',logo:true})+linkCard({name:'Web page link',host:'harborkitchen.com · opens in Safari',l:'W'})+`</div>`))
+].join('');
+$('p3box').innerHTML=`<b>Ruled 2026-12-16: A, lettered tiles.</b> <b>P3 · Host marks: lettered tiles or real logos.</b> Brand and App Store, so the PM's. <b>Designer, Motion, Sam:</b> the host's own icon is the trust cue. <b>App Store lens:</b> a Culprit-drawn tile, never a logo, never a favicon. <span class="rec">Recommended: A, tiles.</span> The host's name is on every card in words (T-5), so the logo adds recognition, not safety, and it brings four brands' terms into the binary. Option C, tiles now and logos reconsidered at GA, draws the same as A. PR-03a ships tiles until this is picked; the mark is a table value, so a change needs no migration.`;
+
+// §08
+const settingsBg=`<div class="hdr"><span class="a">‹</span><span class="t">You</span><span></span></div><div class="pad"></div>`;
+const alertBox=(t,m,b1,b2,kit)=>`<div class="alert"${k(kit)}><div class="b"><b>${t}</b>${m}</div><div class="bt"><span>${b1}</span><span>${b2}</span></div></div>`;
+$('r08').innerHTML=[
+ fig('<b>1. The first confirm, as it ships.</b> Unchanged: one message string, so nothing is squeezed under <i>You can sign back in anytime</i>.',phone(over(settingsBg,alertBox('Sign out','You can sign back in anytime.','Cancel','Sign out','system · Alert.alert, app/settings.tsx (shipped)')),{cls:'sub'}),'current · critique BRK-1'),
+ fig('<b>2. Then, whenever clips are kept here.</b> The shipped second alert (<code>unsentSignOutWarning</code>) gains a clip count, so it fires even with nothing waiting to sync. It says what is lost and that signing back in will not bring it back (T-12 stands).',phone(over(settingsBg,alertBox('2 videos are only on this phone','Signing out deletes Culprit\'s copy of them, and signing back in won\'t bring them back. Your Photos are untouched.','Stay signed in','Sign out anyway','system · Alert.alert, second stage · lib/session.ts unsentSignOutWarning + clipCount')),{cls:'sub'}),'current · critique BRK-1'),
+ fig('<b>An involuntary sign-out (C2).</b> No confirm exists when a session is evicted or expires. Ruled (C2, hold): the clips are held for the same account, and Home says so once after it signs back in. Another account, or an account deletion, purges them.',phone(homeBase(`<div class="ins"${k('InsightCard · quiet, colorSurface')}><b>Your 2 videos are back</b>They were kept on this iPhone while you were signed out.</div>`),{cls:'sub'}),'current · C2 ruled')
+].join('');
+
+// §09
+const COUGHB={t:'Cough',when:'Sun 13 Dec, 3:12 PM · Biscuit',rec:'Logged 3:20 PM'};
+$('r09').innerHTML=[
+ fig('<b>320pt, keyboard up.</b> At 568pt tall the sheet cannot hold the help, the field, the card and the button above the keyboard, so the help line goes (the empty sheet\'s how-to still shows before a paste). Title, field, card and <i>Add link</i> stay above the keyboard; at larger text the sheet scrolls under a pinned <i>Add link</i>.',phone(over(`${hdr()}`,sheet(`<div class="st">Add a video link</div>${field(ADDR,{caret:true})}${linkCard({name:PRIV.name,day:'Added today',preview:true})}${btn('Add link','')}`,'bottom:216px'))+kb(),{cls:'w320'}),'current',{w:'w320'}),
+ fig('<b>320pt, the record.</b> The card keeps its 44pt ⋯ and wraps the host line; the two doors keep their height.',phone(rec(COUGH,linkCard(PRIV)+clipCard(CLIP)+another()),{cls:'w320'}),'current',{w:'w320'}),
+ fig('<b>Largest text, full length.</b> Every line wraps; nothing truncates but the address, which is never on the card. The ⋯ stays at the card\'s top right; <i>Name it</i> drops under the day.',`<div class="ax">${phone(rec(COUGH,linkCard(PRIV)+doors()),{cls:'tall'})}</div>`,'current · AX5'),
+ fig('<b>Largest text, the visit row.</b> Lines stack; the mark leads line 2; the ⋯ holds its 44pt.',`<div class="ax">${phone(`${vhead}${block(R[0]+R[3])}</div>`,{cls:'tall'})}</div>`,'current · AX5'),
+ fig('<b>Two pets: Biscuit\'s cough while Nyx is active.</b> The item binds to the log it began on and the log\'s pet, never the active pet. The toast and the menu name nothing new; the record\'s header already says whose it is.',phone(rec(COUGHB,linkCard({name:'“Barked twice, then the honk”',nameIt:true})+another(),{note:'Barked twice, then the honk.'})+toast('Added. At the vet, find it in History under <b>With a video or link</b>.')),'current · two pets'),
+ fig('<b>320pt, a clip card in full.</b> The thumbnail keeps 16:9; the length chip stays inside it; the where-line wraps. Two unnamed items that share a name are numbered on the card, in the menu and in the player.',phone(rec(COUGH,clipCard({...CLIP,name:'“Three rounds of honking” · 2 of 2'}),{note:COUGH_NOTE}),{cls:'w320'}),'current · critique WBC-3',{w:'w320'}),
+ fig('<b>Largest text, a clip card.</b> The length chip keeps its place in the thumbnail at its own size; the name, where-line and day stack under it.',`<div class="ax">${phone(rec(COUGH,clipCard(CLIP)),{cls:'tall'})}</div>`,'current · AX5'),
+ fig('<b>Two pets: a clip on Biscuit\'s refused meal.</b> The meal\'s quiet row opened to the doors; the clip landed. The intake chip still says <i>Refused</i>, the toast takes the History form (G9), and the player\'s caption will say Biscuit.',phone(mealRec(clipCard({name:'“Sniffed it twice and left”'})+another()).replace(/· Nyx/g,'· Biscuit')+toast('Added. At the vet, find it in History under <b>With a video or link</b>.')),'current · two pets, G9'),
+].join('');
+
+// §10
+const VO=[
+ ['The record, a cough with one link and one clip',['<q>Videos and links, heading</q>','<q>Three rounds of honking. Google Drive, opens in Drive. Added Monday, December 14. Link.</q> Actions: Open in Drive, Rename, Copy link, Remove link.','<q>Name it, button</q>','<q>More, button</q> (the ⋯; the same actions)','<q>Three rounds of honking. Video on this iPhone, 14 seconds. Added Monday, December 14. Button.</q> Actions: Play, Rename, Remove video.','<q>More, button</q>','<q>Add another, button</q>','<q>Notes, heading</q>']],
+ ['After Remove',['Focus moves to the row: <q>Link removed. The video is still in Google Drive.</q>','<q>Undo, button</q>','<q>Choose a video, button</q>','<q>Or paste a link, button</q>']],
+ ['The add sheet, private result',['<q>Add a video link, heading</q>','The help line','<q>Link, text field</q>, then <q>Paste, button</q> while a link is on the clipboard','The card as it will land, read once as one element','<q>Add link, button</q> (dimmed until the address is valid)']],
+ ['The visit block, P1 B',['<q>To show the vet, heading</q>','<q>Since the last visit, Tuesday, November 3</q>','<q>Cough, Sunday, December 13, 3:12 PM. Three rounds of honking. Google Drive link.</q> Actions: Open in Drive, Open the log.','<q>Vomit, Monday, December 14, 6:20 AM, 1 of 2. Third this week. Video on this iPhone.</q> Actions: Play, Open the log.','… then <q>All 14, button</q>']],
+ ['A clip, every state',['Copying: <q>Three rounds of honking. Saving to this iPhone. In progress.</q> Actions: Stop.','Landed: <q>Three rounds of honking. Video, 14 seconds, only on this iPhone. Added Monday, December 14. Button.</q> Actions: Play, Rename, Remove video.','Removed: focus on <q>Video removed. Your Photos are untouched.</q>, then <q>Undo, button</q>','Elsewhere: <q>Three rounds of honking. Saved on an iPhone, not this one. Added Monday, December 14.</q> Actions: Rename, Remove video.','Gone: <q>Three rounds of honking. This video isn\'t on this phone any more.</q> Actions: Remove video.','Failed: <q>That video didn\'t save here. Nothing was kept.</q>, then <q>Choose again, button</q>, <q>Remove, button</q>','The player: <q>Close, button</q>, the video\'s native controls, then the caption: <q>Nyx, Cough, Sunday, December 13, 3:12 PM. Three rounds of honking, added Monday, December 14.</q>']],
+ ['Home and the sheet',['The offer comes after the header and any safety card: <q>Add the link you copied? You\'ll pick the log next.</q>','<q>Paste, button</q> (the system control)','<q>Dismiss, button</q>','In the sheet: <q>Add to which of Nyx\'s logs?, heading</q>, then each row, the picked one <q>selected</q>, then <q>Add to Cough, button</q>']]
+];
+$('vo').innerHTML=VO.map(([h,items])=>`<div><b style="color:var(--head)">${h}</b><ol class="vo">${items.map(i=>`<li>${i}</li>`).join('')}</ol></div>`).join('');
+
+// §11
+const SS=[
+ ['Empty','§01.1 · §03.3 · §07 empty · §06 Today (block absent)','Two doors; a meal\'s one quiet row; the food\'s one door; no empty visit block'],
+ ['Loading','Link: §01.4 · §04 pending. Clip: §02.3','The host card with the Tick; the clip card copying in place with Stop; never a spinner page'],
+ ['Failed or offline','Link: §04 none / offline · §05.5. Clip: §02.9 gone · §02.10 failed · §02.11 low space · §02.8 elsewhere','The host card, no error; the quiet band; plain lines with Remove or Choose again'],
+ ['320pt','Link: §09.1 · §09.2. Clip: §09.2 · §09.6','Keyboard up with Add link above it; the record; a clip card in full'],
+ ['Largest text','Link: §09.3 · §09.4. Clip: §09.7','AX5 on the card, the doors, the visit row and the clip card'],
+ ['Two pets','§05.3 · §09.5 (link) · §09.8 (clip on Biscuit\'s refused meal)','The sheet asks whose; the item binds to the log\'s pet'],
+ ['VoiceOver order','§10, a list per door','The record, after Remove, the sheet, the visit block, every clip state, Home'],
+ ['The PM\'s real payload','§01.4 to §01.9 · §04 private','The PM\'s private Drive link: 401 or 302, no title, the host card. The clip door has no real payload yet: PR-13\'s R-f records a real 60 s 4K clip from a phone'],
+ ['At the cap','§03.1','Three, All 10, the cap line; past ten after two offline phones'],
+ ['Sign out','§08','The shipped confirm, then the second alert with the clip count; the involuntary case per C2'],
+ ['Not a link','—','Not redrawn: the field\'s line is the spec\'s host-neutral string (§3.2); Add link stays off as in §01.2']
+];
+$('stateset').innerHTML=`<tr><th>State</th><th>Where</th><th>What it shows</th></tr>`+SS.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('');
+
+// §12
+const CM=[
+ ['On your other iPhone could be false (PMD-1)','A row stores only the device kind, so a one-phone owner who signs out and back in is told another iPhone holds clips that are gone. §02.8 now claims no holder until C1; C1 draws the true version.'],
+ ['Sign-out promised too much (BRK-1)','<i>You can sign back in anytime</i> sat above a permanent loss, in an alert that cannot carry a second line. §08 now uses the shipped second-stage alert with a clip count.'],
+ ['No failure states (GAP-1)','§02.10 draws a failed or cut-off copy, and a clip over a minute; §02.3 gains Stop; nothing syncs before the file exists.'],
+ ['Marker and missing cards had no menu (GAP-2)','§02.8 and §02.9 each get a 44pt ⋯; the missing card\'s Remove moves into it; a neutral mark replaces the film glyph.'],
+ ['The player left out the pet and the day (BRK-2, GAP-6)','§02.5 names the record\'s pet, the log, its time, the clip and the day added; native controls, sound on silent, <i>Close</i> as PhotoViewer has it.'],
+ ['The copying card drew a spinner (WBC-1)','§02.3 draws the shipped Tick on its rail and the day line.'],
+ ['Two pickers that never appear together (WBC-2)','§02.1 and §02.2 are one picker; its exact look is recorded on a phone at R-f.'],
+ ['Two unnamed items look identical (WBC-3)','Numbered when they share a name: §09.6.'],
+ ['Low space named no fix (WBC-5)','§02.11 says to free up space, and when a link helps.'],
+ ['Only on this iPhone (PMD-3)','The card says the clip is the only copy (C4), and the menu adds that it is not on the account.'],
+ ['The clip state set leaned on link frames (GAP-4)','§09.6 to §09.8 and the clip list in §10 draw the clip at 320pt, at AX5, on a second pet\'s refused meal and in VoiceOver; §11 names the door for each state.']
+];
+const CK=[
+ 'Carried to PR-13\'s build note: the sign-out wording and test (BRK-1), deleting the file on every path that makes an item not live, a launch sweep, the picker\'s cache copy (GAP-3), the export preset set in code (GAP-5). C1 to C3 are ruled: a holder id per install, clips held through an involuntary sign-out for the same account, and clips excluded from the iPhone backup.',
+ 'Carried to PR-14\'s build note: the copy pipeline and its failure states (GAP-1), the marker and missing menus (GAP-2), the player caption and audio mode (BRK-2, GAP-6), <i>1:00 · trimmed to a minute</i> worded by Dr. Chen and the PM (GAP-7), numbered names (WBC-3), the toast never covering the where-line (WBC-4).',
+ 'Held: no frame reads the clip (T-4); nothing says the vet has it (R-1); on a worth-a-call record the toast takes the History form and covers no read (G9); the golden path is three to four taps from the saved record.'
+];
+$('critique').innerHTML=`<p class="lede">Ready with conditions. 24 findings survived the verifier; none was refuted whole. What moved on the page, by finding:</p><div class="ledger">${CM.map(([h,t])=>`<div><b>${h}</b>${t}</div>`).join('')}</div>${CK.map(t=>`<p class="lede" style="margin-top:var(--space2)">${t}</p>`).join('')}`;
+
+// picks
+const P=[
+ ['P1','§06','The visit block\'s row and its cap','<b>B</b>, one row per item, six, then All N','A one row per log, four · C no cap'],
+ ['P2','§07','The food link: with the form or at once','<b>A</b>, saved with the form','B written at once'],
+ ['P3','§07','Host marks','<b>A</b>, lettered tiles','B each host\'s logo · C tiles now, logos at GA'],
+ ['P4','§04','How a fetched page title is marked','<b>A</b>, <i>From the page:</i>','B quoted with a label · C not on the card'],
+ ['P5','§04','What the ⋯ opens','<b>A</b>, the bottom sheet','B a menu at the ⋯'],
+ ['H','§06','History\'s row table: a linked meal never folds','<b>Yes</b>','No: the clip hides inside a run'],
+ ['C1','§02.8','A holder id on each install, so a marker can say <i>your other iPhone</i> truthfully (schema; PR-01\'s migration has not been applied)','<b>Yes</b>, an opaque per-install id, cleared at every wipe','No: the marker says <i>Saved on an iPhone, not this one</i> for good'],
+ ['C2','§08','An involuntary sign-out (expiry, eviction) and the only copy of each clip','<b>Hold</b> the clips for the same account; another account or a deletion purges them','Wipe, then say how many went'],
+ ['C3','—','Do clips ride the iPhone\'s own backup','<b>Excluded</b> from backup, so <i>only on this iPhone</i> stays true','Yes: a backup restores them; the copy and §02.9 change'],
+ ['C4','§02.4','The clip card\'s where-line','<b>A</b>, <i>Only on this iPhone</i>, and the menu adds <i>It isn\'t saved to your account</i>','B <i>On this iPhone</i>'],
+ ['C5','§02.4','The film tile beside a clip\'s name','<b>A</b>, no tile under a thumbnail; a neutral glyph tile only where there is none','B keep the tile'],
+ ['C6','§02.5','The player\'s second line, shown to the vet','<b>A</b>, the display name, as on the card (the note\'s opening until named); a conflict the PM ruled','B the owner\'s own name for it only, else nothing: a private note is not put full screen in front of the vet']
+];
+$('picktable').innerHTML=`<tr><th>Pick</th><th>Drawn in</th><th>Deciding</th><th>Ruled</th><th>Not taken</th></tr>`+P.map(r=>`<tr><td>${r[0]}</td><td>${r[1].startsWith('§')?`<a href="#s${r[1].slice(1,3)}">${r[1]}</a>`:r[1]}</td><td>${r[2]}</td><td>${r[3]}</td><td>${r[4]}</td></tr>`).join('');
+
+$('partsBtn').addEventListener('click',e=>{const on=document.body.classList.toggle('parts');e.currentTarget.setAttribute('aria-pressed',on?'true':'false');});
 }
 </script>
 </body>
