@@ -60,6 +60,9 @@ const CLASS: readonly Guard[] = [
   { fn: 'enforce_diet_trial_food_same_pet', table: 'diet_trial_foods', identity: ['id', 'pet_id', 'diet_trial_id'], updateKeys: ['id', 'pet_id', 'diet_trial_id'], keyLock: true },
   { fn: 'enforce_dose_paired_event_same_pet', table: 'medication_administrations', identity: ['id', 'pet_id', 'paired_event_id'], updateKeys: ['id', 'pet_id', 'paired_event_id'], keyLock: true },
   { fn: 'enforce_meal_component_same_pet', table: 'meal_components', identity: ['id', 'pet_id', 'event_id', 'position'], updateKeys: ['id', 'pet_id', 'event_id', 'position'], keyLock: false },
+  // 132 (Links PR-01, CUL-3179): keyLock false for 105's reason, no DELETE grant
+  // to any role and a frozen id. The behaviour is scripts/probes/event-links-132/.
+  { fn: 'enforce_event_link_write', table: 'event_links', identity: ['id', 'pet_id', 'event_id', 'source'], updateKeys: ['id', 'pet_id', 'event_id', 'source'], keyLock: false },
 ];
 
 function allMigrations(): string {
