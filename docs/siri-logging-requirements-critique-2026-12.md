@@ -331,3 +331,5 @@ Added at the foot; nothing above is edited. The header's "the spec not yet edite
 | S-7 | The team's order | Spec §10: nine rows. PR-03b folded into the spike; PR-03f (CUL-3217) and PR-03g (CUL-3218) added |
 
 Team fixes T-1 to T-22 are applied in spec v1.2. The PM read S-3 and S-4 as over-optimization for a beta; the team takes that as the bar for later briefs on this track.
+
+**S-6, added later on 2026-12-16:** the row above records the first pass. Restated in plain words, the PM ruled **(a)**, the team's proposal: keep going if, in weeks three and four, voice was used on at least 7 of the 14 days and made at least one in five of the logs it could have made; otherwise stop. Spec §9.

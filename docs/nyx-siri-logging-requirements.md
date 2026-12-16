@@ -45,7 +45,7 @@ A voice log is a plain record. The app's follow ups (how much did they eat, the 
 
 ### 0.2 Open
 
-**S-6 · The kill criterion.** Not yet ruled; the PM asked for it in plainer words (2026-12-16). The team's proposal is written into §9 and marked as a proposal. It gates nothing until four weeks after the device pass.
+Nothing. **S-6 · The kill criterion** was ruled (a) by the PM on 2026-12-16: the team's proposal, §9.
 
 The 2026-12-11 briefs (D2 to D8) are in this file's history at v1.1; the 2026-12-15 briefs (S-1 to S-7) are in the review.
 
@@ -326,8 +326,8 @@ After the owner's third food logged by hand in the app, the completion beat carr
 ## 9. Measurement
 
 - Count: meals and events with `logged_via = 'intent'`, by kind and by food type, per week, read-only aggregates. No new analytics pipeline.
-- **Kill criterion: open (S-6).** v1.1's two tests cannot stop the project: "voice is 25% of treats" is three or four logs in four weeks, fewer than the device pass writes on its first day; and "treat days rise above 41 of 142" comes out true about half the time even if nothing changes.
-- **The team's proposal, not yet ruled:** look at the third and fourth weeks after the device pass. Keep going if the PM logged by voice on at least 7 of those 14 days and voice made at least one in five of the logs it could have made (single-food meals, doses, vomits, loose stools). Otherwise stop and spend on a Watch app. This asks whether the owner kept using it once the novelty wore off. Whether voice caused logs that would not otherwise exist cannot be measured in one household, and this spec does not claim it.
+- **Kill criterion (S-6, ruled (a), PM 2026-12-16).** v1.1's two tests cannot stop the project: "voice is 25% of treats" is three or four logs in four weeks, fewer than the device pass writes on its first day; and "treat days rise above 41 of 142" comes out true about half the time even if nothing changes.
+- **The test:** look at the third and fourth weeks after the device pass. Keep going if the PM logged by voice on at least 7 of those 14 days and voice made at least one in five of the logs it could have made (single-food meals, doses, vomits, loose stools). Otherwise stop and spend on a Watch app. This asks whether the owner kept using it once the novelty wore off. Whether voice caused logs that would not otherwise exist cannot be measured in one household, and this spec does not claim it.
 
 ## 10. Rows (the project's run order)
 

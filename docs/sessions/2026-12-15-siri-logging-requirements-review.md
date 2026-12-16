@@ -14,7 +14,7 @@ Shipped via #1775. Mode DISCOVERY on [CUL-3214](https://linear.app/projectnyx/is
 
 PM inputs (2026-12-15): Siri logs food; voice logs "now" only; the vet report does not show how an event was logged; hardware on hand is an iPhone, an iPad and AirPods; one TestFlight build.
 
-PM rulings (2026-12-16): S-1 one TestFlight build (the switch sits on the `testflight` profile, `production` carries no phrases until the PM flips it; this unseats D6's two-build mechanism, whose premise the runbook contradicted). S-2 Siri asks as many questions as it needs (unseats "asks once" in D2 and D7). S-3 (c) no spoken warnings. S-4 (b) a voice dose is recorded whatever the med strip withholds; Dr. Chen dissents on record. S-5 (a) no follow ups on next open. S-7 the team's order, 9 rows.
+PM rulings (2026-12-16): S-1 one TestFlight build (the switch sits on the `testflight` profile, `production` carries no phrases until the PM flips it; this unseats D6's two-build mechanism, whose premise the runbook contradicted). S-2 Siri asks as many questions as it needs (unseats "asks once" in D2 and D7). S-3 (c) no spoken warnings. S-4 (b) a voice dose is recorded whatever the med strip withholds; Dr. Chen dissents on record. S-5 (a) no follow ups on next open. S-7 the team's order, 9 rows. S-6 (a), ruled last after a plain words restatement: keep going if, in weeks three and four on the PM's phone, voice was used on at least 7 of the 14 days and made at least one in five of the logs it could have made; otherwise stop and spend on a Watch app.
 
 The review's core finding: v1.1 assumed a voice log gets what an in-app log gets (the intake question, the repeat dose note, the vomit floor announcement). Those live on the completion card, which an inbox record never has. The rulings accept that gap for the beta. The second finding: v1.1 routed voice doses and symptoms through the app's own writers, which mint their own ids, so a repeated inbox pass would write twice; v1.2 follows the meal apply instead.
 
@@ -24,7 +24,6 @@ Two worker restarts mid-run dropped four Linear writes; all four were re-sent an
 
 ## Residuals
 
-- **S-6, when to stop, is not ruled.** The brief did not read. The team's proposal is in spec §9; [CUL-3214](https://linear.app/projectnyx/issue/CUL-3214) keeps `Waiting on PM` for it alone. It gates nothing until PR-04.
 - The "0 of 2,795 events" figure is quoted from the frozen brief and was not re-derived.
 - HomePod and NFC are untested by design (no hardware).
 - PM feedback taken as the bar for this track: caution about edge cases on a beta reads as over-optimization, and briefs must read in plain words.
