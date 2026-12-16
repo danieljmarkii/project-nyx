@@ -45,6 +45,7 @@ import {
   formatSyncError,
   formatUploadError,
   withUnsentSuffix,
+  TERMINAL_SYNC_ERROR_CODES,
   MAX_SYNC_ATTEMPTS,
   pushGuardColumn,
   RLS_FILTERED_ERROR,
@@ -1662,6 +1663,9 @@ async function drainEventLinksQueue(): Promise<void> {
   const unsynced = await db.getAllAsync<LocalEventLink>(eventLinksPushQueueSql());
   if (unsynced.length === 0) return;
   const childCtx = await childPushContext(db, 'event_links', unsynced, mark);
+  // FR-9: a sign-out since the read means these rows are the last account's. The server would
+  // refuse them under the next account's JWT, but their addresses must not travel at all.
+  if (currentSignOutEpoch() !== epoch) return;
   await pushRows(db, 'event_links', unsynced, eventLinkRowToRemote, childCtx);
   await adoptRefusedEventLinks(db, unsynced, epoch);
 }
@@ -1673,11 +1677,22 @@ async function drainEventLinksQueue(): Promise<void> {
  * the gap is a new change and goes on the next cycle. Best-effort: a failed read leaves the
  * rows parked, as before.
  */
+/**
+ * Which parked rows adoption may settle (code review, CUL-3180). Only a TERMINAL refusal:
+ * a row parked after its retry budget ran out was refused for a reason that may pass on a
+ * later build, and stays parked. And never a local REMOVAL: adopting the server's live copy
+ * over it would bring a removed address back onto the phone, marked sent, with no word.
+ * Such a row stays parked and counted as stuck, which is the loud direction.
+ */
+const ADOPTABLE_LINK_SQL = `synced = 0 AND deleted_at IS NULL AND sync_error IS NOT NULL
+  AND sync_error NOT LIKE '%unsent after%'
+  AND (${TERMINAL_SYNC_ERROR_CODES.map((c) => `sync_error LIKE '${c}:%'`).join(' OR ')})`;
+
 async function adoptRefusedEventLinks(db: Db, sent: readonly LocalEventLink[], epoch: number): Promise<void> {
   const ids = sent.map((r) => r.id);
-  const parked = await db.getAllAsync<{ id: string; updated_at: string }>(
-    `SELECT id, updated_at FROM event_links
-      WHERE synced = 0 AND sync_error IS NOT NULL AND id IN (${ids.map(() => '?').join(',')})`,
+  const parked = await db.getAllAsync<{ id: string }>(
+    `SELECT id FROM event_links
+      WHERE ${ADOPTABLE_LINK_SQL} AND id IN (${ids.map(() => '?').join(',')})`,
     ids,
   );
   if (parked.length === 0) return;
@@ -1697,11 +1712,11 @@ async function adoptRefusedEventLinks(db: Db, sent: readonly LocalEventLink[], e
     await db.runAsync(
       `UPDATE event_links
           SET url = ?, title = ?, label = ?, site_name = ?, kind = ?, preview_status = ?,
-              duration_s = ?, device_kind = ?, holder_id = ?, created_at = ?, updated_at = ?,
+              duration_s = ?, device_kind = ?, holder_id = ?, updated_at = ?,
               deleted_at = ?, synced = 1, sync_attempts = 0, sync_error = NULL
-        WHERE id = ? AND synced = 0 AND sync_error IS NOT NULL AND updated_at IS ?`,
+        WHERE id = ? AND ${ADOPTABLE_LINK_SQL} AND updated_at IS ?`,
       [r.url, r.title, r.label, r.site_name, r.kind, r.preview_status, r.duration_s,
-       r.device_kind, r.holder_id, r.created_at, r.updated_at, r.deleted_at, r.id, version],
+       r.device_kind, r.holder_id, r.updated_at, r.deleted_at, r.id, version],
     );
     console.warn(`[sync] event_links ${r.id} refused; took the server's row`);
   }
@@ -4627,14 +4642,22 @@ async function hydrateEventLinks(db: Db, stale: () => boolean): Promise<void> {
     floor ? { column: 'updated_at', value: floor } : null,
   );
   if (!rows || rows.length === 0) return;
-  const localById = await loadLocalRowMeta(db, 'event_links', rows.map((r) => r.id), 'updated_at');
-  const { toWrite } = reconcileBatch(rows, localById, 'lww');
+  // NOT the timestamp LWW the other pulls use (code review, CUL-3180): 132 re-stamps
+  // updated_at with the server's time and the push never reads it back, so a landed row here
+  // keeps the PHONE's stamp. On a phone whose clock runs ahead, "remote strictly newer" then
+  // skipped another phone's later Remove and left a removed address live here. For this
+  // table the server is the authority over every LANDED row: the `WHERE ...synced = 1`
+  // backstop below is what keeps an unsent local change, so every pulled row is written.
   if (stale()) return;
-  for (const r of toWrite) {
+  for (const r of rows) {
     if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // The mutable fields only (132 freezes id, event_id, pet_id and source). created_at is
-    // the server's (no client grant), so the server's value wins here too. The
-    // `WHERE ...synced = 1` backstop never clobbers a row with an unpushed local edit.
+    // taken from the server for a row new to this phone and KEPT for one this phone made:
+    // a batch push gives its rows one server now(), and overwriting the adding phone's own
+    // order with that tie would reshuffle the cards it just showed. The
+    // `WHERE ...synced = 1` backstop never clobbers a row with an unpushed local edit, and a
+    // live row never lands over a removal (removed stays removed, as on the server): a pull
+    // that read a row before this phone's Remove landed must not put its address back.
     await db.runAsync(
       `INSERT INTO event_links
         (id, event_id, pet_id, source, url, title, label, site_name, kind, preview_status,
@@ -4644,9 +4667,10 @@ async function hydrateEventLinks(db: Db, stale: () => boolean): Promise<void> {
          url=excluded.url, title=excluded.title, label=excluded.label, site_name=excluded.site_name,
          kind=excluded.kind, preview_status=excluded.preview_status, duration_s=excluded.duration_s,
          device_kind=excluded.device_kind, holder_id=excluded.holder_id,
-         created_at=excluded.created_at, updated_at=excluded.updated_at,
+         updated_at=excluded.updated_at,
          deleted_at=excluded.deleted_at, synced=1
-       WHERE event_links.synced = 1`,
+       WHERE event_links.synced = 1
+         AND NOT (event_links.deleted_at IS NOT NULL AND excluded.deleted_at IS NULL)`,
       [r.id, r.event_id, r.pet_id, r.source, r.url ?? null, r.title ?? null, r.label ?? null,
        r.site_name ?? null, r.kind ?? null, r.preview_status ?? null, r.duration_s ?? null,
        r.device_kind ?? null, r.holder_id ?? null, r.created_at, r.updated_at, r.deleted_at ?? null],

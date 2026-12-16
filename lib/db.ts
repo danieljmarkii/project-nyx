@@ -1288,13 +1288,24 @@ export async function softDeleteEvent(eventId: string): Promise<void> {
   // moved updated_at (C-23): the server's own sweep removes them when the log's tombstone
   // lands, and these land on top as the same empty removals. A clip's file paths stay for
   // PR-13's sweep, which deletes any file no live row names.
-  await db.runAsync(
-    `UPDATE event_links
-        SET deleted_at = ?, url = NULL, title = NULL, label = NULL, site_name = NULL, holder_id = NULL,
-            updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
-      WHERE event_id = ? AND deleted_at IS NULL`,
-    [now, now, eventId],
+  // Per row, so each version MOVES even where a hydrated server stamp sits ahead of this
+  // phone's clock: a version that stays put lets a push already in the air mark the
+  // tombstone as sent (C-23).
+  const links = await db.getAllAsync<{ id: string; updated_at: string }>(
+    'SELECT id, updated_at FROM event_links WHERE event_id = ? AND deleted_at IS NULL',
+    [eventId],
   );
+  for (const link of links) {
+    const prev = Date.parse(link.updated_at);
+    const version = new Date(Number.isNaN(prev) ? Date.parse(now) : Math.max(Date.parse(now), prev + 1)).toISOString();
+    await db.runAsync(
+      `UPDATE event_links
+          SET deleted_at = ?, url = NULL, title = NULL, label = NULL, site_name = NULL, holder_id = NULL,
+              updated_at = ?, synced = 0, sync_attempts = 0, sync_error = NULL
+        WHERE id = ? AND deleted_at IS NULL`,
+      [now, version, link.id],
+    );
+  }
 }
 
 // B-010 confidence + its window bounds, written as one unit. They are a single

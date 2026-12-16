@@ -110,6 +110,9 @@ export interface EventLinkChange {
   preview_status?: LinkPreviewStatus | null;
 }
 
+const KINDS: readonly (LinkKind | null)[] = ['video', 'page', 'unknown', null];
+const PREVIEW_STATUSES: readonly (LinkPreviewStatus | null)[] = ['ok', 'private', 'none', 'pending', null];
+
 const LINK_ONLY: readonly (keyof EventLinkChange)[] = ['title', 'site_name', 'preview_status'];
 
 /**
@@ -117,6 +120,12 @@ const LINK_ONLY: readonly (keyof EventLinkChange)[] = ['title', 'site_name', 'pr
  * fields are empty for good, and a preview that lands after a Remove must not refill one.
  */
 export async function updateEventLink(id: string, change: EventLinkChange, now: Date = new Date()): Promise<void> {
+  // 132's sets, checked here: a value outside them is a terminal refusal the push would
+  // only meet later, and the edit would be lost to it.
+  if ('kind' in change && !KINDS.includes(change.kind ?? null)) throw new Error('Unknown link kind');
+  if ('preview_status' in change && !PREVIEW_STATUSES.includes(change.preview_status ?? null)) {
+    throw new Error('Unknown preview status');
+  }
   const db = getDb();
   const row = await db.getFirstAsync<{ source: string; updated_at: string }>(
     'SELECT source, updated_at FROM event_links WHERE id = ? AND deleted_at IS NULL',

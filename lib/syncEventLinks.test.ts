@@ -347,6 +347,56 @@ describe('a removal syncs with its fields already empty (criteria 5 and 10, T-13
     expect(await readLiveEventLinks('log-1')).toEqual([]);
   });
 
+  it('reaches a phone whose clock runs ahead of the server (code review, CUL-3180)', async () => {
+    insertEvent(phoneA, 'log-1');
+    // Phone A's clock is a day fast: its own stamp sits above every server time below.
+    const id = await addEventLink({ eventId: 'log-1', address: ADDRESS, now: new Date('2026-12-17T12:00:00.000Z') });
+    await sync(phoneA);
+    await sync(phoneB);
+    on(phoneB);
+    await removeEventLink(id);
+    await sync(phoneB);
+    await sync(phoneA);
+    expect(linkRow(phoneA, id)).toMatchObject({ url: null, label: null });
+    expect(linkRow(phoneA, id).deleted_at).not.toBeNull();
+    on(phoneA);
+    expect(await readLiveEventLinks('log-1')).toEqual([]);
+  });
+
+  it('a pull that read the row before this phone\'s Remove landed never puts the address back', async () => {
+    insertEvent(phoneA, 'log-1');
+    const id = await addEventLink({ eventId: 'log-1', address: ADDRESS, label: 'x' });
+    await sync(phoneA);
+    const stale = { ...serverLink(id)! };
+    on(phoneA);
+    await removeEventLink(id);
+    await syncPendingEventLinks();
+    expect(linkRow(phoneA, id)).toMatchObject({ synced: 1, url: null });
+    // The pull's read was taken before the removal landed: it hands back the live row.
+    mockTable('event_links').set(id, { ...stale, updated_at: mockNow() });
+    await hydrateFromCloud();
+    expect(linkRow(phoneA, id)).toMatchObject({ url: null, label: null });
+    expect(linkRow(phoneA, id).deleted_at).not.toBeNull();
+  });
+
+  it('refuses a kind or preview status outside 132\'s sets, before it is queued', async () => {
+    insertEvent(phoneA, 'log-1');
+    const id = await addEventLink({ eventId: 'log-1', address: ADDRESS });
+    await expect(updateEventLink(id, { kind: 'clip' as never })).rejects.toThrow();
+    await expect(updateEventLink(id, { preview_status: 'broken' as never })).rejects.toThrow();
+  });
+
+  it('keeps the order the owner added items in, on the phone that added them', async () => {
+    insertEvent(phoneA, 'log-1');
+    const ids: string[] = [];
+    for (const [i, at] of ['08:00:01', '08:00:02', '08:00:03'].entries()) {
+      ids.push(await addEventLink({ eventId: 'log-1', address: `${ADDRESS}?${i}`, now: new Date(`2026-12-16T${at}.000Z`) }));
+    }
+    await sync(phoneA);
+    on(phoneA);
+    expect((await readLiveEventLinks('log-1')).map((l) => l.id)).toEqual(ids);
+  });
+
   it('Undo writes a new row; the removed one stays removed', async () => {
     insertEvent(phoneA, 'log-1');
     const id = await addEventLink({ eventId: 'log-1', address: ADDRESS, label: 'Her cough' });
@@ -476,6 +526,34 @@ describe('a refused push is settled by adopting the server\'s row (§7.2)', () =
     expect(linkRow(phoneA, id)).toMatchObject({ label: 'Server name', synced: 1, sync_error: null, sync_attempts: 0 });
   });
 
+  it('never adopts the server\'s live copy over a removal on this phone', async () => {
+    insertEvent(phoneA, 'log-1');
+    const id = await addEventLink({ eventId: 'log-1', address: ADDRESS, label: 'Gone' });
+    await sync(phoneA);
+    on(phoneA);
+    await removeEventLink(id);
+    mockServer.refuse.set(id, { code: '23514', message: GUARD_MESSAGE });
+    await syncPendingEventLinks();
+    const row = linkRow(phoneA, id);
+    expect(row).toMatchObject({ url: null, label: null, synced: 0 });
+    expect(row.deleted_at).not.toBeNull();
+    expect(String(row.sync_error)).toMatch(/^23514/);
+  });
+
+  it('never adopts over a row parked for running out of attempts', async () => {
+    insertEvent(phoneA, 'log-1');
+    const id = await addEventLink({ eventId: 'log-1', address: ADDRESS, label: 'Server name' });
+    await sync(phoneA);
+    on(phoneA);
+    await updateEventLink(id, { label: 'Mine' });
+    phoneA.prepare('UPDATE event_links SET sync_attempts = 24 WHERE id = ?').run(id);
+    mockServer.refuse.set(id, { code: '42501', message: 'new row violates row-level security policy' });
+    await syncPendingEventLinks();
+    const row = linkRow(phoneA, id);
+    expect(row).toMatchObject({ label: 'Mine', synced: 0 });
+    expect(String(row.sync_error)).toMatch(/unsent after/);
+  });
+
   it('keeps the ordinary quarantine when the server holds nothing for the row', async () => {
     insertEvent(phoneA, 'log-1', { synced: 1 });
     mockWriteEvent({ id: 'log-1', pet_id: 'another-pet', event_type: 'vomit', deleted_at: null });
@@ -498,7 +576,7 @@ describe('a refused push is settled by adopting the server\'s row (§7.2)', () =
     let typed = false;
     jest.spyOn(phoneA, 'prepare').mockImplementation((...args: unknown[]) => {
       const sql = String(args[0]);
-      if (!typed && /SELECT id, updated_at FROM event_links/.test(sql)) {
+      if (!typed && /SELECT id FROM event_links\s+WHERE synced = 0 AND deleted_at IS NULL/.test(sql)) {
         typed = true;
         origSelect(`UPDATE event_links SET label = 'Newer', updated_at = '2026-12-16T09:30:00.000Z' WHERE id = '${id}'`).run();
       }
