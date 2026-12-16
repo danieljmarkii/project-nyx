@@ -24,6 +24,16 @@ describe('parseMeta / metaProblems / settled', () => {
     expect(metaProblems(null, meta(1))).toEqual([]); // a brand-new function
   });
 
+  it('excuses an unmoved version only when the caller proved the same bytes are live (CUL-3209)', () => {
+    expect(metaProblems(meta(7), meta(7), true)).toEqual([]);
+    expect(settled(meta(7), meta(7), true)).toBe(true);
+    expect(settled(meta(7), meta(7))).toBe(false);
+    // never a version that went backwards, and never the other checks
+    expect(metaProblems(meta(7), meta(6), true)).toEqual(['the version did not move (v7 → v6)']);
+    expect(metaProblems(meta(7), meta(7, 'THROTTLED'), true)).toEqual(['status is THROTTLED, not ACTIVE']);
+    expect(metaProblems(meta(7), meta(7, 'ACTIVE', false), true)[0]).toMatch(/verify_jwt is off/);
+  });
+
   it('names each thing that is wrong', () => {
     expect(metaProblems(meta(7), meta(7))).toEqual(['the version did not move (v7 → v7)']);
     expect(metaProblems(meta(6), meta(7, 'THROTTLED'))).toEqual(['status is THROTTLED, not ACTIVE']);

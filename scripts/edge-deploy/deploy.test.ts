@@ -109,6 +109,68 @@ describe('runDeploys', () => {
     expect(first.result === 'failed' && first.detail).toMatch(/version did not move/);
   });
 
+  // CUL-3209: the platform keeps the version when the upload is the bytes already live.
+  describe('a bundle identical to the one live', () => {
+    const BUNDLE = 'd'.repeat(64);
+    const unmoved = { waitForSettled: async () => ({ version: 5, status: 'ACTIVE', verifyJwt: true }) };
+    const withLast = (version: number, bundleSha256: string): DeployContext => ({
+      ...CTX,
+      lastSuccess: { 'analyze-vomit': { version, bundleSha256 } },
+    });
+
+    it('passes on an unmoved version and records the success, so the next plan reads unchanged', async () => {
+      const f = fakes(unmoved);
+      const [first] = await runDeploys(items.slice(0, 1), withLast(5, BUNDLE), f.deps);
+      expect(first).toMatchObject({ result: 'deployed', before: 5, version: 5 });
+      expect(first.result === 'deployed' && first.checks[0]).toMatch(/v5 kept/);
+      expect(f.records).toHaveLength(1);
+      expect(f.records[0]).toMatchObject({ state: 'success', payload: { version: 5, bundleSha256: BUNDLE, mainFingerprint: fp('1') } });
+    });
+
+    it('tells the settle poll, so it does not wait out its two minutes', async () => {
+      const seen: boolean[] = [];
+      const f = fakes({
+        waitForSettled: async (_fn, _before, same) => {
+          seen.push(same);
+          return { version: 5, status: 'ACTIVE', verifyJwt: true };
+        },
+      });
+      await runDeploys(items.slice(0, 1), withLast(5, BUNDLE), f.deps);
+      expect(seen).toEqual([true]);
+    });
+
+    it('still fails when the bundle differs from the last record', async () => {
+      const f = fakes(unmoved);
+      const [first] = await runDeploys(items.slice(0, 1), withLast(5, 'e'.repeat(64)), f.deps);
+      expect(first).toMatchObject({ result: 'failed', stage: 'verify', live: true });
+    });
+
+    it('still fails when the live version is not the one on record (someone deployed by hand)', async () => {
+      const f = fakes(unmoved);
+      const [first] = await runDeploys(items.slice(0, 1), withLast(4, BUNDLE), f.deps);
+      expect(first).toMatchObject({ result: 'failed', stage: 'verify' });
+    });
+
+    it('still fails with no record at all', async () => {
+      const f = fakes(unmoved);
+      const [first] = await runDeploys(items.slice(0, 1), CTX, f.deps);
+      expect(first).toMatchObject({ result: 'failed', stage: 'verify' });
+    });
+
+    it('still runs both smoke calls, and a boot failure still fails it', async () => {
+      const f = fakes({ ...unmoved, call: async (_fn, auth) => (auth === 'none' ? GATEWAY_401 : { status: 500, body: 'WORKER_ERROR' }) });
+      const [first] = await runDeploys(items.slice(0, 1), withLast(5, BUNDLE), f.deps);
+      expect(first).toMatchObject({ result: 'failed', stage: 'verify' });
+    });
+
+    it('a moved version passes as before', async () => {
+      const f = fakes();
+      const [first] = await runDeploys(items.slice(0, 1), withLast(5, BUNDLE), f.deps);
+      expect(first).toMatchObject({ result: 'deployed', before: 5, version: 6 });
+      expect(first.result === 'deployed' && first.checks[0]).toBe('v5 → v6');
+    });
+  });
+
   it('retries a starting gateway with backoff, then passes', async () => {
     const replies: HttpResult[] = [{ status: 503, body: 'starting' }, { networkError: 'reset' }, FUNCTION_400];
     const f = fakes({ call: async (_fn, auth) => (auth === 'none' ? GATEWAY_401 : (replies.shift() as HttpResult)) });

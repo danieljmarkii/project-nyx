@@ -66,7 +66,11 @@ run carries a warning saying so: run `all-changed` to re-record everything.
 After each upload, all of these must hold or the job fails:
 
 - The Management API (`GET /v1/projects/{ref}/functions/{slug}`) lists a **higher
-  version** than before, **`ACTIVE`**, and **`verify_jwt: true`**.
+  version** than before, **`ACTIVE`**, and **`verify_jwt: true`**. One exception
+  (CUL-3209): when the bundle just built hashes to the one on the function's last
+  successful record, and the live version is still that record's, the platform
+  keeps the version and the check accepts that. The summary reads "v155 kept".
+  The smoke calls below still run.
 - A **POST with no JWT** gets **401 from the gateway**. If the function's own
   `{"error": …}` answers instead, the gateway let an unauthenticated call through,
   and that fails even though it is a 401.

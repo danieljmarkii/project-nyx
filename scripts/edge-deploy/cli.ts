@@ -307,9 +307,9 @@ async function deploy() {
       const file = path.join(dir, '.edge-build', fn, 'index.ts');
       return fs.existsSync(file) ? crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null;
     },
-    async waitForSettled(fn, before) {
+    async waitForSettled(fn, before, sameBytesLive) {
       let meta = await readMeta(fn);
-      for (let waited = 0; !settled(before, meta) && waited < 120_000; waited += 5000) {
+      for (let waited = 0; !settled(before, meta, sameBytesLive) && waited < 120_000; waited += 5000) {
         await sleep(5000);
         meta = await readMeta(fn);
       }
@@ -348,7 +348,7 @@ async function deploy() {
   };
 
   const trigger = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ? 'manual run' : 'merge to main';
-  const outcomes = await runDeploys(items, { headSha, mainFingerprints: fingerprints, runUrl, trigger }, deps);
+  const outcomes = await runDeploys(items, { headSha, mainFingerprints: fingerprints, lastSuccess: lastRecords, runUrl, trigger }, deps);
   const md = resultSummary(outcomes, lastRecords, summaryContext(headSha, trigger));
   console.log(md);
   appendTo('GITHUB_STEP_SUMMARY', md);
