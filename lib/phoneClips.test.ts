@@ -348,6 +348,17 @@ describe('saving a clip: copied in, with a thumbnail, never uploaded', () => {
     expect(mockLocal.db!.prepare('SELECT COUNT(*) AS n FROM event_links').get()).toEqual({ n: 0 });
   });
 
+  it('refuses a clip whose length the picker did not give: the cap cannot be shown to hold', async () => {
+    await expect(savePhoneClip({ eventId: LOG, userId: 'user-a', clip: pick(null) }))
+      .rejects.toMatchObject({ reason: 'unknown_length' });
+    expect(clipFiles()).toEqual([]);
+  });
+
+  it('a picker that fails says so as a refusal, never a raw error', async () => {
+    (ImagePicker.launchImageLibraryAsync as jest.Mock).mockRejectedValue(new Error('boom /private/path'));
+    await expect(pickPhoneClip()).rejects.toMatchObject({ reason: 'picker_failed' });
+  });
+
   it('a trimmed clip a hair over 60 s is kept, and its length never reads past 60', async () => {
     const id = await savePhoneClip({ eventId: LOG, userId: 'user-a', clip: pick(60_400) });
     expect(row(id)?.duration_s).toBe(60);
@@ -560,6 +571,26 @@ describe('every path that makes an item not live deletes its files (CUL-3231 ins
     const id = await save();
     await softDeleteEvent(LOG);
     await settlePhoneClips('user-a', true);
+    expect(clipFiles().some((f) => f.includes(id))).toBe(false);
+  });
+
+  it('a row naming an older app container is re-pointed at the file as it is now, and the wipe never deletes through it', async () => {
+    const id = await save();
+    const stale = `file:///var/mobile/Containers/Data/Application/OLD/Documents/clips/${id}.mp4`;
+    mockLocal.db!.prepare('UPDATE event_links SET local_uri = ?, thumb_local_uri = NULL WHERE id = ?').run(stale, id);
+    await settlePhoneClips('user-a', true);
+    expect(row(id)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4`, thumb_local_uri: `${CLIPS}/${id}.jpg` });
+    mockLocal.db!.prepare('UPDATE event_links SET local_uri = ? WHERE id = ?').run(stale, id);
+    mockFs.files.set(stale, 'old-container-copy');
+    await clearLocalData();
+    expect(mockFs.files.has(stale)).toBe(true); // a clip path is never the row wipe's to delete
+  });
+
+  it('Remove then lapse deletes the files by id, whatever path the row held', async () => {
+    const id = await save();
+    mockLocal.db!.prepare('UPDATE event_links SET local_uri = ? WHERE id = ?').run('file:///gone/clips/x.mp4', id);
+    const held = await removePhoneClip(id);
+    discardRemovedPhoneClip(id, held!);
     expect(clipFiles().some((f) => f.includes(id))).toBe(false);
   });
 

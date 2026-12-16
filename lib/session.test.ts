@@ -75,7 +75,7 @@ jest.mock('./supabase', () => {
   };
 });
 
-import { wipeLocalSession, flushForSignOut, unsentSignOutWarning } from './session';
+import { wipeLocalSession, flushForSignOut, unsentSignOutWarning, clipWipeForSignOut } from './session';
 import { notifySignedOut, flushPendingForSignOut } from './sync';
 import { clearLocalData, getSyncStatus } from './db';
 import * as fence from './signOutWriteFence';
@@ -939,11 +939,27 @@ describe('phone clips at sign-out', () => {
     expect(w.message).not.toMatch(/try again|anytime|!/i);
   });
 
-  it('with entries unsent too, the clip loss is still said', () => {
+  it('with entries unsent too, the clip loss is said, and no later retry is offered for it', () => {
     const w = unsentSignOutWarning({ pendingCount: 1, quarantinedCount: 0, clipCount: 3 })!;
-    expect(w.message).toContain('1 entry');
-    expect(w.message).toContain('3 videos are only on this phone too');
-    expect(w.message).toContain('won’t bring them back');
+    expect(w.title).toBe('Some entries are still on this phone');
+    expect(w.message).toBe(
+      "1 entry hasn't reached your records yet. Signing out clears this phone, so they would be lost. " +
+      '3 videos are only on this phone too, and signing back in won’t bring them back. ' +
+      'Your Photos are untouched. You can stay signed in to keep everything here.',
+    );
+  });
+
+  it('the decision: a chosen sign-out or a deletion purges; any other holds for the account', () => {
+    expect(clipWipeForSignOut({ deliberateSignOut: true, justDeletedAccount: false, userId: 'u' }))
+      .toEqual({ kind: 'purge' });
+    expect(clipWipeForSignOut({ deliberateSignOut: false, justDeletedAccount: true, userId: 'u' }))
+      .toEqual({ kind: 'purge' });
+    expect(clipWipeForSignOut({ deliberateSignOut: true, justDeletedAccount: true, userId: null }))
+      .toEqual({ kind: 'purge' });
+    expect(clipWipeForSignOut({ deliberateSignOut: false, justDeletedAccount: false, userId: 'u' }))
+      .toEqual({ kind: 'hold', userId: 'u' });
+    expect(clipWipeForSignOut({ deliberateSignOut: false, justDeletedAccount: false, userId: null }))
+      .toEqual({ kind: 'hold', userId: null });
   });
 
   it('with a report copy waiting too, both are named', () => {

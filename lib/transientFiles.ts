@@ -37,9 +37,14 @@ export const ATTACHMENT_DIR = 'attachments';
 // same account on a sign-out the owner did not choose, C2), applied by lib/phoneClips.ts.
 export const CLIPS_DIR = 'clips';
 
+// A clip or thumbnail file as lib/phoneClips.ts names it, under any app container: iOS moves the
+// container on an app update or a restore, so a row's stored path can name an older one.
+const CLIP_FILE_PATH = /\/clips\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp4|jpg)$/;
+
 /** True for a path inside the phone clips folder (spec §7.2). */
 export function isPhoneClipUri(uri: string | null | undefined): boolean {
   if (!uri) return false;
+  if (CLIP_FILE_PATH.test(uri)) return true;
   try {
     const root = new Directory(Paths.document, CLIPS_DIR).uri.replace(/\/+$/, '');
     return uri.startsWith(`${root}/`);

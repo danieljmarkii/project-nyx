@@ -59,6 +59,8 @@ export const CLIP_HOLDER_KEY = 'nyx_clip_holder_v1';
 
 export type PhoneClipFailure =
   | 'too_long'          // the picker handed over more than 60 seconds (R-f: trim not forced)
+  | 'unknown_length'    // the picker gave no length, so the 60 second cap cannot be shown to hold
+  | 'picker_failed'     // the Photos picker itself failed to open or hand over
   | 'not_a_file'        // the picker gave something that is not a local file
   | 'backup_unconfirmed' // C3 could not be confirmed, so nothing is kept
   | 'no_log'            // the log is gone from this phone
@@ -243,7 +245,9 @@ export interface PickedClip {
  * device check, so `savePhoneClip` refuses anything still over the cap. Null on cancel.
  */
 export async function pickPhoneClip(): Promise<PickedClip | null> {
-  const result = await ImagePicker.launchImageLibraryAsync({
+  let result: ImagePicker.ImagePickerResult;
+  try {
+    result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['videos'],
     allowsEditing: true,
     allowsMultipleSelection: false,
@@ -251,7 +255,11 @@ export async function pickPhoneClip(): Promise<PickedClip | null> {
     videoExportPreset: ImagePicker.VideoExportPreset.MediumQuality,
     videoQuality: ImagePicker.UIImagePickerControllerQualityType.Medium,
     exif: false,
-  });
+    });
+  } catch (e) {
+    console.warn('[clips] picker failed:', e instanceof Error ? e.message : e);
+    throw new PhoneClipError('picker_failed');
+  }
   if (result.canceled || result.assets.length === 0) return null;
   const asset = result.assets[0];
   return { uri: asset.uri, durationMs: asset.duration ?? null };
@@ -295,7 +303,10 @@ export interface SavePhoneClip {
  */
 export async function savePhoneClip(input: SavePhoneClip): Promise<string> {
   const { clip } = input;
-  if (clip.durationMs !== null && clip.durationMs > CLIP_MAX_SECONDS * 1000 + CLIP_DURATION_SLACK_MS) {
+  // The cap is checked, never assumed: a picker that gives no length (Android has no trim step)
+  // is refused rather than let an untrimmed clip through (criterion 17's "trimmed to 60 seconds").
+  if (clip.durationMs === null || !Number.isFinite(clip.durationMs)) throw new PhoneClipError('unknown_length');
+  if (clip.durationMs > CLIP_MAX_SECONDS * 1000 + CLIP_DURATION_SLACK_MS) {
     throw new PhoneClipError('too_long');
   }
   if (!clip.uri.startsWith('file://')) throw new PhoneClipError('not_a_file');
@@ -326,7 +337,9 @@ export async function savePhoneClip(input: SavePhoneClip): Promise<string> {
       new File(clip.uri).copy(part);
       if (!part.exists || (part.size ?? 0) <= 0) throw new Error('empty copy');
       part.move(video);
-      const made = await VideoThumbnails.getThumbnailAsync(video.uri, { time: 0, quality: 0.7 });
+      // Half a second in, or the middle of a shorter clip: the first frame is often black.
+      const at = Math.max(0, Math.min(500, Math.floor(clip.durationMs / 2)));
+      const made = await VideoThumbnails.getThumbnailAsync(video.uri, { time: at, quality: 0.7 });
       new File(made.uri).move(thumb);
     } catch (e) {
       console.warn('[clips] copy failed:', e instanceof Error ? e.message : e);
@@ -336,9 +349,7 @@ export async function savePhoneClip(input: SavePhoneClip): Promise<string> {
     const holderId = await clipHolderIdFor(input.userId);
     if (currentSignOutEpoch() !== epoch) throw new PhoneClipError('signed_out');
     const at = (input.now ?? new Date()).toISOString();
-    const durationS = clip.durationMs === null
-      ? null
-      : Math.min(CLIP_MAX_SECONDS, Math.max(0, Math.round(clip.durationMs / 1000)));
+    const durationS = Math.min(CLIP_MAX_SECONDS, Math.max(0, Math.round(clip.durationMs / 1000)));
     await db.runAsync(
       `INSERT INTO event_links (id, event_id, pet_id, source, kind, duration_s, device_kind, holder_id,
                                 local_uri, thumb_local_uri, created_at, updated_at, synced)
@@ -372,33 +383,45 @@ export async function removePhoneClip(id: string, now?: Date): Promise<HeldEvent
   return held;
 }
 
-/** The Undo lapsed: the file and its thumbnail go now. */
-export function discardRemovedPhoneClip(id: string, held: HeldEventLink): void {
+/**
+ * The Undo lapsed: the file and its thumbnail go now. By the clip's id, never by the row's
+ * stored path, which names the app container as it was when the clip was saved.
+ */
+export function discardRemovedPhoneClip(id: string, _held?: HeldEventLink): void {
   awaitingUndo.delete(id);
-  deleteUri(held.local_uri);
-  deleteUri(held.thumb_local_uri);
+  deleteQuietly(clipFile(id));
+  deleteQuietly(clipThumbFile(id));
 }
 
 /**
  * Undo: a new row from the held values (PR-02's writer), its files renamed to the new id so
- * a later hold can re-attach them by name. Returns the new id.
+ * every later reader finds them by id. The old id stays protected from the sweep, and the new
+ * one is protected too, until the rename and the row's paths have both landed: a sync settling
+ * in between would otherwise find a removed row naming the files and delete them. Returns the
+ * new id.
  */
 export async function restoreRemovedPhoneClip(id: string, held: HeldEventLink, now?: Date): Promise<string> {
   const newId = await undoRemoveEventLink(held, now);
-  awaitingUndo.delete(id);
+  copying.add(newId);
   try {
     const video = clipFile(newId);
     const thumb = clipThumbFile(newId);
-    if (held.local_uri) new File(held.local_uri).move(video);
-    if (held.thumb_local_uri) new File(held.thumb_local_uri).move(thumb);
+    const oldVideo = clipFile(id);
+    const oldThumb = clipThumbFile(id);
+    const hasVideo = oldVideo.exists;
+    const hasThumb = oldThumb.exists;
+    if (hasVideo) oldVideo.move(video);
+    if (hasThumb) oldThumb.move(thumb);
     await getDb().runAsync(
       'UPDATE event_links SET local_uri = ?, thumb_local_uri = ? WHERE id = ?',
-      [held.local_uri ? video.uri : null, held.thumb_local_uri ? thumb.uri : null, newId],
+      [hasVideo ? video.uri : null, hasThumb ? thumb.uri : null, newId],
     );
   } catch (e) {
-    // The restored row keeps the old paths, which still name the files; only a later hold's
-    // re-attach misses it, and the card then offers Remove.
+    // The card then shows the missing-file state and offers Remove (§5.4).
     console.warn('[clips] restore rename failed:', e instanceof Error ? e.message : e);
+  } finally {
+    awaitingUndo.delete(id);
+    copying.delete(newId);
   }
   return newId;
 }
@@ -415,8 +438,6 @@ export async function purgePhoneClipFiles(): Promise<void> {
     for (const f of listClipFiles()) deleteQuietly(f.file);
     deleteQuietly(new File(clipsDirectory(), OWNER_FILE));
   }
-  copying.clear();
-  awaitingUndo.clear();
 }
 
 export type ClipWipe = { kind: 'purge' } | { kind: 'hold'; userId: string | null };
@@ -451,6 +472,9 @@ export async function applyClipWipe(wipe: ClipWipe): Promise<void> {
     }
   }
   await purgePhoneClipFiles();
+  // A real sign-out purge: nothing of this account is being copied or awaiting an Undo any more.
+  copying.clear();
+  awaitingUndo.clear();
   try {
     await forgetClipHolder();
   } catch (e) {
@@ -493,9 +517,10 @@ export async function countPhoneClipsKept(): Promise<number> {
  * Run after each hydration (lib/sync.ts), with whether its `event_links` pull READ.
  *
  * 1. A folder marked as another account's, or unmarked beside files, is purged (C2).
- * 2. This account's rows held by this install (its holder id) that have no file path on this
- *    phone get their files back, when the files are here (a hold ending, or a reinstall-less
- *    sign-in after one). Local columns only: nothing is re-queued.
+ * 2. This account's rows held by this install (its holder id) point at their files as they
+ *    are now: a row with no path gets one (a hold ending), and a row whose stored path names
+ *    the app container as it was (iOS moves it on an app update or a restore) is re-pointed.
+ *    Local columns only: nothing is re-queued.
  * 3. A hold ends once the pull has read.
  * 4. Outside a hold, the sweep deletes any clip file no live row names; during a hold, only
  *    files a row proves are not live. A file being copied, or inside its Undo window, stays.
@@ -530,8 +555,10 @@ export async function settlePhoneClips(
       const thumb = clipThumbFile(id);
       await db.runAsync(
         `UPDATE event_links SET local_uri = ?, thumb_local_uri = ?
-          WHERE id = ? AND source = 'device' AND holder_id = ? AND local_uri IS NULL`,
-        [clipFile(id).uri, thumb.exists ? thumb.uri : null, id, holderId],
+          WHERE id = ? AND source = 'device' AND holder_id = ?
+            AND (local_uri IS NULL OR local_uri <> ? OR thumb_local_uri IS NOT ?)`,
+        [clipFile(id).uri, thumb.exists ? thumb.uri : null, id, holderId,
+         clipFile(id).uri, thumb.exists ? thumb.uri : null],
       );
     }
   }

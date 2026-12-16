@@ -14,7 +14,7 @@ import {
 } from '../store/authStore';
 import { usePetStore } from '../store/petStore';
 import { initDb } from '../lib/db';
-import { wipeLocalSession } from '../lib/session';
+import { clipWipeForSignOut, wipeLocalSession } from '../lib/session';
 import {
   coldStartDecision,
   coldStartResume,
@@ -367,14 +367,16 @@ function RootLayoutTree() {
         const before = useAuthStore.getState();
         await noteSignedOutKeepLoss({ userId: before.session?.user.id ?? null, justDeletedAccount: before.justDeletedAccount });
         // Links PR-13 (C2, T-12, criterion 17): a sign-out the owner chose (Settings, after the
-        // clip count in its second alert; the confirm screen's account switch) or an account
-        // deletion purges the phone clips. Any other (a refresh failure, an eviction from another
+        // clip count in its second alert; the confirm screen's account switch, which names no
+        // count yet, filed on CUL-3222) or an account deletion purges the phone clips. Any other (a refresh failure, an eviction from another
         // device, a password reset's local sign-out) holds them for the account that was signed
         // in: the same account signing back in gets them back, any other purges them.
         await wipeLocalSession({
-          clips: before.deliberateSignOut || before.justDeletedAccount
-            ? { kind: 'purge' }
-            : { kind: 'hold', userId: before.session?.user.id ?? null },
+          clips: clipWipeForSignOut({
+            deliberateSignOut: before.deliberateSignOut,
+            justDeletedAccount: before.justDeletedAccount,
+            userId: before.session?.user.id ?? null,
+          }),
         });
         setSession(null);
         const store = useAuthStore.getState();

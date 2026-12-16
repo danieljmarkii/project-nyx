@@ -214,9 +214,14 @@ export function unsentSignOutWarning(counts: {
   return {
     title: 'Some entries are still on this phone',
     message:
-      `${entries} haven't reached your records yet.` + (keeps > 0 ? ` ${copies}` : '') + ' Signing out clears this ' +
-      'phone, so they would be lost. You can stay signed in and try again later.' +
-      (clips > 0 ? ` ${videos} only on this phone too. ${clipLoss}` : ''),
+      `${entries} ${total === 1 ? "hasn't" : "haven't"} reached your records yet.` + (keeps > 0 ? ` ${copies}` : '') + ' Signing out clears this ' +
+      'phone, so they would be lost.' +
+      // With clips kept too, "try again later" would read as covering them, and nothing does: a
+      // clip is said in its own sentences, and the way out is only to stay.
+      (clips > 0
+        ? ` ${videos} only on this phone too, and signing back in won’t bring ${them} back. ` +
+          'Your Photos are untouched. You can stay signed in to keep everything here.'
+        : ' You can stay signed in and try again later.'),
   };
 }
 
@@ -259,6 +264,21 @@ async function wipeStepAsync(what: string, run: () => Promise<unknown>): Promise
 // recovery reconcile). A hold with no user id purges (lib/phoneClips.ts `applyClipWipe`).
 export interface WipeOptions {
   clips: ClipWipe;
+}
+
+/**
+ * The SIGNED_OUT handler's clip decision (C2, T-12, criterion 17), here so it is tested: a
+ * sign-out the owner chose, or an account deletion, purges; any other sign-out holds the clips
+ * for the account that was signed in.
+ */
+export function clipWipeForSignOut(state: {
+  deliberateSignOut: boolean;
+  justDeletedAccount: boolean;
+  userId: string | null;
+}): ClipWipe {
+  return state.deliberateSignOut || state.justDeletedAccount
+    ? { kind: 'purge' }
+    : { kind: 'hold', userId: state.userId };
 }
 
 export async function wipeLocalSession(options: WipeOptions): Promise<void> {
