@@ -185,9 +185,11 @@ function readTitleTag(html: string): string | null {
 }
 
 // Pages any host can serve in place of the one asked for: a bot check, a block,
-// a consent wall, an error. None of them titles a card.
+// a consent wall, an error. None of them titles a card. Each phrase must be the
+// whole title, or be followed only by a separator ("Access denied | Example"), so
+// a real page that merely starts with the word ("Forbidden foods for dogs") keeps it.
 const INTERSTITIAL_RE =
-  /^(just a moment|attention required|access denied|forbidden|before you continue|verify (that )?you are (a )?human|are you a robot|one more step|checking your browser|(403|404|410|429|500|502|503)\b|page not found|not found|error\b|too many requests)/i;
+  /^(just a moment|attention required|access denied|forbidden|before you continue( to [^.!|:]+)?|verify (that )?you are (a )?human|are you a robot|one more step|checking your browser( before accessing)?|page not found|not found|error|too many requests|(error )?(403|404|410|429|500|502|503)( (forbidden|not found|gone|too many requests|internal server error|bad gateway|service unavailable))?)\s*(\.{1,3}|…)?\s*([!:|\-–—].*)?$/i;
 
 const SIGN_IN_TITLE_RE = /^(sign[ -]?in|log[ -]?in)\b|\b(sign[ -]?in|log[ -]?in)$/i;
 

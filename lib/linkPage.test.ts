@@ -165,3 +165,24 @@ describe('interstitials', () => {
     },
   );
 });
+
+describe('real titles that start like an interstitial', () => {
+  it.each([
+    'Error codes for cats',
+    'Forbidden foods for dogs',
+    '404 ways to cook salmon',
+    '500 calorie diets for dogs',
+    'Not found in nature: wild cats',
+    'One more step to a calmer cat',
+    'Access denied to the dog park',
+    'Just a moment of calm with your cat',
+  ])('%s keeps its title', (title) => {
+    const addr = 'https://www.example.com/a';
+    expect(readPage(addr, { address: addr, status: 200, contentType: 'text/html', body: `<title>${title}</title>` })).toMatchObject({ status: 'ok', title });
+  });
+
+  it.each(['Error 404', '404 Not Found', 'Access denied | Example', 'Error - Example Site', 'Just a moment…', 'Forbidden'])('%s still reads as an interstitial', (title) => {
+    const addr = 'https://www.example.com/a';
+    expect(readPage(addr, { address: addr, status: 200, contentType: 'text/html', body: `<title>${title}</title>` }).status).toBe('none');
+  });
+});
