@@ -185,7 +185,9 @@ function plan(f: Facts, shape: BoardShape): string {
   say(scopeLine(scope));
   say(p.sort ? p.sort.digest : 'Found since last run: the sort did not run (no findings in the facts file)');
   say(findingsLine(p.findingsByRow));
-  const noSurface = unreadSurfaces((f.findings ?? []).filter((c) => p.sort?.sorted.some((x) => x.id === c.id && x.finding)));
+  // The open findings the sort read, plus every closed issue in the facts (the class count
+  // reads closed ones too, and the sort never sees them).
+  const noSurface = unreadSurfaces((f.findings ?? []).filter((c) => !c.open || p.sort?.sorted.some((x) => x.id === c.id && x.finding)));
   if (noSurface.length) say(`Class stop: no surface read for ${noSurface.join(', ')}, so they count toward no class (add each one's surface to the facts)`);
   for (const a of p.alarms) {
     say(`Alarm (${a.kind}): ${a.fork}`);

@@ -161,8 +161,8 @@ export function classStops(input: ClassStopInput): Alarm[] {
 // Rows whose merge note is held: over the cap and not a safety fix.
 export const heldRows = (rows: RowFindings[]) => rows.filter((r) => r.over && !r.safetyRow).map((r) => r.row);
 
-// Open project findings the class count cannot see, printed so the gap is loud (a closed one
-// is not listed: the warning is for what the dispatcher can still read).
+// Project findings the class count cannot see, closed ones included (the count reads them
+// too), printed so the gap is loud.
 export function unreadSurfaces(findings: Candidate[]): string[] {
-  return findings.filter((c) => c.inProject && c.open && !c.surface?.trim()).map((c) => c.id);
+  return findings.filter((c) => c.inProject && !c.surface?.trim()).map((c) => c.id);
 }

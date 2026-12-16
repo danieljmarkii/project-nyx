@@ -93,8 +93,8 @@ describe('the findings cap', () => {
     }
   });
 
-  it('an open project finding with no surface is listed as unread; a closed one or one outside the project is not', () => {
-    expect(unreadSurfaces([polish('CUL-2001'), polish('CUL-2002', { open: false }), polish('CUL-2003', { inProject: false }), polish('CUL-2004', { surface: 'Home' })])).toEqual(['CUL-2001']);
+  it('a project finding with no surface is listed as unread, closed ones included; one outside the project is not', () => {
+    expect(unreadSurfaces([polish('CUL-2001'), polish('CUL-2002', { open: false }), polish('CUL-2003', { inProject: false }), polish('CUL-2004', { surface: 'Home' })])).toEqual(['CUL-2001', 'CUL-2002']);
   });
 
   it('over the cap, the stall note is held and says why; at the cap it is sent', () => {
