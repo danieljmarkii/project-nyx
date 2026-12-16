@@ -3,7 +3,7 @@
 // (a screen) collects its third issue.
 
 import { APP_CONFIG, finding, input, tagged } from './fixtures/sort-retro4.ts';
-import { CLASS_STOP_AT, FINDINGS_CAP, findingsLine, findingsPerRow, isSafety } from './findingsCap.ts';
+import { CLASS_STOP_AT, FINDINGS_CAP, findingsLine, findingsPerRow, heldRows, isSafety, unreadSurfaces } from './findingsCap.ts';
 import { planDispatch, type PlanInput } from './plan.ts';
 import { checksOf, findStalls } from './stall.ts';
 import * as F from './fixtures/stall-1084.ts';
@@ -76,8 +76,25 @@ describe('the findings cap', () => {
   });
 
   it('a --row launch is keyed by its issue', () => {
-    const p = findingsPerRow({ alias: 'Engines v3', launches: [{ ...LAUNCH, row: 'CUL-1777', issue: 'CUL-1777' }], page: plan({}).page, findings: [polish('CUL-2001', { relatedTo: ['CUL-1777'] })], harm: new Set() });
-    expect(p).toEqual([{ row: 'CUL-1777', issues: ['CUL-1777'], counted: ['CUL-2001'], safety: [], over: false }]);
+    const p = findingsPerRow({ alias: 'Engines v3', launches: [{ ...LAUNCH, row: 'CUL-1777', issue: 'CUL-1777' }], page: plan({}).page, findings: [polish('CUL-2001', { relatedTo: ['CUL-1777'] })], harm: new Set(), liveHarm: new Set() });
+    expect(p).toEqual([{ row: 'CUL-1777', issues: ['CUL-1777'], counted: ['CUL-2001'], safety: [], over: false, safetyRow: false }]);
+  });
+
+  it('a safety-fix row over the cap still gets its merge note: Live harm or a Gate: label on its issue', () => {
+    const four = ['CUL-2001', 'CUL-2002', 'CUL-2003', 'CUL-2004'].map((id) => polish(id));
+    expect(heldRows(plan({ findings: four }).findingsByRow)).toEqual(['PR-23']);
+    for (const label of ['Live harm', 'Gate: clinical', 'gate:privacy']) {
+      const p = plan({ findings: four, issues: { ...input().issues, 'CUL-1300': { id: 'CUL-1300', state: 'Todo', labels: [label] } } });
+      expect(p.findingsByRow[0]).toMatchObject({ over: true, safetyRow: true });
+      expect(heldRows(p.findingsByRow)).toEqual([]);
+      expect(findingsLine(p.findingsByRow)).toBe(
+        'Findings per row (cap 3, safety uncapped): PR-23 4 over the cap: fold CUL-2001, CUL-2002, CUL-2003, CUL-2004 into one class issue (a safety fix: its merge note is never held)',
+      );
+    }
+  });
+
+  it('an open project finding with no surface is listed as unread; a closed one or one outside the project is not', () => {
+    expect(unreadSurfaces([polish('CUL-2001'), polish('CUL-2002', { open: false }), polish('CUL-2003', { inProject: false }), polish('CUL-2004', { surface: 'Home' })])).toEqual(['CUL-2001']);
   });
 
   it('over the cap, the stall note is held and says why; at the cap it is sent', () => {

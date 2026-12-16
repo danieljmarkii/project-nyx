@@ -43,8 +43,9 @@ const labelKey = (l: string) => l.toLowerCase().replace(/\s+/g, '');
 const SAFETY = [LIVE_HARM, ...HARM_GATES].map(labelKey);
 
 // Never capped, never folded: a safety label, or the sort's harm read.
+export const hasSafetyLabel = (labels: string[]) => labels.some((l) => SAFETY.includes(labelKey(l)));
 export function isSafety(c: Pick<Candidate, 'id' | 'labels'>, harm: Set<string>): boolean {
-  return harm.has(c.id) || c.labels.some((l) => SAFETY.includes(labelKey(l)));
+  return harm.has(c.id) || hasSafetyLabel(c.labels);
 }
 
 export type RowFindings = {
@@ -53,6 +54,8 @@ export type RowFindings = {
   counted: string[]; // capped findings, oldest first
   safety: string[]; // uncapped
   over: boolean;
+  // A Live harm or Gate: row is a safety fix: its note is never held, whatever it filed.
+  safetyRow: boolean;
 };
 
 export type CapInput = {
@@ -61,6 +64,7 @@ export type CapInput = {
   page: Page;
   findings: Candidate[];
   harm: Set<string>; // ids the sort read as harm (door 1, door 2, or a harm finding the gate parked)
+  liveHarm: Set<string>; // issues carrying Live harm or a Gate: label, or sorted to door 1 or 2: a safety row
 };
 
 const label = (row: string) => (/^CUL-\d+$/.test(row) ? row : `PR-${row}`);
@@ -81,7 +85,7 @@ export function findingsPerRow(input: CapInput): RowFindings[] {
     if (!mine.length) continue;
     const counted = mine.filter((c) => !isSafety(c, input.harm)).map((c) => c.id);
     const safety = mine.filter((c) => isSafety(c, input.harm)).map((c) => c.id);
-    out.push({ row: label(row), issues, counted, safety, over: counted.length > FINDINGS_CAP });
+    out.push({ row: label(row), issues, counted, safety, over: counted.length > FINDINGS_CAP, safetyRow: issues.some((i) => input.liveHarm.has(i)) });
   }
   return out.sort((a, b) => Number(b.over) - Number(a.over) || a.row.localeCompare(b.row));
 }
@@ -90,7 +94,11 @@ export function findingsLine(rows: RowFindings[]): string {
   if (!rows.length) return `Findings per row (cap ${FINDINGS_CAP}, safety uncapped): none filed`;
   const part = (r: RowFindings) =>
     `${r.row} ${r.counted.length}${r.safety.length ? ` + ${r.safety.length} safety` : ''}` +
-    (r.over ? ` over the cap: its merge note waits until ${r.counted.join(', ')} fold into one class issue` : '');
+    (r.over
+      ? r.safetyRow
+        ? ` over the cap: fold ${r.counted.join(', ')} into one class issue (a safety fix: its merge note is never held)`
+        : ` over the cap: its merge note waits until ${r.counted.join(', ')} fold into one class issue`
+      : '');
   return `Findings per row (cap ${FINDINGS_CAP}, safety uncapped): ${rows.map(part).join(' · ')}`;
 }
 
@@ -150,7 +158,11 @@ export function classStops(input: ClassStopInput): Alarm[] {
   return alarms;
 }
 
-// Project findings the class count cannot see, printed so the gap is loud.
+// Rows whose merge note is held: over the cap and not a safety fix.
+export const heldRows = (rows: RowFindings[]) => rows.filter((r) => r.over && !r.safetyRow).map((r) => r.row);
+
+// Open project findings the class count cannot see, printed so the gap is loud (a closed one
+// is not listed: the warning is for what the dispatcher can still read).
 export function unreadSurfaces(findings: Candidate[]): string[] {
   return findings.filter((c) => c.inProject && c.open && !c.surface?.trim()).map((c) => c.id);
 }

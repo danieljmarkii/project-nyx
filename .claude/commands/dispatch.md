@@ -4,7 +4,7 @@ description: Read a Linear project's run order, reopen what a merge wrongly clos
 
 # /dispatch — Propose the ready rows of a run order, launch the ones the PM picks
 
-**Version:** 1.14 (2026-12-16, CUL-2992: the findings cap and the class stop). Earlier versions: git history. Since CUL-1615 (D4) the deterministic half is `scripts/dispatch/`, tested; this file keeps the reads, the judgment and the writes.
+**Version:** 1.14 (2026-12-16, CUL-2992: the findings cap and the class stop). Since CUL-1615 (D4) the deterministic half is `scripts/dispatch/`, tested; this file keeps the reads, the judgment and the writes.
 
 `/dispatch <project>` reconciles the plan page and Linear against GitHub and launches the rows that can safely start. **It proposes; the PM decides**, except for rows the page marks `auto` (step 6). Anything it cannot read with certainty is shown as *held*, with the reason, and never launched. The session that runs it **stays on as the dispatcher**, woken by each child's stop and finish (step 9).
 
@@ -57,7 +57,7 @@ A **class** goes by its worst instance, and any one live instance splits out of 
 **5 · A forecast is a budget (D3).** A decision brief that commits to building states `Forecast: <n> rows` (CLAUDE.md § decision briefs). Three alarms, each of which stops dispatch proposing rows under that root and re-poses the fork with its real cost:
 - the rows under a ruled feature reach **forecast + 1**;
 - work with no forecast collects its **third follow-up in seven days** under one row ("is the design right before a fourth?");
-- a project's **third issue in one class** (its `surface`) since the PM's last `**Class ruled**`: one design brief on the class issue first (`findingsCap.ts`, which also caps a row's findings at 3, safety uncapped).
+- a project's **third issue in one class** since the PM's last `**Class ruled**` (facts: `surface`, `classBrief`, `classRulings`): a design brief first (`findingsCap.ts`; also the per-row cap of 3, safety uncapped).
 
 While a fork is re-posed, the feature's **quieter output is replaced by its stopgap wherever it is on** (the dispatcher files it as a `Live harm` issue, step 3), so the louder behaviour holds until the PM rules. No alarm holds a door-1 fix or a door-2 gate.
 

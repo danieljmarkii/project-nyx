@@ -23,7 +23,7 @@
 //     pages are read only to find a parked PR's gate.
 
 import { findAlarms, type Alarm, type FollowUpFact, type Root } from './alarms.ts';
-import { classStops, findingsPerRow, type RowFindings } from './findingsCap.ts';
+import { classStops, findingsPerRow, hasSafetyLabel, type RowFindings } from './findingsCap.ts';
 import { aliasOf, normRow, parsePage, slugOf, type AfterItem, type Page, type PageRow, type RowId } from './page.ts';
 import { LIVE_HARM, WAITING_ON_PM, liveReasons, sortFindings, type Candidate, type LiveFacts, type SortResult } from './sort.ts';
 import { keptOf, pathsIn, type Kept } from '../kept/kept.ts';
@@ -832,7 +832,10 @@ export function planDispatch(input: PlanInput): Plan {
     }),
   );
   const harm = new Set((sort?.sorted ?? []).filter((x) => x.harm).map((x) => x.id));
-  const findingsByRow = findingsPerRow({ alias: me.alias, launches: input.launches, page: me.page, findings: input.findings ?? [], harm });
+  const findingsByRow = findingsPerRow({ alias: me.alias, launches: input.launches, page: me.page, findings: input.findings ?? [],
+    harm,
+    liveHarm: new Set([...liveHarm, ...Object.entries(input.issues).filter(([, f]) => hasSafetyLabel(f.labels ?? [])).map(([k]) => k)]),
+  });
   const alarmHeld: Record<string, string> = {};
   for (const a of alarms) {
     for (const r of a.holdsRows) verdicts.find((v) => v.row === r)?.reasons.push(a.reason);

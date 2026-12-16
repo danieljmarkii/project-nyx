@@ -65,7 +65,7 @@ import { goProject, preflight, readout, renderPreflight, type RunFacts } from '.
 import { cyclesFrom, holdsFromPlan, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
 import { allowlistKeysFromCode } from './codeFacts.ts';
 import { LIVE_HARM } from './sort.ts';
-import { findingsLine, unreadSurfaces } from './findingsCap.ts';
+import { findingsLine, heldRows, unreadSurfaces } from './findingsCap.ts';
 import { findPrompts, promptLine, unread } from './permission.ts';
 import { CI_WAIT_CHECK_IN_MIN, checksOf, findStalls, type CheckRun, type Note, type Wake } from './stall.ts';
 import { autoProofLine, checkInFrom, closingLines, handoffRefusal, memoryCheck, parseAutoProof, prSafe, validateStatusUpdate, type AutoProof, type Closing, type Trigger } from './status.ts';
@@ -243,7 +243,7 @@ function plan(f: Facts, shape: BoardShape): string {
       parked: p.parked.map((x) => x.pr),
       wakes: f.wakes,
       notes: f.notes ?? [],
-      overCap: p.findingsByRow.filter((r) => r.over).map((r) => r.row),
+      overCap: heldRows(p.findingsByRow),
     });
     say();
     say(`Idle children: ${stalls.length ? '' : 'none'}`);
