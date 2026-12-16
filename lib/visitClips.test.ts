@@ -287,6 +287,7 @@ describe('the toast (criterion 11, G9)', () => {
     log: { occurred_at: daysAgo(0), event_type: 'cough', intake_rating: null },
     item: { created_at: daysAgo(0) },
     readState: 'none',
+    floorPending: false,
     bookingAt: localIso(2026, 12, 17, 10, 30),
     ...over,
   });
@@ -300,6 +301,10 @@ describe('the toast (criterion 11, G9)', () => {
     expect(visitToastSentence(facts({ bookingAt: localIso(2026, 12, 16 + VISIT_TOAST_HORIZON_DAYS, 9) }), NOW)).not.toBe(VISIT_TOAST_HISTORY);
     expect(visitToastSentence(facts({ bookingAt: localIso(2026, 12, 16 + VISIT_TOAST_HORIZON_DAYS + 1, 9) }), NOW)).toBe(VISIT_TOAST_HISTORY);
     expect(visitToastSentence(facts({ bookingAt: null }), NOW)).toBe(VISIT_TOAST_HISTORY);
+    // Today's booking already over (NOW is local noon); one with no time stays today's.
+    expect(visitToastSentence(facts({ bookingAt: localIso(2026, 12, 16, 9) }), NOW)).toBe(VISIT_TOAST_HISTORY);
+    expect(visitToastSentence(facts({ bookingAt: localIso(2026, 12, 16, 0, 0) }), NOW))
+      .toBe('Added. It’ll be on today’s visit, for you to show the vet.');
   });
 
   test('a refused or picked-at meal never names a visit; a finished one may', () => {
@@ -318,6 +323,30 @@ describe('the toast (criterion 11, G9)', () => {
     for (const readState of ['calm', 'none'] as const) {
       expect(visitToastSentence(facts({ readState }), NOW)).not.toBe(VISIT_TOAST_HISTORY);
     }
+  });
+
+  test('a log a read or floor check is owed on takes the visit form only over a finished calm read', () => {
+    const vomit = (over: Partial<VisitToastFacts>) =>
+      facts({ log: { occurred_at: daysAgo(0), event_type: 'vomit', intake_rating: null }, ...over });
+    // A photoless vomit: `none` here is a floor read still to come, never "no read expected".
+    expect(visitToastSentence(vomit({ readState: 'none' }), NOW)).toBe(VISIT_TOAST_HISTORY);
+    expect(visitToastSentence(facts({ log: { occurred_at: daysAgo(0), event_type: 'lethargy', intake_rating: null } }), NOW))
+      .toBe(VISIT_TOAST_HISTORY);
+    expect(visitToastSentence(vomit({ readState: 'calm' }), NOW)).not.toBe(VISIT_TOAST_HISTORY);
+    // A floor re-check this phone has not sent: its verdict is still to come.
+    expect(visitToastSentence(vomit({ readState: 'calm', floorPending: true }), NOW)).toBe(VISIT_TOAST_HISTORY);
+    expect(visitToastSentence(facts({ floorPending: true }), NOW)).toBe(VISIT_TOAST_HISTORY);
+  });
+
+  test('read off the phone: a photoless vomit whose floor check is unsent takes the History form', async () => {
+    booking('b1', localIso(2026, 12, 18, 9));
+    event('v', { at: daysAgo(0) });
+    link('a', 'v', { added: daysAgo(0) });
+    db.prepare(`INSERT INTO event_ai_verdicts (event_id, status, recommendation, updated_at) VALUES ('v', 'completed', 'monitor', ?)`)
+      .run(daysAgo(0));
+    expect(await readVisitToastSentence('a', NOW)).not.toBe(VISIT_TOAST_HISTORY);
+    db.prepare(`INSERT INTO incident_floor_queue (id, pet_id, event_id, synced) VALUES ('f', ?, 'v', 0)`).run(PET);
+    expect(await readVisitToastSentence('a', NOW)).toBe(VISIT_TOAST_HISTORY);
   });
 
   test('read off the phone: a worth-a-call vomit takes the History form', async () => {

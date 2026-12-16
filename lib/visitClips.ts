@@ -32,15 +32,16 @@
 // Every read of `event_links` goes through `lib/liveClips.ts`'s join and predicate, scoped
 // by the LOG's pet (BKL-3).
 
-import { EVENT_TYPES, type EventTypeKey } from '../constants/eventTypes';
+import { EVENT_TYPES, hasPerIncidentRead, type EventTypeKey } from '../constants/eventTypes';
 import { eventTintCategory } from './dayEvents';
 import { getDb } from './db';
 import { mealRowLabel } from './food';
+import { owesFloorCheck } from './incidentFloorQueue';
 import { LIVE_EVENT_LINK_FROM_SQL, LIVE_EVENT_LINK_SQL } from './liveClips';
 import { readCopies } from './readCopy';
 import { readStateOf, type ReadState } from './readState';
 import { dayKeyFromIndex, localDayIndexOf, toLocalDayKey } from './utils';
-import { readVetVisitsHome } from './vetVisits';
+import { appointmentTimeKnown, readVetVisitsHome } from './vetVisits';
 import { readLatestVisitBefore } from './visitWindow';
 
 /** With no in-clinic visit before today, the block reaches back this many days (§2.3). */
@@ -264,14 +265,31 @@ export const VISIT_TOAST_HISTORY = 'Added. At the vet, find it in History under 
  */
 const VISIT_FORM_INTAKE: readonly string[] = ['all', 'most', 'some'];
 
-/** The read states under which the toast may name a visit: no read expected, or a calm one. */
-const VISIT_FORM_READ_STATES: readonly ReadState[] = ['none', 'calm'];
+/**
+ * Whether this log's type takes a read of its own (a photo read) or a floor re-check that
+ * can turn it into a call (lib/incidentFloorQueue.ts). On such a log `none` is a read STILL
+ * OWED, never "no read expected": a photoless vomit's floor runs on the server after the
+ * add, and may land worth a call (the adversarial pass on CUL-3190). A meal's re-check is
+ * about OTHER logs, and its own rating is G9's allowlist above.
+ */
+export function readOwedOn(eventType: string): boolean {
+  if (eventTintCategory(eventType) === 'meal') return false;
+  return hasPerIncidentRead(eventType) || owesFloorCheck(eventType);
+}
+
+/** The toast may name a visit only over a finished calm read, or on a log no read is owed on. */
+function readAllowsVisitForm(eventType: string, readState: ReadState): boolean {
+  if (readState === 'calm') return true;
+  return readState === 'none' && !readOwedOn(eventType);
+}
 
 export interface VisitToastFacts {
   window: VisitClipWindow;
   log: { occurred_at: string; event_type: string; intake_rating: string | null };
   item: { created_at: string };
   readState: ReadState;
+  /** This log has a floor re-check this phone has not yet sent: its verdict is still to come. */
+  floorPending: boolean;
   /** The pet's soonest live booking on or after today (`readVetVisitsHome`'s *next*), or null. */
   bookingAt: string | null;
 }
@@ -291,12 +309,15 @@ export function visitToastSentence(facts: VisitToastFacts, now: Date = new Date(
   if (eventTintCategory(facts.log.event_type) === 'meal' && rating !== null && !VISIT_FORM_INTAKE.includes(rating)) {
     return VISIT_TOAST_HISTORY;
   }
-  if (!VISIT_FORM_READ_STATES.includes(facts.readState)) return VISIT_TOAST_HISTORY;
+  if (facts.floorPending || !readAllowsVisitForm(facts.log.event_type, facts.readState)) return VISIT_TOAST_HISTORY;
   if (!admitsVisitClip(facts.window, facts.log, facts.item)) return VISIT_TOAST_HISTORY;
   const at = new Date(facts.bookingAt);
   if (Number.isNaN(at.getTime())) return VISIT_TOAST_HISTORY;
   const days = localDayDelta(at, now);
   if (days < 0 || days > VISIT_TOAST_HORIZON_DAYS) return VISIT_TOAST_HISTORY;
+  // Today's booking whose time has passed: the visit is over, so *today's visit* would name
+  // one the owner has already left. A booking with no time stays today's all day.
+  if (days === 0 && appointmentTimeKnown(facts.bookingAt) && at.getTime() < now.getTime()) return VISIT_TOAST_HISTORY;
   const visit =
     days === 0
       ? 'today’s visit'
@@ -330,10 +351,14 @@ export async function readVisitToastSentence(itemId: string, now: Date = new Dat
       [itemId],
     );
     if (!row) return VISIT_TOAST_HISTORY;
-    const [window, copies, photos, visits] = await Promise.all([
+    const [window, copies, photos, floor, visits] = await Promise.all([
       readVisitClipWindow(row.pet_id, now),
       readCopies([row.event_id]),
       db.getAllAsync<{ id: string }>('SELECT id FROM event_attachments WHERE event_id = ? LIMIT 1', [row.event_id]),
+      db.getAllAsync<{ id: string }>(
+        'SELECT id FROM incident_floor_queue WHERE event_id = ? AND synced = 0 LIMIT 1',
+        [row.event_id],
+      ),
       // The soonest live booking on or after today, through the one reader of bookings, so
       // "live" and "upcoming" mean here what they mean on the vet page (C-40 inside it).
       readVetVisitsHome(row.pet_id, now),
@@ -348,7 +373,7 @@ export async function readVisitToastSentence(itemId: string, now: Date = new Dat
       readingOff: false,
     });
     return visitToastSentence(
-      { window, log: row, item: row, readState, bookingAt: visits.next?.scheduledAt ?? null },
+      { window, log: row, item: row, readState, floorPending: floor.length > 0, bookingAt: visits.next?.scheduledAt ?? null },
       now,
     );
   } catch (e) {
