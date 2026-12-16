@@ -5,7 +5,8 @@
 // judges a link's address must carry that string verbatim with `~` (never
 // `~*`: case is spelled out in the pattern), so the field and the CHECK can
 // never drift apart. PR-01 ([CUL-3179], migration 132, `event_links.url`)
-// landed the first; PR-07 ([CUL-3188], `food_items.link_url`) lands the second. Each pending column is asserted EMPTY
+// landed the first; PR-07 ([CUL-3188], migration 133, `food_items.link_url`)
+// the second. A future pending column is asserted EMPTY
 // (C-32's mirror): the PR that adds the CHECK reds this guard and moves its
 // entry from PENDING to LANDED, so the rule is live from its first use.
 //
@@ -28,10 +29,10 @@ interface Column {
 }
 
 const PENDING: readonly Column[] = [
-  { table: "food_items", column: "link_url", issue: "CUL-3188 (PR-07)" },
 ];
 const LANDED: readonly Column[] = [
   { table: "event_links", column: "url", issue: "CUL-3179 (PR-01, migration 132)" },
+  { table: "food_items", column: "link_url", issue: "CUL-3188 (PR-07, migration 133)" },
 ];
 
 function migrations(): { file: string; sql: string }[] {
@@ -72,12 +73,13 @@ describe("one address pattern serves the field and the database", () => {
     expect(migrations().length).toBeGreaterThan(100);
   });
 
-  it.each(PENDING)(
-    "$table.$column has no address CHECK yet; $issue lands it and moves this entry to LANDED",
-    (col) => {
+  // A loop, not it.each: with nothing pending the list is empty, and it.each
+  // throws on an empty table.
+  it("every PENDING column has no address CHECK yet; its PR lands it and moves the entry to LANDED", () => {
+    for (const col of PENDING) {
       expect(regexChecks(col)).toEqual([]);
-    },
-  );
+    }
+  });
 
   it("every LANDED column checks with LINK_ADDRESS_PATTERN verbatim, under `~`, with the length cap", () => {
     for (const col of LANDED) {
