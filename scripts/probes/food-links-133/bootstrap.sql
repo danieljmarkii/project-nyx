@@ -10,6 +10,8 @@
 --     DEFAULT auth.uid(), FK ON DELETE CASCADE) and 035's archived_at; the
 --     columns later migrations added (photo_paths, proteins, food_type and the
 --     rest) are absent: 133 neither reads nor writes them.
+--   * 001's trg_food_items_updated_at is bound under its production name, so
+--     the order case (S1) sees every BEFORE row trigger production has.
 --   * Its four policies are 033's, copied. Grants are production's default
 --     ACL: every client role holds every table privilege, so RLS is the only
 --     boundary, as in production.
@@ -69,6 +71,12 @@ CREATE TABLE public.food_items (
   created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE FUNCTION public.set_updated_at() RETURNS trigger
+LANGUAGE plpgsql AS $$ BEGIN NEW.updated_at = NOW(); RETURN NEW; END; $$;
+CREATE TRIGGER trg_food_items_updated_at
+  BEFORE UPDATE ON public.food_items
+  FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 ALTER TABLE public.food_items ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "food_items_read" ON public.food_items
