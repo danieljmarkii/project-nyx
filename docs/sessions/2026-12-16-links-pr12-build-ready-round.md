@@ -1,7 +1,7 @@
 # Links PR-12: the build-ready round, and the first read of the phone clip
 
 **Date:** 2026-12-16
-**Mode:** DISCOVERY, dispatched. [CUL-3220](https://linear.app/projectnyx/issue/CUL-3220), project *Links: attach what Culprit can't hold*. Outcome: shipped via the session's PR, waiting on the PM's picks.
+**Mode:** DISCOVERY, dispatched. [CUL-3220](https://linear.app/projectnyx/issue/CUL-3220), project *Links: attach what Culprit can't hold*. Outcome: shipped via #1780.
 
 ## What was asked
 
@@ -14,9 +14,9 @@ Redraw the Links mock as one build-ready proposal: every state of both doors (ch
 3. **Folded in:** eleven page changes (the honest marker until C1, the two-stage sign-out alert, the failure, missing-file and low-space states, the player caption naming the pet, the shipped Tick, the clip state set at 320pt, AX5 and on a second pet's refused meal, the clip VoiceOver list). Republished to https://claude.ai/artifact/5cd9yVNsy5u4E9JYuX5Dgw (version 7).
 4. **Filed:** [CUL-3231](https://linear.app/projectnyx/issue/CUL-3231), a class where a phone clip's only copy can be lost without a word or left behind after removal (`Live harm`, `Gate: privacy`, `Waiting on PM`, blocks PR-13 and the go-live). [CUL-3232](https://linear.app/projectnyx/issue/CUL-3232), *On your other iPhone* cannot be proven without a per-install holder id (blocks PR-14; a heads-up on PR-01 before `apply 132`). Three in *Found along the way*: share a clip from its card (CUL-3233), a Settings list of clips on the phone (CUL-3234), mock theme tokens for icon sizes and the AX5 multiplier (CUL-3235). The build-note rules went as comments on PR-13 and PR-14.
 
-## Waiting on the PM
+## The PM's picks
 
-Twelve picks, each drawn side by side, with briefs on CUL-3220: P1 to P5 and H from the team review; C1 to C6 from this critique (C1 is a schema call, cheapest before PR-01's migration is applied; C6 is a persona conflict with no recommendation). The row is done when they are picked.
+Twelve picks, each drawn side by side, briefed on CUL-3220: P1 to P5 and H from the team review, C1 to C6 from this critique. The PM, in session: "Let's go w/ all of your recommendations", and A on C6, the one persona conflict, asked separately. Folded in the same PR: the options not taken left the page (git `d3f28d40f`), the History spec's row table gained the linked-meal rule (v1.18), and the Links spec went to v1.4 (§0.2 rulings, §5 card and player, §5.4 sign-out, §7.1 `holder_id`, §7.2 backup and the held clips, criterion 17). C1 adds a column to PR-01's migration before `apply 132`.
 
 ## What it cannot tell
 
