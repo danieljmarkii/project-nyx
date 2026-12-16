@@ -1,0 +1,29 @@
+{
+  "name": "interstitial-consent",
+  "provenance": "synthetic",
+  "note": "Synthetic, from the code review's probe. YouTube's EU consent wall, reached by redirect onto another host, never titles a card.",
+  "address": "https://www.youtube.com/@RickAstleyYT",
+  "read": "page",
+  "answers": [
+    {
+      "address": "https://www.youtube.com/@RickAstleyYT",
+      "status": 302,
+      "location": "https://consent.youtube.com/m?continue=https%3A%2F%2Fwww.youtube.com%2F%40RickAstleyYT",
+      "body": ""
+    },
+    {
+      "address": "https://consent.youtube.com/m?continue=https%3A%2F%2Fwww.youtube.com%2F%40RickAstleyYT",
+      "status": 200,
+      "contentType": "text/html",
+      "body": "<!doctype html><html><head><title>Before you continue to YouTube</title></head><body></body></html>"
+    }
+  ],
+  "expect": {
+    "hostName": "YouTube",
+    "mark": "Y",
+    "previewStatus": "none",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  }
+}

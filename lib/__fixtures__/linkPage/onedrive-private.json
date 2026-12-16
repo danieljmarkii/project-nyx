@@ -1,0 +1,24 @@
+{
+  "name": "onedrive-private",
+  "provenance": "synthetic",
+  "note": "Synthetic, shaped on the host's documented answer. PR-03b's R-b replaces it with the phone's own recording.",
+  "address": "https://1drv.ms/v/c/abc123/EbNyx0",
+  "read": "page",
+  "expect": {
+    "hostName": "OneDrive",
+    "mark": "O",
+    "previewStatus": "private",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://1drv.ms/v/c/abc123/EbNyx0",
+      "status": 302,
+      "location": "https://login.live.com/login.srf?wa=wsignin1.0",
+      "contentType": "text/html",
+      "body": ""
+    }
+  ]
+}

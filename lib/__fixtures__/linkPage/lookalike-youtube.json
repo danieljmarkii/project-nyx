@@ -1,0 +1,15 @@
+{
+  "name": "lookalike-youtube",
+  "provenance": "synthetic",
+  "note": "No oEmbed for a host that only contains YouTube's name.",
+  "address": "https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ",
+  "read": "page",
+  "expect": {
+    "hostName": "youtube.com.evil.example",
+    "mark": "↗",
+    "previewStatus": "pending",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  }
+}

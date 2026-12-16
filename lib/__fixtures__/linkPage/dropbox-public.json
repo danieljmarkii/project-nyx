@@ -1,0 +1,23 @@
+{
+  "name": "dropbox-public",
+  "provenance": "synthetic",
+  "note": "Synthetic, shaped on the host's documented answer. PR-03b's R-b replaces it with the phone's own recording.",
+  "address": "https://www.dropbox.com/scl/fi/k2x9q/IMG_5120.MOV?rlkey=a1b2c3&dl=0",
+  "read": "page",
+  "expect": {
+    "hostName": "Dropbox",
+    "mark": "Db",
+    "previewStatus": "ok",
+    "title": "IMG_5120.MOV",
+    "imageUrl": "https://www.dropbox.com/temp_thumb_from_token/s/k2x9q?preserve_transparency=False&size=1200x1200",
+    "kind": "video"
+  },
+  "answers": [
+    {
+      "address": "https://www.dropbox.com/scl/fi/k2x9q/IMG_5120.MOV?rlkey=a1b2c3&dl=0",
+      "status": 200,
+      "contentType": "text/html; charset=utf-8",
+      "body": "<!doctype html><html><head><meta content=\"IMG_5120.MOV\" property=\"og:title\"><meta content=\"https://www.dropbox.com/temp_thumb_from_token/s/k2x9q?preserve_transparency=False&amp;size=1200x1200\" property=\"og:image\"><meta content=\"Dropbox\" property=\"og:site_name\"><title>IMG_5120.MOV</title></head><body></body></html>"
+    }
+  ]
+}

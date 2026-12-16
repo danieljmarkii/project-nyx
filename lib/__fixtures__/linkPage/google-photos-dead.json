@@ -1,0 +1,23 @@
+{
+  "name": "google-photos-dead",
+  "provenance": "captured",
+  "note": "Captured 2026-12-16 from a cloud container with an iPhone user agent, trimmed to the tags the parser reads. PR-03b's R-b replaces it with the phone's own recording. A short link that no longer resolves.",
+  "address": "https://photos.app.goo.gl/AbCdEfGhIjKlMnOp9",
+  "read": "page",
+  "expect": {
+    "hostName": "Google Photos",
+    "mark": "P",
+    "previewStatus": "none",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://photos.app.goo.gl/AbCdEfGhIjKlMnOp9",
+      "status": 200,
+      "contentType": "text/html; charset=utf-8",
+      "body": "<!doctype html><html><head><title>Dynamic Link Not Found</title></head><body></body></html>"
+    }
+  ]
+}

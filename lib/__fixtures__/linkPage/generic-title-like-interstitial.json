@@ -1,0 +1,23 @@
+{
+  "name": "generic-title-like-interstitial",
+  "provenance": "synthetic",
+  "note": "From the code review's second pass: a real page whose title starts with an interstitial's word keeps its title.",
+  "address": "https://www.example-vet-blog.com/posts/errors",
+  "read": "page",
+  "answers": [
+    {
+      "address": "https://www.example-vet-blog.com/posts/errors",
+      "status": 200,
+      "contentType": "text/html",
+      "body": "<!doctype html><html><head><meta property=\"og:title\" content=\"Error codes for cats\"><meta property=\"og:image\" content=\"https://www.example-vet-blog.com/img/cats.jpg\"></head><body></body></html>"
+    }
+  ],
+  "expect": {
+    "hostName": "example-vet-blog.com",
+    "mark": "↗",
+    "previewStatus": "ok",
+    "title": "Error codes for cats",
+    "imageUrl": "https://www.example-vet-blog.com/img/cats.jpg",
+    "kind": "unknown"
+  }
+}

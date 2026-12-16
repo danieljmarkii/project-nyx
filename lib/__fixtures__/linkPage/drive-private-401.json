@@ -1,0 +1,23 @@
+{
+  "name": "drive-private-401",
+  "provenance": "pm-report",
+  "note": "The PM's own Drive link, 2026-12-15: a 401 with no redirect.",
+  "address": "https://drive.google.com/file/d/1PmsOwnPrivateClip0000000000000/view?usp=drive_link",
+  "read": "page",
+  "expect": {
+    "hostName": "Google Drive",
+    "mark": "D",
+    "previewStatus": "private",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://drive.google.com/file/d/1PmsOwnPrivateClip0000000000000/view?usp=drive_link",
+      "status": 401,
+      "contentType": "text/html; charset=utf-8",
+      "body": "<!doctype html><html><head><title>Google Drive: Sign-in</title></head><body></body></html>"
+    }
+  ]
+}

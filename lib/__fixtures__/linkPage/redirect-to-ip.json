@@ -1,0 +1,23 @@
+{
+  "name": "redirect-to-ip",
+  "provenance": "synthetic",
+  "note": "A redirect may not reach an IP literal.",
+  "address": "https://short.example.com/r",
+  "read": "page",
+  "expect": {
+    "hostName": "short.example.com",
+    "mark": "↗",
+    "previewStatus": "none",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://short.example.com/r",
+      "status": 302,
+      "location": "https://192.168.1.1/admin",
+      "body": ""
+    }
+  ]
+}

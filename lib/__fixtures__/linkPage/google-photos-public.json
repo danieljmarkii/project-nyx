@@ -1,0 +1,30 @@
+{
+  "name": "google-photos-public",
+  "provenance": "synthetic",
+  "note": "Synthetic, shaped on the host's documented answer. PR-03b's R-b replaces it with the phone's own recording. The short link redirects once to the share page.",
+  "address": "https://photos.app.goo.gl/Xy12AbCdEfGh34567",
+  "read": "page",
+  "expect": {
+    "hostName": "Google Photos",
+    "mark": "P",
+    "previewStatus": "ok",
+    "title": "Nyx, Dec 14",
+    "imageUrl": "https://lh3.googleusercontent.com/pw/AP1GczNyx=w600-h315-p-k",
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://photos.app.goo.gl/Xy12AbCdEfGh34567",
+      "status": 302,
+      "location": "https://photos.google.com/share/AF1QipNyx0000",
+      "contentType": "text/html",
+      "body": ""
+    },
+    {
+      "address": "https://photos.google.com/share/AF1QipNyx0000",
+      "status": 200,
+      "contentType": "text/html; charset=utf-8",
+      "body": "<!doctype html><html><head><meta property=\"og:title\" content=\"Nyx, Dec 14\"><meta property=\"og:image\" content=\"https://lh3.googleusercontent.com/pw/AP1GczNyx=w600-h315-p-k\"><title>Nyx, Dec 14 - Google Photos</title></head><body></body></html>"
+    }
+  ]
+}

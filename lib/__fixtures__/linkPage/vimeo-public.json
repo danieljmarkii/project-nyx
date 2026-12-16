@@ -1,0 +1,23 @@
+{
+  "name": "vimeo-public",
+  "provenance": "captured",
+  "note": "Captured 2026-12-16 from a cloud container with an iPhone user agent, trimmed to the tags the parser reads. PR-03b's R-b replaces it with the phone's own recording.",
+  "address": "https://vimeo.com/76979871",
+  "read": "oembed",
+  "expect": {
+    "hostName": "Vimeo",
+    "mark": "V",
+    "previewStatus": "ok",
+    "title": "The New Vimeo Player (You Know, For Videos)",
+    "imageUrl": "https://i.vimeocdn.com/video/452001751-8216e0571c251a09d7a8387550942d89f7f86f6398f8ed886e639b0dd50d3c90-d_295x166?region=us",
+    "kind": "video"
+  },
+  "answers": [
+    {
+      "address": "https://vimeo.com/api/oembed.json?url=https%3A%2F%2Fvimeo.com%2F76979871",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"type\": \"video\", \"version\": \"1.0\", \"provider_name\": \"Vimeo\", \"title\": \"The New Vimeo Player (You Know, For Videos)\", \"thumbnail_url\": \"https://i.vimeocdn.com/video/452001751-8216e0571c251a09d7a8387550942d89f7f86f6398f8ed886e639b0dd50d3c90-d_295x166?region=us\", \"video_id\": 76979871}"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "http-link",
+  "provenance": "synthetic",
+  "note": "An http link is saved and always the host card; it is never read.",
+  "address": "http://example.com/nyx",
+  "read": "page",
+  "expect": {
+    "hostName": "example.com",
+    "mark": "↗",
+    "previewStatus": "none",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  }
+}
