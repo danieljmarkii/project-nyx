@@ -43,7 +43,7 @@ export type FollowUpFact = { id: string; createdAt: string; parentId?: string | 
 export type Door3 = { id: string; blocks: RowId };
 
 export type Alarm = {
-  kind: 'forecast' | 'follow-up';
+  kind: 'forecast' | 'follow-up' | 'class-stop'; // class-stop: findingsCap.ts
   root: string; // the decision issue, or the row's issue
   rootRow?: RowId; // follow-up alarms: the row
   forecast?: number;

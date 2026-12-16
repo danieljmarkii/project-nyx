@@ -59,6 +59,9 @@ export type StallInput = {
   parked: number[]; // PR numbers the plan parked: a merge gate or a migration holds them, and they have their own note
   wakes: Wake[]; // required: an unread wake list would make every waiting child look unheld
   notes: Note[];
+  // CUL-2992: rows over the findings cap (findingsCap.ts). A stalled one gets no note until
+  // its findings are folded into one class issue: the note is held, and says so.
+  overCap?: string[];
 };
 
 export type Stall = {
@@ -68,6 +71,7 @@ export type Stall = {
   kind: 'stalled' | 'ci-wait'; // stalled → send the note; ci-wait → idle while checks run, keep a check-in near
   note?: string; // the facts-only text, absent when this head was already noted
   notedAt?: string;
+  heldBy?: string; // the note is held, and why
 };
 
 const IDLE: SessionBucket[] = ['review_ready', 'blocked', 'completed'];
@@ -121,6 +125,10 @@ export function findStalls(input: StallInput): Stall[] {
     // No head sha read → no once-per-head record, so nothing is sent (it would re-send every run).
     if (pr.checks?.state !== 'success' || pr.mergeable !== true || !pr.checks.doneAt || !pr.headSha) continue;
     if (now - ms(pr.checks.doneAt) < STALL_GRACE_MIN * 60_000) continue;
+    if (input.overCap?.includes(row)) {
+      out.push({ row, session, pr: pr.number, kind: 'stalled', heldBy: 'over the findings cap: fold its findings into one class issue first' });
+      continue;
+    }
     const noted = input.notes.find((n) => n.session === session && n.sha === pr.headSha);
     out.push({ row, session, pr: pr.number, kind: 'stalled', ...(noted ? { notedAt: noted.at } : { note: noteText(input.alias, row, pr) }) });
   }

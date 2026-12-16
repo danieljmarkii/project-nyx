@@ -36,6 +36,11 @@
 // `lastRun`, and each issue's `createdAt` (the scope line, the follow-up alarm). The script decides every door; the
 // dispatcher makes the writes it prints, with the reasons it prints.
 //
+// The findings cap and the class stop (CUL-2992, findingsCap.ts): per finding, `surface`
+// (the write path, surface or screen it is one instance of; the project's closed findings are
+// passed too, so the class count sees what was filed) and `classBrief` (a class-stop brief is
+// posted on it); `classRulings` (surface → the time of the PM's newest `**Class ruled**`).
+//
 // Project go (CUL-2888): `ruled` (a ruling key, `PR-NN` or an After hold's key → the PM's
 // words, from each `**Ruled before kickoff**` comment) feeds preflight and go-project;
 // go-project exits 1 while any ruling is open. `run` (preflight.ts RunFacts) feeds readout.
@@ -60,6 +65,7 @@ import { goProject, preflight, readout, renderPreflight, type RunFacts } from '.
 import { cyclesFrom, holdsFromPlan, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
 import { allowlistKeysFromCode } from './codeFacts.ts';
 import { LIVE_HARM } from './sort.ts';
+import { findingsLine, heldRows, unreadSurfaces } from './findingsCap.ts';
 import { findPrompts, promptLine, unread } from './permission.ts';
 import { CI_WAIT_CHECK_IN_MIN, checksOf, findStalls, type CheckRun, type Note, type Wake } from './stall.ts';
 import { autoProofLine, checkInFrom, closingLines, handoffRefusal, memoryCheck, parseAutoProof, prSafe, validateStatusUpdate, type AutoProof, type Closing, type Trigger } from './status.ts';
@@ -178,6 +184,11 @@ function plan(f: Facts, shape: BoardShape): string {
   const scope = scopeFromPlan(p, Object.fromEntries(Object.entries(f.issues).map(([k, i]) => [k, i.createdAt])), f.now);
   say(scopeLine(scope));
   say(p.sort ? p.sort.digest : 'Found since last run: the sort did not run (no findings in the facts file)');
+  say(findingsLine(p.findingsByRow));
+  // The open findings the sort read, plus every closed issue in the facts (the class count
+  // reads closed ones too, and the sort never sees them).
+  const noSurface = unreadSurfaces((f.findings ?? []).filter((c) => !c.open || p.sort?.sorted.some((x) => x.id === c.id && x.finding)));
+  if (noSurface.length) say(`Class stop: no surface read for ${noSurface.join(', ')}, so they count toward no class (add each one's surface to the facts)`);
   for (const a of p.alarms) {
     say(`Alarm (${a.kind}): ${a.fork}`);
     say(`    holds ${[...a.holdsRows.map((r) => `PR-${r}`), ...a.holdsCandidates].join(', ') || 'nothing unlaunched'}; ${a.stopgap ? `file a ${LIVE_HARM} stopgap issue (${a.stopgapWhy})` : `no stopgap (${a.stopgapWhy})`}`);
@@ -234,11 +245,13 @@ function plan(f: Facts, shape: BoardShape): string {
       parked: p.parked.map((x) => x.pr),
       wakes: f.wakes,
       notes: f.notes ?? [],
+      overCap: heldRows(p.findingsByRow),
     });
     say();
     say(`Idle children: ${stalls.length ? '' : 'none'}`);
     for (const s of stalls) {
       if (s.kind === 'ci-wait') say(` ${s.row} #${s.pr} — idle while its checks run: keep a check-in ~${CI_WAIT_CHECK_IN_MIN} min out`);
+      else if (s.heldBy) say(` ${s.row} #${s.pr} — stalled; the note is held: ${s.heldBy}`);
       else if (s.notedAt) say(` ${s.row} #${s.pr} — stalled; this head was noted at ${s.notedAt}, so nothing is sent again`);
       else {
         say(` ${s.row} #${s.pr} — stalled: send_message to ${s.session}:`);

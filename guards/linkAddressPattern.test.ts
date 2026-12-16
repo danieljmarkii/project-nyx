@@ -4,9 +4,9 @@
 // `lib/linkAddress.ts` owns `LINK_ADDRESS_PATTERN`. Every migration CHECK that
 // judges a link's address must carry that string verbatim with `~` (never
 // `~*`: case is spelled out in the pattern), so the field and the CHECK can
-// never drift apart. Today no migration holds one: PR-01
-// ([CUL-3179], `event_links.url`) lands the first and PR-07 ([CUL-3188],
-// `food_items.link_url`) the second. Each pending column is asserted EMPTY
+// never drift apart. PR-01 ([CUL-3179], migration 132, `event_links.url`)
+// landed the first; PR-07 ([CUL-3188], migration 133, `food_items.link_url`)
+// the second. A future pending column is asserted EMPTY
 // (C-32's mirror): the PR that adds the CHECK reds this guard and moves its
 // entry from PENDING to LANDED, so the rule is live from its first use.
 //
@@ -29,10 +29,10 @@ interface Column {
 }
 
 const PENDING: readonly Column[] = [
-  { table: "event_links", column: "url", issue: "CUL-3179 (PR-01)" },
 ];
 const LANDED: readonly Column[] = [
-  { table: "food_items", column: "link_url", issue: "CUL-3188 (PR-07)" },
+  { table: "event_links", column: "url", issue: "CUL-3179 (PR-01, migration 132)" },
+  { table: "food_items", column: "link_url", issue: "CUL-3188 (PR-07, migration 133)" },
 ];
 
 function migrations(): { file: string; sql: string }[] {
@@ -73,12 +73,13 @@ describe("one address pattern serves the field and the database", () => {
     expect(migrations().length).toBeGreaterThan(100);
   });
 
-  it.each(PENDING)(
-    "$table.$column has no address CHECK yet; $issue lands it and moves this entry to LANDED",
-    (col) => {
+  // A loop, not it.each: with nothing pending the list is empty, and it.each
+  // throws on an empty table.
+  it("every PENDING column has no address CHECK yet; its PR lands it and moves the entry to LANDED", () => {
+    for (const col of PENDING) {
       expect(regexChecks(col)).toEqual([]);
-    },
-  );
+    }
+  });
 
   it("every LANDED column checks with LINK_ADDRESS_PATTERN verbatim, under `~`, with the length cap", () => {
     for (const col of LANDED) {
@@ -96,7 +97,7 @@ describe("one address pattern serves the field and the database", () => {
   });
 
   it("the guard reads a CHECK, and an unreadable spelling fails (detector proof)", () => {
-    const col = PENDING[0];
+    const col: Column = { table: "event_links", column: "url", issue: "detector" };
     expect(checksIn(`CREATE TABLE event_links (url text CHECK (url ~ '${LINK_ADDRESS_PATTERN}'));`, col)).toEqual([
       { op: "~", literal: LINK_ADDRESS_PATTERN },
     ]);
