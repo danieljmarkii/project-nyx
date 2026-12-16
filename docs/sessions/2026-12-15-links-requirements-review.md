@@ -1,6 +1,7 @@
 # Links: the product team reviews the requirements before the build
 
 **Date:** 2026-12-15
+**One thing:** S1 L1 — Code, build, over the air: the link door is JavaScript and can ship dark now; the phone clip adds native code, so it waits for a store build · check: pending
 **Mode:** DISCOVERY, interactive with the PM. [CUL-3213](https://linear.app/projectnyx/issue/CUL-3213), project *Links: attach what Culprit can't hold*.
 
 ## What the PM asked
