@@ -332,6 +332,10 @@ export const SYNC_QUEUES: readonly SyncQueue[] = [
   // (`mealComponentsLandedSql`): 105's same-pet guard answers an unseen event with a
   // TERMINAL 23514.
   { table: 'meal_components', pendingSince: 'updated_at' },
+  // Links PR-02 (CUL-3180) — the clips and links on a log. LWW on updated_at (a title,
+  // a name and a removal each rewrite the row). PARENT-GATED: 132's guard answers an
+  // unseen log with a TERMINAL 23514, so a link added offline waits for its log.
+  { table: 'event_links', pendingSince: 'updated_at' },
   // Insert-only: no updated_at column exists (an attachment row is never edited
   // in place), so created_at is the honest and only age.
   { table: 'event_attachments', pendingSince: 'created_at' },
@@ -576,6 +580,10 @@ export const PARENT_GATED_QUEUES = {
   meal_components: [{ parent: 'events', column: 'event_id' }],
   weight_checks: [{ parent: 'events', column: 'event_id' }],
   looks: [{ parent: 'events', column: 'event_id' }],
+  // • event_links (Links PR-02, CUL-3180) → the log it is attached to. 132's guard reads the
+  //   log before anything else and answers an unseen one with a TERMINAL 23514, so a link
+  //   added to a log saved offline a moment earlier would be quarantined on its first try.
+  event_links: [{ parent: 'events', column: 'event_id' }],
 } as const satisfies Record<string, readonly { parent: string; column: string }[]>;
 export type ParentGatedQueue = keyof typeof PARENT_GATED_QUEUES;
 
@@ -833,4 +841,17 @@ export function quarantineCountSql(queues: readonly SyncQueue[] = SYNC_QUEUES): 
   return (
     'SELECT COUNT(*) AS count FROM (\n  ' + arms.join('\n  UNION ALL\n  ') + '\n)'
   );
+}
+
+/** The links drain's queue read (Links PR-02, CUL-3180), exported so a test replays the
+ *  shipped statement. Held behind its log (`parentLandedSql`). Ordered by event_id so a batch
+ *  takes 132's per-log FOR SHARE locks in one fixed order: two requests writing links on
+ *  several logs in opposite orders can otherwise deadlock (40P01, PR-01's note). Named
+ *  columns: never the phone-only local_uri / thumb_local_uri. */
+export function eventLinksPushQueueSql(): string {
+  return `SELECT id, event_id, pet_id, source, url, title, label, site_name, kind, preview_status,
+                 duration_s, device_kind, holder_id, updated_at, deleted_at
+            FROM event_links WHERE synced = 0 AND ${NOT_QUARANTINED_SQL}
+             AND ${parentLandedSql('event_links')}
+           ORDER BY event_id ASC, id ASC LIMIT 100`;
 }

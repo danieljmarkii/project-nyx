@@ -379,6 +379,14 @@ export const LOCAL_WIPE_TABLES = [
   // animal vomited and had, or had not, eaten since a stated hour. A dated clinical fact
   // about the pet; it must not survive a sign-out onto someone else's phone.
   'intake_checks',
+  // Links PR-02 (CUL-3180) event_links — the clips and links on a log. It names its log
+  // (no local FK, see localSchema.ts), so it leads 'events' under children-before-parents.
+  //
+  // A TRUST & SAFETY REQUIREMENT, not bookkeeping: a link's address can be a key to a
+  // video of the animal, and a label is the owner's own words. It must not survive a
+  // sign-out onto someone else's phone. Wiped whatever the links flag says (GAP-16).
+  // The clip FILES under documentDirectory/clips/ are PR-13's wipe, not this list's.
+  'event_links',
   'events',
   // B-478 vet_documents — the Vet Files library. No local FK is declared on
   // vet_visit_id (see localSchema.ts for why), so nothing would throw on a
