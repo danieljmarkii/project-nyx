@@ -30,9 +30,10 @@ interface Column {
 
 const PENDING: readonly Column[] = [
   { table: "event_links", column: "url", issue: "CUL-3179 (PR-01)" },
+];
+const LANDED: readonly Column[] = [
   { table: "food_items", column: "link_url", issue: "CUL-3188 (PR-07)" },
 ];
-const LANDED: readonly Column[] = [];
 
 function migrations(): { file: string; sql: string }[] {
   return fs
