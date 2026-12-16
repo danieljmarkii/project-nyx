@@ -108,11 +108,17 @@
 --     and the server holds nothing for it, so nothing is left behind.
 --   * A restored log does not restore its links: removed stays removed. No
 --     surface restores a log today (lib/undoLog.ts is a one-way reversal).
---   * A new link and its log's removal, at once: closed. The guard's INSERT arm
---     locks the log (FOR SHARE) before it asks whether the log is removed, so
---     one waits for the other (scripts/probes/event-links-132/race.sh, both
---     orders). An UPDATE to a live link racing its log's removal is covered by
---     §3's sweep, which waits on that link's row lock and re-checks it.
+--   * A new link and its log's removal, at once: closed for one log, in both
+--     orders and through the upsert. The guard's INSERT arm locks the log
+--     (FOR SHARE) before it asks whether the log is removed, so one waits for
+--     the other (scripts/probes/event-links-132/race.sh). An UPDATE to a live
+--     link racing its log's removal is covered by §3's sweep, which waits on
+--     that link's row lock and re-checks it. The lock's cost, stated: one
+--     request writing links on two or more logs while another removes or edits
+--     those logs in the reverse order can deadlock (40P01). One side rolls
+--     back whole, nothing is left half written, and the retry lands correctly
+--     (removed, if its log is gone). A plain edit of a log also waits for a
+--     link insert on it, for that one request.
 --   * The address check is a shape, not a destination: a well-formed address
 --     to any host is accepted. The shared pattern refuses space, tab, CR and LF
 --     but not other control characters, Unicode spaces, invisible formatting
