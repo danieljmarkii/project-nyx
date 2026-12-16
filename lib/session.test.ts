@@ -75,7 +75,10 @@ jest.mock('./supabase', () => {
   };
 });
 
-import { wipeLocalSession, flushForSignOut, unsentSignOutWarning, clipWipeForSignOut } from './session';
+import {
+  wipeLocalSession, flushForSignOut, unsentSignOutWarning, clipWipeForSignOut,
+  confirmClipLossForNextSignOut, consumeClipLossConfirmation, withdrawClipLossConfirmation,
+} from './session';
 import { notifySignedOut, flushPendingForSignOut } from './sync';
 import { clearLocalData, getSyncStatus } from './db';
 import * as fence from './signOutWriteFence';
@@ -949,17 +952,28 @@ describe('phone clips at sign-out', () => {
     );
   });
 
-  it('the decision: a chosen sign-out or a deletion purges; any other holds for the account', () => {
-    expect(clipWipeForSignOut({ deliberateSignOut: true, justDeletedAccount: false, userId: 'u' }))
-      .toEqual({ kind: 'purge' });
-    expect(clipWipeForSignOut({ deliberateSignOut: false, justDeletedAccount: true, userId: 'u' }))
-      .toEqual({ kind: 'purge' });
-    expect(clipWipeForSignOut({ deliberateSignOut: true, justDeletedAccount: true, userId: null }))
-      .toEqual({ kind: 'purge' });
-    expect(clipWipeForSignOut({ deliberateSignOut: false, justDeletedAccount: false, userId: 'u' }))
-      .toEqual({ kind: 'hold', userId: 'u' });
-    expect(clipWipeForSignOut({ deliberateSignOut: false, justDeletedAccount: false, userId: null }))
-      .toEqual({ kind: 'hold', userId: null });
+  it('the decision: a deletion, or a chosen sign-out past the count, purges; any other holds', () => {
+    const d = (deliberateSignOut: boolean, justDeletedAccount: boolean, clipLossConfirmed: boolean, userId: string | null) =>
+      clipWipeForSignOut({ deliberateSignOut, justDeletedAccount, clipLossConfirmed, userId });
+    expect(d(true, false, true, 'u')).toEqual({ kind: 'purge' });
+    expect(d(false, true, false, 'u')).toEqual({ kind: 'purge' });
+    expect(d(true, true, false, null)).toEqual({ kind: 'purge' });
+    // The confirm screen's account switch: deliberate, but no count was shown.
+    expect(d(true, false, false, 'u')).toEqual({ kind: 'hold', userId: 'u' });
+    // A refresh failure, an eviction: never chosen.
+    expect(d(false, false, false, 'u')).toEqual({ kind: 'hold', userId: 'u' });
+    expect(d(false, false, true, 'u')).toEqual({ kind: 'hold', userId: 'u' });
+    expect(d(false, false, false, null)).toEqual({ kind: 'hold', userId: null });
+  });
+
+  it('the confirmation is read once and never carries to a later sign-out', () => {
+    expect(consumeClipLossConfirmation()).toBe(false);
+    confirmClipLossForNextSignOut();
+    expect(consumeClipLossConfirmation()).toBe(true);
+    expect(consumeClipLossConfirmation()).toBe(false);
+    confirmClipLossForNextSignOut();
+    withdrawClipLossConfirmation();
+    expect(consumeClipLossConfirmation()).toBe(false);
   });
 
   it('with a report copy waiting too, both are named', () => {

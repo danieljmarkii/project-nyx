@@ -76,7 +76,9 @@ export const PRINT_DIR = 'Print';
 // whole folder goes. The one reader left at that moment is a row whose `local_uri` fell
 // back to the picker's own path when `persistCapture` could not copy it, and the same
 // wipe deletes that row.
-export const PICKER_CACHE_DIRS = ['ImagePicker', 'ImageManipulator', 'DocumentPicker'] as const;
+// Links PR-13: expo-video-thumbnails (`VideoThumbnails/`) writes each clip's thumbnail frame there
+// before lib/phoneClips.ts moves it into clips/; a save cut off between the two leaves a frame.
+export const PICKER_CACHE_DIRS = ['ImagePicker', 'ImageManipulator', 'DocumentPicker', 'VideoThumbnails'] as const;
 
 // Builds before CUL-1045 wrote the clinic-named report copy into the cache ROOT, which
 // no wipe reached, so those files outlive the fix on every device that shared a report

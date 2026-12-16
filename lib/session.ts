@@ -266,17 +266,42 @@ export interface WipeOptions {
   clips: ClipWipe;
 }
 
+// Set by Settings' sign-out once the owner has seen the clip count (or there was none to
+// show), consumed by the SIGNED_OUT handler. A deliberate sign-out that did not pass through it
+// (the confirm screen's account switch, which names no count) holds the clips instead of
+// purging them: the next account's sign-in purges them anyway (C2), and the same account
+// coming back keeps them. Criterion 17: a purge the owner chose is a purge they were told about.
+let clipLossConfirmed = false;
+
+/** Settings: the owner passed the clip count (or nothing was kept) and chose to sign out. */
+export function confirmClipLossForNextSignOut(): void {
+  clipLossConfirmed = true;
+}
+
+/** Settings: the sign-out failed, so the confirmation must not carry to a later one. */
+export function withdrawClipLossConfirmation(): void {
+  clipLossConfirmed = false;
+}
+
+/** The SIGNED_OUT handler reads it once; it never carries to the next sign-out. */
+export function consumeClipLossConfirmation(): boolean {
+  const was = clipLossConfirmed;
+  clipLossConfirmed = false;
+  return was;
+}
+
 /**
- * The SIGNED_OUT handler's clip decision (C2, T-12, criterion 17), here so it is tested: a
- * sign-out the owner chose, or an account deletion, purges; any other sign-out holds the clips
- * for the account that was signed in.
+ * The SIGNED_OUT handler's clip decision (C2, T-12, criterion 17), here so it is tested: an
+ * account deletion purges, and so does a deliberate sign-out the owner confirmed past the clip
+ * count; every other sign-out holds the clips for the account that was signed in.
  */
 export function clipWipeForSignOut(state: {
   deliberateSignOut: boolean;
   justDeletedAccount: boolean;
+  clipLossConfirmed: boolean;
   userId: string | null;
 }): ClipWipe {
-  return state.deliberateSignOut || state.justDeletedAccount
+  return state.justDeletedAccount || (state.deliberateSignOut && state.clipLossConfirmed)
     ? { kind: 'purge' }
     : { kind: 'hold', userId: state.userId };
 }
