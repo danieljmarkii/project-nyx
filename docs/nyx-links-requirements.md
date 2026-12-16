@@ -1,6 +1,6 @@
 # Clips and links: attach what a photo can't show — Requirements
 
-**Version:** 1.4 · the PM's picks at the build-ready round (PR-12): the five visual choices, the History edit, and six calls from the light critique of the phone clip frames | **Last Updated:** 2026-12-16
+**Version:** 1.5 · the holder id is once per install and account (C7, from migration 132's privacy review); 1.4 · the PM's picks at the build-ready round (PR-12): the five visual choices, the History edit, and six calls from the light critique of the phone clip frames | **Last Updated:** 2026-12-16
 **Project:** Linear, *Links: attach what Culprit can't hold* (alias *Links*). Discovery: [CUL-3178](https://linear.app/projectnyx/issue/CUL-3178). Review: [CUL-3213](https://linear.app/projectnyx/issue/CUL-3213).
 **Design authority:** `docs/culprit-links-mockups.html`, round 5, **build ready**, published at https://claude.ai/artifact/5cd9yVNsy5u4E9JYuX5Dgw. It is the authority for every screen row; the repo file wins on divergence. Rounds 3 and 4 are in git at `f4beefd8c`; the options the PM did not take are at `d3f28d40f`.
 **Evidence:** the product team's review, `docs/links-critique-2026-12.md` (🧊; its ids, BRK / GAP / WBC / G, are cited inline); owner panels 1 and 2, `docs/links-panel-1-2026-12.md` and `docs/links-panel-2-2026-12.md`; the competitive sweep, `docs/research/2026-12-links-competitive-sweep.md`; the video discovery of 2026-09-10 on [CUL-507](https://linear.app/projectnyx/issue/CUL-507).
@@ -46,6 +46,7 @@
 | **C4** | **A phone clip says *Only on this iPhone*,** and its menu adds *It isn't saved to your account.* | 2026-12-16. |
 | **C5** | **No glyph tile beside a clip's name under a thumbnail;** a neutral glyph tile only where there is no thumbnail. | 2026-12-16. |
 | **C6** | **The player's caption carries the clip's display name**, as the card does. A persona conflict (Trust and Safety preferred the owner's own name only), ruled A. | 2026-12-16. |
+| **C7** | **The holder id is once per install and account** (§7.1), so two accounts signed in on one phone never share an id and are never tied to one device. A test in the row that makes it proves it comes from a cryptographic random source. [CUL-3238](https://linear.app/projectnyx/issue/CUL-3238). | 2026-12-16. |
 | **Delight** | Of the four moments ruled in on 2026-12-14: the card that develops and the tick stand; the return chip is replaced by D-V2; Share to Culprit moves up. | 2026-12-14, amended 2026-12-16. |
 
 ### 0.3 Team defaults the PM let stand (2026-12-16)
@@ -265,7 +266,7 @@ A request that times out or is killed resolves to `none`. *The card develops* (�
 
 ### 7.1 `event_links` (PR-01)
 
-One row per item: `id`, `event_id` → `events` (cascade), `pet_id` → `pets` (cascade), `source` (`link` · `device`), `url`, `title`, `site_name`, `kind` (`video` · `page` · `unknown`), `preview_status` (`ok` · `private` · `none` · `pending`), `label` (80 characters), `duration_s`, `device_kind` (`iPhone` · `iPad` · `Android`, T-15), `holder_id` (C1: an opaque random id made once per install, never derived from the device or its name; null for a link; the holding install clears it when its file goes), `created_at`, `updated_at`, `deleted_at`.
+One row per item: `id`, `event_id` → `events` (cascade), `pet_id` → `pets` (cascade), `source` (`link` · `device`), `url`, `title`, `site_name`, `kind` (`video` · `page` · `unknown`), `preview_status` (`ok` · `private` · `none` · `pending`), `label` (80 characters), `duration_s`, `device_kind` (`iPhone` · `iPad` · `Android`, T-15), `holder_id` (C1, C7: an opaque random version-4 id made once per install **and account**, kept keyed by the user id and made fresh on an account switch, never derived from the device, its name or the account; named only when the row is made; null for a link; the holding install clears it when its file goes, and the server on removal), `created_at`, `updated_at`, `deleted_at`.
 
 - **CHECKs.** `source = 'link'`: `url` is present exactly when `deleted_at` is null (a biconditional), and matches the address pattern of §3.2. `source = 'device'`: `url`, `title` and `site_name` are always null.
 - **RLS:** the owner of `pet_id`, every verb; default deny.

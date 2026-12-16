@@ -151,8 +151,9 @@
 --     named only when the row is made and frozen but for clearing (the guard). Deleting the app cannot clear
 --     it: a marker can still name an install that is gone, and its card offers
 --     Remove (the C1 residual, CUL-3232). Backups keep it until they age out,
---     as they keep a removed address (BKL-1). Whether one id may span two
---     accounts on one install is the PM's ruling (filed on CUL-3179).
+--     as they keep a removed address (BKL-1). One id never spans two accounts
+--     on one install: it is made per install and account (C7, CUL-3238), a
+--     rule the phone keeps and this file cannot see.
 --   * Backups hold a removed address until they age out (BKL-1).
 --   * A hard DELETE: no role but the cascades holds the verb (§4).
 --
@@ -239,7 +240,7 @@ COMMENT ON COLUMN public.event_links.title IS
 COMMENT ON COLUMN public.event_links.label IS
   'The owner''s own name for the item, at most 80 characters, optional and never asked for (D-L5).';
 COMMENT ON COLUMN public.event_links.holder_id IS
-  'C1 (PM, 2026-12-16; CUL-3232): which install holds a phone clip''s file, as an opaque random id made once per install, never derived from the device, its name or the account. NULL on every link, and once the holding install''s file goes (that install clears it; the server clears it on removal). Lets a card say "On your other iPhone" only when a live install other than this one is named.';
+  'C1 (PM, 2026-12-16; CUL-3232): which install holds a phone clip''s file, as an opaque random version-4 id made once per install and account (C7, CUL-3238), never derived from the device, its name or the account. NULL on every link, and once the holding install''s file goes (that install clears it; the server clears it on removal). Lets a card say "On your other iPhone" only when a live install other than this one is named.';
 COMMENT ON COLUMN public.event_links.device_kind IS
   'Which kind of device holds a phone clip: iPhone, iPad or Android. Never the device''s given name, which often holds the owner''s (T-15).';
 
