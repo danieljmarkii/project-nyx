@@ -313,3 +313,21 @@ Every finding as its lens filed it, with the verifier's verdict. QA-5 is one row
 - O1: ENG-1 = DES-9 = QA-9.
 - O2: DATA-8 = SAM-8 = QA-11.
 - O3: ENG-9 = DES-10 = QA-10 = QA-5.13.
+
+---
+
+## §R · Rulings, added 2026-12-16
+
+Added at the foot; nothing above is edited. The header's "the spec not yet edited" was true on 2026-12-15. Spec v1.2 (2026-12-16) now carries what follows.
+
+| Brief | PM ruling (2026-12-16) | Where it landed |
+|---|---|---|
+| S-1 | One TestFlight build. The PM QAs it when it is live | Spec §7.1: the switch sits on the `testflight` profile only; `production` carries no phrases until the PM flips it. Unseats the mechanism of D6 (a) |
+| S-2 | Siri may ask as many questions as it needs to get it right | Spec §3: one closed question per unknown. Unseats "asks once" in D2 and D7 |
+| S-3 | (c) No voice warnings | Spec §5.1: the vomit answer is a confirmation only; the record is written like an in-app vomit so Home's safety band carries it |
+| S-4 | (b) Voice records the dose whatever the strip withholds | Spec §3.3. Dr. Chen's dissent above stays on record |
+| S-5 | (a) The team's recommendation: no follow ups on next open | Spec §0.1. Catch up parked as CUL-3219 |
+| S-6 | Not ruled; the brief did not read. Re-asked in plain words | Spec §9 holds the team's proposal as open |
+| S-7 | The team's order | Spec §10: nine rows. PR-03b folded into the spike; PR-03f (CUL-3217) and PR-03g (CUL-3218) added |
+
+Team fixes T-1 to T-22 are applied in spec v1.2. The PM read S-3 and S-4 as over-optimization for a beta; the team takes that as the bar for later briefs on this track.
