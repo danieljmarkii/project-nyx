@@ -28,7 +28,10 @@
 -- to NULL. The server then empties the other four itself
 -- (trg_food_items_zz_link_scrub), whatever the client sent, so a Remove that
 -- names only link_url, or a stale write carrying an old title, lands clean
--- and is never refused (a refusal would wedge the food's push). The
+-- and is never refused (a refusal would wedge the food's push). Replace is a
+-- removal of the old page too: when the address changes, a title or site name
+-- equal to the stored one is emptied, and a write that moves the address but
+-- keeps the old date gets the host card (`none`) dated now. The
 -- food_items_link_needs_address CHECK backs the trigger up: no title, site,
 -- status or date is ever stored without an address, whichever role wrote it
 -- and whatever trigger is off.
@@ -123,6 +126,23 @@ BEGIN
     NEW.link_site_name      := NULL;
     NEW.link_preview_status := NULL;
     NEW.link_added_at       := NULL;
+  ELSIF TG_OP = 'UPDATE' AND NEW.link_url IS DISTINCT FROM OLD.link_url THEN
+    -- Replace: the old page's title and site leave with its address (D-L4).
+    -- A value equal to the stored one came from the old page, or is the same
+    -- text again; either way dropping it costs only the host card.
+    IF NEW.link_title IS NOT DISTINCT FROM OLD.link_title THEN
+      NEW.link_title := NULL;
+    END IF;
+    IF NEW.link_site_name IS NOT DISTINCT FROM OLD.link_site_name THEN
+      NEW.link_site_name := NULL;
+    END IF;
+    -- A Replace resets the date (§7.4). A write that moved the address but
+    -- kept the old date did not carry a preview for the new page: the host
+    -- card, dated now.
+    IF NEW.link_added_at IS NOT DISTINCT FROM OLD.link_added_at THEN
+      NEW.link_preview_status := 'none';
+      NEW.link_added_at       := now();
+    END IF;
   END IF;
   RETURN NEW;
 END;
@@ -133,7 +153,7 @@ REVOKE ALL ON FUNCTION public.food_items_link_scrub() FROM anon;
 REVOKE ALL ON FUNCTION public.food_items_link_scrub() FROM authenticated;
 
 COMMENT ON FUNCTION public.food_items_link_scrub() IS
-  'CUL-3188 (133), D-L4: BEFORE INSERT OR UPDATE on food_items, last. With link_url NULL, empties link_title, link_site_name, link_preview_status and link_added_at, whatever the client sent; never refuses. The food_items_link_needs_address CHECK backs it up.';
+  'CUL-3188 (133), D-L4: BEFORE INSERT OR UPDATE on food_items, last. With link_url NULL, empties link_title, link_site_name, link_preview_status and link_added_at, whatever the client sent. On an UPDATE that changes link_url, empties a title or site name equal to the stored one, and when link_added_at is unchanged sets the status to none and the date to now(). Never refuses. The food_items_link_needs_address CHECK backs up the first rule.';
 
 CREATE TRIGGER trg_food_items_zz_link_scrub
   BEFORE INSERT OR UPDATE ON public.food_items

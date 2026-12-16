@@ -133,9 +133,19 @@ SELECT probe('R4 with the trigger off, the CHECK still refuses a title without a
              'ALTER TABLE public.food_items DISABLE TRIGGER trg_food_items_zz_link_scrub; UPDATE public.food_items SET link_url = NULL WHERE id = ' || quote_literal('aaaaaaaa-f00d-4000-8000-0000000000fa'), NULL, '23514');
 SELECT probe('R5 a server write (service_role) is scrubbed the same', 'service_role', NULL,
              'UPDATE public.food_items SET link_url = NULL WHERE id = ' || quote_literal('aaaaaaaa-f00d-4000-8000-0000000000fa'), :CHK_FIVE, '-|-|-|-|-');
-SELECT probe('R6 Replace keeps the new address and date', 'authenticated', :A,
+SELECT probe('R6 Replace that leaves the site unsent drops the old page''s site', 'authenticated', :A,
              'UPDATE public.food_items SET link_url = ''https://example.com/new'', link_title = NULL, link_preview_status = ''pending'', link_added_at = ''2026-12-17T00:00:00Z'' WHERE id = ' || quote_literal('aaaaaaaa-f00d-4000-8000-0000000000fa'),
-             :CHK_FIVE, 'https://example.com/new|-|Shop|pending|2026-12-17 00:00:00+00');
+             :CHK_FIVE, 'https://example.com/new|-|-|pending|2026-12-17 00:00:00+00');
+SELECT probe('R9 Replace with the new page''s preview keeps it', 'authenticated', :A,
+             'UPDATE public.food_items SET link_url = ''https://example.com/new'', link_title = ''New page'', link_site_name = ''New'', link_preview_status = ''ok'', link_added_at = ''2026-12-17T00:00:00Z'' WHERE id = ' || quote_literal('aaaaaaaa-f00d-4000-8000-0000000000fa'),
+             :CHK_FIVE, 'https://example.com/new|New page|New|ok|2026-12-17 00:00:00+00');
+SELECT probe('R10 an address-only Replace leaves nothing of the old page and is dated anew', 'authenticated', :A,
+             'UPDATE public.food_items SET link_url = ''https://example.com/new'' WHERE id = ' || quote_literal('aaaaaaaa-f00d-4000-8000-0000000000fa'),
+             'SELECT concat_ws(''|'', link_url, coalesce(link_title, ''-''), coalesce(link_site_name, ''-''), link_preview_status, (link_added_at > ''2026-12-16T12:00:00Z'')::text) FROM public.food_items WHERE id = ''aaaaaaaa-f00d-4000-8000-0000000000fa''',
+             'https://example.com/new|-|-|none|true');
+SELECT probe('R11 a write that keeps the address keeps its preview', 'authenticated', :A,
+             'UPDATE public.food_items SET link_url = ''https://shop.example/dp/secret-a'', brand = ''Acme'' WHERE id = ' || quote_literal('aaaaaaaa-f00d-4000-8000-0000000000fa'),
+             :CHK_FIVE, 'https://shop.example/dp/secret-a|Acme Duck|Shop|ok|2026-12-16 12:00:00+00');
 SELECT probe('R7 archiving a food keeps its link', 'authenticated', :A,
              'UPDATE public.food_items SET archived_at = now() WHERE id = ' || quote_literal('aaaaaaaa-f00d-4000-8000-0000000000fa'), :CHK_URL, 'https://shop.example/dp/secret-a');
 SELECT probe('R8 an older build''s write that names no link column leaves the link', 'authenticated', :A,
