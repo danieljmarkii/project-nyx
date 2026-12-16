@@ -45,18 +45,26 @@ function migrations(): { file: string; sql: string }[] {
     }));
 }
 
-/** Every regex test `<column> ~ '…'` / `~*` in a migration that names the table. */
-function regexChecks(
-  col: Column,
-): { file: string; op: string; literal: string }[] {
-  const out: { file: string; op: string; literal: string }[] = [];
-  const re = new RegExp(`\\b${col.column}\\s*(~\\*?)\\s*'((?:[^']|'')*)'`, "g");
-  for (const { file, sql } of migrations()) {
-    if (!new RegExp(`\\b${col.table}\\b`).test(sql)) continue;
-    for (const m of sql.matchAll(re))
-      out.push({ file, op: m[1], literal: m[2].replace(/''/g, "'") });
+/** Every regex test on the column in one migration's SQL, when it names the table. */
+function checksIn(sql: string, col: Column): { op: string; literal: string }[] {
+  if (!new RegExp(`\\b${col.table}\\b`).test(sql)) return [];
+  // A plain '…' literal is read and compared. Any other spelling after the
+  // operator (E'…', $$…$$, a function call) cannot be read here, so it is
+  // recorded as unreadable and fails the comparison rather than passing unseen.
+  const out: { op: string; literal: string }[] = [];
+  const re = new RegExp(`\\b${col.column}\\s*(~\\*?)\\s*(\\S)`, "g");
+  for (const m of sql.matchAll(re)) {
+    const start = (m.index ?? 0) + m[0].length - 1;
+    const plain = /^'((?:[^']|'')*)'/.exec(sql.slice(start));
+    const literal = plain ? plain[1].replace(/''/g, "'") : `<unreadable: ${sql.slice(start, start + 12)}>`;
+    out.push({ op: m[1], literal });
   }
   return out;
+}
+
+/** Every regex test on the column across the migrations. */
+function regexChecks(col: Column): { file: string; op: string; literal: string }[] {
+  return migrations().flatMap(({ file, sql }) => checksIn(sql, col).map((c) => ({ file, ...c })));
 }
 
 describe("one address pattern serves the field and the database", () => {
@@ -86,11 +94,19 @@ describe("one address pattern serves the field and the database", () => {
     }
   });
 
-  it("the guard finds a CHECK that drifts (detector proof)", () => {
-    const re = new RegExp(`\\burl\\s*(~\\*?)\\s*'((?:[^']|'')*)'`);
-    const m = re.exec(`CHECK (url ~* '^https?://')`);
-    expect(m?.[1]).toBe("~*");
-    expect(m?.[2]).not.toBe(LINK_ADDRESS_PATTERN);
+  it("the guard reads a CHECK, and an unreadable spelling fails (detector proof)", () => {
+    const col = PENDING[0];
+    expect(checksIn(`CREATE TABLE event_links (url text CHECK (url ~ '${LINK_ADDRESS_PATTERN}'));`, col)).toEqual([
+      { op: "~", literal: LINK_ADDRESS_PATTERN },
+    ]);
+    expect(checksIn(`CREATE TABLE event_links (url text CHECK (url ~* '^https?://'));`, col)).toEqual([
+      { op: "~*", literal: "^https?://" },
+    ]);
+    const escaped = checksIn(`ALTER TABLE event_links ADD CHECK (url ~ E'^https?://');`, col);
+    expect(escaped).toHaveLength(1);
+    expect(escaped[0].literal).not.toBe(LINK_ADDRESS_PATTERN);
+    expect(checksIn(`CHECK (url ~ $p$^https$p$)`, { ...col, table: "CHECK" })[0].literal).toMatch(/^<unreadable/);
+    expect(checksIn(`CREATE TABLE pets (url text CHECK (url ~ 'x'));`, col)).toEqual([]);
   });
 });
 

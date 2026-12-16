@@ -155,3 +155,13 @@ describe('linkCardFields', () => {
     expect(linkCardFields('javascript:alert(1)')).toBeNull();
   });
 });
+
+describe('interstitials', () => {
+  it.each(['Just a moment...', 'Access denied', 'Attention Required! | Cloudflare', 'Before you continue to YouTube', '404 Not Found', 'Verify you are human'])(
+    '%s never titles a card',
+    (title) => {
+      const addr = 'https://www.example.com/a';
+      expect(readPage(addr, { address: addr, status: 200, contentType: 'text/html', body: `<title>${title}</title>` }).status).toBe('none');
+    },
+  );
+});

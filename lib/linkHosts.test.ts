@@ -87,3 +87,11 @@ describe('kindFromAddress', () => {
     expect(kindFromAddress(address)).toBe(kind);
   });
 });
+
+describe('a generic host name', () => {
+  it('drops bidi and invisible characters, so it cannot draw as another name', () => {
+    expect(linkHostFor('https://‮drive.google.com/x')?.name).toBe('drive.google.com');
+    expect(linkHostFor('https://‮drive.google.com/x')?.mark).toBe(GENERIC_MARK);
+    expect(linkHostFor('https://ex​ample.com/x')?.name).toBe('example.com');
+  });
+});

@@ -96,6 +96,10 @@ export function readPage(original: string, answer: PageAnswer): LinkPreview {
   const docTitle = readTitleTag(body);
   if (isSignInShell(body, meta, docTitle)) return privateLink(original);
 
+  if ([meta['og:title'], docTitle].some((t) => typeof t === 'string' && INTERSTITIAL_RE.test(collapse(t)))) {
+    return none(original);
+  }
+
   const rawTitle = meta['og:title'] ?? (host.ogTitleOnly ? null : docTitle);
   const titleText = rawTitle === null ? null : cleanTitle(rawTitle, host);
   if (titleText !== null && isShellTitle(titleText, host)) return none(original);
@@ -106,8 +110,11 @@ export function readPage(original: string, answer: PageAnswer): LinkPreview {
   const imageRaw = meta['og:image:secure_url'] ?? meta['og:image'] ?? null;
   const imageUrl = imageRaw ? readableImage(imageRaw, answer.address) : null;
   if (titleText === null && imageUrl === null) return none(original);
+  // A file host's page with no file title is its own chrome (a logo on a shell),
+  // never a preview of the clip.
+  if (host.ogTitleOnly && titleText === null) return none(original);
 
-  return { status: 'ok', title: titleText, imageUrl, kind: kindOf(original, meta, titleText) };
+  return { status: 'ok', title: titleText, imageUrl, kind: kindOf(original, host, meta, titleText) };
 }
 
 /** The public oEmbed endpoint for a YouTube or Vimeo video address; null for any other. */
@@ -177,6 +184,11 @@ function readTitleTag(html: string): string | null {
   return m ? decodeEntities(m[1].replace(/<[^>]*>/g, '')) : null;
 }
 
+// Pages any host can serve in place of the one asked for: a bot check, a block,
+// a consent wall, an error. None of them titles a card.
+const INTERSTITIAL_RE =
+  /^(just a moment|attention required|access denied|forbidden|before you continue|verify (that )?you are (a )?human|are you a robot|one more step|checking your browser|(403|404|410|429|500|502|503)\b|page not found|not found|error\b|too many requests)/i;
+
 const SIGN_IN_TITLE_RE = /^(sign[ -]?in|log[ -]?in)\b|\b(sign[ -]?in|log[ -]?in)$/i;
 
 function isSignInShell(html: string, meta: Record<string, string>, docTitle: string | null): boolean {
@@ -236,12 +248,13 @@ function readableImage(raw: string, base: string): string | null {
   return resolved !== null && isReadableAddress(resolved) ? resolved : null;
 }
 
-function kindOf(original: string, meta: Record<string, string>, title: string | null): LinkKind {
+function kindOf(original: string, host: LinkHost, meta: Record<string, string>, title: string | null): LinkKind {
   const fromAddress = kindFromAddress(original);
   if (fromAddress === 'video') return 'video';
   const type = (meta['og:type'] ?? '').toLowerCase();
   if (type.startsWith('video') || meta['og:video'] || meta['og:video:url']) return 'video';
-  if (title !== null && isVideoFileName(title)) return 'video';
+  // Only a file host's title is a file's own name; on any other page it is just words.
+  if (host.ogTitleOnly && title !== null && isVideoFileName(title)) return 'video';
   return type ? 'page' : 'unknown';
 }
 

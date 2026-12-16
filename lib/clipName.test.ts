@@ -73,3 +73,10 @@ describe('isFileNameTitle', () => {
     expect(isFileNameTitle(title)).toBe(ok);
   });
 });
+
+describe('T-14 on a page that is not a file host', () => {
+  it('never lets a file-shaped page title stand as the name', () => {
+    expect(clipDisplayName(link({ address: 'https://www.example.com/a', title: 'Call 555 now.jpg' }))).toEqual({ text: 'example.com link', from: 'fallback' });
+    expect(clipDisplayName(link({ address: 'https://youtu.be/dQw4w9WgXcQ', title: 'IMG_1.MOV', kind: 'video' })).from).toBe('fallback');
+  });
+});

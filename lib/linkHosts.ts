@@ -127,8 +127,12 @@ function hostMatches(host: string, domain: string): boolean {
 /** The tile every unlisted host draws. */
 export const GENERIC_MARK = '↗';
 
+// Control, bidi and invisible format characters: a host name drawn with one of
+// these can read as another host's name ("\u202Edrive.google.com").
+const UNSHOWABLE_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+
 function genericHost(host: string): LinkHost {
-  const bare = host.replace(/^www\./, '');
+  const bare = host.replace(UNSHOWABLE_RE, '').replace(/^www\./, '');
   return {
     id: 'web',
     name: bare,

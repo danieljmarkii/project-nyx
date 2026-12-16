@@ -36,7 +36,7 @@ export interface ClipName {
 /** How much of the note's first line the name carries before it is cut. */
 export const NOTE_OPENING_MAX = 40;
 
-const MEDIA_FILE_RE = /^[^/\\:*?"<>|\r\n]{1,120}\.(mov|mp4|m4v|avi|mkv|webm|3gp|hevc|mts|jpe?g|png|heic|gif)$/i;
+const MEDIA_FILE_RE = /^[^/\\:*?"<>|\r\n]{1,80}\.(mov|mp4|m4v|avi|mkv|webm|3gp|hevc|mts|jpe?g|png|heic|gif)$/i;
 const VIDEO_FILE_RE = /\.(mov|mp4|m4v|avi|mkv|webm|3gp|hevc|mts)$/i;
 
 /** Whether a title is a file's own name (`IMG_4821.MOV`), the only fetched title that may name a card. */
@@ -70,10 +70,12 @@ export function clipDisplayName(input: ClipNameInput): ClipName {
 
   if (input.source === 'device') return { text: 'Video', from: 'fallback' };
 
-  const title = input.title?.trim();
-  if (title && isFileNameTitle(title)) return { text: title, from: 'file_name' };
-
+  // Only a file host's title is the file's own name. Anywhere else a title shaped
+  // like one ("Call 555 now.jpg") is a stranger's page title, and T-14 holds.
   const host = input.address ? linkHostFor(input.address) : null;
+  const title = input.title?.trim();
+  if (title && host?.ogTitleOnly && isFileNameTitle(title)) return { text: title, from: 'file_name' };
+
   const hostName = host?.name ?? 'Web';
   return { text: `${hostName} ${input.kind === 'video' ? 'video' : 'link'}`, from: 'fallback' };
 }

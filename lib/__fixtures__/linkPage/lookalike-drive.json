@@ -1,7 +1,7 @@
 {
   "name": "lookalike-drive",
   "provenance": "synthetic",
-  "note": "A look-alike host draws the generic tile and its real host, never Drive's mark, whatever the page claims.",
+  "note": "A look-alike host draws the generic tile and its real host, never Drive's mark, whatever the page claims. A file-name title on a non-file host proves nothing, so the kind stays unknown.",
   "address": "https://drive.google.com.evil.example/file/d/1abc/view",
   "read": "page",
   "expect": {
@@ -10,7 +10,7 @@
     "previewStatus": "ok",
     "title": "IMG_4821.MOV",
     "imageUrl": null,
-    "kind": "video"
+    "kind": "unknown"
   },
   "answers": [
     {

@@ -145,3 +145,53 @@ describe('resolveRedirect', () => {
     expect(resolveRedirect('https://user@b.example.com/x', from)).toBeNull();
   });
 });
+
+// The code review's probes (PR-03a), each pinned.
+describe('review probes', () => {
+  it.each([
+    'https://%31%32%37.0.0.1/',
+    'https://１２７.0.0.1/',
+    'https://127.1/',
+    'https://metadata.google.internal/',
+    'https://router.home/',
+    'https://1.0.0.127.in-addr.arpa/',
+    'https://a..example.com/',
+  ])('the reader never requests %s', (address) => {
+    expect(isReadableAddress(address)).toBe(false);
+  });
+
+  it('keeps a punycode host readable', () => {
+    expect(isReadableAddress('https://xn--bcher-kva.example/a')).toBe(true);
+  });
+
+  it.each([
+    'https://a.com\u0000/x',
+    'https://a.com/\u000bx',
+    'https://a.com/\u007f',
+    'https://a.com/\ud800x',
+    'https://a.com/x\udc00',
+  ])('the database rule refuses a control character or lone surrogate in %j', (address) => {
+    expect(matchesLinkAddressRule(address)).toBe(false);
+    expect(checkLinkAddress(address).ok).toBe(false);
+  });
+
+  it('keeps a real emoji in a path', () => {
+    expect(matchesLinkAddressRule('https://a.com/🐈')).toBe(true);
+  });
+
+  it('reads a bare host with a scheme in its query as a bare host', () => {
+    expect(checkLinkAddress('foo.com/?u=http://x')).toEqual({ ok: true, address: 'https://foo.com/?u=http://x' });
+  });
+
+  it('reads a pasted email address as not a link', () => {
+    expect(checkLinkAddress('me@example.com')).toEqual({ ok: false, reason: 'not_web' });
+  });
+
+  it('resolves a query-only, fragment-only and dot-segment redirect', () => {
+    const from = 'https://a.example.com/p/q?z=1';
+    expect(resolveRedirect('?x=1', from)).toBe('https://a.example.com/p/q?x=1');
+    expect(resolveRedirect('#f', from)).toBe('https://a.example.com/p/q?z=1#f');
+    expect(resolveRedirect('../r/./s', from)).toBe('https://a.example.com/r/s');
+    expect(resolveRedirect('/a/../../b', from)).toBe('https://a.example.com/b');
+  });
+});
