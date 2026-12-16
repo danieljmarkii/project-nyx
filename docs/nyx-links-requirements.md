@@ -1,59 +1,75 @@
-# Links: attach what Culprit can't hold — Requirements
+# Clips and links: attach what a photo can't show — Requirements
 
-**Version:** 1.2 · discovery output; every design ruling is in (R-1 to R-3, D-L1 to D-L6) after two owner panels, and all ten rows are build-ready; R-4, the timing against 1.2.0, stays the PM's later call | **Last Updated:** 2026-12-14
-**Project:** Linear, *Links: attach what Culprit can't hold* (alias *Links*). Discovery: [CUL-3178](https://linear.app/projectnyx/issue/CUL-3178).
-**Design authority:** `docs/culprit-links-mockups.html` round 3 (exploratory, after the PM's rulings; rounds 1 and 2 left the page, git `a60ef987d`), published at https://claude.ai/artifact/5cd9yVNsy5u4E9JYuX5Dgw.
-**Evidence:** owner panels 1 and 2 (the fourth and fifth synthetic rounds), `docs/links-panel-1-2026-12.md` and `docs/links-panel-2-2026-12.md`; the competitive sweep, `docs/research/2026-12-links-competitive-sweep.md`; the video discovery of 2026-09-10 on [CUL-507](https://linear.app/projectnyx/issue/CUL-507) (draft PR #819).
+**Version:** 1.3 · two doors (a video kept on the phone, and a pasted link), after the product team's review and the PM's design-first rulings of 2026-12-16; ready to dispatch, with the screen rows waiting on the build-ready mock round (PR-12) | **Last Updated:** 2026-12-16
+**Project:** Linear, *Links: attach what Culprit can't hold* (alias *Links*). Discovery: [CUL-3178](https://linear.app/projectnyx/issue/CUL-3178). Review: [CUL-3213](https://linear.app/projectnyx/issue/CUL-3213).
+**Design authority:** `docs/culprit-links-mockups.html`, published at https://claude.ai/artifact/5cd9yVNsy5u4E9JYuX5Dgw. The round 4 direction band (frames A1 to C2) is the ruled direction; the round 3 frames below it stand where round 4 does not replace them. Both are exploratory. **The build-ready round (PR-12) becomes the authority for every screen row when it lands.**
+**Evidence:** the product team's review, `docs/links-critique-2026-12.md` (🧊; its ids, BRK / GAP / WBC / G, are cited inline); owner panels 1 and 2, `docs/links-panel-1-2026-12.md` and `docs/links-panel-2-2026-12.md`; the competitive sweep, `docs/research/2026-12-links-competitive-sweep.md`; the video discovery of 2026-09-10 on [CUL-507](https://linear.app/projectnyx/issue/CUL-507).
 
 ---
 
 ## 0. Decision record
 
-### 0.1 What the PM asked (2026-12-14)
+### 0.1 What the PM asked
 
-> "I found myself recording a video of my cat and wish that I could attach that video to an event like a vomit, stool or other incidents. Photos are great. But videos can tell another story. As a PM.. I don't know that we want to officially support a video upload… I can imagine a way that we'd allow a user to attach a link to an event… anywhere there's a pathway to attach an image also being a pathway to attach a link… the food library. Maybe the links that are commonly attached there are direct links to the food itself… Think of something like this as like.. v0.1. If users love it and find value from it I could imagine a world where these videos are supported in Culprit."
+2026-12-14:
 
-### 0.2 PM rulings at kickoff
+> "I found myself recording a video of my cat and wish that I could attach that video to an event like a vomit, stool or other incidents. Photos are great. But videos can tell another story. As a PM.. I don't know that we want to officially support a video upload… I can imagine a way that we'd allow a user to attach a link to an event… anywhere there's a pathway to attach an image also being a pathway to attach a link… the food library."
 
-| # | Ruling | In the PM's words |
+2026-12-16, after the team review:
+
+> "I want.. incredible cutting edge UX and design. Let's put that first."
+
+### 0.2 PM rulings
+
+| # | Ruling | Date, and the PM's words |
 |---|---|---|
-| **R-1** | **A link is for the owner, in the app.** The vet report does not print links in v0.1. | Chose "Just me, in the app". |
-| **R-2** | **Rich previews are the proposal**; host-only recognition is the fallback if previews prove too complex. | "I honestly like the concept of previews better… Let's mock up previews w/ the option to host only if it proves too complex." |
-| **R-3** | **Surfaces go to an owner panel first.** | "Let's do a round of discovery and ask some of our pet owner personas." |
-| **R-4** | **Dispatch-ready now; before or after 1.2.0 is called later.** | "Let's get this ready to dispatch and we'll make a call later on whether it's before or after 1.2.0." |
+| **R-1** | **A clip or a link is for the owner, in the app.** The vet report prints neither in v1. | 2026-12-14. "Just me, in the app". |
+| **R-2** | **Rich previews are the proposal for links;** the plain host card is the fallback, and after the review it is also the base state (§4). | 2026-12-14. |
+| **R-4** | **The build likely starts ahead of the store cut.** | 2026-12-15. "We're likely kicking off ahead of 1.2.0". |
+| **D-L1** | **Surfaces: symptoms, *Other*, meals, and the food library** (one link per food). | 2026-12-14. |
+| **D-L3** | **(c) No line about who can see a link;** adding one says once where it will be at the vet. | 2026-12-14. |
+| **D-L4** | **(a) A removed link leaves no address, title or label on the server.** | 2026-12-14. |
+| **D-L5** | **(a) Every card shows the day it was added; an optional name, never asked for.** | 2026-12-14. |
+| **D-L6** | **Retrieval is A and B:** the visit page's *To show the vet* block and History's filter row. No Clips shelf. | 2026-12-14. |
+| **D-V1** | **Two doors.** *Choose a video* copies a clip from Photos into the app on this phone, where it plays in place; Culprit's servers never hold it. *Or paste a link* stays, for clips that live elsewhere. | 2026-12-16. "yes on both doors". Unseats the working assumption of 2026-12-15 that video was out for storage cost: nothing is uploaded, so there is none. |
+| **D-V2** | **Share to Culprit moves up, and a copied link is offered on Home.** One *Add to which log?* sheet serves both. **This replaces the return chip** ruled in on 2026-12-14. | 2026-12-16. "I'll take your recommendation here". |
+| **D-V3** | **The private link card is redrawn:** the owner's own note leads until they name it, a visible ⋯ menu, Undo left where the card was. | 2026-12-16. "I'll take your recommendation here". |
+| **Delight** | Of the four moments ruled in on 2026-12-14: the card that develops and the tick stand; the return chip is replaced by D-V2; Share to Culprit moves up. | 2026-12-14, amended 2026-12-16. |
 
-**Round 2 rulings (2026-12-14, on the five briefs of v1.0; the briefs' text is in git at `a60ef987d`):**
+### 0.3 Team defaults the PM let stand (2026-12-16)
 
-| # | Ruling | In the PM's words |
+The review's remaining briefs were put to the PM on 2026-12-16 as team defaults with "say if you object". None was objected to. Each is reversible on a word; G4 and G11 touch the kept list (privacy, the App Store) and are named as such.
+
+| # | Default | Lens |
 |---|---|---|
-| **D-L1** | **Incidents and food in v1: the meal record and the food library.** Panel 2 was asked to weigh in on incidents first versus both (§9.4). | "Let's go w/ incidents and food (both food intake events and library) for v1… I don't have a strong preference there. So let's maybe interview some of the pet owner personas and get their feedback." |
-| **D-L3** | **(c) No line about who can see a link, anywhere; instead, adding one tells the owner where it will be at the vet.** | "Not sure that I'm super worried about this.. maybe we can prompt user behavior saying something like.. pull up this if you'd like the next time you're at the vet." |
-| **D-L4** | **(a) A synced removal empties `url` and `title`;** the server keeps only that a link once existed. | "Let's go w/ your recommendation." |
-| **D-L5** | **(a) Every card shows the day it was added; the hold menu offers an optional Rename.** T-2 is amended to match. | "Let's also go w/ your recommendation." |
-| **D-L2** | **(a) Native video ([CUL-507](https://linear.app/projectnyx/issue/CUL-507)) moves into this project as the *Later · native video* milestone,** started only if owners use links after GA. Builds nothing now. | "D-L2 go with a" |
-| **D-L6** | **A and B: the visit page's *To show the vet* block and History's *With a video link* row; no Clips shelf.** §2.3 is current. | "D-L6 go with A and B" |
-| **Delight** | **All four moments are in (§5.1):** the return chip, the card that develops and the tick ride the record screen; Share to Culprit is its own row after GA, because it needs a native build. | "Let's include the design delight moments." |
-| **R-4** | **Still the PM's later call:** before or after 1.2.0. | "I'll decide later whether this runs before/after 1.2.0." |
-
-### 0.3 Open for the PM
-
-No design decision is open. R-4, before or after 1.2.0, stays the PM's later call. The briefs behind D-L2 and D-L6 are on [CUL-3186](https://linear.app/projectnyx/issue/CUL-3186); panel 2's evidence on D-L6 is in §9.4, with two cautions carried to PR-09: the block's place beside *Send the vet report* on the Booked face (P5-F11), and owners who may want to keep a clip off the list (P5-F9).
+| **G4** *(privacy)* | **Removing a log removes its links' addresses from the server too** (§7.3). | Trust & Safety |
+| **G5** | **The run order is re-cut** (the project page). Links in the data export leaves this project's ship bar, since the export function does not exist yet; the deletion checks move into the schema rows. | Engineering |
+| **G8** | **A build-ready mock round (PR-12) comes before the screen rows.** | Designer |
+| **G9** *(clinical)* | **On a refused or picked-at meal, or a record whose read says worth a call, the add toast never names a later visit** (§2.3). | Dr. Chen |
+| **G10** | **No broken-link state in v1** (§5.4). | Engineering, Trust & Safety |
+| **G11** *(App Store)* | **What rides the store cut** (§10). | App Store lens |
+| **G12** | **The owner's other phones may fetch a link's preview once** (§4.3). | Designer, Trust & Safety |
+| **No usage number in v1.** | Nothing depends on one. The words "rung 0" and "if owners use links" are retired. | Data Scientist |
 
 ### 0.4 Team calls (the PM can reverse any)
 
 | # | Call | Lens, and the option not taken |
 |---|---|---|
-| **T-1** | **The door lives on the saved record, not the log sheet.** | Designer, Principle 1: the clip is filmed in Camera and uploaded later, so asking at the moment of the event is asking for something that does not exist yet. Not taken: a link field in the log sheet. |
-| **T-2** | **No typing beyond the paste.** No title field, no description. The preview names the link; a link with no preview is named by its host. **Amended by D-L5 (a):** an optional Rename, never asked for. | Designer, Principle 2. Not taken: a required label. |
-| **T-3** | **The preview is read on the phone, once, when the link is added.** No server fetches a link. | Trust & Safety and Engineer. Not taken: an Edge Function unfurler (server-side request forgery surface, egress cost, and a server reading a URL the owner chose to keep private). |
-| **T-4** | **Nothing reads what a link points to.** No AI, no engine, no count, no coverage line, no Signal, no Ask. | Data Scientist and Dr. Chen: the content behind a link is unknown to Culprit, n = 0. A link never changes "photo" or "no photo" for the per-incident read. Not taken: none considered. |
-| **T-5** | **The full web address is always shown under a preview's title.** | Trust & Safety: a page's title is text a stranger wrote; the address is what the owner can check. |
-| **T-6** | **Culprit never asks an owner to make a clip public.** A private Drive clip opens in the owner's own Drive app, signed in; its card says so. | Trust & Safety, and it follows from R-1: the only reader is the owner. |
-| **T-7** | **Ships dark behind a beta flag, `links`**, then GA. | Engineer: lets the rows merge before or after the 1.2.0 cut without exposing a half-built surface, which keeps R-4 open. |
-| **T-8** | **The door follows the symptom, not the camera.** Every symptom type, *Other*, and meals get the section; v1.0's `hasPhoto` gate left out cough and sneeze, the two symptoms a clip shows best. | Designer and Dr. Chen (a cough is heard and seen, never photographed). Not taken: `hasPhoto`. |
-| **T-9** | **One link per food in the library**, kept as columns on the food's own row. | Engineer and Data Scientist: the job is *the food's own page*, one per food, and a library row has no pet, so a child table would break the rule that every new table carries `pet_id`. Not taken: a `food_item_links` table. |
-
-**Ruled in by the PM (2026-12-14):** the return chip, the card that develops, the haptic tick on Add, and Share to Culprit (§5.1).
+| **T-1** | **The doors live on the saved record, not the log sheet.** | Designer, Principle 1. Not taken: a field in the log sheet. |
+| **T-2** | **No typing beyond the paste.** A name is optional (D-L5). | Designer, Principle 2. |
+| **T-3** | **A link's preview is read on the phone, never by a Culprit server.** Reworded by G12: the adding phone reads it once; another phone may read once for its own thumbnail (§4.3). | Trust & Safety, Engineer. Not taken: an Edge Function unfurler. |
+| **T-4** | **Nothing reads what a clip or a link shows.** No AI, engine, coverage line, Signal or Ask. The only counts are the two named in §6. | Data Scientist, Dr. Chen. |
+| **T-5** | **A link's real host is always shown**, taken from the address, never from the page (§5.1). | Trust & Safety. |
+| **T-6** | **Culprit never asks an owner to make a clip public.** | Trust & Safety. |
+| **T-7** | **Ships dark behind the `links` beta flag**, one flag for both doors. | Engineer. |
+| **T-8** | **The doors follow the symptom, not the camera:** every symptom type (cough and sneeze included), *Other*, and meals. | Designer, Dr. Chen. |
+| **T-9** | **One link per food**, as columns on the food's own row. Foods take no phone clip. | Engineer, Data Scientist. Not taken: a `food_item_links` table. |
+| **T-10** | **One table for both doors.** `event_links` gains a `source` (`link` or `device`); a phone clip's row carries no address. | Engineer. Not taken: a second table, which would give the section, the visit block and the History filter two readers each. The name is kept because eleven issues and the flag already carry it. |
+| **T-11** | **A phone clip syncs as a marker, never as a file.** Other phones show that a video exists and which kind of device holds it. | Designer, Data Scientist. Not taken: nothing synced (a second phone would show an empty section). |
+| **T-12** | **Signing out removes phone clips from the app**, with a line in the confirm that says how many. | Trust & Safety: a shared phone must not keep one owner's clips for the next account. Not taken: keeping files across sign-out. |
+| **T-13** | **Scrub at the tap; Undo writes a new row** (§7.3). Stricter than D-L4's "after Undo lapses". | Engineer. Not taken: holding the removal in a queue until Undo lapses. |
+| **T-14** | **Text fetched from a web page never stands unmarked as a record's name** (§5.1). | Dr. Chen (n = 1: a stranger's page title sat in bold under a *worth a call* read). |
+| **T-15** | **A device stores its kind (*iPhone*, *iPad*), never its given name**, which often holds the owner's name. | Trust & Safety. |
 
 ---
 
@@ -61,144 +77,252 @@ No design decision is open. R-4, before or after 1.2.0, stays the PM's later cal
 
 **Job:** "I filmed my pet doing something a photo can't show. I want that clip on the record so I can find it again when I need it."
 
-**v0.1 shape:** the owner keeps the clip where it already lives and pastes its link onto the incident. Culprit stores a web address, a title and a host, never the video. This is rung 0 of video. CUL-507's rung 1 (a clip Culprit stores) follows only if owners use rung 0.
+**The shape.** Every symptom, *Other* and every meal gets a **Videos and links** section with two doors:
 
-**What changed since the September discovery.** CUL-507's discovery rejected "link out" (its direction A) because it meant *opening the Camera app or noting that a video exists*: the clip never entered the record. A pasted link is reachable from the record, so it meets the job's *document* and *surface later* verbs, which direction A failed. The cost the September team priced for rung 1 (a native build, a bucket, location stripping, a microphone permission) does not apply here.
+1. **Choose a video.** The Photos picker opens (no permission is asked). The clip is trimmed to at most 60 seconds, copied into the app's own storage on this phone, and shown with its real thumbnail. It plays in place, with no signal. It is never uploaded.
+2. **Or paste a link.** For a clip that lives in Google Drive, Dropbox, iCloud or YouTube. Culprit keeps the address, never the video. A link also arrives by **Share to Culprit** and by the **copied link offer on Home** (§3.3).
+
+| | A video on this phone | A link |
+|---|---|---|
+| Best for | The clip just filmed | A clip already hosted, or one wanted on every phone |
+| On the record | Real thumbnail, plays in place, offline | A card that opens the host's app |
+| Lives | On this phone only; gone if the app is deleted or the owner signs out | Wherever the owner hosts it |
+| Culprit's server holds | A marker: that a video exists, its length, its name, the kind of device | The address, a title, the host |
+
+**What this is not.** Hosted video ([CUL-507](https://linear.app/projectnyx/issue/CUL-507)): a clip Culprit uploads, stores and syncs. That stays the *Later* milestone, started only on a PM ruling.
 
 ## 2. The surfaces
 
-### 2.1 Incidents (in v0.1; the PM's job)
+### 2.1 Symptoms, *Other* and meals
 
-Every symptom type, *Other* and meals (T-8) get a **Videos and links** section on the event screen (`app/event/[id].tsx`): on a symptom under the read and above Notes, on a meal between Intake and Notes. Empty, it is one dashed row: *Paste a video link*. With links, one card per link, newest last, then a quiet *Add another*. Doses, weight, check-ins and looks get none in v1.
+A **Videos and links** section on the event screen (`app/event/[id].tsx`): on a symptom under the read and above Notes, on a meal between Intake and Notes. PR-12 draws its exact seat on a long record (GAP-7).
 
-### 2.2 Food (D-L1)
+- **Empty:** the two doors, *Choose a video* as the dashed primary row and *or paste a link* as the quiet row under it. On a meal, where panel 2 found no owner reaching for a clip unaided, the section is one quiet row, *Add a video or link*, that opens to the two doors (WBC-4).
+- **With items:** one card each, newest last, then a quiet *Add another* that offers both doors. Past three cards the section shows three and *All N* (PR-12 draws it).
+- **Limits:** 10 items per event, clips and links together. The cap says so; it never drops silently. Two phones offline can pass it; the section then shows all and offers no door until one is removed (GAP-22).
+- Doses, weight, check-ins and looks get no section in v1.
 
-- **The meal record** is an event, so it takes the same section and the same table as an incident. On a meal the clip is evidence: a refusal is often a health sign (the intake invariant), and the intake chip records it while the clip shows it. Nothing reads the clip (T-4); a meal with a clip is never softened to *picky* anywhere.
-- **The food library** (`app/food/[id].tsx`) gets one **Link** under the photos (T-9): the food's own page. Empty, its door reads *Paste a link* and the sheet is titled *Add a link*; with one, a card, and the hold menu offers *Open*, *Replace*, *Copy link*, *Remove link*. The card opens the address exactly as pasted: Culprit adds no store, no price, no referral tag and no tracking to it (§6), because both privacy seats in panel 1 read a food link as an affiliate link.
-- **Not in v1:** medications, visits, Vet files. Panel 1's evidence is §9.2; any of them returns through a mock round that draws its door first.
+A meal with a clip is never softened to *picky* anywhere: the intake chip records it, the clip shows it, nothing reads the clip (T-4).
 
-### 2.3 Getting back to a clip (D-L6)
+### 2.2 The food library
 
-- **(A) The visit page.** A *To show the vet* block under *Worth raising* on the Booked and Today faces: every log for this pet with a live link since the last saved visit (or the last 90 days when there is none), newest first, each row the log's type and day, then the link's label; a link with no label shows the opening of the log's note, else the file name or host (P5-F7: 10 of 10 could not match an unnamed private clip to what it showed). One tap opens the clip (`Linking.openURL`), not the log; hold opens the log. Absent when there are none, never an empty state. Read from the local table, offline included.
-- **(B) History's filter.** *Show only* gains *With a video link* under the section heading, which reads *Photos, notes and links* while the flag is on (P5-F13), with its count like its neighbours; the pill names it. A filtered row opens the log, where the card is one more tap.
-- **The prompt (D-L3).** On add, once, a toast: with a booking in the next 14 days, *Added. It'll be on {weekday}'s visit, for you to show the vet.* (P5-F4: 10 of 10 could not tell whether *ready to show the vet* meant sent); without one, *Added. At the vet, find it in History under With a video link.* Never again for that link, never a nudge.
+`app/food/[id].tsx` gets one **Link** under the photos (T-9): the food's own page. No phone clip.
 
-## 3. Adding a link
+- The food screen is a modal edit form. The link is an **inline field in that form**, saved and discarded by the form's own Save, until PR-12 draws the alternative (write at once) beside it and the PM picks (GAP-15).
+- With a link: a compact row with the host and its mark, no thumbnail. The ⋯ menu offers *Open*, *Replace*, *Copy link*, *Remove link*. Remove and Replace each keep an in-place Undo while the food is open. All five columns change in one write.
+- It opens exactly as pasted: no store, price, referral tag or tracking is ever added.
 
-1. The door reads *Paste a video link* (the panel read *Add a video or link* as a promise of a Photos picker, 9 of 10, F9). It opens a sheet: title *Add a video link*, help (*Paste a link from Google Drive, Dropbox, iCloud, YouTube or any website. The video stays where it is; Culprit keeps the link.* no line about who can see it, D-L3), one field, keyboard up.
-2. A **Paste** chip shows when the clipboard holds a web address (`Clipboard.hasUrlAsync`, which does not read the clipboard). Tapping it reads the address. The chip hides once the field holds the clipboard's address (F19). Research debt R-a: whether the read raises iOS's paste prompt; if it does, the chip stays and the prompt is accepted as the cost, or the chip is dropped for the field's own Paste menu.
-3. The address is accepted when it parses as `http` or `https` with a host. Anything else keeps *Add link* off and says why in one plain line. A bare host (`drive.google.com/...`) gets `https://` added.
-4. The preview fills in under the field while it is read (§4). **Add link never waits for the preview.**
-5. On add, the sheet closes, a light haptic ticks, and the card lands in the section, developing from the host card into the preview (§5.1). The D-L3 prompt shows once (§2.3). The section's add row moves below the card.
+### 2.3 Getting back to it (D-L6)
 
-**Limits:** 2,048 characters per address; 10 links per event (a soft cap that says so, never a silent drop).
+- **(A) The visit page.** A *To show the vet* block on the Booked and Today faces; PR-12 names its seat on each face by component (GAP-8).
+  - **Membership, one function** (`lib/visitClips.ts`, shared with the toast): every live clip or link on this pet's logs where the log occurred, or the item was added, on or after the pet's last in-clinic visit day; with no earlier visit, the last 90 days. A failed read shows nothing; it never falls back to 90 days.
+  - **Row:** line 1 is History's name for the log, its day and its time; a meal carries its recorded intake word, never a preference word. Line 2 is the display name (§5.1). *Added {day}* shows when it differs from the log's day.
+  - **Tap:** a phone clip plays in place; a link opens its host. The ⋯ menu carries *Open the log*.
+  - A phone clip held on another device shows *On your other iPhone* and does not pretend to play.
+  - One row per item, numbered when a log has several; six rows, then *All N* opening History's filter. Absent when there are none.
+- **(B) History's filter.** *Show only* gains ***With a video or link*** under the heading *Photos, notes and links*. Its count is **logs**, like its neighbours. The log's own row carries a yes-or-no glyph, never a number (BRK-7). A linked meal never folds into a grouped run (GAP-26; PR-12 confirms the one edit to the History spec's row table). Search reads no link field.
+- **The prompt (D-L3).** On add, once per item, the toast says where it will be:
+  - a visit booked within 14 days **and** the item passes the block's membership: *Added. It'll be on {weekday}'s visit, for you to show the vet.* (weekday within 6 days, the date beyond, *today's visit* on the day);
+  - otherwise: *Added. At the vet, find it in History under With a video or link.*
+  - **G9:** on a meal recorded *Refused* or *Picked at*, or a record whose read says worth a call, the toast always takes the History form. It never covers a read, a band or the vet line (GAP-3).
+  - PR-04 ships the History form only; the visit form lands with PR-09.
 
-## 4. The preview (R-2)
+## 3. Adding
 
-**Read on the phone, once, at add time (T-3).** Outside evidence: iMessage builds previews on the sending device for the same reason, and server-built previews were shown to leak the reader's address (the competitive sweep, pattern 3). One GET of the address, 5 second timeout, first 512 KB of the body, no cookies, the app's normal user agent. Parsed for `og:title`, `og:site_name`, `og:image`, `og:type`, `og:video*`, then `<title>`. YouTube and Vimeo use their public oEmbed endpoints instead. A redirect to a sign-in page (Google, Dropbox, iCloud) is read as **private**: no preview, host card.
+### 3.1 Choose a video
 
-**Stored on the row:** the address, the title (capped at 200 characters, plain text, never markup), the site name, a kind (`video` · `page` · `unknown`, from `og:type`, oEmbed or the host table) and a preview status (`ok` · `private` · `none` · `pending`).
+1. *Choose a video* opens the system Photos picker, videos only (`expo-image-picker`, which asks no permission for the picker).
+2. The picker's own trim step caps the clip at 60 seconds. The export is a medium preset, to keep clips small.
+3. The file is copied to `documentDirectory/clips/{id}.mp4`; a thumbnail is made on the phone. A wait over a second shows the card with a progress tick, never a spinner page.
+4. The card lands, one light tick (§5.3), and the D-L3 toast shows.
 
-**The thumbnail stays on the phone.** The image is downloaded once into the app's cache and drawn from there; it is never uploaded to Culprit's storage. A second phone reads its own preview the first time it shows the card. A thumbnail that cannot be read falls back to the host card.
+**Research debt, a device check recorded by PR-13 before PR-14 builds:**
+- **R-f:** how long the picker takes to hand over a 60 second 4K clip, the exported size, and whether the trim step can be required. If the wait is long, the card shows progress and the owner can leave the screen.
+- **R-g:** free space. Below 200 MB free, the door says so in one line and offers the link door.
 
-**The host table** (a constant, tested): Google Drive, Google Photos, Dropbox, iCloud, OneDrive, YouTube, Vimeo, and a generic web page. It gives the glyph and the fallback name (*Google Drive video*). Kind `video` when the host or the preview says so.
+### 3.2 Paste a link
 
-**Fallback (L1 option b, drawn on the mock).** If the preview reader proves too complex or too fragile at build, the host card alone ships, and the stored fields stay so the preview can return without a migration.
+1. *Or paste a link* opens a sheet: title *Add a video link*; help, *Paste a link from Google Drive, Dropbox, iCloud, YouTube or any website. The video stays where it is; Culprit keeps the link. If you delete or move the video, the link stops working.*; one field, keyboard up.
+2. **Paste is Apple's own paste button** (`ClipboardPasteButton`, in `expo-clipboard`, iOS 16 and later), shown when `Clipboard.hasUrlAsync` is true. It raises no permission alert. Android and older iOS use the field's own Paste menu. With nothing on the clipboard the sheet leads with *How to get a link* (GAP-5): Drive, *Share, Copy link*; Photos, *Copy iCloud Link* (only if R-c allows).
+3. **Address rules** (`lib/linkAddress.ts`, one function, also the database pattern): `https` or `http` with a host; a bare host gets `https://`; no `user@` part; at most 2,048 characters; a duplicate of a live link on the same log is refused with one line. Anything else keeps *Add link* off and says why in host-neutral words.
+4. The preview fills in under the field (§4). **Add link never waits for it.**
+5. On add: the sheet closes, one tick, the card lands, the D-L3 toast shows.
 
-**Research debt, checked by the preview row, never assumed:**
-- R-b: which of the listed hosts serve open-graph tags or oEmbed to a plain GET for a public link, and what a private link returns. Recorded as a fixture per host.
-- R-c: whether an iCloud link copied from the Photos app expires (the competitive sweep found it reported at 30 days, unverified). If it does, the sheet says so for that host.
-- R-d: whether a Google Drive thumbnail URL is signed and short-lived (another reason it is cached, not stored).
-- R-e (from the panel's verifier, A10): how often a link copied from Drive's Share menu is public at all. A new Drive file is Restricted by default, so the private host card may be the common Drive case and the rich card the rare one. If R-b and R-e show the rich card rarely fires on Drive, PR-03 reports it and R-2's fallback is weighed again before PR-04.
+### 3.3 From anywhere: one sheet (D-V2)
+
+**Add to which log?** One sheet, three ways in:
+
+- **Share to Culprit.** A share extension, so Drive's, Dropbox's or Safari's share sheet sends a link. v1 accepts one web address. A video file shared from Photos is out of v1 (the extension's memory limit; a follow-up once R-f is known).
+- **The copied link, on Home.** When Home gains focus and `hasUrlAsync` is true, a card offers *Add the link you copied?* Its button is Apple's paste button. It knows nothing about the clipboard beyond yes or no: it shows no host and no address, and stores nothing about it. Dismissed, it stays away until the app next returns from the background. iOS 16 and later only.
+- **The record's own door** skips the sheet: the log is already known.
+
+The sheet: the heading names the pet; a multi-pet home picks the pet first. It lists the pet's logs of the types in §2.1 from the last 7 days, newest first, the latest picked, each row with type, day and time, then *Older logs* opening History. **Nothing is saved until the owner confirms.** Signed out, or with `links` off, it saves nothing and says so.
+
+**The counted route (GAP-27):** from a cold open with a link copied, a link reaches a same-day log in at most 3 taps and any log in the last 7 days in at most 4, with no typing. PR-15 carries the count as a device check.
+
+## 4. A link's preview (R-2)
+
+### 4.1 The host card is the base state
+
+A clip shared from Drive's menu is private by default (the PM's own link, 2026-12-15, answered with a sign-in wall and no title). So **every wait and every fallback is the host card**; the thumbnail is added only when a preview is in hand, and never moves a button.
+
+| Status | Card |
+|---|---|
+| `pending` | The host card; a tick while a request is in flight |
+| `ok` | The host card with a thumbnail and, per T-14, the fetched title on its second line |
+| `private` | The host card (§5.1) |
+| `none` | The host card; no error |
+
+A request that times out or is killed resolves to `none`. *The card develops* (§5.3) plays only on a `pending` to `ok` edge, on screen, in the session that added the link.
+
+### 4.2 The reader's contract (`lib/linkPreview.ts`, PR-03b)
+
+- One streaming GET, aborted at 5 seconds or 512 KB, whichever comes first. HTML only.
+- `https` only. **An `http` link is saved and always gets the host card**; no transport security exception is ever added.
+- Never an IP literal, `localhost`, `.local` or a single-label host. Redirects are followed by hand, at most 3, each under the same rules.
+- No cookies; one fixed, generic user agent.
+- Parsed for `og:title`, `og:image`, `og:type`, then `<title>`. YouTube and Vimeo use their public oEmbed endpoints. `og:site_name` is never shown as the host.
+- **Private** means a 401, a 403, a final address on a known sign-in host, or a sign-in shell. Both answers the PM's link gave (a 401 with no redirect, a 302 to sign-in) are fixtures. A sign-in page never titles a card.
+- The thumbnail is one more request under the same rules, capped at 1 MB, cached on the phone and never uploaded.
+- No address is ever written to a log, a crash report or analytics.
+
+**The host table** (`lib/linkHosts.ts`, PR-03a; a tested constant): Google Drive, Google Photos, Dropbox, iCloud, OneDrive, YouTube, Vimeo, and a generic page. A host matches by exact name or a dot-boundary suffix, with listed aliases (`youtu.be`), so `drive.google.com.evil.example` never draws Drive's mark. The mark is a lettered tile until PR-12 draws real logos beside it and the PM picks.
+
+### 4.3 Who reads, and who writes (G12)
+
+- **The adding phone** reads once and writes the preview fields. A stored title is never replaced.
+- **Another phone** may read once per install, only for a row marked `ok`, only with the card on screen, for its own thumbnail. It never reads a `private`, `none` or `pending` row, and it never writes the row.
+- A thumbnail the system purged may be re-read once on the same rule.
+
+### 4.4 Research debt, a device check recorded by PR-03b
+
+- **R-a:** that the paste button raises no alert, that `hasUrlAsync` raises none, and that each host's *Copy link* writes a URL-typed item.
+- **R-b:** what each listed host returns to the reader for a public and a private link; one fixture per host.
+- **R-c:** whether an iCloud link copied from Photos expires. If it does, the sheet's how-to leaves iCloud out, and the help line says so in general words, never as a computed date.
+- **R-e:** how often a real shared link is public. **If the rich card does not fire for at least two of the four named hosts on public links, PR-03b reports it and the rich card is cut from PR-04** (R-2's fallback); the stored fields stay.
 
 ## 5. On the record
 
-- **Card:** thumbnail, the owner's label if renamed else the title, then the site's glyph, site name and where it opens (*Google Drive · opens in Drive*), then *Added {weekday} {day} {month}* (D-L5), with the file name before it when a label leads. The address host stays visible (T-5). No play glyph on the thumbnail: it promised in-app playback to 10 of 10 seats (F10a); the out-arrow marks both cards. Private: the host card, *Google Drive video · Opens in Drive · added {date}*, and no access line (D-L3). Offline at add: the host card plus *Saved. The preview shows when you're back online.*
-- **Tap:** `Linking.openURL`. A Drive, Dropbox or YouTube address opens in its own app when installed (universal links), else Safari.
-- **Hold:** an action sheet headed by the title and host, with a message line *Remove takes the link off this log. The video stays in {host}.* (10 of 10 seats feared the red *Remove link* deleted the clip until the toast said otherwise, F7): *Open in {host}*, *Rename*, *Copy link*, *Remove link*, Cancel. **Rename** opens a one-field sheet, *Only in Culprit. The file in {host} keeps its name.*, empty, never prefilled; clearing it returns the title.
-- **Remove:** no confirm; a toast with Undo, *Link removed. The video is still in Drive.* (the host named). The one reversal (C-20). When the removal syncs, after Undo lapses, `url`, `title` and `label` are emptied (D-L4).
-- **History:** the day row gains a link glyph and a count beside the photo count. The glyph is a fact, not a door.
-- **The event's Remove** (deleting the event) names links when it has them: *…and its 2 links. The videos stay where they are.*
+### 5.1 The cards
 
-### 5.1 The moments (ruled in, 2026-12-14)
+**One display name, one function** (`lib/clipName.ts`), used by every card and the visit row:
 
-1. **The return chip.** When the app returns to the foreground on a record with the section, and `Clipboard.hasUrlAsync` says the clipboard holds a web address the record lacks, a chip offers it once: *Add the link you copied?* with the host and *Add*. Dismissed or used, it does not return for that address. `hasUrlAsync` does not read the clipboard, so iOS shows its paste prompt only on the tap (R-a checks this).
-2. **The card develops.** It appears at once as the host card (the link is saved), then the preview fades up through it once, never looping (Principle 9: the record moving). Reduce Motion swaps without the fade. The placeholder-first pattern is Apple's own guidance for link previews (sweep, pattern 2).
-3. **One tick.** The light haptic the app already uses on a confirmed save, on Add only.
-4. **Share to Culprit (its own row, after GA).** A share extension so Drive's share sheet sends the link straight to a log, the latest one preselected (Todoist and Raindrop do this). It needs a native build step (a share extension through a config plugin, not ejection, and a new TestFlight cut), so it runs after GA and never holds the `links` flag. Its row picks the library and records the Dir. of Engineering's call on the new native dependency.
+1. the owner's name for it, if they gave one;
+2. else the opening of the log's note, verbatim and in quotes;
+3. else, for a link, a title that passes a file-name test (`IMG_4821.MOV`); a fetched page title never qualifies (T-14);
+4. else *Video* for a phone clip, or the host table's name for a link (*Google Drive video* only when the kind is proven; else *Google Drive link*, WBC-2).
 
-## 6. What a link never does
+- **A phone clip:** its thumbnail with a play mark and its length; the display name; *On this iPhone*; *Added {weekday} {day} {month}*, with the year when it is not this year (BKL-2).
+- **A phone clip held elsewhere** (T-11): no thumbnail, *On your other iPhone*, the day. No play mark.
+- **A link:** the host's mark; the display name; *{Host} · opens in {Host}*; the day; an inline *Name it* until named. The real host, from the address, is always on the card (T-5). With a preview: a thumbnail, no play mark, and the fetched title on a second line marked as the page's own (*From the page:*), never as the name.
+- **Every card has a visible ⋯** (44pt) holding its menu; nothing hides behind a long press alone (WBC-1). The same actions are accessibility actions.
 
-- Never read by an engine, an AI read, Ask, the Signal, the recap, a coverage line or a count (T-4).
-- Never printed in the vet report in v0.1 (R-1), and nothing on screen claims it is.
-- Never sent to analytics, crash reports or logs: an address can be a key that opens the clip for anyone who holds it.
-- Never fetched by a Culprit server (T-3).
-- Never auto-played, embedded or played inside Culprit.
-- Never gated: links are free, always (Pets > $). The sweep found competitors that put clips behind a paywall (WagWatch, Sereno); this line is the difference.
-- Never rewritten: a food link opens exactly as pasted, with no store, price, referral tag or tracking added.
-- Never presented as sent: no copy says the vet has, will get or can see a link (R-1).
+### 5.2 Tap, menu, remove
+
+- **Tap:** a phone clip plays in place, full screen, with *Done*; a link opens with `Linking.openURL` (its own app when installed, else Safari). If the open call rejects: *Couldn't open that link.*
+- **⋯ menu,** headed by the name: a clip offers *Play*, *Rename*, *Remove video*; a link offers *Open in {host}*, *Rename*, *Copy link*, *Remove link*. A message line says what remove does: *Remove takes it off this log. The video stays in {host}.* For a clip: *Remove deletes Culprit's copy. Your Photos are untouched.*
+- **Rename:** a one-field sheet, empty, never prefilled; 80 characters; clearing it returns the display name.
+- **Remove:** no confirm. **The card's slot keeps an in-place row,** *Link removed. The video is still in {host}.* or *Video removed.*, with **Undo**, until the owner leaves the record or the app goes to the background (BRK-6). Focus moves to that row. No toast carries the only Undo.
+- **Deleting the log** names what goes: *…and its 2 videos and links.*
+
+### 5.3 The moments
+
+1. **The card develops.** A link's card lands as the host card, and the preview fades up through it once (§4.1). It is the Arrive gesture, at most 500 ms from the shared constants, a crossfade under Reduce Motion; focus never moves. A phone clip's thumbnail arrives the same way.
+2. **One tick.** `commitRoutine()` from `lib/haptics.ts`, on Add only. No new haptic (BRK-5).
+3. **Share to Culprit and the Home offer** (§3.3).
+
+### 5.4 What can go wrong, and what the app does
+
+- **A dead or moved link (G10):** no broken state. A card never re-checks its address and never says the video still exists; the host's own page is the failure state.
+- **A phone clip whose file is gone** (a restore without app data): the card says *This video isn't on this phone any more.* and offers *Remove*.
+- **Signing out (T-12):** the confirm gains *{N} videos kept on this phone will be removed from Culprit.* when there are any. The files, their thumbnails and the link thumbnail cache are deleted with the local tables.
+- **Offline at add:** a clip needs no network. A link saves with the host card and *Saved. The preview may show when you're back online.*
+- **A pet switch mid-add, a double tap on Add, a log whose type changes to one with no section:** the add binds to the log it began on; Add is idempotent on the item's id; items on a log that lost its section stay stored and hidden, and return if the type returns (GAP-22).
+
+## 6. What a clip or a link never does
+
+- Never read by an engine, an AI read, Ask, the Signal, the recap, a coverage line or any count, with two named exceptions: History's filter count and the visit block's *All N*, both through `lib/liveClips.ts`. A guard test bans every other reader of `event_links` by name (GAP-17).
+- Never printed in the vet report in v1, and no copy says the vet has, will get or can see one (R-1).
+- Never uploaded (a phone clip) and never fetched by a Culprit server (a link).
+- Never sent to analytics, crash reports or logs: an address can be a key to the video.
+- Never gated: free, always (Pets > $).
+- Never rewritten: a food link opens exactly as pasted.
+- A link is never auto-played or embedded.
 
 ## 7. Data
 
-**Event links:** a new table `event_links`, one row per link: `id`, `event_id` → `events` (cascade), `pet_id` → `pets` (cascade), `url`, `title`, `site_name`, `kind`, `preview_status`, `created_at`, `updated_at`, `deleted_at`, and `label` (owner-written, 80 characters, wins over `title`; D-L5). `url` is nullable only when `deleted_at` is set (a CHECK): a synced removal empties `url`, `title` and `label` (D-L4). RLS: the owner of `pet_id`, all verbs. A same-pet guard trigger binds `pet_id` to the event's pet (the Class 11 lesson, CUL-2214; C-38 guards the parent). The local SQLite mirror adds `thumb_local_uri` (local only, never pushed). Removal sets `deleted_at` (synced, last write wins); the account deletion cascade removes the rows with the pet.
+### 7.1 `event_links` (PR-01)
 
-**Food library:** columns on `food_items` (per account; T-9): `link_url`, `link_title`, `link_site_name`, `link_preview_status`, `link_added_at`. Covered by the row's existing owner RLS and the account deletion purge; Remove empties all five. Its own migration PR, like every schema change.
+One row per item: `id`, `event_id` → `events` (cascade), `pet_id` → `pets` (cascade), `source` (`link` · `device`), `url`, `title`, `site_name`, `kind` (`video` · `page` · `unknown`), `preview_status` (`ok` · `private` · `none` · `pending`), `label` (80 characters), `duration_s`, `device_kind` (`iPhone` · `iPad` · `Android`, T-15), `created_at`, `updated_at`, `deleted_at`.
 
-**Export:** the *Everything* depth of the data export (`docs/nyx-data-export-requirements.md`) adds a `links.csv`. The AI file lists that a link exists ("a video link on Google Drive") and leaves the address out (§6). A follow-up row, after GA.
+- **CHECKs.** `source = 'link'`: `url` is present exactly when `deleted_at` is null (a biconditional), and matches the address pattern of §3.2. `source = 'device'`: `url`, `title` and `site_name` are always null.
+- **RLS:** the owner of `pet_id`, every verb; default deny.
+- **Triggers** (DEFINER, constant messages, C-31; guarding the parent, C-38): `pet_id` equals the event's pet, and `id`, `event_id`, `pet_id` and `source` are frozen; a removed row stays removed; a tombstone is never judged against its parent, so a link's removal lands after its log's.
+- **On tombstone the server empties** `url`, `title`, `label` and `site_name` itself, whatever the client sent (D-L4).
+- **Readers scope by the event's pet.** `event_links.pet_id` serves RLS and the cascade only (BKL-3).
+- None of it reads the flag. The `links` flag row is seeded here.
+- **Deletion:** an assertion in this PR's tests that deleting a pet or an account leaves no row.
 
-## 8. Acceptance criteria (incidents, v0.1)
+### 7.2 On the phone (PR-02, PR-13)
 
-1. An owner can add a Google Drive, Dropbox, iCloud, YouTube or any `https` link to a saved symptom, *Other* or meal record from its screen (cough and sneeze included), offline included.
-2. A public link shows a preview with its title and real host; a private Drive link shows the host card and opens in Drive.
-3. Add never waits on the preview; a failed preview never blocks the save.
-4. Removing a link is one tap from its hold menu, with Undo; the hold menu and the toast both say the video is untouched.
-5. A link syncs to a second phone and shows there with its own preview read.
-6. No engine, read, Ask, recap, report or analytics path reads `event_links` (a guard test over the readers).
-7. A non-`http(s)` address cannot be saved; a `javascript:`, `file:` or app-scheme address is refused at the field and in the database (a CHECK).
-8. With the `links` flag off, no screen shows the section, the visit block, the filter row or the food link, and no path writes the table or the columns.
-9. Every card shows the day it was added; Rename sets a label that leads the card and syncs; clearing it restores the title.
-10. A synced removal leaves no address, title or label on the server (a test over the push).
-11. Adding a link shows the D-L3 prompt once, naming the visit when one is booked within 14 days, else History.
-12. (D-L6) the visit page's *To show the vet* lists every live link since the last visit and opens the clip in one tap; History's *With a video link* row filters to logs with a live link, with a true count.
-13. A food holds at most one link; it opens exactly as pasted.
-14. Returning to a record while the clipboard holds a web address it lacks offers *Add the link you copied?* once per address, without reading the clipboard until tapped; the card develops from the host card into the preview once (no fade under Reduce Motion); Add ticks once.
-15. (Share to Culprit, its own row) sharing a link from Drive, Dropbox or Safari offers the latest log of the current pet, preselected, and any other log one tap away; nothing is saved until the owner confirms.
+- The SQLite mirror adds, local only and never pushed: `local_uri`, `thumb_local_uri`.
+- `event_links` is registered as a child of `events` in the sync queue's parent gates, and stamps `updated_at` on insert (GAP-25).
+- A push the server refuses is settled by adopting the server's row.
+- The table is pulled, wiped and tombstoned whatever the flag says; the flag gates doors and new adds only (GAP-16).
+- **One predicate, `lib/liveClips.ts`:** live means the item and its log are both undeleted. Every reader uses it (GAP-18).
+- Phone clip files live under `documentDirectory/clips/`; the directory joins the sign-out wipe and the account deletion.
 
-## 9. The owner panel and the surfaces
+### 7.3 Removal
 
-**Round:** `docs/links-panel-1-2026-12.md`, 5 seats × 2 runs on mock round 1, one isolated verifier, 2026-12-14. Every finding is L1 or L2: a prediction about how owners will read the screens, never a measure of demand.
+- **Scrub at the tap (T-13).** Remove pushes the tombstone at once with its address fields already empty; the phone holds the values in memory for the in-place Undo; **Undo writes a new row.** A kill leaves the server clean.
+- **A phone clip:** the file and thumbnail are deleted when the in-place Undo lapses, not at the tap.
+- **A removed log (G4):** the removing phone tombstones the items it holds in the same reversal, already empty; a phone that pulls a removed log scrubs the items it still holds. The gap, stated: an item added on a phone that never synced before its log was removed elsewhere is scrubbed on that phone's next sync.
+- Backups hold a removed address until they age out (BKL-1).
 
-### 9.1 What held and what moved
+### 7.4 Food
 
-- **The model of a link holds.** TB1 10 of 10: the clip stays in Drive and Culprit keeps the link. TB4 10 of 10 read the private card right and none thought they had to make a clip public (T-6 holds). No pre-registered decision rule fired.
-- **Who can see it is the open question owners ask first.** Unprompted on the add sheet, 10 of 10 asked who can open the link; all 10 guessed a link would travel to the vet. 6 of 10 read the rich preview as Culprit seeing into their Drive. → D-L3.
-- **A removed link's address stayed on the server** under soft delete (verifier, from the spec). → D-L4.
-- **Titles.** The drawn title was unearned (a phone clip previews as its file name) and 8 of 10 could not tell two untitled cards apart. → D-L5.
-- **Team calls applied in this version** (Designer and Trust & Safety lenses; the PM can reverse any): the door reads *Paste a video link* (F9); the hold menu says the clip stays in its host (F7); the rich card drops the play glyph and says where it opens (F10a); the Paste chip hides once used (F19).
-- **Discounted as stimulus artifacts:** the "Today" date on a day-old log, screen 04 repeating screen 01, `.example` addresses, a wrong weekday, typed titles on host cards, stripped medication and visit frames (A1 to A14). Mock round 2 fixes them.
+Columns on `food_items` (PR-07): `link_url`, `link_title`, `link_site_name`, `link_preview_status`, `link_added_at`; the address pattern as a CHECK; covered by the row's owner RLS and the account deletion purge, with an assertion in the PR's tests. `link_added_at` resets on Replace. A future food merge keeps the surviving food's link.
 
-### 9.2 Surfaces
+### 7.5 Export
 
-| Surface | Seats | Real owner line behind the need | Level | Read |
-|---|---|---|---|---|
-| Clips on incidents | 8 very likely, 2 occasional | "Photos": a photo or video on an entry or sent to the vet shows what words cannot (A 25 · C 5) | L2 | In v0.1 (the PM's job) |
-| Clinic portal and the clip shown, on visits | 10 and 8, both after the visit frame showed them | "Everything in one place … several clinic portals" (A 62 · C 7) | L2, frame-prompted | Meets the rule as written; D-L1 recommends milestone 2 |
-| Pharmacy refill, on medications | 10, after the frame | "Refills ordered in a few taps" (A 20 · C 43), which is ordering in an app, not a link | L2 need, L1 mechanism | Park |
-| Food reorder or retailer page | 7, after the frame; both privacy seats would remove it as a likely affiliate link | none for the link; the objection is backed by "Adverts and selling" (A 8 · C 19) | L1 | Park; if ever built, the owner adds it, never Culprit |
-| Lab results and vet PDFs | 8, unaided | "A fuller record" (A 15 · C 4) | L2 | Already served by Vet files (HIDDEN); a discoverability question, not a links one |
-| Insurance, how-to videos, articles, a shared folder, maker or recall pages | 1 to 5 | none | L1 | Not recommended |
+Not in this project's ship bar (G5). When the *Everything* export (`docs/nyx-data-export-requirements.md`) is built, it carries a `links.csv` (logs and foods; a phone clip as a row with no address), and its AI file says only that an item exists. [CUL-3183](https://linear.app/projectnyx/issue/CUL-3183) holds it, blocked by the export project.
 
-### 9.3 What the round cannot tell
+## 8. Acceptance criteria
 
-Whether owners go back to a saved log hours later to add a clip (the walk delivered them there), anything about iCloud Photos links (every card used Drive), how hosts really answer a preview (R-b, R-e), and anything about demand.
+Each names its owning row.
 
-### 9.4 Panel 2: food and getting back to a clip
+1. **(PR-14)** An owner can choose a video from Photos onto a saved symptom, *Other* or meal; it shows its thumbnail and length and plays in place with the phone in airplane mode.
+2. **(PR-04)** An owner can paste a Drive, Dropbox, iCloud, YouTube or any `https` link onto the same records, offline included. A private link shows the host card and opens in its host.
+3. **(PR-04)** Add never waits on a preview; a failed preview never blocks the save.
+4. **(PR-04, PR-14)** Every card's actions are reachable from a visible ⋯ and with VoiceOver. Remove leaves an in-place Undo that stays until the owner leaves the record.
+5. **(PR-02)** A link added offline shows on a second phone after sync; a phone clip shows there as *On your other iPhone*; a removal syncs.
+6. **(PR-04)** No engine, read, Ask, recap, report or analytics path reads `event_links`; the guard lists the banned readers and the two sanctioned ones.
+7. **(PR-01, PR-03a)** A non-web address cannot be saved, at the field or in the database; the same pattern serves both.
+8. **(every screen row)** With `links` off, no screen shows a door, a card, the block, the filter row, the Home offer or the food link, and **no clipboard call, fetch or listener runs** (a test proves zero calls). Pull, wipe and tombstones still run.
+9. **(PR-04)** Every card shows the day it was added; a name leads the card and syncs; clearing it restores the display name. A fetched page title never stands as the name.
+10. **(PR-01, PR-02)** A removed link leaves no address, title, label or site name on the server; removing a log does the same for its links.
+11. **(PR-04, then PR-09)** Adding shows the D-L3 toast once, in the form §2.3 gives, and never the visit form on a refusal or a worth-a-call record.
+12. **(PR-09, PR-10)** The visit block lists every item the one membership function admits and plays or opens it in one tap; History's filter counts logs and filters to them; a linked meal never folds.
+13. **(PR-08)** A food holds at most one link; it opens exactly as pasted; Remove and Replace can each be undone while the food is open.
+14. **(PR-04, PR-14)** The card develops once (a crossfade under Reduce Motion); Add ticks once with `commitRoutine()`.
+15. **(PR-15)** With a link copied, Home offers it through Apple's paste button with no alert; the sheet picks the latest log; nothing saves before confirm; the counted route of §3.3 holds on a phone.
+16. **(PR-11)** Sharing a link from Drive, Dropbox or Safari opens the same sheet and lands the link on the confirmed log.
+17. **(PR-13)** Signing out or deleting the account leaves no clip file or thumbnail on the phone; the sign-out confirm names how many will go.
 
-**Round:** `docs/links-panel-2-2026-12.md`, the same 5 seats, 10 runs on mock round 3 plus a clean 5-run rerun of the unaided screens, one isolated verifier, 2026-12-14. The main sheets leaked the walk into the unaided questions, so only the rerun scores them (§2.0 there). Every finding is L1 or L2.
+## 9. Evidence, and what it cannot tell
 
-- **Food (D-L1).** Unaided, 0 of 5 reached for a link on a meal or a food (one reorder link, a card echo). On the meal, 5 of 5 reached for a photo of the bowl, which a meal record does not take (P5-F2, L2 through the *Photos* row). No food door was misread; the food scope rule did not fire, and the PM's ruling stands. No real owner line asks for a link on a food.
-- **The door.** *Paste a video link* read right in 10 of 10 (panel 1 had 9 of 10 expecting a Photos picker); 9 of 10 still asked to pick the clip from Photos (P5-F3), rung 1's evidence.
-- **The toast.** 0 of 10 thought the vet receives the clip, and 10 of 10 could not tell whether *ready to show the vet* meant sent. Reworded as a team call (§2.3). One run would open the clip's Drive sharing for the vet (P5-F5, plausible, privacy): evidence on D-L3 (c), for the PM.
-- **Retrieval (D-L6).** Path A, the visit page: 5 of 5. Path B, History's filter: 5 of 5, first step unaided. 0 of 10 thought the clip plays in Culprit. Both are upper bounds: the narration opened the right surface for every seat.
-- **Team calls from the round:** the meal frame draws *Refused* for a sniff and walk away (the mock had drawn *Picked*, the softening the intake invariant forbids); the toast names who acts; an unnamed clip's visit row carries the log's note; the sheet heading names links.
-- **What it cannot tell:** demand; unaided reach beyond M = 5; how an owner reads a food link they really added (the stimulus dated it before the screen that showed none); the block on a true Booked face; a real exam room's signal and sign-in.
+**Panels 1 and 2** (25 runs, verified; every finding a prediction about how owners read screens, never a measure of demand): the model of a link reads right (10 of 10); 9 of 10 asked to pick the clip from Photos, which D-V1 now answers; both ways back to a clip held at 5 of 5, as upper bounds; unaided, 0 of 5 reached for a link on a meal or a food, and the PM ruled food in knowingly.
+
+**The team review** (`docs/links-critique-2026-12.md`): nine isolated lenses, a verifier each; ready with conditions. This version carries its fourteen gating changes, by id.
+
+**Not yet tested by anyone:** the phone clip. It was proposed on 2026-12-16, after the panels and the review, so no owner seat and no lens has read frames A1 to A3. PR-12 draws its state set, and the build-ready round is where a panel or a `/design-critique light` reads it before PR-14 builds. Also untested: every platform claim marked as research debt (R-a to R-g), and a real exam room.
+
+## 10. Timing against the store cut (R-4, G11)
+
+- The binary being cut is **1.3.0** (`app.json`).
+- **Start now:** PR-12, PR-03a, PR-01, PR-07. A migration is applied on the PM's typed number, before Submit or after the verdict, never between.
+- **Screen rows that need no native change** (PR-04, PR-08, PR-09, PR-10, PR-15) may merge before the cut tag only with criterion 8's zero-call proof. Merged after the tag, they wait for the version bump and ship in the next store version, never over the air onto the reviewed binary.
+- **Rows that add native code** (PR-13, PR-14, PR-11: video playback, thumbnails, a share extension) merge after the cut tag and the version bump, and ship in the next store version.
+- **GA is never a flag flip onto a binary reviewed without the feature.** It follows a store version whose review notes and privacy policy describe it (PR-06b).
+- Before PR-02, PR-04, PR-09 or PR-10 launch, the dispatcher reads the App Store project's run order for rows holding `lib/sync.ts`, the event screen, the visit faces and History (G13).
+- True today, apart from this feature: the review notes say "off for every account" while allowlisted accounts exist for five features. Noted on the review issue for the App Store project.

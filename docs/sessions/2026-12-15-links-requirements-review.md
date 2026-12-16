@@ -24,6 +24,28 @@ The model of a link holds, and both safety invariants hold for Culprit's own wor
 - Filed in *Found along the way*: the shared Undo toast under VoiceOver and Switch Control, and the sync guard that skips `event_id` (with the unfrozen `events.pet_id` blind spot).
 - True today whatever happens to Links, and inside brief G11: the App Review notes say "off for every account" while allowlisted accounts exist for five features.
 
+## Design first, and the rulings (2026-12-16)
+
+The PM asked for the design to lead. The recommendations were redrawn on the mock as a round 4 direction band (same artifact URL) and came back as three calls. All three are ruled:
+
+- **D-V1, "yes on both doors":** *Choose a video* (the clip is copied into Culprit on that phone, never uploaded, plays in place) and *or paste a link*, both in v1. Culprit still hosts no video.
+- **D-V2:** Share to Culprit moves up, and Home offers a copied link through Apple's paste button. One *Add to which log?* sheet serves both. The return chip is gone.
+- **D-V3:** the private link card is redrawn: the owner's note leads, a visible menu, an Undo that stays in place.
+
+The other briefs' defaults stand (G4, G5, G8 to G12); a reply on the issue reverses any.
+
+## What was updated
+
+- **Spec:** `docs/nyx-links-requirements.md` is v1.3. It carries the three rulings and the review's fourteen gating changes; each acceptance criterion names its owning row; §10 sets the timing against the 1.3.0 store cut.
+- **Mock:** `docs/culprit-links-mockups.html` gained the round 4 direction band. Still exploratory; PR-12 cuts the build-ready round.
+- **Linear:** the project page is rewritten in the dispatch layout at 18 rows (11 before the review). Seven new row issues ([CUL-3220](https://linear.app/projectnyx/issue/CUL-3220) to [CUL-3226](https://linear.app/projectnyx/issue/CUL-3226)); the eleven existing rows each open with what v1.3 changes; relations match the After column; milestone 2 is the store build.
+
+## Stated plainly
+
+The phone clip was proposed after both panels and the review. No owner seat and no lens has read it. PR-12 draws its state set and puts it in front of a light critique or a panel before PR-14 builds.
+
 ## Open for the PM
 
-The eight briefs on [CUL-3213](https://linear.app/projectnyx/issue/CUL-3213). Spec v1.3, the run order re-cut and the build-ready mock round (if G8 is ruled A) follow the rulings; nothing in the spec or the project page was edited in this session.
+Nothing blocks dispatch. PR-12, PR-01, PR-07 and PR-03a can start. Ahead: the reaction to PR-12's round (five visual picks), and `apply <NNN>` for each migration.
+
+Outcome: shipped via #1776.
