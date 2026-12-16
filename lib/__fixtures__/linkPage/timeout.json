@@ -1,0 +1,16 @@
+{
+  "name": "timeout",
+  "provenance": "synthetic",
+  "note": "No answer within 5 seconds.",
+  "address": "https://drive.google.com/file/d/1nYxCoughingOnTheRug000000000000/view?usp=sharing",
+  "read": "page",
+  "expect": {
+    "hostName": "Google Drive",
+    "mark": "D",
+    "previewStatus": "none",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "failure": "timeout"
+}

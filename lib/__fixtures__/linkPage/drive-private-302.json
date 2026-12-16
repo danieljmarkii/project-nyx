@@ -1,0 +1,24 @@
+{
+  "name": "drive-private-302",
+  "provenance": "pm-report",
+  "note": "The PM's own Drive link, 2026-12-15: a 302 to Google's sign-in.",
+  "address": "https://drive.google.com/file/d/1PmsOwnPrivateClip0000000000000/view?usp=drive_link",
+  "read": "page",
+  "expect": {
+    "hostName": "Google Drive",
+    "mark": "D",
+    "previewStatus": "private",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://drive.google.com/file/d/1PmsOwnPrivateClip0000000000000/view?usp=drive_link",
+      "status": 302,
+      "location": "https://accounts.google.com/ServiceLogin?service=wise&passive=1209600&continue=https://drive.google.com/file/d/1PmsOwnPrivateClip0000000000000/view",
+      "contentType": "text/html",
+      "body": ""
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "generic-sign-in-shell",
+  "provenance": "synthetic",
+  "note": "A 200 that is a sign-in page: private, and never titled.",
+  "address": "https://members.example-club.org/videos/42",
+  "read": "page",
+  "expect": {
+    "hostName": "members.example-club.org",
+    "mark": "↗",
+    "previewStatus": "private",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://members.example-club.org/videos/42",
+      "status": 200,
+      "contentType": "text/html",
+      "body": "<!doctype html><html><head><title>Sign in</title></head><body><form><input type=\"password\" name=\"pw\"></form></head><body></body></html>"
+    }
+  ]
+}

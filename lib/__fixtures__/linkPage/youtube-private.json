@@ -1,0 +1,23 @@
+{
+  "name": "youtube-private",
+  "provenance": "synthetic",
+  "note": "Synthetic, shaped on the host's documented answer. PR-03b's R-b replaces it with the phone's own recording. YouTube's oEmbed answers 401 for a private video.",
+  "address": "https://youtu.be/AbCdEfGhIjK",
+  "read": "oembed",
+  "expect": {
+    "hostName": "YouTube",
+    "mark": "Y",
+    "previewStatus": "private",
+    "title": null,
+    "imageUrl": null,
+    "kind": "video"
+  },
+  "answers": [
+    {
+      "address": "https://www.youtube.com/oembed?url=https%3A%2F%2Fyoutu.be%2FAbCdEfGhIjK&format=json",
+      "status": 401,
+      "contentType": "text/html",
+      "body": "Unauthorized"
+    }
+  ]
+}

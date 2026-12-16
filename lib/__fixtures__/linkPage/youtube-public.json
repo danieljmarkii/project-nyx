@@ -1,0 +1,23 @@
+{
+  "name": "youtube-public",
+  "provenance": "captured",
+  "note": "Captured 2026-12-16 from a cloud container with an iPhone user agent, trimmed to the tags the parser reads. PR-03b's R-b replaces it with the phone's own recording.",
+  "address": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+  "read": "oembed",
+  "expect": {
+    "hostName": "YouTube",
+    "mark": "Y",
+    "previewStatus": "ok",
+    "title": "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)",
+    "imageUrl": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+    "kind": "video"
+  },
+  "answers": [
+    {
+      "address": "https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DdQw4w9WgXcQ&format=json",
+      "status": 200,
+      "contentType": "application/json",
+      "body": "{\"title\": \"Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)\", \"author_name\": \"Rick Astley\", \"type\": \"video\", \"version\": \"1.0\", \"provider_name\": \"YouTube\", \"thumbnail_url\": \"https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg\"}"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "youtube-unavailable",
+  "provenance": "captured",
+  "note": "Captured 2026-12-16: an unavailable video's oEmbed answers 400. The host card, no error.",
+  "address": "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+  "read": "oembed",
+  "expect": {
+    "hostName": "YouTube",
+    "mark": "Y",
+    "previewStatus": "none",
+    "title": null,
+    "imageUrl": null,
+    "kind": "video"
+  },
+  "answers": [
+    {
+      "address": "https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Daaaaaaaaaaa&format=json",
+      "status": 400,
+      "contentType": "text/html",
+      "body": "Bad Request"
+    }
+  ]
+}

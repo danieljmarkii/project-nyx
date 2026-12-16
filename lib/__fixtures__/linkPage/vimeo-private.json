@@ -1,0 +1,23 @@
+{
+  "name": "vimeo-private",
+  "provenance": "synthetic",
+  "note": "Synthetic, shaped on the host's documented answer. PR-03b's R-b replaces it with the phone's own recording. Vimeo's oEmbed answers 403 for a private video.",
+  "address": "https://vimeo.com/123456789",
+  "read": "oembed",
+  "expect": {
+    "hostName": "Vimeo",
+    "mark": "V",
+    "previewStatus": "private",
+    "title": null,
+    "imageUrl": null,
+    "kind": "video"
+  },
+  "answers": [
+    {
+      "address": "https://vimeo.com/api/oembed.json?url=https%3A%2F%2Fvimeo.com%2F123456789",
+      "status": 403,
+      "contentType": "application/json",
+      "body": "{}"
+    }
+  ]
+}

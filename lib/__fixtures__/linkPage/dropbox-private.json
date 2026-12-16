@@ -1,0 +1,24 @@
+{
+  "name": "dropbox-private",
+  "provenance": "synthetic",
+  "note": "Synthetic, shaped on the host's documented answer. PR-03b's R-b replaces it with the phone's own recording. A link only its owner may open redirects to Dropbox's own sign-in path.",
+  "address": "https://www.dropbox.com/scl/fi/k2x9q/IMG_5120.MOV?rlkey=a1b2c3&dl=0",
+  "read": "page",
+  "expect": {
+    "hostName": "Dropbox",
+    "mark": "Db",
+    "previewStatus": "private",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://www.dropbox.com/scl/fi/k2x9q/IMG_5120.MOV?rlkey=a1b2c3&dl=0",
+      "status": 302,
+      "location": "/login?cont=https%3A%2F%2Fwww.dropbox.com%2Fscl%2Ffi%2Fk2x9q",
+      "contentType": "text/html",
+      "body": ""
+    }
+  ]
+}

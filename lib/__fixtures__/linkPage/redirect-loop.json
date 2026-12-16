@@ -1,0 +1,41 @@
+{
+  "name": "redirect-loop",
+  "provenance": "synthetic",
+  "note": "More than three redirects is the host card.",
+  "address": "https://a.example.com/x",
+  "read": "page",
+  "expect": {
+    "hostName": "a.example.com",
+    "mark": "↗",
+    "previewStatus": "none",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://a.example.com/x",
+      "status": 301,
+      "location": "https://a.example.com/y",
+      "body": ""
+    },
+    {
+      "address": "https://a.example.com/y",
+      "status": 301,
+      "location": "https://a.example.com/z",
+      "body": ""
+    },
+    {
+      "address": "https://a.example.com/z",
+      "status": 301,
+      "location": "https://a.example.com/w",
+      "body": ""
+    },
+    {
+      "address": "https://a.example.com/w",
+      "status": 301,
+      "location": "https://a.example.com/v",
+      "body": ""
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "generic-public",
+  "provenance": "synthetic",
+  "note": "A generic page titled by <title>; og:site_name is never the host.",
+  "address": "https://www.example-vet-blog.com/posts/reverse-sneezing",
+  "read": "page",
+  "expect": {
+    "hostName": "example-vet-blog.com",
+    "mark": "↗",
+    "previewStatus": "ok",
+    "title": "Reverse sneezing in dogs, explained",
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://www.example-vet-blog.com/posts/reverse-sneezing",
+      "status": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "body": "<!doctype html><html><head><meta property=\"og:site_name\" content=\"Google Drive\"><title>Reverse sneezing in dogs, explained</title></head><body></body></html>"
+    }
+  ]
+}

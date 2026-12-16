@@ -1,0 +1,23 @@
+{
+  "name": "drive-public-document",
+  "provenance": "captured",
+  "note": "Captured 2026-12-16 from a cloud container with an iPhone user agent, trimmed to the tags the parser reads. PR-03b's R-b replaces it with the phone's own recording. A public Drive file: og:title present, no og:image, og:site_name 'Google Docs' (never shown).",
+  "address": "https://drive.google.com/file/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/view",
+  "read": "page",
+  "expect": {
+    "hostName": "Google Drive",
+    "mark": "D",
+    "previewStatus": "ok",
+    "title": "Example Spreadsheet",
+    "imageUrl": null,
+    "kind": "page"
+  },
+  "answers": [
+    {
+      "address": "https://drive.google.com/file/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/view",
+      "status": 200,
+      "contentType": "text/html; charset=utf-8",
+      "body": "<!doctype html><html><head><meta property=\"og:title\" content=\"Example Spreadsheet\"><meta property=\"og:type\" content=\"article\"><meta property=\"og:site_name\" content=\"Google Docs\"><meta property=\"og:url\" content=\"https://drive.google.com/file/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/view?usp=embed_facebook\"><title>Example Spreadsheet - Google Drive</title></head><body></body></html>"
+    }
+  ]
+}

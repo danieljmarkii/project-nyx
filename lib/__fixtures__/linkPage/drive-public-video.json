@@ -1,0 +1,23 @@
+{
+  "name": "drive-public-video",
+  "provenance": "synthetic",
+  "note": "Synthetic, shaped on the host's documented answer. PR-03b's R-b replaces it with the phone's own recording. A public video: the file's own name as og:title.",
+  "address": "https://drive.google.com/file/d/1nYxCoughingOnTheRug000000000000/view?usp=sharing",
+  "read": "page",
+  "expect": {
+    "hostName": "Google Drive",
+    "mark": "D",
+    "previewStatus": "ok",
+    "title": "IMG_4821.MOV",
+    "imageUrl": "https://lh3.googleusercontent.com/drive-viewer/AbCd=w1200-h630-p",
+    "kind": "video"
+  },
+  "answers": [
+    {
+      "address": "https://drive.google.com/file/d/1nYxCoughingOnTheRug000000000000/view?usp=sharing",
+      "status": 200,
+      "contentType": "text/html; charset=utf-8",
+      "body": "<!doctype html><html><head><meta property=\"og:title\" content=\"IMG_4821.MOV\"><meta property=\"og:image\" content=\"https://lh3.googleusercontent.com/drive-viewer/AbCd=w1200-h630-p\"><meta property=\"og:site_name\" content=\"Google Docs\"><title>IMG_4821.MOV - Google Drive</title></head><body></body></html>"
+    }
+  ]
+}

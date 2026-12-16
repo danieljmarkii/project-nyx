@@ -1,0 +1,147 @@
+import {
+  LINK_ADDRESS_MAX,
+  LINK_ADDRESS_PATTERN,
+  LINK_ADDRESS_REFUSAL_COPY,
+  checkLinkAddress,
+  isReadableAddress,
+  linkAddressHost,
+  matchesLinkAddressRule,
+  resolveRedirect,
+} from './linkAddress';
+
+// The corpus the pattern is judged on. The same list was run through a local
+// Postgres 16 (`~` + `char_length <= 2048`) when this file landed; the PR body
+// carries that run. Keep the two verdict columns honest: `db` is what the
+// CHECK says about the string as stored.
+const ADDRESS_CORPUS: readonly { input: string; db: boolean }[] = [
+  { input: 'https://drive.google.com/file/d/1abc/view?usp=sharing', db: true },
+  { input: 'http://example.com', db: true },
+  { input: 'HTTPS://Example.COM/Path', db: true },
+  { input: 'https://example.com:8443/a', db: true },
+  { input: 'https://example.com/@user/video', db: true },
+  { input: 'https://example.com?q=a@b', db: true },
+  { input: 'https://example.com#frag', db: true },
+  { input: 'https://localhost', db: true },
+  { input: 'https://user@example.com', db: false },
+  { input: 'https://user:pw@example.com/a', db: false },
+  { input: 'https://evil.com\\@good.com', db: false },
+  { input: 'ftp://example.com', db: false },
+  { input: 'javascript:alert(1)', db: false },
+  { input: 'https://', db: false },
+  { input: 'https:///path', db: false },
+  { input: 'https://exa mple.com', db: false },
+  { input: 'https://example.com/a b', db: false },
+  { input: 'https://example.com/a\nb', db: false },
+  { input: 'https://example.com:99999999/a', db: false },
+  { input: 'https://[::1]/a', db: false },
+  { input: ' https://example.com', db: false },
+  { input: `https://example.com/${'a'.repeat(LINK_ADDRESS_MAX - 20)}`, db: true },
+  { input: `https://example.com/${'a'.repeat(LINK_ADDRESS_MAX)}`, db: false },
+];
+
+describe('LINK_ADDRESS_PATTERN', () => {
+  it('stays in the subset JS and Postgres ARE read alike', () => {
+    // No class shorthands, lookaround, lazy or possessive quantifiers, named
+    // groups or backreferences; case is spelled out, so neither side needs a flag.
+    expect(LINK_ADDRESS_PATTERN).not.toMatch(/\\[dDsSwWbB]|\(\?|\*\?|\+\?|\?\?|\}\?|\\[1-9]|\\k</);
+    expect(LINK_ADDRESS_PATTERN.startsWith('^')).toBe(true);
+    expect(LINK_ADDRESS_PATTERN.endsWith('$')).toBe(true);
+    expect(LINK_ADDRESS_PATTERN).not.toContain("'");
+  });
+
+  it.each(ADDRESS_CORPUS.map((c) => [JSON.stringify(c.input).slice(0, 60), c] as const))('%s', (_l, c) => {
+    expect(matchesLinkAddressRule(c.input)).toBe(c.db);
+  });
+});
+
+describe('checkLinkAddress', () => {
+  it('stores a pasted address as pasted, trimmed', () => {
+    expect(checkLinkAddress('  https://www.dropbox.com/s/abc/IMG.MOV?dl=0 \n')).toEqual({
+      ok: true,
+      address: 'https://www.dropbox.com/s/abc/IMG.MOV?dl=0',
+    });
+  });
+
+  it('gives a bare host https://', () => {
+    expect(checkLinkAddress('youtu.be/dQw4w9WgXcQ')).toEqual({ ok: true, address: 'https://youtu.be/dQw4w9WgXcQ' });
+    expect(checkLinkAddress('example.com:8080/x')).toEqual({ ok: true, address: 'https://example.com:8080/x' });
+  });
+
+  it('never treats a typed word as a link', () => {
+    expect(checkLinkAddress('vomit')).toEqual({ ok: false, reason: 'not_web' });
+    expect(checkLinkAddress('.com')).toEqual({ ok: false, reason: 'not_web' });
+  });
+
+  it.each([
+    ['', 'empty'],
+    ['   ', 'empty'],
+    ['mailto:vet@example.com', 'not_web'],
+    ['javascript:alert(1)', 'not_web'],
+    ['file:///etc/passwd', 'not_web'],
+    ['ftp://example.com/a', 'not_web'],
+    ['https://example.com/a b', 'not_web'],
+    ['https://me@example.com/a', 'has_login'],
+    ['me:pw@example.com/a', 'not_web'],
+    [`https://example.com/${'a'.repeat(LINK_ADDRESS_MAX)}`, 'too_long'],
+  ] as const)('refuses %j as %s', (input, reason) => {
+    expect(checkLinkAddress(input)).toEqual({ ok: false, reason });
+  });
+
+  it('refuses a duplicate of a live link on the same log', () => {
+    expect(checkLinkAddress(' https://youtu.be/x123456 ', ['https://youtu.be/x123456'])).toEqual({ ok: false, reason: 'duplicate' });
+    expect(checkLinkAddress('https://youtu.be/x123456', ['https://youtu.be/other00'])).toEqual({ ok: true, address: 'https://youtu.be/x123456' });
+  });
+
+  it('never accepts what the database would refuse', () => {
+    for (const c of ADDRESS_CORPUS) {
+      const r = checkLinkAddress(c.input);
+      if (r.ok) expect(matchesLinkAddressRule(r.address)).toBe(true);
+    }
+  });
+
+  it('says why in words that name no host and repeat no address', () => {
+    for (const copy of Object.values(LINK_ADDRESS_REFUSAL_COPY)) {
+      expect(copy).not.toMatch(/!|drive|dropbox|icloud|youtube|vimeo|google|onedrive/i);
+    }
+  });
+});
+
+describe('linkAddressHost', () => {
+  it('lower-cases, drops the port and a trailing dot', () => {
+    expect(linkAddressHost('HTTPS://WWW.YouTube.COM.:443/watch')).toBe('www.youtube.com');
+  });
+  it('is null for an address that fails the rule', () => {
+    expect(linkAddressHost('https://user@example.com')).toBeNull();
+  });
+});
+
+describe('isReadableAddress', () => {
+  it.each([
+    ['https://drive.google.com/file/d/1/view', true],
+    ['http://example.com/a', false],
+    ['https://127.0.0.1/a', false],
+    ['https://2130706433/a', false],
+    ['https://0x7f000001/a', false],
+    ['https://localhost/a', false],
+    ['https://api.localhost/a', false],
+    ['https://printer.local/a', false],
+    ['https://intranet/a', false],
+  ] as const)('%s → %s', (address, readable) => {
+    expect(isReadableAddress(address)).toBe(readable);
+  });
+});
+
+describe('resolveRedirect', () => {
+  const from = 'https://a.example.com/dir/page?x=1';
+  it('resolves absolute, protocol-relative, root and relative locations', () => {
+    expect(resolveRedirect('https://b.example.com/x', from)).toBe('https://b.example.com/x');
+    expect(resolveRedirect('//b.example.com/x', from)).toBe('https://b.example.com/x');
+    expect(resolveRedirect('/x?y=2', from)).toBe('https://a.example.com/x?y=2');
+    expect(resolveRedirect('next', from)).toBe('https://a.example.com/dir/next');
+  });
+  it('refuses a hop the reader may not take', () => {
+    expect(resolveRedirect('http://b.example.com/x', from)).toBeNull();
+    expect(resolveRedirect('https://10.0.0.1/x', from)).toBeNull();
+    expect(resolveRedirect('https://user@b.example.com/x', from)).toBeNull();
+  });
+});

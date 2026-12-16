@@ -1,0 +1,23 @@
+{
+  "name": "not-html",
+  "provenance": "synthetic",
+  "note": "A direct video file: no page to read.",
+  "address": "https://cdn.example.net/clips/nyx.mp4",
+  "read": "page",
+  "expect": {
+    "hostName": "cdn.example.net",
+    "mark": "↗",
+    "previewStatus": "none",
+    "title": null,
+    "imageUrl": null,
+    "kind": "unknown"
+  },
+  "answers": [
+    {
+      "address": "https://cdn.example.net/clips/nyx.mp4",
+      "status": 200,
+      "contentType": "video/mp4",
+      "body": ""
+    }
+  ]
+}
