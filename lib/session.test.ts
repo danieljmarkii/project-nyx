@@ -203,6 +203,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
         engines_v3_en3: undefined,
         engines_v3_en4: undefined,
         engines_v3_en5: undefined,
+        links: undefined,
         report_composer_v2: undefined,
         report_document_v2: undefined,
         vet_contacts_enabled: undefined,

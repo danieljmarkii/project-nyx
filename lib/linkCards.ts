@@ -1,0 +1,303 @@
+// The record's Videos and links section, as words (Links PR-04, CUL-3182; spec
+// docs/nyx-links-requirements.md §2.1, §2.3, §5). Pure: no I/O, no React, so every string
+// an owner reads on a card, its menu, its Undo row and the add toast is pinned here and the
+// components only lay it out.
+//
+// The display name is `lib/clipName.ts`'s, never re-derived (one function, §5.1). The
+// host is the ADDRESS's (T-5, `lib/linkHosts.ts`), never the page's. A fetched page title
+// is shown only marked as the page's own (*From the page:*, P4, T-14) and never names a
+// card. No string here holds a full address: the menu's header shows a shortened one
+// (§6: an address can be the key to the clip), and nothing is logged.
+
+import { clipDisplayName } from './clipName';
+import type { LiveEventLink } from './liveClips';
+import { linkHostFor, type LinkHostId } from './linkHosts';
+import { linkAddressHost } from './linkAddress';
+import { SYMPTOM_TYPES, type EventTypeKey } from '../constants/eventTypes';
+
+/** Spec §2.1: 10 items per log, clips and links together. */
+export const LINKS_PER_LOG_MAX = 10;
+/** Spec §2.1: past three cards the section shows three and *All N*. */
+export const LINKS_SHOWN_BEFORE_ALL = 3;
+
+/**
+ * R-2: the rich card (a thumbnail above the host card) is ruled in. If PR-06's device pass
+ * finds it fires for fewer than two of Drive, Dropbox, iCloud and YouTube, it is switched
+ * off HERE and the stored fields stay (the PM's ruling on CUL-3221, 2026-12-16).
+ */
+export const RICH_LINK_CARD_ON = true;
+
+/** The section's own label. */
+export const LINKS_SECTION_LABEL = 'VIDEOS AND LINKS';
+
+// The doors. *Choose a video* is PR-14's; until it lands the link door stands alone and
+// drops the "or" (the mock's own wording when the first door is unavailable, §02 frame 11).
+export const PASTE_DOOR_LABEL = 'Paste a link';
+export const MEAL_QUIET_DOOR_LABEL = 'Add a video or link';
+export const ADD_ANOTHER_LABEL = 'Add another';
+export const LINKS_CAP_LINE = `That’s ${LINKS_PER_LOG_MAX}, the most one log holds. Remove one to add another.`;
+
+/** §2.3 (D-L3): the History form, the only form PR-04 ships; PR-09 adds the visit form. */
+export const ADDED_TOAST_HISTORY = 'Added. At the vet, find it in History under With a video or link.';
+
+/** §5.4: offline at add, the link saves with the host card and says so once. */
+export const SAVED_OFFLINE_LINE = 'Saved. The preview may show when you’re back online.';
+
+/** §5.2: the open call rejected. */
+export const OPEN_FAILED_LINE = 'Couldn’t open that link.';
+
+// The add sheet (§3.2).
+export const ADD_SHEET_TITLE = 'Add a video link';
+export const ADD_SHEET_HELP =
+  'Paste a link from Google Drive, Dropbox, iCloud, YouTube or any website. The video stays where it is; Culprit keeps the link. If you delete or move the video, the link stops working.';
+export const ADD_SHEET_HELP_EMPTY = 'Paste a link to a video kept in Drive, Dropbox, iCloud or YouTube.';
+export const HOW_TO_HEADING = 'How to get a link';
+/**
+ * GAP-5. The Photos row (*Copy iCloud Link*) waits on research R-c (whether such a link
+ * expires), which moved to PR-06's device pass: until it is confirmed the how-to leaves
+ * iCloud out, the direction §4.4 names when R-c is unknown.
+ */
+export const HOW_TO_ROWS: readonly { app: string; steps: string }[] = [
+  { app: 'Google Drive', steps: 'Share, then Copy link' },
+  { app: 'Dropbox', steps: 'Share, then Copy link' },
+  { app: 'YouTube', steps: 'Share, then Copy link' },
+];
+export const ADD_LINK_BUTTON = 'Add link';
+export const FIELD_PLACEHOLDER = 'Paste a link';
+
+// Rename (§5.2, D-L5).
+export const RENAME_TITLE = 'Rename';
+export const RENAME_MAX = 80;
+export function renameHelp(hostName: string | null): string {
+  return hostName
+    ? `Only in Culprit. The file in ${hostName} keeps its own name.`
+    : 'Only in Culprit. The video keeps its own name.';
+}
+
+/** The short name a card and its menu use for "opens in": the mock's *opens in Drive*. */
+const OPENS_IN: Record<LinkHostId, string | null> = {
+  google_drive: 'Drive',
+  google_photos: 'Google Photos',
+  dropbox: 'Dropbox',
+  icloud: 'iCloud',
+  onedrive: 'OneDrive',
+  youtube: 'YouTube',
+  vimeo: 'Vimeo',
+  web: null,
+};
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const WEEKDAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+const MONTHS_LONG = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+] as const;
+
+/**
+ * *Added {weekday} {day} {month}*, the year when it is not this year (D-L5, BKL-2). A
+ * record-anchored DATE, never a duration (C-19). Local calendar day of the stored UTC
+ * instant. Null on an unreadable stamp: a card never prints *Invalid Date*.
+ */
+export function addedDayLine(createdAt: string, now: Date = new Date()): string | null {
+  const d = new Date(createdAt);
+  if (Number.isNaN(d.getTime())) return null;
+  const year = d.getFullYear() === now.getFullYear() ? '' : ` ${d.getFullYear()}`;
+  return `Added ${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
+}
+
+/** The same day in full, for VoiceOver (§10: "the date in full"). */
+export function addedDaySpoken(createdAt: string, now: Date = new Date()): string | null {
+  const d = new Date(createdAt);
+  if (Number.isNaN(d.getTime())) return null;
+  const year = d.getFullYear() === now.getFullYear() ? '' : ` ${d.getFullYear()}`;
+  return `Added ${WEEKDAYS_LONG[d.getDay()]} ${d.getDate()} ${MONTHS_LONG[d.getMonth()]}${year}`;
+}
+
+/**
+ * The address as the menu's header shows it: the host and the path's first and last
+ * pieces, the middle elided (`drive.google.com/file/d/…/view`). Never the query or the
+ * fragment, which is where a sharing key usually rides.
+ */
+export function shortAddress(address: string): string | null {
+  const host = linkAddressHost(address);
+  if (!host) return null;
+  const rest = address.slice(address.indexOf('://') + 3);
+  const slash = rest.search(/[/?#]/);
+  const path = slash === -1 || rest[slash] !== '/' ? '' : rest.slice(slash).split(/[?#]/, 1)[0];
+  const parts = path.split('/').filter((p) => p.length > 0);
+  const bare = host.replace(/^www\./, '');
+  if (parts.length === 0) return bare;
+  if (parts.length <= 2) return `${bare}/${parts.join('/')}`;
+  return `${bare}/${parts[0]}/${parts[1]}/…/${parts[parts.length - 1]}`;
+}
+
+export type LinkCardKind = 'link' | 'clip_here' | 'clip_elsewhere';
+
+export interface LinkCardModel {
+  id: string;
+  kind: LinkCardKind;
+  /** The display name (§5.1); `fromNote` and `named` decide *Name it*. */
+  name: string;
+  named: boolean;
+  /** The host's name, from the address (T-5); null on a phone clip. */
+  hostName: string | null;
+  /** The host's short name for *opens in* and *Open in*; the host's own name when it has none. */
+  opensIn: string | null;
+  /** The lettered tile (P3); null on a phone clip. */
+  mark: string | null;
+  /** Line 2: *{Host} · opens in {Host}*, or where a clip lives. */
+  whereLine: string;
+  /** A stored fetched title, shown only marked (P4, T-14). Null unless the preview was ok. */
+  pageTitle: string | null;
+  addedLine: string | null;
+  addedSpoken: string | null;
+  /** The saved address (links only). Never drawn in full. */
+  address: string | null;
+  previewStatus: LiveEventLink['preview_status'];
+}
+
+const DEVICE_WORD: Record<'iPhone' | 'iPad' | 'Android', string> = {
+  iPhone: 'an iPhone',
+  iPad: 'an iPad',
+  Android: 'an Android phone',
+};
+
+/**
+ * The card for one live item. `note` is the LOG's note (the name's second rung). A phone
+ * clip is PR-14's to draw in full; until then a clip row (one added on a phone with that
+ * build) shows here as itself, never dropped, so the cap and the count stay honest.
+ */
+export function linkCardModel(item: LiveEventLink, note: string | null, now: Date = new Date()): LinkCardModel {
+  const name = clipDisplayName({
+    source: item.source,
+    label: item.label,
+    note,
+    title: item.title,
+    address: item.url,
+    kind: item.kind,
+  });
+  const base = {
+    id: item.id,
+    name: name.text,
+    named: name.from === 'label',
+    addedLine: addedDayLine(item.created_at, now),
+    addedSpoken: addedDaySpoken(item.created_at, now),
+    previewStatus: item.preview_status,
+  };
+  if (item.source === 'device') {
+    const here = item.local_uri !== null;
+    const device = item.device_kind ? DEVICE_WORD[item.device_kind] : 'another phone';
+    return {
+      ...base,
+      kind: here ? 'clip_here' : 'clip_elsewhere',
+      hostName: null,
+      opensIn: null,
+      mark: null,
+      whereLine: here ? 'Only on this iPhone' : `Saved on ${device}, not this one`,
+      pageTitle: null,
+      address: null,
+    };
+  }
+  const host = item.url ? linkHostFor(item.url) : null;
+  const hostName = host?.name ?? 'Web';
+  const opensIn = host ? (OPENS_IN[host.id] ?? null) : null;
+  // A fetched title is shown only when it is not already the name (a file host's file
+  // name, §5.1 rung 3) and only from an `ok` read: a private or sign-in page never titles.
+  const title = item.title?.trim() || null;
+  const pageTitle = item.preview_status === 'ok' && title && name.from !== 'file_name' ? title : null;
+  return {
+    ...base,
+    kind: 'link',
+    hostName,
+    opensIn: opensIn ?? hostName,
+    mark: host?.mark ?? null,
+    whereLine: opensIn ? `${hostName} · opens in ${opensIn}` : `${hostName} · opens in your browser`,
+    pageTitle,
+    address: item.url,
+  };
+}
+
+/** *From the page:* (P4). The lead-in is part of the line, so VoiceOver says it too. */
+export const PAGE_TITLE_LEAD = 'From the page:';
+
+export interface MenuRow {
+  key: 'open' | 'rename' | 'copy' | 'remove';
+  label: string;
+  destructive?: boolean;
+}
+
+export interface LinkMenuModel {
+  title: string;
+  subtitle: string | null;
+  address: string | null;
+  message: string;
+  rows: MenuRow[];
+}
+
+/** The ⋯ menu (§5.2, P5 A): headed by the name, a line on what Remove does, then the rows. */
+export function linkMenuModel(card: LinkCardModel): LinkMenuModel {
+  if (card.kind === 'link') {
+    return {
+      title: card.name,
+      subtitle: card.hostName,
+      address: card.address ? shortAddress(card.address) : null,
+      message: `Remove takes it off this log. The video stays in ${card.hostName}.`,
+      rows: [
+        { key: 'open', label: `Open in ${card.opensIn}` },
+        { key: 'rename', label: 'Rename' },
+        { key: 'copy', label: 'Copy link' },
+        { key: 'remove', label: 'Remove link', destructive: true },
+      ],
+    };
+  }
+  // A clip's Play is PR-14's; until then its menu offers what this build can do.
+  return {
+    title: card.name,
+    subtitle: card.whereLine,
+    address: null,
+    message: card.kind === 'clip_here'
+      ? 'Remove deletes Culprit’s copy. It isn’t saved to your account. Your Photos are untouched.'
+      : 'Remove takes it off this log.',
+    rows: [
+      { key: 'rename', label: 'Rename' },
+      { key: 'remove', label: 'Remove video', destructive: true },
+    ],
+  };
+}
+
+/** The in-place Undo row's words (§5.2, BRK-6). */
+export function undoRowWords(card: Pick<LinkCardModel, 'kind' | 'hostName'>): { lead: string; detail: string | null } {
+  if (card.kind === 'link') {
+    return { lead: 'Link removed.', detail: `The video is still in ${card.hostName}.` };
+  }
+  return { lead: 'Video removed.', detail: card.kind === 'clip_here' ? 'Your Photos are untouched.' : null };
+}
+
+/** One element per card for VoiceOver (§10): its visible strings in visible order, the date in full, no address. */
+export function cardAccessibilityLabel(card: LinkCardModel): string {
+  return [
+    card.name,
+    card.whereLine,
+    card.pageTitle ? `${PAGE_TITLE_LEAD} ${card.pageTitle}` : null,
+    card.addedSpoken,
+  ].filter((s): s is string => !!s).join('. ');
+}
+
+/** Spec §2.1: the section's doors are offered only under the cap (GAP-22: past it, none). */
+export function mayAddMore(liveCount: number): boolean {
+  return liveCount < LINKS_PER_LOG_MAX;
+}
+
+/**
+ * Which logs carry the section (T-8, spec §2.1): every symptom (cough and sneeze included),
+ * *Other*, and meals. The gate follows the symptom, not the camera, and reads the one
+ * symptom set rather than restating it. A log whose type changes to one without the section
+ * keeps its items stored and hidden; they return if the type returns (GAP-22). An unknown
+ * type (a future leaf on this build) shows no section.
+ */
+export function showsLinksSection(eventType: string | null | undefined): boolean {
+  if (!eventType) return false;
+  if (eventType === 'meal' || eventType === 'other') return true;
+  return SYMPTOM_TYPES.has(eventType as EventTypeKey);
+}

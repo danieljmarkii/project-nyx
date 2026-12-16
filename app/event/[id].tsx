@@ -61,6 +61,8 @@ import { IntakeQuestion } from '../../components/event/IntakeQuestion';
 import { destructiveConfirm } from '../../lib/haptics';
 import { Badge, EmptyState, Header, PhotoViewer, SectionLabel } from '../../components/ui';
 import { ThemedText } from '../../components/ui/ThemedText';
+import { LinksSlot } from '../../components/links/LinksSection';
+import { showsLinksSection } from '../../lib/linkCards';
 import { isStoolEvent, hasPerIncidentRead } from '../../constants/eventTypes';
 
 const HERO_HEIGHT = EVENT_HERO_HEIGHT;
@@ -1293,6 +1295,13 @@ export default function EventDetailScreen() {
                 </View>
               ) : null}
             </>
+          ) : null}
+
+          {/* Links PR-04 (CUL-3182, spec §2.1): Videos and links, under the read and its answers
+              and above Notes on a symptom or Other; between Intake and Notes on a meal. The slot
+              holds the flag gate: with `links` off it mounts nothing and runs nothing. */}
+          {showsLinksSection(event.event_type) ? (
+            <LinksSlot eventId={event.id} note={event.notes ?? null} meal={isMeal} />
           ) : null}
 
           {event.notes ? (

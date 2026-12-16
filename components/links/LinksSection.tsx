@@ -1,0 +1,478 @@
+// The record's *Videos and links* section (Links PR-04, CUL-3182; spec
+// docs/nyx-links-requirements.md §2.1, §3.2, §5; mock round 5 §01, §03, §04).
+//
+// THE GATE IS `LinksSlot`. With the `links` flag off it renders null and mounts nothing
+// beneath it, so no clipboard call, no fetch, no AppState listener and no `event_links`
+// read runs (criterion 8; `LinksSlot.flagOff.test.tsx` proves the zero). Every side effect
+// of the feature lives under `LinksSection`, never in the screen that holds the slot.
+//
+// WHAT IT DOES
+//   • Reads the log's live items through `lib/liveClips.ts`, the one predicate (GAP-18).
+//   • The doors: *Paste a link* (PR-14 adds *Choose a video* above it); on a meal, one quiet
+//     row, *Add a video or link*, that opens in place to the doors (WBC-4). At 10 items the
+//     cap line replaces the door (§2.1); past three cards, three and *All N*.
+//   • Add: the row is written `pending` at once (criterion 3), one `commitRoutine()` tick
+//     (§5.3, criterion 14), the History-form toast once (D-L3; G9 holds trivially, since this
+//     row ships no visit form), then the read's answer lands on the row when it comes.
+//   • Remove: no confirm (C-21's one safety net is the way back). The card's slot keeps an
+//     in-place Undo row until the owner leaves the record or the app goes to the background
+//     (BRK-6), and VoiceOver focus moves to it. The address left the server at the tap; Undo
+//     writes a NEW row (T-13). No toast carries the only Undo.
+
+import * as Clipboard from 'expo-clipboard';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, AppState, Linking, Pressable, StyleSheet, View, type HostInstance } from 'react-native';
+
+import { colorRoles, textStyles, theme } from '../../constants/theme';
+import { useLinksOn } from '../../hooks/useLinksOn';
+import { focusAccessibility } from '../../lib/a11yFocus';
+import { clipDisplayName } from '../../lib/clipName';
+import {
+  addEventLink,
+  removeEventLink,
+  undoRemoveEventLink,
+  updateEventLink,
+  type HeldEventLink,
+} from '../../lib/eventLinks';
+import { commitRoutine } from '../../lib/haptics';
+import {
+  ADD_ANOTHER_LABEL,
+  ADDED_TOAST_HISTORY,
+  LINKS_CAP_LINE,
+  LINKS_SECTION_LABEL,
+  LINKS_SHOWN_BEFORE_ALL,
+  MEAL_QUIET_DOOR_LABEL,
+  OPEN_FAILED_LINE,
+  PASTE_DOOR_LABEL,
+  RICH_LINK_CARD_ON,
+  SAVED_OFFLINE_LINE,
+  linkCardModel,
+  linkMenuModel,
+  mayAddMore,
+  undoRowWords,
+  type LinkCardModel,
+  type MenuRow,
+} from '../../lib/linkCards';
+import { applyLinkRead, cachedThumbnailFor, dropCachedThumbnail, type LinkRead } from '../../lib/linkPreviewRun';
+import { readLiveEventLinks, type LiveEventLink } from '../../lib/liveClips';
+import { useSnackbarStore } from '../../store/snackbarStore';
+import { SheetPresence } from '../motion/RisingSheet';
+import { QuietBand } from '../ui/QuietBand';
+import { SectionLabel } from '../ui/SectionLabel';
+import { SkeletonRow } from '../ui/Skeleton';
+import { ThemedText } from '../ui/ThemedText';
+import { LinkCard } from './LinkCard';
+import { AddLinkSheet, LinkMenuSheet, RenameLinkSheet } from './LinkSheets';
+
+export interface LinksSectionProps {
+  eventId: string;
+  /** The log's note: the display name's second rung (§5.1). */
+  note: string | null;
+  /** A meal: the section starts as one quiet row (WBC-4). */
+  meal: boolean;
+}
+
+/** The flag gate. Off: nothing below it mounts, so nothing below it runs. */
+export function LinksSlot(props: LinksSectionProps) {
+  const on = useLinksOn();
+  if (!on) return null;
+  return <LinksSection {...props} />;
+}
+
+interface UndoEntry {
+  removedId: string;
+  createdAt: string;
+  held: HeldEventLink;
+  card: LinkCardModel;
+}
+
+type Ask =
+  | { kind: 'add' }
+  | { kind: 'menu'; id: string }
+  | { kind: 'rename'; id: string };
+
+type Slot = { kind: 'card'; item: LiveEventLink; card: LinkCardModel } | { kind: 'undo'; entry: UndoEntry };
+
+/** The sheet's exit before the toast rises, so the root overlay never flashes behind it. */
+const TOAST_AFTER_SHEET_MS = theme.durationSlow;
+
+const ADD_FAILED_LINE = 'That link wasn’t saved. Try again.';
+const UNDO_FAILED_LINE = 'That log was removed, so the link can’t come back to it.';
+const LOAD_FAILED_LINE = 'Couldn’t load the videos and links on this log.';
+const COPIED_LINE = 'Link copied.';
+
+function without(set: ReadonlySet<string>, id: string): Set<string> {
+  const next = new Set(set);
+  next.delete(id);
+  return next;
+}
+
+export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
+  const [items, setItems] = useState<LiveEventLink[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [undos, setUndos] = useState<UndoEntry[]>([]);
+  const [expanded, setExpanded] = useState(false);
+  const [doorsOpen, setDoorsOpen] = useState(!meal);
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [reading, setReading] = useState<ReadonlySet<string>>(new Set());
+  const [developing, setDeveloping] = useState<ReadonlySet<string>>(new Set());
+  const [offline, setOffline] = useState<ReadonlySet<string>>(new Set());
+  const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
+  const mounted = useRef(true);
+  const undosRef = useRef<UndoEntry[]>([]);
+  undosRef.current = undos;
+  const focusUndo = useRef<string | null>(null);
+  const undoNodes = useRef(new Map<string, HostInstance>());
+
+  const load = useCallback(async () => {
+    try {
+      const rows = await readLiveEventLinks(eventId);
+      if (!mounted.current) return;
+      setItems(rows);
+      setLoadFailed(false);
+      if (RICH_LINK_CARD_ON) {
+        setThumbs((prev) => {
+          const next = { ...prev };
+          for (const r of rows) {
+            if (r.source === 'link' && r.preview_status === 'ok' && !(r.id in next)) next[r.id] = cachedThumbnailFor(r.id);
+          }
+          return next;
+        });
+      }
+    } catch {
+      if (mounted.current) setLoadFailed(true);
+    }
+  }, [eventId]);
+
+  useEffect(() => {
+    mounted.current = true;
+    void load();
+    return () => { mounted.current = false; };
+  }, [load]);
+
+  // The Undo lapses when the owner leaves the record (blur or unmount) or the app goes to the
+  // background. A lapsed link's cached thumbnail goes with it; a phone clip's file is PR-13's.
+  const lapseUndos = useCallback(() => {
+    const lapsing = undosRef.current;
+    if (lapsing.length === 0) return;
+    for (const u of lapsing) dropCachedThumbnail(u.removedId);
+    undosRef.current = [];
+    if (mounted.current) setUndos([]);
+  }, []);
+
+  useFocusEffect(useCallback(() => () => lapseUndos(), [lapseUndos]));
+  useEffect(() => () => lapseUndos(), [lapseUndos]);
+
+  const hasUndos = undos.length > 0;
+  useEffect(() => {
+    // Listen only while an Undo is held: no listener exists otherwise.
+    if (!hasUndos) return;
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'background') lapseUndos(); });
+    return () => sub.remove();
+  }, [hasUndos, lapseUndos]);
+
+  // Focus lands on the Undo row the moment it is drawn (§5.2).
+  useEffect(() => {
+    const id = focusUndo.current;
+    if (!id) return;
+    const node = undoNodes.current.get(id);
+    if (node) {
+      focusUndo.current = null;
+      focusAccessibility(node);
+    }
+  }, [undos]);
+
+  const liveCount = items?.length ?? 0;
+  const cards = (items ?? []).map((item) => ({ item, card: linkCardModel(item, note) }));
+  const cardById = new Map(cards.map((c) => [c.card.id, c]));
+
+  async function handleAdd(address: string, read: LinkRead) {
+    setAsk(null);
+    let id: string;
+    try {
+      id = await addEventLink({ eventId, address });
+    } catch {
+      Alert.alert(ADD_FAILED_LINE);
+      return;
+    }
+    commitRoutine();
+    useSnackbarStore.getState().show({ message: ADDED_TOAST_HISTORY }, { delayMs: TOAST_AFTER_SHEET_MS });
+    if (!mounted.current) return;
+    setReading((s) => new Set(s).add(id));
+    setDeveloping((s) => new Set(s).add(id));
+    await load();
+    try {
+      const applied = await applyLinkRead(id, read, { thumbnail: RICH_LINK_CARD_ON });
+      if (!mounted.current || !applied) return;
+      if (applied.offline) setOffline((s) => new Set(s).add(id));
+      if (applied.thumbUri) setThumbs((t) => ({ ...t, [id]: applied.thumbUri }));
+    } catch {
+      // The row is saved; a preview that could not be written leaves the host card (criterion 3).
+    } finally {
+      if (mounted.current) {
+        setReading((s) => without(s, id));
+        void load();
+      }
+    }
+  }
+
+  async function handleRemove(entry: { item: LiveEventLink; card: LinkCardModel }) {
+    let held: HeldEventLink | null = null;
+    try {
+      held = await removeEventLink(entry.card.id);
+    } catch {
+      held = null;
+    }
+    if (held) {
+      const undo: UndoEntry = { removedId: entry.card.id, createdAt: entry.item.created_at, held, card: entry.card };
+      focusUndo.current = entry.card.id;
+      setUndos((u) => [...u, undo]);
+    }
+    await load();
+  }
+
+  async function handleUndo(entry: UndoEntry) {
+    setUndos((u) => u.filter((x) => x.removedId !== entry.removedId));
+    dropCachedThumbnail(entry.removedId);
+    try {
+      await undoRemoveEventLink(entry.held);
+    } catch {
+      Alert.alert(UNDO_FAILED_LINE);
+    }
+    await load();
+  }
+
+  async function handleRename(id: string, label: string | null) {
+    setAsk(null);
+    try {
+      await updateEventLink(id, { label });
+    } catch {
+      Alert.alert('That name wasn’t saved. Try again.');
+    }
+    await load();
+  }
+
+  function open(card: LinkCardModel) {
+    if (card.kind !== 'link' || !card.address) {
+      setAsk({ kind: 'menu', id: card.id });
+      return;
+    }
+    Linking.openURL(card.address).catch(() => Alert.alert(OPEN_FAILED_LINE));
+  }
+
+  function act(id: string, key: MenuRow['key']) {
+    const entry = cardById.get(id);
+    setAsk(key === 'rename' ? { kind: 'rename', id } : null);
+    if (!entry) return;
+    if (key === 'open') open(entry.card);
+    else if (key === 'copy' && entry.card.address) {
+      Clipboard.setStringAsync(entry.card.address)
+        .then(() => useSnackbarStore.getState().show({ message: COPIED_LINE }, { delayMs: TOAST_AFTER_SHEET_MS }))
+        .catch(() => undefined);
+    } else if (key === 'remove') void handleRemove(entry);
+  }
+
+  const slots: Slot[] = [
+    ...cards.map((c): Slot => ({ kind: 'card', ...c })),
+    ...undos.map((entry): Slot => ({ kind: 'undo', entry })),
+  ].sort((a, b) => {
+    const at = a.kind === 'card' ? a.item.created_at : a.entry.createdAt;
+    const bt = b.kind === 'card' ? b.item.created_at : b.entry.createdAt;
+    return Date.parse(at) - Date.parse(bt);
+  });
+  const folded = !expanded && slots.length > LINKS_SHOWN_BEFORE_ALL;
+  const shown = folded ? slots.slice(0, LINKS_SHOWN_BEFORE_ALL) : slots;
+
+  const liveAddresses = (items ?? []).filter((i) => i.source === 'link' && i.url).map((i) => i.url as string);
+  const previewName = clipDisplayName({ source: 'link', label: null, note, title: null, address: null, kind: null }).text;
+  const askedEntry = ask && ask.kind !== 'add' ? cardById.get(ask.id) : undefined;
+
+  function renderDoor() {
+    if (items === null) return null;
+    if (!mayAddMore(liveCount)) {
+      return <ThemedText style={styles.capLine} testID="links-cap">{LINKS_CAP_LINE}</ThemedText>;
+    }
+    if (slots.length > 0) {
+      return (
+        <Pressable style={styles.door} onPress={() => setAsk({ kind: 'add' })} accessibilityRole="button" testID="links-add-another">
+          <ThemedText style={styles.doorText}>{`+ ${ADD_ANOTHER_LABEL}`}</ThemedText>
+        </Pressable>
+      );
+    }
+    if (!doorsOpen) {
+      return (
+        <Pressable style={styles.door} onPress={() => setDoorsOpen(true)} accessibilityRole="button" testID="links-meal-door">
+          <ThemedText style={styles.quietDoorText}>{MEAL_QUIET_DOOR_LABEL}</ThemedText>
+        </Pressable>
+      );
+    }
+    return (
+      <Pressable style={styles.door} onPress={() => setAsk({ kind: 'add' })} accessibilityRole="button" testID="links-paste-door">
+        <ThemedText style={styles.doorText}>{PASTE_DOOR_LABEL}</ThemedText>
+      </Pressable>
+    );
+  }
+
+  return (
+    <View style={styles.section} testID="links-section">
+      <SectionLabel label={LINKS_SECTION_LABEL} header style={styles.label} />
+      {items === null && !loadFailed ? <SkeletonRow /> : null}
+      {loadFailed ? (
+        <QuietBand grouped={false} testID="links-load-failed">
+          <ThemedText style={styles.quietText}>{LOAD_FAILED_LINE}</ThemedText>
+          <Pressable style={styles.door} onPress={() => { void load(); }} accessibilityRole="button">
+            <ThemedText style={styles.doorText}>Try again</ThemedText>
+          </Pressable>
+        </QuietBand>
+      ) : null}
+      {shown.map((slot) => {
+        if (slot.kind === 'undo') {
+          const words = undoRowWords(slot.entry.card);
+          return (
+            <View
+              key={`undo-${slot.entry.removedId}`}
+              style={styles.undo}
+              testID={`links-undo-${slot.entry.removedId}`}
+            >
+              <View
+                style={styles.undoWords}
+                accessible
+                ref={(n) => {
+                  if (n) undoNodes.current.set(slot.entry.removedId, n);
+                  else undoNodes.current.delete(slot.entry.removedId);
+                }}
+              >
+                <ThemedText style={styles.undoLead}>{words.lead}</ThemedText>
+                {words.detail ? <ThemedText style={styles.quietText}>{words.detail}</ThemedText> : null}
+              </View>
+              <Pressable
+                style={styles.undoButton}
+                onPress={() => { void handleUndo(slot.entry); }}
+                accessibilityRole="button"
+                accessibilityLabel={`Undo. ${words.lead}`}
+                testID={`links-undo-button-${slot.entry.removedId}`}
+              >
+                <ThemedText style={styles.doorText}>Undo</ThemedText>
+              </Pressable>
+            </View>
+          );
+        }
+        const { card } = slot;
+        return (
+          <View key={card.id}>
+            {offline.has(card.id) ? (
+              <QuietBand style={styles.offline} testID={`links-offline-${card.id}`}>
+                <ThemedText style={styles.quietText}>{SAVED_OFFLINE_LINE}</ThemedText>
+              </QuietBand>
+            ) : null}
+            <LinkCard
+              card={card}
+              thumbUri={RICH_LINK_CARD_ON ? (thumbs[card.id] ?? null) : null}
+              develop={developing.has(card.id)}
+              reading={reading.has(card.id)}
+              menuRows={linkMenuModel(card).rows}
+              onPress={() => open(card)}
+              onMenu={() => setAsk({ kind: 'menu', id: card.id })}
+              onMenuAction={(key) => act(card.id, key)}
+              onNameIt={() => setAsk({ kind: 'rename', id: card.id })}
+            />
+          </View>
+        );
+      })}
+      {folded ? (
+        <Pressable style={styles.door} onPress={() => setExpanded(true)} accessibilityRole="button" testID="links-all">
+          <ThemedText style={styles.doorText}>{`All ${liveCount}`}</ThemedText>
+        </Pressable>
+      ) : null}
+      {renderDoor()}
+
+      <SheetPresence>
+        {ask?.kind === 'add' ? (
+          <AddLinkSheet
+            key="add"
+            liveAddresses={liveAddresses}
+            previewName={previewName}
+            onCancel={() => setAsk(null)}
+            onAdd={(address, read) => { void handleAdd(address, read); }}
+          />
+        ) : ask?.kind === 'menu' && askedEntry ? (
+          <LinkMenuSheet
+            key={`menu-${ask.id}`}
+            menu={linkMenuModel(askedEntry.card)}
+            onCancel={() => setAsk(null)}
+            onAction={(key) => act(ask.id, key)}
+          />
+        ) : ask?.kind === 'rename' && askedEntry ? (
+          <RenameLinkSheet
+            key={`rename-${ask.id}`}
+            hostName={askedEntry.card.hostName}
+            named={askedEntry.card.named}
+            onCancel={() => setAsk(null)}
+            onSave={(label) => { void handleRename(ask.id, label); }}
+          />
+        ) : null}
+      </SheetPresence>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  section: {
+    marginTop: theme.space3,
+  },
+  label: {
+    marginBottom: theme.space1,
+  },
+  door: {
+    minHeight: theme.hitTarget,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+  },
+  doorText: {
+    ...textStyles.bodyStrong,
+    color: colorRoles.action.onLight,
+  },
+  quietDoorText: {
+    ...textStyles.body,
+    color: theme.colorTextSecondary,
+  },
+  capLine: {
+    ...textStyles.caption,
+    color: theme.colorTextSecondary,
+    marginTop: theme.space1,
+  },
+  quietText: {
+    ...textStyles.caption,
+    color: theme.colorTextSecondary,
+  },
+  offline: {
+    marginBottom: theme.space1,
+  },
+  undo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: theme.colorBorderStrong,
+    borderRadius: theme.radiusMedium,
+    backgroundColor: theme.colorSurfaceSubtle,
+    paddingLeft: theme.space2,
+    marginBottom: theme.space1,
+  },
+  undoWords: {
+    flex: 1,
+    paddingVertical: theme.space1_5,
+  },
+  undoLead: {
+    ...textStyles.bodyStrong,
+    color: theme.colorTextPrimary,
+  },
+  undoButton: {
+    minWidth: theme.hitTarget + theme.space2,
+    minHeight: theme.hitTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: theme.space2,
+  },
+});
