@@ -19,7 +19,7 @@ export type DeployDeps = {
   readMeta: (fn: string) => Promise<FunctionMeta | null>;
   runDeployScript: (fn: string, dir: string) => Promise<number>;
   bundleSha256: (fn: string, dir: string) => string | null;
-  waitForSettled: (fn: string, before: FunctionMeta | null) => Promise<FunctionMeta | null>;
+  waitForSettled: (fn: string, before: FunctionMeta | null, sameBytesLive: boolean) => Promise<FunctionMeta | null>;
   call: (fn: string, auth: 'none' | 'anon') => Promise<HttpResult>;
   sleep: (ms: number) => Promise<void>;
   record: (payload: RecordPayload, state: 'success' | 'failure', description: string) => Promise<number>;
@@ -29,6 +29,9 @@ export type DeployDeps = {
 export type DeployContext = {
   headSha: string;
   mainFingerprints: Record<string, string>;
+  // Each function's last successful record, when there is one: what the same-bytes
+  // judgment (verify.ts) compares the fresh bundle and the live version against.
+  lastSuccess?: Record<string, { version: number; bundleSha256: string } | undefined>;
   runUrl: string;
   trigger: string;
 };
@@ -115,13 +118,17 @@ async function deployOne(item: DeployItem, ctx: DeployContext, deps: DeployDeps)
   }
   if (!bundle) return fail('deploy', 'the script succeeded but left no bundle to hash', null, null, true);
 
+  // Read before the upload, so a version someone moved by hand is never excused.
+  const last = ctx.lastSuccess?.[fn];
+  const sameBytesLive = !!last && !!before && last.bundleSha256 === bundle && last.version === before.version;
+
   let after: FunctionMeta | null;
   try {
-    after = await deps.waitForSettled(fn, before);
+    after = await deps.waitForSettled(fn, before, sameBytesLive);
   } catch (e) {
     return fail('verify', `could not read the deployed function: ${e instanceof Error ? e.message : String(e)}`, null, bundle, true);
   }
-  const problems = metaProblems(before, after);
+  const problems = metaProblems(before, after, sameBytesLive);
   const noAuth = await smoke(fn, 'none', judgeNoAuth, deps);
   const anon = await smoke(fn, 'anon', judgeAnon, deps);
   if (noAuth.verdict !== 'pass') problems.push(`no-auth call: ${noAuth.detail}`);
@@ -130,8 +137,9 @@ async function deployOne(item: DeployItem, ctx: DeployContext, deps: DeployDeps)
     return fail('verify', problems.join('; ') || 'no metadata', after ? after.version : null, bundle, true);
   }
 
+  const unmoved = !!before && after.version === before.version;
   const checks = [
-    `v${before ? before.version : '∅'} → v${after.version}`,
+    unmoved ? `v${after.version} kept: the bundle is byte for byte what is live` : `v${before ? before.version : '∅'} → v${after.version}`,
     'ACTIVE',
     'verify_jwt on',
     `no auth: ${noAuth.detail}`,

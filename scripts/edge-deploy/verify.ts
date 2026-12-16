@@ -34,10 +34,19 @@ export function parseMeta(raw: unknown): FunctionMeta | null {
   return { version, status, verifyJwt: verify_jwt };
 }
 
-export function metaProblems(before: FunctionMeta | null, after: FunctionMeta | null): string[] {
+// SAME BYTES (CUL-3209). The platform keeps the version when the upload is byte for
+// byte what is already live. Until 2026-12-15 it bumped anyway: reap-report-drafts
+// went v49 to v54 on one bundle hash. A fingerprint over-fires by design (a change
+// esbuild tree-shakes out, a comment, a type), so an identical bundle is an ordinary
+// deploy, and an unmoved version is then the right answer, not a failure. The caller
+// proves it: the bundle it just built hashes to the one on the last successful
+// record, and the live version is still that record's version. A version that went
+// BACKWARDS is never excused.
+export function metaProblems(before: FunctionMeta | null, after: FunctionMeta | null, sameBytesLive = false): string[] {
   if (!after) return ['the function is not listed after the deploy'];
   const problems: string[] = [];
-  if (before && after.version <= before.version) problems.push(`the version did not move (v${before.version} → v${after.version})`);
+  const unmovedAsExpected = sameBytesLive && !!before && after.version === before.version;
+  if (before && after.version <= before.version && !unmovedAsExpected) problems.push(`the version did not move (v${before.version} → v${after.version})`);
   if (after.status !== 'ACTIVE') problems.push(`status is ${after.status}, not ACTIVE`);
   if (!after.verifyJwt) problems.push('verify_jwt is off; every function here requires a signed-in caller');
   return problems;
@@ -45,8 +54,8 @@ export function metaProblems(before: FunctionMeta | null, after: FunctionMeta | 
 
 // The deploy is done when the new version is listed and ACTIVE. Anything short of
 // that is worth another look while the poll lasts.
-export const settled = (before: FunctionMeta | null, after: FunctionMeta | null) =>
-  !!after && after.status === 'ACTIVE' && (!before || after.version > before.version);
+export const settled = (before: FunctionMeta | null, after: FunctionMeta | null, sameBytesLive = false) =>
+  !!after && after.status === 'ACTIVE' && (!before || after.version > before.version || (sameBytesLive && after.version === before.version));
 
 // The function's own error string, if this body is the function talking.
 export function functionError(body: string): string | null {
