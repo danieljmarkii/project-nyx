@@ -23,6 +23,7 @@
 //     pages are read only to find a parked PR's gate.
 
 import { findAlarms, type Alarm, type FollowUpFact, type Root } from './alarms.ts';
+import { classStops, findingsPerRow, type RowFindings } from './findingsCap.ts';
 import { aliasOf, normRow, parsePage, slugOf, type AfterItem, type Page, type PageRow, type RowId } from './page.ts';
 import { LIVE_HARM, WAITING_ON_PM, liveReasons, sortFindings, type Candidate, type LiveFacts, type SortResult } from './sort.ts';
 import { keptOf, pathsIn, type Kept } from '../kept/kept.ts';
@@ -110,6 +111,7 @@ export type PlanInput = {
   rowOutputs?: Record<string, LiveFacts>; // a row's issue → what its output sits behind
   lastRun?: string; // the newest `**/dispatch run**` update's time
   index?: string; // the ruling index id
+  classRulings?: Record<string, string>; // class `surface` → the PM's newest `**Class ruled**` time (findingsCap.ts)
 };
 
 export type QueueItem = { id: string; labels: string[]; projectStarted?: boolean };
@@ -227,6 +229,7 @@ export type Plan = {
   sort?: SortResult;
   alarms: Alarm[];
   alarmHeld: Record<string, string>; // a door-3 candidate the alarms hold → why
+  findingsByRow: RowFindings[]; // CUL-2992: the per-row findings cap
 };
 
 // ---------------------------------------------------------------------------------
@@ -802,20 +805,34 @@ export function planDispatch(input: PlanInput): Plan {
     ...(sort?.noRow ?? []).map((n) => ({ id: n.id, blocks: n.blocks })),
     ...(sort?.sorted ?? []).filter((x) => x.door === 'covered' && x.blocksRow && !rowIssueSet.has(x.id)).map((x) => ({ id: x.id, blocks: x.blocksRow! })),
   ];
+  const alarmRowState = (r: RowId): 'merged' | 'unlaunched' | 'launched' => {
+    const k = states.get(r)?.kind;
+    return k === 'merged' ? 'merged' : k === 'none' ? 'unlaunched' : 'launched';
+  };
   const alarms = findAlarms({
     now: input.now,
     page: me.page,
     roots: input.roots ?? [],
     followUps,
     door3,
-    rowState: (r) => {
-      const k = states.get(r)?.kind;
-      return k === 'merged' ? 'merged' : k === 'none' ? 'unlaunched' : 'launched';
-    },
+    rowState: alarmRowState,
     liveHarm,
     liveOf: (facts) => liveReasons(facts, darkCtx),
     rowOutputs: input.rowOutputs,
   });
+  // CUL-2992: the class stop is a third alarm, and the per-row cap a count the wake reads.
+  alarms.push(
+    ...classStops({
+      page: me.page,
+      findings: input.findings ?? [],
+      classRulings: input.classRulings,
+      door3,
+      rowState: alarmRowState,
+      liveHarm,
+    }),
+  );
+  const harm = new Set((sort?.sorted ?? []).filter((x) => x.harm).map((x) => x.id));
+  const findingsByRow = findingsPerRow({ alias: me.alias, launches: input.launches, page: me.page, findings: input.findings ?? [], harm });
   const alarmHeld: Record<string, string> = {};
   for (const a of alarms) {
     for (const r of a.holdsRows) verdicts.find((v) => v.row === r)?.reasons.push(a.reason);
@@ -901,6 +918,7 @@ export function planDispatch(input: PlanInput): Plan {
     sort,
     alarms,
     alarmHeld,
+    findingsByRow,
   };
 }
 
