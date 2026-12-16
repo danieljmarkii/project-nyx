@@ -303,10 +303,12 @@ describe('the toast (criterion 11, G9)', () => {
   });
 
   test('a refused or picked-at meal never names a visit; a finished one may', () => {
-    for (const intake of ['refused', 'picked']) {
+    for (const intake of ['refused', 'picked', 'a_rating_from_a_later_build']) {
       expect(visitToastSentence(facts({ log: { occurred_at: daysAgo(0), event_type: 'meal', intake_rating: intake } }), NOW)).toBe(VISIT_TOAST_HISTORY);
     }
-    expect(visitToastSentence(facts({ log: { occurred_at: daysAgo(0), event_type: 'meal', intake_rating: 'all' } }), NOW)).not.toBe(VISIT_TOAST_HISTORY);
+    for (const intake of ['all', 'most', 'some', null]) {
+      expect(visitToastSentence(facts({ log: { occurred_at: daysAgo(0), event_type: 'meal', intake_rating: intake } }), NOW)).not.toBe(VISIT_TOAST_HISTORY);
+    }
   });
 
   test('a worth-a-call read, or one still owed, never names a visit; calm or none may', () => {

@@ -257,8 +257,12 @@ export function heldElsewhereLine(deviceKind: VisitClipItem['device_kind']): str
 
 export const VISIT_TOAST_HISTORY = 'Added. At the vet, find it in History under With a video or link.';
 
-/** The intake ratings that keep the toast off a visit (G9). */
-const G9_INTAKE: readonly string[] = ['refused', 'picked'];
+/**
+ * The meal ratings under which the toast may name a visit (G9). An ALLOWLIST of the quiet
+ * ones, as `QUIET_VERDICTS` is (lib/incidentVerdict.ts, CUL-1277): Refused, Picked at, and a
+ * rating this build has never seen all take the History form, never the visit form.
+ */
+const VISIT_FORM_INTAKE: readonly string[] = ['all', 'most', 'some'];
 
 /** The read states under which the toast may name a visit: no read expected, or a calm one. */
 const VISIT_FORM_READ_STATES: readonly ReadState[] = ['none', 'calm'];
@@ -283,7 +287,8 @@ function localDayDelta(when: Date, now: Date): number {
 /** The sentence the add toast shows (§2.3, D-L3, G9). Pure. */
 export function visitToastSentence(facts: VisitToastFacts, now: Date = new Date()): string {
   if (facts.bookingAt === null) return VISIT_TOAST_HISTORY;
-  if (eventTintCategory(facts.log.event_type) === 'meal' && G9_INTAKE.includes(facts.log.intake_rating ?? '')) {
+  const rating = facts.log.intake_rating;
+  if (eventTintCategory(facts.log.event_type) === 'meal' && rating !== null && !VISIT_FORM_INTAKE.includes(rating)) {
     return VISIT_TOAST_HISTORY;
   }
   if (!VISIT_FORM_READ_STATES.includes(facts.readState)) return VISIT_TOAST_HISTORY;
