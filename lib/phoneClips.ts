@@ -116,22 +116,33 @@ interface OwnerRecord {
   held: boolean;
 }
 
-function readOwner(): OwnerRecord | null {
+/**
+ * The folder's owner marker. `unreadable` (the file is there and cannot be read or parsed) is
+ * told apart from absent: a marker that cannot be read is not evidence the folder is another
+ * account's, so the settle step waits for a later pull rather than purge on it.
+ */
+function readOwner(): { record: OwnerRecord | null; unreadable: boolean } {
+  let f: File;
   try {
-    const f = new File(clipsDirectory(), OWNER_FILE);
-    if (!f.exists) return null;
+    f = new File(clipsDirectory(), OWNER_FILE);
+    if (!f.exists) return { record: null, unreadable: false };
+  } catch (e) {
+    console.warn('[clips] owner marker unreadable:', e instanceof Error ? e.message : e);
+    return { record: null, unreadable: true };
+  }
+  try {
     const parsed: unknown = JSON.parse(f.textSync());
     if (
       parsed && typeof parsed === 'object'
       && typeof (parsed as OwnerRecord).userId === 'string'
       && typeof (parsed as OwnerRecord).held === 'boolean'
     ) {
-      return parsed as OwnerRecord;
+      return { record: parsed as OwnerRecord, unreadable: false };
     }
   } catch (e) {
     console.warn('[clips] owner marker unreadable:', e instanceof Error ? e.message : e);
   }
-  return null;
+  return { record: null, unreadable: true };
 }
 
 /**
@@ -184,13 +195,15 @@ function readSidecar(id: string): ClipSidecar | null {
 }
 
 /** The clip and thumbnail files in the folder (never the owner marker). */
-function listClipFiles(): { file: File; id: string; part: boolean; video: boolean }[] {
+function listClipFiles(strict = false): { file: File; id: string; part: boolean; video: boolean }[] {
   const dir = clipsDirectory();
   let entries: (File | Directory)[] = [];
   try {
     if (!dir.exists) return [];
     entries = dir.list();
   } catch (e) {
+    // The count must not read an unlistable folder as empty: it would purge unannounced.
+    if (strict) throw e;
     console.warn('[clips] could not list the folder:', e instanceof Error ? e.message : e);
     return [];
   }
@@ -260,15 +273,28 @@ export async function clipHolderIdFor(userId: string): Promise<string> {
   return holderId;
 }
 
-/** The holder id already made for this account, or null; never makes one. */
-async function existingHolderIdFor(userId: string): Promise<string | null> {
+/**
+ * The holder id already made for this account (`id`, or null when none), never making one.
+ * `readable: false` when the keychain could not be read (a locked phone during a background
+ * sync): the caller must not act on "no id" then, or a hold's clips would lose their rows.
+ */
+async function existingHolderIdFor(userId: string): Promise<{ readable: boolean; id: string | null }> {
+  let raw: string | null;
   try {
-    const raw = await SecureStore.getItemAsync(CLIP_HOLDER_KEY);
-    if (!raw) return null;
+    raw = await SecureStore.getItemAsync(CLIP_HOLDER_KEY);
+  } catch (e) {
+    console.warn('[clips] holder slot unreadable:', e instanceof Error ? e.message : e);
+    return { readable: false, id: null };
+  }
+  if (!raw) return { readable: true, id: null };
+  try {
     const stored = JSON.parse(raw) as { userId?: unknown; holderId?: unknown };
-    return stored.userId === userId && typeof stored.holderId === 'string' ? stored.holderId : null;
+    return {
+      readable: true,
+      id: stored.userId === userId && typeof stored.holderId === 'string' ? stored.holderId : null,
+    };
   } catch {
-    return null;
+    return { readable: true, id: null };
   }
 }
 
@@ -379,11 +405,20 @@ export async function savePhoneClip(input: SavePhoneClip): Promise<string> {
 
   // The folder is one account's. Another account's files (a hold the settle step has not
   // reached yet) go before this account's first file lands beside them.
-  const owner = readOwner();
+  // An unreadable marker is overwritten with this account: the files under it are not named by
+  // this account's rows or sidecars, so the settle step sweeps them, never re-attaches them.
+  const { record: owner, unreadable } = readOwner();
   if (owner && owner.userId !== input.userId) await purgePhoneClipFiles();
-  else if (!owner && listClipFiles().length > 0) await purgePhoneClipFiles();
+  else if (!owner && !unreadable && listClipFiles().length > 0) await purgePhoneClipFiles();
   ensureClipsDirectory();
-  if (!owner || owner.userId !== input.userId) writeOwner({ userId: input.userId, held: false });
+  if (!owner || owner.userId !== input.userId) {
+    try {
+      writeOwner({ userId: input.userId, held: false });
+    } catch (e) {
+      console.warn('[clips] owner marker write failed:', e instanceof Error ? e.message : e);
+      throw new PhoneClipError('copy_failed');
+    }
+  }
 
   const id = uuid();
   const video = clipFile(id);
@@ -546,7 +581,7 @@ export async function applyClipWipe(wipe: ClipWipe): Promise<void> {
   if (wipe.kind === 'hold') {
     const files = listClipFiles();
     if (files.length === 0) return;
-    const owner = readOwner();
+    const { record: owner } = readOwner();
     const mismatch = wipe.userId !== null && owner !== null && owner.userId !== wipe.userId;
     const holdFor = mismatch ? null : (wipe.userId ?? owner?.userId ?? null);
     if (holdFor) {
@@ -576,22 +611,29 @@ export async function applyClipWipe(wipe: ClipWipe): Promise<void> {
  * read that fails counts every video file, and a folder that cannot be listed counts one.
  */
 export async function countPhoneClipsKept(): Promise<number> {
-  let videos: { id: string }[];
+  let videos: { id: string; name: string }[];
   try {
     const dir = clipsDirectory();
     if (!dir.exists) return 0;
-    videos = listClipFiles().filter((f) => f.video && !f.part);
+    videos = listClipFiles(true).filter((f) => f.video && !f.part).map((f) => ({ id: f.id, name: f.file.name }));
   } catch {
     return 1;
   }
   if (videos.length === 0) return 0;
   try {
-    const gone = await getDb().getAllAsync<{ id: string }>(
-      `SELECT el.id FROM ${LIVE_EVENT_LINK_FROM_SQL}
-        WHERE el.source = 'device' AND NOT (${LIVE_EVENT_LINK_SQL})`,
+    // The sweep's own test: a file goes only when its row is removed AND no live row names it
+    // (a restored clip whose rename failed keeps the old name on its new row).
+    const rows = await getDb().getAllAsync<{ id: string; gone: number; local_uri: string | null }>(
+      `SELECT el.id AS id, el.local_uri AS local_uri,
+              CASE WHEN el.deleted_at IS NOT NULL OR e.deleted_at IS NOT NULL THEN 1 ELSE 0 END AS gone
+         FROM event_links el LEFT JOIN events e ON e.id = el.event_id
+        WHERE el.source = 'device'`,
     );
-    const goneIds = new Set(gone.map((r) => r.id));
-    return videos.filter((v) => !goneIds.has(v.id) && !awaitingUndo.has(v.id)).length;
+    const goneIds = new Set(rows.filter((r) => r.gone === 1).map((r) => r.id));
+    const namedLive = new Set(
+      rows.filter((r) => r.gone === 0 && r.local_uri).map((r) => r.local_uri!.slice(r.local_uri!.lastIndexOf('/') + 1)),
+    );
+    return videos.filter((v) => namedLive.has(v.name) || (!goneIds.has(v.id) && !awaitingUndo.has(v.id))).length;
   } catch (e) {
     console.warn('[clips] count read failed, counting every file:', e instanceof Error ? e.message : e);
     return videos.length;
@@ -625,7 +667,9 @@ export async function settlePhoneClips(
   // settle overtaken by a wipe deletes nothing (the wipe's own clip step decides instead).
   if (stale()) return;
   const files = listClipFiles();
-  const owner = readOwner();
+  const { record: owner, unreadable } = readOwner();
+  // A marker that cannot be read is not evidence of another account: wait for a later pull.
+  if (unreadable) return;
   if (files.length === 0) {
     if (owner?.held && linksPulled && owner.userId === userId && !stale()) writeOwner({ userId, held: false });
     return;
@@ -638,7 +682,11 @@ export async function settlePhoneClips(
   }
   const db = getDb();
   let rebuilt = false;
-  const holderId = await existingHolderIdFor(userId);
+  const holder = await existingHolderIdFor(userId);
+  // A keychain that cannot be read leaves this account's clips unclaimable for now: end
+  // nothing and delete nothing until a pull that can read it (the hold stays as it is).
+  if (!holder.readable) return;
+  const holderId = holder.id;
   if (holderId) {
     const ids = [...new Set(files.filter((f) => f.video && !f.part).map((f) => f.id))];
     for (const id of ids) {
@@ -708,7 +756,8 @@ export async function settlePhoneClips(
           `INSERT OR IGNORE INTO event_links (id, event_id, pet_id, source, kind, duration_s, device_kind, holder_id,
                                               local_uri, thumb_local_uri, created_at, updated_at, synced)
            VALUES (?, ?, ?, 'device', 'video', ?, ?, ?, ?, ?, ?, ?, 0)`,
-          [id, side.event_id, side.pet_id, side.duration_s, side.device_kind, side.holder_id,
+          // The LOG's pet (BKL-3, and 132's guard): a log moved to another pet carries its clip.
+          [id, side.event_id, log.pet_id, side.duration_s, side.device_kind, side.holder_id,
            clipFile(id).uri, thumb.exists ? thumb.uri : null, side.created_at, at],
         );
         rebuilt = true;

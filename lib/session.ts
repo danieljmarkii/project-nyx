@@ -266,19 +266,19 @@ export interface WipeOptions {
   clips: ClipWipe;
 }
 
-// Set by Settings' sign-out once the owner has seen the clip count (or there was none to
-// show), consumed by the SIGNED_OUT handler. A deliberate sign-out that did not pass through it
-// (the confirm screen's account switch, which names no count) holds the clips instead of
-// purging them: the next account's sign-in purges them anyway (C2), and the same account
-// coming back keeps them. Criterion 17: a purge the owner chose is a purge they were told about.
+// Set by a chosen sign-out (Settings, the confirm screen's account switch) once the owner has
+// seen the clip count, or there was none to show; consumed by the SIGNED_OUT handler. A
+// deliberate sign-out whose count could not be read holds the clips instead of purging them:
+// the next account's sign-in purges them anyway (C2), and the same account coming back keeps
+// them. Criterion 17: a purge the owner chose is a purge they were told about.
 let clipLossConfirmed = false;
 
-/** Settings: the owner passed the clip count (or nothing was kept) and chose to sign out. */
+/** A chosen sign-out: the owner passed the clip count (or nothing was kept) and went on. */
 export function confirmClipLossForNextSignOut(): void {
   clipLossConfirmed = true;
 }
 
-/** Settings: the sign-out failed, so the confirmation must not carry to a later one. */
+/** The sign-out failed, so the confirmation must not carry to a later one. */
 export function withdrawClipLossConfirmation(): void {
   clipLossConfirmed = false;
 }

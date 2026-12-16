@@ -40,6 +40,8 @@ const mockFs = {
   stuck: new Set<string>(),
   /** A move whose destination matches throws (a full disk, a sandbox error). */
   failMove: null as RegExp | null,
+  /** Listing a directory throws (a sandbox error). */
+  failList: false,
 };
 
 jest.mock('expo-file-system', () => {
@@ -58,6 +60,7 @@ jest.mock('expo-file-system', () => {
       for (const d of [...mockFs.dirs]) if (d === this.uri || d.startsWith(`${this.uri}/`)) mockFs.dirs.delete(d);
     }
     list() {
+      if (mockFs.failList) throw new Error('cannot list');
       const prefix = `${this.uri}/`;
       return [...mockFs.files.keys()]
         .filter((k) => k.startsWith(prefix) && !k.slice(prefix.length).includes('/'))
@@ -281,6 +284,7 @@ beforeEach(async () => {
   mockFs.dirs.clear();
   mockFs.stuck.clear();
   mockFs.failMove = null;
+  mockFs.failList = false;
   mockFs.free = 10 * 1024 * 1024 * 1024;
   mockThumbs.fail = false;
   mockKeychain.clear();
@@ -479,6 +483,56 @@ describe('the privacy review\'s cases', () => {
     await expect(save()).rejects.toMatchObject({ reason: 'copy_failed' });
     mockKeychainFails.read = false;
     expect(JSON.parse(mockKeychain.get(CLIP_HOLDER_KEY)!)).toEqual({ userId: 'user-a', holderId: HOLDER_A });
+  });
+});
+
+describe('the second privacy pass\'s cases', () => {
+  it('B2: after an Undo whose rename failed, the restored clip is still counted', async () => {
+    const id = await save();
+    const held = await removePhoneClip(id);
+    mockFs.failMove = new RegExp(`/clips/(?!${id})[^/]+\\.(mp4|jpg)$`);
+    await restoreRemovedPhoneClip(id, held!);
+    mockFs.failMove = null;
+    expect(await countPhoneClipsKept()).toBe(1);
+  });
+
+  it('B3: a folder that cannot be listed counts one, so the warning still fires', async () => {
+    await save();
+    mockFs.failList = true;
+    expect(await countPhoneClipsKept()).toBe(1);
+  });
+
+  it('B4: a keychain that cannot be read as a hold ends keeps the hold and every clip', async () => {
+    const id = await save();
+    await new Promise((r) => setTimeout(r, 0));
+    mockTable('event_links').clear(); // the marker never reached the server
+    await clearLocalData();
+    await applyClipWipe({ kind: 'hold', userId: 'user-a' });
+    mockKeychainFails.read = true;
+    await hydrateFromCloud();
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!).held).toBe(true);
+    mockKeychainFails.read = false;
+    await hydrateFromCloud(); // the next pull can read it: the marker is rebuilt
+    expect(row(id)).toMatchObject({ source: 'device', local_uri: `${CLIPS}/${id}.mp4` });
+  });
+
+  it('B5: an owner marker that cannot be read is not purged on: the settle waits', async () => {
+    const id = await save();
+    mockFs.files.set(`${CLIPS}/owner.json`, '{"userId": "user-a", "hel'); // torn by a disk error
+    await settlePhoneClips('user-a', true);
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+  });
+
+  it('a rebuilt marker takes the log\'s pet, not the sidecar\'s', async () => {
+    const id = await save();
+    await new Promise((r) => setTimeout(r, 0));
+    mockTable('event_links').clear();
+    await clearLocalData();
+    await applyClipWipe({ kind: 'hold', userId: 'user-a' });
+    mockTable('events').set(LOG, { ...mockTable('events').get(LOG)!, pet_id: 'pet-2', updated_at: '2026-12-16T10:00:00.000Z' });
+    await hydrateFromCloud();
+    expect(row(id)?.pet_id).toBe('pet-2');
   });
 });
 

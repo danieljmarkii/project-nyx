@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { View, StyleSheet, TouchableOpacity } from 'react-native';
+import { Alert, View, StyleSheet, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { MailCheck, MailOpen } from 'lucide-react-native';
 import { supabase } from '../../lib/supabase';
 import { useAuthStore } from '../../store/authStore';
+import { useKeepLossStore } from '../../store/keepLossStore';
+import {
+  confirmClipLossForNextSignOut, flushForSignOut, unsentSignOutWarning, withdrawClipLossConfirmation,
+} from '../../lib/session';
 import { colorRoles, theme } from '../../constants/theme';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
@@ -120,9 +124,43 @@ export default function ConfirmScreen() {
     // Params are re-created every render, so depend on the values, not the object.
   }, [url, params.code, params.error, params.error_code, params.error_description]);
 
+  // Links PR-13 (criterion 17): "Sign out to use another account" is a sign-out the owner chose,
+  // so it says what it would destroy first, exactly as Settings' sign-out does: entries still
+  // unsent, and the phone clips, which exist only on this phone and which the next account's
+  // sign-in deletes. Silent when there is nothing to lose.
   async function handleSignOut() {
     if (signingOut) return;
     setSigningOut(true);
+    let warning: ReturnType<typeof unsentSignOutWarning> = null;
+    let counted = false;
+    try {
+      warning = unsentSignOutWarning(await flushForSignOut());
+      counted = true;
+    } catch (e) {
+      // Best-effort by construction; a throw must never trap the owner on this screen. No count
+      // was read, so the clips are held, not purged.
+      console.warn('[confirm] pre-sign-out drain failed:', e);
+    }
+    if (!warning) {
+      if (counted) confirmClipLossForNextSignOut();
+      await finishSignOut();
+      return;
+    }
+    Alert.alert(warning.title, warning.message, [
+      { text: 'Stay signed in', style: 'cancel', onPress: () => setSigningOut(false) },
+      {
+        text: 'Sign out anyway',
+        style: 'destructive',
+        onPress: () => {
+          useKeepLossStore.getState().acceptNextSignOut();
+          confirmClipLossForNextSignOut();
+          void finishSignOut();
+        },
+      },
+    ]);
+  }
+
+  async function finishSignOut() {
     // The root layout's SIGNED_OUT handler owns the teardown and the routing — one
     // source of truth for the wipe (lib/session.ts). We deliberately don't route
     // here, and we don't clear the button's working state on success: the screen is
@@ -131,13 +169,24 @@ export default function ConfirmScreen() {
     // so mark it — otherwise the SIGNED_OUT handler would read it as an involuntary
     // eviction and show the §5.6b banner. Cleared if the sign-out fails.
     useAuthStore.getState().setDeliberateSignOut(true);
-    const { error } = await supabase.auth.signOut();
-    if (error) {
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        useAuthStore.getState().setDeliberateSignOut(false);
+        useKeepLossStore.getState().consumeAccepted();
+        withdrawClipLossConfirmation();
+        console.warn('[confirm] sign-out failed:', error.message);
+        setSigningOut(false);
+      }
+    } catch (e) {
       useAuthStore.getState().setDeliberateSignOut(false);
-      console.warn('[confirm] sign-out failed:', error.message);
+      useKeepLossStore.getState().consumeAccepted();
+      withdrawClipLossConfirmation();
+      console.warn('[confirm] sign-out threw:', e);
       setSigningOut(false);
     }
   }
+
 
   if (state === 'working') {
     return (

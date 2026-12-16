@@ -26,6 +26,19 @@ jest.mock('../../lib/supabase', () => ({
   },
 }));
 jest.mock('../../lib/profile', () => ({ updateOwnerName: jest.fn() }));
+// Links PR-13: the account switch runs the same pre-sign-out count as Settings. Default:
+// nothing would be lost, so it signs out at once.
+const mockFlush = jest.fn(async () => ({ pendingCount: 0, quarantinedCount: 0, keepCount: 0, clipCount: 0 }));
+const mockConfirmClipLoss = jest.fn();
+jest.mock('../../lib/session', () => {
+  const actual = jest.requireActual<typeof import('../../lib/session')>('../../lib/session');
+  return {
+    flushForSignOut: () => mockFlush(),
+    unsentSignOutWarning: actual.unsentSignOutWarning,
+    confirmClipLossForNextSignOut: () => mockConfirmClipLoss(),
+    withdrawClipLossConfirmation: jest.fn(),
+  };
+});
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return { SafeAreaView: View };
@@ -166,6 +179,42 @@ describe('ConfirmScreen — a session is already live', () => {
     // source of truth for the wipe — so this screen must not route itself.
     await waitFor(() => expect(mockSignOut).toHaveBeenCalled());
     expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('Links PR-13: with phone clips kept, the switch names them before anything is deleted', async () => {
+    const { Alert } = jest.requireActual<typeof import('react-native')>('react-native');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockFlush.mockResolvedValueOnce({ pendingCount: 0, quarantinedCount: 0, keepCount: 0, clipCount: 2 });
+    mockGetSession.mockResolvedValue({ data: { session: { user: USER } }, error: null });
+    mockUseLinkingURL.mockReturnValue('nyx:///confirm?code=abc');
+
+    const utils = render(<ConfirmScreen />);
+    await waitFor(() => expect(utils.getByTestId('confirm-sign-out')).toBeTruthy());
+    fireEvent.press(utils.getByTestId('confirm-sign-out'));
+
+    await waitFor(() => expect(alert).toHaveBeenCalled());
+    const [title, , buttons] = alert.mock.calls[0] as [string, string, { text: string; onPress?: () => void }[]];
+    expect(title).toBe('2 videos are only on this phone');
+    expect(mockSignOut).not.toHaveBeenCalled();
+    expect(mockConfirmClipLoss).not.toHaveBeenCalled();
+
+    buttons.find((b) => b.text === 'Sign out anyway')!.onPress!();
+    await waitFor(() => expect(mockSignOut).toHaveBeenCalled());
+    expect(mockConfirmClipLoss).toHaveBeenCalledTimes(1);
+    alert.mockRestore();
+  });
+
+  it('Links PR-13: a drain that throws reads no count, so the clips are held, not purged', async () => {
+    mockFlush.mockRejectedValueOnce(new Error('offline'));
+    mockGetSession.mockResolvedValue({ data: { session: { user: USER } }, error: null });
+    mockUseLinkingURL.mockReturnValue('nyx:///confirm?code=abc');
+
+    const utils = render(<ConfirmScreen />);
+    await waitFor(() => expect(utils.getByTestId('confirm-sign-out')).toBeTruthy());
+    fireEvent.press(utils.getByTestId('confirm-sign-out'));
+
+    await waitFor(() => expect(mockSignOut).toHaveBeenCalled());
+    expect(mockConfirmClipLoss).not.toHaveBeenCalled();
   });
 
   it('carries a forward action into the app', async () => {
