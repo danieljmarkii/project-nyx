@@ -226,11 +226,31 @@ function addShareTarget(project, opts) {
   return project;
 }
 
+/**
+ * The app target's own deployment target, so the extension installs wherever the app does.
+ * The app target is the project's first; a project without the setting falls back to the
+ * floor the rest of the native code uses (ClipBackup.podspec, expo-widgets).
+ */
+function appDeploymentTarget(project) {
+  try {
+    const first = project.getFirstTarget().firstTarget;
+    const list = project.pbxXCConfigurationList()[first.buildConfigurationList];
+    const configs = project.pbxXCBuildConfigurationSection();
+    for (const ref of list.buildConfigurations) {
+      const value = configs[ref.value]?.buildSettings?.IPHONEOS_DEPLOYMENT_TARGET;
+      if (value) return String(value).replace(/"/g, '');
+    }
+  } catch {
+    // fall through to the floor
+  }
+  return null;
+}
+
 function withShareExtensionTarget(config) {
   return withXcodeProject(config, (cfg) => {
     cfg.modResults = addShareTarget(cfg.modResults, {
       bundleId: shareBundleId(cfg),
-      deploymentTarget: cfg.ios?.deploymentTarget ?? DEFAULT_DEPLOYMENT_TARGET,
+      deploymentTarget: cfg.ios?.deploymentTarget ?? appDeploymentTarget(cfg.modResults) ?? DEFAULT_DEPLOYMENT_TARGET,
       marketingVersion: cfg.ios?.version ?? cfg.version ?? '1.0',
       buildNumber: cfg.ios?.buildNumber ?? '1',
       appleTeamId: cfg.ios?.appleTeamId,
@@ -282,4 +302,5 @@ module.exports.infoPlistXml = infoPlistXml;
 module.exports.entitlementsXml = entitlementsXml;
 module.exports.swiftSource = swiftSource;
 module.exports.addShareTarget = addShareTarget;
+module.exports.appDeploymentTarget = appDeploymentTarget;
 module.exports.withShareExtensionEas = withShareExtensionEas;

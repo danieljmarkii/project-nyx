@@ -71,32 +71,37 @@ class ShareViewController: UIViewController {
       say(Words.failedTitle, Words.failedBody)
       return
     }
-    guard let url = URL(string: openUrl), openContainingApp(url) else {
-      // Culprit did not open, so nothing will take the record: remove it rather than leave an
-      // address waiting in the App Group.
-      try? FileManager.default.removeItem(at: dir.appendingPathComponent(linkFile))
-      say(Words.notOpenedTitle, Words.notOpenedBody)
+    guard let url = URL(string: openUrl) else {
+      notOpened(dir)
       return
     }
-    finish()
+    // The request completes only once iOS has answered the open: a refused open removes the
+    // record and says so, never a silent dismiss with an address left waiting.
+    openContainingApp(url) { opened in
+      Task { @MainActor in
+        if opened { self.finish() } else { self.notOpened(dir) }
+      }
+    }
+  }
+
+  /// Culprit did not open, so nothing will take the record: remove it rather than leave an
+  /// address waiting in the App Group, and say so.
+  private func notOpened(_ dir: URL) {
+    try? FileManager.default.removeItem(at: dir.appendingPathComponent(linkFile))
+    say(Words.notOpenedTitle, Words.notOpenedBody)
   }
 
   // MARK: - Reading the share
 
-  /// The first http(s) address among the shared items: a URL first, then plain text that is
-  /// exactly one address. A file URL (a video from Photos, a document) is never one.
+  /// The first http(s) address among the shared items. The activation rule admits one web URL
+  /// only (plugins/withShareExtension.js), so plain text never reaches here; a file URL (a video
+  /// from Photos, a document) is never one.
   private func firstWebAddress() async -> String? {
     let items = (extensionContext?.inputItems as? [NSExtensionItem]) ?? []
     let providers = items.flatMap { $0.attachments ?? [] }
     for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
       if let url = try? await provider.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL,
          let address = webAddress(url.absoluteString) {
-        return address
-      }
-    }
-    for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-      if let text = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String,
-         let address = webAddress(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
         return address
       }
     }
@@ -146,16 +151,16 @@ class ShareViewController: UIViewController {
 
   /// An extension has no `UIApplication.shared`; the host application is reached up the
   /// responder chain, the way share extensions that open their app do.
-  private func openContainingApp(_ url: URL) -> Bool {
+  private func openContainingApp(_ url: URL, done: @escaping (Bool) -> Void) {
     var responder: UIResponder? = self
     while let current = responder {
       if let application = current as? UIApplication {
-        application.open(url, options: [:], completionHandler: nil)
-        return true
+        application.open(url, options: [:]) { opened in done(opened) }
+        return
       }
       responder = current.next
     }
-    return false
+    done(false)
   }
 
   // MARK: - Saying so
