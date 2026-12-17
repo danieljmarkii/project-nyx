@@ -45,8 +45,6 @@ export interface LinkTarget {
   title: string;
   /** Line 2: *Today, 3:12 PM* or *Fri 11 Dec, 6:40 PM*. */
   when: string;
-  /** On today's local day: the sheet's *Log it now* pre-pick asks it (CUL-3247). */
-  today: boolean;
 }
 
 function clock(d: Date): string {
@@ -68,15 +66,13 @@ export function linkTargetOf(row: LinkTargetRow, now: Date = new Date()): LinkTa
   const d = new Date(row.occurred_at);
   const today = localDayIndexOf(now.toISOString());
   const day = localDayIndexOf(row.occurred_at);
-  const isToday = day !== null && day === today;
-  const dayWord = isToday ? 'Today' : visitClipDay(row.occurred_at, now);
+  const dayWord = day !== null && day === today ? 'Today' : visitClipDay(row.occurred_at, now);
   return {
     id: row.id,
     eventType: row.event_type,
     name,
     title: intake ? `${name} · ${intake}` : name,
     when: Number.isNaN(d.getTime()) ? dayWord : `${dayWord}, ${clock(d)}`,
-    today: isToday,
   };
 }
 

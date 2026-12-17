@@ -47,9 +47,7 @@ import {
   LOG_IT_NOW,
   WHICH_LOG_SUB,
   WHICH_LOG_SUB_NEW,
-  logItNowPicked,
   petLastLogWords,
-  SAME_DAY_SYMPTOM_KEEPS_LATEST,
   NOT_A_LINK_HEADING,
   SIGNED_OUT_HEADING,
   WHOSE_LOG_HEADING,
@@ -64,10 +62,10 @@ function pet(id: string, name: string, species: Pet['species'] = 'cat'): Pet {
 const NYX = pet('p1', 'Nyx');
 const BISCUIT = pet('p2', 'Biscuit', 'dog');
 
-const COUGH: LinkTarget = { id: 'e-cough', eventType: 'cough', name: 'Cough', title: 'Cough', when: 'Today, 3:12 PM', today: true };
-const MEAL: LinkTarget = { id: 'e-meal', eventType: 'meal', name: 'Meal', title: 'Meal · Refused', when: 'Today, 8:02 AM', today: true };
-const VOMIT: LinkTarget = { id: 'e-vomit', eventType: 'vomit', name: 'Vomit', title: 'Vomit', when: 'Wed 9 Dec, 7:48 AM', today: false };
-const OTHER_TODAY: LinkTarget = { id: 'e-other', eventType: 'other', name: 'Other', title: 'Other', when: 'Today, 9:00 AM', today: true };
+const COUGH: LinkTarget = { id: 'e-cough', eventType: 'cough', name: 'Cough', title: 'Cough', when: 'Today, 3:12 PM' };
+const MEAL: LinkTarget = { id: 'e-meal', eventType: 'meal', name: 'Meal', title: 'Meal · Refused', when: 'Today, 8:02 AM' };
+const VOMIT: LinkTarget = { id: 'e-vomit', eventType: 'vomit', name: 'Vomit', title: 'Vomit', when: 'Wed 9 Dec, 7:48 AM' };
+const OTHER_TODAY: LinkTarget = { id: 'e-other', eventType: 'other', name: 'Other', title: 'Other', when: 'Today, 9:00 AM' };
 
 function never<T>(): Promise<T> {
   return new Promise<T>(() => undefined);
@@ -256,11 +254,9 @@ describe('Log it now (CUL-3247, ruled option (a))', () => {
     expect(drawn.indexOf('"add-to-log-new"')).toBeLessThan(drawn.indexOf('"add-to-log-row-e-cough"'));
   });
 
-  it('a same-day symptom log: Log it now is still pre-picked while the ruling’s exception is off', async () => {
+  it('a same-day symptom log: Log it now is still pre-picked (CUL-3250 (b))', async () => {
     // The adversarial counterexample: a cough this morning, a meal after it, a vomit filmed
-    // now. As ruled, the latest (the meal) would be picked and one tap would file the vomit
-    // clip on it. Off, the new log is picked and the meal is one pick away.
-    expect(SAME_DAY_SYMPTOM_KEEPS_LATEST).toBe(false);
+    // now. The new log is picked, never the meal, and the meal is one pick away.
     const COUGH_8: LinkTarget = { ...COUGH, id: 'e-cough-8', when: 'Today, 8:00 AM' };
     const MEAL_9: LinkTarget = { ...MEAL, id: 'e-meal-9', when: 'Today, 9:00 AM' };
     mockTargets.mockResolvedValue([MEAL_9, COUGH_8]);
@@ -344,18 +340,6 @@ describe('Log it now (CUL-3247, ruled option (a))', () => {
     await waitFor(() => expect(v.getByTestId('add-to-log-row-e-cough')).toBeTruthy());
     expect(v.queryByTestId('add-to-log-not-logged')).toBeNull();
     expect(v.queryByText(/haven’t logged yet/)).toBeNull();
-  });
-
-  it('the pre-pick rule, over data: off, always; as ruled, unless a symptom was logged today', () => {
-    for (const logs of [null, [], [MEAL, OTHER_TODAY], [VOMIT], [MEAL, COUGH]]) {
-      expect(logItNowPicked(logs)).toBe(true);
-    }
-    expect(logItNowPicked(null, true)).toBe(true);
-    expect(logItNowPicked([], true)).toBe(true);
-    expect(logItNowPicked([MEAL, OTHER_TODAY], true)).toBe(true);
-    expect(logItNowPicked([VOMIT], true)).toBe(true);
-    expect(logItNowPicked([MEAL, COUGH], true)).toBe(false);
-    expect(logItNowPicked([{ ...VOMIT, today: true }], true)).toBe(false);
   });
 });
 

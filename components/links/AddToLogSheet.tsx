@@ -7,9 +7,9 @@
 // It takes the address as handed over and checks it here with the one address rule, so no
 // caller decides what counts as a link.
 //
-// THE ROUTE. A same-day log is reached in at most 3 taps from a cold open (Paste, then Add;
-// another of today's logs adds one pick), any log in the last 7 days in at most 4 (a second
-// pet adds the pet step), with no typing (GAP-27).
+// THE ROUTE. Any log in the last 7 days is reached in 3 taps from a cold open (Paste, pick,
+// Add), 4 with a second pet (the pet step), with no typing (GAP-27: a same-day log in at most
+// 3, any in the week in at most 4).
 //
 // NOTHING IS SAVED UNTIL CONFIRM. The pet step and the pick write nothing and fetch nothing;
 // the preview read starts at confirm. Signed out, or with `links` off for this account, the
@@ -22,10 +22,10 @@
 //
 // LOG IT NOW (CUL-3247, ruled 2026-12-17, option (a)). The clip usually comes before its log,
 // and a pre-picked latest log filed a vomit clip on this morning's meal in one tap, where no
-// count could reach it. So a *Log it now* row sits above every existing log, and is the
-// pre-picked row whenever the pet has no log of a symptom type today (an unread list counts as
-// none: unknown errs toward the new log). As ruled, a same-day symptom log keeps D-V2's latest
-// pick; that exception is off while its fork waits on the PM (`SAME_DAY_SYMPTOM_KEEPS_LATEST`). Its confirm saves nothing: the caller opens the app's own
+// count could reach it. So a *Log it now* row sits above every existing log, and it is always
+// the pre-picked row (PM, 2026-12-17, CUL-3250 (b)): the sheet cannot see what a clip shows, so
+// a new episode is never filed on an earlier log in one tap. Any existing log is one pick away,
+// so the counted route holds (a same-day log in 3 taps, any in the week in 4). Its confirm saves nothing: the caller opens the app's own
 // log flow, and `lib/logItNow.ts` adds the link to the log that flow writes, after its confirm.
 
 import { useContext, useEffect, useState, type ReactNode } from 'react';
@@ -33,7 +33,6 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { Check, Plus } from 'lucide-react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 
-import { SYMPTOM_TYPES, type EventTypeKey } from '../../constants/eventTypes';
 import { colorRoles, textStyles, theme } from '../../constants/theme';
 import { useLinksOn } from '../../hooks/useLinksOn';
 import { addEventLink } from '../../lib/eventLinks';
@@ -58,7 +57,8 @@ import { ThemedText } from '../ui/ThemedText';
 export function whichLogHeading(petName: string): string {
   return `Add to which of ${petName}’s logs?`;
 }
-export const WHICH_LOG_SUB = 'The latest is picked. Nothing is saved until you add it.';
+/** The sub while an existing log is picked: the owner picked it, since Log it now is the pre-pick. */
+export const WHICH_LOG_SUB = 'Nothing is saved until you add it.';
 /** The sub while *Log it now* is picked: no existing log is, and its save is the log's own. */
 export const WHICH_LOG_SUB_NEW = 'Nothing is saved until you log it.';
 export const LOG_IT_NOW = 'Log it now';
@@ -108,30 +108,6 @@ export interface AddToLogSheetProps {
 
 /** The *Log it now* row's pick, beside the logs' ids (which are UUIDs). */
 const NEW_LOG = 'log-it-now';
-
-/**
- * The ruling's exception, OFF while its fork waits on the PM (CUL-3247 review, Live harm, Gate:
- * clinical). As ruled, a same-day log of a symptom type keeps D-V2's latest pick. Both reviews
- * broke it: a cough at 8, a meal at 9, a vomit filmed at 10, and the latest pick (the meal)
- * files the vomit clip in one tap with no vomit log, the very harm the row closes. So the
- * louder behaviour ships until the PM rules: *Log it now* is pre-picked every time, and any
- * existing log is one pick away (a same-day log still in 3 taps, any in the week in 4: GAP-27
- * holds). `true` is the ruling as written.
- */
-export const SAME_DAY_SYMPTOM_KEEPS_LATEST = false;
-
-/**
- * Is *Log it now* the pre-picked row? Under the ruling's exception, yes unless the list proves
- * a log of a symptom type today; without it, always. `null` is a list that never answered:
- * unknown counts as none, so the miss errs toward a new log. Pure (CUL-3247).
- */
-export function logItNowPicked(
-  logs: readonly LinkTarget[] | null,
-  keepsLatest: boolean = SAME_DAY_SYMPTOM_KEEPS_LATEST,
-): boolean {
-  if (!keepsLatest || logs === null) return true;
-  return !logs.some((l) => l.today && SYMPTOM_TYPES.has(l.eventType as EventTypeKey));
-}
 
 type Targets = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; logs: LinkTarget[] };
 
@@ -273,9 +249,8 @@ function LogStep({ pet, address, multiPet, onAnotherPet, onOlderLogs, onLogItNow
       .then((logs) => {
         if (!live) return;
         setTargets({ state: 'ready', logs });
-        // A pick the owner made while the list loaded (Log it now is drawn from the first
-        // frame) is theirs: the list landing never writes over it.
-        setPicked((p) => p ?? (logItNowPicked(logs) ? NEW_LOG : logs[0]?.id ?? NEW_LOG));
+        // Log it now is always the pre-pick (CUL-3250 (b)); a pick the owner already made is theirs.
+        setPicked((p) => p ?? NEW_LOG);
       })
       .catch(() => {
         if (!live) return;
