@@ -347,10 +347,10 @@ export async function readVisitToastSentence(itemId: string, now: Date = new Dat
 }
 
 /**
- * `readVisitToastSentence`, but `null` when the item or its log is no longer live, so a
- * caller that can race an Undo says its own not-added line rather than an *Added* about a
- * row that is gone (CUL-3257). A read that fails still takes the History form: the item
- * was written, and a failed read is not proof it went.
+ * `readVisitToastSentence`, but `null` unless a read answered that the item and its log are
+ * live, so a caller that can race an Undo says its own not-added line rather than an *Added*
+ * about a row that may be gone (CUL-3257). A read that fails is null too: it cannot show the
+ * row is still there. The sheet's toast maps null to the History form, as it always has.
  */
 export async function readLiveVisitToastSentence(itemId: string, now: Date = new Date()): Promise<string | null> {
   try {
@@ -397,6 +397,6 @@ export async function readLiveVisitToastSentence(itemId: string, now: Date = new
     );
   } catch (e) {
     console.warn('[visit-clips] toast read failed:', e);
-    return VISIT_TOAST_HISTORY;
+    return null;
   }
 }

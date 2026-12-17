@@ -153,6 +153,27 @@ describe('snackbarStore', () => {
       expect(useSnackbarStore.getState().visible).toBe(false);
     });
 
+    it('a line that yields waits in the queue while its predicate holds, then reveals', () => {
+      let card = true;
+      useSnackbarStore.getState().show({ message: 'late' }, { polite: true, yieldWhile: () => card });
+      jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS * 5);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      card = false;
+      jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
+      expect(msg()).toBe('late');
+    });
+
+    it('withdraw takes down only the line it names', () => {
+      const mine = { message: 'mine' };
+      useSnackbarStore.getState().show({ message: 'other' });
+      expect(useSnackbarStore.getState().withdraw(mine)).toBe(false);
+      expect(msg()).toBe('other');
+      useSnackbarStore.getState().hide();
+      useSnackbarStore.getState().show(mine, { polite: true });
+      expect(useSnackbarStore.getState().withdraw(mine)).toBe(true);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    });
+
     it('an ordinary show still replaces as before', () => {
       useSnackbarStore.getState().show({ message: 'late' }, { polite: true });
       useSnackbarStore.getState().show({ message: 'other' });

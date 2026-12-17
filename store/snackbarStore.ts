@@ -35,6 +35,9 @@ interface ShowOpts {
   // `hide()` (the sign-out teardown, its one caller) is never revealed: it belongs to the
   // account that left.
   epoch?: number;
+  // A polite line never reveals while this answers true (a completion card in its berth): it
+  // waits in the queue and is offered again until it answers false.
+  yieldWhile?: () => boolean;
 }
 
 interface SnackbarState {
@@ -42,6 +45,9 @@ interface SnackbarState {
   payload: SnackbarPayload | null;
   show: (payload: SnackbarPayload, opts?: ShowOpts) => void;
   hide: () => void;
+  // Take down THIS line only, if it is the one up, and hand the bar to the queue. Returns
+  // whether it was up. A polite line uses it to step aside for a card raised under it.
+  withdraw: (payload: SnackbarPayload) => boolean;
   // Dismiss, then fire the payload's action. No-op if there's no action.
   runAction: () => void;
 }
@@ -62,7 +68,7 @@ function clearTimers() {
 
 // Polite lines waiting for the bar, oldest first. Their own timers live apart from the two
 // above, so an ordinary show's clearTimers never drops one.
-type Queued = { payload: SnackbarPayload; durationMs?: number };
+type Queued = { payload: SnackbarPayload; durationMs?: number; yieldWhile?: () => boolean };
 let politeQueue: Queued[] = [];
 let drainTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -110,17 +116,20 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
     drainTimer = setTimeout(() => {
       drainTimer = null;
       if (busy()) return;
-      const next = politeQueue.shift();
-      if (next) reveal(next.payload, next.durationMs);
+      const next = politeQueue[0];
+      // The head yields (a card is up): look again after a gap, in order, never skipping it.
+      if (next.yieldWhile?.()) { drainSoon(); return; }
+      politeQueue.shift();
+      reveal(next.payload, next.durationMs);
     }, SNACKBAR_QUEUE_GAP_MS);
   }
 
-  const offerPolitely = (payload: SnackbarPayload, durationMs?: number) => {
+  const offerPolitely = (payload: SnackbarPayload, durationMs?: number, yieldWhile?: () => boolean) => {
     // The same words already up or queued are not said twice.
     const same = (p: SnackbarPayload | null): boolean => p !== null && p.message === payload.message && !p.actionLabel;
     if ((get().visible && same(get().payload)) || politeQueue.some((q) => same(q.payload))) return;
-    if (busy() || politeQueue.length > 0) {
-      politeQueue.push({ payload, durationMs });
+    if (busy() || politeQueue.length > 0 || yieldWhile?.()) {
+      politeQueue.push({ payload, durationMs, yieldWhile });
       drainSoon();
       return;
     }
@@ -135,10 +144,10 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
       const delay = opts?.delayMs ?? 0;
       if (opts?.polite) {
         if (delay > 0) {
-          const t = setTimeout(() => { politeDelays.delete(t); offerPolitely(payload, opts.durationMs); }, delay);
+          const t = setTimeout(() => { politeDelays.delete(t); offerPolitely(payload, opts.durationMs, opts.yieldWhile); }, delay);
           politeDelays.add(t);
         }
-        else offerPolitely(payload, opts.durationMs);
+        else offerPolitely(payload, opts.durationMs, opts.yieldWhile);
         return;
       }
       clearTimers();
@@ -151,6 +160,13 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
       resetSnackbarQueue();
       epoch += 1;
       set({ visible: false });
+    },
+    withdraw: (payload) => {
+      if (!get().visible || get().payload !== payload) return false;
+      clearTimers();
+      set({ visible: false });
+      drainSoon();
+      return true;
     },
     runAction: () => {
       const { payload } = get();

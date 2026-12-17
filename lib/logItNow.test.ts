@@ -12,7 +12,6 @@ jest.mock('./linkPreviewRun', () => ({
 const mockToast = jest.fn();
 jest.mock('./visitClips', () => ({
   readLiveVisitToastSentence: (...a: unknown[]) => mockToast(...a),
-  VISIT_TOAST_HISTORY: 'Added. At the vet, find it in History under With a video or link.',
 }));
 
 import {
@@ -20,6 +19,7 @@ import {
   attachLogItNowWithin,
   holdLogItNow,
   LOG_IT_NOW_AFTER_MODAL_MS,
+  LOG_IT_NOW_CARD_WAIT_CEILING_MS,
   LOG_IT_NOW_HOLD_MS,
   LOG_IT_NOW_NOT_ADDED,
   LOG_IT_NOW_READ_BOUND_MS,
@@ -41,7 +41,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   takeLogItNow();
   resetSnackbarQueue();
-  useMomentStore.setState({ visible: false });
+  useMomentStore.setState({ visible: false, incoming: null });
   useSnackbarStore.setState({ visible: false, payload: null });
   mockAdd.mockResolvedValue('link-1');
   mockApply.mockResolvedValue(undefined);
@@ -123,11 +123,11 @@ describe('the attach', () => {
     expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
   });
 
-  it('a sentence read that throws takes the History form: the row was written', async () => {
+  it('a sentence read that throws is the not-added line: it cannot show the row is still there', async () => {
     mockToast.mockRejectedValue(new Error('read'));
     await attachLogItNow(HOLD, { eventId: 'e1', petId: 'p1', eventType: 'cough' });
     await advance(LOG_IT_NOW_TOAST_AFTER_MS);
-    expect(line()).toMatch(/^Added\. At the vet, find it in History/);
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
   });
 });
 
@@ -308,14 +308,72 @@ describe('the bounded attach', () => {
     expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
   });
 
-  it('a sentence read that stalls is said in the History form at its bound, never silence', async () => {
+  // Adversarial pass 2 (B1): a line that queued behind another must not drain over a card
+  // raised while it waited.
+  it('a queued line never drains over a card raised while it waited', async () => {
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await flush();
+    // An ordinary line is up when the link line's moment comes, so the link line queues.
+    useSnackbarStore.getState().show({ message: 'other' }, { durationMs: 8000 });
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS);
+    expect(line()).toBe('other');
+    // A second log's card, carrying a call line, rises.
+    useMomentStore.setState({ visible: true });
+    await advance(8000 + SNACKBAR_QUEUE_GAP_MS * 4);
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    useMomentStore.setState({ visible: false });
+    await advance(SNACKBAR_QUEUE_GAP_MS);
+    expect(line()).toMatch(/^Added\./);
+    expect(useSnackbarStore.getState().visible).toBe(true);
+  });
+
+  // B2: a card raised under a line that is already up takes the berth back.
+  it('a card raised while the line is up takes the berth; the line is said again after it', async () => {
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await flush();
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS);
+    expect(line()).toMatch(/^Added\./);
+    await advance(1000);
+    useMomentStore.setState({ visible: true });
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    await advance(8000);
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    useMomentStore.setState({ visible: false });
+    await flush();
+    expect(useSnackbarStore.getState().visible).toBe(true);
+    expect(line()).toMatch(/^Added\./);
+  });
+
+  it('a card about to reveal (the picker gap) is waited on as one that is up', async () => {
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await flush();
+    useMomentStore.setState({ incoming: { kind: 'look' } as never });
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS + 500);
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    useMomentStore.setState({ incoming: null });
+    await flush();
+    expect(line()).toMatch(/^Added\./);
+  });
+
+  // B3: a card that never leaves (an Undo whose reversal stalled) never silences the line.
+  it('a card stuck up is waited on only to the ceiling, then the line is said', async () => {
+    stallWrite();
+    useMomentStore.setState({ visible: true });
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await advance(LOG_IT_NOW_WRITE_CEILING_MS + LOG_IT_NOW_CARD_WAIT_CEILING_MS - 1);
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    await advance(1);
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
+  });
+
+  it('a sentence read that stalls is the not-added line at its bound, never silence and never Added', async () => {
     mockToast.mockImplementation(() => new Promise<string>(() => undefined));
     void attachLogItNowWithin(HOLD, WRITTEN);
     await flush();
     await advance(LOG_IT_NOW_TOAST_AFTER_MS);
     expect(useSnackbarStore.getState().visible).toBe(false);
     await advance(LOG_IT_NOW_READ_BOUND_MS);
-    expect(line()).toMatch(/^Added\. At the vet, find it in History/);
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
   });
 
   it('a line still waiting when the owner signs out is never said to the next account', async () => {

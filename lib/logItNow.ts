@@ -20,7 +20,7 @@
 import { addEventLink } from './eventLinks';
 import { RICH_LINK_CARD_ON, showsLinksSection } from './linkCards';
 import { applyLinkRead, startLinkRead } from './linkPreviewRun';
-import { readLiveVisitToastSentence, VISIT_TOAST_HISTORY } from './visitClips';
+import { readLiveVisitToastSentence } from './visitClips';
 import { useMomentStore } from '../store/momentStore';
 import { snackbarEpoch, useSnackbarStore } from '../store/snackbarStore';
 
@@ -127,15 +127,10 @@ async function attachSaying(
   void applyLinkRead(id, startLinkRead(hold.address), { thumbnail: RICH_LINK_CARD_ON }).catch(() => undefined);
   // Read when said, once the card is gone, never when written (CUL-3257): the card carries
   // Undo, and a write that stalled past it can land on a log the owner already undid. Only a row
-  // still live on this phone is *Added*; a gone one is the not-added line. A read that fails
-  // is no proof the row went, so it takes the History form, as the reader's own failure does.
-  say(async () => {
-    try {
-      return (await readLiveVisitToastSentence(id)) ?? LOG_IT_NOW_NOT_ADDED;
-    } catch {
-      return VISIT_TOAST_HISTORY;
-    }
-  });
+  // a read answered is still live is *Added*; a gone one, or a read that fails or stalls, is
+  // the not-added line: an *Added* about a row the owner undid is the harm, a not-added about
+  // one still there costs a re-add the duplicate check answers.
+  say(async () => (await readLiveVisitToastSentence(id)) ?? LOG_IT_NOW_NOT_ADDED);
   return 'added';
 }
 
@@ -199,53 +194,110 @@ export function sayLogItNowNotAdded(afterCard: boolean): void {
 }
 
 /**
- * How long a sentence read may take before the line is said in the History form instead. The
- * read is a handful of local statements; one that stalls must not leave the owner with
- * nothing, and the History form names no day, so it is never the quieter answer (G9).
+ * How long a sentence read may take. The read is a handful of local statements; one that
+ * stalls must not leave the owner with nothing, and an unanswered read cannot show the row is
+ * still there, so it is the not-added line, never an *Added* (CUL-3257).
  */
 export const LOG_IT_NOW_READ_BOUND_MS = 2000;
 
 /**
- * Run `fn` once no completion card is up (CUL-3257). The Snackbar shares the card's berth and
- * draws over it, and a card can hold a call line for 8 s or more, be re-armed by a late floor
- * line, or be paused: a link line said on a timer alone could cover it. Waiting on the card
- * itself also means the card's Undo is over before the line reads its row. The line takes the
- * berth as the card starts its exit, as a line timed to the card's 5 s always has.
+ * The longest a line waits on completion cards: a card's longest dwell (a call line's 8 s)
+ * after its longest pause (20 s), with room. A card still up past it is stuck (an Undo whose
+ * reversal never settled), and the owner must still hear about the link.
  */
-function whenNoCard(fn: () => void): void {
-  if (!useMomentStore.getState().visible) {
-    fn();
+export const LOG_IT_NOW_CARD_WAIT_CEILING_MS = 30_000;
+
+/** How long a shown line watches for a card rising under it before it lets go. */
+const LOG_IT_NOW_LINE_WATCH_MS = 60_000;
+
+/** A completion card is up, or about to be (the picker path's reveal gap). */
+function cardInBerth(): boolean {
+  const m = useMomentStore.getState();
+  return m.visible || m.incoming !== null;
+}
+
+/**
+ * Run `fn` once no completion card is in the berth (CUL-3257). The Snackbar shares the card's
+ * berth and draws over it, and a card can hold a call line for 8 s or more, be re-armed by a
+ * late floor line, or be paused: a link line said on a timer alone could cover it. Waiting on
+ * the card also means its Undo is over before the line reads its row. Bounded, so a stuck
+ * card never silences the line.
+ */
+function whenNoCard(fn: (cardStuck: boolean) => void): void {
+  if (!cardInBerth()) {
+    fn(false);
     return;
   }
-  const stop = useMomentStore.subscribe((s) => {
-    if (s.visible) return;
+  let done = false;
+  const finish = (cardStuck: boolean): void => {
+    if (done) return;
+    done = true;
     stop();
-    fn();
+    clearTimeout(ceiling);
+    fn(cardStuck);
+  };
+  const stop = useMomentStore.subscribe(() => {
+    if (!cardInBerth()) finish(false);
   });
+  const ceiling = setTimeout(() => finish(true), LOG_IT_NOW_CARD_WAIT_CEILING_MS);
 }
 
 /** The line's answer, a read bounded so it can never leave the owner with silence. */
 function answerOf(line: () => Promise<string>): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const bound = new Promise<string>((resolve) => {
-    timer = setTimeout(() => resolve(VISIT_TOAST_HISTORY), LOG_IT_NOW_READ_BOUND_MS);
+    timer = setTimeout(() => resolve(LOG_IT_NOW_NOT_ADDED), LOG_IT_NOW_READ_BOUND_MS);
   });
   return Promise.race([line().catch(() => LOG_IT_NOW_NOT_ADDED), bound]).finally(() => clearTimeout(timer));
 }
 
 /**
- * Wait, then wait out any completion card, then answer the line, then say it POLITELY: a Log
- * it now line can land seconds after its screen closed, so it never cancels an unrelated line
- * that is up or about to reveal; it queues behind it (CUL-3257). Every line is said.
+ * Show one answered line POLITELY: it never cancels an unrelated line that is up or about to
+ * reveal, and it never reveals over a card (it queues behind both). Should a card rise while
+ * it is up, the line steps aside for it and is said again once the card has gone, so a call
+ * line is never under it and the owner still hears about the link.
+ */
+function showClear(message: string, epoch: number, cardStuck: boolean): void {
+  const payload = { message };
+  useSnackbarStore.getState().show(payload, {
+    polite: true,
+    epoch,
+    // Past the card ceiling the card is stuck; the line no longer waits on it.
+    yieldWhile: cardStuck ? undefined : cardInBerth,
+  });
+  if (cardStuck) return;
+  // Watch from the reveal (the line may queue first) until the line goes: its dwell, a
+  // replace, a sign-out. A line the store dropped (said already, an older account) never
+  // reveals, so the watch also ends on its own.
+  let revealed = false;
+  const stop = (): void => { stopCard(); stopBar(); clearTimeout(giveUp); };
+  const stopBar = useSnackbarStore.subscribe((s) => {
+    const ours = s.visible && s.payload === payload;
+    if (!revealed) revealed = ours;
+    else if (!ours) stop();
+  });
+  const giveUp = setTimeout(stop, LOG_IT_NOW_LINE_WATCH_MS);
+  const now = useSnackbarStore.getState();
+  revealed = now.visible && now.payload === payload;
+  const stopCard = useMomentStore.subscribe(() => {
+    if (!cardInBerth()) return;
+    if (!useSnackbarStore.getState().withdraw(payload)) return;
+    stop();
+    whenNoCard((stuck) => showClear(message, epoch, stuck));
+  });
+}
+
+/**
+ * Wait, then wait out any completion card, then answer the line, then show it clear of every
+ * card and every other line (CUL-3257). Every line is said.
  */
 function sayLater(line: Line, delayMs: number = LOG_IT_NOW_TOAST_AFTER_MS): void {
   // A line raised before a sign-out is the previous account's: the store drops it.
   const epoch = snackbarEpoch();
-  const show = (message: string): void => useSnackbarStore.getState().show({ message }, { polite: true, epoch });
   const say = (): void =>
-    whenNoCard(() => {
-      if (typeof line === 'string') show(line);
-      else void answerOf(line).then(show);
+    whenNoCard((stuck) => {
+      if (typeof line === 'string') showClear(line, epoch, stuck);
+      else void answerOf(line).then((message) => showClear(message, epoch, stuck));
     });
   if (delayMs > 0) setTimeout(say, delayMs);
   else say();
