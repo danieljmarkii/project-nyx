@@ -138,7 +138,11 @@ export function attachLogItNowWithin(
   written: WrittenLog,
   boundMs: number = LOG_IT_NOW_WRITE_BOUND_MS,
 ): Promise<LogItNowOutcome | 'pending'> {
-  const write: Promise<LogItNowOutcome> = attachLogItNow(hold, written).catch(() => 'failed' as const);
+  // attachLogItNow never throws; were it to, the owner still hears the link went nowhere.
+  const write: Promise<LogItNowOutcome> = attachLogItNow(hold, written).catch(() => {
+    sayLater(LOG_IT_NOW_NOT_ADDED);
+    return 'failed' as const;
+  });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const bound = new Promise<'pending'>((resolve) => {
     timer = setTimeout(() => resolve('pending'), boundMs);

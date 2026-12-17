@@ -843,6 +843,32 @@ describe('/log — Log it now: the held link goes on the new log (CUL-3247)', ()
     }
   });
 
+  // CUL-3252 — the photoless call-now vomit goes to its record (PR-28b): the same bound holds it.
+  it('a stalled link write never holds the call-now route to the record', async () => {
+    jest.useFakeTimers();
+    try {
+      holdLogItNow({ petId: 'p1', address: DRIVE });
+      mockAddEventLink.mockImplementationOnce(() => new Promise(() => undefined));
+      const floor = {
+        eventId: 'ev-1', vomitAt: '2026-09-05T17:33:00.000Z', tier: 'call_now', self: true,
+        device: true, petId: 'p1', raised: [{ eventId: 'ev-1', tier: 'call_now' }],
+      };
+      mockInsertSimpleEvent.mockResolvedValueOnce({
+        eventId: 'ev-1', occurredAtIso: '2026-09-05T17:33:00.000Z', now: '2026-09-05T17:33:00.000Z', floor,
+      });
+      const { getByText } = render(<LogScreen />);
+      fireEvent.press(getByText('Log vomit'));
+      await act(async () => { await Promise.resolve(); });
+      expect(mockReplace).not.toHaveBeenCalled();
+      await act(async () => { jest.advanceTimersByTime(LOG_IT_NOW_WRITE_BOUND_MS); });
+      expect(mockReplace).toHaveBeenCalledTimes(1);
+      expect(mockReplace).toHaveBeenCalledWith('/event/ev-1');
+    } finally {
+      act(() => { useMomentStore.getState().hide(); });
+      jest.useRealTimers();
+    }
+  });
+
   it('a hold for another pet adds nothing to this pet’s log, and says so', async () => {
     jest.useFakeTimers();
     try {

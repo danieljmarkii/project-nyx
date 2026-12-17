@@ -1076,6 +1076,7 @@ export default function LogModal() {
     // A stale hold stays in the ref: nothing is attached, and the leave says so.
     if (logItNow && logItNow !== 'stale') {
       logItNowRef.current = null;
+      // Its answer is not read: past the bound it is 'pending', and the write says its own line.
       await attachLogItNowWithin(logItNow, { eventId, petId: pet.id, eventType: selectedType! });
     }
 

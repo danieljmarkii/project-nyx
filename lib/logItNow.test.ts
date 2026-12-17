@@ -106,7 +106,8 @@ describe('the attach', () => {
 // CUL-3252 — the log flow waits on the attach for a short bound only: a stalled local write
 // must never hold the leave or the completion card, which can carry a call-today line.
 describe('the bounded attach', () => {
-  // Settles the promise chain (the race, its finally, the write's own then) without the clock.
+  // Settles the promise chain without the clock: the race, its finally, the write's catch and
+  // the attach's own awaits are each a tick or two; 10 clears them with room.
   const flush = async (): Promise<void> => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
   const WRITTEN = { eventId: 'e1', petId: 'p1', eventType: 'vomit' };
 
