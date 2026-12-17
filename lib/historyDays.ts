@@ -120,6 +120,9 @@ export type HistoryFilter =
   | { kind: 'course'; courseKey: string }
   | { kind: 'photographed' }
   | { kind: 'noted' }
+  /** The log carries a live clip or link (Links PR-10, `lib/historyLinksFilter.ts`). Counts
+   *  logs; offered only while `links` is on. */
+  | { kind: 'linked' }
   | { kind: 'noticed' };
 
 /** Every filterable type, derived from the one enum so a new leaf is filterable, counted
@@ -163,6 +166,9 @@ export interface PopulationRow {
   adherence: string | null;
   hasPhoto: boolean;
   hasNote: boolean;
+  /** The log carries at least one live clip or link (`LINKED_SQL`): a yes, never how many.
+   *  Absent reads as no. */
+  hasLink?: boolean;
 }
 
 export interface DoseFacts {
@@ -200,6 +206,8 @@ export interface DayFacts {
   doses: Record<string, DoseFacts>;
   photographed: number;
   noted: number;
+  /** Logs carrying a live clip or link (Links PR-10): logs, never items. */
+  linked: number;
   /** A look was answered this day. Shown as a date under Noticed; never counted. */
   looked: boolean;
 }
@@ -215,6 +223,7 @@ export function emptyDayFacts(day: string): DayFacts {
     doses: {},
     photographed: 0,
     noted: 0,
+    linked: 0,
     looked: false,
   };
 }
@@ -329,6 +338,7 @@ export function buildDayFacts(input: DayFactsInput): Map<string, DayFacts> {
     if (isKnownType(r.eventType)) f.byType[r.eventType] = (f.byType[r.eventType] ?? 0) + 1;
     if (r.hasPhoto) f.photographed += 1;
     if (r.hasNote) f.noted += 1;
+    if (r.hasLink === true) f.linked += 1;
     const key = courseKeys.get(r.id);
     if (key !== undefined) {
       const d = f.doses[key] ?? (f.doses[key] = { logged: 0, notInFull: 0, unconfirmed: 0 });
@@ -398,6 +408,8 @@ export function dayCountFor(f: DayFacts, filter: HistoryFilter): number | null {
       return f.photographed;
     case 'noted':
       return f.noted;
+    case 'linked':
+      return f.linked;
     case 'noticed':
       return null;
   }
@@ -434,6 +446,8 @@ export interface TypeSheetCounts {
   courses: Record<string, DoseFacts>;
   photographed: number;
   noted: number;
+  /** Logs carrying a live clip or link (Links PR-10). */
+  linked: number;
   /** Meals left unfinished: the day header's own count (`DayFacts.mealsNotFinished`, a
    *  treat never in it), summed over the window for the Meal row's second line (CUL-1532). */
   mealsNotFinished: number;
@@ -449,6 +463,7 @@ export function typeSheetCountsOf(days: ReadonlyMap<string, DayFacts>): TypeShee
     courses: {},
     photographed: 0,
     noted: 0,
+    linked: 0,
     mealsNotFinished: 0,
   };
   for (const f of days.values()) {
@@ -463,6 +478,7 @@ export function typeSheetCountsOf(days: ReadonlyMap<string, DayFacts>): TypeShee
     }
     out.photographed += f.photographed;
     out.noted += f.noted;
+    out.linked += f.linked;
     out.mealsNotFinished += f.mealsNotFinished;
   }
   return out;
@@ -606,6 +622,7 @@ export function duplicatesFor(d: DuplicateCounts, filter: HistoryFilter): number
       return 0;
     case 'photographed':
     case 'noted':
+    case 'linked':
     case 'noticed':
       return null;
   }
@@ -625,6 +642,8 @@ export interface FirstDays {
   symptoms: string | null;
   photographed: string | null;
   noted: string | null;
+  /** The first log with a live clip or link. */
+  linked: string | null;
 }
 
 /** One stored type's earliest instants over the whole record, in epoch ms (parsed, C-40). */
@@ -633,6 +652,8 @@ export interface TypeFirsts {
   firstMs: number | null;
   firstPhotoMs: number | null;
   firstNoteMs: number | null;
+  /** The first log carrying a live clip or link. Absent reads as none. */
+  firstLinkMs?: number | null;
 }
 
 function dayOfMs(ms: number | null): string | null {
@@ -660,6 +681,7 @@ export function firstDaysOf(perType: readonly TypeFirsts[], firstLookDay: string
     symptoms: dayOfMs(minMs(symptomTypes.map((t) => t.firstMs))),
     photographed: dayOfMs(minMs(perType.map((t) => t.firstPhotoMs))),
     noted: dayOfMs(minMs(perType.map((t) => t.firstNoteMs))),
+    linked: dayOfMs(minMs(perType.map((t) => t.firstLinkMs ?? null))),
   };
 }
 
@@ -678,6 +700,8 @@ export function firstDayFor(firsts: FirstDays, filter: HistoryFilter, course: Co
       return firsts.photographed;
     case 'noted':
       return firsts.noted;
+    case 'linked':
+      return firsts.linked;
     case 'noticed':
       return firsts.look;
   }
@@ -797,6 +821,8 @@ export function filterNoun(filter: HistoryFilter, n: number): string {
       return 'with a photo';
     case 'noted':
       return 'with a note';
+    case 'linked':
+      return 'with a video or link';
     case 'all':
     case 'noticed':
       return one ? 'entry' : 'entries';
@@ -1005,6 +1031,8 @@ export function absenceText(filter: HistoryFilter, courseName: string | null = n
       return 'no photo logged';
     case 'noted':
       return 'no note logged';
+    case 'linked':
+      return 'no video or link logged';
     default:
       return `no ${filterNoun(filter, 1)} logged`;
   }

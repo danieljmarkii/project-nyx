@@ -88,6 +88,7 @@ import { router, useFocusEffect, useNavigation } from 'expo-router';
 import { colorRoles, theme } from '../../constants/theme';
 import { useCanvas } from '../../hooks/useLayoutClass';
 import { usePhotoReadingOff } from '../../hooks/usePhotoReadingOff';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { analysisChainOutstanding, awaitAnalysisChain, watchAnalysisRow } from '../../lib/analysis';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import { takeRemovals } from '../../lib/removalNotice';
@@ -595,12 +596,15 @@ export function HistoryList() {
   // meals a timing line on another card measures from (`timedElsewhere`, HV-6).
   // A recorded no leaves an unread photo's row unmarked; the type sheet says it once (H-4b).
   const readingOff = usePhotoReadingOff();
+  // Links PR-10: the row's link mark and the run break, only with `links` on (the flag gates
+  // the door, never the data: `has_link` is read either way and drawn only here).
+  const linksOn = useAllowlistFlag('links');
   const nodesByDay = useMemo(
     () =>
       snapshot && snapshot.filter.kind !== 'noticed'
         ? historyNodesByDay({
             days: snapshot.wholeDays,
-            reads: { analysis: snapshot.analysis, answered: snapshot.answered, working, readingOff },
+            reads: { analysis: snapshot.analysis, answered: snapshot.answered, working, readingOff, linksOn },
             timing: snapshot.timing,
             // The looks each card draws among its rows break a run they fall inside (CUL-1719).
             // The read's looks, not the removal-filtered ones: like the rows, the nodes hold
@@ -608,7 +612,7 @@ export function HistoryList() {
             looks: snapshot.looks,
           })
         : NO_NODES_BY_DAY,
-    [snapshot, working, readingOff],
+    [snapshot, working, readingOff, linksOn],
   );
   // A re-keyed run (an earlier meal logged, its first meal deleted) stays open: carried in
   // the render that brings the new nodes, so its row never mounts closed (CUL-1757).

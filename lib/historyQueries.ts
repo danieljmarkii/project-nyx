@@ -22,7 +22,7 @@
 // ── ONE POPULATION, ONE PREDICATE PER FILTER ─────────────────────────────────────
 // The population is every surviving event but a look (`LOOK_EVENT_TYPE`, the month's own
 // constant). The page's filters and the facts' flags are built from the SAME SQL fragments
-// (`PHOTOGRAPHED_SQL`, `NOTED_SQL`, the symptom set from `SYMPTOM_TYPES`, the course key
+// (`PHOTOGRAPHED_SQL`, `NOTED_SQL`, `LINKED_SQL`, the symptom set from `SYMPTOM_TYPES`, the course key
 // from `courseKeysOf`), so a filtered list and its count cannot disagree about a row.
 // `historyQueries.test.ts` holds them equal over one table.
 //
@@ -72,6 +72,7 @@ import { PAIRED_DOSE_REVERSE_JOIN } from './medicationQueries';
 import { LOOK_EVENT_TYPE } from './monthReads';
 import { resolveCourseName, type MedItemName } from './rundown';
 import { dayKeyToLocalDate } from './utils';
+import { LINKED_JOIN, LINKED_SQL } from './historyLinksFilter';
 
 // ── The shared fragments ─────────────────────────────────────────────────────────
 
@@ -91,7 +92,8 @@ const SCOPE_JOINS = `
     LEFT JOIN medication_administrations ma ON ma.event_id = e.id
     LEFT JOIN medication_items_cache mi ON mi.id = ma.medication_item_id
     LEFT JOIN medications rg ON rg.id = ma.medication_id AND rg.pet_id = e.pet_id
-    ${PHOTO_JOIN}`;
+    ${PHOTO_JOIN}
+    ${LINKED_JOIN}`;
 
 /** With a note: the owner's note on the event row, the only note field the app writes (a
  *  meal's, a dose's and a weight's children are written NULL). Whitespace alone is not a
@@ -142,6 +144,7 @@ interface RawPopulationRow {
   adherence: string | null;
   has_photo: number;
   has_note: number;
+  has_link: number;
 }
 
 /** The population over a window's days plus two days of slack each side, wider than the
@@ -151,12 +154,14 @@ export const POPULATION_SQL = `
          m.food_item_id, f.food_type, m.intake_rating,
          ma.id AS dose_id, ma.medication_id, ma.medication_item_id, ma.adherence,
          CASE WHEN ${PHOTOGRAPHED_SQL} THEN 1 ELSE 0 END AS has_photo,
-         CASE WHEN ${NOTED_SQL} THEN 1 ELSE 0 END AS has_note
+         CASE WHEN ${NOTED_SQL} THEN 1 ELSE 0 END AS has_note,
+         CASE WHEN ${LINKED_SQL} THEN 1 ELSE 0 END AS has_link
     FROM events e
     LEFT JOIN meals m ON m.event_id = e.id
     LEFT JOIN food_items_cache f ON f.id = m.food_item_id
     LEFT JOIN medication_administrations ma ON ma.event_id = e.id
     ${PHOTO_JOIN}
+    ${LINKED_JOIN}
    WHERE e.pet_id = ? AND ${POPULATION_WHERE}
      AND e.occurred_at >= ? AND e.occurred_at < ?`;
 
@@ -166,9 +171,11 @@ export const TYPE_FIRSTS_SQL = `
   SELECT e.event_type AS event_type,
          MIN(julianday(e.occurred_at)) AS first_jd,
          MIN(CASE WHEN ${PHOTOGRAPHED_SQL} THEN julianday(e.occurred_at) END) AS first_photo_jd,
-         MIN(CASE WHEN ${NOTED_SQL} THEN julianday(e.occurred_at) END) AS first_note_jd
+         MIN(CASE WHEN ${NOTED_SQL} THEN julianday(e.occurred_at) END) AS first_note_jd,
+         MIN(CASE WHEN ${LINKED_SQL} THEN julianday(e.occurred_at) END) AS first_link_jd
     FROM events e
     ${PHOTO_JOIN}
+    ${LINKED_JOIN}
    WHERE e.pet_id = ? AND ${POPULATION_WHERE}
    GROUP BY e.event_type`;
 
@@ -193,6 +200,7 @@ interface RawTypeFirsts {
   first_jd: number | null;
   first_photo_jd: number | null;
   first_note_jd: number | null;
+  first_link_jd: number | null;
 }
 
 function typeFirstsOf(rows: readonly RawTypeFirsts[]): TypeFirsts[] {
@@ -201,6 +209,7 @@ function typeFirstsOf(rows: readonly RawTypeFirsts[]): TypeFirsts[] {
     firstMs: msOfJulianDay(t.first_jd),
     firstPhotoMs: msOfJulianDay(t.first_photo_jd),
     firstNoteMs: msOfJulianDay(t.first_note_jd),
+    firstLinkMs: msOfJulianDay(t.first_link_jd ?? null),
   }));
 }
 
@@ -230,6 +239,7 @@ function toPopulationRow(r: RawPopulationRow): PopulationRow {
     adherence: r.adherence,
     hasPhoto: r.has_photo === 1,
     hasNote: r.has_note === 1,
+    hasLink: r.has_link === 1,
   };
 }
 
@@ -436,6 +446,9 @@ export type HistoryRow = TimelineRow & {
   medication_id: string | null;
   /** Any attachment on the event (the camera glyph; never the photo itself). */
   has_photo: boolean;
+  /** The log carries a live clip or link (`LINKED_SQL`, Links PR-10): the mark's yes or no,
+   *  never how many and never what one shows. */
+  has_link: boolean;
   /** The dose's course key (the vet report's course grain), null for any other row. */
   course_key: string | null;
   /** A look's `local_day`: the one day key a look is placed on, on every surface. */
@@ -471,9 +484,10 @@ export interface DayPage {
   next: DayPageCursor | null;
 }
 
-interface RawHistoryRow extends Omit<HistoryRow, 'has_photo' | 'course_key'> {
+interface RawHistoryRow extends Omit<HistoryRow, 'has_photo' | 'has_link' | 'course_key'> {
   dose_id: string | null;
   has_photo: number;
+  has_link: number;
 }
 
 /** The `getTimeline` SELECT, column for column, plus the dose's link, its regimen's name and
@@ -500,7 +514,8 @@ const HISTORY_ROW_SELECT = `
          lk.outcome AS look_outcome, lk.words AS look_words, lk.notes AS look_note,
          lk.local_day AS look_local_day,
          ma.id AS dose_id, ma.medication_id AS medication_id, rg.drug_name AS regimen_drug_name,
-         CASE WHEN ${PHOTOGRAPHED_SQL} THEN 1 ELSE 0 END AS has_photo
+         CASE WHEN ${PHOTOGRAPHED_SQL} THEN 1 ELSE 0 END AS has_photo,
+         CASE WHEN ${LINKED_SQL} THEN 1 ELSE 0 END AS has_link
     FROM events e
     LEFT JOIN meals m ON m.event_id = e.id
     LEFT JOIN food_items_cache f ON f.id = m.food_item_id
@@ -513,7 +528,8 @@ const HISTORY_ROW_SELECT = `
     LEFT JOIN meals pm ON pm.event_id = pe.id
     LEFT JOIN food_items_cache pf ON pf.id = pm.food_item_id
     ${PAIRED_DOSE_REVERSE_JOIN}
-    ${PHOTO_JOIN}`;
+    ${PHOTO_JOIN}
+    ${LINKED_JOIN}`;
 
 /**
  * The filter's condition. Built from the same fragments as the facts' flags: a type is
@@ -539,6 +555,8 @@ function filterCondition(filter: HistoryFilter): { sql: string; params: string[]
       return { sql: `${base.sql} AND ${PHOTOGRAPHED_SQL}`, params: base.params };
     case 'noted':
       return { sql: `${base.sql} AND ${NOTED_SQL}`, params: base.params };
+    case 'linked':
+      return { sql: `${base.sql} AND ${LINKED_SQL}`, params: base.params };
   }
 }
 
@@ -647,8 +665,8 @@ async function readDays(
     if (day === null || !inRange(day, range)) continue;
     const courseKey = keys.get(r.id) ?? null;
     if (scope.filter.kind === 'course' && courseKey !== scope.filter.courseKey) continue;
-    const { dose_id: _doseId, has_photo, ...rest } = r;
-    const out: HistoryRow = { ...rest, has_photo: has_photo === 1, course_key: courseKey };
+    const { dose_id: _doseId, has_photo, has_link, ...rest } = r;
+    const out: HistoryRow = { ...rest, has_photo: has_photo === 1, has_link: has_link === 1, course_key: courseKey };
     const list = byDay.get(day);
     if (list) list.push(out);
     else byDay.set(day, [out]);

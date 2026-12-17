@@ -62,7 +62,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from '
 import { type ViewInstance, Animated, LayoutAnimation, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Line } from 'react-native-svg';
 import { router } from 'expo-router';
-import { Camera, ChevronDown, ChevronUp } from 'lucide-react-native';
+import { Camera, ChevronDown, ChevronUp, Link } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { SPINE_THREAD, SpineRowFrame, type SpineBead } from '../recap/DaySpine';
 import { NODE_DOT_SIZE } from '../recap/nodeTints';
@@ -90,7 +90,14 @@ export const SPINE_TICK_HEIGHT = 16;
 export const SPINE_READ_PENDING_LABEL = 'Reading the photo…';
 /** The photo glyph's spoken word. */
 export const PHOTOGRAPHED_LABEL = 'photographed';
+
+/** The link mark's spoken word (Links PR-10): a yes, never a number (BRK-7). Its own words
+ *  here rather than imported, so the shared row never loads the links reader's module. */
+export const LINKED_LABEL = 'with a video or link';
 /** The words under a time the owner did not witness (B-010), drawn in small caps. */
+/** The link mark's size: the build-ready round's LinkMark (mock round 3, Retrieval B, 16pt). */
+const LINK_GLYPH_SIZE = 16;
+
 export const TIME_TAG_LABEL = { found: 'found', estimated: 'estimated' } as const;
 
 /** Where the thread runs, from the row's left edge: the frame's own figure
@@ -237,6 +244,7 @@ export function eventRowLabel(node: SpineEventNode): string {
     node.timing,
     node.photo ? PHOTOGRAPHED_LABEL : null,
     chip ? chip.spoken : null,
+    node.link === true ? LINKED_LABEL : null,
     node.carries,
     node.time,
     node.timeTag ? TIME_TAG_LABEL[node.timeTag] : null,
@@ -333,6 +341,18 @@ export function SpineEventRow({
                 </View>
               ) : null}
               {chip ? <RowChip chip={chip} testID={`spine-chip-${node.id}`} /> : null}
+              {node.link === true ? (
+                // The link mark (Links PR-10; mock round 3, Retrieval B): a yes or no glyph
+                // after the row's words, never a count. Spoken through the row's one label.
+                <View
+                  style={styles.linkGlyph}
+                  testID={`spine-link-${node.id}`}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                >
+                  <Link size={LINK_GLYPH_SIZE} color={theme.colorTextTertiary} strokeWidth={2} />
+                </View>
+              ) : null}
             </View>
           )}
           {node.carries ? (
@@ -951,6 +971,7 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   photoGlyph: { paddingTop: 1, flexShrink: 0 },
+  linkGlyph: { flexShrink: 0 },
   line2: {
     marginTop: theme.spaceMicro,
     fontSize: theme.textXS,
