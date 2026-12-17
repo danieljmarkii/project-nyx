@@ -115,11 +115,6 @@ export const ALLOWLIST_FLAG_KEYS = [
   'engines_v3_en3',
   'engines_v3_en4',
   'engines_v3_en5',
-  // CUL-3182 Links (spec docs/nyx-links-requirements.md T-7): one flag for both doors, seeded
-  // off with an empty allowlist by migration 132. Gates the DOORS and new adds only: the table
-  // is pulled, wiped and tombstoned whatever it says (GAP-16). With it off no section, no
-  // clipboard call, no fetch and no listener (criterion 8).
-  'links',
   'report_composer_v2',
   'report_document_v2',
   // CUL-2765 Vet contacts — a call, text or email that was not an exam. Seeded off with an
@@ -154,7 +149,6 @@ export const ALLOWLIST_FLAGS_UNSET: AllowlistFlagValues = {
   engines_v3_en3: undefined,
   engines_v3_en4: undefined,
   engines_v3_en5: undefined,
-  links: undefined,
   report_composer_v2: undefined,
   report_document_v2: undefined,
   vet_contacts_enabled: undefined,
