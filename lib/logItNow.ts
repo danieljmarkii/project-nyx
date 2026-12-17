@@ -45,17 +45,16 @@ export function holdLogItNow(hold: LogItNowHold, nowMs: number = Date.now()): vo
 }
 
 /**
- * The log flow, once on mount. A second take is null, and so is a stale one; a stale one is
- * said, since the owner tapped *Log it now* and is about to log believing the link goes on.
+ * The log flow, once on mount. A second take is null. A stale one is `'stale'`: the owner
+ * tapped *Log it now* and may be about to log believing the link goes on, so the log flow
+ * attaches nothing and says the not-added line when it closes, where the owner can see it.
+ * Never said here: this runs as the log modal opens, and a root line would sit under it.
  */
-export function takeLogItNow(nowMs: number = Date.now()): LogItNowHold | null {
+export function takeLogItNow(nowMs: number = Date.now()): LogItNowHold | 'stale' | null {
   const out = held;
   held = null;
   if (!out) return null;
-  if (nowMs - out.at > LOG_IT_NOW_HOLD_MS) {
-    sayLater(LOG_IT_NOW_NOT_ADDED, LOG_IT_NOW_AFTER_MODAL_MS);
-    return null;
-  }
+  if (nowMs - out.at > LOG_IT_NOW_HOLD_MS) return 'stale';
   return { petId: out.petId, address: out.address };
 }
 
@@ -121,8 +120,8 @@ export async function attachLogItNow(hold: LogItNowHold, written: WrittenLog): P
 }
 
 /**
- * The log flow left with the hold untaken. A dose or a weight raised its own card, so the line
- * waits it out; a leave without logging raised none, so the line waits only for the modal.
+ * The log flow left with the hold untaken (or stale). When a log was written its card is up, so
+ * the line waits it out; a leave without logging raised none, so the line waits for the modal.
  */
 export function sayLogItNowNotAdded(afterCard: boolean): void {
   sayLater(LOG_IT_NOW_NOT_ADDED, afterCard ? LOG_IT_NOW_TOAST_AFTER_MS : LOG_IT_NOW_AFTER_MODAL_MS);

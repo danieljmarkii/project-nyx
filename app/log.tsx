@@ -133,7 +133,9 @@ export default function LogModal() {
   // can run twice under StrictMode and the second take finds it gone). Consumed by the write
   // below; still here when the screen leaves, it was not added, and that is said.
   const logItNowTaken = useRef(false);
-  const logItNowRef = useRef<LogItNowHold | null>(null);
+  const logItNowRef = useRef<LogItNowHold | 'stale' | null>(null);
+  // Whether this open wrote a log, so the leave line waits out the card that log raised.
+  const logWroteRef = useRef(false);
   if (!logItNowTaken.current) {
     logItNowTaken.current = true;
     logItNowRef.current = takeLogItNow();
@@ -147,8 +149,11 @@ export default function LogModal() {
       setTimeout(() => {
         if (logMountedRef.current || !logItNowRef.current) return;
         logItNowRef.current = null;
-        // A dose or a weight step may have raised its own card; the line waits it out then.
-        sayLogItNowNotAdded(logStepRef.current === 'medication' || logStepRef.current === 'weight');
+        // A log this screen wrote raised its card; a dose or a weight step may have raised
+        // its own (they write outside the shared path below). The line waits those out.
+        sayLogItNowNotAdded(
+          logWroteRef.current || logStepRef.current === 'medication' || logStepRef.current === 'weight',
+        );
       }, 0);
     };
   }, []);
@@ -1064,8 +1069,10 @@ export default function LogModal() {
     // CUL-3247 — *Log it now*: the link the sheet handed over goes on THIS log, now that it is
     // on disk and before leaving, so a record opened next already holds it. Never throws;
     // a different pet or a type without the section is refused and said inside.
+    logWroteRef.current = true;
     const logItNow = logItNowRef.current;
-    if (logItNow) {
+    // A stale hold stays in the ref: nothing is attached, and the leave says so.
+    if (logItNow && logItNow !== 'stale') {
       logItNowRef.current = null;
       await attachLogItNow(logItNow, { eventId, petId: pet.id, eventType: selectedType! });
     }

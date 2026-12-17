@@ -47,12 +47,13 @@ describe('the hand-off', () => {
     expect(takeLogItNow(1002)).toBeNull();
   });
 
-  it('a hold whose log flow never opened does not ride into a later open, and says so', () => {
+  it('a hold whose log flow never opened does not ride into a later open: it is stale, said by the flow', () => {
     holdLogItNow(HOLD, 1000);
-    expect(takeLogItNow(1000 + LOG_IT_NOW_HOLD_MS + 1)).toBeNull();
-    jest.advanceTimersByTime(LOG_IT_NOW_AFTER_MODAL_MS);
-    expect(useSnackbarStore.getState().payload?.message).toBe(LOG_IT_NOW_NOT_ADDED);
-    useSnackbarStore.setState({ visible: false, payload: null });
+    expect(takeLogItNow(1000 + LOG_IT_NOW_HOLD_MS + 1)).toBe('stale');
+    // Never said from the take: it runs as the log modal opens, and a root line sits under it.
+    jest.advanceTimersByTime(LOG_IT_NOW_TOAST_AFTER_MS);
+    expect(useSnackbarStore.getState().payload).toBeNull();
+    expect(takeLogItNow(1000 + LOG_IT_NOW_HOLD_MS + 2)).toBeNull();
     holdLogItNow(HOLD, 1000);
     expect(takeLogItNow(1000 + LOG_IT_NOW_HOLD_MS)).toEqual(HOLD);
   });
