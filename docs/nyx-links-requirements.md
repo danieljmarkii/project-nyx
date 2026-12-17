@@ -1,6 +1,6 @@
 # Clips and links: attach what a photo can't show — Requirements
 
-**Version:** 1.5 · the holder id is once per install and account (C7, from migration 132's privacy review); 1.4 · the PM's picks at the build-ready round (PR-12): the five visual choices, the History edit, and six calls from the light critique of the phone clip frames | **Last Updated:** 2026-12-16
+**Version:** 1.6 · *Log it now* in the *Add to which log?* sheet, always the pre-pick (CUL-3247, CUL-3250): §0.2, §3.3, criterion 15; 1.5 · the holder id is once per install and account (C7, from migration 132's privacy review); 1.4 · the PM's picks at the build-ready round (PR-12): the five visual choices, the History edit, and six calls from the light critique of the phone clip frames | **Last Updated:** 2026-12-17
 **Project:** Linear, *Links: attach what Culprit can't hold* (alias *Links*). Discovery: [CUL-3178](https://linear.app/projectnyx/issue/CUL-3178). Review: [CUL-3213](https://linear.app/projectnyx/issue/CUL-3213).
 **Design authority:** `docs/culprit-links-mockups.html`, round 5, **build ready**, published at https://claude.ai/artifact/5cd9yVNsy5u4E9JYuX5Dgw. It is the authority for every screen row; the repo file wins on divergence. Rounds 3 and 4 are in git at `f4beefd8c`; the options the PM did not take are at `d3f28d40f`.
 **Evidence:** the product team's review, `docs/links-critique-2026-12.md` (🧊; its ids, BRK / GAP / WBC / G, are cited inline); owner panels 1 and 2, `docs/links-panel-1-2026-12.md` and `docs/links-panel-2-2026-12.md`; the competitive sweep, `docs/research/2026-12-links-competitive-sweep.md`; the video discovery of 2026-09-10 on [CUL-507](https://linear.app/projectnyx/issue/CUL-507).
@@ -33,6 +33,8 @@
 | **D-L6** | **Retrieval is A and B:** the visit page's *To show the vet* block and History's filter row. No Clips shelf. | 2026-12-14. |
 | **D-V1** | **Two doors.** *Choose a video* copies a clip from Photos into the app on this phone, where it plays in place; Culprit's servers never hold it. *Or paste a link* stays, for clips that live elsewhere. | 2026-12-16. "yes on both doors". Unseats the working assumption of 2026-12-15 that video was out for storage cost: nothing is uploaded, so there is none. |
 | **D-V2** | **Share to Culprit moves up, and a copied link is offered on Home.** One *Add to which log?* sheet serves both. **This replaces the return chip** ruled in on 2026-12-14. | 2026-12-16. "I'll take your recommendation here". |
+| **L1** | **A *Log it now* row in the *Add to which log?* sheet** (§3.3). A clip usually comes before its log, and a pre-picked latest log filed a filmed vomit on that morning's meal in one tap, with no vomit log to count it. [CUL-3247](https://linear.app/projectnyx/issue/CUL-3247), option (a). | 2026-12-17. |
+| **L2** | ***Log it now* is always the pre-picked row** (§3.3). The sheet cannot see what a clip shows, so a new episode is never filed on an earlier log in one tap. Unseats L1's same-day exception and D-V2's *the latest picked*; the counted route still holds. [CUL-3250](https://linear.app/projectnyx/issue/CUL-3250), option (b). | 2026-12-17. |
 | **D-V3** | **The private link card is redrawn:** the owner's own note leads until they name it, a visible ⋯ menu, Undo left where the card was. | 2026-12-16. "I'll take your recommendation here". |
 | **P1** | **The visit block: one row per item, numbered when a log has several; six rows, then *All N*.** | 2026-12-16, at the build-ready round. "Let's go w/ all of your recommendations." |
 | **P2** | **The food link saves with the food's form** (§2.2). | 2026-12-16. |
@@ -169,7 +171,13 @@ A meal with a clip is never softened to *picky* anywhere: the intake chip record
 - **The copied link, on Home.** When Home gains focus and `hasUrlAsync` is true, a card offers *Add the link you copied?* Its button is Apple's paste button. It knows nothing about the clipboard beyond yes or no: it shows no host and no address, and stores nothing about it. Dismissed, it stays away until the app next returns from the background. iOS 16 and later only.
 - **The record's own door** skips the sheet: the log is already known.
 
-The sheet: the heading names the pet; a multi-pet home picks the pet first. It lists the pet's logs of the types in §2.1 from the last 7 days, newest first, the latest picked, each row with type, day and time, then *Older logs* opening History. **Nothing is saved until the owner confirms.** Signed out, or with `links` off, it saves nothing and says so.
+The sheet: the heading names the pet; a multi-pet home picks the pet first. It lists the pet's logs of the types in §2.1 from the last 7 days, newest first, each row with type, day and time, then *Older logs* opening History. **Nothing is saved until the owner confirms.** Signed out, or with `links` off, it saves nothing and says so.
+
+**Log it now (L1, L2).** Above every existing log sits a *Log it now* row (*Log what happened, then the link goes on it*, with a plus tile). It is **always the pre-picked row**; any existing log is one pick away. The sub reads *Nothing is saved until you log it.* while it is picked, and *Nothing is saved until you add it.* while a log is.
+
+- **The hand-off.** Confirming *Log it now* saves nothing. The sheet closes first, then the app's own log flow opens on the sheet's pet. The address rides in memory only (`lib/logItNow.ts`), never in a route or on disk, and expires after 10 seconds if the log flow never opens, so it can never ride into a later, unrelated log.
+- **The attach.** After the log flow writes a symptom, *Other* or meal (the types of §2.1) for the same pet, the link is added to that new log, with the same preview read and toast as the sheet.
+- **When it is not added.** Leaving the log flow without logging, logging a type with no *Videos and links* section (a dose, a weight), switching pet inside the flow, an expired hold, or a failed write: nothing is added, and one line says *The link you copied wasn’t added to a log.* The line waits out the completion card, so it never sits over its Undo.
 
 **The counted route (GAP-27):** from a cold open with a link copied, a link reaches a same-day log in at most 3 taps and any log in the last 7 days in at most 4, with no typing. PR-15 carries the count as a device check.
 
@@ -318,7 +326,7 @@ Each names its owning row.
 12. **(PR-09, PR-10)** The visit block lists every item the one membership function admits and plays or opens it in one tap; History's filter counts logs and filters to them; a linked meal never folds.
 13. **(PR-08)** A food holds at most one link; it opens exactly as pasted; Remove and Replace can each be undone while the food is open.
 14. **(PR-04, PR-14)** The card develops once (a crossfade under Reduce Motion); Add ticks once with `commitRoutine()`.
-15. **(PR-15)** With a link copied, Home offers it through Apple's paste button with no alert; the sheet picks the latest log; nothing saves before confirm; the counted route of §3.3 holds on a phone.
+15. **(PR-15, CUL-3247)** With a link copied, Home offers it through Apple's paste button with no alert; the sheet opens with *Log it now* picked, which opens the log flow and adds the link to the new log after its confirm, and any existing log is one pick away; when the link is not added, one line says so; nothing saves before confirm; the counted route of §3.3 holds on a phone.
 16. **(PR-11)** Sharing a link from Drive, Dropbox or Safari opens the same sheet and lands the link on the confirmed log.
 17. **(PR-13)** A chosen sign-out or an account deletion leaves no clip file or thumbnail on the phone, and the sign-out warns with the count whenever clips are kept, even with nothing waiting to sync; a sign-out the owner did not choose keeps the clips for the same account and purges them for any other.
 
