@@ -123,7 +123,15 @@ interface FoodRow {
 // lib/foodLink.ts ever writes these columns (CUL-3239).
 type FoodRowWithLink = FoodRow & Partial<FoodLinkColumns>;
 
-const SELECT_COLS: string = 'id, brand, product_name, format, food_type, ingredients_notes, upc_barcode, photo_paths, primary_protein, proteins, ai_extraction_status, ai_extraction_error, ai_extraction_confidence, source, ' + FOOD_LINK_COLUMNS.join(', ');
+// Spec §6: a link address never reaches a log. A Postgres CHECK failure quotes the
+// whole row (the address included) in `details`, so a failed write on this screen logs
+// its code only, as Save does (CUL-3241).
+function errorCode(err: unknown): string {
+  const code = err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined;
+  return typeof code === 'string' && code ? code : 'unknown';
+}
+
+const SELECT_COLS: string ='id, brand, product_name, format, food_type, ingredients_notes, upc_barcode, photo_paths, primary_protein, proteins, ai_extraction_status, ai_extraction_error, ai_extraction_confidence, source, ' + FOOD_LINK_COLUMNS.join(', ');
 
 export default function FoodDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -572,7 +580,8 @@ export default function FoodDetailScreen() {
         row.photo_paths,
         (held) => foodPathsWithSlot(held, slot, storagePath),
       );
-      if (!written.ok) throw new Error(`photo list not written (${written.reason}): ${written.message}`);
+      // The reason only, never `written.message`: that is the server's text (CUL-3241).
+      if (!written.ok) throw Object.assign(new Error('photo list not written'), { code: `photo_list_${written.reason}` });
       setRow({ ...row, photo_paths: written.paths });
       // CUL-2704: a photo still queued from an offline capture for this slot is older
       // than the one just chosen. Retire it unsent (marked, not deleted, so the sign-out
@@ -589,7 +598,7 @@ export default function FoodDetailScreen() {
         }
       }
     } catch (err) {
-      console.error('[food-detail] add photo failed:', err);
+      console.error('[food-detail] add photo failed:', errorCode(err));
       Alert.alert('Could not add photo', 'Try again in a moment.');
     } finally {
       setAddingPhoto(false);
@@ -709,7 +718,7 @@ export default function FoodDetailScreen() {
       armUndo(result, foodName);
       router.back();
     } catch (err) {
-      console.error('[food-detail] remove food failed:', err);
+      console.error('[food-detail] remove food failed:', errorCode(err));
       Alert.alert('Could not remove food', 'Something went wrong. Try again in a moment.');
       setRemoving(false);
     }
@@ -770,7 +779,7 @@ export default function FoodDetailScreen() {
             await restoreFood(result);
             useFoodLibraryStore.getState().notifyChanged();
           } catch (err) {
-            console.warn('[food-detail] restore failed:', err);
+            console.warn('[food-detail] restore failed:', errorCode(err));
             Alert.alert('Could not undo', 'Something went wrong. Try again in a moment.');
             armUndo(result, foodName);
           }
