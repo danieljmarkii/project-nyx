@@ -13,10 +13,12 @@ jest.mock('./visitClips', () => ({ readVisitToastSentence: (...a: unknown[]) => 
 import {
   attachLogItNow,
   holdLogItNow,
+  LOG_IT_NOW_AFTER_MODAL_MS,
   LOG_IT_NOW_HOLD_MS,
   LOG_IT_NOW_NOT_ADDED,
   LOG_IT_NOW_TOAST_AFTER_MS,
   logItNowFits,
+  sayLogItNowNotAdded,
   takeLogItNow,
 } from './logItNow';
 import { useSnackbarStore } from '../store/snackbarStore';
@@ -45,9 +47,12 @@ describe('the hand-off', () => {
     expect(takeLogItNow(1002)).toBeNull();
   });
 
-  it('a hold whose log flow never opened does not ride into a later open', () => {
+  it('a hold whose log flow never opened does not ride into a later open, and says so', () => {
     holdLogItNow(HOLD, 1000);
     expect(takeLogItNow(1000 + LOG_IT_NOW_HOLD_MS + 1)).toBeNull();
+    jest.advanceTimersByTime(LOG_IT_NOW_AFTER_MODAL_MS);
+    expect(useSnackbarStore.getState().payload?.message).toBe(LOG_IT_NOW_NOT_ADDED);
+    useSnackbarStore.setState({ visible: false, payload: null });
     holdLogItNow(HOLD, 1000);
     expect(takeLogItNow(1000 + LOG_IT_NOW_HOLD_MS)).toEqual(HOLD);
   });
@@ -91,6 +96,21 @@ describe('the attach', () => {
     await expect(attachLogItNow(HOLD, { eventId: 'e1', petId: 'p1', eventType: 'cough' })).resolves.toBe('failed');
     expect(mockApply).not.toHaveBeenCalled();
     jest.advanceTimersByTime(LOG_IT_NOW_TOAST_AFTER_MS);
+    expect(useSnackbarStore.getState().payload?.message).toBe(LOG_IT_NOW_NOT_ADDED);
+  });
+});
+
+describe('the leave without a log', () => {
+  it('waits only for the modal when no card was raised, and out the card when one was', () => {
+    sayLogItNowNotAdded(false);
+    jest.advanceTimersByTime(LOG_IT_NOW_AFTER_MODAL_MS);
+    expect(useSnackbarStore.getState().payload?.message).toBe(LOG_IT_NOW_NOT_ADDED);
+    useSnackbarStore.getState().hide();
+    useSnackbarStore.setState({ payload: null });
+    sayLogItNowNotAdded(true);
+    jest.advanceTimersByTime(LOG_IT_NOW_TOAST_AFTER_MS - 1);
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    jest.advanceTimersByTime(1);
     expect(useSnackbarStore.getState().payload?.message).toBe(LOG_IT_NOW_NOT_ADDED);
   });
 });

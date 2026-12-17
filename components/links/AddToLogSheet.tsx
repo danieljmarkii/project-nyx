@@ -24,8 +24,8 @@
 // and a pre-picked latest log filed a vomit clip on this morning's meal in one tap, where no
 // count could reach it. So a *Log it now* row sits above every existing log, and is the
 // pre-picked row whenever the pet has no log of a symptom type today (an unread list counts as
-// none: unknown errs toward the new log). A same-day symptom log keeps D-V2's latest pick, so
-// the counted route stays at 3 taps. Its confirm saves nothing: the caller opens the app's own
+// none: unknown errs toward the new log). As ruled, a same-day symptom log keeps D-V2's latest
+// pick; that exception is off while its fork waits on the PM (`SAME_DAY_SYMPTOM_KEEPS_LATEST`). Its confirm saves nothing: the caller opens the app's own
 // log flow, and `lib/logItNow.ts` adds the link to the log that flow writes, after its confirm.
 
 import { useContext, useEffect, useState, type ReactNode } from 'react';
@@ -59,8 +59,8 @@ export function whichLogHeading(petName: string): string {
   return `Add to which of ${petName}’s logs?`;
 }
 export const WHICH_LOG_SUB = 'The latest is picked. Nothing is saved until you add it.';
-/** The sub when *Log it now* is the pre-picked row: the latest is not picked, so it says less. */
-export const WHICH_LOG_SUB_NEW = 'Nothing is saved until you add it.';
+/** The sub while *Log it now* is picked: no existing log is, and its save is the log's own. */
+export const WHICH_LOG_SUB_NEW = 'Nothing is saved until you log it.';
 export const LOG_IT_NOW = 'Log it now';
 export const LOG_IT_NOW_DETAIL = 'Log what happened, then the link goes on it';
 export const WHOSE_LOG_HEADING = 'Whose log is it for?';
@@ -110,12 +110,26 @@ export interface AddToLogSheetProps {
 const NEW_LOG = 'log-it-now';
 
 /**
- * Is *Log it now* the pre-picked row? Yes unless the list proves a log of a symptom type today.
- * `null` is a list that never answered: unknown counts as none, so the miss errs toward a new
- * log, never toward filing the clip on the latest. Pure (CUL-3247).
+ * The ruling's exception, OFF while its fork waits on the PM (CUL-3247 review, Live harm, Gate:
+ * clinical). As ruled, a same-day log of a symptom type keeps D-V2's latest pick. Both reviews
+ * broke it: a cough at 8, a meal at 9, a vomit filmed at 10, and the latest pick (the meal)
+ * files the vomit clip in one tap with no vomit log, the very harm the row closes. So the
+ * louder behaviour ships until the PM rules: *Log it now* is pre-picked every time, and any
+ * existing log is one pick away (a same-day log still in 3 taps, any in the week in 4: GAP-27
+ * holds). `true` is the ruling as written.
  */
-export function logItNowPicked(logs: readonly LinkTarget[] | null): boolean {
-  if (logs === null) return true;
+export const SAME_DAY_SYMPTOM_KEEPS_LATEST = false;
+
+/**
+ * Is *Log it now* the pre-picked row? Under the ruling's exception, yes unless the list proves
+ * a log of a symptom type today; without it, always. `null` is a list that never answered:
+ * unknown counts as none, so the miss errs toward a new log. Pure (CUL-3247).
+ */
+export function logItNowPicked(
+  logs: readonly LinkTarget[] | null,
+  keepsLatest: boolean = SAME_DAY_SYMPTOM_KEEPS_LATEST,
+): boolean {
+  if (!keepsLatest || logs === null) return true;
   return !logs.some((l) => l.today && SYMPTOM_TYPES.has(l.eventType as EventTypeKey));
 }
 
@@ -259,12 +273,14 @@ function LogStep({ pet, address, multiPet, onAnotherPet, onOlderLogs, onLogItNow
       .then((logs) => {
         if (!live) return;
         setTargets({ state: 'ready', logs });
-        setPicked(logItNowPicked(logs) ? NEW_LOG : logs[0]?.id ?? NEW_LOG);
+        // A pick the owner made while the list loaded (Log it now is drawn from the first
+        // frame) is theirs: the list landing never writes over it.
+        setPicked((p) => p ?? (logItNowPicked(logs) ? NEW_LOG : logs[0]?.id ?? NEW_LOG));
       })
       .catch(() => {
         if (!live) return;
         setTargets({ state: 'failed' });
-        setPicked(NEW_LOG);
+        setPicked((p) => p ?? NEW_LOG);
       });
     return () => { live = false; };
   }, [pet.id]);
@@ -272,8 +288,6 @@ function LogStep({ pet, address, multiPet, onAnotherPet, onOlderLogs, onLogItNow
   const logs = targets.state === 'ready' ? targets.logs : [];
   const target = logs.find((l) => l.id === picked) ?? null;
   const newLog = picked === NEW_LOG;
-  // The sub says what is true of the pick the sheet opened with.
-  const latestPicked = targets.state === 'ready' && !logItNowPicked(targets.logs);
 
   async function add() {
     if (!target || adding) return;
@@ -313,7 +327,7 @@ function LogStep({ pet, address, multiPet, onAnotherPet, onOlderLogs, onLogItNow
   return (
     <View>
       <ThemedText style={styles.title} accessibilityRole="header">{whichLogHeading(pet.name)}</ThemedText>
-      <ThemedText style={styles.sub}>{latestPicked ? WHICH_LOG_SUB : WHICH_LOG_SUB_NEW}</ThemedText>
+      <ThemedText style={styles.sub}>{newLog ? WHICH_LOG_SUB_NEW : WHICH_LOG_SUB}</ThemedText>
       {multiPet && ANOTHER_PET_ROW_ON ? (
         <Pressable
           onPress={onAnotherPet}

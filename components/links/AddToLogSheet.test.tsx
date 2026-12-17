@@ -49,6 +49,7 @@ import {
   WHICH_LOG_SUB_NEW,
   logItNowPicked,
   petLastLogWords,
+  SAME_DAY_SYMPTOM_KEEPS_LATEST,
   NOT_A_LINK_HEADING,
   SIGNED_OUT_HEADING,
   WHOSE_LOG_HEADING,
@@ -97,10 +98,16 @@ function sheet(pasted: string | null = DRIVE) {
 }
 
 describe('the latest is picked, and nothing is saved until confirm', () => {
-  it('lists the pet’s logs newest first with the latest picked', async () => {
+  it('lists the pet’s logs newest first under Log it now, which is picked', async () => {
     const { v } = sheet();
     await waitFor(() => expect(v.getByTestId('add-to-log-row-e-cough')).toBeTruthy());
     expect(v.getByText(whichLogHeading('Nyx'))).toBeTruthy();
+    expect(v.getByTestId('add-to-log-new').props.accessibilityState).toEqual({ selected: true });
+    expect(v.getByTestId('add-to-log-row-e-cough').props.accessibilityState).toEqual({ selected: false });
+    const drawn = JSON.stringify(v.toJSON());
+    expect(drawn.indexOf('"add-to-log-row-e-cough"')).toBeLessThan(drawn.indexOf('"add-to-log-row-e-meal"'));
+    expect(drawn.indexOf('"add-to-log-row-e-meal"')).toBeLessThan(drawn.indexOf('"add-to-log-row-e-vomit"'));
+    fireEvent.press(v.getByTestId('add-to-log-row-e-cough'));
     expect(v.getByTestId('add-to-log-row-e-cough').props.accessibilityState).toEqual({ selected: true });
     expect(v.getByTestId('add-to-log-row-e-meal').props.accessibilityState).toEqual({ selected: false });
     expect(v.getByText('Meal · Refused')).toBeTruthy();
@@ -136,7 +143,8 @@ describe('the latest is picked, and nothing is saved until confirm', () => {
     let release: (v: string) => void = () => undefined;
     mockAdd.mockReturnValue(new Promise<string>((r) => { release = r; }));
     const { v } = sheet();
-    await waitFor(() => expect(v.getByTestId('add-to-log-confirm')).toBeTruthy());
+    await waitFor(() => expect(v.getByTestId('add-to-log-row-e-cough')).toBeTruthy());
+    fireEvent.press(v.getByTestId('add-to-log-row-e-cough'));
     await act(async () => { fireEvent.press(v.getByTestId('add-to-log-confirm')); });
     await act(async () => { fireEvent.press(v.getByTestId('add-to-log-confirm')); });
     await act(async () => { release('x'); });
@@ -145,12 +153,13 @@ describe('the latest is picked, and nothing is saved until confirm', () => {
 });
 
 describe('the counted route (GAP-27): taps from the sheet', () => {
-  it('a same-day latest log: Paste, then Add (2 taps); another of today’s: one pick more (3)', async () => {
+  it('any same-day log, one pet: Paste, pick, Add (3 taps)', async () => {
     const { v } = sheet();
-    await waitFor(() => expect(v.getByTestId('add-to-log-confirm')).toBeTruthy());
-    // Tap 2 (tap 1 was Home's Paste): confirm with the picked latest.
-    await act(async () => { fireEvent.press(v.getByTestId('add-to-log-confirm')); });
-    expect(mockAdd).toHaveBeenCalledWith({ eventId: 'e-cough', address: DRIVE });
+    await waitFor(() => expect(v.getByTestId('add-to-log-row-e-meal')).toBeTruthy());
+    // Tap 1 was Home's Paste. Log it now is pre-picked, so the log is one pick away (tap 2).
+    fireEvent.press(v.getByTestId('add-to-log-row-e-meal'));
+    await act(async () => { fireEvent.press(v.getByTestId('add-to-log-confirm')); }); // tap 3
+    expect(mockAdd).toHaveBeenCalledWith({ eventId: 'e-meal', address: DRIVE });
   });
 
   it('two pets: Paste, pet, pick, Add reaches any log in the week in 4', async () => {
@@ -172,7 +181,8 @@ describe('refused, with one line, and nothing written', () => {
   it('a link already on the picked log', async () => {
     mockReadLive.mockResolvedValue([{ id: 'l1', source: 'link', url: DRIVE }]);
     const { v, onClose } = sheet();
-    await waitFor(() => expect(v.getByTestId('add-to-log-confirm')).toBeTruthy());
+    await waitFor(() => expect(v.getByTestId('add-to-log-row-e-cough')).toBeTruthy());
+    fireEvent.press(v.getByTestId('add-to-log-row-e-cough'));
     await act(async () => { fireEvent.press(v.getByTestId('add-to-log-confirm')); });
     expect(v.getByText('This link is already on this log.')).toBeTruthy();
     expect(mockAdd).not.toHaveBeenCalled();
@@ -182,7 +192,8 @@ describe('refused, with one line, and nothing written', () => {
   it('a log already holding ten items', async () => {
     mockReadLive.mockResolvedValue(Array.from({ length: 10 }, (_, i) => ({ id: `l${i}`, source: 'link', url: `${DRIVE}${i}` })));
     const { v } = sheet();
-    await waitFor(() => expect(v.getByTestId('add-to-log-confirm')).toBeTruthy());
+    await waitFor(() => expect(v.getByTestId('add-to-log-row-e-cough')).toBeTruthy());
+    fireEvent.press(v.getByTestId('add-to-log-row-e-cough'));
     await act(async () => { fireEvent.press(v.getByTestId('add-to-log-confirm')); });
     expect(v.getByTestId('add-to-log-refusal')).toBeTruthy();
     expect(mockAdd).not.toHaveBeenCalled();
@@ -191,7 +202,8 @@ describe('refused, with one line, and nothing written', () => {
   it('a failed write says so and keeps the sheet', async () => {
     mockAdd.mockRejectedValue(new Error('x'));
     const { v, onClose } = sheet();
-    await waitFor(() => expect(v.getByTestId('add-to-log-confirm')).toBeTruthy());
+    await waitFor(() => expect(v.getByTestId('add-to-log-row-e-cough')).toBeTruthy());
+    fireEvent.press(v.getByTestId('add-to-log-row-e-cough'));
     await act(async () => { fireEvent.press(v.getByTestId('add-to-log-confirm')); });
     expect(v.getByText('That link wasn’t saved. Try again.')).toBeTruthy();
     expect(mockCommitRoutine).not.toHaveBeenCalled();
@@ -210,10 +222,15 @@ describe('saves nothing and says so', () => {
 
   it('with links off for this account', () => {
     mockFlag = false;
-    const { v } = sheet();
+    const { v, onLogItNow } = sheet();
     expect(v.getByText(LINKS_OFF_HEADING)).toBeTruthy();
     expect(mockTargets).not.toHaveBeenCalled();
     expect(mockAdd).not.toHaveBeenCalled();
+    // The flag-off differential (CUL-3247): no Log it now row, so no door to the log flow and
+    // no hand-off; the notice is the whole sheet, as before the row existed.
+    expect(v.queryByTestId('add-to-log-new')).toBeNull();
+    expect(v.queryByText(LOG_IT_NOW)).toBeNull();
+    expect(onLogItNow).not.toHaveBeenCalled();
   });
 
   it('with something that is not a link', () => {
@@ -239,11 +256,38 @@ describe('Log it now (CUL-3247, ruled option (a))', () => {
     expect(drawn.indexOf('"add-to-log-new"')).toBeLessThan(drawn.indexOf('"add-to-log-row-e-cough"'));
   });
 
-  it('a same-day symptom log: the latest stays picked (D-V2), and the sub says so', async () => {
+  it('a same-day symptom log: Log it now is still pre-picked while the ruling’s exception is off', async () => {
+    // The adversarial counterexample: a cough this morning, a meal after it, a vomit filmed
+    // now. As ruled, the latest (the meal) would be picked and one tap would file the vomit
+    // clip on it. Off, the new log is picked and the meal is one pick away.
+    expect(SAME_DAY_SYMPTOM_KEEPS_LATEST).toBe(false);
+    const COUGH_8: LinkTarget = { ...COUGH, id: 'e-cough-8', when: 'Today, 8:00 AM' };
+    const MEAL_9: LinkTarget = { ...MEAL, id: 'e-meal-9', when: 'Today, 9:00 AM' };
+    mockTargets.mockResolvedValue([MEAL_9, COUGH_8]);
+    const { v, onLogItNow } = sheet();
+    await waitFor(() => expect(v.getByTestId('add-to-log-row-e-meal-9')).toBeTruthy());
+    expect(v.getByTestId('add-to-log-new').props.accessibilityState).toEqual({ selected: true });
+    expect(v.getByTestId('add-to-log-row-e-meal-9').props.accessibilityState).toEqual({ selected: false });
+    await act(async () => { fireEvent.press(v.getByTestId('add-to-log-confirm')); });
+    expect(onLogItNow).toHaveBeenCalledTimes(1);
+    expect(mockAdd).not.toHaveBeenCalled();
+  });
+
+  it('a pick made while the list loads is never written over when it lands', async () => {
+    let land: (logs: LinkTarget[]) => void = () => undefined;
+    mockTargets.mockReturnValue(new Promise<LinkTarget[]>((r) => { land = r; }));
+    const { v } = sheet();
+    fireEvent.press(v.getByTestId('add-to-log-new'));
+    await act(async () => { land([COUGH, MEAL]); });
+    expect(v.getByTestId('add-to-log-new').props.accessibilityState).toEqual({ selected: true });
+    expect(v.getByTestId('add-to-log-row-e-cough').props.accessibilityState).toEqual({ selected: false });
+  });
+
+  it('the sub follows the pick', async () => {
     const { v } = sheet();
     await waitFor(() => expect(v.getByTestId('add-to-log-row-e-cough')).toBeTruthy());
-    expect(v.getByTestId('add-to-log-new').props.accessibilityState).toEqual({ selected: false });
-    expect(v.getByTestId('add-to-log-row-e-cough').props.accessibilityState).toEqual({ selected: true });
+    expect(v.getByText(WHICH_LOG_SUB_NEW)).toBeTruthy();
+    fireEvent.press(v.getByTestId('add-to-log-row-e-cough'));
     expect(v.getByText(WHICH_LOG_SUB)).toBeTruthy();
   });
 
@@ -302,13 +346,16 @@ describe('Log it now (CUL-3247, ruled option (a))', () => {
     expect(v.queryByText(/haven’t logged yet/)).toBeNull();
   });
 
-  it('the pre-pick rule, over data', () => {
-    expect(logItNowPicked(null)).toBe(true);
-    expect(logItNowPicked([])).toBe(true);
-    expect(logItNowPicked([MEAL, OTHER_TODAY])).toBe(true);
-    expect(logItNowPicked([VOMIT])).toBe(true);
-    expect(logItNowPicked([MEAL, COUGH])).toBe(false);
-    expect(logItNowPicked([{ ...VOMIT, today: true }])).toBe(false);
+  it('the pre-pick rule, over data: off, always; as ruled, unless a symptom was logged today', () => {
+    for (const logs of [null, [], [MEAL, OTHER_TODAY], [VOMIT], [MEAL, COUGH]]) {
+      expect(logItNowPicked(logs)).toBe(true);
+    }
+    expect(logItNowPicked(null, true)).toBe(true);
+    expect(logItNowPicked([], true)).toBe(true);
+    expect(logItNowPicked([MEAL, OTHER_TODAY], true)).toBe(true);
+    expect(logItNowPicked([VOMIT], true)).toBe(true);
+    expect(logItNowPicked([MEAL, COUGH], true)).toBe(false);
+    expect(logItNowPicked([{ ...VOMIT, today: true }], true)).toBe(false);
   });
 });
 

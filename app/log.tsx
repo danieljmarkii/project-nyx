@@ -147,7 +147,8 @@ export default function LogModal() {
       setTimeout(() => {
         if (logMountedRef.current || !logItNowRef.current) return;
         logItNowRef.current = null;
-        sayLogItNowNotAdded();
+        // A dose or a weight step may have raised its own card; the line waits it out then.
+        sayLogItNowNotAdded(logStepRef.current === 'medication' || logStepRef.current === 'weight');
       }, 0);
     };
   }, []);
@@ -171,6 +172,9 @@ export default function LogModal() {
   const stepLeading = openedByDoor ? 'close' : 'back';
 
   const [step, setStep] = useState<Step>('type');
+  // CUL-3247 — read by the unmount above, which cannot see state.
+  const logStepRef = useRef<Step>('type');
+  logStepRef.current = step;
   const [selectedType, setSelectedType] = useState<EventTypeKey | null>(null);
 
   // Photo attachment

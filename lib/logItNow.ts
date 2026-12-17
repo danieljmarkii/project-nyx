@@ -44,11 +44,18 @@ export function holdLogItNow(hold: LogItNowHold, nowMs: number = Date.now()): vo
   held = { petId: hold.petId, address: hold.address, at: nowMs };
 }
 
-/** The log flow, once on mount. A second take is null, and so is a stale one. */
+/**
+ * The log flow, once on mount. A second take is null, and so is a stale one; a stale one is
+ * said, since the owner tapped *Log it now* and is about to log believing the link goes on.
+ */
 export function takeLogItNow(nowMs: number = Date.now()): LogItNowHold | null {
   const out = held;
   held = null;
-  if (!out || nowMs - out.at > LOG_IT_NOW_HOLD_MS) return null;
+  if (!out) return null;
+  if (nowMs - out.at > LOG_IT_NOW_HOLD_MS) {
+    sayLater(LOG_IT_NOW_NOT_ADDED, LOG_IT_NOW_AFTER_MODAL_MS);
+    return null;
+  }
   return { petId: out.petId, address: out.address };
 }
 
@@ -73,6 +80,9 @@ export const LOG_IT_NOW_NOT_ADDED = 'The link you copied wasn’t added to a log
  * modal), so the line never sits over the card's Undo. Team call, Designer, on CUL-3247.
  */
 export const LOG_IT_NOW_TOAST_AFTER_MS = 5300;
+
+/** The dismissing modal clears first, as every root surface waits for it (snackbarStore). */
+export const LOG_IT_NOW_AFTER_MODAL_MS = 300;
 
 /**
  * Which way the hold goes, over facts in hand. Pure. The pet is compared by id: a switch to
@@ -110,11 +120,14 @@ export async function attachLogItNow(hold: LogItNowHold, written: WrittenLog): P
   return 'added';
 }
 
-/** The log flow closed with the hold untaken: no log of the section's types was written. */
-export function sayLogItNowNotAdded(): void {
-  sayLater(LOG_IT_NOW_NOT_ADDED);
+/**
+ * The log flow left with the hold untaken. A dose or a weight raised its own card, so the line
+ * waits it out; a leave without logging raised none, so the line waits only for the modal.
+ */
+export function sayLogItNowNotAdded(afterCard: boolean): void {
+  sayLater(LOG_IT_NOW_NOT_ADDED, afterCard ? LOG_IT_NOW_TOAST_AFTER_MS : LOG_IT_NOW_AFTER_MODAL_MS);
 }
 
-function sayLater(message: string): void {
-  useSnackbarStore.getState().show({ message }, { delayMs: LOG_IT_NOW_TOAST_AFTER_MS });
+function sayLater(message: string, delayMs: number = LOG_IT_NOW_TOAST_AFTER_MS): void {
+  useSnackbarStore.getState().show({ message }, { delayMs });
 }
