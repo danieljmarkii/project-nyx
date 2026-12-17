@@ -37,16 +37,6 @@ export function pushEventLinks(): void {
 /** The not-added error every caller already handles when the log is gone. */
 const LOG_NOT_FOUND = 'The log to add to was not found';
 
-/** The log a new item is added to: its pet is the LOG's (the guard checks the same). */
-async function liveLog(eventId: string): Promise<{ pet_id: string }> {
-  const log = await getDb().getFirstAsync<{ pet_id: string }>(
-    'SELECT pet_id FROM events WHERE id = ? AND deleted_at IS NULL',
-    [eventId],
-  );
-  if (!log) throw new Error(LOG_NOT_FOUND);
-  return log;
-}
-
 /**
  * The version a re-queueing write stamps: now, or one millisecond past the row's current
  * version when the clock has not moved past it. markSynced matches the version a push READ
@@ -220,18 +210,22 @@ export async function removeEventLink(id: string, now: Date = new Date()): Promi
  * cannot come back onto a removed log.
  */
 export async function undoRemoveEventLink(held: HeldEventLink, now: Date = new Date()): Promise<string> {
-  const { pet_id } = await liveLog(held.event_id);
   const id = uuid();
   const at = now.toISOString();
-  await getDb().runAsync(
+  // One statement checks the log is live, takes its pet and writes the row (CUL-3260, as
+  // CUL-3258 did for addEventLink): a read then a separate INSERT leaves a gap a removal of
+  // the log can land in, and the owner's address would come back live on a removed log.
+  const res = await getDb().runAsync(
     `INSERT INTO event_links (id, event_id, pet_id, source, url, title, label, site_name, kind,
                               preview_status, duration_s, device_kind, holder_id, local_uri,
                               thumb_local_uri, created_at, updated_at, synced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-    [id, held.event_id, pet_id, held.source, held.url, held.title, held.label, held.site_name,
+     SELECT ?, e.id, e.pet_id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0
+       FROM events e WHERE e.id = ? AND e.deleted_at IS NULL`,
+    [id, held.source, held.url, held.title, held.label, held.site_name,
      held.kind, held.preview_status, held.duration_s, held.device_kind, held.holder_id,
-     held.local_uri, held.thumb_local_uri, at, at],
+     held.local_uri, held.thumb_local_uri, at, at, held.event_id],
   );
+  if (res.changes === 0) throw new Error(LOG_NOT_FOUND);
   pushEventLinks();
   return id;
 }

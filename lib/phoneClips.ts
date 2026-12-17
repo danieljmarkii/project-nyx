@@ -452,12 +452,17 @@ export async function savePhoneClip(input: SavePhoneClip): Promise<string> {
       device_kind: deviceKind(), holder_id: holderId, created_at: at,
     };
     sidecar.write(JSON.stringify(facts));
-    await db.runAsync(
+    // The log is checked again in the same statement that writes the row (CUL-3260): the
+    // copy and thumbnail above take seconds, and a log removed in them must not get a clip.
+    // No live log, no row, and the catch below removes every file this save made.
+    const res = await db.runAsync(
       `INSERT INTO event_links (id, event_id, pet_id, source, kind, duration_s, device_kind, holder_id,
                                 local_uri, thumb_local_uri, created_at, updated_at, synced)
-       VALUES (?, ?, ?, 'device', 'video', ?, ?, ?, ?, ?, ?, ?, 0)`,
-      [id, input.eventId, log.pet_id, durationS, deviceKind(), holderId, video.uri, thumb.uri, at, at],
+       SELECT ?, e.id, e.pet_id, 'device', 'video', ?, ?, ?, ?, ?, ?, ?, 0
+         FROM events e WHERE e.id = ? AND e.deleted_at IS NULL`,
+      [id, durationS, deviceKind(), holderId, video.uri, thumb.uri, at, at, input.eventId],
     );
+    if (res.changes === 0) throw new PhoneClipError('no_log');
   } catch (e) {
     deleteQuietly(part);
     deleteQuietly(video);
@@ -752,15 +757,18 @@ export async function settlePhoneClips(
         if (stale()) return;
         const thumb = clipThumbFile(id);
         const at = new Date().toISOString();
-        await db.runAsync(
+        // The LOG's pet (BKL-3, and 132's guard): a log moved to another pet carries its clip.
+        // The log is checked again in the write itself (CUL-3260): one removed since the read
+        // above gets no marker back, and the next settle reads it removed and takes the files.
+        const res = await db.runAsync(
           `INSERT OR IGNORE INTO event_links (id, event_id, pet_id, source, kind, duration_s, device_kind, holder_id,
                                               local_uri, thumb_local_uri, created_at, updated_at, synced)
-           VALUES (?, ?, ?, 'device', 'video', ?, ?, ?, ?, ?, ?, ?, 0)`,
-          // The LOG's pet (BKL-3, and 132's guard): a log moved to another pet carries its clip.
-          [id, side.event_id, log.pet_id, side.duration_s, side.device_kind, side.holder_id,
-           clipFile(id).uri, thumb.exists ? thumb.uri : null, side.created_at, at],
+           SELECT ?, e.id, e.pet_id, 'device', 'video', ?, ?, ?, ?, ?, ?, ?, 0
+             FROM events e WHERE e.id = ? AND e.deleted_at IS NULL`,
+          [id, side.duration_s, side.device_kind, side.holder_id,
+           clipFile(id).uri, thumb.exists ? thumb.uri : null, side.created_at, at, side.event_id],
         );
-        rebuilt = true;
+        if (res.changes > 0) rebuilt = true;
         continue;
       }
     }
