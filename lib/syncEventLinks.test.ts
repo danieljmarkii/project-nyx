@@ -315,6 +315,45 @@ describe('a link added offline shows on a second phone after sync (criterion 5)'
   });
 });
 
+describe('adding a link checks its log in the same statement as the write (CUL-3258)', () => {
+  const links = (phone: Db) => phone.prepare('SELECT * FROM event_links').all() as Row[];
+
+  it('a live log takes the link, under the log\'s own pet', async () => {
+    insertEvent(phoneA, 'log-1');
+    const id = await addEventLink({ eventId: 'log-1', address: ADDRESS, label: 'Her cough' });
+    expect(linkRow(phoneA, id)).toMatchObject({
+      event_id: 'log-1', pet_id: PET, source: 'link', url: ADDRESS, label: 'Her cough',
+      preview_status: 'pending', synced: 0, deleted_at: null,
+    });
+  });
+
+  it('a removed log is refused with the not-added error, and no row is written', async () => {
+    insertEvent(phoneA, 'log-1', { deleted_at: T0 });
+    await expect(addEventLink({ eventId: 'log-1', address: ADDRESS })).rejects.toThrow('The log to add to was not found');
+    expect(links(phoneA)).toEqual([]);
+  });
+
+  it('a log this phone does not hold is refused the same way', async () => {
+    await expect(addEventLink({ eventId: 'log-missing', address: ADDRESS })).rejects.toThrow('The log to add to was not found');
+    expect(links(phoneA)).toEqual([]);
+  });
+
+  it('a log removed after the address check, just before the write, is refused: no orphan', async () => {
+    insertEvent(phoneA, 'log-1');
+    // The Undo lands at the last moment it could: after every read, as the insert is prepared.
+    const prepare = phoneA.prepare.bind(phoneA);
+    jest.spyOn(phoneA, 'prepare').mockImplementation((...args: unknown[]) => {
+      const sql = String(args[0]);
+      if (/^\s*INSERT INTO event_links/.test(sql)) {
+        prepare("UPDATE events SET deleted_at = ? WHERE id = 'log-1'").run(T0);
+      }
+      return prepare(sql);
+    });
+    await expect(addEventLink({ eventId: 'log-1', address: ADDRESS })).rejects.toThrow('The log to add to was not found');
+    expect(links(phoneA)).toEqual([]);
+  });
+});
+
 describe('a removal syncs with its fields already empty (criteria 5 and 10, T-13)', () => {
   it('empties the row at the tap, sends it empty, and the other phone reads nothing', async () => {
     insertEvent(phoneA, 'log-1');

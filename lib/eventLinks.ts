@@ -34,13 +34,16 @@ export function pushEventLinks(): void {
   syncPendingEventLinks().catch((e: unknown) => console.warn('[links] push failed (queued):', e));
 }
 
+/** The not-added error every caller already handles when the log is gone. */
+const LOG_NOT_FOUND = 'The log to add to was not found';
+
 /** The log a new item is added to: its pet is the LOG's (the guard checks the same). */
 async function liveLog(eventId: string): Promise<{ pet_id: string }> {
   const log = await getDb().getFirstAsync<{ pet_id: string }>(
     'SELECT pet_id FROM events WHERE id = ? AND deleted_at IS NULL',
     [eventId],
   );
-  if (!log) throw new Error('The log to add to was not found');
+  if (!log) throw new Error(LOG_NOT_FOUND);
   return log;
 }
 
@@ -86,16 +89,20 @@ export async function addEventLink(input: AddEventLink): Promise<string> {
   );
   const check = checkLinkAddress(input.address, live.map((r) => r.url));
   if (!check.ok) throw new Error(`The link was not saved (${check.reason})`);
-  const { pet_id } = await liveLog(input.eventId);
   const id = uuid();
   const at = (input.now ?? new Date()).toISOString();
-  await db.runAsync(
+  // One statement checks the log is live, takes its pet and writes the row (CUL-3258): a
+  // separate read then INSERT leaves a gap an Undo of the log could land in, orphaning a
+  // live link on a removed log. No live log, no row.
+  const res = await db.runAsync(
     `INSERT INTO event_links (id, event_id, pet_id, source, url, label, kind, preview_status,
                               created_at, updated_at, synced)
-     VALUES (?, ?, ?, 'link', ?, ?, ?, 'pending', ?, ?, 0)`,
-    [id, input.eventId, pet_id, check.address, capped(input.label, LINK_LABEL_MAX),
-     kindFromAddress(check.address), at, at],
+     SELECT ?, e.id, e.pet_id, 'link', ?, ?, ?, 'pending', ?, ?, 0
+       FROM events e WHERE e.id = ? AND e.deleted_at IS NULL`,
+    [id, check.address, capped(input.label, LINK_LABEL_MAX), kindFromAddress(check.address), at, at,
+     input.eventId],
   );
+  if (res.changes === 0) throw new Error(LOG_NOT_FOUND);
   pushEventLinks();
   return id;
 }
