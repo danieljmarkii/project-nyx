@@ -131,6 +131,7 @@ const CASES: Record<HistoryDoorId, Case[]> = {
       lands: { filter: { kind: 'linked' }, window: ALL },
     },
   ],
+
   rundown: [
     {
       name: 'rundownHistoryHref, since the last visit',
@@ -154,6 +155,12 @@ const CASES: Record<HistoryDoorId, Case[]> = {
     },
   ],
 };
+
+describe('visitClipsHistoryHref names the booking\'s pet', () => {
+  it('carries the pet History switches to, once per tap', () => {
+    expect(visitClipsHistoryHref('pet-biscuit', NOW).params).toEqual({ type: 'linked', ts: String(NOW), pet: 'pet-biscuit' });
+  });
+});
 
 describe('the registry (lib/historyDoors.ts)', () => {
   it('one row per door id, each with a landing case here, and the widget alone frozen', () => {
