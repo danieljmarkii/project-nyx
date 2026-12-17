@@ -1,0 +1,7 @@
+{
+  "name": "clip-backup",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Keeps Culprit's phone clips folder out of the iPhone backup (Links spec C3).",
+  "main": "index.ts"
+}

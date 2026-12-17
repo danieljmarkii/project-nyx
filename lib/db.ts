@@ -44,7 +44,7 @@ import {
 import { pendingStatusSql, quarantineCountSql, recordGapsForAskSql } from './syncQueue';
 import { uuid } from './utils';
 import { EventTimeMovedError, type EventTimeSnapshot } from './eventTimeEdit';
-import { clearTransientFiles } from './transientFiles';
+import { clearTransientFiles, isPhoneClipUri } from './transientFiles';
 
 let db: SQLite.SQLiteDatabase | null = null;
 
@@ -242,6 +242,11 @@ async function endAnyOpenTransaction(database: SQLite.SQLiteDatabase): Promise<v
 /** Best-effort delete of one captured file. Never throws. */
 function deleteLocalFile(localUri: string | null): void {
   if (!localUri) return; // hydrated rows carry '' — no local file to remove
+  // Links PR-13 (CUL-3222): a phone clip is never deleted through its row, by either pass of the
+  // wipe. It is the only copy, so `clips/` has its own rule, set by the wipe's caller (purge, or
+  // hold for the same account on a sign-out the owner did not choose, spec C2), which
+  // lib/session.ts applies after the rows are gone (lib/phoneClips.ts `applyClipWipe`).
+  if (isPhoneClipUri(localUri)) return;
   try {
     const file = new File(localUri);
     // exists is a best-effort fast-path; delete() also throws if the file

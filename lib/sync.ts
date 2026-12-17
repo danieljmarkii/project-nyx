@@ -4626,7 +4626,9 @@ async function hydrateIntakeChecks(db: Db, stale: () => boolean): Promise<void> 
   if (wm) await setWatermark('intake_checks', wm);
 }
 
-async function hydrateEventLinks(db: Db, stale: () => boolean): Promise<void> {
+// Resolves whether the pull READ the table (an empty answer counts): Links PR-13's clip step
+// ends a hold only after this account's rows have been read back (lib/phoneClips.ts).
+async function hydrateEventLinks(db: Db, stale: () => boolean): Promise<boolean> {
   // Links PR-02 (CUL-3180): incremental on updated_at, the intake_checks shape. 132 stamps
   // updated_at with the server's time on INSERT too (GAP-25), so a row a phone pushed late
   // never sits below another phone's watermark. A removal travels as deleted_at, already
@@ -4641,14 +4643,15 @@ async function hydrateEventLinks(db: Db, stale: () => boolean): Promise<void> {
     EVENT_LINK_REMOTE_COLUMNS,
     floor ? { column: 'updated_at', value: floor } : null,
   );
-  if (!rows || rows.length === 0) return;
+  if (!rows) return false;
+  if (rows.length === 0) return !stale();
   // NOT the timestamp LWW the other pulls use (code review, CUL-3180): 132 re-stamps
   // updated_at with the server's time and the push never reads it back, so a landed row here
   // keeps the PHONE's stamp. On a phone whose clock runs ahead, "remote strictly newer" then
   // skipped another phone's later Remove and left a removed address live here. For this
   // table the server is the authority over every LANDED row: the `WHERE ...synced = 1`
   // backstop below is what keeps an unsent local change, so every pulled row is written.
-  if (stale()) return;
+  if (stale()) return false;
   for (const r of rows) {
     if (stale()) break; // FR-9, per row (CUL-2947): see hydrateFromCloud
     // The mutable fields only (132 freezes id, event_id, pet_id and source). created_at is
@@ -4677,8 +4680,9 @@ async function hydrateEventLinks(db: Db, stale: () => boolean): Promise<void> {
     );
   }
   const wm = advanceWatermark(rows.map((r) => r.updated_at), since);
-  if (stale()) return;
+  if (stale()) return false;
   if (wm) await setWatermark('event_links', wm);
+  return true;
 }
 
 /**
@@ -5893,9 +5897,23 @@ export async function hydrateFromCloud(): Promise<void> {
   if (stale()) return;
   // Links PR-02 (CUL-3180): event_links names its log (no local FK); after hydrateEvents, so
   // the scrub below sees every log removal this pull brought. Whatever the links flag says.
-  await runHydrationStep('event_links', () => hydrateEventLinks(db, stale));
+  let linksPulled = false;
+  await runHydrationStep('event_links', async () => {
+    linksPulled = await hydrateEventLinks(db, stale);
+  });
   if (stale()) return;
   await runHydrationStep('event_links:scrub', () => scrubLinksOfRemovedLogs(db));
+  if (stale()) return;
+  // Links PR-13 (CUL-3222, spec §7.2, C2): the phone clips after this account's links are down:
+  // another account's held folder is purged, this account's held files re-attach, a hold ends
+  // once the pull above has read, and the sweep deletes any clip no live row names.
+  // Required lazily, as lib/eventLinks.ts requires this file: an import here would put the clip
+  // writers in every importer's closure (Home's included, guards/homeWrites.test.ts).
+  await runHydrationStep('phone clips', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { settlePhoneClips } = require('./phoneClips') as typeof import('./phoneClips');
+    return settlePhoneClips(session.user.id, linksPulled, stale);
+  });
   if (stale()) return;
   await runHydrationStep('event_attachments', () => hydrateEventAttachments(db, stale));
   if (stale()) return;

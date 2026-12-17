@@ -1,0 +1,770 @@
+// Phone clips, the plumbing (Links PR-13, CUL-3222; spec docs/nyx-links-requirements.md
+// §3.1, §5.4, §7.2, §7.3, criterion 17; rulings D-V1, C2, C3, C7).
+//
+// A video chosen from Photos is COPIED into `documentDirectory/clips/{id}.mp4`, with its
+// thumbnail at `clips/{id}.jpg`. It is never uploaded (D-V1): its `event_links` row is a
+// marker (T-11), and the two file paths are local only (the push names its columns).
+//
+// That copy is the only one Culprit ever holds, unlike every synced row, so the folder has its
+// own rules rather than the row-driven file wipe's (lib/db.ts skips clip paths):
+//
+//   • A sign-out the owner CHOSE, and an account deletion: every file goes (T-12, criterion 17).
+//   • A sign-out the owner did NOT choose (a refresh failure, an eviction, the recovery
+//     reconcile): the folder is HELD for the account that was signed in (C2). That account
+//     signing back in re-attaches its files to its rows; any other account purges them.
+//   • Every path that makes an item not live deletes its file and thumbnail, through the sweep
+//     (§7.2): a pulled tombstone, a removed log, a removed item once its in-place Undo lapses.
+//   • The folder is excluded from the iPhone backup (C3), and a copy is refused when that
+//     cannot be confirmed: "only on this phone" must be true when the card says it.
+//
+// THE HOLD, AND WHY THE SWEEP WAITS ON A PULL. The sign-out wipe deletes the rows that name
+// the files. During a hold no row names a held file, so "no row names it" cannot mean "no
+// longer wanted" until this account's rows have been read back down. The hold therefore
+// ends only after a hydration whose `event_links` pull READ (an empty answer counts); until
+// then the sweep deletes only what a row proves is not live.
+//
+// The owner marker (`clips/owner.json`) names the account the folder belongs to. It lives
+// beside the files on purpose: it moves with them, and it needs no keychain, which can be
+// unreadable while the phone is locked. Unreadable or absent beside files, it counts as
+// another account's (purge): a folder that cannot say whose it is goes.
+
+import { Platform } from 'react-native';
+import { Directory, File, Paths } from 'expo-file-system';
+import * as Crypto from 'expo-crypto';
+import * as ImagePicker from 'expo-image-picker';
+import * as SecureStore from 'expo-secure-store';
+import * as VideoThumbnails from 'expo-video-thumbnails';
+import { ClipBackup } from '../modules/clip-backup';
+import { getDb } from './db';
+import { removeEventLink, undoRemoveEventLink, pushEventLinks, type HeldEventLink } from './eventLinks';
+import { LIVE_EVENT_LINK_FROM_SQL, LIVE_EVENT_LINK_SQL } from './liveClips';
+import { currentSignOutEpoch } from './signOutEpoch';
+import { isSignOutWriteFenceUp } from './signOutWriteFence';
+import { CLIPS_DIR } from './transientFiles';
+import { uuid } from './utils';
+
+/** The picker's trim caps a clip at this (spec §3.1). */
+export const CLIP_MAX_SECONDS = 60;
+/** The picker reports a trimmed clip a hair over its cap; past this, it was not trimmed. */
+const CLIP_DURATION_SLACK_MS = 500;
+/** Below this much free space the door says so and offers the link door (R-g). */
+export const CLIP_LOW_SPACE_BYTES = 200 * 1024 * 1024;
+
+const OWNER_FILE = 'owner.json';
+const PART_SUFFIX = '.part';
+const CLIP_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(mp4|jpg|json)(\.part)?$/;
+
+/** The SecureStore slot for the holder id (C7): one account at a time. */
+export const CLIP_HOLDER_KEY = 'nyx_clip_holder_v1';
+
+export type PhoneClipFailure =
+  | 'too_long'          // the picker handed over more than 60 seconds (R-f: trim not forced)
+  | 'unknown_length'    // the picker gave no length, so the 60 second cap cannot be shown to hold
+  | 'picker_failed'     // the Photos picker itself failed to open or hand over
+  | 'not_a_file'        // the picker gave something that is not a local file
+  | 'backup_unconfirmed' // C3 could not be confirmed, so nothing is kept
+  | 'no_log'            // the log is gone from this phone
+  | 'signed_out'        // a sign-out began during the copy
+  | 'copy_failed';      // the copy or the thumbnail failed
+
+/** A refusal the door turns into its one line. Carries a code, never a path or a name. */
+export class PhoneClipError extends Error {
+  constructor(public readonly reason: PhoneClipFailure) {
+    super(`The video was not saved (${reason})`);
+    this.name = 'PhoneClipError';
+  }
+}
+
+// ── The folder ──────────────────────────────────────────────────────────────
+
+function clipsDirectory(): Directory {
+  return new Directory(Paths.document, CLIPS_DIR);
+}
+
+export function clipFile(id: string): File {
+  return new File(clipsDirectory(), `${id}.mp4`);
+}
+
+export function clipThumbFile(id: string): File {
+  return new File(clipsDirectory(), `${id}.jpg`);
+}
+
+/**
+ * Make the folder and exclude it from the iPhone backup (C3), every time: the flag lives on
+ * the folder, and a folder made again after a purge starts without it. Throws when the flag
+ * cannot be confirmed on iOS, so nothing is copied into a folder the backup would take.
+ * Android keeps no iPhone backup; its own backup is outside C3 (named in the PR).
+ */
+function ensureClipsDirectory(): Directory {
+  const dir = clipsDirectory();
+  dir.create({ intermediates: true, idempotent: true });
+  if (Platform.OS === 'ios') {
+    let excluded = false;
+    try {
+      excluded = ClipBackup?.excludeFromBackup(dir.uri) ?? false;
+    } catch (e) {
+      console.warn('[clips] could not exclude the folder from backup:', e instanceof Error ? e.message : e);
+    }
+    if (!excluded) throw new PhoneClipError('backup_unconfirmed');
+  }
+  return dir;
+}
+
+interface OwnerRecord {
+  userId: string;
+  /** True from a sign-out the owner did not choose until this account's links are read back. */
+  held: boolean;
+}
+
+/**
+ * The folder's owner marker. `unreadable` (the file is there and cannot be read or parsed) is
+ * told apart from absent: a marker that cannot be read is not evidence the folder is another
+ * account's, so the settle step waits for a later pull rather than purge on it.
+ */
+function readOwner(): { record: OwnerRecord | null; unreadable: boolean } {
+  let f: File;
+  try {
+    f = new File(clipsDirectory(), OWNER_FILE);
+    if (!f.exists) return { record: null, unreadable: false };
+  } catch (e) {
+    console.warn('[clips] owner marker unreadable:', e instanceof Error ? e.message : e);
+    return { record: null, unreadable: true };
+  }
+  try {
+    const parsed: unknown = JSON.parse(f.textSync());
+    if (
+      parsed && typeof parsed === 'object'
+      && typeof (parsed as OwnerRecord).userId === 'string'
+      && typeof (parsed as OwnerRecord).held === 'boolean'
+    ) {
+      return { record: parsed as OwnerRecord, unreadable: false };
+    }
+  } catch (e) {
+    console.warn('[clips] owner marker unreadable:', e instanceof Error ? e.message : e);
+  }
+  return { record: null, unreadable: true };
+}
+
+/**
+ * Written to a temporary file and moved over the marker, so a kill mid-write never leaves a torn
+ * marker, which would read as another account's and purge this account's own clips.
+ */
+function writeOwner(record: OwnerRecord): void {
+  const dir = ensureClipsDirectory();
+  const tmp = new File(dir, `${OWNER_FILE}${PART_SUFFIX}`);
+  tmp.write(JSON.stringify(record));
+  tmp.move(new File(dir, OWNER_FILE), { overwrite: true });
+}
+
+/**
+ * The marker row's own facts, kept beside the clip (`clips/{id}.json`), so a hold can rebuild a
+ * row the involuntary sign-out's wipe took before it was pushed (C2: the same account signing
+ * back in gets its clips back). Nothing in it leaves the phone; it goes with the clip.
+ */
+interface ClipSidecar {
+  id: string;
+  event_id: string;
+  pet_id: string;
+  duration_s: number;
+  device_kind: 'iPhone' | 'iPad' | 'Android';
+  holder_id: string;
+  created_at: string;
+}
+
+function sidecarFile(id: string): File {
+  return new File(clipsDirectory(), `${id}.json`);
+}
+
+function readSidecar(id: string): ClipSidecar | null {
+  try {
+    const f = sidecarFile(id);
+    if (!f.exists) return null;
+    const v = JSON.parse(f.textSync()) as Partial<ClipSidecar>;
+    if (
+      v.id === id && typeof v.event_id === 'string' && typeof v.pet_id === 'string'
+      && typeof v.duration_s === 'number' && typeof v.holder_id === 'string'
+      && typeof v.created_at === 'string'
+      && (v.device_kind === 'iPhone' || v.device_kind === 'iPad' || v.device_kind === 'Android')
+    ) {
+      return v as ClipSidecar;
+    }
+  } catch (e) {
+    console.warn('[clips] a clip sidecar is unreadable:', e instanceof Error ? e.message : e);
+  }
+  return null;
+}
+
+/** The clip and thumbnail files in the folder (never the owner marker). */
+function listClipFiles(strict = false): { file: File; id: string; part: boolean; video: boolean }[] {
+  const dir = clipsDirectory();
+  let entries: (File | Directory)[] = [];
+  try {
+    if (!dir.exists) return [];
+    entries = dir.list();
+  } catch (e) {
+    // The count must not read an unlistable folder as empty: it would purge unannounced.
+    if (strict) throw e;
+    console.warn('[clips] could not list the folder:', e instanceof Error ? e.message : e);
+    return [];
+  }
+  const out: { file: File; id: string; part: boolean; video: boolean }[] = [];
+  for (const entry of entries) {
+    if (!(entry instanceof File)) continue;
+    const m = CLIP_FILE.exec(entry.name);
+    if (m) out.push({ file: entry, id: m[1], part: Boolean(m[3]), video: m[2] === 'mp4' });
+  }
+  return out;
+}
+
+function deleteQuietly(file: File | null | undefined): void {
+  if (!file) return;
+  try {
+    if (file.exists) file.delete();
+  } catch (e) {
+    console.warn('[clips] a file could not be removed:', e instanceof Error ? e.message : e);
+  }
+}
+
+function deleteUri(uri: string | null | undefined): void {
+  if (!uri) return;
+  try {
+    deleteQuietly(new File(uri));
+  } catch {
+    // Not a path this module can open; nothing of ours to remove.
+  }
+}
+
+// ── What the sweep must leave alone ────────────────────────────────────────
+
+/** Clip ids being copied right now: their files exist before their row does. */
+const copying = new Set<string>();
+/** Removed clips inside their in-place Undo window (§7.3): file kept until it lapses. */
+const awaitingUndo = new Set<string>();
+
+/** Tests only: a new launch, where nothing is being copied and no Undo window is open. */
+export function __resetPhoneClipMemoryForTests(): void {
+  copying.clear();
+  awaitingUndo.clear();
+}
+
+// ── The holder id (C1, C7) ──────────────────────────────────────────────────
+
+/**
+ * The opaque id this install puts on the clips it holds, once per install AND account (C7):
+ * kept in SecureStore with the account it was made for, and made fresh when another account
+ * asks. Comes from `expo-crypto`'s `randomUUID` (a cryptographic source, version 4), never
+ * from the device, its name or the account (T-15). A keychain read that FAILS throws rather
+ * than make a fresh one: overwriting the slot would orphan this install's own held clips from
+ * their rows. Only an empty slot, or one naming another account, makes a new id.
+ */
+export async function clipHolderIdFor(userId: string): Promise<string> {
+  const raw = await SecureStore.getItemAsync(CLIP_HOLDER_KEY);
+  if (raw) {
+    let stored: { userId?: unknown; holderId?: unknown } = {};
+    try {
+      stored = JSON.parse(raw) as { userId?: unknown; holderId?: unknown };
+    } catch {
+      // A slot that is not ours to read is replaced below, as another account's would be.
+    }
+    if (stored.userId === userId && typeof stored.holderId === 'string') return stored.holderId;
+  }
+  const holderId = Crypto.randomUUID();
+  await SecureStore.setItemAsync(CLIP_HOLDER_KEY, JSON.stringify({ userId, holderId }));
+  return holderId;
+}
+
+/**
+ * The holder id already made for this account (`id`, or null when none), never making one.
+ * `readable: false` when the keychain could not be read (a locked phone during a background
+ * sync): the caller must not act on "no id" then, or a hold's clips would lose their rows.
+ */
+async function existingHolderIdFor(userId: string): Promise<{ readable: boolean; id: string | null }> {
+  let raw: string | null;
+  try {
+    raw = await SecureStore.getItemAsync(CLIP_HOLDER_KEY);
+  } catch (e) {
+    console.warn('[clips] holder slot unreadable:', e instanceof Error ? e.message : e);
+    return { readable: false, id: null };
+  }
+  if (!raw) return { readable: true, id: null };
+  try {
+    const stored = JSON.parse(raw) as { userId?: unknown; holderId?: unknown };
+    return {
+      readable: true,
+      id: stored.userId === userId && typeof stored.holderId === 'string' ? stored.holderId : null,
+    };
+  } catch {
+    return { readable: true, id: null };
+  }
+}
+
+async function forgetClipHolder(): Promise<void> {
+  await SecureStore.deleteItemAsync(CLIP_HOLDER_KEY);
+}
+
+/** Drop the holder slot when it names an account other than `userId` (its folder is gone). */
+async function forgetOtherAccountsHolder(userId: string): Promise<void> {
+  try {
+    const raw = await SecureStore.getItemAsync(CLIP_HOLDER_KEY);
+    if (!raw) return;
+    const stored = JSON.parse(raw) as { userId?: unknown };
+    if (stored.userId !== userId) await forgetClipHolder();
+  } catch (e) {
+    console.warn('[clips] holder slot check failed:', e instanceof Error ? e.message : e);
+  }
+}
+
+// ── Picking ─────────────────────────────────────────────────────────────────
+
+export interface PickedClip {
+  uri: string;
+  /** Milliseconds, as the picker reports it; null when it did not say. */
+  durationMs: number | null;
+}
+
+/**
+ * The system Photos picker, videos only, no permission asked (§3.1). Its own trim step caps
+ * the clip at 60 seconds; the export preset is set here to medium, never the picker's default
+ * (passthrough), to keep clips small. Whether iOS forces the trim on a longer clip is R-f's
+ * device check, so `savePhoneClip` refuses anything still over the cap. Null on cancel.
+ */
+export async function pickPhoneClip(): Promise<PickedClip | null> {
+  let result: ImagePicker.ImagePickerResult;
+  try {
+    result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ['videos'],
+    allowsEditing: true,
+    allowsMultipleSelection: false,
+    videoMaxDuration: CLIP_MAX_SECONDS,
+    videoExportPreset: ImagePicker.VideoExportPreset.MediumQuality,
+    videoQuality: ImagePicker.UIImagePickerControllerQualityType.Medium,
+    exif: false,
+    });
+  } catch (e) {
+    console.warn('[clips] picker failed:', e instanceof Error ? e.message : e);
+    throw new PhoneClipError('picker_failed');
+  }
+  if (result.canceled || result.assets.length === 0) return null;
+  const asset = result.assets[0];
+  return { uri: asset.uri, durationMs: asset.duration ?? null };
+}
+
+/** Free space on the phone, or null when it cannot be read (R-g). */
+export function freeSpaceBytes(): number | null {
+  try {
+    const free = Paths.availableDiskSpace;
+    return Number.isFinite(free) ? free : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when the door should say space is low and offer the link door (R-g). */
+export function clipSpaceIsLow(): boolean {
+  const free = freeSpaceBytes();
+  return free !== null && free < CLIP_LOW_SPACE_BYTES;
+}
+
+function deviceKind(): 'iPhone' | 'iPad' | 'Android' {
+  if (Platform.OS === 'android') return 'Android';
+  return Platform.OS === 'ios' && Platform.isPad ? 'iPad' : 'iPhone';
+}
+
+// ── Saving ──────────────────────────────────────────────────────────────────
+
+export interface SavePhoneClip {
+  eventId: string;
+  /** The signed-in account: the folder's owner and the holder id's key. */
+  userId: string;
+  clip: PickedClip;
+  now?: Date;
+}
+
+/**
+ * Copy a picked clip into the folder, make its thumbnail, then write its marker row
+ * (`source = 'device'`). Nothing is written to the row, and nothing syncs, until both files
+ * exist (§5.1). Every failure removes what it made and throws a `PhoneClipError`.
+ */
+export async function savePhoneClip(input: SavePhoneClip): Promise<string> {
+  const { clip } = input;
+  // The cap is checked, never assumed: a picker that gives no length (Android has no trim step)
+  // is refused rather than let an untrimmed clip through (criterion 17's "trimmed to 60 seconds").
+  if (clip.durationMs === null || !Number.isFinite(clip.durationMs)) throw new PhoneClipError('unknown_length');
+  if (clip.durationMs > CLIP_MAX_SECONDS * 1000 + CLIP_DURATION_SLACK_MS) {
+    throw new PhoneClipError('too_long');
+  }
+  if (!clip.uri.startsWith('file://')) throw new PhoneClipError('not_a_file');
+  if (isSignOutWriteFenceUp()) throw new PhoneClipError('signed_out');
+  const epoch = currentSignOutEpoch();
+  const db = getDb();
+  const log = await db.getFirstAsync<{ pet_id: string }>(
+    'SELECT pet_id FROM events WHERE id = ? AND deleted_at IS NULL',
+    [input.eventId],
+  );
+  if (!log) throw new PhoneClipError('no_log');
+
+  // The folder is one account's. Another account's files (a hold the settle step has not
+  // reached yet) go before this account's first file lands beside them.
+  // An unreadable marker is overwritten with this account: the files under it are not named by
+  // this account's rows or sidecars, so the settle step sweeps them, never re-attaches them.
+  const { record: owner, unreadable } = readOwner();
+  if (owner && owner.userId !== input.userId) await purgePhoneClipFiles();
+  else if (!owner && !unreadable && listClipFiles().length > 0) await purgePhoneClipFiles();
+  ensureClipsDirectory();
+  if (!owner || owner.userId !== input.userId) {
+    try {
+      writeOwner({ userId: input.userId, held: false });
+    } catch (e) {
+      console.warn('[clips] owner marker write failed:', e instanceof Error ? e.message : e);
+      throw new PhoneClipError('copy_failed');
+    }
+  }
+
+  const id = uuid();
+  const video = clipFile(id);
+  const part = new File(clipsDirectory(), `${id}.mp4${PART_SUFFIX}`);
+  const thumb = clipThumbFile(id);
+  const sidecar = sidecarFile(id);
+  let madeThumbUri: string | null = null;
+  copying.add(id);
+  try {
+    try {
+      new File(clip.uri).copy(part);
+      if (!part.exists || (part.size ?? 0) <= 0) throw new Error('empty copy');
+      part.move(video);
+      // Half a second in, or the middle of a shorter clip: the first frame is often black.
+      const at = Math.max(0, Math.min(500, Math.floor(clip.durationMs / 2)));
+      const made = await VideoThumbnails.getThumbnailAsync(video.uri, { time: at, quality: 0.7 });
+      madeThumbUri = made.uri;
+      new File(made.uri).move(thumb);
+      madeThumbUri = null;
+    } catch (e) {
+      console.warn('[clips] copy failed:', e instanceof Error ? e.message : e);
+      throw new PhoneClipError('copy_failed');
+    }
+    if (currentSignOutEpoch() !== epoch || isSignOutWriteFenceUp()) throw new PhoneClipError('signed_out');
+    const holderId = await clipHolderIdFor(input.userId);
+    if (currentSignOutEpoch() !== epoch) throw new PhoneClipError('signed_out');
+    const at = (input.now ?? new Date()).toISOString();
+    const durationS = Math.min(CLIP_MAX_SECONDS, Math.max(0, Math.round(clip.durationMs / 1000)));
+    const facts: ClipSidecar = {
+      id, event_id: input.eventId, pet_id: log.pet_id, duration_s: durationS,
+      device_kind: deviceKind(), holder_id: holderId, created_at: at,
+    };
+    sidecar.write(JSON.stringify(facts));
+    await db.runAsync(
+      `INSERT INTO event_links (id, event_id, pet_id, source, kind, duration_s, device_kind, holder_id,
+                                local_uri, thumb_local_uri, created_at, updated_at, synced)
+       VALUES (?, ?, ?, 'device', 'video', ?, ?, ?, ?, ?, ?, ?, 0)`,
+      [id, input.eventId, log.pet_id, durationS, deviceKind(), holderId, video.uri, thumb.uri, at, at],
+    );
+  } catch (e) {
+    deleteQuietly(part);
+    deleteQuietly(video);
+    deleteQuietly(thumb);
+    deleteQuietly(sidecar);
+    // The thumbnail library writes into its own cache folder first; a failure between that and
+    // the move (a purge landing mid-save) would otherwise leave a frame of the clip there.
+    deleteUri(madeThumbUri);
+    if (e instanceof PhoneClipError) throw e;
+    console.warn('[clips] save failed:', e instanceof Error ? e.message : e);
+    throw new PhoneClipError('copy_failed');
+  } finally {
+    copying.delete(id);
+  }
+  pushEventLinks();
+  return id;
+}
+
+// ── Remove, and the in-place Undo (§5.2, §7.3) ──────────────────────────────
+
+/**
+ * Remove a clip: the tombstone goes up at once (PR-02's writer, T-13), and the file and
+ * thumbnail are KEPT until the in-place Undo lapses. The caller then calls exactly one of
+ * `discardRemovedPhoneClip` (Undo lapsed) or `restoreRemovedPhoneClip` (Undo).
+ */
+export async function removePhoneClip(id: string, now?: Date): Promise<HeldEventLink | null> {
+  const held = await removeEventLink(id, now);
+  if (held && held.source === 'device') awaitingUndo.add(id);
+  return held;
+}
+
+/**
+ * The Undo lapsed: the file and its thumbnail go now. By the clip's id, never by the row's
+ * stored path, which names the app container as it was when the clip was saved.
+ */
+export function discardRemovedPhoneClip(id: string, _held?: HeldEventLink): void {
+  awaitingUndo.delete(id);
+  deleteQuietly(clipFile(id));
+  deleteQuietly(clipThumbFile(id));
+  deleteQuietly(sidecarFile(id));
+}
+
+/**
+ * Undo: a new row from the held values (PR-02's writer), its files renamed to the new id so
+ * every later reader finds them by id. The old id stays protected from the sweep, and the new
+ * one is protected too, until the rename and the row's paths have both landed: a sync settling
+ * in between would otherwise find a removed row naming the files and delete them. Returns the
+ * new id.
+ */
+export async function restoreRemovedPhoneClip(id: string, held: HeldEventLink, now?: Date): Promise<string> {
+  let newId: string | null = null;
+  try {
+    newId = await undoRemoveEventLink(held, now);
+    copying.add(newId);
+    const oldVideo = clipFile(id);
+    const oldThumb = clipThumbFile(id);
+    const hasVideo = oldVideo.exists;
+    const hasThumb = oldThumb.exists;
+    // The row names the files where they are BEFORE the rename, so a sweep reading it mid-way
+    // keeps them by path; a rename that fails then leaves a row that still names them.
+    await getDb().runAsync(
+      'UPDATE event_links SET local_uri = ?, thumb_local_uri = ? WHERE id = ?',
+      [hasVideo ? oldVideo.uri : null, hasThumb ? oldThumb.uri : null, newId],
+    );
+    try {
+      const video = clipFile(newId);
+      const thumb = clipThumbFile(newId);
+      if (hasVideo) oldVideo.move(video);
+      if (hasThumb) oldThumb.move(thumb);
+      const side = readSidecar(id);
+      if (side) sidecarFile(newId).write(JSON.stringify({ ...side, id: newId }));
+      deleteQuietly(sidecarFile(id));
+      await getDb().runAsync(
+        'UPDATE event_links SET local_uri = ?, thumb_local_uri = ? WHERE id = ?',
+        [hasVideo ? video.uri : null, hasThumb ? thumb.uri : null, newId],
+      );
+    } catch (e) {
+      console.warn('[clips] restore rename failed; the row keeps the old names:', e instanceof Error ? e.message : e);
+    }
+    return newId;
+  } catch (e) {
+    // The Undo itself failed (the log is gone): the removal stands, so its files go now.
+    if (newId === null) discardRemovedPhoneClip(id);
+    throw e;
+  } finally {
+    awaitingUndo.delete(id);
+    if (newId) copying.delete(newId);
+  }
+}
+
+// ── Sign-out, deletion and the hold (C2, T-12) ──────────────────────────────
+
+/** Delete every clip and thumbnail, the folder and its owner marker. Never throws. */
+export async function purgePhoneClipFiles(): Promise<void> {
+  try {
+    const dir = clipsDirectory();
+    if (dir.exists) dir.delete();
+  } catch (e) {
+    console.warn('[clips] folder purge failed, removing file by file:', e instanceof Error ? e.message : e);
+    for (const f of listClipFiles()) deleteQuietly(f.file);
+    deleteQuietly(new File(clipsDirectory(), OWNER_FILE));
+  }
+}
+
+export type ClipWipe = { kind: 'purge' } | { kind: 'hold'; userId: string | null };
+
+/**
+ * The sign-out wipe's clip step (lib/session.ts). `purge` for a chosen sign-out and an account
+ * deletion: the files, the folder and this install's holder id go. `hold` for a sign-out the
+ * owner did not choose: the files stay, marked as the leaving account's, and its holder id
+ * stays so its rows re-attach.
+ *
+ * Whose files they are comes from the caller's user id, else from the folder's own marker (a
+ * second SIGNED_OUT can arrive after the store's session was already cleared, as the recovery
+ * reconcile does). A hold that names an account other than the marker's, or that can name no
+ * account at all, purges: a folder that cannot say whose it is never stays. Privacy does not
+ * rest on the hold being right: the next sign-in's settle step purges for any other account.
+ * Never throws.
+ */
+export async function applyClipWipe(wipe: ClipWipe): Promise<void> {
+  if (wipe.kind === 'hold') {
+    const files = listClipFiles();
+    if (files.length === 0) return;
+    const { record: owner } = readOwner();
+    const mismatch = wipe.userId !== null && owner !== null && owner.userId !== wipe.userId;
+    const holdFor = mismatch ? null : (wipe.userId ?? owner?.userId ?? null);
+    if (holdFor) {
+      try {
+        writeOwner({ userId: holdFor, held: true });
+        return;
+      } catch (e) {
+        console.warn('[clips] could not mark the hold, purging:', e instanceof Error ? e.message : e);
+      }
+    }
+  }
+  await purgePhoneClipFiles();
+  // A real sign-out purge: nothing of this account is being copied or awaiting an Undo any more.
+  copying.clear();
+  awaitingUndo.clear();
+  try {
+    await forgetClipHolder();
+  } catch (e) {
+    console.warn('[clips] holder id clear failed:', e instanceof Error ? e.message : e);
+  }
+}
+
+/**
+ * How many clips a chosen sign-out would delete, for the second-stage alert (criterion 17).
+ * Every video in the folder, less those a row proves are removed (awaiting the sweep) and
+ * those inside an Undo window, so a held clip with no row yet still counts. Errs loud: a
+ * read that fails counts every video file, and a folder that cannot be listed counts one.
+ */
+export async function countPhoneClipsKept(): Promise<number> {
+  let videos: { id: string; name: string }[];
+  try {
+    const dir = clipsDirectory();
+    if (!dir.exists) return 0;
+    videos = listClipFiles(true).filter((f) => f.video && !f.part).map((f) => ({ id: f.id, name: f.file.name }));
+  } catch {
+    return 1;
+  }
+  if (videos.length === 0) return 0;
+  try {
+    // The sweep's own test: a file goes only when its row is removed AND no live row names it
+    // (a restored clip whose rename failed keeps the old name on its new row).
+    const rows = await getDb().getAllAsync<{ id: string; gone: number; local_uri: string | null }>(
+      `SELECT el.id AS id, el.local_uri AS local_uri,
+              CASE WHEN el.deleted_at IS NOT NULL OR e.deleted_at IS NOT NULL THEN 1 ELSE 0 END AS gone
+         FROM event_links el LEFT JOIN events e ON e.id = el.event_id
+        WHERE el.source = 'device'`,
+    );
+    const goneIds = new Set(rows.filter((r) => r.gone === 1).map((r) => r.id));
+    const namedLive = new Set(
+      rows.filter((r) => r.gone === 0 && r.local_uri).map((r) => r.local_uri!.slice(r.local_uri!.lastIndexOf('/') + 1)),
+    );
+    return videos.filter((v) => namedLive.has(v.name) || (!goneIds.has(v.id) && !awaitingUndo.has(v.id))).length;
+  } catch (e) {
+    console.warn('[clips] count read failed, counting every file:', e instanceof Error ? e.message : e);
+    return videos.length;
+  }
+}
+
+// ── After each pull: owner, re-attach, end the hold, sweep ──────────────────
+
+/**
+ * Run after each hydration (lib/sync.ts), with whether its `event_links` pull READ.
+ *
+ * 1. A folder marked as another account's, or unmarked beside files, is purged (C2).
+ * 2. This account's rows held by this install (its holder id) point at their files as they
+ *    are now: a row with no path gets one (a hold ending), and a row whose stored path names
+ *    the app container as it was (iOS moves it on an app update or a restore) is re-pointed.
+ *    Local columns only: nothing is re-queued.
+ * 3. A hold ends once the pull has read.
+ * 4. Outside a hold, a clip no row names is rebuilt from its sidecar when its log is here and
+ *    live (a marker the wipe took before it was pushed), kept while its log has not arrived,
+ *    and deleted otherwise; during a hold, only files a row proves are not live go. A file being copied, or inside its Undo window, stays.
+ *    A row whose log is not on this phone yet keeps its file (an events pull that failed is
+ *    not a removal).
+ */
+export async function settlePhoneClips(
+  userId: string,
+  linksPulled: boolean,
+  stale: () => boolean = () => false,
+): Promise<void> {
+  // FR-9: a sign-out landing mid-settle empties the rows this reads, and an emptied table reads
+  // as "no row names these files". Every write and delete below re-checks the epoch first, so a
+  // settle overtaken by a wipe deletes nothing (the wipe's own clip step decides instead).
+  if (stale()) return;
+  const files = listClipFiles();
+  const { record: owner, unreadable } = readOwner();
+  // A marker that cannot be read is not evidence of another account: wait for a later pull.
+  if (unreadable) return;
+  if (files.length === 0) {
+    if (owner?.held && linksPulled && owner.userId === userId && !stale()) writeOwner({ userId, held: false });
+    return;
+  }
+  if (!owner || owner.userId !== userId) {
+    if (stale()) return;
+    await purgePhoneClipFiles();
+    await forgetOtherAccountsHolder(userId);
+    return;
+  }
+  const db = getDb();
+  let rebuilt = false;
+  const holder = await existingHolderIdFor(userId);
+  // A keychain that cannot be read leaves this account's clips unclaimable for now: end
+  // nothing and delete nothing until a pull that can read it (the hold stays as it is).
+  if (!holder.readable) return;
+  const holderId = holder.id;
+  if (holderId) {
+    const ids = [...new Set(files.filter((f) => f.video && !f.part).map((f) => f.id))];
+    for (const id of ids) {
+      if (stale()) return;
+      const thumb = clipThumbFile(id);
+      await db.runAsync(
+        `UPDATE event_links SET local_uri = ?, thumb_local_uri = ?
+          WHERE id = ? AND source = 'device' AND holder_id = ?
+            AND (local_uri IS NULL OR local_uri <> ? OR thumb_local_uri IS NOT ?)`,
+        [clipFile(id).uri, thumb.exists ? thumb.uri : null, id, holderId,
+         clipFile(id).uri, thumb.exists ? thumb.uri : null],
+      );
+    }
+  }
+  if (stale()) return;
+  const held = owner.held && !linksPulled;
+  if (owner.held && linksPulled) writeOwner({ userId, held: false });
+
+  // Every device row on this phone: removed (the item, or its log here and removed: the live
+  // predicate's two halves, lib/liveClips.ts), and the file names a live row points at (a
+  // restored clip whose rename failed keeps its old names). A row whose log has not arrived
+  // proves nothing.
+  const rows = await db.getAllAsync<{ id: string; gone: number; local_uri: string | null; thumb_local_uri: string | null }>(
+    `SELECT el.id AS id,
+            CASE WHEN el.deleted_at IS NOT NULL OR e.deleted_at IS NOT NULL THEN 1 ELSE 0 END AS gone,
+            el.local_uri AS local_uri, el.thumb_local_uri AS thumb_local_uri
+       FROM event_links el LEFT JOIN events e ON e.id = el.event_id
+      WHERE el.source = 'device'`,
+  );
+  const byId = new Map(rows.map((r) => [r.id, r.gone === 1]));
+  const namedByLiveRow = new Set<string>();
+  for (const r of rows) {
+    if (r.gone === 1) continue;
+    for (const uri of [r.local_uri, r.thumb_local_uri]) {
+      if (uri) namedByLiveRow.add(uri.slice(uri.lastIndexOf('/') + 1));
+    }
+  }
+  const groups = new Map<string, typeof files>();
+  for (const f of files) groups.set(f.id, [...(groups.get(f.id) ?? []), f]);
+
+  for (const [id, group] of groups) {
+    if (stale()) return;
+    if (copying.has(id) || awaitingUndo.has(id)) continue;
+    const gone = byId.get(id);
+    if (gone !== undefined) {
+      // Named by its own row: the row decides, file by file, unless a live row names it.
+      if (gone) for (const f of group) if (!namedByLiveRow.has(f.file.name)) deleteQuietly(f.file);
+      continue;
+    }
+    if (group.some((f) => namedByLiveRow.has(f.file.name))) continue;
+    if (held) continue; // a held file waits for this account's rows to come back down
+    // No row names it. A finished copy carries its sidecar: rebuild the marker the wipe took
+    // (C2), drop it when its log is here and removed, keep it while its log has not arrived.
+    const video = group.find((f) => f.video && !f.part);
+    const side = video ? readSidecar(id) : null;
+    if (side && holderId && side.holder_id === holderId) {
+      const log = await db.getFirstAsync<{ pet_id: string; deleted_at: string | null }>(
+        'SELECT pet_id, deleted_at FROM events WHERE id = ?',
+        [side.event_id],
+      );
+      if (!log) continue;
+      if (log.deleted_at === null) {
+        if (stale()) return;
+        const thumb = clipThumbFile(id);
+        const at = new Date().toISOString();
+        await db.runAsync(
+          `INSERT OR IGNORE INTO event_links (id, event_id, pet_id, source, kind, duration_s, device_kind, holder_id,
+                                              local_uri, thumb_local_uri, created_at, updated_at, synced)
+           VALUES (?, ?, ?, 'device', 'video', ?, ?, ?, ?, ?, ?, ?, 0)`,
+          // The LOG's pet (BKL-3, and 132's guard): a log moved to another pet carries its clip.
+          [id, side.event_id, log.pet_id, side.duration_s, side.device_kind, side.holder_id,
+           clipFile(id).uri, thumb.exists ? thumb.uri : null, side.created_at, at],
+        );
+        rebuilt = true;
+        continue;
+      }
+    }
+    for (const f of group) deleteQuietly(f.file);
+  }
+  if (rebuilt) pushEventLinks();
+}

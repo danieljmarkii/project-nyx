@@ -304,7 +304,10 @@ const WRITE_PATH: Record<string, { helpers: readonly string[]; why: string }> = 
     // which copies the reads and records what the phone said (Engines v3 PR-28b).
     // purgeRemovedAttachment / markAttachmentSyncedIfLive: the photo queue's drain
     // deletes a removed log's photo and marks a pushed one only while its log is live (CUL-639).
-    helpers: ['onFloorLanded', 'purgeRemovedAttachment', 'markAttachmentSyncedIfLive'],
+    // settlePhoneClips (Links PR-13, CUL-3222): after each pull, the hydration settles the clip
+    // files under the rows it just wrote (purge for another account, re-attach, the sweep).
+    // Required lazily there, so the clip writers stay out of every importer's closure.
+    helpers: ['onFloorLanded', 'purgeRemovedAttachment', 'markAttachmentSyncedIfLive', 'settlePhoneClips'],
     why: 'the queue drains and the hydration mirror \u2014 this IS the durable-write layer',
   },
   'lib/weight.ts': {

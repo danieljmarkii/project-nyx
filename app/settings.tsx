@@ -29,7 +29,9 @@ import {
   DISCLAIMER_URL,
   LEGAL_LINKS_ENABLED,
 } from '../constants/links';
-import { flushForSignOut, unsentSignOutWarning } from '../lib/session';
+import {
+  confirmClipLossForNextSignOut, flushForSignOut, unsentSignOutWarning, withdrawClipLossConfirmation,
+} from '../lib/session';
 import { usePetStore } from '../store/petStore';
 import { useAuthStore } from '../store/authStore';
 import { useBetaShelf } from '../hooks/useBetaShelf';
@@ -154,12 +156,14 @@ export default function SettingsScreen() {
       if (error) {
         useAuthStore.getState().setDeliberateSignOut(false);
         useKeepLossStore.getState().consumeAccepted();
+        withdrawClipLossConfirmation();
         console.warn('[Settings] sign out failed:', error.message);
         Alert.alert("Couldn't sign out", 'Check your connection and try again.');
       }
     } catch (e) {
       useAuthStore.getState().setDeliberateSignOut(false);
       useKeepLossStore.getState().consumeAccepted();
+      withdrawClipLossConfirmation();
       console.warn('[Settings] sign out threw:', e);
       Alert.alert("Couldn't sign out", 'Check your connection and try again.');
     }
@@ -181,8 +185,13 @@ export default function SettingsScreen() {
         onPress: async () => {
           setSigningOut(true);
           let warning: ReturnType<typeof unsentSignOutWarning> = null;
+          // Links PR-13 (criterion 17): the phone clips are purged only when the count was
+          // read, so the owner was told (or there was nothing to tell). A drain that threw read
+          // no count: that sign-out holds the clips for this account instead.
+          let counted = false;
           try {
             warning = unsentSignOutWarning(await flushForSignOut());
+            counted = true;
           } catch (e) {
             // flushForSignOut is best-effort by construction, but a throw here must
             // never trap the owner in the app — fall through and sign out.
@@ -191,6 +200,7 @@ export default function SettingsScreen() {
             setSigningOut(false);
           }
           if (!warning) {
+            if (counted) confirmClipLossForNextSignOut();
             await doSignOut();
             return;
           }
@@ -202,6 +212,7 @@ export default function SettingsScreen() {
               // The owner was told and chose: the SIGNED_OUT handler says nothing more (CUL-2573).
               onPress: () => {
                 useKeepLossStore.getState().acceptNextSignOut();
+                confirmClipLossForNextSignOut();
                 void doSignOut();
               },
             },

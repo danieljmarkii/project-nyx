@@ -21,7 +21,8 @@ const mockEngine = {
   afterExec: null as Hook | null,
 };
 
-jest.mock('./transientFiles', () => ({ clearTransientFiles: () => undefined }));
+// Links PR-13: no path here is a phone clip, so the row wipe deletes every one it names.
+jest.mock('./transientFiles', () => ({ clearTransientFiles: () => undefined, isPhoneClipUri: () => false }));
 const mockDeletedFiles: string[] = [];
 jest.mock('expo-file-system', () => ({
   File: class {
