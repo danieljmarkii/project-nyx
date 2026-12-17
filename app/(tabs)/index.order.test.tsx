@@ -43,6 +43,9 @@ jest.mock('../../components/home/CrossPetSafetyBanner', () => ({
 }));
 // Engines v3 PR-36: the follow-up line is dark behind EN-14 and has its own suite.
 jest.mock('../../components/home/FollowUpLine', () => ({ FollowUpLine: () => null }));
+// Links PR-15 (CUL-3224): the copied-link offer, after the Signal (P3; never above a safety
+// or concern card) and before the context strips.
+jest.mock('../../components/home/CopiedLinkOffer', () => ({ CopiedLinkOfferSlot: marker('copied-link-offer') }));
 jest.mock('../../components/home/SignalZone', () => ({ SignalZone: marker('signal') }));
 jest.mock('../../components/vetvisits/AppointmentStrip', () => ({
   AppointmentStrip: marker('appointment'),
@@ -135,6 +138,8 @@ describe('AC 3 — the appointment strip sits under the Signal, in the context r
       'cross-pet-safety',
       // This pet's Signal: every safety and intake card lives in here.
       'signal',
+      // Links PR-15: a copied link, offered after every safety and concern card.
+      'copied-link-offer',
       // CUL-903 — context, never an insight.
       'appointment',
       'trial',
@@ -200,7 +205,7 @@ describe('Principle 3 at regular — the Signal leads the first column', () => {
           .map((n: ReactTestInstance) => (n.props.testID as string).slice(5)),
       ),
     ];
-    expect(column('home-column-lead')).toEqual(['cross-pet-safety', 'signal', 'appointment', 'trial']);
+    expect(column('home-column-lead')).toEqual(['cross-pet-safety', 'signal', 'copied-link-offer', 'appointment', 'trial']);
     expect(column('home-column-today')).toEqual(['today-v2', 'coverage-door']);
 
     // The first column is the first child of the split, so it is read first and sits left.

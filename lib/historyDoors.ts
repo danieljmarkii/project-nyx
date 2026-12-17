@@ -58,7 +58,8 @@ export type HistoryDoorId =
   | 'medication-course'
   | 'rundown'
   | 'food-mixed-bowls'
-  | 'visit-clips';
+  | 'visit-clips'
+  | 'add-link-older';
 
 export const HISTORY_DOORS: readonly HistoryDoor[] = [
   {
@@ -152,6 +153,18 @@ export const HISTORY_DOORS: readonly HistoryDoor[] = [
     lands:
       'With a video or link, All time, on the booking\'s pet (switched once per tap, as the widget\'s is). ' +
       'The block counts items (*All 14*); the filter counts logs, so the two may differ (spec §6\'s two counts)',
+    frozen: false,
+  },
+  {
+    id: 'add-link-older',
+    // *Add to which log?*'s *Older logs* (Links PR-15, CUL-3224; spec
+    // docs/nyx-links-requirements.md §3.3): a log older than the sheet's 7 days.
+    senders: ['app/add-link.tsx'],
+    builder: { file: 'lib/linkTargets.ts', fn: 'olderLogsHistoryHref' },
+    sends: '`pet` (the SHEET\'s pet), `ts`',
+    lands:
+      'History as the owner left its type and window, on the sheet\'s pet (switched once per tap, as the widget\'s is). ' +
+      'The owner opens the log and adds the link with the record\'s own door',
     frozen: false,
   },
 ];

@@ -19,6 +19,8 @@ const marker = (name: string) => {
 };
 const mockZoneProps: { current: Record<string, unknown> | null } = { current: null };
 // Engines v3 PR-36: the follow-up line is dark behind EN-14 and has its own suite.
+// Links PR-15: the copied-link offer has its own suite (CopiedLinkOffer.test.tsx).
+jest.mock('../../components/home/CopiedLinkOffer', () => ({ CopiedLinkOfferSlot: () => null }));
 jest.mock('../../components/home/FollowUpLine', () => ({ FollowUpLine: () => null }));
 jest.mock('../../components/home/SignalZone', () => ({
   SignalZone: (props: Record<string, unknown>) => {

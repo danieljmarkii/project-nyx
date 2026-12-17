@@ -34,6 +34,7 @@ import HistoryTab from './history';
 import { resolveTapThrough, type AskHistoryReach } from '../../lib/ask';
 import { historyDayHref } from '../../lib/historyDateFilter';
 import { historyHref, rundownHistoryHref, visitClipsHistoryHref, HISTORY_DOORS, type HistoryDoorId } from '../../lib/historyDoors';
+import { olderLogsHistoryHref } from '../../lib/linkTargets';
 import { lookMoreTodayHref } from '../../lib/lookCard';
 import { noticedCardHref } from '../../lib/lookPatterns';
 import { clearSpentTaps } from '../../lib/spentTaps';
@@ -151,6 +152,13 @@ const CASES: DoorCase[] = [
     name: 'the visit block\'s All N, for a booking on a pet that is not on screen (Links PR-10)',
     params: visitClipsHistoryHref(mochi.id, 7).params,
     lands: { filter: { kind: 'linked' }, window: ALL_TIME, landedDay: null },
+    pet: mochi.id,
+  },
+  {
+    door: 'add-link-older',
+    name: 'Add to which log?\'s Older logs, on a pet that is not on screen (Links PR-15): the scope as the owner left it',
+    params: olderLogsHistoryHref(mochi.id, 7).params,
+    lands: null,
     pet: mochi.id,
   },
 ];

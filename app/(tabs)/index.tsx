@@ -14,6 +14,7 @@ import { PullToRefreshSky } from '../../components/home/PullToRefreshSky';
 import { CrossPetSafetyBanner } from '../../components/home/CrossPetSafetyBanner';
 import { SignalZone } from '../../components/home/SignalZone';
 import { FollowUpLine } from '../../components/home/FollowUpLine';
+import { CopiedLinkOfferSlot } from '../../components/home/CopiedLinkOffer';
 import { TrialStrip } from '../../components/home/TrialStrip';
 import { AppointmentStrip } from '../../components/vetvisits/AppointmentStrip';
 import { LookExits, exitVisibility, lookRectInPage, type LayoutBox } from '../../components/home/LookExits';
@@ -308,6 +309,9 @@ export default function HomeScreen() {
           is due: one navigation line under the Signal, never a card or a control (C-33).
           Dark behind engines_v3_en14. */}
       <FollowUpLine />
+      {/* Links PR-15 (CUL-3224, D-V2): a copied link, offered after the Signal so it is never
+          above a safety or concern card (P3). Dark behind `links`; it writes nothing. */}
+      <CopiedLinkOfferSlot />
       {/* B-417 §4.2 — a running trial gets a compact strip here, BELOW Signal
           and ABOVE Today. Deliberate: Principle 3 says safety insights always
           lead, and a trial is context, not an insight. `resolveTrialStrip`

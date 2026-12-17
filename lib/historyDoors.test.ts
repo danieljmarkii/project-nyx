@@ -21,6 +21,7 @@ import { resolveTapThrough, type AskHistoryReach } from './ask';
 import { historyDayHref } from './historyDateFilter';
 import { historyDoorRequestOf, type HistoryDoorParams } from './historyDoorParams';
 import { HISTORY_DOORS, historyHref, rundownHistoryHref, visitClipsHistoryHref, type HistoryDoorId } from './historyDoors';
+import { olderLogsHistoryHref } from './linkTargets';
 import { lookMoreTodayHref } from './lookCard';
 import { noticedCardHref } from './lookPatterns';
 import type { HistoryDoorRequest } from '../store/historyScopeStore';
@@ -129,6 +130,13 @@ const CASES: Record<HistoryDoorId, Case[]> = {
       name: 'visitClipsHistoryHref, as the visit block\'s All N calls it with the booking\'s pet',
       params: paramsOf(visitClipsHistoryHref('pet-biscuit', NOW)),
       lands: { filter: { kind: 'linked' }, window: ALL },
+    },
+  ],
+  'add-link-older': [
+    {
+      name: 'olderLogsHistoryHref, as Add to which log? calls it with the sheet\'s pet: History as the owner left it',
+      params: paramsOf(olderLogsHistoryHref('pet-biscuit', NOW)),
+      lands: null,
     },
   ],
 
