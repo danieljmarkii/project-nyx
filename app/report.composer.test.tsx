@@ -67,6 +67,10 @@ jest.mock('../components/report/ReportComposer', () => {
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { generateVetReport, type VetReport } from '../lib/pdf';
 import ReportScreen from './report';
+import { pinSuiteClock } from '../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 const mockedGenerate = generateVetReport as jest.Mock;
 const report: VetReport = {

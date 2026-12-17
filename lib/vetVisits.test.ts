@@ -25,6 +25,10 @@ import {
   type LocalVetVisit,
   type VisitLinks,
 } from './vetVisits';
+import { pinSuiteClock } from '../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 // CUL-900 VV-2 — the companion's model layer.
 //

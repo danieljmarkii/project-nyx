@@ -24,6 +24,10 @@ jest.mock('../../lib/vetCalls', () => ({
 }));
 
 import { CallAnswers, NOT_YET_CALL_LINE } from './CallAnswers';
+import { pinSuiteClock } from '../../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 const called = {
   callTier: true,

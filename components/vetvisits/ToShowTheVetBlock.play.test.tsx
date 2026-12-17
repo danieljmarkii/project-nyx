@@ -42,6 +42,10 @@ jest.mock('expo-video', () => {
 
 import { usePetStore } from '../../store/petStore';
 import { ToShowTheVetBlock } from './ToShowTheVetBlock';
+import { pinSuiteClock } from '../../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 const MINE = '8ba2548d-25b7-4761-9f93-1720ca5a73ad';
 const at = (d: number, h = 9) => new Date(2026, 11, d, h, 0).toISOString();

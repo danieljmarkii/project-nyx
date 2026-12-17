@@ -26,6 +26,10 @@ jest.mock('../../lib/visitClips', () => ({
 
 import { BookedFace, type BookedFaceProps } from './BookedFace';
 import { ToShowTheVetBlock } from './ToShowTheVetBlock';
+import { pinSuiteClock } from '../../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 const DRIVE = 'https://drive.google.com/file/d/abc/view';
 const at = (d: number, h = 9) => new Date(2026, 11, d, h, 0).toISOString();

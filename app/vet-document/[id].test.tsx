@@ -84,6 +84,10 @@ jest.mock('../../lib/supabase', () => ({ supabase: { from: jest.fn(), storage: {
 import VetDocumentDetailScreen from './[id]';
 import { buildVetDocumentDetail, type VetDocumentPageRow } from '../../lib/vetDocumentDetail';
 import { fileSourceHref } from '../../lib/visitSummary';
+import { pinSuiteClock } from '../../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 function row(id: string, createdAt: string, cached = true): VetDocumentPageRow {
   return {

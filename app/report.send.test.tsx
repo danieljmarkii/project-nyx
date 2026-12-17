@@ -104,6 +104,10 @@ import { fetchComposerOpen } from '../lib/reportComposerApi';
 import { SEND_READ_TIMEOUT_MS } from '../lib/reportComposer';
 import { emailReport, keepShown, shareReport } from '../lib/reportSendActions';
 import ReportScreen from './report';
+import { pinSuiteClock } from '../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 const mockedGenerate = generateVetReport as jest.Mock;
 const mockedOpen = fetchComposerOpen as jest.Mock;

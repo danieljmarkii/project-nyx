@@ -19,6 +19,10 @@ import {
   type VisitLinks,
 } from '../../lib/vetVisits';
 import type { DateOnlyItem } from '../../lib/historyDays';
+import { pinSuiteClock } from '../../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 const NOW = new Date(2026, 10, 14, 12, 0, 0);
 
