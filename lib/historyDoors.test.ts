@@ -20,7 +20,7 @@ import * as path from 'path';
 import { resolveTapThrough, type AskHistoryReach } from './ask';
 import { historyDayHref } from './historyDateFilter';
 import { historyDoorRequestOf, type HistoryDoorParams } from './historyDoorParams';
-import { HISTORY_DOORS, historyHref, rundownHistoryHref, type HistoryDoorId } from './historyDoors';
+import { HISTORY_DOORS, historyHref, rundownHistoryHref, visitClipsHistoryHref, type HistoryDoorId } from './historyDoors';
 import { lookMoreTodayHref } from './lookCard';
 import { noticedCardHref } from './lookPatterns';
 import type { HistoryDoorRequest } from '../store/historyScopeStore';
@@ -122,6 +122,13 @@ const CASES: Record<HistoryDoorId, Case[]> = {
       name: 'historyDayHref, as `app/food/[id].tsx` calls it with a line\'s newest local day',
       params: paramsOf(historyDayHref('2026-10-22', NOW)),
       lands: { filter: ALL, window: ALL, landOn: '2026-10-22' },
+    },
+  ],
+  'visit-clips': [
+    {
+      name: 'visitClipsHistoryHref, as the visit block\'s All N calls it with the booking\'s pet',
+      params: paramsOf(visitClipsHistoryHref('pet-biscuit', NOW)),
+      lands: { filter: { kind: 'linked' }, window: ALL },
     },
   ],
   rundown: [

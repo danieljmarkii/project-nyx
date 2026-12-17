@@ -64,7 +64,6 @@ import {
 import { historyDateFormatFor } from './historyDateFormat';
 import type { PinnedRecordData } from './historyWindowFacts';
 import { recordMonth } from './recordDates';
-import { LINKS_SECTION, WITH_LINK_LABEL } from './historyLinksFilter';
 
 // ── The words ─────────────────────────────────────────────────────────────────────
 // HV-12's copy pass (CUL-1169), gathered here so a later pass edits one place.
@@ -79,6 +78,14 @@ export const WINDOW_PILL_PREFIX = 'Date range';
 /** The type sheet's two section labels (§3.8): what the rows under each hold, in the
  *  owner's words. */
 export const RECORD_HOLDS_SECTION = 'Photos and notes';
+/** The same heading while `links` is on (Links PR-10; panel 2, P5-F13): it holds the
+ *  *With a video or link* row too. */
+export const LINKS_SECTION = 'Photos, notes and links';
+
+/** *With a video or link* (Links PR-10; spec docs/nyx-links-requirements.md §2.3 (B)): the
+ *  sheet's row and the pill's name for the filter, the words the add toast points at. Here,
+ *  not in the reader (`lib/historyLinksFilter.ts`), so the words never load the SQL. */
+export const WITH_LINK_LABEL = 'With a video or link';
 export const DAILY_LOOK_SECTION = 'The daily look';
 
 /** The filters that are not a single event type, in the pill's and the sheet's words. */
@@ -229,8 +236,8 @@ export function searchInFilterMissOf(
         : filter.kind === 'linked'
           ? { title: `Nothing with a video or link mentions ${quoted}`, what: 'what has a video or link' }
           : filter.kind === 'noticed'
-          ? { title: `Nothing you noticed mentions ${quoted}`, what: 'what you noticed' }
-          : { title: `No ${filterNoun(filter, 2)} mention ${quoted}`, what: filterNoun(filter, 2) };
+            ? { title: `Nothing you noticed mentions ${quoted}`, what: 'what you noticed' }
+            : { title: `No ${filterNoun(filter, 2)} mention ${quoted}`, what: filterNoun(filter, 2) };
   return { title: looked.title, body: `The ${label} filter is on, so this search looked only at ${looked.what}.` };
 }
 

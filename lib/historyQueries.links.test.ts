@@ -30,7 +30,8 @@ jest.mock('expo-sqlite', () => ({
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
 import { dayFactsOn, windowTotalOf, type DayRange, type HistoryFilter } from './historyDays';
-import { readDayPage, readHistoryFacts, type DayPage, type DayPageScope } from './historyQueries';
+import { readDayPage, readHistoryFacts, readWholeDays, type DayPage, type DayPageScope } from './historyQueries';
+import { historyNodesByDay, visibleNodesOf } from './historyScreen';
 import { toLocalDayKey } from './utils';
 
 const PET = 'pet-1';
@@ -206,5 +207,85 @@ describe('the record\'s first linked day, and search', () => {
     expect(found).toEqual([]);
     // Search still runs inside the filter: a type label finds the linked cough.
     expect(idsOf(await allPages(scopeOf(LINKED, 'Cough')))).toEqual(['cough-two']);
+  });
+});
+
+// ── The whole path: real SQL, the whole days, the shared pipeline, the filter hiding ───────
+// What the list draws, from the same calls `HistoryList` makes: the page decides which rows
+// show, `readWholeDays` reads their whole days, `historyNodesByDay` builds the nodes over the
+// whole day, and `visibleNodesOf` hides what the page did not show.
+
+function insertFood(id: string, brand: string, foodType: string) {
+  mockRaw
+    .prepare(`INSERT INTO food_items_cache (id, brand, product_name, format, food_type) VALUES (?, ?, 'PR', 'dry_kibble', ?)`)
+    .run(id, brand, foodType);
+}
+
+function insertMeal(id: string, at: Date, foodId: string, rating: string | null = null) {
+  insertEvent(id, at, 'meal');
+  mockRaw
+    .prepare(`INSERT INTO meals (id, event_id, pet_id, food_item_id, intake_rating) VALUES (?, ?, ?, ?, ?)`)
+    .run(`meal-${id}`, id, PET, foodId, rating);
+}
+
+async function drawn(filter: HistoryFilter, linksOn: boolean): Promise<Record<string, string[]>> {
+  const shown = (await allPages(scopeOf(filter))).flatMap((p) => p.days);
+  const whole = await readWholeDays(PET, shown.map((d) => d.day));
+  const byDay = historyNodesByDay({
+    days: whole,
+    reads: { analysis: new Map(), answered: new Set(), working: new Set(), linksOn },
+    timing: { feedings: [], freeFedSpans: [], onsets: [] },
+  });
+  const out: Record<string, string[]> = {};
+  for (const d of shown) {
+    out[d.day] = visibleNodesOf(byDay.get(d.day) ?? [], new Set(d.rows.map((r) => r.id))).map((n) =>
+      n.kind === 'compact' ? `run(${n.ids.join(',')})` : n.id,
+    );
+  }
+  return out;
+}
+
+describe('the drawn day: a linked meal never folds, from the read to the row', () => {
+  beforeEach(() => {
+    insertFood('rc', 'Royal Canin', 'meal');
+    insertFood('tr', 'Greenies', 'treat');
+    // Day 10: four meals of one product, the third linked (twice, one removed); then a refusal.
+    insertMeal('a', localAt(10, 7), 'rc');
+    insertMeal('b', localAt(10, 8), 'rc');
+    insertMeal('x', localAt(10, 9), 'rc');
+    insertItem('ix1', 'x');
+    insertItem('ix2', 'x', { removed: true });
+    insertMeal('c', localAt(10, 10), 'rc');
+    insertMeal('d', localAt(10, 11), 'rc');
+    insertMeal('ref', localAt(10, 12), 'rc', 'none');
+    // Day 11: three treats, the middle one with a phone clip.
+    insertMeal('t1', localAt(11, 7), 'tr');
+    insertMeal('t2', localAt(11, 8), 'tr');
+    insertItem('it2', 't2', { source: 'device' });
+    insertMeal('t3', localAt(11, 9), 'tr');
+    // Day 12: a meal whose only item was removed folds like any other.
+    insertMeal('g1', localAt(12, 7), 'rc');
+    insertMeal('g2', localAt(12, 8), 'rc');
+    insertItem('ig', 'g2', { removed: true });
+  });
+
+  const day = (n: number) => dayOf(localAt(n, 12));
+
+  it('links on, All types: the linked meal and treat stand alone, the rest fold as before', async () => {
+    const out = await drawn(ALL, true);
+    expect(out[day(10)]).toEqual(['run(a,b)', 'x', 'run(c,d)', 'ref']);
+    expect(out[day(11)]).toEqual(['t1', 't2', 't3']);
+    expect(out[day(12)]).toEqual(['run(g1,g2)']);
+  });
+
+  it('links on, With a video or link: only the linked logs, each on its own row', async () => {
+    const out = await drawn(LINKED, true);
+    expect(out).toEqual({ [day(10)]: ['x'], [day(11)]: ['t2'] });
+  });
+
+  it('links off: every day folds exactly as it did before the feature', async () => {
+    const out = await drawn(ALL, false);
+    expect(out[day(10)]).toEqual(['run(a,b,x,c,d)', 'ref']);
+    expect(out[day(11)]).toEqual(['run(t1,t2,t3)']);
   });
 });

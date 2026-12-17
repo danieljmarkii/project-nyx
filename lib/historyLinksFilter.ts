@@ -1,9 +1,10 @@
 // History's *With a video or link* (Links PR-10, CUL-3191; spec docs/nyx-links-requirements.md
 // §2.3 (B), criterion 12; mock round 3, Retrieval B).
 //
-// One of the two readers §6 sanctions (the other is the visit block's All N), named in
-// `guards/eventLinksReaders.test.ts`. It reads through `lib/liveClips.ts` and nothing else of
-// the links module, and never names the table itself: the join and the predicate are the
+// One of the two readers §6 sanctions (the other is the visit block's All N,
+// `lib/visitClips.ts`); Links PR-04's reader guard names it by path when it lands. It reads
+// through `lib/liveClips.ts` and nothing else of the links module, and never names the table
+// (`event_links`) itself (`lib/historyLinksFilter.test.ts` checks both today): the join and the predicate are the
 // reader's, so an item is live here exactly when it is live on the record and the visit page.
 //
 // ── WHAT IT COUNTS: LOGS ───────────────────────────────────────────────────────────
@@ -28,13 +29,3 @@ export const LINKED_JOIN = `LEFT JOIN (SELECT DISTINCT el.event_id AS event_id F
 /** The log carries at least one live clip or link. */
 export const LINKED_SQL = 'lnk.event_id IS NOT NULL';
 
-/** The type sheet's row, the pill's name for the filter, and the toast's words for it
- *  (spec §2.3: *find it in History under With a video or link*). */
-export const WITH_LINK_LABEL = 'With a video or link';
-
-/** The section heading over Photographed, With a note and this row while `links` is on
- *  (panel 2, P5-F13). Flag off, the heading stays *Photos and notes*. */
-export const LINKS_SECTION = 'Photos, notes and links';
-
-/** The mark's spoken word on the day row: a yes, never a number (BRK-7). */
-export const LINKED_SPOKEN = 'with a video or link';

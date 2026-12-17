@@ -22,7 +22,9 @@ jest.mock('./sync', () => ({
 }));
 
 import {
+  LINKS_SECTION,
   RECORD_HOLDS_SECTION,
+  WITH_LINK_LABEL,
   pinnedRowViewOf,
   searchInFilterMissOf,
   typeSheetRows,
@@ -42,7 +44,6 @@ import {
   type HistoryFilter,
   type PopulationRow,
 } from './historyDays';
-import { LINKS_SECTION, WITH_LINK_LABEL } from './historyLinksFilter';
 import type { HistoryRow } from './historyQueries';
 import { historyNodesByDay, type HistoryDayTiming, type HistoryReads } from './historyScreen';
 import type { WindowFacts } from './historyWindows';
@@ -316,5 +317,34 @@ describe('3. flag off equals the feature\'s absence (C-36)', () => {
     expect(shapeOf(off)).toEqual(['run(m1,m2,m3,m4)', 'c1']);
     expect(off.every((n) => n.kind !== 'event' || !('link' in n))).toBe(true);
     expect(nodesOf(SATURDAY, { ...READS, linksOn: true })).not.toEqual(absent);
+  });
+});
+
+// ── The reader's own rule (spec §6, GAP-17) ─────────────────────────────────────
+// Until Links PR-04's reader guard lands and names this file, the rule it will hold is held
+// here: the reader reaches the links module only through `lib/liveClips.ts`, and its code
+// never names the table. Comments are blanked first, so the header's words are not a read.
+
+describe('the sanctioned reader reads through the predicate only', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const fs = require('fs') as typeof import('fs');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const path = require('path') as typeof import('path');
+  const src = fs.readFileSync(path.join(__dirname, 'historyLinksFilter.ts'), 'utf8');
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+  it('imports only lib/liveClips', () => {
+    const imports = [...code.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
+    expect(imports).toEqual(['./liveClips']);
+  });
+
+  it('never names the table in code', () => {
+    expect(/\bevent_links\b/.test(code)).toBe(false);
+    // Non-vacuity: the header does name it, so the blanking is what keeps this green.
+    expect(/\bevent_links\b/.test(src)).toBe(true);
+  });
+
+  it('the mark speaks the filter\'s own noun', () => {
+    expect(LINKED_LABEL).toBe(filterNoun({ kind: 'linked' }, 1));
   });
 });

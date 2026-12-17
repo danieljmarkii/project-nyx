@@ -94,10 +94,9 @@ export const PHOTOGRAPHED_LABEL = 'photographed';
 /** The link mark's spoken word (Links PR-10): a yes, never a number (BRK-7). Its own words
  *  here rather than imported, so the shared row never loads the links reader's module. */
 export const LINKED_LABEL = 'with a video or link';
-/** The words under a time the owner did not witness (B-010), drawn in small caps. */
 /** The link mark's size: the build-ready round's LinkMark (mock round 3, Retrieval B, 16pt). */
 const LINK_GLYPH_SIZE = 16;
-
+/** The words under a time the owner did not witness (B-010), drawn in small caps. */
 export const TIME_TAG_LABEL = { found: 'found', estimated: 'estimated' } as const;
 
 /** Where the thread runs, from the row's left edge: the frame's own figure

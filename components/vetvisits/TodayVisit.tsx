@@ -23,6 +23,7 @@ import {
 } from '../../lib/vetVisits';
 import { pendingPlanLine } from '../../lib/visitDaySave';
 import { petRundownHref, vetPageHref } from '../../lib/visitPageDoors';
+import { visitClipsHistoryHref } from '../../lib/historyDoors';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { AddQuestionSheet } from './AddQuestionSheet';
@@ -271,6 +272,8 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
     <ToShowTheVetBlock
       petId={appointment.pet_id}
       onOpenLog={(eventId) => router.push(`/event/${eventId}`)}
+      // *All N* opens History's With a video or link, on the booking's pet (Links PR-10).
+      onOpenAll={() => router.push(visitClipsHistoryHref(appointment.pet_id))}
       refreshKey={focusTick}
     />
   ) : null;
