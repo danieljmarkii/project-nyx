@@ -145,7 +145,8 @@ describe('isReadableAddress', () => {
     // The stated limit: a public name that resolves to a home address is a DNS
     // fact, not a string one, so the gate lets it through (spec §4.2).
     ['https://192.168.1.1.sslip.io/a', true],
-    // CUL-3255: the home-router endings, bare and as a subdomain.
+    // CUL-3255: the home-router endings, bare and as a subdomain. The bare
+    // three fall to the single-label rule; the subdomains pin the set entries.
     ['https://private/a', false],
     ['https://gateway/a', false],
     ['https://router/a', false],
