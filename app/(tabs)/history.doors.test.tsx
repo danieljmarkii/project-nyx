@@ -33,7 +33,7 @@ import { act, render } from '@testing-library/react-native';
 import HistoryTab from './history';
 import { resolveTapThrough, type AskHistoryReach } from '../../lib/ask';
 import { historyDayHref } from '../../lib/historyDateFilter';
-import { historyHref, rundownHistoryHref, HISTORY_DOORS, type HistoryDoorId } from '../../lib/historyDoors';
+import { historyHref, rundownHistoryHref, visitClipsHistoryHref, HISTORY_DOORS, type HistoryDoorId } from '../../lib/historyDoors';
 import { lookMoreTodayHref } from '../../lib/lookCard';
 import { noticedCardHref } from '../../lib/lookPatterns';
 import { clearSpentTaps } from '../../lib/spentTaps';
@@ -145,6 +145,13 @@ const CASES: DoorCase[] = [
     name: 'the rundown about another pet: the bare route, the scope as the owner left it',
     params: rundown(false),
     lands: null,
+  },
+  {
+    door: 'visit-clips',
+    name: 'the visit block\'s All N, for a booking on a pet that is not on screen (Links PR-10)',
+    params: visitClipsHistoryHref(mochi.id, 7).params,
+    lands: { filter: { kind: 'linked' }, window: ALL_TIME, landedDay: null },
+    pet: mochi.id,
   },
 ];
 
