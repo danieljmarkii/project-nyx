@@ -124,6 +124,7 @@ import {
   LOG_IT_NOW_HOLD_MS,
   LOG_IT_NOW_NOT_ADDED,
   LOG_IT_NOW_TOAST_AFTER_MS,
+  LOG_IT_NOW_WRITE_BOUND_MS,
   takeLogItNow,
 } from '../lib/logItNow';
 
@@ -808,6 +809,38 @@ describe('/log — Log it now: the held link goes on the new log (CUL-3247)', ()
     fireEvent.press(getByText('Log vomit'));
     await waitFor(() => expect(mockReplace).toHaveBeenCalledTimes(1));
     expect(order).toEqual(['link', 'record']);
+  });
+
+  // CUL-3252 — a local write that never answers must not hold the leave or the card, which
+  // can carry a call-today line: the flow waits the bound, then leaves, and the card rises.
+  it('a stalled link write never holds the leave or a call-today card', async () => {
+    jest.useFakeTimers();
+    try {
+      holdLogItNow({ petId: 'p1', address: DRIVE });
+      useMomentStore.setState({ visible: false, payload: null });
+      mockAddEventLink.mockImplementationOnce(() => new Promise(() => undefined));
+      const floor = {
+        eventId: 'ev-1', vomitAt: '2026-09-05T17:33:00.000Z', tier: 'call_today', self: true,
+        device: true, petId: 'p1', raised: [{ eventId: 'ev-1', tier: 'call_today' }],
+      };
+      mockInsertSimpleEvent.mockResolvedValueOnce({
+        eventId: 'ev-1', occurredAtIso: '2026-09-05T17:33:00.000Z', now: '2026-09-05T17:33:00.000Z', floor,
+      });
+      const { getByText } = render(<LogScreen />);
+      fireEvent.press(getByText('Log vomit'));
+      await act(async () => { await Promise.resolve(); });
+      expect(mockAddEventLink).toHaveBeenCalledTimes(1);
+      expect(mockBack).not.toHaveBeenCalled();
+      await act(async () => { jest.advanceTimersByTime(LOG_IT_NOW_WRITE_BOUND_MS); });
+      expect(mockBack).toHaveBeenCalledTimes(1);
+      await act(async () => { jest.advanceTimersByTime(300); });
+      const card = useMomentStore.getState().payload as { kind: string; floorLine?: { tier: string } | null } | null;
+      expect(card?.kind).toBe('named');
+      expect(card?.floorLine?.tier).toBe('call_today');
+    } finally {
+      act(() => { useMomentStore.getState().hide(); });
+      jest.useRealTimers();
+    }
   });
 
   it('a hold for another pet adds nothing to this pet’s log, and says so', async () => {
