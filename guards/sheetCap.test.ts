@@ -41,6 +41,7 @@ const SCANNED = ['app', 'components'];
 const REGISTRY: Record<string, string> = {
   'components/ui/PhotoViewer.tsx': 'a photo viewer: the photo takes the whole window, as the Photos app does',
   'components/vetfiles/DocumentPdfViewer.tsx': 'a document viewer: the page takes the whole window, as Files does',
+  'components/clips/ClipPlayerSheet.tsx': 'a video player: the clip takes the whole window, as Photos plays one (Links PR-14)',
 };
 
 type Shape = 'transparent' | 'pageSheet' | 'fullScreen';

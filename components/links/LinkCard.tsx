@@ -246,7 +246,7 @@ const styles = StyleSheet.create({
   playMark: {
     width: theme.hitTarget,
     height: theme.hitTarget,
-    borderRadius: theme.hitTarget / 2,
+    borderRadius: theme.radiusFull,
     backgroundColor: theme.colorScrimDark,
     alignItems: 'center',
     justifyContent: 'center',
