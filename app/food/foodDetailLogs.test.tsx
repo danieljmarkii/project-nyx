@@ -79,7 +79,11 @@ jest.mock('../../lib/supabase', () => ({
 }));
 // Late-bound: the factory runs before this file's consts exist.
 const mockRowRef: { row: Record<string, unknown> } = { row: {} };
-jest.mock('../../lib/db', () => ({ getDb: () => ({ runAsync: jest.fn(), getAllAsync: jest.fn(async () => []) }), getMixedBowls: jest.fn(async () => []) }));
+const mockRunAsync = jest.fn();
+jest.mock('../../lib/db', () => ({
+  getDb: () => ({ runAsync: (...a: unknown[]) => mockRunAsync(...a), getAllAsync: jest.fn(async () => []) }),
+  getMixedBowls: jest.fn(async () => []),
+}));
 const mockUpload = jest.fn();
 jest.mock('../../lib/storage', () => ({
   uploadPhoto: (...a: unknown[]) => mockUpload(...a),
@@ -158,6 +162,7 @@ beforeEach(() => {
   mockUpload.mockReset();
   mockWritePhotoList.mockReset();
   mockPickLibrary.mockReset();
+  mockRunAsync.mockReset();
   mockSnackbar.mockReset();
   alert.mockReset();
   consoleError.mockClear();
@@ -240,6 +245,23 @@ describe('the food screen logs a failed write by its code only (CUL-3241)', () =
     expect(mockUpload).toHaveBeenCalledTimes(1);
     expect(callsFor(consoleError, '[food-detail] add photo failed:')).toEqual([
       ['[food-detail] add photo failed:', '23514'],
+    ]);
+    expect(everythingLogged()).not.toContain(ADDRESS);
+  });
+
+  it('add photo, when retiring the queued photo fails after a good write', async () => {
+    mockUpload.mockResolvedValue(undefined);
+    mockWritePhotoList.mockResolvedValue({ ok: true, paths: ['food-1/0-front.jpg'] });
+    mockRunAsync.mockRejectedValue(Object.assign(new Error(`constraint failed ${ADDRESS}`), { code: 'ERR_INTERNAL_SQLITE_ERROR' }));
+    mockPickLibrary.mockResolvedValue({ canceled: false, assets: [{ uri: 'file:///p.jpg', width: 10, height: 10 }] });
+    answerAlerts(['Front of package', 'Choose from library']);
+    const view = await open();
+    await act(async () => { fireEvent.press(view.getByText('Tap to add a photo')); });
+    await flush();
+
+    expect(mockRunAsync).toHaveBeenCalledTimes(1);
+    expect(callsFor(consoleWarn, '[food-detail] queued photo not retired:')).toEqual([
+      ['[food-detail] queued photo not retired:', 'ERR_INTERNAL_SQLITE_ERROR'],
     ]);
     expect(everythingLogged()).not.toContain(ADDRESS);
   });

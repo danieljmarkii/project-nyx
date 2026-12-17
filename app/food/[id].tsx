@@ -131,7 +131,7 @@ function errorCode(err: unknown): string {
   return typeof code === 'string' && code ? code : 'unknown';
 }
 
-const SELECT_COLS: string ='id, brand, product_name, format, food_type, ingredients_notes, upc_barcode, photo_paths, primary_protein, proteins, ai_extraction_status, ai_extraction_error, ai_extraction_confidence, source, ' + FOOD_LINK_COLUMNS.join(', ');
+const SELECT_COLS: string = 'id, brand, product_name, format, food_type, ingredients_notes, upc_barcode, photo_paths, primary_protein, proteins, ai_extraction_status, ai_extraction_error, ai_extraction_confidence, source, ' + FOOD_LINK_COLUMNS.join(', ');
 
 export default function FoodDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -594,7 +594,7 @@ export default function FoodDetailScreen() {
             [row.id, slot],
           );
         } catch (queueErr) {
-          console.warn('[food-detail] queued photo not retired:', queueErr);
+          console.warn('[food-detail] queued photo not retired:', errorCode(queueErr));
         }
       }
     } catch (err) {
