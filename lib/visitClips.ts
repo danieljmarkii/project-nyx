@@ -343,6 +343,16 @@ export function visitToastSentence(facts: VisitToastFacts, now: Date = new Date(
  * no visit), never a guess at a day.
  */
 export async function readVisitToastSentence(itemId: string, now: Date = new Date()): Promise<string> {
+  return (await readLiveVisitToastSentence(itemId, now)) ?? VISIT_TOAST_HISTORY;
+}
+
+/**
+ * `readVisitToastSentence`, but `null` when the item or its log is no longer live, so a
+ * caller that can race an Undo says its own not-added line rather than an *Added* about a
+ * row that is gone (CUL-3257). A read that fails still takes the History form: the item
+ * was written, and a failed read is not proof it went.
+ */
+export async function readLiveVisitToastSentence(itemId: string, now: Date = new Date()): Promise<string | null> {
   try {
     const db = getDb();
     const row = await db.getFirstAsync<{
@@ -359,7 +369,7 @@ export async function readVisitToastSentence(itemId: string, now: Date = new Dat
         WHERE el.id = ? AND ${LIVE_EVENT_LINK_SQL}`,
       [itemId],
     );
-    if (!row) return VISIT_TOAST_HISTORY;
+    if (!row) return null;
     const [window, copies, photos, floor, visits] = await Promise.all([
       readVisitClipWindow(row.pet_id, now),
       readCopies([row.event_id]),

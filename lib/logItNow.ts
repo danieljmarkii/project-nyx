@@ -20,7 +20,7 @@
 import { addEventLink } from './eventLinks';
 import { RICH_LINK_CARD_ON, showsLinksSection } from './linkCards';
 import { applyLinkRead, startLinkRead } from './linkPreviewRun';
-import { readVisitToastSentence } from './visitClips';
+import { readLiveVisitToastSentence, VISIT_TOAST_HISTORY } from './visitClips';
 import { useSnackbarStore } from '../store/snackbarStore';
 
 export interface LogItNowHold {
@@ -98,24 +98,43 @@ export function logItNowFits(hold: LogItNowHold, written: Pick<WrittenLog, 'petI
  * items, so neither the duplicate nor the cap can refuse it. Never throws; the outcome is
  * returned and said.
  */
-export async function attachLogItNow(hold: LogItNowHold, written: WrittenLog): Promise<LogItNowOutcome> {
+export function attachLogItNow(hold: LogItNowHold, written: WrittenLog): Promise<LogItNowOutcome> {
+  return attachSaying(hold, written, sayLater);
+}
+
+/** One line, or the read that answers it when it is said. */
+type Line = string | (() => Promise<string>);
+
+async function attachSaying(
+  hold: LogItNowHold,
+  written: WrittenLog,
+  say: (line: Line) => void,
+): Promise<LogItNowOutcome> {
   const misfit = logItNowFits(hold, written);
   if (misfit) {
-    sayLater(LOG_IT_NOW_NOT_ADDED);
+    say(LOG_IT_NOW_NOT_ADDED);
     return misfit;
   }
   let id: string;
   try {
     id = await addEventLink({ eventId: written.eventId, address: hold.address });
   } catch {
-    sayLater(LOG_IT_NOW_NOT_ADDED);
+    say(LOG_IT_NOW_NOT_ADDED);
     return 'failed';
   }
   // The read's answer lands on the row whether or not anyone is still looking.
   void applyLinkRead(id, startLinkRead(hold.address), { thumbnail: RICH_LINK_CARD_ON }).catch(() => undefined);
-  void readVisitToastSentence(id)
-    .then((message) => sayLater(message))
-    .catch(() => undefined);
+  // Read when said, after the card, never when written (CUL-3257): the card carries Undo,
+  // and a write that stalled past it can land on a log the owner already undid. Only a row
+  // still live on this phone is *Added*; a gone one is the not-added line. A read that fails
+  // is no proof the row went, so it takes the History form, as the reader's own failure does.
+  say(async () => {
+    try {
+      return (await readLiveVisitToastSentence(id)) ?? LOG_IT_NOW_NOT_ADDED;
+    } catch {
+      return VISIT_TOAST_HISTORY;
+    }
+  });
   return 'added';
 }
 
@@ -129,18 +148,38 @@ export async function attachLogItNow(hold: LogItNowHold, written: WrittenLog): P
 export const LOG_IT_NOW_WRITE_BOUND_MS = 250;
 
 /**
+ * The outer ceiling on a write the log flow stopped waiting for (CUL-3257). A write still
+ * pending here is said as not added, and its own line, should it land later, is never said:
+ * the owner hears one line about the link, never silence and never two. The hold's own
+ * window, well past the card's 5.3 s, so a slow write that does land is still said as itself.
+ */
+export const LOG_IT_NOW_WRITE_CEILING_MS = LOG_IT_NOW_HOLD_MS;
+
+/**
  * `attachLogItNow`, waited on for at most `boundMs`. Past the bound it answers `'pending'` and
- * the write finishes in the background: it still says its own add or not-added line when it
- * settles, so the owner is never told less. Never throws, never rejects.
+ * the write finishes in the background, saying its own add or not-added line when it settles,
+ * unless it is still pending at `ceilingMs`: then the not-added line is said there and the
+ * write's own is dropped. Never throws, never rejects.
  */
 export function attachLogItNowWithin(
   hold: LogItNowHold,
   written: WrittenLog,
   boundMs: number = LOG_IT_NOW_WRITE_BOUND_MS,
+  ceilingMs: number = LOG_IT_NOW_WRITE_CEILING_MS,
 ): Promise<LogItNowOutcome | 'pending'> {
-  // attachLogItNow never throws; were it to, the owner still hears the link went nowhere.
-  const write: Promise<LogItNowOutcome> = attachLogItNow(hold, written).catch(() => {
-    sayLater(LOG_IT_NOW_NOT_ADDED);
+  // One line per attach: whichever of the write and the ceiling speaks first owns it.
+  let spoken = false;
+  let ceiling: ReturnType<typeof setTimeout> | undefined;
+  const sayOnce = (line: Line, delayMs?: number): void => {
+    if (spoken) return;
+    spoken = true;
+    clearTimeout(ceiling);
+    sayLater(line, delayMs);
+  };
+  ceiling = setTimeout(() => sayOnce(LOG_IT_NOW_NOT_ADDED, 0), ceilingMs);
+  // attachSaying never throws; were it to, the owner still hears the link went nowhere.
+  const write: Promise<LogItNowOutcome> = attachSaying(hold, written, sayOnce).catch(() => {
+    sayOnce(LOG_IT_NOW_NOT_ADDED);
     return 'failed' as const;
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -158,6 +197,18 @@ export function sayLogItNowNotAdded(afterCard: boolean): void {
   sayLater(LOG_IT_NOW_NOT_ADDED, afterCard ? LOG_IT_NOW_TOAST_AFTER_MS : LOG_IT_NOW_AFTER_MODAL_MS);
 }
 
-function sayLater(message: string, delayMs: number = LOG_IT_NOW_TOAST_AFTER_MS): void {
-  useSnackbarStore.getState().show({ message }, { delayMs });
+/**
+ * Wait, then answer the line, then say it POLITELY: a Log it now line can land seconds after
+ * its screen closed, so it never cancels an unrelated line that is up or about to reveal; it
+ * queues behind it (CUL-3257). Every line is said: an answer that rejects is the not-added line.
+ */
+function sayLater(line: Line, delayMs: number = LOG_IT_NOW_TOAST_AFTER_MS): void {
+  const say = (): void => {
+    const answer = typeof line === 'string' ? Promise.resolve(line) : line();
+    void answer
+      .catch(() => LOG_IT_NOW_NOT_ADDED)
+      .then((message) => useSnackbarStore.getState().show({ message }, { polite: true }));
+  };
+  if (delayMs > 0) setTimeout(say, delayMs);
+  else say();
 }

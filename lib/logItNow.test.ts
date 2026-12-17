@@ -8,7 +8,10 @@ jest.mock('./linkPreviewRun', () => ({
   applyLinkRead: (...a: unknown[]) => mockApply(...a),
 }));
 const mockToast = jest.fn();
-jest.mock('./visitClips', () => ({ readVisitToastSentence: (...a: unknown[]) => mockToast(...a) }));
+jest.mock('./visitClips', () => ({
+  readLiveVisitToastSentence: (...a: unknown[]) => mockToast(...a),
+  VISIT_TOAST_HISTORY: 'Added. At the vet, find it in History under With a video or link.',
+}));
 
 import {
   attachLogItNow,
@@ -19,11 +22,12 @@ import {
   LOG_IT_NOW_NOT_ADDED,
   LOG_IT_NOW_TOAST_AFTER_MS,
   LOG_IT_NOW_WRITE_BOUND_MS,
+  LOG_IT_NOW_WRITE_CEILING_MS,
   logItNowFits,
   sayLogItNowNotAdded,
   takeLogItNow,
 } from './logItNow';
-import { useSnackbarStore } from '../store/snackbarStore';
+import { resetSnackbarQueue, SNACKBAR_QUEUE_GAP_MS, useSnackbarStore } from '../store/snackbarStore';
 
 const DRIVE = 'https://drive.google.com/file/d/1AbC/view';
 const HOLD = { petId: 'p1', address: DRIVE };
@@ -32,15 +36,25 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.useFakeTimers();
   takeLogItNow();
+  resetSnackbarQueue();
   useSnackbarStore.setState({ visible: false, payload: null });
   mockAdd.mockResolvedValue('link-1');
   mockApply.mockResolvedValue(undefined);
   mockToast.mockResolvedValue('Added. At the vet, find it in History under With a video or link.');
 });
 afterEach(() => {
+  jest.clearAllTimers();
+  resetSnackbarQueue();
   useSnackbarStore.getState().hide();
   jest.useRealTimers();
 });
+
+// Settles the promise chain without the clock: the race, its finally, the write's catch, the
+// attach's awaits and the line's read are each a tick or two; 10 clears them with room.
+const flush = async (): Promise<void> => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+/** The clock, then whatever the timers it fired started. */
+const advance = async (ms: number): Promise<void> => { jest.advanceTimersByTime(ms); await flush(); };
+const line = (): string | undefined => useSnackbarStore.getState().payload?.message;
 
 describe('the hand-off', () => {
   it('is taken once', () => {
@@ -80,36 +94,49 @@ describe('the attach', () => {
     expect(mockAdd).toHaveBeenCalledTimes(1);
     expect(mockAdd).toHaveBeenCalledWith({ eventId: 'e1', address: DRIVE });
     expect(mockApply).toHaveBeenCalledWith('link-1', { address: DRIVE }, expect.anything());
-    await Promise.resolve();
-    jest.advanceTimersByTime(LOG_IT_NOW_TOAST_AFTER_MS - 1);
+    // The sentence is read when it is said, after the card, never at the write.
+    expect(mockToast).not.toHaveBeenCalled();
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS - 1);
     expect(useSnackbarStore.getState().visible).toBe(false);
-    jest.advanceTimersByTime(1);
-    expect(useSnackbarStore.getState().payload?.message).toMatch(/^Added\./);
+    await advance(1);
+    expect(mockToast).toHaveBeenCalledWith('link-1');
+    expect(line()).toMatch(/^Added\./);
   });
 
   it('a misfit writes nothing and says so', async () => {
     await expect(attachLogItNow(HOLD, { eventId: 'e1', petId: 'p1', eventType: 'medication' })).resolves.toBe('no-section');
     expect(mockAdd).not.toHaveBeenCalled();
-    jest.advanceTimersByTime(LOG_IT_NOW_TOAST_AFTER_MS);
-    expect(useSnackbarStore.getState().payload?.message).toBe(LOG_IT_NOW_NOT_ADDED);
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS);
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
   });
 
   it('a failed write never throws, and says so', async () => {
     mockAdd.mockRejectedValue(new Error('disk'));
     await expect(attachLogItNow(HOLD, { eventId: 'e1', petId: 'p1', eventType: 'cough' })).resolves.toBe('failed');
     expect(mockApply).not.toHaveBeenCalled();
-    jest.advanceTimersByTime(LOG_IT_NOW_TOAST_AFTER_MS);
-    expect(useSnackbarStore.getState().payload?.message).toBe(LOG_IT_NOW_NOT_ADDED);
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS);
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
+  });
+
+  it('a sentence read that throws takes the History form: the row was written', async () => {
+    mockToast.mockRejectedValue(new Error('read'));
+    await attachLogItNow(HOLD, { eventId: 'e1', petId: 'p1', eventType: 'cough' });
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS);
+    expect(line()).toMatch(/^Added\. At the vet, find it in History/);
   });
 });
 
 // CUL-3252 — the log flow waits on the attach for a short bound only: a stalled local write
 // must never hold the leave or the completion card, which can carry a call-today line.
 describe('the bounded attach', () => {
-  // Settles the promise chain without the clock: the race, its finally, the write's catch and
-  // the attach's own awaits are each a tick or two; 10 clears them with room.
-  const flush = async (): Promise<void> => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
   const WRITTEN = { eventId: 'e1', petId: 'p1', eventType: 'vomit' };
+
+  /** An addEventLink that stalls until the test settles it. */
+  function stallWrite(): { land: (id: string) => void; fail: (e: Error) => void } {
+    const out = { land: (_id: string): void => undefined, fail: (_e: Error): void => undefined };
+    mockAdd.mockImplementation(() => new Promise<string>((resolve, reject) => { out.land = resolve; out.fail = reject; }));
+    return out;
+  }
 
   it('a quick write answers inside the bound, as the attach would', async () => {
     await expect(attachLogItNowWithin(HOLD, WRITTEN)).resolves.toBe('added');
@@ -117,54 +144,143 @@ describe('the bounded attach', () => {
   });
 
   it('a stalled write answers pending at the bound, finishes past it and still says the add line', async () => {
-    let finish: (id: string) => void = () => undefined;
-    mockAdd.mockImplementation(() => new Promise<string>((resolve) => { finish = resolve; }));
+    const write = stallWrite();
     let answer: string | null = null;
     void attachLogItNowWithin(HOLD, WRITTEN).then((a) => { answer = a; });
     await flush();
-    jest.advanceTimersByTime(LOG_IT_NOW_WRITE_BOUND_MS - 1);
-    await flush();
+    await advance(LOG_IT_NOW_WRITE_BOUND_MS - 1);
     expect(answer).toBeNull();
-    jest.advanceTimersByTime(1);
-    await flush();
+    await advance(1);
     expect(answer).toBe('pending');
     // The write was never abandoned: it lands, starts its read and is said, after the card.
-    finish('link-1');
+    write.land('link-1');
     await flush();
     expect(mockApply).toHaveBeenCalledWith('link-1', { address: DRIVE }, expect.anything());
-    await flush();
-    jest.advanceTimersByTime(LOG_IT_NOW_TOAST_AFTER_MS);
-    expect(useSnackbarStore.getState().payload?.message).toMatch(/^Added\./);
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS);
+    expect(line()).toMatch(/^Added\./);
+    // The ceiling, long passed by now, says nothing more.
+    await advance(LOG_IT_NOW_WRITE_CEILING_MS);
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    expect(line()).toMatch(/^Added\./);
   });
 
   it('a stalled write that fails past the bound still says the not-added line', async () => {
-    let fail: (e: Error) => void = () => undefined;
-    mockAdd.mockImplementation(() => new Promise<string>((_r, reject) => { fail = reject; }));
+    const write = stallWrite();
     const answer = attachLogItNowWithin(HOLD, WRITTEN);
     jest.advanceTimersByTime(LOG_IT_NOW_WRITE_BOUND_MS);
     await expect(answer).resolves.toBe('pending');
-    fail(new Error('disk'));
+    write.fail(new Error('disk'));
     await flush();
-    jest.advanceTimersByTime(LOG_IT_NOW_TOAST_AFTER_MS);
-    expect(useSnackbarStore.getState().payload?.message).toBe(LOG_IT_NOW_NOT_ADDED);
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS);
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
   });
 
   it('the bound sits inside the wait the card already takes for the modal', () => {
     expect(LOG_IT_NOW_WRITE_BOUND_MS).toBeLessThan(LOG_IT_NOW_AFTER_MODAL_MS);
   });
+
+  // CUL-3257 instance 1: the INSERT stalls, the owner taps Undo on the card, the INSERT lands,
+  // the Undo sweep tombstones the link. The line reads a live row first, so it never says Added.
+  it('a write that lands after an Undo says the not-added line, never Added', async () => {
+    const write = stallWrite();
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await advance(LOG_IT_NOW_WRITE_BOUND_MS);
+    write.land('link-1');
+    await flush();
+    // The Undo's sweep: the row is no longer live when the line is read.
+    mockToast.mockResolvedValue(null);
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS);
+    expect(mockToast).toHaveBeenCalledWith('link-1');
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
+  });
+
+  it('an Undo inside the card’s window is seen even when the write landed before it', async () => {
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await flush();
+    // Written at once; the owner undoes two seconds later, while the card is still up.
+    await advance(2000);
+    mockToast.mockResolvedValue(null);
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS - 2000);
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
+  });
+
+  // Instance 2: a line that settles late never cancels an unrelated line that is pending.
+  it('a late line waits behind an unrelated root line rather than replacing it', async () => {
+    const write = stallWrite();
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await advance(LOG_IT_NOW_WRITE_BOUND_MS);
+    write.land('link-1');
+    await flush();
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS - 1000);
+    // An unrelated root line (the reminders failure, say) is waiting to reveal.
+    useSnackbarStore.getState().show({ message: 'reminders failed' }, { delayMs: 2000 });
+    await advance(1000);
+    // The link line's moment came while that one waits: it queues, cancelling nothing.
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    await advance(1000);
+    expect(line()).toBe('reminders failed');
+    await advance(5000);
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    await advance(SNACKBAR_QUEUE_GAP_MS);
+    expect(line()).toMatch(/^Added\./);
+  });
+
+  // Instance 3: a write that never settles is said as not added at the ceiling, and its own
+  // line is dropped if it lands later.
+  it('a write still pending at the ceiling says the not-added line there', async () => {
+    stallWrite();
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await advance(LOG_IT_NOW_WRITE_CEILING_MS - 1);
+    expect(line()).toBeUndefined();
+    await advance(1);
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
+  });
+
+  it('a write that lands past the ceiling never says its own line', async () => {
+    const write = stallWrite();
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await advance(LOG_IT_NOW_WRITE_CEILING_MS);
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
+    useSnackbarStore.getState().hide();
+    write.land('link-1');
+    await flush();
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS + SNACKBAR_QUEUE_GAP_MS);
+    expect(mockToast).not.toHaveBeenCalled();
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
+  });
+
+  it('a write that fails past the ceiling never says a second line', async () => {
+    const write = stallWrite();
+    // Count reveals off the store itself (a spy on `show` would outlive the test in the state).
+    let reveals = 0;
+    const stop = useSnackbarStore.subscribe((now, before) => { if (now.visible && !before.visible) reveals += 1; });
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await advance(LOG_IT_NOW_WRITE_CEILING_MS);
+    useSnackbarStore.getState().hide();
+    write.fail(new Error('disk'));
+    await flush();
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS + SNACKBAR_QUEUE_GAP_MS);
+    stop();
+    expect(reveals).toBe(1);
+  });
+
+  it('the ceiling sits past the card, so a slow write that lands is still said as itself', () => {
+    expect(LOG_IT_NOW_WRITE_CEILING_MS).toBeGreaterThan(LOG_IT_NOW_TOAST_AFTER_MS);
+  });
 });
 
 describe('the leave without a log', () => {
-  it('waits only for the modal when no card was raised, and out the card when one was', () => {
+  it('waits only for the modal when no card was raised, and out the card when one was', async () => {
     sayLogItNowNotAdded(false);
-    jest.advanceTimersByTime(LOG_IT_NOW_AFTER_MODAL_MS);
-    expect(useSnackbarStore.getState().payload?.message).toBe(LOG_IT_NOW_NOT_ADDED);
+    await advance(LOG_IT_NOW_AFTER_MODAL_MS);
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
     useSnackbarStore.getState().hide();
     useSnackbarStore.setState({ payload: null });
     sayLogItNowNotAdded(true);
-    jest.advanceTimersByTime(LOG_IT_NOW_TOAST_AFTER_MS - 1);
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS - 1);
     expect(useSnackbarStore.getState().visible).toBe(false);
-    jest.advanceTimersByTime(1);
-    expect(useSnackbarStore.getState().payload?.message).toBe(LOG_IT_NOW_NOT_ADDED);
+    await advance(1);
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
   });
 });

@@ -1,9 +1,10 @@
-import { useSnackbarStore } from './snackbarStore';
+import { resetSnackbarQueue, SNACKBAR_QUEUE_GAP_MS, useSnackbarStore } from './snackbarStore';
 
 // The store owns real timer logic (delayed reveal, auto-hide, runAction
 // sequencing), so it gets a fake-timer test rather than a `tests: N/A` exemption.
 
 function reset() {
+  resetSnackbarQueue();
   useSnackbarStore.getState().hide();
   useSnackbarStore.setState({ visible: false, payload: null });
 }
@@ -59,5 +60,66 @@ describe('snackbarStore', () => {
     // The second's own timer still fires.
     jest.advanceTimersByTime(4000);
     expect(useSnackbarStore.getState().visible).toBe(false);
+  });
+
+  // CUL-3257: a line that lands late must never cancel an unrelated line.
+  describe('a polite line', () => {
+    const msg = () => useSnackbarStore.getState().payload?.message;
+
+    it('reveals at once on a free bar', () => {
+      useSnackbarStore.getState().show({ message: 'late' }, { polite: true });
+      expect(useSnackbarStore.getState().visible).toBe(true);
+      expect(msg()).toBe('late');
+    });
+
+    it('never replaces a line that is showing: it waits for it to hide, then reveals', () => {
+      useSnackbarStore.getState().show({ message: 'reminders failed' }, { durationMs: 5000 });
+      jest.advanceTimersByTime(1000);
+      useSnackbarStore.getState().show({ message: 'late' }, { polite: true });
+      expect(msg()).toBe('reminders failed');
+      // The first line keeps its whole dwell.
+      jest.advanceTimersByTime(3999);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+      expect(msg()).toBe('reminders failed');
+      jest.advanceTimersByTime(1);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+      expect(msg()).toBe('late');
+    });
+
+    it('never cancels a line still waiting to reveal', () => {
+      useSnackbarStore.getState().show({ message: 'reminders failed' }, { delayMs: 300 });
+      useSnackbarStore.getState().show({ message: 'late' }, { polite: true });
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      jest.advanceTimersByTime(300);
+      expect(msg()).toBe('reminders failed');
+      jest.advanceTimersByTime(5000 + SNACKBAR_QUEUE_GAP_MS);
+      expect(msg()).toBe('late');
+    });
+
+    it('a polite delay waits, then yields to whatever is up by then', () => {
+      useSnackbarStore.getState().show({ message: 'late' }, { polite: true, delayMs: 1000 });
+      jest.advanceTimersByTime(500);
+      useSnackbarStore.getState().show({ message: 'other' });
+      jest.advanceTimersByTime(500);
+      expect(msg()).toBe('other');
+      jest.advanceTimersByTime(4500 + SNACKBAR_QUEUE_GAP_MS);
+      expect(msg()).toBe('late');
+    });
+
+    it('a dismissed line hands the bar to the queue', () => {
+      useSnackbarStore.getState().show({ message: 'first' });
+      useSnackbarStore.getState().show({ message: 'late' }, { polite: true });
+      useSnackbarStore.getState().hide();
+      jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
+      expect(msg()).toBe('late');
+    });
+
+    it('an ordinary show still replaces as before', () => {
+      useSnackbarStore.getState().show({ message: 'late' }, { polite: true });
+      useSnackbarStore.getState().show({ message: 'other' });
+      expect(msg()).toBe('other');
+    });
   });
 });
