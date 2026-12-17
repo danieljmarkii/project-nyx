@@ -67,6 +67,13 @@ describe('checkLinkAddress', () => {
     expect(checkLinkAddress('example.com:8080/x')).toEqual({ ok: true, address: 'https://example.com:8080/x' });
   });
 
+  // CUL-3255: the reader's deny list never reaches the save rule.
+  it('still saves a home-router address; only the reader refuses it', () => {
+    for (const address of ['https://nas.private/a', 'https://my.gateway/a', 'https://setup.router/a']) {
+      expect(checkLinkAddress(address)).toEqual({ ok: true, address });
+    }
+  });
+
   it('never treats a typed word as a link', () => {
     expect(checkLinkAddress('vomit')).toEqual({ ok: false, reason: 'not_web' });
     expect(checkLinkAddress('.com')).toEqual({ ok: false, reason: 'not_web' });
@@ -138,6 +145,25 @@ describe('isReadableAddress', () => {
     // The stated limit: a public name that resolves to a home address is a DNS
     // fact, not a string one, so the gate lets it through (spec §4.2).
     ['https://192.168.1.1.sslip.io/a', true],
+    // CUL-3255: the home-router endings, bare and as a subdomain. The bare
+    // three fall to the single-label rule; the subdomains pin the set entries.
+    ['https://private/a', false],
+    ['https://gateway/a', false],
+    ['https://router/a', false],
+    ['https://nas.private/a', false],
+    ['https://my.gateway/a', false],
+    ['https://setup.router/a', false],
+    ['https://Admin.Router./a', false],
+    ['https://a.b.PRIVATE/a', false],
+    // A lookalike that only contains the word stays readable.
+    ['https://router.example.com/a', true],
+    ['https://myrouter.com/a', true],
+    ['https://privaterouter.net/a', true],
+    ['https://gateway.example.org/a', true],
+    ['https://private.gateway.example.org/a', true],
+    // Real public names, left to the name-lookup limit (CUL-3255).
+    ['https://fritz.box/a', true],
+    ['https://pc.mshome.net/a', true],
   ] as const)('%s → %s', (address, readable) => {
     expect(isReadableAddress(address)).toBe(readable);
   });
@@ -155,6 +181,7 @@ describe('resolveRedirect', () => {
     expect(resolveRedirect('http://b.example.com/x', from)).toBeNull();
     expect(resolveRedirect('https://10.0.0.1/x', from)).toBeNull();
     expect(resolveRedirect('https://user@b.example.com/x', from)).toBeNull();
+    expect(resolveRedirect('https://admin.gateway/x', from)).toBeNull();
   });
 });
 

@@ -130,6 +130,10 @@ const PLAIN_HOST_RE = /^[a-z0-9.-]+$/;
 // and the thumbnail. The worst case is a cookieless https request from the
 // owner's own phone; a home device without a trusted certificate for that name
 // sees only the TLS handshake, and nothing is returned to whoever made the link.
+// `private`, `gateway` and `router` are home-router endings that no public
+// registry delegates (CUL-3255). `.box` (`fritz.box`) and `mshome.net` stay out
+// on purpose: both are real public names, so a string block would refuse public
+// sites; they fall under the name-lookup limit above.
 const PRIVATE_LAST_LABELS: ReadonlySet<string> = new Set([
   'localhost',
   'local',
@@ -140,6 +144,9 @@ const PRIVATE_LAST_LABELS: ReadonlySet<string> = new Set([
   'home',
   'lan',
   'arpa',
+  'private',
+  'gateway',
+  'router',
 ]);
 
 /**
