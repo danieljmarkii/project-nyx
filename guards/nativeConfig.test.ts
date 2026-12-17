@@ -204,3 +204,129 @@ describe('withWidgetPrivacyManifest', () => {
     expect(() => widgetPlugin.addManifestToWidgetTarget(fakeProject(false))).toThrow(/ExpoWidgetsTarget/);
   });
 });
+
+// Links PR-11 (CUL-3195): Share to Culprit's extension. A scratch prebuild is the real proof
+// (the PR records it); this keeps the pieces a later edit could silently undo: the plugin is
+// registered, the extension carries its own privacy manifest, it activates on one web URL and
+// nothing else, the Swift gets the App Group and the open URL with no address in it, and its
+// words are the ones lib/sharedLink.ts mirrors.
+describe('withShareExtension', () => {
+  interface SharePluginModule {
+    TARGET_NAME: string;
+    OPEN_PATH: string;
+    ACTIVATION_RULE: Record<string, number>;
+    SHARE_PRIVACY_MANIFEST: Record<string, unknown>;
+    SHARE_PRIVACY_MANIFEST_XML: string;
+    infoPlistXml: (displayName: string) => string;
+    entitlementsXml: (group: string) => string;
+    swiftSource: (config: Record<string, unknown>) => string;
+    addShareTarget: (project: XcodeProject, opts: Record<string, unknown>) => XcodeProject;
+    withShareExtensionEas: (config: Record<string, unknown>) => { extra: { eas: { build: { experimental: { ios: { appExtensions: Record<string, unknown>[] } } } } } };
+  }
+  interface XcodeProject {
+    parseSync: () => XcodeProject;
+    pbxTargetByName: (name: string) => { buildPhases: { value: string; comment: string }[]; productType: string } | null;
+    hash: { project: { objects: Record<string, Record<string, unknown>> } };
+    getFirstTarget: () => { uuid: string; firstTarget: { buildPhases: { value: string; comment: string }[] } };
+  }
+  const share = jest.requireActual<SharePluginModule>('../plugins/withShareExtension');
+  const plist = jest.requireActual<{ default: { parse: (xml: string) => Record<string, unknown> } }>('@expo/plist').default;
+  const GROUP = 'group.com.projectnyx.app';
+  const config = {
+    name: 'Culprit',
+    scheme: 'nyx',
+    version: '1.3.0',
+    ios: { bundleIdentifier: 'com.projectnyx.app', entitlements: { 'com.apple.security.application-groups': [GROUP] } },
+  };
+
+  it('is registered in app.json', () => {
+    expect(pluginNames).toContain('./plugins/withShareExtension');
+  });
+
+  it('gives the extension its own privacy manifest: nothing tracked, collected or reason-gated', () => {
+    expect(plist.parse(share.SHARE_PRIVACY_MANIFEST_XML)).toEqual(share.SHARE_PRIVACY_MANIFEST);
+    expect(share.SHARE_PRIVACY_MANIFEST).toEqual({
+      NSPrivacyTracking: false,
+      NSPrivacyTrackingDomains: [],
+      NSPrivacyCollectedDataTypes: [],
+      NSPrivacyAccessedAPITypes: [],
+    });
+  });
+
+  it('activates on one web URL and nothing else, so a video from Photos never shows Culprit', () => {
+    const info = plist.parse(share.infoPlistXml('Culprit')) as {
+      CFBundleDisplayName: string;
+      NSExtension: { NSExtensionPointIdentifier: string; NSExtensionAttributes: { NSExtensionActivationRule: unknown } };
+    };
+    expect(info.CFBundleDisplayName).toBe('Culprit');
+    expect(info.NSExtension.NSExtensionPointIdentifier).toBe('com.apple.share-services');
+    expect(info.NSExtension.NSExtensionAttributes.NSExtensionActivationRule).toEqual({
+      NSExtensionActivationSupportsWebURLWithMaxCount: 1,
+    });
+  });
+
+  it('is entitled to the app’s App Group and nothing else', () => {
+    expect(plist.parse(share.entitlementsXml(GROUP))).toEqual({ 'com.apple.security.application-groups': [GROUP] });
+  });
+
+  it('fills in the App Group and an open URL that carries no address, and never logs', () => {
+    const swift = share.swiftSource(config);
+    expect(swift).not.toMatch(/<APP_GROUP_ID>|<OPEN_URL>/);
+    expect(swift).toContain(`let appGroupId = "${GROUP}"`);
+    expect(swift).toContain('let openUrl = "nyx:///add-link?src=share"');
+    expect(swift).not.toMatch(/\bNSLog\(|\bprint\(|\bos_log\(|Logger\(/);
+    // Its folder and files are the ones lib/sharedLink.ts reads.
+    const sharedLink = readFileSync(join(ROOT, 'lib/sharedLink.ts'), 'utf8');
+    for (const [swiftName, tsName] of [['shareDir', 'SHARE_DIR'], ['bindingFile', 'SHARE_BINDING_FILE'], ['linkFile', 'SHARE_LINK_FILE']]) {
+      const value = new RegExp(`let ${swiftName} = "([^"]+)"`).exec(swift)?.[1];
+      expect(value).toBeTruthy();
+      expect(sharedLink).toContain(`export const ${tsName} = '${value}';`);
+    }
+  });
+
+  it('says what lib/sharedLink.ts says it says', () => {
+    const swift = share.swiftSource(config);
+    const { SHARE_EXTENSION_WORDS } = jest.requireActual<typeof import('../lib/sharedLink')>('../lib/sharedLink');
+    for (const [key, words] of Object.entries(SHARE_EXTENSION_WORDS)) {
+      expect(swift).toContain(`static let ${key} = "${words}"`);
+    }
+  });
+
+  it('adds one app-extension target, with its manifest in Resources and its .appex embedded, once', () => {
+    const xcode = jest.requireActual<{ project: (p: string) => XcodeProject }>('xcode');
+    const project = xcode.project(
+      join(ROOT, 'node_modules/@react-native-async-storage/async-storage/ios/RNCAsyncStorage.xcodeproj/project.pbxproj'),
+    ).parseSync();
+    const opts = { bundleId: 'com.projectnyx.app.CulpritShare', deploymentTarget: '16.4', marketingVersion: '1.3.0', buildNumber: '1' };
+    share.addShareTarget(project, opts);
+    share.addShareTarget(project, opts); // a re-run over an existing ios/
+    const objects = project.hash.project.objects;
+    const targets = Object.values(objects.PBXNativeTarget).filter(
+      (t) => typeof t === 'object' && String((t as { name: string }).name).replace(/"/g, '') === share.TARGET_NAME,
+    );
+    expect(targets).toHaveLength(1);
+    const target = targets[0] as unknown as { buildPhases: { value: string; comment: string }[]; productType: string };
+    expect(target.productType).toContain('app-extension');
+    const resources = target.buildPhases.find((p) => p.comment === 'Resources')!;
+    const phase = objects.PBXResourcesBuildPhase[resources.value] as { files: { comment: string }[] };
+    expect(phase.files.map((f) => f.comment.replace(/"/g, ''))).toEqual(['PrivacyInfo.xcprivacy in Resources']);
+    // Embedded in the app: a copy phase into PlugIns (dstSubfolderSpec 13) holds the .appex.
+    const copies = Object.values(objects.PBXCopyFilesBuildPhase).filter((p) => typeof p === 'object') as {
+      dstSubfolderSpec: number; files: { comment: string }[];
+    }[];
+    expect(copies.some((c) => c.dstSubfolderSpec === 13 && c.files.some((f) => f.comment.includes(`${share.TARGET_NAME}.appex`)))).toBe(true);
+  });
+
+  it('is signed by EAS with the App Group', () => {
+    const out = share.withShareExtensionEas(config);
+    expect(out.extra.eas.build.experimental.ios.appExtensions).toEqual([
+      {
+        targetName: share.TARGET_NAME,
+        bundleIdentifier: 'com.projectnyx.app.CulpritShare',
+        entitlements: { 'com.apple.security.application-groups': [GROUP] },
+      },
+    ]);
+    // Once, however often the plugin runs.
+    expect(share.withShareExtensionEas(out as unknown as Record<string, unknown>).extra.eas.build.experimental.ios.appExtensions).toHaveLength(1);
+  });
+});

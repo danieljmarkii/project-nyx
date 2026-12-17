@@ -26,6 +26,8 @@ jest.mock('./db', () => ({
   }),
 }));
 jest.mock('./appGroup', () => ({ clearWidgetData: jest.fn() }));
+// Links PR-11: Share to Culprit's App Group hand-off, wiped beside the widget data.
+jest.mock('./sharedLink', () => ({ clearSharedLinkData: jest.fn() }));
 // Links PR-13: the clip folder's own step and its count. Default: no clips on this phone.
 const mockApplyClipWipe = jest.fn(async (_wipe: unknown) => undefined);
 const mockCountClips = jest.fn(async () => 0);
@@ -85,6 +87,7 @@ import * as fence from './signOutWriteFence';
 import { isSignOutWriteFenceUp } from './signOutWriteFence';
 import * as transientFiles from './transientFiles';
 import { clearWidgetData } from './appGroup';
+import { clearSharedLinkData } from './sharedLink';
 import { countUnclaimedInbox, ingestCaptureInbox } from './captureInbox';
 import { clearWidgetTimeline } from './widgetBridge';
 import { fenceWidgetPublish } from './widgetSnapshot';
@@ -134,6 +137,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     expect(notifySignedOut).toHaveBeenCalled();
     expect(clearLocalData).toHaveBeenCalled();
     expect(clearWidgetData).toHaveBeenCalled();
+    expect(clearSharedLinkData).toHaveBeenCalled();
     expect(clearWidgetTimeline).toHaveBeenCalled();
     expect(cancelAllScheduledNotifications).toHaveBeenCalled();
     expect(clearNotificationInteractions).toHaveBeenCalled();

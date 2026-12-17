@@ -49,8 +49,11 @@ import {
   WHICH_LOG_SUB_NEW,
   petLastLogWords,
   NOT_A_LINK_HEADING,
+  SHARE_DIDNT_ARRIVE_HEADING,
   SIGNED_OUT_HEADING,
   WHOSE_LOG_HEADING,
+  WHOSE_LOG_SUB,
+  WHOSE_LOG_SUB_SHARED,
   whichLogHeading,
 } from './AddToLogSheet';
 
@@ -85,12 +88,12 @@ beforeEach(() => {
   mockToast.mockResolvedValue('Added. At the vet, find it in History under With a video or link.');
 });
 
-function sheet(pasted: string | null = DRIVE) {
+function sheet(pasted: string | null = DRIVE, source?: 'copied' | 'shared') {
   const onClose = jest.fn();
   const onOlderLogs = jest.fn();
   const onLogItNow = jest.fn();
   const v = render(
-    <AddToLogSheet pasted={pasted} onClose={onClose} onOlderLogs={onOlderLogs} onLogItNow={onLogItNow} />,
+    <AddToLogSheet pasted={pasted} source={source} onClose={onClose} onOlderLogs={onOlderLogs} onLogItNow={onLogItNow} />,
   );
   return { v, onClose, onOlderLogs, onLogItNow };
 }
@@ -374,5 +377,56 @@ describe('the list’s other states', () => {
     const { v } = sheet();
     await waitFor(() => expect(v.getByTestId('add-to-log-failed')).toBeTruthy());
     expect(v.queryByTestId('add-to-log-empty')).toBeNull();
+  });
+});
+
+// Links PR-11 (CUL-3195, criterion 16): Share to Culprit opens this same sheet. The source
+// changes the words only; the save is the same confirm, and nothing before it writes.
+describe('Share to Culprit (PR-11): the same sheet', () => {
+  it('a shared link lands on the confirmed log, and nothing is written before confirm', async () => {
+    const { v, onClose } = sheet(DRIVE, 'shared');
+    await waitFor(() => expect(v.getByTestId('add-to-log-row-e-meal')).toBeTruthy());
+    fireEvent.press(v.getByTestId('add-to-log-row-e-meal'));
+    expect(mockAdd).not.toHaveBeenCalled();
+    expect(mockStartRead).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.press(v.getByTestId('add-to-log-confirm')); });
+    expect(mockAdd).toHaveBeenCalledTimes(1);
+    expect(mockAdd).toHaveBeenCalledWith({ eventId: 'e-meal', address: DRIVE });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('a multi-pet home picks the pet first, and the step says the link was shared', () => {
+    usePetStore.setState({ pets: [NYX, BISCUIT], activePet: BISCUIT });
+    const { v } = sheet(DRIVE, 'shared');
+    expect(v.getByText(WHOSE_LOG_HEADING)).toBeTruthy();
+    expect(v.getByText(WHOSE_LOG_SUB_SHARED)).toBeTruthy();
+    expect(v.queryByText(WHOSE_LOG_SUB)).toBeNull();
+  });
+
+  it('a paste still says it was copied', () => {
+    usePetStore.setState({ pets: [NYX, BISCUIT], activePet: BISCUIT });
+    const { v } = sheet(DRIVE);
+    expect(v.getByText(WHOSE_LOG_SUB)).toBeTruthy();
+  });
+
+  it('a share that did not arrive says so, and saves nothing', () => {
+    const { v } = sheet(null, 'shared');
+    expect(v.getByText(SHARE_DIDNT_ARRIVE_HEADING)).toBeTruthy();
+    expect(v.queryByText(NOT_A_LINK_HEADING)).toBeNull();
+    expect(mockTargets).not.toHaveBeenCalled();
+    expect(mockAdd).not.toHaveBeenCalled();
+  });
+
+  it('signed out, or with links off, the shared sheet saves nothing and says so', () => {
+    useAuthStore.setState({ session: null });
+    const out = sheet(DRIVE, 'shared');
+    expect(out.v.getByText(SIGNED_OUT_HEADING)).toBeTruthy();
+    out.v.unmount();
+    useAuthStore.setState({ session: { user: { id: 'u1' } } as never });
+    mockFlag = false;
+    const off = sheet(DRIVE, 'shared');
+    expect(off.v.getByText(LINKS_OFF_HEADING)).toBeTruthy();
+    expect(mockTargets).not.toHaveBeenCalled();
+    expect(mockAdd).not.toHaveBeenCalled();
   });
 });
