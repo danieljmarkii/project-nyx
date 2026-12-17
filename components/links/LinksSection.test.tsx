@@ -1,0 +1,393 @@
+// Links PR-04 (CUL-3182): the record's Videos and links section. Spec
+// docs/nyx-links-requirements.md §2.1, §3.2, §5.2, §5.3; criteria 2, 3, 4, 9, 11 and 14.
+//
+// The reads and writers are mocked at the links module's own seams (`lib/liveClips`,
+// `lib/eventLinks`, `lib/linkPreviewRun`); what is under test is the section: what it draws,
+// what it calls, and in which order.
+
+const mockRead = jest.fn();
+jest.mock('../../lib/liveClips', () => ({ readLiveEventLinks: (...a: unknown[]) => mockRead(...a) }));
+
+const mockAdd = jest.fn();
+const mockRemove = jest.fn();
+const mockUndo = jest.fn();
+const mockUpdate = jest.fn();
+jest.mock('../../lib/eventLinks', () => ({
+  addEventLink: (...a: unknown[]) => mockAdd(...a),
+  removeEventLink: (...a: unknown[]) => mockRemove(...a),
+  undoRemoveEventLink: (...a: unknown[]) => mockUndo(...a),
+  updateEventLink: (...a: unknown[]) => mockUpdate(...a),
+}));
+
+const mockStartRead = jest.fn();
+const mockApply = jest.fn();
+jest.mock('../../lib/linkPreviewRun', () => ({
+  startLinkRead: (...a: unknown[]) => mockStartRead(...a),
+  applyLinkRead: (...a: unknown[]) => mockApply(...a),
+  cachedThumbnailFor: () => null,
+  dropCachedThumbnail: jest.fn(),
+}));
+
+const mockCommitRoutine = jest.fn();
+jest.mock('../../lib/haptics', () => ({ commitRoutine: () => mockCommitRoutine() }));
+
+const mockFocus = jest.fn();
+jest.mock('../../lib/a11yFocus', () => ({ focusAccessibility: (...a: unknown[]) => mockFocus(...a) }));
+
+jest.mock('expo-clipboard', () => ({
+  hasUrlAsync: jest.fn().mockResolvedValue(false),
+  setStringAsync: jest.fn().mockResolvedValue(true),
+  isPasteButtonAvailable: false,
+  ClipboardPasteButton: () => null,
+}));
+
+jest.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
+
+let mockFlag = true;
+jest.mock('../../hooks/useLinksOn', () => ({ useLinksOn: () => mockFlag }));
+
+// The sheets present through a Modal; render their content in place.
+jest.mock('../motion/RisingSheet', () => {
+  const { View } = require('react-native');
+  return {
+    RisingSheet: ({ children, testID }: { children: unknown; testID?: string }) => <View testID={testID}>{children}</View>,
+    SheetPresence: ({ children }: { children: unknown }) => children ?? null,
+  };
+});
+
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
+import { Alert, Linking } from 'react-native';
+
+import { useSnackbarStore } from '../../store/snackbarStore';
+import { LinksSlot } from './LinksSection';
+import type { LiveEventLink } from '../../lib/liveClips';
+
+const DRIVE = 'https://drive.google.com/file/d/1AbCdEfGh/view';
+
+function link(over: Partial<LiveEventLink> = {}): LiveEventLink {
+  return {
+    id: 'l1', event_id: 'e1', pet_id: 'p1', source: 'link', url: DRIVE, title: null, label: null,
+    site_name: 'Google Drive', kind: 'unknown', preview_status: 'private', duration_s: null,
+    device_kind: null, holder_id: null, local_uri: null, thumb_local_uri: null,
+    created_at: new Date(2026, 11, 14, 8).toISOString(),
+    ...over,
+  };
+}
+
+function never<T>(): Promise<T> {
+  return new Promise<T>(() => undefined);
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockFlag = true;
+  mockRead.mockResolvedValue([]);
+  mockStartRead.mockImplementation((address: string) => ({ address, epoch: 0, result: never() }));
+  mockApply.mockReturnValue(never());
+  useSnackbarStore.setState({ visible: false, payload: null });
+});
+
+describe('the doors (§2.1)', () => {
+  it('a symptom shows the link door; no Choose a video until PR-14', async () => {
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('links-paste-door')).toBeTruthy());
+    expect(v.getByText('Paste a link')).toBeTruthy();
+    expect(v.queryByText(/Choose a video/)).toBeNull();
+  });
+
+  it('a meal shows one quiet row that opens in place to the doors', async () => {
+    const v = render(<LinksSlot eventId="e1" note={null} meal />);
+    await waitFor(() => expect(v.getByTestId('links-meal-door')).toBeTruthy());
+    expect(v.getByText('Add a video or link')).toBeTruthy();
+    fireEvent.press(v.getByTestId('links-meal-door'));
+    expect(v.getByTestId('links-paste-door')).toBeTruthy();
+  });
+
+  it('at ten items the cap line replaces the door', async () => {
+    mockRead.mockResolvedValue(Array.from({ length: 10 }, (_, i) => link({ id: `l${i}`, url: `${DRIVE}${i}` })));
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('links-cap')).toBeTruthy());
+    expect(v.queryByTestId('links-add-another')).toBeNull();
+    expect(v.queryByTestId('links-paste-door')).toBeNull();
+  });
+
+  it('past three cards it shows three and All N', async () => {
+    mockRead.mockResolvedValue(Array.from({ length: 5 }, (_, i) => link({
+      id: `l${i}`, url: `${DRIVE}${i}`, created_at: new Date(2026, 11, 14, 8, i).toISOString(),
+    })));
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('links-all')).toBeTruthy());
+    expect(v.getByText('All 5')).toBeTruthy();
+    expect(v.queryByTestId('link-card-l3')).toBeNull();
+    fireEvent.press(v.getByTestId('links-all'));
+    expect(v.getByTestId('link-card-l4')).toBeTruthy();
+  });
+});
+
+describe('adding (§3.2, criteria 2, 3, 11, 14)', () => {
+  async function openSheetAndPaste(v: ReturnType<typeof render>, text: string) {
+    await waitFor(() => expect(v.getByTestId('links-paste-door')).toBeTruthy());
+    fireEvent.press(v.getByTestId('links-paste-door'));
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.changeText(v.getByTestId('link-add-field'), text);
+  }
+
+  it('leads with How to get a link when the clipboard holds no link', async () => {
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('links-paste-door')).toBeTruthy());
+    fireEvent.press(v.getByTestId('links-paste-door'));
+    await waitFor(() => expect(v.getByTestId('link-how-to')).toBeTruthy());
+    expect(v.getByText('How to get a link')).toBeTruthy();
+  });
+
+  it('refuses a non-web address in host-neutral words and keeps Add off', async () => {
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await openSheetAndPaste(v, 'ftp://files.example.com/x');
+    expect(v.getByText(/doesn’t look like a web link/)).toBeTruthy();
+    fireEvent.press(v.getByTestId('link-add-confirm'));
+    expect(mockAdd).not.toHaveBeenCalled();
+  });
+
+  it('Add never waits on the preview: the row is written while the read is still in flight', async () => {
+    mockAdd.mockResolvedValue('new-1');
+    const v = render(<LinksSlot eventId="e1" note="Three rounds of honking" meal={false} />);
+    await openSheetAndPaste(v, DRIVE);
+    // The read starts under the field once the paste settles, and never answers.
+    await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
+    expect(mockStartRead).toHaveBeenCalledWith(DRIVE);
+    expect(v.getByTestId('link-add-preview')).toBeTruthy();
+    expect(v.getByText('Google Drive')).toBeTruthy();
+    mockRead.mockResolvedValue([link({ id: 'new-1', preview_status: 'pending' })]);
+    await act(async () => { fireEvent.press(v.getByTestId('link-add-confirm')); });
+    expect(mockAdd).toHaveBeenCalledWith({ eventId: 'e1', address: DRIVE });
+    // One tick, with commitRoutine (criterion 14), on Add only.
+    expect(mockCommitRoutine).toHaveBeenCalledTimes(1);
+    // The card landed as the host card, the note leading its name (D-V3).
+    await waitFor(() => expect(v.getByTestId('link-card-new-1')).toBeTruthy());
+    expect(v.getByText('“Three rounds of honking”')).toBeTruthy();
+    expect(v.getByTestId('link-card-tick-new-1', { includeHiddenElements: true })).toBeTruthy();
+    // The read's answer is applied to the row Add made.
+    expect(mockApply).toHaveBeenCalledWith('new-1', expect.objectContaining({ address: DRIVE }), { thumbnail: true });
+  });
+
+  it('the toast says once where it will be at the vet, in its History form (criterion 11)', async () => {
+    jest.useFakeTimers();
+    try {
+      mockAdd.mockResolvedValue('new-1');
+      const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+      await openSheetAndPaste(v, DRIVE);
+      await act(async () => { fireEvent.press(v.getByTestId('link-add-confirm')); });
+      await act(async () => { jest.advanceTimersByTime(1000); });
+      const { payload } = useSnackbarStore.getState();
+      expect(payload?.message).toBe('Added. At the vet, find it in History under With a video or link.');
+      expect(payload?.actionLabel).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a second tap on Add adds once', async () => {
+    mockAdd.mockReturnValue(never());
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await openSheetAndPaste(v, DRIVE);
+    // Two taps inside one frame: the sheet is still up for the second.
+    const add = v.getByTestId('link-add-confirm');
+    act(() => {
+      fireEvent.press(add);
+      fireEvent.press(add);
+    });
+    expect(mockAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed Add keeps the sheet up with the paste in it, and can be tried again', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockAdd.mockRejectedValueOnce(new Error('disk')).mockResolvedValueOnce('new-1');
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await openSheetAndPaste(v, DRIVE);
+    await act(async () => { fireEvent.press(v.getByTestId('link-add-confirm')); });
+    expect(Alert.alert).toHaveBeenCalledWith('That link wasn’t saved. Try again.');
+    expect(v.getByTestId('link-add-field').props.value).toBe(DRIVE);
+    expect(mockCommitRoutine).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.press(v.getByTestId('link-add-confirm')); });
+    expect(mockAdd).toHaveBeenCalledTimes(2);
+    expect(mockCommitRoutine).toHaveBeenCalledTimes(1);
+  });
+
+  it('a link added past the fold lands in view, never behind All N', async () => {
+    const four = Array.from({ length: 4 }, (_, i) => link({
+      id: `l${i}`, url: `${DRIVE}${i}`, created_at: new Date(2026, 11, 14, 8, i).toISOString(),
+    }));
+    mockRead.mockResolvedValue(four);
+    mockAdd.mockResolvedValue('new-1');
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('links-add-another')).toBeTruthy());
+    fireEvent.press(v.getByTestId('links-add-another'));
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.changeText(v.getByTestId('link-add-field'), 'https://youtu.be/abcdefg');
+    mockRead.mockResolvedValue([...four, link({ id: 'new-1', url: 'https://youtu.be/abcdefg', created_at: new Date(2026, 11, 14, 9).toISOString() })]);
+    await act(async () => { fireEvent.press(v.getByTestId('link-add-confirm')); });
+    await waitFor(() => expect(v.getByTestId('link-card-new-1')).toBeTruthy());
+    expect(v.queryByTestId('links-all')).toBeNull();
+  });
+
+  it('a duplicate of a live link on the log is refused with one line', async () => {
+    mockRead.mockResolvedValue([link()]);
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('links-add-another')).toBeTruthy());
+    fireEvent.press(v.getByTestId('links-add-another'));
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.changeText(v.getByTestId('link-add-field'), DRIVE);
+    expect(v.getByText('This link is already on this log.')).toBeTruthy();
+  });
+});
+
+describe('the card (§5.1, criteria 2, 4, 9)', () => {
+  it('shows the host, where it opens and the day; a private link opens in its host', async () => {
+    mockRead.mockResolvedValue([link()]);
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
+    expect(v.getByText('Google Drive link')).toBeTruthy();
+    expect(v.getByText('Google Drive · opens in Drive')).toBeTruthy();
+    expect(v.getByText(/^Added /)).toBeTruthy();
+    fireEvent.press(v.getByTestId('link-card-open-l1'));
+    expect(openURL).toHaveBeenCalledWith(DRIVE);
+    openURL.mockRestore();
+  });
+
+  it('a fetched title is shown only marked as the page’s own', async () => {
+    mockRead.mockResolvedValue([link({ url: 'https://youtu.be/abcdefg', title: 'Cat asthma or hairball?', preview_status: 'ok', kind: 'video' })]);
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-page-title-l1')).toBeTruthy());
+    expect(v.getByText('From the page: Cat asthma or hairball?')).toBeTruthy();
+    expect(v.getByText('YouTube video')).toBeTruthy();
+  });
+
+  it('every action is behind a visible ⋯ and is an accessibility action', async () => {
+    mockRead.mockResolvedValue([link()]);
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-more-l1')).toBeTruthy());
+    const body = v.getByTestId('link-card-open-l1');
+    expect(body.props.accessibilityActions.map((a: { label: string }) => a.label))
+      .toEqual(['Open in Drive', 'Rename', 'Copy link', 'Remove link']);
+    expect(body.props.accessibilityLabel).not.toContain('1AbCdEfGh');
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    expect(v.getByTestId('link-menu-sheet')).toBeTruthy();
+    expect(v.getByText('Remove takes it off this log. The video stays in Google Drive.')).toBeTruthy();
+  });
+
+  it('Rename opens empty, never prefilled, and a name leads the card', async () => {
+    mockRead.mockResolvedValue([link()]);
+    mockUpdate.mockResolvedValue(undefined);
+    const v = render(<LinksSlot eventId="e1" note="A note" meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-name-it-l1')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-name-it-l1'));
+    expect(v.getByTestId('link-rename-field').props.value).toBe('');
+    expect(v.getByText('Only in Culprit. The file in Google Drive keeps its own name.')).toBeTruthy();
+    fireEvent.changeText(v.getByTestId('link-rename-field'), 'Cough before the vomit');
+    mockRead.mockResolvedValue([link({ label: 'Cough before the vomit' })]);
+    await act(async () => { fireEvent.press(v.getByTestId('link-rename-save')); });
+    expect(mockUpdate).toHaveBeenCalledWith('l1', { label: 'Cough before the vomit' });
+    await waitFor(() => expect(v.getByText('Cough before the vomit')).toBeTruthy());
+    expect(v.queryByTestId('link-card-name-it-l1')).toBeNull();
+  });
+
+  it('clearing a saved name restores the display name', async () => {
+    mockRead.mockResolvedValue([link({ label: 'Mine' })]);
+    mockUpdate.mockResolvedValue(undefined);
+    const v = render(<LinksSlot eventId="e1" note="A note" meal={false} />);
+    await waitFor(() => expect(v.getByText('Mine')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    fireEvent.press(v.getByTestId('link-menu-rename'));
+    mockRead.mockResolvedValue([link({ label: null })]);
+    await act(async () => { fireEvent.press(v.getByTestId('link-rename-save')); });
+    expect(mockUpdate).toHaveBeenCalledWith('l1', { label: null });
+    await waitFor(() => expect(v.getByText('“A note”')).toBeTruthy());
+  });
+});
+
+describe('remove and the in-place Undo (§5.2, criterion 4)', () => {
+  it('no confirm; the slot keeps an Undo row, focus moves to it, and Undo writes a new row', async () => {
+    const held = { event_id: 'e1', source: 'link', url: DRIVE };
+    mockRead.mockResolvedValue([link()]);
+    mockRemove.mockResolvedValue(held);
+    mockUndo.mockResolvedValue('l9');
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-more-l1')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    mockRead.mockResolvedValue([]);
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-remove')); });
+    expect(mockRemove).toHaveBeenCalledWith('l1');
+    await waitFor(() => expect(v.getByTestId('links-undo-l1')).toBeTruthy());
+    expect(v.getByText('Link removed.')).toBeTruthy();
+    expect(v.getByText('The video is still in Google Drive.')).toBeTruthy();
+    expect(mockFocus).toHaveBeenCalled();
+    // No toast carries the Undo.
+    expect(useSnackbarStore.getState().payload?.actionLabel).toBeUndefined();
+    mockRead.mockResolvedValue([link({ id: 'l9' })]);
+    await act(async () => { fireEvent.press(v.getByTestId('links-undo-button-l1')); });
+    expect(mockUndo).toHaveBeenCalledWith(held);
+    await waitFor(() => expect(v.getByTestId('link-card-l9')).toBeTruthy());
+    expect(v.queryByTestId('links-undo-l1')).toBeNull();
+  });
+
+  it('a failed Undo keeps its row, so the link is not lost', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockRead.mockResolvedValue([link()]);
+    mockRemove.mockResolvedValue({ event_id: 'e1', source: 'link', url: DRIVE });
+    mockUndo.mockRejectedValueOnce(new Error('gone'));
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-more-l1')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    mockRead.mockResolvedValue([]);
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-remove')); });
+    await waitFor(() => expect(v.getByTestId('links-undo-l1')).toBeTruthy());
+    await act(async () => { fireEvent.press(v.getByTestId('links-undo-button-l1')); });
+    expect(Alert.alert).toHaveBeenCalledWith('That link didn’t come back. Try Undo again.');
+    expect(v.getByTestId('links-undo-l1')).toBeTruthy();
+  });
+
+  it('a Remove that fails says so and keeps the card', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockRead.mockResolvedValue([link()]);
+    mockRemove.mockRejectedValueOnce(new Error('disk'));
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-more-l1')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-remove')); });
+    expect(Alert.alert).toHaveBeenCalledWith('That link wasn’t removed. Try again.');
+    expect(v.getByTestId('link-card-l1')).toBeTruthy();
+    expect(v.queryByTestId('links-undo-l1')).toBeNull();
+  });
+
+  it('the fold counts items, not Undo rows: remove from five shows All 4 and the Undo in view', async () => {
+    const five = Array.from({ length: 5 }, (_, i) => link({
+      id: `l${i}`, url: `${DRIVE}${i}`, created_at: new Date(2026, 11, 14, 8, i).toISOString(),
+    }));
+    mockRead.mockResolvedValue(five);
+    mockRemove.mockResolvedValue({ event_id: 'e1', source: 'link', url: `${DRIVE}1` });
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByText('All 5')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    mockRead.mockResolvedValue(five.filter((r) => r.id !== 'l1'));
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-remove')); });
+    await waitFor(() => expect(v.getByText('All 4')).toBeTruthy());
+    expect(v.getByTestId('links-undo-l1')).toBeTruthy();
+    expect(v.queryByTestId('link-card-l1')).toBeNull();
+  });
+
+  it('the Undo stays until the owner leaves the record: unmount lapses it', async () => {
+    const { dropCachedThumbnail } = jest.requireMock('../../lib/linkPreviewRun') as { dropCachedThumbnail: jest.Mock };
+    mockRead.mockResolvedValue([link()]);
+    mockRemove.mockResolvedValue({ event_id: 'e1', source: 'link', url: DRIVE });
+    const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-more-l1')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    mockRead.mockResolvedValue([]);
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-remove')); });
+    await waitFor(() => expect(v.getByTestId('links-undo-l1')).toBeTruthy());
+    expect(dropCachedThumbnail).not.toHaveBeenCalled();
+    v.unmount();
+    expect(dropCachedThumbnail).toHaveBeenCalledWith('l1');
+  });
+});
