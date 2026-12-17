@@ -317,40 +317,91 @@ const UNGATED_PARENT_COLUMNS: Record<string, string> = {
     'correction behind any unsent course edit, indefinitely behind a visit link that cannot ' +
     'land, and a dose re-rated Given to Refused left the server saying Given (code review ' +
     'of 074fd18; pinned in lib/syncVisitHold.test.ts).',
+  'medication_administrations.event_id -> events':
+    'A dose is its own log\'s child, sent by its own drain: ahead of the log it meets a plain ' +
+    'foreign key (020), a budgeted 23503 retried next drain, and REARM_ONLY_LINKS gives it a ' +
+    'fresh try when the log lands (CUL-2046). Held, a dose correction would wait behind every ' +
+    'unsent edit of its log, the held-correction cost the course exemption above names.',
+  'medication_administrations.paired_event_id -> events':
+    'The meal a dose was given with. 023\'s same-pet trigger answers an unseen meal with a ' +
+    '23514, but the pairing is an annotation on a dose that must not wait: REARM_ONLY_LINKS ' +
+    're-sends the dose when the paired log lands (CUL-2046), and holding it would hold a dose ' +
+    'correction behind an unrelated meal log edit.',
+  'event_attachments.event_id -> events':
+    'A photo is an object upload, not a row push: its drain reads the log only to skip a ' +
+    'removed one (CUL-639). Sent ahead of its log the row meets a plain foreign key (003), ' +
+    'a budgeted 23503 with no same-pet trigger, and REARM_ONLY_LINKS re-sends it when the log ' +
+    'lands (CUL-2046). Holding it would keep a photo off the server behind any unsent log edit.',
 };
 
-// Derived from the schema rather than from the map under test (C-38): every column on a
-// queue table that names another queue table's row by the `<parent>_id` convention is a
-// parent the push must wait for, or an exemption that says why it does not. Out of this
-// scan's scope, and said so: `vet_visit_id` is the visit gate's (pinned above); a dose's
-// EVENT parents (`event_id`, and `paired_event_id`, whose 023 trigger refuses with a
-// terminal 23514) are tracked separately; and the other `event_id` children are each
-// their own drain's (meals, weight checks and looks are parent-gated on `events`, CUL-1986;
-// event attachments are not, which this scan does not judge).
-it('every queue column that names another queue table\'s row is parent-gated, or exempt with a reason', async () => {
-  const db = await runtimeDb();
-  const queues = (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as { name: string }[])
+/** Every local table the push drains: it carries a `synced` flag. */
+function queueTables(db: Db): string[] {
+  return (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as { name: string }[])
     .map((r) => r.name)
     .filter((name) => columns(db, name).some((c) => c.name === 'synced'));
+}
+
+/**
+ * Every `child.column -> parent` a queue table names, by convention: `<parent>_id` names a
+ * row of the queue table `<parent>s`, and `event_id` or `<role>_event_id` (a dose's
+ * `paired_event_id`) names a log. Out of scope, and said so: `vet_visit_id` is the visit
+ * gate's (pinned above), and a table with no `synced` flag is never pushed, so it has no
+ * push order to get wrong (`event_ai_verdicts` and `incident_tier_shown` name a log that way).
+ */
+function parentColumns(db: Db): string[] {
+  const queues = queueTables(db);
   const found: string[] = [];
   for (const table of queues) {
     for (const c of columns(db, table)) {
+      if (c.name === 'vet_visit_id') continue;
+      if (/(^|_)event_id$/.test(c.name)) {
+        found.push(`${table}.${c.name} -> events`);
+        continue;
+      }
       const m = /^(\w+)_id$/.exec(c.name);
-      if (!m || c.name === 'event_id' || c.name === 'vet_visit_id') continue;
-      if (queues.includes(`${m[1]}s`)) found.push(`${table}.${c.name} -> ${m[1]}s`);
+      if (m && queues.includes(`${m[1]}s`)) found.push(`${table}.${c.name} -> ${m[1]}s`);
     }
   }
+  return found.sort();
+}
+
+// Only the `<parent>_id` and event gates are the convention's to find; a gate on another
+// column (care_acknowledgements.retracts, vet_calls.supersedes, rows of their own table)
+// is pinned by the per-gate replay above.
+const CONVENTION_GATED = PARENT_GATES.filter(([, , , column]) => /_id$/.test(column))
+  .map(([, child, parent, column]) => `${child}.${column} -> ${parent}`);
+
+/** What the scan finds that is neither gated nor exempt: a child shipped unregistered. */
+function unregistered(found: readonly string[]): string[] {
+  return found.filter((f) => !CONVENTION_GATED.includes(f) && !(f in UNGATED_PARENT_COLUMNS));
+}
+
+// Derived from the schema rather than from the map under test (C-38): every column on a
+// queue table that names another queue table's row, or a log, is a parent the push must
+// wait for, or an exemption that says why it does not (CUL-3216: `event_id` was skipped by
+// name, so a new child of a log could ship with no gate and no one saying why).
+it('every queue column that names another queue table\'s row is parent-gated, or exempt with a reason', async () => {
+  const db = await runtimeDb();
+  const found = parentColumns(db);
   db.close();
-  // Only the `<parent>_id` gates are the convention's to find; a gate on another
-  // column (care_acknowledgements.retracts, a row of its own table) is pinned above.
-  // An `event_id` gate (the call record's, PR-36) is out of the scan's scope for the same
-  // reason the scan skips the column, and is exercised by the per-gate replay above.
-  const gated = PARENT_GATES.filter(([, , , column]) => /_id$/.test(column) && column !== 'event_id')
-    .map(([, child, parent, column]) => `${child}.${column} -> ${parent}`);
-  // Non-vacuity: the convention finds both the gated parent and the exempt one.
-  expect(found.length).toBeGreaterThanOrEqual(2);
-  expect(found.sort()).toEqual([...gated, ...Object.keys(UNGATED_PARENT_COLUMNS)].sort());
+  // Non-vacuity: the convention finds a gated parent, an exempt one, and the log's children.
+  expect(found.filter((f) => f.endsWith('-> events')).length).toBeGreaterThanOrEqual(10);
+  expect(found).toEqual([...CONVENTION_GATED, ...Object.keys(UNGATED_PARENT_COLUMNS)].sort());
   // A column is gated or exempt, never both, and an exemption says why.
-  expect(gated.filter((g) => g in UNGATED_PARENT_COLUMNS)).toEqual([]);
+  expect(CONVENTION_GATED.filter((g) => g in UNGATED_PARENT_COLUMNS)).toEqual([]);
   for (const why of Object.values(UNGATED_PARENT_COLUMNS)) expect(why.length).toBeGreaterThan(80);
+});
+
+// The standing mutation proof (C-18): the scan above, over the real runtime schema plus one
+// new child of a log that nobody registered. It must be reported, under either spelling.
+it.each([
+  ['event_id', 'CREATE TABLE new_log_children (id TEXT PRIMARY KEY, pet_id TEXT, event_id TEXT, synced INTEGER)'],
+  ['a role-named event column', 'CREATE TABLE new_log_children (id TEXT PRIMARY KEY, pet_id TEXT, source_event_id TEXT, synced INTEGER)'],
+])('a new queue table naming a log by %s, registered nowhere, reds the scan', async (_name, ddl) => {
+  const db = await runtimeDb();
+  expect(unregistered(parentColumns(db))).toEqual([]);
+  db.exec(ddl);
+  const found = parentColumns(db);
+  db.close();
+  expect(unregistered(found)).toEqual([expect.stringMatching(/^new_log_children\.\w*event_id -> events$/)]);
 });
