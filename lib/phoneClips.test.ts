@@ -760,6 +760,25 @@ describe('every path that makes an item not live deletes its files (CUL-3231 ins
     expect(clipFiles().some((f) => f.includes(id))).toBe(false);
   });
 
+  it('a marker rebuilt onto a log removed as its insert is prepared is not written, and the next sync takes the files (CUL-3260)', async () => {
+    const id = await save();
+    const db = mockLocal.db!;
+    db.prepare('DELETE FROM event_links WHERE id = ?').run(id); // a wipe took the marker; the sidecar remains
+    const prepare = db.prepare.bind(db);
+    const spy = jest.spyOn(db, 'prepare').mockImplementation((...args: unknown[]) => {
+      const sql = String(args[0]);
+      if (/^\s*INSERT OR IGNORE INTO event_links/.test(sql)) {
+        prepare('UPDATE events SET deleted_at = ? WHERE id = ?').run(T0, LOG);
+      }
+      return prepare(sql);
+    });
+    await settlePhoneClips('user-a', true);
+    spy.mockRestore();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM event_links').get()).toEqual({ n: 0 });
+    await settlePhoneClips('user-a', true);
+    expect(clipFiles().some((f) => f.includes(id))).toBe(false);
+  });
+
   it('a clip whose log has not reached this phone is kept: a missing log is not a removal', async () => {
     const id = await save();
     mockLocal.db!.prepare('DELETE FROM events WHERE id = ?').run(LOG);
