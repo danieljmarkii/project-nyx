@@ -39,6 +39,8 @@ const PLUMBING: Record<string, string> = {
   'components/links/LinksSection.tsx': 'the record’s section (PR-04)',
   'components/links/AddToLogSheet.tsx':
     'Add to which log? (PR-15): adds the copied or shared link, and reads the picked log’s own items through the one reader so a duplicate or the cap is refused before the write',
+  'lib/logItNow.ts':
+    'Log it now (CUL-3247): adds the link the Add to which log? sheet handed over to the one new log the log flow just wrote, through the writers; it reads no item',
   'lib/phoneClips.ts':
     'the phone clip plumbing (PR-13): writes the marker row once its file exists, re-attaches a held clip’s row, and its sweep and sign-out count read which clip FILES a live row still names; it reads no address, title or name',
 };

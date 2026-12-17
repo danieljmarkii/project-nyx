@@ -1,0 +1,120 @@
+// *Log it now*: a link whose log does not exist yet (Links CUL-3247, ruled 2026-12-17, option
+// (a); spec docs/nyx-links-requirements.md §3.3, D-V2).
+//
+// THE HARM IT CLOSES. An owner films the cat vomiting, copies the link and opens Culprit. The
+// *Add to which log?* sheet picked the latest log, so one tap filed the vomit clip on this
+// morning's meal: the owner believed the vomit was recorded, no vomit log existed, and nothing
+// could count it or warn from it. The sheet now offers a new log before any existing one, and
+// this module carries the link across the log flow and onto the log it writes.
+//
+// THE HAND-OFF, as `lib/pastedLink.ts` holds a paste: one `{ petId, address }` in memory for one
+// trip, never a route param (an address can be the key to a private clip, §6), never persisted,
+// never logged. The route holds it as it opens the log flow; the log flow takes it once on
+// mount, so a second open of the log flow finds nothing.
+//
+// NOTHING IS SAVED BEFORE CONFIRM. Holding writes nothing. The link is written only after the
+// log flow's own confirm has put the new log on disk, and only onto that log. Anything else
+// (the owner leaves without logging, logs a dose or a weight, which carry no Videos and links
+// section, or switches to another pet in the flow) adds nothing, and the log flow says so.
+
+import { addEventLink } from './eventLinks';
+import { RICH_LINK_CARD_ON, showsLinksSection } from './linkCards';
+import { applyLinkRead, startLinkRead } from './linkPreviewRun';
+import { readVisitToastSentence } from './visitClips';
+import { useSnackbarStore } from '../store/snackbarStore';
+
+export interface LogItNowHold {
+  /** The pet the sheet was on: the log flow opens on it, and the link goes only to its log. */
+  petId: string;
+  /** The address, already checked by the sheet with the one address rule. */
+  address: string;
+}
+
+/**
+ * How long a hold waits for the log flow to mount. The route holds it at the navigation, so a
+ * real open takes it within a frame or two; a hold whose log flow never opened must not ride
+ * into a later, unrelated open of the log flow and land on that log.
+ */
+export const LOG_IT_NOW_HOLD_MS = 10_000;
+
+let held: (LogItNowHold & { at: number }) | null = null;
+
+/** The route, as it opens the log flow: hold the link for that one open. */
+export function holdLogItNow(hold: LogItNowHold, nowMs: number = Date.now()): void {
+  held = { petId: hold.petId, address: hold.address, at: nowMs };
+}
+
+/** The log flow, once on mount. A second take is null, and so is a stale one. */
+export function takeLogItNow(nowMs: number = Date.now()): LogItNowHold | null {
+  const out = held;
+  held = null;
+  if (!out || nowMs - out.at > LOG_IT_NOW_HOLD_MS) return null;
+  return { petId: out.petId, address: out.address };
+}
+
+/** What the new log was, as the log flow wrote it. */
+export interface WrittenLog {
+  eventId: string;
+  petId: string;
+  eventType: string;
+}
+
+export type LogItNowOutcome = 'added' | 'other-pet' | 'no-section' | 'failed';
+
+/**
+ * Said whenever the link did not reach a log: the owner left without logging, logged a dose or
+ * a weight, switched pet, or the write failed. One line, true in every case; a log that was
+ * written stands.
+ */
+export const LOG_IT_NOW_NOT_ADDED = 'The link you copied wasn’t added to a log.';
+
+/**
+ * Wait out the completion card the log flow raises (5 s, plus the 300 ms it waits for the
+ * modal), so the line never sits over the card's Undo. Team call, Designer, on CUL-3247.
+ */
+export const LOG_IT_NOW_TOAST_AFTER_MS = 5300;
+
+/**
+ * Which way the hold goes, over facts in hand. Pure. The pet is compared by id: a switch to
+ * another pet inside the log flow wrote that pet's log, and the clip is not that pet's.
+ */
+export function logItNowFits(hold: LogItNowHold, written: Pick<WrittenLog, 'petId' | 'eventType'>): LogItNowOutcome | null {
+  if (written.petId !== hold.petId) return 'other-pet';
+  if (!showsLinksSection(written.eventType)) return 'no-section';
+  return null;
+}
+
+/**
+ * After the log flow's confirm wrote `written`: add the held link to it. A new log holds no
+ * items, so neither the duplicate nor the cap can refuse it. Never throws; the outcome is
+ * returned and said.
+ */
+export async function attachLogItNow(hold: LogItNowHold, written: WrittenLog): Promise<LogItNowOutcome> {
+  const misfit = logItNowFits(hold, written);
+  if (misfit) {
+    sayLater(LOG_IT_NOW_NOT_ADDED);
+    return misfit;
+  }
+  let id: string;
+  try {
+    id = await addEventLink({ eventId: written.eventId, address: hold.address });
+  } catch {
+    sayLater(LOG_IT_NOW_NOT_ADDED);
+    return 'failed';
+  }
+  // The read's answer lands on the row whether or not anyone is still looking.
+  void applyLinkRead(id, startLinkRead(hold.address), { thumbnail: RICH_LINK_CARD_ON }).catch(() => undefined);
+  void readVisitToastSentence(id)
+    .then((message) => sayLater(message))
+    .catch(() => undefined);
+  return 'added';
+}
+
+/** The log flow closed with the hold untaken: no log of the section's types was written. */
+export function sayLogItNowNotAdded(): void {
+  sayLater(LOG_IT_NOW_NOT_ADDED);
+}
+
+function sayLater(message: string): void {
+  useSnackbarStore.getState().show({ message }, { delayMs: LOG_IT_NOW_TOAST_AFTER_MS });
+}

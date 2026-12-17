@@ -47,6 +47,7 @@ import { inferDoseVehicleFromFoodType, initialComboDoseAdherence, isVehicleNotFi
 // above), shared with the in-sheet confirm — so log.tsx no longer imports the
 // storage / analysis / signal / sync-event helpers directly for this path.
 import { applyMealTrialFlag } from '../lib/mealTrialFlag';
+import { attachLogItNow, sayLogItNowNotAdded, takeLogItNow, type LogItNowHold } from '../lib/logItNow';
 import { fabMixComponents, type FabMix } from '../lib/fabRecentItems';
 import { cardBowlFrom } from '../lib/mixCard';
 import type { ComponentInput } from '../lib/mealComposition';
@@ -127,6 +128,29 @@ export default function LogModal() {
   // screen opens on that pet rather than whichever one the app last showed. Once per
   // open (CUL-1119): the widget's log links carry no `ts`, so a switch made here sticks.
   useWidgetPetLink(petParam);
+  // CUL-3247 — *Log it now*: a copied link the *Add to which log?* sheet handed over, to go on
+  // the log this open writes. Taken once, in a ref on the first render (a useState initialiser
+  // can run twice under StrictMode and the second take finds it gone). Consumed by the write
+  // below; still here when the screen leaves, it was not added, and that is said.
+  const logItNowTaken = useRef(false);
+  const logItNowRef = useRef<LogItNowHold | null>(null);
+  if (!logItNowTaken.current) {
+    logItNowTaken.current = true;
+    logItNowRef.current = takeLogItNow();
+  }
+  const logMountedRef = useRef(false);
+  useEffect(() => {
+    logMountedRef.current = true;
+    return () => {
+      logMountedRef.current = false;
+      // A tick later, so StrictMode's dev-only unmount and remount is not read as a leave.
+      setTimeout(() => {
+        if (logMountedRef.current || !logItNowRef.current) return;
+        logItNowRef.current = null;
+        sayLogItNowNotAdded();
+      }, 0);
+    };
+  }, []);
   const isComboMode = !!pairedEventId;
   // B-325 — a RETROACTIVE combo: the med is being added to an ALREADY-logged meal/treat
   // from that event's detail screen (comboSource='detail'), not from the in-the-moment
@@ -1031,6 +1055,15 @@ export default function LogModal() {
       });
     } catch (e) {
       console.error('[log] event saved, but its optimistic row failed:', e);
+    }
+
+    // CUL-3247 — *Log it now*: the link the sheet handed over goes on THIS log, now that it is
+    // on disk and before leaving, so a record opened next already holds it. Never throws;
+    // a different pet or a type without the section is refused and said inside.
+    const logItNow = logItNowRef.current;
+    if (logItNow) {
+      logItNowRef.current = null;
+      await attachLogItNow(logItNow, { eventId, petId: pet.id, eventType: selectedType! });
     }
 
     // The photo attachment + its per-incident AI read now live in

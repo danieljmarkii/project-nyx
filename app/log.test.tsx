@@ -95,6 +95,18 @@ jest.mock('../lib/fabRecentItems', () => ({
   getPickerRotationItems: (...a: unknown[]) => mockRotation(...a),
 }));
 
+// CUL-3247 — Log it now: the writers the hand-off reaches, counted. The real lib/logItNow runs.
+const mockAddEventLink = jest.fn().mockResolvedValue('link-1');
+jest.mock('../lib/eventLinks', () => ({ addEventLink: (...a: unknown[]) => mockAddEventLink(...a) }));
+jest.mock('../lib/linkPreviewRun', () => ({
+  startLinkRead: (address: string) => ({ address, epoch: 0, result: new Promise(() => undefined) }),
+  applyLinkRead: () => new Promise(() => undefined),
+}));
+jest.mock('../lib/visitClips', () => ({
+  ...jest.requireActual('../lib/visitClips'),
+  readVisitToastSentence: jest.fn().mockResolvedValue('Added.'),
+}));
+
 import { render, fireEvent, waitFor, act } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
@@ -103,6 +115,8 @@ import { NamedCompletionCard } from '../components/ui/NamedCompletionCard';
 import { usePetStore } from '../store/petStore';
 import { useMomentStore } from '../store/momentStore';
 import { useEventStore } from '../store/eventStore';
+import { useSnackbarStore } from '../store/snackbarStore';
+import { holdLogItNow, LOG_IT_NOW_NOT_ADDED, LOG_IT_NOW_TOAST_AFTER_MS, takeLogItNow } from '../lib/logItNow';
 
 const launchCamera = ImagePicker.launchCameraAsync as jest.Mock;
 
@@ -753,5 +767,89 @@ describe('/log — Undo on a note-only record confirms and names the note (CUL-2
     await logAndUndo(tree, 'Log vomit');
     expect(Alert.alert).not.toHaveBeenCalled();
     await waitFor(() => expect(mockReverse).toHaveBeenCalledTimes(1));
+  });
+});
+
+// ── Log it now (CUL-3247) ──────────────────────────────────────────────────────
+//
+// The sheet's *Log it now* opens this screen with a copied link held for it. The link goes on
+// the log this open writes, after its own confirm and before it leaves; anything else adds
+// nothing and says so. Counts, never argument matches alone (CUL-170).
+describe('/log — Log it now: the held link goes on the new log (CUL-3247)', () => {
+  const DRIVE = 'https://drive.google.com/file/d/1AbC/view';
+  afterEach(() => { takeLogItNow(); });
+
+  it('nothing is written before the log’s own confirm; after it, the link goes on that log, once', async () => {
+    holdLogItNow({ petId: 'p1', address: DRIVE });
+    const { getByText } = render(<LogScreen />);
+    expect(mockAddEventLink).not.toHaveBeenCalled();
+    fireEvent.press(getByText('Log vomit'));
+    await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+    expect(mockAddEventLink).toHaveBeenCalledTimes(1);
+    expect(mockAddEventLink).toHaveBeenCalledWith({ eventId: 'ev-1', address: DRIVE });
+  });
+
+  it('a photographed vomit: the link is on the log before the record opens', async () => {
+    holdLogItNow({ petId: 'p1', address: DRIVE });
+    const order: string[] = [];
+    mockAddEventLink.mockImplementationOnce(async () => { order.push('link'); return 'link-1'; });
+    mockReplace.mockImplementationOnce(() => { order.push('record'); });
+    const { getByText } = render(<LogScreen />);
+    await attachPhoto(getByText);
+    fireEvent.press(getByText('Log vomit'));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledTimes(1));
+    expect(order).toEqual(['link', 'record']);
+  });
+
+  it('a hold for another pet adds nothing to this pet’s log, and says so', async () => {
+    jest.useFakeTimers();
+    try {
+      holdLogItNow({ petId: 'p2', address: DRIVE });
+      useSnackbarStore.setState({ visible: false, payload: null });
+      const { getByText } = render(<LogScreen />);
+      fireEvent.press(getByText('Log vomit'));
+      await waitFor(() => expect(mockBack).toHaveBeenCalledTimes(1));
+      expect(mockAddEventLink).not.toHaveBeenCalled();
+      act(() => { jest.advanceTimersByTime(LOG_IT_NOW_TOAST_AFTER_MS); });
+      expect(useSnackbarStore.getState().payload?.message).toBe(LOG_IT_NOW_NOT_ADDED);
+    } finally {
+      act(() => { useSnackbarStore.getState().hide(); });
+      jest.useRealTimers();
+    }
+  });
+
+  it('leaving without logging adds nothing, and says so once', async () => {
+    jest.useFakeTimers();
+    try {
+      holdLogItNow({ petId: 'p1', address: DRIVE });
+      useSnackbarStore.setState({ visible: false, payload: null });
+      const show = jest.spyOn(useSnackbarStore.getState(), 'show');
+      const v = render(<LogScreen />);
+      v.unmount();
+      act(() => { jest.advanceTimersByTime(0); });
+      expect(show).toHaveBeenCalledTimes(1);
+      act(() => { jest.advanceTimersByTime(LOG_IT_NOW_TOAST_AFTER_MS); });
+      expect(useSnackbarStore.getState().payload?.message).toBe(LOG_IT_NOW_NOT_ADDED);
+      expect(mockAddEventLink).not.toHaveBeenCalled();
+      show.mockRestore();
+    } finally {
+      act(() => { useSnackbarStore.getState().hide(); });
+      jest.useRealTimers();
+    }
+  });
+
+  it('an open with no hold says nothing on leaving (the flag-off and every other door)', async () => {
+    jest.useFakeTimers();
+    try {
+      const show = jest.spyOn(useSnackbarStore.getState(), 'show');
+      const v = render(<LogScreen />);
+      v.unmount();
+      act(() => { jest.advanceTimersByTime(LOG_IT_NOW_TOAST_AFTER_MS + 1000); });
+      expect(show).not.toHaveBeenCalled();
+      expect(mockAddEventLink).not.toHaveBeenCalled();
+      show.mockRestore();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

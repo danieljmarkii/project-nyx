@@ -43,7 +43,12 @@ describe('the window: today and the six local days before it', () => {
 describe('the row’s words', () => {
   it('a log today says Today with its time', () => {
     const t = linkTargetOf(row('c', new Date(2026, 11, 17, 15, 12)), NOW);
-    expect(t).toMatchObject({ name: 'Cough', title: 'Cough', when: 'Today, 3:12 PM' });
+    expect(t).toMatchObject({ name: 'Cough', title: 'Cough', when: 'Today, 3:12 PM', today: true });
+  });
+
+  it('today is the local day: 00:00 today is today, 23:59 yesterday is not (CUL-3247’s pre-pick)', () => {
+    expect(linkTargetOf(row('a', new Date(2026, 11, 17, 0, 0)), NOW).today).toBe(true);
+    expect(linkTargetOf(row('b', new Date(2026, 11, 16, 23, 59)), NOW).today).toBe(false);
   });
 
   it('a meal carries its recorded intake word and History’s name', () => {

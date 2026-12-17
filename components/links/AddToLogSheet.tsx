@@ -19,12 +19,21 @@
 // so a duplicate and the 10-item cap are refused with one line, as the record's own door
 // refuses them; then `addEventLink`, one tick, the add toast (D-L3, with G9 inside
 // `readVisitToastSentence`), and the read's answer written whether or not anyone waits.
+//
+// LOG IT NOW (CUL-3247, ruled 2026-12-17, option (a)). The clip usually comes before its log,
+// and a pre-picked latest log filed a vomit clip on this morning's meal in one tap, where no
+// count could reach it. So a *Log it now* row sits above every existing log, and is the
+// pre-picked row whenever the pet has no log of a symptom type today (an unread list counts as
+// none: unknown errs toward the new log). A same-day symptom log keeps D-V2's latest pick, so
+// the counted route stays at 3 taps. Its confirm saves nothing: the caller opens the app's own
+// log flow, and `lib/logItNow.ts` adds the link to the log that flow writes, after its confirm.
 
 import { useContext, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { Check } from 'lucide-react-native';
+import { Check, Plus } from 'lucide-react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 
+import { SYMPTOM_TYPES, type EventTypeKey } from '../../constants/eventTypes';
 import { colorRoles, textStyles, theme } from '../../constants/theme';
 import { useLinksOn } from '../../hooks/useLinksOn';
 import { addEventLink } from '../../lib/eventLinks';
@@ -50,6 +59,10 @@ export function whichLogHeading(petName: string): string {
   return `Add to which of ${petName}’s logs?`;
 }
 export const WHICH_LOG_SUB = 'The latest is picked. Nothing is saved until you add it.';
+/** The sub when *Log it now* is the pre-picked row: the latest is not picked, so it says less. */
+export const WHICH_LOG_SUB_NEW = 'Nothing is saved until you add it.';
+export const LOG_IT_NOW = 'Log it now';
+export const LOG_IT_NOW_DETAIL = 'Log what happened, then the link goes on it';
 export const WHOSE_LOG_HEADING = 'Whose log is it for?';
 export const WHOSE_LOG_SUB = 'A link you copied.';
 export const OLDER_LOGS = 'Older logs';
@@ -63,14 +76,6 @@ export const NO_PET_HEADING = 'Add a pet first';
 export const NO_PET_SUB = 'A link goes on one of your pet’s logs. Nothing was saved.';
 export const ADD_FAILED_LINE = 'That link wasn’t saved. Try again.';
 export const ANOTHER_PET = 'Another pet';
-/**
- * The stopgap for a clip of something not yet logged (the finding filed from PR-15's
- * `pm-feature-review`, Live harm, waiting on the PM's ruling): the latest log is picked, so
- * a vomit filmed before it was logged could be filed on this morning's meal and never be
- * counted. Until the ruling, the sheet says so above the rows, every time. Louder, never
- * quieter: it removes nothing and picks nothing differently.
- */
-export const NOT_LOGGED_YET_LINE = 'Filmed something you haven’t logged yet? Log it first, then add the link to it.';
 /**
  * *Another pet*, a way back to the pet step from the log step. Not in mock round 5's frame,
  * so it is parked for the PM (taste) and off: without it, a wrong pet tap is undone by
@@ -94,6 +99,24 @@ export interface AddToLogSheetProps {
   onClose: () => void;
   /** *Older logs*: the caller takes the owner to History for this pet. */
   onOlderLogs: (petId: string) => void;
+  /**
+   * *Log it now*: the caller closes the sheet, then opens the log flow on this pet with the
+   * checked address handed over through `lib/logItNow.ts`. Nothing is saved here.
+   */
+  onLogItNow: (petId: string, address: string) => void;
+}
+
+/** The *Log it now* row's pick, beside the logs' ids (which are UUIDs). */
+const NEW_LOG = 'log-it-now';
+
+/**
+ * Is *Log it now* the pre-picked row? Yes unless the list proves a log of a symptom type today.
+ * `null` is a list that never answered: unknown counts as none, so the miss errs toward a new
+ * log, never toward filing the clip on the latest. Pure (CUL-3247).
+ */
+export function logItNowPicked(logs: readonly LinkTarget[] | null): boolean {
+  if (logs === null) return true;
+  return !logs.some((l) => l.today && SYMPTOM_TYPES.has(l.eventType as EventTypeKey));
 }
 
 type Targets = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; logs: LinkTarget[] };
@@ -108,7 +131,7 @@ function speciesWord(p: Pet): string {
   return p.species === 'dog' ? 'Dog' : p.species === 'cat' ? 'Cat' : 'Pet';
 }
 
-export function AddToLogSheet({ pasted, onClose, onOlderLogs }: AddToLogSheetProps) {
+export function AddToLogSheet({ pasted, onClose, onOlderLogs, onLogItNow }: AddToLogSheetProps) {
   const on = useLinksOn();
   const signedIn = useAuthStore((s) => s.session !== null);
   const pets = usePetStore((s) => s.pets);
@@ -140,6 +163,7 @@ export function AddToLogSheet({ pasted, onClose, onOlderLogs }: AddToLogSheetPro
         multiPet={pets.length > 1}
         onAnotherPet={() => setPetId(null)}
         onOlderLogs={() => onOlderLogs(pet.id)}
+        onLogItNow={() => onLogItNow(pet.id, check.address)}
         onAdded={onClose}
       />
     );
@@ -219,10 +243,11 @@ interface LogStepProps {
   multiPet: boolean;
   onAnotherPet: () => void;
   onOlderLogs: () => void;
+  onLogItNow: () => void;
   onAdded: () => void;
 }
 
-function LogStep({ pet, address, multiPet, onAnotherPet, onOlderLogs, onAdded }: LogStepProps) {
+function LogStep({ pet, address, multiPet, onAnotherPet, onOlderLogs, onLogItNow, onAdded }: LogStepProps) {
   const [targets, setTargets] = useState<Targets>({ state: 'loading' });
   const [picked, setPicked] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -234,14 +259,21 @@ function LogStep({ pet, address, multiPet, onAnotherPet, onOlderLogs, onAdded }:
       .then((logs) => {
         if (!live) return;
         setTargets({ state: 'ready', logs });
-        setPicked(logs[0]?.id ?? null);
+        setPicked(logItNowPicked(logs) ? NEW_LOG : logs[0]?.id ?? NEW_LOG);
       })
-      .catch(() => { if (live) setTargets({ state: 'failed' }); });
+      .catch(() => {
+        if (!live) return;
+        setTargets({ state: 'failed' });
+        setPicked(NEW_LOG);
+      });
     return () => { live = false; };
   }, [pet.id]);
 
   const logs = targets.state === 'ready' ? targets.logs : [];
   const target = logs.find((l) => l.id === picked) ?? null;
+  const newLog = picked === NEW_LOG;
+  // The sub says what is true of the pick the sheet opened with.
+  const latestPicked = targets.state === 'ready' && !logItNowPicked(targets.logs);
 
   async function add() {
     if (!target || adding) return;
@@ -281,8 +313,7 @@ function LogStep({ pet, address, multiPet, onAnotherPet, onOlderLogs, onAdded }:
   return (
     <View>
       <ThemedText style={styles.title} accessibilityRole="header">{whichLogHeading(pet.name)}</ThemedText>
-      <ThemedText style={styles.sub}>{WHICH_LOG_SUB}</ThemedText>
-      <ThemedText style={styles.notLogged} testID="add-to-log-not-logged">{NOT_LOGGED_YET_LINE}</ThemedText>
+      <ThemedText style={styles.sub}>{latestPicked ? WHICH_LOG_SUB : WHICH_LOG_SUB_NEW}</ThemedText>
       {multiPet && ANOTHER_PET_ROW_ON ? (
         <Pressable
           onPress={onAnotherPet}
@@ -294,6 +325,23 @@ function LogStep({ pet, address, multiPet, onAnotherPet, onOlderLogs, onAdded }:
         </Pressable>
       ) : null}
       <View style={styles.list}>
+        <Pressable
+          style={[styles.row, newLog && styles.rowOn]}
+          onPress={() => { setPicked(NEW_LOG); setRefusal(null); }}
+          accessibilityRole="button"
+          accessibilityState={{ selected: newLog }}
+          accessibilityLabel={`${LOG_IT_NOW}, ${LOG_IT_NOW_DETAIL}`}
+          testID="add-to-log-new"
+        >
+          <View style={styles.tile}>
+            <Plus size={20} color={theme.colorTextSecondary} strokeWidth={2} />
+          </View>
+          <View style={styles.rowText}>
+            <ThemedText style={styles.rowTitle} numberOfLines={1}>{LOG_IT_NOW}</ThemedText>
+            <ThemedText style={styles.rowDetail} numberOfLines={1}>{LOG_IT_NOW_DETAIL}</ThemedText>
+          </View>
+          {newLog ? <Check size={18} color={colorRoles.selected.ink} strokeWidth={2} /> : null}
+        </Pressable>
         {targets.state === 'loading' ? (
           <View testID="add-to-log-loading">
             <SkeletonRow paddingHorizontal={0} />
@@ -343,7 +391,14 @@ function LogStep({ pet, address, multiPet, onAnotherPet, onOlderLogs, onAdded }:
         </Pressable>
       </View>
       {refusal ? <ThemedText style={styles.refusal} testID="add-to-log-refusal">{refusal}</ThemedText> : null}
-      {target ? (
+      {newLog ? (
+        <PrimaryButton
+          label={LOG_IT_NOW}
+          onPress={onLogItNow}
+          style={styles.button}
+          testID="add-to-log-confirm"
+        />
+      ) : target ? (
         <PrimaryButton
           label={addToButton(target.name)}
           onPress={() => { void add(); }}
@@ -379,11 +434,6 @@ const styles = StyleSheet.create({
   sub: {
     ...textStyles.captionParagraph,
     color: theme.colorTextSecondary,
-    marginTop: theme.space1,
-  },
-  notLogged: {
-    ...textStyles.captionParagraph,
-    color: theme.colorTextPrimary,
     marginTop: theme.space1,
   },
   quiet: {
