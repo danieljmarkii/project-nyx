@@ -97,6 +97,10 @@ import { destructiveConfirm } from '../../lib/haptics';
 import { syncPendingVetVisits } from '../../lib/sync';
 import { VisitDeleteRefused } from '../../lib/visitDelete';
 import VetVisitScreen from './[id]';
+import { pinSuiteClock } from '../../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 function visit(): VetVisitDetail {
   return {

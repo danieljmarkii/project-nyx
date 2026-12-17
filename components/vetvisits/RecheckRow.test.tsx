@@ -1,6 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { RecheckRow } from './RecheckRow';
 import { composeScheduledAt, readRecheckBooking } from '../../lib/vetVisits';
+import { pinSuiteClock } from '../../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 // CUL-2788 stopgap, driven through the real read: the old "Set a date" wheel booked a
 // `vet_appointments` row the owner never made (reason 'recheck', local midnight), and

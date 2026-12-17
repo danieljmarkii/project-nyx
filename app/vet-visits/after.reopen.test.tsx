@@ -5,6 +5,10 @@ import { router } from 'expo-router';
 import { AddMedicationModal } from '../../components/profile/AddMedicationModal';
 import { formatVisitDate } from '../../lib/vetVisits';
 import type { ActiveCourse, AppointmentDetail, KeepLink, LocalVetVisit, VisitConsequence, VisitLinkedCourse, VisitLinkedTrial } from '../../lib/vetVisits';
+import { pinSuiteClock } from '../../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 // CUL-2754 (After the visit PR-02, §4.4 R1/R3/R5, ACs 14 to 16 and 21): a SAVED visit
 // reopens on How did it go? by its id.

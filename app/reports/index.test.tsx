@@ -36,13 +36,18 @@ jest.mock('../../lib/reportLibrary', () => ({
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 
 import ReportsLibraryScreen from './index';
+import { FIXTURE_NOW_2026, pinSuiteClock } from '../../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 const COOPER = { id: 'pet-cooper', name: 'Cooper' };
 const MIRA = { id: 'pet-mira', name: 'Mira' };
 const copy = (id: string, sharedAt: Date, via = 'email') => ({
   id, petId: COOPER.id, shortId: 'Q7K4', startDate: '2026-09-16', endDate: '2026-10-29', sharedVia: via, sharedAt: sharedAt.toISOString(),
 });
-const thisYear = new Date().getFullYear();
+// Read at load, before the pin is armed, so it names the pinned year directly.
+const thisYear = FIXTURE_NOW_2026.getFullYear();
 
 beforeEach(() => {
   jest.clearAllMocks();

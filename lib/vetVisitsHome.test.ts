@@ -1,5 +1,9 @@
 import { composeScheduledAt, readHomeAppointment, readRecheckBooking, readVetVisitsHome, readVisitsForHistory } from './vetVisits';
 import { toLocalDayKey } from './utils';
+import { pinSuiteClock } from '../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 // CUL-900 VV-2 — `readVetVisitsHome`'s day split, driven against a stubbed DB.
 //

@@ -27,6 +27,10 @@ import { VisitProposals } from './VisitProposals';
 import type { DrawnSummary } from '../../lib/visitSummaryModel';
 import type { ProposalRecord } from '../../lib/visitProposalRecord';
 import { usePetStore } from '../../store/petStore';
+import { pinSuiteClock } from '../../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 const VISIT = 'visit-sep16';
 const QUOTE = 'Treat left ear. Motozol. Once a day.';

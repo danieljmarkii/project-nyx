@@ -66,6 +66,10 @@ import {
 import { planVetReminders } from './vetReminders';
 import { visitToPlainText } from './visitShareText';
 import { clearRecheckWithUndo, dismissRecheckUndo, setVisitRecheck } from './visitRecheckActions';
+import { pinSuiteClock } from '../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 const PET = 'pet-nyx';
 const SEP = 'v-sep-16';

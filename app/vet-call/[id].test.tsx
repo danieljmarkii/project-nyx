@@ -43,6 +43,10 @@ jest.mock('../../lib/vetCalls', () => ({
 }));
 
 import VetCallScreen from './[id]';
+import { pinSuiteClock } from '../../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 const base = {
   call: { id: 'call-1', petId: 'pet-a', calledOn: '2026-10-03', eventId: 'v1', note: null, withdrawn: false },

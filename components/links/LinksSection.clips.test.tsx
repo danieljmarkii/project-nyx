@@ -88,6 +88,10 @@ import { useAuthStore } from '../../store/authStore';
 import { usePetStore } from '../../store/petStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { LinksSlot, __resetCopiesInFlightForTests } from './LinksSection';
+import { pinSuiteClock } from '../../testUtils/pinnedClock';
+
+// Fixtures here are 2026 dates, shown without a year only inside 2026: pin the year (CUL-3259).
+pinSuiteClock();
 
 function clip(over: Partial<LiveEventLink> = {}): LiveEventLink {
   return {
