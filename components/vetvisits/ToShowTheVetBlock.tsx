@@ -134,12 +134,9 @@ function ToShowTheVetBlockOn({ petId, onOpenLog, onOpenAll, refreshKey = 0 }: To
           testID="visit-show-vet-all"
         />
       ) : null}
-      <ClipPlayerSheet
-        uri={playing?.uri ?? null}
-        name={playing?.name ?? ''}
-        caption={playing?.caption ?? { line1: '', line2: '' }}
-        onClose={() => setPlaying(null)}
-      />
+      {playing ? (
+        <ClipPlayerSheet uri={playing.uri} name={playing.name} caption={playing.caption} onClose={() => setPlaying(null)} />
+      ) : null}
     </View>
   );
 }

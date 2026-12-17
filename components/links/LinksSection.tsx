@@ -716,12 +716,9 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
           />
         ) : null}
       </SheetPresence>
-      <ClipPlayerSheet
-        uri={playing?.uri ?? null}
-        name={playing?.name ?? ''}
-        caption={playing?.caption ?? { line1: '', line2: '' }}
-        onClose={() => setPlaying(null)}
-      />
+      {playing ? (
+        <ClipPlayerSheet uri={playing.uri} name={playing.name} caption={playing.caption} onClose={() => setPlaying(null)} />
+      ) : null}
     </View>
   );
 }
