@@ -408,10 +408,13 @@ function takesWithItClause(record: {
   // null: the photo could not be checked. The confirm then says any photo goes, never
   // nothing: silence would read as "no photo" (C-12) over one that may be there.
   const links = record.linkCounts === undefined ? null : linksPhrase(record.linkCounts);
+  // Neither the photo nor the items could be read: one hedge, never "any … on it" twice.
+  const bothUnread = record.hasAttachment === null && record.linkCounts === null;
   const takesWithIt = [
-    record.hasAttachment ? 'the photo you attached' : record.hasAttachment === null ? 'any photo on it' : null,
+    bothUnread ? 'any photo, videos or links on it'
+      : record.hasAttachment ? 'the photo you attached' : record.hasAttachment === null ? 'any photo on it' : null,
     record.hasNote ? 'the note you wrote' : null,
-    links ? links.text : null,
+    links && !bothUnread ? links.text : null,
   ].filter((x): x is string => x !== null);
   if (takesWithIt.length === 0) return null;
   // "A and B", "A, B and C": three facts joined by "and" twice read as a run-on.
@@ -419,7 +422,7 @@ function takesWithItClause(record: {
     ? `${takesWithIt.slice(0, -1).join(', ')} and ${takesWithIt[takesWithIt.length - 1]}`
     : takesWithIt[0];
   // A lone plural phrase ("its 2 videos and links") is plural too: never "…links goes".
-  const verb = takesWithIt.length > 1 || (links?.plural && takesWithIt.length === 1) ? 'go' : 'goes';
+  const verb = takesWithIt.length > 1 || ((links?.plural || bothUnread) && takesWithIt.length === 1) ? 'go' : 'goes';
   return `${clause.charAt(0).toUpperCase()}${clause.slice(1)} ${verb} with it.`;
 }
 

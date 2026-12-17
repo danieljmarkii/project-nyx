@@ -616,7 +616,10 @@ describe('removeConfirmCopy', () => {
       ).toBe(`${lead} Any videos or links on it go with it.`);
       expect(
         removeConfirmCopy(vomit, { hasAttachment: null, linkCounts: null, petName: 'Biscuit' }).body,
-      ).toBe(`${lead} Any photo on it and any videos or links on it go with it.`);
+      ).toBe(`${lead} Any photo, videos or links on it go with it.`);
+      expect(
+        removeConfirmCopy({ ...vomit, notes: 'Grass first' }, { hasAttachment: null, linkCounts: null, petName: 'Biscuit' }).body,
+      ).toBe(`${lead} Any photo, videos or links on it and the note you wrote go with it.`);
     });
 
     it('the Undo gate, which removes no saved log’s items, reads as it did', () => {
