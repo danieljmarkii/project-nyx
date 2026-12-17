@@ -62,6 +62,7 @@ import { destructiveConfirm } from '../../lib/haptics';
 import { Badge, EmptyState, Header, PhotoViewer, SectionLabel } from '../../components/ui';
 import { ThemedText } from '../../components/ui/ThemedText';
 import { LinksSlot } from '../../components/links/LinksSection';
+import { visitClipLogName } from '../../lib/visitClips';
 import { showsLinksSection } from '../../lib/linkCards';
 import { isStoolEvent, hasPerIncidentRead } from '../../constants/eventTypes';
 
@@ -1301,7 +1302,17 @@ export default function EventDetailScreen() {
               and above Notes on a symptom or Other; between Intake and Notes on a meal. The slot
               holds the flag gate: with `links` off it mounts nothing and runs nothing. */}
           {showsLinksSection(event.event_type) ? (
-            <LinksSlot eventId={event.id} note={event.notes ?? null} meal={isMeal} />
+            <LinksSlot
+              eventId={event.id}
+              note={event.notes ?? null}
+              meal={isMeal}
+              // PR-14 (CUL-3223): the player's caption names this record's pet, log and time.
+              record={{
+                petId: event.pet_id,
+                logName: visitClipLogName({ event_type: event.event_type, food_type: foodType }),
+                occurredAt: event.occurred_at,
+              }}
+            />
           ) : null}
 
           {event.notes ? (

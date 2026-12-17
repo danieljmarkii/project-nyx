@@ -1,0 +1,780 @@
+// Links PR-13 (CUL-3222) — phone clips, the plumbing.
+//
+// Done when: a clip picked from Photos is trimmed to 60 seconds, copied into app storage with a
+// thumbnail, never uploaded, and gone after sign-out or account deletion, with the sign-out
+// confirm naming how many go (criterion 17). Plus the rulings it builds: C2 (a sign-out the
+// owner did not choose holds the clips for the same account; another account purges them),
+// C3 (the folder is excluded from the iPhone backup, or nothing is kept), C7 (the holder id is
+// once per install and account, from a cryptographic source), and CUL-3231 instance 4 (every
+// path that makes an item not live deletes its file and thumbnail).
+//
+// The phone is a real node:sqlite database built from the production DDL; the writers, the
+// pull, the push and the row wipe run unmodified over it. The file system is an in-memory map
+// shaped like expo-file-system's File and Directory. (The sign-out confirm's count and copy are
+// lib/session.test.ts's.)
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { DatabaseSync } = require('node:sqlite');
+
+type Row = Record<string, unknown>;
+type Db = InstanceType<typeof DatabaseSync>;
+
+const mockLocal = { db: null as Db | null };
+const mockServer = {
+  rows: new Map<string, Map<string, Row>>(),
+  payloads: [] as { table: string; rows: Row[] }[],
+  /** When true, the next event_links read fails (a pull that could not read). */
+  failLinksRead: false,
+};
+function mockTable(table: string): Map<string, Row> {
+  if (!mockServer.rows.has(table)) mockServer.rows.set(table, new Map());
+  return mockServer.rows.get(table)!;
+}
+
+// ── An in-memory file system shaped like expo-file-system ──────────────────
+const mockFs = {
+  files: new Map<string, string>(),
+  dirs: new Set<string>(),
+  free: 10 * 1024 * 1024 * 1024,
+  /** A delete of a uri named here throws. */
+  stuck: new Set<string>(),
+  /** A move whose destination matches throws (a full disk, a sandbox error). */
+  failMove: null as RegExp | null,
+  /** Listing a directory throws (a sandbox error). */
+  failList: false,
+};
+
+jest.mock('expo-file-system', () => {
+  const join = (parts: unknown[]) =>
+    parts.map((p) => (typeof p === 'string' ? p : (p as { uri: string }).uri))
+      .join('/').replace(/([^:/])\/\/+/g, '$1/');
+  class Directory {
+    uri: string;
+    constructor(...parts: unknown[]) { this.uri = join(parts); }
+    get exists() {
+      return mockFs.dirs.has(this.uri) || [...mockFs.files.keys()].some((k) => k.startsWith(`${this.uri}/`));
+    }
+    create() { mockFs.dirs.add(this.uri); }
+    delete() {
+      for (const k of [...mockFs.files.keys()]) if (k.startsWith(`${this.uri}/`)) mockFs.files.delete(k);
+      for (const d of [...mockFs.dirs]) if (d === this.uri || d.startsWith(`${this.uri}/`)) mockFs.dirs.delete(d);
+    }
+    list() {
+      if (mockFs.failList) throw new Error('cannot list');
+      const prefix = `${this.uri}/`;
+      return [...mockFs.files.keys()]
+        .filter((k) => k.startsWith(prefix) && !k.slice(prefix.length).includes('/'))
+        .map((k) => new File(k));
+    }
+  }
+  class File {
+    uri: string;
+    constructor(...parts: unknown[]) { this.uri = join(parts); }
+    get name() { return this.uri.slice(this.uri.lastIndexOf('/') + 1); }
+    get exists() { return mockFs.files.has(this.uri); }
+    get size() { return mockFs.files.get(this.uri)?.length ?? 0; }
+    copy(dest: File) {
+      if (!mockFs.files.has(this.uri)) throw new Error('no source');
+      mockFs.files.set(dest.uri, mockFs.files.get(this.uri)!);
+    }
+    move(dest: File) {
+      if (mockFs.failMove?.test(dest.uri)) throw new Error('move refused');
+      this.copy(dest);
+      mockFs.files.delete(this.uri);
+      this.uri = dest.uri;
+    }
+    write(content: string) { mockFs.files.set(this.uri, content); }
+    textSync() {
+      if (!mockFs.files.has(this.uri)) throw new Error('missing');
+      return mockFs.files.get(this.uri)!;
+    }
+    delete() {
+      if (mockFs.stuck.has(this.uri)) throw new Error('busy');
+      if (!mockFs.files.has(this.uri)) throw new Error('missing');
+      mockFs.files.delete(this.uri);
+    }
+  }
+  return {
+    Paths: {
+      document: { uri: 'file:///document' },
+      cache: { uri: 'file:///cache' },
+      get availableDiskSpace() { return mockFs.free; },
+    },
+    Directory,
+    File,
+  };
+});
+
+const mockThumbs = { fail: false, n: 0 };
+jest.mock('expo-video-thumbnails', () => ({
+  getThumbnailAsync: jest.fn(async (uri: string) => {
+    if (mockThumbs.fail) throw new Error('no frame');
+    if (!mockFs.files.has(uri)) throw new Error('no video');
+    mockThumbs.n += 1;
+    const out = `file:///cache/VideoThumbnails/t${mockThumbs.n}.jpg`;
+    mockFs.files.set(out, 'jpeg');
+    return { uri: out, width: 320, height: 180 };
+  }),
+}));
+
+const mockUuids: string[] = [];
+const mockRandomUUID = jest.fn(() => {
+  const next = mockUuids.shift();
+  if (!next) throw new Error('test ran out of holder ids');
+  return next;
+});
+jest.mock('expo-crypto', () => ({ randomUUID: () => mockRandomUUID() }));
+
+const mockKeychain = new Map<string, string>();
+const mockKeychainFails = { read: false };
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(async (k: string) => {
+    if (mockKeychainFails.read) throw new Error('locked');
+    return mockKeychain.get(k) ?? null;
+  }),
+  setItemAsync: jest.fn(async (k: string, v: string) => { mockKeychain.set(k, v); }),
+  deleteItemAsync: jest.fn(async (k: string) => { mockKeychain.delete(k); }),
+}));
+
+const mockBackup = { excluded: new Set<string>(), refuse: false, absent: false };
+jest.mock('../modules/clip-backup', () => ({
+  get ClipBackup() {
+    if (mockBackup.absent) return null;
+    return {
+      excludeFromBackup: (path: string) => {
+        if (mockBackup.refuse) return false;
+        mockBackup.excluded.add(path);
+        return true;
+      },
+      isExcludedFromBackup: (path: string) => mockBackup.excluded.has(path),
+    };
+  },
+}));
+
+jest.mock('expo-image-picker', () => ({
+  launchImageLibraryAsync: jest.fn(),
+  VideoExportPreset: { Passthrough: 0, LowQuality: 1, MediumQuality: 2, HighestQuality: 3 },
+  UIImagePickerControllerQualityType: { High: 0, Medium: 1, Low: 2 },
+}));
+
+function mockAdapter() {
+  const db = () => {
+    if (!mockLocal.db) throw new Error('no local database');
+    return mockLocal.db;
+  };
+  return {
+    runAsync: async (sql: string, params: unknown[] = []) => {
+      const r = db().prepare(sql).run(...(params as never[]));
+      return { changes: Number(r.changes), lastInsertRowId: Number(r.lastInsertRowid) };
+    },
+    getAllAsync: async (sql: string, params: unknown[] = []) => db().prepare(sql).all(...(params as never[])),
+    getFirstAsync: async (sql: string, params: unknown[] = []) =>
+      db().prepare(sql).get(...(params as never[])) ?? null,
+    execAsync: async (sql: string) => { db().exec(sql); },
+    withTransactionAsync: async (cb: () => Promise<void>) => { await cb(); },
+  };
+}
+
+function mockSelect(table: string, cols: string) {
+  const filters: ((r: Row) => boolean)[] = [];
+  const pick = (r: Row): Row => {
+    if (cols === '*' || table !== 'event_links') return { ...r };
+    const out: Row = {};
+    for (const c of cols.split(',').map((x) => x.trim())) out[c] = r[c] ?? null;
+    return out;
+  };
+  const q: Record<string, unknown> = {
+    in: (col: string, vals: unknown[]) => { filters.push((r) => vals.includes(r[col])); return q; },
+    gte: (col: string, v: string) => { filters.push((r) => String(r[col]) >= v); return q; },
+    order: () => q, range: () => q, is: () => q, not: () => q, lte: () => q, limit: () => q,
+    eq: (col: string, v: unknown) => { filters.push((r) => r[col] === v); return q; },
+    maybeSingle: async () => ({ data: null, error: null }),
+    single: async () => ({ data: null, error: null }),
+  };
+  q.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => {
+    if (table === 'event_links' && mockServer.failLinksRead) {
+      mockServer.failLinksRead = false;
+      return Promise.resolve({ data: null, error: { message: 'offline' } }).then(res, rej);
+    }
+    const rows = table === 'event_links' || table === 'events'
+      ? [...mockTable(table).values()].filter((r) => filters.every((f) => f(r))).map(pick)
+      : [];
+    return Promise.resolve({ data: rows, error: null }).then(res, rej);
+  };
+  return q;
+}
+
+const mockUser = { id: 'user-a' };
+jest.mock('expo-sqlite', () => ({ openDatabaseSync: () => mockAdapter() }));
+jest.mock('./supabase', () => ({
+  supabase: {
+    auth: { getSession: async () => ({ data: { session: { user: { id: mockUser.id } } } }) },
+    from: (table: string) => ({
+      upsert: (payload: Row | Row[]) => ({
+        select: async () => {
+          const rows = Array.isArray(payload) ? payload : [payload];
+          mockServer.payloads.push({ table, rows });
+          // 132 stamps created_at with the server's time on insert and keeps it after.
+          for (const r of rows) {
+            const old = mockTable(table).get(String(r.id));
+            mockTable(table).set(String(r.id), { ...r, created_at: old?.created_at ?? '2026-12-16T08:00:01.000Z' });
+          }
+          return { data: rows.map((r) => ({ id: String(r.id) })), error: null };
+        },
+      }),
+      select: (cols: string) => mockSelect(table, cols),
+      update: () => ({ eq: async () => ({ error: null }) }),
+    }),
+    rpc: async () => ({ data: null, error: null }),
+    functions: { invoke: async () => ({ data: null, error: { message: 'n/a' } }) },
+    storage: { from: () => ({ download: async () => ({ data: null, error: { message: 'n/a' } }) }) },
+  },
+}));
+jest.mock('./storage', () => ({ uploadPhoto: jest.fn(), compressForUpload: jest.fn() }));
+
+import * as ImagePicker from 'expo-image-picker';
+import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
+import { MEDICATION_SCHEMA_SQL } from './medications';
+import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
+import { NOTIFICATION_SCHEMA_SQL } from './notificationPreferences';
+import { clearLocalData, softDeleteEvent } from './db';
+import { hydrateFromCloud, syncPendingEvents, syncPendingEventLinks } from './sync';
+import {
+  CLIP_HOLDER_KEY, PhoneClipError, applyClipWipe, clipHolderIdFor, countPhoneClipsKept,
+  discardRemovedPhoneClip, pickPhoneClip, removePhoneClip, restoreRemovedPhoneClip,
+  savePhoneClip, settlePhoneClips, clipSpaceIsLow, __resetPhoneClipMemoryForTests,
+} from './phoneClips';
+
+const PET = 'pet-1';
+const LOG = 'log-1';
+const T0 = '2026-12-16T08:00:00.000Z';
+const CLIPS = 'file:///document/clips';
+const PICKED = 'file:///cache/ImagePicker/IMG_4821.MOV';
+const HOLDER_A = '3f2b8c1e-9d4a-4c6b-8e2f-1a2b3c4d5e6f';
+const HOLDER_B = '7a6b5c4d-3e2f-4a1b-9c8d-0e1f2a3b4c5d';
+
+function newPhone(): Db {
+  const db = new DatabaseSync(':memory:');
+  for (const sql of [BASE_SCHEMA_SQL, MEDICATION_SCHEMA_SQL, DIET_TRIAL_SCHEMA_SQL, NOTIFICATION_SCHEMA_SQL]) db.exec(sql);
+  return db;
+}
+
+function insertEvent(id: string, values: Row = {}): void {
+  mockLocal.db!.prepare(
+    `INSERT INTO events (id, pet_id, event_type, occurred_at, created_at, updated_at, synced, deleted_at)
+     VALUES (?, ?, 'vomit', ?, ?, ?, ?, ?)`,
+  ).run(id, PET, T0, T0, T0, (values.synced as number) ?? 1, (values.deleted_at as string) ?? null);
+}
+
+const row = (id: string) => mockLocal.db!.prepare('SELECT * FROM event_links WHERE id = ?').get(id) as Row | undefined;
+const clipFiles = () => [...mockFs.files.keys()].filter((k) => k.startsWith(`${CLIPS}/`)).sort();
+const pick = (durationMs: number | null = 42_000) => {
+  mockFs.files.set(PICKED, 'video-bytes');
+  return { uri: PICKED, durationMs };
+};
+const save = (userId = 'user-a', eventId = LOG) => savePhoneClip({ eventId, userId, clip: pick(), now: new Date(T0) });
+
+beforeEach(async () => {
+  mockLocal.db = newPhone();
+  await applyColumnUpgrades(async (sql) => mockLocal.db!.exec(sql));
+  mockServer.rows.clear();
+  mockServer.payloads = [];
+  mockServer.failLinksRead = false;
+  mockFs.files.clear();
+  mockFs.dirs.clear();
+  mockFs.stuck.clear();
+  mockFs.failMove = null;
+  mockFs.failList = false;
+  mockFs.free = 10 * 1024 * 1024 * 1024;
+  mockThumbs.fail = false;
+  mockKeychain.clear();
+  mockKeychainFails.read = false;
+  mockUuids.length = 0;
+  mockUuids.push(HOLDER_A, HOLDER_B);
+  mockRandomUUID.mockClear();
+  mockBackup.excluded.clear();
+  mockBackup.refuse = false;
+  mockBackup.absent = false;
+  mockUser.id = 'user-a';
+  __resetPhoneClipMemoryForTests();
+  insertEvent(LOG);
+  mockTable('events').set(LOG, {
+    id: LOG, pet_id: PET, event_type: 'vomit', occurred_at: T0, severity: null, notes: null, source: 'app',
+    occurred_at_source: 'now', occurred_at_confidence: null, occurred_at_earliest: null, occurred_at_latest: null,
+    logged_via: null, created_at: T0, updated_at: T0, deleted_at: null,
+  });
+});
+
+describe('choosing a clip (spec §3.1)', () => {
+  it('opens the Photos picker for videos only, with the trim on, a 60 second cap and the medium preset set in code', async () => {
+    (ImagePicker.launchImageLibraryAsync as jest.Mock).mockResolvedValue({
+      canceled: false, assets: [{ uri: PICKED, duration: 59_800 }],
+    });
+    expect(await pickPhoneClip()).toEqual({ uri: PICKED, durationMs: 59_800 });
+    expect(ImagePicker.launchImageLibraryAsync).toHaveBeenCalledWith(expect.objectContaining({
+      mediaTypes: ['videos'],
+      allowsEditing: true,
+      videoMaxDuration: 60,
+      videoExportPreset: ImagePicker.VideoExportPreset.MediumQuality,
+      videoQuality: ImagePicker.UIImagePickerControllerQualityType.Medium,
+    }));
+  });
+
+  it('a cancelled picker is no clip', async () => {
+    (ImagePicker.launchImageLibraryAsync as jest.Mock).mockResolvedValue({ canceled: true, assets: null });
+    expect(await pickPhoneClip()).toBeNull();
+  });
+
+  it('says space is low below 200 MB (R-g), and not above it', () => {
+    mockFs.free = 199 * 1024 * 1024;
+    expect(clipSpaceIsLow()).toBe(true);
+    mockFs.free = 201 * 1024 * 1024;
+    expect(clipSpaceIsLow()).toBe(false);
+  });
+});
+
+describe('saving a clip: copied in, with a thumbnail, never uploaded', () => {
+  it('copies the clip and its thumbnail into clips/, then writes a marker row naming them', async () => {
+    const id = await save();
+    expect(clipFiles()).toEqual([`${CLIPS}/${id}.jpg`, `${CLIPS}/${id}.json`, `${CLIPS}/${id}.mp4`, `${CLIPS}/owner.json`]);
+    expect(mockFs.files.get(`${CLIPS}/${id}.mp4`)).toBe('video-bytes');
+    // The thumbnail was MOVED out of the cache, not left there.
+    expect([...mockFs.files.keys()].filter((k) => k.includes('VideoThumbnails'))).toEqual([]);
+    expect(row(id)).toMatchObject({
+      source: 'device', kind: 'video', duration_s: 42, device_kind: 'iPhone', holder_id: HOLDER_A,
+      url: null, title: null, site_name: null, label: null, event_id: LOG, pet_id: PET,
+      local_uri: `${CLIPS}/${id}.mp4`, thumb_local_uri: `${CLIPS}/${id}.jpg`, synced: 0,
+    });
+  });
+
+  it('the push carries the marker and never a file path: nothing is uploaded (D-V1)', async () => {
+    const id = await save();
+    await syncPendingEvents();
+    await syncPendingEventLinks();
+    const sent = mockServer.payloads.filter((p) => p.table === 'event_links').flatMap((p) => p.rows);
+    expect(sent.map((r) => r.id)).toEqual([id]);
+    expect(sent[0]).not.toHaveProperty('local_uri');
+    expect(sent[0]).not.toHaveProperty('thumb_local_uri');
+    expect(JSON.stringify(sent)).not.toContain('file://');
+  });
+
+  it('refuses a clip the picker did not trim to 60 seconds, and writes nothing', async () => {
+    await expect(savePhoneClip({ eventId: LOG, userId: 'user-a', clip: pick(61_000) }))
+      .rejects.toMatchObject({ reason: 'too_long' });
+    expect(clipFiles()).toEqual([]);
+    expect(mockLocal.db!.prepare('SELECT COUNT(*) AS n FROM event_links').get()).toEqual({ n: 0 });
+  });
+
+  it('refuses a clip whose length the picker did not give: the cap cannot be shown to hold', async () => {
+    await expect(savePhoneClip({ eventId: LOG, userId: 'user-a', clip: pick(null) }))
+      .rejects.toMatchObject({ reason: 'unknown_length' });
+    expect(clipFiles()).toEqual([]);
+  });
+
+  it('a picker that fails says so as a refusal, never a raw error', async () => {
+    (ImagePicker.launchImageLibraryAsync as jest.Mock).mockRejectedValue(new Error('boom /private/path'));
+    await expect(pickPhoneClip()).rejects.toMatchObject({ reason: 'picker_failed' });
+  });
+
+  it('a trimmed clip a hair over 60 s is kept, and its length never reads past 60', async () => {
+    const id = await savePhoneClip({ eventId: LOG, userId: 'user-a', clip: pick(60_400) });
+    expect(row(id)?.duration_s).toBe(60);
+  });
+
+  it('C3: the folder is excluded from the iPhone backup before a file lands in it', async () => {
+    await save();
+    expect(mockBackup.excluded.has(CLIPS)).toBe(true);
+  });
+
+  it('C3: when the exclusion cannot be confirmed, nothing is kept', async () => {
+    mockBackup.refuse = true;
+    await expect(save()).rejects.toMatchObject({ reason: 'backup_unconfirmed' });
+    mockBackup.refuse = false;
+    mockBackup.absent = true; // a binary built before the module
+    await expect(save()).rejects.toMatchObject({ reason: 'backup_unconfirmed' });
+    expect(clipFiles().filter((f) => /\.(mp4|jpg)/.test(f))).toEqual([]);
+    expect(mockLocal.db!.prepare('SELECT COUNT(*) AS n FROM event_links').get()).toEqual({ n: 0 });
+  });
+
+  it('a thumbnail that fails leaves no file and no row (the copy settles as not saved)', async () => {
+    mockThumbs.fail = true;
+    const err = await save().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PhoneClipError);
+    expect((err as PhoneClipError).reason).toBe('copy_failed');
+    expect(clipFiles().filter((f) => /\.(mp4|jpg|part)/.test(f))).toEqual([]);
+    expect(mockLocal.db!.prepare('SELECT COUNT(*) AS n FROM event_links').get()).toEqual({ n: 0 });
+  });
+
+  it('refuses a log this phone does not hold live', async () => {
+    await expect(save('user-a', 'no-such-log')).rejects.toMatchObject({ reason: 'no_log' });
+  });
+
+  it('a folder another account left is purged before this account\'s first clip lands', async () => {
+    const first = await save('user-a');
+    const second = await save('user-b');
+    expect(clipFiles()).toEqual([`${CLIPS}/${second}.jpg`, `${CLIPS}/${second}.json`, `${CLIPS}/${second}.mp4`, `${CLIPS}/owner.json`]);
+    expect(clipFiles().some((f) => f.includes(first))).toBe(false);
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!)).toEqual({ userId: 'user-b', held: false });
+  });
+});
+
+describe('the holder id (C7)', () => {
+  it('comes from expo-crypto\'s cryptographic randomUUID, never Math.random', async () => {
+    const random = jest.spyOn(Math, 'random');
+    const id = await clipHolderIdFor('user-a');
+    expect(id).toBe(HOLDER_A);
+    expect(mockRandomUUID).toHaveBeenCalledTimes(1);
+    expect(random).not.toHaveBeenCalled();
+    random.mockRestore();
+  });
+
+  it('is once per install AND account: kept for the same account, fresh for another', async () => {
+    expect(await clipHolderIdFor('user-a')).toBe(HOLDER_A);
+    expect(await clipHolderIdFor('user-a')).toBe(HOLDER_A);
+    expect(await clipHolderIdFor('user-b')).toBe(HOLDER_B);
+    expect(JSON.parse(mockKeychain.get(CLIP_HOLDER_KEY)!)).toEqual({ userId: 'user-b', holderId: HOLDER_B });
+  });
+});
+
+describe('the privacy review\'s cases', () => {
+  it('a thumbnail frame the save could not move is removed from the thumbnail cache', async () => {
+    mockFs.failMove = /\/clips\/[^/]+\.jpg$/;
+    await expect(save()).rejects.toMatchObject({ reason: 'copy_failed' });
+    expect([...mockFs.files.keys()].filter((k) => k.includes('VideoThumbnails'))).toEqual([]);
+    expect(clipFiles().filter((f) => !f.endsWith('owner.json'))).toEqual([]);
+  });
+
+  it('the owner marker is written whole: no temporary file is left beside it', async () => {
+    await save();
+    expect(mockFs.files.has(`${CLIPS}/owner.json.part`)).toBe(false);
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!)).toEqual({ userId: 'user-a', held: false });
+  });
+
+  it('an Undo whose rename fails keeps the only copy: the restored row still names it, and the sweep keeps it', async () => {
+    const id = await save();
+    const held = await removePhoneClip(id);
+    mockFs.failMove = new RegExp(`/clips/(?!${id})[^/]+\\.(mp4|jpg)$`);
+    const back = await restoreRemovedPhoneClip(id, held!);
+    mockFs.failMove = null;
+    expect(row(back)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4`, thumb_local_uri: `${CLIPS}/${id}.jpg` });
+    await settlePhoneClips('user-a', true);
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+  });
+
+  it('an Undo that cannot write its row (the log is gone) lets the removal stand, files and all', async () => {
+    const id = await save();
+    const held = await removePhoneClip(id);
+    await softDeleteEvent(LOG);
+    await expect(restoreRemovedPhoneClip(id, held!)).rejects.toThrow();
+    expect(clipFiles().some((f) => f.includes(id))).toBe(false);
+  });
+
+  it('a settle that purges another account\'s folder drops that account\'s holder slot too', async () => {
+    await save('user-a');
+    mockUser.id = 'user-b';
+    await settlePhoneClips('user-b', true);
+    expect(clipFiles()).toEqual([]);
+    expect(mockKeychain.has(CLIP_HOLDER_KEY)).toBe(false);
+  });
+
+  it('a keychain that cannot be read refuses the save rather than overwrite this account\'s holder id', async () => {
+    await save();
+    mockKeychainFails.read = true;
+    await expect(save()).rejects.toMatchObject({ reason: 'copy_failed' });
+    mockKeychainFails.read = false;
+    expect(JSON.parse(mockKeychain.get(CLIP_HOLDER_KEY)!)).toEqual({ userId: 'user-a', holderId: HOLDER_A });
+  });
+});
+
+describe('the second privacy pass\'s cases', () => {
+  it('B2: after an Undo whose rename failed, the restored clip is still counted', async () => {
+    const id = await save();
+    const held = await removePhoneClip(id);
+    mockFs.failMove = new RegExp(`/clips/(?!${id})[^/]+\\.(mp4|jpg)$`);
+    await restoreRemovedPhoneClip(id, held!);
+    mockFs.failMove = null;
+    expect(await countPhoneClipsKept()).toBe(1);
+  });
+
+  it('B3: a folder that cannot be listed counts one, so the warning still fires', async () => {
+    await save();
+    mockFs.failList = true;
+    expect(await countPhoneClipsKept()).toBe(1);
+  });
+
+  it('B4: a keychain that cannot be read as a hold ends keeps the hold and every clip', async () => {
+    const id = await save();
+    await new Promise((r) => setTimeout(r, 0));
+    mockTable('event_links').clear(); // the marker never reached the server
+    await clearLocalData();
+    await applyClipWipe({ kind: 'hold', userId: 'user-a' });
+    mockKeychainFails.read = true;
+    await hydrateFromCloud();
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!).held).toBe(true);
+    mockKeychainFails.read = false;
+    await hydrateFromCloud(); // the next pull can read it: the marker is rebuilt
+    expect(row(id)).toMatchObject({ source: 'device', local_uri: `${CLIPS}/${id}.mp4` });
+  });
+
+  it('B5: an owner marker that cannot be read is not purged on: the settle waits', async () => {
+    const id = await save();
+    mockFs.files.set(`${CLIPS}/owner.json`, '{"userId": "user-a", "hel'); // torn by a disk error
+    await settlePhoneClips('user-a', true);
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+  });
+
+  it('a rebuilt marker takes the log\'s pet, not the sidecar\'s', async () => {
+    const id = await save();
+    await new Promise((r) => setTimeout(r, 0));
+    mockTable('event_links').clear();
+    await clearLocalData();
+    await applyClipWipe({ kind: 'hold', userId: 'user-a' });
+    mockTable('events').set(LOG, { ...mockTable('events').get(LOG)!, pet_id: 'pet-2', updated_at: '2026-12-16T10:00:00.000Z' });
+    await hydrateFromCloud();
+    expect(row(id)?.pet_id).toBe('pet-2');
+  });
+});
+
+describe('a sign-out the owner chose, and an account deletion: nothing survives', () => {
+  it('the row wipe never deletes a clip by itself; the purge then takes every file and the holder id', async () => {
+    const id = await save();
+    // An orphan the row wipe could never name: an interrupted copy.
+    mockFs.files.set(`${CLIPS}/0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b.mp4.part`, 'x');
+    await clearLocalData();
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`); // the row wipe left it for the clip step
+    await applyClipWipe({ kind: 'purge' });
+    expect(clipFiles()).toEqual([]);
+    expect(mockKeychain.has(CLIP_HOLDER_KEY)).toBe(false);
+  });
+
+});
+
+describe('a sign-out the owner did not choose (C2): held for the same account', () => {
+  async function involuntarySignOut(userId: string | null): Promise<void> {
+    await clearLocalData();
+    await applyClipWipe({ kind: 'hold', userId });
+  }
+
+  it('keeps the files and the holder id, marked held for that account', async () => {
+    const id = await save();
+    await syncPendingEvents();
+    await syncPendingEventLinks();
+    await involuntarySignOut('user-a');
+    expect(clipFiles()).toEqual([`${CLIPS}/${id}.jpg`, `${CLIPS}/${id}.json`, `${CLIPS}/${id}.mp4`, `${CLIPS}/owner.json`]);
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!)).toEqual({ userId: 'user-a', held: true });
+    expect(JSON.parse(mockKeychain.get(CLIP_HOLDER_KEY)!)).toEqual({ userId: 'user-a', holderId: HOLDER_A });
+  });
+
+  it('the same account signing back in re-attaches its clip after the pull, and the hold ends', async () => {
+    const id = await save();
+    await syncPendingEvents();
+    await syncPendingEventLinks();
+    await involuntarySignOut('user-a');
+    expect(row(id)).toBeUndefined();
+    await hydrateFromCloud();
+    expect(row(id)).toMatchObject({
+      source: 'device', holder_id: HOLDER_A,
+      local_uri: `${CLIPS}/${id}.mp4`, thumb_local_uri: `${CLIPS}/${id}.jpg`, synced: 1,
+    });
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!)).toEqual({ userId: 'user-a', held: false });
+    expect(await countPhoneClipsKept()).toBe(1);
+  });
+
+  it('a pull that could not read keeps the hold: no held file is swept', async () => {
+    const id = await save();
+    await syncPendingEvents();
+    await syncPendingEventLinks();
+    await involuntarySignOut('user-a');
+    mockServer.failLinksRead = true;
+    await hydrateFromCloud();
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!).held).toBe(true);
+  });
+
+  it('a held clip is still counted by the next chosen sign-out\'s warning, row or no row', async () => {
+    await save();
+    await involuntarySignOut('user-a');
+    expect(await countPhoneClipsKept()).toBe(1);
+  });
+
+  it('another account signing in purges them, and gets a fresh holder id', async () => {
+    await save();
+    await involuntarySignOut('user-a');
+    mockUser.id = 'user-b';
+    await hydrateFromCloud();
+    expect(clipFiles()).toEqual([]);
+    expect(await clipHolderIdFor('user-b')).toBe(HOLDER_B);
+  });
+
+  it('a hold that can name no account, over an unmarked folder, purges', async () => {
+    await save();
+    mockFs.files.delete(`${CLIPS}/owner.json`);
+    await involuntarySignOut(null);
+    expect(clipFiles()).toEqual([]);
+  });
+
+  it('a second wipe that has lost the user id keeps the hold the first one named', async () => {
+    const id = await save();
+    await involuntarySignOut('user-a');
+    await involuntarySignOut(null); // the recovery reconcile's own SIGNED_OUT, store already null
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!)).toEqual({ userId: 'user-a', held: true });
+  });
+
+  it('a hold naming a different account than the folder\'s purges', async () => {
+    await save('user-a');
+    await involuntarySignOut('user-b');
+    expect(clipFiles()).toEqual([]);
+  });
+
+  it('a clip whose marker never reached the server comes back from its sidecar when the hold ends (C2)', async () => {
+    const id = await save();
+    // The add's own push may already have landed; this clip's row never reached the server.
+    await new Promise((r) => setTimeout(r, 0));
+    mockTable('event_links').clear();
+    await involuntarySignOut('user-a'); // the unsynced row went with the wipe
+    await hydrateFromCloud(); // the log is pulled back; the marker is rebuilt and queued
+    expect(row(id)).toMatchObject({
+      source: 'device', event_id: LOG, pet_id: PET, duration_s: 42, holder_id: HOLDER_A,
+      local_uri: `${CLIPS}/${id}.mp4`, thumb_local_uri: `${CLIPS}/${id}.jpg`, deleted_at: null,
+    });
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    // Queued and pushed again as the marker it was: the server holds it, with no file path.
+    await new Promise((r) => setTimeout(r, 0));
+    await syncPendingEventLinks();
+    expect(mockTable('event_links').get(id)).toMatchObject({ source: 'device', holder_id: HOLDER_A });
+    expect(mockTable('event_links').get(id)).not.toHaveProperty('local_uri');
+  });
+
+  it('a held clip with no sidecar and no row is swept once the hold ends', async () => {
+    const id = await save();
+    await new Promise((r) => setTimeout(r, 0));
+    mockTable('event_links').clear();
+    mockFs.files.delete(`${CLIPS}/${id}.json`);
+    await involuntarySignOut('user-a');
+    await hydrateFromCloud();
+    expect(clipFiles().some((f) => f.includes(id))).toBe(false);
+  });
+
+  it('a rebuilt clip whose log is not here yet is kept, not swept', async () => {
+    const id = await save();
+    await new Promise((r) => setTimeout(r, 0));
+    mockTable('event_links').clear();
+    mockTable('events').clear(); // the log never reached the server either
+    await involuntarySignOut('user-a');
+    await hydrateFromCloud();
+    expect(row(id)).toBeUndefined();
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+  });
+});
+
+describe('every path that makes an item not live deletes its files (CUL-3231 instance 4)', () => {
+  it('own Remove keeps the files through the Undo window, then deletes them when it lapses', async () => {
+    const id = await save();
+    const held = await removePhoneClip(id);
+    expect(held).not.toBeNull();
+    await settlePhoneClips('user-a', true); // a sync inside the Undo window
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    expect(await countPhoneClipsKept()).toBe(0); // a removed clip is not counted as kept
+    discardRemovedPhoneClip(id, held!);
+    expect(clipFiles().some((f) => f.includes(id))).toBe(false);
+  });
+
+  it('Undo brings the clip back on a new row, its files renamed to the new id', async () => {
+    const id = await save();
+    const held = await removePhoneClip(id);
+    const back = await restoreRemovedPhoneClip(id, held!);
+    expect(back).not.toBe(id);
+    expect(row(back)).toMatchObject({
+      source: 'device', holder_id: HOLDER_A,
+      local_uri: `${CLIPS}/${back}.mp4`, thumb_local_uri: `${CLIPS}/${back}.jpg`,
+    });
+    expect(clipFiles()).toEqual([`${CLIPS}/${back}.jpg`, `${CLIPS}/${back}.json`, `${CLIPS}/${back}.mp4`, `${CLIPS}/owner.json`]);
+    await settlePhoneClips('user-a', true);
+    expect(clipFiles()).toContain(`${CLIPS}/${back}.mp4`);
+  });
+
+  it('a removal whose Undo was never settled (the app was killed) is swept', async () => {
+    const id = await save();
+    await removePhoneClip(id);
+    __resetPhoneClipMemoryForTests(); // a new launch: the in-memory Undo window is gone
+    await settlePhoneClips('user-a', true);
+    expect(clipFiles().some((f) => f.includes(id))).toBe(false);
+  });
+
+  it('a pulled tombstone (removed on another phone) deletes the file on the next sync', async () => {
+    const id = await save();
+    await syncPendingEvents();
+    await syncPendingEventLinks();
+    const server = mockTable('event_links').get(id)!;
+    mockTable('event_links').set(id, { ...server, deleted_at: '2026-12-16T09:00:00.000Z', holder_id: null, updated_at: '2026-12-16T09:00:00.000Z' });
+    await hydrateFromCloud();
+    expect(row(id)?.deleted_at).not.toBeNull();
+    expect(clipFiles().some((f) => f.includes(id))).toBe(false);
+  });
+
+  it('a removed log takes its clip\'s files on the next sync', async () => {
+    const id = await save();
+    await softDeleteEvent(LOG);
+    await settlePhoneClips('user-a', true);
+    expect(clipFiles().some((f) => f.includes(id))).toBe(false);
+  });
+
+  it('a row naming an older app container is re-pointed at the file as it is now, and the wipe never deletes through it', async () => {
+    const id = await save();
+    const stale = `file:///var/mobile/Containers/Data/Application/OLD/Documents/clips/${id}.mp4`;
+    mockLocal.db!.prepare('UPDATE event_links SET local_uri = ?, thumb_local_uri = NULL WHERE id = ?').run(stale, id);
+    await settlePhoneClips('user-a', true);
+    expect(row(id)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4`, thumb_local_uri: `${CLIPS}/${id}.jpg` });
+    mockLocal.db!.prepare('UPDATE event_links SET local_uri = ? WHERE id = ?').run(stale, id);
+    mockFs.files.set(stale, 'old-container-copy');
+    await clearLocalData();
+    expect(mockFs.files.has(stale)).toBe(true); // a clip path is never the row wipe's to delete
+  });
+
+  it('Remove then lapse deletes the files by id, whatever path the row held', async () => {
+    const id = await save();
+    mockLocal.db!.prepare('UPDATE event_links SET local_uri = ? WHERE id = ?').run('file:///gone/clips/x.mp4', id);
+    const held = await removePhoneClip(id);
+    discardRemovedPhoneClip(id, held!);
+    expect(clipFiles().some((f) => f.includes(id))).toBe(false);
+  });
+
+  it('a clip whose log has not reached this phone is kept: a missing log is not a removal', async () => {
+    const id = await save();
+    mockLocal.db!.prepare('DELETE FROM events WHERE id = ?').run(LOG);
+    await settlePhoneClips('user-a', true);
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+  });
+
+  it('an interrupted copy no row names is swept', async () => {
+    await save();
+    const orphan = `${CLIPS}/0b0b0b0b-0b0b-4b0b-8b0b-0b0b0b0b0b0b.mp4.part`;
+    mockFs.files.set(orphan, 'x');
+    await settlePhoneClips('user-a', true);
+    expect(mockFs.files.has(orphan)).toBe(false);
+  });
+
+  it('a sign-out landing mid-settle deletes nothing', async () => {
+    const id = await save();
+    await clearLocalData(); // the rows are gone, as a wipe overtaking the settle leaves them
+    // The wipe lands just after the settle began: its first check passes, every later one fails.
+    let checks = 0;
+    await settlePhoneClips('user-a', true, () => ++checks > 1);
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+  });
+});
+
+describe('the count the sign-out confirm names (criterion 17)', () => {
+  it('counts each clip kept here, and nothing removed', async () => {
+    expect(await countPhoneClipsKept()).toBe(0);
+    const a = await save();
+    await save();
+    expect(await countPhoneClipsKept()).toBe(2);
+    const held = await removePhoneClip(a);
+    expect(await countPhoneClipsKept()).toBe(1);
+    discardRemovedPhoneClip(a, held!);
+    expect(await countPhoneClipsKept()).toBe(1);
+  });
+});

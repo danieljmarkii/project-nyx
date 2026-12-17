@@ -65,7 +65,8 @@ import { createFixtureRoot, removeFixtureRoot, writeFixture } from './fixtureRoo
 const ROOT = path.resolve(__dirname, '..');
 
 /** Every tree that ships CLIENT behaviour. `guards/` is deliberately absent. */
-const SCAN_DIRS = ['app', 'components', 'lib', 'store', 'hooks', 'constants', 'widgets'];
+// `modules`: local Expo modules (Links PR-13's clip-backup), shipped client code like the rest.
+const SCAN_DIRS = ['app', 'components', 'lib', 'store', 'hooks', 'constants', 'widgets', 'modules'];
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.expo', 'ios', 'android', 'dist']);
 

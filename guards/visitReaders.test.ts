@@ -72,6 +72,7 @@ const SCAN_DIRS = [
   'hooks',
   'constants',
   'widgets',
+  'modules', // local Expo modules (Links PR-13's clip-backup)
   'supabase/functions',
 ];
 

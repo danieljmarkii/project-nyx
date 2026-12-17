@@ -29,6 +29,32 @@ export const TRANSIENT_DIR = 'transient';
 // without importing the Supabase client.
 export const ATTACHMENT_DIR = 'attachments';
 
+// Links PR-13 (CUL-3222, spec §7.2): the document-directory folder that holds the phone clips,
+// `{id}.mp4` and its `{id}.jpg` thumbnail. Named here, beside the capture folder, so the
+// row-driven file wipe (lib/db.ts) can tell a clip's path apart without importing
+// lib/phoneClips.ts. A clip is the ONLY copy Culprit holds, so the row wipe never deletes one:
+// the folder has its own rule (purge on a chosen sign-out or an account deletion, hold for the
+// same account on a sign-out the owner did not choose, C2), applied by lib/phoneClips.ts.
+export const CLIPS_DIR = 'clips';
+
+// A clip or thumbnail file as lib/phoneClips.ts names it, under any app container: iOS moves the
+// container on an app update or a restore, so a row's stored path can name an older one.
+const CLIP_FILE_PATH = /\/clips\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp4|jpg)$/;
+
+/** True for a path inside the phone clips folder (spec §7.2). */
+export function isPhoneClipUri(uri: string | null | undefined): boolean {
+  if (!uri) return false;
+  if (CLIP_FILE_PATH.test(uri)) return true;
+  try {
+    const root = new Directory(Paths.document, CLIPS_DIR).uri.replace(/\/+$/, '');
+    return uri.startsWith(`${root}/`);
+  } catch {
+    // No document directory to compare against: a path that names the folder still counts,
+    // so the row wipe never deletes a clip it cannot place.
+    return /\/clips\//.test(uri);
+  }
+}
+
 export function transientDirectory(): Directory {
   return new Directory(Paths.cache, TRANSIENT_DIR);
 }
@@ -50,7 +76,9 @@ export const PRINT_DIR = 'Print';
 // whole folder goes. The one reader left at that moment is a row whose `local_uri` fell
 // back to the picker's own path when `persistCapture` could not copy it, and the same
 // wipe deletes that row.
-export const PICKER_CACHE_DIRS = ['ImagePicker', 'ImageManipulator', 'DocumentPicker'] as const;
+// Links PR-13: expo-video-thumbnails (`VideoThumbnails/`) writes each clip's thumbnail frame there
+// before lib/phoneClips.ts moves it into clips/; a save cut off between the two leaves a frame.
+export const PICKER_CACHE_DIRS = ['ImagePicker', 'ImageManipulator', 'DocumentPicker', 'VideoThumbnails'] as const;
 
 // Builds before CUL-1045 wrote the clinic-named report copy into the cache ROOT, which
 // no wipe reached, so those files outlive the fix on every device that shared a report

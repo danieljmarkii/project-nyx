@@ -26,6 +26,13 @@ jest.mock('./db', () => ({
   }),
 }));
 jest.mock('./appGroup', () => ({ clearWidgetData: jest.fn() }));
+// Links PR-13: the clip folder's own step and its count. Default: no clips on this phone.
+const mockApplyClipWipe = jest.fn(async (_wipe: unknown) => undefined);
+const mockCountClips = jest.fn(async () => 0);
+jest.mock('./phoneClips', () => ({
+  applyClipWipe: (wipe: unknown) => mockApplyClipWipe(wipe),
+  countPhoneClipsKept: () => mockCountClips(),
+}));
 // CUL-2522: the sent-report keeps still waiting on this phone, counted with the unsent entries.
 const mockPendingKeeps = jest.fn(async () => 0);
 jest.mock('./reportKeep', () => ({ pendingKeepsBeforeSignOut: () => mockPendingKeeps() }));
@@ -68,7 +75,10 @@ jest.mock('./supabase', () => {
   };
 });
 
-import { wipeLocalSession, flushForSignOut, unsentSignOutWarning } from './session';
+import {
+  wipeLocalSession, flushForSignOut, unsentSignOutWarning, clipWipeForSignOut,
+  confirmClipLossForNextSignOut, consumeClipLossConfirmation, withdrawClipLossConfirmation,
+} from './session';
 import { notifySignedOut, flushPendingForSignOut } from './sync';
 import { clearLocalData, getSyncStatus } from './db';
 import * as fence from './signOutWriteFence';
@@ -120,7 +130,7 @@ beforeEach(async () => {
 
 describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
   it('runs every teardown step', async () => {
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(notifySignedOut).toHaveBeenCalled();
     expect(clearLocalData).toHaveBeenCalled();
     expect(clearWidgetData).toHaveBeenCalled();
@@ -136,7 +146,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     ledger.keepsInFlight.add('r1');
     ledger.keepsAnswered.add('r2');
     ledger.missesAwaitingAck.add('r3');
-    const done = wipeLocalSession();
+    const done = wipeLocalSession({ clips: { kind: 'purge' } });
     expect([ledger.keepsInFlight.size, ledger.keepsAnswered.size, ledger.missesAwaitingAck.size]).toEqual([0, 0, 0]);
     return done;
   });
@@ -147,7 +157,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
   it('fences the widget publisher synchronously, before the widget clears', () => {
     (fenceWidgetPublish as jest.Mock).mockClear();
     (clearWidgetData as jest.Mock).mockClear();
-    const done = wipeLocalSession();
+    const done = wipeLocalSession({ clips: { kind: 'purge' } });
     expect(fenceWidgetPublish).toHaveBeenCalledTimes(1);
     expect(clearWidgetData).not.toHaveBeenCalled();
     return done.then(() => {
@@ -164,7 +174,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
   // cancel every scheduled notification, and the interaction ledger (AsyncStorage,
   // also outside SQLite) goes with it.
   it('cancels every scheduled notification so a 9pm summary can never fire after sign-out', async () => {
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(cancelAllScheduledNotifications).toHaveBeenCalledTimes(1);
     expect(clearNotificationInteractions).toHaveBeenCalledTimes(1);
   });
@@ -174,7 +184,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     // step must never skip it. Same best-effort contract as clearWidgetTimeline.
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     (clearLocalData as jest.Mock).mockRejectedValueOnce(new Error('sqlite gone'));
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(cancelAllScheduledNotifications).toHaveBeenCalled();
   });
 
@@ -185,7 +195,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
   it('wipes the trial heads-up ledger — it is account state outside SQLite', async () => {
     await recordFlaggedFoodInTrial('t1', 'chicken-treat');
     expect(await hasFlaggedFoodInTrial('t1', 'chicken-treat')).toBe(true);
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(await hasFlaggedFoodInTrial('t1', 'chicken-treat')).toBe(false);
   });
 
@@ -211,7 +221,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
       },
     });
     expect(await loadCachedAppConfig()).not.toBeNull();
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(await loadCachedAppConfig()).toBeNull();
   });
 
@@ -223,7 +233,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     await Promise.resolve(); // let the fire-and-forget write-through flush
     expect(await AsyncStorage.getItem(BETA_OPT_IN_STORAGE_KEY)).not.toBeNull();
 
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
 
     expect(useBetaOptInStore.getState().optIns).toEqual({});
     expect(await AsyncStorage.getItem(BETA_OPT_IN_STORAGE_KEY)).toBeNull();
@@ -233,7 +243,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
   // days: this account's ids, so it goes with the account.
   it('clears the catalog flush skip ledger', async () => {
     await AsyncStorage.setItem(CATALOG_FLUSH_SKIPS_KEY, JSON.stringify({ version: 1, days: ['2026-11-01'], ids: [] }));
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(await AsyncStorage.getItem(CATALOG_FLUSH_SKIPS_KEY)).toBeNull();
   });
 
@@ -245,7 +255,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
   it('clears the Daily Recap offer markers — account state outside SQLite', async () => {
     await quietDailyRecapOffer();
     expect((await readOfferState()).quietUntilMs).toBeDefined();
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(await readOfferState()).toEqual({});
   });
 
@@ -256,7 +266,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
   it('clears the first-insight arrival markers — a shared device never eats the next owner’s moment', async () => {
     await markArrivalPlayed('pet-a');
     expect(await hasPlayedArrival('pet-a')).toBe(true);
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(await hasPlayedArrival('pet-a')).toBe(false);
   });
 
@@ -273,7 +283,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
       },
     });
     expect(await readFoldEntries('pet-a')).toHaveProperty('postprandial_timing:vomit');
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(await readFoldEntries('pet-a')).toEqual({});
   });
 
@@ -284,14 +294,14 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
   it('clears the observation folds — a shared device never inherits the previous reader’s folds', async () => {
     await setObservationFold('pet-a', 'ev-1', true, '2026-09-05T12:00:00.000Z');
     expect(await readObservationFold('pet-a', 'ev-1')).toBe(true);
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(await readObservationFold('pet-a', 'ev-1')).toBe(false);
   });
 
   it('clears the spent link taps — the last account\'s pet ids resting in memory (HV-11)', async () => {
     spendWidgetPetTap('pet-a', '1');
     spendHistoryDoorTap('["1",{"kind":"all"}]');
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(isWidgetPetTapSpent('pet-a', '1')).toBe(false);
     expect(isHistoryDoorTapSpent('["1",{"kind":"all"}]')).toBe(false);
   });
@@ -301,7 +311,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     // thrown, so a later step is not skipped by an earlier one's error.
     jest.spyOn(console, 'warn').mockImplementation(() => {});
     (clearLocalData as jest.Mock).mockRejectedValueOnce(new Error('sqlite gone'));
-    await expect(wipeLocalSession()).resolves.toBeUndefined();
+    await expect(wipeLocalSession({ clips: { kind: 'purge' } })).resolves.toBeUndefined();
     expect(clearWidgetTimeline).toHaveBeenCalled();
   });
 
@@ -318,7 +328,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
         onBack: jest.fn(), onDone: jest.fn(), drawsDoneBar: true,
       },
     });
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     const ui = useUiStore.getState();
     expect(ui.logSheet).toBeNull();
     expect(ui.intakeDoor).toBeNull();
@@ -336,7 +346,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     useSnackbarStore.setState({ visible: true, payload: { message: 'Removed Hill’s z/d' } as never });
     useAskStore.setState({ petId: 'pet-a', messages: [{ id: 'm1', role: 'user', text: 'Is Mochi itchy?' } as never] });
     useHistoryListStore.setState({ snapshot: { petId: 'pet-a' } as never });
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(useEventStore.getState().todayEvents).toEqual([]);
     expect(useEventStore.getState().todayRead).toBeNull();
     expect(useSnackbarStore.getState()).toMatchObject({ visible: false, payload: null });
@@ -354,7 +364,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     );
     expect(useMomentStore.getState().payload).toBeNull();
     try {
-      await wipeLocalSession();
+      await wipeLocalSession({ clips: { kind: 'purge' } });
       await jest.advanceTimersByTimeAsync(10_000);
       expect(useMomentStore.getState()).toMatchObject({ visible: false, payload: null });
     } finally {
@@ -366,7 +376,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
   // warning; the next account's banner must not say its entries are waiting.
   it("zeroes the previous account's queue counts, which the wipe has just emptied", async () => {
     useSyncStore.getState().setPendingStatus(3, '2026-10-01T08:00:00.000Z', 2);
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(useSyncStore.getState()).toMatchObject({
       pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0,
     });
@@ -378,7 +388,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     useAiConsentStore.getState().setRow('user-a', {
       granted: true, copyVersion: '2026-10-12', source: 'backstop', decidedAt: '2026-10-14T09:00:00+00:00',
     });
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(useAiConsentStore.getState()).toMatchObject({ userId: null, row: undefined });
   });
 
@@ -388,7 +398,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     useAskStore.setState({ petId: 'pet-a', messages: [{ id: 'm1', role: 'user', text: 'Is Mochi itchy?' } as never] });
     const unsubscribe = useEventStore.subscribe(() => { throw new Error('listener threw'); });
     try {
-      await expect(wipeLocalSession()).resolves.toBeUndefined();
+      await expect(wipeLocalSession({ clips: { kind: 'purge' } })).resolves.toBeUndefined();
     } finally {
       unsubscribe();
     }
@@ -402,7 +412,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     useUiStore.setState({ logSheet: { initialType: null, veil: 'own' } });
     const unsubscribe = useUiStore.subscribe(() => { throw new Error('listener threw'); });
     try {
-      await expect(wipeLocalSession()).resolves.toBeUndefined();
+      await expect(wipeLocalSession({ clips: { kind: 'purge' } })).resolves.toBeUndefined();
     } finally {
       unsubscribe();
     }
@@ -412,7 +422,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
 
   it('clears the recovery marker — it is the previous owner’s email (B-280 FR-12)', async () => {
     await recordRecoveryRequest('jordan@example.com', t0);
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(await readRecoveryRequest()).toBeNull();
   });
 
@@ -423,7 +433,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     // the owner would land in the tabs with their password unchanged (Trap 1). Same
     // reason `justDeletedAccount` is deliberately untouched here (§6.3).
     await armRecoveryGate();
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(useAuthStore.getState().recoveryInProgress).toBe(true);
     expect(await AsyncStorage.getItem(GATE_KEY)).toBe('1');
   });
@@ -476,7 +486,7 @@ describe('wipeLocalSession — the Signal regen teardown (CUL-642)', () => {
     triggerSignalRegenDebounced('pet-of-account-a', 5000);
     expect(useSyncStore.getState().signalAcknowledging['pet-of-account-a']).toBe(true);
 
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
 
     // The acknowledgment state goes with it — otherwise the next account's Home shows
     // "Noted — updating …" over a pet it has never heard of.
@@ -522,7 +532,7 @@ describe('wipeLocalSession closes realtime and stops every analysis watch (CUL-1
   it('closes every channel, whoever opened it', async () => {
     const removeAll = supabase.removeAllChannels as jest.Mock;
     removeAll.mockClear();
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(removeAll).toHaveBeenCalledTimes(1);
   });
 
@@ -535,7 +545,7 @@ describe('wipeLocalSession closes realtime and stops every analysis watch (CUL-1
     watchAnalysisRow('event-of-account-a', check, onGiveUp);
     const ch = (supabase.channel as jest.Mock).mock.results.at(-1)?.value;
 
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(supabase.removeChannel).toHaveBeenCalledWith(ch);
 
     await jest.advanceTimersByTimeAsync(ANALYSIS_WATCH_FALLBACK_DELAYS_MS.at(-1)! + 1000);
@@ -571,7 +581,7 @@ describe('wipeLocalSession closes realtime and stops every analysis watch (CUL-1
     const check = jest.fn().mockResolvedValue(false);
     watchAnalysisRow('event-of-account-a', check, jest.fn());
 
-    const wiping = wipeLocalSession();
+    const wiping = wipeLocalSession({ clips: { kind: 'purge' } });
     expect(supabase.removeAllChannels).toHaveBeenCalled();
     await jest.advanceTimersByTimeAsync(ANALYSIS_WATCH_FALLBACK_DELAYS_MS[0] + 1000);
     expect(read).not.toHaveBeenCalled();
@@ -585,7 +595,7 @@ describe('wipeLocalSession closes realtime and stops every analysis watch (CUL-1
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     (supabase.removeAllChannels as jest.Mock).mockRejectedValueOnce(new Error('socket gone'));
     (clearLocalData as jest.Mock).mockClear();
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     await Promise.resolve();
     expect(clearLocalData).toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith('[session] closing realtime channels failed:', expect.any(Error));
@@ -603,7 +613,7 @@ describe('wipeLocalSession ends a Signal flight (MFU-9, CUL-1071)', () => {
   it('a staged flight is idle after the wipe', async () => {
     stage();
     expect(getFlightState().phase).toBe('staged');
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(getFlightState()).toEqual({ phase: 'idle', flight: null });
   });
 
@@ -611,7 +621,7 @@ describe('wipeLocalSession ends a Signal flight (MFU-9, CUL-1071)', () => {
     stage();
     landFlight('reflection:vomit', { x: 10, y: 10, width: 200, height: 100 });
     expect(getFlightState().phase).toBe('outbound');
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(getFlightState()).toEqual({ phase: 'idle', flight: null });
   });
 });
@@ -666,7 +676,7 @@ describe('wipeLocalSession: one failed step never skips another (CUL-2947)', () 
 
     const disarm = arm();
     try {
-      await expect(wipeLocalSession()).resolves.toBeUndefined();
+      await expect(wipeLocalSession({ clips: { kind: 'purge' } })).resolves.toBeUndefined();
     } finally {
       if (typeof disarm === 'function') disarm();
     }
@@ -684,7 +694,7 @@ describe('wipeLocalSession: one failed step never skips another (CUL-2947)', () 
   it('every step of the wipe runs through wipeStep or wipeStepAsync', () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const source: string = require('fs').readFileSync(require('path').join(__dirname, 'session.ts'), 'utf8');
-    const start = source.indexOf('export async function wipeLocalSession()');
+    const start = source.indexOf('export async function wipeLocalSession(');
     const body = source.slice(start, source.indexOf('\n}\n', start)).split('\n').slice(1);
     // A statement starts at the body's own indent; deeper lines continue one.
     const statements = body.filter((l) => /^ {2}\S/.test(l) && !l.trim().startsWith('//'));
@@ -714,7 +724,7 @@ describe('wipeLocalSession fences writes for the whole sign-out (CUL-2956)', () 
       .mockImplementation(() => void order.push(`folders (fence ${isSignOutWriteFenceUp() ? 'up' : 'down'})`));
     const fenced = jest.spyOn(fence, 'fenceConnection');
     expect(isSignOutWriteFenceUp()).toBe(false);
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(order).toEqual(['wipe (fence up)', 'folders (fence up)']);
     expect(fenced).toHaveBeenCalledTimes(1);
     expect(isSignOutWriteFenceUp()).toBe(false);
@@ -724,7 +734,7 @@ describe('wipeLocalSession fences writes for the whole sign-out (CUL-2956)', () 
 
   it('a wipe that throws still lowers the fence', async () => {
     (clearLocalData as jest.Mock).mockRejectedValueOnce(new Error('local wipe unconfirmed'));
-    await wipeLocalSession();
+    await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(isSignOutWriteFenceUp()).toBe(false);
   });
 });
@@ -750,13 +760,13 @@ describe('flushForSignOut (B-430)', () => {
     (getSyncStatus as jest.Mock).mockResolvedValue({
       pendingCount: 3, oldestPendingAt: '2026-07-01T08:00:00.000Z', quarantinedCount: 2,
     });
-    expect(await flushForSignOut()).toEqual({ pendingCount: 3, quarantinedCount: 2, keepCount: 0 });
+    expect(await flushForSignOut()).toEqual({ pendingCount: 3, quarantinedCount: 2, keepCount: 0, clipCount: 0 });
   });
 
   it('counts a sent report whose copy is still waiting to be kept as unsent (CUL-2522, rls F2)', async () => {
     (getSyncStatus as jest.Mock).mockResolvedValue({ pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0 });
     mockPendingKeeps.mockResolvedValueOnce(2);
-    expect(await flushForSignOut()).toEqual({ pendingCount: 0, quarantinedCount: 0, keepCount: 2 });
+    expect(await flushForSignOut()).toEqual({ pendingCount: 0, quarantinedCount: 0, keepCount: 2, clipCount: 0 });
   });
 
   it('names an unkept report copy as what it is, never as an "entry" (adversarial pass 2, S1)', () => {
@@ -777,7 +787,7 @@ describe('flushForSignOut (B-430)', () => {
     (getSyncStatus as jest.Mock).mockResolvedValue({
       pendingCount: 4, oldestPendingAt: null, quarantinedCount: 0,
     });
-    await expect(flushForSignOut()).resolves.toEqual({ pendingCount: 4, quarantinedCount: 0, keepCount: 0 });
+    await expect(flushForSignOut()).resolves.toEqual({ pendingCount: 4, quarantinedCount: 0, keepCount: 0, clipCount: 0 });
   });
 
   it('FAILS TOWARD WARNING when it cannot tell — silence would read as all-clear', async () => {
@@ -805,14 +815,14 @@ describe('flushForSignOut counts the widget inbox (CUL-2508)', () => {
   it('warns about a capture still waiting in the inbox when every row has synced', async () => {
     (countUnclaimedInbox as jest.Mock).mockReturnValue(2);
     const counts = await flushForSignOut();
-    expect(counts).toEqual({ pendingCount: 2, quarantinedCount: 0, keepCount: 0 });
+    expect(counts).toEqual({ pendingCount: 2, quarantinedCount: 0, keepCount: 0, clipCount: 0 });
     expect(unsentSignOutWarning(counts)?.message).toMatch(/^2 entries/);
   });
 
   it('adds the inbox to the rows still unsent', async () => {
     (getSyncStatus as jest.Mock).mockResolvedValue({ pendingCount: 3, oldestPendingAt: null, quarantinedCount: 1 });
     (countUnclaimedInbox as jest.Mock).mockReturnValue(2);
-    expect(await flushForSignOut()).toEqual({ pendingCount: 5, quarantinedCount: 1, keepCount: 0 });
+    expect(await flushForSignOut()).toEqual({ pendingCount: 5, quarantinedCount: 1, keepCount: 0, clipCount: 0 });
   });
 
   it('an inbox it cannot list counts one (CUL-2507), so the owner is asked', async () => {
@@ -876,6 +886,105 @@ describe('unsentSignOutWarning — the copy', () => {
     // And it must not tell them to check their connection: the flush just tried.
     expect(w.message.toLowerCase()).not.toContain('internet');
     expect(w.message).toContain('stay signed in');
+  });
+});
+
+// Links PR-13 (CUL-3222, criterion 17, spec §5.4 and the §08 frame).
+describe('phone clips at sign-out', () => {
+  beforeEach(() => {
+    (flushPendingForSignOut as jest.Mock).mockResolvedValue(undefined);
+    (getSyncStatus as jest.Mock).mockResolvedValue({ pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0 });
+    (ingestCaptureInbox as jest.Mock).mockResolvedValue(undefined);
+    (countUnclaimedInbox as jest.Mock).mockReturnValue(0);
+    mockPendingKeeps.mockResolvedValue(0);
+    mockApplyClipWipe.mockClear();
+    mockCountClips.mockReset();
+    mockCountClips.mockResolvedValue(0);
+  });
+
+  it('the wipe hands the caller\'s clip decision to the clip step, purge and hold alike', async () => {
+    await wipeLocalSession({ clips: { kind: 'purge' } });
+    await wipeLocalSession({ clips: { kind: 'hold', userId: 'user-a' } });
+    expect(mockApplyClipWipe.mock.calls).toEqual([
+      [{ kind: 'purge' }],
+      [{ kind: 'hold', userId: 'user-a' }],
+    ]);
+  });
+
+  it('a clip step that throws never stops the steps after it', async () => {
+    mockApplyClipWipe.mockRejectedValueOnce(new Error('disk'));
+    await expect(wipeLocalSession({ clips: { kind: 'purge' } })).resolves.toBeUndefined();
+  });
+
+  it('counts the clips with an EMPTY queue, so the warning still fires', async () => {
+    (getSyncStatus as jest.Mock).mockResolvedValue({ pendingCount: 0, oldestPendingAt: null, quarantinedCount: 0 });
+    mockCountClips.mockResolvedValue(2);
+    const counts = await flushForSignOut();
+    expect(counts).toEqual({ pendingCount: 0, quarantinedCount: 0, keepCount: 0, clipCount: 2 });
+    const w = unsentSignOutWarning(counts);
+    expect(w).not.toBeNull();
+    expect(w!.title).toBe('2 videos are only on this phone');
+    expect(w!.message).toBe(
+      'Signing out deletes Culprit’s copy of them, and signing back in won’t bring them back. Your Photos are untouched.',
+    );
+  });
+
+  it('a count that fails errs toward the warning', async () => {
+    mockCountClips.mockRejectedValue(new Error('locked'));
+    const counts = await flushForSignOut();
+    expect(counts.clipCount).toBe(1);
+    expect(unsentSignOutWarning(counts)).not.toBeNull();
+  });
+
+  it('one clip is singular, and never offers a later retry', () => {
+    const w = unsentSignOutWarning({ pendingCount: 0, quarantinedCount: 0, clipCount: 1 })!;
+    expect(w.title).toBe('1 video is only on this phone');
+    expect(w.message).toContain('copy of it, and signing back in won’t bring it back');
+    expect(w.message).not.toMatch(/try again|anytime|!/i);
+  });
+
+  it('with entries unsent too, the clip loss is said, and no later retry is offered for it', () => {
+    const w = unsentSignOutWarning({ pendingCount: 1, quarantinedCount: 0, clipCount: 3 })!;
+    expect(w.title).toBe('Some entries are still on this phone');
+    expect(w.message).toBe(
+      "1 entry hasn't reached your records yet. Signing out clears this phone, so they would be lost. " +
+      '3 videos are only on this phone too, and signing back in won’t bring them back. ' +
+      'Your Photos are untouched. You can stay signed in to keep everything here.',
+    );
+  });
+
+  it('the decision: a deletion, or a chosen sign-out past the count, purges; any other holds', () => {
+    const d = (deliberateSignOut: boolean, justDeletedAccount: boolean, clipLossConfirmed: boolean, userId: string | null) =>
+      clipWipeForSignOut({ deliberateSignOut, justDeletedAccount, clipLossConfirmed, userId });
+    expect(d(true, false, true, 'u')).toEqual({ kind: 'purge' });
+    expect(d(false, true, false, 'u')).toEqual({ kind: 'purge' });
+    expect(d(true, true, false, null)).toEqual({ kind: 'purge' });
+    // The confirm screen's account switch: deliberate, but no count was shown.
+    expect(d(true, false, false, 'u')).toEqual({ kind: 'hold', userId: 'u' });
+    // A refresh failure, an eviction: never chosen.
+    expect(d(false, false, false, 'u')).toEqual({ kind: 'hold', userId: 'u' });
+    expect(d(false, false, true, 'u')).toEqual({ kind: 'hold', userId: 'u' });
+    expect(d(false, false, false, null)).toEqual({ kind: 'hold', userId: null });
+  });
+
+  it('the confirmation is read once and never carries to a later sign-out', () => {
+    expect(consumeClipLossConfirmation()).toBe(false);
+    confirmClipLossForNextSignOut();
+    expect(consumeClipLossConfirmation()).toBe(true);
+    expect(consumeClipLossConfirmation()).toBe(false);
+    confirmClipLossForNextSignOut();
+    withdrawClipLossConfirmation();
+    expect(consumeClipLossConfirmation()).toBe(false);
+  });
+
+  it('with a report copy waiting too, both are named', () => {
+    const w = unsentSignOutWarning({ pendingCount: 0, quarantinedCount: 0, keepCount: 1, clipCount: 2 })!;
+    expect(w.title).toBe('2 videos are only on this phone');
+    expect(w.message).toContain('A copy of a vet report you sent');
+  });
+
+  it('no clips, nothing queued: still silent', () => {
+    expect(unsentSignOutWarning({ pendingCount: 0, quarantinedCount: 0, keepCount: 0, clipCount: 0 })).toBeNull();
   });
 });
 

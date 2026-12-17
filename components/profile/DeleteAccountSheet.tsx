@@ -118,7 +118,8 @@ export function DeleteAccountSheet({ visible, petNames, onClose }: DeleteAccount
         if (!(await purgeStoredAuthSession())) {
           console.warn('[DeleteAccountSheet] the deleted account\'s stored session may survive');
         }
-        await wipeLocalSession();
+        // Links PR-13 (criterion 17): an account deletion leaves no phone clip behind.
+        await wipeLocalSession({ clips: { kind: 'purge' } });
         useAuthStore.getState().setSession(null);
         router.replace('/(auth)/login');
       };

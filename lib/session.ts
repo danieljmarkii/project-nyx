@@ -2,6 +2,7 @@ import { notifySignedOut, flushPendingForSignOut } from './sync';
 import { clearLocalData, getDb, getSyncStatus } from './db';
 import { fenceConnection, lowerSignOutWriteFence, raiseSignOutWriteFence } from './signOutWriteFence';
 import { clearCaptureFolders } from './transientFiles';
+import { applyClipWipe, countPhoneClipsKept, type ClipWipe } from './phoneClips';
 import { pendingKeepsBeforeSignOut } from './reportKeep';
 import { clearKeepSessionState } from './reportKeepLedger';
 import { clearWidgetData } from './appGroup';
@@ -120,6 +121,8 @@ export async function flushForSignOut(): Promise<{
   quarantinedCount: number;
   /** Sent vet reports whose copy is not yet kept (CUL-2522), named apart in the warning. */
   keepCount: number;
+  /** Phone clips the wipe would delete (Links PR-13, criterion 17), named apart in the warning. */
+  clipCount: number;
 }> {
   const petIds = new Set(usePetStore.getState().pets.map((p) => p.id));
   await ingestCaptureInbox(petIds).catch((e: unknown) =>
@@ -129,6 +132,13 @@ export async function flushForSignOut(): Promise<{
   // CUL-2522: a sent report's keep the app was closed on lives in a local ledger the wipe takes
   // with it; try it now, and count what still waits as unsent (it never throws).
   const keeps = await pendingKeepsBeforeSignOut();
+  // Links PR-13 (criterion 17): a phone clip never reaches the server, so no flush saves it, and
+  // the count is asked whatever the queue says. It never throws; a read it cannot finish errs
+  // toward counting.
+  const clips = await countPhoneClipsKept().catch((e: unknown) => {
+    console.warn('[session] pre-sign-out clip count failed:', e);
+    return 1;
+  });
   let inboxCount: number;
   try {
     inboxCount = countUnclaimedInbox(petIds);
@@ -142,6 +152,7 @@ export async function flushForSignOut(): Promise<{
       pendingCount: status.pendingCount + inboxCount,
       quarantinedCount: status.quarantinedCount,
       keepCount: keeps,
+      clipCount: clips,
     };
   } catch (e) {
     // A status read that fails tells us nothing, and "nothing" must not read as
@@ -149,7 +160,7 @@ export async function flushForSignOut(): Promise<{
     // device most likely to be holding unsent rows. Report one unsent item so the
     // owner is asked rather than assumed-at.
     console.warn('[session] pre-sign-out status read failed:', e);
-    return { pendingCount: 1 + inboxCount, quarantinedCount: 0, keepCount: keeps };
+    return { pendingCount: 1 + inboxCount, quarantinedCount: 0, keepCount: keeps, clipCount: clips };
   }
 }
 
@@ -167,14 +178,32 @@ export function unsentSignOutWarning(counts: {
   pendingCount: number;
   quarantinedCount: number;
   keepCount?: number;
+  /** Links PR-13 (criterion 17): phone clips the wipe would delete. */
+  clipCount?: number;
 }): { title: string; message: string } | null {
   const total = counts.pendingCount + counts.quarantinedCount;
   const keeps = counts.keepCount ?? 0;
-  if (total <= 0 && keeps <= 0) return null;
+  const clips = counts.clipCount ?? 0;
+  if (total <= 0 && keeps <= 0 && clips <= 0) return null;
   // CUL-2522: a sent report whose copy is not kept is named as what it is, never as an "entry".
   const copies = keeps === 1
     ? 'A copy of a vet report you sent isn’t saved to your vet reports yet.'
     : `${keeps} copies of vet reports you sent aren’t saved to your vet reports yet.`;
+  // Links PR-13 (spec §5.4, the §08 frame): a phone clip is only ever on this phone, so this
+  // alert says so whenever one is kept, even with nothing waiting to sync, and never offers a
+  // later retry: signing back in does not bring it back. "Your Photos are untouched" answers
+  // the fear the word "deletes" raises.
+  const videos = clips === 1 ? '1 video is' : `${clips} videos are`;
+  const them = clips === 1 ? 'it' : 'them';
+  const clipLoss =
+    `Signing out deletes Culprit’s copy of ${them}, and signing back in won’t bring ${them} back. ` +
+    'Your Photos are untouched.';
+  if (total <= 0 && clips > 0) {
+    return {
+      title: `${videos} only on this phone`,
+      message: clipLoss + (keeps > 0 ? ` ${copies}` : ''),
+    };
+  }
   if (total <= 0) {
     return {
       title: 'A report copy isn’t saved yet',
@@ -185,8 +214,14 @@ export function unsentSignOutWarning(counts: {
   return {
     title: 'Some entries are still on this phone',
     message:
-      `${entries} haven't reached your records yet.` + (keeps > 0 ? ` ${copies}` : '') + ' Signing out clears this ' +
-      'phone, so they would be lost. You can stay signed in and try again later.',
+      `${entries} ${total === 1 ? "hasn't" : "haven't"} reached your records yet.` + (keeps > 0 ? ` ${copies}` : '') + ' Signing out clears this ' +
+      'phone, so they would be lost.' +
+      // With clips kept too, "try again later" would read as covering them, and nothing does: a
+      // clip is said in its own sentences, and the way out is only to stay.
+      (clips > 0
+        ? ` ${videos} only on this phone too, and signing back in won’t bring ${them} back. ` +
+          'Your Photos are untouched. You can stay signed in to keep everything here.'
+        : ' You can stay signed in and try again later.'),
   };
 }
 
@@ -222,7 +257,56 @@ async function wipeStepAsync(what: string, run: () => Promise<unknown>): Promise
   }
 }
 
-export async function wipeLocalSession(): Promise<void> {
+// Links PR-13 (CUL-3222, spec §5.4, C2): what the wipe does with the phone clips, decided by
+// the CALLER, who alone knows why the session ended. Required, so no caller can forget it:
+// `purge` for a sign-out the owner chose and for an account deletion; `hold` with the user id
+// that was signed in for one the owner did not choose (a refresh failure, an eviction, the
+// recovery reconcile). A hold with no user id purges (lib/phoneClips.ts `applyClipWipe`).
+export interface WipeOptions {
+  clips: ClipWipe;
+}
+
+// Set by a chosen sign-out (Settings, the confirm screen's account switch) once the owner has
+// seen the clip count, or there was none to show; consumed by the SIGNED_OUT handler. A
+// deliberate sign-out whose count could not be read holds the clips instead of purging them:
+// the next account's sign-in purges them anyway (C2), and the same account coming back keeps
+// them. Criterion 17: a purge the owner chose is a purge they were told about.
+let clipLossConfirmed = false;
+
+/** A chosen sign-out: the owner passed the clip count (or nothing was kept) and went on. */
+export function confirmClipLossForNextSignOut(): void {
+  clipLossConfirmed = true;
+}
+
+/** The sign-out failed, so the confirmation must not carry to a later one. */
+export function withdrawClipLossConfirmation(): void {
+  clipLossConfirmed = false;
+}
+
+/** The SIGNED_OUT handler reads it once; it never carries to the next sign-out. */
+export function consumeClipLossConfirmation(): boolean {
+  const was = clipLossConfirmed;
+  clipLossConfirmed = false;
+  return was;
+}
+
+/**
+ * The SIGNED_OUT handler's clip decision (C2, T-12, criterion 17), here so it is tested: an
+ * account deletion purges, and so does a deliberate sign-out the owner confirmed past the clip
+ * count; every other sign-out holds the clips for the account that was signed in.
+ */
+export function clipWipeForSignOut(state: {
+  deliberateSignOut: boolean;
+  justDeletedAccount: boolean;
+  clipLossConfirmed: boolean;
+  userId: string | null;
+}): ClipWipe {
+  return state.justDeletedAccount || (state.deliberateSignOut && state.clipLossConfirmed)
+    ? { kind: 'purge' }
+    : { kind: 'hold', userId: state.userId };
+}
+
+export async function wipeLocalSession(options: WipeOptions): Promise<void> {
   // Abort any in-flight hydration BEFORE wiping, so a sync mid-cycle can't
   // re-populate the store after clearLocalData runs.
   wipeStep('stopping the pull', () => notifySignedOut());
@@ -297,6 +381,10 @@ export async function wipeLocalSession(): Promise<void> {
   // is named by no row, so the row wipe cannot find it. Once the rows are gone nothing in the
   // capture folders is named by anything, so they go wholesale.
   wipeStep('clearing the capture folders', () => clearCaptureFolders());
+  // Links PR-13 (C2, T-12): the clip folder, by the caller's decision. After the row wipe, which
+  // never deletes a clip (lib/db.ts), so a hold keeps every file and a purge takes every one,
+  // a file no row names included.
+  await wipeStepAsync('settling the phone clips', () => applyClipWipe(options.clips));
   // B-290 (FR-9 parity): the App Group container is OUTSIDE the app sandbox and
   // holds account data on a Home Screen surface — per-pet snapshots and any
   // un-ingested widget captures. Wipe it with the rest, or the next sign-in on
