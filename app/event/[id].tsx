@@ -36,7 +36,8 @@ import { supabase } from '../../lib/supabase';
 import { rateDoseAdherence, recordDoseHowGiven } from '../../lib/medicationDose';
 import { rateMealIntake } from '../../lib/meals';
 import { reverseLoggedEvent } from '../../lib/undoLog';
-import { removeConfirmCopy } from '../../lib/completionCard';
+import { removeConfirmCopy, type RemovableLinkCounts } from '../../lib/completionCard';
+import { readRemovableLinkCounts } from '../../lib/removeLinkCounts';
 import { triggerVomitAnalysis, triggerStoolAnalysis, claimAnalysisChain, awaitAnalysisChain } from '../../lib/analysis';
 import { useEventStore } from '../../store/eventStore';
 import { usePetStore, resolveRecordPetName } from '../../store/petStore';
@@ -600,10 +601,18 @@ export default function EventDetailScreen() {
     if (removeAskingRef.current) return;
     removeAskingRef.current = true;
     let hasPhoto = attachment !== null;
+    // CUL-3244 (spec §5.2): the videos and links that go with the log, asked of the record
+    // at the tap like the photo. null on a failed read: the confirm then says any go.
+    let linkCounts: RemovableLinkCounts | null = null;
     try {
       if (!hasPhoto) hasPhoto = (await getEventAttachment(event.id)) !== null;
     } catch (e) {
       console.warn('[event-detail] attachment re-check before delete failed:', e);
+    }
+    try {
+      linkCounts = await readRemovableLinkCounts(event.id);
+    } catch (e) {
+      console.warn('[event-detail] link count before delete failed:', e);
     } finally {
       removeAskingRef.current = false;
     }
@@ -613,7 +622,7 @@ export default function EventDetailScreen() {
     // and it needs no re-check here, unlike the photo above: both note columns arrive
     // ON the event row, joined in the same SELECT (lib/db.ts), so by the time there is
     // an `event` to remove there is a definite answer about its note.
-    const copy = removeConfirmCopy(event, { hasAttachment: hasPhoto });
+    const copy = removeConfirmCopy(event, { hasAttachment: hasPhoto, linkCounts });
     Alert.alert(
       copy.title,
       copy.body,

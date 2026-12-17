@@ -370,17 +370,59 @@ export function undoGateCopy(
   };
 }
 
-/** "The photo you attached and the note you wrote go with it.", or null with neither. */
-function takesWithItClause(record: { hasAttachment?: boolean | null; hasNote?: boolean }): string | null {
+/**
+ * What goes with a removed log beyond its photo and note (CUL-3244): its live phone clips
+ * (videos) and pasted addresses (links), counted by `lib/removeLinkCounts.ts`. Declared HERE,
+ * not imported from the reader, so this module's import closure never reaches the links
+ * module: the banned readers in `guards/eventLinksReaders.test.ts` may import this file.
+ */
+export interface RemovableLinkCounts {
+  videos: number;
+  links: number;
+}
+
+/**
+ * The log's live videos and links, named as one phrase (CUL-3244; spec §5.2, last bullet:
+ * *…and its 2 videos and links.*). A phone clip is a video and a pasted address is a link,
+ * by the item's source, so a log holding only links never says it holds videos. `null`: the
+ * count could not be read, so the phrase says any go, never nothing (C-12). Zero of both:
+ * no phrase, and the confirm reads as it did before links existed.
+ */
+function linksPhrase(counts: RemovableLinkCounts | null): { text: string; plural: boolean } | null {
+  if (counts === null) return { text: 'any videos or links on it', plural: true };
+  const { videos, links } = counts;
+  const total = videos + links;
+  if (total <= 0) return null;
+  if (videos > 0 && links > 0) return { text: `its ${total} videos and links`, plural: true };
+  const noun = videos > 0 ? 'video' : 'link';
+  return total === 1 ? { text: `its ${noun}`, plural: false } : { text: `its ${total} ${noun}s`, plural: true };
+}
+
+/** "The photo you attached and the note you wrote go with it.", or null with nothing. */
+function takesWithItClause(record: {
+  hasAttachment?: boolean | null;
+  hasNote?: boolean;
+  /** Absent: the caller is not removing a saved log (the Undo gate), so there is nothing to count. */
+  linkCounts?: RemovableLinkCounts | null;
+}): string | null {
   // null: the photo could not be checked. The confirm then says any photo goes, never
   // nothing: silence would read as "no photo" (C-12) over one that may be there.
+  const links = record.linkCounts === undefined ? null : linksPhrase(record.linkCounts);
+  // Neither the photo nor the items could be read: one hedge, never "any … on it" twice.
+  const bothUnread = record.hasAttachment === null && record.linkCounts === null;
   const takesWithIt = [
-    record.hasAttachment ? 'the photo you attached' : record.hasAttachment === null ? 'any photo on it' : null,
+    bothUnread ? 'any photo, videos or links on it'
+      : record.hasAttachment ? 'the photo you attached' : record.hasAttachment === null ? 'any photo on it' : null,
     record.hasNote ? 'the note you wrote' : null,
+    links && !bothUnread ? links.text : null,
   ].filter((x): x is string => x !== null);
   if (takesWithIt.length === 0) return null;
-  const clause = takesWithIt.join(' and ');
-  const verb = takesWithIt.length > 1 ? 'go' : 'goes';
+  // "A and B", "A, B and C": three facts joined by "and" twice read as a run-on.
+  const clause = takesWithIt.length > 1
+    ? `${takesWithIt.slice(0, -1).join(', ')} and ${takesWithIt[takesWithIt.length - 1]}`
+    : takesWithIt[0];
+  // A lone plural phrase ("its 2 videos and links") is plural too: never "…links goes".
+  const verb = takesWithIt.length > 1 || ((links?.plural || bothUnread) && takesWithIt.length === 1) ? 'go' : 'goes';
   return `${clause.charAt(0).toUpperCase()}${clause.slice(1)} ${verb} with it.`;
 }
 
@@ -430,7 +472,9 @@ export function eventHasNote(record: RemovableRecord): boolean {
 export function removeConfirmCopy(
   record: RemovableRecord,
   // `hasAttachment` null: the record could not be asked (a failed read). Said, hedged.
-  facts: { hasAttachment: boolean | null; petName?: string },
+  // `linkCounts` is REQUIRED for the same reason (CUL-3244): the caller asks the record
+  // (`readRemovableLinkCounts`) at the tap, and null is a failed read, said hedged.
+  facts: { hasAttachment: boolean | null; linkCounts: RemovableLinkCounts | null; petName?: string },
 ): { title: string; body: string } {
   // CUL-1909 P5: the confirm names which record goes, by its pet, its type and its time.
   // The pet is the RECORD's (C-9), resolved from its own pet id when the caller has not
@@ -448,7 +492,11 @@ export function removeConfirmCopy(
   const lead = isLookRow(record)
     ? `What you noticed about ${pet}${when ? ` on ${when}` : ''} leaves the history.`
     : `${pet.charAt(0).toUpperCase()}${pet.slice(1)}’s ${recordTypeWord(record.event_type)}${when ? ` from ${when}` : ''} leaves the history.`;
-  const clause = takesWithItClause({ hasAttachment: facts.hasAttachment, hasNote: eventHasNote(record) });
+  const clause = takesWithItClause({
+    hasAttachment: facts.hasAttachment,
+    hasNote: eventHasNote(record),
+    linkCounts: facts.linkCounts,
+  });
   return {
     title: removeTitleFor(isLookRow(record) ? 'check_in' : record.event_type),
     body: clause ? `${lead} ${clause}` : lead,
