@@ -49,6 +49,8 @@ import {
   WHICH_LOG_SUB_NEW,
   petLastLogWords,
   NOT_A_LINK_HEADING,
+  NO_PET_HEADING,
+  PETS_NOT_LOADED_HEADING,
   SHARE_DIDNT_ARRIVE_HEADING,
   SIGNED_OUT_HEADING,
   WHOSE_LOG_HEADING,
@@ -428,5 +430,42 @@ describe('Share to Culprit (PR-11): the same sheet', () => {
     expect(off.v.getByText(LINKS_OFF_HEADING)).toBeTruthy();
     expect(mockTargets).not.toHaveBeenCalled();
     expect(mockAdd).not.toHaveBeenCalled();
+  });
+});
+
+describe('Share to Culprit (PR-11): a second share and a late pet list', () => {
+  const DROPBOX = 'https://www.dropbox.com/s/clip-b';
+
+  it('a second share while the sheet is up asks afresh, with Log it now pre-picked again', async () => {
+    usePetStore.setState({ pets: [NYX, BISCUIT], activePet: BISCUIT });
+    const onClose = jest.fn();
+    const props = { source: 'shared' as const, onClose, onOlderLogs: jest.fn(), onLogItNow: jest.fn() };
+    const v = render(<AddToLogSheet pasted={DRIVE} {...props} />);
+    fireEvent.press(v.getByTestId('add-to-log-pet-p1'));
+    await waitFor(() => expect(v.getByTestId('add-to-log-row-e-meal')).toBeTruthy());
+    fireEvent.press(v.getByTestId('add-to-log-row-e-meal'));
+    v.rerender(<AddToLogSheet pasted={DROPBOX} {...props} />);
+    // The pet is asked again: the pick was for the first clip.
+    expect(v.getByText(WHOSE_LOG_HEADING)).toBeTruthy();
+    fireEvent.press(v.getByTestId('add-to-log-pet-p1'));
+    await waitFor(() => expect(v.getByTestId('add-to-log-row-e-meal')).toBeTruthy());
+    expect(v.getByText(WHICH_LOG_SUB_NEW)).toBeTruthy();
+    expect(mockAdd).not.toHaveBeenCalled();
+  });
+
+  it('a pet list that has not answered is never read as no pets', () => {
+    usePetStore.setState({ pets: [], activePet: null, petsLoaded: false });
+    const { v } = sheet(DRIVE, 'shared');
+    expect(v.getByText(PETS_NOT_LOADED_HEADING)).toBeTruthy();
+    expect(v.queryByText(NO_PET_HEADING)).toBeNull();
+    expect(mockAdd).not.toHaveBeenCalled();
+  });
+
+  it('a one-pet list that answers after the sheet opened lands on the log step', async () => {
+    usePetStore.setState({ pets: [], activePet: null, petsLoaded: false });
+    const { v } = sheet(DRIVE, 'shared');
+    act(() => { usePetStore.setState({ pets: [NYX], activePet: NYX, petsLoaded: true }); });
+    await waitFor(() => expect(v.getByTestId('add-to-log-row-e-meal')).toBeTruthy());
+    expect(v.queryByText(WHOSE_LOG_HEADING)).toBeNull();
   });
 });

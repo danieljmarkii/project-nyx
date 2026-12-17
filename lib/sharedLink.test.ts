@@ -83,9 +83,9 @@ describe('the binding', () => {
   });
 
   it('keeps this account’s token, so a share in flight survives a token refresh', () => {
-    ensureShareBinding('user-a');
+    ensureShareBinding('user-a', NOW);
     extensionShares(DRIVE);
-    ensureShareBinding('user-a');
+    ensureShareBinding('user-a', NOW);
     expect(JSON.parse(mockFiles.get(GROUP_BINDING)!).token).toBe('token-1');
     expect(takeSharedLink('user-a', NOW)).toEqual({ kind: 'link', address: DRIVE });
   });
@@ -99,7 +99,9 @@ describe('the binding', () => {
     expect(takeSharedLink('user-b', NOW)).toEqual({ kind: 'none' });
   });
 
-  it('keeps the token and the binding out of the backup', () => {
+  it('keeps the token and the binding out of the backup, also for a binding already in place', () => {
+    ensureShareBinding('user-a');
+    mockExclude.mockClear();
     ensureShareBinding('user-a');
     expect(mockExclude).toHaveBeenCalledWith('group/share');
     expect(mockExclude).toHaveBeenCalledWith('sandbox/share-binding.json');
@@ -110,6 +112,10 @@ describe('the binding', () => {
     extensionShares(DRIVE, NOW);
     ensureShareBinding('user-a', NOW + SHARED_LINK_MAX_AGE_MS);
     expect(mockFiles.has(GROUP_LINK)).toBe(true);
+    ensureShareBinding('user-a', NOW + SHARED_LINK_MAX_AGE_MS + 1);
+    expect(mockFiles.has(GROUP_LINK)).toBe(false);
+    // A record stamped ahead of the clock is swept too.
+    extensionShares(DRIVE, NOW + SHARED_LINK_MAX_AGE_MS + 1 + SHARED_LINK_FUTURE_SLACK_MS + 1);
     ensureShareBinding('user-a', NOW + SHARED_LINK_MAX_AGE_MS + 1);
     expect(mockFiles.has(GROUP_LINK)).toBe(false);
     // The token stays: the sweep never re-binds the same account.

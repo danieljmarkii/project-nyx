@@ -80,6 +80,9 @@ export const LINKS_OFF_SUB = 'They aren’t turned on for your account. Nothing 
 export const NOT_A_LINK_HEADING = 'That isn’t a link Culprit can add';
 export const NO_PET_HEADING = 'Add a pet first';
 export const NO_PET_SUB = 'A link goes on one of your pet’s logs. Nothing was saved.';
+/** The pet list had not answered when the sheet opened (a cold share, offline). PR-11. */
+export const PETS_NOT_LOADED_HEADING = 'Couldn’t load your pets';
+export const PETS_NOT_LOADED_SUB = 'Check your connection, then share the link again. Nothing was saved.';
 export const ADD_FAILED_LINE = 'That link wasn’t saved. Try again.';
 export const ANOTHER_PET = 'Another pet';
 /**
@@ -138,7 +141,15 @@ export function AddToLogSheet({ pasted, source = 'copied', onClose, onOlderLogs,
   const signedIn = useAuthStore((s) => s.session !== null);
   const pets = usePetStore((s) => s.pets);
   const bottomInset = useContext(SafeAreaInsetsContext)?.bottom ?? 0;
-  const [petId, setPetId] = useState<string | null>(pets.length === 1 ? pets[0].id : null);
+  const petsLoaded = usePetStore((s) => s.petsLoaded);
+  // The pick belongs to the link it was made for. A second share while the sheet is up hands
+  // over a new address, and its pet and log are asked afresh, with *Log it now* pre-picked
+  // again (CUL-3250 (b)): a clip is never one tap from a log chosen for another clip. A
+  // one-pet home needs no pick, so a list that answers after the sheet opened still lands on
+  // its log step (PR-11, pm-feature-review pass 2).
+  const [picked, setPicked] = useState<{ petId: string | null; forLink: string | null }>({ petId: null, forLink: pasted });
+  const petId = picked.forLink === pasted && picked.petId !== null ? picked.petId : pets.length === 1 ? pets[0].id : null;
+  const setPetId = (id: string | null) => setPicked({ petId: id, forLink: pasted });
 
   const check = checkLinkAddress(pasted ?? '', []);
   const pet = pets.find((p) => p.id === petId) ?? null;
@@ -156,12 +167,15 @@ export function AddToLogSheet({ pasted, source = 'copied', onClose, onOlderLogs,
         onClose={onClose}
       />
     );
+  } else if (pets.length === 0 && !petsLoaded) {
+    // A list that has not answered is never "no pets" (C-12).
+    body = <Notice heading={PETS_NOT_LOADED_HEADING} sub={PETS_NOT_LOADED_SUB} onClose={onClose} />;
   } else if (pets.length === 0) body = <Notice heading={NO_PET_HEADING} sub={NO_PET_SUB} onClose={onClose} />;
   else if (!pet) body = <PetStep pets={pets} source={source} onPick={setPetId} />;
   else {
     body = (
       <LogStep
-        key={pet.id}
+        key={`${pet.id}:${check.address}`}
         pet={pet}
         address={check.address}
         multiPet={pets.length > 1}

@@ -178,7 +178,12 @@ export function ensureShareBinding(userId: string, nowMs: number = Date.now()): 
     // older than the take would accept: it goes here, so an address never rests in the App
     // Group beyond the bound while the account stays signed in (rls-privacy-reviewer).
     sweepStaleSharedLink(dir, nowMs);
-    if (mine && mine.userId === userId && group?.token === mine.token) return;
+    if (mine && mine.userId === userId && group?.token === mine.token) {
+      // A binding minted by an earlier build still gets kept out of the backup. Idempotent.
+      excludeFromBackup(dir.uri);
+      excludeFromBackup(sandboxBindingFile().uri);
+      return;
+    }
 
     const token = Crypto.randomUUID();
     // The sandbox first: a token in the App Group that the sandbox does not name is one the
@@ -212,7 +217,10 @@ function sweepStaleSharedLink(dir: Directory, nowMs: number): void {
     const file = new File(dir, SHARE_LINK_FILE);
     if (!file.exists) return;
     const record = parseSharedLinkRecord(file.textSync());
-    if (!record || nowMs - record.at > SHARED_LINK_MAX_AGE_MS) file.delete();
+    // The take's own age window, both ends: a record stamped ahead of a clock that moved is
+    // past its use too.
+    const age = record ? nowMs - record.at : 0;
+    if (!record || age > SHARED_LINK_MAX_AGE_MS || age < -SHARED_LINK_FUTURE_SLACK_MS) file.delete();
   } catch (e) {
     console.warn('[sharedLink] sweep failed:', e instanceof Error ? e.name : 'unknown');
   }
