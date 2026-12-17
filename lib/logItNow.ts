@@ -22,7 +22,7 @@ import { RICH_LINK_CARD_ON, showsLinksSection } from './linkCards';
 import { applyLinkRead, startLinkRead } from './linkPreviewRun';
 import { readLiveVisitToastSentence, VISIT_TOAST_HISTORY } from './visitClips';
 import { useMomentStore } from '../store/momentStore';
-import { useSnackbarStore } from '../store/snackbarStore';
+import { snackbarEpoch, useSnackbarStore } from '../store/snackbarStore';
 
 export interface LogItNowHold {
   /** The pet the sheet was on: the log flow opens on it, and the link goes only to its log. */
@@ -239,7 +239,9 @@ function answerOf(line: () => Promise<string>): Promise<string> {
  * that is up or about to reveal; it queues behind it (CUL-3257). Every line is said.
  */
 function sayLater(line: Line, delayMs: number = LOG_IT_NOW_TOAST_AFTER_MS): void {
-  const show = (message: string): void => useSnackbarStore.getState().show({ message }, { polite: true });
+  // A line raised before a sign-out is the previous account's: the store drops it.
+  const epoch = snackbarEpoch();
+  const show = (message: string): void => useSnackbarStore.getState().show({ message }, { polite: true, epoch });
   const say = (): void =>
     whenNoCard(() => {
       if (typeof line === 'string') show(line);

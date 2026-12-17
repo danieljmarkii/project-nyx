@@ -31,6 +31,10 @@ interface ShowOpts {
   // reveals at once when the bar is free; when a line is showing or waiting, it queues and
   // reveals after that line hides. An ordinary show still replaces, a polite one included.
   polite?: boolean;
+  // The epoch the line was raised in (`snackbarEpoch()`). A line raised before the last
+  // `hide()` (the sign-out teardown, its one caller) is never revealed: it belongs to the
+  // account that left.
+  epoch?: number;
 }
 
 interface SnackbarState {
@@ -69,7 +73,16 @@ export const SNACKBAR_QUEUE_GAP_MS = 300;
 // design: the point of a polite line is that no other line's show takes it away.
 const politeDelays = new Set<ReturnType<typeof setTimeout>>();
 
-/** Forget queued polite lines and their timers (a test seam; a sign-out would call it too). */
+// Bumped by every `hide()`. Its one caller is the sign-out teardown (lib/session.ts), so a line
+// that was waiting for its moment across it carries the previous account's words.
+let epoch = 0;
+
+/** The epoch a line raised now belongs to; hand it to `show` as `epoch` when the line is late. */
+export function snackbarEpoch(): number {
+  return epoch;
+}
+
+/** Forget queued polite lines and their timers. */
 export function resetSnackbarQueue(): void {
   politeQueue = [];
   if (drainTimer) { clearTimeout(drainTimer); drainTimer = null; }
@@ -118,6 +131,7 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
     visible: false,
     payload: null,
     show: (payload, opts) => {
+      if (opts?.epoch !== undefined && opts.epoch !== epoch) return;
       const delay = opts?.delayMs ?? 0;
       if (opts?.polite) {
         if (delay > 0) {
@@ -131,10 +145,12 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
       if (delay > 0) showTimer = setTimeout(() => reveal(payload, opts?.durationMs), delay);
       else reveal(payload, opts?.durationMs);
     },
+    // Takes the bar down and empties what waited for it: nothing queued follows a hide.
     hide: () => {
       clearTimers();
+      resetSnackbarQueue();
+      epoch += 1;
       set({ visible: false });
-      drainSoon();
     },
     runAction: () => {
       const { payload } = get();

@@ -246,7 +246,7 @@ describe('the bounded attach', () => {
     void attachLogItNowWithin(HOLD, WRITTEN);
     await advance(LOG_IT_NOW_WRITE_CEILING_MS);
     expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
-    useSnackbarStore.getState().hide();
+    await advance(5000); // the ceiling line's own dwell, so the bar is free
     write.land('link-1');
     await flush();
     await advance(LOG_IT_NOW_TOAST_AFTER_MS + SNACKBAR_QUEUE_GAP_MS);
@@ -262,7 +262,7 @@ describe('the bounded attach', () => {
     const stop = useSnackbarStore.subscribe((now, before) => { if (now.visible && !before.visible) reveals += 1; });
     void attachLogItNowWithin(HOLD, WRITTEN);
     await advance(LOG_IT_NOW_WRITE_CEILING_MS);
-    useSnackbarStore.getState().hide();
+    await advance(5000);
     write.fail(new Error('disk'));
     await flush();
     await advance(LOG_IT_NOW_TOAST_AFTER_MS + SNACKBAR_QUEUE_GAP_MS);
@@ -316,6 +316,16 @@ describe('the bounded attach', () => {
     expect(useSnackbarStore.getState().visible).toBe(false);
     await advance(LOG_IT_NOW_READ_BOUND_MS);
     expect(line()).toMatch(/^Added\. At the vet, find it in History/);
+  });
+
+  it('a line still waiting when the owner signs out is never said to the next account', async () => {
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await flush();
+    await advance(2000);
+    // The sign-out teardown's one snackbar call.
+    useSnackbarStore.getState().hide();
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS);
+    expect(useSnackbarStore.getState().visible).toBe(false);
   });
 
   it('the ceiling sits past the card, so a slow write that lands is still said as itself', () => {

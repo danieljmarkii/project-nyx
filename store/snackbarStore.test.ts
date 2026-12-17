@@ -1,4 +1,4 @@
-import { resetSnackbarQueue, SNACKBAR_QUEUE_GAP_MS, useSnackbarStore } from './snackbarStore';
+import { resetSnackbarQueue, SNACKBAR_QUEUE_GAP_MS, snackbarEpoch, useSnackbarStore } from './snackbarStore';
 
 // The store owns real timer logic (delayed reveal, auto-hide, runAction
 // sequencing), so it gets a fake-timer test rather than a `tests: N/A` exemption.
@@ -108,10 +108,27 @@ describe('snackbarStore', () => {
       expect(msg()).toBe('late');
     });
 
-    it('a dismissed line hands the bar to the queue', () => {
+    it('a hide empties the queue: nothing that waited follows it (the sign-out teardown)', () => {
       useSnackbarStore.getState().show({ message: 'first' });
       useSnackbarStore.getState().show({ message: 'late' }, { polite: true });
       useSnackbarStore.getState().hide();
+      jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS * 3);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    });
+
+    it('a line raised before a hide is dropped when it comes due; one raised after shows', () => {
+      const before = snackbarEpoch();
+      useSnackbarStore.getState().hide();
+      useSnackbarStore.getState().show({ message: 'old account' }, { polite: true, epoch: before });
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      useSnackbarStore.getState().show({ message: 'now' }, { polite: true, epoch: snackbarEpoch() });
+      expect(msg()).toBe('now');
+    });
+
+    it('a dismissed line (its Undo run) hands the bar to the queue', () => {
+      useSnackbarStore.getState().show({ message: 'first', actionLabel: 'Undo', onAction: () => undefined });
+      useSnackbarStore.getState().show({ message: 'late' }, { polite: true });
+      useSnackbarStore.getState().runAction();
       jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
       expect(msg()).toBe('late');
     });
