@@ -126,6 +126,18 @@ describe('isReadableAddress', () => {
     ['https://api.localhost/a', false],
     ['https://printer.local/a', false],
     ['https://intranet/a', false],
+    // CUL-3237: the remaining private-network endings.
+    ['https://nas.localdomain/a', false],
+    ['https://wiki.corp/a', false],
+    ['https://hr.intranet/a', false],
+    ['https://NAS.LocalDomain./a', false],
+    // Only the last label counts: a public name that contains the word stays readable.
+    ['https://corp.example.com/a', true],
+    ['https://intranet.example.com/a', true],
+    ['https://localdomain.example.org/a', true],
+    // The stated limit: a public name that resolves to a home address is a DNS
+    // fact, not a string one, so the gate lets it through (spec §4.2).
+    ['https://192.168.1.1.sslip.io/a', true],
   ] as const)('%s → %s', (address, readable) => {
     expect(isReadableAddress(address)).toBe(readable);
   });

@@ -122,6 +122,24 @@ export function linkAddressHost(address: string): string | null {
 // included, so it keeps the host card. A punycode (`xn--`) host stays readable.
 const PLAIN_HOST_RE = /^[a-z0-9.-]+$/;
 
+// Last labels that name a private network rather than the public web. This is
+// a string gate and has a stated limit: a public name that resolves to a home
+// address (`192.168.1.1.sslip.io`, attacker DNS) passes, because the phone
+// cannot resolve and pin a name before its request goes out (CUL-3237). The
+// worst case is one cookieless GET from the owner's own phone, nothing returned
+// to whoever made the link.
+const PRIVATE_LAST_LABELS: ReadonlySet<string> = new Set([
+  'localhost',
+  'local',
+  'localdomain',
+  'internal',
+  'intranet',
+  'corp',
+  'home',
+  'lan',
+  'arpa',
+]);
+
 /**
  * Whether the phone's reader may request this address (§4.2): `https` only,
  * never an IP literal, `localhost`, `.local` or a single-label host. An `http`
@@ -138,7 +156,7 @@ export function isReadableAddress(address: string): boolean {
   // An all-numeric or hex last label is an IP literal in some spelling.
   const last = labels[labels.length - 1];
   if (/^[0-9]+$/.test(last) || /^0x[0-9a-f]*$/.test(last) || labels.some((l) => l.length === 0)) return false;
-  if (['localhost', 'local', 'internal', 'home', 'lan', 'arpa'].includes(last)) return false;
+  if (PRIVATE_LAST_LABELS.has(last)) return false;
   return true;
 }
 
