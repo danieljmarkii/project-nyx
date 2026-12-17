@@ -93,9 +93,9 @@ describe('the doors (§2.1)', () => {
     await waitFor(() => expect(v.getByTestId('links-paste-door')).toBeTruthy());
     expect(v.getByText('Choose a video')).toBeTruthy();
     expect(v.getByText('or paste a link')).toBeTruthy();
-    const doors = v.getByTestId('links-doors');
-    expect(doors.findAll((n) => n.props.testID === 'links-video-door' || n.props.testID === 'links-paste-door')
-      .filter((n) => typeof n.type === 'string').map((n) => n.props.testID)).toEqual(['links-video-door', 'links-paste-door']);
+    const order = v.getByTestId('links-doors').children
+      .map((n: string | { props: { testID?: string } }) => (typeof n === 'string' ? null : n.props.testID));
+    expect(order).toEqual(['links-video-door', 'links-paste-door']);
   });
 
   it('a meal shows one quiet row that opens in place to the doors', async () => {
