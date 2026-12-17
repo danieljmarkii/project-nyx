@@ -147,7 +147,14 @@ interface Playing {
  * mid-copy (R-f) and come back to a new instance, which must show the same card in place and
  * re-read when the copy settles, never offer the door again and invite a second copy.
  */
-const copiesInFlight = new Map<string, { startedAt: string; settled: Promise<unknown> }>();
+const copiesInFlight = new Map<string, CopyInFlight>();
+
+/** `stopped` lives on the copy, not the screen, so a Stop from the record reopened mid-copy is heard. */
+interface CopyInFlight {
+  startedAt: string;
+  settled: Promise<unknown>;
+  stopped: boolean;
+}
 
 /** For tests: forget copies from an earlier render. */
 export function __resetCopiesInFlightForTests(): void {
@@ -207,8 +214,6 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
   const [saving, setSaving] = useState(false);
   // Undo taps still writing: one write per removed item, and a lapse never discards their files.
   const undoing = useRef(new Set<string>());
-  // Stop on the copying card: the copy cannot be cut mid-file, so the clip goes the moment it lands.
-  const stopped = useRef(false);
   const mounted = useRef(true);
   const undosRef = useRef<UndoEntry[]>([]);
   undosRef.current = undos;
@@ -488,7 +493,6 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
         if (mounted.current) setFailed(CLIP_FAILED_LEAD);
         return;
       }
-      stopped.current = false;
       if (mounted.current) {
         setSaving(true);
         setCopying({ startedAt: new Date().toISOString() });
@@ -496,19 +500,21 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
       let id: string;
       const save = savePhoneClip({ eventId, userId, clip: picked });
       const settled = save.then(() => undefined, () => undefined);
-      copiesInFlight.set(eventId, { startedAt: new Date().toISOString(), settled });
-      void settled.then(() => { if (copiesInFlight.get(eventId)?.settled === settled) copiesInFlight.delete(eventId); });
+      // Stop on the copying card: the copy cannot be cut mid-file, so the clip goes the moment it lands.
+      const copy: CopyInFlight = { startedAt: new Date().toISOString(), settled, stopped: false };
+      copiesInFlight.set(eventId, copy);
+      void settled.then(() => { if (copiesInFlight.get(eventId) === copy) copiesInFlight.delete(eventId); });
       try {
         id = await save;
       } catch (e) {
         if (mounted.current) {
           setCopying(null);
           // The owner already said Stop: a copy that then failed needs no line of its own.
-          if (!stopped.current) setFailed(failedLeadFor(e));
+          if (!copy.stopped) setFailed(failedLeadFor(e));
         }
         return;
       }
-      if (stopped.current) {
+      if (copy.stopped) {
         // Stopped while copying: it never becomes a card, so it gets no Undo row either.
         try {
           const held = await removePhoneClip(id);
@@ -539,7 +545,8 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
   }
 
   function stopCopy() {
-    stopped.current = true;
+    const copy = copiesInFlight.get(eventId);
+    if (copy) copy.stopped = true;
     setAsk(null);
     setCopying(null);
   }

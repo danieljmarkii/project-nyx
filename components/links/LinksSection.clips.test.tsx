@@ -368,6 +368,24 @@ describe('the ⋯ and VoiceOver (criterion 4)', () => {
     expect(mockDiscard).toHaveBeenCalledWith('c1', held);
   });
 
+  it('Stop on a copying card restored after leaving the record is heard: the clip never lands', async () => {
+    const saving = deferred<string>();
+    mockPick.mockResolvedValue(PICKED);
+    mockSave.mockReturnValue(saving.promise);
+    mockRemoveClip.mockResolvedValue({ id: 'c1', source: 'device' });
+    const first = draw();
+    await waitFor(() => expect(first.getByTestId('links-video-door')).toBeTruthy());
+    await act(async () => { fireEvent.press(first.getByTestId('links-video-door')); });
+    first.unmount();
+    const back = draw();
+    await waitFor(() => expect(back.getByTestId('clip-copying')).toBeTruthy());
+    fireEvent.press(back.getByTestId('clip-copying-more'));
+    fireEvent.press(back.getByTestId('link-menu-stop'));
+    await act(async () => { saving.resolve('c1'); });
+    expect(mockRemoveClip).toHaveBeenCalledWith('c1');
+    expect(mockDiscard).toHaveBeenCalledWith('c1', { id: 'c1', source: 'device' });
+  });
+
   it('a second tap on Undo writes once; leaving mid-Undo never discards the file under the restore', async () => {
     mockFiles = { c1: HERE };
     mockRead.mockResolvedValue([clip()]);
