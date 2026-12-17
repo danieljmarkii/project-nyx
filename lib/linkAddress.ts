@@ -125,9 +125,11 @@ const PLAIN_HOST_RE = /^[a-z0-9.-]+$/;
 // Last labels that name a private network rather than the public web. This is
 // a string gate and has a stated limit: a public name that resolves to a home
 // address (`192.168.1.1.sslip.io`, attacker DNS) passes, because the phone
-// cannot resolve and pin a name before its request goes out (CUL-3237). The
-// worst case is one cookieless GET from the owner's own phone, nothing returned
-// to whoever made the link.
+// cannot resolve and pin a name before its request goes out (CUL-3237). It
+// holds for every request the reader makes: the pasted link, each redirect hop
+// and the thumbnail. The worst case is a cookieless https request from the
+// owner's own phone; a home device without a trusted certificate for that name
+// sees only the TLS handshake, and nothing is returned to whoever made the link.
 const PRIVATE_LAST_LABELS: ReadonlySet<string> = new Set([
   'localhost',
   'local',
@@ -142,7 +144,8 @@ const PRIVATE_LAST_LABELS: ReadonlySet<string> = new Set([
 
 /**
  * Whether the phone's reader may request this address (§4.2): `https` only,
- * never an IP literal, `localhost`, `.local` or a single-label host. An `http`
+ * never an IP literal, a single-label host or one ending in a private-network
+ * label (`PRIVATE_LAST_LABELS`, and its stated name-lookup limit). An `http`
  * link is still saved; it just always keeps the host card.
  */
 export function isReadableAddress(address: string): boolean {
