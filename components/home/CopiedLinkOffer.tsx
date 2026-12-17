@@ -20,7 +20,7 @@
 
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { X } from 'lucide-react-native';
+import { Link2, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Pressable, StyleSheet, View } from 'react-native';
 
@@ -92,6 +92,7 @@ export function CopiedLinkOffer() {
   return (
     <HomeCard style={styles.card} testID="copied-link-offer">
       <View style={styles.row}>
+        <Link2 size={18} color={theme.colorTextSecondary} strokeWidth={1.75} />
         <View style={styles.text} accessible accessibilityLabel={`${OFFER_TITLE} ${OFFER_DETAIL}.`}>
           <ThemedText style={styles.title}>{OFFER_TITLE}</ThemedText>
           <ThemedText style={styles.detail}>{OFFER_DETAIL}</ThemedText>

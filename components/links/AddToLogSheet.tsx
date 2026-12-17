@@ -63,6 +63,20 @@ export const NO_PET_HEADING = 'Add a pet first';
 export const NO_PET_SUB = 'A link goes on one of your pet’s logs. Nothing was saved.';
 export const ADD_FAILED_LINE = 'That link wasn’t saved. Try again.';
 export const ANOTHER_PET = 'Another pet';
+/**
+ * The stopgap for a clip of something not yet logged (the finding filed from PR-15's
+ * `pm-feature-review`, Live harm, waiting on the PM's ruling): the latest log is picked, so
+ * a vomit filmed before it was logged could be filed on this morning's meal and never be
+ * counted. Until the ruling, the sheet says so above the rows, every time. Louder, never
+ * quieter: it removes nothing and picks nothing differently.
+ */
+export const NOT_LOGGED_YET_LINE = 'Filmed something you haven’t logged yet? Log it first, then add the link to it.';
+/**
+ * *Another pet*, a way back to the pet step from the log step. Not in mock round 5's frame,
+ * so it is parked for the PM (taste) and off: without it, a wrong pet tap is undone by
+ * closing the sheet. See `## Parked for you` on the PR and the brief on CUL-3224.
+ */
+export const ANOTHER_PET_ROW_ON = false;
 export function addToButton(name: string): string {
   return `Add to ${name}`;
 }
@@ -83,6 +97,12 @@ export interface AddToLogSheetProps {
 }
 
 type Targets = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; logs: LinkTarget[] };
+
+/** The pet step's second line, as the mock draws it: a time today, the day alone before. */
+export function petLastLogWords(when: string): string {
+  if (when.startsWith('Today')) return when.replace(/^Today/, 'today');
+  return when.split(', ')[0];
+}
 
 function speciesWord(p: Pet): string {
   return p.species === 'dog' ? 'Dog' : p.species === 'cat' ? 'Cat' : 'Pet';
@@ -167,7 +187,7 @@ function PetStep({ pets, onPick }: { pets: Pet[]; onPick: (id: string) => void }
       <View style={styles.list}>
         {pets.map((p) => {
           const when = latest[p.id];
-          const detail = when ? `${speciesWord(p)} · last log ${when.replace(/^Today/, 'today')}` : speciesWord(p);
+          const detail = when ? `${speciesWord(p)} · last log ${petLastLogWords(when)}` : speciesWord(p);
           return (
             <Pressable
               key={p.id}
@@ -262,7 +282,8 @@ function LogStep({ pet, address, multiPet, onAnotherPet, onOlderLogs, onAdded }:
     <View>
       <ThemedText style={styles.title} accessibilityRole="header">{whichLogHeading(pet.name)}</ThemedText>
       <ThemedText style={styles.sub}>{WHICH_LOG_SUB}</ThemedText>
-      {multiPet ? (
+      <ThemedText style={styles.notLogged} testID="add-to-log-not-logged">{NOT_LOGGED_YET_LINE}</ThemedText>
+      {multiPet && ANOTHER_PET_ROW_ON ? (
         <Pressable
           onPress={onAnotherPet}
           style={styles.quiet}
@@ -358,6 +379,11 @@ const styles = StyleSheet.create({
   sub: {
     ...textStyles.captionParagraph,
     color: theme.colorTextSecondary,
+    marginTop: theme.space1,
+  },
+  notLogged: {
+    ...textStyles.captionParagraph,
+    color: theme.colorTextPrimary,
     marginTop: theme.space1,
   },
   quiet: {

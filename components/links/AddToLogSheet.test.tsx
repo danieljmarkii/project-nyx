@@ -44,6 +44,8 @@ import { useSnackbarStore } from '../../store/snackbarStore';
 import {
   AddToLogSheet,
   LINKS_OFF_HEADING,
+  NOT_LOGGED_YET_LINE,
+  petLastLogWords,
   NOT_A_LINK_HEADING,
   SIGNED_OUT_HEADING,
   WHOSE_LOG_HEADING,
@@ -211,6 +213,29 @@ describe('saves nothing and says so', () => {
     const { v } = sheet('call the vet tomorrow');
     expect(v.getByText(NOT_A_LINK_HEADING)).toBeTruthy();
     expect(mockTargets).not.toHaveBeenCalled();
+  });
+});
+
+describe('the stopgap for a clip of something not yet logged (Live harm, awaiting a ruling)', () => {
+  it('says so above the rows, every time the list is drawn', async () => {
+    const { v } = sheet();
+    await waitFor(() => expect(v.getByTestId('add-to-log-row-e-cough')).toBeTruthy());
+    expect(v.getByText(NOT_LOGGED_YET_LINE)).toBeTruthy();
+  });
+});
+
+describe('the pet step (mock frame 3)', () => {
+  it('a last log today carries its time; an earlier one its day alone', () => {
+    expect(petLastLogWords('Today, 3:12 PM')).toBe('today, 3:12 PM');
+    expect(petLastLogWords('Sat 12 Dec, 6:40 PM')).toBe('Sat 12 Dec');
+  });
+
+  it('Another pet is parked off: the log step draws no way back', async () => {
+    usePetStore.setState({ pets: [NYX, BISCUIT], activePet: NYX });
+    const { v } = sheet();
+    fireEvent.press(v.getByTestId('add-to-log-pet-p2'));
+    await waitFor(() => expect(v.getByTestId('add-to-log-row-e-cough')).toBeTruthy());
+    expect(v.queryByTestId('add-to-log-another-pet')).toBeNull();
   });
 });
 
