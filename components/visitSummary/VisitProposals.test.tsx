@@ -53,6 +53,7 @@ const record = (over: Partial<ProposalRecord> = {}): ProposalRecord => ({
   ...over,
 });
 
+// A warm-up render that asserts nothing: it runs before the pin arms, on the real clock.
 beforeAll(() => {
   mockRead.mockResolvedValue(null);
   render(<VisitProposals visitId={VISIT} summary={summary()} />).unmount();

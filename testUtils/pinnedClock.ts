@@ -15,10 +15,12 @@
 // clock (2026-12-17): every relative fixture they hold was written against a 2026 "now",
 // and a local instant keeps the day the same in every CI timezone leg (C-29).
 
+import type { Config } from '@jest/types';
+
 /** Local noon, 2026-12-17: "now" for a suite whose fixtures are written in 2026. */
 export const FIXTURE_NOW_2026 = new Date(2026, 11, 17, 12, 0);
 
-const REAL_TIMERS: FakeableAPI[] = [
+const REAL_TIMERS: Config.FakeableAPI[] = [
   'hrtime',
   'nextTick',
   'performance',
@@ -34,10 +36,6 @@ const REAL_TIMERS: FakeableAPI[] = [
   'setTimeout',
   'clearTimeout',
 ];
-
-type FakeableAPI = NonNullable<Parameters<typeof jest.useFakeTimers>[0]> extends infer C
-  ? C extends { doNotFake?: ReadonlyArray<infer A> } ? A : never
-  : never;
 
 /** Fakes Date alone at `at` for every test in the enclosing describe (or file). */
 export function pinSuiteClock(at: Date = FIXTURE_NOW_2026): void {
