@@ -204,6 +204,12 @@ describe('event_links readers (spec §6, criterion 6)', () => {
     }
   });
 
+  it('the wipe the walk skips reads no address, title, name or site of a row', () => {
+    // The skipped edges trust lib/phoneClips.ts to read only which clip FILES a row names; this
+    // holds that claim to its code, so a later read of an address there reds here.
+    expect(codeOnly(path.join(ROOT, 'lib/phoneClips.ts')).match(/\b(url|title|label|site_name)\b/g)).toBeNull();
+  });
+
   it('every wipe edge the walk skips is real, and a direct import is never skipped', () => {
     for (const [from, to] of WIPE_EDGES) {
       const abs = path.join(ROOT, from);

@@ -17,6 +17,8 @@ import {
   CLIP_FAILED_DETAIL,
   CLIP_REMOVE_LABEL,
   CLIP_SAVING_LINE,
+  CLIP_TOO_LONG_DETAIL,
+  CLIP_TOO_LONG_LEAD,
 } from '../../lib/linkCards';
 import { Tick } from '../surfaces/waits/Tick';
 import { ThemedText } from '../ui/ThemedText';
@@ -61,15 +63,16 @@ export function CopyingClipCard({
 export function FailedClipCard({
   lead, onChooseAgain, onRemove,
 }: { lead: string; onChooseAgain: () => void; onRemove: () => void }) {
+  const detail = lead === CLIP_TOO_LONG_LEAD ? CLIP_TOO_LONG_DETAIL : CLIP_FAILED_DETAIL;
   return (
     <View style={styles.card} testID="clip-failed">
-      <View style={styles.body} accessible accessibilityLabel={`${lead}. ${CLIP_FAILED_DETAIL}`}>
+      <View style={styles.body} accessible accessibilityLabel={`${lead}. ${detail}`}>
         <View style={styles.mark}>
           <Film size={theme.space2 + theme.space0_5} color={theme.colorTextSecondary} strokeWidth={2} />
         </View>
         <View style={styles.mid}>
           <ThemedText style={styles.name}>{lead}</ThemedText>
-          <ThemedText style={styles.where}>{CLIP_FAILED_DETAIL}</ThemedText>
+          <ThemedText style={styles.where}>{detail}</ThemedText>
         </View>
       </View>
       <View style={styles.actions}>

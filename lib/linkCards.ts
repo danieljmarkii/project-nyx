@@ -149,6 +149,8 @@ export const CLIP_SAVING_LINE = 'Saving to this iPhone';
 export const CLIP_FAILED_LEAD = 'That video didn’t save here';
 export const CLIP_TOO_LONG_LEAD = 'That video is longer than a minute';
 export const CLIP_FAILED_DETAIL = 'Nothing was kept. Your Photos are untouched.';
+/** The over-a-minute card names its fix: the picker's trim step (§3.1), which iOS may not force. */
+export const CLIP_TOO_LONG_DETAIL = 'Nothing was kept. Choose it again and trim it to a minute.';
 export const CHOOSE_AGAIN_LABEL = 'Choose again';
 export const CLIP_REMOVE_LABEL = 'Remove';
 export const CLIP_STOP_LABEL = 'Stop';

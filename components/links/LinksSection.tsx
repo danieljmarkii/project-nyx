@@ -142,6 +142,18 @@ interface Playing {
   caption: { line1: string; line2: string };
 }
 
+/**
+ * A copy still running for a log, kept outside the component: the owner may leave the record
+ * mid-copy (R-f) and come back to a new instance, which must show the same card in place and
+ * re-read when the copy settles, never offer the door again and invite a second copy.
+ */
+const copiesInFlight = new Map<string, { startedAt: string; settled: Promise<unknown> }>();
+
+/** For tests: forget copies from an earlier render. */
+export function __resetCopiesInFlightForTests(): void {
+  copiesInFlight.clear();
+}
+
 /** The video door is offered on an iPhone only (team call on CUL-3223): its copy and C3 are iPhone's. */
 const VIDEO_DOOR_ON = Platform.OS === 'ios';
 
@@ -190,6 +202,11 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
   const [playing, setPlaying] = useState<Playing | null>(null);
   const [lowSpace, setLowSpace] = useState(false);
   const choosing = useRef(false);
+  // True from the pick until the save settles, Stop or not: the door stays away the whole time,
+  // so a tap on it can never land on a copy still in flight.
+  const [saving, setSaving] = useState(false);
+  // Undo taps still writing: one write per removed item, and a lapse never discards their files.
+  const undoing = useRef(new Set<string>());
   // Stop on the copying card: the copy cannot be cut mid-file, so the clip goes the moment it lands.
   const stopped = useRef(false);
   const mounted = useRef(true);
@@ -239,6 +256,22 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
     return () => { live = false; };
   }, []);
 
+  // A copy this log began before the owner left and came back: the card in place until it settles.
+  useEffect(() => {
+    const running = copiesInFlight.get(eventId);
+    if (!running || choosing.current) return;
+    let live = true;
+    setSaving(true);
+    setCopying({ startedAt: running.startedAt });
+    void running.settled.finally(() => {
+      if (!live) return;
+      setSaving(false);
+      setCopying(null);
+      void load();
+    });
+    return () => { live = false; };
+  }, [eventId, load]);
+
   // The Undo lapses when the owner leaves the record (blur or unmount) or the app goes to the
   // background. A lapsed link's cached thumbnail goes with it; a phone clip's file is PR-13's.
   const lapseUndos = useCallback(() => {
@@ -246,7 +279,9 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
     const lapsing = undosRef.current;
     if (lapsing.length === 0) return;
     for (const u of lapsing) {
-      // A phone clip's file goes when its Undo lapses, not at the tap (§7.3).
+      // A phone clip's file goes when its Undo lapses, not at the tap (§7.3). One whose Undo is
+      // already writing is the restore's to settle: discarding under it would lose the clip.
+      if (undoing.current.has(u.removedId)) continue;
       if (u.held.source === 'device') discardRemovedPhoneClip(u.removedId, u.held);
       else dropCachedThumbnail(u.removedId);
     }
@@ -352,6 +387,8 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
   }
 
   async function handleUndo(entry: UndoEntry) {
+    // One write per removed item: a second tap while the first is writing does nothing.
+    if (undoing.current.has(entry.removedId)) return;
     // The cap holds on the way back too (§2.1): an item added after the remove may have
     // filled the log.
     if (!mayAddMore(liveCount)) {
@@ -359,18 +396,25 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
       return;
     }
     const isClip = entry.held.source === 'device';
+    undoing.current.add(entry.removedId);
     try {
       if (isClip) await restoreRemovedPhoneClip(entry.removedId, entry.held);
       else await undoRemoveEventLink(entry.held);
     } catch {
       // A link's row stays, still holding the link: the owner can try again. A clip's failed
-      // Undo means its log is gone, and PR-13 has already let its file go, so its row goes too.
+      // Undo is settled by PR-13 (its file goes only when no row came back), so its Undo row
+      // goes and the section re-reads whatever did land.
       Alert.alert(isClip ? CLIP_UNDO_FAILED_LINE : UNDO_FAILED_LINE);
       if (isClip) {
         undosRef.current = undosRef.current.filter((x) => x.removedId !== entry.removedId);
-        if (mounted.current) setUndos(undosRef.current);
+        if (mounted.current) {
+          setUndos(undosRef.current);
+          void load();
+        }
       }
       return;
+    } finally {
+      undoing.current.delete(entry.removedId);
     }
     if (!isClip) dropCachedThumbnail(entry.removedId);
     undosRef.current = undosRef.current.filter((x) => x.removedId !== entry.removedId);
@@ -445,14 +489,22 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
         return;
       }
       stopped.current = false;
-      if (mounted.current) setCopying({ startedAt: new Date().toISOString() });
+      if (mounted.current) {
+        setSaving(true);
+        setCopying({ startedAt: new Date().toISOString() });
+      }
       let id: string;
+      const save = savePhoneClip({ eventId, userId, clip: picked });
+      const settled = save.then(() => undefined, () => undefined);
+      copiesInFlight.set(eventId, { startedAt: new Date().toISOString(), settled });
+      void settled.then(() => { if (copiesInFlight.get(eventId)?.settled === settled) copiesInFlight.delete(eventId); });
       try {
-        id = await savePhoneClip({ eventId, userId, clip: picked });
+        id = await save;
       } catch (e) {
         if (mounted.current) {
           setCopying(null);
-          setFailed(failedLeadFor(e));
+          // The owner already said Stop: a copy that then failed needs no line of its own.
+          if (!stopped.current) setFailed(failedLeadFor(e));
         }
         return;
       }
@@ -470,7 +522,9 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
         }
         return;
       }
-      commitRoutine();
+      // The tick is the card landing under the owner's thumb (§5.3), so it fires only while the
+      // record is on screen; the toast still says where the clip will be from wherever they are.
+      if (mounted.current) commitRoutine();
       useSnackbarStore.getState().show({ message: ADDED_TOAST_HISTORY });
       if (mounted.current) {
         setCopying(null);
@@ -480,6 +534,7 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
       }
     } finally {
       choosing.current = false;
+      if (mounted.current) setSaving(false);
     }
   }
 
@@ -556,8 +611,8 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
 
   function renderDoor() {
     if (items === null) return null;
-    // One copy at a time: the door returns once the card has landed or failed.
-    if (copying) return null;
+    // One copy at a time: the door returns once the save has settled, Stop or not.
+    if (copying || saving) return null;
     if (!mayAddMore(liveCount)) {
       return <ThemedText style={styles.capLine} testID="links-cap">{LINKS_CAP_LINE}</ThemedText>;
     }

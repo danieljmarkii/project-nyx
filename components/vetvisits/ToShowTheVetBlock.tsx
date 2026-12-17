@@ -202,7 +202,8 @@ export function VisitClipRow({
   // (§2.3), and one whose file is gone opens its log, where the card offers Remove.
   const primary = (): void => {
     if (action.kind === 'open_link') void openLink(action.url);
-    else if (action.kind === 'held_here') onPlay(action.uri, name);
+    // Two clips on one log carry their place in the player too, as line 1 carries it here.
+    else if (action.kind === 'held_here') onPlay(action.uri, item.of > 1 ? `${name} · ${item.position} of ${item.of}` : name);
     else onOpenLog(item.event_id);
   };
 

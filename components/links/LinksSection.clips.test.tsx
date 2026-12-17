@@ -87,7 +87,7 @@ import type { LiveEventLink } from '../../lib/liveClips';
 import { useAuthStore } from '../../store/authStore';
 import { usePetStore } from '../../store/petStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
-import { LinksSlot } from './LinksSection';
+import { LinksSlot, __resetCopiesInFlightForTests } from './LinksSection';
 
 function clip(over: Partial<LiveEventLink> = {}): LiveEventLink {
   return {
@@ -114,6 +114,7 @@ function draw(note: string | null = null) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  __resetCopiesInFlightForTests();
   mockFiles = {};
   mockLowSpace = false;
   mockReduced = false;
@@ -222,6 +223,45 @@ describe('Choose a video (§3.1, criteria 1 and 14)', () => {
     expect(v.queryByTestId('links-undo-c1')).toBeNull();
   });
 
+  it('after Stop the door stays away until the copy settles, and a copy that then fails says nothing', async () => {
+    const { PhoneClipError } = jest.requireMock('../../lib/phoneClips') as { PhoneClipError: new (r: string) => Error };
+    const saving = deferred<string>();
+    mockPick.mockResolvedValue(PICKED);
+    mockSave.mockReturnValue(saving.promise);
+    const v = draw();
+    await waitFor(() => expect(v.getByTestId('links-video-door')).toBeTruthy());
+    await act(async () => { fireEvent.press(v.getByTestId('links-video-door')); });
+    fireEvent.press(v.getByTestId('clip-copying-more'));
+    fireEvent.press(v.getByTestId('link-menu-stop'));
+    // No door to tap into a copy still running.
+    expect(v.queryByTestId('links-video-door')).toBeNull();
+    await act(async () => { saving.reject(new PhoneClipError('copy_failed')); });
+    expect(v.queryByTestId('clip-failed')).toBeNull();
+    expect(v.getByTestId('links-video-door')).toBeTruthy();
+  });
+
+  it('leaving the record mid-copy and coming back shows the same card in place, then the clip, never a second door', async () => {
+    const saving = deferred<string>();
+    mockPick.mockResolvedValue(PICKED);
+    mockSave.mockReturnValue(saving.promise);
+    const first = draw();
+    await waitFor(() => expect(first.getByTestId('links-video-door')).toBeTruthy());
+    await act(async () => { fireEvent.press(first.getByTestId('links-video-door')); });
+    first.unmount();
+
+    const back = draw();
+    await waitFor(() => expect(back.getByTestId('clip-copying')).toBeTruthy());
+    expect(back.queryByTestId('links-video-door')).toBeNull();
+    mockFiles = { c1: HERE };
+    mockRead.mockResolvedValue([clip()]);
+    await act(async () => { saving.resolve('c1'); });
+    await waitFor(() => expect(back.getByTestId('link-card-c1')).toBeTruthy());
+    expect(back.queryByTestId('clip-copying')).toBeNull();
+    // The tick belongs to the screen the card landed on; the first one had gone.
+    expect(mockCommitRoutine).not.toHaveBeenCalled();
+    expect(mockSave).toHaveBeenCalledTimes(1);
+  });
+
   it('a clip over a minute settles to its own line, with Choose again and Remove', async () => {
     const { PhoneClipError } = jest.requireMock('../../lib/phoneClips') as { PhoneClipError: new (r: string) => Error };
     mockPick.mockResolvedValue({ uri: PICKED.uri, durationMs: 180_000 });
@@ -230,7 +270,8 @@ describe('Choose a video (§3.1, criteria 1 and 14)', () => {
     await waitFor(() => expect(v.getByTestId('links-video-door')).toBeTruthy());
     await act(async () => { fireEvent.press(v.getByTestId('links-video-door')); });
     expect(v.getByText('That video is longer than a minute')).toBeTruthy();
-    expect(v.getByText('Nothing was kept. Your Photos are untouched.')).toBeTruthy();
+    // It names its fix: the picker's trim (§3.1).
+    expect(v.getByText('Nothing was kept. Choose it again and trim it to a minute.')).toBeTruthy();
     expect(v.queryByTestId('clip-copying')).toBeNull();
     expect(mockCommitRoutine).not.toHaveBeenCalled();
 
@@ -325,6 +366,29 @@ describe('the ⋯ and VoiceOver (criterion 4)', () => {
     expect(mockDiscard).not.toHaveBeenCalled();
     v.unmount();
     expect(mockDiscard).toHaveBeenCalledWith('c1', held);
+  });
+
+  it('a second tap on Undo writes once; leaving mid-Undo never discards the file under the restore', async () => {
+    mockFiles = { c1: HERE };
+    mockRead.mockResolvedValue([clip()]);
+    const held = { id: 'c1', source: 'device' };
+    mockRemoveClip.mockResolvedValue(held);
+    const restoring = deferred<string>();
+    mockRestore.mockReturnValue(restoring.promise);
+    const v = draw();
+    await waitFor(() => expect(v.getByTestId('link-card-more-c1')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-more-c1'));
+    mockRead.mockResolvedValue([]);
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-remove')); });
+    await act(async () => {
+      fireEvent.press(v.getByTestId('links-undo-button-c1'));
+      fireEvent.press(v.getByTestId('links-undo-button-c1'));
+    });
+    expect(mockRestore).toHaveBeenCalledTimes(1);
+    v.unmount();
+    expect(mockDiscard).not.toHaveBeenCalled();
+    await act(async () => { restoring.resolve('c2'); });
+    expect(mockDiscard).not.toHaveBeenCalled();
   });
 
   it('Undo brings the clip back through PR-13, and its file is never discarded', async () => {
