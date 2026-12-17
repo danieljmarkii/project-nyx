@@ -34,6 +34,7 @@
 
 import { EVENT_TYPES, hasPerIncidentRead, type EventTypeKey } from '../constants/eventTypes';
 import { eventTintCategory } from './dayEvents';
+import { clipElsewhereLine } from './clipPlace';
 import { getDb } from './db';
 import { mealRowLabel } from './food';
 import { owesFloorCheck } from './incidentFloorQueue';
@@ -105,6 +106,8 @@ export interface VisitClipItem {
   kind: 'video' | 'page' | 'unknown' | null;
   device_kind: 'iPhone' | 'iPad' | 'Android' | null;
   local_uri: string | null;
+  /** The install that holds a phone clip (C1, C7); null for a link. PR-14 reads it for the row's where. */
+  holder_id: string | null;
   created_at: string;
   /** The log. */
   event_type: string;
@@ -137,7 +140,7 @@ export async function readVisitClips(petId: string, now: Date = new Date()): Pro
     // (C-40), and a pet holds a handful of items per log (ten at most).
     const rows = await getDb().getAllAsync<ItemRow>(
       `SELECT el.id, el.event_id, el.source, el.url, el.title, el.label, el.kind, el.device_kind,
-              el.local_uri, el.created_at,
+              el.local_uri, el.holder_id, el.created_at,
               e.event_type, e.occurred_at, e.notes,
               m.intake_rating, f.food_type
          FROM ${LIVE_EVENT_LINK_FROM_SQL}
@@ -247,11 +250,13 @@ export function visitClipWindowLine(window: VisitClipWindow, now: Date = new Dat
 }
 
 /** A phone clip this phone does not hold: where it is, never pretending to play (§5.1, T-11). */
-export function heldElsewhereLine(deviceKind: VisitClipItem['device_kind']): string {
-  // The holder id that proves *On your other iPhone* is PR-13's; without it the honest line
-  // is the one that names no particular phone (§5.1).
-  const noun = deviceKind === 'iPad' ? 'an iPad' : deviceKind === 'Android' ? 'an Android phone' : 'an iPhone';
-  return `Saved on ${noun}, not this one`;
+export function heldElsewhereLine(
+  deviceKind: VisitClipItem['device_kind'],
+  holderOther: boolean = false,
+): string {
+  // One set of words with the record's card (PR-14): `lib/linkCards.ts` decides when the
+  // holder id may say *your other iPhone* (C1).
+  return clipElsewhereLine(deviceKind, holderOther);
 }
 
 // ── The toast ────────────────────────────────────────────────────────────────────────

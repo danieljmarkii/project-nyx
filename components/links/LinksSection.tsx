@@ -8,25 +8,35 @@
 //
 // WHAT IT DOES
 //   • Reads the log's live items through `lib/liveClips.ts`, the one predicate (GAP-18).
-//   • The doors: *Paste a link* (PR-14 adds *Choose a video* above it); on a meal, one quiet
-//     row, *Add a video or link*, that opens in place to the doors (WBC-4). At 10 items the
-//     cap line replaces the door (§2.1); past three cards, three and *All N*.
+//   • The doors: *Choose a video* as the dashed first row and *or paste a link* quiet under it
+//     (PR-14; iOS only, team call on CUL-3223); on a meal, one quiet row, *Add a video or
+//     link*, that opens in place to the doors (WBC-4); *Add another* offers both. At 10 items
+//     the cap line replaces the door (§2.1); past three cards, three and *All N*.
+//   • A phone clip (PR-14, §3.1, §5.1, §5.2): the Photos picker, then the card in place with the
+//     Tick while PR-13 copies it (⋯ *Stop*); a failure settles to *Choose again* and *Remove*.
+//     The card lands with its own thumbnail, which develops once, one `commitRoutine()` tick and
+//     the toast. A tap plays it in place (`ClipPlayerSheet`), from the file, offline. Where a
+//     clip stands for this phone (here, gone, another phone's) is `lib/clipWhere.ts`'s.
 //   • Add: the row is written `pending` at once (criterion 3), one `commitRoutine()` tick
 //     (§5.3, criterion 14), the History-form toast once (D-L3; G9 holds trivially, since this
 //     row ships no visit form), then the read's answer lands on the row when it comes.
 //   • Remove: no confirm (C-21's one safety net is the way back). The card's slot keeps an
 //     in-place Undo row until the owner leaves the record or the app goes to the background
 //     (BRK-6), and VoiceOver focus moves to it. The address left the server at the tap; Undo
-//     writes a NEW row (T-13). No toast carries the only Undo.
+//     writes a NEW row (T-13). No toast carries the only Undo. A phone clip keeps its file
+//     until the Undo lapses (§7.3), then PR-13 deletes it; its Undo renames the file to the
+//     new row (`restoreRemovedPhoneClip`).
 
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Linking, Pressable, StyleSheet, View, type HostInstance } from 'react-native';
+import { Alert, AppState, Linking, Platform, Pressable, StyleSheet, View, type HostInstance } from 'react-native';
 
 import { colorRoles, textStyles, theme } from '../../constants/theme';
 import { useLinksOn } from '../../hooks/useLinksOn';
 import { focusAccessibility } from '../../lib/a11yFocus';
+import { clipDisplayName } from '../../lib/clipName';
+import { clipFilesHere, clipPlaceOf, readThisHolderId, type ClipFilesHere } from '../../lib/clipWhere';
 import {
   addEventLink,
   removeEventLink,
@@ -38,6 +48,17 @@ import { commitRoutine } from '../../lib/haptics';
 import {
   ADD_ANOTHER_LABEL,
   ADDED_TOAST_HISTORY,
+  CHOOSE_VIDEO_LABEL,
+  CLIP_FAILED_LEAD,
+  CLIP_STOP_LABEL,
+  CLIP_SAVING_LINE,
+  CLIP_TOO_LONG_LEAD,
+  LOW_SPACE_LINE,
+  PASTE_DOOR_SECOND_LABEL,
+  addedDayLine,
+  clipCaption,
+  clipElsewhereTapLine,
+  numberSameNames,
   LINKS_CAP_LINE,
   LINKS_SECTION_LABEL,
   LINKS_SHOWN_BEFORE_ALL,
@@ -55,12 +76,25 @@ import {
 } from '../../lib/linkCards';
 import { applyLinkRead, cachedThumbnailFor, dropCachedThumbnail, type LinkRead } from '../../lib/linkPreviewRun';
 import { readLiveEventLinks, type LiveEventLink } from '../../lib/liveClips';
+import {
+  clipSpaceIsLow,
+  discardRemovedPhoneClip,
+  pickPhoneClip,
+  PhoneClipError,
+  removePhoneClip,
+  restoreRemovedPhoneClip,
+  savePhoneClip,
+} from '../../lib/phoneClips';
+import { useAuthStore } from '../../store/authStore';
+import { ANONYMOUS_PET_NAME, resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
+import { ClipPlayerSheet } from '../clips/ClipPlayerSheet';
 import { SheetPresence } from '../motion/RisingSheet';
 import { QuietBand } from '../ui/QuietBand';
 import { SectionLabel } from '../ui/SectionLabel';
 import { SkeletonRow } from '../ui/Skeleton';
 import { ThemedText } from '../ui/ThemedText';
+import { CopyingClipCard, FailedClipCard } from './ClipStateCards';
 import { LinkCard } from './LinkCard';
 import { AddLinkSheet, LinkMenuSheet, RenameLinkSheet } from './LinkSheets';
 
@@ -70,6 +104,11 @@ export interface LinksSectionProps {
   note: string | null;
   /** A meal: the section starts as one quiet row (WBC-4). */
   meal: boolean;
+  /**
+   * The record, for the player's caption (§5.2): the RECORD's pet (C-9), History's name for
+   * the log and when it happened. Absent, the caption names the log only.
+   */
+  record?: { petId: string; logName: string; occurredAt: string };
 }
 
 /** The flag gate. Off: nothing below it mounts, so nothing below it runs. */
@@ -89,7 +128,41 @@ interface UndoEntry {
 type Ask =
   | { kind: 'add' }
   | { kind: 'menu'; id: string }
-  | { kind: 'rename'; id: string };
+  | { kind: 'rename'; id: string }
+  | { kind: 'copying' };
+
+interface Copying {
+  /** When the owner chose it: the card's day line. */
+  startedAt: string;
+}
+
+interface Playing {
+  uri: string;
+  name: string;
+  caption: { line1: string; line2: string };
+}
+
+/**
+ * A copy still running for a log, kept outside the component: the owner may leave the record
+ * mid-copy (R-f) and come back to a new instance, which must show the same card in place and
+ * re-read when the copy settles, never offer the door again and invite a second copy.
+ */
+const copiesInFlight = new Map<string, CopyInFlight>();
+
+/** `stopped` lives on the copy, not the screen, so a Stop from the record reopened mid-copy is heard. */
+interface CopyInFlight {
+  startedAt: string;
+  settled: Promise<unknown>;
+  stopped: boolean;
+}
+
+/** For tests: forget copies from an earlier render. */
+export function __resetCopiesInFlightForTests(): void {
+  copiesInFlight.clear();
+}
+
+/** The video door is offered on an iPhone only (team call on CUL-3223): its copy and C3 are iPhone's. */
+const VIDEO_DOOR_ON = Platform.OS === 'ios';
 
 type Slot = { kind: 'card'; item: LiveEventLink; card: LinkCardModel } | { kind: 'undo'; entry: UndoEntry };
 
@@ -101,6 +174,13 @@ const REMOVE_FAILED_LINE = 'That link wasn’t removed. Try again.';
 const UNDO_FAILED_LINE = 'That link didn’t come back. Try Undo again.';
 const COPY_FAILED_LINE = 'Couldn’t copy that link.';
 const LOAD_FAILED_LINE = 'Couldn’t load the videos and links on this log.';
+const CLIP_REMOVE_FAILED_LINE = 'That video wasn’t removed. Try again.';
+const CLIP_UNDO_FAILED_LINE = 'That video didn’t come back. Try Undo again.';
+
+/** The failed card's lead for a refusal: the over-a-minute clip says so; everything else is one line. */
+function failedLeadFor(e: unknown): string {
+  return e instanceof PhoneClipError && e.reason === 'too_long' ? CLIP_TOO_LONG_LEAD : CLIP_FAILED_LEAD;
+}
 const COPIED_LINE = 'Link copied.';
 
 function without(set: ReadonlySet<string>, id: string): Set<string> {
@@ -109,7 +189,7 @@ function without(set: ReadonlySet<string>, id: string): Set<string> {
   return next;
 }
 
-export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
+export function LinksSection({ eventId, note, meal, record }: LinksSectionProps) {
   const [items, setItems] = useState<LiveEventLink[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [undos, setUndos] = useState<UndoEntry[]>([]);
@@ -120,6 +200,20 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
   const [developing, setDeveloping] = useState<ReadonlySet<string>>(new Set());
   const [offline, setOffline] = useState<ReadonlySet<string>>(new Set());
   const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
+  // Which of each phone clip's files this phone holds, by the clip's id (lib/clipWhere.ts).
+  const [files, setFiles] = useState<Record<string, ClipFilesHere>>({});
+  const [holderId, setHolderId] = useState<string | null>(null);
+  const [anotherOpen, setAnotherOpen] = useState(false);
+  const [copying, setCopying] = useState<Copying | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [playing, setPlaying] = useState<Playing | null>(null);
+  const [lowSpace, setLowSpace] = useState(false);
+  const choosing = useRef(false);
+  // True from the pick until the save settles, Stop or not: the door stays away the whole time,
+  // so a tap on it can never land on a copy still in flight.
+  const [saving, setSaving] = useState(false);
+  // Undo taps still writing: one write per removed item, and a lapse never discards their files.
+  const undoing = useRef(new Set<string>());
   const mounted = useRef(true);
   const undosRef = useRef<UndoEntry[]>([]);
   undosRef.current = undos;
@@ -133,6 +227,9 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
     try {
       const rows = await readLiveEventLinks(eventId);
       if (!mounted.current) return;
+      const clipFiles: Record<string, ClipFilesHere> = {};
+      for (const r of rows) if (r.source === 'device') clipFiles[r.id] = clipFilesHere(r.id);
+      setFiles(clipFiles);
       setItems(rows);
       setLoadFailed(false);
       if (RICH_LINK_CARD_ON) {
@@ -155,13 +252,44 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
     return () => { mounted.current = false; };
   }, [load]);
 
+  // This install's holder id, read once and never made here: it tells a clip this phone held
+  // (and lost) from another phone's (C1, C7). Free space for the video door's one line (R-g).
+  useEffect(() => {
+    let live = true;
+    void readThisHolderId().then((id) => { if (live) setHolderId(id); });
+    if (VIDEO_DOOR_ON) setLowSpace(clipSpaceIsLow());
+    return () => { live = false; };
+  }, []);
+
+  // A copy this log began before the owner left and came back: the card in place until it settles.
+  useEffect(() => {
+    const running = copiesInFlight.get(eventId);
+    if (!running || choosing.current) return;
+    let live = true;
+    setSaving(true);
+    setCopying({ startedAt: running.startedAt });
+    void running.settled.finally(() => {
+      if (!live) return;
+      setSaving(false);
+      setCopying(null);
+      void load();
+    });
+    return () => { live = false; };
+  }, [eventId, load]);
+
   // The Undo lapses when the owner leaves the record (blur or unmount) or the app goes to the
   // background. A lapsed link's cached thumbnail goes with it; a phone clip's file is PR-13's.
   const lapseUndos = useCallback(() => {
     lapses.current += 1;
     const lapsing = undosRef.current;
     if (lapsing.length === 0) return;
-    for (const u of lapsing) dropCachedThumbnail(u.removedId);
+    for (const u of lapsing) {
+      // A phone clip's file goes when its Undo lapses, not at the tap (§7.3). One whose Undo is
+      // already writing is the restore's to settle: discarding under it would lose the clip.
+      if (undoing.current.has(u.removedId)) continue;
+      if (u.held.source === 'device') discardRemovedPhoneClip(u.removedId, u.held);
+      else dropCachedThumbnail(u.removedId);
+    }
     undosRef.current = [];
     if (mounted.current) setUndos([]);
   }, []);
@@ -189,8 +317,16 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
   }, [undos]);
 
   const liveCount = items?.length ?? 0;
-  const cards = (items ?? []).map((item) => ({ item, card: linkCardModel(item, note) }));
+  const now = new Date();
+  const models = numberSameNames((items ?? []).map((item) => linkCardModel(
+    item,
+    note,
+    now,
+    item.source === 'device' ? clipPlaceOf(item, files[item.id] ?? { video: null, thumb: null }, holderId) : undefined,
+  )));
+  const cards = (items ?? []).map((item, i) => ({ item, card: models[i] }));
   const cardById = new Map(cards.map((c) => [c.card.id, c]));
+  const pets = usePetStore((st) => st.pets);
 
   /** True when the row landed. The sheet stays up, holding the paste, until it has. */
   async function handleAdd(address: string, read: LinkRead): Promise<boolean> {
@@ -234,11 +370,12 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
 
   async function handleRemove(entry: { item: LiveEventLink; card: LinkCardModel }) {
     const lapsesAtTap = lapses.current;
+    const isClip = entry.item.source === 'device';
     let held: HeldEventLink | null;
     try {
-      held = await removeEventLink(entry.card.id);
+      held = isClip ? await removePhoneClip(entry.card.id) : await removeEventLink(entry.card.id);
     } catch {
-      Alert.alert(REMOVE_FAILED_LINE);
+      Alert.alert(isClip ? CLIP_REMOVE_FAILED_LINE : REMOVE_FAILED_LINE);
       return;
     }
     if (held && lapses.current === lapsesAtTap && mounted.current) {
@@ -248,26 +385,43 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
       setUndos(undosRef.current);
     } else if (held) {
       // The owner left while it was removed: its Undo has already lapsed.
-      dropCachedThumbnail(entry.card.id);
+      if (held.source === 'device') discardRemovedPhoneClip(entry.card.id, held);
+      else dropCachedThumbnail(entry.card.id);
     }
     if (mounted.current) await load();
   }
 
   async function handleUndo(entry: UndoEntry) {
+    // One write per removed item: a second tap while the first is writing does nothing.
+    if (undoing.current.has(entry.removedId)) return;
     // The cap holds on the way back too (§2.1): an item added after the remove may have
     // filled the log.
     if (!mayAddMore(liveCount)) {
       Alert.alert(LINKS_CAP_LINE);
       return;
     }
+    const isClip = entry.held.source === 'device';
+    undoing.current.add(entry.removedId);
     try {
-      await undoRemoveEventLink(entry.held);
+      if (isClip) await restoreRemovedPhoneClip(entry.removedId, entry.held);
+      else await undoRemoveEventLink(entry.held);
     } catch {
-      // The row stays, still holding the link: the owner can try again.
-      Alert.alert(UNDO_FAILED_LINE);
+      // A link's row stays, still holding the link: the owner can try again. A clip's failed
+      // Undo is settled by PR-13 (its file goes only when no row came back), so its Undo row
+      // goes and the section re-reads whatever did land.
+      Alert.alert(isClip ? CLIP_UNDO_FAILED_LINE : UNDO_FAILED_LINE);
+      if (isClip) {
+        undosRef.current = undosRef.current.filter((x) => x.removedId !== entry.removedId);
+        if (mounted.current) {
+          setUndos(undosRef.current);
+          void load();
+        }
+      }
       return;
+    } finally {
+      undoing.current.delete(entry.removedId);
     }
-    dropCachedThumbnail(entry.removedId);
+    if (!isClip) dropCachedThumbnail(entry.removedId);
     undosRef.current = undosRef.current.filter((x) => x.removedId !== entry.removedId);
     if (!mounted.current) return;
     setUndos(undosRef.current);
@@ -284,7 +438,34 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
     await load();
   }
 
+  function play(entry: { item: LiveEventLink; card: LinkCardModel }) {
+    const uri = files[entry.card.id]?.video;
+    if (!uri) return;
+    const petName = record ? resolveRecordPetName(pets, record.petId) : null;
+    setPlaying({
+      uri,
+      name: entry.card.name,
+      caption: clipCaption({
+        petName: petName === ANONYMOUS_PET_NAME ? null : petName,
+        logName: record?.logName ?? 'Log',
+        occurredAt: record?.occurredAt ?? '',
+        name: entry.card.name,
+        createdAt: entry.item.created_at,
+      }),
+    });
+  }
+
   function open(card: LinkCardModel) {
+    const entry = cardById.get(card.id);
+    if (card.kind === 'clip_here' && entry) {
+      play(entry);
+      return;
+    }
+    if (card.kind === 'clip_elsewhere') {
+      // A marker plays nothing here: a tap says where it is, in one line (T-11).
+      useSnackbarStore.getState().show({ message: clipElsewhereTapLine(card.whereLine) });
+      return;
+    }
     if (card.kind !== 'link' || !card.address) {
       setAsk({ kind: 'menu', id: card.id });
       return;
@@ -292,11 +473,90 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
     Linking.openURL(card.address).catch(() => Alert.alert(OPEN_FAILED_LINE));
   }
 
+  /** *Choose a video*: the picker, the copy with the card in place, then the card (§3.1). */
+  async function handleChoose() {
+    if (choosing.current) return;
+    choosing.current = true;
+    setFailed(null);
+    setAnotherOpen(false);
+    try {
+      let picked;
+      try {
+        picked = await pickPhoneClip();
+      } catch (e) {
+        if (mounted.current) setFailed(failedLeadFor(e));
+        return;
+      }
+      if (!picked) return;
+      const userId = useAuthStore.getState().session?.user?.id;
+      if (!userId) {
+        if (mounted.current) setFailed(CLIP_FAILED_LEAD);
+        return;
+      }
+      if (mounted.current) {
+        setSaving(true);
+        setCopying({ startedAt: new Date().toISOString() });
+      }
+      let id: string;
+      const save = savePhoneClip({ eventId, userId, clip: picked });
+      const settled = save.then(() => undefined, () => undefined);
+      // Stop on the copying card: the copy cannot be cut mid-file, so the clip goes the moment it lands.
+      const copy: CopyInFlight = { startedAt: new Date().toISOString(), settled, stopped: false };
+      copiesInFlight.set(eventId, copy);
+      void settled.then(() => { if (copiesInFlight.get(eventId) === copy) copiesInFlight.delete(eventId); });
+      try {
+        id = await save;
+      } catch (e) {
+        if (mounted.current) {
+          setCopying(null);
+          // The owner already said Stop: a copy that then failed needs no line of its own.
+          if (!copy.stopped) setFailed(failedLeadFor(e));
+        }
+        return;
+      }
+      if (copy.stopped) {
+        // Stopped while copying: it never becomes a card, so it gets no Undo row either.
+        try {
+          const held = await removePhoneClip(id);
+          discardRemovedPhoneClip(id, held ?? undefined);
+        } catch {
+          if (mounted.current) Alert.alert(CLIP_REMOVE_FAILED_LINE);
+        }
+        if (mounted.current) {
+          setCopying(null);
+          void load();
+        }
+        return;
+      }
+      // The tick is the card landing under the owner's thumb (§5.3), so it fires only while the
+      // record is on screen; the toast still says where the clip will be from wherever they are.
+      if (mounted.current) commitRoutine();
+      useSnackbarStore.getState().show({ message: ADDED_TOAST_HISTORY });
+      if (mounted.current) {
+        setCopying(null);
+        setExpanded(true);
+        setDeveloping((st) => new Set(st).add(id));
+        void load();
+      }
+    } finally {
+      choosing.current = false;
+      if (mounted.current) setSaving(false);
+    }
+  }
+
+  function stopCopy() {
+    const copy = copiesInFlight.get(eventId);
+    if (copy) copy.stopped = true;
+    setAsk(null);
+    setCopying(null);
+  }
+
   function act(id: string, key: MenuRow['key']) {
     const entry = cardById.get(id);
     setAsk(key === 'rename' ? { kind: 'rename', id } : null);
     if (!entry) return;
-    if (key === 'open') open(entry.card);
+    if (key === 'play') play(entry);
+    else if (key === 'open') open(entry.card);
     else if (key === 'copy' && entry.card.address) {
       Clipboard.setStringAsync(entry.card.address)
         .then(() => useSnackbarStore.getState().show({ message: COPIED_LINE }, { delayMs: TOAST_AFTER_SHEET_MS }))
@@ -319,16 +579,59 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
   const shown = folded ? slots.slice(0, LINKS_SHOWN_BEFORE_ALL) : slots;
 
   const liveAddresses = (items ?? []).filter((i) => i.source === 'link' && i.url).map((i) => i.url as string);
-  const askedEntry = ask && ask.kind !== 'add' ? cardById.get(ask.id) : undefined;
+  const askedEntry = ask && (ask.kind === 'menu' || ask.kind === 'rename') ? cardById.get(ask.id) : undefined;
+
+  function renderDoors() {
+    if (!VIDEO_DOOR_ON) {
+      return (
+        <Pressable style={styles.door} onPress={() => setAsk({ kind: 'add' })} accessibilityRole="button" testID="links-paste-door">
+          <ThemedText style={styles.doorText}>{PASTE_DOOR_LABEL}</ThemedText>
+        </Pressable>
+      );
+    }
+    return (
+      <View testID="links-doors">
+        {lowSpace ? (
+          // R-g: no control exists for a video here, so no `disabled` claim (C-7): one sentence.
+          <View style={styles.videoDoorOff} accessible testID="links-low-space">
+            <ThemedText style={styles.videoDoorOffText}>{CHOOSE_VIDEO_LABEL}</ThemedText>
+            <ThemedText style={styles.quietText}>{LOW_SPACE_LINE}</ThemedText>
+          </View>
+        ) : (
+          <Pressable
+            style={styles.videoDoor}
+            onPress={() => { void handleChoose(); }}
+            accessibilityRole="button"
+            testID="links-video-door"
+          >
+            <ThemedText style={styles.doorText}>{CHOOSE_VIDEO_LABEL}</ThemedText>
+          </Pressable>
+        )}
+        <Pressable style={styles.door} onPress={() => setAsk({ kind: 'add' })} accessibilityRole="button" testID="links-paste-door">
+          <ThemedText style={lowSpace ? styles.doorText : styles.quietDoorText}>
+            {lowSpace ? PASTE_DOOR_LABEL : PASTE_DOOR_SECOND_LABEL}
+          </ThemedText>
+        </Pressable>
+      </View>
+    );
+  }
 
   function renderDoor() {
     if (items === null) return null;
+    // One copy at a time: the door returns once the save has settled, Stop or not.
+    if (copying || saving) return null;
     if (!mayAddMore(liveCount)) {
       return <ThemedText style={styles.capLine} testID="links-cap">{LINKS_CAP_LINE}</ThemedText>;
     }
-    if (slots.length > 0) {
+    if (slots.length > 0 || failed) {
+      if (anotherOpen) return renderDoors();
       return (
-        <Pressable style={styles.door} onPress={() => setAsk({ kind: 'add' })} accessibilityRole="button" testID="links-add-another">
+        <Pressable
+          style={styles.door}
+          onPress={() => (VIDEO_DOOR_ON ? setAnotherOpen(true) : setAsk({ kind: 'add' }))}
+          accessibilityRole="button"
+          testID="links-add-another"
+        >
           <ThemedText style={styles.doorText}>{`+ ${ADD_ANOTHER_LABEL}`}</ThemedText>
         </Pressable>
       );
@@ -340,12 +643,10 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
         </Pressable>
       );
     }
-    return (
-      <Pressable style={styles.door} onPress={() => setAsk({ kind: 'add' })} accessibilityRole="button" testID="links-paste-door">
-        <ThemedText style={styles.doorText}>{PASTE_DOOR_LABEL}</ThemedText>
-      </Pressable>
-    );
+    return renderDoors();
   }
+
+  const copyingName = clipDisplayName({ source: 'device', label: null, note, title: null, address: null, kind: 'video' }).text;
 
   return (
     <View style={styles.section} testID="links-section">
@@ -401,7 +702,11 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
             ) : null}
             <LinkCard
               card={card}
-              thumbUri={RICH_LINK_CARD_ON ? (thumbs[card.id] ?? null) : null}
+              thumbUri={
+                card.kind === 'clip_here'
+                  ? (files[card.id]?.thumb ?? null)
+                  : card.kind === 'link' && RICH_LINK_CARD_ON ? (thumbs[card.id] ?? null) : null
+              }
               develop={developing.has(card.id)}
               reading={reading.has(card.id)}
               menuRows={linkMenuModel(card).rows}
@@ -413,6 +718,20 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
           </View>
         );
       })}
+      {copying ? (
+        <CopyingClipCard
+          name={copyingName}
+          addedLine={addedDayLine(copying.startedAt)}
+          onMenu={() => setAsk({ kind: 'copying' })}
+        />
+      ) : null}
+      {failed ? (
+        <FailedClipCard
+          lead={failed}
+          onChooseAgain={() => { void handleChoose(); }}
+          onRemove={() => setFailed(null)}
+        />
+      ) : null}
       {folded ? (
         <Pressable style={styles.door} onPress={() => setExpanded(true)} accessibilityRole="button" testID="links-all">
           <ThemedText style={styles.doorText}>{`All ${liveCount}`}</ThemedText>
@@ -436,6 +755,19 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
             onCancel={() => setAsk(null)}
             onAction={(key) => act(ask.id, key)}
           />
+        ) : ask?.kind === 'copying' && copying ? (
+          <LinkMenuSheet
+            key="copying"
+            menu={{
+              title: copyingName,
+              subtitle: CLIP_SAVING_LINE,
+              address: null,
+              message: 'Stop leaves it off this log. Your Photos are untouched.',
+              rows: [{ key: 'stop', label: CLIP_STOP_LABEL, destructive: true }],
+            }}
+            onCancel={() => setAsk(null)}
+            onAction={(key) => { if (key === 'stop') stopCopy(); }}
+          />
         ) : ask?.kind === 'rename' && askedEntry ? (
           <RenameLinkSheet
             key={`rename-${ask.id}`}
@@ -446,6 +778,9 @@ export function LinksSection({ eventId, note, meal }: LinksSectionProps) {
           />
         ) : null}
       </SheetPresence>
+      {playing ? (
+        <ClipPlayerSheet uri={playing.uri} name={playing.name} caption={playing.caption} onClose={() => setPlaying(null)} />
+      ) : null}
     </View>
   );
 }
@@ -469,6 +804,29 @@ const styles = StyleSheet.create({
   quietDoorText: {
     ...textStyles.body,
     color: theme.colorTextSecondary,
+  },
+  videoDoor: {
+    minHeight: theme.hitTarget,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: theme.colorBorderStrong,
+    borderRadius: theme.radiusMedium,
+    paddingHorizontal: theme.space2,
+    marginBottom: theme.space0_5,
+  },
+  videoDoorOff: {
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: theme.colorBorder,
+    borderRadius: theme.radiusMedium,
+    paddingHorizontal: theme.space2,
+    paddingVertical: theme.space1_5,
+    marginBottom: theme.space0_5,
+  },
+  videoDoorOffText: {
+    ...textStyles.bodyStrong,
+    color: theme.colorTextTertiary,
   },
   capLine: {
     ...textStyles.caption,

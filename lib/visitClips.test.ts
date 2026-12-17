@@ -243,7 +243,7 @@ describe('membership', () => {
 describe('the row', () => {
   const item = (over: Partial<VisitClipItem>): VisitClipItem => ({
     id: 'i', event_id: 'e', source: 'link', url: null, title: null, label: null, kind: null, device_kind: null,
-    local_uri: null, created_at: localIso(2026, 12, 14, 6, 20), event_type: 'vomit', occurred_at: localIso(2026, 12, 14, 6, 20),
+    local_uri: null, holder_id: null, created_at: localIso(2026, 12, 14, 6, 20), event_type: 'vomit', occurred_at: localIso(2026, 12, 14, 6, 20),
     notes: null, intake_rating: null, food_type: null, position: 1, of: 1, ...over,
   });
 
