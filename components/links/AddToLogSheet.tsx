@@ -1,0 +1,425 @@
+// *Add to which log?* — one sheet, every way in (Links PR-15, CUL-3224; spec
+// docs/nyx-links-requirements.md §3.3, criterion 15, ruling D-V2; mock round 5 §05 frames 2,
+// 3 and 5).
+//
+// ONE COMPONENT, TWO CALLERS. Home's copied-link offer opens it today, through
+// `app/add-link.tsx`; Share to Culprit (PR-11) opens the same route with the shared address.
+// It takes the address as handed over and checks it here with the one address rule, so no
+// caller decides what counts as a link.
+//
+// THE ROUTE. A same-day log is reached in at most 3 taps from a cold open (Paste, then Add;
+// another of today's logs adds one pick), any log in the last 7 days in at most 4 (a second
+// pet adds the pet step), with no typing (GAP-27).
+//
+// NOTHING IS SAVED UNTIL CONFIRM. The pet step and the pick write nothing and fetch nothing;
+// the preview read starts at confirm. Signed out, or with `links` off for this account, the
+// sheet saves nothing and says so. It never assumes the active pet in a multi-pet home.
+//
+// At confirm, the picked log's own items are read through the one reader (`lib/liveClips.ts`)
+// so a duplicate and the 10-item cap are refused with one line, as the record's own door
+// refuses them; then `addEventLink`, one tick, the add toast (D-L3, with G9 inside
+// `readVisitToastSentence`), and the read's answer written whether or not anyone waits.
+
+import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { Check } from 'lucide-react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
+
+import { colorRoles, textStyles, theme } from '../../constants/theme';
+import { useLinksOn } from '../../hooks/useLinksOn';
+import { addEventLink } from '../../lib/eventLinks';
+import { commitRoutine } from '../../lib/haptics';
+import { checkLinkAddress, LINK_ADDRESS_REFUSAL_COPY } from '../../lib/linkAddress';
+import { LINKS_CAP_LINE, RICH_LINK_CARD_ON, mayAddMore } from '../../lib/linkCards';
+import { applyLinkRead, startLinkRead } from '../../lib/linkPreviewRun';
+import { readLinkTargets, type LinkTarget } from '../../lib/linkTargets';
+import { readLiveEventLinks } from '../../lib/liveClips';
+import { readVisitToastSentence } from '../../lib/visitClips';
+import { useAuthStore } from '../../store/authStore';
+import { usePetStore, type Pet } from '../../store/petStore';
+import { useSnackbarStore } from '../../store/snackbarStore';
+import { EventIcon } from '../event/EventIcon';
+import { RisingSheet } from '../motion/RisingSheet';
+import { DoorMark } from '../surfaces/home/DoorMark';
+import { PrimaryButton } from '../ui/PrimaryButton';
+import { SkeletonRow } from '../ui/Skeleton';
+import { ThemedText } from '../ui/ThemedText';
+
+// ── Words (mock round 5 §05) ───────────────────────────────────────────────────
+export function whichLogHeading(petName: string): string {
+  return `Add to which of ${petName}’s logs?`;
+}
+export const WHICH_LOG_SUB = 'The latest is picked. Nothing is saved until you add it.';
+export const WHOSE_LOG_HEADING = 'Whose log is it for?';
+export const WHOSE_LOG_SUB = 'A link you copied.';
+export const OLDER_LOGS = 'Older logs';
+export const NO_RECENT_LOGS = 'No logs from the last 7 days take a video or link. Older ones are in History.';
+export const SIGNED_OUT_HEADING = 'Sign in to add this';
+export const SIGNED_OUT_SUB = 'Open Culprit and sign in, then try again. Nothing was saved.';
+export const LINKS_OFF_HEADING = 'Videos and links aren’t on yet';
+export const LINKS_OFF_SUB = 'They aren’t turned on for your account. Nothing was saved.';
+export const NOT_A_LINK_HEADING = 'That isn’t a link Culprit can add';
+export const NO_PET_HEADING = 'Add a pet first';
+export const NO_PET_SUB = 'A link goes on one of your pet’s logs. Nothing was saved.';
+export const ADD_FAILED_LINE = 'That link wasn’t saved. Try again.';
+export const ANOTHER_PET = 'Another pet';
+export function addToButton(name: string): string {
+  return `Add to ${name}`;
+}
+export function loadFailedLine(petName: string): string {
+  return `Couldn’t load ${petName}’s logs. They’re all in History.`;
+}
+
+/** The sheet's exit before the toast rises, as the record's own door waits (LinksSection). */
+const TOAST_AFTER_SHEET_MS = theme.durationSlow;
+
+export interface AddToLogSheetProps {
+  /** What was pasted or shared, unchecked. Null: nothing arrived. */
+  pasted: string | null;
+  /** The sheet is done: added, cancelled or refused. */
+  onClose: () => void;
+  /** *Older logs*: the caller takes the owner to History for this pet. */
+  onOlderLogs: (petId: string) => void;
+}
+
+type Targets = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; logs: LinkTarget[] };
+
+function speciesWord(p: Pet): string {
+  return p.species === 'dog' ? 'Dog' : p.species === 'cat' ? 'Cat' : 'Pet';
+}
+
+export function AddToLogSheet({ pasted, onClose, onOlderLogs }: AddToLogSheetProps) {
+  const on = useLinksOn();
+  const signedIn = useAuthStore((s) => s.session !== null);
+  const pets = usePetStore((s) => s.pets);
+  const bottomInset = useContext(SafeAreaInsetsContext)?.bottom ?? 0;
+  const [petId, setPetId] = useState<string | null>(pets.length === 1 ? pets[0].id : null);
+
+  const check = checkLinkAddress(pasted ?? '', []);
+  const pet = pets.find((p) => p.id === petId) ?? null;
+
+  let body: ReactNode;
+  if (!signedIn) body = <Notice heading={SIGNED_OUT_HEADING} sub={SIGNED_OUT_SUB} onClose={onClose} />;
+  else if (!on) body = <Notice heading={LINKS_OFF_HEADING} sub={LINKS_OFF_SUB} onClose={onClose} />;
+  else if (!check.ok) {
+    body = (
+      <Notice
+        heading={NOT_A_LINK_HEADING}
+        sub={`${LINK_ADDRESS_REFUSAL_COPY[check.reason]} Nothing was saved.`}
+        onClose={onClose}
+      />
+    );
+  } else if (pets.length === 0) body = <Notice heading={NO_PET_HEADING} sub={NO_PET_SUB} onClose={onClose} />;
+  else if (!pet) body = <PetStep pets={pets} onPick={setPetId} />;
+  else {
+    body = (
+      <LogStep
+        key={pet.id}
+        pet={pet}
+        address={check.address}
+        multiPet={pets.length > 1}
+        onAnotherPet={() => setPetId(null)}
+        onOlderLogs={() => onOlderLogs(pet.id)}
+        onAdded={onClose}
+      />
+    );
+  }
+
+  return (
+    <RisingSheet
+      onRequestClose={onClose}
+      onScrimPress={onClose}
+      scrimLabel="Close"
+      style={[styles.sheet, { paddingBottom: theme.space3 + bottomInset }]}
+      testID="add-to-log-sheet"
+    >
+      <View style={styles.grabber} />
+      {body}
+    </RisingSheet>
+  );
+}
+
+function Notice({ heading, sub, onClose }: { heading: string; sub: string; onClose: () => void }) {
+  return (
+    <View testID="add-to-log-notice">
+      <ThemedText style={styles.title} accessibilityRole="header">{heading}</ThemedText>
+      <ThemedText style={styles.sub}>{sub}</ThemedText>
+      <PrimaryButton label="Close" variant="secondary" onPress={onClose} style={styles.button} testID="add-to-log-close" />
+    </View>
+  );
+}
+
+function PetStep({ pets, onPick }: { pets: Pet[]; onPick: (id: string) => void }) {
+  const [latest, setLatest] = useState<Record<string, string | null>>({});
+  useEffect(() => {
+    let live = true;
+    for (const p of pets) {
+      readLinkTargets(p.id)
+        .then((t) => { if (live) setLatest((m) => ({ ...m, [p.id]: t[0]?.when ?? null })); })
+        .catch(() => undefined);
+    }
+    return () => { live = false; };
+  }, [pets]);
+  return (
+    <View>
+      <ThemedText style={styles.title} accessibilityRole="header">{WHOSE_LOG_HEADING}</ThemedText>
+      <ThemedText style={styles.sub}>{WHOSE_LOG_SUB}</ThemedText>
+      <View style={styles.list}>
+        {pets.map((p) => {
+          const when = latest[p.id];
+          const detail = when ? `${speciesWord(p)} · last log ${when.replace(/^Today/, 'today')}` : speciesWord(p);
+          return (
+            <Pressable
+              key={p.id}
+              style={styles.row}
+              onPress={() => onPick(p.id)}
+              accessibilityRole="button"
+              accessibilityLabel={`${p.name}, ${detail}`}
+              testID={`add-to-log-pet-${p.id}`}
+            >
+              <View style={styles.tile}>
+                <ThemedText style={styles.tileLetter}>{p.name.slice(0, 1).toUpperCase()}</ThemedText>
+              </View>
+              <View style={styles.rowText}>
+                <ThemedText style={styles.rowTitle} numberOfLines={1}>{p.name}</ThemedText>
+                <ThemedText style={styles.rowDetail} numberOfLines={1}>{detail}</ThemedText>
+              </View>
+              <DoorMark />
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+interface LogStepProps {
+  pet: Pet;
+  address: string;
+  multiPet: boolean;
+  onAnotherPet: () => void;
+  onOlderLogs: () => void;
+  onAdded: () => void;
+}
+
+function LogStep({ pet, address, multiPet, onAnotherPet, onOlderLogs, onAdded }: LogStepProps) {
+  const [targets, setTargets] = useState<Targets>({ state: 'loading' });
+  const [picked, setPicked] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    readLinkTargets(pet.id)
+      .then((logs) => {
+        if (!live) return;
+        setTargets({ state: 'ready', logs });
+        setPicked(logs[0]?.id ?? null);
+      })
+      .catch(() => { if (live) setTargets({ state: 'failed' }); });
+    return () => { live = false; };
+  }, [pet.id]);
+
+  const logs = targets.state === 'ready' ? targets.logs : [];
+  const target = logs.find((l) => l.id === picked) ?? null;
+
+  async function add() {
+    if (!target || adding) return;
+    // Idempotent on the tap (§5.4): a second tap before the sheet leaves adds nothing.
+    setAdding(true);
+    setRefusal(null);
+    let id: string;
+    try {
+      const live = await readLiveEventLinks(target.id);
+      if (!mayAddMore(live.length)) {
+        setRefusal(LINKS_CAP_LINE);
+        setAdding(false);
+        return;
+      }
+      const urls = live.filter((i) => i.source === 'link' && i.url).map((i) => i.url as string);
+      const dup = checkLinkAddress(address, urls);
+      if (!dup.ok) {
+        setRefusal(LINK_ADDRESS_REFUSAL_COPY[dup.reason]);
+        setAdding(false);
+        return;
+      }
+      id = await addEventLink({ eventId: target.id, address });
+    } catch {
+      setRefusal(ADD_FAILED_LINE);
+      setAdding(false);
+      return;
+    }
+    commitRoutine();
+    // The read's answer lands on the row whether or not the owner is still here.
+    void applyLinkRead(id, startLinkRead(address), { thumbnail: RICH_LINK_CARD_ON }).catch(() => undefined);
+    void readVisitToastSentence(id).then((message) =>
+      useSnackbarStore.getState().show({ message }, { delayMs: TOAST_AFTER_SHEET_MS }),
+    );
+    onAdded();
+  }
+
+  return (
+    <View>
+      <ThemedText style={styles.title} accessibilityRole="header">{whichLogHeading(pet.name)}</ThemedText>
+      <ThemedText style={styles.sub}>{WHICH_LOG_SUB}</ThemedText>
+      {multiPet ? (
+        <Pressable
+          onPress={onAnotherPet}
+          style={styles.quiet}
+          accessibilityRole="button"
+          testID="add-to-log-another-pet"
+        >
+          <ThemedText style={styles.quietText}>{ANOTHER_PET}</ThemedText>
+        </Pressable>
+      ) : null}
+      <View style={styles.list}>
+        {targets.state === 'loading' ? (
+          <View testID="add-to-log-loading">
+            <SkeletonRow paddingHorizontal={0} />
+            <SkeletonRow paddingHorizontal={0} />
+          </View>
+        ) : null}
+        {targets.state === 'failed' ? (
+          <ThemedText style={styles.line} testID="add-to-log-failed">{loadFailedLine(pet.name)}</ThemedText>
+        ) : null}
+        {targets.state === 'ready' && logs.length === 0 ? (
+          <ThemedText style={styles.line} testID="add-to-log-empty">{NO_RECENT_LOGS}</ThemedText>
+        ) : null}
+        {logs.map((l) => {
+          const on = l.id === picked;
+          return (
+            <Pressable
+              key={l.id}
+              style={[styles.row, on && styles.rowOn]}
+              onPress={() => { setPicked(l.id); setRefusal(null); }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={`${l.title}, ${l.when}`}
+              testID={`add-to-log-row-${l.id}`}
+            >
+              <View style={styles.tile}>
+                <EventIcon type={l.eventType} size={20} />
+              </View>
+              <View style={styles.rowText}>
+                <ThemedText style={styles.rowTitle} numberOfLines={1}>{l.title}</ThemedText>
+                <ThemedText style={styles.rowDetail} numberOfLines={1}>{l.when}</ThemedText>
+              </View>
+              {on ? <Check size={18} color={colorRoles.selected.ink} strokeWidth={2} /> : null}
+            </Pressable>
+          );
+        })}
+        <Pressable
+          style={styles.row}
+          onPress={onOlderLogs}
+          accessibilityRole="button"
+          accessibilityLabel={`${OLDER_LOGS}, opens History`}
+          testID="add-to-log-older"
+        >
+          <View style={styles.rowText}>
+            <ThemedText style={styles.rowTitle}>{OLDER_LOGS}</ThemedText>
+          </View>
+          <DoorMark />
+        </Pressable>
+      </View>
+      {refusal ? <ThemedText style={styles.refusal} testID="add-to-log-refusal">{refusal}</ThemedText> : null}
+      {target ? (
+        <PrimaryButton
+          label={addToButton(target.name)}
+          onPress={() => { void add(); }}
+          loading={adding}
+          style={styles.button}
+          testID="add-to-log-confirm"
+        />
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  sheet: {
+    backgroundColor: theme.colorSurface,
+    borderTopLeftRadius: theme.radiusLarge,
+    borderTopRightRadius: theme.radiusLarge,
+    paddingHorizontal: theme.space3,
+    paddingTop: theme.space2,
+  },
+  grabber: {
+    alignSelf: 'center',
+    width: theme.space4 + theme.space0_5,
+    height: theme.space0_5,
+    borderRadius: theme.radiusFull,
+    backgroundColor: theme.colorBorderStrong,
+    marginBottom: theme.space2,
+  },
+  title: {
+    ...textStyles.heading,
+    color: theme.colorTextPrimary,
+  },
+  sub: {
+    ...textStyles.captionParagraph,
+    color: theme.colorTextSecondary,
+    marginTop: theme.space1,
+  },
+  quiet: {
+    alignSelf: 'flex-start',
+    minHeight: theme.hitTarget,
+    justifyContent: 'center',
+  },
+  quietText: {
+    ...textStyles.caption,
+    color: colorRoles.action.onLight,
+  },
+  list: {
+    marginTop: theme.space2,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.space2,
+    minHeight: theme.hitTarget + theme.space1,
+    paddingHorizontal: theme.space1,
+    borderRadius: theme.radiusSmall,
+    borderWidth: 1,
+    borderColor: theme.colorSurface,
+  },
+  rowOn: {
+    backgroundColor: colorRoles.selected.ground,
+    borderColor: colorRoles.selected.edge,
+  },
+  tile: {
+    width: theme.space5 - theme.space1,
+    height: theme.space5 - theme.space1,
+    borderRadius: theme.radiusSmall,
+    backgroundColor: theme.colorSurfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tileLetter: {
+    ...textStyles.bodyStrong,
+    color: theme.colorTextSecondary,
+  },
+  rowText: {
+    flex: 1,
+  },
+  rowTitle: {
+    ...textStyles.bodyStrong,
+    color: theme.colorTextPrimary,
+  },
+  rowDetail: {
+    ...textStyles.caption,
+    color: theme.colorTextSecondary,
+  },
+  line: {
+    ...textStyles.captionParagraph,
+    color: theme.colorTextSecondary,
+    paddingVertical: theme.space1,
+  },
+  refusal: {
+    ...textStyles.caption,
+    color: colorRoles.destructive.onLight,
+    marginTop: theme.space1,
+  },
+  button: {
+    marginTop: theme.space3,
+  },
+});

@@ -511,6 +511,12 @@ function RootLayoutTree() {
           name="exam-room"
           options={{ presentation: 'transparentModal', animation: 'none', gestureEnabled: false }}
         />
+        {/* Links PR-15 (CUL-3224): *Add to which log?* rises over what opened it on the
+            app's own sheet motion, so the route is transparent with no native transition. */}
+        <Stack.Screen
+          name="add-link"
+          options={{ presentation: 'transparentModal', animation: 'none', gestureEnabled: false }}
+        />
         <Stack.Screen name="rundown" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="settings/notifications" />
