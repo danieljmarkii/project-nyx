@@ -63,6 +63,8 @@ export interface TodayFaceProps {
    * page carried into the room.
    */
   raised?: ReactNode;
+  /** *To show the vet* (Links PR-09, CUL-3190), under *To raise*; it draws nothing when empty or flagged off. */
+  showVet?: ReactNode;
   /** 'Today', or the booking's own date once its day has passed (CV-11.0). */
   eyebrow: string;
   /** The eyebrow in full, for VoiceOver. */
@@ -99,7 +101,7 @@ export interface TodayFaceProps {
 
 export function TodayFace(props: TodayFaceProps) {
   const {
-    petName, raised = null, eyebrow, spoken, subtitle, draft, onChangeDraft, onDraftBlur, questions, onToggleQuestion,
+    petName, raised = null, showVet = null, eyebrow, spoken, subtitle, draft, onChangeDraft, onDraftBlur, questions, onToggleQuestion,
     onOpenQuestion, onAddQuestion, registerQuestionRow, paperworkCount, onAddPaperwork, capturing = false,
     trial, verdict, planLine, onVerdict, onExtend, extendedTotalDays = null, draftFailing = false, saving = false, onSave,
   } = props;
@@ -168,6 +170,8 @@ export function TodayFace(props: TodayFaceProps) {
           </View>
         </View>
       </View>
+
+      {showVet}
 
       {/* ── Paperwork ─────────────────────────────────────────────────────────── */}
       <View style={styles.block} testID="today-section-paperwork">

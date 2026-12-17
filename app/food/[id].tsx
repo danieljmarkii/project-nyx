@@ -61,6 +61,12 @@ import { ThemedText } from '../../components/ui/ThemedText';
 import { MixedBowlsSection, type MixedBowlsState } from '../../components/food/MixedBowlsSection';
 import { foodMixLines } from '../../lib/foodMixedBowls';
 import { historyDayHref } from '../../lib/historyDateFilter';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
+import { useFoodLinkDraft } from '../../hooks/useFoodLinkDraft';
+import { FoodLinkSection } from '../../components/food/FoodLinkSection';
+import {
+  FOOD_LINK_COLUMNS, draftDirty, foodLinkFromRow, readFoodLink, writeFoodLink, type FoodLinkColumns,
+} from '../../lib/foodLink';
 
 const FOOD_FORMATS = [
   { value: 'dry_kibble', label: 'Dry kibble' },
@@ -112,13 +118,23 @@ interface FoodRow {
   source: string;
 }
 
-const SELECT_COLS = 'id, brand, product_name, format, food_type, ingredients_notes, upc_barcode, photo_paths, primary_protein, proteins, ai_extraction_status, ai_extraction_error, ai_extraction_confidence, source';
+// Links PR-08 (CUL-3189): the row carries the food's one link (migration 133). Read
+// whatever the `links` flag says (the flag gates the door, never the data, T-7); only
+// lib/foodLink.ts ever writes these columns (CUL-3239).
+type FoodRowWithLink = FoodRow & Partial<FoodLinkColumns>;
+
+const SELECT_COLS: string = 'id, brand, product_name, format, food_type, ingredients_notes, upc_barcode, photo_paths, primary_protein, proteins, ai_extraction_status, ai_extraction_error, ai_extraction_confidence, source, ' + FOOD_LINK_COLUMNS.join(', ');
 
 export default function FoodDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { activePet } = usePetStore();
 
   const [row, setRow] = useState<FoodRow | null>(null);
+  // The food link (spec §2.2, P2 A): one field of this form, saved by its Save. With
+  // `links` off the section is never drawn, so nothing can add, read or write a link.
+  const linksOn = useAllowlistFlag('links');
+  const foodLink = useFoodLinkDraft();
+  const linkLoaded = useRef(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Editable fields — seeded from row on first load and on realtime updates.
@@ -194,7 +210,8 @@ export default function FoodDetailScreen() {
         setLoadError(error ? "Couldn't load this food. Check your connection and try again." : 'Food not found');
         return;
       }
-      applyRow(data as FoodRow);
+      // SELECT_COLS is built from FOOD_LINK_COLUMNS, so supabase-js cannot infer the row.
+      applyRow(data as unknown as FoodRowWithLink);
     })();
 
     // Realtime postgres_changes — fires when the Edge Function writes back
@@ -254,6 +271,11 @@ export default function FoodDetailScreen() {
   }, [activePet?.id, mixFoodKey, mixReadTick]);
 
   function applyRow(next: FoodRow) {
+    // The first load seeds the link draft; a later row (realtime) moves it only while
+    // the owner has not touched it, so a Save never writes over a link they never saw.
+    const storedLink = foodLinkFromRow(next as FoodRowWithLink);
+    if (!linkLoaded.current) { linkLoaded.current = true; foodLink.load(storedLink); }
+    else foodLink.serverMoved(storedLink);
     // CUL-651 — where the raw failure string goes now that it is off the screen.
     // `ai_extraction_error` is the Edge Function's verbatim `err.message`, which is
     // the one thing that actually says WHY extraction failed, so it is logged
@@ -347,75 +369,115 @@ export default function FoodDetailScreen() {
       trimmedBarcode !== base.upc_barcode ||
       proteinChanged;
 
-    if (!changed) {
+    // With `links` off the draft is never touched, so this is always false and
+    // Save is exactly what it was before the food link existed.
+    const linkChanged = linksOn && draftDirty(foodLink.draft);
+
+    if (!changed && !linkChanged) {
       router.back();
       return;
     }
 
     setSaving(true);
     try {
-      // If the user overrode AI-extracted values, flip source to 'user' so
-      // future analytics can tell ground truth from model output. Manual rows
-      // stay 'user' either way; 'curated' is never auto-downgraded.
-      const nextSource = row.source === 'ai_extracted' ? 'user' : row.source;
-      const update: Record<string, unknown> = {
-        brand: brand.trim(),
-        product_name: productName.trim(),
-        format,
-        food_type: foodType,
-        ingredients_notes: trimmedIngredients,
-        upc_barcode: trimmedBarcode,
-        source: nextSource,
-      };
-      // Omit the protein columns entirely when the picker was never touched — the
-      // same never-clobber rule the capture screen applies. Saving an edit to the
-      // brand must not re-key a stored protein the owner never authored.
-      if (proteinTouched.current) {
-        update.primary_protein = proteinWrite.primaryProtein;
-        update.proteins = proteinWrite.proteins;
-      }
-      const { error } = await supabase
-        .from('food_items')
-        .update(update)
-        .eq('id', row.id);
-
-      if (error) {
-        console.error('[food-detail] save failed:', error);
-        Alert.alert('Could not save', 'Something went wrong. Try again in a moment.');
-        return;
-      }
-
-      // Keep the local picker cache in sync so the tile reflects the edit
-      // without waiting for a fresh sync.
-      try {
-        const db = getDb();
-        await db.runAsync(
-          // ingredients_notes rides along so the cached row matches the server row
-          // this save just wrote — the cache now backs the Tier-1 disclosure, and a
-          // stale panel there would be read by a gate that cares about it.
-          // NOTE it does NOT flip the row to "read": D10 is a CONJUNCTION, and this
-          // screen has no honest value to write for the other arm
-          // (ai_extraction_confidence attests an EXTRACTION, and none ran here). An
-          // owner-typed panel therefore still reads as not-captured — the
-          // deliberate under-claim documented on proteinSetCompleteness, and B-437
-          // is the provenance-column fix. Do not "close" this by inventing a
-          // confidence value; that trades a harmless qualifier for a false
-          // completeness claim on the vet report.
-          `UPDATE food_items_cache
-             SET brand = ?, product_name = ?, format = ?, food_type = ?, ingredients_notes = ?
-           WHERE id = ?`,
-          [brand.trim(), productName.trim(), format, foodType, trimmedIngredients, row.id],
-        );
-        // Mirrors the server write above: protein columns move together, and only
-        // when the owner touched the picker.
+      // The form's fields first, then the link: a failed field write stops before the
+      // link moves, so "Could not save" is true of the whole form (P2 A).
+      if (changed) {
+        // If the user overrode AI-extracted values, flip source to 'user' so
+        // future analytics can tell ground truth from model output. Manual rows
+        // stay 'user' either way; 'curated' is never auto-downgraded.
+        const nextSource = row.source === 'ai_extracted' ? 'user' : row.source;
+        const update: Record<string, unknown> = {
+          brand: brand.trim(),
+          product_name: productName.trim(),
+          format,
+          food_type: foodType,
+          ingredients_notes: trimmedIngredients,
+          upc_barcode: trimmedBarcode,
+          source: nextSource,
+        };
+        // Omit the protein columns entirely when the picker was never touched — the
+        // same never-clobber rule the capture screen applies. Saving an edit to the
+        // brand must not re-key a stored protein the owner never authored.
         if (proteinTouched.current) {
-          await db.runAsync(
-            `UPDATE food_items_cache SET primary_protein = ?, proteins = ? WHERE id = ?`,
-            [proteinWrite.primaryProtein, proteinsToCacheText(proteinSet), row.id],
-          );
+          update.primary_protein = proteinWrite.primaryProtein;
+          update.proteins = proteinWrite.proteins;
         }
-      } catch (err) {
-        console.warn('[food-detail] cache update failed:', err);
+        const { error } = await supabase
+          .from('food_items')
+          .update(update)
+          .eq('id', row.id);
+
+        if (error) {
+          // The code only: the row now holds a link, and a CHECK's `details` quotes the row.
+          console.error('[food-detail] save failed:', error.code ?? 'unknown');
+          Alert.alert('Could not save', 'Something went wrong. Try again in a moment.');
+          return;
+        }
+
+        // Keep the local picker cache in sync so the tile reflects the edit
+        // without waiting for a fresh sync.
+        try {
+          const db = getDb();
+          await db.runAsync(
+            // ingredients_notes rides along so the cached row matches the server row
+            // this save just wrote — the cache now backs the Tier-1 disclosure, and a
+            // stale panel there would be read by a gate that cares about it.
+            // NOTE it does NOT flip the row to "read": D10 is a CONJUNCTION, and this
+            // screen has no honest value to write for the other arm
+            // (ai_extraction_confidence attests an EXTRACTION, and none ran here). An
+            // owner-typed panel therefore still reads as not-captured — the
+            // deliberate under-claim documented on proteinSetCompleteness, and B-437
+            // is the provenance-column fix. Do not "close" this by inventing a
+            // confidence value; that trades a harmless qualifier for a false
+            // completeness claim on the vet report.
+            `UPDATE food_items_cache
+               SET brand = ?, product_name = ?, format = ?, food_type = ?, ingredients_notes = ?
+             WHERE id = ?`,
+            [brand.trim(), productName.trim(), format, foodType, trimmedIngredients, row.id],
+          );
+          // Mirrors the server write above: protein columns move together, and only
+          // when the owner touched the picker.
+          if (proteinTouched.current) {
+            await db.runAsync(
+              `UPDATE food_items_cache SET primary_protein = ?, proteins = ? WHERE id = ?`,
+              [proteinWrite.primaryProtein, proteinsToCacheText(proteinSet), row.id],
+            );
+          }
+        } catch (err) {
+          console.warn('[food-detail] cache update failed:', err);
+        }
+      }
+
+      // The link, in its own five-column write (lib/foodLink.ts). If another phone
+      // changed the link since this food opened, nothing is written, the stored link
+      // is shown, and the owner is told; the fields above are saved.
+      if (linkChanged) {
+        const draft = await foodLink.settled();
+        // Re-read after the wait: an Undo during it leaves nothing to write.
+        if (draftDirty(draft)) {
+          const result = await writeFoodLink(row.id, draft);
+          if (result === 'changed_elsewhere') {
+            const fresh = await readFoodLink(row.id);
+            if (fresh.ok) foodLink.load(fresh.link);
+            Alert.alert(
+              'The link changed on another device',
+              fresh.ok
+                ? 'Here is the link this food has now. Make your change again if you still want it.'
+                : 'Check your connection, then open this food again to see its link.',
+            );
+            return;
+          }
+          if (result === 'failed') {
+            Alert.alert(
+              changed ? 'Could not save the link' : 'Could not save',
+              changed
+                ? 'The rest of this food is saved. Try the link again in a moment.'
+                : 'Something went wrong. Try again in a moment.',
+            );
+            return;
+          }
+        }
       }
 
       router.back();
@@ -606,7 +668,7 @@ export default function FoodDetailScreen() {
         .maybeSingle();
       if (error) throw error;
       if (data) {
-        applyRow(data as FoodRow);
+        applyRow(data as unknown as FoodRowWithLink);
         return;
       }
     } catch (err) {
@@ -793,6 +855,16 @@ export default function FoodDetailScreen() {
               <WhorlSpinner size="sm" ground="day" />
               <ThemedText style={styles.photoUploadingText}>Adding photo…</ThemedText>
             </View>
+          )}
+          {/* Links PR-08 (CUL-3189): the food's one link, under its photos (§2.2). The
+              screen holds the gate; FoodLinkSection draws every piece of it. */}
+          {linksOn && (
+            <FoodLinkSection
+              draft={foodLink.draft}
+              onAdd={foodLink.add}
+              onRemove={foodLink.remove}
+              onUndo={foodLink.undo}
+            />
           )}
 
           <View style={styles.body}>

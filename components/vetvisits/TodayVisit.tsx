@@ -33,6 +33,7 @@ import { BookingMenuSheet } from './BookingMenuSheet';
 import { EndTrialReasonSheet } from './EndTrialReasonSheet';
 import { QuestionSheet } from './QuestionSheet';
 import { TodayFace } from './TodayFace';
+import { ToShowTheVetBlock } from './ToShowTheVetBlock';
 import { VisitReports } from './VisitReports';
 import { SheetPresence, useSheetSlot } from '../motion/RisingSheet';
 
@@ -264,6 +265,16 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
   // face never says *Booked* over it, on screen or to VoiceOver.
   const unbooked = isBooked && isPhantomRecheckBooking(appointment);
 
+  // *To show the vet* (Links PR-09): the BOOKING's pet's clips, on both faces. It reads
+  // nothing and draws nothing with the `links` flag off (criterion 8).
+  const showVet = ready ? (
+    <ToShowTheVetBlock
+      petId={appointment.pet_id}
+      onOpenLog={(eventId) => router.push(`/event/${eventId}`)}
+      refreshKey={focusTick}
+    />
+  ) : null;
+
   const openQuestion = sheet?.kind === 'question' ? today.questions.find((q) => q.id === sheet.id) ?? null : null;
 
   return (
@@ -320,6 +331,7 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
                   onOpenReport={(r) => router.push({ pathname: '/reports/[id]', params: { id: r.id, pet: r.petId } })}
                 />
               }
+              showVet={showVet}
               // The report of the BOOKING's pet, whichever pet is selected (CUL-1334).
               onSendReport={() => router.push(reportHref(appointment.pet_id))}
             />
@@ -353,6 +365,7 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
                   </View>
                 ) : null
               }
+              showVet={showVet}
               eyebrow={eyebrow}
               spoken={spoken}
               subtitle={subtitle}

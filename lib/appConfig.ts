@@ -131,6 +131,11 @@ export const ALLOWLIST_FLAG_KEYS = [
   // (spec §9); the server resolves the same row for every request (summarize-visit's gate).
   // With it off no row, no card and no request: acceptance 7.
   'visit_summary',
+  // CUL-3189 Links (spec docs/nyx-links-requirements.md, T-7). Seeded off with an empty
+  // allowlist by migration 132. Gates the DOORS only (the food link on the food screen
+  // first); the data is pulled, kept and scrubbed whatever it says. With it off no screen
+  // draws a link and no clipboard call, fetch or link write runs (criterion 8).
+  'links',
 ] as const;
 export type AllowlistFlagKey = (typeof ALLOWLIST_FLAG_KEYS)[number];
 
@@ -154,6 +159,7 @@ export const ALLOWLIST_FLAGS_UNSET: AllowlistFlagValues = {
   report_document_v2: undefined,
   vet_contacts_enabled: undefined,
   visit_summary: undefined,
+  links: undefined,
 };
 
 // The pure primitive. `userId` is the signed-in caller's uid (null when unknown /
