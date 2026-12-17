@@ -43,6 +43,10 @@ jest.mock('expo-router', () => {
 });
 
 const mockGetEventById = jest.fn();
+const mockReadRemovableLinkCounts = jest.fn();
+jest.mock('../../lib/removeLinkCounts', () => ({
+  readRemovableLinkCounts: (...a: unknown[]) => mockReadRemovableLinkCounts(...a),
+}));
 const mockGetEventAttachment = jest.fn();
 jest.mock('../../lib/db', () => ({
   getDb: () => ({ getAllAsync: jest.fn().mockResolvedValue([]), getFirstAsync: jest.fn().mockResolvedValue(null), runAsync: jest.fn() }),
@@ -107,6 +111,9 @@ async function pressRemove() {
   const view = render(<EventDetailScreen />);
   await waitFor(() => expect(view.getByTestId('event-remove')).toBeTruthy());
   fireEvent.press(view.getByTestId('event-remove'));
+  // The tap asks the record for its videos and links before the confirm (CUL-3244), so the
+  // alert lands a tick after the press; wait for it rather than read the previous call.
+  await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
   return view;
 }
 
@@ -115,6 +122,7 @@ beforeEach(() => {
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   mockResolveRecordPetName.mockReturnValue('Biscuit');
   mockGetEventById.mockResolvedValue(baseRow);
+  mockReadRemovableLinkCounts.mockResolvedValue({ videos: 0, links: 0 });
 });
 
 afterEach(() => { (Alert.alert as unknown as jest.Mock).mockRestore?.(); });
@@ -281,5 +289,25 @@ describe('the record opens with VoiceOver on Back (HV-10)', () => {
     const first = firstStop(view.toJSON() as unknown as Node);
     expect(first?.props.accessibilityLabel).toBe('Back');
     expect(first?.props.accessibilityRole).toBe('button');
+  });
+});
+
+// CUL-3244 (spec §5.2): the confirm counts the videos and links that go with the log, asked of
+// the record at the tap, and hedges when the count could not be read (C-12).
+describe('the Remove confirm counts the videos and links (CUL-3244)', () => {
+  it('names them, counted, beside the photo', async () => {
+    mockGetEventAttachment.mockResolvedValue(withPhoto);
+    mockReadRemovableLinkCounts.mockResolvedValue({ videos: 1, links: 1 });
+    await pressRemove();
+    expect(mockReadRemovableLinkCounts).toHaveBeenCalledWith('evt-1');
+    expect(alertBody()).toContain('The photo you attached and its 2 videos and links go with it.');
+  });
+
+  it('a failed count is said, hedged, never silent', async () => {
+    mockGetEventAttachment.mockResolvedValue(null);
+    mockReadRemovableLinkCounts.mockRejectedValue(new Error('disk'));
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await pressRemove();
+    expect(alertBody()).toContain('Any videos or links on it go with it.');
   });
 });
