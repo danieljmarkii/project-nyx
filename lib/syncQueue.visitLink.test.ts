@@ -347,6 +347,8 @@ function queueTables(db: Db): string[] {
  * `paired_event_id`) names a log. Out of scope, and said so: `vet_visit_id` is the visit
  * gate's (pinned above), and a table with no `synced` flag is never pushed, so it has no
  * push order to get wrong (`event_ai_verdicts` and `incident_tier_shown` name a log that way).
+ * Also unread: a parent named by any other spelling (a role-prefixed non-event id such as
+ * `vet_appointments.released_from_visit_id`), which the convention cannot map to a table.
  */
 function parentColumns(db: Db): string[] {
   const queues = queueTables(db);
