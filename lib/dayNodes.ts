@@ -66,6 +66,9 @@ export interface DayReads {
   working: ReadonlySet<string>;
   /** The owner turned photo reading off (`usePhotoReadingOff`, CUL-1174). Absent ⇒ on. */
   readingOff?: boolean;
+  /** Event ids carrying a live clip or link (Links PR-10): the mark and the run break.
+   *  History hands it in with `links` on; Home leaves it out. Absent ⇒ nothing changes. */
+  linked?: ReadonlySet<string>;
 }
 
 /** What the timing lane measures a vomit against. */
@@ -112,6 +115,7 @@ export function buildDay(events: readonly DayEvent[], { reads, timings }: DayNod
   return buildSpine({
     rows: events,
     photographed: reads.photographed,
+    linked: reads.linked,
     analysis: reads.analysis,
     working: reads.working,
     readingOff: reads.readingOff,

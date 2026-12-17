@@ -62,6 +62,7 @@ function factsFor(window: ResolvedWindow, days: DayFacts[] = RECORD_DAYS, petId:
       symptoms: '2026-09-21',
       photographed: null,
       noted: null,
+      linked: null,
     },
     duplicates: { total: 0, byType: {} },
   };

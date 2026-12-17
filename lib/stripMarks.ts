@@ -238,7 +238,7 @@ function presentText(filter: HistoryFilter, k: number, courseName: string | null
     return `${formatCount(k)} ${courseName} ${k === 1 ? 'dose' : 'doses'} logged`;
   }
   // The record filters' nouns are phrases ("with a photo"), which go after the verb.
-  if (filter.kind === 'photographed' || filter.kind === 'noted') return `${formatCount(k)} logged ${filterNoun(filter, k)}`;
+  if (filter.kind === 'photographed' || filter.kind === 'noted' || filter.kind === 'linked') return `${formatCount(k)} logged ${filterNoun(filter, k)}`;
   // Meal speaks meals and treats apart, as the header above it does (CUL-1243).
   if (filter.kind === 'type' && filter.type === 'meal' && treats !== null) return `${mealSplitParts(k, treats).join(' and ')} logged`;
   return `${formatCount(k)} ${filterNoun(filter, k)} logged`;

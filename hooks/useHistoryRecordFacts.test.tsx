@@ -43,7 +43,7 @@ function record(petId: string, n: number, today = DAY): HistoryRecordData {
     petId,
     windowFacts: { petId, today, firstRecordDay: '2026-09-01', trial: null, sinceVisit: null },
     range,
-    facts: { petId, range, days: new Map(), firsts: { record: null, look: null, byType: {}, symptoms: null, photographed: null, noted: null }, population: [] },
+    facts: { petId, range, days: new Map(), firsts: { record: null, look: null, byType: {}, symptoms: null, photographed: null, noted: null, linked: null }, population: [] },
     recordDays: new Map(),
     courses: [],
     notReadDays: new Map(),
