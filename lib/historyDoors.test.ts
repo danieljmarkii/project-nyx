@@ -20,7 +20,7 @@ import * as path from 'path';
 import { resolveTapThrough, type AskHistoryReach } from './ask';
 import { historyDayHref } from './historyDateFilter';
 import { historyDoorRequestOf, type HistoryDoorParams } from './historyDoorParams';
-import { HISTORY_DOORS, historyHref, rundownHistoryHref, type HistoryDoorId } from './historyDoors';
+import { HISTORY_DOORS, historyHref, rundownHistoryHref, visitClipsHistoryHref, type HistoryDoorId } from './historyDoors';
 import { lookMoreTodayHref } from './lookCard';
 import { noticedCardHref } from './lookPatterns';
 import type { HistoryDoorRequest } from '../store/historyScopeStore';
@@ -124,6 +124,14 @@ const CASES: Record<HistoryDoorId, Case[]> = {
       lands: { filter: ALL, window: ALL, landOn: '2026-10-22' },
     },
   ],
+  'visit-clips': [
+    {
+      name: 'visitClipsHistoryHref, as the visit block\'s All N calls it with the booking\'s pet',
+      params: paramsOf(visitClipsHistoryHref('pet-biscuit', NOW)),
+      lands: { filter: { kind: 'linked' }, window: ALL },
+    },
+  ],
+
   rundown: [
     {
       name: 'rundownHistoryHref, since the last visit',
@@ -147,6 +155,12 @@ const CASES: Record<HistoryDoorId, Case[]> = {
     },
   ],
 };
+
+describe('visitClipsHistoryHref names the booking\'s pet', () => {
+  it('carries the pet History switches to, once per tap', () => {
+    expect(visitClipsHistoryHref('pet-biscuit', NOW).params).toEqual({ type: 'linked', ts: String(NOW), pet: 'pet-biscuit' });
+  });
+});
 
 describe('the registry (lib/historyDoors.ts)', () => {
   it('one row per door id, each with a landing case here, and the widget alone frozen', () => {

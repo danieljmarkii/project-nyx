@@ -23,6 +23,7 @@ import {
 } from '../../lib/vetVisits';
 import { pendingPlanLine } from '../../lib/visitDaySave';
 import { petRundownHref, vetPageHref } from '../../lib/visitPageDoors';
+import { visitClipsHistoryHref } from '../../lib/historyDoors';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { AddQuestionSheet } from './AddQuestionSheet';
@@ -271,6 +272,15 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
     <ToShowTheVetBlock
       petId={appointment.pet_id}
       onOpenLog={(eventId) => router.push(`/event/${eventId}`)}
+      // *All N* opens History's With a video or link, on the booking's pet (Links PR-10).
+      // Only for a pet History can switch to: `pets` holds no archived pet, and History
+      // ignores one it cannot select, so it would land on the ACTIVE pet's clips under this
+      // pet's count. Without a live pet, *All N* keeps the block's own in-place list.
+      onOpenAll={
+        pets.some((p) => p.id === appointment.pet_id)
+          ? () => router.push(visitClipsHistoryHref(appointment.pet_id))
+          : undefined
+      }
       refreshKey={focusTick}
     />
   ) : null;

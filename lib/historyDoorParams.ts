@@ -38,7 +38,7 @@
 // can end long before any window the owner is likely to have open.
 
 import { dayScopeFromParams } from './historyDateFilter';
-import { SYMPTOMS_TYPE_PARAM } from './historyDoors';
+import { LINKED_TYPE_PARAM, SYMPTOMS_TYPE_PARAM } from './historyDoors';
 import { ALL_TIME, windowFromParam } from './historyWindows';
 import {
   ALL_TYPES,
@@ -65,6 +65,8 @@ export interface HistoryDoorParams {
 function filterOfParams(params: HistoryDoorParams): HistoryFilter {
   if (params.course) return { kind: 'course', courseKey: params.course };
   if (params.type === SYMPTOMS_TYPE_PARAM) return { kind: 'symptoms' };
+  // The visit block's *All N* (Links PR-10): With a video or link.
+  if (params.type === LINKED_TYPE_PARAM) return { kind: 'linked' };
   return filterFromTypeParam(params.type);
 }
 

@@ -78,6 +78,14 @@ export const WINDOW_PILL_PREFIX = 'Date range';
 /** The type sheet's two section labels (§3.8): what the rows under each hold, in the
  *  owner's words. */
 export const RECORD_HOLDS_SECTION = 'Photos and notes';
+/** The same heading while `links` is on (Links PR-10; panel 2, P5-F13): it holds the
+ *  *With a video or link* row too. */
+export const LINKS_SECTION = 'Photos, notes and links';
+
+/** *With a video or link* (Links PR-10; spec docs/nyx-links-requirements.md §2.3 (B)): the
+ *  sheet's row and the pill's name for the filter, the words the add toast points at. Here,
+ *  not in the reader (`lib/historyLinksFilter.ts`), so the words never load the SQL. */
+export const WITH_LINK_LABEL = 'With a video or link';
 export const DAILY_LOOK_SECTION = 'The daily look';
 
 /** The filters that are not a single event type, in the pill's and the sheet's words. */
@@ -86,6 +94,7 @@ const FILTER_LABEL = {
   symptoms: 'All symptoms',
   photographed: 'Photographed',
   noted: 'With a note',
+  linked: WITH_LINK_LABEL,
 } as const;
 
 /** Photographed's second line when the owner turned photo reading off (H-4b, CUL-552):
@@ -191,6 +200,8 @@ export function windowSheetCaptionOf(filter: HistoryFilter, courses: readonly Hi
       return 'Logged with a photo, in each window';
     case 'noted':
       return 'Logged with a note, in each window';
+    case 'linked':
+      return 'Logged with a video or link, in each window';
     default:
       return countsDoses(filter)
         ? `${filterLabelOf(filter, courses)}, logged in each window`
@@ -222,9 +233,11 @@ export function searchInFilterMissOf(
       ? { title: `Nothing with a photo mentions ${quoted}`, what: 'what has a photo' }
       : filter.kind === 'noted'
         ? { title: `Nothing with a note mentions ${quoted}`, what: 'what has a note' }
-        : filter.kind === 'noticed'
-          ? { title: `Nothing you noticed mentions ${quoted}`, what: 'what you noticed' }
-          : { title: `No ${filterNoun(filter, 2)} mention ${quoted}`, what: filterNoun(filter, 2) };
+        : filter.kind === 'linked'
+          ? { title: `Nothing with a video or link mentions ${quoted}`, what: 'what has a video or link' }
+          : filter.kind === 'noticed'
+            ? { title: `Nothing you noticed mentions ${quoted}`, what: 'what you noticed' }
+            : { title: `No ${filterNoun(filter, 2)} mention ${quoted}`, what: filterNoun(filter, 2) };
   return { title: looked.title, body: `The ${label} filter is on, so this search looked only at ${looked.what}.` };
 }
 
@@ -348,6 +361,9 @@ export interface TypeSheetInput {
   current: HistoryFilter;
   /** The one formatter, for the courses' spans (H-10). */
   dates: HistoryDateFormat;
+  /** `links` is on for the caller (Links PR-10): the sheet gains *With a video or link* and
+   *  its section heading names links. Absent ⇒ off, and the sheet is exactly what it was. */
+  linksOn?: boolean;
 }
 
 /**
@@ -358,6 +374,9 @@ export interface TypeSheetInput {
  */
 export function typeSheetRows(input: TypeSheetInput): SheetRow<HistoryFilter>[] {
   const { counts, showCounts, courses, notRead, readingOff, lookLive, current, dates } = input;
+  // The filter on screen stays listed even with the flag off (the header's rule): a pill
+  // naming a filter the sheet cannot show is one the owner cannot see or undo.
+  const showLinks = input.linksOn === true || current.kind === 'linked';
   const shown = showCounts && counts !== null;
   const num = (n: number | undefined): string | null => (shown ? formatCount(n ?? 0) : null);
   const rows: SheetRow<HistoryFilter>[] = [
@@ -397,10 +416,12 @@ export function typeSheetRows(input: TypeSheetInput): SheetRow<HistoryFilter>[] 
       : null;
   rows.push(
     rowOf({ kind: 'photographed' }, FILTER_LABEL.photographed, num(counts?.photographed), [photographedLine], {
-      section: RECORD_HOLDS_SECTION,
+      section: showLinks ? LINKS_SECTION : RECORD_HOLDS_SECTION,
     }),
     rowOf({ kind: 'noted' }, FILTER_LABEL.noted, num(counts?.noted)),
   );
+  // Counts LOGS, like its neighbours (spec §2.3 (B)): a log with three clips is one.
+  if (showLinks) rows.push(rowOf({ kind: 'linked' }, FILTER_LABEL.linked, num(counts?.linked)));
   if (lookLive || current.kind === 'noticed') {
     rows.push(rowOf({ kind: 'noticed' }, EVENT_TYPES.check_in.label, null, [], { section: DAILY_LOOK_SECTION }));
   }
@@ -543,6 +564,8 @@ export interface PinnedRowInput {
   readingOff: boolean;
   /** The owner's local day: names the windows while the record has not answered. */
   today: string;
+  /** `links` is on for the caller (`useAllowlistFlag('links')`). Absent ⇒ off. */
+  linksOn?: boolean;
 }
 
 export interface PinnedRowView {
@@ -595,6 +618,7 @@ export function pinnedRowViewOf(input: PinnedRowInput): PinnedRowView {
       lookLive,
       current: filter,
       dates: historyDateFormatFor(today),
+      linksOn: input.linksOn,
     }),
     typePill: typePillOf({ filter, courses, windowDays, showCounts }),
     windowRows: windowSheetRows({ facts, recordDays: counted?.recordDays ?? null, filter, showCounts, today }),

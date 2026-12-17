@@ -57,7 +57,8 @@ export type HistoryDoorId =
   | 'ask-chip'
   | 'medication-course'
   | 'rundown'
-  | 'food-mixed-bowls';
+  | 'food-mixed-bowls'
+  | 'visit-clips';
 
 export const HISTORY_DOORS: readonly HistoryDoor[] = [
   {
@@ -141,6 +142,18 @@ export const HISTORY_DOORS: readonly HistoryDoor[] = [
       'the line\'s earlier bowls are on earlier days of the same list',
     frozen: false,
   },
+  {
+    id: 'visit-clips',
+    // The visit page's *To show the vet* block: its *All N* (Links PR-09 gave the door,
+    // PR-10 points it; spec docs/nyx-links-requirements.md §2.3 (A)).
+    senders: ['components/vetvisits/TodayVisit.tsx'],
+    builder: { file: 'lib/historyDoors.ts', fn: 'visitClipsHistoryHref' },
+    sends: '`type=linked`, `pet` (the BOOKING\'s pet), `ts`',
+    lands:
+      'With a video or link, All time, on the booking\'s pet (switched once per tap, as the widget\'s is). ' +
+      'The block counts items (*All 14*); the filter counts logs, so the two may differ (spec §6\'s two counts)',
+    frozen: false,
+  },
 ];
 
 // ── The builders ──────────────────────────────────────────────────────────────────
@@ -150,6 +163,10 @@ const HISTORY_PATHNAME = '/(tabs)/history';
 /** The `?type=` value for All symptoms. Not an event type; `lib/historyDoorParams.ts`
  *  reads it. */
 export const SYMPTOMS_TYPE_PARAM = 'symptoms';
+
+/** The `?type=` value for *With a video or link* (Links PR-10). Not an event type;
+ *  `lib/historyDoorParams.ts` reads it. */
+export const LINKED_TYPE_PARAM = 'linked';
 
 /** The parameters an in-app sender builds; the nonce is `historyHref`'s to add. */
 export type HistoryLinkParams = Omit<HistoryDoorParams, 'ts' | 'pet' | 'src'>;
@@ -198,4 +215,15 @@ export function rundownHistoryHref(
     case 'course':
       return historyHref({ course: door.courseKey }, nowMs);
   }
+}
+
+/**
+ * The visit block's *All N* (Links PR-10): History's *With a video or link* over All time, on
+ * the booking's pet. The pet rides as `pet`, the parameter History already honours once per
+ * tap (`useWidgetPetLink`), so a visit for a pet other than the one on screen lands on that
+ * pet's clips, never the active pet's. A pet the account no longer has is ignored there.
+ */
+export function visitClipsHistoryHref(petId: string, nowMs: number = Date.now()): HistoryHref {
+  const href = historyHref({ type: LINKED_TYPE_PARAM }, nowMs);
+  return { pathname: href.pathname, params: { ...href.params, pet: petId } };
 }

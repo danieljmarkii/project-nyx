@@ -229,6 +229,7 @@ function typeSheetCountFor(counts: ReturnType<typeof typeSheetCountsOf>, filter:
     case 'course': return counts.courses[filter.courseKey]?.logged ?? 0;
     case 'photographed': return counts.photographed;
     case 'noted': return counts.noted;
+    case 'linked': return counts.linked;
     case 'noticed': throw new Error('Noticed counts nothing');
   }
 }

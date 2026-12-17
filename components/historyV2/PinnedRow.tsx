@@ -32,6 +32,7 @@ import { TypeSheet } from './TypeSheet';
 import { WindowSheet } from './WindowSheet';
 import { useHistoryRecordFacts } from '../../hooks/useHistoryRecordFacts';
 import { usePhotoReadingOff } from '../../hooks/usePhotoReadingOff';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { HEADER_CHEVRON_GAP, HEADER_CHEVRON_SIZE, headerSwitcherLabel } from '../../lib/headerName';
 import {
   RECORD_RETRY,
@@ -61,6 +62,8 @@ export function PinnedRow() {
   const today = useHistoryToday();
   // A recorded no: the type sheet's Photographed line says it, once (H-4b, CUL-1174).
   const readingOff = usePhotoReadingOff();
+  // Links PR-10: *With a video or link* is offered only with `links` on.
+  const linksOn = useAllowlistFlag('links');
   const [focusTick, setFocusTick] = useState(0);
   const species = activePet?.species;
   // At the accessibility text sizes the three controls cannot share one line with the name,
@@ -76,9 +79,10 @@ export function PinnedRow() {
         search: effectiveSearch({ searchOpen, searchText }),
         lookLive: lookCardLive({ species }),
         readingOff,
+        linksOn,
         today,
       }),
-    [record, filter, windowKey, searchOpen, searchText, species, today, readingOff],
+    [record, filter, windowKey, searchOpen, searchText, species, today, readingOff, linksOn],
   );
 
   // A failed read retried from either sheet re-reads the ONE record read the list draws

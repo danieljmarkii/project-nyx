@@ -139,6 +139,10 @@ export interface SpineInput {
   rows: readonly SpineEventInput[];
   /** Event ids that carry at least one attachment (`lib/spineReads.ts`). */
   photographed: ReadonlySet<string>;
+  /** Event ids that carry a live clip or link (Links PR-10, History's `has_link`), or absent:
+   *  the surface hands no such fact over (Home, or History with `links` off), and every node
+   *  is exactly what it was. Present, a member breaks a run and its node carries the mark. */
+  linked?: ReadonlySet<string>;
   /** The phone's copy of the reads, by event id (`readAnalysisRows`). Absent ⇒ the phone
    *  holds no read for that event. */
   analysis: ReadonlyMap<string, SpineAnalysisRow>;
@@ -248,6 +252,9 @@ export interface SpineEventNode {
   timeTag: 'found' | 'estimated' | null;
   timeMs: number;
   photo: boolean;
+  /** The log carries a live clip or link: the mark, a yes or no (BRK-7). Absent when the
+   *  surface handed no link fact over (`SpineInput.linked`). */
+  link?: boolean;
   /** "3 min after eating", or null when the lane cannot time it. Vomit only. */
   timing: string | null;
   read: NodeRead;
@@ -606,6 +613,8 @@ function eventNode(row: SpineEventInput, input: SpineInput, ctx: DayContext): Sp
     timeTag: timeTagOf(row.occurred_at_confidence),
     timeMs: described.timeMs,
     photo,
+    // Only when the surface handed the fact over, so a node without it is unchanged.
+    ...(input.linked ? { link: input.linked.has(row.id) } : {}),
     timing: ctx.timing.get(row.id)?.text ?? null,
     read,
   };
@@ -666,6 +675,7 @@ function runFactsOf(
     product: isMeal ? runProductKey(row, node) : null,
     intake: node.intake,
     noted: !!row.notes?.trim(),
+    linked: node.link === true,
     vehicle: ctx.dosesIn.has(node.id) || (row.paired_dose_count ?? 0) > 0,
     timed: timed.has(node.id),
     beforeVomit: isMeal && eatenBeforeVomit(node.timeMs, vomits),

@@ -6,7 +6,8 @@
 // Meals logged back to back share one line only when they are ONE PRODUCT (wet and dry of
 // one line may mix; a second product may not), of one kind (a treat never joins a meal),
 // on one local day, and EATEN NORMALLY with nothing else to say: every member is rated
-// Most or All or not rated at all, and none is photographed, noted, a dose's vehicle, the
+// Most or All or not rated at all, and none is photographed, noted, carrying a live video or
+// link (History v2 spec v1.18, CUL-3220; Links PR-10, CUL-3191), a dose's vehicle, the
 // meal a timing line measures from, eaten within 30 minutes before any vomit, or logged at
 // a found or estimated time. Anything else
 // is its own row, and is also what a run may never cross: a symptom, a dose, a weight, any
@@ -19,6 +20,10 @@
 //     three ordinary meals on Home). The break keys on a RECORDED rating, never on a
 //     missing one, so whatever CUL-1118 rules about rating capture cannot change what a
 //     run means. A rating this build does not know is not "eaten normally" either.
+//   • A live video or link is a fact the run's one line cannot show either: a run has no row
+//     to carry the link's mark, so a clip folded into "3 meals" would vanish from the day
+//     until someone opened the line (the Links build-ready round, ruling H). Only a surface
+//     that hands the fact over sees it: History does, behind `links`; Home hands none.
 //   • A photo, a note, a dose given in the meal, the meal a vomit's timing line measures
 //     from, and a found or estimated time (its FOUND / ESTIMATED tag sits under the time,
 //     and a run's time column holds only the range) are facts the run's one line cannot
@@ -102,6 +107,9 @@ export interface CompactableNode {
   intake: string | null;
   /** The meal carries a note. The words are never read here, only that one exists. */
   noted: boolean;
+  /** The meal carries a live clip or link (Links PR-10): a yes, never what it shows. Absent
+   *  when the surface hands no such fact over (Home), which reads as no. */
+  linked?: boolean;
   /** A dose was given in this meal (a dose's `paired_event_id` names it). */
   vehicle: boolean;
   /** A vomit's timing line measures from this meal (`timingsByRow`'s `mealId`). */
@@ -129,6 +137,7 @@ export function isCompactable(node: CompactableNode): boolean {
     node.product !== null &&
     !node.hasPhoto &&
     !node.noted &&
+    node.linked !== true &&
     !node.vehicle &&
     !node.timed &&
     !node.beforeVomit &&

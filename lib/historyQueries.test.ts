@@ -573,6 +573,7 @@ describe('the facts — flags, looks, firsts, duplicates', () => {
       symptoms: '2026-09-03',
       photographed: '2026-09-03',
       noted: '2026-09-04',
+      linked: null,
     });
   });
 

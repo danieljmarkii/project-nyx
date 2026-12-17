@@ -62,6 +62,8 @@ export type HistoryFilter =
   | { kind: 'course'; courseKey: string }
   | { kind: 'photographed' }
   | { kind: 'noted' }
+  /** The log carries a live clip or link (Links PR-10): offered while `links` is on. */
+  | { kind: 'linked' }
   /** The daily look: no count anywhere under it (H-9). */
   | { kind: 'noticed' };
 
