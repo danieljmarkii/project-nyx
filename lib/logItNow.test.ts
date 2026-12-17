@@ -1,5 +1,7 @@
 // Log it now (CUL-3247): the hand-off and the attach, over the writers' own seams.
 
+jest.mock('./supabase', () => ({ supabase: {} }));
+
 const mockAdd = jest.fn();
 jest.mock('./eventLinks', () => ({ addEventLink: (...a: unknown[]) => mockAdd(...a) }));
 const mockApply = jest.fn();
@@ -20,6 +22,7 @@ import {
   LOG_IT_NOW_AFTER_MODAL_MS,
   LOG_IT_NOW_HOLD_MS,
   LOG_IT_NOW_NOT_ADDED,
+  LOG_IT_NOW_READ_BOUND_MS,
   LOG_IT_NOW_TOAST_AFTER_MS,
   LOG_IT_NOW_WRITE_BOUND_MS,
   LOG_IT_NOW_WRITE_CEILING_MS,
@@ -27,6 +30,7 @@ import {
   sayLogItNowNotAdded,
   takeLogItNow,
 } from './logItNow';
+import { useMomentStore } from '../store/momentStore';
 import { resetSnackbarQueue, SNACKBAR_QUEUE_GAP_MS, useSnackbarStore } from '../store/snackbarStore';
 
 const DRIVE = 'https://drive.google.com/file/d/1AbC/view';
@@ -37,6 +41,7 @@ beforeEach(() => {
   jest.useFakeTimers();
   takeLogItNow();
   resetSnackbarQueue();
+  useMomentStore.setState({ visible: false });
   useSnackbarStore.setState({ visible: false, payload: null });
   mockAdd.mockResolvedValue('link-1');
   mockApply.mockResolvedValue(undefined);
@@ -263,6 +268,54 @@ describe('the bounded attach', () => {
     await advance(LOG_IT_NOW_TOAST_AFTER_MS + SNACKBAR_QUEUE_GAP_MS);
     stop();
     expect(reveals).toBe(1);
+  });
+
+  // The adversarial pass on CUL-3257: the Snackbar draws over the completion card's berth, and a
+  // card carrying a call line holds 8 s or more. A link line never covers it, whatever its timer.
+  it('a line whose moment comes while a card is up waits for the card, never covering it', async () => {
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await flush();
+    // A card holding a call line, still up past the 5.3 s the line would have taken.
+    useMomentStore.setState({ visible: true });
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS + 3000);
+    expect(mockToast).not.toHaveBeenCalled();
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    useMomentStore.setState({ visible: false });
+    await flush();
+    expect(line()).toMatch(/^Added\./);
+  });
+
+  it('an Undo on a card that outlives the 5.3 s is still seen: the row is read after the card', async () => {
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await flush();
+    useMomentStore.setState({ visible: true });
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS + 2000);
+    // Undo at 7.3 s: the sweep tombstones the link, then the card leaves.
+    mockToast.mockResolvedValue(null);
+    useMomentStore.setState({ visible: false });
+    await flush();
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
+  });
+
+  it('the ceiling line waits out a card too', async () => {
+    stallWrite();
+    useMomentStore.setState({ visible: true });
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await advance(LOG_IT_NOW_WRITE_CEILING_MS + 1000);
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    useMomentStore.setState({ visible: false });
+    await flush();
+    expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
+  });
+
+  it('a sentence read that stalls is said in the History form at its bound, never silence', async () => {
+    mockToast.mockImplementation(() => new Promise<string>(() => undefined));
+    void attachLogItNowWithin(HOLD, WRITTEN);
+    await flush();
+    await advance(LOG_IT_NOW_TOAST_AFTER_MS);
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    await advance(LOG_IT_NOW_READ_BOUND_MS);
+    expect(line()).toMatch(/^Added\. At the vet, find it in History/);
   });
 
   it('the ceiling sits past the card, so a slow write that lands is still said as itself', () => {

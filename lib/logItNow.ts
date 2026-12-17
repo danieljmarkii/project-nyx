@@ -21,6 +21,7 @@ import { addEventLink } from './eventLinks';
 import { RICH_LINK_CARD_ON, showsLinksSection } from './linkCards';
 import { applyLinkRead, startLinkRead } from './linkPreviewRun';
 import { readLiveVisitToastSentence, VISIT_TOAST_HISTORY } from './visitClips';
+import { useMomentStore } from '../store/momentStore';
 import { useSnackbarStore } from '../store/snackbarStore';
 
 export interface LogItNowHold {
@@ -124,8 +125,8 @@ async function attachSaying(
   }
   // The read's answer lands on the row whether or not anyone is still looking.
   void applyLinkRead(id, startLinkRead(hold.address), { thumbnail: RICH_LINK_CARD_ON }).catch(() => undefined);
-  // Read when said, after the card, never when written (CUL-3257): the card carries Undo,
-  // and a write that stalled past it can land on a log the owner already undid. Only a row
+  // Read when said, once the card is gone, never when written (CUL-3257): the card carries
+  // Undo, and a write that stalled past it can land on a log the owner already undid. Only a row
   // still live on this phone is *Added*; a gone one is the not-added line. A read that fails
   // is no proof the row went, so it takes the History form, as the reader's own failure does.
   say(async () => {
@@ -198,17 +199,52 @@ export function sayLogItNowNotAdded(afterCard: boolean): void {
 }
 
 /**
- * Wait, then answer the line, then say it POLITELY: a Log it now line can land seconds after
- * its screen closed, so it never cancels an unrelated line that is up or about to reveal; it
- * queues behind it (CUL-3257). Every line is said: an answer that rejects is the not-added line.
+ * How long a sentence read may take before the line is said in the History form instead. The
+ * read is a handful of local statements; one that stalls must not leave the owner with
+ * nothing, and the History form names no day, so it is never the quieter answer (G9).
+ */
+export const LOG_IT_NOW_READ_BOUND_MS = 2000;
+
+/**
+ * Run `fn` once no completion card is up (CUL-3257). The Snackbar shares the card's berth and
+ * draws over it, and a card can hold a call line for 8 s or more, be re-armed by a late floor
+ * line, or be paused: a link line said on a timer alone could cover it. Waiting on the card
+ * itself also means the card's Undo is over before the line reads its row. The line takes the
+ * berth as the card starts its exit, as a line timed to the card's 5 s always has.
+ */
+function whenNoCard(fn: () => void): void {
+  if (!useMomentStore.getState().visible) {
+    fn();
+    return;
+  }
+  const stop = useMomentStore.subscribe((s) => {
+    if (s.visible) return;
+    stop();
+    fn();
+  });
+}
+
+/** The line's answer, a read bounded so it can never leave the owner with silence. */
+function answerOf(line: () => Promise<string>): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<string>((resolve) => {
+    timer = setTimeout(() => resolve(VISIT_TOAST_HISTORY), LOG_IT_NOW_READ_BOUND_MS);
+  });
+  return Promise.race([line().catch(() => LOG_IT_NOW_NOT_ADDED), bound]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Wait, then wait out any completion card, then answer the line, then say it POLITELY: a Log
+ * it now line can land seconds after its screen closed, so it never cancels an unrelated line
+ * that is up or about to reveal; it queues behind it (CUL-3257). Every line is said.
  */
 function sayLater(line: Line, delayMs: number = LOG_IT_NOW_TOAST_AFTER_MS): void {
-  const say = (): void => {
-    const answer = typeof line === 'string' ? Promise.resolve(line) : line();
-    void answer
-      .catch(() => LOG_IT_NOW_NOT_ADDED)
-      .then((message) => useSnackbarStore.getState().show({ message }, { polite: true }));
-  };
+  const show = (message: string): void => useSnackbarStore.getState().show({ message }, { polite: true });
+  const say = (): void =>
+    whenNoCard(() => {
+      if (typeof line === 'string') show(line);
+      else void answerOf(line).then(show);
+    });
   if (delayMs > 0) setTimeout(say, delayMs);
   else say();
 }

@@ -65,10 +65,16 @@ let drainTimer: ReturnType<typeof setTimeout> | null = null;
 // The gap between one line hiding and a queued one revealing: the hide's fade clears first.
 export const SNACKBAR_QUEUE_GAP_MS = 300;
 
-/** Test seam: forget queued polite lines and their timers. */
+// A polite line's own delay, tracked so the reset can drop it; nothing else cancels one, by
+// design: the point of a polite line is that no other line's show takes it away.
+const politeDelays = new Set<ReturnType<typeof setTimeout>>();
+
+/** Forget queued polite lines and their timers (a test seam; a sign-out would call it too). */
 export function resetSnackbarQueue(): void {
   politeQueue = [];
   if (drainTimer) { clearTimeout(drainTimer); drainTimer = null; }
+  politeDelays.forEach(clearTimeout);
+  politeDelays.clear();
 }
 
 export const useSnackbarStore = create<SnackbarState>((set, get) => {
@@ -97,6 +103,9 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
   }
 
   const offerPolitely = (payload: SnackbarPayload, durationMs?: number) => {
+    // The same words already up or queued are not said twice.
+    const same = (p: SnackbarPayload | null): boolean => p !== null && p.message === payload.message && !p.actionLabel;
+    if ((get().visible && same(get().payload)) || politeQueue.some((q) => same(q.payload))) return;
     if (busy() || politeQueue.length > 0) {
       politeQueue.push({ payload, durationMs });
       drainSoon();
@@ -111,7 +120,10 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
     show: (payload, opts) => {
       const delay = opts?.delayMs ?? 0;
       if (opts?.polite) {
-        if (delay > 0) setTimeout(() => offerPolitely(payload, opts.durationMs), delay);
+        if (delay > 0) {
+          const t = setTimeout(() => { politeDelays.delete(t); offerPolitely(payload, opts.durationMs); }, delay);
+          politeDelays.add(t);
+        }
         else offerPolitely(payload, opts.durationMs);
         return;
       }

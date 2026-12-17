@@ -116,6 +116,26 @@ describe('snackbarStore', () => {
       expect(msg()).toBe('late');
     });
 
+    it('the same words already up or queued are not said twice', () => {
+      useSnackbarStore.getState().show({ message: 'first' });
+      useSnackbarStore.getState().show({ message: 'late' }, { polite: true });
+      useSnackbarStore.getState().show({ message: 'late' }, { polite: true });
+      jest.advanceTimersByTime(5000 + SNACKBAR_QUEUE_GAP_MS);
+      expect(msg()).toBe('late');
+      useSnackbarStore.getState().show({ message: 'late' }, { polite: true });
+      jest.advanceTimersByTime(5000);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS * 3);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    });
+
+    it('the reset drops a polite line still in its delay', () => {
+      useSnackbarStore.getState().show({ message: 'late' }, { polite: true, delayMs: 1000 });
+      resetSnackbarQueue();
+      jest.advanceTimersByTime(2000);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    });
+
     it('an ordinary show still replaces as before', () => {
       useSnackbarStore.getState().show({ message: 'late' }, { polite: true });
       useSnackbarStore.getState().show({ message: 'other' });
