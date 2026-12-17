@@ -450,6 +450,37 @@ describe('a removal syncs with its fields already empty (criteria 5 and 10, T-13
     expect((await readLiveEventLinks('log-1')).map((l) => l.id)).toEqual([back]);
   });
 
+  it('an Undo onto a log removed as the insert is prepared is refused: no link comes back (CUL-3260)', async () => {
+    insertEvent(phoneA, 'log-1');
+    const id = await addEventLink({ eventId: 'log-1', address: ADDRESS, label: 'Her cough' });
+    const held = (await removeEventLink(id))!;
+    // The log goes at the last moment it could: after every read, as the Undo's insert is prepared.
+    const prepare = phoneA.prepare.bind(phoneA);
+    const spy = jest.spyOn(phoneA, 'prepare').mockImplementation((...args: unknown[]) => {
+      const sql = String(args[0]);
+      if (/^\s*INSERT INTO event_links/.test(sql)) {
+        prepare("UPDATE events SET deleted_at = ? WHERE id = 'log-1'").run(T0);
+      }
+      return prepare(sql);
+    });
+    await expect(undoRemoveEventLink(held)).rejects.toThrow('The log to add to was not found');
+    spy.mockRestore();
+    // Only the removed row, empty: the address is nowhere live on the phone.
+    expect(phoneA.prepare('SELECT id, url, label, deleted_at FROM event_links').all()).toEqual([
+      expect.objectContaining({ id, url: null, label: null }),
+    ]);
+    expect(phoneA.prepare('SELECT COUNT(*) AS n FROM event_links WHERE deleted_at IS NULL').get()).toEqual({ n: 0 });
+  });
+
+  it('an Undo onto a log already removed is refused the same way', async () => {
+    insertEvent(phoneA, 'log-1');
+    const id = await addEventLink({ eventId: 'log-1', address: ADDRESS });
+    const held = (await removeEventLink(id))!;
+    phoneA.prepare("UPDATE events SET deleted_at = ? WHERE id = 'log-1'").run(T0);
+    await expect(undoRemoveEventLink(held)).rejects.toThrow('The log to add to was not found');
+    expect(phoneA.prepare('SELECT COUNT(*) AS n FROM event_links WHERE deleted_at IS NULL').get()).toEqual({ n: 0 });
+  });
+
   it('a stale phone pushing a removed row live gets it back removed and empty', async () => {
     insertEvent(phoneA, 'log-1');
     const id = await addEventLink({ eventId: 'log-1', address: ADDRESS });

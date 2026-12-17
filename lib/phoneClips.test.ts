@@ -409,6 +409,25 @@ describe('saving a clip: copied in, with a thumbnail, never uploaded', () => {
     await expect(save('user-a', 'no-such-log')).rejects.toMatchObject({ reason: 'no_log' });
   });
 
+  it('a log removed while the clip copies is refused at the write: no row, no file (CUL-3260)', async () => {
+    // The log goes at the last moment it could: after the early read and the copy, as the
+    // marker's insert is prepared.
+    const db = mockLocal.db!;
+    const prepare = db.prepare.bind(db);
+    const spy = jest.spyOn(db, 'prepare').mockImplementation((...args: unknown[]) => {
+      const sql = String(args[0]);
+      if (/^\s*INSERT INTO event_links/.test(sql)) {
+        prepare('UPDATE events SET deleted_at = ? WHERE id = ?').run(T0, LOG);
+      }
+      return prepare(sql);
+    });
+    await expect(save()).rejects.toMatchObject({ reason: 'no_log' });
+    spy.mockRestore();
+    expect(db.prepare('SELECT COUNT(*) AS n FROM event_links').get()).toEqual({ n: 0 });
+    expect(clipFiles().filter((f) => !f.endsWith('owner.json'))).toEqual([]);
+    expect([...mockFs.files.keys()].filter((k) => k.includes('VideoThumbnails'))).toEqual([]);
+  });
+
   it('a folder another account left is purged before this account\'s first clip lands', async () => {
     const first = await save('user-a');
     const second = await save('user-b');
