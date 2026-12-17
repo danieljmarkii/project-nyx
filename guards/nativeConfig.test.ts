@@ -274,6 +274,9 @@ describe('withShareExtension', () => {
     expect(swift).not.toMatch(/<APP_GROUP_ID>|<OPEN_URL>/);
     expect(swift).toContain(`let appGroupId = "${GROUP}"`);
     expect(swift).toContain('let openUrl = "nyx:///add-link?src=share"');
+    // The one URL it opens adds a random nonce and nothing else.
+    expect(swift.match(/URL\(string:/g)).toHaveLength(1);
+    expect(swift).toContain('URL(string: "\\(openUrl)&n=\\(UUID().uuidString)")');
     expect(swift).not.toMatch(/\bNSLog\(|\bprint\(|\bos_log\(|Logger\(/);
     // Its folder and files are the ones lib/sharedLink.ts reads.
     const sharedLink = readFileSync(join(ROOT, 'lib/sharedLink.ts'), 'utf8');

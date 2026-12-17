@@ -71,7 +71,9 @@ class ShareViewController: UIViewController {
       say(Words.failedTitle, Words.failedBody)
       return
     }
-    guard let url = URL(string: openUrl) else {
+    // A nonce per share, so a second share while the sheet is up reaches the route as a new
+    // share (it re-takes) rather than focusing the open sheet on the first clip. No address.
+    guard let url = URL(string: "\(openUrl)&n=\(UUID().uuidString)") else {
       notOpened(dir)
       return
     }
@@ -184,7 +186,7 @@ class ShareViewController: UIViewController {
 enum Words {
   static let ok = "OK"
   static let signInTitle = "Open Culprit first"
-  static let signInBody = "Sign in to Culprit, then share the link again. Nothing was saved."
+  static let signInBody = "Open Culprit, sign in if it asks, then share the link again. Nothing was saved."
   static let notALinkTitle = "Culprit takes one web link"
   static let notALinkBody = "Share the link to the video from Drive, Dropbox or Safari. Nothing was saved."
   static let failedTitle = "That link didn’t reach Culprit"

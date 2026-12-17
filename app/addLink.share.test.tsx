@@ -2,7 +2,7 @@
 // extension (`nyx:///add-link?src=share`). The route waits for the session decision, takes the
 // App Group record once, and raises the same sheet; a cold open leaves to the tabs.
 
-let mockParams: { src?: string } = {};
+let mockParams: { src?: string; n?: string } = {};
 let mockCanGoBack = true;
 const mockRouter = { back: jest.fn(), replace: jest.fn(), push: jest.fn(), navigate: jest.fn(), canGoBack: () => mockCanGoBack };
 jest.mock('expo-router', () => ({
@@ -18,11 +18,11 @@ jest.mock('../lib/logItNow', () => ({ holdLogItNow: jest.fn() }));
 jest.mock('../lib/linkTargets', () => ({ olderLogsHistoryHref: (id: string) => `/history?pet=${id}` }));
 
 // The sheet's props are what the route decides; the sheet itself has its own suite.
-const mockSheetProps: { pasted: string | null; source?: string; onClose: () => void }[] = [];
+const mockSheetProps: { pasted: string | null; source?: string; onClose: () => void; onOlderLogs: (p: string) => void }[] = [];
 jest.mock('../components/links/AddToLogSheet', () => {
   const { View } = require('react-native');
   return {
-    AddToLogSheet: (p: { pasted: string | null; source?: string; onClose: () => void }) => {
+    AddToLogSheet: (p: { pasted: string | null; source?: string; onClose: () => void; onOlderLogs: (p: string) => void }) => {
       mockSheetProps.push(p);
       return <View testID="sheet" />;
     },
@@ -49,7 +49,9 @@ jest.mock('../components/motion/RisingSheet', () => {
 import { act, render } from '@testing-library/react-native';
 
 import { useAuthStore } from '../store/authStore';
-import AddLinkRoute from './add-link';
+import { usePetStore } from '../store/petStore';
+import { useSnackbarStore } from '../store/snackbarStore';
+import AddLinkRoute, { SHARED_LINK_NOT_ADDED, SHARE_PETS_WAIT_MS } from './add-link';
 
 const DRIVE = 'https://drive.google.com/file/d/1AbC/view';
 
@@ -60,6 +62,7 @@ beforeEach(() => {
   mockCanGoBack = true;
   mockTakeShared.mockReturnValue({ kind: 'link', address: DRIVE });
   useAuthStore.setState({ isLoading: false, user: { id: 'u1' } as never, session: { user: { id: 'u1' } } as never });
+  usePetStore.setState({ petsLoaded: true });
 });
 
 describe('the shared route', () => {
@@ -95,12 +98,61 @@ describe('the shared route', () => {
     expect(last.source).toBe('shared');
   });
 
-  it('opened cold by the share sheet, closing goes to the tabs, never back into nothing', () => {
+  it('opened cold by the share sheet, it puts the tabs under and opens again, taking nothing', () => {
     mockCanGoBack = false;
-    render(<AddLinkRoute />);
-    act(() => { mockSheetProps[mockSheetProps.length - 1].onClose(); });
+    mockParams = { src: 'share', n: 'nonce-1' };
+    usePetStore.setState({ petsLoaded: false });
+    const v = render(<AddLinkRoute />);
     expect(mockRouter.replace).toHaveBeenCalledWith('/(tabs)');
-    expect(mockRouter.back).not.toHaveBeenCalled();
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/add-link', params: { src: 'share', n: 'nonce-1' } });
+    expect(mockRouter.replace.mock.invocationCallOrder[0]).toBeLessThan(mockRouter.push.mock.invocationCallOrder[0]);
+    expect(mockTakeShared).not.toHaveBeenCalled();
+    expect(v.queryByTestId('sheet')).toBeNull();
+  });
+
+  it('waits for the pet list before taking, so a one-pet home is never read as none', () => {
+    usePetStore.setState({ petsLoaded: false });
+    const v = render(<AddLinkRoute />);
+    expect(mockTakeShared).not.toHaveBeenCalled();
+    expect(v.queryByTestId('sheet')).toBeNull();
+    act(() => { usePetStore.setState({ petsLoaded: true }); });
+    expect(mockTakeShared).toHaveBeenCalledTimes(1);
+    expect(v.getByTestId('sheet')).toBeTruthy();
+  });
+
+  it('a pet list that never answers lets the sheet open after the bound', () => {
+    jest.useFakeTimers();
+    try {
+      usePetStore.setState({ petsLoaded: false });
+      render(<AddLinkRoute />);
+      act(() => { jest.advanceTimersByTime(SHARE_PETS_WAIT_MS - 1); });
+      expect(mockTakeShared).not.toHaveBeenCalled();
+      act(() => { jest.advanceTimersByTime(1); });
+      expect(mockTakeShared).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a second share while the sheet is up re-takes, so the confirm saves the newer clip', () => {
+    mockParams = { src: 'share', n: 'a' };
+    const v = render(<AddLinkRoute />);
+    expect(mockSheetProps[mockSheetProps.length - 1].pasted).toBe(DRIVE);
+    mockTakeShared.mockReturnValue({ kind: 'link', address: 'https://www.dropbox.com/s/clip-b' });
+    mockParams = { src: 'share', n: 'b' };
+    v.rerender(<AddLinkRoute />);
+    expect(mockTakeShared).toHaveBeenCalledTimes(2);
+    expect(mockSheetProps[mockSheetProps.length - 1].pasted).toBe('https://www.dropbox.com/s/clip-b');
+  });
+
+  it('Older logs on a shared link says the link was not added', () => {
+    useSnackbarStore.setState({ visible: false, payload: null });
+    const show = jest.spyOn(useSnackbarStore.getState(), 'show');
+    render(<AddLinkRoute />);
+    act(() => { mockSheetProps[mockSheetProps.length - 1].onOlderLogs('p1'); });
+    expect(mockRouter.navigate).toHaveBeenCalledWith('/history?pet=p1');
+    expect(show).toHaveBeenCalledWith({ message: SHARED_LINK_NOT_ADDED }, expect.anything());
+    show.mockRestore();
   });
 
   it('opened warm, closing goes back to where the owner was', () => {

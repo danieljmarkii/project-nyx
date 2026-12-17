@@ -37,6 +37,8 @@ jest.mock('expo-file-system', () => {
   }
   return { Directory, File, Paths: { document: { uri: 'sandbox' } } };
 });
+const mockExclude = jest.fn((_uri: string) => true);
+jest.mock('../modules/clip-backup', () => ({ ClipBackup: { excludeFromBackup: (uri: string) => mockExclude(uri) } }));
 jest.mock('expo-crypto', () => ({ randomUUID: () => `token-${++mockUuid}` }));
 let mockContainer: { uri: string } | null = { uri: 'group' };
 jest.mock('./appGroup', () => ({ getAppGroupContainer: () => mockContainer }));
@@ -95,6 +97,23 @@ describe('the binding', () => {
     expect(JSON.parse(mockFiles.get(GROUP_BINDING)!).token).toBe('token-2');
     expect(mockFiles.has(GROUP_LINK)).toBe(false);
     expect(takeSharedLink('user-b', NOW)).toEqual({ kind: 'none' });
+  });
+
+  it('keeps the token and the binding out of the backup', () => {
+    ensureShareBinding('user-a');
+    expect(mockExclude).toHaveBeenCalledWith('group/share');
+    expect(mockExclude).toHaveBeenCalledWith('sandbox/share-binding.json');
+  });
+
+  it('a share Culprit never opened for is swept once past the bound, while signed in', () => {
+    ensureShareBinding('user-a', NOW);
+    extensionShares(DRIVE, NOW);
+    ensureShareBinding('user-a', NOW + SHARED_LINK_MAX_AGE_MS);
+    expect(mockFiles.has(GROUP_LINK)).toBe(true);
+    ensureShareBinding('user-a', NOW + SHARED_LINK_MAX_AGE_MS + 1);
+    expect(mockFiles.has(GROUP_LINK)).toBe(false);
+    // The token stays: the sweep never re-binds the same account.
+    expect(JSON.parse(mockFiles.get(GROUP_BINDING)!).token).toBe('token-1');
   });
 
   it('no App Group (Android, or a build without it): writes nothing, takes nothing', () => {

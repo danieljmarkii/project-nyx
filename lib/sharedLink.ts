@@ -35,6 +35,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Crypto from 'expo-crypto';
 
+import { ClipBackup } from '../modules/clip-backup';
 import { getAppGroupContainer } from './appGroup';
 
 /** The App Group folder the extension writes to. Mirrored in ShareViewController.swift. */
@@ -55,7 +56,7 @@ export const SHARED_LINK_FUTURE_SLACK_MS = 60 * 1000;
  */
 export const SHARE_EXTENSION_WORDS = {
   signInTitle: 'Open Culprit first',
-  signInBody: 'Sign in to Culprit, then share the link again. Nothing was saved.',
+  signInBody: 'Open Culprit, sign in if it asks, then share the link again. Nothing was saved.',
   notALinkTitle: 'Culprit takes one web link',
   notALinkBody: 'Share the link to the video from Drive, Dropbox or Safari. Nothing was saved.',
   failedTitle: 'That link didn’t reach Culprit',
@@ -166,13 +167,17 @@ function readText(file: File): string | null {
  * is replaced by a fresh random token in both places. Best effort: a failure leaves the
  * extension saying *Open Culprit first*, which saves nothing.
  */
-export function ensureShareBinding(userId: string): void {
+export function ensureShareBinding(userId: string, nowMs: number = Date.now()): void {
   try {
     const dir = shareDirectory();
     if (!dir) return; // Android, or a build without the App Group: no extension to feed.
     const groupFile = new File(dir, SHARE_BINDING_FILE);
     const mine = parseSandboxBinding(readText(sandboxBindingFile()));
     const group = parseJson(readText(groupFile)) as { token?: unknown } | null;
+    // A share Culprit never opened for (a refused open, a crash) is past its use once it is
+    // older than the take would accept: it goes here, so an address never rests in the App
+    // Group beyond the bound while the account stays signed in (rls-privacy-reviewer).
+    sweepStaleSharedLink(dir, nowMs);
     if (mine && mine.userId === userId && group?.token === mine.token) return;
 
     const token = Crypto.randomUUID();
@@ -184,8 +189,32 @@ export function ensureShareBinding(userId: string): void {
     const waiting = new File(dir, SHARE_LINK_FILE);
     if (waiting.exists) waiting.delete();
     groupFile.write(JSON.stringify({ v: SHARED_LINK_VERSION, token }));
+    // Neither the token nor a waiting address belongs in a backup (as the clips folder, C3).
+    // Best effort: an absent module (Android, an older binary) leaves them in.
+    excludeFromBackup(dir.uri);
+    excludeFromBackup(sandboxBindingFile().uri);
   } catch (e) {
     console.warn('[sharedLink] binding not kept:', e instanceof Error ? e.name : 'unknown');
+  }
+}
+
+function excludeFromBackup(uri: string): void {
+  try {
+    ClipBackup?.excludeFromBackup(uri);
+  } catch {
+    // Best effort; never stops the binding.
+  }
+}
+
+/** Removes a waiting record too old for the take to accept, or one that will not parse. */
+function sweepStaleSharedLink(dir: Directory, nowMs: number): void {
+  try {
+    const file = new File(dir, SHARE_LINK_FILE);
+    if (!file.exists) return;
+    const record = parseSharedLinkRecord(file.textSync());
+    if (!record || nowMs - record.at > SHARED_LINK_MAX_AGE_MS) file.delete();
+  } catch (e) {
+    console.warn('[sharedLink] sweep failed:', e instanceof Error ? e.name : 'unknown');
   }
 }
 
