@@ -59,7 +59,8 @@ import { EditBlock, EditCard, EditRow } from '../components/ui/EditCard';
 import { FoodPicker } from '../components/log/FoodPicker';
 import { PickerReadFailed } from '../components/log/PickerReadFailed';
 import { useIsOnline } from '../hooks/useIsOnline';
-import { removeConfirmCopy, recordTypeWord } from '../lib/completionCard';
+import { removeConfirmCopy, recordTypeWord, type RemovableLinkCounts } from '../lib/completionCard';
+import { readRemovableLinkCounts } from '../lib/removeLinkCounts';
 import { reverseLoggedEvent } from '../lib/undoLog';
 import { destructiveConfirm } from '../lib/haptics';
 import { resolveRecordPetName, ANONYMOUS_PET_NAME } from '../store/petStore';
@@ -502,11 +503,19 @@ export default function EditEventModal() {
     // null when neither the load nor the re-check could answer: the confirm then says any
     // photo goes with it, never nothing (the adversarial pass on this PR).
     let hasAttachment: boolean | null = shownAttachmentIdsRef.current.size > 0;
+    // CUL-3244: the same videos-and-links count as the record screen's Remove (one act, one
+    // confirm, C-21). null on a failed read: the confirm then says any go.
+    let linkCounts: RemovableLinkCounts | null = null;
     try {
       if (!hasAttachment) hasAttachment = (await getEventAttachments(id)).length > 0;
     } catch (e) {
       console.warn('[edit-event] attachment re-check before remove failed:', e);
       if (!attachmentsLoaded) hasAttachment = null;
+    }
+    try {
+      linkCounts = await readRemovableLinkCounts(id);
+    } catch (e) {
+      console.warn('[edit-event] link count before remove failed:', e);
     } finally {
       removeAskingRef.current = false;
     }
@@ -519,7 +528,7 @@ export default function EditEventModal() {
         occurred_at: occurredAtParam ?? null,
         occurred_at_confidence: storedTimeRef.current?.confidence ?? null,
       },
-      { hasAttachment },
+      { hasAttachment, linkCounts },
     );
     Alert.alert(copy.title, copy.body, [
       { text: 'Cancel', style: 'cancel' },

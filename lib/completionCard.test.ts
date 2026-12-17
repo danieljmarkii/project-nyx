@@ -497,7 +497,8 @@ describe('removeConfirmCopy', () => {
   const at = new Date(AT);
   const WHEN = formatRecordWhen(at);
   const meal = { event_type: 'meal', notes: null, look_note: null, occurred_at: AT };
-  const facts = (hasAttachment: boolean) => ({ hasAttachment, petName: 'Biscuit' });
+  const NONE = { videos: 0, links: 0 };
+  const facts = (hasAttachment: boolean) => ({ hasAttachment, linkCounts: NONE, petName: 'Biscuit' });
 
   it('a bare record: the lead alone, never a warning about something that is not there', () => {
     expect(removeConfirmCopy(meal, facts(false))).toEqual({
@@ -537,16 +538,16 @@ describe('removeConfirmCopy', () => {
   it('the record’s pet, resolved from its own pet id when the caller names none (C-9)', () => {
     const { usePetStore } = jest.requireActual('../store/petStore');
     usePetStore.setState({ pets: [{ id: 'pet-mochi', name: 'Mochi' }], activePet: { id: 'pet-biscuit', name: 'Biscuit' } });
-    expect(removeConfirmCopy({ ...meal, pet_id: 'pet-mochi' }, { hasAttachment: false }).body)
+    expect(removeConfirmCopy({ ...meal, pet_id: 'pet-mochi' }, { hasAttachment: false, linkCounts: NONE }).body)
       .toBe(`Mochi’s meal from ${WHEN} leaves the history.`);
     // A blank resolves to "your pet", never to the active one.
-    expect(removeConfirmCopy({ ...meal, pet_id: 'gone' }, { hasAttachment: false }).body)
+    expect(removeConfirmCopy({ ...meal, pet_id: 'gone' }, { hasAttachment: false, linkCounts: NONE }).body)
       .toBe(`Your pet’s meal from ${WHEN} leaves the history.`);
     usePetStore.setState({ pets: [], activePet: null });
   });
 
   it('a photo the caller could not check is said, hedged, beside the note', () => {
-    expect(removeConfirmCopy({ ...meal, event_type: 'vomit', notes: 'Grass first' }, { hasAttachment: null, petName: 'Biscuit' }).body).toBe(
+    expect(removeConfirmCopy({ ...meal, event_type: 'vomit', notes: 'Grass first' }, { hasAttachment: null, linkCounts: NONE, petName: 'Biscuit' }).body).toBe(
       `Biscuit\u2019s vomit from ${WHEN} leaves the history. Any photo on it and the note you wrote go with it.`,
     );
   });
@@ -577,6 +578,51 @@ describe('removeConfirmCopy', () => {
         expect(copy.body).toBe(gate ? `${lead} ${gate.body}` : lead);
       }
     }
+  });
+
+  describe('the videos and links that go with the log (CUL-3244, spec §5.2)', () => {
+    const vomit = { ...meal, event_type: 'vomit' };
+    const lead = `Biscuit’s vomit from ${WHEN} leaves the history.`;
+    const withLinks = (videos: number, links: number, hasAttachment = false, notes: string | null = null) =>
+      removeConfirmCopy({ ...vomit, notes }, { hasAttachment, linkCounts: { videos, links }, petName: 'Biscuit' }).body;
+
+    it('a log with none reads exactly as it did before links', () => {
+      expect(withLinks(0, 0)).toBe(lead);
+      expect(withLinks(0, 0, true)).toBe(`${lead} The photo you attached goes with it.`);
+    });
+
+    it('a mix is counted in the spec’s own words', () => {
+      expect(withLinks(1, 1)).toBe(`${lead} Its 2 videos and links go with it.`);
+      expect(withLinks(2, 3)).toBe(`${lead} Its 5 videos and links go with it.`);
+    });
+
+    it('links only never claim a video, and a phone clip only never claims a link', () => {
+      expect(withLinks(0, 1)).toBe(`${lead} Its link goes with it.`);
+      expect(withLinks(0, 3)).toBe(`${lead} Its 3 links go with it.`);
+      expect(withLinks(1, 0)).toBe(`${lead} Its video goes with it.`);
+      expect(withLinks(2, 0)).toBe(`${lead} Its 2 videos go with it.`);
+    });
+
+    it('named as it names the photo, in one sentence, with the note', () => {
+      expect(withLinks(1, 1, true)).toBe(`${lead} The photo you attached and its 2 videos and links go with it.`);
+      expect(withLinks(0, 2, true, 'Grass first')).toBe(
+        `${lead} The photo you attached, the note you wrote and its 2 links go with it.`,
+      );
+    });
+
+    it('a count that could not be read is said, hedged, never silent (C-12)', () => {
+      expect(
+        removeConfirmCopy(vomit, { hasAttachment: false, linkCounts: null, petName: 'Biscuit' }).body,
+      ).toBe(`${lead} Any videos or links on it go with it.`);
+      expect(
+        removeConfirmCopy(vomit, { hasAttachment: null, linkCounts: null, petName: 'Biscuit' }).body,
+      ).toBe(`${lead} Any photo on it and any videos or links on it go with it.`);
+    });
+
+    it('the Undo gate, which removes no saved log’s items, reads as it did', () => {
+      expect(undoGateCopy({ hasAttachment: true })?.body).toBe('The photo you attached goes with it.');
+      expect(undoGateCopy({})).toBeNull();
+    });
   });
 
   it('never carries an exclamation mark (nyx-voice)', () => {

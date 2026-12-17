@@ -59,13 +59,16 @@ const WIPE_EDGES: readonly (readonly [string, string, string])[] = [
 ];
 
 /**
- * The two readers §6 sanctions, by name. Each may import `lib/liveClips` and nothing else of
- * the links module, and never names the table. A row lands each; until then the path is
- * absent and this list states where it will be.
+ * The readers the spec sanctions, by name: §6's two counts, and §5.2's Remove confirm count
+ * (CUL-3244). Each may import `lib/liveClips` and nothing else of the links module, and never
+ * names the table. A row lands each; until then the path is absent and this list states where
+ * it will be.
  */
 const SANCTIONED: Record<string, string> = {
   'lib/visitClips.ts': 'the visit block’s membership and All N (PR-09)',
   'lib/historyLinksFilter.ts': 'History’s With a video or link count, in logs (PR-10)',
+  'lib/removeLinkCounts.ts':
+    'the Remove confirm’s count of what goes with a removed log, by source only (CUL-3244): spec §5.2’s last bullet names this count (“…and its 2 videos and links.”), so a removal is never silent about items it takes; it selects no address, title, name or site',
 };
 
 /** The banned readers (criterion 6). Each pattern must match a real file. */
@@ -187,7 +190,7 @@ describe('event_links readers (spec §6, criterion 6)', () => {
     expect(naming).toContain('lib/liveClips.ts');
   });
 
-  it('only the plumbing and the two sanctioned readers import the reader or the writers', () => {
+  it('only the plumbing and the sanctioned readers import the reader or the writers', () => {
     const importers = files
       .filter((f) => specifiers(f).some((s) => {
         const r = resolve(f, s);
