@@ -11,9 +11,15 @@
 // host card once, at most 500 ms, on the fold's own numbers (C-30), a crossfade with no
 // travel under Reduce Motion. Focus never moves. A card that already had its thumbnail on
 // open renders it still.
+//
+// A PHONE CLIP (PR-14, CUL-3223; mock §02 frames 4, 8, 9): its own thumbnail with a play mark
+// and its length, and no tile beside the name under a thumbnail (C5); a neutral tile only where
+// there is none. A marker another phone holds draws a device tile and never a play mark (T-11);
+// a clip whose file is gone draws a neutral mark. Its thumbnail develops the same way on add.
 
 import { useEffect, useRef } from 'react';
 import { Animated, Easing, Image, Pressable, StyleSheet, View } from 'react-native';
+import { Film, Play, Smartphone, VideoOff } from 'lucide-react-native';
 
 import { colorRoles, textStyles, theme } from '../../constants/theme';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
@@ -76,7 +82,10 @@ export function LinkCard({
   }, [thumbUri, reduced, opacity, rise]);
 
   const isLink = card.kind === 'link';
+  const isClip = !isLink;
   const showNameIt = !card.named;
+  // C5: a clip under its own thumbnail carries no second glyph beside the name.
+  const showMark = isLink || !thumbUri;
 
   return (
     <View style={styles.card} testID={`link-card-${card.id}`}>
@@ -90,6 +99,18 @@ export function LinkCard({
             accessible={false}
             testID={`link-card-thumb-${card.id}`}
           />
+          {card.kind === 'clip_here' ? (
+            <View style={styles.playWrap} pointerEvents="none" accessible={false}>
+              <View style={styles.playMark} testID={`link-card-play-${card.id}`}>
+                <Play size={theme.space3} color={theme.colorTextOnDark} fill={theme.colorTextOnDark} strokeWidth={2} />
+              </View>
+              {card.lengthLine ? (
+                <View style={styles.length}>
+                  <ThemedText style={styles.lengthText} testID={`link-card-length-${card.id}`}>{card.lengthLine}</ThemedText>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
         </Animated.View>
       ) : null}
       <View style={styles.row}>
@@ -97,16 +118,21 @@ export function LinkCard({
           style={styles.body}
           onPress={onPress}
           accessibilityRole={isLink ? 'link' : 'button'}
+          accessibilityHint={isClip && card.kind === 'clip_here' ? 'Plays the video' : undefined}
           accessibilityLabel={cardAccessibilityLabel(card)}
           accessibilityActions={menuRows.map((r) => ({ name: r.key, label: r.label }))}
           onAccessibilityAction={(e) => onMenuAction(e.nativeEvent.actionName as MenuRow['key'])}
           testID={`link-card-open-${card.id}`}
         >
-          <View style={isLink ? styles.mark : styles.markNeutral} accessible={false}>
-            <ThemedText style={isLink ? styles.markText : styles.markTextNeutral}>
-              {isLink ? card.mark : '▶'}
-            </ThemedText>
-          </View>
+          {showMark ? (
+            <View style={isLink ? styles.mark : styles.markNeutral} accessible={false} testID={`link-card-mark-${card.id}`}>
+              {isLink ? (
+                <ThemedText style={styles.markText}>{card.mark}</ThemedText>
+              ) : (
+                <ClipGlyph kind={card.kind} />
+              )}
+            </View>
+          ) : null}
           <View style={styles.mid}>
             <ThemedText style={styles.name} numberOfLines={2}>{card.name}</ThemedText>
             <ThemedText style={styles.where} numberOfLines={1}>{card.whereLine}</ThemedText>
@@ -144,6 +170,15 @@ export function LinkCard({
       ) : null}
     </View>
   );
+}
+
+/** The tile beside a clip's name when it has no thumbnail: what it is, or where it lives. */
+function ClipGlyph({ kind }: { kind: LinkCardModel['kind'] }) {
+  const size = theme.space2 + theme.space0_5;
+  const color = theme.colorTextSecondary;
+  if (kind === 'clip_elsewhere') return <Smartphone size={size} color={color} strokeWidth={2} />;
+  if (kind === 'clip_gone') return <VideoOff size={size} color={color} strokeWidth={2} />;
+  return <Film size={size} color={color} strokeWidth={2} />;
 }
 
 const MARK = theme.space5 - theme.space1;
@@ -199,9 +234,35 @@ const styles = StyleSheet.create({
     ...textStyles.bodyStrong,
     color: colorRoles.medication.textOnLight,
   },
-  markTextNeutral: {
+  playWrap: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  playMark: {
+    width: theme.hitTarget,
+    height: theme.hitTarget,
+    borderRadius: theme.hitTarget / 2,
+    backgroundColor: theme.colorScrimDark,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  length: {
+    position: 'absolute',
+    right: theme.space1,
+    bottom: theme.space1,
+    paddingHorizontal: theme.space0_75,
+    borderRadius: theme.radiusXS,
+    backgroundColor: theme.colorScrimDark,
+  },
+  lengthText: {
     ...textStyles.caption,
-    color: theme.colorTextSecondary,
+    fontWeight: theme.weightSemibold,
+    color: theme.colorTextOnDark,
   },
   mid: {
     flex: 1,

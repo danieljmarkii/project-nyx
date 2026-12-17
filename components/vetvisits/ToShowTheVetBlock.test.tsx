@@ -33,7 +33,7 @@ const at = (d: number, h = 9) => new Date(2026, 11, d, h, 0).toISOString();
 function item(id: string, over: Partial<VisitClipItem> = {}): VisitClipItem {
   return {
     id, event_id: `e-${id}`, source: 'link', url: DRIVE, title: null, label: null, kind: 'unknown',
-    device_kind: null, local_uri: null, created_at: at(14), event_type: 'cough', occurred_at: at(14),
+    device_kind: null, local_uri: null, holder_id: null, created_at: at(14), event_type: 'cough', occurred_at: at(14),
     notes: null, intake_rating: null, food_type: null, position: 1, of: 1, ...over,
   };
 }

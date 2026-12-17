@@ -10,6 +10,7 @@
 // (§6: an address can be the key to the clip), and nothing is logged.
 
 import { clipDisplayName } from './clipName';
+import { CLIP_GONE_LINE, clipElsewhereLine, type ClipPlace } from './clipPlace';
 import type { LiveEventLink } from './liveClips';
 import { linkHostFor, type LinkHostId } from './linkHosts';
 import { linkAddressHost } from './linkAddress';
@@ -30,9 +31,15 @@ export const RICH_LINK_CARD_ON = true;
 /** The section's own label. */
 export const LINKS_SECTION_LABEL = 'VIDEOS AND LINKS';
 
-// The doors. *Choose a video* is PR-14's; until it lands the link door stands alone and
-// drops the "or" (the mock's own wording when the first door is unavailable, §02 frame 11).
+// The doors (§2.1, mock §01 frame 1). *Choose a video* is the dashed first door and the link
+// door sits quiet under it as *or paste a link*; where the video door is not offered (not an
+// iPhone) the link door stands alone and drops the "or" (the mock's wording, §02 frame 11).
+export const CHOOSE_VIDEO_LABEL = 'Choose a video';
 export const PASTE_DOOR_LABEL = 'Paste a link';
+export const PASTE_DOOR_SECOND_LABEL = 'or paste a link';
+/** R-g, mock §02 frame 11: below the free-space floor the video door says so and names the fix. */
+export const LOW_SPACE_LINE =
+  'Free up space on this iPhone to save a video here. A video already in Drive or iCloud can go on as a link.';
 export const MEAL_QUIET_DOOR_LABEL = 'Add a video or link';
 export const ADD_ANOTHER_LABEL = 'Add another';
 export const LINKS_CAP_LINE = `That’s ${LINKS_PER_LOG_MAX}, the most one log holds. Remove one to add another.`;
@@ -133,7 +140,41 @@ export function shortAddress(address: string): string | null {
   return hasMore ? `${bare}/…` : bare;
 }
 
-export type LinkCardKind = 'link' | 'clip_here' | 'clip_elsewhere';
+export type LinkCardKind = 'link' | 'clip_here' | 'clip_elsewhere' | 'clip_gone';
+export type { ClipPlace };
+
+/** Mock §02 frame 3: the card in place while the copy runs. */
+export const CLIP_SAVING_LINE = 'Saving to this iPhone';
+/** Mock §02 frame 10: a copy that failed or was cut off, and a clip the picker did not trim. */
+export const CLIP_FAILED_LEAD = 'That video didn’t save here';
+export const CLIP_TOO_LONG_LEAD = 'That video is longer than a minute';
+export const CLIP_FAILED_DETAIL = 'Nothing was kept. Your Photos are untouched.';
+export const CHOOSE_AGAIN_LABEL = 'Choose again';
+export const CLIP_REMOVE_LABEL = 'Remove';
+export const CLIP_STOP_LABEL = 'Stop';
+
+/** A clip's length as the thumbnail shows it: `0:14`, `1:00`. Null when unknown. */
+export function clipLengthLine(seconds: number | null): string | null {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return null;
+  const s = Math.round(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** The same length, spoken: *14 seconds*, *1 minute*, *1 minute 5 seconds*. */
+export function clipLengthSpoken(seconds: number | null): string | null {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return null;
+  const s = Math.round(seconds);
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  const mins = m === 0 ? '' : `${m} ${m === 1 ? 'minute' : 'minutes'}`;
+  const secs = r === 0 && m > 0 ? '' : `${r} ${r === 1 ? 'second' : 'seconds'}`;
+  return [mins, secs].filter(Boolean).join(' ');
+}
+
+/** The one line a tap on a marker says (Designer's rules on CUL-3223): where it is, nothing more. */
+export function clipElsewhereTapLine(whereLine: string): string {
+  return `This video is ${whereLine.charAt(0).toLowerCase()}${whereLine.slice(1)}.`;
+}
 
 export interface LinkCardModel {
   id: string;
@@ -153,23 +194,25 @@ export interface LinkCardModel {
   pageTitle: string | null;
   addedLine: string | null;
   addedSpoken: string | null;
+  /** A phone clip's length on its thumbnail (`0:14`), and spoken; null for a link. */
+  lengthLine: string | null;
+  lengthSpoken: string | null;
   /** The saved address (links only). Never drawn in full. */
   address: string | null;
   previewStatus: LiveEventLink['preview_status'];
 }
 
-const DEVICE_WORD: Record<'iPhone' | 'iPad' | 'Android', string> = {
-  iPhone: 'an iPhone',
-  iPad: 'an iPad',
-  Android: 'an Android phone',
-};
-
 /**
- * The card for one live item. `note` is the LOG's note (the name's second rung). A phone
- * clip is PR-14's to draw in full; until then a clip row (one added on a phone with that
- * build) shows here as itself, never dropped, so the cap and the count stay honest.
+ * The card for one live item. `note` is the LOG's note (the name's second rung). `place` is
+ * where a phone clip stands for this phone (`lib/clipWhere.ts`); without it the row's own
+ * path decides, which is right only while the app container has not moved.
  */
-export function linkCardModel(item: LiveEventLink, note: string | null, now: Date = new Date()): LinkCardModel {
+export function linkCardModel(
+  item: LiveEventLink,
+  note: string | null,
+  now: Date = new Date(),
+  place?: ClipPlace,
+): LinkCardModel {
   const name = clipDisplayName({
     source: item.source,
     label: item.label,
@@ -187,16 +230,26 @@ export function linkCardModel(item: LiveEventLink, note: string | null, now: Dat
     previewStatus: item.preview_status,
   };
   if (item.source === 'device') {
-    const here = item.local_uri !== null;
-    const device = item.device_kind ? DEVICE_WORD[item.device_kind] : 'another phone';
+    const at: ClipPlace = place ?? (item.local_uri !== null ? { kind: 'here' } : { kind: 'elsewhere', holderOther: false });
+    const kind: LinkCardKind = at.kind === 'here' ? 'clip_here' : at.kind === 'gone' ? 'clip_gone' : 'clip_elsewhere';
+    const whereLine =
+      at.kind === 'here'
+        ? 'Only on this iPhone'
+        : at.kind === 'gone'
+          ? CLIP_GONE_LINE
+          : clipElsewhereLine(item.device_kind, at.holderOther);
+    // The length rides the thumbnail, so only a clip this phone can play shows it.
+    const here = at.kind === 'here';
     return {
       ...base,
-      kind: here ? 'clip_here' : 'clip_elsewhere',
+      kind,
       hostName: null,
       opensIn: null,
       mark: null,
-      whereLine: here ? 'Only on this iPhone' : `Saved on ${device}, not this one`,
+      whereLine,
       pageTitle: null,
+      lengthLine: here ? clipLengthLine(item.duration_s) : null,
+      lengthSpoken: here ? clipLengthSpoken(item.duration_s) : null,
       address: null,
     };
   }
@@ -215,15 +268,68 @@ export function linkCardModel(item: LiveEventLink, note: string | null, now: Dat
     mark: host?.mark ?? null,
     whereLine: opensIn ? `${hostName} · opens in ${opensIn}` : `${hostName} · opens in your browser`,
     pageTitle,
+    lengthLine: null,
+    lengthSpoken: null,
     address: item.url,
   };
+}
+
+/**
+ * Cards whose display names are the same are numbered, `· 1 of 2`, on the card, its menu and
+ * the player (Designer's rules on CUL-3223): two unnamed clips on one log both resolve to the
+ * note's opening, and the owner must be able to tell which one they are about to remove.
+ * Order is the cards' own (oldest first). A name given once stays as given.
+ */
+export function numberSameNames(cards: readonly LinkCardModel[]): LinkCardModel[] {
+  const total = new Map<string, number>();
+  for (const c of cards) total.set(c.name, (total.get(c.name) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return cards.map((c) => {
+    const of = total.get(c.name) ?? 1;
+    if (of < 2) return c;
+    const n = (seen.get(c.name) ?? 0) + 1;
+    seen.set(c.name, n);
+    return { ...c, name: `${c.name} · ${n} of ${of}` };
+  });
+}
+
+/**
+ * The player's caption (§5.2, C6, mock §02 frame 5): line 1 names the RECORD's pet, the log and
+ * its time; line 2 the clip's display name and the day it was added, so the room knows what it is
+ * watching. A blank pet name drops the part rather than print a gap.
+ */
+export function clipCaption(input: {
+  petName: string | null;
+  logName: string;
+  occurredAt: string;
+  name: string;
+  createdAt: string;
+}, now: Date = new Date()): { line1: string; line2: string } {
+  const parts: string[] = [];
+  if (input.petName && input.petName.trim()) parts.push(input.petName.trim());
+  parts.push(input.logName);
+  const at = new Date(input.occurredAt);
+  if (!Number.isNaN(at.getTime())) parts.push(`${shortDay(at, now)}, ${clockOf(at)}`);
+  const added = new Date(input.createdAt);
+  const line2 = Number.isNaN(added.getTime()) ? input.name : `${input.name} · added ${shortDay(added, now)}`;
+  return { line1: parts.join(' · '), line2 };
+}
+
+function shortDay(d: Date, now: Date): string {
+  const stem = `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
+  return d.getFullYear() === now.getFullYear() ? stem : `${stem} ${d.getFullYear()}`;
+}
+
+function clockOf(d: Date): string {
+  const h = d.getHours();
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 }
 
 /** *From the page:* (P4). The lead-in is part of the line, so VoiceOver says it too. */
 export const PAGE_TITLE_LEAD = 'From the page:';
 
 export interface MenuRow {
-  key: 'open' | 'rename' | 'copy' | 'remove';
+  key: 'open' | 'play' | 'rename' | 'copy' | 'remove' | 'stop';
   label: string;
   destructive?: boolean;
 }
@@ -252,16 +358,28 @@ export function linkMenuModel(card: LinkCardModel): LinkMenuModel {
       ],
     };
   }
-  // A clip's Play is PR-14's; until then its menu offers what this build can do.
+  if (card.kind === 'clip_here') {
+    return {
+      title: card.name,
+      subtitle: card.lengthLine ? `${card.whereLine} · ${card.lengthLine}` : card.whereLine,
+      address: null,
+      // C4 A: the menu says it is the only copy and that the account does not hold it.
+      message: 'Remove deletes Culprit’s copy. It isn’t saved to your account. Your Photos are untouched.',
+      rows: [
+        { key: 'play', label: 'Play' },
+        { key: 'rename', label: 'Rename' },
+        { key: 'remove', label: 'Remove video', destructive: true },
+      ],
+    };
+  }
+  // A marker plays nothing here; a gone clip has only Remove (mock §02 frames 8, 9).
   return {
     title: card.name,
     subtitle: card.whereLine,
     address: null,
-    message: card.kind === 'clip_here'
-      ? 'Remove deletes Culprit’s copy. It isn’t saved to your account. Your Photos are untouched.'
-      : 'Remove takes it off this log.',
+    message: 'Remove takes it off this log.',
     rows: [
-      { key: 'rename', label: 'Rename' },
+      ...(card.kind === 'clip_elsewhere' ? [{ key: 'rename' as const, label: 'Rename' }] : []),
       { key: 'remove', label: 'Remove video', destructive: true },
     ],
   };
@@ -279,6 +397,7 @@ export function undoRowWords(card: Pick<LinkCardModel, 'kind' | 'hostName'>): { 
 export function cardAccessibilityLabel(card: LinkCardModel): string {
   return [
     card.name,
+    card.lengthSpoken,
     card.whereLine,
     card.pageTitle ? `${PAGE_TITLE_LEAD} ${card.pageTitle}` : null,
     card.addedSpoken,

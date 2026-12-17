@@ -278,7 +278,7 @@ export async function clipHolderIdFor(userId: string): Promise<string> {
  * `readable: false` when the keychain could not be read (a locked phone during a background
  * sync): the caller must not act on "no id" then, or a hold's clips would lose their rows.
  */
-async function existingHolderIdFor(userId: string): Promise<{ readable: boolean; id: string | null }> {
+export async function existingHolderIdFor(userId: string): Promise<{ readable: boolean; id: string | null }> {
   let raw: string | null;
   try {
     raw = await SecureStore.getItemAsync(CLIP_HOLDER_KEY);

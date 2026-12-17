@@ -88,11 +88,14 @@ beforeEach(() => {
 });
 
 describe('the doors (§2.1)', () => {
-  it('a symptom shows the link door; no Choose a video until PR-14', async () => {
+  it('a symptom shows Choose a video first, and the link door quiet under it (PR-14)', async () => {
     const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('links-paste-door')).toBeTruthy());
-    expect(v.getByText('Paste a link')).toBeTruthy();
-    expect(v.queryByText(/Choose a video/)).toBeNull();
+    expect(v.getByText('Choose a video')).toBeTruthy();
+    expect(v.getByText('or paste a link')).toBeTruthy();
+    const doors = v.getByTestId('links-doors');
+    expect(doors.findAll((n) => n.props.testID === 'links-video-door' || n.props.testID === 'links-paste-door')
+      .filter((n) => typeof n.type === 'string').map((n) => n.props.testID)).toEqual(['links-video-door', 'links-paste-door']);
   });
 
   it('a meal shows one quiet row that opens in place to the doors', async () => {
@@ -221,7 +224,9 @@ describe('adding (§3.2, criteria 2, 3, 11, 14)', () => {
     mockAdd.mockResolvedValue('new-1');
     const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('links-add-another')).toBeTruthy());
+    // Add another offers both doors in place (§2.1); the link door opens the sheet.
     fireEvent.press(v.getByTestId('links-add-another'));
+    fireEvent.press(v.getByTestId('links-paste-door'));
     await act(async () => { await Promise.resolve(); });
     fireEvent.changeText(v.getByTestId('link-add-field'), 'https://youtu.be/abcdefg');
     mockRead.mockResolvedValue([...four, link({ id: 'new-1', url: 'https://youtu.be/abcdefg', created_at: new Date(2026, 11, 14, 9).toISOString() })]);
@@ -234,7 +239,9 @@ describe('adding (§3.2, criteria 2, 3, 11, 14)', () => {
     mockRead.mockResolvedValue([link()]);
     const v = render(<LinksSlot eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('links-add-another')).toBeTruthy());
+    // Add another offers both doors in place (§2.1); the link door opens the sheet.
     fireEvent.press(v.getByTestId('links-add-another'));
+    fireEvent.press(v.getByTestId('links-paste-door'));
     await act(async () => { await Promise.resolve(); });
     fireEvent.changeText(v.getByTestId('link-add-field'), DRIVE);
     expect(v.getByText('This link is already on this log.')).toBeTruthy();

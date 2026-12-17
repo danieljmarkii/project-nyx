@@ -4,6 +4,9 @@ import { MoreHorizontal } from 'lucide-react-native';
 import { theme } from '../../constants/theme';
 import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { clipDisplayName } from '../../lib/clipName';
+import { clipFilesHere, clipPlaceOf, readThisHolderId } from '../../lib/clipWhere';
+import { CLIP_GONE_LINE } from '../../lib/clipPlace';
+import { clipCaption } from '../../lib/linkCards';
 import { linkHostFor } from '../../lib/linkHosts';
 import {
   heldElsewhereLine,
@@ -11,10 +14,13 @@ import {
   VISIT_CLIPS_SHOWN,
   visitClipAddedLine,
   visitClipLine1,
+  visitClipLogName,
   visitClipWindowLine,
   type VisitClipItem,
   type VisitClipsRead,
 } from '../../lib/visitClips';
+import { ANONYMOUS_PET_NAME, resolveRecordPetName, usePetStore } from '../../store/petStore';
+import { ClipPlayerSheet } from '../clips/ClipPlayerSheet';
 import { DoorRow } from '../ui/DoorRow';
 import { SectionLabel } from '../ui/SectionLabel';
 import { ThemedText } from '../ui/ThemedText';
@@ -36,6 +42,11 @@ import { ThemedText } from '../ui/ThemedText';
 // intake word; line 2 the item's one display name (`clipDisplayName`, never a fetched page
 // title, T-14) with its lettered mark (P3); *Added {day}* when it differs. One 44pt+ target
 // for the row and a visible ⋯ (WBC-1) holding *Open in {host}* or *Play*, and *Open the log*.
+//
+// A PHONE CLIP PLAYS IN PLACE (PR-14, CUL-3223): a clip this phone holds plays full screen from
+// the file, offline, with the record's pet in its caption (`ClipPlayerSheet`). Where a clip
+// stands is `lib/clipWhere.ts`'s, the card's own answer: held here, gone from here (*Open the
+// log*, where it can be removed), or another phone's, which never pretends to play (§2.3).
 //
 // NO VET REPORT (R-1). Nothing here says or implies the vet has, will get or can see a
 // clip; the heading is the owner's own job, *to show* the vet.
@@ -63,6 +74,14 @@ export function ToShowTheVetBlock(props: ToShowTheVetBlockProps) {
 function ToShowTheVetBlockOn({ petId, onOpenLog, onOpenAll, refreshKey = 0 }: ToShowTheVetBlockProps) {
   const [read, setRead] = useState<VisitClipsRead | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [holderId, setHolderId] = useState<string | null>(null);
+  const [playing, setPlaying] = useState<{ uri: string; name: string; caption: { line1: string; line2: string } } | null>(null);
+  const pets = usePetStore((st) => st.pets);
+  useEffect(() => {
+    let live = true;
+    void readThisHolderId().then((id) => { if (live) setHolderId(id); });
+    return () => { live = false; };
+  }, []);
   useEffect(() => {
     let live = true;
     void readVisitClips(petId).then((r) => {
@@ -86,7 +105,26 @@ function ToShowTheVetBlockOn({ petId, onOpenLog, onOpenAll, refreshKey = 0 }: To
         {visitClipWindowLine(read.window)}
       </ThemedText>
       {shown.map((item) => (
-        <VisitClipRow key={item.id} item={item} onOpenLog={onOpenLog} />
+        <VisitClipRow
+          key={item.id}
+          item={item}
+          holderId={holderId}
+          onOpenLog={onOpenLog}
+          onPlay={(uri, name) => {
+            const pet = resolveRecordPetName(pets, petId);
+            setPlaying({
+              uri,
+              name,
+              caption: clipCaption({
+                petName: pet === ANONYMOUS_PET_NAME ? null : pet,
+                logName: visitClipLogName(item),
+                occurredAt: item.occurred_at,
+                name,
+                createdAt: item.created_at,
+              }),
+            });
+          }}
+        />
       ))}
       {more ? (
         <DoorRow
@@ -96,6 +134,12 @@ function ToShowTheVetBlockOn({ petId, onOpenLog, onOpenAll, refreshKey = 0 }: To
           testID="visit-show-vet-all"
         />
       ) : null}
+      <ClipPlayerSheet
+        uri={playing?.uri ?? null}
+        name={playing?.name ?? ''}
+        caption={playing?.caption ?? { line1: '', line2: '' }}
+        onClose={() => setPlaying(null)}
+      />
     </View>
   );
 }
@@ -103,14 +147,19 @@ function ToShowTheVetBlockOn({ petId, onOpenLog, onOpenAll, refreshKey = 0 }: To
 /** What a tap on the row does, decided once for the row and its menu. */
 type RowAction =
   | { kind: 'open_link'; url: string; hostName: string }
-  | { kind: 'held_here' }
-  | { kind: 'held_elsewhere' };
+  | { kind: 'held_here'; uri: string }
+  | { kind: 'gone' }
+  | { kind: 'held_elsewhere'; holderOther: boolean };
 
-function actionOf(item: VisitClipItem): RowAction {
+function actionOf(item: VisitClipItem, holderId: string | null): RowAction {
   if (item.source === 'link' && item.url) {
     return { kind: 'open_link', url: item.url, hostName: linkHostFor(item.url)?.name ?? 'the browser' };
   }
-  return item.local_uri ? { kind: 'held_here' } : { kind: 'held_elsewhere' };
+  const files = clipFilesHere(item.id);
+  const place = clipPlaceOf(item, files, holderId);
+  if (place.kind === 'here' && files.video) return { kind: 'held_here', uri: files.video };
+  if (place.kind === 'gone') return { kind: 'gone' };
+  return { kind: 'held_elsewhere', holderOther: place.kind === 'elsewhere' && place.holderOther };
 }
 
 async function openLink(url: string): Promise<void> {
@@ -123,8 +172,15 @@ async function openLink(url: string): Promise<void> {
   }
 }
 
-export function VisitClipRow({ item, onOpenLog }: { item: VisitClipItem; onOpenLog: (eventId: string) => void }) {
-  const action = actionOf(item);
+export function VisitClipRow({
+  item, holderId, onOpenLog, onPlay,
+}: {
+  item: VisitClipItem;
+  holderId: string | null;
+  onOpenLog: (eventId: string) => void;
+  onPlay: (uri: string, name: string) => void;
+}) {
+  const action = actionOf(item, holderId);
   const name = clipDisplayName({
     source: item.source,
     label: item.label,
@@ -140,18 +196,22 @@ export function VisitClipRow({ item, onOpenLog }: { item: VisitClipItem; onOpenL
     action.kind === 'open_link'
       ? `Opens in ${action.hostName}`
       : action.kind === 'held_elsewhere'
-        ? heldElsewhereLine(item.device_kind)
-        : 'Only on this iPhone';
+        ? heldElsewhereLine(item.device_kind, action.holderOther)
+        : action.kind === 'gone'
+          ? CLIP_GONE_LINE
+          : 'Only on this iPhone';
 
-  // The player is PR-14's: until it lands, a clip this phone holds opens its log, where
-  // the card is. A clip held elsewhere never pretends to play (§2.3): its tap opens the log.
+  // A clip this phone holds plays in place (PR-14). One held elsewhere never pretends to play
+  // (§2.3), and one whose file is gone opens its log, where the card offers Remove.
   const primary = (): void => {
     if (action.kind === 'open_link') void openLink(action.url);
+    else if (action.kind === 'held_here') onPlay(action.uri, name);
     else onOpenLog(item.event_id);
   };
 
   const menu = (): void => {
-    const first = action.kind === 'open_link' ? `Open in ${action.hostName}` : null;
+    const first =
+      action.kind === 'open_link' ? `Open in ${action.hostName}` : action.kind === 'held_here' ? 'Play' : null;
     const options = [...(first ? [first] : []), 'Open the log', 'Cancel'];
     const run = (index: number): void => {
       const label = options[index];
@@ -192,7 +252,7 @@ export function VisitClipRow({ item, onOpenLog }: { item: VisitClipItem; onOpenL
           </View>
           <ThemedText variant="body" style={styles.name} numberOfLines={2}>{name}</ThemedText>
         </View>
-        {action.kind === 'held_elsewhere' ? (
+        {action.kind === 'held_elsewhere' || action.kind === 'gone' ? (
           <ThemedText variant="note" style={styles.line3}>{where}</ThemedText>
         ) : null}
         {added ? <ThemedText variant="note" style={styles.line3}>{added}</ThemedText> : null}

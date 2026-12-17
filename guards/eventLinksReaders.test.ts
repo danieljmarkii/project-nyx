@@ -37,7 +37,22 @@ const PLUMBING: Record<string, string> = {
   'lib/linkPreviewRun.ts': 'the record’s preview writes, through the writers',
   'lib/linkCards.ts': 'the card’s words, over a row in hand (a type import)',
   'components/links/LinksSection.tsx': 'the record’s section (PR-04)',
+  'lib/phoneClips.ts':
+    'the phone clip plumbing (PR-13): writes the marker row once its file exists, re-attaches a held clip’s row, and its sweep and sign-out count read which clip FILES a live row still names; it reads no address, title or name',
 };
+
+/**
+ * Import edges the banned-reader walk does not follow, each named with why (PR-14, CUL-3223).
+ * The sync plumbing and the sign-out wipe reach `lib/phoneClips.ts` for the clip FILES' sweep
+ * and wipe, which delete files and hand nothing of a row back; every screen reaches sync, so
+ * without these the vet report and the Signal would "reach" the writers through the wipe. Only
+ * the EDGE is skipped: a banned file importing `lib/phoneClips` itself, or the links module by
+ * any other way, still reds. Each edge must exist, or its exemption is stale.
+ */
+const WIPE_EDGES: readonly (readonly [string, string, string])[] = [
+  ['lib/sync.ts', 'lib/phoneClips.ts', 'the post-pull settle of held clip files (C2)'],
+  ['lib/session.ts', 'lib/phoneClips.ts', 'the sign-out wipe of clip files and its count (T-12, C2)'],
+];
 
 /**
  * The two readers §6 sanctions, by name. Each may import `lib/liveClips` and nothing else of
@@ -134,7 +149,7 @@ function resolve(fromAbs: string, spec: string): string | null {
   return candidates.find((c) => fs.existsSync(c) && fs.statSync(c).isFile()) ?? null;
 }
 
-function closure(entry: string): string[] {
+function closure(entry: string, skip: readonly (readonly [string, string, string])[] = []): string[] {
   const seen = new Set<string>();
   const stack = [entry];
   while (stack.length) {
@@ -143,7 +158,9 @@ function closure(entry: string): string[] {
     seen.add(cur);
     for (const s of specifiers(cur)) {
       const r = resolve(cur, s);
-      if (r && !seen.has(r)) stack.push(r);
+      if (!r || seen.has(r)) continue;
+      if (skip.some(([from, to]) => rel(cur) === from && rel(r) === to)) continue;
+      stack.push(r);
     }
   }
   return [...seen].map(rel);
@@ -187,6 +204,18 @@ describe('event_links readers (spec §6, criterion 6)', () => {
     }
   });
 
+  it('every wipe edge the walk skips is real, and a direct import is never skipped', () => {
+    for (const [from, to] of WIPE_EDGES) {
+      const abs = path.join(ROOT, from);
+      const reached = specifiers(abs).map((s) => resolve(abs, s)).filter((r): r is string => r !== null).map(rel);
+      expect({ from, reaches: reached.includes(to) }).toEqual({ from, reaches: true });
+    }
+    // Non-vacuity: the skip is what turns the report's walk green, so it is doing work...
+    expect(closure(path.join(ROOT, 'lib/pdf.ts')).filter((r) => LINKS_MODULE.test(r)).length).toBeGreaterThan(0);
+    // ...and only for the edge: starting AT the wipe's caller, the walk still finds the writers.
+    expect(closure(path.join(ROOT, 'lib/phoneClips.ts'), WIPE_EDGES)).toContain('lib/eventLinks.ts');
+  });
+
   for (const ban of BANNED) {
     it(`${ban.name} never reaches a clip or a link`, () => {
       const matched = files.map(rel).filter((f) => ban.pattern.test(f));
@@ -194,7 +223,7 @@ describe('event_links readers (spec §6, criterion 6)', () => {
       expect(matched.length).toBeGreaterThan(0);
       for (const f of matched) {
         expect({ file: f, namesTable: TABLE_RE.test(codeOnly(path.join(ROOT, f))) }).toEqual({ file: f, namesTable: false });
-        const leaks = closure(path.join(ROOT, f)).filter((r) => LINKS_MODULE.test(r));
+        const leaks = closure(path.join(ROOT, f), WIPE_EDGES).filter((r) => LINKS_MODULE.test(r));
         expect({ file: f, leaks }).toEqual({ file: f, leaks: [] });
       }
     });
