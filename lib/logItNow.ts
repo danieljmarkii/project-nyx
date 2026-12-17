@@ -120,6 +120,37 @@ export async function attachLogItNow(hold: LogItNowHold, written: WrittenLog): P
 }
 
 /**
+ * How long the log flow waits for the attach before it leaves (CUL-3252). The attach is two
+ * local statements, done in a few ms, so a real write lands inside it and a record opened next
+ * still holds the link. A stalled write must never hold the leave: the completion card can
+ * carry a call-today line, and a late warning is the harm. Team call, Engineer: 250 ms sits
+ * inside the 300 ms the card already waits for the modal, so a quick write adds no visible lag.
+ */
+export const LOG_IT_NOW_WRITE_BOUND_MS = 250;
+
+/**
+ * `attachLogItNow`, waited on for at most `boundMs`. Past the bound it answers `'pending'` and
+ * the write finishes in the background: it still says its own add or not-added line when it
+ * settles, so the owner is never told less. Never throws, never rejects.
+ */
+export function attachLogItNowWithin(
+  hold: LogItNowHold,
+  written: WrittenLog,
+  boundMs: number = LOG_IT_NOW_WRITE_BOUND_MS,
+): Promise<LogItNowOutcome | 'pending'> {
+  // attachLogItNow never throws; were it to, the owner still hears the link went nowhere.
+  const write: Promise<LogItNowOutcome> = attachLogItNow(hold, written).catch(() => {
+    sayLater(LOG_IT_NOW_NOT_ADDED);
+    return 'failed' as const;
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<'pending'>((resolve) => {
+    timer = setTimeout(() => resolve('pending'), boundMs);
+  });
+  return Promise.race([write, bound]).finally(() => clearTimeout(timer));
+}
+
+/**
  * The log flow left with the hold untaken (or stale). When a log was written its card is up, so
  * the line waits it out; a leave without logging raised none, so the line waits for the modal.
  */

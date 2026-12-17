@@ -47,7 +47,7 @@ import { inferDoseVehicleFromFoodType, initialComboDoseAdherence, isVehicleNotFi
 // above), shared with the in-sheet confirm — so log.tsx no longer imports the
 // storage / analysis / signal / sync-event helpers directly for this path.
 import { applyMealTrialFlag } from '../lib/mealTrialFlag';
-import { attachLogItNow, sayLogItNowNotAdded, takeLogItNow, type LogItNowHold } from '../lib/logItNow';
+import { attachLogItNowWithin, sayLogItNowNotAdded, takeLogItNow, type LogItNowHold } from '../lib/logItNow';
 import { fabMixComponents, type FabMix } from '../lib/fabRecentItems';
 import { cardBowlFrom } from '../lib/mixCard';
 import type { ComponentInput } from '../lib/mealComposition';
@@ -1069,12 +1069,15 @@ export default function LogModal() {
     // CUL-3247 — *Log it now*: the link the sheet handed over goes on THIS log, now that it is
     // on disk and before leaving, so a record opened next already holds it. Never throws;
     // a different pet or a type without the section is refused and said inside.
+    // CUL-3252 — waited on for a short bound only: a stalled local write finishes in the
+    // background and never holds the leave or the card (which can carry a call-today line).
     logWroteRef.current = true;
     const logItNow = logItNowRef.current;
     // A stale hold stays in the ref: nothing is attached, and the leave says so.
     if (logItNow && logItNow !== 'stale') {
       logItNowRef.current = null;
-      await attachLogItNow(logItNow, { eventId, petId: pet.id, eventType: selectedType! });
+      // Its answer is not read: past the bound it is 'pending', and the write says its own line.
+      await attachLogItNowWithin(logItNow, { eventId, petId: pet.id, eventType: selectedType! });
     }
 
     // The photo attachment + its per-incident AI read now live in
