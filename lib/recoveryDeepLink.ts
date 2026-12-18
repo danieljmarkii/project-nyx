@@ -46,6 +46,7 @@ import {
 import { readRecoveryRequest, hasLocalProvenance } from './recoveryMarker';
 import { ensureShareBinding } from './sharedLink';
 import { isSignOutWriteFenceUp } from './signOutWriteFence';
+import { currentSignOutEpoch } from './signOutEpoch';
 import {
   parseRecoveryLink,
   classifyExchangeOutcome,
@@ -185,7 +186,10 @@ async function runExchangeAndFinalize(code: string): Promise<void> {
  * while the gate is armed: an armed gate is a reset under way, and the form is the only screen
  * it may show. Only the user the reset was pinned to, and only when the store holds that same
  * user's session. Never while a sign-out's wipe is running, since a token written then would
- * outlive it (the listener's own fence, CUL-3195). Every `null` leaves the extension saying
+ * outlive it (the listener's own fence, CUL-3195), and never once a sign-out has begun since the
+ * reset started completing: the fence is lowered as the wipe's last step, a beat before the
+ * listener nulls the session, so a bind in that beat would outlive the wipe it followed
+ * (rls-privacy-reviewer). Every `null` leaves the extension saying
  * "Open Culprit first", which saves nothing.
  */
 export function shareBindingAfterRecovery(args: {
@@ -193,8 +197,9 @@ export function shareBindingAfterRecovery(args: {
   recoveryUserId: string | null;
   sessionUserId: string | null;
   fenceUp: boolean;
+  signedOutSince: boolean;
 }): string | null {
-  if (args.recoveryInProgress || args.fenceUp) return null;
+  if (args.recoveryInProgress || args.fenceUp || args.signedOutSince) return null;
   if (!args.recoveryUserId || args.sessionUserId !== args.recoveryUserId) return null;
   return args.recoveryUserId;
 }
@@ -210,6 +215,7 @@ export function shareBindingAfterRecovery(args: {
 export async function completeRecovery(): Promise<void> {
   // The pin is read before the release, which clears it.
   const recoveryUserId = useAuthStore.getState().recoveryUserId;
+  const epoch = currentSignOutEpoch();
   await releaseRecoveryGate();
   const st = useAuthStore.getState();
   const userId = shareBindingAfterRecovery({
@@ -217,6 +223,7 @@ export async function completeRecovery(): Promise<void> {
     recoveryUserId,
     sessionUserId: st.session?.user.id ?? null,
     fenceUp: isSignOutWriteFenceUp(),
+    signedOutSince: currentSignOutEpoch() !== epoch,
   });
   if (userId) ensureShareBinding(userId);
 }

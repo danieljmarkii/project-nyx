@@ -10,6 +10,7 @@ import {
 } from './recoveryDeepLink';
 import { ensureShareBinding } from './sharedLink';
 import { raiseSignOutWriteFence, lowerSignOutWriteFence } from './signOutWriteFence';
+import { notifySignedOut } from './signOutEpoch';
 import { useAuthStore } from '../store/authStore';
 import { supabase } from './supabase';
 import { router } from 'expo-router';
@@ -810,14 +811,38 @@ describe('Share to Culprit after a password reset (CUL-3263)', () => {
     expect(mockBind).not.toHaveBeenCalled();
   });
 
+  it('binds nothing when a sign-out began and finished its wipe while the gate was releasing', async () => {
+    // The wipe lowers the fence as its last step, a beat before the listener nulls the session:
+    // the fence is down and the store still says B, so only the epoch tells (rls-privacy-reviewer).
+    haveProvenance();
+    await handleRecoveryDeepLink('nyx:///reset-password?code=abc', { nowMs: NOW });
+    const removeItem = AsyncStorage.removeItem;
+    jest.spyOn(AsyncStorage, 'removeItem').mockImplementationOnce(async (key: string) => {
+      notifySignedOut();
+      raiseSignOutWriteFence();
+      lowerSignOutWriteFence();
+      return removeItem(key);
+    });
+    await completeRecovery();
+    expect(useAuthStore.getState().recoveryInProgress).toBe(false);
+    expect(useAuthStore.getState().session).toBe(B_SESSION);
+    expect(mockBind).not.toHaveBeenCalled();
+  });
+
   it('binds nothing when the store no longer holds the reset user', async () => {
     useAuthStore.setState({ session: A_SESSION, recoveryInProgress: true, recoveryUserId: 'user-b' });
     await completeRecovery();
     expect(mockBind).not.toHaveBeenCalled();
   });
 
-  it('the rule: an armed gate, no pin, another user or the fence each bind nothing', () => {
-    const ok = { recoveryInProgress: false, recoveryUserId: 'user-b', sessionUserId: 'user-b', fenceUp: false };
+  it('the rule: an armed gate, no pin, another user, the fence or a sign-out since each bind nothing', () => {
+    const ok = {
+      recoveryInProgress: false,
+      recoveryUserId: 'user-b',
+      sessionUserId: 'user-b',
+      fenceUp: false,
+      signedOutSince: false,
+    };
     expect(shareBindingAfterRecovery(ok)).toBe('user-b');
     expect(shareBindingAfterRecovery({ ...ok, recoveryInProgress: true })).toBeNull();
     expect(shareBindingAfterRecovery({ ...ok, recoveryUserId: null, sessionUserId: null })).toBeNull();
@@ -825,5 +850,6 @@ describe('Share to Culprit after a password reset (CUL-3263)', () => {
     expect(shareBindingAfterRecovery({ ...ok, sessionUserId: 'user-a' })).toBeNull();
     expect(shareBindingAfterRecovery({ ...ok, sessionUserId: null })).toBeNull();
     expect(shareBindingAfterRecovery({ ...ok, fenceUp: true })).toBeNull();
+    expect(shareBindingAfterRecovery({ ...ok, signedOutSince: true })).toBeNull();
   });
 });
