@@ -53,7 +53,6 @@ jest.mock('expo-clipboard', () => ({
   ClipboardPasteButton: () => null,
 }));
 jest.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
-jest.mock('../../hooks/useLinksOn', () => ({ useLinksOn: () => true }));
 let mockReduced = false;
 jest.mock('../../hooks/useReducedMotion', () => ({ useReducedMotion: () => mockReduced }));
 jest.mock('../motion/RisingSheet', () => {

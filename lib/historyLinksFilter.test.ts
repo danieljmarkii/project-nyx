@@ -1,16 +1,13 @@
 // History's *With a video or link*, the pure half (Links PR-10, CUL-3191; spec
 // docs/nyx-links-requirements.md §2.3 (B), criterion 12; the History v2 spec's row table, v1.18).
 //
-// Three claims, each driven through the shipped function (C-34):
-//   1. THE ROW. Show only gains *With a video or link* under *Photos, notes and links*, counting
-//      LOGS, only while `links` is on (or it is the filter on screen).
+// Two claims, each driven through the shipped function (C-34):
+//   1. THE ROW. Show gains *With a video or link* under *Photos, notes and links*, counting
+//      LOGS.
 //   2. THE FOLD. A meal carrying a live clip or link never folds into a run, and carries the
-//      mark; History hands the fact over only with the flag on.
-//   3. THE FLAG-OFF DIFFERENTIAL (C-36). With `links` off, the sheet, the pill, the captions
-//      and every node equal what the code produces with the feature ABSENT: the facts' link
-//      field stripped and the flag argument never passed. Not a flag-on/off diff, which would
-//      be green over an ungated row. Each equality has a non-vacuity floor: the same input with
-//      the flag on differs.
+//      mark.
+// The third, the flag-off differential (C-36), retired with the `links` flag at go-live
+// (CUL-3265): Links is on for every account, so there is no off left to prove.
 //
 // Instants are built from LOCAL components (B-514).
 
@@ -23,7 +20,6 @@ jest.mock('./sync', () => ({
 
 import {
   LINKS_SECTION,
-  RECORD_HOLDS_SECTION,
   WITH_LINK_LABEL,
   pinnedRowViewOf,
   searchInFilterMissOf,
@@ -94,8 +90,6 @@ const facts = (rows: readonly PopulationRow[]) =>
   buildDayFacts({ rows, lookDays: [], range: RANGE, freeFedSpans: [], regimens: [] });
 
 const RECORD = facts(POP);
-/** The feature's absence: no row carries the link field at all. */
-const RECORD_ABSENT = facts(POP.map(({ hasLink: _hasLink, ...r }) => r));
 
 const WINDOW_FACTS: WindowFacts = { petId: PET, today: TODAY, firstRecordDay: START, trial: null, sinceVisit: null };
 const DATES = historyDateFormatFor(TODAY);
@@ -117,12 +111,9 @@ function typeInput(over: Partial<TypeSheetInput> = {}): TypeSheetInput {
 const labels = <T>(rows: readonly SheetRow<T>[]) => rows.map((r) => r.label);
 const rowNamed = <T>(rows: readonly SheetRow<T>[], label: string) => rows.find((r) => r.label === label);
 
-// The legacy facts' counts carry `linked: 0`, which the row never reads with the flag off.
-const absentCounts = typeSheetCountsOf(RECORD_ABSENT);
-
 describe('1. the row: With a video or link, counting logs (criterion 12)', () => {
   it('with links on, sits after With a note under Photos, notes and links, counting logs', () => {
-    const rows = typeSheetRows(typeInput({ linksOn: true }));
+    const rows = typeSheetRows(typeInput());
     const at = labels(rows).indexOf(WITH_LINK_LABEL);
     expect(labels(rows).slice(at - 2, at + 1)).toEqual(['Photographed', 'With a note', WITH_LINK_LABEL]);
     expect(rowNamed(rows, 'Photographed')?.section).toBe(LINKS_SECTION);
@@ -133,25 +124,14 @@ describe('1. the row: With a video or link, counting logs (criterion 12)', () =>
 
   it('the count is the filter\'s total over the window, the same sum the pill reads', () => {
     expect(windowTotalOf(RECORD, { kind: 'linked' })).toEqual({ count: 3, days: 3 });
-    const view = pinnedRowViewOf(pinnedInput({ filter: { kind: 'linked' }, linksOn: true }));
+    const view = pinnedRowViewOf(pinnedInput({ filter: { kind: 'linked' } }));
     expect(view.typePill).toMatchObject({ label: WITH_LINK_LABEL, count: '3' });
     expect(rowNamed(view.typeRows, WITH_LINK_LABEL)?.count).toBe('3');
   });
 
-  it('with links off, no row, and the heading is Photos and notes', () => {
-    const rows = typeSheetRows(typeInput({ linksOn: false }));
-    expect(labels(rows)).not.toContain(WITH_LINK_LABEL);
-    expect(rowNamed(rows, 'Photographed')?.section).toBe(RECORD_HOLDS_SECTION);
-  });
-
-  it('the filter on screen stays listed with the flag off, so it can be seen and undone', () => {
-    const rows = typeSheetRows(typeInput({ linksOn: false, current: { kind: 'linked' } }));
-    expect(labels(rows)).toContain(WITH_LINK_LABEL);
-  });
-
   it('no number while a search is open or before the read answers (C-12)', () => {
-    expect(rowNamed(typeSheetRows(typeInput({ linksOn: true, showCounts: false })), WITH_LINK_LABEL)?.count).toBeNull();
-    expect(rowNamed(typeSheetRows(typeInput({ linksOn: true, counts: null })), WITH_LINK_LABEL)?.count).toBeNull();
+    expect(rowNamed(typeSheetRows(typeInput({ showCounts: false })), WITH_LINK_LABEL)?.count).toBeNull();
+    expect(rowNamed(typeSheetRows(typeInput({ counts: null })), WITH_LINK_LABEL)?.count).toBeNull();
   });
 
   it('its words: a caption, a noun, an absence and a search miss, none of them a count of items', () => {
@@ -214,7 +194,7 @@ const eventNode = (nodes: readonly DayNode[], id: string) =>
 
 describe('2. a linked meal never folds (ruling H; History spec v1.18)', () => {
   it('with links on, the linked meal stands on its own row beside the run, with its mark', () => {
-    const nodes = nodesOf(SATURDAY, { ...READS, linksOn: true });
+    const nodes = nodesOf(SATURDAY, { ...READS });
     expect(shapeOf(nodes)).toEqual(['run(m1,m2,m3)', 'm4', 'c1']);
     expect(eventNode(nodes, 'm4').link).toBe(true);
     expect(eventNode(nodes, 'c1').link).toBe(true);
@@ -222,7 +202,7 @@ describe('2. a linked meal never folds (ruling H; History spec v1.18)', () => {
   });
 
   it('the mark is spoken as a yes, never a number', () => {
-    const nodes = nodesOf(SATURDAY, { ...READS, linksOn: true });
+    const nodes = nodesOf(SATURDAY, { ...READS });
     expect(eventRowLabel(eventNode(nodes, 'c1'))).toContain(`, ${LINKED_LABEL},`);
     expect(eventRowLabel(eventNode(nodes, 'c1'))).not.toMatch(/\d+ (videos?|links?)/);
   });
@@ -235,7 +215,7 @@ describe('2. a linked meal never folds (ruling H; History spec v1.18)', () => {
       histRow('c', 'meal', 10, 0, PR),
       histRow('d', 'meal', 11, 0, PR),
     ];
-    expect(shapeOf(nodesOf(rows, { ...READS, linksOn: true }))).toEqual(['run(a,b)', 'x', 'run(c,d)']);
+    expect(shapeOf(nodesOf(rows, { ...READS }))).toEqual(['run(a,b)', 'x', 'run(c,d)']);
   });
 
   it('rule B\'s predicate: a linked node is never compactable, whatever else it is', () => {
@@ -255,10 +235,9 @@ describe('2. a linked meal never folds (ruling H; History spec v1.18)', () => {
   });
 });
 
-// ── 3. The flag-off differential ────────────────────────────────────────────────
-
-/** The feature absent: rows without the field, reads without the flag. */
-const SATURDAY_ABSENT = SATURDAY.map(({ has_link: _hasLink, ...r }) => r as HistoryRow);
+// ── The pinned row's input ─────────────────────────────────────────────────────
+// Section 3, the flag-off differential (C-36), retired with the `links` flag at go-live
+// (CUL-3265): Links is on for every account, so there is no off to compare with absence.
 
 const ANSWER: PinnedRecordData = {
   petId: PET,
@@ -268,7 +247,6 @@ const ANSWER: PinnedRecordData = {
   courses: [],
   notReadDays: new Map(),
 };
-const ANSWER_ABSENT: PinnedRecordData = { ...ANSWER, recordDays: RECORD_ABSENT };
 
 function pinnedInput(over: Partial<PinnedRowInput> = {}): PinnedRowInput {
   return {
@@ -282,43 +260,6 @@ function pinnedInput(over: Partial<PinnedRowInput> = {}): PinnedRowInput {
     ...over,
   };
 }
-
-describe('3. flag off equals the feature\'s absence (C-36)', () => {
-  const FILTERS: HistoryFilter[] = [
-    { kind: 'all' },
-    { kind: 'symptoms' },
-    { kind: 'type', type: 'meal' },
-    { kind: 'photographed' },
-    { kind: 'noted' },
-  ];
-
-  it('the type sheet: off equals absent; on differs (the floor)', () => {
-    const off = typeSheetRows(typeInput({ linksOn: false }));
-    const absent = typeSheetRows({ ...typeInput({ counts: absentCounts }) });
-    expect(off).toEqual(absent);
-    expect(typeSheetRows(typeInput({ linksOn: true }))).not.toEqual(absent);
-  });
-
-  it('the whole pinned row, under every pre-existing filter and with a search open', () => {
-    for (const filter of FILTERS) {
-      for (const search of [null, 'kibble']) {
-        const off = pinnedRowViewOf(pinnedInput({ filter, search, linksOn: false }));
-        const absent = pinnedRowViewOf(pinnedInput({ filter, search, record: ANSWER_ABSENT }));
-        expect({ filter, search, view: off }).toEqual({ filter, search, view: absent });
-      }
-    }
-    expect(pinnedRowViewOf(pinnedInput({ linksOn: true }))).not.toEqual(pinnedRowViewOf(pinnedInput({ record: ANSWER_ABSENT })));
-  });
-
-  it('the day\'s nodes: off equals absent, with no mark field and the old run; on differs', () => {
-    const off = nodesOf(SATURDAY, { ...READS, linksOn: false });
-    const absent = nodesOf(SATURDAY_ABSENT, READS);
-    expect(off).toEqual(absent);
-    expect(shapeOf(off)).toEqual(['run(m1,m2,m3,m4)', 'c1']);
-    expect(off.every((n) => n.kind !== 'event' || !('link' in n))).toBe(true);
-    expect(nodesOf(SATURDAY, { ...READS, linksOn: true })).not.toEqual(absent);
-  });
-});
 
 // ── The reader's own rule (spec §6, GAP-17) ─────────────────────────────────────
 // Until Links PR-04's reader guard lands and names this file, the rule it will hold is held

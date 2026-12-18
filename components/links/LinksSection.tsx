@@ -1,10 +1,9 @@
 // The record's *Videos and links* section (Links PR-04, CUL-3182; spec
 // docs/nyx-links-requirements.md §2.1, §3.2, §5; mock round 5 §01, §03, §04).
 //
-// THE GATE IS `LinksSlot`. With the `links` flag off it renders null and mounts nothing
-// beneath it, so no clipboard call, no fetch, no AppState listener and no `event_links`
-// read runs (criterion 8; `app/event/linksFlagOff.test.tsx` proves the zero). Every side effect
-// of the feature lives under `LinksSection`, never in the screen that holds the slot.
+// THE SLOT IS `LinksSlot`. The `links` flag that gated it was removed at go-live (CUL-3265),
+// so it mounts the section for every account. Every side effect of the feature still lives
+// under `LinksSection`, never in the screen that holds the slot.
 //
 // WHAT IT DOES
 //   • Reads the log's live items through `lib/liveClips.ts`, the one predicate (GAP-18).
@@ -33,7 +32,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Linking, Platform, Pressable, StyleSheet, View, type HostInstance } from 'react-native';
 
 import { colorRoles, textStyles, theme } from '../../constants/theme';
-import { useLinksOn } from '../../hooks/useLinksOn';
 import { focusAccessibility } from '../../lib/a11yFocus';
 import { clipDisplayName } from '../../lib/clipName';
 import { clipFilesHere, clipPlaceOf, readThisHolderId, type ClipFilesHere } from '../../lib/clipWhere';
@@ -123,10 +121,8 @@ export interface LinksSectionProps {
   watchRecord: (onMoved: () => void) => () => void;
 }
 
-/** The flag gate. Off: nothing below it mounts, so nothing below it runs. */
+/** The record's slot for the section. Links is on for every account since go-live (CUL-3265). */
 export function LinksSlot(props: LinksSectionProps) {
-  const on = useLinksOn();
-  if (!on) return null;
   return <LinksSection {...props} />;
 }
 

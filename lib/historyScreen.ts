@@ -285,9 +285,6 @@ export interface HistoryReads {
   working: ReadonlySet<string>;
   /** The owner turned photo reading off (`usePhotoReadingOff`, CUL-1174). Absent ⇒ on. */
   readingOff?: boolean;
-  /** `links` is on for the caller (Links PR-10): a row's `has_link` becomes its mark and
-   *  breaks a run. Absent ⇒ off, and every node is exactly what it was. */
-  linksOn?: boolean;
 }
 
 /**
@@ -350,9 +347,9 @@ export function historyNodesByDay(args: {
             .filter((r) => r.has_photo && (!mayCarryRead(r.event_type) || reads.answered.has(r.id)))
             .map((r) => r.id),
         ),
-        ...(reads.linksOn === true
-          ? { linked: new Set(rows.filter((r) => r.has_link === true).map((r) => r.id)) }
-          : {}),
+        // A row's `has_link` is its mark and breaks a run (Links PR-10; on for every account
+        // since go-live, CUL-3265).
+        linked: new Set(rows.filter((r) => r.has_link === true).map((r) => r.id)),
         analysis: reads.analysis,
         working: reads.working,
         readingOff: reads.readingOff,

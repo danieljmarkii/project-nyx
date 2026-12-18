@@ -80,8 +80,12 @@ export type AppConfigKey = keyof AppConfigValues;
 // `signal_design_v2` above, the 2026-08 uplift. The Home Screen widget's `widget_enabled`
 // (migration 054) graduated at 1.2.0 (CUL-1842, D8): every signed-in account publishes
 // its real data, and the local beta opt-in retired with it. Its row is retired by the PM
-// once this client is the installed build; it was never read server-side. None of the ten
-// belongs in this client-side union any more.
+// once this client is the installed build; it was never read server-side. Links' `links`
+// (migration 132, CUL-3189) went live in code (CUL-3265): the record's section, the add
+// sheet, Home's copied-link offer, the food link, the visit block and History's link row
+// and mark render for every account. Its row stays until CUL-3226 retires it once this
+// client is the installed build; it was never read server-side. None of the eleven belongs
+// in this client-side union any more.
 //
 // `engines_v3_en14` (Engines v3 PR-36, CUL-1419) is EN-14's client half: "I've called" on a
 // call-tier read, the call record in Vet visits and History, the follow-up and its
@@ -126,11 +130,6 @@ export const ALLOWLIST_FLAG_KEYS = [
   // (spec §9); the server resolves the same row for every request (summarize-visit's gate).
   // With it off no row, no card and no request: acceptance 7.
   'visit_summary',
-  // CUL-3189 Links (spec docs/nyx-links-requirements.md, T-7). Seeded off with an empty
-  // allowlist by migration 132. Gates the DOORS only (the food link on the food screen
-  // first); the data is pulled, kept and scrubbed whatever it says. With it off no screen
-  // draws a link and no clipboard call, fetch or link write runs (criterion 8).
-  'links',
 ] as const;
 export type AllowlistFlagKey = (typeof ALLOWLIST_FLAG_KEYS)[number];
 
@@ -153,7 +152,6 @@ export const ALLOWLIST_FLAGS_UNSET: AllowlistFlagValues = {
   report_document_v2: undefined,
   vet_contacts_enabled: undefined,
   visit_summary: undefined,
-  links: undefined,
 };
 
 // The pure primitive. `userId` is the signed-in caller's uid (null when unknown /

@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { ActionSheetIOS, Alert, Linking, Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { MoreHorizontal } from 'lucide-react-native';
 import { theme } from '../../constants/theme';
-import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { clipDisplayName } from '../../lib/clipName';
 import { clipFilesHere, clipPlaceOf, readThisHolderId } from '../../lib/clipWhere';
 import { CLIP_GONE_LINE } from '../../lib/clipPlace';
@@ -30,9 +29,7 @@ import { ThemedText } from '../ui/ThemedText';
 // the one membership rule (`lib/visitClips.ts`) admits, so an owner in the exam room gets
 // to a video in one tap.
 //
-// FLAG OFF, NOTHING RUNS (criterion 8). The flag is read before anything else; with it off
-// the block renders null and never reads the table. The `links` flag gates the doors, never
-// the data (GAP-16).
+// ON FOR EVERY ACCOUNT. The `links` flag that gated it was removed at go-live (CUL-3265).
 //
 // ABSENT WHEN EMPTY, AND WHEN THE READ HAS NOT ANSWERED. Never an empty state (§2.3), and a
 // failed read draws nothing rather than a list that may be missing a clip: the block adds to
@@ -65,13 +62,7 @@ export interface ToShowTheVetBlockProps {
   refreshKey?: number;
 }
 
-export function ToShowTheVetBlock(props: ToShowTheVetBlockProps) {
-  const on = useAllowlistFlag('links');
-  if (!on) return null;
-  return <ToShowTheVetBlockOn {...props} />;
-}
-
-function ToShowTheVetBlockOn({ petId, onOpenLog, onOpenAll, refreshKey = 0 }: ToShowTheVetBlockProps) {
+export function ToShowTheVetBlock({ petId, onOpenLog, onOpenAll, refreshKey = 0 }: ToShowTheVetBlockProps) {
   const [read, setRead] = useState<VisitClipsRead | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [holderId, setHolderId] = useState<string | null>(null);

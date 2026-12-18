@@ -1351,8 +1351,8 @@ export default function EventDetailScreen() {
           ) : null}
 
           {/* Links PR-04 (CUL-3182, spec §2.1): Videos and links, under the read and its answers
-              and above Notes on a symptom or Other; between Intake and Notes on a meal. The slot
-              holds the flag gate: with `links` off it mounts nothing and runs nothing. */}
+              and above Notes on a symptom or Other; between Intake and Notes on a meal. On for
+              every account since go-live (CUL-3265). */}
           {showsLinksSection(event.event_type) ? (
             <LinksSlot
               eventId={event.id}

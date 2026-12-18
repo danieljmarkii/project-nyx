@@ -6,8 +6,8 @@ import { router } from 'expo-router';
 
 // Links PR-08 (CUL-3189), criterion 13 on the food screen: a food holds at most one
 // link, it opens exactly as pasted, and Remove and Replace can each be undone while the
-// food is open. And criterion 8: with `links` off the screen is the screen without the
-// feature (the C-36 differential), and no clipboard call, read or link write runs.
+// food is open. Criterion 8's flag-off differential (C-36) retired at go-live (CUL-3265):
+// Links is on for every account, so the section always draws.
 
 const ADDRESS = 'https://harborkitchen.com/pate?utm_source=newsletter#feeding';
 const T0 = '2026-12-01T10:00:00+00:00';
@@ -43,8 +43,6 @@ const WITH_LINK = {
 };
 
 let mockRow: Record<string, unknown> = foodRow();
-let mockLinksOn = false;
-let mockStubSection = false;
 // What the next guarded link write matches: 1 row, or none (another phone moved it).
 let mockLinkWriteMatches = true;
 let mockLinkWriteFails = false;
@@ -97,18 +95,6 @@ const mockReadLinkPreview = jest.fn(async (_address: string) => ({
 jest.mock('../../lib/linkPreview', () => ({
   readLinkPreview: (address: string) => mockReadLinkPreview(address),
 }));
-jest.mock('../../hooks/useAppConfig', () => ({
-  useAllowlistFlag: (key: string) => key === 'links' && mockLinksOn,
-}));
-// The section's one namespace, stubbed to nothing on demand: the feature's absence.
-jest.mock('../../components/food/FoodLinkSection', () => {
-  const React = require('react');
-  const actual = jest.requireActual('../../components/food/FoodLinkSection');
-  return {
-    ...actual,
-    FoodLinkSection: (props: object) => (mockStubSection ? null : React.createElement(actual.FoodLinkSection, props)),
-  };
-});
 jest.mock('../../lib/supabase', () => ({
   supabase: {
     from: () => ({
@@ -185,8 +171,6 @@ async function paste(view: ReturnType<typeof render>, address: string) {
 
 beforeEach(() => {
   mockRow = foodRow();
-  mockLinksOn = false;
-  mockStubSection = false;
   mockLinkWriteMatches = true;
   mockLinkWriteFails = false;
   mockFieldWriteFails = false;
@@ -203,53 +187,7 @@ beforeEach(() => {
 });
 afterAll(() => { alert.mockRestore(); sheet.mockRestore(); openURL.mockRestore(); });
 
-describe('links off: the food screen without the feature (criterion 8)', () => {
-  it('equals the screen with the food link namespace stubbed out, over a non-vacuous floor', async () => {
-    mockRow = foodRow(WITH_LINK);
-    const off = await open();
-    const offTree = JSON.stringify(off.toJSON());
-    off.unmount();
-
-    mockLinksOn = true;
-    mockStubSection = true;
-    const absent = await open();
-    const absentTree = JSON.stringify(absent.toJSON());
-    absent.unmount();
-
-    mockStubSection = false;
-    const on = await open();
-    // The floor: on, the feature draws something the stub removes, so equality below is not vacuous.
-    expect(on.getByTestId('food-link-section')).toBeTruthy();
-    expect(JSON.stringify(on.toJSON())).not.toEqual(absentTree);
-    on.unmount();
-
-    expect(offTree).toEqual(absentTree);
-  });
-
-  it('draws no section, and runs no clipboard call, read or fetch, over a stored link that would answer', async () => {
-    mockRow = foodRow(WITH_LINK);
-    const view = await open();
-    expect(view.queryByTestId('food-link-section')).toBeNull();
-    expect(view.queryByText('Paste a link')).toBeNull();
-    Object.values(mockClipboard).forEach((f) => expect(f).not.toHaveBeenCalled());
-    expect(mockReadLinkPreview).not.toHaveBeenCalled();
-    expect(fetchSpy).not.toHaveBeenCalled();
-  });
-
-  it('Save writes no link column', async () => {
-    mockRow = foodRow(WITH_LINK);
-    const view = await open();
-    fireEvent.changeText(view.getByDisplayValue('Harbor Kitchen'), 'Harbor Kitchen Co');
-    await save(view);
-    expect(mockUpdates).toHaveLength(1);
-    expect(linkWrites()).toEqual([]);
-    expect(router.back).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('links on: one link, opened as pasted, Remove and Replace undoable (criterion 13)', () => {
-  beforeEach(() => { mockLinksOn = true; });
-
+describe('one link, opened as pasted, Remove and Replace undoable (criterion 13)', () => {
   it('adds a link in the form, reads its preview once, and Save writes all five, guarded on none', async () => {
     const view = await open();
     expect(view.queryByTestId('food-link-row')).toBeNull();

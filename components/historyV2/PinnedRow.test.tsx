@@ -327,7 +327,7 @@ describe('the type sheet (§3.8)', () => {
     expect(view.getByLabelText('Cetirizine HCl, Jul 1 – Sep 5, 2 not given in full, 3 logged')).toBeTruthy();
     expect(view.getByLabelText('Photographed, 1 not read, 2 logged')).toBeTruthy();
     expect(view.getByLabelText('Noticed').props.accessibilityState).toMatchObject({ selected: false });
-    expect(view.getByText('Photos and notes')).toBeTruthy();
+    expect(view.getByText('Photos, notes and links')).toBeTruthy();
     expect(view.getByText('The daily look')).toBeTruthy();
   });
 

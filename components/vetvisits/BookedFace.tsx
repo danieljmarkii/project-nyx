@@ -84,7 +84,7 @@ export interface BookedFaceProps {
   /** The system's Settings, the one door out of a denied permission. */
   onOpenSystemSettings: () => void;
   onOpenRundown: () => void;
-  /** *To show the vet* (Links PR-09, CUL-3190), under *To raise*; it draws nothing when empty or flagged off. */
+  /** *To show the vet* (Links PR-09, CUL-3190), under *To raise*; it draws nothing when empty. */
   showVet?: ReactNode;
   /** *Reports for this visit*, drawn by the host's reader; absent when nothing is filed. */
   reports?: ReactNode;

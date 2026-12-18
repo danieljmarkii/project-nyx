@@ -43,8 +43,6 @@ jest.mock('expo-clipboard', () => ({
 
 jest.mock('expo-router', () => ({ useFocusEffect: () => undefined }));
 
-let mockFlag = true;
-jest.mock('../../hooks/useLinksOn', () => ({ useLinksOn: () => mockFlag }));
 
 // The sheets present through a Modal; render their content in place.
 jest.mock('../motion/RisingSheet', () => {
@@ -91,7 +89,6 @@ function never<T>(): Promise<T> {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockFlag = true;
   mockRead.mockResolvedValue([]);
   mockStartRead.mockImplementation((address: string) => ({ address, epoch: 0, result: never() }));
   mockApply.mockReturnValue(never());

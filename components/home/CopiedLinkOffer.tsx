@@ -1,10 +1,10 @@
 // The copied link, offered on Home (Links PR-15, CUL-3224; spec
 // docs/nyx-links-requirements.md §3.3, criterion 15, ruling D-V2; mock round 5 §05 frame 1).
 //
-// THE GATE IS `CopiedLinkOfferSlot`. With the `links` flag off it renders null and mounts
-// nothing beneath it, so no clipboard call and no AppState listener runs
-// (`components/home/CopiedLinkOffer.test.tsx` proves the zero over a clipboard that would
-// answer yes). iOS 16 and later only (`isPasteButtonAvailable`, a constant, not a call).
+// THE GATE IS `CopiedLinkOfferSlot`: iOS 16 and later only (`isPasteButtonAvailable`, a
+// constant, not a call). Without a paste button it renders null and mounts nothing beneath
+// it, so no clipboard call and no AppState listener runs. The `links` flag that also gated it
+// was removed at go-live (CUL-3265): Links is on for every account.
 //
 // WHAT IT KNOWS. Only whether the clipboard holds a URL (`hasUrlAsync`, which raises no
 // alert). It shows no host and no address and stores nothing about the clipboard. The
@@ -25,7 +25,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { colorRoles, textStyles, theme } from '../../constants/theme';
-import { useLinksOn } from '../../hooks/useLinksOn';
 import { pastedLinkOfferAway, sendPastedLinkOfferAway, watchPastedLinkOfferReturn } from '../../lib/copiedLinkOffer';
 import { holdPastedLink } from '../../lib/pastedLink';
 import { HomeCard } from '../surfaces/home/HomeCard';
@@ -35,10 +34,9 @@ export const OFFER_TITLE = 'Add the link you copied?';
 export const OFFER_DETAIL = 'You’ll pick the log next';
 export const ADD_LINK_ROUTE = '/add-link';
 
-/** The flag gate. Off, or no paste button on this phone: nothing below it mounts. */
+/** No paste button on this phone: nothing below it mounts. Links is on for every account since go-live (CUL-3265). */
 export function CopiedLinkOfferSlot() {
-  const on = useLinksOn();
-  if (!on || Platform.OS !== 'ios' || !Clipboard.isPasteButtonAvailable) return null;
+  if (Platform.OS !== 'ios' || !Clipboard.isPasteButtonAvailable) return null;
   return <CopiedLinkOffer />;
 }
 

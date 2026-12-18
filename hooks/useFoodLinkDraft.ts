@@ -32,7 +32,7 @@ export interface FoodLinkDraftHandle {
 /**
  * The food link's draft for the food screen (P2 A: saved by the form's Save).
  * Makes no request and no clipboard call of its own: the only request is the
- * preview read `add` starts, and only the flag-gated section can call `add`.
+ * preview read `add` starts, and only the food link section calls `add`.
  */
 export function useFoodLinkDraft(): FoodLinkDraftHandle {
   const [draft, setDraftState] = useState<FoodLinkDraft>(() => draftFromSaved(null));

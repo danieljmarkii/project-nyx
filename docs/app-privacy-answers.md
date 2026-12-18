@@ -80,7 +80,7 @@ For each collected type: **Linked = Yes**, **Tracking = No**, **Purpose = App Fu
 | Browsing History | No | Not an app-web-browser; nothing tracked. |
 | Search History | No | In-app food/list search is a **local filter**, not stored or transmitted as history. |
 | **Identifiers** → User ID | **YES** | The Supabase account UUID that keys every row. §4.5 |
-| **Identifiers** → Device ID | **No** | No IDFA/IDFV/device ID read or sent; no push token (local notifications only). |
+| **Identifiers** → Device ID | **No** *(PM ruling pending, §5.7)* | No IDFA/IDFV read or sent; no push token (local notifications only). Links' per-install `holder_id` may count: §5.7 recommends Yes. |
 | Purchases → Purchase History | No | No IAP live in v1 (paywall off). |
 | **Usage Data** → Product Interaction | **YES** *(recommended)* | The `ai_usage` fair-use counter (per-account AI-feature call counts). **Judgment call §5.2** — disclosed to match the policy's "Usage metering" section. |
 | Usage Data → Advertising Data | No | No ads anywhere. |
@@ -160,6 +160,17 @@ The `ask` Edge Function can send a typed question + retrieved record context to 
 The summary (spec `docs/nyx-vet-report-v2-requirements.md` §9) sends Anthropic the **computed facts the report already prints**: pet name and species, the report's dates, the band and record lines with their counts and dates, the trial line. The gate (`supabase/functions/_shared/reportSummaryGate.ts`) refuses unless **both** `ai_boundary` and `report_summary` say yes, and its payload allowlist refuses the fields that hold notes, questions for the vet, quotes, owner, vet or clinic identity, and photos. Names do cross by design: the pet's name and the food, medicine and trial-protein names in the record lines (the policy paragraph says so). Everything it sends is already-disclosed **Other User Content** (§4.4) processed for **App Functionality**, so it adds **no label entry**. It does add a **policy §3 paragraph** ("Vet report summary"), written now so the policy names the use before `report_ai_lead` reaches anyone (spec §9.3).
 - **Before the flag reaches anyone:** the summary pipeline makes the paragraph's promises true (stored on the saved report and deleted with it and with the account; the checker runs on Anthropic; the call site checks the final payload), the paragraph is published (culprit-web) with its withdrawal sentence (CUL-2447: new summaries stop; an unsent draft's summary is removed when that report is next prepared or sent; a sent copy is unchanged), and §1's usage-metering list names the summary (that sentence is left to land after #1184, which rewrites it).
 
+### 5.7 Links: videos and links on a log or a food (CUL-3265, 2026-12-18)
+Checked against the flows in `docs/nyx-links-requirements.md` §4, §6, §7 and the code (`lib/linkPreview.ts`, `lib/phoneClips.ts`, `lib/clipWhere.ts`, migrations 132 and 133).
+- **A pasted or shared link** (address, the owner's name for it, the page's title and site name) is stored with the account (`event_links`, `food_items.link_*`): **Other User Content** (§4.4), already checked. **Browsing History stays No:** it is an address the owner chose to add to a log, not a record of pages viewed, and the app keeps no history of what was opened.
+- **A phone video** never leaves the phone and is excluded from the iCloud backup. Its synced marker (length, device kind such as "iPhone", never the device's name) is **Other User Content**. **Photos or Videos** already covers photos and is not changed by a video that is never collected.
+- **The preview request** goes from the phone straight to the link's site (no cookies, a generic user agent, never through a Culprit server). Nothing about it is collected by us, so it adds no label entry; the policy (§1, "The preview request") says the site sees the phone's network address.
+- **The holder id is the one open question.** A device-clip row carries `holder_id`: a random v4 id made once per install and account (keychain, `lib/phoneClips.ts`), synced, linked to the account, and used only so another phone can say *On your other iPhone*. It is not IDFA or IDFV and is not derived from the device, but Apple's **Identifiers → Device ID** reads "the device's advertising identifier, or other device-level ID".
+  - **Deciding:** whether the label gains **Device ID** (Linked, App Functionality, No tracking).
+  - **Options:** (A, recommended) disclose it: a per-install id that leaves the phone linked to the account is the conservative reading, it costs one label row, and it cannot be the "label discloses less than the app does" rejection; (B) leave Device ID at No, on the reading that an account-scoped random id that resets on an account switch is part of the User Content row, not a device-level id.
+  - **Consequence:** A changes §3's Device ID row, §7's click-path (seven types) and §10's sentence; B changes nothing here and rests on the reading above if a reviewer asks. The policy already describes the code either way (§1, "Videos from your phone stay on your phone").
+  - Until the PM rules, §3 and §7 below are unchanged (six types).
+
 ---
 
 ## 6. Policy cross-check — every answer traces to the policy (no mismatch)
@@ -172,6 +183,7 @@ The summary (spec `docs/nyx-vet-report-v2-requirements.md` §9) sends Anthropic 
 | User ID collected; per-account RLS | §4 "row-level security"; §10 Security | ✅ |
 | Product Interaction (usage metering) collected, internal only, never shared | §1 "Usage metering … never shared, never used for any other purpose" | ✅ |
 | Vet report AI summary: computed report facts to Anthropic, own consent, no owner words or photos; no new label type | §3 "Vet report summary (separate permission)" | ✅ (§1's metering list gains the summary after #1184 lands; flag is off) |
+| Links: link addresses and video markers are Other User Content; videos never leave the phone; the preview request goes phone to site | §1 "Videos and links"; §3 "never sent to Anthropic"; §6, §7 | ✅ (Device ID: §5.7, pending) |
 | **No** Location (EXIF stripped; no location API) | §1 "We do not collect … location"; §3 metadata stripped | ✅ |
 | **No** tracking / ads / data brokers / model training | §1 "No advertising identifiers…"; §2 "We do not sell your data"; §3 "not used to train" | ✅ |
 | **No** Diagnostics SDK (crash/perf); version+OS only via user's `mailto:` | §1 "No analytics or behavioral tracking SDKs, and no crash-reporting SDKs"; §2 Support | ✅ |
@@ -222,6 +234,7 @@ Neither links Culprit's data with third-party data for advertising, and neither 
 - [ ] **Transcribe §7 into ASC** (App Privacy section) when ready — the six checks + identical purpose/linked/tracking answers.
 - [ ] **Before submission (policy, not label):** fill the two policy placeholders — Operator legal name and email-provider name (§4) — so the hosted privacy policy the label links to is complete (guide step 3 / B-229).
 - [ ] **Watch-item, not a v1 blocker:** if **Ask** is turned on for real users (flip `ask_enabled`), re-run this sheet and add Ask to **policy §3** before it goes live (§5.5).
+- [ ] **Rule §5.7 (Links' holder id → Device ID)** before entering the label for the store version that describes Links. Recommended: A, disclose it.
 - [ ] After entering it in ASC, confirm step 14: `Guide step 14 complete: nutrition label entered in ASC.`
 
 ---
