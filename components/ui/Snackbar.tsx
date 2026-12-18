@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { View, StyleSheet, TouchableOpacity, Animated } from 'react-native';
+import { AccessibilityInfo, View, StyleSheet, TouchableOpacity, Animated, Platform } from 'react-native';
 import { colorRoles, shadows, theme } from '../../constants/theme';
-import { useSnackbarStore } from '../../store/snackbarStore';
+import { setSnackbarAssistive, useSnackbarStore } from '../../store/snackbarStore';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 import { COMPLETION_MOTION, EASE } from '../motion/completionMotion';
@@ -14,6 +14,7 @@ import { COMPLETION_MOTION, EASE } from '../motion/completionMotion';
 import { TAB_HEIGHT } from '../nav/NyxTabBar';
 import { ThemedText } from './ThemedText';
 import { useTransientSeat } from './transientSeat';
+import { spokenLine } from '../../lib/spokenLine';
 
 // Root-mounted snackbar overlay (B-005 PR 2). Store-driven (snackbarStore) so it
 // survives the dismissal of whatever modal armed it — the food-detail "Remove
@@ -92,13 +93,16 @@ export function Snackbar() {
 
   useEffect(() => () => live.current?.stop(), []);
 
+  useAssistiveTechToBar();
+
   // Every show is spoken (CUL-1709, C-44). The message carries an Android live region
   // and this is its iOS half, handed the same string. The key is the store's reveal count
   // (`shown`), not the words and not the payload: a second "Removed from your library" over
   // the first is a new confirmation the string alone cannot see, and a line said again after
   // a completion card is the same payload revealed again (CUL-3261). `runAction` and the
   // dwell's hide keep the count, so a dismissal never re-speaks.
-  useLiveRegionAnnouncement(visible && payload ? payload.message : null, String(shown));
+  const said = payload ? snackbarSpokenLine(payload.message, payload.actionLabel, !!payload.onAction) : null;
+  useLiveRegionAnnouncement(visible ? said : null, String(shown));
 
   // Keep the last payload mounted through the dismiss fade (the store preserves it
   // on hide). Nothing to render before the first show.
@@ -117,7 +121,12 @@ export function Snackbar() {
     >
       {/* Keyed by the show so a repeat of the same words is a new node TalkBack hears. */}
       <View style={styles.card} key={shown}>
-        <ThemedText style={styles.message} numberOfLines={2} accessibilityLiveRegion="polite">
+        <ThemedText
+          style={styles.message}
+          numberOfLines={2}
+          accessibilityLiveRegion="polite"
+          accessibilityLabel={said ?? undefined}
+        >
           {payload.message}
         </ThemedText>
         {hasAction && (
@@ -134,6 +143,57 @@ export function Snackbar() {
       </View>
     </Animated.View>
   );
+}
+
+// What a screen reader hears for a line (CUL-3215). A line with an action says where the
+// action is: a longer dwell only helps an owner who knows there is an Undo to reach, and it is
+// the last element of a root overlay, nowhere near where their focus was. The words on screen
+// are unchanged; this is the spoken label of the message node and the iOS announcement, so a
+// sighted owner without a screen reader sees and hears exactly what they did.
+// A drawn " · " is said as a pause through the house helper (lib/spokenLine.ts, HV-10), never
+// read aloud as "middle dot".
+export function snackbarSpokenLine(message: string, actionLabel: string | undefined, hasAction: boolean): string {
+  const said = spokenLine(message).trim();
+  if (!actionLabel || !hasAction) return said;
+  const sentence = /[.?]$/.test(said) ? said : `${said}.`;
+  return `${sentence} ${actionLabel} is at the bottom of the screen.`;
+}
+
+// Hand the bar the OS's answer to "is assistive tech on", so an action line under it dwells
+// long enough to be heard and reached (CUL-3215, store/snackbarStore.ts). A screen reader on
+// either platform (VoiceOver, TalkBack), and on Android any accessibility service, which is how
+// Switch Access shows itself. iOS Switch Control with VoiceOver off has no React Native signal
+// at all: that gap is stated on the issue, not papered over. Root-mounted once, so one read
+// and one pair of listeners for the app's life. A failed read leaves that half off (today's
+// toast), never throws.
+function useAssistiveTechToBar(): void {
+  useEffect(() => {
+    let reader = false;
+    let service = false;
+    // A change event is newer than the first read, so a read that answers after one is dropped.
+    let readerHeard = false;
+    let serviceHeard = false;
+    let alive = true;
+    const push = () => { if (alive) setSnackbarAssistive(reader || service); };
+    AccessibilityInfo.isScreenReaderEnabled()
+      .then((on) => { if (!readerHeard) { reader = on === true; push(); } })
+      .catch(() => {});
+    const subs = [
+      AccessibilityInfo.addEventListener('screenReaderChanged', (on: boolean) => { readerHeard = true; reader = on; push(); }),
+    ];
+    if (Platform.OS === 'android') {
+      AccessibilityInfo.isAccessibilityServiceEnabled()
+        .then((on) => { if (!serviceHeard) { service = on === true; push(); } })
+        .catch(() => {});
+      subs.push(
+        AccessibilityInfo.addEventListener('accessibilityServiceChanged', (on: boolean) => { serviceHeard = true; service = on; push(); }),
+      );
+    }
+    return () => {
+      alive = false;
+      subs.forEach((sub) => sub?.remove());
+    };
+  }, []);
 }
 
 const styles = StyleSheet.create({
