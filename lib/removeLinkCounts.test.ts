@@ -63,6 +63,17 @@ describe('readUndoLinkCounts (CUL-3256)', () => {
     expect(mockGetAllAsync.mock.calls[0][1]).toEqual(['ev-1']);
   });
 
+  it('a read that answers clears its bound, leaving no timer behind', async () => {
+    jest.useFakeTimers();
+    try {
+      mockGetAllAsync.mockResolvedValue([]);
+      await expect(readUndoLinkCounts('ev-1')).resolves.toEqual({ videos: 0, links: 0 });
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('a read that never answers is null at the bound, so the Undo is never left dead', async () => {
     jest.useFakeTimers();
     try {
