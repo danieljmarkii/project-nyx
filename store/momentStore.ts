@@ -12,7 +12,7 @@ import type { LoggedRecord } from '../lib/completionCard';
 import type { FloorAnnouncement } from '../lib/incidentFloorPreview';
 import { recordShownTiers } from '../lib/incidentTierShown';
 import { doseCelebrates } from '../lib/commitTone';
-import { bindSnackbarBerth } from './snackbarStore';
+import { bindSnackbarBerth, isSnackbarAssistive, SNACKBAR_ASSISTIVE_DWELL_MS } from './snackbarStore';
 
 // The earned completion surface, played after a successful log on any path so
 // the fastest taps get the same closure as the full flow (B-063). One store
@@ -823,6 +823,20 @@ export function isNamedDimUp(s: { visible: boolean; payload: MomentPayload | nul
   return s.visible && s.payload?.kind === 'named';
 }
 
+/**
+ * The assistive floor (CUL-3274): with VoiceOver, TalkBack or Switch Access on, a meal,
+ * medication or named card whose Undo is still live stays up at least
+ * SNACKBAR_ASSISTIVE_DWELL_MS, the toast's number for the same question (CUL-3215): time to
+ * hear that a write happened, then find and use Undo. A longer dwell, never focus moved to
+ * Undo (#1815's Designer team call). The look has its own screen-reader dwell and the sheet
+ * beat lives in a modal, so neither is here; a removed card has no Undo left to reach. With
+ * assistive tech off this is 0 and every dwell is exactly what it was.
+ */
+function assistiveFloorMs(payload: MomentPayload | null, removed: boolean): number {
+  if (!payload || removed || !CORNER_KINDS.has(payload.kind)) return 0;
+  return isSnackbarAssistive() ? SNACKBAR_ASSISTIVE_DWELL_MS : 0;
+}
+
 /** A completion card is on screen in the FAB's corner (CUL-1635). */
 export function isCornerCardUp(s: { visible: boolean; payload: MomentPayload | null }): boolean {
   return s.visible && s.payload !== null && CORNER_KINDS.has(s.payload.kind);
@@ -839,7 +853,8 @@ function present(
 ) {
   clearTimers();
   const delay = opts?.delayMs ?? 0;
-  const duration = opts?.durationMs ?? defaultDuration;
+  // Read at reveal time below, not here: the OS answer may land during a deferred reveal.
+  const baseDuration = opts?.durationMs ?? defaultDuration;
   const reveal = () => {
     // Fired WITH the reveal, not with the call: on the picker path the reveal is
     // deferred ~450ms behind the dismissing /log modal, and a buzz half a second
@@ -858,7 +873,7 @@ function present(
     // not gate it. (It also keeps the latch from leaking between tests, which a
     // bare module-level flag otherwise does.)
     undoInFlight = false;
-    armHide(set, duration);
+    armHide(set, Math.max(baseDuration, assistiveFloorMs(payload, false)));
   };
   if (delay > 0) {
     set({ incoming: payload });
@@ -1169,7 +1184,9 @@ export const useMomentStore = create<MomentState>((set) => ({
         : carriesFloorLine(state.payload)
           ? FLOOR_LINE_DWELL_MS
           : 0;
-    const next = Math.max(durationMs, floorMs);
+    // CUL-3274 — and with assistive tech on, a chip's 1.5s confirm hold (or any shorter
+    // re-arm) never cuts a live Undo below the assistive floor.
+    const next = Math.max(durationMs, floorMs, assistiveFloorMs(state.payload, state.removed));
     // CUL-614 — while the dwell is PAUSED, bank the request instead of arming it.
     // Every chip handler calls rescheduleHide(CHIP_CONFIRM_HOLD_MS) from its onPress,
     // which fires between the card's touch-start and touch-end; arming there would

@@ -31,6 +31,7 @@ import {
   MEDICATION_FLAGGED_DURATION_MS, REMOVED_DURATION_MS, SHEET_BEAT_DWELL_MS,
 } from './momentStore';
 import type { MealPayload, MedicationPayload, NamedPayload, SheetBeatPayload } from './momentStore';
+import { setSnackbarAssistive, SNACKBAR_ASSISTIVE_DWELL_MS } from './snackbarStore';
 
 function namedPayload(over: Partial<Omit<NamedPayload, 'kind'>> = {}): Omit<NamedPayload, 'kind'> {
   return {
@@ -1765,5 +1766,137 @@ describe('incoming: a card asked for and not yet revealed', () => {
     expect(useMomentStore.getState().incoming?.eventId).toBe('b');
     useMomentStore.getState().showNamed(namedPayload({ eventId: 'c' }));
     expect(useMomentStore.getState().incoming).toBeNull();
+  });
+});
+
+// CUL-3274 — the completion cards' Undo gets the toast's assistive dwell. With VoiceOver,
+// TalkBack or Switch Access on (the flag the root Snackbar sets, CUL-3215) the meal, medication
+// and named cards stay up at least SNACKBAR_ASSISTIVE_DWELL_MS; with none on, every dwell is
+// exactly today's. Both arms per card, at reveal and under a chip's confirm hold.
+describe('the assistive floor on the completion cards (CUL-3274)', () => {
+  const cards = [
+    ['meal', () => useMomentStore.getState().showMeal(mealPayload()), 5000],
+    ['flagged meal', () => useMomentStore.getState().showMeal(mealPayload({
+      trialFlag: { kind: 'off_trial_list', trialId: 't1', foodId: 'f1' } as MealPayload['trialFlag'],
+    })), 7000],
+    ['medication', () => useMomentStore.getState().showMedication(medicationPayload()), 5000],
+    ['named', () => useMomentStore.getState().showNamed(namedPayload()), 5000],
+  ] as const;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    setSnackbarAssistive(false);
+    useMomentStore.getState().hide();
+    useMomentStore.setState({ payload: null, removed: false });
+  });
+  afterEach(() => {
+    setSnackbarAssistive(false);
+    useMomentStore.getState().hide();
+    jest.useRealTimers();
+  });
+
+  function expectHidesAt(ms: number) {
+    jest.advanceTimersByTime(ms - 1);
+    expect(useMomentStore.getState().visible).toBe(true);
+    jest.advanceTimersByTime(1);
+    expect(useMomentStore.getState().visible).toBe(false);
+  }
+
+  it('the floor is the toast\'s 30 s', () => {
+    expect(SNACKBAR_ASSISTIVE_DWELL_MS).toBe(30_000);
+  });
+
+  describe.each(cards)('%s card', (_name, show, todayMs) => {
+    it('assistive off: the dwell is exactly today\'s', () => {
+      show();
+      expectHidesAt(todayMs);
+    });
+
+    it('assistive on: it stays up the full assistive dwell', () => {
+      setSnackbarAssistive(true);
+      show();
+      expectHidesAt(SNACKBAR_ASSISTIVE_DWELL_MS);
+    });
+
+    it('assistive off: a chip\'s 1.5 s confirm hold re-arms exactly as today', () => {
+      show();
+      jest.advanceTimersByTime(1000);
+      useMomentStore.getState().rescheduleHide(1500);
+      expectHidesAt(1500);
+    });
+
+    it('assistive on: a chip\'s confirm hold never cuts the window below the floor', () => {
+      setSnackbarAssistive(true);
+      show();
+      jest.advanceTimersByTime(1000);
+      useMomentStore.getState().rescheduleHide(1500);
+      expectHidesAt(SNACKBAR_ASSISTIVE_DWELL_MS);
+    });
+
+    it('assistive on: a touch on the card hands back the floor on release', () => {
+      setSnackbarAssistive(true);
+      show();
+      jest.advanceTimersByTime(29_000);
+      useMomentStore.getState().pauseDwell();
+      useMomentStore.getState().resumeDwell();
+      expectHidesAt(SNACKBAR_ASSISTIVE_DWELL_MS);
+    });
+  });
+
+  it('a deferred reveal reads the flag when the card appears', () => {
+    useMomentStore.getState().showMeal(mealPayload(), { delayMs: 450 });
+    setSnackbarAssistive(true);
+    jest.advanceTimersByTime(450);
+    expectHidesAt(SNACKBAR_ASSISTIVE_DWELL_MS);
+  });
+
+  it('assistive on: the look and the sheet beat keep their own dwells', () => {
+    setSnackbarAssistive(true);
+    useMomentStore.getState().showSheetBeat(sheetBeatPayload());
+    expectHidesAt(SHEET_BEAT_DWELL_MS);
+    useMomentStore.getState().showLook({ eventId: 'l1', petId: 'p1', occurredAt: '2026-06-07T14:00:00.000Z' } as never);
+    expectHidesAt(5000);
+  });
+
+  it('assistive on: replace re-arms from the new card, hide and the corner dismissal still dismiss', () => {
+    setSnackbarAssistive(true);
+    useMomentStore.getState().showMeal(mealPayload({ eventId: 'a' }));
+    jest.advanceTimersByTime(20_000);
+    useMomentStore.getState().showNamed(namedPayload({ eventId: 'b' }));
+    expect(useMomentStore.getState().payload?.eventId).toBe('b');
+    expectHidesAt(SNACKBAR_ASSISTIVE_DWELL_MS);
+
+    useMomentStore.getState().showMeal(mealPayload());
+    useMomentStore.getState().hide();
+    expect(useMomentStore.getState().visible).toBe(false);
+
+    useMomentStore.getState().showMeal(mealPayload());
+    expect(useMomentStore.getState().dismissCornerCard()).toBe('dismissed');
+    expect(useMomentStore.getState().visible).toBe(false);
+  });
+
+  it('assistive on: "Removed" keeps its 2.4 s, and a touch on it gets today\'s reset, not the floor', async () => {
+    setSnackbarAssistive(true);
+    useMomentStore.getState().showNamed(namedPayload({ eventId: 'ev-r' }));
+    await useMomentStore.getState().undo('ev-r');
+    expect(useMomentStore.getState().removed).toBe(true);
+    expectHidesAt(REMOVED_DURATION_MS);
+
+    useMomentStore.getState().showNamed(namedPayload({ eventId: 'ev-s' }));
+    await useMomentStore.getState().undo('ev-s');
+    useMomentStore.getState().pauseDwell();
+    useMomentStore.getState().resumeDwell();
+    expectHidesAt(5000);
+  });
+
+  it('assistive on: a failed Undo hands back the full assistive window', async () => {
+    (reverseLoggedEvent as jest.Mock).mockImplementationOnce(async () => { throw new Error('offline'); });
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    setSnackbarAssistive(true);
+    useMomentStore.getState().showNamed(namedPayload({ eventId: 'ev-f' }));
+    jest.advanceTimersByTime(25_000);
+    expect(await useMomentStore.getState().undo('ev-f')).toBe('failed');
+    expectHidesAt(SNACKBAR_ASSISTIVE_DWELL_MS);
+    (console.error as jest.Mock).mockRestore();
   });
 });
