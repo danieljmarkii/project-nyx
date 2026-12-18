@@ -3,7 +3,7 @@ import { clearLocalData, getDb, getSyncStatus } from './db';
 import { fenceConnection, lowerSignOutWriteFence, raiseSignOutWriteFence } from './signOutWriteFence';
 import { clearCaptureFolders } from './transientFiles';
 import { applyClipWipe, countPhoneClipsKept, type ClipWipe } from './phoneClips';
-import { clearSharedLinkData } from './sharedLink';
+import { clearSharedLinkData, clearSharedLinkWithoutSession } from './sharedLink';
 import { takePastedLink } from './pastedLink';
 import { takeLogItNow } from './logItNow';
 import { pendingKeepsBeforeSignOut } from './reportKeep';
@@ -400,6 +400,10 @@ export async function wipeLocalSession(options: WipeOptions): Promise<void> {
   // whose token it is. Both go, so the extension finds no token and saves nothing until the
   // next account signs in, and nothing one account shared reaches another's sheet.
   wipeStep('clearing the shared link', () => clearSharedLinkData());
+  // CUL-3253: every wipe is a decision that nobody is signed in, whichever path ran it (a
+  // sign-out, an account deletion's fallback, a failed recovery). Marked here, so a return to
+  // the app before the next sign-in sweeps a share that landed as this wipe ran.
+  wipeStep('marking the shared link signed out', () => clearSharedLinkWithoutSession());
   // The two in-memory link hand-offs (a paste on its way to the sheet, a link on its way to
   // the log flow) are taken here, empty, so neither can reach the next account's screen.
   wipeStep('clearing the pasted link', () => { takePastedLink(); });

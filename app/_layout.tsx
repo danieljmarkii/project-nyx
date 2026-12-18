@@ -392,9 +392,6 @@ function RootLayoutTree() {
           }),
         });
         setSession(null);
-        // CUL-3253: a share that landed as this wipe ran goes now, and a return to the app before
-        // the next sign-in sweeps again (lib/sharedLink `clearSharedLinkOnReturn`).
-        clearSharedLinkWithoutSession();
         const store = useAuthStore.getState();
         // B-280 §6.4 step 8: a SIGNED_OUT while the recovery gate is STILL armed is
         // the FR-15 reconcile signOut on a FAILED exchange. The recovery handler

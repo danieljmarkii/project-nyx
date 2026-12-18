@@ -376,7 +376,7 @@ describe('a share that lands as the sign-out wipes (CUL-3253)', () => {
 
   it('a return after a sign-out sweeps a record that outlived the wipe; after a sign-in it does not', () => {
     ensureShareBinding('user-a');
-    // The sign-out: its wipe, then the session-less sweep the sign-out handler runs.
+    // The sign-out: its wipe, whose last share step marks the hand-off signed out.
     extensionShares(DRIVE, NOW, { between: () => { clearSharedLinkData(); clearSharedLinkWithoutSession(); }, legacy: true });
     expect(mockFiles.has(GROUP_LINK)).toBe(true);
     clearSharedLinkOnReturn();
@@ -411,14 +411,15 @@ describe('a share that lands as the sign-out wipes (CUL-3253)', () => {
     expect(start).toBeGreaterThan(-1);
     const branch = layout.slice(start, layout.indexOf('} else {', start));
     expect(branch).toContain('clearSharedLinkWithoutSession();');
-    // The sign-out handler, after its wipe.
-    const signedOut = layout.slice(layout.indexOf("if (event === 'SIGNED_OUT') {"));
-    const afterWipe = signedOut.slice(signedOut.indexOf('await wipeLocalSession('));
-    expect(afterWipe.slice(0, afterWipe.indexOf('return;'))).toContain('clearSharedLinkWithoutSession();');
-    expect(layout.match(/clearSharedLinkWithoutSession\(\)/g)).toHaveLength(2);
+    // Every wipe marks it too (lib/session.ts, pinned in lib/session.test.ts), so the layout
+    // calls it once.
+    expect(layout.match(/clearSharedLinkWithoutSession\(\)/g)).toHaveLength(1);
     // The foreground return, inside the went-active branch.
     const ret = layout.slice(layout.indexOf('if (appActive && !prevActive.current) {'));
-    expect(ret.slice(0, ret.indexOf('prevActive.current = appActive;'))).toContain('clearSharedLinkOnReturn();');
+    // Only with no session in the store: a flag left by a wipe is never a reason to sweep for
+    // an account the store holds.
+    expect(ret.slice(0, ret.indexOf('prevActive.current = appActive;')))
+      .toContain('if (!useAuthStore.getState().session) clearSharedLinkOnReturn();');
     expect(layout.match(/clearSharedLinkOnReturn\(\)/g)).toHaveLength(1);
   });
 
