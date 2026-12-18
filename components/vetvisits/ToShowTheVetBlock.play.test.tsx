@@ -1,14 +1,12 @@
 // Links PR-14 (CUL-3223; spec docs/nyx-links-requirements.md §2.3 (A), §5.2, criterion 1):
 // at the vet, a phone clip this phone holds plays in place from the visit page's block, with the
 // BOOKING's pet in its caption (C-9). One held elsewhere never pretends to play; one whose file
-// is gone opens its log. With `links` off, no file check and no keychain read run (criterion 8).
+// is gone opens its log. (The `links` flag-off case retired at go-live, CUL-3265.)
 
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Modal } from 'react-native';
 import type { VisitClipItem, VisitClipsRead } from '../../lib/visitClips';
 
-let mockFlag = true;
-jest.mock('../../hooks/useAppConfig', () => ({ useAllowlistFlag: (key: string) => key === 'links' && mockFlag }));
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 
 const mockRead = jest.fn<Promise<VisitClipsRead>, [string]>();
@@ -63,7 +61,6 @@ const flush = () => act(async () => { await Promise.resolve(); await Promise.res
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockFlag = true;
   mockFiles = {};
   usePetStore.setState({ pets: [{ id: 'pet-biscuit', name: 'Biscuit' }, { id: 'pet-nyx', name: 'Nyx' }], activePetId: 'pet-biscuit' } as never);
 });
@@ -106,21 +103,4 @@ it('another phone’s clip never pretends to play', async () => {
   fireEvent.press(screen.getByTestId('visit-clip-open-o'));
   expect(onOpenLog).toHaveBeenCalledWith('e-o');
   expect(mockUseVideoPlayer).not.toHaveBeenCalled();
-});
-
-it('flag off: no file check and no keychain read, over a fixture that would answer', async () => {
-  mockFlag = false;
-  mockFiles = { a: { video: 'file:///doc/clips/a.mp4', thumb: null } };
-  mockRead.mockResolvedValue(ready([clipItem('a')]));
-  render(<ToShowTheVetBlock petId="pet-nyx" onOpenLog={jest.fn()} />);
-  await flush();
-  expect(mockFilesHere).not.toHaveBeenCalled();
-  expect(mockReadHolder).not.toHaveBeenCalled();
-  expect(screen.queryByTestId('visit-show-vet')).toBeNull();
-  // Non-vacuity: flag on, the same fixture is checked.
-  mockFlag = true;
-  render(<ToShowTheVetBlock petId="pet-nyx" onOpenLog={jest.fn()} />);
-  await flush();
-  expect(mockFilesHere).toHaveBeenCalledWith('a');
-  expect(mockReadHolder).toHaveBeenCalled();
 });

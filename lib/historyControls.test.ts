@@ -251,11 +251,11 @@ describe('the type sheet (§3.8)', () => {
       'All types', 'All symptoms',
       'Vomit', 'Loose stool', 'Stool', 'Cough', 'Sneeze', 'Lethargy', 'Itch/Scratch',
       'Meal', 'Medication', 'Motozol', 'Cetirizine HCl', 'Weight', 'Other',
-      'Photographed', 'With a note', 'Noticed',
+      'Photographed', 'With a note', 'With a video or link', 'Noticed',
     ]);
     expect(rows.filter((r) => r.nested).map((r) => r.label)).toEqual(['Motozol', 'Cetirizine HCl']);
     expect(rows.filter((r) => r.section).map((r) => [r.label, r.section])).toEqual([
-      ['Photographed', 'Photos and notes'],
+      ['Photographed', 'Photos, notes and links'],
       ['Noticed', 'The daily look'],
     ]);
   });

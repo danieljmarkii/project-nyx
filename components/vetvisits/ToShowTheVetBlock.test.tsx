@@ -5,15 +5,13 @@ import type { VisitClipItem, VisitClipsRead } from '../../lib/visitClips';
 // Links PR-09 (CUL-3190; spec docs/nyx-links-requirements.md §2.3 (A), criteria 8 and 12):
 // *To show the vet* on the visit page.
 //
-// THE FLAG-OFF DIFFERENTIAL (C-36, C-41). With `links` off the block is compared with its
-// ABSENCE: the Booked face holding the block equals the Booked face with no block at all,
-// over a non-vacuous tree, AND the read is never issued over a fixture that would answer
-// (the block's rows wait on an async read, which a first-frame tree cannot see).
+// Retired at go-live (CUL-3265): the flag-off differential (C-36, C-41) that compared the
+// block with `links` off against its absence. Links is on for every account, so the block
+// always draws and reads.
 //
 // Only the READ is stubbed; every pure function in lib/visitClips.ts is the real one (C-34).
 
-let mockFlag = false;
-jest.mock('../../hooks/useAppConfig', () => ({ useAllowlistFlag: (key: string) => key === 'links' && mockFlag }));
+jest.mock('../../hooks/useAppConfig', () => ({ useAllowlistFlag: () => false }));
 jest.mock('../../hooks/useVetReminders', () => ({}));
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../lib/storage', () => ({ uploadPhoto: jest.fn(), compressForUpload: jest.fn() }));
@@ -76,42 +74,18 @@ async function flush(): Promise<void> {
 }
 
 beforeEach(() => {
-  mockFlag = false;
   mockRead.mockReset();
-  // A fixture that WOULD answer: an absence below proves the gate only because this was there to leak.
   mockRead.mockResolvedValue(ready([item('a')]));
 });
 
 afterEach(() => jest.restoreAllMocks());
 
-describe('flag off (criterion 8)', () => {
-  it('the Booked face with the block equals the face with no block, and the read never runs', async () => {
-    const withBlock = render(
-      <BookedFace {...bookedProps({ showVet: <ToShowTheVetBlock petId="pet-1" onOpenLog={jest.fn()} /> })} />,
-    );
-    await flush();
-    const on = JSON.stringify(withBlock.toJSON());
-    withBlock.unmount();
-    const absent = render(<BookedFace {...bookedProps()} />);
-    const off = JSON.stringify(absent.toJSON());
-    // Non-vacuity floor: the face itself drew.
-    expect(off).toContain('booked-face');
-    expect(on).toBe(off);
-    expect(mockRead).not.toHaveBeenCalled();
-  });
-
-  it('the same block, flag on, draws and reads (the differential is not green over nothing)', async () => {
-    mockFlag = true;
+describe('on every account (criterion 12)', () => {
+  it('draws and reads', async () => {
     render(<BookedFace {...bookedProps({ showVet: <ToShowTheVetBlock petId="pet-1" onOpenLog={jest.fn()} /> })} />);
     await flush();
     expect(mockRead).toHaveBeenCalledWith('pet-1');
     expect(screen.getByText('To show the vet')).toBeTruthy();
-  });
-});
-
-describe('flag on (criterion 12)', () => {
-  beforeEach(() => {
-    mockFlag = true;
   });
 
   it('seats under To raise and above Notes on the Booked face', async () => {

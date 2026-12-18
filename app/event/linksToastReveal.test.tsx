@@ -134,9 +134,6 @@ jest.mock('../../lib/phoneClips', () => ({
   PhoneClipError: class extends Error {},
 }));
 
-let mockFlag = false;
-jest.mock('../../hooks/useLinksOn', () => ({ useLinksOn: () => mockFlag }));
-
 const mockGetEventById = jest.fn();
 jest.mock('../../lib/db', () => ({
   getDb: () => ({ getAllAsync: jest.fn().mockResolvedValue([]), getFirstAsync: jest.fn().mockResolvedValue(null), runAsync: jest.fn() }),
@@ -222,7 +219,6 @@ function nowAt(rest: { top: number; bottom: number }) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockFlag = true;
   mockScrolled = 0;
   mockGrowth = 0;
   useSnackbarStore.setState({ visible: false, payload: null });

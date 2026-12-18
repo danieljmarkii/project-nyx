@@ -146,7 +146,9 @@ const idsOf = (nodes: readonly DayNode[]) => nodes.map((n) => (n.kind === 'compa
 describe('a filter only hides: the nodes are the whole day\'s, then filtered (R-2, AC 9)', () => {
   it('nothing hidden: exactly the pipeline Home calls, over the whole day', () => {
     const shared = buildDayNodes(WHOLE, {
-      reads: { photographed: new Set(['v2']), analysis: new Map(), working: new Set() },
+      // History hands the pipeline its link read too (Links PR-10, on for every account since
+      // CUL-3265); no row here carries a link, so the set is empty.
+      reads: { photographed: new Set(['v2']), linked: new Set(), analysis: new Map(), working: new Set() },
       timings: { feedings: TIMING.feedings, freeFedSpans: [], priorOnsets: [] },
     });
     expect(nodesFor(ALL_IDS)).toEqual(shared);

@@ -75,11 +75,9 @@ export const WINDOW_SHEET_LABEL = 'Date range';
 export const TYPE_PILL_PREFIX = 'Filter';
 export const WINDOW_PILL_PREFIX = 'Date range';
 
-/** The type sheet's two section labels (§3.8): what the rows under each hold, in the
- *  owner's words. */
-export const RECORD_HOLDS_SECTION = 'Photos and notes';
-/** The same heading while `links` is on (Links PR-10; panel 2, P5-F13): it holds the
- *  *With a video or link* row too. */
+/** The type sheet's record section label (§3.8): what the rows under it hold, in the
+ *  owner's words. It holds the *With a video or link* row too (Links PR-10; panel 2, P5-F13);
+ *  the `links` flag's 'Photos and notes' variant went with the flag at go-live (CUL-3265). */
 export const LINKS_SECTION = 'Photos, notes and links';
 
 /** *With a video or link* (Links PR-10; spec docs/nyx-links-requirements.md §2.3 (B)): the
@@ -361,9 +359,6 @@ export interface TypeSheetInput {
   current: HistoryFilter;
   /** The one formatter, for the courses' spans (H-10). */
   dates: HistoryDateFormat;
-  /** `links` is on for the caller (Links PR-10): the sheet gains *With a video or link* and
-   *  its section heading names links. Absent ⇒ off, and the sheet is exactly what it was. */
-  linksOn?: boolean;
 }
 
 /**
@@ -374,9 +369,6 @@ export interface TypeSheetInput {
  */
 export function typeSheetRows(input: TypeSheetInput): SheetRow<HistoryFilter>[] {
   const { counts, showCounts, courses, notRead, readingOff, lookLive, current, dates } = input;
-  // The filter on screen stays listed even with the flag off (the header's rule): a pill
-  // naming a filter the sheet cannot show is one the owner cannot see or undo.
-  const showLinks = input.linksOn === true || current.kind === 'linked';
   const shown = showCounts && counts !== null;
   const num = (n: number | undefined): string | null => (shown ? formatCount(n ?? 0) : null);
   const rows: SheetRow<HistoryFilter>[] = [
@@ -416,12 +408,12 @@ export function typeSheetRows(input: TypeSheetInput): SheetRow<HistoryFilter>[] 
       : null;
   rows.push(
     rowOf({ kind: 'photographed' }, FILTER_LABEL.photographed, num(counts?.photographed), [photographedLine], {
-      section: showLinks ? LINKS_SECTION : RECORD_HOLDS_SECTION,
+      section: LINKS_SECTION,
     }),
     rowOf({ kind: 'noted' }, FILTER_LABEL.noted, num(counts?.noted)),
   );
   // Counts LOGS, like its neighbours (spec §2.3 (B)): a log with three clips is one.
-  if (showLinks) rows.push(rowOf({ kind: 'linked' }, FILTER_LABEL.linked, num(counts?.linked)));
+  rows.push(rowOf({ kind: 'linked' }, FILTER_LABEL.linked, num(counts?.linked)));
   if (lookLive || current.kind === 'noticed') {
     rows.push(rowOf({ kind: 'noticed' }, EVENT_TYPES.check_in.label, null, [], { section: DAILY_LOOK_SECTION }));
   }
@@ -564,8 +556,6 @@ export interface PinnedRowInput {
   readingOff: boolean;
   /** The owner's local day: names the windows while the record has not answered. */
   today: string;
-  /** `links` is on for the caller (`useAllowlistFlag('links')`). Absent ⇒ off. */
-  linksOn?: boolean;
 }
 
 export interface PinnedRowView {
@@ -618,7 +608,6 @@ export function pinnedRowViewOf(input: PinnedRowInput): PinnedRowView {
       lookLive,
       current: filter,
       dates: historyDateFormatFor(today),
-      linksOn: input.linksOn,
     }),
     typePill: typePillOf({ filter, courses, windowDays, showCounts }),
     windowRows: windowSheetRows({ facts, recordDays: counted?.recordDays ?? null, filter, showCounts, today }),

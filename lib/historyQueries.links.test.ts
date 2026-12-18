@@ -228,12 +228,12 @@ function insertMeal(id: string, at: Date, foodId: string, rating: string | null 
     .run(`meal-${id}`, id, PET, foodId, rating);
 }
 
-async function drawn(filter: HistoryFilter, linksOn: boolean): Promise<Record<string, string[]>> {
+async function drawn(filter: HistoryFilter): Promise<Record<string, string[]>> {
   const shown = (await allPages(scopeOf(filter))).flatMap((p) => p.days);
   const whole = await readWholeDays(PET, shown.map((d) => d.day));
   const byDay = historyNodesByDay({
     days: whole,
-    reads: { analysis: new Map(), answered: new Set(), working: new Set(), linksOn },
+    reads: { analysis: new Map(), answered: new Set(), working: new Set() },
     timing: { feedings: [], freeFedSpans: [], onsets: [] },
   });
   const out: Record<string, string[]> = {};
@@ -271,21 +271,15 @@ describe('the drawn day: a linked meal never folds, from the read to the row', (
 
   const day = (n: number) => dayOf(localAt(n, 12));
 
-  it('links on, All types: the linked meal and treat stand alone, the rest fold as before', async () => {
-    const out = await drawn(ALL, true);
+  it('All types: the linked meal and treat stand alone, the rest fold as before', async () => {
+    const out = await drawn(ALL);
     expect(out[day(10)]).toEqual(['run(a,b)', 'x', 'run(c,d)', 'ref']);
     expect(out[day(11)]).toEqual(['t1', 't2', 't3']);
     expect(out[day(12)]).toEqual(['run(g1,g2)']);
   });
 
-  it('links on, With a video or link: only the linked logs, each on its own row', async () => {
-    const out = await drawn(LINKED, true);
+  it('With a video or link: only the linked logs, each on its own row', async () => {
+    const out = await drawn(LINKED);
     expect(out).toEqual({ [day(10)]: ['x'], [day(11)]: ['t2'] });
-  });
-
-  it('links off: every day folds exactly as it did before the feature', async () => {
-    const out = await drawn(ALL, false);
-    expect(out[day(10)]).toEqual(['run(a,b,x,c,d)', 'ref']);
-    expect(out[day(11)]).toEqual(['run(t1,t2,t3)']);
   });
 });

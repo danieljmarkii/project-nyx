@@ -61,7 +61,6 @@ import { ThemedText } from '../../components/ui/ThemedText';
 import { MixedBowlsSection, type MixedBowlsState } from '../../components/food/MixedBowlsSection';
 import { foodMixLines } from '../../lib/foodMixedBowls';
 import { historyDayHref } from '../../lib/historyDateFilter';
-import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { useFoodLinkDraft } from '../../hooks/useFoodLinkDraft';
 import { FoodLinkSection } from '../../components/food/FoodLinkSection';
 import {
@@ -118,8 +117,7 @@ interface FoodRow {
   source: string;
 }
 
-// Links PR-08 (CUL-3189): the row carries the food's one link (migration 133). Read
-// whatever the `links` flag says (the flag gates the door, never the data, T-7); only
+// Links PR-08 (CUL-3189): the row carries the food's one link (migration 133); only
 // lib/foodLink.ts ever writes these columns (CUL-3239).
 type FoodRowWithLink = FoodRow & Partial<FoodLinkColumns>;
 
@@ -138,9 +136,8 @@ export default function FoodDetailScreen() {
   const { activePet } = usePetStore();
 
   const [row, setRow] = useState<FoodRow | null>(null);
-  // The food link (spec §2.2, P2 A): one field of this form, saved by its Save. With
-  // `links` off the section is never drawn, so nothing can add, read or write a link.
-  const linksOn = useAllowlistFlag('links');
+  // The food link (spec §2.2, P2 A): one field of this form, saved by its Save. Links
+  // is on for every account since go-live (CUL-3265), so the section always draws.
   const foodLink = useFoodLinkDraft();
   const linkLoaded = useRef(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -377,9 +374,7 @@ export default function FoodDetailScreen() {
       trimmedBarcode !== base.upc_barcode ||
       proteinChanged;
 
-    // With `links` off the draft is never touched, so this is always false and
-    // Save is exactly what it was before the food link existed.
-    const linkChanged = linksOn && draftDirty(foodLink.draft);
+    const linkChanged = draftDirty(foodLink.draft);
 
     if (!changed && !linkChanged) {
       router.back();
@@ -865,16 +860,14 @@ export default function FoodDetailScreen() {
               <ThemedText style={styles.photoUploadingText}>Adding photo…</ThemedText>
             </View>
           )}
-          {/* Links PR-08 (CUL-3189): the food's one link, under its photos (§2.2). The
-              screen holds the gate; FoodLinkSection draws every piece of it. */}
-          {linksOn && (
-            <FoodLinkSection
-              draft={foodLink.draft}
-              onAdd={foodLink.add}
-              onRemove={foodLink.remove}
-              onUndo={foodLink.undo}
-            />
-          )}
+          {/* Links PR-08 (CUL-3189): the food's one link, under its photos (§2.2).
+              FoodLinkSection draws every piece of it. */}
+          <FoodLinkSection
+            draft={foodLink.draft}
+            onAdd={foodLink.add}
+            onRemove={foodLink.remove}
+            onUndo={foodLink.undo}
+          />
 
           <View style={styles.body}>
             {/* CUL-651. The banner takes no error prop, so the stored string has

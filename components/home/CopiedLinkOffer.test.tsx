@@ -1,11 +1,9 @@
 // Links PR-15 (CUL-3224): the copied link, offered on Home. Spec
-// docs/nyx-links-requirements.md §3.3, criterion 15; the row's Verify line: a flag-off
-// differential with zero clipboard calls.
+// docs/nyx-links-requirements.md §3.3, criterion 15.
 //
-// C-36: the flag-off tree is compared against the feature's ABSENCE (nothing drawn), never
-// against the flag-on tree, and the comparison is proven non-vacuous: with the flag on, the
-// same harness draws the card and asks the clipboard. C-41: the zero is proven over a
-// clipboard that WOULD answer yes, so it is a gate, not an absence of anything to leak.
+// Retired at go-live (CUL-3265): the flag-off differential (zero clipboard calls with `links`
+// off, C-36). Links is on for every account, so the one gate left is Apple's paste button,
+// and its zero-call cases below stay (Android, no paste button).
 
 const mockHasUrl = jest.fn();
 let mockPasteAvailable = true;
@@ -36,9 +34,6 @@ jest.mock('expo-router', () => {
     useFocusEffect: (cb: () => void | (() => void)) => react.useEffect(() => cb(), [cb]),
   };
 });
-
-let mockFlag = false;
-jest.mock('../../hooks/useLinksOn', () => ({ useLinksOn: () => mockFlag }));
 
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { AppState, Platform, Pressable, View } from 'react-native';
@@ -72,31 +67,14 @@ beforeEach(() => {
     <Pressable testID={testID} onPress={() => onPress({ type: 'text', text: DRIVE })} />
   ));
   Platform.OS = 'ios';
-  mockFlag = false;
 });
 
 function emit(state: string) {
   act(() => { for (const fn of appStateListeners) fn(state); });
 }
 
-describe('flag off: the feature’s absence, and zero clipboard calls', () => {
-  it('draws exactly what the absent feature draws, and never asks the clipboard', async () => {
-    const off = render(<View testID="host"><CopiedLinkOfferSlot /></View>);
-    const absent = render(<View testID="host" />);
-    await act(async () => { await Promise.resolve(); });
-    expect(off.toJSON()).toEqual(absent.toJSON());
-    expect(mockHasUrl).not.toHaveBeenCalled();
-    expect(mockClipboard.getStringAsync).not.toHaveBeenCalled();
-    expect(mockClipboard.getUrlAsync).not.toHaveBeenCalled();
-    expect(mockClipboard.hasStringAsync).not.toHaveBeenCalled();
-    expect(mockClipboard.addClipboardListener).not.toHaveBeenCalled();
-    expect(mockClipboard.ClipboardPasteButton).not.toHaveBeenCalled();
-    // No listener either: nothing of the feature is mounted.
-    expect(AppState.addEventListener).not.toHaveBeenCalled();
-  });
-
-  it('non-vacuity: the same harness, flag on, draws the card and asks once', async () => {
-    mockFlag = true;
+describe('on every account', () => {
+  it('draws the card and asks the clipboard once', async () => {
     const on = render(<View testID="host"><CopiedLinkOfferSlot /></View>);
     await waitFor(() => expect(on.getByTestId('copied-link-offer')).toBeTruthy());
     expect(on.getByText(OFFER_TITLE)).toBeTruthy();
@@ -105,10 +83,6 @@ describe('flag off: the feature’s absence, and zero clipboard calls', () => {
     expect(mockClipboard.getStringAsync).not.toHaveBeenCalled();
     expect(mockClipboard.getUrlAsync).not.toHaveBeenCalled();
   });
-});
-
-describe('flag on', () => {
-  beforeEach(() => { mockFlag = true; });
 
   it('shows nothing when the clipboard holds no link', async () => {
     mockHasUrl.mockResolvedValue(false);

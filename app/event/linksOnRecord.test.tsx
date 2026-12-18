@@ -1,12 +1,10 @@
-// Links PR-04 (CUL-3182): with the `links` flag off, the record screen is the screen without
-// the feature, and no clipboard call, fetch, listener or `event_links` read runs (spec
-// docs/nyx-links-requirements.md criterion 8, §10's zero-call proof for a merge before the cut).
+// Links on the record screen (Links PR-04, CUL-3182; go-live CUL-3265). Links is on for every
+// account since go-live, so the record draws the section and issues its read, and a weight
+// check still carries none.
 //
-// C-36: the flag-off tree is compared against the feature's ABSENCE (the links namespace
-// stubbed out), never against the flag-on tree, and the comparison is proven non-vacuous: with
-// the flag on, the same harness draws the section and issues the read. C-41: the async half is
-// proven over fixtures that WOULD answer if called (a live link on the log, a clipboard that
-// holds a URL), so a zero is a gate, not an absence of anything to leak.
+// Retired at go-live (CUL-3265): the flag-off differential (criterion 8's zero-call proof,
+// C-36) that this file held as `linksFlagOff.test.tsx`. With no flag there is no off to compare
+// with the feature's absence. The absence arm stays, as the floor that the section is drawn.
 //
 // Same harness shape as `deleteConfirm.test.tsx`: the screen's module graph is mocked whole.
 
@@ -85,9 +83,6 @@ jest.mock('../../lib/phoneClips', () => ({
   PhoneClipError: class extends Error {},
 }));
 
-let mockFlag = false;
-jest.mock('../../hooks/useLinksOn', () => ({ useLinksOn: () => mockFlag }));
-
 // The ABSENCE arm: the links namespace stubbed to nothing, toggled per render.
 let mockAbsent = false;
 jest.mock('../../components/links/LinksSection', () => {
@@ -123,9 +118,6 @@ jest.mock('../../store/petStore', () => {
 });
 
 import { fireEvent, render, waitFor, type RenderResult } from '@testing-library/react-native';
-import { AppState } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
-import { fetch as expoFetch } from 'expo/fetch';
 import EventDetailScreen from './[id]';
 
 const baseRow = {
@@ -156,8 +148,6 @@ const LIVE_CLIP = {
   created_at: new Date(2026, 8, 5, 4).toISOString(),
 };
 
-const CLIPBOARD_CALLS = ['hasUrlAsync', 'hasStringAsync', 'getStringAsync', 'getUrlAsync', 'setStringAsync', 'addClipboardListener'] as const;
-
 async function settled(type = 'vomit'): Promise<RenderResult> {
   mockGetEventById.mockResolvedValue({ ...baseRow, event_type: type });
   const v = render(<EventDetailScreen />);
@@ -167,63 +157,18 @@ async function settled(type = 'vomit'): Promise<RenderResult> {
   return v;
 }
 
-// React Native's jest preset already makes this a mock that hands back a subscription;
-// spying on it again and restoring would strip that and break every listener after.
-const listenerSpy = AppState.addEventListener as unknown as jest.Mock;
-
 beforeEach(() => {
   jest.clearAllMocks();
-  mockFlag = false;
   mockAbsent = false;
   mockReadLive.mockResolvedValue([LIVE_LINK, LIVE_CLIP]);
 });
 
-it('counts AppState listeners through the preset’s own mock', () => {
-  expect(jest.isMockFunction(AppState.addEventListener)).toBe(true);
-});
-
-describe('links off: the screen without the feature (criterion 8)', () => {
-  for (const type of ['meal', 'vomit', 'cough', 'other']) {
-    it(`a ${type} record's tree equals the tree with the links namespace absent`, async () => {
-      mockAbsent = true;
-      const absent = await settled(type);
-      const absentTree = JSON.stringify(absent.toJSON());
-      const absentListeners = listenerSpy.mock.calls.length;
-      absent.unmount();
-      listenerSpy.mockClear();
-
-      mockAbsent = false;
-      mockFlag = false;
-      const off = await settled(type);
-      expect(JSON.stringify(off.toJSON())).toBe(absentTree);
-      expect(listenerSpy.mock.calls.length).toBe(absentListeners);
-      off.unmount();
-    });
-  }
-
-  it('runs zero clipboard calls, zero fetches and zero event_links reads', async () => {
-    const v = await settled('vomit');
-    for (const name of CLIPBOARD_CALLS) expect(Clipboard[name] as jest.Mock).not.toHaveBeenCalled();
-    expect(expoFetch as jest.Mock).not.toHaveBeenCalled();
-    expect(mockReadLive).not.toHaveBeenCalled();
-    // PR-14: no file check, no keychain read, no free-space read, no picker.
-    expect(mockFilesHere).not.toHaveBeenCalled();
-    expect(mockReadHolder).not.toHaveBeenCalled();
-    expect(mockSpace).not.toHaveBeenCalled();
-    expect(mockPick).not.toHaveBeenCalled();
-    expect(v.queryByText('Choose a video')).toBeNull();
-    expect(v.queryByTestId('links-section')).toBeNull();
-    expect(v.queryByText('VIDEOS AND LINKS')).toBeNull();
-  });
-});
-
-describe('the floor: the same harness sees the feature when the flag is on (C-36 non-vacuity)', () => {
+describe('every account: the record draws the section', () => {
   it('draws the section, reads the log’s links and shows the live one', async () => {
-    mockFlag = true;
     const v = await settled('vomit');
     await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
     expect(mockReadLive).toHaveBeenCalledWith('evt-1');
-    // PR-14's half of the floor: the clip draws, and its seams are the ones the zero is over.
+    // PR-14's half: the clip draws through its file check, keychain read and free-space read.
     expect(v.getByTestId('link-card-c1')).toBeTruthy();
     expect(mockFilesHere).toHaveBeenCalledWith('c1');
     expect(mockReadHolder).toHaveBeenCalled();
@@ -238,8 +183,7 @@ describe('the floor: the same harness sees the feature when the flag is on (C-36
     expect(onTree).not.toBe(JSON.stringify(absent.toJSON()));
   });
 
-  it('a weight check carries no section even with the flag on', async () => {
-    mockFlag = true;
+  it('a weight check carries no section', async () => {
     const v = await settled('weight_check');
     expect(v.queryByTestId('links-section')).toBeNull();
     expect(mockReadLive).not.toHaveBeenCalled();

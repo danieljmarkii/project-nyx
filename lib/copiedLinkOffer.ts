@@ -3,8 +3,8 @@
 // background. Held here, not in the card, because Home unmounts its card when another tab
 // is in front and the owner's ✕ must outlive that.
 //
-// The background watch starts the first time the offer mounts, which is only ever with the
-// `links` flag on (`CopiedLinkOfferSlot`): with the flag off no listener exists.
+// The background watch starts the first time the offer mounts, which is only ever on a phone
+// with Apple's paste button (`CopiedLinkOfferSlot`): without it no listener exists.
 
 import { AppState } from 'react-native';
 

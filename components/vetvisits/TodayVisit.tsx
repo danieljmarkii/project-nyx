@@ -266,8 +266,7 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
   // face never says *Booked* over it, on screen or to VoiceOver.
   const unbooked = isBooked && isPhantomRecheckBooking(appointment);
 
-  // *To show the vet* (Links PR-09): the BOOKING's pet's clips, on both faces. It reads
-  // nothing and draws nothing with the `links` flag off (criterion 8).
+  // *To show the vet* (Links PR-09): the BOOKING's pet's clips, on both faces.
   const showVet = ready ? (
     <ToShowTheVetBlock
       petId={appointment.pet_id}

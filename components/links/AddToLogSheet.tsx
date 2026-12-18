@@ -13,8 +13,8 @@
 // 3, any in the week in at most 4).
 //
 // NOTHING IS SAVED UNTIL CONFIRM. The pet step and the pick write nothing and fetch nothing;
-// the preview read starts at confirm. Signed out, or with `links` off for this account, the
-// sheet saves nothing and says so. It never assumes the active pet in a multi-pet home.
+// the preview read starts at confirm. Signed out, the sheet saves nothing and says so
+// (the `links` flag's notice went with the flag at go-live, CUL-3265). It never assumes the active pet in a multi-pet home.
 //
 // At confirm, the picked log's own items are read through the one reader (`lib/liveClips.ts`)
 // so a duplicate and the 10-item cap are refused with one line, as the record's own door
@@ -35,7 +35,6 @@ import { Check, Plus } from 'lucide-react-native';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 
 import { colorRoles, textStyles, theme } from '../../constants/theme';
-import { useLinksOn } from '../../hooks/useLinksOn';
 import { addEventLink } from '../../lib/eventLinks';
 import { commitRoutine } from '../../lib/haptics';
 import { checkLinkAddress, LINK_ADDRESS_REFUSAL_COPY } from '../../lib/linkAddress';
@@ -75,8 +74,6 @@ export const OLDER_LOGS = 'Older logs';
 export const NO_RECENT_LOGS = 'No logs from the last 7 days take a video or link. Older ones are in History.';
 export const SIGNED_OUT_HEADING = 'Sign in to add this';
 export const SIGNED_OUT_SUB = 'Open Culprit and sign in, then try again. Nothing was saved.';
-export const LINKS_OFF_HEADING = 'Videos and links aren’t on yet';
-export const LINKS_OFF_SUB = 'They aren’t turned on for your account. Nothing was saved.';
 export const NOT_A_LINK_HEADING = 'That isn’t a link Culprit can add';
 export const NO_PET_HEADING = 'Add a pet first';
 export const NO_PET_SUB = 'A link goes on one of your pet’s logs. Nothing was saved.';
@@ -137,7 +134,6 @@ function speciesWord(p: Pet): string {
 }
 
 export function AddToLogSheet({ pasted, source = 'copied', onClose, onOlderLogs, onLogItNow }: AddToLogSheetProps) {
-  const on = useLinksOn();
   const signedIn = useAuthStore((s) => s.session !== null);
   const pets = usePetStore((s) => s.pets);
   const bottomInset = useContext(SafeAreaInsetsContext)?.bottom ?? 0;
@@ -156,7 +152,6 @@ export function AddToLogSheet({ pasted, source = 'copied', onClose, onOlderLogs,
 
   let body: ReactNode;
   if (!signedIn) body = <Notice heading={SIGNED_OUT_HEADING} sub={SIGNED_OUT_SUB} onClose={onClose} />;
-  else if (!on) body = <Notice heading={LINKS_OFF_HEADING} sub={LINKS_OFF_SUB} onClose={onClose} />;
   else if (source === 'shared' && pasted === null) {
     body = <Notice heading={SHARE_DIDNT_ARRIVE_HEADING} sub={SHARE_DIDNT_ARRIVE_SUB} onClose={onClose} />;
   } else if (!check.ok) {

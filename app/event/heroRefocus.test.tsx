@@ -32,6 +32,11 @@ jest.mock('../../lib/analysis', () => ({
 jest.mock('../../lib/haptics', () => ({ destructiveConfirm: jest.fn() }));
 jest.mock('../../components/event/VomitAnalysisSection', () => ({ VomitAnalysisSection: () => null }));
 jest.mock('../../components/event/StoolAnalysisSection', () => ({ StoolAnalysisSection: () => null }));
+// The links section has its own focus effect, and the router mock below keeps only the LAST
+// callback registered, so with the section mounted (on for every account since CUL-3265)
+// `refocus` would fire the section's callback instead of the screen's `loadAll`. This suite
+// is about the hero only; the section's own focus behaviour is tested in its suites.
+jest.mock('../../components/links/LinksSection', () => ({ LinksSlot: () => null }));
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };

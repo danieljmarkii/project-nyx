@@ -25,8 +25,6 @@ jest.mock('../../lib/visitClips', () => ({ readVisitToastSentence: (...a: unknow
 const mockCommitRoutine = jest.fn();
 jest.mock('../../lib/haptics', () => ({ commitRoutine: () => mockCommitRoutine() }));
 
-let mockFlag = true;
-jest.mock('../../hooks/useLinksOn', () => ({ useLinksOn: () => mockFlag }));
 
 jest.mock('../motion/RisingSheet', () => {
   const { View } = require('react-native');
@@ -43,7 +41,6 @@ import { usePetStore, type Pet } from '../../store/petStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import {
   AddToLogSheet,
-  LINKS_OFF_HEADING,
   LOG_IT_NOW,
   WHICH_LOG_SUB,
   WHICH_LOG_SUB_NEW,
@@ -78,7 +75,6 @@ function never<T>(): Promise<T> {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockFlag = true;
   useAuthStore.setState({ session: { user: { id: 'u1' } } as never });
   usePetStore.setState({ pets: [NYX], activePet: NYX });
   useSnackbarStore.setState({ visible: false, payload: null });
@@ -221,19 +217,6 @@ describe('saves nothing and says so', () => {
     expect(v.getByText(SIGNED_OUT_HEADING)).toBeTruthy();
     expect(mockTargets).not.toHaveBeenCalled();
     expect(mockAdd).not.toHaveBeenCalled();
-  });
-
-  it('with links off for this account', () => {
-    mockFlag = false;
-    const { v, onLogItNow } = sheet();
-    expect(v.getByText(LINKS_OFF_HEADING)).toBeTruthy();
-    expect(mockTargets).not.toHaveBeenCalled();
-    expect(mockAdd).not.toHaveBeenCalled();
-    // The flag-off differential (CUL-3247): no Log it now row, so no door to the log flow and
-    // no hand-off; the notice is the whole sheet, as before the row existed.
-    expect(v.queryByTestId('add-to-log-new')).toBeNull();
-    expect(v.queryByText(LOG_IT_NOW)).toBeNull();
-    expect(onLogItNow).not.toHaveBeenCalled();
   });
 
   it('with something that is not a link', () => {
@@ -419,15 +402,10 @@ describe('Share to Culprit (PR-11): the same sheet', () => {
     expect(mockAdd).not.toHaveBeenCalled();
   });
 
-  it('signed out, or with links off, the shared sheet saves nothing and says so', () => {
+  it('signed out, the shared sheet saves nothing and says so', () => {
     useAuthStore.setState({ session: null });
     const out = sheet(DRIVE, 'shared');
     expect(out.v.getByText(SIGNED_OUT_HEADING)).toBeTruthy();
-    out.v.unmount();
-    useAuthStore.setState({ session: { user: { id: 'u1' } } as never });
-    mockFlag = false;
-    const off = sheet(DRIVE, 'shared');
-    expect(off.v.getByText(LINKS_OFF_HEADING)).toBeTruthy();
     expect(mockTargets).not.toHaveBeenCalled();
     expect(mockAdd).not.toHaveBeenCalled();
   });
