@@ -11,14 +11,13 @@
 export type ClipPlace = { kind: 'here' } | { kind: 'gone' } | { kind: 'elsewhere'; holderOther: boolean };
 
 /**
- * C1 (ruled 2026-12-16): *On your other iPhone* only when the row's holder id names a LIVE
- * install other than this one. A sign-out the owner chooses now clears this install's id on
- * the rows naming it before its purge (CUL-3232, `releaseClipHolds` in lib/phoneClips.ts). The
- * data still cannot prove "live": every OTHER purge drops this install's id while the server
- * rows keep naming it (the 30-day stale hold, another account signing in on a shared phone, a
- * hold that cannot be marked), and a failed clearing push does too. Until those are settled
- * (the privacy review's B1, a PM ruling on CUL-3232), every marker says the line that claims
- * no particular phone. The logic for the true line is built and tested.
+ * C1 (ruled 2026-12-16) wanted *On your other iPhone* only when the row's holder id names a LIVE
+ * install other than this one. A chosen sign-out now clears this install's id before its purge
+ * (CUL-3232, `releaseClipHolds` in lib/phoneClips.ts), but every other purge drops the id while
+ * the server rows keep naming it (the 30-day stale hold, another account on a shared phone, a
+ * hold that cannot be marked, a failed clearing push), so the data cannot prove "live". Ruled
+ * 2026-12-18 (CUL-3232, (C)): every marker keeps the line that claims no particular phone, for
+ * good, and no heartbeat migration. The words for the true line stay in `clipElsewhereLine`.
  */
 export const OTHER_IPHONE_PROVEN = false;
 
