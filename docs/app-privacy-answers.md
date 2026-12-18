@@ -11,8 +11,8 @@
 ## How to use this sheet
 
 1. In ASC, the flow is: *"Do you or your third-party partners collect data from this app?"* → then, for each **data type** you check, ASC asks **(a)** purpose(s), **(b)** *"linked to the user's identity?"*, **(c)** *"used for tracking?"*.
-2. Work down **§3 (the master table)** — it lists **every** Apple data type with a Yes/No. Check only the six marked **COLLECT = Yes**.
-3. For each of those six, transcribe the purpose / linked / tracking answers from **§4**. They are identical across all six (App Functionality · Linked · No tracking), which is itself the headline: **everything Culprit collects is account-linked app functionality; nothing is used for tracking, advertising, or analytics.**
+2. Work down **§3 (the master table)** — it lists **every** Apple data type with a Yes/No. Check only the seven marked **COLLECT = Yes**.
+3. For each of those seven, transcribe the purpose / linked / tracking answers from **§4**. They are identical across all seven (App Functionality · Linked · No tracking), which is itself the headline: **everything Culprit collects is account-linked app functionality; nothing is used for tracking, advertising, or analytics.**
 4. Read **§5 (judgment calls)** before you click — three answers are non-obvious and a reviewer may probe them; §5 gives you the defense.
 5. **§6** is the policy cross-check (every answer traced to a policy section, mismatches flagged). **§7** is the one-screen ASC click-path.
 
@@ -29,6 +29,7 @@ Answers were derived from the **actual code and schema**, not from intent:
 | `package.json` | No ad SDK, no ATT (`expo-tracking-transparency` absent), no third-party analytics/crash SDK (no Sentry/Firebase/Amplitude/Segment/Bugsnag), no `expo-device`. Notifications are `expo-notifications` **local-only** (push entitlement stripped by `plugins/withoutPushEntitlement.js`). |
 | `app.json` | No `NSUserTrackingUsageDescription`; camera/photo-library purpose strings only; `ITSAppUsesNonExemptEncryption: false`; no ad/tracking config. |
 | `lib/supabase.ts`, `lib/secureStore.ts` | Auth session stored encrypted in the OS keychain (SecureStore); anon key is public/RLS-gated; no device identifier read or transmitted. |
+| `lib/phoneClips.ts` (Links) | The one app-made per-install id: `holder_id`, a random v4 id kept in the keychain per install and account, synced on device-clip rows. Not IDFA or IDFV, not derived from the device. Disclosed as **Device ID** (§4.7, §5.7). |
 | `supabase/migrations/001–055` (23 app tables) | The full data model — all pet/account data, all account-scoped + RLS default-deny. Storage buckets: `nyx-pet-photos`, `nyx-event-attachments`, `nyx-food-photos`, `nyx-medication-photos`, `nyx-vet-attachments`, `nyx-vet-documents` (+ forward-looking `nyx-vet-reports`). |
 | `supabase/functions/*` (Anthropic callers) | `extract-food-from-photo`, `extract-medication-from-photo`, `analyze-vomit`, `analyze-stool`, `generate-signal`, `ask`. `generate-report` uses **no AI** today; the vet report's **AI summary** (VR2-25, behind `report_ai_lead`, seeded off by migration 112) will call Anthropic only under its own `report_summary` consent (see §5.6). |
 | `ai_usage` table (migration 031) | Per-account, per-feature, per-day AI-call counters (fair-use throttle) — the one app-generated, account-linked usage datum. |
@@ -80,7 +81,7 @@ For each collected type: **Linked = Yes**, **Tracking = No**, **Purpose = App Fu
 | Browsing History | No | Not an app-web-browser; nothing tracked. |
 | Search History | No | In-app food/list search is a **local filter**, not stored or transmitted as history. |
 | **Identifiers** → User ID | **YES** | The Supabase account UUID that keys every row. §4.5 |
-| **Identifiers** → Device ID | **No** *(PM ruling pending, §5.7)* | No IDFA/IDFV read or sent; no push token (local notifications only). Links' per-install `holder_id` may count: §5.7 recommends Yes. |
+| **Identifiers** → Device ID | **YES** | Links' per-install `holder_id` (a random id the app makes per install and account, synced, linked to the account; used only so another phone can say *On your other iPhone*). Linked · App Functionality · No tracking. No IDFA/IDFV read or sent; no push token (local notifications only). PM ruling A, 2026-12-18, §4.7 · §5.7 |
 | Purchases → Purchase History | No | No IAP live in v1 (paywall off). |
 | **Usage Data** → Product Interaction | **YES** *(recommended)* | The `ai_usage` fair-use counter (per-account AI-feature call counts). **Judgment call §5.2** — disclosed to match the policy's "Usage metering" section. |
 | Usage Data → Advertising Data | No | No ads anywhere. |
@@ -90,13 +91,13 @@ For each collected type: **Linked = Yes**, **Tracking = No**, **Purpose = App Fu
 | Diagnostics → Other Diagnostic Data | No | App version + OS exist only inside the **user-sent** support `mailto:` → carve-out §5.4. |
 | Other Data → Other Data Types | No | Nothing outside the above. |
 
-**Collected (6):** Email Address · Name · Photos or Videos · Other User Content · User ID · Product Interaction.
+**Collected (7):** Email Address · Name · Photos or Videos · Other User Content · User ID · Device ID · Product Interaction.
 
 ---
 
 ## 4. Detail per collected type — the exact ASC sub-answers
 
-Every one of the six: **Purposes → check "App Functionality" only** · **Linked to identity → Yes** · **Used for tracking → No.** Below is the per-type source + the reason no other purpose applies.
+Every one of the seven: **Purposes → check "App Functionality" only** · **Linked to identity → Yes** · **Used for tracking → No.** Below is the per-type source + the reason no other purpose applies.
 
 ### 4.1 Contact Info → Email Address — **Yes / Linked / No tracking / App Functionality**
 - **Source:** collected at sign-up; stored by Supabase Auth (`auth.users`). Password is a salted hash we never see (not a disclosable data type).
@@ -120,7 +121,7 @@ Every one of the six: **Purposes → check "App Functionality" only** · **Linke
 - **Policy trace:** §1 "Pet profile" + "Health log," §2 "To run the app."
 
 ### 4.5 Identifiers → User ID — **Yes / Linked / No tracking / App Functionality**
-- **Source:** the Supabase auth user UUID (`auth.uid()`) that keys every row and every RLS policy. (No device ID, no advertising ID.)
+- **Source:** the Supabase auth user UUID (`auth.uid()`) that keys every row and every RLS policy. (No advertising ID; Links' per-install `holder_id` is the Device ID, §4.7.)
 - **Purpose = App Functionality:** it *is* the account identity — authentication + per-account row-level security.
 - **Policy trace:** §4 "Database access is enforced per-account with row-level security."
 
@@ -128,6 +129,11 @@ Every one of the six: **Purposes → check "App Functionality" only** · **Linke
 - **Source:** `ai_usage` (migration 031) — per-account, per-AI-feature, per-day/-month call counts, incremented server-side before each Anthropic call to enforce fair-use caps. The vet report summary adds one key, `report_summary`, counted per pet and the same on every tier (CUL-2304). Owner-readable via RLS; no client write path; folds into the delete cascade.
 - **Purpose = App Functionality:** abuse/fair-use bounding so no single account can exhaust the service (Apple files fraud-prevention/security under App Functionality). **Not** Analytics — it is never used to study behavior, and never leaves our infrastructure.
 - **Policy trace:** §1 "Usage metering (generated by the app)."
+
+### 4.7 Identifiers → Device ID — **Yes / Linked / No tracking / App Functionality**  *(PM ruling A, 2026-12-18; §5.7)*
+- **Source:** `holder_id` on a Links device-clip row: a random v4 id the app makes once per install and account, kept in the keychain (`lib/phoneClips.ts`, migrations 132–133), synced with the account. Not IDFA or IDFV and not derived from the device; disclosed because Apple's Device ID covers "other device-level ID".
+- **Purpose = App Functionality:** it only tells the owner's phones apart, so another phone can say *On your other iPhone*. No ads, analytics, or marketing.
+- **Policy trace:** §1 "Videos from your phone stay on your phone" ("a random code that tells your phones apart").
 
 ---
 
@@ -165,11 +171,9 @@ Checked against the flows in `docs/nyx-links-requirements.md` §4, §6, §7 and 
 - **A pasted or shared link** (address, the owner's name for it, the page's title and site name) is stored with the account (`event_links`, `food_items.link_*`): **Other User Content** (§4.4), already checked. **Browsing History stays No:** it is an address the owner chose to add to a log, not a record of pages viewed, and the app keeps no history of what was opened.
 - **A phone video** never leaves the phone and is excluded from the iCloud backup. Its synced marker (length, device kind such as "iPhone", never the device's name) is **Other User Content**. **Photos or Videos** already covers photos and is not changed by a video that is never collected.
 - **The preview request** goes from the phone straight to the link's site (no cookies, a generic user agent, never through a Culprit server). Nothing about it is collected by us, so it adds no label entry; the policy (§1, "The preview request") says the site sees the phone's network address.
-- **The holder id is the one open question.** A device-clip row carries `holder_id`: a random v4 id made once per install and account (keychain, `lib/phoneClips.ts`), synced, linked to the account, and used only so another phone can say *On your other iPhone*. It is not IDFA or IDFV and is not derived from the device, but Apple's **Identifiers → Device ID** reads "the device's advertising identifier, or other device-level ID".
-  - **Deciding:** whether the label gains **Device ID** (Linked, App Functionality, No tracking).
-  - **Options:** (A, recommended) disclose it: a per-install id that leaves the phone linked to the account is the conservative reading, it costs one label row, and it cannot be the "label discloses less than the app does" rejection; (B) leave Device ID at No, on the reading that an account-scoped random id that resets on an account switch is part of the User Content row, not a device-level id.
-  - **Consequence:** A changes §3's Device ID row, §7's click-path (seven types) and §10's sentence; B changes nothing here and rests on the reading above if a reviewer asks. The policy already describes the code either way (§1, "Videos from your phone stay on your phone").
-  - Until the PM rules, §3 and §7 below are unchanged (six types).
+- **The holder id is disclosed as Device ID (PM ruling A, 2026-12-18, recorded on CUL-3265).** A device-clip row carries `holder_id`: a random v4 id made once per install and account (keychain, `lib/phoneClips.ts`), synced, linked to the account, and used only so another phone can say *On your other iPhone*. It is not IDFA or IDFV and is not derived from the device, but Apple's **Identifiers → Device ID** reads "the device's advertising identifier, or other device-level ID".
+  - **Ruled:** A, disclose it: **Device ID** (Linked, App Functionality, No tracking). A per-install id that leaves the phone linked to the account is the conservative reading, it costs one label row, and it cannot be the "label discloses less than the app does" rejection. Option B (leave Device ID at No, as part of the User Content row) was not taken.
+  - **Applied:** §3's Device ID row, §4.7, §6, §7's click-path (seven types) and §10's sentence. The policy already describes the code (§1, "Videos from your phone stay on your phone"), so it is unchanged.
 
 ---
 
@@ -183,11 +187,12 @@ Checked against the flows in `docs/nyx-links-requirements.md` §4, §6, §7 and 
 | User ID collected; per-account RLS | §4 "row-level security"; §10 Security | ✅ |
 | Product Interaction (usage metering) collected, internal only, never shared | §1 "Usage metering … never shared, never used for any other purpose" | ✅ |
 | Vet report AI summary: computed report facts to Anthropic, own consent, no owner words or photos; no new label type | §3 "Vet report summary (separate permission)" | ✅ (§1's metering list gains the summary after #1184 lands; flag is off) |
-| Links: link addresses and video markers are Other User Content; videos never leave the phone; the preview request goes phone to site | §1 "Videos and links"; §3 "never sent to Anthropic"; §6, §7 | ✅ (Device ID: §5.7, pending) |
+| Links: link addresses and video markers are Other User Content; videos never leave the phone; the preview request goes phone to site | §1 "Videos and links"; §3 "never sent to Anthropic"; §6, §7 | ✅ |
 | **No** Location (EXIF stripped; no location API) | §1 "We do not collect … location"; §3 metadata stripped | ✅ |
 | **No** tracking / ads / data brokers / model training | §1 "No advertising identifiers…"; §2 "We do not sell your data"; §3 "not used to train" | ✅ |
 | **No** Diagnostics SDK (crash/perf); version+OS only via user's `mailto:` | §1 "No analytics or behavioral tracking SDKs, and no crash-reporting SDKs"; §2 Support | ✅ |
-| **No** Device ID / push token (local notifications only) | §1 "What we do NOT collect"; policy silent on push (consistent — none exists) | ✅ |
+| Device ID collected: Links' app-made `holder_id`, linked, App Functionality only; not IDFA/IDFV | §1 "Videos from your phone stay on your phone" ("a random code that tells your phones apart … not your device's identifier"); §1 "No advertising identifiers" | ✅ |
+| **No** push token (local notifications only) | §1 "What we do NOT collect"; policy silent on push (consistent — none exists) | ✅ |
 | Everything deletable in-app (hard delete) — supports "Data Linked to You" honesty | §7 Deleting your account | ✅ |
 
 **Mismatches found: none for v1.** One forward-looking gap (Ask not yet in policy §3) — harmless while Ask is dark; tracked as a watch-item (§5.5, §9).
@@ -199,21 +204,22 @@ Checked against the flows in `docs/nyx-links-requirements.md` §4, §6, §7 and 
 ## 7. ASC click-path (one screen)
 
 1. **App Privacy → Get Started.** *"Do you or your third-party partners collect data?"* → **Yes.**
-2. Check exactly these six data types:
+2. Check exactly these seven data types:
    - Contact Info → **Email Address**
    - Contact Info → **Name**
    - User Content → **Photos or Videos**
    - User Content → **Other User Content**
    - Identifiers → **User ID**
+   - Identifiers → **Device ID** *(per §5.7 — ruled A, 2026-12-18)*
    - Usage Data → **Product Interaction** *(per §5.2 — recommended)*
-3. For **each** of the six, on its follow-up screens:
+3. For **each** of the seven, on its follow-up screens (Device ID included: App Functionality · Linked Yes · Tracking No):
    - **Purpose:** check **App Functionality** only. (Leave Third-Party Advertising, Developer's Advertising or Marketing, Analytics, Product Personalization, Other Purposes **unchecked**.)
    - **"Is this data linked to the user's identity?"** → **Yes.**
    - **"Do you use this data for tracking purposes?"** → **No.**
 4. Leave every other data type **unchecked** (§3).
-5. **Save** → **Publish.** Confirm the preview shows **Data Linked to You** populated with the six, and **Data Used to Track You** = *(none)*.
+5. **Save** → **Publish.** Confirm the preview shows **Data Linked to You** populated with the seven, and **Data Used to Track You** = *(none)*.
 
-**Expected published label:** *Data Linked to You* — Email Address, Name, Photos or Videos, Other User Content, User ID, Product Interaction. *Data Used to Track You* — none. *Data Not Linked to You* — none.
+**Expected published label:** *Data Linked to You* — Email Address, Name, Photos or Videos, Other User Content, User ID, Device ID, Product Interaction. *Data Used to Track You* — none. *Data Not Linked to You* — none.
 
 ---
 
@@ -231,14 +237,14 @@ Neither links Culprit's data with third-party data for advertising, and neither 
 
 - [ ] **Ratify §5.2 (usage metering).** Recommended: disclose `ai_usage` as **Usage Data → Product Interaction** (the sheet assumes this). If you prefer to omit it, tell me and I'll soften the policy's "Usage metering" paragraph so the two still match — never change only one.
 - [ ] **Approve the policy §3 "Vet report summary" paragraph** (CUL-2304, Tier-2) before `report_ai_lead` reaches any account; no label answer changes (§5.6).
-- [ ] **Transcribe §7 into ASC** (App Privacy section) when ready — the six checks + identical purpose/linked/tracking answers.
+- [ ] **Transcribe §7 into ASC** (App Privacy section) when ready — the seven checks + identical purpose/linked/tracking answers.
 - [ ] **Before submission (policy, not label):** fill the two policy placeholders — Operator legal name and email-provider name (§4) — so the hosted privacy policy the label links to is complete (guide step 3 / B-229).
 - [ ] **Watch-item, not a v1 blocker:** if **Ask** is turned on for real users (flip `ask_enabled`), re-run this sheet and add Ask to **policy §3** before it goes live (§5.5).
-- [ ] **Rule §5.7 (Links' holder id → Device ID)** before entering the label for the store version that describes Links. Recommended: A, disclose it.
+- [x] **Rule §5.7 (Links' holder id → Device ID)** before entering the label for the store version that describes Links. Ruled A, disclose it (2026-12-18).
 - [ ] After entering it in ASC, confirm step 14: `Guide step 14 complete: nutrition label entered in ASC.`
 
 ---
 
 ## 10. One-line summary (the whole label in a sentence)
 
-> Culprit collects the owner's **email + name**, the **pet-health content** they log (photos + structured logs), the **account ID** that keys it, and an internal **AI-usage counter** — all **linked to the account**, all for **app functionality**, and **none** used for tracking, advertising, analytics, or model training.
+> Culprit collects the owner's **email + name**, the **pet-health content** they log (photos + structured logs), the **account ID** that keys it, the **device ID** the app makes per phone to tell the owner's phones apart, and an internal **AI-usage counter** — all **linked to the account**, all for **app functionality**, and **none** used for tracking, advertising, analytics, or model training.
