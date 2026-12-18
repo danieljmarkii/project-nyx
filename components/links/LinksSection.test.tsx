@@ -597,4 +597,24 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
     await act(async () => { second.resolve(true); });
     await waitFor(() => expect(revealedIds()).toHaveLength(3));
   });
+
+  it('a card that can never be wholly clear is retried once, never chased forever', async () => {
+    mockReveal.mockImplementation(() => Promise.resolve(false));
+    try {
+      mockRead.mockResolvedValue([link()]);
+      const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
+      await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
+      fireEvent.press(v.getByTestId('link-card-more-l1'));
+      await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
+      await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+      expect(revealedIds()).toHaveLength(2);
+      // A move under the message gets its own reveal and one retry, then stops.
+      await act(async () => { recordGrew(); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+      expect(revealedIds()).toHaveLength(4);
+    } finally {
+      mockReveal.mockImplementation((_node: unknown) => Promise.resolve(true));
+    }
+  });
 });

@@ -364,12 +364,20 @@ export function LinksSection({ eventId, note, meal, record, reveal, watchRecord 
     if (c.running) return c.running;
     c.running = (async () => {
       let rounds = 0;
-      while (c.dirty && rounds < maxRounds && mounted.current && chase.current === c) {
+      let retried = false;
+      while (c.dirty && rounds < maxRounds && mounted.current && chase.current === c && stillOurs(c)) {
         c.dirty = false;
         rounds += 1;
         try {
-          // A reveal that falls short (the scroll's new room not yet laid out) runs once more.
-          if (!(await reveal(c.node)) && mounted.current) c.dirty = true;
+          // A reveal that falls short (the scroll's new room not yet laid out) runs once more,
+          // once: a node that can never be wholly clear (taller than the room above the band)
+          // must not keep the record scrolling.
+          const clear = await reveal(c.node);
+          if (clear) retried = false;
+          else if (!retried && mounted.current) {
+            retried = true;
+            c.dirty = true;
+          }
         } catch {
           // A reveal that could not measure moves nothing; the message still rises.
         }
@@ -378,17 +386,21 @@ export function LinksSection({ eventId, note, meal, record, reveal, watchRecord 
     return c.running;
   }
 
+  /** Before its message rises the chase is ours; after, while the bar still shows that message. */
+  function stillOurs(c: Chase): boolean {
+    if (!c.payload) return true;
+    const bar = useSnackbarStore.getState();
+    if (Date.now() < c.risesAt) return true;
+    return bar.payload === c.payload && bar.visible;
+  }
+
   /** Something in the record moved: if this section's message is up or about to rise, chase. */
   function recordMoved() {
     const c = chase.current;
     if (!c || !mounted.current) return;
-    if (c.payload) {
-      const bar = useSnackbarStore.getState();
-      const pending = Date.now() < c.risesAt;
-      if (!pending && (bar.payload !== c.payload || !bar.visible)) {
-        chase.current = null;
-        return;
-      }
+    if (!stillOurs(c)) {
+      chase.current = null;
+      return;
     }
     c.dirty = true;
     // Before the message rises, the chase in `sayAboutCard` sees the mark; after, run one.
