@@ -65,6 +65,39 @@ interface SnackbarState {
 // the two transient bottom surfaces feel consistent.
 const DEFAULT_DURATION_MS = 5000;
 
+// A line that offers an action (an Undo, above all), revealed while a screen reader or another
+// assistive service is on, stays up at least this long (CUL-3215). Five seconds is gone before
+// VoiceOver finishes the sentence, and Undo is the last element of a root overlay. The same
+// question, so the same value, as LOOK_DWELL_SCREEN_READER_MS (components/surfaces/home/
+// LookHeader.tsx, CUL-1224): time to hear that a write happened, then find and use Undo (WCAG
+// 2.2.1). Team call on the issue: a longer dwell, never focus moved to Undo, which would pull
+// the owner off wherever they were. A line with no action, or any line with assistive tech
+// off, keeps its own duration exactly.
+export const SNACKBAR_ASSISTIVE_DWELL_MS = 30_000;
+
+// Assistive tech on or off, as the root Snackbar last read it from the OS (components/ui/
+// Snackbar.tsx). A device setting, so it survives `hide()` and sign-out.
+let assistive = false;
+
+function dwellFor(payload: SnackbarPayload, durationMs: number): number {
+  const offersAction = !!payload.actionLabel && !!payload.onAction;
+  return assistive && offersAction ? Math.max(durationMs, SNACKBAR_ASSISTIVE_DWELL_MS) : durationMs;
+}
+
+// Set inside the store, called by `setSnackbarAssistive`.
+let onAssistiveChange: () => void = () => {};
+
+/**
+ * Tell the bar whether a screen reader or another assistive service is on. The root Snackbar
+ * calls it with the OS's answer and on every change. Turning it on while an action line is up
+ * gives that line the full assistive dwell from now.
+ */
+export function setSnackbarAssistive(on: boolean): void {
+  if (on === assistive) return;
+  assistive = on;
+  onAssistiveChange();
+}
+
 // Module-scoped so a rapid second show cleanly cancels the prior timers rather
 // than racing two hides (mirrors momentStore's timer discipline).
 let hideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -187,11 +220,26 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
     showTimer = null;
     current = { payload, durationMs, yields, overCard };
     set({ visible: true, payload, shown: get().shown + 1 });
+    armHide(dwellFor(payload, durationMs));
+  };
+
+  const armHide = (ms: number) => {
+    if (hideTimer) clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
       set({ visible: false });
       hideTimer = null;
       drainSoon();
-    }, durationMs);
+    }, ms);
+  };
+
+  // Assistive tech came on under a line already up: an action line's dwell starts again at the
+  // assistive length. Going off shortens nothing, and the reveal count is untouched, so the line
+  // is never said twice.
+  onAssistiveChange = () => {
+    const { visible, payload } = get();
+    if (!assistive || !visible || !payload || hideTimer === null) return;
+    const ms = dwellFor(payload, 0);
+    if (ms > 0) armHide(ms);
   };
 
   // Wait out the card. Bounded: past the ceiling the line is said over a stuck card.

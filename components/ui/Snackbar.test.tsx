@@ -12,7 +12,13 @@ jest.mock('../nav/NyxTabBar', () => ({ TAB_HEIGHT: 80 }));
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { AccessibilityInfo, Animated, Platform, StyleSheet } from 'react-native';
 import { Snackbar } from './Snackbar';
-import { bindSnackbarBerth, SNACKBAR_QUEUE_GAP_MS, useSnackbarStore } from '../../store/snackbarStore';
+import {
+  bindSnackbarBerth,
+  setSnackbarAssistive,
+  SNACKBAR_ASSISTIVE_DWELL_MS,
+  SNACKBAR_QUEUE_GAP_MS,
+  useSnackbarStore,
+} from '../../store/snackbarStore';
 import { colorRoles, theme } from '../../constants/theme';
 import { COMPLETION_MOTION, EASE } from '../motion/completionMotion';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
@@ -305,3 +311,124 @@ describe('Snackbar — announced to a screen reader (CUL-1709)', () => {
     expect(view.getByText('Undo', { includeHiddenElements: true })).toBeTruthy();
   });
 });
+
+// CUL-3215 — an Undo toast under assistive tech. The root Snackbar reads the OS and hands the bar
+// the answer: a screen reader on either platform, and on Android any accessibility service (how
+// Switch Access shows itself). With neither, the toast is today's 5 s, exactly. Either way it is
+// said once per reveal, however long it stays.
+describe('Snackbar — under assistive tech (CUL-3215)', () => {
+  const originalOS = Platform.OS;
+  type Listener = (on: boolean) => void;
+  let listeners: Record<string, Listener>;
+  let announce: jest.SpyInstance;
+
+  const as = (os: 'ios' | 'android') => Object.defineProperty(Platform, 'OS', { configurable: true, get: () => os });
+
+  function stubOs(reader: boolean, service: boolean) {
+    listeners = {};
+    jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(reader);
+    // The preset's mocks carry every earlier test's calls: clear before counting.
+    jest.spyOn(AccessibilityInfo, 'isAccessibilityServiceEnabled').mockResolvedValue(service).mockClear();
+    jest.spyOn(AccessibilityInfo, 'addEventListener').mockImplementation(((name: string, l: Listener) => {
+      listeners[name] = l;
+      return { remove: jest.fn() };
+    }) as never);
+  }
+
+  // The OS answers on a promise: let it land.
+  async function mountRead() {
+    const view = render(<Snackbar />);
+    await act(async () => { await Promise.resolve(); });
+    return view;
+  }
+
+  beforeEach(() => {
+    announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    announce.mockClear();
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    setSnackbarAssistive(false);
+    Object.defineProperty(Platform, 'OS', { configurable: true, get: () => originalOS });
+  });
+
+  const up = () => useSnackbarStore.getState().visible;
+
+  it('with neither on, an Undo toast hides at 5 s exactly, as today', async () => {
+    as('ios');
+    stubOs(false, false);
+    await mountRead();
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(4999));
+    expect(up()).toBe(true);
+    act(() => jest.advanceTimersByTime(1));
+    expect(up()).toBe(false);
+  });
+
+  it('with VoiceOver on, an Undo toast stays up for the assistive dwell and is said once', async () => {
+    as('ios');
+    stubOs(true, false);
+    const view = await mountRead();
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1));
+    expect(up()).toBe(true);
+    expect(view.getByRole('button', { name: 'Undo' })).toBeTruthy();
+    act(() => jest.advanceTimersByTime(1));
+    expect(up()).toBe(false);
+    expect(announce.mock.calls.map((c) => c[0])).toEqual(['Removed from your library']);
+  });
+
+  it('with VoiceOver on, a toast with no action keeps its own 5 s', async () => {
+    as('ios');
+    stubOs(true, false);
+    await mountRead();
+    seed();
+    act(() => jest.advanceTimersByTime(5000));
+    expect(up()).toBe(false);
+  });
+
+  it('on Android an accessibility service alone (Switch Access) gives the assistive dwell, with one live-region node', async () => {
+    as('android');
+    stubOs(false, true);
+    const view = await mountRead();
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1));
+    expect(up()).toBe(true);
+    expect(view.getAllByText('Removed from your library')).toHaveLength(1);
+    // Android speaks through the live region, never the iOS announcement: no double speech.
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('on iOS it never asks for an accessibility service, which is Android-only', async () => {
+    as('ios');
+    stubOs(false, true);
+    await mountRead();
+    expect(AccessibilityInfo.isAccessibilityServiceEnabled).not.toHaveBeenCalled();
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(5000));
+    expect(up()).toBe(false);
+  });
+
+  it('VoiceOver turned on under a visible Undo toast keeps it up for the assistive dwell, not said again', async () => {
+    as('ios');
+    stubOs(false, false);
+    await mountRead();
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(4000));
+    act(() => listeners.screenReaderChanged(true));
+    act(() => jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1));
+    expect(up()).toBe(true);
+    expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  it('VoiceOver turned off again: the next Undo toast is back to 5 s', async () => {
+    as('ios');
+    stubOs(true, false);
+    await mountRead();
+    act(() => listeners.screenReaderChanged(false));
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(5000));
+    expect(up()).toBe(false);
+  });
+});
+

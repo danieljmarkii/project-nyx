@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import {
   bindSnackbarBerth,
   resetSnackbarQueue,
+  setSnackbarAssistive,
+  SNACKBAR_ASSISTIVE_DWELL_MS,
   SNACKBAR_CARD_WAIT_CEILING_MS,
   SNACKBAR_QUEUE_GAP_MS,
   snackbarEpoch,
@@ -457,6 +459,97 @@ describe('snackbarStore', () => {
       useSnackbarStore.getState().show({ message: 'now' });
       expect(msg()).toBe('now');
       expect(up()).toBe(true);
+    });
+  });
+
+  // CUL-3215: an action line under assistive tech dwells long enough to be heard and reached.
+  describe('an action line under assistive tech', () => {
+    const undo = () => ({ message: 'Removed from your library', actionLabel: 'Undo', onAction: jest.fn() });
+    afterEach(() => setSnackbarAssistive(false));
+
+    it('with assistive tech OFF, an Undo line hides at exactly the 5 s it always has', () => {
+      useSnackbarStore.getState().show(undo());
+      jest.advanceTimersByTime(4999);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+      jest.advanceTimersByTime(1);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    });
+
+    it('with assistive tech OFF, a caller\'s own duration is kept exactly', () => {
+      useSnackbarStore.getState().show(undo(), { durationMs: 2000 });
+      jest.advanceTimersByTime(2000);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    });
+
+    it('with assistive tech ON, an Undo line stays up for the assistive dwell, then hides', () => {
+      setSnackbarAssistive(true);
+      useSnackbarStore.getState().show(undo());
+      jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+      jest.advanceTimersByTime(1);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    });
+
+    it('with assistive tech ON, a short caller duration is lifted to the assistive dwell', () => {
+      setSnackbarAssistive(true);
+      useSnackbarStore.getState().show(undo(), { durationMs: 2000 });
+      jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+    });
+
+    it('with assistive tech ON, a line with no action keeps its own 5 s', () => {
+      setSnackbarAssistive(true);
+      useSnackbarStore.getState().show({ message: 'Copied' });
+      jest.advanceTimersByTime(5000);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    });
+
+    it('assistive tech coming on under an Undo line already up restarts its dwell at the assistive length, without a new reveal', () => {
+      useSnackbarStore.getState().show(undo());
+      const shown = useSnackbarStore.getState().shown;
+      jest.advanceTimersByTime(4000);
+      setSnackbarAssistive(true);
+      jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+      expect(useSnackbarStore.getState().shown).toBe(shown);
+      jest.advanceTimersByTime(1);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    });
+
+    it('a delayed Undo line revealed under assistive tech gets the assistive dwell from its reveal', () => {
+      setSnackbarAssistive(true);
+      useSnackbarStore.getState().show(undo(), { delayMs: 400 });
+      jest.advanceTimersByTime(400);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+      jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+      jest.advanceTimersByTime(1);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    });
+
+    it('under assistive tech an Undo line still yields to a completion card, and returns with the full assistive dwell', () => {
+      setSnackbarAssistive(true);
+      const line = undo();
+      useSnackbarStore.getState().show(line);
+      jest.advanceTimersByTime(10_000);
+      raiseCard();
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      dropCard();
+      jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+      expect(useSnackbarStore.getState().payload).toBe(line);
+      jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+      jest.advanceTimersByTime(1);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    });
+
+    it('under assistive tech a caller can still withdraw its own Undo line', () => {
+      setSnackbarAssistive(true);
+      const line = undo();
+      useSnackbarStore.getState().show(line);
+      expect(useSnackbarStore.getState().withdraw(line)).toBe(true);
+      expect(useSnackbarStore.getState().visible).toBe(false);
     });
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { View, StyleSheet, TouchableOpacity, Animated } from 'react-native';
+import { AccessibilityInfo, View, StyleSheet, TouchableOpacity, Animated, Platform } from 'react-native';
 import { colorRoles, shadows, theme } from '../../constants/theme';
-import { useSnackbarStore } from '../../store/snackbarStore';
+import { setSnackbarAssistive, useSnackbarStore } from '../../store/snackbarStore';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 import { COMPLETION_MOTION, EASE } from '../motion/completionMotion';
@@ -92,6 +92,8 @@ export function Snackbar() {
 
   useEffect(() => () => live.current?.stop(), []);
 
+  useAssistiveTechToBar();
+
   // Every show is spoken (CUL-1709, C-44). The message carries an Android live region
   // and this is its iOS half, handed the same string. The key is the store's reveal count
   // (`shown`), not the words and not the payload: a second "Removed from your library" over
@@ -134,6 +136,40 @@ export function Snackbar() {
       </View>
     </Animated.View>
   );
+}
+
+// Hand the bar the OS's answer to "is assistive tech on", so an action line under it dwells
+// long enough to be heard and reached (CUL-3215, store/snackbarStore.ts). A screen reader on
+// either platform (VoiceOver, TalkBack), and on Android any accessibility service, which is how
+// Switch Access shows itself. iOS Switch Control with VoiceOver off has no React Native signal
+// at all: that gap is stated on the issue, not papered over. Root-mounted once, so one read
+// and one pair of listeners for the app's life. A failed read leaves that half off (today's
+// toast), never throws.
+function useAssistiveTechToBar(): void {
+  useEffect(() => {
+    let reader = false;
+    let service = false;
+    let alive = true;
+    const push = () => { if (alive) setSnackbarAssistive(reader || service); };
+    AccessibilityInfo.isScreenReaderEnabled()
+      .then((on) => { reader = on === true; push(); })
+      .catch(() => {});
+    const subs = [
+      AccessibilityInfo.addEventListener('screenReaderChanged', (on: boolean) => { reader = on; push(); }),
+    ];
+    if (Platform.OS === 'android') {
+      AccessibilityInfo.isAccessibilityServiceEnabled()
+        .then((on) => { service = on === true; push(); })
+        .catch(() => {});
+      subs.push(
+        AccessibilityInfo.addEventListener('accessibilityServiceChanged', (on: boolean) => { service = on; push(); }),
+      );
+    }
+    return () => {
+      alive = false;
+      subs.forEach((sub) => sub?.remove());
+    };
+  }, []);
 }
 
 const styles = StyleSheet.create({
