@@ -24,9 +24,9 @@ const FAMILIES: { prefix: RegExp; unit: (v: Token) => string }[] = [
   { prefix: /^color/, unit: (v) => String(v) },
   { prefix: /^font(Body|Display)/, unit: (v) => `'${v}'` },
   { prefix: /^(fontWeight|weight)/, unit: (v) => String(v) },
-  { prefix: /^(text|lineHeight|space|radius|tracking|hitTarget|railWidth|layout)/, unit: (v) => `${v}px` },
+  { prefix: /^(text|lineHeight|space|radius|tracking|hitTarget|railWidth|layout|icon)/, unit: (v) => `${v}px` },
   { prefix: /^duration/, unit: (v) => `${v}ms` },
-  { prefix: /^(opacity|easing)/, unit: (v) => String(v) },
+  { prefix: /^(opacity|easing|fontScale)/, unit: (v) => String(v) },
 ];
 
 function cssValue(key: string, value: Token): string {
@@ -54,9 +54,12 @@ export function themeCss(
   theme: Record<string, Token>,
   shadows: Record<string, Shadow>,
   textStyles: Record<string, TextStyle> = {},
+  // Read from outside theme.ts (appTokens.ts, CUL-3235): same :root, same families,
+  // each with its source on the line above.
+  appTokens: { key: string; value: Token; source: string }[] = [],
 ): string {
   const lines = [
-    '/* GENERATED from constants/theme.ts by scripts/mockup-theme/emit.ts. Do not edit.',
+    '/* GENERATED from constants/theme.ts and scripts/mockup-theme/appTokens.ts by emit.ts. Do not edit.',
     ' * Regenerate: node --no-warnings scripts/mockup-theme/emit.ts',
     ' * A build ready mock round takes every colour from here (.claude/rules/docs.md, CUL-1894). */',
     ':root {',
@@ -64,6 +67,10 @@ export function themeCss(
     ...Object.entries(shadows).map(([key, s]) => {
       const { width, height } = s.shadowOffset;
       return `  --shadow-${key}: ${width}px ${height}px ${s.shadowRadius}px ${rgba(s.shadowColor, s.shadowOpacity)};`;
+    }),
+    ...appTokens.flatMap((t) => {
+      if (t.key in theme) throw new Error(`themeCss: app token --${t.key} shadows theme.${t.key}`);
+      return [`  /* ${t.source} */`, `  --${t.key}: ${cssValue(t.key, t.value)};`];
     }),
     '}',
     ...Object.entries(textStyles).map(
