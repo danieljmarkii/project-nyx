@@ -3,6 +3,9 @@ import { clearLocalData, getDb, getSyncStatus } from './db';
 import { fenceConnection, lowerSignOutWriteFence, raiseSignOutWriteFence } from './signOutWriteFence';
 import { clearCaptureFolders } from './transientFiles';
 import { applyClipWipe, countPhoneClipsKept, type ClipWipe } from './phoneClips';
+import { clearSharedLinkData } from './sharedLink';
+import { takePastedLink } from './pastedLink';
+import { takeLogItNow } from './logItNow';
 import { pendingKeepsBeforeSignOut } from './reportKeep';
 import { clearKeepSessionState } from './reportKeepLedger';
 import { clearWidgetData } from './appGroup';
@@ -392,6 +395,15 @@ export async function wipeLocalSession(options: WipeOptions): Promise<void> {
   // (The shared-keychain session copy is cleared by the auth adapter's own
   // removeItem on SIGNED_OUT — lib/secureStore.ts.)
   wipeStep('clearing the widget data', () => clearWidgetData());
+  // Links PR-11 (CUL-3195): Share to Culprit's hand-off. The App Group's share folder holds
+  // this account's binding token and any address shared but not yet taken; the sandbox holds
+  // whose token it is. Both go, so the extension finds no token and saves nothing until the
+  // next account signs in, and nothing one account shared reaches another's sheet.
+  wipeStep('clearing the shared link', () => clearSharedLinkData());
+  // The two in-memory link hand-offs (a paste on its way to the sheet, a link on its way to
+  // the log flow) are taken here, empty, so neither can reach the next account's screen.
+  wipeStep('clearing the pasted link', () => { takePastedLink(); });
+  wipeStep('clearing the log-it-now link', () => { takeLogItNow(); });
   // W5: the widget's own timeline lives in the App Group's UserDefaults, not in
   // the container directory clearWidgetData() deletes — so it needs its own
   // wipe, or the Home Screen keeps showing the previous account's pet.

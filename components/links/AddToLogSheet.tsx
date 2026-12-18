@@ -2,8 +2,9 @@
 // docs/nyx-links-requirements.md §3.3, criterion 15, ruling D-V2; mock round 5 §05 frames 2,
 // 3 and 5).
 //
-// ONE COMPONENT, TWO CALLERS. Home's copied-link offer opens it today, through
-// `app/add-link.tsx`; Share to Culprit (PR-11) opens the same route with the shared address.
+// ONE COMPONENT, TWO CALLERS. Home's copied-link offer and Share to Culprit (PR-11) both open
+// it through `app/add-link.tsx`; the share's address comes from the App Group, bound to the
+// sharing account (`lib/sharedLink.ts`), and `source` changes only the words.
 // It takes the address as handed over and checks it here with the one address rule, so no
 // caller decides what counts as a link.
 //
@@ -65,6 +66,11 @@ export const LOG_IT_NOW = 'Log it now';
 export const LOG_IT_NOW_DETAIL = 'Log what happened, then the link goes on it';
 export const WHOSE_LOG_HEADING = 'Whose log is it for?';
 export const WHOSE_LOG_SUB = 'A link you copied.';
+/** The pet step's sub when the link came by Share to Culprit (PR-11). */
+export const WHOSE_LOG_SUB_SHARED = 'A link you shared.';
+/** Share to Culprit opened the sheet and no link of this account's was waiting (PR-11). */
+export const SHARE_DIDNT_ARRIVE_HEADING = 'That link didn’t reach Culprit';
+export const SHARE_DIDNT_ARRIVE_SUB = 'Share it again from the app it’s in. Nothing was saved.';
 export const OLDER_LOGS = 'Older logs';
 export const NO_RECENT_LOGS = 'No logs from the last 7 days take a video or link. Older ones are in History.';
 export const SIGNED_OUT_HEADING = 'Sign in to add this';
@@ -74,6 +80,9 @@ export const LINKS_OFF_SUB = 'They aren’t turned on for your account. Nothing 
 export const NOT_A_LINK_HEADING = 'That isn’t a link Culprit can add';
 export const NO_PET_HEADING = 'Add a pet first';
 export const NO_PET_SUB = 'A link goes on one of your pet’s logs. Nothing was saved.';
+/** The pet list had not answered when the sheet opened (a cold share, offline). PR-11. */
+export const PETS_NOT_LOADED_HEADING = 'Couldn’t load your pets';
+export const PETS_NOT_LOADED_SUB = 'Check your connection, then share the link again. Nothing was saved.';
 export const ADD_FAILED_LINE = 'That link wasn’t saved. Try again.';
 export const ANOTHER_PET = 'Another pet';
 /**
@@ -95,6 +104,12 @@ const TOAST_AFTER_SHEET_MS = theme.durationSlow;
 export interface AddToLogSheetProps {
   /** What was pasted or shared, unchecked. Null: nothing arrived. */
   pasted: string | null;
+  /**
+   * How the link came: copied (Home's offer) or shared (Share to Culprit, PR-11). It changes
+   * the words only, never what is saved. A share with nothing in it says the link didn't
+   * arrive, where a paste with nothing in it says it isn't a link.
+   */
+  source?: 'copied' | 'shared';
   /** The sheet is done: added, cancelled or refused. */
   onClose: () => void;
   /** *Older logs*: the caller takes the owner to History for this pet. */
@@ -121,12 +136,20 @@ function speciesWord(p: Pet): string {
   return p.species === 'dog' ? 'Dog' : p.species === 'cat' ? 'Cat' : 'Pet';
 }
 
-export function AddToLogSheet({ pasted, onClose, onOlderLogs, onLogItNow }: AddToLogSheetProps) {
+export function AddToLogSheet({ pasted, source = 'copied', onClose, onOlderLogs, onLogItNow }: AddToLogSheetProps) {
   const on = useLinksOn();
   const signedIn = useAuthStore((s) => s.session !== null);
   const pets = usePetStore((s) => s.pets);
   const bottomInset = useContext(SafeAreaInsetsContext)?.bottom ?? 0;
-  const [petId, setPetId] = useState<string | null>(pets.length === 1 ? pets[0].id : null);
+  const petsLoaded = usePetStore((s) => s.petsLoaded);
+  // The pick belongs to the link it was made for. A second share while the sheet is up hands
+  // over a new address, and its pet and log are asked afresh, with *Log it now* pre-picked
+  // again (CUL-3250 (b)): a clip is never one tap from a log chosen for another clip. A
+  // one-pet home needs no pick, so a list that answers after the sheet opened still lands on
+  // its log step (PR-11, pm-feature-review pass 2).
+  const [picked, setPicked] = useState<{ petId: string | null; forLink: string | null }>({ petId: null, forLink: pasted });
+  const petId = picked.forLink === pasted && picked.petId !== null ? picked.petId : pets.length === 1 ? pets[0].id : null;
+  const setPetId = (id: string | null) => setPicked({ petId: id, forLink: pasted });
 
   const check = checkLinkAddress(pasted ?? '', []);
   const pet = pets.find((p) => p.id === petId) ?? null;
@@ -134,7 +157,9 @@ export function AddToLogSheet({ pasted, onClose, onOlderLogs, onLogItNow }: AddT
   let body: ReactNode;
   if (!signedIn) body = <Notice heading={SIGNED_OUT_HEADING} sub={SIGNED_OUT_SUB} onClose={onClose} />;
   else if (!on) body = <Notice heading={LINKS_OFF_HEADING} sub={LINKS_OFF_SUB} onClose={onClose} />;
-  else if (!check.ok) {
+  else if (source === 'shared' && pasted === null) {
+    body = <Notice heading={SHARE_DIDNT_ARRIVE_HEADING} sub={SHARE_DIDNT_ARRIVE_SUB} onClose={onClose} />;
+  } else if (!check.ok) {
     body = (
       <Notice
         heading={NOT_A_LINK_HEADING}
@@ -142,12 +167,15 @@ export function AddToLogSheet({ pasted, onClose, onOlderLogs, onLogItNow }: AddT
         onClose={onClose}
       />
     );
+  } else if (pets.length === 0 && !petsLoaded) {
+    // A list that has not answered is never "no pets" (C-12).
+    body = <Notice heading={PETS_NOT_LOADED_HEADING} sub={PETS_NOT_LOADED_SUB} onClose={onClose} />;
   } else if (pets.length === 0) body = <Notice heading={NO_PET_HEADING} sub={NO_PET_SUB} onClose={onClose} />;
-  else if (!pet) body = <PetStep pets={pets} onPick={setPetId} />;
+  else if (!pet) body = <PetStep pets={pets} source={source} onPick={setPetId} />;
   else {
     body = (
       <LogStep
-        key={pet.id}
+        key={`${pet.id}:${check.address}`}
         pet={pet}
         address={check.address}
         multiPet={pets.length > 1}
@@ -183,7 +211,7 @@ function Notice({ heading, sub, onClose }: { heading: string; sub: string; onClo
   );
 }
 
-function PetStep({ pets, onPick }: { pets: Pet[]; onPick: (id: string) => void }) {
+function PetStep({ pets, source, onPick }: { pets: Pet[]; source: 'copied' | 'shared'; onPick: (id: string) => void }) {
   const [latest, setLatest] = useState<Record<string, string | null>>({});
   useEffect(() => {
     let live = true;
@@ -197,7 +225,7 @@ function PetStep({ pets, onPick }: { pets: Pet[]; onPick: (id: string) => void }
   return (
     <View>
       <ThemedText style={styles.title} accessibilityRole="header">{WHOSE_LOG_HEADING}</ThemedText>
-      <ThemedText style={styles.sub}>{WHOSE_LOG_SUB}</ThemedText>
+      <ThemedText style={styles.sub}>{source === 'shared' ? WHOSE_LOG_SUB_SHARED : WHOSE_LOG_SUB}</ThemedText>
       <View style={styles.list}>
         {pets.map((p) => {
           const when = latest[p.id];

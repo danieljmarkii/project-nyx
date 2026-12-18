@@ -131,7 +131,8 @@
           "initialOrientation": "PORTRAIT_UP"
         }
       ],
-      "expo-video"
+      "expo-video",
+      "./plugins/withShareExtension"
     ]
   }
 }

@@ -69,6 +69,16 @@ const ONLY = process.env.CAPTURE_ONLY?.split(',');
 // A motion that ignores the setting would still sit at its first frame, so it is caught
 // rather than photographed: the page counts every requestAnimationFrame, and a screen that
 // is still asking for frames has not settled (it ends -UNSETTLED, naming it).
+//
+// ── A sheet's crossfade (CUL-3242) ────────────────────────────────────────────────────
+// Since CUL-1178 a sheet crossfades under Reduce Motion (components/motion/sheetMotion.ts,
+// `durationFast`, 150 ms): Apple's own still behaviour, and the one motion Reduce Motion
+// keeps. react-native-web times Animated off Date.now, which the frozen clock pins, so the
+// crossfade never ends and the sheet asks for frames for ever (every open sheet shot went
+// -UNSETTLED from that PR on). A shot that opens a sheet names `crossfade`: once its steps
+// have run, the clock steps a FIXED amount past the crossfade and back to NOW, so the sheet
+// is photographed at rest and every run steps the same amount, never by load.
+const CROSSFADE_STEP_MS = 1000;
 const QUIET_MS = Number(process.env.CAPTURE_QUIET_MS ?? 1200);
 const POLL_MS = 300;
 const SETTLE_TIMEOUT_MS = Number(process.env.CAPTURE_SETTLE_TIMEOUT_MS ?? 90000);
@@ -250,8 +260,8 @@ const SHOTS = [
   // CUL-2243: a Modal presents outside the column, so two sheets are photographed open: the
   // pet switcher and a ScopeMenu (History's date range, the pill every text size can reach).
   // The log sheet is not: the FAB's fan does not open on the web build.
-  { name: 'pet-switcher-juniper', pet: 'juniper', go: [label(/^Switch pet/)] },
-  { name: 'scope-menu-pepper', pet: 'pepper', go: [tab('History'), label(/^Date range/)] },
+  { name: 'pet-switcher-juniper', pet: 'juniper', crossfade: true, go: [label(/^Switch pet/)] },
+  { name: 'scope-menu-pepper', pet: 'pepper', crossfade: true, go: [tab('History'), label(/^Date range/)] },
   // CUL-2246: Home at the end of its scroll, where the + must clear the last card's last
   // row at every height (Home's bottom inset, lib/fabFootprint.ts).
   { name: 'home-end-juniper', pet: 'juniper', go: [toEnd] },
@@ -598,6 +608,12 @@ async function captureSize(browser, size, server, shots, group) {
         break;
       }
       await page.waitForTimeout(settle / 2);
+    }
+    if (!failed && !unsettled && shot.crossfade) {
+      // CROSSFADE above: past the sheet's crossfade, a frame or two to finish it, then NOW.
+      await context.clock.setFixedTime(NOW + CROSSFADE_STEP_MS);
+      await page.waitForTimeout(POLL_MS);
+      await context.clock.setFixedTime(NOW);
     }
     if (!failed && !unsettled) {
       try {

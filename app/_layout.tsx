@@ -34,6 +34,8 @@ import {
   discardInterruptedRecovery,
 } from '../lib/recoveryDeepLink';
 import { currentSignOutEpoch } from '../lib/signOutEpoch';
+import { isSignOutWriteFenceUp } from '../lib/signOutWriteFence';
+import { ensureShareBinding } from '../lib/sharedLink';
 import { PASSWORD_RECOVERY_ENABLED } from '../constants/flags';
 import { purgeRetiredStorage } from '../lib/retiredStorage';
 import { useSync } from '../hooks/useSync';
@@ -453,6 +455,10 @@ function RootLayoutTree() {
         // TOKEN_REFRESHED — so it's the single authoritative "on start"/sign-in fetch,
         // with no duplicate SELECTs from initAppConfig or the getSession callback.
         refreshAppConfig().catch(() => {});
+        // Links PR-11 (CUL-3195): Share to Culprit's binding token for this account, kept on
+        // the same transitions, so the share extension stamps what it hands over with it.
+        // Never while a sign-out's wipe is running: a token written then would outlive it.
+        if (!isSignOutWriteFenceUp()) ensureShareBinding(session.user.id);
       }
     });
 
