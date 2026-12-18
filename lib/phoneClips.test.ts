@@ -100,6 +100,7 @@ jest.mock('expo-file-system', () => {
     copy(dest: File) {
       if (!mockFs.files.has(this.uri)) throw new Error('no source');
       mockFs.files.set(dest.uri, mockFs.files.get(this.uri)!);
+      mockFs.unreadable.delete(dest.uri); // a file written over reads again
       mockTouch(dest.uri);
     }
     move(dest: File) {
@@ -109,7 +110,7 @@ jest.mock('expo-file-system', () => {
       mockTouch(this.uri);
       this.uri = dest.uri;
     }
-    write(content: string) { mockFs.files.set(this.uri, content); mockTouch(this.uri); }
+    write(content: string) { mockFs.files.set(this.uri, content); mockFs.unreadable.delete(this.uri); mockTouch(this.uri); }
     textSync() {
       if (!mockFs.files.has(this.uri)) throw new Error('missing');
       if (mockFs.unreadable.has(this.uri)) throw new Error('I/O error');
@@ -1105,6 +1106,14 @@ describe('a hold older than 30 days purges at a launch with no session (CUL-3231
     expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
   });
 
+  it('a date the phone reports as 0 (Android, an I/O error) is no date: the folder is kept', async () => {
+    const id = await heldAtLeft();
+    breakMarker.missing();
+    mockFs.mtimes.set(CLIPS, 0);
+    expect(await purgeStaleClipHold(new Date(LEFT.getTime() + 90 * 24 * 3600 * 1000))).toBe('kept');
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+  });
+
   it('a missing marker over an empty folder has nothing to purge', async () => {
     mockFs.dirs.add(CLIPS);
     mockFs.mtimes.set(CLIPS, LEFT.getTime());
@@ -1122,13 +1131,76 @@ describe('a hold older than 30 days purges at a launch with no session (CUL-3231
       expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
     });
 
-    it(`settle: a ${kind} marker older than 30 days no longer waits: the unmarked folder purges`, async () => {
-      await save();
+    it(`settle: a ${kind} marker older than 30 days, every clip this account's, is re-marked: nothing is lost`, async () => {
+      const id = await save();
       breakMarker[kind]();
       const old = Date.now() - CLIP_HOLD_MAX_MS - 60_000;
       mockFs.mtimes.set(CLIPS, old);
       mockFs.mtimes.set(MARKER, old);
+      await settlePhoneClips('user-a', false); // no pull read yet: the re-marked hold waits for one
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(JSON.parse(mockFs.files.get(MARKER)!)).toEqual({ userId: 'user-a', held: true, heldAt: expect.any(String) });
+      await settlePhoneClips('user-a', true); // the pull reads: the hold ends, the clip stays
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(row(id)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4` });
+      expect(JSON.parse(mockFs.files.get(MARKER)!)).toEqual({ userId: 'user-a', held: false });
+    });
+
+    it(`settle: a ${kind} marker younger than 30 days, with nothing to prove whose, still waits`, async () => {
+      const id = await save();
+      breakMarker[kind]();
+      mockFs.files.delete(`${CLIPS}/${id}.json`);
+      mockLocal.db!.prepare('DELETE FROM event_links').run();
+      const young = Date.now() - CLIP_HOLD_MAX_MS + 60_000;
+      mockFs.mtimes.set(CLIPS, young);
+      mockFs.mtimes.set(MARKER, young);
       await settlePhoneClips('user-a', true);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    });
+
+    it(`settle: a ${kind} marker older than 30 days, rows wiped, the sidecar alone proves it this account's`, async () => {
+      const id = await save();
+      breakMarker[kind]();
+      mockLocal.db!.prepare('DELETE FROM event_links').run(); // the sign-out wipe took the row
+      const old = Date.now() - CLIP_HOLD_MAX_MS - 60_000;
+      mockFs.mtimes.set(CLIPS, old);
+      mockFs.mtimes.set(MARKER, old);
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(JSON.parse(mockFs.files.get(MARKER)!).held).toBe(true);
+    });
+
+    it(`settle: a ${kind} marker older than 30 days, a clip with no sidecar but a live row naming it, is re-marked`, async () => {
+      const id = await save();
+      breakMarker[kind]();
+      mockFs.files.delete(`${CLIPS}/${id}.json`);
+      const old = Date.now() - CLIP_HOLD_MAX_MS - 60_000;
+      mockFs.mtimes.set(CLIPS, old);
+      mockFs.mtimes.set(MARKER, old);
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(JSON.parse(mockFs.files.get(MARKER)!).held).toBe(true);
+    });
+
+    it(`settle: a ${kind} marker older than 30 days, with a clip it cannot prove is this account's, purges`, async () => {
+      const id = await save();
+      breakMarker[kind]();
+      mockFs.files.delete(`${CLIPS}/${id}.json`); // no sidecar and no row: no proof whose it is
+      mockLocal.db!.prepare('DELETE FROM event_links').run();
+      const old = Date.now() - CLIP_HOLD_MAX_MS - 60_000;
+      mockFs.mtimes.set(CLIPS, old);
+      mockFs.mtimes.set(MARKER, old);
+      await settlePhoneClips('user-a', true);
+      expect(clipFiles()).toEqual([]);
+    });
+
+    it(`settle: a ${kind} marker older than 30 days, another account signed in, purges`, async () => {
+      await save('user-a');
+      breakMarker[kind]();
+      const old = Date.now() - CLIP_HOLD_MAX_MS - 60_000;
+      mockFs.mtimes.set(CLIPS, old);
+      mockFs.mtimes.set(MARKER, old);
+      await settlePhoneClips('user-b', true);
       expect(clipFiles()).toEqual([]);
     });
   }

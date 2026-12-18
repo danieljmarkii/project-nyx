@@ -167,23 +167,25 @@ function readOwner(): { record: OwnerRecord | null; unreadable: boolean } {
 }
 
 /**
- * How old a folder whose marker cannot be read is (CUL-3262): dated by the LATEST of the
- * folder's modification time and the marker file's, when it is there. Latest, so a young hold
- * never reads as old: a marker written or moved in touches the folder, and nothing writes the
- * folder during a hold. `null` when no date can be read (the caller keeps the folder).
+ * How long since a folder whose marker cannot be read last changed (CUL-3262): the LATEST of
+ * the folder's modification time and the marker file's, when it is there. Every write here
+ * creates or moves a file in, which dates the folder, so a young hold never reads as old; with
+ * no session nothing writes, so for a hold this is the time since it began. `null` when no
+ * date can be read (the caller keeps the folder).
  */
 function markerlessAgeMs(now: Date): number | null {
   const times: number[] = [];
   try {
     const t = clipsDirectory().info().modificationTime;
-    if (typeof t === 'number' && Number.isFinite(t)) times.push(t);
+    // Android reports 0 for a date it could not read: that is no date, not 1970.
+    if (typeof t === 'number' && Number.isFinite(t) && t > 0) times.push(t);
   } catch (e) {
     console.warn('[clips] folder date unreadable:', e instanceof Error ? e.message : e);
   }
   try {
     const f = new File(clipsDirectory(), OWNER_FILE);
     const t = f.exists ? f.lastModified : null;
-    if (typeof t === 'number' && Number.isFinite(t)) times.push(t);
+    if (typeof t === 'number' && Number.isFinite(t) && t > 0) times.push(t);
   } catch (e) {
     console.warn('[clips] owner marker date unreadable:', e instanceof Error ? e.message : e);
   }
@@ -831,12 +833,42 @@ export async function settlePhoneClips(
   const files = listClipFiles();
   const { record: owner, unreadable } = readOwner();
   // A marker that cannot be read is not evidence of another account: wait for a later pull.
-  // Not forever (CUL-3262): unreadable for more than 30 days by the folder's date, it counts
-  // as absent, and an unmarked folder beside files purges below. A save rewrites the marker,
-  // so an owner still adding clips never gets here.
+  // Not forever (CUL-3262). Past 30 days since the folder's last change (not since the marker
+  // broke: no date says that), the clips themselves decide: every video proven this account's
+  // install's, by its sidecar's holder id (the proof C2's rebuild uses) or by a live row naming
+  // it, re-marks the folder as this account's, HELD, so nothing goes until a pull reads;
+  // anything less counts as unmarked, and purges below.
   if (unreadable) {
     const age = markerlessAgeMs(new Date());
     if (age === null || age <= CLIP_HOLD_MAX_MS) return;
+    const holder = await existingHolderIdFor(userId);
+    if (!holder.readable) return; // cannot prove either way yet: the keychain wait below
+    const videos = files.filter((f) => f.video && !f.part);
+    // A live row of this account's install naming the file proves it too: a restore whose
+    // rename failed keeps the old file name and moves its sidecar to the new id.
+    const named = new Set<string>();
+    if (holder.id) {
+      const live = await getDb().getAllAsync<{ id: string; local_uri: string | null }>(
+        `SELECT id, local_uri FROM event_links WHERE source = 'device' AND holder_id = ? AND deleted_at IS NULL`,
+        [holder.id],
+      );
+      for (const r of live) {
+        named.add(`${r.id}.mp4`);
+        if (r.local_uri) named.add(r.local_uri.slice(r.local_uri.lastIndexOf('/') + 1));
+      }
+    }
+    const ours = (f: (typeof files)[number]) =>
+      named.has(f.file.name) || readSidecar(f.id)?.holder_id === holder.id;
+    if (holder.id && videos.length > 0 && videos.every(ours)) {
+      if (stale()) return;
+      try {
+        writeOwner({ userId, held: true, heldAt: new Date().toISOString() });
+      } catch (e) {
+        console.warn('[clips] could not re-mark the folder:', e instanceof Error ? e.message : e);
+        return;
+      }
+      return settlePhoneClips(userId, linksPulled, stale);
+    }
   }
   if (files.length === 0) {
     if (owner?.held && linksPulled && owner.userId === userId && !stale()) writeOwner({ userId, held: false });
