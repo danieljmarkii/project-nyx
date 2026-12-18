@@ -36,9 +36,9 @@ interface ShowOpts {
   // account that left.
   epoch?: number;
   // A polite line never reveals while this answers true (a completion card in its berth): it
-  // waits in the queue and is offered again until it answers false. A polite line WITHOUT it
-  // neither waits for a card nor steps aside for one (only an ordinary line does, CUL-3261):
-  // a polite caller passes it and withdraws its own line, as lib/logItNow.ts does.
+  // waits in the queue and is offered again until it answers false, and its caller withdraws it
+  // for a card that rises under it (lib/logItNow.ts). A polite line WITHOUT it does not wait
+  // for a card, but once up it steps aside for one as an ordinary line does (CUL-3261).
   yieldWhile?: () => boolean;
 }
 
@@ -98,15 +98,18 @@ function cardInBerth(): boolean {
 }
 
 // Which card holds the berth: the one about to reveal, else the one up. Keyed by the record it
-// confirms where it has one, so a patch to the same card (a late floor line, a chip) is the
-// same card and a second log's card is a new one.
+// confirms and the call it carries: a chip patch is the same card, while a second log's card,
+// or a call line that lands late on the same card (lib/incidentFloorArrival.ts), is a new one
+// a line must step aside for (adversarial pass 2, B2). A patch only ever raises the tier, so
+// the key moves at most twice per card.
 function cardInBerthKey(): unknown {
   if (!berth) return null;
   const m = berth.getState();
   const card = m.incoming ?? (m.visible ? m.payload : null);
   if (card === null || card === undefined) return null;
-  const eventId = (card as { eventId?: unknown }).eventId;
-  return typeof eventId === 'string' ? eventId : card;
+  const { eventId, floorLine } = card as { eventId?: unknown; floorLine?: { tier?: unknown } | null };
+  if (typeof eventId !== 'string') return card;
+  return `${eventId}:${String(floorLine?.tier ?? '')}`;
 }
 
 // The longest an ordinary line waits on a card. Same question, so the same value, as
@@ -246,12 +249,25 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
       // The head yields (a card is up): look again after a gap, in order, never skipping it.
       if (next.yieldWhile?.()) { drainSoon(); return; }
       politeQueue.shift();
-      reveal(next.payload, next.durationMs);
+      revealPolite(next.payload, next.durationMs, next.yieldWhile);
     }, SNACKBAR_QUEUE_GAP_MS);
+  }
+
+  // A polite line with its own `yieldWhile` is its caller's to move. One without it (Log it now
+  // past its card ceiling, lib/logItNow.ts) has no watcher of its own, so the bar moves it as
+  // it moves an ordinary line: said over the stuck card, it still steps aside for any other
+  // (adversarial pass 2, B1).
+  function revealPolite(payload: SnackbarPayload, durationMs: number | undefined, yieldWhile?: () => boolean): void {
+    if (yieldWhile) reveal(payload, durationMs);
+    else reveal(payload, durationMs, true, cardInBerth() ? cardInBerthKey() : null);
   }
 
   onMomentChange = () => {
     if (!cardInBerth()) {
+      // The berth is clear: no card is stuck any more, and the next card, even the same record
+      // shown again (app/mix.tsx's back-out), starts a fresh wait (adversarial pass 2, B3).
+      heldForCard = null;
+      if (current) current.overCard = null;
       if (held) drainSoon();
       return;
     }
@@ -284,7 +300,7 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
       drainSoon();
       return;
     }
-    reveal(payload, durationMs);
+    revealPolite(payload, durationMs, yieldWhile);
   };
 
   return {

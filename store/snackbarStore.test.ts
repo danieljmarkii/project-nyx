@@ -344,6 +344,58 @@ describe('snackbarStore', () => {
       expect(up()).toBe(true);
     });
 
+    // Adversarial pass 2, B1: a polite line with no watcher of its own (Log it now past its
+    // card ceiling) is said over the stuck card and still steps aside for a fresh one.
+    it('a polite line said over a stuck card steps aside for a fresh card, and returns after it', () => {
+      raiseCard('stuck');
+      useSnackbarStore.getState().show({ message: 'Added.' }, { polite: true });
+      expect(msg()).toBe('Added.');
+      cards.setState({ visible: true, payload: { eventId: 'stuck', floorLine: null } });
+      expect(up()).toBe(true);
+      cards.setState({ visible: true, payload: { eventId: 'fresh', floorLine: { tier: 'call_today' } } });
+      expect(up()).toBe(false);
+      dropCard();
+      jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
+      expect(msg()).toBe('Added.');
+      expect(up()).toBe(true);
+    });
+
+    const sayOverStuck = (): void => {
+      raiseCard('a');
+      useSnackbarStore.getState().show({ message: 'Undo me', actionLabel: 'Undo', onAction: jest.fn() });
+      jest.advanceTimersByTime(SNACKBAR_CARD_WAIT_CEILING_MS + SNACKBAR_QUEUE_GAP_MS);
+      expect(up()).toBe(true);
+    };
+
+    // Adversarial pass 2, B2: a call line landing late on the stuck card makes it a new card.
+    it('a line said over a stuck card steps aside when that card gains a call line', () => {
+      sayOverStuck();
+      cards.setState({ visible: true, payload: { eventId: 'a', floorLine: { tier: 'call_now' } } });
+      expect(up()).toBe(false);
+    });
+
+    // Adversarial pass 2, B3: a clear berth forgets the stuck card.
+    it('a line said over a stuck card steps aside when that card is shown again after leaving', () => {
+      sayOverStuck();
+      dropCard();
+      expect(up()).toBe(true);
+      // The same record and the same tier: only the cleared berth tells it from the stuck card.
+      cards.setState({ incoming: { eventId: 'a' } });
+      expect(up()).toBe(false);
+    });
+
+    it('a held line waits afresh for the same record shown again inside the gap', () => {
+      raiseCard('a');
+      useSnackbarStore.getState().show({ message: 'Undo me', actionLabel: 'Undo', onAction: jest.fn() });
+      jest.advanceTimersByTime(29_000);
+      dropCard();
+      raiseCard('a');
+      for (let t = 0; t < SNACKBAR_CARD_WAIT_CEILING_MS - 500; t += 500) {
+        jest.advanceTimersByTime(500);
+        expect(up()).toBe(false);
+      }
+    });
+
     // Adversarial pass 1, B2: a delayed show has already replaced the line up.
     it('a card rising in a delayed show’s delay keeps the newer line, never the one it replaced', () => {
       useSnackbarStore.getState().show({ message: 'older' });
