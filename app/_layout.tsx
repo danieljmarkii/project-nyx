@@ -35,7 +35,7 @@ import {
 } from '../lib/recoveryDeepLink';
 import { currentSignOutEpoch } from '../lib/signOutEpoch';
 import { isSignOutWriteFenceUp } from '../lib/signOutWriteFence';
-import { ensureShareBinding } from '../lib/sharedLink';
+import { clearSharedLinkWithoutSession, ensureShareBinding } from '../lib/sharedLink';
 import { PASSWORD_RECOVERY_ENABLED } from '../constants/flags';
 import { purgeRetiredStorage } from '../lib/retiredStorage';
 import { useSync } from '../hooks/useSync';
@@ -319,6 +319,9 @@ function RootLayoutTree() {
         // Genuinely no stored session (fresh install / cold start after a real
         // sign-out). The Signal-led Landing is the unauthenticated entry point.
         setSession(null);
+        // CUL-3253: a share that landed as the last sign-out wiped has no account to go to; its
+        // address leaves the App Group now rather than at the next sign-in.
+        clearSharedLinkWithoutSession();
         // …EXCEPT on a cold start FROM an auth link (B-432 confirmation; B-280
         // recovery). Those links have no session BY DEFINITION — establishing one is
         // their entire job — so the bounce would replace the route expo-router just

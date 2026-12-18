@@ -13,7 +13,10 @@
 // account is signed in (lib/sharedLink.ts `ensureShareBinding`) and deletes it at sign-out.
 // The extension copies that token into the record; the app accepts the record only when the
 // token is still this account's. No token means no one is signed in (or Culprit has not been
-// opened since this build): the extension saves nothing and says so.
+// opened since this build): the extension saves nothing and says so. An empty token is no
+// token: the sign-out wipe blanks it before deleting the folder (CUL-3254). The extension never
+// recreates the folder and reads the token again after writing, so a wipe landing mid-share
+// leaves no record behind (CUL-3253).
 //
 // THE RECORD (lib/sharedLink.ts reads it, and its tests pin the same shape):
 //   <App Group>/share/link.json  {"v":1,"token":"…","address":"https://…","at":<epoch ms>}
@@ -68,7 +71,21 @@ class ShareViewController: UIViewController {
       return
     }
     guard writeRecord(dir, token: token, address: address) else {
-      say(Words.failedTitle, Words.failedBody)
+      // The folder is never recreated here, so a write into a folder a sign-out just wiped
+      // fails: with the token gone, that is the signed-out refusal, not a failed share.
+      if readBindingToken(dir) == nil {
+        say(Words.signInTitle, Words.signInBody)
+      } else {
+        say(Words.failedTitle, Words.failedBody)
+      }
+      return
+    }
+    // CUL-3253: a sign-out can wipe between the token read above and the write. Read the token
+    // again: gone or changed, the record can never be taken, so it goes now rather than wait
+    // for the next session-less start (lib/sharedLink.ts `clearSharedLinkWithoutSession`).
+    guard readBindingToken(dir) == token else {
+      try? FileManager.default.removeItem(at: dir.appendingPathComponent(linkFile))
+      say(Words.signInTitle, Words.signInBody)
       return
     }
     // A nonce per share, so a second share while the sheet is up reaches the route as a new
@@ -139,8 +156,9 @@ class ShareViewController: UIViewController {
       "address": address,
       "at": Int64(Date().timeIntervalSince1970 * 1000),
     ]
+    // No createDirectory: the folder holds the token just read, so a missing folder means a
+    // sign-out wiped it, and recreating it would let the record outlive the wipe (CUL-3253).
     do {
-      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       let data = try JSONSerialization.data(withJSONObject: record)
       try data.write(to: dir.appendingPathComponent(linkFile), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       return true

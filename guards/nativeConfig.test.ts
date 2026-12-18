@@ -287,6 +287,20 @@ describe('withShareExtension', () => {
     }
   });
 
+  it('never recreates a wiped share folder, and reads the token again after writing (CUL-3253)', () => {
+    const swift = share.swiftSource(config);
+    // A missing folder means a sign-out wiped it: recreating it let a record outlive the wipe.
+    expect(swift).not.toMatch(/createDirectory\(/);
+    // After the write, a token that went or changed removes the record and says sign in.
+    const afterWrite = swift.slice(swift.indexOf('guard writeRecord(dir, token: token, address: address)'));
+    const reread = /guard readBindingToken\(dir\) == token else \{\s*try\? FileManager\.default\.removeItem\(at: dir\.appendingPathComponent\(linkFile\)\)\s*say\(Words\.signInTitle, Words\.signInBody\)/;
+    expect(afterWrite).toMatch(reread);
+    // …and it runs before Culprit is opened.
+    expect(afterWrite.search(reread)).toBeLessThan(afterWrite.indexOf('openContainingApp(url)'));
+    // An empty token is no token (the wipe blanks it first, CUL-3254).
+    expect(swift).toContain('let token = json["token"] as? String, !token.isEmpty');
+  });
+
   it('says what lib/sharedLink.ts says it says', () => {
     const swift = share.swiftSource(config);
     const { SHARE_EXTENSION_WORDS } = jest.requireActual<typeof import('../lib/sharedLink')>('../lib/sharedLink');

@@ -255,21 +255,76 @@ export function takeSharedLink(userId: string | null, nowMs: number = Date.now()
 }
 
 /**
+ * Blanks the App Group token in place: the extension reads an empty token as none and says
+ * *Open Culprit first*, saving nothing. Only where the file already is: a folder the wipe
+ * removed is never recreated here. Best effort; the caller logs a failure.
+ */
+function blankGroupToken(dir: Directory): void {
+  const groupFile = new File(dir, SHARE_BINDING_FILE);
+  if (groupFile.exists) groupFile.write(JSON.stringify({ v: SHARED_LINK_VERSION, token: '' }));
+}
+
+/**
  * The sign-out wipe (lib/session.ts, beside the widget data): the App Group's share folder
- * (the token and any waiting address) and the sandbox's binding. Two steps, so one failing
- * never skips the other. Never throws.
+ * (the token and any waiting address) and the sandbox's binding. Never throws.
+ *
+ * CUL-3254: the token is blanked BEFORE the folder goes, so a folder delete that fails still
+ * leaves the extension refusing; the delete is tried twice, and if the folder outlives both,
+ * the waiting address goes on its own. The sandbox step is separate, so one failing never
+ * skips the other.
  */
 export function clearSharedLinkData(): void {
+  let dir: Directory | null = null;
   try {
-    const dir = shareDirectory();
-    if (dir?.exists) dir.delete();
+    dir = shareDirectory();
+    if (dir?.exists) blankGroupToken(dir);
   } catch (e) {
-    console.warn('[sharedLink] App Group wipe failed:', e instanceof Error ? e.name : 'unknown');
+    console.warn('[sharedLink] token blank failed:', e instanceof Error ? e.name : 'unknown');
   }
+  if (dir) deleteShareFolder(dir);
   try {
     const file = sandboxBindingFile();
     if (file.exists) file.delete();
   } catch (e) {
     console.warn('[sharedLink] binding wipe failed:', e instanceof Error ? e.name : 'unknown');
+  }
+}
+
+/** The folder, tried twice; a folder that will not go still loses its waiting address. */
+function deleteShareFolder(dir: Directory): void {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      if (dir.exists) dir.delete();
+      return;
+    } catch (e) {
+      console.warn('[sharedLink] App Group wipe failed:', e instanceof Error ? e.name : 'unknown');
+    }
+  }
+  try {
+    const waiting = new File(dir, SHARE_LINK_FILE);
+    if (waiting.exists) waiting.delete();
+  } catch (e) {
+    console.warn('[sharedLink] waiting link wipe failed:', e instanceof Error ? e.name : 'unknown');
+  }
+}
+
+/**
+ * A cold start with no stored session (app/_layout.tsx, the `to-auth` decision). CUL-3253: a
+ * share that landed just as a sign-out wiped can outlive the wipe (the extension read the token
+ * before the wipe and wrote after it). No account can take it, but its address would wait in
+ * the App Group until the next sign-in; it goes here instead, and the token, should one have
+ * survived a wipe that half failed (CUL-3254), is blanked with it. The sandbox binding is left:
+ * the next sign-in's `ensureShareBinding` finds the blank token and mints a fresh one. Never
+ * throws.
+ */
+export function clearSharedLinkWithoutSession(): void {
+  try {
+    const dir = shareDirectory();
+    if (!dir) return;
+    const waiting = new File(dir, SHARE_LINK_FILE);
+    if (waiting.exists) waiting.delete();
+    blankGroupToken(dir);
+  } catch (e) {
+    console.warn('[sharedLink] session-less sweep failed:', e instanceof Error ? e.name : 'unknown');
   }
 }
