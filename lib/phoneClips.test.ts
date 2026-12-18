@@ -1429,6 +1429,43 @@ describe('a folder with no readable marker keeps what it can prove is this accou
     expect(mockFs.files.has(MARKER)).toBe(false);
   });
 
+  it('another account\'s clip goes at once even while an unknown clip waits for the pull', async () => {
+    const id = await save();
+    otherAccountsClip();
+    const unknown = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+    mockFs.files.set(`${CLIPS}/${unknown}.mp4`, 'no-sidecar-bytes');
+    breakMarker.missing();
+    await settlePhoneClips('user-a', false);
+    expect(clipFiles().filter((f) => f.includes(STRAY))).toEqual([]);
+    expect(clipFiles()).toContain(`${CLIPS}/${unknown}.mp4`);
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    expect(mockFs.files.has(MARKER)).toBe(false);
+  });
+
+  it('a keychain that cannot be read proves nothing either way: nothing goes, nothing is marked', async () => {
+    const id = await save();
+    otherAccountsClip();
+    breakMarker.missing();
+    mockKeychainFails.read = true;
+    await settlePhoneClips('user-a', true);
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    expect(clipFiles()).toContain(`${CLIPS}/${STRAY}.mp4`);
+    expect(mockFs.files.has(MARKER)).toBe(false);
+  });
+
+  it('a removed clip inside its Undo window, with no row naming it, is this launch\'s own: kept', async () => {
+    const keepId = await save();
+    const id = await save();
+    await removePhoneClip(id); // inside its Undo window
+    mockFs.files.delete(`${CLIPS}/${id}.json`);
+    mockLocal.db!.prepare('DELETE FROM event_links WHERE id = ?').run(id);
+    breakMarker.missing();
+    await settlePhoneClips('user-a', true, () => mockFs.files.has(MARKER));
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    expect(clipFiles()).toContain(`${CLIPS}/${keepId}.mp4`);
+    expect(JSON.parse(mockFs.files.get(MARKER)!).held).toBe(true);
+  });
+
   it('instance 3: a missing marker beside our clips is proven at once, not purged: the clips stay and the folder is ours again', async () => {
     const id = await save();
     breakMarker.missing();
