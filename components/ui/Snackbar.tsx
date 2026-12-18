@@ -100,7 +100,8 @@ export function Snackbar() {
   // the first is a new confirmation the string alone cannot see, and a line said again after
   // a completion card is the same payload revealed again (CUL-3261). `runAction` and the
   // dwell's hide keep the count, so a dismissal never re-speaks.
-  useLiveRegionAnnouncement(visible && payload ? payload.message : null, String(shown));
+  const said = payload ? spokenLine(payload.message, payload.actionLabel, !!payload.onAction) : null;
+  useLiveRegionAnnouncement(visible ? said : null, String(shown));
 
   // Keep the last payload mounted through the dismiss fade (the store preserves it
   // on hide). Nothing to render before the first show.
@@ -119,7 +120,12 @@ export function Snackbar() {
     >
       {/* Keyed by the show so a repeat of the same words is a new node TalkBack hears. */}
       <View style={styles.card} key={shown}>
-        <ThemedText style={styles.message} numberOfLines={2} accessibilityLiveRegion="polite">
+        <ThemedText
+          style={styles.message}
+          numberOfLines={2}
+          accessibilityLiveRegion="polite"
+          accessibilityLabel={said ?? undefined}
+        >
           {payload.message}
         </ThemedText>
         {hasAction && (
@@ -138,6 +144,17 @@ export function Snackbar() {
   );
 }
 
+// What a screen reader hears for a line (CUL-3215). A line with an action says where the
+// action is: a longer dwell only helps an owner who knows there is an Undo to reach, and it is
+// the last element of a root overlay, nowhere near where their focus was. The words on screen
+// are unchanged; this is the spoken label of the message node and the iOS announcement, so a
+// sighted owner without a screen reader sees and hears exactly what they did.
+export function spokenLine(message: string, actionLabel: string | undefined, hasAction: boolean): string {
+  if (!actionLabel || !hasAction) return message;
+  const sentence = /[.?]$/.test(message.trim()) ? message.trim() : `${message.trim()}.`;
+  return `${sentence} ${actionLabel} is at the bottom of the screen.`;
+}
+
 // Hand the bar the OS's answer to "is assistive tech on", so an action line under it dwells
 // long enough to be heard and reached (CUL-3215, store/snackbarStore.ts). A screen reader on
 // either platform (VoiceOver, TalkBack), and on Android any accessibility service, which is how
@@ -149,20 +166,23 @@ function useAssistiveTechToBar(): void {
   useEffect(() => {
     let reader = false;
     let service = false;
+    // A change event is newer than the first read, so a read that answers after one is dropped.
+    let readerHeard = false;
+    let serviceHeard = false;
     let alive = true;
     const push = () => { if (alive) setSnackbarAssistive(reader || service); };
     AccessibilityInfo.isScreenReaderEnabled()
-      .then((on) => { reader = on === true; push(); })
+      .then((on) => { if (!readerHeard) { reader = on === true; push(); } })
       .catch(() => {});
     const subs = [
-      AccessibilityInfo.addEventListener('screenReaderChanged', (on: boolean) => { reader = on; push(); }),
+      AccessibilityInfo.addEventListener('screenReaderChanged', (on: boolean) => { readerHeard = true; reader = on; push(); }),
     ];
     if (Platform.OS === 'android') {
       AccessibilityInfo.isAccessibilityServiceEnabled()
-        .then((on) => { service = on === true; push(); })
+        .then((on) => { if (!serviceHeard) { service = on === true; push(); } })
         .catch(() => {});
       subs.push(
-        AccessibilityInfo.addEventListener('accessibilityServiceChanged', (on: boolean) => { service = on; push(); }),
+        AccessibilityInfo.addEventListener('accessibilityServiceChanged', (on: boolean) => { serviceHeard = true; service = on; push(); }),
       );
     }
     return () => {

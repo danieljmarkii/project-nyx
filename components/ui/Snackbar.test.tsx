@@ -11,7 +11,10 @@ jest.mock('../nav/NyxTabBar', () => ({ TAB_HEIGHT: 80 }));
 
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { AccessibilityInfo, Animated, Platform, StyleSheet } from 'react-native';
-import { Snackbar } from './Snackbar';
+import { Snackbar, spokenLine } from './Snackbar';
+
+// What a screen reader hears for the Undo seed: its words, then where the action is (CUL-3215).
+const UNDO_SAID = 'Removed from your library. Undo is at the bottom of the screen.';
 import {
   bindSnackbarBerth,
   setSnackbarAssistive,
@@ -231,28 +234,28 @@ describe('Snackbar — announced to a screen reader (CUL-1709)', () => {
     render(<Snackbar />);
     expect(announce).not.toHaveBeenCalled();
     seed(jest.fn());
-    expect(spoken()).toEqual(['Removed from your library']);
+    expect(spoken()).toEqual([UNDO_SAID]);
   });
 
   it('puts the Android live region on the node whose words iOS speaks', () => {
     const view = render(<Snackbar />);
     seed(jest.fn());
     expect(view.getByText('Removed from your library').props.accessibilityLiveRegion).toBe('polite');
-    expect(spoken()).toEqual(['Removed from your library']);
+    expect(spoken()).toEqual([UNDO_SAID]);
   });
 
   it('speaks a word swap over a visible Snackbar', () => {
     render(<Snackbar />);
     seed(jest.fn());
     act(() => useSnackbarStore.getState().show({ message: 'Copied support@getculprit.app' }));
-    expect(spoken()).toEqual(['Removed from your library', 'Copied support@getculprit.app']);
+    expect(spoken()).toEqual([UNDO_SAID, 'Copied support@getculprit.app']);
   });
 
   it('speaks the same words again when they are a second show', () => {
     render(<Snackbar />);
     seed(jest.fn());
     seed(jest.fn());
-    expect(spoken()).toEqual(['Removed from your library', 'Removed from your library']);
+    expect(spoken()).toEqual([UNDO_SAID, UNDO_SAID]);
   });
 
   it('speaks a delayed show when it appears, not when it is armed', () => {
@@ -293,7 +296,7 @@ describe('Snackbar — announced to a screen reader (CUL-1709)', () => {
       act(() => { cards.visible = false; cards.payload = null; ping(); });
       act(() => jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS));
       expect(useSnackbarStore.getState().payload).toBe(line);
-      expect(spoken()).toEqual(['Removed from your library', 'Removed from your library']);
+      expect(spoken()).toEqual([UNDO_SAID, UNDO_SAID]);
       // A new node, so TalkBack hears the live region again (the card is keyed by the reveal).
       expect(view.getByText('Removed from your library')).not.toBe(first);
     } finally {
@@ -375,7 +378,7 @@ describe('Snackbar — under assistive tech (CUL-3215)', () => {
     expect(view.getByRole('button', { name: 'Undo' })).toBeTruthy();
     act(() => jest.advanceTimersByTime(1));
     expect(up()).toBe(false);
-    expect(announce.mock.calls.map((c) => c[0])).toEqual(['Removed from your library']);
+    expect(announce.mock.calls.map((c) => c[0])).toEqual([UNDO_SAID]);
   });
 
   it('with VoiceOver on, a toast with no action keeps its own 5 s', async () => {
@@ -429,6 +432,40 @@ describe('Snackbar — under assistive tech (CUL-3215)', () => {
     seed(jest.fn());
     act(() => jest.advanceTimersByTime(5000));
     expect(up()).toBe(false);
+  });
+
+  it('says where the Undo is: the iOS announcement and the Android live region carry the same spoken line, the words on screen unchanged', async () => {
+    as('android');
+    stubOs(false, false);
+    const view = await mountRead();
+    seed(jest.fn());
+    const node = view.getByText('Removed from your library');
+    expect(node.props.accessibilityLabel).toBe(UNDO_SAID);
+    expect(node.props.accessibilityLiveRegion).toBe('polite');
+  });
+
+  it('a line with no action is said as its own words, nothing added', () => {
+    expect(spokenLine('Copied support@getculprit.app', undefined, false)).toBe('Copied support@getculprit.app');
+    expect(spokenLine('Copied', 'Undo', false)).toBe('Copied');
+    expect(spokenLine('Recheck cleared · 3 Jan', 'Undo', true)).toBe('Recheck cleared · 3 Jan. Undo is at the bottom of the screen.');
+    expect(spokenLine('Taken off the visit.', 'Undo', true)).toBe('Taken off the visit. Undo is at the bottom of the screen.');
+  });
+
+  it('a first read that answers after a change event never overwrites the newer answer', async () => {
+    as('ios');
+    listeners = {};
+    let answer: (on: boolean) => void = () => {};
+    jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockReturnValue(new Promise<boolean>((r) => { answer = r; }));
+    jest.spyOn(AccessibilityInfo, 'addEventListener').mockImplementation(((name: string, l: Listener) => {
+      listeners[name] = l;
+      return { remove: jest.fn() };
+    }) as never);
+    render(<Snackbar />);
+    act(() => listeners.screenReaderChanged(true));
+    await act(async () => { answer(false); await Promise.resolve(); });
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1));
+    expect(up()).toBe(true);
   });
 });
 
