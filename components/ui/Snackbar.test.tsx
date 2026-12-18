@@ -11,7 +11,7 @@ jest.mock('../nav/NyxTabBar', () => ({ TAB_HEIGHT: 80 }));
 
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { AccessibilityInfo, Animated, Platform, StyleSheet } from 'react-native';
-import { Snackbar, spokenLine } from './Snackbar';
+import { Snackbar, snackbarSpokenLine } from './Snackbar';
 
 // What a screen reader hears for the Undo seed: its words, then where the action is (CUL-3215).
 const UNDO_SAID = 'Removed from your library. Undo is at the bottom of the screen.';
@@ -445,10 +445,10 @@ describe('Snackbar — under assistive tech (CUL-3215)', () => {
   });
 
   it('a line with no action is said as its own words, nothing added', () => {
-    expect(spokenLine('Copied support@getculprit.app', undefined, false)).toBe('Copied support@getculprit.app');
-    expect(spokenLine('Copied', 'Undo', false)).toBe('Copied');
-    expect(spokenLine('Recheck cleared · 3 Jan', 'Undo', true)).toBe('Recheck cleared · 3 Jan. Undo is at the bottom of the screen.');
-    expect(spokenLine('Taken off the visit.', 'Undo', true)).toBe('Taken off the visit. Undo is at the bottom of the screen.');
+    expect(snackbarSpokenLine('Copied support@getculprit.app', undefined, false)).toBe('Copied support@getculprit.app');
+    expect(snackbarSpokenLine('Copied', 'Undo', false)).toBe('Copied');
+    expect(snackbarSpokenLine('Recheck cleared · 3 Jan', 'Undo', true)).toBe('Recheck cleared, 3 Jan. Undo is at the bottom of the screen.');
+    expect(snackbarSpokenLine('Taken off the visit.', 'Undo', true)).toBe('Taken off the visit. Undo is at the bottom of the screen.');
   });
 
   it('a first read that answers after a change event never overwrites the newer answer', async () => {

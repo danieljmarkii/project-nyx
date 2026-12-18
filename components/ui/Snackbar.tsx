@@ -14,6 +14,7 @@ import { COMPLETION_MOTION, EASE } from '../motion/completionMotion';
 import { TAB_HEIGHT } from '../nav/NyxTabBar';
 import { ThemedText } from './ThemedText';
 import { useTransientSeat } from './transientSeat';
+import { spokenLine } from '../../lib/spokenLine';
 
 // Root-mounted snackbar overlay (B-005 PR 2). Store-driven (snackbarStore) so it
 // survives the dismissal of whatever modal armed it — the food-detail "Remove
@@ -100,7 +101,7 @@ export function Snackbar() {
   // the first is a new confirmation the string alone cannot see, and a line said again after
   // a completion card is the same payload revealed again (CUL-3261). `runAction` and the
   // dwell's hide keep the count, so a dismissal never re-speaks.
-  const said = payload ? spokenLine(payload.message, payload.actionLabel, !!payload.onAction) : null;
+  const said = payload ? snackbarSpokenLine(payload.message, payload.actionLabel, !!payload.onAction) : null;
   useLiveRegionAnnouncement(visible ? said : null, String(shown));
 
   // Keep the last payload mounted through the dismiss fade (the store preserves it
@@ -149,9 +150,12 @@ export function Snackbar() {
 // the last element of a root overlay, nowhere near where their focus was. The words on screen
 // are unchanged; this is the spoken label of the message node and the iOS announcement, so a
 // sighted owner without a screen reader sees and hears exactly what they did.
-export function spokenLine(message: string, actionLabel: string | undefined, hasAction: boolean): string {
-  if (!actionLabel || !hasAction) return message;
-  const sentence = /[.?]$/.test(message.trim()) ? message.trim() : `${message.trim()}.`;
+// A drawn " · " is said as a pause through the house helper (lib/spokenLine.ts, HV-10), never
+// read aloud as "middle dot".
+export function snackbarSpokenLine(message: string, actionLabel: string | undefined, hasAction: boolean): string {
+  const said = spokenLine(message).trim();
+  if (!actionLabel || !hasAction) return said;
+  const sentence = /[.?]$/.test(said) ? said : `${said}.`;
   return `${sentence} ${actionLabel} is at the bottom of the screen.`;
 }
 
