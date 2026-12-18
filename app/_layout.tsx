@@ -35,7 +35,7 @@ import {
 } from '../lib/recoveryDeepLink';
 import { currentSignOutEpoch } from '../lib/signOutEpoch';
 import { isSignOutWriteFenceUp } from '../lib/signOutWriteFence';
-import { clearSharedLinkWithoutSession, ensureShareBinding } from '../lib/sharedLink';
+import { clearSharedLinkOnReturn, clearSharedLinkWithoutSession, ensureShareBinding } from '../lib/sharedLink';
 import { PASSWORD_RECOVERY_ENABLED } from '../constants/flags';
 import { purgeRetiredStorage } from '../lib/retiredStorage';
 import { useSync } from '../hooks/useSync';
@@ -145,12 +145,10 @@ function RootLayoutTree() {
   useEffect(() => {
     if (appActive && !prevActive.current) {
       refreshAppConfig().catch(() => {});
-      // CUL-3253: the app came back with nobody signed in (the Landing after a sign-out), so a
-      // share that landed as that sign-out wiped has no account to go to; it goes now, not at the
-      // next cold start. Only once the session decision is made: a restore still under way is
-      // not "no session".
-      const auth = useAuthStore.getState();
-      if (!auth.isLoading && !auth.session) clearSharedLinkWithoutSession();
+      // CUL-3253: the app came back to the Landing after a sign-out or a start with no stored
+      // session, so a share that landed as that sign-out wiped has no account to go to; it goes
+      // now, not at the next cold start. Never on a kept session still restoring (lib/sharedLink).
+      if (!useAuthStore.getState().session) clearSharedLinkOnReturn();
     }
     prevActive.current = appActive;
   }, [appActive]);
@@ -394,6 +392,9 @@ function RootLayoutTree() {
           }),
         });
         setSession(null);
+        // CUL-3253: a share that landed as this wipe ran goes now, and a return to the app before
+        // the next sign-in sweeps again (lib/sharedLink `clearSharedLinkOnReturn`).
+        clearSharedLinkWithoutSession();
         const store = useAuthStore.getState();
         // B-280 §6.4 step 8: a SIGNED_OUT while the recovery gate is STILL armed is
         // the FR-15 reconcile signOut on a FAILED exchange. The recovery handler

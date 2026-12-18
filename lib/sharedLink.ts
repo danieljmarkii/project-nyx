@@ -162,12 +162,22 @@ function readText(file: File): string | null {
 }
 
 /**
+ * Set by `clearSharedLinkWithoutSession` (a start with no stored session, a sign-out), cleared
+ * by `ensureShareBinding` (an account adopted). It is the app's own decision that nobody is
+ * signed in: an empty session store is not, because a kept session can still be restoring (an
+ * offline start shows the Landing with the session on disk, and a share stamped with that
+ * account's token must wait for it).
+ */
+let settledWithoutSession = false;
+
+/**
  * Keep this account's binding in place: called whenever a live session is adopted. A binding
  * already made for this account stays (a share in flight keeps its token); any other, or none,
  * is replaced by a fresh random token in both places. Best effort: a failure leaves the
  * extension saying *Open Culprit first*, which saves nothing.
  */
 export function ensureShareBinding(userId: string, nowMs: number = Date.now()): void {
+  settledWithoutSession = false;
   try {
     const dir = shareDirectory();
     if (!dir) return; // Android, or a build without the App Group: no extension to feed.
@@ -322,6 +332,7 @@ function deleteShareFolder(dir: Directory): void {
  * throws.
  */
 export function clearSharedLinkWithoutSession(): void {
+  settledWithoutSession = true;
   try {
     const dir = shareDirectory();
     if (!dir) return;
@@ -331,4 +342,14 @@ export function clearSharedLinkWithoutSession(): void {
   } catch (e) {
     console.warn('[sharedLink] session-less sweep failed:', e instanceof Error ? e.name : 'unknown');
   }
+}
+
+/**
+ * A return to the foreground (app/_layout.tsx). CUL-3253: after a sign-out or a start with no
+ * stored session, the app can sit on the Landing; a share that outlived the wipe goes on the
+ * next return rather than wait for the next cold start. Does nothing until that decision is
+ * made, and nothing once an account is adopted. Never throws.
+ */
+export function clearSharedLinkOnReturn(): void {
+  if (settledWithoutSession) clearSharedLinkWithoutSession();
 }

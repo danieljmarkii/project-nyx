@@ -69,6 +69,7 @@ import {
   SHARED_LINK_MAX_AGE_MS,
   SHARE_EXTENSION_WORDS,
   clearSharedLinkData,
+  clearSharedLinkOnReturn,
   clearSharedLinkWithoutSession,
   decideSharedLink,
   ensureShareBinding,
@@ -286,6 +287,8 @@ describe('the sign-out wipe', () => {
     mockDirDeleteFailures = 1;
     clearSharedLinkData();
     expect(mockFiles.size).toBe(0);
+    // The second try removed the folder itself, not only its files.
+    expect(mockDeletedDirs.has('group/share')).toBe(true);
   });
 
   it('a folder that outlives both deletes leaves no token and no address, so the extension says Open Culprit first (CUL-3254)', () => {
@@ -371,7 +374,35 @@ describe('a share that lands as the sign-out wipes (CUL-3253)', () => {
     expect(mockFiles.has(GROUP_LINK)).toBe(false);
   });
 
-  it('runs on the cold start that found no stored session, and on a return with none', () => {
+  it('a return after a sign-out sweeps a record that outlived the wipe; after a sign-in it does not', () => {
+    ensureShareBinding('user-a');
+    // The sign-out: its wipe, then the session-less sweep the sign-out handler runs.
+    extensionShares(DRIVE, NOW, { between: () => { clearSharedLinkData(); clearSharedLinkWithoutSession(); }, legacy: true });
+    expect(mockFiles.has(GROUP_LINK)).toBe(true);
+    clearSharedLinkOnReturn();
+    expect(mockFiles.has(GROUP_LINK)).toBe(false);
+    // An account adopted: a share stamped with its token waits for its sheet.
+    ensureShareBinding('user-b');
+    extensionShares(DRIVE);
+    clearSharedLinkOnReturn();
+    expect(takeSharedLink('user-b', NOW)).toEqual({ kind: 'link', address: DRIVE });
+  });
+
+  it('a return before any no-session decision (a kept session still restoring) leaves a share alone', () => {
+    jest.isolateModules(() => {
+      // A fresh module: nothing decided yet, as on an offline start that kept its session.
+      const fresh = jest.requireActual<typeof import('./sharedLink')>('./sharedLink');
+      mockFiles.set(GROUP_BINDING, JSON.stringify({ v: 1, token: 'kept' }));
+      mockFiles.set(SANDBOX_BINDING, JSON.stringify({ v: 1, token: 'kept', userId: 'user-a' }));
+      expect(extensionShares(DRIVE)).toBe(true);
+      fresh.clearSharedLinkOnReturn();
+      expect(mockFiles.has(GROUP_LINK)).toBe(true);
+      expect(extensionReadsToken()).toBe('kept');
+      expect(fresh.takeSharedLink('user-a', NOW)).toEqual({ kind: 'link', address: DRIVE });
+    });
+  });
+
+  it('runs on the cold start that found no stored session, at sign-out, and on a return with no session', () => {
     // No render harness covers the root layout's session decision; the wiring is pinned here.
     const { readFileSync } = jest.requireActual<typeof import('fs')>('fs');
     const { join } = jest.requireActual<typeof import('path')>('path');
@@ -380,9 +411,15 @@ describe('a share that lands as the sign-out wipes (CUL-3253)', () => {
     expect(start).toBeGreaterThan(-1);
     const branch = layout.slice(start, layout.indexOf('} else {', start));
     expect(branch).toContain('clearSharedLinkWithoutSession();');
-    // The foreground return, gated on a settled decision with no session.
-    expect(layout).toContain('if (!auth.isLoading && !auth.session) clearSharedLinkWithoutSession();');
+    // The sign-out handler, after its wipe.
+    const signedOut = layout.slice(layout.indexOf("if (event === 'SIGNED_OUT') {"));
+    const afterWipe = signedOut.slice(signedOut.indexOf('await wipeLocalSession('));
+    expect(afterWipe.slice(0, afterWipe.indexOf('return;'))).toContain('clearSharedLinkWithoutSession();');
     expect(layout.match(/clearSharedLinkWithoutSession\(\)/g)).toHaveLength(2);
+    // The foreground return, inside the went-active branch.
+    const ret = layout.slice(layout.indexOf('if (appActive && !prevActive.current) {'));
+    expect(ret.slice(0, ret.indexOf('prevActive.current = appActive;'))).toContain('clearSharedLinkOnReturn();');
+    expect(layout.match(/clearSharedLinkOnReturn\(\)/g)).toHaveLength(1);
   });
 
   it('a session-less start with nothing waiting, or no App Group, writes nothing and never throws', () => {
