@@ -113,11 +113,14 @@ function deferred<T>() {
 }
 
 function draw(note: string | null = null) {
-  return render(<LinksSlot reveal={mockReveal} eventId="e1" note={note} meal={false} record={RECORD} />);
+  return render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={note} meal={false} record={RECORD} />);
 }
 
 // CUL-3243: the record's reveal; it answers at once here, and each message waits for it.
 const mockReveal = jest.fn((_node: unknown) => Promise.resolve(true));
+// The record's content-size listener (CUL-3243).
+const mockWatchers = new Set<() => void>();
+const mockWatch = jest.fn((cb: () => void) => { mockWatchers.add(cb); return () => { mockWatchers.delete(cb); }; });
 
 beforeEach(() => {
   jest.clearAllMocks();

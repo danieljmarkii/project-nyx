@@ -23,10 +23,12 @@ const CARD_BOTTOM_AT_REST = WINDOW_H - DOOR_H;
 const CALL_LINE_AT_REST = { top: CARD_BOTTOM_AT_REST - CARD_H - 120, bottom: CARD_BOTTOM_AT_REST - CARD_H - 80 };
 
 let mockScrolled = 0;
+// Height that landed ABOVE the card after the reveal (a hero photo resolving, a read landing).
+let mockGrowth = 0;
 const mockMeasure = jest.fn((n: { props?: { testID?: string } } | null, cb: (r: unknown) => void) => {
   const id = n?.props?.testID;
   if (id && id.startsWith('links-card-')) {
-    cb({ x: 0, y: CARD_BOTTOM_AT_REST - CARD_H - mockScrolled, width: 390, height: CARD_H });
+    cb({ x: 0, y: CARD_BOTTOM_AT_REST - CARD_H + mockGrowth - mockScrolled, width: 390, height: CARD_H });
     return;
   }
   // The scroll frame (the only other node the screen measures here).
@@ -197,7 +199,11 @@ function liveLink(id: string, hour: number) {
 /** The scroll the screen asks for moves the modelled window. */
 function trackScroll(v: RenderResult): jest.Mock {
   const scroll = v.UNSAFE_getByType(ScrollView).instance as { scrollTo: (o: { y: number }) => void };
-  const spy = jest.fn((o: { y: number }) => { mockScrolled = o.y; });
+  // The platform reports a scroll back through onScroll, which is where the screen reads it.
+  const spy = jest.fn((o: { y: number }) => {
+    mockScrolled = o.y;
+    v.UNSAFE_getByType(ScrollView).props.onScroll?.({ nativeEvent: { contentOffset: { x: 0, y: o.y } } });
+  });
   scroll.scrollTo = spy;
   return spy;
 }
@@ -211,13 +217,14 @@ function footRoom(v: RenderResult): number | undefined {
 
 /** Where a node at content position `rest` sits in the window now. */
 function nowAt(rest: { top: number; bottom: number }) {
-  return { top: rest.top - mockScrolled, bottom: rest.bottom - mockScrolled };
+  return { top: rest.top + mockGrowth - mockScrolled, bottom: rest.bottom + mockGrowth - mockScrolled };
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockFlag = true;
   mockScrolled = 0;
+  mockGrowth = 0;
   useSnackbarStore.setState({ visible: false, payload: null });
   mockGetEventById.mockResolvedValue(baseRow);
 });
@@ -279,5 +286,26 @@ describe('the record reveals the card, and the call line above it, before a mess
     expect(card.bottom).toBeLessThanOrEqual(BAND_TOP);
     expect(nowAt(CALL_LINE_AT_REST).bottom).toBeLessThanOrEqual(BAND_TOP);
     expect(nowAt(CALL_LINE_AT_REST).top).toBeGreaterThanOrEqual(FRAME.top);
+  });
+
+  it('a hero photo resolving above the body while Link copied is up: the record reveals again', async () => {
+    mockReadLive.mockResolvedValue([liveLink('l1', 3)]);
+    const v = render(<EventDetailScreen />);
+    await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
+    const scrollTo = trackScroll(v);
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true), { timeout: 3000 });
+    const calls = scrollTo.mock.calls.length;
+    // The hero lands: 240pt above everything, the call line and the card slide into the band.
+    mockGrowth = 240;
+    expect(nowAt(CALL_LINE_AT_REST).bottom).toBeGreaterThan(BAND_TOP);
+    await act(async () => {
+      fireEvent(v.UNSAFE_getByType(ScrollView), 'contentSizeChange', 390, 1800);
+    });
+    await waitFor(() => expect(scrollTo.mock.calls.length).toBeGreaterThan(calls));
+    const card = nowAt({ top: CARD_BOTTOM_AT_REST - CARD_H, bottom: CARD_BOTTOM_AT_REST });
+    expect(card.bottom).toBeLessThanOrEqual(BAND_TOP);
+    expect(nowAt(CALL_LINE_AT_REST).bottom).toBeLessThanOrEqual(BAND_TOP);
   });
 });

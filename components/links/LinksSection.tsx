@@ -116,6 +116,11 @@ export interface LinksSectionProps {
    * not compile, rather than silently raising messages over its foot.
    */
   reveal: (node: HostInstance) => Promise<boolean>;
+  /**
+   * Subscribes to the record's content changing size (anything above the card growing, the hero
+   * photo included) and returns the unsubscribe. While a message is up, each change re-reveals.
+   */
+  watchRecord: (onMoved: () => void) => () => void;
 }
 
 /** The flag gate. Off: nothing below it mounts, so nothing below it runs. */
@@ -196,13 +201,24 @@ const COPIED_LINE = 'Link copied.';
  */
 const CARD_WAIT_MS = 2000;
 
+/** How many reveals may run before a message rises, so a record that keeps growing cannot hold it. */
+const CHASE_ROUNDS_BEFORE_RISE = 4;
+
+interface Chase {
+  node: HostInstance;
+  payload: { message: string } | null;
+  risesAt: number;
+  dirty: boolean;
+  running: Promise<void> | null;
+}
+
 function without(set: ReadonlySet<string>, id: string): Set<string> {
   const next = new Set(set);
   next.delete(id);
   return next;
 }
 
-export function LinksSection({ eventId, note, meal, record, reveal }: LinksSectionProps) {
+export function LinksSection({ eventId, note, meal, record, reveal, watchRecord }: LinksSectionProps) {
   const [items, setItems] = useState<LiveEventLink[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [undos, setUndos] = useState<UndoEntry[]>([]);
@@ -241,11 +257,13 @@ export function LinksSection({ eventId, note, meal, record, reveal }: LinksSecti
   // The section's own node: what is revealed when a message's card is not drawn, so the read
   // and call line above the section are still brought clear (adversarial pass 1).
   const sectionNode = useRef<HostInstance | null>(null);
-  // The message this section has up (or about to rise), and the node it was revealed with. While
-  // it is ours, anything above the section that grows (a read landing, its call answers, an
-  // intake question) moves the section down, and the record reveals the node again, so the
-  // message never comes to sit over what slid under it (adversarial pass 1).
-  const live = useRef<{ payload: { message: string }; node: HostInstance; risesAt: number } | null>(null);
+  // The chase (adversarial passes 1 and 2): from the first reveal until this section's message
+  // has gone, anything in the record that grows (the read landing, its call answers, an intake
+  // question, a hero photo resolving above the body) moves the card, and the card is revealed
+  // again. One reveal runs at a time; a move during one marks the chase dirty and it runs once
+  // more when that one finishes, so a move is never spent unseen. `payload` is null until the
+  // message has been raised; until then the chase belongs to the message about to rise.
+  const chase = useRef<Chase | null>(null);
   const sectionTop = useRef<number | null>(null);
 
   const load = useCallback(async () => {
@@ -323,39 +341,71 @@ export function LinksSection({ eventId, note, meal, record, reveal }: LinksSecti
     const started = Date.now();
     // A card not drawn in time still has the section above it to clear: reveal the section.
     const node = (await cardNode(id)) ?? (mounted.current ? sectionNode.current : null);
+    let c: Chase | null = null;
     if (node && mounted.current) {
-      try {
-        // One retry when the card is not yet clear (the scroll's new room may not have been laid
-        // out in time, so the first scroll fell short): it moves only as far as it must.
-        if (!(await reveal(node)) && mounted.current) await reveal(node);
-      } catch {
-        // A reveal that could not measure moves nothing; the message still rises.
-      }
+      // Armed before the first reveal, so a move while it runs is caught, not spent.
+      c = { node, payload: null, risesAt: Number.POSITIVE_INFINITY, dirty: true, running: null };
+      chase.current = c;
+      await runChase(c, CHASE_ROUNDS_BEFORE_RISE);
     }
     const left = floorMs - (Date.now() - started);
     const payload = { message };
-    if (node && mounted.current) live.current = { payload, node, risesAt: Date.now() + Math.max(0, left) };
+    if (c && chase.current === c && mounted.current) {
+      c.payload = payload;
+      c.risesAt = Date.now() + Math.max(0, left);
+      // Still moving when the rounds ran out: keep chasing under the message.
+      if (c.dirty) void runChase(c);
+    }
     useSnackbarStore.getState().show(payload, left > 0 ? { delayMs: left } : undefined);
   }
 
-  /** The section moved in the record: if a message of ours is up or about to rise, reveal again. */
+  /** Reveal the chase's node until nothing has moved since the last reveal began. */
+  function runChase(c: Chase, maxRounds = Number.POSITIVE_INFINITY): Promise<void> {
+    if (c.running) return c.running;
+    c.running = (async () => {
+      let rounds = 0;
+      while (c.dirty && rounds < maxRounds && mounted.current && chase.current === c) {
+        c.dirty = false;
+        rounds += 1;
+        try {
+          // A reveal that falls short (the scroll's new room not yet laid out) runs once more.
+          if (!(await reveal(c.node)) && mounted.current) c.dirty = true;
+        } catch {
+          // A reveal that could not measure moves nothing; the message still rises.
+        }
+      }
+    })().finally(() => { c.running = null; });
+    return c.running;
+  }
+
+  /** Something in the record moved: if this section's message is up or about to rise, chase. */
+  function recordMoved() {
+    const c = chase.current;
+    if (!c || !mounted.current) return;
+    if (c.payload) {
+      const bar = useSnackbarStore.getState();
+      const pending = Date.now() < c.risesAt;
+      if (!pending && (bar.payload !== c.payload || !bar.visible)) {
+        chase.current = null;
+        return;
+      }
+    }
+    c.dirty = true;
+    // Before the message rises, the chase in `sayAboutCard` sees the mark; after, run one.
+    if (c.payload && !c.running) void runChase(c);
+  }
+
   function onSectionLayout(y: number) {
     const moved = sectionTop.current !== null && sectionTop.current !== y;
     sectionTop.current = y;
-    const mine = live.current;
-    if (!moved || !mine || !mounted.current) return;
-    const bar = useSnackbarStore.getState();
-    const pending = Date.now() < mine.risesAt;
-    if (bar.payload !== mine.payload && !pending) {
-      live.current = null;
-      return;
-    }
-    if (!pending && !bar.visible) {
-      live.current = null;
-      return;
-    }
-    void reveal(mine.node).catch(() => false);
+    if (moved) recordMoved();
   }
+
+  // The record's own word that its content changed size, which also sees growth outside the
+  // section's parent (a hero photo resolving above the body; adversarial pass 2).
+  const recordMovedRef = useRef(recordMoved);
+  recordMovedRef.current = recordMoved;
+  useEffect(() => watchRecord(() => recordMovedRef.current()), [watchRecord]);
 
   // This install's holder id, read once and never made here: it tells a clip this phone held
   // (and lost) from another phone's (C1, C7). Free space for the video door's one line (R-g).

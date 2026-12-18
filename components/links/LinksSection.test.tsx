@@ -64,6 +64,10 @@ import type { LiveEventLink } from '../../lib/liveClips';
 
 // CUL-3243: the record's reveal; it answers at once here, and each message waits for it.
 const mockReveal = jest.fn((_node: unknown) => Promise.resolve(true));
+// The record's content-size listener: tests call `recordGrew()` to say the record moved.
+const mockWatchers = new Set<() => void>();
+const mockWatch = jest.fn((cb: () => void) => { mockWatchers.add(cb); return () => { mockWatchers.delete(cb); }; });
+function recordGrew() { for (const w of [...mockWatchers]) w(); }
 
 function revealedIds(): Array<string | undefined> {
   return mockReveal.mock.calls.map(([n]) => (n as { props?: { testID?: string } } | null)?.props?.testID);
@@ -96,7 +100,7 @@ beforeEach(() => {
 
 describe('the doors (§2.1)', () => {
   it('a symptom shows Choose a video first, and the link door quiet under it (PR-14)', async () => {
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('links-paste-door')).toBeTruthy());
     expect(v.getByText('Choose a video')).toBeTruthy();
     expect(v.getByText('or paste a link')).toBeTruthy();
@@ -106,7 +110,7 @@ describe('the doors (§2.1)', () => {
   });
 
   it('a meal shows one quiet row that opens in place to the doors', async () => {
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal />);
     await waitFor(() => expect(v.getByTestId('links-meal-door')).toBeTruthy());
     expect(v.getByText('Add a video or link')).toBeTruthy();
     fireEvent.press(v.getByTestId('links-meal-door'));
@@ -115,7 +119,7 @@ describe('the doors (§2.1)', () => {
 
   it('at ten items the cap line replaces the door', async () => {
     mockRead.mockResolvedValue(Array.from({ length: 10 }, (_, i) => link({ id: `l${i}`, url: `${DRIVE}${i}` })));
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('links-cap')).toBeTruthy());
     expect(v.queryByTestId('links-add-another')).toBeNull();
     expect(v.queryByTestId('links-paste-door')).toBeNull();
@@ -125,7 +129,7 @@ describe('the doors (§2.1)', () => {
     mockRead.mockResolvedValue(Array.from({ length: 5 }, (_, i) => link({
       id: `l${i}`, url: `${DRIVE}${i}`, created_at: new Date(2026, 11, 14, 8, i).toISOString(),
     })));
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('links-all')).toBeTruthy());
     expect(v.getByText('All 5')).toBeTruthy();
     expect(v.queryByTestId('link-card-l3')).toBeNull();
@@ -143,7 +147,7 @@ describe('adding (§3.2, criteria 2, 3, 11, 14)', () => {
   }
 
   it('leads with How to get a link when the clipboard holds no link', async () => {
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('links-paste-door')).toBeTruthy());
     fireEvent.press(v.getByTestId('links-paste-door'));
     await waitFor(() => expect(v.getByTestId('link-how-to')).toBeTruthy());
@@ -151,7 +155,7 @@ describe('adding (§3.2, criteria 2, 3, 11, 14)', () => {
   });
 
   it('refuses a non-web address in host-neutral words and keeps Add off', async () => {
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await openSheetAndPaste(v, 'ftp://files.example.com/x');
     expect(v.getByText(/doesn’t look like a web link/)).toBeTruthy();
     fireEvent.press(v.getByTestId('link-add-confirm'));
@@ -160,7 +164,7 @@ describe('adding (§3.2, criteria 2, 3, 11, 14)', () => {
 
   it('Add never waits on the preview: the row is written while the read is still in flight', async () => {
     mockAdd.mockResolvedValue('new-1');
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note="Three rounds of honking" meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note="Three rounds of honking" meal={false} />);
     await openSheetAndPaste(v, DRIVE);
     // The read starts under the field once the paste settles, and never answers.
     await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
@@ -184,7 +188,7 @@ describe('adding (§3.2, criteria 2, 3, 11, 14)', () => {
     jest.useFakeTimers();
     try {
       mockAdd.mockResolvedValue('new-1');
-      const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+      const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
       await openSheetAndPaste(v, DRIVE);
       mockRead.mockResolvedValue([link({ id: 'new-1' })]);
       await act(async () => { fireEvent.press(v.getByTestId('link-add-confirm')); });
@@ -201,7 +205,7 @@ describe('adding (§3.2, criteria 2, 3, 11, 14)', () => {
 
   it('a second tap on Add adds once', async () => {
     mockAdd.mockReturnValue(never());
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await openSheetAndPaste(v, DRIVE);
     // Two taps inside one frame: the sheet is still up for the second.
     const add = v.getByTestId('link-add-confirm');
@@ -215,7 +219,7 @@ describe('adding (§3.2, criteria 2, 3, 11, 14)', () => {
   it('a failed Add keeps the sheet up with the paste in it, and can be tried again', async () => {
     jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     mockAdd.mockRejectedValueOnce(new Error('disk')).mockResolvedValueOnce('new-1');
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await openSheetAndPaste(v, DRIVE);
     await act(async () => { fireEvent.press(v.getByTestId('link-add-confirm')); });
     expect(Alert.alert).toHaveBeenCalledWith('That link wasn’t saved. Try again.');
@@ -232,7 +236,7 @@ describe('adding (§3.2, criteria 2, 3, 11, 14)', () => {
     }));
     mockRead.mockResolvedValue(four);
     mockAdd.mockResolvedValue('new-1');
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('links-add-another')).toBeTruthy());
     // Add another offers both doors in place (§2.1); the link door opens the sheet.
     fireEvent.press(v.getByTestId('links-add-another'));
@@ -247,7 +251,7 @@ describe('adding (§3.2, criteria 2, 3, 11, 14)', () => {
 
   it('a duplicate of a live link on the log is refused with one line', async () => {
     mockRead.mockResolvedValue([link()]);
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('links-add-another')).toBeTruthy());
     // Add another offers both doors in place (§2.1); the link door opens the sheet.
     fireEvent.press(v.getByTestId('links-add-another'));
@@ -262,7 +266,7 @@ describe('the card (§5.1, criteria 2, 4, 9)', () => {
   it('shows the host, where it opens and the day; a private link opens in its host', async () => {
     mockRead.mockResolvedValue([link()]);
     const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
     expect(v.getByText('Google Drive link')).toBeTruthy();
     expect(v.getByText('Google Drive · opens in Drive')).toBeTruthy();
@@ -274,7 +278,7 @@ describe('the card (§5.1, criteria 2, 4, 9)', () => {
 
   it('a fetched title is shown only marked as the page’s own', async () => {
     mockRead.mockResolvedValue([link({ url: 'https://youtu.be/abcdefg', title: 'Cat asthma or hairball?', preview_status: 'ok', kind: 'video' })]);
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-page-title-l1')).toBeTruthy());
     expect(v.getByText('From the page: Cat asthma or hairball?')).toBeTruthy();
     expect(v.getByText('YouTube video')).toBeTruthy();
@@ -282,7 +286,7 @@ describe('the card (§5.1, criteria 2, 4, 9)', () => {
 
   it('every action is behind a visible ⋯ and is an accessibility action', async () => {
     mockRead.mockResolvedValue([link()]);
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-more-l1')).toBeTruthy());
     const body = v.getByTestId('link-card-open-l1');
     expect(body.props.accessibilityActions.map((a: { label: string }) => a.label))
@@ -296,7 +300,7 @@ describe('the card (§5.1, criteria 2, 4, 9)', () => {
   it('Rename opens empty, never prefilled, and a name leads the card', async () => {
     mockRead.mockResolvedValue([link()]);
     mockUpdate.mockResolvedValue(undefined);
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note="A note" meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note="A note" meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-name-it-l1')).toBeTruthy());
     fireEvent.press(v.getByTestId('link-card-name-it-l1'));
     expect(v.getByTestId('link-rename-field').props.value).toBe('');
@@ -312,7 +316,7 @@ describe('the card (§5.1, criteria 2, 4, 9)', () => {
   it('clearing a saved name restores the display name', async () => {
     mockRead.mockResolvedValue([link({ label: 'Mine' })]);
     mockUpdate.mockResolvedValue(undefined);
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note="A note" meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note="A note" meal={false} />);
     await waitFor(() => expect(v.getByText('Mine')).toBeTruthy());
     fireEvent.press(v.getByTestId('link-card-more-l1'));
     fireEvent.press(v.getByTestId('link-menu-rename'));
@@ -329,7 +333,7 @@ describe('remove and the in-place Undo (§5.2, criterion 4)', () => {
     mockRead.mockResolvedValue([link()]);
     mockRemove.mockResolvedValue(held);
     mockUndo.mockResolvedValue('l9');
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-more-l1')).toBeTruthy());
     fireEvent.press(v.getByTestId('link-card-more-l1'));
     mockRead.mockResolvedValue([]);
@@ -353,7 +357,7 @@ describe('remove and the in-place Undo (§5.2, criterion 4)', () => {
     mockRead.mockResolvedValue([link()]);
     mockRemove.mockResolvedValue({ event_id: 'e1', source: 'link', url: DRIVE });
     mockUndo.mockRejectedValueOnce(new Error('gone'));
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-more-l1')).toBeTruthy());
     fireEvent.press(v.getByTestId('link-card-more-l1'));
     mockRead.mockResolvedValue([]);
@@ -368,7 +372,7 @@ describe('remove and the in-place Undo (§5.2, criterion 4)', () => {
     jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     mockRead.mockResolvedValue([link()]);
     mockRemove.mockRejectedValueOnce(new Error('disk'));
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-more-l1')).toBeTruthy());
     fireEvent.press(v.getByTestId('link-card-more-l1'));
     await act(async () => { fireEvent.press(v.getByTestId('link-menu-remove')); });
@@ -383,7 +387,7 @@ describe('remove and the in-place Undo (§5.2, criterion 4)', () => {
     }));
     mockRead.mockResolvedValue(five);
     mockRemove.mockResolvedValue({ event_id: 'e1', source: 'link', url: `${DRIVE}1` });
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByText('All 5')).toBeTruthy());
     fireEvent.press(v.getByTestId('link-card-more-l1'));
     mockRead.mockResolvedValue(five.filter((r) => r.id !== 'l1'));
@@ -397,7 +401,7 @@ describe('remove and the in-place Undo (§5.2, criterion 4)', () => {
     const { dropCachedThumbnail } = jest.requireMock('../../lib/linkPreviewRun') as { dropCachedThumbnail: jest.Mock };
     mockRead.mockResolvedValue([link()]);
     mockRemove.mockResolvedValue({ event_id: 'e1', source: 'link', url: DRIVE });
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-more-l1')).toBeTruthy());
     fireEvent.press(v.getByTestId('link-card-more-l1'));
     mockRead.mockResolvedValue([]);
@@ -432,7 +436,7 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
     const d = deferred();
     mockReveal.mockReturnValueOnce(d.promise);
     mockRead.mockResolvedValue([link()]);
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
     fireEvent.press(v.getByTestId('link-card-more-l1'));
     await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
@@ -447,7 +451,7 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
     const d = deferred();
     mockReveal.mockReturnValueOnce(d.promise);
     mockAdd.mockResolvedValue('new-1');
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await openSheetAndPaste(v, DRIVE);
     mockRead.mockResolvedValue([link({ id: 'new-1' })]);
     await act(async () => { fireEvent.press(v.getByTestId('link-add-confirm')); });
@@ -461,7 +465,7 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
   it('a reveal that leaves the card short of clear is tried once more before the message rises', async () => {
     mockReveal.mockResolvedValueOnce(false);
     mockRead.mockResolvedValue([link()]);
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
     fireEvent.press(v.getByTestId('link-card-more-l1'));
     await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
@@ -472,7 +476,7 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
   it('a reveal that fails still raises the message: it is never dropped', async () => {
     mockReveal.mockRejectedValueOnce(new Error('unmeasurable'));
     mockRead.mockResolvedValue([link()]);
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
     fireEvent.press(v.getByTestId('link-card-more-l1'));
     await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
@@ -481,7 +485,7 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
 
   it('an owner who leaves before the card is drawn still hears where it will be, with no reveal', async () => {
     mockAdd.mockResolvedValue('new-1');
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await openSheetAndPaste(v, DRIVE);
     // The re-read never answers, so the card is never drawn here.
     mockRead.mockReturnValue(never());
@@ -495,7 +499,7 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
     jest.useFakeTimers();
     try {
       mockAdd.mockResolvedValue('new-1');
-      const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+      const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
       await openSheetAndPaste(v, DRIVE);
       mockRead.mockReturnValue(never());
       await act(async () => { fireEvent.press(v.getByTestId('link-add-confirm')); });
@@ -512,7 +516,7 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
 
   it('while its message is up, anything above that grows (a read landing) brings a second reveal', async () => {
     mockRead.mockResolvedValue([link()]);
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
     const section = v.getByTestId('links-section');
     const layoutAt = (y: number) => fireEvent(section, 'layout', { nativeEvent: { layout: { x: 0, y, width: 390, height: 200 } } });
@@ -532,7 +536,7 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
 
   it('a growth while another screen’s line is up is not this section’s to chase', async () => {
     mockRead.mockResolvedValue([link()]);
-    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
     await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
     const section = v.getByTestId('links-section');
     const layoutAt = (y: number) => fireEvent(section, 'layout', { nativeEvent: { layout: { x: 0, y, width: 390, height: 200 } } });
@@ -543,5 +547,54 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
     act(() => { useSnackbarStore.getState().show({ message: 'Something else.' }); });
     layoutAt(700);
     expect(revealedIds()).toHaveLength(1);
+  });
+
+  it('a growth anywhere in the record (a hero photo resolving above the body) re-reveals while the message is up', async () => {
+    mockRead.mockResolvedValue([link()]);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    expect(revealedIds()).toEqual(['links-card-l1']);
+    await act(async () => { recordGrew(); });
+    expect(revealedIds()).toEqual(['links-card-l1', 'links-card-l1']);
+    act(() => { useSnackbarStore.getState().hide(); });
+    await act(async () => { recordGrew(); });
+    expect(revealedIds()).toHaveLength(2);
+  });
+
+  it('a growth while the first reveal is still running is chased before the message rises', async () => {
+    const first = deferred();
+    mockReveal.mockReturnValueOnce(first.promise);
+    mockRead.mockResolvedValue([link()]);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
+    await waitFor(() => expect(revealedIds()).toHaveLength(1));
+    // The read lands mid-reveal, then CallAnswers mounts under it: two moves, one mark.
+    await act(async () => { recordGrew(); recordGrew(); });
+    expect(revealedIds()).toHaveLength(1);
+    await act(async () => { first.resolve(true); });
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    // One more reveal after the moves, and it finished before the message rose.
+    expect(revealedIds()).toEqual(['links-card-l1', 'links-card-l1']);
+  });
+
+  it('a move while a re-reveal runs is never spent: it runs once more when that one ends', async () => {
+    mockRead.mockResolvedValue([link()]);
+    const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    const second = deferred();
+    mockReveal.mockReturnValueOnce(second.promise);
+    await act(async () => { recordGrew(); });
+    await act(async () => { recordGrew(); });
+    expect(revealedIds()).toHaveLength(2);
+    await act(async () => { second.resolve(true); });
+    await waitFor(() => expect(revealedIds()).toHaveLength(3));
   });
 });

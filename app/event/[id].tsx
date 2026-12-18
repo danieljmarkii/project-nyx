@@ -291,6 +291,18 @@ export default function EventDetailScreen() {
     }
     return revealInScroll(node, bandInset);
   }, [bandInset, revealInScroll]);
+  // Anything in the record that changes the content's size (a hero photo resolving, the read
+  // landing, its call answers) is told to the links section, whose message may then need its
+  // card revealed again (CUL-3243, adversarial pass 2). A set of listeners, not state: the
+  // screen does not re-render for it.
+  const recordWatchers = useRef(new Set<() => void>());
+  const watchRecord = useCallback((onMoved: () => void) => {
+    recordWatchers.current.add(onMoved);
+    return () => { recordWatchers.current.delete(onMoved); };
+  }, []);
+  const onContentSizeChange = useCallback(() => {
+    for (const w of [...recordWatchers.current]) w();
+  }, []);
   const [intakeRating, setIntakeRating] = useState<IntakeRating | null>(null);
   // Medication (dose) detail — B-117 PR 8. `dose` carries the drug-library display
   // fields; `adherence` is the mutable rating (the intakeRating analog); `doubleDose`
@@ -994,6 +1006,7 @@ export default function EventDetailScreen() {
         // The room is computed (the Snackbar's band at this text size), so it cannot be a sheet entry.
         contentContainerStyle={[styles.scroll, footRoom > 0 ? { paddingBottom: theme.space5 + footRoom } : null]}
         onScroll={onScroll}
+        onContentSizeChange={onContentSizeChange}
         scrollEventThrottle={16}
       >
         {/* Hero photo — present when a photo exists; on symptom events without
@@ -1345,6 +1358,7 @@ export default function EventDetailScreen() {
               eventId={event.id}
               // CUL-3243: each message waits for its card to be clear of the Snackbar's band.
               reveal={revealAboveBand}
+              watchRecord={watchRecord}
               note={event.notes ?? null}
               meal={isMeal}
               // PR-14 (CUL-3223): the player's caption names this record's pet, log and time.
