@@ -109,6 +109,18 @@ export interface LinksSectionProps {
    * the log and when it happened. Absent, the caption names the log only.
    */
   record?: { petId: string; logName: string; occurredAt: string };
+  /**
+   * The record's reveal (CUL-3243, spec §2.3 GAP-3): brings a card, and the read and call line
+   * above it, clear of the Snackbar's band. Each message this section raises waits for it, so
+   * none can rise over a read, a band or the vet line. Required: a host that leaves it out does
+   * not compile, rather than silently raising messages over its foot.
+   */
+  reveal: (node: HostInstance) => Promise<boolean>;
+  /**
+   * Subscribes to the record's content changing size (anything above the card growing, the hero
+   * photo included) and returns the unsubscribe. While a message is up, each change re-reveals.
+   */
+  watchRecord: (onMoved: () => void) => () => void;
 }
 
 /** The flag gate. Off: nothing below it mounts, so nothing below it runs. */
@@ -183,13 +195,38 @@ function failedLeadFor(e: unknown): string {
 }
 const COPIED_LINE = 'Link copied.';
 
+/**
+ * How long a message waits for its card to be drawn (an add's card lands with the re-read that
+ * follows the write) before it rises anyway: a message is never dropped (CUL-3243).
+ */
+const CARD_WAIT_MS = 2000;
+
+/** How many reveals may run before a message rises, so a record that keeps growing cannot hold it. */
+const CHASE_ROUNDS_BEFORE_RISE = 4;
+
+interface Chase {
+  node: HostInstance;
+  payload: { message: string } | null;
+  /**
+   * What the bar held when this message was scheduled. Until it rises, the bar still holding
+   * that means its timer is pending; any other show replaces both (the store clears its timers).
+   */
+  before: unknown;
+  /** The bar has shown this message: from then on only the bar says whether it is still up. */
+  risen: boolean;
+  dirty: boolean;
+  running: Promise<void> | null;
+  /** Its watch on the bar, until it rises; dropped on unmount too. */
+  unsubscribe?: () => void;
+}
+
 function without(set: ReadonlySet<string>, id: string): Set<string> {
   const next = new Set(set);
   next.delete(id);
   return next;
 }
 
-export function LinksSection({ eventId, note, meal, record }: LinksSectionProps) {
+export function LinksSection({ eventId, note, meal, record, reveal, watchRecord }: LinksSectionProps) {
   const [items, setItems] = useState<LiveEventLink[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [undos, setUndos] = useState<UndoEntry[]>([]);
@@ -222,6 +259,20 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
   // knows its Undo lapsed too and never brings back a stale row (BRK-6).
   const lapses = useRef(0);
   const undoNodes = useRef(new Map<string, HostInstance>());
+  // CUL-3243: each drawn card's node, and the messages waiting for one to be drawn.
+  const cardNodes = useRef(new Map<string, HostInstance>());
+  const cardWaiters = useRef(new Map<string, Array<(n: HostInstance | null) => void>>());
+  // The section's own node: what is revealed when a message's card is not drawn, so the read
+  // and call line above the section are still brought clear (adversarial pass 1).
+  const sectionNode = useRef<HostInstance | null>(null);
+  // The chase (adversarial passes 1 and 2): from the first reveal until this section's message
+  // has gone, anything in the record that grows (the read landing, its call answers, an intake
+  // question, a hero photo resolving above the body) moves the card, and the card is revealed
+  // again. One reveal runs at a time; a move during one marks the chase dirty and it runs once
+  // more when that one finishes, so a move is never spent unseen. `payload` is null until the
+  // message has been raised; until then the chase belongs to the message about to rise.
+  const chase = useRef<Chase | null>(null);
+  const sectionTop = useRef<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -249,8 +300,149 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
   useEffect(() => {
     mounted.current = true;
     void load();
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      // The owner left: a message still waiting for its card rises now, from wherever they are.
+      chase.current?.unsubscribe?.();
+      chase.current = null;
+      const waiting = [...cardWaiters.current.values()].flat();
+      cardWaiters.current.clear();
+      for (const done of waiting) done(null);
+    };
   }, [load]);
+
+  function cardNode(id: string): Promise<HostInstance | null> {
+    const drawn = cardNodes.current.get(id);
+    if (drawn) return Promise.resolve(drawn);
+    if (!mounted.current) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (n: HostInstance | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const rest = (cardWaiters.current.get(id) ?? []).filter((w) => w !== done);
+        if (rest.length > 0) cardWaiters.current.set(id, rest);
+        else cardWaiters.current.delete(id);
+        resolve(n);
+      };
+      const timer = setTimeout(() => done(null), CARD_WAIT_MS);
+      cardWaiters.current.set(id, [...(cardWaiters.current.get(id) ?? []), done]);
+    });
+  }
+
+  function onCardNode(id: string, n: HostInstance | null) {
+    if (!n) {
+      cardNodes.current.delete(id);
+      return;
+    }
+    cardNodes.current.set(id, n);
+    const waiting = cardWaiters.current.get(id);
+    if (waiting) for (const done of [...waiting]) done(n);
+  }
+
+  /**
+   * Raise a message about one card only once that card, and the read and call line above it,
+   * sit clear of the Snackbar's band (CUL-3243, spec §2.3 GAP-3). `floorMs` keeps a sheet's
+   * exit ahead of the message, as before. The message is never dropped: a card that is not
+   * drawn, a reveal that fails or an owner who has left raises it as it always rose.
+   */
+  async function sayAboutCard(id: string, message: string, floorMs = 0) {
+    const started = Date.now();
+    // A card not drawn in time still has the section above it to clear: reveal the section.
+    const node = (await cardNode(id)) ?? (mounted.current ? sectionNode.current : null);
+    let c: Chase | null = null;
+    if (node && mounted.current) {
+      // Armed before the first reveal, so a move while it runs is caught, not spent.
+      c = { node, payload: null, before: null, risen: false, dirty: true, running: null };
+      chase.current = c;
+      await runChase(c, CHASE_ROUNDS_BEFORE_RISE);
+    }
+    const left = floorMs - (Date.now() - started);
+    const payload = { message };
+    if (c && chase.current === c && mounted.current) {
+      const chased = c;
+      chased.payload = payload;
+      // No clock: a move in any instant before the bar's own timer fires finds the chase ours
+      // (code review at 138b215, finding 2), and `risen` hands the question to the bar.
+      chased.before = useSnackbarStore.getState().payload;
+      const unsubscribe = useSnackbarStore.subscribe((st) => {
+        if (st.payload === payload) chased.risen = true;
+        if (chased.risen || chase.current !== chased || !mounted.current) unsubscribe();
+      });
+      chased.unsubscribe = unsubscribe;
+      useSnackbarStore.getState().show(payload, left > 0 ? { delayMs: left } : undefined);
+      // Still moving when the rounds ran out: keep chasing under the message.
+      if (chased.dirty) void runChase(chased);
+      return;
+    }
+    useSnackbarStore.getState().show(payload, left > 0 ? { delayMs: left } : undefined);
+  }
+
+  /** Reveal the chase's node until nothing has moved since the last reveal began. */
+  function runChase(c: Chase, maxRounds = Number.POSITIVE_INFINITY): Promise<void> {
+    if (c.running) return c.running;
+    c.running = (async () => {
+      let rounds = 0;
+      let retried = false;
+      while (c.dirty && rounds < maxRounds && mounted.current && chase.current === c && stillOurs(c)) {
+        c.dirty = false;
+        rounds += 1;
+        try {
+          // A reveal that falls short (the scroll's new room not yet laid out) runs once more,
+          // once: a node that can never be wholly clear (taller than the room above the band)
+          // must not keep the record scrolling.
+          const clear = await reveal(c.node);
+          if (clear) retried = false;
+          else if (!retried && mounted.current) {
+            retried = true;
+            c.dirty = true;
+          }
+        } catch {
+          // A reveal that could not measure moves nothing; the message still rises.
+        }
+      }
+    })().finally(() => { c.running = null; });
+    return c.running;
+  }
+
+  /**
+   * Before its message rises the chase is ours; after, while the bar still shows that message.
+   * A second message from this section replaces the chase: an ordinary show replaces the first
+   * message in the bar, and either card's reveal keeps everything above the section clear.
+   */
+  function stillOurs(c: Chase): boolean {
+    if (!c.payload) return true;
+    const bar = useSnackbarStore.getState();
+    if (bar.payload === c.payload) return bar.visible;
+    // Not in the bar: ours only while it has yet to rise and nothing else has been shown.
+    return !c.risen && bar.payload === c.before;
+  }
+
+  /** Something in the record moved: if this section's message is up or about to rise, chase. */
+  function recordMoved() {
+    const c = chase.current;
+    if (!c || !mounted.current) return;
+    if (!stillOurs(c)) {
+      chase.current = null;
+      return;
+    }
+    c.dirty = true;
+    // Before the message rises, the chase in `sayAboutCard` sees the mark; after, run one.
+    if (c.payload && !c.running) void runChase(c);
+  }
+
+  function onSectionLayout(y: number) {
+    const moved = sectionTop.current !== null && sectionTop.current !== y;
+    sectionTop.current = y;
+    if (moved) recordMoved();
+  }
+
+  // The record's own word that its content changed size, which also sees growth outside the
+  // section's parent (a hero photo resolving above the body; adversarial pass 2).
+  const recordMovedRef = useRef(recordMoved);
+  recordMovedRef.current = recordMoved;
+  useEffect(() => watchRecord(() => recordMovedRef.current()), [watchRecord]);
 
   // This install's holder id, read once and never made here: it tells a clip this phone held
   // (and lost) from another phone's (C1, C7). Free space for the video door's one line (R-g).
@@ -339,7 +531,7 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
     }
     if (mounted.current) setAsk(null);
     commitRoutine();
-    useSnackbarStore.getState().show({ message: ADDED_TOAST_HISTORY }, { delayMs: TOAST_AFTER_SHEET_MS });
+    void sayAboutCard(id, ADDED_TOAST_HISTORY, TOAST_AFTER_SHEET_MS);
     // The read's answer is written whether or not the owner is still here: the row must not
     // stay `pending` because the record was left (applyLinkRead needs no component).
     const applying = applyLinkRead(id, read, { thumbnail: RICH_LINK_CARD_ON });
@@ -463,7 +655,7 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
     }
     if (card.kind === 'clip_elsewhere') {
       // A marker plays nothing here: a tap says where it is, in one line (T-11).
-      useSnackbarStore.getState().show({ message: clipElsewhereTapLine(card.whereLine) });
+      void sayAboutCard(card.id, clipElsewhereTapLine(card.whereLine));
       return;
     }
     if (card.kind !== 'link' || !card.address) {
@@ -531,7 +723,7 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
       // The tick is the card landing under the owner's thumb (§5.3), so it fires only while the
       // record is on screen; the toast still says where the clip will be from wherever they are.
       if (mounted.current) commitRoutine();
-      useSnackbarStore.getState().show({ message: ADDED_TOAST_HISTORY });
+      void sayAboutCard(id, ADDED_TOAST_HISTORY);
       if (mounted.current) {
         setCopying(null);
         setExpanded(true);
@@ -559,7 +751,7 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
     else if (key === 'open') open(entry.card);
     else if (key === 'copy' && entry.card.address) {
       Clipboard.setStringAsync(entry.card.address)
-        .then(() => useSnackbarStore.getState().show({ message: COPIED_LINE }, { delayMs: TOAST_AFTER_SHEET_MS }))
+        .then(() => { void sayAboutCard(id, COPIED_LINE, TOAST_AFTER_SHEET_MS); })
         .catch(() => Alert.alert(COPY_FAILED_LINE));
     } else if (key === 'remove') void handleRemove(entry);
   }
@@ -649,7 +841,13 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
   const copyingName = clipDisplayName({ source: 'device', label: null, note, title: null, address: null, kind: 'video' }).text;
 
   return (
-    <View style={styles.section} testID="links-section">
+    <View
+      style={styles.section}
+      testID="links-section"
+      collapsable={false}
+      ref={(n) => { sectionNode.current = n; }}
+      onLayout={(e) => onSectionLayout(e.nativeEvent.layout.y)}
+    >
       <SectionLabel label={LINKS_SECTION_LABEL} header style={styles.label} />
       {items === null && !loadFailed ? <SkeletonRow /> : null}
       {loadFailed ? (
@@ -694,7 +892,7 @@ export function LinksSection({ eventId, note, meal, record }: LinksSectionProps)
         }
         const { card } = slot;
         return (
-          <View key={card.id}>
+          <View key={card.id} collapsable={false} ref={(n) => onCardNode(card.id, n)} testID={`links-card-${card.id}`}>
             {offline.has(card.id) ? (
               <QuietBand style={styles.offline} testID={`links-offline-${card.id}`}>
                 <ThemedText style={styles.quietText}>{SAVED_OFFLINE_LINE}</ThemedText>
