@@ -818,8 +818,8 @@ export async function countPhoneClipsKept(): Promise<number> {
  * Disproven clips go at once, files and all: another account's clips are never kept for a proof
  * and never claimed. An unknown clip while the links pull has not read waits for one (`wait`):
  * only the pull can bring the row that proves it. Otherwise, when any clip is proven, every
- * clip that is not goes FIRST and the folder is then re-marked this account's, HELD
- * (`remarked`), so nothing unproven ever sits under this account's marker and the hold still
+ * file that is not a proven clip's goes FIRST and the folder is then re-marked this account's,
+ * HELD (`remarked`), so nothing unproven sits under this account's marker and the hold still
  * waits on a pull before the sweep. Nothing proven, or no holder id to prove with: `purge`.
  * A keychain that cannot be read cannot prove either way: `wait`.
  */
@@ -873,7 +873,10 @@ async function proveMarkerlessFolder(
   if (!drop(disproven)) return 'wait';
   if (unknown.length > 0 && !linksPulled) return 'wait';
   if (proven.length === 0) return 'purge';
-  if (!drop(unknown) || stale()) return 'wait';
+  // Every file that is not a proven clip's goes before the re-mark: the unknown videos, and any
+  // thumbnail, sidecar or part with no proven video beside it, which can prove nothing.
+  const keep = new Set(proven);
+  if (!drop(files.filter((f) => !keep.has(f.id)).map((f) => f.id)) || stale()) return 'wait';
   try {
     writeOwner({ userId, held: true, heldAt: new Date().toISOString() });
   } catch (e) {
@@ -882,7 +885,6 @@ async function proveMarkerlessFolder(
   }
   return 'remarked';
 }
-
 
 /**
  * Run after each hydration (lib/sync.ts), with whether its `event_links` pull READ.
@@ -904,6 +906,7 @@ export async function settlePhoneClips(
   userId: string,
   linksPulled: boolean,
   stale: () => boolean = () => false,
+  reproved = false,
 ): Promise<void> {
   // FR-9: a sign-out landing mid-settle empties the rows this reads, and an emptied table reads
   // as "no row names these files". Every write and delete below re-checks the epoch first, so a
@@ -925,7 +928,9 @@ export async function settlePhoneClips(
     }
     const proof = await proveMarkerlessFolder(userId, linksPulled, files, stale);
     if (proof === 'wait') return;
-    if (proof === 'remarked') return settlePhoneClips(userId, linksPulled, stale);
+    // Once: the re-mark makes the marker readable, and a second pass that still reads none
+    // (a write the disk took and lost) must not loop; the next pull's settle tries again.
+    if (proof === 'remarked') return reproved ? undefined : settlePhoneClips(userId, linksPulled, stale, true);
   }
   if (files.length === 0) {
     if (owner?.held && linksPulled && owner.userId === userId && !stale()) writeOwner({ userId, held: false });

@@ -1347,6 +1347,51 @@ describe('a folder with no readable marker keeps what it can prove is this accou
     });
   }
 
+  for (const kind of Object.keys(breakMarker)) {
+    it(`${kind}: another account's thumbnail, sidecar and part with no video beside them go before the re-mark`, async () => {
+      const id = await save();
+      otherAccountsClip();
+      mockFs.files.delete(`${CLIPS}/${STRAY}.mp4`);
+      mockFs.files.set(`${CLIPS}/${STRAY}.mp4.part`, 'half-copied');
+      breakMarker[kind]();
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles().filter((f) => f.includes(STRAY))).toEqual([]);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(JSON.parse(mockFs.files.get(MARKER)!).held).toBe(true);
+    });
+
+    it(`${kind}: an unknown clip that will not delete once the pull has read leaves the folder unmarked`, async () => {
+      const id = await save();
+      mockFs.files.set(`${CLIPS}/${STRAY}.mp4`, 'someone-elses-bytes'); // no sidecar: unknown
+      mockFs.stuck.add(`${CLIPS}/${STRAY}.mp4`);
+      breakMarker[kind]();
+      const before = mockFs.files.get(MARKER);
+      await settlePhoneClips('user-a', true);
+      expect(clipFiles()).toContain(`${CLIPS}/${STRAY}.mp4`);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(mockFs.files.get(MARKER)).toBe(before);
+    });
+
+    it(`${kind}: a sign-out landing between two deletes stops the proof: nothing more goes, nothing is marked`, async () => {
+      const id = await save();
+      otherAccountsClip(); // three files to delete: .mp4, .jpg, .json
+      breakMarker[kind]();
+      const before = mockFs.files.get(MARKER);
+      let deletes = 0;
+      const stale = () => deletes > 0;
+      const real = mockFs.files.delete.bind(mockFs.files);
+      mockFs.files.delete = (k: string) => { if (k.includes(STRAY)) deletes += 1; return real(k); };
+      try {
+        await settlePhoneClips('user-a', false, stale);
+      } finally {
+        mockFs.files.delete = real;
+      }
+      expect(deletes).toBe(1);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(mockFs.files.get(MARKER)).toBe(before);
+    });
+  }
+
   it('instance 3: a missing marker beside our clips is proven at once, not purged: the clips stay and the folder is ours again', async () => {
     const id = await save();
     breakMarker.missing();
