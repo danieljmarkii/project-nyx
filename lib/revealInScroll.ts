@@ -37,7 +37,7 @@ export function isWhollyInView(node: { top: number; bottom: number }, frame: { t
 // of the band: the frame's foot is trimmed by the band's inset, then `scrollDeltaToReveal`.
 //
 // Mirrored from `components/ui/Snackbar.tsx`, answering the same question (where its card
-// sits and how tall it can grow; C-34). `revealInScroll.test.ts` renders the real Snackbar
+// sits and how tall it can grow; C-34). `revealInScroll.test.tsx` renders the real Snackbar
 // and pins each mirror to its flattened styles, so a change there reds here.
 
 /** The Snackbar's phone berth over the tab bar's height (its `bottom: TAB_HEIGHT + 64`). */

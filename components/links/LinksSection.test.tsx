@@ -458,6 +458,17 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
     await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
   });
 
+  it('a reveal that leaves the card short of clear is tried once more before the message rises', async () => {
+    mockReveal.mockResolvedValueOnce(false);
+    mockRead.mockResolvedValue([link()]);
+    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
+    await waitFor(() => expect(useSnackbarStore.getState().payload?.message).toBe('Link copied.'));
+    expect(revealedIds()).toEqual(['links-card-l1', 'links-card-l1']);
+  });
+
   it('a reveal that fails still raises the message: it is never dropped', async () => {
     mockReveal.mockRejectedValueOnce(new Error('unmeasurable'));
     mockRead.mockResolvedValue([link()]);
@@ -480,7 +491,7 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
     expect(mockReveal).not.toHaveBeenCalled();
   });
 
-  it('a card that is never drawn raises the message after the wait, never not at all', async () => {
+  it('a card that is never drawn: the section itself is revealed, then the message rises after the wait', async () => {
     jest.useFakeTimers();
     try {
       mockAdd.mockResolvedValue('new-1');
@@ -492,9 +503,45 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
       expect(useSnackbarStore.getState().visible).toBe(false);
       await act(async () => { jest.advanceTimersByTime(200); });
       expect(useSnackbarStore.getState().visible).toBe(true);
-      expect(mockReveal).not.toHaveBeenCalled();
+      // The read and call line above the section are still brought clear (adversarial pass 1).
+      expect(revealedIds()).toEqual(['links-section']);
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('while its message is up, anything above that grows (a read landing) brings a second reveal', async () => {
+    mockRead.mockResolvedValue([link()]);
+    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
+    const section = v.getByTestId('links-section');
+    const layoutAt = (y: number) => fireEvent(section, 'layout', { nativeEvent: { layout: { x: 0, y, width: 390, height: 200 } } });
+    layoutAt(400);
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    expect(revealedIds()).toEqual(['links-card-l1']);
+    // The read lands above and pushes the section down 300pt while Link copied is up.
+    layoutAt(700);
+    expect(revealedIds()).toEqual(['links-card-l1', 'links-card-l1']);
+    // Once the message has gone, a later growth reveals nothing.
+    act(() => { useSnackbarStore.getState().hide(); });
+    layoutAt(900);
+    expect(revealedIds()).toHaveLength(2);
+  });
+
+  it('a growth while another screen’s line is up is not this section’s to chase', async () => {
+    mockRead.mockResolvedValue([link()]);
+    const v = render(<LinksSlot reveal={mockReveal} eventId="e1" note={null} meal={false} />);
+    await waitFor(() => expect(v.getByTestId('link-card-l1')).toBeTruthy());
+    const section = v.getByTestId('links-section');
+    const layoutAt = (y: number) => fireEvent(section, 'layout', { nativeEvent: { layout: { x: 0, y, width: 390, height: 200 } } });
+    layoutAt(400);
+    fireEvent.press(v.getByTestId('link-card-more-l1'));
+    await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
+    await waitFor(() => expect(useSnackbarStore.getState().visible).toBe(true));
+    act(() => { useSnackbarStore.getState().show({ message: 'Something else.' }); });
+    layoutAt(700);
+    expect(revealedIds()).toHaveLength(1);
   });
 });

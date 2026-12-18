@@ -238,6 +238,15 @@ export function LinksSection({ eventId, note, meal, record, reveal }: LinksSecti
   // CUL-3243: each drawn card's node, and the messages waiting for one to be drawn.
   const cardNodes = useRef(new Map<string, HostInstance>());
   const cardWaiters = useRef(new Map<string, Array<(n: HostInstance | null) => void>>());
+  // The section's own node: what is revealed when a message's card is not drawn, so the read
+  // and call line above the section are still brought clear (adversarial pass 1).
+  const sectionNode = useRef<HostInstance | null>(null);
+  // The message this section has up (or about to rise), and the node it was revealed with. While
+  // it is ours, anything above the section that grows (a read landing, its call answers, an
+  // intake question) moves the section down, and the record reveals the node again, so the
+  // message never comes to sit over what slid under it (adversarial pass 1).
+  const live = useRef<{ payload: { message: string }; node: HostInstance; risesAt: number } | null>(null);
+  const sectionTop = useRef<number | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -312,16 +321,40 @@ export function LinksSection({ eventId, note, meal, record, reveal }: LinksSecti
    */
   async function sayAboutCard(id: string, message: string, floorMs = 0) {
     const started = Date.now();
-    const node = await cardNode(id);
+    // A card not drawn in time still has the section above it to clear: reveal the section.
+    const node = (await cardNode(id)) ?? (mounted.current ? sectionNode.current : null);
     if (node && mounted.current) {
       try {
-        await reveal(node);
+        // One retry when the card is not yet clear (the scroll's new room may not have been laid
+        // out in time, so the first scroll fell short): it moves only as far as it must.
+        if (!(await reveal(node)) && mounted.current) await reveal(node);
       } catch {
         // A reveal that could not measure moves nothing; the message still rises.
       }
     }
     const left = floorMs - (Date.now() - started);
-    useSnackbarStore.getState().show({ message }, left > 0 ? { delayMs: left } : undefined);
+    const payload = { message };
+    if (node && mounted.current) live.current = { payload, node, risesAt: Date.now() + Math.max(0, left) };
+    useSnackbarStore.getState().show(payload, left > 0 ? { delayMs: left } : undefined);
+  }
+
+  /** The section moved in the record: if a message of ours is up or about to rise, reveal again. */
+  function onSectionLayout(y: number) {
+    const moved = sectionTop.current !== null && sectionTop.current !== y;
+    sectionTop.current = y;
+    const mine = live.current;
+    if (!moved || !mine || !mounted.current) return;
+    const bar = useSnackbarStore.getState();
+    const pending = Date.now() < mine.risesAt;
+    if (bar.payload !== mine.payload && !pending) {
+      live.current = null;
+      return;
+    }
+    if (!pending && !bar.visible) {
+      live.current = null;
+      return;
+    }
+    void reveal(mine.node).catch(() => false);
   }
 
   // This install's holder id, read once and never made here: it tells a clip this phone held
@@ -631,7 +664,7 @@ export function LinksSection({ eventId, note, meal, record, reveal }: LinksSecti
     else if (key === 'open') open(entry.card);
     else if (key === 'copy' && entry.card.address) {
       Clipboard.setStringAsync(entry.card.address)
-        .then(() => sayAboutCard(id, COPIED_LINE, TOAST_AFTER_SHEET_MS))
+        .then(() => { void sayAboutCard(id, COPIED_LINE, TOAST_AFTER_SHEET_MS); })
         .catch(() => Alert.alert(COPY_FAILED_LINE));
     } else if (key === 'remove') void handleRemove(entry);
   }
@@ -721,7 +754,13 @@ export function LinksSection({ eventId, note, meal, record, reveal }: LinksSecti
   const copyingName = clipDisplayName({ source: 'device', label: null, note, title: null, address: null, kind: 'video' }).text;
 
   return (
-    <View style={styles.section} testID="links-section">
+    <View
+      style={styles.section}
+      testID="links-section"
+      collapsable={false}
+      ref={(n) => { sectionNode.current = n; }}
+      onLayout={(e) => onSectionLayout(e.nativeEvent.layout.y)}
+    >
       <SectionLabel label={LINKS_SECTION_LABEL} header style={styles.label} />
       {items === null && !loadFailed ? <SkeletonRow /> : null}
       {loadFailed ? (

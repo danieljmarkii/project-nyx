@@ -991,6 +991,7 @@ export default function EventDetailScreen() {
       <ScrollView
         ref={scrollRef}
         style={styles.ground}
+        // The room is computed (the Snackbar's band at this text size), so it cannot be a sheet entry.
         contentContainerStyle={[styles.scroll, footRoom > 0 ? { paddingBottom: theme.space5 + footRoom } : null]}
         onScroll={onScroll}
         scrollEventThrottle={16}
