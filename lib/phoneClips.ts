@@ -167,6 +167,30 @@ function readOwner(): { record: OwnerRecord | null; unreadable: boolean } {
 }
 
 /**
+ * How old a folder whose marker cannot be read is (CUL-3262): dated by the LATEST of the
+ * folder's modification time and the marker file's, when it is there. Latest, so a young hold
+ * never reads as old: a marker written or moved in touches the folder, and nothing writes the
+ * folder during a hold. `null` when no date can be read (the caller keeps the folder).
+ */
+function markerlessAgeMs(now: Date): number | null {
+  const times: number[] = [];
+  try {
+    const t = clipsDirectory().info().modificationTime;
+    if (typeof t === 'number' && Number.isFinite(t)) times.push(t);
+  } catch (e) {
+    console.warn('[clips] folder date unreadable:', e instanceof Error ? e.message : e);
+  }
+  try {
+    const f = new File(clipsDirectory(), OWNER_FILE);
+    const t = f.exists ? f.lastModified : null;
+    if (typeof t === 'number' && Number.isFinite(t)) times.push(t);
+  } catch (e) {
+    console.warn('[clips] owner marker date unreadable:', e instanceof Error ? e.message : e);
+  }
+  return times.length === 0 ? null : now.getTime() - Math.max(...times);
+}
+
+/**
  * Written to a temporary file and moved over the marker, so a kill mid-write never leaves a torn
  * marker, which would read as another account's and purge this account's own clips.
  */
@@ -710,13 +734,24 @@ export async function releaseClipHoldsBeforeSignOut(): Promise<boolean> {
  * folder and holder id. Only when the stored session is ABSENT (`to-auth`): a retained one (a
  * refresh that failed offline) is an account still signed in, whose hold is not stale. A hold
  * marked before `heldAt` existed starts its clock now. Returns what it did. Never throws.
+ *
+ * CUL-3262: files beside a marker that is missing, torn or unreadable are a hold that cannot
+ * say when it began, so the folder's own date stands in (`markerlessAgeMs`); past 30 days they
+ * purge. A folder with no readable date at all is kept.
  */
 export async function purgeStaleClipHold(now: Date = new Date()): Promise<'purged' | 'kept' | 'none'> {
   try {
     const { data, error } = await client().auth.getSession();
     if (coldStartDecision(data.session, error) !== 'to-auth') return 'none';
     const { record: owner } = readOwner();
-    if (!owner?.held) return 'none';
+    if (!owner) {
+      if (listClipFiles().length === 0) return 'none';
+      const age = markerlessAgeMs(now);
+      if (age === null || age <= CLIP_HOLD_MAX_MS) return 'kept';
+      await applyClipWipe({ kind: 'purge' });
+      return 'purged';
+    }
+    if (!owner.held) return 'none';
     const started = owner.heldAt ? new Date(owner.heldAt).getTime() : NaN;
     if (!Number.isFinite(started)) {
       writeOwner({ ...owner, heldAt: now.toISOString() });
@@ -796,7 +831,13 @@ export async function settlePhoneClips(
   const files = listClipFiles();
   const { record: owner, unreadable } = readOwner();
   // A marker that cannot be read is not evidence of another account: wait for a later pull.
-  if (unreadable) return;
+  // Not forever (CUL-3262): unreadable for more than 30 days by the folder's date, it counts
+  // as absent, and an unmarked folder beside files purges below. A save rewrites the marker,
+  // so an owner still adding clips never gets here.
+  if (unreadable) {
+    const age = markerlessAgeMs(new Date());
+    if (age === null || age <= CLIP_HOLD_MAX_MS) return;
+  }
   if (files.length === 0) {
     if (owner?.held && linksPulled && owner.userId === userId && !stale()) writeOwner({ userId, held: false });
     return;
