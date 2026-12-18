@@ -9,7 +9,7 @@
 // NO BOOKING IS EVER WRITTEN OR CANCELLED HERE. *Set* writes the date and creates no
 // `vet_appointments` row; a clear leaves any booking standing (PM, 2026-12-01).
 
-import { useSnackbarStore } from '../store/snackbarStore';
+import { type SnackbarPayload, useSnackbarStore } from '../store/snackbarStore';
 import { syncPendingVetVisits } from './sync';
 import { clearVisitRecheck, formatVisitDate, restoreVisitRecheck, updateVisitDetails } from './vetVisits';
 import { LINK_SNACKBAR_DELAY_MS } from './visitLinkActions';
@@ -26,7 +26,7 @@ export async function setVisitRecheck(visitId: string, dayKey: string): Promise<
 }
 
 /** The *Undo* this module armed last, so a host that is leaving takes back only its own. */
-let armedUndo: object | null = null;
+let armedUndo: SnackbarPayload | null = null;
 /**
  * The wait before the *Undo* shows (the sheet's dismiss), owned HERE and not handed to the
  * store as `delayMs`. The store cannot say whose show is pending, so a host leaving inside
@@ -53,6 +53,8 @@ export function dismissRecheckUndo(): void {
   cancelPendingReveal();
   const store = useSnackbarStore.getState();
   if (armedUndo && store.visible && store.payload === armedUndo) useSnackbarStore.setState({ visible: false });
+  // Held for a completion card (CUL-3261): it must not return over the next screen either.
+  if (armedUndo) store.forgetHeld(armedUndo);
   armedUndo = null;
 }
 

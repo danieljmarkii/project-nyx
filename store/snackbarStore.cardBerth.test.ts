@@ -59,11 +59,12 @@ it('a line already up steps aside the moment a call-line card rises, and is said
   expect(mockRecordShown).toHaveBeenCalledTimes(1);
   expect(bar().visible).toBe(false);
   // Through the whole call-line dwell, the bar never comes back over the card.
-  for (let t = 0; t < FLOOR_LINE_DWELL_MS - 1; t += 500) {
+  for (let t = 500; t < FLOOR_LINE_DWELL_MS; t += 500) {
     jest.advanceTimersByTime(500);
-    if (card().visible) expect(bar().visible).toBe(false);
+    expect(card().visible).toBe(true);
+    expect(bar().visible).toBe(false);
   }
-  jest.advanceTimersByTime(1000);
+  jest.advanceTimersByTime(500);
   expect(card().visible).toBe(false);
   jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
   expect(bar().visible).toBe(true);
@@ -91,4 +92,15 @@ it('a card on the picker path (revealed late) holds the berth from the moment it
   jest.advanceTimersByTime(450);
   expect(card().visible).toBe(true);
   expect(bar().visible).toBe(false);
+});
+
+// The berth is bound by the card store's own module, so it holds only if the app loads that
+// module before a line can show: the root layout mounts the cards, and the cards import it.
+it('the app root loads the card store, so the bar is bound to the cards from the start', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { readFileSync } = require('fs') as typeof import('fs');
+  const read = (rel: string): string => readFileSync(`${__dirname}/../${rel}`, 'utf8');
+  expect(read('app/_layout.tsx')).toMatch(/import \{ NamedCompletionCard \} from '\.\.\/components\/ui\/NamedCompletionCard';/);
+  expect(read('components/ui/NamedCompletionCard.tsx')).toMatch(/from '\.\.\/\.\.\/store\/momentStore';/);
+  expect(read('store/momentStore.ts')).toMatch(/^bindSnackbarBerth\(useMomentStore\);$/m);
 });

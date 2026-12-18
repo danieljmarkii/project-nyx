@@ -11,7 +11,7 @@ import { create } from 'zustand';
 // payload shapes and warmth. A snackbar is a neutral, reversible-action carrier —
 // a different job, so a different store, rather than a fourth momentStore kind.
 
-interface SnackbarPayload {
+export interface SnackbarPayload {
   message: string;
   // When both are present, the action button renders. onAction may be async; it
   // runs after the snackbar dismisses (so an action that re-arms the snackbar —
@@ -36,18 +36,27 @@ interface ShowOpts {
   // account that left.
   epoch?: number;
   // A polite line never reveals while this answers true (a completion card in its berth): it
-  // waits in the queue and is offered again until it answers false.
+  // waits in the queue and is offered again until it answers false. A polite line WITHOUT it
+  // neither waits for a card nor steps aside for one (only an ordinary line does, CUL-3261):
+  // a polite caller passes it and withdraws its own line, as lib/logItNow.ts does.
   yieldWhile?: () => boolean;
 }
 
 interface SnackbarState {
   visible: boolean;
   payload: SnackbarPayload | null;
+  // Counts reveals. A line said again after a card is the same payload (callers match their
+  // own line by identity: lib/visitRecheckActions.ts, components/links/LinksSection.tsx), so
+  // the bar speaks each reveal by this count, never by the payload object.
+  shown: number;
   show: (payload: SnackbarPayload, opts?: ShowOpts) => void;
   hide: () => void;
   // Take down THIS line only, if it is the one up, and hand the bar to the queue. Returns
   // whether it was up. A polite line uses it to step aside for a card raised under it.
   withdraw: (payload: SnackbarPayload) => boolean;
+  // Drop THIS line if it is waiting out a card, so it never returns. Returns whether it was
+  // held. A host that takes its line down when it leaves calls it beside its own hide.
+  forgetHeld: (payload: SnackbarPayload) => boolean;
   // Dismiss, then fire the payload's action. No-op if there's no action.
   runAction: () => void;
 }
@@ -76,7 +85,7 @@ function clearTimers() {
 // store/momentStore.ts) rather than this store importing it: the card store pulls in the
 // record's whole write path, and every screen that raises a line imports this one.
 export interface CardBerth {
-  getState: () => { visible: boolean; incoming: unknown };
+  getState: () => { visible: boolean; incoming: unknown; payload: unknown };
   subscribe: (listener: () => void) => () => void;
 }
 let berth: CardBerth | null = null;
@@ -86,6 +95,18 @@ function cardInBerth(): boolean {
   if (!berth) return false;
   const m = berth.getState();
   return m.visible || m.incoming !== null;
+}
+
+// Which card holds the berth: the one about to reveal, else the one up. Keyed by the record it
+// confirms where it has one, so a patch to the same card (a late floor line, a chip) is the
+// same card and a second log's card is a new one.
+function cardInBerthKey(): unknown {
+  if (!berth) return null;
+  const m = berth.getState();
+  const card = m.incoming ?? (m.visible ? m.payload : null);
+  if (card === null || card === undefined) return null;
+  const eventId = (card as { eventId?: unknown }).eventId;
+  return typeof eventId === 'string' ? eventId : card;
 }
 
 // The longest an ordinary line waits on a card. Same question, so the same value, as
@@ -100,16 +121,20 @@ export const SNACKBAR_CARD_WAIT_CEILING_MS = 30_000;
 type Held = { payload: SnackbarPayload; durationMs?: number };
 let held: Held | null = null;
 let heldCeiling: ReturnType<typeof setTimeout> | null = null;
+// The card the ceiling is counting. The ceiling is a card's, not the line's: a second log's
+// card restarts it, so a line never goes over a fresh card's call line (adversarial pass 1, B1).
+let heldForCard: unknown = null;
 // The held line has waited past the ceiling: the card is stuck, so the line goes anyway.
 let heldOverdue = false;
-// The line up now, and whether it steps aside for a card that rises under it. A polite line
-// that brought its own `yieldWhile` is its caller's to move (lib/logItNow.ts withdraws it);
-// a line said past the ceiling has already waited out its card.
-let current: (Held & { yields: boolean }) | null = null;
+// The line up now, and the card it may sit over. `yields` false: a polite line that brought
+// its own `yieldWhile` is its caller's to move (lib/logItNow.ts withdraws it). `overCard` set:
+// the line was said past the ceiling over that stuck card, and still yields to any other.
+let current: (Held & { yields: boolean; overCard: unknown }) | null = null;
 
 function dropHeld(): void {
   held = null;
   heldOverdue = false;
+  heldForCard = null;
   if (heldCeiling) { clearTimeout(heldCeiling); heldCeiling = null; }
 }
 
@@ -150,10 +175,15 @@ export function resetSnackbarQueue(): void {
 export const useSnackbarStore = create<SnackbarState>((set, get) => {
   const busy = (): boolean => get().visible || showTimer !== null || held !== null;
 
-  const reveal = (payload: SnackbarPayload, durationMs: number = DEFAULT_DURATION_MS, yields: boolean = false) => {
+  const reveal = (
+    payload: SnackbarPayload,
+    durationMs: number = DEFAULT_DURATION_MS,
+    yields: boolean = false,
+    overCard: unknown = null,
+  ) => {
     showTimer = null;
-    current = { payload, durationMs, yields };
-    set({ visible: true, payload });
+    current = { payload, durationMs, yields, overCard };
+    set({ visible: true, payload, shown: get().shown + 1 });
     hideTimer = setTimeout(() => {
       set({ visible: false });
       hideTimer = null;
@@ -162,14 +192,21 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
   };
 
   // Wait out the card. Bounded: past the ceiling the line is said over a stuck card.
-  const hold = (payload: SnackbarPayload, durationMs?: number) => {
-    dropHeld();
-    held = { payload, durationMs };
+  const armCeiling = () => {
+    if (heldCeiling) clearTimeout(heldCeiling);
+    heldOverdue = false;
+    heldForCard = cardInBerthKey();
     heldCeiling = setTimeout(() => {
       heldCeiling = null;
       heldOverdue = true;
       drainSoon();
     }, SNACKBAR_CARD_WAIT_CEILING_MS);
+  };
+
+  const hold = (payload: SnackbarPayload, durationMs?: number) => {
+    dropHeld();
+    held = { payload, durationMs };
+    armCeiling();
   };
 
   // An ordinary line never reveals into a card's berth: it waits the card out.
@@ -197,11 +234,12 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
         // Still in the berth: the card's leaving drains again, and the ceiling bounds the wait.
         if (cardInBerth() && !heldOverdue) return;
         const { payload, durationMs } = held;
-        const yields = !heldOverdue;
+        // Past the ceiling, the line goes over the stuck card, and only that card.
+        const overCard = heldOverdue && cardInBerth() ? cardInBerthKey() : null;
         dropHeld();
-        // A new object, so the return is a new show and is spoken again (Snackbar.tsx keys
-        // its announcement on the payload); the action travels with it.
-        reveal({ ...payload }, durationMs, yields);
+        // The same payload, so a caller can still find its own line; it is spoken again
+        // because the bar speaks by `shown`.
+        reveal(payload, durationMs, true, overCard);
         return;
       }
       const next = politeQueue[0];
@@ -217,9 +255,20 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
       if (held) drainSoon();
       return;
     }
+    // A second card took the berth while a line waits: the wait starts again for it.
+    if (held && cardInBerthKey() !== heldForCard) armCeiling();
+    // An ordinary show still in its delay has already replaced the line up: that line goes and
+    // stays gone, and the pending show holds itself for the card when its delay ends (B2).
+    if (showTimer !== null) {
+      if (get().visible) set({ visible: false });
+      current = null;
+      return;
+    }
     // A card rose under an ordinary line: it steps aside and is held for the card's leaving.
+    // A line said over a stuck card stays over that card, and steps aside for any other.
     const line = current;
     if (!get().visible || !line?.yields || get().payload !== line.payload) return;
+    if (line.overCard !== null && line.overCard === cardInBerthKey()) return;
     clearTimers();
     current = null;
     set({ visible: false });
@@ -229,7 +278,7 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
   const offerPolitely = (payload: SnackbarPayload, durationMs?: number, yieldWhile?: () => boolean) => {
     // The same words already up or queued are not said twice.
     const same = (p: SnackbarPayload | null): boolean => p !== null && p.message === payload.message && !p.actionLabel;
-    if ((get().visible && same(get().payload)) || politeQueue.some((q) => same(q.payload))) return;
+    if ((get().visible && same(get().payload)) || (held !== null && same(held.payload)) || politeQueue.some((q) => same(q.payload))) return;
     if (busy() || politeQueue.length > 0 || yieldWhile?.()) {
       politeQueue.push({ payload, durationMs, yieldWhile });
       drainSoon();
@@ -241,6 +290,7 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
   return {
     visible: false,
     payload: null,
+    shown: 0,
     show: (payload, opts) => {
       if (opts?.epoch !== undefined && opts.epoch !== epoch) return;
       const delay = opts?.delayMs ?? 0;
@@ -268,6 +318,12 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
       if (!get().visible || get().payload !== payload) return false;
       clearTimers();
       set({ visible: false });
+      drainSoon();
+      return true;
+    },
+    forgetHeld: (payload) => {
+      if (held?.payload !== payload) return false;
+      dropHeld();
       drainSoon();
       return true;
     },

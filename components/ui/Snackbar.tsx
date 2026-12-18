@@ -34,7 +34,7 @@ import { useTransientSeat } from './transientSeat';
 // so a translucent card would grain its own shadow (#1125). The shadow sits on `card`,
 // never on the transparent `wrapper` (Snackbar.test.tsx pins both).
 export function Snackbar() {
-  const { visible, payload, runAction } = useSnackbarStore();
+  const { visible, payload, shown, runAction } = useSnackbarStore();
   const reduced = useReducedMotion();
   // Outside the column, over the flight (app/_layout.tsx), so its seat steps in by the
   // gutter itself: nothing at compact, beside the rail on the unfolded Duo (CUL-2267).
@@ -93,15 +93,12 @@ export function Snackbar() {
   useEffect(() => () => live.current?.stop(), []);
 
   // Every show is spoken (CUL-1709, C-44). The message carries an Android live region
-  // and this is its iOS half, handed the same string. The key is the show's ordinal, not
-  // the words: a second "Removed from your library" over the first is a new confirmation
-  // the string alone cannot see. A new payload object is a new show (`show()` always sets
-  // one); `runAction` and the dwell's hide keep it, so a dismissal never re-speaks.
-  const shows = useRef<{ payload: typeof payload; n: number }>({ payload: null, n: 0 });
-  if (payload && shows.current.payload !== payload) {
-    shows.current = { payload, n: shows.current.n + 1 };
-  }
-  useLiveRegionAnnouncement(visible && payload ? payload.message : null, String(shows.current.n));
+  // and this is its iOS half, handed the same string. The key is the store's reveal count
+  // (`shown`), not the words and not the payload: a second "Removed from your library" over
+  // the first is a new confirmation the string alone cannot see, and a line said again after
+  // a completion card is the same payload revealed again (CUL-3261). `runAction` and the
+  // dwell's hide keep the count, so a dismissal never re-speaks.
+  useLiveRegionAnnouncement(visible && payload ? payload.message : null, String(shown));
 
   // Keep the last payload mounted through the dismiss fade (the store preserves it
   // on hide). Nothing to render before the first show.
@@ -119,7 +116,7 @@ export function Snackbar() {
       style={[styles.wrapper, seat, { opacity, transform: [{ translateY }] }]}
     >
       {/* Keyed by the show so a repeat of the same words is a new node TalkBack hears. */}
-      <View style={styles.card} key={shows.current.n}>
+      <View style={styles.card} key={shown}>
         <ThemedText style={styles.message} numberOfLines={2} accessibilityLiveRegion="polite">
           {payload.message}
         </ThemedText>

@@ -46,7 +46,7 @@ jest.mock('./sync', () => ({
 import { BASE_SCHEMA_SQL } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
-import { useSnackbarStore } from '../store/snackbarStore';
+import { bindSnackbarBerth, useSnackbarStore } from '../store/snackbarStore';
 import {
   buildVetVisitsCardModel,
   clearVisitRecheck,
@@ -293,6 +293,24 @@ describe('the clear, as the hosts call it: one net, the Undo (C-21)', () => {
     dismissRecheckUndo();
     expect(useSnackbarStore.getState().visible).toBe(true);
     expect(useSnackbarStore.getState().payload?.message).toBe('Off this visit · Zyrtec');
+  });
+
+  it('a host that leaves while its Undo is held for a completion card: it never returns (CUL-3261)', async () => {
+    const cards = { visible: true, incoming: null as unknown, payload: { eventId: 'card' } as unknown };
+    const listeners = new Set<() => void>();
+    bindSnackbarBerth({ getState: () => cards, subscribe: (l) => { listeners.add(l); return () => listeners.delete(l); } });
+    try {
+      await clearRecheckWithUndo(SEP, jest.fn());
+      await new Promise((r) => setTimeout(r, 400));
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      dismissRecheckUndo();
+      cards.visible = false;
+      listeners.forEach((l) => l());
+      await new Promise((r) => setTimeout(r, 400));
+      expect(useSnackbarStore.getState().visible).toBe(false);
+    } finally {
+      bindSnackbarBerth({ getState: () => ({ visible: false, incoming: null, payload: null }), subscribe: () => () => undefined });
+    }
   });
 
   it('a host that leaves INSIDE the wait before the Undo shows: it never appears (adversarial pass 2)', async () => {

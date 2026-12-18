@@ -10,16 +10,20 @@ import {
 
 // A stand-in for the card store's berth: the two fields the bar reads, nothing else. The real
 // card store is driven in snackbarStore.cardBerth.test.ts.
-const cards = create<{ visible: boolean; incoming: unknown }>(() => ({ visible: false, incoming: null }));
+const cards = create<{ visible: boolean; incoming: unknown; payload: unknown }>(() => ({
+  visible: false,
+  incoming: null,
+  payload: null,
+}));
 bindSnackbarBerth(cards);
-const raiseCard = (): void => cards.setState({ visible: true });
+const raiseCard = (eventId: string = 'e1'): void => cards.setState({ visible: true, payload: { eventId } });
 const dropCard = (): void => cards.setState({ visible: false, incoming: null });
 
 // The store owns real timer logic (delayed reveal, auto-hide, runAction
 // sequencing), so it gets a fake-timer test rather than a `tests: N/A` exemption.
 
 function reset() {
-  cards.setState({ visible: false, incoming: null });
+  cards.setState({ visible: false, incoming: null, payload: null });
   resetSnackbarQueue();
   useSnackbarStore.getState().hide();
   useSnackbarStore.setState({ visible: false, payload: null });
@@ -206,6 +210,7 @@ describe('snackbarStore', () => {
     it('a line already up steps aside when a card rises, and returns after it with its full dwell', () => {
       const onAction = jest.fn();
       const first = { message: 'Removed Kibble from your library', actionLabel: 'Undo', onAction };
+      const shownBefore = useSnackbarStore.getState().shown;
       useSnackbarStore.getState().show(first);
       jest.advanceTimersByTime(3000);
       raiseCard();
@@ -218,8 +223,9 @@ describe('snackbarStore', () => {
       jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
       expect(up()).toBe(true);
       expect(msg()).toBe('Removed Kibble from your library');
-      // A new show, so it is spoken again, carrying its action.
-      expect(useSnackbarStore.getState().payload).not.toBe(first);
+      // The same line, so its caller can still find it, revealed again, so it is spoken again.
+      expect(useSnackbarStore.getState().payload).toBe(first);
+      expect(useSnackbarStore.getState().shown).toBe(shownBefore + 2);
       // The whole dwell, not the 2 s left when the card rose.
       jest.advanceTimersByTime(4999);
       expect(up()).toBe(true);
@@ -294,8 +300,86 @@ describe('snackbarStore', () => {
       expect(msg()).toBe('Undo me');
       expect(up()).toBe(true);
       // It has waited its card out: the stuck card's next change does not take it down again.
-      cards.setState({ visible: true });
+      cards.setState({ visible: true, payload: { eventId: 'e1' } });
       expect(up()).toBe(true);
+    });
+
+    // Adversarial pass 1, B1: the ceiling is the card's, not the line's.
+    it('a second card restarts the wait: a held line never goes over a fresh card at the first card’s ceiling', () => {
+      raiseCard('a');
+      useSnackbarStore.getState().show({ message: 'Undo me', actionLabel: 'Undo', onAction: jest.fn() });
+      jest.advanceTimersByTime(23_000);
+      // A second log's card takes the berth (the first was paused by a touch).
+      cards.setState({ visible: true, payload: { eventId: 'b' } });
+      // Past the FIRST card's ceiling (the repro's t = 30.5 s), the line is still held for b.
+      for (let t = 23_000; t < 23_000 + SNACKBAR_CARD_WAIT_CEILING_MS - 500; t += 500) {
+        jest.advanceTimersByTime(500);
+        expect(up()).toBe(false);
+      }
+      jest.advanceTimersByTime(499);
+      expect(up()).toBe(false);
+      jest.advanceTimersByTime(1 + SNACKBAR_QUEUE_GAP_MS);
+      expect(msg()).toBe('Undo me');
+    });
+
+    it('a patch to the same card does not restart the wait', () => {
+      raiseCard('a');
+      useSnackbarStore.getState().show({ message: 'Undo me', actionLabel: 'Undo', onAction: jest.fn() });
+      jest.advanceTimersByTime(20_000);
+      cards.setState({ visible: true, payload: { eventId: 'a', floorLine: {} } });
+      jest.advanceTimersByTime(SNACKBAR_CARD_WAIT_CEILING_MS - 20_000 + SNACKBAR_QUEUE_GAP_MS);
+      expect(msg()).toBe('Undo me');
+    });
+
+    it('a line said over a stuck card still steps aside for a fresh card', () => {
+      raiseCard('stuck');
+      useSnackbarStore.getState().show({ message: 'Undo me', actionLabel: 'Undo', onAction: jest.fn() });
+      jest.advanceTimersByTime(SNACKBAR_CARD_WAIT_CEILING_MS + SNACKBAR_QUEUE_GAP_MS);
+      expect(up()).toBe(true);
+      cards.setState({ visible: true, payload: { eventId: 'fresh' } });
+      expect(up()).toBe(false);
+      dropCard();
+      jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
+      expect(msg()).toBe('Undo me');
+      expect(up()).toBe(true);
+    });
+
+    // Adversarial pass 1, B2: a delayed show has already replaced the line up.
+    it('a card rising in a delayed show’s delay keeps the newer line, never the one it replaced', () => {
+      useSnackbarStore.getState().show({ message: 'older' });
+      useSnackbarStore.getState().show({ message: 'newer' }, { delayMs: 300 });
+      raiseCard();
+      expect(up()).toBe(false);
+      jest.advanceTimersByTime(300);
+      expect(up()).toBe(false);
+      dropCard();
+      jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
+      expect(msg()).toBe('newer');
+      jest.advanceTimersByTime(5000 + SNACKBAR_QUEUE_GAP_MS * 3);
+      expect(msg()).toBe('newer');
+      expect(up()).toBe(false);
+    });
+
+    it('forgetHeld drops only its own held line, which then never returns', () => {
+      const mine = { message: 'mine', actionLabel: 'Undo', onAction: jest.fn() };
+      raiseCard();
+      useSnackbarStore.getState().show(mine);
+      expect(useSnackbarStore.getState().forgetHeld({ message: 'mine' })).toBe(false);
+      expect(useSnackbarStore.getState().forgetHeld(mine)).toBe(true);
+      dropCard();
+      jest.advanceTimersByTime(SNACKBAR_CARD_WAIT_CEILING_MS);
+      expect(up()).toBe(false);
+    });
+
+    it('a polite line with the words of a held line is not said twice', () => {
+      const before = useSnackbarStore.getState().shown;
+      raiseCard();
+      useSnackbarStore.getState().show({ message: 'Link copied' });
+      useSnackbarStore.getState().show({ message: 'Link copied' }, { polite: true });
+      dropCard();
+      jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS + 5000 + SNACKBAR_QUEUE_GAP_MS * 3);
+      expect(up()).toBe(false);
+      expect(useSnackbarStore.getState().shown).toBe(before + 1);
     });
 
     it('a sign-out drops a line held for a card', () => {
