@@ -204,10 +204,15 @@ const CARD_WAIT_MS = 2000;
 /** How many reveals may run before a message rises, so a record that keeps growing cannot hold it. */
 const CHASE_ROUNDS_BEFORE_RISE = 4;
 
+/** How long past its scheduled rise a message's chase stays armed before the bar shows it. */
+const RISE_SLACK_MS = 250;
+
 interface Chase {
   node: HostInstance;
   payload: { message: string } | null;
   risesAt: number;
+  /** The bar has shown this message: from then on only the bar says whether it is still up. */
+  risen: boolean;
   dirty: boolean;
   running: Promise<void> | null;
 }
@@ -344,17 +349,27 @@ export function LinksSection({ eventId, note, meal, record, reveal, watchRecord 
     let c: Chase | null = null;
     if (node && mounted.current) {
       // Armed before the first reveal, so a move while it runs is caught, not spent.
-      c = { node, payload: null, risesAt: Number.POSITIVE_INFINITY, dirty: true, running: null };
+      c = { node, payload: null, risesAt: Number.POSITIVE_INFINITY, risen: false, dirty: true, running: null };
       chase.current = c;
       await runChase(c, CHASE_ROUNDS_BEFORE_RISE);
     }
     const left = floorMs - (Date.now() - started);
     const payload = { message };
     if (c && chase.current === c && mounted.current) {
-      c.payload = payload;
-      c.risesAt = Date.now() + Math.max(0, left);
+      const chased = c;
+      chased.payload = payload;
+      // Slack over the bar's own delay timer, so a move in the instant before it fires still
+      // finds the chase ours (code review at 138b215, finding 2). The slack ends the moment the
+      // bar shows the message: `risen` hands the question to the bar.
+      chased.risesAt = Date.now() + Math.max(0, left) + RISE_SLACK_MS;
+      const unsubscribe = useSnackbarStore.subscribe((st) => {
+        if (st.payload === payload) chased.risen = true;
+        if (chased.risen || chase.current !== chased || !mounted.current) unsubscribe();
+      });
+      useSnackbarStore.getState().show(payload, left > 0 ? { delayMs: left } : undefined);
       // Still moving when the rounds ran out: keep chasing under the message.
-      if (c.dirty) void runChase(c);
+      if (chased.dirty) void runChase(chased);
+      return;
     }
     useSnackbarStore.getState().show(payload, left > 0 ? { delayMs: left } : undefined);
   }
@@ -386,12 +401,17 @@ export function LinksSection({ eventId, note, meal, record, reveal, watchRecord 
     return c.running;
   }
 
-  /** Before its message rises the chase is ours; after, while the bar still shows that message. */
+  /**
+   * Before its message rises the chase is ours; after, while the bar still shows that message.
+   * A second message from this section replaces the chase: an ordinary show replaces the first
+   * message in the bar, and either card's reveal keeps everything above the section clear.
+   */
   function stillOurs(c: Chase): boolean {
     if (!c.payload) return true;
     const bar = useSnackbarStore.getState();
-    if (Date.now() < c.risesAt) return true;
-    return bar.payload === c.payload && bar.visible;
+    if (bar.payload === c.payload) return bar.visible;
+    // Not in the bar: ours only while it has yet to rise and is still within its rise.
+    return !c.risen && Date.now() < c.risesAt;
   }
 
   /** Something in the record moved: if this section's message is up or about to rise, chase. */
