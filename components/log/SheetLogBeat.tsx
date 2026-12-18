@@ -255,6 +255,9 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
     // Culprit), so the record is asked at the tap, as both Removes ask it (CUL-3244).
     const linkCounts = await readUndoLinkCounts(eventId);
     undoReading.current = false;
+    // A newer beat took this one's place during the read: no dialog asks about a log the
+    // register no longer speaks for, and the clock is the newer beat's (present() reset it).
+    if (useMomentStore.getState().payload?.eventId !== eventId) { gateOpen.current = false; return; }
     const gate = undoGateCopy(minePayload, linkCounts);
     if (!gate) { gateOpen.current = false; void runUndo(false); return; }
     Alert.alert(

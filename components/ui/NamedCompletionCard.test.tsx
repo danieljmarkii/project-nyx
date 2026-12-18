@@ -1152,6 +1152,20 @@ describe('NamedCompletionCard — a video or link on the log, read at the Undo t
     alert.mockRestore();
   });
 
+  it('a card replaced during the read asks nothing and removes nothing', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    let answer: (v: { videos: number; links: number }) => void = () => {};
+    mockUndoLinkCounts.mockImplementation(() => new Promise((r) => { answer = r; }));
+    const view = render(<NamedCompletionCard />);
+    seed();
+    await tapUndo(view);
+    seed({ eventId: 'e2' });
+    await act(async () => { answer({ videos: 0, links: 1 }); });
+    expect(alert).not.toHaveBeenCalled();
+    expect(reverseLoggedEvent).not.toHaveBeenCalled();
+    alert.mockRestore();
+  });
+
   it('holds the card open while the count is read, and a second tap raises nothing twice', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     let answer: (v: { videos: number; links: number }) => void = () => {};

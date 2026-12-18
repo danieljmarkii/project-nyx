@@ -358,6 +358,9 @@ export function NamedCompletionCard() {
     undoReading.current = true;
     const linkCounts = await readUndoLinkCounts(payload.eventId);
     undoReading.current = false;
+    // A newer card took this one's place during the read: nothing on screen is this log any
+    // more, so no dialog asks about it and no Undo runs (the store would refuse it anyway).
+    if (useMomentStore.getState().payload?.eventId !== payload.eventId) return;
     const gate = undoGateCopy(payload, linkCounts);
 
     if (gate) {

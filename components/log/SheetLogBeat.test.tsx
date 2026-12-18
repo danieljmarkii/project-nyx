@@ -427,6 +427,19 @@ describe('a video or link on the log, read at the Undo tap (CUL-3256)', () => {
     expect(reverseLoggedEvent).not.toHaveBeenCalled();
   });
 
+  it('a beat replaced during the read asks nothing and removes nothing', async () => {
+    let answer: (v: { videos: number; links: number }) => void = () => {};
+    mockUndoLinkCounts.mockImplementation(() => new Promise((r) => { answer = r; }));
+    const { getByLabelText } = showAndRender();
+    await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });
+    act(() => {
+      useMomentStore.getState().showSheetBeat({ tone: 'calm', eventId: 'e2', occurredAt: '2026-09-14T18:00:00.000Z' });
+    });
+    await act(async () => { answer({ videos: 0, links: 1 }); });
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(reverseLoggedEvent).not.toHaveBeenCalled();
+  });
+
   it('holds the beat open while the count is read, even past its dwell', async () => {
     jest.useFakeTimers();
     try {
