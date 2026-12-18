@@ -1194,6 +1194,43 @@ describe('a hold older than 30 days purges at a launch with no session (CUL-3231
       expect(clipFiles()).toEqual([]);
     });
 
+    it(`settle: a ${kind} marker older than 30 days, another account with its own holder id and our row still here, purges`, async () => {
+      await save('user-a');
+      breakMarker[kind]();
+      mockKeychain.set(CLIP_HOLDER_KEY, JSON.stringify({ userId: 'user-b', holderId: HOLDER_B }));
+      const old = Date.now() - CLIP_HOLD_MAX_MS - 60_000;
+      mockFs.mtimes.set(CLIPS, old);
+      mockFs.mtimes.set(MARKER, old);
+      await settlePhoneClips('user-b', false);
+      expect(clipFiles()).toEqual([]);
+    });
+
+    it(`settle: a ${kind} marker older than 30 days over a mixed folder is not re-marked: one unproven clip purges`, async () => {
+      const id = await save();
+      const stray = '0f0e0d0c-0b0a-4909-8807-060504030201';
+      mockFs.files.set(`${CLIPS}/${stray}.mp4`, 'someone-elses-bytes');
+      breakMarker[kind]();
+      const old = Date.now() - CLIP_HOLD_MAX_MS - 60_000;
+      mockFs.mtimes.set(CLIPS, old);
+      mockFs.mtimes.set(MARKER, old);
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).not.toContain(`${CLIPS}/${stray}.mp4`);
+      expect(clipFiles()).not.toContain(`${CLIPS}/${id}.mp4`);
+    });
+
+    it(`settle: a ${kind} marker, a sign-out landing before the re-mark writes nothing`, async () => {
+      const id = await save();
+      breakMarker[kind]();
+      const torn = mockFs.files.get(MARKER);
+      const old = Date.now() - CLIP_HOLD_MAX_MS - 60_000;
+      mockFs.mtimes.set(CLIPS, old);
+      mockFs.mtimes.set(MARKER, old);
+      let calls = 0;
+      await settlePhoneClips('user-a', false, () => ++calls > 1);
+      expect(mockFs.files.get(MARKER)).toBe(torn);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    });
+
     it(`settle: a ${kind} marker older than 30 days, another account signed in, purges`, async () => {
       await save('user-a');
       breakMarker[kind]();
