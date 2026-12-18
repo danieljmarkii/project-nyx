@@ -4,8 +4,13 @@ import {
   abandonRecovery,
   loadRecoveryPhase,
   discardInterruptedRecovery,
+  completeRecovery,
+  shareBindingAfterRecovery,
   __resetRecoveryDedupeForTest,
 } from './recoveryDeepLink';
+import { ensureShareBinding } from './sharedLink';
+import { raiseSignOutWriteFence, lowerSignOutWriteFence } from './signOutWriteFence';
+import { notifySignedOut } from './signOutEpoch';
 import { useAuthStore } from '../store/authStore';
 import { supabase } from './supabase';
 import { router } from 'expo-router';
@@ -59,6 +64,8 @@ jest.mock('./reportKeep', () => ({
   currentKeepUser: jest.fn(async () => 'user-a'),
   pendingKeepCount: jest.fn(async () => 3),
 }));
+// Share to Culprit's binding (CUL-3263); the binding itself is tested in lib/sharedLink.test.ts.
+jest.mock('./sharedLink', () => ({ ensureShareBinding: jest.fn() }));
 jest.mock('./recoveryMarker', () => {
   const actual = jest.requireActual('./recoveryMarker');
   return { ...actual, readRecoveryRequest: jest.fn() };
@@ -765,5 +772,99 @@ describe('a recovery wipe notes the report copies it could not keep (CUL-2573)',
     mockFlush.mockResolvedValueOnce({ pendingCount: 4, quarantinedCount: 0, keepCount: 0 });
     await discardInterruptedRecovery();
     expect(useKeepLossStore.getState().lost).toBeNull();
+  });
+});
+
+// CUL-3263: a finished reset binds Share to Culprit to the adopted account at once, never while
+// the gate is armed, and never through the sign-out fence.
+describe('Share to Culprit after a password reset (CUL-3263)', () => {
+  const mockBind = ensureShareBinding as jest.Mock;
+
+  it('a successful exchange binds nothing: the gate is still armed for the form', async () => {
+    haveProvenance();
+    await handleRecoveryDeepLink('nyx:///reset-password?code=abc', { nowMs: NOW });
+    expect(useAuthStore.getState().recoveryInProgress).toBe(true);
+    expect(useAuthStore.getState().session).toBe(B_SESSION);
+    expect(mockBind).not.toHaveBeenCalled();
+  });
+
+  it('completing the reset releases the gate and binds the adopted account once', async () => {
+    haveProvenance();
+    await handleRecoveryDeepLink('nyx:///reset-password?code=abc', { nowMs: NOW });
+    await completeRecovery();
+    expect(useAuthStore.getState().recoveryInProgress).toBe(false);
+    expect(await AsyncStorage.getItem(GATE_KEY)).toBeNull();
+    expect(mockBind).toHaveBeenCalledTimes(1);
+    expect(mockBind).toHaveBeenCalledWith('user-b');
+  });
+
+  it('binds nothing while a sign-out is wiping (the fence refuses it)', async () => {
+    haveProvenance();
+    await handleRecoveryDeepLink('nyx:///reset-password?code=abc', { nowMs: NOW });
+    raiseSignOutWriteFence();
+    try {
+      await completeRecovery();
+    } finally {
+      lowerSignOutWriteFence();
+    }
+    expect(useAuthStore.getState().recoveryInProgress).toBe(false);
+    expect(mockBind).not.toHaveBeenCalled();
+  });
+
+  it('binds nothing when a sign-out began and finished its wipe while the gate was releasing', async () => {
+    // The wipe lowers the fence as its last step, a beat before the listener nulls the session:
+    // the fence is down and the store still says B, so only the epoch tells (rls-privacy-reviewer).
+    haveProvenance();
+    await handleRecoveryDeepLink('nyx:///reset-password?code=abc', { nowMs: NOW });
+    const removeItem = AsyncStorage.removeItem;
+    jest.spyOn(AsyncStorage, 'removeItem').mockImplementationOnce(async (key: string) => {
+      notifySignedOut();
+      raiseSignOutWriteFence();
+      lowerSignOutWriteFence();
+      return removeItem(key);
+    });
+    await completeRecovery();
+    expect(useAuthStore.getState().recoveryInProgress).toBe(false);
+    expect(useAuthStore.getState().session).toBe(B_SESSION);
+    expect(mockBind).not.toHaveBeenCalled();
+  });
+
+  it('binds nothing when a wipe already under way at the start finishes during the release', async () => {
+    haveProvenance();
+    await handleRecoveryDeepLink('nyx:///reset-password?code=abc', { nowMs: NOW });
+    notifySignedOut();
+    raiseSignOutWriteFence();
+    const removeItem = AsyncStorage.removeItem;
+    jest.spyOn(AsyncStorage, 'removeItem').mockImplementationOnce(async (key: string) => {
+      lowerSignOutWriteFence();
+      return removeItem(key);
+    });
+    await completeRecovery();
+    expect(useAuthStore.getState().session).toBe(B_SESSION);
+    expect(mockBind).not.toHaveBeenCalled();
+  });
+
+  it('binds nothing when the store no longer holds the reset user', async () => {
+    useAuthStore.setState({ session: A_SESSION, recoveryInProgress: true, recoveryUserId: 'user-b' });
+    await completeRecovery();
+    expect(mockBind).not.toHaveBeenCalled();
+  });
+
+  it('the rule: an armed gate, no pin, another user, the fence or a sign-out since each bind nothing', () => {
+    const ok = {
+      recoveryInProgress: false,
+      recoveryUserId: 'user-b',
+      sessionUserId: 'user-b',
+      fenceUp: false,
+      signedOutSince: false,
+    };
+    expect(shareBindingAfterRecovery(ok)).toBe('user-b');
+    expect(shareBindingAfterRecovery({ ...ok, recoveryInProgress: true })).toBeNull();
+    expect(shareBindingAfterRecovery({ ...ok, recoveryUserId: null, sessionUserId: null })).toBeNull();
+    expect(shareBindingAfterRecovery({ ...ok, recoveryUserId: null })).toBeNull();
+    expect(shareBindingAfterRecovery({ ...ok, sessionUserId: 'user-a' })).toBeNull();
+    expect(shareBindingAfterRecovery({ ...ok, sessionUserId: null })).toBeNull();
+    expect(shareBindingAfterRecovery({ ...ok, fenceUp: true })).toBeNull();
+    expect(shareBindingAfterRecovery({ ...ok, signedOutSince: true })).toBeNull();
   });
 });

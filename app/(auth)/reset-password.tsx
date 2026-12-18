@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { MailOpen, Smartphone, RefreshCw } from 'lucide-react-native';
 import { supabase } from '../../lib/supabase';
-import { abandonRecovery } from '../../lib/recoveryDeepLink';
+import { abandonRecovery, completeRecovery } from '../../lib/recoveryDeepLink';
 import { colorRoles, theme } from '../../constants/theme';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { TextField } from '../../components/ui/TextField';
@@ -130,7 +130,8 @@ export default function ResetPasswordScreen() {
     // until their token expires", with the password-changed email as the backstop.
     await supabase.auth.signOut({ scope: 'others' }).catch((e) =>
       console.warn('[recovery] evict-others failed:', e instanceof Error ? e.message : e));
-    await releaseRecoveryGate();
+    // Releases the gate, then binds Share to Culprit to this account (CUL-3263).
+    await completeRecovery();
     // Clear the recovery state. recoveryEmail is held in memory past the FR-7 wipe by
     // design (FR-12), so it needs explicit clearing when the flow ends — otherwise the
     // owner's address lingers in the store after they are back in the app.

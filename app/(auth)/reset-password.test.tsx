@@ -5,7 +5,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../../lib/supabase';
 import { useAuthStore } from '../../store/authStore';
 import { usePetStore } from '../../store/petStore';
-import { abandonRecovery } from '../../lib/recoveryDeepLink';
+import { abandonRecovery, completeRecovery } from '../../lib/recoveryDeepLink';
 import ResetPasswordScreen from './reset-password';
 
 // The set-password screen renders PURELY from store state the §6.4 handler drives, so
@@ -17,7 +17,12 @@ jest.mock('expo-router', () => ({ router: { replace: jest.fn() } }));
 jest.mock('../../lib/supabase', () => ({
   supabase: { auth: { updateUser: jest.fn(), signOut: jest.fn(), getSession: jest.fn() } },
 }));
-jest.mock('../../lib/recoveryDeepLink', () => ({ abandonRecovery: jest.fn() }));
+// completeRecovery (gate release + the share binding, CUL-3263) is tested in
+// lib/recoveryDeepLink.test.ts; here it releases the gate as the real one does.
+jest.mock('../../lib/recoveryDeepLink', () => ({
+  abandonRecovery: jest.fn(),
+  completeRecovery: jest.fn(() => jest.requireActual('../../store/authStore').releaseRecoveryGate()),
+}));
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return { SafeAreaView: View };
@@ -27,6 +32,7 @@ const mockUpdateUser = supabase.auth.updateUser as jest.Mock;
 const mockSignOut = supabase.auth.signOut as jest.Mock;
 const mockGetSession = supabase.auth.getSession as jest.Mock;
 const mockAbandon = abandonRecovery as jest.Mock;
+const mockComplete = completeRecovery as jest.Mock;
 const A_SESSION = { access_token: 'access-a', user: { id: 'user-a' } } as never;
 const mockReplace = router.replace as jest.Mock;
 const B_SESSION = { access_token: 'access-b', user: { id: 'user-b' } } as never;
@@ -143,6 +149,10 @@ describe('ResetPasswordScreen — the set-password form (§5.4)', () => {
     // Gate released; never routed back to a login form (Jordan's rule).
     expect(useAuthStore.getState().recoveryInProgress).toBe(false);
     expect(mockReplace).not.toHaveBeenCalledWith('/(auth)/login');
+    // CUL-3263: the reset completes through the one call that binds Share to Culprit, once,
+    // after the password is written and the other sessions evicted.
+    expect(mockComplete).toHaveBeenCalledTimes(1);
+    expect(mockSignOut.mock.invocationCallOrder[0]).toBeLessThan(mockComplete.mock.invocationCallOrder[0]);
   });
 
   it('writes when auth-js holds the recovery user, after B refreshed its token', async () => {
@@ -168,6 +178,7 @@ describe('ResetPasswordScreen — the set-password form (§5.4)', () => {
     await waitFor(() => expect(mockAbandon).toHaveBeenCalledWith('failed'));
     expect(mockUpdateUser).not.toHaveBeenCalled();
     expect(mockReplace).not.toHaveBeenCalledWith('/(tabs)');
+    expect(mockComplete).not.toHaveBeenCalled();
   });
 
   it('never writes when the listener re-aligned the store onto another account', async () => {
@@ -192,6 +203,7 @@ describe('ResetPasswordScreen — the set-password form (§5.4)', () => {
     await waitFor(() => expect(alertSpy).toHaveBeenCalled());
     expect(mockSignOut).not.toHaveBeenCalled();
     expect(mockReplace).not.toHaveBeenCalledWith('/(tabs)');
+    expect(mockComplete).not.toHaveBeenCalled();
     // Never the raw provider string.
     const [, message] = alertSpy.mock.calls[0] as unknown as [string, string];
     expect(message).not.toBe('weak');
@@ -205,5 +217,7 @@ describe('ResetPasswordScreen — the set-password form (§5.4)', () => {
     // scope: 'local' drops only this device's copy — never B's real sessions.
     expect(mockSignOut).toHaveBeenCalledWith({ scope: 'local' });
     expect(useAuthStore.getState().recoveryInProgress).toBe(false);
+    // The escape is not a finished reset: nothing binds Share to Culprit (CUL-3263).
+    expect(mockComplete).not.toHaveBeenCalled();
   });
 });
