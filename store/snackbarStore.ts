@@ -66,6 +66,56 @@ function clearTimers() {
   if (showTimer) { clearTimeout(showTimer); showTimer = null; }
 }
 
+// The completion cards share this bar's berth (TAB_HEIGHT + 64) and the bar draws over them
+// (CUL-3261). A card can hold a floor call line for 8 s, and that line's one-shot budget is
+// spent at reveal, so a line drawn under the bar is a warning spent unseen. The bar therefore
+// yields its berth to a card: the same predicate CUL-3257's Log it now lines yield on (a card
+// up, or about to be on the picker path's reveal gap).
+//
+// The card store binds itself here (`bindSnackbarBerth(useMomentStore)` at the foot of
+// store/momentStore.ts) rather than this store importing it: the card store pulls in the
+// record's whole write path, and every screen that raises a line imports this one.
+export interface CardBerth {
+  getState: () => { visible: boolean; incoming: unknown };
+  subscribe: (listener: () => void) => () => void;
+}
+let berth: CardBerth | null = null;
+let unbindBerth: (() => void) | null = null;
+
+function cardInBerth(): boolean {
+  if (!berth) return false;
+  const m = berth.getState();
+  return m.visible || m.incoming !== null;
+}
+
+// The longest an ordinary line waits on a card. Same question, so the same value, as
+// LOG_IT_NOW_CARD_WAIT_CEILING_MS (lib/logItNow.ts): a card's longest dwell (a call line's
+// 8 s) after its longest pause (20 s), with room. A card still up past it is stuck, and the
+// owner must still hear the line (an Undo above all).
+export const SNACKBAR_CARD_WAIT_CEILING_MS = 30_000;
+
+// The ordinary line waiting out a card: one slot, because an ordinary show replaces. It
+// returns with its full dwell once the berth is clear (CUL-3261 team call: a displaced Undo
+// gets its whole window, never the stub left over, and is never simply dropped).
+type Held = { payload: SnackbarPayload; durationMs?: number };
+let held: Held | null = null;
+let heldCeiling: ReturnType<typeof setTimeout> | null = null;
+// The held line has waited past the ceiling: the card is stuck, so the line goes anyway.
+let heldOverdue = false;
+// The line up now, and whether it steps aside for a card that rises under it. A polite line
+// that brought its own `yieldWhile` is its caller's to move (lib/logItNow.ts withdraws it);
+// a line said past the ceiling has already waited out its card.
+let current: (Held & { yields: boolean }) | null = null;
+
+function dropHeld(): void {
+  held = null;
+  heldOverdue = false;
+  if (heldCeiling) { clearTimeout(heldCeiling); heldCeiling = null; }
+}
+
+// Set inside the store, called by the card watcher below.
+let onMomentChange: () => void = () => {};
+
 // Polite lines waiting for the bar, oldest first. Their own timers live apart from the two
 // above, so an ordinary show's clearTimers never drops one.
 type Queued = { payload: SnackbarPayload; durationMs?: number; yieldWhile?: () => boolean };
@@ -88,8 +138,9 @@ export function snackbarEpoch(): number {
   return epoch;
 }
 
-/** Forget queued polite lines and their timers. */
+/** Forget queued polite lines, a line held for a card, and their timers. */
 export function resetSnackbarQueue(): void {
+  dropHeld();
   politeQueue = [];
   if (drainTimer) { clearTimeout(drainTimer); drainTimer = null; }
   politeDelays.forEach(clearTimeout);
@@ -97,10 +148,11 @@ export function resetSnackbarQueue(): void {
 }
 
 export const useSnackbarStore = create<SnackbarState>((set, get) => {
-  const busy = (): boolean => get().visible || showTimer !== null;
+  const busy = (): boolean => get().visible || showTimer !== null || held !== null;
 
-  const reveal = (payload: SnackbarPayload, durationMs: number = DEFAULT_DURATION_MS) => {
+  const reveal = (payload: SnackbarPayload, durationMs: number = DEFAULT_DURATION_MS, yields: boolean = false) => {
     showTimer = null;
+    current = { payload, durationMs, yields };
     set({ visible: true, payload });
     hideTimer = setTimeout(() => {
       set({ visible: false });
@@ -109,13 +161,49 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
     }, durationMs);
   };
 
+  // Wait out the card. Bounded: past the ceiling the line is said over a stuck card.
+  const hold = (payload: SnackbarPayload, durationMs?: number) => {
+    dropHeld();
+    held = { payload, durationMs };
+    heldCeiling = setTimeout(() => {
+      heldCeiling = null;
+      heldOverdue = true;
+      drainSoon();
+    }, SNACKBAR_CARD_WAIT_CEILING_MS);
+  };
+
+  // An ordinary line never reveals into a card's berth: it waits the card out.
+  const showOrdinary = (payload: SnackbarPayload, durationMs?: number) => {
+    showTimer = null;
+    if (cardInBerth()) {
+      // It still replaces: whatever was up goes (its timers were cleared by the show).
+      if (get().visible) set({ visible: false });
+      current = null;
+      hold(payload, durationMs);
+      return;
+    }
+    dropHeld();
+    reveal(payload, durationMs, true);
+  };
+
   // A queued polite line reveals once the bar is free; a line shown meanwhile goes first, and
-  // its own hide drains again.
+  // its own hide drains again. A held ordinary line goes before every polite one.
   function drainSoon(): void {
-    if (politeQueue.length === 0 || drainTimer) return;
+    if ((politeQueue.length === 0 && held === null) || drainTimer) return;
     drainTimer = setTimeout(() => {
       drainTimer = null;
-      if (busy()) return;
+      if (get().visible || showTimer !== null) return;
+      if (held) {
+        // Still in the berth: the card's leaving drains again, and the ceiling bounds the wait.
+        if (cardInBerth() && !heldOverdue) return;
+        const { payload, durationMs } = held;
+        const yields = !heldOverdue;
+        dropHeld();
+        // A new object, so the return is a new show and is spoken again (Snackbar.tsx keys
+        // its announcement on the payload); the action travels with it.
+        reveal({ ...payload }, durationMs, yields);
+        return;
+      }
       const next = politeQueue[0];
       // The head yields (a card is up): look again after a gap, in order, never skipping it.
       if (next.yieldWhile?.()) { drainSoon(); return; }
@@ -123,6 +211,20 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
       reveal(next.payload, next.durationMs);
     }, SNACKBAR_QUEUE_GAP_MS);
   }
+
+  onMomentChange = () => {
+    if (!cardInBerth()) {
+      if (held) drainSoon();
+      return;
+    }
+    // A card rose under an ordinary line: it steps aside and is held for the card's leaving.
+    const line = current;
+    if (!get().visible || !line?.yields || get().payload !== line.payload) return;
+    clearTimers();
+    current = null;
+    set({ visible: false });
+    hold(line.payload, line.durationMs);
+  };
 
   const offerPolitely = (payload: SnackbarPayload, durationMs?: number, yieldWhile?: () => boolean) => {
     // The same words already up or queued are not said twice.
@@ -151,13 +253,14 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
         return;
       }
       clearTimers();
-      if (delay > 0) showTimer = setTimeout(() => reveal(payload, opts?.durationMs), delay);
-      else reveal(payload, opts?.durationMs);
+      if (delay > 0) showTimer = setTimeout(() => showOrdinary(payload, opts?.durationMs), delay);
+      else showOrdinary(payload, opts?.durationMs);
     },
     // Takes the bar down and empties what waited for it: nothing queued follows a hide.
     hide: () => {
       clearTimers();
       resetSnackbarQueue();
+      current = null;
       epoch += 1;
       set({ visible: false });
     },
@@ -180,3 +283,14 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
     },
   };
 });
+
+/**
+ * Hand the bar the card store whose berth it shares. Every card change is offered to the bar:
+ * a card rising takes the berth, a card leaving hands it back to a held line. A second bind
+ * replaces the first.
+ */
+export function bindSnackbarBerth(cards: CardBerth): void {
+  unbindBerth?.();
+  berth = cards;
+  unbindBerth = cards.subscribe(() => onMomentChange());
+}

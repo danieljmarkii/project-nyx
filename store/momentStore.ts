@@ -12,6 +12,7 @@ import type { LoggedRecord } from '../lib/completionCard';
 import type { FloorAnnouncement } from '../lib/incidentFloorPreview';
 import { recordShownTiers } from '../lib/incidentTierShown';
 import { doseCelebrates } from '../lib/commitTone';
+import { bindSnackbarBerth } from './snackbarStore';
 
 // The earned completion surface, played after a successful log on any path so
 // the fastest taps get the same closure as the full flow (B-063). One store
@@ -1309,3 +1310,6 @@ function whenCardVisible(
     });
   });
 }
+
+// The Snackbar shares the cards' berth and draws over them: it yields to every card (CUL-3261).
+bindSnackbarBerth(useMomentStore);

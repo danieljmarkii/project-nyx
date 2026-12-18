@@ -1,0 +1,94 @@
+// CUL-3261, against the REAL card store: the Snackbar and the completion cards share one
+// berth and the bar draws over the cards, so a named card's floor call line (spent at reveal,
+// held for FLOOR_LINE_DWELL_MS) must never sit under an ordinary line. The card store binds
+// itself to the bar at its own foot; this suite proves the binding is live, not only the rule.
+
+jest.mock('../lib/supabase', () => ({ supabase: {} }));
+const mockRecordShown = jest.fn(async () => undefined);
+jest.mock('../lib/incidentTierShown', () => ({ recordShownTiers: (...a: unknown[]) => mockRecordShown(...(a as [])) }));
+
+import { FLOOR_LINE_DWELL_MS, useMomentStore } from './momentStore';
+import { resetSnackbarQueue, SNACKBAR_QUEUE_GAP_MS, useSnackbarStore } from './snackbarStore';
+
+const PET = 'pet-1';
+
+function raiseCallCard(eventId: string, opts?: { delayMs?: number }): void {
+  useMomentStore.getState().showNamed(
+    {
+      tone: 'calm',
+      eventId,
+      petId: PET,
+      occurredAt: '2026-12-18T12:00:00.000Z',
+      record: { kind: 'event', typeLabel: 'Vomit', confidence: 'witnessed', earliest: null, latest: null },
+      floorLine: {
+        eventId,
+        vomitAt: '2026-12-18T12:00:00.000Z',
+        tier: 'call_today',
+        self: true,
+        device: true,
+        petId: PET,
+        raised: [{ eventId, tier: 'call_today' }],
+      },
+    } as never,
+    opts,
+  );
+}
+
+const bar = () => useSnackbarStore.getState();
+const card = () => useMomentStore.getState();
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  useMomentStore.getState().hide();
+  resetSnackbarQueue();
+  useSnackbarStore.getState().hide();
+  useSnackbarStore.setState({ visible: false, payload: null });
+  mockRecordShown.mockClear();
+});
+afterEach(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
+});
+
+it('a line already up steps aside the moment a call-line card rises, and is said again after it', () => {
+  bar().show({ message: 'Removed Kibble from your library', actionLabel: 'Undo', onAction: jest.fn() });
+  jest.advanceTimersByTime(2000);
+  raiseCallCard('v1');
+  expect(card().visible).toBe(true);
+  // The call line is spent at reveal, so the bar is down in that same instant.
+  expect(mockRecordShown).toHaveBeenCalledTimes(1);
+  expect(bar().visible).toBe(false);
+  // Through the whole call-line dwell, the bar never comes back over the card.
+  for (let t = 0; t < FLOOR_LINE_DWELL_MS - 1; t += 500) {
+    jest.advanceTimersByTime(500);
+    if (card().visible) expect(bar().visible).toBe(false);
+  }
+  jest.advanceTimersByTime(1000);
+  expect(card().visible).toBe(false);
+  jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
+  expect(bar().visible).toBe(true);
+  expect(bar().payload?.message).toBe('Removed Kibble from your library');
+});
+
+it('a line raised while a call-line card is up never draws over it, and is said once the card goes', () => {
+  raiseCallCard('v1');
+  bar().show({ message: 'Couldn’t set the reminder' });
+  expect(bar().visible).toBe(false);
+  jest.advanceTimersByTime(FLOOR_LINE_DWELL_MS - 1);
+  expect(card().visible).toBe(true);
+  expect(bar().visible).toBe(false);
+  jest.advanceTimersByTime(1 + SNACKBAR_QUEUE_GAP_MS);
+  expect(card().visible).toBe(false);
+  expect(bar().visible).toBe(true);
+  expect(bar().payload?.message).toBe('Couldn’t set the reminder');
+});
+
+it('a card on the picker path (revealed late) holds the berth from the moment it is incoming', () => {
+  raiseCallCard('v1', { delayMs: 450 });
+  expect(card().visible).toBe(false);
+  bar().show({ message: 'held' });
+  expect(bar().visible).toBe(false);
+  jest.advanceTimersByTime(450);
+  expect(card().visible).toBe(true);
+  expect(bar().visible).toBe(false);
+});
