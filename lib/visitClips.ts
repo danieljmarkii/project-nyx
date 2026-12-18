@@ -343,6 +343,16 @@ export function visitToastSentence(facts: VisitToastFacts, now: Date = new Date(
  * no visit), never a guess at a day.
  */
 export async function readVisitToastSentence(itemId: string, now: Date = new Date()): Promise<string> {
+  return (await readLiveVisitToastSentence(itemId, now)) ?? VISIT_TOAST_HISTORY;
+}
+
+/**
+ * `readVisitToastSentence`, but `null` unless a read answered that the item and its log are
+ * live, so a caller that can race an Undo says its own not-added line rather than an *Added*
+ * about a row that may be gone (CUL-3257). A read that fails is null too: it cannot show the
+ * row is still there. The sheet's toast maps null to the History form, as it always has.
+ */
+export async function readLiveVisitToastSentence(itemId: string, now: Date = new Date()): Promise<string | null> {
   try {
     const db = getDb();
     const row = await db.getFirstAsync<{
@@ -359,7 +369,7 @@ export async function readVisitToastSentence(itemId: string, now: Date = new Dat
         WHERE el.id = ? AND ${LIVE_EVENT_LINK_SQL}`,
       [itemId],
     );
-    if (!row) return VISIT_TOAST_HISTORY;
+    if (!row) return null;
     const [window, copies, photos, floor, visits] = await Promise.all([
       readVisitClipWindow(row.pet_id, now),
       readCopies([row.event_id]),
@@ -387,6 +397,6 @@ export async function readVisitToastSentence(itemId: string, now: Date = new Dat
     );
   } catch (e) {
     console.warn('[visit-clips] toast read failed:', e);
-    return VISIT_TOAST_HISTORY;
+    return null;
   }
 }

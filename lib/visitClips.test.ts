@@ -44,6 +44,7 @@ import {
   admitsVisitClip,
   orderVisitClips,
   readVisitClips,
+  readLiveVisitToastSentence,
   readVisitToastSentence,
   VISIT_CLIP_INTAKE_WORDS,
   VISIT_CLIPS_FALLBACK_DAYS,
@@ -356,6 +357,21 @@ describe('the toast (criterion 11, G9)', () => {
     expect(await readVisitToastSentence('b', NOW)).toBe('Added. It’ll be on Friday’s visit, for you to show the vet.');
     db.prepare(`INSERT INTO incident_floor_queue (id, pet_id, event_id, synced) VALUES ('f', ?, 'm', 0)`).run(PET);
     expect(await readVisitToastSentence('b', NOW)).toBe(VISIT_TOAST_HISTORY);
+  });
+
+  // CUL-3257: a caller that can race an Undo must be able to tell "gone" from "History form".
+  test('an item that is no longer live reads null for the live reader, and the History form for the sheet', async () => {
+    booking('b1', localIso(2026, 12, 18, 9));
+    event('c', { at: daysAgo(0), type: 'cough' });
+    link('gone', 'c', { added: daysAgo(0), deleted: daysAgo(0) });
+    event('undone', { at: daysAgo(0), type: 'cough', deleted: daysAgo(0) });
+    link('onUndone', 'undone', { added: daysAgo(0) });
+    link('live', 'c', { added: daysAgo(0) });
+    expect(await readLiveVisitToastSentence('gone', NOW)).toBeNull();
+    expect(await readLiveVisitToastSentence('onUndone', NOW)).toBeNull();
+    expect(await readLiveVisitToastSentence('missing', NOW)).toBeNull();
+    expect(await readVisitToastSentence('gone', NOW)).toBe(VISIT_TOAST_HISTORY);
+    expect(await readLiveVisitToastSentence('live', NOW)).toBe('Added. It’ll be on Friday’s visit, for you to show the vet.');
   });
 
   test('read off the phone: a worth-a-call vomit takes the History form', async () => {

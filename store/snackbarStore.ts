@@ -25,6 +25,19 @@ interface ShowOpts {
   // delayMs pattern) — otherwise the root overlay flashes behind the modal on iOS.
   delayMs?: number;
   durationMs?: number;
+  // A POLITE line never replaces another (CUL-3257). Show clears the bar's timers, so a
+  // line that lands late (a background write settling seconds after its screen closed)
+  // would otherwise cancel whatever unrelated line is up or about to reveal. A polite line
+  // reveals at once when the bar is free; when a line is showing or waiting, it queues and
+  // reveals after that line hides. An ordinary show still replaces, a polite one included.
+  polite?: boolean;
+  // The epoch the line was raised in (`snackbarEpoch()`). A line raised before the last
+  // `hide()` (the sign-out teardown, its one caller) is never revealed: it belongs to the
+  // account that left.
+  epoch?: number;
+  // A polite line never reveals while this answers true (a completion card in its berth): it
+  // waits in the queue and is offered again until it answers false.
+  yieldWhile?: () => boolean;
 }
 
 interface SnackbarState {
@@ -32,6 +45,9 @@ interface SnackbarState {
   payload: SnackbarPayload | null;
   show: (payload: SnackbarPayload, opts?: ShowOpts) => void;
   hide: () => void;
+  // Take down THIS line only, if it is the one up, and hand the bar to the queue. Returns
+  // whether it was up. A polite line uses it to step aside for a card raised under it.
+  withdraw: (payload: SnackbarPayload) => boolean;
   // Dismiss, then fire the payload's action. No-op if there's no action.
   runAction: () => void;
 }
@@ -50,31 +66,117 @@ function clearTimers() {
   if (showTimer) { clearTimeout(showTimer); showTimer = null; }
 }
 
-export const useSnackbarStore = create<SnackbarState>((set, get) => ({
-  visible: false,
-  payload: null,
-  show: (payload, opts) => {
-    clearTimers();
-    const delay = opts?.delayMs ?? 0;
-    const duration = opts?.durationMs ?? DEFAULT_DURATION_MS;
-    const reveal = () => {
-      set({ visible: true, payload });
-      hideTimer = setTimeout(() => { set({ visible: false }); hideTimer = null; }, duration);
-    };
-    if (delay > 0) showTimer = setTimeout(reveal, delay);
-    else reveal();
-  },
-  hide: () => {
-    clearTimers();
-    set({ visible: false });
-  },
-  runAction: () => {
-    const { payload } = get();
-    clearTimers();
-    // Dismiss first, then fire — the action owns what happens next (including
-    // possibly re-arming the snackbar), and payload is preserved through the fade
-    // by the component keeping the last payload mounted.
-    set({ visible: false });
-    payload?.onAction?.();
-  },
-}));
+// Polite lines waiting for the bar, oldest first. Their own timers live apart from the two
+// above, so an ordinary show's clearTimers never drops one.
+type Queued = { payload: SnackbarPayload; durationMs?: number; yieldWhile?: () => boolean };
+let politeQueue: Queued[] = [];
+let drainTimer: ReturnType<typeof setTimeout> | null = null;
+
+// The gap between one line hiding and a queued one revealing: the hide's fade clears first.
+export const SNACKBAR_QUEUE_GAP_MS = 300;
+
+// A polite line's own delay, tracked so the reset can drop it; nothing else cancels one, by
+// design: the point of a polite line is that no other line's show takes it away.
+const politeDelays = new Set<ReturnType<typeof setTimeout>>();
+
+// Bumped by every `hide()`. Its one caller is the sign-out teardown (lib/session.ts), so a line
+// that was waiting for its moment across it carries the previous account's words.
+let epoch = 0;
+
+/** The epoch a line raised now belongs to; hand it to `show` as `epoch` when the line is late. */
+export function snackbarEpoch(): number {
+  return epoch;
+}
+
+/** Forget queued polite lines and their timers. */
+export function resetSnackbarQueue(): void {
+  politeQueue = [];
+  if (drainTimer) { clearTimeout(drainTimer); drainTimer = null; }
+  politeDelays.forEach(clearTimeout);
+  politeDelays.clear();
+}
+
+export const useSnackbarStore = create<SnackbarState>((set, get) => {
+  const busy = (): boolean => get().visible || showTimer !== null;
+
+  const reveal = (payload: SnackbarPayload, durationMs: number = DEFAULT_DURATION_MS) => {
+    showTimer = null;
+    set({ visible: true, payload });
+    hideTimer = setTimeout(() => {
+      set({ visible: false });
+      hideTimer = null;
+      drainSoon();
+    }, durationMs);
+  };
+
+  // A queued polite line reveals once the bar is free; a line shown meanwhile goes first, and
+  // its own hide drains again.
+  function drainSoon(): void {
+    if (politeQueue.length === 0 || drainTimer) return;
+    drainTimer = setTimeout(() => {
+      drainTimer = null;
+      if (busy()) return;
+      const next = politeQueue[0];
+      // The head yields (a card is up): look again after a gap, in order, never skipping it.
+      if (next.yieldWhile?.()) { drainSoon(); return; }
+      politeQueue.shift();
+      reveal(next.payload, next.durationMs);
+    }, SNACKBAR_QUEUE_GAP_MS);
+  }
+
+  const offerPolitely = (payload: SnackbarPayload, durationMs?: number, yieldWhile?: () => boolean) => {
+    // The same words already up or queued are not said twice.
+    const same = (p: SnackbarPayload | null): boolean => p !== null && p.message === payload.message && !p.actionLabel;
+    if ((get().visible && same(get().payload)) || politeQueue.some((q) => same(q.payload))) return;
+    if (busy() || politeQueue.length > 0 || yieldWhile?.()) {
+      politeQueue.push({ payload, durationMs, yieldWhile });
+      drainSoon();
+      return;
+    }
+    reveal(payload, durationMs);
+  };
+
+  return {
+    visible: false,
+    payload: null,
+    show: (payload, opts) => {
+      if (opts?.epoch !== undefined && opts.epoch !== epoch) return;
+      const delay = opts?.delayMs ?? 0;
+      if (opts?.polite) {
+        if (delay > 0) {
+          const t = setTimeout(() => { politeDelays.delete(t); offerPolitely(payload, opts.durationMs, opts.yieldWhile); }, delay);
+          politeDelays.add(t);
+        }
+        else offerPolitely(payload, opts.durationMs, opts.yieldWhile);
+        return;
+      }
+      clearTimers();
+      if (delay > 0) showTimer = setTimeout(() => reveal(payload, opts?.durationMs), delay);
+      else reveal(payload, opts?.durationMs);
+    },
+    // Takes the bar down and empties what waited for it: nothing queued follows a hide.
+    hide: () => {
+      clearTimers();
+      resetSnackbarQueue();
+      epoch += 1;
+      set({ visible: false });
+    },
+    withdraw: (payload) => {
+      if (!get().visible || get().payload !== payload) return false;
+      clearTimers();
+      set({ visible: false });
+      drainSoon();
+      return true;
+    },
+    runAction: () => {
+      const { payload } = get();
+      clearTimers();
+      // Dismiss first, then fire — the action owns what happens next (including
+      // possibly re-arming the snackbar), and payload is preserved through the fade
+      // by the component keeping the last payload mounted.
+      set({ visible: false });
+      payload?.onAction?.();
+      drainSoon();
+    },
+  };
+});

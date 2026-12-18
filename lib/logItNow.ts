@@ -20,8 +20,9 @@
 import { addEventLink } from './eventLinks';
 import { RICH_LINK_CARD_ON, showsLinksSection } from './linkCards';
 import { applyLinkRead, startLinkRead } from './linkPreviewRun';
-import { readVisitToastSentence } from './visitClips';
-import { useSnackbarStore } from '../store/snackbarStore';
+import { readLiveVisitToastSentence } from './visitClips';
+import { useMomentStore } from '../store/momentStore';
+import { snackbarEpoch, useSnackbarStore } from '../store/snackbarStore';
 
 export interface LogItNowHold {
   /** The pet the sheet was on: the log flow opens on it, and the link goes only to its log. */
@@ -98,24 +99,38 @@ export function logItNowFits(hold: LogItNowHold, written: Pick<WrittenLog, 'petI
  * items, so neither the duplicate nor the cap can refuse it. Never throws; the outcome is
  * returned and said.
  */
-export async function attachLogItNow(hold: LogItNowHold, written: WrittenLog): Promise<LogItNowOutcome> {
+export function attachLogItNow(hold: LogItNowHold, written: WrittenLog): Promise<LogItNowOutcome> {
+  return attachSaying(hold, written, sayLater);
+}
+
+/** One line, or the read that answers it when it is said. */
+type Line = string | (() => Promise<string>);
+
+async function attachSaying(
+  hold: LogItNowHold,
+  written: WrittenLog,
+  say: (line: Line) => void,
+): Promise<LogItNowOutcome> {
   const misfit = logItNowFits(hold, written);
   if (misfit) {
-    sayLater(LOG_IT_NOW_NOT_ADDED);
+    say(LOG_IT_NOW_NOT_ADDED);
     return misfit;
   }
   let id: string;
   try {
     id = await addEventLink({ eventId: written.eventId, address: hold.address });
   } catch {
-    sayLater(LOG_IT_NOW_NOT_ADDED);
+    say(LOG_IT_NOW_NOT_ADDED);
     return 'failed';
   }
   // The read's answer lands on the row whether or not anyone is still looking.
   void applyLinkRead(id, startLinkRead(hold.address), { thumbnail: RICH_LINK_CARD_ON }).catch(() => undefined);
-  void readVisitToastSentence(id)
-    .then((message) => sayLater(message))
-    .catch(() => undefined);
+  // Read when said, once the card is gone, never when written (CUL-3257): the card carries
+  // Undo, and a write that stalled past it can land on a log the owner already undid. Only a row
+  // a read answered is still live is *Added*; a gone one, or a read that fails or stalls, is
+  // the not-added line: an *Added* about a row the owner undid is the harm, a not-added about
+  // one still there costs a re-add the duplicate check answers.
+  say(async () => (await readLiveVisitToastSentence(id)) ?? LOG_IT_NOW_NOT_ADDED);
   return 'added';
 }
 
@@ -129,18 +144,38 @@ export async function attachLogItNow(hold: LogItNowHold, written: WrittenLog): P
 export const LOG_IT_NOW_WRITE_BOUND_MS = 250;
 
 /**
+ * The outer ceiling on a write the log flow stopped waiting for (CUL-3257). A write still
+ * pending here is said as not added, and its own line, should it land later, is never said:
+ * the owner hears one line about the link, never silence and never two. The hold's own
+ * window, well past the card's 5.3 s, so a slow write that does land is still said as itself.
+ */
+export const LOG_IT_NOW_WRITE_CEILING_MS = LOG_IT_NOW_HOLD_MS;
+
+/**
  * `attachLogItNow`, waited on for at most `boundMs`. Past the bound it answers `'pending'` and
- * the write finishes in the background: it still says its own add or not-added line when it
- * settles, so the owner is never told less. Never throws, never rejects.
+ * the write finishes in the background, saying its own add or not-added line when it settles,
+ * unless it is still pending at `ceilingMs`: then the not-added line is said there and the
+ * write's own is dropped. Never throws, never rejects.
  */
 export function attachLogItNowWithin(
   hold: LogItNowHold,
   written: WrittenLog,
   boundMs: number = LOG_IT_NOW_WRITE_BOUND_MS,
+  ceilingMs: number = LOG_IT_NOW_WRITE_CEILING_MS,
 ): Promise<LogItNowOutcome | 'pending'> {
-  // attachLogItNow never throws; were it to, the owner still hears the link went nowhere.
-  const write: Promise<LogItNowOutcome> = attachLogItNow(hold, written).catch(() => {
-    sayLater(LOG_IT_NOW_NOT_ADDED);
+  // One line per attach: whichever of the write and the ceiling speaks first owns it.
+  let spoken = false;
+  let ceiling: ReturnType<typeof setTimeout> | undefined;
+  const sayOnce = (line: Line, delayMs?: number): void => {
+    if (spoken) return;
+    spoken = true;
+    clearTimeout(ceiling);
+    sayLater(line, delayMs);
+  };
+  ceiling = setTimeout(() => sayOnce(LOG_IT_NOW_NOT_ADDED, 0), ceilingMs);
+  // attachSaying never throws; were it to, the owner still hears the link went nowhere.
+  const write: Promise<LogItNowOutcome> = attachSaying(hold, written, sayOnce).catch(() => {
+    sayOnce(LOG_IT_NOW_NOT_ADDED);
     return 'failed' as const;
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -158,6 +193,112 @@ export function sayLogItNowNotAdded(afterCard: boolean): void {
   sayLater(LOG_IT_NOW_NOT_ADDED, afterCard ? LOG_IT_NOW_TOAST_AFTER_MS : LOG_IT_NOW_AFTER_MODAL_MS);
 }
 
-function sayLater(message: string, delayMs: number = LOG_IT_NOW_TOAST_AFTER_MS): void {
-  useSnackbarStore.getState().show({ message }, { delayMs });
+/**
+ * How long a sentence read may take. The read is a handful of local statements; one that
+ * stalls must not leave the owner with nothing, and an unanswered read cannot show the row is
+ * still there, so it is the not-added line, never an *Added* (CUL-3257).
+ */
+export const LOG_IT_NOW_READ_BOUND_MS = 2000;
+
+/**
+ * The longest a line waits on completion cards: a card's longest dwell (a call line's 8 s)
+ * after its longest pause (20 s), with room. A card still up past it is stuck (an Undo whose
+ * reversal never settled), and the owner must still hear about the link.
+ */
+export const LOG_IT_NOW_CARD_WAIT_CEILING_MS = 30_000;
+
+/** How long a shown line watches for a card rising under it before it lets go. */
+const LOG_IT_NOW_LINE_WATCH_MS = 60_000;
+
+/** A completion card is up, or about to be (the picker path's reveal gap). */
+function cardInBerth(): boolean {
+  const m = useMomentStore.getState();
+  return m.visible || m.incoming !== null;
+}
+
+/**
+ * Run `fn` once no completion card is in the berth (CUL-3257). The Snackbar shares the card's
+ * berth and draws over it, and a card can hold a call line for 8 s or more, be re-armed by a
+ * late floor line, or be paused: a link line said on a timer alone could cover it. Waiting on
+ * the card also means its Undo is over before the line reads its row. Bounded, so a stuck
+ * card never silences the line.
+ */
+function whenNoCard(fn: (cardStuck: boolean) => void): void {
+  if (!cardInBerth()) {
+    fn(false);
+    return;
+  }
+  let done = false;
+  const finish = (cardStuck: boolean): void => {
+    if (done) return;
+    done = true;
+    stop();
+    clearTimeout(ceiling);
+    fn(cardStuck);
+  };
+  const stop = useMomentStore.subscribe(() => {
+    if (!cardInBerth()) finish(false);
+  });
+  const ceiling = setTimeout(() => finish(true), LOG_IT_NOW_CARD_WAIT_CEILING_MS);
+}
+
+/** The line's answer, a read bounded so it can never leave the owner with silence. */
+function answerOf(line: () => Promise<string>): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<string>((resolve) => {
+    timer = setTimeout(() => resolve(LOG_IT_NOW_NOT_ADDED), LOG_IT_NOW_READ_BOUND_MS);
+  });
+  return Promise.race([line().catch(() => LOG_IT_NOW_NOT_ADDED), bound]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Show one answered line POLITELY: it never cancels an unrelated line that is up or about to
+ * reveal, and it never reveals over a card (it queues behind both). Should a card rise while
+ * it is up, the line steps aside for it and is said again once the card has gone, so a call
+ * line is never under it and the owner still hears about the link.
+ */
+function showClear(message: string, epoch: number, cardStuck: boolean): void {
+  const payload = { message };
+  useSnackbarStore.getState().show(payload, {
+    polite: true,
+    epoch,
+    // Past the card ceiling the card is stuck; the line no longer waits on it.
+    yieldWhile: cardStuck ? undefined : cardInBerth,
+  });
+  if (cardStuck) return;
+  // Watch from the reveal (the line may queue first) until the line goes: its dwell, a
+  // replace, a sign-out. A line the store dropped (said already, an older account) never
+  // reveals, so the watch also ends on its own.
+  let revealed = false;
+  const stop = (): void => { stopCard(); stopBar(); clearTimeout(giveUp); };
+  const stopBar = useSnackbarStore.subscribe((s) => {
+    const ours = s.visible && s.payload === payload;
+    if (!revealed) revealed = ours;
+    else if (!ours) stop();
+  });
+  const giveUp = setTimeout(stop, LOG_IT_NOW_LINE_WATCH_MS);
+  const now = useSnackbarStore.getState();
+  revealed = now.visible && now.payload === payload;
+  const stopCard = useMomentStore.subscribe(() => {
+    if (!cardInBerth()) return;
+    if (!useSnackbarStore.getState().withdraw(payload)) return;
+    stop();
+    whenNoCard((stuck) => showClear(message, epoch, stuck));
+  });
+}
+
+/**
+ * Wait, then wait out any completion card, then answer the line, then show it clear of every
+ * card and every other line (CUL-3257). Every line is said.
+ */
+function sayLater(line: Line, delayMs: number = LOG_IT_NOW_TOAST_AFTER_MS): void {
+  // A line raised before a sign-out is the previous account's: the store drops it.
+  const epoch = snackbarEpoch();
+  const say = (): void =>
+    whenNoCard((stuck) => {
+      if (typeof line === 'string') showClear(line, epoch, stuck);
+      else void answerOf(line).then((message) => showClear(message, epoch, stuck));
+    });
+  if (delayMs > 0) setTimeout(say, delayMs);
+  else say();
 }
