@@ -13,8 +13,8 @@
 // 3, any in the week in at most 4).
 //
 // NOTHING IS SAVED UNTIL CONFIRM. The pet step and the pick write nothing and fetch nothing;
-// the preview read starts at confirm. Signed out, the sheet saves nothing and says so
-// (the `links` flag's notice went with the flag at go-live, CUL-3265). It never assumes the active pet in a multi-pet home.
+// the preview read starts at confirm. Signed out, the sheet saves nothing and says so. It
+// never assumes the active pet in a multi-pet home.
 //
 // At confirm, the picked log's own items are read through the one reader (`lib/liveClips.ts`)
 // so a duplicate and the 10-item cap are refused with one line, as the record's own door

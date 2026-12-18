@@ -1,6 +1,6 @@
 # Culprit — App Review Notes (for App Store Connect)
 
-**Status:** Build-ready for 1.2.0 · **Date:** 2026-10-15 · **Issue:** CUL-1848 (feeds CUL-188) · **Spec:** [`nyx-demo-account-requirements.md`](./nyx-demo-account-requirements.md) §7 and §15 · **Research:** [`research/2026-10-app-store-requirements.md`](./research/2026-10-app-store-requirements.md) rows C9, 1, 4, 5, 7, 9, 10
+**Status:** Build-ready for the first store version (`app.json` 1.3.0; written for 1.2.0, before the SDK 58 bump) · **Date:** 2026-10-15, Links added 2026-12-18 (CUL-3265) · **Issue:** CUL-1848 (feeds CUL-188) · **Spec:** [`nyx-demo-account-requirements.md`](./nyx-demo-account-requirements.md) §7 and §15 · **Research:** [`research/2026-10-app-store-requirements.md`](./research/2026-10-app-store-requirements.md) rows C9, 1, 4, 5, 7, 9, 10
 **Rulings applied:** D7 (a) — the demo account sees what every account sees, and the notes name each feature that is present and off · D13 (a) — no AI consent on the demo account, so the reviewer meets the consent ask live and the notes say how to see a read.
 **Replaces:** the 2026-08-11 notes (B-271 PR 2), written before the redesign, vet visits and AI consent.
 

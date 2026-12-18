@@ -63,7 +63,7 @@ export interface TodayFaceProps {
    * page carried into the room.
    */
   raised?: ReactNode;
-  /** *To show the vet* (Links PR-09, CUL-3190), under *To raise*; it draws nothing when empty or flagged off. */
+  /** *To show the vet* (Links PR-09, CUL-3190), under *To raise*; it draws nothing when empty. */
   showVet?: ReactNode;
   /** 'Today', or the booking's own date once its day has passed (CV-11.0). */
   eyebrow: string;
