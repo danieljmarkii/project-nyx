@@ -10,6 +10,7 @@ import { useKeepLossStore } from '../../store/keepLossStore';
 import {
   confirmClipLossForNextSignOut, flushForSignOut, unsentSignOutWarning, withdrawClipLossConfirmation,
 } from '../../lib/session';
+import { releaseClipHoldsBeforeSignOut } from '../../lib/phoneClips';
 import { colorRoles, theme } from '../../constants/theme';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
@@ -143,7 +144,7 @@ export default function ConfirmScreen() {
     }
     if (!warning) {
       if (counted) confirmClipLossForNextSignOut();
-      await finishSignOut();
+      await finishSignOut(counted);
       return;
     }
     Alert.alert(warning.title, warning.message, [
@@ -154,13 +155,13 @@ export default function ConfirmScreen() {
         onPress: () => {
           useKeepLossStore.getState().acceptNextSignOut();
           confirmClipLossForNextSignOut();
-          void finishSignOut();
+          void finishSignOut(true);
         },
       },
     ]);
   }
 
-  async function finishSignOut() {
+  async function finishSignOut(clipsConfirmed: boolean) {
     // The root layout's SIGNED_OUT handler owns the teardown and the routing — one
     // source of truth for the wipe (lib/session.ts). We deliberately don't route
     // here, and we don't clear the button's working state on success: the screen is
@@ -170,6 +171,9 @@ export default function ConfirmScreen() {
     // eviction and show the §5.6b banner. Cleared if the sign-out fails.
     useAuthStore.getState().setDeliberateSignOut(true);
     try {
+      // CUL-3232: a sign-out that purges the clips first lets go of this install's holder id on
+      // the server, while the session can still write (best effort; lib/phoneClips.ts).
+      if (clipsConfirmed) await releaseClipHoldsBeforeSignOut();
       const { error } = await supabase.auth.signOut();
       if (error) {
         useAuthStore.getState().setDeliberateSignOut(false);

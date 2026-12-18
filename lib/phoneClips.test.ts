@@ -204,11 +204,20 @@ function mockSelect(table: string, cols: string) {
   return q;
 }
 
-const mockUser = { id: 'user-a' };
+const mockUser = { id: 'user-a', session: 'live' as 'live' | 'absent' | 'retained' | 'throws' };
+/** The clearing push (CUL-3232): what it asked, and whether the server takes it. */
+const mockRelease = { calls: [] as { values: Row; col: string; v: unknown }[], fail: false, hang: false };
 jest.mock('expo-sqlite', () => ({ openDatabaseSync: () => mockAdapter() }));
 jest.mock('./supabase', () => ({
   supabase: {
-    auth: { getSession: async () => ({ data: { session: { user: { id: mockUser.id } } } }) },
+    auth: {
+      getSession: async () => {
+        if (mockUser.session === 'throws') throw new Error('storage unreadable');
+        if (mockUser.session === 'absent') return { data: { session: null }, error: null };
+        if (mockUser.session === 'retained') return { data: { session: null }, error: { message: 'refresh failed' } };
+        return { data: { session: { user: { id: mockUser.id } } }, error: null };
+      },
+    },
     from: (table: string) => ({
       upsert: (payload: Row | Row[]) => ({
         select: async () => {
@@ -223,7 +232,19 @@ jest.mock('./supabase', () => ({
         },
       }),
       select: (cols: string) => mockSelect(table, cols),
-      update: () => ({ eq: async () => ({ error: null }) }),
+      update: (values: Row) => ({
+        eq: (col: string, v: unknown) => {
+          if (table !== 'event_links') return Promise.resolve({ error: null });
+          mockRelease.calls.push({ values, col, v });
+          if (mockRelease.hang) return new Promise(() => undefined);
+          if (mockRelease.fail) return Promise.resolve({ error: { message: 'offline' } });
+          // 132's guard: a holder may only stay or go to null; RLS keeps it to the owner's rows.
+          for (const r of mockTable(table).values()) {
+            if (r[col] === v) Object.assign(r, values, { updated_at: '2026-12-18T09:00:00.000Z' });
+          }
+          return Promise.resolve({ error: null });
+        },
+      }),
     }),
     rpc: async () => ({ data: null, error: null }),
     functions: { invoke: async () => ({ data: null, error: { message: 'n/a' } }) },
@@ -239,7 +260,12 @@ import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import { NOTIFICATION_SCHEMA_SQL } from './notificationPreferences';
 import { clearLocalData, softDeleteEvent } from './db';
 import { hydrateFromCloud, syncPendingEvents, syncPendingEventLinks } from './sync';
+import { clipPlaceOf, clipFilesHere, readThisHolderId, __resetClipWhereForTests } from './clipWhere';
+import { useAuthStore } from '../store/authStore';
+import { CLIP_GONE_LINE, OTHER_IPHONE_PROVEN, clipElsewhereLine } from './clipPlace';
 import {
+  CLIP_HOLD_MAX_MS, CLIP_RELEASE_TIMEOUT_MS, existingHolderIdFor, purgeStaleClipHold,
+  releaseClipHolds, releaseClipHoldsBeforeSignOut,
   CLIP_HOLDER_KEY, PhoneClipError, applyClipWipe, clipHolderIdFor, countPhoneClipsKept,
   discardRemovedPhoneClip, pickPhoneClip, removePhoneClip, restoreRemovedPhoneClip,
   savePhoneClip, settlePhoneClips, clipSpaceIsLow, __resetPhoneClipMemoryForTests,
@@ -296,6 +322,10 @@ beforeEach(async () => {
   mockBackup.refuse = false;
   mockBackup.absent = false;
   mockUser.id = 'user-a';
+  mockUser.session = 'live';
+  mockRelease.calls = [];
+  mockRelease.fail = false;
+  mockRelease.hang = false;
   __resetPhoneClipMemoryForTests();
   insertEvent(LOG);
   mockTable('events').set(LOG, {
@@ -581,7 +611,7 @@ describe('a sign-out the owner did not choose (C2): held for the same account', 
     await syncPendingEventLinks();
     await involuntarySignOut('user-a');
     expect(clipFiles()).toEqual([`${CLIPS}/${id}.jpg`, `${CLIPS}/${id}.json`, `${CLIPS}/${id}.mp4`, `${CLIPS}/owner.json`]);
-    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!)).toEqual({ userId: 'user-a', held: true });
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!)).toEqual({ userId: 'user-a', held: true, heldAt: expect.any(String) });
     expect(JSON.parse(mockKeychain.get(CLIP_HOLDER_KEY)!)).toEqual({ userId: 'user-a', holderId: HOLDER_A });
   });
 
@@ -635,10 +665,13 @@ describe('a sign-out the owner did not choose (C2): held for the same account', 
 
   it('a second wipe that has lost the user id keeps the hold the first one named', async () => {
     const id = await save();
-    await involuntarySignOut('user-a');
-    await involuntarySignOut(null); // the recovery reconcile's own SIGNED_OUT, store already null
+    await clearLocalData();
+    await applyClipWipe({ kind: 'hold', userId: 'user-a', now: new Date(T0) });
+    // the recovery reconcile's own SIGNED_OUT, store already null, a day later
+    await applyClipWipe({ kind: 'hold', userId: null, now: new Date('2026-12-17T08:00:00.000Z') });
     expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
-    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!)).toEqual({ userId: 'user-a', held: true });
+    // The 30 days run from when the account left, not from the second SIGNED_OUT about it.
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!)).toEqual({ userId: 'user-a', held: true, heldAt: T0 });
   });
 
   it('a hold naming a different account than the folder\'s purges', async () => {
@@ -814,5 +847,185 @@ describe('the count the sign-out confirm names (criterion 17)', () => {
     expect(await countPhoneClipsKept()).toBe(1);
     discardRemovedPhoneClip(a, held!);
     expect(await countPhoneClipsKept()).toBe(1);
+  });
+});
+
+// ── CUL-3232 and CUL-3231 instance 5 ────────────────────────────────────────
+
+describe('a chosen sign-out lets go of the holder id first (CUL-3232, ruled (A) 2026-12-18)', () => {
+  /** Settings' order: the release while signed in, then SIGNED_OUT's row wipe and purge. */
+  async function chosenSignOut(): Promise<boolean> {
+    const ok = await releaseClipHoldsBeforeSignOut();
+    await clearLocalData();
+    await applyClipWipe({ kind: 'purge' });
+    return ok;
+  }
+
+  /**
+   * The words this phone's card would say about a clip row, as LinksSection builds them, with
+   * the true line switched on (`proven`) or as shipped. `OTHER_IPHONE_PROVEN` stays off until
+   * the privacy review's B1 is ruled, so the clearing is proven against the true line here.
+   */
+  async function lineFor(id: string, proven: boolean): Promise<string> {
+    const r = row(id) as { local_uri: string | null; holder_id: string | null; device_kind: 'iPhone' };
+    __resetClipWhereForTests();
+    useAuthStore.setState({ session: { user: { id: 'user-a' } } as never });
+    const mine = await readThisHolderId();
+    expect(mine).toBe((await existingHolderIdFor('user-a')).id);
+    const place = clipPlaceOf(r, clipFilesHere(id), mine);
+    if (place.kind === 'gone') return CLIP_GONE_LINE;
+    if (place.kind === 'here') return 'here';
+    return proven ? clipElsewhereLine(r.device_kind, place.holderOther, true) : clipElsewhereLine(r.device_kind, place.holderOther);
+  }
+
+  it('one phone, signed out and back in: the server row names no holder, so even the true line claims no other iPhone', async () => {
+    const id = await save();
+    await syncPendingEvents();
+    await syncPendingEventLinks();
+    expect(mockTable('event_links').get(id)).toMatchObject({ holder_id: HOLDER_A });
+
+    expect(await chosenSignOut()).toBe(true);
+    expect(mockRelease.calls).toEqual([{ values: { holder_id: null }, col: 'holder_id', v: HOLDER_A }]);
+    expect(mockTable('event_links').get(id)).toMatchObject({ holder_id: null, deleted_at: null });
+    expect(clipFiles()).toEqual([]);
+    expect(mockKeychain.has(CLIP_HOLDER_KEY)).toBe(false);
+
+    await hydrateFromCloud(); // the same account signs back in on the same phone
+    expect(row(id)).toMatchObject({ source: 'device', holder_id: null, local_uri: null });
+    expect(await lineFor(id, true)).toBe('Saved on an iPhone, not this one');
+  });
+
+  it('without the release (the old order), the true line would have said another iPhone: the test can see the bug', async () => {
+    const id = await save();
+    await syncPendingEvents();
+    await syncPendingEventLinks();
+    await clearLocalData();
+    await applyClipWipe({ kind: 'purge' });
+    await hydrateFromCloud();
+    expect(await lineFor(id, true)).toBe('On your other iPhone');
+  });
+
+  it('a clearing push that fails leaves the honest line: the row still names a dead holder, so the true line stays off', async () => {
+    const id = await save();
+    await syncPendingEvents();
+    await syncPendingEventLinks();
+    mockRelease.fail = true;
+
+    expect(await chosenSignOut()).toBe(false);
+    expect(mockTable('event_links').get(id)).toMatchObject({ holder_id: HOLDER_A }); // still named
+    expect(clipFiles()).toEqual([]); // the files go all the same (T-12)
+    expect(mockKeychain.has(CLIP_HOLDER_KEY)).toBe(false); // and the id with them, as before
+
+    await hydrateFromCloud();
+    expect(row(id)).toMatchObject({ holder_id: HOLDER_A, local_uri: null });
+    // The shipped line claims no particular phone. This is the case the switch must not be
+    // flipped over: the true line would name an install that holds nothing (B1).
+    expect(OTHER_IPHONE_PROVEN).toBe(false);
+    expect(await lineFor(id, false)).toBe('Saved on an iPhone, not this one');
+    expect(await lineFor(id, true)).toBe('On your other iPhone');
+  });
+
+  it('a clearing push that never answers counts as failed after the bound, and the sign-out goes on', async () => {
+    await save();
+    await syncPendingEvents();
+    await syncPendingEventLinks();
+    mockRelease.hang = true;
+    jest.useFakeTimers();
+    try {
+      const pending = releaseClipHolds('user-a');
+      await jest.advanceTimersByTimeAsync(CLIP_RELEASE_TIMEOUT_MS);
+      expect(await pending).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a session that cannot be read at sign-out clears nothing, and says so', async () => {
+    await save();
+    mockUser.session = 'throws';
+    expect(await releaseClipHoldsBeforeSignOut()).toBe(false);
+    expect(mockRelease.calls).toEqual([]);
+  });
+
+  it('an install that never held a clip pushes nothing, and a keychain it cannot read pushes nothing', async () => {
+    expect(await releaseClipHolds('user-a')).toBe(true);
+    expect(mockRelease.calls).toEqual([]);
+    await save();
+    mockKeychainFails.read = true;
+    expect(await releaseClipHolds('user-a')).toBe(false);
+    expect(mockRelease.calls).toEqual([]);
+  });
+
+  it('the release only ever writes null: 132\'s guard then keeps a cleared holder cleared', async () => {
+    const id = await save();
+    await syncPendingEvents();
+    await syncPendingEventLinks();
+    await releaseClipHolds('user-a');
+    expect(mockRelease.calls.every((c) => c.values.holder_id === null)).toBe(true);
+    expect(mockTable('event_links').get(id)).toMatchObject({ holder_id: null });
+  });
+});
+
+describe('a hold older than 30 days purges at a launch with no session (CUL-3231 instance 5)', () => {
+  const LEFT = new Date('2026-11-01T08:00:00.000Z');
+  async function heldClip(): Promise<string> {
+    const id = await save();
+    await clearLocalData();
+    await applyClipWipe({ kind: 'hold', userId: 'user-a', now: LEFT });
+    mockUser.session = 'absent';
+    return id;
+  }
+
+  it('exactly 30 days keeps the hold', async () => {
+    const id = await heldClip();
+    expect(await purgeStaleClipHold(new Date(LEFT.getTime() + CLIP_HOLD_MAX_MS))).toBe('kept');
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    expect(mockKeychain.has(CLIP_HOLDER_KEY)).toBe(true);
+  });
+
+  it('a millisecond past 30 days purges the files, the folder and the holder id', async () => {
+    await heldClip();
+    expect(await purgeStaleClipHold(new Date(LEFT.getTime() + CLIP_HOLD_MAX_MS + 1))).toBe('purged');
+    expect(clipFiles()).toEqual([]);
+    expect(mockKeychain.has(CLIP_HOLDER_KEY)).toBe(false);
+  });
+
+  it('a retained session (a refresh that failed offline) never purges, however old the hold', async () => {
+    const id = await heldClip();
+    mockUser.session = 'retained';
+    expect(await purgeStaleClipHold(new Date(LEFT.getTime() + 90 * 24 * 3600 * 1000))).toBe('none');
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+  });
+
+  it('a signed-in launch never purges here: the settle step owns that folder', async () => {
+    const id = await heldClip();
+    mockUser.session = 'live';
+    expect(await purgeStaleClipHold(new Date(LEFT.getTime() + 90 * 24 * 3600 * 1000))).toBe('none');
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+  });
+
+  it('a folder that is not held is never touched', async () => {
+    const id = await save();
+    mockUser.session = 'absent';
+    expect(await purgeStaleClipHold(new Date('2027-06-01T00:00:00.000Z'))).toBe('none');
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+  });
+
+  it('a hold marked before the clock existed starts it at that launch, then purges 30 days on', async () => {
+    const id = await heldClip();
+    mockFs.files.set(`${CLIPS}/owner.json`, JSON.stringify({ userId: 'user-a', held: true }));
+    const first = new Date('2026-12-20T08:00:00.000Z');
+    expect(await purgeStaleClipHold(first)).toBe('kept');
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!)).toEqual({ userId: 'user-a', held: true, heldAt: first.toISOString() });
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    expect(await purgeStaleClipHold(new Date(first.getTime() + CLIP_HOLD_MAX_MS + 1))).toBe('purged');
+    expect(clipFiles()).toEqual([]);
+  });
+
+  it('the hold ending (the same account back) drops the clock with it', async () => {
+    await heldClip();
+    mockUser.session = 'live';
+    await hydrateFromCloud();
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!)).toEqual({ userId: 'user-a', held: false });
   });
 });

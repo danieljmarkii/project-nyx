@@ -68,6 +68,7 @@
           "microphonePermission": false
         }
       ],
+      "./plugins/withClipsBackupExcluded",
       [
         "expo-secure-store",
         {
