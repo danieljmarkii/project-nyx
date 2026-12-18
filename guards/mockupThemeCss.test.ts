@@ -7,6 +7,7 @@
 // disagree, in either direction (a theme edit not regenerated, or a hand edit to the
 // css), and its message names the one command that repairs it.
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { theme, shadows, textStyles } from '../constants/theme';
 import { themeCss } from '../scripts/mockup-theme/themeCss';
@@ -81,14 +82,19 @@ describe('the mock tokens held outside constants/theme.ts match their app source
   });
 
   it('takes the unexported icon constants from the glyph each component draws', () => {
-    // The constant must be what the glyph is drawn at, not a stray number of that name.
-    expect(read('components/nav/NyxTabBar.tsx')).toMatch(/size=\{GLYPH_SIZE\}/);
-    expect(read('components/dayRow/SpineNodeRow.tsx')).toMatch(/size=\{LINK_GLYPH_SIZE\}/);
-    expect(tokenValue('iconTab')).toBe(22);
-    expect(tokenValue('iconInline')).toBe(16);
+    // Read here by a pattern written apart from the emitter's: the glyph is drawn at the
+    // constant, and the constant holds the emitted value.
+    const pin = (file: string, name: string) => {
+      const src = read(file);
+      expect(src).toMatch(new RegExp(`size=\\{${name}\\}`));
+      const m = new RegExp(`\\b${name}\\s*=\\s*(\\d+)\\b`).exec(src);
+      return m ? Number(m[1]) : NaN;
+    };
+    expect(tokenValue('iconTab')).toBe(pin('components/nav/NyxTabBar.tsx', 'GLYPH_SIZE'));
+    expect(tokenValue('iconInline')).toBe(pin('components/dayRow/SpineNodeRow.tsx', 'LINK_GLYPH_SIZE'));
   });
 
-  it('holds iconSmall only because the app ships that size as a literal glyph', () => {
+  it('holds iconSmall only because some app or component file draws size={14}', () => {
     const size = tokenValue('iconSmall');
     const uses = ['app', 'components']
       .flatMap((dir) => walk(path.join(REPO_ROOT, dir)))
@@ -103,20 +109,27 @@ describe('the mock tokens held outside constants/theme.ts match their app source
 
   it("takes the largest text from React Native's own AX5 multiplier", () => {
     // RN's table, AX1..AX5. A mock round drew 3.1, which is below AX4.
-    expect(tokenValue('fontScaleLargest')).toBe(3.571);
-    expect(read('node_modules/react-native/React/Base/RCTUtils.mm')).toMatch(/CGFloat RCTFontSizeMultiplier\(void\)/);
+    const table = read('node_modules/react-native/React/Base/RCTUtils.mm');
+    expect(table).toMatch(/CGFloat RCTFontSizeMultiplier\(void\)/);
+    const ax = [...table.matchAll(/UIContentSizeCategoryAccessibility\w+ : @([\d.]+)/g)].map((m) => Number(m[1]));
+    expect(ax).toHaveLength(5);
+    expect(tokenValue('fontScaleLargest')).toBe(Math.max(...ax));
   });
 
   it('throws on a source constant that moved, rather than emitting a stale number', () => {
-    const fake = fs.mkdtempSync(path.join(require('os').tmpdir(), 'apptokens-'));
-    expect(() => readAppTokens(fake, theme)).toThrow(/ENOENT|not found/);
-    for (const spec of APP_TOKEN_SPECS) {
-      if (!('file' in spec)) continue;
-      const dest = path.join(fake, spec.file);
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, '// renamed\n');
+    const fake = fs.mkdtempSync(path.join(os.tmpdir(), 'apptokens-'));
+    try {
+      expect(() => readAppTokens(fake, theme)).toThrow(/ENOENT|not found/);
+      for (const spec of APP_TOKEN_SPECS) {
+        if (!('file' in spec)) continue;
+        const dest = path.join(fake, spec.file);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, '// renamed\n');
+      }
+      expect(() => readAppTokens(fake, theme)).toThrow(/not found in/);
+    } finally {
+      fs.rmSync(fake, { recursive: true, force: true });
     }
-    expect(() => readAppTokens(fake, theme)).toThrow(/not found in/);
   });
 });
 

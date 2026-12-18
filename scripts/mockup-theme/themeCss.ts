@@ -48,18 +48,18 @@ function rgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-// The tokens read from outside theme.ts (scripts/mockup-theme/appTokens.ts, CUL-3235) go in
-// the same :root under the same families, each with its source on the line above.
 // A named text style (constants/theme.ts `textStyles`) is a class, not a property, so a
 // frame tags `class="textStyle-body"` with the same name the build passes as ThemedText's `variant`.
 export function themeCss(
   theme: Record<string, Token>,
   shadows: Record<string, Shadow>,
   textStyles: Record<string, TextStyle> = {},
+  // Read from outside theme.ts (appTokens.ts, CUL-3235): same :root, same families,
+  // each with its source on the line above.
   appTokens: { key: string; value: Token; source: string }[] = [],
 ): string {
   const lines = [
-    '/* GENERATED from constants/theme.ts by scripts/mockup-theme/emit.ts. Do not edit.',
+    '/* GENERATED from constants/theme.ts and scripts/mockup-theme/appTokens.ts by emit.ts. Do not edit.',
     ' * Regenerate: node --no-warnings scripts/mockup-theme/emit.ts',
     ' * A build ready mock round takes every colour from here (.claude/rules/docs.md, CUL-1894). */',
     ':root {',

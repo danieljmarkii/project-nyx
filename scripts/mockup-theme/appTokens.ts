@@ -42,7 +42,8 @@ export const APP_TOKEN_SPECS: Spec[] = [
   },
   { key: 'iconTab', file: 'components/nav/NyxTabBar.tsx', read: /const GLYPH_SIZE = (\d+);/, what: 'GLYPH_SIZE' },
   {
-    // The app dims nothing but this scrim: no saturate or blur under a sheet.
+    // The app dims nothing but this scrim: no saturate or blur under a sheet. The house
+    // dim; a sheet passing RisingSheet's scrimStyle draws its own colour instead.
     key: 'colorSheetDim',
     file: 'components/motion/RisingSheet.tsx',
     read: /scrim: \{ backgroundColor: theme\.(\w+) \}/,
@@ -50,7 +51,8 @@ export const APP_TOKEN_SPECS: Spec[] = [
   },
   {
     // The app sets no maxFontSizeMultiplier on body text, so the largest text is RN's
-    // own AX5 multiplier (the table Fabric lays text out with).
+    // own iOS AX5 multiplier (the table Fabric lays text out with). A few elements cap
+    // it (HeaderAction, the wordmark, DayMark): a mock of those draws their cap instead.
     key: 'fontScaleLargest',
     file: 'node_modules/react-native/React/Base/RCTUtils.mm',
     read: /UIContentSizeCategoryAccessibilityExtraExtraExtraLarge : @([\d.]+)/,

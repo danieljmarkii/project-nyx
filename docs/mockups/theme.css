@@ -1,4 +1,4 @@
-/* GENERATED from constants/theme.ts by scripts/mockup-theme/emit.ts. Do not edit.
+/* GENERATED from constants/theme.ts and scripts/mockup-theme/appTokens.ts by emit.ts. Do not edit.
  * Regenerate: node --no-warnings scripts/mockup-theme/emit.ts
  * A build ready mock round takes every colour from here (.claude/rules/docs.md, CUL-1894). */
 :root {
