@@ -25,8 +25,8 @@
 //
 // The owner marker (`clips/owner.json`) names the account the folder belongs to. It lives
 // beside the files on purpose: it moves with them, and it needs no keychain, which can be
-// unreadable while the phone is locked. Unreadable or absent beside files, it counts as
-// another account's (purge): a folder that cannot say whose it is goes.
+// unreadable while the phone is locked. Unreadable or absent beside files, a clip the phone
+// cannot prove is this account's goes; one it can prove stays (CUL-3268).
 
 import { Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -807,9 +807,88 @@ export async function countPhoneClipsKept(): Promise<number> {
 // ── After each pull: owner, re-attach, end the hold, sweep ──────────────────
 
 /**
+ * The proof for a folder with no readable marker (CUL-3268). Each finished video is:
+ *   • proven: a live row of this account's install names it, or its sidecar's holder id is this
+ *     account's on this install (the proof C2's rebuild uses), or this launch is copying it or
+ *     holds it inside its Undo window;
+ *   • disproven: its sidecar is readable and names another holder id;
+ *   • unknown: neither (no readable sidecar, no row naming it). A restore whose rename failed
+ *     is one: its sidecar moved to the new id, and only its row, brought by the pull, proves it.
+ *
+ * Disproven clips go at once, files and all: another account's clips are never kept for a proof
+ * and never claimed. An unknown clip while the links pull has not read waits for one (`wait`):
+ * only the pull can bring the row that proves it. Otherwise, when any clip is proven, every
+ * clip that is not goes FIRST and the folder is then re-marked this account's, HELD
+ * (`remarked`), so nothing unproven ever sits under this account's marker and the hold still
+ * waits on a pull before the sweep. Nothing proven, or no holder id to prove with: `purge`.
+ * A keychain that cannot be read cannot prove either way: `wait`.
+ */
+async function proveMarkerlessFolder(
+  userId: string,
+  linksPulled: boolean,
+  files: ReturnType<typeof listClipFiles>,
+  stale: () => boolean,
+): Promise<'wait' | 'remarked' | 'purge'> {
+  const holder = await existingHolderIdFor(userId);
+  if (!holder.readable) return 'wait';
+  if (!holder.id) return 'purge';
+  // A live row of this account's install naming the file proves it too: a restore whose
+  // rename failed keeps the old file name and moves its sidecar to the new id.
+  const named = new Set<string>();
+  const live = await getDb().getAllAsync<{ id: string; local_uri: string | null }>(
+    `SELECT id, local_uri FROM event_links WHERE source = 'device' AND holder_id = ? AND deleted_at IS NULL`,
+    [holder.id],
+  );
+  for (const r of live) {
+    named.add(`${r.id}.mp4`);
+    if (r.local_uri) named.add(r.local_uri.slice(r.local_uri.lastIndexOf('/') + 1));
+  }
+  const proven: string[] = [];
+  const disproven: string[] = [];
+  const unknown: string[] = [];
+  for (const f of files) {
+    if (!f.video || f.part) continue;
+    if (copying.has(f.id) || awaitingUndo.has(f.id) || named.has(f.file.name)) {
+      proven.push(f.id);
+      continue;
+    }
+    const side = readSidecar(f.id);
+    if (side === null) unknown.push(f.id);
+    else if (side.holder_id === holder.id) proven.push(f.id);
+    else disproven.push(f.id);
+  }
+  // False when a sign-out overtook the settle, or a file would not go: the folder is then left
+  // unmarked for the next settle, never re-marked with an unproven file still in it.
+  const drop = (ids: string[]): boolean => {
+    const gone = new Set(ids);
+    let all = true;
+    for (const f of files) {
+      if (!gone.has(f.id)) continue;
+      if (stale()) return false;
+      deleteQuietly(f.file);
+      if (f.file.exists) all = false;
+    }
+    return all;
+  };
+  if (!drop(disproven)) return 'wait';
+  if (unknown.length > 0 && !linksPulled) return 'wait';
+  if (proven.length === 0) return 'purge';
+  if (!drop(unknown) || stale()) return 'wait';
+  try {
+    writeOwner({ userId, held: true, heldAt: new Date().toISOString() });
+  } catch (e) {
+    console.warn('[clips] could not re-mark the folder:', e instanceof Error ? e.message : e);
+    return 'wait';
+  }
+  return 'remarked';
+}
+
+
+/**
  * Run after each hydration (lib/sync.ts), with whether its `event_links` pull READ.
  *
- * 1. A folder marked as another account's, or unmarked beside files, is purged (C2).
+ * 1. A folder marked as another account's is purged (C2). One with no readable marker beside
+ *    files keeps what `proveMarkerlessFolder` proves this account's, and purges the rest.
  * 2. This account's rows held by this install (its holder id) point at their files as they
  *    are now: a row with no path gets one (a hold ending), and a row whose stored path names
  *    the app container as it was (iOS moves it on an app update or a restore) is re-pointed.
@@ -832,43 +911,21 @@ export async function settlePhoneClips(
   if (stale()) return;
   const files = listClipFiles();
   const { record: owner, unreadable } = readOwner();
-  // A marker that cannot be read is not evidence of another account: wait for a later pull.
-  // Not forever (CUL-3262). Past 30 days since the folder's last change (not since the marker
-  // broke: no date says that), the clips themselves decide: every video proven this account's
-  // install's, by its sidecar's holder id (the proof C2's rebuild uses) or by a live row naming
-  // it, re-marks the folder as this account's, HELD, so nothing goes until a pull reads;
-  // anything less counts as unmarked, and purges below.
-  if (unreadable) {
-    const age = markerlessAgeMs(new Date());
-    if (age === null || age <= CLIP_HOLD_MAX_MS) return;
-    const holder = await existingHolderIdFor(userId);
-    if (!holder.readable) return; // cannot prove either way yet: the keychain wait below
-    const videos = files.filter((f) => f.video && !f.part);
-    // A live row of this account's install naming the file proves it too: a restore whose
-    // rename failed keeps the old file name and moves its sidecar to the new id.
-    const named = new Set<string>();
-    if (holder.id) {
-      const live = await getDb().getAllAsync<{ id: string; local_uri: string | null }>(
-        `SELECT id, local_uri FROM event_links WHERE source = 'device' AND holder_id = ? AND deleted_at IS NULL`,
-        [holder.id],
-      );
-      for (const r of live) {
-        named.add(`${r.id}.mp4`);
-        if (r.local_uri) named.add(r.local_uri.slice(r.local_uri.lastIndexOf('/') + 1));
-      }
+  // A folder with no readable marker beside files (CUL-3262, CUL-3268): torn or unreadable, or
+  // missing. A marker that cannot be read is not evidence of another account, so a torn one
+  // waits 30 days from the folder's last change (not from when it broke: no date says that).
+  // A missing one goes to the proof at once, as it purged at once before. The proof is
+  // `proveMarkerlessFolder`: clips proven this account's are kept and the folder re-marked as
+  // this account's, HELD; anything it disproves goes; anything a pull could still prove waits
+  // for one. Only what it cannot keep falls through to the unmarked purge below.
+  if (unreadable || (!owner && files.length > 0)) {
+    if (unreadable) {
+      const age = markerlessAgeMs(new Date());
+      if (age === null || age <= CLIP_HOLD_MAX_MS) return;
     }
-    const ours = (f: (typeof files)[number]) =>
-      named.has(f.file.name) || readSidecar(f.id)?.holder_id === holder.id;
-    if (holder.id && videos.length > 0 && videos.every(ours)) {
-      if (stale()) return;
-      try {
-        writeOwner({ userId, held: true, heldAt: new Date().toISOString() });
-      } catch (e) {
-        console.warn('[clips] could not re-mark the folder:', e instanceof Error ? e.message : e);
-        return;
-      }
-      return settlePhoneClips(userId, linksPulled, stale);
-    }
+    const proof = await proveMarkerlessFolder(userId, linksPulled, files, stale);
+    if (proof === 'wait') return;
+    if (proof === 'remarked') return settlePhoneClips(userId, linksPulled, stale);
   }
   if (files.length === 0) {
     if (owner?.held && linksPulled && owner.userId === userId && !stale()) writeOwner({ userId, held: false });
