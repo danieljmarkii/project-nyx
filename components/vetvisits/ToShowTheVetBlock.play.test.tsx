@@ -102,7 +102,7 @@ it('another phone’s clip never pretends to play', async () => {
   const onOpenLog = jest.fn();
   render(<ToShowTheVetBlock petId="pet-nyx" onOpenLog={onOpenLog} />);
   await flush();
-  expect(screen.getByText('On your other iPhone')).toBeTruthy();
+  expect(screen.getByText('Saved on an iPhone, not this one')).toBeTruthy();
   fireEvent.press(screen.getByTestId('visit-clip-open-o'));
   expect(onOpenLog).toHaveBeenCalledWith('e-o');
   expect(mockUseVideoPlayer).not.toHaveBeenCalled();

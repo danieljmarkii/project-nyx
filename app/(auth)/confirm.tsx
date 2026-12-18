@@ -10,7 +10,7 @@ import { useKeepLossStore } from '../../store/keepLossStore';
 import {
   confirmClipLossForNextSignOut, flushForSignOut, unsentSignOutWarning, withdrawClipLossConfirmation,
 } from '../../lib/session';
-import { releaseClipHoldsBeforeSignOut, withdrawClipHoldRelease } from '../../lib/phoneClips';
+import { releaseClipHoldsBeforeSignOut } from '../../lib/phoneClips';
 import { colorRoles, theme } from '../../constants/theme';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
@@ -179,7 +179,6 @@ export default function ConfirmScreen() {
         useAuthStore.getState().setDeliberateSignOut(false);
         useKeepLossStore.getState().consumeAccepted();
         withdrawClipLossConfirmation();
-        withdrawClipHoldRelease();
         console.warn('[confirm] sign-out failed:', error.message);
         setSigningOut(false);
       }
@@ -187,7 +186,6 @@ export default function ConfirmScreen() {
       useAuthStore.getState().setDeliberateSignOut(false);
       useKeepLossStore.getState().consumeAccepted();
       withdrawClipLossConfirmation();
-      withdrawClipHoldRelease();
       console.warn('[confirm] sign-out threw:', e);
       setSigningOut(false);
     }

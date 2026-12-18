@@ -34,7 +34,6 @@ jest.mock('../lib/supabase', () => ({
 const mockRelease = jest.fn(async () => { mockOrder.push('release'); return true; });
 jest.mock('../lib/phoneClips', () => ({
   releaseClipHoldsBeforeSignOut: () => mockRelease(),
-  withdrawClipHoldRelease: jest.fn(),
 }));
 jest.mock('expo-router', () => ({
   router: {

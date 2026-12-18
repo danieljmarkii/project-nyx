@@ -3,10 +3,11 @@
 // read lands, and a keychain can be unreadable; either way a named holder may be this phone's
 // own, so the line claims no particular phone until the read answers.
 
-const mockHolder = { readable: true, id: null as string | null };
+const mockHolder = { readable: true, id: null as string | null, epoch: 0 };
 jest.mock('./phoneClips', () => ({
   clipFile: jest.fn(), clipThumbFile: jest.fn(),
-  existingHolderIdFor: jest.fn(async () => ({ ...mockHolder })),
+  existingHolderIdFor: jest.fn(async () => ({ readable: mockHolder.readable, id: mockHolder.id })),
+  holderSlotEpochNow: () => mockHolder.epoch,
 }));
 const mockAuth = { session: { user: { id: 'user-a' } } as { user: { id: string } } | null };
 jest.mock('../store/authStore', () => ({ useAuthStore: { getState: () => mockAuth } }));
@@ -22,6 +23,7 @@ beforeEach(() => {
   __resetClipWhereForTests();
   mockHolder.readable = true;
   mockHolder.id = null;
+  mockHolder.epoch = 0;
   mockAuth.session = { user: { id: 'user-a' } };
 });
 
@@ -53,6 +55,17 @@ describe('a holder is another install\'s only once this install\'s id is known',
     await readThisHolderId();
     mockAuth.session = { user: { id: 'user-a' } };
     expect(clipPlaceOf(marker(THEIRS), NONE, null)).toEqual({ kind: 'elsewhere', holderOther: false });
+  });
+
+  it('a "no id" read goes stale when this install mints its first id: its clip is never another iPhone\'s', async () => {
+    expect(await readThisHolderId()).toBeNull();
+    // The owner saves a first clip: the slot is made (lib/phoneClips.ts moves the epoch).
+    mockHolder.epoch += 1;
+    // A card still holding the old null: this install's own clip, its file gone.
+    expect(clipPlaceOf(marker(MINE), NONE, null)).toEqual({ kind: 'elsewhere', holderOther: false });
+    mockHolder.id = MINE;
+    await readThisHolderId();
+    expect(clipPlaceOf(marker(MINE), NONE, null)).toEqual({ kind: 'gone' });
   });
 
   it('no holder named is never another iPhone', async () => {

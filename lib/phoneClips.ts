@@ -42,6 +42,7 @@ import { currentSignOutEpoch } from './signOutEpoch';
 import { isSignOutWriteFenceUp } from './signOutWriteFence';
 import { CLIPS_DIR } from './transientFiles';
 import { coldStartDecision } from './authRouting';
+import { uuid } from './utils';
 
 /**
  * The Supabase client, required at the call: this module is imported by the card readers
@@ -51,7 +52,6 @@ import { coldStartDecision } from './authRouting';
 function client(): typeof import('./supabase').supabase {
   return (require('./supabase') as typeof import('./supabase')).supabase;
 }
-import { uuid } from './utils';
 
 /** The picker's trim caps a clip at this (spec §3.1). */
 export const CLIP_MAX_SECONDS = 60;
@@ -262,16 +262,21 @@ const copying = new Set<string>();
 /** Removed clips inside their in-place Undo window (§7.3): file kept until it lapses. */
 const awaitingUndo = new Set<string>();
 /**
- * Set by a clearing push that failed, for that account; read once by the purge that follows.
- * In memory on purpose: it lives exactly from the failed push to the sign-out's wipe.
+ * Moves whenever this install's holder slot is made or dropped, so a reader that cached the
+ * slot's answer (lib/clipWhere.ts) knows the answer is old: a first clip mints an id, and a
+ * card that read "no id" before must not call that id another install's.
  */
-let releaseFailedFor: string | null = null;
+let holderSlotEpoch = 0;
+
+/** The holder slot's current epoch (see `holderSlotEpoch`). */
+export function holderSlotEpochNow(): number {
+  return holderSlotEpoch;
+}
 
 /** Tests only: a new launch, where nothing is being copied and no Undo window is open. */
 export function __resetPhoneClipMemoryForTests(): void {
   copying.clear();
   awaitingUndo.clear();
-  releaseFailedFor = null;
 }
 
 // ── The holder id (C1, C7) ──────────────────────────────────────────────────
@@ -297,6 +302,7 @@ export async function clipHolderIdFor(userId: string): Promise<string> {
   }
   const holderId = Crypto.randomUUID();
   await SecureStore.setItemAsync(CLIP_HOLDER_KEY, JSON.stringify({ userId, holderId }));
+  holderSlotEpoch += 1;
   return holderId;
 }
 
@@ -326,6 +332,7 @@ export async function existingHolderIdFor(userId: string): Promise<{ readable: b
 }
 
 async function forgetClipHolder(): Promise<void> {
+  holderSlotEpoch += 1;
   await SecureStore.deleteItemAsync(CLIP_HOLDER_KEY);
 }
 
@@ -634,15 +641,6 @@ export async function applyClipWipe(wipe: ClipWipe): Promise<void> {
   // A real sign-out purge: nothing of this account is being copied or awaiting an Undo any more.
   copying.clear();
   awaitingUndo.clear();
-  // CUL-3232: a chosen sign-out whose clearing push failed keeps this account's holder id, so
-  // its rows, still naming it on the server, read as "not on this phone any more" here when the
-  // same account signs back in, never as another iPhone's. Consumed: it never carries further.
-  const keep = releaseFailedFor;
-  releaseFailedFor = null;
-  if (keep !== null) {
-    await forgetOtherAccountsHolder(keep);
-    return;
-  }
   try {
     await forgetClipHolder();
   } catch (e) {
@@ -655,33 +653,27 @@ export async function applyClipWipe(wipe: ClipWipe): Promise<void> {
 /**
  * Before a sign-out the owner chose purges this phone's clips (ruled 2026-12-18, (A)): clear
  * this install's holder id on every row that names it, on the server, while the session still
- * exists. After that no row names an install whose files are gone, so a card may say *On your
- * other iPhone* only when a live other install holds the clip.
+ * exists, so no row is left naming an install whose files are gone.
  *
- * Best effort. A push that fails (offline) leaves the server rows naming this install, so the
- * purge then keeps this account's holder id (`releaseFailedFor`): the same account signing back
- * in reads those rows as this phone's and says the clip is not on this phone any more, the
- * honest line. Migration 132's guard lets a holder only stay or go to null, so a stale push
- * landing later can never put one back. Returns whether the server took it. Never throws.
+ * Best effort: a push that fails (offline, past the bound) leaves the rows naming this install,
+ * and the purge drops the id as it always has (T-12). That, and every purge that is not a chosen
+ * sign-out, is why `OTHER_IPHONE_PROVEN` stays off (lib/clipPlace.ts). Migration 132's guard
+ * lets a holder only stay or go to null, so a stale push landing later never puts one back.
+ * Returns whether the server took it. Never throws.
  */
 export async function releaseClipHolds(userId: string): Promise<boolean> {
-  releaseFailedFor = null;
   let holder: { readable: boolean; id: string | null };
   try {
     holder = await existingHolderIdFor(userId);
   } catch {
     holder = { readable: false, id: null };
   }
-  if (!holder.readable) {
-    // Cannot say which rows are ours, so cannot clear them: keep whatever id is there.
-    releaseFailedFor = userId;
-    return false;
-  }
+  if (!holder.readable) return false; // cannot say which rows are ours, so cannot clear them
   if (holder.id === null) return true; // this install never held a clip for this account
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     // A request RN never times out must not hold the sign-out: past the bound it counts as
-    // failed (the id is kept), and a clearing that lands later is still true.
+    // failed, and a clearing that lands later is still true.
     const cleared = client().from('event_links').update({ holder_id: null }).eq('holder_id', holder.id);
     const bound = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('timed out')), CLIP_RELEASE_TIMEOUT_MS);
@@ -691,7 +683,6 @@ export async function releaseClipHolds(userId: string): Promise<boolean> {
     return true;
   } catch (e) {
     console.warn('[clips] could not clear the holder id before sign-out:', e instanceof Error ? e.message : e);
-    releaseFailedFor = userId;
     return false;
   } finally {
     if (timer) clearTimeout(timer);
@@ -711,13 +702,7 @@ export async function releaseClipHoldsBeforeSignOut(): Promise<boolean> {
   } catch (e) {
     console.warn('[clips] no session to clear the holder id with:', e instanceof Error ? e.message : e);
   }
-  if (!userId) return false;
-  return releaseClipHolds(userId);
-}
-
-/** The sign-out that followed a release failed: nothing is purged, so nothing is kept back. */
-export function withdrawClipHoldRelease(): void {
-  releaseFailedFor = null;
+  return userId ? releaseClipHolds(userId) : false;
 }
 
 /**

@@ -32,7 +32,7 @@ import {
 import {
   confirmClipLossForNextSignOut, flushForSignOut, unsentSignOutWarning, withdrawClipLossConfirmation,
 } from '../lib/session';
-import { releaseClipHoldsBeforeSignOut, withdrawClipHoldRelease } from '../lib/phoneClips';
+import { releaseClipHoldsBeforeSignOut } from '../lib/phoneClips';
 import { usePetStore } from '../store/petStore';
 import { useAuthStore } from '../store/authStore';
 import { useBetaShelf } from '../hooks/useBetaShelf';
@@ -161,7 +161,6 @@ export default function SettingsScreen() {
         useAuthStore.getState().setDeliberateSignOut(false);
         useKeepLossStore.getState().consumeAccepted();
         withdrawClipLossConfirmation();
-        withdrawClipHoldRelease();
         console.warn('[Settings] sign out failed:', error.message);
         Alert.alert("Couldn't sign out", 'Check your connection and try again.');
       }
@@ -169,7 +168,6 @@ export default function SettingsScreen() {
       useAuthStore.getState().setDeliberateSignOut(false);
       useKeepLossStore.getState().consumeAccepted();
       withdrawClipLossConfirmation();
-      withdrawClipHoldRelease();
       console.warn('[Settings] sign out threw:', e);
       Alert.alert("Couldn't sign out", 'Check your connection and try again.');
     }

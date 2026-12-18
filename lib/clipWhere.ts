@@ -9,7 +9,7 @@
 
 import { useAuthStore } from '../store/authStore';
 import type { ClipPlace } from './clipPlace';
-import { clipFile, clipThumbFile, existingHolderIdFor } from './phoneClips';
+import { clipFile, clipThumbFile, existingHolderIdFor, holderSlotEpochNow } from './phoneClips';
 
 export interface ClipFilesHere {
   /** The clip's file URI when this phone holds it, else null. */
@@ -54,12 +54,17 @@ export function clipPlaceOf(
   return { kind: 'elsewhere', holderOther: row.holder_id !== null && mine !== undefined };
 }
 
-/** The last answer the keychain gave for the signed-in account, this run; undefined when none. */
-let lastRead: { userId: string; id: string | null } | null = null;
+/**
+ * The last answer the keychain gave for the signed-in account, this run, with the slot's epoch
+ * at that read. Undefined (unknown) when none, or when the slot has since been made or dropped:
+ * a "no id" read before this install's first clip is not an answer about that clip's id.
+ */
+let lastRead: { userId: string; id: string | null; epoch: number } | null = null;
 
 function lastReadHolderId(): string | null | undefined {
   const userId = useAuthStore.getState().session?.user?.id;
-  return userId && lastRead?.userId === userId ? lastRead.id : undefined;
+  if (!userId || !lastRead || lastRead.userId !== userId) return undefined;
+  return lastRead.epoch === holderSlotEpochNow() ? lastRead.id : undefined;
 }
 
 /** Tests only: a new launch, where the keychain has not been read. */
@@ -75,8 +80,9 @@ export async function readThisHolderId(): Promise<string | null> {
   const userId = useAuthStore.getState().session?.user?.id;
   if (!userId) return null;
   try {
+    const epoch = holderSlotEpochNow();
     const { readable, id } = await existingHolderIdFor(userId);
-    if (readable) lastRead = { userId, id };
+    if (readable) lastRead = { userId, id, epoch };
     return id;
   } catch {
     return null;

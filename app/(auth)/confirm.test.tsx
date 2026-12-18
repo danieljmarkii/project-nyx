@@ -44,7 +44,6 @@ const mockOrder: string[] = [];
 const mockRelease = jest.fn(async () => { mockOrder.push('release'); return true; });
 jest.mock('../../lib/phoneClips', () => ({
   releaseClipHoldsBeforeSignOut: () => mockRelease(),
-  withdrawClipHoldRelease: jest.fn(),
 }));
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');

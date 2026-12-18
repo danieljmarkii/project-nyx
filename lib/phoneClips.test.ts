@@ -204,7 +204,7 @@ function mockSelect(table: string, cols: string) {
   return q;
 }
 
-const mockUser = { id: 'user-a', session: 'live' as 'live' | 'absent' | 'retained' };
+const mockUser = { id: 'user-a', session: 'live' as 'live' | 'absent' | 'retained' | 'throws' };
 /** The clearing push (CUL-3232): what it asked, and whether the server takes it. */
 const mockRelease = { calls: [] as { values: Row; col: string; v: unknown }[], fail: false, hang: false };
 jest.mock('expo-sqlite', () => ({ openDatabaseSync: () => mockAdapter() }));
@@ -212,6 +212,7 @@ jest.mock('./supabase', () => ({
   supabase: {
     auth: {
       getSession: async () => {
+        if (mockUser.session === 'throws') throw new Error('storage unreadable');
         if (mockUser.session === 'absent') return { data: { session: null }, error: null };
         if (mockUser.session === 'retained') return { data: { session: null }, error: { message: 'refresh failed' } };
         return { data: { session: { user: { id: mockUser.id } } }, error: null };
@@ -261,10 +262,10 @@ import { clearLocalData, softDeleteEvent } from './db';
 import { hydrateFromCloud, syncPendingEvents, syncPendingEventLinks } from './sync';
 import { clipPlaceOf, clipFilesHere, readThisHolderId, __resetClipWhereForTests } from './clipWhere';
 import { useAuthStore } from '../store/authStore';
-import { CLIP_GONE_LINE, clipElsewhereLine } from './clipPlace';
+import { CLIP_GONE_LINE, OTHER_IPHONE_PROVEN, clipElsewhereLine } from './clipPlace';
 import {
   CLIP_HOLD_MAX_MS, CLIP_RELEASE_TIMEOUT_MS, existingHolderIdFor, purgeStaleClipHold,
-  releaseClipHolds, releaseClipHoldsBeforeSignOut, withdrawClipHoldRelease,
+  releaseClipHolds, releaseClipHoldsBeforeSignOut,
   CLIP_HOLDER_KEY, PhoneClipError, applyClipWipe, clipHolderIdFor, countPhoneClipsKept,
   discardRemovedPhoneClip, pickPhoneClip, removePhoneClip, restoreRemovedPhoneClip,
   savePhoneClip, settlePhoneClips, clipSpaceIsLow, __resetPhoneClipMemoryForTests,
@@ -860,10 +861,13 @@ describe('a chosen sign-out lets go of the holder id first (CUL-3232, ruled (A) 
     return ok;
   }
 
-  /** The words this phone's card would say about a clip row, as LinksSection builds them. */
-  async function lineFor(id: string): Promise<string> {
+  /**
+   * The words this phone's card would say about a clip row, as LinksSection builds them, with
+   * the true line switched on (`proven`) or as shipped. `OTHER_IPHONE_PROVEN` stays off until
+   * the privacy review's B1 is ruled, so the clearing is proven against the true line here.
+   */
+  async function lineFor(id: string, proven: boolean): Promise<string> {
     const r = row(id) as { local_uri: string | null; holder_id: string | null; device_kind: 'iPhone' };
-    // As the card reads it: this install's id for the signed-in account, from the keychain.
     __resetClipWhereForTests();
     useAuthStore.setState({ session: { user: { id: 'user-a' } } as never });
     const mine = await readThisHolderId();
@@ -871,10 +875,10 @@ describe('a chosen sign-out lets go of the holder id first (CUL-3232, ruled (A) 
     const place = clipPlaceOf(r, clipFilesHere(id), mine);
     if (place.kind === 'gone') return CLIP_GONE_LINE;
     if (place.kind === 'here') return 'here';
-    return clipElsewhereLine(r.device_kind, place.holderOther);
+    return proven ? clipElsewhereLine(r.device_kind, place.holderOther, true) : clipElsewhereLine(r.device_kind, place.holderOther);
   }
 
-  it('one phone, signed out and back in: the server row names no holder, so the card never says another iPhone', async () => {
+  it('one phone, signed out and back in: the server row names no holder, so even the true line claims no other iPhone', async () => {
     const id = await save();
     await syncPendingEvents();
     await syncPendingEventLinks();
@@ -888,21 +892,20 @@ describe('a chosen sign-out lets go of the holder id first (CUL-3232, ruled (A) 
 
     await hydrateFromCloud(); // the same account signs back in on the same phone
     expect(row(id)).toMatchObject({ source: 'device', holder_id: null, local_uri: null });
-    expect(await lineFor(id)).toBe('Saved on an iPhone, not this one');
-    expect(await lineFor(id)).not.toBe('On your other iPhone');
+    expect(await lineFor(id, true)).toBe('Saved on an iPhone, not this one');
   });
 
-  it('without the release (the old order), the same case would have said another iPhone: the test can see the bug', async () => {
+  it('without the release (the old order), the true line would have said another iPhone: the test can see the bug', async () => {
     const id = await save();
     await syncPendingEvents();
     await syncPendingEventLinks();
     await clearLocalData();
     await applyClipWipe({ kind: 'purge' });
     await hydrateFromCloud();
-    expect(await lineFor(id)).toBe('On your other iPhone');
+    expect(await lineFor(id, true)).toBe('On your other iPhone');
   });
 
-  it('a clearing push that fails keeps this account\'s holder id, so the card says the clip is gone from this phone', async () => {
+  it('a clearing push that fails leaves the honest line: the row still names a dead holder, so the true line stays off', async () => {
     const id = await save();
     await syncPendingEvents();
     await syncPendingEventLinks();
@@ -911,11 +914,15 @@ describe('a chosen sign-out lets go of the holder id first (CUL-3232, ruled (A) 
     expect(await chosenSignOut()).toBe(false);
     expect(mockTable('event_links').get(id)).toMatchObject({ holder_id: HOLDER_A }); // still named
     expect(clipFiles()).toEqual([]); // the files go all the same (T-12)
-    expect(JSON.parse(mockKeychain.get(CLIP_HOLDER_KEY)!)).toEqual({ userId: 'user-a', holderId: HOLDER_A });
+    expect(mockKeychain.has(CLIP_HOLDER_KEY)).toBe(false); // and the id with them, as before
 
     await hydrateFromCloud();
     expect(row(id)).toMatchObject({ holder_id: HOLDER_A, local_uri: null });
-    expect(await lineFor(id)).toBe(CLIP_GONE_LINE);
+    // The shipped line claims no particular phone. This is the case the switch must not be
+    // flipped over: the true line would name an install that holds nothing (B1).
+    expect(OTHER_IPHONE_PROVEN).toBe(false);
+    expect(await lineFor(id, false)).toBe('Saved on an iPhone, not this one');
+    expect(await lineFor(id, true)).toBe('On your other iPhone');
   });
 
   it('a clearing push that never answers counts as failed after the bound, and the sign-out goes on', async () => {
@@ -931,48 +938,29 @@ describe('a chosen sign-out lets go of the holder id first (CUL-3232, ruled (A) 
     } finally {
       jest.useRealTimers();
     }
-    await applyClipWipe({ kind: 'purge' });
-    expect(JSON.parse(mockKeychain.get(CLIP_HOLDER_KEY)!)).toMatchObject({ holderId: HOLDER_A });
   });
 
-  it('a sign-out that then fails withdraws the keep: a later purge forgets the id as before', async () => {
+  it('a session that cannot be read at sign-out clears nothing, and says so', async () => {
     await save();
-    mockRelease.fail = true;
-    expect(await releaseClipHolds('user-a')).toBe(false);
-    withdrawClipHoldRelease();
-    await applyClipWipe({ kind: 'purge' }); // say, an account deletion later in the same run
-    expect(mockKeychain.has(CLIP_HOLDER_KEY)).toBe(false);
+    mockUser.session = 'throws';
+    expect(await releaseClipHoldsBeforeSignOut()).toBe(false);
+    expect(mockRelease.calls).toEqual([]);
   });
 
-  it('the keep is one purge long, and never for another account (C7)', async () => {
-    await save();
-    mockRelease.fail = true;
-    await releaseClipHolds('user-a');
-    await applyClipWipe({ kind: 'purge' });
-    expect(mockKeychain.has(CLIP_HOLDER_KEY)).toBe(true);
-    await applyClipWipe({ kind: 'purge' }); // a second purge with no failed release before it
-    expect(mockKeychain.has(CLIP_HOLDER_KEY)).toBe(false);
-    expect(await clipHolderIdFor('user-b')).toBe(HOLDER_B);
-  });
-
-  it('an install that never held a clip pushes nothing, and a keychain it cannot read keeps the id', async () => {
+  it('an install that never held a clip pushes nothing, and a keychain it cannot read pushes nothing', async () => {
     expect(await releaseClipHolds('user-a')).toBe(true);
     expect(mockRelease.calls).toEqual([]);
     await save();
     mockKeychainFails.read = true;
     expect(await releaseClipHolds('user-a')).toBe(false);
     expect(mockRelease.calls).toEqual([]);
-    mockKeychainFails.read = false;
-    await applyClipWipe({ kind: 'purge' });
-    expect(mockKeychain.has(CLIP_HOLDER_KEY)).toBe(true);
   });
 
-  it('a holder that a stale push tries to put back stays cleared: the release is not undone by the queue', async () => {
+  it('the release only ever writes null: 132\'s guard then keeps a cleared holder cleared', async () => {
     const id = await save();
     await syncPendingEvents();
     await syncPendingEventLinks();
     await releaseClipHolds('user-a');
-    // 132's guard releases a non-null holder change on UPDATE; the release only ever writes null.
     expect(mockRelease.calls.every((c) => c.values.holder_id === null)).toBe(true);
     expect(mockTable('event_links').get(id)).toMatchObject({ holder_id: null });
   });
