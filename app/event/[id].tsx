@@ -1,9 +1,11 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
-import { isWhollyInView, scrollDeltaToReveal } from '../../lib/revealInScroll';
+import { frameAbove, isWhollyInView, scrollDeltaToReveal, snackbarBandInset } from '../../lib/revealInScroll';
 import { measureNodeInWindow } from '../../lib/measureNode';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
-import { type ViewInstance, type ScrollViewInstance, View, StyleSheet, TouchableOpacity, ScrollView, Image, Alert } from 'react-native';
+import { type ViewInstance, type ScrollViewInstance, View, StyleSheet, TouchableOpacity, ScrollView, Image, Alert, PixelRatio } from 'react-native';
+import { useTransientSeat } from '../../components/ui/transientSeat';
+import { TAB_HEIGHT } from '../../components/nav/NyxTabBar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { ChevronRight, Camera } from 'lucide-react-native';
@@ -247,13 +249,15 @@ export default function EventDetailScreen() {
   const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollYRef.current = e.nativeEvent.contentOffset.y;
   }, []);
-  const revealInScroll = useCallback((node: ViewInstance) => {
+  // `bottomInset` (CUL-3243): how much of the frame's foot something floats over, so the node
+  // is brought clear of it. Zero is the whole frame (the trial heads-up line).
+  const revealInScroll = useCallback((node: ViewInstance, bottomInset = 0) => {
     // Through the shared helper: a node the platform will not measure is null, never a hang.
     const rectOf = (n: ViewInstance | null) => new Promise<{ top: number; bottom: number } | null>((done) =>
       measureNodeInWindow(n, (r) => done(r && r.height > 0 ? { top: r.y, bottom: r.y + r.height } : null)));
     const measure = async () => {
       const [frame, line] = await Promise.all([rectOf(scrollFrameRef.current), rectOf(node)]);
-      return frame && line ? { frame, line } : null;
+      return frame && line ? { frame: frameAbove(frame, bottomInset), line } : null;
     };
     return measure().then(async (m) => {
       if (!m) return false;
@@ -268,6 +272,25 @@ export default function EventDetailScreen() {
       return after !== null && isWhollyInView(after.line, after.frame);
     });
   }, []);
+  // CUL-3243 — the links section's add and Copy link messages rise in the root Snackbar, which
+  // floats over the foot of the window. Before one rises, the section hands its card here and
+  // the record brings it (and the read and call line above it) clear of the Snackbar's band.
+  // A card at the very foot has no scroll left to rise by, so the record first gains room
+  // under its last row. The room stays until the record is left: taking it away as the
+  // message fades would drop the content under the owner's thumb (team call on CUL-3243).
+  const snackSeat = useTransientSeat(false);
+  const bandInset = snackbarBandInset({ seat: snackSeat, tabHeight: TAB_HEIGHT, fontScale: PixelRatio.getFontScale() });
+  const [footRoom, setFootRoom] = useState(0);
+  const footRoomRef = useRef(0);
+  const revealAboveBand = useCallback(async (node: ViewInstance) => {
+    if (footRoomRef.current < bandInset) {
+      footRoomRef.current = bandInset;
+      setFootRoom(bandInset);
+      // One laid-out frame, so the scroll has the room before it is asked to use it.
+      await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    }
+    return revealInScroll(node, bandInset);
+  }, [bandInset, revealInScroll]);
   const [intakeRating, setIntakeRating] = useState<IntakeRating | null>(null);
   // Medication (dose) detail — B-117 PR 8. `dose` carries the drug-library display
   // fields; `adherence` is the mutable rating (the intakeRating analog); `doubleDose`
@@ -965,7 +988,13 @@ export default function EventDetailScreen() {
       />
 
       <View ref={scrollFrameRef} collapsable={false} style={styles.scrollFrame}>
-      <ScrollView ref={scrollRef} style={styles.ground} contentContainerStyle={styles.scroll} onScroll={onScroll} scrollEventThrottle={16}>
+      <ScrollView
+        ref={scrollRef}
+        style={styles.ground}
+        contentContainerStyle={[styles.scroll, footRoom > 0 ? { paddingBottom: theme.space5 + footRoom } : null]}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+      >
         {/* Hero photo — present when a photo exists; on symptom events without
             a photo, an empty-state tap-to-add hero. Meals skip the empty hero. */}
         {photoUri ? (
@@ -1313,6 +1342,8 @@ export default function EventDetailScreen() {
           {showsLinksSection(event.event_type) ? (
             <LinksSlot
               eventId={event.id}
+              // CUL-3243: each message waits for its card to be clear of the Snackbar's band.
+              reveal={revealAboveBand}
               note={event.notes ?? null}
               meal={isMeal}
               // PR-14 (CUL-3223): the player's caption names this record's pet, log and time.

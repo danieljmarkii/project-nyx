@@ -113,8 +113,11 @@ function deferred<T>() {
 }
 
 function draw(note: string | null = null) {
-  return render(<LinksSlot eventId="e1" note={note} meal={false} record={RECORD} />);
+  return render(<LinksSlot reveal={mockReveal} eventId="e1" note={note} meal={false} record={RECORD} />);
 }
+
+// CUL-3243: the record's reveal; it answers at once here, and each message waits for it.
+const mockReveal = jest.fn((_node: unknown) => Promise.resolve(true));
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -453,7 +456,9 @@ describe('a clip this phone cannot play (§5.1, §5.4, T-11)', () => {
     const v = draw();
     await waitFor(() => expect(v.getByText('Saved on an iPhone, not this one')).toBeTruthy());
     fireEvent.press(v.getByTestId('link-card-open-c1'));
-    expect(useSnackbarStore.getState().payload?.message).toBe('This video is saved on an iPhone, not this one.');
+    // CUL-3243: the line waits for the record to bring the card clear of the Snackbar's band.
+    await waitFor(() => expect(useSnackbarStore.getState().payload?.message).toBe('This video is saved on an iPhone, not this one.'));
+    expect(mockReveal).toHaveBeenCalledTimes(1);
     expect(v.UNSAFE_queryAllByType(Modal)).toHaveLength(0);
     expect(mockUseVideoPlayer).not.toHaveBeenCalled();
   });
