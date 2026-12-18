@@ -9,7 +9,7 @@ import path from 'path';
 const mockGetAllAsync = jest.fn();
 jest.mock('./db', () => ({ getDb: () => ({ getAllAsync: mockGetAllAsync }) }));
 
-import { linkCountsFromRows, readRemovableLinkCounts } from './removeLinkCounts';
+import { linkCountsFromRows, readRemovableLinkCounts, readUndoLinkCounts, UNDO_LINK_COUNT_BOUND_MS } from './removeLinkCounts';
 import { LIVE_EVENT_LINK_FROM_SQL, LIVE_EVENT_LINK_SQL } from './liveClips';
 
 describe('linkCountsFromRows', () => {
@@ -51,5 +51,47 @@ describe('readRemovableLinkCounts', () => {
     // Non-vacuity: the pattern does match the shared reader that selects them.
     const live = fs.readFileSync(path.join(__dirname, 'liveClips.ts'), 'utf8');
     expect(live.match(/\bel\.(url|title|label|site_name)\b/g)?.length ?? 0).toBeGreaterThan(0);
+  });
+});
+
+describe('readUndoLinkCounts (CUL-3256)', () => {
+  beforeEach(() => mockGetAllAsync.mockReset());
+
+  it('is the same count, for this log only', async () => {
+    mockGetAllAsync.mockResolvedValue([{ source: 'link', n: 1 }]);
+    await expect(readUndoLinkCounts('ev-1')).resolves.toEqual({ videos: 0, links: 1 });
+    expect(mockGetAllAsync.mock.calls[0][1]).toEqual(['ev-1']);
+  });
+
+  it('a read that answers clears its bound, leaving no timer behind', async () => {
+    jest.useFakeTimers();
+    try {
+      mockGetAllAsync.mockResolvedValue([]);
+      await expect(readUndoLinkCounts('ev-1')).resolves.toEqual({ videos: 0, links: 0 });
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a read that never answers is null at the bound, so the Undo is never left dead', async () => {
+    jest.useFakeTimers();
+    try {
+      mockGetAllAsync.mockImplementation(() => new Promise(() => undefined));
+      let out: unknown = 'pending';
+      void readUndoLinkCounts('ev-1').then((v) => { out = v; });
+      await jest.advanceTimersByTimeAsync(UNDO_LINK_COUNT_BOUND_MS - 1);
+      expect(out).toBe('pending');
+      await jest.advanceTimersByTimeAsync(1);
+      expect(out).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a failed read is null, never zero: the gate then says any go, hedged (C-12)', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    mockGetAllAsync.mockRejectedValue(new Error('disk'));
+    await expect(readUndoLinkCounts('ev-1')).resolves.toBeNull();
   });
 });

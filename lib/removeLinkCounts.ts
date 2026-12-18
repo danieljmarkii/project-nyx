@@ -39,3 +39,29 @@ export async function readRemovableLinkCounts(eventId: string): Promise<Removabl
   );
   return linkCountsFromRows(rows);
 }
+
+/**
+ * How long an Undo waits for the count. A local read answers in milliseconds; one that never
+ * answers (a hung handle) must not leave the Undo dead on a card whose dwell it paused, so past
+ * this it reads as a failed read and the gate says it hedged.
+ */
+export const UNDO_LINK_COUNT_BOUND_MS = 1500;
+
+/**
+ * The same count for an Undo at its tap (CUL-3256): the card's named Undo and the sheet's beat.
+ * A link can land on a just-written log while its Undo is up (Log it now, Share to Culprit), so
+ * the record is asked, never assumed empty. A failed or stalled read is null, which the gate says
+ * hedged (*any videos or links on it*), never as nothing (C-12).
+ */
+export async function readUndoLinkCounts(eventId: string): Promise<RemovableLinkCounts | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const bound = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), UNDO_LINK_COUNT_BOUND_MS); });
+  try {
+    return await Promise.race([readRemovableLinkCounts(eventId), bound]);
+  } catch (e) {
+    console.error('[undo] link count read failed:', e);
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}

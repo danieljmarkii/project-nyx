@@ -28,6 +28,14 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 47, right: 0, bottom: 34, left: 0 }),
 }));
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
+// CUL-3256: the Undo asks the record for its live videos and links at the tap. Zero by
+// default, so every case below reads as a log that carries none; the cases that land one
+// set it. The reader itself is `lib/removeLinkCounts.test.ts`'s.
+const mockUndoLinkCounts = jest.fn();
+jest.mock('../../lib/removeLinkCounts', () => ({
+  readUndoLinkCounts: (...a: unknown[]) => mockUndoLinkCounts(...a),
+}));
+beforeEach(() => { mockUndoLinkCounts.mockReset().mockResolvedValue({ videos: 0, links: 0 }); });
 const mockOpenRaised = jest.fn();
 jest.mock('./openRaisedRead', () => ({ openRaisedRead: (...a: unknown[]) => mockOpenRaised(...a) }));
 jest.mock('../../lib/undoLog', () => ({ reverseLoggedEvent: jest.fn().mockResolvedValue(undefined) }));
@@ -1081,6 +1089,103 @@ describe('Undo — the note gate (CUL-869)', () => {
 // half (`useLiveRegionAnnouncement`), so these cases pin what it is handed — the SAME
 // string as the node's label — and that it stays off Android, where the live region
 // already speaks and a second channel would double-speak.
+// CUL-3256: a link can land on the log while this card and its Undo are up. Log it now
+// writes the held link after the log's own confirm (`app/log.tsx` → `lib/logItNow.ts`);
+// Share to Culprit lands a shared link on the confirmed log. So the card asks the record at
+// the Undo tap, as both Removes do, and names what it finds with Remove's words (CUL-3244).
+describe('NamedCompletionCard — a video or link on the log, read at the Undo tap (CUL-3256)', () => {
+  async function tapUndo(view: ReturnType<typeof render>) {
+    await act(async () => { fireEvent.press(view.getByLabelText('Undo — remove this log')); });
+  }
+  function buttons(alert: jest.SpyInstance) {
+    return alert.mock.calls[0][2] as { text: string; onPress?: () => void }[];
+  }
+
+  it('Log it now: a link that lands after the card is up is named, and nothing goes before the answer', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const view = render(<NamedCompletionCard />);
+    seed();
+    expect(mockUndoLinkCounts).not.toHaveBeenCalled();
+    // Log it now's write lands on this log while the card is on screen.
+    mockUndoLinkCounts.mockResolvedValue({ videos: 0, links: 1 });
+    await tapUndo(view);
+    expect(mockUndoLinkCounts).toHaveBeenCalledWith('e1');
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls[0][0]).toBe('Remove this vomit?');
+    expect(alert.mock.calls[0][1]).toBe('Its link goes with it.');
+    expect(reverseLoggedEvent).not.toHaveBeenCalled();
+    await act(async () => { buttons(alert).find((b) => b.text === 'Remove')?.onPress?.(); });
+    expect(reverseLoggedEvent).toHaveBeenCalledWith('e1', { purgePhotos: true });
+    view.getByText('Removed');
+    alert.mockRestore();
+  });
+
+  it('Share to Culprit: a link on the confirmed log is named beside its photo and note', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockUndoLinkCounts.mockResolvedValue({ videos: 0, links: 1 });
+    const view = render(<NamedCompletionCard />);
+    seed({ hasAttachment: true, hasNote: true });
+    await tapUndo(view);
+    expect(alert.mock.calls[0][1]).toBe('The photo you attached, the note you wrote and its link go with it.');
+    alert.mockRestore();
+  });
+
+  it('a log with none still removes on the one tap, after asking', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const view = render(<NamedCompletionCard />);
+    seed();
+    await tapUndo(view);
+    expect(mockUndoLinkCounts).toHaveBeenCalledWith('e1');
+    expect(alert).not.toHaveBeenCalled();
+    expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
+    alert.mockRestore();
+  });
+
+  it('a count that could not be read asks, hedged, rather than removing in one tap', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockUndoLinkCounts.mockResolvedValue(null);
+    const view = render(<NamedCompletionCard />);
+    seed();
+    await tapUndo(view);
+    expect(alert.mock.calls[0][1]).toBe('Any videos or links on it go with it.');
+    expect(reverseLoggedEvent).not.toHaveBeenCalled();
+    alert.mockRestore();
+  });
+
+  it('a card replaced during the read asks nothing and removes nothing', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    let answer: (v: { videos: number; links: number }) => void = () => {};
+    mockUndoLinkCounts.mockImplementation(() => new Promise((r) => { answer = r; }));
+    const view = render(<NamedCompletionCard />);
+    seed();
+    await tapUndo(view);
+    seed({ eventId: 'e2' });
+    await act(async () => { answer({ videos: 0, links: 1 }); });
+    expect(alert).not.toHaveBeenCalled();
+    expect(reverseLoggedEvent).not.toHaveBeenCalled();
+    alert.mockRestore();
+  });
+
+  it('holds the card open while the count is read, and a second tap raises nothing twice', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    let answer: (v: { videos: number; links: number }) => void = () => {};
+    mockUndoLinkCounts.mockImplementation(() => new Promise((r) => { answer = r; }));
+    const view = render(<NamedCompletionCard />);
+    seed();
+    await tapUndo(view);
+    await tapUndo(view);
+    expect(mockUndoLinkCounts).toHaveBeenCalledTimes(1);
+    // Well past the card's dwell: the read paused it, so the card is still the one on screen.
+    act(() => { jest.advanceTimersByTime(15000); });
+    expect(useMomentStore.getState().visible).toBe(true);
+    await act(async () => { answer({ videos: 0, links: 1 }); });
+    expect(alert).toHaveBeenCalledTimes(1);
+    await act(async () => { buttons(alert).find((b) => b.text === 'Remove')?.onPress?.(); });
+    expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
+    alert.mockRestore();
+  });
+});
+
 describe('NamedCompletionCard — the VoiceOver announcement (CUL-1275)', () => {
   const { AccessibilityInfo, Platform } = jest.requireActual<typeof import('react-native')>('react-native');
   const SAVED = `Vomit · today at ${formatTime(OCCURRED)}. Saved to Biscuit’s record`;
@@ -1332,7 +1437,7 @@ describe('NamedCompletionCard — the leaving body after Undo (CUL-1691 §2.3)',
     const view = render(<NamedCompletionCard />);
     seed({ floorLine: LINE });
     const c = controls(view);
-    act(() => { fireEvent.press(view.getByLabelText('Undo — remove this log')); });
+    await act(async () => { fireEvent.press(view.getByLabelText('Undo — remove this log')); });
     expect(useMomentStore.getState().undoing).toBe('e1');
     expect(view.getByTestId('named-card-body').props.accessibilityElementsHidden).toBeUndefined();
     expect(view.getByTestId('named-card-surface').props.pointerEvents).toBe('none');

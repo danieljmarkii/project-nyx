@@ -30,6 +30,14 @@ jest.mock('../../lib/undoLog', () => ({ reverseLoggedEvent: jest.fn(async () => 
 // imports the client and throws at import time without env — the same stub the named
 // card's suite uses, for the same reason: nothing here talks to the network.
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
+// CUL-3256: the Undo asks the record for its live videos and links at the tap. Zero by
+// default, so every case below reads as a log that carries none; the cases that land one
+// set it. The reader itself is `lib/removeLinkCounts.test.ts`'s.
+const mockUndoLinkCounts = jest.fn();
+jest.mock('../../lib/removeLinkCounts', () => ({
+  readUndoLinkCounts: (...a: unknown[]) => mockUndoLinkCounts(...a),
+}));
+beforeEach(() => { mockUndoLinkCounts.mockReset().mockResolvedValue({ videos: 0, links: 0 }); });
 jest.mock('../../lib/trialContaminant', () => ({
   forgetFlaggedFoodInTrial: jest.fn(async () => {}),
 }));
@@ -280,7 +288,7 @@ describe('the confirm gate — what this removal takes with it (CUL-645 / CUL-86
     expect(alertSpy.mock.calls[0][1]).toBe('The note you wrote goes with it.');
   });
 
-  it('holds the beat open across the dialog, even though the finger has lifted', () => {
+  it('holds the beat open across the dialog, even though the finger has lifted', async () => {
     // THE SEAM. The root pause is wired to touch, so the owner's finger lifts the
     // instant the dialog appears. A bare touch-end release would hand back a full 5s
     // window and the beat would dismiss out from under a dialog the owner is still
@@ -295,7 +303,7 @@ describe('the confirm gate — what this removal takes with it (CUL-645 / CUL-86
       const { getByLabelText } = showAndRender({ hasAttachment: true }, { onDone });
       const undoControl = getByLabelText(UNDO_LABEL);
       fireEvent(undoControl, 'touchStart');
-      fireEvent.press(undoControl);
+      await act(async () => { fireEvent.press(undoControl); });
       fireEvent(undoControl, 'touchEnd');
       act(() => { jest.advanceTimersByTime(20000 - 1000); });
       expect(onDone).not.toHaveBeenCalled();
@@ -315,7 +323,7 @@ describe('the confirm gate — what this removal takes with it (CUL-645 / CUL-86
       const { getByLabelText } = showAndRender({ hasAttachment: true }, { onDone });
       const undoControl = getByLabelText(UNDO_LABEL);
       fireEvent(undoControl, 'touchStart');
-      fireEvent.press(undoControl);
+      await act(async () => { fireEvent.press(undoControl); });
       fireEvent(undoControl, 'touchEnd');
       const buttons = alertSpy.mock.calls[0][2] as { text: string; onPress?: () => void }[];
       act(() => { buttons.find((b) => b.text === 'Keep it')?.onPress?.(); });
@@ -329,7 +337,7 @@ describe('the confirm gate — what this removal takes with it (CUL-645 / CUL-86
     }
   });
 
-  it('a touch AFTER cancelling still releases — the gate flag does not stick', () => {
+  it('a touch AFTER cancelling still releases — the gate flag does not stick', async () => {
     // The other half of the conditional release, and the one a "Keep it" test alone
     // cannot see: cancelling re-arms the clock directly, so a stale flag is invisible
     // until the NEXT gesture, where it swallows the release and strands the beat on
@@ -339,7 +347,7 @@ describe('the confirm gate — what this removal takes with it (CUL-645 / CUL-86
       const onDone = jest.fn();
       const { getByLabelText } = showAndRender({ hasAttachment: true }, { onDone });
       const undoControl = getByLabelText(UNDO_LABEL);
-      fireEvent.press(undoControl);
+      await act(async () => { fireEvent.press(undoControl); });
       const buttons = alertSpy.mock.calls[0][2] as { text: string; onPress?: () => void }[];
       act(() => { buttons.find((b) => b.text === 'Keep it')?.onPress?.(); });
       // A second, ordinary gesture on the beat — read it, lift, let it go.
@@ -354,6 +362,107 @@ describe('the confirm gate — what this removal takes with it (CUL-645 / CUL-86
   });
 });
 
+
+// CUL-3256: a link can land on the log while this beat and its Undo are up. Log it now
+// writes the held link after the log's own confirm (`lib/logItNow.ts`); Share to Culprit
+// lands a shared link on the confirmed log. So the beat asks the record at the Undo tap,
+// as both Removes do, and names what it finds with Remove's own words (CUL-3244).
+describe('a video or link on the log, read at the Undo tap (CUL-3256)', () => {
+  let alertSpy: jest.SpyInstance;
+  beforeEach(() => { alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {}); });
+  afterEach(() => { alertSpy.mockRestore(); });
+
+  it('Log it now: a link that lands after the beat is up is named, and nothing goes before the answer', async () => {
+    const { getByLabelText } = showAndRender();
+    // The beat is up over a bare log; nothing has been asked yet.
+    expect(mockUndoLinkCounts).not.toHaveBeenCalled();
+    // Then Log it now's write lands on this log, under the beat.
+    mockUndoLinkCounts.mockResolvedValue({ videos: 0, links: 1 });
+    await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });
+    expect(mockUndoLinkCounts).toHaveBeenCalledWith('e1');
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(alertSpy.mock.calls[0][0]).toBe('Remove this log?');
+    expect(alertSpy.mock.calls[0][1]).toBe('Its link goes with it.');
+    expect(reverseLoggedEvent).not.toHaveBeenCalled();
+    const buttons = alertSpy.mock.calls[0][2] as { text: string; onPress?: () => void }[];
+    await act(async () => { buttons.find((b) => b.text === 'Remove')?.onPress?.(); });
+    expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
+    expect(reverseLoggedEvent).toHaveBeenCalledWith('e1', { purgePhotos: true });
+  });
+
+  it('Share to Culprit: a link on the confirmed log is named beside its photo, in one sentence', async () => {
+    mockUndoLinkCounts.mockResolvedValue({ videos: 0, links: 1 });
+    const { getByLabelText } = showAndRender({ hasAttachment: true });
+    await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });
+    expect(alertSpy.mock.calls[0][1]).toBe('The photo you attached and its link go with it.');
+  });
+
+  it('a log with none still removes on the one tap, after asking', async () => {
+    const { getByLabelText } = showAndRender();
+    await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });
+    expect(mockUndoLinkCounts).toHaveBeenCalledWith('e1');
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('a count that could not be read asks, hedged, rather than removing in one tap', async () => {
+    mockUndoLinkCounts.mockResolvedValue(null);
+    const { getByLabelText } = showAndRender();
+    await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });
+    expect(alertSpy.mock.calls[0][1]).toBe('Any videos or links on it go with it.');
+    expect(reverseLoggedEvent).not.toHaveBeenCalled();
+  });
+
+  it('a second tap while the count is out raises one dialog, and removes nothing', async () => {
+    let answer: (v: { videos: number; links: number }) => void = () => {};
+    mockUndoLinkCounts.mockImplementation(() => new Promise((r) => { answer = r; }));
+    const { getByLabelText } = showAndRender();
+    await act(async () => {
+      fireEvent.press(getByLabelText(UNDO_LABEL));
+      fireEvent.press(getByLabelText(UNDO_LABEL));
+    });
+    expect(mockUndoLinkCounts).toHaveBeenCalledTimes(1);
+    await act(async () => { answer({ videos: 0, links: 1 }); });
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(reverseLoggedEvent).not.toHaveBeenCalled();
+  });
+
+  it('a beat replaced during the read asks nothing and removes nothing', async () => {
+    let answer: (v: { videos: number; links: number }) => void = () => {};
+    mockUndoLinkCounts.mockImplementation(() => new Promise((r) => { answer = r; }));
+    const { getByLabelText } = showAndRender();
+    await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });
+    act(() => {
+      useMomentStore.getState().showSheetBeat({ tone: 'calm', eventId: 'e2', occurredAt: '2026-09-14T18:00:00.000Z' });
+    });
+    await act(async () => { answer({ videos: 0, links: 1 }); });
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(reverseLoggedEvent).not.toHaveBeenCalled();
+  });
+
+  it('holds the beat open while the count is read, even past its dwell', async () => {
+    jest.useFakeTimers();
+    try {
+      let answer: (v: { videos: number; links: number }) => void = () => {};
+      mockUndoLinkCounts.mockImplementation(() => new Promise((r) => { answer = r; }));
+      const onDone = jest.fn();
+      const { getByLabelText } = showAndRender({}, { onDone });
+      const undoControl = getByLabelText(UNDO_LABEL);
+      fireEvent(undoControl, 'touchStart');
+      await act(async () => { fireEvent.press(undoControl); });
+      // The finger lifts while the read is out: the release must not hand the clock back.
+      fireEvent(undoControl, 'touchEnd');
+      act(() => { jest.advanceTimersByTime(SHEET_BEAT_DWELL_MS * 3); });
+      expect(onDone).not.toHaveBeenCalled();
+      await act(async () => { answer({ videos: 0, links: 1 }); });
+      const buttons = alertSpy.mock.calls[0][2] as { text: string; onPress?: () => void }[];
+      await act(async () => { buttons.find((b) => b.text === 'Remove')?.onPress?.(); });
+      expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
 describe('the dwell — the register owns the clock, the beat only reports the end', () => {
   it('does not end the beat before the register has TAKEN it', () => {
     // The `armed` latch, and the only case that exercises it. The dismissal watcher
