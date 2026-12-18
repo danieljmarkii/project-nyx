@@ -24,9 +24,9 @@ const FAMILIES: { prefix: RegExp; unit: (v: Token) => string }[] = [
   { prefix: /^color/, unit: (v) => String(v) },
   { prefix: /^font(Body|Display)/, unit: (v) => `'${v}'` },
   { prefix: /^(fontWeight|weight)/, unit: (v) => String(v) },
-  { prefix: /^(text|lineHeight|space|radius|tracking|hitTarget|railWidth|layout)/, unit: (v) => `${v}px` },
+  { prefix: /^(text|lineHeight|space|radius|tracking|hitTarget|railWidth|layout|icon)/, unit: (v) => `${v}px` },
   { prefix: /^duration/, unit: (v) => `${v}ms` },
-  { prefix: /^(opacity|easing)/, unit: (v) => String(v) },
+  { prefix: /^(opacity|easing|fontScale)/, unit: (v) => String(v) },
 ];
 
 function cssValue(key: string, value: Token): string {
@@ -48,12 +48,15 @@ function rgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+// The tokens read from outside theme.ts (scripts/mockup-theme/appTokens.ts, CUL-3235) go in
+// the same :root under the same families, each with its source on the line above.
 // A named text style (constants/theme.ts `textStyles`) is a class, not a property, so a
 // frame tags `class="textStyle-body"` with the same name the build passes as ThemedText's `variant`.
 export function themeCss(
   theme: Record<string, Token>,
   shadows: Record<string, Shadow>,
   textStyles: Record<string, TextStyle> = {},
+  appTokens: { key: string; value: Token; source: string }[] = [],
 ): string {
   const lines = [
     '/* GENERATED from constants/theme.ts by scripts/mockup-theme/emit.ts. Do not edit.',
@@ -64,6 +67,10 @@ export function themeCss(
     ...Object.entries(shadows).map(([key, s]) => {
       const { width, height } = s.shadowOffset;
       return `  --shadow-${key}: ${width}px ${height}px ${s.shadowRadius}px ${rgba(s.shadowColor, s.shadowOpacity)};`;
+    }),
+    ...appTokens.flatMap((t) => {
+      if (t.key in theme) throw new Error(`themeCss: app token --${t.key} shadows theme.${t.key}`);
+      return [`  /* ${t.source} */`, `  --${t.key}: ${cssValue(t.key, t.value)};`];
     }),
     '}',
     ...Object.entries(textStyles).map(

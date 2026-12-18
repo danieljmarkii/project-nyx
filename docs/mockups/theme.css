@@ -147,6 +147,20 @@
   --shadow-lg: 0px 4px 18px rgba(0, 0, 0, 0.14);
   --shadow-card: 0px 2px 10px rgba(0, 0, 0, 0.06);
   --shadow-fab: 0px 2px 4px rgba(0, 0, 0, 0.2);
+  /* scripts/mockup-theme/appTokens.ts, no app constant: lucide size={14}: checks, small chevrons, trend arrows */
+  --iconSmall: 14px;
+  /* components/dayRow/SpineNodeRow.tsx LINK_GLYPH_SIZE */
+  --iconInline: 16px;
+  /* lib/headerName.ts HEADER_CHEVRON_SIZE */
+  --iconChevron: 18px;
+  /* components/ui/PrimaryButton.tsx BUTTON_ICON_SIZE */
+  --iconButton: 20px;
+  /* components/nav/NyxTabBar.tsx GLYPH_SIZE */
+  --iconTab: 22px;
+  /* components/motion/RisingSheet.tsx styles.scrim = theme.colorScrim */
+  --colorSheetDim: rgba(10, 10, 10, 0.35);
+  /* node_modules/react-native/React/Base/RCTUtils.mm RCTFontSizeMultiplier, AX5 */
+  --fontScaleLargest: 3.571;
 }
 .textStyle-micro { font-size: 9px; font-weight: 600; line-height: 12px; }
 .textStyle-label { font-size: 11px; font-weight: 500; line-height: 16px; }
