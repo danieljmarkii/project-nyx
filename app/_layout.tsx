@@ -143,7 +143,15 @@ function RootLayoutTree() {
     hydrateBetaOptIns().catch(() => {});
   }, []);
   useEffect(() => {
-    if (appActive && !prevActive.current) refreshAppConfig().catch(() => {});
+    if (appActive && !prevActive.current) {
+      refreshAppConfig().catch(() => {});
+      // CUL-3253: the app came back with nobody signed in (the Landing after a sign-out), so a
+      // share that landed as that sign-out wiped has no account to go to; it goes now, not at the
+      // next cold start. Only once the session decision is made: a restore still under way is
+      // not "no session".
+      const auth = useAuthStore.getState();
+      if (!auth.isLoading && !auth.session) clearSharedLinkWithoutSession();
+    }
     prevActive.current = appActive;
   }, [appActive]);
 

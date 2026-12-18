@@ -297,6 +297,8 @@ describe('withShareExtension', () => {
     expect(afterWrite).toMatch(reread);
     // …and it runs before Culprit is opened.
     expect(afterWrite.search(reread)).toBeLessThan(afterWrite.indexOf('openContainingApp(url)'));
+    // A write that fails into a wiped folder, with the token gone, is the signed-out refusal.
+    expect(afterWrite).toMatch(/if readBindingToken\(dir\) == nil \{\s*say\(Words\.signInTitle, Words\.signInBody\)/);
     // An empty token is no token (the wipe blanks it first, CUL-3254).
     expect(swift).toContain('let token = json["token"] as? String, !token.isEmpty');
   });

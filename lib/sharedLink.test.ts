@@ -7,6 +7,12 @@ const mockFiles = new Map<string, string>();
 let mockUuid = 0;
 /** How many folder deletes fail before one succeeds (CUL-3254: a wipe that half fails). */
 let mockDirDeleteFailures = 0;
+/** How many writes to the App Group token fail (a blank that itself fails). */
+let mockTokenWriteFailures = 0;
+/** Folders deleted and not since created: a write into one fails, as on the phone. */
+const mockDeletedDirs = new Set<string>();
+/** The App Group token file's content at each folder delete attempt, to pin the order. */
+const mockTokenAtDelete: (string | undefined)[] = [];
 
 function mockPathOf(parts: unknown[]): string {
   return parts.map((p) => (typeof p === 'string' ? p : (p as { uri: string }).uri)).join('/');
@@ -20,13 +26,15 @@ jest.mock('expo-file-system', () => {
       for (const k of mockFiles.keys()) if (k.startsWith(`${this.uri}/`)) return true;
       return false;
     }
-    create(): void { /* folders are implied by their files */ }
+    create(): void { mockDeletedDirs.delete(this.uri); }
     delete(): void {
+      mockTokenAtDelete.push(mockFiles.get(`${this.uri}/binding.json`));
       if (mockDirDeleteFailures > 0) {
         mockDirDeleteFailures -= 1;
         throw new Error('EBUSY');
       }
       for (const k of [...mockFiles.keys()]) if (k.startsWith(`${this.uri}/`)) mockFiles.delete(k);
+      mockDeletedDirs.add(this.uri);
     }
   }
   class File {
@@ -38,7 +46,14 @@ jest.mock('expo-file-system', () => {
       if (t === undefined) throw new Error('missing');
       return t;
     }
-    write(text: string): void { mockFiles.set(this.uri, text); }
+    write(text: string): void {
+      if (mockDeletedDirs.has(this.uri.slice(0, this.uri.lastIndexOf('/')))) throw new Error('ENOENT');
+      if (this.uri.endsWith('/share/binding.json') && mockTokenWriteFailures > 0) {
+        mockTokenWriteFailures -= 1;
+        throw new Error('EIO');
+      }
+      mockFiles.set(this.uri, text);
+    }
     delete(): void { mockFiles.delete(this.uri); }
   }
   return { Directory, File, Paths: { document: { uri: 'sandbox' } } };
@@ -79,21 +94,23 @@ function extensionReadsToken(): string | null {
 }
 
 /**
- * What the extension does: read the App Group token, stamp it on the record, read the token
- * again and remove the record if it went (CUL-3253). `between` runs where a sign-out's wipe can
- * land: after the token read, before the write. `rereads: false` is PR-11's extension, which
- * wrote and left.
+ * What the extension does: read the App Group token, stamp it on the record (never recreating
+ * a wiped folder, so that write fails), read the token again and remove the record if it went
+ * (CUL-3253). `between` runs where a sign-out's wipe can land: after the token read, before the
+ * write. `legacy: true` is PR-11's extension, which recreated the folder, wrote and left.
  */
 function extensionShares(
   address: string,
   at: number = NOW,
-  opts: { between?: () => void; rereads?: boolean } = {},
+  opts: { between?: () => void; legacy?: boolean } = {},
 ): boolean {
   const token = extensionReadsToken();
   if (!token) return false; // "Open Culprit first", nothing written
   opts.between?.();
+  if (opts.legacy) mockDeletedDirs.delete('group/share'); // createDirectory
+  else if (mockDeletedDirs.has('group/share')) return false; // the write fails: "Open Culprit first"
   mockFiles.set(GROUP_LINK, JSON.stringify({ v: 1, token, address, at }));
-  if (opts.rereads !== false && extensionReadsToken() !== token) {
+  if (!opts.legacy && extensionReadsToken() !== token) {
     mockFiles.delete(GROUP_LINK); // "Open Culprit first"
     return false;
   }
@@ -104,6 +121,9 @@ beforeEach(() => {
   mockFiles.clear();
   mockUuid = 0;
   mockDirDeleteFailures = 0;
+  mockTokenWriteFailures = 0;
+  mockDeletedDirs.clear();
+  mockTokenAtDelete.length = 0;
   mockContainer = { uri: 'group' };
 });
 
@@ -275,10 +295,25 @@ describe('the sign-out wipe', () => {
     expect(() => clearSharedLinkData()).not.toThrow();
     expect(mockFiles.has(GROUP_LINK)).toBe(false);
     expect(mockFiles.has(SANDBOX_BINDING)).toBe(false);
-    // The token file is still there, blank: the extension reads it as none.
-    expect(JSON.parse(mockFiles.get(GROUP_BINDING)!)).toEqual({ v: 1, token: '' });
+    expect(extensionReadsToken()).toBeNull();
     expect(extensionShares(DRIVE)).toBe(false);
     expect(mockFiles.has(GROUP_LINK)).toBe(false);
+  });
+
+  it('blanks the token before the first folder delete, so a wipe cut short still refuses', () => {
+    ensureShareBinding('user-a');
+    clearSharedLinkData();
+    expect(mockTokenAtDelete.length).toBeGreaterThan(0);
+    expect(JSON.parse(mockTokenAtDelete[0]!)).toEqual({ v: 1, token: '' });
+  });
+
+  it('a blank that fails and a folder that will not go still leave the extension no token', () => {
+    ensureShareBinding('user-a');
+    mockTokenWriteFailures = 1;
+    mockDirDeleteFailures = 2;
+    expect(() => clearSharedLinkData()).not.toThrow();
+    expect(extensionReadsToken()).toBeNull();
+    expect(extensionShares(DRIVE)).toBe(false);
   });
 
   it('the next account after a half-failed wipe gets a fresh token, never the blank one', () => {
@@ -293,16 +328,35 @@ describe('the sign-out wipe', () => {
 });
 
 describe('a share that lands as the sign-out wipes (CUL-3253)', () => {
-  it('the extension reads the token again and removes its record when the wipe came between', () => {
+  it('the extension never writes into a folder the wipe removed', () => {
     ensureShareBinding('user-a');
     expect(extensionShares(DRIVE, NOW, { between: () => clearSharedLinkData() })).toBe(false);
     expect(mockFiles.has(GROUP_LINK)).toBe(false);
   });
 
+  it('the extension reads the token again and removes its record when a wipe that kept the folder came between', () => {
+    ensureShareBinding('user-a');
+    mockDirDeleteFailures = 2;
+    // The folder outlives the wipe, so the write lands; the re-read finds no token.
+    expect(extensionShares(DRIVE, NOW, { between: () => clearSharedLinkData() })).toBe(false);
+    expect(mockFiles.has(GROUP_LINK)).toBe(false);
+  });
+
+  it('the extension reads the token again and removes its record when another account signed in between', () => {
+    ensureShareBinding('user-a');
+    const between = (): void => {
+      clearSharedLinkData();
+      ensureShareBinding('user-b');
+    };
+    expect(extensionShares(DRIVE, NOW, { between })).toBe(false);
+    expect(mockFiles.has(GROUP_LINK)).toBe(false);
+  });
+
   it('a record that outlived the wipe anyway is deleted the next time the app opens with no session', () => {
     ensureShareBinding('user-a');
-    // PR-11's extension, or a wipe landing after the re-read: the record outlives the wipe.
-    extensionShares(DRIVE, NOW, { between: () => clearSharedLinkData(), rereads: false });
+    // PR-11's extension (it recreated the folder and never read the token again), or a wipe
+    // landing after the re-read: the record outlives the wipe.
+    extensionShares(DRIVE, NOW, { between: () => clearSharedLinkData(), legacy: true });
     expect(mockFiles.has(GROUP_LINK)).toBe(true);
     clearSharedLinkWithoutSession();
     expect(mockFiles.has(GROUP_LINK)).toBe(false);
@@ -317,7 +371,7 @@ describe('a share that lands as the sign-out wipes (CUL-3253)', () => {
     expect(mockFiles.has(GROUP_LINK)).toBe(false);
   });
 
-  it('runs on the cold start that found no stored session, and only there', () => {
+  it('runs on the cold start that found no stored session, and on a return with none', () => {
     // No render harness covers the root layout's session decision; the wiring is pinned here.
     const { readFileSync } = jest.requireActual<typeof import('fs')>('fs');
     const { join } = jest.requireActual<typeof import('path')>('path');
@@ -326,7 +380,9 @@ describe('a share that lands as the sign-out wipes (CUL-3253)', () => {
     expect(start).toBeGreaterThan(-1);
     const branch = layout.slice(start, layout.indexOf('} else {', start));
     expect(branch).toContain('clearSharedLinkWithoutSession();');
-    expect(layout.match(/clearSharedLinkWithoutSession\(\)/g)).toHaveLength(1);
+    // The foreground return, gated on a settled decision with no session.
+    expect(layout).toContain('if (!auth.isLoading && !auth.session) clearSharedLinkWithoutSession();');
+    expect(layout.match(/clearSharedLinkWithoutSession\(\)/g)).toHaveLength(2);
   });
 
   it('a session-less start with nothing waiting, or no App Group, writes nothing and never throws', () => {

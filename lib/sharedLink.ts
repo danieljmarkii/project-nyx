@@ -270,8 +270,8 @@ function blankGroupToken(dir: Directory): void {
  *
  * CUL-3254: the token is blanked BEFORE the folder goes, so a folder delete that fails still
  * leaves the extension refusing; the delete is tried twice, and if the folder outlives both,
- * the waiting address goes on its own. The sandbox step is separate, so one failing never
- * skips the other.
+ * the waiting address and the token file go on their own. The sandbox step is separate, so
+ * one failing never skips the other.
  */
 export function clearSharedLinkData(): void {
   let dir: Directory | null = null;
@@ -290,7 +290,7 @@ export function clearSharedLinkData(): void {
   }
 }
 
-/** The folder, tried twice; a folder that will not go still loses its waiting address. */
+/** The folder, tried twice; a folder that will not go still loses its address and its token. */
 function deleteShareFolder(dir: Directory): void {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -300,11 +300,15 @@ function deleteShareFolder(dir: Directory): void {
       console.warn('[sharedLink] App Group wipe failed:', e instanceof Error ? e.name : 'unknown');
     }
   }
-  try {
-    const waiting = new File(dir, SHARE_LINK_FILE);
-    if (waiting.exists) waiting.delete();
-  } catch (e) {
-    console.warn('[sharedLink] waiting link wipe failed:', e instanceof Error ? e.name : 'unknown');
+  // The folder stayed: its two files go one by one, the address first. The token file goes too,
+  // so a blank that itself failed still leaves the extension no token to stamp.
+  for (const name of [SHARE_LINK_FILE, SHARE_BINDING_FILE]) {
+    try {
+      const file = new File(dir, name);
+      if (file.exists) file.delete();
+    } catch (e) {
+      console.warn('[sharedLink] share file wipe failed:', e instanceof Error ? e.name : 'unknown');
+    }
   }
 }
 
