@@ -12,7 +12,7 @@ jest.mock('../nav/NyxTabBar', () => ({ TAB_HEIGHT: 80 }));
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { AccessibilityInfo, Animated, Platform, StyleSheet } from 'react-native';
 import { Snackbar } from './Snackbar';
-import { useSnackbarStore } from '../../store/snackbarStore';
+import { bindSnackbarBerth, SNACKBAR_QUEUE_GAP_MS, useSnackbarStore } from '../../store/snackbarStore';
 import { colorRoles, theme } from '../../constants/theme';
 import { COMPLETION_MOTION, EASE } from '../motion/completionMotion';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
@@ -268,6 +268,31 @@ describe('Snackbar — announced to a screen reader (CUL-1709)', () => {
     announce.mockClear();
     act(() => useSnackbarStore.getState().runAction());
     expect(announce).not.toHaveBeenCalled();
+  });
+
+  // CUL-3261: a line that stepped aside for a completion card returns as the SAME payload (its
+  // caller still finds it by identity), and is still a new show: heard again.
+  it('speaks a line again when it returns after a completion card, the same payload revealed again', () => {
+    const cards = { visible: false, incoming: null as unknown, payload: null as unknown };
+    const listeners = new Set<() => void>();
+    const ping = (): void => listeners.forEach((l) => l());
+    bindSnackbarBerth({ getState: () => cards, subscribe: (l) => { listeners.add(l); return () => listeners.delete(l); } });
+    try {
+      const view = render(<Snackbar />);
+      const line = { message: 'Removed from your library', actionLabel: 'Undo', onAction: jest.fn() };
+      act(() => useSnackbarStore.getState().show(line));
+      const first = view.getByText('Removed from your library');
+      act(() => { cards.visible = true; cards.payload = { eventId: 'e1' }; ping(); });
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      act(() => { cards.visible = false; cards.payload = null; ping(); });
+      act(() => jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS));
+      expect(useSnackbarStore.getState().payload).toBe(line);
+      expect(spoken()).toEqual(['Removed from your library', 'Removed from your library']);
+      // A new node, so TalkBack hears the live region again (the card is keyed by the reveal).
+      expect(view.getByText('Removed from your library')).not.toBe(first);
+    } finally {
+      bindSnackbarBerth({ getState: () => ({ visible: false, incoming: null, payload: null }), subscribe: () => () => undefined });
+    }
   });
 
   it('keeps Undo reachable while shown and hides it from a screen reader once gone', () => {

@@ -319,10 +319,15 @@ describe('the bounded attach', () => {
     expect(line()).toBe('other');
     // A second log's card, carrying a call line, rises.
     useMomentStore.setState({ visible: true });
+    // CUL-3261: the ordinary line steps aside for the card too, so nothing is over it.
+    expect(useSnackbarStore.getState().visible).toBe(false);
     await advance(8000 + SNACKBAR_QUEUE_GAP_MS * 4);
     expect(useSnackbarStore.getState().visible).toBe(false);
     useMomentStore.setState({ visible: false });
+    // The displaced line returns first, with its own dwell; the link line follows it.
     await advance(SNACKBAR_QUEUE_GAP_MS);
+    expect(line()).toBe('other');
+    await advance(8000 + SNACKBAR_QUEUE_GAP_MS);
     expect(line()).toMatch(/^Added\./);
     expect(useSnackbarStore.getState().visible).toBe(true);
   });
