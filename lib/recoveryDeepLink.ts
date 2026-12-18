@@ -44,6 +44,8 @@ import {
   loadPersistedRecoveryGate,
 } from '../store/authStore';
 import { readRecoveryRequest, hasLocalProvenance } from './recoveryMarker';
+import { ensureShareBinding } from './sharedLink';
+import { isSignOutWriteFenceUp } from './signOutWriteFence';
 import {
   parseRecoveryLink,
   classifyExchangeOutcome,
@@ -176,6 +178,47 @@ async function runExchangeAndFinalize(code: string): Promise<void> {
     return;
   }
   await failAndReconcile(outcome);
+}
+
+/**
+ * The account a finished reset may bind the share extension to, or `null` (CUL-3263). Never
+ * while the gate is armed: an armed gate is a reset under way, and the form is the only screen
+ * it may show. Only the user the reset was pinned to, and only when the store holds that same
+ * user's session. Never while a sign-out's wipe is running, since a token written then would
+ * outlive it (the listener's own fence, CUL-3195). Every `null` leaves the extension saying
+ * "Open Culprit first", which saves nothing.
+ */
+export function shareBindingAfterRecovery(args: {
+  recoveryInProgress: boolean;
+  recoveryUserId: string | null;
+  sessionUserId: string | null;
+  fenceUp: boolean;
+}): string | null {
+  if (args.recoveryInProgress || args.fenceUp) return null;
+  if (!args.recoveryUserId || args.sessionUserId !== args.recoveryUserId) return null;
+  return args.recoveryUserId;
+}
+
+/**
+ * Finish a reset whose new password has been written: release the gate, then bind Share to
+ * Culprit to the adopted account (CUL-3263). The root listener binds only on an emission it
+ * adopts with the gate released, and none follows a reset: the exchange's PASSWORD_RECOVERY
+ * and the save's USER_UPDATED both land while the gate is armed. Without this the extension
+ * says "Open Culprit first" until the next TOKEN_REFRESHED. The escape and every failure
+ * release the gate through other paths and never bind.
+ */
+export async function completeRecovery(): Promise<void> {
+  // The pin is read before the release, which clears it.
+  const recoveryUserId = useAuthStore.getState().recoveryUserId;
+  await releaseRecoveryGate();
+  const st = useAuthStore.getState();
+  const userId = shareBindingAfterRecovery({
+    recoveryInProgress: st.recoveryInProgress,
+    recoveryUserId,
+    sessionUserId: st.session?.user.id ?? null,
+    fenceUp: isSignOutWriteFenceUp(),
+  });
+  if (userId) ensureShareBinding(userId);
 }
 
 /**
