@@ -152,7 +152,7 @@ export function TrialHeadsUpLine({ eventId, petId, petName, mealFoodIds, reveal,
   }
 
   return (
-    <View ref={panelRef} collapsable={false} style={styles.panel}>
+    <View ref={panelRef} collapsable={false} style={styles.panel} testID="trial-heads-up-line">
       <View style={styles.textBlock} accessibilityRole="summary" accessibilityLabel={label}>
         {copy.eyebrow ? <ThemedText style={styles.eyebrow}>{copy.eyebrow}</ThemedText> : null}
         <ThemedText style={styles.headline}>{copy.headline}</ThemedText>
