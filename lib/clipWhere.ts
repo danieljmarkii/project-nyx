@@ -46,8 +46,25 @@ export function clipPlaceOf(
 ): ClipPlace {
   if (files.video) return { kind: 'here' };
   if (row.local_uri !== null) return { kind: 'gone' };
-  if (row.holder_id !== null && thisHolderId !== null && row.holder_id === thisHolderId) return { kind: 'gone' };
-  return { kind: 'elsewhere', holderOther: row.holder_id !== null };
+  const mine = thisHolderId ?? lastReadHolderId();
+  if (row.holder_id !== null && mine && row.holder_id === mine) return { kind: 'gone' };
+  // CUL-3232: a holder is "another install" only once this install's own id is KNOWN. Before
+  // the keychain read lands (a card's first frame) or when it cannot be read, a named holder may
+  // be this phone's own, so the line claims no particular phone.
+  return { kind: 'elsewhere', holderOther: row.holder_id !== null && mine !== undefined };
+}
+
+/** The last answer the keychain gave for the signed-in account, this run; undefined when none. */
+let lastRead: { userId: string; id: string | null } | null = null;
+
+function lastReadHolderId(): string | null | undefined {
+  const userId = useAuthStore.getState().session?.user?.id;
+  return userId && lastRead?.userId === userId ? lastRead.id : undefined;
+}
+
+/** Tests only: a new launch, where the keychain has not been read. */
+export function __resetClipWhereForTests(): void {
+  lastRead = null;
 }
 
 /**
@@ -58,7 +75,8 @@ export async function readThisHolderId(): Promise<string | null> {
   const userId = useAuthStore.getState().session?.user?.id;
   if (!userId) return null;
   try {
-    const { id } = await existingHolderIdFor(userId);
+    const { readable, id } = await existingHolderIdFor(userId);
+    if (readable) lastRead = { userId, id };
     return id;
   } catch {
     return null;

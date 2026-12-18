@@ -32,6 +32,7 @@ import {
 import {
   confirmClipLossForNextSignOut, flushForSignOut, unsentSignOutWarning, withdrawClipLossConfirmation,
 } from '../lib/session';
+import { releaseClipHoldsBeforeSignOut, withdrawClipHoldRelease } from '../lib/phoneClips';
 import { usePetStore } from '../store/petStore';
 import { useAuthStore } from '../store/authStore';
 import { useBetaShelf } from '../hooks/useBetaShelf';
@@ -144,7 +145,7 @@ export default function SettingsScreen() {
   // mirroring DeleteAccountSheet, or a rejection inside an async Alert handler is
   // unhandled and the owner gets no feedback. SIGNED_OUT (app/_layout.tsx) runs the
   // FR-9 local wipe + routes away.
-  async function doSignOut() {
+  async function doSignOut(clipsConfirmed: boolean) {
     try {
       // B-280 FR-20 (§7.2.4): mark this as a DELIBERATE sign-out so the SIGNED_OUT
       // handler routes it to the Landing WITHOUT the "you were signed out" banner —
@@ -152,11 +153,15 @@ export default function SettingsScreen() {
       // if the sign-out never happens, so a stale marker can't suppress a later
       // genuine eviction banner.
       useAuthStore.getState().setDeliberateSignOut(true);
+      // CUL-3232: a sign-out that purges the clips first lets go of this install's holder id on
+      // the server, while the session can still write (best effort; lib/phoneClips.ts).
+      if (clipsConfirmed) await releaseClipHoldsBeforeSignOut();
       const { error } = await supabase.auth.signOut();
       if (error) {
         useAuthStore.getState().setDeliberateSignOut(false);
         useKeepLossStore.getState().consumeAccepted();
         withdrawClipLossConfirmation();
+        withdrawClipHoldRelease();
         console.warn('[Settings] sign out failed:', error.message);
         Alert.alert("Couldn't sign out", 'Check your connection and try again.');
       }
@@ -164,6 +169,7 @@ export default function SettingsScreen() {
       useAuthStore.getState().setDeliberateSignOut(false);
       useKeepLossStore.getState().consumeAccepted();
       withdrawClipLossConfirmation();
+      withdrawClipHoldRelease();
       console.warn('[Settings] sign out threw:', e);
       Alert.alert("Couldn't sign out", 'Check your connection and try again.');
     }
@@ -201,7 +207,7 @@ export default function SettingsScreen() {
           }
           if (!warning) {
             if (counted) confirmClipLossForNextSignOut();
-            await doSignOut();
+            await doSignOut(counted);
             return;
           }
           Alert.alert(warning.title, warning.message, [
@@ -213,7 +219,7 @@ export default function SettingsScreen() {
               onPress: () => {
                 useKeepLossStore.getState().acceptNextSignOut();
                 confirmClipLossForNextSignOut();
-                void doSignOut();
+                void doSignOut(true);
               },
             },
           ]);

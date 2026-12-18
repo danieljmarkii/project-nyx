@@ -451,9 +451,9 @@ describe('a clip this phone cannot play (§5.1, §5.4, T-11)', () => {
   it('another phone’s clip never pretends to play: a tap says where it is in one line', async () => {
     mockRead.mockResolvedValue([clip({ local_uri: null, thumb_local_uri: null, holder_id: THEIRS })]);
     const v = draw();
-    await waitFor(() => expect(v.getByText('Saved on an iPhone, not this one')).toBeTruthy());
+    await waitFor(() => expect(v.getByText('On your other iPhone')).toBeTruthy());
     fireEvent.press(v.getByTestId('link-card-open-c1'));
-    expect(useSnackbarStore.getState().payload?.message).toBe('This video is saved on an iPhone, not this one.');
+    expect(useSnackbarStore.getState().payload?.message).toBe('This video is on your other iPhone.');
     expect(v.UNSAFE_queryAllByType(Modal)).toHaveLength(0);
     expect(mockUseVideoPlayer).not.toHaveBeenCalled();
   });

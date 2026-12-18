@@ -12,14 +12,13 @@ export type ClipPlace = { kind: 'here' } | { kind: 'gone' } | { kind: 'elsewhere
 
 /**
  * C1 (ruled 2026-12-16): *On your other iPhone* only when the row's holder id names a LIVE
- * install other than this one. The data cannot yet prove "live": a sign-out the owner chooses
- * purges this install's files and its holder id, and nothing clears that id on the rows it
- * named, so a one-phone owner who signs back in would be told another iPhone holds clips that
- * are gone (CUL-3232's case). Until a wipe clears it, every marker says the line that claims
- * no particular phone, as the round drew before C1. The logic for the true line is built and
- * tested; switching this on is the PM's, once the clearing lands (PR-14's Parked for you).
+ * install other than this one. Proven since CUL-3232 (ruled (A), 2026-12-18): a sign-out the
+ * owner chooses clears this install's holder id on every row naming it before its purge
+ * (`releaseClipHolds`, lib/phoneClips.ts), and a push that fails keeps this install's id, so
+ * those rows read as this phone's own, gone, never as another iPhone's. The residual is C1's
+ * own: deleting the app clears nothing, and the card offers Remove.
  */
-export const OTHER_IPHONE_PROVEN = false;
+export const OTHER_IPHONE_PROVEN = true;
 
 /** §5.4: the clip's row survived and its file did not. */
 export const CLIP_GONE_LINE = 'This video isn’t on this phone any more.';

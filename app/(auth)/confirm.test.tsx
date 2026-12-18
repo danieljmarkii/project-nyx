@@ -39,6 +39,13 @@ jest.mock('../../lib/session', () => {
     withdrawClipLossConfirmation: jest.fn(),
   };
 });
+// CUL-3232: a sign-out that purges the clips lets go of the holder id first, before signOut.
+const mockOrder: string[] = [];
+const mockRelease = jest.fn(async () => { mockOrder.push('release'); return true; });
+jest.mock('../../lib/phoneClips', () => ({
+  releaseClipHoldsBeforeSignOut: () => mockRelease(),
+  withdrawClipHoldRelease: jest.fn(),
+}));
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return { SafeAreaView: View };
@@ -198,9 +205,14 @@ describe('ConfirmScreen — a session is already live', () => {
     expect(mockSignOut).not.toHaveBeenCalled();
     expect(mockConfirmClipLoss).not.toHaveBeenCalled();
 
+    expect(mockRelease).not.toHaveBeenCalled();
+    mockOrder.length = 0;
+    mockSignOut.mockImplementationOnce(async () => { mockOrder.push('signOut'); return { error: null }; });
     buttons.find((b) => b.text === 'Sign out anyway')!.onPress!();
     await waitFor(() => expect(mockSignOut).toHaveBeenCalled());
     expect(mockConfirmClipLoss).toHaveBeenCalledTimes(1);
+    // CUL-3232: the holder id is cleared while the session can still write.
+    expect(mockOrder).toEqual(['release', 'signOut']);
     alert.mockRestore();
   });
 
@@ -215,6 +227,8 @@ describe('ConfirmScreen — a session is already live', () => {
 
     await waitFor(() => expect(mockSignOut).toHaveBeenCalled());
     expect(mockConfirmClipLoss).not.toHaveBeenCalled();
+    // Held, not purged, so the holder id stays named: its rows re-attach for the same account.
+    expect(mockRelease).not.toHaveBeenCalled();
   });
 
   it('carries a forward action into the app', async () => {

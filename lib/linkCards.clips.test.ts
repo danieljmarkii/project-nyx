@@ -55,9 +55,9 @@ describe('where a clip stands (C1, §5.4)', () => {
 });
 
 describe('the marker’s words (C1, CUL-3232)', () => {
-  it('the shipped line claims no particular phone: nothing clears a purged install’s id yet', () => {
-    expect(OTHER_IPHONE_PROVEN).toBe(false);
-    expect(clipElsewhereLine('iPhone', true)).toBe('Saved on an iPhone, not this one');
+  it('ships proven since a chosen sign-out clears its holder id (CUL-3232): a named other holder says your other iPhone', () => {
+    expect(OTHER_IPHONE_PROVEN).toBe(true);
+    expect(clipElsewhereLine('iPhone', true)).toBe('On your other iPhone');
     expect(clipElsewhereLine('iPhone', false)).toBe('Saved on an iPhone, not this one');
   });
   it('once proven, a named other holder says your other iPhone, and only then', () => {
@@ -93,7 +93,7 @@ describe('the card (§5.1, C4, C5)', () => {
   });
   it('elsewhere: never a length or Play; Rename and Remove video', () => {
     const card = linkCardModel(clip({ local_uri: null, holder_id: THEIRS }), null, NOW, { kind: 'elsewhere', holderOther: true });
-    expect(card).toMatchObject({ kind: 'clip_elsewhere', whereLine: 'Saved on an iPhone, not this one', lengthLine: null });
+    expect(card).toMatchObject({ kind: 'clip_elsewhere', whereLine: 'On your other iPhone', lengthLine: null });
     expect(linkMenuModel(card).rows.map((r) => r.label)).toEqual(['Rename', 'Remove video']);
   });
   it('VoiceOver reads the name, the length, where it lives and the day in full', () => {

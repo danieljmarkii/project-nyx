@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { theme, colorRoles } from '../../constants/theme';
 import { useAuthStore } from '../../store/authStore';
+import { purgeStaleClipHold } from '../../lib/phoneClips';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
 import { CulpritMark } from '../../components/brand/CulpritMark';
 import { NightHeroGround } from '../../components/onboarding/NightHeroGround';
@@ -93,6 +94,14 @@ export default function LandingScreen() {
       router.replace('/(tabs)');
     }
   }, [focused, session, recoveryInProgress]);
+
+  // CUL-3231 instance 5: every launch with no session lands here, so a phone clip hold older
+  // than 30 days (an account deleted on another phone) purges here. Once the cold-start
+  // decision is in, and only when getSession itself reads no session (lib/phoneClips.ts); a
+  // retained session never purges.
+  useEffect(() => {
+    if (!isLoading && !session) void purgeStaleClipHold();
+  }, [isLoading, session]);
 
   // Hold the CTAs while the cold-start decision is pending (isLoading) and once
   // a session exists (redirect in flight) — the login wall must never flash at

@@ -26,7 +26,16 @@ import { useAiConsentStore, loadAiConsent } from '../store/aiConsentStore';
 // test would not catch this screen hard-coding a key again (the CUL-613 lesson:
 // pin the tree the guard was written for).
 
-jest.mock('../lib/supabase', () => ({ supabase: {} }));
+const mockOrder: string[] = [];
+jest.mock('../lib/supabase', () => ({
+  supabase: { auth: { signOut: jest.fn(async () => { mockOrder.push('signOut'); return { error: null }; }) } },
+}));
+// CUL-3232: a sign-out that purges the clips lets go of the holder id first.
+const mockRelease = jest.fn(async () => { mockOrder.push('release'); return true; });
+jest.mock('../lib/phoneClips', () => ({
+  releaseClipHoldsBeforeSignOut: () => mockRelease(),
+  withdrawClipHoldRelease: jest.fn(),
+}));
 jest.mock('expo-router', () => ({
   router: {
     replace: jest.fn(),
@@ -60,9 +69,12 @@ jest.mock('../components/profile/DeleteAccountSheet', () => ({
 }));
 // The sign-out drain machinery pulls the sync/SQLite graph — stubbed; never
 // exercised here (no sign-out interaction in these cases).
+const mockFlush = jest.fn(async () => ({ pendingCount: 0, quarantinedCount: 0, keepCount: 0, clipCount: 0 }));
 jest.mock('../lib/session', () => ({
-  flushForSignOut: jest.fn(),
+  flushForSignOut: () => mockFlush(),
   unsentSignOutWarning: jest.fn(() => null),
+  confirmClipLossForNextSignOut: jest.fn(),
+  withdrawClipLossConfirmation: jest.fn(),
 }));
 // Native version/build reads — constants are all the screen needs.
 jest.mock('../lib/appInfo', () => ({ APP_VERSION: '1.0.0', APP_BUILD: '42', PLATFORM: 'ios' }));
@@ -70,10 +82,12 @@ jest.mock('../store/petStore', () => ({
   usePetStore: (sel: (s: { pets: { id: string; name: string }[] }) => unknown) =>
     sel({ pets: [] }),
 }));
-jest.mock('../store/authStore', () => ({
-  useAuthStore: (sel: (s: { user: { id: string; email: string } }) => unknown) =>
-    sel({ user: { id: 'pm-uid', email: 'pm@example.com' } }),
-}));
+jest.mock('../store/authStore', () => {
+  const useAuthStore = (sel: (s: { user: { id: string; email: string } }) => unknown) =>
+    sel({ user: { id: 'pm-uid', email: 'pm@example.com' } });
+  useAuthStore.getState = () => ({ setDeliberateSignOut: () => undefined });
+  return { useAuthStore };
+});
 
 const gatedToPm = { enabled: false, allowlist: ['pm-uid'] };
 
@@ -267,5 +281,34 @@ describe('Settings — the AI reading row (CUL-1834)', () => {
     useAiConsentStore.getState().setRow('someone-else', { ...row, granted: true });
     const { queryByText } = render(<SettingsScreen />);
     expect(queryByText('On')).toBeNull();
+  });
+});
+
+describe('Settings — sign-out lets go of the clip holder id first (CUL-3232)', () => {
+  it('a counted sign-out clears the holder id, then signs out', async () => {
+    const { Alert } = jest.requireActual<typeof import('react-native')>('react-native');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockOrder.length = 0;
+    const utils = render(<SettingsScreen />);
+    fireEvent.press(utils.getByText('Sign out'));
+    const [, , buttons] = alert.mock.calls[0] as [string, string, { text: string; onPress?: () => Promise<void> }[]];
+    await act(async () => { await buttons.find((b) => b.text === 'Sign out')!.onPress!(); });
+    expect(mockOrder).toEqual(['release', 'signOut']);
+    alert.mockRestore();
+  });
+
+  it('a drain that read no count holds the clips, so the holder id is not cleared', async () => {
+    const { Alert } = jest.requireActual<typeof import('react-native')>('react-native');
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    mockOrder.length = 0;
+    mockFlush.mockRejectedValueOnce(new Error('offline'));
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const utils = render(<SettingsScreen />);
+    fireEvent.press(utils.getByText('Sign out'));
+    const [, , buttons] = alert.mock.calls[0] as [string, string, { text: string; onPress?: () => Promise<void> }[]];
+    await act(async () => { await buttons.find((b) => b.text === 'Sign out')!.onPress!(); });
+    expect(mockOrder).toEqual(['signOut']);
+    warn.mockRestore();
+    alert.mockRestore();
   });
 });

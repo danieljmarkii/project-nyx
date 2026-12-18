@@ -41,6 +41,16 @@ import { LIVE_EVENT_LINK_FROM_SQL, LIVE_EVENT_LINK_SQL } from './liveClips';
 import { currentSignOutEpoch } from './signOutEpoch';
 import { isSignOutWriteFenceUp } from './signOutWriteFence';
 import { CLIPS_DIR } from './transientFiles';
+import { coldStartDecision } from './authRouting';
+
+/**
+ * The Supabase client, required at the call: this module is imported by the card readers
+ * (lib/clipWhere.ts), and a top-level client import would drag the network client into every
+ * surface that only asks where a clip is (the lib/sync.ts pattern).
+ */
+function client(): typeof import('./supabase').supabase {
+  return (require('./supabase') as typeof import('./supabase')).supabase;
+}
 import { uuid } from './utils';
 
 /** The picker's trim caps a clip at this (spec §3.1). */
@@ -49,6 +59,14 @@ export const CLIP_MAX_SECONDS = 60;
 const CLIP_DURATION_SLACK_MS = 500;
 /** Below this much free space the door says so and offers the link door (R-g). */
 export const CLIP_LOW_SPACE_BYTES = 200 * 1024 * 1024;
+/**
+ * A hold older than this purges at a launch with no session (CUL-3231 instance 5, ruled
+ * 2026-12-18): an account deleted on another phone shows up here only as a sign-out nobody
+ * chose, and nothing else would ever end its hold.
+ */
+export const CLIP_HOLD_MAX_MS = 30 * 24 * 60 * 60 * 1000;
+/** How long a chosen sign-out waits for its holder id to clear before going on (CUL-3232). */
+export const CLIP_RELEASE_TIMEOUT_MS = 8000;
 
 const OWNER_FILE = 'owner.json';
 const PART_SUFFIX = '.part';
@@ -114,6 +132,8 @@ interface OwnerRecord {
   userId: string;
   /** True from a sign-out the owner did not choose until this account's links are read back. */
   held: boolean;
+  /** When the hold began (ISO), for the 30-day purge (CUL-3231 instance 5). Held only. */
+  heldAt?: string;
 }
 
 /**
@@ -136,6 +156,7 @@ function readOwner(): { record: OwnerRecord | null; unreadable: boolean } {
       parsed && typeof parsed === 'object'
       && typeof (parsed as OwnerRecord).userId === 'string'
       && typeof (parsed as OwnerRecord).held === 'boolean'
+      && ((parsed as OwnerRecord).heldAt === undefined || typeof (parsed as OwnerRecord).heldAt === 'string')
     ) {
       return { record: parsed as OwnerRecord, unreadable: false };
     }
@@ -240,11 +261,17 @@ function deleteUri(uri: string | null | undefined): void {
 const copying = new Set<string>();
 /** Removed clips inside their in-place Undo window (§7.3): file kept until it lapses. */
 const awaitingUndo = new Set<string>();
+/**
+ * Set by a clearing push that failed, for that account; read once by the purge that follows.
+ * In memory on purpose: it lives exactly from the failed push to the sign-out's wipe.
+ */
+let releaseFailedFor: string | null = null;
 
 /** Tests only: a new launch, where nothing is being copied and no Undo window is open. */
 export function __resetPhoneClipMemoryForTests(): void {
   copying.clear();
   awaitingUndo.clear();
+  releaseFailedFor = null;
 }
 
 // ── The holder id (C1, C7) ──────────────────────────────────────────────────
@@ -567,7 +594,7 @@ export async function purgePhoneClipFiles(): Promise<void> {
   }
 }
 
-export type ClipWipe = { kind: 'purge' } | { kind: 'hold'; userId: string | null };
+export type ClipWipe = { kind: 'purge' } | { kind: 'hold'; userId: string | null; now?: Date };
 
 /**
  * The sign-out wipe's clip step (lib/session.ts). `purge` for a chosen sign-out and an account
@@ -591,7 +618,12 @@ export async function applyClipWipe(wipe: ClipWipe): Promise<void> {
     const holdFor = mismatch ? null : (wipe.userId ?? owner?.userId ?? null);
     if (holdFor) {
       try {
-        writeOwner({ userId: holdFor, held: true });
+        // A second wipe for the same hold keeps the first one's start: the 30 days run from
+        // when the account left, not from the latest SIGNED_OUT about it.
+        const heldAt = owner?.held && owner.userId === holdFor && owner.heldAt
+          ? owner.heldAt
+          : (wipe.now ?? new Date()).toISOString();
+        writeOwner({ userId: holdFor, held: true, heldAt });
         return;
       } catch (e) {
         console.warn('[clips] could not mark the hold, purging:', e instanceof Error ? e.message : e);
@@ -602,10 +634,115 @@ export async function applyClipWipe(wipe: ClipWipe): Promise<void> {
   // A real sign-out purge: nothing of this account is being copied or awaiting an Undo any more.
   copying.clear();
   awaitingUndo.clear();
+  // CUL-3232: a chosen sign-out whose clearing push failed keeps this account's holder id, so
+  // its rows, still naming it on the server, read as "not on this phone any more" here when the
+  // same account signs back in, never as another iPhone's. Consumed: it never carries further.
+  const keep = releaseFailedFor;
+  releaseFailedFor = null;
+  if (keep !== null) {
+    await forgetOtherAccountsHolder(keep);
+    return;
+  }
   try {
     await forgetClipHolder();
   } catch (e) {
     console.warn('[clips] holder id clear failed:', e instanceof Error ? e.message : e);
+  }
+}
+
+// ── Letting go of the holder id before a chosen sign-out (CUL-3232, C1) ─────
+
+/**
+ * Before a sign-out the owner chose purges this phone's clips (ruled 2026-12-18, (A)): clear
+ * this install's holder id on every row that names it, on the server, while the session still
+ * exists. After that no row names an install whose files are gone, so a card may say *On your
+ * other iPhone* only when a live other install holds the clip.
+ *
+ * Best effort. A push that fails (offline) leaves the server rows naming this install, so the
+ * purge then keeps this account's holder id (`releaseFailedFor`): the same account signing back
+ * in reads those rows as this phone's and says the clip is not on this phone any more, the
+ * honest line. Migration 132's guard lets a holder only stay or go to null, so a stale push
+ * landing later can never put one back. Returns whether the server took it. Never throws.
+ */
+export async function releaseClipHolds(userId: string): Promise<boolean> {
+  releaseFailedFor = null;
+  let holder: { readable: boolean; id: string | null };
+  try {
+    holder = await existingHolderIdFor(userId);
+  } catch {
+    holder = { readable: false, id: null };
+  }
+  if (!holder.readable) {
+    // Cannot say which rows are ours, so cannot clear them: keep whatever id is there.
+    releaseFailedFor = userId;
+    return false;
+  }
+  if (holder.id === null) return true; // this install never held a clip for this account
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // A request RN never times out must not hold the sign-out: past the bound it counts as
+    // failed (the id is kept), and a clearing that lands later is still true.
+    const cleared = client().from('event_links').update({ holder_id: null }).eq('holder_id', holder.id);
+    const bound = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timed out')), CLIP_RELEASE_TIMEOUT_MS);
+    });
+    const { error } = await Promise.race([cleared, bound]);
+    if (error) throw new Error(error.message);
+    return true;
+  } catch (e) {
+    console.warn('[clips] could not clear the holder id before sign-out:', e instanceof Error ? e.message : e);
+    releaseFailedFor = userId;
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * The chosen sign-out's call (Settings, the confirm screen's account switch), made only once
+ * the owner passed the clip count and just before `supabase.auth.signOut()`: the signed-in
+ * account's holder id, cleared while its session can still write. Never throws.
+ */
+export async function releaseClipHoldsBeforeSignOut(): Promise<boolean> {
+  let userId: string | null = null;
+  try {
+    const { data } = await client().auth.getSession();
+    userId = data.session?.user.id ?? null;
+  } catch (e) {
+    console.warn('[clips] no session to clear the holder id with:', e instanceof Error ? e.message : e);
+  }
+  if (!userId) return false;
+  return releaseClipHolds(userId);
+}
+
+/** The sign-out that followed a release failed: nothing is purged, so nothing is kept back. */
+export function withdrawClipHoldRelease(): void {
+  releaseFailedFor = null;
+}
+
+/**
+ * CUL-3231 instance 5: at a launch with no session, a hold older than 30 days purges, files,
+ * folder and holder id. Only when the stored session is ABSENT (`to-auth`): a retained one (a
+ * refresh that failed offline) is an account still signed in, whose hold is not stale. A hold
+ * marked before `heldAt` existed starts its clock now. Returns what it did. Never throws.
+ */
+export async function purgeStaleClipHold(now: Date = new Date()): Promise<'purged' | 'kept' | 'none'> {
+  try {
+    const { data, error } = await client().auth.getSession();
+    if (coldStartDecision(data.session, error) !== 'to-auth') return 'none';
+    const { record: owner } = readOwner();
+    if (!owner?.held) return 'none';
+    const started = owner.heldAt ? new Date(owner.heldAt).getTime() : NaN;
+    if (!Number.isFinite(started)) {
+      writeOwner({ ...owner, heldAt: now.toISOString() });
+      return 'kept';
+    }
+    if (now.getTime() - started <= CLIP_HOLD_MAX_MS) return 'kept';
+    await applyClipWipe({ kind: 'purge' });
+    return 'purged';
+  } catch (e) {
+    console.warn('[clips] stale hold check failed:', e instanceof Error ? e.message : e);
+    return 'none';
   }
 }
 

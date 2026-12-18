@@ -30,6 +30,11 @@ jest.mock('react-native-safe-area-context', () => {
   return { SafeAreaView: View };
 });
 
+// CUL-3231 instance 5: the Landing is where a no-session launch asks for a stale clip hold's
+// purge (the rule itself is lib/phoneClips.test.ts's).
+const mockPurgeStaleClipHold = jest.fn(async () => 'none');
+jest.mock('../../lib/phoneClips', () => ({ purgeStaleClipHold: () => mockPurgeStaleClipHold() }));
+
 const mockedPush = router.push as jest.Mock;
 const mockedReplace = router.replace as jest.Mock;
 
@@ -40,6 +45,7 @@ describe('LandingScreen', () => {
   beforeEach(() => {
     mockedPush.mockClear();
     mockedReplace.mockClear();
+    mockPurgeStaleClipHold.mockClear();
     mockFocused = true;
     // The decided signed-out state — what the pre-guard tests always implied.
     useAuthStore.setState({
@@ -57,6 +63,20 @@ describe('LandingScreen', () => {
     expect(getByLabelText('Culprit')).toBeTruthy();
     expect(getByTestId('landing-create-account')).toBeTruthy();
     expect(getByTestId('landing-log-in')).toBeTruthy();
+  });
+
+  it('a decided launch with no session asks for the stale clip hold check, once', () => {
+    render(<LandingScreen />);
+    expect(mockPurgeStaleClipHold).toHaveBeenCalledTimes(1);
+  });
+
+  it('never asks while the cold-start decision is pending, or with a session', () => {
+    useAuthStore.setState({ isLoading: true });
+    const { rerender } = render(<LandingScreen />);
+    expect(mockPurgeStaleClipHold).not.toHaveBeenCalled();
+    act(() => useAuthStore.setState({ isLoading: false, session: liveSession }));
+    rerender(<LandingScreen />);
+    expect(mockPurgeStaleClipHold).not.toHaveBeenCalled();
   });
 
   it('routes "Create account" to the signup path', () => {
