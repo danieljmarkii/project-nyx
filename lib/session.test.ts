@@ -27,7 +27,7 @@ jest.mock('./db', () => ({
 }));
 jest.mock('./appGroup', () => ({ clearWidgetData: jest.fn() }));
 // Links PR-11: Share to Culprit's App Group hand-off, wiped beside the widget data.
-jest.mock('./sharedLink', () => ({ clearSharedLinkData: jest.fn() }));
+jest.mock('./sharedLink', () => ({ clearSharedLinkData: jest.fn(), clearSharedLinkWithoutSession: jest.fn() }));
 jest.mock('./pastedLink', () => ({ takePastedLink: jest.fn() }));
 jest.mock('./logItNow', () => ({ takeLogItNow: jest.fn() }));
 // Links PR-13: the clip folder's own step and its count. Default: no clips on this phone.
@@ -89,7 +89,7 @@ import * as fence from './signOutWriteFence';
 import { isSignOutWriteFenceUp } from './signOutWriteFence';
 import * as transientFiles from './transientFiles';
 import { clearWidgetData } from './appGroup';
-import { clearSharedLinkData } from './sharedLink';
+import { clearSharedLinkData, clearSharedLinkWithoutSession } from './sharedLink';
 import { takePastedLink } from './pastedLink';
 import { takeLogItNow } from './logItNow';
 import { countUnclaimedInbox, ingestCaptureInbox } from './captureInbox';
@@ -142,6 +142,10 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     expect(clearLocalData).toHaveBeenCalled();
     expect(clearWidgetData).toHaveBeenCalled();
     expect(clearSharedLinkData).toHaveBeenCalled();
+    // CUL-3253: the wipe marks the hand-off signed out, after the share folder goes.
+    expect(clearSharedLinkWithoutSession).toHaveBeenCalled();
+    expect((clearSharedLinkWithoutSession as jest.Mock).mock.invocationCallOrder[0])
+      .toBeGreaterThan((clearSharedLinkData as jest.Mock).mock.invocationCallOrder[0]);
     // The in-memory link hand-offs are emptied too (Links PR-11).
     expect(takePastedLink).toHaveBeenCalled();
     expect(takeLogItNow).toHaveBeenCalled();
