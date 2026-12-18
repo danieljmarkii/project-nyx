@@ -630,6 +630,8 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
       expect(revealedIds()).toHaveLength(1);
       // The sheet's exit is still running: the message is scheduled, not up.
       expect(useSnackbarStore.getState().visible).toBe(false);
+      // The clock runs on past the rise while the bar's timer has not fired (a stalled thread).
+      jest.setSystemTime(Date.now() + 5000);
       await act(async () => { recordGrew(); });
       expect(revealedIds()).toHaveLength(2);
       await act(async () => { jest.advanceTimersByTime(1000); });
