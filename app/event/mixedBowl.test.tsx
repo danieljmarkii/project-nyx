@@ -40,8 +40,13 @@ jest.mock('expo-router', () => {
 });
 
 // The platform's measurement is the one edge stubbed (the test renderer never answers
-// `measureInWindow`): the scroll frame, and the heads-up line wholly inside it.
-const mockMeasure = jest.fn((_n: unknown, cb: (r: unknown) => void) => cb({ x: 0, y: 100, width: 390, height: 120 }));
+// `measureInWindow`): the scroll frame (a phone's, under the header), and the heads-up line
+// wholly inside it and clear of the Snackbar's band at its foot (CUL-3266).
+const mockMeasure = jest.fn((n: unknown, cb: (r: unknown) => void) => cb(
+  (n as { props?: { testID?: string } } | null)?.props?.testID === 'trial-heads-up-line'
+    ? { x: 0, y: 100, width: 390, height: 120 }
+    : { x: 0, y: 100, width: 390, height: 744 },
+));
 jest.mock('../../lib/measureNode', () => ({
   measureNodeInWindow: (n: unknown, cb: (r: unknown) => void) => mockMeasure(n, cb),
 }));

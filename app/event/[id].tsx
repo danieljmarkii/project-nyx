@@ -250,7 +250,7 @@ export default function EventDetailScreen() {
     scrollYRef.current = e.nativeEvent.contentOffset.y;
   }, []);
   // `bottomInset` (CUL-3243): how much of the frame's foot something floats over, so the node
-  // is brought clear of it. Zero is the whole frame (the trial heads-up line).
+  // is brought clear of it. Zero is the whole frame.
   const revealInScroll = useCallback((node: ViewInstance, bottomInset = 0) => {
     // Through the shared helper: a node the platform will not measure is null, never a hang.
     const rectOf = (n: ViewInstance | null) => new Promise<{ top: number; bottom: number } | null>((done) =>
@@ -1196,7 +1196,11 @@ export default function EventDetailScreen() {
               petId={event.pet_id}
               petName={eventPetName}
               mealFoodIds={mealFoodIds}
-              reveal={revealInScroll}
+              // Clear of the Snackbar's band, always (CUL-3266): a message raised elsewhere
+              // can still be in its dwell when the record opens, or rise during the settle,
+              // and a line under it is not seen. The ledger spends only on a line wholly
+              // above the band; one that cannot clear it stays unspent (the loud way).
+              reveal={revealAboveBand}
               // A remote photo still resolving would land above the line and push it
               // down after it was measured (adversarial pass 2); the viewer covers it.
               revealReady={(!attachment || photoUri !== null) && !photoViewerVisible}
