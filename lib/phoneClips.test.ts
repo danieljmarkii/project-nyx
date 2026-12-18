@@ -1392,6 +1392,43 @@ describe('a folder with no readable marker keeps what it can prove is this accou
     });
   }
 
+  // The proof's half only: the settle is stopped once the folder is re-marked, because the
+  // re-point step after it loses this thumbnail on its own, marker or no marker (filed apart).
+  it('the proof keeps our thumbnail left under the old id by a restore whose move failed: the live row names it', async () => {
+    const id = await save();
+    const held = await removePhoneClip(id);
+    mockFs.failMove = /\.jpg$/; // the video moves to the new id, the thumbnail does not
+    const newId = await restoreRemovedPhoneClip(id, held!);
+    mockFs.failMove = null;
+    expect(row(newId)).toMatchObject({ thumb_local_uri: `${CLIPS}/${id}.jpg` });
+    breakMarker.missing();
+    await settlePhoneClips('user-a', true, () => mockFs.files.has(MARKER));
+    expect(JSON.parse(mockFs.files.get(MARKER)!).held).toBe(true);
+    expect(clipFiles()).toContain(`${CLIPS}/${newId}.mp4`);
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.jpg`);
+  });
+
+  it('a re-mark the disk takes and loses re-proves once, then stops: no loop', async () => {
+    const id = await save();
+    breakMarker.missing();
+    const realSet = mockFs.files.set.bind(mockFs.files);
+    let remarks = 0;
+    mockFs.files.set = (k: string, v: string) => {
+      if (k !== MARKER) return realSet(k, v);
+      remarks += 1; // swallowed: the marker still reads missing
+      if (remarks > 5) throw new Error('disk full'); // a loop ends here, failing the count below
+      return mockFs.files;
+    };
+    try {
+      await settlePhoneClips('user-a', true);
+    } finally {
+      mockFs.files.set = realSet;
+    }
+    expect(remarks).toBe(2);
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    expect(mockFs.files.has(MARKER)).toBe(false);
+  });
+
   it('instance 3: a missing marker beside our clips is proven at once, not purged: the clips stay and the folder is ours again', async () => {
     const id = await save();
     breakMarker.missing();

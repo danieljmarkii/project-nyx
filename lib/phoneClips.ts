@@ -834,21 +834,28 @@ async function proveMarkerlessFolder(
   if (!holder.id) return 'purge';
   // A live row of this account's install naming the file proves it too: a restore whose
   // rename failed keeps the old file name and moves its sidecar to the new id.
+  // Its thumbnail too, by name: a restore whose thumbnail move failed leaves the frame under the
+  // old id, named by the new row (the sweep keeps it by the same rule).
   const named = new Set<string>();
-  const live = await getDb().getAllAsync<{ id: string; local_uri: string | null }>(
-    `SELECT id, local_uri FROM event_links WHERE source = 'device' AND holder_id = ? AND deleted_at IS NULL`,
+  const live = await getDb().getAllAsync<{ id: string; local_uri: string | null; thumb_local_uri: string | null }>(
+    `SELECT id, local_uri, thumb_local_uri FROM event_links
+      WHERE source = 'device' AND holder_id = ? AND deleted_at IS NULL`,
     [holder.id],
   );
   for (const r of live) {
     named.add(`${r.id}.mp4`);
-    if (r.local_uri) named.add(r.local_uri.slice(r.local_uri.lastIndexOf('/') + 1));
+    for (const uri of [r.local_uri, r.thumb_local_uri]) {
+      if (uri) named.add(uri.slice(uri.lastIndexOf('/') + 1));
+    }
   }
+  // This launch's own work in flight: a copy (its part file included) or an Undo window.
+  const inFlight = (id: string) => copying.has(id) || awaitingUndo.has(id);
   const proven: string[] = [];
   const disproven: string[] = [];
   const unknown: string[] = [];
   for (const f of files) {
     if (!f.video || f.part) continue;
-    if (copying.has(f.id) || awaitingUndo.has(f.id) || named.has(f.file.name)) {
+    if (inFlight(f.id) || named.has(f.file.name)) {
       proven.push(f.id);
       continue;
     }
@@ -859,24 +866,28 @@ async function proveMarkerlessFolder(
   }
   // False when a sign-out overtook the settle, or a file would not go: the folder is then left
   // unmarked for the next settle, never re-marked with an unproven file still in it.
-  const drop = (ids: string[]): boolean => {
-    const gone = new Set(ids);
+  const dropFiles = (doomed: typeof files): boolean => {
     let all = true;
-    for (const f of files) {
-      if (!gone.has(f.id)) continue;
+    for (const f of doomed) {
       if (stale()) return false;
       deleteQuietly(f.file);
       if (f.file.exists) all = false;
     }
     return all;
   };
+  const drop = (ids: string[]): boolean => {
+    const gone = new Set(ids);
+    return dropFiles(files.filter((f) => gone.has(f.id)));
+  };
   if (!drop(disproven)) return 'wait';
   if (unknown.length > 0 && !linksPulled) return 'wait';
   if (proven.length === 0) return 'purge';
   // Every file that is not a proven clip's goes before the re-mark: the unknown videos, and any
-  // thumbnail, sidecar or part with no proven video beside it, which can prove nothing.
+  // thumbnail, sidecar or part with no proven video beside it, which can prove nothing. A file
+  // a live row of ours names, or this launch's work in flight, is a proven clip's.
   const keep = new Set(proven);
-  if (!drop(files.filter((f) => !keep.has(f.id)).map((f) => f.id)) || stale()) return 'wait';
+  const ownedBy = (f: (typeof files)[number]) => keep.has(f.id) || inFlight(f.id) || named.has(f.file.name);
+  if (!dropFiles(files.filter((f) => !ownedBy(f))) || stale()) return 'wait';
   try {
     writeOwner({ userId, held: true, heldAt: new Date().toISOString() });
   } catch (e) {
