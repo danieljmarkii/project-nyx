@@ -39,3 +39,18 @@ export async function readRemovableLinkCounts(eventId: string): Promise<Removabl
   );
   return linkCountsFromRows(rows);
 }
+
+/**
+ * The same count for an Undo at its tap (CUL-3256): the card's named Undo and the sheet's beat.
+ * A link can land on a just-written log while its Undo is up (Log it now, Share to Culprit), so
+ * the record is asked, never assumed empty. A failed read is null, which the gate says hedged
+ * (*any videos or links on it*), never as nothing (C-12).
+ */
+export async function readUndoLinkCounts(eventId: string): Promise<RemovableLinkCounts | null> {
+  try {
+    return await readRemovableLinkCounts(eventId);
+  } catch (e) {
+    console.error('[undo] link count read failed:', e);
+    return null;
+  }
+}

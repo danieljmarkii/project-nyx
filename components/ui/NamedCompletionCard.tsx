@@ -20,6 +20,7 @@ import {
   HITSLOP_ACTION_LEFT, HITSLOP_ACTION_RIGHT, ACTION_PAIR_GAP,
 } from '../../lib/completionCard';
 import { sourceAfterPointEdit } from '../../lib/eventTimeEdit';
+import { readUndoLinkCounts } from '../../lib/removeLinkCounts';
 import { ThemedText } from './ThemedText';
 import { useTransientSeat } from './transientSeat';
 import { COMPLETION_GROUND, CompletionMark } from './CompletionMark';
@@ -181,6 +182,8 @@ export function NamedCompletionCard() {
   if (upId !== null && revealedAt.current.id !== upId) revealedAt.current = { id: upId, at: Date.now() };
   const [laid, setLaid] = useState<{ id: string | null; floorLine: unknown }>({ id: null, floorLine: null });
   const pendingSettle = useRef(false);
+  // An Undo tap whose link count is still being read (CUL-3256): see handleUndo.
+  const undoReading = useRef(false);
   const liveFloor = namedNow?.floorLine ?? null;
   useEffect(() => {
     if (!namedNow) return;
@@ -327,6 +330,8 @@ export function NamedCompletionCard() {
     // Narrowed, not asserted: `hasAttachment` is a NamedPayload field, and this
     // control only ever renders over one. Same guard shape as handleSaveTime.
     if (!payload || payload.kind !== 'named') return;
+    // A second tap while the count below is being read raises nothing a second time.
+    if (undoReading.current) return;
 
     // ── THE ATTACHMENT GATE (CUL-645, widened by CUL-869) ─────────────────────
     // Undo is one tap because the tap IS the destructive confirm (§5.6), and that
@@ -335,18 +340,27 @@ export function NamedCompletionCard() {
     // `lib/completionCard`'s `undoGateCopy` — moved there by CUL-964 when the R2
     // in-sheet beat gained the same gate, because two copies of a safety string are
     // two copies to keep in step.
-    const gate = undoGateCopy(payload);
+    //
+    // CUL-3256: a link can land on this log while the card is up (Log it now writes the
+    // held link after the log's own confirm; Share to Culprit lands on the confirmed log),
+    // so the record is asked at the tap, as both Removes ask it (CUL-3244), and the gate
+    // names it with Remove's own phrase.
+    //
+    // Hold the card open across the read and the dialog. Without this the gate is worse
+    // than no gate: this card never wired the dwell pause (only the chip-bearing meal and
+    // dose cards did), so the 5s runs from the REVEAL and is not reset by the Undo tap —
+    // an owner who taps at 4.5s and reads the dialog for a second is confirming against a
+    // card that has already dismissed. `undo()` then refuses on `!visible`, returns
+    // 'ignored', and the log silently survives a removal the owner explicitly authorised.
+    // runUndo says so if it happens anyway (the pause has a ~20s ceiling by design); this
+    // is what makes it not happen. A bare Undo releases it through runUndo.
+    pauseDwell();
+    undoReading.current = true;
+    const linkCounts = await readUndoLinkCounts(payload.eventId);
+    undoReading.current = false;
+    const gate = undoGateCopy(payload, linkCounts);
 
     if (gate) {
-      // Hold the card open across the dialog. Without this the gate is worse than
-      // no gate: this card never wired the dwell pause (only the chip-bearing meal
-      // and dose cards did), so the 5s runs from the REVEAL and is not reset by the
-      // Undo tap — an owner who taps at 4.5s and reads the dialog for a second is
-      // confirming against a card that has already dismissed. `undo()` then refuses
-      // on `!visible`, returns 'ignored', and the log silently survives a removal
-      // the owner explicitly authorised. runUndo says so if it happens anyway (the
-      // pause has a ~20s ceiling by design); this is what makes it not happen.
-      pauseDwell();
       Alert.alert(
         gate.title,
         gate.body,

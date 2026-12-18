@@ -98,6 +98,14 @@ jest.mock('../lib/fabRecentItems', () => ({
 // CUL-3247 — Log it now: the writers the hand-off reaches, counted. The real lib/logItNow runs.
 const mockAddEventLink = jest.fn().mockResolvedValue('link-1');
 jest.mock('../lib/eventLinks', () => ({ addEventLink: (...a: unknown[]) => mockAddEventLink(...a) }));
+// CUL-3256 — the card's Undo asks the record for its live videos and links at the tap. Here
+// the record is this screen's own writes: the links `addEventLink` was handed for that log.
+jest.mock('../lib/removeLinkCounts', () => ({
+  readUndoLinkCounts: async (eventId: string) => ({
+    videos: 0,
+    links: mockAddEventLink.mock.calls.filter(([arg]) => (arg as { eventId: string }).eventId === eventId).length,
+  }),
+}));
 jest.mock('../lib/linkPreviewRun', () => ({
   startLinkRead: (address: string) => ({ address, epoch: 0, result: new Promise(() => undefined) }),
   applyLinkRead: () => new Promise(() => undefined),
@@ -866,6 +874,27 @@ describe('/log — Log it now: the held link goes on the new log (CUL-3247)', ()
     } finally {
       act(() => { useMomentStore.getState().hide(); });
       jest.useRealTimers();
+    }
+  });
+
+  // CUL-3256 — the link lands on the log while its named card and Undo are up, so the
+  // Undo names it, as Remove would, and removes nothing before the answer.
+  it('the card’s Undo names the link that landed on the log, and asks first', async () => {
+    holdLogItNow({ petId: 'p1', address: DRIVE });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    try {
+      const tree = render(<><LogScreen /><NamedCompletionCard /></>);
+      fireEvent.press(tree.getByText('Log vomit'));
+      await waitFor(() => expect(useMomentStore.getState().visible).toBe(true));
+      expect(mockAddEventLink).toHaveBeenCalledWith({ eventId: 'ev-1', address: DRIVE });
+      await act(async () => { fireEvent.press(tree.getByLabelText('Undo — remove this log')); });
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(alert.mock.calls[0][0]).toBe('Remove this vomit?');
+      expect(alert.mock.calls[0][1]).toBe('Its link goes with it.');
+      expect(mockReverse).not.toHaveBeenCalled();
+    } finally {
+      alert.mockRestore();
+      act(() => { useMomentStore.getState().hide(); });
     }
   });
 

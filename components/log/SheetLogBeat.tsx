@@ -7,6 +7,7 @@ import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 import { useMomentStore, SHEET_BEAT_DWELL_MS } from '../../store/momentStore';
 import { removedNoticeCopy, undoGateCopy, HITSLOP_ACTION_SOLO } from '../../lib/completionCard';
+import { readUndoLinkCounts } from '../../lib/removeLinkCounts';
 import type { MomentTone } from '../../store/momentStore';
 import { FloorRaiseLine } from '../ui/FloorRaiseLine';
 import { ReadOfferLine } from '../ui/ReadOfferLine';
@@ -233,17 +234,29 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
   // (see handleTouchEnd).
   const gateOpen = useRef(false);
 
-  function handleUndo() {
-    const gate = minePayload ? undoGateCopy(minePayload) : null;
-    if (!gate) { void runUndo(false); return; }
-    // Hold the beat open across the dialog. Without this the gate is worse than no
-    // gate: the dwell runs from the reveal and is not reset by the Undo tap, so an
-    // owner who taps late and reads the dialog for a second would be confirming
-    // against a beat that has already dismissed — `undo()` then refuses on `!visible`,
-    // returns 'ignored', and the log silently survives a removal they authorised.
-    // (`pauseDwell` has a ~20s ceiling by design; runUndo says so if it happens anyway.)
+  // A tap whose count read is still out: a second tap in that gap must not raise a second
+  // dialog or run a bare Undo past the first one's read.
+  const undoReading = useRef(false);
+
+  async function handleUndo() {
+    if (!minePayload) { void runUndo(false); return; }
+    if (undoReading.current) return;
+    undoReading.current = true;
+    // Hold the beat open across the read and the dialog. Without this the gate is worse
+    // than no gate: the dwell runs from the reveal and is not reset by the Undo tap, so an
+    // owner who taps late and reads the dialog for a second would be confirming against a
+    // beat that has already dismissed — `undo()` then refuses on `!visible`, returns
+    // 'ignored', and the log silently survives a removal they authorised. (`pauseDwell`
+    // has a ~20s ceiling by design; runUndo says so if it happens anyway.) `gateOpen`
+    // goes up with it so the finger lifting during the read does not resume the clock.
     pauseDwell();
     gateOpen.current = true;
+    // CUL-3256: a link can land on this log while its beat is up (Log it now, Share to
+    // Culprit), so the record is asked at the tap, as both Removes ask it (CUL-3244).
+    const linkCounts = await readUndoLinkCounts(eventId);
+    undoReading.current = false;
+    const gate = undoGateCopy(minePayload, linkCounts);
+    if (!gate) { gateOpen.current = false; void runUndo(false); return; }
     Alert.alert(
       gate.title,
       gate.body,

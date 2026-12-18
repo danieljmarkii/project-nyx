@@ -358,8 +358,17 @@ function removeTitleFor(eventType: string): string {
  */
 export function undoGateCopy(
   record: { hasAttachment?: boolean; hasNote?: boolean; record?: LoggedRecord },
+  // CUL-3256: the log's live videos and links, read by the caller at the Undo tap
+  // (`readRemovableLinkCounts`), because a link can land on a just-written log while its
+  // Undo is up (Log it now, Share to Culprit). Named with Remove's own phrase; null is a
+  // failed read, said hedged; absent or zero reads exactly as before links existed.
+  linkCounts?: RemovableLinkCounts | null,
 ): { title: string; body: string } | null {
-  const clause = takesWithItClause(record);
+  const clause = takesWithItClause({
+    hasAttachment: record.hasAttachment,
+    hasNote: record.hasNote,
+    ...(linkCounts === undefined ? {} : { linkCounts }),
+  });
   if (!clause) return null;
   // The named card's record carries its type label; the sheet's beat carries none, and
   // keeps the generic title rather than guessing one.
@@ -402,7 +411,7 @@ function linksPhrase(counts: RemovableLinkCounts | null): { text: string; plural
 function takesWithItClause(record: {
   hasAttachment?: boolean | null;
   hasNote?: boolean;
-  /** Absent: the caller is not removing a saved log (the Undo gate), so there is nothing to count. */
+  /** Absent: the caller counted nothing, and no phrase is added (the Undo gate before CUL-3256). */
   linkCounts?: RemovableLinkCounts | null;
 }): string | null {
   // null: the photo could not be checked. The confirm then says any photo goes, never

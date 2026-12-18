@@ -457,6 +457,59 @@ describe('undoGateCopy', () => {
     );
   });
 
+  // CUL-3256: a link can land on a just-written log while its Undo is up (Log it now,
+  // Share to Culprit). The caller reads the count at the tap; the gate names it with the
+  // phrase Remove uses (CUL-3244), so the two doors out of one record say the same thing.
+  describe('the log’s live videos and links (CUL-3256)', () => {
+    it('a log with none reads exactly as before: absent or zero is no gate on a bare record', () => {
+      expect(undoGateCopy({}, { videos: 0, links: 0 })).toBeNull();
+      expect(undoGateCopy({ hasAttachment: false, hasNote: false }, { videos: 0, links: 0 })).toBeNull();
+      expect(undoGateCopy({ hasAttachment: true }, { videos: 0, links: 0 }))
+        .toEqual(undoGateCopy({ hasAttachment: true }));
+      expect(undoGateCopy({ hasNote: true }, { videos: 0, links: 0 }))
+        .toEqual(undoGateCopy({ hasNote: true }));
+    });
+
+    it('a lone link on a bare record asks first, and names it', () => {
+      expect(undoGateCopy({}, { videos: 0, links: 1 })).toEqual({
+        title: 'Remove this log?',
+        body: 'Its link goes with it.',
+      });
+    });
+
+    it('a video is a video and two of a kind are counted', () => {
+      expect(undoGateCopy({}, { videos: 1, links: 0 })?.body).toBe('Its video goes with it.');
+      expect(undoGateCopy({}, { videos: 0, links: 2 })?.body).toBe('Its 2 links go with it.');
+      expect(undoGateCopy({}, { videos: 1, links: 1 })?.body).toBe('Its 2 videos and links go with it.');
+    });
+
+    it('joins the photo and the note in one sentence, as Remove does', () => {
+      expect(undoGateCopy({ hasAttachment: true, hasNote: true }, { videos: 0, links: 1 })?.body).toBe(
+        'The photo you attached, the note you wrote and its link go with it.',
+      );
+    });
+
+    it('a failed read is said hedged, never as nothing (C-12)', () => {
+      expect(undoGateCopy({}, null)?.body).toBe('Any videos or links on it go with it.');
+      expect(undoGateCopy({ hasAttachment: true }, null)?.body).toBe(
+        'The photo you attached and any videos or links on it go with it.',
+      );
+    });
+
+    it('says what Remove says about the same items, word for word', () => {
+      // One act reads the same from every door out of a record (C-21): the Undo's body is
+      // the clause Remove appends after its lead sentence.
+      const counts = { videos: 2, links: 1 };
+      const remove = removeConfirmCopy(
+        { event_type: 'vomit', notes: null },
+        { hasAttachment: true, linkCounts: counts, petName: 'Biscuit' },
+      ).body;
+      const undo = undoGateCopy({ hasAttachment: true }, counts)?.body ?? '';
+      expect(undo).toBe('The photo you attached and its 3 videos and links go with it.');
+      expect(remove.endsWith(` ${undo}`)).toBe(true);
+    });
+  });
+
   it('never carries an exclamation mark or a reassurance (nyx-voice)', () => {
     const bodies = [
       undoGateCopy({ hasAttachment: true }),
