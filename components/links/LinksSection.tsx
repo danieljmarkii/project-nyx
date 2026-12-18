@@ -204,17 +204,20 @@ const CARD_WAIT_MS = 2000;
 /** How many reveals may run before a message rises, so a record that keeps growing cannot hold it. */
 const CHASE_ROUNDS_BEFORE_RISE = 4;
 
-/** How long past its scheduled rise a message's chase stays armed before the bar shows it. */
-const RISE_SLACK_MS = 250;
-
 interface Chase {
   node: HostInstance;
   payload: { message: string } | null;
-  risesAt: number;
+  /**
+   * What the bar held when this message was scheduled. Until it rises, the bar still holding
+   * that means its timer is pending; any other show replaces both (the store clears its timers).
+   */
+  before: unknown;
   /** The bar has shown this message: from then on only the bar says whether it is still up. */
   risen: boolean;
   dirty: boolean;
   running: Promise<void> | null;
+  /** Its watch on the bar, until it rises; dropped on unmount too. */
+  unsubscribe?: () => void;
 }
 
 function without(set: ReadonlySet<string>, id: string): Set<string> {
@@ -300,6 +303,8 @@ export function LinksSection({ eventId, note, meal, record, reveal, watchRecord 
     return () => {
       mounted.current = false;
       // The owner left: a message still waiting for its card rises now, from wherever they are.
+      chase.current?.unsubscribe?.();
+      chase.current = null;
       const waiting = [...cardWaiters.current.values()].flat();
       cardWaiters.current.clear();
       for (const done of waiting) done(null);
@@ -349,7 +354,7 @@ export function LinksSection({ eventId, note, meal, record, reveal, watchRecord 
     let c: Chase | null = null;
     if (node && mounted.current) {
       // Armed before the first reveal, so a move while it runs is caught, not spent.
-      c = { node, payload: null, risesAt: Number.POSITIVE_INFINITY, risen: false, dirty: true, running: null };
+      c = { node, payload: null, before: null, risen: false, dirty: true, running: null };
       chase.current = c;
       await runChase(c, CHASE_ROUNDS_BEFORE_RISE);
     }
@@ -358,14 +363,14 @@ export function LinksSection({ eventId, note, meal, record, reveal, watchRecord 
     if (c && chase.current === c && mounted.current) {
       const chased = c;
       chased.payload = payload;
-      // Slack over the bar's own delay timer, so a move in the instant before it fires still
-      // finds the chase ours (code review at 138b215, finding 2). The slack ends the moment the
-      // bar shows the message: `risen` hands the question to the bar.
-      chased.risesAt = Date.now() + Math.max(0, left) + RISE_SLACK_MS;
+      // No clock: a move in any instant before the bar's own timer fires finds the chase ours
+      // (code review at 138b215, finding 2), and `risen` hands the question to the bar.
+      chased.before = useSnackbarStore.getState().payload;
       const unsubscribe = useSnackbarStore.subscribe((st) => {
         if (st.payload === payload) chased.risen = true;
         if (chased.risen || chase.current !== chased || !mounted.current) unsubscribe();
       });
+      chased.unsubscribe = unsubscribe;
       useSnackbarStore.getState().show(payload, left > 0 ? { delayMs: left } : undefined);
       // Still moving when the rounds ran out: keep chasing under the message.
       if (chased.dirty) void runChase(chased);
@@ -410,8 +415,8 @@ export function LinksSection({ eventId, note, meal, record, reveal, watchRecord 
     if (!c.payload) return true;
     const bar = useSnackbarStore.getState();
     if (bar.payload === c.payload) return bar.visible;
-    // Not in the bar: ours only while it has yet to rise and is still within its rise.
-    return !c.risen && Date.now() < c.risesAt;
+    // Not in the bar: ours only while it has yet to rise and nothing else has been shown.
+    return !c.risen && bar.payload === c.before;
   }
 
   /** Something in the record moved: if this section's message is up or about to rise, chase. */

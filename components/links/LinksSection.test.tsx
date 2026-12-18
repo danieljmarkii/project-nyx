@@ -617,4 +617,43 @@ describe('each message waits for its card to be revealed (CUL-3243)', () => {
       mockReveal.mockImplementation((_node: unknown) => Promise.resolve(true));
     }
   });
+
+  it('a move while the delayed message has yet to rise is chased, however late its timer fires', async () => {
+    jest.useFakeTimers();
+    try {
+      mockRead.mockResolvedValue([link()]);
+      const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
+      await act(async () => { await jest.runOnlyPendingTimersAsync(); });
+      fireEvent.press(v.getByTestId('link-card-more-l1'));
+      await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
+      await act(async () => { await Promise.resolve(); });
+      expect(revealedIds()).toHaveLength(1);
+      // The sheet's exit is still running: the message is scheduled, not up.
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      await act(async () => { recordGrew(); });
+      expect(revealedIds()).toHaveLength(2);
+      await act(async () => { jest.advanceTimersByTime(1000); });
+      expect(useSnackbarStore.getState().payload?.message).toBe('Link copied.');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a message replaced before it rose is no longer chased', async () => {
+    jest.useFakeTimers();
+    try {
+      mockRead.mockResolvedValue([link()]);
+      const v = render(<LinksSlot reveal={mockReveal} watchRecord={mockWatch} eventId="e1" note={null} meal={false} />);
+      await act(async () => { await jest.runOnlyPendingTimersAsync(); });
+      fireEvent.press(v.getByTestId('link-card-more-l1'));
+      await act(async () => { fireEvent.press(v.getByTestId('link-menu-copy')); });
+      await act(async () => { await Promise.resolve(); });
+      expect(revealedIds()).toHaveLength(1);
+      act(() => { useSnackbarStore.getState().show({ message: 'Something else.' }); });
+      await act(async () => { recordGrew(); });
+      expect(revealedIds()).toHaveLength(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
