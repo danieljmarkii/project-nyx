@@ -215,6 +215,9 @@ export function shareBindingAfterRecovery(args: {
 export async function completeRecovery(): Promise<void> {
   // The pin is read before the release, which clears it.
   const recoveryUserId = useAuthStore.getState().recoveryUserId;
+  // A sign-out under way at the start (its wipe can end during the release, and the epoch
+  // already moved before the capture) counts as one begun since (rls-privacy-reviewer pass 2).
+  const wipingAtStart = isSignOutWriteFenceUp();
   const epoch = currentSignOutEpoch();
   await releaseRecoveryGate();
   const st = useAuthStore.getState();
@@ -223,7 +226,7 @@ export async function completeRecovery(): Promise<void> {
     recoveryUserId,
     sessionUserId: st.session?.user.id ?? null,
     fenceUp: isSignOutWriteFenceUp(),
-    signedOutSince: currentSignOutEpoch() !== epoch,
+    signedOutSince: wipingAtStart || currentSignOutEpoch() !== epoch,
   });
   if (userId) ensureShareBinding(userId);
 }

@@ -829,6 +829,21 @@ describe('Share to Culprit after a password reset (CUL-3263)', () => {
     expect(mockBind).not.toHaveBeenCalled();
   });
 
+  it('binds nothing when a wipe already under way at the start finishes during the release', async () => {
+    haveProvenance();
+    await handleRecoveryDeepLink('nyx:///reset-password?code=abc', { nowMs: NOW });
+    notifySignedOut();
+    raiseSignOutWriteFence();
+    const removeItem = AsyncStorage.removeItem;
+    jest.spyOn(AsyncStorage, 'removeItem').mockImplementationOnce(async (key: string) => {
+      lowerSignOutWriteFence();
+      return removeItem(key);
+    });
+    await completeRecovery();
+    expect(useAuthStore.getState().session).toBe(B_SESSION);
+    expect(mockBind).not.toHaveBeenCalled();
+  });
+
   it('binds nothing when the store no longer holds the reset user', async () => {
     useAuthStore.setState({ session: A_SESSION, recoveryInProgress: true, recoveryUserId: 'user-b' });
     await completeRecovery();
