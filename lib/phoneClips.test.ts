@@ -1687,6 +1687,23 @@ describe('a save never deletes, and an unplaceable clip waits at most 30 days (C
       await save();
       expect(marker()).toEqual({ userId: 'user-a', held: false });
     });
+
+    it('another account saving beside our markerless folder never claims our clip: held, counted, then swept at its pull', async () => {
+      const ours = await save('user-a');
+      mockLocal.db!.prepare('DELETE FROM event_links').run(); // a sign-out wipe took our rows
+      mockFs.files.delete(MARKER);
+      const theirs = await save('user-b');
+      expect(marker()).toMatchObject({ userId: 'user-b', held: true });
+      expect(clipFiles()).toContain(`${CLIPS}/${ours}.mp4`); // the save deleted nothing
+      // Errs loud until the pull: the sign-out warning counts every file it cannot rule out.
+      expect(await countPhoneClipsKept()).toBe(2);
+      await settlePhoneClips('user-b', false);
+      expect(row(ours)).toBeUndefined();
+      await settlePhoneClips('user-b', true);
+      expect(clipFiles().filter((f) => f.includes(ours))).toEqual([]);
+      expect(row(ours)).toBeUndefined();
+      expect(clipFiles()).toContain(`${CLIPS}/${theirs}.mp4`);
+    });
   });
 
   describe('CUL-3275: on the missing-marker path an unknown clip waits at most 30 days', () => {
@@ -1743,6 +1760,25 @@ describe('a save never deletes, and an unplaceable clip waits at most 30 days (C
       expect(clipFiles()).toContain(`${CLIPS}/${UNKNOWN}.mp4`);
       expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
       expect(mockFs.files.has(MARKER)).toBe(false);
+    });
+
+    it('the bound is the shipped constant: exactly 30 days by the folder\'s date waits, a millisecond past purges', async () => {
+      const now = Date.parse('2026-12-19T12:00:00.000Z');
+      await save();
+      for (const f of clipFiles()) mockFs.files.delete(f);
+      unknownClip();
+      jest.useFakeTimers({ now, doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout',
+        'clearInterval', 'clearImmediate', 'queueMicrotask', 'hrtime', 'performance'] });
+      try {
+        dated(now - CLIP_HOLD_MAX_MS);
+        await settlePhoneClips('user-a', false);
+        expect(clipFiles()).toContain(`${CLIPS}/${UNKNOWN}.mp4`);
+        dated(now - CLIP_HOLD_MAX_MS - 1);
+        await settlePhoneClips('user-a', false);
+        expect(clipFiles()).toEqual([]);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('the torn path is unchanged: past 30 days an unknown clip still waits for the pull', async () => {
