@@ -1,0 +1,7 @@
+{
+  "name": "switch-control",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tells Culprit whether iOS Switch Control is running, so an Undo toast stays up long enough to reach (CUL-3215).",
+  "main": "index.ts"
+}
