@@ -8,7 +8,15 @@ const mockRecordShown = jest.fn(async () => undefined);
 jest.mock('../lib/incidentTierShown', () => ({ recordShownTiers: (...a: unknown[]) => mockRecordShown(...(a as [])) }));
 
 import { FLOOR_LINE_DWELL_MS, useMomentStore } from './momentStore';
-import { resetSnackbarQueue, SNACKBAR_QUEUE_GAP_MS, useSnackbarStore } from './snackbarStore';
+import {
+  resetSnackbarQueue,
+  setSnackbarAssistive,
+  SNACKBAR_ASSISTIVE_DWELL_MS,
+  SNACKBAR_CARD_PAUSE_CEILING_MS,
+  SNACKBAR_CARD_WAIT_CEILING_MS,
+  SNACKBAR_QUEUE_GAP_MS,
+  useSnackbarStore,
+} from './snackbarStore';
 
 const PET = 'pet-1';
 
@@ -46,6 +54,7 @@ beforeEach(() => {
   mockRecordShown.mockClear();
 });
 afterEach(() => {
+  setSnackbarAssistive(false);
   jest.clearAllTimers();
   jest.useRealTimers();
 });
@@ -92,6 +101,40 @@ it('a card on the picker path (revealed late) holds the berth from the moment it
   jest.advanceTimersByTime(450);
   expect(card().visible).toBe(true);
   expect(bar().visible).toBe(false);
+});
+
+// CUL-3279: under assistive tech a card's Undo stays up the assistive dwell, re-armed from a
+// release, so a touch held to the pause ceiling keeps the card up past today's 30 s wait.
+it('under assistive tech, a line waits out a card held past today’s ceiling, and is said once the card goes', () => {
+  setSnackbarAssistive(true);
+  raiseCallCard('v1');
+  bar().show({ message: 'Removed Kibble from your library', actionLabel: 'Undo', onAction: jest.fn() });
+  expect(bar().visible).toBe(false);
+  card().pauseDwell();
+  // The pause ceiling force-resumes the dwell, which re-arms the assistive floor.
+  jest.advanceTimersByTime(SNACKBAR_CARD_PAUSE_CEILING_MS);
+  const cardLeavesAt = SNACKBAR_CARD_PAUSE_CEILING_MS + SNACKBAR_ASSISTIVE_DWELL_MS;
+  expect(cardLeavesAt).toBeGreaterThan(SNACKBAR_CARD_WAIT_CEILING_MS);
+  for (let t = SNACKBAR_CARD_PAUSE_CEILING_MS; t < cardLeavesAt - 500; t += 500) {
+    jest.advanceTimersByTime(500);
+    expect(card().visible).toBe(true);
+    expect(bar().visible).toBe(false);
+  }
+  jest.advanceTimersByTime(500);
+  expect(card().visible).toBe(false);
+  jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
+  expect(bar().visible).toBe(true);
+  expect(bar().payload?.message).toBe('Removed Kibble from your library');
+});
+
+// The mirrored card numbers answer the card store's questions (C-34): pinned to its exports.
+it('the wait is built from the card store’s own call-line dwell and pause ceiling', () => {
+  // Today's wait: the call line's dwell after the pause ceiling, with 2 s of room.
+  expect(SNACKBAR_CARD_WAIT_CEILING_MS).toBe(FLOOR_LINE_DWELL_MS + SNACKBAR_CARD_PAUSE_CEILING_MS + 2_000);
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { readFileSync } = require('fs') as typeof import('fs');
+  const src = readFileSync(`${__dirname}/momentStore.ts`, 'utf8');
+  expect(src).toMatch(new RegExp(`^const PAUSE_CEILING_MS = ${SNACKBAR_CARD_PAUSE_CEILING_MS};$`, 'm'));
 });
 
 // The berth is bound by the card store's own module, so it holds only if the app loads that
