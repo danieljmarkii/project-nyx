@@ -36,6 +36,7 @@ import { VehicleChipRow } from '../log/VehicleChipRow';
 // lands back on a tabs screen after a log.
 import { TAB_HEIGHT } from '../nav/NyxTabBar';
 import { useTransientSeat } from './transientSeat';
+import { actionAtBottomLine } from '../../constants/actionWhereCopy';
 
 // Hold the card open this long after a chip tap (adherence OR vehicle) so the
 // selection is visibly confirmed before dismiss (same rationale as the meal card's
@@ -377,7 +378,13 @@ export function MedicationCompletionCard() {
   // The header always speaks the LOGGED sentence, never "Removed" (§2.3): through the
   // collapse the old body is hidden from assistive tech, and the Removed label belongs to
   // the removal node and the announcement alone.
-  const headerLabel = `${title}. ${subLabel}`;
+  // A card still holding its Undo ends its spoken label by saying where Undo is, in the
+  // toast's own sentence (CUL-3277): under assistive tech the card dwells 30 s (CUL-3274),
+  // and that time only helps an owner told there is something to reach. Spoken only; the
+  // drawn words are unchanged. Like the rest of this label it never reads `removed`: a
+  // Removed card has no Undo left and says nothing about one because its body is hidden
+  // from assistive tech and the announcement is the notice's, never because the label moved.
+  const headerLabel = `${title}. ${subLabel}. ${actionAtBottomLine('Undo')}`;
   // What VoiceOver is told: iOS speaks "Removed" through this hook on the `removed`
   // fact; Android through the removal node's live region when it mounts. Once each.
   const summaryLabel = notice ? notice.a11yLabel : headerLabel;

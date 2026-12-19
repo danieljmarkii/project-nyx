@@ -25,6 +25,7 @@ jest.mock('../../modules/switch-control', () => ({
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { AccessibilityInfo, Animated, Platform, StyleSheet } from 'react-native';
 import { Snackbar, snackbarSpokenLine } from './Snackbar';
+import * as actionWhere from '../../constants/actionWhereCopy';
 
 // What a screen reader hears for the Undo seed: its words, then where the action is (CUL-3215).
 const UNDO_SAID = 'Removed from your library. Undo is at the bottom of the screen.';
@@ -462,6 +463,17 @@ describe('Snackbar — under assistive tech (CUL-3215)', () => {
     expect(snackbarSpokenLine('Copied', 'Undo', false)).toBe('Copied');
     expect(snackbarSpokenLine('Recheck cleared · 3 Jan', 'Undo', true)).toBe('Recheck cleared, 3 Jan. Undo is at the bottom of the screen.');
     expect(snackbarSpokenLine('Taken off the visit.', 'Undo', true)).toBe('Taken off the visit. Undo is at the bottom of the screen.');
+  });
+
+  // CUL-3277: the completion cards say the same sentence, so the toast reads it from the one
+  // helper they read rather than spelling it a second time. The words above stay pinned.
+  it('reads where the action is from the helper the completion cards share', () => {
+    const spy = jest.spyOn(actionWhere, 'actionAtBottomLine').mockImplementation((label) => `<<${label}>>`);
+    try {
+      expect(snackbarSpokenLine('Taken off the visit.', 'Undo', true)).toBe('Taken off the visit. <<Undo>>');
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('a first read that answers after a change event never overwrites the newer answer', async () => {

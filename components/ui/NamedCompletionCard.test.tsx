@@ -65,6 +65,7 @@ jest.mock('../../lib/haptics', () => ({
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { Animated, LayoutAnimation, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 import { NamedCompletionCard } from './NamedCompletionCard';
+import * as actionWhere from '../../constants/actionWhereCopy';
 import { useMomentStore } from '../../store/momentStore';
 import { usePetStore } from '../../store/petStore';
 import { theme } from '../../constants/theme';
@@ -1188,7 +1189,8 @@ describe('NamedCompletionCard — a video or link on the log, read at the Undo t
 
 describe('NamedCompletionCard — the VoiceOver announcement (CUL-1275)', () => {
   const { AccessibilityInfo, Platform } = jest.requireActual<typeof import('react-native')>('react-native');
-  const SAVED = `Vomit · today at ${formatTime(OCCURRED)}. Saved to Biscuit’s record`;
+  // The literal sentence, not the helper: rewording the shared line must red here (CUL-3277).
+  const SAVED = `Vomit · today at ${formatTime(OCCURRED)}. Saved to Biscuit’s record. Undo is at the bottom of the screen.`;
   let announce: jest.SpyInstance;
   const prevOS = Platform.OS;
 
@@ -1455,7 +1457,7 @@ describe('NamedCompletionCard — the leaving body after Undo (CUL-1691 §2.3)',
     expect(body.props.pointerEvents).toBe('none');
     expect(body.props.accessibilityElementsHidden).toBe(true);
     expect(body.props.importantForAccessibility).toBe('no-hide-descendants');
-    const header = view.getByLabelText(/^Vomit.*Saved to Biscuit’s record$/, HIDDEN);
+    const header = view.getByLabelText(/^Vomit.*Saved to Biscuit’s record\. Undo is at the bottom of the screen\.$/, HIDDEN);
     expect(header.props.accessibilityLiveRegion).toBeUndefined();
     expect(view.queryByText('Removed', HIDDEN)).toBeNull();
     await act(async () => { c.changeTime(); c.openRead(); });
@@ -1535,5 +1537,47 @@ describe('NamedCompletionCard — the read offer (frame D0)', () => {
     const view = render(<NamedCompletionCard />);
     seed({ hasAttachment: true, offerRead: true, floorLine: LINE });
     expect(view.queryByTestId('named-card-read-offer')).toBeNull();
+  });
+});
+
+// CUL-3277: under assistive tech the card dwells 30 s (CUL-3274), so its spoken label ends
+// by saying where Undo is, in the Undo toast's own sentence read from one shared helper.
+describe('NamedCompletionCard — where Undo is, said to a screen reader (CUL-3277)', () => {
+  const SAID = 'Undo is at the bottom of the screen.';
+
+  it('ends the header’s spoken label with the toast’s sentence, and never draws it', () => {
+    const view = render(<NamedCompletionCard />);
+    seed();
+    const header = view.getByLabelText(/^Vomit · /);
+    expect(header.props.accessibilityLabel.endsWith(` ${SAID}`)).toBe(true);
+    expect(view.queryByText(/bottom of the screen/)).toBeNull();
+  });
+
+  it('reads the sentence from the one helper the toast reads, handed its own Undo word', () => {
+    const spy = jest.spyOn(actionWhere, 'actionAtBottomLine').mockImplementation((label) => `<<${label}>>`);
+    try {
+      const view = render(<NamedCompletionCard />);
+      seed();
+      expect(view.getByLabelText(/^Vomit · /).props.accessibilityLabel.endsWith('. <<Undo>>')).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('says nothing about Undo once Removed: the body is hidden and the announcement is the notice', async () => {
+    const { AccessibilityInfo } = jest.requireActual<typeof import('react-native')>('react-native');
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    try {
+      const view = render(<NamedCompletionCard />);
+      seed();
+      announce.mockClear();
+      await act(async () => { fireEvent.press(view.getByLabelText('Undo — remove this log')); });
+      expect(view.queryByLabelText(/bottom of the screen/)).toBeNull();
+      // Non-vacuous: the removal was spoken, and it was the notice, nothing about Undo.
+      expect(announce).toHaveBeenCalledWith(expect.stringMatching(/^Removed\. /));
+      for (const [line] of announce.mock.calls) expect(String(line)).not.toMatch(/Undo/);
+    } finally {
+      announce.mockRestore();
+    }
   });
 });

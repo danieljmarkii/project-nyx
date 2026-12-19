@@ -15,6 +15,7 @@ import { TAB_HEIGHT } from '../nav/NyxTabBar';
 import { ThemedText } from './ThemedText';
 import { useTransientSeat } from './transientSeat';
 import { spokenLine } from '../../lib/spokenLine';
+import { actionAtBottomLine } from '../../constants/actionWhereCopy';
 import { SwitchControl } from '../../modules/switch-control';
 
 // Root-mounted snackbar overlay (B-005 PR 2). Store-driven (snackbarStore) so it
@@ -157,7 +158,7 @@ export function snackbarSpokenLine(message: string, actionLabel: string | undefi
   const said = spokenLine(message).trim();
   if (!actionLabel || !hasAction) return said;
   const sentence = /[.?]$/.test(said) ? said : `${said}.`;
-  return `${sentence} ${actionLabel} is at the bottom of the screen.`;
+  return `${sentence} ${actionAtBottomLine(actionLabel)}`;
 }
 
 // Hand the bar the OS's answer to "is assistive tech on", so an action line under it dwells
