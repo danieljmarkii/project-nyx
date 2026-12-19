@@ -549,8 +549,9 @@ describe('snackbarStore', () => {
     // CUL-3279: a card's Undo stays up the assistive dwell after a pause, so a line waits that long.
     it('the two card waits: 30 s exactly with assistive tech off, the assistive dwell after the pause ceiling with it on', () => {
       expect(SNACKBAR_CARD_WAIT_CEILING_MS).toBe(30_000);
-      expect(SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS - SNACKBAR_ASSISTIVE_DWELL_MS - SNACKBAR_CARD_PAUSE_CEILING_MS)
-        .toBe(SNACKBAR_CARD_WAIT_CEILING_MS - 8_000 - SNACKBAR_CARD_PAUSE_CEILING_MS);
+      expect(SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS).toBe(52_000);
+      expect(SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS)
+        .toBeGreaterThanOrEqual(SNACKBAR_ASSISTIVE_DWELL_MS + SNACKBAR_CARD_PAUSE_CEILING_MS);
     });
 
     it('with assistive tech OFF, a line waits on a stuck card to exactly today\'s ceiling', () => {

@@ -155,8 +155,8 @@ function cardInBerthKey(): unknown {
 }
 
 // The two card numbers the wait is built from, mirrored from store/momentStore.ts (which
-// imports this store, so a value import would cycle; the card-berth suite pins the first
-// against the real export). FLOOR_LINE_DWELL_MS: a call line's dwell, a card's longest with
+// imports this store, so a value import would cycle; snackbarStore.cardBerth.test.ts pins
+// both against it: the dwell through FLOOR_LINE_DWELL_MS, the pause ceiling against its source). FLOOR_LINE_DWELL_MS: a call line's dwell, a card's longest with
 // assistive tech off. PAUSE_CEILING_MS: the longest a touch holds a card before its dwell
 // resumes. Same question here, so the same values.
 const CARD_CALL_LINE_DWELL_MS = 8_000;
@@ -172,9 +172,10 @@ export const SNACKBAR_CARD_WAIT_CEILING_MS =
   CARD_CALL_LINE_DWELL_MS + SNACKBAR_CARD_PAUSE_CEILING_MS + CARD_WAIT_ROOM_MS;
 
 // The same wait with assistive tech on (CUL-3279). A card's Undo then stays up at least
-// SNACKBAR_ASSISTIVE_DWELL_MS, re-armed from each release (CUL-3274), so its longest window
-// is that dwell after the same pause ceiling: past today's 30 s a waiting line would draw
-// over a card that is still live.
+// SNACKBAR_ASSISTIVE_DWELL_MS, re-armed from each release (CUL-3274), so the window the wait
+// covers is that dwell after the same pause ceiling: past today's 30 s a waiting line would
+// draw over a card that is still live. As today, the window assumes the touch comes early: a
+// touch late in the card's dwell re-arms it from the release and can outlast either ceiling.
 export const SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS =
   SNACKBAR_ASSISTIVE_DWELL_MS + SNACKBAR_CARD_PAUSE_CEILING_MS + CARD_WAIT_ROOM_MS;
 
@@ -270,7 +271,8 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
   // is never said twice.
   onAssistiveChange = () => {
     // A line waiting on a card waits to the assistive ceiling, counted from when it began.
-    // Going off shortens nothing, as with the dwell.
+    // Going off shortens nothing, as with the dwell. A ceiling that already fired stays fired:
+    // the line is in its drain gap, committed.
     if (assistive && heldCeiling) {
       armCeilingFor(SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS - (Date.now() - heldCeilingFrom));
     }
