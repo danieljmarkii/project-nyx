@@ -18,8 +18,13 @@ let mockLineH = LINE_H;
 // Window y at scroll 0. Set below once the band's top is known (inside it, above the foot).
 let mockLineTopAtRest = 0;
 let mockScrolled = 0;
+// Run once, just before the line's first measure (CUL-3278: a card gone before it).
+let mockBeforeFirstLineMeasure: (() => void) | null = null;
 const mockMeasure = jest.fn((n: { props?: { testID?: string } } | null, cb: (r: unknown) => void) => {
   if (n?.props?.testID === 'trial-heads-up-line') {
+    const before = mockBeforeFirstLineMeasure;
+    mockBeforeFirstLineMeasure = null;
+    before?.();
     cb({ x: 0, y: mockLineTopAtRest - mockScrolled, width: 390, height: mockLineH });
     return;
   }
@@ -241,6 +246,7 @@ beforeEach(() => {
   mockLineTopAtRest = LINE_TOP_AT_REST;
   mockLineH = LINE_H;
   mockOnScrollTo = null;
+  mockBeforeFirstLineMeasure = null;
   mockGetEventById.mockResolvedValue(mealRow);
   mockGetMeal.mockResolvedValue(mealRow);
   mockReadLive.mockResolvedValue([]);
@@ -365,5 +371,62 @@ describe('a heads-up line too tall to clear the band (CUL-3271)', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
     expect(mockSpends).toHaveLength(0);
     expect(announce).not.toHaveBeenCalled();
+  });
+});
+
+// CUL-3278: a meal, medication or named completion card rises at the Snackbar's seat and is
+// taller than its band, and while one is up the Snackbar yields and reads as down. So a line
+// that fits above the band is spent only if no card was in the berth (shown or incoming) from
+// the first measure through the settle. The line is the fit fixture: inside the band at rest.
+describe('a heads-up line that fits above the band, under a completion card (CUL-3278)', () => {
+  const CARD = { kind: 'meal', eventId: 'evt-other' } as never;
+
+  it('a card up when the record opens (frame 7d): revealed clear of the band, not spent, not announced', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    useMomentStore.setState({ visible: true, payload: CARD, incoming: null });
+    await openRecord();
+    // It was asked to show: the screen scrolled it clear of the band.
+    await waitFor(() => expect(mockScrolled).toBeGreaterThan(0), { timeout: 3000 });
+    expect(LINE_TOP_AT_REST - mockScrolled + LINE_H).toBeLessThanOrEqual(BAND_TOP);
+    await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    expect(mockSpends).toHaveLength(0);
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('a card that rises and falls inside the settle still leaves it unspent', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    mockOnScrollTo = () => {
+      useMomentStore.setState({ incoming: CARD });
+      useMomentStore.setState({ incoming: null });
+    };
+    await openRecord();
+    await waitFor(() => expect(mockScrolled).toBeGreaterThan(0), { timeout: 3000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    expect(mockSpends).toHaveLength(0);
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('a card gone before the first measure: spent once, clear of the band, announced once', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    useMomentStore.setState({ visible: true, payload: CARD, incoming: null });
+    mockBeforeFirstLineMeasure = () => useMomentStore.setState({ visible: false, payload: null, incoming: null });
+    await openRecord();
+    await waitFor(() => expect(mockSpends).toHaveLength(1), { timeout: 3000 });
+    expect(mockSpends[0].bottom).toBeLessThanOrEqual(BAND_TOP);
+    expect(mockSpends[0].top).toBeGreaterThanOrEqual(FRAME.top);
+    await act(async () => { await new Promise((r) => setTimeout(r, 1200)); });
+    expect(mockSpends).toHaveLength(1);
+    expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  it('no card, a message up: today\'s fit path, spent once clear of the band', async () => {
+    useSnackbarStore.setState({ visible: true, payload: { message: 'Removed.' } as never });
+    await openRecord();
+    await waitFor(() => expect(mockSpends).toHaveLength(1), { timeout: 3000 });
+    expect(mockSpends[0].messageUp).toBe(true);
+    expect(mockSpends[0].bottom).toBeLessThanOrEqual(BAND_TOP);
+    await act(async () => { await new Promise((r) => setTimeout(r, 1200)); });
+    expect(mockSpends).toHaveLength(1);
   });
 });

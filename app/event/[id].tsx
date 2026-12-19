@@ -253,17 +253,20 @@ export default function EventDetailScreen() {
   }, []);
   // `bottomInset` (CUL-3243): how much of the frame's foot something floats over, so the node
   // is brought clear of it. Zero is the whole frame.
-  // `tallUnderNoMessage` (CUL-3271): a node too tall to clear the band is judged against the
-  // whole frame instead, and is seen only if no bottom message or completion card was up at any
-  // moment from the first measure through the settle. Off, a node that cannot clear the band is never seen.
-  const revealInScroll = useCallback(async (node: ViewInstance, bottomInset = 0, tallUnderNoMessage = false) => {
+  // `headsUp` (the trial heads-up's rule): a node too tall to clear the band is judged against
+  // the whole frame instead, and is seen only if no bottom message or completion card was up at
+  // any moment from the first measure through the settle (CUL-3271). A node that fits above the
+  // band is seen only if no completion card was in its berth over that span (CUL-3278): a card
+  // rises at the Snackbar's seat and is taller than its band. Off, a node that cannot clear the
+  // band is never seen, and one that clears it is seen whatever is in the berth.
+  const revealInScroll = useCallback(async (node: ViewInstance, bottomInset = 0, headsUp = false) => {
     // Through the shared helper: a node the platform will not measure is null, never a hang.
     const rectOf = (n: ViewInstance | null) => new Promise<{ top: number; bottom: number } | null>((done) =>
       measureNodeInWindow(n, (r) => done(r && r.height > 0 ? { top: r.y, bottom: r.y + r.height } : null)));
     const measure = async () => {
       const [frame, line] = await Promise.all([rectOf(scrollFrameRef.current), rectOf(node)]);
       if (!frame || !line) return null;
-      const pick = tallUnderNoMessage
+      const pick = headsUp
         ? revealFrameFor(line, frame, bottomInset, REVEAL_MARGIN)
         : { frame: frameAbove(frame, bottomInset), clearOfBand: true };
       return { line, ...pick };
@@ -275,12 +278,18 @@ export default function EventDetailScreen() {
     // completion card in its berth (shown or about to be; the Snackbar's own `cardInBerth`):
     // a card is taller than the band, and while it is up the Snackbar yields and reads as
     // down (adversarial pass 1, B1). Any card counts, whatever its kind (the loud way).
-    const footCovered = () => {
+    const cardInBerth = () => {
       const m = useMomentStore.getState();
-      return useSnackbarStore.getState().visible || m.visible || m.incoming !== null;
+      return m.visible || m.incoming !== null;
     };
+    const footCovered = () => useSnackbarStore.getState().visible || cardInBerth();
+    // One watch, two marks: the card alone also decides the fit path (CUL-3278).
     let messageUp = footCovered();
-    const mark = () => { if (footCovered()) messageUp = true; };
+    let cardUp = cardInBerth();
+    const mark = () => {
+      if (footCovered()) messageUp = true;
+      if (cardInBerth()) cardUp = true;
+    };
     const unwatchBar = useSnackbarStore.subscribe(mark);
     const unwatchCard = useMomentStore.subscribe(mark);
     try {
@@ -293,9 +302,12 @@ export default function EventDetailScreen() {
       await new Promise((r) => setTimeout(r, REVEAL_SETTLE_MS));
       const after = await measure();
       if (after === null || !isWhollyInView(after.line, after.frame)) return false;
+      // Clear of the band: the Snackbar cannot cover it, but a card in its berth can, so the
+      // heads-up is seen only if the berth stayed empty (CUL-3278, the loud way).
+      if (after.clearOfBand) return !headsUp || !(cardUp || cardInBerth());
       // Judged against the whole frame: its foot is under the band, so seen only if nothing
       // floated there the whole time (the loud way: a message up leaves it unspent).
-      return after.clearOfBand || !(messageUp || footCovered());
+      return !(messageUp || footCovered());
     } finally {
       unwatchBar();
       unwatchCard();
@@ -324,8 +336,9 @@ export default function EventDetailScreen() {
     return revealInScroll(node, bandInset);
   }, [bandInset, gainFootRoom, revealInScroll]);
   // The trial heads-up's reveal (CUL-3271): clear of the band like the links' cards when the line
-  // fits above it (CUL-3266). A line taller than that room (a small phone at large text) can never
-  // clear it, so it is judged against the whole frame and spent only while no message is up.
+  // fits above it (CUL-3266), and then spent only while no completion card is in its berth
+  // (CUL-3278). A line taller than that room (a small phone at large text) can never clear it,
+  // so it is judged against the whole frame and spent only while no message or card is up.
   const revealHeadsUp = useCallback(async (node: ViewInstance) => {
     await gainFootRoom();
     return revealInScroll(node, bandInset, true);
@@ -1238,8 +1251,8 @@ export default function EventDetailScreen() {
               // Clear of the Snackbar's band, always (CUL-3266): a message raised elsewhere
               // can still be in its dwell when the record opens, or rise during the settle,
               // and a line under it is not seen. The ledger spends only on a line wholly
-              // above the band, or (CUL-3271) on one too tall to clear it, wholly in the
-              // frame while no message was up through the settle.
+              // above the band with no completion card in its berth (CUL-3278), or (CUL-3271)
+              // on one too tall to clear it, wholly in the frame while no message was up.
               reveal={revealHeadsUp}
               // A remote photo still resolving would land above the line and push it
               // down after it was measured (adversarial pass 2); the viewer covers it.
