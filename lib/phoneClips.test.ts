@@ -1392,8 +1392,8 @@ describe('a folder with no readable marker keeps what it can prove is this accou
     });
   }
 
-  // The proof's half only: the settle is stopped once the folder is re-marked, because the
-  // re-point step after it loses this thumbnail on its own, marker or no marker (filed apart).
+  // The proof's half only: the settle is stopped once the folder is re-marked. The re-point
+  // step after it keeps this thumbnail too (CUL-3276, its own describe below).
   it('the proof keeps our thumbnail left under the old id by a restore whose move failed: the live row names it', async () => {
     const id = await save();
     const held = await removePhoneClip(id);
@@ -1473,5 +1473,78 @@ describe('a folder with no readable marker keeps what it can prove is this accou
     expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
     expect(row(id)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4` });
     expect(JSON.parse(mockFs.files.get(MARKER)!)).toEqual({ userId: 'user-a', held: false });
+  });
+});
+
+describe('a restored clip keeps its preview frame when the thumbnail move failed (CUL-3276)', () => {
+  // The video moves to the new id, the thumbnail does not: the restored row names `{oldId}.jpg`.
+  const restoreWithStuckThumb = async () => {
+    const id = await save();
+    const held = await removePhoneClip(id);
+    mockFs.failMove = /\.jpg$/;
+    const newId = await restoreRemovedPhoneClip(id, held!);
+    mockFs.failMove = null;
+    // The rename is all or nothing for the row: it still names both old files, and the video is
+    // already under the new id.
+    expect(row(newId)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4`, thumb_local_uri: `${CLIPS}/${id}.jpg` });
+    expect(clipFiles()).toContain(`${CLIPS}/${newId}.mp4`);
+    return { id, newId };
+  };
+
+  it('a readable marker and the pull read: the old-id frame survives, and the row still names it', async () => {
+    const { id, newId } = await restoreWithStuckThumb();
+    expect(JSON.parse(mockFs.files.get(`${CLIPS}/owner.json`)!)).toEqual({ userId: 'user-a', held: false });
+    await settlePhoneClips('user-a', true);
+    await settlePhoneClips('user-a', true); // and the next settle after it
+    expect(row(newId)).toMatchObject({ local_uri: `${CLIPS}/${newId}.mp4`, thumb_local_uri: `${CLIPS}/${id}.jpg` });
+    expect(clipFiles()).toEqual([`${CLIPS}/${id}.jpg`, `${CLIPS}/${newId}.mp4`, `${CLIPS}/owner.json`].sort());
+  });
+
+  it('a healthy restore behaves exactly as before: the row names the new-id files, and nothing else is kept', async () => {
+    const id = await save();
+    const held = await removePhoneClip(id);
+    const back = await restoreRemovedPhoneClip(id, held!);
+    await settlePhoneClips('user-a', true);
+    expect(row(back)).toMatchObject({ local_uri: `${CLIPS}/${back}.mp4`, thumb_local_uri: `${CLIPS}/${back}.jpg` });
+    expect(clipFiles()).toEqual([`${CLIPS}/${back}.jpg`, `${CLIPS}/${back}.json`, `${CLIPS}/${back}.mp4`, `${CLIPS}/owner.json`]);
+  });
+
+  it('a restored clip removed again: the old-id frame goes with it', async () => {
+    const { id, newId } = await restoreWithStuckThumb();
+    await removePhoneClip(newId);
+    __resetPhoneClipMemoryForTests(); // the Undo window lapsed with the app killed
+    await settlePhoneClips('user-a', true);
+    expect(row(newId)?.deleted_at).not.toBeNull();
+    expect(clipFiles().filter((f) => f.includes(id) || f.includes(newId))).toEqual([]);
+  });
+
+  it('the new-id frame wins when both are here: the row names it, and the old-id frame is swept', async () => {
+    const { id, newId } = await restoreWithStuckThumb();
+    mockFs.files.set(`${CLIPS}/${newId}.jpg`, 'jpeg');
+    await settlePhoneClips('user-a', true);
+    expect(row(newId)).toMatchObject({ thumb_local_uri: `${CLIPS}/${newId}.jpg` });
+    expect(clipFiles()).not.toContain(`${CLIPS}/${id}.jpg`);
+  });
+
+  it('a stored name whose file is gone is not kept: the row names no thumbnail, as before', async () => {
+    const { id, newId } = await restoreWithStuckThumb();
+    mockFs.files.delete(`${CLIPS}/${id}.jpg`);
+    await settlePhoneClips('user-a', true);
+    expect(row(newId)).toMatchObject({ local_uri: `${CLIPS}/${newId}.mp4`, thumb_local_uri: null });
+  });
+
+  it('a row whose log was removed keeps no old name either', async () => {
+    const { newId } = await restoreWithStuckThumb();
+    mockLocal.db!.prepare('UPDATE events SET deleted_at = ? WHERE id = ?').run('2026-12-16T09:00:00.000Z', LOG);
+    await settlePhoneClips('user-a', true);
+    expect(row(newId)?.thumb_local_uri).toBeNull();
+  });
+
+  it('a stored name that is not a whole thumbnail of this folder is not kept', async () => {
+    const { id, newId } = await restoreWithStuckThumb();
+    mockFs.files.set(`${CLIPS}/${id}.jpg.part`, 'partial');
+    mockLocal.db!.prepare('UPDATE event_links SET thumb_local_uri = ? WHERE id = ?').run(`${CLIPS}/${id}.jpg.part`, newId);
+    await settlePhoneClips('user-a', true);
+    expect(row(newId)?.thumb_local_uri).toBeNull();
   });
 });

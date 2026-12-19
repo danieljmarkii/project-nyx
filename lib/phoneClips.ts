@@ -898,6 +898,22 @@ async function proveMarkerlessFolder(
 }
 
 /**
+ * Where a row's column points after the re-point step (CUL-3276): the new-id file when it is
+ * here; else the file the stored path names, by its name in the folder as it is now (iOS
+ * moves the container), when that name is a whole clip file of this kind and it is here;
+ * else nothing. `stored` is passed only for this account's live row.
+ */
+function pointAt(fresh: File, stored: string | null | undefined, kind: 'mp4' | 'jpg'): string | null {
+  if (fresh.exists) return fresh.uri;
+  if (!stored) return null;
+  const name = stored.slice(stored.lastIndexOf('/') + 1);
+  const m = CLIP_FILE.exec(name);
+  if (!m || m[2] !== kind || m[3]) return null;
+  const kept = new File(clipsDirectory(), name);
+  return kept.exists ? kept.uri : null;
+}
+
+/**
  * Run after each hydration (lib/sync.ts), with whether its `event_links` pull READ.
  *
  * 1. A folder marked as another account's is purged (C2). One with no readable marker beside
@@ -964,13 +980,26 @@ export async function settlePhoneClips(
     const ids = [...new Set(files.filter((f) => f.video && !f.part).map((f) => f.id))];
     for (const id of ids) {
       if (stale()) return;
-      const thumb = clipThumbFile(id);
+      // A restore whose move failed (CUL-3276) leaves this account's live row naming a file
+      // still under the old id, and nothing can make that file again (a thumbnail is taken
+      // only at save). Such a row keeps naming it, in the folder as it is now, so the sweep
+      // below keeps it. Only a live row of this holder's is read: any other row is pointed
+      // at the new-id files exactly as before, and keeps no old name.
+      const live = await db.getFirstAsync<{ local_uri: string | null; thumb_local_uri: string | null }>(
+        `SELECT el.local_uri AS local_uri, el.thumb_local_uri AS thumb_local_uri
+           FROM event_links el JOIN events e ON e.id = el.event_id
+          WHERE el.id = ? AND el.source = 'device' AND el.holder_id = ?
+            AND el.deleted_at IS NULL AND e.deleted_at IS NULL`,
+        [id, holderId],
+      );
+      const video = pointAt(clipFile(id), live?.local_uri, 'mp4');
+      const thumb = pointAt(clipThumbFile(id), live?.thumb_local_uri, 'jpg');
+      if (stale()) return;
       await db.runAsync(
         `UPDATE event_links SET local_uri = ?, thumb_local_uri = ?
           WHERE id = ? AND source = 'device' AND holder_id = ?
             AND (local_uri IS NULL OR local_uri <> ? OR thumb_local_uri IS NOT ?)`,
-        [clipFile(id).uri, thumb.exists ? thumb.uri : null, id, holderId,
-         clipFile(id).uri, thumb.exists ? thumb.uri : null],
+        [video, thumb, id, holderId, video, thumb],
       );
     }
   }
