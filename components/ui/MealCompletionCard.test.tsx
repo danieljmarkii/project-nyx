@@ -82,6 +82,7 @@ jest.mock('../../lib/trialFoodsScreen', () => ({
 import { Alert, Animated, LayoutAnimation, StyleSheet } from 'react-native';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { MealCompletionCard } from './MealCompletionCard';
+import * as actionWhere from '../../constants/actionWhereCopy';
 import { useMomentStore } from '../../store/momentStore';
 import { usePetStore } from '../../store/petStore';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
@@ -659,7 +660,7 @@ describe('MealCompletionCard — a refusal is acknowledged, never celebrated (CU
     view.getByText('Refused · PetCo Dental Treats');
     // The re-title is spoken, not only painted (CUL-1275's iOS half).
     expect(announce).toHaveBeenLastCalledWith(
-      `Refused · PetCo Dental Treats. ${formatTime(new Date('2026-06-07T14:00:00.000Z'))}`,
+      `Refused · PetCo Dental Treats. ${formatTime(new Date('2026-06-07T14:00:00.000Z'))}. Undo is at the bottom of the screen.`,
     );
     // The question stays a question: she answered it on THIS card.
     view.getByText('How much did Biscuit eat?');
@@ -984,7 +985,8 @@ describe('MealCompletionCard — Change time', () => {
 // is its iOS half. These cases pin the string both halves are handed.
 describe('MealCompletionCard — the VoiceOver announcement (CUL-1275)', () => {
   const { AccessibilityInfo, Platform } = jest.requireActual<typeof import('react-native')>('react-native');
-  const HEADER = `Logged · PetCo Dental Treats. ${formatTime(new Date('2026-06-07T14:00:00.000Z'))}`;
+  // The literal sentence, not the helper: rewording the shared line must red here (CUL-3277).
+  const HEADER = `Logged · PetCo Dental Treats. ${formatTime(new Date('2026-06-07T14:00:00.000Z'))}. Undo is at the bottom of the screen.`;
   let announce: jest.SpyInstance;
   const prevOS = Platform.OS;
 
@@ -1510,5 +1512,71 @@ describe('MealCompletionCard — nothing acts on a card that has gone (CUL-1712 
       timing.mockRestore();
       configureNext.mockRestore();
     }
+  });
+});
+
+// CUL-3277: under assistive tech the card dwells 30 s (CUL-3274), so its spoken label ends
+// by saying where Undo is, in the Undo toast's own sentence read from one shared helper.
+describe('MealCompletionCard — where Undo is, said to a screen reader (CUL-3277)', () => {
+  const SAID = 'Undo is at the bottom of the screen.';
+
+  it('ends the header’s spoken label with the toast’s sentence, and never draws it', () => {
+    seedMeal();
+    const view = render(<MealCompletionCard />);
+    const header = view.getByLabelText(/^Logged · PetCo Dental Treats\. /);
+    expect(header.props.accessibilityLabel.endsWith(` ${SAID}`)).toBe(true);
+    expect(view.queryByText(/bottom of the screen/)).toBeNull();
+  });
+
+  it('reads the sentence from the one helper the toast reads, handed its own Undo word', () => {
+    const spy = jest.spyOn(actionWhere, 'actionAtBottomLine').mockImplementation((label) => `<<${label}>>`);
+    try {
+      seedMeal();
+      const view = render(<MealCompletionCard />);
+      expect(view.getByLabelText(/^Logged · PetCo Dental Treats\. /).props.accessibilityLabel.endsWith('. <<Undo>>')).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('parked (off by default): on, it says the header Undo is next, at the top of the card', () => {
+    expect(actionWhere.CARD_UNDO_SAID_IN_PLACE).toBe(false);
+    const flag = jest.replaceProperty(actionWhere, 'CARD_UNDO_SAID_IN_PLACE', true);
+    try {
+      seedMeal();
+      const view = render(<MealCompletionCard />);
+      expect(view.getByLabelText(/^Logged · PetCo Dental Treats\. /).props.accessibilityLabel.endsWith(' Undo is next, at the top of the card.')).toBe(true);
+    } finally {
+      flag.restore();
+    }
+  });
+
+  it('says nothing about Undo once Removed: the body is hidden and the announcement is the notice', async () => {
+    const { AccessibilityInfo } = jest.requireActual<typeof import('react-native')>('react-native');
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    try {
+      seedMeal();
+      const view = render(<MealCompletionCard />);
+      announce.mockClear();
+      await act(async () => { fireEvent.press(view.getByLabelText('Undo — remove this log')); });
+      expect(view.queryByLabelText(/bottom of the screen/)).toBeNull();
+      // Non-vacuous: the removal was spoken, and it was the notice, nothing about Undo.
+      expect(announce).toHaveBeenCalledWith(expect.stringMatching(/^Removed\. /));
+      for (const [line] of announce.mock.calls) expect(String(line)).not.toMatch(/Undo/);
+    } finally {
+      announce.mockRestore();
+    }
+  });
+
+  it('names the bowl’s drawn word on a mixed bowl, so the owner hunts for "Undo bowl"', () => {
+    seedMeal({ foodType: 'meal', bowl: {
+      foods: [
+        { foodItemId: 'chicken', foodLabel: 'Weruva Chicken Pâté', rowName: 'Chicken Pâté', share: 1 / 3 },
+        { foodItemId: 'rabbit', foodLabel: 'Weruva Rabbit Pâté', rowName: 'Rabbit Pâté', share: 2 / 3 },
+      ],
+    } });
+    const view = render(<MealCompletionCard />);
+    const header = view.getByLabelText(/^Logged · /);
+    expect(header.props.accessibilityLabel.endsWith(' Undo bowl is at the bottom of the screen.')).toBe(true);
   });
 });
