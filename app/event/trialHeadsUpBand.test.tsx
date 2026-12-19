@@ -175,6 +175,7 @@ import { TAB_HEIGHT } from '../../components/nav/NyxTabBar';
 import { snackbarBandInset } from '../../lib/revealInScroll';
 import { theme } from '../../constants/theme';
 import { useSnackbarStore } from '../../store/snackbarStore';
+import { useMomentStore } from '../../store/momentStore';
 import { useMealScreenFlagStore } from '../../store/mealScreenFlagStore';
 import type { LogTimeTrialFlag } from '../../lib/trialContaminant';
 import EventDetailScreen from './[id]';
@@ -244,6 +245,7 @@ beforeEach(() => {
   mockGetMeal.mockResolvedValue(mealRow);
   mockReadLive.mockResolvedValue([]);
   useSnackbarStore.setState({ visible: false, payload: null });
+  useMomentStore.setState({ visible: false, payload: null, incoming: null });
   useMealScreenFlagStore.getState().reset();
 });
 
@@ -320,6 +322,32 @@ describe('a heads-up line too tall to clear the band (CUL-3271)', () => {
     useSnackbarStore.setState({ visible: true, payload: { message: 'Removed.' } as never });
     await openRecord();
     // It was asked to show: the screen scrolled it in.
+    await waitFor(() => expect(mockScrolled).toBeGreaterThan(0), { timeout: 3000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    expect(mockSpends).toHaveLength(0);
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('a completion card up over the foot (the Snackbar yielding to it): unspent, unannounced', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    // Another meal's card in its dwell when this record opens (frame 7d's path); the Snackbar
+    // holds its own line for it, so the bar reads as down.
+    useMomentStore.setState({ visible: true, payload: { kind: 'meal', eventId: 'evt-other' } as never, incoming: null });
+    await openRecord();
+    await waitFor(() => expect(mockScrolled).toBeGreaterThan(0), { timeout: 3000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    expect(useSnackbarStore.getState().visible).toBe(false);
+    expect(mockSpends).toHaveLength(0);
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('a card about to rise (incoming) inside the settle still leaves it unspent', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    mockOnScrollTo = () => {
+      useMomentStore.setState({ incoming: { kind: 'meal', eventId: 'evt-other' } as never });
+      useMomentStore.setState({ incoming: null });
+    };
+    await openRecord();
     await waitFor(() => expect(mockScrolled).toBeGreaterThan(0), { timeout: 3000 });
     await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
     expect(mockSpends).toHaveLength(0);

@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { frameAbove, isWhollyInView, revealFrameFor, scrollDeltaToReveal, snackbarBandInset } from '../../lib/revealInScroll';
 import { useSnackbarStore } from '../../store/snackbarStore';
+import { useMomentStore } from '../../store/momentStore';
 import { measureNodeInWindow } from '../../lib/measureNode';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
 import { type ViewInstance, type ScrollViewInstance, View, StyleSheet, TouchableOpacity, ScrollView, Image, Alert, PixelRatio } from 'react-native';
@@ -253,8 +254,8 @@ export default function EventDetailScreen() {
   // `bottomInset` (CUL-3243): how much of the frame's foot something floats over, so the node
   // is brought clear of it. Zero is the whole frame.
   // `tallUnderNoMessage` (CUL-3271): a node too tall to clear the band is judged against the
-  // whole frame instead, and is seen only if no bottom message was up at any moment from the
-  // first measure through the settle. Off, a node that cannot clear the band is never seen.
+  // whole frame instead, and is seen only if no bottom message or completion card was up at any
+  // moment from the first measure through the settle. Off, a node that cannot clear the band is never seen.
   const revealInScroll = useCallback(async (node: ViewInstance, bottomInset = 0, tallUnderNoMessage = false) => {
     // Through the shared helper: a node the platform will not measure is null, never a hang.
     const rectOf = (n: ViewInstance | null) => new Promise<{ top: number; bottom: number } | null>((done) =>
@@ -269,10 +270,19 @@ export default function EventDetailScreen() {
     };
     const m = await measure();
     if (!m) return false;
-    // Watched from the first measure, so a message that rises and falls inside the settle
-    // still counts as having covered the foot.
-    let messageUp = useSnackbarStore.getState().visible;
-    const unwatch = useSnackbarStore.subscribe((st) => { if (st.visible) messageUp = true; });
+    // Anything floating over the foot, watched from the first measure, so one that rises and
+    // falls inside the settle still counts as having covered it. A Snackbar message, or a
+    // completion card in its berth (shown or about to be; the Snackbar's own `cardInBerth`):
+    // a card is taller than the band, and while it is up the Snackbar yields and reads as
+    // down (adversarial pass 1, B1). Any card counts, whatever its kind (the loud way).
+    const footCovered = () => {
+      const m = useMomentStore.getState();
+      return useSnackbarStore.getState().visible || m.visible || m.incoming !== null;
+    };
+    let messageUp = footCovered();
+    const mark = () => { if (footCovered()) messageUp = true; };
+    const unwatchBar = useSnackbarStore.subscribe(mark);
+    const unwatchCard = useMomentStore.subscribe(mark);
     try {
       const dy = scrollDeltaToReveal(m.line, m.frame, REVEAL_MARGIN);
       if (dy !== 0) {
@@ -285,9 +295,10 @@ export default function EventDetailScreen() {
       if (after === null || !isWhollyInView(after.line, after.frame)) return false;
       // Judged against the whole frame: its foot is under the band, so seen only if nothing
       // floated there the whole time (the loud way: a message up leaves it unspent).
-      return after.clearOfBand || !(messageUp || useSnackbarStore.getState().visible);
+      return after.clearOfBand || !(messageUp || footCovered());
     } finally {
-      unwatch();
+      unwatchBar();
+      unwatchCard();
     }
   }, []);
   // CUL-3243 — the links section's add and Copy link messages rise in the root Snackbar, which
