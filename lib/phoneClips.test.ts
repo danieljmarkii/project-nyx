@@ -1565,3 +1565,189 @@ describe('a restored clip keeps its preview frame when the thumbnail move failed
     expect(row(newId)?.thumb_local_uri).toBeNull();
   });
 });
+
+describe('a save never deletes, and an unplaceable clip waits at most 30 days (CUL-3273, CUL-3275)', () => {
+  const MARKER = `${CLIPS}/owner.json`;
+  const STRAY = '0f0e0d0c-0b0a-4909-8807-060504030201';
+  const UNKNOWN = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+  const marker = () => JSON.parse(mockFs.files.get(MARKER)!) as Row;
+  /** Another account's clip: its sidecar names that account's holder. */
+  function otherAccountsClip(): void {
+    mockFs.files.set(`${CLIPS}/${STRAY}.mp4`, 'someone-elses-bytes');
+    mockFs.files.set(`${CLIPS}/${STRAY}.json`, JSON.stringify({
+      id: STRAY, event_id: 'log-b', pet_id: 'pet-b', duration_s: 9, device_kind: 'iPhone',
+      holder_id: HOLDER_B, created_at: T0,
+    }));
+  }
+  /** A clip nothing here names: no sidecar, no row. */
+  const unknownClip = () => mockFs.files.set(`${CLIPS}/${UNKNOWN}.mp4`, 'whose-bytes');
+  /** Our clip proven only by a row the pull has not brought back (a restore whose rename failed). */
+  function provenOnlyByServerRow(id: string): () => void {
+    const back = row(id)!;
+    mockFs.files.delete(`${CLIPS}/${id}.json`);
+    mockLocal.db!.prepare('DELETE FROM event_links WHERE id = ?').run(id);
+    return () => {
+      const cols = Object.keys(back);
+      mockLocal.db!.prepare(`INSERT INTO event_links (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+        .run(...cols.map((c) => back[c] as never));
+    };
+  }
+  const dated = (ms: number) => { mockFs.mtimes.set(CLIPS, ms); };
+  const under = () => Date.now() - CLIP_HOLD_MAX_MS + 60_000;
+  const over = () => Date.now() - CLIP_HOLD_MAX_MS - 60_000;
+
+  describe('CUL-3273: a save beside a marker it cannot read deletes nothing and marks the folder held', () => {
+    it('missing: a proven clip, another account\'s and an unknown one all survive the save; the marker is ours, held', async () => {
+      const id = await save();
+      otherAccountsClip();
+      unknownClip();
+      mockFs.files.delete(MARKER);
+      const second = await save();
+      for (const f of [`${id}.mp4`, `${id}.json`, `${STRAY}.mp4`, `${UNKNOWN}.mp4`, `${second}.mp4`]) {
+        expect(clipFiles()).toContain(`${CLIPS}/${f}`);
+      }
+      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: T0 });
+    });
+
+    it('missing: the proven clip is kept through the next settle, and the pull that reads keeps it while the unproven go', async () => {
+      const id = await save();
+      otherAccountsClip();
+      unknownClip();
+      mockFs.files.delete(MARKER);
+      const second = await save();
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(clipFiles()).toContain(`${CLIPS}/${UNKNOWN}.mp4`); // held: nothing unproven goes before a pull
+      expect(marker().held).toBe(true);
+      await settlePhoneClips('user-a', true);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(clipFiles()).toContain(`${CLIPS}/${second}.mp4`);
+      expect(clipFiles().filter((f) => f.includes(STRAY) || f.includes(UNKNOWN))).toEqual([]);
+      expect(row(id)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4`, deleted_at: null });
+      expect(marker()).toEqual({ userId: 'user-a', held: false });
+    });
+
+    it('unreadable: the save writes the marker held, and the sweep waits for the pull to prove a row-only clip', async () => {
+      const id = await save();
+      const pullBringsRow = provenOnlyByServerRow(id);
+      mockFs.unreadable.add(MARKER);
+      const second = await save();
+      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: T0 });
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(marker().held).toBe(true);
+      pullBringsRow();
+      await settlePhoneClips('user-a', true);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(clipFiles()).toContain(`${CLIPS}/${second}.mp4`);
+      expect(marker()).toEqual({ userId: 'user-a', held: false });
+    });
+
+    it('a folder that cannot be listed beside a missing marker is marked held too', async () => {
+      await save();
+      mockFs.files.delete(MARKER);
+      const realList = mockFs.failList;
+      // Listing fails at the save's check only; the copy itself does not list.
+      mockFs.failList = true;
+      try {
+        await save();
+      } finally {
+        mockFs.failList = realList;
+      }
+      expect(marker()).toMatchObject({ userId: 'user-a', held: true });
+    });
+
+    it('a readable marker is today\'s: ours settled stays settled, nothing is deleted', async () => {
+      const id = await save();
+      unknownClip();
+      const second = await save();
+      expect(marker()).toEqual({ userId: 'user-a', held: false });
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(clipFiles()).toContain(`${CLIPS}/${UNKNOWN}.mp4`);
+      expect(clipFiles()).toContain(`${CLIPS}/${second}.mp4`);
+    });
+
+    it('a readable marker is today\'s: ours held is left exactly as it was', async () => {
+      await save();
+      mockFs.files.set(MARKER, JSON.stringify({ userId: 'user-a', held: true, heldAt: '2026-12-01T00:00:00.000Z' }));
+      await save();
+      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: '2026-12-01T00:00:00.000Z' });
+    });
+
+    it('a missing or unreadable marker over an empty folder is today\'s: marked ours, settled', async () => {
+      mockFs.dirs.add(CLIPS);
+      mockFs.files.set(MARKER, 'x');
+      mockFs.unreadable.add(MARKER);
+      await save();
+      expect(marker()).toEqual({ userId: 'user-a', held: false });
+    });
+  });
+
+  describe('CUL-3275: on the missing-marker path an unknown clip waits at most 30 days', () => {
+    it('under 30 days by the folder\'s date, an unknown clip waits for the pull: nothing goes, nothing is marked', async () => {
+      const id = await save();
+      unknownClip();
+      mockFs.files.delete(MARKER);
+      dated(under());
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).toContain(`${CLIPS}/${UNKNOWN}.mp4`);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(mockFs.files.has(MARKER)).toBe(false);
+    });
+
+    it('past 30 days, the unknown clip is unproven: it goes, our proven clip stays, and the folder is ours, held', async () => {
+      const id = await save();
+      unknownClip();
+      mockFs.files.delete(MARKER);
+      dated(over());
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles().filter((f) => f.includes(UNKNOWN))).toEqual([]);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(marker()).toMatchObject({ userId: 'user-a', held: true });
+    });
+
+    it('past 30 days with nothing proven, the folder is purged', async () => {
+      await save();
+      mockFs.files.delete(MARKER);
+      for (const f of clipFiles()) mockFs.files.delete(f);
+      unknownClip();
+      dated(over());
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).toEqual([]);
+    });
+
+    it('a folder with no readable date has no age: the unknown clip keeps waiting', async () => {
+      await save();
+      unknownClip();
+      mockFs.files.delete(MARKER);
+      dated(over());
+      mockFs.failDates = true;
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).toContain(`${CLIPS}/${UNKNOWN}.mp4`);
+      expect(mockFs.files.has(MARKER)).toBe(false);
+    });
+
+    it('past 30 days, a keychain that cannot be read still waits: nothing goes', async () => {
+      const id = await save();
+      unknownClip();
+      mockFs.files.delete(MARKER);
+      dated(over());
+      mockKeychainFails.read = true;
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).toContain(`${CLIPS}/${UNKNOWN}.mp4`);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(mockFs.files.has(MARKER)).toBe(false);
+    });
+
+    it('the torn path is unchanged: past 30 days an unknown clip still waits for the pull', async () => {
+      const id = await save();
+      unknownClip();
+      mockFs.files.set(MARKER, '{"userId": "user-a", "hel');
+      dated(over());
+      mockFs.mtimes.set(MARKER, over());
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).toContain(`${CLIPS}/${UNKNOWN}.mp4`);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    });
+  });
+});
