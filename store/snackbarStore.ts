@@ -84,6 +84,15 @@ function dwellFor(payload: SnackbarPayload, durationMs: number): number {
   return assistive && offersAction ? Math.max(durationMs, SNACKBAR_ASSISTIVE_DWELL_MS) : durationMs;
 }
 
+/**
+ * Whether assistive tech is on, as the root Snackbar last read it. Read-only, for the
+ * completion cards' Undo (store/momentStore.ts, CUL-3274): one OS read feeds both
+ * bottom surfaces, never a second listener.
+ */
+export function isSnackbarAssistive(): boolean {
+  return assistive;
+}
+
 // Set inside the store, called by `setSnackbarAssistive`.
 let onAssistiveChange: () => void = () => {};
 

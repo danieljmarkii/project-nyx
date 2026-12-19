@@ -12,7 +12,7 @@ import type { LoggedRecord } from '../lib/completionCard';
 import type { FloorAnnouncement } from '../lib/incidentFloorPreview';
 import { recordShownTiers } from '../lib/incidentTierShown';
 import { doseCelebrates } from '../lib/commitTone';
-import { bindSnackbarBerth } from './snackbarStore';
+import { bindSnackbarBerth, isSnackbarAssistive, SNACKBAR_ASSISTIVE_DWELL_MS } from './snackbarStore';
 
 // The earned completion surface, played after a successful log on any path so
 // the fastest taps get the same closure as the full flow (B-063). One store
@@ -607,6 +607,11 @@ let pauseCeilingTimer: ReturnType<typeof setTimeout> | null = null;
 // than restart from a fixed number. null whenever no hide is armed.
 let hideDeadlineAt: number | null = null;
 let dwellPaused = false;
+// CUL-3274 — the deadline the hide WOULD have had without the assistive floor. A card that
+// holds the FAB's corner for its safety note (dismissCornerCard) holds it only this long, so
+// a longer Undo window under VoiceOver never stretches the hold that refuses the next log.
+// Equal to hideDeadlineAt whenever assistive tech is off.
+let holdDeadlineAt: number | null = null;
 // What resumeDwell will arm: the remaining window at pause time, raised by any
 // rescheduleHide that arrived while paused (a chip's confirm hold).
 let bankedDurationMs = 0;
@@ -644,6 +649,7 @@ function clearTimers() {
   // arm a hide of its own — a finger on a dismissed card silently stranding its
   // successor.
   hideDeadlineAt = null;
+  holdDeadlineAt = null;
   dwellPaused = false;
   bankedDurationMs = 0;
 }
@@ -651,6 +657,7 @@ function clearTimers() {
 function clearHideTimer() {
   if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
   hideDeadlineAt = null;
+  holdDeadlineAt = null;
 }
 
 /**
@@ -679,7 +686,12 @@ function clearHideTimer() {
  * independently and each solved a different half; the merged version keeps both, because
  * the CUL-614 half needs a deadline and the CUL-612 half needs the guarded null.
  */
-function armHide(set: (partial: Partial<MomentState>) => void, durationMs: number) {
+function armHide(
+  set: (partial: Partial<MomentState>) => void,
+  durationMs: number,
+  // What the dwell would be without the assistive floor (CUL-3274); the safety hold's length.
+  holdMs: number = durationMs,
+) {
   clearHideTimer();
   // An explicit arm SUPERSEDES a pause, and saying so here is what keeps the invariant
   // "a hide is armed ⇒ the dwell is not paused" true by construction rather than by
@@ -696,7 +708,9 @@ function armHide(set: (partial: Partial<MomentState>) => void, durationMs: numbe
   // CUL-614 — the wall-clock deadline, so `pauseDwell` can bank what was LEFT rather
   // than restart from a fixed number. Set here, in the single place a hide is armed,
   // so it cannot drift from `hideTimer`.
-  hideDeadlineAt = Date.now() + durationMs;
+  const now = Date.now();
+  hideDeadlineAt = now + durationMs;
+  holdDeadlineAt = now + Math.min(holdMs, durationMs);
   const mine: ReturnType<typeof setTimeout> = setTimeout(() => {
     set({ visible: false });
     // The same is-it-still-ours guard as the handle below, for the same reason: a
@@ -704,7 +718,7 @@ function armHide(set: (partial: Partial<MomentState>) => void, durationMs: numbe
     // end, and a pause during it would bank 0. That errs toward a longer window (the
     // reset floor still applies), but it is the same class of bug as (2) above and is
     // cheaper to close than to reason about.
-    if (hideTimer === mine) { hideTimer = null; hideDeadlineAt = null; }
+    if (hideTimer === mine) { hideTimer = null; hideDeadlineAt = null; holdDeadlineAt = null; }
   }, durationMs);
   hideTimer = mine;
 }
@@ -823,6 +837,20 @@ export function isNamedDimUp(s: { visible: boolean; payload: MomentPayload | nul
   return s.visible && s.payload?.kind === 'named';
 }
 
+/**
+ * The assistive floor (CUL-3274): with VoiceOver, TalkBack or Switch Access on, a meal,
+ * medication or named card whose Undo is still live stays up at least
+ * SNACKBAR_ASSISTIVE_DWELL_MS, the toast's number for the same question (CUL-3215): time to
+ * hear that a write happened, then find and use Undo. A longer dwell, never focus moved to
+ * Undo (#1815's Designer team call). The look has its own screen-reader dwell and the sheet
+ * beat lives in a modal, so neither is here; a removed card has no Undo left to reach. With
+ * assistive tech off this is 0 and every dwell is exactly what it was.
+ */
+function assistiveFloorMs(payload: MomentPayload | null, removed: boolean): number {
+  if (!payload || removed || !CORNER_KINDS.has(payload.kind)) return 0;
+  return isSnackbarAssistive() ? SNACKBAR_ASSISTIVE_DWELL_MS : 0;
+}
+
 /** A completion card is on screen in the FAB's corner (CUL-1635). */
 export function isCornerCardUp(s: { visible: boolean; payload: MomentPayload | null }): boolean {
   return s.visible && s.payload !== null && CORNER_KINDS.has(s.payload.kind);
@@ -839,7 +867,8 @@ function present(
 ) {
   clearTimers();
   const delay = opts?.delayMs ?? 0;
-  const duration = opts?.durationMs ?? defaultDuration;
+  // Read at reveal time below, not here: the OS answer may land during a deferred reveal.
+  const baseDuration = opts?.durationMs ?? defaultDuration;
   const reveal = () => {
     // Fired WITH the reveal, not with the call: on the picker path the reveal is
     // deferred ~450ms behind the dismissing /log modal, and a buzz half a second
@@ -858,7 +887,7 @@ function present(
     // not gate it. (It also keeps the latch from leaking between tests, which a
     // bare module-level flag otherwise does.)
     undoInFlight = false;
-    armHide(set, duration);
+    armHide(set, Math.max(baseDuration, assistiveFloorMs(payload, false)), baseDuration);
   };
   if (delay > 0) {
     set({ incoming: payload });
@@ -895,7 +924,14 @@ export const useMomentStore = create<MomentState>((set) => ({
     const state = useMomentStore.getState();
     if (!isCornerCardUp(state) || !state.payload) return 'clear';
     // A removed card has already said what it did; its line can go.
-    if (!state.removed && (undoInFlight || carriesSafetyNote(state.payload))) return 'held';
+    // CUL-3274 — the note holds the corner for today's dwell, never the assistive one: past
+    // holdDeadlineAt a sighted owner's card would already be gone, so the FAB's tap dismisses
+    // it as it would have. While paused (a finger or an alert on the card) it holds, as today.
+    // Read only with assistive tech on: off, a note holds for as long as the card is up,
+    // exactly as today, even when a stalled JS thread fires the hide late.
+    const noteHolds = carriesSafetyNote(state.payload)
+      && (!isSnackbarAssistive() || dwellPaused || holdDeadlineAt === null || Date.now() < holdDeadlineAt);
+    if (!state.removed && (undoInFlight || noteHolds)) return 'held';
     // Not hide(): its clearTimers() also cancels a PENDING reveal, and a second log's
     // card (the picker path reveals ~450ms late) would then never show, taking its Undo
     // with it. Only this card's clock stops; the pending one reveals, and the FAB's
@@ -1169,18 +1205,23 @@ export const useMomentStore = create<MomentState>((set) => ({
         : carriesFloorLine(state.payload)
           ? FLOOR_LINE_DWELL_MS
           : 0;
-    const next = Math.max(durationMs, floorMs);
+    // CUL-3274 — and with assistive tech on, a chip's 1.5s confirm hold (or any shorter
+    // re-arm) never cuts a live Undo below the assistive floor.
+    const base = Math.max(durationMs, floorMs);
+    const next = Math.max(base, assistiveFloorMs(state.payload, state.removed));
     // CUL-614 — while the dwell is PAUSED, bank the request instead of arming it.
     // Every chip handler calls rescheduleHide(CHIP_CONFIRM_HOLD_MS) from its onPress,
     // which fires between the card's touch-start and touch-end; arming there would
     // restart a 1.5s clock underneath the owner's own finger, i.e. re-create the exact
     // bug the pause exists to fix. Banking the MAX keeps a conflict floor (or a longer
     // hold) that arrived mid-gesture from being lost at resume.
+    // Banked UNFLOORED: resumeDwell routes back through here, which re-applies the floor and
+    // keeps the safety hold at today's length.
     if (dwellPaused) {
-      bankedDurationMs = Math.max(bankedDurationMs, next);
+      bankedDurationMs = Math.max(bankedDurationMs, base);
       return;
     }
-    armHide(set, next);
+    armHide(set, next, base);
   },
   // ── §5 "Dwell": the timer stops while the owner is touching the card ──────────
   //
@@ -1202,9 +1243,12 @@ export const useMomentStore = create<MomentState>((set) => ({
     // Nothing to pause once the card is dismissing: `visible` is already false while
     // the payload lingers for the fade, and a touch landing then must not revive it.
     if (!useMomentStore.getState().visible) return;
+    // The UNFLOORED remainder (CUL-3274): resumeDwell re-applies the assistive floor through
+    // rescheduleHide, and banking the floored one would stretch the safety hold past today's.
+    // Identical to hideDeadlineAt with assistive tech off.
     bankedDurationMs = Math.max(
       bankedDurationMs,
-      hideDeadlineAt !== null ? Math.max(hideDeadlineAt - Date.now(), 0) : 0,
+      holdDeadlineAt !== null ? Math.max(holdDeadlineAt - Date.now(), 0) : 0,
     );
     clearHideTimer();
     dwellPaused = true;
