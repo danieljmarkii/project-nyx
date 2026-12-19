@@ -128,6 +128,11 @@ const MUTANTS: Mutant[] = [
   { check: 'a change after the review is read', file: CLI, from: '.filter((f) => f && mine.has(f))', to: '.filter((f) => f && false)' },
   { check: 'merge-check: --pr reaches the verdict', file: MC, from: '[ -n "$pr_number" ] && sm_args+=(--pr', to: 'false && sm_args+=(--pr' },
   { check: 'merge-check: --plan reaches the verdict', file: MC, from: '[ -n "$plan_file" ] && sm_args+=(--plan', to: 'false && sm_args+=(--plan' },
+  // CUL-3284: the native files a plan names (planRead.test.ts).
+  { check: 'a plan names a native or plugin file (#1819\'s podspec and Swift module)', file: 'scripts/steward/planRead.ts', from: '|patch|swift|podspec|m|h|kt|gradle|plist)\\b/g;', to: '|patch)\\b/g;' },
+  { check: 'a .swift file the plan does not name is still outside it', file: 'scripts/steward/planRead.ts', from: 'if (named(f)) return false;', to: "if (named(f) || f.endsWith('.swift')) return false;" },
+  { check: 'a modules/ path is from the root', file: 'scripts/steward/planRead.ts', from: '|docs|modules|plugins|', to: '|docs|plugins|' },
+  { check: 'a plugins/ path is from the root', file: 'scripts/steward/planRead.ts', from: '|modules|plugins|', to: '|modules|' },
   // Holds what must open.
   { check: 'a deploying copy change for an opened function qualifies', file: S, from: 'if (input.deployUnread) reasons.push(', to: 'if (deploys) reasons.push(' },
   { check: 'an opened function is read from the table', file: S, from: 'const open = input.openFunctions ?? OPEN_FUNCTIONS;', to: 'const open = OPEN_FUNCTIONS;' },
@@ -153,7 +158,7 @@ for (const m of MUTANTS) {
   fs.writeFileSync(abs, original.replace(m.from, m.to));
   try {
     // The pure suite first (seconds); the end to end cases only when it stays green.
-    const unit = run(['scripts/steward/selfMerge.test.ts', 'scripts/steward/dodFormat.test.ts']);
+    const unit = run(['scripts/steward/selfMerge.test.ts', 'scripts/steward/dodFormat.test.ts', 'scripts/steward/planRead.test.ts']);
     const killed = unit.status !== 0 || run(['guards/mergeCheck.test.ts', '-t', 'self merge \\(CUL-2874\\)|production writes|duplicate migration|migration number another']).status !== 0;
     if (killed) console.log(`✓ killed   ${m.check}`);
     else {
