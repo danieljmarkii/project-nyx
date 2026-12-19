@@ -13,12 +13,14 @@
 const WINDOW_H = 667;
 const FRAME = { top: 100, bottom: WINDOW_H };
 const LINE_H = 80;
+// The line's height in the modelled window; CUL-3271's cases make it taller than the band leaves.
+let mockLineH = LINE_H;
 // Window y at scroll 0. Set below once the band's top is known (inside it, above the foot).
 let mockLineTopAtRest = 0;
 let mockScrolled = 0;
 const mockMeasure = jest.fn((n: { props?: { testID?: string } } | null, cb: (r: unknown) => void) => {
   if (n?.props?.testID === 'trial-heads-up-line') {
-    cb({ x: 0, y: mockLineTopAtRest - mockScrolled, width: 390, height: LINE_H });
+    cb({ x: 0, y: mockLineTopAtRest - mockScrolled, width: 390, height: mockLineH });
     return;
   }
   cb({ x: 0, y: FRAME.top, width: 390, height: FRAME.bottom - FRAME.top });
@@ -39,7 +41,7 @@ jest.mock('../../lib/trialContaminant', () => ({
     const { useSnackbarStore: snack } = require('../../store/snackbarStore');
     mockSpends.push({
       top: mockLineTopAtRest - mockScrolled,
-      bottom: mockLineTopAtRest - mockScrolled + LINE_H,
+      bottom: mockLineTopAtRest - mockScrolled + mockLineH,
       messageUp: snack.getState().visible,
     });
     return Promise.resolve();
@@ -168,9 +170,10 @@ jest.mock('../../store/petStore', () => {
 
 
 import { act, render, waitFor, type RenderResult } from '@testing-library/react-native';
-import { PixelRatio, ScrollView } from 'react-native';
+import { AccessibilityInfo, PixelRatio, ScrollView } from 'react-native';
 import { TAB_HEIGHT } from '../../components/nav/NyxTabBar';
 import { snackbarBandInset } from '../../lib/revealInScroll';
+import { theme } from '../../constants/theme';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { useMealScreenFlagStore } from '../../store/mealScreenFlagStore';
 import type { LogTimeTrialFlag } from '../../lib/trialContaminant';
@@ -204,11 +207,15 @@ const mealRow = {
   look_outcome: null, look_words: null, look_note: null,
 };
 
+// Run on each scroll the screen asks for (CUL-3271: a message that rises and falls in the settle).
+let mockOnScrollTo: (() => void) | null = null;
+
 /** The scroll the screen asks for moves the modelled window. */
 function trackScroll(v: RenderResult): void {
   const scroll = v.UNSAFE_getByType(ScrollView).instance as { scrollTo: (o: { y: number }) => void };
   scroll.scrollTo = (o: { y: number }) => {
     mockScrolled = o.y;
+    mockOnScrollTo?.();
     v.UNSAFE_getByType(ScrollView).props.onScroll?.({ nativeEvent: { contentOffset: { x: 0, y: o.y } } });
   };
 }
@@ -231,6 +238,8 @@ beforeEach(() => {
   mockSpends.length = 0;
   mockScrolled = 0;
   mockLineTopAtRest = LINE_TOP_AT_REST;
+  mockLineH = LINE_H;
+  mockOnScrollTo = null;
   mockGetEventById.mockResolvedValue(mealRow);
   mockGetMeal.mockResolvedValue(mealRow);
   mockReadLive.mockResolvedValue([]);
@@ -265,5 +274,68 @@ describe('the trial heads-up line is spent only clear of the bottom message (CUL
     expect(spend.top).toBeGreaterThanOrEqual(FRAME.top);
     await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
     expect(mockSpends).toHaveLength(1);
+  });
+});
+
+// CUL-3271: on a small phone at large text the line can be taller than the room the band leaves
+// above it. It can never clear the band, so it is judged against the whole frame, and seen only
+// while no message is up. The room comes from the shipped inset and margin, never retyped.
+describe('a heads-up line too tall to clear the band (CUL-3271)', () => {
+  const MARGIN = theme.space2; // the screen's REVEAL_MARGIN
+  const ROOM_ABOVE_BAND = BAND_TOP - FRAME.top;
+  // Taller than the room above the band leaves (with its margin), short enough for the frame.
+  const TALL_H = ROOM_ABOVE_BAND;
+  // Below the fold at rest, so the screen must scroll it in.
+  const TALL_TOP_AT_REST = WINDOW_H + 40;
+
+  beforeEach(() => {
+    mockLineH = TALL_H;
+    mockLineTopAtRest = TALL_TOP_AT_REST;
+  });
+
+  it('the fixture is the failure: too tall for the room above the band, not for the frame', () => {
+    expect(TALL_H + MARGIN).toBeGreaterThan(ROOM_ABOVE_BAND);
+    expect(TALL_H + MARGIN).toBeLessThanOrEqual(FRAME.bottom - FRAME.top);
+  });
+
+  it('no message up: revealed wholly in the frame, spent once and announced', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    await openRecord();
+    await waitFor(() => expect(mockSpends).toHaveLength(1), { timeout: 3000 });
+    const [spend] = mockSpends;
+    expect(spend.messageUp).toBe(false);
+    expect(spend.top).toBeGreaterThanOrEqual(FRAME.top);
+    expect(spend.bottom).toBeLessThanOrEqual(FRAME.bottom);
+    // It reaches into the band: the fallback, not a clear-of-band spend.
+    expect(spend.bottom).toBeGreaterThan(BAND_TOP);
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce.mock.calls[0][0]).toContain('Chicken');
+    await act(async () => { await new Promise((r) => setTimeout(r, 1200)); });
+    expect(mockSpends).toHaveLength(1);
+    expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  it('a message up: the line is not spent and not announced', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    useSnackbarStore.setState({ visible: true, payload: { message: 'Removed.' } as never });
+    await openRecord();
+    // It was asked to show: the screen scrolled it in.
+    await waitFor(() => expect(mockScrolled).toBeGreaterThan(0), { timeout: 3000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    expect(mockSpends).toHaveLength(0);
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('a message that rises and falls inside the settle still leaves it unspent', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    mockOnScrollTo = () => {
+      useSnackbarStore.setState({ visible: true });
+      useSnackbarStore.setState({ visible: false });
+    };
+    await openRecord();
+    await waitFor(() => expect(mockScrolled).toBeGreaterThan(0), { timeout: 3000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    expect(mockSpends).toHaveLength(0);
+    expect(announce).not.toHaveBeenCalled();
   });
 });

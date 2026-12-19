@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
-import { frameAbove, isWhollyInView, scrollDeltaToReveal, snackbarBandInset } from '../../lib/revealInScroll';
+import { frameAbove, isWhollyInView, revealFrameFor, scrollDeltaToReveal, snackbarBandInset } from '../../lib/revealInScroll';
+import { useSnackbarStore } from '../../store/snackbarStore';
 import { measureNodeInWindow } from '../../lib/measureNode';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
 import { type ViewInstance, type ScrollViewInstance, View, StyleSheet, TouchableOpacity, ScrollView, Image, Alert, PixelRatio } from 'react-native';
@@ -251,16 +252,28 @@ export default function EventDetailScreen() {
   }, []);
   // `bottomInset` (CUL-3243): how much of the frame's foot something floats over, so the node
   // is brought clear of it. Zero is the whole frame.
-  const revealInScroll = useCallback((node: ViewInstance, bottomInset = 0) => {
+  // `tallUnderNoMessage` (CUL-3271): a node too tall to clear the band is judged against the
+  // whole frame instead, and is seen only if no bottom message was up at any moment from the
+  // first measure through the settle. Off, a node that cannot clear the band is never seen.
+  const revealInScroll = useCallback(async (node: ViewInstance, bottomInset = 0, tallUnderNoMessage = false) => {
     // Through the shared helper: a node the platform will not measure is null, never a hang.
     const rectOf = (n: ViewInstance | null) => new Promise<{ top: number; bottom: number } | null>((done) =>
       measureNodeInWindow(n, (r) => done(r && r.height > 0 ? { top: r.y, bottom: r.y + r.height } : null)));
     const measure = async () => {
       const [frame, line] = await Promise.all([rectOf(scrollFrameRef.current), rectOf(node)]);
-      return frame && line ? { frame: frameAbove(frame, bottomInset), line } : null;
+      if (!frame || !line) return null;
+      const pick = tallUnderNoMessage
+        ? revealFrameFor(line, frame, bottomInset, REVEAL_MARGIN)
+        : { frame: frameAbove(frame, bottomInset), clearOfBand: true };
+      return { line, ...pick };
     };
-    return measure().then(async (m) => {
-      if (!m) return false;
+    const m = await measure();
+    if (!m) return false;
+    // Watched from the first measure, so a message that rises and falls inside the settle
+    // still counts as having covered the foot.
+    let messageUp = useSnackbarStore.getState().visible;
+    const unwatch = useSnackbarStore.subscribe((st) => { if (st.visible) messageUp = true; });
+    try {
       const dy = scrollDeltaToReveal(m.line, m.frame, REVEAL_MARGIN);
       if (dy !== 0) {
         scrollRef.current?.scrollTo({ y: Math.max(0, scrollYRef.current + dy), animated: !reducedMotionNow() });
@@ -269,8 +282,13 @@ export default function EventDetailScreen() {
       // only a line still wholly in view after it has had time to be read is seen.
       await new Promise((r) => setTimeout(r, REVEAL_SETTLE_MS));
       const after = await measure();
-      return after !== null && isWhollyInView(after.line, after.frame);
-    });
+      if (after === null || !isWhollyInView(after.line, after.frame)) return false;
+      // Judged against the whole frame: its foot is under the band, so seen only if nothing
+      // floated there the whole time (the loud way: a message up leaves it unspent).
+      return after.clearOfBand || !(messageUp || useSnackbarStore.getState().visible);
+    } finally {
+      unwatch();
+    }
   }, []);
   // CUL-3243 — the links section's add and Copy link messages rise in the root Snackbar, which
   // floats over the foot of the window. Before one rises, the section hands its card here and
@@ -282,15 +300,25 @@ export default function EventDetailScreen() {
   const bandInset = snackbarBandInset({ seat: snackSeat, tabHeight: TAB_HEIGHT, fontScale: PixelRatio.getFontScale() });
   const [footRoom, setFootRoom] = useState(0);
   const footRoomRef = useRef(0);
-  const revealAboveBand = useCallback(async (node: ViewInstance) => {
+  const gainFootRoom = useCallback(async () => {
     if (footRoomRef.current < bandInset) {
       footRoomRef.current = bandInset;
       setFootRoom(bandInset);
       // One laid-out frame, so the scroll has the room before it is asked to use it.
       await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
     }
+  }, [bandInset]);
+  const revealAboveBand = useCallback(async (node: ViewInstance) => {
+    await gainFootRoom();
     return revealInScroll(node, bandInset);
-  }, [bandInset, revealInScroll]);
+  }, [bandInset, gainFootRoom, revealInScroll]);
+  // The trial heads-up's reveal (CUL-3271): clear of the band like the links' cards when the line
+  // fits above it (CUL-3266). A line taller than that room (a small phone at large text) can never
+  // clear it, so it is judged against the whole frame and spent only while no message is up.
+  const revealHeadsUp = useCallback(async (node: ViewInstance) => {
+    await gainFootRoom();
+    return revealInScroll(node, bandInset, true);
+  }, [bandInset, gainFootRoom, revealInScroll]);
   // Anything in the record that changes the content's size (a hero photo resolving, the read
   // landing, its call answers) is told to the links section, whose message may then need its
   // card revealed again (CUL-3243, adversarial pass 2). A set of listeners, not state: the
@@ -1199,8 +1227,9 @@ export default function EventDetailScreen() {
               // Clear of the Snackbar's band, always (CUL-3266): a message raised elsewhere
               // can still be in its dwell when the record opens, or rise during the settle,
               // and a line under it is not seen. The ledger spends only on a line wholly
-              // above the band; one that cannot clear it stays unspent (the loud way).
-              reveal={revealAboveBand}
+              // above the band, or (CUL-3271) on one too tall to clear it, wholly in the
+              // frame while no message was up through the settle.
+              reveal={revealHeadsUp}
               // A remote photo still resolving would land above the line and push it
               // down after it was measured (adversarial pass 2); the viewer covers it.
               revealReady={(!attachment || photoUri !== null) && !photoViewerVisible}

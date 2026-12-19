@@ -69,3 +69,22 @@ export function snackbarBandInset(args: { seat: ViewStyle | null; tabHeight: num
 export function frameAbove(frame: { top: number; bottom: number }, inset: number): { top: number; bottom: number } {
   return { top: frame.top, bottom: Math.max(frame.top, frame.bottom - Math.max(0, inset)) };
 }
+
+/**
+ * The frame a node is revealed in and judged against (CUL-3271). Clear of the band when the
+ * node fits there with its margin (`scrollDeltaToReveal` seats a node that cannot at the
+ * frame's top plus the margin, so that is the room it needs). A node taller than that room
+ * can never clear the band: it is judged against the whole frame instead, and the answer says
+ * so (`clearOfBand: false`), because a node seen there is seen only while nothing floats over
+ * the foot. The caller owns that half.
+ */
+export function revealFrameFor(
+  node: { top: number; bottom: number },
+  frame: { top: number; bottom: number },
+  inset: number,
+  margin: number,
+): { frame: { top: number; bottom: number }; clearOfBand: boolean } {
+  const above = frameAbove(frame, inset);
+  const fits = node.bottom - node.top + margin <= above.bottom - above.top;
+  return fits ? { frame: above, clearOfBand: true } : { frame, clearOfBand: false };
+}

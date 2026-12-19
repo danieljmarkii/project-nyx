@@ -32,6 +32,7 @@ import { useSnackbarStore } from '../store/snackbarStore';
 import { theme } from '../constants/theme';
 import {
   frameAbove,
+  revealFrameFor,
   SNACKBAR_BERTH_OVER_TAB,
   SNACKBAR_CARD_PAD_Y,
   SNACKBAR_MESSAGE_LINES,
@@ -106,5 +107,16 @@ describe('the mirrors answer the Snackbar’s own question (C-34)', () => {
     // the face's natural one. If it gains one, the mirror must take it.
     const msg = StyleSheet.flatten(text.props.style) as Record<string, unknown>;
     expect(msg.lineHeight === undefined || (msg.lineHeight as number) <= theme.lineHeightBody).toBe(true);
+  });
+});
+
+describe('revealFrameFor (CUL-3271)', () => {
+  const frame = { top: 100, bottom: 600 };
+  // 200 inset leaves 300 above the band; a node needs its height plus the margin there.
+  it('a node that fits above the band with its margin is judged clear of it', () => {
+    expect(revealFrameFor({ top: 0, bottom: 284 }, frame, 200, 16)).toEqual({ frame: { top: 100, bottom: 400 }, clearOfBand: true });
+  });
+  it('one point taller falls back to the whole frame and says it is not clear of the band', () => {
+    expect(revealFrameFor({ top: 0, bottom: 285 }, frame, 200, 16)).toEqual({ frame, clearOfBand: false });
   });
 });
