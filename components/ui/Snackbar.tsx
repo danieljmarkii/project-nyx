@@ -15,6 +15,7 @@ import { TAB_HEIGHT } from '../nav/NyxTabBar';
 import { ThemedText } from './ThemedText';
 import { useTransientSeat } from './transientSeat';
 import { spokenLine } from '../../lib/spokenLine';
+import { SwitchControl } from '../../modules/switch-control';
 
 // Root-mounted snackbar overlay (B-005 PR 2). Store-driven (snackbarStore) so it
 // survives the dismissal of whatever modal armed it — the food-detail "Remove
@@ -161,20 +162,22 @@ export function snackbarSpokenLine(message: string, actionLabel: string | undefi
 
 // Hand the bar the OS's answer to "is assistive tech on", so an action line under it dwells
 // long enough to be heard and reached (CUL-3215, store/snackbarStore.ts). A screen reader on
-// either platform (VoiceOver, TalkBack), and on Android any accessibility service, which is how
-// Switch Access shows itself. iOS Switch Control with VoiceOver off has no React Native signal
-// at all: that gap is stated on the issue, not papered over. Root-mounted once, so one read
-// and one pair of listeners for the app's life. A failed read leaves that half off (today's
-// toast), never throws.
+// either platform (VoiceOver, TalkBack); on Android any accessibility service, which is how
+// Switch Access shows itself; on iOS, Switch Control, which React Native cannot see, read from
+// the local module (modules/switch-control). Root-mounted once, so one read and one listener
+// per source for the app's life. A failed read, or a binary without the module, leaves that
+// source off (today's toast), never throws.
 function useAssistiveTechToBar(): void {
   useEffect(() => {
     let reader = false;
     let service = false;
+    let switchControl = false;
     // A change event is newer than the first read, so a read that answers after one is dropped.
     let readerHeard = false;
     let serviceHeard = false;
+    let switchHeard = false;
     let alive = true;
-    const push = () => { if (alive) setSnackbarAssistive(reader || service); };
+    const push = () => { if (alive) setSnackbarAssistive(reader || service || switchControl); };
     AccessibilityInfo.isScreenReaderEnabled()
       .then((on) => { if (!readerHeard) { reader = on === true; push(); } })
       .catch(() => {});
@@ -188,6 +191,18 @@ function useAssistiveTechToBar(): void {
       subs.push(
         AccessibilityInfo.addEventListener('accessibilityServiceChanged', (on: boolean) => { serviceHeard = true; service = on; push(); }),
       );
+    }
+    // The module is null off iOS, so Android and the web never reach it.
+    const sc = Platform.OS === 'ios' ? SwitchControl : null;
+    if (sc) {
+      try {
+        subs.push(sc.addListener('onChange', (e) => { switchHeard = true; switchControl = e?.running === true; push(); }));
+        sc.isRunning()
+          .then((on) => { if (!switchHeard) { switchControl = on === true; push(); } })
+          .catch(() => {});
+      } catch {
+        // A module that throws on subscribe is a module that cannot answer: off, as today.
+      }
     }
     return () => {
       alive = false;

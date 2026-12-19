@@ -9,6 +9,19 @@
 // the pet store and storage, which this suite has no use for.
 jest.mock('../nav/NyxTabBar', () => ({ TAB_HEIGHT: 80 }));
 
+// The iOS Switch Control read (CUL-3215, modules/switch-control): a stand-in each test sets.
+// Null is a binary without the module, which is also what every suite before this one saw.
+type SwitchControlStub = {
+  isRunning: jest.Mock<Promise<boolean>, []>;
+  addListener: jest.Mock<{ remove: jest.Mock }, [string, (e: { running: boolean }) => void]>;
+};
+let mockSwitchControl: SwitchControlStub | null = null;
+jest.mock('../../modules/switch-control', () => ({
+  get SwitchControl() {
+    return mockSwitchControl;
+  },
+}));
+
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { AccessibilityInfo, Animated, Platform, StyleSheet } from 'react-native';
 import { Snackbar, snackbarSpokenLine } from './Snackbar';
@@ -469,3 +482,164 @@ describe('Snackbar — under assistive tech (CUL-3215)', () => {
   });
 });
 
+describe('Snackbar — iOS Switch Control with VoiceOver off (CUL-3215, modules/switch-control)', () => {
+  const originalOS = Platform.OS;
+  let switchListener: ((e: { running: boolean }) => void) | null;
+  let readerListener: ((on: boolean) => void) | null;
+
+  const as = (os: 'ios' | 'android' | 'web') => Object.defineProperty(Platform, 'OS', { configurable: true, get: () => os });
+  const up = () => useSnackbarStore.getState().visible;
+
+  // VoiceOver off and (on Android) no accessibility service, so Switch Control is the only source.
+  function stub(running: boolean | Promise<boolean>) {
+    switchListener = null;
+    readerListener = null;
+    jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(false);
+    jest.spyOn(AccessibilityInfo, 'isAccessibilityServiceEnabled').mockResolvedValue(false);
+    jest.spyOn(AccessibilityInfo, 'addEventListener').mockImplementation(((name: string, l: (on: boolean) => void) => {
+      if (name === 'screenReaderChanged') readerListener = l;
+      return { remove: jest.fn() };
+    }) as never);
+    mockSwitchControl = {
+      isRunning: jest.fn(() => (typeof running === 'boolean' ? Promise.resolve(running) : running)),
+      addListener: jest.fn((_name: string, l: (e: { running: boolean }) => void) => {
+        switchListener = l;
+        return { remove: jest.fn() };
+      }),
+    };
+    return mockSwitchControl;
+  }
+
+  async function mountRead() {
+    const view = render(<Snackbar />);
+    await act(async () => { await Promise.resolve(); });
+    return view;
+  }
+
+  beforeEach(() => {
+    jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    mockSwitchControl = null;
+    setSnackbarAssistive(false);
+    Object.defineProperty(Platform, 'OS', { configurable: true, get: () => originalOS });
+  });
+
+  it('Switch Control on, VoiceOver off: an Undo toast stays up the full assistive dwell', async () => {
+    as('ios');
+    stub(true);
+    const view = await mountRead();
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1));
+    expect(up()).toBe(true);
+    expect(view.getByRole('button', { name: 'Undo' })).toBeTruthy();
+    act(() => jest.advanceTimersByTime(1));
+    expect(up()).toBe(false);
+  });
+
+  it('Switch Control on: a toast with no action keeps its own 5 s', async () => {
+    as('ios');
+    stub(true);
+    await mountRead();
+    seed();
+    act(() => jest.advanceTimersByTime(5000));
+    expect(up()).toBe(false);
+  });
+
+  it('Switch Control off and everything else off: an Undo toast hides at 5 s exactly, as today', async () => {
+    as('ios');
+    stub(false);
+    await mountRead();
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(4999));
+    expect(up()).toBe(true);
+    act(() => jest.advanceTimersByTime(1));
+    expect(up()).toBe(false);
+  });
+
+  it('Switch Control turned on under a visible Undo toast keeps it up for the assistive dwell from then', async () => {
+    as('ios');
+    stub(false);
+    await mountRead();
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(4000));
+    act(() => switchListener?.({ running: true }));
+    act(() => jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1));
+    expect(up()).toBe(true);
+    act(() => jest.advanceTimersByTime(1));
+    expect(up()).toBe(false);
+  });
+
+  it('Switch Control turned off again: the next Undo toast is back to 5 s', async () => {
+    as('ios');
+    stub(true);
+    await mountRead();
+    act(() => switchListener?.({ running: false }));
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(5000));
+    expect(up()).toBe(false);
+  });
+
+  it('Switch Control off never turns off a VoiceOver that is on: the sources are or-ed', async () => {
+    as('ios');
+    stub(true);
+    await mountRead();
+    act(() => readerListener?.(true));
+    act(() => switchListener?.({ running: false }));
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1));
+    expect(up()).toBe(true);
+  });
+
+  it('a first read that answers after a change event never overwrites the newer answer', async () => {
+    as('ios');
+    let answer: (on: boolean) => void = () => {};
+    stub(new Promise<boolean>((r) => { answer = r; }));
+    render(<Snackbar />);
+    act(() => switchListener?.({ running: true }));
+    await act(async () => { answer(false); await Promise.resolve(); });
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - 1));
+    expect(up()).toBe(true);
+  });
+
+  it('a read that fails leaves Switch Control off: today\'s 5 s', async () => {
+    as('ios');
+    stub(Promise.reject(new Error('no answer')));
+    await mountRead();
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(5000));
+    expect(up()).toBe(false);
+  });
+
+  it('a binary without the module (null) gives today\'s 5 s and never throws', async () => {
+    as('ios');
+    stub(true);
+    mockSwitchControl = null;
+    await mountRead();
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(5000));
+    expect(up()).toBe(false);
+  });
+
+  it.each(['android', 'web'] as const)('on %s the module is never called, and a running flag changes nothing', async (os) => {
+    as(os);
+    const sc = stub(true);
+    await mountRead();
+    expect(sc.isRunning).not.toHaveBeenCalled();
+    expect(sc.addListener).not.toHaveBeenCalled();
+    seed(jest.fn());
+    act(() => jest.advanceTimersByTime(5000));
+    expect(up()).toBe(false);
+  });
+
+  it('lets go of the change notice when the bar unmounts', async () => {
+    as('ios');
+    const sc = stub(false);
+    const view = await mountRead();
+    const sub = sc.addListener.mock.results[0].value as { remove: jest.Mock };
+    view.unmount();
+    expect(sub.remove).toHaveBeenCalledTimes(1);
+  });
+});
