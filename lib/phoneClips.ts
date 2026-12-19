@@ -832,12 +832,14 @@ export async function countPhoneClipsKept(): Promise<number> {
  *
  * Disproven clips go at once, files and all: another account's clips are never kept for a proof
  * and never claimed. An unknown clip while the links pull has not read waits for one (`wait`):
- * only the pull can bring the row that proves it. `unknownsExpired` bounds that wait (CUL-3275):
- * the caller passes true for a missing marker whose folder is older than `CLIP_HOLD_MAX_MS`. Otherwise, when any clip is proven, every
+ * only the pull can bring the row that proves it. Otherwise, when any clip is proven, every
  * file that is not a proven clip's goes FIRST and the folder is then re-marked this account's,
  * HELD (`remarked`), so nothing unproven sits under this account's marker and the hold still
  * waits on a pull before the sweep. Nothing proven, or no holder id to prove with: `purge`.
  * A keychain that cannot be read cannot prove either way: `wait`.
+ *
+ * `unknownsExpired` bounds the unknown clip's wait (CUL-3275): the caller passes true for a
+ * missing marker whose folder is older than `CLIP_HOLD_MAX_MS`, and the clip is then unproven.
  */
 async function proveMarkerlessFolder(
   userId: string,

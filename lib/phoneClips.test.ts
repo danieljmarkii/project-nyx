@@ -1674,10 +1674,16 @@ describe('a save never deletes, and an unplaceable clip waits at most 30 days (C
       expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: '2026-12-01T00:00:00.000Z' });
     });
 
-    it('a missing or unreadable marker over an empty folder is today\'s: marked ours, settled', async () => {
+    it('an unreadable marker over an empty folder is today\'s: marked ours, settled', async () => {
       mockFs.dirs.add(CLIPS);
       mockFs.files.set(MARKER, 'x');
       mockFs.unreadable.add(MARKER);
+      await save();
+      expect(marker()).toEqual({ userId: 'user-a', held: false });
+    });
+
+    it('a missing marker over an empty folder is today\'s: marked ours, settled', async () => {
+      mockFs.dirs.add(CLIPS);
       await save();
       expect(marker()).toEqual({ userId: 'user-a', held: false });
     });
