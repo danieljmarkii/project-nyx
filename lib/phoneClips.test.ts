@@ -1533,6 +1533,23 @@ describe('a restored clip keeps its preview frame when the thumbnail move failed
     expect(row(newId)).toMatchObject({ local_uri: `${CLIPS}/${newId}.mp4`, thumb_local_uri: null });
   });
 
+  it('a stored name of another kind (the sidecar) is not kept as the thumbnail', async () => {
+    const { id, newId } = await restoreWithStuckThumb();
+    mockFs.files.set(`${CLIPS}/${id}.json`, '{}');
+    mockLocal.db!.prepare('UPDATE event_links SET thumb_local_uri = ? WHERE id = ?').run(`${CLIPS}/${id}.json`, newId);
+    await settlePhoneClips('user-a', true);
+    expect(row(newId)?.thumb_local_uri).toBeNull();
+  });
+
+  it('a kept name follows the app container as it is now (iOS moved it)', async () => {
+    const { id, newId } = await restoreWithStuckThumb();
+    mockLocal.db!.prepare('UPDATE event_links SET thumb_local_uri = ? WHERE id = ?')
+      .run(`file:///old-container/document/clips/${id}.jpg`, newId);
+    await settlePhoneClips('user-a', true);
+    expect(row(newId)).toMatchObject({ thumb_local_uri: `${CLIPS}/${id}.jpg` });
+    expect(clipFiles()).toContain(`${CLIPS}/${id}.jpg`);
+  });
+
   it('a row whose log was removed keeps no old name either', async () => {
     const { newId } = await restoreWithStuckThumb();
     mockLocal.db!.prepare('UPDATE events SET deleted_at = ? WHERE id = ?').run('2026-12-16T09:00:00.000Z', LOG);
