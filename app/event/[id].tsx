@@ -279,8 +279,8 @@ export default function EventDetailScreen() {
     // a card is taller than the band, and while it is up the Snackbar yields and reads as
     // down (adversarial pass 1, B1). Any card counts, whatever its kind (the loud way).
     const cardInBerth = () => {
-      const m = useMomentStore.getState();
-      return m.visible || m.incoming !== null;
+      const moment = useMomentStore.getState();
+      return moment.visible || moment.incoming !== null;
     };
     const footCovered = () => useSnackbarStore.getState().visible || cardInBerth();
     // One watch, two marks: the card alone also decides the fit path (CUL-3278).
