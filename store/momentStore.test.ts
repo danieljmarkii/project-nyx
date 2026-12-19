@@ -1889,6 +1889,80 @@ describe('the assistive floor on the completion cards (CUL-3274)', () => {
     expectHidesAt(5000);
   });
 
+  // The pm-feature-review pass on this row: a card holding the FAB's corner for its safety
+  // note must not hold it for the whole assistive window, or the next symptom log waits 30 s
+  // on a + that silently refuses. The hold stays today's length; only the card stays longer.
+  describe('the FAB hold keeps today\'s length under the floor', () => {
+    const FLOOR_LINE = {
+      eventId: 'n1', vomitAt: '2026-10-08T08:00:00.000Z', tier: 'call_today', self: false, device: true, petId: 'p1',
+      raised: [{ eventId: 'n1', tier: 'call_today' }],
+    } as unknown as NonNullable<NamedPayload['floorLine']>;
+    const held = [
+      ['trial-flagged meal', () => useMomentStore.getState().showMeal(mealPayload({
+        trialFlag: { kind: 'off_trial_list', trialId: 't1', foodId: 'f1' } as MealPayload['trialFlag'],
+      })), 7000],
+      ['named card with a call line', () => useMomentStore.getState().showNamed(namedPayload({ floorLine: FLOOR_LINE })), 8000],
+      ['dose card with a double-dose conflict', () => {
+        useMomentStore.getState().showMedication(medicationPayload());
+        useMomentStore.getState().patchDoubleDose('m1', { conflict: true, otherEventId: 'm0', gapMinutes: 95 }, 'given');
+      }, MEDICATION_FLAGGED_DURATION_MS],
+    ] as const;
+
+    it.each(held)('assistive off: a %s holds until it leaves, as today', (_n, show, holdMs) => {
+      show();
+      jest.advanceTimersByTime(holdMs - 1);
+      expect(useMomentStore.getState().dismissCornerCard()).toBe('held');
+      jest.advanceTimersByTime(1);
+      expect(useMomentStore.getState().dismissCornerCard()).toBe('clear');
+    });
+
+    it.each(held)('assistive on: a %s holds for today\'s length, then the + dismisses it', (_n, show, holdMs) => {
+      setSnackbarAssistive(true);
+      show();
+      jest.advanceTimersByTime(holdMs - 1);
+      expect(useMomentStore.getState().dismissCornerCard()).toBe('held');
+      jest.advanceTimersByTime(1);
+      expect(useMomentStore.getState().visible).toBe(true);
+      expect(useMomentStore.getState().dismissCornerCard()).toBe('dismissed');
+      expect(useMomentStore.getState().visible).toBe(false);
+    });
+
+    it('assistive on: a touch hands the hold back today\'s reset, not the floor', () => {
+      setSnackbarAssistive(true);
+      useMomentStore.getState().showMeal(mealPayload({
+        trialFlag: { kind: 'off_trial_list', trialId: 't1', foodId: 'f1' } as MealPayload['trialFlag'],
+      }));
+      jest.advanceTimersByTime(3000);
+      useMomentStore.getState().pauseDwell();
+      jest.advanceTimersByTime(10_000);
+      // Paused (a finger or an alert on the card): it holds, as today.
+      expect(useMomentStore.getState().dismissCornerCard()).toBe('held');
+      useMomentStore.getState().resumeDwell();
+      // Today: the 4 s left at the touch, raised to the 5 s reset from the release.
+      jest.advanceTimersByTime(4999);
+      expect(useMomentStore.getState().dismissCornerCard()).toBe('held');
+      jest.advanceTimersByTime(1);
+      expect(useMomentStore.getState().visible).toBe(true);
+      expect(useMomentStore.getState().dismissCornerCard()).toBe('dismissed');
+    });
+
+    it('assistive on: a chip hold under the touch does not stretch the hold past today\'s', () => {
+      setSnackbarAssistive(true);
+      useMomentStore.getState().showMeal(mealPayload({
+        trialFlag: { kind: 'off_trial_list', trialId: 't1', foodId: 'f1' } as MealPayload['trialFlag'],
+      }));
+      jest.advanceTimersByTime(1000);
+      useMomentStore.getState().pauseDwell();
+      useMomentStore.getState().rescheduleHide(1500);
+      useMomentStore.getState().resumeDwell();
+      // Today: max(6 s left, 1.5 s hold, 5 s reset) = 6 s from the release.
+      jest.advanceTimersByTime(5999);
+      expect(useMomentStore.getState().dismissCornerCard()).toBe('held');
+      jest.advanceTimersByTime(1);
+      expect(useMomentStore.getState().dismissCornerCard()).toBe('dismissed');
+    });
+  });
+
   it('assistive on: a failed Undo hands back the full assistive window', async () => {
     (reverseLoggedEvent as jest.Mock).mockImplementationOnce(async () => { throw new Error('offline'); });
     jest.spyOn(console, 'error').mockImplementation(() => {});
