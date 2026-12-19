@@ -1938,11 +1938,15 @@ describe('the assistive floor on the completion cards (CUL-3274)', () => {
       expect(useMomentStore.getState().dismissCornerCard()).toBe('held');
       jest.advanceTimersByTime(1);
       expect(useMomentStore.getState().visible).toBe(true);
-      // The patch re-armed the window: the card stays the full floor from the patch.
-      jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - MEDICATION_FLAGGED_DURATION_MS - 1);
-      expect(useMomentStore.getState().visible).toBe(true);
-      jest.advanceTimersByTime(1);
-      expect(useMomentStore.getState().visible).toBe(false);
+      expect(useMomentStore.getState().dismissCornerCard()).toBe('dismissed');
+    });
+
+    it('assistive on: the patch re-arms the card\'s full floor from the patch', () => {
+      setSnackbarAssistive(true);
+      useMomentStore.getState().showMedication(medicationPayload());
+      jest.advanceTimersByTime(6000);
+      useMomentStore.getState().patchDoubleDose('m1', { conflict: true, otherEventId: 'm0', gapMinutes: 95 }, 'given');
+      expectHidesAt(SNACKBAR_ASSISTIVE_DWELL_MS);
     });
 
     it('assistive off: a hide that fires late (a stalled JS thread) still holds the note, as today', () => {
