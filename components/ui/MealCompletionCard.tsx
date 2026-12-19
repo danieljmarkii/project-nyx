@@ -45,7 +45,7 @@ import { COMPLETION_MOTION, useCompletionArrival } from '../motion/completionMot
 import { FOLD_LAYOUT } from '../motion/foldMotion';
 import { measureNodeInWindow } from '../../lib/measureNode';
 import { useTransientSeat } from './transientSeat';
-import { actionAtBottomLine } from '../../constants/actionWhereCopy';
+import { actionAtBottomLine, CARD_UNDO_SAID_IN_PLACE, headerUndoLine } from '../../constants/actionWhereCopy';
 
 // The bar's real height, imported rather than re-derived: this file used to carry
 // its own `Platform.OS === 'ios' ? 80 : 60` sourced by comment from
@@ -753,7 +753,10 @@ export function MealCompletionCard() {
   // Removed card has no Undo left and says nothing about one because its body is hidden
   // from assistive tech and the announcement is the notice's, never because the label moved.
   // The meal card names its drawn button word, so a bowl says "Undo bowl" (CUL-2090).
-  const headerLabel = `${headline}. ${subLine}. ${actionAtBottomLine(meal?.bowl ? 'Undo bowl' : 'Undo')}`;
+  // Undo sits in this card's header row: the parked in-place line, off by default (constants).
+  const undoWord = meal?.bowl ? 'Undo bowl' : 'Undo';
+  const undoWhere = CARD_UNDO_SAID_IN_PLACE ? headerUndoLine(undoWord) : actionAtBottomLine(undoWord);
+  const headerLabel = `${headline}. ${subLine}. ${undoWhere}`;
   // What VoiceOver is told: iOS speaks "Removed" through this hook on the `removed`
   // fact; Android through the removal node's live region when it mounts. Once each.
   const summaryLabel = notice ? notice.a11yLabel : headerLabel;

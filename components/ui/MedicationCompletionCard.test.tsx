@@ -1002,6 +1002,18 @@ describe('MedicationCompletionCard — where Undo is, said to a screen reader (C
     }
   });
 
+  it('parked (off by default): on, it says the header Undo is next, at the top of the card', () => {
+    expect(actionWhere.CARD_UNDO_SAID_IN_PLACE).toBe(false);
+    const flag = jest.replaceProperty(actionWhere, 'CARD_UNDO_SAID_IN_PLACE', true);
+    try {
+      seedDose();
+      const view = render(<MedicationCompletionCard />);
+      expect(view.getByLabelText(/^Logged · Prednisolone\. /).props.accessibilityLabel.endsWith(' Undo is next, at the top of the card.')).toBe(true);
+    } finally {
+      flag.restore();
+    }
+  });
+
   it('says nothing about Undo once Removed: the body is hidden and the announcement is the notice', async () => {
     const { AccessibilityInfo } = jest.requireActual<typeof import('react-native')>('react-native');
     const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
