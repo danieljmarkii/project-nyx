@@ -154,11 +154,33 @@ function cardInBerthKey(): unknown {
   return `${eventId}:${String(floorLine?.tier ?? '')}`;
 }
 
+// The two card numbers the wait is built from, mirrored from store/momentStore.ts (which
+// imports this store, so a value import would cycle; the card-berth suite pins the first
+// against the real export). FLOOR_LINE_DWELL_MS: a call line's dwell, a card's longest with
+// assistive tech off. PAUSE_CEILING_MS: the longest a touch holds a card before its dwell
+// resumes. Same question here, so the same values.
+const CARD_CALL_LINE_DWELL_MS = 8_000;
+export const SNACKBAR_CARD_PAUSE_CEILING_MS = 20_000;
+// Room past the card's own window: the picker path's reveal gap, a late timer.
+const CARD_WAIT_ROOM_MS = 2_000;
+
 // The longest an ordinary line waits on a card. Same question, so the same value, as
 // LOG_IT_NOW_CARD_WAIT_CEILING_MS (lib/logItNow.ts): a card's longest dwell (a call line's
 // 8 s) after its longest pause (20 s), with room. A card still up past it is stuck, and the
 // owner must still hear the line (an Undo above all).
-export const SNACKBAR_CARD_WAIT_CEILING_MS = 30_000;
+export const SNACKBAR_CARD_WAIT_CEILING_MS =
+  CARD_CALL_LINE_DWELL_MS + SNACKBAR_CARD_PAUSE_CEILING_MS + CARD_WAIT_ROOM_MS;
+
+// The same wait with assistive tech on (CUL-3279). A card's Undo then stays up at least
+// SNACKBAR_ASSISTIVE_DWELL_MS, re-armed from each release (CUL-3274), so its longest window
+// is that dwell after the same pause ceiling: past today's 30 s a waiting line would draw
+// over a card that is still live.
+export const SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS =
+  SNACKBAR_ASSISTIVE_DWELL_MS + SNACKBAR_CARD_PAUSE_CEILING_MS + CARD_WAIT_ROOM_MS;
+
+function cardWaitCeilingMs(): number {
+  return assistive ? SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS : SNACKBAR_CARD_WAIT_CEILING_MS;
+}
 
 // The ordinary line waiting out a card: one slot, because an ordinary show replaces. It
 // returns with its full dwell once the berth is clear (CUL-3261 team call: a displaced Undo
@@ -166,6 +188,8 @@ export const SNACKBAR_CARD_WAIT_CEILING_MS = 30_000;
 type Held = { payload: SnackbarPayload; durationMs?: number };
 let held: Held | null = null;
 let heldCeiling: ReturnType<typeof setTimeout> | null = null;
+// When the ceiling began counting, so assistive tech coming on mid-wait can stretch it.
+let heldCeilingFrom = 0;
 // The card the ceiling is counting. The ceiling is a card's, not the line's: a second log's
 // card restarts it, so a line never goes over a fresh card's call line (adversarial pass 1, B1).
 let heldForCard: unknown = null;
@@ -245,6 +269,11 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
   // assistive length. Going off shortens nothing, and the reveal count is untouched, so the line
   // is never said twice.
   onAssistiveChange = () => {
+    // A line waiting on a card waits to the assistive ceiling, counted from when it began.
+    // Going off shortens nothing, as with the dwell.
+    if (assistive && heldCeiling) {
+      armCeilingFor(SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS - (Date.now() - heldCeilingFrom));
+    }
     const { visible, payload } = get();
     if (!assistive || !visible || !payload || hideTimer === null) return;
     const ms = dwellFor(payload, 0);
@@ -252,15 +281,20 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
   };
 
   // Wait out the card. Bounded: past the ceiling the line is said over a stuck card.
-  const armCeiling = () => {
+  const armCeilingFor = (ms: number) => {
     if (heldCeiling) clearTimeout(heldCeiling);
-    heldOverdue = false;
-    heldForCard = cardInBerthKey();
     heldCeiling = setTimeout(() => {
       heldCeiling = null;
       heldOverdue = true;
       drainSoon();
-    }, SNACKBAR_CARD_WAIT_CEILING_MS);
+    }, Math.max(ms, 0));
+  };
+
+  const armCeiling = () => {
+    heldOverdue = false;
+    heldForCard = cardInBerthKey();
+    heldCeilingFrom = Date.now();
+    armCeilingFor(cardWaitCeilingMs());
   };
 
   const hold = (payload: SnackbarPayload, durationMs?: number) => {

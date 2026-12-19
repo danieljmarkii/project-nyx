@@ -3,7 +3,9 @@ import {
   bindSnackbarBerth,
   resetSnackbarQueue,
   setSnackbarAssistive,
+  SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS,
   SNACKBAR_ASSISTIVE_DWELL_MS,
+  SNACKBAR_CARD_PAUSE_CEILING_MS,
   SNACKBAR_CARD_WAIT_CEILING_MS,
   SNACKBAR_QUEUE_GAP_MS,
   snackbarEpoch,
@@ -542,6 +544,59 @@ describe('snackbarStore', () => {
       expect(useSnackbarStore.getState().visible).toBe(true);
       jest.advanceTimersByTime(1);
       expect(useSnackbarStore.getState().visible).toBe(false);
+    });
+
+    // CUL-3279: a card's Undo stays up the assistive dwell after a pause, so a line waits that long.
+    it('the two card waits: 30 s exactly with assistive tech off, the assistive dwell after the pause ceiling with it on', () => {
+      expect(SNACKBAR_CARD_WAIT_CEILING_MS).toBe(30_000);
+      expect(SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS - SNACKBAR_ASSISTIVE_DWELL_MS - SNACKBAR_CARD_PAUSE_CEILING_MS)
+        .toBe(SNACKBAR_CARD_WAIT_CEILING_MS - 8_000 - SNACKBAR_CARD_PAUSE_CEILING_MS);
+    });
+
+    it('with assistive tech OFF, a line waits on a stuck card to exactly today\'s ceiling', () => {
+      raiseCard();
+      useSnackbarStore.getState().show(undo());
+      jest.advanceTimersByTime(SNACKBAR_CARD_WAIT_CEILING_MS - 1);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      jest.advanceTimersByTime(1 + SNACKBAR_QUEUE_GAP_MS);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+    });
+
+    it('with assistive tech ON, a line keeps waiting on a card held past today\'s ceiling, to the assistive one', () => {
+      setSnackbarAssistive(true);
+      raiseCard();
+      useSnackbarStore.getState().show(undo());
+      for (let t = 0; t < SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS - 500; t += 500) {
+        jest.advanceTimersByTime(500);
+        expect(useSnackbarStore.getState().visible).toBe(false);
+      }
+      jest.advanceTimersByTime(499);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      jest.advanceTimersByTime(1 + SNACKBAR_QUEUE_GAP_MS);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+    });
+
+    it('assistive tech coming on mid-wait stretches the wait to the assistive ceiling, counted from its start', () => {
+      raiseCard();
+      useSnackbarStore.getState().show(undo());
+      jest.advanceTimersByTime(10_000);
+      setSnackbarAssistive(true);
+      jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS - 10_000 - 1);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      jest.advanceTimersByTime(1 + SNACKBAR_QUEUE_GAP_MS);
+      expect(useSnackbarStore.getState().visible).toBe(true);
+    });
+
+    it('assistive tech going off mid-wait shortens nothing', () => {
+      setSnackbarAssistive(true);
+      raiseCard();
+      useSnackbarStore.getState().show(undo());
+      jest.advanceTimersByTime(10_000);
+      setSnackbarAssistive(false);
+      jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS - 10_000 - 1);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      jest.advanceTimersByTime(1 + SNACKBAR_QUEUE_GAP_MS);
+      expect(useSnackbarStore.getState().visible).toBe(true);
     });
 
     it('under assistive tech a caller can still withdraw its own Undo line', () => {
