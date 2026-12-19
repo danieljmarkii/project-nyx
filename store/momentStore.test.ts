@@ -1927,6 +1927,35 @@ describe('the assistive floor on the completion cards (CUL-3274)', () => {
       expect(useMomentStore.getState().visible).toBe(false);
     });
 
+    it('assistive on: a conflict landing after today\'s 5 s holds 7 s from the patch, and the card keeps its floor', () => {
+      setSnackbarAssistive(true);
+      useMomentStore.getState().showMedication(medicationPayload());
+      jest.advanceTimersByTime(6000);
+      expect(useMomentStore.getState().patchDoubleDose(
+        'm1', { conflict: true, otherEventId: 'm0', gapMinutes: 95 }, 'given',
+      )).toBe(true);
+      jest.advanceTimersByTime(MEDICATION_FLAGGED_DURATION_MS - 1);
+      expect(useMomentStore.getState().dismissCornerCard()).toBe('held');
+      jest.advanceTimersByTime(1);
+      expect(useMomentStore.getState().visible).toBe(true);
+      // The patch re-armed the window: the card stays the full floor from the patch.
+      jest.advanceTimersByTime(SNACKBAR_ASSISTIVE_DWELL_MS - MEDICATION_FLAGGED_DURATION_MS - 1);
+      expect(useMomentStore.getState().visible).toBe(true);
+      jest.advanceTimersByTime(1);
+      expect(useMomentStore.getState().visible).toBe(false);
+    });
+
+    it('assistive off: a hide that fires late (a stalled JS thread) still holds the note, as today', () => {
+      useMomentStore.getState().showMeal(mealPayload({
+        trialFlag: { kind: 'off_trial_list', trialId: 't1', foodId: 'f1' } as MealPayload['trialFlag'],
+      }));
+      // The clock moves past the deadline without the timer running.
+      const at = Date.now();
+      const spy = jest.spyOn(Date, 'now').mockReturnValue(at + 60_000);
+      expect(useMomentStore.getState().dismissCornerCard()).toBe('held');
+      spy.mockRestore();
+    });
+
     it('assistive on: a touch hands the hold back today\'s reset, not the floor', () => {
       setSnackbarAssistive(true);
       useMomentStore.getState().showMeal(mealPayload({

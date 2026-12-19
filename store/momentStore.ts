@@ -708,8 +708,9 @@ function armHide(
   // CUL-614 — the wall-clock deadline, so `pauseDwell` can bank what was LEFT rather
   // than restart from a fixed number. Set here, in the single place a hide is armed,
   // so it cannot drift from `hideTimer`.
-  hideDeadlineAt = Date.now() + durationMs;
-  holdDeadlineAt = Date.now() + Math.min(holdMs, durationMs);
+  const now = Date.now();
+  hideDeadlineAt = now + durationMs;
+  holdDeadlineAt = now + Math.min(holdMs, durationMs);
   const mine: ReturnType<typeof setTimeout> = setTimeout(() => {
     set({ visible: false });
     // The same is-it-still-ours guard as the handle below, for the same reason: a
@@ -926,8 +927,10 @@ export const useMomentStore = create<MomentState>((set) => ({
     // CUL-3274 — the note holds the corner for today's dwell, never the assistive one: past
     // holdDeadlineAt a sighted owner's card would already be gone, so the FAB's tap dismisses
     // it as it would have. While paused (a finger or an alert on the card) it holds, as today.
+    // Read only with assistive tech on: off, a note holds for as long as the card is up,
+    // exactly as today, even when a stalled JS thread fires the hide late.
     const noteHolds = carriesSafetyNote(state.payload)
-      && (dwellPaused || holdDeadlineAt === null || Date.now() < holdDeadlineAt);
+      && (!isSnackbarAssistive() || dwellPaused || holdDeadlineAt === null || Date.now() < holdDeadlineAt);
     if (!state.removed && (undoInFlight || noteHolds)) return 'held';
     // Not hide(): its clearTimers() also cancels a PENDING reveal, and a second log's
     // card (the picker path reveals ~450ms late) would then never show, taking its Undo
