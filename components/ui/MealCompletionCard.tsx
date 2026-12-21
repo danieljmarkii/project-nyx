@@ -765,7 +765,9 @@ export function MealCompletionCard() {
   // is its iOS half: spoken while the card is SHOWN, keyed on the meal so a second
   // identical log still speaks. It says the header and only the header — the trial
   // heads-up and the follow-ups below it are their own nodes.
-  useLiveRegionAnnouncement(shown && meal ? summaryLabel : null, meal?.eventId);
+  // A card laid out with its floor line queues its own line behind the floor line's, which
+  // its child effect spoke first in this commit: the safety line is never cut off (CUL-3288).
+  useLiveRegionAnnouncement(shown && meal ? summaryLabel : null, meal?.eventId, { queue: layFloor != null });
 
   // Keep rendering through the dismiss fade (payload is preserved by hide()),
   // but never mount for a beat payload.

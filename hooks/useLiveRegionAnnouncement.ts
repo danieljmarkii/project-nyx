@@ -25,13 +25,29 @@ import { AccessibilityInfo, Platform } from 'react-native';
 //
 // WHAT THIS CANNOT PROMISE. Whether the utterance lands is a DEVICE question: an
 // announcement posted in the same instant as a screen change (a sheet dismissing, a route
-// popping) can be cut off by VoiceOver reading the newly focused element. If the device
-// pass finds that, `announceForAccessibilityWithOptions` (`queue` / `priority`) is the
-// knob, and it is turned here, once, for every caller.
-export function useLiveRegionAnnouncement(message: string | null, key?: string | null): void {
+// popping) can be cut off by VoiceOver reading the newly focused element.
+//
+// QUEUE (CUL-3288), opt-in, default off. A plain announcement interrupts speech already in
+// progress on iOS. A completion card that arrives carrying its "worth a call" floor line
+// speaks twice in one commit: the line first (a child's effect runs before its parent's),
+// then the card's summary, which would cut the safety line off. `queue: true` posts the
+// summary behind whatever is speaking instead. It is read from the render that speaks and
+// is deliberately NOT a dependency: a floor line patched in later changes `queue` and must
+// not re-speak a summary already said. Off is today's exact call for every other caller.
+export function useLiveRegionAnnouncement(
+  message: string | null,
+  key?: string | null,
+  options?: { queue?: boolean },
+): void {
+  const queue = options?.queue === true;
   useEffect(() => {
     if (message && Platform.OS === 'ios') {
-      AccessibilityInfo.announceForAccessibility(message);
+      if (queue) {
+        AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+      } else {
+        AccessibilityInfo.announceForAccessibility(message);
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [message, key]);
 }
