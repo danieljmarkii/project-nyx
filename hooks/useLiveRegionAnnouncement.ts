@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { AccessibilityInfo, Platform } from 'react-native';
+import { floorMaySpeak, markFloorSpoken } from '../lib/floorSpeech';
 
 // The iOS half of an `accessibilityLiveRegion` (CUL-1275).
 //
@@ -34,15 +35,25 @@ import { AccessibilityInfo, Platform } from 'react-native';
 // summary behind whatever is speaking instead. It is read from the render that speaks and
 // is deliberately NOT a dependency: a floor line patched in later changes `queue` and must
 // not re-speak a summary already said. Off is today's exact call for every other caller.
+//
+// FLOOR (CUL-3292). `floor: true` marks the caller as the "worth a call" line itself
+// (`FloorRaiseLine`): it keeps the plain, interrupting call and stamps the moment it posts
+// (`lib/floorSpeech.ts`). Every OTHER caller then queues while that line may still be
+// speaking, whether or not it set `queue`: a second card with no floor line of its own no
+// longer cuts the first card's line short. Outside the window every call is today's.
 export function useLiveRegionAnnouncement(
   message: string | null,
   key?: string | null,
-  options?: { queue?: boolean },
+  options?: { queue?: boolean; floor?: boolean },
 ): void {
   const queue = options?.queue === true;
+  const floor = options?.floor === true;
   useEffect(() => {
     if (message && Platform.OS === 'ios') {
-      if (queue) {
+      if (floor) {
+        AccessibilityInfo.announceForAccessibility(message);
+        markFloorSpoken();
+      } else if (queue || floorMaySpeak()) {
         AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
       } else {
         AccessibilityInfo.announceForAccessibility(message);

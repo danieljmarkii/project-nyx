@@ -5,6 +5,7 @@
 import { renderHook } from '@testing-library/react-native';
 import { AccessibilityInfo, Platform } from 'react-native';
 import { useLiveRegionAnnouncement } from './useLiveRegionAnnouncement';
+import { FLOOR_SPEAKING_WINDOW_MS, floorMaySpeak, resetFloorSpeechForTests } from '../lib/floorSpeech';
 
 function onPlatform(os: 'ios' | 'android', body: (announce: jest.SpyInstance) => void) {
   const prev = Platform.OS;
@@ -153,6 +154,102 @@ describe('useLiveRegionAnnouncement — queue (opt-in)', () => {
       renderHook(hook, { initialProps: { message: 'Vomit logged', queue: true } as QProps });
       expect(plain).not.toHaveBeenCalled();
       expect(queued).not.toHaveBeenCalled();
+    });
+  });
+});
+
+// CUL-3292 — a floor line's speaking window. The floor line stamps when it posts and keeps
+// its plain call; any OTHER caller inside the window queues behind it, whether or not it set
+// `queue`; after the window, and with no floor line, every call is today's.
+describe('useLiveRegionAnnouncement — after a floor line (CUL-3292)', () => {
+  type FProps = { message: string | null; id?: string | null };
+  const T0 = 1_766_000_000_000;
+  const FLOOR = "Mochi's read for the vomit at 7:02 AM is now: call your vet now.";
+  let now = T0;
+  function withBoth(os: 'ios' | 'android', body: (plain: jest.SpyInstance, queued: jest.SpyInstance) => void) {
+    const prev = Platform.OS;
+    Platform.OS = os;
+    const plain = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    const queued = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
+    plain.mockClear();
+    queued.mockClear();
+    try {
+      body(plain, queued);
+    } finally {
+      plain.mockRestore();
+      queued.mockRestore();
+      Platform.OS = prev;
+    }
+  }
+  const floorLine = ({ message, id }: FProps) => useLiveRegionAnnouncement(message, id, { floor: true });
+  // A second card with no floor line of its own: no options at all, today's exact call site.
+  const plainCard = ({ message, id }: FProps) => useLiveRegionAnnouncement(message, id);
+
+  beforeEach(() => {
+    resetFloorSpeechForTests();
+    now = T0;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    resetFloorSpeechForTests();
+  });
+
+  it('the floor line keeps its plain, interrupting call, and stamps the window', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
+      expect(plain).toHaveBeenCalledWith(FLOOR);
+      expect(queued).not.toHaveBeenCalled();
+      expect(floorMaySpeak(T0)).toBe(true);
+    });
+  });
+
+  it('a card summary posted inside the window queues behind the floor line', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
+      now = T0 + 3_000;
+      renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
+      expect(queued).toHaveBeenCalledWith('Lethargy logged', { queue: true });
+      expect(plain).toHaveBeenCalledTimes(1); // the floor line only
+      expect(plain).not.toHaveBeenCalledWith('Lethargy logged');
+    });
+  });
+
+  it('a card summary posted after the window is plain', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
+      now = T0 + FLOOR_SPEAKING_WINDOW_MS;
+      renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
+      expect(plain).toHaveBeenCalledWith('Lethargy logged');
+      expect(queued).not.toHaveBeenCalled();
+    });
+  });
+
+  it('no floor line: every call is today’s', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
+      expect(plain).toHaveBeenCalledWith('Lethargy logged');
+      expect(queued).not.toHaveBeenCalled();
+    });
+  });
+
+  it('a second floor line inside the window keeps the plain call (unchanged)', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
+      now = T0 + 2_000;
+      renderHook(floorLine, { initialProps: { message: `${FLOOR} again`, id: 'v2' } });
+      expect(plain).toHaveBeenCalledTimes(2);
+      expect(queued).not.toHaveBeenCalled();
+    });
+  });
+
+  it('Android is unchanged: the floor line neither speaks here nor stamps', () => {
+    withBoth('android', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
+      renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
+      expect(plain).not.toHaveBeenCalled();
+      expect(queued).not.toHaveBeenCalled();
+      expect(floorMaySpeak(T0)).toBe(false);
     });
   });
 });
