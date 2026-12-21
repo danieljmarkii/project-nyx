@@ -178,7 +178,9 @@ describe('a tap is a fact with a time', () => {
 
   it('CUL-1224 (GAP-6): under a screen reader the write takes Undo into focus, says itself, and holds the beat long', async () => {
     const sr = jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
-    const focus = jest.spyOn(AccessibilityInfo, 'sendAccessibilityEvent').mockImplementation(() => {});
+    // CUL-3302: the move goes through the shared focus path (the module object, so the spy
+    // reaches LookHeader's import).
+    const focus = jest.spyOn(require('../../../lib/a11yFocus') as typeof import('../../../lib/a11yFocus'), 'focusAccessibility').mockReturnValue(true);
     const said = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
     focus.mockClear();
     said.mockClear();
@@ -194,7 +196,7 @@ describe('a tap is a fact with a time', () => {
       });
       expect(t.getByTestId('look-header-undo')).toBeTruthy();
       expect(focus).toHaveBeenCalledTimes(1);
-      expect(focus).toHaveBeenCalledWith(expect.anything(), 'focus');
+      expect(focus).toHaveBeenCalledWith(expect.anything());
       expect(said).toHaveBeenCalledTimes(1);
       expect(said).toHaveBeenCalledWith(expect.stringMatching(/^Off, noted at .+\.$/), { queue: true });
       expect(show).toHaveBeenCalledWith(expect.objectContaining({ eventId: 'e1' }), { durationMs: LOOK_DWELL_SCREEN_READER_MS });
@@ -208,7 +210,9 @@ describe('a tap is a fact with a time', () => {
 
   it('CUL-1224: without a screen reader the beat is the shipped five seconds, and focus is left alone', async () => {
     const sr = jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(false);
-    const focus = jest.spyOn(AccessibilityInfo, 'sendAccessibilityEvent').mockImplementation(() => {});
+    // CUL-3302: the move goes through the shared focus path (the module object, so the spy
+    // reaches LookHeader's import).
+    const focus = jest.spyOn(require('../../../lib/a11yFocus') as typeof import('../../../lib/a11yFocus'), 'focusAccessibility').mockReturnValue(true);
     focus.mockClear();
     // Swapped in and out by hand: a jest spy on the state object is copied into every
     // later state by zustand's merge, and outlives its own restore.

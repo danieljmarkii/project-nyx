@@ -48,7 +48,7 @@ import { cardBowlFrom } from '../../lib/mixCard';
 import { insertMeal } from '../../lib/meals';
 import { applyMealTrialFlag } from '../../lib/mealTrialFlag';
 import { noPetToLogForCopy } from '../../lib/logCopy';
-import { focusAccessibility, focusAccessibilityOnTap } from '../../lib/a11yFocus';
+import { cancelDeferredFocus, focusAccessibility, focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { rowFoodLabelOf } from '../../lib/dayEvents';
 import { foodFormatTag } from '../../lib/foodFormat';
 import { recordCaptureChange } from '../../lib/captureChanges';
@@ -661,6 +661,8 @@ export function FAB() {
   const cancelFanFocus = useCallback(() => {
     if (focusTimer.current) clearTimeout(focusTimer.current);
     focusTimer.current = null;
+    // A swap move still waiting behind a floor line goes with the close too (CUL-3302).
+    cancelDeferredFocus();
   }, []);
   useEffect(() => {
     if (open) return;

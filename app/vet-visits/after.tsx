@@ -21,7 +21,7 @@ import { StartTrialModal } from '../../components/profile/StartTrialModal';
 import { EndTrialReasonSheet, endTrialReasonPrompt } from '../../components/vetvisits/EndTrialReasonSheet';
 import { RecheckSheet } from '../../components/vetvisits/RecheckSheet';
 import { clearRecheckWithUndo, dismissRecheckUndo, setVisitRecheck } from '../../lib/visitRecheckActions';
-import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
+import { focusAccessibility } from '../../lib/a11yFocus';
 import type { TrialStopReason } from '../../lib/dietTrialCompletion';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { commitVisit, destructiveConfirm } from '../../lib/haptics';
@@ -1200,7 +1200,9 @@ function ContactAfterScreen() {
 
   function closeRecheckSheet() {
     setSheet(null);
-    focusAccessibilityOnTap(recheckRowRef.current);
+    // The app's own move (CUL-3302, adversarial pass 1, B2): the recheck sheet closes after an
+    // awaited write as often as on a tap, so a floor line can have started meanwhile.
+    focusAccessibility(recheckRowRef.current);
   }
 
   /**

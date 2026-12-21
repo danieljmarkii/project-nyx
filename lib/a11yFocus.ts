@@ -12,8 +12,15 @@
 // focused element, which stops whatever it was saying: a "worth a call" line included. So a
 // move the APP makes on its own (a model arriving, a route settling, a removal landing) is
 // DEFERRED while a floor line may still be speaking (`lib/floorSpeech.ts`), to the end of its
-// window, and re-checked then (a window extended meanwhile waits again). Deferred, never
-// skipped: a VoiceOver owner needs the landing to find the new content.
+// window, and re-checked then (a window extended meanwhile waits again). Deferred by
+// default: a VoiceOver owner needs the landing to find the new content.
+//
+// SKIP, FOR AN ARRIVAL (adversarial pass 1, B1). A move that only places VoiceOver on a
+// screen it has just opened (a title on a model's arrival) passes `whileFloorSpeaks: 'skip'`:
+// the route push already gave focus to the new screen, so skipping costs only the refinement,
+// while a move landing up to the window's end could pull an owner back out of a line they
+// were by then reading. Every other move defers, and a caller whose owner can take the screen
+// back (a scroll, an unmount) cancels its own pending move with `cancelDeferredFocus`.
 //
 // ONE PENDING MOVE, LATEST WINS. Two moves inside one window (a title, then a gallery
 // header) end where the later one points, which is where today's back-to-back moves end. A
@@ -69,9 +76,10 @@ function schedule(node: HostInstance): void {
  * Ask the platform to focus `node` for assistive tech, on the app's own account. True when a
  * native tag existed, or when the move is deferred behind a floor line still speaking (iOS).
  */
-export function focusAccessibility(node: FocusNode): boolean {
+export function focusAccessibility(node: FocusNode, options?: { whileFloorSpeaks?: 'defer' | 'skip' }): boolean {
   if (!node) return false;
   if (Platform.OS === 'ios' && floorMaySpeak()) {
+    if (options?.whileFloorSpeaks === 'skip') return false;
     // The tag is read when the move happens, never now: a node that leaves meanwhile cannot
     // take focus, and the platform places it as it does today.
     if (findNodeHandle(node) == null) return false;
@@ -85,6 +93,12 @@ export function focusAccessibility(node: FocusNode): boolean {
 /** The same move, at once, for a caller that moves focus only on the owner's own tap. */
 export function focusAccessibilityOnTap(node: FocusNode): boolean {
   return moveReplacing(node);
+}
+
+/** The owner took the screen back (a scroll, a close, the screen leaving): a move still waiting
+ *  behind a floor line never lands. With `node`, only a move to that node is dropped. */
+export function cancelDeferredFocus(node?: FocusNode): void {
+  if (pending && (node === undefined || pending.node === node)) cancelPending();
 }
 
 /** Tests only: drop a deferred move. */

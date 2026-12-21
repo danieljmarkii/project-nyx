@@ -24,7 +24,7 @@ import { clearRecheckWithUndo, dismissRecheckUndo, setVisitRecheck } from '../..
 import { QuestionPanel, type QuestionPanelHandle } from '../../components/vetvisits/QuestionSheet';
 import { useVisitQuestionEdits } from '../../hooks/useVisitQuestionEdits';
 import { useIsOnline } from '../../hooks/useIsOnline';
-import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
+import { focusAccessibility, focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import {
   channelOf,
@@ -861,7 +861,9 @@ export default function VetVisitScreen() {
     // Looked up when the focus is placed, never before: the write that closed the sheet may
     // have taken the row away (a cleared recheck's row is a different row), and a node that
     // has left cannot take focus.
-    if (key) setTimeout(() => focusAccessibilityOnTap(linkRows.current.get(key)), 0);
+    // The app's own move (CUL-3302, adversarial pass 1, B2): a link sheet closes after an awaited
+    // write as often as on a tap, so a floor line can have started meanwhile.
+    if (key) setTimeout(() => focusAccessibility(linkRows.current.get(key)), 0);
   }
   // A door out of a sheet dismisses the sheet first (C-14), then goes: once the sheet's way
   // out has ended and its window is down (CUL-3176), never in the commit that closed it, so a

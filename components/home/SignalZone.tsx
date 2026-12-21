@@ -451,8 +451,9 @@ function useArrivalMoment({
  * a count re-composed from a fresher local record, so the spoken number can trail the row's
  * (never above it, never softer). Both are filed as follow-up, not built here.
  *
- * No live region: `announceCallVerdict` (queued, as `announceQueued` was) is the one carrier on both platforms, so nothing else
- * speaks it and C-44 has no pair to make. With no RowSpeech provider the zone says nothing.
+ * No live region: `announceCallVerdict` (queued, as `announceQueued` was) is the one carrier
+ * on both platforms, so nothing else speaks it and C-44 has no pair to make. With no RowSpeech
+ * provider the zone says nothing.
  */
 function useSafetyArrivalSpeech({
   petId,

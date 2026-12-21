@@ -11,15 +11,17 @@
 // WHAT IT CHECKS, over the app's source (`app/`, `components/`, `constants/`, `hooks/`, `lib/`,
 // `modules/`, `store/`, `widgets/`; Metro's extensions; test files by Metro's own rule), parsed,
 // so a comment never counts and a bracket access, an alias or an optional call does:
-//   1. no reference to `setAccessibilityFocus` outside `lib/a11yFocus.ts`;
+//   1. no reference to `setAccessibilityFocus` or `sendAccessibilityEvent` outside `lib/a11yFocus.ts`;
 //   2. every reference to `focusAccessibilityOnTap` sits in a file this registry names, at its
 //      exact count (its import included), in both directions: one more reds, so does a stale
 //      entry. A file that moves focus on its own account uses `focusAccessibility`, which needs
 //      no entry: it is the routed path.
 //
 // WHAT IT CANNOT SEE, stated so it does not read as coverage: whether a registered call really
-// follows a tap (a registered tap-only call swapped for an arrival keeps its count, so a change
-// to a registered site is read for what it does), a name built at run time, and a native call.
+// follows a tap SYNCHRONOUSLY (a registered call moved behind an `await`, or swapped for an
+// arrival, keeps its count, so a change to a registered site is read for what it does; every
+// reason below says what the move is synchronous with), a name built at run time, and a native
+// call.
 //
 // A REGISTRY, never an inline marker (C-32): a tap-only claim is a decision about a site.
 
@@ -34,24 +36,26 @@ const SOURCE = /\.[cm]?[jt]sx?$/;
 const TEST_FILE = /\.(test|spec)\.[jt]sx?$/;
 
 const DIRECT = 'setAccessibilityFocus';
+// `sendAccessibilityEvent(node, 'focus')` moves VoiceOver's focus too (code review, pass 1): any
+// reference counts, since the event's kind is a value the parse cannot always read.
+const DIRECT_EVENT = 'sendAccessibilityEvent';
 const ON_TAP = 'focusAccessibilityOnTap';
 const HOME = 'lib/a11yFocus.ts';
 
 /** Every file allowed `focusAccessibilityOnTap`, how many references (its import included), and why. */
 export const TAP_FOCUS_REGISTRY: Record<string, { count: number; reason: string }> = {
-  'app/vet-visits/[id].tsx': { count: 3, reason: 'a question sheet and a link sheet closed by the owner return focus to the row that opened them' },
-  'app/vet-visits/after.tsx': { count: 2, reason: 'the recheck sheet closed by the owner returns focus to its row' },
-  'components/reportV2/SendSheet.tsx': { count: 2, reason: 'the sheet the owner opened, and the panel swap the owner tapped' },
-  'components/log/FAB.tsx': { count: 2, reason: 'the fan the owner opened (its pet swap is the app’s own move and takes `focusAccessibility`)' },
-  'components/food/FoodLinkSection.tsx': { count: 2, reason: 'the Undo row after the owner’s own Remove or Replace' },
-  'components/links/LinksSection.tsx': { count: 2, reason: 'the Undo row after the owner’s own removal' },
-  'components/vetvisits/TodayVisit.tsx': { count: 2, reason: 'a question sheet closed by the owner returns focus to its row' },
-  'components/vetvisits/VisitSheet.tsx': { count: 2, reason: 'the field sheet the owner opened focuses its title' },
-  'components/vetvisits/BookingMenuSheet.tsx': { count: 2, reason: 'the sheet the owner opened focuses its title' },
-  'components/vetvisits/VetAddSheet.tsx': { count: 2, reason: 'the sheet the owner opened focuses its title' },
-  'components/vetvisits/QuestionSheet.tsx': { count: 2, reason: 'the sheet the owner opened focuses its title' },
-  'components/vetvisits/AddQuestionSheet.tsx': { count: 2, reason: 'the sheet the owner opened focuses its title' },
-  'components/vetvisits/LinkSheetFrame.tsx': { count: 2, reason: 'the sheet the owner opened, and the content swap the owner tapped, focus its title' },
+  'app/vet-visits/[id].tsx': { count: 2, reason: 'synchronous with the owner’s close: the question sheet returns focus to its row (the link sheet’s close follows awaited writes, so it defers)' },
+  'components/log/FAB.tsx': { count: 2, reason: 'synchronous with the owner’s press that opens the fan (its pet swap is the app’s own move and defers)' },
+  'components/food/FoodLinkSection.tsx': { count: 2, reason: 'synchronous with the owner’s Remove or Replace: the Undo row draws from local draft state' },
+  'components/historyV2/HistoryList.tsx': { count: 2, reason: 'synchronous with the owner’s tab re-press (a removal landing and a jump defer)' },
+  'components/links/LinksSection.tsx': { count: 2, reason: 'synchronous with the owner’s removal: the Undo row draws from local state' },
+  'components/vetvisits/TodayVisit.tsx': { count: 2, reason: 'synchronous with the owner’s close: the question sheet returns focus to its row' },
+  'components/vetvisits/VisitSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap on a field: its sheet focuses its title' },
+  'components/vetvisits/BookingMenuSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it: the sheet focuses its title' },
+  'components/vetvisits/VetAddSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it: the sheet focuses its title' },
+  'components/vetvisits/QuestionSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it: the sheet focuses its title' },
+  'components/vetvisits/AddQuestionSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it: the sheet focuses its title' },
+  'components/vetvisits/LinkSheetFrame.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it or swaps its content: the sheet focuses its title' },
 };
 
 function walk(dir: string, root: string, out: string[]): string[] {
@@ -89,7 +93,7 @@ export function countFocusReferences(rel: string, src: string): { direct: number
   const sf = ts.createSourceFile(rel, src, ts.ScriptTarget.Latest, false, scriptKind(rel));
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) || ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-      if (node.text === DIRECT) counts.direct += 1;
+      if (node.text === DIRECT || node.text === DIRECT_EVENT) counts.direct += 1;
       if (node.text === ON_TAP) counts.onTap += 1;
     }
     ts.forEachChild(node, visit);
@@ -110,7 +114,7 @@ export function findUnroutedFocus(root: string, registry: Record<string, { count
       if (raw === null) continue;
       const c = countFocusReferences(rel, raw);
       if (rel === HOME) continue;
-      if (c.direct > 0) out.push(`${rel}: ${c.direct} ${DIRECT}; only ${HOME} may move focus directly`);
+      if (c.direct > 0) out.push(`${rel}: ${c.direct} ${DIRECT} or ${DIRECT_EVENT}; only ${HOME} may move focus directly`);
       if (c.onTap > 0) onTap.set(rel, c.onTap);
     }
   }
@@ -150,11 +154,9 @@ describe('the focus detector itself', () => {
     writeFixture(root, 'app/B.tsx', "AccessibilityInfo['setAccessibilityFocus'](tag);\n");
     writeFixture(root, 'hooks/useC.ts', 'const { setAccessibilityFocus: go } = AccessibilityInfo;\ngo(tag);\n');
     writeFixture(root, 'lib/a11yFocus.ts', 'AccessibilityInfo.setAccessibilityFocus(tag);\n');
-    expect(findUnroutedFocus(root, {})).toEqual([
-      `app/B.tsx: 1 ${DIRECT}; only ${HOME} may move focus directly`,
-      `components/A.tsx: 1 ${DIRECT}; only ${HOME} may move focus directly`,
-      `hooks/useC.ts: 1 ${DIRECT}; only ${HOME} may move focus directly`,
-    ]);
+    writeFixture(root, 'components/Z.tsx', "AccessibilityInfo.sendAccessibilityEvent(node, 'focus');\n");
+    const msg = (rel: string) => `${rel}: 1 ${DIRECT} or ${DIRECT_EVENT}; only ${HOME} may move focus directly`;
+    expect(findUnroutedFocus(root, {})).toEqual(['app/B.tsx', 'components/A.tsx', 'components/Z.tsx', 'hooks/useC.ts'].map(msg));
   });
 
   it('FLAGS an unregistered tap-only move, and a registered one off its count either way', () => {

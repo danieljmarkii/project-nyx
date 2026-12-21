@@ -3,7 +3,7 @@
 import { AccessibilityInfo, Platform } from 'react-native';
 // The module object itself (a wildcard import is a copy), so the spy reaches the helper's import.
 const RN = require('react-native') as typeof import('react-native');
-import { focusAccessibility, focusAccessibilityOnTap, resetA11yFocusForTests } from './a11yFocus';
+import { cancelDeferredFocus, focusAccessibility, focusAccessibilityOnTap, resetA11yFocusForTests } from './a11yFocus';
 import { FLOOR_SPEAKING_WINDOW_MS, markFloorSpoken, resetFloorSpeechForTests } from './floorSpeech';
 
 const T0 = 1_766_000_000_000;
@@ -116,6 +116,39 @@ describe('focusAccessibilityOnTap — the owner’s own tap', () => {
     focusAccessibilityOnTap(B);
     at(FLOOR_SPEAKING_WINDOW_MS + 1);
     jest.advanceTimersByTime(FLOOR_SPEAKING_WINDOW_MS + 1);
+    expect(setFocus.mock.calls).toEqual([[2]]);
+  });
+});
+
+describe('an arrival skips, and the owner can take the screen back (adversarial pass 1, B1)', () => {
+  it('`whileFloorSpeaks: skip` inside a window: no move, then or later', () => {
+    markFloorSpoken(T0);
+    expect(focusAccessibility(A, { whileFloorSpeaks: 'skip' })).toBe(false);
+    at(FLOOR_SPEAKING_WINDOW_MS + 1);
+    jest.advanceTimersByTime(FLOOR_SPEAKING_WINDOW_MS + 1);
+    expect(setFocus).not.toHaveBeenCalled();
+  });
+
+  it('`whileFloorSpeaks: skip` outside a window: moves at once, exactly as before', () => {
+    expect(focusAccessibility(A, { whileFloorSpeaks: 'skip' })).toBe(true);
+    expect(setFocus).toHaveBeenCalledWith(1);
+  });
+
+  it('cancelDeferredFocus drops a waiting move; with a node, only a move to that node', () => {
+    markFloorSpoken(T0);
+    focusAccessibility(A);
+    cancelDeferredFocus(B);
+    cancelDeferredFocus(A);
+    focusAccessibility(B);
+    cancelDeferredFocus(A);
+    at(FLOOR_SPEAKING_WINDOW_MS + 1);
+    jest.advanceTimersByTime(FLOOR_SPEAKING_WINDOW_MS + 1);
+    expect(setFocus.mock.calls).toEqual([[2]]);
+    markFloorSpoken(T0 + FLOOR_SPEAKING_WINDOW_MS + 1);
+    focusAccessibility(A);
+    cancelDeferredFocus();
+    at(3 * FLOOR_SPEAKING_WINDOW_MS);
+    jest.advanceTimersByTime(3 * FLOOR_SPEAKING_WINDOW_MS);
     expect(setFocus.mock.calls).toEqual([[2]]);
   });
 });

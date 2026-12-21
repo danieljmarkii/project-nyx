@@ -199,7 +199,8 @@ export function SignalScreen({ petId, identity }: Props) {
   const titleRef = useRef<ViewInstance>(null);
   useEffect(() => {
     if (!arrived) return;
-    focusAccessibility(titleRef.current);
+    // An arrival: skipped, never deferred, while a floor line may speak (CUL-3302).
+    focusAccessibility(titleRef.current, { whileFloorSpeaks: 'skip' });
   }, [arrived, identity]);
 
   // An episode left (a removal from its record): focus the gallery header, or the title if
@@ -211,8 +212,8 @@ export function SignalScreen({ petId, identity }: Props) {
     const prev = lastTotal.current;
     lastTotal.current = episodeTotal;
     if (prev == null || !arrived) return;
-    if (episodeTotal == null) focusAccessibility(titleRef.current);
-    else if (episodeTotal < prev) focusAccessibility(galleryHeaderRef.current);
+    if (episodeTotal == null) focusAccessibility(titleRef.current, { whileFloorSpeaks: 'skip' });
+    else if (episodeTotal < prev) focusAccessibility(galleryHeaderRef.current, { whileFloorSpeaks: 'skip' });
   }, [episodeTotal, arrived]);
 
   const updatingLine = updating && arrived ? ackUpdatingCopy(load.status === 'ready' ? load.petName : '') : null;

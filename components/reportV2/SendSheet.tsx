@@ -18,7 +18,7 @@ import { useAppActive } from '../../hooks/useAppActive';
 import { useSheetCap } from '../../hooks/useLayoutClass';
 import { useSheetMotion } from '../motion/sheetMotion';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
-import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
+import { cancelDeferredFocus, focusAccessibility } from '../../lib/a11yFocus';
 import { SendCallCard } from './SendCallCard';
 import {
   EMAIL_QUESTION_MAX,
@@ -126,7 +126,12 @@ export function SendSheet({
   const emailHeadingRef = useRef<ViewInstance>(null);
   useEffect(() => {
     if (motion.phase !== 'open') return;
-    focusAccessibilityOnTap(panel === 'targets' ? cardRef.current : emailHeadingRef.current);
+    // Not synchronous with a tap: the sheet opens after the send's reads (up to seconds), so a
+    // floor line can start meanwhile. The app's own move, deferred behind it, and dropped if
+    // the sheet closes first (CUL-3302, adversarial pass 1, B2).
+    const node = panel === 'targets' ? cardRef.current : emailHeadingRef.current;
+    focusAccessibility(node);
+    return () => cancelDeferredFocus(node);
   }, [motion.phase, panel]);
 
   const swap = (next: Panel) => {

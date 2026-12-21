@@ -150,7 +150,8 @@ export function TrialScreen({ petId, openOnArrive }: { petId: string; openOnArri
   const titleRef = useRef<ViewInstance>(null);
   const arrived = model.kind === 'trial';
   useEffect(() => {
-    if (arrived) focusAccessibility(titleRef.current);
+    // An arrival: skipped, never deferred, while a floor line may speak (CUL-3302).
+    if (arrived) focusAccessibility(titleRef.current, { whileFloorSpeaks: 'skip' });
   }, [arrived]);
 
   // CUL-2084 — the meal card's "+ End the trial" arrives here and opens the completion

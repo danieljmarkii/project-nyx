@@ -513,7 +513,7 @@ function ReadSlot({
         { queue: true },
       );
     }
-  }, [pending, landed, read, appActive, speech, node.title, node.time]);
+  }, [pending, landed, read, appActive, speech, node.title, node.time, nodeId]);
 
   const railOut = railHeight != null;
   return (

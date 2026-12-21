@@ -179,7 +179,8 @@ function VisitSummaryScreenOn() {
   // C1's live region, paired for iOS (build rule 5).
   useLiveRegionAnnouncement(reading ? READING : null);
   useEffect(() => {
-    if (state.kind === 'failed') focusAccessibility(failedTitleRef.current);
+    // An arrival on this screen: skipped, never deferred, while a floor line may speak (CUL-3302).
+    if (state.kind === 'failed') focusAccessibility(failedTitleRef.current, { whileFloorSpeaks: 'skip' });
   }, [state.kind]);
 
   const [heroBox, setHeroBox] = useState<{ width: number; height: number } | null>(null);

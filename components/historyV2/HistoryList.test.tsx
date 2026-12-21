@@ -33,7 +33,14 @@ jest.mock('../../hooks/useLayoutClass', () => {
   return { ...actual, useCanvas: () => actual.canvasFor(mockWindowWidth) };
 });
 const mockFocus = jest.fn((..._a: unknown[]) => true);
-jest.mock('../../lib/a11yFocus', () => ({ focusAccessibility: (...a: unknown[]) => mockFocus(...a) }));
+const mockFocusOnTap = jest.fn((..._a: unknown[]) => true);
+const mockCancelFocus = jest.fn();
+jest.mock('../../lib/a11yFocus', () => ({
+  focusAccessibility: (...a: unknown[]) => mockFocus(...a),
+  // The tap path records into both: `mockFocus` is every move, in order; `mockFocusOnTap` the door.
+  focusAccessibilityOnTap: (...a: unknown[]) => { mockFocusOnTap(...a); return mockFocus(...a); },
+  cancelDeferredFocus: () => mockCancelFocus(),
+}));
 // The paint ledger is the REAL one; every claim it grants is recorded, because a draw's
 // opacity cannot be caught mid-flight here (the mocked native driver ends a 370ms draw in
 // a few ms). What a claim proves is the trigger: this card, on this identity, drew.
@@ -954,8 +961,12 @@ describe('the landed day (§3.1, C-22)', () => {
     expect(StyleSheet.flatten(header.props.style).borderColor).toBe('#3F35A0');
     // Consumed once: the request is gone from the store.
     expect(useHistoryScopeStore.getState().pendingLanding).toBeNull();
-    // The owner's scroll clears it.
+    // The landing's focus is the app's own move, never the tap path (CUL-3302).
+    expect(mockFocusOnTap).not.toHaveBeenCalled();
+    // The owner's scroll clears it, and drops a focus move still waiting behind a floor line.
+    mockCancelFocus.mockClear();
     act(() => list.props.onScrollBeginDrag());
+    expect(mockCancelFocus).toHaveBeenCalledTimes(1);
     await settle();
     expect(useHistoryScopeStore.getState().landedDay).toBeNull();
     const after = screen.getByTestId(`history-day-header-${dayAgo(2)}`);
@@ -1528,9 +1539,12 @@ describe('tapping History again (§4 "Tap History again"; AC 32, AC 33)', () => 
     await waitOut(DRAW_TAIL_MS);
     const { scrollTo, restore } = spyScroll();
     layoutList(800, 300);
+    mockFocusOnTap.mockClear();
     rePress();
     expect(scrollTo).toHaveBeenLastCalledWith({ y: 0, animated: true });
     expect(lastFocusedId()).toBe(`history-day-header-${TODAY}`);
+    // CUL-3302: the re-press is the owner's own tap, so its move is the immediate one.
+    expect(mockFocusOnTap).toHaveBeenCalledTimes(1);
     restore();
   });
 

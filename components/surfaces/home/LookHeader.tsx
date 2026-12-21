@@ -86,6 +86,7 @@ import { LookWithheldEntry, LookWithheldReasonLine, WITHHELD_UNDO_FADE_MS } from
 import { useGridDisclosure, useLookArrival } from '../../motion/lookMotion';
 import { ThemedText } from '../../ui/ThemedText';
 import { announceQueued } from '../../dayRow/rowSpeech';
+import { focusAccessibility } from '../../../lib/a11yFocus';
 import { Line, SilhouetteFrame } from '../waits/Silhouette';
 
 /** The header's own copy. */
@@ -720,7 +721,9 @@ function AnsweredRow({
   useEffect(() => {
     if (!undoLive || !takeFocus || focused.current) return;
     focused.current = true;
-    if (undoRef.current) AccessibilityInfo.sendAccessibilityEvent(undoRef.current, 'focus');
+    // After the look's write, not synchronous with the chip's tap: the app's own move, which
+    // waits behind a floor line that may still be speaking (CUL-3302).
+    focusAccessibility(undoRef.current);
     announceQueued(lookWrittenSpoken(head, time));
   }, [undoLive, takeFocus, head, time]);
   useEffect(() => {
