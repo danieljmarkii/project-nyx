@@ -174,10 +174,48 @@ export const SNACKBAR_CARD_WAIT_CEILING_MS =
 // The same wait with assistive tech on (CUL-3279). A card's Undo then stays up at least
 // SNACKBAR_ASSISTIVE_DWELL_MS, re-armed from each release (CUL-3274), so the window the wait
 // covers is that dwell after the same pause ceiling: past today's 30 s a waiting line would
-// draw over a card that is still live. As today, the window assumes the touch comes early: a
-// touch late in the card's dwell re-arms it from the release and can outlast either ceiling.
+// draw over a card that is still live. Both windows assume the touch comes early; a touch late
+// in the card's dwell re-arms it from the release, and the wait re-arms with it (cardWaitLeftMs).
 export const SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS =
   SNACKBAR_ASSISTIVE_DWELL_MS + SNACKBAR_CARD_PAUSE_CEILING_MS + CARD_WAIT_ROOM_MS;
+
+// CUL-3286 — the card's own hide clock, published read-only by store/momentStore.ts (bound
+// beside the berth, for the same import-cycle reason). `armedAt`: when its hide was last armed;
+// `hideAt`: when that hide is due; `paused`: a touch has stopped it.
+export interface CardHideClock {
+  armedAt: number | null;
+  hideAt: number | null;
+  paused: boolean;
+}
+let hideClock: () => CardHideClock = () => ({ armedAt: null, hideAt: null, paused: false });
+
+/** Hand the bar the card store's hide clock. A second bind replaces the first. */
+export function bindCardHideClock(read: () => CardHideClock): void {
+  hideClock = read;
+}
+
+/**
+ * How much longer a line should wait on a card whose wait ceiling just ran out (CUL-3286). The
+ * ceilings assume the touch comes early; a touch late in the dwell re-arms the card from the
+ * release, so the wait follows the card's clock instead: a card still counting (paused, or its
+ * hide not yet due) is live, and the wait re-arms to the same ceiling counted from the card's
+ * last re-arm. A card whose hide came due and is still up is stuck: 0, the line goes. With no
+ * touch a card's hide has always come due before its ceiling, so the wait is exactly the
+ * ceiling. Shared with lib/logItNow.ts's card wait: same question, same answer.
+ */
+export function cardWaitLeftMs(clock: CardHideClock, ceilingMs: number, now: number): number {
+  const live = clock.paused || (clock.hideAt !== null && clock.hideAt > now);
+  if (!live || clock.armedAt === null) return 0;
+  // Never before the card's own hide: a card armed under assistive tech keeps its longer dwell
+  // when the service goes off mid-wait, past the shorter ceiling that now applies.
+  const due = clock.hideAt !== null ? clock.hideAt - now : 0;
+  return Math.max(clock.armedAt + ceilingMs - now, due, 0);
+}
+
+/** cardWaitLeftMs over the bound card store's clock. */
+export function boundCardWaitLeftMs(ceilingMs: number): number {
+  return cardWaitLeftMs(hideClock(), ceilingMs, Date.now());
+}
 
 function cardWaitCeilingMs(): number {
   return assistive ? SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS : SNACKBAR_CARD_WAIT_CEILING_MS;
@@ -273,6 +311,8 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
     // A line waiting on a card waits to the assistive ceiling, counted from when it began.
     // Going off shortens nothing, as with the dwell. A ceiling that already fired stays fired:
     // the line is in its drain gap, committed.
+    // heldCeilingFrom is the hold, not the card's last re-arm, so this can fire at once; the
+    // fire-time check (cardWaitLeftMs) is the authority, and re-waits on a live card.
     if (assistive && heldCeiling) {
       armCeilingFor(SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS - (Date.now() - heldCeilingFrom));
     }
@@ -287,6 +327,10 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
     if (heldCeiling) clearTimeout(heldCeiling);
     heldCeiling = setTimeout(() => {
       heldCeiling = null;
+      // The card is still counting down (a touch late in its dwell re-armed it): wait on, counted
+      // from its last re-arm. Only a card whose hide came due and is still up is stuck.
+      const left = boundCardWaitLeftMs(cardWaitCeilingMs());
+      if (left > 0 && cardInBerth()) { armCeilingFor(left); return; }
       heldOverdue = true;
       drainSoon();
     }, Math.max(ms, 0));

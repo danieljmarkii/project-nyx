@@ -6,11 +6,14 @@
 jest.mock('../lib/supabase', () => ({ supabase: {} }));
 const mockRecordShown = jest.fn(async () => undefined);
 jest.mock('../lib/incidentTierShown', () => ({ recordShownTiers: (...a: unknown[]) => mockRecordShown(...(a as [])) }));
+// An Undo whose reversal never settles: the card's stuck case (CUL-3286).
+jest.mock('../lib/undoLog', () => ({ reverseLoggedEvent: () => new Promise(() => undefined) }));
 
 import { FLOOR_LINE_DWELL_MS, useMomentStore } from './momentStore';
 import {
   resetSnackbarQueue,
   setSnackbarAssistive,
+  SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS,
   SNACKBAR_ASSISTIVE_DWELL_MS,
   SNACKBAR_CARD_PAUSE_CEILING_MS,
   SNACKBAR_CARD_WAIT_CEILING_MS,
@@ -125,6 +128,67 @@ it('under assistive tech, a line waits out a card held past today’s ceiling, a
   jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
   expect(bar().visible).toBe(true);
   expect(bar().payload?.message).toBe('Removed Kibble from your library');
+});
+
+// CUL-3286: the wait follows the card's own clock. A touch late in the dwell, held to the pause
+// ceiling, re-arms the card from the release; the line must wait until the card actually leaves.
+// `heldMs` is the touch (the watchdog resumes it at the pause ceiling), `rearmMs` the window the
+// release re-arms. Returns when the card leaves, counted from the line's hold.
+function touchLateAndWaitOut(dwellMs: number, ceilingMs: number, rearmMs: number): void {
+  raiseCallCard('v1');
+  bar().show({ message: 'Removed Kibble from your library', actionLabel: 'Undo', onAction: jest.fn() });
+  expect(bar().visible).toBe(false);
+  jest.advanceTimersByTime(dwellMs - 100);
+  card().pauseDwell();
+  jest.advanceTimersByTime(SNACKBAR_CARD_PAUSE_CEILING_MS);
+  const cardLeavesAt = dwellMs - 100 + SNACKBAR_CARD_PAUSE_CEILING_MS + rearmMs;
+  // The gap this row closes: the card outlasts today's ceiling.
+  expect(cardLeavesAt).toBeGreaterThan(ceilingMs);
+  for (let t = dwellMs - 100 + SNACKBAR_CARD_PAUSE_CEILING_MS; t < cardLeavesAt - 100; t += 100) {
+    jest.advanceTimersByTime(100);
+    expect(card().visible).toBe(true);
+    expect(bar().visible).toBe(false);
+  }
+  jest.advanceTimersByTime(100);
+  expect(card().visible).toBe(false);
+  jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
+  expect(bar().visible).toBe(true);
+  expect(bar().payload?.message).toBe('Removed Kibble from your library');
+}
+
+it('a touch at the end of a call line’s dwell keeps the line waiting until the card leaves', () => {
+  // 7.9 s in, held 20 s, re-armed the call line's 8 s: the card is up until about 35.9 s.
+  touchLateAndWaitOut(FLOOR_LINE_DWELL_MS, SNACKBAR_CARD_WAIT_CEILING_MS, FLOOR_LINE_DWELL_MS);
+});
+
+it('under assistive tech, a touch at the end of the dwell keeps the line waiting until the card leaves', () => {
+  setSnackbarAssistive(true);
+  // 29.9 s in, held 20 s, re-armed the assistive 30 s: the card is up until about 79.9 s.
+  touchLateAndWaitOut(SNACKBAR_ASSISTIVE_DWELL_MS, SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS, SNACKBAR_ASSISTIVE_DWELL_MS);
+});
+
+// A card that is stuck (its Undo's reversal never settles, so it never leaves) is still bounded
+// by today's ceiling, counted from its last re-arm, never widened. The Undo lands after the first
+// ceiling has already re-waited on the live card, so the bound read is the re-armed one.
+it('a card stuck after a late touch is still waited on only to the ceiling from its last re-arm', () => {
+  raiseCallCard('v1');
+  bar().show({ message: 'Couldn’t set the reminder' });
+  jest.advanceTimersByTime(FLOOR_LINE_DWELL_MS - 100);
+  card().pauseDwell();
+  jest.advanceTimersByTime(SNACKBAR_CARD_PAUSE_CEILING_MS);
+  const rearmedAt = FLOOR_LINE_DWELL_MS - 100 + SNACKBAR_CARD_PAUSE_CEILING_MS;
+  // Past today's ceiling (the card was live, so the wait re-armed), then the Undo tap: its
+  // reversal never settles, so the card never leaves.
+  jest.advanceTimersByTime(SNACKBAR_CARD_WAIT_CEILING_MS + 1_000 - rearmedAt);
+  expect(bar().visible).toBe(false);
+  void card().undo('v1');
+  const boundAt = rearmedAt + SNACKBAR_CARD_WAIT_CEILING_MS + SNACKBAR_QUEUE_GAP_MS;
+  jest.advanceTimersByTime(boundAt - 1 - (SNACKBAR_CARD_WAIT_CEILING_MS + 1_000));
+  expect(card().visible).toBe(true);
+  expect(bar().visible).toBe(false);
+  jest.advanceTimersByTime(1);
+  expect(bar().visible).toBe(true);
+  expect(bar().payload?.message).toBe('Couldn’t set the reminder');
 });
 
 // The mirrored card numbers answer the card store's questions (C-34): pinned to its exports.

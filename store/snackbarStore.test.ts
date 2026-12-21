@@ -1,6 +1,9 @@
 import { create } from 'zustand';
 import {
+  bindCardHideClock,
   bindSnackbarBerth,
+  type CardHideClock,
+  cardWaitLeftMs,
   resetSnackbarQueue,
   setSnackbarAssistive,
   SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS,
@@ -552,6 +555,86 @@ describe('snackbarStore', () => {
       expect(SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS).toBe(52_000);
       expect(SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS)
         .toBeGreaterThanOrEqual(SNACKBAR_ASSISTIVE_DWELL_MS + SNACKBAR_CARD_PAUSE_CEILING_MS);
+    });
+
+    // CUL-3286: the wait follows the card's own hide clock. The stand-in card's clock is set by
+    // hand, so a card whose deadline never fires can be pinned exactly.
+    describe('the card’s own clock', () => {
+      let clock: CardHideClock = { armedAt: null, hideAt: null, paused: false };
+      beforeEach(() => {
+        clock = { armedAt: null, hideAt: null, paused: false };
+        bindCardHideClock(() => clock);
+      });
+      afterEach(() => bindCardHideClock(() => ({ armedAt: null, hideAt: null, paused: false })));
+
+      const armCard = (dwellMs: number): void => {
+        clock = { armedAt: Date.now(), hideAt: Date.now() + dwellMs, paused: false };
+      };
+
+      it.each([
+        ['off', false, 8_000, SNACKBAR_CARD_WAIT_CEILING_MS],
+        ['on', true, SNACKBAR_ASSISTIVE_DWELL_MS, SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS],
+      ])('assistive %s: a card re-armed late and then stuck is waited on to the ceiling from its last re-arm, never further', (_l, on, dwellMs, ceilingMs) => {
+        setSnackbarAssistive(on);
+        raiseCard();
+        armCard(dwellMs);
+        useSnackbarStore.getState().show(undo());
+        // A touch at the end of the dwell, held to the pause ceiling, re-arms the card.
+        jest.advanceTimersByTime(dwellMs - 100);
+        clock = { ...clock, hideAt: null, paused: true };
+        jest.advanceTimersByTime(SNACKBAR_CARD_PAUSE_CEILING_MS);
+        armCard(dwellMs);
+        const rearmedAt = Date.now();
+        // Its deadline never fires: the card is stuck from here.
+        jest.advanceTimersByTime(rearmedAt + ceilingMs - Date.now() - 1);
+        expect(useSnackbarStore.getState().visible).toBe(false);
+        jest.advanceTimersByTime(1 + SNACKBAR_QUEUE_GAP_MS);
+        expect(useSnackbarStore.getState().visible).toBe(true);
+      });
+
+      it('with no touch, a card that armed and stuck is waited on to exactly today’s ceiling', () => {
+        raiseCard();
+        armCard(8_000);
+        useSnackbarStore.getState().show(undo());
+        // A code reschedule (a trial flag) after the line was held changes nothing: the card's
+        // hide has come due long before the ceiling.
+        jest.advanceTimersByTime(1_000);
+        armCard(7_000);
+        jest.advanceTimersByTime(SNACKBAR_CARD_WAIT_CEILING_MS - 1_001);
+        expect(useSnackbarStore.getState().visible).toBe(false);
+        jest.advanceTimersByTime(1 + SNACKBAR_QUEUE_GAP_MS);
+        expect(useSnackbarStore.getState().visible).toBe(true);
+      });
+
+      it('the one answer: live means paused or not yet due, and the wait runs from the last re-arm', () => {
+        const C = 30_000;
+        expect(cardWaitLeftMs({ armedAt: 0, hideAt: 8_000, paused: false }, C, 30_000)).toBe(0);
+        expect(cardWaitLeftMs({ armedAt: 27_900, hideAt: 35_900, paused: false }, C, 30_000)).toBe(27_900);
+        expect(cardWaitLeftMs({ armedAt: 10_000, hideAt: null, paused: true }, C, 30_000)).toBe(10_000);
+        expect(cardWaitLeftMs({ armedAt: 10_000, hideAt: null, paused: true }, C, 41_000)).toBe(0);
+        expect(cardWaitLeftMs({ armedAt: null, hideAt: null, paused: false }, C, 30_000)).toBe(0);
+        expect(cardWaitLeftMs({ armedAt: 0, hideAt: 30_000, paused: false }, C, 30_000)).toBe(0);
+        // Never before the card's own hide (assistive tech off mid-wait, a 30 s dwell armed late).
+        expect(cardWaitLeftMs({ armedAt: 10_000, hideAt: 50_000, paused: false }, C, 45_000)).toBe(5_000);
+      });
+
+      it('assistive tech going off mid-wait never lets the line go over a card still counting its longer dwell', () => {
+        setSnackbarAssistive(true);
+        raiseCard();
+        useSnackbarStore.getState().show(undo());
+        // A release 25 s in re-arms the assistive 30 s: the card is up until 55 s.
+        jest.advanceTimersByTime(25_000);
+        armCard(SNACKBAR_ASSISTIVE_DWELL_MS);
+        setSnackbarAssistive(false);
+        for (let t = 25_000; t < 55_000 - 500; t += 500) {
+          jest.advanceTimersByTime(500);
+          expect(useSnackbarStore.getState().visible).toBe(false);
+        }
+        jest.advanceTimersByTime(500);
+        dropCard();
+        jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
+        expect(useSnackbarStore.getState().visible).toBe(true);
+      });
     });
 
     it('with assistive tech OFF, a line waits on a stuck card to exactly today\'s ceiling', () => {
