@@ -19,7 +19,9 @@ import { ThemedText } from './ThemedText';
 // silence for a screen-reader owner.
 // A card that ARRIVES carrying this line speaks it first (a child's effect runs before its
 // parent's) and queues its own summary behind it, so on iOS the summary never cuts this
-// line off (CUL-3288). This line itself keeps the plain, interrupting call.
+// line off (CUL-3288). This line itself keeps the plain, interrupting call, and stamps the
+// moment it speaks (`floor`), so any other announcement in the next few seconds, a second
+// card or Home's Signal arrival, queues behind it rather than cutting it short (CUL-3292).
 export function FloorRaiseLine({
   line,
   petName,
@@ -32,7 +34,7 @@ export function FloorRaiseLine({
   const text = raisedReadLine({ petName, tier: line.tier, vomitAt: line.vomitAt, self: line.self, nowMs: Date.now() });
   const phone = line.device ? phoneWorkedOutLine(petName) : null;
   const spoken = phone ? `${text} ${phone}` : text;
-  useLiveRegionAnnouncement(spoken, `${line.eventId}:${line.tier}:${line.device ? 'device' : 'server'}`);
+  useLiveRegionAnnouncement(spoken, `${line.eventId}:${line.tier}:${line.device ? 'device' : 'server'}`, { floor: line.eventId });
   return (
     <View accessibilityLiveRegion="polite">
       <TouchableOpacity

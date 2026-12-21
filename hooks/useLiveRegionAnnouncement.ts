@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { AccessibilityInfo, Platform } from 'react-native';
+import { floorMaySpeak, markFloorSpoken, speechClockMs } from '../lib/floorSpeech';
 
 // The iOS half of an `accessibilityLiveRegion` (CUL-1275).
 //
@@ -34,15 +35,32 @@ import { AccessibilityInfo, Platform } from 'react-native';
 // summary behind whatever is speaking instead. It is read from the render that speaks and
 // is deliberately NOT a dependency: a floor line patched in later changes `queue` and must
 // not re-speak a summary already said. Off is today's exact call for every other caller.
+//
+// FLOOR (CUL-3292). `floor: <the raised read's id>` marks the caller as the "worth a call"
+// line itself (`FloorRaiseLine`): it keeps the plain, interrupting call (queued only behind
+// ANOTHER read's floor line still speaking) and stamps the moment it posts (`lib/floorSpeech.ts`). Every OTHER caller then queues while that line may still be
+// speaking, whether or not it set `queue`: a second card with no floor line of its own no
+// longer cuts the first card's line short. Outside the window every call is today's.
 export function useLiveRegionAnnouncement(
   message: string | null,
   key?: string | null,
-  options?: { queue?: boolean },
+  options?: { queue?: boolean; floor?: string },
 ): void {
   const queue = options?.queue === true;
+  const floor = options?.floor;
   useEffect(() => {
     if (message && Platform.OS === 'ios') {
-      if (queue) {
+      if (floor !== undefined) {
+        // Plain, unless ANOTHER read's floor line may still be speaking: then behind it. The
+        // same read said again (a tier raised) replaces itself, so it keeps the plain call.
+        const now = speechClockMs();
+        if (floorMaySpeak(now, floor)) {
+          AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+        } else {
+          AccessibilityInfo.announceForAccessibility(message);
+        }
+        markFloorSpoken(now, message, floor);
+      } else if (queue || floorMaySpeak()) {
         AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
       } else {
         AccessibilityInfo.announceForAccessibility(message);

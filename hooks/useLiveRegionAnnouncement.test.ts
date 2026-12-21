@@ -5,6 +5,7 @@
 import { renderHook } from '@testing-library/react-native';
 import { AccessibilityInfo, Platform } from 'react-native';
 import { useLiveRegionAnnouncement } from './useLiveRegionAnnouncement';
+import { floorMaySpeak, floorSpeakingMs, resetFloorSpeechForTests } from '../lib/floorSpeech';
 
 function onPlatform(os: 'ios' | 'android', body: (announce: jest.SpyInstance) => void) {
   const prev = Platform.OS;
@@ -153,6 +154,150 @@ describe('useLiveRegionAnnouncement — queue (opt-in)', () => {
       renderHook(hook, { initialProps: { message: 'Vomit logged', queue: true } as QProps });
       expect(plain).not.toHaveBeenCalled();
       expect(queued).not.toHaveBeenCalled();
+    });
+  });
+});
+
+// CUL-3292 — a floor line's speaking window. The floor line stamps when it posts and keeps
+// its plain call; any OTHER caller inside the window queues behind it, whether or not it set
+// `queue`; after the window, and with no floor line, every call is today's.
+describe('useLiveRegionAnnouncement — after a floor line (CUL-3292)', () => {
+  type FProps = { message: string | null; id?: string | null };
+  const T0 = 1_766_000_000_000;
+  const FLOOR = "Mochi's read for the vomit at 7:02 AM is now: call your vet now.";
+  let now = T0;
+  function withBoth(os: 'ios' | 'android', body: (plain: jest.SpyInstance, queued: jest.SpyInstance) => void) {
+    const prev = Platform.OS;
+    Platform.OS = os;
+    const plain = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    const queued = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
+    plain.mockClear();
+    queued.mockClear();
+    try {
+      body(plain, queued);
+    } finally {
+      plain.mockRestore();
+      queued.mockRestore();
+      Platform.OS = prev;
+    }
+  }
+  // The read's id doubles as the key here: one floor line per read, as FloorRaiseLine keys it.
+  const floorLine = ({ message, id }: FProps) => useLiveRegionAnnouncement(message, id, { floor: id ?? 'v1' });
+  // A second card with no floor line of its own: no options at all, today's exact call site.
+  const plainCard = ({ message, id }: FProps) => useLiveRegionAnnouncement(message, id);
+
+  beforeEach(() => {
+    resetFloorSpeechForTests();
+    now = T0;
+    jest.spyOn(performance, 'now').mockImplementation(() => now);
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    resetFloorSpeechForTests();
+  });
+
+  it('the floor line keeps its plain, interrupting call, and stamps the window', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
+      expect(plain).toHaveBeenCalledWith(FLOOR);
+      expect(queued).not.toHaveBeenCalled();
+      expect(floorMaySpeak(T0)).toBe(true);
+    });
+  });
+
+  it('a card summary posted inside the window queues behind the floor line', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
+      now = T0 + 3_000;
+      renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
+      expect(queued).toHaveBeenCalledWith('Lethargy logged', { queue: true });
+      expect(plain).toHaveBeenCalledTimes(1); // the floor line only
+      expect(plain).not.toHaveBeenCalledWith('Lethargy logged');
+    });
+  });
+
+  it('a long floor line (a long pet name) holds its window past 15 s, word by word', () => {
+    const LONG = `${'Sir Reginald Fluffington the Third '.repeat(6)}is worth a call.`;
+    const words = LONG.split(/\s+/).length;
+    withBoth('ios', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: LONG, id: 'v1' } });
+      now = T0 + words * 1_000 - 1;
+      renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
+      expect(queued).toHaveBeenCalledWith('Lethargy logged', { queue: true });
+      expect(plain).not.toHaveBeenCalledWith('Lethargy logged');
+    });
+  });
+
+  it('a card summary posted after the window is plain', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
+      now = T0 + floorSpeakingMs(FLOOR);
+      renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
+      expect(plain).toHaveBeenCalledWith('Lethargy logged');
+      expect(queued).not.toHaveBeenCalled();
+    });
+  });
+
+  it('no floor line: every call is today’s', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
+      expect(plain).toHaveBeenCalledWith('Lethargy logged');
+      expect(queued).not.toHaveBeenCalled();
+    });
+  });
+
+  it('a second floor line inside the window queues behind the first; after it, plain', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
+      now = T0 + 2_000;
+      renderHook(floorLine, { initialProps: { message: `${FLOOR} again`, id: 'v2' } });
+      expect(plain).toHaveBeenCalledTimes(1);
+      expect(queued).toHaveBeenCalledWith(`${FLOOR} again`, { queue: true });
+      now = T0 + 60_000;
+      renderHook(floorLine, { initialProps: { message: 'Third line', id: 'v3' } });
+      expect(plain).toHaveBeenLastCalledWith('Third line');
+    });
+  });
+
+  it('the SAME read raised inside its own window (call today → call now) keeps the plain call', () => {
+    // Adversarial pass 2: queueing here would hold the louder line behind the quieter one
+    // it replaces, and behind anything queued after it.
+    withBoth('ios', (plain, queued) => {
+      const view = renderHook(floorLine, { initialProps: { message: "Mochi's read: call your vet today.", id: 'v1' } });
+      now = T0 + 3_000;
+      renderHook(plainCard, { initialProps: { message: 'Something new in the Signal', id: 'a' } });
+      now = T0 + 4_000;
+      view.rerender({ message: "Mochi's read: call your vet now.", id: 'v1' });
+      expect(plain).toHaveBeenLastCalledWith("Mochi's read: call your vet now.");
+      expect(queued).not.toHaveBeenCalledWith("Mochi's read: call your vet now.", { queue: true });
+      // …and it re-opens the window: what follows still queues behind it.
+      now = T0 + 6_000;
+      renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
+      expect(queued).toHaveBeenLastCalledWith('Lethargy logged', { queue: true });
+    });
+  });
+
+  it('a read QUEUED behind another read, then raised, queues again: it never cuts the line ahead', () => {
+    // Code review: A speaking, B queued behind it, B raised. A plain call for B's raise would
+    // cut A, which is still the line being read.
+    withBoth('ios', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: FLOOR, id: 'a' } });
+      now = T0 + 2_000;
+      const b = renderHook(floorLine, { initialProps: { message: "Biscuit's read: call your vet today.", id: 'b' } });
+      now = T0 + 4_000;
+      b.rerender({ message: "Biscuit's read: call your vet now.", id: 'b' });
+      expect(queued).toHaveBeenLastCalledWith("Biscuit's read: call your vet now.", { queue: true });
+      expect(plain).toHaveBeenCalledTimes(1); // A only
+    });
+  });
+
+  it('Android is unchanged: the floor line neither speaks here nor stamps', () => {
+    withBoth('android', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
+      renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
+      expect(plain).not.toHaveBeenCalled();
+      expect(queued).not.toHaveBeenCalled();
+      expect(floorMaySpeak(T0)).toBe(false);
     });
   });
 });

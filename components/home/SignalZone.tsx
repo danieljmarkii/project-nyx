@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  AccessibilityInfo,
   Animated,
   Easing,
   Platform,
@@ -35,6 +34,8 @@ import { useAppActive } from '../../hooks/useAppActive';
 import { hasPlayedArrival, markArrivalPlayed } from '../../lib/signalArrival';
 import { markHeard, safetyArrivals, safetyArrivalSpoken, speakableSafety, type HeardSafety } from '../../lib/signalSafetySpeech';
 import { announceQueued, useRowSpeech } from '../dayRow/rowSpeech';
+import { announceAfterFloor } from '../../lib/floorSpeech';
+import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 // CUL-601 §4's arrival tap, and the codebase's only exemption from the D7 scan. This
 // file IS a safety surface, and the silence-on-safety rule is intact here BY GATE
 // rather than by intention: the arrival is unreachable whenever the finding set
@@ -360,7 +361,10 @@ function useArrivalMoment({
         // so an iOS gate copied from them would ship this exact defect on Android. The
         // call is a no-op when no screen reader is running, so the cost of being right on
         // both is nil. Do not "restore" the platform check.
-        AccessibilityInfo.announceForAccessibility(arrivalAnnouncementCopy(arrivedFor));
+        // CUL-3292: this lands ~5.9 s after a log, so on iOS it can fall inside a "worth a
+        // call" line's speaking window; there it queues behind that line instead of cutting
+        // it off. Outside the window, and on Android, it is the same plain call as before.
+        announceAfterFloor(arrivalAnnouncementCopy(arrivedFor));
       }, ARRIVAL.hapticAtMs);
 
       const seq = Animated.parallel(steps);
@@ -742,12 +746,12 @@ export function SignalZone({
   // flight (§5.3). On the quiet line the Signal holds still on a log (round 7).
   const showAck = acknowledging && state === 'live';
 
-  // `accessibilityLiveRegion` (on AckLine) is Android-only; announce imperatively on iOS.
-  useEffect(() => {
-    if (showAck && Platform.OS === 'ios') {
-      AccessibilityInfo.announceForAccessibility(ackUpdatingCopy(petName));
-    }
-  }, [showAck, petName]);
+  // `accessibilityLiveRegion` (on AckLine) is Android-only; the hook is its iOS half. It
+  // speaks when the ack appears (or names a different pet while up), exactly as the inline
+  // effect it replaces did, and a read landing seconds after a log re-raises the ack while
+  // that log's "worth a call" line may still be speaking: there the hook queues it behind
+  // the line instead of cutting it off (CUL-3292).
+  useLiveRegionAnnouncement(showAck ? ackUpdatingCopy(petName) : null);
 
   // ── CUL-601 (§4) — the arrival ────────────────────────────────────────────────
   // The SETTLED state: null while the cache read is in flight, so latency can never be

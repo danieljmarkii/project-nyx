@@ -55,3 +55,12 @@ jest.mock('expo-network', () => ({
     },
   });
 }
+
+// The "worth a call" line's speaking window (CUL-3292, lib/floorSpeech.ts) is module state
+// by design: a floor line stamps it, and every later announcement in the next few seconds
+// reads it. Between tests that is a leak: a floor line in one case would queue an unrelated
+// announcement in the next. Forget it after every test, here once, so no suite that happens
+// to render a floor line has to remember a rule about a module it never imports.
+afterEach(() => {
+  require('./lib/floorSpeech').resetFloorSpeechForTests();
+});

@@ -62,6 +62,7 @@ jest.mock('../../lib/signalArrival', () => ({
 const mockInsightArrival = jest.fn();
 jest.mock('../../lib/haptics', () => ({ insightArrival: () => mockInsightArrival() }));
 
+import { FLOOR_SPEAKING_WINDOW_MS, markFloorSpoken, resetFloorSpeechForTests } from '../../lib/floorSpeech';
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { AccessibilityInfo, Platform, StyleSheet } from 'react-native';
 import { SignalZone } from './SignalZone';
@@ -871,6 +872,30 @@ describe('SignalZone — SR-3 acknowledgment line (§5.3)', () => {
     announce.mockRestore();
     Platform.OS = prevOS;
   });
+
+  // CUL-3292 — a read landing seconds after a log re-raises the ack while that log's floor
+  // line may still be speaking: there it queues behind the line instead of cutting it.
+  it('on iOS, inside a floor line’s speaking window, the ack queues behind it', () => {
+    const prevOS = Platform.OS;
+    Platform.OS = 'ios';
+    const plain = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    const queued = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
+    queued.mockClear();
+    try {
+      markFloorSpoken(performance.now());
+      mockUseSignal.mockReturnValue(
+        signalState({ displayState: 'live', findings: [liveFinding], acknowledging: true }),
+      );
+      render(<SignalZone />);
+      expect(queued).toHaveBeenCalledWith(ackUpdatingCopy('Nyx'), { queue: true });
+      expect(plain).not.toHaveBeenCalledWith(ackUpdatingCopy('Nyx'));
+    } finally {
+      plain.mockRestore();
+      queued.mockRestore();
+      resetFloorSpeechForTests();
+      Platform.OS = prevOS;
+    }
+  });
 });
 
 describe('SignalZone — SR-3 receded chrome (§5.2)', () => {
@@ -1477,6 +1502,53 @@ describe('SignalZone — the arrival moment', () => {
       expect(announce).toHaveBeenCalledWith(arrivalAnnouncementCopy('Nyx'));
     } finally {
       announce.mockRestore();
+      Platform.OS = prevOS;
+    }
+  });
+
+  // CUL-3292 — the arrival lands ~5.9 s after a log, so on iOS it can fall inside a
+  // "worth a call" line's speaking window. There it queues behind the line; with no floor
+  // line recently spoken it is the plain call the two cases above pin.
+  it('on iOS, inside a floor line’s speaking window, the arrival queues behind it', async () => {
+    const prevOS = Platform.OS;
+    Platform.OS = 'ios';
+    const plain = spyAnnounce();
+    const queued = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
+    queued.mockClear();
+    try {
+      await arrive([benignFinding]);
+      markFloorSpoken(performance.now());
+      act(() => {
+        jest.advanceTimersByTime(HAPTIC_AT_MS);
+      });
+      expect(queued).toHaveBeenCalledWith(arrivalAnnouncementCopy('Nyx'), { queue: true });
+      expect(plain).not.toHaveBeenCalledWith(arrivalAnnouncementCopy('Nyx'));
+    } finally {
+      plain.mockRestore();
+      queued.mockRestore();
+      resetFloorSpeechForTests();
+      Platform.OS = prevOS;
+    }
+  });
+
+  it('on iOS, a floor line spoken before the window: the arrival is the plain call again', async () => {
+    const prevOS = Platform.OS;
+    Platform.OS = 'ios';
+    const plain = spyAnnounce();
+    const queued = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
+    queued.mockClear();
+    try {
+      await arrive([benignFinding]);
+      markFloorSpoken(performance.now() + HAPTIC_AT_MS - FLOOR_SPEAKING_WINDOW_MS);
+      act(() => {
+        jest.advanceTimersByTime(HAPTIC_AT_MS);
+      });
+      expect(plain).toHaveBeenCalledWith(arrivalAnnouncementCopy('Nyx'));
+      expect(queued).not.toHaveBeenCalled();
+    } finally {
+      plain.mockRestore();
+      queued.mockRestore();
+      resetFloorSpeechForTests();
       Platform.OS = prevOS;
     }
   });
