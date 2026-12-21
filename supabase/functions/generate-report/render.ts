@@ -1568,8 +1568,18 @@ function incompleteMarker(kind: PanelKind): string {
   return kind === 'home' ? 'home food &mdash; other ingredients not recorded' : 'list not read'
 }
 
+/**
+ * CUL-3172 (QUIET) — where the off-diet chart counts treats and table food (no trial, or no allowed
+ * list), an event record read in part makes its counts floors and withholds its measured zeros.
+ * Exported for v2's sheet 1, whose note must say what this chart says.
+ */
+export function offDietTimeline(snap: ReportSnapshot): { t: ReportSnapshot['proteinTimeline']; partRead: boolean } {
+  const partRead = !(snap.trial && !snap.trial.allowedSetUnavailable) && shortEventsPull(snap)
+  return { t: partRead ? { ...snap.proteinTimeline, zeroWithheld: true } : snap.proteinTimeline, partRead }
+}
+
 export function proteinTimelineSection(snap: ReportSnapshot): string {
-  const t = snap.proteinTimeline
+  const { t, partRead } = offDietTimeline(snap)
   if (t.proteins.length === 0 && !t.hasUnknown) return '' // nothing off-diet to chart
   // A chart that counts DISCRETE feedings sat directly above a diet line saying a protein
   // was CONTINUOUSLY available, and said nothing about it — so the same page quantified
@@ -1614,7 +1624,9 @@ export function proteinTimelineSection(snap: ReportSnapshot): string {
   // box needs its own clause or it reads as contradicting the note (cold read r2).
   const shortUnreadWeek = weeks.some((w, i) => w === 'unread' && (t.scopeDaysByBucket[i] ?? 0) < OFF_DIET_ZERO_MIN_MEAL_DAYS)
   const noDataNote = weeks.includes('unread')
-    ? t.zeroWithheld
+    ? partRead
+      ? `<div class="subnote">${unreadGlyph}: a week with no off-diet feeding read. Part of the event record could not be read, so no week here is drawn as a zero.</div>`
+      : t.zeroWithheld
       ? `<div class="subnote">${unreadGlyph}: a week with no off-diet feeding recorded that is still not read as clean. The clinical summary above withholds this trial&rsquo;s clean-record statement (see <em>Interpreting this record</em>), so no week here is drawn as a zero.</div>`
       : `<div class="subnote">${unreadGlyph}: a week with meals logged on fewer than ${OFF_DIET_ZERO_MIN_MEAL_DAYS} days${
           shortUnreadWeek ? `, including a part-week shorter than ${OFF_DIET_ZERO_MIN_MEAL_DAYS} days` : ''
@@ -1639,7 +1651,7 @@ export function proteinTimelineSection(snap: ReportSnapshot): string {
       ${noDataNote}
       ${outsideNote}
       <div class="ptlegend">${legend}</div>
-      <div class="subnote">${num(t.totalFeedings)} off-diet feeding${
+      <div class="subnote">${partRead ? 'At least ' : ''}${num(t.totalFeedings)} off-diet feeding${
         t.totalFeedings === 1 ? '' : 's'
       } ${
         // §12: every caption is checked against the computation beneath it. This chart
@@ -1668,7 +1680,7 @@ export function proteinTimelineSection(snap: ReportSnapshot): string {
                 : 'a food whose ingredient panel was never captured'
             }, so these bands are a floor.`
           : ''
-      }${standingBit} Colour is a convenience — every protein also carries a texture, so this reads in black &amp; white. Itemised in appendix&nbsp;C.</div>
+      }${partRead ? ' Part of the event record could not be read, so every count here is a minimum.' : ''}${standingBit} Colour is a convenience — every protein also carries a texture, so this reads in black &amp; white. Itemised in appendix&nbsp;C.</div>
     </div>
   </div>`
 }
@@ -3768,6 +3780,18 @@ export function headlineUnknownBowls(snap: ReportSnapshot, t: NonNullable<Report
 function shortEventsPull(snap: ReportSnapshot): boolean {
   return (snap.incompletePulls ?? []).includes('events')
 }
+
+/**
+ * CUL-3172 (QUIET) — the treat and table-food counts are events too: over a record read in part a
+ * count is a floor and a zero is not an absence. One predicate for page 1 and appendices C and D,
+ * so they cannot disagree. A whole pull prints as it did.
+ */
+function eventFloor(snap: ReportSnapshot, atLeast = 'at least '): string {
+  return shortEventsPull(snap) ? atLeast : ''
+}
+
+/** The zero over a record read in part, worded once for the tile, the diet line and appendix C. */
+const NOT_READ_IN_FULL = 'read from this record, which was not read in full'
 
 /** "(1 unknown exposure above)" / "(at least 2 unknown exposures above)": appendix C's pointer. */
 function unknownAbovePointer(snap: ReportSnapshot, n: number): string {
@@ -7982,12 +8006,15 @@ function coverageTile(ag: AtAGlance): string {
 function offDietTile(snap: ReportSnapshot): string {
   const treats = snap.diet.treats
   const hf = snap.diet.humanFood
+  // CUL-3172 (QUIET): over a short events pull each number is a floor, and a zero is not an absence.
+  const floor = eventFloor(snap)
+  const mark = eventFloor(snap, '≥')
   if (treats.count > 0) {
-    const hfBit = hf.count > 0 ? ` &middot; table food ${num(hf.days)} d` : ''
-    return tile(`${treats.count}`, `<small>&nbsp;treats</small>`, `Treats &amp; table food<br/>${num(treats.distinctItems)} distinct${hfBit}`)
+    const hfBit = hf.count > 0 ? ` &middot; table food ${floor}${num(hf.days)} d` : ''
+    return tile(`${mark}${treats.count}`, `<small>&nbsp;treats</small>`, `Treats &amp; table food<br/>${floor}${num(treats.distinctItems)} distinct${hfBit}`)
   }
   if (hf.count > 0) {
-    return tile(`${hf.count}`, `<small>&nbsp;feedings</small>`, `Table food<br/>on ${num(hf.days)} day${hf.days === 1 ? '' : 's'}`)
+    return tile(`${mark}${hf.count}`, `<small>&nbsp;feedings</small>`, `Table food<br/>on ${floor}${num(hf.days)} day${hf.days === 1 ? '' : 's'}`)
   }
   // Record-scoped (R2): a statement about what is in the log, not a claim that nothing was fed.
   // CUL-3119 (cold read): the missing food in a bowl could have been either.
@@ -7995,12 +8022,12 @@ function offDietTile(snap: ReportSnapshot): string {
   const unknown = noTrialUnknownBowlDays(snap)
   if (unknown.length > 0) {
     return tile(
-      `${shortEventsPull(snap) ? '≥' : ''}${unknown.length}`,
+      `${mark}${unknown.length}`,
       '<small>&nbsp;unknown</small>',
-      `Treats &amp; table food<br/>none recorded in this window &middot; mixed bowl${unknown.length === 1 ? '' : 's'} with a food missing from the record ${dayListText(unknown)}`,
+      `Treats &amp; table food<br/>${floor ? `none ${NOT_READ_IN_FULL}` : 'none recorded in this window'} &middot; mixed bowl${unknown.length === 1 ? '' : 's'} with a food missing from the record ${dayListText(unknown)}`,
     )
   }
-  return tile('—', '', `Treats &amp; table food<br/>none recorded in this window`)
+  return tile('—', '', `Treats &amp; table food<br/>${floor ? `none ${NOT_READ_IN_FULL}` : 'none recorded in this window'}`)
 }
 
 function symptomTrend(snap: ReportSnapshot): string {
@@ -8290,7 +8317,7 @@ function readingTheTrend(snap: ReportSnapshot): string {
   if (started.length > 0) {
     // changeTiming carries the dated transition ("started <date>" / "started <date>, stopped
     // <date>" / "until <date>") — the real in-window change the marker points at.
-    const list = started.map((c) => `${changeLabel(c)} (${changeTiming(c)})`).join('; ')
+    const list = started.map((c) => `${changeLabel(c)} (${changeTiming(c, eventFloor(snap))})`).join('; ')
     const s = started.length > 1
     parts.push(`<b>${s ? `${num(started.length)} changes` : 'One change'} overlap${s ? '' : 's'} this window:</b> ${list}.`)
   }
@@ -8298,7 +8325,7 @@ function readingTheTrend(snap: ReportSnapshot): string {
     // changeTiming renders "ongoing since <date>" for a recorded start (a pre-window steroid) and
     // "ongoing, start not recorded" for a free-fed diet whose only date is a first-food-log, not a
     // real diet start (B-233) — so a maintenance diet is framed as standing context, never a change.
-    const list = standing.map((c) => `${changeLabel(c)} (${changeTiming(c)})`).join('; ')
+    const list = standing.map((c) => `${changeLabel(c)} (${changeTiming(c, eventFloor(snap))})`).join('; ')
     // "Present during this window" — NOT "across this whole window": a free-fed diet renders
     // null-start (its logged date is unreliable), so a positive full-span duration claim would
     // over-state the data and, for a genuine mid-window free-fed switch the app can't distinguish,
@@ -8349,7 +8376,7 @@ function readingTheTrend(snap: ReportSnapshot): string {
  * recorded)" for a standing one still active at the window end; "until <date>" when it stopped
  * mid-window — so a completed trial or a finished course is never mislabelled present-tense.
  */
-function changeTiming(c: ConcurrentChange): string {
+function changeTiming(c: ConcurrentChange, floor: string): string {
   const start = c.startDate ? h(fmtDay(c.startDate)) : null
   const end = c.endInWindow ? h(fmtDay(c.endInWindow)) : null
   // A PERMISSION IS NOT AN EXPOSURE (R-14 adversarial finding 5 + the cold read). A row on the
@@ -8360,8 +8387,9 @@ function changeTiming(c: ConcurrentChange): string {
   // unrecorded relapse. So this lane gets its own verb and never borrows the exposure one.
   // CUL-2512: a first logged feeding, and how often it was logged here. "First logged" is the
   // record's, never a claim the food was never fed before (C-37: scoped to what was read).
+  // CUL-3172 (QUIET): the days are events, so `floor` is "at least " over a record read in part.
   if (c.kind === 'new_food') {
-    const fed = c.fedDays !== undefined ? `; logged as fed on ${num(c.fedDays)} day${c.fedDays === 1 ? '' : 's'} in this window` : ''
+    const fed = c.fedDays !== undefined ? `; logged as fed on ${floor}${num(c.fedDays)} day${c.fedDays === 1 ? '' : 's'} in this window` : ''
     return `first logged ${start}, none earlier in the record this report read${fed}`
   }
   if (c.kind === 'diet_allowed') {
@@ -9194,7 +9222,7 @@ export function dietMeds(snap: ReportSnapshot): string {
     // as a self-contradiction ("no diet trial" then "the diet-trial confounder").
     const confounderTag = d.trial ? ' — the #1 diet-trial confounder.' : ' — a common dietary confounder.'
     offBits.push(
-      `Human food on ${num(d.humanFood.days)} day${d.humanFood.days === 1 ? '' : 's'} (${num(
+      `Human food on ${eventFloor(snap)}${num(d.humanFood.days)} day${d.humanFood.days === 1 ? '' : 's'} (${eventFloor(snap)}${num(
         d.humanFood.count,
       )} feeding${d.humanFood.count === 1 ? '' : 's'}: ${items})${confounderTag}`,
     )
@@ -9208,7 +9236,7 @@ export function dietMeds(snap: ReportSnapshot): string {
     // trial block carries the feeding total that the exposure count denominates on.
     if (!(snap.trial && !snap.trial.allowedSetUnavailable)) {
       offBits.push(
-        `${num(d.treats.count)} treat${d.treats.count === 1 ? '' : 's'} (${num(d.treats.distinctItems)} distinct). Dates in appendix&nbsp;C.`,
+        `${eventFloor(snap, 'At least ')}${num(d.treats.count)} treat${d.treats.count === 1 ? '' : 's'} (${eventFloor(snap)}${num(d.treats.distinctItems)} distinct). Dates in appendix&nbsp;C.`,
       )
     }
   }
@@ -9232,7 +9260,9 @@ export function dietMeds(snap: ReportSnapshot): string {
     offBits.push(
       snap.trial
         ? 'No allowed-food list is recorded for this trial, so no feeding in this window has been checked against one. The feedings themselves are in appendix&nbsp;C.'
-        : 'No treats or table food are recorded in this window.',
+        : shortEventsPull(snap)
+          ? `No treats or table food were ${NOT_READ_IN_FULL}. That is not evidence none was fed.`
+          : 'No treats or table food are recorded in this window.',
     )
   }
   // CUL-3119 (cold read 2): off a trial, the unknown-exposure bowl is named where treats are.
@@ -12107,6 +12137,8 @@ export function offDietAppendix(snap: ReportSnapshot): string {
   ].filter((p) => !trialSanctioned.has(p))
   // The trial-scope phrase, shared with page 1's row (B-600 round 10): on a truncated
   // report "during the trial" is a whole-trial claim over a fraction of it.
+  // CUL-3172 (QUIET): the treat and table-food rows are a floor over an event record read in part.
+  const rowsFloor = !trialDerived && shortEventsPull(snap)
   const antigenScope = snap.trial ? trialCountScope(snap.trial) : 'during the trial'
   const tallyParts: string[] = []
   // D-B, under a trial: the antigen tally counts the protein on PERMITTED feedings
@@ -12154,9 +12186,10 @@ export function offDietAppendix(snap: ReportSnapshot): string {
         hasTrial
           ? ' — the antigens most likely to break an elimination trial.'
           : ' — off-diet protein exposures to weigh against the symptom pattern.'
-      } A food containing several proteins counts once for each, so these can total more than the ${num(
-        snap.proteinTimeline.totalFeedings,
-      )} feeding${snap.proteinTimeline.totalFeedings === 1 ? '' : 's'} below.`,
+      } A food containing several proteins counts once for each, so these can total more than the ${
+        // Over a record read in part the caption carries the count, as a floor (CUL-3172).
+        rowsFloor ? 'feedings' : `${num(snap.proteinTimeline.totalFeedings)} feeding${snap.proteinTimeline.totalFeedings === 1 ? '' : 's'}`
+      } below.`,
     )
   }
   // §7: permitted foods rendered WITH COUNTS, not just membership. "DentaStix — 168
@@ -12241,6 +12274,11 @@ export function offDietAppendix(snap: ReportSnapshot): string {
       } no ingredient panel at all &mdash; the proteins shown are what the owner recorded, and seasoning, stock and cooking fat are not.`,
     )
   }
+  // CUL-3172 (QUIET): the tally above and the rows below count events. A trial-derived table keeps
+  // its own floor (the caption's), so this speaks only where the treat and table-food rows do.
+  if (rowsFloor && conf.length > 0) {
+    floorParts.push('Part of the event record could not be read, so every count here is a minimum.')
+  }
   // NOT GATED ON THE TALLY. The block used to hang off a non-empty `tally`, so on the one
   // record where the protein blind spot is TOTAL — everything fed off-diet is home food, or
   // carries no captured protein, so there is nothing to tally — the report disclosed it
@@ -12317,10 +12355,13 @@ export function offDietAppendix(snap: ReportSnapshot): string {
   const humanN = conf.filter((c) => c.format === 'human_food').length
   const treatN = conf.filter((c) => c.format !== 'human_food' && (c.foodType === 'treat' || c.format === 'treat')).length
   const otherN = conf.length - humanN - treatN
+  // The trial-derived caption already ends "a floor, not a total"; the treat and table-food one
+  // takes the same tag, and "at least", under a short events pull (CUL-3172).
+  const partFloor = rowsFloor ? 'at least ' : ''
   const breakdownParts = [
-    treatN > 0 ? `${num(treatN)} treat${treatN === 1 ? '' : 's'}` : '',
-    humanN > 0 ? `${num(humanN)} human-food feeding${humanN === 1 ? '' : 's'}` : '',
-    otherN > 0 ? `${num(otherN)} other` : '',
+    treatN > 0 ? `${partFloor}${num(treatN)} treat${treatN === 1 ? '' : 's'}` : '',
+    humanN > 0 ? `${partFloor}${num(humanN)} human-food feeding${humanN === 1 ? '' : 's'}` : '',
+    otherN > 0 ? `${partFloor}${num(otherN)} other` : '',
   ].filter(Boolean)
   const breakdownBit = breakdownParts.length > 1 ? ` (${breakdownParts.join(' + ')})` : ''
   // EVERY CAPTION IS CHECKED AGAINST THE CODE BENEATH IT (§7's generalisable AC).
@@ -12333,8 +12374,8 @@ export function offDietAppendix(snap: ReportSnapshot): string {
         antigenScope === 'during the trial' ? 'in the trial window' : antigenScope
       } that Culprit could not match to the trial diet or to a food on the allowed list. Each row names which check placed it here.`
     : hasTrial
-      ? 'Everything fed outside the main diet in this window. <b>No allowed-food list is recorded for this trial</b>, so these feedings were not checked against it — they are treats and human food, not a contamination finding.'
-      : 'Everything fed outside the main diet — the exposures most worth weighing against the symptom pattern.'
+      ? `${rowsFloor ? 'Feedings read from this record outside the main diet' : 'Everything fed outside the main diet'} in this window. <b>No allowed-food list is recorded for this trial</b>, so these feedings were not checked against it — they are treats and human food, not a contamination finding.`
+      : `${rowsFloor ? 'Feedings read from this record outside the main diet' : 'Everything fed outside the main diet'} — the exposures most worth weighing against the symptom pattern.`
   const colspan = trialDerived ? 6 : 5
   // NOT "no off-diet exposures logged" under a trial: that is the negative claim §5.2
   // deletes from the product at every coverage, on every surface. The positive form is
@@ -12373,8 +12414,12 @@ export function offDietAppendix(snap: ReportSnapshot): string {
     : hasTrial
       ? 'Nothing is listed here. This report has no allowed-food list for the trial, so no feeding has been checked against one &mdash; see the diet-trial block on page&nbsp;1.'
       : unknownBowls.length > 0
-        ? 'No treats or table food are recorded in this window; the unknown exposure above is not counted as one.'
-        : 'No treats or table food are recorded in this window.'
+        ? rowsFloor
+          ? `No treats or table food were ${NOT_READ_IN_FULL}. That is not evidence none was fed; the unknown exposure above is not counted as one.`
+          : 'No treats or table food are recorded in this window; the unknown exposure above is not counted as one.'
+        : rowsFloor
+          ? `No treats or table food were ${NOT_READ_IN_FULL}. That is not evidence none was fed.`
+          : 'No treats or table food are recorded in this window.'
   return `
   <p class="appx-title serif">Appendix C — ${
     trialDerived
@@ -12408,7 +12453,9 @@ export function offDietAppendix(snap: ReportSnapshot): string {
           : 'No exposure is listed here'
         : hasTrial && conf.length === 0
           ? 'No feeding is listed here'
-          : `${num(conf.length)} ${trialDerived ? 'off-diet exposure' : 'treat or table-food feeding'}${
+          : rowsFloor && conf.length === 0
+            ? `No treat or table-food feeding is listed here${unknownBowls.length > 0 ? ` ${unknownAbovePointer(snap, unknownBowls.length)}` : ''}`
+            : `${rowsFloor ? 'At least ' : ''}${num(conf.length)} ${trialDerived ? 'off-diet exposure' : 'treat or table-food feeding'}${
               conf.length === 1 ? '' : 's'
             }${breakdownBit}${!trialDerived && unknownBowls.length > 0 ? ` ${unknownAbovePointer(snap, unknownBowls.length)}` : ''}`
     } &middot; ${h(
@@ -12417,10 +12464,10 @@ export function offDietAppendix(snap: ReportSnapshot): string {
     // own table ("Jan 1 – Apr 22" over a row dated Apr 27), which is exactly the
     // cross-check a vet uses the appendix for.
     fmtRange(trialDerived ? snap.trial!.evidenceStartDate : snap.scope.startDate, trialDerived ? snap.trial!.evidenceEndDate : snap.scope.endDate),
-  )}${trialDerived ? ' &middot; a floor, not a total' : ''}</caption>
+  )}${trialDerived || rowsFloor ? ' &middot; a floor, not a total' : ''}</caption>
     <thead><tr><th>Item</th><th style="width:92px">Category</th>${
       trialDerived ? '<th style="width:150px">Why it&rsquo;s here</th>' : ''
-    }<th style="width:104px">Protein</th><th class="c" style="width:72px">Feedings</th><th style="width:118px">Dates</th></tr></thead>
+    }<th style="width:104px">Protein</th><th class="c" style="width:72px">Feedings${rowsFloor ? ' (at least)' : ''}</th><th style="width:118px">Dates</th></tr></thead>
     <tbody>${rows || `<tr><td colspan="${colspan}">${emptyRow}</td></tr>`}</tbody>
   </table>
   ${daggerFootnote}`
@@ -12530,7 +12577,10 @@ export function dietHistoryAppendix(snap: ReportSnapshot): string {
   // the bare phrase could not be told apart from "treats aren't captured" (they are — the
   // well-logged artifact renders "65 this window"). The caveat is attached where the claim is,
   // not left to the page-1 blind-spot line four sheets away.
-  const NOT_LOGGED = 'None recorded &mdash; nothing of this kind was logged in this window, which is not evidence none was fed.'
+  // CUL-3172 (QUIET): a record read in part cannot say nothing was logged. Treats and human food only.
+  const NOT_LOGGED = shortEventsPull(snap)
+    ? `None ${NOT_READ_IN_FULL}. That is not evidence none was fed.`
+    : 'None recorded &mdash; nothing of this kind was logged in this window, which is not evidence none was fed.'
   // CUL-978 site 2 — every supplement the DOCUMENT names, not just the regimen ones this
   // row used to read. `supps` is kept as the window-scoped guard it always was and is now
   // one of three inputs (see `supplementsNamedOnReport`).
@@ -12555,7 +12605,7 @@ export function dietHistoryAppendix(snap: ReportSnapshot): string {
   // honest form states the count without a cross-reference that cannot resolve.
   const treatsDatedInAppendixC = !(snap.trial && !snap.trial.allowedSetUnavailable)
   const treatBit = d.treats.count
-    ? `${num(d.treats.count)} this window (${num(d.treats.distinctItems)} distinct).${
+    ? `${eventFloor(snap, 'At least ')}${num(d.treats.count)} this window (${eventFloor(snap)}${num(d.treats.distinctItems)} distinct).${
         treatsDatedInAppendixC ? ' Dates in appendix&nbsp;C.' : ''
       }`
     : NOT_LOGGED
@@ -12572,7 +12622,7 @@ export function dietHistoryAppendix(snap: ReportSnapshot): string {
       )}.`
     : 'None logged as discrete meals in this window.'
   const humanBit = d.humanFood.count
-    ? `${num(d.humanFood.days)} day${d.humanFood.days === 1 ? '' : 's'} (${distinctLabels(d.humanFood.items, 6)}).`
+    ? `${eventFloor(snap, 'At least ')}${num(d.humanFood.days)} day${d.humanFood.days === 1 ? '' : 's'} (${distinctLabels(d.humanFood.items, 6)}).`
     : NOT_LOGGED
   // A concurrent free_choice bowl MUST appear in the diet history even when a trial is active —
   // an ad-lib competing-protein staple is the single thing most likely to break an elimination

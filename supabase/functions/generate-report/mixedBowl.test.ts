@@ -16,6 +16,9 @@ import {
 } from './report.ts'
 import { offDietInSpanClause, renderReport } from './render.ts'
 import { cooperInput } from './cooperDemo.testutil.ts'
+import { buildDocumentV2 } from './documentV2.ts'
+import { renderPrintV2 } from './renderPrintV2.ts'
+import { offDietUnreadNote } from './sheet1CarryV2.ts'
 
 function plain(html: string): string {
   return html
@@ -725,11 +728,159 @@ Deno.test('CUL-3119 adversarial pass 2 (QUIET) — no trial, a short events pull
   const bowl = mixMeal('2026-06-20', [part(RABBIT, 1)], { time: '18:00:00', status: 'incomplete' })
   const snap = { ...assembleReport({ ...trialInput([...dailyTrial(), bowl]), dietTrials: [] }), incompletePulls: ['events'] }
   const html = renderReport(snap)
-  assert.match(plain(html), /≥1 unknown\s*Treats & table food\s*none recorded in this window · mixed bowl with a food missing from the record/)
-  assert.match(appendixC(html), /\(at least 1 unknown exposure above\)/)
+  assert.match(plain(html), /≥1 unknown\s*Treats & table food\s*none read from this record, which was not read in full · mixed bowl with a food missing from the record/)
+  assert.match(appendixC(html), /No treat or table-food feeding is listed here \(at least 1 unknown exposure above\) · [^·]+ · a floor, not a total/)
+  assert.match(appendixC(html), /No treats or table food were read from this record, which was not read in full\. That is not evidence none was fed; the unknown exposure above is not counted as one\./)
+  assert.ok(!plain(html).includes('0 treat or table-food feedings'))
+  assert.ok(!plain(html).includes('No treats or table food are recorded'))
   assert.match(plain(html), /At least 1 mixed bowl on Jun 20, 2026 held a food missing from the record, so what it carried is unknown \(appendix C\)\./)
   assert.match(appendixC(html), /Unknown exposure: at least 1 mixed bowl held a food missing from the record/)
   assert.match(headlineOf(html), /At least 1 mixed bowl on Jun 20, 2026/)
+})
+
+// ── CUL-3172: off a trial, a record read in part makes every treat and table-food count a floor ──
+
+const CHEW_TREAT: Food = { foodItemId: 'f-chew-treat', brand: 'Acme', productName: 'Beef Chew', proteins: ['beef'] }
+const TABLE_HAM: Food = { foodItemId: 'f-ham', brand: null, productName: 'Ham', proteins: ['pork'] } as unknown as Food
+function treat(date: string): ReportEventInput {
+  const e = plainMeal(date, CHEW_TREAT, '18:00:00')
+  return { ...e, meal: { ...e.meal!, foodType: 'treat', format: 'treat' } }
+}
+function tableFood(date: string): ReportEventInput {
+  const e = plainMeal(date, TABLE_HAM, '19:00:00')
+  return { ...e, meal: { ...e.meal!, format: 'human_food' } }
+}
+/** The same record, no trial, read whole and read in part. */
+function bothPulls(extra: ReportEventInput[]): { whole: string; short: string } {
+  const snap = assembleReport({ ...trialInput([...dailyTrial(), ...extra]), dietTrials: [] })
+  assert.equal(snap.trial, null)
+  return { whole: renderReport(snap), short: renderReport({ ...snap, incompletePulls: ['events'] }) }
+}
+/** One `<th>` row of appendix D's diet history, plain. */
+function dietHistoryRow(html: string, head: string): string {
+  const at = html.indexOf(`<tr><th>${head}</th>`)
+  assert.ok(at > 0, `appendix D has a ${head} row`)
+  return plain(html.slice(at, html.indexOf('</tr>', at)))
+}
+
+Deno.test('CUL-3172 (QUIET) — no trial, nothing fed off the main diet: a short pull prints no zero as an absence', () => {
+  const { whole, short } = bothPulls([])
+  const p = plain(short)
+  assert.match(p, /—\s*Treats & table food\s*none read from this record, which was not read in full/, 'tile')
+  assert.match(p, /Treats & table food\s*No treats or table food were read from this record, which was not read in full\. That is not evidence none was fed\./, 'diet line')
+  const c = appendixC(short)
+  assert.match(c, /No treat or table-food feeding is listed here · [^·]+ · a floor, not a total/, 'caption')
+  assert.match(c, /No treats or table food were read from this record, which was not read in full\. That is not evidence none was fed\./, 'empty row')
+  for (const head of ['Treats', 'Human food']) {
+    assert.match(dietHistoryRow(short, head), /None read from this record, which was not read in full\. That is not evidence none was fed\.$/)
+    assert.match(dietHistoryRow(whole, head), /None recorded — nothing of this kind was logged in this window, which is not evidence none was fed\.$/)
+  }
+  assert.ok(!/0 treat or table-food feedings/.test(p))
+  assert.ok(!/No treats or table food are recorded|none recorded in this window/.test(p))
+  // The whole pull keeps every word it had.
+  const w = plain(whole)
+  assert.match(w, /—\s*Treats & table food\s*none recorded in this window/)
+  assert.equal(w.split('No treats or table food are recorded in this window.').length - 1, 2, 'diet line and empty row')
+  assert.match(appendixC(whole), /0 treat or table-food feedings · /)
+  assert.ok(!/a floor, not a total/.test(appendixC(whole)))
+  assert.ok(!/not read in full/.test(w))
+})
+
+Deno.test('CUL-3172 (QUIET) — no trial, treats and table food: under a short pull every count says at least', () => {
+  const { whole, short } = bothPulls([treat('2026-06-10'), treat('2026-06-11'), tableFood('2026-06-12')])
+  const p = plain(short)
+  assert.match(p, /≥2 treats\s*Treats & table food\s*at least 1 distinct · table food at least 1 d/, 'tile')
+  assert.match(p, /Human food on at least 1 day \(at least 1 feeding: /, 'diet line, table food')
+  assert.match(p, /At least 2 treats \(at least 1 distinct\)\. Dates in appendix C\./, 'diet line, treats')
+  const c = appendixC(short)
+  assert.match(c, /At least 3 treat or table-food feedings \(at least 2 treats \+ at least 1 human-food feeding\) · [^·]+ · a floor, not a total/)
+  assert.match(c, /A floor, not a total:[^<]*Part of the event record could not be read, so every count here is a minimum\./)
+  assert.match(dietHistoryRow(short, 'Treats'), /At least 2 this window \(at least 1 distinct\)/)
+  assert.match(dietHistoryRow(short, 'Human food'), /At least 1 day \(/)
+  const w = plain(whole)
+  assert.match(w, /[^≥]2 treats\s*Treats & table food\s*1 distinct · table food 1 d/)
+  assert.match(w, /Human food on 1 day \(1 feeding: /)
+  assert.match(w, /[^t] 2 treats \(1 distinct\)\. Dates in appendix C\./)
+  assert.match(appendixC(whole), /[^t] 3 treat or table-food feedings \(2 treats \+ 1 human-food feeding\) · /)
+  assert.ok(!/every count here is a minimum/.test(w))
+  assert.match(dietHistoryRow(whole, 'Treats'), /Treats2 this window \(1 distinct\)/)
+  assert.match(dietHistoryRow(whole, 'Human food'), /Human food1 day \(/)
+})
+
+Deno.test('CUL-3172 (QUIET) — no trial, table food only: the tile is a floor on its count and its days', () => {
+  const { whole, short } = bothPulls([tableFood('2026-06-12'), tableFood('2026-06-13')])
+  assert.match(plain(short), /≥2 feedings\s*Table food\s*on at least 2 days/)
+  assert.match(plain(whole), /[^≥]2 feedings\s*Table food\s*on 2 days/)
+})
+
+Deno.test('CUL-3172 — a trial with no allowed-food list prints these counts too, so they take the floor; a pull short on another table does not', () => {
+  const events = [...dailyTrial(), treat('2026-06-10')]
+  const snap = assembleReport(trialInput(events, []))
+  const short = renderReport({ ...snap, incompletePulls: ['events'] })
+  assert.equal(snap.trial!.allowedSetUnavailable, true, 'the allowed list is dark')
+  assert.match(plain(short), /At least 1 treat \(at least 1 distinct\)/)
+  assert.match(appendixC(short), /At least 1 treat or table-food feeding · [^·]+ · a floor, not a total/)
+  assert.match(appendixC(short), /Feedings read from this record outside the main diet in this window\. No allowed-food list is recorded/)
+  const other = plain(renderReport({ ...snap, incompletePulls: ['weight_checks'] }))
+  assert.ok(!/At least 1 treat/.test(other), 'weigh-ins say nothing about feedings')
+})
+
+Deno.test('CUL-3172 (QUIET) — a new treat beside a sign: "Reading the trend" counts its days at least', () => {
+  const vomit = (d: string) => ({ ...plainMeal(d, HP, '20:00:00'), id: nextId('sym'), type: 'vomit', meal: null }) as unknown as ReportEventInput
+  const signs = ['2026-06-08', '2026-06-15', '2026-06-22'].map(vomit)
+  const { whole, short } = bothPulls([...signs, treat('2026-06-10'), treat('2026-06-11'), tableFood('2026-06-12')])
+  assert.match(plain(short), /Acme Beef Chew [^;]*; logged as fed on at least 2 days in this window/)
+  assert.match(plain(short), /Ham [^;]*; logged as fed on at least 1 day in this window/)
+  assert.ok(!/logged as fed on \d/.test(plain(short)))
+  assert.match(plain(whole), /logged as fed on 2 days in this window/)
+  // Appendix C's own words over the same rows.
+  assert.match(appendixC(short), /Feedings read from this record outside the main diet — /)
+  assert.match(appendixC(short), /total more than the feedings below/)
+  assert.match(appendixC(short), /Feedings \(at least\)Dates/)
+  assert.match(appendixC(whole), /Everything fed outside the main diet — /)
+  assert.match(appendixC(whole), /FeedingsDates/)
+})
+
+Deno.test('CUL-3172 (QUIET) — v2 sheet 1 says what the v1 chart says: no week is free of off-diet food', () => {
+  const snap = assembleReport({ ...trialInput([...dailyTrial(), treat('2026-06-10')]), dietTrials: [] })
+  const short = { ...snap, incompletePulls: ['events'] }
+  assert.match(plain(offDietUnreadNote(short)), /^Part of the event record could not be read, so no week is read as free of off-diet food\.$/)
+  assert.ok(!/could not be read/.test(offDietUnreadNote(snap)))
+  assert.match(plain(renderPrintV2(buildDocumentV2(short, { owner: null, shortId: null, questions: [] }))), /so no week is read as free of off-diet food/)
+})
+
+/** The off-diet protein chart's section, up to the next one. */
+function proteinChart(html: string): string {
+  const at = html.indexOf('<h2>Off-diet protein exposure over time</h2>')
+  assert.ok(at > 0, 'the report draws the protein chart')
+  return html.slice(at, html.indexOf('<h2>', at + 4))
+}
+
+Deno.test('CUL-3172 (QUIET) — no trial: under a short pull the protein chart counts at least and draws no measured zero', () => {
+  const { whole, short } = bothPulls([treat('2026-06-10'), tableFood('2026-06-12')])
+  const s = plain(proteinChart(short))
+  const w = plain(proteinChart(whole))
+  assert.match(s, /At least 2 off-diet feedings \(treats \+ human food\) over/)
+  assert.match(s, /Part of the event record could not be read, so every count here is a minimum\./)
+  assert.match(s, /a week with no off-diet feeding read\. Part of the event record could not be read, so no week here is drawn as a zero\./)
+  assert.ok(!/this trial/.test(s), 'no trial to speak of')
+  // The axis keeps its own 0; a measured week is the only other one, and only a whole pull draws it.
+  const zeros = (html: string) => (proteinChart(html).match(/>0<\/text>/g) ?? []).length
+  assert.ok(zeros(whole) > 1, 'the whole record has a measured clean week')
+  assert.equal(zeros(short), 1)
+  assert.match(w, /[^t] 2 off-diet feedings \(treats \+ human food\) over/)
+  assert.ok(!/event record could not be read/.test(w))
+})
+
+Deno.test('CUL-3172 — a trial with an allowed-food list keeps its own caption under a short pull', () => {
+  const snap = assembleReport(trialInput([...dailyTrial(), plainMeal('2026-06-19', CHICKEN, '18:00:00')]))
+  assert.equal(snap.trial!.allowedSetUnavailable, false)
+  const html = renderReport({ ...snap, incompletePulls: ['events'] })
+  // The chart's trial half is its own issue: pinned here so it moves on purpose, with v2's note.
+  assert.ok(!/At least|could not be read/.test(plain(proteinChart(html))))
+  const c = appendixC(html)
+  assert.match(c, /[^t] 1 off-diet exposure · [^·]+ · a floor, not a total/)
+  assert.ok(!/every count here is a minimum/.test(c))
 })
 
 // ── CUL-3169: appendices B and E never describe a bowl missing a food by its visible foods ───

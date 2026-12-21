@@ -20,7 +20,7 @@
 //
 // THE RULES (the same as `documentV2.ts`): no clinical number is computed and no finding is worded
 // here; pointers move through `v2Pointers` only; `html` is v1's already-escaped markup.
-import { fmtDay, OFF_DIET_ZERO_MIN_MEAL_DAYS, offDietWeek, renderReport, symptomLabel } from './render.ts'
+import { fmtDay, OFF_DIET_ZERO_MIN_MEAL_DAYS, offDietTimeline, offDietWeek, renderReport, symptomLabel } from './render.ts'
 import type { ReportSnapshot } from './report.ts'
 import { SHEET1_HERE, v2Pointers } from './backSheetsV2.ts'
 import { trialOwnSignsOf } from './v2Predicates.ts'
@@ -221,7 +221,8 @@ function offDietWeekSpan(t: ReportSnapshot['proteinTimeline'], i: number): strin
 }
 
 /**
- * v1's unread-week note as a sentence that needs no chart. Two forms, as v1 has:
+ * v1's unread-week note as a sentence that needs no chart. Three forms, as v1 has:
+ *   - part of the event record could not be read: no week is read as free of off-diet food;
  *   - the trial's clean-record statement is withheld: no week of the trial is read as free of
  *     off-diet food (v1: "no week here is drawn as a zero");
  *   - otherwise each week too thinly logged to read is named by its dates, with its meal days
@@ -229,9 +230,13 @@ function offDietWeekSpan(t: ReportSnapshot['proteinTimeline'], i: number): strin
  * Empty when v1 prints neither (every week is a bar, a clean zero, or outside the trial).
  */
 export function offDietUnreadNote(snap: ReportSnapshot): string {
-  const t = snap.proteinTimeline
+  const { t, partRead } = offDietTimeline(snap)
   const unread = t.weekStartDates.map((_, i) => i).filter((i) => offDietWeek(t, i) === 'unread')
   if (unread.length === 0) return ''
+  // CUL-3172 (QUIET): v1 withholds its zeros over an event record read in part, trial or not.
+  if (partRead) {
+    return `<div class="subnote">Part of the event record could not be read, so no week is read as free of off-diet food.</div>`
+  }
   if (t.zeroWithheld) {
     return `<div class="subnote">No week of this trial is read as free of off-diet food, because this report withholds the trial&rsquo;s clean-record statement (see <em>Interpreting this record</em>).</div>`
   }
