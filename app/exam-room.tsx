@@ -30,12 +30,12 @@
 // VoiceOver keeps for itself.
 import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
-import { announceAfterFloor } from '../lib/floorSpeech';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import { announceAfterFloor } from '../lib/floorSpeech';
 import { ThemedText } from '../components/ui/ThemedText';
 import { theme } from '../constants/theme';
 import { useAppActive } from '../hooks/useAppActive';

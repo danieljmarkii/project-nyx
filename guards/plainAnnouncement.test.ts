@@ -8,44 +8,69 @@
 // can follow a floor line onto them. Eleven sites had grown one at a time; a twelfth
 // written the old way would cut the safety line again, and nothing would say so.
 //
-// WHAT IT CHECKS. No source file under `app/`, `components/` or `hooks/` calls the plain
-// `announceForAccessibility(` outside the shared hook, except the files registered below,
-// each with its reason and the exact number of plain calls it holds. A second plain call
-// added to a registered file reds too: the count is part of the exemption.
+// WHAT IT CHECKS. Every REFERENCE to `announceForAccessibility` or
+// `announceForAccessibilityWithOptions` in the app's source (`app/`, `components/`,
+// `hooks/`, `lib/`, `store/`, `widgets/`; `.ts`, `.tsx`, `.js`, `.jsx`) must sit in a file
+// this registry names, and each file may hold exactly the count it is given, per name. A
+// reference, not a call: the file is parsed, so a bracket access
+// (`AccessibilityInfo['announceForAccessibility']`), an optional call, a destructured alias
+// and a `.call` are all counted, and a comment never is (adversarial pass 1). The queued
+// call is counted too: `announceForAccessibilityWithOptions` without `{ queue: true }`
+// interrupts exactly like the plain one, so a new one is a decision made here.
 //
 // A REGISTRY, never an inline marker (C-32): an exemption here is a decision about a
 // site, so it is read where every other one is, and adding one is a diff to this file.
+// The counts are exact in both directions: one call more reds, and so does a stale entry.
 //
 // The scanner takes its root as a REQUIRED parameter so the detector self-tests below run
 // against a fixture outside the repository (CUL-712).
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { blankComments } from './blankComments';
+import * as ts from 'typescript';
 import { createFixtureRoot, removeFixtureRoot, writeFixture } from './fixtureRoot';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
-const SCAN_DIRS = ['app', 'components', 'hooks'];
+const SCAN_DIRS = ['app', 'components', 'hooks', 'lib', 'store', 'widgets'];
 
-/** The shared path itself: the one place in the scanned tree a plain call belongs. */
-const SHARED_PATH = 'hooks/useLiveRegionAnnouncement.ts';
+const PLAIN = 'announceForAccessibility';
+const WITH_OPTIONS = 'announceForAccessibilityWithOptions';
 
-/** The plain call. `announceForAccessibilityWithOptions` is a different name and never matches. */
-const PLAIN = /\bannounceForAccessibility\s*\(/g;
+export interface AnnouncementCounts {
+  plain: number;
+  withOptions: number;
+}
 
-/** The plain calls that stay plain, and why. Each count is exact. */
-export const PLAIN_ANNOUNCEMENT_EXEMPTIONS: Record<string, { count: number; reason: string }> = {
-  'components/log/FAB.tsx': {
-    count: 1,
-    reason: 'tap-only: the fan-open line is spoken inside the owner’s own press, which VoiceOver already treats as an interruption',
+interface Exemption extends AnnouncementCounts {
+  reason: string;
+}
+
+/** Every file allowed to touch the two calls, how often, and why. */
+export const ANNOUNCEMENT_REGISTRY: Record<string, Exemption> = {
+  'lib/floorSpeech.ts': {
+    plain: 1,
+    withOptions: 2,
+    reason: 'the shared path: `announceAfterFloor` queues inside a floor line’s window and is the plain call outside it',
   },
-  'components/historyV2/WeekStrip.tsx': {
-    count: 1,
-    reason: 'tap-only: the week line is spoken inside the owner’s arrow press, which VoiceOver already treats as an interruption',
+  'hooks/useLiveRegionAnnouncement.ts': {
+    plain: 2,
+    withOptions: 2,
+    reason: 'the shared path: the iOS half of a live region, queued inside a floor line’s window, and the floor line’s own call',
   },
   'components/dayRow/rowSpeech.ts': {
-    count: 1,
+    plain: 1,
+    withOptions: 2,
     reason: 'already queue-aware: `announceQueued` always queues on iOS; its plain call is the Android and fallback branch, the same as `announceAfterFloor`’s',
+  },
+  'components/log/FAB.tsx': {
+    plain: 1,
+    withOptions: 0,
+    reason: 'tap-only: the fan-open line follows the owner’s own press, which VoiceOver already treats as an interruption',
+  },
+  'components/historyV2/WeekStrip.tsx': {
+    plain: 1,
+    withOptions: 0,
+    reason: 'tap-only: the week line is spoken inside the owner’s arrow press, which VoiceOver already treats as an interruption',
   },
 };
 
@@ -55,7 +80,7 @@ function walk(dir: string, root: string, out: string[]): string[] {
     if (ent.isDirectory()) {
       if (ent.name === 'node_modules' || ent.name === '__snapshots__') continue;
       walk(full, root, out);
-    } else if (/\.tsx?$/.test(ent.name) && !ent.name.includes('.test.')) {
+    } else if (/\.[jt]sx?$/.test(ent.name) && !ent.name.includes('.test.')) {
       out.push(path.relative(root, full));
     }
   }
@@ -72,54 +97,70 @@ function readSource(abs: string): string | null {
   }
 }
 
-/** Plain calls per file, comments blanked, the shared hook left out. */
-export function plainCallCounts(root: string): Map<string, number> {
-  const out = new Map<string, number>();
+function scriptKind(rel: string): ts.ScriptKind {
+  if (rel.endsWith('.tsx')) return ts.ScriptKind.TSX;
+  if (rel.endsWith('.jsx')) return ts.ScriptKind.JSX;
+  if (rel.endsWith('.js')) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
+}
+
+/** References to the two names in one source: identifiers and exact string keys, never comments. */
+export function countReferences(rel: string, src: string): AnnouncementCounts {
+  const counts: AnnouncementCounts = { plain: 0, withOptions: 0 };
+  const sf = ts.createSourceFile(rel, src, ts.ScriptTarget.Latest, false, scriptKind(rel));
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) || ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+      if (node.text === PLAIN) counts.plain += 1;
+      if (node.text === WITH_OPTIONS) counts.withOptions += 1;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return counts;
+}
+
+/** Every file in the scanned tree that references either name, with its counts. */
+export function announcementCounts(root: string): Map<string, AnnouncementCounts> {
+  const out = new Map<string, AnnouncementCounts>();
   for (const d of SCAN_DIRS) {
     const abs = path.join(root, d);
     if (!fs.existsSync(abs)) continue;
     for (const rel of walk(abs, root, [])) {
-      if (rel === SHARED_PATH) continue;
       const raw = readSource(path.join(root, rel));
-      if (raw === null) continue;
-      const n = [...blankComments(raw).matchAll(PLAIN)].length;
-      if (n > 0) out.set(rel, n);
+      if (raw === null || !raw.includes(PLAIN)) continue;
+      const c = countReferences(rel, raw);
+      if (c.plain > 0 || c.withOptions > 0) out.set(rel, c);
     }
   }
   return out;
 }
 
-/** Every file whose plain calls are not exactly what the registry allows it. */
-export function findUnrouted(
-  root: string,
-  exemptions: Record<string, { count: number }> = PLAIN_ANNOUNCEMENT_EXEMPTIONS,
-): string[] {
+/** Every file whose references are not exactly what the registry gives it. */
+export function findUnrouted(root: string, registry: Record<string, AnnouncementCounts>): string[] {
+  const found = announcementCounts(root);
   const out: string[] = [];
-  for (const [rel, n] of plainCallCounts(root)) {
-    const allowed = exemptions[rel]?.count ?? 0;
-    if (n > allowed) out.push(`${rel}: ${n} plain call${n === 1 ? '' : 's'}, ${allowed} allowed`);
+  for (const rel of new Set([...found.keys(), ...Object.keys(registry)])) {
+    const got = found.get(rel) ?? { plain: 0, withOptions: 0 };
+    const allowed = registry[rel] ?? { plain: 0, withOptions: 0 };
+    if (got.plain !== allowed.plain || got.withOptions !== allowed.withOptions) {
+      out.push(
+        `${rel}: ${got.plain} ${PLAIN}, ${got.withOptions} ${WITH_OPTIONS}; ` +
+          `the registry allows ${allowed.plain} and ${allowed.withOptions}`,
+      );
+    }
   }
   return out.sort();
 }
 
 describe('CUL-3300: no plain announcement can cut a "worth a call" line on iOS', () => {
-  it('every plain call goes through the shared path, or is a registered exemption', () => {
-    expect(findUnrouted(REPO_ROOT)).toEqual([]);
+  it('every announcement goes through the shared path, or is a registered exemption, at its exact count', () => {
+    expect(findUnrouted(REPO_ROOT, ANNOUNCEMENT_REGISTRY)).toEqual([]);
   });
 
-  it('the registry holds no stale entry (a file it names still has exactly that many plain calls)', () => {
-    // A stale entry is an exemption waiting for a new call to fill it.
-    const counts = plainCallCounts(REPO_ROOT);
-    for (const [rel, { count }] of Object.entries(PLAIN_ANNOUNCEMENT_EXEMPTIONS)) {
-      expect({ rel, count: counts.get(rel) ?? 0 }).toEqual({ rel, count });
-    }
-  });
-
-  it('the shared path still exists and still holds the plain call it falls back to', () => {
-    // Without a floor the guard passes vacuously the day the hook moves.
-    const hook = fs.readFileSync(path.join(REPO_ROOT, SHARED_PATH), 'utf8');
+  it('the shared path still exists', () => {
+    // Without a floor the guard passes vacuously the day the shared path moves.
+    const hook = fs.readFileSync(path.join(REPO_ROOT, 'hooks/useLiveRegionAnnouncement.ts'), 'utf8');
     expect(hook).toMatch(/export function useLiveRegionAnnouncement\b/);
-    expect([...blankComments(hook).matchAll(PLAIN)].length).toBeGreaterThan(0);
     const lib = fs.readFileSync(path.join(REPO_ROOT, 'lib/floorSpeech.ts'), 'utf8');
     expect(lib).toMatch(/export function announceAfterFloor\b/);
   });
@@ -128,39 +169,61 @@ describe('CUL-3300: no plain announcement can cut a "worth a call" line on iOS',
 describe('the detector itself', () => {
   let root = '';
   beforeEach(() => {
-    root = createFixtureRoot('plain-announcement', ['components', 'app', 'hooks']);
+    root = createFixtureRoot('plain-announcement', SCAN_DIRS);
   });
   afterEach(() => {
     removeFixtureRoot(root);
   });
 
-  it('FLAGS a plain call in app/, components/ and hooks/', () => {
+  const one = (n: string) => `${n}: 1 ${PLAIN}, 0 ${WITH_OPTIONS}; the registry allows 0 and 0`;
+
+  it('FLAGS a plain call in every scanned directory and file kind', () => {
     writeFixture(root, 'components/A.tsx', 'AccessibilityInfo.announceForAccessibility(line);\n');
     writeFixture(root, 'app/B.tsx', 'AccessibilityInfo.announceForAccessibility (line);\n');
     writeFixture(root, 'hooks/useC.ts', 'AccessibilityInfo.announceForAccessibility(line);\n');
+    writeFixture(root, 'lib/d.ts', 'export const say = (m: string) => AccessibilityInfo.announceForAccessibility(m);\n');
+    writeFixture(root, 'store/e.ts', 'AccessibilityInfo.announceForAccessibility(line);\n');
+    writeFixture(root, 'components/F.js', 'AccessibilityInfo.announceForAccessibility(line);\n');
+    writeFixture(root, 'components/G.jsx', 'const g = <View onLayout={() => AccessibilityInfo.announceForAccessibility(line)} />;\n');
+    expect(findUnrouted(root, {})).toEqual(
+      ['app/B.tsx', 'components/A.tsx', 'components/F.js', 'components/G.jsx', 'hooks/useC.ts', 'lib/d.ts', 'store/e.ts'].map(one),
+    );
+  });
+
+  it('FLAGS the spellings a call-shaped match cannot see', () => {
+    writeFixture(root, 'components/H.ts', "AccessibilityInfo['announceForAccessibility'](line);\n");
+    writeFixture(root, 'components/I.ts', 'AccessibilityInfo.announceForAccessibility?.(line);\n');
+    writeFixture(root, 'components/J.ts', 'const { announceForAccessibility: say } = AccessibilityInfo;\nsay(line);\n');
+    writeFixture(root, 'components/K.ts', 'AccessibilityInfo.announceForAccessibility.call(AccessibilityInfo, line);\n');
+    expect(findUnrouted(root, {})).toEqual(['components/H.ts', 'components/I.ts', 'components/J.ts', 'components/K.ts'].map(one));
+  });
+
+  it('FLAGS a new queued-options call too: without `queue: true` it interrupts like the plain one', () => {
+    writeFixture(root, 'components/L.ts', 'AccessibilityInfo.announceForAccessibilityWithOptions(line, { queue: false });\n');
     expect(findUnrouted(root, {})).toEqual([
-      'app/B.tsx: 1 plain call, 0 allowed',
-      'components/A.tsx: 1 plain call, 0 allowed',
-      'hooks/useC.ts: 1 plain call, 0 allowed',
+      `components/L.ts: 0 ${PLAIN}, 1 ${WITH_OPTIONS}; the registry allows 0 and 0`,
     ]);
   });
 
-  it('SPARES the shared paths, the queued call, and a mention in a comment', () => {
-    writeFixture(root, 'components/D.tsx', 'announceAfterFloor(line);\nuseLiveRegionAnnouncement(line);\n');
-    writeFixture(root, 'components/E.tsx', 'AccessibilityInfo.announceForAccessibilityWithOptions(line, { queue: true });\n');
-    writeFixture(root, 'components/F.tsx', '// AccessibilityInfo.announceForAccessibility(line);\n');
-    writeFixture(root, SHARED_PATH, 'AccessibilityInfo.announceForAccessibility(line);\n');
+  it('SPARES the shared helpers and a mention in a comment', () => {
+    writeFixture(root, 'components/M.tsx', 'announceAfterFloor(line);\nuseLiveRegionAnnouncement(line);\n');
+    writeFixture(root, 'components/N.ts', '// AccessibilityInfo.announceForAccessibility(line);\n/* announceForAccessibilityWithOptions */\n');
     expect(findUnrouted(root, {})).toEqual([]);
   });
 
-  it('a registered file may hold its count and not one call more', () => {
-    writeFixture(root, 'components/G.tsx', 'AccessibilityInfo.announceForAccessibility(a);\n');
-    expect(findUnrouted(root, { 'components/G.tsx': { count: 1 } })).toEqual([]);
+  it('a registered file holds its exact count: one more reds, and so does one fewer (a stale entry)', () => {
+    writeFixture(root, 'components/O.tsx', 'AccessibilityInfo.announceForAccessibility(a);\n');
+    expect(findUnrouted(root, { 'components/O.tsx': { plain: 1, withOptions: 0 } })).toEqual([]);
     writeFixture(
       root,
-      'components/G.tsx',
+      'components/O.tsx',
       'AccessibilityInfo.announceForAccessibility(a);\nAccessibilityInfo.announceForAccessibility(b);\n',
     );
-    expect(findUnrouted(root, { 'components/G.tsx': { count: 1 } })).toEqual(['components/G.tsx: 2 plain calls, 1 allowed']);
+    expect(findUnrouted(root, { 'components/O.tsx': { plain: 1, withOptions: 0 } })).toEqual([
+      `components/O.tsx: 2 ${PLAIN}, 0 ${WITH_OPTIONS}; the registry allows 1 and 0`,
+    ]);
+    expect(findUnrouted(root, { 'components/P.tsx': { plain: 1, withOptions: 0 }, 'components/O.tsx': { plain: 2, withOptions: 0 } })).toEqual([
+      `components/P.tsx: 0 ${PLAIN}, 0 ${WITH_OPTIONS}; the registry allows 1 and 0`,
+    ]);
   });
 });

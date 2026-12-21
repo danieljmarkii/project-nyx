@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
-import { announceAfterFloor } from '../../lib/floorSpeech';
 import { Pill, Utensils } from 'lucide-react-native';
+import { announceAfterFloor } from '../../lib/floorSpeech';
 import { theme } from '../../constants/theme';
 import {
   attachToVisit, readAttachCandidates, VisitClaimRefused, type AttachCandidate,

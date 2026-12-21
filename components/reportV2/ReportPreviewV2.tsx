@@ -49,8 +49,8 @@
 // nothing to load. Under Reduce Motion it is instant.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
-import { announceAfterFloor } from '../../lib/floorSpeech';
 import { WebView } from 'react-native-webview';
+import { announceAfterFloor } from '../../lib/floorSpeech';
 import { theme } from '../../constants/theme';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import {

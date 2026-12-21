@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
-import { announceAfterFloor } from '../../lib/floorSpeech';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { announceAfterFloor } from '../../lib/floorSpeech';
 import { theme } from '../../constants/theme';
 import { PrimaryButton, Skeleton, ThemedText } from '../ui';
 import { ReportNotesOption } from './ReportNotesOption';

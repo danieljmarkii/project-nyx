@@ -16,7 +16,8 @@ export type FloorStamp = 'inside' | 'past' | 'none';
 
 export function stampFloor(stamp: FloorStamp): void {
   if (stamp === 'inside') markFloorSpoken(performance.now());
-  // One millisecond past the shortest window: a short line's window has closed.
+  // One millisecond past the shortest window: the stamp carries no words, so its window is
+  // the 15 s floor exactly. A test of a long line's word-scaled window needs its own stamp.
   if (stamp === 'past') markFloorSpoken(performance.now() - FLOOR_SPEAKING_WINDOW_MS - 1);
 }
 

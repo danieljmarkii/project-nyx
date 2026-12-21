@@ -52,7 +52,9 @@
 // BOTH PLATFORMS: nothing here pairs with an `accessibilityLiveRegion` (the stage is not
 // one — it would re-speak on every edit and fold), so an iOS gate copied from
 // `useLiveRegionAnnouncement` would ship this exact defect to TalkBack. SignalZone's
-// arrival makes the same call for the same reason.
+// arrival makes the same call for the same reason: `announceAfterFloor`
+// (`lib/floorSpeech.ts`), which on iOS queues behind a "worth a call" line that may still
+// be speaking and is today's plain call otherwise (CUL-3300).
 //
 // DEVICE QUESTIONS, not settled here: an utterance posted while VoiceOver's focus is on the
 // pending box that unmounts in the same commit may be cut off by the focus move; and there
