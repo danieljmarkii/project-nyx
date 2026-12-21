@@ -205,6 +205,23 @@ describe('a save still waiting its turn when the wipe begins', () => {
     await expect(getDb().withTransactionAsync(async () => undefined)).resolves.toBeUndefined();
   });
 
+  it('two of them: the second only wakes once the wipe is over, and is refused all the same', async () => {
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const open = getDb().withTransactionAsync(() => held);
+    const waiting = ['first', 'second'].map((id) =>
+      getDb()
+        .withTransactionAsync(async () => {
+          await getDb().runAsync(`INSERT INTO meals (id) VALUES ('${id}')`);
+        })
+        .catch((e: unknown) => e));
+    const wipe = clearLocalData();
+    finish();
+    await Promise.all([open, wipe]);
+    for (const outcome of await Promise.all(waiting)) expect(outcome).toBeInstanceOf(SignOutWriteRefusedError);
+    expect(countAll()).toBe(0);
+  });
+
   it('two saves called while the wipe runs are both held, and then take turns', async () => {
     const wipe = clearLocalData();
     const two = Promise.all(['a', 'b'].map((id) =>
