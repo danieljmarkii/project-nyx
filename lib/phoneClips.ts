@@ -28,9 +28,10 @@
 // unreadable while the phone is locked. Unreadable or absent beside files, a clip the phone
 // cannot prove is this account's goes; one it can prove stays (CUL-3268). A save beside such a
 // folder deletes nothing and marks it held (CUL-3273); an unknown clip under a missing marker
-// waits for a pull at most 30 days by the folder's date (CUL-3275). A settle's purge never takes
-// a save in flight's files (CUL-3285), and a hold marked while signed in restarts its 30 days at
-// the sign-out (CUL-3290).
+// waits for a pull at most 30 days (CUL-3275). A settle's purge never takes a save in flight's
+// files (CUL-3285), and a hold marked while signed in restarts its 30 days at the sign-out
+// (CUL-3290). Every wait on a clip the phone cannot place counts from ONE start time, the folder's
+// first-seen file, which no later delete, move or save moves (CUL-3287).
 
 import { Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -73,6 +74,12 @@ export const CLIP_HOLD_MAX_MS = 30 * 24 * 60 * 60 * 1000;
 export const CLIP_RELEASE_TIMEOUT_MS = 8000;
 
 const OWNER_FILE = 'owner.json';
+/**
+ * When the phone first met this folder unable to place its clips (CUL-3287): no readable marker,
+ * or a marker a save or the proof wrote held over clips it could not place. Not a clip file, so
+ * the sweep never reads it; it goes with every purge and when the folder settles as this account's.
+ */
+const FIRST_SEEN_FILE = 'first-seen.json';
 const PART_SUFFIX = '.part';
 const CLIP_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(mp4|jpg|json)(\.part)?$/;
 
@@ -179,10 +186,9 @@ function readOwner(): { record: OwnerRecord | null; unreadable: boolean } {
 
 /**
  * How long since a folder whose marker cannot be read last changed (CUL-3262): the LATEST of
- * the folder's modification time and the marker file's, when it is there. Every write here
- * creates or moves a file in, which dates the folder, so a young hold never reads as old; with
- * no session nothing writes, so for a hold this is the time since it began. `null` when no
- * date can be read (the caller keeps the folder).
+ * the folder's modification time and the marker file's, when it is there. Only the SEED of the
+ * first-seen time now (CUL-3287): every delete, move or Undo in the folder moves this date, so
+ * as the bound itself it restarted at each one. `null` when no date can be read.
  */
 function markerlessAgeMs(now: Date): number | null {
   const times: number[] = [];
@@ -201,6 +207,60 @@ function markerlessAgeMs(now: Date): number | null {
     console.warn('[clips] owner marker date unreadable:', e instanceof Error ? e.message : e);
   }
   return times.length === 0 ? null : now.getTime() - Math.max(...times);
+}
+
+/** The folder's first-seen time (ms), or null when there is none or it cannot be read. */
+function readFirstSeen(): number | null {
+  try {
+    const f = new File(clipsDirectory(), FIRST_SEEN_FILE);
+    if (!f.exists) return null;
+    const parsed: unknown = JSON.parse(f.textSync());
+    const at = parsed && typeof parsed === 'object' ? (parsed as { at?: unknown }).at : undefined;
+    const ms = typeof at === 'string' ? new Date(at).getTime() : NaN;
+    return Number.isFinite(ms) ? ms : null;
+  } catch (e) {
+    console.warn('[clips] first-seen time unreadable:', e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
+/**
+ * The one start time every wait on an unplaceable clip counts from (CUL-3287). Read when it is
+ * there; else recorded now, seeded from what the folder says today (`markerlessAgeMs`, capped at
+ * `now`), so a folder already counting keeps its count and a new one starts. Once written it is
+ * never moved: the folder's own date restarted the bound at every delete, move or Undo in it, and
+ * a save beside a lost marker restarted it at the save. A folder with no readable date starts
+ * now, where before it waited unbounded. Null only when nothing can be read or written: the
+ * caller keeps the folder, as it did with no date.
+ */
+function firstSeenMs(now: Date): number | null {
+  const kept = readFirstSeen();
+  if (kept !== null) return kept;
+  const age = markerlessAgeMs(now);
+  const seed = age === null ? now.getTime() : Math.min(now.getTime(), now.getTime() - age);
+  try {
+    const dir = clipsDirectory();
+    const tmp = new File(dir, `${FIRST_SEEN_FILE}${PART_SUFFIX}`);
+    tmp.write(JSON.stringify({ at: new Date(seed).toISOString() }));
+    tmp.move(new File(dir, FIRST_SEEN_FILE), { overwrite: true });
+    return seed;
+  } catch (e) {
+    console.warn('[clips] could not record the first-seen time:', e instanceof Error ? e.message : e);
+    // Today's measure, which a later change in the folder can move; with no date, keep waiting.
+    return age === null ? null : seed;
+  }
+}
+
+/** The folder is placed again (settled as this account's, or purged): its first-seen time goes. */
+function clearFirstSeen(): void {
+  deleteQuietly(new File(clipsDirectory(), FIRST_SEEN_FILE));
+  deleteQuietly(new File(clipsDirectory(), `${FIRST_SEEN_FILE}${PART_SUFFIX}`));
+}
+
+/** Mark the folder this account's, settled: no hold, nothing unplaced, so no first-seen time. */
+function writeSettledOwner(userId: string): void {
+  writeOwner({ userId, held: false });
+  clearFirstSeen();
 }
 
 /**
@@ -499,9 +559,17 @@ export async function savePhoneClip(input: SavePhoneClip): Promise<string> {
   ensureClipsDirectory();
   if (!owner || owner.userId !== input.userId) {
     try {
-      writeOwner(unplaced
-        ? { userId: input.userId, held: true, heldAt: (input.now ?? new Date()).toISOString(), heldSignedIn: true }
-        : { userId: input.userId, held: false });
+      // The hold starts at the folder's first-seen time, never at this save (CUL-3287): a save
+      // beside a folder already counting its 30 days must not restart them.
+      const now = input.now ?? new Date();
+      const since = unplaced ? firstSeenMs(now) : null;
+      if (unplaced) {
+        writeOwner({
+          userId: input.userId, held: true, heldAt: new Date(since ?? now.getTime()).toISOString(), heldSignedIn: true,
+        });
+      } else {
+        writeSettledOwner(input.userId);
+      }
     } catch (e) {
       console.warn('[clips] owner marker write failed:', e instanceof Error ? e.message : e);
       throw new PhoneClipError('copy_failed');
@@ -615,14 +683,25 @@ export async function restoreRemovedPhoneClip(id: string, held: HeldEventLink, n
       'UPDATE event_links SET local_uri = ?, thumb_local_uri = ? WHERE id = ?',
       [hasVideo ? oldVideo.uri : null, hasThumb ? oldThumb.uri : null, newId],
     );
+    // The proof note goes under the new id FIRST, in its own try (CUL-3282): a move that throws
+    // below would otherwise skip it, and the next sweep drops `{oldId}.json` as no live row's,
+    // leaving the restored clip with no sidecar for the marker rebuild or the proof to read.
+    let sidecarMoved = false;
+    try {
+      const side = readSidecar(id);
+      if (side) {
+        sidecarFile(newId).write(JSON.stringify({ ...side, id: newId }));
+        sidecarMoved = true;
+      }
+    } catch (e) {
+      console.warn('[clips] restore could not write the sidecar under the new id:', e instanceof Error ? e.message : e);
+    }
     try {
       const video = clipFile(newId);
       const thumb = clipThumbFile(newId);
       if (hasVideo) oldVideo.move(video);
       if (hasThumb) oldThumb.move(thumb);
-      const side = readSidecar(id);
-      if (side) sidecarFile(newId).write(JSON.stringify({ ...side, id: newId }));
-      deleteQuietly(sidecarFile(id));
+      if (sidecarMoved) deleteQuietly(sidecarFile(id));
       await getDb().runAsync(
         'UPDATE event_links SET local_uri = ?, thumb_local_uri = ? WHERE id = ?',
         [hasVideo ? video.uri : null, hasThumb ? thumb.uri : null, newId],
@@ -652,6 +731,7 @@ export async function purgePhoneClipFiles(): Promise<void> {
     console.warn('[clips] folder purge failed, removing file by file:', e instanceof Error ? e.message : e);
     for (const f of listClipFiles()) deleteQuietly(f.file);
     deleteQuietly(new File(clipsDirectory(), OWNER_FILE));
+    clearFirstSeen();
   }
 }
 
@@ -674,6 +754,7 @@ async function purgeExceptCopying(): Promise<void> {
   // saving clip's. The next settle then reads a missing marker and proves the clip by its row,
   // at once, rather than wait 30 days on a marker it cannot read.
   deleteQuietly(new File(clipsDirectory(), OWNER_FILE));
+  clearFirstSeen();
 }
 
 export type ClipWipe = { kind: 'purge' } | { kind: 'hold'; userId: string | null; now?: Date };
@@ -789,8 +870,8 @@ export async function releaseClipHoldsBeforeSignOut(): Promise<boolean> {
  * marked before `heldAt` existed starts its clock now. Returns what it did. Never throws.
  *
  * CUL-3262: files beside a marker that is missing, torn or unreadable are a hold that cannot
- * say when it began, so the folder's own date stands in (`markerlessAgeMs`); past 30 days they
- * purge. A folder with no readable date at all is kept.
+ * say when it began, so the folder's first-seen time stands in (`firstSeenMs`, CUL-3287); past
+ * 30 days they purge. A folder whose time can be neither read nor recorded is kept.
  */
 export async function purgeStaleClipHold(now: Date = new Date()): Promise<'purged' | 'kept' | 'none'> {
   try {
@@ -799,8 +880,8 @@ export async function purgeStaleClipHold(now: Date = new Date()): Promise<'purge
     const { record: owner } = readOwner();
     if (!owner) {
       if (listClipFiles().length === 0) return 'none';
-      const age = markerlessAgeMs(now);
-      if (age === null || age <= CLIP_HOLD_MAX_MS) return 'kept';
+      const since = firstSeenMs(now);
+      if (since === null || now.getTime() - since <= CLIP_HOLD_MAX_MS) return 'kept';
       await applyClipWipe({ kind: 'purge' });
       return 'purged';
     }
@@ -881,8 +962,9 @@ export async function countPhoneClipsKept(): Promise<number> {
  * waits on a pull before the sweep. Nothing proven, or no holder id to prove with: `purge`.
  * A keychain that cannot be read cannot prove either way: `wait`.
  *
- * `unknownsExpired` bounds the unknown clip's wait (CUL-3275): the caller passes true for a
- * missing marker whose folder is older than `CLIP_HOLD_MAX_MS`, and the clip is then unproven.
+ * `unknownsExpired` bounds the unknown clip's wait (CUL-3275, CUL-3287): the caller passes true
+ * once the folder's first-seen time is older than `CLIP_HOLD_MAX_MS`, and the clip is then
+ * unproven. `heldSince` is that time, the re-mark's `heldAt`, so the re-mark never restarts it.
  */
 async function proveMarkerlessFolder(
   userId: string,
@@ -890,6 +972,7 @@ async function proveMarkerlessFolder(
   files: ReturnType<typeof listClipFiles>,
   stale: () => boolean,
   unknownsExpired: boolean,
+  heldSince: number | null,
 ): Promise<'wait' | 'remarked' | 'purge'> {
   const holder = await existingHolderIdFor(userId);
   if (!holder.readable) return 'wait';
@@ -954,7 +1037,7 @@ async function proveMarkerlessFolder(
   const ownedBy = (f: (typeof files)[number]) => keep.has(f.id) || inFlight(f.id) || named.has(f.file.name);
   if (!dropFiles(files.filter((f) => !ownedBy(f))) || stale()) return 'wait';
   try {
-    writeOwner({ userId, held: true, heldAt: new Date().toISOString(), heldSignedIn: true });
+    writeOwner({ userId, held: true, heldAt: new Date(heldSince ?? Date.now()).toISOString(), heldSignedIn: true });
   } catch (e) {
     console.warn('[clips] could not re-mark the folder:', e instanceof Error ? e.message : e);
     return 'wait';
@@ -1008,26 +1091,29 @@ export async function settlePhoneClips(
   const { record: owner, unreadable } = readOwner();
   // A folder with no readable marker beside files (CUL-3262, CUL-3268): torn or unreadable, or
   // missing. A marker that cannot be read is not evidence of another account, so a torn one
-  // waits 30 days from the folder's last change (not from when it broke: no date says that).
-  // A missing one goes to the proof at once, as it purged at once before. The proof is
+  // waits 30 days from the folder's first-seen time (CUL-3287; not from when it broke: no date
+  // says that). A missing one goes to the proof at once, as it purged at once before. The proof is
   // `proveMarkerlessFolder`: clips proven this account's are kept and the folder re-marked as
   // this account's, HELD; anything it disproves goes; anything a pull could still prove waits
   // for one. Only what it cannot keep falls through to the unmarked purge below.
   if (unreadable || (!owner && files.length > 0)) {
-    const age = markerlessAgeMs(new Date());
+    const now = new Date();
+    const since = files.length > 0 ? firstSeenMs(now) : null;
+    const age = since === null ? null : now.getTime() - since;
     if (unreadable && (age === null || age <= CLIP_HOLD_MAX_MS)) return;
-    // A missing marker's unknown clips wait for a pull at most 30 days by the folder's date
-    // (CUL-3275); a folder with no readable date has no age, and keeps waiting. The torn and
-    // unreadable path above is unchanged: it reaches the proof only past 30 days already.
-    const unknownsExpired = !unreadable && age !== null && age > CLIP_HOLD_MAX_MS;
-    const proof = await proveMarkerlessFolder(userId, linksPulled, files, stale, unknownsExpired);
+    // An unknown clip waits for a pull at most 30 days from the first-seen time (CUL-3275); one
+    // that can be neither read nor recorded has no age, and keeps waiting. A torn or unreadable
+    // marker reaches the proof only past 30 days, and is then settled like the missing one: its
+    // unknown clips are unproven too (CUL-3287 instance 3).
+    const unknownsExpired = age !== null && age > CLIP_HOLD_MAX_MS;
+    const proof = await proveMarkerlessFolder(userId, linksPulled, files, stale, unknownsExpired, since);
     if (proof === 'wait') return;
     // Once: the re-mark makes the marker readable, and a second pass that still reads none
     // (a write the disk took and lost) must not loop; the next pull's settle tries again.
     if (proof === 'remarked') return reproved ? undefined : settlePhoneClips(userId, linksPulled, stale, true);
   }
   if (files.length === 0) {
-    if (owner?.held && linksPulled && owner.userId === userId && !stale()) writeOwner({ userId, held: false });
+    if (owner?.held && linksPulled && owner.userId === userId && !stale()) writeSettledOwner(userId);
     return;
   }
   if (!owner || owner.userId !== userId) {
@@ -1039,6 +1125,20 @@ export async function settlePhoneClips(
     await purgeExceptCopying();
     await forgetOtherAccountsHolder(userId);
     return;
+  }
+  if (!owner.held) {
+    // Placed and settled: a first-seen time a failed clear left behind must not date a later fault.
+    clearFirstSeen();
+  } else if (!linksPulled && !owner.heldSignedIn) {
+    // CUL-3293: this hold is read by a settle for its own account, so the account is signed in
+    // again. Its `heldAt` is the earlier sign-out's; marked signed-in, the next sign-out's wipe
+    // restarts the 30 days at that sign-out, never counting from the first one.
+    if (stale()) return;
+    try {
+      writeOwner({ ...owner, heldSignedIn: true });
+    } catch (e) {
+      console.warn('[clips] could not mark the hold signed in:', e instanceof Error ? e.message : e);
+    }
   }
   const db = getDb();
   let rebuilt = false;
@@ -1075,8 +1175,14 @@ export async function settlePhoneClips(
     }
   }
   if (stale()) return;
-  const held = owner.held && !linksPulled;
-  if (owner.held && linksPulled) writeOwner({ userId, held: false });
+  // A hold over clips the phone could not place is bounded while signed in too (CUL-3287): past
+  // 30 days from the folder's first-seen time, the sweep runs as if the pull had read, so an
+  // unknown or disproven clip goes while a row, this install's sidecar, or a log not yet here
+  // still keeps one. A plain sign-out hold (C2) has no first-seen time and waits for its pull.
+  const since = owner.held && !linksPulled ? readFirstSeen() : null;
+  const bounded = since !== null && Date.now() - since > CLIP_HOLD_MAX_MS;
+  const held = owner.held && !linksPulled && !bounded;
+  if (owner.held && linksPulled) writeSettledOwner(userId);
 
   // Every device row on this phone: removed (the item, or its log here and removed: the live
   // predicate's two halves, lib/liveClips.ts), and the file names a live row points at (a
