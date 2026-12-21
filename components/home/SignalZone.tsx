@@ -35,6 +35,7 @@ import { hasPlayedArrival, markArrivalPlayed } from '../../lib/signalArrival';
 import { markHeard, safetyArrivals, safetyArrivalSpoken, speakableSafety, type HeardSafety } from '../../lib/signalSafetySpeech';
 import { announceQueued, useRowSpeech } from '../dayRow/rowSpeech';
 import { announceAfterFloor } from '../../lib/floorSpeech';
+import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 // CUL-601 §4's arrival tap, and the codebase's only exemption from the D7 scan. This
 // file IS a safety surface, and the silence-on-safety rule is intact here BY GATE
 // rather than by intention: the arrival is unreachable whenever the finding set
@@ -745,14 +746,12 @@ export function SignalZone({
   // flight (§5.3). On the quiet line the Signal holds still on a log (round 7).
   const showAck = acknowledging && state === 'live';
 
-  // `accessibilityLiveRegion` (on AckLine) is Android-only; announce imperatively on iOS.
-  // A read landing seconds after a log re-raises the ack while that log's "worth a call" line
-  // may still be speaking, so it queues behind the line there (CUL-3292); else plain.
-  useEffect(() => {
-    if (showAck && Platform.OS === 'ios') {
-      announceAfterFloor(ackUpdatingCopy(petName));
-    }
-  }, [showAck, petName]);
+  // `accessibilityLiveRegion` (on AckLine) is Android-only; the hook is its iOS half. It
+  // speaks when the ack appears (or names a different pet while up), exactly as the inline
+  // effect it replaces did, and a read landing seconds after a log re-raises the ack while
+  // that log's "worth a call" line may still be speaking: there the hook queues it behind
+  // the line instead of cutting it off (CUL-3292).
+  useLiveRegionAnnouncement(showAck ? ackUpdatingCopy(petName) : null);
 
   // ── CUL-601 (§4) — the arrival ────────────────────────────────────────────────
   // The SETTLED state: null while the cache read is in flight, so latency can never be
