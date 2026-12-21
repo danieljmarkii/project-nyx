@@ -12,7 +12,13 @@ import type { LoggedRecord } from '../lib/completionCard';
 import type { FloorAnnouncement } from '../lib/incidentFloorPreview';
 import { recordShownTiers } from '../lib/incidentTierShown';
 import { doseCelebrates } from '../lib/commitTone';
-import { bindSnackbarBerth, isSnackbarAssistive, SNACKBAR_ASSISTIVE_DWELL_MS } from './snackbarStore';
+import {
+  bindCardHideClock,
+  bindSnackbarBerth,
+  type CardHideClock,
+  isSnackbarAssistive,
+  SNACKBAR_ASSISTIVE_DWELL_MS,
+} from './snackbarStore';
 
 // The earned completion surface, played after a successful log on any path so
 // the fastest taps get the same closure as the full flow (B-063). One store
@@ -606,6 +612,11 @@ let pauseCeilingTimer: ReturnType<typeof setTimeout> | null = null;
 // Wall-clock deadline of the armed hide, so a pause can bank what was LEFT rather
 // than restart from a fixed number. null whenever no hide is armed.
 let hideDeadlineAt: number | null = null;
+// CUL-3286 — when the live hide was last armed (the card shown, a reschedule, a release after a
+// pause). Read-only outside this file, through cardHideClock(): a line waiting on the card counts
+// its ceiling from here. Kept through a pause (the card's clock is stopped, not re-armed); a new
+// card clears it.
+let hideArmedAt: number | null = null;
 let dwellPaused = false;
 // CUL-3274 — the deadline the hide WOULD have had without the assistive floor. A card that
 // holds the FAB's corner for its safety note (dismissCornerCard) holds it only this long, so
@@ -650,6 +661,7 @@ function clearTimers() {
   // successor.
   hideDeadlineAt = null;
   holdDeadlineAt = null;
+  hideArmedAt = null;
   dwellPaused = false;
   bankedDurationMs = 0;
 }
@@ -711,6 +723,7 @@ function armHide(
   const now = Date.now();
   hideDeadlineAt = now + durationMs;
   holdDeadlineAt = now + Math.min(holdMs, durationMs);
+  hideArmedAt = now;
   const mine: ReturnType<typeof setTimeout> = setTimeout(() => {
     set({ visible: false });
     // The same is-it-still-ours guard as the handle below, for the same reason: a
@@ -1355,5 +1368,16 @@ function whenCardVisible(
   });
 }
 
+/**
+ * The card's own hide clock, read-only (CUL-3286): when its hide was last armed, when it is due,
+ * and whether a touch has it paused. A line waiting on the card follows this rather than a fixed
+ * worst case, so a touch late in the dwell keeps the line waiting until the card actually leaves.
+ * Reading it changes nothing about the dwell.
+ */
+export function cardHideClock(): CardHideClock {
+  return { armedAt: hideArmedAt, hideAt: hideDeadlineAt, paused: dwellPaused };
+}
+
 // The Snackbar shares the cards' berth and draws over them: it yields to every card (CUL-3261).
 bindSnackbarBerth(useMomentStore);
+bindCardHideClock(cardHideClock);

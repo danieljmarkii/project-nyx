@@ -22,7 +22,7 @@ import { RICH_LINK_CARD_ON, showsLinksSection } from './linkCards';
 import { applyLinkRead, startLinkRead } from './linkPreviewRun';
 import { readLiveVisitToastSentence } from './visitClips';
 import { useMomentStore } from '../store/momentStore';
-import { snackbarEpoch, useSnackbarStore } from '../store/snackbarStore';
+import { boundCardWaitLeftMs, snackbarEpoch, useSnackbarStore } from '../store/snackbarStore';
 
 export interface LogItNowHold {
   /** The pet the sheet was on: the log flow opens on it, and the link goes only to its log. */
@@ -202,8 +202,10 @@ export const LOG_IT_NOW_READ_BOUND_MS = 2000;
 
 /**
  * The longest a line waits on completion cards: a card's longest dwell (a call line's 8 s)
- * after its longest pause (20 s), with room. A card still up past it is stuck (an Undo whose
- * reversal never settled), and the owner must still hear about the link.
+ * after its longest pause (20 s), with room, counted from the card's last re-arm (CUL-3286): a
+ * touch late in the dwell re-arms the card, and the wait with it. A card still up past it, its
+ * hide come due, is stuck (an Undo whose reversal never settled), and the owner must still hear
+ * about the link.
  */
 export const LOG_IT_NOW_CARD_WAIT_CEILING_MS = 30_000;
 
@@ -239,7 +241,13 @@ function whenNoCard(fn: (cardStuck: boolean) => void): void {
   const stop = useMomentStore.subscribe(() => {
     if (!cardInBerth()) finish(false);
   });
-  const ceiling = setTimeout(() => finish(true), LOG_IT_NOW_CARD_WAIT_CEILING_MS);
+  // A card still counting down when the ceiling runs out is live, not stuck: wait on.
+  const atCeiling = (): void => {
+    const left = boundCardWaitLeftMs(LOG_IT_NOW_CARD_WAIT_CEILING_MS);
+    if (left > 0 && cardInBerth()) ceiling = setTimeout(atCeiling, left);
+    else finish(true);
+  };
+  let ceiling = setTimeout(atCeiling, LOG_IT_NOW_CARD_WAIT_CEILING_MS);
 }
 
 /** The line's answer, a read bounded so it can never leave the owner with silence. */

@@ -30,8 +30,15 @@ import {
   sayLogItNowNotAdded,
   takeLogItNow,
 } from './logItNow';
-import { useMomentStore } from '../store/momentStore';
-import { resetSnackbarQueue, SNACKBAR_QUEUE_GAP_MS, useSnackbarStore } from '../store/snackbarStore';
+import { cardHideClock, useMomentStore } from '../store/momentStore';
+import {
+  bindCardHideClock,
+  type CardHideClock,
+  resetSnackbarQueue,
+  SNACKBAR_CARD_PAUSE_CEILING_MS,
+  SNACKBAR_QUEUE_GAP_MS,
+  useSnackbarStore,
+} from '../store/snackbarStore';
 
 const DRIVE = 'https://drive.google.com/file/d/1AbC/view';
 const HOLD = { petId: 'p1', address: DRIVE };
@@ -369,6 +376,53 @@ describe('the bounded attach', () => {
     expect(useSnackbarStore.getState().visible).toBe(false);
     await advance(1);
     expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
+  });
+
+  // CUL-3286: the wait follows the card's own clock, set here by hand on a stand-in card.
+  describe('the card’s own clock', () => {
+    let clock: CardHideClock = { armedAt: null, hideAt: null, paused: false };
+    beforeEach(() => {
+      clock = { armedAt: null, hideAt: null, paused: false };
+      bindCardHideClock(() => clock);
+    });
+    afterEach(() => bindCardHideClock(cardHideClock));
+
+    /** The card up from the line's wait, touched at the end of its 8 s dwell and held 20 s. */
+    async function touchLate(): Promise<number> {
+      stallWrite();
+      useMomentStore.setState({ visible: true });
+      clock = { armedAt: Date.now(), hideAt: Date.now() + 8_000, paused: false };
+      void attachLogItNowWithin(HOLD, WRITTEN);
+      await advance(LOG_IT_NOW_WRITE_CEILING_MS);
+      // The wait has begun; the card's clock was armed at its start.
+      clock = { armedAt: Date.now(), hideAt: Date.now() + 8_000, paused: false };
+      await advance(7_900);
+      clock = { ...clock, hideAt: null, paused: true };
+      await advance(SNACKBAR_CARD_PAUSE_CEILING_MS);
+      clock = { armedAt: Date.now(), hideAt: Date.now() + 8_000, paused: false };
+      return Date.now();
+    }
+
+    it('a touch at the end of the card’s dwell keeps the line waiting until the card leaves', async () => {
+      const rearmedAt = await touchLate();
+      // The card is up until rearmedAt + 8 s, past the 30 s ceiling counted from the wait.
+      for (let t = 0; t < 8_000; t += 500) {
+        await advance(500);
+        expect(useSnackbarStore.getState().visible).toBe(false);
+      }
+      expect(Date.now()).toBe(rearmedAt + 8_000);
+      useMomentStore.setState({ visible: false });
+      await flush();
+      expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
+    });
+
+    it('a card stuck after a late touch is waited on only to the ceiling from its last re-arm', async () => {
+      const rearmedAt = await touchLate();
+      await advance(rearmedAt + LOG_IT_NOW_CARD_WAIT_CEILING_MS - Date.now() - 1);
+      expect(useSnackbarStore.getState().visible).toBe(false);
+      await advance(1);
+      expect(line()).toBe(LOG_IT_NOW_NOT_ADDED);
+    });
   });
 
   it('a sentence read that stalls is the not-added line at its bound, never silence and never Added', async () => {
