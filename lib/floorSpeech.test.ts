@@ -4,6 +4,7 @@ import { AccessibilityInfo, Platform } from 'react-native';
 import {
   FLOOR_SPEAKING_WINDOW_MS,
   announceAfterFloor,
+  announceCallVerdict,
   floorMaySpeak,
   floorSpeakingMs,
   markFloorSpoken,
@@ -161,5 +162,74 @@ describe('announceAfterFloor', () => {
       expect(plain).toHaveBeenCalledWith('Something new');
       expect(queued).not.toHaveBeenCalled();
     });
+  });
+});
+
+// CUL-3301: a call-level line spoken anywhere but FloorRaiseLine holds the same floor.
+describe('announceCallVerdict', () => {
+  const LONG =
+    'Biscuit has vomited 4 times this week, and twice in the last day, so it is worth a call to your vet today about what is going on with Biscuit.';
+
+  it('no floor line, plain shape: today’s plain call, and it opens the word-scaled window', () => {
+    jest.spyOn(performance, 'now').mockReturnValue(T0);
+    withSpies('ios', (plain, queued) => {
+      announceCallVerdict(LONG, 'ev-1');
+      expect(plain).toHaveBeenCalledWith(LONG);
+      expect(queued).not.toHaveBeenCalled();
+    });
+    expect(floorSpeakingMs(LONG)).toBeGreaterThan(FLOOR_SPEAKING_WINDOW_MS);
+    expect(floorMaySpeak(T0 + floorSpeakingMs(LONG) - 1)).toBe(true);
+    expect(floorMaySpeak(T0 + floorSpeakingMs(LONG))).toBe(false);
+  });
+
+  it('queue shape: queued exactly as before, and it opens the window', () => {
+    jest.spyOn(performance, 'now').mockReturnValue(T0);
+    withSpies('ios', (plain, queued) => {
+      announceCallVerdict('Nyx: call your vet today.', 'safety:a', { queue: true });
+      expect(queued).toHaveBeenCalledWith('Nyx: call your vet today.', { queue: true });
+      expect(plain).not.toHaveBeenCalled();
+    });
+    expect(floorMaySpeak(T0 + FLOOR_SPEAKING_WINDOW_MS - 1)).toBe(true);
+  });
+
+  it('plain shape behind ANOTHER read’s floor line: queued, and the window runs to the end of both', () => {
+    markFloorSpoken(T0, '', 'ev-1');
+    jest.spyOn(performance, 'now').mockReturnValue(T0 + 5_000);
+    withSpies('ios', (plain, queued) => {
+      announceCallVerdict('Nyx’s read: call your vet now.', 'ev-2');
+      expect(queued).toHaveBeenCalledWith('Nyx’s read: call your vet now.', { queue: true });
+      expect(plain).not.toHaveBeenCalled();
+    });
+    expect(floorMaySpeak(T0 + 5_000 + 10_000 + FLOOR_SPEAKING_WINDOW_MS - 1)).toBe(true);
+  });
+
+  it('plain shape, the SAME read said again: it replaces itself (plain), and its window starts over', () => {
+    markFloorSpoken(T0, '', 'ev-1');
+    jest.spyOn(performance, 'now').mockReturnValue(T0 + 5_000);
+    withSpies('ios', (plain, queued) => {
+      announceCallVerdict('Nyx’s read: call your vet now.', 'ev-1');
+      expect(plain).toHaveBeenCalledWith('Nyx’s read: call your vet now.');
+      expect(queued).not.toHaveBeenCalled();
+    });
+    expect(floorMaySpeak(T0 + 5_000 + FLOOR_SPEAKING_WINDOW_MS - 1)).toBe(true);
+    expect(floorMaySpeak(T0 + 5_000 + FLOOR_SPEAKING_WINDOW_MS)).toBe(false);
+  });
+
+  it('queue shape behind its own read’s line: still behind it, so the window extends', () => {
+    markFloorSpoken(T0, '', 'ev-1');
+    jest.spyOn(performance, 'now').mockReturnValue(T0 + 5_000);
+    withSpies('ios', () => announceCallVerdict('Nyx: worth a call today.', 'ev-1', { queue: true }));
+    expect(floorMaySpeak(T0 + FLOOR_SPEAKING_WINDOW_MS + FLOOR_SPEAKING_WINDOW_MS - 1)).toBe(true);
+  });
+
+  it('Android: today’s plain call, either shape, and no window opens', () => {
+    jest.spyOn(performance, 'now').mockReturnValue(T0);
+    withSpies('android', (plain, queued) => {
+      announceCallVerdict('a', 'ev-1');
+      announceCallVerdict('b', 'safety:a', { queue: true });
+      expect(plain.mock.calls).toEqual([['a'], ['b']]);
+      expect(queued).not.toHaveBeenCalled();
+    });
+    expect(floorMaySpeak(T0)).toBe(false);
   });
 });

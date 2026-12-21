@@ -5,7 +5,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { colorRoles, theme } from '../../constants/theme';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import {
   formatVisitDate,
   type LocalVetVisit,
@@ -183,7 +183,7 @@ export function VisitSheet({
     // A panel focuses its own title.
     if (isPanelKind(kind)) return;
     // Frame F8: focus moves to the sheet's title.
-    const t = setTimeout(() => focusAccessibility(titleRef.current), 0);
+    const t = setTimeout(() => focusAccessibilityOnTap(titleRef.current), 0);
     return () => clearTimeout(t);
     // Keyed on the field alone, on purpose: see the comment above.
   }, [kind]);

@@ -199,6 +199,7 @@ export function SignalScreen({ petId, identity }: Props) {
   const titleRef = useRef<ViewInstance>(null);
   useEffect(() => {
     if (!arrived) return;
+    // Skipped while a floor line may speak (CUL-3302, `lib/a11yFocus.ts`).
     focusAccessibility(titleRef.current);
   }, [arrived, identity]);
 

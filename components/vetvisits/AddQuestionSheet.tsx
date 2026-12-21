@@ -6,7 +6,7 @@ import { PrimaryButton } from '../ui/PrimaryButton';
 import { TextField } from '../ui/TextField';
 import { ThemedText } from '../ui/ThemedText';
 import { QUESTION_LIST_MAX, QUESTION_MAX_LENGTH } from '../../lib/vetVisits';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import type { VisitFace } from './FaceLine';
 import { RisingSheet } from '../motion/RisingSheet';
 
@@ -55,7 +55,7 @@ export function AddQuestionPanel({ face = 'booked', existingCount, onClose, onSu
   // Focus moves to the sheet's title (CV-04.7). The panel mounts blank each time it opens,
   // so a dismissed half-typed question never reappears as if it had been saved.
   useEffect(() => {
-    const t = setTimeout(() => focusAccessibility(titleRef.current), 0);
+    const t = setTimeout(() => focusAccessibilityOnTap(titleRef.current), 0);
     return () => clearTimeout(t);
   }, []);
 

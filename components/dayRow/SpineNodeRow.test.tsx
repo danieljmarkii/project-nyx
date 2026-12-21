@@ -22,7 +22,7 @@ jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => mockUseAppAct
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 
 import { act, fireEvent, render, within } from '@testing-library/react-native';
-import { AccessibilityInfo, Animated, LayoutAnimation, StyleSheet } from 'react-native';
+import { AccessibilityInfo, Animated, LayoutAnimation, Platform, StyleSheet } from 'react-native';
 import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { FOLD_LAYOUT, FOLD_MOTION, UNFOLD_LAYOUT } from '../motion/foldMotion';
@@ -54,6 +54,8 @@ import {
 } from './SpineNodeRow';
 import { RAIL_W, SPINE_THREAD, TIME_W } from '../recap/DaySpine';
 import { RowSpeechContext, readLandedSpoken, type RowSpeech } from './rowSpeech';
+import { floorMaySpeak, resetFloorSpeechForTests } from '../../lib/floorSpeech';
+import { expectFloorHeld } from '../../testUtils/floorSpeechSpies';
 
 const FRAME_MS = 20;
 const ROSE: NodeRead = { state: 'worth_a_call', label: 'Worth a call', spoken: 'Worth a call' };
@@ -458,6 +460,30 @@ describe('the read arrives on ONE node', () => {
     } finally {
       withOptions.mockRestore();
     }
+  });
+
+  it('CUL-3301: the rose’s arrival is a floor line: said queued and unchanged, then it holds the floor for its window', () => {
+    const prev = Platform.OS;
+    Platform.OS = 'ios';
+    resetFloorSpeechForTests();
+    const queued = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
+    try {
+      arrive({ speech: { petName: 'Nyx', mayAnnounce: () => true } });
+      const spoken = 'Nyx’s vomit at 5:11 PM, photo read: Worth a call.';
+      expect(queued).toHaveBeenCalledWith(spoken, { queue: true });
+      queued.mockRestore();
+      expectFloorHeld(spoken);
+    } finally {
+      queued.mockRestore();
+      resetFloorSpeechForTests();
+      Platform.OS = prev;
+    }
+  });
+
+  it('CUL-3301: no screen asking opens no window', () => {
+    resetFloorSpeechForTests();
+    arrive({ speech: { petName: 'Nyx', mayAnnounce: () => false } });
+    expect(floorMaySpeak()).toBe(false);
   });
 
   it('CUL-1224 (BRK-28): no screen asking (no provider), or a screen out of focus, says nothing', () => {

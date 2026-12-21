@@ -1587,19 +1587,26 @@ describe('FAB — CUL-724, VoiceOver focus moves into the fan when it opens', ()
   const a11yFocus = require('../../lib/a11yFocus') as typeof import('../../lib/a11yFocus');
   const { AccessibilityInfo } = require('react-native') as typeof import('react-native');
   const { FAN_OPEN_ANNOUNCEMENT, FAN_FOCUS_DELAY_MS } = require('./FAB') as typeof import('./FAB');
-  let focus: jest.SpyInstance;
+  // Every move, whichever door it took, in order; and each door's own spy (CUL-3302: an open
+  // is the owner's tap, a swap is the app's own move).
+  let focus: jest.Mock;
+  let onTap: jest.SpyInstance;
+  let appMove: jest.SpyInstance;
   let announce: jest.SpyInstance;
 
   beforeEach(() => {
     jest.useFakeTimers();
-    focus = jest.spyOn(a11yFocus, 'focusAccessibility').mockReturnValue(true);
+    focus = jest.fn(() => true);
+    onTap = jest.spyOn(a11yFocus, 'focusAccessibilityOnTap').mockImplementation((n) => focus(n));
+    appMove = jest.spyOn(a11yFocus, 'focusAccessibility').mockImplementation((n) => focus(n));
     announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
     // The jest preset already mocks AccessibilityInfo, so the spy is that mock, carrying
     // every earlier test's opens: start this block's count from zero.
     announce.mockClear();
   });
   afterEach(() => {
-    focus.mockRestore();
+    onTap.mockRestore();
+    appMove.mockRestore();
     announce.mockRestore();
     jest.useRealTimers();
   });
@@ -1654,6 +1661,10 @@ describe('FAB — CUL-724, VoiceOver focus moves into the fan when it opens', ()
     expect(focus.mock.calls.length).toBe(2);
     expect(focusedLabel(1)).toBe('Logging for Nyx — switch pet');
     expect(announce).toHaveBeenCalledTimes(1);
+    // CUL-3302: the open was the owner's tap; the swap is the app's own move, so it takes the
+    // path that waits behind a floor line still speaking.
+    expect(onTap).toHaveBeenCalledTimes(1);
+    expect(appMove).toHaveBeenCalledTimes(1);
   });
 
   it('a pet flip inside the open fan keeps the owner where they are', async () => {
@@ -1705,6 +1716,26 @@ describe('FAB — CUL-724, VoiceOver focus moves into the fan when it opens', ()
     expect(announce).toHaveBeenCalledTimes(2);
     expect(focus.mock.calls.length).toBe(2);
     expect(focusedLabel(1)).toBe('Logging for Nyx — switch pet');
+  });
+
+  it('CUL-3303: a re-open the menu refuses (a held card) says nothing and arms no focus', async () => {
+    const view = await openMenu();
+    advance(FAN_FOCUS_DELAY_MS);
+    expect(focus.mock.calls.length).toBe(1);
+    expect(announce).toHaveBeenCalledTimes(1);
+    fireEvent.press(view.getByLabelText('Close menu'));
+    // A card is held while the fan retracts: the store refuses the re-open.
+    const real = useMomentStore.getState().dismissCornerCard;
+    useMomentStore.setState({ dismissCornerCard: () => 'held' });
+    try {
+      fireEvent.press(view.getByLabelText('Close menu'));
+      await act(async () => {});
+      advance(FAN_FOCUS_DELAY_MS * 2);
+      expect(announce).toHaveBeenCalledTimes(1);
+      expect(focus.mock.calls.length).toBe(1);
+    } finally {
+      useMomentStore.setState({ dismissCornerCard: real });
+    }
   });
 
   it('a branch flip inside the beat still focuses a mounted lead', async () => {

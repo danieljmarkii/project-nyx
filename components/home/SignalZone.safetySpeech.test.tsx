@@ -44,6 +44,8 @@ import type { SignalState } from '../../hooks/useSignal';
 import type { CachedFinding, SignalFinding } from '../../lib/signal';
 import { arrivalAnnouncementCopy } from '../../lib/signalCopy';
 import { safetyArrivalSpoken } from '../../lib/signalSafetySpeech';
+import { announceAfterFloor, floorMaySpeak, resetFloorSpeechForTests } from '../../lib/floorSpeech';
+import { expectFloorHeld } from '../../testUtils/floorSpeechSpies';
 
 // CUL-2680: one instant per file, so two fixtures built a millisecond apart stay equal.
 const ATE_WELL_2H_AGO = new Date(Date.now() - 2 * 3_600_000).toISOString();
@@ -160,6 +162,7 @@ async function landOn(first: Over, next: Over, provider = true) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  resetFloorSpeechForTests();
   focused = true;
   mockAppActive = true;
   queued = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
@@ -389,5 +392,48 @@ describe('SignalZone — a safety arrival is spoken on a focused Home (GAP-13)',
   it('says nothing with no provider: the zone never decides on its own that Home is in front', async () => {
     await landOn({ displayState: 'building' }, { displayState: 'live', findings: [intake] }, false);
     expect(safetySpoken()).toEqual([]);
+  });
+});
+
+// CUL-3301: the spoken arrival is a floor line itself, so a later plain call or an app-made
+// focus move is held back for its word-scaled window, and both act at once past it.
+describe('SignalZone — a spoken safety arrival holds the floor (CUL-3301)', () => {
+  it('speaks its sentence, queued and unchanged, then holds the floor for its window (iOS)', async () => {
+    const prev = Platform.OS;
+    Platform.OS = 'ios';
+    try {
+      await landOn({ displayState: 'building' }, { displayState: 'live', findings: [intake] });
+      const spoken = safetyArrivalSpoken('Nyx', [intake]) as string;
+      expect(queued).toHaveBeenCalledWith(spoken, { queue: true });
+      expectFloorHeld(spoken);
+    } finally {
+      Platform.OS = prev;
+    }
+  });
+
+  it('a set with nothing to say opens no window', async () => {
+    const prev = Platform.OS;
+    Platform.OS = 'ios';
+    try {
+      await landOn({ displayState: 'live', findings: [] }, { displayState: 'live', findings: [benign] });
+      expect(floorMaySpeak()).toBe(false);
+      plain.mockClear();
+      announceAfterFloor('Something new');
+      expect(plain).toHaveBeenCalledWith('Something new');
+    } finally {
+      Platform.OS = prev;
+    }
+  });
+
+  it('Android: the plain call, and no window opens', async () => {
+    const prev = Platform.OS;
+    Platform.OS = 'android';
+    try {
+      await landOn({ displayState: 'building' }, { displayState: 'live', findings: [intake] });
+      expect(plain).toHaveBeenCalledWith(intake.text);
+      expect(floorMaySpeak()).toBe(false);
+    } finally {
+      Platform.OS = prev;
+    }
   });
 });

@@ -3,7 +3,7 @@ import { type ViewInstance, BackHandler, Pressable, StyleSheet, TouchableOpacity
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { useSheetCap } from '../../hooks/useLayoutClass';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
 
@@ -36,7 +36,7 @@ export function VetAddSheet({ petName, happenedLabel, showDocument, onChoose, on
   const titleRef = useRef<ViewInstance>(null);
 
   useEffect(() => {
-    const t = setTimeout(() => focusAccessibility(titleRef.current), 0);
+    const t = setTimeout(() => focusAccessibilityOnTap(titleRef.current), 0);
     return () => clearTimeout(t);
   }, []);
 

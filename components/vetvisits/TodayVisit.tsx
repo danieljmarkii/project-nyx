@@ -151,6 +151,8 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
     const row = openQuestionId.current ? questionRows.current.get(openQuestionId.current) : null;
     setSheet(null);
     // VoiceOver's focus returns to the row the sheet was opened from (CV-04.7).
+    // The app's own move (CUL-3302, adversarial pass 2): the close can follow the sheet's
+    // awaited flush of pending words, so it is skipped while a floor line may speak.
     if (row) setTimeout(() => focusAccessibility(row), 0);
   }, []);
 

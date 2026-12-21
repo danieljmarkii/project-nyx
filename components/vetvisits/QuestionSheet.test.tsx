@@ -22,7 +22,7 @@ jest.mock('react-native-safe-area-context', () => ({
 }));
 jest.mock('../../hooks/useLayoutClass', () => ({ useSheetCap: () => null }));
 const mockFocus = jest.fn((_node: unknown) => true);
-jest.mock('../../lib/a11yFocus', () => ({ focusAccessibility: (node: unknown) => mockFocus(node) }));
+jest.mock('../../lib/a11yFocus', () => ({ focusAccessibility: (node: unknown) => mockFocus(node), focusAccessibilityOnTap: (node: unknown) => mockFocus(node) }));
 // The real copy mapper and refusal class, without the database module behind them.
 jest.mock('../../lib/db', () => ({ getDb: () => ({}) }));
 

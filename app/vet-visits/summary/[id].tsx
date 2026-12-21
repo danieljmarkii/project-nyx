@@ -179,6 +179,7 @@ function VisitSummaryScreenOn() {
   // C1's live region, paired for iOS (build rule 5).
   useLiveRegionAnnouncement(reading ? READING : null);
   useEffect(() => {
+    // Skipped while a floor line may speak (CUL-3302, `lib/a11yFocus.ts`).
     if (state.kind === 'failed') focusAccessibility(failedTitleRef.current);
   }, [state.kind]);
 

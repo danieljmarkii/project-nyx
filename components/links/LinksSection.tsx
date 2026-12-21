@@ -32,7 +32,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, AppState, Linking, Platform, Pressable, StyleSheet, View, type HostInstance } from 'react-native';
 
 import { colorRoles, textStyles, theme } from '../../constants/theme';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { clipDisplayName } from '../../lib/clipName';
 import { clipFilesHere, clipPlaceOf, readThisHolderId, type ClipFilesHere } from '../../lib/clipWhere';
 import {
@@ -500,7 +500,7 @@ export function LinksSection({ eventId, note, meal, record, reveal, watchRecord 
     const node = undoNodes.current.get(id);
     if (node) {
       focusUndo.current = null;
-      focusAccessibility(node);
+      focusAccessibilityOnTap(node);
     }
   }, [undos]);
 

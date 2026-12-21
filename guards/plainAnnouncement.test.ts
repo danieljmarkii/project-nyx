@@ -58,9 +58,11 @@ interface Exemption extends AnnouncementCounts {
 /** Every file allowed to touch the two calls, how often, and why. */
 export const ANNOUNCEMENT_REGISTRY: Record<string, Exemption> = {
   'lib/floorSpeech.ts': {
-    plain: 1,
-    withOptions: 2,
-    reason: 'the shared path: `announceAfterFloor` queues inside a floor line’s window and is the plain call outside it',
+    plain: 3,
+    withOptions: 4,
+    reason:
+      'the shared path: `announceAfterFloor` queues inside a floor line’s window and is the plain call outside it; ' +
+      '`announceCallVerdict` (CUL-3301) is a call-level line’s own call, which opens the window',
   },
   'hooks/useLiveRegionAnnouncement.ts': {
     plain: 2,

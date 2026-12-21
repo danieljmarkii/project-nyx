@@ -3,7 +3,7 @@ import { StyleSheet, View, type ViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { ANSWER_MAX_LENGTH } from '../../lib/visitQuestions';
 import { questionFailureCopy } from '../../lib/visitQuestionWrites';
 import { QUESTION_MAX_LENGTH, type AppointmentQuestion } from '../../lib/vetVisits';
@@ -126,7 +126,7 @@ export const QuestionPanel = forwardRef<QuestionPanelHandle, QuestionPanelProps>
     setFailure(null);
     pending.current = {};
     // CV-04.7: focus moves to the sheet's title. The host returns it to the row.
-    const t = setTimeout(() => focusAccessibility(titleRef.current), 0);
+    const t = setTimeout(() => focusAccessibilityOnTap(titleRef.current), 0);
     return () => clearTimeout(t);
     // Keyed on the question's id alone, on purpose: see the comment above.
   }, [question.id]);

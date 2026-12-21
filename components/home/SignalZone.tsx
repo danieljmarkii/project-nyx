@@ -32,9 +32,9 @@ import { useWarningArrival } from '../motion/warningArrivalMotion';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useAppActive } from '../../hooks/useAppActive';
 import { hasPlayedArrival, markArrivalPlayed } from '../../lib/signalArrival';
-import { markHeard, safetyArrivals, safetyArrivalSpoken, speakableSafety, type HeardSafety } from '../../lib/signalSafetySpeech';
+import { markHeard, safetyArrivalReadId, safetyArrivals, safetyArrivalSpoken, speakableSafety, type HeardSafety } from '../../lib/signalSafetySpeech';
 import { announceQueued, useRowSpeech } from '../dayRow/rowSpeech';
-import { announceAfterFloor } from '../../lib/floorSpeech';
+import { announceAfterFloor, announceCallVerdict } from '../../lib/floorSpeech';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 // CUL-601 §4's arrival tap, and the codebase's only exemption from the D7 scan. This
 // file IS a safety surface, and the silence-on-safety rule is intact here BY GATE
@@ -451,8 +451,9 @@ function useArrivalMoment({
  * a count re-composed from a fresher local record, so the spoken number can trail the row's
  * (never above it, never softer). Both are filed as follow-up, not built here.
  *
- * No live region: `announceQueued` is the one carrier on both platforms, so nothing else
- * speaks it and C-44 has no pair to make. With no RowSpeech provider the zone says nothing.
+ * No live region: `announceCallVerdict` (queued, as `announceQueued` was) is the one carrier
+ * on both platforms, so nothing else speaks it and C-44 has no pair to make. With no RowSpeech
+ * provider the zone says nothing.
  */
 function useSafetyArrivalSpeech({
   petId,
@@ -487,7 +488,9 @@ function useSafetyArrivalSpeech({
     if (!appActive || !speech.mayAnnounce()) return;
     held.current.heard = markHeard(heard, arriving);
     const spoken = safetyArrivalSpoken(petName, arriving, Date.now());
-    if (spoken) announceQueued(spoken);
+    // Queued as before, and now a floor line itself: it opens the speaking window, so a later
+    // plain call queues behind it and an app-made focus move is held back (CUL-3301).
+    if (spoken) announceCallVerdict(spoken, safetyArrivalReadId(arriving), { queue: true });
   }, [petId, petName, answered, rendered, speech, appActive]);
 }
 

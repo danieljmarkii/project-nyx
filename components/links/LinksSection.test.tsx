@@ -32,7 +32,7 @@ const mockCommitRoutine = jest.fn();
 jest.mock('../../lib/haptics', () => ({ commitRoutine: () => mockCommitRoutine() }));
 
 const mockFocus = jest.fn();
-jest.mock('../../lib/a11yFocus', () => ({ focusAccessibility: (...a: unknown[]) => mockFocus(...a) }));
+jest.mock('../../lib/a11yFocus', () => ({ focusAccessibility: (...a: unknown[]) => mockFocus(...a), focusAccessibilityOnTap: (...a: unknown[]) => mockFocus(...a) }));
 
 jest.mock('expo-clipboard', () => ({
   hasUrlAsync: jest.fn().mockResolvedValue(false),

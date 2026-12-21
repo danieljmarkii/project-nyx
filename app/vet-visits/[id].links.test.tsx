@@ -81,7 +81,7 @@ jest.mock('../../lib/careAnswers', () => ({
   pushCareAnswers: jest.fn(async () => undefined),
 }));
 const mockFocus = jest.fn((_node: unknown) => true);
-jest.mock('../../lib/a11yFocus', () => ({ focusAccessibility: (node: unknown) => mockFocus(node) }));
+jest.mock('../../lib/a11yFocus', () => ({ focusAccessibility: (node: unknown) => mockFocus(node), focusAccessibilityOnTap: (node: unknown) => mockFocus(node) }));
 
 let mockDetail: VetVisitDetail | null = null;
 const mockReadDetail = jest.fn(async () => mockDetail);

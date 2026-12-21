@@ -70,7 +70,8 @@ import { ThemedText } from '../ui/ThemedText';
 import { INCOMPLETE_BOWL_TAIL, LAST_RECORDED_BOWL_TAIL, type BowlRowLabel } from '../../lib/mealBowlLabel';
 import { useNodeArrival } from '../motion/arrivalMotion';
 import { useRowArrival, type RowArrival } from '../motion/dayArrivalMotion';
-import { announceQueued, readLandedSpoken, useRowSpeech } from './rowSpeech';
+import { readLandedSpoken, useRowSpeech } from './rowSpeech';
+import { announceCallVerdict } from '../../lib/floorSpeech';
 import { FOLD_LAYOUT, UNFOLD_LAYOUT } from '../motion/foldMotion';
 import { useRunOpen, type RunOpen } from '../motion/runOpenMotion';
 import { RunRevealContext } from '../motion/runRevealMotion';
@@ -504,9 +505,15 @@ function ReadSlot({
     const was = wasPending.current;
     wasPending.current = pending;
     if (was && !pending && landed && appActive && speech.mayAnnounce()) {
-      announceQueued(readLandedSpoken({ petName: speech.petName, title: node.title, time: node.time, verdict: read.spoken }));
+      // Only a call lands here (`landed`), so it holds the floor (CUL-3301): queued as before,
+      // and it opens the speaking window under the node's id.
+      announceCallVerdict(
+        readLandedSpoken({ petName: speech.petName, title: node.title, time: node.time, verdict: read.spoken }),
+        nodeId,
+        { queue: true },
+      );
     }
-  }, [pending, landed, read, appActive, speech, node.title, node.time]);
+  }, [pending, landed, read, appActive, speech, node.title, node.time, nodeId]);
 
   const railOut = railHeight != null;
   return (

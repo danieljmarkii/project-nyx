@@ -126,6 +126,9 @@ export function SendSheet({
   const emailHeadingRef = useRef<ViewInstance>(null);
   useEffect(() => {
     if (motion.phase !== 'open') return;
+    // Not synchronous with a tap: the sheet opens after the send's reads (up to seconds), so a
+    // floor line can start meanwhile. The app's own move, skipped while one may speak
+    // (CUL-3302, adversarial pass 1, B2).
     focusAccessibility(panel === 'targets' ? cardRef.current : emailHeadingRef.current);
   }, [motion.phase, panel]);
 

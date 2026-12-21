@@ -89,7 +89,7 @@ import { colorRoles, theme } from '../../constants/theme';
 import { useCanvas } from '../../hooks/useLayoutClass';
 import { usePhotoReadingOff } from '../../hooks/usePhotoReadingOff';
 import { analysisChainOutstanding, awaitAnalysisChain, watchAnalysisRow } from '../../lib/analysis';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibility, focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { takeRemovals } from '../../lib/removalNotice';
 import { windowParam } from '../../lib/historyWindows';
 import type { DayNode } from '../../lib/dayNodes';
@@ -313,21 +313,26 @@ export function HistoryList() {
   // holding its day is mounted (a jump far down draws the day a frame after it).
   const focusTargets = useRef(new Map<string, { from: string; to: string; node: ViewInstance }>());
   const focusRefs = useRef(new Map<string, (node: ViewInstance | null) => void>());
-  const pendingFocus = useRef<string | null>(null);
+  // `tap`: the request follows the owner's own press (the tab re-press), which already
+  // interrupted VoiceOver, so it moves at once. Every other request (a removal landing, a jump)
+  // is the app's own move, skipped while a floor line may still be speaking (CUL-3302).
+  const pendingFocus = useRef<{ day: string; tap: boolean } | null>(null);
   const tryFocus = useCallback(() => {
-    const day = pendingFocus.current;
-    if (day === null) return;
+    const req = pendingFocus.current;
+    if (req === null) return;
+    const { day } = req;
     for (const t of focusTargets.current.values()) {
       if (t.from <= day && day <= t.to) {
         pendingFocus.current = null;
-        focusAccessibility(t.node);
+        if (req.tap) focusAccessibilityOnTap(t.node);
+        else focusAccessibility(t.node);
         return;
       }
     }
   }, []);
   const requestFocus = useCallback(
-    (day: string | null) => {
-      pendingFocus.current = day;
+    (day: string | null, opts?: { tap?: boolean }) => {
+      pendingFocus.current = day === null ? null : { day, tap: opts?.tap === true };
       tryFocus();
     },
     [tryFocus],
@@ -827,7 +832,7 @@ export function HistoryList() {
           animated: scrollAnimates({ reducedMotion: reducedMotionNow(), distance: scrollY.current, viewport: viewport.current }),
         });
         asideRef.current?.scrollTo({ y: 0, animated: !reducedMotionNow() });
-        requestFocus(rePressFocusDay(sectionModels.current, todayRef.current));
+        requestFocus(rePressFocusDay(sectionModels.current, todayRef.current), { tap: true });
       }),
     [navigation, ledger, requestFocus],
   );

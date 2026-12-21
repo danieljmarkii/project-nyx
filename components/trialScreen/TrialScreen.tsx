@@ -150,6 +150,7 @@ export function TrialScreen({ petId, openOnArrive }: { petId: string; openOnArri
   const titleRef = useRef<ViewInstance>(null);
   const arrived = model.kind === 'trial';
   useEffect(() => {
+    // Skipped while a floor line may speak (CUL-3302, `lib/a11yFocus.ts`).
     if (arrived) focusAccessibility(titleRef.current);
   }, [arrived]);
 
