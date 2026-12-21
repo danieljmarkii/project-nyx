@@ -17,6 +17,7 @@ let mockReduced = false;
 jest.mock('../../hooks/useReducedMotion', () => ({ useReducedMotion: () => mockReduced }));
 
 import { act, render } from '@testing-library/react-native';
+import { withFloorSpies } from '../../testUtils/floorSpeechSpies';
 import { AccessibilityInfo, StyleSheet } from 'react-native';
 import {
   PREVIEW_PHONE_TEST_ID,
@@ -284,4 +285,22 @@ it('CUL-2428: a document with no <head> is still boxed (the preview cannot refus
   expect(boxedPreviewHtml('<html><head><title>t</title></head></html>')).toBe(
     `<html><head>${FRAME_LOCK_HEAD}<title>t</title></head></html>`,
   );
+});
+
+// CUL-3300: the line is spoken when the document finishes loading, not on a tap. On iOS, inside a "worth a call" line's window, it queues behind the
+// line; past the window, and on Android always, it is today's plain call, word for word.
+describe('"Report ready" and a floor line (CUL-3300)', () => {
+  const SPOKEN = 'Report ready';
+  it.each([
+    ['on iOS, inside a floor line’s window, it queues behind the line', 'ios', 'inside', true],
+    ['on iOS, past the window, it is the plain call', 'ios', 'past', false],
+    ['on Android, even inside the window, it is the plain call', 'android', 'inside', false],
+  ] as const)('%s', async (_name, os, stamp, queues) => {
+    await withFloorSpies(os, stamp, ({ plain, queued }) => {
+      const s = render(<ReportPreviewV2 {...base} />);
+      act(() => s.getByTestId(PREVIEW_PHONE_TEST_ID).props.onLoadEnd());
+      expect(queued.mock.calls).toEqual(queues ? [[SPOKEN, { queue: true }]] : []);
+      expect(plain.mock.calls).toEqual(queues ? [] : [[SPOKEN]]);
+    });
+  });
 });

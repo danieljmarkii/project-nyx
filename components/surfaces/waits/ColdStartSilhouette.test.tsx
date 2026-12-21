@@ -5,6 +5,7 @@ import { useReducedMotion } from '../../../hooks/useReducedMotion';
 import { useSyncStore } from '../../../store/syncStore';
 import { COLD_START_CROSSFADE_MS, COLD_START_SILHOUETTE_TEST_ID, ColdStartSilhouette } from './ColdStartSilhouette';
 import { HOME_SILHOUETTE_TEST_ID } from './HomeSilhouette';
+import { withFloorSpies } from '../../../testUtils/floorSpeechSpies';
 
 jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 47, right: 0, bottom: 34, left: 0 }),
@@ -85,5 +86,22 @@ describe('ColdStartSilhouette', () => {
     expect(toJSON()).toBeNull();
     expect(timing).not.toHaveBeenCalled();
     expect(useSyncStore.getState().coldStartHandoff).toBe(1);
+  });
+});
+
+// CUL-3300: the wait opens on its own (a hydrate), never on a tap. On iOS, inside a "worth a call" line's window, it queues behind the
+// line; past the window, and on Android always, it is today's plain call, word for word.
+describe('the cold start line and a floor line (CUL-3300)', () => {
+  const SPOKEN = 'Catching up on Nyx’s history.';
+  it.each([
+    ['on iOS, inside a floor line’s window, it queues behind the line', 'ios', 'inside', true],
+    ['on iOS, past the window, it is the plain call', 'ios', 'past', false],
+    ['on Android, even inside the window, it is the plain call', 'android', 'inside', false],
+  ] as const)('%s', async (_name, os, stamp, queues) => {
+    await withFloorSpies(os, stamp, ({ plain, queued }) => {
+      render(<ColdStartSilhouette hydrating tabBarHeight={83} petName="Nyx" />);
+      expect(queued.mock.calls).toEqual(queues ? [[SPOKEN, { queue: true }]] : []);
+      expect(plain.mock.calls).toEqual(queues ? [] : [[SPOKEN]]);
+    });
   });
 });

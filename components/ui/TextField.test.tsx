@@ -1,6 +1,7 @@
 import { render, fireEvent } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 import { TextField } from './TextField';
+import { withFloorSpies } from '../../testUtils/floorSpeechSpies';
 import { colorRoles, theme } from '../../constants/theme';
 import { useAppActive } from '../../hooks/useAppActive';
 
@@ -247,6 +248,42 @@ describe('TextField', () => {
       expect(getByTestId('pw-reveal')).toBeTruthy();
       expect(getByText('Use at least 8 characters')).toBeTruthy();
       expect(fieldBorderColor(getByTestId('pw-field'))).toBe(theme.colorDestructive);
+    });
+  });
+});
+
+// CUL-3300: an error can surface on its own (a server's answer after Save), not only on
+// the owner's keystroke. Its iOS half is the shared live-region hook now: on iOS, inside a
+// "worth a call" line's window, it queues behind the line; past the window it is today's
+// plain call; on Android it stays silent here, as before (the live region speaks it).
+describe('the error line and a floor line (CUL-3300)', () => {
+  const ERROR = 'That email doesn’t look right.';
+  function surface() {
+    const view = render(<TextField label="Email" value="x" onChangeText={() => {}} />);
+    view.rerender(<TextField label="Email" value="x" onChangeText={() => {}} error={ERROR} />);
+  }
+
+  it('on iOS, inside a floor line’s window, the error queues behind the line', async () => {
+    await withFloorSpies('ios', 'inside', ({ plain, queued }) => {
+      surface();
+      expect(queued.mock.calls).toEqual([[ERROR, { queue: true }]]);
+      expect(plain).not.toHaveBeenCalled();
+    });
+  });
+
+  it('on iOS, past the window, it is the plain call, once', async () => {
+    await withFloorSpies('ios', 'past', ({ plain, queued }) => {
+      surface();
+      expect(plain.mock.calls).toEqual([[ERROR]]);
+      expect(queued).not.toHaveBeenCalled();
+    });
+  });
+
+  it('on Android, nothing is announced here: the live region carries it', async () => {
+    await withFloorSpies('android', 'inside', ({ plain, queued }) => {
+      surface();
+      expect(plain).not.toHaveBeenCalled();
+      expect(queued).not.toHaveBeenCalled();
     });
   });
 });

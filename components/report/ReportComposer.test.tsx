@@ -6,6 +6,7 @@ import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { ScrollView, Text } from 'react-native';
 type ReactTestInstance = ReturnType<typeof render>['UNSAFE_root'];
 import { ReportComposer } from './ReportComposer';
+import { withFloorSpies } from '../../testUtils/floorSpeechSpies';
 import { useReportComposer } from '../../hooks/useReportComposer';
 import type { ComposerOpen, ComposerWindowCounts, ComposerCounts } from '../../lib/reportComposer';
 
@@ -354,5 +355,45 @@ describe('PR-17 (a): the notes switch on the composer (CUL-2297)', () => {
     expect(r.getByText(/Notes you add to a meal or a symptom are always included\./)).toBeTruthy();
     fireEvent(sw, 'valueChange', false);
     expect(r.getByTestId('report-notes-option').props.value).toBe(false);
+  });
+});
+
+// CUL-3300 — the counts line is spoken when a window's read lands, which is not the
+// owner's tap: the tap only asks. On iOS, inside a "worth a call" line's window, it queues
+// behind the line; past the window, and on Android always, it is today's plain call.
+describe('the counts line and a floor line (CUL-3300)', () => {
+  const SPOKEN = 'Counts updated for Oct 2 to Oct 31.';
+  async function changeWindow() {
+    const r = await renderReady(nyx());
+    const pending = deferred<ComposerWindowCounts>();
+    mockWindow.mockReturnValueOnce(pending.promise);
+    fireEvent.press(r.getByTestId('composer-window-last_30'));
+    await act(async () => {
+      pending.resolve({ counts: counts({ startDate: '2026-10-02', windowDays: 30, loggedDays: 30, symptomEntries: 12 }), after: null });
+    });
+  }
+
+  it('on iOS, inside a floor line’s window, the counts line queues behind it', async () => {
+    await withFloorSpies('ios', 'inside', async ({ plain, queued }) => {
+      await changeWindow();
+      expect(queued.mock.calls).toEqual([[SPOKEN, { queue: true }]]);
+      expect(plain.mock.calls).toEqual([]);
+    });
+  });
+
+  it('on iOS, past the window, it is the plain call', async () => {
+    await withFloorSpies('ios', 'past', async ({ plain, queued }) => {
+      await changeWindow();
+      expect(plain.mock.calls).toEqual([[SPOKEN]]);
+      expect(queued.mock.calls).toEqual([]);
+    });
+  });
+
+  it('on Android, even inside the window, it is the plain call', async () => {
+    await withFloorSpies('android', 'inside', async ({ plain, queued }) => {
+      await changeWindow();
+      expect(plain.mock.calls).toEqual([[SPOKEN]]);
+      expect(queued.mock.calls).toEqual([]);
+    });
   });
 });
