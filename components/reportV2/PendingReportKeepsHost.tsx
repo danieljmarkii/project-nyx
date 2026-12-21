@@ -12,9 +12,12 @@ import { useKeepMissNoticeStore } from '../../store/keepMissNoticeStore';
 // sign-out can close it (CUL-2576). Mounted once in the root layout, beside the other hosts. The
 // shape is the floating confirm card (ArchivePetSheet, multi-pet mock B4) with its one action: the
 // notice asks nothing, it says what happened and OK dismisses it.
-/** Longer than the platform's Modal fade (about 300 ms), so the notice reads as up until its card
- *  has left the screen. */
-export const KEEP_MISS_FADE_OUT_MS = 400;
+/** How long the notice still reads as up after it is closed: longer than its Modal's fade-out can
+ *  last, so it reads as up until the card has left the screen. Android's fade is 200 ms scaled by
+ *  the window animation scale (10x at most, a developer option: 2000 ms) and reports no end; iOS's
+ *  cross-dissolve is about 300 ms. The rest covers the UI thread starting the fade late. Too long
+ *  costs only a heads-up warned again next time (the loud way; adversarial pass 2). */
+export const KEEP_MISS_FADE_OUT_MS = 2500;
 
 export function PendingReportKeepsHost() {
   const { notice, dismiss } = usePendingReportKeeps();
