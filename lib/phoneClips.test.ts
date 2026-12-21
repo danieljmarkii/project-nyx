@@ -1139,7 +1139,7 @@ describe('a hold older than 30 days purges at a launch with no session (CUL-3231
       mockFs.mtimes.set(MARKER, old);
       await settlePhoneClips('user-a', false); // no pull read yet: the re-marked hold waits for one
       expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
-      expect(JSON.parse(mockFs.files.get(MARKER)!)).toEqual({ userId: 'user-a', held: true, heldAt: expect.any(String) });
+      expect(JSON.parse(mockFs.files.get(MARKER)!)).toEqual({ userId: 'user-a', held: true, heldAt: expect.any(String), heldSignedIn: true });
       await settlePhoneClips('user-a', true); // the pull reads: the hold ends, the clip stays
       expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
       expect(row(id)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4` });
@@ -1288,7 +1288,7 @@ describe('a folder with no readable marker keeps what it can prove is this accou
       await settlePhoneClips('user-a', false);
       expect(clipFiles().filter((f) => f.includes(STRAY))).toEqual([]);
       expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
-      expect(JSON.parse(mockFs.files.get(MARKER)!)).toEqual({ userId: 'user-a', held: true, heldAt: expect.any(String) });
+      expect(JSON.parse(mockFs.files.get(MARKER)!)).toEqual({ userId: 'user-a', held: true, heldAt: expect.any(String), heldSignedIn: true });
     });
 
     it(`instance 2, ${kind}: our clip proven only by a row the pull has not brought back waits, then stays once it has`, async () => {
@@ -1606,7 +1606,7 @@ describe('a save never deletes, and an unplaceable clip waits at most 30 days (C
       for (const f of [`${id}.mp4`, `${id}.json`, `${STRAY}.mp4`, `${UNKNOWN}.mp4`, `${second}.mp4`]) {
         expect(clipFiles()).toContain(`${CLIPS}/${f}`);
       }
-      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: T0 });
+      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: T0, heldSignedIn: true });
     });
 
     it('missing: the proven clip is kept through the next settle, and the pull that reads keeps it while the unproven go', async () => {
@@ -1632,7 +1632,7 @@ describe('a save never deletes, and an unplaceable clip waits at most 30 days (C
       const pullBringsRow = provenOnlyByServerRow(id);
       mockFs.unreadable.add(MARKER);
       const second = await save();
-      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: T0 });
+      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: T0, heldSignedIn: true });
       await settlePhoneClips('user-a', false);
       expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
       expect(marker().held).toBe(true);
@@ -1790,6 +1790,138 @@ describe('a save never deletes, and an unplaceable clip waits at most 30 days (C
       await settlePhoneClips('user-a', false);
       expect(clipFiles()).toContain(`${CLIPS}/${UNKNOWN}.mp4`);
       expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    });
+  });
+});
+
+describe('a save in flight is never caught by a settle\'s purge, and a sign-out\'s hold counts from the sign-out (CUL-3285, CUL-3290)', () => {
+  const MARKER = `${CLIPS}/owner.json`;
+  const UNKNOWN = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+  const marker = () => JSON.parse(mockFs.files.get(MARKER)!) as Row;
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const keychainRead = (require('expo-secure-store') as { getItemAsync: jest.Mock }).getItemAsync;
+  const realRead = async (k: string) => mockKeychain.get(k) ?? null;
+
+  /**
+   * The reviewer's RT attack, at a chosen moment: a settle as user-b over a folder with no
+   * marker starts, and stops at its keychain read (user-b has no holder id, so its proof will
+   * say purge). `during` runs while it is stopped; the settle then finishes.
+   */
+  async function settleStoppedAtItsKeychainRead(during: (release: () => void, settled: Promise<void>) => Promise<unknown>): Promise<void> {
+    mockFs.files.set(`${CLIPS}/${UNKNOWN}.mp4`, 'whose-bytes');
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    keychainRead.mockImplementationOnce(async (k: string) => { await gate; return realRead(k); });
+    const settled = settlePhoneClips('user-b', true);
+    await during(release, settled);
+    release();
+    await settled;
+  }
+
+  describe('CUL-3285: the settle\'s fall-through purge', () => {
+    it('the RT attack: a save landing between the proof and the purge keeps its clip, its thumbnail and its row', async () => {
+      let id!: string;
+      await settleStoppedAtItsKeychainRead(async (release, settled) => {
+        // The save's own keychain read lets the settle go on and waits for it to finish: the
+        // purge lands after the thumbnail move and before the row is written.
+        keychainRead.mockImplementationOnce(async (k: string) => { release(); await settled; return realRead(k); });
+        id = await save('user-b');
+      });
+      expect(clipFiles()).toEqual(expect.arrayContaining([`${CLIPS}/${id}.mp4`, `${CLIPS}/${id}.jpg`]));
+      expect(row(id)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4`, thumb_local_uri: `${CLIPS}/${id}.jpg` });
+    });
+
+    it('a marker that now names this account is not purged on: a save that finished during the proof keeps everything', async () => {
+      let id!: string;
+      await settleStoppedAtItsKeychainRead(async () => { id = await save('user-b'); });
+      expect(clipFiles()).toEqual(expect.arrayContaining([`${CLIPS}/${id}.mp4`, `${CLIPS}/${id}.jpg`, MARKER]));
+      expect(marker()).toMatchObject({ userId: 'user-b', held: true });
+      expect(row(id)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4` });
+    });
+
+    it('a save in flight is exempt even when the marker cannot be read again: only what it is not copying goes', async () => {
+      let id!: string;
+      await settleStoppedAtItsKeychainRead(async (release, settled) => {
+        keychainRead.mockImplementationOnce(async (k: string) => {
+          mockFs.unreadable.add(MARKER); // a storage fault between the save's marker and the purge
+          release();
+          await settled;
+          return realRead(k);
+        });
+        id = await save('user-b');
+      });
+      expect(clipFiles()).toEqual(expect.arrayContaining([`${CLIPS}/${id}.mp4`, `${CLIPS}/${id}.jpg`]));
+      expect(clipFiles()).not.toContain(`${CLIPS}/${UNKNOWN}.mp4`);
+      expect(row(id)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4` });
+    });
+
+    it('no save in flight is today\'s: the folder, its marker and the holder slot of another account all go', async () => {
+      await save('user-a');
+      await settlePhoneClips('user-b', true);
+      expect(clipFiles()).toEqual([]);
+      expect(mockKeychain.has(CLIP_HOLDER_KEY)).toBe(false);
+    });
+
+    it('no save in flight over a missing marker the proof cannot keep is today\'s: everything goes', async () => {
+      mockFs.files.set(`${CLIPS}/${UNKNOWN}.mp4`, 'whose-bytes');
+      await settlePhoneClips('user-b', true);
+      expect(clipFiles()).toEqual([]);
+    });
+  });
+
+  describe('CUL-3290: a hold marked while signed in restarts at the sign-out', () => {
+    const SIGNED_OUT = new Date('2026-12-20T08:00:00.000Z');
+    /** A save beside a missing marker over files: the folder is marked held at T0, signed in. */
+    async function signedInHold(): Promise<string> {
+      const id = await save();
+      mockFs.files.delete(MARKER);
+      await save();
+      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: T0, heldSignedIn: true });
+      return id;
+    }
+
+    it('an involuntary sign-out restarts the clock: the hold is now the sign-out\'s', async () => {
+      await signedInHold();
+      await clearLocalData();
+      await applyClipWipe({ kind: 'hold', userId: 'user-a', now: SIGNED_OUT });
+      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: SIGNED_OUT.toISOString() });
+    });
+
+    it('the 30 days count from the sign-out: kept 30 days after the save\'s hold, purged just past 30 after the sign-out', async () => {
+      const id = await signedInHold();
+      await clearLocalData();
+      await applyClipWipe({ kind: 'hold', userId: 'user-a', now: SIGNED_OUT });
+      mockUser.session = 'absent';
+      expect(await purgeStaleClipHold(new Date(new Date(T0).getTime() + CLIP_HOLD_MAX_MS + 1))).toBe('kept');
+      expect(await purgeStaleClipHold(new Date(SIGNED_OUT.getTime() + CLIP_HOLD_MAX_MS))).toBe('kept');
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(await purgeStaleClipHold(new Date(SIGNED_OUT.getTime() + CLIP_HOLD_MAX_MS + 1))).toBe('purged');
+      expect(clipFiles()).toEqual([]);
+    });
+
+    it('the proof\'s re-mark is a signed-in hold too, and a sign-out restarts it', async () => {
+      await save();
+      mockFs.files.delete(MARKER);
+      await settlePhoneClips('user-a', false);
+      expect(marker()).toMatchObject({ userId: 'user-a', held: true, heldSignedIn: true });
+      await clearLocalData();
+      await applyClipWipe({ kind: 'hold', userId: 'user-a', now: SIGNED_OUT });
+      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: SIGNED_OUT.toISOString() });
+    });
+
+    it('a second wipe without the user id still keeps the sign-out\'s start', async () => {
+      await signedInHold();
+      await clearLocalData();
+      await applyClipWipe({ kind: 'hold', userId: 'user-a', now: SIGNED_OUT });
+      await applyClipWipe({ kind: 'hold', userId: null, now: new Date('2026-12-21T08:00:00.000Z') });
+      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: SIGNED_OUT.toISOString() });
+    });
+
+    it('a marker naming the signed-in flag as anything but true is unreadable, as any malformed marker is', async () => {
+      await save();
+      mockFs.files.set(MARKER, JSON.stringify({ userId: 'user-a', held: true, heldAt: T0, heldSignedIn: 'yes' }));
+      await applyClipWipe({ kind: 'hold', userId: 'user-a', now: SIGNED_OUT });
+      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: SIGNED_OUT.toISOString() });
     });
   });
 });
