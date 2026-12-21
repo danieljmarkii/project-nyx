@@ -1882,6 +1882,34 @@ describe('a save in flight is never caught by a settle\'s purge, and a sign-out\
       for (const f of aFiles) expect(clipFiles()).not.toContain(f);
     });
 
+    it('a save is tagged with the epoch it began in: a sign-out before its copy starts still leaves it unexempt', async () => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { notifySignedOut } = require('./signOutEpoch') as { notifySignedOut: () => void };
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const thumbnail = (require('expo-video-thumbnails') as { getThumbnailAsync: jest.Mock }).getThumbnailAsync;
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      let reached!: () => void;
+      const atThumbnail = new Promise<void>((r) => { reached = r; });
+      // The save stops at its thumbnail, its video copied in and its id being copied.
+      thumbnail.mockImplementationOnce(async () => {
+        reached();
+        await gate;
+        mockFs.files.set('file:///cache/VideoThumbnails/gated.jpg', 'jpeg');
+        return { uri: 'file:///cache/VideoThumbnails/gated.jpg', width: 320, height: 180 };
+      });
+      const saveA = save('user-a').then(() => 'saved', (e: unknown) => (e as PhoneClipError).reason);
+      notifySignedOut(); // lands while the save reads its log, before the copy is tagged
+      await atThumbnail;
+      expect(clipFiles().some((f) => f.endsWith('.mp4'))).toBe(true);
+      await clearLocalData();
+      await applyClipWipe({ kind: 'hold', userId: 'user-a' });
+      await settlePhoneClips('user-b', false);
+      expect(clipFiles()).toEqual([]);
+      release();
+      expect(await saveA).toBe('signed_out');
+    });
+
     it('no save in flight is today\'s: the folder, its marker and the holder slot of another account all go', async () => {
       await save('user-a');
       await settlePhoneClips('user-b', true);
