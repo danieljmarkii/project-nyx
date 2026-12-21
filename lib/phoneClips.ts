@@ -235,8 +235,10 @@ function readFirstSeen(): number | null {
  */
 function firstSeenMs(now: Date): number | null {
   const kept = readFirstSeen();
-  if (kept !== null) return kept;
-  const age = markerlessAgeMs(now);
+  // A time ahead of now (a clock that ran ahead when it was written) would hold the bound off
+  // for as long: it is recorded again as now.
+  if (kept !== null && kept <= now.getTime()) return kept;
+  const age = kept !== null ? 0 : markerlessAgeMs(now);
   const seed = age === null ? now.getTime() : Math.min(now.getTime(), now.getTime() - age);
   try {
     const dir = clipsDirectory();
@@ -287,6 +289,13 @@ interface ClipSidecar {
   device_kind: 'iPhone' | 'iPad' | 'Android';
   holder_id: string;
   created_at: string;
+  /**
+   * Where the clip's video and thumbnail sit when not under this sidecar's own id (CUL-3282): a
+   * restore names the old-id files until its moves land, so a move that fails leaves a sidecar
+   * that still finds them. Whole clip file names of their kind only.
+   */
+  video_file?: string;
+  thumb_file?: string;
 }
 
 function sidecarFile(id: string): File {
@@ -303,6 +312,7 @@ function readSidecar(id: string): ClipSidecar | null {
       && typeof v.duration_s === 'number' && typeof v.holder_id === 'string'
       && typeof v.created_at === 'string'
       && (v.device_kind === 'iPhone' || v.device_kind === 'iPad' || v.device_kind === 'Android')
+      && clipNameOrAbsent(v.video_file, 'mp4') && clipNameOrAbsent(v.thumb_file, 'jpg')
     ) {
       return v as ClipSidecar;
     }
@@ -310,6 +320,44 @@ function readSidecar(id: string): ClipSidecar | null {
     console.warn('[clips] a clip sidecar is unreadable:', e instanceof Error ? e.message : e);
   }
   return null;
+}
+
+function clipNameOrAbsent(name: unknown, kind: 'mp4' | 'jpg'): boolean {
+  if (name === undefined) return true;
+  if (typeof name !== 'string') return false;
+  const m = CLIP_FILE.exec(name);
+  return m !== null && m[2] === kind && !m[3];
+}
+
+/**
+ * The video and thumbnail a sidecar's clip has here now: under its own id, else under the name
+ * it carries (a restore whose move failed, CUL-3282). Null for a file that is not here.
+ */
+function sidecarClipFiles(side: ClipSidecar): { video: File | null; thumb: File | null } {
+  const here = (own: File, name: string | undefined): File | null => {
+    if (own.exists) return own;
+    if (!name) return null;
+    const named = new File(clipsDirectory(), name);
+    return named.exists ? named : null;
+  };
+  return { video: here(clipFile(side.id), side.video_file), thumb: here(clipThumbFile(side.id), side.thumb_file) };
+}
+
+/**
+ * Files kept under another id that one of this holder's sidecars names as its clip's (CUL-3282),
+ * by file name, to that sidecar's id. Only a sidecar whose video is here adopts anything.
+ */
+function adoptedClipFiles(holderId: string, files: { file: File; id: string; part: boolean; video: boolean }[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const f of files) {
+    if (f.part || f.file.name !== `${f.id}.json`) continue;
+    const side = readSidecar(f.id);
+    if (!side || side.holder_id !== holderId) continue;
+    const clip = sidecarClipFiles(side);
+    if (!clip.video) continue;
+    for (const x of [clip.video, clip.thumb]) if (x && !x.name.startsWith(`${side.id}.`)) out.set(x.name, side.id);
+  }
+  return out;
 }
 
 /** The clip and thumbnail files in the folder (never the owner marker). */
@@ -686,14 +734,22 @@ export async function restoreRemovedPhoneClip(id: string, held: HeldEventLink, n
     // The proof note goes under the new id FIRST, in its own try (CUL-3282): a move that throws
     // below would otherwise skip it, and the next sweep drops `{oldId}.json` as no live row's,
     // leaving the restored clip with no sidecar for the marker rebuild or the proof to read.
-    let sidecarMoved = false;
+    // It names the old-id files until the moves land, so a move that fails leaves a note that
+    // still finds them; the old note goes at once, so no note is left that could rebuild the
+    // REMOVED row.
+    let side: ClipSidecar | null = null;
     try {
-      const side = readSidecar(id);
+      side = readSidecar(id);
       if (side) {
-        sidecarFile(newId).write(JSON.stringify({ ...side, id: newId }));
-        sidecarMoved = true;
+        const { video_file: _v, thumb_file: _t, ...facts } = side;
+        sidecarFile(newId).write(JSON.stringify({
+          ...facts, id: newId,
+          video_file: hasVideo ? oldVideo.name : undefined, thumb_file: hasThumb ? oldThumb.name : undefined,
+        }));
+        deleteQuietly(sidecarFile(id));
       }
     } catch (e) {
+      side = null;
       console.warn('[clips] restore could not write the sidecar under the new id:', e instanceof Error ? e.message : e);
     }
     try {
@@ -701,7 +757,10 @@ export async function restoreRemovedPhoneClip(id: string, held: HeldEventLink, n
       const thumb = clipThumbFile(newId);
       if (hasVideo) oldVideo.move(video);
       if (hasThumb) oldThumb.move(thumb);
-      if (sidecarMoved) deleteQuietly(sidecarFile(id));
+      if (side) {
+        const { video_file: _v, thumb_file: _t, ...facts } = side;
+        sidecarFile(newId).write(JSON.stringify({ ...facts, id: newId }));
+      }
       await getDb().runAsync(
         'UPDATE event_links SET local_uri = ?, thumb_local_uri = ? WHERE id = ?',
         [hasVideo ? video.uri : null, hasThumb ? thumb.uri : null, newId],
@@ -789,6 +848,9 @@ export async function applyClipWipe(wipe: ClipWipe): Promise<void> {
           ? owner.heldAt
           : (wipe.now ?? new Date()).toISOString();
         writeOwner({ userId: holdFor, held: true, heldAt });
+        // A folder that was settled as this account's had nothing unplaced: a first-seen time a
+        // failed clear left must not bound this plain hold (C2) once the account is back.
+        if (owner && !owner.held) clearFirstSeen();
         return;
       } catch (e) {
         console.warn('[clips] could not mark the hold, purging:', e instanceof Error ? e.message : e);
@@ -995,6 +1057,8 @@ async function proveMarkerlessFolder(
   }
   // This launch's own work in flight: a copy (its part file included) or an Undo window.
   const inFlight = (id: string) => copying.has(id) || awaitingUndo.has(id);
+  // A video one of our sidecars names under another id (a restore whose move failed, CUL-3282).
+  const adopted = adoptedClipFiles(holder.id, files);
   const proven: string[] = [];
   const disproven: string[] = [];
   const unknown: string[] = [];
@@ -1005,7 +1069,7 @@ async function proveMarkerlessFolder(
       continue;
     }
     const side = readSidecar(f.id);
-    if (side === null) unknown.push(f.id);
+    if (side === null) (adopted.has(f.file.name) ? proven : unknown).push(f.id);
     else if (side.holder_id === holder.id) proven.push(f.id);
     else disproven.push(f.id);
   }
@@ -1034,7 +1098,13 @@ async function proveMarkerlessFolder(
   // thumbnail, sidecar or part with no proven video beside it, which can prove nothing. A file
   // a live row of ours names, or this launch's work in flight, is a proven clip's.
   const keep = new Set(proven);
-  const ownedBy = (f: (typeof files)[number]) => keep.has(f.id) || inFlight(f.id) || named.has(f.file.name);
+  for (const id of proven) {
+    const adopter = adopted.get(`${id}.mp4`);
+    if (adopter) keep.add(adopter); // the note that proves it lives under its restored id
+  }
+  // A thumbnail a kept note names under another id is its clip's too.
+  const ownedBy = (f: (typeof files)[number]) => keep.has(f.id) || inFlight(f.id) || named.has(f.file.name)
+    || (adopted.has(f.file.name) && keep.has(adopted.get(f.file.name)!));
   if (!dropFiles(files.filter((f) => !ownedBy(f))) || stale()) return 'wait';
   try {
     writeOwner({ userId, held: true, heldAt: new Date(heldSince ?? Date.now()).toISOString(), heldSignedIn: true });
@@ -1178,8 +1248,11 @@ export async function settlePhoneClips(
   // A hold over clips the phone could not place is bounded while signed in too (CUL-3287): past
   // 30 days from the folder's first-seen time, the sweep runs as if the pull had read, so an
   // unknown or disproven clip goes while a row, this install's sidecar, or a log not yet here
-  // still keeps one. A plain sign-out hold (C2) has no first-seen time and waits for its pull.
-  const since = owner.held && !linksPulled ? readFirstSeen() : null;
+  // still keeps one. A sign-out hold over a folder that never lost its marker (C2) has no
+  // first-seen time and waits for its pull. One that did keeps the time through the sign-out on
+  // purpose (team call, CUL-3287): clearing it would restart this bound at every sign-in, while
+  // the signed-out purge still counts from the sign-out (`heldAt`, CUL-3290 and CUL-3293).
+  const since = owner.held && !linksPulled && readFirstSeen() !== null ? firstSeenMs(new Date()) : null;
   const bounded = since !== null && Date.now() - since > CLIP_HOLD_MAX_MS;
   const held = owner.held && !linksPulled && !bounded;
   if (owner.held && linksPulled) writeSettledOwner(userId);
@@ -1205,6 +1278,8 @@ export async function settlePhoneClips(
   }
   const groups = new Map<string, typeof files>();
   for (const f of files) groups.set(f.id, [...(groups.get(f.id) ?? []), f]);
+  // Files one of our notes names under another id (CUL-3282): that note's group decides them.
+  const adopted = holderId ? adoptedClipFiles(holderId, files) : new Map<string, string>();
 
   for (const [id, group] of groups) {
     if (stale()) return;
@@ -1217,11 +1292,13 @@ export async function settlePhoneClips(
     }
     if (group.some((f) => namedByLiveRow.has(f.file.name))) continue;
     if (held) continue; // a held file waits for this account's rows to come back down
+    if (group.every((f) => adopted.has(f.file.name))) continue;
     // No row names it. A finished copy carries its sidecar: rebuild the marker the wipe took
     // (C2), drop it when its log is here and removed, keep it while its log has not arrived.
-    const video = group.find((f) => f.video && !f.part);
-    const side = video ? readSidecar(id) : null;
-    if (side && holderId && side.holder_id === holderId) {
+    // Its video may sit under another id the sidecar names (a restore whose move failed).
+    const side = group.some((f) => !f.part && f.file.name === `${id}.json`) ? readSidecar(id) : null;
+    const clip = side ? sidecarClipFiles(side) : null;
+    if (side && clip?.video && holderId && side.holder_id === holderId) {
       const log = await db.getFirstAsync<{ pet_id: string; deleted_at: string | null }>(
         'SELECT pet_id, deleted_at FROM events WHERE id = ?',
         [side.event_id],
@@ -1229,7 +1306,6 @@ export async function settlePhoneClips(
       if (!log) continue;
       if (log.deleted_at === null) {
         if (stale()) return;
-        const thumb = clipThumbFile(id);
         const at = new Date().toISOString();
         // The LOG's pet (BKL-3, and 132's guard): a log moved to another pet carries its clip.
         // The log is checked again in the write itself (CUL-3260): one removed since the read
@@ -1240,11 +1316,14 @@ export async function settlePhoneClips(
            SELECT ?, e.id, e.pet_id, 'device', 'video', ?, ?, ?, ?, ?, ?, ?, 0
              FROM events e WHERE e.id = ? AND e.deleted_at IS NULL`,
           [id, side.duration_s, side.device_kind, side.holder_id,
-           clipFile(id).uri, thumb.exists ? thumb.uri : null, side.created_at, at, side.event_id],
+           clip.video.uri, clip.thumb ? clip.thumb.uri : null, side.created_at, at, side.event_id],
         );
         if (res.changes > 0) rebuilt = true;
         continue;
       }
+      // Its log is here and removed: the clip goes, wherever its files sit.
+      deleteQuietly(clip.video);
+      deleteQuietly(clip.thumb);
     }
     for (const f of group) deleteQuietly(f.file);
   }

@@ -2118,6 +2118,20 @@ describe('one start time bounds every wait on a clip the phone cannot place (CUL
       expect(mockFs.files.has(FIRST_SEEN)).toBe(false);
     });
 
+    it('a fault folder keeps its first-seen time through a sign-out: signed back in, the bound does not restart (team call)', async () => {
+      const ours = await saveAt(START);
+      unknownClip();
+      mockFs.files.delete(MARKER);
+      await saveAt(START); // held over clips it cannot place, first seen now
+      const out = START + 10 * DAY;
+      await applyClipWipe({ kind: 'hold', userId: 'user-a', now: new Date(out) });
+      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: new Date(out).toISOString() });
+      at(START + 30 * DAY + 1);
+      await settlePhoneClips('user-a', false); // signed back in, the pull fails
+      expect(clipFiles().filter((f) => f.includes(UNKNOWN))).toEqual([]);
+      expect(clipFiles()).toContain(`${CLIPS}/${ours}.mp4`);
+    });
+
     it('a plain sign-out hold (C2) has no first-seen time: signed back in, it waits for its pull past 30 days, as today', async () => {
       const id = await saveAt(START);
       unknownClip();
@@ -2128,6 +2142,32 @@ describe('one start time bounds every wait on a clip the phone cannot place (CUL
       expect(clipFiles()).toContain(`${CLIPS}/${UNKNOWN}.mp4`);
       expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
       expect(mockFs.files.has(FIRST_SEEN)).toBe(false);
+    });
+  });
+
+  describe('a first-seen time that cannot be right', () => {
+    it('one ahead of now (a clock that ran ahead) is recorded again as now, and the bound counts from there', async () => {
+      await saveAt(START);
+      unknownClip();
+      mockFs.files.delete(MARKER);
+      mockFs.files.set(FIRST_SEEN, JSON.stringify({ at: new Date(START + 365 * DAY).toISOString() }));
+      await settlePhoneClips('user-a', false);
+      expect(JSON.parse(mockFs.files.get(FIRST_SEEN)!)).toEqual({ at: new Date(START).toISOString() });
+      at(START + 30 * DAY + 1);
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles().filter((f) => f.includes(UNKNOWN))).toEqual([]);
+    });
+
+    it('one a failed clear left beside a settled folder never bounds a plain sign-out hold', async () => {
+      const id = await saveAt(START);
+      unknownClip();
+      mockFs.files.set(FIRST_SEEN, JSON.stringify({ at: new Date(START - 100 * DAY).toISOString() }));
+      await clearLocalData();
+      await applyClipWipe({ kind: 'hold', userId: 'user-a', now: new Date(START) });
+      expect(mockFs.files.has(FIRST_SEEN)).toBe(false);
+      at(START + DAY);
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).toEqual(expect.arrayContaining([`${CLIPS}/${id}.mp4`, `${CLIPS}/${UNKNOWN}.mp4`]));
     });
   });
 
@@ -2153,16 +2193,69 @@ describe('one start time bounds every wait on a clip the phone cannot place (CUL
   });
 
   describe('CUL-3282: a restore whose move failed keeps its proof note under the new id', () => {
-    it('the video move fails: `{newId}.json` survives the settle, and proves the clip after a marker loss', async () => {
+    /** Save, remove, then an Undo whose video move fails: the video stays under the old id. */
+    async function restoreWithStuckVideo(): Promise<{ id: string; newId: string }> {
       const id = await saveAt(START);
       const held = await removePhoneClip(id);
       mockFs.failMove = /\.mp4$/;
       const newId = await restoreRemovedPhoneClip(id, held!);
       mockFs.failMove = null;
+      return { id, newId };
+    }
+
+    it('the video move fails: `{newId}.json` survives the settle and names where the video is; the old note is gone', async () => {
+      const { id, newId } = await restoreWithStuckVideo();
       await settlePhoneClips('user-a', true);
       expect(clipFiles()).toContain(`${CLIPS}/${newId}.json`);
-      expect(JSON.parse(mockFs.files.get(`${CLIPS}/${newId}.json`)!)).toMatchObject({ id: newId, holder_id: HOLDER_A });
+      expect(JSON.parse(mockFs.files.get(`${CLIPS}/${newId}.json`)!))
+        .toMatchObject({ id: newId, holder_id: HOLDER_A, video_file: `${id}.mp4` });
       expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(clipFiles()).not.toContain(`${CLIPS}/${id}.json`); // no note can rebuild the removed row
+    });
+
+    it('the video move fails, then a wipe takes the unpushed row: the next settle rebuilds it and the clip survives', async () => {
+      const { id, newId } = await restoreWithStuckVideo();
+      await settlePhoneClips('user-a', true);
+      mockLocal.db!.prepare('DELETE FROM event_links').run();
+      await settlePhoneClips('user-a', true);
+      expect(row(newId)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4`, deleted_at: null });
+      expect(row(id)).toBeUndefined();
+      expect(clipFiles()).toEqual(expect.arrayContaining([`${CLIPS}/${id}.mp4`, `${CLIPS}/${id}.jpg`, `${CLIPS}/${newId}.json`]));
+      await settlePhoneClips('user-a', true); // and it stays, named by its rebuilt row
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+    });
+
+    it('the video move fails, then the marker and the row are both lost: the proof keeps the clip and its note', async () => {
+      const { id, newId } = await restoreWithStuckVideo();
+      await settlePhoneClips('user-a', true);
+      mockLocal.db!.prepare('DELETE FROM event_links').run();
+      mockFs.files.delete(MARKER);
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).toEqual(expect.arrayContaining([`${CLIPS}/${id}.mp4`, `${CLIPS}/${newId}.json`]));
+      expect(marker()).toMatchObject({ userId: 'user-a', held: true });
+      await settlePhoneClips('user-a', true);
+      expect(row(newId)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4` });
+    });
+
+    it('the video move fails and its log is then removed: the clip goes wherever its files sit', async () => {
+      const { id } = await restoreWithStuckVideo();
+      await settlePhoneClips('user-a', true);
+      mockLocal.db!.prepare('DELETE FROM event_links').run();
+      mockLocal.db!.prepare('UPDATE events SET deleted_at = ? WHERE id = ?').run(new Date(START).toISOString(), LOG);
+      await settlePhoneClips('user-a', true);
+      expect(clipFiles().filter((f) => !f.endsWith('owner.json'))).toEqual([]);
+      expect(row(id)).toBeUndefined();
+    });
+
+    it('another holder\'s note naming our file never keeps it', async () => {
+      await saveAt(START);
+      mockFs.files.set(`${CLIPS}/${UNKNOWN}.mp4`, 'whose-bytes');
+      mockFs.files.set(`${CLIPS}/${STRAY}.json`, JSON.stringify({
+        id: STRAY, event_id: LOG, pet_id: PET, duration_s: 9, device_kind: 'iPhone',
+        holder_id: HOLDER_B, created_at: T0, video_file: `${UNKNOWN}.mp4`,
+      }));
+      await settlePhoneClips('user-a', true);
+      expect(clipFiles().filter((f) => f.includes(UNKNOWN) || f.includes(STRAY))).toEqual([]);
     });
 
     it('the CUL-3276 fixture (thumbnail move fails): after a settle and a marker-wipe, the row is rebuilt from the sidecar', async () => {
