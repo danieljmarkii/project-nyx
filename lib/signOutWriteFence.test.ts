@@ -198,6 +198,24 @@ describe('a save that starts after sign-out began', () => {
   });
 });
 
+describe('a save called before sign-out that is still waiting its turn (CUL-2955)', () => {
+  it('passed the fence at the call, and is still refused: nothing lands once the fence is down', async () => {
+    fenceConnection(getDb());
+    let finish!: () => void;
+    const held = new Promise<void>((r) => (finish = r));
+    const open = getDb().withTransactionAsync(() => held);
+    const waiting = savePhoto('waiting').catch((e: unknown) => e);
+    beginSignOut();
+    const wipe = clearLocalData();
+    finish();
+    await open;
+    await wipe;
+    lowerSignOutWriteFence();
+    expect(await waiting).toBeInstanceOf(SignOutWriteRefusedError);
+    expect(countAll()).toBe(0);
+  });
+});
+
 describe('the wipe itself is never fenced out', () => {
   it('with the fence up, the real wipe still empties every table and confirms', async () => {
     beginSignOut();

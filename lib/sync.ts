@@ -6383,12 +6383,6 @@ async function drainIncidentFloorQueue(): Promise<void> {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) return;
   const db = getDb();
-  // A marker whose own write failed after its log landed is owed here (CUL-3198), so every
-  // path into the drain (a log's kick, a foreground or reconnect sync) writes it first.
-  // Lazy: lib/incidentFloorQueue.ts sits under the writers this module imports.
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const { retryOwedMarkers } = require('./incidentFloorQueue') as typeof import('./incidentFloorQueue');
-  await retryOwedMarkers();
   for (let pass = 0; pass < FLOOR_QUEUE_MAX_PASSES; pass++) {
     if (epoch !== currentSignOutEpoch()) return;
     const mark = landingMark();

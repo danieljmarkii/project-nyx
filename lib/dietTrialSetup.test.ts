@@ -33,7 +33,8 @@ const mockGetAllAsync = jest.fn(async (_sql: string, params: unknown[] = []) => 
 });
 // The real withTransactionAsync wraps the callback in BEGIN/COMMIT; running it
 // inline keeps the assertions about WHAT is written while still proving the writes
-// go through the transactional path (asserted directly below).
+// go through the transactional path (asserted directly below). The waiting is driven on a
+// real engine in `ownTransaction.test.ts`.
 const mockWithTransactionAsync = jest.fn(async (cb: () => Promise<void>) => { await cb(); });
 jest.mock('./db', () => ({
   getDb: () => ({
@@ -42,9 +43,6 @@ jest.mock('./db', () => ({
     getAllAsync: mockGetAllAsync,
     withTransactionAsync: mockWithTransactionAsync,
   }),
-  // CUL-3057: the waiting is driven on a real engine in `ownTransaction.test.ts`; here it
-  // is the same transactional path the assertions below count.
-  withOwnTransactionAsync: (cb: () => Promise<void>) => mockWithTransactionAsync(cb),
 }));
 
 const mockSyncTrials = jest.fn().mockResolvedValue(undefined);
