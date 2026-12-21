@@ -1604,6 +1604,20 @@ describe('a save never deletes, and an unplaceable clip waits at most 30 days (C
   const dated = (ms: number) => { mockFs.mtimes.set(CLIPS, ms); };
   const under = () => Date.now() - CLIP_HOLD_MAX_MS + 60_000;
   const over = () => Date.now() - CLIP_HOLD_MAX_MS - 60_000;
+  /**
+   * Runs a case on a clock an hour past T0 (CUL-3304). Its saves stamp `heldAt: T0`, and a
+   * held wait is bounded by 30 days on the real clock (CUL-3287), so without the pin these
+   * cases go red by themselves once the calendar passes T0 + 30 days.
+   */
+  async function nearT0(body: () => Promise<void>): Promise<void> {
+    jest.useFakeTimers({ now: Date.parse(T0) + 3_600_000, doNotFake: ['nextTick', 'setImmediate', 'setTimeout',
+      'setInterval', 'clearTimeout', 'clearInterval', 'clearImmediate', 'queueMicrotask', 'hrtime', 'performance'] });
+    try {
+      await body();
+    } finally {
+      jest.useRealTimers();
+    }
+  }
 
   describe('CUL-3273: a save beside a marker it cannot read deletes nothing and marks the folder held', () => {
     it('missing: a proven clip, another account\'s and an unknown one all survive the save; the marker is ours, held', async () => {
@@ -1618,7 +1632,7 @@ describe('a save never deletes, and an unplaceable clip waits at most 30 days (C
       expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: T0, heldSignedIn: true });
     });
 
-    it('missing: the proven clip is kept through the next settle, and the pull that reads keeps it while the unproven go', async () => {
+    it('missing: the proven clip is kept through the next settle, and the pull that reads keeps it while the unproven go', () => nearT0(async () => {
       const id = await save();
       otherAccountsClip();
       unknownClip();
@@ -1634,9 +1648,9 @@ describe('a save never deletes, and an unplaceable clip waits at most 30 days (C
       expect(clipFiles().filter((f) => f.includes(STRAY) || f.includes(UNKNOWN))).toEqual([]);
       expect(row(id)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4`, deleted_at: null });
       expect(marker()).toEqual({ userId: 'user-a', held: false });
-    });
+    }));
 
-    it('unreadable: the save writes the marker held, and the sweep waits for the pull to prove a row-only clip', async () => {
+    it('unreadable: the save writes the marker held, and the sweep waits for the pull to prove a row-only clip', () => nearT0(async () => {
       const id = await save();
       const pullBringsRow = provenOnlyByServerRow(id);
       mockFs.unreadable.add(MARKER);
@@ -1650,7 +1664,7 @@ describe('a save never deletes, and an unplaceable clip waits at most 30 days (C
       expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
       expect(clipFiles()).toContain(`${CLIPS}/${second}.mp4`);
       expect(marker()).toEqual({ userId: 'user-a', held: false });
-    });
+    }));
 
     it('a folder that cannot be listed beside a missing marker is marked held too', async () => {
       await save();
