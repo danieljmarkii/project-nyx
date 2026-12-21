@@ -1,6 +1,7 @@
 # Linear writes leave the connector: `scripts/linear/linear.sh`
 
 **Date:** 2026-12-21
+**One thing:** S4 L2 — A secret can be used by a program that never holds it: the proxy adds the Linear key on the way out · check: pending
 
 **Outcome:** shipped via #1828 ([CUL-2909](https://linear.app/projectnyx/issue/CUL-2909)).
 
