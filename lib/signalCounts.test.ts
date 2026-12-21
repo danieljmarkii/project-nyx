@@ -3,10 +3,10 @@
 // engine-shaped findings and random records, in day keys only (C-29), so the three CI zones
 // see one calendar. The counterexamples from the issue are pinned by name.
 
-import { signalCountsOf, countedSentence, countedTitle, countedUnitLine, countedAtLine, isCountedFinding, type CountedFinding } from './signalCounts';
+import { signalCountsOf, countedScriptFinding, countedSentence, countedTitle, countedUnitLine, countedAtLine, isCountedFinding, type CountedFinding } from './signalCounts';
 import { signalWeeks } from './signalWindows';
 import { weekLineWithheld } from './signalWithhold';
-import { hasBannedSignalVocabulary } from './signalCopy';
+import { chronicityWeeks, hasBannedSignalVocabulary } from './signalCopy';
 import type { ReflectionFinding, SignalFinding, SymptomChronicityFinding, SymptomWorseningFinding } from './signal';
 import { dayKeyFromIndex, localDayIndexOf } from './utils';
 
@@ -104,6 +104,14 @@ describe('GC-4 — the issue’s counterexamples', () => {
     expect(title).toBe(`Vomiting in ${nonEmpty} of the last 8 weeks`);
     // Never the engine's greedy count, whatever the payload carries.
     expect(title).not.toContain('77');
+  });
+
+  it('CUL-3200: the composed script finding carries the bars’ weeks alone, never the engine’s beside them', () => {
+    const days = [-1, -8, -15].map((d) => shift(MONDAY, d));
+    const f = chronicity({ activeWeeks: 2, episodeWeeks: 3 });
+    const { c } = compose(f, MONDAY, days);
+    const script = countedScriptFinding({ ...f, episodeWeeks: 77 }, c) as SymptomChronicityFinding;
+    expect(chronicityWeeks(script)).toBe(c.activeWeeks);
   });
 
   it('"12 episodes since August": the count names the window it was counted over, never a month', () => {

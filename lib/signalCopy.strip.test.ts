@@ -298,6 +298,8 @@ describe('the safety strips — verbatim per type, the ask is the card’s own v
     expect(stripAskLine(chronicity({ tier: 'standard' }))).toBe('Worth telling a vet');
     expect(stripCountLine(chronicity(), LAST)).toBe('14 episodes, 5 of 8 weeks · last Aug 26');
     expect(stripCountLine(chronicity({ episodeCount: 1, activeWeeks: 1 }), LAST)).toBe('1 episode, 1 of 8 weeks · last Aug 26');
+    // CUL-3200: the reader's week count where the engine sends one.
+    expect(stripCountLine(chronicity({ episodeWeeks: 8 }), LAST)).toBe('14 episodes, 8 of 8 weeks · last Aug 26');
   });
 
   it('chronicity without a date from the record prints the count alone — never an invented day', () => {

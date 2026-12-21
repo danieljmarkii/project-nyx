@@ -193,6 +193,31 @@ describe('the second pass — every stated number at least as alarming as the en
     expect(said).not.toMatch(/Week before|The 7 before/);
   });
 
+  it('CUL-3200: bars holding fewer weeks than the engine’s sentence says never replace it', () => {
+    // Bars: 6 weeks, 8 episodes. Engine: floor measure 5, sentence 7. Against the floor measure
+    // the screen composed "6 of the last 8 weeks" over an engine that says 7.
+    const eps = days(-1, -8, -15, -22, -29, -36, -37, -38).map((e, i) => ({ ...e, eventId: `c${i}` }));
+    const said = (m: ReturnType<typeof buildSignalScreenModel>) =>
+      (phoneScript(m.scriptFinding, 'Nyx', false, m.scriptMasking, m.scriptCounting) ?? []).map((x) => `${x.label}: ${x.value}`).join(' | ');
+    const engine = buildSignalScreenModel(inputOf({ cached: cachedOf(chronicity({ activeWeeks: 5, episodeWeeks: 7 })), episodes: eps }));
+    expect(engine.sentence).toBe(ENGINE_TEXT);
+    expect(engine.title).toBe('Vomiting in 7 of the last 8 weeks');
+    expect(said(engine)).toContain('8 episodes across 7 of 8 weeks');
+    // Level with the engine's number, or on a card cached before the field, the bars speak.
+    for (const f of [chronicity({ activeWeeks: 5, episodeWeeks: 6 }), chronicity({ activeWeeks: 5 })]) {
+      const composed = buildSignalScreenModel(inputOf({ cached: cachedOf(f), episodes: eps }));
+      expect(composed.title).toBe('Vomiting in 6 of the last 8 weeks');
+      expect(composed.sentence).toContain('in 6 of the last 8 weeks');
+    }
+  });
+
+  it('CUL-3200: a composed script says the title’s weeks when the bars hold MORE than the engine said', () => {
+    const eps = days(-1, -9, -16, -23, -30, -37, -44, -51, -52).map((e, i) => ({ ...e, eventId: `c${i}` }));
+    const model = buildSignalScreenModel(inputOf({ cached: cachedOf(chronicity({ activeWeeks: 5, episodeWeeks: 7 })), episodes: eps }));
+    expect(model.title).toBe('Vomiting in 8 of the last 8 weeks');
+    expect(phoneScript(model.scriptFinding, 'Nyx', false, model.scriptMasking, model.scriptCounting)).toContainEqual({ label: 'How often', value: '9 episodes across 8 of 8 weeks' });
+  });
+
   it('F: a chronicity whose newest episode on the phone is staler than the engine’s keeps the engine’s words', () => {
     // Seven old episodes across six weeks clear the counts, but the newest is 20 days back
     // where the engine counted one yesterday (another device's log has not arrived).

@@ -377,6 +377,11 @@ describe('ROLES: with every field distinct, each number comes from the field its
       'Vomiting in 5 of the last 8 weeks',
       '14 episodes in those weeks',
     ],
+    [
+      { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', episodeCount: 14, spanDays: 40, activeWeeks: 5, episodeWeeks: 7, symptomDays: 12, daysSinceLastEpisode: 1, firstOnsetIso: '2026-08-03T12:00:00Z', tier: 'firm', windowDays: 56 },
+      'Vomiting in 7 of the last 8 weeks',
+      '14 episodes in those weeks',
+    ],
     [{ type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', currentCount: 3, priorCount: 5, direction: 'improving', windowDays: 14 }, 'Vomiting, week over week', '3 this week, 5 last week'],
     [timings('vomit')[0], 'Vomiting soon after meals', '9 of 10 timed episodes within 30 min of eating'],
     [timings('vomit')[2], 'Vomiting between 11pm and 3am', '5 of 8 timed episodes'],

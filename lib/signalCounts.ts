@@ -32,7 +32,7 @@
 import type { WeeklyBucketsModel } from './chartModels';
 import { DEFAULT_MEAL_TIMING_CONFIG } from './mealTiming';
 import type { SignalFinding, SymptomChronicityFinding, SymptomWorseningFinding, ReflectionFinding } from './signal';
-import { symptomWord } from './signalCopy';
+import { chronicityWeeks, symptomWord } from './signalCopy';
 import { formatCalendarDate, formatTime, localDayIndexOf, toLocalDayKey } from './utils';
 
 /** The finding types whose title and sentence the screen composes from its own counts. */
@@ -194,7 +194,9 @@ export function countsMayCompose(
       // otherwise print "the most recent 20 days ago" under a course that is still going.
       const freshEnough =
         c.daysSinceLast != null && c.daysSinceLast <= finding.daysSinceLastEpisode + Math.max(0, Math.floor(context.elapsedDays));
-      return c.activeWeeks >= finding.activeWeeks && c.lookbackEpisodes >= finding.episodeCount && c.lookbackEpisodes > 0 && freshEnough;
+      // The weeks are compared against the number the engine's own sentence says (CUL-3200), never
+      // its lower floor measure: against that, bars holding 6 replaced a sentence that said 7.
+      return c.activeWeeks >= chronicityWeeks(finding) && c.lookbackEpisodes >= finding.episodeCount && c.lookbackEpisodes > 0 && freshEnough;
     }
     case 'symptom_worsening':
       return c.recent.episodes >= finding.currentCount && c.recent.days >= finding.currentDays && c.recent.episodes > 0;
@@ -232,6 +234,8 @@ export function countedScriptFinding(finding: CountedFinding, c: SignalCounts): 
         ...finding,
         episodeCount: c.lookbackEpisodes,
         activeWeeks: c.activeWeeks,
+        // Cleared, or the script would say the engine's weeks under a title counting the bars.
+        episodeWeeks: undefined,
         windowDays: c.lookbackWeeks * 7,
         // The script's "Most recent" is the newest day holding a row (CUL-1956, the adversarial
         // pass): read aloud to a vet, a bout that began yesterday and is still logged today is
