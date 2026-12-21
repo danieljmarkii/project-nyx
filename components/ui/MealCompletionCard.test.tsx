@@ -1660,6 +1660,15 @@ describe('MealCompletionCard — the floor line is never talked over (CUL-3288)'
     expect(spoken[0].text).toMatch(/vet/i);
   });
 
+  it('an Undo while the floor line is laid queues its Removed line too: the floor line is never cut off', async () => {
+    seedMeal({ floorLine: LINE });
+    const view = render(<MealCompletionCard />);
+    spoken = [];
+    await act(async () => { fireEvent.press(view.getByLabelText('Undo — remove this log')); });
+    expect(spoken).toContainEqual({ how: 'queued', text: 'Removed. Taken out of Biscuit’s record' });
+    expect(spoken.filter((s) => s.how === 'plain')).toEqual([]);
+  });
+
   it('is silent on Android, floor line or not: the live regions speak there', () => {
     Platform.OS = 'android';
     seedMeal({ floorLine: LINE });
