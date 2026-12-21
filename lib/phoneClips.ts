@@ -28,7 +28,9 @@
 // unreadable while the phone is locked. Unreadable or absent beside files, a clip the phone
 // cannot prove is this account's goes; one it can prove stays (CUL-3268). A save beside such a
 // folder deletes nothing and marks it held (CUL-3273); an unknown clip under a missing marker
-// waits for a pull at most 30 days by the folder's date (CUL-3275).
+// waits for a pull at most 30 days by the folder's date (CUL-3275). A settle's purge never takes
+// a save in flight's files (CUL-3285), and a hold marked while signed in restarts its 30 days at
+// the sign-out (CUL-3290).
 
 import { Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -136,6 +138,12 @@ interface OwnerRecord {
   held: boolean;
   /** When the hold began (ISO), for the 30-day purge (CUL-3231 instance 5). Held only. */
   heldAt?: string;
+  /**
+   * True when a writer marked the hold while the account was still signed in (CUL-3290): a save
+   * beside a marker it could not read, or the proof's re-mark. Its `heldAt` predates any
+   * sign-out, so a sign-out's hold restarts the clock rather than keep it. Held only.
+   */
+  heldSignedIn?: true;
 }
 
 /**
@@ -159,6 +167,7 @@ function readOwner(): { record: OwnerRecord | null; unreadable: boolean } {
       && typeof (parsed as OwnerRecord).userId === 'string'
       && typeof (parsed as OwnerRecord).held === 'boolean'
       && ((parsed as OwnerRecord).heldAt === undefined || typeof (parsed as OwnerRecord).heldAt === 'string')
+      && ((parsed as OwnerRecord).heldSignedIn === undefined || (parsed as OwnerRecord).heldSignedIn === true)
     ) {
       return { record: parsed as OwnerRecord, unreadable: false };
     }
@@ -285,8 +294,12 @@ function deleteUri(uri: string | null | undefined): void {
 
 // ── What the sweep must leave alone ────────────────────────────────────────
 
-/** Clip ids being copied right now: their files exist before their row does. */
-const copying = new Set<string>();
+/**
+ * Clip ids being copied right now, each with the sign-out epoch it began in: their files exist
+ * before their row does. The epoch scopes a copy to the account signed in when it began
+ * (CUL-3285): a sign-out moves it, and the leaving account's paused copy is then no one's to keep.
+ */
+const copying = new Map<string, number>();
 /** Removed clips inside their in-place Undo window (§7.3): file kept until it lapses. */
 const awaitingUndo = new Set<string>();
 /**
@@ -487,7 +500,7 @@ export async function savePhoneClip(input: SavePhoneClip): Promise<string> {
   if (!owner || owner.userId !== input.userId) {
     try {
       writeOwner(unplaced
-        ? { userId: input.userId, held: true, heldAt: (input.now ?? new Date()).toISOString() }
+        ? { userId: input.userId, held: true, heldAt: (input.now ?? new Date()).toISOString(), heldSignedIn: true }
         : { userId: input.userId, held: false });
     } catch (e) {
       console.warn('[clips] owner marker write failed:', e instanceof Error ? e.message : e);
@@ -501,7 +514,7 @@ export async function savePhoneClip(input: SavePhoneClip): Promise<string> {
   const thumb = clipThumbFile(id);
   const sidecar = sidecarFile(id);
   let madeThumbUri: string | null = null;
-  copying.add(id);
+  copying.set(id, epoch);
   try {
     try {
       new File(clip.uri).copy(part);
@@ -591,7 +604,7 @@ export async function restoreRemovedPhoneClip(id: string, held: HeldEventLink, n
   let newId: string | null = null;
   try {
     newId = await undoRemoveEventLink(held, now);
-    copying.add(newId);
+    copying.set(newId, currentSignOutEpoch());
     const oldVideo = clipFile(id);
     const oldThumb = clipThumbFile(id);
     const hasVideo = oldVideo.exists;
@@ -642,6 +655,27 @@ export async function purgePhoneClipFiles(): Promise<void> {
   }
 }
 
+/**
+ * The settle step's purge (CUL-3285): every file, except a save in flight's. Only a copy begun
+ * since the last sign-out is exempt: one the leaving account began is never kept for the next
+ * (C2), and it deletes its own files when it sees the epoch moved. With no such copy it is
+ * `purgePhoneClipFiles`, exactly. Otherwise each other clip file goes, and the marker, and the
+ * folder stays for the save that is writing into it. Never throws.
+ */
+async function purgeExceptCopying(): Promise<void> {
+  const now = currentSignOutEpoch();
+  const exempt = new Set([...copying].filter(([, epoch]) => epoch === now).map(([id]) => id));
+  if (exempt.size === 0) {
+    await purgePhoneClipFiles();
+    return;
+  }
+  for (const f of listClipFiles()) if (!exempt.has(f.id)) deleteQuietly(f.file);
+  // The marker goes too: it names another account, or cannot be read, and either way is not the
+  // saving clip's. The next settle then reads a missing marker and proves the clip by its row,
+  // at once, rather than wait 30 days on a marker it cannot read.
+  deleteQuietly(new File(clipsDirectory(), OWNER_FILE));
+}
+
 export type ClipWipe = { kind: 'purge' } | { kind: 'hold'; userId: string | null; now?: Date };
 
 /**
@@ -667,8 +701,10 @@ export async function applyClipWipe(wipe: ClipWipe): Promise<void> {
     if (holdFor) {
       try {
         // A second wipe for the same hold keeps the first one's start: the 30 days run from
-        // when the account left, not from the latest SIGNED_OUT about it.
-        const heldAt = owner?.held && owner.userId === holdFor && owner.heldAt
+        // when the account left, not from the latest SIGNED_OUT about it. A hold marked while
+        // the account was still signed in (CUL-3290) began before it left, so its date is not
+        // the sign-out's: the clock restarts here, and the hold written below is a sign-out's.
+        const heldAt = owner?.held && owner.userId === holdFor && owner.heldAt && !owner.heldSignedIn
           ? owner.heldAt
           : (wipe.now ?? new Date()).toISOString();
         writeOwner({ userId: holdFor, held: true, heldAt });
@@ -769,6 +805,13 @@ export async function purgeStaleClipHold(now: Date = new Date()): Promise<'purge
       return 'purged';
     }
     if (!owner.held) return 'none';
+    // A hold marked while signed in that no sign-out's wipe reached (CUL-3290: the app killed
+    // between the session going and the wipe): its date predates the sign-out, so the 30 days
+    // start now, as the wipe would have started them, and the hold is a sign-out's from here.
+    if (owner.heldSignedIn) {
+      writeOwner({ userId: owner.userId, held: true, heldAt: now.toISOString() });
+      return 'kept';
+    }
     const started = owner.heldAt ? new Date(owner.heldAt).getTime() : NaN;
     if (!Number.isFinite(started)) {
       writeOwner({ ...owner, heldAt: now.toISOString() });
@@ -911,7 +954,7 @@ async function proveMarkerlessFolder(
   const ownedBy = (f: (typeof files)[number]) => keep.has(f.id) || inFlight(f.id) || named.has(f.file.name);
   if (!dropFiles(files.filter((f) => !ownedBy(f))) || stale()) return 'wait';
   try {
-    writeOwner({ userId, held: true, heldAt: new Date().toISOString() });
+    writeOwner({ userId, held: true, heldAt: new Date().toISOString(), heldSignedIn: true });
   } catch (e) {
     console.warn('[clips] could not re-mark the folder:', e instanceof Error ? e.message : e);
     return 'wait';
@@ -989,7 +1032,11 @@ export async function settlePhoneClips(
   }
   if (!owner || owner.userId !== userId) {
     if (stale()) return;
-    await purgePhoneClipFiles();
+    // `owner` was read before the proof's awaits (CUL-3285): a save for this account landing in
+    // them has marked the folder this account's and is copying into it. A marker that now names
+    // this account is not purged on; the next settle decides on a fresh read.
+    if (readOwner().record?.userId === userId) return;
+    await purgeExceptCopying();
     await forgetOtherAccountsHolder(userId);
     return;
   }
