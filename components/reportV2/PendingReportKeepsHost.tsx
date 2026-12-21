@@ -12,13 +12,24 @@ import { useKeepMissNoticeStore } from '../../store/keepMissNoticeStore';
 // sign-out can close it (CUL-2576). Mounted once in the root layout, beside the other hosts. The
 // shape is the floating confirm card (ArchivePetSheet, multi-pet mock B4) with its one action: the
 // notice asks nothing, it says what happened and OK dismisses it.
+/** Longer than the platform's Modal fade (about 300 ms), so the notice reads as up until its card
+ *  has left the screen. */
+export const KEEP_MISS_FADE_OUT_MS = 400;
+
 export function PendingReportKeepsHost() {
   const { notice, dismiss } = usePendingReportKeeps();
   // Whether it is up, for a screen whose foot it covers (CUL-3281: the trial heads-up is never
-  // spent under it). A layout effect, so it is recorded in the commit that shows the Modal.
+  // spent under it). A layout effect, so it is recorded in the commit that shows the Modal. It
+  // goes down only once the Modal's fade-out has ended: the card still covers the foot while it
+  // fades (adversarial pass 1, the loud way).
   const up = notice !== null;
   useLayoutEffect(() => {
-    useKeepMissNoticeStore.getState().setUp(up);
+    if (up) {
+      useKeepMissNoticeStore.getState().setUp(true);
+      return undefined;
+    }
+    const lowered = setTimeout(() => useKeepMissNoticeStore.getState().setUp(false), KEEP_MISS_FADE_OUT_MS);
+    return () => clearTimeout(lowered);
   }, [up]);
   useLayoutEffect(() => () => useKeepMissNoticeStore.getState().setUp(false), []);
   return <KeepMissSheet notice={notice} onDismiss={dismiss} />;

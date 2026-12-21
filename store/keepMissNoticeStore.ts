@@ -11,12 +11,12 @@ import { create } from 'zustand';
 //
 // THE NOTICE'S OWN, NOT A GENERAL "an overlay is up" FLAG (the reasoning `store/uiStore.ts`
 // gives). The only writer is the notice's host.
-interface KeepMissNoticeState {
+interface KeepMissNoticeUpState {
   up: boolean;
   setUp: (up: boolean) => void;
 }
 
-export const useKeepMissNoticeStore = create<KeepMissNoticeState>((set, get) => ({
+export const useKeepMissNoticeStore = create<KeepMissNoticeUpState>((set, get) => ({
   up: false,
   setUp: (up) => {
     // No write for no change: a subscriber's mark is a read of the current state anyway.
