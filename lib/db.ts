@@ -126,11 +126,25 @@ export class TransactionBusyError extends Error {
   }
 }
 
+/** Thrown to the caller of a transaction that never ended and was rolled back for it. */
+export class TransactionEndedError extends Error {
+  constructor() {
+    super('[db] a transaction never ended and was rolled back');
+    this.name = 'TransactionEndedError';
+  }
+}
+
 interface PlaceInLine {
   /** Its BEGIN has been issued. Only the head of the line ever runs. */
   running: boolean;
+  /** Rolled back from outside (stuck, or by a wipe): it may never commit or roll back again. */
+  ended: boolean;
   /** Wakes it once it is at the head. */
   wake: () => void;
+  /** Rejects its caller, once it runs. */
+  fail: (e: Error) => void;
+  /** Its task has finished, so a sign-out need not wait for it. */
+  over: () => void;
 }
 
 const transactionLine: PlaceInLine[] = [];
@@ -140,6 +154,35 @@ function leaveLine(place: PlaceInLine): void {
   if (at === -1) return; // the wipe already took it out (`forgetOpenTransactions`)
   transactionLine.splice(at, 1);
   if (at === 0) transactionLine[0]?.wake();
+}
+
+/** Takes a running transaction that was rolled back from outside out of the line. */
+function endPlace(place: PlaceInLine): void {
+  place.ended = true;
+  place.fail(new TransactionEndedError());
+  leaveLine(place);
+}
+
+/**
+ * `task`, never handed back to expo-sqlite once its place was ended. A stuck task can come back
+ * to life, and expo would then issue its COMMIT or ROLLBACK into whichever transaction is open
+ * by then, which is the very collision the line exists to stop. So it is left unsettled; its
+ * caller has already heard `TransactionEndedError`. Its own remaining statements still run.
+ */
+function unlessEnded(place: PlaceInLine, task: () => Promise<void>): () => Promise<void> {
+  const never = () => {
+    place.over();
+    return new Promise<void>(() => undefined);
+  };
+  return async () => {
+    try {
+      await task();
+    } catch (e) {
+      if (place.ended) return never();
+      throw e;
+    }
+    if (place.ended) return never();
+  };
 }
 
 /** Resolves when `place` reaches the head of the line, or at the ceiling. */
@@ -160,19 +203,22 @@ function turnOrCeiling(place: PlaceInLine): Promise<void> {
 export const STUCK_TRANSACTION_LOOKS = 6;
 
 /** Rolls `place`'s transaction back if it never ends, and lets the next one run. Returns the
- *  cancel. If it comes back to life later its COMMIT fails and its caller hears that. */
-function watchForStuck(database: SQLite.SQLiteDatabase, place: PlaceInLine, onEnded: () => void): () => void {
+ *  cancel. */
+function watchForStuck(database: SQLite.SQLiteDatabase, place: PlaceInLine): () => void {
   let looks = 0;
   let timer: ReturnType<typeof setTimeout>;
   const end = async () => {
+    // Before the ROLLBACK, so a task that revives now issues no COMMIT behind it.
+    place.ended = true;
     console.warn('[db] a transaction never ended: rolling it back so later saves are not lost with it');
     try {
       await database.execAsync('ROLLBACK');
     } catch (e) {
       console.warn('[db] could not roll the stuck transaction back:', e);
     }
-    onEnded();
-    leaveLine(place);
+    // Out of the line, but still counted open while its task lives: a sign-out goes on waiting
+    // for it, fence up, so a write it makes on coming back is refused and not left behind.
+    endPlace(place);
   };
   const look = () => {
     if (transactionLine[0] !== place) return; // the wipe already ended it
@@ -190,7 +236,13 @@ function queueTransactions(database: SQLite.SQLiteDatabase): void {
   const runTransaction = database.withTransactionAsync.bind(database);
   database.withTransactionAsync = async (task: () => Promise<void>): Promise<void> => {
     const wipesAtCall = wipesBegun;
-    const place: PlaceInLine = { running: false, wake: () => undefined };
+    const place: PlaceInLine = {
+      running: false,
+      ended: false,
+      wake: () => undefined,
+      fail: () => undefined,
+      over: () => undefined,
+    };
     transactionLine.push(place);
     try {
       // With nobody ahead there is no await at all: the BEGIN goes out in this same tick.
@@ -207,16 +259,14 @@ function queueTransactions(database: SQLite.SQLiteDatabase): void {
       }
       // No await between the checks above and the add below, so the wipe sees this one as open.
       place.running = true;
-      const run = runTransaction(task);
-      const settled = run.then(
-        () => undefined,
-        () => undefined,
-      );
+      const run = runTransaction(unlessEnded(place, task));
+      const settled = new Promise<void>((resolve) => (place.over = resolve));
+      run.then(place.over, place.over);
       openTransactions.add(settled);
       void settled.then(() => openTransactions.delete(settled));
-      const stopWatching = watchForStuck(database, place, () => openTransactions.delete(settled));
+      const stopWatching = watchForStuck(database, place);
       try {
-        await run;
+        await Promise.race([run, new Promise<never>((_, reject) => (place.fail = reject))]);
       } finally {
         stopWatching();
       }
@@ -231,7 +281,7 @@ function queueTransactions(database: SQLite.SQLiteDatabase): void {
 function forgetOpenTransactions(): void {
   openTransactions.clear();
   const head = transactionLine[0];
-  if (head?.running) leaveLine(head);
+  if (head?.running) endPlace(head);
 }
 
 /** Resolves once no transaction is open on the connection, or the ceiling passes. */

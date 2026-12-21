@@ -72,7 +72,7 @@ jest.mock('./dailyRecapOffer', () => ({
   surfaceOfferForValueMoment: jest.fn().mockResolvedValue(undefined),
 }));
 
-import { getDb, TransactionBusyError, STUCK_TRANSACTION_LOOKS, TRANSACTION_TURN_WAIT_MS } from './db';
+import { getDb, TransactionBusyError, TransactionEndedError, STUCK_TRANSACTION_LOOKS, TRANSACTION_TURN_WAIT_MS } from './db';
 import { MEDICATION_SCHEMA_SQL, type RegimenWritePayload } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import { startRegimen } from './medicationSetup';
@@ -338,6 +338,7 @@ describe('past the ceiling', () => {
   it('a transaction that never ends is rolled back, and what is logged after that is kept', async () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const stuck = holdPull();
+    const outcome = stuck.done.catch((e: unknown) => e);
     const plain = (id: string) => getDb().runAsync('INSERT INTO pulled (id) VALUES (?)', [id]);
     const stuckFor = STUCK_TRANSACTION_LOOKS * TRANSACTION_TURN_WAIT_MS;
     await jest.advanceTimersByTimeAsync(stuckFor - 1);
@@ -350,9 +351,45 @@ describe('past the ceiling', () => {
     // An app kill now undoes whatever is still open. Nothing is: the cough is on disk.
     expect(() => mockEngine.raw!.exec('ROLLBACK')).toThrow(/no transaction is active/);
     expect(pulledIds()).toEqual(['waiting-a', 'waiting-b', 'cough']);
-    // Come back to life: its own caller hears that it failed.
-    stuck.release();
-    await expect(stuck.done).rejects.toThrow(/no transaction is active/);
+    expect(await outcome).toBeInstanceOf(TransactionEndedError);
+    warn.mockRestore();
+  });
+
+  it.each([['finishes', false], ['throws', true]])(
+    'a stuck transaction that comes back to life and %s cannot commit or undo the one open by then',
+    async (_how, throws) => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      let revive!: () => void;
+      const held = new Promise<void>((r) => (revive = r));
+      const stuck = getDb()
+        .withTransactionAsync(async () => {
+          await held;
+          if (throws) throw new Error('late');
+        })
+        .catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(STUCK_TRANSACTION_LOOKS * TRANSACTION_TURN_WAIT_MS);
+      expect(await stuck).toBeInstanceOf(TransactionEndedError);
+      const next = save('next', async () => { revive(); await tick(20); throw new Error('disk full'); }).catch((e: Error) => e.message);
+      const after = save('after');
+      await jest.advanceTimersByTimeAsync(100);
+      expect(await next).toBe('disk full');
+      await after;
+      // `next` still owned its transaction to the end: its first row went with its own failure.
+      expect(pulledIds()).toEqual(['after-a', 'after-b']);
+      warn.mockRestore();
+    },
+  );
+
+  it('a revived one does not undo a save that is about to succeed', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let revive!: (e: Error) => void;
+    const held = new Promise<void>((_, reject) => (revive = reject));
+    void getDb().withTransactionAsync(() => held).catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(STUCK_TRANSACTION_LOOKS * TRANSACTION_TURN_WAIT_MS);
+    const next = save('next', async () => { revive(new Error('late')); await tick(20); });
+    await jest.advanceTimersByTimeAsync(100);
+    await expect(next).resolves.toBeUndefined();
+    expect(pulledIds()).toEqual(['next-a', 'next-b']);
     warn.mockRestore();
   });
 

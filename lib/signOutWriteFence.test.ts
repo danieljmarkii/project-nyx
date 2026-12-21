@@ -75,7 +75,7 @@ jest.mock('expo-sqlite', () => ({
   },
 }));
 
-import { clearLocalData, getDb } from './db';
+import { clearLocalData, getDb, STUCK_TRANSACTION_LOOKS, TRANSACTION_TURN_WAIT_MS } from './db';
 import { LOCAL_WIPE_TABLES } from './hydration';
 import {
   fenceConnection,
@@ -212,6 +212,36 @@ describe('a save called before sign-out that is still waiting its turn (CUL-2955
     await wipe;
     lowerSignOutWriteFence();
     expect(await waiting).toBeInstanceOf(SignOutWriteRefusedError);
+    expect(countAll()).toBe(0);
+  });
+});
+
+describe('a stuck save the queue already ended, that comes back during a sign-out (CUL-2955)', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('is still waited for, so its late write meets the fence and is not left behind', async () => {
+    jest.useFakeTimers();
+    fenceConnection(getDb());
+    let revive!: () => void;
+    const held = new Promise<void>((r) => (revive = r));
+    let late: unknown = 'never ran';
+    void getDb()
+      .withTransactionAsync(async () => {
+        await held;
+        late = await getDb().runAsync(`INSERT INTO meals (id) VALUES ('late')`).catch((e: unknown) => e);
+        if (late instanceof Error) throw late;
+      })
+      .catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(STUCK_TRANSACTION_LOOKS * TRANSACTION_TURN_WAIT_MS);
+    beginSignOut();
+    let wiped = false;
+    const wipe = clearLocalData().then(() => { wiped = true; lowerSignOutWriteFence(); });
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(wiped).toBe(false);
+    revive();
+    await jest.advanceTimersByTimeAsync(1); // no ceiling to sit out once the task is over
+    await wipe;
+    expect(late).toBeInstanceOf(SignOutWriteRefusedError);
     expect(countAll()).toBe(0);
   });
 });
