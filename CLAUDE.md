@@ -182,7 +182,7 @@ Never hardcode a key or token in source; client variables use the `EXPO_PUBLIC_`
 
 - Put the identifier (`CUL-NNN`) of each issue the PR **finishes** in its title or description; a PR finishing several names all of them.
 - A branch name links and closes every issue it names, like the PR text. Name an issue in a branch only when that one PR finishes it; agent sessions' `claude/<slug>` branches name none, so the PR body is their only trigger.
-- **Backstop when auto-link didn't fire:** `/wrap` step 4 sets each touched issue's state with `save_issue`. A hand-made `create_attachment` link never closes anything (CUL-1035).
+- **Backstop when auto-link didn't fire:** `/wrap` step 4 sets each touched issue's state with `linear.sh issue update`. A hand-made `create_attachment` link never closes anything (CUL-1035).
 - **The `CUL-NNN` token is what closes an issue (CUL-1397, measured):** every issue named in a PR's title or body goes `Done` when it merges, and deleting the attachment first does not stop it (CUL-973). So related or newly filed issues are pointed at in a Linear **comment**, never in the PR, and **a task that ships in several PRs gets one sub-issue per PR**: each PR names only its own sub-issue, the parent never appears in a PR, and whoever closes the last sub-issue closes the parent. After a merge, read back every issue the PR named and reopen any that closed early.
 - **No custom GitHub Action for this:** it would fight the native integration on status writes.
 
@@ -212,7 +212,7 @@ Then read the relevant docs for the confirmed track before writing any code.
 
 Most sessions now begin by pasting an issue from Linear (team Culprit) via its **"copy as prompt"** action. Its prompt template (Linear → Settings → Code & reviews) is a **thin router** that defers every rule to this manual; keep it one _(why: `docs/engineering-lessons.md` §P-5)_. The ritual is **claim → orient → name the mode → close out**:
 
-0. **Claim the issue — first, before reading anything else** (instituted 2026-08-30, CUL-624). `get_issue CUL-NNN`, then set `In Progress` (`save_issue`) **and** post the claim comment (`save_comment`), whose first line is the machine-greppable marker:
+0. **Claim the issue — first, before reading anything else** (instituted 2026-08-30, CUL-624). `get_issue CUL-NNN`, then set `In Progress` (`linear.sh issue update`) **and** post the claim comment (`linear.sh comment`), whose first line is the machine-greppable marker:
 
    > **Claimed** — branch `claude/<slug>`, `<ISO-8601 UTC>`, mode BUILD|DISCOVERY.
    > A different session reading this: stop and surface rather than starting. Released by this session's `/wrap` outcome comment.
@@ -288,7 +288,7 @@ Three tiers. Different rules for each. (For "log this for the future" items, see
 **Docs & research source of truth — read-path → git; work-path → Linear (instituted 2026-08-16).** Two homes, one test. **Build-critical artifacts a coding session must `Read` to build correctly** — the specs (`nyx-*-requirements.md`, `nyx-technical-spec`), the schema (`supabase/migrations/`, `nyx-schema`), the design principles, and the frozen research briefs (`docs/research/`) — **stay in `docs/`**: the agent reads them at session start, and they're grep-able, diff-able, and PR-reviewed alongside the code that implements them. **Linear (team Culprit) is the plan-and-work surface** — status, priority, the per-issue trail, and net-new planning / deliberation / tracking docs are born there. The single test for any artifact: **does a coding session need to `Read` this file to build correctly? Yes → git. No → Linear.**
 
 - **Standing convention for every build-track project:** link its canonical spec as a Linear project **Resource**, with a one-line "*canonical copy is in the repo; the repo file wins on divergence*" note. Linear points at the spec; it never holds a second copy of it.
-- **Only `docs/backlog.md` is deprecated** as a source of truth (frozen, migrated to Linear 2026-08-15). The specs, schema, and research briefs are **not** deprecated — they remain canonical in git. Moving the backlog to Linear did not move the docs.
+- **Only `docs/backlog.md` is deprecated** as a source of truth (frozen, migrated to Linear 2026-08-15). The specs, schema, and research briefs are **not** deprecated — they remain canonical in git.
 
 **State-file hygiene — the volatile files must net out, not only grow (2026-07-19 retro; sharpened 2026-08-22 and 2026-09-12).** `docs/open-questions.md` and the Linear board are working state; `docs/sessions/`, git history and PR bodies are the archive (`docs/sessions/` is the deliberately append-only exception). Every prepend is paid for by a delete: completed items are removed, resolved or aged entries archived. **`guards/claudeMdBudget.test.ts` (CUL-920) fails the build when this file grows, so an addition here is paid for by a deletion here, and the ceiling is never raised to go green.** A second ratchet (CUL-1874) caps the total of CLAUDE.md, every `.claude/**/*.md` and the docs moved out of it (`docs/open-questions.md`, `docs/secrets-register.md`, `docs/dev-handoff-runbook.md`). Moving text next door gains nothing. The signal a file needs pruning: reading it costs more than the work it describes.
 
@@ -311,7 +311,7 @@ Claude Code cannot edit this directly. Flag when it needs updating in the sessio
 
 **The backlog lives in Linear since 2026-08-15; `docs/backlog.md` is a frozen historical record, never added to.** Its migrated rows are tagged `Legacy` and sit in the **Legacy Backlog** project.
 
-**When to file an issue:** any time you're about to say "we should do X later," "noted for future," or the PM says any of those phrases. File it immediately, in-session, before continuing the conversation — via the Linear MCP tools (`mcp__Linear__save_issue`). Do not batch-file at session end and do not wait for PM approval — filing an issue is reversible and cheap; losing the item is not.
+**When to file an issue:** any time you're about to say "we should do X later," "noted for future," or the PM says any of those phrases. File it at once, before continuing — with `linear.sh issue create`. Do not batch-file at session end and do not wait for PM approval.
 
 **The filing rule: leave it better (CUL-2656, ruled 2026-11-07).** A find along the way is fixed in the session's own PR when all hold: (1) it sits in a file the PR already touches, or the change is about 20 lines at most; (2) it is off the kept list (below), and uncertain counts as on it; (3) a test covers it, existing or added in the PR; (4) the PR body lists it under `## Along the way`, one line each. Otherwise comment on an open issue of the same class, else file **one class issue** listing the instances; never one issue per instance. `guards/filingRule.test.ts` holds this text. _(why: `docs/engineering-lessons.md` §P-19)_
 
@@ -326,7 +326,7 @@ Claude Code cannot edit this directly. Flag when it needs updating in the sessio
 | Team | `Culprit` |
 | State | A finding goes through `/dispatch` § The sort (D1, CUL-1858): parked → `Backlog`. Asked-for work → `Todo`; `In Progress` / `Done` only when filed about started work. |
 
-**`view backlog` command:** when the PM types `view backlog`, `show backlog`, `what's in the backlog`, or any natural-language equivalent, use the Linear MCP `list_issues` tool (team `Culprit`) and present grouped by priority, surfacing anything whose description names a live track at the top. Linear is the whole answer — **do not also read `docs/backlog.md`** (frozen; it only holds the pre-migration history of already-ported rows). Do not invoke this proactively at every session start — only on request, or when a scan reveals an item that blocks a live track.
+**`view backlog` command:** when the PM types `view backlog`, `show backlog`, `what's in the backlog`, or any natural-language equivalent, use the Linear MCP `list_issues` tool (team `Culprit`) and present grouped by priority, surfacing anything whose description names a live track at the top. Linear is the whole answer — **do not also read `docs/backlog.md`**. Do not invoke this proactively at every session start — only on request, or when a scan reveals an item that blocks a live track.
 
 **Distinction from Open Questions:** an unresolved decision goes in `docs/open-questions.md`; a resolved deferral (we know what, not when) goes in Linear.
 
@@ -340,9 +340,10 @@ Claude Code cannot edit this directly. Flag when it needs updating in the sessio
 
 **Working the issues in Linear — the per-issue trail (instituted 2026-08-16).** Decisions and scope changes live **on the issue**, where the next session looks first:
 
-- **Scope change discovered mid-build** (the feature turns out bigger / smaller / different than the issue says) → **update the issue description** with `save_issue` (use its `patch` for a surgical edit) so the issue keeps describing the real work. Don't leave the description stale while the truth sits in a comment.
-- **Decisions, persona conflicts, and review findings** (a Conflict-Protocol call, an `adversarial-reviewer` / `pm-feature-review` / `rls-privacy-reviewer` verdict, a resolved Open Question that bears on this issue) → **post an issue comment** with `save_comment`. This is the deliberation trail, and it belongs where the work is.
+- **Scope change discovered mid-build** (the feature turns out bigger / smaller / different than the issue says) → **update the issue description** with `linear.sh issue update` (`--replace-*-file` for a surgical edit) so the issue keeps describing the real work. Don't leave the description stale while the truth sits in a comment.
+- **Decisions, persona conflicts, and review findings** (a Conflict-Protocol call, an `adversarial-reviewer` / `pm-feature-review` / `rls-privacy-reviewer` verdict, a resolved Open Question that bears on this issue) → **post an issue comment** with `linear.sh comment`. This is the deliberation trail, and it belongs where the work is.
 - **Genuinely new scope** (a real deferral, not a change to this issue) → **file a new Linear issue**, state per the issue shape — never folded into an unrelated issue.
+- **Every Linear write is `scripts/linear/linear.sh`, never a connector tool (CUL-2909):** its permission reverts and stalls the session. Reads stay there. `guards/linearWrites.test.ts`.
 - **Attribute lightly.** An agent-authored comment names the lens and session behind it — e.g. `— Data Scientist lens, session <date>-<slug>`, so a skimmer knows who "said" it.
 - **`docs/sessions/` stays** as the cross-issue narrative; the issue comments are the per-issue slice. `/wrap` step 4 writes both.
 

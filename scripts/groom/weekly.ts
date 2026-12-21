@@ -10,7 +10,7 @@
 // THE RULES (CUL-928, all mechanical):
 //   - One standing issue, rewritten in place, never one per run. It must be open: a completed
 //     one is reopened first (CUL-719 closed on a merge with five calls unruled).
-//   - Comments only. The writes this module emits are `save_comment` and `save_issue` on the
+//   - Comments only. The writes this module emits are `linear.sh comment` and `linear.sh issue update` on the
 //     standing issue; never `create_attachment`, which closes an issue on merge.
 //   - Two fields of memory, `last_pass` and `carry_forward`. A third would be a database.
 //     The pass history the kill criterion reads is each report's own `**Pass record:**` line.
@@ -110,9 +110,9 @@ export interface WeeklyFacts {
 }
 
 export type Write =
-  | { tool: 'save_issue'; id: string; state: 'Todo' }
-  | { tool: 'save_issue'; id: string; patch: { op: 'replace'; old_string: string; new_string: string }[] }
-  | { tool: 'save_comment'; issueId: string; body: string };
+  | { tool: 'linear.sh issue update'; id: string; state: 'Todo' }
+  | { tool: 'linear.sh issue update'; id: string; patch: { op: 'replace'; old_string: string; new_string: string }[] }
+  | { tool: 'linear.sh comment'; issueId: string; body: string };
 
 export interface WeeklyResult {
   writes: Write[];
@@ -459,14 +459,14 @@ export function runWeekly(f: WeeklyFacts): WeeklyResult {
   const ids = nextCarry.length ? `${nextCarry.join(', ')} (${nextCarry.length}; the lines are in the ${date} report)` : 'none';
   const carry = prose ? `${ids}${PROSE_MARK}${prose}` : ids;
   const writes: Write[] = [];
-  if (reopen) writes.push({ tool: 'save_issue', id: STANDING_ISSUE, state: 'Todo' });
+  if (reopen) writes.push({ tool: 'linear.sh issue update', id: STANDING_ISSUE, state: 'Todo' });
   const report = r.join('\n');
   const digest = renderDigest(f);
-  writes.push({ tool: 'save_comment', issueId: STANDING_ISSUE, body: report });
-  writes.push({ tool: 'save_comment', issueId: STANDING_ISSUE, body: digest });
+  writes.push({ tool: 'linear.sh comment', issueId: STANDING_ISSUE, body: report });
+  writes.push({ tool: 'linear.sh comment', issueId: STANDING_ISSUE, body: digest });
   // Memory last: a comment that fails to post leaves last_pass where it was.
   writes.push({
-    tool: 'save_issue',
+    tool: 'linear.sh issue update',
     id: STANDING_ISSUE,
     patch: [
       { op: 'replace', old_string: mem.lastPassLine, new_string: `**last_pass:** ${lastPass}` },

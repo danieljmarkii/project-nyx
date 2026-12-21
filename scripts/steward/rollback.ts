@@ -235,8 +235,8 @@ export function writeLines(writes: IssueWrite[], pr: number, prUnread = false): 
     ...(prUnread ? [`  first read #${pr}'s PR title, body and head branch on GitHub, and make the same two writes for every issue they name that is not below`] : []),
     ...writes.flatMap((w) =>
       w.issue
-        ? [`  save_issue ${w.issue}: state ${w.state}, addLabels ${JSON.stringify(w.addLabels)}`, `  save_comment ${w.issue}: ${w.comment}`]
-        : [`  save_issue new (team Culprit, #${pr} named no issue): title "A rollback took a protected fix off main (#${pr})", state ${w.state}, labels ${JSON.stringify(w.addLabels)}, description: ${w.comment}`],
+        ? [`  linear.sh issue update ${w.issue}: state ${w.state}, add-label ${JSON.stringify(w.addLabels)}`, `  linear.sh comment ${w.issue}: ${w.comment}`]
+        : [`  linear.sh issue create (team Culprit, #${pr} named no issue): title "A rollback took a protected fix off main (#${pr})", state ${w.state}, labels ${JSON.stringify(w.addLabels)}, description: ${w.comment}`],
     ),
     "  the rollback's branch, PR title and body name none of these issues: a CUL token there closes them on merge",
     `  then, only once they are made, put "${reopensLine(writes.length)}" beside the digest line in the rollback's PR body, as prose (never in code or a quote); merge-check.sh --pr <its number> reads that body from GitHub and holds the rollback until it matches (CUL-2914, CUL-2925)`,

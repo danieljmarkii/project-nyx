@@ -161,7 +161,7 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
     const w = issueWrites({ ...base, issues: [], reasons: ['lib/shared.ts: product code'] });
     expect(w).toHaveLength(1);
     expect(w[0].issue).toBeNull();
-    expect(writeLines(w, 41).join('\n')).toMatch(/save_issue new .*labels \["Live harm","Waiting on PM"\]/);
+    expect(writeLines(w, 41).join('\n')).toMatch(/linear.sh issue create .*labels \["Live harm","Waiting on PM"\]/);
   });
 
   // CUL-2918, ruled (a): labels-only protection is unreadable, so every rollback reopens.
@@ -327,8 +327,8 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
     it('a rollback of a protected PR prints the reopen of its issue, and names no issue itself', () => {
       const out = apply(41, 'Gate: clinical');
       expect(out).toContain('REQUIRED before the rollback merges');
-      expect(out).toContain('save_issue CUL-77: state Todo, addLabels ["Live harm","Waiting on PM"]');
-      expect(out).toMatch(/save_comment CUL-77: \*\*Reopened by a rollback\*\* of #41 .*Protected because: lib\/shared\.ts: .*a named issue is labelled Gate: clinical/);
+      expect(out).toContain('linear.sh issue update CUL-77: state Todo, add-label ["Live harm","Waiting on PM"]');
+      expect(out).toMatch(/linear.sh comment CUL-77: \*\*Reopened by a rollback\*\* of #41 .*Protected because: lib\/shared\.ts: .*a named issue is labelled Gate: clinical/);
       expect(out).toMatch(/^digest: rollback · #41 Fix the read \(#41\) · deploy check failed · /m);
       expect(g(work, ['log', '-1', '--format=%B'])).not.toMatch(/CUL-\d/i);
       expect(fs.readFileSync(path.join(work, LEDGER), 'utf8')).not.toMatch(/CUL-\d/i);
@@ -340,30 +340,30 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
     it('a rollback of a PR the deny list would not hold still prints its writes (CUL-2918)', () => {
       const out = apply(42, 'none');
       expect(out).toContain('REQUIRED before the rollback merges');
-      expect(out).toContain('save_issue CUL-78: state Todo, addLabels ["Live harm","Waiting on PM"]');
+      expect(out).toContain('linear.sh issue update CUL-78: state Todo, add-label ["Live harm","Waiting on PM"]');
       expect(out).toContain('every rollback counts as protected');
       expect(JSON.parse(fs.readFileSync(path.join(work, LEDGER), 'utf8')).rollbacks.at(-1).reopens).toBe(1);
     });
 
     it('the same unprotected PR with a Live harm issue, or labels unread, is protected', () => {
-      expect(apply(42, 'Live harm')).toContain('save_issue CUL-78: state Todo, addLabels ["Live harm","Waiting on PM"]');
-      expect(apply(42, 'Area: Copy;Live harm')).toContain('save_issue CUL-78');
-      expect(run(['apply', '42', '--why', 'x', '--issues', 'none']).out).toMatch(/save_issue CUL-78[^]*labels were not passed/);
+      expect(apply(42, 'Live harm')).toContain('linear.sh issue update CUL-78: state Todo, add-label ["Live harm","Waiting on PM"]');
+      expect(apply(42, 'Area: Copy;Live harm')).toContain('linear.sh issue update CUL-78');
+      expect(run(['apply', '42', '--why', 'x', '--issues', 'none']).out).toMatch(/linear.sh issue update CUL-78[^]*labels were not passed/);
       g(work, ['checkout', '--quiet', '-B', 'rb-42b', 'origin/main']);
       const unread = run(['apply', '42', '--why', 'x']).out;
-      expect(unread).toContain('save_issue CUL-78');
+      expect(unread).toContain('linear.sh issue update CUL-78');
       expect(unread).toContain("first read #42's PR title, body and head branch on GitHub");
       expect(unread).toMatch(/Protected because: .*--issues/);
       // Adversarial pass 2: an entry that is no issue id makes the list unread, not full.
       const wrong = apply(42, 'none', '1606,CUL 1700');
       expect(wrong).toContain("first read #42's PR title, body and head branch on GitHub");
-      expect(wrong).toContain('save_issue CUL-78');
+      expect(wrong).toContain('linear.sh issue update CUL-78');
     });
 
     it("an issue named only in the PR body is reopened too (adversarial pass 1: #1606's shape)", () => {
       const out = apply(41, 'Gate: clinical', 'CUL-2871;CUL-77');
-      expect(out).toContain('save_issue CUL-77: state Todo');
-      expect(out).toContain('save_issue CUL-2871: state Todo, addLabels ["Live harm","Waiting on PM"]');
+      expect(out).toContain('linear.sh issue update CUL-77: state Todo');
+      expect(out).toContain('linear.sh issue update CUL-2871: state Todo, add-label ["Live harm","Waiting on PM"]');
       expect(out).not.toContain('first read');
       expect(JSON.parse(fs.readFileSync(path.join(work, LEDGER), 'utf8')).rollbacks.at(-1).reopens).toBe(2);
       expect(out).toContain('put "reopens 2 issues"');

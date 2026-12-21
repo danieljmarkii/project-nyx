@@ -10,7 +10,7 @@ Produce a tight, skimmable orientation so a returning session (or the PM) can st
 
 0. **Claim the issue before anything else.** If this session was started from a specific `CUL-NNN`, do this *first* — before `STATUS.md`, before the specs, before planning. If it wasn't (a general orientation brief), do it the moment a task is picked, at the end of this brief. `get_issue CUL-NNN`, then:
 
-   - **Unclaimed** → set `state: "In Progress"` (`save_issue`) **and** post the claim comment (`save_comment`). First line is the marker, verbatim shape:
+   - **Unclaimed** → set `In Progress` (`linear.sh issue update --state`) **and** post the claim comment (`linear.sh comment`). First line is the marker, verbatim shape:
 
      > **Claimed** — branch `claude/<slug>`, `<ISO-8601 UTC>`, mode BUILD|DISCOVERY.
      > A different session reading this: stop and surface rather than starting. Released by this session's `/wrap` outcome comment.

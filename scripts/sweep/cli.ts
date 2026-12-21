@@ -55,7 +55,7 @@ function main(): number {
     // The update a later sweep's read-back, and any `/dispatch Loose ends`, reads as memory;
     // its closing lines are the ones dispatch's validateStatusUpdate requires.
     const teachRow = out.find((o) => o.prompt.includes('Teach: yes — this round'))?.row;
-    say('--- status update (save_status_update; fill each session id and this session\'s id) ---');
+    say('--- status update (linear.sh project post; fill each session id and this session\'s id) ---');
     say(`**/dispatch run** · ${input.now} · sweep: ${out.length} launched`);
     say('');
     out.forEach((o, i) => say(`PR-${o.row} · ${r!.picks[i].issues[0]} · session <id> · branch ${o.branch} · ${input.now} · picked`));
