@@ -3,7 +3,7 @@
 // engine-shaped findings and random records, in day keys only (C-29), so the three CI zones
 // see one calendar. The counterexamples from the issue are pinned by name.
 
-import { signalCountsOf, countedScriptFinding, countedSentence, countedTitle, countedUnitLine, countedAtLine, isCountedFinding, type CountedFinding } from './signalCounts';
+import { signalCountsOf, statedCounts, countedScriptFinding, countedSentence, countedTitle, countedUnitLine, countedAtLine, isCountedFinding, type CountedFinding } from './signalCounts';
 import { signalWeeks } from './signalWindows';
 import { weekLineWithheld } from './signalWithhold';
 import { chronicityWeeks, hasBannedSignalVocabulary } from './signalCopy';
@@ -112,6 +112,17 @@ describe('GC-4 — the issue’s counterexamples', () => {
     const { c } = compose(f, MONDAY, days);
     const script = countedScriptFinding({ ...f, episodeWeeks: 77 }, c) as SymptomChronicityFinding;
     expect(chronicityWeeks(script)).toBe(c.activeWeeks);
+  });
+
+  it('CUL-3200: weeks are lifted to the engine’s, and a lifted week is never also "another" carried one', () => {
+    const { c } = compose(chronicity(), MONDAY, [-1, -8, -15, -22, -29, -36].map((d) => shift(MONDAY, d)));
+    expect(c.activeWeeks).toBe(6);
+    const f = (episodeWeeks: number) => chronicity({ activeWeeks: 5, episodeWeeks });
+    expect(statedCounts(f(7), { ...c, carriedWeeks: 1 })).toEqual({ ...c, activeWeeks: 7, carriedWeeks: 0 });
+    expect(statedCounts(f(7), { ...c, carriedWeeks: 2 })).toMatchObject({ activeWeeks: 7, carriedWeeks: 1 });
+    // Never down, and the pair types are untouched.
+    expect(statedCounts(f(5), { ...c, carriedWeeks: 1 })).toMatchObject({ activeWeeks: 6, carriedWeeks: 1 });
+    expect(statedCounts(worsening(), c)).toBe(c);
   });
 
   it('"12 episodes since August": the count names the window it was counted over, never a month', () => {

@@ -193,22 +193,31 @@ describe('the second pass — every stated number at least as alarming as the en
     expect(said).not.toMatch(/Week before|The 7 before/);
   });
 
-  it('CUL-3200: bars holding fewer weeks than the engine’s sentence says never replace it', () => {
-    // Bars: 6 weeks, 8 episodes. Engine: floor measure 5, sentence 7. Against the floor measure
-    // the screen composed "6 of the last 8 weeks" over an engine that says 7.
-    const eps = days(-1, -8, -15, -22, -29, -36, -37, -38).map((e, i) => ({ ...e, eventId: `c${i}` }));
+  it('CUL-3200: bars holding fewer weeks than the engine says state the engine’s weeks and keep the phone’s newer episodes', () => {
+    // Bars: 6 weeks, 8 episodes, one today. Engine, ten days ago: 7 weeks, 7 episodes. Refusing
+    // here said "7 episodes … 9 days ago" over a vomit logged today (the adversarial pass).
+    const eps = days(0, -8, -15, -22, -29, -36, -37, -38).map((e, i) => ({ ...e, eventId: `c${i}` }));
+    const screenOf = (over: Partial<SymptomChronicityFinding>) =>
+      buildSignalScreenModel(inputOf({ cached: cachedOf(chronicity({ episodeCount: 7, daysSinceLastEpisode: 9, activeWeeks: 5, ...over })), episodes: eps }));
     const said = (m: ReturnType<typeof buildSignalScreenModel>) =>
       (phoneScript(m.scriptFinding, 'Nyx', false, m.scriptMasking, m.scriptCounting) ?? []).map((x) => `${x.label}: ${x.value}`).join(' | ');
-    const engine = buildSignalScreenModel(inputOf({ cached: cachedOf(chronicity({ activeWeeks: 5, episodeWeeks: 7 })), episodes: eps }));
-    expect(engine.sentence).toBe(ENGINE_TEXT);
-    expect(engine.title).toBe('Vomiting in 7 of the last 8 weeks');
-    expect(said(engine)).toContain('8 episodes across 7 of 8 weeks');
-    // Level with the engine's number, or on a card cached before the field, the bars speak.
-    for (const f of [chronicity({ activeWeeks: 5, episodeWeeks: 6 }), chronicity({ activeWeeks: 5 })]) {
-      const composed = buildSignalScreenModel(inputOf({ cached: cachedOf(f), episodes: eps }));
-      expect(composed.title).toBe('Vomiting in 6 of the last 8 weeks');
-      expect(composed.sentence).toContain('in 6 of the last 8 weeks');
-    }
+    const lifted = screenOf({ episodeWeeks: 7 });
+    expect(lifted.weekly?.weeks.filter((w) => w.count > 0)).toHaveLength(6);
+    expect(lifted.title).toBe('Vomiting in 7 of the last 8 weeks');
+    expect(lifted.sentence).toMatch(/in 7 of the last 8 weeks — 8 episodes in those weeks, the most recent today\./);
+    expect(said(lifted)).toContain('How often: 8 episodes across 7 of 8 weeks');
+    expect(said(lifted)).toContain('Most recent: today');
+    // A card cached before the field, below the bars: the bars' own number.
+    expect(screenOf({}).title).toBe('Vomiting in 6 of the last 8 weeks');
+    // More weeks than are drawn cannot be said of them: the engine's words stand.
+    expect(screenOf({ episodeWeeks: 9 }).sentence).toBe(ENGINE_TEXT);
+  });
+
+  it('CUL-3200: a weeks shortfall keeps the phone’s older first logged day', () => {
+    const eps = days(-1, -8, -15, -22, -29, -36, -37, -38, -140).map((e, i) => ({ ...e, eventId: `c${i}` }));
+    const model = buildSignalScreenModel(inputOf({ cached: cachedOf(chronicity({ activeWeeks: 5, episodeWeeks: 7 })), episodes: eps }));
+    const first = (phoneScript(model.scriptFinding, 'Nyx', false, model.scriptMasking, model.scriptCounting) ?? []).find((x) => x.label === 'First logged')?.value;
+    expect(first).toBe('May 10, 2026, before these 8 weeks');
   });
 
   it('CUL-3200: a composed script says the title’s weeks when the bars hold MORE than the engine said', () => {
