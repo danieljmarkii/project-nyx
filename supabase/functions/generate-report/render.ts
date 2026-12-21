@@ -1569,7 +1569,10 @@ function incompleteMarker(kind: PanelKind): string {
 }
 
 export function proteinTimelineSection(snap: ReportSnapshot): string {
-  const t = snap.proteinTimeline
+  // CUL-3172 (QUIET): where this chart counts treats and table food (no trial, or no allowed list),
+  // an event record read in part makes its counts floors and withholds its measured zeros.
+  const partRead = !(snap.trial && !snap.trial.allowedSetUnavailable) && shortEventsPull(snap)
+  const t = partRead ? { ...snap.proteinTimeline, zeroWithheld: true } : snap.proteinTimeline
   if (t.proteins.length === 0 && !t.hasUnknown) return '' // nothing off-diet to chart
   // A chart that counts DISCRETE feedings sat directly above a diet line saying a protein
   // was CONTINUOUSLY available, and said nothing about it — so the same page quantified
@@ -1614,7 +1617,9 @@ export function proteinTimelineSection(snap: ReportSnapshot): string {
   // box needs its own clause or it reads as contradicting the note (cold read r2).
   const shortUnreadWeek = weeks.some((w, i) => w === 'unread' && (t.scopeDaysByBucket[i] ?? 0) < OFF_DIET_ZERO_MIN_MEAL_DAYS)
   const noDataNote = weeks.includes('unread')
-    ? t.zeroWithheld
+    ? partRead
+      ? `<div class="subnote">${unreadGlyph}: a week with no off-diet feeding read. Part of the event record could not be read, so no week here is drawn as a zero.</div>`
+      : t.zeroWithheld
       ? `<div class="subnote">${unreadGlyph}: a week with no off-diet feeding recorded that is still not read as clean. The clinical summary above withholds this trial&rsquo;s clean-record statement (see <em>Interpreting this record</em>), so no week here is drawn as a zero.</div>`
       : `<div class="subnote">${unreadGlyph}: a week with meals logged on fewer than ${OFF_DIET_ZERO_MIN_MEAL_DAYS} days${
           shortUnreadWeek ? `, including a part-week shorter than ${OFF_DIET_ZERO_MIN_MEAL_DAYS} days` : ''
@@ -1639,7 +1644,7 @@ export function proteinTimelineSection(snap: ReportSnapshot): string {
       ${noDataNote}
       ${outsideNote}
       <div class="ptlegend">${legend}</div>
-      <div class="subnote">${num(t.totalFeedings)} off-diet feeding${
+      <div class="subnote">${partRead ? 'At least ' : ''}${num(t.totalFeedings)} off-diet feeding${
         t.totalFeedings === 1 ? '' : 's'
       } ${
         // §12: every caption is checked against the computation beneath it. This chart
@@ -1668,7 +1673,7 @@ export function proteinTimelineSection(snap: ReportSnapshot): string {
                 : 'a food whose ingredient panel was never captured'
             }, so these bands are a floor.`
           : ''
-      }${standingBit} Colour is a convenience — every protein also carries a texture, so this reads in black &amp; white. Itemised in appendix&nbsp;C.</div>
+      }${partRead ? ' Part of the event record could not be read, so every count here is a minimum.' : ''}${standingBit} Colour is a convenience — every protein also carries a texture, so this reads in black &amp; white. Itemised in appendix&nbsp;C.</div>
     </div>
   </div>`
 }

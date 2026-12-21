@@ -821,6 +821,29 @@ Deno.test('CUL-3172 — a trial with no allowed-food list prints these counts to
   assert.ok(!/At least 1 treat/.test(other), 'weigh-ins say nothing about feedings')
 })
 
+/** The off-diet protein chart's section, up to the next one. */
+function proteinChart(html: string): string {
+  const at = html.indexOf('<h2>Off-diet protein exposure over time</h2>')
+  assert.ok(at > 0, 'the report draws the protein chart')
+  return html.slice(at, html.indexOf('<h2>', at + 4))
+}
+
+Deno.test('CUL-3172 (QUIET) — no trial: under a short pull the protein chart counts at least and draws no measured zero', () => {
+  const { whole, short } = bothPulls([treat('2026-06-10'), tableFood('2026-06-12')])
+  const s = plain(proteinChart(short))
+  const w = plain(proteinChart(whole))
+  assert.match(s, /At least 2 off-diet feedings \(treats \+ human food\) over/)
+  assert.match(s, /Part of the event record could not be read, so every count here is a minimum\./)
+  assert.match(s, /a week with no off-diet feeding read\. Part of the event record could not be read, so no week here is drawn as a zero\./)
+  assert.ok(!/this trial/.test(s), 'no trial to speak of')
+  // The axis keeps its own 0; a measured week is the only other one, and only a whole pull draws it.
+  const zeros = (html: string) => (proteinChart(html).match(/>0<\/text>/g) ?? []).length
+  assert.ok(zeros(whole) > 1, 'the whole record has a measured clean week')
+  assert.equal(zeros(short), 1)
+  assert.match(w, /[^t] 2 off-diet feedings \(treats \+ human food\) over/)
+  assert.ok(!/event record could not be read/.test(w))
+})
+
 Deno.test('CUL-3172 — a trial with an allowed-food list keeps its own caption under a short pull', () => {
   const snap = assembleReport(trialInput([...dailyTrial(), plainMeal('2026-06-19', CHICKEN, '18:00:00')]))
   assert.equal(snap.trial!.allowedSetUnavailable, false)
