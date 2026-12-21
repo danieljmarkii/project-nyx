@@ -372,22 +372,51 @@ describe('a video or link on the log, read at the Undo tap (CUL-3256)', () => {
   beforeEach(() => { alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {}); });
   afterEach(() => { alertSpy.mockRestore(); });
 
-  it('Log it now: a link that lands after the beat is up is named, and nothing goes before the answer', async () => {
-    const { getByLabelText } = showAndRender();
+  // CUL-3264 (PM ruling (b), 2026-12-21): a link is recreatable, so a link alone keeps the
+  // one-tap Undo and the Removed line names it instead of a confirm asking first.
+  it('Log it now: a lone link that lands after the beat is up goes on the one tap, and the Removed line names it', async () => {
+    const { getByLabelText, getByText } = showAndRender();
     // The beat is up over a bare log; nothing has been asked yet.
     expect(mockUndoLinkCounts).not.toHaveBeenCalled();
     // Then Log it now's write lands on this log, under the beat.
     mockUndoLinkCounts.mockResolvedValue({ videos: 0, links: 1 });
     await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });
     expect(mockUndoLinkCounts).toHaveBeenCalledWith('e1');
-    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
+    expect(reverseLoggedEvent).toHaveBeenCalledWith('e1', { purgePhotos: true });
+    getByText('Removed');
+    getByText('Taken out of Nyx’s record. Its link went with it.');
+  });
+
+  it('several links go on the one tap too, counted on the Removed line', async () => {
+    mockUndoLinkCounts.mockResolvedValue({ videos: 0, links: 3 });
+    const { getByLabelText, getByText } = showAndRender();
+    await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });
+    expect(alertSpy).not.toHaveBeenCalled();
+    expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
+    getByText('Taken out of Nyx’s record. Its 3 links went with it.');
+  });
+
+  it('a phone clip alone still asks first, in today’s words', async () => {
+    mockUndoLinkCounts.mockResolvedValue({ videos: 1, links: 0 });
+    const { getByLabelText } = showAndRender();
+    await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });
     expect(alertSpy.mock.calls[0][0]).toBe('Remove this log?');
-    expect(alertSpy.mock.calls[0][1]).toBe('Its link goes with it.');
+    expect(alertSpy.mock.calls[0][1]).toBe('Its video goes with it.');
+    expect(reverseLoggedEvent).not.toHaveBeenCalled();
+  });
+
+  it('a phone clip beside a link still asks first, naming both, and the Removed line is today’s', async () => {
+    mockUndoLinkCounts.mockResolvedValue({ videos: 1, links: 1 });
+    const { getByLabelText, getByText } = showAndRender();
+    await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });
+    expect(alertSpy.mock.calls[0][1]).toBe('Its 2 videos and links go with it.');
     expect(reverseLoggedEvent).not.toHaveBeenCalled();
     const buttons = alertSpy.mock.calls[0][2] as { text: string; onPress?: () => void }[];
     await act(async () => { buttons.find((b) => b.text === 'Remove')?.onPress?.(); });
-    expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
     expect(reverseLoggedEvent).toHaveBeenCalledWith('e1', { purgePhotos: true });
+    getByText('Taken out of Nyx’s record');
   });
 
   it('Share to Culprit: a link on the confirmed log is named beside its photo, in one sentence', async () => {
@@ -398,11 +427,12 @@ describe('a video or link on the log, read at the Undo tap (CUL-3256)', () => {
   });
 
   it('a log with none still removes on the one tap, after asking', async () => {
-    const { getByLabelText } = showAndRender();
+    const { getByLabelText, getByText } = showAndRender();
     await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });
     expect(mockUndoLinkCounts).toHaveBeenCalledWith('e1');
     expect(alertSpy).not.toHaveBeenCalled();
     expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
+    getByText('Taken out of Nyx’s record');
   });
 
   it('a count that could not be read asks, hedged, rather than removing in one tap', async () => {
@@ -422,7 +452,7 @@ describe('a video or link on the log, read at the Undo tap (CUL-3256)', () => {
       fireEvent.press(getByLabelText(UNDO_LABEL));
     });
     expect(mockUndoLinkCounts).toHaveBeenCalledTimes(1);
-    await act(async () => { answer({ videos: 0, links: 1 }); });
+    await act(async () => { answer({ videos: 1, links: 0 }); });
     expect(alertSpy).toHaveBeenCalledTimes(1);
     expect(reverseLoggedEvent).not.toHaveBeenCalled();
   });
@@ -454,7 +484,7 @@ describe('a video or link on the log, read at the Undo tap (CUL-3256)', () => {
       fireEvent(undoControl, 'touchEnd');
       act(() => { jest.advanceTimersByTime(SHEET_BEAT_DWELL_MS * 3); });
       expect(onDone).not.toHaveBeenCalled();
-      await act(async () => { answer({ videos: 0, links: 1 }); });
+      await act(async () => { answer({ videos: 1, links: 0 }); });
       const buttons = alertSpy.mock.calls[0][2] as { text: string; onPress?: () => void }[];
       await act(async () => { buttons.find((b) => b.text === 'Remove')?.onPress?.(); });
       expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);

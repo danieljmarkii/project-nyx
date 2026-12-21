@@ -242,9 +242,14 @@ export interface RemovedNotice {
   a11yLabel: string;
 }
 
-export function removedNoticeCopy(petName: string): RemovedNotice {
+export function removedNoticeCopy(petName: string, linksGone = 0): RemovedNotice {
   const title = 'Removed';
-  const detail = `Taken out of ${petName}’s record`;
+  // CUL-3264 (PM ruling (b), 2026-12-21): a link-only log's Undo no longer asks first, so
+  // the line it lands on says the link went too. The owner learns it after, not before,
+  // because a link is recreatable (the clip still lives at its host); zero reads as before.
+  const gone = linksGone <= 0 ? ''
+    : linksGone === 1 ? ' Its link went with it.' : ` Its ${linksGone} links went with it.`;
+  const detail = `Taken out of ${petName}’s record${gone ? `.${gone}` : ''}`;
   return { title, detail, a11yLabel: `${title}. ${detail}` };
 }
 
@@ -370,6 +375,12 @@ export function undoGateCopy(
     ...(linkCounts === undefined ? {} : { linkCounts }),
   });
   if (!clause) return null;
+  // CUL-3264 (PM ruling (b), 2026-12-21): links alone never raise the confirm. A pasted
+  // address is recreatable (the clip still lives at its host), and C-21 earns the one-tap
+  // Undo by exactly that; the Removed line names them instead (`undoLinksGone`). A phone
+  // clip is not (Culprit's trimmed copy is the only one), and an unread count may hide one,
+  // so either still asks. When the gate does fire its body names every item, links too.
+  if (undoLinksGone(record, linkCounts) > 0) return null;
   // The named card's record carries its type label; the sheet's beat carries none, and
   // keeps the generic title rather than guessing one.
   const label = record.record?.kind === 'event' ? record.record.typeLabel : null;
@@ -377,6 +388,20 @@ export function undoGateCopy(
     title: label ? `Remove this ${label.toLowerCase()}?` : REMOVE_TITLE,
     body: clause,
   };
+}
+
+/**
+ * The links a one-tap Undo takes without asking (CUL-3264): the log's live links when they
+ * are ALL it carries beyond the event itself (no photo, no note, no phone clip, and a count
+ * that was read). Zero whenever `undoGateCopy` asks first, so the Removed line names links
+ * only on the path where no confirm already did.
+ */
+export function undoLinksGone(
+  record: { hasAttachment?: boolean; hasNote?: boolean },
+  linkCounts?: RemovableLinkCounts | null,
+): number {
+  if (!linkCounts || record.hasAttachment || record.hasNote || linkCounts.videos > 0) return 0;
+  return Math.max(0, linkCounts.links);
 }
 
 /**

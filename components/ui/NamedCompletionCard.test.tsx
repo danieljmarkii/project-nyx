@@ -1102,7 +1102,9 @@ describe('NamedCompletionCard — a video or link on the log, read at the Undo t
     return alert.mock.calls[0][2] as { text: string; onPress?: () => void }[];
   }
 
-  it('Log it now: a link that lands after the card is up is named, and nothing goes before the answer', async () => {
+  // CUL-3264 (PM ruling (b), 2026-12-21): a link is recreatable, so a link alone keeps the
+  // one-tap Undo and the Removed line names it instead of a confirm asking first.
+  it('Log it now: a lone link that lands after the card is up goes on the one tap, and the Removed line names it', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     const view = render(<NamedCompletionCard />);
     seed();
@@ -1111,13 +1113,46 @@ describe('NamedCompletionCard — a video or link on the log, read at the Undo t
     mockUndoLinkCounts.mockResolvedValue({ videos: 0, links: 1 });
     await tapUndo(view);
     expect(mockUndoLinkCounts).toHaveBeenCalledWith('e1');
-    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert).not.toHaveBeenCalled();
+    expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
+    view.getByText('Removed');
+    view.getByText('Taken out of Biscuit’s record. Its link went with it.');
+    alert.mockRestore();
+  });
+
+  it('several links go on the one tap too, counted on the Removed line', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockUndoLinkCounts.mockResolvedValue({ videos: 0, links: 2 });
+    const view = render(<NamedCompletionCard />);
+    seed();
+    await tapUndo(view);
+    expect(alert).not.toHaveBeenCalled();
+    expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
+    view.getByText('Taken out of Biscuit’s record. Its 2 links went with it.');
+    alert.mockRestore();
+  });
+
+  it('a phone clip still asks first, in today’s words, alone or beside a link', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockUndoLinkCounts.mockResolvedValue({ videos: 1, links: 0 });
+    const view = render(<NamedCompletionCard />);
+    seed();
+    await tapUndo(view);
     expect(alert.mock.calls[0][0]).toBe('Remove this vomit?');
-    expect(alert.mock.calls[0][1]).toBe('Its link goes with it.');
+    expect(alert.mock.calls[0][1]).toBe('Its video goes with it.');
+    expect(reverseLoggedEvent).not.toHaveBeenCalled();
+    view.unmount();
+    alert.mockClear();
+    mockUndoLinkCounts.mockResolvedValue({ videos: 1, links: 1 });
+    const again = render(<NamedCompletionCard />);
+    seed({ eventId: 'e2' });
+    await tapUndo(again);
+    expect(alert.mock.calls[0][1]).toBe('Its 2 videos and links go with it.');
     expect(reverseLoggedEvent).not.toHaveBeenCalled();
     await act(async () => { buttons(alert).find((b) => b.text === 'Remove')?.onPress?.(); });
-    expect(reverseLoggedEvent).toHaveBeenCalledWith('e1', { purgePhotos: true });
-    view.getByText('Removed');
+    expect(reverseLoggedEvent).toHaveBeenCalledWith('e2', { purgePhotos: true });
+    // The confirm already said what goes: the Removed line reads as it always has.
+    again.getByText('Taken out of Biscuit’s record');
     alert.mockRestore();
   });
 
@@ -1139,6 +1174,7 @@ describe('NamedCompletionCard — a video or link on the log, read at the Undo t
     expect(mockUndoLinkCounts).toHaveBeenCalledWith('e1');
     expect(alert).not.toHaveBeenCalled();
     expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
+    view.getByText('Taken out of Biscuit’s record');
     alert.mockRestore();
   });
 
@@ -1179,7 +1215,7 @@ describe('NamedCompletionCard — a video or link on the log, read at the Undo t
     // Well past the card's dwell: the read paused it, so the card is still the one on screen.
     act(() => { jest.advanceTimersByTime(15000); });
     expect(useMomentStore.getState().visible).toBe(true);
-    await act(async () => { answer({ videos: 0, links: 1 }); });
+    await act(async () => { answer({ videos: 1, links: 0 }); });
     expect(alert).toHaveBeenCalledTimes(1);
     await act(async () => { buttons(alert).find((b) => b.text === 'Remove')?.onPress?.(); });
     expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);

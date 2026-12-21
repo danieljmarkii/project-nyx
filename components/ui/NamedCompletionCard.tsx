@@ -16,7 +16,7 @@ import { writeOwingFloorCheck } from '../../lib/incidentFloorQueue';
 import { syncPendingEvents } from '../../lib/sync';
 import {
   summarizeLoggedRecord, canChangeTime, resolveNamedTimeEdit, applyNamedTimeEdit,
-  timeEditPrompt, removedNoticeCopy, undoGateCopy,
+  timeEditPrompt, removedNoticeCopy, undoGateCopy, undoLinksGone,
   HITSLOP_ACTION_LEFT, HITSLOP_ACTION_RIGHT, ACTION_PAIR_GAP,
 } from '../../lib/completionCard';
 import { sourceAfterPointEdit } from '../../lib/eventTimeEdit';
@@ -135,6 +135,9 @@ export function NamedCompletionCard() {
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  // CUL-3264: the links a one-tap Undo took without asking, for the Removed line to name.
+  // Keyed by the event so a newer card never inherits an older log's count.
+  const [linksGone, setLinksGone] = useState<{ eventId: string; count: number } | null>(null);
 
   const isNamed = payload?.kind === 'named';
   // The card and its dim are up together: `isNamedDimUp` is the one predicate the scrim
@@ -363,6 +366,7 @@ export function NamedCompletionCard() {
     // more, so no dialog asks about it and no Undo runs (the store would refuse it anyway).
     if (useMomentStore.getState().payload?.eventId !== payload.eventId) return;
     const gate = undoGateCopy(payload, linkCounts);
+    setLinksGone(gate ? null : { eventId: payload.eventId, count: undoLinksGone(payload, linkCounts) });
 
     if (gate) {
       Alert.alert(
@@ -409,7 +413,9 @@ export function NamedCompletionCard() {
   // `?? activePet?.name` fallback this line used to carry could only ever name
   // the wrong animal. A miss falls to the anonymous form.
   const petName = named ? resolveRecordPetName(pets, named.petId) : '';
-  const notice = named && removed ? removedNoticeCopy(petName) : null;
+  const notice = named && removed
+    ? removedNoticeCopy(petName, linksGone?.eventId === named.eventId ? linksGone.count : 0)
+    : null;
   // The header always speaks the LOGGED sentence, derived from the payload, never from
   // `removed` (§2.3): through the collapse the old body is hidden from assistive tech,
   // and the Removed label belongs to the removal node and the announcement alone.

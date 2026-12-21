@@ -13,7 +13,7 @@ jest.mock('./sync', () => ({
 import {
   summarizeLoggedRecord, canChangeTime, resolveNamedTimeEdit, applyNamedTimeEdit,
   timeEditPrompt, removedNoticeCopy,
-  HITSLOP_ACTION_LEFT, HITSLOP_ACTION_RIGHT, HITSLOP_ACTION_SOLO, ACTION_PAIR_GAP, undoGateCopy,
+  HITSLOP_ACTION_LEFT, HITSLOP_ACTION_RIGHT, HITSLOP_ACTION_SOLO, ACTION_PAIR_GAP, undoGateCopy, undoLinksGone,
   eventHasNote, removeConfirmCopy,
   type LoggedRecord,
 } from './completionCard';
@@ -351,6 +351,17 @@ describe('removedNoticeCopy', () => {
   it('carries the pet through, including the generic fallback', () => {
     expect(removedNoticeCopy('your pet').detail).toBe('Taken out of your pet’s record');
   });
+
+  // CUL-3264: a link-only Undo asks nothing first, so the line it lands on names the links.
+  it('names the links a one-tap Undo took, one and several, and nothing at zero', () => {
+    expect(removedNoticeCopy('Biscuit', 0)).toEqual(removedNoticeCopy('Biscuit'));
+    const one = removedNoticeCopy('Biscuit', 1);
+    expect(one.title).toBe('Removed');
+    expect(one.detail).toBe('Taken out of Biscuit’s record. Its link went with it.');
+    expect(one.a11yLabel).toBe('Removed. Taken out of Biscuit’s record. Its link went with it.');
+    expect(removedNoticeCopy('Biscuit', 2).detail).toBe('Taken out of Biscuit’s record. Its 2 links went with it.');
+    expect(removedNoticeCopy('Biscuit', 2).detail).not.toContain('!');
+  });
 });
 
 // ── The removal line (CUL-612) ──────────────────────────────────────────────
@@ -470,17 +481,41 @@ describe('undoGateCopy', () => {
         .toEqual(undoGateCopy({ hasNote: true }));
     });
 
-    it('a lone link on a bare record asks first, and names it', () => {
-      expect(undoGateCopy({}, { videos: 0, links: 1 })).toEqual({
-        title: 'Remove this log?',
-        body: 'Its link goes with it.',
-      });
+    // CUL-3264 (PM ruling (b), 2026-12-21): a link is recreatable (the clip still lives at
+    // its host), so links alone never ask first; the Removed line names them instead.
+    it('links alone keep the one tap: no gate, and the Removed line counts them', () => {
+      expect(undoGateCopy({}, { videos: 0, links: 1 })).toBeNull();
+      expect(undoGateCopy({ hasAttachment: false, hasNote: false }, { videos: 0, links: 2 })).toBeNull();
+      expect(undoLinksGone({}, { videos: 0, links: 1 })).toBe(1);
+      expect(undoLinksGone({ hasAttachment: false, hasNote: false }, { videos: 0, links: 2 })).toBe(2);
     });
 
-    it('a video is a video and two of a kind are counted', () => {
-      expect(undoGateCopy({}, { videos: 1, links: 0 })?.body).toBe('Its video goes with it.');
-      expect(undoGateCopy({}, { videos: 0, links: 2 })?.body).toBe('Its 2 links go with it.');
+    it('a phone clip still asks, in today’s words, alone or beside a link', () => {
+      expect(undoGateCopy({}, { videos: 1, links: 0 })).toEqual({
+        title: 'Remove this log?',
+        body: 'Its video goes with it.',
+      });
+      expect(undoGateCopy({}, { videos: 2, links: 0 })?.body).toBe('Its 2 videos go with it.');
       expect(undoGateCopy({}, { videos: 1, links: 1 })?.body).toBe('Its 2 videos and links go with it.');
+      expect(undoLinksGone({}, { videos: 1, links: 0 })).toBe(0);
+      expect(undoLinksGone({}, { videos: 1, links: 1 })).toBe(0);
+    });
+
+    it('links beside a photo or a note ask, as before, and are named there, not after', () => {
+      expect(undoGateCopy({ hasAttachment: true }, { videos: 0, links: 2 })?.body).toBe(
+        'The photo you attached and its 2 links go with it.',
+      );
+      expect(undoGateCopy({ hasNote: true }, { videos: 0, links: 1 })?.body).toBe(
+        'The note you wrote and its link go with it.',
+      );
+      expect(undoLinksGone({ hasAttachment: true }, { videos: 0, links: 2 })).toBe(0);
+      expect(undoLinksGone({ hasNote: true }, { videos: 0, links: 1 })).toBe(0);
+    });
+
+    it('an unread or absent count takes nothing silently', () => {
+      expect(undoLinksGone({}, null)).toBe(0);
+      expect(undoLinksGone({})).toBe(0);
+      expect(undoLinksGone({}, { videos: 0, links: 0 })).toBe(0);
     });
 
     it('joins the photo and the note in one sentence, as Remove does', () => {

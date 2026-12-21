@@ -6,7 +6,7 @@ import { ThemedText, fontFamilyForWeight } from '../ui/ThemedText';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 import { useMomentStore, SHEET_BEAT_DWELL_MS } from '../../store/momentStore';
-import { removedNoticeCopy, undoGateCopy, HITSLOP_ACTION_SOLO } from '../../lib/completionCard';
+import { removedNoticeCopy, undoGateCopy, undoLinksGone, HITSLOP_ACTION_SOLO } from '../../lib/completionCard';
 import { readUndoLinkCounts } from '../../lib/removeLinkCounts';
 import type { MomentTone } from '../../store/momentStore';
 import { FloorRaiseLine } from '../ui/FloorRaiseLine';
@@ -238,6 +238,10 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
   // dialog or run a bare Undo past the first one's read.
   const undoReading = useRef(false);
 
+  // CUL-3264: the links a one-tap Undo took without asking, for the Removed line to name.
+  // Keyed by the event so a newer beat never inherits an older log's count.
+  const [linksGone, setLinksGone] = useState<{ eventId: string; count: number } | null>(null);
+
   async function handleUndo() {
     if (!minePayload) { void runUndo(false); return; }
     if (undoReading.current) return;
@@ -259,7 +263,12 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
     // register no longer speaks for, and the clock is the newer beat's (present() reset it).
     if (useMomentStore.getState().payload?.eventId !== eventId) { gateOpen.current = false; return; }
     const gate = undoGateCopy(minePayload, linkCounts);
-    if (!gate) { gateOpen.current = false; void runUndo(false); return; }
+    if (!gate) {
+      gateOpen.current = false;
+      setLinksGone({ eventId, count: undoLinksGone(minePayload, linkCounts) });
+      void runUndo(false);
+      return;
+    }
     Alert.alert(
       gate.title,
       gate.body,
@@ -313,7 +322,9 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
     pauseDwell();
   }
 
-  const notice = removed ? removedNoticeCopy(petName) : null;
+  const notice = removed
+    ? removedNoticeCopy(petName, linksGone?.eventId === eventId ? linksGone.count : 0)
+    : null;
   // One announcement for a screen reader, not two: the label carries the sentence and
   // the pet together, in the order they are read on screen.
   const a11yLabel = notice ? notice.a11yLabel : `${title}. Saved to ${petName}’s record`;
