@@ -991,6 +991,16 @@ describe('MedicationCompletionCard — where Undo is, said to a screen reader (C
     for (let n: unknown = b; n; n = (n as { parent: unknown }).parent) if (seen.has(n)) return n;
     return null;
   }
+  // Depth-first order inside the row: "next" holds only while the header node comes first.
+  function before(row: unknown, a: unknown, b: unknown): boolean {
+    const order: unknown[] = [];
+    const walk = (n: unknown): void => {
+      order.push(n);
+      for (const c of ((n as { children?: unknown[] }).children ?? [])) if (typeof c === 'object') walk(c);
+    };
+    walk(row);
+    return order.indexOf(a) > -1 && order.indexOf(a) < order.indexOf(b);
+  }
 
   it('ends the header’s spoken label with where Undo is, and never draws it', () => {
     seedDose();
@@ -1019,8 +1029,26 @@ describe('MedicationCompletionCard — where Undo is, said to a screen reader (C
     const undo = view.getByLabelText('Undo — remove this dose');
     const row = sharedRow(undo as never, view.getByTestId('med-card-check') as never);
     expect(row).not.toBeNull();
+    expect(before(row, view.getByLabelText(/^Logged together\. /), undo)).toBe(true);
     expect(within(row as never).queryByText('Did Mochi still get it?')).toBeNull();
     view.getByText('Did Mochi still get it?');
+  });
+
+  it('holds the line off an in-doubt combo dose, whose question comes before any Undo', async () => {
+    seedDose({ adherence: null, pairedFoodName: 'chicken', vehicleIntake: 'refused' });
+    const view = render(<MedicationCompletionCard />);
+    const header = view.getByLabelText('Logged together. Prednisolone · with chicken');
+    expect(header.props.accessible).toBe(true);
+    // Answering the question never re-labels the node, so nothing is said again.
+    await act(async () => { fireEvent.press(view.getByText('Missed')); });
+    view.getByLabelText('Logged together. Prednisolone · with chicken');
+    expect(view.queryByLabelText(/top of the card/)).toBeNull();
+  });
+
+  it('keeps the line on a combo whose vehicle was finished: nothing is in doubt', () => {
+    seedDose({ adherence: 'given', pairedFoodName: 'chicken', vehicleIntake: 'finished' });
+    const view = render(<MedicationCompletionCard />);
+    view.getByLabelText(`Logged together. Prednisolone · with chicken. ${SAID}`);
   });
 
   it('says nothing about Undo once Removed: the body is hidden and the announcement is the notice', async () => {

@@ -385,7 +385,12 @@ export function MedicationCompletionCard() {
   // the tests pin Undo to the header row. Spoken only; the drawn words are unchanged. Like
   // the rest of this label it never reads `removed`: a Removed card says nothing about Undo
   // because its body is hidden from assistive tech and the announcement is the notice's.
-  const headerLabel = `${title}. ${subLabel}. ${headerUndoLine('Undo')}`;
+  // Held off a dose whose vehicle was not finished (the in-doubt combo): there the card's
+  // question is "Did {pet} still get it?", and pointing the owner at Undo first could turn a
+  // Missed or Refused into a deleted dose. Read with adherence null so answering a chip
+  // never changes the label (no re-announcement). A stopgap pending the PM (CUL-3277).
+  const askedFirst = isComboDoseInDoubt({ isCombo, vehicleIntake: dose?.vehicleIntake ?? null, adherence: null });
+  const headerLabel = askedFirst ? `${title}. ${subLabel}` : `${title}. ${subLabel}. ${headerUndoLine('Undo')}`;
   // What VoiceOver is told: iOS speaks "Removed" through this hook on the `removed`
   // fact; Android through the removal node's live region when it mounts. Once each.
   const summaryLabel = notice ? notice.a11yLabel : headerLabel;

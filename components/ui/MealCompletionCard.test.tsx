@@ -1528,6 +1528,16 @@ describe('MealCompletionCard — where Undo is, said to a screen reader (CUL-327
     for (let n: unknown = b; n; n = (n as { parent: unknown }).parent) if (seen.has(n)) return n;
     return null;
   }
+  // Depth-first order inside the row: "next" holds only while the header node comes first.
+  function before(row: unknown, a: unknown, b: unknown): boolean {
+    const order: unknown[] = [];
+    const walk = (n: unknown): void => {
+      order.push(n);
+      for (const c of ((n as { children?: unknown[] }).children ?? [])) if (typeof c === 'object') walk(c);
+    };
+    walk(row);
+    return order.indexOf(a) > -1 && order.indexOf(a) < order.indexOf(b);
+  }
 
   it('ends the header’s spoken label with where Undo is, and never draws it', () => {
     seedMeal();
@@ -1556,6 +1566,7 @@ describe('MealCompletionCard — where Undo is, said to a screen reader (CUL-327
     const undo = view.getByLabelText('Undo — remove this log');
     const row = sharedRow(undo as never, view.getByTestId('meal-card-check') as never);
     expect(row).not.toBeNull();
+    expect(before(row, view.getByLabelText(/^Logged · PetCo Dental Treats\. /), undo)).toBe(true);
     expect(within(row as never).queryByText('How much did Biscuit eat?')).toBeNull();
     view.getByText('How much did Biscuit eat?');
   });
