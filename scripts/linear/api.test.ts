@@ -136,6 +136,9 @@ describe('issue update', () => {
     await expect(run(['issue', 'update', 'CUL-1'], l.deps)).rejects.toThrow('nothing to change');
     await expect(run(['issue', 'update', 'CUL-1', '--status', 'Done'], l.deps)).rejects.toThrow('unknown flag: --status');
     await expect(run(['issue', 'update', 'CUL-1', '--replace-old-file', 'old'], l.deps)).rejects.toThrow('go together');
+    await expect(run(['issue', 'update', 'CUL-1', '--replace-old-file', '-', '--replace-new-file', '-'], l.deps)).rejects.toThrow('only one file');
+    // An inherited property is not a priority: it would serialise to nothing and report success.
+    await expect(run(['issue', 'update', 'CUL-1', '--priority', 'constructor'], l.deps)).rejects.toThrow('--priority is one of');
     expect(l.mutations()).toHaveLength(0);
   });
 });
@@ -176,6 +179,17 @@ describe('project', () => {
     const argv = ['project', 'update', 'Links', '--replace-old-file', 'old', '--replace-new-file', 'new', '--if-updated-at', '2026-12-21T10:00:00Z'];
     await expect(run(argv, l.deps)).resolves.toMatchObject({ updated: 'Links', updatedAt: '2026-12-21T10:05:00.000Z' });
     expect(l.mutations()[0].variables).toEqual({ id: 'project-1', input: { content: '## Board\nrow one ✓\n' } });
+  });
+
+  it('applies several replaces to one read in one write, with the summary', async () => {
+    const l = linear({ a: '## Board', b: '## Board v2', c: 'row one', d: 'row 1' });
+    const argv = ['project', 'update', 'Links', '--replace-old-file', 'a', '--replace-new-file', 'b', '--replace-old-file', 'c', '--replace-new-file', 'd', '--summary', '3 of 9 merged'];
+    await run(argv, l.deps);
+    expect(l.mutations()).toHaveLength(1);
+    expect(l.mutations()[0].variables.input).toEqual({ content: '## Board v2\nrow 1\n', description: '3 of 9 merged' });
+    // The second edit fails, so the first is not written either.
+    await expect(run(['project', 'update', 'Links', '--replace-old-file', 'a', '--replace-new-file', 'b', '--replace-old-file', 'b', '--replace-new-file', 'd', '--replace-old-file', 'd', '--replace-new-file', 'a', '--replace-old-file', 'c', '--replace-new-file', 'a', '--replace-old-file', 'c', '--replace-new-file', 'a'], l.deps)).rejects.toThrow('occurs 0 times');
+    expect(l.mutations()).toHaveLength(1);
   });
 
   it('writes nothing when the page moved, the name is unknown or both write forms are given', async () => {

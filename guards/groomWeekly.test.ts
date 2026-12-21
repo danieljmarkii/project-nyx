@@ -232,11 +232,11 @@ describe('the kill criterion: median zero new findings over five consecutive com
 // ── The standing issue: one, open, comments only ────────────────────────────────────────────
 
 describe('one standing issue, rewritten in place, comments only', () => {
-  it('every write is on CUL-1962, and only save_comment or save_issue', () => {
+  it('every write is on CUL-1962, and only linear.sh comment or linear.sh issue update', () => {
     const r = real.runWeekly(facts());
     expect(r.writes.length).toBeGreaterThanOrEqual(3);
     for (const w of r.writes) {
-      expect(['save_comment', 'save_issue']).toContain(w.tool);
+      expect(['linear.sh comment', 'linear.sh issue update']).toContain(w.tool);
       expect('id' in w ? w.id : w.issueId).toBe('CUL-1962');
     }
     expect(SRC).not.toMatch(/tool: 'create_attachment'/);
@@ -248,7 +248,7 @@ describe('one standing issue, rewritten in place, comments only', () => {
 
   it('reopens a completed standing issue first (CUL-719 sat Done with five calls unruled)', () => {
     const r = real.runWeekly(facts({ standing: { ...facts().standing, stateType: 'completed' } }));
-    expect(r.writes[0]).toEqual({ tool: 'save_issue', id: 'CUL-1962', state: 'Todo' });
+    expect(r.writes[0]).toEqual({ tool: 'linear.sh issue update', id: 'CUL-1962', state: 'Todo' });
     expect(r.report).toContain('was `completed`, reopened to Todo');
     expect(real.mustReopen('canceled')).toBe(true);
     expect(real.mustReopen('unstarted')).toBe(false);
@@ -278,7 +278,7 @@ describe('one standing issue, rewritten in place, comments only', () => {
     ['memory exactly once', ['if (hits.length !== 1)', 'if (hits.length < 1)']],
     ['carry excludes applied', ['all.filter((x) => !x.applied)', 'all']],
     ['new excludes carried', ['found.filter((id) => !carried.includes(id))', 'found']],
-    ['no attachment', ["writes.push({ tool: 'save_comment', issueId: STANDING_ISSUE, body: digest });", "writes.push({ tool: 'create_attachment', issueId: STANDING_ISSUE, body: digest } as never);"]],
+    ['no attachment', ["writes.push({ tool: 'linear.sh comment', issueId: STANDING_ISSUE, body: digest });", "writes.push({ tool: 'create_attachment', issueId: STANDING_ISSUE, body: digest } as never);"]],
     ['the standing id', ['if (f.standing.id !== STANDING_ISSUE) throw', 'if (false) throw']],
   ] as [string, [string, string]][])('mutant: %s', (_, pair) => {
     const m = mutant(pair);
@@ -290,7 +290,7 @@ describe('one standing issue, rewritten in place, comments only', () => {
         if (r.newFindings !== 1) return false;
         const last = r.writes[r.writes.length - 1];
         if (!('patch' in last) || !last.patch[1].new_string.startsWith('**carry_forward:** CUL-2921 (1;')) return false;
-        if (!r.writes.every((w) => w.tool === 'save_comment' || w.tool === 'save_issue')) return false;
+        if (!r.writes.every((w) => w.tool === 'linear.sh comment' || w.tool === 'linear.sh issue update')) return false;
         try {
           mm.runWeekly(facts({ standing: { ...facts().standing, id: 'CUL-719' } }));
           return false;

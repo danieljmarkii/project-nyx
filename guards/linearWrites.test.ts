@@ -39,7 +39,26 @@ function markdownUnder(dir: string): string[] {
   return out;
 }
 
-const INSTRUCTION_FILES = [path.join(ROOT, 'CLAUDE.md'), path.join(ROOT, 'docs', 'ruling-sheet.md'), ...markdownUnder(path.join(ROOT, '.claude'))];
+// A script that prints "apply this with <tool>" instructs a session as surely as a command
+// file does (scripts/steward/rollback.ts, scripts/groom/weekly.ts), so sources are read too.
+// Tests are not: this guard's own mutants and scripts/linear's WHY name the old tools.
+function sourcesUnder(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== 'linear' && entry.name !== 'node_modules') out.push(...sourcesUnder(full));
+    } else if (/\.(ts|mjs|sh)$/.test(entry.name) && !/\.test\.ts$/.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+const INSTRUCTION_FILES = [
+  path.join(ROOT, 'CLAUDE.md'),
+  path.join(ROOT, 'docs', 'ruling-sheet.md'),
+  ...markdownUnder(path.join(ROOT, '.claude')),
+  ...sourcesUnder(path.join(ROOT, 'scripts')),
+];
 
 type Inputs = { docs: Record<string, string>; settings: string };
 
@@ -67,7 +86,7 @@ const real: Inputs = {
 describe('Linear writes go through scripts/linear/linear.sh (CUL-2909)', () => {
   it('reads the manual, the commands and the skills', () => {
     // Non-vacuity: a scan that found no files would pass everything below.
-    expect(Object.keys(real.docs)).toEqual(expect.arrayContaining(['CLAUDE.md', '.claude/commands/dispatch.md', '.claude/commands/wrap.md', '.claude/skills/backlog-groomer/SKILL.md']));
+    expect(Object.keys(real.docs)).toEqual(expect.arrayContaining(['CLAUDE.md', '.claude/commands/dispatch.md', '.claude/commands/wrap.md', '.claude/skills/backlog-groomer/SKILL.md', 'scripts/steward/rollback.ts', 'scripts/groom/weekly.ts']));
   });
 
   it('finds no connector write in any instruction file, and the allow rule in place', () => {
@@ -90,6 +109,7 @@ describe('Linear writes go through scripts/linear/linear.sh (CUL-2909)', () => {
     it.each([
       ['an old connector name in a command', withDoc('.claude/commands/wrap.md', (t) => `${t}\nPost it with \`save_comment\`.`), 'wrap.md sends a Linear write'],
       ['a renamed connector tool in a skill', withDoc('.claude/skills/backlog-groomer/SKILL.md', (t) => `${t}\nUse mcp__Linear__PostComment.`), 'SKILL.md sends a Linear write'],
+      ['a script that prints a connector write', withDoc('scripts/sweep/cli.ts', (t) => `${t}\nsay('post it (save_status_update)');`), 'sweep/cli.ts sends a Linear write'],
       ['the rule trimmed from the manual', withDoc('CLAUDE.md', (t) => t.replace(MANUAL_RULE, 'Linear writes')), 'CLAUDE.md no longer carries the rule'],
       ['the allow rule dropped', withAllow((a) => a.filter((r) => r !== ALLOW_RULE)), 'no longer allows'],
       ['a connector write allowed', withAllow((a) => [...a, 'mcp__Linear__UpdateIssue']), 'allows a connector write'],

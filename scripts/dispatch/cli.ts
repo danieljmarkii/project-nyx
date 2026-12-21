@@ -364,7 +364,7 @@ if (cmd === 'plan' && a) {
     process.exit(1);
   }
   const p = planDispatch(f);
-  console.log(`Mark auto on the page (one save_project patch, each on its row's raw line): ${go.marks.map((r) => `PR-${r}`).join(', ') || 'nothing'}`);
+  console.log(`Mark auto on the page (one linear.sh project update, a replace on its row's raw line): ${go.marks.map((r) => `PR-${r}`).join(', ') || 'nothing'}`);
   for (const w of go.withheld) console.log(`Withheld PR-${w.row}: ${w.why} (its own word)`);
   console.log('A typed `go project` names no row, and a `go <rows>` is a pick, so neither is an Auto proof (CUL-2916, CUL-2927): these rows launch unattended only after the PM types `auto <rows>` in this project\'s dispatcher (pass that turn as goEvent, its get_event in events, the session\'s first turns in openers).');
   console.log("Closing lines for this run's status update:");

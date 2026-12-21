@@ -1495,7 +1495,7 @@ describe('scripts/steward/merge-check.sh', () => {
       // still waits for the PM on its ledger line, a gate file.
       const open = rollbackBranch(fx);
       const a = rollback(open, ['apply', '48', '--why', 'wrong notes', '--issues', 'none', '--labels', 'none']);
-      expect(a.out).toContain('save_issue new (team Culprit, #48 named no issue)');
+      expect(a.out).toContain('linear.sh issue create (team Culprit, #48 named no issue)');
       git(open, ['push', '--quiet', '-u', 'origin', 'claude/rollback']);
       const owed = check(open);
       expect(owed.out).toContain(`a protected rollback of ${bad} (#48) whose reopens are not recorded`);
@@ -1506,7 +1506,7 @@ describe('scripts/steward/merge-check.sh', () => {
       // The same revert with a Live harm issue owes its reopen: held on it until recorded.
       const prot = cloneOf(fx, 'rollback-live');
       git(prot, ['checkout', '--quiet', '-b', 'claude/rollback-live']);
-      expect(rollback(prot, ['apply', '48', '--why', 'wrong notes', '--issues', 'CUL-90', '--labels', 'Live harm']).out).toContain('save_issue CUL-90');
+      expect(rollback(prot, ['apply', '48', '--why', 'wrong notes', '--issues', 'CUL-90', '--labels', 'Live harm']).out).toContain('linear.sh issue update CUL-90');
       git(prot, ['push', '--quiet', '-u', 'origin', 'claude/rollback-live']);
       const held = checkPr(prot, 'rollback · #48 Notes (#48) · wrong notes');
       expect(held.out).toContain(`self-merge: held\n  held      a protected rollback of ${bad} (#48) whose reopens are not recorded: its PR body has no "reopens 1 issue" line in its prose (code and quotes do not count): make the writes apply printed, then add it (CUL-2914)\n  held      scripts/steward/rollbacks.json`);

@@ -33,17 +33,18 @@ export const USAGE = `Linear writes for sessions (CUL-2909). Reads stay on the c
   issue create --title <t> [--description-file <f>] [--state <name>] [--priority urgent|high|medium|low|none]
                [--label <name>]... [--project <name>] [--milestone <name>] [--parent <CUL-NNN>]
                [--blocks <CUL-NNN>]... [--blocked-by <CUL-NNN>]... [--related <CUL-NNN>]...
-  issue update <CUL-NNN> [--title <t>] [--description-file <f>] [--replace-old-file <f> --replace-new-file <f>]
+  issue update <CUL-NNN> [--title <t>] [--description-file <f>] [(--replace-old-file <f> --replace-new-file <f>)...]
                [--state <name>] [--priority <p>] [--add-label <name>]... [--remove-label <name>]...
                [--project <name>|none] [--milestone <name>|none] [--parent <CUL-NNN>|none]
                [--blocks <CUL-NNN>]... [--blocked-by <CUL-NNN>]... [--related <CUL-NNN>]... [--duplicate-of <CUL-NNN>]
                [--unrelate <CUL-NNN>]...   (removes every relation between the two, either direction)
   comment <CUL-NNN> --body-file <f> [--reply-to <comment id>]
   comment-delete <comment id>
-  project update <name|id> (--content-file <f> | --replace-old-file <f> --replace-new-file <f>) [--if-updated-at <ISO>]
+  project update <name|id> [--content-file <f> | (--replace-old-file <f> --replace-new-file <f>)...] [--summary <text>]
+                 [--if-updated-at <ISO>]
   project post <name|id> --body-file <f> [--health onTrack|atRisk|offTrack]
 
-A file of \`-\` reads stdin. Every command prints one JSON line.`;
+A file of \`-\` reads stdin (once per command). Every command prints one JSON line.`;
 
 type Flags = Record<string, string[]>;
 
@@ -90,6 +91,16 @@ export function replaceOnce(text: string, oldText: string, newText: string, what
   const count = text.split(oldText).length - 1;
   if (count !== 1) throw new Error(`${what}: the text to replace occurs ${count} times, not once; nothing written`);
   return text.replace(oldText, () => newText);
+}
+
+// `--replace-old-file` / `--replace-new-file` pairs, applied in order to one read of the
+// text, so several edits to a page land in one write or not at all.
+function replacePairs(deps: Deps, flags: Flags, text: string, what: string): string | undefined {
+  const olds = flags['replace-old-file'] ?? [];
+  const news = flags['replace-new-file'] ?? [];
+  if (olds.length !== news.length) throw new UsageError('--replace-old-file and --replace-new-file go together, one pair per edit');
+  if (!olds.length) return undefined;
+  return olds.reduce((current, oldFile, i) => replaceOnce(current, deps.read(oldFile), deps.read(news[i]), what), text);
 }
 
 type Node = { id: string; name?: string };
@@ -162,9 +173,9 @@ async function milestone(gql: Gql, projectId: string, name: string): Promise<str
 }
 
 function priority(value: string): number {
-  const mapped = PRIORITY[value.toLowerCase()];
-  if (mapped === undefined) throw new UsageError(`--priority is one of ${Object.keys(PRIORITY).join(', ')}`);
-  return mapped;
+  const key = value.toLowerCase();
+  if (!Object.hasOwn(PRIORITY, key)) throw new UsageError(`--priority is one of ${Object.keys(PRIORITY).join(', ')}`);
+  return PRIORITY[key];
 }
 
 type Relation = { type: 'blocks' | 'related' | 'duplicate'; issueId: string; relatedIssueId: string };
@@ -184,6 +195,8 @@ async function relations(gql: Gql, flags: Flags): Promise<((self: string) => Rel
   return out;
 }
 
+// Relations go last. Linear answers a relation that already exists with the existing one,
+// and a refusal here leaves the field update above written: the error says which step failed.
 async function relate(gql: Gql, self: string, pending: ((self: string) => Relation)[]): Promise<number> {
   for (const build of pending) {
     await gql('mutation($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success } }', { input: build(self) });
@@ -264,12 +277,10 @@ async function issueUpdate(deps: Deps, ref: string, flags: Flags): Promise<unkno
   const current = await issue(deps.gql, ref);
   const withProject = (await deps.gql('query($id: String!) { issue(id: $id) { project { id } } }', { id: current.id })).issue as { project: { id: string } | null } | null;
   const input = await issueInput(deps.gql, deps, flags, current.team.id, withProject?.project?.id);
-  const oldFile = one(flags, 'replace-old-file');
-  const newFile = one(flags, 'replace-new-file');
-  if ((oldFile === undefined) !== (newFile === undefined)) throw new UsageError('--replace-old-file and --replace-new-file go together');
-  if (oldFile !== undefined && newFile !== undefined) {
+  const patched = replacePairs(deps, flags, current.description ?? '', `${current.identifier} description`);
+  if (patched !== undefined) {
     if (input.description !== undefined) throw new UsageError('--description-file and --replace-*-file are two ways to write one field; give one');
-    input.description = replaceOnce(current.description ?? '', deps.read(oldFile), deps.read(newFile), `${current.identifier} description`);
+    input.description = patched;
   }
   if (flags['add-label']) input.addedLabelIds = await labels(deps.gql, flags['add-label']);
   if (flags['remove-label']) input.removedLabelIds = await labels(deps.gql, flags['remove-label']);
@@ -298,7 +309,7 @@ async function comment(deps: Deps, ref: string, flags: Flags): Promise<unknown> 
 }
 
 async function projectUpdate(deps: Deps, ref: string, flags: Flags): Promise<unknown> {
-  known(flags, ['content-file', 'replace-old-file', 'replace-new-file', 'if-updated-at']);
+  known(flags, ['content-file', 'replace-old-file', 'replace-new-file', 'if-updated-at', 'summary']);
   const current = await project(deps.gql, ref);
   // /dispatch's re-read rule: the page is written only if it has not moved since the read
   // the new text was built from.
@@ -307,16 +318,15 @@ async function projectUpdate(deps: Deps, ref: string, flags: Flags): Promise<unk
     throw new Error(`project "${current.name}" moved: updatedAt is ${current.updatedAt}, not ${expected}; nothing written`);
   }
   const contentFile = one(flags, 'content-file');
-  const oldFile = one(flags, 'replace-old-file');
-  const newFile = one(flags, 'replace-new-file');
-  let content: string;
-  if (contentFile !== undefined && oldFile === undefined && newFile === undefined) content = deps.read(contentFile);
-  else if (contentFile === undefined && oldFile !== undefined && newFile !== undefined) {
-    content = replaceOnce(current.content ?? '', deps.read(oldFile), deps.read(newFile), `project "${current.name}"`);
-  } else throw new UsageError('project update takes --content-file, or --replace-old-file with --replace-new-file');
+  const patched = replacePairs(deps, flags, current.content ?? '', `project "${current.name}"`);
+  const summary = one(flags, 'summary');
+  if (contentFile !== undefined && patched !== undefined) throw new UsageError('project update takes --content-file or --replace-*-file pairs, not both');
+  const content = contentFile !== undefined ? deps.read(contentFile) : patched;
+  if (content === undefined && summary === undefined) throw new UsageError('project update: nothing to change');
   const data = await deps.gql('mutation($id: String!, $input: ProjectUpdateInput!) { projectUpdate(id: $id, input: $input) { success project { updatedAt } } }', {
     id: current.id,
-    input: { content },
+    // `description` is Linear's name for the one-line summary under the project's title.
+    input: { ...(content !== undefined ? { content } : {}), ...(summary !== undefined ? { description: summary } : {}) },
   });
   const after = (data.projectUpdate as { project: { updatedAt: string } }).project;
   return { updated: current.name, url: current.url, updatedAt: after.updatedAt };
@@ -338,6 +348,10 @@ async function projectPost(deps: Deps, ref: string, flags: Flags): Promise<unkno
 
 export async function run(argv: string[], deps: Deps): Promise<unknown> {
   const { positional, flags } = parseArgs(argv);
+  // Stdin can be read once; a second `-` would read as empty.
+  if (Object.entries(flags).filter(([name]) => name.endsWith('-file')).flatMap(([, values]) => values).filter((v) => v === '-').length > 1) {
+    throw new UsageError('only one file may be `-` (stdin) per command');
+  }
   const [command, second, third] = positional;
   if (command === 'whoami') {
     known(flags, []);
