@@ -16,6 +16,9 @@ import {
 } from './report.ts'
 import { offDietInSpanClause, renderReport } from './render.ts'
 import { cooperInput } from './cooperDemo.testutil.ts'
+import { buildDocumentV2 } from './documentV2.ts'
+import { renderPrintV2 } from './renderPrintV2.ts'
+import { offDietUnreadNote } from './sheet1CarryV2.ts'
 
 function plain(html: string): string {
   return html
@@ -725,9 +728,9 @@ Deno.test('CUL-3119 adversarial pass 2 (QUIET) — no trial, a short events pull
   const bowl = mixMeal('2026-06-20', [part(RABBIT, 1)], { time: '18:00:00', status: 'incomplete' })
   const snap = { ...assembleReport({ ...trialInput([...dailyTrial(), bowl]), dietTrials: [] }), incompletePulls: ['events'] }
   const html = renderReport(snap)
-  assert.match(plain(html), /≥1 unknown\s*Treats & table food\s*none read from this record · mixed bowl with a food missing from the record/)
+  assert.match(plain(html), /≥1 unknown\s*Treats & table food\s*none read from this record, which was not read in full · mixed bowl with a food missing from the record/)
   assert.match(appendixC(html), /No treat or table-food feeding is listed here \(at least 1 unknown exposure above\) · [^·]+ · a floor, not a total/)
-  assert.match(appendixC(html), /No treats or table food were read from this record, which was not read in full; the unknown exposure above is not counted as one\./)
+  assert.match(appendixC(html), /No treats or table food were read from this record, which was not read in full\. That is not evidence none was fed; the unknown exposure above is not counted as one\./)
   assert.ok(!plain(html).includes('0 treat or table-food feedings'))
   assert.ok(!plain(html).includes('No treats or table food are recorded'))
   assert.match(plain(html), /At least 1 mixed bowl on Jun 20, 2026 held a food missing from the record, so what it carried is unknown \(appendix C\)\./)
@@ -817,8 +820,33 @@ Deno.test('CUL-3172 — a trial with no allowed-food list prints these counts to
   assert.equal(snap.trial!.allowedSetUnavailable, true, 'the allowed list is dark')
   assert.match(plain(short), /At least 1 treat \(at least 1 distinct\)/)
   assert.match(appendixC(short), /At least 1 treat or table-food feeding · [^·]+ · a floor, not a total/)
+  assert.match(appendixC(short), /Feedings read from this record outside the main diet in this window\. No allowed-food list is recorded/)
   const other = plain(renderReport({ ...snap, incompletePulls: ['weight_checks'] }))
   assert.ok(!/At least 1 treat/.test(other), 'weigh-ins say nothing about feedings')
+})
+
+Deno.test('CUL-3172 (QUIET) — a new treat beside a sign: "Reading the trend" counts its days at least', () => {
+  const vomit = (d: string) => ({ ...plainMeal(d, HP, '20:00:00'), id: nextId('sym'), type: 'vomit', meal: null }) as unknown as ReportEventInput
+  const signs = ['2026-06-08', '2026-06-15', '2026-06-22'].map(vomit)
+  const { whole, short } = bothPulls([...signs, treat('2026-06-10'), treat('2026-06-11'), tableFood('2026-06-12')])
+  assert.match(plain(short), /Acme Beef Chew [^;]*; logged as fed on at least 2 days in this window/)
+  assert.match(plain(short), /Ham [^;]*; logged as fed on at least 1 day in this window/)
+  assert.ok(!/logged as fed on \d/.test(plain(short)))
+  assert.match(plain(whole), /logged as fed on 2 days in this window/)
+  // Appendix C's own words over the same rows.
+  assert.match(appendixC(short), /Feedings read from this record outside the main diet — /)
+  assert.match(appendixC(short), /total more than the feedings below/)
+  assert.match(appendixC(short), /Feedings \(at least\)Dates/)
+  assert.match(appendixC(whole), /Everything fed outside the main diet — /)
+  assert.match(appendixC(whole), /FeedingsDates/)
+})
+
+Deno.test('CUL-3172 (QUIET) — v2 sheet 1 says what the v1 chart says: no week is free of off-diet food', () => {
+  const snap = assembleReport({ ...trialInput([...dailyTrial(), treat('2026-06-10')]), dietTrials: [] })
+  const short = { ...snap, incompletePulls: ['events'] }
+  assert.match(plain(offDietUnreadNote(short)), /^Part of the event record could not be read, so no week is read as free of off-diet food\.$/)
+  assert.ok(!/could not be read/.test(offDietUnreadNote(snap)))
+  assert.match(plain(renderPrintV2(buildDocumentV2(short, { owner: null, shortId: null, questions: [] }))), /so no week is read as free of off-diet food/)
 })
 
 /** The off-diet protein chart's section, up to the next one. */
@@ -847,7 +875,10 @@ Deno.test('CUL-3172 (QUIET) — no trial: under a short pull the protein chart c
 Deno.test('CUL-3172 — a trial with an allowed-food list keeps its own caption under a short pull', () => {
   const snap = assembleReport(trialInput([...dailyTrial(), plainMeal('2026-06-19', CHICKEN, '18:00:00')]))
   assert.equal(snap.trial!.allowedSetUnavailable, false)
-  const c = appendixC(renderReport({ ...snap, incompletePulls: ['events'] }))
+  const html = renderReport({ ...snap, incompletePulls: ['events'] })
+  // The chart's trial half is its own issue: pinned here so it moves on purpose, with v2's note.
+  assert.ok(!/At least|could not be read/.test(plain(proteinChart(html))))
+  const c = appendixC(html)
   assert.match(c, /[^t] 1 off-diet exposure · [^·]+ · a floor, not a total/)
   assert.ok(!/every count here is a minimum/.test(c))
 })
