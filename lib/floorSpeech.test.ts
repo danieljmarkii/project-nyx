@@ -56,7 +56,7 @@ describe('floorMaySpeak', () => {
     expect(floorMaySpeak(T0 - 1_000)).toBe(true);
   });
 
-  it('the window covers the longest floor line, a long name included, at 1 word a second', () => {
+  it('the window covers the longest floor line, a long name included, at 1.5 s a word', () => {
     // Drive the real sentence builders with a worst-case name (no name cap exists).
     const name = 'Sir Reginald Fluffington the Third';
     const line = `${raisedReadLine({
@@ -69,8 +69,8 @@ describe('floorMaySpeak', () => {
     const words = line.split(/\s+/).length;
     expect(words).toBeGreaterThan(30);
     markFloorSpoken(T0, line);
-    expect(floorMaySpeak(T0 + words * 1_000 - 1)).toBe(true);
-    expect(floorSpeakingMs(line)).toBeGreaterThanOrEqual(words * 1_000);
+    expect(floorMaySpeak(T0 + words * 1_500 - 1)).toBe(true);
+    expect(floorSpeakingMs(line)).toBeGreaterThanOrEqual(words * 1_500);
   });
 
   it('a short line still gets the 15 s floor', () => {
@@ -83,6 +83,30 @@ describe('floorMaySpeak', () => {
     // First ends at T0+15 s; the second, queued behind it, needs 15 s more.
     expect(floorMaySpeak(T0 + 29_999)).toBe(true);
     expect(floorMaySpeak(T0 + 30_000)).toBe(false);
+  });
+});
+
+describe('floorMaySpeak — the same read, and a clock before the stamp', () => {
+  it('a window opened by a read does not count against that same read', () => {
+    markFloorSpoken(T0, 'line', 'v1');
+    expect(floorMaySpeak(T0 + 1_000, 'v1')).toBe(false);
+    expect(floorMaySpeak(T0 + 1_000, 'v2')).toBe(true);
+    expect(floorMaySpeak(T0 + 1_000)).toBe(true);
+  });
+
+  it('the same read said again starts its window over; another read extends it', () => {
+    markFloorSpoken(T0, 'line', 'v1');
+    markFloorSpoken(T0 + 5_000, 'line', 'v1');
+    expect(floorMaySpeak(T0 + 5_000 + FLOOR_SPEAKING_WINDOW_MS)).toBe(false);
+    resetFloorSpeechForTests();
+    markFloorSpoken(T0, 'line', 'v1');
+    markFloorSpoken(T0 + 5_000, 'line', 'v2');
+    expect(floorMaySpeak(T0 + 5_000 + FLOOR_SPEAKING_WINDOW_MS)).toBe(true);
+  });
+
+  it('any reading before the stamp, however far, counts as inside (queue, never cut)', () => {
+    markFloorSpoken(T0, 'line');
+    expect(floorMaySpeak(T0 - 10 * FLOOR_SPEAKING_WINDOW_MS)).toBe(true);
   });
 });
 

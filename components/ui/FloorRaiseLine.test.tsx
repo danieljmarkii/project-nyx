@@ -77,3 +77,28 @@ it('on iOS the line speaks plain and opens its speaking window; on Android it op
     Platform.OS = prev;
   }
 });
+
+// CUL-3292, adversarial pass 2: the line's window is owned by its READ. Another read's line
+// inside it queues behind it; the same read raised (the phone's call today, then the server's
+// call now) keeps the plain call and cuts the quieter line it replaces.
+it('on iOS another read’s line queues behind this one; the same read raised stays plain', () => {
+  const prev = Platform.OS;
+  const plain = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+  const queued = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
+  try {
+    Platform.OS = 'ios';
+    resetFloorSpeechForTests();
+    plain.mockClear();
+    queued.mockClear();
+    const today = { ...base, self: true, tier: 'call_today' as const, device: true };
+    const view = render(<FloorRaiseLine line={today} petName="Mochi" onOpen={jest.fn()} />);
+    view.rerender(<FloorRaiseLine line={{ ...today, tier: 'call_now', device: false }} petName="Mochi" onOpen={jest.fn()} />);
+    expect(plain).toHaveBeenLastCalledWith("Mochi's read: call your vet now.");
+    expect(queued).not.toHaveBeenCalled();
+    render(<FloorRaiseLine line={{ ...base, eventId: 'v9' }} petName="Mochi" onOpen={jest.fn()} />);
+    expect(queued).toHaveBeenCalledWith("Mochi's read for the vomit at 7:02 AM is now: call your vet now.", { queue: true });
+  } finally {
+    resetFloorSpeechForTests();
+    Platform.OS = prev;
+  }
+});

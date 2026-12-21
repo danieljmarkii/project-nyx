@@ -34,7 +34,7 @@ export function FloorRaiseLine({
   const text = raisedReadLine({ petName, tier: line.tier, vomitAt: line.vomitAt, self: line.self, nowMs: Date.now() });
   const phone = line.device ? phoneWorkedOutLine(petName) : null;
   const spoken = phone ? `${text} ${phone}` : text;
-  useLiveRegionAnnouncement(spoken, `${line.eventId}:${line.tier}:${line.device ? 'device' : 'server'}`, { floor: true });
+  useLiveRegionAnnouncement(spoken, `${line.eventId}:${line.tier}:${line.device ? 'device' : 'server'}`, { floor: line.eventId });
   return (
     <View accessibilityLiveRegion="polite">
       <TouchableOpacity

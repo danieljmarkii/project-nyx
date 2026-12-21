@@ -5,7 +5,7 @@
 import { renderHook } from '@testing-library/react-native';
 import { AccessibilityInfo, Platform } from 'react-native';
 import { useLiveRegionAnnouncement } from './useLiveRegionAnnouncement';
-import { FLOOR_SPEAKING_WINDOW_MS, floorMaySpeak, resetFloorSpeechForTests } from '../lib/floorSpeech';
+import { floorMaySpeak, floorSpeakingMs, resetFloorSpeechForTests } from '../lib/floorSpeech';
 
 function onPlatform(os: 'ios' | 'android', body: (announce: jest.SpyInstance) => void) {
   const prev = Platform.OS;
@@ -181,7 +181,8 @@ describe('useLiveRegionAnnouncement — after a floor line (CUL-3292)', () => {
       Platform.OS = prev;
     }
   }
-  const floorLine = ({ message, id }: FProps) => useLiveRegionAnnouncement(message, id, { floor: true });
+  // The read's id doubles as the key here: one floor line per read, as FloorRaiseLine keys it.
+  const floorLine = ({ message, id }: FProps) => useLiveRegionAnnouncement(message, id, { floor: id ?? 'v1' });
   // A second card with no floor line of its own: no options at all, today's exact call site.
   const plainCard = ({ message, id }: FProps) => useLiveRegionAnnouncement(message, id);
 
@@ -230,7 +231,7 @@ describe('useLiveRegionAnnouncement — after a floor line (CUL-3292)', () => {
   it('a card summary posted after the window is plain', () => {
     withBoth('ios', (plain, queued) => {
       renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
-      now = T0 + FLOOR_SPEAKING_WINDOW_MS;
+      now = T0 + floorSpeakingMs(FLOOR);
       renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
       expect(plain).toHaveBeenCalledWith('Lethargy logged');
       expect(queued).not.toHaveBeenCalled();
@@ -255,6 +256,24 @@ describe('useLiveRegionAnnouncement — after a floor line (CUL-3292)', () => {
       now = T0 + 60_000;
       renderHook(floorLine, { initialProps: { message: 'Third line', id: 'v3' } });
       expect(plain).toHaveBeenLastCalledWith('Third line');
+    });
+  });
+
+  it('the SAME read raised inside its own window (call today → call now) keeps the plain call', () => {
+    // Adversarial pass 2: queueing here would hold the louder line behind the quieter one
+    // it replaces, and behind anything queued after it.
+    withBoth('ios', (plain, queued) => {
+      const view = renderHook(floorLine, { initialProps: { message: "Mochi's read: call your vet today.", id: 'v1' } });
+      now = T0 + 3_000;
+      renderHook(plainCard, { initialProps: { message: 'Something new in the Signal', id: 'a' } });
+      now = T0 + 4_000;
+      view.rerender({ message: "Mochi's read: call your vet now.", id: 'v1' });
+      expect(plain).toHaveBeenLastCalledWith("Mochi's read: call your vet now.");
+      expect(queued).not.toHaveBeenCalledWith("Mochi's read: call your vet now.", { queue: true });
+      // …and it re-opens the window: what follows still queues behind it.
+      now = T0 + 6_000;
+      renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
+      expect(queued).toHaveBeenLastCalledWith('Lethargy logged', { queue: true });
     });
   });
 

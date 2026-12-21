@@ -9,17 +9,22 @@ import { AccessibilityInfo, Platform } from 'react-native';
 // the moment it is posted here, and every later announcement asks this module whether one may
 // still be speaking: if so it is posted queued behind it, otherwise exactly as before.
 //
-// THE WINDOW. How long the line takes to say, at 1 word a second, never under 15 s. The
+// THE WINDOW. How long the line takes to say, at 1.5 s a word, never under 15 s. The
 // longest floor line with a short name is about 27 words ("Biscuit's read for the vomit at Oct
 // 22, 1:30 AM is now: call your vet today. Worked out on this phone. It's saved when
-// Biscuit's record syncs."); a long name takes it past 35 (adversarial pass 1). One word a
-// second is half a slow VoiceOver rate (~120 words a minute). It errs long on purpose: a
+// Biscuit's record syncs."); a long name takes it past 35 (adversarial pass 1). 1.5 s a word
+// is a third of a slow VoiceOver rate (~120 words a minute), and pays for a date or a clock
+// time spoken as more words than it has tokens (pass 2). It errs long on purpose: a
 // queued line still speaks at once when nothing is speaking, so a window too long costs
 // nothing, and one too short cuts the safety line.
 //
-// A SECOND FLOOR LINE inside the window (another pet, another raise) queues too, behind the
-// first, and the window then runs to the end of both. Outside any window a floor line keeps
-// the plain, interrupting call, so it still cuts a card summary spoken before it (CUL-3288).
+// A SECOND FLOOR LINE for a DIFFERENT read inside the window (another pet, another vomit)
+// queues behind the first, and the window then runs to the end of both. The SAME read said
+// again (the phone's call today raised by the server to call now) keeps the plain call: it
+// replaces what is speaking, so cutting that loses nothing, and queueing would delay the
+// louder line behind the quieter one it replaces (adversarial pass 2). Outside any window a
+// floor line keeps the plain, interrupting call, so it still cuts a card summary spoken
+// before it (CUL-3288).
 //
 // iOS only. Android's live regions are polite and already queue; this changes nothing there.
 
@@ -32,10 +37,11 @@ export const FLOOR_SPEAKING_WINDOW_MS = 15_000;
 export function speechClockMs(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
 }
-export const FLOOR_MS_PER_WORD = 1_000;
+export const FLOOR_MS_PER_WORD = 1_500;
 
 let floorSpokenAt: number | null = null;
 let floorWindowMs = 0;
+let floorReadId: string | null = null;
 
 /** How long a floor line may take to say. */
 export function floorSpeakingMs(message: string): number {
@@ -44,18 +50,23 @@ export function floorSpeakingMs(message: string): number {
 }
 
 /** May a floor line still be speaking? A reading before the stamp counts as inside the window
- *  (the loud side: a queue, never a cut), should the fallback wall clock step back. */
-export function floorMaySpeak(nowMs: number = speechClockMs()): boolean {
+ *  (the loud side: a queue, never a cut), should the fallback wall clock step back. With
+ *  `exceptRead`, a window opened by that same read does not count: it is being replaced. */
+export function floorMaySpeak(nowMs: number = speechClockMs(), exceptRead?: string): boolean {
   if (floorSpokenAt === null) return false;
-  return Math.abs(nowMs - floorSpokenAt) < floorWindowMs;
+  if (exceptRead !== undefined && exceptRead === floorReadId) return false;
+  return nowMs < floorSpokenAt || nowMs - floorSpokenAt < floorWindowMs;
 }
 
-/** The floor line `message` was just posted to VoiceOver. If another may still be speaking,
- *  this one was queued behind it, so the window runs to the end of both. */
-export function markFloorSpoken(nowMs: number = speechClockMs(), message = ''): void {
-  const ahead = floorMaySpeak(nowMs) && floorSpokenAt !== null ? Math.max(0, floorSpokenAt + floorWindowMs - nowMs) : 0;
+/** The floor line `message`, for the read `readId`, was just posted to VoiceOver. If another
+ *  read's line may still be speaking, this one was queued behind it, so the window runs to
+ *  the end of both; the same read said again replaced itself, so its window starts over. */
+export function markFloorSpoken(nowMs: number = speechClockMs(), message = '', readId: string | null = null): void {
+  const behind = floorSpokenAt !== null && floorMaySpeak(nowMs, readId ?? undefined);
+  const ahead = behind && floorSpokenAt !== null ? Math.max(0, floorSpokenAt + floorWindowMs - nowMs) : 0;
   floorSpokenAt = nowMs;
   floorWindowMs = ahead + floorSpeakingMs(message);
+  floorReadId = readId;
 }
 
 /**
@@ -78,4 +89,5 @@ export function announceAfterFloor(message: string): void {
 export function resetFloorSpeechForTests(): void {
   floorSpokenAt = null;
   floorWindowMs = 0;
+  floorReadId = null;
 }
