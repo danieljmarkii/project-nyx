@@ -74,8 +74,10 @@ export function namedReviews(plan: string | null): Review[] {
 }
 
 // ---- the files a plan names ------------------------------------------------------------
-const FILE_TOKEN = /[\w@.[\]()$+-]*(?:\/[\w@.[\]()$+-]+)*\.(?:tsx?|jsx?|mjs|json|md|sql|sh|ya?ml|html|txt|toml|patch)\b/g;
-const ROOTS = /^(app|components|constants|hooks|lib|store|supabase|widgets|scripts|guards|docs|\.claude|\.github|patches|e2e)\//;
+const FILE_TOKEN = /[\w@.[\]()$+-]*(?:\/[\w@.[\]()$+-]+)*\.(?:tsx?|jsx?|mjs|json|md|sql|sh|ya?ml|html|txt|toml|patch|swift|podspec|m|h|kt|gradle|plist)\b/g;
+// A native module or config plugin lives under modules/ or plugins/ (CUL-3284): a path there
+// is from the root, so it names that file alone and never a same-named file elsewhere.
+const ROOTS = /^(app|components|constants|hooks|lib|store|supabase|widgets|scripts|guards|docs|modules|plugins|\.claude|\.github|patches|e2e)\//;
 const UNTOUCHED = /\b(nothing in|untouched|not touched|not edited|no change to|no edit to|neither file|is not edited|stays? as (it is|is)|not changed|out of scope|stays? out|do not touch|don't touch|left alone|will not edit|won't edit|needs no change|outside my lane|not in this row|not this row's)\b|\bOptions?:/i;
 const base = (f: string) => f.slice(f.lastIndexOf('/') + 1);
 const dir = (f: string) => f.slice(0, f.lastIndexOf('/') + 1);
