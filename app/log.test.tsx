@@ -879,7 +879,9 @@ describe('/log — Log it now: the held link goes on the new log (CUL-3247)', ()
 
   // CUL-3256 — the link lands on the log while its named card and Undo are up, so the
   // Undo names it, as Remove would, and removes nothing before the answer.
-  it('the card’s Undo names the link that landed on the log, and asks first', async () => {
+  // CUL-3264 (PM ruling (b), 2026-12-21): a link is recreatable, so a link-only log keeps
+  // the one-tap Undo and the Removed line names the link instead of a confirm asking first.
+  it('the card’s Undo takes the link that landed on the log on one tap, and the Removed line names it', async () => {
     holdLogItNow({ petId: 'p1', address: DRIVE });
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     try {
@@ -888,10 +890,9 @@ describe('/log — Log it now: the held link goes on the new log (CUL-3247)', ()
       await waitFor(() => expect(useMomentStore.getState().visible).toBe(true));
       expect(mockAddEventLink).toHaveBeenCalledWith({ eventId: 'ev-1', address: DRIVE });
       await act(async () => { fireEvent.press(tree.getByLabelText('Undo — remove this log')); });
-      expect(alert).toHaveBeenCalledTimes(1);
-      expect(alert.mock.calls[0][0]).toBe('Remove this vomit?');
-      expect(alert.mock.calls[0][1]).toBe('Its link goes with it.');
-      expect(mockReverse).not.toHaveBeenCalled();
+      expect(alert).not.toHaveBeenCalled();
+      expect(mockReverse).toHaveBeenCalledTimes(1);
+      tree.getByText(/\. Its link went with it\.$/);
     } finally {
       alert.mockRestore();
       act(() => { useMomentStore.getState().hide(); });
