@@ -91,6 +91,7 @@ import {
   engineCountedAtLine,
   isCountedFinding,
   signalCountsOf,
+  statedCounts,
   type CountedFinding,
   type SignalCounts,
 } from './signalCounts';
@@ -893,7 +894,8 @@ export function buildSignalScreenModel(input: SignalScreenInput): SignalScreenMo
     : split;
   const inWeeks = episodesInWeeks(input.episodes, weekly, input.today);
   // GC-4 (CUL-1217): a frequency claim's title and sentence are the chart's own numbers, read
-  // off the bars just built, so the two cannot disagree. Every other type keeps the server's.
+  // off the bars just built, so the two cannot disagree, but for a chronicity's weeks where the
+  // engine counted more (`statedCounts`). Every other type keeps the server's.
   // Escalate-only (`countsMayCompose`): the chart's numbers speak only where none is lower than
   // the engine's and no masking span touches their windows; otherwise the engine's sentence
   // stands, dated, and the line under it says the bars count the record as it is now.
@@ -906,7 +908,7 @@ export function buildSignalScreenModel(input: SignalScreenInput): SignalScreenMo
       maskTouched: touches(input.masking, composedWindowStart(counted, weekly), input.today),
       elapsedDays: input.generatedOn ? Math.max(0, indexOf(input.today) - indexOf(input.generatedOn)) : 0,
     })
-      ? { finding: counted, counts }
+      ? { finding: counted, counts: statedCounts(counted, counts) }
       : null;
   const scriptMasking = scriptMaskingOf(input);
   const priorStated = composed ? countedPriorStated(composed.finding, composed.counts, lineWithheld != null) : true;

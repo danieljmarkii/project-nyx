@@ -499,6 +499,13 @@ describe('materialChange — the per-type table, walked as a property', () => {
     expect(materialChange(foldFingerprint(chronicity), foldFingerprint(next))).toBe('new_episode');
   });
 
+  it('CUL-3200: `episodeWeeks` rising alone (today moved, nothing was logged) never says "new episode"', () => {
+    const before = { ...chronicity, episodeWeeks: 6 };
+    expect(materialChange(foldFingerprint(before), foldFingerprint({ ...before, episodeWeeks: 7 }))).toBeNull();
+    // The upgrade itself (a stored fold from before the field) re-opens nothing either.
+    expect(materialChange(foldFingerprint(chronicity), foldFingerprint(before))).toBeNull();
+  });
+
   it('the saturated course (adversarial pass, 2026-09-04): a pet vomiting daily moves NO engine field — the record’s witness re-opens the fold', () => {
     // 56 episodes in a 56-day window at one a day: episodeCount at the window's capacity,
     // activeWeeks at its ceiling, daysSinceLastEpisode floored at 0, tier pinned firm. Ten new

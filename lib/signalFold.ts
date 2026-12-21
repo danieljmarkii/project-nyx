@@ -208,6 +208,8 @@ const timingReason = (_field: string, kind: MaterialKind): BackBecauseReason =>
 
 export const MATERIAL_FIELDS: Record<InsightType, MaterialSpec> = {
   symptom_chronicity: {
+    // `activeWeeks`, not the printed `episodeWeeks` (CUL-3200): that one is read on today's grid,
+    // so it can rise with no new episode, and the card would come back saying there was one.
     increaseOnly: ['episodeCount', 'activeWeeks'],
     // A newer episode — catches the net-zero day when a new episode lands as an old one
     // ages out of the window.

@@ -1194,6 +1194,25 @@ describe('symptom-chronicity (⑦, B-182) — client copy', () => {
     expect(s).toContain('across 6 of the last 8 weeks');
   });
 
+  it('CUL-3200: every line says the weeks a reader counts, never the floor’s lower measure', () => {
+    const f = chronicity({ episodeCount: 11, activeWeeks: 5, episodeWeeks: 8, windowDays: 56 });
+    const howOften = (x: typeof f) => phoneScript(x, 'Nyx', false, null, null)?.find((r) => r.label === 'How often')?.value;
+    expect(sampleLine(f)).toBe('11 episodes across 8 of the last 8 weeks');
+    expect(evidenceText(f, 'Nyx')).toContain('across 8 of the last 8 weeks');
+    expect(howOften(f)).toBe('11 episodes across 8 of 8 weeks');
+    const floor = { ...f, countIsFloor: true as const };
+    expect(evidenceText(floor, 'Nyx')).toContain('across at least 8 of the last 8 weeks');
+    expect(howOften(floor)).toBe('at least 11 episodes across at least 8 of 8 weeks');
+  });
+
+  it('CUL-3200: a card cached before the field reads exactly as it did', () => {
+    const f = chronicity({ episodeCount: 11, activeWeeks: 5, windowDays: 56 });
+    expect(f.episodeWeeks).toBeUndefined();
+    expect(sampleLine(f)).toBe('11 episodes across 5 of the last 8 weeks');
+    expect(evidenceText(f, 'Nyx')).toContain('across 5 of the last 8 weeks');
+    expect(phoneScript(f, 'Nyx', false, null, null)).toContainEqual({ label: 'How often', value: '11 episodes across 5 of 8 weeks' });
+  });
+
   it('evidenceText names the onset month, duration, recurrence + ongoing recency, points to the vet (firm)', () => {
     const s = evidenceText(
       chronicity({

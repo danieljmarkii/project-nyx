@@ -191,6 +191,12 @@ describe('signalTitle — names the finding’s claim (D2, CUL-1270)', () => {
     expect(signalTitle(all[3], null)).toBe('Vomiting soon after meals');
   });
 
+  it('CUL-3200: the recurrence title says the reader’s week count, the number the engine’s sentence says', () => {
+    const f = everyType('vomit').find((x) => x.type === 'symptom_chronicity') as SymptomChronicityFinding;
+    expect(signalTitle({ ...f, activeWeeks: 5, episodeWeeks: 8 }, null)).toBe('Vomiting in 8 of the last 8 weeks');
+    expect(signalTitle({ ...f, activeWeeks: 5 }, null)).toBe('Vomiting in 5 of the last 8 weeks');
+  });
+
   it('the two vomiting findings that read as twins no longer share a title', () => {
     const [chronicity, , , postprandial] = everyType('vomit');
     expect(signalTitle(chronicity, null)).not.toBe(signalTitle(postprandial, null));

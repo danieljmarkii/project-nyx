@@ -98,6 +98,15 @@ export function symptomWord(symptomType: SignalSymptomType): string {
   return SYMPTOM_LABEL[symptomType] ?? String(symptomType).replace(/_/g, ' ');
 }
 
+/** The N of every "N of the last 8 weeks" said from the engine's payload (CUL-3200): the weeks a
+ *  reader counts, falling back to the number a card cached before the field always printed.
+ *  Never `activeWeeks` directly: that is the floor's measure, and it reads a steady
+ *  every-5-or-6-day course as 5 weeks of 8. The server's sentence uses the same rule
+ *  (templateChronicity, CUL-1799), so the two never name different numbers. */
+export function chronicityWeeks(finding: SymptomChronicityFinding): number {
+  return finding.episodeWeeks ?? finding.activeWeeks;
+}
+
 // Owner-facing noun for a per-incident red-flag card, by family (B-340 vomit / B-364 stool). NOT
 // SYMPTOM_LABEL: stool reads the NEUTRAL "stool", never "loose stool" — blood is a red flag in a
 // FORMED stool too, so the card must not assert a consistency it didn't measure. Mirrors
@@ -652,7 +661,7 @@ export function sampleLine(finding: SignalFinding): string {
     // The honest denominator (§4.1): episodes across the ACTIVE weeks over the lookback —
     // never an implied continuity the data can't support ("6 of the last 8 weeks", not
     // "8 weeks"). Phrasing kept identical to the evidence + server template denominator.
-    return `${count(finding.episodeCount, 'episode', 'episodes')} across ${finding.activeWeeks} of the last ${Math.round(finding.windowDays / 7)} weeks`;
+    return `${count(finding.episodeCount, 'episode', 'episodes')} across ${chronicityWeeks(finding)} of the last ${Math.round(finding.windowDays / 7)} weeks`;
   }
   if (finding.type === 'postprandial_timing') {
     // The honest denominator: rapid over the episodes we could TIME, never the raw total.
@@ -1092,11 +1101,11 @@ export function evidenceText(
     const lead =
       finding.countIsFloor === true
         ? `We've logged at least ${count(finding.episodeCount, 'episode', 'episodes')} of ${symptom} for ${petName} ` +
-          `across at least ${finding.activeWeeks} of the last ${weeks} weeks, the most recent ` +
+          `across at least ${chronicityWeeks(finding)} of the last ${weeks} weeks, the most recent ` +
           `${recencyPhrase(finding.daysSinceLastEpisode)}. Part of ${petName}'s record didn't load, so the real numbers ` +
           `may be higher. A symptom that keeps recurring over weeks is worth ${vetAsk}`
         : `Since ${onsetMonth(finding.firstOnsetIso)}, we've logged ${count(finding.episodeCount, 'episode', 'episodes')} of ` +
-          `${symptom} for ${petName} across ${finding.activeWeeks} of the last ${weeks} weeks, the most recent ` +
+          `${symptom} for ${petName} across ${chronicityWeeks(finding)} of the last ${weeks} weeks, the most recent ` +
           `${recencyPhrase(finding.daysSinceLastEpisode)}. A symptom that keeps recurring over weeks is worth ${vetAsk}`;
     // §9 adjacency (CUL-676). The card face carries the server-composed sentence, but the
     // EXPAND is composed here — so without this the disclosure vanished exactly where an
@@ -2574,7 +2583,7 @@ function phoneScriptFacts(
       ...(firstLogged ? [{ label: 'First logged', value: firstLogged }] : []),
       {
         label: 'How often',
-        value: `${atLeast}${count(finding.episodeCount, 'episode', 'episodes')} across ${atLeast}${finding.activeWeeks} of ${weeks} weeks`,
+        value: `${atLeast}${count(finding.episodeCount, 'episode', 'episodes')} across ${atLeast}${chronicityWeeks(finding)} of ${weeks} weeks`,
       },
       // v1.1-b (CUL-787): the counted halves as ONE two-sided row, only when the cache carries
       // them (an old cache renders the pre-v1.1-b script). Sits between the total and the
@@ -3270,7 +3279,7 @@ function stripCount(finding: SignalFinding, ctx: StripContext, spoken: boolean):
     case 'symptom_chronicity':
       // Dr. Chen's own strip form: the face's "14 episodes across 5 of the last 8 weeks" said
       // in fewer words, plus the date of the last episode from the record.
-      return `${count(finding.episodeCount, 'episode', 'episodes')}, ${finding.activeWeeks} of ${Math.round(finding.windowDays / 7)} weeks${suffix(lastLocal)}`;
+      return `${count(finding.episodeCount, 'episode', 'episodes')}, ${chronicityWeeks(finding)} of ${Math.round(finding.windowDays / 7)} weeks${suffix(lastLocal)}`;
     case 'symptom_worsening': {
       // The axis that rose (the sample line's rule): days for more_days, episodes otherwise —
       // bare numbers, the noun is the name line. A zero-prior (`New`) worsening drops the

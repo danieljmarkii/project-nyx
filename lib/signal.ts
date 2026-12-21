@@ -374,7 +374,12 @@ export interface SymptomChronicityFinding {
   symptomType: SignalSymptomType;
   episodeCount: number;
   spanDays: number;
+  /** The engine's FLOOR measure (greedy 7-day packing). It can read lower than the weeks a reader
+   *  counts, so copy prints a week count only through `chronicityWeeks` (lib/signalCopy.ts). */
   activeWeeks: number;
+  /** CUL-1799 — the week count the sentence says, never below `activeWeeks`. Optional because
+   *  findings cached before that engine version lack it. Mirrors detection.ts. */
+  episodeWeeks?: number;
   symptomDays: number;
   daysSinceLastEpisode: number;
   firstOnsetIso: string;
