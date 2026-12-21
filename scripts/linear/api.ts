@@ -1,0 +1,364 @@
+// Linear writes without the claude.ai connector (CUL-2909). Pure: the caller hands in the
+// transport and the file reads, so every command replays in a test with no network.
+//
+// WHY. A connector tool's "Always allow" lives on claude.ai, outranks every repo allow
+// rule (`decision_reason_rule_source: mcpServerPolicy`) and reverted five times between
+// 2026-11-25 and 2026-12-19; no session can read or reset it, and a dispatched child on
+// that prompt sits until the PM finds it. A shell command is governed by the repo's own
+// allow list, which has never reverted. So the writes go here; reads stay on the connector,
+// where Auto mode never asks.
+//
+// Every lookup runs before the first mutation: a misspelt state or label fails the command
+// with nothing written, so a half-applied update is only ever a network fault mid-run.
+
+export type Gql = (query: string, variables: Record<string, unknown>) => Promise<Record<string, unknown>>;
+
+export type Deps = {
+  gql: Gql;
+  read: (path: string) => string; // `-` is stdin
+};
+
+export class UsageError extends Error {}
+
+const TEAM_KEY = 'CUL';
+const PRIORITY: Record<string, number> = { none: 0, urgent: 1, high: 2, medium: 3, low: 4 };
+const HEALTH = ['onTrack', 'atRisk', 'offTrack'];
+const RELATION_FLAGS = ['blocks', 'blocked-by', 'related', 'duplicate-of'] as const;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const USAGE = `Linear writes for sessions (CUL-2909). Reads stay on the connector.
+
+  whoami
+  issue get <CUL-NNN>
+  issue create --title <t> [--description-file <f>] [--state <name>] [--priority urgent|high|medium|low|none]
+               [--label <name>]... [--project <name>] [--milestone <name>] [--parent <CUL-NNN>]
+               [--blocks <CUL-NNN>]... [--blocked-by <CUL-NNN>]... [--related <CUL-NNN>]...
+  issue update <CUL-NNN> [--title <t>] [--description-file <f>] [--replace-old-file <f> --replace-new-file <f>]
+               [--state <name>] [--priority <p>] [--add-label <name>]... [--remove-label <name>]...
+               [--project <name>|none] [--milestone <name>|none] [--parent <CUL-NNN>|none]
+               [--blocks <CUL-NNN>]... [--blocked-by <CUL-NNN>]... [--related <CUL-NNN>]... [--duplicate-of <CUL-NNN>]
+               [--unrelate <CUL-NNN>]...   (removes every relation between the two, either direction)
+  comment <CUL-NNN> --body-file <f> [--reply-to <comment id>]
+  comment-delete <comment id>
+  project update <name|id> (--content-file <f> | --replace-old-file <f> --replace-new-file <f>) [--if-updated-at <ISO>]
+  project post <name|id> --body-file <f> [--health onTrack|atRisk|offTrack]
+
+A file of \`-\` reads stdin. Every command prints one JSON line.`;
+
+type Flags = Record<string, string[]>;
+
+// `--flag value` pairs after the positionals. Every flag takes exactly one value, so a
+// body that begins with `--` cannot be mistaken for a flag: bodies only arrive by file.
+export function parseArgs(argv: string[]): { positional: string[]; flags: Flags } {
+  const positional: string[] = [];
+  const flags: Flags = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (!arg.startsWith('--')) {
+      positional.push(arg);
+      continue;
+    }
+    const value = argv[i + 1];
+    if (value === undefined) throw new UsageError(`${arg} needs a value`);
+    (flags[arg.slice(2)] ??= []).push(value);
+    i += 1;
+  }
+  return { positional, flags };
+}
+
+function one(flags: Flags, name: string): string | undefined {
+  const values = flags[name];
+  if (!values) return undefined;
+  if (values.length > 1) throw new UsageError(`--${name} given ${values.length} times; it takes one value`);
+  return values[0];
+}
+
+function known(flags: Flags, allowed: string[]): void {
+  const stray = Object.keys(flags).filter((f) => !allowed.includes(f));
+  if (stray.length) throw new UsageError(`unknown flag${stray.length > 1 ? 's' : ''}: ${stray.map((f) => `--${f}`).join(', ')}`);
+}
+
+function need<T>(value: T | undefined, what: string): T {
+  if (value === undefined || value === '') throw new UsageError(`${what} is required`);
+  return value;
+}
+
+// The text must sit in the page exactly once: zero means the page moved since it was read,
+// two means the edit is ambiguous. Either way nothing is written.
+export function replaceOnce(text: string, oldText: string, newText: string, what: string): string {
+  if (!oldText) throw new UsageError(`${what}: the text to replace is empty`);
+  const count = text.split(oldText).length - 1;
+  if (count !== 1) throw new Error(`${what}: the text to replace occurs ${count} times, not once; nothing written`);
+  return text.replace(oldText, () => newText);
+}
+
+type Node = { id: string; name?: string };
+type Issue = { id: string; identifier: string; url: string; description: string | null; team: { id: string } };
+type Project = { id: string; name: string; url: string; content: string | null; updatedAt: string };
+
+function nodes(data: Record<string, unknown>, key: string): Node[] {
+  const field = data[key] as { nodes?: Node[] } | undefined;
+  return field?.nodes ?? [];
+}
+
+const ISSUE_FIELDS = 'id identifier title url description team { id } state { name } labels { nodes { id name } }';
+
+async function issue(gql: Gql, id: string): Promise<Issue> {
+  const data = await gql(`query($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} } }`, { id });
+  const found = data.issue as Issue | null | undefined;
+  if (!found) throw new Error(`no issue ${id}`);
+  return found;
+}
+
+async function team(gql: Gql): Promise<string> {
+  const data = await gql('query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id } } }', { key: TEAM_KEY });
+  const [found] = nodes(data, 'teams');
+  if (!found) throw new Error(`no team ${TEAM_KEY}`);
+  return found.id;
+}
+
+async function state(gql: Gql, teamId: string, name: string): Promise<string> {
+  const data = await gql(
+    'query($team: ID!, $name: String!) { workflowStates(filter: { team: { id: { eq: $team } }, name: { eqIgnoreCase: $name } }) { nodes { id name } } }',
+    { team: teamId, name },
+  );
+  const [found] = nodes(data, 'workflowStates');
+  if (!found) throw new Error(`no state "${name}" on team ${TEAM_KEY}`);
+  return found.id;
+}
+
+async function labels(gql: Gql, names: string[]): Promise<string[]> {
+  const ids: string[] = [];
+  for (const name of names) {
+    const data = await gql('query($name: String!) { issueLabels(filter: { name: { eqIgnoreCase: $name } }) { nodes { id name } } }', { name });
+    const found = nodes(data, 'issueLabels');
+    // Two labels of one name (a team's and the workspace's) would make the write a guess.
+    if (found.length !== 1) throw new Error(`label "${name}" matches ${found.length} labels, not one; nothing written`);
+    ids.push(found[0].id);
+  }
+  return ids;
+}
+
+const PROJECT_FIELDS = 'id name url content updatedAt';
+
+async function project(gql: Gql, ref: string): Promise<Project> {
+  if (UUID.test(ref)) {
+    const data = await gql(`query($id: String!) { project(id: $id) { ${PROJECT_FIELDS} } }`, { id: ref });
+    if (!data.project) throw new Error(`no project ${ref}`);
+    return data.project as Project;
+  }
+  const data = await gql(`query($name: String!) { projects(filter: { name: { eqIgnoreCase: $name } }) { nodes { ${PROJECT_FIELDS} } } }`, { name: ref });
+  const found = nodes(data, 'projects') as unknown as Project[];
+  if (found.length !== 1) throw new Error(`project "${ref}" matches ${found.length} projects, not one; nothing written`);
+  return found[0];
+}
+
+async function milestone(gql: Gql, projectId: string, name: string): Promise<string> {
+  const data = await gql('query($id: String!) { project(id: $id) { projectMilestones { nodes { id name } } } }', { id: projectId });
+  const all = nodes((data.project ?? {}) as Record<string, unknown>, 'projectMilestones');
+  const found = all.filter((m) => m.name?.toLowerCase() === name.toLowerCase());
+  if (found.length !== 1) throw new Error(`milestone "${name}" matches ${found.length} milestones in that project, not one; nothing written`);
+  return found[0].id;
+}
+
+function priority(value: string): number {
+  const mapped = PRIORITY[value.toLowerCase()];
+  if (mapped === undefined) throw new UsageError(`--priority is one of ${Object.keys(PRIORITY).join(', ')}`);
+  return mapped;
+}
+
+type Relation = { type: 'blocks' | 'related' | 'duplicate'; issueId: string; relatedIssueId: string };
+
+// Resolved before any write. `self` is null on a create, filled in once the issue exists.
+async function relations(gql: Gql, flags: Flags): Promise<((self: string) => Relation)[]> {
+  const out: ((self: string) => Relation)[] = [];
+  for (const flag of RELATION_FLAGS) {
+    for (const ref of flags[flag] ?? []) {
+      const other = (await issue(gql, ref)).id;
+      if (flag === 'blocks') out.push((self) => ({ type: 'blocks', issueId: self, relatedIssueId: other }));
+      else if (flag === 'blocked-by') out.push((self) => ({ type: 'blocks', issueId: other, relatedIssueId: self }));
+      else if (flag === 'related') out.push((self) => ({ type: 'related', issueId: self, relatedIssueId: other }));
+      else out.push((self) => ({ type: 'duplicate', issueId: self, relatedIssueId: other }));
+    }
+  }
+  return out;
+}
+
+async function relate(gql: Gql, self: string, pending: ((self: string) => Relation)[]): Promise<number> {
+  for (const build of pending) {
+    await gql('mutation($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success } }', { input: build(self) });
+  }
+  return pending.length;
+}
+
+// Every relation between two issues, whichever side holds it. None is an error: the caller
+// believed a gate existed, and a silent no-op would leave that belief standing.
+async function relationIds(gql: Gql, self: Issue, flags: Flags): Promise<string[]> {
+  const refs = flags.unrelate ?? [];
+  if (!refs.length) return [];
+  const data = await gql(
+    'query($id: String!) { issue(id: $id) { relations { nodes { id relatedIssue { id } } } inverseRelations { nodes { id issue { id } } } } }',
+    { id: self.id },
+  );
+  const held = (data.issue ?? {}) as Record<string, unknown>;
+  const pairs = [
+    ...(nodes(held, 'relations') as unknown as { id: string; relatedIssue: { id: string } }[]).map((r) => ({ id: r.id, other: r.relatedIssue.id })),
+    ...(nodes(held, 'inverseRelations') as unknown as { id: string; issue: { id: string } }[]).map((r) => ({ id: r.id, other: r.issue.id })),
+  ];
+  const ids: string[] = [];
+  for (const ref of refs) {
+    const other = (await issue(gql, ref)).id;
+    const found = pairs.filter((p) => p.other === other).map((p) => p.id);
+    if (!found.length) throw new Error(`no relation between ${self.identifier} and ${ref}; nothing written`);
+    ids.push(...found);
+  }
+  return ids;
+}
+
+// The fields `issue create` and `issue update` share. `none` clears a project, milestone or parent.
+async function issueInput(gql: Gql, deps: Deps, flags: Flags, teamId: string, currentProject?: string): Promise<Record<string, unknown>> {
+  const input: Record<string, unknown> = {};
+  const title = one(flags, 'title');
+  if (title !== undefined) input.title = title;
+  const descriptionFile = one(flags, 'description-file');
+  if (descriptionFile !== undefined) input.description = deps.read(descriptionFile);
+  const stateName = one(flags, 'state');
+  if (stateName !== undefined) input.stateId = await state(gql, teamId, stateName);
+  const priorityName = one(flags, 'priority');
+  if (priorityName !== undefined) input.priority = priority(priorityName);
+  let projectId = currentProject;
+  const projectRef = one(flags, 'project');
+  if (projectRef !== undefined) {
+    projectId = projectRef === 'none' ? undefined : (await project(gql, projectRef)).id;
+    input.projectId = projectId ?? null;
+  }
+  const milestoneName = one(flags, 'milestone');
+  if (milestoneName !== undefined) {
+    if (milestoneName === 'none') input.projectMilestoneId = null;
+    else input.projectMilestoneId = await milestone(gql, need(projectId, 'a project (--project, or the issue\'s own) for --milestone'), milestoneName);
+  }
+  const parent = one(flags, 'parent');
+  if (parent !== undefined) input.parentId = parent === 'none' ? null : (await issue(gql, parent)).id;
+  return input;
+}
+
+const SHARED = ['title', 'description-file', 'state', 'priority', 'project', 'milestone', 'parent', 'blocks', 'blocked-by', 'related'];
+
+async function issueCreate(deps: Deps, flags: Flags): Promise<unknown> {
+  known(flags, [...SHARED, 'label']);
+  need(one(flags, 'title'), '--title');
+  const teamId = await team(deps.gql);
+  const input = await issueInput(deps.gql, deps, flags, teamId);
+  if (flags.label) input.labelIds = await labels(deps.gql, flags.label);
+  const pending = await relations(deps.gql, flags);
+  const data = await deps.gql('mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier url } } }', {
+    input: { ...input, teamId },
+  });
+  const created = (data.issueCreate as { issue: { id: string; identifier: string; url: string } }).issue;
+  const related = await relate(deps.gql, created.id, pending);
+  return { created: created.identifier, url: created.url, id: created.id, relations: related };
+}
+
+async function issueUpdate(deps: Deps, ref: string, flags: Flags): Promise<unknown> {
+  known(flags, [...SHARED, 'duplicate-of', 'unrelate', 'add-label', 'remove-label', 'replace-old-file', 'replace-new-file']);
+  const current = await issue(deps.gql, ref);
+  const withProject = (await deps.gql('query($id: String!) { issue(id: $id) { project { id } } }', { id: current.id })).issue as { project: { id: string } | null } | null;
+  const input = await issueInput(deps.gql, deps, flags, current.team.id, withProject?.project?.id);
+  const oldFile = one(flags, 'replace-old-file');
+  const newFile = one(flags, 'replace-new-file');
+  if ((oldFile === undefined) !== (newFile === undefined)) throw new UsageError('--replace-old-file and --replace-new-file go together');
+  if (oldFile !== undefined && newFile !== undefined) {
+    if (input.description !== undefined) throw new UsageError('--description-file and --replace-*-file are two ways to write one field; give one');
+    input.description = replaceOnce(current.description ?? '', deps.read(oldFile), deps.read(newFile), `${current.identifier} description`);
+  }
+  if (flags['add-label']) input.addedLabelIds = await labels(deps.gql, flags['add-label']);
+  if (flags['remove-label']) input.removedLabelIds = await labels(deps.gql, flags['remove-label']);
+  const pending = await relations(deps.gql, flags);
+  const dropping = await relationIds(deps.gql, current, flags);
+  if (!Object.keys(input).length && !pending.length && !dropping.length) throw new UsageError('issue update: nothing to change');
+  if (Object.keys(input).length) {
+    await deps.gql('mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id: current.id, input });
+  }
+  for (const id of dropping) await deps.gql('mutation($id: String!) { issueRelationDelete(id: $id) { success } }', { id });
+  const related = await relate(deps.gql, current.id, pending);
+  return { updated: current.identifier, url: current.url, fields: Object.keys(input), relations: related, unrelated: dropping.length };
+}
+
+async function comment(deps: Deps, ref: string, flags: Flags): Promise<unknown> {
+  known(flags, ['body-file', 'reply-to']);
+  const body = deps.read(need(one(flags, 'body-file'), '--body-file'));
+  if (!body.trim()) throw new UsageError('the comment body is empty');
+  const target = await issue(deps.gql, ref);
+  const replyTo = one(flags, 'reply-to');
+  const data = await deps.gql('mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success comment { id url } } }', {
+    input: { issueId: target.id, body, ...(replyTo ? { parentId: replyTo } : {}) },
+  });
+  const created = (data.commentCreate as { comment: { id: string; url: string } }).comment;
+  return { commented: target.identifier, id: created.id, url: created.url };
+}
+
+async function projectUpdate(deps: Deps, ref: string, flags: Flags): Promise<unknown> {
+  known(flags, ['content-file', 'replace-old-file', 'replace-new-file', 'if-updated-at']);
+  const current = await project(deps.gql, ref);
+  // /dispatch's re-read rule: the page is written only if it has not moved since the read
+  // the new text was built from.
+  const expected = one(flags, 'if-updated-at');
+  if (expected !== undefined && new Date(expected).getTime() !== new Date(current.updatedAt).getTime()) {
+    throw new Error(`project "${current.name}" moved: updatedAt is ${current.updatedAt}, not ${expected}; nothing written`);
+  }
+  const contentFile = one(flags, 'content-file');
+  const oldFile = one(flags, 'replace-old-file');
+  const newFile = one(flags, 'replace-new-file');
+  let content: string;
+  if (contentFile !== undefined && oldFile === undefined && newFile === undefined) content = deps.read(contentFile);
+  else if (contentFile === undefined && oldFile !== undefined && newFile !== undefined) {
+    content = replaceOnce(current.content ?? '', deps.read(oldFile), deps.read(newFile), `project "${current.name}"`);
+  } else throw new UsageError('project update takes --content-file, or --replace-old-file with --replace-new-file');
+  const data = await deps.gql('mutation($id: String!, $input: ProjectUpdateInput!) { projectUpdate(id: $id, input: $input) { success project { updatedAt } } }', {
+    id: current.id,
+    input: { content },
+  });
+  const after = (data.projectUpdate as { project: { updatedAt: string } }).project;
+  return { updated: current.name, url: current.url, updatedAt: after.updatedAt };
+}
+
+async function projectPost(deps: Deps, ref: string, flags: Flags): Promise<unknown> {
+  known(flags, ['body-file', 'health']);
+  const body = deps.read(need(one(flags, 'body-file'), '--body-file'));
+  if (!body.trim()) throw new UsageError('the update body is empty');
+  const health = one(flags, 'health');
+  if (health !== undefined && !HEALTH.includes(health)) throw new UsageError(`--health is one of ${HEALTH.join(', ')}`);
+  const current = await project(deps.gql, ref);
+  const data = await deps.gql('mutation($input: ProjectUpdateCreateInput!) { projectUpdateCreate(input: $input) { success projectUpdate { id url } } }', {
+    input: { projectId: current.id, body, ...(health ? { health } : {}) },
+  });
+  const created = (data.projectUpdateCreate as { projectUpdate: { id: string; url: string } }).projectUpdate;
+  return { posted: current.name, id: created.id, url: created.url };
+}
+
+export async function run(argv: string[], deps: Deps): Promise<unknown> {
+  const { positional, flags } = parseArgs(argv);
+  const [command, second, third] = positional;
+  if (command === 'whoami') {
+    known(flags, []);
+    return (await deps.gql('query { viewer { name } organization { urlKey } }', {})) as unknown;
+  }
+  if (command === 'issue' && second === 'get') {
+    known(flags, []);
+    const data = await deps.gql(`query($id: String!) { issue(id: $id) { ${ISSUE_FIELDS} } }`, { id: need(third, 'an issue id') });
+    if (!data.issue) throw new Error(`no issue ${third}`);
+    return data.issue;
+  }
+  if (command === 'issue' && second === 'create') return issueCreate(deps, flags);
+  if (command === 'issue' && second === 'update') return issueUpdate(deps, need(third, 'an issue id'), flags);
+  if (command === 'comment') return comment(deps, need(second, 'an issue id'), flags);
+  if (command === 'comment-delete') {
+    known(flags, []);
+    const id = need(second, 'a comment id');
+    await deps.gql('mutation($id: String!) { commentDelete(id: $id) { success } }', { id });
+    return { deleted: id };
+  }
+  if (command === 'project' && second === 'update') return projectUpdate(deps, need(third, 'a project name or id'), flags);
+  if (command === 'project' && second === 'post') return projectPost(deps, need(third, 'a project name or id'), flags);
+  throw new UsageError(command ? `unknown command: ${positional.slice(0, 2).join(' ')}` : 'no command');
+}
