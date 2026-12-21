@@ -52,7 +52,9 @@
 // BOTH PLATFORMS: nothing here pairs with an `accessibilityLiveRegion` (the stage is not
 // one — it would re-speak on every edit and fold), so an iOS gate copied from
 // `useLiveRegionAnnouncement` would ship this exact defect to TalkBack. SignalZone's
-// arrival makes the same call for the same reason.
+// arrival makes the same call for the same reason: `announceAfterFloor`
+// (`lib/floorSpeech.ts`), which on iOS queues behind a "worth a call" line that may still
+// be speaking and is today's plain call otherwise (CUL-3300).
 //
 // DEVICE QUESTIONS, not settled here: an utterance posted while VoiceOver's focus is on the
 // pending box that unmounts in the same commit may be cut off by the focus move; and there
@@ -61,8 +63,8 @@
 // (CUL-556); `announceForAccessibilityWithOptions` is the knob if the first one bites.
 
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
-import { AccessibilityInfo } from 'react-native';
 import { readLandedLine } from '../../lib/incidentFloorWords';
+import { announceAfterFloor } from '../../lib/floorSpeech';
 
 /** The stage's report channel: what the landed section says, or null while it waits. */
 export interface ReadLandingAnnouncer {
@@ -200,7 +202,7 @@ export function useReadLandingAnnouncement({
       return;
     }
     seen.current = { identity, awaiting: false, waitVersion: version, armed: false, version };
-    if (line.current && !suppressedNow.current) AccessibilityInfo.announceForAccessibility(readLandedCopy(petNameNow.current, line.current));
+    if (line.current && !suppressedNow.current) announceAfterFloor(readLandedCopy(petNameNow.current, line.current));
   }, [awaitingRead, identity, version]);
 
   // THE EXPLICIT HALF (adversarial round 4, F1). A failed re-run marks the row pending and

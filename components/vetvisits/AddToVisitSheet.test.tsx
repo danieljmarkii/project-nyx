@@ -1,6 +1,7 @@
 import { AccessibilityInfo, Alert, Modal } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { owningTouchable } from '../../testUtils/tree';
+import { withFloorSpies } from '../../testUtils/floorSpeechSpies';
 import type { AttachCandidate } from '../../lib/vetVisits';
 
 // CUL-2821 (CV-05.1, CV-05.8): *Add to this visit*. The rule and the writers are proven
@@ -229,5 +230,27 @@ describe('AddToVisitSheet', () => {
     // The scrim sits beside a view that declares itself modal, which hides it from the default query.
     fireEvent.press(screen.getByTestId('add-to-visit-sheet-scrim', { includeHiddenElements: true }));
     expect(props.onClose).toHaveBeenCalledTimes(2);
+  });
+});
+
+// CUL-3300: the line is spoken after an awaited write, not inside the owner’s press. On iOS, inside a "worth a call" line's window, it queues behind the
+// line; past the window, and on Android always, it is today's plain call, word for word.
+describe('the added line and a floor line (CUL-3300)', () => {
+  const SPOKEN = 'Zyrtec added to this visit';
+  it.each([
+    ['on iOS, inside a floor line’s window, it queues behind the line', 'ios', 'inside', true],
+    ['on iOS, past the window, it is the plain call', 'ios', 'past', false],
+    ['on Android, even inside the window, it is the plain call', 'android', 'inside', false],
+  ] as const)('%s', async (_name, os, stamp, queues) => {
+    await withFloorSpies(os, stamp, async ({ plain, queued }) => {
+      mockRead.mockResolvedValueOnce(ready(SEP_16)).mockResolvedValue(ready(SEP_16.filter((c) => c.id !== 'm-zyrtec')));
+      mockAttach.mockResolvedValue(undefined);
+      renderSheet();
+      await waitFor(() => expect(screen.getByTestId('attach-row-m-zyrtec-attach')).toBeTruthy());
+      fireEvent.press(screen.getByTestId('attach-row-m-zyrtec-attach'));
+      await waitFor(() => expect(screen.queryByText('Zyrtec')).toBeNull());
+      expect(queued.mock.calls).toEqual(queues ? [[SPOKEN, { queue: true }]] : []);
+      expect(plain.mock.calls).toEqual(queues ? [] : [[SPOKEN]]);
+    });
   });
 });

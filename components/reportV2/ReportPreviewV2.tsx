@@ -48,8 +48,9 @@
 // printed frame mounts on first ask and then stays mounted, so a second swap is a crossfade with
 // nothing to load. Under Reduce Motion it is instant.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { WebView } from 'react-native-webview';
+import { announceAfterFloor } from '../../lib/floorSpeech';
 import { theme } from '../../constants/theme';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import {
@@ -149,7 +150,7 @@ export function ReportPreviewV2({ phoneHtml, printHtml, view, petName, working, 
       setSilhouetteMounted(true);
       return undefined;
     }
-    AccessibilityInfo.announceForAccessibility(PREVIEW_READY_ANNOUNCEMENT);
+    announceAfterFloor(PREVIEW_READY_ANNOUNCEMENT);
     if (reduced) {
       silhouetteOpacity.setValue(0);
       setSilhouetteMounted(false);

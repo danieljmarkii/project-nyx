@@ -29,12 +29,13 @@
 // the sheet, and every turn is announced, because a horizontal swipe on the page is a gesture
 // VoiceOver keeps for itself.
 import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Animated, Easing, Platform, Pressable, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import { announceAfterFloor } from '../lib/floorSpeech';
 import { ThemedText } from '../components/ui/ThemedText';
 import { theme } from '../constants/theme';
 import { useAppActive } from '../hooks/useAppActive';
@@ -170,7 +171,7 @@ export default function ExamRoomScreen() {
       pagerTurn.current = false;
       return;
     }
-    AccessibilityInfo.announceForAccessibility(sheetLabel(m.page, m.of));
+    announceAfterFloor(sheetLabel(m.page, m.of));
   };
 
   const go = (page: number) => {

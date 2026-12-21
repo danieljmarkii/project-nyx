@@ -7,12 +7,11 @@ import {
   StyleProp,
   ViewStyle,
   TextInputProps,
-  AccessibilityInfo,
-  Platform,
 } from 'react-native';
 import { Eye, EyeOff } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { useAppActive } from '../../hooks/useAppActive';
+import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 import { ThemedText } from './ThemedText';
 import { FieldLabel } from './FieldLabel';
 
@@ -119,14 +118,11 @@ export function TextField({
     if (!appActive) setRevealed(false);
   }, [appActive]);
 
-  // `accessibilityLiveRegion` on the error text is Android-only; announce
-  // imperatively on iOS (Nyx ships iOS-first) so VoiceOver reads a newly
-  // surfaced validation error too. Fires only when the error changes.
-  useEffect(() => {
-    if (error && Platform.OS === 'ios') {
-      AccessibilityInfo.announceForAccessibility(error);
-    }
-  }, [error]);
+  // `accessibilityLiveRegion` on the error text is Android-only; the shared hook is
+  // its iOS half (Nyx ships iOS-first), so VoiceOver reads a newly surfaced
+  // validation error too. Fires only when the error changes, and queues behind a
+  // "worth a call" line that may still be speaking (CUL-3300).
+  useLiveRegionAnnouncement(error ? error : null);
   // Error is the loudest state and wins the border; focus is the selected
   // edge (indigo, CUL-2161); resting is the neutral hairline.
   const borderColor = hasError

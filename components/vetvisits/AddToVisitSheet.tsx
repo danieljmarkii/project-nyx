@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Alert, StyleSheet, View } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 import { Pill, Utensils } from 'lucide-react-native';
+import { announceAfterFloor } from '../../lib/floorSpeech';
 import { theme } from '../../constants/theme';
 import {
   attachToVisit, readAttachCandidates, VisitClaimRefused, type AttachCandidate,
@@ -82,7 +83,7 @@ export function AddToVisitSheet({ visitId, petName, onClose, onChanged, onNewMed
       await attachToVisit(c.kind, c.id, visitId);
       pushLinkWrite(c.kind);
       onChanged();
-      AccessibilityInfo.announceForAccessibility(`${c.title} added to this visit`);
+      announceAfterFloor(`${c.title} added to this visit`);
     } catch (err) {
       if (err instanceof VisitClaimRefused) {
         // The record moved under the list (another phone, or a sync). Nothing was written.

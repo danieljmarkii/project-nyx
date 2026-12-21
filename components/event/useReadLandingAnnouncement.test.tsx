@@ -15,6 +15,7 @@ import {
   useReadLandingAnnouncement,
   type ReadLandingAnnouncer,
 } from './useReadLandingAnnouncement';
+import { withFloorSpies } from '../../testUtils/floorSpeechSpies';
 
 function Stage({ announcer, line }: { announcer: ReadLandingAnnouncer; line: string | null }) {
   useLayoutEffect(() => {
@@ -241,5 +242,40 @@ describe('useReadLandingAnnouncement', () => {
     a!.expectLanding();
     view.rerender(<Host awaiting={false} id="e1" line="Worth a call" v="t1" />);
     expect(announce.mock.calls).toEqual([[readLandedCopy('Biscuit', 'Worth a call')]]);
+  });
+});
+
+// CUL-3300 — a read can land on an open record seconds after a log whose card is saying a
+// "worth a call" line. On iOS, inside that line's window, the landing queues behind it;
+// past the window, and on Android always, it is today's plain call, word for word.
+describe('the landing and a floor line (CUL-3300)', () => {
+  const spoken = "Biscuit's read: worth a call.";
+  function land() {
+    const view = render(<Host awaiting id="e1" line={null} />);
+    view.rerender(<Host awaiting={false} id="e1" line="Worth a call" />);
+  }
+
+  it('on iOS, inside a floor line’s window, the landing queues behind it', async () => {
+    await withFloorSpies('ios', 'inside', ({ plain, queued }) => {
+      land();
+      expect(queued.mock.calls).toEqual([[spoken, { queue: true }]]);
+      expect(plain).not.toHaveBeenCalled();
+    });
+  });
+
+  it('on iOS, past the window, it is the plain call', async () => {
+    await withFloorSpies('ios', 'past', ({ plain, queued }) => {
+      land();
+      expect(plain.mock.calls).toEqual([[spoken]]);
+      expect(queued).not.toHaveBeenCalled();
+    });
+  });
+
+  it('on Android, even inside the window, it is the plain call', async () => {
+    await withFloorSpies('android', 'inside', ({ plain, queued }) => {
+      land();
+      expect(plain.mock.calls).toEqual([[spoken]]);
+      expect(queued).not.toHaveBeenCalled();
+    });
   });
 });

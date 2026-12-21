@@ -19,8 +19,9 @@
 // crossfade after the store hydrates. Pinned in ColdStartSilhouette.test.tsx: exactly
 // one bump per true → false edge, none when the silhouette never showed.
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, StyleSheet } from 'react-native';
+import { Animated, Easing, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { announceAfterFloor } from '../../../lib/floorSpeech';
 import { theme } from '../../../constants/theme';
 import { useReducedMotion } from '../../../hooks/useReducedMotion';
 import { useSyncStore } from '../../../store/syncStore';
@@ -91,7 +92,8 @@ export function ColdStartSilhouette({ hydrating, tabBarHeight, rail = null, scen
   }, [hydrating, reduced, opacity, bumpColdStartHandoff]);
 
   // Said once as the wait opens, on both platforms (there is no live region to pair with:
-  // the node is new, and VoiceOver does not read a view it was not moved to).
+  // the node is new, and VoiceOver does not read a view it was not moved to), through
+  // `announceAfterFloor`: queued on iOS behind a "worth a call" line still speaking (CUL-3300).
   // Once per wait: a ref, so an effect that runs again (a re-render with a new name, a
   // development double-invoke) never says it twice.
   const spoken = coldStartSpokenLine(petName);
@@ -103,7 +105,7 @@ export function ColdStartSilhouette({ hydrating, tabBarHeight, rail = null, scen
     }
     if (said.current) return;
     said.current = true;
-    AccessibilityInfo.announceForAccessibility(spoken);
+    announceAfterFloor(spoken);
   }, [hydrating, spoken]);
 
   if (!mounted) return null;

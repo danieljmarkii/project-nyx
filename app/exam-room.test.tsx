@@ -42,6 +42,7 @@ const mockClear = jest.fn();
 jest.mock('../lib/examRoomCopy', () => ({ readExamCopy: () => mockCopy, clearExamCopy: () => mockClear() }));
 
 import { act, fireEvent, render } from '@testing-library/react-native';
+import { withFloorSpies } from '../testUtils/floorSpeechSpies';
 import { AccessibilityInfo } from 'react-native';
 import ExamRoomScreen, {
   EXAM_COPY,
@@ -261,4 +262,22 @@ it('never changes system brightness (spec §10.6)', () => {
     const src = fs.readFileSync(path.join(root, f), 'utf8');
     expect(src).not.toMatch(/expo-brightness|setBrightness|Brightness\./);
   }
+});
+
+// CUL-3300: a sheet turn from the document (entry, a swipe, a reload) is not the pager’s own press. On iOS, inside a "worth a call" line's window, it queues behind the
+// line; past the window, and on Android always, it is today's plain call, word for word.
+describe('the exam room sheet line and a floor line (CUL-3300)', () => {
+  const SPOKEN = 'Sheet 1 of 2';
+  it.each([
+    ['on iOS, inside a floor line’s window, it queues behind the line', 'ios', 'inside', true],
+    ['on iOS, past the window, it is the plain call', 'ios', 'past', false],
+    ['on Android, even inside the window, it is the plain call', 'android', 'inside', false],
+  ] as const)('%s', async (_name, os, stamp, queues) => {
+    await withFloorSpies(os, stamp, ({ plain, queued }) => {
+      const s = render(<ExamRoomScreen />);
+      post(s, { type: 'exam-page', page: 1, of: 2 });
+      expect(queued.mock.calls.filter(([m]) => m === SPOKEN)).toEqual(queues ? [[SPOKEN, { queue: true }]] : []);
+      expect(plain.mock.calls.filter(([m]) => m === SPOKEN)).toEqual(queues ? [] : [[SPOKEN]]);
+    });
+  });
 });

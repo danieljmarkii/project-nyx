@@ -27,6 +27,7 @@ import { AccessibilityInfo } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { TrialHeadsUpLine } from './TrialHeadsUpLine';
+import { withFloorSpies } from '../../testUtils/floorSpeechSpies';
 import { useMealScreenFlagStore } from '../../store/mealScreenFlagStore';
 import {
   clearTrialHeadsUpLedger,
@@ -284,5 +285,43 @@ describe('a fresh log\'s heads-up whose card was lost (CUL-2106, frame 7d)', () 
     await act(async () => {});
     expect(view.queryByText('This one isn’t on Pixel’s trial list.')).toBeNull();
     expect(mockReveal).not.toHaveBeenCalled();
+  });
+});
+
+// CUL-3300 — the heads-up is spoken when the screen brings it into view, which can be
+// seconds after a log whose card is saying a "worth a call" line. On iOS, inside that
+// line's window, it queues behind it; past the window, and on Android always, it is
+// today's plain call, word for word.
+describe('the heads-up and a floor line (CUL-3300)', () => {
+  const SPOKEN =
+    'This bowl has chicken in it, from Chicken Pâté. Pixel’s rabbit trial should skip chicken. The change is saved and counts in the trial record. Maybe a note for your vet.';
+  async function show() {
+    useMealScreenFlagStore.getState().put(EVENT, { flag: CONTENTS, food: null, origin: 'edit' });
+    render(line(['chicken']));
+    await waitFor(async () => expect(await hasFlaggedFoodInTrial(TRIAL, 'chicken')).toBe(true));
+  }
+
+  it('on iOS, inside a floor line’s window, the heads-up queues behind it', async () => {
+    await withFloorSpies('ios', 'inside', async ({ plain, queued }) => {
+      await show();
+      expect(queued.mock.calls).toEqual([[SPOKEN, { queue: true }]]);
+      expect(plain).not.toHaveBeenCalled();
+    });
+  });
+
+  it('on iOS, past the window, it is the plain call', async () => {
+    await withFloorSpies('ios', 'past', async ({ plain, queued }) => {
+      await show();
+      expect(plain.mock.calls).toEqual([[SPOKEN]]);
+      expect(queued).not.toHaveBeenCalled();
+    });
+  });
+
+  it('on Android, even inside the window, it is the plain call', async () => {
+    await withFloorSpies('android', 'inside', async ({ plain, queued }) => {
+      await show();
+      expect(plain.mock.calls).toEqual([[SPOKEN]]);
+      expect(queued).not.toHaveBeenCalled();
+    });
   });
 });
