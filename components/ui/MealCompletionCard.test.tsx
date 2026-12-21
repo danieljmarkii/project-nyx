@@ -660,7 +660,7 @@ describe('MealCompletionCard — a refusal is acknowledged, never celebrated (CU
     view.getByText('Refused · PetCo Dental Treats');
     // The re-title is spoken, not only painted (CUL-1275's iOS half).
     expect(announce).toHaveBeenLastCalledWith(
-      `Refused · PetCo Dental Treats. ${formatTime(new Date('2026-06-07T14:00:00.000Z'))}. Undo is at the bottom of the screen.`,
+      `Refused · PetCo Dental Treats. ${formatTime(new Date('2026-06-07T14:00:00.000Z'))}. Undo is next, at the top of the card.`,
     );
     // The question stays a question: she answered it on THIS card.
     view.getByText('How much did Biscuit eat?');
@@ -985,8 +985,8 @@ describe('MealCompletionCard — Change time', () => {
 // is its iOS half. These cases pin the string both halves are handed.
 describe('MealCompletionCard — the VoiceOver announcement (CUL-1275)', () => {
   const { AccessibilityInfo, Platform } = jest.requireActual<typeof import('react-native')>('react-native');
-  // The literal sentence, not the helper: rewording the shared line must red here (CUL-3277).
-  const HEADER = `Logged · PetCo Dental Treats. ${formatTime(new Date('2026-06-07T14:00:00.000Z'))}. Undo is at the bottom of the screen.`;
+  // The literal line, not the helper: rewording it must red here (CUL-3277).
+  const HEADER = `Logged · PetCo Dental Treats. ${formatTime(new Date('2026-06-07T14:00:00.000Z'))}. Undo is next, at the top of the card.`;
   let announce: jest.SpyInstance;
   const prevOS = Platform.OS;
 
@@ -1516,20 +1516,29 @@ describe('MealCompletionCard — nothing acts on a card that has gone (CUL-1712 
 });
 
 // CUL-3277: under assistive tech the card dwells 30 s (CUL-3274), so its spoken label ends
-// by saying where Undo is, in the Undo toast's own sentence read from one shared helper.
+// by saying where Undo is. Undo sits in this card's header row, so it says "next, at the top
+// of the card" (PM ruling 2026-12-21), not the toast's "bottom of the screen".
 describe('MealCompletionCard — where Undo is, said to a screen reader (CUL-3277)', () => {
-  const SAID = 'Undo is at the bottom of the screen.';
+  const SAID = 'Undo is next, at the top of the card.';
 
-  it('ends the header’s spoken label with the toast’s sentence, and never draws it', () => {
+  // The nearest node holding both: the header row while they share it.
+  function sharedRow(a: { parent: unknown }, b: { parent: unknown }): unknown {
+    const seen = new Set<unknown>();
+    for (let n: unknown = a; n; n = (n as { parent: unknown }).parent) seen.add(n);
+    for (let n: unknown = b; n; n = (n as { parent: unknown }).parent) if (seen.has(n)) return n;
+    return null;
+  }
+
+  it('ends the header’s spoken label with where Undo is, and never draws it', () => {
     seedMeal();
     const view = render(<MealCompletionCard />);
     const header = view.getByLabelText(/^Logged · PetCo Dental Treats\. /);
     expect(header.props.accessibilityLabel.endsWith(` ${SAID}`)).toBe(true);
-    expect(view.queryByText(/bottom of the screen/)).toBeNull();
+    expect(view.queryByText(/top of the card/)).toBeNull();
   });
 
-  it('reads the sentence from the one helper the toast reads, handed its own Undo word', () => {
-    const spy = jest.spyOn(actionWhere, 'actionAtBottomLine').mockImplementation((label) => `<<${label}>>`);
+  it('reads the line from the shared copy module, handed its own Undo word', () => {
+    const spy = jest.spyOn(actionWhere, 'headerUndoLine').mockImplementation((label) => `<<${label}>>`);
     try {
       seedMeal();
       const view = render(<MealCompletionCard />);
@@ -1539,16 +1548,16 @@ describe('MealCompletionCard — where Undo is, said to a screen reader (CUL-327
     }
   });
 
-  it('parked (off by default): on, it says the header Undo is next, at the top of the card', () => {
-    expect(actionWhere.CARD_UNDO_SAID_IN_PLACE).toBe(false);
-    const flag = jest.replaceProperty(actionWhere, 'CARD_UNDO_SAID_IN_PLACE', true);
-    try {
-      seedMeal();
-      const view = render(<MealCompletionCard />);
-      expect(view.getByLabelText(/^Logged · PetCo Dental Treats\. /).props.accessibilityLabel.endsWith(' Undo is next, at the top of the card.')).toBe(true);
-    } finally {
-      flag.restore();
-    }
+  // The layout pin: the words are true only while Undo shares the header row with the check
+  // and sits above the follow-ups. Moving Undo below them reds this before it lies aloud.
+  it('keeps Undo in the header row, above the follow-ups, so the words stay true', () => {
+    seedMeal({ foodType: 'meal', intakeRating: null });
+    const view = render(<MealCompletionCard />);
+    const undo = view.getByLabelText('Undo — remove this log');
+    const row = sharedRow(undo as never, view.getByTestId('meal-card-check') as never);
+    expect(row).not.toBeNull();
+    expect(within(row as never).queryByText('How much did Biscuit eat?')).toBeNull();
+    view.getByText('How much did Biscuit eat?');
   });
 
   it('says nothing about Undo once Removed: the body is hidden and the announcement is the notice', async () => {
@@ -1559,7 +1568,7 @@ describe('MealCompletionCard — where Undo is, said to a screen reader (CUL-327
       const view = render(<MealCompletionCard />);
       announce.mockClear();
       await act(async () => { fireEvent.press(view.getByLabelText('Undo — remove this log')); });
-      expect(view.queryByLabelText(/bottom of the screen/)).toBeNull();
+      expect(view.queryByLabelText(/top of the card/)).toBeNull();
       // Non-vacuous: the removal was spoken, and it was the notice, nothing about Undo.
       expect(announce).toHaveBeenCalledWith(expect.stringMatching(/^Removed\. /));
       for (const [line] of announce.mock.calls) expect(String(line)).not.toMatch(/Undo/);
@@ -1577,6 +1586,6 @@ describe('MealCompletionCard — where Undo is, said to a screen reader (CUL-327
     } });
     const view = render(<MealCompletionCard />);
     const header = view.getByLabelText(/^Logged · /);
-    expect(header.props.accessibilityLabel.endsWith(' Undo bowl is at the bottom of the screen.')).toBe(true);
+    expect(header.props.accessibilityLabel.endsWith(' Undo bowl is next, at the top of the card.')).toBe(true);
   });
 });

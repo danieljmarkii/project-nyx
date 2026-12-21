@@ -45,7 +45,7 @@ import { COMPLETION_MOTION, useCompletionArrival } from '../motion/completionMot
 import { FOLD_LAYOUT } from '../motion/foldMotion';
 import { measureNodeInWindow } from '../../lib/measureNode';
 import { useTransientSeat } from './transientSeat';
-import { actionAtBottomLine, CARD_UNDO_SAID_IN_PLACE, headerUndoLine } from '../../constants/actionWhereCopy';
+import { headerUndoLine } from '../../constants/actionWhereCopy';
 
 // The bar's real height, imported rather than re-derived: this file used to carry
 // its own `Platform.OS === 'ios' ? 80 : 60` sourced by comment from
@@ -746,17 +746,15 @@ export function MealCompletionCard() {
   // CUL-2134 (mock M3): a bowl's subtitle says "one bowl", the cue that its two foods are
   // one record and not two meals.
   const subLine = meal?.bowl ? `${occurredTime} · one bowl` : occurredTime;
-  // A card still holding its Undo ends its spoken label by saying where Undo is, in the
-  // toast's own sentence (CUL-3277): under assistive tech the card dwells 30 s (CUL-3274),
-  // and that time only helps an owner told there is something to reach. Spoken only; the
-  // drawn words are unchanged. Like the rest of this label it never reads `removed`: a
-  // Removed card has no Undo left and says nothing about one because its body is hidden
-  // from assistive tech and the announcement is the notice's, never because the label moved.
+  // A card still holding its Undo ends its spoken label by saying where Undo is (CUL-3277):
+  // under assistive tech the card dwells 30 s (CUL-3274), and that time only helps an owner
+  // told there is something to reach. Here Undo sits in the header row, the next swipe stop,
+  // so the line says that rather than the toast's "bottom of the screen" (PM, 2026-12-21);
+  // the tests pin Undo to the header row. Spoken only; the drawn words are unchanged. Like
+  // the rest of this label it never reads `removed`: a Removed card says nothing about Undo
+  // because its body is hidden from assistive tech and the announcement is the notice's.
   // The meal card names its drawn button word, so a bowl says "Undo bowl" (CUL-2090).
-  // Undo sits in this card's header row: the parked in-place line, off by default (constants).
-  const undoWord = meal?.bowl ? 'Undo bowl' : 'Undo';
-  const undoWhere = CARD_UNDO_SAID_IN_PLACE ? headerUndoLine(undoWord) : actionAtBottomLine(undoWord);
-  const headerLabel = `${headline}. ${subLine}. ${undoWhere}`;
+  const headerLabel = `${headline}. ${subLine}. ${headerUndoLine(meal?.bowl ? 'Undo bowl' : 'Undo')}`;
   // What VoiceOver is told: iOS speaks "Removed" through this hook on the `removed`
   // fact; Android through the removal node's live region when it mounts. Once each.
   const summaryLabel = notice ? notice.a11yLabel : headerLabel;
