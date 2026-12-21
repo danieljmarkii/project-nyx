@@ -1855,6 +1855,33 @@ describe('a save in flight is never caught by a settle\'s purge, and a sign-out\
       expect(row(id)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4` });
     });
 
+    it('the leaving account\'s paused save is not exempt: another account\'s settle purges its files, and nothing of it lands under the new marker', async () => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { notifySignedOut } = require('./signOutEpoch') as { notifySignedOut: () => void };
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      let reached!: () => void;
+      const atKeychain = new Promise<void>((r) => { reached = r; });
+      // user-a's save stops at its holder-id read, after the thumbnail: its id is being copied.
+      keychainRead.mockImplementationOnce(async (k: string) => { reached(); await gate; return realRead(k); });
+      const saveA = save('user-a').then(() => 'saved', (e: unknown) => (e as PhoneClipError).reason);
+      await atKeychain;
+      const aFiles = clipFiles().filter((f) => !f.endsWith('owner.json'));
+      expect(aFiles.length).toBeGreaterThan(0);
+      notifySignedOut();
+      await clearLocalData();
+      await applyClipWipe({ kind: 'hold', userId: 'user-a' });
+      await settlePhoneClips('user-b', false);
+      expect(clipFiles()).toEqual([]);
+      insertEvent(LOG);
+      await save('user-b');
+      for (const f of aFiles) expect(clipFiles()).not.toContain(f);
+      expect(await countPhoneClipsKept()).toBe(1);
+      release();
+      expect(await saveA).toBe('signed_out');
+      for (const f of aFiles) expect(clipFiles()).not.toContain(f);
+    });
+
     it('no save in flight is today\'s: the folder, its marker and the holder slot of another account all go', async () => {
       await save('user-a');
       await settlePhoneClips('user-b', true);
@@ -1909,6 +1936,17 @@ describe('a save in flight is never caught by a settle\'s purge, and a sign-out\
       expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: SIGNED_OUT.toISOString() });
     });
 
+    it('a launch with no session over a signed-in hold no wipe reached starts the 30 days then, never from the save', async () => {
+      const id = await signedInHold();
+      mockUser.session = 'absent';
+      const firstLaunch = new Date(new Date(T0).getTime() + CLIP_HOLD_MAX_MS + 1);
+      expect(await purgeStaleClipHold(firstLaunch)).toBe('kept');
+      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: firstLaunch.toISOString() });
+      expect(await purgeStaleClipHold(new Date(firstLaunch.getTime() + CLIP_HOLD_MAX_MS))).toBe('kept');
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
+      expect(await purgeStaleClipHold(new Date(firstLaunch.getTime() + CLIP_HOLD_MAX_MS + 1))).toBe('purged');
+    });
+
     it('a second wipe without the user id still keeps the sign-out\'s start', async () => {
       await signedInHold();
       await clearLocalData();
@@ -1917,11 +1955,14 @@ describe('a save in flight is never caught by a settle\'s purge, and a sign-out\
       expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: SIGNED_OUT.toISOString() });
     });
 
-    it('a marker naming the signed-in flag as anything but true is unreadable, as any malformed marker is', async () => {
-      await save();
-      mockFs.files.set(MARKER, JSON.stringify({ userId: 'user-a', held: true, heldAt: T0, heldSignedIn: 'yes' }));
-      await applyClipWipe({ kind: 'hold', userId: 'user-a', now: SIGNED_OUT });
-      expect(marker()).toEqual({ userId: 'user-a', held: true, heldAt: SIGNED_OUT.toISOString() });
+    it('a marker naming the signed-in flag as anything but true is unreadable, as any malformed marker is: the settle waits', async () => {
+      const id = await save();
+      const torn = JSON.stringify({ userId: 'user-a', held: true, heldAt: T0, heldSignedIn: 'yes' });
+      mockFs.files.set(MARKER, torn);
+      // Read as a hold, a pull that read would end it; read as unreadable, a young folder waits.
+      await settlePhoneClips('user-a', true);
+      expect(mockFs.files.get(MARKER)).toBe(torn);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
     });
   });
 });
