@@ -10,13 +10,20 @@
 //
 // WHAT IT CHECKS. Every REFERENCE to `announceForAccessibility` or
 // `announceForAccessibilityWithOptions` in the app's source (`app/`, `components/`,
-// `hooks/`, `lib/`, `store/`, `widgets/`; `.ts`, `.tsx`, `.js`, `.jsx`) must sit in a file
+// `constants/`, `hooks/`, `lib/`, `modules/`, `store/`, `widgets/`; every extension Metro
+// bundles, `.mjs` and `.cjs` included; test files by Metro's own rule) must sit in a file
 // this registry names, and each file may hold exactly the count it is given, per name. A
 // reference, not a call: the file is parsed, so a bracket access
 // (`AccessibilityInfo['announceForAccessibility']`), an optional call, a destructured alias
 // and a `.call` are all counted, and a comment never is (adversarial pass 1). The queued
 // call is counted too: `announceForAccessibilityWithOptions` without `{ queue: true }`
 // interrupts exactly like the plain one, so a new one is a decision made here.
+//
+// WHAT IT CANNOT SEE, stated so it does not read as coverage: a name BUILT at run time (a
+// concatenated or substituted key), a native call (`UIAccessibility.post`), and a file outside
+// the scanned directories. Each needs deliberate obfuscation; code review holds them. Counts
+// are not semantics either: a registered tap-only call swapped for one that is not keeps its
+// count, so a change to a registered site is read for what it does (adversarial pass 2).
 //
 // A REGISTRY, never an inline marker (C-32): an exemption here is a decision about a
 // site, so it is read where every other one is, and adding one is a diff to this file.
@@ -31,7 +38,10 @@ import * as ts from 'typescript';
 import { createFixtureRoot, removeFixtureRoot, writeFixture } from './fixtureRoot';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
-const SCAN_DIRS = ['app', 'components', 'hooks', 'lib', 'store', 'widgets'];
+const SCAN_DIRS = ['app', 'components', 'constants', 'hooks', 'lib', 'modules', 'store', 'widgets'];
+/** Metro bundles these, so the guard reads them; it skips only what Metro's test rule skips. */
+const SOURCE = /\.[cm]?[jt]sx?$/;
+const TEST_FILE = /\.(test|spec)\.[jt]sx?$/;
 
 const PLAIN = 'announceForAccessibility';
 const WITH_OPTIONS = 'announceForAccessibilityWithOptions';
@@ -80,7 +90,7 @@ function walk(dir: string, root: string, out: string[]): string[] {
     if (ent.isDirectory()) {
       if (ent.name === 'node_modules' || ent.name === '__snapshots__') continue;
       walk(full, root, out);
-    } else if (/\.[jt]sx?$/.test(ent.name) && !ent.name.includes('.test.')) {
+    } else if (SOURCE.test(ent.name) && !TEST_FILE.test(ent.name)) {
       out.push(path.relative(root, full));
     }
   }
@@ -100,7 +110,7 @@ function readSource(abs: string): string | null {
 function scriptKind(rel: string): ts.ScriptKind {
   if (rel.endsWith('.tsx')) return ts.ScriptKind.TSX;
   if (rel.endsWith('.jsx')) return ts.ScriptKind.JSX;
-  if (rel.endsWith('.js')) return ts.ScriptKind.JS;
+  if (/\.[cm]?js$/.test(rel)) return ts.ScriptKind.JS;
   return ts.ScriptKind.TS;
 }
 
@@ -127,7 +137,7 @@ export function announcementCounts(root: string): Map<string, AnnouncementCounts
     if (!fs.existsSync(abs)) continue;
     for (const rel of walk(abs, root, [])) {
       const raw = readSource(path.join(root, rel));
-      if (raw === null || !raw.includes(PLAIN)) continue;
+      if (raw === null) continue;
       const c = countReferences(rel, raw);
       if (c.plain > 0 || c.withOptions > 0) out.set(rel, c);
     }
@@ -184,9 +194,14 @@ describe('the detector itself', () => {
     writeFixture(root, 'lib/d.ts', 'export const say = (m: string) => AccessibilityInfo.announceForAccessibility(m);\n');
     writeFixture(root, 'store/e.ts', 'AccessibilityInfo.announceForAccessibility(line);\n');
     writeFixture(root, 'components/F.js', 'AccessibilityInfo.announceForAccessibility(line);\n');
+    writeFixture(root, 'widgets/w.ts', 'AccessibilityInfo.announceForAccessibility(line);\n');
+    writeFixture(root, 'modules/x/index.mjs', 'AccessibilityInfo.announceForAccessibility(line);\n');
     writeFixture(root, 'components/G.jsx', 'const g = <View onLayout={() => AccessibilityInfo.announceForAccessibility(line)} />;\n');
     expect(findUnrouted(root, {})).toEqual(
-      ['app/B.tsx', 'components/A.tsx', 'components/F.js', 'components/G.jsx', 'hooks/useC.ts', 'lib/d.ts', 'store/e.ts'].map(one),
+      [
+        'app/B.tsx', 'components/A.tsx', 'components/F.js', 'components/G.jsx', 'hooks/useC.ts', 'lib/d.ts',
+        'modules/x/index.mjs', 'store/e.ts', 'widgets/w.ts',
+      ].map(one),
     );
   });
 
@@ -195,7 +210,12 @@ describe('the detector itself', () => {
     writeFixture(root, 'components/I.ts', 'AccessibilityInfo.announceForAccessibility?.(line);\n');
     writeFixture(root, 'components/J.ts', 'const { announceForAccessibility: say } = AccessibilityInfo;\nsay(line);\n');
     writeFixture(root, 'components/K.ts', 'AccessibilityInfo.announceForAccessibility.call(AccessibilityInfo, line);\n');
-    expect(findUnrouted(root, {})).toEqual(['components/H.ts', 'components/I.ts', 'components/J.ts', 'components/K.ts'].map(one));
+    writeFixture(root, 'components/Q.ts', 'AccessibilityInfo[`announceForAccessibility`](line);\n');
+    writeFixture(root, 'components/R.ts', "AccessibilityInfo['announceFor\\u0041ccessibility'](line);\n");
+    writeFixture(root, 'components/S.test.helper.ts', 'AccessibilityInfo.announceForAccessibility(line);\n');
+    expect(findUnrouted(root, {})).toEqual(
+      ['components/H.ts', 'components/I.ts', 'components/J.ts', 'components/K.ts', 'components/Q.ts', 'components/R.ts', 'components/S.test.helper.ts'].map(one),
+    );
   });
 
   it('FLAGS a new queued-options call too: without `queue: true` it interrupts like the plain one', () => {
