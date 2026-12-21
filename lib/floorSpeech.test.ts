@@ -5,9 +5,11 @@ import {
   FLOOR_SPEAKING_WINDOW_MS,
   announceAfterFloor,
   floorMaySpeak,
+  floorSpeakingMs,
   markFloorSpoken,
   resetFloorSpeechForTests,
 } from './floorSpeech';
+import { phoneWorkedOutLine, raisedReadLine } from './incidentFloorWords';
 
 const T0 = 1_766_000_000_000;
 
@@ -47,11 +49,33 @@ describe('floorMaySpeak', () => {
     expect(floorMaySpeak(T0 - 1_000)).toBe(true);
   });
 
-  it('the window covers the longest floor line at 2 words a second', () => {
-    const longest =
-      "Biscuit's read for the vomit at Oct 22, 1:30 AM is now: call your vet today. Worked out on this phone. It's saved when Biscuit's record syncs.";
-    const words = longest.split(/\s+/).length;
-    expect(FLOOR_SPEAKING_WINDOW_MS).toBeGreaterThanOrEqual(words * 500);
+  it('the window covers the longest floor line, a long name included, at 1 word a second', () => {
+    // Drive the real sentence builders with a worst-case name (no name cap exists).
+    const name = 'Sir Reginald Fluffington the Third';
+    const line = `${raisedReadLine({
+      petName: name,
+      tier: 'call_today',
+      vomitAt: new Date(2026, 9, 22, 1, 30).toISOString(),
+      self: false,
+      nowMs: new Date(2026, 11, 21, 9, 0).getTime(),
+    })} ${phoneWorkedOutLine(name)}`;
+    const words = line.split(/\s+/).length;
+    expect(words).toBeGreaterThan(30);
+    markFloorSpoken(T0, line);
+    expect(floorMaySpeak(T0 + words * 1_000 - 1)).toBe(true);
+    expect(floorSpeakingMs(line)).toBeGreaterThanOrEqual(words * 1_000);
+  });
+
+  it('a short line still gets the 15 s floor', () => {
+    expect(floorSpeakingMs('Short line.')).toBe(FLOOR_SPEAKING_WINDOW_MS);
+  });
+
+  it('a second floor line inside the window extends it to the end of both', () => {
+    markFloorSpoken(T0, 'first');
+    markFloorSpoken(T0 + 5_000, 'second');
+    // First ends at T0+15 s; the second, queued behind it, needs 15 s more.
+    expect(floorMaySpeak(T0 + 29_999)).toBe(true);
+    expect(floorMaySpeak(T0 + 30_000)).toBe(false);
   });
 });
 

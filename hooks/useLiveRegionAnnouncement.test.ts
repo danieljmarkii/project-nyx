@@ -215,6 +215,18 @@ describe('useLiveRegionAnnouncement — after a floor line (CUL-3292)', () => {
     });
   });
 
+  it('a long floor line (a long pet name) holds its window past 15 s, word by word', () => {
+    const LONG = `${'Sir Reginald Fluffington the Third '.repeat(6)}is worth a call.`;
+    const words = LONG.split(/\s+/).length;
+    withBoth('ios', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: LONG, id: 'v1' } });
+      now = T0 + words * 1_000 - 1;
+      renderHook(plainCard, { initialProps: { message: 'Lethargy logged', id: 'e2' } });
+      expect(queued).toHaveBeenCalledWith('Lethargy logged', { queue: true });
+      expect(plain).not.toHaveBeenCalledWith('Lethargy logged');
+    });
+  });
+
   it('a card summary posted after the window is plain', () => {
     withBoth('ios', (plain, queued) => {
       renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
@@ -233,13 +245,16 @@ describe('useLiveRegionAnnouncement — after a floor line (CUL-3292)', () => {
     });
   });
 
-  it('a second floor line inside the window keeps the plain call (unchanged)', () => {
+  it('a second floor line inside the window queues behind the first; after it, plain', () => {
     withBoth('ios', (plain, queued) => {
       renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });
       now = T0 + 2_000;
       renderHook(floorLine, { initialProps: { message: `${FLOOR} again`, id: 'v2' } });
-      expect(plain).toHaveBeenCalledTimes(2);
-      expect(queued).not.toHaveBeenCalled();
+      expect(plain).toHaveBeenCalledTimes(1);
+      expect(queued).toHaveBeenCalledWith(`${FLOOR} again`, { queue: true });
+      now = T0 + 60_000;
+      renderHook(floorLine, { initialProps: { message: 'Third line', id: 'v3' } });
+      expect(plain).toHaveBeenLastCalledWith('Third line');
     });
   });
 

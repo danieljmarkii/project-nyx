@@ -872,6 +872,30 @@ describe('SignalZone — SR-3 acknowledgment line (§5.3)', () => {
     announce.mockRestore();
     Platform.OS = prevOS;
   });
+
+  // CUL-3292 — a read landing seconds after a log re-raises the ack while that log's floor
+  // line may still be speaking: there it queues behind the line instead of cutting it.
+  it('on iOS, inside a floor line’s speaking window, the ack queues behind it', () => {
+    const prevOS = Platform.OS;
+    Platform.OS = 'ios';
+    const plain = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    const queued = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
+    queued.mockClear();
+    try {
+      markFloorSpoken(Date.now());
+      mockUseSignal.mockReturnValue(
+        signalState({ displayState: 'live', findings: [liveFinding], acknowledging: true }),
+      );
+      render(<SignalZone />);
+      expect(queued).toHaveBeenCalledWith(ackUpdatingCopy('Nyx'), { queue: true });
+      expect(plain).not.toHaveBeenCalledWith(ackUpdatingCopy('Nyx'));
+    } finally {
+      plain.mockRestore();
+      queued.mockRestore();
+      resetFloorSpeechForTests();
+      Platform.OS = prevOS;
+    }
+  });
 });
 
 describe('SignalZone — SR-3 receded chrome (§5.2)', () => {

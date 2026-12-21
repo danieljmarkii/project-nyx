@@ -37,8 +37,8 @@ import { floorMaySpeak, markFloorSpoken } from '../lib/floorSpeech';
 // not re-speak a summary already said. Off is today's exact call for every other caller.
 //
 // FLOOR (CUL-3292). `floor: true` marks the caller as the "worth a call" line itself
-// (`FloorRaiseLine`): it keeps the plain, interrupting call and stamps the moment it posts
-// (`lib/floorSpeech.ts`). Every OTHER caller then queues while that line may still be
+// (`FloorRaiseLine`): it keeps the plain, interrupting call (queued only behind another floor
+// line still speaking) and stamps the moment it posts (`lib/floorSpeech.ts`). Every OTHER caller then queues while that line may still be
 // speaking, whether or not it set `queue`: a second card with no floor line of its own no
 // longer cuts the first card's line short. Outside the window every call is today's.
 export function useLiveRegionAnnouncement(
@@ -51,8 +51,13 @@ export function useLiveRegionAnnouncement(
   useEffect(() => {
     if (message && Platform.OS === 'ios') {
       if (floor) {
-        AccessibilityInfo.announceForAccessibility(message);
-        markFloorSpoken();
+        // Plain, unless another floor line may still be speaking: then behind it.
+        if (floorMaySpeak()) {
+          AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+        } else {
+          AccessibilityInfo.announceForAccessibility(message);
+        }
+        markFloorSpoken(Date.now(), message);
       } else if (queue || floorMaySpeak()) {
         AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
       } else {

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  AccessibilityInfo,
   Animated,
   Easing,
   Platform,
@@ -747,9 +746,11 @@ export function SignalZone({
   const showAck = acknowledging && state === 'live';
 
   // `accessibilityLiveRegion` (on AckLine) is Android-only; announce imperatively on iOS.
+  // A read landing seconds after a log re-raises the ack while that log's "worth a call" line
+  // may still be speaking, so it queues behind the line there (CUL-3292); else plain.
   useEffect(() => {
     if (showAck && Platform.OS === 'ios') {
-      AccessibilityInfo.announceForAccessibility(ackUpdatingCopy(petName));
+      announceAfterFloor(ackUpdatingCopy(petName));
     }
   }, [showAck, petName]);
 

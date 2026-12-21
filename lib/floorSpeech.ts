@@ -9,28 +9,45 @@ import { AccessibilityInfo, Platform } from 'react-native';
 // the moment it is posted here, and every later announcement asks this module whether one may
 // still be speaking: if so it is posted queued behind it, otherwise exactly as before.
 //
-// THE WINDOW. The longest floor line is about 27 words ("Biscuit's read for the vomit at Oct
+// THE WINDOW. How long the line takes to say, at 1 word a second, never under 15 s. The
+// longest floor line with a short name is about 27 words ("Biscuit's read for the vomit at Oct
 // 22, 1:30 AM is now: call your vet today. Worked out on this phone. It's saved when
-// Biscuit's record syncs."). At a slow VoiceOver rate (~120 words a minute, 2 a second) that
-// is ~14 s, so 15 s. It errs long on purpose: a queued line still speaks at once when nothing
-// is speaking, so a window too long costs nothing, and one too short cuts the safety line.
+// Biscuit's record syncs."); a long name takes it past 35 (adversarial pass 1). One word a
+// second is half a slow VoiceOver rate (~120 words a minute). It errs long on purpose: a
+// queued line still speaks at once when nothing is speaking, so a window too long costs
+// nothing, and one too short cuts the safety line.
+//
+// A SECOND FLOOR LINE inside the window (another pet, another raise) queues too, behind the
+// first, and the window then runs to the end of both. Outside any window a floor line keeps
+// the plain, interrupting call, so it still cuts a card summary spoken before it (CUL-3288).
 //
 // iOS only. Android's live regions are polite and already queue; this changes nothing there.
 
 export const FLOOR_SPEAKING_WINDOW_MS = 15_000;
+export const FLOOR_MS_PER_WORD = 1_000;
 
 let floorSpokenAt: number | null = null;
+let floorWindowMs = 0;
 
-/** The floor line was just posted to VoiceOver. */
-export function markFloorSpoken(nowMs: number = Date.now()): void {
-  floorSpokenAt = nowMs;
+/** How long a floor line may take to say. */
+export function floorSpeakingMs(message: string): number {
+  const words = message.trim().split(/\s+/).filter(Boolean).length;
+  return Math.max(FLOOR_SPEAKING_WINDOW_MS, words * FLOOR_MS_PER_WORD);
 }
 
 /** May a floor line still be speaking? A clock that stepped back counts as inside the window
  *  (the loud side: a queue, never a cut). */
 export function floorMaySpeak(nowMs: number = Date.now()): boolean {
   if (floorSpokenAt === null) return false;
-  return Math.abs(nowMs - floorSpokenAt) < FLOOR_SPEAKING_WINDOW_MS;
+  return Math.abs(nowMs - floorSpokenAt) < floorWindowMs;
+}
+
+/** The floor line `message` was just posted to VoiceOver. If another may still be speaking,
+ *  this one was queued behind it, so the window runs to the end of both. */
+export function markFloorSpoken(nowMs: number = Date.now(), message = ''): void {
+  const ahead = floorMaySpeak(nowMs) && floorSpokenAt !== null ? Math.max(0, floorSpokenAt + floorWindowMs - nowMs) : 0;
+  floorSpokenAt = nowMs;
+  floorWindowMs = ahead + floorSpeakingMs(message);
 }
 
 /**
@@ -52,4 +69,5 @@ export function announceAfterFloor(message: string): void {
 /** Tests only: forget the last floor line. */
 export function resetFloorSpeechForTests(): void {
   floorSpokenAt = null;
+  floorWindowMs = 0;
 }
