@@ -614,6 +614,26 @@ describe('snackbarStore', () => {
         expect(cardWaitLeftMs({ armedAt: 10_000, hideAt: null, paused: true }, C, 41_000)).toBe(0);
         expect(cardWaitLeftMs({ armedAt: null, hideAt: null, paused: false }, C, 30_000)).toBe(0);
         expect(cardWaitLeftMs({ armedAt: 0, hideAt: 30_000, paused: false }, C, 30_000)).toBe(0);
+        // Never before the card's own hide (assistive tech off mid-wait, a 30 s dwell armed late).
+        expect(cardWaitLeftMs({ armedAt: 10_000, hideAt: 50_000, paused: false }, C, 45_000)).toBe(5_000);
+      });
+
+      it('assistive tech going off mid-wait never lets the line go over a card still counting its longer dwell', () => {
+        setSnackbarAssistive(true);
+        raiseCard();
+        useSnackbarStore.getState().show(undo());
+        // A release 25 s in re-arms the assistive 30 s: the card is up until 55 s.
+        jest.advanceTimersByTime(25_000);
+        armCard(SNACKBAR_ASSISTIVE_DWELL_MS);
+        setSnackbarAssistive(false);
+        for (let t = 25_000; t < 55_000 - 500; t += 500) {
+          jest.advanceTimersByTime(500);
+          expect(useSnackbarStore.getState().visible).toBe(false);
+        }
+        jest.advanceTimersByTime(500);
+        dropCard();
+        jest.advanceTimersByTime(SNACKBAR_QUEUE_GAP_MS);
+        expect(useSnackbarStore.getState().visible).toBe(true);
       });
     });
 

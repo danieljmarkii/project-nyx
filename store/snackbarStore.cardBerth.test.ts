@@ -168,7 +168,8 @@ it('under assistive tech, a touch at the end of the dwell keeps the line waiting
 });
 
 // A card that is stuck (its Undo's reversal never settles, so it never leaves) is still bounded
-// by today's ceiling, counted from its last re-arm, never widened.
+// by today's ceiling, counted from its last re-arm, never widened. The Undo lands after the first
+// ceiling has already re-waited on the live card, so the bound read is the re-armed one.
 it('a card stuck after a late touch is still waited on only to the ceiling from its last re-arm', () => {
   raiseCallCard('v1');
   bar().show({ message: 'Couldn’t set the reminder' });
@@ -176,18 +177,17 @@ it('a card stuck after a late touch is still waited on only to the ceiling from 
   card().pauseDwell();
   jest.advanceTimersByTime(SNACKBAR_CARD_PAUSE_CEILING_MS);
   const rearmedAt = FLOOR_LINE_DWELL_MS - 100 + SNACKBAR_CARD_PAUSE_CEILING_MS;
-  // The Undo tap: its reversal never settles, so the card never leaves.
-  jest.advanceTimersByTime(1_000);
+  // Past today's ceiling (the card was live, so the wait re-armed), then the Undo tap: its
+  // reversal never settles, so the card never leaves.
+  jest.advanceTimersByTime(SNACKBAR_CARD_WAIT_CEILING_MS + 1_000 - rearmedAt);
+  expect(bar().visible).toBe(false);
   void card().undo('v1');
   const boundAt = rearmedAt + SNACKBAR_CARD_WAIT_CEILING_MS + SNACKBAR_QUEUE_GAP_MS;
-  let saidAt: number | null = null;
-  for (let t = rearmedAt + 1_000; t < boundAt && saidAt === null; t += 100) {
-    jest.advanceTimersByTime(100);
-    if (bar().visible) saidAt = t + 100;
-  }
+  jest.advanceTimersByTime(boundAt - 1 - (SNACKBAR_CARD_WAIT_CEILING_MS + 1_000));
   expect(card().visible).toBe(true);
-  expect(saidAt).not.toBeNull();
-  expect(saidAt as unknown as number).toBeLessThanOrEqual(boundAt);
+  expect(bar().visible).toBe(false);
+  jest.advanceTimersByTime(1);
+  expect(bar().visible).toBe(true);
   expect(bar().payload?.message).toBe('Couldn’t set the reminder');
 });
 

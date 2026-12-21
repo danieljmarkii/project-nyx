@@ -206,7 +206,10 @@ export function bindCardHideClock(read: () => CardHideClock): void {
 export function cardWaitLeftMs(clock: CardHideClock, ceilingMs: number, now: number): number {
   const live = clock.paused || (clock.hideAt !== null && clock.hideAt > now);
   if (!live || clock.armedAt === null) return 0;
-  return Math.max(clock.armedAt + ceilingMs - now, 0);
+  // Never before the card's own hide: a card armed under assistive tech keeps its longer dwell
+  // when the service goes off mid-wait, past the shorter ceiling that now applies.
+  const due = clock.hideAt !== null ? clock.hideAt - now : 0;
+  return Math.max(clock.armedAt + ceilingMs - now, due, 0);
 }
 
 /** cardWaitLeftMs over the bound card store's clock. */
@@ -308,6 +311,8 @@ export const useSnackbarStore = create<SnackbarState>((set, get) => {
     // A line waiting on a card waits to the assistive ceiling, counted from when it began.
     // Going off shortens nothing, as with the dwell. A ceiling that already fired stays fired:
     // the line is in its drain gap, committed.
+    // heldCeilingFrom is the hold, not the card's last re-arm, so this can fire at once; the
+    // fire-time check (cardWaitLeftMs) is the authority, and re-waits on a live card.
     if (assistive && heldCeiling) {
       armCeilingFor(SNACKBAR_ASSISTIVE_CARD_WAIT_CEILING_MS - (Date.now() - heldCeilingFrom));
     }
