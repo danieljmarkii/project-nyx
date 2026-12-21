@@ -408,8 +408,6 @@ describe('a running trial', () => {
     const view = await renderRoute();
     expect(within(view.getByTestId('trial-screen-title')).getByText('Diet trial · day 10 of 56')).toBeTruthy();
     expect(mockFocus).toHaveBeenCalled();
-    // CUL-3302: an arrival skips, never defers, while a floor line may speak.
-    expect(mockFocus.mock.calls[0][1]).toEqual({ whileFloorSpeaks: 'skip' });
     const card = view.getByTestId('trial-record-card');
     expect(within(card).getByTestId('trial-vomiting').props.children).toBe(
       "Vomiting: 3 in the trial's 10 days · 11 in the 49 days before, a longer stretch.",

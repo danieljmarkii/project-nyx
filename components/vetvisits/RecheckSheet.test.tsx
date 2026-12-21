@@ -8,7 +8,7 @@ jest.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 jest.mock('../../hooks/useLayoutClass', () => ({ useSheetCap: () => null, useSheetMaxHeight: () => null }));
-jest.mock('../../lib/a11yFocus', () => { const f = jest.fn(() => true); return { focusAccessibility: f, focusAccessibilityOnTap: f, cancelDeferredFocus: jest.fn() }; });
+jest.mock('../../lib/a11yFocus', () => { const f = jest.fn(() => true); return { focusAccessibility: f, focusAccessibilityOnTap: f }; });
 // The real picker is a native view; the test drives its `onChange` as the wheel does.
 jest.mock('@react-native-community/datetimepicker', () => {
   const { View } = require('react-native');

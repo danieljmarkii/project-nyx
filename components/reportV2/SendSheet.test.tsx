@@ -1,6 +1,6 @@
 // The send sheet (Vet report v2 PR-18, CUL-2298; spec §10.3, §10.4; C-14).
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
-jest.mock('../../lib/a11yFocus', () => { const f = jest.fn(() => true); return { focusAccessibility: f, focusAccessibilityOnTap: f, cancelDeferredFocus: jest.fn() }; });
+jest.mock('../../lib/a11yFocus', () => { const f = jest.fn(() => true); return { focusAccessibility: f, focusAccessibilityOnTap: f }; });
 
 import { useState } from 'react';
 import { Modal } from 'react-native';

@@ -721,8 +721,8 @@ function AnsweredRow({
   useEffect(() => {
     if (!undoLive || !takeFocus || focused.current) return;
     focused.current = true;
-    // After the look's write, not synchronous with the chip's tap: the app's own move, which
-    // waits behind a floor line that may still be speaking (CUL-3302).
+    // After the look's write, not synchronous with the chip's tap: the app's own move, skipped
+    // while a floor line may still be speaking (CUL-3302). The write is still said, queued.
     focusAccessibility(undoRef.current);
     announceQueued(lookWrittenSpoken(head, time));
   }, [undoLive, takeFocus, head, time]);

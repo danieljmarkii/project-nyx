@@ -48,7 +48,7 @@ import { cardBowlFrom } from '../../lib/mixCard';
 import { insertMeal } from '../../lib/meals';
 import { applyMealTrialFlag } from '../../lib/mealTrialFlag';
 import { noPetToLogForCopy } from '../../lib/logCopy';
-import { cancelDeferredFocus, focusAccessibility, focusAccessibilityOnTap } from '../../lib/a11yFocus';
+import { focusAccessibility, focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { rowFoodLabelOf } from '../../lib/dayEvents';
 import { foodFormatTag } from '../../lib/foodFormat';
 import { recordCaptureChange } from '../../lib/captureChanges';
@@ -637,7 +637,7 @@ export function FAB() {
     // The swap is not: the focus move reads the new top row, which says what changed.
     // An open follows the owner's own press, which already interrupted VoiceOver, so its move
     // is immediate. A SWAP (the pets landing under an open no-pet card) is the app's own move,
-    // so it waits behind a floor line that may still be speaking (CUL-3302).
+    // so it is skipped while a floor line may still be speaking (CUL-3302).
     const opening = focusedLead.current === null;
     if (opening) AccessibilityInfo.announceForAccessibility(FAN_OPEN_ANNOUNCEMENT);
     focusedLead.current = fanLeadKey.current;
@@ -661,8 +661,6 @@ export function FAB() {
   const cancelFanFocus = useCallback(() => {
     if (focusTimer.current) clearTimeout(focusTimer.current);
     focusTimer.current = null;
-    // A swap move still waiting behind a floor line goes with the close too (CUL-3302).
-    cancelDeferredFocus();
   }, []);
   useEffect(() => {
     if (open) return;

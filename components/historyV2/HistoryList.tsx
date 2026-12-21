@@ -89,7 +89,7 @@ import { colorRoles, theme } from '../../constants/theme';
 import { useCanvas } from '../../hooks/useLayoutClass';
 import { usePhotoReadingOff } from '../../hooks/usePhotoReadingOff';
 import { analysisChainOutstanding, awaitAnalysisChain, watchAnalysisRow } from '../../lib/analysis';
-import { cancelDeferredFocus, focusAccessibility, focusAccessibilityOnTap } from '../../lib/a11yFocus';
+import { focusAccessibility, focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { takeRemovals } from '../../lib/removalNotice';
 import { windowParam } from '../../lib/historyWindows';
 import type { DayNode } from '../../lib/dayNodes';
@@ -315,8 +315,7 @@ export function HistoryList() {
   const focusRefs = useRef(new Map<string, (node: ViewInstance | null) => void>());
   // `tap`: the request follows the owner's own press (the tab re-press), which already
   // interrupted VoiceOver, so it moves at once. Every other request (a removal landing, a jump)
-  // is the app's own move and waits behind a floor line that may still be speaking (CUL-3302);
-  // the owner's scroll or the list leaving cancels one still waiting.
+  // is the app's own move, skipped while a floor line may still be speaking (CUL-3302).
   const pendingFocus = useRef<{ day: string; tap: boolean } | null>(null);
   const tryFocus = useCallback(() => {
     const req = pendingFocus.current;
@@ -331,7 +330,6 @@ export function HistoryList() {
       }
     }
   }, []);
-  useEffect(() => () => cancelDeferredFocus(), []);
   const requestFocus = useCallback(
     (day: string | null, opts?: { tap?: boolean }) => {
       pendingFocus.current = day === null ? null : { day, tap: opts?.tap === true };
@@ -783,7 +781,6 @@ export function HistoryList() {
     ledger.dropLanding();
     aiming.current = null;
     pendingFocus.current = null;
-    cancelDeferredFocus();
   }, [ledger]);
   const onScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollY.current = e.nativeEvent.contentOffset.y;

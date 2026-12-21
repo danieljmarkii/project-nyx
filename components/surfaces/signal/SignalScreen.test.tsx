@@ -37,7 +37,7 @@ jest.mock('expo-router', () => ({
   useFocusEffect: (cb: () => void | (() => void)) => require('react').useEffect(cb, [cb]),
 }));
 const mockFocus = jest.fn((..._a: unknown[]) => true);
-jest.mock('../../../lib/a11yFocus', () => ({ focusAccessibility: (...a: unknown[]) => mockFocus(...a), cancelDeferredFocus: () => {} }));
+jest.mock('../../../lib/a11yFocus', () => ({ focusAccessibility: (...a: unknown[]) => mockFocus(...a) }));
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) };
@@ -359,8 +359,6 @@ describe('SignalScreen — the sections, in the ruled order', () => {
     await waitFor(() => expect(mockFocus).toHaveBeenCalledTimes(1));
     // The node handed over is the title's — a mounted host node, not null.
     expect(mockFocus.mock.calls[0][0]).toBeTruthy();
-    // CUL-3302: an arrival skips, never defers, while a floor line may speak.
-    expect(mockFocus.mock.calls[0][1]).toEqual({ whileFloorSpeaks: 'skip' });
     expect(view.getByTestId('signal-screen-title').props.accessibilityRole).toBe('header');
   });
 

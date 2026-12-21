@@ -5,7 +5,6 @@ import {
   FLOOR_SPEAKING_WINDOW_MS,
   announceAfterFloor,
   announceCallVerdict,
-  floorWindowRemainingMs,
   floorMaySpeak,
   floorSpeakingMs,
   markFloorSpoken,
@@ -191,7 +190,6 @@ describe('announceCallVerdict', () => {
       expect(plain).not.toHaveBeenCalled();
     });
     expect(floorMaySpeak(T0 + FLOOR_SPEAKING_WINDOW_MS - 1)).toBe(true);
-    expect(floorWindowRemainingMs(T0 + 1_000)).toBe(FLOOR_SPEAKING_WINDOW_MS - 1_000);
   });
 
   it('plain shape behind ANOTHER read’s floor line: queued, and the window runs to the end of both', () => {
@@ -233,15 +231,5 @@ describe('announceCallVerdict', () => {
       expect(queued).not.toHaveBeenCalled();
     });
     expect(floorMaySpeak(T0)).toBe(false);
-  });
-});
-
-describe('floorWindowRemainingMs', () => {
-  it('0 with no window, the rest of it inside, 0 past it, and the whole window before the stamp', () => {
-    expect(floorWindowRemainingMs(T0)).toBe(0);
-    markFloorSpoken(T0);
-    expect(floorWindowRemainingMs(T0 + 4_000)).toBe(FLOOR_SPEAKING_WINDOW_MS - 4_000);
-    expect(floorWindowRemainingMs(T0 + FLOOR_SPEAKING_WINDOW_MS + 9)).toBe(0);
-    expect(floorWindowRemainingMs(T0 - 1)).toBe(FLOOR_SPEAKING_WINDOW_MS);
   });
 });

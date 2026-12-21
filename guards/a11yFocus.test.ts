@@ -2,11 +2,11 @@
 //
 // WHY THIS FILE EXISTS. On iOS, moving VoiceOver's focus reads the newly focused element,
 // which stops whatever VoiceOver was saying: a "worth a call" line included. `lib/a11yFocus.ts`
-// now owns every move: `focusAccessibility` (the app's own move) waits behind a floor line
-// that may still be speaking (`lib/floorSpeech.ts`), and `focusAccessibilityOnTap` moves at
-// once, for a caller that moves focus only on the owner's own tap (the tap already interrupted
-// VoiceOver). A new direct `setAccessibilityFocus` would skip the wait, and a new tap-only
-// call made where no tap happened would skip it too, and nothing would say so.
+// now owns every move: `focusAccessibility` (the app's own move) is skipped while a floor line
+// may still be speaking (`lib/floorSpeech.ts`), and `focusAccessibilityOnTap` moves at once,
+// for a caller that moves focus only on the owner's own tap (the tap already interrupted
+// VoiceOver). A new direct `setAccessibilityFocus` would ignore the floor line, and so would a
+// new tap-only call made where no tap happened, and nothing would say so.
 //
 // WHAT IT CHECKS, over the app's source (`app/`, `components/`, `constants/`, `hooks/`, `lib/`,
 // `modules/`, `store/`, `widgets/`; Metro's extensions; test files by Metro's own rule), parsed,
@@ -44,12 +44,10 @@ const HOME = 'lib/a11yFocus.ts';
 
 /** Every file allowed `focusAccessibilityOnTap`, how many references (its import included), and why. */
 export const TAP_FOCUS_REGISTRY: Record<string, { count: number; reason: string }> = {
-  'app/vet-visits/[id].tsx': { count: 2, reason: 'synchronous with the owner’s close: the question sheet returns focus to its row (the link sheet’s close follows awaited writes, so it defers)' },
-  'components/log/FAB.tsx': { count: 2, reason: 'synchronous with the owner’s press that opens the fan (its pet swap is the app’s own move and defers)' },
+  'components/log/FAB.tsx': { count: 2, reason: 'synchronous with the owner’s press that opens the fan (its pet swap is the app’s own move and is skipped inside a window)' },
   'components/food/FoodLinkSection.tsx': { count: 2, reason: 'synchronous with the owner’s Remove or Replace: the Undo row draws from local draft state' },
-  'components/historyV2/HistoryList.tsx': { count: 2, reason: 'synchronous with the owner’s tab re-press (a removal landing and a jump defer)' },
+  'components/historyV2/HistoryList.tsx': { count: 2, reason: 'synchronous with the owner’s tab re-press (a removal landing and a jump are the app’s own moves)' },
   'components/links/LinksSection.tsx': { count: 2, reason: 'synchronous with the owner’s removal: the Undo row draws from local state' },
-  'components/vetvisits/TodayVisit.tsx': { count: 2, reason: 'synchronous with the owner’s close: the question sheet returns focus to its row' },
   'components/vetvisits/VisitSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap on a field: its sheet focuses its title' },
   'components/vetvisits/BookingMenuSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it: the sheet focuses its title' },
   'components/vetvisits/VetAddSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it: the sheet focuses its title' },

@@ -24,7 +24,7 @@ import { clearRecheckWithUndo, dismissRecheckUndo, setVisitRecheck } from '../..
 import { QuestionPanel, type QuestionPanelHandle } from '../../components/vetvisits/QuestionSheet';
 import { useVisitQuestionEdits } from '../../hooks/useVisitQuestionEdits';
 import { useIsOnline } from '../../hooks/useIsOnline';
-import { focusAccessibility, focusAccessibilityOnTap } from '../../lib/a11yFocus';
+import { focusAccessibility } from '../../lib/a11yFocus';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import {
   channelOf,
@@ -798,7 +798,9 @@ export default function VetVisitScreen() {
     const row = openQuestionId ? questionRows.current.get(openQuestionId) : null;
     setSheet(null);
     setOpenQuestionId(null);
-    if (row) setTimeout(() => focusAccessibilityOnTap(row), 0);
+    // The app's own move (CUL-3302, adversarial pass 2): the close can follow the sheet's
+    // awaited flush of pending words, so a floor line can have started meanwhile.
+    if (row) setTimeout(() => focusAccessibility(row), 0);
   }
   const openQuestionRow =
     sheet === 'question' && detail ? detail.questions.find((q) => q.id === openQuestionId) ?? null : null;
@@ -862,7 +864,7 @@ export default function VetVisitScreen() {
     // have taken the row away (a cleared recheck's row is a different row), and a node that
     // has left cannot take focus.
     // The app's own move (CUL-3302, adversarial pass 1, B2): a link sheet closes after an awaited
-    // write as often as on a tap, so a floor line can have started meanwhile.
+    // write as often as on a tap, so a floor line can have started meanwhile; skipped then.
     if (key) setTimeout(() => focusAccessibility(linkRows.current.get(key)), 0);
   }
   // A door out of a sheet dismisses the sheet first (C-14), then goes: once the sheet's way

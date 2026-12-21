@@ -47,7 +47,7 @@ export async function withFloorSpies(
  * CUL-3301 / CUL-3302: a call-level line was JUST spoken on iOS (by the site under test, on
  * the real speech clock). Asserts it holds the floor for its word-scaled window: inside it a
  * plain-call site (`announceAfterFloor`) queues and an app-made focus move (`focusAccessibility`)
- * waits; past it both act at once. Takes over the clock and the timers, and restores both.
+ * is held back (skipped); past it both act at once. Takes over the clock, and restores it.
  */
 export function expectFloorHeld(spoken: string): void {
   // Required here so a suite that mocks either module for its own reasons still gets the real one.
@@ -57,8 +57,7 @@ export function expectFloorHeld(spoken: string): void {
   const t0 = performance.now();
   const window = floor.floorSpeakingMs(spoken);
   // The preset's `performance.now` is itself a mock, so a spy's restore would empty it: the
-  // clock is swapped by hand and put back. Legacy timers leave `performance` alone.
-  jest.useFakeTimers({ legacyFakeTimers: true });
+  // clock is swapped by hand and put back.
   const realNow = performance.now;
   let clock = t0;
   performance.now = () => clock;
@@ -73,20 +72,18 @@ export function expectFloorHeld(spoken: string): void {
     floor.announceAfterFloor('a plain-call site inside the window');
     expect(queued).toHaveBeenCalledWith('a plain-call site inside the window', { queue: true });
     expect(plain).not.toHaveBeenCalledWith('a plain-call site inside the window');
-    expect(focus.focusAccessibility({} as never)).toBe(true);
+    expect(focus.focusAccessibility({} as never)).toBe(false);
     expect(setFocus).not.toHaveBeenCalled();
-    // Past the line's own window: the deferred move lands, and a plain call is plain again.
+    // Past the line's own window: a focus move and a plain call act at once again.
     clock = t0 + window;
-    jest.advanceTimersByTime(window + 1);
+    expect(focus.focusAccessibility({} as never)).toBe(true);
     expect(setFocus).toHaveBeenCalledTimes(1);
     expect(setFocus).toHaveBeenCalledWith(42);
     floor.announceAfterFloor('a plain-call site past the window');
     expect(plain).toHaveBeenCalledWith('a plain-call site past the window');
   } finally {
-    focus.resetA11yFocusForTests();
     floor.resetFloorSpeechForTests();
     performance.now = realNow;
-    jest.useRealTimers();
     handle.mockRestore();
     setFocus.mockRestore();
     plain.mockRestore();

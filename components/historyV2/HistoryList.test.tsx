@@ -34,12 +34,10 @@ jest.mock('../../hooks/useLayoutClass', () => {
 });
 const mockFocus = jest.fn((..._a: unknown[]) => true);
 const mockFocusOnTap = jest.fn((..._a: unknown[]) => true);
-const mockCancelFocus = jest.fn();
 jest.mock('../../lib/a11yFocus', () => ({
   focusAccessibility: (...a: unknown[]) => mockFocus(...a),
   // The tap path records into both: `mockFocus` is every move, in order; `mockFocusOnTap` the door.
   focusAccessibilityOnTap: (...a: unknown[]) => { mockFocusOnTap(...a); return mockFocus(...a); },
-  cancelDeferredFocus: () => mockCancelFocus(),
 }));
 // The paint ledger is the REAL one; every claim it grants is recorded, because a draw's
 // opacity cannot be caught mid-flight here (the mocked native driver ends a 370ms draw in
@@ -963,10 +961,8 @@ describe('the landed day (§3.1, C-22)', () => {
     expect(useHistoryScopeStore.getState().pendingLanding).toBeNull();
     // The landing's focus is the app's own move, never the tap path (CUL-3302).
     expect(mockFocusOnTap).not.toHaveBeenCalled();
-    // The owner's scroll clears it, and drops a focus move still waiting behind a floor line.
-    mockCancelFocus.mockClear();
+    // The owner's scroll clears it.
     act(() => list.props.onScrollBeginDrag());
-    expect(mockCancelFocus).toHaveBeenCalledTimes(1);
     await settle();
     expect(useHistoryScopeStore.getState().landedDay).toBeNull();
     const after = screen.getByTestId(`history-day-header-${dayAgo(2)}`);

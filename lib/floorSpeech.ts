@@ -99,20 +99,12 @@ export function announceAfterFloor(message: string): void {
   AccessibilityInfo.announceForAccessibility(message);
 }
 
-/** How long until no floor line may still be speaking: 0 outside every window. A reading
- *  before the stamp counts as the whole window ahead (the loud side). */
-export function floorWindowRemainingMs(nowMs: number = speechClockMs()): number {
-  if (floorSpokenAt === null) return 0;
-  if (nowMs < floorSpokenAt) return floorWindowMs;
-  return Math.max(0, floorSpokenAt + floorWindowMs - nowMs);
-}
-
 /**
  * A call-level verdict spoken anywhere but `FloorRaiseLine` (CUL-3301): the read landing on
  * an open record, Home's safety finding, a day row's landed read. Each is a "worth a call
  * and above" line too, so each holds the floor the same way: it is posted in today's exact
- * shape, then stamps the same word-scaled window, so a later plain call or an app-made
- * focus move waits behind it.
+ * shape, then stamps the same word-scaled window, so a later plain call queues behind it and
+ * an app-made focus move is held back (`lib/a11yFocus.ts`).
  *
  * `queue: false` (the read landing) is the floor line's own shape: plain, queued only behind
  * ANOTHER read's floor line still speaking, and the same read said again replaces itself.
