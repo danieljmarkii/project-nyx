@@ -6,7 +6,7 @@ import { useBookedVisit } from '../../hooks/useBookedVisit';
 import { useIsOnline } from '../../hooks/useIsOnline';
 import { useTodayVisit } from '../../hooks/useTodayVisit';
 import { useVisitQuestionEdits } from '../../hooks/useVisitQuestionEdits';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { syncPendingVetAppointments } from '../../lib/sync';
 import { reportHref } from '../../lib/reportRoute';
 import { buildRundown, rundownToPlainText } from '../../lib/rundown';
@@ -151,7 +151,7 @@ export function TodayVisit({ bookingId, onTurned, renderState, onMenuChange, onP
     const row = openQuestionId.current ? questionRows.current.get(openQuestionId.current) : null;
     setSheet(null);
     // VoiceOver's focus returns to the row the sheet was opened from (CV-04.7).
-    if (row) setTimeout(() => focusAccessibility(row), 0);
+    if (row) setTimeout(() => focusAccessibilityOnTap(row), 0);
   }, []);
 
   // The rising sheets' one slot (CUL-3176): held while a sheet is up or on its way out, so

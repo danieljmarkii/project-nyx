@@ -3,7 +3,7 @@ import { type ViewInstance, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { useSheetMaxHeight } from '../../hooks/useLayoutClass';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
 import { RisingSheet } from '../motion/RisingSheet';
@@ -37,7 +37,7 @@ export function LinkSheetFrame({ title, subtitle, focusKey, onClose, children, t
 
   // Frame F8: focus moves to the sheet's title, and again when the content swaps.
   useEffect(() => {
-    const t = setTimeout(() => focusAccessibility(titleRef.current), 0);
+    const t = setTimeout(() => focusAccessibilityOnTap(titleRef.current), 0);
     return () => clearTimeout(t);
   }, [focusKey]);
 

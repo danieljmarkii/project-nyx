@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { type ViewInstance, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colorRoles, theme } from '../../constants/theme';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { TextLink } from '../ui/TextLink';
 import { ThemedText } from '../ui/ThemedText';
 import { RisingSheet } from '../motion/RisingSheet';
@@ -40,7 +40,7 @@ export function BookingMenuSheet({ petName, onChange, onDidntHappen, onCopyAsTex
 
   // Focus moves to the sheet's title, as the page's other sheets do (CV-02.9).
   useEffect(() => {
-    const t = setTimeout(() => focusAccessibility(titleRef.current), 0);
+    const t = setTimeout(() => focusAccessibilityOnTap(titleRef.current), 0);
     return () => clearTimeout(t);
   }, []);
 

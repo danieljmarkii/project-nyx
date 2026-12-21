@@ -18,7 +18,7 @@ import { useAppActive } from '../../hooks/useAppActive';
 import { useSheetCap } from '../../hooks/useLayoutClass';
 import { useSheetMotion } from '../motion/sheetMotion';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { SendCallCard } from './SendCallCard';
 import {
   EMAIL_QUESTION_MAX,
@@ -126,7 +126,7 @@ export function SendSheet({
   const emailHeadingRef = useRef<ViewInstance>(null);
   useEffect(() => {
     if (motion.phase !== 'open') return;
-    focusAccessibility(panel === 'targets' ? cardRef.current : emailHeadingRef.current);
+    focusAccessibilityOnTap(panel === 'targets' ? cardRef.current : emailHeadingRef.current);
   }, [motion.phase, panel]);
 
   const swap = (next: Panel) => {

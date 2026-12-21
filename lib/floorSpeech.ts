@@ -68,8 +68,15 @@ export function floorMaySpeak(nowMs: number = speechClockMs(), exceptRead?: stri
 /** The floor line `message`, for the read `readId`, was just posted to VoiceOver. If another
  *  read's line may still be speaking, this one was queued behind it, so the window runs to
  *  the end of both; the same read said again replaced itself, so its window starts over. */
-export function markFloorSpoken(nowMs: number = speechClockMs(), message = '', readId: string | null = null): void {
-  const behind = floorSpokenAt !== null && floorMaySpeak(nowMs, readId ?? undefined);
+export function markFloorSpoken(
+  nowMs: number = speechClockMs(),
+  message = '',
+  readId: string | null = null,
+  /** The line was posted QUEUED (CUL-3301): it replaced nothing, so it is behind any floor
+   *  line still speaking, its own read's included, and the window runs to the end of both. */
+  queued = false,
+): void {
+  const behind = floorSpokenAt !== null && floorMaySpeak(nowMs, queued ? undefined : readId ?? undefined);
   const ahead = behind && floorSpokenAt !== null ? Math.max(0, floorSpokenAt + floorWindowMs - nowMs) : 0;
   floorSpokenAt = nowMs;
   floorWindowMs = ahead + floorSpeakingMs(message);
@@ -90,6 +97,40 @@ export function announceAfterFloor(message: string): void {
     return;
   }
   AccessibilityInfo.announceForAccessibility(message);
+}
+
+/** How long until no floor line may still be speaking: 0 outside every window. A reading
+ *  before the stamp counts as the whole window ahead (the loud side). */
+export function floorWindowRemainingMs(nowMs: number = speechClockMs()): number {
+  if (floorSpokenAt === null) return 0;
+  if (nowMs < floorSpokenAt) return floorWindowMs;
+  return Math.max(0, floorSpokenAt + floorWindowMs - nowMs);
+}
+
+/**
+ * A call-level verdict spoken anywhere but `FloorRaiseLine` (CUL-3301): the read landing on
+ * an open record, Home's safety finding, a day row's landed read. Each is a "worth a call
+ * and above" line too, so each holds the floor the same way: it is posted in today's exact
+ * shape, then stamps the same word-scaled window, so a later plain call or an app-made
+ * focus move waits behind it.
+ *
+ * `queue: false` (the read landing) is the floor line's own shape: plain, queued only behind
+ * ANOTHER read's floor line still speaking, and the same read said again replaces itself.
+ * `queue: true` (Home's two, which `announceQueued` always queued) stays queued, so it counts
+ * as behind any floor line still speaking. iOS only stamps: Android's live regions are
+ * polite, and every reader of the window is iOS-only, so Android is today's plain call.
+ */
+export function announceCallVerdict(message: string, readId: string, options?: { queue?: boolean }): void {
+  const queue = options?.queue === true;
+  if (Platform.OS !== 'ios') {
+    AccessibilityInfo.announceForAccessibility(message);
+    return;
+  }
+  const now = speechClockMs();
+  const queued = (queue || floorMaySpeak(now, readId)) && typeof AccessibilityInfo.announceForAccessibilityWithOptions === 'function';
+  if (queued) AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
+  else AccessibilityInfo.announceForAccessibility(message);
+  markFloorSpoken(now, message, readId, queued);
 }
 
 /** Tests only: forget the last floor line. */

@@ -42,6 +42,18 @@ export function safetySpeechIdentity(cached: CachedFinding): string {
 }
 
 /**
+ * CUL-3301: the read id a spoken arrival holds the floor under (`announceCallVerdict`). EVERY
+ * spoken arrival opens the speaking window, not only the call-level ones: the lanes' ask levels
+ * do not share a scale (`safetyAskLevel`), so a threshold here would be a clinical line drawn
+ * by a speech module. A softer safety line held as well costs a few seconds of other speech;
+ * a call line missed could be cut (the loud side). The id is the arriving set's identities,
+ * so a later arrival of a DIFFERENT set queues behind it and extends the window.
+ */
+export function safetyArrivalReadId(arriving: CachedFinding[]): string {
+  return `safety:${arriving.map(safetySpeechIdentity).sort().join('|')}`;
+}
+
+/**
  * CUL-2604: how loud a spoken card's ask is, inside its identity. A card that keeps its identity
  * while its ask gets louder (an eating card going to a call today, a burden card from "soon" to
  * "today", a chronicity or worsening tier firming, a red-flag read moving to a call) is said again.

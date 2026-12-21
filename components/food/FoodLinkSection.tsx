@@ -11,7 +11,7 @@
 // label: a link can be a key to what it points at (§6).
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
-  AccessibilityInfo, ActionSheetIOS, Alert, findNodeHandle, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, StyleSheet, TouchableOpacity, View,
+  ActionSheetIOS, Alert, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, StyleSheet, TouchableOpacity, View,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { colorRoles, theme } from '../../constants/theme';
@@ -25,6 +25,7 @@ import { checkLinkAddress, LINK_ADDRESS_REFUSAL_COPY, type LinkAddressRefusal } 
 import { GENERIC_MARK, linkHostFor } from '../../lib/linkHosts';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { recordWeekday } from '../../lib/recordDates';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { toLocalDayKey } from '../../lib/utils';
 import type { FoodLink, FoodLinkDraft } from '../../lib/foodLink';
 
@@ -96,8 +97,8 @@ export function FoodLinkSection({ draft, onAdd, onRemove, onUndo }: Props) {
   const undoKind = draft.undo?.kind ?? null;
   useEffect(() => {
     if (!undoKind) return;
-    const tag = findNodeHandle(undoMessage.current);
-    if (tag) AccessibilityInfo.setAccessibilityFocus(tag);
+    // Follows the owner's own Remove or Replace tap (CUL-3302's registry).
+    focusAccessibilityOnTap(undoMessage.current);
   }, [undoKind]);
 
   const open = async (): Promise<void> => {

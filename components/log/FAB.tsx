@@ -48,7 +48,7 @@ import { cardBowlFrom } from '../../lib/mixCard';
 import { insertMeal } from '../../lib/meals';
 import { applyMealTrialFlag } from '../../lib/mealTrialFlag';
 import { noPetToLogForCopy } from '../../lib/logCopy';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibility, focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { rowFoodLabelOf } from '../../lib/dayEvents';
 import { foodFormatTag } from '../../lib/foodFormat';
 import { recordCaptureChange } from '../../lib/captureChanges';
@@ -635,12 +635,17 @@ export function FAB() {
     // The open is announced on both platforms: there is no live region here, so nothing
     // else speaks it on Android (C-44), and the call is a no-op without a screen reader.
     // The swap is not: the focus move reads the new top row, which says what changed.
-    if (focusedLead.current === null) AccessibilityInfo.announceForAccessibility(FAN_OPEN_ANNOUNCEMENT);
+    // An open follows the owner's own press, which already interrupted VoiceOver, so its move
+    // is immediate. A SWAP (the pets landing under an open no-pet card) is the app's own move,
+    // so it waits behind a floor line that may still be speaking (CUL-3302).
+    const opening = focusedLead.current === null;
+    if (opening) AccessibilityInfo.announceForAccessibility(FAN_OPEN_ANNOUNCEMENT);
     focusedLead.current = fanLeadKey.current;
     if (focusTimer.current) clearTimeout(focusTimer.current);
     focusTimer.current = setTimeout(() => {
       focusTimer.current = null;
-      focusAccessibility(leadNode.current);
+      if (opening) focusAccessibilityOnTap(leadNode.current);
+      else focusAccessibility(leadNode.current);
     }, FAN_FOCUS_DELAY_MS);
   }, []);
   const fanLeadRef = useCallback((node: ViewInstance | null) => {
@@ -812,8 +817,10 @@ export function FAB() {
     // `open` never went false to forget the lead. It is a new open all the same, so it
     // speaks and moves focus as one.
     const reopening = open && closing.current;
-    openMenu();
-    if (reopening && leadNode.current) {
+    // A reopen the menu refuses (a held card: `openMenu()` false) is no open: it says nothing
+    // and arms no focus over a fan on its way out (CUL-3303).
+    const opened = openMenu();
+    if (reopening && opened && leadNode.current) {
       focusedLead.current = null;
       armFanFocus();
     }

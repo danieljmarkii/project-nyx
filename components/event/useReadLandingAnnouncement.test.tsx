@@ -8,14 +8,16 @@
 // The stage below reports the way `IncidentReadSection` does: from a layout effect, which
 // runs before the host's, so the edge reads the line of the commit it fires in.
 import { useLayoutEffect } from 'react';
-import { AccessibilityInfo } from 'react-native';
+import { AccessibilityInfo, Platform } from 'react-native';
 import { render } from '@testing-library/react-native';
 import {
   readLandedCopy,
   useReadLandingAnnouncement,
   type ReadLandingAnnouncer,
 } from './useReadLandingAnnouncement';
-import { withFloorSpies } from '../../testUtils/floorSpeechSpies';
+import { expectFloorHeld, withFloorSpies } from '../../testUtils/floorSpeechSpies';
+import { announceAfterFloor, markFloorSpoken, resetFloorSpeechForTests, speechClockMs } from '../../lib/floorSpeech';
+import { landedLineIsCall } from './useReadLandingAnnouncement';
 
 function Stage({ announcer, line }: { announcer: ReadLandingAnnouncer; line: string | null }) {
   useLayoutEffect(() => {
@@ -277,5 +279,58 @@ describe('the landing and a floor line (CUL-3300)', () => {
       expect(plain.mock.calls).toEqual([[spoken]]);
       expect(queued).not.toHaveBeenCalled();
     });
+  });
+});
+
+// CUL-3301: a CALL landing is a floor line itself. It opens the same word-scaled window
+// `FloorRaiseLine` opens, so a plain-call site and an app-made focus move wait behind it.
+describe('a call landing holds the floor (CUL-3301)', () => {
+  let prevOS: typeof Platform.OS;
+  beforeEach(() => {
+    prevOS = Platform.OS;
+    Platform.OS = 'ios';
+    resetFloorSpeechForTests();
+  });
+  afterEach(() => {
+    resetFloorSpeechForTests();
+    Platform.OS = prevOS;
+  });
+
+  function landOn(id: string, line: string) {
+    const view = render(<Host awaiting id={id} line={null} />);
+    view.rerender(<Host awaiting={false} id={id} line={line} />);
+  }
+
+  it.each([
+    ['Call your vet now', "Biscuit's read: call your vet now."],
+    ['Call your vet today', "Biscuit's read: call your vet today."],
+    ['Worth a call', "Biscuit's read: worth a call."],
+    ['Worth a call today', "Biscuit's read: worth a call today."],
+  ])('%s speaks its line, unchanged, then holds the floor for its window', (line, spoken) => {
+    landOn('e1', line);
+    expect(announce.mock.calls).toEqual([[spoken]]);
+    expectFloorHeld(spoken);
+  });
+
+  it('a dated call ("On Oct 3, the read said: …") is a call too', () => {
+    expect(landedLineIsCall('On Oct 3, the read said: Call your vet now')).toBe(true);
+    expect(landedLineIsCall("Call your vet today. The latest read hit a problem. This call stands.")).toBe(true);
+  });
+
+  it.each(['Keep an eye out', 'Not enough to say yet', "Couldn't finish reading this one.", 'AI note hidden'])(
+    '%s opens no window: a plain-call site after it is today’s plain call',
+    (line) => {
+      expect(landedLineIsCall(line)).toBe(false);
+      landOn('e1', line);
+      announce.mockClear();
+      announceAfterFloor('Something new');
+      expect(announce.mock.calls).toEqual([['Something new']]);
+    },
+  );
+
+  it('the server’s call landing over the phone’s own line for the SAME read replaces it (plain), as a raise does', () => {
+    markFloorSpoken(speechClockMs(), "Biscuit's read for the vomit is now: call your vet today.", 'e1');
+    landOn('e1', 'Call your vet now');
+    expect(announce.mock.calls).toEqual([["Biscuit's read: call your vet now."]]);
   });
 });

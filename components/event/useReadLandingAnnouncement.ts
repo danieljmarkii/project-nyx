@@ -54,7 +54,8 @@
 // `useLiveRegionAnnouncement` would ship this exact defect to TalkBack. SignalZone's
 // arrival makes the same call for the same reason: `announceAfterFloor`
 // (`lib/floorSpeech.ts`), which on iOS queues behind a "worth a call" line that may still
-// be speaking and is today's plain call otherwise (CUL-3300).
+// be speaking and is today's plain call otherwise (CUL-3300). A CALL landing is itself a
+// floor line: `announceCallVerdict` posts it the same way and opens the window (CUL-3301).
 //
 // DEVICE QUESTIONS, not settled here: an utterance posted while VoiceOver's focus is on the
 // pending box that unmounts in the same commit may be cut off by the focus move; and there
@@ -64,7 +65,25 @@
 
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { readLandedLine } from '../../lib/incidentFloorWords';
-import { announceAfterFloor } from '../../lib/floorSpeech';
+import { announceAfterFloor, announceCallVerdict } from '../../lib/floorSpeech';
+import { TIER_WORDS } from '../../lib/incidentTierWords';
+import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../lib/incidentAskWords';
+
+// CUL-3301: every call label a landed line can carry, from the maps that own the words (never
+// retyped: `guards/incidentTierWords.test.ts`). Matched ANYWHERE in the line, not only at its
+// head: a dated call opens "On Oct 3, the read said: …". A false match only opens a window
+// (the loud side); a missed one would leave a call line cuttable.
+const CALL_LABELS: readonly string[] = [
+  ...Object.values(TIER_WORDS).filter((w) => w.call).map((w) => w.label),
+  FLOOR_ASK.label,
+  DEFERENTIAL_ASK.label,
+].map((l) => l.toLowerCase());
+
+/** Does the landed line speak a call-level verdict (worth a call and above)? */
+export function landedLineIsCall(line: string): boolean {
+  const lower = line.toLowerCase();
+  return CALL_LABELS.some((l) => lower.includes(l));
+}
 
 /** The stage's report channel: what the landed section says, or null while it waits. */
 export interface ReadLandingAnnouncer {
@@ -202,7 +221,14 @@ export function useReadLandingAnnouncement({
       return;
     }
     seen.current = { identity, awaiting: false, waitVersion: version, armed: false, version };
-    if (line.current && !suppressedNow.current) announceAfterFloor(readLandedCopy(petNameNow.current, line.current));
+    if (line.current && !suppressedNow.current) {
+      const spoken = readLandedCopy(petNameNow.current, line.current);
+      // A call holds the floor as `FloorRaiseLine` does, under the same read id (the event's),
+      // so the server's call landing over the phone's own replaces it rather than queueing
+      // (CUL-3301). Any other landing waits behind a floor line and opens none, as before.
+      if (landedLineIsCall(line.current)) announceCallVerdict(spoken, identity);
+      else announceAfterFloor(spoken);
+    }
   }, [awaitingRead, identity, version]);
 
   // THE EXPLICIT HALF (adversarial round 4, F1). A failed re-run marks the row pending and

@@ -21,7 +21,7 @@ import { StartTrialModal } from '../../components/profile/StartTrialModal';
 import { EndTrialReasonSheet, endTrialReasonPrompt } from '../../components/vetvisits/EndTrialReasonSheet';
 import { RecheckSheet } from '../../components/vetvisits/RecheckSheet';
 import { clearRecheckWithUndo, dismissRecheckUndo, setVisitRecheck } from '../../lib/visitRecheckActions';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import type { TrialStopReason } from '../../lib/dietTrialCompletion';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import { commitVisit, destructiveConfirm } from '../../lib/haptics';
@@ -1200,7 +1200,7 @@ function ContactAfterScreen() {
 
   function closeRecheckSheet() {
     setSheet(null);
-    focusAccessibility(recheckRowRef.current);
+    focusAccessibilityOnTap(recheckRowRef.current);
   }
 
   /**

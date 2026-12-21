@@ -24,7 +24,7 @@ import { clearRecheckWithUndo, dismissRecheckUndo, setVisitRecheck } from '../..
 import { QuestionPanel, type QuestionPanelHandle } from '../../components/vetvisits/QuestionSheet';
 import { useVisitQuestionEdits } from '../../hooks/useVisitQuestionEdits';
 import { useIsOnline } from '../../hooks/useIsOnline';
-import { focusAccessibility } from '../../lib/a11yFocus';
+import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import { resolveRecordPetName, usePetStore } from '../../store/petStore';
 import {
   channelOf,
@@ -798,7 +798,7 @@ export default function VetVisitScreen() {
     const row = openQuestionId ? questionRows.current.get(openQuestionId) : null;
     setSheet(null);
     setOpenQuestionId(null);
-    if (row) setTimeout(() => focusAccessibility(row), 0);
+    if (row) setTimeout(() => focusAccessibilityOnTap(row), 0);
   }
   const openQuestionRow =
     sheet === 'question' && detail ? detail.questions.find((q) => q.id === openQuestionId) ?? null : null;
@@ -861,7 +861,7 @@ export default function VetVisitScreen() {
     // Looked up when the focus is placed, never before: the write that closed the sheet may
     // have taken the row away (a cleared recheck's row is a different row), and a node that
     // has left cannot take focus.
-    if (key) setTimeout(() => focusAccessibility(linkRows.current.get(key)), 0);
+    if (key) setTimeout(() => focusAccessibilityOnTap(linkRows.current.get(key)), 0);
   }
   // A door out of a sheet dismisses the sheet first (C-14), then goes: once the sheet's way
   // out has ended and its window is down (CUL-3176), never in the commit that closed it, so a
