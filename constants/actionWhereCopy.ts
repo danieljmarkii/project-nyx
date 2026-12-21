@@ -7,12 +7,13 @@
 // - last, at the foot: the Undo toast (`components/ui/Snackbar.tsx`) and the named card's
 //   action row say `actionAtBottomLine`;
 // - in the HEADER row, above the follow-ups (chips, heads-ups), so mid-screen on a tall
-//   card: the meal and medication cards say `headerUndoLine`. Undo is the next swipe stop
-//   after their header. Their tests pin Undo to that row, so a move reds the words.
+//   card: the meal and medication cards say `headerUndoLine`, true from any focus, since
+//   the arrival announcement is heard before the owner reaches the card (PM, 2026-12-21).
+//   Their tests pin Undo to that row, so a move reds the words.
 export function actionAtBottomLine(actionLabel: string): string {
   return `${actionLabel} is at the bottom of the screen.`;
 }
 
 export function headerUndoLine(actionLabel: string): string {
-  return `${actionLabel} is next, at the top of the card.`;
+  return `${actionLabel} is at the top of the card at the bottom of the screen.`;
 }

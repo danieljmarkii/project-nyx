@@ -748,8 +748,8 @@ export function MealCompletionCard() {
   const subLine = meal?.bowl ? `${occurredTime} · one bowl` : occurredTime;
   // A card still holding its Undo ends its spoken label by saying where Undo is (CUL-3277):
   // under assistive tech the card dwells 30 s (CUL-3274), and that time only helps an owner
-  // told there is something to reach. Here Undo sits in the header row, the next swipe stop,
-  // so the line says that rather than the toast's "bottom of the screen" (PM, 2026-12-21);
+  // told there is something to reach. Here Undo sits in the header row, so the line says the
+  // top of the card, and where the card is, true from any focus (PM, 2026-12-21);
   // the tests pin Undo to the header row. Spoken only; the drawn words are unchanged. Like
   // the rest of this label it never reads `removed`: a Removed card says nothing about Undo
   // because its body is hidden from assistive tech and the announcement is the notice's.

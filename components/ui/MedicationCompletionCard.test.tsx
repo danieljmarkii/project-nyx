@@ -624,7 +624,7 @@ describe('MedicationCompletionCard — one card, one pet (CUL-626)', () => {
 describe('MedicationCompletionCard — the VoiceOver announcement (CUL-1275)', () => {
   const { AccessibilityInfo, Platform } = jest.requireActual<typeof import('react-native')>('react-native');
   // The literal line, not the helper: rewording it must red here (CUL-3277).
-  const HEADER = `Logged · Prednisolone. ${formatTime(new Date('2026-06-07T14:00:00.000Z'))}. Undo is next, at the top of the card.`;
+  const HEADER = `Logged · Prednisolone. ${formatTime(new Date('2026-06-07T14:00:00.000Z'))}. Undo is at the top of the card at the bottom of the screen.`;
   let announce: jest.SpyInstance;
   const prevOS = Platform.OS;
 
@@ -653,7 +653,7 @@ describe('MedicationCompletionCard — the VoiceOver announcement (CUL-1275)', (
   it('speaks a combo dose as the pairing its subline shows, not a time it does not show', () => {
     seedDose({ pairedFoodName: 'Chicken Pate' });
     render(<MedicationCompletionCard />);
-    expect(announce).toHaveBeenCalledWith('Logged together. Prednisolone · with Chicken Pate. Undo is next, at the top of the card.');
+    expect(announce).toHaveBeenCalledWith('Logged together. Prednisolone · with Chicken Pate. Undo is at the top of the card at the bottom of the screen.');
   });
 
   it('speaks the reversal when Undo lands, naming the DOSE’s pet', async () => {
@@ -979,10 +979,10 @@ describe('MedicationCompletionCard — the leaving body after Undo (CUL-1691 §2
 });
 
 // CUL-3277: under assistive tech the card dwells 30 s (CUL-3274), so its spoken label ends
-// by saying where Undo is. Undo sits in this card's header row, so it says "next, at the top
-// of the card" (PM ruling 2026-12-21), not the toast's "bottom of the screen".
+// by saying where Undo is. Undo sits in this card's header row, so it says "the top of the card
+// at the bottom of the screen" (PM rulings 2026-12-21), true from wherever focus is.
 describe('MedicationCompletionCard — where Undo is, said to a screen reader (CUL-3277)', () => {
-  const SAID = 'Undo is next, at the top of the card.';
+  const SAID = 'Undo is at the top of the card at the bottom of the screen.';
 
   // The nearest node holding both: the header row while they share it.
   function sharedRow(a: { parent: unknown }, b: { parent: unknown }): unknown {
@@ -991,7 +991,7 @@ describe('MedicationCompletionCard — where Undo is, said to a screen reader (C
     for (let n: unknown = b; n; n = (n as { parent: unknown }).parent) if (seen.has(n)) return n;
     return null;
   }
-  // Depth-first order inside the row: "next" holds only while the header node comes first.
+  // Depth-first order inside the row: Undo stays the swipe stop right after the header.
   function before(row: unknown, a: unknown, b: unknown): boolean {
     const order: unknown[] = [];
     const walk = (n: unknown): void => {
@@ -1034,7 +1034,7 @@ describe('MedicationCompletionCard — where Undo is, said to a screen reader (C
     view.getByText('Did Mochi still get it?');
   });
 
-  it('holds the line off an in-doubt combo dose, whose question comes before any Undo', async () => {
+  it('holds the line off an in-doubt combo dose, whose question comes before any Undo (PM, 2026-12-21)', async () => {
     seedDose({ adherence: null, pairedFoodName: 'chicken', vehicleIntake: 'refused' });
     const view = render(<MedicationCompletionCard />);
     const header = view.getByLabelText('Logged together. Prednisolone · with chicken');
