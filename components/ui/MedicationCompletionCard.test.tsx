@@ -991,7 +991,7 @@ describe('MedicationCompletionCard — where Undo is, said to a screen reader (C
     for (let n: unknown = b; n; n = (n as { parent: unknown }).parent) if (seen.has(n)) return n;
     return null;
   }
-  // Depth-first order inside the row: Undo stays the swipe stop right after the header.
+  // Depth-first order inside the row: Undo comes after the header node, never before it.
   function before(row: unknown, a: unknown, b: unknown): boolean {
     const order: unknown[] = [];
     const walk = (n: unknown): void => {
@@ -1035,8 +1035,14 @@ describe('MedicationCompletionCard — where Undo is, said to a screen reader (C
   });
 
   it('holds the line off an in-doubt combo dose, whose question comes before any Undo (PM, 2026-12-21)', async () => {
+    const { AccessibilityInfo } = jest.requireActual<typeof import('react-native')>('react-native');
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    announce.mockClear();
     seedDose({ adherence: null, pairedFoodName: 'chicken', vehicleIntake: 'refused' });
     const view = render(<MedicationCompletionCard />);
+    // The iOS arrival announcement is the same label: nothing about Undo there either.
+    for (const [line] of announce.mock.calls) expect(String(line)).not.toMatch(/Undo/);
+    announce.mockRestore();
     const header = view.getByLabelText('Logged together. Prednisolone · with chicken');
     expect(header.props.accessible).toBe(true);
     // Answering the question never re-labels the node, so nothing is said again.

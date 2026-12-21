@@ -1528,7 +1528,7 @@ describe('MealCompletionCard — where Undo is, said to a screen reader (CUL-327
     for (let n: unknown = b; n; n = (n as { parent: unknown }).parent) if (seen.has(n)) return n;
     return null;
   }
-  // Depth-first order inside the row: Undo stays the swipe stop right after the header.
+  // Depth-first order inside the row: Undo comes after the header node, never before it.
   function before(row: unknown, a: unknown, b: unknown): boolean {
     const order: unknown[] = [];
     const walk = (n: unknown): void => {
