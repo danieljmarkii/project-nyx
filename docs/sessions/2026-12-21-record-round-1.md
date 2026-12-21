@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-21
 
-**Outcome:** exploratory mock round, `docs/culprit-record-mockups.html`, on [CUL-3316](https://linear.app/projectnyx/issue/CUL-3316). Artifact: https://claude.ai/artifact/Pqca7RHtvcEp98JKUWUszr (private to the PM). The four rulings it needs are in Linear on the `Waiting on PM` label.
+**Outcome:** shipped via #1841, an exploratory mock round, `docs/culprit-record-mockups.html`, on [CUL-3316](https://linear.app/projectnyx/issue/CUL-3316). Artifact: https://claude.ai/artifact/Pqca7RHtvcEp98JKUWUszr (private to the PM). The four rulings it needs are in Linear on the `Waiting on PM` label.
 
 ## What the PM ruled
 
