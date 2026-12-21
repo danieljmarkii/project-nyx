@@ -44,6 +44,13 @@ describe('floorMaySpeak', () => {
     expect(floorMaySpeak(T0 + FLOOR_SPEAKING_WINDOW_MS)).toBe(false);
   });
 
+  it('the speech clock is monotonic: a wall clock moved forward does not close the window', () => {
+    jest.spyOn(performance, 'now').mockReturnValue(T0);
+    markFloorSpoken();
+    jest.spyOn(Date, 'now').mockReturnValue(T0 + 3_600_000);
+    expect(floorMaySpeak()).toBe(true);
+  });
+
   it('a clock that stepped back a little counts as inside (queue, never cut)', () => {
     markFloorSpoken(T0);
     expect(floorMaySpeak(T0 - 1_000)).toBe(true);
@@ -89,7 +96,7 @@ describe('announceAfterFloor', () => {
   });
 
   it('inside the window on iOS: queued behind the floor line', () => {
-    jest.spyOn(Date, 'now').mockReturnValue(T0 + 5_900);
+    jest.spyOn(performance, 'now').mockReturnValue(T0 + 5_900);
     markFloorSpoken(T0);
     withSpies('ios', (plain, queued) => {
       announceAfterFloor('Something new in Nyx’s Signal');
@@ -99,7 +106,7 @@ describe('announceAfterFloor', () => {
   });
 
   it('after the window on iOS: plain again', () => {
-    jest.spyOn(Date, 'now').mockReturnValue(T0 + FLOOR_SPEAKING_WINDOW_MS);
+    jest.spyOn(performance, 'now').mockReturnValue(T0 + FLOOR_SPEAKING_WINDOW_MS);
     markFloorSpoken(T0);
     withSpies('ios', (plain, queued) => {
       announceAfterFloor('Something new');
@@ -109,7 +116,7 @@ describe('announceAfterFloor', () => {
   });
 
   it('Android is unchanged inside the window: the plain call', () => {
-    jest.spyOn(Date, 'now').mockReturnValue(T0 + 1_000);
+    jest.spyOn(performance, 'now').mockReturnValue(T0 + 1_000);
     markFloorSpoken(T0);
     withSpies('android', (plain, queued) => {
       announceAfterFloor('Something new');

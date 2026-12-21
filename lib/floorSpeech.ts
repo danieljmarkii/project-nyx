@@ -24,6 +24,14 @@ import { AccessibilityInfo, Platform } from 'react-native';
 // iOS only. Android's live regions are polite and already queue; this changes nothing there.
 
 export const FLOOR_SPEAKING_WINDOW_MS = 15_000;
+
+// A MONOTONIC clock, never the wall clock: a wall clock moved forward (by hand, or a network
+// time correction) between the stamp and the read would close the window early and let a
+// later line cut the floor line. `performance.now()` only moves forward with real time.
+// Date.now() only where it is missing.
+export function speechClockMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
+}
 export const FLOOR_MS_PER_WORD = 1_000;
 
 let floorSpokenAt: number | null = null;
@@ -35,16 +43,16 @@ export function floorSpeakingMs(message: string): number {
   return Math.max(FLOOR_SPEAKING_WINDOW_MS, words * FLOOR_MS_PER_WORD);
 }
 
-/** May a floor line still be speaking? A clock that stepped back counts as inside the window
- *  (the loud side: a queue, never a cut). */
-export function floorMaySpeak(nowMs: number = Date.now()): boolean {
+/** May a floor line still be speaking? A reading before the stamp counts as inside the window
+ *  (the loud side: a queue, never a cut), should the fallback wall clock step back. */
+export function floorMaySpeak(nowMs: number = speechClockMs()): boolean {
   if (floorSpokenAt === null) return false;
   return Math.abs(nowMs - floorSpokenAt) < floorWindowMs;
 }
 
 /** The floor line `message` was just posted to VoiceOver. If another may still be speaking,
  *  this one was queued behind it, so the window runs to the end of both. */
-export function markFloorSpoken(nowMs: number = Date.now(), message = ''): void {
+export function markFloorSpoken(nowMs: number = speechClockMs(), message = ''): void {
   const ahead = floorMaySpeak(nowMs) && floorSpokenAt !== null ? Math.max(0, floorSpokenAt + floorWindowMs - nowMs) : 0;
   floorSpokenAt = nowMs;
   floorWindowMs = ahead + floorSpeakingMs(message);

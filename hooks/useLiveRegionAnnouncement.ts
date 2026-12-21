@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { AccessibilityInfo, Platform } from 'react-native';
-import { floorMaySpeak, markFloorSpoken } from '../lib/floorSpeech';
+import { floorMaySpeak, markFloorSpoken, speechClockMs } from '../lib/floorSpeech';
 
 // The iOS half of an `accessibilityLiveRegion` (CUL-1275).
 //
@@ -57,7 +57,7 @@ export function useLiveRegionAnnouncement(
         } else {
           AccessibilityInfo.announceForAccessibility(message);
         }
-        markFloorSpoken(Date.now(), message);
+        markFloorSpoken(speechClockMs(), message);
       } else if (queue || floorMaySpeak()) {
         AccessibilityInfo.announceForAccessibilityWithOptions(message, { queue: true });
       } else {

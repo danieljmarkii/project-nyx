@@ -882,7 +882,7 @@ describe('SignalZone — SR-3 acknowledgment line (§5.3)', () => {
     const queued = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
     queued.mockClear();
     try {
-      markFloorSpoken(Date.now());
+      markFloorSpoken(performance.now());
       mockUseSignal.mockReturnValue(
         signalState({ displayState: 'live', findings: [liveFinding], acknowledging: true }),
       );
@@ -1517,7 +1517,7 @@ describe('SignalZone — the arrival moment', () => {
     queued.mockClear();
     try {
       await arrive([benignFinding]);
-      markFloorSpoken(Date.now());
+      markFloorSpoken(performance.now());
       act(() => {
         jest.advanceTimersByTime(HAPTIC_AT_MS);
       });
@@ -1539,7 +1539,7 @@ describe('SignalZone — the arrival moment', () => {
     queued.mockClear();
     try {
       await arrive([benignFinding]);
-      markFloorSpoken(Date.now() + HAPTIC_AT_MS - FLOOR_SPEAKING_WINDOW_MS);
+      markFloorSpoken(performance.now() + HAPTIC_AT_MS - FLOOR_SPEAKING_WINDOW_MS);
       act(() => {
         jest.advanceTimersByTime(HAPTIC_AT_MS);
       });

@@ -188,7 +188,7 @@ describe('useLiveRegionAnnouncement — after a floor line (CUL-3292)', () => {
   beforeEach(() => {
     resetFloorSpeechForTests();
     now = T0;
-    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    jest.spyOn(performance, 'now').mockImplementation(() => now);
   });
   afterEach(() => {
     jest.restoreAllMocks();
