@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <title>Culprit opening</title>
-<meta name="claude:search" content="Mock round 1 for Culprit's opening screen: what the app shows from launch to Home. A playable recommended direction, Two ears, with three alternatives, a replay of today, short versions, signed out and slow phone states, critic notes, and four decisions for the PM.">
+<meta name="claude:search" content="Mock round 2 for Culprit's opening screen: what the app shows from launch to Home. One proposal, The night folds away: a thin moon fills into the app icon, the night folds into the + button edged with a crescent of moonlight, and one dot is left behind and lands under Home. Long and short versions, slow phone, signed out, Reduce Motion, the logo comparison, how confident we are that it can be built, and three decisions for the PM.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="mock-round" content="exploratory">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" rel="stylesheet">
 <style>
-/* The opening, round 1 (CUL-3305). One live phone per idea; every idea is a pure function of time,
+/* The opening, round 2 (CUL-3305). One live phone per idea; every idea is a pure function of time,
    so it can be played, slowed, scrubbed and photographed. Page chrome is Culprit night; the Home inside
    the phones keeps the app's own light. */
 :root{color-scheme:dark;--bg:#13112E;--panel:#1B1842;--box:#251F57;--ink:#ECEAF6;--soft:#B9B5DB;--faint:#8F8AC0;--line:rgba(196,190,255,.16);--head:#F2EEE4}
@@ -46,10 +46,10 @@ button{font:inherit;color:inherit;cursor:pointer}
 .st-home .th{display:flex;justify-content:space-between;font-size:15px}.st-home .th b{font-weight:600}.st-home .bar{height:4px;border-radius:3px;background:#F0F0F0;margin:8px 0;overflow:hidden}.st-home .bar i{display:block;width:82.1%;height:100%;background:#737373;border-radius:3px}
 .st-home .q{font:400 20px/1.25 Newsreader,Georgia,serif;margin:2px 0 10px}.st-home .chips{display:flex;flex-wrap:wrap;gap:8px 6px}.st-home .chips s{text-decoration:none;border:1px solid #D4D4D4;border-radius:99px;padding:6px 11px;font-size:13px;line-height:17px}.st-home .chips .dr{background:#F0F0F0;border-color:transparent;font-weight:500}
 .st-home .sk{height:12px;border-radius:6px;background:#F0F0F0;margin:10px 0}
-.st-home .tabs{position:absolute;left:0;right:0;bottom:0;height:83px;background:#fff;border-top:1px solid #EAEAEA;display:grid;grid-template-columns:repeat(4,1fr);padding-top:8px;color:#737373;font-size:11px;font-weight:500;letter-spacing:.4px;text-align:center;z-index:3}
+.st-home .tabs{position:absolute;left:0;right:0;bottom:0;height:81px;background:#fff;border-top:1px solid #EAEAEA;display:grid;grid-template-columns:repeat(4,1fr);padding-top:8px;color:#737373;font-size:11px;font-weight:500;letter-spacing:.4px;text-align:center;z-index:3}
 .st-home .tabs>div:not(.td){display:flex;flex-direction:column;align-items:center;gap:3px}.st-home .tabs svg{width:24px;height:24px}.st-home .tabs .on{color:#0A0A0A;font-weight:600}.st-home .ta{width:24px;height:24px;border-radius:50%;overflow:hidden}
 .st-home .td{position:absolute;left:12.5%;top:52px;width:4px;height:4px;margin-left:-2px;border-radius:4px;background:#3F35A0}
-.st-home .fab{position:absolute;right:16px;bottom:99px;width:56px;height:56px;border-radius:50%;background:#251F57;display:grid;place-items:center;z-index:4;box-shadow:0 2px 4px rgba(0,0,0,.2)}.st-home .fab svg{width:24px;height:24px}
+.st-home .fab{position:absolute;right:24px;bottom:72px;width:56px;height:56px;border-radius:50%;background:#251F57;display:grid;place-items:center;z-index:4;box-shadow:0 2px 4px rgba(0,0,0,.2)}.st-home .fab svg{width:24px;height:24px}
 
 .ph{width:calc(393px*var(--z));height:calc(852px*var(--z));position:relative;margin:0 auto;border-radius:calc(54px*var(--z));box-shadow:0 0 0 6px #08071a,0 0 0 7px rgba(196,190,255,.22),0 24px 60px rgba(0,0,0,.5)}
 .ph .stage{transform:scale(var(--z));transform-origin:0 0}
@@ -63,6 +63,10 @@ button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(-
 .film{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 12px;scroll-snap-type:x proximity}.film figure{--z:.3;margin:0;flex:none;width:calc(393px*var(--z));scroll-snap-align:start}.film .ph{box-shadow:0 0 0 1px rgba(196,190,255,.2)}
 .film figcaption{font-size:13px;line-height:1.35;color:var(--soft);margin-top:9px}.film figcaption b{display:block;color:var(--ink);font-weight:500}
 [hidden]{display:none!important}
+.full{position:fixed;inset:0;z-index:99;background:#0B0A20;display:grid;place-items:center;overflow:hidden;touch-action:manipulation}
+.full .fit{position:absolute;left:50%;top:50%;width:393px;height:852px;transform-origin:0 0}.full.edge .stage{border-radius:0}
+.full .dock{position:absolute;left:0;right:0;bottom:max(18px,env(safe-area-inset-bottom));display:flex;gap:10px;justify-content:center;flex-wrap:wrap;padding:0 16px;z-index:2;flex-wrap:nowrap}
+.full .dock button{min-height:48px;padding:0 20px;border-radius:99px;border:1px solid rgba(255,255,255,.28);background:#13112E;color:#F2EEE4;font-size:15px;font-weight:600;box-shadow:0 6px 24px rgba(10,8,40,.4)}
 .hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,420px);gap:clamp(28px,5vw,72px);align-items:center}
 .hero .round{color:var(--faint);font-size:15px;margin-bottom:14px}
 .jump{display:flex;flex-wrap:wrap;gap:6px 22px;margin:26px 0 0;padding:0;list-style:none}.jump a{color:var(--ink);text-underline-offset:4px;text-decoration-color:var(--faint);display:inline-block;padding:10px 0}
@@ -81,116 +85,103 @@ table{border-collapse:collapse;width:100%;margin-top:26px;max-width:860px}td,th{
 @media(max-width:760px){.hero,.two{grid-template-columns:1fr}.hero .pl{margin-top:8px}}
 @media(max-width:640px){.row3,.voices{grid-template-columns:1fr}.row3 .pl{--z:.74}.row3 h3,.row3 p{max-width:40ch;margin-left:auto;margin-right:auto}th{width:42%}td,th{padding-right:12px;font-size:15px}}
 
+/* round 2 */
+.cta{display:flex;align-items:center;gap:12px 18px;flex-wrap:wrap;margin-top:28px;color:var(--soft);font-size:15px}.big{min-height:52px;padding:0 26px;border-radius:99px;border:0;background:var(--head);color:#13112E;font-weight:600;font-size:17px}
+.led{max-width:none}.led th{width:38%;padding-right:32px;font-family:Newsreader,Georgia,serif;font-size:19px;line-height:1.35;color:var(--head);font-weight:400}.led a,.note a{color:var(--ink);text-underline-offset:3px}.note{margin-top:22px;font-size:15px}.sub{margin-top:44px}
+.row4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:44px 24px;margin-top:40px;align-items:start}.row4 .pl{--z:.62}.row4 h3{margin:22px 0 6px;font-size:21px}.row4 p{font-size:15px;color:var(--soft)}
+.moons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:30px}.moons figure{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:18px;overflow:hidden}.moons .now{border-color:rgba(196,190,255,.42)}.moons figure>div{background:#13112E;display:flex;align-items:center;justify-content:center;gap:28px;padding:34px 10px}.moons figcaption{padding:16px 18px 18px;font-size:15px;color:var(--soft)}.moons figcaption b{display:block;color:var(--ink);font-weight:500}.moons .tag{display:block;color:var(--head);font-size:14px;margin-top:8px}
+.odds{max-width:none}.odds th{width:32%}.odds td i{display:block;height:8px;border-radius:9px;background:linear-gradient(90deg,#F2EEE4 calc(var(--v)*1%),rgba(196,190,255,.16) 0);max-width:520px;margin:8px 0 10px}.odds td b{display:block;font-size:22px;font-weight:500;color:var(--head)}.odds td span{display:block;max-width:62ch;margin-top:4px}
+.opts.side{grid-template-columns:repeat(2,minmax(0,1fr))}.opts.side figure{margin:0;display:flex;flex-direction:column;gap:14px}.opts.side .ph{--z:.46}.opts.side .tag{float:none;margin:0;min-height:22px}.opts.side figure:not(.rec){padding-top:50px}
+@media(max-width:1000px){.row4{grid-template-columns:1fr 1fr}}
+@media(max-width:640px){.row4,.moons{grid-template-columns:1fr}.row4 .pl{--z:.74}.row4 h3,.row4 p{max-width:40ch;margin-left:auto;margin-right:auto}.opts.side .ph{--z:.33}.led th,.led td,.odds th,.odds td{display:block;width:auto;padding-right:0}.led td,.odds td{border-top:0;padding-top:0}.opts.side .opt{padding:14px 10px}.opts.side figure:not(.rec){padding-top:50px}}
+
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
 <header class="band hero">
   <div>
-    <p class="round">Mock round 1, December 21. Nothing here is built.</p>
-    <h1>The opening</h1>
-    <p class="lede">The bite out of the Culprit moon turns out to be your pet. Two ears come up, one turns to listen, she ducks out of sight, and then there she is. Night lifts and she rides up to her place at the top of Home.</p>
-    <p class="lede">It runs three seconds, once a day. Other fresh starts take under one, and coming back to the app plays nothing.</p>
-    <ul class="jump"><li><a href="#today">Today</a></li><li><a href="#pick">The pick</a></li><li><a href="#others">Three others</a></li><li><a href="#when">When it plays</a></li><li><a href="#near">Nearby screens</a></li><li><a href="#calls">Your calls</a></li></ul>
+    <p class="round">Mock round 2, December 21. Nothing here is in the app yet. Replaces round 1.</p>
+    <h1>The night folds away</h1>
+    <p class="lede">A thin moon fills until it is the exact logo you just tapped. It draws into the dot, and the night folds away into the + button, edged with a moon as big as the screen. The dot is left behind. It hangs, falls, and lands under Home.</p>
+    <p class="lede">The long one takes three seconds. The short one takes just over one. Coming back to an app that is still open plays nothing.</p>
+    <div class="cta"><button type="button" class="big" data-full="fold,foldShort">Watch it full screen</button><span>Best on your phone, held in your hand.</span></div>
+    <ul class="jump"><li><a href="#said">What you said</a></li><li><a href="#beats">Beat by beat</a></li><li><a href="#logo">The logo</a></li><li><a href="#sure">Can we build it</a></li><li><a href="#calls">Your calls</a></li></ul>
   </div>
-  <div data-play="ears" data-at="900"></div>
+  <div data-play="fold" data-at="2130"></div>
 </header>
 <main>
-<section class="band" id="today">
-  <h2>What happens today</h2>
-  <div class="two">
-    <div data-play="today" data-at="1180"></div>
-    <div>
-      <p class="lede">Your screenshot caught it mid jump. Three things go wrong in about two seconds, and none of them means anything.</p>
-      <ul class="facts">
-        <li><b>The moon changes size and shape.</b>The picture iOS shows is an upright moon 64 points wide. The screen behind it has a tilted one, 114 points wide. It nearly doubles in a single frame.</li>
-        <li><b>The welcome screen flashes past.</b>Someone already signed in still passes through the signed out screen on the way to Home.</li>
-        <li><b>Home slides in from the side, unfinished.</b>The header is empty, the cards are grey, and your pet turns up last.</li>
-      </ul>
-      <p class="soft" style="margin-top:20px;font-size:15px">This replay is drawn from the code. The sizes are measured. The times are estimates and depend on the phone and the signal.</p>
-    </div>
-  </div>
-  <p class="lede" style="margin-top:36px">Our read on why motion has felt wrong before: it was decoration on top of a jump. The first moving frame never matched the still picture, and the movement took you nowhere. Every idea below grows out of the still picture and ends on a finished Home. Whichever you pick, the still gets redrawn to match its first frame.</p>
-</section>
-<section class="band" id="pick">
-  <h2>The pick, beat by beat</h2>
-  <p class="lede">Three designer agents worked apart, without seeing each other's work. All three found that the dark part of the moon wanted to be the pet. That is a good sign the idea was already in the logo.</p>
-  <div data-film="ears" data-at="0,350,700,1110,1520,1900,2400,3000"></div>
-  <div class="row3">
-    <div><div data-play="earsShort" data-at="240"></div><h3>Other fresh starts</h3><p>One gesture. The bite falls away, there she is, and she goes up. Under a second, and the cleanest of the set.</p></div>
-    <div><div data-play="earsNone" data-at="1000"></div><h3>No photo yet</h3><p>The ears become her picture at the top of Home until there is a real one. Today that spot shows her initial.</p></div>
-    <div><div data-play="earsDog" data-at="1000"></div><h3>A dog</h3><p>Ears alone did not read as a dog, so a dog comes up nose first, looking at the moon. A rabbit or anything else gets the short version, because the wrong animal is worse than none.</p></div>
-  </div>
-  <p class="soft" style="margin-top:32px">The duck matters. Her drawing and her photo are never on screen together, so any photo works, including one where she is asleep or looking away. The cat in these frames is a painted stand in for a real photo. An illustrator should redraw both animals before this ships.</p>
-</section>
-<section class="band" id="others">
-  <h2>Three others worth seeing</h2>
-  <p class="lede">None of these use the pet's face, so none of them need a photo.</p>
-  <div class="row3">
-    <div><div data-play="motionLift" data-short="motionLiftShort" data-at="2280"></div><h3>Left behind</h3><p>Night lifts off the screen. The teal dot stays, falls, and becomes the dot under Home.</p><p><b>For it:</b> the boldest, and the cheapest to build.</p><p><b>Against it:</b> the stripes look like a 1970s poster, and big sweeps bother people who get motion sick.</p></div>
-    <div><div data-play="nightButton" data-short="nightButtonShort" data-at="1560"></div><h3>The night folds into the button</h3><p>All of the night gathers into the + button you log with.</p><p><b>For it:</b> it teaches where to log, and with no face in it, it is safe on a hard day.</p><p><b>Against it:</b> clever, not warm. Other apps open with a closing circle too.</p></div>
-    <div><div data-play="morningFull" data-short="morningShort" data-at="1200"></div><h3>What's left in the morning</h3><p>The moon sets, the dot stays, and dawn comes up into Home.</p><p><b>For it:</b> the quietest, and the one most likely to still feel good on day forty.</p><p><b>Against it:</b> it says good morning at 3am, and sunrise belongs to every sleep app.</p></div>
-  </div>
-</section>
-<section class="band" id="when">
-  <h2>How long, and how often</h2>
-  <p class="lede">You asked about holding it for a few seconds. A few seconds is lovely once. Apple tells designers not to make people wait on an animation, above all one they see more than once, and people with a sick pet open this app in a hurry. So the long one is rare, and a tap always goes straight to Home.</p>
-  <table>
-    <tr><th>First opening of the day</th><td><b>3 seconds.</b> A tap anywhere skips to Home.</td></tr>
-    <tr><th>Any other fresh start</th><td><b>0.9 seconds.</b> Our estimate for today is about two, most of it loading.</td></tr>
-    <tr><th>Between 10pm and 6am</th><td><b>Always the short one.</b> A sick pet at 3am is not the moment for a show.</td></tr>
-    <tr><th>From a notification, the widget or a link</th><td><b>Nothing plays.</b> You go straight to what you tapped.</td></tr>
-    <tr><th>Coming back to the app when it is already open</th><td><b>Nothing plays.</b> You land where you left off.</td></tr>
+<section class="band" id="said">
+  <h2>What you said, and what moved</h2>
+  <table class="led">
+    <tr><th>The logo mixed in with the dog and cat is misaligned with the branding</th><td><b>No animal anywhere in the opening.</b> We should have caught it: your brand document has said since July 8 that ears and paws stay out of the logo. Your pet's photo is still the first thing Home shows.</td></tr>
+    <tr><th>Left behind and the night folds into the button are nice touches</th><td><b>They are now one opening.</b> The night folds into the button, and the dot is what gets left behind.</td></tr>
+    <tr><th>Don't stress on keeping the logo and whorl</th><td><b>The old rings are gone.</b> A crescent of moonlight edges the night instead, in only the icon's colours. Earlier cuts of this round read as an eye, so nothing closes into a ring any more. <b>The logo itself stays,</b> after a real try at redrawing it. See <a href="#logo">The logo</a>.</td></tr>
+    <tr><th>How confident are we that we can execute this</th><td><b>About two in three that the motion lands,</b> and about even that everything here ships as drawn. Why, and what went wrong before, is in <a href="#sure">Can we build it</a>.</td></tr>
   </table>
+  <p class="soft note">“Two ears” and “What's left in the morning” are off the page. Round 1 is saved in the project's history (a7dd0ce).</p>
 </section>
-<section class="band" id="near">
-  <h2>The same idea on nearby screens</h2>
-  <div class="row3">
-    <div><div data-play="landing" data-at="1900"></div><h3>Signed out</h3><p>Today the moon jumps about 140 points in one frame when the buttons appear. Here it rises to make room, the name arrives, then the way in.</p></div>
-    <div><div data-play="earsSlow" data-at="1600"></div><h3>A slow phone or no signal</h3><p>If Home is not ready she waits at the edge of the moon, still, for as long as it takes. No spinner and no loop. The second half starts when Home is ready.</p></div>
-    <div><div data-play="earsStill" data-at="0"></div><h3>Reduce Motion on</h3><p>Nothing travels. The moon fades, then night fades to Home.</p></div>
+<section class="band" id="beats">
+  <h2>Beat by beat</h2>
+  <div data-film="fold" data-at="0,760,1500,1860,2030,2200,2400,2700,3300"></div>
+  <div class="row4">
+    <div><div data-play="foldShort" data-at="560"></div><h3>Other fresh starts</h3><p>The moon fills, then the night folds at once. Just over a second.</p></div>
+    <div><div data-play="foldSlow" data-at="1500"></div><h3>Slow phone, no signal</h3><p>The finished logo holds, still, until Home is ready. No spinner. Then the night folds.</p></div>
+    <div><div data-play="foldIn" data-at="2200"></div><h3>Signed out</h3><p>Same start. The logo rises to make room, then the name and the buttons arrive. Today it jumps there in one frame.</p></div>
+    <div><div data-play="foldStill" data-at="0"></div><h3>Reduce Motion on</h3><p>Nothing travels. The night fades and Home is there.</p></div>
   </div>
 </section>
-<section class="band">
-  <h2>What the critics said</h2>
-  <p class="lede">Three reviewer agents, with no stake in any of these, judged the version before this one. They did not agree, and the disagreement is the useful part. A fourth then checked this page cold.</p>
-  <div class="voices">
-    <div><h3>The juror</h3><p>Picked the ears for the first opening: "the only real idea here." Called the first cat drawing poor and close to GitHub's logo. That is why she now peeks over the edge of the moon, and why she ducks. For every other opening the juror preferred the morning.</p></div>
-    <div><h3>The animation supervisor</h3><p>Measured every frame. Found the pet's face washing out for half a second as she landed, a flash in the short version, and an ear that moved like a hinge. All fixed in what you see here. On motion alone, ranked Left behind level with the ears once both were corrected.</p></div>
-    <div><h3>The owners</h3><p>Nine simulated owners, so treat this as a list of risks and not a poll. The ears were the most loved and could do the most harm: for an owner whose pet has just died, it is a memorial nobody asked for. Their advice was to keep every opening short.</p></div>
+<section class="band" id="logo">
+  <h2>The logo</h2>
+  <p class="lede">There are two Culprit moons today and they do not match. The one on your home screen is upright. The one inside the app leans, with a bigger dot. The opening uses the one you tap, and the app should follow it.</p>
+  <div class="moons">
+    <figure class="now"><div data-moon="icon"></div><figcaption><b>On the home screen</b>The opening uses this one.<span class="tag">Current</span></figcaption></figure>
+    <figure><div data-moon="inapp"></div><figcaption><b>Inside the app today</b>Leans, with a bigger dot. The upright one would replace it.</figcaption></figure>
+    <figure><div data-moon="lean"></div><figcaption><b>A redraw we tried</b>A leaner moon. A little better large, and hard to tell apart at icon size.<span class="tag">Option, not proposed</span></figcaption></figure>
   </div>
+  <p class="soft note">We would not change an icon that is already on people's phones for that little gain. If you ever want a new icon, it deserves its own project.</p>
+</section>
+<section class="band" id="sure">
+  <h2>Can we build it</h2>
+  <p class="lede">Yes, if you hold it in your hand early. That is what was missing before. We put it at about two in three that the motion lands within three tries, and about even that all of this ships as drawn.</p>
+  <table class="odds">
+    <tr><th>It moves smoothly on a recent iPhone</th><td><i style="--v:88"></i><b>88%</b><span>Every piece is a flat shape that only moves, turns, scales or fades, which phones do well even while busy. We built an earlier cut of this round as a real piece of app code, and it matched the mock almost exactly. That ran in a browser, not on a phone.</span></td></tr>
+    <tr><th>It feels right in your hand</th><td><i style="--v:75"></i><b>75%</b><span>By the third try. Only 30% on the first, because feel gets tuned in your hand.</span></td></tr>
+    <tr><th>It opens onto a finished Home</th><td><i style="--v:75"></i><b>75%</b><span>Close to zero today, because Home loads its pet, its Signal and its photo from the internet every time. Keeping the last copy on the phone is the biggest piece of the work.</span></td></tr>
+  </table>
+  <p class="soft note">These are our judgement, not measurements. The overall numbers multiply them together.</p>
+  <h3 class="sub">What went wrong before</h3>
+  <ul class="facts">
+    <li><b>The rings on the logo, July.</b>The first version used a kind of drawing iPhones cannot animate smoothly, so on a real build it would have stood still while every test passed. The fix moved but stuttered. Your verdict came 16 days after it was first built. You called it trash, and you were right.</li>
+    <li><b>We judged motion on a page.</b>The tab bar motion you loved was a mock. It is in the app now, but no check on a real phone is recorded for it, or for most of the motion built this autumn.</li>
+    <li><b>What did work</b>was motion with one clear cause, played once, and checked by you on a phone: the + button's turn and the meal card.</li>
+  </ul>
 </section>
 <section class="band" id="calls">
   <h2>Your calls</h2>
-  <div class="call"><div><h3>Which opening</h3><p>What everyone sees first. Choosing the ears means an illustrator pass and a clear rule for a pet who has died before it ships.</p></div><div class="opts">
-    <div class="opt rec"><span class="tag">Our pick</span><b>Two ears.</b> The only one that is about your pet.</div>
-    <div class="opt"><b>Left behind.</b> The boldest move with no face in it.</div>
-    <div class="opt"><b>The night folds into the button.</b> The safest.</div>
-    <div class="opt"><b>What's left in the morning.</b> The calmest.</div></div></div>
-  <div class="call"><div><h3>How often the long one plays</h3><p>This is one number in the build, so it can change after a week on your phone.</p></div><div class="opts">
-    <div class="opt rec"><span class="tag">Our pick</span><b>Once a day, in daytime.</b> Often enough to be a small ritual, rare enough not to be in the way.</div>
-    <div class="opt"><b>Only the first time, right after sign up.</b> A moment people remember and never get tired of.</div>
-    <div class="opt"><b>Never.</b> Every opening is the short one. This is what the simulated owners asked for.</div></div></div>
-  <div class="call"><div><h3>The motion rule</h3><p>Your design principles say motion happens when the record changes and nowhere else (Principle 9). An opening breaks that, so it needs its own line.</p></div><div class="opts">
-    <div class="opt rec"><span class="tag">Our pick</span><b>Allow one opening.</b> "The app may open once. It plays once, never loops, may hold still while Home gets ready, ends on Home, and does not travel under Reduce Motion."</div>
-    <div class="opt"><b>Keep the rule as it is.</b> Then we fix the jumps and cut to a finished Home with no motion.</div></div></div>
-  <div class="call"><div><h3>Build it</h3><p>Forecast: 7 pieces of work. The first four make Home ready from the phone's own memory. Without them, any opening is a longer wait with a nicer picture. The illustrator and the work for a pet who has died are on top of the seven.</p></div><div class="opts">
-    <div class="opt rec"><span class="tag">Our pick</span><b>Try it on your phone first.</b> One throwaway build with the opening over a fake Home. You judge the feel, then we commit to the seven.</div>
-    <div class="opt"><b>Start the seven now.</b> Skips a step, and you feel it for the first time after most of the work is done.</div>
-    <div class="opt"><b>Only make Home ready.</b> The app opens faster and the jumps go. No opening.</div></div></div>
+  <div class="call"><div><h3>Is this the one to try on your phone?</h3><p>One throwaway build with the opening over Home, a replay button and a slow phone switch. If you do not love it by the third try, we stop, having spent very little.</p><p>A yes also adds one line to the design rules on motion: the app may open once, never loops, and ends on Home.</p></div><div class="opts">
+    <div class="opt rec"><span class="tag">Our pick</span><b>Yes, put it on my phone.</b> One small piece of work. About seven more follow only if you love it, with Home's saved copy among them.</div>
+    <div class="opt"><b>Not yet.</b> Tell us what is off and there is a round 3.</div></div></div>
+  <div class="call"><div><h3>Does the name appear?</h3><p>You just read Culprit under the icon you tapped. It stays on the signed out screen either way.</p></div><div class="opts side">
+    <figure class="opt rec"><span class="tag">Our pick</span><div data-still="fold@1500"></div><figcaption><b>No name.</b> The logo carries it.</figcaption></figure>
+    <figure class="opt"><div data-still="foldName@1500"></div><figcaption><b>With the name.</b> As in round 1.</figcaption></figure></div></div>
+  <div class="call"><div><h3>How often does the long one play?</h3><p>Still open from round 1. It is easy to change after a week on your phone.</p></div><div class="opts">
+    <div class="opt rec"><span class="tag">Our pick</span><b>Once a day, in daytime.</b> From 10pm to 6am it is always the short one.</div>
+    <div class="opt"><b>Only the first time, right after sign up.</b></div>
+    <div class="opt"><b>Never.</b> Every opening is the short one.</div></div></div>
 </section>
 <section class="band">
   <h2>Decided unless you object</h2>
   <ul class="list">
-    <li><b>The still picture becomes the app's own tilted moon,</b> at the size used on the welcome screen, so the first moving frame is identical to it.</li>
+    <li><b>Nothing plays</b> from a notification, the widget or a link, or when you come back to the app while it is still open.</li>
+    <li><b>A tap skips</b> straight to Home.</li>
     <li><b>Signed in people never see the welcome screen</b> on the way to Home.</li>
-    <li><b>She is always the pet Home is about to show.</b> With several pets, the opening tells you whose record you are in.</li>
-    <li><b>A pet marked as having died never appears in it.</b> The app cannot record that today. <a href="https://linear.app/projectnyx/issue/CUL-1684" style="color:inherit">That issue</a> has to land first.</li>
-    <li><b>A setting turns the opening off.</b></li>
-    <li><b>No sound and no vibration.</b></li>
+    <li><b>The real + and the real dot take over</b> at the end, in exactly the place the opening leaves them.</li>
+    <li><b>One moon everywhere.</b> The upright logo on your home screen replaces the leaning one inside the app.</li>
+    <li><b>A setting turns the opening off.</b> No sound and no vibration.</li>
   </ul>
-  <h3 style="margin-top:36px">Not checked yet</h3>
-  <p class="soft" style="margin-top:8px">No phone has played this. Speed, smoothness and how bright the dawn feels in a dark room can only be judged on one. No real owner has seen it either.</p>
+  <h3 class="sub">Not checked yet</h3>
+  <p class="soft" style="margin-top:8px">No phone has played this as an app. The full screen button plays the web version, which is close for shape and timing but does not tell you how the app will run. Watch the handover from the small moon to the big one: in stills it can look like a cut. That, and how the light feels in a dark room, can only be judged in your hand.</p>
 </section>
 </main>
 
@@ -325,237 +316,110 @@ Opening.play=function(host,key,opt={}){const S=stage(host),D=DIR[key];let raf=0,
 <script>
 Opening.photo='data:image/jpeg;base64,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';
 
-/* TWO EARS, second pass. The bite out of the moon was her all along: it drops, two ears come up over the moon's edge,
-   she hears you, she ducks, and when she comes back up she is herself.
-   The duck is what makes it work with ANY photo: her drawing and her photograph are never on screen together.
-   Every part is one rigid piece that only moves, scales or fades inside the moon's round window. */
-(()=>{const {seg,settle,inout,out,inn,sine,spring,bez,mix,clamp,G,W,H,C}=Opening;
-const NIGHT='#13112E',AV=G.avatar,M0=G.still.moon,K0=G.still.carve,D0=G.still.dot,M1={x:196.5,y:410,r:88};
-/* head space: origin = centre of the head. The head sits low, so only its crown and ears stand over the edge */
-const FIG={
- cat:{head:{x:0,y:80,rx:63,ry:54},ear:'M-61.5 4C-62 -18 -61 -48 -56.5 -70C-54.8 -78 -49 -80 -43.5 -74C-35 -64.5 -27 -55.5 -19 -47C-12 -40 -5 -28 0 0Z',base:-4,flick:{r:-8.5,p:[-60,-2]},av:{x:0,y:46,h:68}},
- /* a dog says dog with a snout, so it is drawn from the side, nose tipped up at the light */
- dog:{head:{x:-6,y:116,rx:36,ry:32},prof:'M-40 124C-34 92 -29 60 -29 36C-34 6 -30 -18 -11 -26C3 -31 15 -28 22 -17C25 -12 30 -10.5 37 -10.5L51 -10C58 -10 61 -6 60.5 -1C60 4 57 6 55 9C53 15 47 18 39 19C31 20.5 25 24 21 30C16 38 16 52 21 66C26 84 33 100 42 124Z',lop:'M-14 -20C-27 -23 -41 -14 -50 1C-58 15 -63 30 -58 38C-53 46 -40 42 -31 30C-21 17 -11 2 -14 -20Z',rest:[-2,22,-20],flick:{r:12,p:[-14,-20]},av:{x:-2,y:14,h:80}}};
-const F=620,lift=bez(.36,.06,.5,1),glide=bez(.5,0,.18,1),turnE=bez(.5,0,.15,1),climb=bez(.42,0,.32,1),drop=bez(.45,0,.85,.6);
-const DAWN=[[0,'19,17,46',1],[.12,'27,23,66',.985],[.28,'46,39,108',.94],[.44,'84,74,162',.8],[.58,'138,126,208',.58],[.72,'196,186,230',.38],[.85,'232,226,228',.24],[.94,'244,241,234',.1],[1,'250,250,250',0]];
-function build(S,kind,photo){if(S._ears)return S._ears;const e=S.e,Q=FIG[kind],p={};
-  p.sheet=S.d('');S.night.insertBefore(p.sheet,S.night.firstChild);
-  S.css(p.sheet,{position:'absolute',left:0,top:0,width:W+'px',height:(H+F)+'px',background:`linear-gradient(to bottom,#13112E 0,${DAWN.map(([k,c,a])=>`rgba(${c},${a}) ${H+k*F}px`).join(',')})`});
-  S.svg.style.overflow='visible';S.svg.style.position='absolute';
-  p.dusk=S.d('',S.home);S.css(p.dusk,{position:'absolute',inset:0,background:'linear-gradient(#B9AFE6,#D9D2F0)',zIndex:9});
-  p.moon=S.d('',S.root);S.css(p.moon,{position:'absolute',left:'-100px',top:'-100px',width:'200px',height:'200px',borderRadius:'50%',overflow:'hidden',zIndex:12});
-  p.sv=e('svg',{viewBox:'-100 -100 200 200',width:200,height:200},p.moon);p.sv.style.display='block';
-  p.disc=e('circle',{fill:C.moon},p.sv);
-  if(Q&&Q.prof){p.g=e('g',{fill:NIGHT},p.sv);e('path',{d:Q.prof},p.g);p.lop=e('path',{d:Q.lop},p.g)}
-  else if(Q){p.eL=e('path',{fill:NIGHT,d:Q.ear},p.sv);p.eR=e('path',{fill:NIGHT,d:Q.ear},p.sv)}
-  p.head=e('ellipse',{fill:NIGHT},p.sv);
-  p.tag=S.d('',S.root);S.css(p.tag,{position:'absolute',left:'-10px',top:'-10px',width:'20px',height:'20px',borderRadius:'50%',background:C.teal,zIndex:13});
-  p.ph=S.d('',p.moon,photo===null?'':photo||S.cat.replaceAll('#)','E'+S.id+')').replaceAll('cg#','cgE'+S.id));S.css(p.ph,{position:'absolute',borderRadius:'50%',overflow:'hidden'});
-  if(p.ph.firstChild)p.ph.firstChild.style.cssText='display:block;width:100%;height:100%;object-fit:cover';
-  if(photo){S.avatar.innerHTML=photo;S.tabs.querySelector('.ta').innerHTML=photo}
-  if(photo===null){const v=Q.av,h=Q.head,shape=Q.prof?`<g transform="translate(${Q.rest[0]} ${Q.rest[1]}) rotate(${Q.rest[2]} 0 40)"><path d="${Q.prof}"/><path d="${Q.lop}"/></g>`:`<g transform="translate(0 ${h.y})"><path d="${Q.ear}"/><path d="${Q.ear}" transform="scale(-1 1)"/></g><ellipse cx="0" cy="${h.y}" rx="${h.rx}" ry="${h.ry}"/>`,svg=`<svg viewBox="${v.x-v.h} ${v.y-v.h} ${2*v.h} ${2*v.h}"><rect x="-200" y="-200" width="400" height="400" fill="${C.moon}"/><g fill="${NIGHT}">${shape}</g></svg>`;S.avatar.innerHTML=svg;S.tabs.querySelector('.ta').innerHTML=svg}
-  return S._ears=p}
-const film=(kind,T,photo)=>(t,S)=>{const p=build(S,kind,photo),Q=FIG[kind],{set,css}=S,none=photo===null;
-  const sky=seg(t,T.sky[0],T.sky[1],sine);
-  S.sky.setAttribute('opacity',0);S.aurora.setAttribute('opacity',sky);S.starG.setAttribute('opacity',sky);S.whorl.setAttribute('opacity',0);S.word.style.opacity=0;S.markLayer.style.opacity=0;
-  const a=seg(t,T.turn[0],T.turn[1],T.turnE||turnE),rise=seg(t,T.rise[0],T.rise[1],T.riseE||climb),duck=none?0:seg(t,T.duck[0],T.duck[1],drop),lit=none?0:seg(t,T.lit[0],T.lit[1],sine);
-  const dip=T.flick&&t>T.flick+30?1.4*Math.sin(Math.PI*clamp((t-T.flick-30)/300)):0;
-  const D={x:mix(M0.x,M1.x,a),y:mix(M0.y,M1.y,a),r:mix(M0.r,M1.r,a)};
-  const hy1=Q?Q.head.y:150,hx=mix(K0.x-M0.x,Q?Q.head.x:0,a),hy=mix(K0.y-M0.y,hy1,a)+duck*118;
-  const cx=mix(D.x,AV.x,rise),cy=mix(D.y,AV.y,rise),R=mix(D.r,AV.r,rise);
-  p.moon.style.transform=`translate(${cx}px,${cy}px) scale(${R/100})`;
-  // with no photo the drawing is the portrait, so it closes in a little as it shrinks: ears, not a bowl
-  const z=none?rise:0,vh=mix(D.r,none?Q.av.h:D.r,z),vx=none?Q.av.x*z:0,vy=none?Q.av.y*z:0;
-  p.sv.setAttribute('viewBox',`${vx-vh} ${vy-vh} ${2*vh} ${2*vh}`);set(p.disc,{r:D.r-.7+z*160});set(p.head,{cx:hx,cy:hy+dip,rx:mix(K0.r,Q?Q.head.rx:K0.r,a),ry:mix(K0.r,Q?Q.head.ry:K0.r,a)});
-  if(Q&&Q.prof){const u=spring(t,T.earL-20,T.ear+90,.68),h=1-u,f=T.flick&&t>T.flick?Math.sin(2*Math.PI*(t-T.flick)/320)*Math.exp(-(t-T.flick)/120)*1.75:0,trail=-26*(spring(t,T.earL+60,T.ear+150,.5)-u);
-    p.g.setAttribute('transform',`translate(${Q.rest[0]-4*h} ${Q.rest[1]+118*h+duck*150+dip}) rotate(${Q.rest[2]+30*h-f*1.4} 0 40)`);p.lop.setAttribute('transform',`rotate(${f*Q.flick.r+trail} ${Q.flick.p[0]} ${Q.flick.p[1]})`)}
-  else if(Q){const k=mix(.8,1,a),sw=(t0,amp)=>{const d=t-t0;return T.flick&&d>0?amp*Math.sin(2*Math.PI*d/290)*Math.exp(-d/95)*1.75:0},fR=sw(T.flick,1),fL=sw(T.flick+45,.2);
-    // an ear grows up out of the crown from its own base, so the outline never breaks
-    const ear=(n,side,u,f)=>{const [qx,qy]=Q.flick.p;n.setAttribute('transform',`translate(${hx} ${hy+dip}) scale(${side*k} ${k}) rotate(${f*Q.flick.r} ${qx} ${qy}) translate(0 ${Q.base}) scale(1 ${Math.max(.01,u)}) translate(0 ${-Q.base})`);n.setAttribute('opacity',u>.001?1:0)};
-    ear(p.eL,1,spring(t,T.earL,T.ear,.62),fL);ear(p.eR,-1,spring(t,T.earR,T.ear,.62),fR)}
-  // the dot falls with the bite and goes out before she arrives, so there is one thing to follow
-  const q=R/D.r,tx=mix(D0.x-M0.x,0,a),ty=mix(D0.y-M0.y,132,a),tr=mix(D0.r,6,a);
-  css(p.tag,{transform:`translate(${cx+tx*q}px,${cy+ty*q}px) scale(${tr*q/10})`,opacity:1-seg(t,T.out[0],T.out[1],sine)});
-  // she comes up as herself
-  const rim=mix(4,0,seg(rise,.3,.9,sine)),pr=(D.r-rim)/D.r*100,upk=(1-seg(t,T.lit[0],T.lit[0]+300,out))*14;
-  css(p.ph,{left:100-pr+'px',top:100-pr+'px',width:2*pr+'px',height:2*pr+'px',opacity:lit});if(p.ph.firstChild)p.ph.firstChild.style.transform=`translateY(${upk}px) scale(${1+upk/90})`;
-  const up=seg(t,T.lift[0],T.lift[1],lift);css(S.night,{transform:`translateY(${-up*(H+F)}px)`});
-  css(p.dusk,{opacity:(T.veil||.7)*(1-seg(t,T.day[0],T.day[1],sine))});
-  const done=t>=T.day[1]&&rise>=1;S.avatar.style.opacity=done?1:0;p.moon.style.display=done?'none':'';if(done)p.tag.style.display='none';else p.tag.style.display='';
-  const edge=clamp((H-up*(H+F)+F*.5)/200),c=edge>1?255:mix(10,255,edge);S.sb.style.color=`rgb(${c},${c},${c})`;
-};
-const FULL={out:[300,560],sky:[150,1000],turn:[60,660],earL:440,earR:540,ear:460,flick:1040,duck:[1430,1590],lit:[1660,1830],rise:[2050,2660],lift:[2030,2980],day:[2400,3000]};
-const NOP={...FULL,rise:[1500,2110],lift:[1480,2430],day:[1850,2460]};
-/* every other time: no ears, one gesture. The bite falls away and she is in the moon, already on her way up */
-const SHORT={out:[100,230],sky:[0,260],turn:[0,240],turnE:bez(.4,0,.3,1),earL:9e9,earR:9e9,ear:1,duck:[60,240],lit:[130,300],rise:[350,730],riseE:bez(.42,0,.36,1),lift:[270,900],day:[500,900]};
-const B=[[0,'The picture iOS shows'],[60,'The bite in the moon drops'],[440,'Two ears'],[1040,'One ear turns to listen'],[1430,'She ducks'],[1660,'And there she is'],[2050,'Night lifts and she goes up with it'],[2660,'She is in her place. This is Home']];
-Opening.DIR.ears={title:'Two ears',dur:3000,beats:B,draw:film('cat',FULL)};
-Opening.DIR.earsShort={title:'Two ears, short',dur:900,beats:[[0,'The picture iOS shows'],[60,'The bite falls away'],[130,'There she is'],[350,'Up with the night'],[730,'Home']],draw:film(null,SHORT)};
-const BN=[[0,'The picture iOS shows'],[60,'The bite in the moon drops'],[440,'She is there'],[1040,'One ear moves'],[1500,'Night lifts, and the moon goes up with it'],[2110,'Home']];
-Opening.DIR.earsNone={title:'Two ears, no photo yet',dur:2460,beats:BN,draw:film('cat',NOP,null)};
-Opening.DIR.earsDog={title:'Two ears, a dog, no photo yet',dur:2460,beats:BN,draw:film('dog',NOP,null)};
+/* THE MOON FILLS, THE NIGHT FOLDS AWAY, AND FOR A BEAT THE WHOLE SCREEN IS THE LOGO. Round 2 of the opening (CUL-3305). The + and the tab dot sit where the app puts them on a 393 by 852 phone (lib/fanBudget.ts, NyxTabBar.tsx).
+   The whole fold is ONE number, k: 1 = the night fills the phone, 0 = the night is the + button. The night's size and place, the moon's size and place
+   are all straight lines in k, so the night and everything in it travel as one thing. The giant moon behind it is the icon's crescent, hung on the same numbers.
+   Every moving thing is a flat layer that only moves, turns, scales or fades. */
+(()=>{const {seg,settle,sine,spring,mix,clamp,bez,W,H,C}=Opening;
+const RM=57,U=RM/330;                                       // moon radius in points; icon units to points
+const K={r:270*U},DOT={x:140*U,r:70*U};                     // the icon's carve and dot, from the moon's centre
+const YOUNG=50,ICON=189,TIP=189.7;                          // icon units: where the carve starts, where the icon has it; the moon's tips never move
+const REST={x:196.5+60*U,y:426},FAB={x:341,y:752,r:28},TAB={x:49.125,y:826,r:2},O={x:196.5,y:426},R0=520;
+const OPEN=.4;                                              // the icon's own proportion: (330 - 270) / 189. The trailing moon is open on the side the night is heading, so it is a crescent, never a ring
+const HOUSE={x:[[0,1],[.22,1.06],[.52,.985],[.78,1.004],[1,1]],y:[[0,1],[.22,.88],[.52,1.035],[.78,.996],[1,1]]};  // the app's own Home glyph answer (tabMotion.ts, 440ms), played by the dot landing
+const crescent=()=>{const x0=(330**2-270**2+189**2)/(2*189),y0=Math.sqrt(330**2-x0**2);
+  return `<svg viewBox="-330 -330 660 660" width="${2*RM}" height="${2*RM}" style="display:block"><path d="M${x0} ${-y0}A330 330 0 1 0 ${x0} ${y0}A270 270 0 0 1 ${x0} ${-y0}Z" fill="${C.moon}"/></svg>`};
+const place=(n,x,y,sx=1,a=0,sy=sx)=>{n.style.transform=`translate(${x}px,${y}px) rotate(${a}deg) scale(${sx},${sy})`};
+const beat=(B,f)=>{for(let i=1;i<B.length;i++)if(f<=B[i][0])return mix(B[i-1][1],B[i][1],sine((f-B[i-1][0])/(B[i][0]-B[i-1][0])));return 1};
+function parts(S){if(S._f)return S._f;const p=S._f={};
+  const disc=(r,bg,z,h)=>{const n=S.d('',S.root,h);S.css(n,{position:'absolute',left:-r+'px',top:-r+'px',width:2*r+'px',height:2*r+'px',borderRadius:'50%',background:bg,zIndex:z,willChange:'transform'});return n};
+  p.big=disc(R0,C.moon,5);
+  p.ball=disc(R0,C.night,7);p.ball.style.overflow='hidden';
+  p.sky=S.d('',p.ball);S.css(p.sky,{position:'absolute',inset:0,background:'radial-gradient(circle at 50% 30%, #2A2368 0, rgba(42,35,104,0) 42%),radial-gradient(circle at 50% 94%, #1D1752 0, rgba(29,23,82,0) 40%)'});
+  p.stars=S.d('',p.ball,Opening.STARS.map(([x,y,r,o])=>`<i style="position:absolute;left:${x*W-O.x+R0-r}px;top:${y*H-O.y+R0-r}px;width:${2*r}px;height:${2*r}px;border-radius:50%;background:${C.star};opacity:${o}"></i>`).join(''));S.css(p.stars,{position:'absolute',inset:0});
+  p.tone=disc(R0,C.ridge,7);                                // the button's colour, a hair wider than the night so no dark line shows at its edge
+  p.moon=S.d('',S.root,crescent());S.css(p.moon,{position:'absolute',left:-RM+'px',top:-RM+'px',width:2*RM+'px',height:2*RM+'px',zIndex:8,willChange:'transform'});
+  /* the filling moon: a moonlight disc with a night disc over it. Only ever on flat night, then swapped for the true cutout above */
+  p.full=disc(RM,C.moon,8);p.bite=disc(K.r,C.night,8);
+  const bar=()=>{const n=S.d('',S.root);S.css(n,{position:'absolute',left:'-1.2px',top:'-8.2px',width:'2.4px',height:'16.4px',borderRadius:'1.2px',background:'#fff',zIndex:8});return n};p.up=bar();p.across=bar();
+  p.teal=disc(DOT.r,C.teal,9);p.blue=disc(DOT.r,C.act,9);
+  p.dusk=S.d('',S.home);S.css(p.dusk,{position:'absolute',inset:0,zIndex:9,background:'#B9B0E4'});
+  return p}
+const DX=O.x-FAB.x,DY=O.y-FAB.y,DD=Math.hypot(DX,DY);
+const film=T=>{const ease=bez(...T.ease),fold=t=>1-ease(clamp((t-T.fold)/T.span)),land=T.fold+T.span,G=T.g,fill=bez(...T.fill),go=T.wax+T.back,whole=go+T.waxMs,hand=T.plus+T.shut+T.open*.6;  // hand: the real + button takes over mid-swell, while it is moving, so the swap cannot be seen
+ /* the night's size and place are one number, k, and it heads for the button from the first frame, so the dot is out of it before it is small enough to read as a disc */
+ const night=t=>{const k=fold(t),w=4*T.bow*k*(1-k);return{k,x:mix(FAB.x,O.x,k)+DY/DD*w,y:mix(FAB.y,O.y,k)-DX/DD*w,r:mix(FAB.r,R0,k)}};
+ const slot={x:REST.x+DOT.x,y:REST.y},top=slot.y-T.float,T1=Math.sqrt(2*(TAB.y-top)/G)*1000,down=T.drop+T1;
+ const draw=(t,S)=>{const p=parts(S),{css}=S;
+  css(S.night,{display:'none'});css(S.markLayer,{display:'none'});css(S.word,{display:'none'});
+  /* 1. one breath. In: the night draws back and the moon fills and swells. Out: it settles to the exact icon and the sky comes up behind it */
+  const draws=T.back?seg(t,T.wax,go,sine)*(1-seg(t,go,go+T.waxMs*.45,sine)):0;
+  const w=seg(t,go,whole,fill),kx=mix(YOUNG,ICON,w)-T.thin*draws,kr=Math.sqrt((TIP-kx)**2+270*270)*U,isIcon=t>=whole;
+  const swell=1+T.swell*seg(t,go,whole-T.waxMs*.2,sine)*(1-spring(t,whole-T.waxMs*.2,520,.72));
+  /* the light comes up to the dot, and the dot gives a little, then takes its place back */
+  const nudge=T.nudge*seg(t,go+T.waxMs*.18,go+T.waxMs*.48,sine)*(1-spring(t,go+T.waxMs*.48,440,.5));
+  const lit=T.lit==null?0:seg(t,T.lit,T.lit+560,sine),rise=T.lit==null?0:1-seg(t,T.lit,T.lit+900,settle);
+  /* 2. the night draws a breath, then goes. The bands are the same move, started later */
+  const breath=seg(t,T.fold-T.breath,T.fold+40,sine)*(1-seg(t,T.fold+40,T.fold+260,sine)),n=night(t),k=n.k;
+  const gulp=1+.06*Math.sin(Math.PI*clamp((t-land+T.span*.12)/200));
+  /* the night's trailing edge is the opening's own thin moon, at the size of the night: it hangs on the side the dot was left */
+  const o=T.thick*(1-seg(t,land-T.span*T.close,land+20,sine)),ax=slot.x-n.x,ay=slot.y-n.y,al=Math.hypot(ax,ay)||1,m={x:n.x+ax/al*n.r*o,y:n.y+ay/al*n.r*o,r:(n.r-1)*(1+OPEN*o)};
+  place(p.big,m.x,m.y,m.r/R0);p.big.style.opacity=t>T.fold&&t<land+20?1:0;
+  const bx=-5*breath,by=-9*breath,bs=1+.035*breath;
+  place(p.ball,n.x+bx,n.y+by,n.r/R0*bs*gulp);p.ball.style.opacity=t<hand?1:0;
+  p.sky.style.opacity=lit;p.sky.style.transform=`translateY(${70*rise}px)`;p.stars.style.opacity=lit*seg(k,.25,.7);p.stars.style.transform=`translateY(${18*rise}px)`;
+  place(p.tone,n.x+bx,n.y+by,(n.r+.8*clamp((n.r-FAB.r)/12))/R0*bs*gulp);p.tone.style.opacity=t<hand?1-seg(k,0,T.tone,sine):0;
+  /* where the dot is */
+  const f=clamp((t-T.drop)/T1),ff=.22,xx=f<ff?f*f/(2*ff):f-ff/2;
+  let dx=REST.x+DOT.x*swell+nudge,dy=slot.y;
+  if(t>=T.fold-60){dx=slot.x;dy=mix(slot.y,top,seg(t,Math.max(0,T.fold-60),T.drop,sine))}
+  if(t>=T.drop){dx=mix(slot.x,TAB.x,xx/(1-ff/2));dy=mix(top,TAB.y,f*f)}
+  /* 3. the small moon draws into the dot, just before the night draws in round it. Same shape, same point, same direction */
+  const suck=seg(t,T.fold-T.pull[0],T.fold+T.pull[1],bez(.55,0,.75,.35)),q=swell*(1-suck),X=mix(REST.x,slot.x,suck),Y=mix(REST.y+by*.5,dy,suck);
+  place(p.full,X,Y,q);place(p.bite,X+kx*U*q,Y,q*kr/K.r);p.full.style.opacity=p.bite.style.opacity=isIcon?0:1;
+  place(p.moon,X,Y,q);p.moon.style.opacity=isIcon&&suck<1?1:0;
+  /* the + opens out of the middle of the button */
+  const up=seg(t,T.plus,T.plus+T.shut+T.open*.5,settle),open=seg(t,T.plus+T.shut,T.plus+T.shut+T.open,settle);
+  const vis=t>=T.plus&&t<hand?1:0;place(p.up,FAB.x,FAB.y,gulp,0,gulp*up);p.up.style.opacity=vis;place(p.across,FAB.x,FAB.y,gulp,90,gulp*open);p.across.style.opacity=vis&&open>0?1:0;
+  css(S.fab,{opacity:seg(t,land-60,land+30),transform:`scale(${gulp})`});
+  /* 4. the dot is let go of: it floats up a little as the night leaves it, then falls, under gravity, to its place under Home */
+  const rest=clamp((t-down)/T.rest),fs=mix(1,3.4/DOT.r,seg(f,.3,1,x=>x**1.5))*(f<1?1:mix(1,TAB.r/3.4,settle(rest))),end=rest>=1;
+  place(p.teal,dx,dy,fs);place(p.blue,dx,dy,fs);p.teal.style.opacity=end?0:1;p.blue.style.opacity=end?0:sine(clamp((t-down-20)/(T.rest-30)));S.tabDot.style.opacity=end?1:0;
+  const on=seg(t,down-10,down+110),v=(i,j)=>Math.round(mix(i,j,on)),home=S.tabs.firstChild,h=T.house?clamp((t-down)/T.house):0;home.style.color=`rgb(${v(115,10)},${v(115,10)},${v(115,10)})`;
+  css(home.querySelector('svg'),{transformOrigin:'50% 83.3%',transform:h>0&&h<1?`scale(${beat(HOUSE.x,h)},${beat(HOUSE.y,h)})`:''});
+  /* Home is already there, at first light */
+  p.dusk.style.opacity=T.dusk[1]*(1-seg(t,T.fold+T.dusk[2],T.fold+T.dusk[3],sine));
+  const all=[n,m],dark=x=>{const i=all.findIndex(d=>Math.hypot(d.x-x,d.y-28)<d.r);return i===0};S.sb.style.color=dark(64)||dark(345)?'#fff':'#0A0A0A';
+ };draw.T={...T,whole,land,hand,last:land+20,down};return draw};
+/* g: gravity, points per second squared */
+const FULL={dur:3300,wax:240,back:130,thin:12,waxMs:540,fill:[.5,0,.2,1],swell:.045,nudge:5,lit:910,fold:1760,breath:220,span:900,ease:[.35,0,.3,1],bow:-40,thick:.3,close:.34,tone:.28,pull:[110,170],float:7,g:2200,drop:2190,rest:180,house:420,plus:2530,shut:130,open:220,dusk:['#B9B0E4',.55,300,1050]};
+const SHORT={dur:1300,wax:0,back:0,thin:0,waxMs:240,fill:[.4,0,.2,1],swell:0,nudge:0,fold:330,breath:60,span:620,ease:[.25,.1,.33,1],bow:-40,thick:.3,close:.34,tone:.2,pull:[60,120],float:4,g:2800,drop:530,rest:150,plus:810,shut:90,open:150,dusk:['#B9B0E4',.55,140,660]};
+Opening.foldFilm=film;Opening.foldT={FULL,SHORT};
+const F=film(FULL),Z=film(SHORT),r=Math.round;
+Opening.DIR.fold={title:'The moon fills, the night folds away',dur:FULL.dur,beats:[[0,'A thin moon and the dot'],[FULL.wax,'The moon fills into the app icon'],[FULL.lit,'The sky comes up'],[FULL.fold,'The moon draws into the dot'],[1950,'The night folds away'],[FULL.drop,'The dot is left behind'],[2400,'The dot falls'],[r(F.T.land),'The night is the button'],[r(F.T.down),'The dot lands under Home'],[FULL.dur-150,'Home']],draw:F};
+Opening.DIR.foldShort={title:'The moon fills, the night folds away, short',dur:SHORT.dur,beats:[[0,'A thin moon and the dot'],[SHORT.waxMs,'The app icon'],[SHORT.fold,'The night folds away'],[SHORT.drop,'The dot falls'],[r(Z.T.land),'The night is the button'],[r(Z.T.down),'The dot lands under Home']],draw:Z};
 })();
 
-/* The same idea in the neighbouring moments. */
-(()=>{const {seg,settle,inout,out,sine,mix,bez,G,W,H,C,DIR}=Opening;
-/* when Home is not ready: act one plays, the pose holds, still, for as long as it takes; act two starts on "Home is ready" */
-const HOLD=1020,WAIT=2600;
-DIR.earsSlow={title:'Two ears, a slow phone',dur:DIR.ears.dur+WAIT,beats:[[0,'Act one, as always'],[HOLD,'Not ready yet. She waits, still'],[HOLD+WAIT,'Home is ready'],[DIR.ears.dur+WAIT-60,'Home, complete']],draw(t,S){DIR.ears.draw(t<HOLD?t:t<HOLD+WAIT?HOLD:t-WAIT,S)}};
-/* Reduce Motion: nothing travels. The still, then one soft dissolve */
-DIR.earsStill={title:'Two ears, Reduce Motion',dur:1150,beats:[[0,'The picture iOS shows'],[300,'The moon fades out'],[520,'Night fades to Home'],[1100,'Home']],draw(t,S){const m=1-seg(t,300,540,sine),k=seg(t,520,1080,sine);S.word.style.opacity=0;S.mark(G.still);[S.aurora,S.starG,S.whorl].forEach(n=>n.setAttribute('opacity',0));S.markLayer.style.opacity=m;S.night.style.opacity=1-k;S.sb.style.color=k>.6?'#0A0A0A':'#fff'}};
-/* signed out: the same still wakes into the Landing. The moon rises to make room; today it jumps 139 points in one frame */
+/* The same idea in the neighbouring moments. HOLD is the finished logo, just before the night starts to fold. */
+(()=>{const {seg,sine,settle,bez,C,DIR}=Opening,HOLD=1500,WAIT=2400,D=DIR.fold;
+DIR.foldSlow={title:'A slow phone',dur:D.dur+WAIT,beats:[[0,'The same start'],[HOLD,'The logo holds for Home'],[HOLD+WAIT,'Ready. The night folds'],[HOLD+WAIT+1280,'Home']],draw(t,S){D.draw(t<HOLD?t:t<HOLD+WAIT?HOLD:t-WAIT,S)}};
+const show=(S,o)=>S.css(S.word,{display:'',zIndex:9,opacity:o});
+DIR.foldName={title:'With the name',dur:D.dur,beats:[[0,'']],draw(t,S){D.draw(t,S);show(S,1)}};
+/* signed out: the finished logo rises to make room. Today it jumps there in one frame */
 const UP=139;
-DIR.landing={title:'Signed out',dur:1900,beats:[[0,'The same picture iOS shows'],[150,'The moon rises, the sky comes up'],[760,'The name'],[1050,'The way in']],draw(t,S){
-  const k=seg(t,150,1050,bez(.4,0,.12,1)),g={};for(const n in G.still)g[n]={...G.still[n],y:G.still[n].y-UP*k};S.mark(g);
-  const sky=seg(t,200,1100,sine);S.aurora.setAttribute('opacity',sky);S.starG.setAttribute('opacity',sky);S.arcs.forEach((n,i)=>n.setAttribute('opacity',seg(t,300+i*110,1000+i*110,sine)));
-  S.css(S.word,{opacity:seg(t,760,1080,sine),transform:`translateY(${-UP}px)`});
-  const c=seg(t,1050,1450,sine);S.css(S.cta,{opacity:c,transform:`translateY(${(1-seg(t,1050,1500,settle))*10}px)`});
+DIR.foldIn={title:'Signed out',dur:2300,beats:[[0,'The same first picture'],[240,'The moon fills into the app icon'],[1000,'It rises to make room'],[1400,'The name'],[1700,'The way in']],draw(t,S){
+  D.draw(Math.min(t,HOLD),S);const p=S._f,k=seg(t,980,1700,bez(.4,0,.12,1));
+  [p.moon,p.full,p.bite,p.teal].forEach(n=>n.style.transform=`translateY(${-UP*k}px) ${n.style.transform}`);
+  show(S,seg(t,1400,1700,sine));S.word.style.transform=`translateY(${-UP}px)`;
+  S.css(S.cta,{zIndex:9,opacity:seg(t,1700,2050,sine),transform:`translateY(${(1-seg(t,1700,2150,settle))*10}px)`});
 }};
-})();
-
-/* motion supervisor's test copy of motion/lift.js */
-/* LEFT BEHIND. One move, made twice. Small: the bite slides a finger's breadth off the moon and the light widens.
-   Huge: the night, which is the same round thing, slides off Home and the light IS Home. Its trailing edge is the four
-   crescent ridges at full size, and it leaves one thing at the scene: the dot. */
-(()=>{const {seg,settle,inout,out,inn,sine,spring,bez,mix,clamp,G,W,H,C}=Opening;
-const L=G.land, R=520, C0={x:196.5,y:426}, D0=L.dot, D1={x:49.1,y:815,r:2};
-const E={x:486,y:-560}, Q={x:352,y:268};                              // the night's path: starts along the mark's axis, then climbs
-const path=k=>({x:(1-k)*(1-k)*C0.x+2*(1-k)*k*Q.x+k*k*E.x,y:(1-k)*(1-k)*C0.y+2*(1-k)*k*Q.y+k*k*E.y});
-const AXL=Math.hypot(L.carve.x-L.moon.x,L.carve.y-L.moon.y),AX={x:(L.carve.x-L.moon.x)/AXL,y:(L.carve.y-L.moon.y)/AXL};
-const THIN=13;                                                        // points the bite sits further over the moon in the still picture
-const heavy=(t,t0,w)=>{const s=(t-t0)/1000;return s<=0?0:1-(1+w*s)*Math.exp(-w*s)};   // critically damped: weight, no bounce
-/* b = the bite's slide 0..1, returns where the dot rests */
-const mark=(S,b,d)=>{const o=THIN*(1-b),p=THIN*(1-d);S.mark({moon:L.moon,carve:{x:L.carve.x-AX.x*o,y:L.carve.y-AX.y*o,r:L.carve.r},dot:null});return{x:L.dot.x-AX.x*p,y:L.dot.y-AX.y*p}};
-const TILT=-34;                                                       // degrees the moon tips by the time it has gone
-const BAND=['#F2EEE4','#A9A3CF','#5B5397','#251F57'];                 // Home side to night side
-function kit(S){ if(S._lift)return S._lift;const k=S._lift={};
-  k.bands=S.e('svg',{viewBox:`0 0 ${W} ${H}`,width:W,height:H});k.bands.style.cssText='position:absolute;inset:0';S.root.insertBefore(k.bands,S.night);
-  k.c=BAND.map(f=>S.e('circle',{r:R,fill:f},k.bands));
-  k.dot=S.d('',S.root);S.css(k.dot,{position:'absolute',left:0,top:0,borderRadius:'50%',zIndex:8});
-  S.svg.style.overflow='visible';S.set(S.sky,{x:-900,y:-900,width:2200,height:2700});
-  return k}
-/* ms since it lets go; span = how long the night takes to clear; lag = how far each ridge trails the next */
-function night(S,k,ms,lean,span,lag,curve){
-  const pr=x=>seg(x,0,span,curve), at=x=>{const p=path(pr(x)),l=lean*(1-seg(x,0,span*.4,sine));return{x:p.x-l*.8,y:p.y+l*.6}};
-  const c=at(ms),tip=TILT*pr(ms),off=ms>=span;
-  k.bands.style.display=ms>0&&ms<span+4*lag?'':'none';
-  k.c.forEach((n,i)=>{const b=at(ms-(4-i)*lag);S.set(n,{cx:b.x,cy:b.y})});
-  const tf=`translate(${c.x-C0.x}px,${c.y-C0.y}px) rotate(${tip}deg)`;
-  [S.night,S.markLayer].forEach(n=>S.css(n,{display:off?'none':'',transformOrigin:`${C0.x}px ${C0.y}px`,transform:tf}));
-  S.night.style.clipPath=`circle(${R}px at ${C0.x}px ${C0.y}px)`;
-  S.css(S.word,{display:off?'none':'',transformOrigin:`${C0.x}px ${C0.y-512}px`,transform:tf});
-  const e=at(ms-4*lag);S.sb.style.color=Math.hypot(e.x-64,e.y-30)>R?'#0A0A0A':ms>0&&Math.hypot(at(ms-2*lag).x-64,at(ms-2*lag).y-30)>R?'#0A0A0A':'#fff';
-}
-function dot(S,k,ms,fall,D0={...L.dot}){D0.r=L.dot.r;                                            // ms since it is let go
-  let x=D0.x,y=D0.y,r=D0.r,blue=0;
-  if(ms>0){const f=clamp(ms/fall); y=mix(D0.y,D1.y,f*f);x=mix(D0.x,D1.x,seg(f,0,1,bez(.3,.2,.7,1)));r=mix(D0.r,5,seg(f,0,1,bez(.4,0,.8,1)));blue=seg(f,.6,1,sine);
-    if(ms>fall){const b=clamp((ms-fall)/250);y=D1.y+10*Math.sin(Math.PI*b)*(1-b);r=mix(5,D1.r,seg(b,.1,1,sine))}}
-  const tint=(p,q)=>Math.round(mix(p,q,blue));
-  S.css(k.dot,{width:2*r+'px',height:2*r+'px',transform:`translate(${x-r}px,${y-r}px)`,background:`rgb(${tint(0,63)},${tint(194,53)},${tint(168,160)})`});
-}
-/* the Home tab is grey until the dot goes through it, then it is on */
-const on=(S,t,a)=>{const k=seg(t,a,a+90),v=(x,y)=>Math.round(mix(x,y,k));S.tabs.firstChild.style.color=`rgb(${v(115,10)},${v(115,10)},${v(115,10)})`};
-const go=bez(.55,.04,.72,.94);                                      // weight first, then gone: it leaves faster than it starts
-Opening.DIR.motionLift={title:'Left behind',dur:2720,beats:[[0,'A thin moon, still'],[200,'The light widens'],[1100,'The mark, held'],[1700,'The night lifts'],[1900,'The dot stays, then falls'],[2440,'It lands: Home']],draw(t,S){
-  const k=kit(S),at=mark(S,heavy(t,200,7),spring(t,220,760,.7));
-  S.arcs.forEach((n,i)=>n.setAttribute('opacity',seg(t,300+i*110,860+i*110,sine)));     // outermost first: it closes in, it never pings out
-  const sky=seg(t,250,1000,sine);S.aurora.setAttribute('opacity',sky);S.starG.setAttribute('opacity',sky);
-  S.word.style.opacity=seg(t,620,920,sine)*(1-seg(t,1560,1720,sine));                    // words leave first
-  night(S,k,t-1700,12*seg(t,1500,1700,sine),820,42,go);dot(S,k,t-1980,480,at);on(S,t,2420);S.tabDot.style.opacity=0;
+/* Reduce Motion: nothing travels. The moon goes into the night, the night fades off Home */
+DIR.foldStill={title:'Reduce Motion',dur:1150,beats:[[0,'The same first picture'],[300,'The moon fades into the night'],[540,'The night fades'],[1080,'Home']],draw(t,S){
+  D.draw(0,S);const p=S._f;p.veil=p.veil||S.d('',S.root);S.css(p.veil,{position:'absolute',inset:0,background:C.night,zIndex:12});
+  const gone=t>=540;p.veil.style.opacity=gone?1-seg(t,540,1080,sine):seg(t,280,520,sine);
+  if(gone){Object.values(p).flat().forEach(n=>{if(n!==p.veil)n.style.opacity=0});S.fab.style.opacity=1;S.tabDot.style.opacity=1;S.tabs.firstChild.style.color='rgb(10,10,10)'}
+  S.sb.style.color=t>840?'#0A0A0A':'#fff';
 }};
-Opening.DIR.motionLiftShort={title:'Left behind, short',dur:880,beats:[[0,'A thin moon, still'],[60,'The night lifts'],[190,'The dot falls'],[620,'It lands: Home']],draw(t,S){
-  const k=kit(S),b=heavy(t,20,16),at=mark(S,b,b);S.arcs.forEach(n=>n.setAttribute('opacity',0));['aurora','starG'].forEach(n=>S[n].setAttribute('opacity',0));S.word.style.opacity=0;
-  night(S,k,t-20,0,740,22,bez(.45,.08,.7,.9));dot(S,k,t-180,440,at);on(S,t,590);S.tabDot.style.opacity=0;
-}};
-})();
-
-/* motion supervisor's test copy of designer/night-button.js */
-/* B. THE NIGHT FOLDS INTO THE BUTTON. Home's round + is already the colour of the night; this shows why. */
-(()=>{const {seg,settle,inout,out,inn,sine,spring,mix,clamp,bez,G,W,H,C}=Opening;
-const M=G.land.moon,K=G.land.carve,D=G.land.dot,FAB={x:349,y:725,r:28},CX=W/2,CY=H/2,R0=480,TAB={x:49.125,y:815,r:2};
-const gather=bez(.5,.02,.24,1),glide=bez(.5,0,.18,1);
-const NS='http://www.w3.org/2000/svg';
-function parts(S){ if(S._nb)return S._nb; const p={};
-  const veil=(bg,z)=>{const v=S.d('',S.home);S.css(v,{position:'absolute',inset:0,background:bg,zIndex:z});return v};
-  p.day=veil('linear-gradient(#C3B9EC,#DCD5F2)',9);       // first light: pale lilac, leaves last
-  p.dusk=veil('linear-gradient(#2A2368,#5A4CAE)',10);      // dusk: deep violet, leaves first
-  // the ball: one round picture of the night (ground, glow, ridges) that only scales and moves
-  p.ball=S.d('',S.root);S.css(p.ball,{position:'absolute',left:-R0+'px',top:-R0+'px',width:2*R0+'px',height:2*R0+'px',borderRadius:'50%',zIndex:3,overflow:'hidden',
-    background:`radial-gradient(circle at 50% 28%, #221C56 0, rgba(34,28,86,0) 40%),radial-gradient(circle at 50% 92%, #191449 0, rgba(25,20,73,0) 42%),#13112E`});
-  const sv=document.createElementNS(NS,'svg');sv.setAttribute('width',2*R0);sv.setAttribute('height',2*R0);sv.setAttribute('viewBox',`${CX-R0} ${CY-R0} ${2*R0} ${2*R0}`);p.ball.append(sv);
-  p.rings=S.whorl.cloneNode(true);sv.append(p.rings);p.st=S.starG.cloneNode(true);sv.append(p.st);
-  p.tone=S.d('',p.ball);S.css(p.tone,{position:'absolute',inset:0,background:C.ridge});
-  p.plus=S.d('',S.root,'<svg viewBox="0 0 24 24" width="24" height="24" style="display:block" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>');
-  S.css(p.plus,{position:'absolute',left:FAB.x-12+'px',top:FAB.y-12+'px',width:'24px',height:'24px',zIndex:6});
-  return S._nb=p}
-const film=T=>(t,S)=>{const p=parts(S),{css}=S;
-  const sky=seg(t,T.sky0,T.sky1,sine)*(T.sky??1),g=seg(t,T.g0,T.g1,gather),on=g>0;
-  S.aurora.setAttribute('opacity',sky);S.starG.setAttribute('opacity',sky);S.whorl.setAttribute('opacity',sky*.9);
-  p.rings.setAttribute('opacity',sky*.9);p.st.setAttribute('opacity',sky*(1-seg(g,0,.35)));
-  css(S.word,{opacity:1-seg(t,T.word0,T.word1,sine)});
-  const land=spring(t,T.g1-T.soft,260),press=t>T.g1-T.soft?1-.07*Math.sin(Math.PI*clamp((t-T.g1+T.soft)/T.soft/1.6)):1;
-  const r=R0*Math.pow(FAB.r/R0,g)*press,m=seg(t,T.g0,T.g1,glide),bx=mix(CX,FAB.x,m),by=mix(CY,FAB.y,m);
-  css(S.night,{opacity:on?0:1});css(p.ball,{opacity:on?1:0,transform:`translate(${bx}px,${by}px) scale(${r/R0})`});
-  p.tone.style.opacity=seg(g,.55,1,sine);
-  css(p.dusk,{opacity:1-seg(t,T.dusk0,T.dusk1,sine)});css(p.day,{opacity:.76*(1-seg(t,T.day0,T.day1,sine))});
-  // the crescent rides inside, shrinking slower than the night does: for a moment it is the app's icon
-  const q=mix(1,.21,g),turn=seg(t,T.plus0,T.plus0+T.turn,inout);
-  const ox=(M.x-CX)*(1-g)*q,oy=(M.y-CY)*(1-g)*q;
-  const px=mix(bx+ox,bx,g),py=mix(by+oy,by,g),a=turn*Math.PI/2,k=q*(1-.55*turn);
-  const f=c=>{const X=(c.x-M.x)*k,Y=(c.y-M.y)*k;return{x:px+X*Math.cos(a)-Y*Math.sin(a),y:py+X*Math.sin(a)+Y*Math.cos(a),r:c.r*k}};
-  // the dot drops to the tab bar and runs along it to rest under Home, turning into the bar's own dot
-  const fall=seg(t,T.dot0,T.dot0+(T.dot1-T.dot0)*.42,inout),run=seg(t,T.dot0+(T.dot1-T.dot0)*.18,T.dot1,glide),x0=px+(D.x-M.x)*q,y0=py+(D.y-M.y)*q;
-  const dx=mix(x0,TAB.x,run),dy=mix(y0,TAB.y,fall),dr=mix(D.r*q,TAB.r,fall);
-  S.mark({moon:f(M),carve:f(K),dot:{x:dx,y:dy,r:dr}});S.moon.setAttribute('opacity',1-seg(turn,.35,.8));
-  S.e('circle',{cx:dx,cy:dy,r:dr,fill:C.act,opacity:run},S.front);
-  const pl=seg(turn,.3,1,settle);
-  css(p.plus,{opacity:seg(turn,.3,.6),transform:`rotate(${(turn-1)*90}deg) scale(${mix(.45,1,pl)})`});
-  css(S.fab,{opacity:seg(turn,.8,1)});if(t>=T.day1){css(p.ball,{opacity:0});css(p.plus,{opacity:0})}css(S.tabDot,{opacity:t>=T.dot1?1:0});if(t>=T.dot1){S.dot.setAttribute('opacity',0);S.front.innerHTML=''}
-  const c=mix(255,10,seg(t,T.dusk0+(T.dusk1-T.dusk0)*.35,T.dusk1));S.sb.style.color=`rgb(${c},${c},${c})`;
-};
-const FULL={sky0:200,sky1:850,word0:800,word1:1000,g0:1100,g1:1950,soft:110,dusk0:1300,dusk1:1950,day0:1600,day1:2350,plus0:1880,turn:300,dot0:2000,dot1:2700};
-Opening.DIR.nightButton={title:'The night folds into the button',dur:2720,hold:[790],beats:[[0,'The picture iOS shows'],[200,'The sky comes up behind it'],[800,'The name leaves'],[1100,'The night gathers into a ball'],[1300,'Home is there, at dusk'],[1840,'The dot drops to the tab bar'],[1880,'The moon turns into the plus'],[1950,'The night is the button'],[2400,'The dot rests under Home']],draw:film(FULL)};
-const SHORT={sky0:0,sky1:200,word0:0,word1:90,g0:70,g1:560,soft:70,dusk0:180,dusk1:560,day0:400,day1:880,plus0:510,turn:220,dot0:500,dot1:860};
-Opening.DIR.nightButtonShort={title:'The night folds into the button, short',dur:900,hold:[0],beats:[[0,'The picture iOS shows'],[70,'The night gathers'],[560,'The button'],[860,'The dot under Home']],draw:film(SHORT)};
-})();
-
-/* motion supervisor's test copy of title/morning.js */
-/* WHAT'S LEFT IN THE MORNING. The moon goes down, the day comes up, and the one thing that stays is the dot.
-   One tall picture of a sky (night at the top, first light, then cream, then clear) slides up over a finished Home.
-   The moon needs no fade: it is the same cream as the light, so the day simply gets as bright as it is. */
-(()=>{const {seg,settle,inout,out,inn,sine,spring,bez,mix,clamp,G,W,H,C}=Opening;
-const M0={x:187,y:414,r:57}, CV={dx:27.7,dy:-12.1,r:50.1}, D0={dx:36.3,dy:5.2,r:15.5};
-const TAB={x:49.1,y:815,r:2};
-const SH=2.8*H; // the sky picture's height
-const STOPS=[[0,'#13112E',1],[1.0,'#13112E',1],[1.18,'#1D1948',1],[1.36,'#3A3389',1],[1.52,'#7A70CC',1],[1.68,'#C4BDEE',1],[1.82,'#F2EEE4',1],[2.32,'#F2EEE4',1],[2.42,'#F6F3EC',.86],[2.8,'#FAFAFA',0]];
-const mixHex=(a,b,k)=>{const h=x=>[1,3,5].map(i=>parseInt(x.slice(i,i+2),16)),p=h(a),q=h(b);return `rgb(${p.map((v,i)=>Math.round(mix(v,q[i],k)))})`};
-function build(S){if(S._sky2)return;const e=S.e,df=S.svg.querySelector('defs');
-  const g=e('linearGradient',{id:'mg'+S.id,x1:0,y1:0,x2:0,y2:1},df);
-  STOPS.forEach(([o,c,a])=>e('stop',{offset:o*H/SH,'stop-color':c,'stop-opacity':a},g));
-  S._sky2=e('rect',{x:0,y:0,width:W,height:SH,fill:`url(#mg${S.id})`});S.svg.insertBefore(S._sky2,S.starG);
-}
-const mk=T=>(t,S)=>{build(S);
-  S.word.style.opacity=0;S.whorl.setAttribute('opacity',0);S.aurora.setAttribute('opacity',0);S.sky.setAttribute('opacity',0);
-  // the sky: first light, a breath, then day
-  const u=T.first*seg(t,T.dawn[0],T.dawn[1],sine)+(1-T.first)*seg(t,T.rise[0],T.rise[1],T.riseE);
-  S._sky2.setAttribute('transform',`translate(0 ${-u*SH})`);
-  S.starG.setAttribute('opacity',seg(t,T.stars[0],T.stars[1],sine)*(1-seg(t,T.rise[0]-100,T.rise[0]+250)));
-  // the moon goes down and leaves the dot where it was
-  const m=seg(t,T.set[0],T.set[1],T.setE),mx=mix(M0.x,M0.x+T.dx,m),my=mix(M0.y,M0.y+T.dy,m);
-  const lost=t>=T.lost; // it is already the colour of the light behind it
-  const dk=seg(t,T.drop[0],T.drop[1],T.dropE),dx=seg(t,T.drop[0],T.drop[1],T.dropX);
-  const sm=seg(t,T.set[0],T.set[1],sine);
-  const r=mix(mix(D0.r,9,sm),TAB.r,seg(t,T.drop[0],T.drop[1],inout));
-  S.mark({moon:{x:mx,y:my,r:lost?0:M0.r},carve:{x:mx+CV.dx,y:my+CV.dy,r:CV.r},dot:{x:mix(M0.x+D0.dx,TAB.x,dx),y:mix(M0.y+D0.dy,TAB.y,dk),r}});
-  S.dot.setAttribute('fill',mixHex(C.teal,C.act,seg(dk,.15,.7)));
-  S.tabDot.style.opacity=t>=T.drop[1]?1:0;if(t>=T.drop[1])S.dot.setAttribute('opacity',0);
-  S.night.style.opacity=t>=T.rise[1]?0:1;
-  S.sb.style.color=u*SH/H>1.55?'#0A0A0A':'#fff';
-};
-const FULL={first:.2,stars:[0,600],dawn:[120,1250],rise:[880,2320],riseE:bez(.4,.04,.62,.96),set:[120,1500],setE:bez(.42,.02,.55,1),dx:16,dy:310,lost:1400,drop:[1380,1900],dropE:bez(.5,0,.25,1),dropX:bez(.4,0,.25,1)};
-const SHORT={first:.2,stars:[0,1],dawn:[0,700],rise:[0,850],riseE:bez(.25,.15,.75,.9),set:[0,420],setE:bez(.4,0,.6,1),dx:10,dy:210,lost:320,drop:[285,620],dropE:bez(.45,0,.25,1),dropX:bez(.35,0,.25,1)};
-Opening.DIR.morningFull={title:"What's left in the morning",dur:2350,beats:[[0,'The moon and the dot'],[120,'The moon goes down. The dot stays'],[880,'The day comes up'],[1380,'What stayed goes to its place under Home'],[1800,'Her face is the last thing the light reaches']],draw:mk(FULL)};
-Opening.DIR.morningShort={title:"What's left in the morning, short",dur:850,beats:[[0,'The moon and the dot'],[60,'Day'],[285,'The dot, under Home']],draw:mk(SHORT)};
 })();
 
 </script>
@@ -589,7 +453,23 @@ document.querySelectorAll('[data-still]').forEach(h=>{const[k,t]=h.dataset.still
 document.querySelectorAll('[data-short]').forEach(h=>{const full=h.dataset.play,short=h.dataset.short,name=Opening.DIR[full].title;const sw=document.createElement('div');sw.className='sw';sw.setAttribute('role','group');sw.setAttribute('aria-label',name+', which version');sw.innerHTML='<button type="button" aria-pressed="true">First of the day</button><button type="button" aria-pressed="false">Other times</button>';h.before(sw);
   const alt=document.createElement('div');alt.dataset.play=short;alt.dataset.at=Math.round(Opening.DIR[short].dur*.35);h.after(alt);window.mountPlayer(alt);alt.hidden=true;
   const b=sw.children;const pick=k=>{h.hidden=k;alt.hidden=!k;b[0].setAttribute('aria-pressed',!k);b[1].setAttribute('aria-pressed',k)};b[0].onclick=()=>pick(false);b[1].onclick=()=>pick(true)});
+/* the moons, drawn from the two real files' numbers */
+document.querySelectorAll('[data-moon]').forEach((h,i)=>{const M={icon:[330,270,189,0,70,140,0],inapp:[330,290,160,-70,90,210,30],lean:[330,284,100,0,70,140,0]}[h.dataset.moon];const[r,c,cx,cy,d,dx,dy]=M;
+  const svg=s=>`<svg viewBox="-380 -380 760 760" width="${s}" height="${s}" aria-hidden="true"><defs><mask id="mm${i}${s}"><circle r="${r}" fill="#fff"/><circle cx="${cx}" cy="${cy}" r="${c}" fill="#000"/></mask></defs><circle r="${r}" fill="#F2EEE4" mask="url(#mm${i}${s})"/><circle cx="${dx}" cy="${dy}" r="${d}" fill="#00C2A8"/></svg>`;h.innerHTML=svg(132)+svg(36)});
 
+/* full screen: the phone fills the glass, nothing else moves. It plays, then offers the two lengths again. */
+document.querySelectorAll('[data-full]').forEach(btn=>btn.onclick=()=>{
+  players.forEach(o=>o.halt());const [long,short]=btn.dataset.full.split(',');
+  const f=document.createElement('div');f.className='full';f.setAttribute('role','dialog');f.setAttribute('aria-modal','true');f.setAttribute('aria-label','The opening, full screen');
+  f.innerHTML='<div class="fit"><div></div></div><div class="dock" hidden><button type="button">Long</button><button type="button">Short</button><button type="button">Close</button></div>';
+  document.body.append(f);document.documentElement.style.overflow='hidden';
+  const fit=f.querySelector('.fit'),bar=f.querySelector('.dock'),[a,b,c]=bar.children;let P=null,w=0;
+  const size=()=>{const z=Math.min(innerWidth/393,innerHeight/852);fit.style.transform=`scale(${z}) translate(-50%,-50%)`;f.classList.toggle('edge',innerWidth/393<=innerHeight/852+.12)};
+  const go=k=>{clearTimeout(w);P&&P.stop();bar.hidden=true;fit.innerHTML='<div></div>';P=Opening.play(fit.firstChild,k,{at:0,onEnd:()=>{w=setTimeout(()=>{bar.hidden=false;a.focus({preventScroll:true})},1100)}});w=setTimeout(()=>P.play(1),700)};
+  const shut=()=>{clearTimeout(w);P&&P.stop();f.remove();document.documentElement.style.overflow='';removeEventListener('resize',size);removeEventListener('keydown',key);btn.focus({preventScroll:true})};
+  const key=e=>{if(e.key==='Escape')shut();if(e.key==='Tab'&&bar.hidden)e.preventDefault()};
+  a.onclick=()=>go(long);b.onclick=()=>go(short);c.onclick=shut;fit.onclick=()=>{if(!bar.hidden)return;clearTimeout(w);P&&P.seek(P.D.dur);w=setTimeout(()=>{bar.hidden=false},300)};
+  addEventListener('resize',size);addEventListener('keydown',key);size();go(long)});
 }
 </script>
 </body>
