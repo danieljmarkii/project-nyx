@@ -1046,6 +1046,8 @@ describe('every store is classified against the sign-out wipe (CUL-1255)', () =>
     keepLossStore: 'how many report copies a forced wipe took, and whose account (CUL-2573): it ' +
       'reports on the wipe, so it must survive it; said once, to nobody signed in or that account, ' +
       'and dropped unsaid when another account is signed in. Holds no report, pet or time',
+    keepMissNoticeStore: 'one boolean, whether the keep-miss notice is up (CUL-3281); holds nothing ' +
+      'of the account, and its host closes the notice when the session goes (CUL-2576)',
     recordChangeStore: 'a version counter a removal raises so screens re-read; holds no rows (CUL-1665)',
     reducedMotionStore: 'the OS Reduce Motion setting, a device fact (C-43)',
   };

@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react';
 import { Modal, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PrimaryButton } from '../ui/PrimaryButton';
@@ -5,13 +6,35 @@ import { ThemedText } from '../ui/ThemedText';
 import { theme } from '../../constants/theme';
 import { useSheetCap } from '../../hooks/useLayoutClass';
 import { usePendingReportKeeps, type KeepMissNoticeState } from '../../hooks/usePendingReportKeeps';
+import { useKeepMissNoticeStore } from '../../store/keepMissNoticeStore';
 
 // The "report copy wasn't saved" notice (CUL-2522), drawn by the app rather than the system so a
 // sign-out can close it (CUL-2576). Mounted once in the root layout, beside the other hosts. The
 // shape is the floating confirm card (ArchivePetSheet, multi-pet mock B4) with its one action: the
 // notice asks nothing, it says what happened and OK dismisses it.
+/** How long the notice still reads as up after it is closed: longer than its Modal's fade-out can
+ *  last, so it reads as up until the card has left the screen. Android's fade is 200 ms scaled by
+ *  the window animation scale (10x at most, a developer option: 2000 ms) and reports no end; iOS's
+ *  cross-dissolve is about 300 ms. The rest covers the UI thread starting the fade late. Too long
+ *  costs only a heads-up warned again next time (the loud way; adversarial pass 2). */
+export const KEEP_MISS_FADE_OUT_MS = 2500;
+
 export function PendingReportKeepsHost() {
   const { notice, dismiss } = usePendingReportKeeps();
+  // Whether it is up, for a screen whose foot it covers (CUL-3281: the trial heads-up is never
+  // spent under it). A layout effect, so it is recorded in the commit that shows the Modal. It
+  // goes down only once the Modal's fade-out has ended: the card still covers the foot while it
+  // fades (adversarial pass 1, the loud way).
+  const up = notice !== null;
+  useLayoutEffect(() => {
+    if (up) {
+      useKeepMissNoticeStore.getState().setUp(true);
+      return undefined;
+    }
+    const lowered = setTimeout(() => useKeepMissNoticeStore.getState().setUp(false), KEEP_MISS_FADE_OUT_MS);
+    return () => clearTimeout(lowered);
+  }, [up]);
+  useLayoutEffect(() => () => useKeepMissNoticeStore.getState().setUp(false), []);
   return <KeepMissSheet notice={notice} onDismiss={dismiss} />;
 }
 
