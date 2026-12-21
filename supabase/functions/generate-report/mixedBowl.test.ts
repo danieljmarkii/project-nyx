@@ -821,6 +821,14 @@ Deno.test('CUL-3172 — a trial with no allowed-food list prints these counts to
   assert.ok(!/At least 1 treat/.test(other), 'weigh-ins say nothing about feedings')
 })
 
+Deno.test('CUL-3172 — a trial with an allowed-food list keeps its own caption under a short pull', () => {
+  const snap = assembleReport(trialInput([...dailyTrial(), plainMeal('2026-06-19', CHICKEN, '18:00:00')]))
+  assert.equal(snap.trial!.allowedSetUnavailable, false)
+  const c = appendixC(renderReport({ ...snap, incompletePulls: ['events'] }))
+  assert.match(c, /[^t] 1 off-diet exposure · [^·]+ · a floor, not a total/)
+  assert.ok(!/every count here is a minimum/.test(c))
+})
+
 // ── CUL-3169: appendices B and E never describe a bowl missing a food by its visible foods ───
 // The bowl's other food is unrecorded, so its share of the bowl and its proteins are unknown: E
 // prints no normalised share and counts the bowl, B names the missing food with its protein
