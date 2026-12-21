@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Animated, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { announceAfterFloor } from '../../lib/floorSpeech';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../constants/theme';
 import { PrimaryButton, Skeleton, ThemedText } from '../ui';
@@ -83,7 +84,7 @@ export function ReportComposer({ petId, petName, state: c, onPreview, onFallback
       countsOpacity.setValue(0);
       Animated.timing(countsOpacity, { toValue: 1, duration: theme.durationFast, useNativeDriver: true }).start();
     }
-    if (c.counts && c.open) AccessibilityInfo.announceForAccessibility(countsUpdatedAnnouncement(c.counts, c.open.today));
+    if (c.counts && c.open) announceAfterFloor(countsUpdatedAnnouncement(c.counts, c.open.today));
   }, [c.landed]); // eslint-disable-line react-hooks/exhaustive-deps -- keyed on the landing, never on a re-render
 
   if (c.screen === 'loading') {

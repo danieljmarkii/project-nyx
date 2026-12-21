@@ -16,7 +16,8 @@
 // waiting heads-up: `take` hands it to this screen and forgets it, and the ledger write is
 // idempotent, so a food never speaks twice.
 import { useEffect, useRef, useState } from 'react';
-import { type ViewInstance, AccessibilityInfo, AppState, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { type ViewInstance, AppState, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { announceAfterFloor } from '../../lib/floorSpeech';
 import { router, useIsFocused } from 'expo-router';
 import { theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
@@ -112,7 +113,7 @@ export function TrialHeadsUpLine({ eventId, petId, petName, mealFoodIds, reveal,
       if (!live || !seen || away || spentRef.current === shown) return;
       spentRef.current = shown;
       const copy = mealScreenFlagCopy(shown.flag, petNameRef.current, shown.origin);
-      AccessibilityInfo.announceForAccessibility(
+      announceAfterFloor(
         [copy.eyebrow ? `${copy.eyebrow}.` : null, copy.headline, copy.detail].filter(Boolean).join(' '),
       );
       noteTrialFlagShown(shown.flag, eventId).catch((e: unknown) => {

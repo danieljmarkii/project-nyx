@@ -19,7 +19,8 @@
 // crossfade after the store hydrates. Pinned in ColdStartSilhouette.test.tsx: exactly
 // one bump per true → false edge, none when the silhouette never showed.
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, StyleSheet } from 'react-native';
+import { Animated, Easing, StyleSheet } from 'react-native';
+import { announceAfterFloor } from '../../../lib/floorSpeech';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { theme } from '../../../constants/theme';
 import { useReducedMotion } from '../../../hooks/useReducedMotion';
@@ -103,7 +104,7 @@ export function ColdStartSilhouette({ hydrating, tabBarHeight, rail = null, scen
     }
     if (said.current) return;
     said.current = true;
-    AccessibilityInfo.announceForAccessibility(spoken);
+    announceAfterFloor(spoken);
   }, [hydrating, spoken]);
 
   if (!mounted) return null;

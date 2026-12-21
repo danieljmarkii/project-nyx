@@ -61,8 +61,8 @@
 // (CUL-556); `announceForAccessibilityWithOptions` is the knob if the first one bites.
 
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
-import { AccessibilityInfo } from 'react-native';
 import { readLandedLine } from '../../lib/incidentFloorWords';
+import { announceAfterFloor } from '../../lib/floorSpeech';
 
 /** The stage's report channel: what the landed section says, or null while it waits. */
 export interface ReadLandingAnnouncer {
@@ -200,7 +200,7 @@ export function useReadLandingAnnouncement({
       return;
     }
     seen.current = { identity, awaiting: false, waitVersion: version, armed: false, version };
-    if (line.current && !suppressedNow.current) AccessibilityInfo.announceForAccessibility(readLandedCopy(petNameNow.current, line.current));
+    if (line.current && !suppressedNow.current) announceAfterFloor(readLandedCopy(petNameNow.current, line.current));
   }, [awaitingRead, identity, version]);
 
   // THE EXPLICIT HALF (adversarial round 4, F1). A failed re-run marks the row pending and
