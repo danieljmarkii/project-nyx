@@ -1,3 +1,4 @@
+import { useLayoutEffect } from 'react';
 import { Modal, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PrimaryButton } from '../ui/PrimaryButton';
@@ -5,6 +6,7 @@ import { ThemedText } from '../ui/ThemedText';
 import { theme } from '../../constants/theme';
 import { useSheetCap } from '../../hooks/useLayoutClass';
 import { usePendingReportKeeps, type KeepMissNoticeState } from '../../hooks/usePendingReportKeeps';
+import { useKeepMissNoticeStore } from '../../store/keepMissNoticeStore';
 
 // The "report copy wasn't saved" notice (CUL-2522), drawn by the app rather than the system so a
 // sign-out can close it (CUL-2576). Mounted once in the root layout, beside the other hosts. The
@@ -12,6 +14,13 @@ import { usePendingReportKeeps, type KeepMissNoticeState } from '../../hooks/use
 // notice asks nothing, it says what happened and OK dismisses it.
 export function PendingReportKeepsHost() {
   const { notice, dismiss } = usePendingReportKeeps();
+  // Whether it is up, for a screen whose foot it covers (CUL-3281: the trial heads-up is never
+  // spent under it). A layout effect, so it is recorded in the commit that shows the Modal.
+  const up = notice !== null;
+  useLayoutEffect(() => {
+    useKeepMissNoticeStore.getState().setUp(up);
+  }, [up]);
+  useLayoutEffect(() => () => useKeepMissNoticeStore.getState().setUp(false), []);
   return <KeepMissSheet notice={notice} onDismiss={dismiss} />;
 }
 

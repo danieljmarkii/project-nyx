@@ -3,6 +3,7 @@ import type { NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
 import { frameAbove, isWhollyInView, revealFrameFor, scrollDeltaToReveal, snackbarBandInset } from '../../lib/revealInScroll';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { useMomentStore } from '../../store/momentStore';
+import { useKeepMissNoticeStore } from '../../store/keepMissNoticeStore';
 import { measureNodeInWindow } from '../../lib/measureNode';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
 import { type ViewInstance, type ScrollViewInstance, View, StyleSheet, TouchableOpacity, ScrollView, Image, Alert, PixelRatio } from 'react-native';
@@ -278,20 +279,24 @@ export default function EventDetailScreen() {
     // completion card in its berth (shown or about to be; the Snackbar's own `cardInBerth`):
     // a card is taller than the band, and while it is up the Snackbar yields and reads as
     // down (adversarial pass 1, B1). Any card counts, whatever its kind (the loud way).
-    const cardInBerth = () => {
+    // The keep-miss notice (CUL-3281) is a root Modal whose card sits at the foot over a scrim:
+    // it covers a line that fits above the band as surely as a card in the berth does, so it
+    // counts on both paths.
+    const berthCovered = () => {
       const moment = useMomentStore.getState();
-      return moment.visible || moment.incoming !== null;
+      return moment.visible || moment.incoming !== null || useKeepMissNoticeStore.getState().up;
     };
-    const footCovered = () => useSnackbarStore.getState().visible || cardInBerth();
-    // One watch, two marks: the card alone also decides the fit path (CUL-3278).
+    const footCovered = () => useSnackbarStore.getState().visible || berthCovered();
+    // One watch, two marks: the berth alone also decides the fit path (CUL-3278).
     let messageUp = footCovered();
-    let cardUp = cardInBerth();
+    let cardUp = berthCovered();
     const mark = () => {
       if (footCovered()) messageUp = true;
-      if (cardInBerth()) cardUp = true;
+      if (berthCovered()) cardUp = true;
     };
     const unwatchBar = useSnackbarStore.subscribe(mark);
     const unwatchCard = useMomentStore.subscribe(mark);
+    const unwatchNotice = useKeepMissNoticeStore.subscribe(mark);
     try {
       const dy = scrollDeltaToReveal(m.line, m.frame, REVEAL_MARGIN);
       if (dy !== 0) {
@@ -302,15 +307,17 @@ export default function EventDetailScreen() {
       await new Promise((r) => setTimeout(r, REVEAL_SETTLE_MS));
       const after = await measure();
       if (after === null || !isWhollyInView(after.line, after.frame)) return false;
-      // Clear of the band: the Snackbar cannot cover it, but a card in its berth can, so the
-      // heads-up is seen only if the berth stayed empty (CUL-3278, the loud way).
-      if (after.clearOfBand) return !headsUp || !(cardUp || cardInBerth());
+      // Clear of the band: the Snackbar cannot cover it, but a card in its berth (or the
+      // keep-miss notice) can, so the heads-up is seen only if the berth stayed empty (CUL-3278,
+      // CUL-3281, the loud way).
+      if (after.clearOfBand) return !headsUp || !(cardUp || berthCovered());
       // Judged against the whole frame: its foot is under the band, so seen only if nothing
       // floated there the whole time (the loud way: a message up leaves it unspent).
       return !(messageUp || footCovered());
     } finally {
       unwatchBar();
       unwatchCard();
+      unwatchNotice();
     }
   }, []);
   // CUL-3243 — the links section's add and Copy link messages rise in the root Snackbar, which

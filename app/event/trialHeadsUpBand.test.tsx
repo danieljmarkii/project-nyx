@@ -181,6 +181,7 @@ import { snackbarBandInset } from '../../lib/revealInScroll';
 import { theme } from '../../constants/theme';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { useMomentStore } from '../../store/momentStore';
+import { useKeepMissNoticeStore } from '../../store/keepMissNoticeStore';
 import { useMealScreenFlagStore } from '../../store/mealScreenFlagStore';
 import type { LogTimeTrialFlag } from '../../lib/trialContaminant';
 import EventDetailScreen from './[id]';
@@ -252,6 +253,7 @@ beforeEach(() => {
   mockReadLive.mockResolvedValue([]);
   useSnackbarStore.setState({ visible: false, payload: null });
   useMomentStore.setState({ visible: false, payload: null, incoming: null });
+  useKeepMissNoticeStore.setState({ up: false });
   useMealScreenFlagStore.getState().reset();
 });
 
@@ -426,6 +428,92 @@ describe('a heads-up line that fits above the band, under a completion card (CUL
     await waitFor(() => expect(mockSpends).toHaveLength(1), { timeout: 3000 });
     expect(mockSpends[0].messageUp).toBe(true);
     expect(mockSpends[0].bottom).toBeLessThanOrEqual(BAND_TOP);
+    await act(async () => { await new Promise((r) => setTimeout(r, 1200)); });
+    expect(mockSpends).toHaveLength(1);
+  });
+});
+
+// CUL-3281: the keep-miss notice (a root Modal, its card at the foot over a scrim) rises when a
+// drain on a foreground reconnect finds a report copy that was not kept. Up at any moment from
+// the first measure through the settle, it covers the line on either path, so the line is left
+// unspent (the loud way) and warned again on the next open.
+describe('the keep-miss notice over the heads-up line (CUL-3281)', () => {
+  const noticeRisesAndFalls = () => {
+    useKeepMissNoticeStore.getState().setUp(true);
+    useKeepMissNoticeStore.getState().setUp(false);
+  };
+
+  it('fit line: the notice rising and falling inside the settle leaves it unspent, unannounced', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    mockOnScrollTo = noticeRisesAndFalls;
+    await openRecord();
+    await waitFor(() => expect(mockScrolled).toBeGreaterThan(0), { timeout: 3000 });
+    // Revealed clear of the band, so only the notice can keep it unspent.
+    expect(LINE_TOP_AT_REST - mockScrolled + LINE_H).toBeLessThanOrEqual(BAND_TOP);
+    await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    expect(mockSpends).toHaveLength(0);
+    expect(announce).not.toHaveBeenCalled();
+  });
+
+  it('fit line: the notice up when the record opens leaves it unspent', async () => {
+    useKeepMissNoticeStore.getState().setUp(true);
+    await openRecord();
+    await waitFor(() => expect(mockScrolled).toBeGreaterThan(0), { timeout: 3000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    expect(mockSpends).toHaveLength(0);
+  });
+
+  it('fit line: the notice gone before the first measure: spent once, clear of the band', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    useKeepMissNoticeStore.getState().setUp(true);
+    mockBeforeFirstLineMeasure = () => useKeepMissNoticeStore.getState().setUp(false);
+    await openRecord();
+    await waitFor(() => expect(mockSpends).toHaveLength(1), { timeout: 3000 });
+    expect(mockSpends[0].bottom).toBeLessThanOrEqual(BAND_TOP);
+    await act(async () => { await new Promise((r) => setTimeout(r, 1200)); });
+    expect(mockSpends).toHaveLength(1);
+    expect(announce).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a line too tall to clear the band', () => {
+    beforeEach(() => {
+      mockLineH = BAND_TOP - FRAME.top;
+      mockLineTopAtRest = WINDOW_H + 40;
+    });
+
+    it('the notice rising and falling inside the settle leaves it unspent, unannounced', async () => {
+      const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+      mockOnScrollTo = noticeRisesAndFalls;
+      await openRecord();
+      await waitFor(() => expect(mockScrolled).toBeGreaterThan(0), { timeout: 3000 });
+      await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+      expect(mockSpends).toHaveLength(0);
+      expect(announce).not.toHaveBeenCalled();
+    });
+
+    it('the notice gone before the first measure: spent once, reaching into the band', async () => {
+      useKeepMissNoticeStore.getState().setUp(true);
+      mockBeforeFirstLineMeasure = () => useKeepMissNoticeStore.getState().setUp(false);
+      await openRecord();
+      await waitFor(() => expect(mockSpends).toHaveLength(1), { timeout: 3000 });
+      expect(mockSpends[0].bottom).toBeGreaterThan(BAND_TOP);
+      expect(mockSpends[0].bottom).toBeLessThanOrEqual(FRAME.bottom);
+      await act(async () => { await new Promise((r) => setTimeout(r, 1200)); });
+      expect(mockSpends).toHaveLength(1);
+    });
+  });
+
+  it('unspent under the notice, warned again on the next open with no notice: spent once', async () => {
+    mockOnScrollTo = noticeRisesAndFalls;
+    const first = await openRecord();
+    await waitFor(() => expect(mockScrolled).toBeGreaterThan(0), { timeout: 3000 });
+    await act(async () => { await new Promise((r) => setTimeout(r, 1500)); });
+    expect(mockSpends).toHaveLength(0);
+    first.unmount();
+    mockOnScrollTo = null;
+    mockScrolled = 0;
+    await openRecord();
+    await waitFor(() => expect(mockSpends).toHaveLength(1), { timeout: 3000 });
     await act(async () => { await new Promise((r) => setTimeout(r, 1200)); });
     expect(mockSpends).toHaveLength(1);
   });
