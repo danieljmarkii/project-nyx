@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-21
 
-**Outcome:** shipped via #@@PR@@ ([CUL-3305](https://linear.app/projectnyx/issue/CUL-3305)). A design round: one mock page, no app code.
+**Outcome:** shipped via #1840 ([CUL-3305](https://linear.app/projectnyx/issue/CUL-3305)). A design round: one mock page, no app code.
 
 ## What the PM asked for
 
