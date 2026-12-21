@@ -263,6 +263,8 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
     // register no longer speaks for, and the clock is the newer beat's (present() reset it).
     if (useMomentStore.getState().payload?.eventId !== eventId) { gateOpen.current = false; return; }
     const gate = undoGateCopy(minePayload, linkCounts);
+    // A confirm names everything itself, so a count kept from an earlier one-tap goes.
+    if (gate) setLinksGone(null);
     if (!gate) {
       gateOpen.current = false;
       setLinksGone({ eventId, count: undoLinksGone(minePayload, linkCounts) });

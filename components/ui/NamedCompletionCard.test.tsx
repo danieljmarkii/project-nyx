@@ -1269,6 +1269,17 @@ describe('NamedCompletionCard — the VoiceOver announcement (CUL-1275)', () => 
     expect(view.getByLabelText('Removed. Taken out of Biscuit’s record').props.accessible).toBe(true);
   });
 
+  it('speaks the links a one-tap Undo took, in the same label the line carries (CUL-3264)', async () => {
+    mockUndoLinkCounts.mockResolvedValue({ videos: 0, links: 1 });
+    const view = render(<NamedCompletionCard />);
+    seed();
+    announce.mockClear();
+    await act(async () => { fireEvent.press(view.getByLabelText('Undo — remove this log')); });
+    const spoken = 'Removed. Taken out of Biscuit’s record. Its link went with it.';
+    expect(announce).toHaveBeenCalledWith(spoken);
+    expect(view.getByLabelText(spoken).props.accessible).toBe(true);
+  });
+
   it('names the RECORD’s pet in what it speaks, not a since-switched active one', () => {
     render(<NamedCompletionCard />);
     seed({}, 'p2'); // logged for Biscuit while Mochi is active

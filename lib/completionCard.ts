@@ -397,10 +397,12 @@ export function undoGateCopy(
  * only on the path where no confirm already did.
  */
 export function undoLinksGone(
-  record: { hasAttachment?: boolean; hasNote?: boolean },
+  record: { hasAttachment?: boolean | null; hasNote?: boolean },
   linkCounts?: RemovableLinkCounts | null,
 ): number {
-  if (!linkCounts || record.hasAttachment || record.hasNote || linkCounts.videos > 0) return 0;
+  // An unread photo (null) may be there, so it takes nothing silently, as an unread count.
+  if (!linkCounts || record.hasAttachment !== false && record.hasAttachment !== undefined) return 0;
+  if (record.hasNote || linkCounts.videos > 0) return 0;
   return Math.max(0, linkCounts.links);
 }
 
