@@ -26,9 +26,14 @@ import { AccessibilityInfo, Platform } from 'react-native';
 // floor line keeps the plain, interrupting call, so it still cuts a card summary spoken
 // before it (CUL-3288).
 //
+// NOT COUNTED: a card summary or arrival queued behind the floor line does not extend the
+// window. A later post after the window can cut one of those, never the floor line, which
+// has finished by then; those lines are not safety lines, so the window stays the floor's.
+//
 // iOS only. Android's live regions are polite and already queue; this changes nothing there.
 
 export const FLOOR_SPEAKING_WINDOW_MS = 15_000;
+export const FLOOR_MS_PER_WORD = 1_500;
 
 // A MONOTONIC clock, never the wall clock: a wall clock moved forward (by hand, or a network
 // time correction) between the stamp and the read would close the window early and let a
@@ -37,11 +42,13 @@ export const FLOOR_SPEAKING_WINDOW_MS = 15_000;
 export function speechClockMs(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
 }
-export const FLOOR_MS_PER_WORD = 1_500;
 
 let floorSpokenAt: number | null = null;
 let floorWindowMs = 0;
-let floorReadId: string | null = null;
+// Every read whose line is in the window. A read is exempt from its own window only when it
+// is the window's ONLY read: with another read's line speaking ahead of it, a raise queues
+// (code review: B queued behind A, then B raised, must not cut A).
+let floorReads = new Set<string | null>();
 
 /** How long a floor line may take to say. */
 export function floorSpeakingMs(message: string): number {
@@ -54,7 +61,7 @@ export function floorSpeakingMs(message: string): number {
  *  `exceptRead`, a window opened by that same read does not count: it is being replaced. */
 export function floorMaySpeak(nowMs: number = speechClockMs(), exceptRead?: string): boolean {
   if (floorSpokenAt === null) return false;
-  if (exceptRead !== undefined && exceptRead === floorReadId) return false;
+  if (exceptRead !== undefined && floorReads.size === 1 && floorReads.has(exceptRead)) return false;
   return nowMs < floorSpokenAt || nowMs - floorSpokenAt < floorWindowMs;
 }
 
@@ -66,7 +73,7 @@ export function markFloorSpoken(nowMs: number = speechClockMs(), message = '', r
   const ahead = behind && floorSpokenAt !== null ? Math.max(0, floorSpokenAt + floorWindowMs - nowMs) : 0;
   floorSpokenAt = nowMs;
   floorWindowMs = ahead + floorSpeakingMs(message);
-  floorReadId = readId;
+  floorReads = behind ? new Set([...floorReads, readId]) : new Set([readId]);
 }
 
 /**
@@ -89,5 +96,5 @@ export function announceAfterFloor(message: string): void {
 export function resetFloorSpeechForTests(): void {
   floorSpokenAt = null;
   floorWindowMs = 0;
-  floorReadId = null;
+  floorReads = new Set();
 }

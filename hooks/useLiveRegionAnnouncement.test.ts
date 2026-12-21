@@ -277,6 +277,20 @@ describe('useLiveRegionAnnouncement — after a floor line (CUL-3292)', () => {
     });
   });
 
+  it('a read QUEUED behind another read, then raised, queues again: it never cuts the line ahead', () => {
+    // Code review: A speaking, B queued behind it, B raised. A plain call for B's raise would
+    // cut A, which is still the line being read.
+    withBoth('ios', (plain, queued) => {
+      renderHook(floorLine, { initialProps: { message: FLOOR, id: 'a' } });
+      now = T0 + 2_000;
+      const b = renderHook(floorLine, { initialProps: { message: "Biscuit's read: call your vet today.", id: 'b' } });
+      now = T0 + 4_000;
+      b.rerender({ message: "Biscuit's read: call your vet now.", id: 'b' });
+      expect(queued).toHaveBeenLastCalledWith("Biscuit's read: call your vet now.", { queue: true });
+      expect(plain).toHaveBeenCalledTimes(1); // A only
+    });
+  });
+
   it('Android is unchanged: the floor line neither speaks here nor stamps', () => {
     withBoth('android', (plain, queued) => {
       renderHook(floorLine, { initialProps: { message: FLOOR, id: 'v1' } });

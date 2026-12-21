@@ -104,6 +104,20 @@ describe('floorMaySpeak — the same read, and a clock before the stamp', () => 
     expect(floorMaySpeak(T0 + 5_000 + FLOOR_SPEAKING_WINDOW_MS)).toBe(true);
   });
 
+  it('with two reads in the window, neither is exempt from it', () => {
+    markFloorSpoken(T0, 'line', 'a');
+    markFloorSpoken(T0 + 2_000, 'line', 'b');
+    expect(floorMaySpeak(T0 + 4_000, 'b')).toBe(true);
+    expect(floorMaySpeak(T0 + 4_000, 'a')).toBe(true);
+  });
+
+  it('a window that closed forgets its reads: a new read alone is exempt from its own', () => {
+    markFloorSpoken(T0, 'line', 'a');
+    const later = T0 + 2 * FLOOR_SPEAKING_WINDOW_MS;
+    markFloorSpoken(later, 'line', 'b');
+    expect(floorMaySpeak(later + 1_000, 'b')).toBe(false);
+  });
+
   it('any reading before the stamp, however far, counts as inside (queue, never cut)', () => {
     markFloorSpoken(T0, 'line');
     expect(floorMaySpeak(T0 - 10 * FLOOR_SPEAKING_WINDOW_MS)).toBe(true);
