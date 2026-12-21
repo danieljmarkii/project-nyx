@@ -26,7 +26,9 @@
 // The owner marker (`clips/owner.json`) names the account the folder belongs to. It lives
 // beside the files on purpose: it moves with them, and it needs no keychain, which can be
 // unreadable while the phone is locked. Unreadable or absent beside files, a clip the phone
-// cannot prove is this account's goes; one it can prove stays (CUL-3268).
+// cannot prove is this account's goes; one it can prove stays (CUL-3268). A save beside such a
+// folder deletes nothing and marks it held (CUL-3273); an unknown clip under a missing marker
+// waits for a pull at most 30 days by the folder's date (CUL-3275).
 
 import { Platform } from 'react-native';
 import { Directory, File, Paths } from 'expo-file-system';
@@ -465,15 +467,28 @@ export async function savePhoneClip(input: SavePhoneClip): Promise<string> {
 
   // The folder is one account's. Another account's files (a hold the settle step has not
   // reached yet) go before this account's first file lands beside them.
-  // An unreadable marker is overwritten with this account: the files under it are not named by
-  // this account's rows or sidecars, so the settle step sweeps them, never re-attaches them.
-  const { record: owner, unreadable } = readOwner();
+  // A marker missing or unreadable beside files says nothing about whose they are, so a save
+  // never deletes on it (CUL-3273): it marks the folder this account's, HELD, and the settle
+  // step decides each file once a pull has read, keeping every clip a row or this install's
+  // sidecar proves ours and dropping the rest. A purge here took the owner's proven clips too.
+  const { record: owner } = readOwner();
   if (owner && owner.userId !== input.userId) await purgePhoneClipFiles();
-  else if (!owner && !unreadable && listClipFiles().length > 0) await purgePhoneClipFiles();
+  // A folder that cannot be listed may hold files: it is marked held too (an empty held folder
+  // ends its hold at the next pull that reads, so erring this way costs nothing).
+  let unplaced = false;
+  if (!owner) {
+    try {
+      unplaced = listClipFiles(true).length > 0;
+    } catch {
+      unplaced = true;
+    }
+  }
   ensureClipsDirectory();
   if (!owner || owner.userId !== input.userId) {
     try {
-      writeOwner({ userId: input.userId, held: false });
+      writeOwner(unplaced
+        ? { userId: input.userId, held: true, heldAt: (input.now ?? new Date()).toISOString() }
+        : { userId: input.userId, held: false });
     } catch (e) {
       console.warn('[clips] owner marker write failed:', e instanceof Error ? e.message : e);
       throw new PhoneClipError('copy_failed');
@@ -822,12 +837,16 @@ export async function countPhoneClipsKept(): Promise<number> {
  * HELD (`remarked`), so nothing unproven sits under this account's marker and the hold still
  * waits on a pull before the sweep. Nothing proven, or no holder id to prove with: `purge`.
  * A keychain that cannot be read cannot prove either way: `wait`.
+ *
+ * `unknownsExpired` bounds the unknown clip's wait (CUL-3275): the caller passes true for a
+ * missing marker whose folder is older than `CLIP_HOLD_MAX_MS`, and the clip is then unproven.
  */
 async function proveMarkerlessFolder(
   userId: string,
   linksPulled: boolean,
   files: ReturnType<typeof listClipFiles>,
   stale: () => boolean,
+  unknownsExpired: boolean,
 ): Promise<'wait' | 'remarked' | 'purge'> {
   const holder = await existingHolderIdFor(userId);
   if (!holder.readable) return 'wait';
@@ -880,7 +899,10 @@ async function proveMarkerlessFolder(
     return dropFiles(files.filter((f) => gone.has(f.id)));
   };
   if (!drop(disproven)) return 'wait';
-  if (unknown.length > 0 && !linksPulled) return 'wait';
+  // The wait is bounded (CUL-3275): past `CLIP_HOLD_MAX_MS` an unknown clip is unproven, as it
+  // is once the pull has read. The accepted cost (PM, 2026-12-19): an owner's clip only a row
+  // could prove is lost if this account's pull fails 30 straight days.
+  if (unknown.length > 0 && !linksPulled && !unknownsExpired) return 'wait';
   if (proven.length === 0) return 'purge';
   // Every file that is not a proven clip's goes before the re-mark: the unknown videos, and any
   // thumbnail, sidecar or part with no proven video beside it, which can prove nothing. A file
@@ -949,11 +971,13 @@ export async function settlePhoneClips(
   // this account's, HELD; anything it disproves goes; anything a pull could still prove waits
   // for one. Only what it cannot keep falls through to the unmarked purge below.
   if (unreadable || (!owner && files.length > 0)) {
-    if (unreadable) {
-      const age = markerlessAgeMs(new Date());
-      if (age === null || age <= CLIP_HOLD_MAX_MS) return;
-    }
-    const proof = await proveMarkerlessFolder(userId, linksPulled, files, stale);
+    const age = markerlessAgeMs(new Date());
+    if (unreadable && (age === null || age <= CLIP_HOLD_MAX_MS)) return;
+    // A missing marker's unknown clips wait for a pull at most 30 days by the folder's date
+    // (CUL-3275); a folder with no readable date has no age, and keeps waiting. The torn and
+    // unreadable path above is unchanged: it reaches the proof only past 30 days already.
+    const unknownsExpired = !unreadable && age !== null && age > CLIP_HOLD_MAX_MS;
+    const proof = await proveMarkerlessFolder(userId, linksPulled, files, stale, unknownsExpired);
     if (proof === 'wait') return;
     // Once: the re-mark makes the marker readable, and a second pass that still reads none
     // (a write the disk took and lost) must not loop; the next pull's settle tries again.
