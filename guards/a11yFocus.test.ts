@@ -47,13 +47,13 @@ export const TAP_FOCUS_REGISTRY: Record<string, { count: number; reason: string 
   'components/log/FAB.tsx': { count: 2, reason: 'synchronous with the owner’s press that opens the fan (its pet swap is the app’s own move and is skipped inside a window)' },
   'components/food/FoodLinkSection.tsx': { count: 2, reason: 'synchronous with the owner’s Remove or Replace: the Undo row draws from local draft state' },
   'components/historyV2/HistoryList.tsx': { count: 2, reason: 'synchronous with the owner’s tab re-press (a removal landing and a jump are the app’s own moves)' },
-  'components/links/LinksSection.tsx': { count: 2, reason: 'synchronous with the owner’s removal: the Undo row draws from local state' },
+  'components/links/LinksSection.tsx': { count: 2, reason: 'the owner’s removal, after its local write only (milliseconds): the Undo row draws from local state' },
   'components/vetvisits/VisitSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap on a field: its sheet focuses its title' },
   'components/vetvisits/BookingMenuSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it: the sheet focuses its title' },
   'components/vetvisits/VetAddSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it: the sheet focuses its title' },
   'components/vetvisits/QuestionSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it: the sheet focuses its title' },
   'components/vetvisits/AddQuestionSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it: the sheet focuses its title' },
-  'components/vetvisits/LinkSheetFrame.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it or swaps its content: the sheet focuses its title' },
+  'components/vetvisits/LinkSheetFrame.tsx': { count: 2, reason: 'the owner’s tap that opens it or swaps its content (a recheck sheet opens after local reads only): the sheet focuses its title' },
 };
 
 function walk(dir: string, root: string, out: string[]): string[] {

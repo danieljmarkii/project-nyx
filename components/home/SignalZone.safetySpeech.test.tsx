@@ -396,7 +396,7 @@ describe('SignalZone — a safety arrival is spoken on a focused Home (GAP-13)',
 });
 
 // CUL-3301: the spoken arrival is a floor line itself, so a later plain call or an app-made
-// focus move waits behind it for its word-scaled window, and acts at once past it.
+// focus move is held back for its word-scaled window, and both act at once past it.
 describe('SignalZone — a spoken safety arrival holds the floor (CUL-3301)', () => {
   it('speaks its sentence, queued and unchanged, then holds the floor for its window (iOS)', async () => {
     const prev = Platform.OS;

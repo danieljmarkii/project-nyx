@@ -23,7 +23,8 @@
 // where it was, is.
 //
 // `focusAccessibilityOnTap` is today's immediate move, for a caller that moves focus only on
-// the owner's own tap, synchronously: the tap itself already interrupted VoiceOver, so there
+// the owner's own tap, synchronously or after local reads and writes only (milliseconds, never
+// the network): the tap itself already interrupted VoiceOver, so there
 // is nothing left to cut. Each such caller is listed in `guards/a11yFocus.test.ts`, and
 // nothing outside this file may reach `setAccessibilityFocus` or `sendAccessibilityEvent`
 // directly. Android is unchanged: no window is ever open there.

@@ -489,7 +489,7 @@ function useSafetyArrivalSpeech({
     held.current.heard = markHeard(heard, arriving);
     const spoken = safetyArrivalSpoken(petName, arriving, Date.now());
     // Queued as before, and now a floor line itself: it opens the speaking window, so a later
-    // plain call or an app-made focus move waits behind it (CUL-3301).
+    // plain call queues behind it and an app-made focus move is held back (CUL-3301).
     if (spoken) announceCallVerdict(spoken, safetyArrivalReadId(arriving), { queue: true });
   }, [petId, petName, answered, rendered, speech, appActive]);
 }

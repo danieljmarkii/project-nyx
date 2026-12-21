@@ -283,7 +283,7 @@ describe('the landing and a floor line (CUL-3300)', () => {
 });
 
 // CUL-3301: a CALL landing is a floor line itself. It opens the same word-scaled window
-// `FloorRaiseLine` opens, so a plain-call site and an app-made focus move wait behind it.
+// `FloorRaiseLine` opens, so a plain-call site queues behind it and an app-made focus move is held back.
 describe('a call landing holds the floor (CUL-3301)', () => {
   let prevOS: typeof Platform.OS;
   beforeEach(() => {
