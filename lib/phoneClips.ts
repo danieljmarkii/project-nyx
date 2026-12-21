@@ -235,10 +235,11 @@ function readFirstSeen(): number | null {
  */
 function firstSeenMs(now: Date): number | null {
   const kept = readFirstSeen();
-  // A time ahead of now (a clock that ran ahead when it was written) would hold the bound off
-  // for as long: it is recorded again as now.
-  if (kept !== null && kept <= now.getTime()) return kept;
-  const age = kept !== null ? 0 : markerlessAgeMs(now);
+  // A time ahead of now reads as now and is never rewritten: a clock cannot tell "ran ahead
+  // when it was written" from "is behind now", and moving the record back would end the bound
+  // early once the clock recovers. Erring this way only waits longer.
+  if (kept !== null) return Math.min(kept, now.getTime());
+  const age = markerlessAgeMs(now);
   const seed = age === null ? now.getTime() : Math.min(now.getTime(), now.getTime() - age);
   try {
     const dir = clipsDirectory();
@@ -1299,6 +1300,8 @@ export async function settlePhoneClips(
     const side = group.some((f) => !f.part && f.file.name === `${id}.json`) ? readSidecar(id) : null;
     const clip = side ? sidecarClipFiles(side) : null;
     if (side && clip?.video && holderId && side.holder_id === holderId) {
+      // A live row already names the video (its own, the pull brought back): never a second.
+      if (namedByLiveRow.has(clip.video.name)) continue;
       const log = await db.getFirstAsync<{ pet_id: string; deleted_at: string | null }>(
         'SELECT pet_id, deleted_at FROM events WHERE id = ?',
         [side.event_id],

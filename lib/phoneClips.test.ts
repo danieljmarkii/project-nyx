@@ -2146,13 +2146,18 @@ describe('one start time bounds every wait on a clip the phone cannot place (CUL
   });
 
   describe('a first-seen time that cannot be right', () => {
-    it('one ahead of now (a clock that ran ahead) is recorded again as now, and the bound counts from there', async () => {
+    it('one ahead of now reads as now and is never rewritten: a clock behind for one settle cannot end the bound early', async () => {
       await saveAt(START);
       unknownClip();
       mockFs.files.delete(MARKER);
-      mockFs.files.set(FIRST_SEEN, JSON.stringify({ at: new Date(START + 365 * DAY).toISOString() }));
+      await settlePhoneClips('user-a', false); // first seen at START
+      const recorded = mockFs.files.get(FIRST_SEEN);
+      at(START - 365 * DAY); // the clock goes back for one settle
       await settlePhoneClips('user-a', false);
-      expect(JSON.parse(mockFs.files.get(FIRST_SEEN)!)).toEqual({ at: new Date(START).toISOString() });
+      expect(mockFs.files.get(FIRST_SEEN)).toBe(recorded);
+      at(START + DAY); // and recovers
+      await settlePhoneClips('user-a', false);
+      expect(clipFiles()).toContain(`${CLIPS}/${UNKNOWN}.mp4`);
       at(START + 30 * DAY + 1);
       await settlePhoneClips('user-a', false);
       expect(clipFiles().filter((f) => f.includes(UNKNOWN))).toEqual([]);
@@ -2235,6 +2240,20 @@ describe('one start time bounds every wait on a clip the phone cannot place (CUL
       expect(marker()).toMatchObject({ userId: 'user-a', held: true });
       await settlePhoneClips('user-a', true);
       expect(row(newId)).toMatchObject({ local_uri: `${CLIPS}/${id}.mp4` });
+    });
+
+    it('the video move fails, then a wipe before the removal was pushed: the pull\'s live old row keeps the video, and no second row is made', async () => {
+      const { id, newId } = await restoreWithStuckVideo();
+      const oldRow = row(newId)!;
+      mockLocal.db!.prepare('DELETE FROM event_links').run();
+      // The server never heard of the removal: the pull brings the old id back live, naming the video.
+      const cols = Object.keys(oldRow);
+      mockLocal.db!.prepare(`INSERT INTO event_links (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+        .run(...cols.map((c) => (c === 'id' ? id : c === 'local_uri' ? `${CLIPS}/${id}.mp4` : oldRow[c]) as never));
+      await settlePhoneClips('user-a', true);
+      const live = mockLocal.db!.prepare('SELECT id FROM event_links WHERE deleted_at IS NULL').all() as Row[];
+      expect(live.map((r) => r.id)).toEqual([id]);
+      expect(clipFiles()).toContain(`${CLIPS}/${id}.mp4`);
     });
 
     it('the video move fails and its log is then removed: the clip goes wherever its files sit', async () => {
