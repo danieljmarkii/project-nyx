@@ -72,7 +72,7 @@ jest.mock('./dailyRecapOffer', () => ({
   surfaceOfferForValueMoment: jest.fn().mockResolvedValue(undefined),
 }));
 
-import { getDb, TransactionBusyError, TRANSACTION_TURN_WAIT_MS } from './db';
+import { getDb, TransactionBusyError, STUCK_TRANSACTION_LOOKS, TRANSACTION_TURN_WAIT_MS } from './db';
 import { MEDICATION_SCHEMA_SQL, type RegimenWritePayload } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import { startRegimen } from './medicationSetup';
@@ -333,5 +333,33 @@ describe('past the ceiling', () => {
     await jest.advanceTimersByTimeAsync(50);
     await next;
     expect(pulledIds()).toEqual(['next-a', 'next-b']);
+  });
+
+  it('a transaction that never ends is rolled back, and what is logged after that is kept', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const stuck = holdPull();
+    const plain = (id: string) => getDb().runAsync('INSERT INTO pulled (id) VALUES (?)', [id]);
+    const stuckFor = STUCK_TRANSACTION_LOOKS * TRANSACTION_TURN_WAIT_MS;
+    await jest.advanceTimersByTimeAsync(stuckFor - 1);
+    expect(pulledIds()).toEqual(['pulled-1']); // not a moment early
+    const waiting = save('waiting');
+    await jest.advanceTimersByTimeAsync(1);
+    await jest.advanceTimersByTimeAsync(50);
+    await expect(waiting).resolves.toBeUndefined();
+    await plain('cough');
+    // An app kill now undoes whatever is still open. Nothing is: the cough is on disk.
+    expect(() => mockEngine.raw!.exec('ROLLBACK')).toThrow(/no transaction is active/);
+    expect(pulledIds()).toEqual(['waiting-a', 'waiting-b', 'cough']);
+    // Come back to life: its own caller hears that it failed.
+    stuck.release();
+    await expect(stuck.done).rejects.toThrow(/no transaction is active/);
+    warn.mockRestore();
+  });
+
+  it('a healthy save leaves no timer behind', async () => {
+    const only = save('only');
+    await jest.advanceTimersByTimeAsync(50);
+    await only;
+    expect(jest.getTimerCount()).toBe(0);
   });
 });

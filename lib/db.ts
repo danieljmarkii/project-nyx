@@ -103,6 +103,11 @@ export const WIPE_TRANSACTION_WAIT_MS = 5000;
 // NEVER OPEN ONE INSIDE ANOTHER'S TASK. It would wait on itself. The ceiling turns that into
 // a `TransactionBusyError` that rolls the outer one back, never a hang.
 //
+// A STUCK ONE IS ENDED (adversarial pass, CUL-2955). While a transaction stays open, every
+// plain write on the connection (a cough, a stool) reads as saved and is lost with it if the
+// app is killed. The old collision ended a stuck one by accident; `watchForStuck` does it on
+// purpose, once it has run far past anything healthy.
+//
 // A WIPE THAT BEGINS WHILE ONE WAITS (rls-privacy, CUL-2956's class). The write fence checks
 // at the call, so a save called before the sign-out has already passed it. Held through the
 // wipe it would land on a phone that had signed out, so it is refused instead.
@@ -148,6 +153,37 @@ function turnOrCeiling(place: PlaceInLine): Promise<void> {
   });
 }
 
+/** A running transaction is looked at this many times, `TRANSACTION_TURN_WAIT_MS` apart, and is
+ *  stuck at the last look (30 seconds; a healthy one is a handful of local statements). Looks
+ *  in a chain, never one long timer or a clock: an app frozen in the background fires a single
+ *  overdue look on return, so a healthy transaction still gets seconds to finish. */
+export const STUCK_TRANSACTION_LOOKS = 6;
+
+/** Rolls `place`'s transaction back if it never ends, and lets the next one run. Returns the
+ *  cancel. If it comes back to life later its COMMIT fails and its caller hears that. */
+function watchForStuck(database: SQLite.SQLiteDatabase, place: PlaceInLine, onEnded: () => void): () => void {
+  let looks = 0;
+  let timer: ReturnType<typeof setTimeout>;
+  const end = async () => {
+    console.warn('[db] a transaction never ended: rolling it back so later saves are not lost with it');
+    try {
+      await database.execAsync('ROLLBACK');
+    } catch (e) {
+      console.warn('[db] could not roll the stuck transaction back:', e);
+    }
+    onEnded();
+    leaveLine(place);
+  };
+  const look = () => {
+    if (transactionLine[0] !== place) return; // the wipe already ended it
+    looks += 1;
+    if (looks < STUCK_TRANSACTION_LOOKS) timer = setTimeout(look, TRANSACTION_TURN_WAIT_MS);
+    else void end();
+  };
+  timer = setTimeout(look, TRANSACTION_TURN_WAIT_MS);
+  return () => clearTimeout(timer);
+}
+
 function queueTransactions(database: SQLite.SQLiteDatabase): void {
   // A test double without transactions has nothing to queue.
   if (typeof database.withTransactionAsync !== 'function') return;
@@ -178,14 +214,19 @@ function queueTransactions(database: SQLite.SQLiteDatabase): void {
       );
       openTransactions.add(settled);
       void settled.then(() => openTransactions.delete(settled));
-      await run;
+      const stopWatching = watchForStuck(database, place, () => openTransactions.delete(settled));
+      try {
+        await run;
+      } finally {
+        stopWatching();
+      }
     } finally {
       leaveLine(place);
     }
   };
 }
 
-/** After the wipe has proved nothing is open: whatever was counted as open is over, so it must
+/** The wipe has ended whatever was open (`endAnyOpenTransaction`), so it stops counting: it must
  *  not hold a later wipe to the ceiling, nor the next account's saves behind it. */
 function forgetOpenTransactions(): void {
   openTransactions.clear();
