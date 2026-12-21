@@ -428,7 +428,9 @@ export function NamedCompletionCard() {
   // iPhone this card confirmed every save and every Undo in silence. Spoken only while
   // the card is SHOWN (a payload kept for the dismiss fade says nothing), and keyed on the
   // event so a second save with the same sentence is still a second confirmation.
-  useLiveRegionAnnouncement(shown && named ? summaryLabel : null, named?.eventId);
+  // A card laid out with its floor line queues its own line behind the floor line's, which
+  // its child effect spoke first in this commit: the safety line is never cut off (CUL-3288).
+  useLiveRegionAnnouncement(shown && named ? summaryLabel : null, named?.eventId, { queue: layFloor != null });
 
   // Keep rendering through the dismiss fade (hide() preserves the payload), but
   // never mount for another card's payload.

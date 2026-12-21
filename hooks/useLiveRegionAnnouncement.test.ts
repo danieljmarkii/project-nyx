@@ -91,3 +91,68 @@ describe('useLiveRegionAnnouncement', () => {
     });
   });
 });
+
+// CUL-3288 — the opt-in queue. Off (the default) is today's exact call for every caller;
+// on, the line waits behind speech in progress instead of cutting it off.
+describe('useLiveRegionAnnouncement — queue (opt-in)', () => {
+  type QProps = { message: string | null; id?: string | null; queue?: boolean };
+  function withBoth(os: 'ios' | 'android', body: (plain: jest.SpyInstance, queued: jest.SpyInstance) => void) {
+    const prev = Platform.OS;
+    Platform.OS = os;
+    const plain = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+    const queued = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
+    plain.mockClear();
+    queued.mockClear();
+    try {
+      body(plain, queued);
+    } finally {
+      plain.mockRestore();
+      queued.mockRestore();
+      Platform.OS = prev;
+    }
+  }
+  const hook = ({ message, id, queue }: QProps) =>
+    useLiveRegionAnnouncement(message, id, queue === undefined ? undefined : { queue });
+
+  it('off by default: the plain call, exactly as before', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(hook, { initialProps: { message: 'Dose logged' } as QProps });
+      expect(plain).toHaveBeenCalledWith('Dose logged');
+      expect(queued).not.toHaveBeenCalled();
+    });
+  });
+
+  it('queue: false is the plain call too', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(hook, { initialProps: { message: 'Dose logged', queue: false } as QProps });
+      expect(plain).toHaveBeenCalledTimes(1);
+      expect(queued).not.toHaveBeenCalled();
+    });
+  });
+
+  it('on: posts the line queued, never the interrupting call', () => {
+    withBoth('ios', (plain, queued) => {
+      renderHook(hook, { initialProps: { message: 'Vomit logged', queue: true } as QProps });
+      expect(queued).toHaveBeenCalledTimes(1);
+      expect(queued).toHaveBeenCalledWith('Vomit logged', { queue: true });
+      expect(plain).not.toHaveBeenCalled();
+    });
+  });
+
+  it('turning queue on later does not say the same line again', () => {
+    withBoth('ios', (plain, queued) => {
+      const view = renderHook(hook, { initialProps: { message: 'Vomit logged', id: 'e1', queue: false } as QProps });
+      view.rerender({ message: 'Vomit logged', id: 'e1', queue: true });
+      expect(plain).toHaveBeenCalledTimes(1);
+      expect(queued).not.toHaveBeenCalled();
+    });
+  });
+
+  it('is silent on Android, queued or not', () => {
+    withBoth('android', (plain, queued) => {
+      renderHook(hook, { initialProps: { message: 'Vomit logged', queue: true } as QProps });
+      expect(plain).not.toHaveBeenCalled();
+      expect(queued).not.toHaveBeenCalled();
+    });
+  });
+});

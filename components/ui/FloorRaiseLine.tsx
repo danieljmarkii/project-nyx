@@ -17,6 +17,9 @@ import { ThemedText } from './ThemedText';
 // Said once when it appears, on both platforms (C-44): the card's own summary was spoken
 // when the card arrived, and a line patched in a second later would otherwise land in
 // silence for a screen-reader owner.
+// A card that ARRIVES carrying this line speaks it first (a child's effect runs before its
+// parent's) and queues its own summary behind it, so on iOS the summary never cuts this
+// line off (CUL-3288). This line itself keeps the plain, interrupting call.
 export function FloorRaiseLine({
   line,
   petName,

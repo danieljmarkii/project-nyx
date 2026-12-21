@@ -1581,3 +1581,81 @@ describe('NamedCompletionCard — where Undo is, said to a screen reader (CUL-32
     }
   });
 });
+
+// CUL-3288 — on iOS a plain announcement interrupts speech in progress. A card that arrives
+// carrying its "worth a call" floor line speaks twice in one commit, the floor line first
+// (the child's effect), so the card's own line must queue behind it, never cut it off.
+describe('NamedCompletionCard — the floor line is never talked over (CUL-3288)', () => {
+  const { AccessibilityInfo, Platform } = jest.requireActual<typeof import('react-native')>('react-native');
+  const SAVED = `Vomit · today at ${formatTime(OCCURRED)}. Saved to Biscuit’s record. Undo is at the bottom of the screen.`;
+  const prevOS = Platform.OS;
+  let spoken: { how: 'plain' | 'queued'; text: string }[];
+  let plain: jest.SpyInstance;
+  let withOptions: jest.SpyInstance;
+
+  beforeEach(() => {
+    Platform.OS = 'ios';
+    spoken = [];
+    plain = jest.spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation((text: string) => { spoken.push({ how: 'plain', text }); });
+    withOptions = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions')
+      .mockImplementation((text: string, o: { queue?: boolean }) => {
+        spoken.push({ how: o?.queue === true ? 'queued' : 'plain', text });
+      });
+  });
+  afterEach(() => {
+    plain.mockRestore();
+    withOptions.mockRestore();
+    Platform.OS = prevOS;
+  });
+
+  it('arriving with its floor line: the floor line speaks first, and the card’s own line queues behind it', () => {
+    const view = render(<NamedCompletionCard />);
+    seed({ floorLine: LINE });
+    expect(spoken).toHaveLength(2);
+    const [floor, summary] = spoken;
+    // The floor line, whole: the words its link carries, said before anything else.
+    expect(floor.how).toBe('plain');
+    expect(floor.text).toMatch(/vet/i);
+    const link = view.getByLabelText(/vet/i);
+    expect(String(link.props.accessibilityLabel).startsWith(`${floor.text} `)).toBe(true);
+    // Nothing after it in the same commit interrupts it.
+    expect(summary).toEqual({ how: 'queued', text: SAVED });
+  });
+
+  it('with no floor line, the card announces exactly as today: one plain line', () => {
+    render(<NamedCompletionCard />);
+    seed();
+    expect(spoken).toEqual([{ how: 'plain', text: SAVED }]);
+    expect(withOptions).not.toHaveBeenCalled();
+  });
+
+  it('a floor line patched in later speaks alone: the card’s line is not said again', () => {
+    render(<NamedCompletionCard />);
+    seed();
+    spoken = [];
+    act(() => {
+      const p = useMomentStore.getState().payload!;
+      useMomentStore.setState({ payload: { ...p, floorLine: LINE } as never });
+    });
+    expect(spoken).toHaveLength(1);
+    expect(spoken[0].how).toBe('plain');
+    expect(spoken[0].text).toMatch(/vet/i);
+  });
+
+  it('an Undo while the floor line is laid queues its Removed line too: the floor line is never cut off', async () => {
+    const view = render(<NamedCompletionCard />);
+    seed({ floorLine: LINE });
+    spoken = [];
+    await act(async () => { fireEvent.press(view.getByLabelText('Undo — remove this log')); });
+    expect(spoken).toContainEqual({ how: 'queued', text: 'Removed. Taken out of Biscuit’s record' });
+    expect(spoken.filter((s) => s.how === 'plain')).toEqual([]);
+  });
+
+  it('is silent on Android, floor line or not: the live regions speak there', () => {
+    Platform.OS = 'android';
+    render(<NamedCompletionCard />);
+    seed({ floorLine: LINE });
+    expect(spoken).toEqual([]);
+  });
+});
