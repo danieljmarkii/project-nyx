@@ -38,6 +38,8 @@ interface World {
   vision: VomitAnalysis
   row: Row | null
   writes: number
+  // The next n writes to the analysis row fail (CUL-3210).
+  failWrites?: number
 }
 
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -117,6 +119,10 @@ class FakeQuery {
     if (this.table === 'ai_consent_events') return { data: [{ granted: true, decided_at: '2020-01-01T00:00:00+00:00' }], error: null }
     if (this.table !== 'event_ai_analysis') throw new Error(`unexpected table ${this.table}`)
     if (this.mode === 'select') return { data: w.row ? { ...versioned(w.row) } : null, error: null }
+    if ((w.failWrites ?? 0) > 0) {
+      w.failWrites!--
+      return { data: null, error: { message: 'write failed' } } as unknown as { data: unknown; error: null }
+    }
     w.writes++
     if (this.mode === 'update') {
       if (!w.row) return { data: [], error: null }
@@ -146,7 +152,7 @@ function deps(w: World): PipelineDeps {
   }
 }
 
-async function read(w: World): Promise<Row> {
+async function read(w: World, status = 200): Promise<Row> {
   const quiet = { error: console.error, warn: console.warn, info: console.info }
   console.error = console.warn = console.info = () => {}
   try {
@@ -155,7 +161,7 @@ async function read(w: World): Promise<Row> {
       new Request('http://local/analyze-vomit', { method: 'POST', headers: { Authorization: 'Bearer t' }, body: JSON.stringify({ event_id: EVENT_ID }) }),
       deps(w),
     )
-    assertStrictEquals(res.status, 200)
+    assertStrictEquals(res.status, status)
   } finally {
     Object.assign(console, quiet)
   }
@@ -522,4 +528,23 @@ Deno.test('pipeline plant · the owner\'s stored contents say plant: the flag fi
   })
   assertStrictEquals(row.recommendation, 'worth_a_call')
   assertEquals((row.contextual_flags as string[]).includes('plant_material'), true)
+})
+
+Deno.test('pipeline plant · CUL-3210: a re-read that finds plant and fails to save adds the lily line to a stored call for vomiting', async () => {
+  const vomitMs = Date.now() - 1 * H
+  const w: World = {
+    species: 'cat', vomitMs, en0: false, writes: 0, failWrites: 1,
+    vision: { ...CLEAN, contents: ['grass_or_plant'] },
+    others: [{ event_type: 'meal', occurred_at: iso(vomitMs - 2 * H), rating: 'all' }],
+    row: {
+      id: 'a1', event_id: EVENT_ID, pet_id: PET_ID, edited_at: null, status: 'completed', recommendation: 'worth_a_call', tier: null,
+      read_text: buildContextualReadText('Nyx', ['repeated_vomiting']), visual_flags: [], contextual_flags: ['repeated_vomiting'], error: null,
+    },
+  }
+  const row = await read(w, 500)
+  assertStrictEquals(w.failWrites, 0) // the run's own save was tried, and refused
+  assertEquals(row.contextual_flags, ['repeated_vomiting', 'plant_material'])
+  assertStrictEquals(row.read_text, `${buildContextualReadText('Nyx', ['repeated_vomiting'])} ${buildCatPlantCompanion('Nyx')}`)
+  assertStrictEquals(row.recommendation, 'worth_a_call')
+  assertStrictEquals(row.status, 'completed')
 })

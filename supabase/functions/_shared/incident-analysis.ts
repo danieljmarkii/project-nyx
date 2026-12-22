@@ -1337,6 +1337,21 @@ export function rescueRank(rescue: Pick<RescueRead, 'recommendation' | 'tier'>):
   return effectiveTierRank(rescue)
 }
 
+// The rescue names a reason to call that the stored row's read does not (CUL-3210): a
+// contextual flag or a photo finding missing from the row's own two flag columns. Rank cannot
+// see it: a possible lily beside a stored call for repeated vomiting ranks the same, and
+// comparing rank alone dropped it. Read off the cached flag columns, not the structured ones:
+// those two are what the row's words were written from, so a finding only the structured
+// column holds (the presence write puts it there) is still one the words leave out.
+export function rescueAddsReason(
+  rescue: Pick<RescueRead, 'visual_flags' | 'contextual_flags'> | null,
+  storedRow: Record<string, unknown> | null,
+): boolean {
+  if (!rescue || !storedRow) return false
+  const lacks = (stored: unknown, found: readonly string[]) => found.some((f) => !Array.isArray(stored) || !stored.includes(f))
+  return lacks(storedRow.contextual_flags, rescue.contextual_flags) || lacks(storedRow.visual_flags, rescue.visual_flags)
+}
+
 // A rescue written over a stored CALL keeps what the photo read on that row found (CUL-2811).
 // A rescue built from the record alone carries no visual flags and only this run's contextual
 // flags; over a row with no finished read that loses nothing (it holds no finding), but over a
@@ -1357,11 +1372,13 @@ export function rescueOverStoredCall<TFlag extends string>(
   copy: IncidentCopy<TFlag>,
   rescue: RescueRead<TFlag>,
   storedRow: StoredRow,
-  // heldBeforeRow: the rescue is step 6-hold's, not the write loop's. currentPhotoSetKey: the
-  // photos the event has now, which a stored model call must have read (CUL-3122). Required (C-37).
-  params: { petName: string; hasPhoto: boolean; heldBeforeRow: boolean; currentPhotoSetKey: string | null },
+  // addToStored: this rescue's photo finding is added to the row's, not written in its place. True
+  // for step 6-hold's rescue, and for any rescue no louder than the stored call (CUL-3210): that
+  // call stands, so its reasons do too. currentPhotoSetKey: the photos the event has now, which a
+  // stored model call must have read (CUL-3122). Required (C-37).
+  params: { petName: string; hasPhoto: boolean; addToStored: boolean; currentPhotoSetKey: string | null },
 ): RescueRead<TFlag> {
-  if (rescue.visual_flags.length > 0 && !params.heldBeforeRow) return rescue
+  if (rescue.visual_flags.length > 0 && !params.addToStored) return rescue
   if (rescue.visual_flags.length === 0 && rescue.contextual_flags.length === 0) return rescue
   const { visualFlags, leadFlags, storedContextual, contextual } = storedPhotoFinding(descriptor, storedRow, storedRow, rescue.contextual_flags)
   if (rescue.visual_flags.length > 0) {
@@ -1490,6 +1507,10 @@ export function buildFailureWrite(params: {
   incidentType: string | null
   message: string
   rescue: RescueRead | null
+  // The rescue names a reason the stored row lacks (rescueAddsReason, over the same row as
+  // `existing`), so it is written over a stored call it is no louder than. The caller must have
+  // merged it with the row's own reasons (rescueOverStoredCall). Required (C-37).
+  rescueAddsReason: boolean
   // The stamps the rescue's words carry (engineStamps.ts). Only the rescue writes words,
   // so only the rescue is stamped; the error-only and plain failure shapes leave the
   // row's stamps describing the read it still holds. Required for the same reason as
@@ -1509,15 +1530,18 @@ export function buildFailureWrite(params: {
   // The louder of the two columns (lib/incidentTier.ts): with no tier on the row this is
   // exactly isEscalationVerdict(recommendation); a tier written under the key protects too.
   //
-  // A stored call stands over a failed run that worked out one no louder: a rescue there
-  // would only swap one escalation's words for another's. A STRICTLY LOUDER rescue is
+  // A stored call stands over a failed run that worked out one no louder for a reason the row
+  // already gives: a rescue there would only swap one escalation's words for another's. One that
+  // found a NEW reason is written (CUL-3210), beside the stored reasons and never lowering the
+  // stored call (`names`, below). A STRICTLY LOUDER rescue is
   // written (CUL-2811): a call now this run worked out, from the record floor's minTier say,
   // must not be dropped because the row already says call today. That is the rule a
   // finished read follows (holdsOver never holds a call over a call; keepLouderTier), and
   // the rescue is the same read-fields-only shape it is over a quiet row, below.
   const storedRank = params.existing ? effectiveTierRank(params.existing) : TIER_RANK.quiet
   const rescueIsLouder = !!params.rescue && rescueRank(params.rescue) > storedRank
-  if (storedRank !== TIER_RANK.quiet && !rescueIsLouder) {
+  const addsReason = !!params.rescue && params.rescueAddsReason
+  if (storedRank !== TIER_RANK.quiet && !rescueIsLouder && !addsReason) {
     // Record the error alongside for observability; leave status, recommendation
     // and read_text exactly as the record earned them. A later read that finishes
     // clears `error`: a louder or equal one via readFields (error: null), a calmer one
@@ -1534,17 +1558,24 @@ export function buildFailureWrite(params: {
     // WORDS: an escalation over a row that held none or a quieter one, so words the owner
     // has not seen. A hide they made on the read before it would otherwise stand over them, and
     // "AI note hidden" would sit where the warning belongs.
+    //
+    // Never lower (CUL-3210): each verdict column is named only where the rescue's value ranks at
+    // least as high as the one stored, so a stored call now, or a value a later build wrote, is
+    // left as it is while the new reason lands beside it.
+    const namesVerdict = verdictRank(params.rescue.recommendation) >= verdictRank(params.existing?.recommendation)
+    const namesTier = params.rescue.tier !== undefined && tierRank(params.rescue.tier) >= tierRank(params.existing?.tier)
+    // A rescue is never a settled read, so it never carries leave to wait (CUL-1611). With the key
+    // off, a TRUE written before the rollback is taken back, as the error-only note does.
+    const mayWait = mayWaitValue(params.rescue.tier, null, params.existing?.mayWait)
     const rescue: FailureWrite & { mode: 'rescue' } = {
       mode: 'rescue',
       values: {
         event_id: params.eventId,
         pet_id: params.petId,
         incident_type: params.incidentType,
-        recommendation: params.rescue.recommendation,
-        // A rescue is never a settled read, so it never carries leave to wait (CUL-1611).
-        ...(params.rescue.tier !== undefined
-          ? { tier: params.rescue.tier, may_wait: mayWaitValue(params.rescue.tier, null, params.existing?.mayWait) }
-          : {}),
+        ...(namesVerdict ? { recommendation: params.rescue.recommendation } : {}),
+        ...(namesTier ? { tier: params.rescue.tier } : {}),
+        ...(mayWait !== undefined ? { may_wait: mayWait } : {}),
         read_text: params.rescue.read_text,
         visual_flags: params.rescue.visual_flags,
         contextual_flags: params.rescue.contextual_flags,
@@ -3202,10 +3233,13 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       // carries the words for the photo, and the rebuild reads "the model escalated" off the
       // stored calm row, so it would drop "in this photo" (adversarial pass 2).
       const rescueIsRecordOnly = !(computedRead && isEscalationVerdict(computedRead.recommendation))
+      // No louder than the stored call: that call stands, so the rescue is only ever added to it
+      // (CUL-3210), whichever step this run got to.
+      const rescueIsLouder = !!rescueRead && rescueRank(rescueRead) > latestRank
       const rescueForRow = rescueRead && latestStoredRow && (latestRank !== TIER_RANK.quiet || (rescueIsRecordOnly && holdsFinishedRead(latest, latestReadIsCurrent)))
-        ? rescueOverStoredCall(descriptor, copyForFailure, rescueRead, latestStoredRow, { petName: petNameForFailure, hasPhoto: hasPhotoForFailure, heldBeforeRow: computedReadIsHeld, currentPhotoSetKey: stampsForFailure?.photoSetKey ?? null })
+        ? rescueOverStoredCall(descriptor, copyForFailure, rescueRead, latestStoredRow, { petName: petNameForFailure, hasPhoto: hasPhotoForFailure, addToStored: computedReadIsHeld || !rescueIsLouder, currentPhotoSetKey: stampsForFailure?.photoSetKey ?? null })
         : rescueRead
-      const failureWrite = buildFailureWrite({
+      const decidedOver = {
         existing: latest,
         existingReadFailed: latestReadFailed,
         floorOnly,
@@ -3215,9 +3249,9 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
         petId: petIdForFailure,
         incidentType: incidentTypeForFailure,
         message,
-        rescue: rescueForRow,
         stamps: stampsForFailure,
-      })
+      }
+      const failureWrite = buildFailureWrite({ ...decidedOver, rescue: rescueForRow, rescueAddsReason: rescueAddsReason(rescueForRow, latestStoredRow) })
       // Best-effort, as before: a failure write that fails is not re-reported. It is
       // keyed on the event's pet like every other update (CUL-1203); buildFailureWrite
       // returns 'skip' whenever petIdForFailure is null, so the guard below is a
@@ -3232,7 +3266,9 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
         // rescue outranks that row (buildFailureWrite), so a call as loud as the rescue or
         // louder that landed since the read is never written over; and a rescue shaped for a
         // quiet row never lands over a call, whose photo finding it does not carry.
-        const contentHeld = failureWrite.mode === 'rescue' && attempt > WRITE_ATTEMPTS && latestVersion !== null
+        // A rescue no louder than the stored call (CUL-3210) stays held to the version on every
+        // try: over a call the content-held write raises the call alone, which here is nothing.
+        const contentHeld = failureWrite.mode === 'rescue' && rescueIsLouder && attempt > WRITE_ATTEMPTS && latestVersion !== null
         // Over a call, the content-held write raises the call only: the flags and words the
         // rescue copied from the row it read are true of that version alone (raiseOnlyValues).
         const wrote = await applyFailureWrite(
@@ -3253,6 +3289,12 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
           // ones was seen holding a call no quieter at each of them, and keeps what it holds.
           if (attempt < WRITE_ATTEMPTS * 2) continue
           console.warn(`${descriptor.functionName}: the stored row kept changing; the rescue was not written (CUL-2808)`)
+          // Over a stored call the new reason could not be added to, the failure is still noted
+          // (CUL-3210), as it is over a call for the same reason.
+          const note = buildFailureWrite({ ...decidedOver, rescue: null, rescueAddsReason: false })
+          if (!rescueIsLouder && note.mode === 'error-only') {
+            await updateAnalysisRow(adminClient, { eventId, petId: petIdForFailure }, note.values, null)
+          }
         } else if (wrote.missed) {
           // The plain failed state is final on a miss: a newer read stands over "couldn't finish".
           console.info(`${descriptor.functionName}: the stored row changed before the failure write; left it as it stands (CUL-2805)`)

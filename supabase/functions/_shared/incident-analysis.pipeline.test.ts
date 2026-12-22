@@ -1651,8 +1651,11 @@ Deno.test('pipeline CUL-2773 — a write that FAILS after a withdrawal still res
 // were unconditional upserts: a sibling's call now came back as this run's call today, and a
 // sibling's calm read with blood got the failure frame over its blood row.
 
+// The sibling read the same record, so its call gives this run's reason too: nothing new to add.
+// A sibling's call for ANOTHER reason is CUL-3210's (at the foot of this file).
 const SIBLING_CALL_NOW = {
   recommendation: 'worth_a_call', tier: 'call_now', status: 'completed', read_text: 'SIBLING CALL NOW', error: null,
+  contextual_flags: ['ctx_flag'],
 }
 
 Deno.test('pipeline CUL-2805 — a sibling\'s call now landing in the rescue\'s gap is not lowered to call today', async () => {
@@ -1922,13 +1925,15 @@ Deno.test('pipeline CUL-2812 — the model\'s own call with no flag is held too,
   assertEquals(structuredKeysWritten(w), []) // no red flag present, so no column
 })
 
-Deno.test('pipeline CUL-2812 — over a stored call for another reason the note is written and the blood still reaches the column', async () => {
+Deno.test('pipeline CUL-2812 — over a stored call for another reason the blood joins it, in the words and the column (CUL-3210)', async () => {
   const w = makeWorld({
     row: { ...STORED_CALM, recommendation: 'worth_a_call', read_text: 'STORED CTX', contextual_flags: ['stored_flag'] },
     vision: () => BLOODY, aiReadError: (n) => n === 2,
   })
   await run(w)
-  assertStrictEquals(w.row?.read_text, 'STORED CTX')
+  assertStrictEquals(w.row?.read_text, 'CONTEXTUAL:Mochi:stored_flag')
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertEquals(w.row?.contextual_flags, ['stored_flag'])
   assertStrictEquals(w.row?.status, 'completed')
   assertStrictEquals(typeof w.row?.error, 'string')
   assertStrictEquals(w.row?.blood_col, 'yes')
@@ -2080,7 +2085,7 @@ Deno.test('pipeline CUL-2808 — three missed writes of a blood read: the blood 
   assertEquals(structuredKeysWritten(w), ['blood_col', 'blood_note'])
 })
 
-Deno.test('pipeline CUL-2808 — a sibling\'s call for another reason on the last miss: the note is written and the blood still reaches the column', async () => {
+Deno.test('pipeline CUL-2808 — a sibling\'s call for another reason on the last miss: the blood joins it, in the flags and the column (CUL-3210)', async () => {
   const w = makeWorld({
     row: { ...STORED_CALM },
     vision: () => BLOODY,
@@ -2090,7 +2095,8 @@ Deno.test('pipeline CUL-2808 — a sibling\'s call for another reason on the las
     },
   })
   await run(w)
-  assertStrictEquals(w.row?.read_text, 'SIBLING CTX')
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertEquals(w.row?.contextual_flags, ['ctx_flag'])
   assertStrictEquals(typeof w.row?.error, 'string')
   assertStrictEquals(w.row?.blood_col, 'yes')
 })
@@ -2184,7 +2190,7 @@ Deno.test('pipeline CUL-2808 — a flag-off sibling call (a verdict, no tier) un
     contextFlags: ['ctx_flag'], vision: overloaded,
     beforeAiWrite: (world, n) => {
       if (n <= 3) commit(world, {})
-      if (n === 4) commit(world, { recommendation: 'worth_a_call', read_text: 'SIBLING CALL', status: 'completed' })
+      if (n === 4) commit(world, { recommendation: 'worth_a_call', read_text: 'SIBLING CALL', status: 'completed', contextual_flags: ['ctx_flag'] })
     },
   })
   await run(w)
@@ -2198,7 +2204,7 @@ Deno.test('pipeline CUL-2808 — a verdict this build cannot name under the last
     contextFlags: ['ctx_flag'], vision: overloaded,
     beforeAiWrite: (world, n) => {
       if (n <= 3) commit(world, {})
-      if (n === 4) commit(world, { recommendation: 'a_later_rule', read_text: 'LATER RULE', status: 'completed' })
+      if (n === 4) commit(world, { recommendation: 'a_later_rule', read_text: 'LATER RULE', status: 'completed', contextual_flags: ['ctx_flag'] })
     },
   })
   await run(w)
@@ -2436,8 +2442,8 @@ Deno.test('pipeline CUL-2811 — a call today landing under a call now rescue sh
   assertStrictEquals(w.row?.read_text, 'SIBLING CALL TODAY')
 })
 
-Deno.test('pipeline CUL-2811 — a failed call today over a stored call today is still the note only', async () => {
-  const w = makeWorld({ row: { ...STORED_CALL_TODAY }, ...CALL_NOW_RUN, minTier: 'call_today' })
+Deno.test('pipeline CUL-2811 — a failed call today over a stored call today for the same reason is still the note only', async () => {
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY, contextual_flags: ['ctx_flag'] }, ...CALL_NOW_RUN, minTier: 'call_today' })
   await run(w)
   assertEquals(w.writes.map((x) => Object.keys(x.values).sort()), [['error', 'may_wait']])
   assertStrictEquals(w.row?.tier, 'call_today')
@@ -2446,7 +2452,7 @@ Deno.test('pipeline CUL-2811 — a failed call today over a stored call today is
 })
 
 Deno.test('pipeline CUL-2811 — with the key off the failed run carries no tier and a stored call today stands', async () => {
-  const w = makeWorld({ row: { ...STORED_CALL_TODAY }, ...CALL_NOW_RUN, appConfig: [] })
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY, contextual_flags: ['ctx_flag'] }, ...CALL_NOW_RUN, appConfig: [] })
   await run(w)
   assertStrictEquals(w.row?.tier, 'call_today')
   assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY')
@@ -2513,7 +2519,7 @@ Deno.test('pipeline CUL-2811 — a verdict from a later build beside a call toda
     row: { ...STORED_CALL_TODAY }, ...CALL_NOW_RUN,
     beforeAiWrite: (world, n) => {
       if (n <= 3) commit(world, {})
-      if (n === 4) commit(world, { recommendation: 'a_verdict_from_a_later_build', read_text: 'LATER BUILD' })
+      if (n === 4) commit(world, { recommendation: 'a_verdict_from_a_later_build', read_text: 'LATER BUILD', contextual_flags: ['stored_flag', 'ctx_flag'] })
     },
   })
   await run(w)
@@ -2557,10 +2563,11 @@ Deno.test('CUL-2808 — with nothing present the presence write sends nothing', 
 })
 
 Deno.test('pipeline CUL-2808 — the presence write clears a hide: the owner has not seen this finding', async () => {
-  // A hidden call raised for another reason. The blood read fails its write, the catch notes
-  // the error (which keeps a hide), and the blood that lands is new to the owner.
+  // A hidden call whose cached flags already name blood while its column does not. The blood
+  // read fails its write, the catch notes the error (which keeps a hide: no new reason), and
+  // the blood that lands in the column is new to the record.
   const w = makeWorld({
-    row: { ...STORED_CALM, recommendation: 'worth_a_call', read_text: 'OLD CALL', contextual_flags: ['ctx_flag'], dismissed_at: '2026-09-26T08:10:00Z' },
+    row: { ...STORED_CALM, recommendation: 'worth_a_call', read_text: 'OLD CALL', visual_flags: ['blood'], contextual_flags: ['ctx_flag'], dismissed_at: '2026-09-26T08:10:00Z' },
     vision: () => BLOODY,
     aiWriteError: (n) => n === 1,
   })
@@ -2665,7 +2672,7 @@ Deno.test('pipeline CUL-2808 — two findings, one already on the row: only the 
 
 Deno.test('pipeline CUL-2808 — a finding the row already holds is not new: a hide stays where the failure write left it', async () => {
   const w = makeWorld({
-    row: { ...STORED_CALM, recommendation: 'worth_a_call', read_text: 'OLD CALL', blood_col: 'yes', dismissed_at: '2026-09-26T08:10:00Z' },
+    row: { ...STORED_CALM, recommendation: 'worth_a_call', read_text: 'OLD CALL', blood_col: 'yes', visual_flags: ['blood'], dismissed_at: '2026-09-26T08:10:00Z' },
     vision: () => BLOODY,
     aiWriteError: (n) => n === 1,
   })
@@ -3133,4 +3140,114 @@ Deno.test('pipeline CUL-1782 — B5: the second look keeps the late pass\'s word
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertEquals(w.row?.contextual_flags, ['ctx_flag'])
   assertStrictEquals(w.row?.read_text, 'LATE:Mochi:ctx_flag')
+})
+
+// ── CUL-3210: a failed re-read over a stored call keeps the NEW reason it found ───────
+// Before: the catch compared rank alone, so a rescue no louder than the stored call became
+// the error note and its reason (a possible lily, blood) was lost with its words.
+
+const CALL_TODAY_RUN = { ...CALL_NOW_RUN, minTier: 'call_today' as const }
+
+Deno.test('pipeline CUL-3210 — equal rank, a new reason, every write failing but the catch\'s: the reason and its words land beside the stored ones', async () => {
+  // The photo read adds the flag (the plant rule's shape), and the step-9 write fails.
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY }, appConfig: EN3_FOR_OWNER, photoFindingCopy: true,
+    vision: () => CLEAN, afterRead: () => ['ctx_flag'], addsOnIncompleteRead: true,
+    aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertEquals(w.row?.visual_flags, ['blood'])
+  // Both reasons, in this run's copy (the hook's, which has no photo-finding sentence here).
+  assertStrictEquals(w.row?.read_text, 'CONTEXTUAL:Mochi:stored_flag,ctx_flag')
+  assertStrictEquals(w.row?.tier, 'call_today')
+  assertStrictEquals(w.row?.recommendation, 'worth_a_call')
+  assertStrictEquals(w.row?.status, 'completed')
+  assertStrictEquals(typeof w.row?.error, 'string')
+  // New words clear the hide and carry no leave to wait; no structured column is named.
+  assertStrictEquals(w.row?.dismissed_at, null)
+  assertStrictEquals(w.row?.may_wait, null)
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+Deno.test('pipeline CUL-3210 — a stored call now takes the new reason and stays a call now', async () => {
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY, tier: 'call_now', may_wait: null }, ...CALL_TODAY_RUN })
+  await run(w)
+  assertStrictEquals(w.row?.tier, 'call_now')
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:blood')
+  assertEquals(w.writes.map((x) => 'tier' in x.values), [false])
+})
+
+Deno.test('pipeline CUL-3210 — a verdict or a tier from a later build is left as it is while the new reason lands', async () => {
+  for (const later of [{ recommendation: 'a_later_rule' }, { tier: 'a_later_tier' }]) {
+    const w = makeWorld({ row: { ...STORED_CALL_TODAY, ...later }, ...CALL_TODAY_RUN })
+    await run(w)
+    assertEquals([w.row?.recommendation, w.row?.tier], ['recommendation' in later ? 'a_later_rule' : 'worth_a_call', 'tier' in later ? 'a_later_tier' : 'call_today'])
+    assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  }
+})
+
+Deno.test('pipeline CUL-3210 — blood read this run joins a stored call for another photo finding: added, never written in its place', async () => {
+  // Decided in the write loop, whose rescue otherwise replaces the row\'s photo finding (CUL-2811).
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY, blood_col: 'no', foreign_col: 'yes', visual_flags: ['suspected_foreign_material'] },
+    ...CALL_TODAY_RUN, contextFlags: [], vision: () => BLOODY, aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertEquals(w.row?.visual_flags, ['blood', 'suspected_foreign_material'])
+  assertEquals(w.row?.contextual_flags, ['stored_flag'])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag:blood,suspected_foreign_material')
+  assertStrictEquals(w.row?.blood_col, 'yes')
+  assertStrictEquals(w.row?.foreign_col, 'yes')
+})
+
+Deno.test('pipeline CUL-3210 — with the tier key off the new reason lands, names no tier, and takes back a leave to wait', async () => {
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY }, ...CALL_TODAY_RUN, appConfig: [] })
+  await run(w)
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertStrictEquals(w.row?.tier, 'call_today')
+  assertStrictEquals(w.row?.may_wait, null)
+  assertEquals(w.writes.map((x) => 'tier' in x.values), [false])
+})
+
+Deno.test('pipeline CUL-3210 — a stored refusal of leave to wait stays a refusal', async () => {
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY, may_wait: false }, ...CALL_TODAY_RUN })
+  await run(w)
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertStrictEquals(w.row?.may_wait, false)
+})
+
+Deno.test('pipeline CUL-3210 — an owner-edited row keeps its fields, and the blood its columns never take still reaches the words', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY, visual_flags: [], blood_col: 'no', colour: 'brown', edited_at: EDITED_AT },
+    ...CALL_TODAY_RUN, contextFlags: [], vision: () => BLOODY, aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag:blood')
+  assertEquals([w.row?.blood_col, w.row?.colour, w.row?.edited_at], ['no', 'brown', EDITED_AT])
+  assertEquals(structuredKeysWritten(w), [])
+})
+
+Deno.test('pipeline CUL-3210 — a row that keeps moving still takes the new reason on the last try, over what the row then holds', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY }, ...CALL_TODAY_RUN,
+    beforeAiWrite: (world, n) => { if (n <= 5) commit(world, n === 5 ? { contextual_flags: ['stored_flag', 'other_flag'] } : {}) },
+  })
+  await run(w)
+  assertStrictEquals(w.aiWriteAttempts, 6)
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'other_flag', 'ctx_flag'])
+})
+
+Deno.test('pipeline CUL-3210 — six misses end it: bounded, the row stands as the last writer left it, and the error is noted', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY }, ...CALL_TODAY_RUN,
+    beforeAiWrite: (world, n) => { if (n <= 6) commit(world, {}) },
+  })
+  await run(w)
+  assertStrictEquals(w.aiWriteAttempts, 7)
+  assertEquals(w.writes.map((x) => Object.keys(x.values).sort()), [['error', 'may_wait']])
+  assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY')
+  assertStrictEquals(w.row?.tier, 'call_today')
 })
