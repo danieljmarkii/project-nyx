@@ -99,7 +99,7 @@ jest.mock('./storage', () => ({ uploadPhoto: jest.fn(), compressForUpload: jest.
 
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
-import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
+import { DIET_TRIAL_SCHEMA_SQL, dietTrialRowToRemote, type LocalDietTrial } from './dietTrialMirror';
 import { NOTIFICATION_SCHEMA_SQL } from './notificationPreferences';
 import { hydrateFromCloud } from './sync';
 
@@ -389,6 +389,120 @@ describe('hydrate does not put back a link the owner took off (CUL-2821)', () =>
     await hydrateFromCloud();
 
     expect(localRow('medications', 'm-cerenia').vet_visit_id).toBe('visit-1');
+  });
+});
+
+// CUL-2800 — "a vet asked for this" fills only from the server copy of the SAME move.
+//
+// A vet-attested move synced. Later a hydrate fetched that row; while it ran the owner tapped
+// *Keep going*, which writes a new date and a NULL answer, and its push landed. The fill then
+// put the old `true` beside the new date, and the trial's next edit pushed it: the vet report
+// said a vet asked for a change the owner made alone. The first suite in this file is the
+// control for the upgraded phone the fill exists for.
+describe("hydrate never answers for a later window move (CUL-2800)", () => {
+  const MOVED_AT = '2026-09-21T10:00:00.000Z';
+
+  /** The row `changeTrialWindow` leaves after an owner-only move, once pushed. */
+  const ownerMoves = (id: string) =>
+    mockLocal.db!
+      .prepare(`UPDATE diet_trials
+                   SET target_duration_days = 112,
+                       target_duration_days_initial = COALESCE(target_duration_days_initial, target_duration_days),
+                       target_duration_set_at = ?, target_duration_vet_directed = NULL,
+                       updated_at = ?, synced = 1
+                 WHERE id = ?`)
+      .run(MOVED_AT, MOVED_AT, id);
+
+  /** The phone holds the server's row whole: the earlier move, answer included. */
+  const holdsServerRow = (t: Row) =>
+    mockLocal.db!
+      .prepare(`UPDATE diet_trials SET target_duration_days_initial = ?, target_duration_set_at = ?,
+                       target_duration_vet_directed = ? WHERE id = ?`)
+      .run(t.target_duration_days_initial as number, t.target_duration_set_at as string,
+        t.target_duration_vet_directed ? 1 : 0, t.id as string);
+
+  const fillRan = () => mockLocal.writes.some((sql) => /UPDATE diet_trials SET\s+target_duration_days_initial/.test(sql));
+  const noStepFailed = () => !warn.mock.calls.some((c) => String(c[0]).includes('diet_trials step failed'));
+
+  // `t-vet-directed` holds a true, `t-owner-choice` a false: unknown stays unknown either way.
+  it.each([['t-vet-directed', SERVER_TRIALS[0]], ['t-owner-choice', SERVER_TRIALS[1]]])(
+    'leaves the answer NULL when the fetched row is about an earlier move (%s)',
+    async (id, server) => {
+      holdsServerRow(server);
+      ownerMoves(id);
+
+      await hydrateFromCloud();
+
+      expect(noStepFailed()).toBe(true);
+      expect(fillRan()).toBe(true);
+      const row = localRow('diet_trials', id);
+      expect(row).toMatchObject({
+        target_duration_days: 112, target_duration_set_at: MOVED_AT, target_duration_vet_directed: null,
+        updated_at: MOVED_AT, synced: 1,
+      });
+      // What the trial's next edit would push.
+      expect(dietTrialRowToRemote(row as unknown as LocalDietTrial).target_duration_vet_directed).toBeNull();
+    },
+  );
+
+  it.each([
+    ['just after the version read', /SELECT updated_at FROM diet_trials/],
+    ['just after the move read', /SELECT target_duration_set_at FROM diet_trials/],
+    ['just before the fill', /UPDATE diet_trials SET\s+target_duration_days_initial/],
+  ])('a move that lands and syncs INSIDE the hydrate, %s, keeps its NULL', async (_when, before) => {
+    // An upgraded phone (every provenance column NULL), so each earlier read says "fill".
+    // One row only: the gap opens on the first match, so it must be this trial's.
+    mockServerRows.diet_trials = [SERVER_TRIALS[0]];
+    mockLocal.interleave = { before, run: () => ownerMoves('t-vet-directed') };
+
+    await hydrateFromCloud();
+
+    expect(noStepFailed()).toBe(true);
+    expect(mockLocal.interleave).toBeNull(); // the move did land in the gap
+    expect(localRow('diet_trials', 't-vet-directed')).toMatchObject({
+      target_duration_set_at: MOVED_AT, target_duration_vet_directed: null, updated_at: MOVED_AT,
+    });
+  });
+
+  it('still fills the answer for the same move, in the other spelling and at a later version (C-40)', async () => {
+    // The move is the server's; a later edit (a note) moved this phone's version on.
+    const server = SERVER_TRIALS[0].target_duration_set_at as string;
+    const sameInstant = '2026-09-17T10:00:00.000Z';
+    expect(new Date(sameInstant).getTime()).toBe(new Date(server).getTime());
+    expect(sameInstant).not.toBe(server);
+    mockLocal.db!
+      .prepare('UPDATE diet_trials SET target_duration_set_at = ?, updated_at = ? WHERE id = ?')
+      .run(sameInstant, MOVED_AT, 't-vet-directed');
+
+    await hydrateFromCloud();
+
+    expect(localRow('diet_trials', 't-vet-directed')).toMatchObject({
+      target_duration_set_at: sameInstant, target_duration_vet_directed: 1, updated_at: MOVED_AT,
+    });
+  });
+
+  it('refuses the answer of a LATER fetched move too: same move only, never "not older"', async () => {
+    // Another phone's move (Sep 17), beside this phone's earlier one, whose version is ahead.
+    const EARLIER_MOVE = '2026-09-10T10:00:00.000Z';
+    mockLocal.db!
+      .prepare('UPDATE diet_trials SET target_duration_set_at = ?, updated_at = ? WHERE id = ?')
+      .run(EARLIER_MOVE, MOVED_AT, 't-vet-directed');
+
+    await hydrateFromCloud();
+
+    expect(fillRan()).toBe(true);
+    expect(localRow('diet_trials', 't-vet-directed')).toMatchObject({
+      target_duration_set_at: EARLIER_MOVE, target_duration_vet_directed: null,
+    });
+  });
+
+  it('refuses an answer that arrives with no readable date', async () => {
+    mockServerRows.diet_trials = [{ ...SERVER_TRIALS[0], target_duration_set_at: null }];
+    await hydrateFromCloud();
+    expect(fillRan()).toBe(true);
+    expect(localRow('diet_trials', 't-vet-directed')).toMatchObject({
+      target_duration_set_at: null, target_duration_vet_directed: null,
+    });
   });
 });
 
