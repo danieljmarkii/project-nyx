@@ -149,7 +149,9 @@ export function sustainedRefusalSentence(r: SustainedRefusalFacts, petName: stri
   // could be false; the counts say which. A window anchored to an earlier day's last rating names it.
   const facts = floorAllRefused(r)
     ? `${petName} refused every meal you watched and rated in ${sustainedRefusalSpan(r)}: ${mealsOnDays(r)}`
-    : `${petName} hasn't eaten well at any meal you watched and rated in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`
+    : (r.refusedRun ?? 0) > 0
+      ? `${petName} refused the last ${r.refusedRun === 1 ? 'meal' : `${r.refusedRun} meals`} you watched and rated, and hasn't eaten well at any in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`
+      : `${petName} hasn't eaten well at any meal you watched and rated in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`
   return species === 'dog' ? `${facts}. That's ${DEFERENTIAL_ASK.inline}.` : `${facts} — ${FLOOR_ASK.inline}.`
 }
 
@@ -760,7 +762,9 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
               : f.trigger === 'sustained_refusal'
                 ? f.sustainedRefusal && floorAllRefused(f.sustainedRefusal)
                   ? 'refusing every meal you rated'
-                  : 'no rated meal eaten well'
+                  : (f.sustainedRefusal?.refusedRun ?? 0) > 0
+                    ? 'refusing the last meal you rated'
+                    : 'no rated meal eaten well'
                 : f.allRefused === true
                   ? 'refusing every meal you rated'
                   : 'eating less than usual'

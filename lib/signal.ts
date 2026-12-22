@@ -88,6 +88,8 @@ export interface SustainedRefusalFacts {
   windowHours: number;
   /** The window opens at a meal eaten well (CUL-2394). Absent on a cache from before the field. */
   opensAtGoodMeal?: boolean;
+  /** Refused meals in a row, ending at the last one rated (CUL-2394). Absent on an older cache. */
+  refusedRun?: number;
   firstIso: string;
   /** Absent on a pre-CUL-2404 cache: the window ended at now. */
   endIso?: string;

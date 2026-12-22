@@ -198,8 +198,8 @@ export function signalExpiry(
 ): { expires_at: string } | Record<string, never> {
   const incomplete = incompleteReadExpiry(incompletePulls, nowMs)
   if (floorCrossingMs === null) return incomplete
-  const endMs = Math.max(floorCrossingMs, nowMs + FLOOR_CROSSING_MIN_TTL_MS)
-  if ('expires_at' in incomplete && Date.parse(incomplete.expires_at) <= endMs) return incomplete
+  const crossingEndMs = Math.max(floorCrossingMs, nowMs + FLOOR_CROSSING_MIN_TTL_MS)
+  const endMs = 'expires_at' in incomplete ? Math.min(crossingEndMs, nowMs + INCOMPLETE_FLOOR_DUE_TTL_MS) : crossingEndMs
   return { expires_at: new Date(endMs).toISOString() }
 }
 
@@ -207,6 +207,11 @@ export function signalExpiry(
 // before the server reaches the crossing, gets the same instant back, and would rebuild in a loop
 // until the pet's daily cap was gone and the real crossing was turned away (CUL-2394, pass 1).
 export const FLOOR_CROSSING_MIN_TTL_MS = 10 * 60 * 1000
+
+// An incomplete read's hour, less a minute, while a floor is due. The minute is what tells
+// `endedAtFloorCrossing` that a cat's card is waiting behind this row: a plain incomplete hour is
+// turned away at the cap, and a phone holding a refused row spends that cap by itself (pass 2).
+export const INCOMPLETE_FLOOR_DUE_TTL_MS = INCOMPLETE_READ_TTL_MS - 60 * 1000
 
 /**
  * CUL-2394: whether the pet's cached row ended because a not-eating floor was due (`signalExpiry`),

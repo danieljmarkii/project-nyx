@@ -11,7 +11,7 @@ import { blankComments } from '../_shared/sourceScan.testutil.ts'
 import { EMPTY_CARE_RECORD } from './careState.ts'
 import { runSignalPipeline, templatePayload } from './pipeline.ts'
 import { SIGNAL_PIPELINE_CORPUS } from '../_shared/engineCorpus/signalPipeline.corpus.ts'
-import { endedAtFloorCrossing, FLOOR_CROSSING_MIN_TTL_MS, incompleteReadExpiry, signalExpiry, REFUSED_ROWS_PULL, UNSENT_ROWS_PULL, withUnsentRows } from './index.ts'
+import { endedAtFloorCrossing, FLOOR_CROSSING_MIN_TTL_MS, INCOMPLETE_FLOOR_DUE_TTL_MS, incompleteReadExpiry, signalExpiry, REFUSED_ROWS_PULL, UNSENT_ROWS_PULL, withUnsentRows } from './index.ts'
 
 const HOUR_MS = 60 * 60 * 1000
 const NOW_MS = Date.parse('2026-10-16T12:00:00.000Z')
@@ -113,7 +113,7 @@ Deno.test('CUL-2394: the row ends when a cat\'s not-eating floor starts to hold,
   const at = (ms: number) => ({ expires_at: new Date(ms).toISOString() })
   assertEquals(signalExpiry([], NOW_MS, null), {}, 'neither: the column default')
   assertEquals(signalExpiry([], NOW_MS, NOW_MS + 5 * HOUR_MS), at(NOW_MS + 5 * HOUR_MS))
-  assertEquals(signalExpiry(['meals'], NOW_MS, NOW_MS + 5 * HOUR_MS), at(NOW_MS + HOUR_MS))
+  assertEquals(signalExpiry(['meals'], NOW_MS, NOW_MS + 5 * HOUR_MS), at(NOW_MS + INCOMPLETE_FLOOR_DUE_TTL_MS))
   assertEquals(signalExpiry(['meals'], NOW_MS, NOW_MS + HOUR_MS / 2), at(NOW_MS + HOUR_MS / 2))
   assertEquals(signalExpiry(['meals'], NOW_MS, null), incompleteReadExpiry(['meals'], NOW_MS))
 })
@@ -140,4 +140,14 @@ Deno.test('CUL-2394 pass 1: at the cap the handler asks why the row ended before
     /if \(capRoute\.kind === 'turn_away' && \(await rowEndedAtFloorCrossing\(supabase, petId, nowMs\)\)\) capRoute = \{ kind: 'log_over_cap' \}\s*if \(capRoute\.kind === 'turn_away'\)/.test(src),
     true,
   )
+})
+
+Deno.test('CUL-2394 pass 2: over an incomplete read a waiting floor still marks the row, so the cap does not turn its rebuild away', () => {
+  const rowOf = (crossingMs: number | null) => ({
+    generated_at: new Date(NOW_MS).toISOString(),
+    expires_at: (signalExpiry(['unsent'], NOW_MS, crossingMs) as { expires_at: string }).expires_at,
+  })
+  assertEquals(endedAtFloorCrossing(rowOf(NOW_MS + 1.5 * HOUR_MS), NOW_MS + 2 * HOUR_MS), true)
+  assertEquals(endedAtFloorCrossing(rowOf(NOW_MS + 0.9999 * HOUR_MS), NOW_MS + 2 * HOUR_MS), true)
+  assertEquals(endedAtFloorCrossing(rowOf(null), NOW_MS + 2 * HOUR_MS), false, 'no cat waiting: the cap stands, as ruled')
 })

@@ -242,6 +242,36 @@ Deno.test('CUL-2394 pass 1: a carried floor card says refusing when every counte
   assert.match(templateCarried(mixed, 'Nyx', NOW), /showed no rated meal eaten well — call your vet today\./)
 })
 
+Deno.test('CUL-2394 pass 2: part of a dinner, then every meal refused: refusal leads the card, and time alone never changes it', () => {
+  // All of yesterday's breakfast, some of (or picked at) dinner, both meals today refused.
+  for (const dinner of ['some', 'picked'] as const) {
+    const meals = [meal(36, 'all'), meal(26, dinner), meal(12, 'refused'), meal(2, 'refused')]
+    const f = floorOf('cat', meals)!
+    assert.equal(f.sustainedRefusal?.refusedRun, 2)
+    assert.match(templateIntakeDecline(f, 'Mo'), /^Mo refused the last 2 meals you watched and rated, and hasn't eaten well at any in the last 36 hours: 3 meals on 2 days \(2 refused, 1 [a-z ]+\) — call your vet today\.$/)
+    assert.match(templateCarried(f, 'Mo', NOW), /showed refusing the last meal you rated — call your vet today/)
+    for (const later of [0, 6, 30, 50, 65]) {
+      const at = detectIntakeDecline({ ...input('cat', meals), now: new Date(NOW_MS + later * MS_PER_HOUR).toISOString() }).find((x) => x.trigger === 'sustained_refusal')
+      const r = at?.sustainedRefusal
+      assert.ok(r && (r.refusedRun === 2 || r.refused === r.meals), `${later} h later the card still says refused`)
+    }
+  }
+  assert.equal(floorOf('cat', [meal(36, 'all'), meal(12, 'refused'), meal(2, 'picked')])?.sustainedRefusal?.refusedRun, 0)
+})
+
+Deno.test('CUL-2394 pass 2: an owner who has rated a free-fed bowl for weeks is not new, so the clock is not her first watched meal', () => {
+  const bowl: FeedingArrangement = {
+    id: 'a-old', primaryProtein: 'chicken', activeFrom: '2026-07-01', activeUntil: null, foodItemId: KIBBLE,
+    createdAt: '2026-07-01T00:00:00.000Z', endedAt: null,
+  }
+  const wet = [meal(17, 'refused'), meal(8, 'refused'), meal(1, 'refused')]
+  const bowls = Array.from({ length: 20 }, (_, d) => meal(d * 24 + 20, 'all', KIBBLE))
+  assert.equal(floorOf('cat', wet, { feedingArrangements: [bowl] }), undefined, 'with no bowl ratings she is new')
+  const f = floorOf('cat', [...bowls, ...wet], { feedingArrangements: [bowl] })
+  assert.equal(f?.sustainedRefusal?.meals, 3, 'the bowl starts the clock and is never counted')
+  assert.equal(f?.sustainedRefusal?.windowHours, CAT.windowHours)
+})
+
 Deno.test('CUL-2394: the crossing instant is when the silent floor will hold with nothing more logged', () => {
   const silent = [meal(23, 'all'), meal(11, 'refused')]
   const crossing = intakeFloorCrossingMs(input('cat', silent))

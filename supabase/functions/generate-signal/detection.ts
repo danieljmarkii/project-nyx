@@ -1190,6 +1190,11 @@ export interface SustainedRefusalFacts {
   /** True when the window opens at a meal eaten well, so the pet HAS a recent normal and no surface
    *  may say there is none to compare with (CUL-2394). Absent on a cache from before the field. */
   opensAtGoodMeal?: boolean
+  /** How many meals in a row, ending at the last one rated, were refused. Counted from the last rating
+   *  and never from now, so it cannot change as time passes with nothing logged. A card that is not
+   *  all refusals still leads with it: a cat that half ate dinner and refused every meal since is
+   *  refusing (CUL-2394, pass 2). Absent on a cache from before the field. */
+  refusedRun?: number
   /** The first counted meal (ISO), so the span the counts cover is checkable. */
   firstIso: string
   /** The window's end: the last rated meal when it is within `windowHours` of now, else now. */
@@ -4734,7 +4739,9 @@ function sustainedRefusalFinding(input: DetectionInput, config: DetectionConfig)
   // an incomplete bowl's unknown part could be that kibble too.
   const goodMeals = ratedMeals.filter((m) => m.score >= ateWell && certainlyWatchedMeal(m, spans))
   const lastGoodMs = goodMeals.length > 0 ? goodMeals[goodMeals.length - 1].ms : null
-  const clockStartMs = lastGoodMs ?? ratedMeals[0].ms
+  // With no meal eaten well the clock starts at her first rating of ANY meal, a free-fed bowl's
+  // included: an owner who has rated a bowl for weeks is not new to the app (CUL-2394, pass 2).
+  const clockStartMs = lastGoodMs ?? firstRatedMs(input, nowMs) ?? ratedMeals[0].ms
   if (!isDog && nowMs - clockStartMs < rules.cat.minHoursSinceGoodMeal * MS_PER_HOUR) return null
   // The poor meals of the window ending at `endMs`, or null when it does not qualify.
   const qualifying = (endMs: number): RatedMeal[] | null => {
@@ -4776,6 +4783,8 @@ function sustainedRefusalFinding(input: DetectionInput, config: DetectionConfig)
   const refused = recent.filter((m) => m.score === intakeScore('refused')).length
   const pickedCount = recent.filter((m) => m.score === picked).length
   const mean = recent.reduce((sum, m) => sum + m.score, 0) / recent.length
+  const upToLast = ratedMeals.filter((m) => m.ms >= latestMs - windowMs && (lastGoodMs === null || m.ms > lastGoodMs))
+  const lastNotRefused = upToLast.map((m) => m.score === intakeScore('refused')).lastIndexOf(false)
   const endIso = new Date(endMs).toISOString()
   return {
     type: 'intake_decline',
@@ -4798,12 +4807,19 @@ function sustainedRefusalFinding(input: DetectionInput, config: DetectionConfig)
       days: days.size,
       windowHours,
       opensAtGoodMeal: !isDog && lastGoodMs !== null && lastGoodMs >= endMs - windowMs,
+      refusedRun: upToLast.length - 1 - lastNotRefused,
       firstIso: recent[0].occurredAt,
       endIso,
       endLocalDay: localIsoDay(endIso, input.timezone),
       anchoredToLastRating,
     },
   }
+}
+
+/** The first rated meal of the record, free-fed ratings included, or null. */
+function firstRatedMs(input: DetectionInput, nowMs: number): number | null {
+  const all = classifyRatedMeals(intakeMealEventsOf(input), []).filter((m) => m.ms <= nowMs)
+  return all.length > 0 ? all[0].ms : null
 }
 
 /**
@@ -4831,7 +4847,7 @@ export function intakeFloorCrossingMs(input: DetectionInput, config: DetectionCo
   const rated = classifyRatedMeals(intakeMealEventsOf(input), spans).filter((m) => m.ms <= nowMs)
   if (rated.length === 0) return null
   const good = rated.filter((m) => m.score >= intakeScore('most') && certainlyWatchedMeal(m, spans))
-  const start = good.length > 0 ? good[good.length - 1].ms : rated[0].ms
+  const start = good.length > 0 ? good[good.length - 1].ms : (firstRatedMs(input, nowMs) ?? rated[0].ms)
   // Two instants can start it: the 24th hour, and the owner's midnight after the last rating, when
   // the window anchored there becomes allowed (pass 1: picked 80 h ago, "some" 10 h ago).
   const candidates = [

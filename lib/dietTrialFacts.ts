@@ -1136,9 +1136,15 @@ export function declineHeadline(flag: IntakeDeclineFlag, petName: string): strin
     // The floor: what the owner rated, never "less than usual" (there is no usual to fall from).
     const r = flag.sustainedRefusal;
     // All refused is said as refusal (CUL-2424's rule, `floorAllRefused`).
-    const lead = r && r.refused > 0 && r.refused === r.meals ? 'refused every meal' : "hasn't eaten well at any meal";
+    const run = r?.refusedRun ?? 0;
+    const lead =
+      r && r.refused > 0 && r.refused === r.meals
+        ? 'refused every meal you watched and rated'
+        : run > 0
+          ? `refused the last ${run === 1 ? 'meal' : `${run} meals`} you watched and rated, and hasn't eaten well at any`
+          : "hasn't eaten well at any meal you watched and rated";
     return r
-      ? `${petName} ${lead} you watched and rated in the ${r.windowHours} hour${r.windowHours === 1 ? '' : 's'} to ${r.anchoredToLastRating ? 'your last rating' : 'now'}: ${r.meals} meal${r.meals === 1 ? '' : 's'} on ${r.days} day${r.days === 1 ? '' : 's'}.`
+      ? `${petName} ${lead} in the ${r.windowHours} hour${r.windowHours === 1 ? '' : 's'} to ${r.anchoredToLastRating ? 'your last rating' : 'now'}: ${r.meals} meal${r.meals === 1 ? '' : 's'} on ${r.days} day${r.days === 1 ? '' : 's'}.`
       : `${petName} hasn't eaten well at any meal you watched and rated lately.`;
   }
   if (flag.trigger === 'refused_normal_food') {

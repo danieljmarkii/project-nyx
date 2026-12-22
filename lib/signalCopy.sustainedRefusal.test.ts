@@ -84,7 +84,13 @@ describe('the sustained-refusal card on the phone', () => {
       expect(text).toMatch(/refused/i);
       expect(text).not.toMatch(/eaten well/);
     }
-    // One meal picked at among them, and the words go back.
+    // Part of an earlier meal eaten, the last two refused: refusal still leads (pass 2).
+    const run = card({ ...FACTS, meals: 3, refused: 2, picked: 0, some: 1, refusedRun: 2 });
+    expect(stripNameLine(run)).toBe('Refused the last 2 meals you rated');
+    expect(bannerCopy(run as never, 'Miso').text).toBe('Miso refused the last 2 meals you watched and rated — call your vet today.');
+    expect(evidenceText(run, 'Miso')).toMatch(/^Miso refused the last 2 meals you watched and rated, and hasn't eaten well at any in the last 72 hours: 3 meals on 3 days \(2 refused, 1 ate some\)/);
+    expect(sustainedRefusalSentence(sustainedRefusalOf(run)!, 'Miso', 'cat')).toBe(serverSentence(sustainedRefusalOf(run) as never, 'Miso', 'cat'));
+    // Neither: the last meal was picked at.
     expect(stripNameLine(card(FACTS))).toBe('No meal eaten well');
   });
 
@@ -114,7 +120,7 @@ describe('the phone twin of the floor', () => {
     expect(res.status).toBe('watch');
     if (res.status !== 'watch') return;
     expect(res.flags[0].trigger).toBe('sustained_refusal');
-    expect(declineHeadline(res.flags[0], 'Miso')).toBe("Miso hasn't eaten well at any meal you watched and rated in the 30 hours to now: 3 meals on 2 days.");
+    expect(declineHeadline(res.flags[0], 'Miso')).toBe("Miso refused the last meal you watched and rated, and hasn't eaten well at any in the 30 hours to now: 3 meals on 2 days.");
   });
 
   it('adversarial pass 2: a pre-076 take-up day\'s bowl "ate it all" does not stand the floor down', () => {

@@ -1096,6 +1096,8 @@ export interface IntakeDeclineFlag {
     some: number;
     days: number;
     windowHours: number;
+    /** Refused meals in a row, ending at the last one rated (detection.ts's mirror, CUL-2394). */
+    refusedRun?: number;
     /** The window ends at an earlier day's last rating, not now. */
     anchoredToLastRating: boolean;
   };
@@ -1225,7 +1227,9 @@ function sustainedRefusalFlag(input: IntakeDeclineInput): IntakeDeclineFlag | nu
   // unknown or possibly free-fed part (detection.ts, CUL-2406 instance 2).
   const goodMeals = rated.filter((m) => m.score >= ateWell && certainlyWatchedMeal(m, input.freeFedSpans));
   const lastGoodMs = goodMeals.length > 0 ? goodMeals[goodMeals.length - 1].ms : null;
-  const clockStartMs = lastGoodMs ?? rated[0].ms;
+  // No meal eaten well: the first rating of any meal, a free-fed bowl's included (detection.ts, pass 2).
+  const everyRated = classifyRatedMeals(input.meals, []).filter((m) => m.ms <= nowMs);
+  const clockStartMs = lastGoodMs ?? everyRated[0].ms;
   if (!isDog && nowMs - clockStartMs < rules.cat.minHoursSinceGoodMeal * MS_PER_HOUR) return null;
   const pickedOrRefused = (meals: RatedMeal[]): boolean => meals.some((m) => m.score <= PICKED_SCORE);
   const qualifying = (endMs: number): RatedMeal[] | null => {
@@ -1259,6 +1263,8 @@ function sustainedRefusalFlag(input: IntakeDeclineInput): IntakeDeclineFlag | nu
   const days = new Set(recent.map((m) => intakeDayOf(m.ms, input.timeZone)));
   const refused = recent.filter((m) => m.score === INTAKE_SCORE.refused).length;
   const picked = recent.filter((m) => m.score === PICKED_SCORE).length;
+  const upToLast = rated.filter((m) => m.ms >= latestMs - windowMs && (lastGoodMs === null || m.ms > lastGoodMs));
+  const lastNotRefused = upToLast.map((m) => m.score === INTAKE_SCORE.refused).lastIndexOf(false);
   const mean = recent.reduce((s, m) => s + m.score, 0) / recent.length;
   return {
     trigger: 'sustained_refusal',
@@ -1276,6 +1282,7 @@ function sustainedRefusalFlag(input: IntakeDeclineInput): IntakeDeclineFlag | nu
       some: recent.length - refused - picked,
       days: days.size,
       windowHours,
+      refusedRun: upToLast.length - 1 - lastNotRefused,
       anchoredToLastRating: anchored,
     },
   };

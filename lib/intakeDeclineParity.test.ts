@@ -204,7 +204,7 @@ function verdictOf(f: IntakeDeclineFlag | IntakeDeclineFinding): Verdict {
     allRefused: f.allRefused ?? null,
     // CUL-2394: the floor's counts and span, so both surfaces state one sentence.
     floor: r
-      ? { meals: r.meals, refused: r.refused, picked: r.picked, some: r.some, days: r.days, windowHours: r.windowHours, anchoredToLastRating: r.anchoredToLastRating }
+      ? { meals: r.meals, refused: r.refused, picked: r.picked, some: r.some, days: r.days, windowHours: r.windowHours, refusedRun: r.refusedRun ?? -1, anchoredToLastRating: r.anchoredToLastRating }
       : null,
   };
 }

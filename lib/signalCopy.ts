@@ -2119,6 +2119,23 @@ function floorAllRefused(r: SustainedRefusalFacts | null): boolean {
   return r !== null && r.refused > 0 && r.refused === r.meals;
 }
 
+/** "Refused the last 2 meals": the refusals in a row that end at the last rating, on a card that is
+ *  not all refusals; null when the last rated meal was not refused. A count that is not a whole
+ *  number from a malformed cache reads as absent. */
+function refusedLast(r: SustainedRefusalFacts | null): string | null {
+  const run = r?.refusedRun ?? 0;
+  if (!Number.isInteger(run) || run < 1) return null;
+  return `refused the last ${run === 1 ? 'meal' : `${run} meals`}`;
+}
+
+/** What a short surface says the floor saw, refusal first: every meal, the last few, or none eaten well. */
+function floorLead(finding: SignalFinding): string {
+  const r = sustainedRefusalOf(finding);
+  if (floorAllRefused(r)) return 'refused every meal you rated';
+  const last = refusedLast(r);
+  return last ? `${last} you rated` : 'no meal eaten well';
+}
+
 /** The window, the mirror of phrasing.ts `sustainedRefusalSpan`. */
 function sustainedRefusalSpan(r: SustainedRefusalFacts): string {
   return r.anchoredToLastRating && r.endLocalDay
@@ -2153,7 +2170,7 @@ function sustainedRefusalAsk(species: string | null | undefined): string {
 export function sustainedRefusalSentence(r: SustainedRefusalFacts, petName: string, species?: string | null): string {
   const facts = floorAllRefused(r)
     ? `refused every meal you watched and rated in ${sustainedRefusalSpan(r)}: ${mealsOnDays(r)}`
-    : `hasn't eaten well at any meal you watched and rated in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`;
+    : `${refusedLast(r) ? `${refusedLast(r)} you watched and rated, and hasn't eaten well at any` : "hasn't eaten well at any meal you watched and rated"} in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`;
   return `${petName} ${facts}${sustainedRefusalAsk(species)}`;
 }
 
@@ -2666,7 +2683,7 @@ function phoneScriptFacts(
     if (finding.trigger === 'sustained_refusal') {
       const sr = sustainedRefusalOf(finding);
       return [
-        { label: 'Concern', value: floorAllRefused(sr) ? 'refused every meal you rated' : 'no meal eaten well' },
+        { label: 'Concern', value: floorLead(finding) },
         ...(sr
           ? [
               { label: 'Meals', value: sustainedRefusalCounts(sr) },
@@ -2952,10 +2969,15 @@ function bannerRest(finding: BannerSafetyFinding, food: string | null, nowMs: nu
       // The floor: what was rated, never "less than usual" (there is no usual to fall from).
       // CUL-2667 (D3, D4): a non-dog's sustained refusal meets the cat floor and firms up; a
       // dog's is deferential and keeps the banner's calm ask.
-      const lead = floorAllRefused(sustainedRefusalOf(finding)) ? 'refused every meal' : "hasn't eaten well at any meal";
+      const facts = sustainedRefusalOf(finding);
+      const lead = floorAllRefused(facts)
+        ? 'refused every meal you watched and rated lately'
+        : refusedLast(facts)
+          ? `${refusedLast(facts)} you watched and rated`
+          : "hasn't eaten well at any meal you watched and rated lately";
       return finding.species === 'dog'
-        ? ` ${lead} you watched and rated lately — worth a look.`
-        : ` ${lead} you watched and rated lately — ${FLOOR_ASK.inline}.`;
+        ? ` ${lead} — worth a look.`
+        : ` ${lead} — ${FLOOR_ASK.inline}.`;
     }
     // CUL-2680: a pet (not a dog) with no meal eaten well in 24 h is the floor on every trigger.
     const look = intakeMeetsCatFloor(finding, nowMs) ? FLOOR_ASK.inline : 'worth a look';
@@ -3201,9 +3223,7 @@ export function stripNameLine(finding: SignalFinding): string | null {
         : finding.trigger === 'refused_then_vomited'
           ? 'Vomited after a refused meal'
           : finding.trigger === 'sustained_refusal'
-            ? floorAllRefused(sustainedRefusalOf(finding))
-              ? 'Refused every meal you rated'
-              : 'No meal eaten well'
+            ? capitalize(floorLead(finding))
             : finding.trigger === 'consecutive_low'
               ? intakeAllRefused(finding)
                 ? 'Refused every meal you rated'

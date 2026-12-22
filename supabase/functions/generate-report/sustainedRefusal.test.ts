@@ -78,11 +78,23 @@ Deno.test('CUL-2394: the once-a-day cat, one refusal a day after a full meal: th
   assert.doesNotMatch(html, /no recent baseline/)
 })
 
-Deno.test('CUL-2394: one meal picked at among the refusals keeps "Reduced intake"', () => {
+Deno.test('CUL-2394: one meal picked at among the refusals is not "every rated meal"', () => {
   const s = assembleReport(p2bCat())
   const f = s.safetyFlags.find((x) => x.kind === 'intake_decline')!
   assert.equal(f.kind === 'intake_decline' && f.allRefused, false)
-  assert.match(safetyFlagRow(f, s), /Reduced intake\./)
+  // Her last meal was refused, and that leads (pass 2); with it picked at, the row says reduced.
+  assert.match(safetyFlagRow(f, s), /Refused the last rated meal\./)
+  assert.match(safetyFlagRow({ ...f, sustainedRefusal: { ...(f as { sustainedRefusal: object }).sustainedRefusal, refusedRun: 0 } } as typeof f, s), /Reduced intake\./)
+})
+
+Deno.test('CUL-2394: past 72 hours the row never says there is no baseline beside the one it cites', () => {
+  const events: ReportEventInput[] = []
+  for (let d = 20; d >= 5; d--) events.push(meal(d, 'all', 8), meal(d, 'all', 18))
+  for (let d = 4; d >= 0; d--) events.push(rated(d, 'refused', 8))
+  const s = assembleReport({ ...p2bCat(), events })
+  const html = safetyFlagRow(s.safetyFlags.find((x) => x.kind === 'intake_decline')!, s).replace(/<[^>]+>/g, '')
+  assert.match(html, /baseline read over \d+ recent rated meals/)
+  assert.doesNotMatch(html, /no recent baseline/)
 })
 
 Deno.test('CUL-2403: a one-day custom range still sees the 72 hours behind its end', () => {
