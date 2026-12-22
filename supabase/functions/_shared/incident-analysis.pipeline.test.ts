@@ -1931,7 +1931,7 @@ Deno.test('pipeline CUL-2812 — over a stored call for another reason the blood
     vision: () => BLOODY, aiReadError: (n) => n === 2,
   })
   await run(w)
-  assertStrictEquals(w.row?.read_text, 'CONTEXTUAL:Mochi:stored_flag')
+  assertStrictEquals(w.row?.read_text, 'VISUAL:Mochi:blood CONTEXTUAL:Mochi:stored_flag')
   assertEquals(w.row?.visual_flags, ['blood'])
   assertEquals(w.row?.contextual_flags, ['stored_flag'])
   assertStrictEquals(w.row?.status, 'completed')
@@ -3158,8 +3158,8 @@ Deno.test('pipeline CUL-3210 — equal rank, a new reason, every write failing b
   await run(w)
   assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
   assertEquals(w.row?.visual_flags, ['blood'])
-  // Both reasons, in this run's copy (the hook's, which has no photo-finding sentence here).
-  assertStrictEquals(w.row?.read_text, 'CONTEXTUAL:Mochi:stored_flag,ctx_flag')
+  // This run's copy (the hook's) cannot name a photo finding beside a flag, so the blood is said first.
+  assertStrictEquals(w.row?.read_text, 'VISUAL:Mochi:blood CONTEXTUAL:Mochi:stored_flag,ctx_flag')
   assertStrictEquals(w.row?.tier, 'call_today')
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertStrictEquals(w.row?.status, 'completed')
@@ -3250,4 +3250,59 @@ Deno.test('pipeline CUL-3210 — six misses end it: bounded, the row stands as t
   assertEquals(w.writes.map((x) => Object.keys(x.values).sort()), [['error', 'may_wait']])
   assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY')
   assertStrictEquals(w.row?.tier, 'call_today')
+})
+
+Deno.test('pipeline CUL-3210 — new blood on a row whose owner cleared an earlier blood finding is new, whatever the stale cache says', async () => {
+  // An edit leaves the cached visual_flags as they were; the words follow the owner's column.
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY, visual_flags: ['blood'], blood_col: 'no', edited_at: EDITED_AT, read_text: 'NO BLOOD SAID' },
+    ...CALL_TODAY_RUN, contextFlags: [], vision: () => BLOODY, aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag:blood')
+  assertStrictEquals(w.row?.blood_col, 'no')
+})
+
+Deno.test('pipeline CUL-3210 — the model\'s own call with no flag joins a stored call for another reason, in template words', async () => {
+  for (const visual of [[], ['suspected_foreign_material']]) {
+    const w = makeWorld({
+      row: { ...STORED_CALL_TODAY, visual_flags: visual, ai_raw_payload: null }, ...CALL_TODAY_RUN, contextFlags: [],
+      vision: () => MODEL_ONLY, aiWriteError: (n) => n === 1,
+    })
+    await run(w)
+    // Nothing the row held is erased, and the photo's own call is said beside it.
+    assertEquals([w.row?.visual_flags, w.row?.contextual_flags], [visual, ['stored_flag']])
+    assertStrictEquals(w.row?.read_text, visual.length === 0
+      ? 'PHOTO_CTX:Mochi:stored_flag:'
+      : 'PHOTO_CTX:Mochi:stored_flag:suspected_foreign_material VISUAL:Mochi:')
+  }
+})
+
+Deno.test('pipeline CUL-3210 — a run that sees no photo still says the stored photo finding beside its new reason', async () => {
+  // The photo was removed, or the read of the event's attachments failed.
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY }, ...CALL_TODAY_RUN, noPhoto: true, aiWriteError: (n) => n <= 1 })
+  await run(w)
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:blood')
+})
+
+Deno.test('pipeline CUL-3210 — with the tier key off the stamps that say how to read the stored tier stay', async () => {
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY, engine_flags: ['engines_v3_en3'], rule_version: 'f3.old' }, ...CALL_TODAY_RUN, appConfig: [] })
+  await run(w)
+  assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
+  assertEquals([w.row?.engine_flags, w.row?.rule_version], [['engines_v3_en3'], 'f3.old'])
+  // With the key on the run writes its own.
+  const on = makeWorld({ row: { ...STORED_CALL_TODAY, engine_flags: [], rule_version: 'f3.old' }, ...CALL_TODAY_RUN })
+  await run(on)
+  assertEquals([on.row?.engine_flags, on.row?.rule_version], [['engines_v3_en3'], 'f3.test1'])
+})
+
+Deno.test('pipeline CUL-3210 — blood the owner marked, which the row\'s words never said, is said once a photo shows it', async () => {
+  const w = makeWorld({
+    row: { ...STORED_CALL_TODAY, visual_flags: [], blood_col: 'yes', edited_at: EDITED_AT },
+    ...CALL_TODAY_RUN, contextFlags: [], vision: () => BLOODY, aiWriteError: (n) => n === 1,
+  })
+  await run(w)
+  assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag:blood')
 })

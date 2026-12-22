@@ -548,3 +548,20 @@ Deno.test('pipeline plant · CUL-3210: a re-read that finds plant and fails to s
   assertStrictEquals(row.recommendation, 'worth_a_call')
   assertStrictEquals(row.status, 'completed')
 })
+
+Deno.test('pipeline · CUL-3210: the words of a failed re-read name every reason on the row, each in its own shipped sentence', async () => {
+  const world = (row: Row, others: World['others'], vision = CLEAN): World => ({
+    species: 'cat', vomitMs: Date.now() - 1 * H, en0: false, writes: 0, failWrites: 1, vision,
+    others: [{ event_type: 'meal', occurred_at: iso(Date.now() - 3 * H), rating: 'all' }, ...others],
+    row: { id: 'a1', event_id: EVENT_ID, pet_id: PET_ID, edited_at: null, status: 'completed', recommendation: 'worth_a_call', tier: null, visual_flags: [], contextual_flags: [], error: null, ...row },
+  })
+  const repeat = buildContextualReadText('Nyx', ['repeated_vomiting'])
+  const lethargy = buildContextualReadText('Nyx', ['concurrent_lethargy'])
+  // The template names one lead reason, so low energy beside repeated vomiting went unsaid.
+  const two = await read(world({ read_text: repeat, contextual_flags: ['repeated_vomiting'] }, [{ event_type: 'lethargy', occurred_at: iso(Date.now() - 1.5 * H) }]), 500)
+  assertEquals(two.contextual_flags, ['repeated_vomiting', 'concurrent_lethargy'])
+  assertStrictEquals(two.read_text, `${repeat} ${lethargy}`)
+  // A call the model made from the photo: flag-off, the contextual template dropped the photo.
+  const model = await read(world({ read_text: 'Bright green pellets. Call your vet today.' }, [{ event_type: 'lethargy', occurred_at: iso(Date.now() - 1.5 * H) }]), 500)
+  assertStrictEquals(model.read_text, `I can see something worth a closer look in this photo. That's worth a call to your vet about Nyx. ${lethargy}`)
+})

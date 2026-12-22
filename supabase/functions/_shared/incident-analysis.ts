@@ -1337,19 +1337,61 @@ export function rescueRank(rescue: Pick<RescueRead, 'recommendation' | 'tier'>):
   return effectiveTierRank(rescue)
 }
 
-// The rescue names a reason to call that the stored row's read does not (CUL-3210): a
-// contextual flag or a photo finding missing from the row's own two flag columns. Rank cannot
+// The rescue names a reason to call that the stored row's read does not (CUL-3210). Rank cannot
 // see it: a possible lily beside a stored call for repeated vomiting ranks the same, and
-// comparing rank alone dropped it. Read off the cached flag columns, not the structured ones:
-// those two are what the row's words were written from, so a finding only the structured
-// column holds (the presence write puts it there) is still one the words leave out.
-export function rescueAddsReason(
-  rescue: Pick<RescueRead, 'visual_flags' | 'contextual_flags'> | null,
-  storedRow: Record<string, unknown> | null,
+// comparing rank alone dropped it. A new reason is one of:
+//   · a contextual flag missing from the row's own.
+//   · a photo finding the row's words do not lead with: missing from its cached visual_flags, or
+//     cached but taken off by the owner's edit (leadFlags, storedPhotoFinding). A finding only a
+//     structured column holds (the presence write puts it there) is still one the words leave out.
+//   · the model's own call on this run's photo with no flag behind it, where the stored call is
+//     not already the model's own.
+export function rescueAddsReason<TFlag extends string>(
+  descriptor: Pick<IncidentDescriptor<IncidentAnalysisBase, TFlag>, 'presentFlagsFromStructured' | 'appearsToShowSubject'>,
+  rescue: RescueRead<TFlag> | null,
+  storedRow: StoredRow | null,
+  currentPhotoSetKey: string | null,
 ): boolean {
   if (!rescue || !storedRow) return false
-  const lacks = (stored: unknown, found: readonly string[]) => found.some((f) => !Array.isArray(stored) || !stored.includes(f))
-  return lacks(storedRow.contextual_flags, rescue.contextual_flags) || lacks(storedRow.visual_flags, rescue.visual_flags)
+  const { visualFlags, leadFlags, storedContextual } = storedPhotoFinding(descriptor, storedRow, storedRow, [])
+  if (rescue.contextual_flags.some((f) => !storedContextual.includes(f))) return true
+  if (rescue.visual_flags.length > 0) return rescue.visual_flags.some((f) => !visualFlags.includes(f) || !leadFlags.includes(f))
+  return rescue.modelEscalated === true && !storedModelEscalated(descriptor, storedRow, { visualFlags, storedContextual, currentPhotoSetKey })
+}
+
+// The words for a call that keeps every stored reason and may add one (CUL-3210). The contextual
+// templates name one lead reason, so a reason this text leaves out would be on the row's flags
+// and never said. Each one left out gets its own shipped sentence: a photo finding first, then
+// each contextual flag whose removal would not change a word. Never the model's words (Pattern 10).
+function wordsForEveryReason<TFlag extends string>(
+  copy: IncidentCopy<TFlag>,
+  p: { petName: string; contextualFlags: TFlag[]; visualFlags: string[]; modelEscalated: boolean; newModelCall: boolean },
+): string {
+  const say = (contextualFlags: TFlag[]) => selectReadText(copy, {
+    petName: p.petName,
+    recommendation: 'worth_a_call',
+    contextualFlags,
+    visualFlags: p.visualFlags,
+    modelReadText: null,
+    photoUnreadable: false,
+    hasPhoto: true, // a photo finding is on the row or in this run; with none, nothing says "photo"
+    modelEscalated: p.modelEscalated,
+  })
+  let words = say(p.contextualFlags)
+  const add = (sentence: string) => { if (!words.includes(sentence)) words = `${words} ${sentence}` }
+  if (p.contextualFlags.length > 1) {
+    const whole = words
+    for (const f of p.contextualFlags) {
+      if (say(p.contextualFlags.filter((x) => x !== f)) === whole) add(copy.contextual(p.petName, [f]))
+    }
+  }
+  const photoFinding = p.visualFlags.length > 0 || p.modelEscalated
+  if (photoFinding && p.contextualFlags.length > 0 && say(p.contextualFlags) === copy.contextual(p.petName, p.contextualFlags)) {
+    words = `${copy.visualFlagFallback(p.petName, p.visualFlags)} ${words}`
+  }
+  // This photo's own call beside another photo finding, whose sentence names only that finding.
+  if (p.newModelCall && p.visualFlags.length > 0) add(copy.visualFlagFallback(p.petName, []))
+  return words
 }
 
 // A rescue written over a stored CALL keeps what the photo read on that row found (CUL-2811).
@@ -1379,43 +1421,38 @@ export function rescueOverStoredCall<TFlag extends string>(
   params: { petName: string; hasPhoto: boolean; addToStored: boolean; currentPhotoSetKey: string | null },
 ): RescueRead<TFlag> {
   if (rescue.visual_flags.length > 0 && !params.addToStored) return rescue
-  if (rescue.visual_flags.length === 0 && rescue.contextual_flags.length === 0) return rescue
+  // The model's own call with no flag: as it is over a quieter row, merged over a call it is added to.
+  if (rescue.visual_flags.length === 0 && rescue.contextual_flags.length === 0 && !params.addToStored) return rescue
   const { visualFlags, leadFlags, storedContextual, contextual } = storedPhotoFinding(descriptor, storedRow, storedRow, rescue.contextual_flags)
-  if (rescue.visual_flags.length > 0) {
-    const own = rescue.visual_flags
-    return {
-      ...rescue,
-      visual_flags: [...own, ...visualFlags.filter((f) => !own.includes(f))],
-      contextual_flags: contextual,
-      read_text: selectReadText(copy, {
+  const own = rescue.visual_flags
+  const lead = [...own, ...leadFlags.filter((f) => !own.includes(f))]
+  // The stored call the model made itself (CUL-3122): the photo finding still leads.
+  const storedModelCall = storedModelEscalated(descriptor, storedRow, { visualFlags, storedContextual, currentPhotoSetKey: params.currentPhotoSetKey })
+  // This run's photo call (CUL-3110), or the stored one.
+  const modelEscalated = rescue.modelEscalated === true || storedModelCall
+  return {
+    ...rescue,
+    visual_flags: [...own, ...visualFlags.filter((f) => !own.includes(f))],
+    contextual_flags: contextual,
+    read_text: params.addToStored
+      ? wordsForEveryReason(copy, {
+        petName: params.petName,
+        contextualFlags: contextual,
+        visualFlags: lead,
+        modelEscalated,
+        newModelCall: own.length === 0 && rescue.modelEscalated === true && !storedModelCall,
+      })
+      : selectReadText(copy, {
         petName: params.petName,
         recommendation: 'worth_a_call',
         contextualFlags: contextual,
-        visualFlags: [...own, ...leadFlags.filter((f) => !own.includes(f))],
+        visualFlags: lead,
         // Never the model's words: they describe this photo alone, not both findings.
         modelReadText: null,
         photoUnreadable: false,
         hasPhoto: params.hasPhoto,
+        modelEscalated,
       }),
-    }
-  }
-  return {
-    ...rescue,
-    visual_flags: visualFlags,
-    contextual_flags: contextual,
-    read_text: selectReadText(copy, {
-      petName: params.petName,
-      recommendation: 'worth_a_call',
-      contextualFlags: contextual,
-      visualFlags: leadFlags,
-      modelReadText: null,
-      photoUnreadable: false,
-      hasPhoto: params.hasPhoto,
-      // This run's photo call (CUL-3110), or the stored call the model made itself (CUL-3122):
-      // either way the photo finding still leads.
-      modelEscalated: rescue.modelEscalated === true
-        || storedModelEscalated(descriptor, storedRow, { visualFlags, storedContextual, currentPhotoSetKey: params.currentPhotoSetKey }),
-    }),
   }
 }
 
@@ -1594,7 +1631,11 @@ export function buildFailureWrite(params: {
         dismissed_at: null,
       },
     }
-    return params.stamps ? stampIncidentWrite(rescue, params.stamps) : rescue
+    // A run with the tier key off (a rollback, or a flag read that failed closed) that only adds a
+    // reason leaves the stored tier, so it leaves the stamps that say how to read that tier: taken
+    // off, the phone would drop "today" from a call it still holds (CUL-3210).
+    const keepsStamps = !rescueIsLouder && params.rescue.tier === undefined
+    return params.stamps && !keepsStamps ? stampIncidentWrite(rescue, params.stamps) : rescue
   }
 
   if (params.existing && params.existing.presentFlags.length > 0) {
@@ -3251,7 +3292,7 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
         message,
         stamps: stampsForFailure,
       }
-      const failureWrite = buildFailureWrite({ ...decidedOver, rescue: rescueForRow, rescueAddsReason: rescueAddsReason(rescueForRow, latestStoredRow) })
+      const failureWrite = buildFailureWrite({ ...decidedOver, rescue: rescueForRow, rescueAddsReason: rescueAddsReason(descriptor, rescueRead, latestStoredRow, stampsForFailure?.photoSetKey ?? null) })
       // Best-effort, as before: a failure write that fails is not re-reported. It is
       // keyed on the event's pet like every other update (CUL-1203); buildFailureWrite
       // returns 'skip' whenever petIdForFailure is null, so the guard below is a
