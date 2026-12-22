@@ -22,6 +22,8 @@ function linear(files: Record<string, string> = {}): { deps: Deps; calls: Call[]
       if (query.includes('issueCreate')) return { issueCreate: { success: true, issue: { id: 'uuid-new', identifier: 'CUL-9', url: 'https://linear.app/i/CUL-9' } } };
       if (query.includes('commentCreate')) return { commentCreate: { success: true, comment: { id: 'comment-1', url: 'https://linear.app/c/1' } } };
       if (query.includes('projectUpdateCreate')) return { projectUpdateCreate: { success: true, projectUpdate: { id: 'update-1', url: 'https://linear.app/u/1' } } };
+      if (query.includes('projectMilestoneCreate')) return { projectMilestoneCreate: { success: true, projectMilestone: { id: 'ms-2' } } };
+      if (query.includes('projectCreate')) return { projectCreate: { success: true, project: { id: 'project-2', name: 'Record', url: 'https://linear.app/p/record' } } };
       if (query.includes('projectUpdate(')) return { projectUpdate: { success: true, project: { updatedAt: '2026-12-21T10:05:00.000Z' } } };
       return { ok: { success: true } };
     }
@@ -37,7 +39,8 @@ function linear(files: Record<string, string> = {}): { deps: Deps; calls: Call[]
       return { workflowStates: { nodes: id ? [{ id, name: variables.name }] : [] } };
     }
     if (query.includes('issueLabels')) return { issueLabels: { nodes: (LABELS[String(variables.name).toLowerCase()] ?? []).map((id) => ({ id })) } };
-    if (query.includes('projectMilestones')) return { project: { projectMilestones: { nodes: [{ id: 'ms-1', name: 'Found along the way' }] } } };
+    if (query.includes('projectMilestones')) return { project: { projectMilestones: { nodes: [{ id: 'ms-1', name: 'Found along the way', sortOrder: 500 }] } } };
+    if (query.includes('projectStatuses')) return { projectStatuses: { nodes: [{ id: 'status-planned', name: 'Planned' }] } };
     if (query.includes('projects(')) return { projects: { nodes: String(variables.name).toLowerCase() === 'links' ? [PAGE] : [] } };
     if (query.includes('project(id')) return { project: PAGE };
     throw new Error(`unscripted query: ${query}`);
@@ -205,6 +208,42 @@ describe('project', () => {
     await run(['project', 'post', 'Links', '--body-file', 'u.md', '--health', 'onTrack'], l.deps);
     expect(l.mutations()[0].variables).toEqual({ input: { projectId: 'project-1', body: '**/dispatch run**', health: 'onTrack' } });
     await expect(run(['project', 'post', 'Links', '--body-file', 'u.md', '--health', 'green'], l.deps)).rejects.toThrow('--health is one of');
+    expect(l.mutations()).toHaveLength(1);
+  });
+});
+
+describe('a new project', () => {
+  it('creates it on team Culprit, Planned unless told otherwise', async () => {
+    const l = linear({ 'page.md': 'Alias: Record' });
+    const argv = ['project', 'create', '--name', 'Record', '--icon', ':books:', '--summary', 'One page', '--content-file', 'page.md', '--priority', 'high'];
+    await expect(run(argv, l.deps)).resolves.toMatchObject({ created: 'Record', id: 'project-2' });
+    expect(l.mutations()).toHaveLength(1);
+    expect(l.mutations()[0].variables).toEqual({
+      input: { name: 'Record', icon: ':books:', description: 'One page', content: 'Alias: Record', priority: 2, statusId: 'status-planned', teamIds: ['team-1'] },
+    });
+  });
+
+  it('writes nothing for a taken name, an unknown status or an icon that is not a shortcode', async () => {
+    const l = linear();
+    await expect(run(['project', 'create', '--name', 'links', '--icon', ':link:'], l.deps)).rejects.toThrow('exists');
+    await expect(run(['project', 'create', '--name', 'Record', '--icon', ':books:', '--status', 'Soon'], l.deps)).rejects.toThrow('no project status');
+    await expect(run(['project', 'create', '--name', 'Record', '--icon', 'books'], l.deps)).rejects.toThrow('shortcode');
+    expect(l.mutations()).toHaveLength(0);
+  });
+
+  it('adds a milestone after the last one, and refuses a repeat', async () => {
+    const l = linear({ 'm.md': 'Rows 01 to 04.' });
+    await run(['project', 'milestone', 'Links', '--name', '1 · The page', '--description-file', 'm.md'], l.deps);
+    expect(l.mutations()[0].variables).toEqual({ input: { projectId: 'project-1', name: '1 · The page', sortOrder: 1500, description: 'Rows 01 to 04.' } });
+    await expect(run(['project', 'milestone', 'Links', '--name', 'found along the way'], l.deps)).rejects.toThrow('exists');
+    expect(l.mutations()).toHaveLength(1);
+  });
+
+  it('links a resource by https address only', async () => {
+    const l = linear();
+    await run(['project', 'link', 'Links', '--label', 'Spec', '--url', 'https://github.com/x'], l.deps);
+    expect(l.mutations()[0].variables).toEqual({ input: { projectId: 'project-1', label: 'Spec', url: 'https://github.com/x' } });
+    await expect(run(['project', 'link', 'Links', '--label', 'Spec', '--url', 'docs/x.md'], l.deps)).rejects.toThrow('https://');
     expect(l.mutations()).toHaveLength(1);
   });
 });
