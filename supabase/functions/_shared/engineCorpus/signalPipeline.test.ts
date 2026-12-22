@@ -1217,8 +1217,9 @@ Deno.test('(k3) a carried card is dated, never its old sentence, and ages out; t
         // CUL-2424: validatePhrasing refuses EVERY model sentence on an all-refused card (it only
         // screens model sentences in production; this line is a template). Screen the carried line
         // with that backstop off, so the reassurance and dismissive screens still read it. CUL-2680's
-        // backstop (a card meeting D3) is the same kind, and is turned off the same way.
-        const screened = e.finding.type === 'intake_decline' ? { ...e.finding, allRefused: false, noGoodMeal24h: false } : e.finding
+        // backstop (a card meeting D3) is the same kind, and is turned off the same way. So is the
+        // not-eating floor's, which this corpus's cat reaches since CUL-2394.
+        const screened = e.finding.type === 'intake_decline' ? { ...e.finding, trigger: 'consecutive_low', allRefused: false, noGoodMeal24h: false } : e.finding
         assertStrictEquals(validatePhrasing(e.text, screened as never), true, e.text)
         carriedSeen++
       }
