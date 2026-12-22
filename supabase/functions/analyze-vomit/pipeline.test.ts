@@ -13,7 +13,7 @@
 // Times are relative to the real clock because assembleContext reads Date.now().
 
 import { assertEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
-import { runIncidentAnalysis, type PipelineDeps, type SupabaseClient } from '../_shared/incident-analysis.ts'
+import { READ_DATED_SENTENCE, runIncidentAnalysis, type PipelineDeps, type SupabaseClient } from '../_shared/incident-analysis.ts'
 import { buildCatPlantCompanion, buildCatPlantReadText, buildContextualReadText, buildDogPlantReadText, VOMIT_DESCRIPTOR, type VomitAnalysis } from './index.ts'
 
 type Row = Record<string, unknown>
@@ -571,4 +571,17 @@ Deno.test('pipeline · CUL-3210: a failed re-read keeps the stored sentence whol
       assertEquals(row.visual_flags, visual_flags)
     }
   }
+})
+
+Deno.test('pipeline · CUL-3210: a stored sentence migration 086 dates by its write is never written again by a failed re-read', async () => {
+  const stored = buildContextualReadText('Nyx', ['feline_reduced_intake'])
+  // The guard and the shipped copy name the same sentence (086's LIKE is read by hand: no test here can open it).
+  assertStrictEquals(stored.includes(READ_DATED_SENTENCE), true)
+  const row = await read({
+    species: 'cat', vomitMs: Date.now() - 1 * H, en0: false, writes: 0, failWrites: 1, vision: { ...CLEAN, contents: ['grass_or_plant'] },
+    others: [{ event_type: 'meal', occurred_at: iso(Date.now() - 3 * H), rating: 'all' }],
+    row: { id: 'a1', event_id: EVENT_ID, pet_id: PET_ID, edited_at: null, status: 'completed', recommendation: 'worth_a_call', tier: null, read_text: stored, visual_flags: [], contextual_flags: ['feline_reduced_intake'], error: null },
+  }, 500)
+  assertEquals([row.read_text, row.contextual_flags], [stored, ['feline_reduced_intake']])
+  assertStrictEquals(typeof row.error, 'string')
 })

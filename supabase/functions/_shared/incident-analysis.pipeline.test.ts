@@ -2096,6 +2096,7 @@ Deno.test('pipeline CUL-2808 — a sibling\'s call for another reason on the las
   })
   await run(w)
   assertEquals(w.row?.visual_flags, ['blood'])
+  assertStrictEquals(w.row?.read_text, 'SIBLING CTX VISUAL:Mochi:blood')
   assertEquals(w.row?.contextual_flags, ['ctx_flag'])
   assertStrictEquals(typeof w.row?.error, 'string')
   assertStrictEquals(w.row?.blood_col, 'yes')
@@ -3332,4 +3333,11 @@ Deno.test('pipeline CUL-3210 — a stored call with no words of its own has its 
   const w = makeWorld({ row: { ...STORED_CALL_TODAY, read_text: null }, ...CALL_TODAY_RUN })
   await run(w)
   assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag:blood CONTEXTUAL:Mochi:ctx_flag')
+})
+
+Deno.test('pipeline CUL-3210 — an addition whose own write fails still notes the error over the call that stands', async () => {
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY }, ...CALL_TODAY_RUN, aiWriteError: (n) => n === 1 })
+  await run(w)
+  assertEquals(w.writes.map((x) => Object.keys(x.values).sort()), [['error', 'may_wait']])
+  assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY')
 })
