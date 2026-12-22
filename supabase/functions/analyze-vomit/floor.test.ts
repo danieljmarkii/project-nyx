@@ -367,6 +367,21 @@ Deno.test('floor · CUL-1509 + CUL-3210: a floor-only run that fails its new fla
   noPhotoPathTouched(w)
 })
 
+Deno.test('floor · CUL-3210: a floor count joining a stored low-energy call says both, though the floor\'s copy names only its count', async () => {
+  const w = world({ events: photolessTriple().map((e) => (e.id === 'v3' ? { ...e, photo: true } : e)) })
+  w.rows.set('v3', {
+    id: 'a-v3', event_id: 'v3', pet_id: PET_ID, status: 'completed', recommendation: 'worth_a_call', tier: 'call_now',
+    read_text: 'earlier words', visual_flags: [], contextual_flags: ['concurrent_lethargy'], ai_raw_payload: null,
+    edited_at: null, dismissed_at: null, error: null, updated_at: '2025-12-31T00:00:00+00:00',
+  })
+  w.failUpdates = 3
+  await call(w, { event_id: 'v3', mode: 'floor' })
+  const row = w.rows.get('v3')!
+  assertEquals([row.tier, row.contextual_flags], ['call_now', ['concurrent_lethargy', 'repeated_vomiting']])
+  assertStrictEquals(String(row.read_text).includes('needs a call to your vet'), true)
+  assertStrictEquals(String(row.read_text).includes('has also been low on energy around this'), true)
+})
+
 Deno.test('floor · the 24 h re-run: lethargy raises every vomit before it, with no photo, model or cap unit', async () => {
   const t = Date.now() - 6 * H
   const events: Ev[] = [

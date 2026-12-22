@@ -2513,7 +2513,7 @@ Deno.test('pipeline CUL-2811 — a sibling\'s call now landing under the last tr
   assertStrictEquals(w.row?.status, 'completed')
 })
 
-Deno.test('pipeline CUL-2811 — a verdict from a later build beside a call today tier is never written over', async () => {
+Deno.test('pipeline CUL-2811 — a verdict from a later build beside a call today tier, for the same reason, is never written over', async () => {
   // It ranks as call now in the verdict column: the verdict allowlist alone has to refuse it.
   const w = makeWorld({
     row: { ...STORED_CALL_TODAY }, ...CALL_NOW_RUN,

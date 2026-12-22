@@ -1362,9 +1362,13 @@ export function rescueAddsReason<TFlag extends string>(
 // The words for a call that keeps every stored reason and may add one (CUL-3210). The contextual
 // templates name one lead reason, so a reason this text leaves out would be on the row's flags
 // and never said. Each one left out gets its own shipped sentence: a photo finding first, then
-// each contextual flag whose removal would not change a word. Never the model's words (Pattern 10).
+// each contextual flag whose removal would not change a word. A run's copy can ignore the flags it
+// is handed (EN-4's says its loudest count whatever they are), so where its sentence for a flag is
+// already there, the descriptor's own sentence for that flag is used: a repeat errs loud, a reason
+// left out does not. Never the model's words (Pattern 10).
 function wordsForEveryReason<TFlag extends string>(
   copy: IncidentCopy<TFlag>,
+  baseCopy: IncidentCopy<TFlag>,
   p: { petName: string; contextualFlags: TFlag[]; visualFlags: string[]; modelEscalated: boolean; newModelCall: boolean },
 ): string {
   const say = (contextualFlags: TFlag[]) => selectReadText(copy, {
@@ -1382,7 +1386,9 @@ function wordsForEveryReason<TFlag extends string>(
   if (p.contextualFlags.length > 1) {
     const whole = words
     for (const f of p.contextualFlags) {
-      if (say(p.contextualFlags.filter((x) => x !== f)) === whole) add(copy.contextual(p.petName, [f]))
+      if (say(p.contextualFlags.filter((x) => x !== f)) !== whole) continue
+      const own = copy.contextual(p.petName, [f])
+      add(whole.includes(own) ? baseCopy.contextual(p.petName, [f]) : own)
     }
   }
   const photoFinding = p.visualFlags.length > 0 || p.modelEscalated
@@ -1402,8 +1408,9 @@ function wordsForEveryReason<TFlag extends string>(
 // write over a stored read (storedPhotoFinding): the cached visual flags are written back,
 // the stored contextual flags are kept, and the words lead with the photo finding.
 // A rescue that carries a photo finding of its own (this run read the photo) and was DECIDED
-// OVER THE ROW, in the write loop, is left as it is: those are the words for the photo the
-// owner now sees, as a finished read would write.
+// OVER THE ROW, in the write loop, is left as it is when it is LOUDER than the stored call: those
+// are the words for the photo the owner now sees, as a finished read would write. No louder, and
+// it is merged like the held one below (CUL-3210).
 // A photo finding HELD BEFORE ANY STORED ROW WAS READ (CUL-2812, step 6-hold) decided nothing
 // over this row, so it is added to what the row holds rather than written in its place: its
 // visual flags lead, the stored ones follow, the stored contextual flags are kept, and the
@@ -1417,8 +1424,9 @@ export function rescueOverStoredCall<TFlag extends string>(
   // addToStored: this rescue's photo finding is added to the row's, not written in its place. True
   // for step 6-hold's rescue, and for any rescue no louder than the stored call (CUL-3210): that
   // call stands, so its reasons do too. currentPhotoSetKey: the photos the event has now, which a
-  // stored model call must have read (CUL-3122). Required (C-37).
-  params: { petName: string; hasPhoto: boolean; addToStored: boolean; currentPhotoSetKey: string | null },
+  // stored model call must have read (CUL-3122). baseCopy: the descriptor's own copy, whose sentence
+  // names a flag the run's copy does not (wordsForEveryReason). Required (C-37).
+  params: { petName: string; hasPhoto: boolean; baseCopy: IncidentCopy<TFlag>; addToStored: boolean; currentPhotoSetKey: string | null },
 ): RescueRead<TFlag> {
   if (rescue.visual_flags.length > 0 && !params.addToStored) return rescue
   // The model's own call with no flag: as it is over a quieter row, merged over a call it is added to.
@@ -1435,7 +1443,7 @@ export function rescueOverStoredCall<TFlag extends string>(
     visual_flags: [...own, ...visualFlags.filter((f) => !own.includes(f))],
     contextual_flags: contextual,
     read_text: params.addToStored
-      ? wordsForEveryReason(copy, {
+      ? wordsForEveryReason(copy, params.baseCopy, {
         petName: params.petName,
         contextualFlags: contextual,
         visualFlags: lead,
@@ -1549,7 +1557,7 @@ export function buildFailureWrite(params: {
   // merged it with the row's own reasons (rescueOverStoredCall). Required (C-37).
   rescueAddsReason: boolean
   // The stamps the rescue's words carry (engineStamps.ts). Only the rescue writes words,
-  // so only the rescue is stamped; the error-only and plain failure shapes leave the
+  // so only the rescue is stamped (but for `keepsStamps`, below); the error-only and plain failure shapes leave the
   // row's stamps describing the read it still holds. Required for the same reason as
   // `rescue` (C-37); null only where a caller has none (a test not about stamps).
   stamps: IncidentStamps | null
@@ -1592,8 +1600,8 @@ export function buildFailureWrite(params: {
     // a fresh row's are null, which is right for a read that never finished.
     //
     // And the owner's hide goes (CUL-1323). This is the one failure shape that writes
-    // WORDS: an escalation over a row that held none or a quieter one, so words the owner
-    // has not seen. A hide they made on the read before it would otherwise stand over them, and
+    // WORDS: an escalation over a row that held none or a quieter one, or a new reason beside
+    // the call it holds (CUL-3210), so words the owner has not seen. A hide they made on the read before it would otherwise stand over them, and
     // "AI note hidden" would sit where the warning belongs.
     //
     // Never lower (CUL-3210): each verdict column is named only where the rescue's value ranks at
@@ -3230,7 +3238,7 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
     // misses re-reads and decides again, as every held write does: the row may have moved
     // without escalating (a neighbour lowering may_wait, an owner's edit, a sibling's calm
     // read), and a final skip there would drop the escalation this run computed. Over a row
-    // whose call is as loud as the rescue's or louder the next decision is the error-only note;
+    // whose call is as loud as the rescue's or louder the next decision is the error-only note, unless this run found a new reason (CUL-3210);
     // over a quieter one, the rescue again (CUL-2811).
     // After WRITE_ATTEMPTS held misses the rescue is held to the row's CONTENT instead: it lands
     // only over a row whose call is quieter than its own (applyFailureWrite, CUL-2808).
@@ -3278,7 +3286,7 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
       // (CUL-3210), whichever step this run got to.
       const rescueIsLouder = !!rescueRead && rescueRank(rescueRead) > latestRank
       const rescueForRow = rescueRead && latestStoredRow && (latestRank !== TIER_RANK.quiet || (rescueIsRecordOnly && holdsFinishedRead(latest, latestReadIsCurrent)))
-        ? rescueOverStoredCall(descriptor, copyForFailure, rescueRead, latestStoredRow, { petName: petNameForFailure, hasPhoto: hasPhotoForFailure, addToStored: computedReadIsHeld || !rescueIsLouder, currentPhotoSetKey: stampsForFailure?.photoSetKey ?? null })
+        ? rescueOverStoredCall(descriptor, copyForFailure, rescueRead, latestStoredRow, { petName: petNameForFailure, hasPhoto: hasPhotoForFailure, baseCopy: descriptor.copy, addToStored: computedReadIsHeld || !rescueIsLouder, currentPhotoSetKey: stampsForFailure?.photoSetKey ?? null })
         : rescueRead
       const decidedOver = {
         existing: latest,
@@ -3304,7 +3312,7 @@ export async function runIncidentAnalysis<TAnalysis extends IncidentAnalysisBase
         // Past WRITE_ATTEMPTS held misses over a row, the rescue is held to the row's CONTENT
         // (and the leave to wait it read), not to a version: a row that only keeps moving
         // still gets it. The content is "no louder than the row this was decided over": the
-        // rescue outranks that row (buildFailureWrite), so a call as loud as the rescue or
+        // rescue outranks that row (`rescueIsLouder`), so a call as loud as the rescue or
         // louder that landed since the read is never written over; and a rescue shaped for a
         // quiet row never lands over a call, whose photo finding it does not carry.
         // A rescue no louder than the stored call (CUL-3210) stays held to the version on every
