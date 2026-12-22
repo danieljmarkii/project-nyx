@@ -3,7 +3,7 @@
 **Date:** 2026-12-22
 **One thing:** T5 L1 — Edge Functions: a stored answer carries a use by time, and the server sets it to the moment the answer will change · check: pending
 
-**Outcome:** shipped via #PRNUM ([CUL-2394](https://linear.app/projectnyx/issue/CUL-2394)).
+**Outcome:** shipped via #1845 ([CUL-2394](https://linear.app/projectnyx/issue/CUL-2394)).
 
 ## What was wrong
 
@@ -31,7 +31,9 @@ Every break was in what the card says or when it appears, never in whether the r
 - **Adversarial pass 2 (FAIL, the last allowed):** one part eaten dinner removed the refusal words again; the cap still won after an incomplete read; a cat whose earlier ratings were a free fed bowl waited as if new.
 - **Cold read, pass 3:** the first fix for that dinner led with "refused the last meal" on a cat that had refused 45 of 60, the softest line on the sickest record. "The last N" now needs two or more, and to be all of her refusals.
 
-All of them are fixed. The pass 2 fixes had no third pass. They were checked by a comparison against `main` instead: 90,000 cat and other records and 45,000 dog records, three seeds. No card lost except a cat with under 24 hours of ratings, no refusal wording softened, none that softens as time passes, no dog fires differently.
+- **Cold read, pass 4:** the report pages are clinic ready. Home's short line said "Refused 4 of 6 meals" and dropped "none eaten well"; it now says both.
+
+All of them are fixed. The adversarial pass 2 fixes had no third pass. They were checked by a comparison against `main` instead: 120,000 cat and other checks and 60,000 dog checks, four seeds. No card lost except a cat with under 24 hours of ratings, no refusal wording softened, none that softens as time passes, no dog fires differently.
 
 ## Where the test cats went
 

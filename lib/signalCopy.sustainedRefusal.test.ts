@@ -59,7 +59,7 @@ describe('the sustained-refusal card on the phone', () => {
     expect(evidenceText({ ...f, species: 'dog' }, 'Miso')).toMatch(/\(4 refused, 2 picked at\)\. That's worth a call to your vet today\./);
     expect(signalHomeAsk(f)).toBe(f.species === 'dog' ? 'worth a call to your vet today' : 'call your vet today');
     expect(stripAskLine(f)).toBe('Call your vet');
-    expect(stripNameLine(f)).toBe('Refused 4 of 6 meals you rated');
+    expect(stripNameLine(f)).toBe('No meal eaten well, 4 of 6 refused');
   });
 
   it('CUL-2394: a window that opens at a good meal never says there is no normal, and one meal reads in the singular', () => {
@@ -92,7 +92,7 @@ describe('the sustained-refusal card on the phone', () => {
     expect(sustainedRefusalSentence(sustainedRefusalOf(run)!, 'Miso', 'cat')).toBe(serverSentence(sustainedRefusalOf(run) as never, 'Miso', 'cat'));
     // One pick among the refusals: how many of them, never "the last meal" over a cat that refused four.
     const four = card({ ...FACTS, refusedRun: 1 });
-    expect(stripNameLine(four)).toBe('Refused 4 of 6 meals you rated');
+    expect(stripNameLine(four)).toBe('No meal eaten well, 4 of 6 refused');
     expect(bannerCopy(four as never, 'Miso').text).toBe("Miso hasn't eaten well at any meal you watched and rated lately, and refused 4 of 6 — call your vet today.");
     expect(evidenceText(four, 'Miso')).not.toMatch(/the last meal/);
     // Nothing refused.

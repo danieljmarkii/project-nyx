@@ -2127,13 +2127,13 @@ export function floorRefusedLast(r: { meals: number; refused: number; refusedRun
 }
 
 /** What a short surface says the floor saw, refusal first, never a part of it that sounds like the whole:
- *  every meal, the last few (all her refusals), how many of the counted meals, or none eaten well. */
+ *  every meal, the last few (all her refusals), or none eaten well with how many were refused. */
 function floorLead(finding: SignalFinding): string {
   const r = sustainedRefusalOf(finding);
   if (r === null || r.refused === 0) return 'no meal eaten well';
   if (floorAllRefused(r)) return 'refused every meal you rated';
   const last = floorRefusedLast(r);
-  return last > 0 ? `refused the last ${last} meals you rated` : `refused ${r.refused} of ${r.meals} meals you rated`;
+  return last > 0 ? `refused the last ${last} meals you rated` : `no meal eaten well, ${r.refused} of ${r.meals} refused`;
 }
 
 /** The window, the mirror of phrasing.ts `sustainedRefusalSpan`. */
