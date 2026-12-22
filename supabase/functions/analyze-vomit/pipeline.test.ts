@@ -13,7 +13,7 @@
 // Times are relative to the real clock because assembleContext reads Date.now().
 
 import { assertEquals, assertStrictEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
-import { runIncidentAnalysis, type PipelineDeps, type SupabaseClient } from '../_shared/incident-analysis.ts'
+import { READ_DATED_SENTENCE, runIncidentAnalysis, type PipelineDeps, type SupabaseClient } from '../_shared/incident-analysis.ts'
 import { buildCatPlantCompanion, buildCatPlantReadText, buildContextualReadText, buildDogPlantReadText, VOMIT_DESCRIPTOR, type VomitAnalysis } from './index.ts'
 
 type Row = Record<string, unknown>
@@ -38,6 +38,8 @@ interface World {
   vision: VomitAnalysis
   row: Row | null
   writes: number
+  // The next n writes to the analysis row fail (CUL-3210).
+  failWrites?: number
 }
 
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -117,6 +119,10 @@ class FakeQuery {
     if (this.table === 'ai_consent_events') return { data: [{ granted: true, decided_at: '2020-01-01T00:00:00+00:00' }], error: null }
     if (this.table !== 'event_ai_analysis') throw new Error(`unexpected table ${this.table}`)
     if (this.mode === 'select') return { data: w.row ? { ...versioned(w.row) } : null, error: null }
+    if ((w.failWrites ?? 0) > 0) {
+      w.failWrites!--
+      return { data: null, error: { message: 'write failed' } } as unknown as { data: unknown; error: null }
+    }
     w.writes++
     if (this.mode === 'update') {
       if (!w.row) return { data: [], error: null }
@@ -146,7 +152,7 @@ function deps(w: World): PipelineDeps {
   }
 }
 
-async function read(w: World): Promise<Row> {
+async function read(w: World, status = 200): Promise<Row> {
   const quiet = { error: console.error, warn: console.warn, info: console.info }
   console.error = console.warn = console.info = () => {}
   try {
@@ -155,7 +161,7 @@ async function read(w: World): Promise<Row> {
       new Request('http://local/analyze-vomit', { method: 'POST', headers: { Authorization: 'Bearer t' }, body: JSON.stringify({ event_id: EVENT_ID }) }),
       deps(w),
     )
-    assertStrictEquals(res.status, 200)
+    assertStrictEquals(res.status, status)
   } finally {
     Object.assign(console, quiet)
   }
@@ -522,4 +528,60 @@ Deno.test('pipeline plant · the owner\'s stored contents say plant: the flag fi
   })
   assertStrictEquals(row.recommendation, 'worth_a_call')
   assertEquals((row.contextual_flags as string[]).includes('plant_material'), true)
+})
+
+Deno.test('pipeline plant · CUL-3210: a re-read that finds plant and fails to save adds the lily line to a stored call for vomiting', async () => {
+  const vomitMs = Date.now() - 1 * H
+  const w: World = {
+    species: 'cat', vomitMs, en0: false, writes: 0, failWrites: 1,
+    vision: { ...CLEAN, contents: ['grass_or_plant'] },
+    others: [{ event_type: 'meal', occurred_at: iso(vomitMs - 2 * H), rating: 'all' }],
+    row: {
+      id: 'a1', event_id: EVENT_ID, pet_id: PET_ID, edited_at: null, status: 'completed', recommendation: 'worth_a_call', tier: null,
+      read_text: buildContextualReadText('Nyx', ['repeated_vomiting']), visual_flags: [], contextual_flags: ['repeated_vomiting'], error: null,
+    },
+  }
+  const row = await read(w, 500)
+  assertStrictEquals(w.failWrites, 0) // the run's own save was tried, and refused
+  assertEquals(row.contextual_flags, ['repeated_vomiting', 'plant_material'])
+  assertStrictEquals(row.read_text, `${buildContextualReadText('Nyx', ['repeated_vomiting'])} ${buildCatPlantCompanion('Nyx')}`)
+  assertStrictEquals(row.recommendation, 'worth_a_call')
+  assertStrictEquals(row.status, 'completed')
+})
+
+Deno.test('pipeline · CUL-3210: a failed re-read keeps the stored sentence whole and adds the new reason\'s own shipped sentence', async () => {
+  const world = (row: Row, others: World['others'], vision = CLEAN): World => ({
+    species: 'cat', vomitMs: Date.now() - 1 * H, en0: false, writes: 0, failWrites: 1, vision,
+    others: [{ event_type: 'meal', occurred_at: iso(Date.now() - 3 * H), rating: 'all' }, ...others],
+    row: { id: 'a1', event_id: EVENT_ID, pet_id: PET_ID, edited_at: null, status: 'completed', recommendation: 'worth_a_call', tier: null, visual_flags: [], contextual_flags: [], error: null, ...row },
+  })
+  const repeat = buildContextualReadText('Nyx', ['repeated_vomiting'])
+  const lethargy = buildContextualReadText('Nyx', ['concurrent_lethargy'])
+  // A template over both names one lead reason, so low energy would have gone unsaid.
+  const two = await read(world({ read_text: repeat, contextual_flags: ['repeated_vomiting'] }, [{ event_type: 'lethargy', occurred_at: iso(Date.now() - 1.5 * H) }]), 500)
+  assertEquals(two.contextual_flags, ['repeated_vomiting', 'concurrent_lethargy'])
+  assertStrictEquals(two.read_text, `${repeat} ${lethargy}`)
+  // What no flag or column can give back (adversarial pass 2), edited or not: a call the model made
+  // itself, and blood found after the owner corrected only the colour.
+  const blood = "I can see what looks like blood in this photo. That's worth a call to your vet today."
+  for (const edited_at of [null, '2026-01-01T00:00:00Z']) {
+    for (const [read_text, visual_flags] of [['Bright green pellets. Call your vet today.', []], [blood, ['blood']]] as const) {
+      const row = await read(world({ read_text, visual_flags, edited_at, blood_present: 'none_visible', colour: 'brown' }, [{ event_type: 'lethargy', occurred_at: iso(Date.now() - 1.5 * H) }]), 500)
+      assertStrictEquals(row.read_text, `${read_text} ${lethargy}`)
+      assertEquals(row.visual_flags, visual_flags)
+    }
+  }
+})
+
+Deno.test('pipeline · CUL-3210: a stored sentence migration 086 dates by its write is never written again by a failed re-read', async () => {
+  const stored = buildContextualReadText('Nyx', ['feline_reduced_intake'])
+  // The guard and the shipped copy name the same sentence (086's LIKE is read by hand: no test here can open it).
+  assertStrictEquals(stored.includes(READ_DATED_SENTENCE), true)
+  const row = await read({
+    species: 'cat', vomitMs: Date.now() - 1 * H, en0: false, writes: 0, failWrites: 1, vision: { ...CLEAN, contents: ['grass_or_plant'] },
+    others: [{ event_type: 'meal', occurred_at: iso(Date.now() - 3 * H), rating: 'all' }],
+    row: { id: 'a1', event_id: EVENT_ID, pet_id: PET_ID, edited_at: null, status: 'completed', recommendation: 'worth_a_call', tier: null, read_text: stored, visual_flags: [], contextual_flags: ['feline_reduced_intake'], error: null },
+  }, 500)
+  assertEquals([row.read_text, row.contextual_flags], [stored, ['feline_reduced_intake']])
+  assertStrictEquals(typeof row.error, 'string')
 })

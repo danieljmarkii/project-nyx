@@ -421,7 +421,7 @@ Deno.test('CUL-1323 — the failure write touches the hide ONLY when its rescue 
   // words over a row that held none, so it clears.
   const base = {
     eventId: 'evt-1', petId: 'pet-1', incidentType: 'vomit',
-    message: 'Claude API error 529', existingReadFailed: false, floorOnly: false, tiersOn: false, completedReadIsCurrent: true, rescue: null, stamps: null,
+    message: 'Claude API error 529', existingReadFailed: false, floorOnly: false, tiersOn: false, completedReadIsCurrent: true, rescueAddsReason: false, rescue: null, stamps: null,
   }
   for (const existing of [{ recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, { recommendation: 'monitor', status: 'completed', presentFlags: [] }, null]) {
     const write = buildFailureWrite({ ...base, existing })
@@ -565,7 +565,7 @@ const FAILURE_BASE = {
   petId: 'pet-1',
   incidentType: 'vomit',
   message: 'Claude API error 529',
-  existingReadFailed: false, floorOnly: false, tiersOn: false, completedReadIsCurrent: true,
+  existingReadFailed: false, floorOnly: false, tiersOn: false, completedReadIsCurrent: true, rescueAddsReason: false,
   rescue: null,
   // Not about stamps; engineStamps.test.ts pins what a stamped rescue carries.
   stamps: null,
@@ -789,7 +789,7 @@ Deno.test('completedReadIsCurrentFor — CUL-2815: the read\'s own key decides, 
 
 Deno.test('buildFailureWrite — CUL-2815: a rescue over a completed calm read of a replaced photo still writes failed', () => {
   for (const floorOnly of [false, true]) {
-    const write = buildFailureWrite({ ...FAILURE_BASE, floorOnly, completedReadIsCurrent: false, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] }, rescue: RESCUE })
+    const write = buildFailureWrite({ ...FAILURE_BASE, floorOnly, completedReadIsCurrent: false, rescueAddsReason: false, existing: { recommendation: 'monitor', status: 'completed', presentFlags: [] }, rescue: RESCUE })
     assertStrictEquals(write.mode, 'rescue')
     const values = write.mode === 'rescue' ? write.values : {}
     assertStrictEquals(values.status, 'failed', String(floorOnly))
@@ -966,7 +966,7 @@ Deno.test('the error-only failure and the hold round-trip: a failed run then a c
   // buildFailureWrite over a finished call writes the error only; snapshot the row it leaves
   // and hand that to the next calm run's write decision, the order runIncidentAnalysis takes.
   const failure = buildFailureWrite({
-    existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, existingReadFailed: false, floorOnly: false, tiersOn: false, completedReadIsCurrent: true,
+    existing: { recommendation: 'worth_a_call', status: 'completed', presentFlags: [] }, existingReadFailed: false, floorOnly: false, tiersOn: false, completedReadIsCurrent: true, rescueAddsReason: false,
     eventId: 'evt', petId: 'pet', incidentType: 'vomit', message: 'Claude API error 529', rescue: null, stamps: null,
   })
   assertEquals(failure, { mode: 'error-only', values: { error: 'Claude API error 529' } })
