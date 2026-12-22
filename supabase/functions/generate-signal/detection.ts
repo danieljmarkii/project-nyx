@@ -1172,7 +1172,7 @@ export type IntakeDeclineTrigger = 'consecutive_low' | 'refused_normal_food' | '
 /**
  * The sustained-refusal floor's facts (the stopgap for a record with no good meals, so no
  * baseline to fall from). Counts over a named population, the watched rated meals in the
- * `windowHours` to `endIso`: none eaten well. A count, never a rate of anything else.
+ * `windowHours` to `endIso`, none eaten well (for a cat, only those after her last meal eaten well). A count, never a rate of anything else.
  */
 export interface SustainedRefusalFacts {
   /** Watched rated meals in the window; none rated most or all. */
@@ -1183,7 +1183,13 @@ export interface SustainedRefusalFacts {
   some: number
   /** Distinct owner-local days those meals fall on. */
   days: number
+  /** The span the counts cover, for the sentence. A dog's is the rule's whole window; every other
+   *  species' is the hours since its last meal eaten well (or its first rating), capped at the rule's
+   *  window, so an installed build that prints "the last N hours" stays true (CUL-2394). */
   windowHours: number
+  /** True when the window opens at a meal eaten well, so the pet HAS a recent normal and no surface
+   *  may say there is none to compare with (CUL-2394). Absent on a cache from before the field. */
+  opensAtGoodMeal?: boolean
   /** The first counted meal (ISO), so the span the counts cover is checkable. */
   firstIso: string
   /** The window's end: the last rated meal when it is within `windowHours` of now, else now. */
@@ -2315,16 +2321,20 @@ export interface DetectionConfig {
       singleDayConcernCeiling: number
     }
     /**
-     * The sustained-refusal floor (the stopgap beside the relative check): every watched rated
-     * meal in the last `windowHours` refused or picked at, at least `minMeals` of them, on at least
-     * `minDays` owner-local days. It needs no baseline and runs below the coverage floor, so a
-     * record with no good meals at all still raises the flag. PROVISIONAL: the threshold is the
-     * PM's and Dr. Chen's ruling; these values are the louder floor shipped while it waits.
+     * The sustained-refusal floor, beside the relative check. It needs no baseline and runs below
+     * the coverage floor, so a record with no good meals at all still raises the flag. Two rules
+     * (CUL-2394, PM ruling (a), 2026-11-29), keyed `species === 'dog' ? dog : cat`: a species that
+     * is not a dog takes the cat's, the louder, and for `'other'` that is NOT YET SEEN BY A VET.
      */
     sustainedRefusal: {
-      windowHours: number
-      minMeals: number
-      minDays: number
+      /** No meal eaten well in `windowHours`; `minMeals` poor meals on `minDays` local days. */
+      dog: { windowHours: number; minMeals: number; minDays: number }
+      /**
+       * Only what came after the last meal eaten well counts. `minHoursSinceGoodMeal` from that
+       * meal (or the first rating) to now, and inside `windowHours` either `minRefusedMeals`
+       * refused, or `minPoorMeals` poor meals with one refused or picked at.
+       */
+      cat: { windowHours: number; minHoursSinceGoodMeal: number; minPoorMeals: number; minRefusedMeals: number }
     }
   }
   /**
@@ -2852,10 +2862,16 @@ export const DEFAULT_CONFIG: DetectionConfig = {
       consecutiveDaysBelowBaseline: 1,
       singleDayConcernCeiling: 2,
     },
-    // The stopgap's floor (PM go, 2026-11-02): 72 hours, the far edge of the feline 48 to 72 hour
-    // liver window; three meals on two days, so one bad night never fires it. Both species, the
-    // louder side, until the ruling. Mirrored byte for byte in lib/analytics.ts DECLINE.
-    sustainedRefusal: { windowHours: 72, minMeals: 3, minDays: 2 },
+    // CUL-2394 (PM ruling (a), 2026-11-29). A cat not eating for 24 hours is a call to the vet that
+    // day (docs/research/2026-09-engines-evidence-pack.md), so the cat's clock is 24 hours from her
+    // last meal eaten well; the 72 hours only bound which meals count and how long the card outlives
+    // the last rating. One refusal is enough; meals only picked at need two, because the research
+    // does not back reduced intake alone at 24 hours. A dog keeps three meals on two days in 72
+    // hours. Mirrored in lib/analytics.ts DECLINE.
+    sustainedRefusal: {
+      dog: { windowHours: 72, minMeals: 3, minDays: 2 },
+      cat: { windowHours: 72, minHoursSinceGoodMeal: 24, minPoorMeals: 2, minRefusedMeals: 1 },
+    },
   },
   // B-051 reflection floor — Conservative-but-useful (product-team call 2026-06-07,
   // PM deferred the exact values). Week-over-week; needs ≥3 episodes in the busier
@@ -4535,7 +4551,7 @@ function detectIntakeDeclineUnstamped(input: DetectionInput, config: DetectionCo
 /** The ranker's order within intake_decline (refused_normal_food leads), shared with the line's
  *  placement so the line always sits on the card that leads. */
 export const INTAKE_TRIGGER_RANK: Readonly<Record<IntakeDeclineTrigger, number>> = {
-  // A record with no good meal in three days leads: it is the one a vet would act on first.
+  // A pet with no meal eaten well leads: it is the card a vet would act on first.
   sustained_refusal: 0,
   refused_normal_food: 1,
   consecutive_low: 2,
@@ -4679,12 +4695,19 @@ function certainlyWatchedMeal(m: RatedMeal, spans: readonly FreeFedIntakeSpan[])
 }
 
 /**
- * The sustained-refusal floor, as ruled (PM, 2026-11-02, option (a)): no watched rated meal eaten
- * well in the 72 hours to the anchor. Qualifying meals are refused, picked at or ate some (`some`
- * no longer clears it); at least `minMeals` of them on `minDays` owner-local days, and at least one
- * refused or picked at, so half-eaten meals alone never raise a call-today card. Only a CERTAINLY
- * watched meal rated most or all stands it down (adversarial pass 2: a pre-076 take-up day's bowl
- * may be the bowl, and its "ate it all" must neither clear the floor nor count).
+ * The sustained-refusal floor. Two rules by species (CUL-2394, PM ruling (a), 2026-11-29); in both,
+ * poor meals are refused, picked at or ate some, half-eaten meals alone never raise a call-today
+ * card, and only a CERTAINLY watched meal rated most or all is a meal eaten well (adversarial pass
+ * 2: a pre-076 take-up day's bowl may be the bowl, and its "ate it all" must neither clear the
+ * floor nor count).
+ *
+ * A DOG: no meal eaten well in the 72 hours to the anchor, and three poor meals on two local days.
+ *
+ * EVERY OTHER SPECIES: only what came after her last meal eaten well counts, so a good meal stops
+ * holding the card back once 24 hours have passed since it, not 72. With no such meal the clock
+ * starts at her first rating, so a cat new to the app is not flagged after one evening. The 24
+ * hours always run to NOW, never to the last rating: measured to the rating, a cat whose owner
+ * stopped logging 23 hours after the good meal lost her card early (2026-11-22, pass 2).
  *
  * THE ANCHOR. The window ends at now; when that window does not qualify, a second window ending
  * at the most recent rated meal is tried, if that meal is within `windowHours` of now and on an
@@ -4694,13 +4717,14 @@ function certainlyWatchedMeal(m: RatedMeal, spans: readonly FreeFedIntakeSpan[])
  * Mirrored in lib/analytics.ts detectIntakeDecline; the parity suite drives both.
  */
 function sustainedRefusalFinding(input: DetectionInput, config: DetectionConfig): IntakeDeclineFinding | null {
-  const rule = config.intakeDecline.sustainedRefusal
+  const rules = config.intakeDecline.sustainedRefusal
+  const isDog = input.pet.species === 'dog'
   const nowMs = Date.parse(input.now)
   if (!Number.isFinite(nowMs)) return null
   const spans = intakeFreeFedSpans(input)
   const ratedMeals = classifyRatedMeals(intakeMealEventsOf(input), spans).filter((m) => m.ms <= nowMs)
   if (ratedMeals.length === 0) return null
-  const windowMs = rule.windowHours * MS_PER_HOUR
+  const windowMs = (isDog ? rules.dog : rules.cat).windowHours * MS_PER_HOUR
   const latestMs = ratedMeals[ratedMeals.length - 1].ms
   const ateWell = intakeScore('most')
   const picked = intakeScore('picked')
@@ -4708,16 +4732,25 @@ function sustainedRefusalFinding(input: DetectionInput, config: DetectionConfig)
   // bowl (pass 2), and, for a mixed bowl, every component known and none possibly free-fed. A mix's
   // own food id is null by spec, so the plain check never saw its kibble (CUL-2406, instance 2);
   // an incomplete bowl's unknown part could be that kibble too.
-  const certainlyWatched = (m: RatedMeal): boolean => certainlyWatchedMeal(m, spans)
-  // The qualifying meals of the window ending at `endMs`, or null when it does not qualify.
+  const goodMeals = ratedMeals.filter((m) => m.score >= ateWell && certainlyWatchedMeal(m, spans))
+  const lastGoodMs = goodMeals.length > 0 ? goodMeals[goodMeals.length - 1].ms : null
+  const clockStartMs = lastGoodMs ?? ratedMeals[0].ms
+  if (!isDog && nowMs - clockStartMs < rules.cat.minHoursSinceGoodMeal * MS_PER_HOUR) return null
+  // The poor meals of the window ending at `endMs`, or null when it does not qualify.
   const qualifying = (endMs: number): RatedMeal[] | null => {
     const inWindow = ratedMeals.filter((m) => m.ms >= endMs - windowMs && m.ms <= endMs)
-    if (inWindow.some((m) => m.score >= ateWell && certainlyWatched(m))) return null
-    const meals = inWindow.filter((m) => m.score < ateWell)
-    if (meals.length < rule.minMeals) return null
-    if (!meals.some((m) => m.score <= picked)) return null
-    if (new Set(meals.map((m) => intakeDayOf(m.ms, input.timezone))).size < rule.minDays) return null
-    return meals
+    const poor = inWindow.filter((m) => m.score < ateWell)
+    const pickedOrRefused = (meals: RatedMeal[]): boolean => meals.some((m) => m.score <= picked)
+    if (isDog) {
+      if (lastGoodMs !== null && lastGoodMs >= endMs - windowMs) return null
+      if (poor.length < rules.dog.minMeals || !pickedOrRefused(poor)) return null
+      if (new Set(poor.map((m) => intakeDayOf(m.ms, input.timezone))).size < rules.dog.minDays) return null
+      return poor
+    }
+    const since = poor.filter((m) => lastGoodMs === null || m.ms > lastGoodMs)
+    const refusedCount = since.filter((m) => m.score === intakeScore('refused')).length
+    if (refusedCount >= rules.cat.minRefusedMeals) return since
+    return since.length >= rules.cat.minPoorMeals && pickedOrRefused(since) ? since : null
   }
   // The 72 hours to now first. The window anchored at the last rating is a FALLBACK, never a
   // replacement: it reaches back past now − 72h, and a good meal in that extra slice cleared a
@@ -4733,6 +4766,9 @@ function sustainedRefusalFinding(input: DetectionInput, config: DetectionConfig)
   if (recent === null) return null
   const anchoredToLastRating = atNow === null
   const endMs = anchoredToLastRating ? latestMs : nowMs
+  const windowHours = isDog
+    ? rules.dog.windowHours
+    : hoursSinceClockStart(endMs - clockStartMs, lastGoodMs !== null, rules.cat.windowHours)
   const days = new Set(recent.map((m) => intakeDayOf(m.ms, input.timezone)))
   const refused = recent.filter((m) => m.score === intakeScore('refused')).length
   const pickedCount = recent.filter((m) => m.score === picked).length
@@ -4750,20 +4786,52 @@ function sustainedRefusalFinding(input: DetectionInput, config: DetectionConfig)
     refusedFoodLabel: null,
     ratedMealsConsidered: recent.length,
     // An uncertain bowl must not stand in as the last full meal, or "how long off food" reads short.
-    lastFullMealIso: lastFullMeal(ratedMeals.filter(certainlyWatched)),
+    lastFullMealIso: lastFullMeal(ratedMeals.filter((m) => certainlyWatchedMeal(m, spans))),
     sustainedRefusal: {
       meals: recent.length,
       refused,
       picked: pickedCount,
       some: recent.length - refused - pickedCount,
       days: days.size,
-      windowHours: rule.windowHours,
+      windowHours,
+      opensAtGoodMeal: !isDog && lastGoodMs !== null && lastGoodMs >= endMs - windowMs,
       firstIso: recent[0].occurredAt,
       endIso,
       endLocalDay: localIsoDay(endIso, input.timezone),
       anchoredToLastRating,
     },
   }
+}
+
+/**
+ * The whole hours a cat's sentence names, at most the rule's window. Rounded DOWN from a meal eaten
+ * well, so the span never takes that meal in ("hasn't eaten well at any meal in the last 26 hours"
+ * is false when it was 25 and a half ago); UP from a first rating, so the span holds that rating.
+ */
+function hoursSinceClockStart(elapsedMs: number, fromGoodMeal: boolean, capHours: number): number {
+  const hours = elapsedMs / MS_PER_HOUR
+  return Math.min(capHours, Math.max(1, fromGoodMeal ? Math.floor(hours) : Math.ceil(hours)))
+}
+
+/**
+ * CUL-2394: the instant a cat's floor will start to hold with nothing more logged, or null when it
+ * holds already, never will, or the pet is a dog. A silent Signal is cached for 24 hours, so a cat
+ * last read at hour 23 would otherwise wait for the next log or that cache to meet a card that was
+ * due an hour later; the shell ends the cache here instead. Asked of the floor itself at that
+ * instant, never re-derived.
+ */
+export function intakeFloorCrossingMs(input: DetectionInput, config: DetectionConfig = DEFAULT_CONFIG): number | null {
+  const nowMs = Date.parse(input.now)
+  if (input.pet.species === 'dog' || !Number.isFinite(nowMs)) return null
+  if (sustainedRefusalFinding(input, config) !== null) return null
+  const spans = intakeFreeFedSpans(input)
+  const rated = classifyRatedMeals(intakeMealEventsOf(input), spans).filter((m) => m.ms <= nowMs)
+  if (rated.length === 0) return null
+  const good = rated.filter((m) => m.score >= intakeScore('most') && certainlyWatchedMeal(m, spans))
+  const start = good.length > 0 ? good[good.length - 1].ms : rated[0].ms
+  const crossingMs = start + config.intakeDecline.sustainedRefusal.cat.minHoursSinceGoodMeal * MS_PER_HOUR
+  if (crossingMs <= nowMs) return null
+  return sustainedRefusalFinding({ ...input, now: new Date(crossingMs).toISOString() }, config) !== null ? crossingMs : null
 }
 
 /**

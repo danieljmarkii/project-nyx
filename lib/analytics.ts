@@ -115,8 +115,12 @@ const DECLINE = {
   normallyEatenMinSamples: 3,
   refusalRecencyDays: 2,
   cat: { consecutiveDaysBelowBaseline: 1, singleDayConcernCeiling: 2 },
-  // The sustained-refusal floor, byte for byte detection.ts DEFAULT_CONFIG.intakeDecline's.
-  sustainedRefusal: { windowHours: 72, minMeals: 3, minDays: 2 },
+  // The sustained-refusal floor, value for value detection.ts DEFAULT_CONFIG.intakeDecline's. Every
+  // species but a dog takes the cat's (CUL-2394); 'other' is not yet seen by a vet.
+  sustainedRefusal: {
+    dog: { windowHours: 72, minMeals: 3, minDays: 2 },
+    cat: { windowHours: 72, minHoursSinceGoodMeal: 24, minPoorMeals: 2, minRefusedMeals: 1 },
+  },
 } as const;
 
 // ── The notEnoughData sentinel (§11 #5) ─────────────────────────────────────────
@@ -1202,37 +1206,40 @@ function detectIntakeDeclineUnstamped(input: IntakeDeclineInput): IntakeDeclineR
   return { status: 'watch', flags: [floor, ...flags.filter((f) => f.trigger !== 'consecutive_low')] };
 }
 
-/** The floor, a byte mirror of detection.ts `sustainedRefusalFinding` (CUL-2404 (a)): no watched
- *  rated meal eaten well in the `windowHours` to the anchor (the last rated meal when it is within
- *  the window of now, else now); at least `minMeals` refused, picked at or ate some on `minDays`
- *  local days, at least one refused or picked at; only a certainly watched most/all clears it. */
+/** The floor, a mirror of detection.ts `sustainedRefusalFinding` (CUL-2394, PM ruling (a),
+ *  2026-11-29; the reasons are there). A dog: no meal eaten well in 72 hours, three poor meals on
+ *  two days. Every other species: only what came after her last meal eaten well counts, 24 hours
+ *  from that meal (or her first rating) to NOW, and one refused meal or two poor ones inside 72
+ *  hours. Half-eaten meals alone never raise it; only a certainly watched most/all is eaten well. */
 function sustainedRefusalFlag(input: IntakeDeclineInput): IntakeDeclineFlag | null {
-  const rule = DECLINE.sustainedRefusal;
+  const rules = DECLINE.sustainedRefusal;
+  const isDog = input.species === 'dog';
   const nowMs = input.nowMs;
   if (!Number.isFinite(nowMs)) return null;
   const rated = classifyRatedMeals(input.meals, input.freeFedSpans).filter((m) => m.ms <= nowMs);
   if (rated.length === 0) return null;
-  const windowMs = rule.windowHours * MS_PER_HOUR;
+  const windowMs = (isDog ? rules.dog : rules.cat).windowHours * MS_PER_HOUR;
   const latestMs = rated[rated.length - 1].ms;
   const ateWell = INTAKE_SCORE.most;
   // Only a CERTAINLY watched rating clears the floor: never a possible bowl, never a mix with an
   // unknown or possibly free-fed part (detection.ts, CUL-2406 instance 2).
-  const certainlyWatched = (m: RatedMeal): boolean => {
-    if (mayBeFreeFedIntakeMeal(m.foodItemId, m.ms, input.freeFedSpans)) return false;
-    if (!m.bowl) return true;
-    return (
-      m.bowl.status === 'mix' &&
-      m.bowl.components.every((c) => c.foodItemId !== null && !mayBeFreeFedIntakeMeal(c.foodItemId, m.ms, input.freeFedSpans))
-    );
-  };
+  const goodMeals = rated.filter((m) => m.score >= ateWell && certainlyWatchedMeal(m, input.freeFedSpans));
+  const lastGoodMs = goodMeals.length > 0 ? goodMeals[goodMeals.length - 1].ms : null;
+  const clockStartMs = lastGoodMs ?? rated[0].ms;
+  if (!isDog && nowMs - clockStartMs < rules.cat.minHoursSinceGoodMeal * MS_PER_HOUR) return null;
+  const pickedOrRefused = (meals: RatedMeal[]): boolean => meals.some((m) => m.score <= PICKED_SCORE);
   const qualifying = (endMs: number): RatedMeal[] | null => {
-    const inWindow = rated.filter((m) => m.ms >= endMs - windowMs && m.ms <= endMs);
-    if (inWindow.some((m) => m.score >= ateWell && certainlyWatched(m))) return null;
-    const meals = inWindow.filter((m) => m.score < ateWell);
-    if (meals.length < rule.minMeals) return null;
-    if (!meals.some((m) => m.score <= PICKED_SCORE)) return null;
-    if (new Set(meals.map((m) => intakeDayOf(m.ms, input.timeZone))).size < rule.minDays) return null;
-    return meals;
+    const poor = rated.filter((m) => m.ms >= endMs - windowMs && m.ms <= endMs && m.score < ateWell);
+    if (isDog) {
+      if (lastGoodMs !== null && lastGoodMs >= endMs - windowMs) return null;
+      if (poor.length < rules.dog.minMeals || !pickedOrRefused(poor)) return null;
+      if (new Set(poor.map((m) => intakeDayOf(m.ms, input.timeZone))).size < rules.dog.minDays) return null;
+      return poor;
+    }
+    const since = poor.filter((m) => lastGoodMs === null || m.ms > lastGoodMs);
+    const refusedCount = since.filter((m) => m.score === INTAKE_SCORE.refused).length;
+    if (refusedCount >= rules.cat.minRefusedMeals) return since;
+    return since.length >= rules.cat.minPoorMeals && pickedOrRefused(since) ? since : null;
   };
   // The 72 hours to now first; the anchored window is a fallback only (detection.ts, pass 3).
   const canAnchor = nowMs - latestMs <= windowMs && intakeDayOf(latestMs, input.timeZone) < intakeDayOf(nowMs, input.timeZone);
@@ -1240,6 +1247,13 @@ function sustainedRefusalFlag(input: IntakeDeclineInput): IntakeDeclineFlag | nu
   const recent = atNow ?? (canAnchor ? qualifying(latestMs) : null);
   if (recent === null) return null;
   const anchored = atNow === null;
+  const endMs = anchored ? latestMs : nowMs;
+  // Down from a good meal so the span never takes it in, up from a first rating so it holds it
+  // (detection.ts `hoursSinceClockStart`).
+  const elapsedHours = (endMs - clockStartMs) / MS_PER_HOUR;
+  const windowHours = isDog
+    ? rules.dog.windowHours
+    : Math.min(rules.cat.windowHours, Math.max(1, lastGoodMs !== null ? Math.floor(elapsedHours) : Math.ceil(elapsedHours)));
   const days = new Set(recent.map((m) => intakeDayOf(m.ms, input.timeZone)));
   const refused = recent.filter((m) => m.score === INTAKE_SCORE.refused).length;
   const picked = recent.filter((m) => m.score === PICKED_SCORE).length;
@@ -1259,7 +1273,7 @@ function sustainedRefusalFlag(input: IntakeDeclineInput): IntakeDeclineFlag | nu
       picked,
       some: recent.length - refused - picked,
       days: days.size,
-      windowHours: rule.windowHours,
+      windowHours,
       anchoredToLastRating: anchored,
     },
   };
@@ -1353,7 +1367,9 @@ function normallyEatenDayMean<T extends { score: number }>(
   return mean >= floor ? mean : null;
 }
 
-function detectIntakeDeclineRelative(input: IntakeDeclineInput): IntakeDeclineResult {
+/** Exported for `intakeDeclineLocalDay.test.ts` alone: the relative triggers without the floor that
+ *  replaces them. Every surface reads `detectIntakeDecline`. */
+export function detectIntakeDeclineRelative(input: IntakeDeclineInput): IntakeDeclineResult {
   const nowMs = input.nowMs;
   if (!Number.isFinite(nowMs)) return notEnoughData(0, DECLINE.minRatedMealsForBaseline);
 
@@ -1817,8 +1833,7 @@ export async function getMealTreatComposition(
 }
 
 /**
- * DB wrapper for the clinical decline detector. Reads the trailing clinical baseline
- * (DECLINE.baselineWindowDays) of meals + the bowl spans, then runs the pure
+ * DB wrapper for the clinical decline detector. Reads the last INTAKE_READ_DAYS of meals + the bowl spans, then runs the pure
  * detector. Window-INDEPENDENT by design — see detectIntakeDecline. `species` is
  * passed by the caller (lib/ stays free of the pet store).
  */
@@ -1848,18 +1863,25 @@ export async function getQualifyingIntakeMeals(
   return qualifyingIntakeMeals(meals, freeFedSpans).sort((a, b) => b.ms - a.ms);
 }
 
+/** The mirror of generate-signal/index.ts `LOOKBACK_DAYS` (same question: how far back the intake
+ *  check can see a last meal eaten well). */
+export const INTAKE_READ_DAYS = 180;
+
 export async function getIntakeDecline(
   petId: string,
   species: Species,
   nowMs: number = Date.now(),
 ): Promise<IntakeDeclineResult> {
+  // 180 days, the server's own meal pull (generate-signal LOOKBACK_DAYS): the cat's floor counts
+  // from her last meal eaten well, and with 14 days a good meal 20 days back was a clock the
+  // server started and the phone could not see (CUL-2394).
   // Day-align the read window (the B-084 lesson) so it is a SUPERSET of what the
   // detector's internal baseline filter uses. detectIntakeDecline keeps the raw
   // `nowMs - baselineWindowDays*MS_PER_DAY` filter (a faithful detection.ts mirror);
   // reading from the start of the earliest calendar day guarantees we never
   // under-fetch the meals that filter then selects.
   const todayIndex = Math.floor(nowMs / MS_PER_DAY);
-  const startMs = (todayIndex - DECLINE.baselineWindowDays) * MS_PER_DAY;
+  const startMs = (todayIndex - INTAKE_READ_DAYS) * MS_PER_DAY;
   const endMs = (todayIndex + 1) * MS_PER_DAY;
   const [meals, freeFedSpans] = await Promise.all([
     readMealRows(petId, startMs, endMs),

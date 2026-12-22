@@ -138,7 +138,9 @@ describe('a day of nothing but refusals reads as refusal (CUL-2424)', () => {
       primaryProtein: null,
       intakeRating: rating as AnalyticsMeal['intakeRating'],
     });
+    // The last good meal is 23 hours back: at 24 the not-eating floor (CUL-2394) replaces the card.
     const record = (today: string[]): AnalyticsMeal[] => [
+      meal(23, 'all', 'usual'),
       ...[2, 3, 4, 5, 6, 7, 8].flatMap((d) => [meal(d * 24 + 6, 'all', 'usual'), meal(d * 24 - 4, 'all', 'usual')]),
       ...today.map((r, i) => meal(2 + i * 3, r, 'new')),
     ];

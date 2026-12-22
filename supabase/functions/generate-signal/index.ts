@@ -39,6 +39,7 @@ import {
   RED_FLAG_INCIDENT_TYPES,
   type Finding,
   type WeightLaneInput,
+  intakeFloorCrossingMs,
 } from './detection.ts'
 import { WEIGHT_RULES } from '../../../lib/weightStory.ts'
 // Engines v3 PR-11b (CUL-1267): every step between the reads and the phrasing, pure. This
@@ -183,6 +184,23 @@ export function incompleteReadExpiry(
   nowMs: number,
 ): { expires_at: string } | Record<string, never> {
   return incompletePulls.length > 0 ? { expires_at: new Date(nowMs + INCOMPLETE_READ_TTL_MS).toISOString() } : {}
+}
+
+/**
+ * CUL-2394: the cache row's expiry over the shell's two reasons to end it early: an incomplete
+ * read (an hour) and a cat whose not-eating floor starts to hold before the 24-hour default is up
+ * (`intakeFloorCrossingMs`). The earlier wins; neither leaves the column's default.
+ */
+export function signalExpiry(
+  incompletePulls: readonly string[],
+  nowMs: number,
+  floorCrossingMs: number | null,
+): { expires_at: string } | Record<string, never> {
+  const incomplete = incompleteReadExpiry(incompletePulls, nowMs)
+  if (floorCrossingMs === null) return incomplete
+  const crossing = new Date(floorCrossingMs).toISOString()
+  if ('expires_at' in incomplete && Date.parse(incomplete.expires_at) <= floorCrossingMs) return incomplete
+  return { expires_at: crossing }
 }
 
 // ── Phrasing call (the only LLM use; reasoning stays deterministic upstream) ──
@@ -1019,7 +1037,9 @@ const handler = async (req: Request): Promise<Response> => {
       // 24h default, so the next open retries the read instead of serving the withheld state
       // (and its disclosure) for a day. Q14: unsent rows on the device count (CUL-772).
       ...signalStampValues(engineFlags, fingerprint),
-      ...incompleteReadExpiry(incompletePulls, nowMs),
+      // CUL-2394: and it ends the moment a cat's not-eating floor starts to hold, so the next open
+      // meets the card then rather than up to a day later.
+      ...signalExpiry(incompletePulls, nowMs, intakeFloorCrossingMs(result.input, signalDetectionConfig(engineFlags))),
     })
     if (insertError) throw new Error(`ai_signals write failed: ${insertError.message}`)
 

@@ -1707,7 +1707,8 @@ Deno.test('detectIntakeDecline — B-213: lastFullMealIso is null when no meal w
   ]
   const findings = detectIntakeDecline(input({ pet: cat, mealEvents }))
   assert.equal(findings.length, 1)
-  assert.equal(findings[0].trigger, 'consecutive_low')
+  // CUL-2394: days past her last "most", the not-eating floor is the card.
+  assert.equal(findings[0].trigger, 'sustained_refusal')
   assert.equal(findings[0].lastFullMealIso, null)
 })
 
@@ -1738,7 +1739,9 @@ Deno.test('detectIntakeDecline — a CAT fires on a SINGLE below-baseline day (4
     ratedMeal(22, 'all'),
     ratedMeal(24, 'all'),
     ratedMeal(26, 'all'),
-    ratedMeal(30, 'refused'), // ONE recent low day, nothing logged day 29
+    // Eaten well 22 hours ago: at 24 the not-eating floor (CUL-2394) replaces this card.
+    ratedMeal(29, 'all', { occurredAt: at(29, 14) }),
+    ratedMeal(30, 'refused'), // ONE recent low day
   ]
   const findings = detectIntakeDecline(input({ pet: cat, mealEvents }))
   assert.equal(findings.length, 1, 'a cat should not have to wait for a second low day')
@@ -1842,7 +1845,12 @@ Deno.test('detectIntakeDecline — thin coverage stays SILENT, not a false flag'
   // A steep drop, but only 3 rated meals — below the coverage floor. Silence is
   // not an all-clear; the composition layer renders the building state.
   const mealEvents = [ratedMeal(28, 'all'), ratedMeal(29, 'all'), ratedMeal(30, 'refused')]
-  assert.deepEqual(detectIntakeDecline(input({ pet: cat, mealEvents })), [])
+  assert.deepEqual(detectIntakeDecline(input({ pet: dog, mealEvents })), [])
+  // A cat too, while her last good meal is inside 24 hours (day 29 at 14:00, now day 30 at noon).
+  const recent = [ratedMeal(28, 'all'), ratedMeal(29, 'all', { occurredAt: at(29, 14) }), ratedMeal(30, 'refused')]
+  assert.deepEqual(detectIntakeDecline(input({ pet: cat, mealEvents: recent })), [])
+  // Past it, one refusal is a call today whatever the coverage (CUL-2394, the once-a-day cat).
+  assert.deepEqual(detectIntakeDecline(input({ pet: cat, mealEvents })).map((f) => f.trigger), ['sustained_refusal'])
 })
 
 Deno.test('detectIntakeDecline — a logging gap is not read as a decline', () => {

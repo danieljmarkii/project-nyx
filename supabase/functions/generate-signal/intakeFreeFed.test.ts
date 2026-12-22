@@ -107,7 +107,8 @@ Deno.test('CUL-1086 by date — refusals logged BEFORE the owner leaves that foo
   meals.push(meal(10, 7, KIBBLE, 'refused'), meal(10, 9, KIBBLE, 'refused'), meal(10, 11, KIBBLE, 'refused'))
 
   const leftDown = detectIntakeDecline(input('cat', meals, [bowl('2026-07-10T14:00:00.000Z')]))
-  assert.deepEqual(leftDown.map((f) => f.trigger).sort(), ['consecutive_low', 'refused_normal_food'])
+  // CUL-2394: 36 hours past her last good meal, the not-eating floor is the card for the refusals.
+  assert.deepEqual(leftDown.map((f) => f.trigger).sort(), ['refused_normal_food', 'sustained_refusal'])
 
   // By food (every rating of a food free-fed today) the same record went silent. A bowl written
   // before the first refusal is that rule's reach: it takes the refusals, as it should.
@@ -151,7 +152,8 @@ Deno.test('CUL-1086 by instant — refusals after the bowl comes up count, the b
   meals.push(meal(10, 8, KIBBLE, 'refused'), meal(10, 18, KIBBLE, 'refused'))
   const upToday = bowl('2026-07-01T00:00:00.000Z', '2026-07-10T07:00:00.000Z')
   const out = detectIntakeDecline(input('cat', meals, [upToday]))
-  assert.deepEqual(out.map((f) => f.trigger), ['consecutive_low'])
+  assert.deepEqual(out.map((f) => f.trigger), ['sustained_refusal'])
+  assert.equal(out[0].sustainedRefusal?.meals, 2, 'both refusals after the bowl came up count')
 
   // Round 3 probes A–C: low BOWL ratings from before the take-up never enter the baseline, and a
   // "some" day after it is a concern day like any other. The bowl's picks on Jul 8–9 must not
@@ -186,7 +188,7 @@ Deno.test('CUL-1086 — a bowl ended before migration 076 (no ended_at) counts e
   for (let d = 4; d <= 9; d++) meals.push(meal(d, 8, WET, 'all'))
   meals.push(meal(10, 8, KIBBLE, 'refused'))
   const legacy = bowl('2026-07-01T00:00:00.000Z', null, '2026-07-10')
-  assert.deepEqual(detectIntakeDecline(input('cat', meals, [legacy])).map((f) => f.trigger), ['consecutive_low'])
+  assert.deepEqual(detectIntakeDecline(input('cat', meals, [legacy])).map((f) => f.trigger), ['sustained_refusal'])
 })
 
 Deno.test('CUL-1086 — rate_meals counts the floor the detector counts, and never asks to rate a free-fed bowl', () => {

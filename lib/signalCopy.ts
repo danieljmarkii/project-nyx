@@ -1206,8 +1206,10 @@ export function evidenceText(
     // The floor's whole claim: the counts, what is counted, and why there is no comparison. A
     // free-fed bowl and an unrated meal are not counted; neither is said to be eaten.
     const r = sustainedRefusalOf(finding);
+    // A window that opens at a meal eaten well has a recent normal, so it never says there is none.
+    const noNormal = r?.opensAtGoodMeal === true ? '' : ", so there's no recent normal to compare with";
     return r
-      ? `${sustainedRefusalSentence(r, petName, finding.species)} Only meals you watched and rated are counted, and none in that time was rated "ate most" or better, so there's no recent normal to compare with.${i5Tail}`
+      ? `${sustainedRefusalSentence(r, petName, finding.species)} Only meals you watched and rated are counted, and none in that time was rated "ate most" or better${noNormal}.${i5Tail}`
       : `${petName} hasn't eaten well at any meal you watched and rated lately${sustainedRefusalAsk(finding.species)}${i5Tail}`;
   }
   if (finding.trigger === 'refused_then_vomited') {
@@ -2114,8 +2116,8 @@ function allRefusedSample(days: number, compared: number): string {
 /** The window, the mirror of phrasing.ts `sustainedRefusalSpan`. */
 function sustainedRefusalSpan(r: SustainedRefusalFacts): string {
   return r.anchoredToLastRating && r.endLocalDay
-    ? `the ${r.windowHours} hours to ${shortDateUTC(r.endLocalDay)}`
-    : `the last ${r.windowHours} hours`;
+    ? `the ${count(r.windowHours, 'hour', 'hours')} to ${shortDateUTC(r.endLocalDay)}`
+    : `the last ${count(r.windowHours, 'hour', 'hours')}`;
 }
 
 /** The counts, the mirror of phrasing.ts `sustainedRefusalCounts`. */
@@ -2126,7 +2128,7 @@ function sustainedRefusalCounts(r: SustainedRefusalFacts): string {
     r.picked > 0 ? `${r.picked} picked at` : null,
     some > 0 ? `${some} ate some` : null,
   ].filter((p): p is string => p !== null);
-  return `${r.meals} meals on ${r.days} days (${parts.join(', ')})`;
+  return `${r.meals} meal${r.meals === 1 ? '' : 's'} on ${r.days} day${r.days === 1 ? '' : 's'} (${parts.join(', ')})`;
 }
 
 /** The sustained-refusal card's ask, with its lead-in: the floor for every species but a dog (the

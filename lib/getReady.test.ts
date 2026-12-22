@@ -165,11 +165,16 @@ function baseline(chicken: { id: string; label: string | null } = CHICKEN): Anal
   ]).flat();
 }
 
-function detect(meals: AnalyticsMeal[], nowMs: number): IntakeDeclineFlag[] {
+function detect(meals: AnalyticsMeal[], nowMs: number, ateWellYesterday = true): IntakeDeclineFlag[] {
+  // A third food eaten well 23 hours before each read: a day past her last good meal the not-eating
+  // floor (CUL-2394) replaces the eating-less card these fixtures are about.
+  const ateWell: AnalyticsMeal = {
+    ms: nowMs - 23 * HOUR, foodItemId: 'f-rabbit', foodLabel: 'Rabbit Stew', foodType: 'meal', primaryProtein: null, intakeRating: 'all',
+  };
   const result = detectIntakeDecline({
     species: 'cat',
     nowMs,
-    meals,
+    meals: ateWellYesterday ? [...meals, ateWell] : meals,
     freeFedSpans: [],
   });
   return result.status === 'watch' ? result.flags : [];
@@ -1777,11 +1782,12 @@ describe('getReadyIntakeDeclines — every pet, never fewer rows', () => {
 });
 
 describe('CUL-2965 — the device row asks for the call when its own check meets the floor', () => {
-  // A cat that picked at both meals today after a baseline of good ones, judged at noon: the
+  // A cat that picked at her one meal today after a baseline of good ones, judged at noon (a second
+  // picked meal would be the not-eating floor's, CUL-2394): the
   // device's check says no meal rated Most or All in the 24 hours (the premise, asserted).
-  const record = () => [...baseline(), meal(0, 8, SALMON, 'picked'), meal(0, 10, SALMON, 'picked')];
+  const record = () => [...baseline(), meal(0, 10, SALMON, 'picked')];
   const floored = () => {
-    const flags = detect(record(), DETECT_NOW);
+    const flags = detect(record(), DETECT_NOW, false);
     expect(flags.map((f) => [f.trigger, f.noGoodMeal24h])).toEqual([['consecutive_low', true]]);
     return { flags, declines: visitIntakeDeclines(flags, 'cat', 'Mochi') };
   };

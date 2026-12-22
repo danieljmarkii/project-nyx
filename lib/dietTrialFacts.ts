@@ -1136,7 +1136,7 @@ export function declineHeadline(flag: IntakeDeclineFlag, petName: string): strin
     // The floor: what the owner rated, never "less than usual" (there is no usual to fall from).
     const r = flag.sustainedRefusal;
     return r
-      ? `${petName} hasn't eaten well at any meal you watched and rated in the ${r.windowHours} hours to ${r.anchoredToLastRating ? 'your last rating' : 'now'}: ${r.meals} meals on ${r.days} days.`
+      ? `${petName} hasn't eaten well at any meal you watched and rated in the ${r.windowHours} hour${r.windowHours === 1 ? '' : 's'} to ${r.anchoredToLastRating ? 'your last rating' : 'now'}: ${r.meals} meal${r.meals === 1 ? '' : 's'} on ${r.days} day${r.days === 1 ? '' : 's'}.`
       : `${petName} hasn't eaten well at any meal you watched and rated lately.`;
   }
   if (flag.trigger === 'refused_normal_food') {

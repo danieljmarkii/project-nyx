@@ -59,6 +59,14 @@ describe('the sustained-refusal card on the phone', () => {
     expect(stripNameLine(f)).toBe('No meal eaten well');
   });
 
+  it('CUL-2394: a window that opens at a good meal never says there is no normal, and one meal reads in the singular', () => {
+    const one = card({ ...FACTS, meals: 1, refused: 1, picked: 0, days: 1, windowHours: 26, opensAtGoodMeal: true });
+    expect(evidenceText(one, 'Miso')).toBe(
+      'Miso hasn\'t eaten well at any meal you watched and rated in the last 26 hours: 1 meal on 1 day (1 refused) — call your vet today. Only meals you watched and rated are counted, and none in that time was rated "ate most" or better.',
+    );
+    expect(evidenceText(card(FACTS), 'Miso')).toMatch(/so there's no recent normal to compare with\.$/);
+  });
+
   it('a malformed cache reads as absent, and the card still escalates', () => {
     const broken = card({ ...FACTS, meals: Number.NaN });
     expect(sustainedRefusalOf(broken)).toBeNull();
@@ -85,7 +93,7 @@ describe('the phone twin of the floor', () => {
     expect(res.status).toBe('watch');
     if (res.status !== 'watch') return;
     expect(res.flags[0].trigger).toBe('sustained_refusal');
-    expect(declineHeadline(res.flags[0], 'Miso')).toBe("Miso hasn't eaten well at any meal you watched and rated in the 72 hours to now: 3 meals on 2 days.");
+    expect(declineHeadline(res.flags[0], 'Miso')).toBe("Miso hasn't eaten well at any meal you watched and rated in the 30 hours to now: 3 meals on 2 days.");
   });
 
   it('adversarial pass 2: a pre-076 take-up day\'s bowl "ate it all" does not stand the floor down', () => {
@@ -124,8 +132,9 @@ describe('the phone twin of the floor', () => {
 
   it('CUL-2406 instance 2: a free-fed mix rated "ate it all" does not clear the floor on the phone', () => {
     const meals = [m(2, 'refused'), m(20, 'refused'), m(30, 'refused'), m(44, 'refused')];
+    // 23 hours back, inside a cat's 24, so only the bowl rule decides.
     const comp = (foodItemId: string) => ({ foodItemId, foodLabel: foodItemId, foodType: 'meal', primaryProtein: null, proteins: [] });
-    meals.push({ ...m(25, 'all'), foodItemId: null, bowl: { status: 'mix', compositionKey: 'kibble+f1', components: [comp('kibble'), comp('f1')] } });
+    meals.push({ ...m(23, 'all'), foodItemId: null, bowl: { status: 'mix', compositionKey: 'kibble+f1', components: [comp('kibble'), comp('f1')] } });
     const spans = parseFreeFedIntakeSpans([
       { foodItemId: 'kibble', createdAt: '2026-07-01T00:00:00.000Z', activeFrom: '2026-07-01', activeUntil: null, endedAt: null },
     ]);

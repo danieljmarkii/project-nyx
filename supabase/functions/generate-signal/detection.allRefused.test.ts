@@ -44,6 +44,8 @@ function input(species: Species, mealEvents: MealEvent[]): DetectionInput {
 /** A week of the usual food eaten well (days 2..8 back), then today on a food with no history. */
 function record(species: Species, today: IntakeRating[], todayDays = 1): MealEvent[] {
   const meals: MealEvent[] = []
+  // A cat's last good meal sits 23 hours back: at 24 the not-eating floor (CUL-2394) replaces the card.
+  if (todayDays === 1) meals.push(meal(23, 'all', USUAL))
   for (let d = 1 + todayDays; d <= 8; d++) meals.push(meal(d * 24 + 6, 'all', USUAL), meal(d * 24 - 4, 'all', USUAL))
   for (let d = 0; d < todayDays; d++) today.forEach((r, i) => meals.push(meal(d * 24 + 2 + i * 3, r, NEW)))
   return meals
@@ -59,7 +61,7 @@ Deno.test('CUL-2424: the cat that refused every meal today on a new food is mark
   const out = detectIntakeDecline(input('cat', record('cat', ['refused', 'refused'])))
   // The case the issue names: no refusal of a normally-eaten food (the food is new), no floor.
   assert.ok(!out.some((f) => f.trigger === 'refused_normal_food'), 'the new food has no history to refuse')
-  assert.ok(!out.some((f) => f.trigger === 'sustained_refusal'), 'one day is under the floor')
+  assert.ok(!out.some((f) => f.trigger === 'sustained_refusal'), '23 hours from a good meal is under the floor')
   const low = lowOf(out)
   assert.equal(low.recentScore, intakeScore('refused'))
   assert.equal(low.allRefused, true)

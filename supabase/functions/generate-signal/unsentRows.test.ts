@@ -11,7 +11,7 @@ import { blankComments } from '../_shared/sourceScan.testutil.ts'
 import { EMPTY_CARE_RECORD } from './careState.ts'
 import { runSignalPipeline, templatePayload } from './pipeline.ts'
 import { SIGNAL_PIPELINE_CORPUS } from '../_shared/engineCorpus/signalPipeline.corpus.ts'
-import { incompleteReadExpiry, REFUSED_ROWS_PULL, UNSENT_ROWS_PULL, withUnsentRows } from './index.ts'
+import { incompleteReadExpiry, signalExpiry, REFUSED_ROWS_PULL, UNSENT_ROWS_PULL, withUnsentRows } from './index.ts'
 
 const HOUR_MS = 60 * 60 * 1000
 const NOW_MS = Date.parse('2026-10-16T12:00:00.000Z')
@@ -106,5 +106,14 @@ Deno.test('Q14 — the handler passes the body flag into the pull list and the l
   assertEquals(/,\s*unsentRows,\s*refusedRows,?\s*$/.test(m![1]), true, `the flags are its second and third arguments: ${m![1]}`)
   assertEquals(/unsentRows = body\.unsentRows/.test(handler), true, 'the flag is read off the body')
   assertEquals(/refusedRows = body\.refusedRows/.test(handler), true, 'the refused flag is read off the body')
-  assertEquals(/\.\.\.incompleteReadExpiry\(incompletePulls, nowMs\)/.test(handler), true, 'the insert spreads the expiry')
+  assertEquals(/\.\.\.signalExpiry\(incompletePulls, nowMs, intakeFloorCrossingMs\(result\.input, signalDetectionConfig\(engineFlags\)\)\)/.test(handler), true, 'the insert spreads the expiry')
+})
+
+Deno.test('CUL-2394: the row ends when a cat\'s not-eating floor starts to hold, or in an hour over an incomplete read, whichever is first', () => {
+  const at = (ms: number) => ({ expires_at: new Date(ms).toISOString() })
+  assertEquals(signalExpiry([], NOW_MS, null), {}, 'neither: the column default')
+  assertEquals(signalExpiry([], NOW_MS, NOW_MS + 5 * HOUR_MS), at(NOW_MS + 5 * HOUR_MS))
+  assertEquals(signalExpiry(['meals'], NOW_MS, NOW_MS + 5 * HOUR_MS), at(NOW_MS + HOUR_MS))
+  assertEquals(signalExpiry(['meals'], NOW_MS, NOW_MS + HOUR_MS / 2), at(NOW_MS + HOUR_MS / 2))
+  assertEquals(signalExpiry(['meals'], NOW_MS, null), incompleteReadExpiry(['meals'], NOW_MS))
 })

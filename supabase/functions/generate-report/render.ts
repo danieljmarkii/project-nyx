@@ -3023,9 +3023,9 @@ export function safetyFlagRow(
           : ''
       const appendixBit =
         snap.provenance.intakeLog.length > 0 ? ` Meal-by-meal detail ${ptr.mealsDetailIn}.` : ''
-      // The sustained-refusal floor (the stopgap for a record with no good meals): no baseline was
-      // read, so the row states the counts and says why no comparison is offered, never "below
-      // baseline". The counts are the engine's, over the window it names.
+      // The sustained-refusal floor: no baseline was read, so the row states the counts, never "below
+      // baseline", and says there is none to compare against only when the window does not open at a
+      // meal eaten well (CUL-2394). The counts are the engine's, over the window it names.
       const sr = f.trigger === 'sustained_refusal' ? f.sustainedRefusal : null
       // CUL-2589 (PM ruling (1) on CUL-2424, 2026-11-05): a run where every recent rated meal was
       // refused is said as refusal, never "reduced intake" or "below baseline", which read as a pet
@@ -3040,7 +3040,9 @@ export function safetyFlagRow(
             (sr.some ?? 0) > 0 ? `${num(sr.some ?? 0)} ate some` : null,
           ]
             .filter((p): p is string => p !== null)
-            .join(', ')}) on ${num(sr.days)} day${sr.days === 1 ? '' : 's'}. None was rated &ldquo;ate most&rdquo; or better, so there is no recent baseline to compare against; the flag is raised on these ratings alone.${
+            .join(', ')}) on ${num(sr.days)} day${sr.days === 1 ? '' : 's'}. None was rated &ldquo;ate most&rdquo; or better${
+            sr.opensAtGoodMeal === true ? '' : ', so there is no recent baseline to compare against'
+          }; the flag is raised on these ratings alone.${
             sr.anchoredToLastRating ? ' The window ends at the last rated meal; no watched meal has been rated since.' : ''
           }`
         : f.trigger === 'refused_normal_food'
