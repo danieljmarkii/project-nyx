@@ -1931,7 +1931,7 @@ Deno.test('pipeline CUL-2812 — over a stored call for another reason the blood
     vision: () => BLOODY, aiReadError: (n) => n === 2,
   })
   await run(w)
-  assertStrictEquals(w.row?.read_text, 'VISUAL:Mochi:blood CONTEXTUAL:Mochi:stored_flag')
+  assertStrictEquals(w.row?.read_text, 'STORED CTX VISUAL:Mochi:blood')
   assertEquals(w.row?.visual_flags, ['blood'])
   assertEquals(w.row?.contextual_flags, ['stored_flag'])
   assertStrictEquals(w.row?.status, 'completed')
@@ -3158,8 +3158,8 @@ Deno.test('pipeline CUL-3210 — equal rank, a new reason, every write failing b
   await run(w)
   assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
   assertEquals(w.row?.visual_flags, ['blood'])
-  // This run's copy (the hook's) cannot name a photo finding beside a flag, so the blood is said first.
-  assertStrictEquals(w.row?.read_text, 'VISUAL:Mochi:blood CONTEXTUAL:Mochi:stored_flag,ctx_flag')
+  // The stored sentence is kept, and the new reason's own follows it.
+  assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY CONTEXTUAL:Mochi:ctx_flag')
   assertStrictEquals(w.row?.tier, 'call_today')
   assertStrictEquals(w.row?.recommendation, 'worth_a_call')
   assertStrictEquals(w.row?.status, 'completed')
@@ -3175,7 +3175,7 @@ Deno.test('pipeline CUL-3210 — a stored call now takes the new reason and stay
   await run(w)
   assertStrictEquals(w.row?.tier, 'call_now')
   assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
-  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:blood')
+  assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY CONTEXTUAL:Mochi:ctx_flag')
   assertEquals(w.writes.map((x) => 'tier' in x.values), [false])
 })
 
@@ -3195,9 +3195,9 @@ Deno.test('pipeline CUL-3210 — blood read this run joins a stored call for ano
     ...CALL_TODAY_RUN, contextFlags: [], vision: () => BLOODY, aiWriteError: (n) => n === 1,
   })
   await run(w)
-  assertEquals(w.row?.visual_flags, ['blood', 'suspected_foreign_material'])
+  assertEquals(w.row?.visual_flags, ['suspected_foreign_material', 'blood'])
   assertEquals(w.row?.contextual_flags, ['stored_flag'])
-  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag:blood,suspected_foreign_material')
+  assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY VISUAL:Mochi:blood')
   assertStrictEquals(w.row?.blood_col, 'yes')
   assertStrictEquals(w.row?.foreign_col, 'yes')
 })
@@ -3225,7 +3225,7 @@ Deno.test('pipeline CUL-3210 — an owner-edited row keeps its fields, and the b
   })
   await run(w)
   assertEquals(w.row?.visual_flags, ['blood'])
-  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag:blood')
+  assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY VISUAL:Mochi:blood')
   assertEquals([w.row?.blood_col, w.row?.colour, w.row?.edited_at], ['no', 'brown', EDITED_AT])
   assertEquals(structuredKeysWritten(w), [])
 })
@@ -3259,7 +3259,7 @@ Deno.test('pipeline CUL-3210 — new blood on a row whose owner cleared an earli
     ...CALL_TODAY_RUN, contextFlags: [], vision: () => BLOODY, aiWriteError: (n) => n === 1,
   })
   await run(w)
-  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag:blood')
+  assertStrictEquals(w.row?.read_text, 'NO BLOOD SAID VISUAL:Mochi:blood')
   assertStrictEquals(w.row?.blood_col, 'no')
 })
 
@@ -3272,18 +3272,16 @@ Deno.test('pipeline CUL-3210 — the model\'s own call with no flag joins a stor
     await run(w)
     // Nothing the row held is erased, and the photo's own call is said beside it.
     assertEquals([w.row?.visual_flags, w.row?.contextual_flags], [visual, ['stored_flag']])
-    assertStrictEquals(w.row?.read_text, visual.length === 0
-      ? 'PHOTO_CTX:Mochi:stored_flag:'
-      : 'PHOTO_CTX:Mochi:stored_flag:suspected_foreign_material VISUAL:Mochi:')
+    assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY VISUAL:Mochi:')
   }
 })
 
-Deno.test('pipeline CUL-3210 — a run that sees no photo still says the stored photo finding beside its new reason', async () => {
+Deno.test('pipeline CUL-3210 — a run that sees no photo keeps the stored sentence beside its new reason', async () => {
   // The photo was removed, or the read of the event's attachments failed.
   const w = makeWorld({ row: { ...STORED_CALL_TODAY }, ...CALL_TODAY_RUN, noPhoto: true, aiWriteError: (n) => n <= 1 })
   await run(w)
   assertEquals(w.row?.contextual_flags, ['stored_flag', 'ctx_flag'])
-  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag,ctx_flag:blood')
+  assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY CONTEXTUAL:Mochi:ctx_flag')
 })
 
 Deno.test('pipeline CUL-3210 — with the tier key off the stamps that say how to read the stored tier stay', async () => {
@@ -3304,5 +3302,34 @@ Deno.test('pipeline CUL-3210 — blood the owner marked, which the row\'s words 
   })
   await run(w)
   assertEquals(w.row?.visual_flags, ['blood'])
-  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag:blood')
+  assertStrictEquals(w.row?.read_text, 'OLD CALL TODAY VISUAL:Mochi:blood')
+})
+
+Deno.test('pipeline CUL-3210 — the same failure again writes the note only: nothing is said twice and an owner\'s hide stands', async () => {
+  const runs: Array<Partial<World> & Pick<World, 'vision'>> = [
+    { ...CALL_TODAY_RUN },
+    { ...CALL_TODAY_RUN, contextFlags: [], vision: () => MODEL_ONLY },
+    // Edited and its blood cleared: the finding stays "new" to the columns, never to the words.
+    { ...CALL_TODAY_RUN, contextFlags: [], vision: () => BLOODY },
+  ]
+  for (const again of runs) {
+    const edited = again.vision !== overloaded ? { edited_at: EDITED_AT, blood_col: 'no' } : {}
+    const w = makeWorld({ row: { ...STORED_CALL_TODAY, ...edited }, ...again, aiWriteError: (n) => again.vision !== overloaded && n === 1 })
+    await run(w)
+    const said = w.row?.read_text
+    assertStrictEquals(String(said).startsWith('OLD CALL TODAY '), true)
+    Object.assign(w.row!, { dismissed_at: '2026-09-26T10:00:00Z' })
+    w.aiWriteAttempts = 0
+    w.writes = []
+    await run(w)
+    assertStrictEquals(w.row?.read_text, said)
+    assertStrictEquals(w.row?.dismissed_at, '2026-09-26T10:00:00Z')
+    assertEquals(w.writes.map((x) => Object.keys(x.values).sort()), [['error', 'may_wait']])
+  }
+})
+
+Deno.test('pipeline CUL-3210 — a stored call with no words of its own has its reasons said from the row, then the new one', async () => {
+  const w = makeWorld({ row: { ...STORED_CALL_TODAY, read_text: null }, ...CALL_TODAY_RUN })
+  await run(w)
+  assertStrictEquals(w.row?.read_text, 'PHOTO_CTX:Mochi:stored_flag:blood CONTEXTUAL:Mochi:ctx_flag')
 })

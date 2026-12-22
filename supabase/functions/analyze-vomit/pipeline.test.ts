@@ -549,7 +549,7 @@ Deno.test('pipeline plant · CUL-3210: a re-read that finds plant and fails to s
   assertStrictEquals(row.status, 'completed')
 })
 
-Deno.test('pipeline · CUL-3210: the words of a failed re-read name every reason on the row, each in its own shipped sentence', async () => {
+Deno.test('pipeline · CUL-3210: a failed re-read keeps the stored sentence whole and adds the new reason\'s own shipped sentence', async () => {
   const world = (row: Row, others: World['others'], vision = CLEAN): World => ({
     species: 'cat', vomitMs: Date.now() - 1 * H, en0: false, writes: 0, failWrites: 1, vision,
     others: [{ event_type: 'meal', occurred_at: iso(Date.now() - 3 * H), rating: 'all' }, ...others],
@@ -557,11 +557,18 @@ Deno.test('pipeline · CUL-3210: the words of a failed re-read name every reason
   })
   const repeat = buildContextualReadText('Nyx', ['repeated_vomiting'])
   const lethargy = buildContextualReadText('Nyx', ['concurrent_lethargy'])
-  // The template names one lead reason, so low energy beside repeated vomiting went unsaid.
+  // A template over both names one lead reason, so low energy would have gone unsaid.
   const two = await read(world({ read_text: repeat, contextual_flags: ['repeated_vomiting'] }, [{ event_type: 'lethargy', occurred_at: iso(Date.now() - 1.5 * H) }]), 500)
   assertEquals(two.contextual_flags, ['repeated_vomiting', 'concurrent_lethargy'])
   assertStrictEquals(two.read_text, `${repeat} ${lethargy}`)
-  // A call the model made from the photo: flag-off, the contextual template dropped the photo.
-  const model = await read(world({ read_text: 'Bright green pellets. Call your vet today.' }, [{ event_type: 'lethargy', occurred_at: iso(Date.now() - 1.5 * H) }]), 500)
-  assertStrictEquals(model.read_text, `I can see something worth a closer look in this photo. That's worth a call to your vet about Nyx. ${lethargy}`)
+  // What no flag or column can give back (adversarial pass 2), edited or not: a call the model made
+  // itself, and blood found after the owner corrected only the colour.
+  const blood = "I can see what looks like blood in this photo. That's worth a call to your vet today."
+  for (const edited_at of [null, '2026-01-01T00:00:00Z']) {
+    for (const [read_text, visual_flags] of [['Bright green pellets. Call your vet today.', []], [blood, ['blood']]] as const) {
+      const row = await read(world({ read_text, visual_flags, edited_at, blood_present: 'none_visible', colour: 'brown' }, [{ event_type: 'lethargy', occurred_at: iso(Date.now() - 1.5 * H) }]), 500)
+      assertStrictEquals(row.read_text, `${read_text} ${lethargy}`)
+      assertEquals(row.visual_flags, visual_flags)
+    }
+  }
 })
