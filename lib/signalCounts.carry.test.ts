@@ -12,7 +12,7 @@ import { buildSignalScreenModel, type SignalScreenEpisode, type SignalScreenInpu
 import type { CachedFinding, ReflectionFinding, SymptomChronicityFinding, SymptomWorseningFinding } from './signal';
 import { signalHomeLine, signalHomeLineFromScreen, type SignalHomeLine } from './signalHomeLine';
 import { screenMaskingOf } from './screenMasking';
-import { phoneScript } from './signalCopy';
+import { chronicityWeeks, phoneScript } from './signalCopy';
 import { dayKeyFromIndex, localDayIndexOf } from './utils';
 
 const idx = (key: string): number => {
@@ -306,7 +306,10 @@ describe('PROPERTY: a bout that ran on is counted or said, and nothing reads bel
               const look = onsetsIn(-55, 0);
               const weeks = new Set(look.map((e) => Math.floor((idx(TODAY) - idx(e.dayKey)) / 7))).size;
               const newest = look.length ? Math.min(...look.map((e) => idx(TODAY) - idx(e.dayKey))) : 0;
-              return chronicity({ activeWeeks: Math.max(1, weeks + nudge()), episodeCount: Math.max(1, look.length + nudge()), daysSinceLastEpisode: Math.max(0, newest + nudge()) });
+              const activeWeeks = Math.max(1, weeks + nudge());
+              // The sentence's count is never below the floor's; a third of cards predate it.
+              const episodeWeeks = rnd() < 0.33 ? undefined : activeWeeks + Math.floor(rnd() * 3);
+              return chronicity({ activeWeeks, episodeWeeks, episodeCount: Math.max(1, look.length + nudge()), daysSinceLastEpisode: Math.max(0, newest + nudge()) });
             })()
           : pick < 0.8
             ? (() => {
@@ -330,7 +333,7 @@ describe('PROPERTY: a bout that ran on is counted or said, and nothing reads bel
 
       // Nothing states a number below the engine's for the same claim.
       if (f.type === 'symptom_chronicity') {
-        expect(c.activeWeeks).toBeGreaterThanOrEqual(f.activeWeeks);
+        expect(c.activeWeeks).toBeGreaterThanOrEqual(chronicityWeeks(f));
         expect(c.lookbackEpisodes).toBeGreaterThanOrEqual(f.episodeCount);
       } else {
         expect(c.recent.episodes).toBeGreaterThanOrEqual(f.currentCount);

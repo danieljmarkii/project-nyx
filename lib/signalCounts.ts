@@ -8,6 +8,8 @@
 // last 8 weeks" is the count of non-empty bars among the last eight, "6 episodes in the last 7
 // days" is the last bar. The sentence and its chart agree by construction, and the property
 // test in `signalCounts.test.ts` says so over engine-shaped records in every zone CI runs.
+// ONE EXCEPTION (PM, 2026-12-21, CUL-3200): where the engine's week count is above the filled
+// bars, the higher one is said (`statedCounts`).
 //
 // WHAT THE ENGINE STILL OWNS. Whether a finding exists, its rank, its class and its tier (the
 // ask). A local count can therefore sit under a card that fired on yesterday's numbers — a
@@ -32,7 +34,7 @@
 import type { WeeklyBucketsModel } from './chartModels';
 import { DEFAULT_MEAL_TIMING_CONFIG } from './mealTiming';
 import type { SignalFinding, SymptomChronicityFinding, SymptomWorseningFinding, ReflectionFinding } from './signal';
-import { symptomWord } from './signalCopy';
+import { chronicityWeeks, symptomWord } from './signalCopy';
 import { formatCalendarDate, formatTime, localDayIndexOf, toLocalDayKey } from './utils';
 
 /** The finding types whose title and sentence the screen composes from its own counts. */
@@ -194,7 +196,10 @@ export function countsMayCompose(
       // otherwise print "the most recent 20 days ago" under a course that is still going.
       const freshEnough =
         c.daysSinceLast != null && c.daysSinceLast <= finding.daysSinceLastEpisode + Math.max(0, Math.floor(context.elapsedDays));
-      return c.activeWeeks >= finding.activeWeeks && c.lookbackEpisodes >= finding.episodeCount && c.lookbackEpisodes > 0 && freshEnough;
+      // Weeks alone never refuse (CUL-3200): `statedCounts` lifts them to the number the engine's
+      // sentence says. Refusing dropped the phone's newer episodes with them ("9 days ago" over a
+      // vomit logged today). Only a count that cannot be said of the drawn weeks still refuses.
+      return chronicityWeeks(finding) <= c.lookbackWeeks && c.lookbackEpisodes >= finding.episodeCount && c.lookbackEpisodes > 0 && freshEnough;
     }
     case 'symptom_worsening':
       return c.recent.episodes >= finding.currentCount && c.recent.days >= finding.currentDays && c.recent.episodes > 0;
@@ -203,6 +208,23 @@ export function countsMayCompose(
       // ask; drawn in the insight register it would read a tripled count as a calm note.
       return c.recent.episodes >= finding.currentCount && (c.prior == null || c.recent.episodes <= c.prior.episodes);
   }
+}
+
+/**
+ * The counts a composed screen STATES: the bars' own, with a chronicity's weeks lifted to the
+ * engine's where the bars hold fewer (PM ruling (a), 2026-12-21, CUL-3200). The engine reads
+ * three week grids and takes the largest, so it can say 7 over 6 filled bars; the title then
+ * does too, rather than reading softer than the sentence the card fired with.
+ *
+ * A lifted week may be the very one a bout ran into, so each lift takes one off the carried
+ * weeks: the two together never claim more weeks than the larger reading supports ("8 of the
+ * last 8 weeks … also ran into another" cannot be said), and never fewer than the bars show.
+ */
+export function statedCounts(finding: CountedFinding, c: SignalCounts): SignalCounts {
+  if (finding.type !== 'symptom_chronicity') return c;
+  const lift = Math.max(0, chronicityWeeks(finding) - c.activeWeeks);
+  if (lift === 0) return c;
+  return { ...c, activeWeeks: c.activeWeeks + lift, carriedWeeks: Math.max(0, c.carriedWeeks - lift) };
 }
 
 /** The first day any window the composed sentence names begins on: the lookback for
@@ -232,6 +254,8 @@ export function countedScriptFinding(finding: CountedFinding, c: SignalCounts): 
         ...finding,
         episodeCount: c.lookbackEpisodes,
         activeWeeks: c.activeWeeks,
+        // Cleared, or the script would say the engine's weeks under a title counting the bars.
+        episodeWeeks: undefined,
         windowDays: c.lookbackWeeks * 7,
         // The script's "Most recent" is the newest day holding a row (CUL-1956, the adversarial
         // pass): read aloud to a vet, a bout that began yesterday and is still logged today is

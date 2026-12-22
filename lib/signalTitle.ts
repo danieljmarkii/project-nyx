@@ -23,7 +23,7 @@
 // the opposite of plain); it is the Home row's second line and the sentence's.
 
 import type { SignalFinding } from './signal';
-import { incidentFlagPhrase, isCallOnlyFinding, localHourBand, stripNameLine, symptomWord } from './signalCopy';
+import { chronicityWeeks, incidentFlagPhrase, isCallOnlyFinding, localHourBand, stripNameLine, symptomWord } from './signalCopy';
 import type { SignalTrialWindow } from './signalWindows';
 import { signalWindowDays } from './signalWindows';
 
@@ -143,8 +143,8 @@ export function hasSignalTitleRule(finding: SignalFinding): boolean {
 export function signalTitle(finding: SignalFinding, trial: SignalTrialWindow | null): string {
   switch (finding.type) {
     case 'symptom_chronicity':
-      // templateChronicity: "across {activeWeeks} of the last {round(windowDays / 7)} weeks".
-      return `${symptomThing(finding.symptomType)} in ${finding.activeWeeks} of the last ${Math.round(finding.windowDays / 7)} weeks`;
+      // templateChronicity: "across {episodeWeeks ?? activeWeeks} of the last {round(windowDays / 7)} weeks".
+      return `${symptomThing(finding.symptomType)} in ${chronicityWeeks(finding)} of the last ${Math.round(finding.windowDays / 7)} weeks`;
     case 'symptom_worsening': {
       // templateWorsening's three tiers, each on the axis its sentence leads with.
       const thing = symptomThing(finding.symptomType);
