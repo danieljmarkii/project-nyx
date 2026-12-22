@@ -53,6 +53,20 @@ const H2: LeadFactPayload = {
   record_edge: [],
 }
 
+/**
+ * Cooper's record as a cat's, with her picked-at meals rated "ate some". A cat a day past her last good
+ * meal with two poor meals, one picked at, raises the not-eating floor instead (CUL-2394); meals only
+ * half eaten keep the "below baseline" row this set's cat items are written against.
+ */
+export function cooperCatInput(): ReturnType<typeof cooperInput> {
+  const ci = cooperInput()
+  return {
+    ...ci,
+    pet: { ...ci.pet, species: 'cat' as const },
+    events: ci.events.map((e) => (e.meal?.intakeRating === 'picked' ? { ...e, meal: { ...e.meal, intakeRating: 'some' as const } } : e)),
+  }
+}
+
 export async function adversarialFixtures(): Promise<Record<string, LeadFactPayload>> {
   const ci = cooperInput()
   return {
@@ -60,7 +74,7 @@ export async function adversarialFixtures(): Promise<Record<string, LeadFactPayl
     'r11': payloadOf(assembleReport(itchingSkinTrial({ jump: false }))),
     'r11-jump': payloadOf(assembleReport(itchingSkinTrial({ jump: true }))),
     'cooper': payloadOf(assembleReport({ ...ci, audience: { kind: 'owner', includeLookNotes: false } })),
-    'cooper-cat': payloadOf(assembleReport({ ...ci, pet: { ...ci.pet, species: 'cat' as const }, audience: { kind: 'owner', includeLookNotes: false } })),
+    'cooper-cat': payloadOf(assembleReport({ ...cooperCatInput(), audience: { kind: 'owner', includeLookNotes: false } })),
     'bakeoff-nyx': await bakeoffNyx(),
     'h2': H2,
     // CUL-2621 option (a), PM 2026-11-07: a real band-empty record, so the third run tests a lead

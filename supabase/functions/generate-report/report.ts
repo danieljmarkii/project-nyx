@@ -93,6 +93,7 @@ import {
   type EmptyStomachTimingFinding,
   type TimingStoryFinding,
   type StapleWashoutDiagnostic,
+  floorAllRefused,
   INTAKE_TRIGGER_RANK,
   intakeCheckCoverage,
   detectIntakeDecline,
@@ -1753,11 +1754,14 @@ export type SafetyFlag =
        */
       sustainedRefusal?: SustainedRefusalFacts | null
       /**
-       * CUL-2424: the engine's refusal fact — on `consecutive_low`, every recent rated meal was
-       * refused. The band row reads it to say "refused", never "reduced intake" (the render half
-       * rides the render.ts queue). Null on a finding that carries no such fact.
+       * CUL-2424: the engine's refusal fact: every recent rated meal (`consecutive_low`) or every
+       * meal the not-eating floor counts (`sustained_refusal`, CUL-2394) was refused. The band row
+       * reads it to say "refused", never "reduced intake". Null where no such fact is carried.
        */
       allRefused?: boolean | null
+      /** CUL-2394: the cat also turned down a food she normally eats. The floor leads the row a day
+       *  past her last good meal, so the food is carried beside it rather than lost. */
+      refusedUsualFood?: { label: string | null; baselineMeals: number } | null
     }
   | {
       /**
@@ -4313,6 +4317,8 @@ export interface DetectionExtract {
   early: EstablishedCorrelation[]
   timing: TimingFinding[]
   intakeDecline: IntakeDeclineFinding | null
+  /** The refusal of a normally-eaten food, when another intake finding leads the row (CUL-2394). */
+  refusedUsualFood: IntakeDeclineFinding | null
   /** EVERY chronic course, not just the longest (R4 both-stated, CUL-676). Was a
    *  singular; a `| null` here quietly discarded the engine's second card, so the
    *  report could print one problem line while the Signal showed two. Mirrors
@@ -4591,6 +4597,7 @@ function runDetection(detInput: DetectionInput, config: DetectionConfig): Detect
   const early: EstablishedCorrelation[] = []
   const timing: TimingFinding[] = []
   let intakeDecline: IntakeDeclineFinding | null = null
+  let refusedUsualFood: IntakeDeclineFinding | null = null
   const chronicity: SymptomChronicityFinding[] = []
   const worsening: SymptomWorseningFinding[] = []
   const burden: SymptomBurdenFinding[] = []
@@ -4620,6 +4627,7 @@ function runDetection(detInput: DetectionInput, config: DetectionConfig): Detect
       }
       case 'intake_decline':
         intakeDecline = reportIntakeOf(intakeDecline, finding as IntakeDeclineFinding)
+        if ((finding as IntakeDeclineFinding).trigger === 'refused_normal_food') refusedUsualFood ??= finding as IntakeDeclineFinding
         break
       case 'symptom_chronicity':
         // Every course, in the engine's rank order — the ranked list is already sorted
@@ -4741,7 +4749,7 @@ function runDetection(detInput: DetectionInput, config: DetectionConfig): Detect
     }
   }
 
-  return { established, early, timing, intakeDecline, chronicity, worsening, burden, weightLoss, otherSafety, stapleProtein }
+  return { established, early, timing, intakeDecline, refusedUsualFood, chronicity, worsening, burden, weightLoss, otherSafety, stapleProtein }
 }
 
 // ── Top-level assembly ────────────────────────────────────────────────────────
@@ -6026,7 +6034,12 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
       lastFullMealIso: f.lastFullMealIso,
       hoursSinceLastFullMeal,
       sustainedRefusal: f.sustainedRefusal ?? null,
-      allRefused: f.allRefused ?? null,
+      // A floor whose every counted meal was refused is a refusal too (CUL-2589, CUL-2394).
+      allRefused: f.sustainedRefusal ? floorAllRefused(f.sustainedRefusal) : (f.allRefused ?? null),
+      refusedUsualFood:
+        f.trigger !== 'refused_normal_food' && detection.refusedUsualFood
+          ? { label: detection.refusedUsualFood.refusedFoodLabel, baselineMeals: detection.refusedUsualFood.ratedMealsConsidered }
+          : null,
     })
   }
   // B-494 — THE REFUSED PRESCRIBED DIET REACHES THE BAND. Ordered immediately after

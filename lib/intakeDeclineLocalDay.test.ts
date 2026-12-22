@@ -10,9 +10,9 @@
 jest.mock('./db', () => ({ getDb: jest.fn() }));
 jest.mock('./feedingArrangements', () => ({ getActiveArrangementsForPet: jest.fn() }));
 
-import { detectIntakeDecline as phoneDetect } from './analytics';
+import { detectIntakeDecline as phoneDetect, detectIntakeDeclineRelative as phoneRelative } from './analytics';
 import type { AnalyticsMeal } from './analytics';
-import { detectIntakeDecline as serverDetect } from '../supabase/functions/generate-signal/detection';
+import { DEFAULT_CONFIG, detectIntakeDecline as serverDetect, type DetectionConfig } from '../supabase/functions/generate-signal/detection';
 import type { IntakeRating, MealEvent, Species } from '../supabase/functions/generate-signal/detection';
 
 interface M {
@@ -24,7 +24,7 @@ interface M {
 const NY = 'America/New_York';
 const LA = 'America/Los_Angeles';
 
-function phoneTriggers(species: Species, meals: M[], nowIso: string, timeZone: string): string[] {
+function phoneTriggers(species: Species, meals: M[], nowIso: string, timeZone: string, detect = phoneDetect): string[] {
   const rows: AnalyticsMeal[] = meals.map((m) => ({
     ms: Date.parse(m.iso),
     foodItemId: m.food ?? 'f1',
@@ -33,11 +33,11 @@ function phoneTriggers(species: Species, meals: M[], nowIso: string, timeZone: s
     primaryProtein: null,
     intakeRating: m.rating,
   }));
-  const res = phoneDetect({ species, nowMs: Date.parse(nowIso), meals: rows, freeFedSpans: [], timeZone });
+  const res = detect({ species, nowMs: Date.parse(nowIso), meals: rows, freeFedSpans: [], timeZone });
   return res.status === 'watch' ? res.flags.map((f) => f.trigger) : [];
 }
 
-function serverTriggers(species: Species, meals: M[], nowIso: string, timezone: string | undefined): string[] {
+function serverTriggers(species: Species, meals: M[], nowIso: string, timezone: string | undefined, config: DetectionConfig = DEFAULT_CONFIG): string[] {
   const mealEvents: MealEvent[] = meals.map((m, i) => ({
     id: `m${i}`,
     occurredAt: new Date(Date.parse(m.iso)).toISOString(),
@@ -54,13 +54,33 @@ function serverTriggers(species: Species, meals: M[], nowIso: string, timezone: 
     feedingArrangements: [],
     now: new Date(Date.parse(nowIso)).toISOString(),
     timezone,
-  }).map((f) => f.trigger);
+  }, config).map((f) => f.trigger);
 }
 
 /** Both real detectors, one verdict: the phone and the server must agree before it is read. */
 function verdict(species: Species, meals: M[], nowIso: string, zone: string): string[] {
   const phone = phoneTriggers(species, meals, nowIso, zone);
   expect(serverTriggers(species, meals, nowIso, zone)).toEqual(phone);
+  return phone;
+}
+
+const RULES = DEFAULT_CONFIG.intakeDecline;
+/** The shipped config with the not-eating floor held off for every species but a dog. */
+const NO_CAT_FLOOR: DetectionConfig = {
+  ...DEFAULT_CONFIG,
+  intakeDecline: { ...RULES, sustainedRefusal: { ...RULES.sustainedRefusal, cat: { ...RULES.sustainedRefusal.cat, minHoursSinceGoodMeal: Infinity } } },
+};
+
+/**
+ * The relative triggers alone, on both real detectors. Since CUL-2394 the floor REPLACES a cat's
+ * day-count card a day past her last good meal, so read through `verdict` these fixtures would pass
+ * with the day-count arm broken. And where that arm speaks, the shipped detectors must hold an
+ * intake card too: the floor may replace it, never silence it.
+ */
+function dayCount(meals: M[], nowIso: string, zone: string): string[] {
+  const phone = phoneTriggers('cat', meals, nowIso, zone, phoneRelative);
+  expect(serverTriggers('cat', meals, nowIso, zone, NO_CAT_FLOOR)).toEqual(phone);
+  if (phone.length > 0) expect(verdict('cat', meals, nowIso, zone)).not.toEqual([]);
   return phone;
 }
 
@@ -91,7 +111,7 @@ describe('CUL-94 — the New York cat keeps its card through the US evening', ()
     `${day(11)}T20:30:00-04:00`, // past UTC midnight: the old card was gone here
     `${day(12)}T06:00:00-04:00`, // the next morning, before breakfast: nothing new is known
   ])('fires at %s', (nowIso) => {
-    expect(verdict('cat', meals, nowIso, NY)).toEqual(['consecutive_low']);
+    expect(dayCount(meals, nowIso, NY)).toEqual(['consecutive_low']);
   });
 
   it('the next rated meal decides: a full breakfast clears it', () => {
@@ -101,11 +121,13 @@ describe('CUL-94 — the New York cat keeps its card through the US evening', ()
 
   it('and a low breakfast keeps it', () => {
     const withBreakfast = [...meals, { iso: `${day(12)}T07:00:00-04:00`, rating: 'some' as const }];
-    expect(verdict('cat', withBreakfast, `${day(12)}T07:30:00-04:00`, NY)).toEqual(['consecutive_low']);
+    expect(dayCount(withBreakfast, `${day(12)}T07:30:00-04:00`, NY)).toEqual(['consecutive_low']);
   });
 
   it('a whole local day with no rated meal is a logging gap, never read as anything', () => {
-    expect(verdict('cat', meals, `${day(13)}T06:00:00-04:00`, NY)).toEqual([]);
+    expect(dayCount(meals, `${day(13)}T06:00:00-04:00`, NY)).toEqual([]);
+    // The floor holds: two picked-at meals since the good one, 60 hours ago (CUL-2394).
+    expect(verdict('cat', meals, `${day(13)}T06:00:00-04:00`, NY)).toEqual(['sustained_refusal']);
   });
 });
 
@@ -165,9 +187,10 @@ describe('CUL-94 — the server with no usable zone reads UTC days, never silenc
   it.each([undefined, '', 'Not/A_Zone'])('timezone %p behaves exactly as UTC', (tz) => {
     for (const nowIso of nows) {
       expect(serverTriggers('cat', meals, nowIso, tz)).toEqual(serverTriggers('cat', meals, nowIso, 'UTC'));
+      expect(serverTriggers('cat', meals, nowIso, tz, NO_CAT_FLOOR)).toEqual(serverTriggers('cat', meals, nowIso, 'UTC', NO_CAT_FLOOR));
     }
     // And UTC days still see this drop: a missing zone degrades the day boundary only.
-    expect(serverTriggers('cat', meals, nows[0], tz)).toEqual(['consecutive_low']);
+    expect(serverTriggers('cat', meals, nows[0], tz, NO_CAT_FLOOR)).toEqual(['consecutive_low']);
   });
 });
 
@@ -184,7 +207,7 @@ describe('CUL-94 — a refusal day never dilutes the normal the next day is judg
   const catWithBreakfast = [...cat, { iso: `${day(11)}T07:30:00-04:00`, rating: 'some' as const }];
 
   it('the cat keeps its card on a still-low breakfast after a day of refusals', () => {
-    expect(verdict('cat', catWithBreakfast, `${day(11)}T08:00:00-04:00`, NY)).toEqual(['consecutive_low']);
+    expect(dayCount(catWithBreakfast, `${day(11)}T08:00:00-04:00`, NY)).toEqual(['consecutive_low']);
   });
 
   it.each([1, 2, 3, 4, 5])('and refusing harder never quiets it (%i refusals)', (n) => {
@@ -193,7 +216,7 @@ describe('CUL-94 — a refusal day never dilutes the normal the next day is judg
       ...['07:30', '10:00', '12:00', '18:00', '21:00'].slice(0, n).map((t) => ({ iso: `${day(10)}T${t}:00-04:00`, rating: 'refused' as const })),
       { iso: `${day(11)}T07:30:00-04:00`, rating: 'some' as const },
     ];
-    expect(verdict('cat', fewer, `${day(11)}T08:00:00-04:00`, NY)).toEqual(['consecutive_low']);
+    expect(dayCount(fewer, `${day(11)}T08:00:00-04:00`, NY)).toEqual(['consecutive_low']);
   });
 
   it('the dog (S2): a refusal day before two low days stays out of its normal', () => {
@@ -219,7 +242,7 @@ describe('CUL-94 — a refusal day never dilutes the normal the next day is judg
       { iso: `${day(11)}T08:00:00-04:00`, rating: 'picked' },
       { iso: `${day(11)}T15:00:00-04:00`, rating: 'picked' },
     ];
-    // Every rated meal in the last 72 hours here is picked at (three, on two days), so the
+    // Days past her last good meal, three meals picked at, so the
     // sustained-refusal floor holds and REPLACES the day-count card with its louder one. Either is
     // the card this test protects; neither may go silent.
     expect(verdict('cat', thin, `${day(11)}T20:00:00-04:00`, NY)).toEqual(['sustained_refusal']);
@@ -235,7 +258,7 @@ describe('CUL-94 — the buffer day holds the onset: a good morning, then the re
     meals.push({ iso: `${day(10)}T07:00:00+00:00`, rating: 'all' }, { iso: `${day(10)}T12:00:00+00:00`, rating: 'all' });
     for (let i = 0; i < k; i++) meals.push({ iso: `${day(10)}T${20 + i}:00:00+00:00`, rating: 'refused' });
     meals.push({ iso: `${day(11)}T08:00:00+00:00`, rating: 'some' });
-    expect(verdict('cat', meals, `${day(11)}T19:00:00+00:00`, 'UTC')).toContain('consecutive_low');
+    expect(dayCount(meals, `${day(11)}T19:00:00+00:00`, 'UTC')).toContain('consecutive_low');
   });
 
   it.each([0, 1, 2, 3, 4])('a thin record, first week of logging (%i refusals)', (n) => {
@@ -243,7 +266,7 @@ describe('CUL-94 — the buffer day holds the onset: a good morning, then the re
     meals.push({ iso: `${day(10)}T07:00:00+00:00`, rating: 'all' });
     for (let i = 0; i < n; i++) meals.push({ iso: `${day(10)}T${20 + i}:00:00+00:00`, rating: 'refused' });
     meals.push({ iso: `${day(11)}T08:00:00+00:00`, rating: 'some' });
-    expect(verdict('cat', meals, `${day(11)}T19:00:00+00:00`, 'UTC')).toContain('consecutive_low');
+    expect(dayCount(meals, `${day(11)}T19:00:00+00:00`, 'UTC')).toContain('consecutive_low');
   });
 
   it('a meal ageing out of the 14-day window at a clock hour does not drop the card (case 4)', () => {
@@ -313,10 +336,10 @@ describe('CUL-1797 — the decline never counts as the normal (PM ruling, option
   });
 
   it('the day-count card itself survives the harder refusal, not only the floor', () => {
-    // Where the floor is quiet (Oct 9's good meals sit inside the cat's 72 hours; the dog's four
+    // Read without the cat's floor, and where the dog's is quiet (its four
     // refusals all fall before 20:00 Oct 7, so its 72 hours hold only "some"), the card is the
     // day-count arm's, and its normal is the days before the refusals.
-    expect(verdict('cat', cat(6), `${day(12)}T08:00:00-04:00`, NY)).toEqual(['consecutive_low']);
+    expect(dayCount(cat(6), `${day(12)}T08:00:00-04:00`, NY)).toEqual(['consecutive_low']);
     expect(verdict('dog', dog(4), `${day(10)}T20:00:00-04:00`, NY)).toEqual(['consecutive_low']);
   });
 
@@ -377,7 +400,7 @@ describe('CUL-1797 adversarial pass 1 — refusing harder never quiets the new r
     for (const d of [12, 13]) {
       meals.push({ iso: `${day(d)}T08:00:00-04:00`, rating: 'some' }, { iso: `${day(d)}T18:00:00-04:00`, rating: 'some' });
     }
-    expect(verdict('cat', meals, `${day(13)}T19:00:00-04:00`, NY)).toContain('consecutive_low');
+    expect(dayCount(meals, `${day(13)}T19:00:00-04:00`, NY)).toContain('consecutive_low');
   });
 
   it.each([1, 2, 3, 4])('a refused re-offer on an older mixed day, k = %i (B)', (k) => {

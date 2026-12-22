@@ -39,10 +39,11 @@ function lowCat(minutesAgo: number): IntakeDeclineFlag[] {
   return out.flags;
 }
 
-/** Nine days of "All" ending 30 h ago, then every meal since refused. */
-function refusingCat(): IntakeDeclineFlag[] {
+/** Nine days of "All" ending `lastAllHours` ago, then every meal since refused. At 24 the not-eating
+ *  floor (CUL-2394) replaces the all-refused card. */
+function refusingCat(lastAllHours = 30): IntakeDeclineFlag[] {
   const meals = [
-    ...Array.from({ length: 9 }, (_, i) => meal(NOW - 30 * HOUR - i * 24 * HOUR, 'all')),
+    ...Array.from({ length: 9 }, (_, i) => meal(NOW - lastAllHours * HOUR - i * 24 * HOUR, 'all')),
     meal(NOW - 20 * HOUR, 'refused'),
     meal(NOW - 12 * HOUR, 'refused'),
     meal(NOW - 2 * HOUR, 'refused'),
@@ -72,8 +73,9 @@ describe('the device row asks for the call once the cat is a full day past a goo
 
   it('every meal refused: each row takes the floor, the refusal with the ask after it', () => {
     const rows = visitIntakeDeclines(refusingCat(), 'cat', 'Kiki');
-    expect(rows.map((r) => r.trigger)).toEqual(['consecutive_low', 'refused_normal_food']);
-    expect(rows[0].floor?.sentence).toBe(`Kiki refused every meal you rated today. ${FLOOR_ASK.imperative}`);
+    // CUL-2394: 30 hours past her last good meal, the not-eating floor is the card.
+    expect(rows.map((r) => r.trigger)).toEqual(['sustained_refusal', 'refused_normal_food']);
+    expect(rows[0].floor?.sentence).toBe(`Kiki refused every meal you watched and rated in the 30 hours to now: 3 meals on 1 day. ${FLOOR_ASK.imperative}`);
     expect(rows[1].floor?.sentence).toBe(
       `Kiki just turned down Kibble, which Kiki normally eats, and ${NO_GOOD_MEAL_CLAUSE} — ${FLOOR_ASK.inline}.`,
     );
@@ -262,7 +264,7 @@ describe('below the floor the device row carries the ask Home gives that pet', (
   });
 
   it('a dog’s partial decline, and a dog refusing every meal: the conditional word, Home’s exact ask', () => {
-    for (const flags of [lowCat(24 * 60 + 1), refusingCat()]) {
+    for (const flags of [lowCat(24 * 60 + 1), refusingCat(23)]) {
       const rows = visitIntakeDeclines(flags, 'dog', 'Rex');
       rows.forEach((row, i) => {
         expect(row.floor).toBeNull();
@@ -299,7 +301,7 @@ describe('below the floor the device row carries the ask Home gives that pet', (
   });
 
   it('at the floor the floor’s sentence stands, with no below-floor sentence beside it', () => {
-    for (const [flags, sp] of [[lowCat(24 * 60 + 1), 'cat'], [refusingCat(), 'cat'], [refusing72h('cat'), 'cat']] as const) {
+    for (const [flags, sp] of [[lowCat(24 * 60 + 1), 'cat'], [refusingCat(), 'cat'], [refusingCat(23).filter((f) => f.trigger === 'consecutive_low'), 'cat'], [refusing72h('cat'), 'cat']] as const) {
       for (const row of visitIntakeDeclines(flags, sp, 'Kiki')) {
         expect(row.floor?.sentence).toContain(FLOOR_ASK.inline.slice(1));
         expect(row.belowFloor).toBeUndefined();

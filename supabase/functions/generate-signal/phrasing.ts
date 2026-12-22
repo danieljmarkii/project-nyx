@@ -38,7 +38,7 @@ import type {
   RankedFinding,
   SymptomType,
 } from './detection.ts'
-import { allRefusedCallsToday, intakeMeetsCatFloor } from './detection.ts'
+import { allRefusedCallsToday, floorAllRefused, floorRefusedLast, intakeMeetsCatFloor } from './detection.ts'
 import { careClaimReason } from '../../../lib/careClaimScreens.ts'
 import { kgToLbsNum } from '../../../lib/weightUnits.ts'
 import { TIER_WORDS } from '../../../lib/incidentTierWords.ts'
@@ -132,14 +132,14 @@ export function refusedThenVomitedSentence(r: RefusedThenVomitedFacts, petName: 
 }
 
 /**
- * The sustained-refusal floor's sentence (the stopgap for a record with no good meals). It says
- * what the owner rated, as counts over a named window, and asks for the call: three days of no
- * meal eaten is the feline liver window's far edge, so this is not a "keep an eye on it" card.
- * Never "less than usual" (there is no usual to compare with), never "picky". Mirrored on the
+ * The sustained-refusal floor's sentence. It says what the owner rated, as counts over a named
+ * window, and asks for the call: for a cat, 24 hours since her last meal eaten well (CUL-2394);
+ * for a dog, three days. Not a "keep an eye on it" card. Never "less than usual" (the floor
+ * compares with no usual), never "picky". Mirrored on the
  * client (`sustainedRefusalSentence`, lib/signalCopy.ts); keep the two in sync.
  *
  * CUL-2668 (CUL-2654 D3, D4): for every species but a dog the card meets the cat floor (no meal
- * rated Most or All in 24 h, and this card's window is 72), so it ends on the floor's words; a
+ * rated Most or All in 24 h, the cat rule's own clock), so it ends on the floor's words; a
  * species the caller does not hand is the floor too. A dog's keeps the deferential call today.
  */
 export function sustainedRefusalSentence(r: SustainedRefusalFacts, petName: string, species?: string | null): string {
@@ -147,13 +147,18 @@ export function sustainedRefusalSentence(r: SustainedRefusalFacts, petName: stri
   // B6). "Watched and rated": a free-fed bowl is not counted (B7). "Hasn't eaten well": since
   // CUL-2404 (a) an "ate some" no longer clears the floor, so "picked at or refused every meal"
   // could be false; the counts say which. A window anchored to an earlier day's last rating names it.
-  const facts = `${petName} hasn't eaten well at any meal you watched and rated in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`
+  const facts = floorAllRefused(r)
+    ? `${petName} refused every meal you watched and rated in ${sustainedRefusalSpan(r)}: ${mealsOnDays(r)}`
+    : floorRefusedLast(r) > 0
+      ? `${petName} refused the last ${floorRefusedLast(r)} meals you watched and rated, and hasn't eaten well at any in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`
+      : `${petName} hasn't eaten well at any meal you watched and rated in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`
   return species === 'dog' ? `${facts}. That's ${DEFERENTIAL_ASK.inline}.` : `${facts} — ${FLOOR_ASK.inline}.`
 }
 
 /** "the last 72 hours", or "the 72 hours to July 30" when the window ends at an earlier day's rating. */
 function sustainedRefusalSpan(r: SustainedRefusalFacts): string {
-  return r.anchoredToLastRating ? `the ${r.windowHours} hours to ${onsetDay(r.endLocalDay)}` : `the last ${r.windowHours} hours`
+  const hours = `${r.windowHours} hour${r.windowHours === 1 ? '' : 's'}`
+  return r.anchoredToLastRating ? `the ${hours} to ${onsetDay(r.endLocalDay)}` : `the last ${hours}`
 }
 
 /** "6 meals on 3 days (4 refused, 2 picked at)": every non-zero part, in the scale's order. */
@@ -163,7 +168,11 @@ function sustainedRefusalCounts(r: SustainedRefusalFacts): string {
     r.picked > 0 ? `${r.picked} picked at` : null,
     r.some > 0 ? `${r.some} ate some` : null,
   ].filter((p): p is string => p !== null)
-  return `${r.meals} meals on ${r.days} days (${parts.join(', ')})`
+  return `${mealsOnDays(r)} (${parts.join(', ')})`
+}
+
+function mealsOnDays(r: SustainedRefusalFacts): string {
+  return `${r.meals} meal${r.meals === 1 ? '' : 's'} on ${r.days} day${r.days === 1 ? '' : 's'}`
 }
 
 // CUL-2593: the predicate lives with the ranker that also reads it (detection.ts); re-exported here.
@@ -751,7 +760,11 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
             : f.trigger === 'refused_then_vomited'
               ? 'vomiting soon after turning down a meal'
               : f.trigger === 'sustained_refusal'
-                ? 'no rated meal eaten in the last few days'
+                ? f.sustainedRefusal && floorAllRefused(f.sustainedRefusal)
+                  ? 'refusing every meal you rated'
+                  : (f.sustainedRefusal?.refused ?? 0) > 0
+                    ? 'meals refused and none you rated eaten well'
+                    : 'no rated meal eaten well'
                 : f.allRefused === true
                   ? 'refusing every meal you rated'
                   : 'eating less than usual'

@@ -33,9 +33,10 @@ function meal(hoursAgo: number, rating: IntakeRating): MealEvent {
   }
 }
 
-/** A week of the usual food eaten well, then `todayDays` days of it refused at both meals. */
-function rankedIntake(species: Species, todayDays: number): IntakeDeclineFinding[] {
-  const meals: MealEvent[] = []
+/** A week of the usual food eaten well, then `todayDays` days of it refused at both meals. A cat's last
+ *  good meal is 23 hours back unless told otherwise: at 24 the not-eating floor leads (CUL-2394). */
+function rankedIntake(species: Species, todayDays: number, ateWell23hAgo = todayDays === 1): IntakeDeclineFinding[] {
+  const meals: MealEvent[] = ateWell23hAgo ? [meal(23, 'all')] : []
   for (let d = 1 + todayDays; d <= 8; d++) meals.push(meal(d * 24 + 6, 'all'), meal(d * 24 - 4, 'all'))
   for (let d = 0; d < todayDays; d++) meals.push(meal(d * 24 + 2, 'refused'), meal(d * 24 + 5, 'refused'))
   const out = detectIntakeDecline({
@@ -63,10 +64,10 @@ Deno.test('CUL-2593: a cat refusing her usual food all day: the report still nam
   assert.equal(flag?.refusedFoodLabel, 'Usual food')
 })
 
-Deno.test('CUL-2593: a dog and "other" keep the report flag they carried before', () => {
-  for (const species of ['dog', 'other'] as const) {
-    assert.equal(reportFlag(rankedIntake(species, 2))?.trigger, 'refused_normal_food', species)
-  }
+Deno.test('CUL-2593: a dog keeps the report flag it carried before; "other" takes the floor, as a cat does (CUL-2394)', () => {
+  assert.equal(reportFlag(rankedIntake('dog', 2))?.trigger, 'refused_normal_food')
+  assert.equal(reportFlag(rankedIntake('other', 2))?.trigger, 'sustained_refusal')
+  assert.equal(reportFlag(rankedIntake('cat', 1, false))?.trigger, 'sustained_refusal')
 })
 
 Deno.test('CUL-2593: a lone intake card is the report flag, whatever its trigger', () => {

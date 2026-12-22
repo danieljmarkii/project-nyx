@@ -6,14 +6,17 @@ jest.mock('./db', () => ({ getDb: jest.fn() }));
 jest.mock('./feedingArrangements', () => ({ getActiveArrangementsForPet: jest.fn() }));
 
 import {
+  bannerCopy,
   evidenceText,
+  phoneScript,
   sampleLine,
   stripAskLine,
+  stripCountLine,
   stripNameLine,
   sustainedRefusalOf,
   sustainedRefusalSentence,
 } from './signalCopy';
-import { signalHomeAsk } from './signalHomeLine';
+import { signalHomeAsk, signalHomeLine } from './signalHomeLine';
 import { detectIntakeDecline, type AnalyticsMeal } from './analytics';
 import { declineHeadline } from './dietTrialFacts';
 import { parseFreeFedIntakeSpans } from './freeFedIntake';
@@ -56,7 +59,44 @@ describe('the sustained-refusal card on the phone', () => {
     expect(evidenceText({ ...f, species: 'dog' }, 'Miso')).toMatch(/\(4 refused, 2 picked at\)\. That's worth a call to your vet today\./);
     expect(signalHomeAsk(f)).toBe(f.species === 'dog' ? 'worth a call to your vet today' : 'call your vet today');
     expect(stripAskLine(f)).toBe('Call your vet');
-    expect(stripNameLine(f)).toBe('No meal eaten well');
+    expect(stripNameLine(f)).toBe('No meal eaten well, 4 of 6 refused');
+  });
+
+  it('CUL-2394: a window that opens at a good meal never says there is no normal, and one meal reads in the singular', () => {
+    const one = card({ ...FACTS, meals: 1, refused: 1, picked: 0, days: 1, windowHours: 26, opensAtGoodMeal: true });
+    expect(evidenceText(one, 'Miso')).toBe(
+      'Miso refused every meal you watched and rated in the last 26 hours: 1 meal on 1 day — call your vet today. Only meals you watched and rated are counted, and none in that time was rated "ate most" or better.',
+    );
+    expect(evidenceText(card(FACTS), 'Miso')).toMatch(/so there's no recent normal to compare with\.$/);
+  });
+
+  it('CUL-2394 pass 1: when every counted meal was refused, no surface says "not eaten well"', () => {
+    const all = card({ ...FACTS, meals: 3, refused: 3, picked: 0, some: 0 });
+    const says = [
+      evidenceText(all, 'Miso'),
+      bannerCopy(all as never, 'Miso').text,
+      stripNameLine(all) ?? '',
+      stripCountLine(all) ?? '',
+      signalHomeLine(all)?.headline ?? '',
+      (phoneScript(all, 'Miso', false, null, null) ?? []).map((r) => r.value).join(' | '),
+    ];
+    for (const text of says) {
+      expect(text).toMatch(/refused/i);
+      expect(text).not.toMatch(/eaten well/);
+    }
+    // Part of an earlier meal eaten, the last two refused: refusal still leads (pass 2).
+    const run = card({ ...FACTS, meals: 3, refused: 2, picked: 0, some: 1, refusedRun: 2 });
+    expect(stripNameLine(run)).toBe('Refused the last 2 meals you rated');
+    expect(bannerCopy(run as never, 'Miso').text).toBe("Miso refused the last 2 meals you watched and rated, and hasn't eaten well lately — call your vet today.");
+    expect(evidenceText(run, 'Miso')).toMatch(/^Miso refused the last 2 meals you watched and rated, and hasn't eaten well at any in the last 72 hours: 3 meals on 3 days \(2 refused, 1 ate some\)/);
+    expect(sustainedRefusalSentence(sustainedRefusalOf(run)!, 'Miso', 'cat')).toBe(serverSentence(sustainedRefusalOf(run) as never, 'Miso', 'cat'));
+    // One pick among the refusals: how many of them, never "the last meal" over a cat that refused four.
+    const four = card({ ...FACTS, refusedRun: 1 });
+    expect(stripNameLine(four)).toBe('No meal eaten well, 4 of 6 refused');
+    expect(bannerCopy(four as never, 'Miso').text).toBe("Miso hasn't eaten well at any meal you watched and rated lately, and refused 4 of 6 — call your vet today.");
+    expect(evidenceText(four, 'Miso')).not.toMatch(/the last meal/);
+    // Nothing refused.
+    expect(stripNameLine(card({ ...FACTS, refused: 0, picked: 6 }))).toBe('No meal eaten well');
   });
 
   it('a malformed cache reads as absent, and the card still escalates', () => {
@@ -85,7 +125,7 @@ describe('the phone twin of the floor', () => {
     expect(res.status).toBe('watch');
     if (res.status !== 'watch') return;
     expect(res.flags[0].trigger).toBe('sustained_refusal');
-    expect(declineHeadline(res.flags[0], 'Miso')).toBe("Miso hasn't eaten well at any meal you watched and rated in the 72 hours to now: 3 meals on 2 days.");
+    expect(declineHeadline(res.flags[0], 'Miso')).toBe("Miso hasn't eaten well at any meal you watched and rated in the 30 hours to now: 3 meals on 2 days, 2 refused.");
   });
 
   it('adversarial pass 2: a pre-076 take-up day\'s bowl "ate it all" does not stand the floor down', () => {
@@ -124,8 +164,9 @@ describe('the phone twin of the floor', () => {
 
   it('CUL-2406 instance 2: a free-fed mix rated "ate it all" does not clear the floor on the phone', () => {
     const meals = [m(2, 'refused'), m(20, 'refused'), m(30, 'refused'), m(44, 'refused')];
+    // 23 hours back, inside a cat's 24, so only the bowl rule decides.
     const comp = (foodItemId: string) => ({ foodItemId, foodLabel: foodItemId, foodType: 'meal', primaryProtein: null, proteins: [] });
-    meals.push({ ...m(25, 'all'), foodItemId: null, bowl: { status: 'mix', compositionKey: 'kibble+f1', components: [comp('kibble'), comp('f1')] } });
+    meals.push({ ...m(23, 'all'), foodItemId: null, bowl: { status: 'mix', compositionKey: 'kibble+f1', components: [comp('kibble'), comp('f1')] } });
     const spans = parseFreeFedIntakeSpans([
       { foodItemId: 'kibble', createdAt: '2026-07-01T00:00:00.000Z', activeFrom: '2026-07-01', activeUntil: null, endedAt: null },
     ]);

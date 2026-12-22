@@ -6,8 +6,10 @@
 
 import { strict as assert } from 'node:assert'
 import {
+  DEFAULT_CONFIG,
   detectIntakeDecline,
   rankFindings,
+  type DetectionConfig,
   type DetectionInput,
   type IntakeDeclineFinding,
   type IntakeRating,
@@ -23,6 +25,20 @@ const NOW_MS = Date.parse(NOW)
 // CUL-2668: every species but a dog meets the cat floor, so the card says the floor's words.
 const CALL = 'call your vet today'
 const SOFT = 'worth keeping an eye on, and a word with your vet if it carries on'
+
+// CUL-2394: 24 hours past a good meal the not-eating floor REPLACES the all-refused card for every
+// species but a dog, so these fixtures reach the card with that floor held off. The card still ships:
+// it is what a cat gets inside those 24 hours. The last test here runs the shipped config.
+const NO_FLOOR: DetectionConfig = {
+  ...DEFAULT_CONFIG,
+  intakeDecline: {
+    ...DEFAULT_CONFIG.intakeDecline,
+    sustainedRefusal: {
+      ...DEFAULT_CONFIG.intakeDecline.sustainedRefusal,
+      cat: { ...DEFAULT_CONFIG.intakeDecline.sustainedRefusal.cat, minHoursSinceGoodMeal: Infinity },
+    },
+  },
+}
 
 let seq = 0
 function meal(hoursAgo: number, rating: IntakeRating, foodItemId: string): MealEvent {
@@ -58,7 +74,7 @@ function lowFor(species: Species, today: IntakeRating[], todayDays = 1): IntakeD
     now: NOW,
     timezone: 'UTC',
   }
-  const low = detectIntakeDecline(input).find((f) => f.trigger === 'consecutive_low')
+  const low = detectIntakeDecline(input, NO_FLOOR).find((f) => f.trigger === 'consecutive_low')
   assert.ok(low, 'a consecutive_low fires')
   return low
 }
@@ -121,7 +137,7 @@ Deno.test('CUL-2593: the model never phrases the card, so it cannot soften the c
 // fires refused_normal_food (the conditional ask) beside the all-refused card (the call today). By
 // trigger alone the soft card led, so Ask's safety line and Home's lead dropped the call.
 function usualFoodLead(species: Species, todayDays: number): IntakeDeclineFinding[] {
-  const out = detectIntakeDecline(recordOf(species, ['refused', 'refused'], todayDays, 'f-usual'))
+  const out = detectIntakeDecline(recordOf(species, ['refused', 'refused'], todayDays, 'f-usual'), NO_FLOOR)
   const ranked = rankFindings(out, { name: 'Miso', species, dietTrialActive: false }).map((r) => r.finding)
   return ranked.filter((f): f is IntakeDeclineFinding => f.type === 'intake_decline')
 }
@@ -140,7 +156,7 @@ Deno.test('CUL-2593: "other" refusing the usual food leads with the call too; a 
 })
 
 Deno.test("CUL-2593: a cat's plain dip beside a turned-down usual food keeps the trigger order", () => {
-  const out = detectIntakeDecline(recordOf('cat', ['refused', 'picked'], 1, 'f-usual'))
+  const out = detectIntakeDecline(recordOf('cat', ['refused', 'picked'], 1, 'f-usual'), NO_FLOOR)
   const ranked = rankFindings(out, { name: 'Miso', species: 'cat', dietTrialActive: false }).map((r) => r.finding).filter((f): f is IntakeDeclineFinding => f.type === 'intake_decline')
   assert.deepEqual(ranked.map((f) => f.trigger), ['refused_normal_food', 'consecutive_low'])
   assert.equal(ranked[1].allRefused, false)
@@ -150,4 +166,11 @@ Deno.test("CUL-2593: Ask's safety line relays the call on a cat refusing her usu
   // Ask leads with the first live safety card in the cached order, which is the ranker's.
   const raw = usualFoodLead('cat', 1).map((f) => ({ type: f.type, priorityClass: f.priorityClass, payload: { text: templateIntakeDecline(f, 'Miso') } }))
   assert.equal(leadingSafetyText(raw, 'Miso'), `Miso refused every meal you rated today — ${CALL}.`)
+})
+
+Deno.test('CUL-2394: as shipped, the same cat a day past her last good meal gets the floor, which leads and asks the same call', () => {
+  const out = detectIntakeDecline(recordOf('cat', ['refused', 'refused'], 1, 'f-usual'))
+  const ranked = rankFindings(out, { name: 'Miso', species: 'cat', dietTrialActive: false }).map((r) => r.finding).filter((f): f is IntakeDeclineFinding => f.type === 'intake_decline')
+  assert.deepEqual(ranked.map((f) => f.trigger), ['sustained_refusal', 'refused_normal_food'])
+  assert.match(templateIntakeDecline(ranked[0], 'Miso'), new RegExp(`${CALL}\\.$`))
 })

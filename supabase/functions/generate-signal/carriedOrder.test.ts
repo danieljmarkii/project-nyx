@@ -34,6 +34,9 @@ const meal = (days: number, hour: number, rating: string, foodId: string): MealE
 const usualFortnight = (): MealEventRow[] => {
   const out: MealEventRow[] = []
   for (let d = 2; d <= 13; d++) out.push(meal(d, 8, 'all', 'usual'), meal(d, 18, 'all', 'usual'))
+  // Eaten well 23 hours before yesterday's read: a day later the not-eating floor (CUL-2394) would
+  // replace the all-refused card this file is about.
+  out.push(meal(2, 21, 'all', 'usual'))
   return out
 }
 const rowsOf = (meals: MealEventRow[]): SignalRows => ({

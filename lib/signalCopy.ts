@@ -696,7 +696,7 @@ export function sampleLine(finding: SignalFinding): string {
     // The floor: no baseline is compared, so the line says what was counted.
     const r = sustainedRefusalOf(finding);
     return r
-      ? `${count(r.meals, 'rated meal', 'rated meals')} on ${count(r.days, 'day', 'days')}, none eaten well`
+      ? `${count(r.meals, 'rated meal', 'rated meals')} on ${count(r.days, 'day', 'days')}, ${floorAllRefused(r) ? 'all refused' : 'none eaten well'}`
       : 'Rated meals, none eaten well';
   }
   if (finding.trigger === 'refused_then_vomited') {
@@ -1206,8 +1206,10 @@ export function evidenceText(
     // The floor's whole claim: the counts, what is counted, and why there is no comparison. A
     // free-fed bowl and an unrated meal are not counted; neither is said to be eaten.
     const r = sustainedRefusalOf(finding);
+    // A window that opens at a meal eaten well has a recent normal, so it never says there is none.
+    const noNormal = r?.opensAtGoodMeal === true ? '' : ", so there's no recent normal to compare with";
     return r
-      ? `${sustainedRefusalSentence(r, petName, finding.species)} Only meals you watched and rated are counted, and none in that time was rated "ate most" or better, so there's no recent normal to compare with.${i5Tail}`
+      ? `${sustainedRefusalSentence(r, petName, finding.species)} Only meals you watched and rated are counted, and none in that time was rated "ate most" or better${noNormal}.${i5Tail}`
       : `${petName} hasn't eaten well at any meal you watched and rated lately${sustainedRefusalAsk(finding.species)}${i5Tail}`;
   }
   if (finding.trigger === 'refused_then_vomited') {
@@ -2111,11 +2113,34 @@ function allRefusedSample(days: number, compared: number): string {
   return `${count(days, 'day', 'days')} of refused meals, against ${count(compared, 'recent meal', 'recent meals')}`;
 }
 
+/** Every meal the floor counts was refused: the card says refused, never "not eaten well". The
+ *  mirror of detection.ts `floorAllRefused` (the PM's rulings on CUL-2424 and CUL-2589). */
+function floorAllRefused(r: SustainedRefusalFacts | null): boolean {
+  return r !== null && r.refused > 0 && r.refused === r.meals;
+}
+
+/** How many meals a card may say were refused "last", or 0: only when they are all her refusals and two
+ *  or more. The mirror of detection.ts `floorRefusedLast` (the reason is there). */
+export function floorRefusedLast(r: { meals: number; refused: number; refusedRun?: number }): number {
+  const run = r.refusedRun ?? 0;
+  return r.refused < r.meals && run >= 2 && run === r.refused ? run : 0;
+}
+
+/** What a short surface says the floor saw, refusal first, never a part of it that sounds like the whole:
+ *  every meal, the last few (all her refusals), or none eaten well with how many were refused. */
+function floorLead(finding: SignalFinding): string {
+  const r = sustainedRefusalOf(finding);
+  if (r === null || r.refused === 0) return 'no meal eaten well';
+  if (floorAllRefused(r)) return 'refused every meal you rated';
+  const last = floorRefusedLast(r);
+  return last > 0 ? `refused the last ${last} meals you rated` : `no meal eaten well, ${r.refused} of ${r.meals} refused`;
+}
+
 /** The window, the mirror of phrasing.ts `sustainedRefusalSpan`. */
 function sustainedRefusalSpan(r: SustainedRefusalFacts): string {
   return r.anchoredToLastRating && r.endLocalDay
-    ? `the ${r.windowHours} hours to ${shortDateUTC(r.endLocalDay)}`
-    : `the last ${r.windowHours} hours`;
+    ? `the ${count(r.windowHours, 'hour', 'hours')} to ${shortDateUTC(r.endLocalDay)}`
+    : `the last ${count(r.windowHours, 'hour', 'hours')}`;
 }
 
 /** The counts, the mirror of phrasing.ts `sustainedRefusalCounts`. */
@@ -2126,7 +2151,11 @@ function sustainedRefusalCounts(r: SustainedRefusalFacts): string {
     r.picked > 0 ? `${r.picked} picked at` : null,
     some > 0 ? `${some} ate some` : null,
   ].filter((p): p is string => p !== null);
-  return `${r.meals} meals on ${r.days} days (${parts.join(', ')})`;
+  return `${mealsOnDays(r)} (${parts.join(', ')})`;
+}
+
+function mealsOnDays(r: SustainedRefusalFacts): string {
+  return `${count(r.meals, 'meal', 'meals')} on ${count(r.days, 'day', 'days')}`;
 }
 
 /** The sustained-refusal card's ask, with its lead-in: the floor for every species but a dog (the
@@ -2139,7 +2168,10 @@ function sustainedRefusalAsk(species: string | null | undefined): string {
 /** The mirror of `sustainedRefusalSentence` in generate-signal/phrasing.ts (keep the two in sync;
  *  signalCopy.sustainedRefusal.test.ts pins them). Counts over the named window and the call. */
 export function sustainedRefusalSentence(r: SustainedRefusalFacts, petName: string, species?: string | null): string {
-  return `${petName} hasn't eaten well at any meal you watched and rated in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}${sustainedRefusalAsk(species)}`;
+  const facts = floorAllRefused(r)
+    ? `refused every meal you watched and rated in ${sustainedRefusalSpan(r)}: ${mealsOnDays(r)}`
+    : `${floorRefusedLast(r) > 0 ? `refused the last ${floorRefusedLast(r)} meals you watched and rated, and hasn't eaten well at any` : "hasn't eaten well at any meal you watched and rated"} in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`;
+  return `${petName} ${facts}${sustainedRefusalAsk(species)}`;
 }
 
 function refusalCountOf(f: TimingStoryLike): number {
@@ -2651,7 +2683,7 @@ function phoneScriptFacts(
     if (finding.trigger === 'sustained_refusal') {
       const sr = sustainedRefusalOf(finding);
       return [
-        { label: 'Concern', value: 'no meal eaten well' },
+        { label: 'Concern', value: floorLead(finding) },
         ...(sr
           ? [
               { label: 'Meals', value: sustainedRefusalCounts(sr) },
@@ -2937,9 +2969,15 @@ function bannerRest(finding: BannerSafetyFinding, food: string | null, nowMs: nu
       // The floor: what was rated, never "less than usual" (there is no usual to fall from).
       // CUL-2667 (D3, D4): a non-dog's sustained refusal meets the cat floor and firms up; a
       // dog's is deferential and keeps the banner's calm ask.
+      const facts = sustainedRefusalOf(finding);
+      const lead = floorAllRefused(facts)
+        ? 'refused every meal you watched and rated lately'
+        : facts !== null && floorRefusedLast(facts) > 0
+          ? `refused the last ${floorRefusedLast(facts)} meals you watched and rated, and hasn't eaten well lately`
+          : `hasn't eaten well at any meal you watched and rated lately${facts !== null && facts.refused > 0 ? `, and refused ${facts.refused} of ${facts.meals}` : ''}`;
       return finding.species === 'dog'
-        ? ` hasn't eaten well at any meal you watched and rated lately — worth a look.`
-        : ` hasn't eaten well at any meal you watched and rated lately — ${FLOOR_ASK.inline}.`;
+        ? ` ${lead} — worth a look.`
+        : ` ${lead} — ${FLOOR_ASK.inline}.`;
     }
     // CUL-2680: a pet (not a dog) with no meal eaten well in 24 h is the floor on every trigger.
     const look = intakeMeetsCatFloor(finding, nowMs) ? FLOOR_ASK.inline : 'worth a look';
@@ -3185,7 +3223,7 @@ export function stripNameLine(finding: SignalFinding): string | null {
         : finding.trigger === 'refused_then_vomited'
           ? 'Vomited after a refused meal'
           : finding.trigger === 'sustained_refusal'
-            ? 'No meal eaten well'
+            ? capitalize(floorLead(finding))
             : finding.trigger === 'consecutive_low'
               ? intakeAllRefused(finding)
                 ? 'Refused every meal you rated'
@@ -3302,7 +3340,7 @@ function stripCount(finding: SignalFinding, ctx: StripContext, spoken: boolean):
       }
       if (finding.trigger === 'sustained_refusal') {
         const r = sustainedRefusalOf(finding);
-        return r ? `${count(r.meals, 'rated meal', 'rated meals')} on ${count(r.days, 'day', 'days')}, none eaten well` : 'None eaten well';
+        return r ? `${count(r.meals, 'rated meal', 'rated meals')} on ${count(r.days, 'day', 'days')}, ${floorAllRefused(r) ? 'all refused' : 'none eaten well'}` : 'None eaten well';
       }
       if (finding.trigger === 'refused_then_vomited') {
         // I5 (PR-30s): the count and the days, with the first one's date as the recency.

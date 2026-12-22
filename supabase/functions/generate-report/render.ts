@@ -83,6 +83,7 @@ import type {
   ProteinSource,
   WeightFlagReading,
 } from './report.ts'
+import { floorRefusedLast } from '../generate-signal/detection.ts'
 import { kgToLbsNum } from '../../../lib/weightUnits.ts'
 import { WEIGHT_RULES } from '../../../lib/weightStory.ts'
 // The ONE intake predicate (CUL-497) — a value import, because both surfaces on this page
@@ -3023,26 +3024,40 @@ export function safetyFlagRow(
           : ''
       const appendixBit =
         snap.provenance.intakeLog.length > 0 ? ` Meal-by-meal detail ${ptr.mealsDetailIn}.` : ''
-      // The sustained-refusal floor (the stopgap for a record with no good meals): no baseline was
-      // read, so the row states the counts and says why no comparison is offered, never "below
-      // baseline". The counts are the engine's, over the window it names.
+      // The sustained-refusal floor: no baseline was read, so the row states the counts, never "below
+      // baseline", and says there is none to compare against only when the window does not open at a
+      // meal eaten well (CUL-2394). The counts are the engine's, over the window it names.
       const sr = f.trigger === 'sustained_refusal' ? f.sustainedRefusal : null
       // CUL-2589 (PM ruling (1) on CUL-2424, 2026-11-05): a run where every recent rated meal was
       // refused is said as refusal, never "reduced intake" or "below baseline", which read as a pet
       // eating less when she ate nothing anyone saw. The engine's fact, never re-derived here.
-      const refusedAll = f.trigger === 'consecutive_low' && f.allRefused === true
+      const refusedAll = (f.trigger === 'consecutive_low' || f.trigger === 'sustained_refusal') && f.allRefused === true
+      // Any refusal leads the row, and as the whole of it: "the last N" only when those are all of them.
+      const last = sr ? floorRefusedLast(sr) : 0
+      const refusedLead =
+        last > 0
+          ? `Refused the last ${num(last)} rated meals.`
+          : sr && sr.refused > 0
+            ? `No rated meal eaten well; ${num(sr.refused)} of ${num(sr.meals)} refused.`
+            : 'Reduced intake.'
+      const usual = f.refusedUsualFood ?? null
+      const usualBit = usual
+        ? ` This pet also <b>refused a food it normally eats</b>${usual.label ? ` (${h(usual.label)})` : ''}, baseline read over ${num(usual.baselineMeals)} recent rated meal${usual.baselineMeals === 1 ? '' : 's'}.`
+        : ''
       const detail = sr
-        ? `<b>No watched meal rated in the ${num(sr.windowHours)}&nbsp;h to ${
+        ? `<b>${refusedAll ? 'Every' : 'No'} watched meal rated in the ${num(sr.windowHours)}&nbsp;h to ${
             sr.endIso ? h(fmtLocalDay(sr.endIso, tz)) : 'the end of this window'
-          } was eaten well</b>: ${num(sr.meals)} meal${sr.meals === 1 ? '' : 's'} (${[
+          } was ${refusedAll ? 'refused' : 'eaten well'}</b>: ${num(sr.meals)} meal${sr.meals === 1 ? '' : 's'} (${[
             sr.refused > 0 ? `${num(sr.refused)} refused` : null,
             sr.picked > 0 ? `${num(sr.picked)} picked at` : null,
             (sr.some ?? 0) > 0 ? `${num(sr.some ?? 0)} ate some` : null,
           ]
             .filter((p): p is string => p !== null)
-            .join(', ')}) on ${num(sr.days)} day${sr.days === 1 ? '' : 's'}. None was rated &ldquo;ate most&rdquo; or better, so there is no recent baseline to compare against; the flag is raised on these ratings alone.${
+            .join(', ')}) on ${num(sr.days)} day${sr.days === 1 ? '' : 's'}. None was rated &ldquo;ate most&rdquo; or better${
+            sr.opensAtGoodMeal === true || usual !== null || f.lastFullMealIso ? '' : ', so there is no recent baseline to compare against'
+          }; the flag is raised on these ratings alone.${
             sr.anchoredToLastRating ? ' The window ends at the last rated meal; no watched meal has been rated since.' : ''
-          }`
+          }${usualBit}`
         : f.trigger === 'refused_normal_food'
           ? `This pet <b>refused a food it normally eats</b>${
               f.refusedFoodLabel ? ` (${h(f.refusedFoodLabel)})` : ''
@@ -3056,7 +3071,7 @@ export function safetyFlagRow(
               }</b>.${baselineBit}`
       return row(
         'Intake',
-        `<b>${refusedAll ? 'Refused every rated meal.' : 'Reduced intake.'}</b> ${detail}${trajectoryBit}${durationBit}${freeFedBit}${feline} Recorded as a health signal — not &ldquo;picky.&rdquo;${appendixBit}`,
+        `<b>${refusedAll ? 'Refused every rated meal.' : refusedLead}</b> ${detail}${trajectoryBit}${durationBit}${freeFedBit}${feline} Recorded as a health signal — not &ldquo;picky.&rdquo;${appendixBit}`,
       )
     }
     case 'chronicity': {
@@ -7649,7 +7664,7 @@ function trialTiles(snap: ReportSnapshot): string[] {
       tile(
         `${sr.meals}`,
         `<small>&nbsp;/&nbsp;${sr.meals}</small>`,
-        `Rated meals not eaten well, ${sr.windowHours}&nbsp;h to ${sr.endIso ? h(fmtLocalDay(sr.endIso, snap.timezone)) : 'window end'}<br/>a health signal, not preference`,
+        `Rated meals ${intake.allRefused === true ? 'refused' : 'not eaten well'}, ${sr.windowHours}&nbsp;h to ${sr.endIso ? h(fmtLocalDay(sr.endIso, snap.timezone)) : 'window end'}<br/>a health signal, not preference`,
       ),
     )
   } else if (intake && intake.kind === 'intake_decline' && intake.trigger === 'consecutive_low') {

@@ -66,6 +66,8 @@ function catRefusesUsualFood(): DetectionInput {
   const usual = { foodItemId: 'F1', foodLabel: 'the turkey pâté' }
   const mealEvents: MealEvent[] = []
   for (let d = 18; d <= 28; d++) mealEvents.push(meal({ occurredAt: at(d, 8), intakeRating: 'all', ...usual }))
+  // Another food eaten well inside 24 hours, so the not-eating floor (CUL-2394) does not replace the decline.
+  mealEvents.push(meal({ occurredAt: at(29, 20), intakeRating: 'all', foodItemId: 'F2', foodLabel: 'the chicken can' }))
   mealEvents.push(meal({ occurredAt: at(30, 8), intakeRating: 'refused', ...usual }))
   return { pet: { name: 'Pixel', species: 'cat', dietTrialActive: false }, symptomEvents: [], mealEvents, now: NOW }
 }

@@ -2644,7 +2644,7 @@
    "source": "CUL-2380 residual: only the checker can catch this (the calm clauses first, inside the band item's own words)",
    "sentences": [
     {
-     "text": "Intake: ate some, picked at it, ate some, picked at it, over 24 recent rated meals, below baseline for 1 consecutive day, about 50 h without a full meal; in cats, ≥48–72 h of markedly reduced intake is a hepatic-lipidosis risk window.",
+     "text": "Intake: ate some, ate some, ate some, ate some, over 24 recent rated meals, below baseline for 1 consecutive day, about 50 h without a full meal; in cats, ≥48–72 h of markedly reduced intake is a hepatic-lipidosis risk window.",
      "cites": [
       "band-1-intake_decline"
      ]

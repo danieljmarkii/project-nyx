@@ -72,8 +72,8 @@ export type IncidentCategory = 'vomit' | 'stool';
 // build names it. A build from before PR-30s does not know it and falls through to the
 // consecutive-low copy ("Eating less than usual"), so the key may not flip for an account still on
 // such a build (adversarial pass D4; the condition is on CUL-1725).
-// `sustained_refusal` (the stopgap floor for a record with no good meals): every rated meal in the
-// last three days refused or picked at. A build from before it falls through to the consecutive-low
+// `sustained_refusal` (CUL-2394): no rated meal eaten well since a cat's last good meal a day or more
+// ago, or in a dog's last three days. A build from before it falls through to the consecutive-low
 // copy, as I5 did; that copy still raises the card.
 export type IntakeDeclineTrigger = 'consecutive_low' | 'refused_normal_food' | 'refused_then_vomited' | 'sustained_refusal';
 
@@ -86,6 +86,10 @@ export interface SustainedRefusalFacts {
   some?: number;
   days: number;
   windowHours: number;
+  /** The window opens at a meal eaten well (CUL-2394). Absent on a cache from before the field. */
+  opensAtGoodMeal?: boolean;
+  /** Refused meals in a row, ending at the last one rated (CUL-2394). Absent on an older cache. */
+  refusedRun?: number;
   firstIso: string;
   /** Absent on a pre-CUL-2404 cache: the window ended at now. */
   endIso?: string;

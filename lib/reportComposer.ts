@@ -494,7 +494,7 @@ function flagWords(f: ComposerFlag): string {
       // Worded by what happened: a refusal reads as one, never as "less" (intake is not preference).
       if (f.trigger === 'refused_then_vomited') return 'refusing food, then vomiting';
       if (f.trigger === 'refused_normal_food') return 'refusing a usual food';
-      if (f.trigger === 'sustained_refusal') return 'no meal eaten well for days';
+      if (f.trigger === 'sustained_refusal') return f.allRefused === true ? 'refusing every meal you rated' : 'refusing or picking at meals';
       // CUL-2424 (PM ruling (a) + option 1): every recent rated meal refused is a refusal.
       if (f.trigger === 'consecutive_low') return f.allRefused === true ? 'refusing every meal you rated' : 'eating less than usual';
       // CUL-2415: a null or unknown trigger states no baseline it cannot back (PM default, 2026-11-02).

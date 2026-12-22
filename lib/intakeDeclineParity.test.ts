@@ -189,9 +189,10 @@ function serverVerdict(rec: Rec, withBowls: boolean): Verdict[] {
 type Verdict = Pick<
   IntakeDeclineFlag,
   'baselineScore' | 'recentScore' | 'daysBelowBaseline' | 'refusedFoodLabel' | 'ratedMealsConsidered'
-> & { trigger: IntakeDeclineFinding['trigger']; allRefused: boolean | null };
+> & { trigger: IntakeDeclineFinding['trigger']; allRefused: boolean | null; floor: Required<NonNullable<IntakeDeclineFlag['sustainedRefusal']>> | null };
 
 function verdictOf(f: IntakeDeclineFlag | IntakeDeclineFinding): Verdict {
+  const r = f.sustainedRefusal;
   return {
     trigger: f.trigger,
     baselineScore: f.baselineScore,
@@ -201,6 +202,10 @@ function verdictOf(f: IntakeDeclineFlag | IntakeDeclineFinding): Verdict {
     ratedMealsConsidered: f.ratedMealsConsidered,
     // CUL-2424: the refusal fact the copy words from; both detectors must agree on it.
     allRefused: f.allRefused ?? null,
+    // CUL-2394: the floor's counts and span, so both surfaces state one sentence.
+    floor: r
+      ? { meals: r.meals, refused: r.refused, picked: r.picked, some: r.some, days: r.days, windowHours: r.windowHours, refusedRun: r.refusedRun ?? -1, anchoredToLastRating: r.anchoredToLastRating }
+      : null,
   };
 }
 
@@ -250,6 +255,8 @@ describe('intake-decline parity: phone and server over the same meals (CUL-1086)
         ...base,
         meals: base.meals.map((m) => ({
           ...m,
+          // Off the hour, so the floor's span is rounded and both sides must round it one way.
+          ms: m.ms - Math.floor(r() * 60) * 60_000,
           rating: m.rating === null ? null : r() < 0.93 ? (r() < 0.5 ? 'refused' : 'picked') : pick3(r),
         })),
       };
@@ -264,6 +271,31 @@ describe('intake-decline parity: phone and server over the same meals (CUL-1086)
     // Non-vacuity, measured at authoring: the floor fired on several hundred of 2000 records.
     expect(floorFired).toBeGreaterThan(100);
     expect(floorStoodDown).toBeGreaterThan(100);
+  });
+
+  it('CUL-2394: at 23, 24 and 25 hours past the good meal, one to three rated meals a day, cat, other and dog', () => {
+    const floor = (v: Verdict[]) => v.find((x) => x.trigger === 'sustained_refusal')?.floor ?? null;
+    // Hours after the good meal, and how the meal was rated.
+    const days: [number, IntakeRating][][] = [
+      [[22, 'refused']],
+      [[10, 'picked'], [22, 'picked']],
+      [[5, 'picked'], [10, 'some'], [22, 'some']],
+      [[5, 'some'], [22, 'some']],
+      [[22, 'picked']],
+    ];
+    for (const [i, poor] of days.entries()) {
+      for (const hours of [23, 24, 25]) {
+        for (const species of ['cat', 'other', 'dog'] as const) {
+          const good = BASE_NOW - hours * MS_PER_HOUR;
+          const at = (h: number, rating: IntakeRating) => ({ ms: good + h * MS_PER_HOUR, foodItemId: 'f1', foodType: 'meal', rating });
+          const rec: Rec = { species, nowMs: BASE_NOW, bowls: [], meals: [at(0, 'all'), ...poor.map(([h, r]) => at(h, r))], zone: 'UTC' };
+          const phone = phoneVerdict(rec);
+          expect(serverVerdict(rec, true)).toEqual(phone);
+          const fires = species !== 'dog' && hours >= 24 && i < 3;
+          expect({ i, hours, species, span: floor(phone)?.windowHours ?? null }).toEqual({ i, hours, species, span: fires ? hours : null });
+        }
+      }
+    }
   });
 
   it('both surfaces free the masked drop: the free-fed "ate it all" bowl no longer hides it', () => {

@@ -11,7 +11,7 @@ import { blankComments } from '../_shared/sourceScan.testutil.ts'
 import { EMPTY_CARE_RECORD } from './careState.ts'
 import { runSignalPipeline, templatePayload } from './pipeline.ts'
 import { SIGNAL_PIPELINE_CORPUS } from '../_shared/engineCorpus/signalPipeline.corpus.ts'
-import { incompleteReadExpiry, REFUSED_ROWS_PULL, UNSENT_ROWS_PULL, withUnsentRows } from './index.ts'
+import { endedAtFloorCrossing, FLOOR_CROSSING_MIN_TTL_MS, INCOMPLETE_FLOOR_DUE_TTL_MS, incompleteReadExpiry, signalExpiry, REFUSED_ROWS_PULL, UNSENT_ROWS_PULL, withUnsentRows } from './index.ts'
 
 const HOUR_MS = 60 * 60 * 1000
 const NOW_MS = Date.parse('2026-10-16T12:00:00.000Z')
@@ -106,5 +106,48 @@ Deno.test('Q14 — the handler passes the body flag into the pull list and the l
   assertEquals(/,\s*unsentRows,\s*refusedRows,?\s*$/.test(m![1]), true, `the flags are its second and third arguments: ${m![1]}`)
   assertEquals(/unsentRows = body\.unsentRows/.test(handler), true, 'the flag is read off the body')
   assertEquals(/refusedRows = body\.refusedRows/.test(handler), true, 'the refused flag is read off the body')
-  assertEquals(/\.\.\.incompleteReadExpiry\(incompletePulls, nowMs\)/.test(handler), true, 'the insert spreads the expiry')
+  assertEquals(/\.\.\.signalExpiry\(incompletePulls, nowMs, intakeFloorCrossingMs\(result\.input, signalDetectionConfig\(engineFlags\)\)\)/.test(handler), true, 'the insert spreads the expiry')
+})
+
+Deno.test('CUL-2394: the row ends when a cat\'s not-eating floor starts to hold, or in an hour over an incomplete read, whichever is first', () => {
+  const at = (ms: number) => ({ expires_at: new Date(ms).toISOString() })
+  assertEquals(signalExpiry([], NOW_MS, null), {}, 'neither: the column default')
+  assertEquals(signalExpiry([], NOW_MS, NOW_MS + 5 * HOUR_MS), at(NOW_MS + 5 * HOUR_MS))
+  assertEquals(signalExpiry(['meals'], NOW_MS, NOW_MS + 5 * HOUR_MS), at(NOW_MS + INCOMPLETE_FLOOR_DUE_TTL_MS))
+  assertEquals(signalExpiry(['meals'], NOW_MS, NOW_MS + HOUR_MS / 2), at(NOW_MS + HOUR_MS / 2))
+  assertEquals(signalExpiry(['meals'], NOW_MS, null), incompleteReadExpiry(['meals'], NOW_MS))
+})
+
+Deno.test('CUL-2394 pass 1: a crossing minutes away still gives the row a life, so a fast phone clock cannot loop rebuilds', () => {
+  for (const ms of [1, 60_000, FLOOR_CROSSING_MIN_TTL_MS]) {
+    assertEquals(signalExpiry([], NOW_MS, NOW_MS + ms), { expires_at: new Date(NOW_MS + FLOOR_CROSSING_MIN_TTL_MS).toISOString() })
+  }
+})
+
+Deno.test('CUL-2394 pass 1: a rebuild due because the floor started to hold is told apart from every other expiry', () => {
+  const row = (lifeMs: number, endMs = NOW_MS) => ({ generated_at: new Date(endMs - lifeMs).toISOString(), expires_at: new Date(endMs).toISOString() })
+  assertEquals(endedAtFloorCrossing(row(5 * HOUR_MS), NOW_MS), true)
+  assertEquals(endedAtFloorCrossing(row(HOUR_MS / 2), NOW_MS), true, 'sooner than the incomplete hour')
+  assertEquals(endedAtFloorCrossing(row(HOUR_MS), NOW_MS), false, 'the incomplete read')
+  assertEquals(endedAtFloorCrossing(row(24 * HOUR_MS + 3000), NOW_MS), false, 'the column default, stamped at the insert')
+  assertEquals(endedAtFloorCrossing(row(5 * HOUR_MS, NOW_MS + 1), NOW_MS), false, 'not over yet')
+  assertEquals(endedAtFloorCrossing(null, NOW_MS), false)
+})
+
+Deno.test('CUL-2394 pass 1: at the cap the handler asks why the row ended before it turns a refresh away', async () => {
+  const src = blankComments(await Deno.readTextFile(new URL('./index.ts', import.meta.url)))
+  assertEquals(
+    /if \(capRoute\.kind === 'turn_away' && \(await rowEndedAtFloorCrossing\(supabase, petId, nowMs\)\)\) capRoute = \{ kind: 'log_over_cap' \}\s*if \(capRoute\.kind === 'turn_away'\)/.test(src),
+    true,
+  )
+})
+
+Deno.test('CUL-2394 pass 2: over an incomplete read a waiting floor still marks the row, so the cap does not turn its rebuild away', () => {
+  const rowOf = (crossingMs: number | null) => ({
+    generated_at: new Date(NOW_MS).toISOString(),
+    expires_at: (signalExpiry(['unsent'], NOW_MS, crossingMs) as { expires_at: string }).expires_at,
+  })
+  assertEquals(endedAtFloorCrossing(rowOf(NOW_MS + 1.5 * HOUR_MS), NOW_MS + 2 * HOUR_MS), true)
+  assertEquals(endedAtFloorCrossing(rowOf(NOW_MS + 0.9999 * HOUR_MS), NOW_MS + 2 * HOUR_MS), true)
+  assertEquals(endedAtFloorCrossing(rowOf(null), NOW_MS + 2 * HOUR_MS), false, 'no cat waiting: the cap stands, as ruled')
 })
