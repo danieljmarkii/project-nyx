@@ -5242,6 +5242,37 @@ async function visitLinkFillGate(
 }
 
 /**
+ * Whether a fetched trial's "a vet asked for this" answer may fill this device's NULL
+ * (CUL-2800): only when both rows record the SAME MOVE of the window.
+ *
+ * `changeTrialWindow` re-stamps the answer with the date on every move, and writes NULL when
+ * no vet was named. So a NULL beside a date is the newer fact, and a fetched row about an
+ * earlier move must not answer for it: the vet report would say a vet asked for a change the
+ * owner made alone. An older "no" is refused the same way, since unknown stays unknown.
+ *
+ * The move is keyed on `target_duration_set_at`, not on the row's version: any later edit
+ * moves the version while the move, and its answer, stay the same. A phone with no date holds
+ * no move, so the server's date and answer arrive together (the CUL-1459 upgrade). Both dates
+ * are parsed, never compared as text (C-40), and an unreadable one refuses: a missing answer
+ * is silence, a wrong one is a claim about a vet.
+ */
+async function vetAnswerFillGate(
+  db: Db,
+  id: string,
+  fetchedSetAt: string | null | undefined,
+): Promise<boolean> {
+  const fetchedMs = fetchedSetAt ? new Date(fetchedSetAt).getTime() : NaN;
+  if (Number.isNaN(fetchedMs)) return false;
+  const local = await db.getAllAsync<{ target_duration_set_at: string | null }>(
+    'SELECT target_duration_set_at FROM diet_trials WHERE id = ?',
+    [id],
+  );
+  if (local.length === 0) return false;
+  const localSetAt = local[0].target_duration_set_at ?? null;
+  return localSetAt === null || new Date(localSetAt).getTime() === fetchedMs;
+}
+
+/**
  * The watermark an empty FULL pull leaves (CUL-3101): the floor of time, so the next pull
  * still asks for every row and `advanceWatermark` lifts it on the first one.
  */
@@ -5574,10 +5605,14 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
     if (t.target_duration_days_initial == null && t.target_duration_set_at == null
       && vetDirected == null && t.vet_visit_id == null) continue;
     // CUL-2821 — the link fills only at the version the server sent (`visitLinkFillGate`): a
-    // trial taken off its visit holds a NULL the owner chose. The window's provenance has no
-    // writer that clears it, so it keeps filling whatever the version.
+    // trial taken off its visit holds a NULL the owner chose. The window's first length and
+    // the date of its last move have no writer that clears them, so they keep filling
+    // whatever the version. The vet's answer does: every move without one writes NULL, so it
+    // has its own gate (`vetAnswerFillGate`, CUL-2800), read AFTER the version so that a move
+    // landing between the two reads fails the statement's `updated_at IS ?`.
     const gate = await visitLinkFillGate(db, 'diet_trials', t.id, t.updated_at);
     if (!gate) continue;
+    const sameMove = await vetAnswerFillGate(db, t.id, t.target_duration_set_at);
     if (stale()) break; // again after the gate's read: the write is what must not land
     await db.runAsync(
       `UPDATE diet_trials SET
@@ -5590,7 +5625,7 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
          visit_origin = CASE WHEN visit_origin IS NULL AND COALESCE(vet_visit_id, ?) IS ?
                              THEN ? ELSE visit_origin END
        WHERE id = ? AND updated_at IS ? AND synced = 1`,
-      [t.target_duration_days_initial ?? null, t.target_duration_set_at ?? null, vetDirected,
+      [t.target_duration_days_initial ?? null, t.target_duration_set_at ?? null, sameMove ? vetDirected : null,
        gate.fill ? t.vet_visit_id ?? null : null,
        gate.fill ? t.vet_visit_id ?? null : null, t.vet_visit_id ?? null,
        gate.fill && t.vet_visit_id ? t.visit_origin ?? null : null,
