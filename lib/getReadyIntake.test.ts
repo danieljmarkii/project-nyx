@@ -75,7 +75,7 @@ describe('the device row asks for the call once the cat is a full day past a goo
     const rows = visitIntakeDeclines(refusingCat(), 'cat', 'Kiki');
     // CUL-2394: 30 hours past her last good meal, the not-eating floor is the card.
     expect(rows.map((r) => r.trigger)).toEqual(['sustained_refusal', 'refused_normal_food']);
-    expect(rows[0].floor?.sentence).toBe(`Kiki hasn't eaten well at any meal you watched and rated in the 30 hours to now: 3 meals on 1 day. ${FLOOR_ASK.imperative}`);
+    expect(rows[0].floor?.sentence).toBe(`Kiki refused every meal you watched and rated in the 30 hours to now: 3 meals on 1 day. ${FLOOR_ASK.imperative}`);
     expect(rows[1].floor?.sentence).toBe(
       `Kiki just turned down Kibble, which Kiki normally eats, and ${NO_GOOD_MEAL_CLAUSE} — ${FLOOR_ASK.inline}.`,
     );

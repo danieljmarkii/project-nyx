@@ -255,6 +255,8 @@ describe('intake-decline parity: phone and server over the same meals (CUL-1086)
         ...base,
         meals: base.meals.map((m) => ({
           ...m,
+          // Off the hour, so the floor's span is rounded and both sides must round it one way.
+          ms: m.ms - Math.floor(r() * 60) * 60_000,
           rating: m.rating === null ? null : r() < 0.93 ? (r() < 0.5 ? 'refused' : 'picked') : pick3(r),
         })),
       };

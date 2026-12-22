@@ -38,7 +38,7 @@ import type {
   RankedFinding,
   SymptomType,
 } from './detection.ts'
-import { allRefusedCallsToday, intakeMeetsCatFloor } from './detection.ts'
+import { allRefusedCallsToday, floorAllRefused, intakeMeetsCatFloor } from './detection.ts'
 import { careClaimReason } from '../../../lib/careClaimScreens.ts'
 import { kgToLbsNum } from '../../../lib/weightUnits.ts'
 import { TIER_WORDS } from '../../../lib/incidentTierWords.ts'
@@ -147,7 +147,9 @@ export function sustainedRefusalSentence(r: SustainedRefusalFacts, petName: stri
   // B6). "Watched and rated": a free-fed bowl is not counted (B7). "Hasn't eaten well": since
   // CUL-2404 (a) an "ate some" no longer clears the floor, so "picked at or refused every meal"
   // could be false; the counts say which. A window anchored to an earlier day's last rating names it.
-  const facts = `${petName} hasn't eaten well at any meal you watched and rated in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`
+  const facts = floorAllRefused(r)
+    ? `${petName} refused every meal you watched and rated in ${sustainedRefusalSpan(r)}: ${mealsOnDays(r)}`
+    : `${petName} hasn't eaten well at any meal you watched and rated in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`
   return species === 'dog' ? `${facts}. That's ${DEFERENTIAL_ASK.inline}.` : `${facts} — ${FLOOR_ASK.inline}.`
 }
 
@@ -164,7 +166,11 @@ function sustainedRefusalCounts(r: SustainedRefusalFacts): string {
     r.picked > 0 ? `${r.picked} picked at` : null,
     r.some > 0 ? `${r.some} ate some` : null,
   ].filter((p): p is string => p !== null)
-  return `${r.meals} meal${r.meals === 1 ? '' : 's'} on ${r.days} day${r.days === 1 ? '' : 's'} (${parts.join(', ')})`
+  return `${mealsOnDays(r)} (${parts.join(', ')})`
+}
+
+function mealsOnDays(r: SustainedRefusalFacts): string {
+  return `${r.meals} meal${r.meals === 1 ? '' : 's'} on ${r.days} day${r.days === 1 ? '' : 's'}`
 }
 
 // CUL-2593: the predicate lives with the ranker that also reads it (detection.ts); re-exported here.
@@ -752,7 +758,9 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
             : f.trigger === 'refused_then_vomited'
               ? 'vomiting soon after turning down a meal'
               : f.trigger === 'sustained_refusal'
-                ? 'no rated meal eaten well'
+                ? f.sustainedRefusal && floorAllRefused(f.sustainedRefusal)
+                  ? 'refusing every meal you rated'
+                  : 'no rated meal eaten well'
                 : f.allRefused === true
                   ? 'refusing every meal you rated'
                   : 'eating less than usual'

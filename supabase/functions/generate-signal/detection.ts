@@ -4761,10 +4761,13 @@ function sustainedRefusalFinding(input: DetectionInput, config: DetectionConfig)
   const canAnchor =
     nowMs - latestMs <= windowMs && intakeDayOf(latestMs, input.timezone) < intakeDayOf(nowMs, input.timezone)
   const atNow = qualifying(nowMs)
-  const atLast = atNow === null && canAnchor ? qualifying(latestMs) : null
-  const recent = atNow ?? atLast
+  // One refusal holds a cat's window at now, so as the owner stops rating it slides off the run and
+  // five refusals read as one. Where the window at the last rating holds more of them, it is the one
+  // stated; it already had to qualify, so it never decides whether the card fires (CUL-2394, pass 1).
+  const atLast = canAnchor && (atNow === null || !isDog) ? qualifying(latestMs) : null
+  const anchoredToLastRating = atLast !== null && (atNow === null || atLast.length > atNow.length)
+  const recent = anchoredToLastRating ? atLast : atNow
   if (recent === null) return null
-  const anchoredToLastRating = atNow === null
   const endMs = anchoredToLastRating ? latestMs : nowMs
   const windowHours = isDog
     ? rules.dog.windowHours
@@ -4829,9 +4832,33 @@ export function intakeFloorCrossingMs(input: DetectionInput, config: DetectionCo
   if (rated.length === 0) return null
   const good = rated.filter((m) => m.score >= intakeScore('most') && certainlyWatchedMeal(m, spans))
   const start = good.length > 0 ? good[good.length - 1].ms : rated[0].ms
-  const crossingMs = start + config.intakeDecline.sustainedRefusal.cat.minHoursSinceGoodMeal * MS_PER_HOUR
-  if (crossingMs <= nowMs) return null
-  return sustainedRefusalFinding({ ...input, now: new Date(crossingMs).toISOString() }, config) !== null ? crossingMs : null
+  // Two instants can start it: the 24th hour, and the owner's midnight after the last rating, when
+  // the window anchored there becomes allowed (pass 1: picked 80 h ago, "some" 10 h ago).
+  const candidates = [
+    start + config.intakeDecline.sustainedRefusal.cat.minHoursSinceGoodMeal * MS_PER_HOUR,
+    nextIntakeDayMs(rated[rated.length - 1].ms, input.timezone),
+  ].filter((ms) => ms > nowMs).sort((a, b) => a - b)
+  return candidates.find((ms) => sustainedRefusalFinding({ ...input, now: new Date(ms).toISOString() }, config) !== null) ?? null
+}
+
+/** The first millisecond of the owner-local day after `ms`'s. Searched, not computed from an offset:
+ *  the day number never falls as the instant grows, and a search needs no DST arithmetic. */
+function nextIntakeDayMs(ms: number, timeZone: string | undefined): number {
+  const day = intakeDayOf(ms, timeZone)
+  let lo = ms
+  let hi = ms + 26 * MS_PER_HOUR
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (intakeDayOf(mid, timeZone) > day) hi = mid
+    else lo = mid
+  }
+  return hi
+}
+
+/** Every meal the floor counts was refused. Such a card says refused, never "not eaten well", on
+ *  every surface (the PM's rulings on CUL-2424 and CUL-2589). Mirrored in lib/signalCopy.ts. */
+export function floorAllRefused(r: Pick<SustainedRefusalFacts, 'meals' | 'refused'>): boolean {
+  return r.refused > 0 && r.refused === r.meals
 }
 
 /**

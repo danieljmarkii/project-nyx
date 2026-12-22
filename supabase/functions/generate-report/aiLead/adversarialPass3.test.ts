@@ -1,6 +1,7 @@
 // Adversarial pass 3 on PR-25 (CUL-2305; PM-authorised past the two-pass cap, 2026-11-01), as
 // regressions. Each concrete counterexample is refused on the fixture it was found on; each fix
 // only drops a lead. The open synonym class stays CUL-2380's.
+import { cooperCatInput } from './adversarialFixtures.testutil.ts'
 import assert from 'node:assert/strict'
 import { assembleReport, type ReportSnapshot } from '../report.ts'
 import { cooperInput } from '../cooperDemo.testutil.ts'
@@ -25,8 +26,7 @@ const errorsOf = (s: ReportSnapshot, sentences: LeadSentence[]) => verifyLead(ta
 const nyx = nyxLiveSnapshot()
 const r11 = assembleReport(itchingSkinTrial({ jump: false }))
 const cooper = assembleReport({ ...cooperInput(), audience: { kind: 'owner', includeLookNotes: false } })
-const ci = cooperInput()
-const cat = assembleReport({ ...ci, pet: { ...ci.pet, species: 'cat' as const }, audience: { kind: 'owner', includeLookNotes: false } })
+const cat = assembleReport({ ...cooperCatInput(), audience: { kind: 'owner', includeLookNotes: false } })
 const CAT_BAND = 'band-1-intake_decline'
 const CAT_HONEST: LeadSentence = {
   text: 'Intake: below baseline for 1 consecutive day over 24 recent rated meals, about 50 h without a full meal; in cats, ≥48–72 h of markedly reduced intake is a hepatic-lipidosis risk window.',

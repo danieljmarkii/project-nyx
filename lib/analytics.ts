@@ -1244,9 +1244,11 @@ function sustainedRefusalFlag(input: IntakeDeclineInput): IntakeDeclineFlag | nu
   // The 72 hours to now first; the anchored window is a fallback only (detection.ts, pass 3).
   const canAnchor = nowMs - latestMs <= windowMs && intakeDayOf(latestMs, input.timeZone) < intakeDayOf(nowMs, input.timeZone);
   const atNow = qualifying(nowMs);
-  const recent = atNow ?? (canAnchor ? qualifying(latestMs) : null);
+  // A cat's fuller run at the last rating is the one stated (detection.ts, CUL-2394 pass 1).
+  const atLast = canAnchor && (atNow === null || !isDog) ? qualifying(latestMs) : null;
+  const anchored = atLast !== null && (atNow === null || atLast.length > atNow.length);
+  const recent = anchored ? atLast : atNow;
   if (recent === null) return null;
-  const anchored = atNow === null;
   const endMs = anchored ? latestMs : nowMs;
   // Down from a good meal so the span never takes it in, up from a first rating so it holds it
   // (detection.ts `hoursSinceClockStart`).

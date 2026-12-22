@@ -336,7 +336,8 @@ function sameLocalDecline(a: LocalIntakeDecline, b: LocalIntakeDecline): boolean
  * rows swap places between one opening and the next (the CUL-950 panel, 2026-09-22).
  */
 export const INTAKE_TRIGGER_ORDER: Readonly<Record<IntakeDeclineTrigger, number>> = {
-  // The sustained-refusal floor leads, as in the engine: no meal eaten well in three days.
+  // The sustained-refusal floor leads, as in the engine: no meal eaten well since a cat's last good
+  // one a day ago, or in a dog's three days.
   sustained_refusal: 0,
   refused_normal_food: 1,
   consecutive_low: 2,

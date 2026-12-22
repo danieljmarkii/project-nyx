@@ -11,7 +11,7 @@ import { blankComments } from '../_shared/sourceScan.testutil.ts'
 import { EMPTY_CARE_RECORD } from './careState.ts'
 import { runSignalPipeline, templatePayload } from './pipeline.ts'
 import { SIGNAL_PIPELINE_CORPUS } from '../_shared/engineCorpus/signalPipeline.corpus.ts'
-import { incompleteReadExpiry, signalExpiry, REFUSED_ROWS_PULL, UNSENT_ROWS_PULL, withUnsentRows } from './index.ts'
+import { endedAtFloorCrossing, FLOOR_CROSSING_MIN_TTL_MS, incompleteReadExpiry, signalExpiry, REFUSED_ROWS_PULL, UNSENT_ROWS_PULL, withUnsentRows } from './index.ts'
 
 const HOUR_MS = 60 * 60 * 1000
 const NOW_MS = Date.parse('2026-10-16T12:00:00.000Z')
@@ -116,4 +116,28 @@ Deno.test('CUL-2394: the row ends when a cat\'s not-eating floor starts to hold,
   assertEquals(signalExpiry(['meals'], NOW_MS, NOW_MS + 5 * HOUR_MS), at(NOW_MS + HOUR_MS))
   assertEquals(signalExpiry(['meals'], NOW_MS, NOW_MS + HOUR_MS / 2), at(NOW_MS + HOUR_MS / 2))
   assertEquals(signalExpiry(['meals'], NOW_MS, null), incompleteReadExpiry(['meals'], NOW_MS))
+})
+
+Deno.test('CUL-2394 pass 1: a crossing minutes away still gives the row a life, so a fast phone clock cannot loop rebuilds', () => {
+  for (const ms of [1, 60_000, FLOOR_CROSSING_MIN_TTL_MS]) {
+    assertEquals(signalExpiry([], NOW_MS, NOW_MS + ms), { expires_at: new Date(NOW_MS + FLOOR_CROSSING_MIN_TTL_MS).toISOString() })
+  }
+})
+
+Deno.test('CUL-2394 pass 1: a rebuild due because the floor started to hold is told apart from every other expiry', () => {
+  const row = (lifeMs: number, endMs = NOW_MS) => ({ generated_at: new Date(endMs - lifeMs).toISOString(), expires_at: new Date(endMs).toISOString() })
+  assertEquals(endedAtFloorCrossing(row(5 * HOUR_MS), NOW_MS), true)
+  assertEquals(endedAtFloorCrossing(row(HOUR_MS / 2), NOW_MS), true, 'sooner than the incomplete hour')
+  assertEquals(endedAtFloorCrossing(row(HOUR_MS), NOW_MS), false, 'the incomplete read')
+  assertEquals(endedAtFloorCrossing(row(24 * HOUR_MS + 3000), NOW_MS), false, 'the column default, stamped at the insert')
+  assertEquals(endedAtFloorCrossing(row(5 * HOUR_MS, NOW_MS + 1), NOW_MS), false, 'not over yet')
+  assertEquals(endedAtFloorCrossing(null, NOW_MS), false)
+})
+
+Deno.test('CUL-2394 pass 1: at the cap the handler asks why the row ended before it turns a refresh away', async () => {
+  const src = blankComments(await Deno.readTextFile(new URL('./index.ts', import.meta.url)))
+  assertEquals(
+    /if \(capRoute\.kind === 'turn_away' && \(await rowEndedAtFloorCrossing\(supabase, petId, nowMs\)\)\) capRoute = \{ kind: 'log_over_cap' \}\s*if \(capRoute\.kind === 'turn_away'\)/.test(src),
+    true,
+  )
 })

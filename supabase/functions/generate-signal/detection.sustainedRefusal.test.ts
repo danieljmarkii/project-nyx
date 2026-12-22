@@ -19,7 +19,7 @@ import {
   type MealEvent,
   type Species,
 } from './detection.ts'
-import { sustainedRefusalSentence, templateIntakeDecline, validatePhrasing } from './phrasing.ts'
+import { sustainedRefusalSentence, templateCarried, templateIntakeDecline, validatePhrasing } from './phrasing.ts'
 
 const { cat: CAT, dog: DOG } = DEFAULT_CONFIG.intakeDecline.sustainedRefusal
 const MS_PER_HOUR = 3_600_000
@@ -217,6 +217,31 @@ Deno.test('CUL-2394 property: every record the shipped stopgap raised for a cat 
   assert.ok(stopgap > 500 && newCat > 10 && earlier > 500, `non-vacuous: ${stopgap}, ${newCat}, ${earlier}`)
 })
 
+Deno.test('CUL-2394 pass 1: five refusals never read as one as the owner stops rating', () => {
+  const meals = [71, 83, 95, 107, 119].map((h) => meal(h, 'refused'))
+  const f = floorOf('cat', meals)
+  assert.deepEqual(
+    { meals: f?.sustainedRefusal?.meals, days: f?.sustainedRefusal?.days, anchored: f?.sustainedRefusal?.anchoredToLastRating },
+    { meals: 5, days: 3, anchored: true },
+  )
+})
+
+Deno.test('CUL-2394 pass 1: the owner\'s midnight, when the window at the last rating opens, is a crossing too', () => {
+  // Picked 80 hours ago, "some" 10 hours ago, nothing eaten well: silent until today is yesterday.
+  const meals = [meal(80, 'picked'), meal(10, 'some')]
+  for (const [timezone, midnight] of [['UTC', '2026-07-31T00:00:00.000Z'], ['America/New_York', '2026-07-31T04:00:00.000Z']] as const) {
+    assert.equal(floorOf('cat', meals, { timezone }), undefined)
+    assert.equal(intakeFloorCrossingMs(input('cat', meals, { timezone })), Date.parse(midnight), timezone)
+  }
+})
+
+Deno.test('CUL-2394 pass 1: a carried floor card says refusing when every counted meal was refused', () => {
+  const refused = floorOf('cat', [meal(30, 'all'), meal(6, 'refused')])!
+  assert.match(templateCarried(refused, 'Nyx', NOW), /showed refusing every meal you rated — call your vet today\./)
+  const mixed = floorOf('cat', p2bCat())!
+  assert.match(templateCarried(mixed, 'Nyx', NOW), /showed no rated meal eaten well — call your vet today\./)
+})
+
 Deno.test('CUL-2394: the crossing instant is when the silent floor will hold with nothing more logged', () => {
   const silent = [meal(23, 'all'), meal(11, 'refused')]
   const crossing = intakeFloorCrossingMs(input('cat', silent))
@@ -229,6 +254,9 @@ Deno.test('CUL-2394: the crossing instant is when the silent floor will hold wit
   assert.equal(intakeFloorCrossingMs(input('cat', [meal(23, 'all'), meal(11, 'picked')])), null)
   assert.equal(intakeFloorCrossingMs(input('cat', [meal(3, 'all')])), null)
   assert.equal(intakeFloorCrossingMs(input('cat', [])), null)
+  // Nor one in the past: she met the floor days ago and her refusals have aged out. A past instant
+  // would expire the row as it was written, and every open would rebuild it.
+  assert.equal(intakeFloorCrossingMs(input('cat', [meal(100, 'refused'), meal(90, 'refused')])), null)
   assert.equal(intakeFloorCrossingMs(input('dog', silent)), null)
   // A new cat crosses 24 hours after her first rating.
   assert.equal(intakeFloorCrossingMs(input('cat', [meal(10, 'refused')])), NOW_MS + 14 * MS_PER_HOUR)
@@ -266,8 +294,10 @@ Deno.test('CUL-2404 (a): lapsed logging keeps the floor for up to 72 hours past 
   const lapsed = [meal(50, 'refused'), meal(62, 'refused'), meal(74, 'picked'), meal(86, 'refused')]
   const f = detectIntakeDecline(input('cat', lapsed))[0]
   assert.equal(f?.trigger, 'sustained_refusal')
-  // A cat's one refusal qualifies the 72 hours to now by itself; a dog's three meals need the anchor.
-  assert.equal(f.sustainedRefusal?.anchoredToLastRating, false)
+  // A cat's refusals still inside the 72 hours to now would qualify alone, but would read as fewer: the
+  // window at the last rating holds the whole run, so it is the one stated (CUL-2394, pass 1).
+  assert.equal(f.sustainedRefusal?.anchoredToLastRating, true)
+  assert.equal(f.sustainedRefusal?.meals, 4)
   const dog = detectIntakeDecline(input('dog', lapsed))[0]
   assert.equal(dog.sustainedRefusal?.meals, 4, 'the window ends at the last rating and reaches 72 hours back from it')
   assert.equal(dog.sustainedRefusal?.anchoredToLastRating, true)
@@ -375,11 +405,11 @@ Deno.test('the sentence: counts over the named window, a call today, never "less
   assert.equal(sustainedRefusalSentence(f.sustainedRefusal!, 'Nyx'), text)
   assert.doesNotMatch(text, /less than usual|picky|fussy|!/i)
   const base = { meals: 3, refused: 3, picked: 0, some: 0, days: 2, windowHours: 72, firstIso: NOW, endIso: NOW, endLocalDay: '2026-07-30', anchoredToLastRating: false }
-  assert.match(sustainedRefusalSentence(base, 'Nyx', 'dog'), /: 3 meals on 2 days \(3 refused\)\./)
+  assert.match(sustainedRefusalSentence(base, 'Nyx', 'dog'), /^Nyx refused every meal you watched and rated in the last 72 hours: 3 meals on 2 days\. That's/)
   assert.match(sustainedRefusalSentence({ ...base, anchoredToLastRating: true }, 'Nyx'), /in the 72 hours to July 30:/)
   // CUL-2394: one refusal can be the whole card, so the counts read in the singular.
   const one = { ...base, meals: 1, refused: 1, days: 1, windowHours: 24 }
-  assert.equal(sustainedRefusalSentence(one, 'Nyx', 'cat'), "Nyx hasn't eaten well at any meal you watched and rated in the last 24 hours: 1 meal on 1 day (1 refused) — call your vet today.")
+  assert.equal(sustainedRefusalSentence(one, 'Nyx', 'cat'), 'Nyx refused every meal you watched and rated in the last 24 hours: 1 meal on 1 day — call your vet today.')
   assert.match(sustainedRefusalSentence({ ...one, windowHours: 1, anchoredToLastRating: true }, 'Nyx'), /in the 1 hour to July 30:/)
 })
 
@@ -436,7 +466,8 @@ Deno.test('adversarial pass 3: the anchored window is a fallback, so an old good
   for (const now of ['2026-07-30T10:00:00.000Z', '2026-07-31T10:00:00.000Z']) {
     const f = run(a, now)[0]
     assert.equal(f?.trigger, 'sustained_refusal', `record A at ${now}`)
-    assert.equal(f.sustainedRefusal?.anchoredToLastRating, false, 'the now-window qualified, so it is the one stated')
+    assert.equal(f.sustainedRefusal?.meals, 5, 'the whole run, whichever window holds it')
+    assert.equal(run(a.map((m) => ({ ...m })), now)[0].sustainedRefusal?.anchoredToLastRating, now === '2026-07-31T10:00:00.000Z', 'the now-window unless it holds fewer')
   }
   // Record B1: the last refusal at 23:59 yesterday, a good meal 77 hours before breakfast.
   const b1 = [

@@ -6,14 +6,17 @@ jest.mock('./db', () => ({ getDb: jest.fn() }));
 jest.mock('./feedingArrangements', () => ({ getActiveArrangementsForPet: jest.fn() }));
 
 import {
+  bannerCopy,
   evidenceText,
+  phoneScript,
   sampleLine,
   stripAskLine,
+  stripCountLine,
   stripNameLine,
   sustainedRefusalOf,
   sustainedRefusalSentence,
 } from './signalCopy';
-import { signalHomeAsk } from './signalHomeLine';
+import { signalHomeAsk, signalHomeLine } from './signalHomeLine';
 import { detectIntakeDecline, type AnalyticsMeal } from './analytics';
 import { declineHeadline } from './dietTrialFacts';
 import { parseFreeFedIntakeSpans } from './freeFedIntake';
@@ -62,9 +65,27 @@ describe('the sustained-refusal card on the phone', () => {
   it('CUL-2394: a window that opens at a good meal never says there is no normal, and one meal reads in the singular', () => {
     const one = card({ ...FACTS, meals: 1, refused: 1, picked: 0, days: 1, windowHours: 26, opensAtGoodMeal: true });
     expect(evidenceText(one, 'Miso')).toBe(
-      'Miso hasn\'t eaten well at any meal you watched and rated in the last 26 hours: 1 meal on 1 day (1 refused) — call your vet today. Only meals you watched and rated are counted, and none in that time was rated "ate most" or better.',
+      'Miso refused every meal you watched and rated in the last 26 hours: 1 meal on 1 day — call your vet today. Only meals you watched and rated are counted, and none in that time was rated "ate most" or better.',
     );
     expect(evidenceText(card(FACTS), 'Miso')).toMatch(/so there's no recent normal to compare with\.$/);
+  });
+
+  it('CUL-2394 pass 1: when every counted meal was refused, no surface says "not eaten well"', () => {
+    const all = card({ ...FACTS, meals: 3, refused: 3, picked: 0, some: 0 });
+    const says = [
+      evidenceText(all, 'Miso'),
+      bannerCopy(all as never, 'Miso').text,
+      stripNameLine(all) ?? '',
+      stripCountLine(all) ?? '',
+      signalHomeLine(all)?.headline ?? '',
+      (phoneScript(all, 'Miso', false, null, null) ?? []).map((r) => r.value).join(' | '),
+    ];
+    for (const text of says) {
+      expect(text).toMatch(/refused/i);
+      expect(text).not.toMatch(/eaten well/);
+    }
+    // One meal picked at among them, and the words go back.
+    expect(stripNameLine(card(FACTS))).toBe('No meal eaten well');
   });
 
   it('a malformed cache reads as absent, and the card still escalates', () => {

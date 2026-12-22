@@ -68,9 +68,21 @@ Deno.test('CUL-2394: the once-a-day cat, one refusal a day after a full meal: th
   const hours = Math.floor((Date.parse(base.now) - Date.parse(events[events.length - 2].occurredAt)) / 3_600_000)
   assert.equal(f.sustainedRefusal!.windowHours, hours)
   const html = safetyFlagRow(f, s).replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ')
-  assert.match(html, new RegExp(`No watched meal rated in the ${hours} h to [A-Z][a-z]{2} \\d+ was eaten well: 1 meal \\(1 refused\\) on 1 day\\.`))
+  // Her every meal since was refused, so the row says refused, never "reduced intake" (CUL-2589),
+  // and keeps the food she normally eats, which the floor would otherwise hide.
+  assert.match(html, /^Intake\s*Refused every rated meal\./)
+  assert.match(html, new RegExp(`Every watched meal rated in the ${hours} h to [A-Z][a-z]{2} \\d+ was refused: 1 meal \\(1 refused\\) on 1 day\\.`))
+  assert.match(html, /This pet also refused a food it normally eats \([^)]+\), baseline read over \d+ recent rated meals\./)
+  assert.doesNotMatch(html, /Reduced intake/)
   assert.match(html, /None was rated &ldquo;ate most&rdquo; or better; the flag is raised on these ratings alone/)
   assert.doesNotMatch(html, /no recent baseline/)
+})
+
+Deno.test('CUL-2394: one meal picked at among the refusals keeps "Reduced intake"', () => {
+  const s = assembleReport(p2bCat())
+  const f = s.safetyFlags.find((x) => x.kind === 'intake_decline')!
+  assert.equal(f.kind === 'intake_decline' && f.allRefused, false)
+  assert.match(safetyFlagRow(f, s), /Reduced intake\./)
 })
 
 Deno.test('CUL-2403: a one-day custom range still sees the 72 hours behind its end', () => {

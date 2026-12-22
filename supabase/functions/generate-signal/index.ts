@@ -198,9 +198,46 @@ export function signalExpiry(
 ): { expires_at: string } | Record<string, never> {
   const incomplete = incompleteReadExpiry(incompletePulls, nowMs)
   if (floorCrossingMs === null) return incomplete
-  const crossing = new Date(floorCrossingMs).toISOString()
-  if ('expires_at' in incomplete && Date.parse(incomplete.expires_at) <= floorCrossingMs) return incomplete
-  return { expires_at: crossing }
+  const endMs = Math.max(floorCrossingMs, nowMs + FLOOR_CROSSING_MIN_TTL_MS)
+  if ('expires_at' in incomplete && Date.parse(incomplete.expires_at) <= endMs) return incomplete
+  return { expires_at: new Date(endMs).toISOString() }
+}
+
+// Never a shorter life than this: a phone whose clock runs a few minutes fast sees the row as over
+// before the server reaches the crossing, gets the same instant back, and would rebuild in a loop
+// until the pet's daily cap was gone and the real crossing was turned away (CUL-2394, pass 1).
+export const FLOOR_CROSSING_MIN_TTL_MS = 10 * 60 * 1000
+
+/**
+ * CUL-2394: whether the pet's cached row ended because a not-eating floor was due (`signalExpiry`),
+ * read off its two stamps: it is over, it lived less than the column's 24 hours, and it is not the
+ * incomplete read's hour. That rebuild carries a call to a vet, so the cap never turns it away.
+ */
+export function endedAtFloorCrossing(row: { generated_at: string; expires_at: string } | null, nowMs: number): boolean {
+  if (!row) return false
+  const endMs = Date.parse(row.expires_at)
+  const lifeMs = endMs - Date.parse(row.generated_at)
+  return endMs <= nowMs && lifeMs > 0 && lifeMs < 24 * 60 * 60 * 1000 && lifeMs !== INCOMPLETE_READ_TTL_MS
+}
+
+async function rowEndedAtFloorCrossing(client: SupabaseClient, petId: string, nowMs: number): Promise<boolean> {
+  try {
+    const { data, error } = await client
+      .from('ai_signals')
+      .select('generated_at, expires_at')
+      .eq('pet_id', petId)
+      .order('expires_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (error) {
+      console.warn('generate-signal: expiry read at the cap failed, the cap stands:', error.message)
+      return false
+    }
+    return endedAtFloorCrossing(data as { generated_at: string; expires_at: string } | null, nowMs)
+  } catch (e) {
+    console.warn('generate-signal: expiry read at the cap threw, the cap stands:', e instanceof Error ? e.message : String(e))
+    return false
+  }
 }
 
 // ── Phrasing call (the only LLM use; reasoning stays deterministic upstream) ──
@@ -679,7 +716,10 @@ const handler = async (req: Request): Promise<Response> => {
     // on templates only (no model call, so the cost the cap guards is not spent) and is not
     // counted. A refused entry holds every Signal at the 1-hour expiry (CUL-2037), which is
     // what made the cap reachable by ordinary Home opens.
-    const capRoute = resolveCapRoute(await readUsage(supabase, petId, nowMs), caps, regenReason)
+    let capRoute = resolveCapRoute(await readUsage(supabase, petId, nowMs), caps, regenReason)
+    // CUL-2394: a cat's not-eating card is due, so this rebuild runs as a log over the cap does: on
+    // templates, uncounted. The row it writes has its own expiry, so it cannot repeat.
+    if (capRoute.kind === 'turn_away' && (await rowEndedAtFloorCrossing(supabase, petId, nowMs))) capRoute = { kind: 'log_over_cap' }
     if (capRoute.kind === 'turn_away') {
       return Response.json(
         {
