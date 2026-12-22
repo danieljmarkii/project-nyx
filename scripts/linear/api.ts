@@ -40,6 +40,9 @@ export const USAGE = `Linear writes for sessions (CUL-2909). Reads stay on the c
                [--unrelate <CUL-NNN>]...   (removes every relation between the two, either direction)
   comment <CUL-NNN> --body-file <f> [--reply-to <comment id>]
   comment-delete <comment id>
+  project create --name <n> --icon <:shortcode:> [--summary <text>] [--content-file <f>] [--status <name>] [--priority <p>]
+  project milestone <name|id> --name <n> [--description-file <f>]   (milestones keep the order they are added in)
+  project link <name|id> --label <text> --url <https://…>
   project update <name|id> [--content-file <f> | (--replace-old-file <f> --replace-new-file <f>)...] [--summary <text>]
                  [--if-updated-at <ISO>]
   project post <name|id> --body-file <f> [--health onTrack|atRisk|offTrack]
@@ -346,6 +349,61 @@ async function projectPost(deps: Deps, ref: string, flags: Flags): Promise<unkno
   return { posted: current.name, id: created.id, url: created.url };
 }
 
+// A new project (CUL-3316). `create` refuses a name already in use: two projects of one name
+// would make every later `project <name>` command on either of them a refusal.
+async function projectCreate(deps: Deps, flags: Flags): Promise<unknown> {
+  known(flags, ['name', 'icon', 'summary', 'content-file', 'status', 'priority']);
+  const name = need(one(flags, 'name'), '--name');
+  const icon = need(one(flags, 'icon'), '--icon');
+  if (!/^:[a-z0-9_+-]+:$/.test(icon)) throw new UsageError('--icon is an emoji shortcode, such as :books:');
+  const summary = one(flags, 'summary');
+  const contentFile = one(flags, 'content-file');
+  const priorityName = one(flags, 'priority');
+  const statusName = one(flags, 'status') ?? 'Planned';
+  const input: Record<string, unknown> = { name, icon };
+  if (summary !== undefined) input.description = summary;
+  if (contentFile !== undefined) input.content = deps.read(contentFile);
+  if (priorityName !== undefined) input.priority = priority(priorityName);
+  const taken = nodes(await deps.gql('query($name: String!) { projects(filter: { name: { eqIgnoreCase: $name } }) { nodes { id name } } }', { name }), 'projects');
+  if (taken.length) throw new Error(`a project named "${name}" exists; nothing written`);
+  const statuses = nodes(await deps.gql('query { projectStatuses { nodes { id name } } }', {}), 'projectStatuses');
+  const status = statuses.find((s) => s.name?.toLowerCase() === statusName.toLowerCase());
+  if (!status) throw new Error(`no project status "${statusName}"; nothing written`);
+  input.statusId = status.id;
+  input.teamIds = [await team(deps.gql)];
+  const data = await deps.gql('mutation($input: ProjectCreateInput!) { projectCreate(input: $input) { success project { id name url } } }', { input });
+  const created = (data.projectCreate as { project: { id: string; name: string; url: string } }).project;
+  return { created: created.name, id: created.id, url: created.url };
+}
+
+async function projectMilestone(deps: Deps, ref: string, flags: Flags): Promise<unknown> {
+  known(flags, ['name', 'description-file']);
+  const name = need(one(flags, 'name'), '--name');
+  const descriptionFile = one(flags, 'description-file');
+  const description = descriptionFile === undefined ? undefined : deps.read(descriptionFile);
+  const current = await project(deps.gql, ref);
+  const data = await deps.gql('query($id: String!) { project(id: $id) { projectMilestones { nodes { id name sortOrder } } } }', { id: current.id });
+  const all = nodes((data.project ?? {}) as Record<string, unknown>, 'projectMilestones') as (Node & { sortOrder?: number })[];
+  if (all.some((m) => m.name?.toLowerCase() === name.toLowerCase())) throw new Error(`milestone "${name}" exists on ${current.name}; nothing written`);
+  const sortOrder = Math.max(0, ...all.map((m) => m.sortOrder ?? 0)) + 1000;
+  const made = await deps.gql('mutation($input: ProjectMilestoneCreateInput!) { projectMilestoneCreate(input: $input) { success projectMilestone { id } } }', {
+    input: { projectId: current.id, name, sortOrder, ...(description === undefined ? {} : { description }) },
+  });
+  return { milestone: name, project: current.name, id: (made.projectMilestoneCreate as { projectMilestone: { id: string } }).projectMilestone.id };
+}
+
+async function projectLink(deps: Deps, ref: string, flags: Flags): Promise<unknown> {
+  known(flags, ['label', 'url']);
+  const label = need(one(flags, 'label'), '--label');
+  const url = need(one(flags, 'url'), '--url');
+  if (!url.startsWith('https://')) throw new UsageError('--url starts with https://');
+  const current = await project(deps.gql, ref);
+  await deps.gql('mutation($input: EntityExternalLinkCreateInput!) { entityExternalLinkCreate(input: $input) { success } }', {
+    input: { projectId: current.id, label, url },
+  });
+  return { linked: current.name, url };
+}
+
 export async function run(argv: string[], deps: Deps): Promise<unknown> {
   const { positional, flags } = parseArgs(argv);
   // Stdin can be read once; a second `-` would read as empty.
@@ -372,6 +430,9 @@ export async function run(argv: string[], deps: Deps): Promise<unknown> {
     await deps.gql('mutation($id: String!) { commentDelete(id: $id) { success } }', { id });
     return { deleted: id };
   }
+  if (command === 'project' && second === 'create') return projectCreate(deps, flags);
+  if (command === 'project' && second === 'milestone') return projectMilestone(deps, need(third, 'a project name or id'), flags);
+  if (command === 'project' && second === 'link') return projectLink(deps, need(third, 'a project name or id'), flags);
   if (command === 'project' && second === 'update') return projectUpdate(deps, need(third, 'a project name or id'), flags);
   if (command === 'project' && second === 'post') return projectPost(deps, need(third, 'a project name or id'), flags);
   throw new UsageError(command ? `unknown command: ${positional.slice(0, 2).join(' ')}` : 'no command');

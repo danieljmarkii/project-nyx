@@ -1,8 +1,8 @@
-# Record, rounds 1 and 2: joining Patterns and History
+# Record, rounds 1 to 3, the requirements and the project: joining Patterns and History
 
 **Date:** 2026-12-21 and 2026-12-22
 
-**Outcome:** shipped via #1841, two exploratory mock rounds, `docs/culprit-record-mockups.html`, on [CUL-3316](https://linear.app/projectnyx/issue/CUL-3316). Artifact: https://claude.ai/artifact/Pqca7RHtvcEp98JKUWUszr (private to the PM). Round 1 was ruled on Dec 22: **One page**. Round 2 waits on [CUL-3320](https://linear.app/projectnyx/issue/CUL-3320). The mock file holds round 2 only; git keeps round 1.
+**Outcome:** shipped via #1841 on [CUL-3316](https://linear.app/projectnyx/issue/CUL-3316): the build ready mock (`docs/culprit-record-mockups.html`, round 3), the requirements (`docs/nyx-record-requirements.md` v1.0) and three new `linear.sh` commands. The Linear project *Record: Patterns and History on one page* holds 20 rows. Artifact: https://claude.ai/artifact/Pqca7RHtvcEp98JKUWUszr (private to the PM). Three questions wait on the PM, on [CUL-3323](https://linear.app/projectnyx/issue/CUL-3323).
 
 ## Round 1: what the PM ruled
 
@@ -39,10 +39,22 @@ The PM loved the tappable icons, the slider and the bigger text, and asked wheth
 
 **The committed copy** also replaces note text and keeps only the two AI reads the page opens. The artifact has the real ones.
 
-**The build ready round owes:** a new pet, no signal, 320pt, largest text, a running trial, a record longer than a year.
+## Round 3 (Dec 22): build ready
+
+The PM reacted to round 2 with love and answered both questions: AI may read notes, and the written summary is worth attempting, to be killed if it isn't valuable.
+
+- **Added:** the page with and without AI, a warning strip in fixed words, go to a date, a count line under the chart, and every missing case (new pet, loading, failed, offline, trial, long record, two pets, 320pt, largest text).
+- **Two older rulings turned up that the round 2 questions had not named.** Oct 7 (CUL-1630): no model writes a summary for a pet with a safety warning, which is Nyx today. Nov 29 (CUL-848): Ask stops reading notes. Both are asked again by name on CUL-3323, and both stand until answered. The lesson: search the issue behind a question for rulings before asking it.
+
+## The requirements and the project
+
+- Two switches, so the page goes live without waiting on the AI and the AI can be removed without touching the page.
+- 11 of 20 rows need no answer. The planner (`scripts/dispatch/cli.ts plan`) reads the page and offers PR-02, PR-01 and PR-10 first.
+- **Phrasing matters to the planner:** a note that says *shared* or *column* is read as a privileged verb or a migration. The page's words were changed, not the script.
+- `linear.sh` could not make a project, so it gained `project create`, `project milestone` and `project link`, each writing nothing when a lookup fails.
 
 ## DoD
 
 - Interactions driven in Chromium at 360, 390, 768 and 1440: no page errors, no sideways overflow, both rounds. Not checked on a phone or in Safari.
-- tests: N/A, no app code.
+- tests: `scripts/linear` and every suite in `guards/` pass; no app code.
 - Designer ✓ (principles 3, 5, 8, 9) · Data Scientist ✓ (counts reconciled) · Dr. Chen lens ✓ (no chapter title or note reads a quiet stretch as good; food and medicine notes each say they are not proof) · Trust & Safety ✓ (times, note text and reads withheld from the public copy).
