@@ -59,7 +59,7 @@ describe('the sustained-refusal card on the phone', () => {
     expect(evidenceText({ ...f, species: 'dog' }, 'Miso')).toMatch(/\(4 refused, 2 picked at\)\. That's worth a call to your vet today\./);
     expect(signalHomeAsk(f)).toBe(f.species === 'dog' ? 'worth a call to your vet today' : 'call your vet today');
     expect(stripAskLine(f)).toBe('Call your vet');
-    expect(stripNameLine(f)).toBe('No meal eaten well');
+    expect(stripNameLine(f)).toBe('Refused 4 of 6 meals you rated');
   });
 
   it('CUL-2394: a window that opens at a good meal never says there is no normal, and one meal reads in the singular', () => {
@@ -87,11 +87,16 @@ describe('the sustained-refusal card on the phone', () => {
     // Part of an earlier meal eaten, the last two refused: refusal still leads (pass 2).
     const run = card({ ...FACTS, meals: 3, refused: 2, picked: 0, some: 1, refusedRun: 2 });
     expect(stripNameLine(run)).toBe('Refused the last 2 meals you rated');
-    expect(bannerCopy(run as never, 'Miso').text).toBe('Miso refused the last 2 meals you watched and rated — call your vet today.');
+    expect(bannerCopy(run as never, 'Miso').text).toBe("Miso refused the last 2 meals you watched and rated, and hasn't eaten well lately — call your vet today.");
     expect(evidenceText(run, 'Miso')).toMatch(/^Miso refused the last 2 meals you watched and rated, and hasn't eaten well at any in the last 72 hours: 3 meals on 3 days \(2 refused, 1 ate some\)/);
     expect(sustainedRefusalSentence(sustainedRefusalOf(run)!, 'Miso', 'cat')).toBe(serverSentence(sustainedRefusalOf(run) as never, 'Miso', 'cat'));
-    // Neither: the last meal was picked at.
-    expect(stripNameLine(card(FACTS))).toBe('No meal eaten well');
+    // One pick among the refusals: how many of them, never "the last meal" over a cat that refused four.
+    const four = card({ ...FACTS, refusedRun: 1 });
+    expect(stripNameLine(four)).toBe('Refused 4 of 6 meals you rated');
+    expect(bannerCopy(four as never, 'Miso').text).toBe("Miso hasn't eaten well at any meal you watched and rated lately, and refused 4 of 6 — call your vet today.");
+    expect(evidenceText(four, 'Miso')).not.toMatch(/the last meal/);
+    // Nothing refused.
+    expect(stripNameLine(card({ ...FACTS, refused: 0, picked: 6 }))).toBe('No meal eaten well');
   });
 
   it('a malformed cache reads as absent, and the card still escalates', () => {
@@ -120,7 +125,7 @@ describe('the phone twin of the floor', () => {
     expect(res.status).toBe('watch');
     if (res.status !== 'watch') return;
     expect(res.flags[0].trigger).toBe('sustained_refusal');
-    expect(declineHeadline(res.flags[0], 'Miso')).toBe("Miso refused the last meal you watched and rated, and hasn't eaten well at any in the 30 hours to now: 3 meals on 2 days.");
+    expect(declineHeadline(res.flags[0], 'Miso')).toBe("Miso hasn't eaten well at any meal you watched and rated in the 30 hours to now: 3 meals on 2 days, 2 refused.");
   });
 
   it('adversarial pass 2: a pre-076 take-up day\'s bowl "ate it all" does not stand the floor down', () => {

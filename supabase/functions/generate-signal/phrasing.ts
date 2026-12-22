@@ -38,7 +38,7 @@ import type {
   RankedFinding,
   SymptomType,
 } from './detection.ts'
-import { allRefusedCallsToday, floorAllRefused, intakeMeetsCatFloor } from './detection.ts'
+import { allRefusedCallsToday, floorAllRefused, floorRefusedLast, intakeMeetsCatFloor } from './detection.ts'
 import { careClaimReason } from '../../../lib/careClaimScreens.ts'
 import { kgToLbsNum } from '../../../lib/weightUnits.ts'
 import { TIER_WORDS } from '../../../lib/incidentTierWords.ts'
@@ -149,8 +149,8 @@ export function sustainedRefusalSentence(r: SustainedRefusalFacts, petName: stri
   // could be false; the counts say which. A window anchored to an earlier day's last rating names it.
   const facts = floorAllRefused(r)
     ? `${petName} refused every meal you watched and rated in ${sustainedRefusalSpan(r)}: ${mealsOnDays(r)}`
-    : (r.refusedRun ?? 0) > 0
-      ? `${petName} refused the last ${r.refusedRun === 1 ? 'meal' : `${r.refusedRun} meals`} you watched and rated, and hasn't eaten well at any in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`
+    : floorRefusedLast(r) > 0
+      ? `${petName} refused the last ${floorRefusedLast(r)} meals you watched and rated, and hasn't eaten well at any in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`
       : `${petName} hasn't eaten well at any meal you watched and rated in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`
   return species === 'dog' ? `${facts}. That's ${DEFERENTIAL_ASK.inline}.` : `${facts} — ${FLOOR_ASK.inline}.`
 }
@@ -762,8 +762,8 @@ export function templateCarried(f: Finding, petName: string, carriedFromIso: str
               : f.trigger === 'sustained_refusal'
                 ? f.sustainedRefusal && floorAllRefused(f.sustainedRefusal)
                   ? 'refusing every meal you rated'
-                  : (f.sustainedRefusal?.refusedRun ?? 0) > 0
-                    ? 'refusing the last meal you rated'
+                  : (f.sustainedRefusal?.refused ?? 0) > 0
+                    ? 'meals refused and none you rated eaten well'
                     : 'no rated meal eaten well'
                 : f.allRefused === true
                   ? 'refusing every meal you rated'

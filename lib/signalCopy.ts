@@ -2119,21 +2119,21 @@ function floorAllRefused(r: SustainedRefusalFacts | null): boolean {
   return r !== null && r.refused > 0 && r.refused === r.meals;
 }
 
-/** "Refused the last 2 meals": the refusals in a row that end at the last rating, on a card that is
- *  not all refusals; null when the last rated meal was not refused. A count that is not a whole
- *  number from a malformed cache reads as absent. */
-function refusedLast(r: SustainedRefusalFacts | null): string | null {
-  const run = r?.refusedRun ?? 0;
-  if (!Number.isInteger(run) || run < 1) return null;
-  return `refused the last ${run === 1 ? 'meal' : `${run} meals`}`;
+/** How many meals a card may say were refused "last", or 0: only when they are all her refusals and two
+ *  or more. The mirror of detection.ts `floorRefusedLast` (the reason is there). */
+export function floorRefusedLast(r: { meals: number; refused: number; refusedRun?: number }): number {
+  const run = r.refusedRun ?? 0;
+  return r.refused < r.meals && run >= 2 && run === r.refused ? run : 0;
 }
 
-/** What a short surface says the floor saw, refusal first: every meal, the last few, or none eaten well. */
+/** What a short surface says the floor saw, refusal first, never a part of it that sounds like the whole:
+ *  every meal, the last few (all her refusals), how many of the counted meals, or none eaten well. */
 function floorLead(finding: SignalFinding): string {
   const r = sustainedRefusalOf(finding);
+  if (r === null || r.refused === 0) return 'no meal eaten well';
   if (floorAllRefused(r)) return 'refused every meal you rated';
-  const last = refusedLast(r);
-  return last ? `${last} you rated` : 'no meal eaten well';
+  const last = floorRefusedLast(r);
+  return last > 0 ? `refused the last ${last} meals you rated` : `refused ${r.refused} of ${r.meals} meals you rated`;
 }
 
 /** The window, the mirror of phrasing.ts `sustainedRefusalSpan`. */
@@ -2170,7 +2170,7 @@ function sustainedRefusalAsk(species: string | null | undefined): string {
 export function sustainedRefusalSentence(r: SustainedRefusalFacts, petName: string, species?: string | null): string {
   const facts = floorAllRefused(r)
     ? `refused every meal you watched and rated in ${sustainedRefusalSpan(r)}: ${mealsOnDays(r)}`
-    : `${refusedLast(r) ? `${refusedLast(r)} you watched and rated, and hasn't eaten well at any` : "hasn't eaten well at any meal you watched and rated"} in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`;
+    : `${floorRefusedLast(r) > 0 ? `refused the last ${floorRefusedLast(r)} meals you watched and rated, and hasn't eaten well at any` : "hasn't eaten well at any meal you watched and rated"} in ${sustainedRefusalSpan(r)}: ${sustainedRefusalCounts(r)}`;
   return `${petName} ${facts}${sustainedRefusalAsk(species)}`;
 }
 
@@ -2972,9 +2972,9 @@ function bannerRest(finding: BannerSafetyFinding, food: string | null, nowMs: nu
       const facts = sustainedRefusalOf(finding);
       const lead = floorAllRefused(facts)
         ? 'refused every meal you watched and rated lately'
-        : refusedLast(facts)
-          ? `${refusedLast(facts)} you watched and rated`
-          : "hasn't eaten well at any meal you watched and rated lately";
+        : facts !== null && floorRefusedLast(facts) > 0
+          ? `refused the last ${floorRefusedLast(facts)} meals you watched and rated, and hasn't eaten well lately`
+          : `hasn't eaten well at any meal you watched and rated lately${facts !== null && facts.refused > 0 ? `, and refused ${facts.refused} of ${facts.meals}` : ''}`;
       return finding.species === 'dog'
         ? ` ${lead} — worth a look.`
         : ` ${lead} — ${FLOOR_ASK.inline}.`;

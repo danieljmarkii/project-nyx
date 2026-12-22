@@ -82,9 +82,9 @@ Deno.test('CUL-2394: one meal picked at among the refusals is not "every rated m
   const s = assembleReport(p2bCat())
   const f = s.safetyFlags.find((x) => x.kind === 'intake_decline')!
   assert.equal(f.kind === 'intake_decline' && f.allRefused, false)
-  // Her last meal was refused, and that leads (pass 2); with it picked at, the row says reduced.
-  assert.match(safetyFlagRow(f, s), /Refused the last rated meal\./)
-  assert.match(safetyFlagRow({ ...f, sustainedRefusal: { ...(f as { sustainedRefusal: object }).sustainedRefusal, refusedRun: 0 } } as typeof f, s), /Reduced intake\./)
+  // A run of one never leads: it made the sickest record sound the mildest (the third cold read).
+  assert.match(safetyFlagRow(f, s).replace(/<[^>]+>/g, ''), /No rated meal eaten well; 4 of 6 refused\./)
+  assert.match(safetyFlagRow({ ...f, sustainedRefusal: { ...(f as { sustainedRefusal: object }).sustainedRefusal, refused: 0, picked: 6 } } as typeof f, s), /Reduced intake\./)
 })
 
 Deno.test('CUL-2394: past 72 hours the row never says there is no baseline beside the one it cites', () => {

@@ -1191,9 +1191,9 @@ export interface SustainedRefusalFacts {
    *  may say there is none to compare with (CUL-2394). Absent on a cache from before the field. */
   opensAtGoodMeal?: boolean
   /** How many meals in a row, ending at the last one rated, were refused. Counted from the last rating
-   *  and never from now, so it cannot change as time passes with nothing logged. A card that is not
-   *  all refusals still leads with it: a cat that half ate dinner and refused every meal since is
-   *  refusing (CUL-2394, pass 2). Absent on a cache from before the field. */
+   *  and never from now, so it cannot change as time passes with nothing logged. Read through
+   *  `floorRefusedLast`: a cat that half ate dinner and refused every meal since is refusing
+   *  (CUL-2394, pass 2). Absent on a cache from before the field. */
   refusedRun?: number
   /** The first counted meal (ISO), so the span the counts cover is checkable. */
   firstIso: string
@@ -4869,6 +4869,16 @@ function nextIntakeDayMs(ms: number, timeZone: string | undefined): number {
     else lo = mid
   }
   return hi
+}
+
+/**
+ * How many meals a card may say she refused "last", or 0. Only when those are ALL her refusals and there
+ * are two or more: "refused the last meal" over a cat that refused 4 of 6 hides the other three and is the
+ * softest line on the sickest record (CUL-2394, the cold read). Mirrored in lib/signalCopy.ts.
+ */
+export function floorRefusedLast(r: Pick<SustainedRefusalFacts, 'meals' | 'refused' | 'refusedRun'>): number {
+  const run = r.refusedRun ?? 0
+  return !floorAllRefused(r) && run >= 2 && run === r.refused ? run : 0
 }
 
 /** Every meal the floor counts was refused. Such a card says refused, never "not eaten well", on

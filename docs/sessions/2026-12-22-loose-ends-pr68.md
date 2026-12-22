@@ -18,7 +18,7 @@ The PM's ruling (a) of 2026-11-29, for every species but a dog, on the server an
 - The hours sent are the hours since that good meal, capped at 72, so installed builds print a true span.
 - The cached Signal ends at the moment the rule will start to hold, and that rebuild is not lost at the daily cap.
 - The phone reads 180 days of meals for this check, as the server does.
-- Refusal is said first, everywhere. All refusals read "refused every meal"; a part eaten dinner and then refusals reads "refused the last 2 meals".
+- Refusal is said first, everywhere. All refusals read "refused every meal"; a part eaten dinner and then refusals reads "refused the last 2 meals"; anything mixed says how many of her meals were refused and that none was eaten well.
 
 Dogs fire exactly as before. Their card shares the sentence, so it says refusal first too.
 
@@ -29,6 +29,7 @@ Every break was in what the card says or when it appears, never in whether the r
 - **Cold read, pass 1:** the new card reached cats who used to read "Refused every rated meal" and called it "Reduced intake", against the ruling on CUL-2589. The food she normally eats was no longer named.
 - **Adversarial pass 1 (FAIL):** the same wording on Home; five refusals read as one once the owner stopped rating; the rebuild at hour 24 could be lost to a fast phone clock, the daily cap, or a second start at local midnight.
 - **Adversarial pass 2 (FAIL, the last allowed):** one part eaten dinner removed the refusal words again; the cap still won after an incomplete read; a cat whose earlier ratings were a free fed bowl waited as if new.
+- **Cold read, pass 3:** the first fix for that dinner led with "refused the last meal" on a cat that had refused 45 of 60, the softest line on the sickest record. "The last N" now needs two or more, and to be all of her refusals.
 
 All of them are fixed. The pass 2 fixes had no third pass. They were checked by a comparison against `main` instead: 90,000 cat and other records and 45,000 dog records, three seeds. No card lost except a cat with under 24 hours of ratings, no refusal wording softened, none that softens as time passes, no dog fires differently.
 

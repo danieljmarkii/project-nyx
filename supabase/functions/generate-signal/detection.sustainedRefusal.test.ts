@@ -239,7 +239,7 @@ Deno.test('CUL-2394 pass 1: a carried floor card says refusing when every counte
   const refused = floorOf('cat', [meal(30, 'all'), meal(6, 'refused')])!
   assert.match(templateCarried(refused, 'Nyx', NOW), /showed refusing every meal you rated — call your vet today\./)
   const mixed = floorOf('cat', p2bCat())!
-  assert.match(templateCarried(mixed, 'Nyx', NOW), /showed no rated meal eaten well — call your vet today\./)
+  assert.match(templateCarried(mixed, 'Nyx', NOW), /showed meals refused and none you rated eaten well — call your vet today\./)
 })
 
 Deno.test('CUL-2394 pass 2: part of a dinner, then every meal refused: refusal leads the card, and time alone never changes it', () => {
@@ -249,14 +249,18 @@ Deno.test('CUL-2394 pass 2: part of a dinner, then every meal refused: refusal l
     const f = floorOf('cat', meals)!
     assert.equal(f.sustainedRefusal?.refusedRun, 2)
     assert.match(templateIntakeDecline(f, 'Mo'), /^Mo refused the last 2 meals you watched and rated, and hasn't eaten well at any in the last 36 hours: 3 meals on 2 days \(2 refused, 1 [a-z ]+\) — call your vet today\.$/)
-    assert.match(templateCarried(f, 'Mo', NOW), /showed refusing the last meal you rated — call your vet today/)
+    assert.match(templateCarried(f, 'Mo', NOW), /showed meals refused and none you rated eaten well — call your vet today/)
     for (const later of [0, 6, 30, 50, 65]) {
       const at = detectIntakeDecline({ ...input('cat', meals), now: new Date(NOW_MS + later * MS_PER_HOUR).toISOString() }).find((x) => x.trigger === 'sustained_refusal')
       const r = at?.sustainedRefusal
-      assert.ok(r && (r.refusedRun === 2 || r.refused === r.meals), `${later} h later the card still says refused`)
+      assert.match(at ? templateIntakeDecline(at, 'Mo') : '', /^Mo refused (the last 2 meals|every meal)/, `${later} h later the card still leads with refusal`)
+      assert.ok(r)
     }
   }
   assert.equal(floorOf('cat', [meal(36, 'all'), meal(12, 'refused'), meal(2, 'picked')])?.sustainedRefusal?.refusedRun, 0)
+  // Refusals with a pick among them: the run at the end is one of several, so the counts lead instead.
+  const broken = floorOf('cat', [meal(50, 'all'), meal(40, 'refused'), meal(30, 'refused'), meal(20, 'picked'), meal(4, 'refused')])!
+  assert.match(templateIntakeDecline(broken, 'Mo'), /^Mo hasn't eaten well at any meal .*\(3 refused, 1 picked at\)/)
 })
 
 Deno.test('CUL-2394 pass 2: an owner who has rated a free-fed bowl for weeks is not new, so the clock is not her first watched meal', () => {

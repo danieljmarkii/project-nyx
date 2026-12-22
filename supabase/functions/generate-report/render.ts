@@ -83,6 +83,7 @@ import type {
   ProteinSource,
   WeightFlagReading,
 } from './report.ts'
+import { floorRefusedLast } from '../generate-signal/detection.ts'
 import { kgToLbsNum } from '../../../lib/weightUnits.ts'
 import { WEIGHT_RULES } from '../../../lib/weightStory.ts'
 // The ONE intake predicate (CUL-497) — a value import, because both surfaces on this page
@@ -3031,8 +3032,14 @@ export function safetyFlagRow(
       // refused is said as refusal, never "reduced intake" or "below baseline", which read as a pet
       // eating less when she ate nothing anyone saw. The engine's fact, never re-derived here.
       const refusedAll = (f.trigger === 'consecutive_low' || f.trigger === 'sustained_refusal') && f.allRefused === true
-      // Refusals up to the last rating lead even when an earlier meal was part eaten (CUL-2394, pass 2).
-      const run = sr?.refusedRun ?? 0
+      // Any refusal leads the row, and as the whole of it: "the last N" only when those are all of them.
+      const last = sr ? floorRefusedLast(sr) : 0
+      const refusedLead =
+        last > 0
+          ? `Refused the last ${num(last)} rated meals.`
+          : sr && sr.refused > 0
+            ? `No rated meal eaten well; ${num(sr.refused)} of ${num(sr.meals)} refused.`
+            : 'Reduced intake.'
       const usual = f.refusedUsualFood ?? null
       const usualBit = usual
         ? ` This pet also <b>refused a food it normally eats</b>${usual.label ? ` (${h(usual.label)})` : ''}, baseline read over ${num(usual.baselineMeals)} recent rated meal${usual.baselineMeals === 1 ? '' : 's'}.`
@@ -3047,7 +3054,7 @@ export function safetyFlagRow(
           ]
             .filter((p): p is string => p !== null)
             .join(', ')}) on ${num(sr.days)} day${sr.days === 1 ? '' : 's'}. None was rated &ldquo;ate most&rdquo; or better${
-            sr.opensAtGoodMeal === true || usual !== null ? '' : ', so there is no recent baseline to compare against'
+            sr.opensAtGoodMeal === true || usual !== null || f.lastFullMealIso ? '' : ', so there is no recent baseline to compare against'
           }; the flag is raised on these ratings alone.${
             sr.anchoredToLastRating ? ' The window ends at the last rated meal; no watched meal has been rated since.' : ''
           }${usualBit}`
@@ -3064,7 +3071,7 @@ export function safetyFlagRow(
               }</b>.${baselineBit}`
       return row(
         'Intake',
-        `<b>${refusedAll ? 'Refused every rated meal.' : run > 0 ? `Refused the last ${run === 1 ? 'rated meal' : `${num(run)} rated meals`}.` : 'Reduced intake.'}</b> ${detail}${trajectoryBit}${durationBit}${freeFedBit}${feline} Recorded as a health signal — not &ldquo;picky.&rdquo;${appendixBit}`,
+        `<b>${refusedAll ? 'Refused every rated meal.' : refusedLead}</b> ${detail}${trajectoryBit}${durationBit}${freeFedBit}${feline} Recorded as a health signal — not &ldquo;picky.&rdquo;${appendixBit}`,
       )
     }
     case 'chronicity': {
