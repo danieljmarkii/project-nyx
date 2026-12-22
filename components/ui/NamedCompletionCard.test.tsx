@@ -681,9 +681,9 @@ describe('NamedCompletionCard — Change time', () => {
     alert.mockRestore();
   });
 
-  // The floor wrapper's nested-transaction fallback (lib/incidentFloorQueue.ts runOwingCheck):
-  // BEGIN is refused, the write persists, then the marker throws out of the wrapper. The row
-  // moved, so the regen must still go, which holds only while `landed` is set INSIDE the
+  // The floor wrapper can throw after the write ran (the marker or the COMMIT failing). Since
+  // CUL-2955 the write is rolled back with it, but the card cannot tell, so the regen still
+  // goes (an extra one errs loud), which holds only while `landed` is set INSIDE the
   // wrapper's closure (adversarial review, CUL-1948: set after the wrapper, it survived).
   it('a moved time whose floor marker throws after the write still schedules the regen', async () => {
     const err = jest.spyOn(console, 'error').mockImplementation(() => {});

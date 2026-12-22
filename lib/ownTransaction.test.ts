@@ -1,9 +1,9 @@
-// CUL-3057 — a medication or trial saved while a sync pull holds a transaction.
+// CUL-2955 (and CUL-3057 before it) — transactions take turns on the one connection.
 //
 // expo-sqlite answers its own refused BEGIN with a ROLLBACK, and that ROLLBACK ends the
-// transaction that IS open: the pull's earlier rows are undone, its later ones autocommit,
-// its COMMIT throws. So the two start writers must neither fail nor nest: they wait for the
-// open transaction and then begin their own (`withOwnTransactionAsync`, `lib/db.ts`).
+// transaction that IS open: its earlier rows are undone, its later ones autocommit, its
+// COMMIT throws. So a second transaction waits for the first (`queueTransactions`,
+// `lib/db.ts`), whichever writer either one is.
 //
 // Driven over a REAL engine (node:sqlite) through the REAL `lib/db.ts`, with expo-sqlite's
 // own BEGIN / task / COMMIT / ROLLBACK body, because a rollback of someone else's work is
@@ -72,7 +72,7 @@ jest.mock('./dailyRecapOffer', () => ({
   surfaceOfferForValueMoment: jest.fn().mockResolvedValue(undefined),
 }));
 
-import { getDb, withOwnTransactionAsync, TransactionBusyError, transactionsSettledWithin } from './db';
+import { getDb, TransactionBusyError, TransactionEndedError, STUCK_TRANSACTION_LOOKS, TRANSACTION_TURN_WAIT_MS } from './db';
 import { MEDICATION_SCHEMA_SQL, type RegimenWritePayload } from './medications';
 import { DIET_TRIAL_SCHEMA_SQL } from './dietTrialMirror';
 import { startRegimen } from './medicationSetup';
@@ -210,68 +210,193 @@ describe('the claim reads the rows the pull committed', () => {
   });
 });
 
-describe('withOwnTransactionAsync past its ceiling', () => {
-  it('throws, writes nothing, and leaves the open transaction alone', async () => {
-    const pull = holdPull();
-    await tick(1);
-    const own = withOwnTransactionAsync(async () => {
-      await getDb().runAsync(`INSERT INTO pulled (id) VALUES ('own')`);
-    }, 30);
-    await expect(own).rejects.toBeInstanceOf(TransactionBusyError);
-    pull.release();
-    await expect(pull.done).resolves.toBeUndefined();
-    expect(rows('SELECT id FROM pulled ORDER BY id').map((r) => r.id)).toEqual(['pulled-1', 'pulled-2']);
+const pulledIds = () => rows('SELECT id FROM pulled ORDER BY rowid').map((r) => r.id);
+/** An owner save: two rows with a gap between them, in one transaction. */
+const save = (id: string, gap: () => Promise<void> = () => tick(5)) =>
+  getDb().withTransactionAsync(async () => {
+    await getDb().runAsync('INSERT INTO pulled (id) VALUES (?)', [`${id}-a`]);
+    await gap();
+    await getDb().runAsync('INSERT INTO pulled (id) VALUES (?)', [`${id}-b`]);
   });
 
-  it('two waiters behind one pull take turns: neither rolls the other back', async () => {
-    const pull = holdPull();
-    await tick(1);
-    const write = (id: string) =>
-      withOwnTransactionAsync(async () => {
-        await getDb().runAsync(`INSERT INTO pulled (id) VALUES (?)`, [`${id}-a`]);
-        await tick(5);
-        await getDb().runAsync(`INSERT INTO pulled (id) VALUES (?)`, [`${id}-b`]);
-      });
-    const both = Promise.all([write('one'), write('two')]);
-    await tick();
-    pull.release();
-    await expect(both).resolves.toBeDefined();
-    await pull.done;
-    expect(rows('SELECT id FROM pulled ORDER BY id').map((r) => r.id)).toEqual([
-      'one-a', 'one-b', 'pulled-1', 'pulled-2', 'two-a', 'two-b',
+describe('two saves at the same instant', () => {
+  it('both commit whole, in the order they were called', async () => {
+    await expect(Promise.all([save('one'), save('two')])).resolves.toBeDefined();
+    expect(pulledIds()).toEqual(['one-a', 'one-b', 'two-a', 'two-b']);
+  });
+
+  it('five called together, and one called as the first ends, keep their order', async () => {
+    const first = save('1');
+    const late = first.then(() => save('6'));
+    await Promise.all([first, save('2'), save('3'), save('4'), save('5'), late]);
+    expect(pulledIds()).toEqual(['1', '2', '3', '4', '5', '6'].flatMap((n) => [`${n}-a`, `${n}-b`]));
+  });
+
+  it('a first save that fails rolls back only itself, and the second still runs', async () => {
+    const bad = save('bad', async () => { await tick(5); throw new Error('disk full'); });
+    const good = save('good');
+    await expect(bad).rejects.toThrow('disk full');
+    await expect(good).resolves.toBeUndefined();
+    expect(pulledIds()).toEqual(['good-a', 'good-b']);
+  });
+
+  it('a middle save that fails does not cost the ones either side of it', async () => {
+    const all = await Promise.allSettled([
+      save('one'), save('bad', async () => { throw new Error('disk full'); }), save('three'),
     ]);
+    expect(all.map((r) => r.status)).toEqual(['fulfilled', 'rejected', 'fulfilled']);
+    expect(pulledIds()).toEqual(['one-a', 'one-b', 'three-a', 'three-b']);
   });
 
-  it('with nothing open, begins at once', async () => {
-    await withOwnTransactionAsync(async () => {
-      await getDb().runAsync(`INSERT INTO pulled (id) VALUES ('own')`);
+  it('with nothing open, begins in the same tick', async () => {
+    let began = false;
+    const spy = jest.spyOn(mockEngine.raw!, 'exec').mockImplementationOnce((sql: string) => {
+      began = sql === 'BEGIN';
+      Object.getPrototypeOf(mockEngine.raw!).exec.call(mockEngine.raw!, sql);
     });
-    expect(rows('SELECT id FROM pulled')).toEqual([{ id: 'own' }]);
+    const only = save('only');
+    expect(began).toBe(true);
+    await only;
+    spy.mockRestore();
+    expect(pulledIds()).toEqual(['only-a', 'only-b']);
   });
 });
 
-// CUL-3198 — the floor fallback's proof that a plain write landed: true only once every
-// transaction that could have held it has settled.
-describe('transactionsSettledWithin', () => {
-  it('true at once when nothing is open', async () => {
-    await expect(transactionsSettledWithin(0)).resolves.toBe(true);
+// The adversarial pass on CUL-3057 reproduced both of these with a pull that began INSIDE the
+// start: a course saved, reported as failed and entered twice; a trial's foods with no trial.
+describe('a sync pull that begins while a start is open', () => {
+  /** Runs `during` once, in the middle of the start's transaction, right after `match`. */
+  function interruptAfter(match: RegExp, during: () => void): void {
+    const db = getDb();
+    const run = db.runAsync.bind(db);
+    let fired = false;
+    jest.spyOn(db, 'runAsync').mockImplementation((async (sql: string, params: unknown[]) => {
+      if (!fired && match.test(sql)) {
+        fired = true;
+        during();
+        await tick();
+      }
+      return run(sql, params as never);
+    }) as never);
+  }
+  afterEach(() => jest.restoreAllMocks());
+
+  it('S2: the course is saved once and reported saved, and the pull lands after it', async () => {
+    let pull: Promise<void> | undefined;
+    interruptAfter(/INSERT INTO medications/, () => { pull = save('pull'); });
+    const { id } = await startRegimen({ petId: 'pet-1', payload: regimen('2026-11-13'), vetVisitId: 'visit-sep' });
+    await expect(pull).resolves.toBeUndefined();
+    expect(rows('SELECT id FROM medications')).toEqual([{ id }]);
+    expect(pulledIds()).toEqual(['pull-a', 'pull-b']);
   });
 
-  it('waits for an open pull to commit, then answers true', async () => {
+  it('S3: the trial keeps its parent and its whole allowed set', async () => {
+    let pull: Promise<void> | undefined;
+    interruptAfter(/INSERT INTO diet_trial_foods/, () => { pull = save('pull'); });
+    const { id } = await startDietTrial(trial('2026-11-13', 'visit-sep'));
+    await expect(pull).resolves.toBeUndefined();
+    expect(rows('SELECT id FROM diet_trials')).toEqual([{ id }]);
+    expect(rows('SELECT food_item_id FROM diet_trial_foods WHERE diet_trial_id = ? ORDER BY food_item_id', id))
+      .toEqual([{ food_item_id: 'food-1' }, { food_item_id: 'food-2' }]);
+    expect(pulledIds()).toEqual(['pull-a', 'pull-b']);
+  });
+});
+
+describe('past the ceiling', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('a save whose turn never comes throws, writes nothing, leaves the open one alone, and those behind it still wait', async () => {
     const pull = holdPull();
-    await tick(1);
-    const settled = transactionsSettledWithin(500);
-    await tick();
+    const early = save('early').catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(TRANSACTION_TURN_WAIT_MS - 1);
+    const behind = save('behind');
+    await jest.advanceTimersByTimeAsync(1);
+    expect(await early).toBeInstanceOf(TransactionBusyError);
     pull.release();
-    await expect(settled).resolves.toBe(true);
-    await pull.done;
+    await expect(pull.done).resolves.toBeUndefined();
+    await jest.advanceTimersByTimeAsync(50);
+    await expect(behind).resolves.toBeUndefined();
+    expect(pulledIds()).toEqual(['pulled-1', 'pulled-2', 'behind-a', 'behind-b']);
   });
 
-  it('false at the ceiling while the pull is still open', async () => {
-    const pull = holdPull();
-    await tick(1);
-    await expect(transactionsSettledWithin(20)).resolves.toBe(false);
-    pull.release();
-    await pull.done;
+  it('a transaction opened inside another’s task fails loudly, rolls the outer one back, and the next save runs', async () => {
+    const outer = getDb()
+      .withTransactionAsync(async () => {
+        await getDb().runAsync(`INSERT INTO pulled (id) VALUES ('outer')`);
+        await save('inner');
+      })
+      .catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(TRANSACTION_TURN_WAIT_MS);
+    expect(await outer).toBeInstanceOf(TransactionBusyError);
+    const next = save('next');
+    await jest.advanceTimersByTimeAsync(50);
+    await next;
+    expect(pulledIds()).toEqual(['next-a', 'next-b']);
+  });
+
+  it('a transaction that never ends is rolled back, and what is logged after that is kept', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const stuck = holdPull();
+    const outcome = stuck.done.catch((e: unknown) => e);
+    const plain = (id: string) => getDb().runAsync('INSERT INTO pulled (id) VALUES (?)', [id]);
+    const stuckFor = STUCK_TRANSACTION_LOOKS * TRANSACTION_TURN_WAIT_MS;
+    await jest.advanceTimersByTimeAsync(stuckFor - 1);
+    expect(pulledIds()).toEqual(['pulled-1']); // not a moment early
+    const waiting = save('waiting');
+    await jest.advanceTimersByTimeAsync(1);
+    await jest.advanceTimersByTimeAsync(50);
+    await expect(waiting).resolves.toBeUndefined();
+    await plain('cough');
+    // An app kill now undoes whatever is still open. Nothing is: the cough is on disk.
+    expect(() => mockEngine.raw!.exec('ROLLBACK')).toThrow(/no transaction is active/);
+    expect(pulledIds()).toEqual(['waiting-a', 'waiting-b', 'cough']);
+    expect(await outcome).toBeInstanceOf(TransactionEndedError);
+    warn.mockRestore();
+  });
+
+  it.each([['finishes', false], ['throws', true]])(
+    'a stuck transaction that comes back to life and %s cannot commit or undo the one open by then',
+    async (_how, throws) => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      let revive!: () => void;
+      const held = new Promise<void>((r) => (revive = r));
+      const stuck = getDb()
+        .withTransactionAsync(async () => {
+          await held;
+          if (throws) throw new Error('late');
+        })
+        .catch((e: unknown) => e);
+      await jest.advanceTimersByTimeAsync(STUCK_TRANSACTION_LOOKS * TRANSACTION_TURN_WAIT_MS);
+      expect(await stuck).toBeInstanceOf(TransactionEndedError);
+      const next = save('next', async () => { revive(); await tick(20); throw new Error('disk full'); }).catch((e: Error) => e.message);
+      const after = save('after');
+      await jest.advanceTimersByTimeAsync(100);
+      expect(await next).toBe('disk full');
+      await after;
+      // `next` still owned its transaction to the end: its first row went with its own failure.
+      expect(pulledIds()).toEqual(['after-a', 'after-b']);
+      warn.mockRestore();
+    },
+  );
+
+  it('a revived one does not undo a save that is about to succeed', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    let revive!: (e: Error) => void;
+    const held = new Promise<void>((_, reject) => (revive = reject));
+    void getDb().withTransactionAsync(() => held).catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(STUCK_TRANSACTION_LOOKS * TRANSACTION_TURN_WAIT_MS);
+    const next = save('next', async () => { revive(new Error('late')); await tick(20); });
+    await jest.advanceTimersByTimeAsync(100);
+    await expect(next).resolves.toBeUndefined();
+    expect(pulledIds()).toEqual(['next-a', 'next-b']);
+    warn.mockRestore();
+  });
+
+  it('a healthy save leaves no timer behind', async () => {
+    const only = save('only');
+    await jest.advanceTimersByTimeAsync(50);
+    await only;
+    expect(jest.getTimerCount()).toBe(0);
   });
 });

@@ -80,6 +80,7 @@ jest.mock('expo-sqlite', () => ({
 
 import { clearLocalData, getDb, LocalWipeUnconfirmedError, WIPE_TRANSACTION_WAIT_MS } from './db';
 import { LOCAL_WIPE_TABLES } from './hydration';
+import { SignOutWriteRefusedError } from './signOutWriteFence';
 
 /** The one table given a `local_uri` column here, so the wipe derives it as file-bearing. */
 const FILE_TABLE = 'event_attachments';
@@ -176,6 +177,61 @@ describe('instance 1: a transaction open at sign-out cannot take the wipe down w
     );
     // The LAST begin: the first is the wipe's own probe that no transaction is open.
     expect(mockEngine.log.lastIndexOf('BEGIN')).toBeGreaterThan(lastWipeStatement);
+  });
+});
+
+// CUL-2955: transactions wait their turn, so one can be waiting when a sign-out begins. It was
+// called before the write fence went up, so nothing but the queue itself can refuse it.
+describe('a save still waiting its turn when the wipe begins', () => {
+  it('is refused and writes nothing after the wipe', async () => {
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const open = getDb().withTransactionAsync(async () => {
+      await getDb().runAsync(`INSERT INTO events (id) VALUES ('open')`);
+      await held;
+    });
+    const task = jest.fn(async () => {
+      await getDb().runAsync(`INSERT INTO meals (id) VALUES ('waiting')`);
+    });
+    const waiting = getDb().withTransactionAsync(task).catch((e: unknown) => e);
+    const wipe = clearLocalData();
+    await tick();
+    finish();
+    await Promise.all([open, wipe]);
+    expect(await waiting).toBeInstanceOf(SignOutWriteRefusedError);
+    expect(task).not.toHaveBeenCalled();
+    expect(countAll()).toBe(0);
+    // The line is clear: the next account's save runs.
+    await expect(getDb().withTransactionAsync(async () => undefined)).resolves.toBeUndefined();
+  });
+
+  it('two of them: the second only wakes once the wipe is over, and is refused all the same', async () => {
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => (finish = resolve));
+    const open = getDb().withTransactionAsync(() => held);
+    const waiting = ['first', 'second'].map((id) =>
+      getDb()
+        .withTransactionAsync(async () => {
+          await getDb().runAsync(`INSERT INTO meals (id) VALUES ('${id}')`);
+        })
+        .catch((e: unknown) => e));
+    const wipe = clearLocalData();
+    finish();
+    await Promise.all([open, wipe]);
+    for (const outcome of await Promise.all(waiting)) expect(outcome).toBeInstanceOf(SignOutWriteRefusedError);
+    expect(countAll()).toBe(0);
+  });
+
+  it('two saves called while the wipe runs are both held, and then take turns', async () => {
+    const wipe = clearLocalData();
+    const two = Promise.all(['a', 'b'].map((id) =>
+      getDb().withTransactionAsync(async () => {
+        await getDb().runAsync(`INSERT INTO meals (id) VALUES ('${id}')`);
+        await tick(5);
+      })));
+    await wipe;
+    await expect(two).resolves.toBeDefined();
+    expect(countAll()).toBe(2);
   });
 });
 

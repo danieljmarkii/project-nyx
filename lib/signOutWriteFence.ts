@@ -67,7 +67,8 @@ const fenced = new WeakSet<object>();
  * Wraps the connection's write entry points so a call made while the fence is up rejects with
  * `SignOutWriteRefusedError` and reaches the engine not at all. Idempotent per connection. The
  * check runs at CALL time, ahead of the seal's own hold, so a transaction that would have
- * waited for the wipe and committed after it is refused instead.
+ * waited for the wipe and committed after it is refused instead. One called BEFORE the fence
+ * went up, still waiting its turn when the wipe begins, is refused by the queue in lib/db.ts.
  */
 export function fenceConnection(connection: FenceableConnection): void {
   if (fenced.has(connection)) return;
