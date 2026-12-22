@@ -5245,10 +5245,12 @@ async function visitLinkFillGate(
  * Whether a fetched trial's "a vet asked for this" answer may fill this device's NULL
  * (CUL-2800): only when both rows record the SAME MOVE of the window.
  *
- * `changeTrialWindow` re-stamps the answer with the date on every move, and writes NULL when
- * no vet was named. So a NULL beside a date is the newer fact, and a fetched row about an
- * earlier move must not answer for it: the vet report would say a vet asked for a change the
- * owner made alone. An older "no" is refused the same way, since unknown stays unknown.
+ * `changeTrialWindow` re-stamps the answer with the date on every move. The milestone's
+ * *Keep going* asks nothing and writes NULL (the mid-trial sheet's unchecked box writes 0,
+ * which this fill never touches). So a NULL beside a date is the newer fact, and a fetched
+ * row about an earlier move must not answer for it: the vet report would say a vet asked for
+ * a change the owner made alone. An older "no" is refused the same way, since unknown stays
+ * unknown.
  *
  * The move is keyed on `target_duration_set_at`, not on the row's version: any later edit
  * moves the version while the move, and its answer, stay the same. A phone with no date holds
@@ -5607,7 +5609,7 @@ async function hydrateDietTrials(db: Db, stale: () => boolean): Promise<void> {
     // CUL-2821 — the link fills only at the version the server sent (`visitLinkFillGate`): a
     // trial taken off its visit holds a NULL the owner chose. The window's first length and
     // the date of its last move have no writer that clears them, so they keep filling
-    // whatever the version. The vet's answer does: every move without one writes NULL, so it
+    // whatever the version. The vet's answer does: a *Keep going* writes NULL over it, so it
     // has its own gate (`vetAnswerFillGate`, CUL-2800), read AFTER the version so that a move
     // landing between the two reads fails the statement's `updated_at IS ?`.
     const gate = await visitLinkFillGate(db, 'diet_trials', t.id, t.updated_at);

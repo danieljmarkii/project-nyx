@@ -481,6 +481,21 @@ describe("hydrate never answers for a later window move (CUL-2800)", () => {
     });
   });
 
+  it('refuses the answer of a LATER fetched move too: same move only, never "not older"', async () => {
+    // Another phone's move (Sep 17), beside this phone's earlier one, whose version is ahead.
+    const EARLIER_MOVE = '2026-09-10T10:00:00.000Z';
+    mockLocal.db!
+      .prepare('UPDATE diet_trials SET target_duration_set_at = ?, updated_at = ? WHERE id = ?')
+      .run(EARLIER_MOVE, MOVED_AT, 't-vet-directed');
+
+    await hydrateFromCloud();
+
+    expect(fillRan()).toBe(true);
+    expect(localRow('diet_trials', 't-vet-directed')).toMatchObject({
+      target_duration_set_at: EARLIER_MOVE, target_duration_vet_directed: null,
+    });
+  });
+
   it('refuses an answer that arrives with no readable date', async () => {
     mockServerRows.diet_trials = [{ ...SERVER_TRIALS[0], target_duration_set_at: null }];
     await hydrateFromCloud();
