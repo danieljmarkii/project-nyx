@@ -176,6 +176,8 @@ function detect(meals: AnalyticsMeal[], nowMs: number, ateWellYesterday = true):
     nowMs,
     meals: ateWellYesterday ? [...meals, ateWell] : meals,
     freeFedSpans: [],
+    // The fixture's days are UTC days (`hourUtc`), so the detector's are too, in every zone CI runs.
+    timeZone: 'UTC',
   });
   return result.status === 'watch' ? result.flags : [];
 }
