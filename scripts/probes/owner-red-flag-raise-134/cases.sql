@@ -106,6 +106,8 @@ FROM unnest(enum_range(NULL::vomit_tristate) || NULL::vomit_tristate) x;
 SELECT probe('stool blood with its kind', :s1, NULL, 'authenticated', :A, stool_edit('yes', 'dark_tarry', 'no'), 'worth_a_call', 'call_today', :said);
 SELECT probe('vomit colour alone', :v1, NULL, 'authenticated', :A, vomit_edit('none_visible', 'no', 'black_coffee_ground'), 'monitor', 'logged', :unsaid);
 SELECT probe('stool colour alone', :s1, NULL, 'authenticated', :A, stool_edit('no', NULL, 'no', 'black_tarry'), 'monitor', 'logged', :unsaid);
+SELECT probe('either blood column counts on either type: vomit value on a stool row', :s1, NULL, 'authenticated', :A, vomit_edit('fresh_red', 'no'), 'worth_a_call', 'call_today', :said);
+SELECT probe('either blood column counts on either type: stool value on a vomit row', :v1, NULL, 'authenticated', :A, stool_edit('yes', NULL, 'no'), 'worth_a_call', 'call_today', :said);
 SELECT probe('one other flag NULL does not hide the present one', :v1, NULL, 'authenticated', :A, vomit_edit(NULL, 'yes'), 'worth_a_call', 'call_today', :said);
 
 -- 2. Whatever the stored read said, and at any status.
@@ -135,6 +137,11 @@ SELECT probe('clearing the flag keeps the call', :v1, $q$UPDATE public.event_ai_
 -- 4. The other shapes of an edit.
 SELECT probe('a second edit over a row corrected before 134 heals it', :v1, $q$UPDATE public.event_ai_analysis SET blood_present = 'fresh_red', edited_at = now() - interval '1 day' WHERE %R$q$,
   'authenticated', :A, 'UPDATE public.event_ai_analysis SET description = ''x'', edited_at = now() WHERE %R', 'worth_a_call', 'call_today', :said);
+SELECT probe('the same on ' || k.label, k.ev, k.prep, 'authenticated', :A,
+  'UPDATE public.event_ai_analysis SET description = ''x'', edited_at = now() WHERE %R', 'worth_a_call', 'call_today', :said)
+FROM (VALUES
+  ('stool blood', :s1::uuid, $q$UPDATE public.event_ai_analysis SET stool_blood_present = 'yes', edited_at = now() - interval '1 day' WHERE %R$q$),
+  ('foreign material', :s1::uuid, $q$UPDATE public.event_ai_analysis SET foreign_material_present = 'yes', edited_at = now() - interval '1 day' WHERE %R$q$)) k(label, ev, prep);
 SELECT probe('a flag moved without edited_at: ' || k.col, k.ev, NULL, 'authenticated', :A,
   format('UPDATE public.event_ai_analysis SET %I = %L WHERE %%R', k.col, k.val), 'worth_a_call', 'call_today', :said)
 FROM (VALUES ('blood_present', 'fresh_red', :v1::uuid), ('stool_blood_present', 'yes', :s1::uuid), ('foreign_material_present', 'yes', :v1::uuid)) k(col, val, ev);
@@ -142,6 +149,9 @@ SELECT probe('a quiet verdict sent with the flag does not win', :v1, NULL, 'auth
   $q$UPDATE public.event_ai_analysis SET blood_present = 'fresh_red', recommendation = 'monitor', edited_at = now() WHERE %R$q$, 'worth_a_call', 'call_today', :said);
 SELECT probe('a Hide over a stored flag is not an edit', :v1, $q$UPDATE public.event_ai_analysis SET blood_present = 'fresh_red' WHERE %R$q$,
   'authenticated', :A, 'UPDATE public.event_ai_analysis SET dismissed_at = now() WHERE %R', 'monitor', 'logged', 'dismissed_at IS NOT NULL');
+-- Pinned, not endorsed: the raise does not clear a Hide (the app offers no Edit on a hidden read).
+SELECT probe('an edit over a hidden read raises it and leaves the Hide', :v1, 'UPDATE public.event_ai_analysis SET dismissed_at = now() WHERE %R',
+  'authenticated', :A, vomit_edit('fresh_red', 'no'), 'worth_a_call', 'call_today', 'dismissed_at IS NOT NULL');
 SELECT probe('the read''s words and flags are left as they were', :v1, NULL, 'authenticated', :A, vomit_edit('fresh_red', 'no'), 'worth_a_call', 'call_today',
   $q$read_text = 'Calm words.' AND visual_flags = '{}' AND contextual_flags = '{}' AND status = 'completed' AND blood_present = 'fresh_red' AND engine_flags = '{engines_v3_en3}'$q$);
 
@@ -172,7 +182,7 @@ SELECT 'BEFORE UPDATE triggers in firing order',
        'may_wait_edit_row,same_pet,stamps_frozen,stamps_may_wait_once,stamps_owner_raise,stamps_said_at,updated_at',
        string_agg(replace(tgname, 'trg_event_ai_analysis_', ''), ',' ORDER BY tgname COLLATE "C")
   FROM pg_trigger WHERE tgrelid = 'public.event_ai_analysis'::regclass AND NOT tgisinternal
-   AND (tgtype & 2) = 2 AND (tgtype & 16) = 16 AND tgname <> 'trg_event_ai_analysis_intake_correction';
+   AND (tgtype & 2) = 2 AND (tgtype & 16) = 16 AND tgname <> 'trg_event_ai_analysis_intake_correction';  -- fires on read_text only, first by name
 
 \o
 SELECT n, label, want, got, msg FROM probe_results WHERE got IS DISTINCT FROM want ORDER BY n;
@@ -180,8 +190,8 @@ DO $$
 DECLARE bad int; total int;
 BEGIN
   SELECT count(*) FILTER (WHERE got IS DISTINCT FROM want), count(*) INTO bad, total FROM probe_results;
-  -- A floor, so a case list that silently ran nothing cannot pass.
-  IF total < 50 THEN RAISE EXCEPTION 'only % cases ran', total; END IF;
+  -- The exact count, so a case that silently stops running cannot pass.
+  IF total <> 58 THEN RAISE EXCEPTION '% cases ran, not 58', total; END IF;
   IF bad > 0 THEN RAISE EXCEPTION '% of % cases differ', bad, total; END IF;
 END $$;
 SELECT count(*) || ' cases pass' AS probe_134 FROM probe_results;
