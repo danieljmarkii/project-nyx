@@ -259,6 +259,29 @@ export type ReviewRead = {
 };
 
 const EMPTY_TRIES = 3;
+/** What Apple puts on a full page. A read that ends right after one may have been cut short. */
+export const PAGE_ROWS = 50;
+
+/** Under this share of a batch, the store's answer is broken rather than the apps gone. */
+const WHOLE_SHARE = 0.9;
+/** Below this many ids a missing app is an ordinary answer, not a sign of a bad one. */
+const BATCH_TO_DOUBT = 10;
+
+/**
+ * The listings the store returns for a list of ids. A reply can say 200 and hold nothing,
+ * and taken at its word it would print every rival as gone and drop it from every count.
+ * So a short reply is asked for again past the cache, and a long list that stays short
+ * throws instead of being written down.
+ */
+export async function wholeLookup(ids: number[], ask: (fresh: boolean) => Promise<StoreRecord[]>): Promise<Map<number, StoreRecord>> {
+  const found = new Map<number, StoreRecord>();
+  for (let attempt = 1; attempt <= EMPTY_TRIES; attempt++) {
+    for (const r of await ask(attempt > 1)) found.set(r.id, r);
+    if (found.size >= ids.length * WHOLE_SHARE) return found;
+  }
+  if (ids.length >= BATCH_TO_DOUBT) throw new Error(`the store returned ${found.size} of ${ids.length} listings, ${EMPTY_TRIES} times: try again later, nothing was written`);
+  return found;
+}
 
 /**
  * Recent reviews, newest first. Apple's feed answers a good request with an empty page
@@ -270,6 +293,8 @@ export async function collectReviews(page: (n: number, fresh: boolean) => Promis
   const out: string[] = [];
   let read = 0;
   let hole = 0;
+  let lastFull = false;
+  let cut = false;
   const ask = async (n: number): Promise<string[]> => {
     for (let attempt = 1; attempt <= EMPTY_TRIES; attempt++) {
       const rows = await page(n, attempt > 1);
@@ -281,16 +306,23 @@ export async function collectReviews(page: (n: number, fresh: boolean) => Promis
     let rows = await ask(n);
     if (rows.length === 0 && n < pages) {
       rows = await ask(n + 1);
-      if (rows.length === 0) break;
-      hole = n;
-      n += 1;
+      if (rows.length > 0) {
+        hole = n;
+        n += 1;
+      }
     }
-    if (rows.length === 0) break;
+    if (rows.length === 0) {
+      cut = lastFull;
+      break;
+    }
+    lastFull = rows.length >= PAGE_ROWS;
     out.push(...rows);
     read += 1;
   }
   let warning: string | null = null;
   if (hole > 0) warning = `page ${hole} came back empty ${EMPTY_TRIES} times with more reviews after it: the sample has a hole`;
-  else if (out.length === 0 && (ratings ?? 0) > 0) warning = `no reviews returned for an app with ${ratings} ratings: not evidence that it has none`;
+  else if (cut) warning = `the pages stopped right after a full one: there may be more than these ${out.length}`;
+  else if (out.length === 0 && ratings === null) warning = 'no reviews returned and no US listing found to check against: not evidence that it has none';
+  else if (out.length === 0 && ratings !== null && ratings > 0) warning = `no reviews returned for an app with ${ratings} ratings: not evidence that it has none`;
   return { rows: out, pages: read, warning };
 }

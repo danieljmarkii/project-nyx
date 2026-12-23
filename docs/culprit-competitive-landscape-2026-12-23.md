@@ -387,7 +387,7 @@ Culprit has 11 of the 14 most common features in full. The trackers are our watc
 | Vet appointments | 47 (45%) | 9 | 21 | 7 | Have it |
 | Stool log | 45 (43%) | 8 | 19 | 16 | Have it |
 
-In 30% or more of the newest:
+Less common overall, but high among the newest or the most rated:
 
 | Feature | All 104 | 18 most rated | 43 newest | 20 closest | Culprit |
 |---|---|---|---|---|---|

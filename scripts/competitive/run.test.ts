@@ -6,7 +6,7 @@ import * as path from 'path';
 
 import { tally, type Coding } from './features.ts';
 import { bars, renderBrief, renderPage, type Facts } from './render.ts';
-import { checkRun, grade, gradeLine, kickoff, type Card, type Known, type LedgerEntry, type Run } from './run.ts';
+import { checkLedger, checkRun, grade, gradeLine, kickoff, type Card, type Known, type LedgerEntry, type Run } from './run.ts';
 
 const card = (over: Partial<Card> = {}): Card => ({
   id: 'CR-90', kind: 'Quick win', title: 'Send the family the food list', moment: 'Grandma has a biscuit.', who: '3 of 9 trackers.', size: '1 PR.',
@@ -37,7 +37,8 @@ describe('checkRun', () => {
     ['a card number used by an earlier run', { id: 'CR-7' }, 'ids are never reused'],
     ['a noun for a title', { title: 'Food list' }, 'a claim, not a noun'],
     ['a snippet for evidence', { saw: [{ text: 'Seen in search', url: 'https://x.com', date: 'undated', opened: false }] }, 'search snippet'],
-    ['evidence with no link', { saw: [{ text: 'Somewhere', url: '', date: 'undated', opened: true }] }, 'has no link'],
+    ['evidence with no link', { saw: [{ text: 'Somewhere', url: '', date: 'undated', opened: true }] }, 'starts with https'],
+    ['a link that runs code', { link: { text: 'CUL-1', url: 'javascript:alert(1)' } }, 'starts with https'],
     ['evidence with no date', { saw: [{ text: 'Somewhere', url: 'https://x.com', date: '', opened: true }] }, 'has no date'],
     ['"nobody does this" with no account of the search', { who: 'No tracker we found does this.' }, '"looked" must say how'],
     ['no proof of what we have', { proof: [] }, 'needs a file or an issue'],
@@ -49,6 +50,9 @@ describe('checkRun', () => {
     ['one line of done', { done: ['Works.'] }, 'two to four lines'],
     ['an empty risk', { risk: ' ' }, '"risk" is empty'],
     ['a script in a sketch', { sketch: '<script>x</script>' }, 'holds no script'],
+    ['a handler with no space before it', { sketch: '<svg/onload=alert(1)>' }, 'holds no script'],
+    ['a picture from elsewhere in a sketch', { sketch: '<p><img src="https://x.com/a.png"></p>' }, 'holds no script'],
+    ['a line cited in a file that is not there', { proof: ['lib/gone.ts:12-40'] }, 'does not exist'],
     ['an em dash', { want: 'Owners want it \u2014 badly.' }, 'has a dash'],
   ])('refuses %s', (_name, over, why) => {
     const bad = checkRun(run({ cards: [card(over)] }), { ...known, ledger: [entry({ id: 'CR-7', run: '2026-09-01' })] });
@@ -64,9 +68,15 @@ describe('checkRun', () => {
     ['a claim the skeptic never answered', { verdicts: [{ claim: 'c', verdict: 'UNATTACKED' as never, why: '' }] }, 'never attacked'],
     ['four calls', { calls: Array.from({ length: 4 }, () => run().calls[0]) }, '3 at most'],
     ['a call with no recommendation', { calls: [{ ...run().calls[0], options: [{ label: 'a', why: '' }] }] }, 'the recommendation'],
+    ['an evidence file that is not there', { evidence: [{ text: 'practice', url: 'research/gone.md' }] }, 'docs/research/gone.md does not exist'],
+    ['a page link that is not https', { page: 'http://x.com' }, 'starts with https'],
     ['one card twice', { cards: [card(), card()] }, 'used twice'],
   ])('refuses %s', (_name, over, why) => {
     expect(checkRun(run(over), known).join('\n')).toContain(why);
+  });
+
+  it('takes a drawing, and a line cited in a file that exists', () => {
+    expect(checkRun(run({ cards: [card({ sketch: '<div class="ln"><span style="left:15%">Chicken<br>Dec 23</span></div>', proof: ['lib/dietTrial.ts:12', 'lib/dietTrial.ts (WINDOW), read only'] })] }), known)).toEqual([]);
   });
 
   it('lets a run print again after its own cards are in the ledger', () => {
@@ -88,6 +98,18 @@ describe('grade', () => {
     const g = grade(ledger, '2027-03-05');
     expect(g).toMatchObject({ cards: 6, ruled: 4, ruledInTime: 3, oldEnough: 5, started: 1, shipped: 1 });
     expect(gradeLine(g)).toBe('6 cards so far: 4 ruled, 1 started, 1 shipped. 3 of 5 ruled within 30 days.');
+  });
+
+  it('does not let one early ruling speak for a run still inside its window', () => {
+    const young = [entry({ id: 'CR-1', ruling: 'yes', ruled: '2026-12-24' }), ...[2, 3, 4].map((n) => entry({ id: `CR-${n}` }))];
+    expect(gradeLine(grade(young, '2026-12-28'))).toBe('4 cards so far: 1 ruled, 0 started, 0 shipped.');
+  });
+
+  it('refuses a ledger that could hide a late card', () => {
+    expect(checkLedger(ledger)).toEqual([]);
+    expect(checkLedger([entry({ ruling: 'yes' }), entry(), entry({ id: 'CR-2', ruling: 'parked', ruled: '2027-01-02' })])).toEqual([
+      expect.stringContaining('the date of the ruling'), expect.stringContaining('twice'), expect.stringContaining('"until"'),
+    ]);
   });
 
   it('names what has gone quiet: unruled, parked past its date, and yes with nothing started', () => {
@@ -163,11 +185,19 @@ describe('the committed runs', () => {
 
   it('exist, and each card is in the ledger once', () => {
     expect(files.length).toBeGreaterThan(0);
-    expect(new Set(ledger.map((e) => e.id)).size).toBe(ledger.length);
+    expect(checkLedger(ledger)).toEqual([]);
     for (const f of files) {
       const r = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as Run;
       expect(`${r.date}.json`).toBe(f);
       for (const c of r.cards) expect(ledger.find((e) => e.id === c.id)).toMatchObject({ run: r.date, kind: c.kind, title: c.title });
+    }
+  });
+
+  it('still have the files they were printed from, so each can be printed again', () => {
+    for (const f of files) {
+      const r = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) as Run;
+      const needs = [`snapshots/${r.date}.json`, `features/${r.coding}.json`, `../../${r.brief}`, ...(r.since === null ? [] : [`snapshots/${r.since}.json`])];
+      expect(needs.filter((n) => !fs.existsSync(path.join(__dirname, n)))).toEqual([]);
     }
   });
 });

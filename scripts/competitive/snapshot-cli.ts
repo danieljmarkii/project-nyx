@@ -21,8 +21,9 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { collectReviews, drift, driftLine, readSnapshot, reviewRows, toRecord, tsvRow, TSV_HEADER } from './snapshot.ts';
+import { collectReviews, drift, driftLine, readSnapshot, reviewRows, toRecord, tsvRow, TSV_HEADER, wholeLookup } from './snapshot.ts';
 import type { ReviewRead, Snapshot, StoreRecord, TermHit, WatchedApp } from './snapshot.ts';
 
 const CACHE = process.env.COMPETITIVE_CACHE_DIR ?? path.join(os.tmpdir(), 'culprit-competitive-cache');
@@ -32,7 +33,7 @@ const COUNTRY = 'us';
 /** The lookup API takes a list of ids; 175 apps one by one took nine minutes, in two calls it takes seconds. */
 const BATCH = 150;
 const REVIEW_PAGES = 10;
-export const HERE = path.dirname(new URL(import.meta.url).pathname);
+export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const WATCHLIST = path.join(HERE, 'watchlist.json');
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -104,8 +105,10 @@ async function search(term: string, limit: number): Promise<StoreRecord[]> {
 async function lookup(ids: number[]): Promise<Map<number, StoreRecord>> {
   const found = new Map<number, StoreRecord>();
   for (let i = 0; i < ids.length; i += BATCH) {
-    const body = await getJson(`https://itunes.apple.com/lookup?id=${ids.slice(i, i + BATCH).join(',')}&country=${COUNTRY}&limit=200`);
-    for (const r of results(body).map(toRecord)) if (r !== null) found.set(r.id, r);
+    const batch = ids.slice(i, i + BATCH);
+    const url = `https://itunes.apple.com/lookup?id=${batch.join(',')}&country=${COUNTRY}&limit=200`;
+    const ask = async (fresh: boolean) => results(await getJson(url, fresh)).map(toRecord).filter((r): r is StoreRecord => r !== null);
+    for (const [id, r] of await wholeLookup(batch, ask)) found.set(id, r);
   }
   return found;
 }
@@ -201,7 +204,7 @@ async function main(argv: string[]): Promise<void> {
 }
 
 // Imported by landscape-cli.ts as well as run by hand.
-if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
+if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main(process.argv.slice(2)).catch((e: unknown) => {
     console.error(e instanceof Error ? e.message : String(e));
     process.exit(1);

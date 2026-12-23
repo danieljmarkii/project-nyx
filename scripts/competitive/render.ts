@@ -3,11 +3,11 @@
 // number on the page is the number in the data. checkRun (run.ts) runs first and refuses.
 //
 // The reader is the PM. The order is theirs: what needs a ruling, the cards at a glance,
-// then the four questions every run answers (table stakes, quick wins, ideas from
-// outside, AI), our own app, what moved, and how sure we are.
+// our own app, then the four questions every run answers (table stakes, quick wins, ideas
+// from outside, AI), what moved, and how sure we are.
 
 import { CODEBOOK, type Tallies, type Tally } from './features.ts';
-import { COMMON_PCT, gradeLine, kickoff, RISING_PCT, type Card, type Grade, type Kind, type Link, type OwnFinding, type Row, type Run, type Stake } from './run.ts';
+import { COMMON_PCT, gradeLine, isCommon, kickoff, RISING_PCT, type Card, type Grade, type Kind, type Link, type OwnFinding, type Row, type Run, type Stake } from './run.ts';
 import { driftLine, type Drift } from './snapshot.ts';
 
 export type Facts = { tallies: Tallies; drift: Drift | null; grade: Grade };
@@ -24,8 +24,9 @@ export function bars(run: Run, t: Tallies): { common: Bar[]; rising: Bar[] } {
     const s = run.stakes.find((x) => x.feature === r.feature);
     return s === undefined ? [] : [{ ...r, ...s }];
   });
-  const common = all.filter((b) => pct(b.all, t.apps) >= COMMON_PCT);
-  return { common, rising: all.filter((b) => !common.includes(b) && pct(b.fresh, t.fresh) >= RISING_PCT) };
+  const common = all.filter((b) => 100 * b.all >= COMMON_PCT * t.apps);
+  // Whatever the run had to take a stand on (isCommon) is shown in one list or the other.
+  return { common, rising: all.filter((b) => !common.includes(b) && (isCommon(t, b) || pct(b.fresh, t.fresh) >= RISING_PCT)) };
 }
 
 export function skepticLine(run: Run): string {
@@ -136,7 +137,7 @@ export function renderPage(run: Run, facts: Facts, css: string): string {
   w(`<section id="own"><h2>${h(run.opens.own.title)}</h2><p>${h(run.opens.own.lede)}</p>${cards('Our own app')}${fails.length > 0 ? `<div class="own">${fails.map(ownHtml).join('')}</div>` : ''}${told('True, and we never say it', 'It is true and we never say it')}${told('Checked, and it holds', 'It holds')}</section>`);
 
   w(`<section id="stakes"><h2>Culprit has ${held} of the ${common.length} most common tracker features</h2><p>We read ${t.apps} pet trackers' store listings and counted who has what. Amber marks where we fall short.</p><div class="panel" style="margin-top:22px"><div class="key"><span><i></i>Culprit has it</span><span><i class="a"></i>Culprit has part or none</span><span><i class="l"></i>Share among the ${t.rated} most rated</span></div>${common.map((b) => barHtml(b, t)).join('')}`);
-  if (rising.length > 0) w(`<div class="brk">Less common, but in ${RISING_PCT}% or more of the ${t.fresh} newest trackers</div>${rising.map((b) => barHtml(b, t)).join('')}`);
+  if (rising.length > 0) w(`<div class="brk">Less common overall, but high among the ${t.fresh} newest or the ${t.rated} most rated</div>${rising.map((b) => barHtml(b, t)).join('')}`);
   w('</div><p class="cap">One reader coded each listing against written rules, using only its text. A listing that says nothing counts as no, so these are floors. The trackers come from our own watchlist, which leans toward small new apps.</p>');
   if (run.gaps.length > 0) w(`<div class="gaps">${run.gaps.map((g) => `<div class="panel"><h3>${h(run.stakes.find((s) => s.feature === g.feature)?.label ?? g.feature)}</h3><dl><dt>Has it</dt><dd>${h(hasIt(t, g.feature))}</dd><dt>Owners</dt><dd>${h(g.owners)}</dd><dt>Today</dt><dd>${h(g.today)}</dd><dt>Next</dt><dd class="n">${h(g.next)}${g.link ? ` ${a(g.link)}` : ''}</dd></dl></div>`).join('')}</div>`);
   w(`${cards('Table stakes')}</section>`);
@@ -201,7 +202,7 @@ export function renderBrief(run: Run, facts: Facts): string {
   for (const c of run.cards) out.push(cardMd(c, run.brief));
   out.push('---\n\n## Our own app, checked against what we say', `**${run.opens.own.title}.** ${run.opens.own.lede}`, table(['Verdict', 'What', 'Proof', 'Where', 'Next'], run.own.map((o) => [o.verdict, o.what, o.proof, `\`${o.where}\``, `${o.next}${o.link ? ` ${md(o.link)}` : ''}`])));
   out.push('## Table stakes, counted', `Culprit has ${held} of the ${common.length} most common features in full. The trackers are our watchlist, which leans toward small new apps, and a listing that says nothing counts as no, so these are floors.`, stakes(common));
-  if (rising.length > 0) out.push(`In ${RISING_PCT}% or more of the newest:`, stakes(rising));
+  if (rising.length > 0) out.push('Less common overall, but high among the newest or the most rated:', stakes(rising));
   if (run.gaps.length > 0) out.push('### Where we fall short', table(['Feature', 'What owners say', 'Where we are', 'Next'], run.gaps.map((g) => [run.stakes.find((s) => s.feature === g.feature)?.label ?? g.feature, g.owners, g.today, `${g.next}${g.link ? ` ${md(g.link)}` : ''}`])));
   out.push('## AI: what we use', `**${run.opens.ai.title}.** ${run.opens.ai.lede}`, table(['Feature', 'Last 30 days', 'In all', 'Where it stands'], run.aiUse.map((u) => [u.name, String(u.recent), u.total.toLocaleString('en-US'), u.standing])));
   if (run.aiNo.length > 0) out.push('### AI we keep saying no to', run.aiNo.map(item).join('\n'));

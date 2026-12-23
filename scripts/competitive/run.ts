@@ -109,6 +109,19 @@ export function isCommon(t: Tallies, r: Tally): boolean {
 const NOBODY = /\b(no|none|nobody|never|only|first)\b/i;
 const DASH = /[\u2013\u2014]/;
 
+const SKETCH_TAGS = new Set(['div', 'p', 'span', 'b', 'small', 'br', 'svg', 'g', 'path', 'line', 'polyline', 'rect', 'circle', 'text']);
+/** True when a sketch holds only drawing tags and no handler: it is printed as it is written. */
+export function drawsOnly(sketch: string): boolean {
+  const tags = [...sketch.matchAll(/<\/?\s*([a-z][\w-]*)/gi)].map((m) => m[1].toLowerCase());
+  return tags.every((t) => SKETCH_TAGS.has(t)) && !/[\s/"']on\w+\s*=|javascript:|url\(|<!/i.test(sketch);
+}
+
+/** "lib/a.ts:12-40," and "lib/a.ts (NAME)" both cite lib/a.ts. Null when it is not a repo path. */
+export function citedPath(citation: string): string | null {
+  const p = citation.split(' ')[0].replace(/[,;.]+$/, '').replace(/:\d+(-\d+)?$/, '');
+  return /^[\w.[\]()/-]+\/[\w.[\]()/-]*$/.test(p) ? p : null;
+}
+
 function texts(value: unknown, at: string, out: [string, string][]): void {
   if (typeof value === 'string') out.push([at, value]);
   else if (Array.isArray(value)) value.forEach((v, i) => texts(v, `${at}[${i}]`, out));
@@ -143,19 +156,21 @@ export function checkRun(run: Run, known: Known): string[] {
     for (const field of ['moment', 'who', 'size', 'want', 'have', 'small', 'risk', 'test', 'sure', 'deliver'] as const) if (c[field].trim() === '') say(at, `"${field}" is empty`);
     if (c.saw.length < 1 || c.saw.length > 3) say(at, 'one to three things we saw');
     for (const s of c.saw) {
-      if (!/^https:\/\//.test(s.url)) say(at, `"${s.text.slice(0, 40)}" has no link`);
       if (s.date === '') say(at, `"${s.text.slice(0, 40)}" has no date; write undated if the page has none`);
       if (!s.opened) say(at, `"${s.text.slice(0, 40)}" is a search snippet; open the page or drop it`);
     }
     if (NOBODY.test(c.who) && (c.looked ?? '') === '') say(at, '"who" says nobody has it; "looked" must say how that was checked');
     if (c.proof.length === 0) say(at, '"have" needs a file or an issue that shows it');
-    for (const p of [...c.proof, ...c.read]) if (/^[\w.[\]()/-]+\/[\w.[\]()/-]*$/.test(p.split(' ')[0]) && !known.exists(p.split(' ')[0])) say(at, `${p} does not exist`);
+    for (const p of [...c.proof, ...c.read]) {
+      const file = citedPath(p);
+      if (file !== null && !known.exists(file)) say(at, `${p} does not exist`);
+    }
     if ((c.kind === 'Adjacent' || c.kind === 'AI') && c.change.trim() === '') say(at, 'an idea from people needs "change": what differs for a pet');
     if (c.never.length < 1 || c.never.length > 4) say(at, 'one to four things it must never do');
     if (c.decisions.length > 2) say(at, `${c.decisions.length} decisions; two at most`);
     for (const d of c.decisions) if (!/Recommended:/.test(d)) say(at, `"${d.slice(0, 40)}" has no recommendation`);
     if (c.done.length < 2 || c.done.length > 4) say(at, 'two to four lines under "done"');
-    if (c.sketch !== undefined && /<script|\son\w+=/i.test(c.sketch)) say(at, 'a sketch holds no script');
+    if (c.sketch !== undefined && !drawsOnly(c.sketch)) say(at, 'a sketch holds no script, link or picture from elsewhere');
   }
   if (run.cards.filter((c) => c.sketch !== undefined).length > 1) say('cards', 'one sketch at most');
 
@@ -171,7 +186,14 @@ export function checkRun(run: Run, known: Known): string[] {
   for (const v of run.verdicts) if (!['HOLDS', 'NARROWED', 'BROKEN', 'UNVERIFIABLE'].includes(v.verdict)) say('verdicts', `"${v.claim.slice(0, 40)}" was never attacked; drop it or have it checked`);
   const all: [string, string][] = [];
   texts(run, '', all);
-  for (const [at, text] of all) if (DASH.test(text)) say(at, 'has a dash; write two sentences or use a comma');
+  for (const [at, text] of all) {
+    if (DASH.test(text)) say(at, 'has a dash; write two sentences or use a comma');
+    // Every link on the page comes from a field called url, and some were read off a store listing.
+    if (at.startsWith('evidence')) {
+      // Printed in the brief alone, as links to files beside it.
+      if (at.endsWith('.url') && !known.exists(`docs/${text}`)) say(at, `docs/${text} does not exist`);
+    } else if ((at === 'page' || at.endsWith('.url')) && !text.startsWith('https://')) say(at, 'needs a link that starts with https');
+  }
   return bad;
 }
 
@@ -191,10 +213,23 @@ export type LedgerEntry = {
   note?: string;
 };
 
+/** What keeps the ledger from grading: a card with a ruling and no date never shows as late. */
+export function checkLedger(entries: LedgerEntry[]): string[] {
+  const bad: string[] = [];
+  const seen = new Set<string>();
+  for (const e of entries) {
+    if (seen.has(e.id)) bad.push(`${e.id}: in the ledger twice`);
+    seen.add(e.id);
+    if ((e.ruling === 'open') !== (e.ruled === null)) bad.push(`${e.id}: "ruled" is the date of the ruling, and null only while it is open`);
+    if (e.ruling === 'parked' && e.until === undefined) bad.push(`${e.id}: parked needs "until", the date it comes back`);
+  }
+  return bad;
+}
+
 export type Grade = {
   cards: number;
   ruled: number;
-  /** Ruled within 30 days of the run, out of the cards old enough to know. */
+  /** Ruled within 30 days of the run, out of the cards from runs at least that old. */
   ruledInTime: number;
   oldEnough: number;
   started: number;
@@ -209,7 +244,7 @@ const WINDOW = 30;
 
 /** Cards graded: how many were ruled, how many became work, and which have gone quiet. */
 export function grade(entries: LedgerEntry[], today: string): Grade {
-  const oldEnough = entries.filter((e) => e.ruled !== null || days(e.run, today) >= WINDOW);
+  const oldEnough = entries.filter((e) => days(e.run, today) >= WINDOW);
   const due: string[] = [];
   for (const e of entries) {
     if (e.ruling === 'open' && days(e.run, today) >= WINDOW) due.push(`${e.id} has waited ${days(e.run, today)} days for a ruling: ${e.title}`);

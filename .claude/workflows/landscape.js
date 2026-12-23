@@ -1,9 +1,9 @@
 export const meta = {
   name: 'landscape',
-  description: 'Five researchers gather one lane each (table stakes, adjacent products, AI, what moved, our own app), a reader codes the listings that changed, and one skeptic attacks the claims the run leans on',
+  description: 'Five researchers gather one lane each (table stakes, adjacent products, AI, what moved, our own app), readers code the listings that changed, and one skeptic attacks the claims the run leans on',
   whenToUse: 'Run by the /landscape command (.claude/commands/landscape.md) after scripts/competitive/landscape-cli.ts measure has written the run folder',
   phases: [
-    { title: 'Gather', detail: 'five researchers, one lane each, a search limit on every one; one reader codes changed listings' },
+    { title: 'Gather', detail: 'five researchers, one lane each, a search limit on every one; a reader for each file of changed listings' },
     { title: 'Attack', detail: 'one skeptic tries to break the claims that decisions rest on, every "nobody does this" first' },
   ],
 }
@@ -28,8 +28,8 @@ export const meta = {
 //              usage.md: how often each AI feature ran, counts only.
 //   questions  up to three owner problems to ask of other fields
 //   core       the rivals the PM confirmed
-//   listings   the read/ files that need coding
-//   only       lanes to run again after a failure
+//   listings   the read/ files that need coding, one reader each
+//   only       lanes to run again after a failure; [] with listings runs the readers alone
 
 const A = args || {}
 if (!A.issue || !A.scratch || !A.date) {
@@ -175,21 +175,24 @@ YOUR LANE: ${LANES[k].name} (id prefix ${LANES[k].code}; notes in ${SP}/${k}/)
 ${LANES[k].mandate}
 ${k === 'self' ? '\nRules 1 to 5 are about the web and do not apply to you: your evidence is a file and line, or a command and its output.' : `\nReturn at most four ideas, the ones you would defend. Each names the ids of the rows it stands on. "what_we_have" is checked in ${REPO}, with the file or issue in "proof".`}`
 
-const coderPrompt = `You code app store listings against a codebook. Read ${SP}/read/codebook.md, then each of these files in full:
-${list(A.listings)}
+const listings = A.listings || []
+const coderPrompt = (file) => `You code app store listings against a codebook. Read ${SP}/read/codebook.md, then this file in full: ${file}
 For every numbered listing return its number "n" and the codes it states in "yes". Use only the codes in the codebook, spelled exactly. Use only the text of the listing: if you know the app, ignore what you know. A listing that states none of them returns an empty list. Skip no listing. Open no other file and no web page.`
 
 phase('Gather')
-log(`${lanes.length} researchers${A.listings && A.listings.length ? ', one reader' : ''}; ${CALLS} searches each at most`)
-const [coded, ...gathered] = await parallel([
-  () => (A.listings && A.listings.length ? agent(coderPrompt, { label: 'code:listings', phase: 'Gather', schema: CODES_SCHEMA }) : Promise.resolve(null)),
+log(`${lanes.length} researchers, ${listings.length} listing readers; ${CALLS} searches each at most`)
+const done = await parallel([
+  ...listings.map((file, i) => () => agent(coderPrompt(file), { label: `code:listings-${i + 1}`, phase: 'Gather', schema: CODES_SCHEMA })),
   ...lanes.map((k) => () => agent(lanePrompt(k), { label: `gather:${k}`, phase: 'Gather', schema: k === 'self' ? OWN_SCHEMA : LANE_SCHEMA })),
 ])
+const coded = done.slice(0, listings.length)
+const gathered = done.slice(listings.length)
+const uncoded = listings.filter((_, i) => !coded[i])
 const byLane = {}
 lanes.forEach((k, i) => { if (gathered[i]) byLane[k] = gathered[i] })
 const missing = lanes.filter((k) => !byLane[k])
 if (missing.length) log(`Lanes with no result: ${missing.join(', ')}. Run them again with only: ${JSON.stringify(missing)}`)
-if (A.listings && A.listings.length && !coded) log('The listings were not coded: the counts cannot be updated until they are')
+if (uncoded.length) log(`Not coded: ${uncoded.join(', ')}. Run again with only: [] and listings: ${JSON.stringify(uncoded)}; the counts wait for them`)
 
 // Snippets are set aside before anyone argues about them: they cannot carry a card.
 const rows = Object.values(byLane).flatMap((r) => r.rows || [])
@@ -226,4 +229,4 @@ const judged = attacked.map((c) => ({ id: c.id, claim: c.claim, ...(v.get(c.id) 
 const count = (x) => judged.filter((j) => j.verdict === x).length
 log(`${judged.length} claims attacked: ${count('HOLDS')} held, ${count('NARROWED')} narrowed, ${count('BROKEN')} broken, ${count('UNVERIFIABLE') + count('UNATTACKED')} unsettled`)
 
-return { lanes: byLane, codes: coded ? coded.codes : null, verdicts: judged, snippets: snippets.map((s) => s.id), not_attacked: claims.slice(ATTACKED).map((c) => c.id), missing_lanes: missing }
+return { lanes: byLane, codes: coded.some(Boolean) ? coded.filter(Boolean).flatMap((c) => c.codes) : null, uncoded, verdicts: judged, snippets: snippets.map((s) => s.id), not_attacked: claims.slice(ATTACKED).map((c) => c.id), missing_lanes: missing }

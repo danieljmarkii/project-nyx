@@ -4,7 +4,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { CODEBOOK } from './features.ts';
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const WORKFLOW = fs.readFileSync(path.join(ROOT, '.claude', 'workflows', 'landscape.js'), 'utf8');
@@ -14,7 +13,7 @@ const META_END = WORKFLOW.indexOf('\n}\n') + 3;
 const body = new Function(`return async function (args, agent, parallel, pipeline, phase, log) {${WORKFLOW.slice(META_END)}\n}`)() as (...a: unknown[]) => Promise<Result>;
 
 type Row = { id: string; claim: string; quote: string; url: string; opened: boolean; absence: boolean; load: number };
-type Result = { lanes: Record<string, unknown>; codes: unknown; verdicts: { id: string; verdict: string }[]; snippets: string[]; not_attacked: string[]; missing_lanes: string[] };
+type Result = { lanes: Record<string, unknown>; codes: unknown; uncoded: string[]; verdicts: { id: string; verdict: string }[]; snippets: string[]; not_attacked: string[]; missing_lanes: string[] };
 type Fake = { rows?: (lane: string) => Row[]; own?: { id: string; verdict: string; what: string; where: string; load: number; proof: string }[]; dies?: string; silentOn?: string };
 
 const row = (id: string, over: Partial<Row> = {}): Row => ({ id, claim: `Claim ${id}`, quote: `QUOTE-SENTINEL ${id}`, url: `https://example.com/${id}`, opened: true, absence: false, load: 3, ...over });
@@ -26,7 +25,8 @@ async function run(args: Record<string, unknown>, fake: Fake = {}) {
   const agent = async (prompt: string, opts: { label: string }) => {
     calls.push({ prompt, label: opts.label });
     if (opts.label === `gather:${fake.dies ?? ''}`) return null;
-    if (opts.label === 'code:listings') return { codes: [{ n: 1, yes: ['pdf'] }] };
+    if (opts.label === `code:${fake.dies ?? ''}`) return null;
+    if (opts.label.startsWith('code:')) return { codes: [{ n: Number(opts.label.slice(14)), yes: ['pdf'] }] };
     if (opts.label === 'gather:self') return { findings: fake.own ?? [], summary: '' };
     if (opts.label.startsWith('gather:')) return { rows: fake.rows?.(opts.label.slice(7)) ?? [], ideas: [], not_found: [], summary: '' };
     const given = JSON.parse(prompt.slice(prompt.lastIndexOf('(JSON):') + 7)) as { id: string }[];
@@ -60,12 +60,24 @@ describe('the landscape run', () => {
     await expect(run({ issue: 'CUL-1', date: '2027-03-01' })).rejects.toThrow('needs issue, date and scratch');
   });
 
-  it('codes listings only when there are some to read', async () => {
-    const { result, calls } = await run({ ...ARGS, listings: ['/s/read/listings-1.txt'] });
-    expect(calls[0].label).toBe('code:listings');
-    expect(calls[0].prompt).toContain('/s/read/listings-1.txt');
-    expect(result.codes).toEqual([{ n: 1, yes: ['pdf'] }]);
-    expect(Object.keys(CODEBOOK)).toContain('pdf');
+  it('gives each file of listings its own reader, and joins what they return', async () => {
+    const listings = ['/s/read/listings-1.txt', '/s/read/listings-2.txt'];
+    const { result, calls } = await run({ ...ARGS, listings });
+    expect(calls.slice(0, 2).map((c) => c.label)).toEqual(['code:listings-1', 'code:listings-2']);
+    expect(calls[0].prompt).toContain(listings[0]);
+    expect(calls[0].prompt).not.toContain(listings[1]);
+    expect(result.codes).toEqual([{ n: 1, yes: ['pdf'] }, { n: 2, yes: ['pdf'] }]);
+    expect(result.lanes).toHaveProperty('self');
+    expect((await run(ARGS)).result).toMatchObject({ codes: null, uncoded: [] });
+  });
+
+  it('names a file that was not coded, and can run its reader alone', async () => {
+    const listings = ['/s/read/listings-1.txt', '/s/read/listings-2.txt'];
+    const { result, logs } = await run({ ...ARGS, listings }, { dies: 'listings-2' });
+    expect(result.uncoded).toEqual([listings[1]]);
+    expect(result.missing_lanes).toEqual([]);
+    expect(logs.join('\n')).toContain('Not coded: /s/read/listings-2.txt');
+    expect((await run({ ...ARGS, only: [], listings: [listings[1]] })).calls.map((c) => c.label)).toEqual(['code:listings-1']);
   });
 
   it('shows the skeptic the claim and the link, never the quote', async () => {
@@ -127,9 +139,18 @@ describe('the landscape run', () => {
 });
 
 describe('the command', () => {
-  it('names only files that exist', () => {
-    const named = [...COMMAND.matchAll(/`((?:scripts|docs|\.claude)\/[\w./-]+\.\w+)`/g)].map((m) => m[1]);
-    expect(named.length).toBeGreaterThanOrEqual(3);
+  it('names only files that exist, the CLI among them', () => {
+    const named = [...COMMAND.matchAll(/(?:scripts|docs|\.claude)\/[\w./-]+\.\w+/g)].map((m) => m[0]);
+    expect(named).toContain('scripts/competitive/landscape-cli.ts');
+    expect(named.length).toBeGreaterThanOrEqual(4);
     expect(named.filter((f) => !fs.existsSync(path.join(ROOT, f)))).toEqual([]);
+  });
+
+  it('asks the CLI only for what it does', () => {
+    const cli = fs.readFileSync(path.join(ROOT, 'scripts', 'competitive', 'landscape-cli.ts'), 'utf8');
+    const asked = [...COMMAND.matchAll(/`CLI (\w+)/g)].map((m) => m[1]);
+    expect(new Set(asked)).toEqual(new Set(['measure', 'codes', 'check', 'print']));
+    expect(asked.filter((verb) => !cli.includes(`cmd === '${verb}'`))).toEqual([]);
+    expect(cli).toContain("argv.indexOf('--since')");
   });
 });

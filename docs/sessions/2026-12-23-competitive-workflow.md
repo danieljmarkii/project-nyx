@@ -43,6 +43,8 @@ The first run was made by hand in this session, one agent per lane, with the sam
 
 Apps were keyed by name, so two called PetLog collided; they are keyed by store id now. Apps were looked up one at a time; now in one batch. The review reader stopped at the first empty page and called it none; it now reads on and prints a warning when a sample is not whole.
 
+A code review of the build then found ten more faults, all fixed with tests. The one that mattered: an empty reply from the store printed every rival as gone and dropped it from every count. The script now asks again past its cache, and stops if a long list stays short. Replayed with a planted empty reply, it recovered the true count.
+
 ## Correction along the way
 
 - The May feeding brief said dogs flare at a "median 12 hours; 98% within 7 days". The paper says half by day 5 and 90% by day 14. Corrected in the frozen-brief way. The app and the report never used the wrong figure.

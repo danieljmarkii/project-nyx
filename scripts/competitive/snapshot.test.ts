@@ -2,7 +2,7 @@
 // compares, and the diff a trip-wire is read from. The I/O half (snapshot-cli.ts)
 // is exercised by hand against the live API; nothing here touches the network.
 
-import { collectReviews, drift, driftLine, newRatingsAverage, readSnapshot, reviewRows, rewritten, strangers, toRecord, tsvRow } from './snapshot.ts';
+import { collectReviews, drift, driftLine, newRatingsAverage, PAGE_ROWS, readSnapshot, reviewRows, rewritten, strangers, toRecord, tsvRow, wholeLookup } from './snapshot.ts';
 import type { Snapshot, StoreRecord } from './snapshot.ts';
 
 const raw = {
@@ -156,6 +156,30 @@ describe('rewritten', () => {
   });
 });
 
+describe('wholeLookup', () => {
+  const ids = Array.from({ length: 20 }, (_, i) => i + 1);
+  const listings = (some: number[]) => some.map((id) => ({ ...record(), id }));
+  const replies = (...list: number[][]) => {
+    const fresh: boolean[] = [];
+    return { fresh, ask: async (f: boolean) => { fresh.push(f); return listings(list.shift() ?? []); } };
+  };
+
+  it('asks again past the cache when the store returns nothing, and never reports rivals as gone', async () => {
+    const r = replies([], ids);
+    expect((await wholeLookup(ids, r.ask)).size).toBe(20);
+    expect(r.fresh).toEqual([false, true]);
+    await expect(wholeLookup(ids, replies([], [], []).ask)).rejects.toThrow('returned 0 of 20 listings');
+    await expect(wholeLookup(ids, replies(ids.slice(0, 9), ids.slice(0, 9), ids.slice(0, 9)).ask)).rejects.toThrow('9 of 20');
+  });
+
+  it('takes one or two missing from a long list as gone, and one missing alone as an answer', async () => {
+    const r = replies(ids.slice(0, 18));
+    expect((await wholeLookup(ids, r.ask)).size).toBe(18);
+    expect(r.fresh).toEqual([false]);
+    expect((await wholeLookup([7], replies([], [], []).ask)).size).toBe(0);
+  });
+});
+
 describe('collectReviews', () => {
   const feed = (script: Record<number, string[][]>) => {
     const asked: [number, boolean][] = [];
@@ -183,10 +207,18 @@ describe('collectReviews', () => {
     await expect(collectReviews(feed({ 1: [['r1']] }).page, 10, 1)).resolves.toEqual({ rows: ['r1'], pages: 1, warning: null });
   });
 
+  it('warns when the pages stop right after a full one, mid way or on the last page asked for', async () => {
+    const full = Array.from({ length: PAGE_ROWS }, (_, i) => `r${i}`);
+    expect((await collectReviews(feed({ 1: [full] }).page, 10, 900)).warning).toContain('there may be more than these 50');
+    expect((await collectReviews(feed({ 1: [full], 2: [full] }).page, 3, 900)).warning).toContain('there may be more than these 100');
+    expect((await collectReviews(feed({ 1: [full], 2: [['r']] }).page, 3, 900)).warning).toBeNull();
+    expect((await collectReviews(feed({ 1: [full] }).page, 1, 900)).warning).toBeNull();
+  });
+
   it('never reads silence from a rated app as no reviews', async () => {
     expect((await collectReviews(feed({}).page, 1, 12)).warning).toContain('not evidence that it has none');
     expect((await collectReviews(feed({}).page, 1, 0)).warning).toBeNull();
-    expect((await collectReviews(feed({}).page, 1, null)).warning).toBeNull();
+    expect((await collectReviews(feed({}).page, 1, null)).warning).toContain('no US listing found');
   });
 });
 
