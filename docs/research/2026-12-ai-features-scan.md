@@ -83,7 +83,7 @@ Code state [R]. Usage counted 2026-12-23.
 ## 5. Where AI in health logging helps and hurts
 
 **Helps**
-- **Structured visit prep.** 802 US adults, 866 conversations, randomized, in the Google Health app. A guided agent beat a plain chatbot on the same model: patients felt prepared 73.8% against 57.0%, and knew what to ask 81.4% against 67.1% (preprint, 2026-10-30; the authors built it). [E] Same model, so the structure did the work. [A] The comparison was a plain chatbot, not no preparation.
+- **Structured visit prep.** 802 US adults, 866 conversations, randomized, in the Google Health app. A guided agent beat a plain chatbot on the same model: patients felt prepared 73.8% against 57.0%, and knew what to ask 81.4% against 67.1% (preprint, 2026-10-30; the authors built it). [E] (⚠ §V AI3) Same model, so the structure did the work. [A] The comparison was a plain chatbot, not no preparation.
 - **Easier capture.** Photo logging was faster than voice in a 2025 randomized trial. [S] I found no 2026 randomized trial showing AI logging keeps people logging longer, so we must test that, not assume it.
 
 **Hurts**
@@ -173,7 +173,7 @@ Costs are per use, from list prices, before thinking tokens: orders of magnitude
 - **Moment:** three days before a booked visit.
 - **Code:** picks five questions from holes in the record. **Model:** orders them and sorts the answers. The owner's words print unchanged.
 - **Why now:** the October trial.
-- **Closest:** Google's trial agent [E]; Digitail's intake chat, Dutch and Pawtio's prep briefs [R]. None found asks only what the record is missing. [A]
+- **Closest:** Google's trial agent [E]; Digitail's intake chat, Dutch and Pawtio's prep briefs [R]. None found asks only what the record is missing. [A] (⚠ §V AD3)
 - **Safety:** gathers only. It never suggests a test, a drug or a cause.
 - **Prototype:** by hand, for the next real visit. Show the vet both reports, unlabelled.
 - **Eval bar:** the vet picks the interviewed one and finds nothing wrong in it.
@@ -345,3 +345,12 @@ Our standing privacy rule limits these inputs to synthetic data or the PM's own.
 | AB 489 | `docs/research/2026-10-vet-report-ai-written-report.md` |
 
 **Could not open:** WHOOP, Huckleberry's help centre, the California bill text, several journals. **One claim dropped:** snippets said an Oura page covers Advisor memory and photo meals; the page itself mentions neither.
+
+## §V Verification pass, 2026-12-23
+
+A skeptic was given each claim and its link, without the argument for it, and tried to break it. The two claims below keep their original wording above and carry a ⚠.
+
+| ID | What was too broad | What is true |
+|---|---|---|
+| AI3 | The 73.8% against 57.0%, read as coming from all 866 conversations | They come from the 460 conversations that had a survey answer, only 79 of them in the plain chatbot group. The study is randomized, and is a preprint by the team that built the tool |
+| AD3 | "None found asks only what the record is missing" | None found works from the **owner's own home log**. Digitail's clinic intake comes close: it shapes its questions by the pet's history at that clinic |

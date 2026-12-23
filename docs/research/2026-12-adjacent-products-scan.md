@@ -10,7 +10,7 @@
 
 1. **The best ideas came from small single-problem apps and baby apps, not from the big wearables.** Almost everything Apple, Oura and WHOOP shipped this year needs a sensor on the body or a patient who can answer.
 2. **The strongest idea is close to a quick win.** After a slip or a new food, tell the owner how long a reaction can take to show, and ask at the right moments. The day counts are already in our code and on the vet report. No owner screen uses them (I searched the app code).
-3. **A pet rival the team has not logged is already borrowing from this shelf.** PawBeat (heart disease only, 3 ratings) has shipped a vet's plan kept word for word, overnight cough capture and spreadsheet import since June 2026 [E 1].
+3. **A pet rival the team has not logged is already borrowing from this shelf.** PawBeat (heart disease only, 3 ratings) (⚠ §V AD4) has shipped a vet's plan kept word for word, overnight cough capture and spreadsheet import since June 2026 [E 1].
 4. **One of our own briefs had a wrong number.** See "Correction".
 
 ## The ranked 12
@@ -44,12 +44,12 @@ The score favours what is easy. **The bold bet is #9**: the vomit nobody saw is 
 
 ### 1. The watch window after a slip or new food
 
-**What it is.** "Log: Baby Solid Food & Allergy" asks about a new food one hour after the meal and again the next morning. Version 2.7.0 (2026-11-09) put the answer buttons in the notification itself: "All good or Log reaction without opening the app". "No reaction seen" is saved "marked as noted by you, not a diagnosis". An allergen starts a 14-day window [E 3]. Abbott's Libre Assist predicts a meal's effect, then "after three hours" checks what really happened [E 4].
+**What it is.** "Log: Baby Solid Food & Allergy" asks about a new food one hour after the meal and again the next morning. (⚠ §V AD6) Version 2.7.0 (2026-11-09) put the answer buttons in the notification itself: "All good or Log reaction without opening the app". "No reaction seen" is saved "marked as noted by you, not a diagnosis". An allergen starts a 14-day window [E 3]. Abbott's Libre Assist predicts a meal's effect, then "after three hours" checks what really happened [E 4].
 **Why it works.** The question arrives when the answer exists, and it ends.
 
 **Start here.** The dog stole a piece of chicken on day 23. The owner logs it. The screen says one useful thing: "Itch from a food can take up to two weeks to show in dogs. We'll keep this open until January 6." On the trial timeline a soft band runs from the slip to that date. Anything logged inside sits in the band, without being blamed on the chicken. One or two questions arrive in the band, never daily, and each has two answers: "Something changed" and "Nothing I noticed". When the band ends it says what was logged and on how many days. It never says the trial survived.
 
-**In pets?** PawTrial and Pawbably log slips. ThePawcess's demo tells an owner after a crumb-sized slip that the trial "almost certainly survived", which is the reassurance we must not give [R]. No pet app I found keeps an open window for the owner.
+**In pets?** PawTrial and Pawbably log slips. ThePawcess's demo tells an owner after a crumb-sized slip that the trial "almost certainly survived", which is the reassurance we must not give [R]. No pet app I found keeps an open window for the owner. (⚠ §V AD1)
 **Data:** the slip, which owners already log. **Trap:** "nothing noticed" read as "safe", or the band read as blame. In a pet that itches most days, almost any slip will have itch after it, so the band proves little; our vet report already says so. The day counts come from planned challenges and skin signs, not one stolen bite or vomiting, so a vet should check the wording. Skip the baby app's one-hour check: our code leaves out same-day pairs on purpose.
 
 ### 2. The vet's plan, checked against the log
@@ -59,7 +59,7 @@ The score favours what is easy. **The bold bet is #9**: the vomit nobody saw is 
 
 **Start here.** Our visit summary spec already pulls every "when to call" line from the owner's notes, word for word, and stops there. The next step is to let one line stay awake. The owner confirms it once: "Call if she vomits more than twice in a day. Dr. Lee, December 3." When the third vomit is logged, that sentence comes back in the vet's own words with the clinic's number under it. Below the threshold the app adds no comment, so nothing reads as "fine". Lines the app cannot count ("if she seems flat") stay on the card as words.
 
-**In pets?** For breathing only. PawBeat ("YOUR VET'S PLAN, NOT OURS") keeps the instructions word for word and compares counts with the vet's target [E 1]; BreathPet uses a vet's threshold [E 7]. I found none for vomiting, itch or a diet trial (one search).
+**In pets?** For breathing only. PawBeat ("YOUR VET'S PLAN, NOT OURS") keeps the instructions word for word and compares counts with the vet's target [E 1]; BreathPet uses a vet's threshold [E 7]. I found none for vomiting, itch or a diet trial (one search). (⚠ §V AD2)
 **Data:** one confirmed sentence plus normal logs. **Trap:** a misread number. The owner must confirm it against the original, and our own safety alerts still fire if they are stricter.
 
 ### 3. Photograph the fridge note
@@ -79,12 +79,12 @@ The score favours what is easy. **The bold bet is #9**: the vomit nobody saw is 
 
 **Start here.** Many itchy dogs get a Cytopoint injection, and the maker says relief lasts about 4 to 8 weeks [S 11]. Zoetis hands owners a paper chart for it: rate itch daily in week 1, then weekly to week 8, so the owner and vet "see the progress during treatment and how long the injection provided relief" [E 12]. That is this feature on paper. Draw each injection as day 0 and lay the last three cycles over each other. The owner sees scratching come back around week 5 each time. The same view fits monthly B12 for a cat with gut disease [A]. It also protects the diet trial: an itch that returns in week 5 may be the shot fading, not the food.
 
-**In pets?** Close, not the same. PawBeat Pro charts joint injections "next to the scores" [E 1]. Nite shows before and after a treatment on one chart [E 13]. Neither listing describes lining up cycles.
+**In pets?** Close, not the same. PawBeat Pro charts joint injections "next to the scores" [E 1]. Nite shows before and after a treatment on one chart [E 13]. Neither listing describes lining up cycles. (⚠ §V AD4)
 **Data:** the injection date and normal itch logs. **Trap:** Shotsy draws estimated drug levels; we must not, without published pet data. Never suggest the next dose is due. One cycle is one cycle: show it, conclude nothing.
 
 ### 5. Did it stay down?
 
-**What it is.** Migraine apps ask about the rescue medicine afterwards. Postdrome asks "Did your rescue kick in fast enough?" and answers "by medication, by attempt, over time" [E 14].
+**What it is.** Migraine apps ask about the rescue medicine afterwards. Postdrome asks "Did your rescue kick in fast enough?" and answers "by medication, by attempt, over time" [E 14]. (⚠ §V AD8)
 **Why it works.** It turns "I gave it" into "and then this happened".
 
 **Start here.** The owner gives an as-needed anti-nausea tablet at 7pm. A few hours later one quiet question arrives: "Has Mochi kept food down since the 7pm tablet?" Three answers: "Yes", "Vomited again", "Hasn't eaten". The third matters most, because not eating is a warning sign. "Vomited again" opens a filled-in vomit entry. Over a month the vet sees "given 6 times, vomited again within a day after 4".
@@ -108,7 +108,7 @@ The score favours what is easy. **The bold bet is #9**: the vomit nobody saw is 
 
 **8. Monthly "what can she still do?"** Visible replaced its questionnaire with PROMIS in October 2026: fewer questions, separate areas, compared with last time [E 19]. *Pets:* five plain questions: jumps up, finishes meals, greets you, sleeps through, plays. *In pets:* PawBeat has a weekly joint check [E 1]. *Data:* a minute a month. *Trap:* licensed vet questionnaires cannot be copied (our rule D11), and one total score hides a decline in one area.
 
-**9. The overnight listener.** Sleep Cycle counts coughs from a phone by the bed [E 20]. PawBeat "keeps two seconds of any sound that stands out", and in the morning "you confirm each cough" [E 1]. *Pets:* catch the 4am retching and give the vomit found at breakfast a time. *In pets:* coughs yes, retching by sound no (one search). *Data:* a phone left near the cat. *Trap:* a quiet night proves nothing, since the cat may be in another room. It also needs microphone consent and custom native code [A]. *First test:* can a phone tell retching from a hairball cough or snoring on 50 recorded clips?
+**9. The overnight listener.** Sleep Cycle counts coughs from a phone by the bed [E 20]. PawBeat "keeps two seconds of any sound that stands out", and in the morning "you confirm each cough" [E 1]. *Pets:* catch the 4am retching and give the vomit found at breakfast a time. *In pets:* coughs yes, retching by sound no (one search). (⚠ §V AD5) *Data:* a phone left near the cat. *Trap:* a quiet night proves nothing, since the cat may be in another room. It also needs microphone consent and custom native code [A]. *First test:* can a phone tell retching from a hairball cough or snoring on 50 recorded clips?
 
 **10. Holiday do-not-feed sheet.** The baby food log runs a "Holiday Foods Log" event: "give relatives a do-not-feed sheet before the big day" [E 3]. *Pets:* one printed page for grandparents and sitters. *In pets:* ThePawcess's demo has a fridge card [R]. *Data:* the trial's food list. *Trap:* an out-of-date list. Sharing the list is already planned (CUL-1293); the timing is the new part.
 
@@ -195,3 +195,16 @@ All pages read 2026-12-23. App dates are the current version's release date unle
 | 30 | Paw Relief, v1.4, 3 ratings | 2026-04-16 | E | https://apps.apple.com/us/app/id6757600850 |
 
 **Repo sources [R]:** `docs/culprit-competitive-landscape-2026-12.md`, `docs/research/2026-12-competitive-evidence.md`, `docs/research/2026-12-home-next-competitive-scan.md`, `docs/research/2026-09-medication-competitive-landscape.md`, `docs/research/2026-12-camera-roll-drafting.md`, `docs/nyx-visit-summary-requirements.md`, `lib/dietTrial.ts` (`CHALLENGE_WINDOW_DAYS`).
+
+## §V Verification pass, 2026-12-23
+
+A skeptic was given each claim and its link, without the argument for it, and tried to break it. Each claim above keeps its original wording and carries a ⚠. The corrected sentence is here. Nothing broke outright. These were too broad.
+
+| ID | What was too broad | What is true |
+|---|---|---|
+| AD1 | "No pet app keeps an open window for the owner" | None found opens one after a **slip**, or says how long a reaction can take. Two watch a **planned** new food: PetRoot checks in on stool and appetite during a food switch, and PawTrial's paid plan records each reintroduction window |
+| AD2 | A vet's threshold "for breathing only", in two apps | Still breathing only, but at least three: PawBeat, BreathPet and Pet Resting Respiratory Rate (id 6835713416, 2026-11-30) |
+| AD4 | "Neither listing describes lining up cycles", and PawBeat as "heart disease only" | PawBeat already does this for joints: its store screenshot shows "Day 24 of this cycle" for Librela, with scores for the week before, the week after and late in the cycle. None found does it for itch. Zoetis also has an app, The Pack, that logs itch and medicines |
+| AD5 | Coughs, but not retching, caught by apps | No app found listens for vomiting. Two cameras already alert on it: Petcube and Furbo. PawBeat does not recognise coughs: it keeps any sound that stands out and the owner says which were coughs |
+| AD6 | The baby allergen app's follow up, where cited for a new food | It checks in after **any** meal, one hour later and the next morning. The 14 day window is for each new allergen |
+| AD8 | Postdrome "asks" whether the medicine worked | It **tells** the user, from what they log. No sign was found that it asks |
