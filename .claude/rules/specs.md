@@ -13,7 +13,7 @@ paths:
 
 # Specs by surface
 
-Read your surface's row before writing code (CLAUDE.md § Read These holds the planning docs). 🌱 living · 🧊 frozen.
+Read your surface's row before writing code. 🌱 living · 🧊 frozen.
 
 | Document | Read when |
 |---|---|
@@ -46,6 +46,6 @@ Read your surface's row before writing code (CLAUDE.md § Read These holds the p
 | `docs/nyx-incident-screen-requirements.md` 🌱 | What follows a vomit or stool log, `app/event/[id].tsx`, the per-incident read's placement |
 | `docs/nyx-daily-look-requirements.md` 🌱 GA | Noticed, `constants/lookWords.ts`, the `looks` child, any coverage line over looks (§R-13) |
 | `docs/nyx-vet-visits-requirements.md` 🌱 · `nyx-vet-contacts-requirements.md` | `vet_visits`, `vet_appointments`, `/rundown`, `AddMedicationModal` writes |
-| `docs/nyx-record-requirements.md` | `components/record/`, Record |
+| `docs/nyx-record-requirements.md` · `nyx-weight-log-requirements.md` | `components/record/`, Record, a weight log |
 | `docs/nyx-history-v2-requirements.md` 🌱 GA | `app/(tabs)/history.tsx`, `components/historyV2/`, the shared row, `lib/dayNodes.ts`, any link into History |
 | `docs/nyx-care-state-requirements.md` 🌱 | `care_acknowledgements`, `vet_calls`, a finding's `careState`, any "I've called" surface |
