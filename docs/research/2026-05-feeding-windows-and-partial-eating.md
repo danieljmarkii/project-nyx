@@ -40,14 +40,14 @@
 | Vomiting of undigested food (overeating / gastric irritation) | 2–3 hours | [Vetsmall / Vet Clinics SAP](https://www.vetsmall.theclinics.com/article/S0195-5616(20)30100-5/abstract) |
 | Vomiting of undigested food >8–10 hr post-meal | Suggests delayed gastric emptying / outlet obstruction | [Vet Clinics SAP — Gastric Motility Disorders](https://www.vetsmall.theclinics.com/article/S0195-5616(20)30100-5/abstract) |
 | Diarrhoea (acute dietary indiscretion) | 6–24 hours typically | Standard GI references |
-| Cutaneous AFR — pruritus on rechallenge, dogs | Median 12 hours; 98% within 7 days | [Olivry & Mueller 2020, BMC Vet Res](https://bmcvetres.biomedcentral.com/articles/10.1186/s12917-020-02379-3) |
+| Cutaneous AFR — pruritus on rechallenge, dogs | Median 12 hours; 98% within 7 days **(⚠ §V.2: not what the paper says; dogs reach 50% by day 5 and 90% by day 14)** | [Olivry & Mueller 2020, BMC Vet Res](https://bmcvetres.biomedcentral.com/articles/10.1186/s12917-020-02379-3) |
 | Cutaneous AFR — pruritus on rechallenge, cats | 90% within 7 days | [Olivry & Mueller 2020, BMC Vet Res](https://bmcvetres.biomedcentral.com/articles/10.1186/s12917-020-02379-3) |
 | Type I food hypersensitivity (rare, IgE-mediated) | Minutes to ~4 hr | [Royal Canin — Adverse food reactions in dogs](https://academy.royalcanin.com/en/veterinary/an-overview-of-adverse-food-reactions-in-dogs) |
 | Chronic enteropathy / IBD | Hours to days; often no clear temporal link | Standard GI references |
 
 **How much does timestamp imprecision matter?** It depends on what you're correlating to.
 - For *acute vomiting / regurgitation*, a ±2-hour error between offered_at and consumed_at is large relative to the signal: a regurgitation event 30 min "after a meal" actually offered 2 hours earlier moves you from oesophageal disease (suspect megaesophagus, sliding hiatal hernia) into normal early-postprandial vomiting territory. This is clinically consequential.
-- For *cutaneous AFR rechallenge*, where median time to flare is 12 hr in dogs and the diagnostic window stretches to 14 days, ±2 hours of imprecision is negligible.
+- For *cutaneous AFR rechallenge*, where median time to flare is 12 hr in dogs **(⚠ §V.2: the 12 hour figure is wrong; the 14 day end holds)** and the diagnostic window stretches to 14 days, ±2 hours of imprecision is negligible.
 - For *chronic GI signs over weeks*, the correlation engine is looking for ingredient-level patterns across many meals; per-meal timestamp precision matters less than dietary compliance integrity.
 
 > **Dr. Chen's lens:** Acute symptoms — vomiting, regurgitation, immediate-type allergic reactions — are exactly where I'd use timestamp data for differential diagnosis. If the app gives me "vomited at 14:00, kibble offered at 07:00" and the cat actually ate at 13:30, I'd reach for the wrong diagnosis. For dermatologic AFR work-ups, I care far more about *what* and *whether*, not *when within the day*.
@@ -98,14 +98,14 @@ Bulleted, no recommendations — observations the team can argue over.
 
 - **A single `offered_at` timestamp is structurally biased against cats.** For roughly half of cats (free-fed) and any slow-eating dog, it does not represent ingestion.
 - **For acute GI signs (vomiting, regurgitation), ±2 hours of offered-vs-consumed error is clinically meaningful** and can shift differential diagnoses (mechanical post-meal vomiting vs delayed gastric emptying vs oesophageal disease).
-- **For cutaneous AFR rechallenge work-ups, timestamp imprecision at the hour level is negligible** — the diagnostic window is 12 hours to 14 days. Ingredient identity and full compliance dominate.
+- **For cutaneous AFR rechallenge work-ups, timestamp imprecision at the hour level is negligible** — the diagnostic window is 12 hours to 14 days **(⚠ §V.2: the 12 hour figure is wrong; the 14 day end holds)**. Ingredient identity and full compliance dominate.
 - **The 24–48 hour feline anorexia window is a hard clinical threshold.** Absence of consumption is itself a high-priority event; the data model needs a way to represent "no intake" with the same clarity as "intake occurred."
 - **Diet-trial integrity is binary.** Any off-diet exposure (treats, flavoured meds, stolen food, dental chews) potentially invalidates an elimination trial. The system needs to capture non-meal oral exposures as first-class events.
 - **Owner volume estimation in grams is unreliable; a 5-point ordinal (all/most/half/little/none) is the validated practical instrument** used in published feline appetite-monitoring trials.
 - **Eating-speed phenotype is itself clinical data.** Brachycephalic fast eaters, senior slow eaters, and grazing cats all need different interpretive frames for "ate at X."
 - **In multi-cat households, attribution to a specific cat is unsolved without hardware.** Self-reported per-cat consumption is low-confidence data and should be marked as such on any vet-facing output.
 - **The WSAVA Diet History Form is the clinical gold standard for static diet history.** Anything Nyx outputs to a vet should be readable as a superset of those fields, not a parallel format.
-- **Cutaneous AFR diagnostic latency:** dogs median 12 hr to flare, 98% within 7 days; cats 90% within 7 days. A correlation engine looking only at <24 hour meal-to-symptom windows will miss the bulk of food-allergy signal.
+- **Cutaneous AFR diagnostic latency:** dogs median 12 hr to flare, 98% within 7 days **(⚠ §V.2: not what the paper says; dogs reach 50% by day 5 and 90% by day 14)**; cats 90% within 7 days. A correlation engine looking only at <24 hour meal-to-symptom windows will miss the bulk of food-allergy signal.
 
 ---
 
@@ -159,3 +159,10 @@ Additive, per the frozen-brief convention: the claim above keeps its published w
 
 **What survives:** the paragraph's operative conclusion. A cat that has *stopped eating* for about 24 hours should be discussed with a vet (Cornell: anorexia "can have a severe impact on a mature cat's health if it persists for as little as 24 hours"; Merck's owner table: "failure to eat or drink for 24 hours"), because anorexia is a non-specific sign of most feline disease. **What does not:** attaching a hepatic-lipidosis mechanism to the 24 to 48 hour line, and treating *reduced* intake over a day as the same signal. Full evidence: `docs/research/2026-09-engines-evidence-pack.md`, Lane E §5.
 
+### §V.2 The dog flare times (2026-12-23, CUL-3346)
+
+| The claim as published | The verified position | Source checked |
+|---|---|---|
+| §2 and §6: in dogs, pruritus on rechallenge has a "median 12 hours; 98% within 7 days", citing Olivry & Mueller 2020 | **The paper's abstract gives neither figure.** By the end of day 1, 9% of dogs and 27% of cats had flared; by the end of day 2, 21% and 29%. **Half of dogs had flared by day 5 and 90% by day 14.** For cats it was day 4 and day 7, so the published cat line ("90% within 7 days") stands. 315 dog and 72 cat flare times, skin signs only; first-day flares were probably under-reported | [Olivry & Mueller 2020, BMC Vet Res](https://bmcvetres.biomedcentral.com/articles/10.1186/s12917-020-02379-3), abstract read 2026-12-23 |
+
+**What survives:** the conclusion, which is stronger than before. A window under 24 hours misses most food-allergy signal, and hour-level timestamp error is negligible here. **What does not:** any reading that most dogs show within a day or a week. A next-morning check would miss about nine dogs in ten. The app and the vet report never used the wrong figure: `CHALLENGE_WINDOW_DAYS` in `lib/dietTrial.ts` is 14 days for dogs and 7 for cats.
