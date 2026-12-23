@@ -32,11 +32,14 @@ Not done: no skeptic pass on the sample, no rival app was used, no live call to 
 
 `scripts/competitive/` keys apps by name, so two apps called PetLog collide; it looks apps up one at a time; and the review reader stops at the first empty page. All three belong to the first build row if W-1 is yes.
 
-## Corrections along the way
+## Correction along the way
 
 - The May feeding brief said dogs flare at a "median 12 hours; 98% within 7 days". The paper says half by day 5 and 90% by day 14. Corrected in the frozen-brief way. The app and the report never used the wrong figure.
-- `CLAUDE.md` sent every session to the June landscape. It now names December's.
+
+## Found, not fixed
+
+`CLAUDE.md` still sends sessions to the June landscape for feature positioning. Pointing it at December's needs that file added to the merge gate's protected list (`scripts/steward/selfMerge.ts`) in the same change, so it is logged on [CUL-3113](https://linear.app/projectnyx/issue/CUL-3113) and left out of this docs PR.
 
 ## Left for the PM
 
-W-1 build the command, W-2 which card first, W-3 vaccine dates in or out. This PR waits for a typed `merge`, because it edits `CLAUDE.md`.
+W-1 build the command, W-2 which card first, W-3 vaccine dates in or out. This PR waits for a typed `merge`, because it adds and corrects research briefs.

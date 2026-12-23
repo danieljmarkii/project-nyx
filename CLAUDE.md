@@ -29,7 +29,7 @@ These rows are the planning docs. Each surface's spec is in `.claude/rules/specs
 | `docs/nyx-design-principles-v1_0.md` 🌱 v2.0 | Any UI, copy, interaction or notification work |
 | `docs/personas.md` | Every interactive session: personas, the routing table, the persona/subagent/skill model |
 | `docs/research/README.md` · `docs/nyx-research-v1_0.md` 🧊 | A product decision in a domain a brief covers; read the brief itself |
-| `docs/culprit-competitive-landscape-2026-12.md` | Feature positioning or vet-facing strategy (earlier landscapes are 🧊 superseded) |
+| `docs/nyx-competitive-landscape-refresh-2026-06.md` | Feature positioning or vet-facing strategy (the v1_0 landscape is 🧊 superseded) |
 | `docs/engineering-lessons.md` | Only when a rule's pointer sends you there, or when adding a lesson |
 
 ---
