@@ -1,7 +1,7 @@
 # Nyx — Chronicity / Persistence Signal Lane Requirements (Detector ⑦)
 
 **Status:** Build-ready spec, pending PM greenlight to promote to active build.
-**Last updated:** 2026-09-26 — §4.6 gains the firm-tier hold (CUL-1272, PM-approved; stickiness ruled on CUL-1330).
+**Last updated:** 2026-12-23 — §4.1 prints `episodeWeeks` (CUL-3200, PM-approved). Before it, 2026-09-26 — §4.6 gains the firm-tier hold (CUL-1272, PM-approved; stickiness ruled on CUL-1330).
 **Backlog:** B-182 (Next). **Build step:** Step 10 evolution — the deterministic Signal engine (`supabase/functions/generate-signal/detection.ts`).
 **Origin:** `docs/research/2026-06-vet-council-nyx-deep-dive.md` §9 #1, Findings 2/3, Consensus §5.1 #3.
 **Author:** Data Scientist + Dr. Chen lenses, this session. **Reviewers required before merge:** `adversarial-reviewer` (MANDATORY — clinically load-bearing, never-reassure), `code-reviewer`.
@@ -60,9 +60,10 @@ The two ⚠️ rows are the false-reassurance cases the council named. **Closing
 
 ### 4.1 Claim shape
 
-> *"We've logged {symptom} for {pet} across {activeWeeks} of the last {windowWeeks} weeks — {episodeCount} episodes since {month}. A symptom that keeps recurring over weeks is worth {a word with your vet | booking a vet visit}. A read of your logs, not a diagnosis."*
+> *"We've logged {symptom} for {pet} across {episodeWeeks} of the last {windowWeeks} weeks — {episodeCount} episodes since {month}. A symptom that keeps recurring over weeks is worth {a word with your vet | booking a vet visit}. A read of your logs, not a diagnosis."*
 
 - Names **duration + recurrence + count**. Never a cause, food, mechanism, or severity verdict.
+- `{episodeWeeks}` is the weeks a reader counts (CUL-1799, CUL-3200); a card cached before the field existed falls back to `activeWeeks`. The floors in §4.3 still gate on `activeWeeks`.
 - The honest denominator is **active weeks over the lookback** ("3 of the last 8 weeks"), never an implied continuity the data can't support.
 - "since {month}" anchors the first logged onset — concrete, trust-building, non-clinical.
 
