@@ -18,11 +18,13 @@
 - `docs/culprit-weight-mockups.html`, round 1. The artifact: https://claude.ai/artifact/KHz6t2yMLo5DtwF2mcRm8s.
 - `docs/nyx-weight-log-requirements.md` v1.0: the rulings, eleven team calls, the menu, the sheet, the profile, sixteen criteria.
 - `docs/nyx-record-requirements.md` v1.1: Weight always has an icon, values beside their dots, the three quiet states, the difference on each row, and the profile card going with the old screens.
-- Four build issues, in order. PR-01 [CUL-3351](https://linear.app/projectnyx/issue/CUL-3351) (the menu row, the empty field) waits for nothing. PR-02 [CUL-3352](https://linear.app/projectnyx/issue/CUL-3352) (the sheet). PR-03 [CUL-3353](https://linear.app/projectnyx/issue/CUL-3353) (Record's Weight view) waits for Record's page. PR-04 [CUL-3354](https://linear.app/projectnyx/issue/CUL-3354) (the card goes) waits for Record's doors, and Record can't open for everyone until it lands.
-- The dispatcher's planner reads the page with nothing open: PR-01 is offered first, and no row is short of a done line, a check or a ratified round.
+- Four build issues across two projects. **Weight** is two rows that wait on nothing outside it: PR-01 [CUL-3351](https://linear.app/projectnyx/issue/CUL-3351) (the menu row, the empty field), then PR-02 [CUL-3352](https://linear.app/projectnyx/issue/CUL-3352) (the sheet). **Record** gained two, 20 rows to 22: PR-04c [CUL-3353](https://linear.app/projectnyx/issue/CUL-3353) (the Weight view) and PR-12b [CUL-3354](https://linear.app/projectnyx/issue/CUL-3354) (the card goes), and it can't open for everyone until PR-12b lands.
+- All four sat in Weight at first, so each project waited on the other. The PM asked whether that was so, and deferred to moving the two that change Record's own page.
+- The dispatcher's planner reads both pages: Weight's PR-01 is offered first with nothing open, and the two new Record rows hold for the right ones.
 
 ## Worth knowing next time
 
+- **A row belongs to the project whose screen it changes.** Filing it with the idea that prompted it made two projects wait on each other.
 - **The menu's cap is code, not space.** `planFan` with a fifth door keeps three foods on a 393 by 852 phone for one pet and for two. `MAX_SLOTS = 8` in `components/log/FAB.tsx` counts animation values and must rise to 9. An iPhone SE with two pets drops from three foods to two. At the largest text the menu already scrolls and opens at the bottom, so Weight starts one short scroll up.
 - **A visit has no clock time unless it was booked.** `vet_visits.visited_at` is a date and `vet_appointments.scheduled_at` is a timestamp, so the one tap "At the vet" time needs a booking.
 - **The Record artifact's weigh in times are stand ins.** Its other times match the live record. The weight artifact carries the real ones; the committed copy has placeholders, like Record's. Never publish the committed copy over the artifact.

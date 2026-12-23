@@ -264,9 +264,9 @@ Drawn in the mock: nothing logged yet; day five; loading; couldn't load; no conn
 22. Another account can read or write no row; deleting the pet, the account or the yes leaves none (`rls-privacy-reviewer`).
 
 **Weight**
-23. The profile's weight card, `/weight-history` and the `weight` focus are deleted with the old screens, and nothing links to them (PR-13; until then they stand wherever `record` is off).
+23. The profile's weight card, `/weight-history` and the `weight` focus are deleted with the old screens, and nothing links to them (PR-13, after PR-12b takes the card off the profile where `record` is on; until then they stand wherever `record` is off).
 
-The rest of the Weight view is held by `docs/nyx-weight-log-requirements.md` §7, criteria 12 to 16.
+The rest of the Weight view is held by `docs/nyx-weight-log-requirements.md` §7, criteria 12 to 16, and built here: PR-04c (the view) and PR-12b (the profile).
 
 ---
 

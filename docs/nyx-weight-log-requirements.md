@@ -1,7 +1,7 @@
 # Log a weight from the plus, see it on Record. Requirements
 
 **Version:** 1.0 | **Last Updated:** 2026-12-23
-**Project:** Linear, *Weight: log it from the plus, see it on Record* (alias *Weight*). Discovery: [CUL-3348](https://linear.app/projectnyx/issue/CUL-3348).
+**Project:** Linear, *Weight: log it from the plus, see it on Record* (alias *Weight*), rows 01 and 02. §3 and §4 are built in *Record: Patterns and History on one page*, rows 04c and 12b. Discovery: [CUL-3348](https://linear.app/projectnyx/issue/CUL-3348).
 **Design authority:** `docs/culprit-weight-mockups.html`, round 1, viewed at https://claude.ai/artifact/KHz6t2yMLo5DtwF2mcRm8s. Every frame marked *our pick* is the ruling. The repo file wins on divergence.
 **Read with:** `docs/nyx-record-requirements.md` v1.1 (Record's own Weight rules live there), `docs/nyx-weight-lane-requirements.md` (sources, and when a drop warns).
 
@@ -102,13 +102,13 @@ While the last weight is being read, or if it can't be, the line is blank. It ne
 
 The plus, *More events*, the profile card and the Patterns card all open the sheet. The widget's chip is the one caller of the full screen (LT-11).
 
-## 3. Record's Weight view (PR-03)
+## 3. Record's Weight view (Record's PR-04c)
 
-The rules are in Record's spec, v1.1: §2.1 (always an icon), §2.2 (the drawing), §2.4 (one weigh in), §3 (the rows) and §7 (none, or a setup weight). PR-03 builds the parts Record's own rows don't: the states, *Log a weight*, and the difference on each row.
+The rules are in Record's spec, v1.1: §2.1 (always an icon), §2.2 (the drawing), §2.4 (one weigh in), §3 (the rows) and §7 (none, or a setup weight). PR-04c builds the parts Record's other rows don't: the states, *Log a weight*, and the difference on each row.
 
 *Log a weight* on the empty view is the one way to start a log outside the plus. Once there is a weigh in, it isn't there.
 
-## 4. The profile (PR-04)
+## 4. The profile (Record's PR-12b)
 
 - With `record` on for the account: no weight card, no line in its place. *Conditions* moves up. With it off: exactly as today.
 - *Edit profile* keeps its weight field and the P9 note, word for word.
@@ -123,14 +123,16 @@ No screen here says *stable*, *healthy*, *on track*, *good* or *better*. No colo
 
 ## 6. Run order
 
-| PR | What | Waits for |
-|---|---|---|
-| **01** | The menu row, and the empty field with its hint on today's screen | nothing |
-| **02** | The sheet, one save, every door | PR-01 |
-| **03** | Record's Weight view: none, setup, one, the differences | PR-02, and Record's page (its PR-04) |
-| **04** | The card leaves the profile where Record is on | PR-03, and Record's doors (its PR-12) |
+Two projects, one direction: Weight waits on nothing, and Record's Weight view waits on the sheet.
 
-PR-04 must merge before Record opens for everyone (its PR-13).
+| Project | PR | What | Waits for |
+|---|---|---|---|
+| Weight | **01** | The menu row, and the empty field with its hint on today's screen | nothing |
+| Weight | **02** | The sheet, one save, every door | PR-01 |
+| Record | **04c** | The Weight view: none, setup, one, the differences | Record's PR-04 (the page), and Weight's PR-02 |
+| Record | **12b** | The card leaves the profile where Record is on | Record's PR-04c and PR-12 (the doors) |
+
+PR-12b merges before Record opens for everyone (Record's PR-13).
 
 ## 7. Acceptance criteria
 
