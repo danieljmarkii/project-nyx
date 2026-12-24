@@ -188,6 +188,38 @@ describe('FAB — the rows that open the log sheet', () => {
   });
 });
 
+// CUL-3351 (LW-1, weight log spec §1): Weight is its own door, and until the short sheet
+// ships it opens the full screen, as Log food does.
+describe('FAB — the Weight row', () => {
+  it('opens the weight log, and closes the menu', async () => {
+    const view = await openMenu();
+    fireEvent.press(view.getByText('Weight'));
+    expect(router.push).toHaveBeenCalledTimes(1);
+    expect(router.push).toHaveBeenCalledWith('/log?type=weight_check');
+    expect(useUiStore.getState().logSheet).toBeNull();
+    await settleAnimations();
+    expect(useUiStore.getState().fabMenuOpen).toBe(false);
+  });
+
+  // Spec §7 criterion 1: the order, for one pet and for two, with nothing below Weight moved.
+  it.each([
+    [1, []],
+    [2, ['N', 'Logging for', 'Nyx']],
+  ] as const)('with %i pet(s) sits under More events, and the rows below it are as they were', async (n, chip) => {
+    getRecentFoods.mockResolvedValueOnce([
+      { id: 'f-new', brand: 'Royal Canin', product_name: 'wet', format: 'wet', food_type: 'meal' },
+      { id: 'f-mid', brand: 'Royal Canin', product_name: 'dry', format: 'dry', food_type: 'meal' },
+      { id: 'f-old', brand: 'Hills', product_name: 'i/d', format: 'other', food_type: 'meal' },
+    ]);
+    seedPets(n);
+    const view = await openMenu();
+    expect(fanLabels(view)).toEqual([
+      ...chip, 'More events', 'Weight',
+      'Stool', 'Normal', 'Loose', 'Vomit', 'Log food', 'Hills · i/d', 'Royal Canin · dry', 'Royal Canin · wet',
+    ]);
+  });
+});
+
 // ── CUL-717 — the menu with no pet to log for ────────────────────────────────
 //
 // Same defect and same ruled shape as CUL-681 one layer down: with no activePet
@@ -210,7 +242,7 @@ function seedNoPets() {
 }
 
 /** Every row the menu offers when it has a pet. */
-const ACTION_ROWS = ['Log food', 'Vomit', 'Normal', 'Loose', 'More events'];
+const ACTION_ROWS = ['Log food', 'Vomit', 'Normal', 'Loose', 'Weight', 'More events'];
 
 describe('FAB — no pet to log for', () => {
   it('offers no row to tap, and says why instead', async () => {
@@ -558,7 +590,7 @@ describe('FAB — the fan, nearest the thumb first', () => {
     seedPets(1);
     const view = await openMenu();
     expect(fanLabels(view)).toEqual([
-      'More events', 'Stool', 'Normal', 'Loose', 'Vomit', 'Log food', 'Royal Canin · dry', 'Royal Canin · wet',
+      'More events', 'Weight', 'Stool', 'Normal', 'Loose', 'Vomit', 'Log food', 'Royal Canin · dry', 'Royal Canin · wet',
     ]);
   });
 
@@ -946,9 +978,9 @@ describe('FAB — the fan never shares the corner with a completion card', () =>
 
 describe('FAB — CUL-1644, the pills read like the record', () => {
   // The stool row's two segments are doors too (CUL-1657): each opens the sheet's confirm.
-  const DOORS = ['More events', 'Normal', 'Loose', 'Vomit', 'Log food'];
+  const DOORS = ['More events', 'Weight', 'Normal', 'Loose', 'Vomit', 'Log food'];
   // The pills that are ONE door, and so carry its chevron.
-  const WHOLE_DOORS = ['More events', 'Vomit', 'Log food'];
+  const WHOLE_DOORS = ['More events', 'Weight', 'Vomit', 'Log food'];
 
   /** The pill (its touchable host) that owns a piece of text. */
   function pillOf(view: ReturnType<typeof render>, text: string | RegExp) {
@@ -1142,13 +1174,14 @@ describe('FAB — CUL-1636, the fan fits at large text sizes and never cuts the 
     expect(view.queryByTestId('fab-fan-scroll')).toBeNull();
   });
 
-  it('a 320pt SE at default text keeps the chip and the newest foods, and drops the oldest', async () => {
+  it('a 320pt SE at default text keeps the chip and the newest food, and drops the older ones', async () => {
     windowOf(320, 568, AX.default);
     getRecentFoods.mockResolvedValueOnce(THREE);
     const view = await openMenu();
     expect(view.getByText('Logging for')).toBeTruthy();
-    // Hills is the oldest of the three, so it is the one that leaves.
-    expect(foodLabels(view)).toEqual(['Royal Canin · Selected Protein PR', 'Royal Canin · Selected Protein PR']);
+    // The wet one is the newest of the three, so it is the one that stays.
+    expect(foodLabels(view)).toEqual(['Royal Canin · Selected Protein PR']);
+    expect(view.getByText('WET')).toBeTruthy();
     expect(view.queryByText(/^Hills/)).toBeNull();
   });
 
@@ -1160,7 +1193,7 @@ describe('FAB — CUL-1636, the fan fits at large text sizes and never cuts the 
     const widths = pills
       .map((n: TreeNode) => StyleSheet.flatten(n.props.style)?.maxWidth)
       .filter((w: unknown) => w !== undefined);
-    // Every pill but the disc carries the cap: the chip, three doors, two foods, and the
+    // Every pill but the disc carries the cap: the chip, four doors, one food, and the
     // split stool pill, which is a View holding its two segments (CUL-1657).
     widths.push(StyleSheet.flatten(view.getByTestId('fab-stool-split').props.style).maxWidth);
     expect(widths).toHaveLength(7);
@@ -1171,15 +1204,15 @@ describe('FAB — CUL-1636, the fan fits at large text sizes and never cuts the 
   // decides, stated per size so no branch can pass for the other.
   it.each([
     ['AX1', AX.AX1, { scroll: false, maxFoods: 2 }],
-    ['AX2', AX.AX2, { scroll: false, maxFoods: 0 }],
+    ['AX2', AX.AX2, { scroll: true, maxFoods: 0 }],
     ['AX3', AX.AX3, { scroll: true, maxFoods: 0 }],
   ] as const)('an iPhone SE at %s: the chip leads and every door is drawn', async (_name, scale, want) => {
     windowOf(375, 667, scale);
     getRecentFoods.mockResolvedValueOnce(THREE);
     const view = await openMenu();
     expect(view.getByLabelText('Logging for Nyx — switch pet')).toBeTruthy();
-    // The chip first, then the four doors in order: nothing is cut and nothing moved.
-    expect(fanLabels(view).slice(0, 9)).toEqual(['N', 'Logging for', 'Nyx', 'More events', 'Stool', 'Normal', 'Loose', 'Vomit', 'Log food']);
+    // The chip first, then the five doors in order: nothing is cut and nothing moved.
+    expect(fanLabels(view).slice(0, 10)).toEqual(['N', 'Logging for', 'Nyx', 'More events', 'Weight', 'Stool', 'Normal', 'Loose', 'Vomit', 'Log food']);
     expect(foodLabels(view).length).toBeLessThanOrEqual(want.maxFoods);
     expect(view.queryByTestId('fab-fan-scroll') !== null).toBe(want.scroll);
   });
@@ -1191,7 +1224,7 @@ describe('FAB — CUL-1636, the fan fits at large text sizes and never cuts the 
     const chip = view.getByLabelText('Logging for Nyx — switch pet');
     const scroll = view.getByTestId('fab-fan-scroll');
     expect(scroll.findAll((n: TreeNode) => n === chip)).toHaveLength(0);
-    for (const door of ['More events', 'Stool', 'Normal', 'Loose', 'Vomit', 'Log food']) {
+    for (const door of ['More events', 'Weight', 'Stool', 'Normal', 'Loose', 'Vomit', 'Log food']) {
       expect(scroll.findAll((n: TreeNode) => n === view.getByText(door))).toHaveLength(1);
     }
     expect(StyleSheet.flatten(scroll.props.style).maxHeight).toBeGreaterThan(0);
@@ -1213,7 +1246,7 @@ describe('FAB — CUL-1636, the fan fits at large text sizes and never cuts the 
   });
 
   it('two foods that would truncate to the same words under one tag wrap in full', async () => {
-    windowOf(430, 932, AX.AX1);
+    windowOf(430, 932, AX.default);
     seedPets(1);
     getRecentFoods.mockResolvedValueOnce([
       { id: 'pr', brand: 'Royal Canin', product_name: 'Selected Protein Adult PR Hydrolysed Rabbit', format: 'dry_kibble', food_type: 'meal' },
@@ -2005,9 +2038,9 @@ describe('FAB — CUL-1646, the chip arrives first and a switch deals the foods 
     const stagger = jest.spyOn(Animated, 'stagger');
     await openMenu();
     expect(delay).toHaveBeenCalledWith(60);
-    // Chip + four doors: the stagger carries the four choices, never the chip.
+    // Chip + five doors: the stagger carries the five choices, never the chip.
     expect(stagger).toHaveBeenCalledWith(38, expect.any(Array));
-    expect(stagger.mock.calls.at(-1)![1]).toHaveLength(4);
+    expect(stagger.mock.calls.at(-1)![1]).toHaveLength(5);
   });
 
   it('a one pet home sees no change: no chip, no lead, every pill on the one stagger', async () => {
@@ -2018,7 +2051,7 @@ describe('FAB — CUL-1646, the chip arrives first and a switch deals the foods 
     const view = await openMenu();
     expect(view.queryByLabelText(/Logging for/)).toBeNull();
     expect(delay).not.toHaveBeenCalled();
-    expect(stagger.mock.calls.at(-1)![1]).toHaveLength(4);
+    expect(stagger.mock.calls.at(-1)![1]).toHaveLength(5);
   });
 
   it('a switch deals the new pet’s foods once its read lands, and nothing acts until then', async () => {
@@ -2168,7 +2201,7 @@ describe('FAB — CUL-1657, the split stool pill', () => {
   it('takes the stool row’s place: the fan keeps its order and grows no row', async () => {
     seedPets(1);
     const view = await openMenu();
-    expect(fanLabels(view)).toEqual(['More events', 'Stool', 'Normal', 'Loose', 'Vomit', 'Log food']);
+    expect(fanLabels(view)).toEqual(['More events', 'Weight', 'Stool', 'Normal', 'Loose', 'Vomit', 'Log food']);
     expect(view.queryByText('Loose stool')).toBeNull();
   });
 

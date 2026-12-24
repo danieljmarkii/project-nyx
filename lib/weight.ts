@@ -187,14 +187,39 @@ export async function getLatestWeightKg(petId: string): Promise<number | null> {
   return row?.weight_kg ?? null;
 }
 
-// The latest reading with the day it was taken, or null when the pet was never weighed
-// (CUL-1908 P9: the log form names where its prefill came from).
+// The latest reading with the day it was taken, null when the pet was never weighed, or
+// undefined when there is a latest weigh-in whose value this phone does not hold yet (the
+// log form's hint, below, then says nothing).
 export async function getLatestWeighing(
   petId: string,
-): Promise<{ weightKg: number; occurredAt: string } | null> {
+): Promise<{ weightKg: number; occurredAt: string } | null | undefined> {
   const db = getDb();
-  const row = await db.getFirstAsync<{ weight_kg: number; occurred_at: string }>(LATEST_WEIGHING_QUERY, [petId]);
-  return row ? { weightKg: row.weight_kg, occurredAt: row.occurred_at } : null;
+  const row = await db.getFirstAsync<{ weight_kg: number | null; occurred_at: string }>(LATEST_WEIGHING_QUERY, [petId]);
+  if (!row) return null;
+  return row.weight_kg == null ? undefined : { weightKg: row.weight_kg, occurredAt: row.occurred_at };
+}
+
+// The line under the weight log's empty field (weight log spec §2.2, CUL-3351). The field
+// used to open with the last number in it, so saving it untouched recorded a weight nobody
+// took; the number is now said beside the field, with where it came from, never in it.
+//
+// `last` keeps "not known" apart from "never weighed" (C-12): `undefined` is a read that has
+// not answered or could not, and says nothing, so this never claims a first weigh-in, or
+// calls a number the profile's, over a record it has not seen. `null` is a read that
+// answered with no reading.
+//
+// A profile weight that is not a weight (0 or less, which EditPetModal still accepts,
+// CUL-765) is not offered as one.
+export function weightHint(input: {
+  petName: string;
+  last: { weightKg: number; occurredAt: string } | null | undefined;
+  profileKg: number | null | undefined;
+}): string | null {
+  const { petName, last, profileKg } = input;
+  if (last === undefined) return null;
+  if (last) return `Last: ${kgToLbs(last.weightKg)} lb on ${formatWeightDate(last.occurredAt)}`;
+  if (profileKg != null && profileKg > 0) return `From ${petName}'s profile: ${kgToLbs(profileKg)} lb`;
+  return `${petName}'s first weigh-in`;
 }
 
 // ── Edit side (B-197) ─────────────────────────────────────────────────────────
@@ -202,8 +227,7 @@ export async function getLatestWeighing(
 // Read the stored weight (kg) for a weight_check event's child, or null when the
 // event has no child (a non-weight event, or a row not yet hydrated). Lets the
 // edit screen pre-fill the field with the current value so an edit is an
-// adjustment, not a from-scratch re-entry (the same reasoning as the log step's
-// snapshot pre-fill).
+// adjustment, not a from-scratch re-entry. (A NEW weigh-in opens empty: see weightHint.)
 export async function getWeightKgForEvent(eventId: string): Promise<number | null> {
   const db = getDb();
   const row = await db.getFirstAsync<{ weight_kg: number }>(
@@ -282,7 +306,7 @@ export async function updateWeightCheck(
 //
 // What that costs is worst on UNDO, which is the affordance §5 built to catch a
 // mis-typed weight: the owner types 12.4 as 124, reads "Weight · 124 lbs" on the
-// card, taps Undo — and the Profile chip, the next weigh-in's pre-fill and
+// card, taps Undo — and the Profile chip, the next weigh-in's hint and
 // EditPetModal all go on offering 124 for good. The reading itself drops out of
 // every soft-delete-filtered read correctly, so the chip ends up contradicting
 // WeightTrendCard on the same screen, whose own prop comment says the two agree
@@ -330,11 +354,9 @@ export async function updateWeightCheck(
 // Nulling a corpse is then not data loss: the value it displaced was already
 // destroyed at write time, so "—" and the card's designed empty state are the
 // honest reading of a record that now holds no weigh-in. It also matters at the
-// PRE-FILL (app/log.tsx `seedWeightPrefill`): Principle 2 has trained this owner
-// to confirm rather than type, so a stale-high phantom sitting in the field is
-// one tap from being confirmed into `weight_checks` as a real reading — biased
-// toward the older, heavier value, which is the direction that masks loss. A
-// blank field asks for a real number.
+// log form's hint (`weightHint` above): with no weigh-in left, a stale phantom would
+// read as "From {pet}'s profile", a number the owner never put there. (Until CUL-3351
+// that form opened with the snapshot typed in, one tap from being saved as a reading.)
 //
 // ── WHY ONE HELPER, CALLED UNCONDITIONALLY ───────────────────────────────────
 // It decides FOR ITSELF whether the event was a weigh-in, so a delete site never
@@ -457,7 +479,7 @@ export async function reconcileWeightSnapshotAfterDelete(
     //     household where the other device typed a profile weight this one has not
     //     seen yet.
 
-    // Gate 1, the LOCAL view: patch the in-memory pet so the chip / pre-fill /
+    // Gate 1, the LOCAL view: patch the in-memory pet so the chip / hint /
     // EditPetModal are right on this device immediately, including offline. The store
     // is the right oracle for the store. If it is stale the local patch is simply
     // skipped or slightly wrong, and the next `usePet` fetch settles it — a cosmetic

@@ -6,7 +6,8 @@ import {
   planFan, fabBottomFor, wrapEstimate, FAB_BOTTOM, FAN_GAP, FAN_LEFT_MARGIN, FAN_RIGHT_INSET, PILL_MAX_WIDTH, type FanBudgetInput,
 } from './fanBudget';
 
-const DOORS = ['More events', 'Loose stool', 'Vomit', 'Log food'];
+// As the FAB plans them (its DOOR_LABELS): the split stool pill by everything in its row.
+const DOORS = ['More events', 'Weight', 'Stool Normal Loose', 'Vomit', 'Log food'];
 // The issue's pair: one line, wet and dry, whose labels are identical once the tag
 // says the format (PR-23). Newest first, as getRecentFoods answers.
 const FOODS = [
@@ -57,9 +58,9 @@ describe('planFan — the fan fits at every size, and never cuts the pet chip', 
     expect(p.pillMaxWidth).toBeLessThanOrEqual(PILL_MAX_WIDTH);
   });
 
-  it('an SE at default text keeps all three foods (the budget costs nothing where it fit)', () => {
-    expect(plan('SE (375×667)', 'default').foods.map((f) => f.id)).toEqual(['rc-wet', 'rc-dry', 'hills']);
-    expect(plan('Pro Max', 'AX1').foods).toHaveLength(3);
+  it('an SE at default text keeps all three foods for one pet (the budget costs nothing where it fit)', () => {
+    expect(plan('SE (375×667)', 'default', { chipName: null }).foods.map((f) => f.id)).toEqual(['rc-wet', 'rc-dry', 'hills']);
+    expect(plan('Pro Max', 'AX1', { chipName: null }).foods).toHaveLength(3);
   });
 
   it('the 320pt SE: the pill is capped inside the screen, not at 300', () => {
@@ -112,11 +113,11 @@ describe('planFan — two shown foods never read the same', () => {
       { id: 'pr', label: 'Royal Canin · Selected Protein Adult PR Hydrolysed Rabbit', tag: 'DRY' },
       { id: 'pd', label: 'Royal Canin · Selected Protein Adult PD Hydrolysed Duck', tag: 'DRY' },
     ];
-    // Room for both (one pet): both lose the cap and wrap in full, inside the budget.
-    const p = plan('Pro Max', 'AX1', { foods: twins, chipName: null });
+    // Room for both: both lose the cap and wrap in full, inside the budget.
+    const p = plan('Pro Max', 'default', { foods: twins });
     expect(p.foods.map((f) => f.numberOfLines)).toEqual([undefined, undefined]);
     expect(p.height).toBeLessThanOrEqual(p.available);
-    // No room for both at full length (the chip drawn too): the older one leaves, and
+    // No room for both at full length: the older one leaves, and
     // the one that stays has no twin to be mistaken for, so it keeps its cap.
     expect(plan('Pro Max', 'AX1', { foods: twins }).foods).toEqual([{ id: 'pr', numberOfLines: 2 }]);
     // Two that differ inside two lines keep the cap: nothing is hidden that tells them apart.
@@ -133,6 +134,63 @@ describe('planFan — two shown foods never read the same', () => {
       { id: 'x2', label: 'Royal Canin · Selected Protein Adult PR Hydrolysed Rabbit', tag: 'DRY' },
     ];
     expect(plan('Pro Max', 'AX1', { foods: same }).foods.map((f) => f.numberOfLines)).toEqual([2, 2]);
+  });
+});
+
+// Weight log spec §1, the table (CUL-3351, criterion 2): what the Weight row costs, per phone.
+// The foods hold one name that takes two lines, wherever it sits: that is what the table's
+// numbers describe. With three short names the SE keeps all three for two pets as well.
+describe('planFan — the Weight row, against the spec’s table', () => {
+  const ONE_LONG = [
+    { id: 'new', label: 'Royal Canin · Selected Protein PR', tag: 'WET' },
+    { id: 'mid', label: 'Hills · z/d', tag: 'DRY' },
+    { id: 'old', label: 'Hills · c/d', tag: 'DRY' },
+  ];
+  const BEFORE = DOORS.filter((d) => d !== 'Weight');
+  const LARGEST = 3.571; // AX5
+  const table = [
+    // phone, scale, one pet [now, was], two pets [now, was]
+    ['iPhone 15', 1, [3, 3], [3, 3]],
+    ['SE (375×667)', 1, [3, 3], [2, 3]],
+    ['SE, Display Zoom (320)', 1, [2, 3], [1, 2]],
+    ['iPhone 15', LARGEST, ['scrolls', 'scrolls'], ['scrolls', 'scrolls']],
+  ] as const;
+  const outcome = (phone: keyof typeof PHONES, fontScale: number, chipName: string | null, doors: string[]) => {
+    const p = plan(phone, 'default', { fontScale, chipName, doors, foods: ONE_LONG });
+    if (p.scroll) {
+      expect(p.foods).toEqual([]);
+      return 'scrolls';
+    }
+    expect(p.foods.map((f) => f.id)).toEqual(ONE_LONG.slice(0, p.foods.length).map((f) => f.id));
+    return p.foods.length;
+  };
+
+  it.each(table)('%s at %s: one pet %j, two pets %j', (phone, scale, one, two) => {
+    expect([outcome(phone, scale, null, DOORS), outcome(phone, scale, null, BEFORE)]).toEqual(one);
+    expect([outcome(phone, scale, 'Nyx', DOORS), outcome(phone, scale, 'Nyx', BEFORE)]).toEqual(two);
+  });
+
+  // The plan has no way to name a dropped door, so the promise is arithmetic: whatever foods
+  // it keeps, its height is that of the same column on a screen with room for everything.
+  it('no plan ever drops a door or the pet’s name', () => {
+    for (const phone of Object.keys(PHONES) as (keyof typeof PHONES)[]) {
+      for (const fontScale of [...Object.values(SCALES), LARGEST]) {
+        for (const chipName of [null, 'Schrodingers Cat']) {
+          const p = plan(phone, 'default', { fontScale, chipName });
+          const kept = FOODS.slice(0, p.foods.length);
+          const roomy = plan(phone, 'default', { fontScale, chipName, foods: kept, windowHeight: 10_000 });
+          expect(roomy.foods).toHaveLength(kept.length);
+          expect(p.height).toBe(roomy.height);
+          // And each door and the name costs height, so losing one could not pass above.
+          for (const door of DOORS) {
+            const less = plan(phone, 'default', {
+              fontScale, chipName, foods: kept, windowHeight: 10_000, doors: DOORS.filter((d) => d !== door),
+            });
+            expect(less.height).toBeLessThan(roomy.height);
+          }
+        }
+      }
+    }
   });
 });
 
