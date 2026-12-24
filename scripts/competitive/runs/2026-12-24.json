@@ -18,7 +18,7 @@
    "options": [
     {
      "label": "Yes, all six.",
-     "why": "Forecast: 11 PRs. The first two need nothing from you, and the rest go my way, below.",
+     "why": "Forecast: 11 PRs, and the first release waits for them. The first two need nothing from you, and the rest go my way, below.",
      "pick": true
     },
     {
@@ -26,7 +26,7 @@
      "why": "The app has few owners today, so the risk is small until launch."
     }
    ],
-   "after": "What a yes rules. A warning stays up until seven logged days pass without the sign. One about eating stays until the owner marks a meal as eaten, offered as one tap on the warning. That changes your November 2 ruling, where an eating warning looks back only a few days. The stronger vomit check goes on for every owner, after the two pieces you asked for in October are built and you have tried it on your phone. Sign out ends only the phone in your hand. With two pets, each Home repeats the other pet's warning word for word and says when there is a second one, which goes further than your November 7 ruling."
+   "after": "What a yes rules. A warning stays up until seven logged days pass without the sign. One about eating stays until the owner marks a meal as eaten, offered as one tap on the warning. Low energy and sneezing, which get no warning of their own today, would. That changes your rulings of November 2 and November 29, where an eating warning looks back only a few days. A warning can then outlast the problem by a week or more. The stronger vomit check goes on for every owner, after the two pieces you asked for in October are built and you have tried it on your phone. Sign out ends only the phone in your hand. With two pets, each Home repeats the other pet's warning word for word and says when there is a second one, which goes further than your November 7 ruling."
   },
   {
    "title": "How should the app ask about eating?",
@@ -66,7 +66,7 @@
      "why": "29 reviews complain of reminders that misfire, and an owner may lean on one that never rings."
     }
    ],
-   "after": "Our August rule kept medicine reminders out until they had a safety design of their own. October's mock is that design, and this would go ahead of the other medicine rulings still waiting for you there. It gives the planned time and never says \"give it\", \"missed\" or \"late\", and it stops at the last planned dose. With the first option, a medicine someone else gives too has no reminder yet. Yes also changes the line in Settings about what your lock screen says. One disagreement is yours. Dr. Chen would name the medicine there, because two bottles due at 8 get mixed up. I would start with the name off, with a switch for it and a count when two are due. Showing it from the start would also undo an August rule."
+   "after": "Our August rule kept medicine reminders out until they had a safety design of their own. October's mock drafts one, still waits for your ruling, and says two phones ringing for one dose must be settled first. One person per medicine settles it for now. This would go ahead of the other medicine rulings still waiting for you there. It gives the planned time and never says \"give it\", \"missed\" or \"late\", and it stops at the last planned dose. With the first option, a medicine someone else gives too has no reminder yet. The reminder names the pet, as a vet visit reminder already does, and its switch stays on one phone. Both go past August rules: a pet's name only when the owner asks for it, and settings that follow the login. Yes also changes our promise in Settings that the lock screen never shows what's in the record. One disagreement is yours. Dr. Chen would name the medicine there, because two bottles due at 8 get mixed up. I would start with the name off, with a switch for it, and show a count when two are due, which is Dr. Chen's second choice. Either goes past an August rule: no names and no counts on the lock screen."
   }
  ],
  "stakes": [
@@ -292,7 +292,7 @@
   {
    "verdict": "It is broken",
    "what": "None of the nine faults the last run found is fixed yet.",
-   "proof": "One day passed and nothing has merged. Six are in your first call. Loose stool, itching or half eaten meals that carry on go quiet. Low energy every day never gets a mention. A meal logged in two taps can never bring a warning, and nothing says so. Ten vomits in nine hours says \"soon\", and a vomit with no photo waits to be opened. The other three are a count that can read \"8 of the last 7 days\" and in one narrow case softens the ask by a step, the welcome page's \"Vomiting is down 60%\", and a store line that says each pet keeps its own foods.",
+   "proof": "One day passed and nothing has merged. Six are in your first call. Loose stool, itching or half eaten meals that carry on go quiet. Low energy every day never gets a mention. A meal logged in two taps can never bring a warning, and nothing says so. Ten vomits in nine hours says \"soon\", and a vomit with no photo waits to be opened. The other three are a count that can read \"8 of the last 7 days\" and in one narrow case softens the ask by a step, the \"How it works\" page's \"Vomiting is down 60%\", and a store line that says each pet keeps its own foods.",
    "where": "docs/culprit-competitive-landscape-2026-12-23.md",
    "next": "The other three are filed, as CUL-336, CUL-1686 and CUL-560. The count needs nothing from you. The two lines of wording need a yes."
   },
@@ -398,7 +398,7 @@
   {
    "verdict": "It is true and we never say it",
    "what": "Sign in on a new phone and the record comes back.",
-   "proof": "Ran the real download onto an empty phone. All 2,600 made up entries came back. Two things do not: videos kept on the old phone, and an owner's \"My vet knows\" on a warning, which only one account has so far.",
+   "proof": "Ran the real download onto an empty phone. All 2,600 made up entries came back. Videos kept on the old phone did not. An owner's \"My vet knows\" still shows on Home, but the phone's own copy of it does not come back. Only one account has one so far.",
    "where": "lib/sync.ts:5877",
    "next": "Card CR-12."
   },
@@ -814,7 +814,7 @@
     }
    ],
    "want": "Lost data is named in 33 of 2,034 reviews, and in 7 of the 612 about trackers owners keep themselves. It is tenth on the list, behind bugs, logins and price.",
-   "have": "Every entry that reached our server comes back on a new phone. We ran it with 2,600 made up ones. Videos kept on the old phone do not, and neither does an owner's \"My vet knows\" on a warning, which only one account has so far. No screen says any of this. The app speaks about saving only after a log, or when something is stuck.",
+   "have": "Every entry that reached our server comes back on a new phone. We ran it with 2,600 made up ones. Videos kept on the old phone do not. No screen says any of this. The app speaks about saving only after a log, or when something is stuck.",
    "proof": [
     "lib/sync.ts:5877",
     "components/ui/SyncBanner.tsx",
