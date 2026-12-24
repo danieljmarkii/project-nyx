@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-24
 
-**Outcome:** shipped via #PR ([CUL-3355](https://linear.app/projectnyx/issue/CUL-3355)). Board tooling only, no app code. Nothing on the board has been moved.
+**Outcome:** shipped via #1850 ([CUL-3355](https://linear.app/projectnyx/issue/CUL-3355)). Board tooling only, no app code. Nothing on the board has been moved.
 
 ## What the PM asked for
 
