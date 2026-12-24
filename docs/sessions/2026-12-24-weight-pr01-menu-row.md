@@ -3,7 +3,7 @@
 **Date:** 2026-12-24
 **One thing:** T1 L1 — Local-first: the last weight under the field comes from the phone's own copy, so it is there with no signal · check: pending
 
-**Outcome:** shipped via #PRNUM ([CUL-3351](https://linear.app/projectnyx/issue/CUL-3351)).
+**Outcome:** shipped via #1853 ([CUL-3351](https://linear.app/projectnyx/issue/CUL-3351)).
 
 ## What shipped
 
