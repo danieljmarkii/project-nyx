@@ -13,7 +13,7 @@ Rework grooming from scratch: health and its trend first, close what is no longe
 - **Health:** 1,417 open against 530 seventeen weeks ago. 1.21 opened for each one closed. 85% older than 30 days. 71 Live harm issues open over 30 days.
 - **Finds:** about 21% of *Found along the way* issues were ever done, against about 59% of planned ones. That is the 70 to 80 percent stall.
 - **The old groomer** was 18 steps and 56 KB, and mostly checked statuses that were never wrong (`docs/engineering-lessons.md` §P-23).
-- **The PM's queue,** read against the code: of 55 questions, about 7 need nobody, 29 have a clear team pick, 19 are truly the PM's.
+- **The PM's queue,** read against the code: of 54 questions, 4 need nobody, 29 have a clear team pick, 21 are truly the PM's. The first reader would have cleared 6; the challenger found two of those still open.
 
 ## What was built
 
