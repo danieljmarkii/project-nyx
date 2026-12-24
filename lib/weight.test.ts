@@ -53,7 +53,7 @@ jest.mock('./supabase', () => ({
 
 import {
   kgToLbs, kgToLbsNum, lbsToKg, parseWeightLbsToKg, MAX_WEIGHT_LBS,
-  insertWeightCheck, getLatestWeightKg, getWeightKgForEvent, updateWeightCheck,
+  insertWeightCheck, getLatestWeightKg, getLatestWeighing, getWeightKgForEvent, updateWeightCheck,
   getWeightHistory, getWeightReadings, getWeightReadingCount,
   computeWeightTrend, reconcileWeightSnapshotAfterDelete,
   describeWeightDelta, formatWeightDate, weightHint, type WeightTrend,
@@ -249,6 +249,26 @@ describe('getLatestWeightKg', () => {
     const sql = mockGetFirstAsync.mock.calls[0][0] as string;
     expect(sql).toMatch(/ORDER BY e\.occurred_at DESC/);
     expect(sql).toMatch(/e\.deleted_at IS NULL/);
+  });
+});
+
+// Three answers, never two (CUL-3351): the hint says "first weigh-in" only over a null.
+describe('getLatestWeighing', () => {
+  const occurred_at = '2026-10-02T13:00:00.000Z';
+
+  it('a reading, with its date', async () => {
+    mockGetFirstAsync.mockResolvedValueOnce({ weight_kg: 3.67, occurred_at });
+    expect(await getLatestWeighing('p1')).toEqual({ weightKg: 3.67, occurredAt: occurred_at });
+  });
+
+  it('null for a pet never weighed', async () => {
+    mockGetFirstAsync.mockResolvedValueOnce(null);
+    expect(await getLatestWeighing('p1')).toBeNull();
+  });
+
+  it('undefined, not null, for a weigh-in whose value is not on this phone yet', async () => {
+    mockGetFirstAsync.mockResolvedValueOnce({ weight_kg: null, occurred_at });
+    expect(await getLatestWeighing('p1')).toBeUndefined();
   });
 });
 
