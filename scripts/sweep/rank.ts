@@ -96,7 +96,7 @@ export type SweepPick = {
 
 export type LinearWrite =
   | { id: string; action: 'close-done'; why: string }
-  | { id: string; action: 'propose-close'; why: string }
+  | { id: string; action: 'close-gone'; why: string }
   | { id: string; action: 'duplicate'; of: string; why: string }
   | { id: string; action: 'update-description'; why: string };
 
@@ -185,7 +185,7 @@ function relevanceWrite(c: SweepCandidate): LinearWrite | 'unclear' | null {
     case 'fixed':
       return ev ? { id: c.id, action: 'close-done', why: `${c.relevanceWhy} (${ev})` } : 'unclear';
     case 'superseded':
-      return ev ? { id: c.id, action: 'propose-close', why: `${c.relevanceWhy} (${ev})` } : 'unclear';
+      return ev ? { id: c.id, action: 'close-gone', why: `${c.relevanceWhy} (${ev})` } : 'unclear';
     case 'duplicate':
       { const of = ev ? /CUL-\d+/.exec(ev)?.[0] : undefined; return of && of !== c.id ? { id: c.id, action: 'duplicate', of, why: c.relevanceWhy } : 'unclear'; }
     case 'updated':

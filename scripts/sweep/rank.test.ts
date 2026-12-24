@@ -63,7 +63,7 @@ describe('close on evidence, never on age', () => {
     ]);
     expect(r.writes).toEqual([
       { id: 'CUL-30', action: 'close-done', why: 'main no longer has the path (#1436)' },
-      { id: 'CUL-31', action: 'propose-close', why: 'v1 report retired (vet report v2 (#1439))' },
+      { id: 'CUL-31', action: 'close-gone', why: 'v1 report retired (vet report v2 (#1439))' },
       { id: 'CUL-32', action: 'duplicate', of: 'CUL-2010', why: 'same bug' },
     ]);
     expect(r.picks).toEqual([]);
@@ -153,7 +153,7 @@ describe('the sanity-check gaps (PM, 2026-11-08)', () => {
       cand({ id: 'CUL-123', relevance: 'superseded', evidence: 'replaced by CUL-2275' }),
       cand({ id: 'CUL-124', relevance: 'superseded', evidence: 'see CUL-124' }),
     ]);
-    expect(r.writes.map((w) => [w.id, w.action])).toEqual([['CUL-121', 'close-done'], ['CUL-122', 'close-done'], ['CUL-123', 'propose-close']]);
+    expect(r.writes.map((w) => [w.id, w.action])).toEqual([['CUL-121', 'close-done'], ['CUL-122', 'close-done'], ['CUL-123', 'close-gone']]);
     expect(r.picks.map((p) => p.issues[0])).toEqual(['CUL-124']);
   });
   it('a build that deploys or touches the gate waits on the PM to merge, so it spends a place', () => {

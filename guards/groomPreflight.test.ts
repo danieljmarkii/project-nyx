@@ -11,11 +11,9 @@
 // regression pinned against the code's absence rather than against itself: the same
 // fixture repo, the old construct, exit 1; the new script, exit 0.
 //
-// WHAT THIS FILE DOES NOT OWN. The close/stale PREDICATES — `closeEligible`, the
-// umbrella clause, the detector-liveness clause — are CUL-926 (`scripts/groom/
-// predicates.ts` + `guards/groomPredicates.test.ts`), which is gated on CUL-922's write
-// boundary. This guard covers exactly one executable: the preflight. Keeping the two
-// apart is deliberate; CUL-926 is where a typed predicate module gets its own suite.
+// WHAT THIS FILE DOES NOT OWN. What a grooming run may move is `scripts/groom/decide.ts` and
+// its tests (CUL-3355). This guard covers exactly one executable: the preflight, which
+// `/audit` still runs.
 //
 // WHY EVERY CASE RUNS AGAINST A FIXTURE REPO AND NEVER THIS ONE. CI checks out shallow
 // by design, so a test that asserted anything about the real `origin/main` would be red

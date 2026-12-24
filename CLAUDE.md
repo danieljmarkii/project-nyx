@@ -99,7 +99,7 @@ Disagreement is information. Surface it. Never resolve a persona conflict silent
 
 ## Where the Work Is Tracked
 
-**The live tracks are Linear projects** (team `Culprit`) — each carries its own status, summary, and PR-by-PR run order, so `list_projects` is the whole answer and `STATUS.md` § Current phase names the ones in flight. **A new project gets milestones** (PM, 2026-11-20): its phases plus *Found along the way*; every issue sits in one. It also gets an emoji `icon` (PM, 2026-12-06), never one in its name: `/dispatch` matches names.
+**The live tracks are Linear projects** (team `Culprit`) — each carries its own status, summary, and PR-by-PR run order, so `list_projects` is the whole answer and `STATUS.md` § Current phase names the ones in flight. **A new project gets milestones** (PM, 2026-11-20): its phases, *Before we ship* and *Found along the way*; every issue sits in one. It also gets an emoji `icon` (PM, 2026-12-06), never one in its name: `/dispatch` matches names.
 
 **A session's acceptance criteria come from its Linear issue** — the description plus its comments, newest comment wins — not from a phase in this file. `docs/nyx-technical-spec-v1_0.md` § MVP Feature Set and Acceptance Criteria keeps the original MVP criteria as a historical reference.
 
@@ -336,7 +336,7 @@ Claude Code cannot edit this directly. Flag when it needs updating in the sessio
 - **One issue per review round**, never one per finding; **device checks file per TestFlight cut**, never per PR.
 - **WIP cap 30, counted on what you can act on (D4):** a round labelled `Parked until its track starts`, or in an unstarted project, is off the count. Over it, `/dispatch` proposes only rows that bring no new decision; `go <row>` still launches one. A kept call files whatever the count (A7).
 - **A ruling travels with its work (D2, CUL-1858).** A finding gets the label only when it is `Live harm` touching safety or privacy (or unclaimed 24h), or when pulled into a run order; a dark gate is ruled at its go-live. Stakes findings never expire.
-- Draining it is `backlog-groomer` step 12.
+- `backlog-groomer` drains it weekly.
 
 **Working the issues in Linear — the per-issue trail (instituted 2026-08-16).** Decisions and scope changes live **on the issue**, where the next session looks first:
 

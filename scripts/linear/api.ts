@@ -16,6 +16,7 @@ export type Gql = (query: string, variables: Record<string, unknown>) => Promise
 export type Deps = {
   gql: Gql;
   read: (path: string) => string; // `-` is stdin
+  write?: (path: string, text: string) => void; // `issue batch`'s undo file; refuses to overwrite
 };
 
 export class UsageError extends Error {}
@@ -38,14 +39,18 @@ export const USAGE = `Linear writes for sessions (CUL-2909). Reads stay on the c
                [--project <name>|none] [--milestone <name>|none] [--parent <CUL-NNN>|none]
                [--blocks <CUL-NNN>]... [--blocked-by <CUL-NNN>]... [--related <CUL-NNN>]... [--duplicate-of <CUL-NNN>]
                [--unrelate <CUL-NNN>]...   (removes every relation between the two, either direction)
+  issue batch --file <json> (--undo-file <new json> | --is-undo yes)   (many issues; the undo file is itself a batch)
   comment <CUL-NNN> --body-file <f> [--reply-to <comment id>]
   comment-delete <comment id>
   project create --name <n> --icon <:shortcode:> [--summary <text>] [--content-file <f>] [--status <name>] [--priority <p>]
   project milestone <name|id> --name <n> [--description-file <f>]   (milestones keep the order they are added in)
   project link <name|id> --label <text> --url <https://…>
   project update <name|id> [--content-file <f> | (--replace-old-file <f> --replace-new-file <f>)...] [--summary <text>]
-                 [--if-updated-at <ISO>]
+                 [--status <name>] [--if-updated-at <ISO>]
   project post <name|id> --body-file <f> [--health onTrack|atRisk|offTrack]
+  state create --name <n> --type backlog|unstarted|started|completed|canceled --color <#rrggbb> [--description <text>]
+  label create --name <n> --color <#rrggbb> [--description <text>]
+  team auto-close off|<months>
 
 A file of \`-\` reads stdin (once per command). Every command prints one JSON line.`;
 
@@ -311,8 +316,15 @@ async function comment(deps: Deps, ref: string, flags: Flags): Promise<unknown> 
   return { commented: target.identifier, id: created.id, url: created.url };
 }
 
+async function projectStatus(gql: Gql, name: string): Promise<string> {
+  const statuses = nodes(await gql('query { projectStatuses { nodes { id name } } }', {}), 'projectStatuses');
+  const status = statuses.find((s) => s.name?.toLowerCase() === name.toLowerCase());
+  if (!status) throw new Error(`no project status "${name}"; nothing written`);
+  return status.id;
+}
+
 async function projectUpdate(deps: Deps, ref: string, flags: Flags): Promise<unknown> {
-  known(flags, ['content-file', 'replace-old-file', 'replace-new-file', 'if-updated-at', 'summary']);
+  known(flags, ['content-file', 'replace-old-file', 'replace-new-file', 'if-updated-at', 'summary', 'status']);
   const current = await project(deps.gql, ref);
   // /dispatch's re-read rule: the page is written only if it has not moved since the read
   // the new text was built from.
@@ -325,11 +337,13 @@ async function projectUpdate(deps: Deps, ref: string, flags: Flags): Promise<unk
   const summary = one(flags, 'summary');
   if (contentFile !== undefined && patched !== undefined) throw new UsageError('project update takes --content-file or --replace-*-file pairs, not both');
   const content = contentFile !== undefined ? deps.read(contentFile) : patched;
-  if (content === undefined && summary === undefined) throw new UsageError('project update: nothing to change');
+  const statusName = one(flags, 'status');
+  if (content === undefined && summary === undefined && statusName === undefined) throw new UsageError('project update: nothing to change');
+  const statusId = statusName === undefined ? undefined : await projectStatus(deps.gql, statusName);
   const data = await deps.gql('mutation($id: String!, $input: ProjectUpdateInput!) { projectUpdate(id: $id, input: $input) { success project { updatedAt } } }', {
     id: current.id,
     // `description` is Linear's name for the one-line summary under the project's title.
-    input: { ...(content !== undefined ? { content } : {}), ...(summary !== undefined ? { description: summary } : {}) },
+    input: { ...(content !== undefined ? { content } : {}), ...(summary !== undefined ? { description: summary } : {}), ...(statusId !== undefined ? { statusId } : {}) },
   });
   const after = (data.projectUpdate as { project: { updatedAt: string } }).project;
   return { updated: current.name, url: current.url, updatedAt: after.updatedAt };
@@ -366,10 +380,7 @@ async function projectCreate(deps: Deps, flags: Flags): Promise<unknown> {
   if (priorityName !== undefined) input.priority = priority(priorityName);
   const taken = nodes(await deps.gql('query($name: String!) { projects(filter: { name: { eqIgnoreCase: $name } }) { nodes { id name } } }', { name }), 'projects');
   if (taken.length) throw new Error(`a project named "${name}" exists; nothing written`);
-  const statuses = nodes(await deps.gql('query { projectStatuses { nodes { id name } } }', {}), 'projectStatuses');
-  const status = statuses.find((s) => s.name?.toLowerCase() === statusName.toLowerCase());
-  if (!status) throw new Error(`no project status "${statusName}"; nothing written`);
-  input.statusId = status.id;
+  input.statusId = await projectStatus(deps.gql, statusName);
   input.teamIds = [await team(deps.gql)];
   const data = await deps.gql('mutation($input: ProjectCreateInput!) { projectCreate(input: $input) { success project { id name url } } }', { input });
   const created = (data.projectCreate as { project: { id: string; name: string; url: string } }).project;
@@ -404,6 +415,198 @@ async function projectLink(deps: Deps, ref: string, flags: Flags): Promise<unkno
   return { linked: current.name, url };
 }
 
+// ---- the batch (CUL-3355) ------------------------------------------------------------
+// A grooming run moves many issues at once, so it needs what one command per issue cannot
+// give: every name resolved before the first write, and a file that puts it all back. The
+// undo file is written BEFORE the first mutation and is itself a batch, so undoing is the
+// same command. A rerun after a fault is safe: an issue already as asked is left alone,
+// its comment included.
+
+export type BatchItem = {
+  id: string;
+  state?: string;
+  addLabels?: string[];
+  removeLabels?: string[];
+  project?: string | null; // a name, or null for no project (which clears the milestone too)
+  milestone?: string | null; // a name inside the item's project
+  duplicateOf?: string;
+  unrelate?: string[];
+  comment?: string;
+};
+
+const BATCH_KEYS = ['id', 'state', 'addLabels', 'removeLabels', 'project', 'milestone', 'duplicateOf', 'unrelate', 'comment'];
+const lower = (s: string) => s.toLowerCase();
+
+type Before = {
+  id: string;
+  identifier: string;
+  team: { id: string };
+  state: { name: string };
+  labels: { nodes: { name: string }[] };
+  project: { id: string; name: string } | null;
+  projectMilestone: { name: string } | null;
+};
+
+const BEFORE = 'query($id: String!) { issue(id: $id) { id identifier team { id } state { name } labels(first: 50) { nodes { name } } project { id name } projectMilestone { name } } }';
+
+function parseBatch(text: string): BatchItem[] {
+  const items = JSON.parse(text) as BatchItem[];
+  if (!Array.isArray(items) || !items.length) throw new UsageError('the batch file is a non-empty JSON list');
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (!/^CUL-\d+$/.test(item?.id ?? '')) throw new UsageError(`not an issue id in the batch: ${JSON.stringify(item?.id)}`);
+    if (seen.has(item.id)) throw new UsageError(`${item.id} is in the batch twice`);
+    seen.add(item.id);
+    const stray = Object.keys(item).filter((k) => !BATCH_KEYS.includes(k));
+    if (stray.length) throw new UsageError(`${item.id}: unknown field ${stray.join(', ')}`);
+  }
+  return items;
+}
+
+/** What puts one issue back. null when nothing about it changes. */
+export function undoOf(item: BatchItem, before: Before): BatchItem | null {
+  const has = (name: string) => before.labels.nodes.some((l) => lower(l.name) === lower(name));
+  const undo: BatchItem = { id: before.identifier };
+  // `duplicateOf` moves the state on Linear's side, so the state is put back either way.
+  if ((item.state !== undefined && lower(item.state) !== lower(before.state.name)) || item.duplicateOf) undo.state = before.state.name;
+  const added = (item.addLabels ?? []).filter((l) => !has(l));
+  const removed = (item.removeLabels ?? []).filter(has);
+  if (added.length) undo.removeLabels = added;
+  if (removed.length) undo.addLabels = removed;
+  const projectMoves = item.project !== undefined && lower(item.project ?? '') !== lower(before.project?.name ?? '');
+  const milestoneMoves = item.milestone !== undefined && lower(item.milestone ?? '') !== lower(before.projectMilestone?.name ?? '');
+  if (projectMoves) undo.project = before.project?.name ?? null;
+  if ((projectMoves || milestoneMoves) && (before.projectMilestone || milestoneMoves)) undo.milestone = before.projectMilestone?.name ?? null;
+  if (item.duplicateOf) undo.unrelate = [item.duplicateOf];
+  if (item.unrelate?.length) throw new UsageError(`${item.id}: a batch that unrelates has no undo; pass it as an undo file`);
+  return Object.keys(undo).length > 1 ? undo : null;
+}
+
+async function issueBatch(deps: Deps, flags: Flags): Promise<unknown> {
+  known(flags, ['file', 'undo-file', 'is-undo']);
+  const items = parseBatch(deps.read(need(one(flags, 'file'), '--file')));
+  const isUndo = one(flags, 'is-undo') === 'yes';
+  const undoFile = isUndo ? undefined : need(one(flags, 'undo-file'), '--undo-file');
+  if (undoFile !== undefined && !deps.write) throw new Error('this shell cannot write the undo file; nothing written');
+
+  const { gql } = deps;
+  const before = new Map<string, Before>();
+  for (const item of items) {
+    const found = (await gql(BEFORE, { id: item.id })).issue as Before | null;
+    if (!found) throw new Error(`no issue ${item.id}; nothing written`);
+    before.set(item.id, found);
+  }
+  const teamId = await team(gql);
+  const cache = new Map<string, string>();
+  const once = async (key: string, find: () => Promise<string>): Promise<string> => {
+    const hit = cache.get(key);
+    if (hit !== undefined) return hit;
+    const id = await find();
+    cache.set(key, id);
+    return id;
+  };
+  const inputs = new Map<string, Record<string, unknown>>();
+  const undo: BatchItem[] = [];
+  for (const item of items) {
+    const b = before.get(item.id) as Before;
+    const input: Record<string, unknown> = {};
+    const label = (name: string) => once(`label ${lower(name)}`, async () => (await labels(gql, [name]))[0]);
+    const has = (name: string) => b.labels.nodes.some((l) => lower(l.name) === lower(name));
+    if (item.state !== undefined && lower(item.state) !== lower(b.state.name)) input.stateId = await once(`state ${lower(item.state)}`, () => state(gql, teamId, item.state as string));
+    const add = (item.addLabels ?? []).filter((l) => !has(l));
+    const drop = (item.removeLabels ?? []).filter(has);
+    if (add.length) input.addedLabelIds = await Promise.all(add.map(label));
+    if (drop.length) input.removedLabelIds = await Promise.all(drop.map(label));
+    let projectId = b.project?.id;
+    if (item.project !== undefined && lower(item.project ?? '') !== lower(b.project?.name ?? '')) {
+      projectId = item.project === null ? undefined : await once(`project ${lower(item.project)}`, async () => (await project(gql, item.project as string)).id);
+      input.projectId = projectId ?? null;
+    }
+    if (item.milestone !== undefined && lower(item.milestone ?? '') !== lower(b.projectMilestone?.name ?? '')) {
+      const name = item.milestone;
+      const inProject = projectId;
+      if (name === null) input.projectMilestoneId = null;
+      else input.projectMilestoneId = await once(`milestone ${inProject} ${lower(name)}`, () => milestone(gql, need(inProject, `${item.id}: a project for milestone "${name}"`), name));
+    }
+    if (item.duplicateOf) await once(`issue ${item.duplicateOf}`, async () => (await issue(gql, item.duplicateOf as string)).id);
+    inputs.set(item.id, input);
+    const back = isUndo ? null : undoOf(item, b);
+    if (back) undo.push(back);
+  }
+  if (undoFile !== undefined) deps.write?.(undoFile, `${JSON.stringify(undo, null, 1)}\n`);
+
+  // One fault does not stop the rest: each failure is named, and a rerun picks up only those.
+  const failed: { id: string; error: string }[] = [];
+  let changed = 0;
+  for (const item of items) {
+    const b = before.get(item.id) as Before;
+    const input = inputs.get(item.id) as Record<string, unknown>;
+    const alreadyDuplicate = !!item.duplicateOf && lower(b.state.name) === 'duplicate';
+    if (!Object.keys(input).length && !(item.duplicateOf && !alreadyDuplicate) && !item.unrelate?.length) continue;
+    try {
+      if (item.unrelate?.length) {
+        for (const id of await relationIds(gql, { id: b.id, identifier: b.identifier } as Issue, { unrelate: item.unrelate })) {
+          await gql('mutation($id: String!) { issueRelationDelete(id: $id) { success } }', { id });
+        }
+      }
+      if (item.duplicateOf && !alreadyDuplicate) {
+        const relatedIssueId = cache.get(`issue ${item.duplicateOf}`) as string;
+        await relate(gql, b.id, [(self) => ({ type: 'duplicate', issueId: self, relatedIssueId })]);
+      }
+      if (Object.keys(input).length) {
+        await gql('mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id: b.id, input });
+      }
+      changed += 1;
+      if (item.comment?.trim()) {
+        await gql('mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId: b.id, body: item.comment } });
+      }
+    } catch (error) {
+      failed.push({ id: item.id, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return { changed, unchanged: items.length - changed - failed.length, failed, ...(undoFile === undefined ? {} : { undo: undoFile }) };
+}
+
+const COLOR = /^#[0-9a-f]{6}$/i;
+const STATE_TYPES = ['backlog', 'unstarted', 'started', 'completed', 'canceled'];
+
+async function stateCreate(deps: Deps, flags: Flags): Promise<unknown> {
+  known(flags, ['name', 'type', 'color', 'description']);
+  const name = need(one(flags, 'name'), '--name');
+  const type = need(one(flags, 'type'), '--type');
+  const color = need(one(flags, 'color'), '--color');
+  if (!STATE_TYPES.includes(type)) throw new UsageError(`--type is one of ${STATE_TYPES.join(', ')}`);
+  if (!COLOR.test(color)) throw new UsageError('--color is a hex color, such as #6b6f76');
+  const teamId = await team(deps.gql);
+  const all = nodes(await deps.gql('query($team: ID!) { workflowStates(filter: { team: { id: { eq: $team } } }) { nodes { id name } } }', { team: teamId }), 'workflowStates');
+  if (all.some((s) => s.name?.toLowerCase() === name.toLowerCase())) throw new Error(`a state named "${name}" exists; nothing written`);
+  const description = one(flags, 'description');
+  await deps.gql('mutation($input: WorkflowStateCreateInput!) { workflowStateCreate(input: $input) { success } }', { input: { teamId, name, type, color, ...(description ? { description } : {}) } });
+  return { state: name, type };
+}
+
+async function labelCreate(deps: Deps, flags: Flags): Promise<unknown> {
+  known(flags, ['name', 'color', 'description']);
+  const name = need(one(flags, 'name'), '--name');
+  const color = need(one(flags, 'color'), '--color');
+  if (!COLOR.test(color)) throw new UsageError('--color is a hex color, such as #6b6f76');
+  const taken = nodes(await deps.gql('query($name: String!) { issueLabels(filter: { name: { eqIgnoreCase: $name } }) { nodes { id name } } }', { name }), 'issueLabels');
+  if (taken.length) throw new Error(`a label named "${name}" exists; nothing written`);
+  const description = one(flags, 'description');
+  await deps.gql('mutation($input: IssueLabelCreateInput!) { issueLabelCreate(input: $input) { success } }', { input: { name, color, teamId: await team(deps.gql), ...(description ? { description } : {}) } });
+  return { label: name };
+}
+
+// Linear closes an untouched issue by itself after N months, safety work included, so the
+// team turns it off and the pass decides instead (CUL-3355).
+async function teamAutoClose(deps: Deps, value: string, flags: Flags): Promise<unknown> {
+  known(flags, []);
+  const months = value === 'off' ? null : Number(value);
+  if (months !== null && ![1, 3, 6, 9, 12].includes(months)) throw new UsageError('team auto-close takes off, 1, 3, 6, 9 or 12');
+  await deps.gql('mutation($id: String!, $input: TeamUpdateInput!) { teamUpdate(id: $id, input: $input) { success } }', { id: await team(deps.gql), input: { autoClosePeriod: months } });
+  return { autoClose: months ?? 'off' };
+}
+
 export async function run(argv: string[], deps: Deps): Promise<unknown> {
   const { positional, flags } = parseArgs(argv);
   // Stdin can be read once; a second `-` would read as empty.
@@ -423,6 +626,10 @@ export async function run(argv: string[], deps: Deps): Promise<unknown> {
   }
   if (command === 'issue' && second === 'create') return issueCreate(deps, flags);
   if (command === 'issue' && second === 'update') return issueUpdate(deps, need(third, 'an issue id'), flags);
+  if (command === 'issue' && second === 'batch') return issueBatch(deps, flags);
+  if (command === 'state' && second === 'create') return stateCreate(deps, flags);
+  if (command === 'label' && second === 'create') return labelCreate(deps, flags);
+  if (command === 'team' && second === 'auto-close') return teamAutoClose(deps, need(third, 'off, or a number of months'), flags);
   if (command === 'comment') return comment(deps, need(second, 'an issue id'), flags);
   if (command === 'comment-delete') {
     known(flags, []);
