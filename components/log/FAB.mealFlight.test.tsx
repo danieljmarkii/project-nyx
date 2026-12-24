@@ -207,7 +207,7 @@ describe('FAB — CUL-1643, the meal lands in its card', () => {
     fireEvent.press(view.getByLabelText('Log event'));
     await act(async () => {});
     act(() => { jest.advanceTimersByTime(600); });
-    const drawn = 6; // four doors and two foods
+    const drawn = 7; // five doors and two foods
     // The native driver never paints back here, so the retract is read off the
     // animations it starts: one per pill on the cancel's item timing, but for the chosen.
     const timing = jest.spyOn(Animated, 'timing');

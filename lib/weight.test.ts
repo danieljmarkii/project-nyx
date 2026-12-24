@@ -56,7 +56,7 @@ import {
   insertWeightCheck, getLatestWeightKg, getWeightKgForEvent, updateWeightCheck,
   getWeightHistory, getWeightReadings, getWeightReadingCount,
   computeWeightTrend, reconcileWeightSnapshotAfterDelete,
-  describeWeightDelta, formatWeightDate, type WeightTrend,
+  describeWeightDelta, formatWeightDate, weightHint, type WeightTrend,
 } from './weight';
 import { usePetStore, type Pet } from '../store/petStore';
 
@@ -575,6 +575,44 @@ describe('formatWeightDate', () => {
     const lastYear = new Date().getFullYear() - 1;
     const out = formatWeightDate(`${lastYear}-06-01T08:00:00.000Z`);
     expect(out).toContain(String(lastYear));
+  });
+});
+
+// The line under the log's empty field (weight log spec §2.2, CUL-3351).
+describe('weightHint', () => {
+  // Built from local components (C-29): the hint names a local day.
+  const nov14 = new Date(new Date().getFullYear(), 10, 14, 19, 30).toISOString();
+
+  it('names the last weigh-in and its day, whatever the profile says', () => {
+    const last = { weightKg: 3.67, occurredAt: nov14 };
+    expect(weightHint({ petName: 'Nyx', last, profileKg: 3.67 })).toBe('Last: 8.1 lb on Nov 14');
+    expect(weightHint({ petName: 'Nyx', last, profileKg: 21 })).toBe('Last: 8.1 lb on Nov 14');
+    expect(weightHint({ petName: 'Nyx', last, profileKg: null })).toBe('Last: 8.1 lb on Nov 14');
+  });
+
+  it('stamps the year on a weigh-in from another year', () => {
+    const year = new Date().getFullYear() - 1;
+    const last = { weightKg: 3.67, occurredAt: new Date(year, 10, 14, 19, 30).toISOString() };
+    expect(weightHint({ petName: 'Nyx', last, profileKg: null })).toBe(`Last: 8.1 lb on Nov 14, ${year}`);
+  });
+
+  it('says a setup weight is the profile’s, and never calls it a weigh-in', () => {
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: 3.67 })).toBe("From Nyx's profile: 8.1 lb");
+  });
+
+  it('with neither, says this is the first', () => {
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: null })).toBe("Nyx's first weigh-in");
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: undefined })).toBe("Nyx's first weigh-in");
+  });
+
+  it('a profile value that is not a weight is not offered as one', () => {
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: 0 })).toBe("Nyx's first weigh-in");
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: -2 })).toBe("Nyx's first weigh-in");
+  });
+
+  it('a read that has not answered says nothing, with a profile weight or without', () => {
+    expect(weightHint({ petName: 'Nyx', last: undefined, profileKg: 3.67 })).toBeNull();
+    expect(weightHint({ petName: 'Nyx', last: undefined, profileKg: null })).toBeNull();
   });
 });
 
