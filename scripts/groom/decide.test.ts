@@ -180,6 +180,11 @@ describe('trust is granted by the PM and kept by the record', () => {
     expect(by.settle).toEqual({ made: 1, undone: 1, harmMoved: 0 });
     expect(toRead).toEqual(['CUL-6', 'CUL-7']);
   });
+  it('harm found later counts against the move that missed it, even where the issue still sits', () => {
+    const { by } = tallies([mark('CUL-1', 'pack', backlog, ['Fix pack', 'Live harm']), mark('CUL-2', 'set-aside', notNow, ['Live harm'])], NOW);
+    expect(by.pack).toEqual({ made: 1, undone: 0, harmMoved: 1 });
+    expect(by['set-aside']).toEqual({ made: 1, undone: 0, harmMoved: 1 });
+  });
   it('reads the newest move on an issue, whatever order the comments arrive in', () => {
     const marks = [mark('CUL-1', 'finish', notNow, [], ago(2)), mark('CUL-1', 'pack', notNow, [], ago(9))];
     expect(tallies(marks, NOW).by).toMatchObject({ finish: { made: 1 }, pack: { made: 0 } });
