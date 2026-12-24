@@ -27,7 +27,7 @@ import { syncPendingEvents, syncPendingWeightChecks } from './sync';
 import { uuid } from './utils';
 import { LATEST_WEIGHING_QUERY, LATEST_WEIGHT_KG_QUERY } from './weightQueries';
 import { usePetStore } from '../store/petStore';
-import { kgToLbs, kgToLbsNum, lbsToKg } from './weightUnits';
+import { kgToLbs, kgToLbsNum, lbsToKg, parseTypedLbs } from './weightUnits';
 
 // ── Unit conversion ─────────────────────────────────────────────────────────
 // The three converters live in `lib/weightUnits.ts`, a module with no imports, so a
@@ -64,7 +64,7 @@ export const MAX_WEIGHT_LBS = 500;
 // every sync cycle forever, and `pets.weight_kg` — which carries no such CHECK —
 // renders `0 lbs` on the Profile chip. Guard the number you are about to store,
 // not the string it came from; the input check stays because it is what rejects
-// NaN and the fat-fingered `9999` before any conversion happens.
+// unreadable text and the fat-fingered `9999` before any conversion happens.
 //
 // Scope, so this is not read as more than it is: calling this function is what
 // protects a path, and every path that writes a WEIGH-IN does (`app/log.tsx` for
@@ -74,8 +74,8 @@ export const MAX_WEIGHT_LBS = 500;
 // A future writer of either column inherits nothing by being nearby; it inherits
 // this only by calling it.
 export function parseWeightLbsToKg(input: string): number | null {
-  const lbs = parseFloat(input.trim());
-  if (!isFinite(lbs) || lbs <= 0 || lbs > MAX_WEIGHT_LBS) return null;
+  const lbs = parseTypedLbs(input);
+  if (lbs == null || lbs <= 0 || lbs > MAX_WEIGHT_LBS) return null;
   const kg = lbsToKg(lbs);
   return kg > 0 ? kg : null;
 }
