@@ -356,8 +356,8 @@ describe('/log — the double-submit guard (CUL-822, CUL-251)', () => {
 describe('/log — the weight confirm double-submit guard (CUL-251)', () => {
   it('a double-tapped weight confirm writes ONE reading', async () => {
     mockTypeParam = 'weight_check';
-    const { getByText, getByPlaceholderText } = render(<LogScreen />);
-    fireEvent.changeText(getByPlaceholderText('e.g. 12.5'), '12.4');
+    const { getByText, getByLabelText } = render(<LogScreen />);
+    fireEvent.changeText(getByLabelText('Weight in pounds'), '12.4');
     const confirm = getByText('Log 12.4 lb');
     fireEvent.press(confirm);
     fireEvent.press(confirm);
@@ -368,8 +368,8 @@ describe('/log — the weight confirm double-submit guard (CUL-251)', () => {
   it('releases after a FAILED weight write so the retry lands', async () => {
     mockTypeParam = 'weight_check';
     mockInsertWeightCheck.mockRejectedValueOnce(new Error('disk full'));
-    const { getByText, getByPlaceholderText } = render(<LogScreen />);
-    fireEvent.changeText(getByPlaceholderText('e.g. 12.5'), '12.4');
+    const { getByText, getByLabelText } = render(<LogScreen />);
+    fireEvent.changeText(getByLabelText('Weight in pounds'), '12.4');
     const confirm = getByText('Log 12.4 lb');
     fireEvent.press(confirm);
     await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith("Couldn't save that", expect.any(String)));
@@ -455,8 +455,8 @@ describe('/log — a throw after the save never writes twice (CUL-3197)', () => 
   it.each(steps)('a weight confirm writes ONE reading when $name throws', async ({ arm }) => {
     mockTypeParam = 'weight_check';
     const stepFn = arm();
-    const { getByText, getByPlaceholderText } = render(<LogScreen />);
-    fireEvent.changeText(getByPlaceholderText('e.g. 12.5'), '12.4');
+    const { getByText, getByLabelText } = render(<LogScreen />);
+    fireEvent.changeText(getByLabelText('Weight in pounds'), '12.4');
     await tapTwiceAcrossSettle(getByText('Log 12.4 lb'), stepFn);
     expect(mockInsertWeightCheck).toHaveBeenCalledTimes(1);
     expect(Alert.alert).not.toHaveBeenCalled();
@@ -538,6 +538,8 @@ describe('/log — the weight field opens empty, with a hint (CUL-3351)', () => 
     expect(await tree.findByText(hint)).toBeTruthy();
     expect(mockGetLatestWeighing).toHaveBeenCalledWith('p1');
     expect(field(tree).props.value).toBe('');
+    // No example number either: the one number on screen is the pet's own.
+    expect(field(tree).props.placeholder).toBeUndefined();
     const commit = tree.getByRole('button', { name: 'Enter a weight to log' });
     expect(commit.props.accessibilityState).toMatchObject({ disabled: true });
     await act(async () => { fireEvent.press(commit); });
@@ -547,6 +549,7 @@ describe('/log — the weight field opens empty, with a hint (CUL-3351)', () => 
   it.each([
     ['has not answered', () => new Promise(() => undefined)],
     ['failed', () => Promise.reject(new Error('locked'))],
+    ['found a weigh-in with no value on this phone yet', () => Promise.resolve(undefined)],
   ] as const)('a read that %s says nothing: no first weigh-in, no profile', async (_name, answer) => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
     for (const kg of [null, 3.67]) {
@@ -721,8 +724,8 @@ describe('/log — the design pass (CUL-1908)', () => {
 
   it('P9: the button states the parsed number, never the raw keystrokes', () => {
     mockTypeParam = 'weight_check';
-    const { getByPlaceholderText, getByRole } = render(<LogScreen />);
-    fireEvent.changeText(getByPlaceholderText('e.g. 12.5'), '012.40');
+    const { getByLabelText, getByRole } = render(<LogScreen />);
+    fireEvent.changeText(getByLabelText('Weight in pounds'), '012.40');
     expect(getByRole('button', { name: /^Log 12\.4 lb$/ })).toBeTruthy();
   });
 
@@ -826,7 +829,7 @@ describe('/log — Undo on a note-only record confirms and names the note (CUL-2
   it('a weight check with a note confirms too (the screen\'s other named card)', async () => {
     mockTypeParam = 'weight_check';
     const tree = renderWithCard();
-    fireEvent.changeText(tree.getByPlaceholderText('e.g. 12.5'), '12.4');
+    fireEvent.changeText(tree.getByLabelText('Weight in pounds'), '12.4');
     fireEvent.changeText(tree.getByLabelText('Note'), 'After the long walk');
     await logAndUndo(tree, 'Log 12.4 lb');
     expect(lastAlert()[1]).toBe('The note you wrote goes with it.');

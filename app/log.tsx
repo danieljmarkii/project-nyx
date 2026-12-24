@@ -245,7 +245,7 @@ export default function LogModal() {
   // then says nothing (never "first weigh-in", C-12).
   const [lastWeighing, setLastWeighing] = useState<{
     petId: string;
-    last: { weightKg: number; occurredAt: string } | null;
+    last: { weightKg: number; occurredAt: string } | null | undefined;
   } | null>(null);
 
   // Shared
@@ -1508,7 +1508,6 @@ export default function LogModal() {
               onChangeText={setWeightLbsStr}
               unit="lb"
               accessibilityLabel="Weight in pounds"
-              placeholder="e.g. 12.5"
               autoFocus
               caption={hint}
             />

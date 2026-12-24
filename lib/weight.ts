@@ -187,14 +187,16 @@ export async function getLatestWeightKg(petId: string): Promise<number | null> {
   return row?.weight_kg ?? null;
 }
 
-// The latest reading with the day it was taken, or null when the pet was never weighed
-// (the log form's hint, below).
+// The latest reading with the day it was taken, null when the pet was never weighed, or
+// undefined when there is a latest weigh-in whose value this phone does not hold yet (the
+// log form's hint, below, then says nothing).
 export async function getLatestWeighing(
   petId: string,
-): Promise<{ weightKg: number; occurredAt: string } | null> {
+): Promise<{ weightKg: number; occurredAt: string } | null | undefined> {
   const db = getDb();
-  const row = await db.getFirstAsync<{ weight_kg: number; occurred_at: string }>(LATEST_WEIGHING_QUERY, [petId]);
-  return row ? { weightKg: row.weight_kg, occurredAt: row.occurred_at } : null;
+  const row = await db.getFirstAsync<{ weight_kg: number | null; occurred_at: string }>(LATEST_WEIGHING_QUERY, [petId]);
+  if (!row) return null;
+  return row.weight_kg == null ? undefined : { weightKg: row.weight_kg, occurredAt: row.occurred_at };
 }
 
 // The line under the weight log's empty field (weight log spec §2.2, CUL-3351). The field
@@ -304,7 +306,7 @@ export async function updateWeightCheck(
 //
 // What that costs is worst on UNDO, which is the affordance §5 built to catch a
 // mis-typed weight: the owner types 12.4 as 124, reads "Weight · 124 lbs" on the
-// card, taps Undo — and the Profile chip, the next weigh-in's pre-fill and
+// card, taps Undo — and the Profile chip, the next weigh-in's hint and
 // EditPetModal all go on offering 124 for good. The reading itself drops out of
 // every soft-delete-filtered read correctly, so the chip ends up contradicting
 // WeightTrendCard on the same screen, whose own prop comment says the two agree
@@ -477,7 +479,7 @@ export async function reconcileWeightSnapshotAfterDelete(
     //     household where the other device typed a profile weight this one has not
     //     seen yet.
 
-    // Gate 1, the LOCAL view: patch the in-memory pet so the chip / pre-fill /
+    // Gate 1, the LOCAL view: patch the in-memory pet so the chip / hint /
     // EditPetModal are right on this device immediately, including offline. The store
     // is the right oracle for the store. If it is stale the local patch is simply
     // skipped or slightly wrong, and the next `usePet` fetch settles it — a cosmetic

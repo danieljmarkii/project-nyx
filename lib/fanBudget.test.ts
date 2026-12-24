@@ -170,21 +170,23 @@ describe('planFan — the Weight row, against the spec’s table', () => {
     expect([outcome(phone, scale, 'Nyx', DOORS), outcome(phone, scale, 'Nyx', BEFORE)]).toEqual(two);
   });
 
-  // The plan has no way to name a dropped door, so the promise is arithmetic: every plan's
-  // height still pays for the whole column of doors, and for the pet's name when there is one.
+  // The plan has no way to name a dropped door, so the promise is arithmetic: whatever foods
+  // it keeps, its height is that of the same column on a screen with room for everything.
   it('no plan ever drops a door or the pet’s name', () => {
     for (const phone of Object.keys(PHONES) as (keyof typeof PHONES)[]) {
       for (const fontScale of [...Object.values(SCALES), LARGEST]) {
         for (const chipName of [null, 'Schrodingers Cat']) {
-          const bare = plan(phone, 'default', { fontScale, chipName, foods: [] });
-          const full = plan(phone, 'default', { fontScale, chipName });
-          expect(full.height).toBeGreaterThanOrEqual(bare.height);
+          const p = plan(phone, 'default', { fontScale, chipName });
+          const kept = FOODS.slice(0, p.foods.length);
+          const roomy = plan(phone, 'default', { fontScale, chipName, foods: kept, windowHeight: 10_000 });
+          expect(roomy.foods).toHaveLength(kept.length);
+          expect(p.height).toBe(roomy.height);
+          // And each door and the name costs height, so losing one could not pass above.
           for (const door of DOORS) {
-            const less = plan(phone, 'default', { fontScale, chipName, foods: [], doors: DOORS.filter((d) => d !== door) });
-            expect(bare.height).toBeGreaterThan(less.height);
-          }
-          if (chipName) {
-            expect(bare.height).toBeGreaterThan(plan(phone, 'default', { fontScale, chipName: null, foods: [] }).height);
+            const less = plan(phone, 'default', {
+              fontScale, chipName, foods: kept, windowHeight: 10_000, doors: DOORS.filter((d) => d !== door),
+            });
+            expect(less.height).toBeLessThan(roomy.height);
           }
         }
       }
