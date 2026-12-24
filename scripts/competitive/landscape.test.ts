@@ -56,6 +56,12 @@ describe('the landscape run', () => {
     expect(calls[1].prompt).toContain('nobody told me an itch takes weeks');
   });
 
+  it('asks the owner problems of our own app too, and tells every researcher what the last run found', async () => {
+    const { calls } = await run(ARGS);
+    expect(calls.filter((c) => c.prompt.includes(ARGS.questions[0])).map((c) => c.label)).toEqual(['gather:adjacent', 'gather:self']);
+    expect(calls.filter((c) => /newest file in \S+scripts\/competitive\/runs\//.test(c.prompt))).toHaveLength(5);
+  });
+
   it('stops without the folder the script measured', async () => {
     await expect(run({ issue: 'CUL-1', date: '2027-03-01' })).rejects.toThrow('needs issue, date and scratch');
   });

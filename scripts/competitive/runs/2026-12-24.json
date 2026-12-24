@@ -1,0 +1,1104 @@
+{
+ "date": "2026-12-24",
+ "issue": {
+  "text": "CUL-3363",
+  "url": "https://linear.app/projectnyx/issue/CUL-3363"
+ },
+ "brief": "docs/culprit-competitive-landscape-2026-12-24.md",
+ "page": "https://claude.ai/artifact/GFb3kfUv2xs261JQ4BPRR7",
+ "title": "Competitive landscape, December 24, 2026",
+ "headline": "Our app leaves too much unsaid",
+ "lede": "Rivals barely moved in a day, so this run turned on our own app. Home can say \"No pattern right now\" when a warning failed to load. Signing out on one phone signs out the other. 5 of the 13 foods on our own trials have no ingredient list on file, and the trial's list of foods never says so. Each of the five cards makes the app say, or ask, one thing it stays quiet about today.",
+ "coding": "2026-12-24",
+ "since": "2026-12-23",
+ "calls": [
+  {
+   "title": "Do we fix our own warnings before any new idea?",
+   "decides": "What the next sessions work on. Last run asked this about two problems. This run adds four more.",
+   "options": [
+    {
+     "label": "Yes, all six in one run order.",
+     "why": "Each one lets a sick pet, or a lost entry, go by without a word.",
+     "pick": true
+    },
+    {
+     "label": "No, start a card first.",
+     "why": "The app has few owners today, so the risk is small until launch."
+    }
+   ],
+   "after": "Yes also takes my pick on the four that need a ruling. A warning stays up until the pet has had a clear stretch of logged days. The stronger vomit check goes on for everyone after one test on a phone. Sign out ends only the phone in your hand. With two pets, a warning reads the same on both Homes. 9 PRs in all."
+  },
+  {
+   "title": "How should the app ask about eating?",
+   "decides": "Every eating warning needs to know how much was eaten, and 1 of the last 99 meals says.",
+   "options": [
+    {
+     "label": "Let \"Didn't eat\" ask one question: has she eaten a meal since this time yesterday?",
+     "why": "The question is already built for a cat that vomits. A weekly one, replayed on our own log, missed a bad day that this one catches.",
+     "pick": true
+    },
+    {
+     "label": "Keep \"Didn't eat\" as it is.",
+     "why": "Cheapest. But it adds a second meal to the log, and a shared bowl gets no honest answer."
+    },
+    {
+     "label": "Add an eating word to the daily look.",
+     "why": "One tap. But it undoes your October 2 ruling that a daily look never feeds a warning."
+    }
+   ],
+   "after": "The pick starts with a mock round, then about 5 PRs, one of them a database change. The meal card stops asking after every meal. Owners get it together with the weight warning, which is still to build. One repair comes first: today a \"No\" gets a quieter screen than a \"Not sure\"."
+  },
+  {
+   "title": "Do medicine reminders start with one person?",
+   "decides": "How we close our widest gap. 61 of 107 trackers remind owners about medicine or other care. Ours reminds them about vet visits.",
+   "options": [
+    {
+     "label": "Yes. One person per medicine, off until they turn it on.",
+     "why": "About 3 PRs, on the scheduler we already run. Only one phone rings, so nobody gives a dose twice.",
+     "pick": true
+    },
+    {
+     "label": "Build the drafted version, for every phone in the home.",
+     "why": "About 4 PRs. Two phones ringing can mean two doses until sharing exists."
+    },
+    {
+     "label": "Not now.",
+     "why": "29 reviews complain of reminders that misfire, and an owner may lean on one that never rings."
+    }
+   ],
+   "after": "Yes lifts our August rule that kept medicine reminders out until they had a safety design of their own, and changes the line in Settings about what your lock screen says. The notice names the pet and the time. Dr. Chen would name the medicine too, because two bottles due at 8 get mixed up. I would keep it off the lock screen."
+  }
+ ],
+ "stakes": [
+  {
+   "feature": "trends",
+   "label": "Trends and charts",
+   "standing": "live"
+  },
+  {
+   "feature": "symptom_log",
+   "label": "Symptom log",
+   "standing": "live"
+  },
+  {
+   "feature": "medication",
+   "label": "Medicine log",
+   "standing": "part",
+   "note": "Daily medicines only"
+  },
+  {
+   "feature": "multi_pet",
+   "label": "More than one pet",
+   "standing": "live"
+  },
+  {
+   "feature": "vet_share",
+   "label": "Report or summary for the vet",
+   "standing": "live"
+  },
+  {
+   "feature": "reminders_any",
+   "label": "Any reminder",
+   "standing": "live"
+  },
+  {
+   "feature": "weight",
+   "label": "Weight",
+   "standing": "live"
+  },
+  {
+   "feature": "reminders_care",
+   "label": "Medicine and care reminders",
+   "standing": "part",
+   "note": "Vet visits only"
+  },
+  {
+   "feature": "meal_log",
+   "label": "Meal log",
+   "standing": "live"
+  },
+  {
+   "feature": "ai_any",
+   "label": "Any AI",
+   "standing": "live"
+  },
+  {
+   "feature": "vaccines",
+   "label": "Vaccine records",
+   "standing": "part",
+   "note": "A file, no dates"
+  },
+  {
+   "feature": "sharing",
+   "label": "Shared with family or sitter",
+   "standing": "none"
+  },
+  {
+   "feature": "appointments",
+   "label": "Vet appointments",
+   "standing": "live"
+  },
+  {
+   "feature": "stool_log",
+   "label": "Stool log",
+   "standing": "live"
+  },
+  {
+   "feature": "photo_attach",
+   "label": "Photos on entries",
+   "standing": "live"
+  },
+  {
+   "feature": "doc_store",
+   "label": "Keeps vet documents",
+   "standing": "live"
+  },
+  {
+   "feature": "pdf",
+   "label": "PDF export",
+   "standing": "live"
+  },
+  {
+   "feature": "on_device",
+   "label": "Works offline or with no account",
+   "standing": "part",
+   "note": "Only while the app is open"
+  },
+  {
+   "feature": "free_core",
+   "label": "Core tracking free",
+   "standing": "live"
+  },
+  {
+   "feature": "doc_reader",
+   "label": "Reads vet documents",
+   "standing": "dark"
+  },
+  {
+   "feature": "data_export",
+   "label": "Data export",
+   "standing": "plan"
+  }
+ ],
+ "gaps": [
+  {
+   "feature": "reminders_care",
+   "owners": "Praised in 135 of 2,034 reviews, and in 69 of the 612 about trackers owners keep themselves. 29 complain of reminders that misfire.",
+   "today": "Vet visits only. The brief has waited since October 13.",
+   "next": "Your third call, above.",
+   "link": {
+    "text": "CUL-1902",
+    "url": "https://linear.app/projectnyx/issue/CUL-1902"
+   }
+  },
+  {
+   "feature": "medication",
+   "owners": "6 of 493 reviews at six trackers name a monthly medicine.",
+   "today": "One to four times a day, or as needed. A monthly tablet given on time ends up reading \"3% given\".",
+   "next": "Card CR-10."
+  },
+  {
+   "feature": "sharing",
+   "owners": "Praised in 87 of the 612, but 67 of those come from two apps sold on sharing. Elsewhere it is 20 of 354.",
+   "today": "Not built. The spec is written, and ten briefs wait for you.",
+   "next": "Rule that round. Partners first and no roles: of 78 reviews we could read, 1 mentions roles.",
+   "link": {
+    "text": "CUL-1935",
+    "url": "https://linear.app/projectnyx/issue/CUL-1935"
+   }
+  },
+  {
+   "feature": "data_export",
+   "owners": "33 of 2,034 lost their data. 13 could not get the record out.",
+   "today": "Ruled on December 11. None of its 15 PRs has started.",
+   "next": "Start it. The first two need nothing from you.",
+   "link": {
+    "text": "CUL-3143",
+    "url": "https://linear.app/projectnyx/issue/CUL-3143"
+   }
+  },
+  {
+   "feature": "vaccines",
+   "owners": "Named in 25 of 407 reviews at DogLog, DogCat and DogNote, 22 of them at DogCat.",
+   "today": "The app can hold the certificate but not the date.",
+   "next": "Still your call from the last run. My pick is in, as one date on the file, after reminders."
+  },
+  {
+   "feature": "on_device",
+   "owners": "Few bring it up. Two want a tracker that works offline, and three one star DogLog reviews left over having to log in.",
+   "today": "Ours logs offline while it is still open. Opened fresh with no signal, it never reaches a place to log.",
+   "next": "Make it true, or change the sentence in our terms.",
+   "link": {
+    "text": "CUL-303",
+    "url": "https://linear.app/projectnyx/issue/CUL-303"
+   }
+  },
+  {
+   "feature": "doc_reader",
+   "owners": "6 reviews praise an app for explaining what the vet meant.",
+   "today": "Built and switched off, with a fault in the one call that matters.",
+   "next": "Card CR-2, from the last run. It waits for your yes.",
+   "link": {
+    "text": "CUL-1783",
+    "url": "https://linear.app/projectnyx/issue/CUL-1783"
+   }
+  }
+ ],
+ "own": [
+  {
+   "verdict": "It is broken",
+   "what": "When a warning fails to load, Home says \"No pattern right now\", the same words it uses when nothing is wrong.",
+   "proof": "Drew the real Home with a failing read. A cat that had refused every meal for three days kept only a small \"Call your vet today\" link. A dog that vomited five days in a row kept only \"When to call the vet\".",
+   "where": "hooks/useSignal.ts:238",
+   "next": "Filed. 1 PR, nothing to rule.",
+   "link": {
+    "text": "CUL-3364",
+    "url": "https://linear.app/projectnyx/issue/CUL-3364"
+   }
+  },
+  {
+   "verdict": "It is broken",
+   "what": "Signing out on one phone signs out every phone on that login. Anything another phone had not sent is erased without a word.",
+   "proof": "Read every sign out in the code, then ran our own clean up on a phone holding one unsent entry: 1 before, 0 after. The sign in page then guesses that the password was changed.",
+   "where": "app/settings.tsx:159",
+   "next": "Filed. Part of your first call.",
+   "link": {
+    "text": "CUL-3365",
+    "url": "https://linear.app/projectnyx/issue/CUL-3365"
+   }
+  },
+  {
+   "verdict": "It is broken",
+   "what": "The vet report lists an allowed treat by its one known protein, and never says that nobody read its label.",
+   "proof": "Printed a report with a chew known only from the front of its pack. The list says \"Venison\" and stops. A note in our own code says an unread label must say so.",
+   "where": "supabase/functions/generate-report/trial.ts:1565",
+   "next": "Filed. 1 PR, nothing to rule.",
+   "link": {
+    "text": "CUL-3366",
+    "url": "https://linear.app/projectnyx/issue/CUL-3366"
+   }
+  },
+  {
+   "verdict": "It is broken",
+   "what": "An eating warning can vanish, or never come, because nobody rated a meal.",
+   "proof": "Two weeks with no ratings, then half eaten meals: no card on any of the next 14 days, cat or dog. And \"call your vet today\" comes down 72 hours after a cat's last refused meal, 48 for a dog, with nobody saying the pet ate. We chose that fade in November.",
+   "where": "supabase/functions/generate-signal/detection.ts:2861",
+   "next": "Part of card CR-8, from the last run.",
+   "link": {
+    "text": "CUL-3349",
+    "url": "https://linear.app/projectnyx/issue/CUL-3349"
+   }
+  },
+  {
+   "verdict": "It is broken",
+   "what": "With two pets, the line about the other one is softer than that pet's own warning.",
+   "proof": "A dog that refused everything for three days reads \"worth a call to your vet today\" on his own Home, and \"worth a look\" on the cat's.",
+   "where": "lib/signalCopy.ts:2979",
+   "next": "Repeat the pet's own words. Part of your first call.",
+   "link": {
+    "text": "CUL-1792",
+    "url": "https://linear.app/projectnyx/issue/CUL-1792"
+   }
+  },
+  {
+   "verdict": "It is broken",
+   "what": "A pet can lose a fifth of its weight and Home never says so.",
+   "proof": "Ran a pet falling from 5.0 to 4.0 kg over four months. Patterns says \"Down 2.2 lbs (20%)\" and nothing about a vet. With the new weight rule switched on, Home drew an empty card.",
+   "where": "components/home/SignalZone.tsx:678",
+   "next": "Draw the card before the rule goes on for everyone.",
+   "link": {
+    "text": "CUL-1414",
+    "url": "https://linear.app/projectnyx/issue/CUL-1414"
+   }
+  },
+  {
+   "verdict": "It is broken",
+   "what": "Mark a food as always out and its ratings stop counting, even \"Refused\". Nothing on the switch says so.",
+   "proof": "Ten refused days on a bowl left out brought no card on any day. The same ratings on a normal food tell a cat's owner to call the vet on the first day. Not counting them was a September ruling.",
+   "where": "components/food/AlwaysAvailableCard.tsx:152",
+   "next": "Say it beside the switch, whatever you rule on the bowl.",
+   "link": {
+    "text": "CUL-2207",
+    "url": "https://linear.app/projectnyx/issue/CUL-2207"
+   }
+  },
+  {
+   "verdict": "We say it and it is not true",
+   "what": "Our terms say the app works offline for logging. That holds only while the app is still open.",
+   "proof": "Ran the sign in library with no signal. Soon after last use the app opens with no pet loaded. Later it sits on the welcome page, with no buttons for more than three minutes.",
+   "where": "docs/legal/terms-of-service.md:58",
+   "next": "Make it true, or change the sentence.",
+   "link": {
+    "text": "CUL-303",
+    "url": "https://linear.app/projectnyx/issue/CUL-303"
+   }
+  },
+  {
+   "verdict": "We say it and it is not true",
+   "what": "A new record says \"Every log goes into Mochi's vet report.\" What an owner types under Other never does.",
+   "proof": "Printed the report in all three layouts. Words typed under Other and notes on ordinary meals were missing each time. The report does tell the vet that some entries were left out.",
+   "where": "lib/signalCopy.ts:393",
+   "next": "Tell the owner when they send it, as you ruled in September.",
+   "link": {
+    "text": "CUL-1033",
+    "url": "https://linear.app/projectnyx/issue/CUL-1033"
+   }
+  },
+  {
+   "verdict": "We say it and it is not true",
+   "what": "The AI permission page says we send the pet's name so Home can describe patterns in a sentence. No AI sentence reaches Home.",
+   "proof": "Ran all 14 kinds of card. 13 are never sent. The vomiting count is sent, and the reply is thrown away every time.",
+   "where": "constants/aiConsentCopy.ts:87",
+   "next": "Stop sending it, then correct the page and the privacy policy.",
+   "link": {
+    "text": "CUL-1769",
+    "url": "https://linear.app/projectnyx/issue/CUL-1769"
+   }
+  },
+  {
+   "verdict": "We say it and it is not true",
+   "what": "Our notes for Apple's reviewer say the widget is off and the evening notice is the only one.",
+   "proof": "Ran our own tests. Every account gets a working widget, and a booked visit can set two reminders once the owner turns them on.",
+   "where": "docs/app-review-notes.md:56",
+   "next": "Correct both lines before the first submission.",
+   "link": {
+    "text": "CUL-560",
+    "url": "https://linear.app/projectnyx/issue/CUL-560"
+   }
+  },
+  {
+   "verdict": "We say it and it is not true",
+   "what": "Patterns can say a food is \"100% finished\" on five rated meals out of 59.",
+   "proof": "Drew the real card for a made up month. Nothing on it says how many meals the number rests on.",
+   "where": "lib/analytics.ts:100",
+   "next": "Print the count beside the number.",
+   "link": {
+    "text": "CUL-2204",
+    "url": "https://linear.app/projectnyx/issue/CUL-2204"
+   }
+  },
+  {
+   "verdict": "It is true and we never say it",
+   "what": "Sign in on a new phone and the record comes back.",
+   "proof": "Ran the real download onto an empty phone. All 2,600 made up entries came back. Videos kept on the old phone do not.",
+   "where": "lib/sync.ts:5877",
+   "next": "Card CR-12."
+  },
+  {
+   "verdict": "It is true and we never say it",
+   "what": "The words of every warning on Home are fixed. No AI writes them.",
+   "proof": "From the same run of all 14 cards. One card does rest on what AI saw in a photo.",
+   "where": "supabase/functions/generate-signal/phrasing.ts:992",
+   "next": "Say it on the AI page once the sentence above is corrected."
+  },
+  {
+   "verdict": "It is true and we never say it",
+   "what": "The app charts weight, and our store page draft never mentions it.",
+   "proof": "67 of 107 rivals name weight. We searched our draft for the word and found nothing.",
+   "where": "docs/store-listing-copy.md",
+   "next": "Add it in the next copy pass.",
+   "link": {
+    "text": "CUL-560",
+    "url": "https://linear.app/projectnyx/issue/CUL-560"
+   }
+  },
+  {
+   "verdict": "It holds",
+   "what": "A cat that refuses food gets \"call your vet today\" the same evening, even with no good meal rated for a month.",
+   "proof": "Ran it with every unreleased rule off, then on. After 55 days with no ratings, the vet report still leads with the refusals.",
+   "where": "supabase/functions/generate-signal/detection.ts:4724",
+   "next": "Nothing to fix."
+  },
+  {
+   "verdict": "It holds",
+   "what": "A trial with two weeks missing is told honestly.",
+   "proof": "Ran a 56 day trial with days 21 to 34 empty. The trial page says \"Meals logged on 20 of 34 days.\" and Home says the diet check is incomplete.",
+   "where": "lib/dietTrialCard.ts:1712",
+   "next": "Nothing to fix. A planned break could stand on it, under Next in line."
+  }
+ ],
+ "aiUse": [
+  {
+   "name": "Wording on Signal cards",
+   "total": 1141,
+   "recent": 160,
+   "standing": "On, but no AI sentence reaches Home. This counts rebuilds of the page"
+  },
+  {
+   "name": "Vomit photo read",
+   "total": 122,
+   "recent": 1,
+   "standing": "Live. Another 16 entries had no photo to read"
+  },
+  {
+   "name": "Ask",
+   "total": 50,
+   "recent": 0,
+   "standing": "Two accounts. Last message October 11"
+  },
+  {
+   "name": "Food label read",
+   "total": 13,
+   "recent": 0,
+   "standing": "Live. Last used November 7"
+  },
+  {
+   "name": "Medicine label read",
+   "total": 1,
+   "recent": 0,
+   "standing": "Live. Last used November 22"
+  },
+  {
+   "name": "Stool photo read",
+   "total": 0,
+   "recent": 0,
+   "standing": "Live. Never used"
+  },
+  {
+   "name": "Visit summary",
+   "total": 0,
+   "recent": 0,
+   "standing": "Built, switched off"
+  },
+  {
+   "name": "AI opening on the vet report",
+   "total": 0,
+   "recent": 0,
+   "standing": "Built, never run"
+  }
+ ],
+ "aiNo": [
+  {
+   "title": "A second photo of an unclear vomit",
+   "text": "New this time, and tested on our own log. Of 23 reads that came back unsure, only 7 had a photo at all, so a better photo would rarely help."
+  },
+  {
+   "title": "A chatbot that says \"it is fine\"",
+   "text": "In a trial of 1,298 people, those using AI to judge symptoms did no better than those without it."
+  },
+  {
+   "title": "One health score",
+   "text": "It can look fine while a cat stops eating."
+  },
+  {
+   "title": "Pain or mood from one photo",
+   "text": "CatsMe already sells it. One photo must never reassure."
+  },
+  {
+   "title": "A forecast of the next episode",
+   "text": "A quiet guess delays a call to the vet."
+  },
+  {
+   "title": "Streaks",
+   "text": "They break on the pet's worst day and reward not logging it."
+  }
+ ],
+ "opens": {
+  "own": {
+   "title": "Home can look calm when it could not read the record",
+   "lede": "The same treatment we give rivals, for the second time. One researcher ran our app against our own claims, a skeptic attacked what came back, and I checked what touches a warning in the code. Nothing here was tried on a phone."
+  },
+  "adjacent": {
+   "title": "Other fields ask for a little, at the moment it counts",
+   "lede": "Diet interviewers go back and ask about the foods people forget. Bladder clinics ask for three days, then stop. A mood diary shows when it last saved. Each asks for less than a full diary, and asks on purpose."
+  },
+  "ai": {
+   "title": "No new AI this time. Ours has a date on it",
+   "lede": "The photo model we call today is promised only until February 17, 2027, and we cannot fairly test the next one until you set the evaluation key. The one new idea here failed on our own numbers. Counts are from our own database on December 24, with one active household, so zero means untested, not unwanted."
+  }
+ },
+ "moved": [
+  {
+   "title": "From January 1",
+   "text": "An app that asks is told the age group of new Apple accounts in California, on iOS 27.3 or later. Apple updated the page on December 23.",
+   "note": "Whether ours ships in the first release or right after is still your choice (CUL-1883).",
+   "link": {
+    "text": "Apple's page",
+    "url": "https://developer.apple.com/support/age-assurance/"
+   }
+  },
+  {
+   "title": "By January 12",
+   "text": "Apple added two questions to the age rating form, and every app has to answer: does it share someone's location, and is it for dating. For us both look like a plain no.",
+   "note": "Yours to fill in, in the declarations sitting (CUL-558).",
+   "link": {
+    "text": "Apple's notice",
+    "url": "https://developer.apple.com/news/?id=yxkh08us"
+   }
+  },
+  {
+   "title": "By February 17",
+   "text": "The photo model we call today is promised until then. No switch off date has been announced, and notice is at least 60 days.",
+   "note": "The evaluation key lets us compare models on our own photos first (CUL-1132).",
+   "link": {
+    "text": "The maker's page",
+    "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
+   }
+  },
+  {
+   "title": "Dec 23",
+   "text": "PetPill, a rival we had missed. When one person logs a dose, \"everyone else's reminder goes quiet\". That is reminders and sharing in one move, and both have waited for you since October. Sharing is paid. 11 ratings.",
+   "link": {
+    "text": "PetPill",
+    "url": "https://apps.apple.com/us/app/id6760020801"
+   }
+  },
+  {
+   "title": "Dec 21",
+   "text": "The sitter link Tend & Mend gave its dog app reached its cat app the same day. The sitter gets the tasks and a note, and installs nothing. It is the nearest thing to card CR-3.",
+   "link": {
+    "text": "Cat Food & Vomit Tracker",
+    "url": "https://apps.apple.com/us/app/id6760874055"
+   }
+  },
+  {
+   "title": "Dec 20",
+   "text": "PetDiary now takes a meal from its leftovers: \"the app works out what was eaten\". You parked our version of that question on October 9. No ratings yet.",
+   "link": {
+    "text": "PetDiary",
+    "url": "https://apps.apple.com/us/app/id6770299811"
+   }
+  },
+  {
+   "title": "Dec 11",
+   "text": "Dr. Meow, an AI photo app for cats, remembers a finding and picks it up again at the next photo. It is the nearest thing to card CR-1 we have seen.",
+   "link": {
+    "text": "Dr. Meow",
+    "url": "https://apps.apple.com/us/app/id6782707242"
+   }
+  }
+ ],
+ "cards": [
+  {
+   "id": "CR-9",
+   "kind": "Our own app",
+   "title": "Say which trial food nobody has read",
+   "moment": "Week one of a duck trial. The vet allows one duck chew a day, and Jordan photographs the front of the bag. The back lists chicken. The app never says that nobody read it, and eight weeks later the trial proves nothing.",
+   "who": "FitFido now guides the owner to the right part of the bag when it scans a label. We found none that tells an owner a trial food's label was never read.",
+   "looked": "A word search of the 182 listings we watch, for unread, missing or unverified ingredients and labels. Listings only.",
+   "size": "1 to 2 PRs. No AI and no new data.",
+   "saw": [
+    {
+     "text": "FitFido 4.18: \"Label scanning guided to the right part of the bag\".",
+     "url": "https://apps.apple.com/us/app/id6760243353",
+     "date": "2026-12-23",
+     "opened": true
+    },
+    {
+     "text": "A review of 18 studies: tests found an ingredient the label did not name in 33 to 83% of the limited ingredient foods sold for trials.",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/29357847/",
+     "date": "2018-01-22",
+     "opened": true
+    }
+   ],
+   "want": "No review we read asks for it. The need is in our own record: 5 of the 13 foods on our trials have no ingredient list on file. All 5 were fed, three of them five times or more.",
+   "have": "The Foods tab already says \"ingredient list not read\" beside a food. The trial's list of what the pet can eat shows only a date. The trial card can say the main food has not been read, without saying which food. About a treat the vet allowed it says nothing. We ran a duck chew known only from its front, and the owner saw no note at all.",
+   "proof": [
+    "components/food/ProteinDisclosure.tsx:91",
+    "lib/trialFoodsScreen.ts:178",
+    "lib/trialContaminant.ts",
+    "CUL-3366"
+   ],
+   "change": "",
+   "small": "On \"What Mochi can eat\", a packaged food with no ingredient list on file says so, in the words the Foods tab already uses, and opens its page so the owner can photograph the list. Treats the vet allowed get the same line. The camera's first line, \"Only the front is needed\", stops promising more than it can do.",
+   "later": "Name the food in the trial card's own note, so the owner knows which bag to pick up.",
+   "never": [
+    "call a food safe because its list was read, since labels are often wrong",
+    "question what the vet allowed",
+    "block a food or a meal",
+    "ask for the label of home cooked or human food"
+   ],
+   "risk": "That an owner will not photograph the back of a bag that is already open.",
+   "test": "Photograph the unread trial foods still in your kitchen. Go if most read on the first try.",
+   "decisions": [
+    "May a row carry a second fact? The spec allows one, the date the food joined the trial. Recommended: yes, because an unread label matters more than the date.",
+    "Say it for treats the vet allowed? Recommended: yes, as a fact about the label, never about the vet's choice."
+   ],
+   "done": [
+    "Given a trial food known only from the front of its pack, its row on the list of what the pet can eat says the ingredient list was not read.",
+    "Given a food whose list was read, its row says nothing new, and no screen calls it safe.",
+    "Given home cooked or human food, its row stays quiet."
+   ],
+   "sure": "High on the gap: run on the real code with made up foods. Low on how many owners it reaches, because the count is from our own trials.",
+   "read": [
+    "docs/nyx-food-library-trial-awareness-requirements.md",
+    "docs/nyx-diet-trial-requirements.md",
+    "lib/trialFoodsScreen.ts",
+    "lib/protein.ts",
+    "components/food/ProteinDisclosure.tsx",
+    ".claude/skills/clinical-guardrails/SKILL.md",
+    "CUL-3366"
+   ],
+   "deliver": "A mock of the row before and after, the spec edit for your yes, then code and a draft PR",
+   "mode": "BUILD",
+   "sketch": "<div class=\"sk\"><p>Sketch for discussion, not a design</p><div style=\"display:flex;flex-wrap:wrap;gap:18px;margin-top:16px\"><div style=\"flex:1 1 250px\"><p>Today</p><div style=\"margin-top:8px;border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:4px 18px\"><div style=\"padding:14px 0\"><b style=\"color:var(--head);font-weight:600\">Duck &amp; Potato Dry Food</b><br><span style=\"color:var(--soft);font-size:15px\">On the list since Dec 2</span></div><div style=\"padding:14px 0;border-top:1px solid var(--line)\"><b style=\"color:var(--head);font-weight:600\">Duck Chews</b><br><span style=\"color:var(--soft);font-size:15px\">Added Dec 5, day 4</span></div></div></div><div style=\"flex:1 1 250px\"><p>With the line</p><div style=\"margin-top:8px;border:1px solid var(--line);border-radius:14px;background:var(--panel);padding:4px 18px\"><div style=\"padding:14px 0\"><b style=\"color:var(--head);font-weight:600\">Duck &amp; Potato Dry Food</b><br><span style=\"color:var(--soft);font-size:15px\">On the list since Dec 2</span></div><div style=\"padding:14px 0;border-top:1px solid var(--line)\"><b style=\"color:var(--head);font-weight:600\">Duck Chews</b><br><span style=\"color:var(--soft);font-size:15px\">Added Dec 5, day 4</span><br><span style=\"color:var(--ink);font-size:15px\">Ingredient list not read.</span> <span style=\"color:var(--lav);font-size:15px\">Add a photo</span></div></div></div></div></div>"
+  },
+  {
+   "id": "CR-10",
+   "kind": "Table stakes",
+   "title": "Let a medicine be weekly or monthly",
+   "moment": "Day 30 of a diet trial for itching. The vet asks when the flea tablet was given. Jordan opens the app and the card says \"3% given · 1 of 30 doses\". The tablet was given on time.",
+   "who": "9 of 107 trackers name a schedule that is not daily, DogCat (964 ratings) among them. 76 of 107 keep a medicine log.",
+   "looked": "A word search of the 107 listings, so 9 is the least it can be.",
+   "size": "2 to 3 PRs, one of them a small database change. No AI.",
+   "saw": [
+    {
+     "text": "SavvyPet: \"Create daily, every-other-day, weekly, or monthly schedules.\"",
+     "url": "https://apps.apple.com/us/app/id6809627818",
+     "date": "2026-10-05",
+     "opened": true
+    },
+    {
+     "text": "DogCat: \"monthly flea, tick and heartworm prevention\" sits beside pills and insulin.",
+     "url": "https://apps.apple.com/us/app/id1551003273",
+     "date": "2026-12-17",
+     "opened": true
+    },
+    {
+     "text": "A vet school's trial handout: \"it is very important for your pet to continue to receive heartworm and other preventatives during the diet trial\".",
+     "url": "https://bpb-us-e1.wpmucdn.com/sites.tufts.edu/dist/2/7922/files/2022/04/Elimination-diet-handout-final.pdf",
+     "date": "2022-04-01",
+     "opened": true
+    }
+   ],
+   "want": "6 of 493 reviews at six trackers name a monthly medicine. Few ask for the schedule itself, so this stands on the trial: the vet wants the monthly dose to go on, in a kind that is not flavored.",
+   "have": "The form offers one to four times a day, or as needed. We ran a monthly tablet entered as once a day. The card reads \"100% given\" on day 1 and \"3% given\" on day 30, and the vet report counts 29 days with no dose.",
+   "proof": [
+    "components/profile/AddMedicationModal.tsx:88",
+    "lib/medications.ts",
+    "supabase/functions/generate-report/render.ts"
+   ],
+   "change": "",
+   "small": "Add every other day, once a week and once a month. The card then says when the last dose was given and drops the percentage. The vet report names the schedule and stops counting the days between doses as missing.",
+   "later": "A reminder for it, if your third call is a yes.",
+   "never": [
+    "call a dose late or overdue",
+    "suggest skipping a preventive during a trial",
+    "promise to remind",
+    "call a trial clean because no flavored tablet was logged"
+   ],
+   "risk": "That owners will not log a monthly tablet here at all. None of the five medicine courses in our own database is one.",
+   "test": "Enter one real monthly tablet, dated when it was given. Go if you could date it without looking it up, and you would want your vet to see that card.",
+   "decisions": [
+    "A month needs a new column, because today it can only be stored as 0.03 doses a day, which fits any gap from 29 to 40 days. Recommended: yes, one column, in its own PR first."
+   ],
+   "done": [
+    "Given a monthly tablet logged on day 1, the card on day 30 says when it was given and shows no percentage.",
+    "Given a weekly medicine, the vet report names the schedule and counts nothing missing on the days between doses.",
+    "Every daily medicine reads exactly as it does today."
+   ],
+   "sure": "High on the gap: the real functions were run. Medium on demand, because few reviews ask.",
+   "read": [
+    "docs/nyx-medication-dose-duration-requirements.md",
+    "docs/nyx-med-history-requirements.md",
+    ".claude/rules/migrations.md",
+    "components/profile/AddMedicationModal.tsx",
+    "lib/medications.ts",
+    "CUL-3168"
+   ],
+   "deliver": "The column in its own PR, then the form, the card and the report with tests",
+   "mode": "BUILD"
+  },
+  {
+   "id": "CR-11",
+   "kind": "Adjacent",
+   "title": "Ask what else the pet ate on a trial day",
+   "moment": "Day 20 of a duck trial, nine in the evening. Every meal is logged. The chew a visitor handed over at noon is not, and by the recheck nobody will remember it.",
+   "who": "We found none that asks on the day. PawTrial and Pawbably let an owner log a slip they already know about.",
+   "looked": "A word search of the 182 listings we watch, for accidents, slips, off diet and \"anything else\". Listings only.",
+   "size": "1 to 2 PRs. No AI and no new data.",
+   "saw": [
+    {
+     "text": "People recalling a day's food on their own named 80% of what they had eaten, and 83% with an interviewer. Extras were left out more often than main foods.",
+     "url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=4144101",
+     "date": "2014-07",
+     "opened": true
+    },
+    {
+     "text": "A US food survey gives forgotten foods a step of their own. It turned something up in 65 to 70% of first interviews.",
+     "url": "https://www.blaiseusers.org/2012/ppt/02d.pdf",
+     "date": "2012-05-03",
+     "opened": true
+    },
+    {
+     "text": "A 2019 vet paper: \"no research has been conducted to determine whether elimination trials and provocation tests are being properly implemented by pet owners\".",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/30872849/",
+     "date": "2019",
+     "opened": true
+    }
+   ],
+   "want": "No review asks for it. On our own trials something off the list was logged on roughly 10 of 113 days, and those are only the ones somebody logged.",
+   "have": "The question exists in one place, the page that gets an owner ready for a recheck, weeks after the chew. The trial card counts slips somebody logged and never asks about the rest.",
+   "proof": [
+    "lib/trialRecheck.ts:97",
+    "lib/dietTrialCard.ts"
+   ],
+   "change": "People are asked what they ate themselves. A pet is fed by several hands, so the question has to cover what other people gave, and \"not sure\" has to be an answer.",
+   "small": "On a trial evening, once meals are logged and no extra is, the trial card asks one line: \"Anything else today?\" Taps for a treat, a chew, a pill pocket, table food, and someone else fed them. Two evenings a week at most, on the screen, never a notification.",
+   "later": "A yes starts card CR-1, which asks about a reaction when one could show.",
+   "never": [
+    "read no answer as a clean day",
+    "ask every evening",
+    "write an entry nobody tapped",
+    "sound as if someone broke the trial"
+   ],
+   "risk": "That the answer is almost always no, and the question becomes one more thing to dismiss.",
+   "test": "Ask it out loud at home for seven evenings. Go if it turns up two things the log missed.",
+   "decisions": [
+    "How often may it ask? Recommended: two evenings a week, because a question that comes every day stops being read."
+   ],
+   "done": [
+    "The seven evening test is written up with a go or a stop.",
+    "A short spec says when the line shows, what each tap saves, and what the vet report may say about evenings nobody answered.",
+    "A mock shows the trial card with and without the line."
+   ],
+   "sure": "Medium. The evidence is about people recalling their own food, and the pet version is our guess. High that our app asks nowhere else.",
+   "read": [
+    "docs/nyx-diet-trial-requirements.md",
+    "docs/nyx-design-principles-v1_0.md",
+    "lib/trialRecheck.ts",
+    "lib/dietTrialCard.ts",
+    ".claude/skills/clinical-guardrails/SKILL.md",
+    "CUL-3117"
+   ],
+   "deliver": "The seven evening test, then a short spec and a mock, posted to the issue",
+   "mode": "DISCOVERY"
+  },
+  {
+   "id": "CR-12",
+   "kind": "Adjacent",
+   "title": "Show the record is saved, and how to get back in",
+   "moment": "Jordan's new phone arrives tomorrow. Seven months of the pet's record are on the old one, and nothing in the app says whether they will follow.",
+   "who": "Critter Chart offers to restore on a new phone, and BreathPet says restoring is free. Uchinoko Kiroku shows the time of its last sync. We found none that says how many entries are saved.",
+   "looked": "Word searches of 394 store listings and two web searches. Listings only.",
+   "size": "1 to 2 PRs, once a bug that can lose an entry is fixed. No AI.",
+   "saw": [
+    {
+     "text": "Daylio, a mood diary, shows the date of the last backup and a list of recent ones to bring back.",
+     "url": "https://daylio.net/faq/docs/daylio-faq/backup/how-to-backup-and-restore/",
+     "date": "2025-01-20",
+     "opened": true
+    },
+    {
+     "text": "Critter Chart: \"Delete the app or switch phones and Critter Chart offers to restore.\"",
+     "url": "https://apps.apple.com/us/app/id6818260801",
+     "date": "2026-10-24",
+     "opened": true
+    },
+    {
+     "text": "A baby food diary: \"Backup reminders by time or number of entries\".",
+     "url": "https://apps.apple.com/us/app/id1445346223",
+     "date": "2026-11-21",
+     "opened": true
+    }
+   ],
+   "want": "Lost data is named in 33 of 2,034 reviews, and in 7 of the 612 about trackers owners keep themselves. It is tenth on the list, behind bugs, logins and price.",
+   "have": "Everything that reached our server comes back on a new phone, except videos kept on the old one. We ran it with 2,600 made up entries. No screen says so. The app speaks about saving only after a log, or when something is stuck.",
+   "proof": [
+    "lib/sync.ts:5877",
+    "components/ui/SyncBanner.tsx",
+    "app/settings.tsx",
+    "CUL-3312"
+   ],
+   "change": "These apps talk about backups. Ours has none to make, so the page states a fact, how many entries our server holds, and asks for nothing.",
+   "small": "One row at the top of the You page: how many entries our server confirms, since when, and when the last one was saved. If any are waiting, how many and why. Under it: \"Sign in on any phone and they come back.\"",
+   "later": "The same line on the sign in page after a sign out, and on the store page.",
+   "never": [
+    "show a number the server has not confirmed",
+    "say saved while anything is waiting",
+    "charge for getting back in",
+    "put a badge on Home"
+   ],
+   "risk": "That the number is wrong once. A wrong number is worse than none.",
+   "test": "Compare the phone's count with the server's every day for a week, on your own record. Go if they match every time.",
+   "decisions": [],
+   "done": [
+    "Given every entry has been sent, the row shows the server's count and when the last one was saved.",
+    "Given two entries waiting, the row says two are waiting and never says saved.",
+    "Given a new phone, the count after sign in matches the old phone's."
+   ],
+   "sure": "High that the record comes back: the real download code was run. Medium on want, because lost data is a complaint about rivals and nobody has asked us.",
+   "read": [
+    "docs/nyx-settings-requirements.md",
+    ".claude/skills/supabase-sync/SKILL.md",
+    "lib/sync.ts",
+    "app/settings.tsx",
+    "CUL-3312 (it has to land first)"
+   ],
+   "deliver": "A mock of the row in its three states, then code and a draft PR",
+   "mode": "BUILD"
+  },
+  {
+   "id": "CR-13",
+   "kind": "Adjacent",
+   "title": "Ask for three full days before the recheck, then stop",
+   "moment": "The trial ends on Sunday. The log holds every meal and almost no word on how much was eaten. On Thursday the app asks for three full days, one tap a meal, and on Sunday it stops asking.",
+   "who": "None found. PetHubble, Pawtio and Little Paws gather what is already logged.",
+   "looked": "A word search of 403 store listings and two web searches. Listings only.",
+   "size": "About 2 PRs. No database change if the yes stays on the phone.",
+   "saw": [
+    {
+     "text": "A bladder clinic study of 264 people: three days of a diary explained at least 94% of the variation in four.",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/24647230/",
+     "date": "2014-08",
+     "opened": true
+    },
+    {
+     "text": "In a diabetes trial, 75.5% of those who charted three full days had a treatment change recommended at the first monthly visit, against 28.0% of the rest. 483 people.",
+     "url": "https://pubmed.ncbi.nlm.nih.gov/21270183/",
+     "date": "2011-02",
+     "opened": true
+    },
+    {
+     "text": "A vet school teaches students to have the owner \"keep a diet log for 3-7 days if more information is needed\".",
+     "url": "https://books.lib.uoguelph.ca/vetm3430/chapter/obtaining-a-diet-history-introduction/",
+     "date": "undated",
+     "opened": true
+    }
+   ],
+   "want": "Meals that say how much was eaten fell from 76 in 100 in June to 1 in 100 now. You ruled in October that the app stops asking every time and asks on purpose instead. This is the second half.",
+   "have": "Home shows a booked visit five days before. A notice three days before says a few minutes \"leaves time to weigh, log or call ahead\". Neither asks for anything in particular. The meal card already takes the amount in one tap.",
+   "proof": [
+    "lib/vetVisits.ts",
+    "lib/vetReminders.ts:243",
+    "components/ui/MealCompletionCard.tsx"
+   ],
+   "change": "People fill these diaries in about themselves. An owner is watching a bowl, sometimes a shared one, so \"could not tell\" has to count as an answer.",
+   "small": "A few days before a booked visit, or before the trial's end day, one question: three full days before the recheck? A yes means each meal asks how much was eaten until then, and then it stops. A no means nothing more is said.",
+   "later": "The same three days at the start of a trial, so the vet compares like with like.",
+   "never": [
+    "offer it while a warning is up",
+    "read three good days as all clear",
+    "compare them with the lighter weeks before",
+    "ask twice, chase or charge"
+   ],
+   "risk": "That three rated days change nothing a vet would do.",
+   "test": "Show a vet the same report twice, with and without three rated days. Go if the answer differs.",
+   "decisions": [
+    "Offer it before the trial's end day as well as a booked visit? Recommended: yes, because only 2 of the 5 visits ever booked were booked three days ahead."
+   ],
+   "done": [
+    "The vet test is written up with a go or a stop.",
+    "A short spec says when it is offered, when it stays quiet, and what the vet report prints about the three days.",
+    "A mock shows the offer, the three days and the end."
+   ],
+   "sure": "Low to medium. The strongest study trained its patients, and they were people with diabetes. On our own log, three days landed within 10 points of the month around them in 51 of 75 tries, so they are a rough read of a month.",
+   "read": [
+    "docs/nyx-vet-reminder-requirements.md",
+    "docs/nyx-diet-trial-requirements.md",
+    "lib/vetReminders.ts",
+    ".claude/skills/clinical-guardrails/SKILL.md",
+    "CUL-1753"
+   ],
+   "deliver": "The vet test with two printed reports, then a short spec and a mock, posted to the issue",
+   "mode": "DISCOVERY"
+  }
+ ],
+ "next": [
+  {
+   "title": "A planned break in a trial",
+   "text": "One tap says the next week is a break. Those days stay unknown in the record, but unknown on purpose.",
+   "note": "Bearable, 6,974 ratings, sells it: \"pause tracking after a rough week without guilt\". A paused trial has been an open question of ours since July.",
+   "link": {
+    "text": "Source",
+    "url": "https://apps.apple.com/us/app/id1482581097"
+   }
+  },
+  {
+   "title": "A bag that lasts too long",
+   "text": "If a bag usually lasts 18 days and this one is on day 26, the pet may be eating less.",
+   "note": "The weakest of the lot. Pawlio forecasts when a bag runs out, for shopping. First check whether your own bags run out evenly.",
+   "link": {
+    "text": "Source",
+    "url": "https://apps.apple.com/us/app/id6802189189"
+   }
+  }
+ ],
+ "verdicts": [
+  {
+   "claim": "No pet app asks for a few fuller days of logging before a visit.",
+   "verdict": "HOLDS",
+   "why": "403 listings and two web searches. PetHubble, Pawtio and Little Paws only gather what is already logged."
+  },
+  {
+   "claim": "Pet apps count the bag for shopping, never as a sign that a pet is eating less.",
+   "verdict": "HOLDS",
+   "why": "Read the listings of Pawlio, Amaeru and Pet Menu, and searched 403 others."
+  },
+  {
+   "claim": "With two pets, the line about the other one is softer than that pet's own warning.",
+   "verdict": "HOLDS",
+   "why": "Drawn with the real Home and the real banner. It was chosen in November, not missed."
+  },
+  {
+   "claim": "A phone signed out from elsewhere loses what it had not sent, and nothing says so.",
+   "verdict": "HOLDS",
+   "why": "Ran the clean up on one unsent entry. For a password reset we accepted this in writing. For a plain sign out we never did."
+  },
+  {
+   "claim": "Patterns prints \"100% finished\" on five rated meals of 59.",
+   "verdict": "HOLDS",
+   "why": "Drew the real card. The floor is four rated meals in a calendar month."
+  },
+  {
+   "claim": "Our notes for Apple's reviewer are out of date in two places.",
+   "verdict": "HOLDS",
+   "why": "Read against the code: the widget since October 15, the visit reminders since November 13."
+  },
+  {
+   "claim": "Reminders are praised in 135 of 2,034 reviews, and in 69 of 612 at trackers owners keep themselves.",
+   "verdict": "HOLDS",
+   "why": "Recounted. 42 of the 135 are PetDesk, a clinic's app."
+  },
+  {
+   "claim": "At one New Zealand practice, 39 of 132 owners missed a dose and 91 of 151 gave the medicine alone.",
+   "verdict": "HOLDS",
+   "why": "Opened the paper. The top hardship was a pet that resisted, and it never says how many forgot."
+  },
+  {
+   "claim": "Sharing is the most praised thing at trackers owners keep: 87 of 612 reviews.",
+   "verdict": "NARROWED",
+   "why": "67 of the 87 come from DogLog and DogNote, two apps sold on sharing. Elsewhere it is 20 of 354, seventh."
+  },
+  {
+   "claim": "Owners mark feeder apps down when a second phone logs out the first.",
+   "verdict": "NARROWED",
+   "why": "True at Petlibro, in 10 of 72 coded reviews. Petivity's owners mostly complain of one login per home."
+  },
+  {
+   "claim": "Owners want a reminder and the entry it is about to be one tap.",
+   "verdict": "NARROWED",
+   "why": "Four reviews say so, all at DogNote, none since March 2025."
+  },
+  {
+   "claim": "Many trackers state an AI chat, a wellness score or expenses, and almost no owner asks for them.",
+   "verdict": "NARROWED",
+   "why": "One 11pets owner does want to track appetite and energy."
+  },
+  {
+   "claim": "Nobody wants an app that keeps everything on the phone with no account.",
+   "verdict": "BROKEN",
+   "why": "Three one star DogLog reviews left over the login, and two owners ask for a tracker that works offline."
+  },
+  {
+   "claim": "No pet app shows when the record was last saved.",
+   "verdict": "NARROWED",
+   "why": "Uchinoko Kiroku shows the time of its last sync. None found says how many entries are saved."
+  },
+  {
+   "claim": "Visible, Oura, Huckleberry and Apple Health brought nothing new.",
+   "verdict": "NARROWED",
+   "why": "Apple Health was not checked, and the window is one day."
+  },
+  {
+   "claim": "After two weeks with no ratings, no eating warning can fire.",
+   "verdict": "NARROWED",
+   "why": "Only a slow drop goes unseen. A refused meal still brings the card."
+  },
+  {
+   "claim": "A failed read takes the warning off Home.",
+   "verdict": "NARROWED",
+   "why": "A small vet link stays, and an app that is already open keeps its card."
+  },
+  {
+   "claim": "\"Call your vet today\" takes itself down by mistake.",
+   "verdict": "NARROWED",
+   "why": "It does come down, but by a rule we chose and wrote down."
+  },
+  {
+   "claim": "A pet that loses a fifth of its weight is never flagged.",
+   "verdict": "NARROWED",
+   "why": "True on Home. With the new weight rule on, the vet report does print a flag."
+  },
+  {
+   "claim": "Refusals of a bowl left out all day disappear.",
+   "verdict": "NARROWED",
+   "why": "They raise no warning, but the vet report still lists them."
+  },
+  {
+   "claim": "The answer to \"Has she eaten?\" changes nothing on Home.",
+   "verdict": "NARROWED",
+   "why": "Where the question is on, a \"No\" can raise the vomit read to a call, and Home shows that call."
+  },
+  {
+   "claim": "Opened with no signal, the app is stuck for 26 seconds.",
+   "verdict": "NARROWED",
+   "why": "Longer. The buttons came after about three and a half minutes. Within an hour of last use it opens, with no pet loaded."
+  },
+  {
+   "claim": "The vet report drops what an owner types under Other, silently.",
+   "verdict": "NARROWED",
+   "why": "It does tell the vet that some entries were left out and are in the app."
+  },
+  {
+   "claim": "Nothing AI wrote or saw reaches Home.",
+   "verdict": "NARROWED",
+   "why": "The words are fixed, but one card rests on what AI saw in a photo."
+  },
+  {
+   "claim": "Lost data is what owners of rival apps complain about most.",
+   "verdict": "NARROWED",
+   "why": "It is tenth: 33 of 2,034, against 205 for bugs and 201 for logins."
+  }
+ ],
+ "sure": [
+  {
+   "title": "Four things the last run had wrong",
+   "text": "It counted 1,138 AI sentences on Home, which were rebuilds of the page. It counted 138 vomit photos read, and 16 of those entries had no photo. It marked our medicine log and working offline as things we have, and we have half of each."
+  },
+  {
+   "title": "Two ideas were tested and dropped",
+   "text": "A weekly question about eating, and a second photo for an unclear vomit. Both failed on our own log, so neither is a card."
+  },
+  {
+   "title": "One day passed",
+   "text": "This run compares with December 23. Little moved because little time did."
+  },
+  {
+   "title": "The skeptic read a sample",
+   "text": "It attacks the claims a decision would lean on. Lines it did not attack rest on one reader. \"We found none\" means we searched, not that none exists."
+  },
+  {
+   "title": "Our own app was run, not used",
+   "text": "On the real code, with made up pets. Nothing was tried on a phone, and the sign out was not tried on two."
+  },
+  {
+   "title": "Our own counts are one household",
+   "text": "They show what happens in a home that logs every day. They cannot show how many homes are like it."
+  },
+  {
+   "title": "No one used a rival",
+   "text": "Everything about rivals is from listings, reviews and release notes. Listings overstate."
+  },
+  {
+   "title": "Reviews are not votes",
+   "text": "The same 2,034 reviews as last time. They show what people say, not how many want it."
+  },
+  {
+   "title": "The 20 closest rivals are our pick",
+   "text": "The list did not change this time. PetPill is the one to consider adding. Name any you would swap."
+  }
+ ],
+ "evidence": [
+  {
+   "text": "The last run, December 23",
+   "url": "culprit-competitive-landscape-2026-12-23.md"
+  },
+  {
+   "text": "Adjacent products scan",
+   "url": "research/2026-12-adjacent-products-scan.md"
+  },
+  {
+   "text": "AI features scan",
+   "url": "research/2026-12-ai-features-scan.md"
+  },
+  {
+   "text": "How others run competitive research",
+   "url": "research/2026-12-competitive-practice.md"
+  },
+  {
+   "text": "What owners say, collected",
+   "url": "owner-voice.md"
+  }
+ ]
+}

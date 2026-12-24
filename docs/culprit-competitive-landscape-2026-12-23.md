@@ -368,12 +368,12 @@ Evidence: docs/culprit-competitive-landscape-2026-12-23.md, card CR-7. Check any
 
 ## Table stakes, counted
 
-Culprit has 11 of the 14 most common features in full. The trackers are our watchlist, which leans toward small new apps, and a listing that says nothing counts as no, so these are floors.
+Culprit has 11 of the 14 most common features in full. ⚠ §V.3 The trackers are our watchlist, which leans toward small new apps, and a listing that says nothing counts as no, so these are floors.
 
 | Feature | All 104 | 18 most rated | 43 newest | 20 closest | Culprit |
 |---|---|---|---|---|---|
 | Trends and charts | 77 (74%) | 15 | 29 | 18 | Have it |
-| Medicine log | 73 (70%) | 13 | 32 | 18 | Have it |
+| Medicine log | 73 (70%) | 13 | 32 | 18 | Have it ⚠ §V.3 |
 | Symptom log | 72 (69%) | 13 | 27 | 20 | Have it |
 | More than one pet | 69 (66%) | 10 | 28 | 16 | Have it |
 | Report or summary for the vet | 69 (66%) | 11 | 27 | 17 | Have it |
@@ -393,7 +393,7 @@ Less common overall, but high among the newest or the most rated:
 |---|---|---|---|---|---|
 | Photos on entries | 40 (38%) | 6 | 18 | 9 | Have it |
 | PDF export | 39 (38%) | 5 | 18 | 12 | Have it |
-| Works offline or with no account | 34 (33%) | 0 | 24 | 5 | Works offline |
+| Works offline or with no account | 34 (33%) | 0 | 24 | 5 | Works offline ⚠ §V.4 |
 | Core tracking free | 30 (29%) | 4 | 18 | 8 | Have it |
 | Reads vet documents | 24 (23%) | 5 | 14 | 2 | Built, off |
 | Data export | 21 (20%) | 2 | 15 | 5 | Planned |
@@ -410,12 +410,12 @@ Less common overall, but high among the newest or the most rated:
 
 ## AI: what we use
 
-**Eight AI features written, two used in the last 30 days.** We underuse AI, but the gap is what we have switched on and where we point it. Almost all of it describes the record. Almost none helps an owner make one: of 98 meals logged in the last 30 days, one got an eating rating. Counts are from our own database on December 23, with one active household, so zero means untested, not unwanted.
+**Eight AI features written, two used in the last 30 days.** ⚠ §V.1 We underuse AI, but the gap is what we have switched on and where we point it. Almost all of it describes the record. Almost none helps an owner make one: of 98 meals logged in the last 30 days, one got an eating rating. Counts are from our own database on December 23, with one active household, so zero means untested, not unwanted.
 
 | Feature | Last 30 days | In all | Where it stands |
 |---|---|---|---|
-| Wording on Signal cards | 159 | 1,138 | Live |
-| Vomit photo read | 6 | 138 | Live |
+| Wording on Signal cards | 159 | 1,138 | Live ⚠ §V.1 |
+| Vomit photo read | 6 | 138 | Live ⚠ §V.2 |
 | Ask | 0 | 50 | Two accounts. Last message October 11 |
 | Food label read | 0 | 13 | Live. Last used November 7 |
 | Medicine label read | 0 | 1 | Live. Last used November 22 |
@@ -491,3 +491,12 @@ A skeptic attacked 18 claims: 9 held, 9 had to be narrowed and none broke. What 
 ## How the counting works
 
 Definitions, by feature: `reminders_care` reminds the owner about medication, vaccines, preventives, refills or appointments; `reminders_any` any reminder or notification the owner can set or receive about pet care (includes feeding, walks); `medication` log or schedule medication; `vaccines` store vaccine records; `weight` record weight; `meal_log` record meals, food or feedings as entries; `symptom_log` record symptoms, incidents or health observations (including vomiting, itching); `stool_log` record stool, poop or potty events; `sharing` more than one person can use or see the same pet's record (family, sitter, partner); `multi_pet` more than one pet; `vet_share` a report, summary, PDF or link the owner can give a vet; `pdf` PDF export; `data_export` CSV, JSON, spreadsheet or full data export (not only a PDF report); `photo_attach` attach photos to entries, records or a journal; `video_attach` attach video to entries or records; `ai_any` any AI feature; `ai_chat` owner can chat with or ask an AI; `ai_photo` AI reads a photo of the pet, its waste, skin, or food label; `doc_reader` reads or imports a vet document, record, invoice or lab result into data (not mere storage); `doc_store` stores documents or records as files; `voice` log by voice or dictation; `siri` Siri, Shortcuts or App Intents; `widget` home or lock screen widget; `watch` Apple Watch; `live_activity` Live Activity or Dynamic Island; `trends` charts, trends or patterns over time; `food_link` relates food or ingredients to symptoms or reactions; `diet_trial` a structured elimination or food trial; `food_scan` scans a food label or barcode; `toxic` toxic food, plant or safe-food lookup; `appointments` records or schedules vet appointments; `qol` mood, energy, wellness or quality-of-life score the owner records or sees; `expenses` tracks pet spending; `on_device` says data stays on device, works offline, or needs no account; `free_core` says core tracking is free with no subscription; `dark_mode` dark mode.
+
+## §V · Corrected 2026-12-24
+
+Added by hand after the next run ([CUL-3363](https://linear.app/projectnyx/issue/CUL-3363)) checked our own numbers again. Nothing above was reworded: each line below is marked ⚠ where it stands. Do not print this file from its data again, because that drops this section.
+
+1. **Wording on Signal cards, 159 and 1,138.** These count rebuilds of Home, not AI sentences. We ran all 14 kinds of card. 13 are never sent to the AI, and for the one that is, the reply is thrown away every time. A few cards from before December 11 may have carried one. So of the two AI features "used in the last 30 days", one was.
+2. **Vomit photo read, 6 and 138.** These count entries. 1 and 122 of them had a photo to read.
+3. **Medicine log, "Have it".** Only for daily medicines. The form offers one to four times a day, or as needed, and a monthly tablet given on time reads "3% given" on day 30. We have 10 of the 14 most common features in full, not 11.
+4. **Works offline.** Only while the app is still open. Opened fresh with no signal, it never reaches a place to log.
