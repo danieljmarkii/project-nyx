@@ -53,13 +53,13 @@
 | Step | Who | What happens |
 |---|---|---|
 | 1. Measure | Script | A script reads every store listing we watch, lists what changed since last time, flags sudden drops in ratings, and counts who has which feature. Reading the listings took five seconds today. |
-| 2. You point it | You, a minute | Confirm the 20 or so rivals an owner on a diet trial would really compare us with. Add any owner problem you want chased. |
+| 2. Aim | No questions | It uses the 20 or so rivals an owner on a diet trial would really compare us with, and any owner problem you type after the command. It does not stop to ask. |
 | 3. Gather | Five researchers | One each for table stakes, adjacent products, AI, and what moved. The fifth audits our own app against what we claim. Each has a search limit, opens every page it cites, and hands back rows with a quote, a link and a date. |
 | 4. Attack | One skeptic | Tries to break the 25 claims the page leans on, starting with every "nobody else does this". |
 | 5. Write | One writer | The page, the brief and the cards all come from one data file, so they cannot disagree. |
-| 6. Rule | You | Cards you pick become kickoffs. The rest are ruled no, or parked with a date. The next run opens by grading this one. |
+| 6. Rule | You | The only stop. You answer once: yes, no or later for each card. Every yes is filed and started for you. The next run opens by grading this one. |
 
-**Rhythm.** A ten minute check each month (the script plus what changed). A full run each quarter.
+**One command.** `/landscape` runs every step and stops once, for the PM's yes or no on the cards. The short monthly mode and the questions partway through were dropped on December 24, at the PM's ask. Once a quarter is enough.
 
 ### What changes
 
@@ -73,7 +73,7 @@
 | Size | 18 to 25 agents, 9,888 words | Five researchers and one skeptic, one page |
 | Where it ends | A brief | Cards, each with a kickoff prompt |
 | Follow up | None | Last run graded first |
-| Rhythm | From scratch every two months | Ten minute check monthly, full run each quarter |
+| Rhythm | From scratch every two months | One command, whenever you want it, about once a quarter |
 
 ### Rules a run must keep
 

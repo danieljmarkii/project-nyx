@@ -1,7 +1,7 @@
 // /landscape's I/O shell (CUL-3346). The rules live in snapshot.ts, features.ts, run.ts
 // and render.ts; this file reads the committed files, writes the run's folder and prints.
 //
-//   NODE_USE_ENV_PROXY=1 node --experimental-strip-types scripts/competitive/landscape-cli.ts measure <dir> [--since <date>] [--no-terms]
+//   NODE_USE_ENV_PROXY=1 node --experimental-strip-types scripts/competitive/landscape-cli.ts measure <dir> [--no-terms]
 //   node --experimental-strip-types scripts/competitive/landscape-cli.ts codes <dir> <codes.json>
 //   node --experimental-strip-types scripts/competitive/landscape-cli.ts grade
 //   node --experimental-strip-types scripts/competitive/landscape-cli.ts check <run.json>
@@ -11,8 +11,7 @@
 //          (what moved, rivals we may have missed, the last cards graded), changed.md (the
 //          lines each rewritten listing dropped and added, and new release notes), and
 //          read/ (the codebook and the listings that need reading). It compares with the newest
-//          snapshot before today, or with --since: a full run looks back to the last full run,
-//          not to the last monthly check.
+//          snapshot before today, which is the last run's.
 // codes    joins the reader's codes back to the apps, writes <dir>/coding.json and
 //          prints the counts, what changed since the last coding and where a text search disagrees.
 // grade    prints the ledger's grade. check lists what stops a run from being printed.
@@ -49,15 +48,14 @@ function newest(dir: string, max = '9999-99-99'): string | null {
 const loadSnapshot = (file: string, watched: WatchedApp[]) => readSnapshot(readJson<unknown>(file), watched);
 const loadLedger = () => (fs.existsSync(LEDGER) ? readJson<LedgerEntry[]>(LEDGER) : []);
 
-async function measure(dir: string, withTerms: boolean, since: string | null): Promise<void> {
-  if (since !== null && !fs.existsSync(path.join(SNAPSHOTS, `${since}.json`))) throw new Error(`no snapshot dated ${since} in ${SNAPSHOTS}`);
+async function measure(dir: string, withTerms: boolean): Promise<void> {
   const list = readWatchlist(WATCHLIST);
   fs.mkdirSync(path.join(dir, 'read'), { recursive: true });
   const next = await takeSnapshot(list, withTerms);
   writeJson(path.join(dir, 'snapshot.json'), next);
 
   // Today's own snapshot, once committed, is not the one to compare with.
-  const prevFile = since === null ? newest(SNAPSHOTS, yesterday()) : path.join(SNAPSHOTS, `${since}.json`);
+  const prevFile = newest(SNAPSHOTS, yesterday());
   const lines = [`# Measured ${today()}`, '', gradeLine(grade(loadLedger(), today())), ...grade(loadLedger(), today()).due.map((d) => `- ${d}`), ''];
   const changed = ['# What the changed listings say now', ''];
   if (prevFile !== null) {
@@ -135,11 +133,7 @@ function check(file: string): boolean {
 
 async function main(argv: string[]): Promise<void> {
   const [cmd, a, b] = argv;
-  if (cmd === 'measure' && a !== undefined) {
-    const at = argv.indexOf('--since');
-    if (at !== -1 && argv[at + 1] === undefined) throw new Error('--since needs a date');
-    return measure(a, !argv.includes('--no-terms'), at === -1 ? null : argv[at + 1]);
-  }
+  if (cmd === 'measure' && a !== undefined) return measure(a, !argv.includes('--no-terms'));
   if (cmd === 'codes' && a !== undefined && b !== undefined) return codes(a, b);
   if (cmd === 'grade') {
     const g = grade(loadLedger(), today());

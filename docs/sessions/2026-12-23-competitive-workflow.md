@@ -18,7 +18,7 @@ Review the competitive landscape workflow and its last three or four outputs, th
 
 ## What was built
 
-- **`/landscape`** (`.claude/commands/landscape.md`): full once a quarter, `/landscape check` monthly. The lanes and the skeptic are `.claude/workflows/landscape.js`.
+- **`/landscape`** (`.claude/commands/landscape.md`): one command that runs every step and stops once, for the PM's yes or no on the cards. A separate monthly mode and a stop partway through were built first and cut on December 24, when the PM asked for one command. The lanes and the skeptic are `.claude/workflows/landscape.js`.
 - **The measuring** (`scripts/competitive/`): reads every listing by its store id, compares with the last snapshot, counts who states which feature, checks a run file before it can print, and prints the page and the brief from that one file. The ledger keeps every card's ruling, so the next run opens by grading this one.
 - **The first run:** [Competitive landscape, December 2026](https://claude.ai/artifact/MGXMYanHnJtZTB6GiR9wt2), brief `docs/culprit-competitive-landscape-2026-12-23.md`. Eight cards, 13 findings about our own app, three calls.
 - **Why it works this way:** [Competitive research, rebuilt](https://claude.ai/artifact/V6TT47kE6jrV717HRVg71r) and `docs/culprit-competitive-pilot-2026-12.md`, with three evidence files in `docs/research/`.

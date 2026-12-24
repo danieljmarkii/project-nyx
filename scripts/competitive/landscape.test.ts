@@ -139,6 +139,11 @@ describe('the landscape run', () => {
 });
 
 describe('the command', () => {
+  it('is one command with one stop, so the PM types one thing and answers once', () => {
+    expect(COMMAND).not.toMatch(/\/landscape [a-z]/);
+    expect(COMMAND.match(/\*\*Stop/g)).toHaveLength(1);
+  });
+
   it('names only files that exist, the CLI among them', () => {
     const named = [...COMMAND.matchAll(/(?:scripts|docs|\.claude)\/[\w./-]+\.\w+/g)].map((m) => m[0]);
     expect(named).toContain('scripts/competitive/landscape-cli.ts');
@@ -151,6 +156,5 @@ describe('the command', () => {
     const asked = [...COMMAND.matchAll(/`CLI (\w+)/g)].map((m) => m[1]);
     expect(new Set(asked)).toEqual(new Set(['measure', 'codes', 'check', 'print']));
     expect(asked.filter((verb) => !cli.includes(`cmd === '${verb}'`))).toEqual([]);
-    expect(cli).toContain("argv.indexOf('--since')");
   });
 });

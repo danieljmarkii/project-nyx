@@ -220,7 +220,7 @@ export function drift(prev: Snapshot, next: Snapshot): Drift {
   return d;
 }
 
-/** The one sentence a page or a monthly check opens with. */
+/** The one sentence the page opens "What moved" with. */
 export function driftLine(d: Drift, since: string): string {
   return `Of ${d.compared} listings compared with ${since}: ${d.newVersion} shipped a new version, ${d.rewritten} rewrote the description, ${d.gone} disappeared, ${d.appeared} appeared, ${d.priceChanged} changed the download price.`;
 }
