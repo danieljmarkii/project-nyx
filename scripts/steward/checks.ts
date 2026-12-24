@@ -1,0 +1,138 @@
+// Which checks hold a merge, and what one head commit's checks add up to (CUL-3367, R1).
+// Pure. `checks-cli.ts` reads GitHub and prints the answer for the session that is about to
+// merge; the stuck session finder (`scripts/dispatch/stall.ts`) reads the same functions, so
+// the two cannot disagree about whether a PR is green.
+//
+// WHY. The simulator run was ruled "reports, never blocks" on 2026-11-21 (CUL-2854, D6) and
+// its own file says "Red here holds no merge". The merge gate said "every check", so every
+// session waited for it anyway: 17 of the 37 hours the Links project took went to that wait
+// and what followed it, and the finder misread 28 of 135 merged changes as failed.
+//
+// THE RULE IS THE NAME. A check whose name ends `(reported, not gating)` never holds a merge,
+// whether it finished, failed or never started. Every other name holds, one nobody has seen
+// before included: a new check holds until its own name says it does not.
+//
+// THE ONE EXCEPTION. Nothing but the simulator run compiles native iPhone code, so a change to
+// it waits for that run's BUILD step, and never for the flow that comes after it. GitHub gives
+// up after 15 minutes when no Mac is free and calls the job cancelled with no step run: that is
+// "no machine", never a failure of the change.
+
+export const REPORTED = '(reported, not gating)';
+
+// The checks CI must report on every PR (`guards/ciShape.test.ts` holds each to a job in
+// ci.yml). One that has not REPORTED is pending, never green: at 17:28:11Z on 2026-10-06
+// #1084's check runs held only migration-numbers, all of it passed, and "every check passed"
+// was true of the list and false of the PR (CUL-1623).
+export const REQUIRED_CHECKS = ['App (typecheck + jest)', 'Edge Functions (deno test)', 'App (jest, non-UTC timezones)'] as const;
+
+export type CheckRun = { name: string; status: string; conclusion?: string | null; completed_at?: string | null };
+export type Checks = { state: 'pending' | 'success' | 'failure'; doneAt?: string };
+
+/** Does a check of this name hold a merge? */
+export const holdsMerge = (name: string): boolean => !name.trim().endsWith(REPORTED);
+
+const PASS = new Set(['success', 'neutral', 'skipped']);
+const passed = (r: CheckRun): boolean => PASS.has(r.conclusion ?? '');
+const finished = (r: CheckRun): boolean => r.status === 'completed' && !!r.conclusion;
+const endOf = (r: CheckRun): number => (r.completed_at ? new Date(r.completed_at).getTime() : NaN);
+
+// ---- native code --------------------------------------------------------------------------
+
+export const SIM_CHECK = `Simulator smoke ${REPORTED}`;
+/** The two steps of sim-smoke.yml that put a compiled app in place (guards/ciShape.test.ts). */
+export const COLD_BUILD = 'Build for the simulator (cold)';
+export const WARM_BUILD = "Repack this commit's JS (warm)";
+
+const NATIVE = /^(app\.json|eas\.json|package(-lock)?\.json)$|^(modules|patches|plugins|widgets)\//;
+const NEVER_COMPILED = /\.test\.tsx?$|\.md$/;
+/** The files of a change that only the simulator run compiles. */
+export const nativeFiles = (files: readonly string[]): string[] => files.filter((f) => NATIVE.test(f) && !NEVER_COMPILED.test(f));
+
+export type Step = { name: string; status: string; conclusion?: string | null };
+export type NativeBuild = 'compiled' | 'waiting' | 'failed' | 'no machine';
+
+/** Did the native code compile? `steps` are the simulator job's own. */
+export function nativeBuild(run: CheckRun | undefined, steps: readonly Step[]): NativeBuild {
+  const at = (name: string) => steps.find((s) => s.name === name);
+  const cold = at(COLD_BUILD);
+  const warm = at(WARM_BUILD);
+  if (cold?.conclusion === 'success') return 'compiled';
+  // The cached app is keyed on the native code, so reusing it means this exact native code has
+  // compiled before. A skipped cold step alone proves nothing: a step before it may have failed.
+  if (cold?.conclusion === 'skipped' && warm && warm.status !== 'queued' && warm.conclusion !== 'skipped') return 'compiled';
+  if (cold?.conclusion && cold.conclusion !== 'skipped') return 'failed';
+  if (!run || !finished(run)) return 'waiting';
+  return steps.length ? 'failed' : 'no machine';
+}
+
+// ---- one reading of a head commit ---------------------------------------------------------
+
+/**
+ * One reading of a head commit's check runs. `files` are the PR's changed files: with native
+ * code among them, green waits for the simulator run to pass. This reading has no job steps, so
+ * it errs toward "pending"; `verdict` below reads the step.
+ */
+export function checksOf(runs: readonly CheckRun[], files: readonly string[] = [], required: readonly string[] = REQUIRED_CHECKS): Checks {
+  const holding = runs.filter((r) => holdsMerge(r.name));
+  if (holding.some((r) => finished(r) && !passed(r))) return { state: 'failure' };
+  const names = new Set(holding.map((r) => r.name));
+  if (required.some((n) => !names.has(n))) return { state: 'pending' };
+  // Green is dated by the LAST completion, parsed, never lexical (C-40). A run with no
+  // readable completion time (queued, running, or a bad stamp) is pending: the PR is not
+  // done, and a grace could not be measured from it.
+  const times = holding.map(endOf);
+  if (times.some((t) => Number.isNaN(t))) return { state: 'pending' };
+  if (nativeFiles(files).length && !runs.some((r) => r.name === SIM_CHECK && r.conclusion === 'success')) return { state: 'pending' };
+  return { state: 'success', doneAt: new Date(Math.max(...times)).toISOString().replace('.000Z', 'Z') };
+}
+
+/** How often a session asks GitHub for a Mac before the change goes to the PM: about 45 minutes. */
+export const MACHINE_TRIES = 3;
+
+export type HeadReading = {
+  sha: string;
+  runs: CheckRun[];
+  files: string[];
+  sim?: { runId: number; attempt: number; steps: Step[] }; // the simulator job, when it exists
+};
+export type Verdict = { state: 'READY' | 'WAITING' | 'FAILED' | 'NO MACHINE'; why: string[]; notHolding: string[] };
+
+const word = (r: CheckRun): string => (finished(r) ? (r.conclusion as string) : r.status.replace(/_/g, ' '));
+
+/** What still holds this head, in words a session can act on. */
+export function verdict(h: HeadReading, required: readonly string[] = REQUIRED_CHECKS): Verdict {
+  const holding = h.runs.filter((r) => holdsMerge(r.name));
+  const notHolding = h.runs.filter((r) => !holdsMerge(r.name)).map((r) => `${r.name.replace(` ${REPORTED}`, '')} (${word(r)})`);
+  const out = (state: Verdict['state'], why: string[]): Verdict => ({ state, why, notHolding });
+
+  const red = holding.filter((r) => finished(r) && !passed(r));
+  if (red.length) return out('FAILED', red.map((r) => `${r.name}: ${word(r)}`));
+
+  const native = nativeFiles(h.files);
+  const build = native.length ? nativeBuild(h.runs.find((r) => r.name === SIM_CHECK), h.sim?.steps ?? []) : 'compiled';
+  const changed = `${native.slice(0, 3).join(', ')}${native.length > 3 ? ` and ${native.length - 3} more` : ''}`;
+  if (build === 'failed') return out('FAILED', [`the app did not compile, and this change touches native code (${changed})`]);
+
+  const waiting = [
+    ...required.filter((n) => !holding.some((r) => r.name === n)).map((n) => `${n} has not reported`),
+    ...holding.filter((r) => !finished(r)).map((r) => `${r.name} is ${word(r)}`),
+    ...holding.filter((r) => finished(r) && Number.isNaN(endOf(r))).map((r) => `${r.name} finished with no readable end time`),
+  ];
+  if (build === 'no machine') {
+    const tries = h.sim?.attempt ?? 1;
+    const next =
+      tries < MACHINE_TRIES
+        ? `ask again (try ${tries} of ${MACHINE_TRIES}): gh api -X POST repos/{owner}/{repo}/actions/runs/${h.sim?.runId ?? '<run id>'}/rerun-failed-jobs`
+        : `no Mac was free in ${MACHINE_TRIES} tries: it is the PM's, with that reason`;
+    return out(waiting.length ? 'WAITING' : 'NO MACHINE', [...waiting, `native code changed (${changed}) and nothing has compiled it; ${next}`]);
+  }
+  if (build === 'waiting') waiting.push(`native code changed (${changed}), so this waits for the app to compile (${SIM_CHECK})`);
+  return waiting.length ? out('WAITING', waiting) : out('READY', [`${holding.length} checks passed${native.length ? ', and the app compiled' : ''}`]);
+}
+
+/** The lines `checks-cli.ts` prints. The first is the one a session reads. */
+export function renderVerdict(h: HeadReading, v: Verdict = verdict(h)): string[] {
+  const out = [`checks: ${v.state} at ${h.sha.slice(0, 7)}`, ...v.why.map((w) => `  ${w}`)];
+  if (v.notHolding.length) out.push(`  never holds: ${v.notHolding.join(', ')}`);
+  return out;
+}

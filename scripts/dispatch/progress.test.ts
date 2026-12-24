@@ -159,6 +159,17 @@ describe('a run order (Engines v3 at 21:10Z on 10/5)', () => {
   it('on you: the holds in the index\'s order, with what each frees', () => {
     expect(holdsFromPlan(plan)).toEqual(plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length })));
   });
+
+  // CUL-3367 R6: PR-23a's session stopped to ask, so its row waits on the PM and does not run.
+  it('a session that waits for an answer is on you, and named first', () => {
+    const asking = planDispatch({
+      ...plan0(), prs: [...E.MERGED, E.PR_1064], claims: [], sessions: { s23a: 'blocked' },
+      launches: [{ project: 'Engines v3', row: '23a', issue: 'CUL-1', session: 's23a', branch: 'claude/engines-v3-pr23a-10052000', at: '2026-10-05T20:00:00Z', how: 'go' }],
+    });
+    expect(asking.verdicts.find((v) => v.row === '23a')!.state).toMatchObject({ kind: 'running', onYou: 's23a' });
+    expect(stateIn(asking, 'PR-23a')).toBe('on-you');
+    expect(holdsFromPlan(asking)[0]).toEqual({ text: 'PR-23a waits for an answer in its session' });
+  });
 });
 
 describe('the estimate', () => {

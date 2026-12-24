@@ -17,6 +17,11 @@
 # `continue-on-error`: a build that fails or an app that dies on launch shows red, because a
 # green over a broken harness would read as "it launches". Red here holds no merge.
 #
+# ONE EXCEPTION, and only for the build (CUL-3367): nothing else compiles native iPhone code,
+# so a PR that changes it waits for the `Build for the simulator (cold)` step, or for the
+# cached app to be reused. scripts/steward/checks.ts reads those two step names and this
+# job's name; guards/ciShape.test.ts holds all three.
+#
 # The image. The app pins Xcode 27.1 (eas.json's `macos-tahoe-26.6-xcode-27.1`), which only
 # GitHub's `xcode-27` image carries (a preview label; macos-26 tops out at Xcode 26.x). A
 # manual run can name another runner and Xcode, for the day the preview label goes away.
@@ -42,6 +47,7 @@ on:
       - 'eas.json'
       - 'package.json'
       - 'package-lock.json'
+      - 'modules/**'
       - 'plugins/**'
       - 'widgets/**'
       - 'patches/**'

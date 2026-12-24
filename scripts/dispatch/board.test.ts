@@ -69,6 +69,37 @@ describe('the digest shape (D4: the PM reads the digests)', () => {
   });
 });
 
+// CUL-3367 R6: a session that stopped to ask is the PM's, not a row that runs.
+describe('a session that waits for an answer, and the picks the Board asks for', () => {
+  const page = (done?: string) => [
+    '| PR | Issue(s) | What it is | After | Lane |', '| -- | -- | -- | -- | -- |',
+    '| 01 | CUL-1 | a | — | A |', '| 02 | CUL-2 | b | — | A |', '| 09 | CUL-9 | c | — | A |', '',
+    ...(done ? [`Done means (rows): ${done}`, ''] : []),
+  ].join('\n');
+  const at = '2026-10-05T11:00:00Z';
+  const boardOf = (done?: string) =>
+    renderBoard({
+      now: NOW,
+      shape: 'digest',
+      plan: planDispatch({
+        now: NOW, project: { name: 'Tiny: a test page', description: page(done) }, prs: [], issues: {}, claims: [], sessions: { s1: 'blocked' }, mainMigrations: [],
+        launches: [{ project: 'Tiny', row: '01', issue: 'CUL-1', session: 's1', branch: 'claude/tiny-pr01-10051100', at, how: 'go' }],
+      }),
+    }).split('\n');
+  const needs = (done?: string) => boardOf(done).find((l) => l.startsWith('* **Needs you:**'));
+
+  it('is under Needs you, and not under Running', () => {
+    expect(needs('01, 02')).toBe('* **Needs you:** PR-01 (an answer in its session, since 10/5); a pick: PR-02');
+    expect(boardOf('01, 02')).toContain('* **Running:** nothing');
+  });
+
+  it('asks for a pick on the path only, and for every row when the page names no path', () => {
+    expect(needs('01, 02')).not.toContain('PR-09');
+    expect(boardOf('01, 02').find((l) => l.startsWith('* **Next:**'))).toContain('PR-09 (proposed)');
+    expect(needs()).toBe('* **Needs you:** PR-01 (an answer in its session, since 10/5); a pick: PR-02, PR-09');
+  });
+});
+
 describe('validation', () => {
   it('refuses a stamp ahead of the clock', () => {
     const ahead = board.replace(NOW, '2026-10-05T13:35:00Z');

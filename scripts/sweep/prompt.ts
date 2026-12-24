@@ -105,8 +105,9 @@ the PR and what to type, nothing more. Restore the title when you resume.`,
   merge: `You may merge YOUR OWN PR (the one on your branch), squash, and only when every one of
 these holds on a fresh read taken immediately before the merge:
 - it is not a draft;
-- every check on its head commit has completed and passed (Claude Approvals included,
-  where it runs);
+- every check that holds a merge has completed and passed on its head commit (Claude
+  Approvals included, where it runs): \`scripts/steward/checks-cli.ts <n>\` prints
+  \`checks: READY\`, and a check named \`(reported, not gating)\` never holds;
 - GitHub reports it mergeable with no conflict;
 - the head is the commit those checks ran on and the one \`scripts/steward/merge-check.sh
   --verify\`, run immediately before, called \`CLEAN\` with \`--labels\` (its issues' labels),

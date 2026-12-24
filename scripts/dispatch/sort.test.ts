@@ -311,17 +311,18 @@ describe('the cost line: Asks you ≈ N (rule 4, from the gate predicate)', () =
   };
   const v = (p: ReturnType<typeof planDispatch>, row: string) => p.verdicts.find((x) => x.row === row)!;
 
-  it('a routine on-path row asks only the pick; a confirmed auto one asks nothing', () => {
+  const goOver = (row: string, what: string) => ({ session: 's', offer: 'o', go: 'g', at: '2026-10-11T20:00:00Z', rows: [{ row, what }], except: [] });
+
+  it('a routine on-path row asks only the pick; one the go covers asks nothing', () => {
     expect(v(asks(), '23').asks).toEqual({ n: 1, parts: ['the pick'] });
-    const auto = input().project.description.replace('| 23 | CUL-1300', '| 23 auto | CUL-1300');
-    expect(v(asks({ previousAuto: ['23'] }, auto), '23').asks).toEqual({ n: 0, parts: [] });
-    // Marked but not confirmed on the status update: still a pick.
-    expect(v(asks({}, auto), '23').asks.n).toBe(1);
+    expect(v(asks({ go: goOver('23', 'The latch') }), '23').asks).toEqual({ n: 0, parts: [] });
+    // The old mark on the page is no go: still a pick.
+    const marked = input().project.description.replace('| 23 | CUL-1300', '| 23 auto | CUL-1300');
+    expect(v(asks({}, marked), '23').asks.n).toBe(1);
   });
 
-  it('an off-path row is never auto, so its pick is always typed, and it is never recommended', () => {
-    const auto = input().project.description.replace('| 40 | CUL-1400', '| 40 auto | CUL-1400');
-    const p = asks({ previousAuto: ['40'] }, auto);
+  it('an off-path row is never on a go, so its pick is always typed, and it is never recommended', () => {
+    const p = asks({ go: goOver('40', 'Polish pass') });
     expect(v(p, '40')).toMatchObject({ onPath: false, asks: { n: 1, parts: ['the pick'] } });
     expect(p.proposal).toEqual(expect.arrayContaining(['23', '27e', '40']));
     expect(p.recommended).toEqual(expect.arrayContaining(['23', '27e']));

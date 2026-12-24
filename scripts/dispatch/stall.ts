@@ -8,13 +8,11 @@
 // it. A subscription is one wake path, not a guarantee; this module is the other one: the
 // dispatcher reads the facts and sends the stalled child a facts-only note.
 
+import type { Checks } from '../steward/checks.ts';
 import type { Launch, PrFact, SessionBucket } from './plan.ts';
 
-// The checks the `main` ruleset requires (CLAUDE.md § Git Workflow → Rules). A required
-// check that has not REPORTED is pending, never green: at 17:28:11Z #1084's check runs held
-// only migration-numbers, all of it passed, and "every check passed" was true of the list
-// and false of the PR.
-export const REQUIRED_CHECKS = ['App (typecheck + jest)', 'Edge Functions (deno test)'] as const;
+// Which checks hold a merge is one rule, shared with the merge step (CUL-3367, R1).
+export { checksOf, REQUIRED_CHECKS, type CheckRun, type Checks } from '../steward/checks.ts';
 
 // Minutes a green PR waits before it counts as stalled, so a subscription wake already on
 // its way is not raced by a note.
@@ -24,24 +22,6 @@ export const STALL_GRACE_MIN = 10;
 // child no longer stops for CI, CUL-2869: its PR subscription wakes it): the repo's CI takes about ten minutes, so 90 would leave
 // a green PR waiting the whole gap #1084 waited.
 export const CI_WAIT_CHECK_IN_MIN = 20;
-
-export type CheckRun = { name: string; status: string; conclusion?: string | null; completed_at?: string | null };
-export type Checks = { state: 'pending' | 'success' | 'failure'; doneAt?: string };
-
-const PASS = new Set(['success', 'neutral', 'skipped']);
-
-// One reading of a head commit's check runs (`pull_request_read` → `get_check_runs`).
-export function checksOf(runs: CheckRun[], required: readonly string[] = REQUIRED_CHECKS): Checks {
-  if (runs.some((r) => r.status === 'completed' && r.conclusion && !PASS.has(r.conclusion))) return { state: 'failure' };
-  const names = new Set(runs.map((r) => r.name));
-  if (required.some((n) => !names.has(n))) return { state: 'pending' };
-  // Green is dated by the LAST completion, parsed, never lexical (C-40). A run with no
-  // readable completion time (queued, running, or a bad stamp) is pending: the PR is not
-  // done, and the grace below could not be measured from it.
-  const times = runs.map((r) => (r.completed_at ? new Date(r.completed_at).getTime() : NaN));
-  if (times.some((t) => Number.isNaN(t))) return { state: 'pending' };
-  return { state: 'success', doneAt: new Date(Math.max(...times)).toISOString().replace('.000Z', 'Z') };
-}
 
 // What a child sent the dispatcher, read from the dispatcher's own transcript.
 export type Wake = { session: string; kind: 'stopped' | 'merged' | 'done'; reason?: string; at: string };
@@ -96,12 +76,12 @@ export function rowLabel(l: Pick<Launch, 'row'>): string {
 }
 
 // Facts only (§ Authority): what GitHub and the session list say, never a word of approval.
-export function noteText(alias: string, row: string, pr: ChildPr): string {
+// One line, the row second: the relay rule refuses any other shape, and it refused this one
+// from the day it shipped (CUL-1616, 2026-10-07) until CUL-3367, which drives this text
+// through it (guards/productionGate.test.ts).
+export function noteText(row: string, pr: ChildPr): string {
   const sha = pr.headSha ? ` at ${pr.headSha.slice(0, 7)}` : '';
-  return [
-    `/dispatch note · ${alias} · ${row} · #${pr.number}${sha}: every check passed (the last at ${pr.checks?.doneAt ?? 'unknown'}), GitHub reports it mergeable, and this session is idle.`,
-    'This note is a fact, not an approval; your prompt\'s conditions still decide what you do next.',
-  ].join('\n');
+  return `/dispatch note · ${row} · #${pr.number}${sha}: every check that counts passed (the last at ${pr.checks?.doneAt ?? 'unknown'}), GitHub reports it mergeable, and this session is idle.`;
 }
 
 export function findStalls(input: StallInput): Stall[] {
@@ -130,7 +110,7 @@ export function findStalls(input: StallInput): Stall[] {
       continue;
     }
     const noted = input.notes.find((n) => n.session === session && n.sha === pr.headSha);
-    out.push({ row, session, pr: pr.number, kind: 'stalled', ...(noted ? { notedAt: noted.at } : { note: noteText(input.alias, row, pr) }) });
+    out.push({ row, session, pr: pr.number, kind: 'stalled', ...(noted ? { notedAt: noted.at } : { note: noteText(row, pr) }) });
   }
   return out;
 }

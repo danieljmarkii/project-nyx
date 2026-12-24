@@ -207,9 +207,11 @@ jobs:
   app-timezones:
     name: App (jest, non-UTC timezones)
     needs: [changes, app-timezone]
-    # `always()`: this job must report even when a zone failed, or the required check
-    # would sit unreported instead of red.
-    if: ${{ always() }}
+    # `!cancelled()`: this job must report even when a zone failed, or the required check
+    # would sit unreported instead of red. Never `always()`: a newer push cancels the run, and
+    # this job then reported the OLD commit as failed (80 of 89 red runs, December 2026,
+    # CUL-3367). Cancelled, it reports "cancelled", which no gate reads as a pass.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

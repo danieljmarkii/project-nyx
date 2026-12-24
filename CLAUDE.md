@@ -334,7 +334,7 @@ Claude Code cannot edit this directly. Flag when it needs updating in the sessio
 
 **The PM queue is the `Waiting on PM` label (CUL-1366).** Before adding to it:
 - **One issue per review round**, never one per finding; **device checks file per TestFlight cut**, never per PR.
-- **WIP cap 30, counted on what you can act on (D4):** a round labelled `Parked until its track starts`, or in an unstarted project, is off the count. Over it, `/dispatch` proposes only rows that bring no new decision; `go <row>` still launches one. A kept call files whatever the count (A7).
+- **WIP cap 30, counted on what you can act on (D4):** a round labelled `Parked until its track starts`, or in an unstarted project, is off the count. Over it, `/dispatch` says so on a new project's offer and holds no row (CUL-3367). A kept call files whatever the count (A7).
 - **A ruling travels with its work (D2, CUL-1858).** A finding gets the label only when it is `Live harm` touching safety or privacy (or unclaimed 24h), or when pulled into a run order; a dark gate is ruled at its go-live. Stakes findings never expire.
 - Draining it is `backlog-groomer` step 12.
 

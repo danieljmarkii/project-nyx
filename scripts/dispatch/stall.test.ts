@@ -53,9 +53,9 @@ describe('#1084, replayed', () => {
   it('17:48Z: green, mergeable, idle, no stop sent → stalled, with the facts-only note', () => {
     const [s] = findStalls(base({ now: '2026-10-06T17:48:00Z' }));
     expect(s).toMatchObject({ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'stalled' });
-    expect(s.note).toBe(noteText(F.ALIAS, 'CUL-1621', F.pr1084(checksOf(F.RUNS_FINAL))));
-    expect(s.note!.split('\n')[0]).toBe(
-      '/dispatch note · The workflow audit · CUL-1621 · #1084 at 443a08b: every check passed (the last at 2026-10-06T17:37:37Z), GitHub reports it mergeable, and this session is idle.',
+    expect(s.note).toBe(noteText('CUL-1621', F.pr1084(checksOf(F.RUNS_FINAL))));
+    expect(s.note).toBe(
+      '/dispatch note · CUL-1621 · #1084 at 443a08b: every check that counts passed (the last at 2026-10-06T17:37:37Z), GitHub reports it mergeable, and this session is idle.',
     );
   });
 

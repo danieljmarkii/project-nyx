@@ -64,6 +64,9 @@ describe('a child on a permission prompt', () => {
   it('a launched child missing from needsAction is named as not read, never read as "none"', () => {
     expect(unread({ alias: 'Workflow v2', launches: [LAUNCH], sessions: { [S]: 'blocked' }, needsAction: {} })).toEqual([S]);
     expect(unread({ alias: 'Workflow v2', launches: [LAUNCH], sessions: { [S]: 'blocked' }, needsAction: { [S]: null } })).toEqual([]);
+    // Idle in any other way, it may still sit on one. Working or gone, no answer would be used.
+    for (const b of ['review_ready', 'completed', 'failed'] as const) expect(unread({ alias: 'Workflow v2', launches: [LAUNCH], sessions: { [S]: b }, needsAction: {} })).toEqual([S]);
+    for (const b of ['working', 'gone'] as const) expect(unread({ alias: 'Workflow v2', launches: [LAUNCH], sessions: { [S]: b }, needsAction: {} })).toEqual([]);
     expect(unread({ alias: 'Workflow v2', launches: [LAUNCH], sessions: {}, needsAction: {} })).toEqual([]);
   });
 

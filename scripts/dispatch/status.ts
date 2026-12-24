@@ -3,17 +3,19 @@
 // and compares what the updates remember with what GitHub says. Pure.
 //
 // WHY. The retro (CUL-1606 F2) found the memory drifting in a dispatcher that never
-// compacted: merged rows carried on `Auto:` (Out of beta's carried five merged rows for a
-// day), six launches recorded with no session id, 49 composed timestamps in the future.
-// Each of those is a line this module either writes from a fact or refuses.
+// compacted: merged rows carried forward for a day, six launches recorded with no session id,
+// 49 composed timestamps in the future. Each of those is a line this module either writes
+// from a fact or refuses.
 
+import { goLine, type Pointer } from './go.ts';
 import { normRow } from './page.ts';
 import type { Launch, PrFact } from './plan.ts';
 
-// 150K, not 400K: every wake re-reads the whole context, and a check-in often lands past
-// the cache window, so the late wakes cost the most. The status updates are the memory, so
-// an earlier hand-off loses nothing (PM, 2026-10-08).
-export const HANDOFF_TOKENS = 150_000;
+// 400K, as it was until 2026-10-08 (CUL-3367 R2, the PM's yes on its merge). At 150K the
+// check ran first and refused a typed go (2026-12-24), and it saved nothing: a fresh
+// dispatcher held 279K before its first brief. The platform shortens a session the PM opened
+// at about 367K, so this mostly serves one another session opened (left alone to about 784K).
+export const HANDOFF_TOKENS = 400_000;
 
 export type LaunchLine = { row: string; issue?: string; session?: string; branch?: string; at?: string; how?: string; raw: string };
 
@@ -35,7 +37,7 @@ export function parseLaunchLines(text: string): LaunchLine[] {
       session: /\bsession (session_\w+)/.exec(rest)?.[1],
       branch: /\bbranch (claude\/\S+?)(?=\s|$| ·)/.exec(rest)?.[1],
       at: rest.match(ISO)?.[0],
-      how: /\b(picked|queued|auto|adhoc)\s*$/.exec(rest)?.[1],
+      how: /\b(picked|queued|auto|adhoc|go)\s*$/.exec(rest)?.[1],
       raw,
     });
   }
@@ -63,42 +65,31 @@ export function checkInFrom(triggers: Trigger[], alias: string, now: string): st
   return t[0];
 }
 
+// A project's updates by their first line: a run's, and a pause's (`/dispatch pause`, posted by
+// whichever session the PM typed it in). A pause that names no time reads as now: loud.
+export const runUpdates = (updates: string[]) => updates.filter((u) => /^\*\*\/dispatch run\*\*/.test(u.trim()));
+export function pausePosted(updates: string[], now: string): string | undefined {
+  const at = updates.filter((u) => /^\*\*\/dispatch pause\*\*/.test(u.trim())).map((u) => u.trim().split('\n')[0].match(ISO)?.[0] ?? now);
+  return at.sort((x, y) => new Date(y).getTime() - new Date(x).getTime())[0];
+}
+
 export type Closing = {
   dispatcher: string;
   teach?: string; // a row id, or none
   checkIn?: string; // from checkInFrom
-  auto: string[]; // confirmed rows, merged ones already dropped
+  go?: Pointer; // the PM's one go, as go.ts proved it; none until it has
   queued: string[];
   successor?: string; // hand-off: the fresh dispatcher's session id
-  proofs?: AutoProof[]; // one per `auto` row: the PM's typed auto that confirmed it (CUL-2916, CUL-2927)
 };
 
-// The proof that an `Auto:` row is the PM's word (CUL-2916). Every session writes to Linear
-// as the PM's account, so the `Auto:` line alone proves nothing; the transcript platform
-// stamps each user turn with where it came from, and no session can write that stamp. So
-// each confirmed row names the turn the PM typed (`get_event` reads it back), and the fresh
-// dispatcher checks the stamp before it launches the row unattended.
-//   Auto proof: PR-01 · session_01Ab · event 0f8e…-…; PR-02 · session_01Ab · event …
-export type AutoProof = { row: string; session: string; event: string };
-const PROOF = /\bPR-(\d{2}[a-z]?) · (session_\w+) · event ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/g;
-export function parseAutoProof(line?: string): AutoProof[] {
-  if (!line) return [];
-  return [...line.matchAll(PROOF)].map((m) => ({ row: normRow(m[1]), session: m[2], event: m[3] }));
-}
-export function autoProofLine(proofs: AutoProof[]): string {
-  return `Auto proof: ${proofs.length ? proofs.map((p) => `PR-${p.row} · ${p.session} · event ${p.event}`).join('; ') : 'none'}`;
-}
-
 export function closingLines(c: Closing): string[] {
-  const rows = (xs: string[]) => (xs.length ? xs.map((r) => `PR-${r}`).join(', ') : 'none');
   return [
     `Dispatcher: ${c.dispatcher}`,
     ...(c.successor ? [`Successor: ${c.successor}`] : []),
     `Teach: ${c.teach ? `PR-${c.teach}` : 'none'}`,
     `Check-in: ${c.checkIn ?? 'none'}`,
-    `Auto: ${rows(c.auto)}`,
-    autoProofLine((c.proofs ?? []).filter((p) => c.auto.includes(p.row))),
-    `Queued: ${rows(c.queued)}`,
+    goLine(c.go),
+    `Queued: ${c.queued.length ? c.queued.map((r) => `PR-${r}`).join(', ') : 'none'}`,
   ];
 }
 
@@ -108,7 +99,8 @@ export function launchLine(l: Launch): string {
 }
 
 // Scope item 3: the update is refused, whole, when any of these fails.
-export function validateStatusUpdate(text: string, facts: { now: string; mergedRows: Set<string> }): string[] {
+// `go`: the pointer this run proved. An update may carry that one or none, never another.
+export function validateStatusUpdate(text: string, facts: { now: string; mergedRows: Set<string>; go?: Pointer }): string[] {
   const errors: string[] = [];
   if (!/^\*\*\/dispatch run\*\*/.test(text.trim())) errors.push('the first line is not **/dispatch run**');
   for (const l of parseLaunchLines(text)) {
@@ -122,13 +114,11 @@ export function validateStatusUpdate(text: string, facts: { now: string; mergedR
     for (const t of line.match(ISO) ?? [])
       if (new Date(t).getTime() > now + 60_000) errors.push(`${t} is ahead of the clock (${facts.now})`);
   }
-  for (const key of ['Dispatcher', 'Teach', 'Check-in', 'Auto', 'Queued'])
+  for (const key of ['Dispatcher', 'Teach', 'Check-in', 'Go', 'Queued'])
     if (closingLine(text, key) === undefined) errors.push(`no ${key}: line`);
-  for (const r of rowsOf(closingLine(text, 'Auto'))) if (facts.mergedRows.has(r)) errors.push(`Auto: names PR-${r}, which has merged`);
+  const go = closingLine(text, 'Go');
+  if (go !== undefined && `Go: ${go}` !== goLine(facts.go)) errors.push(`Go: is not the line plan printed ("${goLine(facts.go)}")`);
   for (const r of rowsOf(closingLine(text, 'Queued'))) if (facts.mergedRows.has(r)) errors.push(`Queued: names PR-${r}, which has merged`);
-  const proven = new Set(parseAutoProof(closingLine(text, 'Auto proof')).map((p) => p.row));
-  for (const r of rowsOf(closingLine(text, 'Auto')))
-    if (!proven.has(r)) errors.push(`Auto: names PR-${r} with no Auto proof: entry (the PM's typed auto that confirmed it, CUL-2916): drop it until the PM types auto <row>`);
   const checkIn = closingLine(text, 'Check-in');
   if (checkIn && !/^none\b/i.test(checkIn) && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$/.test(checkIn))
     errors.push(`Check-in: is neither a UTC time nor none: "${checkIn}"`);
@@ -171,10 +161,6 @@ export function memoryCheck(input: MemoryInput): string[] {
       out.push(`PR-${l.row}'s branch ${l.branch} is not on the remote, ${Math.floor((new Date(input.now).getTime() - new Date(l.at).getTime()) / 3600_000)}h after its launch`);
   }
   const newest = input.updates[0] ?? '';
-  for (const r of rowsOf(closingLine(newest, 'Auto'))) {
-    const n = input.mergedRows.get(r);
-    if (n) out.push(`Auto: still names PR-${r}, merged as #${n}`);
-  }
   for (const r of rowsOf(closingLine(newest, 'Queued'))) {
     const n = input.mergedRows.get(r);
     if (n) out.push(`Queued: still names PR-${r}, merged as #${n}`);
@@ -185,27 +171,20 @@ export function memoryCheck(input: MemoryInput): string[] {
   return out;
 }
 
-// Scope item 5: the hand-off is due when the dispatcher's context passes ~150K tokens.
-export function handoffDue(contextTokens: number): boolean {
-  return contextTokens >= HANDOFF_TOKENS;
-}
-
-// D9 (CUL-2869): the limit was a sentence, and dispatchers ran at 587K and 707K tokens
-// against it. So the script refuses every run past it and prints the hand-off as the only
-// thing left to do. `contextTokens` is required: a fact the session may leave out is a
-// check it may skip. The closing lines are this run's, so the successor's memory is current.
-export function handoffRefusal(contextTokens: number | undefined, project: string, alias: string, closing: Closing): string | undefined {
-  if (typeof contextTokens !== 'number' || !Number.isFinite(contextTokens))
-    return 'REFUSED: no contextTokens fact. Read this session\'s context_usage with get_session (no id) into the facts file.';
-  if (!handoffDue(contextTokens)) return undefined;
+// Scope item 5: a session past HANDOFF_TOKENS finishes this run, then hands over. Nothing
+// here refuses (R2): the lines are printed last, after everything the run is for, and a size
+// that could not be read says so and stops nothing.
+export function handoffLines(tokens: number | undefined, project: string, alias: string, closing: Closing): string[] {
+  if (typeof tokens !== 'number' || !Number.isFinite(tokens)) return ['Size: not read, and it holds nothing.'];
+  if (tokens < HANDOFF_TOKENS) return [];
   return [
-    `REFUSED: this session holds ${contextTokens} tokens, past HANDOFF_TOKENS (${HANDOFF_TOKENS}). Hand off now (dispatch.md step 9.7), and do nothing else:`,
+    `Hand over after this run: this session holds ${tokens} tokens, past ${HANDOFF_TOKENS}. Finish everything above first, launches and the status update included. Then:`,
     `  1. create_session in this session's environment, prompt \`/dispatch ${project}\`.`,
     '  2. Post one **/dispatch run** status update ending in these lines, the new id filled in (check-update first):',
     ...closingLines({ ...closing, successor: '<the new session id>' }).map((l) => `       ${l}`),
     `  3. Delete this session's \`/dispatch progress · ${alias}\` trigger; the successor arms its own.`,
-    '  4. Stop: no launch, Board or note from here. Step 0 forwards every later wake to the successor.',
-  ].join('\n');
+    '  4. Stop. Step 0 forwards every later wake to the successor.',
+  ];
 }
 
 // An issue id in a PR's title or body closes that issue when the PR merges (CLAUDE.md,

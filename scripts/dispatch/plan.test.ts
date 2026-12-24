@@ -4,9 +4,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import type { Go } from './go.ts';
 import { parsePage } from './page.ts';
 import * as F from './fixtures/facts-2026-10-05.ts';
-import { PARKED_UNTIL_TRACK, autoEligible, bringsDecision, gateOf, pathsIn, planDispatch, planVerdict, queueCount, type PlanInput, type QueueItem } from './plan.ts';
+import { PARKED_UNTIL_TRACK, gateOf, pathsIn, planDispatch, planVerdict, queueCount, type PlanInput, type QueueItem } from './plan.ts';
 import { WAITING_ON_PM } from './sort.ts';
 
 const AT_2110 = '2026-10-05T21:10:19Z';
@@ -131,8 +132,6 @@ describe('the gate predicate reads the kept list (CUL-2886) and stops only on a 
     expect(rls).toMatchObject({ line: 'routine', planGated: [], kept: 'stakes', keptReasons: ['stakes: privacy, RLS, Storage, deletion, export or share links'] });
     const clinical = gateOf({ what: 'x', note: '`scripts/dispatch/plan.ts`', migration: false }, { labels: ['Gate: clinical'] });
     expect(clinical).toMatchObject({ line: 'routine', kept: 'stakes' });
-    // A12, CUL-2997: kept is reported, never a reason to keep a row from auto.
-    expect(autoEligible(clinical)).toBe(true);
     expect(gateOf({ what: 'x', note: 'the Tier-2 edits in `scripts/dispatch/plan.ts`', migration: false })).toMatchObject({ line: 'routine', kept: 'scope' });
     expect(gateOf({ what: 'The board keeps a stale row', note: '`scripts/dispatch/board.ts`.', migration: false })).toMatchObject({ line: 'routine', planGated: [] });
   });
@@ -174,11 +173,10 @@ describe('the gate predicate reads the kept list (CUL-2886) and stops only on a 
     ['plain additive words', 'Migration `supabase/migrations/105_add_food_note.sql` adds a nullable column, and `scripts/dispatch/plan.ts` reads it.'],
     ['a clinical-sounding column', 'Migration `supabase/migrations/105_add_wellness_score.sql` adds a nullable column.'],
     ['an unnamed migration', ''],
-  ])('a migration row with %s is plan-gated, never routine or auto', (_k, note) => {
+  ])('a migration row with %s is plan-gated, never routine', (_k, note) => {
     const g = gateOf({ what: 'x', note, migration: true });
     expect(g.line).toBe('plan');
     expect(g.planGated[0]).toBe('migration');
-    expect(autoEligible(g)).toBe(false);
   });
 
   it('keeps money, App Store and the irreversible, which the old predicate missed', () => {
@@ -190,11 +188,24 @@ describe('the gate predicate reads the kept list (CUL-2886) and stops only on a 
   it('a taste call is reported on a BUILD row; a DISCOVERY row is the thing the PM reacts to', () => {
     expect(gateOf({ what: 'a new layout for the header', note: '`lib/haptics.ts`', migration: false })).toMatchObject({ line: 'routine', kept: 'taste' });
     const mock = gateOf({ what: 'a mock round for the header', note: '`docs/home-mockups.html`', migration: false });
-    expect(mock).toMatchObject({ mode: 'DISCOVERY', planGated: [], kept: 'taste' });
-    expect(autoEligible(mock)).toBe(false);
+    expect(mock).toMatchObject({ mode: 'DISCOVERY', modeGuessed: false, planGated: [], kept: 'taste' });
   });
 
-  // CUL-2997 adversarial pass 2: `kept` held these from auto; the gate holds them itself now.
+  // A mode read off one word in the note or the lane is a guess; a declared one, or a title that
+  // names the work, is not (54 of 552 real rows cite a spec and build, 2026-12-24).
+  it.each([
+    ['a note that cites a spec', { what: 'The day', note: 'Per spec §3, `lib/day.ts`.' }, 'DISCOVERY', true],
+    ['the same, declared', { what: 'The day', note: 'Per spec §3, `lib/day.ts`. Mode: BUILD.' }, 'BUILD', false],
+    ['a title that names the work', { what: 'The requirements spec', note: 'Per spec §3.' }, 'DISCOVERY', false],
+    ['a lane alone that names it', { what: 'The day', note: 'Per the round.', lane: 'mock' }, 'DISCOVERY', true],
+    ['a title and a lane that name it', { what: 'The mock round', note: 'Per the round.', lane: 'mock' }, 'DISCOVERY', false],
+    ['both declared', { what: 'The day', note: 'Mode: BUILD. Mode: DISCOVERY.' }, 'DISCOVERY', true],
+    ['no mode word at all', { what: 'The day', note: '`lib/day.ts`.' }, 'BUILD', false],
+  ])('%s', (_k, row, mode, modeGuessed) => {
+    expect(gateOf({ ...row, migration: false })).toMatchObject({ mode, modeGuessed });
+  });
+
+  // CUL-2997 adversarial pass 2: worded as schema work with no migration file, each is one.
   it.each([
     ['create a table', 'Create a visit_notes table for the notes; `lib/visitNotes.ts` reads it.'],
     ['create an index', 'Create an index on entries (pet_id, logged_at); `lib/timeline.ts`.'],
@@ -208,11 +219,10 @@ describe('the gate predicate reads the kept list (CUL-2886) and stops only on a 
     ['the verb migrate', 'Migrate pets to per-household ownership; `lib/pets.ts`.'],
     ['a grant', 'Grant select on visit_notes to authenticated; `lib/visitNotes.ts`.'],
     ['a SQL file outside migrations', 'Run `scripts/sql/fix_visit_dates.sql` once; `lib/visits.ts`.'],
-  ])('schema work worded as %s is a migration: plan-gated, never auto', (_k, note) => {
+  ])('schema work worded as %s is a migration, so it stops at its plan', (_k, note) => {
     const g = gateOf({ what: 'x', note, migration: false });
     expect(g.migration).toBe(true);
     expect(g.line).toBe('plan');
-    expect(autoEligible(g)).toBe(false);
   });
 
   it('a schema or database lane is a migration; rls-privacy-reviewer alone is not', () => {
@@ -221,50 +231,63 @@ describe('the gate predicate reads the kept list (CUL-2886) and stops only on a 
     expect(gateOf({ what: 'x', note: 'plan-gated: `rls-privacy-reviewer`. `lib/visits.ts`.', migration: false }).migration).toBe(false);
   });
 
+  // What the PM's one go does not cover without a word (R6). Each stops its row at its plan.
   it.each([
-    ['release to production', 'Release to production after review; `lib/a.ts`.'],
-    ['db push', 'Run supabase db push; `lib/a.ts`.'],
-    ['the SQL editor', 'Run the cleanup SQL in the Supabase SQL editor; `lib/a.ts`.'],
-    ['the SQL editor alone', 'Paste the fix into the Supabase SQL editor; `lib/a.ts`.'],
-    ['a key rotation', 'Rotate the anon key; `lib/a.ts`.'],
-    ['a production hard delete', 'Hard-delete orphan entries in the production database; `lib/a.ts`.'],
-  ])('a row that names %s is privileged, never auto', (_k, note) => {
+    ['release to production', 'Release to production after review; `lib/a.ts`.', 'a production write'],
+    ['db push', 'Run supabase db push; `lib/a.ts`.', 'a production write'],
+    ['the SQL editor', 'Run the cleanup SQL in the Supabase SQL editor; `lib/a.ts`.', 'a production write'],
+    ['the SQL editor alone', 'Paste the fix into the Supabase SQL editor; `lib/a.ts`.', 'a production write'],
+    ['a key rotation', 'Rotate the anon key; `lib/a.ts`.', 'a step nothing can undo'],
+    ['a production hard delete', 'Hard-delete orphan entries in the production database; `lib/a.ts`.', 'a step nothing can undo'],
+    ['a purge', 'Purge the drafts older than a day; `lib/a.ts`.', 'a step nothing can undo'],
+    ['a backfill of what is there', 'Backfill every old row; `lib/a.ts`.', 'a step nothing can undo'],
+    ['a server secret', 'Reads the WEATHER_KEY secret; `lib/a.ts`.', 'a server secret'],
+    ['an API key', 'Moves the API key to the server; `lib/a.ts`.', 'a server secret'],
+    ['a share link', 'The share link opens the page; `lib/a.ts`.', 'sharing'],
+    ['a signed URL', 'Returns a signed URL; `lib/a.ts`.', 'sharing'],
+    ['sending a record out', 'Shares the visit with the clinic; `lib/a.ts`.', 'sharing'],
+    ['the PM in the session', 'Interactive with the PM; `lib/a.ts`.', 'you in the session'],
+    ['an older page\'s own word', 'Never auto; `lib/a.ts`.', 'you in the session'],
+  ])('a row that names %s stops at its plan', (_k, note, why) => {
     const g = gateOf({ what: 'x', note, migration: false });
-    expect(g.privileged.length).toBeGreaterThan(0);
-    expect(autoEligible(g)).toBe(false);
+    expect(g.line).toBe('plan');
+    expect(g.planGated).toContain(why);
   });
 
-  it('the label Gate: deploy is privileged, never auto', () => {
-    const g = gateOf({ what: 'x', note: '`lib/a.ts`.', migration: false }, { labels: ['Gate: deploy'] });
-    expect(g.privileged).toEqual(['kept: stakes: a production write (label Gate: deploy)']);
-    expect(autoEligible(g)).toBe(false);
+  it('the words that raise the flag are printed, the SQL editor among them', () => {
+    expect(gateOf({ what: 'x', note: 'Paste the fix into the Supabase SQL editor; `lib/a.ts`.', migration: false }).privileged).toEqual(['sql editor']);
   });
 
-  it('auto-eligible when BUILD, privilege-free and no migration, kept or not (CUL-2997)', () => {
-    expect(autoEligible(gateOf({ what: 'The board keeps a stale row', note: '`scripts/dispatch/board.ts`.', migration: false }))).toBe(true);
-    // Kept rows, each its own reason: intake, clinical server code, an unread surface, clinical copy, privacy.
+  // The old word scan held 87 of 552 real rows on words like these (measured 2026-12-24).
+  it.each([
+    ['a shared helper', 'A shared helper under `lib/`.', ['shared']],
+    ['a merge', 'merging redeploys `generate-report`.', ['merging', 'redeploys']],
+    ['a design token', 'Theme tokens only; `lib/a.ts`.', ['tokens']],
+    ['a wiped local cache', 'A local wipe on sign out; `lib/a.ts`.', []],
+    ['a secret it does not need', 'Needs no secret; `lib/a.ts`.', ['secret']],
+    ['a link to a page about sharing', 'Follows [the round](https://x.y/share-links); `lib/a.ts`.', []],
+  ])('%s holds nothing, and its words are printed', (_k, note, words) => {
+    expect(gateOf({ what: 'x', note, migration: false })).toMatchObject({ line: 'routine', planGated: [], privileged: words });
+  });
+
+  it('the label Gate: deploy stops its row at its plan; the other gate labels do not', () => {
+    const labelled = (label: string) => gateOf({ what: 'x', note: '`lib/a.ts`.', migration: false }, { labels: [label] });
+    expect(labelled('Gate: deploy')).toMatchObject({ kept: 'stakes', line: 'plan', planGated: ['a production write'] });
+    for (const l of ['Gate: clinical', 'Gate: privacy', 'Gate: device', 'Live harm']) expect(labelled(l)).toMatchObject({ line: 'routine', planGated: [] });
+  });
+
+  it('a kept row is routine, whatever kept it (CUL-2997)', () => {
+    // Intake, clinical server code, an unread surface, clinical copy, privacy.
     for (const [what, note] of [
       ['A refused meal keeps counting', '`lib/utils.ts`.'],
       ['Stop the extra line', 'edit supabase/functions/_shared/incident-tier.ts'],
       ['The board keeps a stale row', ''],
       ['x', 'tighten the clinical copy.'],
       ['x', 'rls-privacy-reviewer, in `lib/vetVisits.ts`.'],
-    ]) {
-      const g = gateOf({ what, note, migration: false });
-      expect(g.kept).toBe('stakes');
-      expect(autoEligible(g)).toBe(true);
-    }
+    ])
+      expect(gateOf({ what, note, migration: false })).toMatchObject({ kept: 'stakes', line: 'routine' });
     expect(pathsIn('edit `lib/freeFedIntake.ts`, then supabase/functions/_shared/ and app.json.')).toEqual(['lib/freeFedIntake.ts', 'supabase/functions/_shared/', 'app.json']);
-    // What still keeps a row from auto: a migration, a privileged verb, a DISCOVERY row.
-    expect(autoEligible(gateOf({ what: 'x', note: '`lib/vetVisits.ts`.', migration: true }))).toBe(false);
-    expect(autoEligible(gateOf({ what: 'x', note: 'merging redeploys `generate-report`.', migration: false }))).toBe(false);
-    expect(autoEligible(gateOf({ what: 'a mock round', note: '', migration: false }))).toBe(false);
   });
-});
-
-it('drops merged rows from Auto (Out of beta carried five merged ones)', () => {
-  const p = planDispatch({ ...enginesAt2110(), now: '2026-10-05T12:35:00Z', project: F.OUT_OF_BETA, others: [], previousAuto: ['27b', '27c', '28', '39b', '39c'] });
-  expect(p.autoRows).toEqual([]);
 });
 
 it('a first dispatch has one slot, whatever the arithmetic', () => {
@@ -272,6 +295,176 @@ it('a first dispatch has one slot, whatever the arithmetic', () => {
   expect(p.slots).toBe(1);
   // One slot, and 23a takes it.
   expect(p.proposal).toEqual(['23a']);
+});
+
+// One go per project (CUL-3367 R6): the PM's go starts every ready row on the list it
+// answered. go.ts proves the go; here it is a fact.
+describe('the rows the go starts', () => {
+  const NOTE = 'Done when: it prints. Verify with: the suite.';
+  const row = (id: string, after = '—', issue = `CUL-${Number(id.slice(0, 2))}`) => `| ${id} | ${issue} | Row ${id} | ${after} | A |`;
+  const page = (rows: string[], notes: Record<string, string> = {}, extra = '') => ({
+    name: 'Tiny: a test page',
+    description: [
+      '| PR | Issue(s) | What it is | After | Lane |',
+      '| -- | -- | -- | -- | -- |',
+      ...rows,
+      '',
+      ...rows.map((r) => r.slice(2, 5).replace(' ', '')).flatMap((id) => [`**PR-${id}:** \`scripts/x${id}.ts\`. ${notes[id] ?? NOTE}`, '']),
+      extra,
+      `Done means (rows): ${rows.map((r) => r.slice(2, 5).replace(' ', '')).filter((id) => id !== '09').join(', ')}`,
+      '',
+    ].join('\n'),
+  });
+  const SESSION = 'session_01Dispatcher';
+  const go = (ids: string[], over: Partial<Go> = {}): Go => ({ session: SESSION, offer: 'o', go: 'g', at: '2026-10-05T20:00:00Z', rows: ids.map((id) => ({ row: id, what: `Row ${id}` })), except: [], ...over });
+  const run = (project: ReturnType<typeof page>, over: Partial<PlanInput> = {}) => {
+    const issues: PlanInput['issues'] = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`CUL-${i + 1}`, { id: `CUL-${i + 1}`, state: 'Todo', labels: [] }]));
+    return planDispatch({ now: AT_2110, project, prs: [], issues, claims: [], sessions: {}, launches: [], mainMigrations: [], ...over });
+  };
+  const pr = (id: string, state: 'open' | 'merged') => ({ number: 500 + Number(id), title: `Tiny PR-${id}: x`, state, headRef: `claude/tiny-pr${id}-10052000`, createdAt: '2026-10-05T20:10:00Z', lastCommitAt: AT_2110 });
+  const three = page([row('01'), row('02', 'PR-01'), row('03')]);
+
+  it('with no go nothing starts by itself, and with one every ready row does', () => {
+    expect(run(three)).toMatchObject({ launch: [], proposal: ['01', '03'], goHeld: [] });
+    expect(run(three, { go: go(['01', '02', '03']) })).toMatchObject({ launch: ['01', '03'], proposal: [], goHeld: [] });
+  });
+
+  it('the next row starts when what it waits on has merged, with no second word', () => {
+    expect(run(three, { go: go(['01', '02', '03']), prs: [pr('01', 'merged'), pr('03', 'open')] }).launch).toEqual(['02']);
+  });
+
+  it('a go lifts the first run\'s one slot', () => {
+    const first = { ...page([row('01'), row('03')]), firstDispatch: true };
+    expect(run(first).slots).toBe(1);
+    expect(run(first, { go: go(['01', '03']) }).launch).toEqual(['01', '03']);
+  });
+
+  it('never starts past the slots', () => {
+    const p = run(three, { go: go(['01', '02', '03']), cap: 1 });
+    expect(p.launch).toEqual(['01']);
+    expect(p.overCap).toEqual(['03']);
+  });
+
+  it.each<[string, Partial<PlanInput>, 'you' | 'dispatch' | 'out', RegExp]>([
+    ['a row that was not on the list', { go: go(['01']) }, 'you', /not on the list your go answered/],
+    ['a row the PM left out', { go: go(['01', '03'], { except: ['03'] }) }, 'out', /you left it out/],
+    ['a row whose title changed', { go: go(['01', '03'], { rows: [{ row: '01', what: 'Row 01' }, { row: '03', what: 'Something else' }] }) }, 'you', /its title changed/],
+    ['an issue that was not read', { go: go(['01', '03']), issues: { 'CUL-1': { id: 'CUL-1', state: 'Todo' } } }, 'dispatch', /CUL-3 was not read/],
+    ['an issue that is closed', { go: go(['01', '03']), issues: { 'CUL-1': { id: 'CUL-1', state: 'Todo' }, 'CUL-3': { id: 'CUL-3', state: 'Done' } } }, 'dispatch', /CUL-3 is Done/],
+    ['an issue that waits for the PM', { go: go(['01', '03']), issues: { 'CUL-1': { id: 'CUL-1', state: 'Todo' }, 'CUL-3': { id: 'CUL-3', state: 'Todo', labels: [WAITING_ON_PM] } } }, 'you', /CUL-3 waits for your answer/],
+  ])('%s does not start', (_k, over, by, why) => {
+    const p = run(three, over);
+    expect(p.launch).toEqual(['01']);
+    expect(p.goHeld).toEqual([{ row: '03', by, why: expect.stringMatching(why) }]);
+    // What needs a word is offered as a pick; what does not is never asked for.
+    expect(p.proposal).toEqual(by === 'you' ? ['03'] : []);
+    expect(p.verdicts.find((v) => v.row === '03')!.ready).toBe(true);
+  });
+
+  it('a row with a gap in its note waits for dispatch, not for the PM', () => {
+    const p = run(page([row('01'), row('03')], { '03': 'Per spec §2.' }), { go: go(['01', '03']) });
+    expect(p.launch).toEqual(['01']);
+    expect(p.goHeld).toEqual([{ row: '03', by: 'dispatch', why: expect.stringMatching(/no `Done when` line.*no verify line.*its mode is a guess/) }]);
+    expect(p.proposal).toEqual([]);
+  });
+
+  it('a row off the Done means path is never on a go, even one that lists it', () => {
+    const p = run(page([row('01'), row('09')]), { go: go(['01', '09']) });
+    expect(p.launch).toEqual(['01']);
+    expect(p.goHeld).toEqual([{ row: '09', by: 'you', why: 'it is off the Done means path' }]);
+  });
+
+  it('two rows sharing a file never start in the same run', () => {
+    const both = page([row('01'), row('03')], { '01': `${NOTE} Hotspot: \`scripts/shared.ts\`.`, '03': `${NOTE} Hotspot: \`scripts/shared.ts\`.` });
+    const p = run(both, { go: go(['01', '03']) });
+    expect(p.launch).toEqual(['01']);
+    expect(p.verdicts.find((v) => v.row === '03')!.reasons).toEqual(['hotspot scripts/shared.ts goes to PR-01, which starts first']);
+    // A folder holds what is inside it, either way round.
+    const folder = page([row('01'), row('03')], { '01': `${NOTE} Hotspot: \`scripts/shared/\`.`, '03': `${NOTE} Hotspot: \`scripts/shared/a.ts\`.` });
+    expect(run(folder, { go: go(['01', '03']) }).launch).toEqual(['01']);
+  });
+
+  it('nor two rows the page runs one at a time', () => {
+    const p = run(page([row('01'), row('03')], {}, '### Never at the same time\n\n* PR-01 and PR-03, one at a time.\n\n## Rest\n'), { go: go(['01', '03']) });
+    expect(p.launch).toEqual(['01']);
+    expect(p.verdicts.find((v) => v.row === '03')!.reasons).toEqual(['one at a time with PR-01, which starts first']);
+  });
+
+  // The sub-limits still hold, and the rows starting in this run count against them.
+  const five = ['01', '03', '04', '05', '06'];
+  it('no more than three rows that will stop for the PM start in one run', () => {
+    const p = run(page(five.map((id) => row(id)), Object.fromEntries(five.map((id) => [id, `Fork: one table or two? ${NOTE}`]))), { go: go(five) });
+    expect(p.launch).toEqual(['01', '03', '04']);
+    expect(p.verdicts.find((v) => v.row === '05')!.reasons).toEqual(['waiting on the PM: 3 of 3']);
+  });
+
+  it('nor more than three that write production', () => {
+    const p = run(page(five.map((id) => row(id)), Object.fromEntries(five.map((id) => [id, `Edits \`supabase/functions/f${id}/index.ts\`. ${NOTE}`]))), { go: go(five) });
+    expect(p.launch).toEqual(['01', '03', '04']);
+    expect(p.verdicts.find((v) => v.row === '05')!.reasons).toEqual(['writes production: 3 of 3']);
+  });
+
+  it('a draft pull request waits on nobody', () => {
+    const waiting = (draft?: boolean) => run(three, { prs: [{ ...pr('01', 'open'), draft }] }).subLimits.waitingOnPm;
+    expect([waiting(true), waiting(false), waiting()]).toEqual([0, 1, 1]);
+  });
+
+  it('the rows the go covers take the slots before a row that needs a word', () => {
+    const p = run(page([row('01'), row('03'), row('04')]), { go: go(['03', '04']), cap: 2 });
+    expect([p.launch, p.proposal, p.overCap]).toEqual([['03', '04'], [], ['01']]);
+  });
+
+  it('a row that names no issue never starts', () => {
+    const p = run(page([row('01'), row('03', '—', '—')]), { go: go(['01', '03']) });
+    expect(p.launch).toEqual(['01']);
+    expect(p.goHeld).toEqual([{ row: '03', by: 'dispatch', why: 'it names no issue' }]);
+  });
+
+  it('two database changes never start in the same run', () => {
+    const p = run(page([row('01'), row('03')], { '01': `Migration \`supabase/migrations/200_a.sql\`. ${NOTE}`, '03': `Migration \`supabase/migrations/201_b.sql\`. ${NOTE}` }), { go: go(['01', '03']) });
+    expect(p.launch).toEqual(['01']);
+    expect(p.verdicts.find((v) => v.row === '03')!.reasons).toEqual(['migrations: 1 of 1']);
+  });
+
+  describe('a row started before', () => {
+    const started = (bucket: 'failed' | 'completed', wakes: PlanInput['wakes'] = [], n = 1): Partial<PlanInput> => ({
+      go: go(['01', '03']),
+      launches: Array.from({ length: n }, (_, i) => ({ project: 'Tiny', row: '01', issue: 'CUL-1', session: `s${i}`, branch: `claude/tiny-pr01-1005200${i}`, at: `2026-10-05T20:0${i + 1}:00Z`, how: 'go' as const })),
+      sessions: Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${i}`, bucket])),
+      wakes,
+    });
+    it('starts again once when its session crashed', () => {
+      expect(run(three, started('failed')).launch).toEqual(['01', '03']);
+      const twice = run(three, started('failed', [], 2));
+      expect(twice.launch).toEqual(['03']);
+      expect(twice.goHeld).toEqual([{ row: '01', by: 'you', why: 'its session crashed 2 times under this go' }]);
+      expect(twice.proposal).toEqual(['01']);
+    });
+    it('is the PM\'s to read when it ended saying nothing, or stopped with a reason', () => {
+      expect(run(three, started('completed')).goHeld[0]).toMatchObject({ row: '01', by: 'you', why: expect.stringMatching(/ended with no PR and no word/) });
+      expect(run(three, started('completed', [{ session: 's0', kind: 'done', at: AT_2110 }])).goHeld[0]).toMatchObject({ row: '01', by: 'you', why: expect.stringMatching(/reported and opened no PR/) });
+    });
+    // A child that posts its plan and ends its turn may read `completed`. The PM's answer goes
+    // there, so the row is that session's: never started again, never offered as a new pick.
+    it('stays with the session that stopped to ask, however the list reads it', () => {
+      for (const bucket of ['blocked', 'review_ready', 'completed', 'failed'] as const) {
+        const p = run(three, started(bucket as 'failed', [{ session: 's0', kind: 'done', at: '2026-10-05T20:02:00Z' }, { session: 's0', kind: 'stopped', at: AT_2110 }]));
+        expect(p.verdicts.find((v) => v.row === '01')!.reasons).toEqual(['waiting for your answer in its session (s0, since 2026-10-05T20:01:00Z)']);
+        expect([p.launch, p.goHeld, p.proposal]).toEqual([['03'], [], []]);
+        // It holds its slot, and counts as one waiting on the PM.
+        expect(p.arithmetic).toBe('6 − PR-01 = 5');
+        expect(p.subLimits.waitingOnPm).toBe(1);
+        // And the files its note names: the next row that edits them waits.
+        const both = page([row('01'), row('03')], { '01': `${NOTE} Hotspot: \`scripts/shared.ts\`.`, '03': `${NOTE} Hotspot: \`scripts/shared.ts\`.` });
+        const held = run(both, started(bucket as 'failed', [{ session: 's0', kind: 'stopped', at: AT_2110 }]));
+        expect(held.launch).toEqual([]);
+        expect(held.verdicts.find((v) => v.row === '03')!.reasons).toEqual(['hotspot scripts/shared.ts is held by PR-01']);
+      }
+      // Its newest word decides: one that answered since and then ended is not waiting.
+      const since = run(three, started('completed', [{ session: 's0', kind: 'stopped', at: '2026-10-05T20:02:00Z' }, { session: 's0', kind: 'done', at: AT_2110 }]));
+      expect(since.verdicts.find((v) => v.row === '01')!.state.kind).toBe('none');
+    });
+  });
 });
 
 describe('found by review (each red before its fix)', () => {
@@ -326,64 +519,20 @@ describe('found by review (each red before its fix)', () => {
   });
 });
 
-// D4 of CUL-2854 (CUL-2877): the cap counts what the PM can act on, and dispatch stops
-// starting new decisions while the queue is over it.
+// D4 of CUL-2854 (CUL-2877): the cap counts what the PM can act on. Since R6 it is a line on a
+// new project's offer (preflight.test.ts) and holds no row.
 describe('the PM queue cap (D4)', () => {
-  const page = {
-    name: 'Tiny: a test page',
-    description: [
-      '| PR | Issue(s) | What it is | After | Lane |',
-      '| -- | -- | -- | -- | -- |',
-      '| 01 | CUL-1 | The board keeps a stale row in `scripts/dispatch/board.ts` | — | A |',
-      '| 02 | CUL-2 | A spec for the stall check in `scripts/dispatch/stall.ts` | — | B |',
-      '| 03 | CUL-3 | Migration: a paywall column for Ask in `lib/ask.ts` | — | C |',
-      '| 04 | CUL-4 | The status lines in `scripts/dispatch/status.ts` | — | D |',
-      '| 05 | CUL-5 | The page parse, the ruling it needs, in `scripts/dispatch/page.ts` | — | E |',
-      '',
-      '## End',
-      '',
-    ].join('\n'),
-  };
   const item = (n: number, labels: string[] = [WAITING_ON_PM], projectStarted?: boolean): QueueItem => ({ id: `CUL-${900 + n}`, labels, projectStarted });
   const queueOf = (n: number, extra: QueueItem[] = []) => [...Array.from({ length: n }, (_, i) => item(i)), ...extra];
-  const at = (pmQueue?: QueueItem[], issues: PlanInput['issues'] = {}) =>
-    planDispatch({ now: AT_2110, project: page, prs: [], issues, claims: [], sessions: {}, launches: [], mainMigrations: [], pmQueue });
-  const held = (p: ReturnType<typeof at>) => p.queueHeld.map((h) => h.row);
 
-  it('under the cap proposes every ready row, whatever it brings', () => {
-    const p = at(queueOf(29));
-    expect(p.queue).toEqual({ actionable: 29, parked: 0, cap: 30, over: false });
-    expect(p.queueHeld).toEqual([]);
-    expect(p.proposal).toEqual(['01', '02', '03', '04', '05']);
-  });
-
-  it('at the cap is not over it', () => {
-    const p = at(queueOf(30));
-    expect(p.queue!.over).toBe(false);
-    expect(p.queueHeld).toEqual([]);
-  });
-
-  it('over the cap proposes only rows that bring no new decision, and says why the rest wait', () => {
-    const p = at(queueOf(31), { 'CUL-4': { id: 'CUL-4', state: 'Todo', labels: [WAITING_ON_PM] } });
-    expect(p.queue).toEqual({ actionable: 31, parked: 0, cap: 30, over: true });
-    expect(p.proposal).toEqual(['01']);
-    expect(p.queueHeld).toEqual([
-      { row: '02', brings: ['a discovery deliverable'] },
-      { row: '03', brings: ['a plan gate'] },
-      { row: '04', brings: ['a pending ruling'] },
-      { row: '05', brings: ['a ruling its note names'] },
-    ]);
-    // Held rows stay ready: the PM's typed `go <row>` still launches one; nothing else does.
-    for (const r of held(p)) expect(p.verdicts.find((v) => v.row === r)!).toMatchObject({ ready: true, reasons: [] });
-    expect(p.overCap).toEqual([]);
-    expect(p.recommended).toEqual([]);
+  it('is over past 30, not at it', () => {
+    expect(queueCount(queueOf(30))).toEqual({ actionable: 30, parked: 0, cap: 30, over: false });
+    expect(queueCount(queueOf(31))).toEqual({ actionable: 31, parked: 0, cap: 30, over: true });
   });
 
   it('a round parked until its track starts comes off the count', () => {
     const parked = [item(50, [WAITING_ON_PM, PARKED_UNTIL_TRACK]), item(51, [WAITING_ON_PM, PARKED_UNTIL_TRACK])];
-    const p = at(queueOf(30, parked));
-    expect(p.queue).toEqual({ actionable: 30, parked: 2, cap: 30, over: false });
-    expect(p.queueHeld).toEqual([]);
+    expect(queueCount(queueOf(30, parked))).toEqual({ actionable: 30, parked: 2, cap: 30, over: false });
   });
 
   it('a round in a project that has not started comes off the count; one with no project counts', () => {
@@ -392,21 +541,14 @@ describe('the PM queue cap (D4)', () => {
     expect(queueCount(queueOf(30, [item(62, [WAITING_ON_PM], true)]))).toMatchObject({ actionable: 31, over: true });
   });
 
-  it('a note that says it needs no ruling brings none', () => {
-    const g = gateOf({ what: 'The status lines in `scripts/dispatch/status.ts`', note: '', migration: false });
-    const asks = { n: 0, parts: [] };
-    expect(bringsDecision({ what: 'x', note: 'Needs no ruling: the page names the files.' }, g, asks)).toEqual([]);
-    expect(bringsDecision({ what: 'x', note: 'Built without ruling.' }, g, asks)).toEqual([]);
-    expect(bringsDecision({ what: 'x', note: 'Rides the ruling on CUL-1.' }, g, asks)).toEqual(['a ruling its note names']);
-  });
-
   it('an issue listed twice counts once', () => {
     expect(queueCount([...queueOf(31), item(0)])).toMatchObject({ actionable: 31 });
   });
 
-  it('no queue fact holds nothing and leaves the count unknown', () => {
-    const p = at(undefined);
-    expect(p.queue).toBeUndefined();
-    expect(p.proposal).toEqual(['01', '02', '03', '04', '05']);
+  it('a queue over its cap holds no row of a project under way, and an unread one is said as unread', () => {
+    const full = planDispatch(enginesAt2110({ pmQueue: queueOf(31) }));
+    expect(full.queue!.over).toBe(true);
+    expect(full.proposal).toEqual(['23a', '27b']);
+    expect(planDispatch(enginesAt2110()).queue).toBeUndefined();
   });
 });

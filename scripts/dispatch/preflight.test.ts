@@ -1,22 +1,25 @@
-// Project go (CUL-2888) on a fixture project: preflight lists a migration and an unready
-// row; `go project` is refused while an After ruling is open; else every eligible row on the
-// Done means path is confirmed auto, a kept row included (CUL-2997), and a migration is not.
+// The kickoff (CUL-2888, rebuilt for CUL-3367 R6), on a fixture project and on three real
+// pages: what the project needs from the PM, which notes dispatch finishes first, and the one
+// offer a typed `go project` answers.
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { gateOf, planDispatch, type PlanInput } from './plan.ts';
-import { goProject, preflight, readout, renderPreflight, type PreflightInput } from './preflight.ts';
+import { readOffer } from './go.ts';
+import { gateOf, planDispatch, type PlanInput, type QueueItem } from './plan.ts';
+import { kickoff, readout, renderKickoff } from './preflight.ts';
+import { WAITING_ON_PM } from './sort.ts';
 
 const PAGE = fs.readFileSync(path.join(__dirname, 'fixtures/preflight-project.page.md'), 'utf8');
 const NOW = '2026-11-28T12:00:00Z';
+const URL = 'https://linear.app/projectnyx/project/fixture-go-0a1b2c3d4e5f';
 
-function facts(over: Partial<PreflightInput> = {}, page = PAGE): PreflightInput {
+function facts(over: Partial<PlanInput> = {}, page = PAGE): PlanInput {
   const issues: PlanInput['issues'] = {};
   for (let i = 1; i <= 7; i++) issues[`CUL-900${i}`] = { id: `CUL-900${i}`, state: 'Todo', labels: [] };
   return {
     now: NOW,
-    project: { name: 'Fixture go: a project for the preflight', description: page, firstDispatch: true },
+    project: { name: 'Fixture go: a project for the preflight', description: page, url: URL, firstDispatch: true },
     prs: [],
     issues,
     claims: [],
@@ -27,190 +30,212 @@ function facts(over: Partial<PreflightInput> = {}, page = PAGE): PreflightInput 
   };
 }
 
+type Opts = Parameters<typeof kickoff>[2];
+function kick(input: PlanInput, opts: Opts = {}) {
+  const plan = planDispatch(input);
+  const k = kickoff(plan, { name: input.project.name, alias: plan.alias, url: input.project.url }, opts);
+  const offered = k.offer.rows.map((r) => r.row);
+  const back: Record<string, string> = {};
+  for (const c of k.offer.comesBack) for (const r of c.rows) back[r] = [back[r], c.what].filter(Boolean).join('; ');
+  return { ...k, plan, offered, back, text: renderKickoff(k, plan), why: (row: string) => k.unready.find((u) => u.row === row)?.why ?? [] };
+}
+const kicked = (over: Partial<PlanInput> = {}, page = PAGE, opts: Opts = {}) => kick(facts(over, page), opts);
+const merged = (n: number, row: string) => ({ number: n, title: `Fixture go PR-${row}: x`, state: 'merged' as const, headRef: `claude/fixture-go-pr${row}-11280000`, createdAt: NOW, mergedAt: NOW });
 
-describe('preflight on the fixture project', () => {
-  const pre = preflight(facts());
+describe('the kickoff on the fixture project', () => {
+  const k = kicked();
 
-  // A12, CUL-2997: a kept row is no ruling before kickoff; its fork stops it at its plan.
-  it('asks no ruling for a kept row', () => {
-    expect(pre.rulings).toEqual([]);
-    expect(pre.plan.verdicts.find((v) => v.row === '03')!.gate.kept).toBe('stakes');
+  it('offers every row on the Done means path, the ones that need the PM later included', () => {
+    expect(k.offered).toEqual(['01', '02', '03', '04', '05', '07']); // 06 is off the path
+    expect(k.offer.rows[0]).toEqual({ row: '01', what: 'The first printer' });
   });
 
-  it('lists the migration as an apply to come', () => {
-    expect(pre.migrations).toEqual([{ row: '04', issue: 'CUL-9004', applies: ['apply 150'] }]);
+  it('says which rows come back, and for what', () => {
+    expect(k.offer.comesBack).toEqual([{ what: 'A database change (your go on its plan, then "apply 150")', rows: ['04'] }]);
+    expect(k.migrations).toEqual([{ row: '04', issue: 'CUL-9004', applies: ['"apply 150"'] }]);
   });
 
-  it('lists the unready rows with why: no Done when, and a hotspot two unordered rows share', () => {
-    expect(pre.unready).toEqual([
-      { row: '05', why: ['no `Done when` line in its build note', 'hotspot scripts/dispatch/common.ts is shared with PR-07, and neither is ordered after the other'] },
-      { row: '07', why: ['hotspot scripts/dispatch/common.ts is shared with PR-05, and neither is ordered after the other'] },
-    ]);
+  // A kept row asks nothing before the kickoff (A12, CUL-2997): a fork its plan finds stops it.
+  it('asks no question for a kept row', () => {
+    expect(k.plan.verdicts.find((v) => v.row === '03')!.gate.kept).toBe('stakes');
+    expect(k.rulings).toEqual([]);
   });
 
-  it('forecasts the rows and the typed inputs the run will need', () => {
-    expect(pre.forecast.rows).toBe(7);
-    // 01, 02, 03: nothing once auto (a clinical row asks no plan go, CUL-2995). 04: the pick,
-    // its plan go and `apply 150`. 05, 06, 07: the pick each. Plus `go project`.
-    expect(pre.forecast.perRow).toEqual({ '01': 0, '02': 0, '03': 0, '04': 3, '05': 1, '06': 1, '07': 1 });
-    expect(pre.forecast.inputs).toBe(1 + 0 + 6);
+  it('gives a note that is not finished to dispatch, and still offers its row', () => {
+    expect(k.unready).toEqual([{ row: '05', why: ['no `Done when` line in its build note'] }]);
+    expect(k.offer.notYet).toEqual(['05']);
+    // 05 and 07 share a file with no order between them: the planner starts one, then the other.
+    expect(k.why('07')).toEqual([]);
   });
 
-  it('prints every section', () => {
-    const t = renderPreflight(pre);
-    expect(t).toMatch(/Rulings before kickoff: 0 open of 0/);
-    expect(t).toMatch(/PR-04: apply 150 to come/);
-    expect(t).toMatch(/PR-05 — no `Done when`/);
-    expect(t).toMatch(/withheld PR-04: a migration, held for its plan go and its apply/);
-    expect(t).toMatch(/Reply "go project" to confirm them/);
-  });
-});
-
-describe('go project', () => {
-  const go = goProject(preflight(facts()));
-
-  it('confirms auto on every eligible row on the path, a kept row and a first dispatch included', () => {
-    expect(go.ok).toBe(true);
-    expect(go.ok && go.auto).toEqual(['01', '02', '03']);
-    expect(go.ok && go.marks).toEqual(['01', '02', '03']);
+  it('forecasts the typed inputs: the go, and what each row asks on its own', () => {
+    expect(k.forecast).toEqual({ rows: 7, inputs: 1 + 2 + 1, perRow: { '01': 0, '02': 0, '03': 0, '04': 2, '05': 0, '06': 1, '07': 0 } });
   });
 
-  it('never confirms the migration, an unready row or an off-path row', () => {
-    if (!go.ok) throw new Error('refused');
-    for (const r of ['04', '05', '06', '07']) expect(go.auto).not.toContain(r);
-    expect(go.withheld).toEqual([
-      { row: '04', why: 'a migration, held for its plan go and its apply' },
-      { row: '05', why: 'not agent ready' },
-      { row: '07', why: 'not agent ready' },
-    ]);
+  it('prints an offer that reads back as the rows it lists, last', () => {
+    const lines = k.text.split('\n');
+    const block = lines.slice(lines.indexOf('--- offer ---') + 1, lines.indexOf('--- end offer ---')).join('\n');
+    expect(readOffer(block)).toEqual({ project: '0a1b2c3d4e5f', last: true, rows: k.offer.rows });
+    expect(lines.at(-1)).toBe('--- end offer ---');
+    expect(k.text).toContain('Database changes, in order: PR-04 ("apply 150")');
+    expect(k.text).toContain(' PR-05 — no `Done when` line in its build note');
+    expect(k.text).toContain('Forecast: 7 rows · 4 typed inputs (go project, 0 open questions, then PR-01 0 · ');
   });
 
-  it('carries the rows already confirmed, minus merged ones, onto the Auto: line', () => {
-    const merged = { number: 900, title: 'Fixture go PR-06: tidy', state: 'merged' as const, headRef: 'claude/fixture-go-pr06-11280000', createdAt: NOW, mergedAt: NOW };
-    const g = goProject(preflight(facts({ previousAuto: ['06', '07'], prs: [merged] })));
-    expect(g.ok && g.auto).toEqual(['07', '01', '02', '03']);
+  it('a row that merged, or one already going, is not offered again', () => {
+    expect(kicked({ prs: [merged(901, '01')] }).offered).toEqual(['02', '03', '04', '05', '07']);
+    const open = { ...merged(902, '02'), state: 'open' as const, mergedAt: undefined };
+    expect(kicked({ prs: [open] }).offered).toEqual(['01', '03', '04', '05', '07']);
   });
 
-  it('is what the launch check reads: a re-plan with the marks and the Auto: line asks nothing for those rows', () => {
-    if (!go.ok) throw new Error('refused');
-    const marked = PAGE.replace('| 01 | CUL-9001', '| 01 auto | CUL-9001').replace('| 03 | CUL-9003', '| 03 auto | CUL-9003');
-    const p = planDispatch(facts({ previousAuto: go.auto }, marked));
-    expect(p.autoRows).toEqual(['01', '02', '03']);
-    expect(p.verdicts.find((v) => v.row === '03')!.asks.parts).not.toContain('the pick');
-    expect(p.verdicts.find((v) => v.row === '02')!.asks.parts).toContain('the pick');
+  it.each([
+    ['a page with no Done means line', () => kicked({}, PAGE.replace('Done means (rows): 01, 02, 03, 04, 05, 07', '')), /^No offer: the page has no Done means \(rows\): line/m],
+    ['a project whose rows have all merged', () => kicked({ prs: ['01', '02', '03', '04', '05', '07'].map((r, i) => merged(910 + i, r)) }), /^No offer: no row on the Done means path is waiting to start/m],
+    ['facts with no link to the project', () => kicked({ project: { ...facts().project, url: undefined } }), /^No offer: the facts carry no `project\.url`/m],
+  ])('%s has no offer, and says why', (_what, of, why) => {
+    const { text } = of();
+    expect(text).toMatch(why);
+    expect(text).not.toContain('--- offer ---');
   });
 
-  it('a row added after the go is not on its Auto: line', () => {
-    if (!go.ok) throw new Error('refused');
-    const added = PAGE.replace('| 07 | CUL-9007 | The fourth printer | — | B |', '| 07 | CUL-9007 | The fourth printer | — | B |\n| 08 | CUL-9008 | A late printer | — | B |');
-    const later = preflight(facts({ previousAuto: go.auto }, added));
-    expect(later.plan.autoRows).not.toContain('08');
+  // The 30 question limit holds back one thing now: starting a new project (R6).
+  it('says the queue is over its limit before a project starts, and not after', () => {
+    const pmQueue: QueueItem[] = Array.from({ length: 31 }, (_, i) => ({ id: `CUL-${9100 + i}`, labels: [WAITING_ON_PM] }));
+    expect(kicked({ pmQueue }).text).toMatch(/Your queue holds 31 questions, past its limit of 30, so answering some first is the better order\. "go project" still starts it\./);
+    expect(kicked({ pmQueue }, PAGE, { started: true }).text).not.toMatch(/Your queue/);
+    expect(kicked({ pmQueue: pmQueue.slice(1) }).text).not.toMatch(/Your queue/);
   });
 });
 
-// The Done when of CUL-2997: Correct the visit's page as it stood on 2026-11-29, after PR-01
-// (#1568) merged. That day the preflight printed "go project confirms auto on: none" and asked
-// 12 rulings; the PM then picked 13 rows and typed 28 plan gos by hand.
-describe('the 11-29 rerun on Correct the visit (CUL-2997)', () => {
+// Correct the visit as it stood on 2026-11-29, after PR-01 (#1568) merged. That day the
+// preflight confirmed none of its rows and asked 12 rulings; the PM then typed 13 picks and 28
+// plan gos by hand (CUL-2997).
+describe('the 11-29 rerun on Correct the visit', () => {
   const CTV = fs.readFileSync(path.join(__dirname, 'fixtures/correct-the-visit.2026-11-29.page.md'), 'utf8');
-  const ISSUES = [2820, 2817, 2931, 2818, 2821, 2822, 2823, 2824, 2928, 2826, 2929, 2930, 2825];
   const PR01 = { number: 1568, title: 'Correct the visit PR-01: the build ready round, spec v1.7 and the 13-row cut (CUL-2820)', state: 'merged' as const, headRef: 'claude/correct-the-visit-pr01-11191609', createdAt: '2026-11-19T16:09:26Z', mergedAt: '2026-11-29T17:55:46Z' };
-  const rerun = () => {
+  const rerun = (description = CTV) => {
     const issues: PlanInput['issues'] = {};
-    for (const n of ISSUES) issues[`CUL-${n}`] = { id: `CUL-${n}`, state: 'Todo', labels: [] };
-    return preflight({ ...facts({ issues, prs: [PR01], now: '2026-11-29T18:00:00Z' }), project: { name: 'Vet visits: the visit can be corrected', description: CTV, firstDispatch: true } });
+    for (const n of [2820, 2817, 2931, 2818, 2821, 2822, 2823, 2824, 2928, 2826, 2929, 2930, 2825]) issues[`CUL-${n}`] = { id: `CUL-${n}`, state: 'Todo', labels: [] };
+    return kick({ ...facts({ issues, prs: [PR01], now: '2026-11-29T18:00:00Z' }), project: { name: 'Vet visits: the visit can be corrected', description, url: URL, firstDispatch: true } });
   };
-  const pre = rerun();
+  const k = rerun();
 
-  it('names every ready non-migration row as auto, kept rows included', () => {
-    expect(pre.unready).toEqual([]);
-    expect(pre.eligible).toEqual(['02', '04', '05', '06', '07', '08', '09', '10', '11', '12', '13']);
-    // Every one of them is kept (clinical, privacy or an unread surface): the old predicate's "none".
-    for (const r of pre.eligible) expect(pre.plan.verdicts.find((v) => v.row === r)!.gate.kept).not.toBe('none');
-    expect(pre.open).toEqual([]);
-    expect(goProject(pre)).toMatchObject({ ok: true, auto: pre.eligible });
+  it('one go covers all twelve rows left, and asks nothing first', () => {
+    expect(k.unready).toEqual([]);
+    expect(k.open).toEqual([]);
+    expect(k.offered).toEqual(['02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '13']);
+    // Every one of them is kept (clinical, privacy or an unread surface), which holds nothing.
+    for (const r of k.offered) expect(k.plan.verdicts.find((v) => v.row === r)!.gate.kept).not.toBe('none');
   });
 
-  it('holds the migration row for its go', () => {
-    expect(pre.withheld).toEqual([{ row: '03', why: 'a migration, held for its plan go and its apply' }]);
-    expect(pre.migrations).toEqual([{ row: '03', issue: 'CUL-2931', applies: ['apply <NNN> (numbered at build)'] }]);
-    expect(pre.plan.verdicts.find((v) => v.row === '03')!.gate.line).toBe('plan');
-    expect(pre.forecast.perRow['03']).toBe(3);
+  it('the migration row starts, then comes back for its go and its apply', () => {
+    expect(k.back['03']).toBe('A database change (your go on its plan, then "apply" and its number)');
+    expect(k.forecast.perRow['03']).toBe(2);
+    expect(k.plan.verdicts.find((v) => v.row === '03')!.gate.line).toBe('plan');
   });
 
-  // CUL-2997 review: `kept` was the net for a schema row the page's migration test misses.
-  // Without a migrations path, the word "Migration" or a schema lane, its schema words still hold it.
-  it('holds a schema row the page does not mark as a migration', () => {
-    const hidden = CTV.replace('| Schema: `vet_visits.questions` | PR-01 | schema |', '| Add `vet_visits.questions` | PR-01 | visit page |').replace(
-      '**PR-03:** schema only, its own PR. Plan-gated: migration, applied after the PM types `apply <NNN>`.',
-      '**PR-03:** adds a column for questions on a visit with no booking.',
+  // CUL-2997 review: without a migrations path, the word "Migration" or a schema lane, a row's
+  // schema words still make it a database change.
+  it('reads a schema row the page does not mark as a migration', () => {
+    const hidden = rerun(
+      CTV.replace('| Schema: `vet_visits.questions` | PR-01 | schema |', '| Add `vet_visits.questions` | PR-01 | visit page |').replace(
+        '**PR-03:** schema only, its own PR. Plan-gated: migration, applied after the PM types `apply <NNN>`.',
+        '**PR-03:** adds a column for questions on a visit with no booking.',
+      ),
     );
-    const issues: PlanInput['issues'] = {};
-    for (const n of ISSUES) issues[`CUL-${n}`] = { id: `CUL-${n}`, state: 'Todo', labels: [] };
-    const p = preflight({ ...facts({ issues, prs: [PR01], now: '2026-11-29T18:00:00Z' }), project: { name: 'Vet visits: the visit can be corrected', description: hidden, firstDispatch: true } });
-    expect(p.plan.page.rows.find((r) => r.id === '03')!.migration).toBe(false);
-    expect(p.eligible).not.toContain('03');
-    expect(p.withheld).toEqual([{ row: '03', why: 'a migration, held for its plan go and its apply' }]);
-    expect(p.plan.verdicts.find((v) => v.row === '03')!.gate.line).toBe('plan');
-  });
-
-  it('prints the rerun pasted in the PR, rows in page order', () => {
-    const t = renderPreflight(pre);
-    expect(t).toMatch(/go project confirms auto on: PR-02, PR-04, PR-05, PR-06, PR-07, PR-08, PR-09, PR-10, PR-11, PR-12, PR-13\n {4}withheld PR-03: a migration, held for its plan go and its apply/);
-    expect(t).toMatch(/then PR-02 0 · PR-03 3 · PR-04 0 /);
+    expect(hidden.plan.page.rows.find((r) => r.id === '03')!.migration).toBe(false);
+    expect(hidden.back['03']).toMatch(/^A database change /);
+    expect(hidden.plan.verdicts.find((v) => v.row === '03')!.gate.line).toBe('plan');
   });
 });
 
-describe('what makes a row unready or eligible', () => {
-  it('a row ordered after the other by After shares a hotspot without clashing', () => {
-    const page = PAGE.replace('| 07 | CUL-9007 | The fourth printer | — | B |', '| 07 | CUL-9007 | The fourth printer | PR-05 | B |');
-    const pre = preflight(facts({}, page));
-    expect(pre.unready.map((u) => u.row)).toEqual(['05']);
-    expect(pre.eligible).toEqual(['01', '02', '03', '07']);
+describe('what a row needs, and whose move it is', () => {
+  it('a row with no verify line is dispatch\'s to finish', () => {
+    const k = kicked({}, PAGE.replace('Done when: the first table prints. Verify with: the fixture jest suite.', 'Done when: the first table prints.'));
+    expect(k.why('01')).toEqual(['no verify line in its build note']);
+    expect(k.offer.notYet).toEqual(['01', '05']);
   });
 
-  it('a chain on Never at the same time orders them too', () => {
-    const page = PAGE.replace('Done means (rows):', '### Never at the same time\n\n* PR-05 → PR-07\n\n## Rest\n\nDone means (rows):');
-    expect(preflight(facts({}, page)).unready.find((u) => u.row === '07')).toBeUndefined();
-  });
-
-  it('a row with no verify line is unready', () => {
-    const page = PAGE.replace('Done when: the first table prints. Verify with: the fixture jest suite.', 'Done when: the first table prints.');
-    const pre = preflight(facts({}, page));
-    expect(pre.unready.find((u) => u.row === '01')!.why).toEqual(['no verify line in its build note']);
-    expect(pre.eligible).not.toContain('01');
-  });
-
-  it('a design surface with no ratified mock round named is unready; naming one clears that reason', () => {
+  it('a design surface may come back with a question; naming its ratified round clears that', () => {
     const visual = PAGE.replace('Builds `scripts/dispatch/fixtureB.ts`.', 'Builds `scripts/dispatch/fixtureB.ts` with a new layout.');
-    const pre = preflight(facts({}, visual));
-    expect(pre.unready.find((u) => u.row === '02')!.why).toEqual([expect.stringMatching(/^a design surface \(a visual or motion choice\) with no ratified mock round named$/)]);
+    expect(kicked({}, visual).back['02']).toBe('A design question, if its plan has one');
+    expect(kicked({}, visual).why('02')).toEqual([]);
     const ratified = visual.replace('with a new layout.', 'with a new layout. Ratified round: R-4.');
-    expect(preflight(facts({}, ratified)).unready.find((u) => u.row === '02')).toBeUndefined();
+    expect(kicked({}, ratified).back['02']).toBeUndefined();
   });
 
-  it('an After ruling is a ruling go project waits on', () => {
+  it.each([
+    ['a mock', 'Mock round for the second printer', 'A design to react to'],
+    ['a brief', 'A brief on the second printer', 'Something to read and rule on'],
+  ])('%s comes back to be read, and its answer is counted', (_what, title, want) => {
+    const k = kicked({}, PAGE.replace('| The second printer |', `| ${title} |`));
+    expect(k.back['02']).toBe(want);
+    expect(k.forecast.perRow['02']).toBe(1);
+  });
+
+  // 54 of 552 real rows read as research only because their note cites a spec (2026-12-24).
+  // Under one go each would have come back with a brief in place of its change.
+  it('a mode that is only guessed is dispatch\'s to settle, and is never told to the PM as research', () => {
+    const cites = PAGE.replace('Builds `scripts/dispatch/fixtureB.ts`.', 'Builds `scripts/dispatch/fixtureB.ts`, per spec §3.');
+    const k = kicked({}, cites);
+    expect(k.why('02')).toEqual([expect.stringMatching(/^its mode is a guess \("spec" in ".*per spec §3\."\): write `Mode: BUILD` or `Mode: DISCOVERY`$/)]);
+    expect(k.back['02']).toBeUndefined();
+    expect(k.offer.notYet).toEqual(['02', '05']);
+    expect(k.forecast.perRow['02']).toBe(0);
+    const said = (mode: string) => kicked({}, cites.replace('per spec §3.', `per spec §3. Mode: ${mode}.`));
+    expect(said('BUILD').why('02')).toEqual([]);
+    expect(said('BUILD').back['02']).toBeUndefined();
+    expect(said('DISCOVERY').why('02')).toEqual([]);
+    expect(said('DISCOVERY').back['02']).toBe('Something to read and rule on');
+    expect(kicked({}, cites.replace('per spec §3.', 'per spec §3. Mode: BUILD. Mode: DISCOVERY.')).why('02')).toEqual([expect.stringMatching(/its note declares both modes/)]);
+  });
+
+  it.each([
+    ['a server secret', 'Adds the PRINTER_KEY secret.', /^Your go on its plan \(a server secret\)$/],
+    ['sharing', 'Edits the share links page.', /^Your go on its plan \(sharing\)$/],
+    ['a question its note names', 'Fork: one table or two?', /^Your go on its plan \(its question: one table or two\)$/],
+  ])('%s comes back for a go on its plan', (_what, words, want) => {
+    expect(kicked({}, PAGE.replace('Builds `scripts/dispatch/fixtureB.ts`.', `Builds \`scripts/dispatch/fixtureB.ts\`. ${words}`)).back['02']).toMatch(want);
+  });
+
+  it('a merge gate is said, and "none" is no gate', () => {
+    const gate = (words: string) => kicked({}, PAGE.replace('Done when: the second table prints.', `Done when: the second table prints. Merge gate: ${words}`)).back['02'];
+    expect(gate('1.2.0 is live.')).toBe('Its merge waits (1.2.0 is live)');
+    expect(gate('none; it gates PR-05.')).toBeUndefined();
+    expect(gate('none.')).toBeUndefined();
+    // Loud: a gate that only opens like none is still a gate.
+    expect(gate('none of the three screens differs from the round.')).toMatch(/^Its merge waits/);
+  });
+
+  it('a database change says its own apply once; any other gate on it is said too', () => {
+    const schema = (words: string) => kicked({}, PAGE.replace('Done when: the column exists.', `Done when: the column exists. Merge gate: ${words}`)).back['04'];
+    const own = 'A database change (your go on its plan, then "apply 150")';
+    expect(schema('its `apply 150`.')).toBe(own);
+    expect(schema('1.2.0 is live.')).toBe(`${own}; Its merge waits (1.2.0 is live)`);
+  });
+
+  it('an open question is asked with its brief, holds only its own rows, and leaves them on the offer', () => {
     const page = PAGE.replace('| 02 | CUL-9002 | The second printer | PR-01 | A |', '| 02 | CUL-9002 | The second printer | PR-01, PMD-7 ruling | A |');
-    const pre = preflight(facts({}, page));
-    expect(pre.open.map((r) => r.key)).toEqual(['PMD-7']);
-    expect(goProject(pre).ok).toBe(false);
-    expect(goProject(preflight(facts({ ruled: { 'PMD-7': 'ruled (a)' } }, page))).ok).toBe(true);
+    const k = kicked({}, page);
+    expect(k.open.map((r) => r.key)).toEqual(['PMD-7']);
+    expect(k.offered).toContain('02');
+    expect(k.offer.waitsOn).toEqual([expect.stringMatching(/PMD-7.*\(PR-02\)$/)]);
+    expect(k.text).toMatch(/^Questions this project needs: 1 open of 1$/m);
+    expect(k.text).toMatch(/recommended: its rows then start in order/);
+    const ruled = kicked({}, page, { ruled: { 'PMD-7': 'ruled (a)' } });
+    expect(ruled.open).toEqual([]);
+    expect(ruled.offer.waitsOn).toEqual([]);
+    expect(ruled.text).toContain('PMD-7 ✓ ruled: ruled (a)');
   });
 
-  it('an After that waits on an issue merging is a dependency, not a ruling', () => {
+  it('an After that waits on an issue merging is a dependency, not a question', () => {
     const page = PAGE.replace('| 02 | CUL-9002 | The second printer | PR-01 | A |', '| 02 | CUL-9002 | The second printer | PR-01, CUL-9100 merged | A |');
-    expect(preflight(facts({}, page)).open).toEqual([]);
-  });
-
-  it('a page with no Done means line has nothing eligible', () => {
-    const pre = preflight(facts({}, PAGE.replace('Done means (rows): 01, 02, 03, 04, 05, 07', '')));
-    expect(pre.eligible).toEqual([]);
-    expect(goProject(pre).ok && (goProject(pre) as { auto: string[] }).auto).toEqual([]);
+    expect(kicked({}, page).rulings).toEqual([]);
   });
 
   // A migration keeps its plan go and its typed apply, whatever else its note carries (A12,
-  // CUL-2997). Before A12 a kept reason on it also asked a ruling; adversarial passes 1 and 2 of
-  // CUL-2888 found file names and SQL that dodged that ruling, and each still holds here.
+  // CUL-2997): adversarial passes 1 and 2 of CUL-2888 found file names and SQL that dodged an
+  // earlier rule, and each still comes back here.
   it.each([
     ['a clinical call', 'Migration `supabase/migrations/150_fixture_col.sql` so a vomit log escalates.'],
     ['a clinical file name', 'Migration `supabase/migrations/150_vomit_threshold.sql`.'],
@@ -219,32 +244,17 @@ describe('what makes a row unready or eligible', () => {
     ['no file named', 'A migration for new fields.'],
     ['a SQL file that is not a migration', 'Migration `supabase/migrations/150_fixture_col.sql`, then `scripts/ops/reset_counts.sql`.'],
     ['an Edge Function', 'Migration `supabase/migrations/150_fixture_col.sql`, and `supabase/functions/fixture/index.ts`.'],
-  ])('a migration row with %s is held for its go and listed as an apply', (_what, note) => {
-    const pre = preflight(facts({}, PAGE.replace('Migration `supabase/migrations/150_fixture_col.sql`.', note)));
-    expect(pre.eligible).not.toContain('04');
-    expect(pre.withheld.find((w) => w.row === '04')!.why).toMatch(/^a migration, held for its plan go and its apply/);
-    expect(pre.migrations.map((m) => m.row)).toEqual(['04']);
-    expect(pre.plan.verdicts.find((v) => v.row === '04')!.gate.line).toBe('plan');
-  });
-
-  it('the go marks only the eligible rows whose PR cell lacks auto', () => {
-    const go = goProject(preflight(facts({}, PAGE.replace('| 01 | CUL-9001', '| 01 auto | CUL-9001'))));
-    expect(go.ok && go.marks).toEqual(['02', '03']);
-    expect(go.ok && go.auto).toEqual(['01', '02', '03']);
-  });
-
-  it('a merged row is out of the preflight', () => {
-    const merged = { number: 901, title: 'Fixture go PR-01: first', state: 'merged' as const, headRef: 'claude/fixture-go-pr01-11280000', createdAt: NOW, mergedAt: NOW };
-    const pre = preflight(facts({ prs: [merged] }));
-    expect(pre.rows).not.toContain('01');
-    expect(pre.eligible).toEqual(['02', '03']);
+  ])('a migration row with %s comes back for its go and its apply', (_what, note) => {
+    const k = kicked({}, PAGE.replace('Migration `supabase/migrations/150_fixture_col.sql`.', note));
+    expect(k.back['04']).toMatch(/^A database change \(your go on its plan, then "apply/);
+    expect(k.migrations.map((m) => m.row)).toEqual(['04']);
+    expect(k.plan.verdicts.find((v) => v.row === '04')!.gate.line).toBe('plan');
   });
 });
 
 describe('the readout', () => {
   it('tallies rows merged with no input, typed inputs, rollbacks, parked decisions and stops', () => {
-    const pr = (n: number, row: string) => ({ number: n, title: `Fixture go PR-${row}: x`, state: 'merged' as const, headRef: `claude/fixture-go-pr${row}-11280000`, createdAt: NOW, mergedAt: NOW });
-    const p = planDispatch(facts({ prs: [pr(901, '01'), pr(902, '02'), pr(903, '03')] }));
+    const p = planDispatch(facts({ prs: [merged(901, '01'), merged(902, '02'), merged(903, '03')] }));
     const t = readout(p, {
       inputs: [
         { at: NOW, text: 'go project' },
@@ -273,32 +283,25 @@ describe('a page in the house style', () => {
   const vet = () => {
     const issues: PlanInput['issues'] = {};
     for (let i = 2740; i <= 2747; i++) issues[`CUL-${i}`] = { id: `CUL-${i}`, state: 'Todo', labels: [] };
-    return preflight({ ...facts({ issues }), project: { name: 'Vet instructions', description: VET, firstDispatch: true } });
+    return kick({ ...facts({ issues }), project: { name: 'Vet instructions', description: VET, url: URL, firstDispatch: true } });
   };
 
   it('reads a Done when and a verify line on every row, and builds rows that name the spec', () => {
-    const pre = vet();
-    for (const u of pre.unready) for (const w of u.why) expect(w).not.toMatch(/no `Done when`|no verify line/);
-    // Only the real reason is left: two design surfaces that name no ratified round.
-    expect(pre.unready.map((u) => u.row)).toEqual(['01', '06']);
-    const mode = Object.fromEntries(pre.plan.verdicts.filter((v) => v.row).map((v) => [v.row, v.gate.mode]));
+    const k = vet();
+    expect(k.unready).toEqual([]);
+    const mode = Object.fromEntries(k.plan.verdicts.filter((v) => v.row).map((v) => [v.row, v.gate.mode]));
     expect(mode).toEqual({ '01': 'DISCOVERY', '02': 'BUILD', '03': 'BUILD', '04': 'BUILD', '05': 'BUILD', '06': 'BUILD', '07': 'BUILD', '08': 'BUILD' });
-    // The stakes words in the dropped bullets no longer withhold a row (CUL-2997): only the
-    // spec row, the migrations and the unratified design surface wait. PR-03 adds a table to
-    // the local schema (`BASE_SCHEMA_SQL`): a schema row with no migration file, and its note's
-    // local wipe reads as irreversible. Both hold it, loud.
-    expect(pre.withheld.map((w) => `${w.row}: ${w.why}`)).toEqual([
-      '01: a privileged verb in its note, a DISCOVERY row, not agent ready',
-      '02: a migration, held for its plan go and its apply',
-      '03: a migration, held for its plan go and its apply, a privileged verb in its note',
-      '06: not agent ready',
-    ]);
-    expect(pre.eligible).toEqual(['04', '05', '07', '08']);
+    expect(k.offered).toEqual(['01', '02', '03', '04', '05', '06', '07', '08']);
+    // PR-03 adds a table to the local schema (`BASE_SCHEMA_SQL`): schema words with no migration
+    // file still come back, loud. PR-06 is a design surface with no round named.
+    expect(Object.keys(k.back)).toEqual(['01', '02', '03', '06']);
+    expect(k.back['01']).toBe('A design to react to');
+    for (const r of ['02', '03']) expect(k.back[r]).toMatch(/^A database change /);
+    expect(k.back['06']).toBe('A design question, if its plan has one');
   });
 
   it('reads `Done when` with a colon in any case, or opening a sentence with its capital', () => {
-    const read = (doneWhen: string) =>
-      preflight(facts({}, PAGE.replace('Done when: the first table prints.', doneWhen))).unready.find((u) => u.row === '01')?.why ?? [];
+    const read = (doneWhen: string) => kicked({}, PAGE.replace('Done when: the first table prints.', doneWhen)).why('01');
     expect(read('Done when merged.')).toEqual([]);
     expect(read('Done when applied, and the advisors are clean.')).toEqual([]);
     expect(read('done when: the first table prints.')).toEqual([]);
@@ -317,7 +320,7 @@ describe('a page in the house style', () => {
   });
 
   it('reads a placeholder verify line as none, and a tangled note as unready', () => {
-    const row01 = (pg: string) => preflight(facts({}, pg)).unready.find((u) => u.row === '01')?.why ?? [];
+    const row01 = (pg: string) => kicked({}, pg).why('01');
     expect(row01(PAGE.replace('Verify with: the fixture jest suite.', 'Verify with: TBD.'))).toEqual(['no verify line in its build note']);
     const tangledPage = PAGE.replace('Verify with: the fixture jest suite.', 'Verify with: the fixture jest suite.\n* PR-02 — the table it reads.');
     expect(row01(tangledPage)).toEqual([expect.stringMatching(/^its build note runs into another row's line \("\* PR-02 — the table it reads\."\)/)]);
@@ -337,12 +340,12 @@ describe('a page in the house style', () => {
 
 // CUL-3041: Visit summary's page, as it stood at its first dispatch (2026-12-06). Its notes
 // open `**PR-01 · title.**`; none was read, every row printed "no Done when", and a project
-// go confirmed nothing. The page is the fixture, unchanged.
+// go covered nothing. The page is the fixture, unchanged.
 describe('the Visit summary page (CUL-3041)', () => {
   const VS = fs.readFileSync(path.join(__dirname, 'fixtures/visit-summary.2026-12-06.page.md'), 'utf8');
   const ids = ['CUL-1456', ...Array.from({ length: 16 }, (_, i) => `CUL-${3022 + i}`)];
   const issues: PlanInput['issues'] = Object.fromEntries(ids.map((id) => [id, { id, state: 'Todo', labels: [] }]));
-  const vs = (page = VS) => preflight({ ...facts({ issues }), project: { name: 'Visit summary: what the vet said', description: page, firstDispatch: true } });
+  const vs = (page = VS, opts: Opts = {}) => kick({ ...facts({ issues }), project: { name: 'Visit summary: what the vet said', description: page, url: URL, firstDispatch: true } }, opts);
   const pre = vs();
   const row = (p: ReturnType<typeof vs>, id: string) => p.plan.page.rows.find((r) => r.id === id)!;
 
@@ -356,18 +359,17 @@ describe('the Visit summary page (CUL-3041)', () => {
   });
 
   it('holds the rows the page truly leaves short, and says which line is missing', () => {
-    const why = (id: string) => pre.unready.find((u) => u.row === id)?.why ?? [];
-    expect(why('01')).toEqual(['no verify line in its build note']);
-    expect(why('14')).toEqual(['no `Done when` line in its build note', 'no verify line in its build note']);
+    expect(pre.why('01')).toEqual(['no verify line in its build note']);
+    expect(pre.why('14').slice(0, 2)).toEqual(['no `Done when` line in its build note', 'no verify line in its build note']);
   });
 
   it('a note in a shape no marker reads is said as unread, never as a missing Done when', () => {
     const odd = vs(VS.replace('**PR-07 · updating.**', '### PR-07 updating\n\n'));
     expect(row(odd, '07').note).toBe('');
-    expect(odd.unready.find((u) => u.row === '07')!.why).toEqual([expect.stringMatching(/^its build note was not read: the page names the row at "### PR-07 updating"/)]);
+    expect(odd.why('07')).toEqual([expect.stringMatching(/^its build note was not read: the page names the row at "### PR-07 updating"/)]);
     // A row the page never writes a note for keeps the plain reading.
     const none = vs(VS.replace(/^\*\*PR-07 · updating\.\*\*.*$/m, ''));
-    expect(none.unready.find((u) => u.row === '07')!.why).toContain('no `Done when` line in its build note');
+    expect(none.why('07')).toContain('no `Done when` line in its build note');
   });
 
   it('with no Mode line every mode word counts, as on main, and the row says which word', () => {
@@ -375,7 +377,8 @@ describe('the Visit summary page (CUL-3041)', () => {
     expect(g('07').mode).toBe('DISCOVERY'); // "Spec §4.3." is read, not guessed around
     expect(g('07').modeWhy).toMatch(/^"Spec" in "Spec §4\.3\."/);
     expect(g('02').modeWhy).toMatch(/^"Spike|^"brief|^"research/i);
-    expect(pre.withheld.find((w) => w.row === '07')!.read).toEqual([expect.stringMatching(/^DISCOVERY: "Spec" in .*a build declares `Mode: BUILD`$/)]);
+    expect(pre.why('07')).toContainEqual(expect.stringMatching(/^its mode is a guess \("Spec" in "Spec §4\.3\."/));
+    expect(pre.back['07']).toBeUndefined();
   });
 
   it('a declared Mode line wins, either way', () => {
@@ -386,27 +389,10 @@ describe('the Visit summary page (CUL-3041)', () => {
     expect(disc.plan.verdicts.find((v) => v.row === '12')!.gate.mode).toBe('DISCOVERY');
   });
 
-  it('the verb scan reads every word: a shared helper, a path and a backticked command all hold', () => {
-    const p = (id: string) => pre.plan.verdicts.find((v) => v.row === id)!.gate.privileged;
-    expect(p('01')).toEqual([expect.stringMatching(/One shared helper/)]);
-    expect(p('08b')).toEqual([expect.stringMatching(/before send/)]);
-    expect(pre.withheld.find((w) => w.row === '08b')!.read![0]).toMatch(/^privileged: "Bytes sniffed/);
-    const note = (text: string) => gateOf({ what: 'x', note: text, migration: false }).privileged.length;
-    // A titled marker mid-line is prose about another row, never a marker of its own.
+  it('a titled marker inside a line is prose about another row, never a marker of its own', () => {
     const mid = vs(VS.replace('Previous ticks are kept;', '\nSee **PR-06 · the screens.** Previous ticks are kept;'));
     expect(row(mid, '07').note).toMatch(/Previous ticks are kept/);
     expect(row(mid, '06').note).not.toMatch(/Previous ticks are kept/);
-    for (const held of [
-      'Share the report.',
-      'A shared helper under `lib/`.',
-      'A shared helper posts the bundle.',
-      'The shared module uploads the PDF and returns a signed URL.',
-      'Run `deploy/now`.',
-      'Then `gh pr merge 12 --repo a/b`.',
-      'Edits `lib/tokens/share.ts`.',
-      'Call `tools/execute_sql.ts` on it.',
-    ])
-      expect([held, note(held) > 0]).toEqual([held, true]);
   });
 
   it('only an exact sentence declares a mode, and a declared BUILD cannot make a mock a build', () => {
@@ -460,11 +446,13 @@ describe('the Visit summary page (CUL-3041)', () => {
     expect(row(ranged, '12').note).toMatch(/Kept apart from the screens.*Reuses PR-06's source screens/);
   });
 
-  it('a ruled page with verify lines confirms the build rows and still holds the rest', () => {
-    const ready = VS.replace(/^(\*\*PR-\d{2}[a-z]? · .*)$/gm, '$1 Verify with: the touched tests.').replace(/^(\*\*PR-(?:07|12|16) · .*)$/gm, '$1 Mode: BUILD.');
-    const r = preflight({ ...facts({ issues, ruled: { 'ruling O1': 'pictures', 'ruling O2': 'approve', 'ruling O2 (Ask)': 'approve' } }), project: { name: 'Visit summary: what the vet said', description: ready, firstDispatch: true } });
+  it('its two open questions hold their own rows, and one go covers all 17 once they are ruled', () => {
+    expect(pre.open.length).toBeGreaterThan(0);
+    expect(pre.offered).toHaveLength(17);
+    const ready = VS.replace(/^(\*\*PR-\d{2}[a-z]? · .*)$/gm, '$1 Verify with: the touched tests.');
+    const r = vs(ready, { ruled: { 'ruling O1': 'pictures', 'ruling O2': 'approve', 'ruling O2 (Ask)': 'approve' } });
     expect(r.open).toEqual([]);
-    expect(r.eligible).toEqual(['07', '12', '16']);
-    expect(r.withheld.find((w) => w.row === '03')!.why).toMatch(/^a migration/);
+    expect(r.offered).toEqual(pre.offered);
+    expect(r.back['03']).toMatch(/^A database change /);
   });
 });

@@ -515,7 +515,9 @@ export function parsePage(raw: string): Page {
       if (named) r.noteUnread = named.trim().slice(0, 60);
     }
     r.hotspots = [...new Set([...hotspotsOf(r.note), ...pieces.flatMap(hotspotsOf)])];
-    r.mergeGate = /Merge gate:\s*(.*?)(?:\.(?=\s|$)|$)/.exec(r.note)?.[1]?.trim();
+    // `Merge gate: none; the reaction gates PR-06` names no gate.
+    const gate = /Merge gate:\s*(.*?)(?:\.(?=\s|$)|$)/.exec(r.note)?.[1]?.trim();
+    r.mergeGate = gate && !/^(?:none|n\/a|[-—])\s*(?:$|[;,(])/i.test(gate) ? gate : undefined;
     r.gaGate = /GA gate:\s*(.*?)(?:\.(?=\s|$)|$)/.exec(r.note)?.[1]?.trim();
     // A `schema` lane or a note saying `plan-gated: migration` is a migration too: Correct the
     // visit's PR-03 said both and read as no migration, so only its file name held its go (CUL-2995).

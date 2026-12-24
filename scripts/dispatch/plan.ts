@@ -24,8 +24,11 @@
 
 import { findAlarms, type Alarm, type FollowUpFact, type Root } from './alarms.ts';
 import { classStops, findingsPerRow, hasSafetyLabel, type RowFindings } from './findingsCap.ts';
+import { whyNotAgain, whyNotCovered, type Go } from './go.ts';
 import { aliasOf, normRow, parsePage, slugOf, type AfterItem, type Page, type PageRow, type RowId } from './page.ts';
+import { noteGaps } from './ready.ts';
 import { LIVE_HARM, WAITING_ON_PM, liveReasons, sortFindings, type Candidate, type LiveFacts, type SortResult } from './sort.ts';
+import type { Wake } from './stall.ts';
 import { keptOf, pathsIn, type Kept } from '../kept/kept.ts';
 
 export { pathsIn };
@@ -66,9 +69,7 @@ export type IssueFact = {
   createdAt?: string; // for the scope line's "added this week" and the follow-up alarm
 };
 
-// `id`: the claim comment's id, which `claimWinner` (fresh.ts) arbitrates on; two runs can
-// mint the same minute-resolution branch.
-export type ClaimFact = { issue: string; branch: string; at: string; released?: boolean; session?: string; id?: string };
+export type ClaimFact = { issue: string; branch: string; at: string; released?: boolean; session?: string };
 
 export type Launch = {
   project: string; // alias
@@ -77,10 +78,11 @@ export type Launch = {
   session?: string;
   branch?: string;
   at: string;
-  how?: 'picked' | 'queued' | 'auto' | 'adhoc';
+  how?: 'picked' | 'queued' | 'auto' | 'adhoc' | 'go'; // `auto` only in updates from before CUL-3367
 };
 
-export type ProjectInput = { name: string; description: string; firstDispatch?: boolean };
+// `url`: the project's Linear link, which ties a go to it (go.ts).
+export type ProjectInput = { name: string; description: string; url?: string; firstDispatch?: boolean };
 
 export type PlanInput = {
   now: string;
@@ -94,7 +96,8 @@ export type PlanInput = {
   mainMigrations: string[]; // file names under supabase/migrations/ on main
   appliedMigrations?: string[]; // names applied to production (list_migrations)
   productionLib?: string[]; // the lib/ closure Edge Functions import (CLAUDE.md C-26)
-  previousAuto?: string[]; // the newest status update's `Auto:` rows
+  go?: Go; // the PM's one go, proven by go.ts; set by the CLI, never read from the facts file
+  wakes?: Wake[]; // the children's wakes: tells a session that crashed from one that stopped
   cap?: number;
   // Every open `Waiting on PM` issue (list_issues on the label), with its labels and whether
   // its project has started (`false` only for a project in a planned or backlog state; no
@@ -131,32 +134,25 @@ export function queueCount(items: QueueItem[], cap = PM_QUEUE_CAP): QueueCount {
   return { actionable, parked: parked.size, cap, over: actionable > cap };
 }
 
-// What a row brings the PM to decide, beyond its pick (the queue-over-cap hold, D4): a plan
-// gate, a DISCOVERY deliverable (a recommendation is a ruling to make), a row issue already
-// on the label, or a build note that names a ruling.
-export function bringsDecision(row: Pick<PageRow, 'what' | 'note'>, gate: Gate, asks: Asks): string[] {
-  const out: string[] = [];
-  if (gate.line === 'plan') out.push('a plan gate');
-  if (gate.mode === 'DISCOVERY') out.push('a discovery deliverable');
-  if (asks.parts.includes('the pending ruling')) out.push('a pending ruling');
-  if (/(?<!\b(?:no|without|needs no) )\brulings?\b/i.test(`${row.what} ${row.note}`)) out.push('a ruling its note names');
-  return out;
-}
-
 export type Gate = {
   mode: 'BUILD' | 'DISCOVERY';
   // Where the mode came from (CUL-3041): `declared` (the note's `Mode:` line), or the word
   // and sentence the inference read, so a misread is one line to see and one line to fix.
   modeWhy?: string;
+  // Not declared, and read off one word in the note or the lane while the What names no such
+  // work. 54 of 552 real rows read as research only because their note cites a spec (measured
+  // 2026-12-24), so a guess is a gap in the note (ready.ts) and starts nothing by itself.
+  modeGuessed: boolean;
   planGated: string[]; // why the row waits for a plan go: a migration, a fork its note names
   // Which gate line the prompt carries. `plan` waits for a typed go: a migration row (its go,
-  // then its `apply`, CUL-2912) or a note that names a fork in advance (`Fork: …`).
+  // then its `apply`, CUL-2912), what NEEDS_A_GO reads (a server secret, sharing, a production
+  // write, a step nothing can undo), or a note that names a fork in advance (`Fork: …`).
   // `routine` posts its plan and builds unless the plan holds a fork (A12, CUL-2995): a kept
   // file no longer gates; the session judges the decision, and planVerdict applies it.
   line: 'routine' | 'plan';
   kept: Kept; // the kept list's answer (scripts/kept/kept.ts), CUL-2886
   keptReasons: string[];
-  privileged: string[]; // the sentences that name a privileged verb
+  privileged: string[]; // the verbs it names that reach past the repo, printed beside the row
   migration: boolean;
 };
 
@@ -164,7 +160,8 @@ export type RowState =
   | { kind: 'merged'; pr: number }
   | { kind: 'open'; pr: number }
   | { kind: 'parked'; pr: number }
-  | { kind: 'running'; since: string; branch?: string }
+  // `onYou`: its session (named here) waits for an answer and has no PR yet.
+  | { kind: 'running'; since: string; branch?: string; onYou?: string }
   | { kind: 'none' };
 
 export type Verdict = {
@@ -203,6 +200,10 @@ export type InFlight = {
 export type Reservation = { file: string; holders: string[] };
 export type MigrationClash = { number: string; keeps: string; renumbers: string[] };
 
+// `you`: a typed pick starts it. `dispatch`: the dispatcher fixes a note or reads a fact, and
+// it starts with no word. `out`: the PM left it out of the go, so it is not offered again.
+export type GoHeld = { row: RowId; why: string; by: 'you' | 'dispatch' | 'out' };
+
 export type Plan = {
   alias: string;
   slug: string;
@@ -218,13 +219,13 @@ export type Plan = {
   migrationNumbers: Record<string, string[]>; // number → holders (PRs and main)
   clashes: MigrationClash[];
   nextMigration: string;
-  proposal: RowId[];
+  launch: RowId[]; // ready rows the PM's go covers, up to the slots there are: these start now
+  goHeld: GoHeld[]; // ready rows the go does not start, and who can change that
+  proposal: RowId[]; // ready rows that need a typed pick
   overCap: RowId[];
   queue?: QueueCount; // undefined when the facts carry no pmQueue
-  queueHeld: { row: RowId; brings: string[] }[]; // ready, held while the queue is over its cap
   pmHolds: { key: string; text: string; rowsHeld: RowId[]; freesOutright: RowId[] }[];
   gateHolds: { key: string; text: string; rowsHeld: RowId[] }[];
-  autoRows: RowId[]; // confirmed auto rows that have not merged
   recommended: RowId[]; // the proposal, on-path rows only (D1 rule 4)
   sort?: SortResult;
   alarms: Alarm[];
@@ -236,9 +237,29 @@ export type Plan = {
 // The gate predicate (dispatch.md step 5, D2 and F7). One reading, used at proposal
 // and again at launch.
 
-const PRIVILEGED = /\b(apply_migration|execute_sql|db push|SQL editor|run\w* (?:the |a |this )?(?:\S+ )?SQL|releas\w* to (?:prod|production)|(?:re)?deploy\w*|merg(?:e|es|ed|ing)|create_session|send\w*|share\w*|secret\w*|token\w*)\b/i;
-// The verb scan reads every word (CUL-3041, adversarial pass 2): `One shared helper` holds
-// its row like any "share", and the page's fix is the word, not an exemption here.
+// The verb scan (CUL-1508). It held `auto` rows from September to December 2026, when a word on
+// a page was the only thing between it and production. Hooks and the merge gate hold those
+// actions now, and over 552 real rows the scan was all that held 87, on words like "token" and
+// "merge" (measured 2026-12-24), so it only prints what it read. What must stop is below, and
+// held 11 of those rows beside the 61 database changes.
+const PRIVILEGED = /\b(apply_migration|execute_sql|db push|SQL editor|run\w* (?:the |a |this )?(?:\S+ )?SQL|releas\w* to (?:prod|production)|(?:re)?deploy\w*|merg(?:e|es|ed|ing)|create_session|send\w*|share\w*|secret\w*|token\w*)\b/gi;
+// What the PM's go does not cover without a word (R6), each read narrowly, in the
+// words the pages use. They gate the plan, so a hit costs one look and a miss is caught by the
+// child's own reading of its plan, its reviews and the merge gate.
+const NEEDS_A_GO: [string, RegExp][] = [
+  ['a server secret', /(?<!\b(?:no|any|new|without) )\bsecrets?\b|\bAPI keys?\b/i],
+  [
+    'sharing',
+    /\bshare[- ]?(?:links?|tokens?|pages?|sheets?)\b|\bsend[- ]sheet\b|\b(?:visit|report|public|guest)[- ]links?\b|\bsigned URLs?\b|\bshar(?:e|es|ing) (?:this|the|an?|your|their|its) (?:\w+ )?(?:visits?|reports?|records?|documents?|summar(?:y|ies)|histor(?:y|ies)|photos?|pets?|links?)\b/i,
+  ],
+  ['you in the session', /\binteractive(?:ly)? with the PM\b|\bnever auto\b/i],
+  ['a production write', /\bproduction writes?\b|\b(?:writ|releas)(?:e|es|ing) to prod(?:uction)?\b|\bapply_migration\b|\bexecute_sql\b|\bdb push\b|\bSQL editor\b/i],
+  [
+    'a step nothing can undo',
+    /\birreversible\b|\b(?:cannot|can['’]t|can not) be undone\b|\bpurg(?:e|es|ing)\b|\bhard[- ]delet(?:e|es|ing)\b|\bbackfill(?:s|ing)? (?:the|every|all|old|existing|production)\b|\brotat(?:e|es|ing) (?:the |a )?(?:\w+ )?(?:keys?|secrets?|tokens?)\b/i,
+  ],
+];
+const linkless = (s: string) => s.replace(/\]\([^)\s]*\)/g, ']').replace(/https?:\/\/\S+/g, '');
 // Mode (CUL-3041). A note may declare it: a sentence that is exactly `Mode: BUILD` or
 // `Mode: DISCOVERY` (case as written; bold or code marks allowed), so prose ("dark mode:
 // build the toggle") or a `Done when` clause never declares, and page.ts takes the field
@@ -293,7 +314,7 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lan
   const declared = declares.size === 1 ? ([...declares][0] as Gate['mode']) : undefined;
   const read = sentences(forMode).find((x) => !MODE_DECLARED.test(x.trim()) && MODE_WORD.test(x));
   const named = MODE_WORD.exec(`${row.what} ${row.lane ?? ''}`);
-  const mode: Gate['mode'] = declared === 'DISCOVERY' || declares.size > 1 || (declared === 'BUILD' && named) ? 'DISCOVERY' : declared ?? (read ? 'DISCOVERY' : 'BUILD');
+  const mode: Gate['mode'] = declared === 'DISCOVERY' || declares.size > 1 || (declared === 'BUILD' && named) ? 'DISCOVERY' : declared ?? (read || named ? 'DISCOVERY' : 'BUILD');
   const modeWhy =
     declares.size > 1
       ? 'its note declares both modes'
@@ -303,15 +324,17 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lan
           ? 'declared'
           : read
             ? `"${MODE_WORD.exec(read)![1]}" in "${read.trim().slice(0, 80)}"`
-            : undefined;
+            : named
+              ? `"${named[1]}" in its lane`
+              : undefined;
+  // The What is read with the note, so a What that names the work sets both; one alone is a guess.
+  const modeGuessed = declares.size > 1 || (!declared && !!read !== !!named);
   const k = keptOf({ labels: issue?.labels ?? [], files: pathsIn(text), text, migration: row.migration });
   // The kept reasons no longer plan-gate (A12, CUL-2995): in Correct the visit they gated
-  // every row by file name, and 28 plan gos asked the PM nothing. Since CUL-2997 they no
-  // longer keep a row from `auto` either; `kept` is reported, and a plan's fork is judged on it.
-  // What `kept` used to catch for `auto` and the gate must now catch itself (CUL-2997, two
-  // adversarial passes): schema work the page's migration test misses (no migrations path, no
-  // "Migration", no schema lane) is a migration, so it keeps its plan go and never launches
-  // `auto`; a deploy, release or irreversible reason is privileged. Both err loud.
+  // every row by file name, and 28 plan gos asked the PM nothing. `kept` is reported, and a
+  // plan's fork is judged on it. What it used to catch the gate now catches itself (CUL-2997,
+  // two adversarial passes): schema work the page's migration test misses (no migrations path,
+  // no "Migration", no schema lane) is a migration, so it keeps its plan go. That errs loud.
   const scan = text.replace(/\brls-privacy-reviewer\b/gi, '');
   const migration =
     row.migration ||
@@ -320,16 +343,13 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lan
     /\b(?:schema|db|database|rls|sql|supabase)\b/i.test(row.lane ?? '');
   const planGated: string[] = [];
   if (migration) planGated.push('migration');
+  // The label `Gate: deploy` says a production write in one word, whatever the note says.
+  const deploys = k.reasons.some((r) => r.startsWith('stakes: a production write'));
+  for (const [why, words] of NEEDS_A_GO) if (words.test(linkless(text)) || (deploys && why === 'a production write')) planGated.push(why);
   for (const m of row.note.matchAll(FORK)) if (!NO_FORK.test(m[1])) planGated.push(`fork: ${m[1].trim()}`);
   const line = planGated.length ? 'plan' : 'routine';
-  const privileged = [
-    ...text
-      .split(/(?<=[.;])\s+/)
-      .filter((s) => PRIVILEGED.test(s))
-      .map((s) => s.trim()),
-    ...k.reasons.filter((r) => /^stakes: (?:irreversible(?! \(SQL)|a deploy or release path|a production write)/.test(r)).map((r) => `kept: ${r}`),
-  ];
-  return { mode, modeWhy, planGated, line, kept: k.kept, keptReasons: k.reasons, privileged, migration };
+  const privileged = [...new Set([...linkless(text).matchAll(PRIVILEGED)].map((m) => m[1].toLowerCase()))];
+  return { mode, modeWhy, modeGuessed, planGated, line, kept: k.kept, keptReasons: k.reasons, privileged, migration };
 }
 
 // What a child does once its plan is posted (A12, CUL-2995). `forks` is the session's own
@@ -341,13 +361,6 @@ export function planVerdict(gate: Gate, forks: PlanFork[]): string {
   return why.length ? `stops (${why.join('; ')})` : 'proceeds';
 }
 
-// A row may carry `auto` only when this holds (dispatch.md step 5). A kept row is eligible
-// (A12, CUL-2997): its real fork stops the child at its plan, its merge holds on its reviews.
-// A migration is not: it keeps its plan go and its typed `apply`.
-export function autoEligible(g: Gate): boolean {
-  return g.mode === 'BUILD' && !g.privileged.length && !g.migration;
-}
-
 // A merge the check will print `production:` for: a landing that deploys an Edge Function
 // or edits the gate's files (CUL-1654). The check on the head decides; this forecasts it.
 const PRODUCTION_MERGE = /supabase\/functions\/|\bEdge Functions?\b|\bredeploys?\b|\.claude\/hooks\/|\.claude\/settings|edge-deploy|deploy-edge|merge-check/i;
@@ -355,11 +368,12 @@ const PRODUCTION_MERGE = /supabase\/functions\/|\bEdge Functions?\b|\bredeploys?
 export function asksOf(
   row: Pick<PageRow, 'what' | 'note' | 'migration'>,
   gate: Gate,
-  opts: { autoConfirmed: boolean; rulings: number; productionLib?: string[] },
+  opts: { covered: boolean; rulings: number; productionLib?: string[] },
 ): Asks {
   const parts: string[] = [];
-  if (!opts.autoConfirmed) parts.push('the pick');
+  if (!opts.covered) parts.push('the pick');
   if (gate.line === 'plan') parts.push(`its plan, then a go typed in its session (plan-gated: ${gate.planGated.join(', ')})`);
+  if (gate.mode === 'DISCOVERY' && !gate.modeGuessed) parts.push('your answer to what it brings back');
   // One `apply` per migration file the note names (at least one when the row is a migration).
   const files = new Set([...`${row.what} ${row.note}`.matchAll(/supabase\/migrations\/(\d+[a-z]?)_/g)].map((m) => m[1]));
   if (gate.migration) for (let i = 0; i < Math.max(1, files.size); i++) parts.push('apply <NNN>');
@@ -479,6 +493,14 @@ export function planDispatch(input: PlanInput): Plan {
   const claimByIssue = new Map(claims.map((c) => [c.issue, c]));
   const launchFor = (alias: string, row: RowId) =>
     input.launches.filter((l) => l.project === alias && normRow(l.row) === row).sort((a, b) => ms(b.at) - ms(a.at))[0];
+  // An idle session the PM owes an answer: its list entry says so, or its newest wake says it
+  // stopped (one that posts its plan and ends its turn can read `completed`).
+  const asksPm = (l?: Launch): boolean => {
+    const bucket = l?.session ? input.sessions[l.session] : undefined;
+    if (isWaiting(bucket)) return true;
+    if (bucket !== 'completed' && bucket !== 'failed') return false;
+    return (input.wakes ?? []).filter((w) => w.session === l!.session).sort((a, b) => ms(b.at) - ms(a.at))[0]?.kind === 'stopped';
+  };
 
   // ---- parked PRs (step 0 / step 1) --------------------------------------------------
   const parkedPrs = new Map<number, { pr: PrFact; label: string }>();
@@ -522,7 +544,7 @@ export function planDispatch(input: PlanInput): Plan {
     if (pr?.state === 'merged') continue;
     if (pr && parkedPrs.has(pr.number)) continue;
     const bucket = l.session ? input.sessions[l.session] ?? 'gone' : 'gone';
-    const waiting = !!pr || isWaiting(bucket);
+    const waiting = !!pr || asksPm(l);
     const running = bucket === 'working';
     if (!waiting && !running) continue; // died
     const label = `${ctx ? labelRow(ctx, me, normRow(l.row)) : `${l.project} ${l.row}`}${pr ? ` (#${pr.number})` : running ? ' (running)' : ''}`;
@@ -549,7 +571,7 @@ export function planDispatch(input: PlanInput): Plan {
       why: 'open-pr',
       issues: named,
       branch: pr.headRef,
-      waitsOnPm: true,
+      waitsOnPm: !pr.draft, // a draft asks the PM for nothing yet
       ...pf,
     });
   }
@@ -601,7 +623,7 @@ export function planDispatch(input: PlanInput): Plan {
     writesProduction: inFlight.filter((f) => f.writesProduction).length + parked.filter((p) => writesProduction(p.files, lib)).length,
     migrations: inFlight.filter((f) => f.migration).length,
   };
-  const firstDispatch = !!input.project.firstDispatch;
+  const firstDispatch = !!input.project.firstDispatch && !input.go; // a go lifts it (R6)
   const rawSlots = cap - inFlight.length;
   const slots = Math.max(0, firstDispatch ? Math.min(1, rawSlots) : rawSlots);
   const arithmetic = `${cap}${inFlight.length ? inFlight.map((f) => ` − ${f.label}`).join('') : ' − nothing in flight'} = ${rawSlots}${firstDispatch ? ' (first dispatch: 1 slot at most)' : ''}`;
@@ -615,7 +637,11 @@ export function planDispatch(input: PlanInput): Plan {
     const merged = prs.find((p) => p.state === 'merged');
     if (merged) return { kind: 'merged', pr: merged.number };
     const l = launchFor(me.alias, row.id);
-    if (l?.session && input.sessions[l.session] === 'working') return { kind: 'running', since: l.at, branch: l.branch };
+    const bucket = l?.session ? input.sessions[l.session] : undefined;
+    if (l && bucket === 'working') return { kind: 'running', since: l.at, branch: l.branch };
+    // Idle on a question, it is still this row's session however old its claim is: a day on,
+    // the row read as free, was proposed again and its files were anyone's (2026-12-24).
+    if (l && asksPm(l)) return { kind: 'running', since: l.at, branch: l.branch, onYou: l.session };
     return { kind: 'none' };
   };
   const states = new Map(me.page.rows.filter((r) => r.id).map((r) => [r.id, stateOf(r)]));
@@ -638,10 +664,12 @@ export function planDispatch(input: PlanInput): Plan {
     for (const r of c.page.rows) {
       if (!r.id) continue;
       const l = launchFor(c.alias, r.id);
-      const working = l?.session && input.sessions[l.session] === 'working';
+      const bucket = l?.session ? input.sessions[l.session] : undefined;
       const claimed = r.issues.some((i) => claimByIssue.has(i));
-      const hasOpen = (prsOf.get(c.alias)!.get(r.id) ?? []).some((p) => p.state === 'open');
-      if ((working || claimed) && !hasOpen)
+      const prs = prsOf.get(c.alias)!.get(r.id) ?? [];
+      const hasOpen = prs.some((p) => p.state === 'open');
+      const alive = bucket === 'working' || (asksPm(l) && !prs.some((p) => p.state === 'merged'));
+      if ((alive || claimed) && !hasOpen)
         for (const h of r.hotspots) rowHotspotHolders.set(h, [...(rowHotspotHolders.get(h) ?? []), labelRow(c, me, r.id)]);
     }
 
@@ -662,7 +690,8 @@ export function planDispatch(input: PlanInput): Plan {
     for (const i of r.issues) issueRows.set(i, [...(issueRows.get(i) ?? []), r.id]);
 
   const onPathSet = new Set(me.page.doneMeans ?? []);
-  const confirmedAuto = new Set((input.previousAuto ?? []).map(normRow));
+  const uncovered = (row: PageRow, onPath: boolean): Omit<GoHeld, 'row'> | undefined =>
+    !input.go ? { why: 'no go', by: 'you' } : onPath ? whyNotCovered(input.go, row) : { why: 'it is off the Done means path', by: 'you' };
   for (const row of me.page.rows) {
     const issue = row.issues[0];
     // Every issue on the row is read (adversarial pass 1, B3).
@@ -686,9 +715,9 @@ export function planDispatch(input: PlanInput): Plan {
       waitsOnPmIfLaunched: gate.planGated.length > 0 || !!row.mergeGate || gate.migration,
       writesProduction: noteWritesProduction(row, lib),
       onPath,
-      // An off-path row never launches `auto` (D1 rule 4), so its pick is always typed.
+      // An off-path row is never on a go (D1 rule 4), so its pick is always typed.
       asks: asksOf(row, gate, {
-        autoConfirmed: onPath && row.auto && confirmedAuto.has(normRow(row.id)) && autoEligible(gate),
+        covered: !!row.id && !uncovered(row, onPath),
         rulings: row.issues.filter((i) => input.issues[i]?.labels?.includes(WAITING_ON_PM)).length,
         productionLib: lib,
       }),
@@ -700,7 +729,7 @@ export function planDispatch(input: PlanInput): Plan {
     }
     if (state.kind === 'merged') continue;
     if (state.kind === 'open' || state.kind === 'parked') v.reasons.push(`an open PR: #${state.pr}${state.kind === 'parked' ? ' (parked)' : ''}`);
-    if (state.kind === 'running') v.reasons.push(`running since ${state.since}`);
+    if (state.kind === 'running') v.reasons.push(state.onYou ? `waiting for your answer in its session (${state.onYou}, since ${state.since})` : `running since ${state.since}`);
     if (row.shippedTitle && !(myPrs.get(row.id) ?? []).length) v.reasons.push(`unmatched: the page says shipped ("${row.shippedTitle}") and no PR has that title`);
 
     for (const a of row.after) holdFor(a, v, mergedRow, input.issues);
@@ -751,7 +780,7 @@ export function planDispatch(input: PlanInput): Plan {
     if (row.issues.some((i) => (issueRows.get(i) ?? []).some((x) => x !== row.id))) v.flags.push('needs a sub-issue');
     if (gate.migration) v.flags.push('migration');
     if (row.mergeGate) v.flags.push(`merge gate: ${row.mergeGate}`);
-    if (gate.privileged.length) v.flags.push(...gate.privileged.map((s) => `privileged verb in excerpt ("${s}")`));
+    if (gate.privileged.length) v.flags.push(`its note says ${gate.privileged.join(', ')}`);
   }
 
   // ---- the sort and the two alarms (CUL-1872) ------------------------------------------
@@ -844,34 +873,72 @@ export function planDispatch(input: PlanInput): Plan {
 
   // Sub-limits hold an otherwise ready row; a row that will wait on the PM, write
   // production or add a migration is checked against what is already in flight plus the
-  // rows proposed ahead of it.
+  // rows starting ahead of it. Rows the PM's go covers take the slots first.
   const candidates = verdicts.filter((v) => v.row && v.state.kind !== 'merged' && !v.reasons.length).sort((a, b) => a.rank - b.rank || order(me, a.row) - order(me, b.row));
   const used = { ...subLimits };
+  const launch: RowId[] = [];
+  const goHeld: GoHeld[] = [];
   const proposal: RowId[] = [];
   const overCap: RowId[] = [];
-  const queue = input.pmQueue ? queueCount(input.pmQueue) : undefined;
-  const queueHeld: Plan['queueHeld'] = [];
-  for (const v of candidates) {
-    const row = me.page.rows.find((r) => r.id === v.row)!;
+  const pageRow = (id: RowId) => me.page.rows.find((r) => r.id === id)!;
+  const ended = { launches: input.launches, sessions: input.sessions, prs: input.prs, wakes: input.wakes };
+  // Why a ready row the go covers still does not start by itself, and whose move it is.
+  const heldUnder = (go: Go, v: Verdict): GoHeld | undefined => {
+    const row = pageRow(v.row);
+    const not = uncovered(row, v.onPath);
+    if (not) return { row: v.row, ...not };
+    if (!row.issues.length) return { row: v.row, why: 'it names no issue', by: 'dispatch' };
+    for (const i of row.issues) {
+      const f = input.issues[i];
+      if (!f) return { row: v.row, why: `${i} was not read`, by: 'dispatch' };
+      if (/^(done|canceled|cancelled|duplicate)$/i.test(f.state)) return { row: v.row, why: `${i} is ${f.state} and no PR of this row has merged`, by: 'dispatch' };
+      if (f.labels?.includes(WAITING_ON_PM)) return { row: v.row, why: `${i} waits for your answer`, by: 'you' };
+    }
+    const gaps = noteGaps(row, v.gate);
+    if (gaps.length) return { row: v.row, why: gaps.join('; '), by: 'dispatch' };
+    const again = whyNotAgain(go, me.alias, v.row, ended);
+    return again ? { row: v.row, ...again } : undefined;
+  };
+  // Two rows starting in one run have no claim or PR yet for the holds above to read.
+  const besideStarting = (v: Verdict): string | undefined => {
+    const row = pageRow(v.row);
+    for (const id of launch) {
+      const file = row.hotspots.find((h) => pageRow(id).hotspots.some((o) => o === h || (o.endsWith('/') && h.startsWith(o)) || (h.endsWith('/') && o.startsWith(h))));
+      if (file) return `hotspot ${file} goes to PR-${id}, which starts first`;
+      if (me.page.order.some((r) => r.kind === 'one-at-a-time' && partsOf(id).some((x) => r.rows.includes(x)) && partsOf(v.row).some((x) => r.rows.includes(x)))) return `one at a time with PR-${id}, which starts first`;
+    }
+    return undefined;
+  };
+  const take = (v: Verdict, into: RowId[]) => {
+    const beside = besideStarting(v);
+    if (beside) v.reasons.push(beside);
     if (v.waitsOnPmIfLaunched && used.waitingOnPm >= SUB_LIMITS.waitingOnPm) v.reasons.push(`waiting on the PM: ${used.waitingOnPm} of ${SUB_LIMITS.waitingOnPm}`);
     if (v.writesProduction && used.writesProduction >= SUB_LIMITS.writesProduction) v.reasons.push(`writes production: ${used.writesProduction} of ${SUB_LIMITS.writesProduction}`);
     if (v.gate.migration && used.migrations >= SUB_LIMITS.migrations) v.reasons.push(`migrations: ${used.migrations} of ${SUB_LIMITS.migrations}`);
-    if (v.reasons.length) continue;
+    if (v.reasons.length) return;
     v.ready = true;
-    // Stop starting (D4): over the cap, a row that brings a new decision takes no slot. It
-    // stays ready, so the PM's typed `go <row>` still launches it; it is never proposed,
-    // recommended, queued or launched auto while the queue is over.
-    const brings = queue?.over ? bringsDecision(row, v.gate, v.asks) : [];
-    if (brings.length) {
-      queueHeld.push({ row: v.row, brings });
-      continue;
+    if (launch.length + proposal.length >= slots) {
+      overCap.push(v.row);
+      return;
     }
-    if (proposal.length < slots) {
-      proposal.push(v.row);
-      if (v.waitsOnPmIfLaunched) used.waitingOnPm++;
-      if (v.writesProduction) used.writesProduction++;
-      if (v.gate.migration) used.migrations++;
-    } else overCap.push(v.row);
+    into.push(v.row);
+    if (v.waitsOnPmIfLaunched) used.waitingOnPm++;
+    if (v.writesProduction) used.writesProduction++;
+    if (v.gate.migration) used.migrations++;
+  };
+  const rest: Verdict[] = [];
+  for (const v of candidates) {
+    const held = input.go && heldUnder(input.go, v);
+    if (held) goHeld.push(held);
+    if (input.go && !held) take(v, launch);
+    else rest.push(v);
+  }
+  for (const v of rest) {
+    const held = goHeld.find((h) => h.row === v.row);
+    // A row dispatch must finish first, or one the PM left out, is ready for a typed pick and
+    // is not offered as one.
+    if (held && held.by !== 'you') v.ready = true;
+    else take(v, proposal);
   }
 
   // ---- holds on the PM (step 3) ------------------------------------------------------
@@ -893,8 +960,6 @@ export function planDispatch(input: PlanInput): Plan {
     (a, b) => b.freesOutright.length - a.freesOutright.length || b.rowsHeld.length - a.rowsHeld.length || bestRank(a.rowsHeld) - bestRank(b.rowsHeld),
   );
 
-  const autoRows = (input.previousAuto ?? []).map(normRow).filter((r) => !mergedRow(r));
-
   return {
     alias: me.alias,
     slug: me.slug,
@@ -910,13 +975,13 @@ export function planDispatch(input: PlanInput): Plan {
     migrationNumbers,
     clashes,
     nextMigration,
+    launch,
+    goHeld,
     proposal,
     overCap,
-    queue,
-    queueHeld,
+    queue: input.pmQueue ? queueCount(input.pmQueue) : undefined,
     pmHolds,
     gateHolds: [...gateMap.values()].map(({ key, text, rowsHeld }) => ({ key, text, rowsHeld })),
-    autoRows,
     recommended: proposal.filter((r) => verdicts.find((v) => v.row === r)!.onPath),
     sort,
     alarms,

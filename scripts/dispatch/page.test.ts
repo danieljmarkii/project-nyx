@@ -5,12 +5,16 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { classifyAfter, hotspotsOf, parsePage, slugOf, aliasOf } from './page.ts';
-import { gateOf, type PlanInput } from './plan.ts';
-import { preflight } from './preflight.ts';
+import { gateOf, planDispatch, type PlanInput } from './plan.ts';
+import { kickoff } from './preflight.ts';
 
 const ev3 = parsePage(ENGINES_V3.description);
 const oob = parsePage(OUT_OF_BETA.description);
 const row = (p: typeof ev3, id: string) => p.rows.find((r) => r.id === id)!;
+const kicked = (f: PlanInput) => {
+  const plan = planDispatch(f);
+  return kickoff(plan, { name: f.project.name, alias: plan.alias });
+};
 
 describe('rows', () => {
   it('reads every run-order row, and never the Board table', () => {
@@ -26,7 +30,8 @@ describe('rows', () => {
     expect(row(ev3, '04b').bundle).toBe(true);
   });
 
-  it('reads auto, sub-issues and parents', () => {
+  // No page is written with ` auto` any more (CUL-3367 R6); one that still has it reads the same.
+  it('reads past an old auto mark, and reads sub-issues and parents', () => {
     expect(row(oob, '27b')).toMatchObject({ auto: true, issues: ['CUL-1569'], parents: ['CUL-1217'] });
     expect(row(ev3, '21')).toMatchObject({ issues: ['CUL-1415', 'CUL-1416'], parents: ['CUL-1139', 'CUL-1144'] });
     // `CUL-1133 (+ CUL-819, CUL-531)` annotates; the row's issue is CUL-1133.
@@ -108,7 +113,7 @@ describe('a build note on two lines', () => {
   const page = parsePage(two);
   const r = page.rows.find((x) => x.id === '06')!;
 
-  it('reads the second line into the note, through the gate and the preflight', () => {
+  it('reads the second line into the note, through the gate and the kickoff', () => {
     expect(r.note).toContain('supabase/migrations/151_fixture_tidy.sql');
     expect(r.migration).toBe(true);
     expect(r.hotspots).toEqual(['scripts/dispatch/common.ts']);
@@ -117,7 +122,7 @@ describe('a build note on two lines', () => {
     expect(gateOf(r).line).toBe('plan');
     const issues: PlanInput['issues'] = {};
     for (let i = 1; i <= 7; i++) issues[`CUL-900${i}`] = { id: `CUL-900${i}`, state: 'Todo', labels: [] };
-    const pre = preflight({
+    const pre = kicked({
       now: '2026-11-28T12:00:00Z',
       project: { name: 'Fixture go: a project for the preflight', description: two, firstDispatch: true },
       prs: [], issues, claims: [], sessions: {}, launches: [],
@@ -203,7 +208,7 @@ describe('a build note past a blank line, and a deeply nested marker', () => {
   const issues: PlanInput['issues'] = {};
   for (let i = 1; i <= 7; i++) issues[`CUL-900${i}`] = { id: `CUL-900${i}`, state: 'Todo', labels: [] };
   const preOf = (description: string) =>
-    preflight({
+    kicked({
       now: '2026-11-28T12:00:00Z',
       project: { name: 'Fixture go: a project for the preflight', description, firstDispatch: true },
       prs: [], issues, claims: [], sessions: {}, launches: [],
@@ -225,7 +230,7 @@ describe('a build note past a blank line, and a deeply nested marker', () => {
     expect(preOf(fixture).open.map((o) => o.key)).not.toContain('PR-06');
   });
 
-  it("reads a list item's indented second paragraph, through the gate and the preflight", () => {
+  it("reads a list item's indented second paragraph, through the gate and the kickoff", () => {
     const r = through(
       fixture.replace(PR06, '* **PR-06:** Builds `scripts/dispatch/fixtureE.ts`. Done when: the tidy lands.\n\n  Its column lands in `supabase/migrations/151_fixture_tidy.sql`. Merge gate: the column is applied.\n* a sibling bullet'),
     );
@@ -250,7 +255,7 @@ describe('a build note past a blank line, and a deeply nested marker', () => {
     expect(note('* **PR-01:** a.\n> a quote\n\n  after the quote')).toBe('a.');
   });
 
-  it('reads a `**PR-NN** (…):` marker nested two levels deep, through the gate and the preflight', () => {
+  it('reads a `**PR-NN** (…):` marker nested two levels deep, through the gate and the kickoff', () => {
     const r = through(
       fixture.replace(PR06, '**PR-06** (absorbs CUL-9001 (see CUL-9002 (the tidy))): Builds E. Its column in `supabase/migrations/151_fixture_tidy.sql`.'),
     );

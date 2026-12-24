@@ -116,7 +116,7 @@ export function unitsFromPlan(plan: Plan, prs: PrFact[]): Unit[] {
     const s = v.state;
     if (s.kind === 'merged') out.push({ id, wave, state: 'merged', pr: s.pr, mergedAt: prs.find((p) => p.number === s.pr)?.mergedAt });
     else if (s.kind === 'open' || s.kind === 'parked') out.push({ id, wave, state: s.kind, pr: s.pr });
-    else if (s.kind === 'running') out.push({ id, wave, state: 'running' });
+    else if (s.kind === 'running') out.push({ id, wave, state: s.onYou ? 'on-you' : 'running' });
     else if (!v.reasons.length || plan.overCap.includes(v.row)) out.push({ id, wave, state: 'ready' });
     else if (v.holds.some((h) => h.kind === 'pm' || h.kind === 'ruling' || h.kind === 'waits')) out.push({ id, wave, state: 'on-you' });
     else out.push({ id, wave, state: 'held' });
@@ -125,7 +125,7 @@ export function unitsFromPlan(plan: Plan, prs: PrFact[]): Unit[] {
 }
 
 export function nextFromPlan(plan: Plan): NextItem[] {
-  const out: NextItem[] = [...plan.proposal, ...plan.overCap].map((r) => ({ id: `PR-${r}`, on: 'now' }));
+  const out: NextItem[] = [...plan.launch, ...plan.proposal, ...plan.overCap].map((r) => ({ id: `PR-${r}`, on: 'now' }));
   for (const v of plan.verdicts) {
     if (!v.row || v.state.kind !== 'none' || !v.reasons.length) continue;
     const deps = v.reasons.map((r) => /^after PR-(\w+), not merged$/.exec(r)?.[1]);
@@ -162,8 +162,10 @@ export function scopeLine(s?: Scope): string {
   return `Scope: ${planned} · ${s.now} now (${added})`;
 }
 
-export const holdsFromPlan = (plan: Plan): HoldLine[] =>
-  plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length }));
+export const holdsFromPlan = (plan: Plan): HoldLine[] => [
+  ...plan.verdicts.flatMap((v) => (v.state.kind === 'running' && v.state.onYou ? [{ text: `PR-${v.row} waits for an answer in its session` }] : [])),
+  ...plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length })),
+];
 
 export type ProjectIssue = { id: string; stateType: string; milestone?: string | null; labels?: string[]; parentId?: string | null; createdAt?: string };
 

@@ -65,7 +65,7 @@ function main(): number {
     say('Dispatcher: <this session\'s id>');
     say(`Teach: ${teachRow ? `PR-${teachRow}` : 'none'}`);
     say('Check-in: none');
-    say('Auto: none');
+    say('Go: none');
     say('Queued: none');
     say('--- end status update ---');
     say(`This session's title: ${sweepRunTitle(new Date(input.now), out.length)}`);

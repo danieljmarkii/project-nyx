@@ -389,7 +389,7 @@ table.wide td:first-child { width: 30%; color: var(--ink); font-weight: 500; }
   <figure>
     <p class="hint">Wide figure: scroll sideways.</p>
     <div class="scroll">
-<svg class="d" viewBox="0 0 1240 300" role="img" aria-label="A track runs left to right in four phases: discover, decide, specify, build and ship. Sessions produce a research brief, mock rounds, a design critique, decision briefs, the spec, the run order, dispatch proposals and the build sessions. You react to each mock round, rule on each brief, pick which rows start, and test before calling GA.">
+<svg class="d" viewBox="0 0 1240 300" role="img" aria-label="A track runs left to right in four phases: discover, decide, specify, build and ship. Sessions produce a research brief, mock rounds, a design critique, decision briefs, the spec, the run order, dispatch launches and the build sessions. You react to each mock round, rule on each brief, give one go for the whole run order, and test before calling GA.">
 <defs>
   <marker id="f2-n" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
   <marker id="f2-p" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path class="ah-pm" d="M0,0 L10,5 L0,10 z"/></marker>
@@ -430,7 +430,7 @@ table.wide td:first-child { width: 30%; color: var(--ink); font-weight: 500; }
 <line class="ln" x1="921" y1="84" x2="936" y2="84" marker-end="url(#f2-n)"/>
 <rect class="box" x="938" y="44" width="132" height="80" rx="8"/>
 <text class="t-title" x="950" y="68"><tspan class="mono">/dispatch</tspan></text>
-<text class="t-body" x="950" y="90">proposes ready</text>
+<text class="t-body" x="950" y="90">starts ready</text>
 <text class="t-body" x="950" y="106">rows, ≤6 repo wide</text>
 <line class="ln" x1="1073" y1="84" x2="1088" y2="84" marker-end="url(#f2-n)"/>
 <rect class="box" x="1090" y="44" width="132" height="80" rx="8"/>
@@ -452,12 +452,12 @@ table.wide td:first-child { width: 30%; color: var(--ink); font-weight: 500; }
 <text class="t-lab pm" x="530" y="167" text-anchor="end">brief</text>
 <text class="t-lab pm" x="566" y="167">ruling</text>
 <rect class="pmfill" x="938" y="200" width="132" height="56" rx="8"/>
-<text class="t-pm b" x="950" y="224">You pick rows</text>
-<text class="t-pm2" x="950" y="243">or mark them auto</text>
+<text class="t-pm b" x="950" y="224">You type one go</text>
+<text class="t-pm2" x="950" y="243">or pick a few rows</text>
 <line class="ln pm" x1="994" y1="126" x2="994" y2="198" marker-end="url(#f2-p)"/>
 <line class="ln pm" x1="1014" y1="199" x2="1014" y2="127" marker-end="url(#f2-p)"/>
-<text class="t-lab pm" x="986" y="167" text-anchor="end">proposal</text>
-<text class="t-lab pm" x="1022" y="167">picks</text>
+<text class="t-lab pm" x="986" y="167" text-anchor="end">the list</text>
+<text class="t-lab pm" x="1022" y="167">go project</text>
 <rect class="pmfill" x="1090" y="200" width="132" height="56" rx="8"/>
 <text class="t-pm b" x="1102" y="224">You test</text>
 <text class="t-pm2" x="1102" y="243">or waive; then GA</text>
@@ -469,7 +469,7 @@ table.wide td:first-child { width: 30%; color: var(--ink); font-weight: 500; }
 </svg>
     </div>
     <figcaption>
-      <span>Each track is a Linear project whose page carries the run order: which PR follows which, which may run side by side, and which never at the same time. Since 28 September <code>/dispatch</code> reads that page against GitHub and says why it holds each row back; since 6 October it keeps at most six sessions in flight across the whole repo. Most new surfaces now ship dark behind a beta flag and graduate in four steps: the flip for every account, a removal PR that deletes the gate and the old path, one native build, a closeout. Between tracks, Quick Win sweeps take the small items.</span>
+      <span>Each track is a Linear project whose page carries the run order: which PR follows which, which may run side by side, and which never at the same time. Since 28 September <code>/dispatch</code> reads that page against GitHub and says why it holds each row back; since 6 October it keeps at most six sessions in flight across the whole repo; since 24 December one typed <code>go project</code> starts every row on its list as what it waits on merges. Most new surfaces now ship dark behind a beta flag and graduate in four steps: the flip for every account, a removal PR that deletes the gate and the old path, one native build, a closeout. Between tracks, Quick Win sweeps take the small items.</span>
 
     </figcaption>
   </figure>
@@ -541,7 +541,7 @@ table.wide td:first-child { width: 30%; color: var(--ink); font-weight: 500; }
         <tr><td>Sessions stop and ask</td><td>A non trivial BUILD plan (a routine <code>/dispatch</code> row excepted); anything touching RLS, Storage, deletion or export; a persona conflict; a spec edit; new scope.</td></tr>
         <tr><td>Only you</td><td>Rulings, device checks, App Store and console steps, and the word to merge anything <code>/dispatch</code> did not launch.</td></tr>
         <tr><td>Never, for anyone</td><td>Deploying an Edge Function outside the deploy workflow, break glass aside. Committing to main.</td></tr>
-        <tr><td>Handed off already</td><td>Low risk <code>/dispatch</code> rows you mark <code>auto</code> (3 October, replacing the 29 September standing yes) and their self merge when green. On <code>/wrap and merge</code>, the session merges through the steward gate (3 October). Edge Function deploys on merge.</td></tr>
+        <tr><td>Handed off already</td><td>Starting every <code>/dispatch</code> row your one <code>go project</code> covers (24 December, replacing <code>auto</code>) and their self merge when green. On <code>/wrap and merge</code>, the session merges through the steward gate (3 October). Edge Function deploys on merge.</td></tr>
       </table>
 
       

@@ -1,30 +1,29 @@
 // The dispatcher's memory (CUL-1615): validation on write, memory against GitHub, the
-// check-in read from the routines, and the closing-keyword guard.
-
-import { spawnSync } from 'node:child_process';
-import * as fs from 'node:fs';
-import * as os from 'node:os';
-import * as path from 'node:path';
+// check-in read from the routines, the hand off, and the closing-keyword guard. The command
+// line around it is driven in cli.test.ts.
 
 import * as F from './fixtures/facts-2026-10-05.ts';
-import { input } from './fixtures/sort-retro4.ts';
+import type { Pointer } from './go.ts';
 import {
   checkInFrom,
   closingLines,
   HANDOFF_TOKENS,
-  handoffDue,
-  handoffRefusal,
+  handoffLines,
   issueIdsIn,
-  autoProofLine,
   launchLine,
   memoryCheck,
-  parseAutoProof,
   parseLaunchLines,
+  pausePosted,
   prSafe,
+  runUpdates,
   validateStatusUpdate,
 } from './status.ts';
 
-// Out of beta's update of 2026-10-05T12:33Z, verbatim (c5fd863e), trimmed to its lines.
+const GO: Pointer = { session: 'session_01Dispatcher', offer: '0f8e2c1a-1111-4abc-8def-0123456789ab', go: '0f8e2c1a-2222-4abc-8def-0123456789ab' };
+const GO_LINE = `Go: ${GO.session} · offer ${GO.offer} · go ${GO.go}`;
+
+// Out of beta's update of 2026-10-05T12:33Z, verbatim (c5fd863e), trimmed to its lines. It
+// predates the `Go:` line, and its `Auto:` line is read by nothing now (CUL-3367 R6).
 const OOB_1233 = `**/dispatch run**
 
 **Merged: PR-53 (#1070)**, squash c63fa2d at 2026-10-05T12:24Z.
@@ -35,7 +34,8 @@ Check-in: none armed (nothing in flight)
 Auto: PR-27b, PR-27c, PR-28, PR-39b, PR-39c
 Dismissed: e · PR-23 · e · PR-26`;
 
-// Engines v3's of 2026-10-05T23:27Z (6dc48e5c): a well-formed launch line.
+// Engines v3's of 2026-10-05T23:27Z (6dc48e5c): a well-formed launch line. Its `Auto:` line
+// is `Go:` here.
 const EV3_2327 = `**/dispatch run**
 
 Launched (picked by the PM, "go D"):
@@ -44,7 +44,7 @@ Launched (picked by the PM, "go D"):
 Dispatcher: session_01N9FibkqxecwHsngMkwkxaZ
 Teach: PR-27b
 Check-in: 2026-10-06T00:13:00Z
-Auto: none
+Go: none
 Queued: none`;
 
 const OOB_MERGED = new Set(['27b', '27c', '28', '39b', '39c', '53']);
@@ -54,29 +54,25 @@ describe('validation on write', () => {
     expect(validateStatusUpdate(EV3_2327, { now: '2026-10-05T23:27:41Z', mergedRows: new Set() })).toEqual([]);
   });
 
-  it('refuses an Auto: row that has merged (Out of beta carried five)', () => {
-    const errs = validateStatusUpdate(OOB_1233, { now: '2026-10-05T12:33:18Z', mergedRows: OOB_MERGED });
-    expect(errs).toEqual([
-      'no Queued: line',
-      'Auto: names PR-27b, which has merged',
-      'Auto: names PR-27c, which has merged',
-      'Auto: names PR-28, which has merged',
-      'Auto: names PR-39b, which has merged',
-      'Auto: names PR-39c, which has merged',
-      ...['27b', '27c', '28', '39b', '39c'].map((r) => `Auto: names PR-${r} with no Auto proof: entry (the PM's typed auto that confirmed it, CUL-2916): drop it until the PM types auto <row>`),
-    ]);
+  it('refuses one with a closing line missing, and reads no old Auto: line', () => {
+    expect(validateStatusUpdate(OOB_1233, { now: '2026-10-05T12:33:18Z', mergedRows: OOB_MERGED })).toEqual(['no Go: line', 'no Queued: line']);
   });
 
-  // CUL-2916: an Auto: row with no typed turn behind it is a line any session could have written.
-  it('refuses an Auto: row with no Auto proof: entry, and passes one that has it', () => {
-    const withAuto = EV3_2327.replace('Auto: none', 'Auto: PR-27b');
-    expect(validateStatusUpdate(withAuto, { now: '2026-10-05T23:27:41Z', mergedRows: new Set() })).toEqual([
-      "Auto: names PR-27b with no Auto proof: entry (the PM's typed auto that confirmed it, CUL-2916): drop it until the PM types auto <row>",
-    ]);
-    const proof = autoProofLine([{ row: '27b', session: 'session_01Pm', event: '0f8e2c1a-1111-4abc-8def-0123456789ab' }]);
-    expect(validateStatusUpdate(`${withAuto}\n${proof}`, { now: '2026-10-05T23:27:41Z', mergedRows: new Set() })).toEqual([]);
-    const other = autoProofLine([{ row: '28', session: 'session_01Pm', event: '0f8e2c1a-1111-4abc-8def-0123456789ab' }]);
-    expect(validateStatusUpdate(`${withAuto}\n${other}`, { now: '2026-10-05T23:27:41Z', mergedRows: new Set() })).toHaveLength(1);
+  it('refuses a Queued: row that has merged', () => {
+    const queued = EV3_2327.replace('Queued: none', 'Queued: PR-27b, PR-31');
+    expect(validateStatusUpdate(queued, { now: '2026-10-05T23:27:41Z', mergedRows: OOB_MERGED })).toEqual(['Queued: names PR-27b, which has merged']);
+  });
+
+  // CUL-3367 R6: the pointer is what a later dispatcher starts rows from, so the update carries
+  // the one this run proved, or none, and never one a session wrote by hand.
+  it('takes only the Go: line this run printed', () => {
+    const now = '2026-10-05T23:27:41Z';
+    const withGo = EV3_2327.replace('Go: none', GO_LINE);
+    expect(validateStatusUpdate(withGo, { now, mergedRows: new Set(), go: GO })).toEqual([]);
+    expect(validateStatusUpdate(withGo, { now, mergedRows: new Set() })).toEqual(['Go: is not the line plan printed ("Go: none")']);
+    expect(validateStatusUpdate(EV3_2327, { now, mergedRows: new Set(), go: GO })).toEqual([`Go: is not the line plan printed ("${GO_LINE}")`]);
+    const other = withGo.replace('-2222-', '-3333-');
+    expect(validateStatusUpdate(other, { now, mergedRows: new Set(), go: GO })).toEqual([`Go: is not the line plan printed ("${GO_LINE}")`]);
   });
 
   it('refuses a launch line with no session id or branch', () => {
@@ -106,32 +102,38 @@ describe('closing lines, written from facts', () => {
   });
 
   it('writes all five lines, and a launch line that parses back whole', () => {
-    expect(closingLines({ dispatcher: 's1', auto: [], queued: ['31'] })).toEqual([
-      'Dispatcher: s1', 'Teach: none', 'Check-in: none', 'Auto: none', 'Auto proof: none', 'Queued: PR-31',
+    expect(closingLines({ dispatcher: 's1', queued: ['31'] })).toEqual(['Dispatcher: s1', 'Teach: none', 'Check-in: none', 'Go: none', 'Queued: PR-31']);
+    expect(closingLines({ dispatcher: 's1', successor: 's2', teach: '27b', checkIn: '2026-10-06T00:13:00Z', go: GO, queued: [] })).toEqual([
+      'Dispatcher: s1', 'Successor: s2', 'Teach: PR-27b', 'Check-in: 2026-10-06T00:13:00Z', GO_LINE, 'Queued: none',
     ]);
     const l = { project: 'Engines v3', row: '23a', issue: 'CUL-1538', session: 'session_1', branch: 'claude/engines-v3-pr23a-10052327', at: '2026-10-05T23:27:10Z', how: 'picked' as const };
     expect(parseLaunchLines(launchLine(l))[0]).toMatchObject({ row: '23a', issue: 'CUL-1538', session: 'session_1', branch: l.branch, at: l.at, how: 'picked' });
+    expect(parseLaunchLines(launchLine({ ...l, how: 'go' }))[0].how).toBe('go');
+    // One from before R6 still reads.
+    expect(parseLaunchLines(launchLine(l).replace(/picked$/, 'auto'))[0].how).toBe('auto');
   });
 });
 
-describe('the Auto proof: line (CUL-2916)', () => {
-  const ev = '0f8e2c1a-1111-4abc-8def-0123456789ab';
-  it('round-trips, and carries only rows still on Auto:', () => {
-    const proofs = [{ row: '27b', session: 'session_01Pm', event: ev }, { row: '28', session: 'session_01Pm', event: ev }];
-    expect(parseAutoProof(autoProofLine(proofs).replace(/^Auto proof: /, ''))).toEqual(proofs);
-    expect(closingLines({ dispatcher: 's1', auto: ['28'], queued: [], proofs })).toContain(`Auto proof: PR-28 · session_01Pm · event ${ev}`);
+// `/dispatch pause <project>` is typed in whichever session the PM is in, and reaches the
+// dispatcher as a status update.
+describe('the updates, by their first line', () => {
+  const pause = (at: string) => `**/dispatch pause** · Engines v3 · ${at}\n\nTyped by the PM.`;
+  it('a run is a run, and a pause is the newest one posted', () => {
+    const updates = [pause('2026-10-05T18:00:00Z'), EV3_2327, pause('2026-10-05T21:00:00Z'), '**/dispatch progress**\n\nTwo merged.', `Quoting \`**/dispatch pause** · x · 2026-10-05T23:00:00Z\``];
+    expect(runUpdates(updates)).toEqual([EV3_2327]);
+    expect(pausePosted(updates, '2026-10-06T00:00:00Z')).toBe('2026-10-05T21:00:00Z');
+    expect(pausePosted([EV3_2327], '2026-10-06T00:00:00Z')).toBeUndefined();
   });
-  it('reads nothing from a malformed entry', () => {
-    expect(parseAutoProof('PR-28 · session_01Pm · event not-a-uuid')).toEqual([]);
-    expect(parseAutoProof(undefined)).toEqual([]);
+  it('a pause that names no time counts as posted now', () => {
+    expect(pausePosted(['**/dispatch pause** · Engines v3'], '2026-10-06T00:00:00Z')).toBe('2026-10-06T00:00:00Z');
   });
 });
 
 describe('memory against GitHub', () => {
-  it('names a launch never recorded and an Auto row that merged', () => {
+  it('names a launch never recorded and a queued row that merged', () => {
     const out = memoryCheck({
       slugs: ['out-of-beta', 'out-of-beta-noticed-design-v2-history-v2-the-trial-screen'],
-      updates: [OOB_1233],
+      updates: [`${OOB_1233}\nQueued: PR-27b, PR-28, PR-31`],
       branches: [],
       prs: [F.PR_1064],
       mergedRows: new Map([['27b', 1053], ['28', 1054]]),
@@ -140,8 +142,8 @@ describe('memory against GitHub', () => {
     });
     expect(out).toEqual([
       'claude/out-of-beta-noticed-design-v2-history-v2-the-trial-screen-pr60-10042110 (#1064, open) has no launch line: a launch never recorded',
-      'Auto: still names PR-27b, merged as #1053',
-      'Auto: still names PR-28, merged as #1054',
+      'Queued: still names PR-27b, merged as #1053',
+      'Queued: still names PR-28, merged as #1054',
     ]);
   });
 
@@ -167,54 +169,32 @@ describe('the PR-body guard', () => {
   });
 });
 
-it('the hand-off is due at ~150K tokens', () => {
-  expect(HANDOFF_TOKENS).toBe(150_000);
-  expect(handoffDue(HANDOFF_TOKENS - 1)).toBe(false);
-  expect(handoffDue(HANDOFF_TOKENS)).toBe(true);
-});
+// CUL-3367 R2, which replaces D9 (CUL-2869). At 150K the check ran first and refused: on
+// 2026-12-24 a typed go bought a replacement session and no launch. Now it is a note at the
+// end of the run, at the size it was before, and nothing it says stops anything.
+describe('the hand off', () => {
+  const closing = { dispatcher: 'session_01Old', go: GO, queued: ['31'] };
+  const due = (tokens: number | undefined) => handoffLines(tokens, 'Engines v3: the record that reads itself', 'Engines v3', closing);
 
-// D9 (CUL-2869): dispatchers ran at 587K and 707K against the limit, because the limit was a
-// sentence. Now the script every wake runs refuses past it, so the hand-off cannot be missed.
-describe('a wake past the hand-off limit refuses', () => {
-  const closing = { dispatcher: 'session_01Old', auto: ['27b'], queued: [] };
+  it('says nothing under 400K, 160K included', () => {
+    expect(HANDOFF_TOKENS).toBe(400_000);
+    for (const n of [40_000, 160_000, HANDOFF_TOKENS - 1]) expect(due(n)).toEqual([]);
+  });
 
-  it('refuses at the limit, passes under it, and refuses a missing reading', () => {
-    expect(handoffRefusal(HANDOFF_TOKENS - 1, 'Engines v3', 'Engines v3', closing)).toBeUndefined();
-    const r = handoffRefusal(587_000, 'Engines v3: the record that reads itself', 'Engines v3', closing)!;
-    expect(r).toMatch(/^REFUSED: this session holds 587000 tokens, past HANDOFF_TOKENS \(150000\)/);
+  it('past it, asks for the run to be finished first, then carries every closing line over', () => {
+    const r = due(587_000).join('\n');
+    expect(r).toMatch(/^Hand over after this run: this session holds 587000 tokens, past 400000\. Finish everything above first, launches and the status update included\./);
     expect(r).toContain('create_session in this session\'s environment, prompt `/dispatch Engines v3: the record that reads itself`');
     expect(r).toContain('Dispatcher: session_01Old\n       Successor: <the new session id>');
-    expect(r).toContain('Auto: PR-27b');
+    expect(r).toContain(GO_LINE);
+    expect(r).toContain('Queued: PR-31');
     expect(r).toContain('Delete this session\'s `/dispatch progress · Engines v3` trigger');
-    expect(handoffRefusal(undefined, 'x', 'x', closing)).toMatch(/^REFUSED: no contextTokens fact/);
-    expect(handoffRefusal(Number.NaN, 'x', 'x', closing)).toMatch(/^REFUSED: no contextTokens fact/);
+    expect(r).not.toMatch(/REFUSED/);
+    expect(due(HANDOFF_TOKENS)).not.toEqual([]);
   });
 
-  // The real CLI on a fixture wake: plan and progress both refuse before printing anything
-  // a session could act on, and exit 3.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dispatch-handoff-'));
-  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const run = (cmd: string, contextTokens?: number) => {
-    const file = path.join(dir, `${cmd}-${contextTokens ?? 'none'}.json`);
-    fs.writeFileSync(file, JSON.stringify({ ...input(), contextTokens }));
-    return spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', 'scripts/dispatch/cli.ts', cmd, file], {
-      cwd: path.resolve(__dirname, '../..'),
-      encoding: 'utf8',
-    });
-  };
-
-  it.each(['plan', 'progress'])('%s past the limit prints only the hand-off', (cmd) => {
-    const out = run(cmd, 707_000);
-    expect(out.status).toBe(3);
-    expect(out.stdout).toMatch(/^REFUSED: this session holds 707000 tokens/);
-    expect(out.stdout).toContain('Successor: <the new session id>');
-    expect(out.stdout).not.toMatch(/Slots:|Board \(|Proposed/);
-  });
-
-  it('a fact left out refuses too, and a wake under the limit runs', () => {
-    expect(run('plan').stdout).toMatch(/^REFUSED: no contextTokens fact/);
-    const ok = run('plan', 40_000);
-    expect(ok.status).toBe(0);
-    expect(ok.stdout).toContain('Slots:');
+  it('a size that was not read says so and holds nothing', () => {
+    expect(due(undefined)).toEqual(['Size: not read, and it holds nothing.']);
+    expect(due(Number.NaN)).toEqual(['Size: not read, and it holds nothing.']);
   });
 });

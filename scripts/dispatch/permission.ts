@@ -33,6 +33,9 @@ export type Prompt = {
   kind: 'permission' | 'blocked';
 };
 
+// A working child has answered (or never had) the dialog; a gone one cannot be answered.
+const mayWait = (bucket: SessionBucket) => bucket !== 'working' && bucket !== 'gone';
+
 export function findPrompts(input: PromptInput): Prompt[] {
   const out: Prompt[] = [];
   const seen = new Set<string>();
@@ -44,8 +47,7 @@ export function findPrompts(input: PromptInput): Prompt[] {
     if (seen.has(session)) continue;
     seen.add(session);
     const bucket = input.sessions[session] ?? 'gone';
-    // A working child has answered (or never had) the dialog; a gone one cannot be answered.
-    if (bucket === 'working' || bucket === 'gone') continue;
+    if (!mayWait(bucket)) continue;
     const text = (input.needsAction[session] ?? '').trim();
     const base = { row: rowLabel(l), session, title: input.titles?.[session] ?? session, needsAction: text || '(none read)' };
     if (text && PERMISSION.test(text)) out.push({ ...base, kind: 'permission' });
@@ -58,9 +60,10 @@ export function findPrompts(input: PromptInput): Prompt[] {
 }
 
 // Launched children this project's dispatcher must read, and did not: a missing key reads
-// as "no prompt", the quiet answer, so the caller says so instead.
+// as "no prompt", the quiet answer, so the caller says so instead. It asks only for the ones
+// whose answer `findPrompts` would use.
 export function unread(input: Pick<PromptInput, 'alias' | 'launches' | 'sessions' | 'needsAction'>): string[] {
-  const live = input.launches.filter((l) => l.project === input.alias && l.session && (input.sessions[l.session] ?? 'gone') !== 'gone');
+  const live = input.launches.filter((l) => l.project === input.alias && l.session && mayWait(input.sessions[l.session] ?? 'gone'));
   return [...new Set(live.map((l) => l.session!))].filter((s) => !(s in input.needsAction));
 }
 

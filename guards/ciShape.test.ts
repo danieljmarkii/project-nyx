@@ -9,6 +9,10 @@
 //       `always()`): a failed decision is a full run, never a skipped required check;
 //   (4) the roll-up that carries the timezone name passes only on success, or on a skip
 //       in a docs only run.
+//   (5) which checks hold a merge is their NAME (scripts/steward/checks.ts, CUL-3367): the
+//       jobs carrying `(reported, not gating)` are exactly the three below, so a rename
+//       cannot take a check out of the gate, and the simulator's job, its two build steps
+//       and its native paths are the ones the rule reads.
 // Plus the rerun: main only, push only, attempt 1 only, failed jobs only.
 //
 // Blind spot, stated: this reads the YAML, it does not run Actions. That a skipped job
@@ -18,6 +22,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import YAML from 'yaml';
+
+import { COLD_BUILD, nativeFiles, REPORTED, REQUIRED_CHECKS, SIM_CHECK, WARM_BUILD } from '../scripts/steward/checks';
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -47,7 +53,14 @@ const jobs = ci.jobs;
 const needsOf = (j: Job): string[] => (j.needs === undefined ? [] : Array.isArray(j.needs) ? j.needs : [j.needs]);
 
 describe('ci.yml (CUL-2860)', () => {
-  it.each(['App (typecheck + jest)', 'Edge Functions (deno test)', 'App (jest, non-UTC timezones)'])(
+  // Typed out here, never derived: a name dropped from the rule's list must red this guard.
+  const REQUIRED = ['App (typecheck + jest)', 'Edge Functions (deno test)', 'App (jest, non-UTC timezones)'];
+  it('the merge rule requires these three, and none of them is a check that never holds', () => {
+    expect([...REQUIRED_CHECKS]).toEqual(REQUIRED);
+    for (const n of REQUIRED) expect(n).not.toContain(REPORTED);
+  });
+
+  it.each(REQUIRED)(
     'a job still reports as the required check %s',
     (name) => {
       expect(Object.values(jobs).filter((j) => j.name === name)).toHaveLength(1);
@@ -96,11 +109,54 @@ describe('ci.yml (CUL-2860)', () => {
   it('the timezone roll-up passes only on success, or on a skip in a docs only run', () => {
     const roll = jobs['app-timezones'];
     expect(needsOf(roll)).toEqual(expect.arrayContaining(['changes', 'app-timezone']));
-    expect(roll.if).toBe('${{ always() }}');
+    // Never `always()`: it reported every cancelled run as a failure (CUL-3367).
+    expect(roll.if).toBe('${{ !cancelled() }}');
     const run = roll.steps?.[0].run ?? '';
     expect(run).toContain('[ "$RESULT" = "success" ]');
     expect(run).toContain('[ "$RESULT" = "skipped" ] && [ "$DOCS_ONLY" = "true" ]');
     expect(run.trim().endsWith('exit 1')).toBe(true);
+  });
+});
+
+// CUL-3367, R1. The name decides whether a check holds a merge, so the names are pinned.
+describe('the checks that report and never hold (CUL-3367)', () => {
+  const DIR = path.join(ROOT, '.github/workflows');
+  const named = fs
+    .readdirSync(DIR)
+    .filter((f) => /\.ya?ml$/.test(f))
+    .flatMap((f) => Object.values(load(`.github/workflows/${f}`).jobs).map((j) => ({ file: f, job: j })))
+    .filter(({ job }) => job.name?.includes('not gating'));
+
+  it('are exactly these three, each ending in the marker the rule reads', () => {
+    expect(named.map(({ file, job }) => `${file}: ${job.name}`).sort()).toEqual([
+      `engine-scorecard.yml: Engine scorecard ${REPORTED}`,
+      `layout-captures.yml: Layout captures ${REPORTED}`,
+      `sim-smoke.yml: ${SIM_CHECK}`,
+    ]);
+  });
+
+  it('the simulator job still has the two build steps a native change waits for, and the reuse is keyed on the native code', () => {
+    const steps = named.find(({ job }) => job.name === SIM_CHECK)!.job.steps ?? [];
+    const at = (n: string) => steps.filter((s) => s.name === n);
+    expect(at(COLD_BUILD)).toHaveLength(1);
+    expect(at(COLD_BUILD)[0].if).toBe("steps.cache.outputs.cache-hit != 'true'");
+    expect(at(COLD_BUILD)[0].run).toContain('xcodebuild');
+    expect(at(WARM_BUILD)).toHaveLength(1);
+    expect(at(WARM_BUILD)[0].if).toBe("steps.cache.outputs.cache-hit == 'true'");
+    expect(at('Restore the built app')[0].with?.key).toContain('steps.fp.outputs.hash');
+  });
+
+  it('every path that counts as native starts the simulator run', () => {
+    const on = load('.github/workflows/sim-smoke.yml').on as { pull_request: { paths: string[] } };
+    const paths = on.pull_request.paths;
+    for (const dir of ['modules', 'patches', 'plugins', 'widgets']) {
+      expect(nativeFiles([`${dir}/x.swift`])).toHaveLength(1);
+      expect(paths).toContain(`${dir}/**`);
+    }
+    for (const f of ['app.json', 'eas.json', 'package.json', 'package-lock.json']) {
+      expect(nativeFiles([f])).toHaveLength(1);
+      expect(paths).toContain(f);
+    }
   });
 });
 

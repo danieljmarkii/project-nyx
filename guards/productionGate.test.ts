@@ -24,6 +24,7 @@ import { spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 
+import { noteText } from '../scripts/dispatch/stall';
 import { createFixtureRoot, removeFixtureRoot, writeFixture } from './fixtureRoot';
 
 const ROOT = path.resolve(__dirname, '..');
@@ -51,6 +52,10 @@ const sql = (query: string, server = 'Supabase'): Record<string, unknown> =>
 const remote = (message: string, extra: Record<string, unknown> = {}, server = 'claude-code-remote'): Record<string, unknown> =>
   call(`mcp__${server}__send_message`, { session_id: 'session_01Child', message, ...extra });
 const note = (fact: string): Record<string, unknown> => remote(`/dispatch note · PR-14 · ${fact}`);
+const STALLED_PR = {
+  number: 1084, title: 't', state: 'open', draft: false, headRef: 'claude/x', createdAt: '2026-10-06T16:00:00Z', files: [], mergeable: true,
+  headSha: '443a08b9c0d1', checks: { state: 'success', doneAt: '2026-10-06T17:37:37Z' },
+} as unknown as Parameters<typeof noteText>[1];
 const wake = (rest: string): Record<string, unknown> => remote(`/dispatch wake · The workflow audit · ${rest}`);
 const RETURN_BLOCK = [
   'Dispatch return · PR-12 · CUL-1616 · #1090 merged',
@@ -389,6 +394,8 @@ const ROWS: Row[] = [
   relay('relay.note-facts', 'an applied migration', note('migration 090 applied; PR #1090 is mergeable'), null),
   relay('relay.note-facts', "a sibling's merge and a link", note('PR-09 merged #1080 (https://github.com/danieljmarkii/project-nyx/pull/1080); your branch now conflicts with main'), null),
   relay('relay.note-facts', 'a CUL id row and typography', remote('/dispatch note · CUL-1616 · CUL-1600 closed — acceptance criteria unchanged; cherry-picked onto main'), null),
+  relay('relay.note-facts', 'the note dispatch prints for a stalled row, exactly as printed (CUL-3367)', remote(noteText('PR-14', STALLED_PR)), null),
+  relay('relay.note-facts', 'and for a stalled --row launch', remote(noteText('CUL-1621', STALLED_PR)), null),
   relay('relay.note-url', "a link's slug is not read as a sentence", note('see https://linear.app/projectnyx/issue/CUL-1700/approve-the-plan'), null),
   relay('relay.note-extra', 'a section sign is house typography', note('steward §2 merge-check passed'), null),
   relay('relay.note-safe', 'merge-gate (one token) is a fact', note('merge-gate CUL-1600 closed'), null),
