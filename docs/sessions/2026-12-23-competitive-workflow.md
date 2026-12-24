@@ -1,6 +1,8 @@
 # Competitive research, rebuilt: four passes graded, the new run built, and its first results
 
 **Date:** 2026-12-23
+**One thing:** P6 L1 — Deciding to decide: a question left open costs something every week, and a no or a date is cheaper than silence · check: pending
+**One thing (re-ask):** T5 L1 — A stored answer carries a use by time (from 2026-12-22: a cat is checked at hour 20 and the answer is stored as good for a full day; her owner logs nothing and opens the app at hour 30; what does Home show?) · check: pending
 
 **Outcome:** shipped via #1848 for [CUL-3346](https://linear.app/projectnyx/issue/CUL-3346). The competitive run is now a command, `/landscape`, with the audit of our own app as a fifth researcher (W-1, ruled "Build with the audit"). Its first run is in, and its headline is ours: Home stops warning while a pet is still unwell. No app code changed.
 
@@ -55,8 +57,9 @@ A code review of the build then found ten more faults, all fixed with tests. The
 
 ## Left for the PM
 
-1. Fix our own warnings first: how Home holds a warning ([CUL-3349](https://linear.app/projectnyx/issue/CUL-3349)) and switching on the stronger vomit check ([CUL-3350](https://linear.app/projectnyx/issue/CUL-3350)).
-2. Which card goes after that (CR-1 recommended).
-3. Vaccine dates in or out (in recommended).
+1. How Home holds a warning while the pet is still unwell: [CUL-3349](https://linear.app/projectnyx/issue/CUL-3349). Recommended next build.
+2. Switching on the stronger vomit check: [CUL-3350](https://linear.app/projectnyx/issue/CUL-3350).
+3. Yes, no or later on the other seven cards: [CUL-3356](https://linear.app/projectnyx/issue/CUL-3356). CR-1 is recommended first.
+4. Vaccine dates in or out: on [CUL-1902](https://linear.app/projectnyx/issue/CUL-1902).
 
-This PR waits for a typed `merge`, because it adds a command and corrects research briefs.
+The merge gate holds this PR, because it adds a command and corrects research briefs. The PM was shown the held files and then typed the merge on December 24.
