@@ -56,31 +56,35 @@ const of = (run: Run, kind: Kind) => run.cards.filter((c) => c.kind === kind);
 const h = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // An issue id breaks at its hyphen when a row ends in one, so its link never wraps.
 const a = (l: Link) => `<a href="${h(l.url)}"${l.url.includes('/issue/') ? ' style="white-space:nowrap"' : ''} target="_blank" rel="noopener">${h(l.text)}</a>`;
+// The manual asks for every issue id to be a link. Not one that already is: its text follows a [ and its address a /.
+const ISSUE_ID = /(?<![[/\w])CUL-\d+/g;
+const issue = (id: string): Link => ({ text: id, url: `https://linear.app/projectnyx/issue/${id}` });
+const x = (s: string) => h(s).replace(ISSUE_ID, (id) => a(issue(id)));
 const ul = (items: string[]) => `<ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>`;
 const rows = (list: Row[]) =>
-  `<ul class="li">${list.map((r) => `<li><b>${h(r.title)}</b><span>${h(r.text)}${r.link ? ` ${a(r.link)}` : ''}${r.note ? `<small>${h(r.note)}</small>` : ''}</span></li>`).join('')}</ul>`;
+  `<ul class="li">${list.map((r) => `<li><b>${h(r.title)}</b><span>${x(r.text)}${r.link ? ` ${a(r.link)}` : ''}${r.note ? `<small>${x(r.note)}</small>` : ''}</span></li>`).join('')}</ul>`;
 
 function cardHtml(c: Card, brief: string): string {
   const fields: [string, string][] = [
     ['What we saw', ul(c.saw.map((s) => `${h(s.text)} ${a({ text: `Source, ${s.date}`, url: s.url })}`))],
-    ['How we looked', h(c.looked ?? '')],
-    ['What owners say', h(c.want)],
-    ['What we have', `${h(c.have)}${c.link ? ` ${a(c.link)}` : ''}`],
-    ['What changes for a pet', h(c.change)],
-    ['Smallest version', h(c.small)],
-    ['Later', h(c.later)],
-    ['Never', ul(c.never.map(h))],
-    ['Riskiest guess', h(c.risk)],
-    ['Test it first', h(c.test)],
-    ['Your decisions', c.decisions.length > 0 ? ul(c.decisions.map(h)) : 'None.'],
-    ['Done when', ul(c.done.map(h))],
-    ['How sure we are', h(c.sure)],
+    ['How we looked', x(c.looked ?? '')],
+    ['What owners say', x(c.want)],
+    ['What we have', `${x(c.have)}${c.link ? ` ${a(c.link)}` : ''}`],
+    ['What changes for a pet', x(c.change)],
+    ['Smallest version', x(c.small)],
+    ['Later', x(c.later)],
+    ['Never', ul(c.never.map(x))],
+    ['Riskiest guess', x(c.risk)],
+    ['Test it first', x(c.test)],
+    ['Your decisions', c.decisions.length > 0 ? ul(c.decisions.map(x)) : 'None.'],
+    ['Done when', ul(c.done.map(x))],
+    ['How sure we are', x(c.sure)],
   ];
   const asks = c.decisions.length === 0 ? 'No decision' : c.decisions.length === 1 ? '1 decision' : `${c.decisions.length} decisions`;
   return `<article class="card" id="${c.id}"><p class="id">${c.id} · ${h(c.kind)}</p><h3>${h(c.title)}</h3><p class="m">${h(c.moment)}</p>${c.sketch ?? ''}<p class="facts"><span><b>Size</b> ${h(c.size)}</span><span><b>From you</b> ${asks}</span></p><p style="margin:12px 0 0;font-size:16px;color:var(--soft)">${h(c.who)}</p><details><summary>The full card</summary><dl>${fields
     .filter(([, v]) => v !== '')
     .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`)
-    .join('')}</dl></details><details><summary>Kickoff prompt</summary><pre>${h(kickoff(c, brief))}</pre><button type="button" data-copy>Copy the prompt</button></details></article>`;
+    .join('')}</dl></details><details><summary>Kickoff prompt</summary><pre>${h(linked(kickoff(c, brief)))}</pre><button type="button" data-copy>Copy the prompt</button></details></article>`;
 }
 
 function barHtml(b: Bar, t: Tallies): string {
@@ -91,7 +95,7 @@ function barHtml(b: Bar, t: Tallies): string {
 const ownFails = (o: OwnFinding) => o.verdict === 'It is broken' || o.verdict === 'We say it and it is not true';
 
 const ownHtml = (o: OwnFinding) =>
-  `<div class="panel bad"><p class="v">${h(o.verdict)}</p><h3>${h(o.what)}</h3><p class="p">${h(o.proof)}</p><p>${h(o.next)}${o.link ? ` ${a(o.link)}` : ''}</p><p><code>${h(o.where)}</code></p></div>`;
+  `<div class="panel bad"><p class="v">${h(o.verdict)}</p><h3>${h(o.what)}</h3><p class="p">${x(o.proof)}</p><p>${x(o.next)}${o.link ? ` ${a(o.link)}` : ''}</p><p><code>${h(o.where)}</code></p></div>`;
 
 const COPY = `<script>{
 for(const b of document.querySelectorAll('[data-copy]'))b.addEventListener('click',async()=>{const p=b.previousElementSibling;let ok=false;try{await navigator.clipboard.writeText(p.textContent);ok=true}catch(e){const r=document.createRange();r.selectNodeContents(p);const s=getSelection();s.removeAllRanges();s.addRange(r);try{ok=document.execCommand('copy')}catch(e2){}}b.textContent=ok?'Copied':'Selected, press copy';setTimeout(()=>{b.textContent='Copy the prompt'},2200)});
@@ -122,7 +126,7 @@ export function renderPage(run: Run, facts: Facts, css: string): string {
 
   if (run.calls.length > 0) {
     w(`<section id="calls"><h2>${count(run.calls.length)} ${run.calls.length === 1 ? 'call' : 'calls'} for you</h2><div class="calls">`);
-    for (const c of run.calls) w(`<div class="panel"><h3>${h(c.title)}</h3><p>${h(c.decides)}</p><ul>${c.options.map((o) => `<li><b>${h(o.label)}</b>${o.pick ? ' Recommended.' : ''} ${h(o.why)}</li>`).join('')}</ul><p class="x">${h(c.after)}</p></div>`);
+    for (const c of run.calls) w(`<div class="panel"><h3>${h(c.title)}</h3><p>${x(c.decides)}</p><ul>${c.options.map((o) => `<li><b>${h(o.label)}</b>${o.pick ? ' Recommended.' : ''} ${x(o.why)}</li>`).join('')}</ul><p class="x">${x(c.after)}</p></div>`);
     w('</div></section>');
   }
 
@@ -140,7 +144,7 @@ export function renderPage(run: Run, facts: Facts, css: string): string {
   w(`<section id="stakes"><h2>Culprit has ${held} of the ${common.length} most common tracker features</h2><p>We read ${t.apps} pet trackers' store listings and counted who has what. Amber marks where we fall short.</p><div class="panel" style="margin-top:22px"><div class="key"><span><i></i>Culprit has it</span><span><i class="a"></i>Culprit has part or none</span><span><i class="l"></i>Share among the ${t.rated} most rated</span></div>${common.map((b) => barHtml(b, t)).join('')}`);
   if (rising.length > 0) w(`<div class="brk">Less common overall, but high among the ${t.fresh} newest or the ${t.rated} most rated</div>${rising.map((b) => barHtml(b, t)).join('')}`);
   w('</div><p class="cap">One reader coded each listing against written rules, using only its text. A listing that says nothing counts as no, so these are floors. The trackers come from our own watchlist, which leans toward small new apps.</p>');
-  if (run.gaps.length > 0) w(`<div class="gaps">${run.gaps.map((g) => `<div class="panel"><h3>${h(run.stakes.find((s) => s.feature === g.feature)?.label ?? g.feature)}</h3><dl><dt>Has it</dt><dd>${h(hasIt(t, g.feature))}</dd><dt>Owners</dt><dd>${h(g.owners)}</dd><dt>Today</dt><dd>${h(g.today)}</dd><dt>Next</dt><dd class="n">${h(g.next)}${g.link ? ` ${a(g.link)}` : ''}</dd></dl></div>`).join('')}</div>`);
+  if (run.gaps.length > 0) w(`<div class="gaps">${run.gaps.map((g) => `<div class="panel"><h3>${h(run.stakes.find((s) => s.feature === g.feature)?.label ?? g.feature)}</h3><dl><dt>Has it</dt><dd>${h(hasIt(t, g.feature))}</dd><dt>Owners</dt><dd>${h(g.owners)}</dd><dt>Today</dt><dd>${x(g.today)}</dd><dt>Next</dt><dd class="n">${x(g.next)}${g.link ? ` ${a(g.link)}` : ''}</dd></dl></div>`).join('')}</div>`);
   w(`${cards('Table stakes')}</section>`);
 
   const quick = of(run, 'Quick win');
@@ -157,6 +161,7 @@ export function renderPage(run: Run, facts: Facts, css: string): string {
 
 const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
 const md = (l: Link) => `[${l.text}](${l.url})`;
+const linked = (s: string) => s.replace(ISSUE_ID, (id) => md(issue(id)));
 const table = (head: string[], body: string[][]) => [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...body.map((r) => `| ${r.map(cell).join(' | ')} |`)].join('\n');
 const item = (r: Row) => `- **${r.title}.** ${r.text}${r.link ? ` ${md(r.link)}` : ''}${r.note ? ` ${r.note}` : ''}`;
 
@@ -212,5 +217,5 @@ export function renderBrief(run: Run, facts: Facts): string {
   out.push('## How sure we are', skepticLine(run), run.sure.map(item).join('\n'), table(['Claim attacked', 'Verdict', 'Why'], run.verdicts.map((v) => [v.claim, v.verdict.toLowerCase(), v.why])));
   if (run.evidence.length > 0) out.push('## Evidence', run.evidence.map((l) => `- ${md(l)}`).join('\n'));
   out.push('## How the counting works', `Definitions, by feature: ${Object.entries(CODEBOOK).map(([k, v]) => `\`${k}\` ${v}`).join('; ')}.`);
-  return `${out.join('\n\n')}\n`;
+  return `${linked(out.join('\n\n'))}\n`;
 }

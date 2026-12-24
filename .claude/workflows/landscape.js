@@ -55,11 +55,12 @@ ${list(A.questions)}` },
   moved: { code: 'MV', name: 'What moved',
     mandate: `Read ${SP}/MEASURED.md and ${SP}/changed.md. The script lists every change; you say which ones matter and what happened. Open every line under "What moved" there. For an app whose new ratings average far below its old ones, read its newest reviews and say what went wrong. Look at the names under "not on the watchlist" and say which are real rivals we missed. Then look for what a store cannot show: funding, a shutdown, a clinic or insurer deal, a new study or a rule change. At most six stories. "Nothing that matters moved" is a good answer.` },
   self: { code: 'US', name: 'Our own app',
-    mandate: `You audit OUR product against what WE say, reading no rival. Treat every doc as unreliable; the code decides. Three passes.
+    mandate: `You audit OUR product against what WE say, reading no rival. Treat every doc as unreliable; the code decides. Four passes.
 1. Every claim we make: ${REPO}/docs/store-listing-copy.md, the site copy in ${REPO}/docs/legal/ and any marketing text you find, and what the app itself tells an owner about what it does (onboarding, empty states, the vet report). Try to break each one. RUN it: call the real module in a scratch script or a test and paste what came back. A sentence you only read is not checked. Some rules sit behind switches: run it with the switches as they stand for an ordinary owner and again with every one on, and say which gave what.
 2. The jobs rivals compete on (log in seconds, find a food pattern, run a diet trial, hand a vet something useful, get your data out): walk each through the code as an owner would, on a bad day: a cat that eats little, a pet with two weeks of gaps, a time zone west of UTC, two pets. Say what breaks or misleads. Then do the same for the owner problems the run is asking other fields about: what does an owner who has one of these meet in our app today?
 ${list(A.questions)}
 3. What is true, and useful to an owner, that we never say.
+4. What the last run found (rule 11 names its brief). Run every fault it lists in our own app again. For one that still fails, start "what" with "Still there:", name its issue, and set load to 1, because a skeptic has been over it. For one that no longer fails, say so under "It holds".
 A warning that arrives late, softened or not at all comes first. Use the verdict words exactly: "We say it and it is not true", "It is broken", "It is true and we never say it", "It holds". Report what held too.` },
 }
 

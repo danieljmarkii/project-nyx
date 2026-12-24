@@ -8,17 +8,17 @@
  "page": "https://claude.ai/artifact/GFb3kfUv2xs261JQ4BPRR7",
  "title": "Competitive landscape, December 24, 2026",
  "headline": "Our app leaves too much unsaid",
- "lede": "Rivals barely moved in a day, so this run turned on our own app. Home can say \"No pattern right now\" when a warning failed to load. Signing out on one phone signs out the other. 5 of the 13 foods on our own trials have no ingredient list on file, and the trial's list of foods never says so. Each of the five cards makes the app say, or ask, one thing it stays quiet about today.",
+ "lede": "Rivals barely moved in a day, so this run turned on our own app. None of the nine faults the last run found is fixed yet, and it found more. Home can say \"No pattern right now\" when a warning failed to load. Signing out on one phone signs out the other. 5 of the 13 foods on our own trials have no ingredient list on file, and the trial's list of foods never says so. Each of the five cards makes the app say, or ask, one thing it stays quiet about today.",
  "coding": "2026-12-24",
  "since": "2026-12-23",
  "calls": [
   {
-   "title": "Do we fix our own warnings before any new idea?",
-   "decides": "What the next sessions work on. Last run asked this about two problems. This run adds four more.",
+   "title": "Do we fix our own faults before any new idea?",
+   "decides": "What the next sessions work on. Six faults keep something from an owner or a vet. A warning that failed to load reads as \"No pattern right now\". The vet report never says that nobody read a treat's label. Warnings stop while the pet is still unwell. Ten vomits in nine hours says \"soon\". Signing out ends every phone, and loses what another had not sent. With two pets, the other one's warning is softer, and a second one is never mentioned.",
    "options": [
     {
-     "label": "Yes, all six in one run order.",
-     "why": "Each one lets a sick pet, or a lost entry, go by without a word.",
+     "label": "Yes, all six.",
+     "why": "Forecast: 11 PRs. The first two need nothing from you, and the rest go my way, below.",
      "pick": true
     },
     {
@@ -26,11 +26,11 @@
      "why": "The app has few owners today, so the risk is small until launch."
     }
    ],
-   "after": "Yes also takes my pick on the four that need a ruling. A warning stays up until the pet has had a clear stretch of logged days. The stronger vomit check goes on for everyone after one test on a phone. Sign out ends only the phone in your hand. With two pets, a warning reads the same on both Homes. 9 PRs in all."
+   "after": "What a yes rules. A warning stays up until seven logged days pass without the sign. One about eating stays until the owner marks a meal as eaten, offered as one tap on the warning. That changes your November 2 ruling, where an eating warning looks back only a few days. The stronger vomit check goes on for every owner, after the two pieces you asked for in October are built and you have tried it on your phone. Sign out ends only the phone in your hand. With two pets, each Home repeats the other pet's warning word for word and says when there is a second one, which goes further than your November 7 ruling."
   },
   {
    "title": "How should the app ask about eating?",
-   "decides": "Every eating warning needs to know how much was eaten, and 1 of the last 99 meals says.",
+   "decides": "Every eating warning needs to know how much was eaten, and 1 of the last 99 meals says. Those 99 are from the one home that logs every day.",
    "options": [
     {
      "label": "Let \"Didn't eat\" ask one question: has she eaten a meal since this time yesterday?",
@@ -46,27 +46,27 @@
      "why": "One tap. But it undoes your October 2 ruling that a daily look never feeds a warning."
     }
    ],
-   "after": "The pick starts with a mock round, then about 5 PRs, one of them a database change. The meal card stops asking after every meal. Owners get it together with the weight warning, which is still to build. One repair comes first: today a \"No\" gets a quieter screen than a \"Not sure\"."
+   "after": "Forecast: 5 PRs, one of them a database change. A first mock has waited for you since October 10 (CUL-1756). A \"No\" for a cat counts toward \"call your vet today\", \"A little\" counts toward the three day rule, and no answer quiets a warning. The meal card stops asking after every meal, as you ruled on October 9, and an owner can still open a meal and add it. It changes our September rule that eating is recorded only on a meal. Owners get it once the stronger vomit check and the weight warning are on for everyone. One repair comes first: today a \"No\" gets a quieter screen than a \"Not sure\"."
   },
   {
-   "title": "Do medicine reminders start with one person?",
+   "title": "Do we build medicine reminders now, and whose phone rings?",
    "decides": "How we close our widest gap. 61 of 107 trackers remind owners about medicine or other care. Ours reminds them about vet visits.",
    "options": [
     {
-     "label": "Yes. One person per medicine, off until they turn it on.",
-     "why": "About 3 PRs, on the scheduler we already run. Only one phone rings, so nobody gives a dose twice.",
+     "label": "Yes, for one person per medicine, off until they turn it on.",
+     "why": "Forecast: 3 PRs, on the scheduler we already run. Only one phone rings, so nobody gives a dose twice.",
      "pick": true
     },
     {
-     "label": "Build the drafted version, for every phone in the home.",
-     "why": "About 4 PRs. Two phones ringing can mean two doses until sharing exists."
+     "label": "Yes, on any phone in the home that turns it on.",
+     "why": "Forecast: 4 PRs, the design in October's mock. It says to check the app first when two people give it, but two phones can still ring for one dose."
     },
     {
      "label": "Not now.",
      "why": "29 reviews complain of reminders that misfire, and an owner may lean on one that never rings."
     }
    ],
-   "after": "Yes lifts our August rule that kept medicine reminders out until they had a safety design of their own, and changes the line in Settings about what your lock screen says. The notice names the pet and the time. Dr. Chen would name the medicine too, because two bottles due at 8 get mixed up. I would keep it off the lock screen."
+   "after": "Our August rule kept medicine reminders out until they had a safety design of their own. October's mock is that design, and this would go ahead of the other medicine rulings still waiting for you there. It gives the planned time and never says \"give it\", \"missed\" or \"late\", and it stops at the last planned dose. With the first option, a medicine someone else gives too has no reminder yet. Yes also changes the line in Settings about what your lock screen says. One disagreement is yours. Dr. Chen would name the medicine there, because two bottles due at 8 get mixed up. I would start with the name off, with a switch for it and a count when two are due. Showing it from the start would also undo an August rule."
   }
  ],
  "stakes": [
@@ -250,7 +250,7 @@
    "what": "When a warning fails to load, Home says \"No pattern right now\", the same words it uses when nothing is wrong.",
    "proof": "Drew the real Home with a failing read. A cat that had refused every meal for three days kept only a small \"Call your vet today\" link. A dog that vomited five days in a row kept only \"When to call the vet\".",
    "where": "hooks/useSignal.ts:238",
-   "next": "Filed. 1 PR, nothing to rule.",
+   "next": "Filed. 1 PR, and nothing for you to rule. Part of your first call.",
    "link": {
     "text": "CUL-3364",
     "url": "https://linear.app/projectnyx/issue/CUL-3364"
@@ -272,7 +272,7 @@
    "what": "The vet report lists an allowed treat by its one known protein, and never says that nobody read its label.",
    "proof": "Printed a report with a chew known only from the front of its pack. The list says \"Venison\" and stops. A note in our own code says an unread label must say so.",
    "where": "supabase/functions/generate-report/trial.ts:1565",
-   "next": "Filed. 1 PR, nothing to rule.",
+   "next": "Filed. 1 PR, and nothing for you to rule. Part of your first call.",
    "link": {
     "text": "CUL-3366",
     "url": "https://linear.app/projectnyx/issue/CUL-3366"
@@ -281,12 +281,30 @@
   {
    "verdict": "It is broken",
    "what": "An eating warning can vanish, or never come, because nobody rated a meal.",
-   "proof": "Two weeks with no ratings, then half eaten meals: no card on any of the next 14 days, cat or dog. And \"call your vet today\" comes down 72 hours after a cat's last refused meal, 48 for a dog, with nobody saying the pet ate. We chose that fade in November.",
+   "proof": "Two weeks with no ratings, then half eaten meals: no card on any of the next 14 days, cat or dog. And \"call your vet today\" comes down 72 hours after a cat's last refused meal, 48 to 72 for a dog, with nobody saying the pet ate. You ruled in November that it looks back only a few days.",
    "where": "supabase/functions/generate-signal/detection.ts:2861",
-   "next": "Part of card CR-8, from the last run.",
+   "next": "Part of your first call.",
    "link": {
     "text": "CUL-3349",
     "url": "https://linear.app/projectnyx/issue/CUL-3349"
+   }
+  },
+  {
+   "verdict": "It is broken",
+   "what": "None of the nine faults the last run found is fixed yet.",
+   "proof": "One day passed and nothing has merged. Six are in your first call. Loose stool, itching or half eaten meals that carry on go quiet. Low energy every day never gets a mention. A meal logged in two taps can never bring a warning, and nothing says so. Ten vomits in nine hours says \"soon\", and a vomit with no photo waits to be opened. The other three are a count that can read \"8 of the last 7 days\", the welcome page's \"Vomiting is down 60%\", and a store line that says each pet keeps its own foods.",
+   "where": "docs/culprit-competitive-landscape-2026-12-23.md",
+   "next": "The other three are filed, as CUL-336, CUL-1686 and CUL-560, and none needs a ruling."
+  },
+  {
+   "verdict": "It is broken",
+   "what": "The switch for the stronger vomit check also turns on a quieter rule for stool photos, before the check you asked for is built.",
+   "proof": "Ran both rules on made up pets: a dog with two vomits in ten hours, a kitten, a cat with no birthday on file, and a cat that vomits every day. Switch off, each normal looking stool still says call. Switch on, none does, while the vomits themselves say \"call today\". Only one account has the switch.",
+   "where": "supabase/functions/analyze-stool/index.ts:664",
+   "next": "Filed. It lands before the switch goes on for everyone. Part of your first call.",
+   "link": {
+    "text": "CUL-3369",
+    "url": "https://linear.app/projectnyx/issue/CUL-3369"
    }
   },
   {
@@ -305,7 +323,7 @@
    "what": "A pet can lose a fifth of its weight and Home never says so.",
    "proof": "Ran a pet falling from 5.0 to 4.0 kg over four months. Patterns says \"Down 2.2 lbs (20%)\" and nothing about a vet. With the new weight rule switched on, Home drew an empty card.",
    "where": "components/home/SignalZone.tsx:678",
-   "next": "Draw the card before the rule goes on for everyone.",
+   "next": "You ruled on October 30 that Home should show it. That card is 1 PR, starting with a small mock. Two rule fixes from October and a test run come before the warning is on for everyone.",
    "link": {
     "text": "CUL-1414",
     "url": "https://linear.app/projectnyx/issue/CUL-1414"
@@ -314,7 +332,7 @@
   {
    "verdict": "It is broken",
    "what": "Mark a food as always out and its ratings stop counting, even \"Refused\". Nothing on the switch says so.",
-   "proof": "Ten refused days on a bowl left out brought no card on any day. The same ratings on a normal food tell a cat's owner to call the vet on the first day. Not counting them was a September ruling.",
+   "proof": "Ten refused days on a bowl left out brought no card on any day. The same ratings on a normal food tell a cat's owner to call the vet on the first day. The vet report still lists the refusals. Not counting them was a September ruling.",
    "where": "components/food/AlwaysAvailableCard.tsx:152",
    "next": "Say it beside the switch, whatever you rule on the bowl.",
    "link": {
@@ -380,7 +398,7 @@
   {
    "verdict": "It is true and we never say it",
    "what": "Sign in on a new phone and the record comes back.",
-   "proof": "Ran the real download onto an empty phone. All 2,600 made up entries came back. Videos kept on the old phone do not.",
+   "proof": "Ran the real download onto an empty phone. All 2,600 made up entries came back. Two things do not: videos kept on the old phone, and an owner's \"My vet knows\" on a warning, which only one account has so far.",
    "where": "lib/sync.ts:5877",
    "next": "Card CR-12."
   },
@@ -496,7 +514,7 @@
  "opens": {
   "own": {
    "title": "Home can look calm when it could not read the record",
-   "lede": "The same treatment we give rivals, for the second time. One researcher ran our app against our own claims, a skeptic attacked what came back, and I checked what touches a warning in the code. Nothing here was tried on a phone."
+   "lede": "The same treatment we give rivals, for the second time. One researcher ran our app against our own claims, a skeptic attacked what came back, and I checked what touches a warning in the code. Nothing here was tried on a phone. The nine faults the last run found are all still here too, in one row below."
   },
   "adjacent": {
    "title": "Other fields ask for a little, at the moment it counts",
@@ -504,7 +522,7 @@
   },
   "ai": {
    "title": "No new AI this time. Ours has a date on it",
-   "lede": "The photo model we call today is promised only until February 17, 2027, and we cannot fairly test the next one until you set the evaluation key. The one new idea here failed on our own numbers. Counts are from our own database on December 24, with one active household, so zero means untested, not unwanted."
+   "lede": "The photo model we call today is promised only until February 17, 2027, and testing the next one fairly needs a second API key from you. The one new idea here failed on our own numbers. Counts are from our own database on December 24, with one active household, so zero means untested, not unwanted."
   }
  },
  "moved": [
@@ -529,7 +547,7 @@
   {
    "title": "By February 17",
    "text": "The photo model we call today is promised until then. No switch off date has been announced, and notice is at least 60 days.",
-   "note": "The evaluation key lets us compare models on our own photos first (CUL-1132).",
+   "note": "Comparing models on our own photos first needs a second API key, with its own small spend cap, kept on your computer (CUL-1132).",
    "link": {
     "text": "The maker's page",
     "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations"
@@ -575,7 +593,7 @@
    "title": "Say which trial food nobody has read",
    "moment": "Week one of a duck trial. The vet allows one duck chew a day, and Jordan photographs the front of the bag. The back lists chicken. The app never says that nobody read it, and eight weeks later the trial proves nothing.",
    "who": "FitFido now guides the owner to the right part of the bag when it scans a label. We found none that tells an owner a trial food's label was never read.",
-   "looked": "A word search of the 182 listings we watch, for unread, missing or unverified ingredients and labels. Listings only.",
+   "looked": "A word search of the 179 store listings we watch, for unread, missing or unverified ingredients and labels. Listings only.",
    "size": "1 to 2 PRs. No AI and no new data.",
    "saw": [
     {
@@ -592,7 +610,7 @@
     }
    ],
    "want": "No review we read asks for it. The need is in our own record: 5 of the 13 foods on our trials have no ingredient list on file. All 5 were fed, three of them five times or more.",
-   "have": "The Foods tab already says \"ingredient list not read\" beside a food. The trial's list of what the pet can eat shows only a date. The trial card can say the main food has not been read, without saying which food. About a treat the vet allowed it says nothing. We ran a duck chew known only from its front, and the owner saw no note at all.",
+   "have": "The Foods tab says \"ingredient list not read\" beside a food once it knows one of its proteins. When it knows none it says nothing, on purpose, so an old list does not turn into a wall of scolding. The trial's list of what the pet can eat shows only a date. The trial card can say the main food has not been read, without saying which food. About a treat the vet allowed it says nothing. We ran a duck chew known only from its front, and the owner saw no note at all.",
    "proof": [
     "components/food/ProteinDisclosure.tsx:91",
     "lib/trialFoodsScreen.ts:178",
@@ -600,7 +618,7 @@
     "CUL-3366"
    ],
    "change": "",
-   "small": "On \"What Mochi can eat\", a packaged food with no ingredient list on file says so, in the words the Foods tab already uses, and opens its page so the owner can photograph the list. Treats the vet allowed get the same line. The camera's first line, \"Only the front is needed\", stops promising more than it can do.",
+   "small": "On \"What Mochi can eat\", a packaged food with no ingredient list on file says so, in the words the Foods tab already uses, and opens its page so the owner can photograph the list. That includes a food with no known protein, because this list is short and the trial depends on it. Treats the vet allowed get the same line. The camera's first line, \"Only the front is needed\", stops promising more than it can do.",
    "later": "Name the food in the trial card's own note, so the owner knows which bag to pick up.",
    "never": [
     "call a food safe because its list was read, since labels are often wrong",
@@ -662,14 +680,14 @@
     }
    ],
    "want": "6 of 493 reviews at six trackers name a monthly medicine. Few ask for the schedule itself, so this stands on the trial: the vet wants the monthly dose to go on, in a kind that is not flavored.",
-   "have": "The form offers one to four times a day, or as needed. We ran a monthly tablet entered as once a day. The card reads \"100% given\" on day 1 and \"3% given\" on day 30, and the vet report counts 29 days with no dose.",
+   "have": "The form offers one to four times a day, or as needed. We ran a monthly tablet entered as once a day. The card reads \"100% given\" on day 1 and \"3% given\" on day 30, and the vet report counts 29 days with no dose. The report already knows how to say every other day or once a week. No form can enter either, and a month has no name anywhere.",
    "proof": [
     "components/profile/AddMedicationModal.tsx:88",
     "lib/medications.ts",
     "supabase/functions/generate-report/render.ts"
    ],
    "change": "",
-   "small": "Add every other day, once a week and once a month. The card then says when the last dose was given and drops the percentage. The vet report names the schedule and stops counting the days between doses as missing.",
+   "small": "Add every other day, once a week and once a month. The card then says when the last dose was given and drops the percentage. The vet report names a month too, and stops counting the days between doses as missing.",
    "later": "A reminder for it, if your third call is a yes.",
    "never": [
     "call a dose late or overdue",
@@ -705,7 +723,7 @@
    "title": "Ask what else the pet ate on a trial day",
    "moment": "Day 20 of a duck trial, nine in the evening. Every meal is logged. The chew a visitor handed over at noon is not, and by the recheck nobody will remember it.",
    "who": "We found none that asks on the day. PawTrial and Pawbably let an owner log a slip they already know about.",
-   "looked": "A word search of the 182 listings we watch, for accidents, slips, off diet and \"anything else\". Listings only.",
+   "looked": "A word search of the 179 store listings we watch, for accidents, slips, off diet and \"anything else\". Listings only.",
    "size": "1 to 2 PRs. No AI and no new data.",
    "saw": [
     {
@@ -728,9 +746,10 @@
     }
    ],
    "want": "No review asks for it. On our own trials something off the list was logged on roughly 10 of 113 days, and those are only the ones somebody logged.",
-   "have": "The question exists in one place, the page that gets an owner ready for a recheck, weeks after the chew. The trial card counts slips somebody logged and never asks about the rest.",
+   "have": "We ask twice, and never on a quiet evening. The page that gets an owner ready for a recheck asks weeks after the chew. A vomit entry asks \"Could Mochi have eaten something off her duck trial?\", which only one account has so far. The trial card counts slips somebody logged and never asks about the rest.",
    "proof": [
     "lib/trialRecheck.ts:97",
+    "lib/intakeQuestion.ts:139",
     "lib/dietTrialCard.ts"
    ],
    "change": "People are asked what they ate themselves. A pet is fed by several hands, so the question has to cover what other people gave, and \"not sure\" has to be an answer.",
@@ -752,11 +771,13 @@
     "A short spec says when the line shows, what each tap saves, and what the vet report may say about evenings nobody answered.",
     "A mock shows the trial card with and without the line."
    ],
-   "sure": "Medium. The evidence is about people recalling their own food, and the pet version is our guess. High that our app asks nowhere else.",
+   "sure": "Medium. The evidence is about people recalling their own food, and the pet version is our guess. High that nothing in our app asks on an evening when nothing went wrong.",
    "read": [
     "docs/nyx-diet-trial-requirements.md",
     "docs/nyx-design-principles-v1_0.md",
     "lib/trialRecheck.ts",
+    "lib/intakeQuestion.ts",
+    "components/event/IntakeQuestion.tsx",
     "lib/dietTrialCard.ts",
     ".claude/skills/clinical-guardrails/SKILL.md",
     "CUL-3117"
@@ -770,7 +791,7 @@
    "title": "Show the record is saved, and how to get back in",
    "moment": "Jordan's new phone arrives tomorrow. Seven months of the pet's record are on the old one, and nothing in the app says whether they will follow.",
    "who": "Critter Chart offers to restore on a new phone, and BreathPet says restoring is free. Uchinoko Kiroku shows the time of its last sync. We found none that says how many entries are saved.",
-   "looked": "Word searches of 394 store listings and two web searches. Listings only.",
+   "looked": "Word searches of all 394 store listings read by then, and two web searches. Listings only.",
    "size": "1 to 2 PRs, once a bug that can lose an entry is fixed. No AI.",
    "saw": [
     {
@@ -793,7 +814,7 @@
     }
    ],
    "want": "Lost data is named in 33 of 2,034 reviews, and in 7 of the 612 about trackers owners keep themselves. It is tenth on the list, behind bugs, logins and price.",
-   "have": "Everything that reached our server comes back on a new phone, except videos kept on the old one. We ran it with 2,600 made up entries. No screen says so. The app speaks about saving only after a log, or when something is stuck.",
+   "have": "Every entry that reached our server comes back on a new phone. We ran it with 2,600 made up ones. Videos kept on the old phone do not, and neither does an owner's \"My vet knows\" on a warning, which only one account has so far. No screen says any of this. The app speaks about saving only after a log, or when something is stuck.",
    "proof": [
     "lib/sync.ts:5877",
     "components/ui/SyncBanner.tsx",
@@ -801,13 +822,13 @@
     "CUL-3312"
    ],
    "change": "These apps talk about backups. Ours has none to make, so the page states a fact, how many entries our server holds, and asks for nothing.",
-   "small": "One row at the top of the You page: how many entries our server confirms, since when, and when the last one was saved. If any are waiting, how many and why. Under it: \"Sign in on any phone and they come back.\"",
+   "small": "One row at the top of the You page: how many entries our server confirms, since when, and when the last one was saved. If any are waiting, how many and why. Under it: \"Sign in on any phone and they come back. Videos kept on this phone stay on it.\"",
    "later": "The same line on the sign in page after a sign out, and on the store page.",
    "never": [
     "show a number the server has not confirmed",
     "say saved while anything is waiting",
-    "charge for getting back in",
-    "put a badge on Home"
+    "say everything comes back while anything does not",
+    "charge for getting back in"
    ],
    "risk": "That the number is wrong once. A wrong number is worse than none.",
    "test": "Compare the phone's count with the server's every day for a week, on your own record. Go if they match every time.",
@@ -817,7 +838,7 @@
     "Given two entries waiting, the row says two are waiting and never says saved.",
     "Given a new phone, the count after sign in matches the old phone's."
    ],
-   "sure": "High that the record comes back: the real download code was run. Medium on want, because lost data is a complaint about rivals and nobody has asked us.",
+   "sure": "High that entries come back: the real download code was run. Medium on want, because lost data is a complaint about rivals and nobody has asked us.",
    "read": [
     "docs/nyx-settings-requirements.md",
     ".claude/skills/supabase-sync/SKILL.md",
@@ -825,7 +846,7 @@
     "app/settings.tsx",
     "CUL-3312 (it has to land first)"
    ],
-   "deliver": "A mock of the row in its three states, then code and a draft PR",
+   "deliver": "A mock of the row in its three states, then code and a draft PR. First check every kind of thing we save against what a new phone brings back",
    "mode": "BUILD"
   },
   {
@@ -834,7 +855,7 @@
    "title": "Ask for three full days before the recheck, then stop",
    "moment": "The trial ends on Sunday. The log holds every meal and almost no word on how much was eaten. On Thursday the app asks for three full days, one tap a meal, and on Sunday it stops asking.",
    "who": "None found. PetHubble, Pawtio and Little Paws gather what is already logged.",
-   "looked": "A word search of 403 store listings and two web searches. Listings only.",
+   "looked": "A word search of all 403 store listings read by then, and two web searches. Listings only.",
    "size": "About 2 PRs. No database change if the yes stays on the phone.",
    "saw": [
     {
@@ -1051,8 +1072,12 @@
    "text": "A weekly question about eating, and a second photo for an unclear vomit. Both failed on our own log, so neither is a card."
   },
   {
+   "title": "What the totals count",
+   "text": "179 is the listings on our watchlist, and 394 and 403 are every listing this run had read when that search ran. 2,034 is every review we have coded. 612 leaves out seven clinic and AI vet apps, and 354 also leaves out DogLog and DogNote."
+  },
+  {
    "title": "One day passed",
-   "text": "This run compares with December 23. Little moved because little time did."
+   "text": "This run compares with December 23. Little moved because little time did, and nothing in our own app has changed since."
   },
   {
    "title": "The skeptic read a sample",

@@ -162,6 +162,19 @@ describe('the page and the brief', () => {
     expect(links.filter((l) => l.includes('white-space:nowrap'))).toEqual(issues);
   });
 
+  it('link every issue id in a sentence, once, and in the prompt a session starts from', () => {
+    const r = run({ moved: [{ title: 'Dec 21', text: 'A rule changed.', note: 'Yours to fill in (CUL-12).' }], cards: [card({ read: ['CUL-14'], have: 'See CUL-13.' })] });
+    const [p, b] = [renderPage(r, facts, ''), renderBrief(r, facts)];
+    const at = (n: number) => `https://linear.app/projectnyx/issue/CUL-${n}`;
+    for (const n of [12, 13]) expect(p).toMatch(new RegExp(`<a href="${at(n)}"[^>]*>CUL-${n}</a>`));
+    expect(p).toContain(`Read first: [CUL-14](${at(14)}).`);
+    expect(b).toContain(`Yours to fill in ([CUL-12](${at(12)})).`);
+    expect(b).toContain(`Read first: [CUL-14](${at(14)}).`);
+    // The run's own issue was a link already, and stays one link.
+    expect(b).toContain('**Issue:** [CUL-1](https://linear.app/x/issue/CUL-1)');
+    expect(p).toContain('>CUL-1</a>.</p>');
+  });
+
   it('link only to sections and cards that exist', () => {
     const ids = new Set([...page.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
     const links = [...page.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);

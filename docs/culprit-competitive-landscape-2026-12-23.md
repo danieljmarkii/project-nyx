@@ -28,9 +28,9 @@
 
 **Do we fix our own warnings before any new idea?**
 - **Deciding:** What the next session works on.
-- **Recommended:** Yes. Card CR-8 first, then switch on the stronger vomit check. Home goes quiet on a pet that is still unwell. That matters more than anything a rival has.
+- **Recommended:** Yes. Card CR-8 first, then switch on the stronger vomit check. ⚠ §V.5 Home goes quiet on a pet that is still unwell. That matters more than anything a rival has.
 - No. Start a borrowed idea now. The app has few owners today, so the risk is small until launch.
-- **After:** Yes: it takes my pick on both issues, hold the warning and turn the check on. 4 PRs in all.
+- **After:** Yes: it takes my pick on both issues, hold the warning and turn the check on. 4 PRs in all. ⚠ §V.5
 
 **Which card goes after that?**
 - **Deciding:** The next kickoff once the warnings are fixed.
@@ -354,7 +354,7 @@ Evidence: docs/culprit-competitive-landscape-2026-12-23.md, card CR-7. Check any
 |---|---|---|---|---|
 | It is broken | A dog with loose stool every day gets a warning, then Home goes quiet for over a week while nothing has improved. | Ran the real Home logic day by day for a new owner. Days 9 to 13: a warning. Days 14 to 21: "No pattern right now. That isn't an all-clear." From day 22: a softer warning. Itching and skin trouble do the same. Switching on every unreleased rule changes nothing. | `supabase/functions/generate-signal/detection.ts:5488` | Card CR-8. [CUL-3349](https://linear.app/projectnyx/issue/CUL-3349) |
 | It is broken | A pet that leaves half of every meal is flagged for about two weeks, then Home goes quiet. | Ten days of finished meals, then half of every meal. A cat is told to call the vet on days 11 to 23, then nothing on days 24 to 40. Poor eating becomes the pet's normal, so the check stops seeing it. | `supabase/functions/generate-signal/detection.ts:4909` | Card CR-8. [CUL-3349](https://linear.app/projectnyx/issue/CUL-3349) |
-| It is broken | Ten vomits in one day gets "worth booking a vet visit soon", not a call. | Ran 4, 6 and 10 vomits inside nine hours for a cat and a dog. Home gave the same soft line each time. Our own stronger check answers "call now" for all of them. It is built, and on for one account. | `supabase/functions/generate-signal/phrasing.ts:269` | Rule the switch. [CUL-3350](https://linear.app/projectnyx/issue/CUL-3350) |
+| It is broken | Ten vomits in one day gets "worth booking a vet visit soon", not a call. ⚠ §V.5 | Ran 4, 6 and 10 vomits inside nine hours for a cat and a dog. Home gave the same soft line each time. Our own stronger check answers "call now" for all of them. It is built, and on for one account. | `supabase/functions/generate-signal/phrasing.ts:269` | Rule the switch. [CUL-3350](https://linear.app/projectnyx/issue/CUL-3350) |
 | We say it and it is not true | We say the repeat vomiting check works with no photo. Without one, it waits until the owner opens that entry. | Read the save path and ran its tests: a log with no photo starts no check. Three vomits in six hours left Home saying "No pattern right now". Not tried on a phone. The same switch fixes it. | `lib/simpleEvent.ts:145` | Rule the switch. [CUL-3350](https://linear.app/projectnyx/issue/CUL-3350) |
 | It is broken | Low energy logged every day for a month is never mentioned on Home. | Ran 32 days in a row for a dog and a cat: no card on any day. Home never reads low energy or sneezing, though both are in the log. The vet report does count low energy. | `supabase/functions/generate-signal/detection.ts:181` | Part of card CR-8. [CUL-3349](https://linear.app/projectnyx/issue/CUL-3349) |
 | It is broken | An owner who logs meals in two taps can never get an eating warning, and nothing tells them. | The two tap log saves no rating, and the check needs ratings. The app writes a line that explains this. No screen shows it. | `hooks/useSignal.ts:29` | Show the line that is already written. [CUL-3349](https://linear.app/projectnyx/issue/CUL-3349) |
@@ -496,7 +496,8 @@ Definitions, by feature: `reminders_care` reminds the owner about medication, va
 
 Added by hand after the next run ([CUL-3363](https://linear.app/projectnyx/issue/CUL-3363)) checked our own numbers again. Nothing above was reworded: each line below is marked ⚠ where it stands. Do not print this file from its data again, because that drops this section.
 
-1. **Wording on Signal cards, 159 and 1,138.** These count rebuilds of Home, not AI sentences. We ran all 14 kinds of card. 13 are never sent to the AI, and for the one that is, the reply is thrown away every time. A few cards from before December 11 may have carried one. So of the two AI features "used in the last 30 days", one was.
+1. **Wording on Signal cards, 159 and 1,138.** These count rebuilds of Home, not AI sentences. We ran all 14 kinds of card. 13 are never sent to the AI, and for the one that is, the reply is thrown away every time. A few cards from before December 11 may have carried one. So of the two AI features "used in the last 30 days", only the photo read is certain, and since December 11 it is the only one.
 2. **Vomit photo read, 6 and 138.** These count entries. 1 and 122 of them had a photo to read.
 3. **Medicine log, "Have it".** Only for daily medicines. The form offers one to four times a day, or as needed, and a monthly tablet given on time reads "3% given" on day 30. We have 10 of the 14 most common features in full, not 11.
 4. **Works offline.** Only while the app is still open. Opened fresh with no signal, it never reaches a place to log.
+5. **The stronger vomit check.** The run was ten vomits in nine hours, and ten spread over a whole day are not "call now". The same switch also turns on a quieter rule for stool photos, which an October 2 ruling keeps off until one more check is built. So it waits for that check ([CUL-3369](https://linear.app/projectnyx/issue/CUL-3369)) and for the count of calls ([CUL-1439](https://linear.app/projectnyx/issue/CUL-1439)). That makes it 3 PRs, not 1.
