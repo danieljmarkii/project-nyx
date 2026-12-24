@@ -154,9 +154,12 @@ describe('the page and the brief', () => {
     expect(hostile).not.toContain('<script>x');
   });
 
-  it('keep an issue id on one line, wherever a row ends in one', () => {
-    expect(page).toMatch(/<a href="https:\/\/linear\.app\/[^"]*\/issue\//);
-    expect(fs.readFileSync(path.join(__dirname, 'page.css'), 'utf8')).toContain('a[href*="/issue/"]{white-space:nowrap}');
+  it('keep an issue id on one line, and let every other link wrap', () => {
+    const links = page.match(/<a href="https:[^>]*>/g) ?? [];
+    const issues = links.filter((l) => l.includes('/issue/'));
+    expect(issues.length).toBeGreaterThan(0);
+    expect(issues.length).toBeLessThan(links.length);
+    expect(links.filter((l) => l.includes('white-space:nowrap'))).toEqual(issues);
   });
 
   it('link only to sections and cards that exist', () => {

@@ -54,7 +54,8 @@ const of = (run: Run, kind: Kind) => run.cards.filter((c) => c.kind === kind);
 // ── The page ────────────────────────────────────────────────────────────────
 
 const h = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const a = (l: Link) => `<a href="${h(l.url)}" target="_blank" rel="noopener">${h(l.text)}</a>`;
+// An issue id breaks at its hyphen when a row ends in one, so its link never wraps.
+const a = (l: Link) => `<a href="${h(l.url)}"${l.url.includes('/issue/') ? ' style="white-space:nowrap"' : ''} target="_blank" rel="noopener">${h(l.text)}</a>`;
 const ul = (items: string[]) => `<ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul>`;
 const rows = (list: Row[]) =>
   `<ul class="li">${list.map((r) => `<li><b>${h(r.title)}</b><span>${h(r.text)}${r.link ? ` ${a(r.link)}` : ''}${r.note ? `<small>${h(r.note)}</small>` : ''}</span></li>`).join('')}</ul>`;

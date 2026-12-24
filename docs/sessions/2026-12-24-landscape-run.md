@@ -4,7 +4,7 @@
 **One thing:** P4 L1 — Leading vs lagging indicators: a count of what the machine did is not a count of what reached the owner · check: pending
 **One thing (re-ask):** P6 L1 — Deciding to decide (from 2026-12-23, asked again on today's calls: medicine reminders have waited for a ruling since October 13; what has that wait cost that a "no" would not have?) · check: pending
 
-**Outcome:** shipped via #PENDING for [CUL-3363](https://linear.app/projectnyx/issue/CUL-3363). The second `/landscape` run, and the first one the workflow made end to end. Five cards, three calls, and an audit that found three new faults in our own app and more cases of two we knew. No app code changed.
+**Outcome:** shipped via #1851 for [CUL-3363](https://linear.app/projectnyx/issue/CUL-3363). The second `/landscape` run, and the first one the workflow made end to end. Five cards, three calls, and an audit that found three new faults in our own app and more cases of two we knew. No app code changed.
 
 ## What the PM asked
 
