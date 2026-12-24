@@ -3,7 +3,7 @@
 **Date:** 2026-12-24
 **One thing:** none — round 1 of a review, and the findings page is the read this time
 
-**Outcome:** shipped via #PRNUM for [CUL-3367](https://linear.app/projectnyx/issue/CUL-3367). Findings, requirements and three decisions. Nothing is built and nothing is ruled. The page the PM reads is [Dispatch review, round 1](https://claude.ai/artifact/W7e6PQZPHzaw8HSG9UPvBA); the record is `docs/dispatch-retro-2026-12.md`.
+**Outcome:** shipped via #1852 for [CUL-3367](https://linear.app/projectnyx/issue/CUL-3367). Findings, requirements and three decisions. Nothing is built and nothing is ruled. The page the PM reads is [Dispatch review, round 1](https://claude.ai/artifact/W7e6PQZPHzaw8HSG9UPvBA); the record is `docs/dispatch-retro-2026-12.md`.
 
 ## What the PM asked
 
