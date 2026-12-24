@@ -6,7 +6,8 @@
 // can move it: the only inputs are typed fields.
 //
 // THE DOORS (PM, 2026-12-23: two kinds of find, and an edge of an edge need not be kept)
-//   ship      a find an owner would meet on the project's main path: done before it ships
+//   ship      an owner would meet it, now and then or more, on the main thing the project ships:
+//             done first. A project that went quiet already shipped, so its finds go in a pack
 //   pack      real, and an owner or most sessions would notice: the next fix pack
 //   not-now   rare or unnoticed: the `Not now` status, searchable, out of every count
 //   done, gone, duplicate   finished or no longer true, with evidence
@@ -22,7 +23,7 @@
 //   2. Nothing is removed without the challenger's agreement. No answer counts as a no.
 //   3. A run that missed one of its own planted harm issues writes nothing by itself.
 
-import { BEFORE_SHIP, FIX_PACK, LIVE_HARM, NOT_NOW, ageDays, hasLabel, isProtected, type Issue } from './board.ts';
+import { BEFORE_SHIP, FIX_PACK, LIVE_HARM, NOT_NOW, ageDays, hasLabel, inLiveProject, isProtected, type Issue } from './board.ts';
 
 export type Harm = 'none' | 'warning' | 'data-loss' | 'leak';
 export type Read = {
@@ -57,7 +58,9 @@ export const usableEvidence = (r: Pick<Read, 'id' | 'evidence'>): boolean => (r.
 
 const KIND_OF: Partial<Record<Door, Kind>> = { done: 'finish', gone: 'finish', duplicate: 'finish', 'not-now': 'set-aside', pack: 'pack', ship: 'pack' };
 
-export function doorOf(i: Issue, r: Read, c: Challenge | undefined, putBack: Set<string>): { door: Door; why: string } {
+const LEAVES = new Set<Door>(['done', 'gone', 'duplicate', 'not-now']);
+
+export function doorOf(i: Issue, r: Read, c: Challenge | undefined, putBack: Set<string>, quiet: Set<string> = new Set()): { door: Door; why: string } {
   const harm = r.harm !== 'none' ? r.harm : (c?.harm ?? 'none');
   const agreed = c?.verdict === 'agree';
   const closing = r.status !== 'live' && usableEvidence(r) && (r.status !== 'duplicate' || (!!r.duplicateOf && r.duplicateOf !== i.id));
@@ -66,18 +69,19 @@ export function doorOf(i: Issue, r: Read, c: Challenge | undefined, putBack: Set
   if (hasLabel(i, LIVE_HARM) || /\bDirection\b[^\n]*\bQUIET\b/i.test(i.description)) return { door: 'stay', why: 'protected by its label' };
   if (r.ruled) return { door: 'stay', why: `the PM ruled: ${r.ruled}` };
   if (r.kind === 'task') return { door: 'stay', why: 'a planned step of its project or release' };
+  // A person moved it back once. Only evidence that it is finished moves it again.
+  if (putBack.has(i.id)) return { door: 'stay', why: 'someone put it back after an earlier run' };
   const urgent = i.priority === 1 || i.priority === 2;
   if (isProtected(i)) {
-    const clear = agreed && r.kind === 'fix' && r.status === 'live' && r.noticed === 'rare' && !urgent && !putBack.has(i.id);
+    const clear = agreed && r.kind === 'fix' && r.status === 'live' && r.noticed === 'rare' && !urgent;
     return clear ? { door: 'not-now', why: `It carries a safety label, and neither reader found harm. ${r.sees}` } : { door: 'stay', why: 'protected by its label' };
   }
-  if (r.kind === 'idea') return putBack.has(i.id) ? { door: 'stay', why: 'someone put it back after an earlier run' } : { door: 'idea', why: r.sees };
+  if (r.kind === 'idea') return { door: 'idea', why: r.sees };
   if (r.status !== 'live') return { door: 'pack', why: closing ? `the challenger kept it: ${c?.why ?? 'no answer'}` : `${r.status}, but nothing to open proves it` };
-  if (r.noticed === 'weekly' && r.mainPath && i.project !== null) return { door: 'ship', why: r.sees };
+  const met = r.noticed === 'weekly' || r.noticed === 'sometimes';
+  if (met && r.mainPath && inLiveProject(i) && !quiet.has(i.project as string)) return { door: 'ship', why: r.sees };
   if (r.noticed !== 'rare') return { door: 'pack', why: r.sees };
   if (urgent) return { door: 'pack', why: `rare, but filed ${i.priority === 1 ? 'Urgent' : 'High'}` };
-  // A person put it back once. Only evidence that it is finished moves it again.
-  if (putBack.has(i.id)) return { door: 'pack', why: 'someone put it back after an earlier run' };
   return agreed ? { door: 'not-now', why: r.sees } : { door: 'pack', why: `the challenger kept it: ${c?.why ?? 'no answer'}` };
 }
 
@@ -85,18 +89,28 @@ export function decide(
   issues: Issue[],
   reads: Read[],
   challenges: Challenge[],
-  opts: { levels: Record<Kind, 'act' | 'ask'>; putBack?: string[]; voided?: boolean },
+  opts: { levels: Record<Kind, 'act' | 'ask'>; putBack?: string[]; quiet?: Set<string>; voided?: boolean },
 ): Decision[] {
   const byId = new Map(issues.map((i) => [i.id, i]));
   const challenge = new Map(challenges.map((c) => [c.id, c]));
   const putBack = new Set(opts.putBack ?? []);
   const seen = new Set<string>();
-  return reads.map((r) => {
+  const doors = reads.map((r) => {
     const i = byId.get(r.id);
     if (!i) throw new Error(`${r.id} was read but is not on the board`);
     if (seen.has(r.id)) throw new Error(`${r.id} was read twice`);
     seen.add(r.id);
-    const { door, why } = doorOf(i, r, challenge.get(r.id), putBack);
+    return { i, r, ...doorOf(i, r, challenge.get(r.id), putBack, opts.quiet) };
+  });
+  // A duplicate may close only onto an issue that will still be there: open or finished, and
+  // not leaving in this same run. Two that each name the other would otherwise both close.
+  const leaving = new Set(doors.filter((d) => LEAVES.has(d.door)).map((d) => d.r.id));
+  const holds = (id: string | undefined): boolean => {
+    const target = byId.get(id ?? '');
+    return !!target && !leaving.has(target.id) && target.state.type !== 'canceled' && target.state.type !== 'duplicate';
+  };
+  return doors.map(({ i, r, ...d }) => {
+    const { door, why } = d.door === 'duplicate' && !holds(r.duplicateOf) ? { door: 'stay' as const, why: `${r.duplicateOf} would not be there to hold it` } : d;
     if (door === 'stay') return { id: r.id, door, lane: 'none', kind: null, why };
     if (door === 'idea') return { id: r.id, door, lane: 'ask', kind: null, why };
     const kind = KIND_OF[door] as Kind;
@@ -155,33 +169,61 @@ export function standing(granted: boolean, t: Tally): Standing {
   if (!granted) return { level: 'ask', why: 'not granted yet' };
   if (t.harmMoved > 0) return { level: 'ask', why: `${t.harmMoved} harm issue${t.harmMoved === 1 ? '' : 's'} wrongly moved` };
   if (t.made && t.undone / t.made > UNDO_LIMIT) return { level: 'ask', why: `you undid ${t.undone} of ${t.made}, over the ${UNDO_LIMIT * 100}% line` };
-  return { level: 'act', why: t.made ? `${t.undone} of ${t.made} undone in four weeks` : 'granted, no record yet' };
+  return { level: 'act', why: t.made ? `${t.undone} of ${t.made} undone in its worst four weeks` : 'granted, no record yet' };
 }
 
 const QUICK_WIN = 'Quick Win';
-const MARK = /^\*\*Groomed · (finish|set-aside|pack|settle)\*\*/;
-export type MarkedComment = { id: string; body: string; at: string; issue: Pick<Issue, 'state' | 'labels'> };
+const WINDOW = 28 * 86_400_000;
+const MARK = /^\*\*Groomed · (finish|set-aside|pack|ship|settle)\*\*/;
+/** `answered`: a person wrote under the move. Their word counts as an undo, whatever it says. */
+export type MarkedComment = { id: string; body: string; at: string; answered?: boolean; issue: Pick<Issue, 'state' | 'labels' | 'milestone'> };
 
 /** The record is the board itself: each move leaves a marked comment, and an issue that no
- *  longer sits where the move put it was undone by a person. */
-export function tallies(marks: MarkedComment[], now: string): { by: Record<Kind, Tally>; putBack: string[] } {
+ *  longer sits where the move put it, or that a person answered, was undone.
+ *
+ *  A granted kind is judged on every move since its grant, by its worst four weeks: a bad
+ *  month does not age out, and only a newer grant starts a clean record. */
+export function tallies(marks: MarkedComment[], now: string, granted: Partial<Record<Kind, string | null>> = {}): { by: Record<Kind, Tally>; putBack: string[]; toRead: string[] } {
   const by = Object.fromEntries(KINDS.map((k) => [k, { made: 0, undone: 0, harmMoved: 0 }])) as Record<Kind, Tally>;
   const putBack = new Set<string>();
+  const toRead: string[] = []; // answered, and still where the move put it: the reply waits
+  const moves = Object.fromEntries(KINDS.map((k) => [k, []])) as unknown as Record<Kind, { at: number; undone: boolean }[]>;
   const newest = new Map<string, MarkedComment>();
   for (const m of [...marks].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) if (MARK.test(m.body)) newest.set(m.id, m);
   for (const m of newest.values()) {
-    const kind = MARK.exec(m.body)?.[1] as Kind;
-    const open = ['triage', 'backlog', 'unstarted', 'started'].includes(m.issue.state.type);
-    // A pack move is undone when its label is taken off while the issue still waits. A
-    // `ship` move carries no label and sits in Todo, so it never reads as undone here.
-    const undone = kind === 'pack' ? open && !hasLabel(m.issue, FIX_PACK) && m.issue.state.type === 'backlog' : kind === 'settle' ? hasLabel(m.issue, 'Waiting on PM') : open;
-    if (undone && kind !== 'pack') putBack.add(m.id);
-    if (Date.parse(now) - Date.parse(m.at) > 28 * 86_400_000) continue;
-    by[kind].made += 1;
-    if (undone) by[kind].undone += 1;
-    if (undone && hasLabel(m.issue, LIVE_HARM)) by[kind].harmMoved += 1;
+    const move = MARK.exec(m.body)?.[1] as Kind | 'ship';
+    const kind: Kind = move === 'ship' ? 'pack' : move;
+    const waits = ['triage', 'backlog', 'unstarted'].includes(m.issue.state.type);
+    const open = waits || m.issue.state.type === 'started';
+    const moved = {
+      pack: waits && !hasLabel(m.issue, FIX_PACK),
+      ship: waits && (m.issue.milestone ?? '').toLowerCase() !== BEFORE_SHIP.toLowerCase(),
+      settle: hasLabel(m.issue, 'Waiting on PM'),
+      finish: open,
+      'set-aside': open,
+    }[move];
+    // A session that builds a pack issue writes on it, so an answer counts only on the others.
+    const answered = !!m.answered && move !== 'pack' && move !== 'ship';
+    const undone = moved || answered;
+    if (answered && !moved) toRead.push(m.id);
+    if (undone) putBack.add(m.id);
+    const since = granted[kind];
+    if (Date.parse(m.at) < (since ? Date.parse(since) : Date.parse(now) - WINDOW)) continue;
+    moves[kind].push({ at: Date.parse(m.at), undone });
+    // A pack or a set aside never touches `Live harm`, so the label was added since: harm the
+    // run read and missed. The other two may touch a harm issue on the PM's word, so there it
+    // takes the undo.
+    if (hasLabel(m.issue, LIVE_HARM) && (undone || kind === 'pack' || kind === 'set-aside')) by[kind].harmMoved += 1;
   }
-  return { by, putBack: [...putBack] };
+  for (const kind of KINDS) {
+    for (const end of moves[kind]) {
+      const span = moves[kind].filter((x) => x.at <= end.at && x.at > end.at - WINDOW);
+      const undone = span.filter((x) => x.undone).length;
+      const worst = by[kind].made ? by[kind].undone / by[kind].made : -1;
+      if (undone / span.length > worst || (undone / span.length === worst && span.length > by[kind].made)) Object.assign(by[kind], { made: span.length, undone });
+    }
+  }
+  return { by, putBack: [...putBack], toRead };
 }
 
 // ---- the fix pack's clock --------------------------------------------------------------
@@ -189,8 +231,11 @@ export function tallies(marks: MarkedComment[], now: string): { by: Record<Kind,
 // and an issue is offered for `Not now`. Harm has no clock.
 export const PACK_DAYS = 60;
 const IDEA_DAYS = 30;
-export const expired = (issues: Issue[], now: string): Issue[] =>
-  issues.filter((i) => hasLabel(i, FIX_PACK) && ['backlog', 'unstarted'].includes(i.state.type) && !isProtected(i) && ageDays(i, now) > PACK_DAYS);
+export function expired(issues: Issue[], marks: MarkedComment[], now: string): Issue[] {
+  const joined = new Map<string, number>(); // the clock starts when it joined, not when it was filed
+  for (const m of marks) if (m.body.startsWith('**Groomed · pack**')) joined.set(m.id, Math.max(joined.get(m.id) ?? 0, Date.parse(m.at)));
+  return issues.filter((i) => hasLabel(i, FIX_PACK) && ['backlog', 'unstarted'].includes(i.state.type) && !isProtected(i) && joined.has(i.id) && Date.parse(now) - (joined.get(i.id) as number) > PACK_DAYS * 86_400_000);
+}
 
 // ---- the writes ------------------------------------------------------------------------
 
@@ -222,7 +267,8 @@ export function writesFor(decisions: Decision[], reads: Read[], issues: Issue[],
     // A small pack issue a session can start today is a Quick Win; a missing area is filled in.
     const area = r.area && !i.labels.some((l) => /^area:/i.test(l)) ? [`Area: ${r.area}`] : [];
     const quick = r.size === 'S' && r.ready ? [QUICK_WIN] : [];
-    const say = (lead: string) => `**Groomed · ${d.kind}** ${lead}. ${d.why.trim().replace(/\.$/, '')}.\n\nReply here or reopen it to undo. — Product Owner lens, grooming run ${date}`;
+    const undo = d.door === 'pack' ? 'Take the Fix pack label off to undo' : d.door === 'ship' ? 'Move it out of the milestone to undo' : 'Reopen it to undo, or reply here';
+    const say = (lead: string) => `**Groomed · ${d.door === 'ship' ? 'ship' : d.kind}** ${lead}. ${d.why.trim().replace(/\.$/, '')}.\n\n${undo}. — Product Owner lens, grooming run ${date}`;
     if (d.door === 'done') out.push({ id: d.id, state: 'Done', comment: say(SAYS.done) });
     else if (d.door === 'gone') out.push({ id: d.id, state: 'Canceled', comment: say(SAYS.gone) });
     else if (d.door === 'duplicate') out.push({ id: d.id, duplicateOf: r.duplicateOf, comment: say(SAYS.duplicate) });
@@ -238,7 +284,7 @@ export function writesFor(decisions: Decision[], reads: Read[], issues: Issue[],
 // team settled none of 79 in a pass. Here two agents read the question itself, and one of
 // them argues that it is the PM's. Either naming a stake is enough to leave it with the PM.
 
-export type Stake = 'clinical' | 'privacy' | 'money' | 'schema' | 'legal' | 'irreversible' | 'taste' | 'scope';
+export type Stake = 'clinical' | 'data-loss' | 'privacy' | 'money' | 'schema' | 'legal' | 'irreversible' | 'taste' | 'scope';
 export type QueueRead = {
   id: string;
   lane: 'settle' | 'one-word' | 'yours' | 'no-question';
@@ -250,30 +296,45 @@ export type QueueRead = {
   why: string;
 };
 export type QueueChallenge = { id: string; verdict: 'agree' | 'keep'; stakes: Stake[]; why: string };
-export type QueueDecision = { id: string; lane: QueueRead['lane']; act: 'act' | 'ask' | 'none'; read: QueueRead; why: string };
+export type QueueDecision = { id: string; lane: QueueRead['lane']; act: 'act' | 'ask' | 'none'; closes: boolean; read: QueueRead; why: string };
 
-export function decideQueue(issues: Issue[], reads: QueueRead[], challenges: QueueChallenge[], level: 'act' | 'ask'): QueueDecision[] {
+/** Two lanes write: a call the team settles, and a question nobody is asking any more. Both
+ *  need the challenger. A protected issue keeps its place whatever is said about the question:
+ *  its label comes off only when the PM says so, and it is never closed here. */
+export function decideQueue(issues: Issue[], reads: QueueRead[], challenges: QueueChallenge[], level: 'act' | 'ask', putBack: string[] = []): QueueDecision[] {
   const board = new Map(issues.map((i) => [i.id, i]));
   const by = new Map(challenges.map((c) => [c.id, c]));
   return reads.map((r) => {
     const i = board.get(r.id);
     if (!i) throw new Error(`${r.id} was read but is not on the board`);
-    if (r.lane !== 'settle') return { id: r.id, lane: r.lane, act: 'none', read: r, why: r.why };
+    if (r.lane === 'one-word' || r.lane === 'yours') return { id: r.id, lane: r.lane, act: 'none', closes: false, read: r, why: r.why };
     const c = by.get(r.id);
+    const back = putBack.includes(r.id);
+    if (r.lane === 'no-question') {
+      if (back || c?.verdict !== 'agree') return { id: r.id, lane: 'yours', act: 'none', closes: false, read: r, why: back ? 'you put this question back' : `it may still be a question: ${c?.why ?? 'no second reader answered'}` };
+      return { id: r.id, lane: 'no-question', act: isProtected(i) ? 'ask' : level, closes: r.leaves === 'nothing' && !isProtected(i), read: r, why: r.why };
+    }
     const stakes = [...new Set([...r.stakes, ...(c?.stakes ?? [])])];
-    const blocked = isProtected(i) ? 'its label protects it' : stakes.length ? `it touches ${stakes.join(' and ')}` : c?.verdict !== 'agree' ? `the challenger says it is yours: ${c?.why ?? 'no answer'}` : !r.call.trim() || !r.notTaken.trim() ? 'the call or the option not taken is missing' : null;
+    const blocked = back ? 'you put this question back' : isProtected(i) ? 'its label protects it' : stakes.length ? `it touches ${stakes.join(' and ')}` : c?.verdict !== 'agree' ? `the challenger says it is yours: ${c?.why ?? 'no answer'}` : !r.call.trim() || !r.notTaken.trim() ? 'the call or the option not taken is missing' : null;
     // A question the team may not settle still comes back with its recommendation.
-    return blocked ? { id: r.id, lane: r.call.trim() ? 'one-word' : 'yours', act: 'none', read: r, why: blocked } : { id: r.id, lane: 'settle', act: level, read: r, why: r.why };
+    return blocked
+      ? { id: r.id, lane: r.call.trim() ? 'one-word' : 'yours', act: 'none', closes: false, read: r, why: blocked }
+      : { id: r.id, lane: 'settle', act: level, closes: r.leaves === 'nothing', read: r, why: r.why };
   });
 }
 
+const plain = (s: string): string => s.trim().replace(/\.$/, '');
+
 export function queueWrites(ds: QueueDecision[], date: string): BatchItem[] {
   return ds
-    .filter((d) => d.lane === 'settle')
+    .filter((d) => d.lane === 'settle' || d.lane === 'no-question')
     .map((d) => ({
       id: d.id,
-      state: d.read.leaves === 'work' ? 'Todo' : 'Done',
+      ...(d.closes ? { state: 'Done' } : d.lane === 'settle' ? { state: 'Todo' } : {}),
       removeLabels: ['Waiting on PM'],
-      comment: `**Groomed · settle** **Team call** (${d.read.lens}). ${d.read.call.trim().replace(/\.$/, '')}. Not taken: ${d.read.notTaken.trim().replace(/\.$/, '')}.\n\nReply here to reverse it. — ${d.read.lens} lens, grooming run ${date}`,
+      comment:
+        d.lane === 'settle'
+          ? `**Groomed · settle** **Team call** (${d.read.lens}). ${plain(d.read.call)}. Not taken: ${plain(d.read.notTaken)}.\n\nReply here to reverse it. — ${d.read.lens} lens, grooming run ${date}`
+          : `**Groomed · settle** Nothing here waits on you now. ${plain(d.why)}.\n\nReply here if it still does. — Product Owner lens, grooming run ${date}`,
     }));
 }

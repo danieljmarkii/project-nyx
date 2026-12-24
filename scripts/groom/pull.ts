@@ -4,7 +4,7 @@
 import { gql } from '../linear/transport.ts';
 import type { Issue } from './board.ts';
 import type { MarkedComment } from './decide.ts';
-import type { TeamCallFact } from './digest.ts';
+import { isReversed, type TeamCallFact } from './digest.ts';
 
 type Page<T> = { nodes: T[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
 type RawIssue = Omit<Issue, 'id' | 'labels' | 'project' | 'projectState' | 'milestone' | 'description'> & {
@@ -44,14 +44,22 @@ export async function pullIssues(): Promise<Issue[]> {
   }));
 }
 
-const MARKS = `query($after: String) { comments(first: 100, after: $after, filter: { body: { startsWith: "**Groomed \u00b7" } }) {
+const MARKS = `query($after: String) { comments(first: 50, after: $after, filter: { body: { startsWith: "**Groomed \u00b7" } }) {
   pageInfo { hasNextPage endCursor }
-  nodes { body createdAt issue { identifier state { name type } labels(first: 20) { nodes { name } } } } } }`;
+  nodes { body createdAt issue { identifier state { name type } labels(first: 20) { nodes { name } } projectMilestone { name } comments(first: 50) { nodes { body createdAt } } } } } }`;
 
 export async function pullMarks(): Promise<MarkedComment[]> {
-  type Raw = { body: string; createdAt: string; issue: { identifier: string; state: Issue['state']; labels: { nodes: { name: string }[] } } | null };
+  type Raw = { body: string; createdAt: string; issue: { identifier: string; state: Issue['state']; labels: { nodes: { name: string }[] }; projectMilestone: { name: string } | null; comments: { nodes: { body: string; createdAt: string }[] } } | null };
   const raw = await pages<Raw>(MARKS, 'comments');
-  return raw.flatMap((c) => (c.issue ? [{ id: c.issue.identifier, body: c.body, at: c.createdAt, issue: { state: c.issue.state, labels: c.issue.labels.nodes.map((l) => l.name) } }] : []));
+  return raw.flatMap((c) =>
+    c.issue
+      ? [{
+          id: c.issue.identifier, body: c.body, at: c.createdAt,
+          answered: isReversed({ at: c.createdAt, replies: c.issue.comments.nodes.filter((r) => !/^\s*\*\*(Claimed|Released)\*\*/.test(r.body)) }),
+          issue: { state: c.issue.state, labels: c.issue.labels.nodes.map((l) => l.name), milestone: c.issue.projectMilestone?.name ?? null },
+        }]
+      : [],
+  );
 }
 
 export async function pullComments(id: string): Promise<{ at: string; body: string }[]> {

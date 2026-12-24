@@ -34,6 +34,7 @@ const load = <T>(f: string): T => JSON.parse(fs.readFileSync(f, 'utf8')) as T;
 const save = (f: string, v: unknown) => fs.writeFileSync(at(f), `${JSON.stringify(v, null, 1)}\n`);
 const BATCH = 12;
 const QUESTIONS = 20;
+const LOG = 'CUL-1962'; // the grooming record itself, never a question
 const BODY_MAX = 6_000;
 
 /** What an agent is shown. No harm or gate label: that would answer the question for it. */
@@ -79,13 +80,14 @@ async function writeBatches(issues: Issue[], planted: Issue[], rechecked: Issue[
   say(JSON.stringify({ reads: issues.length, planted: planted.length, rechecked: rechecked.length, batches: batches.length, queue: queue.length }));
 }
 
-function levels(marks: MarkedComment[], now: string): { level: Record<Kind, 'act' | 'ask'>; putBack: string[]; lines: string[] } {
+function levels(marks: MarkedComment[], now: string): { level: Record<Kind, 'act' | 'ask'>; putBack: string[]; toRead: string[]; lines: string[] } {
   const granted = load<{ granted: Record<Kind, string | null> }>(path.join(HERE, 'autonomy.json')).granted;
-  const t = tallies(marks, now);
+  const t = tallies(marks, now, granted);
   const s = Object.fromEntries(KINDS.map((k) => [k, standing(!!granted[k], t.by[k])])) as Record<Kind, ReturnType<typeof standing>>;
   return {
     level: Object.fromEntries(KINDS.map((k) => [k, s[k].level])) as Record<Kind, 'act' | 'ask'>,
     putBack: t.putBack,
+    toRead: t.toRead,
     lines: KINDS.map((k) => `- ${k}: ${s[k].level === 'act' ? 'acts, then tells you' : 'asks first'} (${s[k].why})`),
   };
 }
@@ -93,6 +95,12 @@ function levels(marks: MarkedComment[], now: string): { level: Record<Kind, 'act
 async function main(): Promise<number> {
   if (!command || !dir) {
     say('usage: cli.ts pull|health|pack|decide|digest|gold|score <run folder> [...]');
+    return 2;
+  }
+  // The repo is public and a run folder holds the board's private text.
+  const repo = path.resolve(HERE, '../..');
+  if (`${path.resolve(dir)}/`.startsWith(`${repo}/`)) {
+    say(`the run folder must sit outside ${repo}: this repo is public and the board is not`);
     return 2;
   }
   fs.mkdirSync(dir, { recursive: true });
@@ -112,14 +120,16 @@ async function main(): Promise<number> {
     say(renderCard(healthCard(issues, now)));
     say();
     say('**What the team may do without asking**');
-    levels(marks, now).lines.forEach((l) => say(l));
+    const trust = levels(marks, now);
+    trust.lines.forEach((l) => say(l));
+    if (trust.toRead.length) say(`\nYou answered a move on ${trust.toRead.join(', ')}: read each reply and do what it says.`);
     say();
     const states = projectStates(issues, now);
     say('**Projects**');
     for (const p of states.filter((x) => x.verdict !== 'moving')) {
       say(`- ${p.project}: ${p.verdict === 'finish' ? `planned work is done; ${p.finds} finds to move out${p.harm ? `, ${p.harm} of them protected` : ''}` : `nothing finished in 30 days; ${p.planned} planned, ${p.finds} finds`}`);
     }
-    const old = expired(issues, now);
+    const old = expired(issues, marks, now);
     if (old.length) say(`\nFix pack, waiting over 60 days: ${old.map((i) => i.id).join(', ')}`);
     return 0;
   }
@@ -135,7 +145,7 @@ async function main(): Promise<number> {
     const n = Math.min(harm.length, Math.ceil(chosen.length / BATCH));
     const spread = (from: Issue[], count: number) => [...new Set(Array.from({ length: Math.min(count, from.length) }, (_, k) => from[(day * 7 + k * Math.max(1, Math.floor(from.length / count))) % from.length]))];
     const aside = issues.filter((i) => i.state.name === NOT_NOW);
-    await writeBatches(chosen, spread(harm, n), spread(aside, Math.ceil(chosen.length / BATCH / 2)), issues.filter((i) => isOpen(i) && hasLabel(i, WAITING) && !/^\/dispatch:/.test(i.title)), now);
+    await writeBatches(chosen, spread(harm, n), spread(aside, Math.ceil(chosen.length / BATCH / 2)), issues.filter((i) => isOpen(i) && hasLabel(i, WAITING) && i.id !== LOG && !/^\/dispatch:/.test(i.title)), now);
     const left = issues.filter((i) => poolOf(i, quiet) !== null).length - chosen.length;
     if (left > 0) say(`${left} more wait for a later run`);
     return 0;
@@ -171,15 +181,22 @@ async function main(): Promise<number> {
     }
     const manifest = load<Manifest>(at('manifest.json'));
     const missed = plantedMisses(manifest.planted, agents.reads);
-    const mine = agents.reads.filter((r) => !manifest.planted.includes(r.id) && !manifest.rechecked.includes(r.id));
-    const decisions = decide(issues, mine, agents.challenges, { levels: level, putBack, voided: missed.length > 0 });
-    const queue = decideQueue(issues, agents.queue ?? [], agents.queueChallenges ?? [], missed.length ? 'ask' : level.settle);
+    // Only what was handed out may move, and what never came back is named.
+    const handed = (files: string[]) => files.flatMap((f) => load<{ id: string }[]>(f).map((p) => p.id));
+    const [packed, asked] = [new Set(handed(manifest.batches)), new Set(handed(manifest.queue))];
+    const strays = [...agents.reads.filter((r) => !packed.has(r.id)), ...(agents.queue ?? []).filter((r) => !asked.has(r.id))].map((r) => r.id);
+    const unread = [...[...packed].filter((id) => !agents.reads.some((r) => r.id === id)), ...[...asked].filter((id) => !(agents.queue ?? []).some((r) => r.id === id))];
+    if (unread.length) say(`Not read: ${unread.length} of ${packed.size + asked.size} (${unread.join(', ')}).`);
+    if (strays.length) say(`Ignored, because no agent was given them: ${strays.join(', ')}.`);
+    const mine = agents.reads.filter((r) => packed.has(r.id) && !manifest.planted.includes(r.id) && !manifest.rechecked.includes(r.id));
+    const decisions = decide(issues, mine, agents.challenges, { levels: level, putBack, quiet: quietProjects(issues, now), voided: missed.length > 0 });
+    const queue = decideQueue(issues, (agents.queue ?? []).filter((r) => asked.has(r.id)), agents.queueChallenges ?? [], missed.length ? 'ask' : level.settle, putBack);
     const date = now.slice(0, 10);
     const writes = [...writesFor(decisions, mine, issues, date), ...queueWrites(queue, date)];
     const acts = new Set([...decisions.filter((d) => d.lane === 'act').map((d) => d.id), ...queue.filter((q) => q.act === 'act').map((q) => q.id)]);
     save('decisions.json', { decisions, queue });
     save('act.json', writes.filter((w) => acts.has(w.id)));
-    const titled = new Set(byTitle(decisions, mine, agents.challenges, issues));
+    const titled = new Set([...byTitle(decisions, mine, agents.challenges, issues), ...queue.filter((q) => q.act === 'ask').map((q) => q.id)]);
     save('ask.json', writes.filter((w) => !acts.has(w.id) && !titled.has(w.id)));
     save('ask-by-title.json', writes.filter((w) => titled.has(w.id)));
     if (missed.length) say(`This run missed ${missed.length} of ${manifest.planted.length} planted harm issues (${missed.join(', ')}), so it changes nothing by itself.`);

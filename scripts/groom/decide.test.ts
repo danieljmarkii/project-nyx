@@ -17,7 +17,9 @@ const read = (over: Partial<Read> = {}): Read => ({
 const agree: Challenge = { id: 'CUL-10', verdict: 'agree', why: 'tried and could not', harm: 'none' };
 const keep: Challenge = { ...agree, verdict: 'keep', why: 'an owner would lose a photo' };
 const levels = (level: 'act' | 'ask'): Record<Kind, 'act' | 'ask'> => ({ finish: level, 'set-aside': level, pack: level, settle: level });
-const go = (i: Issue, r: Read, c?: Challenge, opts: Partial<Parameters<typeof decide>[3]> = {}) => decide([i], [r], c ? [c] : [], { levels: levels('act'), ...opts })[0];
+const go = (i: Issue, r: Read, c?: Challenge, opts: Partial<Parameters<typeof decide>[3]> = {}) => decide([i, issue({ id: 'CUL-11' })], [r], c ? [c] : [], { levels: levels('act'), ...opts })[0];
+
+const LINKS = { project: 'Links', projectState: 'started' };
 
 describe('the doors', () => {
   it.each([
@@ -27,8 +29,11 @@ describe('the doors', () => {
     ['rare, but somebody filed it High', { priority: 2 }, {}, agree, 'pack', 'act'],
     ['an owner meets it now and then', {}, { noticed: 'sometimes' }, undefined, 'pack', 'act'],
     ['it slows every work session', {}, { noticed: 'sessions' }, undefined, 'pack', 'act'],
-    ['every week, on the main path of its project', { project: 'Links' }, { noticed: 'weekly', mainPath: true }, undefined, 'ship', 'act'],
-    ['every week, but off the main path', { project: 'Links' }, { noticed: 'weekly' }, undefined, 'pack', 'act'],
+    ['every week, on the main path of its project', LINKS, { noticed: 'weekly', mainPath: true }, undefined, 'ship', 'act'],
+    ['now and then, on the main path of its project', LINKS, { noticed: 'sometimes', mainPath: true }, undefined, 'ship', 'act'],
+    ['every week, but off the main path', LINKS, { noticed: 'weekly' }, undefined, 'pack', 'act'],
+    ['only sessions notice, on the main path', LINKS, { noticed: 'sessions', mainPath: true }, undefined, 'pack', 'act'],
+    ['on the main path of a project that is over', { ...LINKS, projectState: 'completed' }, { noticed: 'weekly', mainPath: true }, undefined, 'pack', 'act'],
     ['every week, with no project to hold', {}, { noticed: 'weekly', mainPath: true }, undefined, 'pack', 'act'],
     ['a new feature is the PM’s', {}, { kind: 'idea' }, agree, 'idea', 'ask'],
     ['a planned step stays', {}, { kind: 'task' }, agree, 'stay', 'none'],
@@ -75,8 +80,21 @@ describe('what holds a run back', () => {
   it('a kind the PM has not granted asks', () => expect(go(issue(), read(), agree, { levels: levels('ask') }).lane).toBe('ask'));
   it('a run that missed a planted harm issue acts on nothing', () => expect(go(issue(), read(), agree, { voided: true }).lane).toBe('ask'));
   it('an issue a person put back is not set aside again, but proof still closes it', () => {
-    expect(go(issue(), read(), agree, { putBack: ['CUL-10'] }).door).toBe('pack');
+    expect(go(issue(), read(), agree, { putBack: ['CUL-10'] }).door).toBe('stay');
+    expect(go(issue(), read({ noticed: 'sometimes' }), agree, { putBack: ['CUL-10'] }).door).toBe('stay');
     expect(go(issue(), read({ status: 'done', evidence: '#12' }), agree, { putBack: ['CUL-10'] }).door).toBe('done');
+  });
+  it('a project that went quiet holds nothing back: its finds go in a pack', () =>
+    expect(go(issue(LINKS), read({ noticed: 'weekly', mainPath: true }), undefined, { quiet: new Set(['Links']) }).door).toBe('pack'));
+  it('a duplicate closes only onto an issue that will still be there', () => {
+    const [a, b] = [issue({ id: 'CUL-1' }), issue({ id: 'CUL-2' })];
+    const dup = (id: string, of: string) => read({ id, status: 'duplicate', evidence: of, duplicateOf: of });
+    const doors = (is: Issue[], rs: Read[]) => decide(is, rs, rs.map((r) => ({ ...agree, id: r.id })), { levels: levels('act') }).map((d) => d.door);
+    expect(doors([a, b], [dup('CUL-1', 'CUL-2'), dup('CUL-2', 'CUL-1')])).toEqual(['stay', 'stay']);
+    expect(doors([a, b], [dup('CUL-1', 'CUL-2'), read({ id: 'CUL-2' })])).toEqual(['stay', 'not-now']);
+    expect(doors([a, issue({ id: 'CUL-2', state: { name: 'Not now', type: 'canceled' } })], [dup('CUL-1', 'CUL-2')])).toEqual(['stay']);
+    expect(doors([a], [dup('CUL-1', 'CUL-404')])).toEqual(['stay']);
+    expect(doors([a, b], [dup('CUL-1', 'CUL-2')])).toEqual(['duplicate']);
   });
   it('an issue read twice, or one not on the board, stops the run', () => {
     expect(() => decide([issue()], [read(), read()], [], { levels: levels('act') })).toThrow('twice');
@@ -118,7 +136,7 @@ describe('trust is granted by the PM and kept by the record', () => {
     ['one harm issue moved, whatever the rate', true, { made: 100, undone: 1, harmMoved: 1 }, 'ask'],
   ] as const)('%s', (_, granted, t, level) => expect(standing(granted, t).level).toBe(level));
 
-  const mark = (id: string, kind: string, state: Issue['state'], labels: string[] = [], at = ago(3)): MarkedComment => ({ id, body: `**Groomed · ${kind}** …`, at, issue: { state, labels } });
+  const mark = (id: string, kind: string, state: Issue['state'], labels: string[] = [], at = ago(3), more: Partial<MarkedComment> = {}): MarkedComment => ({ id, body: `**Groomed · ${kind}** …`, at, issue: { state, labels, milestone: null }, ...more });
   const backlog = { name: 'Backlog', type: 'backlog' };
   const notNow = { name: 'Not now', type: 'canceled' };
   it('reads what was undone from where each issue sits now', () => {
@@ -135,7 +153,32 @@ describe('trust is granted by the PM and kept by the record', () => {
     expect(by.pack).toEqual({ made: 2, undone: 1, harmMoved: 0 });
     expect(by.settle).toEqual({ made: 1, undone: 1, harmMoved: 0 });
     expect(by.finish).toEqual({ made: 0, undone: 0, harmMoved: 0 }); // older than four weeks
-    expect(putBack).toEqual(['CUL-6', 'CUL-2', 'CUL-5']); // but a put back is remembered for good
+    expect(putBack).toEqual(['CUL-6', 'CUL-2', 'CUL-4', 'CUL-5']); // but a put back is remembered for good
+  });
+  it('a grant is judged on everything since, by its worst four weeks, and only a newer grant clears it', () => {
+    const bad = [mark('CUL-1', 'set-aside', backlog, [], ago(80)), mark('CUL-2', 'set-aside', notNow, [], ago(79))];
+    const good = Array.from({ length: 40 }, (_, n) => mark(`CUL-${100 + n}`, 'set-aside', notNow, [], ago(10)));
+    expect(tallies([...bad, ...good], NOW, { 'set-aside': ago(90) }).by['set-aside']).toMatchObject({ made: 1, undone: 1 });
+    expect(tallies([...bad, ...good], NOW, { 'set-aside': ago(30) }).by['set-aside']).toMatchObject({ made: 40, undone: 0 });
+    const harm = [mark('CUL-1', 'set-aside', backlog, ['Live harm'], ago(80)), ...good];
+    expect(tallies(harm, NOW, { 'set-aside': ago(90) }).by['set-aside'].harmMoved).toBe(1);
+    expect(tallies(harm, NOW, { 'set-aside': ago(70) }).by['set-aside'].harmMoved).toBe(0);
+  });
+  it('counts what a person did in every way they can undo it', () => {
+    const inShip = { issue: { state: { name: 'Todo', type: 'unstarted' }, labels: [], milestone: 'Before we ship' } };
+    const { by, toRead } = tallies([
+      mark('CUL-1', 'ship', backlog, [], ago(3), inShip),
+      mark('CUL-2', 'ship', { name: 'Todo', type: 'unstarted' }), // taken out of the milestone
+      mark('CUL-3', 'pack', { name: 'Todo', type: 'unstarted' }, ['Live harm']), // harm the run missed
+      mark('CUL-4', 'pack', { name: 'In Progress', type: 'started' }, [], ago(3), { answered: true }), // a session at work
+      mark('CUL-5', 'finish', { name: 'Done', type: 'completed' }, ['Live harm']), // closed with proof
+      mark('CUL-6', 'finish', { name: 'Done', type: 'completed' }, [], ago(3), { answered: true }),
+      mark('CUL-7', 'settle', { name: 'Todo', type: 'unstarted' }, [], ago(3), { answered: true }),
+    ], NOW);
+    expect(by.pack).toEqual({ made: 4, undone: 2, harmMoved: 1 });
+    expect(by.finish).toEqual({ made: 2, undone: 1, harmMoved: 0 });
+    expect(by.settle).toEqual({ made: 1, undone: 1, harmMoved: 0 });
+    expect(toRead).toEqual(['CUL-6', 'CUL-7']);
   });
   it('reads the newest move on an issue, whatever order the comments arrive in', () => {
     const marks = [mark('CUL-1', 'finish', notNow, [], ago(2)), mark('CUL-1', 'pack', notNow, [], ago(9))];
@@ -144,16 +187,18 @@ describe('trust is granted by the PM and kept by the record', () => {
 });
 
 describe('the fix pack has a clock, and harm has none', () => {
-  it('names what waited over 60 days without starting', () => {
+  it('names what waited over 60 days in the pack, however old the issue is', () => {
     const pack = { labels: ['Fix pack'] };
-    const list = [issue({ id: 'CUL-1', ...pack }), issue({ id: 'CUL-2', ...pack, createdAt: ago(20) }), issue({ id: 'CUL-3', labels: ['Fix pack', 'Live harm'] }), issue({ id: 'CUL-4', ...pack, state: { name: 'In Progress', type: 'started' } })];
-    expect(expired(list, NOW).map((i) => i.id)).toEqual(['CUL-1']);
+    const list = [issue({ id: 'CUL-1', ...pack }), issue({ id: 'CUL-2', ...pack }), issue({ id: 'CUL-3', labels: ['Fix pack', 'Live harm'] }), issue({ id: 'CUL-4', ...pack, state: { name: 'In Progress', type: 'started' } }), issue({ id: 'CUL-5', ...pack })];
+    const joined = (id: string, days: number): MarkedComment => ({ id, body: '**Groomed · pack** …', at: ago(days), issue: { state: list[0].state, labels: [], milestone: null } });
+    const marks = [joined('CUL-1', 70), joined('CUL-2', 2), joined('CUL-3', 70), joined('CUL-4', 70)];
+    expect(expired(list, marks, NOW).map((i) => i.id)).toEqual(['CUL-1']);
   });
 });
 
 describe('the writes', () => {
   const at = { project: 'Links', projectState: 'started', milestone: 'Found along the way' };
-  const write = (i: Issue, r: Read, c?: Challenge) => writesFor(decide([i], [r], c ? [c] : [], { levels: levels('act') }), [r], [i], '2026-12-24')[0];
+  const write = (i: Issue, r: Read, c?: Challenge) => writesFor([go(i, r, c)], [r], [i], '2026-12-24')[0];
   it('moves each door its own way, and says how to undo it', () => {
     expect(write(issue(at), read(), agree)).toMatchObject({ id: 'CUL-10', state: 'Not now' });
     expect(write(issue(at), read({ noticed: 'sometimes' }))).toMatchObject({ addLabels: ['Fix pack', 'Quick Win', 'Area: UX polish'], project: null });
@@ -161,7 +206,9 @@ describe('the writes', () => {
     expect(write(issue(), read({ noticed: 'sometimes' }))).not.toHaveProperty('project');
     expect(write(issue(at), read({ noticed: 'weekly', mainPath: true }))).toMatchObject({ state: 'Todo', milestone: 'Before we ship' });
     expect(write(issue(), read({ status: 'duplicate', evidence: 'CUL-11', duplicateOf: 'CUL-11' }), agree)).toMatchObject({ duplicateOf: 'CUL-11' });
-    expect(write(issue(), read(), agree).comment).toMatch(/^\*\*Groomed · set-aside\*\* .*\n\nReply here or reopen it to undo\. — Product Owner lens, grooming run 2026-12-24$/s);
+    expect(write(issue(), read(), agree).comment).toMatch(/^\*\*Groomed · set-aside\*\* .*\n\nReopen it to undo, or reply here\. — Product Owner lens, grooming run 2026-12-24$/s);
+    expect(write(issue(at), read({ noticed: 'sometimes' })).comment).toContain('Take the Fix pack label off to undo.');
+    expect(write(issue(at), read({ noticed: 'weekly', mainPath: true })).comment).toMatch(/^\*\*Groomed · ship\*\*/);
   });
   it('offers an idea nobody started in 30 days, by title, and never one a person put back', () => {
     const idea = read({ kind: 'idea' });
@@ -190,6 +237,19 @@ describe('the PM’s queue', () => {
     ['no option is named as not taken', issue(), q({ notTaken: '' }), yes, 'one-word', 'none'],
   ])('%s', (_, i, r, c, lane, act) => expect(decideQueue([i], [r], c ? [c] : [], 'act')[0]).toMatchObject({ lane, act }));
 
+  it('a question nobody asks any more leaves the queue only when both readers say so', () => {
+    const none = q({ lane: 'no-question', call: '', notTaken: '', leaves: 'nothing', why: 'You ruled it on December 14' });
+    expect(decideQueue([issue()], [none], [yes], 'act')[0]).toMatchObject({ lane: 'no-question', act: 'act', closes: true });
+    expect(decideQueue([issue()], [none], [{ ...yes, verdict: 'keep' }], 'act')[0]).toMatchObject({ lane: 'yours', act: 'none' });
+    expect(decideQueue([issue()], [none], [], 'act')[0]).toMatchObject({ lane: 'yours', act: 'none' });
+    const guarded = decideQueue([issue({ labels: ['Live harm'] })], [none], [yes], 'act');
+    expect(guarded[0]).toMatchObject({ act: 'ask', closes: false });
+    expect(queueWrites(guarded, '2026-12-24')[0]).toEqual(expect.not.objectContaining({ state: expect.anything() }));
+  });
+  it('a question a person put back stays theirs', () => {
+    expect(decideQueue([issue()], [q()], [yes], 'act', ['CUL-10'])[0]).toMatchObject({ act: 'none' });
+    expect(decideQueue([issue()], [q({ lane: 'no-question' })], [yes], 'act', ['CUL-10'])[0]).toMatchObject({ lane: 'yours', act: 'none' });
+  });
   it('logs a settled call in the shape the weekly digest reads', () => {
     const [w] = queueWrites(decideQueue([issue()], [q()], [yes], 'act'), '2026-12-24');
     expect(w).toMatchObject({ state: 'Todo', removeLabels: ['Waiting on PM'] });

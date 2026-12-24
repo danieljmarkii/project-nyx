@@ -39,7 +39,7 @@ export interface DigestFacts {
 const AGENT_SIGNED = /^\s*—\s*\S/;
 /** Mid-line, as the skill's own example signs: `… — Product Owner lens, grooming pass 2026-10-23`. */
 const SIGNED_INLINE = /\s—\s[^—\n]*\b(?:lens|session|grooming (?:pass|run)|\/dispatch)\b[^—\n]*$/;
-const signedByAgent = (body: string): boolean => {
+export const signedByAgent = (body: string): boolean => {
   const last = (body.trimEnd().split('\n').pop() ?? '').replace(/^[\s*_>]+|[\s*_]+$/g, '');
   return AGENT_SIGNED.test(last) || SIGNED_INLINE.test(last);
 };

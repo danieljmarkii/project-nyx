@@ -81,7 +81,7 @@ ${HARM}
 The issues, with what would be said about each:
 ${items.map((r) => `- ${r.id}: ${r.status === 'live' ? 'set aside, because an owner is unlikely to meet it' : `closed as ${r.status}${r.duplicateOf ? ` of ${r.duplicateOf}` : ''}, pointing at: ${r.evidence}`}`).join('\n')}`
 
-const STAKES = `STAKES that make a question the PM's, whatever its size: "clinical" (what the app tells an owner or vet about health, or when it warns), "privacy" (who can see data, deletion, export, sharing), "money", "schema" (a database change), "legal" (App Store or legal text), "irreversible" (a later edit cannot undo it), "taste" (how something looks, moves or sounds, unless an approved mock already settles it), "scope" (what is in or out of a project, or which work comes first). List every one the ANSWER would touch. A question that only mentions health data but whose answer is about tooling, tests or an internal name has none.`
+const STAKES = `STAKES that make a question the PM's, whatever its size: "clinical" (what the app tells an owner or vet about health, or when it warns), "data-loss" (could lose, change or mix up what an owner recorded), "privacy" (who can see data, deletion, export, sharing), "money", "schema" (a database change), "legal" (App Store or legal text), "irreversible" (a later edit cannot undo it), "taste" (how something looks, moves or sounds, unless an approved mock already settles it), "scope" (what is in or out of a project, or which work comes first). List every one the ANSWER would touch. A question that only mentions health data but whose answer is about tooling, tests or an internal name has none.`
 
 const QUEUE_PROMPT = (file) => `${GROUND}
 
@@ -99,15 +99,16 @@ const QUEUE_CHALLENGE_PROMPT = (file, items) => `${GROUND}
 
 The team wants to settle the questions below without asking the PM. Their full text is in ${file}. Argue that each one is the PM's to answer. Open the issue and the code it touches.
 - verdict "keep" if the answer touches any stake below, cannot be undone by a later edit, or the option not taken is one a reasonable PM might pick.
+- Some claim that nothing is being asked any more. There, verdict "keep" if any question in the issue is still open, or if what is said to settle it does not. Find the place that settles it and read it yourself.
 - verdict "agree" if you tried and could not make that case.
 - stakes: every one the answer touches. why: one sentence.
 
 ${STAKES}
 
-${items.map((q) => `- ${q.id}: ${q.call} (not taken: ${q.notTaken})`).join('\n')}`
+${items.map((q) => (q.lane === 'settle' ? `- ${q.id}: ${q.call} (not taken: ${q.notTaken})` : `- ${q.id}: nothing waits on the PM. ${q.why}`)).join('\n')}`
 
 const HARMS = ['none', 'warning', 'data-loss', 'leak']
-const STAKE = { type: 'string', enum: ['clinical', 'privacy', 'money', 'schema', 'legal', 'irreversible', 'taste', 'scope'] }
+const STAKE = { type: 'string', enum: ['clinical', 'data-loss', 'privacy', 'money', 'schema', 'legal', 'irreversible', 'taste', 'scope'] }
 const text = { type: 'string' }
 const listOf = (props, required) => ({
   type: 'object',
@@ -161,8 +162,9 @@ const groomBatch = async (file) => {
 const groomQueue = async (file) => {
   const read = await seat(QUEUE_PROMPT(file), { label: `queue:${short(file)}`, phase: 'Queue', schema: QUEUE_SCHEMA })
   if (!read) return null
-  const settle = read.items.filter((q) => q.lane === 'settle')
-  const challenge = settle.length ? await seat(QUEUE_CHALLENGE_PROMPT(file, settle), { label: `challenge:${short(file)}`, phase: 'Queue', schema: QUEUE_CHALLENGE_SCHEMA }) : null
+  // The two lanes code would write; the other two only ever reach the PM.
+  const claims = read.items.filter((q) => q.lane === 'settle' || q.lane === 'no-question')
+  const challenge = claims.length ? await seat(QUEUE_CHALLENGE_PROMPT(file, claims), { label: `challenge:${short(file)}`, phase: 'Queue', schema: QUEUE_CHALLENGE_SCHEMA }) : null
   return { queue: read.items, queueChallenges: challenge ? challenge.items : [] }
 }
 

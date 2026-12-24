@@ -145,7 +145,7 @@ export const inFindings = (i: Issue): boolean => /found along the way/i.test(i.m
 // Where the old backlog was moved to in August 2026. Nobody planned what is in it, so it reads
 // as loose work; counted as a project, its 160 issues would never be looked at.
 const HOLDING = 'Legacy Backlog';
-const inLiveProject = (i: Issue): boolean => i.project !== null && i.project !== HOLDING && LIVE_PROJECT.has(i.projectState ?? '');
+export const inLiveProject = (i: Issue): boolean => i.project !== null && i.project !== HOLDING && LIVE_PROJECT.has(i.projectState ?? '');
 
 /** Projects that shipped work once and have finished nothing for 30 days. Most predate the
  *  findings milestone, so their leftovers read as planned work and no run ever looked. */

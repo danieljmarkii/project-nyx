@@ -4,7 +4,7 @@
 
 import { run, type BatchItem, type Deps } from './api.ts';
 
-type Row = { id: string; state: string; labels: string[]; project: string | null; milestone: string | null; relations: string[]; comments: string[] };
+type Row = { id: string; state: string; labels: string[]; project: string | null; milestone: string | null; relations: { id: string; type: string; to: string }[]; comments: string[] };
 const STATES = ['Backlog', 'Todo', 'Done', 'Canceled', 'Duplicate', 'Not now'];
 const LABELS = ['Fix pack', 'Waiting on PM', 'Live harm'];
 const MILESTONES: Record<string, string[]> = { Links: ['Found along the way', 'Before we ship'], Record: ['Found along the way'] };
@@ -15,7 +15,7 @@ const board = (): Row[] => [
   { id: 'CUL-3', state: 'Backlog', labels: [], project: 'Record', milestone: null, relations: [], comments: [] },
 ];
 
-function linear(items: BatchItem[], rows = board(), refuse: string[] = []) {
+function linear(items: BatchItem[], rows = board(), refuse: string[] = [], mute: string[] = []) {
   const files: Record<string, string> = { 'in.json': JSON.stringify(items) };
   const mutations: string[] = [];
   const byId = (id: unknown) => rows.find((r) => r.id === id || `uuid-${r.id}` === id);
@@ -25,17 +25,19 @@ function linear(items: BatchItem[], rows = board(), refuse: string[] = []) {
       mutations.push(query);
       const input = (v.input ?? {}) as Record<string, unknown>;
       if (query.includes('issueRelationDelete')) {
-        const row = rows.find((r) => r.relations.includes(String(v.id)));
-        if (row) row.relations = row.relations.filter((x) => x !== v.id);
+        for (const row of rows) row.relations = row.relations.filter((x) => x.id !== v.id);
         return { issueRelationDelete: { success: true } };
       }
       if (query.includes('issueRelationCreate')) {
         const row = byId(input.issueId) as Row;
-        row.relations.push(String(input.relatedIssueId));
+        const to = String(input.relatedIssueId);
+        row.relations = row.relations.filter((x) => !(x.to === to && x.type === 'related')); // the link becomes the new kind
+        row.relations.push({ id: `${row.id}:${String(input.type)}:${to}`, type: String(input.type), to });
         if (input.type === 'duplicate') row.state = 'Duplicate';
         return { issueRelationCreate: { success: true } };
       }
       if (query.includes('commentCreate')) {
+        if (mute.includes((byId(input.issueId) as Row).id)) throw new Error('the line dropped');
         (byId(input.issueId) as Row).comments.push(String(input.body));
         return { commentCreate: { success: true } };
       }
@@ -57,7 +59,15 @@ function linear(items: BatchItem[], rows = board(), refuse: string[] = []) {
     }
     if (query.includes('inverseRelations')) {
       const row = byId(v.id) as Row;
-      return { issue: { relations: { nodes: row.relations.map((id) => ({ id, relatedIssue: { id } })) }, inverseRelations: { nodes: [] } } };
+      return {
+        issue: {
+          relations: { nodes: row.relations.map((r) => ({ id: r.id, type: r.type, relatedIssue: { id: r.to } })) },
+          inverseRelations: { nodes: rows.flatMap((o) => o.relations.filter((r) => r.to === `uuid-${row.id}`).map((r) => ({ id: r.id, type: r.type, issue: { id: `uuid-${o.id}` } }))) },
+        },
+      };
+    }
+    if (query.includes('comments(')) {
+      return { issue: { comments: { nodes: (byId(v.id) as Row).comments.map((body) => ({ body })) } } };
     }
     if (query.includes('issue(id')) {
       const row = byId(v.id);
@@ -137,17 +147,50 @@ describe('issue batch', () => {
     expect(l.files['undo.json']).toBe('yesterday');
   });
 
-  it('carries on past one refusal, and a rerun does only that one, with no second comment', async () => {
+  it('finishes a run that broke: one refusal and one lost comment, with the first undo file still whole', async () => {
     const refused = ['CUL-1'];
-    const l = linear(ITEMS, board(), refused);
-    expect(await run(APPLY, l.deps)).toMatchObject({ changed: 2, failed: [{ id: 'CUL-1', error: 'Linear said no' }] });
+    const mute = ['CUL-2'];
+    const l = linear(ITEMS, board(), refused, mute);
+    expect(await run(APPLY, l.deps)).toMatchObject({ changed: 1, failed: [{ id: 'CUL-1', error: 'Linear said no' }, { id: 'CUL-2', error: 'the line dropped' }] });
+    expect(l.rows[1]).toMatchObject({ state: 'Done', comments: [] }); // moved, and nothing says why
     refused.pop();
-    expect(await run([...APPLY.slice(0, -1), 'undo2.json'], l.deps)).toMatchObject({ changed: 1, unchanged: 2, failed: [] });
+    mute.pop();
+    expect(await run([...APPLY, '--resume', 'yes'], l.deps)).toMatchObject({ changed: 1, commentsRepaired: 1, unchanged: 1, failed: [] });
     expect(l.rows.map((r) => r.comments.length)).toEqual([1, 1, 1]);
+    await run(['issue', 'batch', '--file', 'undo.json', '--is-undo', 'yes'], l.deps);
+    expect(shape(l.rows)).toEqual(shape(board()));
   });
 
-  it('refuses an id twice, a field it does not know and an empty list', async () => {
-    for (const items of [[ITEMS[0], ITEMS[0]], [{ id: 'CUL-1', priority: 1 } as BatchItem], []]) {
+  it('a resume leaves alone what a person changed in between', async () => {
+    const rows = board();
+    rows[1] = { ...rows[1], state: 'Done', labels: [] }; // already as asked, so the undo file never names it
+    const l = linear(ITEMS, rows);
+    await run(APPLY, l.deps);
+    l.rows[1].state = 'Todo';
+    expect(await run([...APPLY, '--resume', 'yes'], l.deps)).toMatchObject({ failed: [{ id: 'CUL-2' }] });
+    expect(l.rows[1].state).toBe('Todo');
+  });
+
+  it.each([
+    ['related already', 'Backlog', 'related'],
+    ['a duplicate already', 'Duplicate', 'duplicate'],
+  ])('an undo keeps the link two issues had before: %s', async (_, state, type) => {
+    const before = () => board().map((r) => (r.id === 'CUL-3' ? { ...r, state, relations: [{ id: `CUL-3:${type}:uuid-CUL-1`, type, to: 'uuid-CUL-1' }] } : r));
+    const l = linear(ITEMS, before());
+    await run(APPLY, l.deps);
+    expect(l.rows[2].relations.map((r) => r.type)).toEqual(['duplicate']);
+    await run(['issue', 'batch', '--file', 'undo.json', '--is-undo', 'yes'], l.deps);
+    expect(shape(l.rows)).toEqual(shape(before()));
+  });
+
+  it('an empty list changes nothing and is no error: a run with nothing granted writes one', async () => {
+    const l = linear([]);
+    expect(await run(APPLY, l.deps)).toMatchObject({ changed: 0, failed: [] });
+    expect(l.mutations).toEqual([]);
+  });
+
+  it('refuses an id twice, and a field it does not know', async () => {
+    for (const items of [[ITEMS[0], ITEMS[0]], [{ id: 'CUL-1', priority: 1 } as BatchItem]]) {
       const l = linear(items);
       await expect(run(APPLY, l.deps)).rejects.toThrow();
       expect(l.mutations).toEqual([]);

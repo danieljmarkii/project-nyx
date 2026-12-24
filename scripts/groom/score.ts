@@ -93,7 +93,8 @@ type Decide = typeof decide;
 
 /** The score of a recorded run under the rules as they are now. */
 export function replay(gold: Gold, run: Recorded, rules: Decide = decide): Score {
-  const issues = run.reads.map((r): Issue => ({
+  // CUL-0 stands in for whatever a duplicate named: `proof` already says it named something.
+  const issues = [{ id: 'CUL-0', priority: 0, inProject: false }, ...run.reads].map((r): Issue => ({
     id: r.id, title: '', description: '', priority: r.priority, createdAt: '', updatedAt: '', completedAt: null, canceledAt: null,
     state: { name: 'Backlog', type: 'backlog' }, labels: [], project: r.inProject ? 'a project' : null, projectState: r.inProject ? 'started' : null, milestone: null,
   }));

@@ -39,7 +39,7 @@ export const USAGE = `Linear writes for sessions (CUL-2909). Reads stay on the c
                [--project <name>|none] [--milestone <name>|none] [--parent <CUL-NNN>|none]
                [--blocks <CUL-NNN>]... [--blocked-by <CUL-NNN>]... [--related <CUL-NNN>]... [--duplicate-of <CUL-NNN>]
                [--unrelate <CUL-NNN>]...   (removes every relation between the two, either direction)
-  issue batch --file <json> (--undo-file <new json> | --is-undo yes)   (many issues; the undo file is itself a batch)
+  issue batch --file <json> (--undo-file <new json> [--resume yes] | --is-undo yes)   (many issues; the undo file is itself a batch; --resume finishes a run that broke, with its own undo file)
   comment <CUL-NNN> --body-file <f> [--reply-to <comment id>]
   comment-delete <comment id>
   project create --name <n> --icon <:shortcode:> [--summary <text>] [--content-file <f>] [--status <name>] [--priority <p>]
@@ -419,8 +419,10 @@ async function projectLink(deps: Deps, ref: string, flags: Flags): Promise<unkno
 // A grooming run moves many issues at once, so it needs what one command per issue cannot
 // give: every name resolved before the first write, and a file that puts it all back. The
 // undo file is written BEFORE the first mutation and is itself a batch, so undoing is the
-// same command. A rerun after a fault is safe: an issue already as asked is left alone,
-// its comment included.
+// same command. A run that broke is finished with `--resume yes` and the SAME undo file: the
+// file keeps the board as it was before the first write, an issue already as asked is left
+// alone, and a comment the fault swallowed is posted, because the comment is the record a
+// grooming run is later judged on.
 
 export type BatchItem = {
   id: string;
@@ -430,11 +432,12 @@ export type BatchItem = {
   project?: string | null; // a name, or null for no project (which clears the milestone too)
   milestone?: string | null; // a name inside the item's project
   duplicateOf?: string;
-  unrelate?: string[];
+  relations?: { with: string; are: Pair[] }; // an undo's: the links between the two, exactly
   comment?: string;
 };
+type Pair = { type: string; from: 'self' | 'other' };
 
-const BATCH_KEYS = ['id', 'state', 'addLabels', 'removeLabels', 'project', 'milestone', 'duplicateOf', 'unrelate', 'comment'];
+const BATCH_KEYS = ['id', 'state', 'addLabels', 'removeLabels', 'project', 'milestone', 'duplicateOf', 'relations', 'comment'];
 const lower = (s: string) => s.toLowerCase();
 
 type Before = {
@@ -445,13 +448,14 @@ type Before = {
   labels: { nodes: { name: string }[] };
   project: { id: string; name: string } | null;
   projectMilestone: { name: string } | null;
+  pairs?: Pair[]; // with the issue this one duplicates
 };
 
 const BEFORE = 'query($id: String!) { issue(id: $id) { id identifier team { id } state { name } labels(first: 50) { nodes { name } } project { id name } projectMilestone { name } } }';
 
 function parseBatch(text: string): BatchItem[] {
   const items = JSON.parse(text) as BatchItem[];
-  if (!Array.isArray(items) || !items.length) throw new UsageError('the batch file is a non-empty JSON list');
+  if (!Array.isArray(items)) throw new UsageError('the batch file is a JSON list');
   const seen = new Set<string>();
   for (const item of items) {
     if (!/^CUL-\d+$/.test(item?.id ?? '')) throw new UsageError(`not an issue id in the batch: ${JSON.stringify(item?.id)}`);
@@ -467,8 +471,10 @@ function parseBatch(text: string): BatchItem[] {
 export function undoOf(item: BatchItem, before: Before): BatchItem | null {
   const has = (name: string) => before.labels.nodes.some((l) => lower(l.name) === lower(name));
   const undo: BatchItem = { id: before.identifier };
-  // `duplicateOf` moves the state on Linear's side, so the state is put back either way.
-  if ((item.state !== undefined && lower(item.state) !== lower(before.state.name)) || item.duplicateOf) undo.state = before.state.name;
+  if (item.relations) throw new UsageError(`${item.id}: a batch that sets relations has no undo; pass it as an undo file`);
+  // `duplicateOf` moves the state on Linear's side. An issue that is one already is untouched.
+  const joins = !!item.duplicateOf && lower(before.state.name) !== 'duplicate';
+  if ((item.state !== undefined && lower(item.state) !== lower(before.state.name)) || joins) undo.state = before.state.name;
   const added = (item.addLabels ?? []).filter((l) => !has(l));
   const removed = (item.removeLabels ?? []).filter(has);
   if (added.length) undo.removeLabels = added;
@@ -477,17 +483,27 @@ export function undoOf(item: BatchItem, before: Before): BatchItem | null {
   const milestoneMoves = item.milestone !== undefined && lower(item.milestone ?? '') !== lower(before.projectMilestone?.name ?? '');
   if (projectMoves) undo.project = before.project?.name ?? null;
   if ((projectMoves || milestoneMoves) && (before.projectMilestone || milestoneMoves)) undo.milestone = before.projectMilestone?.name ?? null;
-  if (item.duplicateOf) undo.unrelate = [item.duplicateOf];
-  if (item.unrelate?.length) throw new UsageError(`${item.id}: a batch that unrelates has no undo; pass it as an undo file`);
+  if (joins) undo.relations = { with: item.duplicateOf as string, are: before.pairs ?? [] };
   return Object.keys(undo).length > 1 ? undo : null;
 }
 
+/** The links between two issues, whichever side holds each. */
+async function pairOf(gql: Gql, self: string, other: string): Promise<(Pair & { id: string })[]> {
+  const data = await gql('query($id: String!) { issue(id: $id) { relations(first: 100) { nodes { id type relatedIssue { id } } } inverseRelations(first: 100) { nodes { id type issue { id } } } } }', { id: self });
+  const held = (data.issue ?? {}) as Record<string, unknown>;
+  return [
+    ...(nodes(held, 'relations') as unknown as { id: string; type: string; relatedIssue: { id: string } }[]).filter((r) => r.relatedIssue.id === other).map((r) => ({ id: r.id, type: r.type, from: 'self' as const })),
+    ...(nodes(held, 'inverseRelations') as unknown as { id: string; type: string; issue: { id: string } }[]).filter((r) => r.issue.id === other).map((r) => ({ id: r.id, type: r.type, from: 'other' as const })),
+  ];
+}
+
 async function issueBatch(deps: Deps, flags: Flags): Promise<unknown> {
-  known(flags, ['file', 'undo-file', 'is-undo']);
+  known(flags, ['file', 'undo-file', 'is-undo', 'resume']);
   const items = parseBatch(deps.read(need(one(flags, 'file'), '--file')));
   const isUndo = one(flags, 'is-undo') === 'yes';
   const undoFile = isUndo ? undefined : need(one(flags, 'undo-file'), '--undo-file');
   if (undoFile !== undefined && !deps.write) throw new Error('this shell cannot write the undo file; nothing written');
+  const resumed = one(flags, 'resume') === 'yes' && undoFile !== undefined ? new Set(parseBatch(deps.read(undoFile)).map((i) => i.id)) : null;
 
   const { gql } = deps;
   const before = new Map<string, Before>();
@@ -528,25 +544,52 @@ async function issueBatch(deps: Deps, flags: Flags): Promise<unknown> {
       if (name === null) input.projectMilestoneId = null;
       else input.projectMilestoneId = await once(`milestone ${inProject} ${lower(name)}`, () => milestone(gql, need(inProject, `${item.id}: a project for milestone "${name}"`), name));
     }
-    if (item.duplicateOf) await once(`issue ${item.duplicateOf}`, async () => (await issue(gql, item.duplicateOf as string)).id);
+    const other = item.duplicateOf ?? item.relations?.with;
+    if (other) {
+      const otherId = await once(`issue ${other}`, async () => (await issue(gql, other)).id);
+      if (item.duplicateOf) b.pairs = (await pairOf(gql, b.id, otherId)).map(({ type, from }) => ({ type, from }));
+    }
     inputs.set(item.id, input);
     const back = isUndo ? null : undoOf(item, b);
     if (back) undo.push(back);
   }
-  if (undoFile !== undefined) deps.write?.(undoFile, `${JSON.stringify(undo, null, 1)}\n`);
+  if (undoFile !== undefined && !resumed) deps.write?.(undoFile, `${JSON.stringify(undo, null, 1)}\n`);
+  // Everything the first run meant to change is in its undo file, reached or not.
+  // One that is not there was changed by a person since: it is named and left alone.
+  const strangers = new Set(resumed ? undo.filter((u) => !resumed.has(u.id)).map((u) => u.id) : []);
 
   // One fault does not stop the rest: each failure is named, and a rerun picks up only those.
   const failed: { id: string; error: string }[] = [];
   let changed = 0;
+  let repaired = 0;
   for (const item of items) {
     const b = before.get(item.id) as Before;
     const input = inputs.get(item.id) as Record<string, unknown>;
     const alreadyDuplicate = !!item.duplicateOf && lower(b.state.name) === 'duplicate';
-    if (!Object.keys(input).length && !(item.duplicateOf && !alreadyDuplicate) && !item.unrelate?.length) continue;
+    const say = async () => {
+      if (item.comment?.trim()) await gql('mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId: b.id, body: item.comment } });
+    };
+    const asAsked = !Object.keys(input).length && !(item.duplicateOf && !alreadyDuplicate) && !item.relations;
     try {
-      if (item.unrelate?.length) {
-        for (const id of await relationIds(gql, { id: b.id, identifier: b.identifier } as Issue, { unrelate: item.unrelate })) {
-          await gql('mutation($id: String!) { issueRelationDelete(id: $id) { success } }', { id });
+      if (strangers.has(item.id)) throw new Error('changed since the first run, so its undo file could not put it back; left alone');
+      if (asAsked) {
+        // The first run moved it. If its comment never landed, the move has no record.
+        if (!resumed?.has(item.id) || !item.comment?.trim()) continue;
+        const data = await gql('query($id: String!) { issue(id: $id) { comments(first: 250) { nodes { body } } } }', { id: b.id });
+        const said = nodes(data.issue as Record<string, unknown>, 'comments') as unknown as { body: string }[];
+        if (said.some((c) => c.body.trim() === item.comment?.trim())) continue;
+        await say();
+        repaired += 1;
+        continue;
+      }
+      if (item.relations) {
+        const { with: other, are } = item.relations;
+        const otherId = cache.get(`issue ${other}`) as string;
+        const now = await pairOf(gql, b.id, otherId);
+        const same = (x: Pair, y: Pair) => x.type === y.type && x.from === y.from;
+        for (const r of now.filter((n) => !are.some((w) => same(w, n)))) await gql('mutation($id: String!) { issueRelationDelete(id: $id) { success } }', { id: r.id });
+        for (const w of are.filter((x) => !now.some((n) => same(x, n)))) {
+          await relate(gql, b.id, [(self) => (w.from === 'self' ? { type: w.type, issueId: self, relatedIssueId: otherId } : { type: w.type, issueId: otherId, relatedIssueId: self }) as Relation]);
         }
       }
       if (item.duplicateOf && !alreadyDuplicate) {
@@ -556,15 +599,13 @@ async function issueBatch(deps: Deps, flags: Flags): Promise<unknown> {
       if (Object.keys(input).length) {
         await gql('mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }', { id: b.id, input });
       }
+      await say();
       changed += 1;
-      if (item.comment?.trim()) {
-        await gql('mutation($input: CommentCreateInput!) { commentCreate(input: $input) { success } }', { input: { issueId: b.id, body: item.comment } });
-      }
     } catch (error) {
       failed.push({ id: item.id, error: error instanceof Error ? error.message : String(error) });
     }
   }
-  return { changed, unchanged: items.length - changed - failed.length, failed, ...(undoFile === undefined ? {} : { undo: undoFile }) };
+  return { changed, unchanged: items.length - changed - repaired - failed.length, ...(repaired ? { commentsRepaired: repaired } : {}), failed, ...(undoFile === undefined ? {} : { undo: undoFile }) };
 }
 
 const COLOR = /^#[0-9a-f]{6}$/i;
