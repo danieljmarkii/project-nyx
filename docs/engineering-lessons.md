@@ -799,3 +799,46 @@ Each paragraph below stood in `.claude/skills/backlog-groomer/SKILL.md` and is k
 **The tool list: why `create_attachment` is not on it.** As it stood in the skill:
 
 > **`create_attachment` is not one of them:** an attachment is a commitment that merging a PR finishes an issue (CLAUDE.md § Git Workflow), it is clause 1's evidence, and a pass that mints its own evidence is measuring itself.
+
+**Step 6: titles are not sufficient.** As it stood in the skill (moved 2026-12-23, CUL-3346):
+
+> **You must read each candidate's description. Titles are not sufficient, and this is measured, not cautionary.** On 2026-09-07, 21 candidates were judged from their titles and then verified against their bodies: **10 of 21 failed** — and every disqualifier was invisible from the title. The recurring shapes:
+>
+> - a **PM call embedded in the body** ("the product call inside it…", "needs one small call, which is why this isn't mechanical") — CUL-820, CUL-765, CUL-770;
+> - an **options menu instead of a fix** ("Options, none obviously right", "not a recommendation, a menu") — CUL-830, CUL-700;
+> - **scope the title hides** — CUL-743 reads as one timeout and touches twelve queues, naming its own "single highest-risk detail";
+> - **explicitly parked** — CUL-702 blocks only an Android build we do not ship.
+>
+> A good positive signal is a body that names the fix shape *and* a precedent already in the tree ("the `pending` sibling of `escalationSurvivesFailure`", "as shipped for the sibling in #806"). Those are the ones that really are one session.
+
+**Step 6: the strip is the write.** As it stood in the skill (moved 2026-12-23, CUL-3346):
+
+> **The strip is the write.** `--remove-label` **`Quick Win` or `Waiting on PM`** — that is the whole set, not an example of one — from every issue whose state category is `completed`, `canceled` or `duplicate` (Linear gives `Duplicate` its own category, so a pass that checks only the first two misses it). Never `Area: *`, never `Legacy`, never any other label: those describe what an issue *is* and stay true after it closes, while these two describe what someone should *do next* and cannot. `Propose close` is not in the set either: it stays on a pruned issue on purpose, because step 14 counts how an issue left by it. The state category is the artifact and nothing is judged, which is what makes this the one label edit an unattended pass may make. Before reporting the count, read what the boundary section says it is worth: it is board accuracy, not a drain.
+
+**Step 9: a project is not part of the contract.** As it stood in the skill (moved 2026-12-23, CUL-3346):
+
+> **A project is NOT part of the contract** (PM, 2026-09-26, CUL-1284). An issue joins a live project only when it extends that project's work; a standalone issue takes no project, and that is correct, not a gap. Requiring one is what turned Legacy Backlog into a dumping ground: 153 issues filed natively after the cutover landed there because it was the only "neutral" home. The `Area: *` label is what keeps a project-less issue findable, so that is the field to enforce.
+
+**Step 14: the proposals made before the rule.** As it stood in the skill (moved 2026-12-23, CUL-3346):
+
+> **Proposals made before this rule** (the 51 labelled from 2026-09-24 onward, whose reason sits in the newest comment) did not carry a cancel date when they were made. Their clock starts at the first pass that runs under this step: that pass posts one dated comment on each in the shape above (the reason copied from the old comment) and lists them all under *Prune* with their cancel date. Nobody's issue is cancelled on a clock they were never shown.
+
+**Step 2: the open PR queue.** As it stood in the skill (moved 2026-12-23, CUL-3346):
+
+> and this repo has a deep open-PR queue (30 as of 2026-09-06, oldest from July)
+
+**Step 16: why an older line is never written.** As it stood in the skill (moved 2026-12-23, CUL-3346):
+
+> **Neither the identifier nor the shape of the line settles the direction, so the write waits on the contract.** Even the strictest shape fails: CUL-1542's line is the bare `CUL-1531.`, and its own TL;DR says it *waits on* CUL-1531. The cause is the contract itself: until 2026-10, CLAUDE.md defined **Blocks:** as "the milestone, phase, or condition that should trigger this", the blocked-by direction, and issues were written both ways. So:
+
+**Hard rules: what the cancel rule replaced.** As it stood in the skill (moved 2026-12-23, CUL-3346):
+
+> Superseded the 2026-08 rule "never cancel an item just to clear the board" (PM, 2026-10-02, CUL-1448): pruning is now a step, and the veto window is its safety net.
+
+**Step 15: why the count leads.** As it stood in the skill (moved 2026-12-23, CUL-3346):
+
+> A pass that closes 20 while 60 arrive has not shrunk anything, and the count is what keeps a long *Applied* list from reading as progress.
+
+### P-22 · A reaction round republishes as one proposal, full text (2026-09-09; moved out of `.claude/rules/docs.md` 2026-12-23, CUL-3346)
+
+**A reaction round republishes as ONE proposal (2026-09-09, PM directive).** When the PM has reacted to a side-by-side round, the next round is not a second side-by-side: the retired directions **leave the page** (git keeps them; the page names the commit), every alternative that is still a real decision sits in a **labelled box** (*option, drawn for the decision, not the current proposal*) beside the frame it competes with, every current frame carries a *current* tag, and a **ledger at the top maps each reaction to what it ruled and what moved on the page** (a reaction that was a clarification, not a change, says so in the ledger rather than silently). First instance: `culprit-daily-look-mockups.html` round 2 (CUL-840).

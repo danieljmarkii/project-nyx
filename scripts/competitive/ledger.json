@@ -1,0 +1,10 @@
+[
+  {"id": "CR-8", "run": "2026-12-23", "kind": "Our own app", "title": "Keep a warning up while the pet is still unwell", "ruling": "open", "ruled": null, "outcome": "none", "issue": "CUL-3349"},
+  {"id": "CR-1", "run": "2026-12-23", "kind": "Adjacent", "title": "Ask one good question, when the answer exists", "ruling": "open", "ruled": null, "outcome": "none"},
+  {"id": "CR-2", "run": "2026-12-23", "kind": "Quick win", "title": "Repair the visit summary, then test it on three real visits", "ruling": "open", "ruled": null, "outcome": "none", "issue": "CUL-1783"},
+  {"id": "CR-3", "run": "2026-12-23", "kind": "Quick win", "title": "Send the family the list of foods the pet can eat", "ruling": "open", "ruled": null, "outcome": "none", "issue": "CUL-1293"},
+  {"id": "CR-4", "run": "2026-12-23", "kind": "Adjacent", "title": "Keep the vet's \"call us if\" line awake", "ruling": "open", "ruled": null, "outcome": "none"},
+  {"id": "CR-5", "run": "2026-12-23", "kind": "AI", "title": "Turn messy notes into draft entries", "ruling": "open", "ruled": null, "outcome": "none", "issue": "CUL-2162"},
+  {"id": "CR-6", "run": "2026-12-23", "kind": "AI", "title": "Interview the owner before the visit", "ruling": "open", "ruled": null, "outcome": "none"},
+  {"id": "CR-7", "run": "2026-12-23", "kind": "Quick win", "title": "Tell people they can correct the AI", "ruling": "open", "ruled": null, "outcome": "none"}
+]
