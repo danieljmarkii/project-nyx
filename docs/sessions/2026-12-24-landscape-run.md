@@ -29,7 +29,7 @@ The run proposed these, tested them on our own log, and dropped them.
 - **A weekly eating question.** Replayed on our own record, it missed a bad day that a question at the moment of "Didn't eat" catches. The second call carries that one instead.
 - **A second photo of an unclear vomit.** Of 23 reads that came back unsure, only 7 had a photo at all, so a better photo would rarely help.
 
-## Five things December 23 had wrong
+## Six things December 23 had wrong
 
 Corrected in that brief as a dated §V with a pointer at each line.
 
@@ -38,6 +38,7 @@ Corrected in that brief as a dated §V with a pointer at each line.
 3. "Medicine log: have it" is true for daily medicines only.
 4. "Works offline" is true only while the app is still open.
 5. The stronger vomit check is 3 PRs, not 1, because its switch also carries the stool rule above.
+6. "On 8 of the last 7 days" was called louder, never quieter. In one narrow case it softens the ask by a step, for about a day, and the clock is only part of the cause. An older comment on [CUL-336](https://linear.app/projectnyx/issue/CUL-336) prompted the rerun: its own example was fixed on November 2, and the rerun found the case that is left.
 
 ## What was built
 
@@ -52,7 +53,7 @@ Seven agents: five researchers, one coder for the listings, one skeptic. The ske
 
 The lead then rechecked by hand every number about our own app, and reread each issue a call rules on. That changed all three calls: the first rules on four things, not three; the second is one question on "Didn't eat" and reaches owners only after the stronger vomit check and the weight warning; the third changes an August rule and a line in Settings, and it names where Dr. Chen disagrees.
 
-Three fresh readers then read the pull request, the message to the PM, and its facts. All three failed the first draft. The fact check alone listed 26 corrections, and the lead opened the source of each one before changing a word. The largest is the stool rule above. Comments of this session's own were wrong in Linear and are corrected there: [CUL-1902](https://linear.app/projectnyx/issue/CUL-1902), [CUL-1414](https://linear.app/projectnyx/issue/CUL-1414), [CUL-1753](https://linear.app/projectnyx/issue/CUL-1753) and [CUL-3350](https://linear.app/projectnyx/issue/CUL-3350).
+Three fresh readers then read the pull request, the message to the PM, and its facts. All three failed the first draft. The fact check alone listed 26 corrections, and the lead opened the source of each one before changing a word. The largest is the stool rule above. Comments of this session's own were wrong in Linear and are corrected there: [CUL-1902](https://linear.app/projectnyx/issue/CUL-1902), [CUL-1414](https://linear.app/projectnyx/issue/CUL-1414), [CUL-1753](https://linear.app/projectnyx/issue/CUL-1753), [CUL-3350](https://linear.app/projectnyx/issue/CUL-3350) and [CUL-336](https://linear.app/projectnyx/issue/CUL-336).
 
 The page was read at desktop and phone width with every fold open and closed. No rival app was used. Nothing was tried on a phone.
 

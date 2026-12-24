@@ -292,9 +292,9 @@
   {
    "verdict": "It is broken",
    "what": "None of the nine faults the last run found is fixed yet.",
-   "proof": "One day passed and nothing has merged. Six are in your first call. Loose stool, itching or half eaten meals that carry on go quiet. Low energy every day never gets a mention. A meal logged in two taps can never bring a warning, and nothing says so. Ten vomits in nine hours says \"soon\", and a vomit with no photo waits to be opened. The other three are a count that can read \"8 of the last 7 days\", the welcome page's \"Vomiting is down 60%\", and a store line that says each pet keeps its own foods.",
+   "proof": "One day passed and nothing has merged. Six are in your first call. Loose stool, itching or half eaten meals that carry on go quiet. Low energy every day never gets a mention. A meal logged in two taps can never bring a warning, and nothing says so. Ten vomits in nine hours says \"soon\", and a vomit with no photo waits to be opened. The other three are a count that can read \"8 of the last 7 days\" and in one narrow case softens the ask by a step, the welcome page's \"Vomiting is down 60%\", and a store line that says each pet keeps its own foods.",
    "where": "docs/culprit-competitive-landscape-2026-12-23.md",
-   "next": "The other three are filed, as CUL-336, CUL-1686 and CUL-560, and none needs a ruling."
+   "next": "The other three are filed, as CUL-336, CUL-1686 and CUL-560. The count needs nothing from you. The two lines of wording need a yes."
   },
   {
    "verdict": "It is broken",
