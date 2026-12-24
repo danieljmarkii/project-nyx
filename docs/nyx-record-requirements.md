@@ -1,9 +1,10 @@
 # Record: Patterns and History on one page. Requirements
 
-**Version:** 1.0 | **Last Updated:** 2026-12-22
+**Version:** 1.1 | **Last Updated:** 2026-12-23
 **Project:** Linear, *Record: Patterns and History on one page* (alias *Record*). Discovery: [CUL-3316](https://linear.app/projectnyx/issue/CUL-3316).
 **Design authority:** `docs/culprit-record-mockups.html`, round 3, **build ready**, viewed at https://claude.ai/artifact/Pqca7RHtvcEp98JKUWUszr. The repo file wins on divergence. The options the PM did not take are in git (round 1 at `973cf3fe0`).
-**Read with:** `docs/nyx-history-v2-requirements.md` (the list, the row, the filters and every quiet state carry over unless §3 says otherwise), `docs/nyx-chart-standard.md`, `docs/nyx-daily-look-requirements.md` §8.
+**The Weight view** is drawn in `docs/culprit-weight-mockups.html`, round 1, which wins over round 3 for that view alone.
+**Read with:** `docs/nyx-weight-log-requirements.md` (how a weight is logged, and who builds which part of the Weight view), `docs/nyx-history-v2-requirements.md` (the list, the row, the filters and every quiet state carry over unless §3 says otherwise), `docs/nyx-chart-standard.md`, `docs/nyx-daily-look-requirements.md` §8.
 
 ---
 
@@ -20,6 +21,8 @@
 | **R-5** | **The icons, the slider, entries that open, Earlier and Later, and notes in rows** stay as drawn. | 2026-12-22. "LOVE" on each. |
 | **R-6** | **AI may read the notes on entries.** | 2026-12-22. "Yes absolutely". |
 | **R-7** | **The written summary comes back, as a trial that can be killed.** | 2026-12-22. "attempt to bring it back and see if it's valuable. If we build it and it's not valuable then we can kill it". |
+| **R-8** | **Weight always has an icon,** even before the first weigh in. | 2026-12-23. "I think we always show it". |
+| **R-9** | **Weight lives here and leaves the profile** on the day Record opens for that account. | 2026-12-23. "let's go w/ your recommendation". |
 
 ### 0.2 What these unseat
 
@@ -28,6 +31,7 @@
 | CUL-1071 (2026-10-05): nothing on Patterns calls a model | R-7. The guardrails recorded with it still bind (§6). |
 | Dashboard spec §8: Patterns is not a tab | R-1. |
 | History spec §3.4, the week strip | Replaced by the chart. |
+| Profile round P2 (CUL-1989): weight is said once, in the profile's card | R-9. It is said once, here. |
 | History spec §3.11 and H-9, Noticed links out to Patterns | Noticed is a view here. It still prints no count of looks. |
 
 ### 0.3 Open, and the PM's
@@ -53,6 +57,7 @@ All three are on [CUL-3323](https://linear.app/projectnyx/issue/CUL-3323). Each 
 | **T-7** | **Food changes are not chapter breaks in v1.** They are not recorded as events, so finding one is a guess. | Data Scientist. |
 | **T-8** | **Noticed keeps its promise:** no AI on this page reads a look or a look's note. | Trust & Safety. |
 | **T-9** | **No green, no arrow, no "better" anywhere.** A falling count is a number and its window. This closes CUL-805 for this page. | Dr. Chen. |
+| **T-10** | **In the Weight view the chapter breaks step aside,** so the weigh ins sit together. They are about food and symptoms. | Designer. Not taken: breaks between three rows. |
 
 ---
 
@@ -77,7 +82,7 @@ The tab says **Record**, wears the thread icon, and answers a tap with the shipp
 
 ### 2.1 View icons
 
-*All* first; then each earned symptom (T-5); then *Noticed*, *Weight*, *Eating*, *Medicine*, each only once it has an entry. A single row that scrolls sideways, the last visible icon cut so the scroll is plain. One radio group for VoiceOver. At the largest text sizes the row becomes one button naming the view, which opens a sheet of the same list.
+*All* first; then each earned symptom (T-5); then *Noticed*, *Weight*, *Eating*, *Medicine*, each only once it has an entry. **Weight is the exception: it is always there** (R-8), drawn as a small dashed ring until the first weigh in. With nothing logged at all the row is *All* and *Weight*. A single row that scrolls sideways, the last visible icon cut so the scroll is plain. One radio group for VoiceOver. At the largest text sizes the row becomes one button naming the view, which opens a sheet of the same list.
 
 Coughs and sneezes share one view, as they do today. Choosing a view filters the chart, the count line, the cards and the list together. A pet switch returns to *All*.
 
@@ -87,7 +92,7 @@ Coughs and sneezes share one view, as they do today. Choosing a view filters the
 - **A symptom:** one dot per entry, stacked by week.
 - ***All*:** the first symptom as stacked dots; each further one as a labelled lane, one dot per week, larger for more; meals and treats as bars below.
 - ***Noticed*:** one line per word marked, one dot per day marked, and a line of ticks for notes. **No number is printed** and a blank day is never called missed.
-- ***Weight*:** each weigh in at its date with its value, joined by a straight line. ***Eating*:** meals and treats by week. ***Medicine*:** one line per medicine, one tick per dose.
+- ***Weight*:** each weigh in at its date with its value **beside the dot**, never across it where the marker would cover it, joined by a straight line. One weigh in is a dot and no line. **A weight typed at setup is never a dot.** ***Eating*:** meals and treats by week. ***Medicine*:** one line per medicine, one tick per dose.
 - **Vet visits** are a hairline with a square cap. **Chapters** are a band under the chart; the one under the marker is solid.
 - **A week with nothing logged at all is hatched,** in every view, so it can't pass for a quiet one.
 - **Caption:** the chapter's name, then the week's count and dates (*6 vomits · Oct 18 to 24*). It says *no vomits logged*, never *no vomits*.
@@ -110,6 +115,7 @@ History spec §3.2 carries over whole, with one line added for a symptom view wh
 
 - The two windows are the same length. When the record doesn't reach back far enough, only the first is said.
 - *N days with nothing logged* is said whenever it is true, in every view but Noticed.
+- *Weight*, with one weigh in: *One weigh-in is a number. The next one draws a line.*
 - Doses say *logged*, and how many were not recorded as given in full. Meals and treats are counted apart.
 - A free fed bowl is named once: *Always available: …*. During a trial, the door to off diet foods sits here.
 
@@ -121,6 +127,7 @@ History spec §3.2 carries over whole, with one line added for a symptom view wh
 | Eating | **Most logged foods** since the last visit. **Not finished:** refused, picked at, some left. *A meal with no mark isn't counted as finished.* |
 | Medicine | **Last given**, one line per medicine. |
 | Trial running | The shipped *Trial so far* card on *All* and *Eating*. |
+| Weight | None. The chart and the list say it. |
 
 A card with nothing to show is absent. Each card opens the deep screen that exists today (`app/insights/timing.tsx`, `trial.tsx`, `[metric].tsx`); those screens are unchanged.
 
@@ -129,7 +136,8 @@ A card with nothing to show is absent. Each card opens the deep screen that exis
 ## 3. The entries
 
 - **The row, the runs, the gap lines, the duplicates rule, the time words and the photo rule** are History's (spec §3.5, §3.6), through the one shared row. A refused or unfinished meal never folds away.
-- **Chapter breaks** sit between days: the dates, the plain name (*Before the trial*, *Since the last visit*), and counts. AI may supply a better name (§6.4).
+- **Chapter breaks** sit between days: the dates, the plain name (*Before the trial*, *Since the last visit*), and counts. AI may supply a better name (§6.4). The Weight view has none (T-10).
+- **In the Weight view each row says how far it is from the weigh in before,** in pounds to one decimal: *0.1 lb less than on Sep 16*, *0.2 lb more than on Jun 15*, *Same as on Sep 16*. The first says nothing. No percent, no arrow, no colour. These rows are the list of past weights; there is no other screen for it.
 - **Notes** show as one quoted line, cut at a word (CUL-1172), once the note box says where a note goes (§5).
 - **Search** covers foods, medicines, symptoms and notes; matches draw on the chart. The type sheet's other filters (*Photographed*, *With a note*, *With a video or link*, one course) and the window sheet stay, opened from search.
 - **An entry opens** `app/event/[id].tsx`, which gains two things:
@@ -201,7 +209,9 @@ After the PM has had it for two weeks, one short look back:
 
 Drawn in the mock: nothing logged yet; day five; loading; couldn't load; no connection; a running trial with a bowl; no symptoms; longer than nine months; two pets; 320pt; the largest text; before yes to AI.
 
-- **Nothing logged yet:** no chart, no icons. *Nothing logged yet* and what the page will do.
+- **Nothing logged yet:** no chart, and the icon row holds only *All* and *Weight* (R-8). *Nothing logged yet* and what the page will do.
+- **Weight, no weigh ins yet:** *No weigh-ins yet. Log one and Juniper's line starts here. The same scale each time works best.* and a **Log a weight** button, which opens the weight sheet.
+- **Weight, only one typed at setup:** the number, *From Juniper's profile*, and *Typed when you set Juniper up. It isn't a weigh-in, so it stays off the chart. Log one and the line starts here.* with the same button. It goes at the first weigh in.
 - **Under two weeks:** the chart draws at its true width, starting where the record starts.
 - **No connection:** everything but the AI and the warning comes from the phone. The last warning and the last summary read stay together, the summary stamped with its date; with no warning read, neither shows (§4).
 - **Couldn't load:** *Couldn't load the record* and *Try again*. Never an empty list.
@@ -225,7 +235,7 @@ Drawn in the mock: nothing logged yet; day five; loading; couldn't load; no conn
 
 **The page**
 1. The chart, the caption, the count line, the day headers and the list agree for every view, on one fixture record (pure).
-2. An icon appears at the third entry or at one within 14 days, and the order never changes when counts do (pure).
+2. An icon appears at the third entry or at one within 14 days, and the order never changes when counts do. Weight's is there with no weigh in at all (pure).
 3. A week with nothing logged is hatched in every view; a week with something logged never is (pure + component).
 4. Dragging lands the list on the day; scrolling moves the marker; back from an entry restores view, day and position (component).
 5. The count line's two windows are equal length, and the second is absent when the record is too short (pure).
@@ -253,6 +263,11 @@ Drawn in the mock: nothing logged yet; day five; loading; couldn't load; no conn
 21. With `record_ai` off the page has no trace of it and makes no call (differential).
 22. Another account can read or write no row; deleting the pet, the account or the yes leaves none (`rls-privacy-reviewer`).
 
+**Weight**
+23. The profile's weight card, `/weight-history` and the `weight` focus are deleted with the old screens, and nothing links to them (PR-13, after PR-12b takes the card off the profile where `record` is on; until then they stand wherever `record` is off).
+
+The rest of the Weight view is held by `docs/nyx-weight-log-requirements.md` §7, criteria 12 to 16, and built here: PR-04c (the view) and PR-12b (the profile).
+
 ---
 
 ## 10. Out of scope
@@ -261,4 +276,5 @@ Care as a tab; Home; asking questions of the record; household sharing; changing
 
 ## 11. Version history
 
+- **1.1** (2026-12-23): the Weight view, from the PM's picks on CUL-3348. R-8, R-9, T-10; §2.1, §2.2, §2.4, §2.5, §3, §7, §9.
 - **1.0** (2026-12-22): first cut, from round 3.
