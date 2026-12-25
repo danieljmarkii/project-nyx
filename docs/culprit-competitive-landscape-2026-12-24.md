@@ -37,10 +37,10 @@
 - **After:** Forecast: 5 PRs, one of them a database change. A first mock has waited for you since October 10 ([CUL-1756](https://linear.app/projectnyx/issue/CUL-1756)). A "No" for a cat counts toward "call your vet today", "A little" counts toward the three day rule, and no answer quiets a warning. The meal card stops asking after every meal, as you ruled on October 9, and an owner can still open a meal and add it. It changes our September rule that eating is recorded only on a meal. Owners get it once the stronger vomit check and the weight warning are on for everyone. One repair comes first: today a "No" gets a quieter screen than a "Not sure".
 
 **Do we build medicine reminders now, and whose phone rings?**
-- **Deciding:** How we close our widest gap. 61 of 107 trackers remind owners about medicine or other care. Ours reminds them about vet visits.
-- **Recommended:** Yes, for one person per medicine, off until they turn it on. Forecast: 3 PRs, on the scheduler we already run. Only one phone rings, so nobody gives a dose twice.
+- **Deciding:** Whether we close one of our biggest gaps. 61 of 107 trackers remind owners about medicine or other care, and at least 40 of those name medicine. Ours reminds them about vet visits.
+- **Recommended:** Yes, for one person per medicine, off until they turn it on. Forecast: 3 PRs, built the way our vet visit reminders are. Only one phone rings, so nobody gives a dose twice.
 - Yes, on any phone in the home that turns it on. Forecast: 4 PRs, the design in October's mock. It says to check the app first when two people give it, but two phones can still ring for one dose.
-- Not now. 29 reviews complain of reminders that misfire, and an owner may lean on one that never rings.
+- Not now. 29 reviews complain of reminders that misfire, 7 of them about trackers owners keep themselves. And an owner may lean on one that never rings.
 - **After:** Our August rule kept medicine reminders out until they had a safety design of their own. October's mock drafts one, still waits for your ruling, and says two phones ringing for one dose must be settled first. One person per medicine settles it for now. This would go ahead of the other medicine rulings still waiting for you there. It gives the planned time and never says "give it", "missed" or "late", and it stops at the last planned dose. With the first option, a medicine someone else gives too has no reminder yet. The reminder names the pet, as a vet visit reminder already does, and its switch stays on one phone. Both go past August rules: a pet's name only when the owner asks for it, and settings that follow the login. Yes also changes our promise in Settings that the lock screen never shows what's in the record. One disagreement is yours. Dr. Chen would name the medicine there, because two bottles due at 8 get mixed up. I would start with the name off, with a switch for it, and show a count when two are due, which is Dr. Chen's second choice. Either goes past an August rule: no names and no counts on the lock screen.
 
 ### CR-9: Say which trial food nobody has read
@@ -297,7 +297,7 @@ Less common overall, but high among the newest or the most rated:
 |---|---|---|---|
 | Medicine and care reminders | Praised in 135 of 2,034 reviews, and in 69 of the 612 about trackers owners keep themselves. 29 complain of reminders that misfire. | Vet visits only. The brief has waited since October 13. | Your third call, above. [CUL-1902](https://linear.app/projectnyx/issue/CUL-1902) |
 | Medicine log | 6 of 493 reviews at six trackers name a monthly medicine. | One to four times a day, or as needed. A monthly tablet given on time ends up reading "3% given". | Card CR-10. |
-| Shared with family or sitter | Praised in 87 of the 612, but 67 of those come from two apps sold on sharing. Elsewhere it is 20 of 354. | Not built. The spec is written, and ten briefs wait for you. | Rule that round. Partners first and no roles: of 78 reviews we could read, 1 mentions roles. [CUL-1935](https://linear.app/projectnyx/issue/CUL-1935) |
+| Shared with family or sitter | Praised in 87 of the 612, but 67 of those come from two apps sold on sharing. Elsewhere it is 20 of 354. | Not built. A spec is drafted, and nine of its ten briefs wait for you. | Rule that round. Partners first and no roles: none of the 78 reviews we could read asks for them. [CUL-1935](https://linear.app/projectnyx/issue/CUL-1935) |
 | Data export | 33 of 2,034 lost their data. 13 could not get the record out. | Ruled on December 11. None of its 15 PRs has started. | Start it. The first two need nothing from you. [CUL-3143](https://linear.app/projectnyx/issue/CUL-3143) |
 | Vaccine records | Named in 25 of 407 reviews at DogLog, DogCat and DogNote, 22 of them at DogCat. | The app can hold the certificate but not the date. | Still your call from the last run. My pick is in, as one date on the file, after reminders. |
 | Works offline or with no account | Few bring it up. Two want a tracker that works offline, and three one star DogLog reviews left over having to log in. | Ours logs offline while it is still open. Opened fresh with no signal, it never reaches a place to log. | Make it true, or change the sentence in our terms. [CUL-303](https://linear.app/projectnyx/issue/CUL-303) |
@@ -346,7 +346,7 @@ Of 172 listings compared with 2026-12-23: 4 shipped a new version, 1 rewrote the
 
 ## How sure we are
 
-A skeptic attacked 25 claims: 8 held, 16 had to be narrowed and 1 broke. What broke is not on this page. What was narrowed appears here in its corrected words.
+A skeptic attacked 26 claims: 8 held, 16 had to be narrowed and 2 broke. What broke is not on this page. What was narrowed appears here in its corrected words.
 
 - **Four things the last run had wrong.** It counted 1,138 AI sentences on Home, which were rebuilds of the page. It counted 138 vomit photos read, and 16 of those entries had no photo. It marked our medicine log and working offline as things we have, and we have half of each.
 - **Two ideas were tested and dropped.** A weekly question about eating, and a second photo for an unclear vomit. Both failed on our own log, so neither is a card.
@@ -374,6 +374,7 @@ A skeptic attacked 25 claims: 8 held, 16 had to be narrowed and 1 broke. What br
 | Owners want a reminder and the entry it is about to be one tap. | narrowed | Four reviews say so, all at DogNote, none since March 2025. |
 | Many trackers state an AI chat, a wellness score or expenses, and almost no owner asks for them. | narrowed | One 11pets owner does want to track appetite and energy. |
 | Nobody wants an app that keeps everything on the phone with no account. | broken | Three one star DogLog reviews left over the login, and two owners ask for a tracker that works offline. |
+| Reminders are our widest gap. | broken | Found on December 25. 61 of 107 counts every kind of care reminder, and at least 40 of those listings name medicine. Sharing is at 49 of 107, and we have none of it. |
 | No pet app shows when the record was last saved. | narrowed | Uchinoko Kiroku shows the time of its last sync. None found says how many entries are saved. |
 | Visible, Oura, Huckleberry and Apple Health brought nothing new. | narrowed | Apple Health was not checked, and the window is one day. |
 | After two weeks with no ratings, no eating warning can fire. | narrowed | Only a slow drop goes unseen. A refused meal still brings the card. |

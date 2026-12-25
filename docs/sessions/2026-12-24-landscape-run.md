@@ -10,6 +10,8 @@
 
 `/landscape`, with nothing typed after it. So the run picked its own aim: the twenty closest rivals, and three owner problems from `docs/owner-voice.md`.
 
+On December 25, after the message with the calls: two shells of projects in Linear to come back to later, for medication reminders and for sharing with family or a sitter, with the competitive research on each and a link both ways to [CUL-3363](https://linear.app/projectnyx/issue/CUL-3363). The three calls were not ruled in that message.
+
 ## What we found
 
 - **Rivals barely moved.** Of 172 listings, four had a new version and one rewrote its text since December 23. A run the day after a run learns little about rivals, so this one's weight fell on our own app.
@@ -29,7 +31,7 @@ The run proposed these, tested them on our own log, and dropped them.
 - **A weekly eating question.** Replayed on our own record, it missed a bad day that a question at the moment of "Didn't eat" catches. The second call carries that one instead.
 - **A second photo of an unclear vomit.** Of 23 reads that came back unsure, only 7 had a photo at all, so a better photo would rarely help.
 
-## Six things December 23 had wrong
+## Seven things December 23 had wrong
 
 Corrected in that brief as a dated §V with a pointer at each line.
 
@@ -39,6 +41,24 @@ Corrected in that brief as a dated §V with a pointer at each line.
 4. "Works offline" is true only while the app is still open.
 5. The stronger vomit check is 3 PRs, not 1, because its switch also carries the stool rule above.
 6. "On 8 of the last 7 days" was called louder, never quieter. In one narrow case it softens the ask by a step, for about a day, and the clock is only part of the cause. An older comment on [CUL-336](https://linear.app/projectnyx/issue/CUL-336) prompted the rerun: its own example was fixed on November 2, and the rerun found the case that is left.
+7. "Ten rulings waiting" on sharing is nine. The price was ruled on November 29: all sharing is free, for good.
+
+## Two placeholder projects, December 25
+
+Neither existed. Every project in Linear was checked, archived and deleted ones included.
+
+- [Medication reminders](https://linear.app/projectnyx/project/medication-reminders-e316725a33a3). It starts with the third call on this run's page.
+- [Shared with family or a sitter](https://linear.app/projectnyx/project/shared-with-family-or-a-sitter-69f524b4a48b). It starts with a fresh check of October's draft, then nine open briefs on [CUL-1935](https://linear.app/projectnyx/issue/CUL-1935).
+
+Each has the research, what already exists, what to settle first, and the milestones Decide, Build and Found along the way. Status Backlog, no priority. No issue was moved into them, because a round waiting on the PM inside an unstarted project drops off the PM's queue count.
+
+Two fact checkers read both drafts against the sources, and 24 of the 91 lines they checked needed a change. The work also showed five lines on this run's own page that were wrong or missed a limit. All five are fixed there and in the brief:
+
+- Nine sharing briefs wait, not ten.
+- Reminders are not our widest gap. The 61 counts every kind of care reminder, and at least 40 of those listings name medicine. Sharing is at 49, and we have none of it.
+- 29 reviews complain of reminders that misfire, but only 7 are about trackers owners keep themselves.
+- None of the 78 sharing reviews we could read asks for roles. The page said one mentions them.
+- Medicine reminders would copy the pattern of vet visit reminders. They would not run on the same scheduler.
 
 ## What was built
 
@@ -51,7 +71,7 @@ Corrected in that brief as a dated §V with a pointer at each line.
 
 Seven agents: five researchers, one coder for the listings, one skeptic. The skeptic attacked 25 claims from the claim and the link alone: 8 held, 16 were narrowed, 1 broke and was dropped. The cards carry the narrowed words.
 
-The lead then rechecked by hand every number about our own app, and reread each issue a call rules on. That changed all three calls: the first rules on four things, not three; the second is one question on "Didn't eat" and reaches owners only after the stronger vomit check and the weight warning; the third changes an August rule and a line in Settings, and it names where Dr. Chen disagrees.
+The lead then rechecked by hand every number about our own app, and reread each issue a call rules on. That changed all three calls: the first rules on four things, not three; the second is one question on "Didn't eat" and reaches owners only after the stronger vomit check and the weight warning; the third changes four August rules and a line in Settings, and it names where Dr. Chen disagrees.
 
 Three fresh readers then read the pull request, the message to the PM, and its facts. All three failed the first draft. The fact check alone listed 26 corrections, and the lead opened the source of each one before changing a word. The largest is the stool rule above. Comments of this session's own were wrong in Linear and are corrected there: [CUL-1902](https://linear.app/projectnyx/issue/CUL-1902), [CUL-1414](https://linear.app/projectnyx/issue/CUL-1414), [CUL-1753](https://linear.app/projectnyx/issue/CUL-1753), [CUL-3350](https://linear.app/projectnyx/issue/CUL-3350) and [CUL-336](https://linear.app/projectnyx/issue/CUL-336).
 

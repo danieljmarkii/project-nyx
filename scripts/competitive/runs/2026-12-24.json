@@ -50,11 +50,11 @@
   },
   {
    "title": "Do we build medicine reminders now, and whose phone rings?",
-   "decides": "How we close our widest gap. 61 of 107 trackers remind owners about medicine or other care. Ours reminds them about vet visits.",
+   "decides": "Whether we close one of our biggest gaps. 61 of 107 trackers remind owners about medicine or other care, and at least 40 of those name medicine. Ours reminds them about vet visits.",
    "options": [
     {
      "label": "Yes, for one person per medicine, off until they turn it on.",
-     "why": "Forecast: 3 PRs, on the scheduler we already run. Only one phone rings, so nobody gives a dose twice.",
+     "why": "Forecast: 3 PRs, built the way our vet visit reminders are. Only one phone rings, so nobody gives a dose twice.",
      "pick": true
     },
     {
@@ -63,7 +63,7 @@
     },
     {
      "label": "Not now.",
-     "why": "29 reviews complain of reminders that misfire, and an owner may lean on one that never rings."
+     "why": "29 reviews complain of reminders that misfire, 7 of them about trackers owners keep themselves. And an owner may lean on one that never rings."
     }
    ],
    "after": "Our August rule kept medicine reminders out until they had a safety design of their own. October's mock drafts one, still waits for your ruling, and says two phones ringing for one dose must be settled first. One person per medicine settles it for now. This would go ahead of the other medicine rulings still waiting for you there. It gives the planned time and never says \"give it\", \"missed\" or \"late\", and it stops at the last planned dose. With the first option, a medicine someone else gives too has no reminder yet. The reminder names the pet, as a vet visit reminder already does, and its switch stays on one phone. Both go past August rules: a pet's name only when the owner asks for it, and settings that follow the login. Yes also changes our promise in Settings that the lock screen never shows what's in the record. One disagreement is yours. Dr. Chen would name the medicine there, because two bottles due at 8 get mixed up. I would start with the name off, with a switch for it, and show a count when two are due, which is Dr. Chen's second choice. Either goes past an August rule: no names and no counts on the lock screen."
@@ -200,8 +200,8 @@
   {
    "feature": "sharing",
    "owners": "Praised in 87 of the 612, but 67 of those come from two apps sold on sharing. Elsewhere it is 20 of 354.",
-   "today": "Not built. The spec is written, and ten briefs wait for you.",
-   "next": "Rule that round. Partners first and no roles: of 78 reviews we could read, 1 mentions roles.",
+   "today": "Not built. A spec is drafted, and nine of its ten briefs wait for you.",
+   "next": "Rule that round. Partners first and no roles: none of the 78 reviews we could read asks for them.",
    "link": {
     "text": "CUL-1935",
     "url": "https://linear.app/projectnyx/issue/CUL-1935"
@@ -1000,6 +1000,11 @@
    "claim": "Nobody wants an app that keeps everything on the phone with no account.",
    "verdict": "BROKEN",
    "why": "Three one star DogLog reviews left over the login, and two owners ask for a tracker that works offline."
+  },
+  {
+   "claim": "Reminders are our widest gap.",
+   "verdict": "BROKEN",
+   "why": "Found on December 25. 61 of 107 counts every kind of care reminder, and at least 40 of those listings name medicine. Sharing is at 49 of 107, and we have none of it."
   },
   {
    "claim": "No pet app shows when the record was last saved.",
