@@ -63,10 +63,11 @@ const ALLOWED: Record<string, string> = {
   'lib/widgetCapture.ts':
     'The same tap, written straight to PostgREST. Column-for-column identical to the queued ' +
     'row on purpose, so the two paths converge; that includes this confidence.',
-  'app/log.tsx':
-    'The quick-log flow. Symptom events take their confidence from the Saw-it/Found-it ' +
-    'control the owner touches (buildTimeFields), never from a literal; the literals here are ' +
-    'the meal branch, which routes through insertMeal, and its prependEvent mirror.',
+  'lib/weightLog.ts':
+    'saveWeight — prependEvent mirroring the row insertWeightCheck just wrote, moved out of ' +
+    'app/log.tsx with the save (CUL-3352). You read the scale. occurred_at is the time both ' +
+    'surfaces SHOW and let the owner change (now, the wheel, or a visit they booked and ' +
+    'tapped); a reading already at that instant moves it one second, never the claim.',
   'app/food-capture.tsx':
     'Photo capture that also logs the meal. prependEvent mirroring the row insertMeal just ' +
     'wrote, at the EXIF-seeded time the owner saw and could change on the confirm screen.',
