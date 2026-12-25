@@ -477,11 +477,13 @@ function isSameStoredWeight(a: number, b: number): boolean {
   return Math.abs(a - b) < STORED_WEIGHT_EPSILON_KG;
 }
 
-/** Undone readings count too: what one left behind is still a copy, never the owner's typing. */
-async function isOneOfTheReadings(petId: string, kg: number): Promise<boolean> {
+/** Readings undone earlier count too: what one left behind is still a copy, never the owner's
+ *  typing. The one being undone NOW does not: the weight was displaced before it existed, so
+ *  an owner who typed 4.0 and then logged 4.0 typed it. */
+async function isOneOfTheReadings(petId: string, kg: number, undoneEventId: string): Promise<boolean> {
   const row = await getDb().getFirstAsync<{ found: number }>(
-    `SELECT 1 AS found FROM weight_checks WHERE pet_id = ? AND ABS(weight_kg - ?) < ? LIMIT 1`,
-    [petId, kg, STORED_WEIGHT_EPSILON_KG],
+    `SELECT 1 AS found FROM weight_checks WHERE pet_id = ? AND event_id != ? AND ABS(weight_kg - ?) < ? LIMIT 1`,
+    [petId, undoneEventId, kg, STORED_WEIGHT_EPSILON_KG],
   );
   return row != null;
 }
@@ -574,7 +576,7 @@ export async function reconcileWeightSnapshotAfterDelete(
     // the last weigh-in, and has no other home on the phone, so it goes back as it was. One
     // that matches a reading is a copy of it, perhaps a stale one, and the record answers.
     const displacedKg = restore?.restoreToKg ?? null;
-    const typedKg = latestKg != null && displacedKg != null && !(await isOneOfTheReadings(row.pet_id, displacedKg))
+    const typedKg = latestKg != null && displacedKg != null && !(await isOneOfTheReadings(row.pet_id, displacedKg, eventId))
       ? displacedKg : null;
     const intendedSnapshotKg = typedKg ?? latestKg ?? displacedKg;
 

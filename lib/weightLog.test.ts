@@ -230,12 +230,15 @@ describe.each(['sheet', 'full screen'] as const)('Undo from the %s', (surface) =
     expect(mockServer.weight_kg).toBe(3.67);
   });
 
-  it.each([['newer', DEC_1], ['dated back', JUN_15]])('a weight typed in Edit profile since the last weigh-in comes back too: %s', async (_name, at) => {
+  it.each([
+    ['newer', 36.7, DEC_1], ['dated back', 36.7, JUN_15],
+    ['newer, the same number', 4, DEC_1], ['dated back, the same number', 4, JUN_15],
+  ])('a weight typed in Edit profile since the last weigh-in comes back too: %s', async (_name, kg, at) => {
     await save(3.67, NOV_14);
     await settle();
     usePetStore.getState().patchPetById('nyx', { weight_kg: 4 });
     mockServer.weight_kg = 4;
-    await saveAndUndo(36.7, at);
+    await saveAndUndo(kg, at);
     await settle();
     expect(profileKg()).toBe(4);
     expect(mockServer.weight_kg).toBe(4);
