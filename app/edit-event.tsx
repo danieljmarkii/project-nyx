@@ -294,8 +294,8 @@ export default function EditEventModal() {
   const loadedAdherenceRef = useRef<DoseAdherence | null>(null);
   const loadedHowGivenRef = useRef<DoseVehicle | null>(null);
 
-  // Weight value in lbs (B-197) — weight_check only; the value IS the entry, so
-  // unlike every other field here it must be present and real on save.
+  // Weight value in lbs (B-197) — weight_check only; the value IS the entry, so a
+  // changed one must be present and real on save.
   const [weightLbsStr, setWeightLbsStr] = useState('');
   // The stored kilograms behind that field (CUL-3371). The field shows them rounded to
   // 0.1 lb, so Save compares against this and never writes the rounded echo back.
