@@ -109,6 +109,17 @@ describe('EditPetModal weight on save', () => {
     expect(usePetStore.getState().activePet?.weight_kg).toBe(lbsToKg(9));
   });
 
+  it('writes a weight typed with a decimal comma in full (CUL-3370)', async () => {
+    const onClose = jest.fn();
+    render(<EditPetModal visible onClose={onClose} />);
+
+    fireEvent.changeText(screen.getByDisplayValue('8.2'), '8,9');
+    fireEvent.press(screen.getByText('Save'));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+
+    expect(sentUpdate().weight_kg).toBe(lbsToKg(8.9));
+  });
+
   it('still clears a weight the owner emptied', async () => {
     const onClose = jest.fn();
     render(<EditPetModal visible onClose={onClose} />);
@@ -180,6 +191,13 @@ describe('isEditedWeightInvalid', () => {
     ['  ', null, false],
     ['9', 3.73, false],
     ['500', 3.73, false],
+    // CUL-3370: a comma is a decimal point; unreadable text never saves, stored weight or not.
+    ['8,9', 3.73, false],
+    ['8,9', null, false],
+    ['8 9', 3.73, true],
+    ['8 9', null, true],
+    ['.', null, true],
+    ['1,250', null, true],
     // Untouched legacy value above the bound: writes nothing, so it blocks nothing.
     [kgToLbs(300), 300, false],
   ])('%p over seeded %p → %p', (str, seeded, expected) => {

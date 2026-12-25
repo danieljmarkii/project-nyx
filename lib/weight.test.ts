@@ -104,6 +104,18 @@ describe('parseWeightLbsToKg (the no-junk-in-the-trend gate)', () => {
     expect(parseWeightLbsToKg('-5')).toBeNull();
   });
 
+  // CUL-3370: 9,7 then 9,1 used to store 9 and 9, so the loss vanished.
+  it('keeps the decimals of a comma, so a loss between two weigh-ins survives', () => {
+    expect(parseWeightLbsToKg('9,7')).toBe(lbsToKg(9.7));
+    expect(parseWeightLbsToKg('9,1')).toBe(lbsToKg(9.1));
+  });
+
+  it('refuses text it cannot read in full rather than storing the part it could', () => {
+    expect(parseWeightLbsToKg('8 9')).toBeNull();
+    expect(parseWeightLbsToKg('8,9,1')).toBeNull();
+    expect(parseWeightLbsToKg('1,250')).toBeNull();
+  });
+
   it('rejects an implausibly-large value so it never wedges the sync queue', () => {
     // A fat-fingered "9999" would convert to ~4536 kg and 23514 against the
     // NUMERIC(5,2) column, sticking in the queue forever — rejected at the gate.

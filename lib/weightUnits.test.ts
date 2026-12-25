@@ -5,7 +5,7 @@
 // 0.1 lb display round trip. The sweep pins BOTH halves, so it cannot pass vacuously:
 // the round trip really does drift for most of them, and an untouched field writes
 // none of them.
-import { kgToLbs, kgToLbsNum, lbsToKg, resolveWeightFieldSave } from './weightUnits';
+import { kgToLbs, kgToLbsNum, lbsToKg, parseTypedLbs, resolveWeightFieldSave } from './weightUnits';
 
 describe('resolveWeightFieldSave', () => {
   it('leaves an untouched 3.73 kg alone, where the round trip would write 3.72', () => {
@@ -51,5 +51,49 @@ describe('resolveWeightFieldSave', () => {
     const seededKg = 5.1;
     expect(resolveWeightFieldSave(String(kgToLbsNum(seededKg)), seededKg)).toEqual({ write: false });
     expect(resolveWeightFieldSave(String(kgToLbsNum(seededKg) + 0.1), seededKg).write).toBe(true);
+  });
+});
+
+// CUL-3370. parseFloat read "8,9" as 8 and said nothing.
+describe('parseTypedLbs', () => {
+  it.each([
+    ['8.9', 8.9],
+    ['8,9', 8.9],
+    [' 8,9 ', 8.9],
+    ['12,75', 12.75],
+    ['8', 8],
+    ['8.', 8],
+    ['8,', 8],
+    [',5', 0.5],
+    ['.5', 0.5],
+    ['1.250', 1.25],
+  ])('reads %p as %p', (typed, lbs) => {
+    expect(parseTypedLbs(typed)).toBe(lbs);
+  });
+
+  it.each([
+    '', '  ', '.', ',', 'abc', '-5', '8 9', '8,9,1', '8.9.1', '1,250.5', '1.250,5',
+    '8,9 lb', '8.9kg', '1e3', '0x10', 'Infinity', '1,250', '12,500',
+  ])('refuses %p, which it cannot read in full', (typed) => {
+    expect(parseTypedLbs(typed)).toBeNull();
+  });
+
+  it('reads every tenth of a pound the same with either mark', () => {
+    for (let tenths = 1; tenths <= 5000; tenths++) {
+      const typed = (tenths / 10).toFixed(1);
+      expect(parseTypedLbs(typed.replace('.', ','))).toBe(tenths / 10);
+      expect(parseTypedLbs(typed)).toBe(tenths / 10);
+    }
+  });
+});
+
+describe('resolveWeightFieldSave with a decimal comma', () => {
+  it('writes the decimals', () => {
+    expect(resolveWeightFieldSave('8,9', 3.73)).toEqual({ write: true, weightKg: lbsToKg(8.9) });
+    expect(resolveWeightFieldSave('8,9', null)).toEqual({ write: true, weightKg: lbsToKg(8.9) });
+  });
+
+  it('treats the seeded number retyped with a comma as untouched', () => {
+    expect(resolveWeightFieldSave('8,2', 3.73)).toEqual({ write: false });
   });
 });
