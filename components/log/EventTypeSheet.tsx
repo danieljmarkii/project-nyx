@@ -279,6 +279,9 @@ export function EventTypeSheet({
   // the grid — the tests pin both, because a guard that fires on a clean sheet
   // would put a dialog between the FAB and closing it.
   function requestClose() {
+    // Mid-write (CUL-3352): "Discard this log?" would be asked over a row already landing.
+    // The beat follows in a moment, with Undo, or the failure is said and the close works.
+    if (stage === 'confirm' && draft?.saving) return;
     const copy = stage === 'confirm' && draft ? discardGuardCopy(draft) : null;
     if (!copy) { onClose(); return; }
     Alert.alert(copy.title, copy.body, [

@@ -783,6 +783,17 @@ describe('a door beside Undo', () => {
     }
   });
 
+  it('gives way to an Undo already tapped, which would otherwise be lost', async () => {
+    let answer: (v: unknown) => void = () => {};
+    mockUndoLinkCounts.mockReturnValue(new Promise((r) => { answer = r; }));
+    const { getByLabelText, getByTestId } = withDoor();
+    fireEvent.press(getByLabelText(UNDO_LABEL));
+    fireEvent.press(getByTestId('sheet-beat-door'));
+    expect(open).not.toHaveBeenCalled();
+    await act(async () => { answer({ videos: 0, links: 0 }); });
+    expect(reverseLoggedEvent).toHaveBeenCalledTimes(1);
+  });
+
   it('goes with the log when Undo takes it back', async () => {
     const { getByLabelText, queryByTestId, findByText } = withDoor();
     await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });

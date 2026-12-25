@@ -257,9 +257,17 @@ describe('the save', () => {
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
+  it('says it is saving while the write is in flight, so the sheet offers no discard', async () => {
+    mockSave.mockReturnValue(new Promise(() => {}));
+    const v = await open();
+    type(v, '8.1');
+    await logIt(v);
+    expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ saving: true }));
+  });
+
   it('reports the number and the time to the discard guard', async () => {
     const v = await open();
-    expect(onDraftChange).toHaveBeenLastCalledWith({ hasPhoto: false, hasNote: false, timeTouched: false, hasNumber: false });
+    expect(onDraftChange).toHaveBeenLastCalledWith({ hasPhoto: false, hasNote: false, timeTouched: false, hasNumber: false, saving: false });
     type(v, '8');
     expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ hasNumber: true, timeTouched: false }));
     type(v, '');

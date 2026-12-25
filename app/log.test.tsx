@@ -73,6 +73,7 @@ jest.mock('../lib/weight', () => ({
   ...jest.requireActual('../lib/weight'),
   insertWeightCheck: (...a: unknown[]) => mockInsertWeightCheck(...a),
   getLatestWeightKg: jest.fn().mockResolvedValue(null),
+  freeWeighInInstant: async (_petId: string, at: Date) => at,
   getLatestWeighing: (...a: unknown[]) => mockGetLatestWeighing(...a),
 }));
 

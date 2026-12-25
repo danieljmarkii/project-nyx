@@ -10,7 +10,7 @@
 import { useEventStore } from '../store/eventStore';
 import { usePetStore } from '../store/petStore';
 import { useRecordChangeStore } from '../store/recordChangeStore';
-import { getLatestWeightKg, insertWeightCheck, pushWeightSnapshot } from './weight';
+import { freeWeighInInstant, getLatestWeightKg, insertWeightCheck, pushWeightSnapshot } from './weight';
 
 export interface SaveWeightInput {
   /** The pet on screen at the tap. Passed, never re-read here: the surface that named the
@@ -41,7 +41,7 @@ export interface SavedWeight {
  * profile weight's server copy follows behind it (`pushWeightSnapshot`).
  */
 export async function saveWeight(input: SaveWeightInput): Promise<SavedWeight> {
-  const { petId, weightKg, occurredAt, occurredAtSource } = input;
+  const { petId, weightKg, occurredAtSource } = input;
   const notes = input.notes?.trim() || null;
   const { pets, activePet } = usePetStore.getState();
   const pet = pets.find((p) => p.id === petId) ?? (activePet?.id === petId ? activePet : null);
@@ -49,6 +49,7 @@ export async function saveWeight(input: SaveWeightInput): Promise<SavedWeight> {
   // Read BEFORE the write moves it (CUL-641).
   const previousSnapshotKg = pet.weight_kg ?? null;
 
+  const occurredAt = await freeWeighInInstant(petId, input.occurredAt);
   const result = await insertWeightCheck({ petId, weightKg, occurredAt, occurredAtSource, notes });
 
   // ── THE READING IS ON DISK FROM HERE DOWN ────────────────────────────────────

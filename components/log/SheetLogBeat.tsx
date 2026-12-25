@@ -299,6 +299,13 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
     );
   }
 
+  // The door gives way to an Undo already tapped: leaving hides the beat, and `undo()` then
+  // refuses in silence, so the weight the owner took back would stay in the record.
+  function openDoor() {
+    if (undoReading.current || gateOpen.current || useMomentStore.getState().undoing === eventId) return;
+    door?.onOpen();
+  }
+
   function releaseGate() {
     gateOpen.current = false;
     resumeDwell();
@@ -421,7 +428,7 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
           </TouchableOpacity>
           {door ? (
             <TouchableOpacity
-              onPress={door.onOpen}
+              onPress={openDoor}
               style={styles.undoBtn}
               accessibilityRole="button"
               testID="sheet-beat-door"
@@ -480,6 +487,7 @@ const styles = StyleSheet.create({
     gap: theme.space1,
   },
   doorText: {
+    textAlign: 'center',
     color: colorRoles.action.onLight,
   },
   // A quiet pill on the sheet's light ground — subordinate to the mark and the
@@ -489,6 +497,8 @@ const styles = StyleSheet.create({
   // pinning it here means the hitSlop above is reach, not rescue.
   undoBtn: {
     minHeight: 44,
+    // At the largest text the door's words wrap inside the sheet, never past it.
+    maxWidth: '100%',
     justifyContent: 'center',
     paddingHorizontal: theme.space2,
     borderRadius: 999,

@@ -35,6 +35,9 @@ export interface ConfirmDraft {
   /** A weight has been typed (the weight stage, CUL-3352). Omitted by a confirm that has
    *  no number to lose. */
   hasNumber?: boolean;
+  /** The save is being written (CUL-3352). There is nothing to discard and not yet anything
+   *  to undo, so the host waits rather than offering to lose a row that is landing. */
+  saving?: boolean;
 }
 
 export function isConfirmDirty(draft: ConfirmDraft): boolean {

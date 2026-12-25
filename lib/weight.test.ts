@@ -815,17 +815,17 @@ describe('reconcileWeightSnapshotAfterDelete (CUL-641)', () => {
     gate(56.25);
   });
 
-  it('waits a bounded time: a request that never answers holds nothing up for good', async () => {
+  it('a later save waits a bounded time for a request that never answers', async () => {
     jest.useFakeTimers();
     try {
       mockPetsEq.mockImplementationOnce(() => Object.assign(new Promise<{ error: null }>(() => {}), { eq: mockPetsEqWeight }));
       void pushWeightSnapshot('pet-hung', 56.25);
-      localReads({ latestKg: 5.62, petId: 'pet-hung' });
-      await reconcileWeightSnapshotAfterDelete('ev-1');
+      await jest.advanceTimersByTimeAsync(0);
+      void pushWeightSnapshot('pet-hung', 5.62);
       await jest.advanceTimersByTimeAsync(SNAPSHOT_WAIT_MS - 1);
-      expect(mockPetsEqWeight).not.toHaveBeenCalled();
+      expect(mockPetsUpdate).toHaveBeenCalledTimes(1);
       await jest.advanceTimersByTimeAsync(1);
-      gate(56.25);
+      expect(mockPetsUpdate).toHaveBeenLastCalledWith({ weight_kg: 5.62 });
     } finally {
       jest.useRealTimers();
     }

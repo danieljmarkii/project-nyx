@@ -48,6 +48,10 @@ interface Props {
   beat?: ReactNode;
 }
 
+// The title stops growing at twice its size, so a name still sits on one line beside the
+// close at the largest text (measured at 320pt: uncapped it pushed the close off the sheet).
+const TITLE_MAX_SCALE = 2;
+
 type PointSource = 'manual' | 'exif' | 'now';
 
 /** Typed, but nothing yet: "", "0", "0." on the way to "0.8". */
@@ -120,8 +124,8 @@ export function WeightConfirm({ petId, petName, onClose, onSaved, onDraftChange,
 
   const timeTouched = source !== 'now';
   useEffect(() => {
-    onDraftChange?.({ hasPhoto: false, hasNote: false, timeTouched, hasNumber });
-  }, [timeTouched, hasNumber, onDraftChange]);
+    onDraftChange?.({ hasPhoto: false, hasNote: false, timeTouched, hasNumber, saving: submitting });
+  }, [timeTouched, hasNumber, submitting, onDraftChange]);
 
   // Offered while the chosen day is the visit's own, and only while that day is today.
   const visitDay = visitAt ? localDateKey(visitAt) : null;
@@ -200,7 +204,7 @@ export function WeightConfirm({ petId, petName, onClose, onSaved, onDraftChange,
           <EventIcon type="weight_check" size={16} color={theme.colorTextSecondary} />
         </View>
         {/* The one place the pet is named, so a long name wraps and is never cut. */}
-        <ThemedText style={styles.title} accessibilityRole="header">{`${petName}’s weight`}</ThemedText>
+        <ThemedText style={styles.title} accessibilityRole="header" maxFontSizeMultiplier={TITLE_MAX_SCALE}>{`${petName}’s weight`}</ThemedText>
         <TouchableOpacity style={styles.close} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close">
           <X size={20} color={theme.colorTextSecondary} strokeWidth={1.75} />
         </TouchableOpacity>
@@ -356,14 +360,18 @@ const styles = StyleSheet.create({
     // The chips reach up into this gap (`FILTER_CHIP_HITSLOP`), and Change has no slop.
     gap: theme.space1,
   },
+  // At the largest text Change drops under the time whole, rather than leaving the row.
   whenRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: theme.space1,
+    columnGap: theme.space1,
   },
-  // Wraps beside Change at the largest text, so neither is ever pushed off the row.
+  // The basis is what decides when Change drops; the text then takes whatever is left.
   whenText: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: theme.space6 * 2,
     fontSize: theme.textMD,
     color: theme.colorTextPrimary,
   },
@@ -373,6 +381,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: theme.space1,
+    marginLeft: 'auto',
   },
   changeText: {
     fontSize: theme.textMD,

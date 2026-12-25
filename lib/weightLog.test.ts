@@ -136,6 +136,19 @@ describe('the save', () => {
     expect(profileKg('nyx')).toBe(4.2);
   });
 
+  // Two weights at one *At the vet*: a tie would let the first, wrong one stand.
+  it('at an instant already taken, the later entry sorts last and wins', async () => {
+    await save(4.4, NOV_14);
+    await save(3.72, NOV_14);
+    const third = await save(3.73, NOV_14);
+    await settle();
+    expect(readings().map((r) => r.kg)).toEqual([4.4, 3.72, 3.73]);
+    expect(Date.parse(third.occurredAtIso) - NOV_14.getTime()).toBe(2);
+    expect(profileKg()).toBe(3.73);
+    // Another pet's reading, or an undone one, takes no instant.
+    expect((await save(5, NOV_14, { petId: 'mochi' })).occurredAtIso).toBe(NOV_14.toISOString());
+  });
+
   it('is done once it is on the phone, however slow the network is', async () => {
     let answer: () => void = () => {};
     mockHold = new Promise((r) => { answer = r; });
@@ -199,6 +212,28 @@ describe.each(['sheet', 'full screen'] as const)('Undo from the %s', (surface) =
     await saveAndUndo(4.4, JUN_15);
     await settle();
     expect(readings().map((r) => r.kg)).toEqual([3.67]);
+    expect(profileKg()).toBe(3.67);
+    expect(mockServer.weight_kg).toBe(3.67);
+  });
+
+  it('a weight typed in Edit profile since the last weigh-in comes back too', async () => {
+    await save(3.67, NOV_14);
+    await settle();
+    usePetStore.getState().patchPetById('nyx', { weight_kg: 4 });
+    mockServer.weight_kg = 4;
+    await saveAndUndo(36.7, DEC_1);
+    await settle();
+    expect(profileKg()).toBe(4);
+    expect(mockServer.weight_kg).toBe(4);
+  });
+
+  it('a stale copy of an older reading does not: the latest reading answers', async () => {
+    await save(4.4, JUN_15);
+    await save(3.67, NOV_14);
+    await settle();
+    usePetStore.getState().patchPetById('nyx', { weight_kg: 4.4 });
+    await saveAndUndo(36.7, DEC_1);
+    await settle();
     expect(profileKg()).toBe(3.67);
     expect(mockServer.weight_kg).toBe(3.67);
   });

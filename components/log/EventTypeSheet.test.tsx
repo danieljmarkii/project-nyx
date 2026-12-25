@@ -125,6 +125,9 @@ jest.mock('./WeightConfirm', () => {
         <Text onPress={() => onDraftChange?.({ hasPhoto: false, timeTouched: false, hasNote: false, hasNumber: true })}>
           stub-type-number
         </Text>
+        <Text onPress={() => onDraftChange?.({ hasPhoto: false, timeTouched: false, hasNote: false, hasNumber: true, saving: true })}>
+          stub-saving
+        </Text>
         <Text
           onPress={() => onSaved({
             eventId: 'w1', petId, weightKg: 3.67, occurredAtIso: '2026-11-14T10:30:00.000Z', previousSnapshotKg: 4.2,
@@ -1350,6 +1353,20 @@ describe('EventTypeSheet — a weight', () => {
     expect(alert).toHaveBeenCalledTimes(2);
     expect(alert.mock.calls[0].slice(0, 2)).toEqual(['Discard this log?', 'The number won’t be saved.']);
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a close mid-write neither asks to discard a row that is landing nor leaves it unsaid', () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const onClose = jest.fn();
+    const { getByText, getByLabelText } = render(<EventTypeSheet visible initialType="weight_check" onClose={onClose} />);
+    fireEvent.press(getByText('stub-saving'));
+    fireEvent.press(getByText('stub-weight-close'));
+    fireEvent.press(getByLabelText('Close'));
+    expect(alert).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.press(getByText('stub-weight-saved'));
+    fireEvent.press(getByText('stub-weight-close'));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('saved: the calm beat names the weight and the pet, and Undo knows what it replaced', () => {
