@@ -156,14 +156,28 @@ describe('a weigh-in edit that leaves the weight alone (CUL-3371)', () => {
     expect(mockUpdatePet).toHaveBeenCalledWith({ weight_kg: 2.71 });
   });
 
-  it('a row with no weight yet still saves its note', async () => {
-    mockStoredKg = null;
-    const { getByLabelText, save } = await open();
-    fireEvent.changeText(getByLabelText('Note'), 'After breakfast');
+  it('a moved time keeps a weight that synced in while the screen was open', async () => {
+    const { getByText, getAllByText, getByTestId, save } = await open();
+    mockStoredKg = 2.5;
+    fireEvent.press(getByTestId('time-when'));
+    await act(async () => { fireEvent.press(getByText('move-the-point')); });
+    await act(async () => { fireEvent.press(getAllByText('Save')[1]); });
     await save();
-    expect(alertSpy).not.toHaveBeenCalled();
-    expect(mockUpdateEvent).toHaveBeenCalled();
-    expect(mockUpdateWeightCheck).not.toHaveBeenCalled();
+    expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 2.5]]);
+  });
+});
+
+// The event can reach this phone ahead of its weight row. Nothing typed there may be
+// dropped behind a save that reads as done.
+describe('a weigh-in whose weight is not on this phone', () => {
+  it.each(['', '8.9.1', '1,250'])('refuses %p before anything is written', async (text) => {
+    mockStoredKg = null;
+    const { save, type } = await open();
+    type(text);
+    await save();
+    expect(alertSpy).toHaveBeenCalledWith('Enter a valid weight', expect.any(String));
+    expect(mockUpdateEvent).not.toHaveBeenCalled();
+    expect(router.back).not.toHaveBeenCalled();
   });
 });
 
@@ -186,16 +200,36 @@ describe('a weigh-in edit that changes the weight', () => {
     expect(mockUpdateWeightCheck).not.toHaveBeenCalled();
   });
 
-  it('a save that fails after the weight landed can still be put back', async () => {
-    const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
-    mockPatchInToday.mockImplementationOnce(() => { throw new Error('later step failed'); });
-    const { save, type } = await open();
-    type('8');
-    await save();
-    expect(mockStoredKg).toBe(3.63);
-    type('6');
-    await save();
-    expect(mockStoredKg).toBe(2.72);
-    quiet.mockRestore();
+  describe('and the save fails part way', () => {
+    let quiet: jest.SpyInstance;
+    beforeEach(() => { quiet = jest.spyOn(console, 'error').mockImplementation(() => {}); });
+    afterEach(() => quiet.mockRestore());
+
+    it('putting the first number back restores the exact stored weight', async () => {
+      // The row took the write, then the same call threw.
+      mockUpdateWeightCheck.mockImplementationOnce(async (_id: string, kg: number) => {
+        mockStoredKg = kg;
+        throw new Error('database is locked');
+      });
+      const { save, type } = await open();
+      type('8');
+      await save();
+      expect(mockStoredKg).toBe(3.63);
+      expect(router.back).not.toHaveBeenCalled();
+      type('6');
+      await save();
+      expect(mockStoredKg).toBe(2.71);
+      expect(router.back).toHaveBeenCalled();
+    });
+
+    it('a second Save of the same number writes it again, and Today shows it', async () => {
+      mockPatchInToday.mockImplementationOnce(() => { throw new Error('later step failed'); });
+      const { save, type } = await open();
+      type('8');
+      await save();
+      await save();
+      expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 3.63], ['evt-1', 3.63]]);
+      expect(mockPatchInToday.mock.calls[1][1]).toEqual(expect.objectContaining({ weight_kg: 3.63 }));
+    });
   });
 });

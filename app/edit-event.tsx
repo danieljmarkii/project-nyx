@@ -300,6 +300,9 @@ export default function EditEventModal() {
   // The stored kilograms behind that field (CUL-3371). The field shows them rounded to
   // 0.1 lb, so Save compares against this and never writes the rounded echo back.
   const loadedWeightKgRef = useRef<number | null>(null);
+  // A changed weight was sent to the row this session. If that save then failed, the row
+  // may or may not hold it, so putting the first number back is a write, not a no-op.
+  const weightWriteTriedRef = useRef(false);
 
   // CUL-869 — the look's editable halves. `lookWords` is the selection, in the order
   // chosen (§3.1a); `lookNote` is the child's note, which is NOT `notes` above —
@@ -703,12 +706,18 @@ export default function EditEventModal() {
     // A changed weight must be real (B-197) — validate before any write so an invalid
     // entry never half-saves (time/notes without the value). An untouched one is not a
     // new claim: `weightKg` stays null and the stored reading is left as it is (CUL-3371).
+    // With no stored weight loaded there is nothing to leave alone, so the field must hold one.
     let weightKg: number | null = null;
-    if (isWeight && resolveWeightFieldSave(weightLbsStr, loadedWeightKgRef.current).write) {
-      weightKg = parseWeightLbsToKg(weightLbsStr);
-      if (weightKg == null) {
-        Alert.alert('Enter a valid weight', `Weight must be a number up to ${MAX_WEIGHT_LBS} lbs.`);
-        return;
+    if (isWeight) {
+      const loadedKg = loadedWeightKgRef.current;
+      if (loadedKg != null && !resolveWeightFieldSave(weightLbsStr, loadedKg).write) {
+        if (weightWriteTriedRef.current) weightKg = loadedKg;
+      } else {
+        weightKg = parseWeightLbsToKg(weightLbsStr);
+        if (weightKg == null) {
+          Alert.alert('Enter a valid weight', `Weight must be a number up to ${MAX_WEIGHT_LBS} lbs.`);
+          return;
+        }
       }
     }
 
@@ -940,17 +949,16 @@ export default function EditEventModal() {
       // An untouched weight is written only when this save restates the time: that can change which
       // reading is the latest, and `updateWeightCheck` is what re-points the pet's weight at
       // it. It gets the row's own kilograms, read now, so the reading keeps its exact value.
-      const kgToWrite = weightKg ?? (isWeight && write.restated ? await getWeightKgForEvent(id) : null);
+      const kgToWrite = weightKg
+        ?? (isWeight && write.restated ? (await getWeightKgForEvent(id)) ?? loadedWeightKgRef.current : null);
       if (kgToWrite != null) {
+        if (weightKg != null) weightWriteTriedRef.current = true;
         const res = await updateWeightCheck(id, kgToWrite);
         // A weight_check must have its child row; a null return means nothing was
         // written (e.g. a partial-hydration window) — fail into the catch below
         // ("Could not save") rather than claim success, matching updateMealFood/
         // updateMealIntake's zero-row throw.
         if (!res) throw new Error(`updateWeightCheck: no weight_checks row for event ${id}`);
-        // The row holds this now: if a later step fails and the owner puts the first number
-        // back, that is a change to save, not an untouched field.
-        loadedWeightKgRef.current = kgToWrite;
         // Keep the active pet's in-memory snapshot in step (screens own store
         // writes, as log.tsx does) so the profile header + next pre-fill read the
         // new value without waiting for a reload.
