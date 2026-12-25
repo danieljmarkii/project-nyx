@@ -232,7 +232,7 @@ export function WeightConfirm({ petId, petName, onClose, onSaved, onDraftChange,
           onFocus={() => setWheelMax(null)}
           caption={committed ? null : hint.line}
           captionAlert={hint.farOff}
-          style={styles.number}
+          style={[styles.number, removed && styles.numberRemoved]}
         />
 
         {/* Gone once saved: the bar's sentence holds the time, and is the receipt. */}
@@ -350,6 +350,10 @@ const styles = StyleSheet.create({
   },
   number: {
     paddingVertical: theme.space1,
+  },
+  // Undone: the number steps back with the bar, behind the beat's "Removed".
+  numberRemoved: {
+    opacity: theme.opacityDisabled,
   },
   when: {
     borderWidth: 1,
