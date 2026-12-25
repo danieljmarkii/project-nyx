@@ -8,6 +8,11 @@ import { create } from 'zustand';
 // next sync. Today's rows already reach Home through `todayEvents`; this is for the
 // rows that list never held.
 //
+// CUL-3352 — a weigh-in raises it too (`lib/weightLog.ts`). The weight sheet opens OVER the
+// profile and Patterns cards, so a save never changes their focus, the only thing they
+// re-read on: the card would go on showing the last weight under the new one's receipt. Its
+// Undo already raises it, as every reversal does.
+//
 // Deliberately NOT `useSyncStore.hydrationTick`: that tick re-reads Home, Trend and
 // History, and a removal those surfaces already settle on their own paths should not
 // wake them all. A surface opts in by subscribing.

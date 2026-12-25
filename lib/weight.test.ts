@@ -34,6 +34,7 @@ jest.mock('./sync', () => ({
 
 let mockIdCounter = 0;
 jest.mock('./utils', () => ({
+  ...jest.requireActual('./utils'),
   uuid: () => `id-${++mockIdCounter}`,
 }));
 
@@ -56,7 +57,7 @@ import {
   insertWeightCheck, getLatestWeightKg, getLatestWeighing, getWeightKgForEvent, updateWeightCheck,
   getWeightHistory, getWeightReadings, getWeightReadingCount,
   computeWeightTrend, reconcileWeightSnapshotAfterDelete,
-  describeWeightDelta, formatWeightDate, weightHint, type WeightTrend,
+  describeWeightDelta, formatWeightDate, weightHint, weightFarOffLine, weighInWhen, pushWeightSnapshot, SNAPSHOT_WAIT_MS, type WeightTrend,
 } from './weight';
 import { usePetStore, type Pet } from '../store/petStore';
 
@@ -629,22 +630,65 @@ describe('weightHint', () => {
   });
 
   it('says a setup weight is the profile’s, and never calls it a weigh-in', () => {
-    expect(weightHint({ petName: 'Nyx', last: null, profileKg: 3.67 })).toBe("From Nyx's profile: 8.1 lb");
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: 3.67 })).toBe('From Nyx’s profile: 8.1 lb');
   });
 
   it('with neither, says this is the first', () => {
-    expect(weightHint({ petName: 'Nyx', last: null, profileKg: null })).toBe("Nyx's first weigh-in");
-    expect(weightHint({ petName: 'Nyx', last: null, profileKg: undefined })).toBe("Nyx's first weigh-in");
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: null })).toBe('Nyx’s first weigh-in');
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: undefined })).toBe('Nyx’s first weigh-in');
   });
 
   it('a profile value that is not a weight is not offered as one', () => {
-    expect(weightHint({ petName: 'Nyx', last: null, profileKg: 0 })).toBe("Nyx's first weigh-in");
-    expect(weightHint({ petName: 'Nyx', last: null, profileKg: -2 })).toBe("Nyx's first weigh-in");
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: 0 })).toBe('Nyx’s first weigh-in');
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: -2 })).toBe('Nyx’s first weigh-in');
   });
 
   it('a read that has not answered says nothing, with a profile weight or without', () => {
     expect(weightHint({ petName: 'Nyx', last: undefined, profileKg: 3.67 })).toBeNull();
     expect(weightHint({ petName: 'Nyx', last: undefined, profileKg: null })).toBeNull();
+  });
+});
+
+// Weight log spec §2.2's last row and §7 criterion 8 (CUL-3352).
+describe('weightFarOffLine', () => {
+  const nov14 = new Date(new Date().getFullYear(), 10, 14, 19, 30).toISOString();
+  const eight = { weightKg: 3.67, occurredAt: nov14 }; // 8.1 lb
+  const eighty = { weightKg: 36.51, occurredAt: nov14 }; // 80.5 lb
+  const line = (typed: string, last: typeof eight | null | undefined = eight, settled = false) =>
+    weightFarOffLine({ typed, last, settled });
+
+  it('shows at 81 and at 0.8 against 8.1, in the ruled words', () => {
+    const words = 'That’s a long way from 8.1 lb on Nov 14. Check the number, or log it if it’s right.';
+    expect(line('81')).toBe(words);
+    expect(line('0.8')).toBe(words);
+    expect(line('0,8')).toBe(words);
+  });
+
+  it('never at the 8 on the way to 80.5; only once the typing rests on it', () => {
+    for (const step of ['8', '80', '80.', '80.5']) expect(line(step, eighty)).toBeNull();
+    expect(line('8', eighty, true)).toContain('80.5 lb');
+    expect(line('8.', eighty)).toBeNull();
+  });
+
+  it('is quiet between two thirds and one and a half times the last one', () => {
+    for (const near of ['5.4', '8.1', '12.1']) expect(line(near, eight, true)).toBeNull();
+    expect(line('5.3')).not.toBeNull();
+    expect(line('12.2')).not.toBeNull();
+  });
+
+  it('never invites a save the button refuses, and needs a weigh-in to compare with', () => {
+    for (const refused of ['', '0', '0.0', '801', '8..1', '8,125']) expect(line(refused, eight, true)).toBeNull();
+    expect(line('81', null, true)).toBeNull();
+    expect(weightFarOffLine({ typed: '81', last: undefined, settled: true })).toBeNull();
+  });
+});
+
+describe('weighInWhen', () => {
+  const now = new Date(2026, 10, 15, 0, 20);
+  it('names today, yesterday, then the date, on local days', () => {
+    expect(weighInWhen(new Date(2026, 10, 15, 0, 5), now)).toMatch(/^today, 12:05/);
+    expect(weighInWhen(new Date(2026, 10, 14, 23, 50), now)).toMatch(/^yesterday, 11:50/);
+    expect(weighInWhen(new Date(2025, 10, 13, 9, 0), now)).toMatch(/^Nov 13, 2025, 0?9:00/);
   });
 });
 
@@ -746,6 +790,45 @@ describe('reconcileWeightSnapshotAfterDelete (CUL-641)', () => {
     expect(mockPetsUpdate).toHaveBeenCalledWith({ weight_kg: null });
     gate(56.25);
     expect(usePetStore.getState().activePet?.weight_kg).toBeNull();
+  });
+
+  it('waits for the save’s own server write, or the undone number would land last (CUL-3352)', async () => {
+    let land: () => void = () => undefined;
+    const order: string[] = [];
+    mockPetsEq.mockImplementationOnce(() => {
+      order.push('save sent');
+      const answer = new Promise<{ error: null }>((resolve) => {
+        land = () => { order.push('save landed'); resolve({ error: null }); };
+      });
+      return Object.assign(answer, { eq: mockPetsEqWeight });
+    });
+    void pushWeightSnapshot('pet-1', 56.25);
+    localReads({ latestKg: 5.62 });
+    await reconcileWeightSnapshotAfterDelete('ev-1');
+    // The phone's own copy never waits.
+    expect(usePetStore.getState().activePet?.weight_kg).toBe(5.62);
+    await flush();
+    expect(order).toEqual(['save sent']);
+    expect(mockPetsEqWeight).not.toHaveBeenCalled();
+    land();
+    await flush();
+    gate(56.25);
+  });
+
+  it('waits a bounded time: a request that never answers holds nothing up for good', async () => {
+    jest.useFakeTimers();
+    try {
+      mockPetsEq.mockImplementationOnce(() => Object.assign(new Promise<{ error: null }>(() => {}), { eq: mockPetsEqWeight }));
+      void pushWeightSnapshot('pet-hung', 56.25);
+      localReads({ latestKg: 5.62, petId: 'pet-hung' });
+      await reconcileWeightSnapshotAfterDelete('ev-1');
+      await jest.advanceTimersByTimeAsync(SNAPSHOT_WAIT_MS - 1);
+      expect(mockPetsEqWeight).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      gate(56.25);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   // ── The gate: a delete may only undo the snapshot write THIS reading made ───

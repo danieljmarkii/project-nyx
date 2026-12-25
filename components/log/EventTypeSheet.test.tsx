@@ -3,7 +3,7 @@
 // LogSheetHost opens it; the quick taps open it at a confirm). B-745 PR 3 makes it a
 // three-stage flow: the grouped grid → an in-sheet confirm for simple events
 // (symptom / stool / Other) → the completion beat, and it still ROUTES OUT to the
-// dedicated screens for Meal / Medication / Weight. This test pins that orchestration
+// dedicated screens for Meal / Medication. A weight has its own stage (CUL-3352). This test pins that orchestration
 // (which tap confirms in place vs. routes, and back/logged stage transitions); the
 // confirm's own internals live in SimpleEventConfirm.test, so it's stubbed here.
 
@@ -114,6 +114,29 @@ jest.mock('./SimpleEventConfirm', () => {
     ),
   };
 });
+// The weight stage's own inside is WeightConfirm.test's; here it is what the sheet does with it.
+jest.mock('./WeightConfirm', () => {
+  const { Text } = require('react-native');
+  return {
+    WeightConfirm: ({ petId, petName, onClose, onSaved, onDraftChange, beat }: any) => (
+      <>
+        <Text>{`weight:${petName}`}</Text>
+        <Text onPress={onClose}>stub-weight-close</Text>
+        <Text onPress={() => onDraftChange?.({ hasPhoto: false, timeTouched: false, hasNote: false, hasNumber: true })}>
+          stub-type-number
+        </Text>
+        <Text
+          onPress={() => onSaved({
+            eventId: 'w1', petId, weightKg: 3.67, occurredAtIso: '2026-11-14T10:30:00.000Z', previousSnapshotKg: 4.2,
+          })}
+        >
+          stub-weight-saved
+        </Text>
+        {beat}
+      </>
+    ),
+  };
+});
 // A PASS-THROUGH around the real grid that counts its renders (CUL-504). Every test in
 // this file still gets the real tiles; the count exists for one claim — an
 // `initialType` open never renders the grid, not even for the frame before the confirm.
@@ -134,7 +157,7 @@ jest.mock('./EventTypePicker', () => {
 jest.mock('./SheetLogBeat', () => {
   const { Text } = require('react-native');
   return {
-    SheetLogBeat: ({ tone, title, petName, onDone }: any) => (
+    SheetLogBeat: ({ tone, title, petName, onDone, door }: any) => (
       <>
         <Text>{`beat:${tone}`}</Text>
         <Text>{`beat-title:${title}`}</Text>
@@ -144,6 +167,7 @@ jest.mock('./SheetLogBeat', () => {
             dismissal and the shipped landing stays byte-identical. */}
         <Text onPress={() => onDone(false)}>stub-done</Text>
         <Text onPress={() => onDone(true)}>stub-done-undone</Text>
+        {door ? <Text onPress={door.onOpen}>{`door:${door.label}`}</Text> : null}
       </>
     ),
   };
@@ -218,16 +242,14 @@ describe('EventTypeSheet', () => {
     expect(router.push).not.toHaveBeenCalled();
   });
 
-  it('Meal / Medication / Weight still route to their own sub-flows and close', () => {
+  it('Meal / Medication still route to their own sub-flows and close', () => {
     const onClose = jest.fn();
     const { getByText } = render(<EventTypeSheet visible onClose={onClose} />);
     fireEvent.press(getByText('Meal'));
     expect(router.push).toHaveBeenLastCalledWith('/log?type=meal');
     fireEvent.press(getByText('Medication'));
     expect(router.push).toHaveBeenLastCalledWith('/log?type=medication');
-    fireEvent.press(getByText('Weight'));
-    expect(router.push).toHaveBeenLastCalledWith('/log?type=weight_check');
-    expect(onClose).toHaveBeenCalledTimes(3);
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 
   it('back from the confirm returns to the grid', () => {
@@ -1286,5 +1308,93 @@ describe('EventTypeSheet — a saved row is never offered as a discard (CUL-3177
     fireEvent.press(view.getByText('stub-logged-with-photo'));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(router.push).toHaveBeenCalledWith('/event/e1');
+  });
+});
+
+// ── The weight stage (weight log spec §2, §7 criterion 5; CUL-3352) ──────────────
+describe('EventTypeSheet — a weight', () => {
+  beforeEach(() => {
+    (router.push as jest.Mock).mockClear();
+    seedPets(2);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('from More events: completes in place, over the page', () => {
+    const onClose = jest.fn();
+    const { getByText } = render(<EventTypeSheet visible onClose={onClose} />);
+    fireEvent.press(getByText('Weight'));
+    expect(getByText('weight:Nyx')).toBeTruthy();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('from the plus and both cards: opens at the number, never the grid', () => {
+    mockGridRenders.count = 0;
+    act(() => { useUiStore.setState({ logSheet: null }); });
+    const { getByText } = render(<LogSheetHost />);
+    act(() => { useUiStore.getState().openLogSheet('weight_check'); });
+    expect(getByText('weight:Nyx')).toBeTruthy();
+    expect(mockGridRenders.count).toBe(0);
+    fireEvent.press(getByText('stub-weight-close'));
+    expect(useUiStore.getState().logSheet).toBeNull();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('closing with a number typed asks first, from the close and from a tap outside', () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const onClose = jest.fn();
+    const { getByText, getByLabelText } = render(<EventTypeSheet visible initialType="weight_check" onClose={onClose} />);
+    fireEvent.press(getByText('stub-type-number'));
+    fireEvent.press(getByText('stub-weight-close'));
+    fireEvent.press(getByLabelText('Close'));
+    expect(alert).toHaveBeenCalledTimes(2);
+    expect(alert.mock.calls[0].slice(0, 2)).toEqual(['Discard this log?', 'The number won’t be saved.']);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('saved: the calm beat names the weight and the pet, and Undo knows what it replaced', () => {
+    const { getByText } = render(<EventTypeSheet visible initialType="weight_check" onClose={jest.fn()} />);
+    fireEvent.press(getByText('stub-weight-saved'));
+    expect(getByText('beat:calm')).toBeTruthy();
+    expect(getByText('beat-title:Weight · 8.1 lb')).toBeTruthy();
+    expect(getByText('beat-pet:Nyx')).toBeTruthy();
+    expect(useMomentStore.getState().payload).toMatchObject({
+      kind: 'sheetBeat', eventId: 'w1', previousSnapshotKg: 4.2, hasDoor: true, hasAttachment: false, hasNote: false,
+    });
+  });
+
+  it('left alone it closes back to the page; the door closes the sheet first, then opens History on weights', () => {
+    const order: string[] = [];
+    const onClose = jest.fn(() => { order.push('close'); });
+    (router.push as jest.Mock).mockImplementation(() => { order.push('push'); });
+    const a = render(<EventTypeSheet visible initialType="weight_check" onClose={onClose} />);
+    fireEvent.press(a.getByText('stub-weight-saved'));
+    fireEvent.press(a.getByText('stub-done'));
+    expect(order).toEqual(['close']);
+    a.unmount();
+
+    order.length = 0;
+    const b = render(<EventTypeSheet visible initialType="weight_check" onClose={onClose} />);
+    fireEvent.press(b.getByText('stub-weight-saved'));
+    fireEvent.press(b.getByText('door:See it in History'));
+    expect(useMomentStore.getState().visible).toBe(false);
+    fireEvent.press(b.getByText('stub-done'));
+    expect(order).toEqual(['close', 'push']);
+    expect(router.push).toHaveBeenLastCalledWith({
+      pathname: '/(tabs)/history', params: { type: 'weight_check', pet: 'p1', ts: expect.any(String) },
+    });
+  });
+
+  it('an undone weight lands nowhere, and a symptom’s beat has no door', () => {
+    const { getByText, unmount } = render(<EventTypeSheet visible initialType="weight_check" onClose={jest.fn()} />);
+    fireEvent.press(getByText('stub-weight-saved'));
+    fireEvent.press(getByText('door:See it in History'));
+    fireEvent.press(getByText('stub-done-undone'));
+    expect(router.push).not.toHaveBeenCalled();
+    unmount();
+    const vomit = render(<EventTypeSheet visible initialType="vomit" onClose={jest.fn()} />);
+    fireEvent.press(vomit.getByText('stub-logged'));
+    expect(vomit.queryByText(/^door:/)).toBeNull();
+    expect(useMomentStore.getState().payload).not.toHaveProperty('previousSnapshotKg');
   });
 });

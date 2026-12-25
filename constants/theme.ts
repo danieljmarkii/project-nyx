@@ -27,6 +27,8 @@ export const theme = {
   textXL: 22,    // page headings (in-screen section headers)
   textPageTitle: 24, // tab page titles (History, Foods) — sits between textXL/text2XL
   text2XL: 28,   // display (pet name, hero number)
+  textEntryNumber: 52, // the number typed on the weight sheet ONLY (CUL-3352, the ratified
+                 // round 1 frame). Deliberately not a general scale step.
   textSignal: 26, // AI Signal headline (display face) — consumed by PR 2
   lineHeightSignal: 34, // AI Signal headline leading (26 × ~1.3, per type-signal preview)
   lineHeightBody: 22, // body/paragraph leading — app-wide default for multi-line copy

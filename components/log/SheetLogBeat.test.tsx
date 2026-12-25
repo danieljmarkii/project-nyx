@@ -47,12 +47,12 @@ jest.mock('../../store/eventStore', () => ({
 jest.mock('../../hooks/useReducedMotion', () => ({ useReducedMotion: jest.fn(() => false) }));
 
 import { render, fireEvent, act } from '@testing-library/react-native';
-import { Alert, Animated } from 'react-native';
+import { Alert, Animated, StyleSheet } from 'react-native';
 import { logItUndoDelayMs } from '../motion/completionMotion';
 import { commitRoutine, commitSymptom, destructiveConfirm } from '../../lib/haptics';
 import { reverseLoggedEvent } from '../../lib/undoLog';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
-import { useMomentStore, SHEET_BEAT_DWELL_MS, REMOVED_DURATION_MS } from '../../store/momentStore';
+import { useMomentStore, SHEET_BEAT_DWELL_MS, REMOVED_DURATION_MS, sheetBeatDwellMs } from '../../store/momentStore';
 import type { MomentTone, SheetBeatPayload } from '../../store/momentStore';
 import { SheetLogBeat } from './SheetLogBeat';
 
@@ -737,3 +737,56 @@ function flatOpacity(node: { props: { style: unknown } }): unknown {
   const style = node.props.style as { opacity?: unknown } | { opacity?: unknown }[];
   return Array.isArray(style) ? style.find((s) => s && 'opacity' in s)?.opacity : style.opacity;
 }
+
+// CUL-3352 — the saved weight's door, beside Undo.
+describe('a door beside Undo', () => {
+  const open = jest.fn();
+  function withDoor(hasDoor = true) {
+    act(() => {
+      useMomentStore.getState().showSheetBeat({ tone: 'calm', eventId: 'w1', occurredAt: '2026-11-14T10:30:00.000Z', hasDoor });
+    });
+    return render(
+      <SheetLogBeat
+        onOpenRaisedRead={jest.fn()}
+        tone="calm"
+        title="Weight · 8.1 lb"
+        petName="Nyx"
+        eventId="w1"
+        onDone={jest.fn()}
+        door={{ label: 'See it in History', onOpen: open }}
+      />,
+    );
+  }
+
+  it('is a 44pt target that shares no reach with Undo, which removes the log', () => {
+    const { getByTestId, getByLabelText } = withDoor();
+    const undo = getByLabelText(UNDO_LABEL);
+    for (const control of [undo, getByTestId('sheet-beat-door')]) {
+      expect(StyleSheet.flatten(control.props.style).minHeight).toBeGreaterThanOrEqual(44);
+      expect(control.props.hitSlop).toBeUndefined();
+    }
+    fireEvent.press(getByTestId('sheet-beat-door'));
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds long enough to choose it, and the plain beat keeps its own window', () => {
+    jest.useFakeTimers();
+    try {
+      withDoor();
+      act(() => { jest.advanceTimersByTime(SHEET_BEAT_DWELL_MS + 200); });
+      expect(useMomentStore.getState().visible).toBe(true);
+      act(() => { jest.advanceTimersByTime(sheetBeatDwellMs({ hasDoor: true })); });
+      expect(useMomentStore.getState().visible).toBe(false);
+      expect(sheetBeatDwellMs({})).toBe(SHEET_BEAT_DWELL_MS);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('goes with the log when Undo takes it back', async () => {
+    const { getByLabelText, queryByTestId, findByText } = withDoor();
+    await act(async () => { fireEvent.press(getByLabelText(UNDO_LABEL)); });
+    await findByText('Removed');
+    expect(queryByTestId('sheet-beat-door')).toBeNull();
+  });
+});

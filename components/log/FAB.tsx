@@ -1449,9 +1449,9 @@ export function FAB() {
 
     // CUL-3351 (LW-1) — Weight, its own door between More events and Stool, so nothing
     // nearer the thumb moves. A slide that lets go on it opens the log and never writes:
-    // the number is the entry, and only the owner has it. It opens the full screen until
-    // the short sheet takes over (PR-02).
-    const openWeight = whileOpen(() => { closeMenu(); router.push('/log?type=weight_check'); });
+    // the number is the entry, and only the owner has it. The short sheet opens at the
+    // number (CUL-3352), under the fan's own veil like Vomit's.
+    const openWeight = whileOpen(() => handOffToLogSheet('weight_check'));
     rows.push({
       key: 'weight',
       node: (

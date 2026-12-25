@@ -102,6 +102,7 @@ const ROUTED_THROUGH_PREDICATE: Record<string, string> = {
     'The meal confirm\u2019s time editor \u2014 the CUL-326 straggler itself, and the ' +
     'reason this inventory exists.',
   'components/log/SimpleEventConfirm.tsx': 'The in-sheet symptom confirm\u2019s picker.',
+  'components/log/WeightConfirm.tsx': 'The weight sheet\u2019s wheel (CUL-3352).',
   'components/ui/MealCompletionCard.tsx': 'Change time on the meal just logged.',
   'components/ui/MedicationCompletionCard.tsx': 'Change time on the dose just logged.',
   'components/ui/NamedCompletionCard.tsx': 'Change time on the named record just logged.',

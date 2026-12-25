@@ -529,8 +529,8 @@ describe('/log — the weight field opens empty, with a hint (CUL-3351)', () => 
 
   it.each([
     ['a weigh-in', 3.67, { weightKg: 3.67, occurredAt: nov14 }, 'Last: 8.1 lb on Nov 14'],
-    ['only a setup weight', 3.67, null, "From Biscuit's profile: 8.1 lb"],
-    ['neither', null, null, "Biscuit's first weigh-in"],
+    ['only a setup weight', 3.67, null, 'From Biscuit’s profile: 8.1 lb'],
+    ['neither', null, null, 'Biscuit’s first weigh-in'],
   ] as const)('with %s: empty, its own hint, and nothing to save', async (_name, kg, last, hint) => {
     seedPet(kg);
     mockGetLatestWeighing.mockResolvedValueOnce(last);
@@ -576,10 +576,10 @@ describe('/log — the weight field opens empty, with a hint (CUL-3351)', () => 
       usePetStore.setState({ activePet: { id: 'p2', name: 'Mochi', weight_kg: null } as never });
     });
     expect(mockGetLatestWeighing).toHaveBeenLastCalledWith('p2');
-    expect(tree.getByText("Mochi's first weigh-in")).toBeTruthy();
+    expect(tree.getByText('Mochi’s first weigh-in')).toBeTruthy();
     await act(async () => { answerFirst({ weightKg: 3.67, occurredAt: nov14 }); });
     expect(tree.queryByText(/Last:/)).toBeNull();
-    expect(tree.getByText("Mochi's first weigh-in")).toBeTruthy();
+    expect(tree.getByText('Mochi’s first weigh-in')).toBeTruthy();
   });
 
   it('a pet that loads after the screen gets its hint', async () => {
@@ -600,6 +600,29 @@ describe('/log — the weight field opens empty, with a hint (CUL-3351)', () => 
     fireEvent.press(tree.getByText('Weight'));
     expect(await tree.findByText('Last: 8.1 lb on Nov 14')).toBeTruthy();
     expect(field(tree).props.value).toBe('');
+  });
+
+  // CUL-3352: the sheet's far off line is this screen's too, and stops nothing.
+  it('a number a long way from the last one asks for a check, and still logs', async () => {
+    seedPet(3.67);
+    mockGetLatestWeighing.mockResolvedValueOnce({ weightKg: 3.67, occurredAt: nov14 });
+    const tree = render(<LogScreen />);
+    await act(async () => {});
+    fireEvent.changeText(field(tree), '81');
+    expect(tree.getByText(/^That’s a long way from 8\.1 lb on Nov 14\./)).toBeTruthy();
+    expect(tree.queryByText(/^Last:/)).toBeNull();
+    await act(async () => { fireEvent.press(tree.getByRole('button', { name: 'Log 81 lb' })); });
+    expect(mockInsertWeightCheck).toHaveBeenCalledTimes(1);
+  });
+
+  // CUL-3370: a decimal pad types a comma in half the world.
+  it('a typed comma keeps its decimals to the write', async () => {
+    seedPet(null);
+    const tree = render(<LogScreen />);
+    await act(async () => {});
+    fireEvent.changeText(field(tree), '8,9');
+    await act(async () => { fireEvent.press(tree.getByRole('button', { name: 'Log 8.9 lb' })); });
+    expect(mockInsertWeightCheck).toHaveBeenCalledWith(expect.objectContaining({ petId: 'p1', weightKg: 4.04 }));
   });
 
   it('the unit reads lb', () => {
