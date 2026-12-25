@@ -258,11 +258,14 @@ export function weighInWhen(at: Date, now: Date = new Date()): string {
 }
 
 /**
- * The instant to store a weigh-in at: `at`, or a millisecond past any reading this pet already
+ * The instant to store a weigh-in at: `at`, or a second past any reading this pet already
  * has there. *At the vet* gives every weight of a visit the booking's one instant, and a tie
  * has no "later": the report kept the first entry and dropped the correction, so a 16% loss
- * read as 1% (adversarial pass, CUL-3352). A millisecond is never shown, and it puts the
- * entry the owner made last, last, for every reader.
+ * read as 1% (adversarial pass, CUL-3352). A second is never shown, and it puts the
+ * entry the owner made last, last, for every reader. A SECOND, not a millisecond: once synced
+ * the two read `…:00+00:00` and `…:00.001+00:00`, and the readers that sort with
+ * `localeCompare` (the report, Ask, the cards' trend) put the dot first, which is the same
+ * wrong answer again (pass 2).
  */
 export async function freeWeighInInstant(petId: string, at: Date): Promise<Date> {
   const rows = await getDb().getAllAsync<{ occurred_at: string }>(
@@ -272,7 +275,7 @@ export async function freeWeighInInstant(petId: string, at: Date): Promise<Date>
   // Parsed, never matched as text (C-40).
   const taken = new Set((rows ?? []).map((r) => new Date(r.occurred_at).getTime()));
   let ms = at.getTime();
-  while (taken.has(ms)) ms += 1;
+  while (taken.has(ms)) ms += 1000;
   return new Date(ms);
 }
 

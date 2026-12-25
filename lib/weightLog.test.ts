@@ -31,7 +31,10 @@ jest.mock('expo-sqlite', () => ({ openDatabaseSync: () => mockAdapter }));
 
 // `pets` on the server: one row, its writes applied as PostgREST would, filters included.
 const mockServer = { weight_kg: null as number | null };
-let mockHold: Promise<void> = Promise.resolve();
+// Holds the NEXT write only: holding every write would let a later one keep its place in line
+// by luck, and the order between them is the claim.
+let mockHold: Promise<void> | null = null;
+const mockTakeHold = () => { const held = mockHold ?? Promise.resolve(); mockHold = null; return held; };
 jest.mock('./supabase', () => ({
   supabase: {
     from: () => ({
@@ -39,7 +42,7 @@ jest.mock('./supabase', () => ({
         const filters: [string, unknown][] = [];
         const query = {
           eq: (column: string, value: unknown) => { filters.push([column, value]); return query; },
-          then: (ok: (r: { error: null }) => unknown, no?: (e: unknown) => unknown) => mockHold.then(() => {
+          then: (ok: (r: { error: null }) => unknown, no?: (e: unknown) => unknown) => mockTakeHold().then(() => {
             const gate = filters.find(([c]) => c === 'weight_kg');
             if (!gate || gate[1] === mockServer.weight_kg) mockServer.weight_kg = patch.weight_kg;
             return { error: null };
@@ -64,6 +67,7 @@ jest.mock('./incidentFloorQueue', () => ({ writeOwingFloorCheck: (_id: string, w
 jest.mock('./trialContaminant', () => ({ forgetFlagsSpentByEvent: jest.fn(async () => {}), forgetFlaggedFoodInTrial: jest.fn() }));
 
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
+import { computeWeightTrend, getWeightHistory } from './weight';
 import { saveWeight } from './weightLog';
 import { useEventStore } from '../store/eventStore';
 import { useMomentStore } from '../store/momentStore';
@@ -94,7 +98,7 @@ beforeEach(async () => {
   mockDb.exec(BASE_SCHEMA_SQL);
   await applyColumnUpgrades(async (sql) => mockDb.exec(sql));
   mockFailInsert = false;
-  mockHold = Promise.resolve();
+  mockHold = null;
   seedProfile(4.2);
   useMomentStore.setState({ visible: false, payload: null, removed: false });
   jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -143,8 +147,17 @@ describe('the save', () => {
     const third = await save(3.73, NOV_14);
     await settle();
     expect(readings().map((r) => r.kg)).toEqual([4.4, 3.72, 3.73]);
-    expect(Date.parse(third.occurredAtIso) - NOV_14.getTime()).toBe(2);
+    expect(Date.parse(third.occurredAtIso) - NOV_14.getTime()).toBe(2000);
     expect(profileKg()).toBe(3.73);
+    // Once synced, the rows come back in PostgREST's spelling, and the report, Ask and the
+    // cards sort that text with localeCompare: the corrected weight must still be the latest.
+    for (const { occurred_at } of readings()) {
+      const synced = String(occurred_at).replace(/\.000Z$/, '+00:00').replace(/Z$/, '+00:00');
+      mockDb.prepare('UPDATE events SET occurred_at = ? WHERE occurred_at = ?').run(synced, occurred_at);
+    }
+    expect(readings().map((r) => String(r.occurred_at)).sort((a, b) => a.localeCompare(b)))
+      .toEqual(readings().map((r) => r.occurred_at));
+    expect(computeWeightTrend(await getWeightHistory('nyx')).latestLbs).toBe(8.2);
     // Another pet's reading, or an undone one, takes no instant.
     expect((await save(5, NOV_14, { petId: 'mochi' })).occurredAtIso).toBe(NOV_14.toISOString());
   });

@@ -959,11 +959,11 @@ export default function EditEventModal() {
         // ("Could not save") rather than claim success, matching updateMealFood/
         // updateMealIntake's zero-row throw.
         if (!res) throw new Error(`updateWeightCheck: no weight_checks row for event ${id}`);
-        // Keep the active pet's in-memory snapshot in step (screens own store
-        // writes, as log.tsx does) so the profile header + next pre-fill read the
-        // new value without waiting for a reload.
-        if (res.snapshotKg != null && usePetStore.getState().activePet?.id === res.petId) {
-          usePetStore.getState().updatePet({ weight_kg: res.snapshotKg });
+        // Keep THIS RECORD's pet in step, on screen or not, so the profile header reads the
+        // new value without waiting for a reload. Left stale, the corrected typo would look
+        // like a weight typed in Edit profile, and an Undo would put it back (CUL-3352).
+        if (res.snapshotKg != null) {
+          usePetStore.getState().patchPetById(res.petId, { weight_kg: res.snapshotKg });
         }
       }
 
