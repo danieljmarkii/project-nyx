@@ -30,6 +30,10 @@ export interface SavedWeight {
   occurredAtIso: string;
   /** The profile weight as it stood before this save, for Undo. `null` means none was set. */
   previousSnapshotKg: number | null;
+  /** What this save moved the profile weight TO, absent when it moved nothing. Not always
+   *  `weightKg`: one dated back points the profile at the newest reading, and only this lets
+   *  Undo recognise that number as the save's doing. */
+  snapshotWrittenKg?: number;
 }
 
 /**
@@ -72,6 +76,7 @@ export async function saveWeight(input: SaveWeightInput): Promise<SavedWeight> {
     console.error('[weightLog] saved, but its optimistic row failed:', e);
   }
 
+  let snapshotWrittenKg: number | undefined;
   // The profile weight follows the newest reading BY DATE, so a weight dated back never
   // replaces a newer one. The phone's copy moves now, before this resolves, so an Undo always
   // finds it in place; the server's copy follows, and the reading's own push re-points it if
@@ -79,6 +84,7 @@ export async function saveWeight(input: SaveWeightInput): Promise<SavedWeight> {
   try {
     const latestKg = await getLatestWeightKg(petId);
     if (latestKg != null && latestKg !== previousSnapshotKg) {
+      snapshotWrittenKg = latestKg;
       usePetStore.getState().patchPetById(petId, { weight_kg: latestKg });
       void pushWeightSnapshot(petId, latestKg);
     }
@@ -92,5 +98,8 @@ export async function saveWeight(input: SaveWeightInput): Promise<SavedWeight> {
     console.error('[weightLog] saved, but the cards were not told:', e);
   }
 
-  return { eventId: result.eventId, petId, weightKg, occurredAtIso: result.occurredAtIso, previousSnapshotKg };
+  return {
+    eventId: result.eventId, petId, weightKg, occurredAtIso: result.occurredAtIso, previousSnapshotKg,
+    ...(snapshotWrittenKg !== undefined ? { snapshotWrittenKg } : {}),
+  };
 }

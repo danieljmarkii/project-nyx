@@ -95,6 +95,8 @@ export interface NamedPayload {
   // `null` is "it was genuinely unset" — so this is read with an explicit
   // `undefined` check, never `?? null`.
   previousSnapshotKg?: number | null;
+  // CUL-3352 — what the save moved the profile weight to (`SavedWeight.snapshotWrittenKg`).
+  snapshotWrittenKg?: number;
   // CUL-645 — whether this record carries a photo, so the card can gate Undo
   // behind a confirm that NAMES what is about to go (§ the ruling on this issue).
   //
@@ -296,6 +298,8 @@ export interface SheetBeatPayload {
   // CUL-3352, a weight — NamedPayload's field, with its meaning: absent is "nobody knows",
   // `null` is "it was genuinely unset". The profile weight the save replaced, for Undo.
   previousSnapshotKg?: number | null;
+  // CUL-3352 — what the save moved the profile weight to (`SavedWeight.snapshotWrittenKg`).
+  snapshotWrittenKg?: number;
   // CUL-3352 — this beat draws a door beside Undo (*See it in History*), so there is a
   // choice to read, not only a receipt: it takes the named card's window.
   hasDoor?: boolean;
@@ -989,7 +993,7 @@ export const useMomentStore = create<MomentState>((set) => ({
     clearHideTimer();
     try {
       // CUL-641 — a reversed weigh-in has to take `pets.weight_kg` with it, or the
-      // Profile chip and the next weigh-in's pre-fill go on offering the number the
+      // Profile chip and the next weigh-in's hint go on offering the number the
       // owner just undid. reverseLoggedEvent decides for itself whether this event
       // was a weight check; all this card contributes is the one fact only it holds
       // — what that write displaced. `!== undefined`, not `??`: a payload that
@@ -1005,7 +1009,10 @@ export const useMomentStore = create<MomentState>((set) => ({
       await reverseLoggedEvent(payload.eventId, {
         purgePhotos: true,
         ...((payload.kind === 'named' || payload.kind === 'sheetBeat') && payload.previousSnapshotKg !== undefined
-          ? { restoreWeightSnapshotToKg: payload.previousSnapshotKg }
+          ? {
+            restoreWeightSnapshotToKg: payload.previousSnapshotKg,
+            ...(payload.snapshotWrittenKg !== undefined ? { weightSnapshotWrittenKg: payload.snapshotWrittenKg } : {}),
+          }
           : {}),
       });
     } catch (e) {

@@ -183,7 +183,8 @@ describe.each(['sheet', 'full screen'] as const)('Undo from the %s', (surface) =
     const saved = await save(kg, at);
     await whileSaved?.();
     const common = {
-      tone: 'calm' as const, eventId: saved.eventId, occurredAt: saved.occurredAtIso, previousSnapshotKg: saved.previousSnapshotKg,
+      tone: 'calm' as const, eventId: saved.eventId, occurredAt: saved.occurredAtIso,
+      previousSnapshotKg: saved.previousSnapshotKg, snapshotWrittenKg: saved.snapshotWrittenKg,
     };
     if (surface === 'sheet') useMomentStore.getState().showSheetBeat({ ...common, hasDoor: true });
     else useMomentStore.getState().showNamed({ ...common, petId: saved.petId, record: { kind: 'weight', weightKg: kg } });
@@ -216,12 +217,12 @@ describe.each(['sheet', 'full screen'] as const)('Undo from the %s', (surface) =
     expect(mockServer.weight_kg).toBe(3.67);
   });
 
-  it('a weight typed in Edit profile since the last weigh-in comes back too', async () => {
+  it.each([['newer', DEC_1], ['dated back', JUN_15]])('a weight typed in Edit profile since the last weigh-in comes back too: %s', async (_name, at) => {
     await save(3.67, NOV_14);
     await settle();
     usePetStore.getState().patchPetById('nyx', { weight_kg: 4 });
     mockServer.weight_kg = 4;
-    await saveAndUndo(36.7, DEC_1);
+    await saveAndUndo(36.7, at);
     await settle();
     expect(profileKg()).toBe(4);
     expect(mockServer.weight_kg).toBe(4);

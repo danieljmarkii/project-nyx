@@ -339,6 +339,7 @@ export function EventTypeSheet({
     hasAttachment: boolean; hasNote: boolean; floor: FloorAnnouncement | null;
     /** A weight only: the profile weight the save replaced, for Undo. */
     previousSnapshotKg?: number | null;
+    snapshotWrittenKg?: number;
   }) {
     // If the sheet was dismissed while the write was in flight, don't resurface — the
     // event is written and will appear on Home; showing a beat on a hidden/reopened
@@ -400,7 +401,7 @@ export function EventTypeSheet({
         offerRead,
         // Present only for a weight: absent means "nobody knows", never "none" (CUL-641).
         ...(result.previousSnapshotKg !== undefined
-          ? { previousSnapshotKg: result.previousSnapshotKg, hasDoor: true }
+          ? { previousSnapshotKg: result.previousSnapshotKg, snapshotWrittenKg: result.snapshotWrittenKg, hasDoor: true }
           : {}),
       });
     } catch (e) {
@@ -429,6 +430,7 @@ export function EventTypeSheet({
       hasNote: false,
       floor: null,
       previousSnapshotKg: saved.previousSnapshotKg,
+      snapshotWrittenKg: saved.snapshotWrittenKg,
     });
   }
 

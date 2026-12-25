@@ -861,6 +861,7 @@ export default function LogModal() {
           // conditionally), so the key's PRESENCE means "the log site knew" and its
           // value may be null.
           previousSnapshotKg: saved.previousSnapshotKg,
+          snapshotWrittenKg: saved.snapshotWrittenKg,
           // CUL-2197 — the note this form wrote is not recreatable, so Undo confirms and
           // names it (C-21), as every other door to this record does.
           hasNote: !!notes.trim(),

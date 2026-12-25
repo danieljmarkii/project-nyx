@@ -67,7 +67,7 @@ export const MAX_WEIGHT_LBS = 500;
 // unreadable text and the fat-fingered `9999` before any conversion happens.
 //
 // Scope, so this is not read as more than it is: calling this function is what
-// protects a path, and every path that writes a WEIGH-IN does (`app/log.tsx` for
+// protects a path, and every path that writes a WEIGH-IN does (`lib/weightLog.ts` for
 // the value and the Log button alike, `app/edit-event.tsx`). `pets.weight_kg` is
 // NOT thereby safe — `EditPetModal` writes that column through a hand-rolled
 // `!isNaN` and never reaches here, so it still accepts 0 and negatives (CUL-765).
@@ -516,7 +516,7 @@ async function isOneOfTheReadings(petId: string, kg: number): Promise<boolean> {
  */
 export async function reconcileWeightSnapshotAfterDelete(
   eventId: string,
-  restore?: { restoreToKg: number | null },
+  restore?: { restoreToKg: number | null; writtenKg?: number },
 ): Promise<{ petId: string; intendedSnapshotKg: number | null } | null> {
   try {
     const db = getDb();
@@ -560,7 +560,7 @@ export async function reconcileWeightSnapshotAfterDelete(
     // "this device has not pulled them yet" — and the snapshot is then cleared over a
     // record the server knows is not empty. CUL-575's rule (a read that has not
     // answered is never an empty record) reaching the sync layer. Stated rather than
-    // fixed here because app/log.tsx's write path and lib/sync.ts's retry share the
+    // fixed here because lib/weightLog.ts and lib/sync.ts's retry share the
     // same read, so the discrimination belongs in one place across all three; CUL-694
     // largely absorbs it by giving the null a stored displaced value to fall through to.
     const latestKg = await getLatestWeightKg(row.pet_id);
@@ -574,6 +574,11 @@ export async function reconcileWeightSnapshotAfterDelete(
     const typedKg = latestKg != null && displacedKg != null && !(await isOneOfTheReadings(row.pet_id, displacedKg))
       ? displacedKg : null;
     const intendedSnapshotKg = typedKg ?? latestKg ?? displacedKg;
+
+    // The number the gates look for: what the save WROTE when the caller knows it, else the
+    // reading's own. They differ for a weight dated back, whose save points the profile at
+    // the newest reading instead (CUL-3352).
+    const heldKg = restore?.writtenKg ?? row.weight_kg;
 
     // ── TWO GATES, because there are two copies of the snapshot ──────────────
     // The identity question — "is the snapshot THIS reading's value?" — has to be
@@ -604,7 +609,7 @@ export async function reconcileWeightSnapshotAfterDelete(
     // the pet the record belonged to, and `selectPet` never refetches, so switching to
     // that pet re-showed the number the owner had just removed.
     const pet = usePetStore.getState().pets.find((p) => p.id === row.pet_id);
-    if (pet?.weight_kg != null && isSameStoredWeight(pet.weight_kg, row.weight_kg)) {
+    if (pet?.weight_kg != null && isSameStoredWeight(pet.weight_kg, heldKg)) {
       usePetStore.getState().patchPetById(row.pet_id, { weight_kg: intendedSnapshotKg });
     }
 
@@ -617,12 +622,11 @@ export async function reconcileWeightSnapshotAfterDelete(
     //
     // This is the shape the sync-side retry uses too (lib/sync.ts), which is the point:
     // the rule cannot be enforced in one layer and skipped in the other.
-    const deletedKg = row.weight_kg;
     const sendReconcile = () => supabase
       .from('pets')
       .update({ weight_kg: intendedSnapshotKg })
       .eq('id', row.pet_id)
-      .eq('weight_kg', deletedKg)
+      .eq('weight_kg', heldKg)
       .then(
         ({ error }: { error: { message: string } | null }) => {
           if (error) console.warn('[weight] snapshot reconcile after delete failed:', error.message);
