@@ -77,8 +77,10 @@ function weighInsWithReplaced<T extends { occurredAt: string; createdAt?: string
     }
     return last
   })
+  // Down a run of replacements to the one that counts. Each step is to a later entry, so it ends.
+  const countsFor = (i: number): number => (replacedBy[i] === i ? i : countsFor(replacedBy[i]))
   return sorted.flatMap((r, i) => (
-    replacedBy[i] === i ? [{ counts: r, replaced: sorted.filter((_, j) => j !== i && replacedBy[j] === i) }] : []
+    replacedBy[i] === i ? [{ counts: r, replaced: sorted.filter((_, j) => j !== i && countsFor(j) === i) }] : []
   ))
 }
 
@@ -322,7 +324,12 @@ function boundaryAt(counted: readonly Indexed[], t: number, notBefore: number): 
   // Exact copies collapse first: a pre-filled copy of a spike must not pair with it (§4.3).
   let k = before.length - 2
   while (k >= 0 && isExactCopy(before[k].r, last.r)) k--
-  const prev = k >= 0 ? before[k] : null
+  let prev = k >= 0 ? before[k] : null
+  // A reading `last` replaced may be the nearer of the two. It only ever raises the
+  // level, and from the same kind of scale, so the mixed margin stays out of it.
+  for (const y of last.replaced) {
+    if (prev !== null && y.r.source === prev.r.source && y.ms <= t && y.r.kg > prev.r.kg && !isExactCopy(y.r, last.r)) prev = y
+  }
   return { floor: t, anchor: prev !== null && prev.r.kg < last.r.kg ? prev : last }
 }
 
@@ -377,11 +384,11 @@ function planEndMs(plan: WeightPlan, startMs: number): number {
  *     level, unless they are an exact copy (§4.3);
  *   • a home reading right after a clinic reading confirms the higher of the two as a low
  *     level (the conservative reading of "the higher of the latest two");
- *   • a home reading and one it replaced under a minute away pair as two home readings do: the
- *     animal was weighed twice (CUL-3380). Beside a mistyped weight this adds only a weaker level
- *     than the reading's own, which never displaces it (`low`, below).
+ *   • `withReplaced`: a home reading and one it replaced under a minute away pair as two readings
+ *     do, since the animal may have been weighed twice (CUL-3380). A mistyped weight pairs too, and
+ *     can stand where a real level would, so the caller decides both ways and keeps the louder.
  */
-function levels(set: readonly Indexed[]): { highs: Level[]; lows: Level[] } {
+function levels(set: readonly Indexed[], withReplaced: boolean): { highs: Level[]; lows: Level[] } {
   const highs: Level[] = []
   const lows: Level[] = []
   for (let k = 0; k < set.length; k++) {
@@ -390,10 +397,10 @@ function levels(set: readonly Indexed[]): { highs: Level[]; lows: Level[] } {
       highs.push({ kg: x.r.kg, reading: x, end: k })
       lows.push({ kg: x.r.kg, reading: x, end: k })
     }
-    for (const y of x.replaced) {
-      if (x.r.source !== 'home_scale' || y.r.source !== 'home_scale' || isExactCopy(x.r, y.r)) continue
+    for (const y of withReplaced && x.r.source === 'home_scale' ? x.replaced : []) {
+      if (isExactCopy(x.r, y.r)) continue
       const [lo, hi] = y.r.kg <= x.r.kg ? [y, x] : [x, y]
-      highs.push({ kg: lo.r.kg, reading: lo, end: k })
+      if (y.r.source === 'home_scale') highs.push({ kg: lo.r.kg, reading: lo, end: k })
       lows.push({ kg: hi.r.kg, reading: hi, end: k })
     }
     if (k === 0) continue
@@ -552,92 +559,96 @@ export function weightStory(input: WeightStoryInput): WeightStory {
 
   let row: WeightRow | null = null
   if (set.length + anchorHigh.length >= 2 && set.length >= 1) {
-    const { highs: setHighs, lows } = levels(set)
-    const highs = [...anchorHigh, ...setHighs]
-    // The confirmed low: the most recent low level (spec §5.3), the lowest one resting on it.
-    const low = lows.reduce<Level | null>(
-      (acc, l) => (acc === null || l.end > acc.end || (l.end === acc.end && l.kg <= acc.kg) ? l : acc), null)
+    // Decided on the readings that count, then again with the ones they replaced: the louder row
+    // stands, so a replaced weight can add a row and never take one away (CUL-3380).
+    for (const withReplaced of [false, true]) {
+      const { highs: setHighs, lows } = levels(set, withReplaced)
+      const highs = [...anchorHigh, ...setHighs]
+      // The confirmed low: the most recent low level (spec §5.3), the lowest one resting on it.
+      const low = lows.reduce<Level | null>(
+        (acc, l) => (acc === null || l.end > acc.end || (l.end === acc.end && l.kg <= acc.kg) ? l : acc), null)
 
-    if (low !== null) {
-      const lowPt = point(low.reading, true)
-      const mixedWith = (src: WeightSource) => src !== low.reading.r.source
-      const make = (high: WeightPoint, basis: WeightRowBasis, tier: 'soft' | 'firm', mixed: boolean): WeightRow => ({
-        says: { latest, highBefore },
-        tier,
-        basis,
-        high,
-        low: lowPt,
-        mixedInstruments: mixed,
-        planned,
-        juvenile,
-      })
-
-      // (a) PMD-9: the highest confirmed high level before the confirmed low.
-      const before = highs.filter((h) => h.end < low.end)
-      for (const h of before) {
-        const mixed = mixedWith(h.reading.r.source)
-        const t = tierFor(h.kg - low.kg, lines(h.kg, mixed, juvenile, planPlan))
-        if (t) row = louder(row, make(point(h.reading, true), 'confirmed_levels', t, mixed))
-      }
-
-      // (c) W1's louder fix: a confirmed level ≥ 10% below a single earlier home reading raises
-      // the SOFT row, and says the high was one reading. Not while a plan runs (its soft line is off).
-      if (!planned) {
-        for (let k = 0; k < set.length; k++) {
-          const x = set[k]
-          if (x.r.source !== 'home_scale' || k >= low.end || x === low.reading) continue
-          if (x.r.kg <= low.kg) continue
-          const mixed = mixedWith(x.r.source)
-          const need = WEIGHT_RULES.singleHighSoftFrac * x.r.kg + (mixed ? noiseBandKg(x.r.kg) : 0)
-          if (x.r.kg - low.kg + EPS >= need) {
-            const confirmed = highs.some((h) => h.reading === x)
-            row = louder(row, make(point(x, confirmed), 'single_high', 'soft', mixed))
-          }
-        }
-      }
-    }
-
-    // (b) W2: a difference ≥ 0.6 kg between the highest reading before the latest and the latest
-    // confirms both ends; the lines still apply.
-    const sLast = set[set.length - 1]
-    let sHigh = set[0]
-    for (let k = 1; k < set.length - 1; k++) if (set[k].r.kg > sHigh.r.kg) sHigh = set[k]
-    if (sHigh !== sLast && sHigh.r.kg - sLast.r.kg + EPS >= WEIGHT_RULES.noiseScaledConfirmKg) {
-      const mixed = sHigh.r.source !== sLast.r.source
-      const t = tierFor(sHigh.r.kg - sLast.r.kg, lines(sHigh.r.kg, mixed, juvenile, planPlan))
-      if (t) {
-        row = louder(row, {
+      if (low !== null) {
+        const lowPt = point(low.reading, true)
+        const mixedWith = (src: WeightSource) => src !== low.reading.r.source
+        const make = (high: WeightPoint, basis: WeightRowBasis, tier: 'soft' | 'firm', mixed: boolean): WeightRow => ({
           says: { latest, highBefore },
-          tier: t,
-          basis: 'noise_scaled',
-          high: point(sHigh, true),
-          low: point(sLast, true),
+          tier,
+          basis,
+          high,
+          low: lowPt,
           mixedInstruments: mixed,
           planned,
           juvenile,
         })
-      }
-    }
 
-    // (d) W6: during a plan, losing faster than 2% a week between confirmed levels ≥ 7 days apart.
-    // The cumulative line is (a) and (b) above, through `lines`: the plan's start level is the
-    // highest confirmed level after the floor, and the firm line is its target (else 10%).
-    if (planned && low !== null) {
-      for (const h of highs.filter((h) => h.end < low.end)) {
-        const days = (low.reading.ms - h.reading.ms) / MS_PER_DAY
-        if (days < WEIGHT_RULES.plannedRateMinDays || h.kg <= low.kg) continue
-        const ratePerWeek = (h.kg - low.kg) / h.kg / (days / 7)
-        if (ratePerWeek > WEIGHT_RULES.plannedRatePerWeek + EPS) {
+        // (a) PMD-9: the highest confirmed high level before the confirmed low.
+        const before = highs.filter((h) => h.end < low.end)
+        for (const h of before) {
+          const mixed = mixedWith(h.reading.r.source)
+          const t = tierFor(h.kg - low.kg, lines(h.kg, mixed, juvenile, planPlan))
+          if (t) row = louder(row, make(point(h.reading, true), 'confirmed_levels', t, mixed))
+        }
+
+        // (c) W1's louder fix: a confirmed level ≥ 10% below a single earlier home reading raises
+        // the SOFT row, and says the high was one reading. Not while a plan runs (its soft line is off).
+        if (!planned) {
+          for (let k = 0; k < set.length; k++) {
+            const x = set[k]
+            if (x.r.source !== 'home_scale' || k >= low.end || x === low.reading) continue
+            if (x.r.kg <= low.kg) continue
+            const mixed = mixedWith(x.r.source)
+            const need = WEIGHT_RULES.singleHighSoftFrac * x.r.kg + (mixed ? noiseBandKg(x.r.kg) : 0)
+            if (x.r.kg - low.kg + EPS >= need) {
+              const confirmed = highs.some((h) => h.reading === x)
+              row = louder(row, make(point(x, confirmed), 'single_high', 'soft', mixed))
+            }
+          }
+        }
+      }
+
+      // (b) W2: a difference ≥ 0.6 kg between the highest reading before the latest and the latest
+      // confirms both ends; the lines still apply.
+      const sLast = set[set.length - 1]
+      let sHigh = set[0]
+      for (let k = 1; k < set.length - 1; k++) if (set[k].r.kg > sHigh.r.kg) sHigh = set[k]
+      if (sHigh !== sLast && sHigh.r.kg - sLast.r.kg + EPS >= WEIGHT_RULES.noiseScaledConfirmKg) {
+        const mixed = sHigh.r.source !== sLast.r.source
+        const t = tierFor(sHigh.r.kg - sLast.r.kg, lines(sHigh.r.kg, mixed, juvenile, planPlan))
+        if (t) {
           row = louder(row, {
             says: { latest, highBefore },
-            tier: 'firm',
-            basis: 'planned_rate',
-            high: point(h.reading, true),
-            low: point(low.reading, true),
-            mixedInstruments: h.reading.r.source !== low.reading.r.source,
+            tier: t,
+            basis: 'noise_scaled',
+            high: point(sHigh, true),
+            low: point(sLast, true),
+            mixedInstruments: mixed,
             planned,
             juvenile,
           })
+        }
+      }
+
+      // (d) W6: during a plan, losing faster than 2% a week between confirmed levels ≥ 7 days apart.
+      // The cumulative line is (a) and (b) above, through `lines`: the plan's start level is the
+      // highest confirmed level after the floor, and the firm line is its target (else 10%).
+      if (planned && low !== null) {
+        for (const h of highs.filter((h) => h.end < low.end)) {
+          const days = (low.reading.ms - h.reading.ms) / MS_PER_DAY
+          if (days < WEIGHT_RULES.plannedRateMinDays || h.kg <= low.kg) continue
+          const ratePerWeek = (h.kg - low.kg) / h.kg / (days / 7)
+          if (ratePerWeek > WEIGHT_RULES.plannedRatePerWeek + EPS) {
+            row = louder(row, {
+              says: { latest, highBefore },
+              tier: 'firm',
+              basis: 'planned_rate',
+              high: point(h.reading, true),
+              low: point(low.reading, true),
+              mixedInstruments: h.reading.r.source !== low.reading.r.source,
+              planned,
+              juvenile,
+            })
+          }
         }
       }
     }
@@ -663,8 +674,8 @@ export function weightStory(input: WeightStoryInput): WeightStory {
 
   // A confirmed level, then one reading below it past the line (CUL-1390 W5's plain row).
   if (set.length + anchorHigh.length >= 2 && set[set.length - 1] === last) {
-    const { highs: setHighs, lows } = levels(set)
-    const highs = [...anchorHigh, ...setHighs]
+    const { lows } = levels(set, false)
+    const highs = [...anchorHigh, ...levels(set, true).highs]
     const lastK = set.length - 1
     if (!lows.some((l) => l.reading === last)) {
       for (const h of highs.filter((h) => h.end < lastK)) {

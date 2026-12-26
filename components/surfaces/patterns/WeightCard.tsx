@@ -39,7 +39,8 @@ import { useUiStore } from '../../../store/uiStore';
 // words describe, "Weight · last 12 of 30 readings", so a number in the header never
 // describes a different set of readings from the line under it. The record's total is
 // named beside the window and labels the door, "All 30" (CUL-223: the window may index,
-// only the total is spoken as the total).
+// only the total is spoken as the total). A weight replaced inside its minute (CUL-3380) is in
+// the door's count and its list, never in the header's.
 
 interface Props {
   /** The readings drawn, oldest first — the caller's window. */
@@ -47,7 +48,7 @@ interface Props {
   /** How many readings the pet HAS — the whole record. */
   readingCount: number;
   /** How many of them COUNT, when a weight corrected inside its minute was replaced (CUL-3380).
-   *  The header says this one; the door says `readingCount`, which its list holds. */
+   *  The header says this one (at the read's limit the caller only knows the total); the door says `readingCount`, which its list holds. */
   countedCount?: number;
   petName?: string;
   /** Whose readings the `All ›` door opens (CUL-574: passed, never re-read from the selection). */

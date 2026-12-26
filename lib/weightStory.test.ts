@@ -551,6 +551,28 @@ describe('properties', () => {
     }
   });
 
+  it('a typo corrected to the number of the weigh-in before never takes the row away', () => {
+    // An exact copy never pairs, so the typo was the only pair at the newest end.
+    const lost = [home(4.42, '2026-07-01'), home(4.41, '2026-07-10'), home(3.96, '2026-08-01'), home(3.95, '2026-08-20')];
+    expect(story(lost).state).toBe('drop_firm');
+    for (const typo of [4.4, 39.5, 9]) {
+      for (const wrongAt of [-30, 30]) {
+        expect(story([...lost, ...minute([wrongAt, typo, 1], [0, 3.95, 2])]).state).toBe('drop_firm');
+      }
+    }
+  });
+
+  it('support follows a run of replacements to the reading that counts', () => {
+    expect(story([home(4.42, '2026-07-10'), home(4.41, '2026-07-17'),
+      ...minute([0, 3.96, 1], [50, 3.95, 2], [100, 3.95, 3])]).state).toBe('drop_firm');
+  });
+
+  it('weighed twice at a stand-down, the level there is the weight it was', () => {
+    const rec = [home(4.42, '2026-06-01'), home(4.41, '2026-06-10'), home(3.96, '2026-07-01'), home(3.95, '2026-07-10'),
+      ...minute([0, 4.4, 1], [30, 4.42, 2]), home(4.1, '2026-09-20'), home(4.09, '2026-09-25')];
+    expect(story(rec, { standDowns: ['2026-09-17T00:00:00Z'] }).row).not.toBeNull();
+  });
+
   it('weighed twice in a minute is still the level a later loss is measured from', () => {
     const later = [home(4.12, '2026-09-20'), home(4.11, '2026-09-25')];
     expect(story([...minute([0, 4.42, 1], [30, 4.4, 2]), ...later]).row?.high.kg).toBe(4.4);
@@ -564,7 +586,10 @@ describe('properties', () => {
     const tier = (s: ReturnType<typeof story>) => (s.row ? rank[s.row.tier] : 0);
     let raised = 0;
     for (let k = 0; k < 3000; k++) {
-      const base = randomRecord(rand).map((r) => ({ ...r, createdAt: '2026-10-01T00:00:01Z' }));
+      // Every other record on a coarse grid, as pounds to 0.1 are: repeats are where pairing stops.
+      const base = randomRecord(rand).map((r) => ({
+        ...r, kg: k % 2 ? r.kg : Math.round(r.kg * 10) / 10, createdAt: '2026-10-01T00:00:01Z',
+      }));
       const withTypos = base.flatMap((r) => (rand() < 0.4
         ? [r, { ...r, kg: r.kg * (0.6 + rand() * 0.8), occurredAt: new Date(Date.parse(r.occurredAt) + 1000 * (Math.floor(rand() * 80) - 40)).toISOString(), createdAt: '2026-10-01T00:00:00Z' }]
         : [r]));

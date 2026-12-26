@@ -500,6 +500,8 @@ describe('a typed profile weight', () => {
     await typeInProfile(4);
     await edit(first.eventId, 4.3, JUN_15);
     await expectProfile(4);
+    await edit(first.eventId, 4.3, JUN_15, new Date(JUN_15.getTime() + 1000));
+    await expectProfile(4);
   });
 
   it('is replaced by a weigh-in whose date is put right to the newest', async () => {

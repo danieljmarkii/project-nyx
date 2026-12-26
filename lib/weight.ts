@@ -613,22 +613,20 @@ async function everyReadingKg(petId: string): Promise<number[]> {
   return (rows ?? []).map((r) => r.weight_kg);
 }
 
-/** With this weigh-in back at `iso`, was another one the pet's latest? Asked by the rule that
- *  picks the latest: an earlier entry 42 seconds on never was (CUL-3380). */
+/** With this weigh-in back at `iso`, was another one the pet's latest? Asked over the readings
+ *  and by the rule that pick the latest (`latestReading`): an earlier entry 42 seconds on never
+ *  was, nor one whose value has not reached this phone (CUL-3380). */
 async function wasNotLatestAt(petId: string, eventId: string, iso: string): Promise<boolean> {
   const rows = (await getDb().getAllAsync<{ id: string; occurred_at: string; created_at: string }>(
-    `SELECT id, occurred_at, created_at FROM events
-      WHERE pet_id = ? AND event_type = 'weight_check' AND deleted_at IS NULL`,
+    `SELECT e.id AS id, e.occurred_at AS occurred_at, e.created_at AS created_at
+       FROM events e JOIN weight_checks wc ON wc.event_id = e.id
+      WHERE e.pet_id = ? AND e.event_type = 'weight_check' AND e.deleted_at IS NULL`,
     [petId],
   )) ?? [];
-  // Not moved: a corrected number is never a newer weigh-in. Asked first, since a later one whose
-  // value has not reached this phone would otherwise read as one this edit passed.
-  const own = rows.find((r) => r.id === eventId);
-  if (!own || new Date(own.occurred_at).getTime() === new Date(iso).getTime()) return false;
   const counted = collapseWeighIns(rows.map((r) => (
     { id: r.id, occurredAt: r.id === eventId ? iso : r.occurred_at, createdAt: r.created_at }
   )));
-  return counted[counted.length - 1].id !== eventId;
+  return counted.length > 0 && counted[counted.length - 1].id !== eventId;
 }
 
 // ── Delete side (CUL-641) ────────────────────────────────────────────────────
