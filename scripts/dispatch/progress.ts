@@ -20,6 +20,7 @@
 //   - On a project with no run-order table, an issue's state is Linear's, and a parent whose
 //     children are in the project is not counted (its children are).
 
+import { shortReasons, undone } from './board.ts';
 import type { Launch, Plan, PrFact } from './plan.ts';
 import type { Wake } from './stall.ts';
 
@@ -107,6 +108,14 @@ export function sinceOf(updates: { body: string; createdAt: string }[], now: str
 // ---------------------------------------------------------------------------------
 // Units: one per row of the run order, or one per issue when the project has no table.
 
+// Rows that need more than a merge or a slot: the PM's own word about the row (one off the path,
+// or one whose merge was undone, is on no go), or dispatch. Named so, and never as ready.
+function heldFor(plan: Plan): Map<string, string> {
+  const word = (r: string) => `your "go ${r.split(' + ')[0]}"`;
+  const off = plan.page.doneMeans ? plan.proposal.filter((r) => !plan.recommended.includes(r) || undone(plan, r)) : [];
+  return new Map([...off.map((r): [string, string] => [r, word(r)]), ...plan.goHeld.map((h): [string, string] => [h.row, h.by === 'dispatch' ? 'dispatch settling it first' : word(h.row)])]);
+}
+
 export function unitsFromPlan(plan: Plan, prs: PrFact[]): Unit[] {
   const out: Unit[] = [];
   for (const v of plan.verdicts) {
@@ -116,7 +125,8 @@ export function unitsFromPlan(plan: Plan, prs: PrFact[]): Unit[] {
     const s = v.state;
     if (s.kind === 'merged') out.push({ id, wave, state: 'merged', pr: s.pr, mergedAt: prs.find((p) => p.number === s.pr)?.mergedAt });
     else if (s.kind === 'open' || s.kind === 'parked') out.push({ id, wave, state: s.kind, pr: s.pr });
-    else if (s.kind === 'running') out.push({ id, wave, state: 'running' });
+    else if (s.kind === 'running') out.push({ id, wave, state: s.onYou ? 'on-you' : 'running' });
+    else if (heldFor(plan).get(v.row)?.startsWith('your')) out.push({ id, wave, state: 'on-you' });
     else if (!v.reasons.length || plan.overCap.includes(v.row)) out.push({ id, wave, state: 'ready' });
     else if (v.holds.some((h) => h.kind === 'pm' || h.kind === 'ruling' || h.kind === 'waits')) out.push({ id, wave, state: 'on-you' });
     else out.push({ id, wave, state: 'held' });
@@ -124,12 +134,16 @@ export function unitsFromPlan(plan: Plan, prs: PrFact[]): Unit[] {
   return out;
 }
 
-export function nextFromPlan(plan: Plan): NextItem[] {
-  const out: NextItem[] = [...plan.proposal, ...plan.overCap].map((r) => ({ id: `PR-${r}`, on: 'now' }));
+// `paused`: the PM stopped it, so what is ready waits for their word (CUL-3367).
+export function nextFromPlan(plan: Plan, paused = false): NextItem[] {
+  const held = heldFor(plan);
+  const free = [...plan.launch, ...plan.proposal, ...plan.overCap].filter((r) => !held.has(r));
+  const out: NextItem[] = [...free.map((r) => ({ id: `PR-${r}`, on: paused ? 'your "go project" (it is paused)' : 'now' })), ...[...held].map(([r, on]) => ({ id: `PR-${r}`, on }))];
   for (const v of plan.verdicts) {
     if (!v.row || v.state.kind !== 'none' || !v.reasons.length) continue;
-    const deps = v.reasons.map((r) => /^after PR-(\w+), not merged$/.exec(r)?.[1]);
-    if (deps.every(Boolean)) out.push({ id: `PR-${v.row}`, on: `${deps.map((d) => `PR-${d}`).join(' + ')} merging` });
+    const deps = v.reasons.map((r) => /^after (PR-\w+), not merged$/.exec(r)?.[1] ?? /^after (CUL-\d+), not done$/.exec(r)?.[1]);
+    if (deps.every(Boolean)) out.push({ id: `PR-${v.row}`, on: `${deps.join(' + ')} merging` });
+    else if (!plan.pmHolds.some((h) => h.freesOutright.includes(v.row))) out.push({ id: `PR-${v.row}`, on: shortReasons(v.reasons).join(', ') });
   }
   for (const h of plan.pmHolds) for (const r of h.freesOutright) out.push({ id: `PR-${r}`, on: `your ruling: ${h.key}` });
   return out;
@@ -162,8 +176,12 @@ export function scopeLine(s?: Scope): string {
   return `Scope: ${planned} · ${s.now} now (${added})`;
 }
 
-export const holdsFromPlan = (plan: Plan): HoldLine[] =>
-  plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length }));
+// `asks`: what the PM is asked for about the go (board.ts's `asksFor`), before the questions.
+export const holdsFromPlan = (plan: Plan, asks: string[] = []): HoldLine[] => [
+  ...asks.map((text) => ({ text })),
+  ...plan.verdicts.flatMap((v) => (v.state.kind === 'running' && v.state.onYou ? [{ text: `PR-${v.row} waits for an answer in its session` }] : [])),
+  ...plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length })),
+];
 
 export type ProjectIssue = { id: string; stateType: string; milestone?: string | null; labels?: string[]; parentId?: string | null; createdAt?: string };
 

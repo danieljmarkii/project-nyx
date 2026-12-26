@@ -31,21 +31,13 @@
 //     heading between, reads as that note's, as Markdown and a reader take it: its words gate
 //     the row, and a `Done when` in it reads as the row's. A Merge gate or GA gate with no closing period
 //     can run onto the next line.
-//   - "Never at the same time" is read only from bullets under a heading with that name.
+//   - Order rules, After items, the finish line and merge gates are read by rules.ts, in
+//     closed forms; what is not in one of them is unread, and holds.
 
-export type RowId = string; // '12', '14b', '03 + 04', as the page writes it (minus marks)
+import { mergeGateOf, normRow, parseAfter, parseDoneMeans, parseOrder, tokens, type AfterItem, type OrderRule, type RowId } from './rules.ts';
 
-export type AfterItem =
-  | { kind: 'pr'; row: RowId; text: string }
-  | { kind: 'issue-merged'; issue: string; text: string } // `CUL-NNN merged (…)`
-  | { kind: 'release'; text: string }
-  | { kind: 'ga'; text: string }
-  | { kind: 'ruling'; text: string; key: string }
-  | { kind: 'pm'; text: string; key: string }
-  | { kind: 'partial'; text: string }
-  | { kind: 'group'; text: string }
-  | { kind: 'satisfied'; text: string } // `PMD-4 ✓ (ruled 9/28)`, `ruled (a) 2026-10-04`
-  | { kind: 'unknown'; text: string };
+export { normRow, parseDoneMeans } from './rules.ts';
+export type { AfterItem, OrderRule, RowId } from './rules.ts';
 
 export type PageRow = {
   id: RowId; // '' for a row with no PR number (`—`, `PM`, `parked`)
@@ -56,7 +48,7 @@ export type PageRow = {
   bundle: boolean;
   shippedTitle?: string; // `✓ <pull-request>title</pull-request>`
   shippedNumber?: number; // `✓ #<n>`
-  unreadable?: string; // why the PR cell could not be read
+  unreadable?: string; // why the PR cell cannot be trusted; it holds the row
   issues: string[]; // the row's own issue(s), never a parent
   parents: string[];
   what: string;
@@ -71,11 +63,6 @@ export type PageRow = {
   gaGate?: string;
   migration: boolean;
 };
-
-export type OrderRule =
-  | { kind: 'chain'; rows: RowId[]; text: string } // strictly in order
-  | { kind: 'one-at-a-time'; rows: RowId[]; text: string }
-  | { kind: 'allowed'; rows: RowId[]; text: string };
 
 export type CriticalPath = {
   label: string;
@@ -94,6 +81,7 @@ export type Page = {
   // The `Done means (rows):` line (§ The sort rule 6): the rows on the path, by PR number.
   // Absent means the page has no path, so every row is off it (Unblock kind g).
   doneMeans?: RowId[];
+  doneMeansUnread?: string; // the part of that line no row could be read from
   // The `Ship bar:` line (§ The sort 1b and rule 6): when hardening ends. Absent → Unblock kind g.
   shipBar?: string;
   plain: string; // the page minus its Board, tags stripped: what "covered" reads
@@ -103,12 +91,9 @@ const TAG = /<(issue|pull-request)\b[^>]*>([\s\S]*?)<\/\1>/g;
 export const stripTags = (s: string) => s.replace(TAG, (_m, _k, inner: string) => inner);
 
 const ROW_ID = /\d{2}[a-z]?/;
-const PR_TOKEN = /\bPR-(\d{2}[a-z]?)\b/g;
 
 // Linear escapes Markdown punctuation in stored text (`analyze-\\*`); a PR title does not.
 export const unescapeMd = (s: string) => s.replace(/\\([\\`*_{}[\]()#+\-.!|])/g, '$1');
-
-export const normRow = (id: string) => id.trim().toLowerCase();
 
 function cells(line: string): string[] {
   const t = line.trim();
@@ -120,12 +105,13 @@ function cells(line: string): string[] {
     .map((c) => c.trim());
 }
 
+const PR_CELL = new RegExp(`^(${ROW_ID.source}(?: \\+ ${ROW_ID.source})?)((?: ⧉)?)((?: auto)?)(?: ✓(?: #(\\d+))?(.*))?$`);
 function parsePrCell(rawCell: string): Pick<PageRow, 'id' | 'auto' | 'bundle' | 'shippedTitle' | 'shippedNumber' | 'unreadable'> {
   const tagTitle = /<pull-request\b[^>]*>([\s\S]*?)<\/pull-request>/.exec(rawCell)?.[1];
-  const plain = stripTags(rawCell).trim();
+  const plain = stripTags(rawCell).replace(/\*\*/g, '').trim();
   const base = { auto: false, bundle: false };
-  if (/^(—|-|PM|parked|)$/i.test(plain) || plain.startsWith('**')) return { ...base, id: '' };
-  const m = new RegExp(`^(${ROW_ID.source}(?: \\+ ${ROW_ID.source})?)((?: ⧉)?)((?: auto)?)(?: ✓(?: #(\\d+))?(.*))?$`).exec(plain);
+  if (/^(—|-|PM|parked|)$/i.test(plain)) return { ...base, id: '' };
+  const m = PR_CELL.exec(plain);
   if (!m) return { ...base, id: '', unreadable: `PR cell unreadable: "${plain}"` };
   const out: ReturnType<typeof parsePrCell> = { id: normRow(m[1]), auto: m[3] === ' auto', bundle: m[2] === ' ⧉' };
   if (m[4]) out.shippedNumber = Number(m[4]);
@@ -143,55 +129,6 @@ function parseIssues(cell: string): { issues: string[]; parents: string[] } {
   // not `(of …)` annotates the row and is not its issue.
   const own = cell.replace(/\([^)]*\)/g, ' ');
   return { issues: [...own.matchAll(/CUL-\d+/g)].map((m) => m[0]), parents };
-}
-
-const RELEASE = /rides the first build after|before the [\w. ]*cut\b|App Review/i;
-const GA = /before GA\b|goes live|go-live|live only after/i;
-
-export function classifyAfter(item: string): AfterItem {
-  const text = item.trim();
-  const pr = /^PR-(\d{2}[a-z]?)( ✓)?(?: \(.*\))?$/.exec(text);
-  if (pr) return { kind: 'pr', row: normRow(pr[1]), text };
-  if (/✓/.test(text) || /\bruled \([a-z]\) \d{4}-\d{2}-\d{2}/i.test(text)) return { kind: 'satisfied', text };
-  const merged = /^(CUL-\d+) merged\b/.exec(text);
-  if (merged) return { kind: 'issue-merged', issue: merged[1], text };
-  if (RELEASE.test(text)) return { kind: 'release', text };
-  if (GA.test(text)) return { kind: 'ga', text };
-  if (/'s |\bpt \d+ live\b|\(.*\bcan be\b.*\)/.test(text)) return { kind: 'partial', text };
-  if (/^Lane [A-Z]\b|^EN-\d+$|^W\d+ to W\d+/.test(text)) return { kind: 'group', text };
-  const key = /\b(PMD-\d+|D\d+|K\d+|E-\d+|CUL-\d+)\b/.exec(text)?.[1];
-  if (/\*\*|\byour\b|\byou\b/.test(text) || (key?.startsWith('CUL-') && !/ruled|ruling/.test(text)))
-    return { kind: 'pm', text, key: key ?? text };
-  if (/\bruled?\b|\bruling\b|\bPMD-\d+|\bD\d+\b|\bsheet\b|\bS1\b|\binterim rule\b|\bnumber\b/.test(text))
-    return { kind: 'ruling', text, key: key ?? text };
-  return { kind: 'unknown', text };
-}
-
-function parseAfter(cell: string): AfterItem[] {
-  const t = cell.trim();
-  if (t === '' || /^—/.test(t)) return [];
-  // Split on top-level `,` and ` · ` only: `PR-11a's corpus format (null scenarios can be
-  // written now)` stays one item, and so does `EN-8, EN-9, EN-10` read as one group below.
-  const items: string[] = [];
-  let depth = 0;
-  let cur = '';
-  for (let i = 0; i < t.length; i++) {
-    const ch = t[i];
-    if (ch === '(') depth++;
-    if (ch === ')') depth = Math.max(0, depth - 1);
-    if (depth === 0 && (ch === ',' || t.startsWith(' · ', i))) {
-      items.push(cur);
-      cur = '';
-      if (ch !== ',') i += 2;
-      continue;
-    }
-    cur += ch;
-  }
-  items.push(cur);
-  const parsed = items.map((s) => s.trim()).filter(Boolean).map(classifyAfter);
-  // `EN-8, EN-9, EN-10` names a group of work, not a PR: one hold, not three.
-  if (parsed.length > 1 && parsed.every((p) => p.kind === 'group')) return [{ kind: 'group', text: t }];
-  return parsed;
 }
 
 // Build notes: `**PR-NN:**`, `**PR-NN to PR-MM:**` or `**PR-NN** (CUL-NNN …):` markers,
@@ -245,17 +182,46 @@ function leadMarkerOf(line: string): LeadMarker | undefined {
 // like the parenthesised form; a range (`PR-03 to PR-05`) keeps its colon form.
 const TITLED_PR = new RegExp(`${LINE_LEAD}(\\*\\*PR-(\\d{2}[a-z]?)(?:\\s+to\\s+PR-(\\d{2}[a-z]?))?(?![\\w:*])(?!\\s+to\\s+PR-)\\s*[·—–-]?\\s*([^*]*?)\\*\\*:?)`, 'i');
 // `also`: every other row the bold lead names (`**PR-03 and PR-04**: …`). The line goes to
-// each and tangles each: whose words they are is a reader's call, and no line is dropped.
+// each and tangles each: whose words they are is a reader's call, and no line is dropped. Right
+// after the first number a bare one names a row too (`**PR-01/02:**`, `**PR-01, 02 · …**`).
 function titledMarkerOf(line: string): (LeadMarker & { title: string; to?: string; also: string[] }) | undefined {
   const m = TITLED_PR.exec(line);
   if (!m || !m[4].trim()) return undefined;
   const index = m.index + m[0].length - m[1].length;
   const title = m[4].trim();
-  const also = [...title.matchAll(/\bPR-(\d{2}[a-z]?)\b/gi)].map((x) => x[1]);
+  const bare = /^(?:(?:[/,+&]|and\b)\s*(?:PR-)?\d{2}[a-z]?\b\s*)+/i.exec(title)?.[0].match(/\d{2}[a-z]?/gi) ?? [];
+  const also = [...bare, ...[...title.matchAll(/\bPR-(\d{2}[a-z]?)\b/gi)].map((x) => x[1])];
   return { index, len: m[1].length, from: m[2], to: m[3], span: index + m[1].length, title: /[.;:!?]$/.test(title) ? title : `${title}.`, also };
 }
+// `**PR-NN** · words` and `**PR-NN ·** words`: the bold holds only the number. Links wrote its
+// 18 notes so and Clinical voice its four, and none was read (CUL-3367).
+const PLAIN_PR = new RegExp(`${LINE_LEAD}(\\*\\*PR-(\\d{2}[a-z]?)(?:\\*\\*\\s*[·—–:-]|\\s*[·—–-]\\s*\\*\\*)\\s*)(?=\\S)`, 'i');
+function plainMarkerOf(line: string): LeadMarker | undefined {
+  const m = PLAIN_PR.exec(line);
+  if (!m) return undefined;
+  const index = m.index + m[0].length - m[1].length;
+  return { index, len: m[1].length, from: m[2], span: index + m[1].length };
+}
+const opensNote = (line: string) => !!leadMarkerOf(line) || !!titledMarkerOf(line) || !!plainMarkerOf(line) || /\*\*PR-\d{2}[a-z]?(?: to PR-\d{2}[a-z]?)?:\*\*/.test(line);
+const NOTE_FIELD = /\bDone when\b|\bVerify(?: with)?:|\bMerge gates?\b[^.:]*:|\bGA gate:|\bHotspot:|\bMode:|\bForks?:|\bplan-gated\b/i;
 // A line that opens by naming one row, heading marks included: where an unread note sits.
-const UNREAD_LEAD = /^\s*(?:>\s*)?(?:(?:[*+-]|\d+[.)])\s+)?[#*_`(\[\s]*PR[-\s]?(\d+[a-z]?)\b(?!\s*(?:,|→|->|and\s+PR))/i;
+const UNREAD_LEAD = /^\s*(?:>\s*)?(?:(?:[*+-]|\d+[.)])\s+)?[#*_`(\[\s]*PR[-\s]?(\d+[a-z]?)(?![a-z0-9])(?!\s*(?:,|→|->|and\s+PR))/i;
+// With one of a note's fields beside it, a line may name several (`PR-01 and PR-02: Merge gate:`)
+// or name them after the field (`Merge gate on PR-01, 02:`), and a heading or a line of merge
+// gates may name them anywhere.
+const FIELD_LEAD = /^\s*(?:>\s*)?(?:(?:[*+-]|\d+[.)])\s+)?[*_`(\[\s]*(?:Merge gates? (?:on|for|of) )?(PR[-\s]?\d+[a-z]?(?:[\s*_`]*(?:[,/+&]|and|to)[\s*_`]*(?:PR[-\s]?)?\d+[a-z]?)*)[*_`)\]\s]*[:·—–]/i;
+const padded = (id: string) => normRow(id).replace(/^(\d)(?!\d)/, '0$1');
+const rowsNamed = (line: string): RowId[] => {
+  const lead = /^\s*#|^\W*Merge gates\W*:/i.test(line) ? line.match(/\bPR[-\s]?\d+[a-z]?/gi)?.join() : (FIELD_LEAD.exec(line) ?? UNREAD_LEAD.exec(line))?.[1];
+  return (lead?.match(/\d+[a-z]?/gi) ?? []).map(padded);
+};
+// A gate listed for several rows (`Merge gate on PR-01, 05: …`) that the row's own note says too.
+const saysToo = (note: string, line: string) => {
+  const gate = /\bMerge gates? (?:on|for|of) [^:]*:\s*(.+?)(?:\.(?:\s|$)|$)/i.exec(line)?.[1];
+  return !!gate && note.includes(gate);
+};
+// In the order section a bold line that names several rows and holds no field is a rule, not a note.
+const isRule = (line: string) => !NOTE_FIELD.test(line) && /^\W*PR-\d{2}[a-z]?\**\s*(?:→|->|,|and\b|[^:.·—–]*\bPR-\d)/i.test(line);
 // Each row's note as the pieces it was read from, one per source line: a Hotspot is read
 // per piece as well as over the whole, so a phrase with no closing period never swallows
 // the line joined after it (adversarial pass 2).
@@ -322,7 +288,7 @@ function buildNotes(plain: string, order: RowId[], tangled: Map<RowId, string>):
     let keep: RowId[] = [];
     const listItem = listOf.length > 0 && TOP_ITEM.test(line) && !/^(?:[*_-]\s*){3,}$/.test(line) && !hidden;
     if (listItem) {
-      const marked = !!leadMarkerOf(line) || !!titledMarkerOf(line) || /\*\*PR-\d{2}[a-z]?(?: to PR-\d{2}[a-z]?)?:\*\*/.test(line);
+      const marked = opensNote(line);
       if (marked || NAMES_ROW.test(line)) tangle(listOf, line);
       if (!marked) {
         const item = ITEM_LEAD.exec(line)!;
@@ -335,7 +301,7 @@ function buildNotes(plain: string, order: RowId[], tangled: Map<RowId, string>):
     }
     if (BOLD_PR_LEAD.test(line) || NOTE_STOP.test(line)) listOf = [];
     const hits: { index: number; len: number; from: string; to?: string; label?: string; title?: string; also?: string[] }[] = [];
-    const lead = leadMarkerOf(line) ?? titledMarkerOf(line);
+    const lead = leadMarkerOf(line) ?? titledMarkerOf(line) ?? plainMarkerOf(line);
     if (lead) hits.push(lead);
     for (const h of line.matchAll(marker))
       if (!lead || h.index! >= lead.span) hits.push({ index: h.index!, len: h[0].length, from: h[1], to: h[2] });
@@ -409,35 +375,6 @@ export function canonFile(name: string): string {
   return n;
 }
 
-function parseOrder(plain: string): OrderRule[] {
-  const sec = /^#{2,3} Never at the same time\s*$([\s\S]*?)(?=^#{2,3} )/m.exec(plain + '\n## ')?.[1] ?? '';
-  const rules: OrderRule[] = [];
-  for (const bullet of sec.split('\n').filter((l) => /^\s*[*-] /.test(l))) {
-    const text = bullet.replace(/^\s*[*-] /, '').trim();
-    if (/Allowed, and named/i.test(text)) {
-      rules.push({ kind: 'allowed', rows: tokens(text), text });
-      continue;
-    }
-    // `A → B → C`, `A then B`, `Lane C (A → B), then C, D, one at a time`.
-    const segments = text.split(/,?\s+then\s+/);
-    const chainOrder: RowId[] = [];
-    for (const seg of segments) {
-      const toks = tokens(seg, true);
-      if (!toks.length) continue;
-      if (/one at a time/i.test(seg) && !/→/.test(seg)) rules.push({ kind: 'one-at-a-time', rows: toks, text });
-      chainOrder.push(...toks);
-    }
-    if (segments.length > 1 || /→/.test(text)) rules.push({ kind: 'chain', rows: chainOrder, text });
-  }
-  return rules;
-}
-
-// `PR-14 → 14b → 14c` names 14b without its prefix: after an arrow a bare id counts.
-function tokens(text: string, bareAfterArrow = false): RowId[] {
-  const re = bareAfterArrow ? /(?:\bPR-|→\s*)(\d{2}[a-z]?)\b/g : PR_TOKEN;
-  return [...text.matchAll(re)].map((m) => normRow(m[1]));
-}
-
 function parsePaths(plain: string): CriticalPath[] {
   const paths: CriticalPath[] = [];
   for (const line of plain.split('\n')) {
@@ -478,7 +415,8 @@ export function parsePage(raw: string): Page {
       continue;
     }
     if (/^\|\s*-/.test(rawLine.trim())) continue;
-    if (/^\*\*.*\*\*$/.test(p[0])) {
+    // A bold cell is a wave's title, unless it holds a row's number or the line names an issue.
+    if (/^\*\*.*\*\*$/.test(p[0]) && !/\bCUL-\d/.test(p[1] ?? '') && !PR_CELL.test(p[0].replace(/\*\*/g, '').trim())) {
       wave = p[0].replace(/\*\*/g, '');
       continue;
     }
@@ -492,7 +430,7 @@ export function parsePage(raw: string): Page {
       issues,
       parents,
       what: p[2] ?? '',
-      after: parseAfter(p[3] ?? ''),
+      after: [],
       afterText: p[3] ?? '',
       lane: p[4] ?? '',
       note: '',
@@ -501,8 +439,31 @@ export function parsePage(raw: string): Page {
     });
   }
   const tangled = new Map<RowId, string>();
-  const notes = buildNotes(plain, rows.map((r) => r.id).filter(Boolean), tangled);
+  const order = rows.map((r) => r.id).filter(Boolean);
+  const partsOf = (r: PageRow) => r.id.split(' + ').filter(Boolean);
+  // One number on two rows: a PR, a launch or a go that names it could mean either.
   for (const r of rows) {
+    const twice = partsOf(r).find((x) => rows.filter((o) => partsOf(o).includes(x)).length > 1);
+    if (twice) r.unreadable = `the page gives PR-${twice} to more than one row`;
+  }
+  const parts = new Set(order.flatMap((id) => id.split(' + ').map(normRow)));
+  const notes = buildNotes(plain, order, tangled);
+  // A line that opens by naming a row, in no shape a marker reads, and holds one of a note's
+  // fields (a title: on it, or under it as far as the next note, or the next heading of its own
+  // weight or that names a row) is a note nobody read, beside another that was: its gate would be
+  // lost (CUL-3367). A title is a heading, or a line alone above a paragraph, which no note takes.
+  const lines = plain.split('\n');
+  const weight = (l: string) => /^\s*(#{1,6})\s/.exec(l)?.[1].length ?? 7;
+  const unreadFields = lines.filter((l, n) => {
+    const below = lines[n + 1]?.trim() ? '' : (lines[n + 2] ?? '');
+    const alone = /^\W*(?:\*\*PR-[^*]*\*\*:?|PR-[^*.]*)\s*$/i.test(l) && /^[^\s|#>]/.test(below) && !TOP_ITEM.test(below);
+    if (/^\s*\|/.test(l) || (opensNote(l) && !alone) || !rowsNamed(l).length) return false;
+    const under = alone || weight(l) < 7 ? lines.slice(n + 1) : [];
+    const end = under.findIndex((x) => opensNote(x) || (weight(x) < 7 && (weight(x) <= weight(l) || rowsNamed(x).length > 0)));
+    return NOTE_FIELD.test([l, ...(end < 0 ? under : under.slice(0, end))].join('\n'));
+  });
+  for (const r of rows) {
+    r.after = parseAfter(r.afterText, parts);
     const ids = r.id.split(' + ').map(normRow);
     const tangle = ids.map((i) => tangled.get(i)).find(Boolean);
     if (tangle) r.noteTangled = tangle;
@@ -510,12 +471,12 @@ export function parsePage(raw: string): Page {
     r.note = pieces.join(' ');
     // No note read, yet a line outside the table opens by naming the row: the page has a
     // note the parser cannot read. Said as that, never as "no Done when" (CUL-3041).
-    if (!r.note.trim() && r.id) {
-      const named = plain.split('\n').find((l) => !/^\s*\|/.test(l) && ids.includes(normRow((UNREAD_LEAD.exec(l)?.[1] ?? '').replace(/^(\d)(?!\d)/, '0$1'))));
+    if (r.id) {
+      const named = unreadFields.find((l) => rowsNamed(l).some((x) => ids.includes(x)) && !saysToo(r.note, l)) ?? (r.note.trim() ? undefined : lines.find((l) => !/^\s*\|/.test(l) && ids.includes(padded(UNREAD_LEAD.exec(l)?.[1] ?? ''))));
       if (named) r.noteUnread = named.trim().slice(0, 60);
     }
     r.hotspots = [...new Set([...hotspotsOf(r.note), ...pieces.flatMap(hotspotsOf)])];
-    r.mergeGate = /Merge gate:\s*(.*?)(?:\.(?=\s|$)|$)/.exec(r.note)?.[1]?.trim();
+    r.mergeGate = mergeGateOf(r.note);
     r.gaGate = /GA gate:\s*(.*?)(?:\.(?=\s|$)|$)/.exec(r.note)?.[1]?.trim();
     // A `schema` lane or a note saying `plan-gated: migration` is a migration too: Correct the
     // visit's PR-03 said both and read as no migration, so only its file name held its go (CUL-2995).
@@ -530,7 +491,7 @@ export function parsePage(raw: string): Page {
   }
   return {
     rows,
-    order: parseOrder(plain),
+    order: parseOrder(plain, rows, (l) => opensNote(l) && !isRule(l)),
     paths: parsePaths(plain),
     pathLines: plain
       .split('\n')
@@ -540,24 +501,10 @@ export function parsePage(raw: string): Page {
     boardRaw,
     hasBoard: !!boardStart,
     alias: /^Alias:\s*(.+)$/m.exec(plain)?.[1]?.trim(),
-    doneMeans: parseDoneMeans(plain),
+    ...parseDoneMeans(plain, order),
     shipBar: parseShipBar(plain),
     plain,
   };
-}
-
-// `Done means (rows): 11b, 09, 13a, 41` (bold or not). Each token is a PR number; a
-// `PR-` prefix and a combined `03 + 04` are read as the page writes them elsewhere.
-export function parseDoneMeans(plain: string): RowId[] | undefined {
-  const m = /^\**Done means \(rows\):\**\s*(.*)$/m.exec(plain.split('\n').map((l) => l.trim()).join('\n'));
-  if (!m) return undefined;
-  return m[1]
-    .replace(/\*\*/g, '')
-    .split(/[,;·]|\s+and\s+/)
-    .flatMap((t) => t.split(' + '))
-    .map((t) => /(?:PR-)?(\d{2}[a-z]?)\b/.exec(t.trim())?.[1])
-    .filter((x): x is string => !!x)
-    .map(normRow);
 }
 
 // `Ship bar: <text>`. A placeholder (`TBD`, `none`, a dash) states no bar: the gate stays off.

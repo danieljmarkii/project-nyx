@@ -1,9 +1,13 @@
 // The progress update (CUL-1624), replayed on The workflow audit's facts of 2026-10-06 and
 // on Engines v3's run order of 2026-10-05.
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+import { asksFor, type BoardGo } from './board.ts';
 import * as E from './fixtures/facts-2026-10-05.ts';
 import * as F from './fixtures/progress-workflow-audit-2026-10-06.ts';
-import { planDispatch } from './plan.ts';
+import { planDispatch, type PlanInput } from './plan.ts';
 import {
   bar,
   cyclesFrom,
@@ -69,6 +73,8 @@ describe('The workflow audit at 23:56Z on 10/6 (the dry run)', () => {
       ['CUL-1615', 1083, 55],
       ['CUL-1621', 1084, 92],
     ]);
+    // Launched again on a branch that had merged: the merge is not this launch's.
+    expect(cyclesFrom([{ ...F.LAUNCHES[0], at: F.NOW }], F.PRS)).toEqual([]);
   });
 
   it('counts children, never their parent; drops canceled and duplicate issues', () => {
@@ -153,11 +159,72 @@ describe('a run order (Engines v3 at 21:10Z on 10/5)', () => {
     // With the in-flight engine rows gone, PR-36's own hold frees too.
     expect(nextFromPlan(freed).filter((n) => n.on === 'now').map((n) => n.id)).toEqual(['PR-23a', 'PR-36', 'PR-27b']);
     expect(next).toContainEqual({ id: 'PR-33', on: 'PR-31 merging' });
-    for (const h of plan.pmHolds) for (const r of h.freesOutright) expect(next).toContainEqual({ id: `PR-${r}`, on: `your ruling: ${h.key}` });
+    expect(next).toContainEqual({ id: 'PR-30', on: 'your ruling: D2' });
   });
 
-  it('on you: the holds in the index\'s order, with what each frees', () => {
-    expect(holdsFromPlan(plan)).toEqual(plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length })));
+  it('on you: each question once, with the rows it frees by itself and the rows it holds', () => {
+    const holds = holdsFromPlan(plan);
+    expect(holds).toContainEqual({ text: 'D2', frees: 1, holds: 1 });
+    // The last two hold one row between them, so neither frees it alone.
+    expect(holds.map((h) => [h.frees, h.holds])).toEqual([[1, 1], [1, 1], [0, 1], [0, 1]]);
+  });
+
+  // CUL-3367 R6: PR-23a's session stopped to ask, so its row waits on the PM and does not run.
+  it('a session that waits for an answer is on you, and named first', () => {
+    const asking = planDispatch({
+      ...plan0(), prs: [...E.MERGED, E.PR_1064], claims: [], sessions: { s23a: 'blocked' },
+      launches: [{ project: 'Engines v3', row: '23a', issue: 'CUL-1', session: 's23a', branch: 'claude/engines-v3-pr23a-10052000', at: '2026-10-05T20:00:00Z', how: 'go' }],
+    });
+    expect(asking.verdicts.find((v) => v.row === '23a')!.state).toMatchObject({ kind: 'running', onYou: 's23a' });
+    expect(stateIn(asking, 'PR-23a')).toBe('on-you');
+    // Only what the go itself needs comes before it.
+    expect(holdsFromPlan(asking, ['"go project", to start its rows']).slice(0, 2)).toEqual([{ text: '"go project", to start its rows' }, { text: 'PR-23a waits for an answer in its session' }]);
+  });
+});
+
+// CUL-3367: this update is emailed to the PM, so it says of the go what the Board says. The words
+// for each thing that can hold a row are in board.test.ts, read beside the Board's own.
+describe('what the update says of the go', () => {
+  const NOW = '2026-11-28T12:00:00Z';
+  const PAGE = fs.readFileSync(path.join(__dirname, 'fixtures/preflight-project.page.md'), 'utf8');
+  const issues = (over: Record<string, object> = {}) => Object.fromEntries(Array.from({ length: 7 }, (_, i) => `CUL-900${i + 1}`).map((id) => [id, { id, state: 'Todo', labels: [], blockedBy: [], ...over[id] }]));
+  const planOf = (over: Partial<PlanInput>, page = PAGE) =>
+    planDispatch({ now: NOW, project: { name: 'Fixture go: a project for the preflight', description: page }, prs: [], issues: issues(), claims: [], sessions: {}, launches: [], mainMigrations: [], ...over });
+  const go = { session: 'session_01Me', offer: 'o1', go: 'g1', at: '2026-11-28T09:00:00Z', rows: planOf({}).page.rows.filter((r) => r.id).map((r) => ({ row: r.id, what: r.what })) };
+  const PAUSED = '2026-11-28T11:00:00Z';
+  const FIRST = { number: 901, title: 'Fixture go PR-01: x', state: 'merged' as const, headRef: 'claude/fixture-go-pr01-11280000', createdAt: NOW, mergedAt: NOW };
+
+  const cycles = [30, 40, 50].map((minutes, i) => ({ id: `${i}`, pr: i, launchedAt: NOW, mergedAt: NOW, minutes }));
+  const update = (p: ReturnType<typeof planOf>, says: BoardGo) =>
+    renderProgress({ alias: 'Fixture go', now: NOW, since: NOW, units: unitsFromPlan(p, []), launches: [], cycles, next: nextFromPlan(p, !!says.paused), holds: holdsFromPlan(p, asksFor(p, says)), slots: 6 }).split('\n');
+
+  // PR-06 is off the path, where no "go project" reaches. A paused project said its rows were
+  // ready, and that nothing waited on the PM.
+  it.each<[string, Partial<PlanInput>, BoardGo, string, string]>([
+    ['with no go yet, beside its offer', {}, { live: false, offered: true }, 'ready now: PR-01, PR-07', '"go project", to start its rows'],
+    ['beside an offer without PR-01, whose merge was undone', { prs: [FIRST], rollbacks: [{ pr: 901 }] }, { live: false, offered: true }, 'ready now: PR-07 · on your "go 01": PR-01', '"go project", to start its rows'],
+    ['under a go', { go }, { live: true }, 'ready now: PR-01, PR-07', 'nothing'],
+    ['under a go the PM paused', { go }, { live: true, paused: PAUSED }, 'on your "go project" (it is paused): PR-01, PR-07', '"go project" starts it again (you paused it 11/28)'],
+    ['paused before any go', {}, { live: false, paused: PAUSED, offered: true }, 'on your "go project" (it is paused): PR-01, PR-07', '"go project" starts it again (you paused it 11/28)'],
+  ])('%s', (_what, over, says, ready, onYou) => {
+    const lines = update(planOf(over), says);
+    expect(lines[3]).toBe(`Next: ${ready} · on your "go 06": PR-06 · on PR-01 merging: PR-02, PR-03, PR-04 · on PR-02 merging: PR-05`);
+    expect(lines[4]).toBe(`On you: ${onYou}`);
+  });
+
+  it('a row one answer frees is on that answer, and on nothing else', () => {
+    const asks = PAGE.replace(/^(\| 07 \|[^|]*\|[^|]*\|)[^|]*/m, '$1 Q-1 ruled (CUL-3323) ');
+    expect(update(planOf({ go }, asks), { live: true }).slice(3, 5)).toEqual([
+      'Next: ready now: PR-01 · on your "go 06": PR-06 · on PR-01 merging: PR-02, PR-03, PR-04 · on PR-02 merging: PR-05 · on your ruling: CUL-3323 Q-1: PR-07',
+      'On you: Q-1 ruled (CUL-3323) (frees 1, holds 1)',
+    ]);
+  });
+
+  // PR-02 is taken out, PR-03's issue waits for the PM and PR-06 is off the path. PR-07 has no
+  // verify line, which dispatch puts right itself.
+  it('a row that needs the PM\'s own word is not one to run without them; one dispatch settles is', () => {
+    const p = planOf({ go, out: ['02'], issues: issues({ 'CUL-9003': { labels: ['Waiting on PM'] } }), prs: [FIRST] }, PAGE.replace('Done when: the fourth table prints. Verify with: the fixture jest suite.', 'Done when: the fourth table prints.'));
+    expect(update(p, { live: true })[5]).toMatch(/^Estimate: 3 rows to run ≈ .*; not counted: 3 waiting on you or a gate$/);
   });
 });
 
@@ -211,7 +278,8 @@ describe('moved since', () => {
     expect(moved({ since: '2026-10-06T17:00:00Z' })).toBe(
       'Moved since Oct 6 12:00 CT: merged CUL-1621 (#1084), CUL-1622 (#1084) · launched CUL-1621, CUL-1622, CUL-1623, CUL-1624, CUL-1517',
     );
-    expect(moved({ since: '2026-10-06T17:00:00Z', now: '2026-10-06T18:30:00Z' })).toBe('Moved since Oct 6 12:00 CT: launched CUL-1621, CUL-1622');
+    const again = { ...F.LAUNCHES.find((l) => l.row === 'CUL-1621')!, session: 'session_01Again', at: '2026-10-06T18:20:00Z' };
+    expect(moved({ since: '2026-10-06T17:00:00Z', now: '2026-10-06T18:30:00Z', launches: [...F.LAUNCHES, again] })).toBe('Moved since Oct 6 12:00 CT: launched CUL-1621, CUL-1622');
   });
 
   it('a done-short wake is named with its reason', () => {
@@ -226,8 +294,8 @@ describe('moved since', () => {
   it('the window starts at the newest progress update, else a day back', () => {
     const updates = [
       { body: '**/dispatch run**\n\nLaunched …', createdAt: '2026-10-06T23:53:45Z' },
-      { body: '**/dispatch progress**\n\nProgress: …', createdAt: '2026-10-06T12:45:00Z' },
       { body: '**/dispatch progress**\n\nProgress: …', createdAt: '2026-10-05T12:45:00Z' },
+      { body: '**/dispatch progress**\n\nProgress: …', createdAt: '2026-10-06T12:45:00Z' },
     ];
     expect(sinceOf(updates, F.NOW)).toBe('2026-10-06T12:45:00Z');
     expect(sinceOf(updates.slice(0, 1), F.NOW)).toBe(SINCE);
@@ -239,6 +307,10 @@ describe('the lines', () => {
     expect(bar(25, 38)).toBe('▓▓▓▓▓▓░░░░');
     expect(bar(0, 0)).toBe('░░░░░░░░░░');
     expect(bar(3, 3)).toBe('▓▓▓▓▓▓▓▓▓▓');
+  });
+
+  it('a project with no rows yet is at none', () => {
+    expect(renderProgress(auditInput({ units: [] })).split('\n')[0]).toContain('0 of 0 merged (0%) ░░░░░░░░░░');
   });
 
   it('quantiles interpolate, so an even median is the mean of the middle two', () => {

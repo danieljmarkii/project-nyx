@@ -53,9 +53,9 @@ describe('#1084, replayed', () => {
   it('17:48Z: green, mergeable, idle, no stop sent → stalled, with the facts-only note', () => {
     const [s] = findStalls(base({ now: '2026-10-06T17:48:00Z' }));
     expect(s).toMatchObject({ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'stalled' });
-    expect(s.note).toBe(noteText(F.ALIAS, 'CUL-1621', F.pr1084(checksOf(F.RUNS_FINAL))));
-    expect(s.note!.split('\n')[0]).toBe(
-      '/dispatch note · The workflow audit · CUL-1621 · #1084 at 443a08b: every check passed (the last at 2026-10-06T17:37:37Z), GitHub reports it mergeable, and this session is idle.',
+    expect(s.note).toBe(noteText('CUL-1621', F.pr1084(checksOf(F.RUNS_FINAL))));
+    expect(s.note).toBe(
+      '/dispatch note · CUL-1621 · #1084 at 443a08b: every check that counts passed (the last at 2026-10-06T17:37:37Z), GitHub reports it mergeable, and this session is idle.',
     );
   });
 
@@ -69,6 +69,31 @@ describe('#1084, replayed', () => {
     expect(findStalls(base({ notes }))).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'stalled', notedAt: '2026-10-06T18:53:00Z' }]);
     const moved = { ...F.pr1084(checksOf(F.RUNS_FINAL)), headSha: 'abc1234' };
     expect(findStalls(base({ notes, prs: [moved] }))[0].note).toBeDefined();
+  });
+});
+
+// #1792, 2026-12-17: no Mac for its native change, twice, and GitHub told nobody.
+describe('a native change whose simulator run ended without a pass', () => {
+  const ENDED = '2026-10-06T18:00:00Z';
+  const pr = (over: object = {}) => ({ ...F.pr1084({ state: 'unsure' as const, doneAt: ENDED }), mergeable: null, ...over });
+  const at = (now: string, notes: StallInput['notes'] = []) => findStalls(base({ now, prs: [pr()], notes }));
+
+  it('is told so, whatever GitHub says about merging, once the grace is over', () => {
+    expect(at('2026-10-06T18:05:00Z')).toEqual([]);
+    const [s] = at('2026-10-06T18:11:00Z');
+    expect(s.note).toBe('/dispatch note · CUL-1621 · #1084 at 443a08b: the simulator run its native change waits for ended without a pass at 2026-10-06T18:00:00Z, the other checks that count passed, and this session is idle.');
+    expect(s.note).not.toMatch(/\b(go|approved|yes|merge|apply|ship it)\b/i);
+  });
+
+  it('once per try: a run that ended after the last note gets another, on the same head', () => {
+    const noted = (when: string) => [{ session: F.SESSION, sha: F.HEAD, at: when }];
+    expect(at('2026-10-06T18:30:00Z', noted('2026-10-06T18:11:00Z'))[0]).toMatchObject({ notedAt: '2026-10-06T18:11:00Z' });
+    expect(at('2026-10-06T18:30:00Z', noted('2026-10-06T17:50:00Z'))[0].note).toBeDefined();
+  });
+
+  it('a green head is still noted once, however late its last check ended', () => {
+    const notes = [{ session: F.SESSION, sha: F.HEAD, at: '2026-10-06T17:00:00Z' }];
+    expect(findStalls(base({ notes }))[0].note).toBeUndefined();
   });
 });
 

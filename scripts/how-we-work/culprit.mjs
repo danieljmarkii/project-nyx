@@ -94,18 +94,18 @@ export default {
       { name: 'Decision briefs', lines: ['2 to 4 options,', 'a pick or dissent'] },
       { name: 'The spec', lines: ['§0 decisions to', 'kickoff prompts'] },
       { name: 'The run order', lines: ['PR by PR, on its', 'Linear project'] },
-      { name: '`/dispatch`', lines: ['proposes ready', 'rows, ≤6 repo wide'] },
+      { name: '`/dispatch`', lines: ['starts ready', 'rows, ≤6 repo wide'] },
       { name: 'Build sessions', lines: ['each is Fig. 1;', 'most behind flags'] },
     ],
     human: [
       { under: 1, name: 'You react', line: 'to its R-x prompts', down: 'round N', up: 'reactions' },
       { under: 3, name: 'You rule', line: 'brief by brief', down: 'brief', up: 'ruling' },
-      { under: 6, name: 'You pick rows', line: 'or mark them auto', down: 'proposal', up: 'picks' },
+      { under: 6, name: 'You type one go', line: 'or pick a few rows', down: 'the list', up: 'go project' },
       { under: 7, name: 'You test', line: 'or waive; then GA', down: 'QA script', up: 'verdict' },
     ],
     footnote: 'Indigo boxes are you. Each pair of arrows is a handoff and its answer; your reactions turn round N into round N+1.',
-    caption: "Each track is a Linear project whose page carries the run order: which PR follows which, which may run side by side, and which never at the same time. Since 28 September `/dispatch` reads that page against GitHub and says why it holds each row back; since 6 October it keeps at most six sessions in flight across the whole repo. Most new surfaces now ship dark behind a beta flag and graduate in four steps: the flip for every account, a removal PR that deletes the gate and the old path, one native build, a closeout. Between tracks, Quick Win sweeps take the small items.",
-    aria: 'A track runs left to right in four phases: discover, decide, specify, build and ship. Sessions produce a research brief, mock rounds, a design critique, decision briefs, the spec, the run order, dispatch proposals and the build sessions. You react to each mock round, rule on each brief, pick which rows start, and test before calling GA.',
+    caption: "Each track is a Linear project whose page carries the run order: which PR follows which, which may run side by side, and which never at the same time. Since 28 September `/dispatch` reads that page against GitHub and says why it holds each row back; since 6 October it keeps at most six sessions in flight across the whole repo; since 24 December one typed `go project` starts every row on its list as what it waits on merges. Most new surfaces now ship dark behind a beta flag and graduate in four steps: the flip for every account, a removal PR that deletes the gate and the old path, one native build, a closeout. Between tracks, Quick Win sweeps take the small items.",
+    aria: 'A track runs left to right in four phases: discover, decide, specify, build and ship. Sessions produce a research brief, mock rounds, a design critique, decision briefs, the spec, the run order, dispatch launches and the build sessions. You react to each mock round, rule on each brief, give one go for the whole run order, and test before calling GA.',
   },
 
   ladder: {
@@ -139,7 +139,7 @@ export default {
         ['Sessions stop and ask', 'A non trivial BUILD plan (a routine `/dispatch` row excepted); anything touching RLS, Storage, deletion or export; a persona conflict; a spec edit; new scope.'],
         ['Only you', 'Rulings, device checks, App Store and console steps, and the word to merge anything `/dispatch` did not launch.'],
         ['Never, for anyone', 'Deploying an Edge Function outside the deploy workflow, break glass aside. Committing to main.'],
-        ['Handed off already', 'Low risk `/dispatch` rows you mark `auto` (3 October, replacing the 29 September standing yes) and their self merge when green. On `/wrap and merge`, the session merges through the steward gate (3 October). Edge Function deploys on merge.'],
+        ['Handed off already', 'Starting every `/dispatch` row your one `go project` covers (24 December, replacing `auto`) and their self merge when green. On `/wrap and merge`, the session merges through the steward gate (3 October). Edge Function deploys on merge.'],
       ],
     }],
     state: {

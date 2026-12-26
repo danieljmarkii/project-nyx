@@ -26,6 +26,18 @@ describe('a child on a permission prompt', () => {
 
   it('the line names the row, the words, the title and the session', () => {
     expect(promptLine(findPrompts(base())[0])).toBe(`PR-15 — a permission prompt: "Approve or deny Bash" in "Workflow v2 PR-15" (${S}); open that session and answer it`);
+    expect(promptLine(findPrompts(base({ needsAction: {} }))[0])).toBe(`PR-15 — blocked: "(none read)" in "Workflow v2 PR-15" (${S}); open that session and answer it`);
+  });
+
+  it.each(['Approve or deny Bash', ' approve or deny mcp__linear__save_issue\n', 'Approve or deny Edit: the plan is on the issue'])('%j is a permission prompt', (words) => {
+    expect(findPrompts(base({ needsAction: { [S]: words } }))[0]?.kind).toBe('permission');
+  });
+
+  // Any of four words once made a prompt, and a session asking about a spec stopped its project.
+  it.each([
+    'Do you approve the one-line edit to the spec?', 'Approve Bash', 'deny, or say what to change', 'Bash needs your permission', 'Choose A or B, or approve or deny both', 'The push is ready.\nApprove or deny Bash',
+  ])('%j is a question: it is listed, and it is no dialog', (words) => {
+    expect(findPrompts(base({ needsAction: { [S]: words } }))[0]?.kind).toBe('blocked');
   });
 
   it('a permission prompt is listed even after the child sent a stop: the stop is not the dialog', () => {
@@ -38,13 +50,17 @@ describe('a child on a permission prompt', () => {
   });
 
   it('a working child has answered it; a gone one cannot be answered', () => {
-    expect(findPrompts(base({ sessions: { [S]: 'working' } }))).toEqual([]);
-    expect(findPrompts(base({ sessions: {} }))).toEqual([]);
+    for (const b of ['working', 'gone'] as const) expect(findPrompts(base({ sessions: { [S]: b } }))).toEqual([]);
+  });
+
+  // A session missing from the facts once read as closed, minutes after it was launched.
+  it('one whose state nobody read may be on it: listed by the dialog\'s own words, and by no others', () => {
+    expect(findPrompts(base({ sessions: {} }))[0]?.kind).toBe('permission');
+    for (const words of ['Run command?', null]) expect(findPrompts(base({ sessions: {}, needsAction: { [S]: words } }))).toEqual([]);
   });
 
   it('blocked with no needs_action is still listed: blocked on something unread', () => {
-    expect(findPrompts(base({ needsAction: { [S]: null } }))[0]).toMatchObject({ kind: 'blocked', needsAction: '(none read)' });
-    expect(findPrompts(base({ needsAction: { [S]: '   ' } }))[0]?.kind).toBe('blocked');
+    for (const nothing of [null, '   ']) expect(findPrompts(base({ needsAction: { [S]: nothing } }))[0]).toMatchObject({ kind: 'blocked', needsAction: '(none read)' });
   });
 
   it('idle with no needs_action, nothing listed', () => {
@@ -62,18 +78,32 @@ describe('a child on a permission prompt', () => {
   });
 
   it('a launched child missing from needsAction is named as not read, never read as "none"', () => {
-    expect(unread({ alias: 'Workflow v2', launches: [LAUNCH], sessions: { [S]: 'blocked' }, needsAction: {} })).toEqual([S]);
-    expect(unread({ alias: 'Workflow v2', launches: [LAUNCH], sessions: { [S]: 'blocked' }, needsAction: { [S]: null } })).toEqual([]);
-    expect(unread({ alias: 'Workflow v2', launches: [LAUNCH], sessions: {}, needsAction: {} })).toEqual([]);
+    // Once, however often it was launched; a launch with no session and another project's are nobody's to read.
+    const launches = [LAUNCH, LAUNCH, { ...LAUNCH, session: undefined }, { ...LAUNCH, project: 'Links', session: 'session_01Links' }];
+    const named = (sessions: PromptInput['sessions'], needsAction: PromptInput['needsAction'] = {}) => unread({ alias: 'Workflow v2', launches, sessions, needsAction });
+    expect(named({ [S]: 'blocked' }, { [S]: null })).toEqual([]);
+    // Idle in any way, or in a state nobody read, it may sit on one. Working or gone, no answer would be used.
+    // Strict: `toEqual` lets a trailing `undefined` pass, and that is the launch with no session.
+    for (const b of ['blocked', 'review_ready', 'completed', 'failed'] as const) expect(named({ [S]: b })).toStrictEqual([S]);
+    expect(named({})).toStrictEqual([S]);
+    for (const b of ['working', 'gone'] as const) expect(named({ [S]: b })).toEqual([]);
   });
 
   it('another project\'s child is not this dispatcher\'s', () => {
     expect(findPrompts(base({ alias: 'App Store 1.2.0' }))).toEqual([]);
   });
 
-  it('a relaunched row reads only its newest session once', () => {
-    const old: Launch = { ...LAUNCH, at: '2026-11-22T14:00:00Z' };
-    expect(findPrompts(base({ launches: [old, LAUNCH] }))).toHaveLength(1);
+  it('a session launched twice is listed once, under its newest row', () => {
+    const old: Launch = { ...LAUNCH, row: '14', at: '2026-11-22T14:00:00Z' };
+    expect(findPrompts(base({ launches: [old, LAUNCH] })).map((p) => p.row)).toEqual(['PR-15']);
+  });
+
+  it('one session at work, or listed twice, hides no older one that waits', () => {
+    const T = 'session_01PR14';
+    const older: Launch = { ...LAUNCH, row: '14', session: T, at: '2026-11-22T14:00:00Z' };
+    const rows = (launches: Launch[], newer: 'working' | 'blocked') => findPrompts(base({ launches, sessions: { [S]: newer, [T]: 'blocked' }, needsAction: { [S]: 'Approve or deny Bash', [T]: 'Approve or deny Edit' } })).map((p) => p.row);
+    expect(rows([older, LAUNCH], 'working')).toEqual(['PR-14']);
+    expect(rows([older, LAUNCH, LAUNCH], 'blocked')).toEqual(['PR-15', 'PR-14']);
   });
 
   it('with no title read, the session id stands in', () => {

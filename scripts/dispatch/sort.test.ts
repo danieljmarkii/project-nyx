@@ -325,17 +325,18 @@ describe('the cost line: Asks you ≈ N (rule 4, from the gate predicate)', () =
   };
   const v = (p: ReturnType<typeof planDispatch>, row: string) => p.verdicts.find((x) => x.row === row)!;
 
-  it('a routine on-path row asks only the pick; a confirmed auto one asks nothing', () => {
+  const goOver = (row: string, what: string) => ({ session: 's', offer: 'o', go: 'g', at: '2026-10-11T20:00:00Z', rows: [{ row, what }], except: [] });
+
+  it('a routine on-path row asks only the pick; one the go covers asks nothing', () => {
     expect(v(asks(), '23').asks).toEqual({ n: 1, parts: ['the pick'] });
-    const auto = input().project.description.replace('| 23 | CUL-1300', '| 23 auto | CUL-1300');
-    expect(v(asks({ previousAuto: ['23'] }, auto), '23').asks).toEqual({ n: 0, parts: [] });
-    // Marked but not confirmed on the status update: still a pick.
-    expect(v(asks({}, auto), '23').asks.n).toBe(1);
+    expect(v(asks({ go: goOver('23', 'The latch') }), '23').asks).toEqual({ n: 0, parts: [] });
+    // The old mark on the page is no go: still a pick.
+    const marked = input().project.description.replace('| 23 | CUL-1300', '| 23 auto | CUL-1300');
+    expect(v(asks({}, marked), '23').asks.n).toBe(1);
   });
 
-  it('an off-path row is never auto, so its pick is always typed, and it is never recommended', () => {
-    const auto = input().project.description.replace('| 40 | CUL-1400', '| 40 auto | CUL-1400');
-    const p = asks({ previousAuto: ['40'] }, auto);
+  it('an off-path row is never on a go, so its pick is always typed, and it is never recommended', () => {
+    const p = asks({ go: goOver('40', 'Polish pass') });
     expect(v(p, '40')).toMatchObject({ onPath: false, asks: { n: 1, parts: ['the pick'] } });
     expect(p.proposal).toEqual(expect.arrayContaining(['23', '27e', '40']));
     expect(p.recommended).toEqual(expect.arrayContaining(['23', '27e']));
@@ -482,6 +483,18 @@ describe('adversarial pass 1 (CUL-1872): the breaks, each a named test', () => {
     const p = input();
     p.project = { ...p.project, description: desc };
     expect(planDispatch(p).verdicts.find((v) => v.row === '27e')!.asks.parts.filter((x) => x === 'apply <NNN>')).toHaveLength(2);
+  });
+
+  it('asksOf counts a merge gate the note states as one typed merge, and none when the gate is the apply', () => {
+    const partsWith = (note: string) => {
+      const p = input();
+      p.project = { ...p.project, description: p.project.description.replace('**PR-27e:** the read, per CUL-1611 option A.', `**PR-27e:** the read. ${note}`) };
+      return planDispatch(p).verdicts.find((v) => v.row === '27e')!.asks.parts;
+    };
+    expect(partsWith('Files: `lib/a.ts`.')).not.toContain('merge');
+    expect(partsWith('Files: `lib/a.ts`. Merge gate: the PM approves the wording.').filter((x) => x === 'merge')).toHaveLength(1);
+    expect(partsWith('Migration `supabase/migrations/105_a.sql`. Merge gate: the PM types `apply 105`.')).toEqual(expect.arrayContaining(['apply <NNN>']));
+    expect(partsWith('Migration `supabase/migrations/105_a.sql`. Merge gate: the PM types `apply 105`.')).not.toContain('merge');
   });
 
   it('CR-1 a follow-up that is also an issue fact keeps its blocks and relatedTo', () => {

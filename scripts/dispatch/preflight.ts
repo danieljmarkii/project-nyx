@@ -1,249 +1,209 @@
-// Project go (CUL-2888, PR-32 of Workflow v2): one approval of a run order launches every
-// eligible row, with the After rulings collected before kickoff.
+// The kickoff (CUL-2888, rebuilt for CUL-3367 R6): everything a project needs from the PM on
+// one page, ending in the one thing to type. `plan` prints it for a project that has no go.
 //
-// WHY. `auto` was granted per row, by a typed `fix` on an Unblock kind e line or a `go`
-// on a marked row, and never on a project's first dispatch. Retro 4 traced a follow-up row
-// at 3 to 7 typed inputs. The preflight moves the PM's effort to the front: one list of
-// what only the PM can rule (the open After rulings), the migrations that
-// will each ask an `apply`, and the rows not specified well enough to run alone. One typed
-// `go project` on a preflight with nothing unruled confirms `auto` on every eligible row
-// on the `Done means (rows):` path. The confirmation is the status update's `Auto:` line,
-// exactly as before, so the launch check (dispatch.md step 6, step 7.1) does not change.
+// WHY. The November kickoff had its own command, refused a go while any ruling was open, and
+// confirmed rows that then waited for a second word, `auto <rows>`. No dispatcher ever ran it.
+// This one needs no command and refuses nothing: an open question holds its own rows, a row
+// that is not written well enough is dispatch's to finish, and the go covers both, so neither
+// needs a second word when it clears. The page is where an answer is kept: dispatch marks the
+// question ` ✓` in After, and it leaves this list and frees its rows in the same read.
 //
-// WHAT A PROJECT GO NEVER DOES. It never newly confirms a migration row (its plan go and its
-// typed `apply` stay the PM's), a privileged row, a DISCOVERY row, an unready row, or a row off
-// the path. A kept row is confirmed like any other (A12, CUL-2997): a kept file is no decision,
-// so it asks no ruling before kickoff; the child stops at its plan on a real fork (CUL-2995)
-// and its merge holds on its reviews (CUL-2994). A row added after the go is not on its `Auto:`
-// line; a row that stops being eligible is caught by the fresh gate read every run and at
-// launch. Rows the `Auto:` line already named are carried forward as before, and that same
-// fresh read is what keeps a carried row that is no longer eligible from launching.
-//
-// Pure: the plan's facts plus `ruled` (an After ruling's key → the PM's words, read from the
-// `**Ruled before kickoff**` comment on the row's issue) come in; text comes out.
+// Pure: the plan comes in; text comes out.
 //
 // STATED BLIND SPOTS (C-38):
-//   - `Done when` and the verify line are read from the row's build note by their labels
-//     (`Done when:`, or a sentence that opens `Done when` and is no placeholder; `Verify
-//     with:` or `Verify:`). A note that says the same thing in other words, or whose
-//     `Done when` follows a piece with no closing punctuation, reads as unready. That is
-//     the loud direction. A placeholder in words the list does not hold ("Done when the PM
-//     sets it") reads as a line: the quiet one, stated.
-//   - "Ordered against" is the After graph and the page's *Never at the same time* rules.
-//     Two rows a human knows never overlap, with neither written, read as a clash.
-//   - `ruled` is what the dispatcher read from the `**Ruled before kickoff**` comments. The
-//     script cannot tell a comment the PM's typed ruling produced from one any session on
-//     the account posted; dispatch.md has the dispatcher write them only from the PM's reply.
-//   - A design surface is a row the kept list calls taste. Its round counts as ratified
-//     only when the note names one after the word `ratified` (`Ratified round: R-3`); the
-//     script cannot check that the PM ratified it (kept.ts's same blind spot).
+//   - A ` ✓` in After is whoever wrote it. The script cannot tell one the PM's typed answer
+//     produced from one a session added; dispatch.md has the dispatcher write it only from the
+//     PM's reply, beside a comment holding their words.
+//   - A design surface is a row the kept list calls taste. Its round counts as ratified only
+//     when the note names one after the word `ratified` (`Ratified round: R-3`); the script
+//     cannot check that the PM ratified it (kept.ts's same blind spot). A row with none is
+//     named as one that may come back with a design question, and its session decides.
 
-import { asksOf, autoEligible, planDispatch, type Plan, type PlanInput } from './plan.ts';
+import { shortReasons } from './board.ts';
+import { offerBlock, projectKey, type OfferInput, type ProjectRef } from './offer.ts';
+import { asksOf, type Plan, type Verdict } from './plan.ts';
 import { normRow, type PageRow, type RowId } from './page.ts';
+import { noteGaps, type Unready } from './ready.ts';
 
-export type Ruling = {
-  key: string; // the hold's key for an After ruling
-  row: RowId;
-  issue?: string;
-  needs: string; // the ruling it needs, one line
-  brief: string[]; // the decision brief, ~4 lines
-  ruled?: string; // the PM's ruling, when given
-};
-
-export type Unready = { row: RowId; why: string[] };
+// What only the PM can settle before a row starts: a question, an action of theirs, or something
+// no record shows ("two weeks of the PM's use"). `text` is the page's own words, less a
+// "ruled" that says what has not happened yet.
+export type Ask = { key: string; text: string; rows: RowId[] };
 export type MigrationStep = { row: RowId; issue?: string; applies: string[] };
-export type Withheld = { row: RowId; why: string; read?: string[] };
 
-export type Preflight = {
+// Everything in it is about the rows the go would start: a row under way, one off the path and
+// one the PM took out need nothing said here.
+export type Kickoff = {
   alias: string;
-  plan: Plan;
-  rows: RowId[]; // unmerged rows, page order
-  rulings: Ruling[];
-  open: Ruling[]; // rulings not yet ruled
+  rows: RowId[]; // page order
+  asks: Ask[];
   migrations: MigrationStep[];
   unready: Unready[];
-  eligible: RowId[]; // what a project go confirms
-  withheld: Withheld[]; // on-path rows a project go does not confirm, with why
+  offer: OfferInput;
   forecast: { rows: number; inputs: number; perRow: Record<RowId, number> };
 };
 
-export type PreflightInput = PlanInput & { ruled?: Record<string, string> };
-
-// `Done when:` as a label, or `Done when merged.` as the house's pages write it (CUL-2926):
-// the sentence form must open a sentence (not after a colon, which quotes), so "No Done when
-// yet", "add Done when criteria" or "its note says: Done when …" do not count (adversarial
-// passes 1 and 2).
-// After either label, a placeholder (`TBD`, `*TBD*`, `not yet set`) is no line.
-const FILLED = String.raw`\s*[*_"'\`]*(?![*_"'\`])(?!(?:yet|tbd|tbc|todo|unknown|none|pending|later|n\/a|not|to be)(?![a-z0-9]))\S`;
-const DONE_WHEN = new RegExp(String.raw`(?:\bdone when:|(?:^|[.;!?][*_)"'”’]*\s+)[*_]*Done when[*_]*(?=\s))` + FILLED, 'i');
-const VERIFY = new RegExp(String.raw`\bVerify(?: with)?:` + FILLED, 'i');
 const RATIFIED = /\bratified\b[^.]*?\b(R-\d+|round\s*\d+)\b/i;
 const MIGRATION_FILE = /supabase\/migrations\/(\d+[a-z]?)_/g;
+const appliesOf = (r: PageRow) => {
+  const files = [...new Set([...`${r.what} ${r.note}`.matchAll(MIGRATION_FILE)].map((m) => m[1]))];
+  return files.length ? files.map((n) => `"apply ${n}"`) : ['"apply" and its number'];
+};
 
-const parts = (id: RowId) => id.split(' + ').map(normRow);
-
-// Every pair the page orders: After edges and chain rules (transitively), and one-at-a-time sets.
-function orderedPairs(plan: Plan): (a: RowId, b: RowId) => boolean {
-  const rows = plan.page.rows.filter((r) => r.id);
-  const owner = new Map<RowId, RowId>();
-  for (const r of rows) for (const p of parts(r.id)) owner.set(p, r.id);
-  const edges = new Map<RowId, Set<RowId>>();
-  const edge = (from?: RowId, to?: RowId) => {
-    if (!from || !to || from === to) return;
-    edges.set(from, new Set([...(edges.get(from) ?? []), to]));
-  };
-  for (const r of rows) for (const a of r.after) if (a.kind === 'pr') edge(r.id, owner.get(a.row));
-  const together: RowId[][] = [];
-  for (const rule of plan.page.order) {
-    const ids = rule.rows.map((x) => owner.get(x)).filter((x): x is RowId => !!x);
-    if (rule.kind === 'chain') for (let i = 1; i < ids.length; i++) edge(ids[i], ids[i - 1]);
-    if (rule.kind === 'one-at-a-time') together.push(ids);
-  }
-  const reach = (from: RowId, to: RowId) => {
-    const seen = new Set<RowId>();
-    const stack = [from];
-    while (stack.length) {
-      const x = stack.pop()!;
-      if (x === to) return true;
-      if (seen.has(x)) continue;
-      seen.add(x);
-      stack.push(...(edges.get(x) ?? []));
-    }
-    return false;
-  };
-  return (a, b) => reach(a, b) || reach(b, a) || together.some((t) => t.includes(a) && t.includes(b));
-}
-
-function unreadyOf(plan: Plan, live: PageRow[]): Unready[] {
-  const ordered = orderedPairs(plan);
-  const out: Unready[] = [];
-  for (const row of live) {
-    const v = plan.verdicts.find((x) => x.row === row.id)!;
-    const why: string[] = [];
-    // An unread note is said as that (CUL-3041): the page has one, in a shape no marker reads.
-    if (row.noteUnread) {
-      out.push({ row: row.id, why: [`its build note was not read: the page names the row at "${row.noteUnread}", which is no note marker (write \`**PR-${row.id}:**\` or \`**PR-${row.id} · title.**\`)`] });
-      continue;
-    }
-    if (!DONE_WHEN.test(row.note)) why.push('no `Done when` line in its build note');
-    if (row.noteTangled) why.push(`its build note runs into another row's line ("${row.noteTangled}"), so which lines are its own needs a reader`);
-    if (!VERIFY.test(row.note)) why.push('no verify line in its build note');
-    for (const h of row.hotspots) {
-      const clash = live.filter((o) => o.id !== row.id && o.hotspots.includes(h) && !ordered(row.id, o.id));
-      if (clash.length) why.push(`hotspot ${h} is shared with ${clash.map((o) => `PR-${o.id}`).join(', ')}, and neither is ordered after the other`);
-    }
-    const taste = v.gate.keptReasons.filter((r) => r.startsWith('taste:'));
-    if (taste.length && !RATIFIED.test(row.note)) why.push(`a design surface (${taste.map((t) => t.slice(7)).join('; ')}) with no ratified mock round named`);
-    if (why.length) out.push({ row: row.id, why });
-  }
+// What a row that starts under the go will still bring the PM, in their words. A mode that is
+// only a guess says nothing yet: it is a gap in the note, and dispatch settles it first.
+export function comesBackFor(row: PageRow, v: Verdict): string[] {
+  const g = v.gate;
+  const out: string[] = [];
+  if (g.migration) out.push(`A database change (your go on its plan, then ${appliesOf(row).join(', ')})`);
+  for (const w of g.planGated) if (w !== 'migration') out.push(`Your go on its plan (${w.replace(/^fork: /, 'its question: ')})`);
+  if (g.mode === 'DISCOVERY' && !g.modeGuessed) out.push(/\bmock|\bdesign\b|\bframes?\b/i.test(row.what) ? 'A design to react to' : 'Something to read and rule on');
+  if (g.mode === 'BUILD' && g.keptReasons.some((r) => r.startsWith('taste:')) && !RATIFIED.test(row.note)) out.push('A design question, if its plan has one');
+  if (row.mergeGate && !(g.migration && /\bapply\b/.test(row.mergeGate))) out.push(`Its merge waits (${row.mergeGate.replace(/[<>`*]/g, '')})`);
   return out;
 }
 
-export function preflight(input: PreflightInput): Preflight {
-  const plan = planDispatch(input);
-  const ruled = input.ruled ?? {};
-  const live = plan.page.rows.filter((r) => r.id && plan.verdicts.find((v) => v.row === r.id)?.state.kind !== 'merged');
+const ROLLED_BACK = /^#\d+ was rolled back/;
+
+export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boolean; productionLib?: string[]; out?: Iterable<RowId> } = {}): Kickoff {
   const verdictOf = (id: RowId) => plan.verdicts.find((v) => v.row === id)!;
+  const live = plan.page.rows.filter((r) => r.id && verdictOf(r.id).state.kind !== 'merged');
+  // The offer lists every row on the path that has not started: one that waits on a ruling or
+  // on dispatch is held, not left off, so clearing it needs no second word. Two kinds are named
+  // beside it instead, since only a typed `go <row>` starts them: one the PM took out, and one
+  // whose merge was undone.
+  const open = live.filter((r) => verdictOf(r.id).onPath && verdictOf(r.id).state.kind === 'none');
+  const out = new Set(opts.out);
+  const left = open.filter((r) => out.has(r.id));
+  const undone = open.filter((r) => !out.has(r.id)).flatMap((r) => verdictOf(r.id).flags.filter((f) => ROLLED_BACK.test(f)).slice(0, 1).map((why) => ({ row: r.id, why })));
+  const rows = open.filter((r) => !left.includes(r) && !undone.some((u) => u.row === r.id));
 
-  const rulings: Ruling[] = [];
-  const seen = new Set<string>();
-  const add = (r: Ruling) => {
-    if (seen.has(r.key)) return;
-    seen.add(r.key);
-    const said = ruled[r.key];
-    rulings.push(said ? { ...r, ruled: said } : r);
+  // A wait the script cannot see end holds its row for ever with nobody told. One that names
+  // the PM (`two weeks of the PM's use`) is asked beside the questions; any other (`the data
+  // export project`, `PR-01's flag live`) is dispatch's to name on the page.
+  const unseen = (row: PageRow) => row.after.filter((a) => a.kind === 'partial' || a.kind === 'group' || a.kind === 'unknown').map((a) => a.text);
+  const NAMES_PM = /\bPM\b/;
+  const here = new Set(plan.page.rows.flatMap((r) => r.issues));
+  const numbers = new Set(plan.page.rows.flatMap((r) => r.id.split(' + ')));
+  const gather = (of: (row: PageRow) => { key: string; text: string }[]): Ask[] => {
+    const all = new Map<string, Ask>();
+    for (const row of rows)
+      for (const { key, text } of of(row)) {
+        const a = all.get(key) ?? { key, text, rows: [] };
+        all.set(key, { ...a, rows: [...new Set([...a.rows, row.id])] });
+      }
+    return [...all.values()];
   };
-  for (const row of live) {
+  const asks = gather((row) => {
     const v = verdictOf(row.id);
-    // An After item that waits on a ruling or a PM action is a ruling the run would meet.
-    // (`CUL-NNN merged` is a dependency, not a ruling: its hold is kind pm too, so the After
-    // item's own kind decides.)
-    const asks = new Set(row.after.filter((a) => a.kind === 'ruling' || a.kind === 'pm').map((a) => (a as { key: string }).key));
-    for (const h of v.holds.filter((x) => x.kind === 'waits' || ((x.kind === 'ruling' || x.kind === 'pm') && asks.has(x.key))))
-      add({
-        key: h.key,
-        row: row.id,
-        issue: v.issue,
-        needs: `PR-${row.id} waits on ${h.text}`,
-        brief: [`Deciding: ${h.text} (holds PR-${row.id}).`, 'Options: (a) rule it now (recommended: the row can then run in order); (b) leave the row held, off this go.', 'Consequence: go project is refused until this is ruled.'],
-      });
-  }
-  const open = rulings.filter((r) => !r.ruled);
+    return [
+      ...v.holds.filter((h) => h.kind === 'ruling' || h.kind === 'pm' || h.kind === 'waits').map((h) => ({ key: h.key, text: h.kind === 'waits' ? h.key : h.text })),
+      ...unseen(row).filter((t) => NAMES_PM.test(t)).map((t) => ({ key: t, text: t })),
+      ...v.onPm.map((i) => ({ key: i, text: `your answer on ${i}` })),
+    ].map(({ key, text }) => ({ key, text: text.replace(/^(?:a |the )?ruling on /i, '').replace(/ ruled\b/i, '') }));
+  });
+  // What is neither the PM's nor on this page: an issue of another project, a release.
+  const outside = gather((row) => verdictOf(row.id).holds.filter((h) => h.kind === 'release' || h.kind === 'ga' || (h.kind === 'work' && !here.has(h.key))));
 
-  const migrations: MigrationStep[] = live
+  // In the page's own order. By rank, Record listed PR-14 before the PR-01 it follows.
+  const migrations: MigrationStep[] = rows
     .filter((r) => verdictOf(r.id).gate.migration)
-    .sort((a, b) => verdictOf(a.id).rank - verdictOf(b.id).rank || live.indexOf(a) - live.indexOf(b))
-    .map((r) => {
-      const files = [...new Set([...`${r.what} ${r.note}`.matchAll(MIGRATION_FILE)].map((m) => m[1]))];
-      return { row: r.id, issue: verdictOf(r.id).issue, applies: files.length ? files.map((n) => `apply ${n}`) : ['apply <NNN> (numbered at build)'] };
+    .map((r) => ({ row: r.id, issue: verdictOf(r.id).issue, applies: appliesOf(r) }));
+  const unready: Unready[] = rows
+    .map((r) => ({
+      row: r.id,
+      why: [
+        ...(r.unreadable ? [r.unreadable] : []),
+        ...(r.issues.length ? [] : ['it names no issue']),
+        ...noteGaps(r, verdictOf(r.id).gate),
+        ...unseen(r).filter((t) => !NAMES_PM.test(t)).map((t) => `its After says "${t}", which nothing here can see end: name the \`PR-NN\` or \`CUL-NNN merged\` that ends it`),
+        ...r.after.flatMap((a) => (a.kind === 'pr' && !numbers.has(a.row) ? [`its After names PR-${a.row}, which is no row of this page: name the row, or the \`CUL-NNN merged\`, that ends it`] : [])),
+      ],
+    }))
+    .filter((u) => u.why.length);
+
+  const offered = new Set(rows.map((r) => r.id));
+  // A row that waits for one the go does not start would sit with nobody told why.
+  const partsOf = (id: RowId) => id.split(' + ');
+  const behind = rows.flatMap((r) => {
+    const chained = plan.page.order.flatMap((o) => {
+      const at = o.kind === 'chain' ? o.rows.findIndex((x) => partsOf(r.id).includes(x)) : -1;
+      return at > 0 ? (o as { rows: RowId[] }).rows.slice(0, at) : [];
     });
-
-  const unready = unreadyOf(plan, live);
-  const unreadyRows = new Set(unready.map((u) => u.row));
-
-  const eligible: RowId[] = [];
-  const withheld: Withheld[] = [];
-  for (const row of live) {
-    const v = verdictOf(row.id);
-    if (!v.onPath) continue;
-    const why: string[] = [];
-    if (v.gate.migration) why.push('a migration, held for its plan go and its apply');
-    if (v.gate.privileged.length) why.push('a privileged verb in its note');
-    if (v.gate.mode !== 'BUILD') why.push('a DISCOVERY row');
-    // What each reading was read from (CUL-3041), so a misread costs one look and one line.
-    const read: string[] = [];
-    for (const hit of v.gate.privileged.slice(0, 3)) read.push(`privileged: "${hit.slice(0, 80)}"`);
-    if (v.gate.mode !== 'BUILD' && v.gate.modeWhy && v.gate.modeWhy !== 'declared') read.push(`DISCOVERY: ${v.gate.modeWhy}${v.gate.modeWhy.startsWith('"') ? '; a build declares `Mode: BUILD`' : ''}`);
-    if (unreadyRows.has(row.id)) why.push('not agent ready');
-    if (!why.length && autoEligible(v.gate)) eligible.push(row.id);
-    else withheld.push({ row: row.id, why: why.join(', ') || 'not auto-eligible', ...(read.length ? { read } : {}) });
-  }
+    const before = [...new Set([...r.after.flatMap((a) => (a.kind === 'pr' ? [a.row] : [])), ...chained])];
+    const named = verdictOf(r.id).holds.filter((h) => h.kind === 'work').map((h) => h.key); // a row may be named by its issue
+    const on = live.filter((x) => !offered.has(x.id) && verdictOf(x.id).state.kind === 'none' && (partsOf(x.id).some((part) => before.includes(part)) || x.issues.some((i) => named.includes(i))));
+    return on.map((x) => ({ row: r.id, on: x.id }));
+  });
+  const back = gather((r) => comesBackFor(r, verdictOf(r.id)).map((what) => ({ key: what, text: what })));
+  const said = (xs: Ask[]) => xs.map((a) => ({ what: a.text, rows: a.rows }));
+  const offer: OfferInput = {
+    project,
+    rows: rows.map((r) => ({ row: r.id, what: r.what })),
+    comesBack: said(back),
+    waitsOn: said(asks),
+    outside: said(outside),
+    notYet: [...new Set(unready.map((u) => u.row))],
+    rules: plan.page.order.filter((o) => o.kind === 'unread').length + (plan.page.doneMeansUnread ? 1 : 0),
+    behind,
+    again: rows.map((r) => r.id).filter((r) => verdictOf(r).before),
+    undone,
+    leftOut: left.map((r) => r.id),
+    // The 30 question limit speaks here and nowhere else (R6): the PM reads it beside the offer,
+    // and their `go project` is the answer to it. It holds no row.
+    ...(plan.queue?.over && !opts.started ? { queueOver: `Your queue holds ${plan.queue.actionable} questions, past its limit of ${plan.queue.cap}, so answering some first is the better order. "go project" still starts it.` } : {}),
+  };
 
   const perRow: Record<RowId, number> = {};
-  for (const row of live) {
-    const v = verdictOf(row.id);
-    perRow[row.id] = asksOf(row, v.gate, { autoConfirmed: eligible.includes(row.id), rulings: 0, productionLib: input.productionLib }).n;
-  }
-  // `go project` itself, each open ruling, then what every row asks on its own.
-  const inputs = 1 + open.length + Object.values(perRow).reduce((a, b) => a + b, 0);
-
-  return { alias: plan.alias, plan, rows: live.map((r) => r.id), rulings, open, migrations, unready, eligible, withheld, forecast: { rows: live.length, inputs, perRow } };
+  for (const row of rows) perRow[row.id] = asksOf(row, verdictOf(row.id).gate, { covered: true, rulings: 0, productionLib: opts.productionLib }).n;
+  // `go project` itself, each thing to settle first, then what every row asks on its own.
+  const inputs = 1 + asks.length + Object.values(perRow).reduce((a, b) => a + b, 0);
+  return { alias: plan.alias, rows: rows.map((r) => r.id), asks, migrations, unready, offer, forecast: { rows: rows.length, inputs, perRow } };
 }
 
-export type GoProject =
-  | { ok: false; refused: string[] }
-  | { ok: true; auto: RowId[]; marks: RowId[]; withheld: Withheld[] };
-
-// The PM's typed `go project`, checked against the preflight it answers.
-export function goProject(pre: Preflight): GoProject {
-  if (pre.open.length) return { ok: false, refused: pre.open.map((r) => `${r.key}: ${r.needs}`) };
-  const auto = [...new Set([...pre.plan.autoRows, ...pre.eligible])];
-  // The launch check reads the PR cell's ` auto` too: the go writes it where it is missing.
-  const marks = pre.eligible.filter((r) => !pre.plan.page.rows.find((x) => x.id === r)?.auto);
-  return { ok: true, auto, marks, withheld: pre.withheld };
+// Why there is nothing to offer, or undefined when there is. `open`: what nobody has read or
+// settled yet. The list is the one thing the PM answers, so it goes out only when it is right.
+export function whyNoOffer(k: Kickoff, plan: Plan, open: string[] = []): string | undefined {
+  if (open.length) return 'what is not read or not settled above comes first. Then run plan again';
+  if (!plan.page.doneMeans) return 'the page has no Done means (rows): line, so nothing says which rows the project is (Unblock kind g)';
+  if (!projectKey(k.offer.project.url)) return 'the facts carry no `project.url` (get_project returns it), so a go could not be tied to this project';
+  if (k.offer.rows.length) return undefined;
+  const alone = [...(k.offer.leftOut ?? []), ...(k.offer.undone ?? []).map((u) => u.row)];
+  return alone.length
+    ? `every row left on the Done means path needs its own word (${alone.map((r) => `"go ${r.split(' + ')[0]}"`).join(', ')}): the PM took it out, or its merge was undone`
+    : plan.page.doneMeansUnread
+      ? `the page's Done means (rows): line names no row waiting to start, and part of it was not read ("${plan.page.doneMeansUnread}"): rewrite it as row numbers alone`
+      : 'no row on the Done means path is waiting to start';
 }
 
-export function renderPreflight(pre: Preflight): string {
+export function renderKickoff(k: Kickoff, plan: Plan, open: string[] = []): string {
   const out: string[] = [];
   const say = (s = '') => out.push(s);
-  const rows = (xs: RowId[]) => (xs.length ? xs.map((r) => `PR-${r}`).join(', ') : 'none');
-  say(`/dispatch preflight · ${pre.alias} · ${pre.plan.page.doneMeans ? 'on the Done means path' : 'no Done means (rows): line, so nothing is eligible'}`);
-  say(`Rulings before kickoff: ${pre.open.length} open of ${pre.rulings.length}`);
-  for (const r of pre.rulings) {
-    say(` ${r.key}${r.ruled ? ` ✓ ruled: ${r.ruled}` : ''}`);
-    if (!r.ruled) for (const l of r.brief) say(`    ${l}`);
+  const none = whyNoOffer(k, plan, open);
+  if (k.asks.length) {
+    say('Waiting on the PM before their rows can start (write each question as a decision brief, from its issue):');
+    for (const a of k.asks) say(` ${a.text} · holds ${a.rows.map((r) => `PR-${r}`).join(', ')}`);
   }
-  say(`Migrations, in order: ${pre.migrations.length ? '' : 'none'}`);
-  for (const m of pre.migrations) say(` PR-${m.row}: ${m.applies.join(', ')} to come`);
-  say(`Not agent ready: ${pre.unready.length ? '' : 'none'}`);
-  for (const u of pre.unready) say(` PR-${u.row} — ${u.why.join('; ')}`);
-  say(`Forecast: ${pre.forecast.rows} rows · ${pre.forecast.inputs} typed inputs (go project, ${pre.open.length} open ruling${pre.open.length === 1 ? "" : "s"}, then ${pre.rows.map((r) => `PR-${r} ${pre.forecast.perRow[r]}`).join(' · ')})`);
-  say(`go project confirms auto on: ${rows(pre.eligible)}`);
-  for (const w of pre.withheld) {
-    say(`    withheld PR-${w.row}: ${w.why}`);
-    for (const r of w.read ?? []) say(`        read as ${r}`);
+  if (k.migrations.length) say(`Database changes, in order: ${k.migrations.map((m) => `PR-${m.row} (${m.applies.join(', ')})`).join(' · ')}`);
+  if (k.unready.length) {
+    say('To finish on the page, each from its own issue, before its row can start (yours, never a question for the PM):');
+    for (const u of k.unready) say(` PR-${u.row} — ${u.why.join('; ')}`);
   }
-  say(pre.open.length ? `Reply with each ruling ("rule PR-NN: <your words>"); go project is refused until every one is ruled.` : 'Reply "go project" to confirm them.');
+  // A claim, a file, a turn, a limit: what no list here says, so that no row waits unnamed.
+  const told = new Set([...k.asks, ...(k.offer.outside ?? [])].flatMap((a) => a.rows).concat(k.unready.map((u) => u.row), (k.offer.behind ?? []).map((b) => b.row)));
+  const also = plan.verdicts.filter((v) => k.rows.includes(v.row) && !told.has(v.row)).flatMap((v) => {
+    const why = shortReasons(v.reasons.filter((x) => !/^after PR-/.test(x)));
+    return why.length ? [`PR-${v.row} waits on ${why.join(', ')}`] : [];
+  });
+  if (also.length) say(`Also held for now: ${also.join(' · ')}`);
+  if (k.rows.length) say(`Forecast: ${k.forecast.rows} rows · ${k.forecast.inputs} typed inputs (go project, ${k.asks.length} to settle first, then ${k.rows.map((r) => `PR-${r} ${k.forecast.perRow[r]}`).join(' · ')})`);
+  if (none) say(`No offer: ${none}.`);
+  else {
+    say('The offer. Print it whole and unchanged as the last thing in your message, with a "Go project" button:');
+    say('--- offer ---');
+    for (const l of offerBlock(k.offer)) say(l);
+    say('--- end offer ---');
+  }
   return out.join('\n');
 }
 

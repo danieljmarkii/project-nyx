@@ -101,11 +101,14 @@ function withoutParts(plan: string): string {
  *  the parts and sentences that name what it read or left alone. Folders are prose. */
 // The gate's reading (adversarial pass 2): any negation or read word in the sentence ("does
 // not touch", "must not change", "which reads") and the files in it are not named as written.
+// The words AROUND a path, never the path's own: `report-preview/reads.ts` in a plan's list of
+// files hid that whole line, and #1857 waited for the PM over it (CUL-3367).
 const NOT_WRITTEN_WORDS = /\b(not|no|never|none|nor|without|n't|cannot|read|reads|reading|untouched|unchanged|leave|leaves|left|keep|keeps|skip|skips)\b|n't\b/i;
+const around = (s: string) => s.replace(FILE_TOKEN, ' ');
 export function planFiles(plan: string, strict = false): string[] {
   const text = withoutParts(plan);
   const files = new Set<string>();
-  for (const s of sentences(text).filter((x) => !UNTOUCHED.test(x) && !(strict && NOT_WRITTEN_WORDS.test(x)))) for (const m of s.matchAll(FILE_TOKEN)) files.add(m[0].replace(/^[./]+(?=\w)/, ''));
+  for (const s of sentences(text).filter((x) => !UNTOUCHED.test(x) && !(strict && NOT_WRITTEN_WORDS.test(around(x))))) for (const m of s.matchAll(FILE_TOKEN)) files.add(m[0].replace(/^[./]+(?=\w)/, ''));
   return [...files].filter((f) => /\w/.test(stem(f) || base(f)));
 }
 

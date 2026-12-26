@@ -55,3 +55,19 @@ describe('planRead: native module files (CUL-3284)', () => {
     expect(gate(['modules/switch-control/ios/index.test.ts'], PLAN_1819)).toEqual(['modules/switch-control/ios/index.test.ts']);
   });
 });
+
+// CUL-3367: the gate leaves out a sentence that says a file is read or left alone. A path's own
+// name says neither, and #1857's plan listed `scripts/report-preview/reads.ts` among its files.
+describe("planRead: a path whose name holds a left-alone word", () => {
+  it('is named like any other, and never hides the files beside it', () => {
+    const list = '**Files.**\n* `lib/weight.ts`\n* `scripts/report-preview/reads.ts`';
+    expect(gate(['lib/weight.ts', 'scripts/report-preview/reads.ts'], list)).toEqual([]);
+    const line = '**Files.** `lib/weight.ts`, `scripts/report-preview/reads.ts`, `app/settings/ai-reading.tsx`';
+    expect(gate(['lib/weight.ts', 'scripts/report-preview/reads.ts', 'app/settings/ai-reading.tsx'], line)).toEqual([]);
+  });
+
+  it('is still left out by the words around it', () => {
+    for (const s of ['`scripts/report-preview/reads.ts` is not touched.', 'Nothing changes in `lib/weight.ts`, which reads `scripts/report-preview/reads.ts`.', 'Leaves `scripts/report-preview/reads.ts` alone.', 'No edit: scripts/report-preview/reads.ts(unchanged)'])
+      expect(gate(['scripts/report-preview/reads.ts'], s)).toEqual(['scripts/report-preview/reads.ts']);
+  });
+});

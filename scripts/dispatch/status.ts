@@ -1,54 +1,94 @@
 // The dispatcher's memory: its `**/dispatch run**` status updates (CUL-1615, scope items
-// 1, 3, 4 and 5). Writes the closing lines from facts, refuses an update that would lie,
-// and compares what the updates remember with what GitHub says. Pure.
+// 1, 3, 4 and 5). Writes the closing lines from facts, reads them back, refuses an update that
+// would lie, and compares what the updates remember with what GitHub says. Pure.
 //
 // WHY. The retro (CUL-1606 F2) found the memory drifting in a dispatcher that never
-// compacted: merged rows carried on `Auto:` (Out of beta's carried five merged rows for a
-// day), six launches recorded with no session id, 49 composed timestamps in the future.
-// Each of those is a line this module either writes from a fact or refuses.
+// compacted: merged rows carried forward for a day, six launches recorded with no session id,
+// 49 composed timestamps in the future. Each of those is a line this module either writes
+// from a fact or refuses.
+//
+// AS LINEAR STORES THEM (CUL-3367). Linear turns an id into a link, a list into bullets, and a
+// session bolds what it likes; 40 of 552 launch lines in the project's own history were passed
+// over for that, and a row whose launch is not seen starts a second time. So every line is read
+// with its marks off, in parts, and one that opens like a launch and cannot be read is named.
+//
+// WHAT A CLOSING LINE CARRIES is a word the PM typed and when. Each entry has its own time, so
+// the newest word about a row wins across sessions (go.ts), and an entry nobody can date takes
+// the time of the update that carries it, never none.
 
+import type { Pointer } from './go.ts';
 import { normRow } from './page.ts';
-import type { Launch, PrFact } from './plan.ts';
+import type { Launch, PrFact, SessionBucket } from './plan.ts';
+import { utc, type Created } from './record.ts';
 
-// 150K, not 400K: every wake re-reads the whole context, and a check-in often lands past
-// the cache window, so the late wakes cost the most. The status updates are the memory, so
-// an earlier hand-off loses nothing (PM, 2026-10-08).
-export const HANDOFF_TOKENS = 150_000;
+// 400K, as it was until 2026-10-08 (CUL-3367 R2, the PM's yes on its merge). At 150K the
+// check ran first and refused a typed go (2026-12-24), and it saved nothing: a fresh
+// dispatcher held 279K before its first brief. The platform shortens a session the PM opened
+// at about 367K, so this mostly serves one another session opened (left alone to about 784K).
+export const HANDOFF_TOKENS = 400_000;
+
+const ms = (iso?: string) => new Date(iso ?? NaN).getTime();
+const HOUR = 3600_000;
+const ISO = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z\b/g;
+// A line with its marks off: links, issue tags, bold, code, a bullet or a number, an escape.
+const plain = (s: string) =>
+  s
+    .replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1')
+    .replace(/<\/?issue\b[^>]*>/gi, '')
+    .replace(/[*`]/g, '')
+    .replace(/\\([^A-Za-z0-9\s])/g, '$1')
+    .replace(/^\s*(?:[-•]|\d+[.)])\s+/, '')
+    .trim();
 
 export type LaunchLine = { row: string; issue?: string; session?: string; branch?: string; at?: string; how?: string; raw: string };
-
-const ISO = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z\b/g;
-const strip = (s: string) => s.replace(/`/g, '').replace(/^\s*[*-]\s+/, '').trim();
+const ROW = String.raw`\d{2}[a-z]?(?:\s*\+\s*(?:PR-)?\d{2}[a-z]?)*`;
+const rowName = (s: string) => s.replace(/PR-/g, '').split('+').map((x) => normRow(x.trim())).join(' + ');
 
 // `PR-23a · CUL-1538 · session session_… · branch claude/… · 2026-10-05T23:27:10Z · picked`
-// (`adhoc` or a `CUL-NNN` stands in for `PR-NN` on a `--row` launch).
+// (`adhoc` or a `CUL-NNN` stands in for `PR-NN` on a `--row` launch; `PR-03 + 04` is one row).
 export function parseLaunchLines(text: string): LaunchLine[] {
-  const out: LaunchLine[] = [];
-  for (const raw of text.split('\n')) {
-    const l = strip(raw);
-    const m = /^(PR-[\w]+|adhoc|CUL-\d+) · (CUL-\d+)\b(.*)$/.exec(l);
-    if (!m) continue;
-    const rest = m[3];
-    out.push({
-      row: m[1].startsWith('PR-') ? normRow(m[1].slice(3)) : m[1],
-      issue: m[2],
-      session: /\bsession (session_\w+)/.exec(rest)?.[1],
-      branch: /\bbranch (claude\/\S+?)(?=\s|$| ·)/.exec(rest)?.[1],
-      at: rest.match(ISO)?.[0],
-      how: /\b(picked|queued|auto|adhoc)\s*$/.exec(rest)?.[1],
-      raw,
-    });
+  return text.split('\n').flatMap((raw) => {
+    const items = plain(raw).split(/\s+·\s+/);
+    const row = new RegExp(`^PR-(${ROW})$`).exec(items[0])?.[1];
+    if (!row && !/^(?:adhoc|CUL-\d+)$/.test(items[0])) return [];
+    const first = (re: RegExp) => items.map((x) => re.exec(x)?.[1]).find(Boolean);
+    const session = first(/^session (session_\w+)/);
+    const branch = first(/^branch (claude\/\S+)/);
+    if (!session && !branch) return [];
+    const how = /^(picked|queued|auto|adhoc|go)$/.exec(items.at(-1)!)?.[1];
+    return [{ row: row ? rowName(row) : items[0], issue: first(/^(CUL-\d+)\b/), session, branch, at: first(/(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z)\b/), how, raw }];
+  });
+}
+
+// Lines that tell of a launch in no form this reads, and name none of the sessions or branches
+// already known.
+export function unreadLaunches(text: string, known: Set<string>): string[] {
+  const read = new Set(parseLaunchLines(text).map((l) => l.raw));
+  return text.split('\n').filter((raw) => {
+    const names = raw.match(/\bsession_\w+|\bclaude\/[\w-]+/g) ?? [];
+    return !read.has(raw) && names.length > 0 && /^(?:re)?(?:launch|start)(?:ed|ing)\b|^PR-\d|^adhoc\b|^CUL-\d/i.test(plain(raw)) && !names.some((n) => known.has(n));
+  }).map((raw) => plain(raw).slice(0, 120));
+}
+
+// The last line that opens with the key: a digest above may use the same word.
+export function closingLine(text: string, key: string): string | undefined {
+  return text.split('\n').map(plain).filter((l) => l.startsWith(`${key}:`)).at(-1)?.slice(key.length + 1).trim();
+}
+const isNone = (line: string) => /^(?:none|nothing)\b/i.test(line) || /^[—–-]?$/.test(line);
+
+// `PR-07 (2026-12-26T05:00:00Z), CUL-3247`: a row or an issue, and when the PM typed it. `odd`
+// is an entry with words of its own ("after PR-10 merges"), which no form holds.
+type Item = { name: string; at?: string };
+function itemsIn(line?: string): { items: Item[]; odd: string[] } {
+  const out: { items: Item[]; odd: string[] } = { items: [], odd: [] };
+  if (!line || isNone(line)) return out;
+  for (const part of line.split(/,(?![^(]*\))/).map((x) => x.trim())) {
+    const m = new RegExp(`^(?:(CUL-\\d+)|(?:PR-)?(${ROW}))(?:\\s*\\(([^()]*)\\))?$`).exec(part);
+    const at = utc(m?.[3]);
+    if (!m || (m[3] !== undefined && !at)) out.odd.push(part);
+    else out.items.push({ name: m[1] ?? rowName(m[2]), ...(at ? { at } : {}) });
   }
   return out;
-}
-
-export function closingLine(text: string, key: string): string | undefined {
-  return new RegExp(`^${key}:[ \\t]*(.*)$`, 'm').exec(text)?.[1]?.trim();
-}
-
-export function rowsOf(line?: string): string[] {
-  if (!line || /^none\b/i.test(line)) return [];
-  return [...line.matchAll(/\bPR-(\d{2}[a-z]?)\b/g)].map((m) => normRow(m[1]));
 }
 
 // The `Check-in:` time, read from the routines list, never remembered: the earliest
@@ -63,43 +103,130 @@ export function checkInFrom(triggers: Trigger[], alias: string, now: string): st
   return t[0];
 }
 
+// A project's posted updates, newest first, each dated by Linear's own `createdAt`: a session
+// writes the time in the body, and one written an hour early would put a pause before the go it
+// stops.
+export type Post = { body: string; at: string };
+export type RawPost = { body: string; createdAt: string };
+export const postsOf = (raw: RawPost[]): Post[] => raw.map((u) => ({ body: u.body, at: u.createdAt })).sort((a, b) => ms(b.at) - ms(a.at));
+// By their first line: a run's, and a pause's (`/dispatch pause`, posted by whichever session
+// the PM typed it in). A run's closing lines carry the pause on, so it outlives the 14 days of
+// updates a run reads and the session that heard it.
+export const runPosts = (posts: Post[]) => posts.filter((p) => /^\*\*\/dispatch run\*\*/.test(p.body.trim()));
+export const isMemory = (body: string) => /^\*\*\/dispatch (?:run|pause)\*\*/.test(body.trim());
+
+const POINTER = /^(session_\w+) · offer ([0-9a-f-]{36}) · go ([0-9a-f-]{36})(?: · (\S+))?$/;
+export function parseGoLine(line?: string): Pointer | undefined {
+  const m = POINTER.exec(plain(line ?? ''));
+  const at = utc(m?.[4]);
+  return m ? { session: m[1], offer: m[2], go: m[3], ...(at ? { at } : {}) } : undefined;
+}
+export const goLine = (p?: Pointer) => `Go: ${p ? `${p.session} · offer ${p.offer} · go ${p.go}${p.at ? ` · ${p.at}` : ''}` : 'none'}`;
+
+export type Entry = { name: string; at: string };
+export type Carried = {
+  go: Pointer[]; // every update's, newest first: one posted before its reads were made may say none
+  pauses: string[];
+  out: Entry[];
+  queued: Entry[]; // the newest run's alone: a row that left the queue left it
+  // A session → the last message typed in it that an update took in, and when that was posted.
+  readTo: Map<string, { id?: string; at?: string; posted: string }>;
+  notes: string[];
+};
+
+// What the updates remember. A `none` in a newer one takes nothing back, since every entry is
+// dated and only a newer word does (two sessions can post close together).
+export function carriedIn(posts: Post[]): Carried {
+  const runs = runPosts(posts);
+  const out: Carried = { go: [], pauses: posts.filter((p) => /^\*\*\/dispatch pause\*\*/.test(p.body.trim())).map((p) => p.at), out: [], queued: [], readTo: new Map(), notes: [] };
+  // A time nobody can read, or one later than the update that says it, is that update's own.
+  const dated = (p: Post, at?: string) => (at && !(ms(at) > ms(p.at)) ? at : p.at);
+  for (const p of runs) {
+    const go = parseGoLine(closingLine(p.body, 'Go'));
+    if (go) out.go.push(go);
+    const paused = closingLine(p.body, 'Paused');
+    if (paused !== undefined && !isNone(paused)) out.pauses.push(dated(p, utc(paused)));
+    const left = itemsIn(closingLine(p.body, 'Left out'));
+    for (const x of left.items) out.out.push({ name: x.name, at: dated(p, x.at) });
+    for (const x of left.odd.flatMap((o) => o.match(new RegExp(`CUL-\\d+|PR-${ROW}`, 'g')) ?? [])) out.out.push({ name: x.startsWith('CUL-') ? x : rowName(x), at: p.at });
+    // One from before this line existed took in everything typed until it was posted.
+    const read = closingLine(p.body, 'Read to')?.split(' · ');
+    const by = sessionIn(read?.[0]) ?? sessionIn(closingLine(p.body, 'Dispatcher'));
+    if (by && !out.readTo.has(by)) out.readTo.set(by, read ? { id: read[1], at: utc(read[2]), posted: p.at } : { at: p.at, posted: p.at });
+  }
+  const queued = itemsIn(closingLine(runs[0]?.body ?? '', 'Queued'));
+  // One with no time of its own has waited since the oldest update in a row that carries it so.
+  const since = (name: string) => {
+    let at = runs[0].at;
+    for (const p of runs) {
+      if (!itemsIn(closingLine(p.body, 'Queued')).items.some((x) => x.name === name && !x.at)) break;
+      at = p.at;
+    }
+    return at;
+  };
+  out.queued = queued.items.map((x) => ({ name: x.name, at: x.at ? dated(runs[0], x.at) : since(x.name) }));
+  out.notes = queued.odd.map((o) => `"${o}" on the last \`Queued:\` line is not carried on. Ask for "go <row>", and write what it waits for in that issue's \`waits\``);
+  return out;
+}
+
+// Which session runs the project now: the one the newest update that names one hands it to or
+// was posted by. This one takes it over on the PM's typed "take over" (a typed `/sweep`, on
+// Loose ends) or when that session is gone, failed, or two days silent.
+const sessionIn = (line?: string) => /\bsession_\w+/.exec(line ?? '')?.[0];
+const SILENT = 48 * HOUR;
+export type Owner =
+  | { mine: true; from?: string } // `from`: the session it was taken from, whose last words nobody has read
+  | { mine: false; session?: string; at?: string; unread?: string };
+export function whoRuns(i: { posts: Post[]; self?: string; sessions: Record<string, SessionBucket>; takeOver?: string; now: string }): Owner {
+  const named = runPosts(i.posts).flatMap((p) => {
+    const session = sessionIn(closingLine(p.body, 'Successor')) ?? sessionIn(closingLine(p.body, 'Dispatcher'));
+    return session ? [{ session, at: p.at }] : [];
+  })[0];
+  if (!named || named.session === i.self) return { mine: true };
+  if (!i.self) return { mine: false, ...named, unread: "this session's own id (get_session with no id, into `dispatcher`)" };
+  if (ms(i.takeOver) > ms(named.at)) return { mine: true, from: named.session };
+  const bucket = i.sessions[named.session];
+  if (!bucket) return { mine: false, ...named, unread: `whether ${named.session} still runs this project (get_session, into \`sessions\`; "gone" when there is none or it is archived)` };
+  if (bucket === 'gone' || bucket === 'failed' || ms(i.now) - ms(named.at) > SILENT) return { mine: true, from: named.session };
+  return { mine: false, ...named };
+}
+
 export type Closing = {
   dispatcher: string;
   teach?: string; // a row id, or none
   checkIn?: string; // from checkInFrom
-  auto: string[]; // confirmed rows, merged ones already dropped
-  queued: string[];
+  go?: Pointer; // the newest one known; go.ts proves it again wherever it is read
+  pausedAt?: string; // a pause that stands
+  out: Entry[]; // what the PM took out
+  queued: Entry[]; // what the PM picked, and has not started
+  readTo?: { session: string; id: string; at: string }; // the last message typed here that these lines take in
   successor?: string; // hand-off: the fresh dispatcher's session id
-  proofs?: AutoProof[]; // one per `auto` row: the PM's typed auto that confirmed it (CUL-2916, CUL-2927)
 };
 
-// The proof that an `Auto:` row is the PM's word (CUL-2916). Every session writes to Linear
-// as the PM's account, so the `Auto:` line alone proves nothing; the transcript platform
-// stamps each user turn with where it came from, and no session can write that stamp. So
-// each confirmed row names the turn the PM typed (`get_event` reads it back), and the fresh
-// dispatcher checks the stamp before it launches the row unattended.
-//   Auto proof: PR-01 · session_01Ab · event 0f8e…-…; PR-02 · session_01Ab · event …
-export type AutoProof = { row: string; session: string; event: string };
-const PROOF = /\bPR-(\d{2}[a-z]?) · (session_\w+) · event ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/g;
-export function parseAutoProof(line?: string): AutoProof[] {
-  if (!line) return [];
-  return [...line.matchAll(PROOF)].map((m) => ({ row: normRow(m[1]), session: m[2], event: m[3] }));
-}
-export function autoProofLine(proofs: AutoProof[]): string {
-  return `Auto proof: ${proofs.length ? proofs.map((p) => `PR-${p.row} · ${p.session} · event ${p.event}`).join('; ') : 'none'}`;
-}
-
+const nameOf = (n: string) => (n.startsWith('CUL-') ? n : `PR-${n}`);
+const entries = (xs: Entry[]) => xs.map((x) => `${nameOf(x.name)} (${x.at})`).join(', ') || 'none';
 export function closingLines(c: Closing): string[] {
-  const rows = (xs: string[]) => (xs.length ? xs.map((r) => `PR-${r}`).join(', ') : 'none');
   return [
     `Dispatcher: ${c.dispatcher}`,
     ...(c.successor ? [`Successor: ${c.successor}`] : []),
     `Teach: ${c.teach ? `PR-${c.teach}` : 'none'}`,
     `Check-in: ${c.checkIn ?? 'none'}`,
-    `Auto: ${rows(c.auto)}`,
-    autoProofLine((c.proofs ?? []).filter((p) => c.auto.includes(p.row))),
-    `Queued: ${rows(c.queued)}`,
+    goLine(c.go),
+    `Paused: ${c.pausedAt ?? 'none'}`,
+    `Left out: ${entries(c.out)}`,
+    `Queued: ${entries(c.queued)}`,
+    `Read to: ${c.readTo ? `${c.readTo.session} · ${c.readTo.id} · ${c.readTo.at}` : 'none'}`,
   ];
+}
+
+// The lines that hold what the PM said, where the newest update says something else: one is due
+// at once, since a machine that is replaced keeps only what was posted.
+export function due(newest: Post | undefined, c: Closing): string[] {
+  const was = (key: string) => closingLine(newest?.body ?? '', key) ?? 'none';
+  return closingLines(c)
+    .map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)])
+    .filter(([key, now]) => ['Dispatcher', 'Go', 'Paused', 'Left out', 'Queued'].includes(key) && now !== was(key) && !(key === 'Dispatcher' && !newest))
+    .map(([key]) => key);
 }
 
 export function launchLine(l: Launch): string {
@@ -108,30 +235,44 @@ export function launchLine(l: Launch): string {
 }
 
 // Scope item 3: the update is refused, whole, when any of these fails.
-export function validateStatusUpdate(text: string, facts: { now: string; mergedRows: Set<string> }): string[] {
-  const errors: string[] = [];
+// `now` is the machine's clock: the launches it lists were made after the facts were read.
+// `closing`: what this run worked out. The next dispatcher reads who runs the project, the go,
+// the pause and the rows picked or taken out from these lines alone, so each one is the line
+// `plan` printed or nothing is. `started`: the sessions this one started for the project that no
+// update lists yet, and `open`: typed messages nobody has settled.
+export function validateStatusUpdate(text: string, facts: { now: string; closing: Closing; started?: Created[]; made?: string[]; open?: string[] }): string[] {
+  const errors: string[] = [...(facts.open ?? []).map((x) => `not settled: ${x}`)];
   if (!/^\*\*\/dispatch run\*\*/.test(text.trim())) errors.push('the first line is not **/dispatch run**');
-  for (const l of parseLaunchLines(text)) {
-    if (!l.session) errors.push(`a launch line with no session id: "${strip(l.raw)}"`);
-    if (!l.branch) errors.push(`a launch line with no branch: "${strip(l.raw)}"`);
-    if (!l.at) errors.push(`a launch line with no UTC time: "${strip(l.raw)}"`);
+  const lines = parseLaunchLines(text);
+  for (const l of lines) {
+    if (!l.session) errors.push(`a launch line with no session id: "${plain(l.raw)}"`);
+    if (!l.branch) errors.push(`a launch line with no branch: "${plain(l.raw)}"`);
+    if (!l.at) errors.push(`a launch line with no UTC time: "${plain(l.raw)}"`);
+    if (!l.issue) errors.push(`a launch line with no issue: "${plain(l.raw)}"`);
   }
-  const now = new Date(facts.now).getTime();
+  for (const s of facts.started ?? []) {
+    const l = lines.find((x) => x.session === s.session);
+    const row = s.row && normRow(s.row);
+    if (!l) errors.push(`no launch line for ${s.session}, started here at ${s.at}${row ? ` for PR-${row}` : s.issue ? ` for ${s.issue}` : ''}`);
+    else if ((row && !l.row.split(' + ').includes(row)) || (!row && s.issue && l.issue !== s.issue) || (s.branch && l.branch !== s.branch))
+      errors.push(`the launch line for ${s.session} says ${/^\d/.test(l.row) ? `PR-${l.row}` : l.issue} on ${l.branch}, and it was started for ${row ? `PR-${row}` : s.issue}${s.branch ? ` on ${s.branch}` : ''}`);
+  }
+  const printed = closingLines(facts.closing);
   for (const line of text.split('\n')) {
-    if (/^(Check-in|Successor):/.test(line.trim())) continue; // a check-in is in the future by design
-    for (const t of line.match(ISO) ?? [])
-      if (new Date(t).getTime() > now + 60_000) errors.push(`${t} is ahead of the clock (${facts.now})`);
+    if (printed.includes(plain(line)) || /^(Check-in|Successor):/.test(plain(line))) continue; // plan's own lines, and a check-in is in the future by design
+    for (const t of line.match(ISO) ?? []) if (ms(t) > ms(facts.now) + 60_000) errors.push(`${t} is ahead of the clock (${facts.now})`);
   }
-  for (const key of ['Dispatcher', 'Teach', 'Check-in', 'Auto', 'Queued'])
-    if (closingLine(text, key) === undefined) errors.push(`no ${key}: line`);
-  for (const r of rowsOf(closingLine(text, 'Auto'))) if (facts.mergedRows.has(r)) errors.push(`Auto: names PR-${r}, which has merged`);
-  for (const r of rowsOf(closingLine(text, 'Queued'))) if (facts.mergedRows.has(r)) errors.push(`Queued: names PR-${r}, which has merged`);
-  const proven = new Set(parseAutoProof(closingLine(text, 'Auto proof')).map((p) => p.row));
-  for (const r of rowsOf(closingLine(text, 'Auto')))
-    if (!proven.has(r)) errors.push(`Auto: names PR-${r} with no Auto proof: entry (the PM's typed auto that confirmed it, CUL-2916): drop it until the PM types auto <row>`);
-  const checkIn = closingLine(text, 'Check-in');
-  if (checkIn && !/^none\b/i.test(checkIn) && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$/.test(checkIn))
-    errors.push(`Check-in: is neither a UTC time nor none: "${checkIn}"`);
+  for (const line of printed) {
+    const key = line.slice(0, line.indexOf(':'));
+    const said = closingLine(text, key);
+    if (said === undefined) errors.push(`no ${key}: line`);
+    else if (`${key}: ${said}` !== line) errors.push(`${key}: is not the line plan printed ("${line}")`);
+    else if (key === 'Dispatcher' && !sessionIn(said)) errors.push('Dispatcher: names no session. Put this session\'s own id (get_session with no id) into `dispatcher`, and run plan again');
+  }
+  // A hand off names the session this one started for it, never a blank or itself.
+  const successor = closingLine(text, 'Successor');
+  if (successor !== undefined && (!/^session_\w+$/.test(successor) || successor === facts.closing.dispatcher || (facts.made && !facts.made.includes(successor))))
+    errors.push(`Successor: "${successor}" is no session started here`);
   return errors;
 }
 
@@ -153,8 +294,7 @@ export function memoryCheck(input: MemoryInput): string[] {
   const known = new Set(launches.map((l) => l.branch).filter(Boolean));
   const own = new RegExp(`^claude/(?:${input.slugs.join('|')})-(?:pr(\\d{2}[a-z]?)|adhoc)-\\d{8}[a-z0-9]*$`);
   const seen = new Set<string>();
-  const since = new Date(input.since).getTime();
-  const heads = [...input.branches, ...input.prs.filter((p) => p.state === 'open' || new Date(p.createdAt).getTime() >= since).map((p) => p.headRef)];
+  const heads = [...input.branches, ...input.prs.filter((p) => p.state === 'open' || ms(p.createdAt) >= ms(input.since)).map((p) => p.headRef)];
   for (const b of heads) {
     if (seen.has(b) || !own.test(b)) continue;
     seen.add(b);
@@ -164,48 +304,37 @@ export function memoryCheck(input: MemoryInput): string[] {
     }
   }
   for (const l of launches) {
-    if (!l.session) out.push(`the launch of PR-${l.row} (${l.at ?? 'no time'}) names no session`);
-    const b = l.branch && own.exec(l.branch);
-    if (b && b[1] && normRow(b[1]) !== l.row) out.push(`the launch line says PR-${l.row}, its branch ${l.branch} says PR-${b[1]}`);
-    if (l.branch && l.at && !heads.includes(l.branch) && new Date(input.now).getTime() - new Date(l.at).getTime() > 2 * 3600_000)
-      out.push(`PR-${l.row}'s branch ${l.branch} is not on the remote, ${Math.floor((new Date(input.now).getTime() - new Date(l.at).getTime()) / 3600_000)}h after its launch`);
+    const name = nameOf(l.row);
+    if (!l.session) out.push(`the launch of ${name} (${l.at ?? 'no time'}) names no session`);
+    const b = l.branch && own.exec(l.branch)?.[1];
+    if (b && !l.row.split(' + ').includes(normRow(b))) out.push(`the launch line says ${name}, its branch ${l.branch} says PR-${b}`);
+    const age = Math.floor((ms(input.now) - ms(l.at)) / HOUR);
+    if (l.branch && age >= 2 && !heads.includes(l.branch)) out.push(`${name}'s branch ${l.branch} is not on the remote, ${age}h after its launch`);
   }
   const newest = input.updates[0] ?? '';
-  for (const r of rowsOf(closingLine(newest, 'Auto'))) {
-    const n = input.mergedRows.get(r);
-    if (n) out.push(`Auto: still names PR-${r}, merged as #${n}`);
+  for (const { name } of itemsIn(closingLine(newest, 'Queued')).items) {
+    const n = input.mergedRows.get(name);
+    if (n) out.push(`Queued: still names PR-${name}, merged as #${n}`);
   }
-  for (const r of rowsOf(closingLine(newest, 'Queued'))) {
-    const n = input.mergedRows.get(r);
-    if (n) out.push(`Queued: still names PR-${r}, merged as #${n}`);
-  }
-  const checkIn = closingLine(newest, 'Check-in');
-  if (checkIn && /^\d{4}-/.test(checkIn) && new Date(checkIn).getTime() > new Date(input.now).getTime() + 26 * 3600_000)
-    out.push(`Check-in: ${checkIn} is more than a day ahead, so it was composed, not read`);
+  const checkIn = utc(closingLine(newest, 'Check-in'));
+  if (checkIn && ms(checkIn) > ms(input.now) + 26 * HOUR) out.push(`Check-in: ${checkIn} is more than a day ahead, so it was composed, not read`);
   return out;
 }
 
-// Scope item 5: the hand-off is due when the dispatcher's context passes ~150K tokens.
-export function handoffDue(contextTokens: number): boolean {
-  return contextTokens >= HANDOFF_TOKENS;
-}
-
-// D9 (CUL-2869): the limit was a sentence, and dispatchers ran at 587K and 707K tokens
-// against it. So the script refuses every run past it and prints the hand-off as the only
-// thing left to do. `contextTokens` is required: a fact the session may leave out is a
-// check it may skip. The closing lines are this run's, so the successor's memory is current.
-export function handoffRefusal(contextTokens: number | undefined, project: string, alias: string, closing: Closing): string | undefined {
-  if (typeof contextTokens !== 'number' || !Number.isFinite(contextTokens))
-    return 'REFUSED: no contextTokens fact. Read this session\'s context_usage with get_session (no id) into the facts file.';
-  if (!handoffDue(contextTokens)) return undefined;
+// Scope item 5: a session past HANDOFF_TOKENS finishes this run, then hands over. Nothing
+// here refuses (R2): the lines are printed last, after everything the run is for, and a size
+// that could not be read says so and stops nothing.
+export function handoffLines(tokens: number | undefined, project: string, alias: string, closing: Closing): string[] {
+  if (typeof tokens !== 'number' || !Number.isFinite(tokens)) return ['Size: not read, and it holds nothing.'];
+  if (tokens < HANDOFF_TOKENS) return [];
   return [
-    `REFUSED: this session holds ${contextTokens} tokens, past HANDOFF_TOKENS (${HANDOFF_TOKENS}). Hand off now (dispatch.md step 9.7), and do nothing else:`,
+    `Hand over after this run: this session holds ${tokens} tokens, past ${HANDOFF_TOKENS}. Finish everything above first, launches and the status update included. Then:`,
     `  1. create_session in this session's environment, prompt \`/dispatch ${project}\`.`,
     '  2. Post one **/dispatch run** status update ending in these lines, the new id filled in (check-update first):',
     ...closingLines({ ...closing, successor: '<the new session id>' }).map((l) => `       ${l}`),
     `  3. Delete this session's \`/dispatch progress · ${alias}\` trigger; the successor arms its own.`,
-    '  4. Stop: no launch, Board or note from here. Step 0 forwards every later wake to the successor.',
-  ].join('\n');
+    '  4. Stop. Step 0 forwards every later wake to the successor.',
+  ];
 }
 
 // An issue id in a PR's title or body closes that issue when the PR merges (CLAUDE.md,
