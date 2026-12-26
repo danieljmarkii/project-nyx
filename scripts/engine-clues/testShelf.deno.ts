@@ -106,7 +106,12 @@ if (arg('--mode', 'shelf') === 'shelf') {
     const base = 4 + rng() * 2
     const weights = Array.from({ length: Math.floor(rng() * 6) }, () => ago(1, 330)).sort((a, b) => a - b).map((at) => ({ at, typed: chance(rng, 0.3) ? Math.min(T, at + 20 * DAY) : at, kg: Math.round(base * (0.85 + rng() * 0.3) * 100) / 100 }))
     const photoFlags = Array.from({ length: Math.floor(rng() * 3) }, () => ({ at: ago(1, 70), typed: T - DAY / 2, sign: 'vomit', flag: chance(rng, 0.5) ? 'blood' as const : 'foreign' as const }))
-    return { ...rec, visits, weights, photoFlags, booked: [{ at: T + 2 * DAY, typed: T - DAY }] }
+    // On four in ten, a medicine the app's own table knows: a steroid, which can hide any sign, or one for nausea. The made
+    // up pets' own medicines have plain names ("Steroid") that the table can't place, so it treats them as able to hide anything.
+    const known: ClueRecord['courses'] = []
+    if (chance(rng, 0.4)) { const from = ago(1, 80); const label = chance(rng, 0.5) ? 'Prednisolone' : 'Cerenia'; known.push({ drug: label.toLowerCase(), label, from, to: Math.min(T, from + Math.floor(rng() * 30) * DAY), typed: from }) }
+    const pills = known.flatMap((c) => Array.from({ length: Math.round(((c.to ?? T) - c.from) / DAY) + 1 }, (_, i) => ({ at: c.from + i * DAY, typed: c.from + i * DAY, drug: c.drug, label: c.label, taken: 'full' as const })))
+    return { ...rec, visits, weights, photoFlags, courses: [...rec.courses, ...known], doses: [...rec.doses, ...pills].sort((a, b) => a.at - b.at), booked: [{ at: T + 2 * DAY, typed: T - DAY }] }
   }
   const isWord: Record<string, string> = { vomiting: 'vomit', vomit: 'vomit', vomits: 'vomit', 'loose stool': 'diarrhea', 'loose stools': 'diarrhea', itching: 'itch', 'itchy spell': 'itch', 'itchy spells': 'itch', coughing: 'cough', cough: 'cough', coughs: 'cough', sneezing: 'sneeze', sneeze: 'sneeze', sneezes: 'sneeze' }
   for (const p of pets) for (let s = from; s < from + seeds; s += 1) {
@@ -154,17 +159,62 @@ if (arg('--mode', 'shelf') === 'shelf') {
         }
         if (lead) check(lead[5] ?? '', today - N + 1, today, Number(lead[3]))
         // A bare zero while something that may hide the sign is on board, for six weeks after it, or for six weeks after
-        // a visit. A probiotic may hide loose stool and nothing else; any other medicine on these logs may hide anything.
-        const hides = (a: number, b: number, sign = ''): boolean => plain.courses.some((c) => !c.local && c.from <= T && c.typed <= T && !(/probiotic/i.test(c.label) && sign !== 'loose stool') && day(c.from) <= b && Math.min(today, day(c.to ?? T)) + 42 >= a) || seen(rec.visits).some((v) => day(v.at) < today && day(v.at) <= b && day(v.at) + 42 >= a)
+        // a visit. A probiotic may hide loose stool and nothing else, one for nausea vomiting and nothing else, and any other
+        // medicine on these logs may hide anything.
+        const only = (label: string): string | null => (/probiotic/i.test(label) ? 'loose stool' : /cerenia/i.test(label) ? 'vomiting' : null)
+        const about_ = (a: number, b: number, sign: string | null): string[] => rec.courses.filter((c) => !c.local && c.from <= T && c.typed <= T && (sign === null || only(c.label) === null || only(c.label) === sign) && day(c.from) <= b && Math.min(today, day(c.to ?? T)) + 42 >= a).map((c) => c.label)
+        const visited = (a: number, b: number): boolean => seen(rec.visits).some((v) => day(v.at) < today && day(v.at) <= b && day(v.at) + 42 >= a)
+        const hides = (a: number, b: number, sign: string | null = null): boolean => about_(a, b, sign).length > 0 || visited(a, b)
         const zero = (part: string): string | undefined => /\bno ((?:loose stool|[a-z]+))/.exec(part)?.[1]
-        if (lead && hides(today - N + 1, today)) add('lists where something may be hiding a sign')
+        const from_ = today - N + 1
+        if (lead && hides(from_, today)) add('lists where something may be hiding a sign')
         const z = zero(lead?.[5] ?? '')
-        if (z && hides(today - N + 1, today, z)) bad('11 prints a zero that something may be hiding', `${id}: ${line}`)
-        if (/may be hiding/.test(line)) { add('lists that say what may be hiding a sign'); if (!hides(today - N + 1, today, 'loose stool')) bad('12 says something may be hiding a sign, and nothing on the log could', `${id}: ${line}`) }
+        if (z && hides(from_, today, z)) bad('11 prints a zero that something may be hiding', `${id}: ${line}`)
+        for (const m of line.matchAll(/We can't count ([a-z, ]+): (.+?) may be hiding (?:it|them)\./g)) {
+          add('lists that say what may be hiding a sign')
+          for (const sign of m[1].split(/, | and /)) {
+            const could = about_(from_, today, sign)
+            const sure = could.filter((l) => /^(Prednisolone|Cerenia)$/.test(l))
+            if (/^anything given at the visit$/.test(m[2]) ? !visited(from_, today) : !could.includes(m[2])) bad('12 names something that could not be hiding it', `${id}: ${m[0]}`)
+            if (sure.length > 0) { add('of those, with a medicine the table knows can hide it'); if (!sure.includes(m[2])) bad('13 names one we only cannot rule out, over one we know can hide it', `${id}: ${m[0]} (${sure.join(', ')})`) }
+          }
+        }
         const was = /The (\d+) days before \((\d+) logged\): ([^.]*)\./.exec(line)
         if (was) check(was[3], today - N - Number(was[1]) + 1, today - N, Number(was[2]))
         // The same recount on a night that asks for a call, where the list reads this week against the four before it.
-        const tonight = vetList(k, readClues(k), true, warned)?.lines.find((l) => /^(In the last|Since the log)/.test(l)) ?? ''
+        const lines = vetList(k, readClues(k), true, warned)?.lines ?? []
+        const tonight = lines.find((l) => /^(In the last|Since the log)/.test(l)) ?? ''
+        if (lines.length > 6) bad('9 more than six lines', `${id}, a call night`)
+        if (lines.some((l) => l.length > 320)) bad('10 a line too long for a card', `${id}, a call night: ${lines.find((l) => l.length > 320)}`)
+        // A habit quoted on a call night says how many of this week's fit it: the first one seen each day, and whether any
+        // food went down that long before it.
+        const habit = lines.find((l) => /^Early clue, not confirmed: \d+ of the \d+ vomits we could time came within/.test(l))
+        if (habit) {
+          const wide = { 'half an hour': 30, 'an hour': 60, 'two hours': 120 }[/came within (half an hour|an hour|two hours) of eating/.exec(habit)?.[1] ?? ''] ?? NaN
+          const ate = seen(rec.feeds).filter((f) => f.rating !== 'refused')
+          let bout = -Infinity
+          const firsts = new Map<number, boolean>()
+          for (const v of signs.filter((x) => x.type === 'vomit').sort((a, b) => a.at - b.at)) {
+            if (v.at - bout <= DAY / 8) continue
+            bout = v.at
+            if (!v.timed || firsts.has(day(v.at)) || new Set(ate.filter((f) => f.at < v.at && f.at >= v.at - 28 * DAY).map((f) => day(f.at))).size < 7) continue
+            firsts.set(day(v.at), ate.some((f) => f.at < v.at && v.at - f.at <= wide * 60_000))
+          }
+          const week = [...firsts].filter(([d_]) => d_ > today - 7).map(([, fit]) => fit)
+          const said = /In the last 7 days, (none|\d+) of the (\d+) we could time/.exec(habit)
+          const one = /The one we could time in the last 7 days (did too|did not)\./.exec(habit)
+          const says = said ? [said[1] === 'none' ? 0 : Number(said[1]), Number(said[2])] : one ? [one[1] === 'did too' ? 1 : 0, 1] : [0, 0]
+          add('call night lists that quote a habit')
+          if (week.length >= 2 && week.filter(Boolean).length < week.length / 2) add('of those, most of this week was not like it')
+          const other = lines.some((l) => /in the last three weeks/.test(l))
+          if (!said && !one ? week.length > 0 && !other : says[0] !== week.filter(Boolean).length || says[1] !== week.length) bad('14 quotes a habit, and is wrong or silent about this week', `${id}: ${habit} | the log has ${week.filter(Boolean).length} of ${week.length}`)
+        }
+        const down = /Meals on the log are down to about ([\d.]+) a day, from about ([\d.]+)\./.exec(lines.join(' '))
+        const perDay = (a: number, b: number): number => { const mine = seen(rec.feeds).filter((f) => f.form !== 'treat' && day(f.at) >= a && day(f.at) <= b).map((f) => day(f.at)); return mine.length / Math.max(1, new Set(mine).size) }
+        if (down) {
+          add('lists that say fewer meals are logged')
+          if (Math.abs(perDay(today - 13, today) - Number(down[1])) > 0.51 || Math.abs(perDay(today - 55, today - 14) - Number(down[2])) > 0.51) bad('15 the meals a day differ from the log', `${id}: ${down[0]}`)
+        }
         const lead7 = /^(?:In the last 7 days|Since the log began on [A-Z][a-z]+ \d+) \((\d+) of (\d+) days? logged\)(?:: ([^.]*))?\./.exec(tonight)
         if (tonight && !lead7) bad('0 a line the recount cannot read', `${id}: ${tonight}`)
         if (lead7) { add('call night lists with a count of signs'); check(lead7[3] ?? '', today - Number(lead7[2]) + 1, today, Number(lead7[1])) }

@@ -102,7 +102,9 @@ export function shelfFor(k: Known, memory: ShelfMemory, above: Above): Shelf {
     // again when it comes to say something else: "sick after eating" being right is not "after dry food" being right.
     const same = was !== undefined && was.at === c.points.at && was.way === c.points.way
     const first = (same ? was.first : null) ?? (above.call ? null : k.now)
-    const news = `${c.title}|${c.strength}|${c.trail.length}`
+    // Twice as many bouts on a medicine, or since its last dose, is news, even under the same headline.
+    const more = c.kind === 'is_it_working' ? Math.floor(Math.log2(1 + Number(c.facts.on ?? c.facts.soFar ?? 0) + Number(c.facts.since ?? 0))) : 0
+    const news = `${c.title}|${c.strength}|${c.trail.length}|${more}`
     next[c.key] = { first, title: c.title, at: c.points.at, way: c.points.way, trail: c.trail, news, newsAt: was && was.first !== null && was.news === news ? was.newsAt : k.now }
     const since = first === null ? [] : c.trail.filter((t) => t.at > first)
     const right = since.filter((t) => t.fit).length
@@ -131,9 +133,11 @@ export function shelfFor(k: Known, memory: ShelfMemory, above: Above): Shelf {
 
   const old = (c: Clue): boolean => !pressing(c) && k.now - next[c.key].newsAt > STALE_DAYS * DAY
   // Kept one tap away: a gap in the log, a "can't tell", or a rise that began before the medicine did, once it has said
-  // the same thing for two weeks. It is still on the vet list. And "less of it on this medicine" while a card above
-  // still sends her to the vet, since read together the second takes the edge off the first.
-  const aside = (c: Clue): boolean => (old(c) && (c.points.way === 'unseen' || c.points.way === 'unweighed' || (c.points.way === 'cannot_tell' && (!c.facts.why || c.facts.why === 'came_first')))) || (above.warning && goodNews(c))
+  // the same thing for two weeks. It is still on the vet list. Never one that says fewer meals are going in: a pet eating
+  // less for a month is worse news than for a day. And "less of it on this medicine" while a card above still sends her
+  // to the vet, since read together the second takes the edge off the first.
+  const fewerMeals = (c: Clue): boolean => c.facts.dropped === 1 || c.facts.unlogged === 1
+  const aside = (c: Clue): boolean => (old(c) && !fewerMeals(c) && (c.points.way === 'unseen' || c.points.way === 'unweighed' || (c.points.way === 'cannot_tell' && (!c.facts.why || c.facts.why === 'came_first')))) || (above.warning && goodNews(c))
   const shown = clues.filter((c) => !(above.warning && asksToWait(c))).sort((a, b) => rank(a) + (old(a) ? 10 : 0) - rank(b) - (old(b) ? 10 : 0))
   const home = shown.filter((c) => !aside(c)).slice(0, SHELF_CAP)
   const called = above.calledFor ?? null

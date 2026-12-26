@@ -261,7 +261,7 @@ describe('nobody reads the shelf and does less than the warning asks', () => {
       const k = knownAt(makePet(pet(id), 1), dayEnd(d))
       const c = readClues(k).find((x) => x.kind === 'cannot_see_eating')
       if (!c) throw new Error(`${id} has that clue on day ${d}`)
-      const s = shelfFor(k, { [c.key]: { first: k.now - 40 * DAY, title: c.title, at: c.points.at, way: c.points.way, trail: [], news: `${c.title}|early|0`, newsAt: k.now - (STALE_DAYS + 1) * DAY } }, nothing)
+      const s = shelfFor(k, { [c.key]: { ...shelfFor(k, {}, nothing).memory[c.key], first: k.now - 40 * DAY, newsAt: k.now - (STALE_DAYS + 1) * DAY } }, nothing)
       return { home: s.clues.map((x) => x.points.way), rest: s.rest.map((x) => x.points.way) }
     }
     expect(later('ratings-stop', 135).rest).toContain('unseen')
@@ -274,7 +274,7 @@ describe('nobody reads the shelf and does less than the warning asks', () => {
     if (!found?.c) throw new Error('this pet has that card')
     const { k, c } = found
     const shelf = (days: number): { home: string[]; rest: string[] } => {
-      const s = shelfFor(k, { [c.key]: { first: k.now - 40 * DAY, title: c.title, at: c.points.at, way: c.points.way, trail: c.trail, news: `${c.title}|${c.strength}|${c.trail.length}`, newsAt: k.now - days * DAY } }, nothing)
+      const s = shelfFor(k, { [c.key]: { ...shelfFor(k, {}, nothing).memory[c.key], first: k.now - 40 * DAY, newsAt: k.now - days * DAY } }, nothing)
       return { home: s.clues.map((x) => x.key), rest: s.rest.map((x) => x.key) }
     }
     expect(shelf(STALE_DAYS - 1).home).toContain(c.key)
@@ -298,8 +298,11 @@ describe('what the log cannot see', () => {
     expect(c?.title).toBe('Poppy turned down the last meal you rated')
     expect(c?.settle).toMatch(/call your vet today/)
   })
-  test('an owner who stops logging meals and still logs the vomits is told', () => {
-    expect([1, 2, 3, 4].every((s) => [132, 136, 140].some((d) => /We can't see how much/.test(eating('stops-logging-meals', s, d)?.title ?? '')))).toBe(true)
+  test('an owner who stops logging meals and still logs the vomits is told: first about the pet, and after two weeks about the log', () => {
+    for (const s of [1, 2, 3, 4]) {
+      for (const d of [132, 136, 140]) expect([s, d, eating('stops-logging-meals', s, d)?.title]).toEqual([s, d, expect.stringMatching(/^(Has Poppy eaten since she was sick\?|We can't see how much Poppy is eating)$/)])
+      expect([s, eating('stops-logging-meals', s, 144)?.title]).toEqual([s, "We can't see how much Poppy is eating"])
+    }
   })
   test('the weight is asked for without making the call to the vet wait for it', () => {
     const c = readClues(knownAt(makePet(pet('sick-cat-no-link'), 1), dayEnd(80))).find((x) => x.kind === 'no_weight')
@@ -523,7 +526,7 @@ describe('the words', () => {
   test('a medicine is never something to stop on a clue', () => {
     const drugs = [...texts.values()].filter((c) => c.points.at.startsWith('drug:') && (c.points.way === 'more' || c.points.way === 'new_before'))
     expect(drugs.length).toBeGreaterThan(0)
-    for (const c of drugs) expect(c.settle).toMatch(/ask before you stop or change/i)
+    for (const c of drugs) expect(c.settle).toMatch(/ask before you (stop or change|give .+ again)/i)
   })
 })
 

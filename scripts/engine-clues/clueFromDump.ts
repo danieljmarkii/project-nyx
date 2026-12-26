@@ -63,8 +63,13 @@ export function clueRecordAtT(d: Dump, T: number): ClueRecord {
     if (ms(a.created_at) > T) continue
     const e = events.find((x) => x.id === a.event_id)
     if (!e) continue
-    if (a.blood_present === 'fresh_red' || a.blood_present === 'coffee_ground') flags.push({ at: ms(e.occurred_at), typed: ms(a.created_at), sign: String(e.event_type), flag: 'blood' })
-    if (a.foreign_material_present === 'yes') flags.push({ at: ms(e.occurred_at), typed: ms(a.created_at), sign: String(e.event_type), flag: 'foreign' })
+    // What the photo read said that evening. An owner may have corrected it weeks later, and the correction is not
+    // known yet. The live engine's replay does the same (dumpRows.ts).
+    const raw = (a.ai_raw_payload ?? {}) as Record<string, Json>
+    const editedLater = a.edited_at != null && ms(a.edited_at) > T
+    const then = (field: string): string | null => (editedLater ? str(raw[field]) ?? str(a[field]) : str(a[field]))
+    if (then('blood_present') === 'fresh_red' || then('blood_present') === 'coffee_ground') flags.push({ at: ms(e.occurred_at), typed: ms(a.created_at), sign: String(e.event_type), flag: 'blood' })
+    if (then('foreign_material_present') === 'yes') flags.push({ at: ms(e.occurred_at), typed: ms(a.created_at), sign: String(e.event_type), flag: 'foreign' })
   }
   return {
     pet: { name: d.pet.name, species: d.pet.species === 'dog' ? 'dog' : 'cat', sex: d.pet.sex === 'female' || d.pet.sex === 'male' ? d.pet.sex : null, units: 'lb' },
@@ -82,7 +87,7 @@ export function clueRecordAtT(d: Dump, T: number): ClueRecord {
         const form = formOf(f ? str(f.format) : null, f ? str(f.food_type) : null)
         return {
           id: `${String(m.event_id)}:${id}`, at: ms(m.occurred_at), typed: ms(m.created_at), food: id,
-          label: f ? shortName(str(f.brand), str(f.product_name), str(f.primary_protein), form) : 'a food with no name',
+          label: f ? shortName(str(f.brand), str(f.product_name), str(f.primary_protein), f.food_type === 'treat' ? 'treat' : form) : 'a food with no name', // a dry treat counts as dry, and is still called a treat
           form,
           proteins: f && Array.isArray(f.proteins) ? (f.proteins as string[]) : [],
           rating: str(m.intake_rating) as Rating | null,

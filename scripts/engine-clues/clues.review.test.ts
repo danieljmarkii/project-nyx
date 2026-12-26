@@ -4,8 +4,10 @@
 import { readFileSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { DAY, HOUR, knownAt, MIN, type ClueCourse, type ClueDose, type ClueFeed, type ClueRecord, type ClueSign, type Form, type Rating } from './clueRecord'
-import { readClues, type Clue } from './clues'
+import { clueRecordAtT } from './clueFromDump'
+import { readClues, runsOf, type Clue } from './clues'
 import { shelfFor, shelfOrNothing, type Shelf, type ShelfMemory } from './clueTier'
+import type { Dump } from './dumpRows'
 import { dayEnd, makePet, PETS } from './madeUpPets'
 import { vetList } from './tellTheVet'
 
@@ -287,12 +289,12 @@ describe('a card never says "less" while she is being sick again, and never "pic
     expect(isWorking(rec, 125)?.title).toMatch(/^Less vomiting/)
     expect(isWorking(rec, 131)?.title).toBe('It was less on Steroid, but the vomiting is picking up')
   })
-  test('nearly her old pace again, but not rare for her days on it: some is back, and how many more would settle it', () => {
+  test('nearly her old pace again, but not rare for her days on it: some is back', () => {
     const rec = log({ signs: [...before, 82, 88, 97, 109, 112, 114, 116, 119].map((d) => sign('vomit', at(d, 15))), feeds: three(122), ...on(80, 60) })
     const c = isWorking(rec, 120)
     expect(c?.title).toBe('Steroid: less vomiting at first, but some is back')
-    expect(c?.maybe).toMatch(/^5 vomits in the last 13 days\. Without Steroid it was about 7 in that time\./)
-    expect(c?.settle).toBe('Mention it to your vet. One more this week and it looks like it has come back: call then. Ask before you stop or change Steroid.')
+    expect(c?.says).toMatch(/^5 vomits in the last 13 days\. Without Steroid it was about 7 in that time\. /)
+    expect(c?.settle).toBe('Tell your vet some of it is back. Ask before you stop or change Steroid. If it gets worse, call now.')
     expect(c?.facts.worse).toBe(0)
   })
   test('a second course, started because it came back, is not said to have stopped working on its first day', () => {
@@ -321,11 +323,12 @@ describe('has she eaten since', () => {
       'If she has eaten, log it. If not, or she turns food down, call your vet today. For a cat, one day without food is enough to call.',
     ])
   })
-  test('it leads on Home, is still there the next evening, and is gone after three days', () => {
+  test('it leads on Home, is still there three days on, and after two weeks it is the log that has stopped', () => {
     const rec = log({ signs: sick, feeds: four(20, after(20, 10)) })
     const shelf = shelfFor(knownAt(rec, evening(21)), {}, quiet)
     expect(shelf.clues[0].says).toMatch(/^She was sick at about 10 am yesterday/)
-    expect(asked(rec, 24)).toBeUndefined()
+    expect(asked(rec, 24)?.title).toBe('Has Poppy eaten since she was sick?')
+    expect(asked(rec, 35)?.title).not.toBe('Has Poppy eaten since she was sick?')
   })
   test('one meal logged since ends it. A treat does not', () => {
     expect(asked(log({ signs: sick, feeds: four(20, after(20, 19)) }), 20)).toBeUndefined()
@@ -343,7 +346,7 @@ describe('has she eaten since', () => {
     expect(asked(log({ signs: [sign('vomit', at(12, 10))], feeds: four(12, after(12, 10)) }), 12)).toBeUndefined()
   })
   test('on a call night it is on the vet list, where she will be asked it first', () => {
-    const k = knownAt(log({ signs: [sign('vomit', at(19, 9)), sign('vomit', at(20, 8)), { ...sign('vomit', at(20, 10)), timed: false }], feeds: four(20, after(20, 10)) }), evening(20))
+    const k = knownAt(log({ signs: [sign('vomit', at(19, 9)), { ...sign('vomit', at(20, 10)), timed: false }], feeds: four(20, after(20, 10)) }), evening(20))
     expect(vetList(k, readClues(k), true)?.lines.join('\n')).toMatch(/Eating: no meal logged since a vomit was found on \w+ \d+ at about 10 am\./)
   })
 })
@@ -354,7 +357,44 @@ describe('a sign that comes in runs, on a medicine that does nothing for it', ()
   test('a card that could never tell does not turn into "tell your vet now" at the next run', () => {
     const rec = log({ signs: flares(170), feeds: three(170), doses: pills('Powder', 90, 80), courses: [course('Powder', 90, 'sneeze')] })
     for (let d = 94; d <= 168; d += 1) expect([d, isWorking(rec, d)?.settle ?? '']).toEqual([d, expect.not.stringMatching(/Tell your vet about this now/)])
-    expect(isWorking(rec, 155)?.title).toBe("Powder: we can't tell yet")
+    expect(isWorking(rec, 150)?.title).toBe("Powder: we can't tell yet")
+    // A flare at twice her usual is said, with the softer ask.
+    expect(isWorking(rec, 155)?.title).toBe('More sneezing lately on Powder')
+    expect(isWorking(rec, 155)?.settle).toMatch(/^Tell your vet it has gone up lately\./)
+  })
+})
+
+describe('on a call night the vet list is about this week', () => {
+  // Sick right after her dry food every fifth day for four months. Then four in a week, each hours after any food.
+  const habit = Array.from({ length: 23 }, (_, i) => sign('vomit', at(8 + i * 5, 7.25)))
+  const list = (signs: ClueSign[], d: number, call = true, feeds = three(130)): string => {
+    const k = knownAt(log({ signs, feeds, booked: [{ at: at(d + 3, 10), typed: at(d - 1, 9) }] }), evening(d))
+    return vetList(k, readClues(k), call, ['vomit'])?.lines.join('\n') ?? ''
+  }
+  test('a habit says how many of this week\'s fit it, even when none do', () => {
+    const now = [121, 122, 123, 124].map((d) => sign('vomit', at(d, 11)))
+    expect(list([...habit, ...now.slice(0, 2)], 122)).toMatch(/^Early clue, not confirmed: 23 of the 25 vomits we could time came within half an hour of eating\..* In the last 7 days, 1 of the 3 we could time came that soon after eating\.$/m)
+    // In a run the card gives up its second half. The list still says it, in one line a vet can use.
+    const run = list([...habit, ...now, sign('vomit', at(125, 11))], 125)
+    expect(run).toMatch(/ In the last 7 days, none of the 5 we could time came that soon after eating\.$/m)
+    expect(run).not.toMatch(/^A run like this/m)
+    // The clue for a new kind counts both kinds since it began, not only the new one.
+    expect(list([...habit, ...[111, 116, 121, 126].map((d) => sign('vomit', at(d, 11)))], 127)).toMatch(/ 4 of the 6 since then did not\. Two kinds can mean two causes/)
+    // With no run, and most of three weeks the other kind, the line under the habit says so, and it is said once.
+    const late = list([...habit, ...[70, 84, 98, 111, 116, 121, 126].map((d) => sign('vomit', at(d, 11)))], 127)
+    expect(late).toMatch(/^Of the \d vomits in the last three weeks, \d came soon after eating and 4 did not\.$/m)
+    expect(late).not.toMatch(/In the last 7 days, .* we could time/)
+    expect(list(habit, 122)).toMatch(/ The one we could time in the last 7 days did too\.$/m)
+    // Before a booked visit there is no week to set apart.
+    expect(list([...habit, ...now.slice(0, 2)], 122, false)).not.toMatch(/last 7 days/)
+  })
+  test('it says fewer meals are on the log, and that this may be the owner', () => {
+    const fewer = [...three(100), ...meals(101, 125, [[7, () => DRY]])]
+    for (const call of [true, false]) expect(list(habit, 114, call, fewer)).toMatch(/^Eating: Meals on the log are down to about 1 a day, from about 3\. That is eating less or logging less, and the log can't say which\.$/m)
+    expect(list(habit, 122)).not.toMatch(/Meals on the log/)
+    // With a weight to put it beside, it doesn't take a line of its own.
+    const k = knownAt(log({ signs: habit, feeds: fewer, weights: [{ at: at(100, 9), typed: at(100, 9), kg: 4 }] }), evening(114))
+    expect(vetList(k, readClues(k), true)?.lines.filter((l) => /Meals on the log/.test(l))).toEqual([expect.stringMatching(/^Weight: 4\.0 kg on Apr 16\. It is the only one logged\. Meals on the log are down to about 1 a day, from about 3\./)])
   })
 })
 
@@ -371,6 +411,21 @@ describe('the vet list never prints a zero that something may be hiding', () => 
     expect(line).toMatch(new RegExp(`coughing 2 times on 2 days\\. We can't count vomiting: ${label} may be hiding it\\.`))
     expect(line).not.toMatch(/no vomiting/)
   })
+  test('with two that could, it names the steroid she is on, not one pill of something the table does not know', () => {
+    expect(list({ doses: [...pills('Mystery drops', 90, 1), ...pills('Prednisolone', 96, 28)] })).toMatch(/We can't count vomiting: Prednisolone may be hiding it\./)
+    // Two steroids, one after the other: the one still going.
+    expect(list({ doses: [...pills('Prednisolone', 80, 10), ...pills('Dexamethasone', 100, 25)] })).toMatch(/We can't count vomiting: Dexamethasone may be hiding it\./)
+    // One it doesn't know, still being given, and a visit: the visit, where a steroid may have been injected.
+    expect(list({ doses: pills('Mystery drops', 105, 20), visits: [{ at: at(100, 10), typed: at(100, 12) }] })).toMatch(/We can't count vomiting: anything given at the visit may be hiding it\./)
+  })
+  test('it reads the course as well as the doses, whichever ends later: the last dose is often not logged', () => {
+    // Days 40 to 55, with nothing ticked after day 54. Six weeks on from day 55 is day 97, where this stretch begins.
+    const day = { drug: 'prednisolone', label: 'Prednisolone', from: at(40, 9), to: at(55, 9), typed: at(40, 9) }
+    expect(list({ doses: pills('Prednisolone', 40, 15) })).toMatch(/and no vomiting\./)
+    expect(list({ doses: pills('Prednisolone', 40, 15), courses: [day] })).toMatch(/We can't count vomiting: Prednisolone may be hiding it\./)
+    // One left open, with no dose ticked for two months, is still being given for all the log knows.
+    expect(list({ doses: pills('Prednisolone', 40, 10), courses: [{ ...day, to: null }] })).toMatch(/We can't count vomiting: Prednisolone may be hiding it\./)
+  })
   test('a medicine that ended more than six weeks before the stretch, and one that hides nothing, leave the zero alone', () => {
     expect(list({ doses: pills('Prednisolone', 40, 10) })).toMatch(/and no vomiting\./)
     expect(list({ doses: pills('Meloxicam', 96, 28) })).toMatch(/and no vomiting\./)
@@ -380,5 +435,292 @@ describe('the vet list never prints a zero that something may be hiding', () => 
   })
   test('and on a call night too', () => {
     expect(list({ doses: pills('Prednisolone', 96, 28), signs: [...Array.from({ length: 12 }, (_, i) => sign('vomit', at(80 + i * 3, 12))), ...[120, 121, 122].map((d) => sign('diarrhea', at(d, 9)))] }, true)).toMatch(/^In the last 7 days \(7 of 7 days logged\): loose stool 3 times on 3 days\. We can't count vomiting: Prednisolone may be hiding it\./)
+  })
+})
+
+// ─── The second review. Nine ways a clue could go quiet, or say something untrue, while she got worse ─────────────
+
+const days = (from: number, to: number, step = 1): number[] => Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, i) => from + i * step)
+const every = (type: string, from: number, to: number, step = 1, h = 12): ClueSign[] => days(from, to, step).map((d) => sign(type, at(d, h)))
+const given = (label: string, from: number, to: number, forSign: string | null, step = 1): Pick<ClueRecord, 'doses' | 'courses'> => ({ doses: days(from, to, step).map((d) => dose(at(d, 8), label)), courses: [{ ...course(label, from, forSign), to: at(to, 9) }] })
+const words = (c: Clue | undefined): string => (c ? [c.title, c.says, c.maybe, c.settle].join(' ') : '')
+
+describe('after the last dose, the card looks at what came next', () => {
+  // A cough every other day, none on the tablet, and back two days after the last one.
+  const back = log({ signs: [...every('cough', 0, 78, 2), ...[144, 145, 146, 147, 148, 149, 150, 152, 153, 155, 156, 158].map((d) => sign('cough', at(d, 12)))], feeds: three(160), ...given('Tablet', 80, 142, 'cough') })
+  test('three back, and it leads with that, says to tell the vet now, and never goes back to good news', () => {
+    for (const n of nights(back, 146, 158, 120)) {
+      expect([n.d, n.shelf.clues[0]?.title]).toEqual([n.d, 'Coughing is back since Tablet ended'])
+      expect(n.shelf.clues[0]?.settle).toBe('Tell your vet about this now, and when Tablet ended. Ask before you give it again.')
+      expect(n.all.some((c) => /^Less|^No change/.test(c.title))).toBe(false)
+    }
+    expect(isWorking(back, 148)?.says).toMatch(/^5 coughs in the 6 days since the last dose on May 28\. Without Tablet it was about 3 in that time\. Coughing: none logged in 56 logged days on it, /)
+    expect(isWorking(back, 148)?.maybe).toBe('Tablet may have been holding it down, or this may be a new bad patch.')
+  })
+  test('one or two back, and the count is on the card from that evening', () => {
+    expect(isWorking(back, 143)?.says).not.toMatch(/since the last dose/)
+    expect(isWorking(back, 144)?.says).toMatch(/^1 cough since the last dose on May 28\. /)
+    expect(isWorking(back, 145)?.says).toMatch(/^2 coughs since the last dose on May 28\. /)
+  })
+  test('"tell your vet now" does not turn into "less" when the tablets run out', () => {
+    const itch = log({ pet: { name: 'Poppy', species: 'dog', sex: 'female' }, signs: [...every('itch', 0, 78, 2), ...days(116, 130).flatMap((d) => [sign('itch', at(d, 8)), sign('itch', at(d, 16))])], feeds: three(130), ...given('Tablet', 80, 115, 'itch') })
+    for (const n of nights(itch, 117, 130, 100)) {
+      const c = n.all.find((x) => x.kind === 'is_it_working')
+      expect([n.d, c?.settle]).toEqual([n.d, expect.stringMatching(/^Tell your vet about this now/)])
+    }
+  })
+  test('it is never said to have stayed away when it has not', () => {
+    // One cough three days after the last tablet, then every day from day 149.
+    const rec = log({ signs: [...every('cough', 0, 98, 2), sign('cough', at(130, 12)), ...every('cough', 149, 172)], feeds: three(172), ...given('Tablet', 100, 127, 'cough') })
+    expect(isWorking(rec, 148)?.says).toMatch(/^1 cough since the last dose on May 13\. /)
+    for (let d = 128; d <= 172; d += 1) expect(words(isWorking(rec, d))).not.toMatch(/not come back/)
+    for (const d of [152, 155, 171]) expect([d, isWorking(rec, d)?.title]).toEqual([d, 'Coughing is back since Tablet ended'])
+  })
+  test('back after every course is said, since that is the best evidence there is', () => {
+    const two = { doses: [...pills('Tablet', 60, 28), ...pills('Tablet', 120, 28)], courses: [60, 120].map((d) => ({ ...course('Tablet', d, 'cough'), to: at(d + 27, 9) })) }
+    const rec = log({ signs: [...every('cough', 0, 58, 2), ...every('cough', 89, 119, 2), ...every('cough', 149, 170, 2)], feeds: three(170), ...two })
+    expect(isWorking(rec, 158)?.maybe).toBe('It came back after both courses, so Tablet may have been holding it down.')
+  })
+  test('a medicine that has stopped is not one to "keep giving", or to "stop or change"', () => {
+    const same = log({ signs: every('cough', 0, 120, 2), feeds: three(125), ...given('Tablet', 80, 110, 'cough') })
+    expect(words(isWorking(same, 109))).toMatch(/Keep giving it until you have asked/)
+    expect(words(isWorking(same, 120))).not.toMatch(/[Kk]eep giving|stop or change/)
+    const worse = log({ signs: [...every('vomit', 0, 78, 13), ...every('vomit', 82, 108, 2)], feeds: three(125), ...given('Tablet', 80, 108, 'itch') })
+    expect(isWorking(worse, 105)?.settle).toMatch(/^Tell your vet about this now.*Ask before you stop or change Tablet\./)
+    expect(isWorking(worse, 118)?.settle).toBe('Tell your vet about this, and ask before you give Tablet again. It was last logged on Apr 24.')
+  })
+})
+
+describe('on a medicine, the last two weeks count as much as the day we looked', () => {
+  test('good news counted up to three weeks ago starts with what has come since, from the first one, and wears its date at three', () => {
+    // None on the tablet from day 80. Back at the old pace from day 116, while she is still on it.
+    const rec = log({ signs: [...every('cough', 0, 78, 2), ...every('cough', 116, 130, 2)], feeds: three(130), ...given('Tablet', 80, 130, 'cough') })
+    expect(isWorking(rec, 114)?.title).toBe('Less coughing on Tablet')
+    expect(isWorking(rec, 114)?.says).toMatch(/^Coughing: none logged in 28 logged days on it, .* Counted up to Apr 23\.$/)
+    expect(isWorking(rec, 116)?.says).toMatch(/^1 cough since Apr 23\. Coughing: none logged in 28 logged days on it, /)
+    expect(isWorking(rec, 118)?.says).toMatch(/^2 coughs since Apr 23\. /)
+    for (let d = 120; d <= 130; d += 1) expect([d, isWorking(rec, d)?.title]).toEqual([d, expect.not.stringMatching(/^(Less coughing|No change in coughing) on Tablet( yet)?$/)])
+  })
+  test('counts made tonight say how many of them came this week', () => {
+    // The set day is day 107, and the last three days before it hold every cough on the tablet.
+    const rec = log({ signs: [...every('cough', 0, 78, 1), ...[105, 106, 107].map((d) => sign('cough', at(d, 12)))], feeds: three(130), ...given('Tablet', 80, 130, 'cough') })
+    expect(isWorking(rec, 107)?.title).toBe('Less coughing on Tablet, up to this week')
+    expect(isWorking(rec, 107)?.says).toMatch(/^3 coughs in the last 7 days\. Coughing: 3 in 28 logged days on it, /)
+  })
+  test('"no change" does not stand while the last two weeks are twice her usual', () => {
+    const rec = log({ signs: [...every('cough', 0, 115, 5), ...every('cough', 118, 140, 2)], feeds: three(140), ...given('Tablet', 80, 140, 'cough') })
+    expect(isWorking(rec, 112)?.title).toBe('No change in coughing on Tablet yet')
+    const c = isWorking(rec, 134)
+    expect(c?.title).toBe('No less coughing on Tablet, and more lately')
+    expect(c?.says).toMatch(/^7 coughs in the last 14 days\. Without Tablet it was about 3 in that time\./)
+    expect(c?.settle).toBe('Tell your vet it has gone up lately. Ask before you stop or change Tablet. If it gets worse, call now.')
+  })
+  test('"some is back" never says how many more to wait for, and says so when it is back to its old pace', () => {
+    const some = log({ signs: [...every('vomit', 0, 78, 2), ...[82, 88, 97, 109, 112, 114, 116, 119].map((d) => sign('vomit', at(d, 15)))], feeds: three(122), doses: pills('Steroid', 80, 60), courses: [course('Steroid', 80, 'vomit')] })
+    expect(isWorking(some, 120)?.title).toBe('Steroid: less vomiting at first, but some is back')
+    expect(isWorking(some, 120)?.settle).toBe('Tell your vet some of it is back. Ask before you stop or change Steroid. If it gets worse, call now.')
+    expect(words(isWorking(some, 120))).not.toMatch(/more this week|call then/)
+  })
+  test('the counts say what day they were counted up to', () => {
+    const rec = log({ signs: every('cough', 0, 78, 2), feeds: three(140), ...given('Tablet', 80, 140, 'cough') })
+    expect(isWorking(rec, 107)?.says).toBe('Coughing: none logged in 28 logged days on it, 33 in 66 off it.')
+    expect(isWorking(rec, 120)?.says).toBe('Coughing: none logged in 28 logged days on it, 33 in 66 off it. Counted up to Apr 23.')
+  })
+})
+
+describe('a harmful medicine is not let off', () => {
+  // Sick about twice a week. An antibiotic for itching, and sick every day on it. No worse than usual before either course.
+  const world = (starts: number[], forSign: string | null): ClueRecord => log({
+    signs: [...every('vomit', 1, 57, 4), ...(starts.includes(60) ? every('vomit', 61, 73) : []), ...every('vomit', 77, 93, 4), ...every('vomit', 96, 108), ...every('vomit', 112, 116, 4), ...every('itch', 0, 118, 3)], feeds: three(118),
+    doses: starts.flatMap((s) => pills('Antibiotic', s, 14)), courses: starts.map((s) => ({ ...course('Antibiotic', s, forSign), to: at(s + 13, 9) })),
+  })
+  test.each([['one course', [95], 'itch'], ['two courses', [60, 95], 'itch'], ['two courses, and nobody said what it is for', [60, 95], null]] as const)('%s', (_, starts, forSign) => {
+    for (const d of [102, 108, 111, 114]) {
+      const c = isWorking(world([...starts], forSign), d)
+      expect([d, c?.title]).toEqual([d, expect.stringMatching(/^More vomiting (than usual since|on) Antibiotic/)])
+      expect(c?.settle).toMatch(/^Tell your vet about this now/)
+      expect(words(c)).not.toMatch(/already up|in the three days before/)
+    }
+  })
+  test('given for it each time it came, the card says so, and with a count', () => {
+    // A pill two hours after most sneezes, for a cat who sneezes in runs.
+    const runs = [20, 60, 100].flatMap((d) => [d, d + 1, d + 2, d + 3])
+    const rec = log({ signs: runs.map((d) => sign('sneeze', at(d, 9))), feeds: three(130), doses: runs.map((d) => dose(at(d, 11), 'Allergy tablet')) })
+    const c = days(104, 125).map((d) => isWorking(rec, d)).find((x) => x?.facts.why === 'came_first')
+    expect(c?.title).toBe('More sneezing around Allergy tablet')
+    expect(c?.maybe).toMatch(/^Sneezing came in the three days before (both|all 3) of its courses, so it may be why Allergy tablet was given\.$/)
+  })
+  test('once a week is one treatment, not a new one each time', () => {
+    const rec = log({ signs: [...every('vomit', 3, 79, 14), ...every('vomit', 81, 110, 1, 15), ...every('itch', 0, 110, 3)], feeds: three(110), doses: days(80, 110, 7).map((d) => dose(at(d, 8), 'Weekly tablet')), courses: [course('Weekly tablet', 80, 'itch')] })
+    for (const d of days(84, 110)) {
+      const c = isWorking(rec, d)
+      expect([d, c?.title]).toEqual([d, expect.stringMatching(/^More vomiting (than usual since|on) Weekly tablet/)])
+      if (/^Day/.test(c?.says ?? '')) expect(c?.says).toMatch(new RegExp(`^Day ${d - 79}\\.`))
+    }
+    // With no course on file, the doses themselves show the spacing once there are three.
+    const bare = isWorking({ ...rec, courses: [] }, 100)
+    expect(bare?.title).toMatch(/^More vomiting (than usual since|on) Weekly tablet/)
+  })
+  test('a day with a single dose is neither on it nor off it', () => {
+    const one = { signs: [...every('cough', 0, 78, 2), sign('cough', at(31, 15))], feeds: three(120), courses: [{ ...course('Tablet', 80, 'cough'), to: at(110, 9) }] }
+    const off = (r: ClueRecord): number => Number(isWorking(r, 107)?.facts.offDays)
+    expect(off(log({ ...one, doses: [dose(at(31, 8), 'Tablet'), ...pills('Tablet', 80, 31)] }))).toBe(off(log({ ...one, doses: pills('Tablet', 80, 31) })) - 1)
+  })
+  test('what started "the same week" as a course did', () => {
+    const NEW: Food = ['new', 'New stew', 'wet', 'beef']
+    const world_ = (from: number): string => {
+      const feeds = meals(0, 125, [[7, () => DRY], [13, (d) => (d >= from ? NEW : WET)], [19, () => WET]])
+      const two = { doses: [...pills('Tablet', 40, 10), ...pills('Tablet', 95, 28)], courses: [40, 95].map((d, i) => ({ ...course('Tablet', d, 'cough'), to: at(d + (i ? 27 : 9), 9) })) }
+      return String(isWorking(log({ signs: every('cough', 0, 125, 6), feeds, ...two }), 124)?.facts.fair)
+    }
+    expect(world_(96)).toMatch(/^New stew started the same week, so we can't tell which one did it\.$/)
+    expect(world_(41)).not.toMatch(/same week/)
+  })
+})
+
+describe('until a meal is eaten', () => {
+  const four = (to: number, upTo: (d: number, h: number) => boolean): ClueFeed[] => meals(0, to, [[7, () => DRY], [12, () => WET], [18, () => DRY], [21, () => WET]]).filter((f) => upTo(Math.floor((f.at - at(0, 0)) / DAY), Math.floor(((f.at - at(0, 0)) % DAY) / HOUR)))
+  const before = four(40, (d, h) => d < 40 || h < 10)
+  const sick = [3, 12, 22, 40].map((d) => sign('vomit', at(d, 10)))
+  const turned = (d: number, h: number, rating: Rating): ClueFeed => ({ ...meals(d, d, [[h, () => WET]])[0], rating })
+  const asked = (rec: ClueRecord, d: number): Clue | undefined => readClues(knownAt(rec, evening(d))).find((c) => c.kind === 'cannot_see_eating')
+  test('no meal ever again: something is said about it every evening', () => {
+    const rec = log({ signs: [...sick, sign('cough', at(44, 12)), sign('cough', at(50, 12))], feeds: before })
+    for (const n of nights(rec, 40, 62)) expect([n.d, n.shelf.clues[0]?.kind]).toEqual([n.d, 'cannot_see_eating'])
+    expect(asked(rec, 45)?.says).toBe('She was sick at about 10 am on Feb 15, and no meal has been logged since. That is 5 days.')
+  })
+  test('one turned down does not end it, and is said. One eaten does', () => {
+    const rec = log({ signs: sick, feeds: [...before, turned(40, 18, 'refused')] })
+    for (const d of [40, 41, 42, 45]) expect([d, asked(rec, d)?.title]).toEqual([d, 'Has Poppy eaten since she was sick?'])
+    expect(asked(rec, 40)?.says).toBe('She was sick at about 10 am today, and the one meal logged since was turned down.')
+    expect(asked(rec, 40)?.settle).toBe('If she has eaten since, log it. If not, call your vet today. For a cat, one day without food is enough to call.')
+    const picked = log({ signs: sick, feeds: [...before, turned(40, 18, 'refused'), turned(41, 7, 'picked')] })
+    expect(asked(picked, 41)?.says).toBe('She was sick at about 10 am yesterday, and the 2 meals logged since were turned down or barely touched.')
+    expect(asked(log({ signs: sick, feeds: [...before, turned(40, 18, 'refused'), turned(41, 7, 'some')] }), 41)?.title).not.toBe('Has Poppy eaten since she was sick?')
+  })
+  test('sick again an hour ago does not start the count over', () => {
+    const again = log({ signs: [...sick, sign('vomit', at(41, 20.5))], feeds: before })
+    expect(asked(again, 41)?.says).toMatch(/^She was sick at about 10 am yesterday, and no meal has been logged since\./)
+  })
+  test('the vet list says what was offered', () => {
+    const rec = log({ signs: sick, feeds: [...before, turned(40, 18, 'refused')] })
+    const k = knownAt(rec, evening(41))
+    expect(vetList(k, readClues(k), true)?.lines.join('\n')).toMatch(/^Eating: no meal eaten since Poppy was sick on Feb 15 at about 10 am\. Before that|^Eating: no meal eaten since Poppy was sick on Feb 15 at about 10 am\. 1 meal offered since was turned down/m)
+  })
+})
+
+describe('eating less for a long time is still eating less', () => {
+  const at4 = (from: number, to: number, hours: number[], rating: Rating | null): ClueFeed[] => meals(from, to, hours.map((h) => [h, () => (h % 2 ? DRY : WET)] as [number, () => Food]), () => rating)
+  const cough = [6, 20, 34, 48, 62, 76, 90, 104, 118].map((d) => sign('cough', at(d, 12)))
+  test('four meals a day down to one: on Home from the second week, and still there after two months', () => {
+    const rec = log({ signs: cough, feeds: [...at4(0, 59, [7, 12, 17, 20], 'all'), ...at4(60, 120, [7], null)] })
+    for (const n of nights(rec, 70, 120, 40)) expect([n.d, n.shelf.clues.some((c) => c.kind === 'cannot_see_eating')]).toEqual([n.d, true])
+    expect(readClues(knownAt(rec, evening(120))).find((c) => c.kind === 'cannot_see_eating')?.says).toMatch(/^You log about 1 meal a day now, down from about 4 before\./)
+  })
+  test('an owner who moved to fewer, bigger meals, and says they are finished, is not asked for ever', () => {
+    const rec = log({ signs: cough, feeds: [...at4(0, 59, [7, 12, 17, 20], 'all'), ...at4(60, 120, [7], 'all')] })
+    expect(readClues(knownAt(rec, evening(118))).some((c) => c.kind === 'cannot_see_eating')).toBe(false)
+  })
+  test('hardly any meals logged is on the vet list too, on a night she calls', () => {
+    const rec = log({ signs: [...every('vomit', 3, 73, 10), ...every('vomit', 85, 88)], feeds: [...three(70), ...meals(75, 88, [[7, () => DRY]]).filter((_, i) => i % 6 === 0)] })
+    const k = knownAt(rec, evening(88))
+    expect(vetList(k, readClues(k), true)?.lines.join('\n')).toMatch(/^Eating: Meals were logged on only 3 days of the last two weeks\./m)
+  })
+})
+
+describe('the vet list never prints a zero that something may be hiding, in either half', () => {
+  const booked = [{ at: at(91, 10), typed: at(87, 10) }]
+  const line = (o: Partial<ClueRecord>, d = 88, call = false): string => { const k = knownAt(log({ feeds: three(d), booked, ...o }), evening(d)); return vetList(k, readClues(k), call)?.lines.find((l) => /logged\)/.test(l)) ?? '' }
+  test('the four weeks before are looked at as hard as the last four', () => {
+    const l = line({ signs: [...every('vomit', 2, 30, 3), ...every('vomit', 62, 88, 3)], ...given('Prednisolone', 32, 60, 'vomit') })
+    expect(l).not.toMatch(/no vomiting/)
+    expect(l).toMatch(/ The 28 days before \(28 logged\): we can't count vomiting, since Prednisolone may have been hiding it\.$/)
+  })
+  test('ear drops count too, as they do in the live app, but a medicine that is swallowed is named first', () => {
+    const drops = { doses: pills('Ear drops', 60, 29).map((d) => ({ ...d, local: true })), courses: [{ ...course('Ear drops', 60, 'itch'), local: true }] }
+    const l = line({ signs: every('itch', 2, 58, 2), ...drops })
+    expect(l).not.toMatch(/no itching/)
+    expect(l).toMatch(/We can't count itching: Ear drops may be hiding it\./)
+    expect(line({ signs: [...every('vomit', 2, 50, 5), sign('cough', at(80, 9))], ...drops })).not.toMatch(/no vomiting/)
+    const both = { doses: [...drops.doses, ...pills('Prednisolone', 50, 10)].sort((a, b) => a.at - b.at), courses: drops.courses }
+    expect(line({ signs: every('itch', 2, 58, 2), ...both })).toMatch(/We can't count itching: Prednisolone may be hiding it\./)
+  })
+})
+
+describe('what the vet list says about a medicine', () => {
+  const booked = [{ at: at(91, 10), typed: at(87, 10) }]
+  const list = (o: Partial<ClueRecord>, d = 88, call = false): string => { const k = knownAt(log({ feeds: three(d), booked, ...o }), evening(d)); return vetList(k, readClues(k), call)?.lines.join('\n') ?? '' }
+  test('given now and then, it says from when, and that it was now and then', () => {
+    expect(list({ signs: every('vomit', 2, 88, 6), doses: [...pills('Allergy tablet', 60, 1), ...pills('Allergy tablet', 67, 6), ...pills('Allergy tablet', 80, 8)] })).toMatch(/Medicines on the log: Allergy tablet on and off since Mar 7\./)
+    expect(list({ signs: every('vomit', 2, 88, 6), doses: pills('Allergy tablet', 80, 9) })).toMatch(/Medicines on the log: Allergy tablet since Mar 27\./)
+  })
+  test('all three that started together are named, not the first two', () => {
+    const three_ = { doses: ['Alpha', 'Bravo', 'Charlie'].flatMap((l) => pills(l, 60, 29)), courses: ['Alpha', 'Bravo', 'Charlie'].map((l) => course(l, 60)) }
+    const l = list({ signs: [...every('vomit', 3, 57, 9), ...every('vomit', 61, 88), ...every('vomit', 61, 88, 1, 18)], ...three_ }, 88, true)
+    for (const name of ['Alpha', 'Bravo', 'Charlie']) expect(l).toMatch(new RegExp(`(More vomiting (on|than usual since) |The same goes for [A-Za-z ]*)${name}`))
+  })
+})
+
+describe('small things that were not true', () => {
+  test('a run that is part of a cough five weeks old is not "one run", and nobody calls it a bug', () => {
+    const cough = (from: number): ClueSign[] => [...every('cough', from, 78, 9), ...[84, 85, 85, 86, 86].map((d, i) => sign('cough', at(d, 9 + 5 * (i % 2))))]
+    const rec = (from: number): ClueRecord => log({ signs: [...every('vomit', 3, 80, 25), ...cough(from)], feeds: [...three(90), ...meals(83, 90, [[16, () => ['new', 'New stew', 'wet', 'duck'] as Food]])] })
+    const run = (from: number): Clue | undefined => readClues(knownAt(rec(from), evening(87))).find((c) => c.kind === 'what_was_new' && c.points.sign === 'cough')
+    expect(run(51)?.maybe).toBe('The coughing has come and gone since Feb 26, so this may be more of the same.')
+    expect(run(200)?.maybe).toBe('One run can be chance, or a bug, or something neither of us could see.')
+  })
+  test('"on it" says how many of those days had a dose, when many did not', () => {
+    const some = days(80, 125).filter((d) => d % 8 < 5).map((d) => dose(at(d, 8), 'Allergy tablet'))
+    const says = (doses: ClueDose[]): string => isWorking(log({ signs: every('sneeze', 0, 125, 2), feeds: three(125), doses, courses: [course('Allergy tablet', 80, 'sneeze')] }), 112)?.says ?? ''
+    expect(says(some)).toMatch(/in 28 logged days on it \(a dose on 19\), /)
+    expect(says(pills('Allergy tablet', 80, 46))).toMatch(/in 28 logged days on it, /)
+    expect(says(days(80, 125).filter((d) => d % 7 === 3).map((d) => dose(at(d, 8), 'Allergy tablet')))).not.toMatch(/a dose on/)
+  })
+  test('what a photo read said that evening is what was known, not what it was corrected to later. A dry treat is called a treat', () => {
+    const iso = (t: number): string => new Date(t).toISOString()
+    const food = (o: Record<string, string>): Dump['foods'] extends Map<string, infer R> ? R : never => ({ id: 'x', brand: 'Acme', product_name: 'Crunchy', primary_protein: 'Chicken', format: 'dry_kibble', food_type: 'treat', ...o })
+    const dump = {
+      pet: { name: 'Poppy', species: 'cat', dob: null, sex: 'female' }, tz: 'UTC',
+      events: [{ id: 'e1', event_type: 'vomit', occurred_at: iso(at(10, 9)), created_at: iso(at(10, 9)), deleted_at: null, occurred_at_confidence: 'witnessed' }],
+      meals: [{ event_id: 'm1', occurred_at: iso(at(10, 7)), created_at: iso(at(10, 7)), deleted_at: null, food_item_id: 'x', intake_rating: null }],
+      components: [], foods: new Map([['x', food({})]]), administrations: [], medItems: new Map(), regimens: [], trials: [], arrangements: [], weights: [], acks: [], visits: [], appointments: [],
+      analyses: [{ event_id: 'e1', created_at: iso(at(10, 9.1)), edited_at: iso(at(30, 9)), blood_present: 'none', foreign_material_present: 'no', ai_raw_payload: { blood_present: 'coffee_ground' } }],
+    } as unknown as Dump
+    expect(clueRecordAtT(dump, evening(11)).photoFlags.map((f) => f.flag)).toEqual(['blood'])
+    expect(clueRecordAtT(dump, evening(31)).photoFlags).toEqual([])
+    expect(clueRecordAtT(dump, evening(11)).feeds.map((f) => [f.label, f.form])).toEqual([['Acme chicken treats', 'dry']])
+  })
+})
+
+describe('what "off it" and "the last dose" mean', () => {
+  test('days on another medicine that are left out are said to be left out', () => {
+    // Sneezing on the steroid's days, none on ordinary days, and the allergy tablet is judged against ordinary days only.
+    const doses = [...pills('Allergy tablet', 60, 28), ...pills('Steroid', 95, 20)]
+    const rec = log({ signs: [...every('sneeze', 62, 86, 2), ...every('sneeze', 96, 114, 2)], feeds: three(120), doses, courses: [{ ...course('Allergy tablet', 60, 'sneeze'), to: at(87, 9) }] })
+    const c = readClues(knownAt(rec, evening(112))).find((x) => x.kind === 'is_it_working' && x.points.at === 'drug:allergy tablet')
+    expect(c?.says).toMatch(/, none logged in \d+ off it and off Steroid\./)
+    const alone = log({ ...rec, doses: pills('Allergy tablet', 60, 28) })
+    expect(readClues(knownAt(alone, evening(112))).find((x) => x.points.at === 'drug:allergy tablet')?.says).not.toMatch(/and off/)
+  })
+  test('one more tablet given on its own later is the last dose', () => {
+    const doses = [...pills('Tablet', 80, 28), dose(at(118, 8), 'Tablet')]
+    const rec = log({ signs: [...every('cough', 0, 78, 2), ...every('cough', 109, 130, 1)], feeds: three(130), doses, courses: [{ ...course('Tablet', 80, 'cough'), to: at(107, 9) }] })
+    expect(isWorking(rec, 124)?.says).toMatch(/^6 coughs in the 6 days since the last dose on May 4\. /)
+    expect(words(isWorking(rec, 124))).not.toMatch(/Apr 23\. Without|last dose on Apr/)
+  })
+  test('more of it on a medicine, and as much since the last dose: it says the medicine may not be it', () => {
+    const on = every('vomit', 80, 100, 2)
+    const rec = (after: ClueSign[]): ClueRecord => log({ signs: [...every('vomit', 3, 75, 24), ...on, ...after], feeds: three(125), doses: pills('Antibiotic', 80, 21), courses: [{ ...course('Antibiotic', 80, 'itch'), to: at(100, 9) }] })
+    expect(isWorking(rec(every('vomit', 102, 124, 2)), 118)?.maybe).toBe('It has gone on since the last dose, so it may not be Antibiotic.')
+    expect(isWorking(rec(every('vomit', 102, 124, 2)), 118)?.settle).toMatch(/^Tell your vet about this now\./)
+    expect(isWorking(rec([]), 118)?.maybe).not.toMatch(/gone on/)
+  })
+  test('given with no rhythm is not "every other day"', () => {
+    const gaps = [1, 3, 1, 2, 3, 2, 1, 3, 2, 2, 1, 3]
+    const doses = gaps.reduce((ds, g) => [...ds, ds[ds.length - 1] + g], [80]).map((d) => dose(at(d, 8), 'Tablet'))
+    const k = knownAt(log({ signs: every('cough', 0, 110, 3), feeds: three(110), doses }), evening(104))
+    expect(runsOf(k, 'tablet').map((r) => [r.every, r.to - r.last])).toEqual([[0, 0]])
+    const other = knownAt(log({ signs: every('cough', 0, 110, 3), feeds: three(110), doses: days(80, 104).filter((d) => d % 2 === 0).map((d) => dose(at(d, 8), 'Tablet')) }), evening(104))
+    expect(runsOf(other, 'tablet').map((r) => r.every)).toEqual([2])
   })
 })
