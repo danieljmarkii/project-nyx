@@ -756,7 +756,9 @@ Deno.test('CUL-3378 weightSummary — at one instant, and at one second, the ent
     for (const rows of [[right, wrong], [wrong, right]]) {
       const r = weightSummary(rows, { window: 'all', nowMs: NOW_MS })
       assert.equal(r.latestLbs, 8.2)
-      assert.equal(r.direction, 'down')
+      // One weigh-in and its correction, so never a loss between the two (CUL-3380).
+      assert.equal(r.readingCount, 1)
+      assert.equal(r.direction, null)
     }
   }
   // And the pull carries it.
