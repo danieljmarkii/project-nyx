@@ -1,0 +1,219 @@
+// Every way the first review got a clue to soften, delay or take back a warning, kept as a test.
+// Each world is built by hand, one meal and one vomit at a time, so the answer is known without a random pet.
+
+import { readFileSync } from 'fs'
+import { dirname, join, resolve } from 'path'
+import { DAY, HOUR, knownAt, MIN, type ClueCourse, type ClueDose, type ClueFeed, type ClueRecord, type ClueSign, type Form, type Rating } from './clueRecord'
+import { readClues, type Clue } from './clues'
+import { shelfFor, shelfOrNothing, type Shelf, type ShelfMemory } from './clueTier'
+import { dayEnd, makePet, PETS } from './madeUpPets'
+import { vetList } from './tellTheVet'
+
+const START = Date.UTC(2025, 0, 6) // a Monday
+const at = (d: number, h: number): number => START + d * DAY + h * HOUR
+const evening = (d: number): number => at(d, 21.5)
+let id = 0
+const sign = (type: string, t: number, o: { timed?: boolean; typed?: number } = {}): ClueSign => ({ id: `s${id++}`, type, at: t, typed: o.typed ?? t + 2 * MIN, timed: o.timed ?? true })
+const dose = (t: number, label: string, taken: ClueDose['taken'] = 'full'): ClueDose => ({ at: t, typed: t + MIN, drug: label.toLowerCase(), label, taken })
+const course = (label: string, from: number, forSign: string | null = null): ClueCourse => ({ drug: label.toLowerCase(), label, from: at(from, 8), to: null, typed: at(from, 9), forSign })
+type Food = readonly [string, string, Form, string]
+const DRY: Food = ['kib', 'Kibble', 'dry', 'chicken']
+const WET: Food = ['pate', 'Pate', 'wet', 'salmon']
+const meals = (from: number, to: number, slots: [number, (d: number) => Food][], rating: (d: number, h: number) => Rating | null = () => null): ClueFeed[] =>
+  Array.from({ length: to - from + 1 }, (_, i) => from + i).flatMap((d) => slots.map(([h, pick]) => {
+    const [food, label, form, protein] = pick(d)
+    return { id: `f${id++}`, at: at(d, h), typed: at(d, h) + MIN, food, label, form, proteins: [protein], rating: rating(d, h) }
+  }))
+const three = (to: number, rating?: (d: number, h: number) => Rating | null): ClueFeed[] => meals(0, to, [[7, () => DRY], [13, () => WET], [19, () => WET]], rating)
+const pills = (label: string, from: number, days: number): ClueDose[] => Array.from({ length: days }, (_, i) => dose(at(from + i, 8), label))
+const log = (r: Partial<ClueRecord>): ClueRecord => {
+  const byTime = <T extends { at: number }>(rows: T[] | undefined): T[] => [...(rows ?? [])].sort((a, b) => a.at - b.at)
+  return { pet: { name: 'Poppy', species: 'cat', sex: 'female' }, tz: 'UTC', courses: [], weights: [], visits: [], photoFlags: [], otherLogs: [], booked: [], ...r, signs: byTime(r.signs), feeds: byTime(r.feeds), doses: byTime(r.doses) }
+}
+const quiet = { call: false, warning: false }
+/** The shelf night after night, as she would have seen it. */
+function nights(rec: ClueRecord, from: number, to: number, warm = 20): { d: number; shelf: Shelf; all: Clue[] }[] {
+  let memory: ShelfMemory = {}
+  const out: { d: number; shelf: Shelf; all: Clue[] }[] = []
+  for (let d = warm; d <= to; d += 1) {
+    const shelf = shelfFor(knownAt(rec, evening(d)), memory, quiet)
+    memory = shelf.memory
+    if (d >= from) out.push({ d, shelf, all: [...shelf.clues, ...shelf.rest] })
+  }
+  return out
+}
+const isWorking = (rec: ClueRecord, d: number): Clue | undefined => readClues(knownAt(rec, evening(d))).find((c) => c.kind === 'is_it_working')
+
+describe('a side effect is never made to look smaller, later or like luck', () => {
+  test.each([6, 10, 14, 17, 19, 21, 22, 23])('a cough once a day at %i:00, on a pill that is given at 8:00, is said by the fifth day', (h) => {
+    const signs = [10, 26, 41, 63].map((d) => sign('vomit', at(d, 10)))
+    for (let d = 90; d < 123; d += 1) if (h > 8 || d > 90) signs.push(sign('cough', at(d, h)))
+    const rec = log({ signs, feeds: three(125), doses: pills('Antibiotic', 90, 33), courses: [course('Antibiotic', 90, 'vomit')] })
+    expect(isWorking(rec, 94)?.title).toMatch(/^More coughing (than usual since|on) Antibiotic/)
+    expect(isWorking(rec, 94)?.settle).toMatch(/Tell your vet about this now/)
+    expect(isWorking(rec, 118)?.title).toBe('More coughing on Antibiotic')
+  })
+  test('while a sign she never had comes three times a day, a pill is never "too soon to judge"', () => {
+    const start = 35
+    const signs = [3, 11, 19, 27].map((d) => sign('vomit', at(d, 10)))
+    for (let d = start + 2; d <= start + 30; d += 1) for (const h of [6, 14, 21]) signs.push(sign('cough', at(d, h)))
+    const rec = log({ signs, feeds: three(start + 30), doses: pills('Steroid', start, 31), courses: [course('Steroid', start, 'vomit')] })
+    for (const n of nights(rec, start + 2, start + 30)) {
+      expect(n.shelf.clues[0]?.title).toMatch(/^More coughing (than usual since|on) Steroid/)
+      expect(n.all.some((c) => /^Too soon|^Less/.test(c.title))).toBe(false)
+    }
+  })
+  test('a cough that carries on after the pill given for it has "not eased", and then is "more"', () => {
+    const signs = [3, 10, 17, 24, 79].map((d) => sign('cough', at(d, 10)))
+    for (let d = 80; d < 108; d += 1) signs.push(sign('cough', at(d, 20)))
+    const rec = log({ signs, feeds: three(112), doses: pills('Antibiotic', 80, 30), courses: [course('Antibiotic', 80, 'cough')] })
+    for (let d = 82; d < 108; d += 1) expect(isWorking(rec, d)?.title).toMatch(/^Coughing hasn't eased on Antibiotic so far|^More coughing (than usual since|on) Antibiotic/)
+    expect(isWorking(rec, 84)?.settle).toMatch(/^Tell your vet it has not eased\. Ask before you stop or change Antibiotic\. If it gets worse, call now\.$/)
+    expect(isWorking(rec, 94)?.title).toMatch(/^More coughing/)
+  })
+  test('twice as sick on the medicine is not "no change", and not luck', () => {
+    const signs = Array.from({ length: 23 }, (_, i) => sign('vomit', at(Math.floor(((i + 0.5) * 80) / 23), 10)))
+    for (let i = 0; i < 15; i += 1) signs.push(sign('vomit', at(80 + Math.floor(((i + 0.5) * 28) / 15), 16)))
+    const rec = log({ signs, feeds: three(130), doses: pills('Steroid', 80, 40), courses: [course('Steroid', 80, 'vomit')] })
+    const c = isWorking(rec, 107)
+    expect(c?.title).toMatch(/^Vomiting hasn't eased on Steroid|^More vomiting on Steroid/)
+    expect(`${c?.maybe} ${c?.settle}`).not.toMatch(/luck|no change/i)
+  })
+  test('nineteen vomits in a day and a half are not one bad spell, and the steroid gets no credit after them', () => {
+    const signs = Array.from({ length: 26 }, (_, i) => sign('vomit', at(1 + i * 3, ((1 + i * 3) * 7) % 24)))
+    for (let h = 6; h <= 42; h += 2) signs.push(sign('vomit', at(100, h) + 20 * MIN))
+    const rec = log({ signs, feeds: three(150), doses: pills('Steroid', 80, 70), courses: [course('Steroid', 80, 'vomit')] })
+    expect(knownAt(rec, evening(102)).bouts('vomit').filter((b) => b.at > at(99, 0)).length).toBeGreaterThanOrEqual(8)
+    for (const n of nights(rec, 101, 125, 60)) expect(n.all.filter((c) => /^Less/.test(c.title))).toEqual([])
+  })
+  test('sick less because she is leaving her food is not the medicine working', () => {
+    // Every eleventh meal that goes down comes back. From day 82 two bowls in three are picked at, so less comes back.
+    for (const left of ['picked', 'refused'] as const) {
+      const feeds = meals(0, 170, [[7, () => DRY], [12, () => WET], [17, () => DRY], [22, () => WET]], (d, h) => (d >= 82 && (d + h) % 3 !== 0 ? left : 'all'))
+      const signs = feeds.filter((f) => f.rating === 'all').filter((_, i) => i % 11 === 5).map((f) => sign('vomit', f.at + 12 * MIN))
+      const rec = log({ signs, feeds, doses: pills('Antibiotic', 80, 90), courses: [course('Antibiotic', 80, 'vomit')] })
+      const said = nights(rec, 107, 150, 60).flatMap((n) => n.all)
+      expect(said.filter((c) => /^Less/.test(c.title))).toEqual([])
+    }
+  })
+})
+
+describe('a clue never takes a warning back, or gives an order', () => {
+  test('when a clue comes down, "call your vet" and "tell your vet" are not taken down with it', () => {
+    const rec = makePet(PETS.find((p) => p.id === 'sick-cat-ordinary-owner') ?? PETS[0], 1)
+    const k = knownAt(rec, dayEnd(100))
+    const was = (key: string, title: string, at_: string, way: Clue['points']['way']): string => shelfFor(k, { [key]: { first: k.now - 40 * DAY, title, at: at_, way, trail: [{ at: k.now - 60 * DAY, fit: true }], news: '', newsAt: k.now - 40 * DAY } }, quiet).dropped.join(' ')
+    expect(was('day_before:vomit', 'Leaving food often comes the day before', 'left:food', 'goes_with')).toBe('')
+    expect(was('day_before:vomit', 'A missed Allergy pill, then vomiting', 'missed:allergy-pill', 'goes_with')).toBe('')
+    expect(was('right_after', 'Sick soon after Pain pill', 'drug:pain-pill', 'comes_first')).toMatch(/It is still worth telling your vet\. Ask before you stop or change it\./)
+    expect(was('right_after', 'Sick soon after dry food', 'form:dry', 'comes_first')).toMatch(/We took down .* If you changed anything because of it, tell your vet\./)
+    expect(was('right_after', 'Did you see these come up, or find them?', 'form:dry', 'seen_or_found')).toBe('')
+  })
+  test('something that always falls on the same day is asked about, never ordered to stop, skip or move', () => {
+    const wednesday = (d: number): boolean => d % 7 === 2 && d > 25
+    const signs = Array.from({ length: 110 }, (_, d) => d).filter((d) => d % 7 === 3 && d > 30 && Math.floor(d / 7) % 4 !== 0)
+    const foods = meals(0, 110, [[7, () => DRY], [13, () => WET], [18, (d) => (wednesday(d) ? ['kd', 'Kidney diet', 'wet', 'pork'] : WET)]])
+    const left = meals(0, 110, [[7, () => DRY], [13, () => WET], [18, () => WET]], (d, h) => (wednesday(d) && h === 18 ? 'some' : 'all'))
+    const pill = Array.from({ length: 110 }, (_, d) => dose(at(d, 8), 'Allergy pill', wednesday(d) ? 'none' : 'full'))
+    const worlds = [
+      { rec: log({ signs: signs.map((d) => sign('vomit', at(d, 11))), feeds: foods }), next: /^Log Kidney diet every time, on good days too, and note what else happens on a Wednesday\./ },
+      { rec: log({ signs: signs.map((d) => sign('vomit', at(d, 11))), feeds: left }), next: /^Rate every meal, on good days too, and note what else happens on a Wednesday\./ },
+      { rec: log({ signs: signs.map((d) => sign('itch', at(d, 11))), feeds: three(110), doses: pill, courses: [course('Allergy pill', 0, 'itch')] }), next: /^Log every dose, given or missed, and note what else happens on a Wednesday\./ },
+    ]
+    for (const { rec, next } of worlds) {
+      const c = Array.from({ length: 65 }, (_, i) => 45 + i).map((d) => readClues(knownAt(rec, evening(d))).find((x) => x.kind === 'day_before')).find((x) => x)
+      expect(c?.settle).toMatch(next)
+      expect(`${c?.settle} ${c?.maybe}`).not.toMatch(/\b(skip|stop|leave out|move|change|swap)\b/i)
+    }
+  })
+  test('a medicine check never asks for one log a day: the eating warning needs every meal', () => {
+    const rec = log({ signs: [3, 11, 19, 27, 35, 43, 51, 59, 67, 75].map((d) => sign('vomit', at(d, 10))), feeds: three(112, () => 'most'), doses: pills('Steroid', 84, 30), courses: [course('Steroid', 84, 'vomit')] })
+    expect(isWorking(rec, 86)?.settle).toMatch(/^Keep logging every meal, and log something on quiet days too\./)
+  })
+  test('nothing that goes wrong in the clues can reach the Signal', () => {
+    const rec = { ...log({ signs: [sign('vomit', at(3, 9))], feeds: three(5) }), tz: 'Mars/Olympus' }
+    const memory: ShelfMemory = { right_after: { first: 1, title: 'x', at: 'any', way: 'comes_first', trail: [], news: '', newsAt: 1 } }
+    expect(() => knownAt(rec, evening(5))).toThrow()
+    expect(shelfOrNothing(() => knownAt(rec, evening(5)), memory, quiet)).toEqual({ first: null, clues: [], rest: [], dropped: [], memory })
+  })
+})
+
+describe('the blame does not land on something harmless', () => {
+  test('a remedy given after the first vomit is not what made him sick', () => {
+    const bland: Food = ['bland', 'Chicken and rice', 'other', 'chicken']
+    const rec = log({
+      pet: { name: 'Rex', species: 'dog', sex: 'male' },
+      feeds: meals(0, 70, [[7, () => DRY], [18, (d) => (d === 60 || d === 61 ? bland : DRY)]]),
+      signs: [sign('vomit', at(60, 9)), ...[61, 62, 63].flatMap((d) => [6, 13, 21].map((h) => sign('vomit', at(d, h))))],
+    })
+    for (let d = 60; d <= 70; d += 1) for (const c of readClues(knownAt(rec, evening(d)))) expect(`${c.title} ${c.says} ${c.points.at}`).not.toMatch(/chicken and rice|bland/i)
+  })
+  test('a bowl that is always down is never logged, so the logged meal beside it is not named', () => {
+    const after = [30, 34, 39, 43, 47, 52, 56, 61, 65, 70, 74, 79]
+    const rec = log({ feeds: meals(0, 80, [[7, () => WET], [13, () => WET], [19, () => ['tr', 'Treat', 'treat', 'duck']]]), signs: after.map((d, i) => sign('vomit', at(d, i % 2 ? 7 : 13) + 11 * MIN)) })
+    const named = (r: ClueRecord): Clue | undefined => readClues(knownAt(r, evening(80))).find((c) => c.kind === 'right_after')
+    // Nobody told the app: it names the wet food, and that is the limit of what a log can say.
+    expect(named(rec)?.points.at).toMatch(/^form:wet|^food:pate/)
+    const told = named({ ...rec, bowls: [{ food: 'kib', label: 'Kibble', form: 'dry', from: at(0, 0), to: null, typed: at(0, 1) }] })
+    expect(told?.points.at ?? 'any').toBe('any')
+    expect(told?.title ?? '').not.toMatch(/wet/i)
+    expect(told?.test).toBeUndefined()
+  })
+  test('a meal logged after the vomit is never the food that is named', () => {
+    const late = Array.from({ length: 8 }, (_, i) => ({ id: `late-${i}`, at: at(30 + i * 6, 13), typed: at(30 + i * 6, 13) + 11 * MIN, food: 'kib', label: 'Kibble', form: 'dry' as const, proteins: [], rating: null }))
+    const rec = log({ feeds: [...meals(0, 79, [[8, (d) => (d % 2 ? DRY : WET)], [18, (d) => (d % 2 ? WET : DRY)]]), ...late], signs: late.map((f) => sign('vomit', f.at + 10 * MIN, { typed: f.at + 10.5 * MIN })) })
+    const c = readClues(knownAt(rec, at(79, 21))).find((x) => x.kind === 'right_after')
+    expect(c?.title).toBe('Sick soon after eating')
+    expect(c?.says).toMatch(/The meal was logged after the vomit for 8 of those, so they can't show which food it is\./)
+  })
+  test('the fair test says which vomits to count, and that none is only a pointer', () => {
+    const feeds = meals(0, 140, [[7, () => DRY], [13, () => WET], [19, (d) => (d % 2 ? DRY : WET)]])
+    const signs = feeds.filter((f) => f.form === 'dry').filter((_, i) => i % 11 === 6).map((f) => sign('vomit', f.at + 12 * MIN))
+    const c = readClues(knownAt(log({ signs, feeds }), evening(140))).find((x) => x.test)
+    expect(c?.title).toMatch(/^Sick soon after dry food/)
+    expect(c?.test).toMatch(/^Ask your vet about \d+ weeks without dry food/)
+    expect(c?.test).toMatch(/Count only vomits you see within half an hour of a meal/)
+    expect(c?.test).toMatch(/one is no answer/)
+    expect((c?.test ?? '').length).toBeLessThanOrEqual(300)
+  })
+})
+
+describe('the vet list leaves nothing out', () => {
+  test('on a call night the sign that asked for the call leads, and every other sign is at least named', () => {
+    const signs: ClueSign[] = []
+    for (let d = 3; d <= 100; d += 1) { signs.push(sign('itch', at(d, 9))); if (d % 7 < 5) signs.push(sign('sneeze', at(d, 15)), sign('cough', at(d, 20))) }
+    for (const d of [98, 99, 100]) signs.push(sign('vomit', at(d, 11)))
+    const k = knownAt(log({ pet: { name: 'Rex', species: 'dog', sex: 'male' }, signs, feeds: meals(0, 100, [[7, () => DRY], [18, () => DRY]]) }), evening(100))
+    const list = vetList(k, readClues(k), true, ['vomit'])
+    expect(list?.lines[0]).toMatch(/^In the last 7 days \(7 of 7 days logged\): vomiting 3 times on 3 days/)
+    for (const word of ['itching', 'sneezing', 'coughing']) expect(list?.lines.join(' ')).toContain(word)
+  })
+  test('two days of log still make a list, with both vomits on it', () => {
+    const k = knownAt(log({ signs: [sign('vomit', at(0, 20)), sign('vomit', at(1, 5))], feeds: three(1), booked: [{ at: at(2, 10), typed: at(0, 9) }] }), evening(1))
+    expect(vetList(k, readClues(k), false)?.lines[0]).toMatch(/^Since the log began on Jan 6 \(2 of 2 days logged\): vomiting 2 times on 2 days\./)
+  })
+  test('two medicines started together are both on it, each with what came after it', () => {
+    const loose = Array.from({ length: 31 }, (_, i) => 41 + i).flatMap((d) => [2, 10, 18].map((h) => sign('diarrhea', at(d, h))))
+    const rec = log({ signs: [...loose, ...[3, 10, 17, 24, 31, 38].map((d) => sign('vomit', at(d, 12)))], feeds: three(72), doses: [...pills('Antibiotic', 40, 32), ...pills('Antacid', 41, 31)], booked: [{ at: at(72, 10), typed: at(60, 9) }] })
+    const k = knownAt(rec, evening(71))
+    const lines = vetList(k, readClues(k), false)?.lines.join('\n') ?? ''
+    expect(lines).toMatch(/Medicines on the log: Antibiotic since Feb 15 and Antacid since Feb 16\./)
+    expect(lines).toMatch(/More loose stool on Antibiotic\./)
+    expect(lines).toMatch(/More loose stool than usual since Antacid started\.|we can't tell which one did it/)
+  })
+})
+
+describe('the proof that no warning changed', () => {
+  test('the half that writes down what the Signal says alone never loads the clue tier, by any road', () => {
+    const seen = new Set<string>()
+    const walk = (file: string): void => {
+      if (seen.has(file)) return
+      seen.add(file)
+      for (const m of readFileSync(file, 'utf8').matchAll(/^(?:import|export) (?!type )[^'";]*from '(\.{1,2}\/[^']+)'/gm)) walk(resolve(dirname(file), m[1].endsWith('.ts') ? m[1] : `${m[1]}.ts`))
+    }
+    walk(join(__dirname, 'signalAlone.deno.ts'))
+    const names = [...seen].map((f) => f.split('/').pop())
+    expect(names).toContain('detection.ts')
+    for (const file of ['clues.ts', 'clueTier.ts', 'tellTheVet.ts', 'proveNoWarningChanged.deno.ts']) expect(names).not.toContain(file)
+  })
+})

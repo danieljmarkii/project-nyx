@@ -6,7 +6,7 @@
 
 import { runSignalPipeline, templatePayload, type SignalPayload, type SignalPipelineInput } from '../../supabase/functions/generate-signal/pipeline.ts'
 import { CORRELATION_SYMPTOM_TYPES } from '../../supabase/functions/generate-signal/detection.ts'
-import { EMPTY_CARE_RECORD } from '../../supabase/functions/generate-signal/careState.ts'
+import { EMPTY_CARE_RECORD, type AckFact } from '../../supabase/functions/generate-signal/careState.ts'
 import type { EngineFlags } from '../../supabase/functions/_shared/engineFlags.ts'
 import { DAY, LOOKBACK_DAYS, type ClueRecord } from './clueRecord.ts'
 
@@ -71,11 +71,51 @@ export function inputAt(rec: ClueRecord, T: number): Omit<SignalPipelineInput, '
   }
 }
 
+type Input = Omit<SignalPipelineInput, 'prior'>
+
+/** What a real account has and the made up pets do not, in the shapes the live reads return: a photo read on every
+ *  third vomit or loose stool, one in eight of them with blood in it, every dose, a diet trial, a visit, a booking,
+ *  and an owner who has tapped "my vet knows". Only the proof uses it, so that the cards made from these are on
+ *  screen while it runs. */
+export function fuller(rec: ClueRecord, seed: number): (input: Input, T: number) => Input {
+  const read = rec.signs.filter((s) => s.type === 'vomit' || s.type === 'diarrhea').filter((_, i) => (i + seed) % 3 === 0)
+  const first = rec.feeds[0]?.at ?? 0
+  const trialFrom = first + (30 + (seed % 5) * 7) * DAY
+  const seenOn = first + (60 + (seed % 7) * 5) * DAY
+  const sick = rec.signs.find((s) => s.type === 'vomit' || s.type === 'itch' || s.type === 'cough')
+  return (input, T) => {
+    const lastVisitOn = seenOn <= T ? isoDay(seenOn, rec.tz) : null
+    const ack = sick && seenOn + 2 * DAY <= T
+      ? [{ id: 'ack-1', sign: sick.type as AckFact['sign'], source: 'my_vet_knows', anchorOn: isoDay(seenOn + 2 * DAY, rec.tz), createdAt: iso(seenOn + 2 * DAY), retracts: null, trial: null, course: null, visit: null } as AckFact]
+      : []
+    return {
+      ...input,
+      rows: {
+        ...input.rows,
+        activeTrials: trialFrom <= T ? [{ started_at: isoDay(trialFrom, rec.tz), target_duration_days: 56, indication: 'gi', target_protein: 'rabbit' }] : [],
+        doseEvents: rec.doses.filter((d) => d.typed <= T && d.at <= T && d.at >= T - LOOKBACK_DAYS * DAY).map((d, i) => ({
+          id: `dose-${i}`, occurred_at: iso(d.at),
+          medication_administrations: { medication_id: null, medication_item_id: d.drug, medication_items: { generic_name: d.label, brand_name: null }, adherence: d.taken === 'full' ? 'given' : d.taken === 'partial' ? 'partial' : 'missed', paired_event_id: null },
+        })) as unknown as SignalPipelineInput['rows']['doseEvents'],
+        incidentAnalyses: read.filter((s) => s.typed <= T && s.at <= T).map((s, i) => ({
+          event_id: s.id, incident_type: s.type, status: 'completed',
+          blood_present: s.type === 'vomit' ? ((i + seed) % 8 === 0 ? 'fresh_red' : 'none_visible') : null,
+          stool_blood_present: s.type === 'diarrhea' ? ((i + seed) % 8 === 0 ? 'fresh_red' : 'none_visible') : null,
+          foreign_material_present: 'no', contents: null, bile_present: null, recommendation: (i + seed) % 8 === 0 ? 'worth_a_call' : 'monitor',
+          tier: null, engine_flags: null, updated_at: iso(s.typed), call_said_at: null, events: { occurred_at: iso(s.at) },
+        })) as unknown as SignalPipelineInput['rows']['incidentAnalyses'],
+      },
+      careRecord: { ...EMPTY_CARE_RECORD, acknowledgements: ack, appointments: seenOn - 5 * DAY <= T ? [{ id: 'visit-1', scheduledAt: iso(seenOn), cancelledAt: null, deletedAt: null, possibleRecheckPhantom: false, attendance: 'exam' }] : [] },
+      careContextFacts: { loggedAt: [], readSinceIso: iso(T - LOOKBACK_DAYS * DAY), ...input.careContextFacts, lastVisitOn, lastContactOn: lastVisitOn },
+    }
+  }
+}
+
 /** One pet's evenings in order. The previous Signal is carried forward, as the server does. */
-export function makeTodaysEngine(rec: ClueRecord): (T: number) => TodaysEvening {
+export function makeTodaysEngine(rec: ClueRecord, more: (input: Input, T: number) => Input = (x) => x): (T: number) => TodaysEvening {
   let prior: { payload: SignalPayload; at: string } | null = null
   return (T) => {
-    const result = runSignalPipeline({ ...inputAt(rec, T), prior: prior ? { findings: prior.payload.findings, generatedAt: prior.at, engineFlags: LIVE_FLAGS.on } : null })
+    const result = runSignalPipeline({ ...more(inputAt(rec, T), T), prior: prior ? { findings: prior.payload.findings, generatedAt: prior.at, engineFlags: LIVE_FLAGS.on } : null })
     const payload = templatePayload(result)
     prior = { payload, at: iso(T) }
     const cards = payload.findings.map((e): TodaysCard => {

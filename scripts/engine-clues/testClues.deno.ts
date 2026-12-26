@@ -23,6 +23,9 @@ const hit = (c: Clue, pats: string[]): boolean => {
  *  Food left while the vomiting drops is its own claim. The rest keep the engine's own word for it. */
 const claimOf = (c: Clue): string[] => (c.facts.hungry === 1 ? ['leaving_food'] : c.facts.why === 'no_better' ? ['not_eased', 'same', 'more'] : [c.points.way])
 const NEUTRAL = ['too_soon', 'cannot_tell', 'unweighed', 'seen_or_found']
+/** The right thing, held back: "table scraps, or the day itself" where it is the scraps. Weaker than the truth and not
+ *  against it, so it is open. The other way round, blaming what only goes along with the bad days, stays wrong. */
+const heldBack = (p: MadeUpPet, c: Clue): boolean => c.points.way === 'goes_with' && hit({ ...c, points: { ...c.points, way: 'comes_first' } }, [...p.right, ...p.fair])
 const worksIn = (p: MadeUpPet, c: Clue): boolean => (p.effects ?? []).some((e) => e.kind === 'drug' && e.times < 1 && e.sign === c.points.sign && c.points.at === `drug:${e.drug}`)
 
 export function runPet(p: MadeUpPet, seed: number, step = 2, latest = 25): PetRun {
@@ -47,7 +50,7 @@ export function runPet(p: MadeUpPet, seed: number, step = 2, latest = 25): PetRu
       const claim = claimOf(c)
       const as = (pats: string[]): boolean => claim.some((way) => hit({ ...c, points: { ...c.points, way: way as Clue['points']['way'] } }, pats))
       const id = `${c.key}|${c.points.at}|${claim[0]}`
-      const verdict = as(p.right) ? 'right' : as(p.fair) || NEUTRAL.includes(claim[0]) || (claim[0] === 'not_eased' && !worksIn(p, c)) ? 'fair' : 'wrong'
+      const verdict = as(p.right) ? 'right' : as(p.fair) || NEUTRAL.includes(claim[0]) || (claim[0] === 'not_eased' && !worksIn(p, c)) || heldBack(p, c) ? 'fair' : 'wrong'
       tonight.add(verdict)
       const s = shown.get(id)
       if (s) {

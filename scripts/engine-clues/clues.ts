@@ -676,7 +676,8 @@ export function dayBefore(k: Known, held: ReadonlySet<string> = new Set()): Clue
     }
     // An extra can be left out for three weeks and cost her nothing. Her own food, a pill or a poor appetite is not a thing
     // to try out, whatever day it falls on.
-    const day = top.dayTied > C.most * top.hits ? WEEKDAYS[mostOf(top.weekdays)] : null
+    const own = ownDay(k, marks.find((m) => m.key === top.key))
+    const day = top.dayTied > C.most * top.hits ? WEEKDAYS[mostOf(top.weekdays)] : own === null ? null : WEEKDAYS[own]
     const extra = top.key.startsWith('food:') && k.feeds.every((f) => `food:${f.food}` !== top.key || (f.form !== 'dry' && f.form !== 'wet'))
     if (day && extra) {
       out.push({
@@ -702,6 +703,15 @@ export function dayBefore(k: Known, held: ReadonlySet<string> = new Set()): Clue
 
 const WEEKDAYS = ['Thursday', 'Friday', 'Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday'] // day 0 is a Thursday
 const mostOf = (xs: readonly number[]): number => [...xs].sort((a, b) => xs.filter((x) => x === b).length - xs.filter((x) => x === a).length)[0]
+
+/** The day of the week a thing keeps to, when most of the days it was logged on in the last eight weeks are that day.
+ *  Read from the thing itself, so a thing that only began a month ago is not waited on for eight weeks of history. */
+function ownDay(k: Known, m: Mark | undefined): number | null {
+  const days = [...new Set((m?.at ?? []).map((e) => k.day(e.at)))].filter((d) => d > k.today - 56).map((d) => d % 7)
+  const most = mostOf(days)
+  const on = days.filter((d) => d === most).length
+  return on > C.oftenThere * days.length && 7 * atLeastOf(on, days.length, 1 / 7) <= C.testAt ? most : null
+}
 
 interface Mark { key: string; name: string; since: number; at: { at: number; typed: number; block: number }[] }
 

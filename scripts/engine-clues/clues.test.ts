@@ -145,11 +145,15 @@ describe('the clue tier and the warnings', () => {
     const clue = readClues(k).find((c) => c.kind === 'right_after')
     if (!clue) throw new Error('this pet has a clue by day 200')
     const first = clue.trail[clue.trail.length - 4].at
-    const s = shelfFor(k, { right_after: { first, title: 'Sick soon after eating', at: 'any', trail: [], news: '', newsAt: first } }, { call: false, warning: false })
-    const shown = [...s.clues, ...s.rest].find((c) => c.key === 'right_after')
+    const score = (at: string): string | null | undefined => {
+      const s = shelfFor(k, { right_after: { first, title: 'Sick soon after eating', at, way: clue.points.way, trail: [], news: '', newsAt: first } }, { call: false, warning: false })
+      return [...s.clues, ...s.rest].find((c) => c.key === 'right_after')?.score
+    }
     const since = clue.trail.filter((t) => t.at > first)
     expect(since).toHaveLength(3)
-    expect(shown?.score).toContain(`right ${since.filter((t) => t.fit).length} time`)
+    expect(score(clue.points.at)).toContain(`right ${since.filter((t) => t.fit).length} time`)
+    // "Soon after eating" being right three times is not "after dry food" being right three times.
+    expect(score('any')).toBeNull()
   })
 })
 
@@ -171,7 +175,7 @@ describe('nobody reads the shelf and does less than the warning asks', () => {
   })
   test('a medicine check prints what the log has, and stops asking for time when the sign has jumped', () => {
     const early = [1, 2, 3, 4, 5, 6].flatMap((s) => [104, 106, 108, 110, 112].flatMap((d) => readClues(knownAt(makePet(pet('antibiotic-loose-stool'), s), dayEnd(d))).filter((c) => /^Day \d+\./.test(c.says))))
-    expect(early.every((c) => /(None|\d+ \D+) logged so far\./.test(c.says))).toBe(true)
+    expect(early.every((c) => /(No \D+|\d+ \D+) logged so far\./.test(c.says))).toBe(true)
     const jumped = early.filter((c) => c.facts.worse === 1)
     expect(jumped.length).toBeGreaterThan(0)
     for (const c of jumped) expect([c.title, c.settle].join(' ')).toMatch(/^More loose stool than usual since Antibiotic started .*Tell your vet about this now, and don't wait .*Ask before you stop or change/)
@@ -204,7 +208,7 @@ describe('nobody reads the shelf and does less than the warning asks', () => {
   })
   test('a clue taken down on a call night is still taken down out loud on the next night', () => {
     const k = knownAt(makePet(pet('sick-cat-ordinary-owner'), 1), dayEnd(100))
-    const was: ShelfMemory = { right_after: { first: k.now - 40 * DAY, title: 'Sick soon after dry food', at: 'form:dry', trail: [{ at: k.now - 60 * DAY, fit: true }], news: '', newsAt: k.now - 40 * DAY } }
+    const was: ShelfMemory = { right_after: { first: k.now - 40 * DAY, title: 'Sick soon after dry food', at: 'form:dry', way: 'comes_first', trail: [{ at: k.now - 60 * DAY, fit: true }], news: '', newsAt: k.now - 40 * DAY } }
     const call = shelfFor(k, was, { call: true, warning: true })
     expect(call.dropped).toEqual([])
     const next = shelfFor(k, call.memory, up)
@@ -228,23 +232,25 @@ describe('nobody reads the shelf and does less than the warning asks', () => {
     expect(shortName(null, 'Duck jerky', null, 'treat')).toBe('Duck jerky')
     expect(shortName('Acme', 'Mixed', 'Duck')).toBe('Acme duck')
   })
-  test('an owner who knows the "Found it" button gets the clue with the question in it, and one who does not gets only the question', () => {
+  test('a question first, and once she has answered it the clue itself. Never by guessing what she knows', () => {
     const base = makePet(pet('finds-it-at-mealtimes'), 3)
     const at = dayEnd(90)
-    const asked = readClues(knownAt(base, at)).find((c) => c.kind === 'right_after')
-    expect(asked?.points.way).toBe('seen_or_found')
+    const after = (rec: ClueRecord, d = 90): Clue | undefined => readClues(knownAt(rec, dayEnd(d))).find((c) => c.kind === 'right_after')
+    expect(after(base)?.points.way).toBe('seen_or_found')
+    // Three others marked as found do not answer for these.
     const others = [5, 25, 45].map((d, i) => ({ id: `f${i}`, type: 'vomit', at: dayEnd(d) - 20 * HOUR, typed: dayEnd(d) - 12 * HOUR, timed: false }))
-    const knows = { ...base, signs: [...base.signs, ...others].sort((a, b) => a.at - b.at) }
-    const told = [60, 70, 80, 90].flatMap((d) => readClues(knownAt(knows, dayEnd(d))).filter((c) => c.kind === 'right_after'))
-    expect(told.length).toBeGreaterThan(0)
-    for (const c of told) expect(c.points.way).toBe('comes_first')
-    expect(told.some((c) => /change them to "Found it" and they stop counting/.test(c.settle))).toBe(true)
+    expect(after({ ...base, signs: [...base.signs, ...others].sort((a, b) => a.at - b.at) })?.points.way).toBe('seen_or_found')
+    // She says she saw them: the clue. She says she found them: they stop counting, and it is gone.
+    const answers = [{ typed: at - DAY, to: 'seen_or_found' as const }]
+    expect(after({ ...base, answers })?.points.way).toBe('comes_first')
+    const found = base.signs.map((s) => (s.type === 'vomit' && base.feeds.some((f) => Math.abs(f.typed - s.typed) < 10 * MIN) ? { ...s, timed: false } : s))
+    expect(after({ ...base, signs: found, answers })?.points.way).not.toBe('comes_first')
   })
   test('a food the clue no longer names is taken down out loud, and going from a kind of food to one food is not', () => {
     const k = knownAt(rec1, dayEnd(150))
     const now = readClues(k).find((c) => c.kind === 'right_after')
     if (!now) throw new Error('this pet has that clue')
-    const was = (at: string): ShelfMemory => ({ right_after: { first: k.now - 40 * DAY, title: 'Sick soon after what it was', at, trail: now.trail, news: '', newsAt: k.now - 40 * DAY } })
+    const was = (at: string): ShelfMemory => ({ right_after: { first: k.now - 40 * DAY, title: 'Sick soon after what it was', at, way: now.points.way, trail: now.trail, news: '', newsAt: k.now - 40 * DAY } })
     expect(now.points.at).toBe('form:dry')
     expect(shelfFor(k, was('form:wet'), nothing).dropped.join(' ')).toMatch(/took down "Sick soon after what it was"/)
     expect(shelfFor(k, was('food:chicken-dry'), nothing).dropped).toEqual([])
@@ -255,7 +261,7 @@ describe('nobody reads the shelf and does less than the warning asks', () => {
       const k = knownAt(makePet(pet(id), 1), dayEnd(d))
       const c = readClues(k).find((x) => x.kind === 'cannot_see_eating')
       if (!c) throw new Error(`${id} has that clue on day ${d}`)
-      const s = shelfFor(k, { [c.key]: { first: k.now - 40 * DAY, title: c.title, at: c.points.at, trail: [], news: `${c.title}|early|0`, newsAt: k.now - (STALE_DAYS + 1) * DAY } }, nothing)
+      const s = shelfFor(k, { [c.key]: { first: k.now - 40 * DAY, title: c.title, at: c.points.at, way: c.points.way, trail: [], news: `${c.title}|early|0`, newsAt: k.now - (STALE_DAYS + 1) * DAY } }, nothing)
       return { home: s.clues.map((x) => x.points.way), rest: s.rest.map((x) => x.points.way) }
     }
     expect(later('ratings-stop', 135).rest).toContain('unseen')
@@ -317,7 +323,8 @@ describe('the traps', () => {
       signs: Array.from({ length: 8 }, (_, i) => ({ id: `v${i}`, type: 'vomit', at: at(30 + i * 6, 13) + 10 * MIN, typed: at(30 + i * 6, 13) + 10.5 * MIN, timed: true })),
     }
     const clue = readClues(knownAt(rec, at(79, 21))).find((c) => c.kind === 'right_after')
-    expect(clue).toBeDefined()
+    expect(clue?.title).toBe('Sick soon after eating')
+    expect(clue?.points.at).toBe('any')
     expect(clue?.strength).toBe('early')
     expect(clue?.facts.loggedAfter).toBe(8)
     expect(clue?.facts.plays ?? 0).toBe(0)
@@ -362,6 +369,8 @@ describe('the traps', () => {
     expect(told.length / seeds.length).toBeGreaterThanOrEqual(0.5)
   })
   test('a medicine given because of the sign, or a diary started with it, seldom brings up "tell your vet now"', () => {
+    // Measured on 40 pets: 23, 40 and 43 in 100. A pill started on the worst day of a sign does look like this for a
+    // while, and "tell your vet it is worse since the first dose" is true of it, so the ceiling is a half and not nought.
     for (const id of ['given-because-she-sneezes', 'logs-more-on-the-drug', 'pill-the-same-day']) expect(share(everSeen(id, [...few, 1, 2, 3, 4, 5, 6]), (c) => c.facts.worse === 1)).toBeLessThanOrEqual(0.5)
   })
   test('"less" comes down when a medicine stops holding', () => {
@@ -425,7 +434,7 @@ describe('the traps', () => {
       const before = read({ weights: [] }, seed)
       if (!before?.test) continue
       offered += 1
-      expect(before.test).toMatch(/weighing (her|him|them) as you go/)
+      expect(before.test).toMatch(/and weighing (her|him|them)\. Change nothing else\./)
       expect(before.test.length + 'Royal Farms rabbit '.length).toBeLessThanOrEqual(320) // the live screen's limit, with a long name
       // Down by the live warning's own line, on the last weight.
       const down = read({ weights: [w(20, 4.4), w(130, 4.0)] }, seed)
