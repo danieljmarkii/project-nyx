@@ -39,12 +39,12 @@ export const CALL_STANDS_DAYS = 7
 
 const LABEL: Record<Clue['points']['way'], string> = {
   comes_first: 'Early clue. Not confirmed', goes_with: 'Early clue. Not confirmed', seen_or_found: 'One question first', fewer: 'Early clue. Not confirmed', more: 'Early clue. Not confirmed', new_before: 'Early clue. Not confirmed', started: 'Early clue. Not confirmed',
-  same: 'Four week check', cannot_tell: 'Medicine check', too_soon: 'Medicine check', unseen: 'A blind spot', leaving: 'Please look at this', unweighed: 'A blind spot', too_many: 'Why we can\'t tell',
+  same: 'Four week check', cannot_tell: 'Medicine check', too_soon: 'Medicine check', unseen: 'A blind spot', leaving: 'Please look at this', not_since: 'Please look at this', unweighed: 'A blind spot', too_many: 'Why we can\'t tell',
 }
 
 /** A clue that tells her something is wrong now: worse on a medicine, sick just after one, food turned down. It
  *  never steps back for being old. */
-const pressing = (c: Clue): boolean => c.points.way === 'more' || c.points.way === 'leaving' || c.facts.worse === 1 || (c.kind === 'right_after' && c.points.at.startsWith('drug:'))
+const pressing = (c: Clue): boolean => c.points.way === 'more' || c.points.way === 'leaving' || c.points.way === 'not_since' || c.facts.worse === 1 || (c.kind === 'right_after' && c.points.at.startsWith('drug:'))
 /** A clue that asks for more time. Under a warning that is the wrong thing to read. */
 const asksToWait = (c: Clue): boolean => c.points.way === 'too_soon' && !pressing(c)
 /** A clue whose headline is good news, whoever gets the credit for it. */
@@ -130,10 +130,10 @@ export function shelfFor(k: Known, memory: ShelfMemory, above: Above): Shelf {
   if (above.call) return { first: null, clues: [], rest: [], dropped: [], memory: next }
 
   const old = (c: Clue): boolean => !pressing(c) && k.now - next[c.key].newsAt > STALE_DAYS * DAY
-  // Kept one tap away: a gap in the log, or a "can't tell", that has said the same thing for two weeks, and "less
-  // of it on this medicine" while a card above still sends her to the vet, since read together the second takes
-  // the edge off the first.
-  const aside = (c: Clue): boolean => (old(c) && (c.points.way === 'unseen' || c.points.way === 'unweighed' || (c.points.way === 'cannot_tell' && !c.facts.why))) || (above.warning && goodNews(c))
+  // Kept one tap away: a gap in the log, a "can't tell", or a rise that began before the medicine did, once it has said
+  // the same thing for two weeks. It is still on the vet list. And "less of it on this medicine" while a card above
+  // still sends her to the vet, since read together the second takes the edge off the first.
+  const aside = (c: Clue): boolean => (old(c) && (c.points.way === 'unseen' || c.points.way === 'unweighed' || (c.points.way === 'cannot_tell' && (!c.facts.why || c.facts.why === 'came_first')))) || (above.warning && goodNews(c))
   const shown = clues.filter((c) => !(above.warning && asksToWait(c))).sort((a, b) => rank(a) + (old(a) ? 10 : 0) - rank(b) - (old(b) ? 10 : 0))
   const home = shown.filter((c) => !aside(c)).slice(0, SHELF_CAP)
   const called = above.calledFor ?? null

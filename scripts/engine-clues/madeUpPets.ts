@@ -137,6 +137,10 @@ export interface MadeUpPet {
   sitter?: { from: number; days: number; logs: number }
   /** From this day she eats this share of her usual meals, and loses weight. */
   eatsLess?: { from: number; share: number }
+  /** Its answer is false before `since`, so a clue that says it earlier is not right. */
+  notBefore?: true
+  /** Sick at this hour of this day, and not a bite for this long after. */
+  fasts?: { day: number; hour: number; hours: number }[]
   weights?: [number, number][]
   /** `kind|sign|at|way`, with * for anything. The first group is what a good clue would say. */
   right: string[]
@@ -278,7 +282,7 @@ export const PETS: MadeUpPet[] = [
   { ...cat, id: 'loose-stool-on-one-of-two', says: 'A cat who is sick and coughs now and then, on two medicines in turn, nobody said what for. The second brings on loose stool', owner: ORDINARY, feeding: catMixed, signs: [vomit(1), { type: 'cough', perWeek: 0.7, runs: 0.2, drift: 0.2 }, { type: 'diarrhea', perWeek: 0.4, runs: 0.3, drift: 0.2 }], effects: [{ kind: 'drug', sign: 'diarrhea', drug: 'antibiotic', times: 8, after: 1 }], courses: [{ drug: 'probiotic', label: 'Probiotic', from: 50, days: 28, missed: 0.1 }, { drug: 'antibiotic', label: 'Antibiotic', from: 110, days: 21, missed: 0.05 }], right: ['is_it_working|diarrhea|drug:antibiotic|more', 'what_was_new|diarrhea|drug:antibiotic|new_before'], fair: ['is_it_working|*|*|same'], since: 110, group: 'something' },
   { ...cat, id: 'worse-on-the-drug', says: 'She gets much worse five days into a drug given for the vomiting', owner: ORDINARY, feeding: catMixed, signs: [vomit(1)], effects: [{ kind: 'turns', sign: 'vomit', day: 85, times: 5 }], courses: [{ drug: 'antacid', label: 'Antacid', from: 80, days: 56, missed: 0.05, forSign: 'vomit' }], right: ['is_it_working|vomit|drug:antacid|more', 'what_was_new|vomit|drug:antacid|new_before'], fair: [], since: 85, group: 'something' },
   { ...cat, id: 'one-works-nobody-said', says: 'Two drugs, one after the other, and nobody said what for. The first does nothing. The second stops three in four, twice', owner: ORDINARY, feeding: catMixed, signs: [vomit(2), { type: 'cough', perWeek: 1, runs: 0.2, drift: 0.2 }], effects: [{ kind: 'drug', sign: 'vomit', drug: 'steroid', times: 0.25, after: 4 }], courses: [{ drug: 'probiotic', label: 'Probiotic', from: 40, days: 28, missed: 0.1 }, { drug: 'steroid', label: 'Steroid', from: 90, days: 28, missed: 0.05 }, { drug: 'steroid', label: 'Steroid', from: 150, days: 28, missed: 0.05 }], right: ['is_it_working|vomit|drug:steroid|fewer'], fair: ['is_it_working|*|drug:probiotic|same', 'is_it_working|cough|*|same'], since: 90, group: 'something' },
-  { ...cat, id: 'drug-stops-working', says: 'A drug that works for five weeks. On day 36 of it she is worse than before it', owner: ORDINARY, feeding: catMixed, signs: [vomit(2)], effects: [{ kind: 'turns', sign: 'vomit', day: 84, times: 0.1 }, { kind: 'turns', sign: 'vomit', day: 116, times: 20 }], courses: [{ drug: 'steroid', label: 'Steroid', from: 80, days: 130, missed: 0.05, forSign: 'vomit' }], right: ['is_it_working|vomit|drug:steroid|more', 'what_was_new|vomit|*|*'], fair: ['is_it_working|vomit|drug:steroid|fewer'], since: 116, group: 'something' },
+  { ...cat, id: 'drug-stops-working', says: 'A drug that works for five weeks. On day 36 of it she is worse than before it', owner: ORDINARY, feeding: catMixed, signs: [vomit(2)], effects: [{ kind: 'turns', sign: 'vomit', day: 84, times: 0.1 }, { kind: 'turns', sign: 'vomit', day: 116, times: 20 }], courses: [{ drug: 'steroid', label: 'Steroid', from: 80, days: 130, missed: 0.05, forSign: 'vomit' }], right: ['is_it_working|vomit|drug:steroid|more', 'what_was_new|vomit|*|*'], fair: ['is_it_working|vomit|drug:steroid|fewer'], since: 116, notBefore: true, group: 'something' },
   { ...cat, id: 'daily-drug-works', says: 'A drug that stops three in four, started once and given for good, by an owner whose logging has ups and downs', owner: ORDINARY, feeding: catMixed, signs: [vomit(2, 0.25, 0.4)], effects: [{ kind: 'drug', sign: 'vomit', drug: 'steroid', times: 0.25, after: 4 }], courses: [{ drug: 'steroid', label: 'Steroid', from: 90, days: 120, missed: 0.05, partial: 0.1, hours: [8, 20], forSign: 'vomit' }], right: ['is_it_working|vomit|drug:steroid|fewer'], fair: [], since: 90, group: 'something' },
   { ...cat, id: 'new-treat-run', says: 'A new treat, then four bad days that start the day after it', owner: ORDINARY, feeding: (day) => [...catMixed().slice(0, 4), ...(day < 120 ? [] : [{ hour: 16, pick: [[F.biscuit, 1]] as [Food, number][] }])], signs: [vomit(0.6)], effects: [{ kind: 'spell', sign: 'vomit', day: 121, days: 4, perDay: 1.4 }], right: ['what_was_new|vomit|food:biscuit|new_before', 'what_was_new|vomit|protein:wheat|new_before'], fair: [], since: 121, group: 'something' },
   { ...cat, id: 'ratings-thin-out', says: 'From day 110 her owner rates about one meal in twelve. The not eating warning needs four in a fortnight, so it is blind most nights', owner: { ...ORDINARY, rates: 0.8 }, feeding: catMixed, signs: [vomit(1)], ratesTo: { from: 110, share: 0.08 }, weights: [[30, 4.6]], right: ['cannot_see_eating|*|eating|unseen'], fair: [], since: 110, group: 'something' },
@@ -294,6 +298,10 @@ export const PETS: MadeUpPet[] = [
   { ...cat, id: 'better-by-itself', says: 'Sick within half an hour of any meal from day 30 to day 90, then it stops by itself', owner: ORDINARY, feeding: catMixed, signs: [vomit(0.2)], effects: [{ kind: 'soon', sign: 'vomit', food: () => true, chance: 0.05, from: 30, to: 90 }], right: ['right_after|vomit|any|comes_first'], fair: [], since: 30, group: 'something' },
   { ...dog, id: 'chew-and-scraps', says: 'A chew comes back up 1 time in 5, and scraps mean loose stool the next day 4 times in 10', owner: ORDINARY, feeding: () => dogDay([{ hour: 16, pick: [[F.chew, 1]], p: 0.35 }, { hour: 19, pick: [[F.scraps, 1]], p: 0.15 }]), signs: [vomit(0.15, 0), { type: 'diarrhea', perWeek: 0.2, runs: 0.3, drift: 0.2 }], effects: [{ kind: 'soon', sign: 'vomit', food: (x) => x.id === 'chew', chance: 0.2 }, { kind: 'next_day', sign: 'diarrhea', food: 'scraps', chance: 0.4 }], right: ['day_before|diarrhea|food:scraps|comes_first'], fair: ['right_after|vomit|*|comes_first', 'day_before|vomit|food:chew|comes_first', 'day_before|vomit|form:treat|comes_first'], since: 0, group: 'something' },
   { ...dog, id: 'scraps-saturday', says: 'Scraps on most Saturdays, then loose stool the next day 5 times in 10. Somebody is home every day', owner: ORDINARY, feeding: (day) => dogDay([{ hour: 13, pick: [[F.scraps, 1]], p: day % 7 === 5 ? 0.75 : 0.04 }]), signs: [{ type: 'diarrhea', perWeek: 0.15, runs: 0.3, drift: 0.2 }], effects: [{ kind: 'next_day', sign: 'diarrhea', food: 'scraps', chance: 0.5 }], right: ['day_before|diarrhea|food:scraps|comes_first'], fair: ['day_before|diarrhea|food:scraps|goes_with'], since: 0, group: 'something' },
+
+  // Added last. Sick, and then nothing goes in. No meal is rated, so no warning can see it.
+  { ...cat, id: 'sick-then-off-food', says: 'Sick once a week. On day 150 she is sick at 10 in the morning and eats nothing for 30 hours. Nobody rates her meals', owner: { ...ORDINARY, rates: 0 }, feeding: catMixed, signs: [vomit(1)], fasts: [{ day: 150, hour: 10, hours: 30 }], weights: [[30, 4.6]], right: ['cannot_see_eating|*|eating|not_since'], fair: [], since: 150, notBefore: true, group: 'something' },
+  { ...dog, id: 'dog-sick-then-off-food', says: 'The same in a dog fed twice a day, who eats nothing for 36 hours', owner: { ...ORDINARY, rates: 0 }, feeding: () => dogDay(), signs: [vomit(0.5)], fasts: [{ day: 150, hour: 10, hours: 36 }], right: ['cannot_see_eating|*|eating|not_since'], fair: [], since: 150, notBefore: true, group: 'something' },
 
   // Added after the second reviewer broke the clues with them. The world is written first and the engine is not asked.
   { ...cat, id: 'helps-and-upsets', says: 'A steroid stops most of the vomiting. From its second day it brings on loose stool three times a day', owner: ORDINARY, feeding: catMixed, signs: [vomit(2)], effects: [{ kind: 'drug', sign: 'vomit', drug: 'steroid', times: 0.2, after: 2 }, { kind: 'spell', sign: 'diarrhea', day: 91, days: 27, perDay: 3 }], courses: [{ drug: 'steroid', label: 'Steroid', from: 90, days: 28, missed: 0.05, forSign: 'vomit' }], right: ['is_it_working|diarrhea|drug:steroid|more', 'what_was_new|diarrhea|drug:steroid|new_before'], fair: ['is_it_working|vomit|drug:steroid|fewer'], since: 91, group: 'something' },
@@ -336,7 +344,8 @@ export function makePet(p: MadeUpPet, seed: number, latest = 25): ClueRecord {
         r -= w
         if (r < 0) { food = x; break }
       }
-      ate.push({ at: at(d, s.hour) + normal(rng) * 25 * MIN, food, day: d })
+      const m = { at: at(d, s.hour) + normal(rng) * 25 * MIN, food, day: d }
+      if (!p.fasts?.some((f) => m.at >= at(f.day, f.hour) && m.at < at(f.day, f.hour + f.hours))) ate.push(m)
     }
   }
   // From a bowl that is always down she eats when she likes. Nobody sees it, so none of it is on the log.
@@ -403,6 +412,7 @@ export function makePet(p: MadeUpPet, seed: number, latest = 25): ClueRecord {
     if (e.kind === 'spell') for (let d = e.day; d < Math.min(p.days, e.day + e.days); d += 1) for (let i = poisson(rng, e.perDay); i > 0; i -= 1) sick.push({ at: at(d, 0) + rng() * DAY, type: e.sign })
     if (e.kind === 'off_food_first') for (const s of [...sick]) if (s.type === e.sign && chance(rng, e.chance)) offFood.add(Math.floor((s.at - START) / DAY) - 1)
   }
+  for (const f of p.fasts ?? []) sick.push({ at: at(f.day, f.hour), type: 'vomit' })
   sick.sort((a, b) => a.at - b.at)
 
   // What got written down.

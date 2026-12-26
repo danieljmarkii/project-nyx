@@ -37,7 +37,7 @@ export interface Clue {
   /** Each time the clue was tested, in order: did it fit? The tier counts the ones since it was first shown. */
   trail: { at: number; fit: boolean }[]
   /** What the test set scores: the thing the clue points at. */
-  points: { sign: string | null; at: string; way: 'comes_first' | 'goes_with' | 'seen_or_found' | 'fewer' | 'more' | 'same' | 'cannot_tell' | 'too_soon' | 'new_before' | 'too_many' | 'started' | 'unseen' | 'unweighed' | 'leaving' }
+  points: { sign: string | null; at: string; way: 'comes_first' | 'goes_with' | 'seen_or_found' | 'fewer' | 'more' | 'same' | 'cannot_tell' | 'too_soon' | 'new_before' | 'too_many' | 'started' | 'unseen' | 'unweighed' | 'leaving' | 'not_since' }
   facts: Record<string, number | string>
   /** What `settle` says instead while a card above sends her to the vet, when `settle` asks for more time. */
   above?: string
@@ -200,6 +200,11 @@ export function dateOf(ms: number, tz: string): string {
     dateFmt.set(tz, f)
   }
   return f.format(ms)
+}
+/** "about 10 am". The clock an owner reads, to the nearest hour: a vomit is rarely timed better than that. */
+export function clockOf(ms: number, tz: string): string {
+  const h = hourOf(ms + 30 * MIN, tz)
+  return `about ${h === 0 ? 'midnight' : h === 12 ? 'noon' : `${h % 12} ${h < 12 ? 'am' : 'pm'}`}`
 }
 const pron = (k: Known): { she: string; her: string } =>
   k.rec.pet.sex === 'female' ? { she: 'she', her: 'her' } : k.rec.pet.sex === 'male' ? { she: 'he', her: 'his' } : { she: 'they', her: 'their' }
@@ -1421,6 +1426,38 @@ export function noWeight(k: Known): Clue[] {
   return []
 }
 
+// ─── 5a. Has she eaten since? ────────────────────────────────────────────────────────────────
+
+/**
+ * She was sick, and no meal has been logged since. A vet asks about this first, and no warning can: the live one needs
+ * a meal with a rating on it, and here there is no meal at all. It is asked only when her own log says there would be
+ * one by now. In the same hours on the four weeks before, a meal had been typed in by this time on all but 1 day in 20
+ * (`testAt`), so an owner who forgets some, or who types them all in at night, is not asked every time. It is a question. Logging a meal ends it, and so do three
+ * days: by then it is the log that has stopped, which the card below says.
+ */
+export function notEatenSince(k: Known): Clue | null {
+  const sick = k.signs.filter((s) => s.type === 'vomit').pop()
+  if (!sick || k.now - sick.at > C.spellHours * HOUR || k.bowls.some((b) => b.from <= k.now && (b.to === null || b.to >= sick.at))) return null
+  const meals = k.feeds.filter((f) => f.form !== 'treat')
+  if (meals.length === 0 || meals[meals.length - 1].at > sick.at) return null
+  const back = Array.from({ length: C.shareDays }, (_, i) => (i + 1) * DAY).filter((ms) => meals[0].at <= sick.at - ms)
+  if (back.length < C.runUpDays) return null
+  const empty = back.filter((ms) => !meals.some((f) => f.at > sick.at - ms && f.at <= k.now - ms && f.typed <= k.now - ms)).length
+  if (empty > C.testAt * back.length) return null
+  const { name, species } = k.rec.pet
+  const { she } = pron(k)
+  const were = she === 'they' ? 'were' : 'was'
+  const ago = k.today - k.day(sick.at)
+  const when = `${clockOf(sick.at, k.rec.tz)} ${ago === 0 ? 'today' : ago === 1 ? 'yesterday' : `on ${dateOf(sick.at, k.rec.tz)}`}`
+  return {
+    key: 'cannot_see_eating', kind: 'cannot_see_eating', title: `Has ${name} eaten since ${she} ${were} sick?`, strength: 'early', trail: [],
+    says: `${sick.timed ? `${cap(she)} ${were} sick at ${when}` : `You found a vomit at ${when}`}, and no meal has been logged since. There is nearly always one by now.`,
+    maybe: 'You may just not have logged it.',
+    settle: `If ${she} ${she === 'they' ? 'have' : 'has'} eaten, log it. If not, or ${she} ${she === 'they' ? 'turn' : 'turns'} food down, call your vet today.${species === 'cat' ? ' For a cat, one day without food is enough to call.' : ''}`,
+    points: { sign: 'vomit', at: 'eating', way: 'not_since' }, facts: { sickAt: sick.at, found: sick.timed ? 0 : 1, days: back.length, empty },
+  }
+}
+
 // ─── 5b. Eating less, or logging less ──────────────────────────────────────────────────────────
 
 /**
@@ -1431,6 +1468,8 @@ export function noWeight(k: Known): Clue[] {
  * more, and the clue says that instead.
  */
 export function cannotSeeEating(k: Known): Clue[] {
+  const since = notEatenSince(k)
+  if (since) return [since]
   const care = k.signs.some((s) => k.now - s.at <= 28 * DAY)
   if (!care || k.feeds.length < 40) return []
   const t = k.today

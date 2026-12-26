@@ -19,6 +19,7 @@ const course = (label: string, from: number, forSign: string | null = null): Clu
 type Food = readonly [string, string, Form, string]
 const DRY: Food = ['kib', 'Kibble', 'dry', 'chicken']
 const WET: Food = ['pate', 'Pate', 'wet', 'salmon']
+const TREAT: Food = ['bis', 'Biscuit', 'treat', 'chicken']
 const meals = (from: number, to: number, slots: [number, (d: number) => Food][], rating: (d: number, h: number) => Rating | null = () => null): ClueFeed[] =>
   Array.from({ length: to - from + 1 }, (_, i) => from + i).flatMap((d) => slots.map(([h, pick]) => {
     const [food, label, form, protein] = pick(d)
@@ -268,5 +269,43 @@ describe('what the blind pets caught', () => {
     const newOnes = (signs: ClueSign[]): Clue[] => readClues(knownAt(log({ signs, feeds }), evening(64))).filter((c) => c.kind === 'what_was_new')
     expect(newOnes(run).length).toBe(1) // out of nowhere, and the new food is worth naming
     expect(newOnes([...slow, ...run])).toEqual([])
+  })
+})
+
+describe('has she eaten since', () => {
+  const four = (to: number, skip: (d: number, h: number) => boolean = () => false): ClueFeed[] => meals(0, to, [[7, () => DRY], [12, () => WET], [18, () => DRY], [21, () => WET]]).filter((f) => !skip(Math.floor((f.at - at(0, 0)) / DAY), Math.floor(((f.at - at(0, 0)) % DAY) / HOUR)))
+  const after = (d: number, h: number) => (x: number, y: number): boolean => x > d || (x === d && y >= h)
+  const asked = (rec: ClueRecord, d: number): Clue | undefined => readClues(knownAt(rec, evening(d))).find((c) => c.points.way === 'not_since')
+  const sick = [sign('vomit', at(20, 10))]
+
+  test('sick at 10 and nothing logged since, on a log that always has a meal by now', () => {
+    const c = asked(log({ signs: sick, feeds: four(20, after(20, 10)) }), 20)
+    expect([c?.title, c?.says, c?.maybe, c?.settle]).toEqual([
+      'Has Poppy eaten since she was sick?',
+      'She was sick at about 10 am today, and no meal has been logged since. There is nearly always one by now.',
+      'You may just not have logged it.',
+      'If she has eaten, log it. If not, or she turns food down, call your vet today. For a cat, one day without food is enough to call.',
+    ])
+  })
+  test('it leads on Home, is still there the next evening, and is gone after three days', () => {
+    const rec = log({ signs: sick, feeds: four(20, after(20, 10)) })
+    const shelf = shelfFor(knownAt(rec, evening(21)), {}, quiet)
+    expect(shelf.clues[0].says).toMatch(/^She was sick at about 10 am yesterday/)
+    expect(asked(rec, 24)).toBeUndefined()
+  })
+  test('one meal logged since ends it. A treat does not', () => {
+    expect(asked(log({ signs: sick, feeds: four(20, after(20, 19)) }), 20)).toBeUndefined()
+    expect(asked(log({ signs: sick, feeds: [...four(20, after(20, 10)), ...meals(20, 20, [[15, () => TREAT]])] }), 20)).toBeDefined()
+  })
+  test('an owner who often forgets the evening meals is not asked', () => {
+    expect(asked(log({ signs: sick, feeds: four(20, (d, h) => after(20, 10)(d, h) || (d % 5 === 0 && h >= 12)) }), 20)).toBeUndefined()
+  })
+  test('nor is one with a bowl always down, or with less than two weeks of meals', () => {
+    expect(asked(log({ signs: sick, feeds: four(20, after(20, 10)), bowls: [{ from: at(0, 0), to: null, typed: at(0, 0), food: 'dry', label: 'Dry food', form: 'dry' }] }), 20)).toBeUndefined()
+    expect(asked(log({ signs: [sign('vomit', at(12, 10))], feeds: four(12, after(12, 10)) }), 12)).toBeUndefined()
+  })
+  test('on a call night it is on the vet list, where she will be asked it first', () => {
+    const k = knownAt(log({ signs: [sign('vomit', at(19, 9)), sign('vomit', at(20, 8)), { ...sign('vomit', at(20, 10)), timed: false }], feeds: four(20, after(20, 10)) }), evening(20))
+    expect(vetList(k, readClues(k), true)?.lines.join('\n')).toMatch(/Eating: no meal logged since a vomit was found on \w+ \d+ at about 10 am\./)
   })
 })

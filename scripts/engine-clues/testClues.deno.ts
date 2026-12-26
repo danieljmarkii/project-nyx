@@ -22,7 +22,7 @@ const hit = (c: Clue, pats: string[]): boolean => {
  *  world says it works. On a pet whose key asks for something else it is true and beside the point, so it is open.
  *  Food left while the vomiting drops is its own claim. The rest keep the engine's own word for it. */
 const claimOf = (c: Clue): string[] => (c.facts.hungry === 1 ? ['leaving_food'] : c.facts.why === 'no_better' ? ['not_eased', 'same', 'more'] : c.facts.why === 'more_so_far' ? ['more'] : [c.points.way])
-const NEUTRAL = ['too_soon', 'cannot_tell', 'unweighed', 'seen_or_found']
+const NEUTRAL = ['too_soon', 'cannot_tell', 'unweighed', 'seen_or_found', 'not_since'] // the last is a question. testEaten.deno.ts counts how often it is asked of a pet who has eaten
 /** The right thing, held back: "table scraps, or the day itself" where it is the scraps. Weaker than the truth and not
  *  against it, so it is open. The other way round, blaming what only goes along with the bad days, stays wrong. */
 const heldBack = (p: MadeUpPet, c: Clue): boolean => c.points.way === 'goes_with' && hit({ ...c, points: { ...c.points, way: 'comes_first' } }, [...p.right, ...p.fair])
@@ -49,14 +49,16 @@ export function runPet(p: MadeUpPet, seed: number, step = 2, latest = 25): PetRu
       // One clue can change what it points at ("soon after eating", later "soon after dry food"): each is scored.
       const claim = claimOf(c)
       const as = (pats: string[]): boolean => claim.some((way) => hit({ ...c, points: { ...c.points, way: way as Clue['points']['way'] } }, pats))
-      const id = `${c.key}|${c.points.at}|${claim[0]}`
-      const verdict = as(p.right) ? 'right' : as(p.fair) || NEUTRAL.includes(claim[0]) || (claim[0] === 'not_eased' && !worksIn(p, c)) || heldBack(p, c) ? 'fair' : 'wrong'
+      const key = `${c.key}|${c.points.at}|${claim[0]}`
+      const early = p.notBefore === true && d < p.since // said before it was true, it is not the answer
+      const verdict = !early && as(p.right) ? 'right' : (!early && as(p.fair)) || NEUTRAL.includes(claim[0]) || (claim[0] === 'not_eased' && !worksIn(p, c)) || heldBack(p, c) ? 'fair' : 'wrong'
       tonight.add(verdict)
+      const id = `${key}|${verdict}`
       const s = shown.get(id)
       if (s) {
         s.last = d
         if (c.strength === 'firm' && s.firmDay === null) s.firmDay = d
-      } else shown.set(id, { key: id, kind: c.kind, verdict, day: d, firmDay: c.strength === 'firm' ? d : null, last: d, title: c.title, leans: claim[0] === 'cannot_tell' && Boolean(c.facts.why) })
+      } else shown.set(id, { key, kind: c.kind, verdict, day: d, firmDay: c.strength === 'firm' ? d : null, last: d, title: c.title, leans: claim[0] === 'cannot_tell' && Boolean(c.facts.why) })
     }
     if (tonight.has('wrong')) wrongNights += 1
     if (tonight.has('right') && d >= p.since) rightNights += 1

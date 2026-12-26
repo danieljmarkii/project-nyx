@@ -268,6 +268,18 @@ describe('nobody reads the shelf and does less than the warning asks', () => {
     const down = Array.from({ length: 60 }, (_, i) => 128 + i).find((d) => readClues(knownAt(makePet(pet('turns-food-down'), 1), dayEnd(d))).some((c) => c.points.way === 'leaving'))
     expect(later('turns-food-down', down ?? 0).home[0]).toBe('leaving')
   })
+  test('so is a rise that was there before the first dose. It is no use every night, and it is still on the vet list', () => {
+    const rec = makePet(pet('pill-because-he-is-sick'), 1)
+    const found = Array.from({ length: 80 }, (_, i) => 92 + i).map((d) => knownAt(rec, dayEnd(d))).map((k) => ({ k, c: readClues(k).find((x) => x.facts.why === 'came_first' && x.facts.worse !== 1) })).find((x) => x.c)
+    if (!found?.c) throw new Error('this pet has that card')
+    const { k, c } = found
+    const shelf = (days: number): { home: string[]; rest: string[] } => {
+      const s = shelfFor(k, { [c.key]: { first: k.now - 40 * DAY, title: c.title, at: c.points.at, way: c.points.way, trail: c.trail, news: `${c.title}|${c.strength}|${c.trail.length}`, newsAt: k.now - days * DAY } }, nothing)
+      return { home: s.clues.map((x) => x.key), rest: s.rest.map((x) => x.key) }
+    }
+    expect(shelf(STALE_DAYS - 1).home).toContain(c.key)
+    expect(shelf(STALE_DAYS + 1)).toEqual({ home: expect.not.arrayContaining([c.key]), rest: expect.arrayContaining([c.key]) })
+  })
 })
 
 describe('what the log cannot see', () => {

@@ -9,7 +9,7 @@
 // nothing is compared with days the log does not reach. A wrong count in front of a vet is worse than none.
 // None of these lines says a pet is well, and none is a reason not to call.
 
-import { CLUE_CONFIG, dateOf, listOf, n, runsOf, signWord, unitSlip, weightsKept, type Clue } from './clues.ts'
+import { clockOf, CLUE_CONFIG, dateOf, listOf, n, runsOf, signWord, unitSlip, weightsKept, type Clue } from './clues.ts'
 import { DAY, HOUR, LOOKBACK_DAYS, type ClueWeight, type Known } from './clueRecord.ts'
 import { WEIGHT_RULES } from '../../lib/weightStory.ts'
 
@@ -145,6 +145,13 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
     const blank = meals.length - rated.length
     const rest = blank > 0 ? `${blank} more ${blank === 1 ? 'was' : 'were'} logged with no word on how much went.` : good ? `The last one mostly or all eaten was on ${on(good.at)}.` : 'None was mostly or all eaten.'
     eating = `Eating: ${n(rated.length, 'meal')} rated in two weeks, ${listOf(did)}. ${rest}`
+  }
+
+  // The first thing she will be asked, and the one thing the rest of the log can't answer.
+  const since = clues.find((c) => c.points.way === 'not_since')
+  if (since) {
+    const at = Number(since.facts.sickAt)
+    eating = `Eating: no meal logged since ${since.facts.found === 1 ? 'a vomit was found' : `${name} was sick`} on ${on(at)} at ${clockOf(at, k.rec.tz)}.${eating ? ` ${eating.replace('Eating: ', 'Before that, ')}` : ''}`
   }
 
   // 3. The signs. 4. Weight, always, when there is one. On a call night the signs come first, since they are
