@@ -2,9 +2,11 @@
 // about itself with nothing copied by hand.
 //
 // Claude Code writes every turn of a session to one file on the machine that runs it. The
-// file outlives a shortening of the session and a restart of the machine (both measured
-// 2026-12-24), so it is the one memory a long dispatcher keeps. This module reads four
-// things from it and decides nothing:
+// file outlives a shortening of the session, but a machine that replaces another gets it back
+// only from the last shortening on, and hands the session its last message again under the
+// time of the new machine (both measured 2026-12-26: a message typed a day and a half
+// earlier). So the record says where it begins, the posted updates are the memory (status.ts),
+// and whatever starts work is dated by the platform's copy (go.ts). It decides nothing:
 //
 //   tokens   what the newest turn carried, for the hand off (status.ts). The meter the
 //            facts used to carry was a number the session copied, and a copy can be skipped.
@@ -14,6 +16,7 @@
 //            the call named (a wrong one answers `event not found`).
 //   turns    what looks typed and what this session said, in order. They FIND the go and
 //            the offer it answers. They never prove either.
+//   created  the sessions this one started, which no update may carry yet.
 //   meters   the newest weekly usage reading `list_events` returned.
 //
 // STATED BLIND SPOTS (C-38):
@@ -26,6 +29,16 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+
+// A time as the updates and the facts write it, or nothing when no clock ever read it: `T24:10`
+// and February 30 are refused, and milliseconds are written only when there are some.
+export function utc(s?: string | null): string | undefined {
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z|\+00:00)$/.exec((s ?? '').trim());
+  const at = m ? new Date(`${m[1]}:${m[2] ?? '00'}.${(m[3] ?? '').slice(0, 3).padEnd(3, '0')}Z`) : undefined;
+  if (!at || Number.isNaN(at.getTime())) return undefined;
+  const iso = at.toISOString();
+  return iso.startsWith(m![1]) ? iso.replace('.000Z', 'Z') : undefined;
+}
 
 type Stamp = {
   client_platform?: string;
@@ -41,17 +54,29 @@ type Side = { uuid?: string; internal_anthropic_catchall?: Stamp };
 // One event as the platform returns it (`ccr.data[]`), untouched.
 export type RawEvent = { created_at?: string; user?: Side; assistant?: Side };
 
-export type Turn = { uuid: string; at: string; who: 'person' | 'session'; text: string };
+// `stamp`: the time it came with, where the record's own order moved `at` past it.
+export type Turn = { uuid: string; at: string; stamp?: string; who: 'person' | 'session'; text: string };
 
 // `name` is ours: `week` for the plan's own meter, `week:<id>` for a second one beside it.
 export type Meter = { name: string; used: number; resetsAt: number; status?: string };
 
+// How far back one session's messages were listed here: `from` is the oldest one returned,
+// `next` the cursor of the page before it (none when that was the last), `unread` the limit of
+// a page whose answer never reached the record (it was too large to keep).
+export type Listing = { at: string; from?: string; next?: string; unread?: number };
+
+// A session this one started: the row or issue its prompt names, and the project its tag does.
+export type Created = { session: string; at: string; slug?: string; branch?: string; row?: string; issue?: string };
+
 export type SessionRecord = {
+  whole: boolean; // it begins where the session did
+  from?: string; // its first line's time
   tokens?: number;
   events: Map<string, RawEvent>; // `${session} ${uuid}`
   missing: Set<string>; // the same key, for a read the platform answered with nothing
-  listed: Map<string, string>; // session → when its messages were last listed here
-  turns: Turn[];
+  listed: Map<string, Listing>;
+  turns: Turn[]; // in order, each later than the one before it
+  created: Created[];
   meters: Meter[];
   metersAt?: string;
 };
@@ -68,6 +93,7 @@ type Line = {
   type?: string;
   subtype?: string;
   uuid?: string;
+  parentUuid?: string | null;
   timestamp?: string;
   isSidechain?: boolean;
   isMeta?: boolean;
@@ -79,18 +105,19 @@ type Line = {
 };
 type Block = { type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown };
 
-const READS = /^mcp__claude-code-remote__(get_event|list_events)$/;
+const READS = /^mcp__claude-code-remote__(get_event|list_events|create_session)$/;
 const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
 const typed = (o?: { kind?: string }) => !o || o.kind === undefined || o.kind === 'human';
 
 // The JSON inside a read's answer. Another session's events come wrapped in a tag that says
 // they are untrusted; what is inside is the same object.
-function answer(content: unknown): { data?: unknown[] } | undefined {
+type Page = { data?: unknown[]; first_id?: string; has_more?: boolean; id?: string; created_at?: string };
+function answer(content: unknown): Page | undefined {
   const t = textOf(content);
   const from = t.indexOf('{"ccr":');
   if (from < 0) return undefined;
   try {
-    return (JSON.parse(t.slice(from, t.lastIndexOf('}') + 1)) as { ccr?: { data?: unknown[] } }).ccr;
+    return (JSON.parse(t.slice(from, t.lastIndexOf('}') + 1)) as { ccr?: Page }).ccr;
   } catch {
     return undefined;
   }
@@ -108,21 +135,38 @@ function metersOf(ev: unknown): Meter[] {
   return out;
 }
 
+// The template's own words (dispatch.md step 5): the row in the prompt's first line or the
+// branch, the issue in "Your spec is", the project in the tag.
+function createdFrom(input: Record<string, unknown>): Omit<Created, 'session' | 'at'> {
+  const text = (x: unknown) => (typeof x === 'string' ? x : '');
+  const branch = /^claude\/\S+$/.exec(text(input.outcome_branch))?.[0];
+  const first = text(input.prompt).split('\n')[0];
+  const row = /-pr(\d{2}[a-z]?)-/.exec(branch ?? '')?.[1] ?? /\bPR-(\d{2}[a-z]?)\b/.exec(first)?.[1];
+  const issue = /^\s*Your spec is (CUL-\d+)/m.exec(text(input.prompt))?.[1] ?? /\bCUL-\d+\b/.exec(first)?.[0];
+  const slug = (Array.isArray(input.tags) ? input.tags : []).map((t) => /^dispatch:(.+)$/.exec(text(t))?.[1]).find(Boolean);
+  return { ...(slug ? { slug } : {}), ...(branch ? { branch } : {}), ...(row ? { row } : {}), ...(issue ? { issue } : {}) };
+}
+
 export function parseRecord(lines: Iterable<string>): SessionRecord {
-  const rec: SessionRecord = { events: new Map(), missing: new Set(), listed: new Map(), turns: [], meters: [] };
-  const calls = new Map<string, { session?: string; event?: string; users: boolean }>();
+  const rec: SessionRecord = { whole: false, events: new Map(), missing: new Set(), listed: new Map(), turns: [], created: [], meters: [] };
+  const calls = new Map<string, { session?: string; event?: string; before?: string; limit?: number; users: boolean; create?: Record<string, unknown> }>();
+  let begun = false;
+  let last = -1;
   // A restarted machine is handed its last message again, and writes it a second time. The
   // first copy is where it was typed; the second would sit after offers it never answered.
   const heard = new Set<string>();
   const turn = (t: Turn) => {
     if (heard.has(t.uuid)) return;
     heard.add(t.uuid);
-    rec.turns.push(t);
+    // The order is the record's; a time that disagrees with it moves up to the next millisecond.
+    const at = new Date(t.at).getTime();
+    last = at > last ? at : last + 1;
+    rec.turns.push(last === at ? t : { ...t, at: new Date(last).toISOString(), ...(at ? { stamp: t.at } : {}) });
   };
   for (const raw of lines) {
     // Most of a record is tool output. Only the lines this module reads are parsed.
     const reply = raw.includes('"tool_result"');
-    if (reply ? !raw.includes('ccr') && !raw.includes(' not found') : !/"type":"(assistant|user|attachment|system)"/.test(raw)) continue;
+    if (reply ? !raw.includes('ccr') && !raw.includes(' not found') && !raw.includes('exceeds maximum allowed') : !/"type":"(assistant|user|attachment|system)"/.test(raw)) continue;
     let l: Line;
     try {
       l = JSON.parse(raw) as Line;
@@ -131,6 +175,13 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
     }
     if (l.isSidechain) continue;
     const at = l.timestamp ?? '';
+    if (at) rec.from ??= at;
+    // A session's first line has no parent. One that starts in the middle names a parent that is
+    // not here, or is the mark of a shortening.
+    if (!begun && l.parentUuid !== undefined) {
+      begun = true;
+      rec.whole = l.parentUuid === null && l.subtype !== 'compact_boundary';
+    }
     if (l.type === 'system' && l.subtype === 'compact_boundary') {
       if (typeof l.compactMetadata?.postTokens === 'number') rec.tokens = l.compactMetadata.postTokens;
       continue;
@@ -144,7 +195,7 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
       for (const b of (Array.isArray(l.message?.content) ? l.message!.content : []) as Block[]) {
         if (b.type !== 'tool_use' || !b.id || !READS.test(b.name ?? '')) continue;
         const kinds = b.input?.kinds;
-        calls.set(b.id, { session: b.input?.session_id as string | undefined, event: b.input?.event_uuid as string | undefined, users: !Array.isArray(kinds) || kinds.includes('user') });
+        calls.set(b.id, { ...(b.name!.endsWith('create_session') ? { create: b.input ?? {} } : {}), session: b.input?.session_id as string | undefined, event: b.input?.event_uuid as string | undefined, before: b.input?.before_id as string | undefined, limit: b.input?.limit as number | undefined, users: !Array.isArray(kinds) || kinds.includes('user') });
       }
       const text = textOf(((Array.isArray(l.message?.content) ? l.message!.content : []) as Block[]).filter((b) => b.type === 'text'));
       if (text.trim() && l.uuid) turn({ uuid: l.uuid, at, who: 'session', text });
@@ -170,9 +221,16 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
     }
     for (const r of results) {
       const call = calls.get(r.tool_use_id ?? '');
+      const page = answer(r.content);
+      if (call?.create && page?.id) rec.created.push({ session: page.id, at: utc(page.created_at) ?? at, ...createdFrom(call.create) });
       if (!call?.session) continue;
-      if (!call.event && call.users) rec.listed.set(call.session, at);
-      const data = answer(r.content)?.data;
+      const data = page?.data;
+      if (!call.event && call.users) {
+        // A page asked for with `before_id` carries the list on; any other starts it again.
+        const prior = call.before ? rec.listed.get(call.session) : undefined;
+        const oldest = [...(prior?.from ? [prior.from] : []), ...((data ?? []) as RawEvent[]).map((e) => e.created_at ?? '').filter(Boolean)].sort((x, y) => new Date(x).getTime() - new Date(y).getTime())[0];
+        rec.listed.set(call.session, { at: prior?.at ?? at, ...(oldest ? { from: oldest } : {}), ...(data ? (page!.has_more && page!.first_id ? { next: page!.first_id } : {}) : { unread: call.limit ?? 20, ...(call.before ? { next: call.before } : {}) }) });
+      }
       if (!data) {
         if (call.event && /(?:event|session) not found/i.test(textOf(r.content))) rec.missing.add(eventKey(call.session, call.event));
         continue;

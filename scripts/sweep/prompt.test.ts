@@ -98,7 +98,7 @@ describe('a rendered prompt', () => {
   // Mutation proof: scripts/kept/mutants.ts.
   it('a routine row posts its plan and builds; a plan-gated one still waits', () => {
     const routine = norm(render(pick()));
-    expect(routine).toContain('Post a short plan (files touched + approach) on CUL-1917 and in this session. A fork in it');
+    expect(routine).toContain('Post a short plan (**Files.** as bare paths alone, **Reviews.** by agent name, the approach) on CUL-1917 and in this session. A fork in it');
     expect(routine).not.toContain("wait for the PM's go");
     expect(norm(render(pick({ kind: 'plan', size: 'L' })))).toContain("then wait for the PM's go, typed in this session");
   });

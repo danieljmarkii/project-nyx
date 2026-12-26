@@ -12,15 +12,20 @@
 # clears nothing on a never-list surface.
 #
 # REPORTS, NEVER BLOCKS, on layout-captures.yml's terms: its own workflow so it can never
-# join the `main` ruleset's required checks by accident (those are named in ci.yml), and its
-# path filter scopes it to the PRs that can change what launches. It is not
+# join the `main` ruleset's required checks by accident (those are named in ci.yml). It is not
 # `continue-on-error`: a build that fails or an app that dies on launch shows red, because a
 # green over a broken harness would read as "it launches". Red here holds no merge.
 #
 # ONE EXCEPTION, and only for the build (CUL-3367): nothing else compiles native iPhone code,
 # so a PR that changes it waits for the `Build for the simulator (cold)` step, or for the
-# cached app to be reused. scripts/steward/checks.ts reads those two step names and this
-# job's name; guards/ciShape.test.ts holds all three.
+# cached app to be reused. scripts/steward/checks.ts reads those two step names, this job's
+# name and the native paths below; guards/ciShape.test.ts holds them together.
+#
+# WHEN IT RUNS (CUL-3367): on `main` after a merge that can change what launches, and on a PR
+# only for native code or this harness. On every PR it cost a merge about 40 minutes whatever
+# the gate said, since GitHub tells a session its checks are done only when all of them are;
+# and nothing it built was ever used twice, because a saved app reaches other branches only
+# from `main`. A red run on `main` is read by /dispatch, which names it to the PM.
 #
 # The image. The app pins Xcode 27.1 (eas.json's `macos-tahoe-26.6-xcode-27.1`), which only
 # GitHub's `xcode-27` image carries (a preview label; macos-26 tops out at Xcode 26.x). A
@@ -40,9 +45,7 @@ name: Simulator smoke
 on:
   pull_request:
     paths:
-      - 'app/**'
-      - 'components/**'
-      # Native config: anything the fingerprint reads that a PR can change.
+      # Native code and config (checks.ts NATIVE): nothing else compiles it.
       - 'app.json'
       - 'eas.json'
       - 'package.json'
@@ -52,17 +55,35 @@ on:
       - 'widgets/**'
       - 'patches/**'
       - 'assets/**'
+      # The harness, so a change to it proves itself on its own run.
+      - '.maestro/**'
+      - 'scripts/sim/**'
+      - '.github/workflows/sim-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'app.json'
+      - 'eas.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'modules/**'
+      - 'plugins/**'
+      - 'widgets/**'
+      - 'patches/**'
+      - 'assets/**'
+      - '.maestro/**'
+      - 'scripts/sim/**'
+      - '.github/workflows/sim-smoke.yml'
       # The flow reads Home, so what Home reads can break it too.
+      - 'app/**'
+      - 'components/**'
       - 'lib/**'
       - 'store/**'
       - 'hooks/**'
       - 'constants/**'
-      - '.maestro/**'
-      - 'scripts/sim/**'
       - 'scripts/fixture/**'
       - 'scripts/demo/**'
       - 'scripts/web-capture/fixtureRest.ts'
-      - '.github/workflows/sim-smoke.yml'
   workflow_dispatch:
     inputs:
       runner:
@@ -72,9 +93,10 @@ on:
         description: 'Xcode version to select (falls back to the newest installed, with a warning)'
         default: '27.1'
 
+# On `main` a run always finishes, and of the merges that land meanwhile the newest runs next.
 concurrency:
   group: sim-smoke-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -152,12 +174,14 @@ jobs:
           echo "Fingerprint $hash"
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
 
+      # The fingerprint leaves out Swift that a config plugin copies in (the share extension's),
+      # so those three folders are in the key beside it (CUL-3367).
       - name: Restore the built app
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.0.0
         with:
           path: ${{ runner.temp }}/sim/cached
-          key: sim-app-signed-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ steps.fp.outputs.hash }}
+          key: sim-app-signed-${{ runner.os }}-${{ runner.arch }}-xcode${{ steps.xcode.outputs.version }}-${{ steps.fp.outputs.hash }}-${{ hashFiles('modules/**', 'plugins/**', 'widgets/**') }}
 
       # One iPhone on the newest iOS runtime the selected Xcode carries. Picked before the
       # build so xcodebuild builds the simulator's own architecture only.

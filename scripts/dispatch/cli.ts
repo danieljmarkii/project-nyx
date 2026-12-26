@@ -1,32 +1,41 @@
 // /dispatch's deterministic half, run by the dispatcher (CUL-1615). The I/O shell: it
 // reads ONE facts file the dispatcher wrote from its tool reads (Linear, GitHub, the
 // sessions, the routines, `date -u`) and this session's own record (record.ts), runs the pure
-// modules beside it, and prints. It makes no network call and writes nothing, so every run is
-// a zero-write dry run; the dispatcher does the writes dispatch.md lists, with the text this
-// prints.
+// modules beside it, and prints. It writes nothing, and its one network call is a fetch of main,
+// for the merges undone there; the dispatcher does the writes dispatch.md lists, with the text
+// this prints.
 //
-//   node --experimental-strip-types scripts/dispatch/cli.ts plan <facts.json> [--board digest|table] [--for-pr [CUL-NNN …]]
+//   node --experimental-strip-types scripts/dispatch/cli.ts plan <facts.json> [--row] [--board digest|table] [--for-pr [CUL-NNN …]]
 //   node --experimental-strip-types scripts/dispatch/cli.ts check-update <update.md> <facts.json>
 //   node --experimental-strip-types scripts/dispatch/cli.ts check-board <board.md> <facts.json>
 //   node --experimental-strip-types scripts/dispatch/cli.ts progress <facts.json> [--for-pr [CUL-NNN …]] [--email <owner>]
 //   node --experimental-strip-types scripts/dispatch/cli.ts readout <facts.json>
 //
 // facts.json: PlanInput (plan.ts) with each project's `description` given inline or as
-// `descriptionFile` (a path) and its `url`, plus optional `updates` (the `**/dispatch run**`
-// and `**/dispatch pause**` bodies, newest first) with `updatesSince` (the oldest one's
-// time), `branches` (remote branch names), `triggers` (list_triggers), `unblock`
-// (U lines), `index` (the ruling index id), `dispatcher` (this session's id), `teach`,
-// `queued`, and for the stalled-child check (CUL-1623) `checkRuns` (PR number → its head's
-// `get_check_runs` list), `headShas` (PR number → head sha), `wakes` (the children's
-// `/dispatch wake` messages this session received) and `notes` (the `/dispatch note`s it sent).
-// CUL-2903: `needsAction` (session → get_session's post_turn_summary.needs_action) and
-// `titles` (session → its title): a child on a permission prompt goes under Needs you.
-// `pmQueue` (every open `Waiting on PM` issue: id, labels, projectStarted; the D4 cap, CUL-2877).
-// `mainRuns` (main's CI runs, raw from GitHub, newest page): a broken main pauses the go.
+// `descriptionFile` (a path) and its `url`, plus `updates` (every `**/dispatch run**` and
+// `**/dispatch pause**` update as `{ body, createdAt }`; this project's launch lines are
+// read from them too) with `updatesSince` (the oldest one's time), `branches` (remote branch
+// names), `triggers` (list_triggers), `unblock` (U lines), `index` (the ruling index id),
+// `teach`, `mainRuns` (main's workflow runs, raw), and for the stalled-child check
+// (CUL-1623) `checkRuns` (PR number → its head's `get_check_runs` list), `headShas` (PR
+// number → head sha), `wakes` (the children's `/dispatch wake` messages this session
+// received) and `notes` (the `/dispatch note`s it sent). CUL-2903: `needsAction` (session →
+// get_session's post_turn_summary.needs_action) and `titles` (session → its title): a child on a
+// permission prompt goes under Needs you. facts.ts checks every one of these, and nothing starts
+// over one it cannot read. `sessions` also holds the session the newest update names as the
+// dispatcher, and every launched child.
 //
-// The one go (CUL-3367 R6, go.ts) is never a fact. This reads it from the session's own
-// record and the newest update's `Go:` line, prints the `get_event` reads that prove it, and
-// lists what it starts. The session's size and the weekly meters come from the record too.
+// What the PM typed is never a fact (CUL-3367 R6, go.ts): this reads it from the session's own
+// record and the updates' closing lines, prints the `get_event` reads that prove the go, and
+// lists what starts. The session's size and the weekly meters come from the record too.
+// `heard` is the one thing the dispatcher adds: what a message meant that is in no form the
+// script reads, in the forms words.ts lists (`{ "<the message's id>": "skip 07" }`), or what was
+// typed where the script cannot see (`{ "<the session's id>": "nothing" }`). `picked`: the rows
+// the PM named, only where the record itself was not read.
+// The time is this machine's: facts older than half an hour start nothing, since a pause, a
+// merge or another session's launch may have landed since. `DISPATCH_CLOCK` sets it for the
+// tests, which fetch nothing.
+// `--row` is the run that launches one issue with no row: the kickoff and its offer stay out.
 //
 // The sort and the alarms (CUL-1872; dispatch.md § The sort, step 1): `findings` (every
 // candidate step 1's three reads returned: `Candidate` in sort.ts, with the dispatcher's
@@ -44,143 +53,203 @@
 // passed too, so the class count sees what was filed) and `classBrief` (a class-stop brief is
 // posted on it); `classRulings` (surface → the time of the PM's newest `**Class ruled**`).
 //
-// The kickoff (preflight.ts) is part of `plan` for a project with no go: `ruled` (an After
-// ruling's key → the PM's words, from each `**Ruled before kickoff**` comment) feeds it.
-// `run` (preflight.ts RunFacts) feeds readout.
+// The kickoff (preflight.ts) is part of `plan` for a project with no go. `run` (preflight.ts
+// RunFacts) feeds readout.
 //
 // `--for-pr [CUL-NNN …]` breaks every issue id but the ones listed, so the output can be
 // pasted into a PR body without its merge closing them (status.ts, prSafe).
 
 import * as fs from 'node:fs';
 
-import { renderBoard, validateBoard, type BoardShape } from './board.ts';
-import { goState, isDaytime, notLanded, parseGoLine, pausesOf, type GoState, type MainRun, type ProjectRef } from './go.ts';
-import { planDispatch, type Plan, type PlanInput, type ProjectInput } from './plan.ts';
-import { aliasOf, parsePage } from './page.ts';
-import { kickoff, readout, renderKickoff, type RunFacts } from './preflight.ts';
-import { cyclesFrom, holdsFromPlan, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
-import { allowlistKeysFromCode } from './codeFacts.ts';
-import { LIVE_HARM } from './sort.ts';
+import { asksFor, renderBoard, validateBoard, type BoardGo, type BoardShape } from './board.ts';
+import { allowlistKeysFromCode, rollbacksOnMain } from './codeFacts.ts';
+import { checkFacts, createdHere, everyLaunch, nameKey, rowOf, type Checked, type Facts } from './facts.ts';
 import { findingsLine, heldRows, unreadSurfaces } from './findingsCap.ts';
+import { goState, isFresh, isPaused, morningOf, notLanded, pausesOf, startsNow, type GoState, type Pauses } from './go.ts';
+import type { ProjectRef } from './offer.ts';
+import { aliasOf, parsePage, slugOf } from './page.ts';
 import { findPrompts, promptLine, unread } from './permission.ts';
-import { ownSession, readOwnRecord, type SessionRecord } from './record.ts';
-import { CI_WAIT_CHECK_IN_MIN, checksOf, findStalls, type CheckRun, type Note } from './stall.ts';
-import { checkInFrom, closingLine, closingLines, handoffLines, memoryCheck, pausePosted, prSafe, runUpdates, validateStatusUpdate, type Closing, type Trigger } from './status.ts';
+import { launchesOf, planDispatch, type Plan, type PlanInput, type ProjectInput } from './plan.ts';
+import { kickoff, readout, renderKickoff, whyNoOffer, type Kickoff } from './preflight.ts';
+import { cyclesFrom, holdsFromPlan, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
+import { ownSession, readOwnRecord, utc, type SessionRecord } from './record.ts';
+import { LIVE_HARM } from './sort.ts';
+import { CI_WAIT_CHECK_IN_MIN, checksOf, findStalls } from './stall.ts';
+import { checkInFrom, closingLine, closingLines, due, handoffLines, memoryCheck, parseLaunchLines, prSafe, runPosts, validateStatusUpdate, type Closing, type Post } from './status.ts';
 import { PUBLIC_BUILD_SHIPPED } from '../steward/selfMerge.ts';
+import { PROJECT as LOOSE_ENDS } from '../sweep/prompt.ts';
 
-type Facts = Omit<PlanInput, 'project' | 'others' | 'go'> & {
-  project: ProjectInput & { descriptionFile?: string };
-  others?: (ProjectInput & { descriptionFile?: string })[];
-  updates?: string[];
-  updatesSince?: string; // the oldest update's time (default: 14 days back)
-  branches?: string[];
-  triggers?: Trigger[];
-  unblock?: string[];
-  index?: string;
-  dispatcher?: string;
-  teach?: string;
-  queued?: string[];
-  checkRuns?: Record<string, CheckRun[]>;
-  headShas?: Record<string, string>;
-  notes?: Note[];
-  needsAction?: Record<string, string | null>;
-  titles?: Record<string, string>;
-  mainRuns?: MainRun[] | { workflow_runs: MainRun[] };
-  ruled?: Record<string, string>;
-  run?: RunFacts;
-};
+// What `load` adds to the facts: this session's record, the machine's clock, and where the
+// project stands by every word the PM typed (go.ts).
+type Loaded = Omit<Checked, 'project' | 'others'> &
+  Pick<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'out' | 'rollbacks' | 'allowlistKeys'> & {
+    clock: string;
+    ref: ProjectRef;
+    slugs: string[];
+    self?: string;
+    record?: SessionRecord;
+    runs: Post[];
+    state: GoState;
+    unread: string[]; // facts nobody can read: nothing starts over one
+    said: string[]; // facts nobody gave, which hold nothing
+  };
 
-// What `load` adds to the facts file: the go as go.ts read it, and this session's record.
-type Loaded = Omit<Facts, 'mainRuns'> & Pick<PlanInput, 'go'> & { mainRuns?: MainRun[]; ref: ProjectRef; state: GoState; carried?: string; pausedAt?: string; record?: SessionRecord };
+const ms = (iso?: string) => new Date(iso ?? NaN).getTime();
 
 function fail(msg: string): never {
   console.error(msg);
   process.exit(2);
 }
 
-function load(file: string): Loaded {
-  const f = { ...(JSON.parse(fs.readFileSync(file, 'utf8')) as Facts), allowlistKeys: allowlistKeysFromCode() ?? fail('could not read ALLOWLIST_FLAG_KEYS and ENGINE_KEYS from the code') };
-  const desc = (p: ProjectInput & { descriptionFile?: string }) => ({
+// `fetch`: `plan` and `progress` ask main which merges were undone; the checks that follow in
+// the same turn read what that fetch brought.
+function load(file: string, fetch = false): Loaded {
+  const given = JSON.parse(fs.readFileSync(file, 'utf8')) as Facts;
+  const page = (p: ProjectInput & { descriptionFile?: string }): ProjectInput => ({
     ...p,
     description: p.description ?? (p.descriptionFile ? fs.readFileSync(p.descriptionFile, 'utf8') : fail(`no description for ${p.name}`)),
   });
-  const project = desc(f.project);
-  const ref: ProjectRef = { name: project.name, alias: aliasOf(project.name, parsePage(project.description)), url: project.url };
+  const project = page(given.project);
+  const others = (given.others ?? []).map(page);
+  const mine = parsePage(project.description);
+  const ref: ProjectRef = { name: project.name, alias: aliasOf(project.name, mine), url: project.url };
+  const named = others.map((p) => ({ name: p.name, alias: aliasOf(p.name, parsePage(p.description)) }));
+  const names = new Map([...named, ref].flatMap((p) => [[nameKey(p.name), p.alias], [nameKey(p.alias), p.alias]] as [string, string][]));
+  const slugs = [...new Set([slugOf(ref.alias), slugOf(project.name)])];
+  const rows = mine.rows.filter((r) => r.id);
+
+  const testing = !!process.env.DISPATCH_CLOCK;
+  const clock = process.env.DISPATCH_CLOCK ?? new Date().toISOString();
   const record = readOwnRecord(process.env);
-  // The newest update that names a go: one posted before its reads were made may say none.
-  const carried = runUpdates(f.updates ?? []).map((u) => closingLine(u, 'Go')).find((l) => parseGoLine(l));
-  const state = goState({ project: ref, now: f.now, self: ownSession(process.env), record, carried, publicBuild: PUBLIC_BUILD_SHIPPED });
-  const pauses = [state.kind === 'live' ? state.pausedAt : undefined, pausePosted(f.updates ?? [], f.now)].filter((x): x is string => !!x);
-  const pausedAt = pauses.sort((x, y) => new Date(y).getTime() - new Date(x).getTime())[0];
-  // `go` is set here and nowhere else: a `go` in the facts file is dropped.
-  const mainRuns = Array.isArray(f.mainRuns) ? f.mainRuns : f.mainRuns?.workflow_runs;
-  return { ...f, project, others: (f.others ?? []).map(desc), mainRuns, ref, record, carried, state, pausedAt, go: state.kind === 'live' ? state.go : undefined };
+  const { facts, unread, said } = checkFacts(given, clock);
+  const self = ownSession(process.env) ?? facts.dispatcher;
+  const runs = runPosts(facts.posts);
+  const all = everyLaunch({ given: facts.launches, posts: runs, created: record?.created ?? [], project: { ...ref, slugs }, names, issues: rows.flatMap((r) => r.issues) });
+  const rollbacks = rollbacksOnMain({ fetch: fetch && !testing });
+  if (!rollbacks) unread.push('which merges were undone on main (`git fetch origin main` failed here, or scripts/steward/rollbacks.json is not on it)');
+
+  const launchedAt = (name: string) => {
+    const row = rows.find((r) => r.id === name);
+    const own = row ? launchesOf(all.launches, ref.alias, row, mine) : all.launches.filter((l) => l.issue === name);
+    return own.map((l) => l.at).sort((a, b) => ms(b) - ms(a))[0];
+  };
+  const onPath = (id: string) => id.split(' + ').some((part) => mine.doneMeans?.includes(part));
+  const state = goState({
+    project: ref, rows: rows.map((r) => ({ id: r.id, issues: r.issues, offPath: !onPath(r.id) })), now: clock, self, record, posts: facts.posts, sessions: facts.sessions, launchedAt,
+    known: { others: named.flatMap((p) => [p.name, p.alias]), sweep: nameKey(project.name) === nameKey(LOOSE_ENDS) },
+    heard: facts.heard, picked: facts.picked, publicBuild: PUBLIC_BUILD_SHIPPED,
+  });
+  return {
+    ...facts, project, others, ref, slugs, clock, record, self, runs, state, said, rollbacks,
+    allowlistKeys: allowlistKeysFromCode() ?? fail('could not read ALLOWLIST_FLAG_KEYS and ENGINE_KEYS from the code'),
+    launches: all.launches,
+    unread: [...unread, ...all.unread],
+    // Set here and nowhere else: a `go`, a pick or a row taken out in the facts file is dropped.
+    go: state.kind === 'live' ? state.go : undefined,
+    out: [...state.outs.keys()],
+    picks: Object.fromEntries([...state.picks].filter(([name]) => rows.some((r) => r.id === name)).map(([name, at]) => [name, { at, fresh: isFresh(at, clock) }])),
+  };
 }
 
 function closingOf(f: Loaded, p: Plan): Closing {
-  const merged = new Set(p.verdicts.filter((v) => v.state.kind === 'merged').map((v) => v.row));
+  const s = f.state;
+  // In a session the project has left, what is not about the PM's words is the newest update's.
+  // So is what the facts leave out: a line nobody filled in is not a line that says none.
+  const theirs = (key: string) => closingLine(f.runs[0]?.body ?? '', key);
+  const mine = s.owner.mine;
+  const later = (at?: string) => (ms(at) > ms(f.clock) ? at : undefined);
+  const standing = (xs: Map<string, string>) => [...xs].filter(([name]) => p.verdicts.find((v) => v.row === name)?.state.kind !== 'merged').map(([name, at]) => ({ name, at }));
   return {
-    dispatcher: f.dispatcher ?? ownSession(process.env) ?? '<this session>',
-    teach: f.teach,
-    checkIn: checkInFrom(f.triggers ?? [], p.alias, f.now),
-    // A pointer whose reads are not made yet is carried on, never dropped.
-    go: f.go ?? (f.state.kind === 'unread' ? parseGoLine(f.carried) : undefined),
-    queued: (f.queued ?? []).filter((r) => !merged.has(r)),
+    dispatcher: s.owner.mine ? f.self ?? '<this session>' : s.owner.session ?? '<this session>',
+    teach: rowOf(mine && f.teach !== undefined ? f.teach : theirs('Teach')),
+    checkIn: mine && f.triggers ? checkInFrom(f.triggers, p.alias, f.clock) : later(utc(theirs('Check-in'))),
+    go: s.pointer,
+    pausedAt: isPaused(s) ? s.pausedAt : undefined,
+    out: standing(s.outs),
+    queued: standing(s.picks),
+    readTo: s.readTo,
   };
 }
 
 const prs = (xs: string[]) => xs.map((r) => `PR-${r}`).join(', ');
 
 // The go, first in the output: what it covers, what stops it, and what starts now.
-function goSection(f: Loaded, p: Plan): string[] {
+function goSection(f: Loaded, p: Plan): { lines: string[]; pauses: Pauses } {
   const s = f.state;
-  if (s.kind === 'ended') return ["One go: ended with the first public build, so every row needs the PM's pick until they say otherwise."];
-  if (s.kind === 'unread' && s.blind) return ["One go: this session's own record was not read, so none can be found or offered here. Every row needs a typed pick; tell the PM."];
-  if (s.kind === 'unread')
-    return [
-      'One go: found, not checked yet. Make these reads, then run plan again; nothing starts under it before that:',
-      ...s.reads.map((r) => ` get_event · session_id ${r.session} · event_uuid ${r.event}`),
-      ...(s.list ? [` list_events · session_id ${s.list} · kinds ["user"] · limit 40 (the platform keeps the message under another id)`] : []),
-    ];
-  if (s.kind === 'none') return [`One go: none${s.why ? ` (${s.why})` : ''}`];
-  const go = s.go;
-  const lines = [`One go: typed ${go.at} in ${go.session}, covering ${go.rows.length} row${go.rows.length === 1 ? '' : 's'}${go.except.length ? `, ${prs(go.except)} left out` : ''}`];
+  const lines: string[] = [];
+  const say = (...xs: string[]) => void lines.push(...xs);
   const pauses = pausesOf({
-    now: f.now, go, plan: p, pausedAt: f.pausedAt, mainRuns: f.mainRuns,
+    now: f.clock, state: s, plan: { ...p, unread: [...f.unread, ...p.unread] }, mainRuns: f.mainRuns,
     launches: f.launches, sessions: f.sessions, prs: f.prs, wakes: f.wakes, needsAction: f.needsAction, titles: f.titles,
     meters: f.record?.meters, metersAt: f.record?.metersAt,
   });
-  for (const x of pauses.stop) lines.push(` Paused: ${x}`);
-  for (const x of pauses.read) lines.push(` Not read, so nothing starts yet: ${x}`);
-  for (const x of [...pauses.note, ...(s.ignored ? [`${s.ignored}. Answer it; the go stands`] : [])]) lines.push(` Note: ${x}`);
-  const night = !isDaytime(f.now);
-  if (!p.launch.length) lines.push('Start now: none');
-  else if (pauses.stop.length || pauses.read.length) lines.push(`Ready under the go, and held by the line${pauses.stop.length + pauses.read.length > 1 ? 's' : ''} above: ${prs(p.launch)}`);
-  else if (night) lines.push(`Ready under the go, held for the night (10 PM to 7 AM): ${prs(p.launch)}. Arm one check-in for 07:30.`);
-  else {
-    lines.push(`Start now, no word needed: ${prs(p.launch)}`);
-    for (const r of p.launch) lines.push(...rowLines(p, r));
+  if (s.kind === 'live')
+    say(`One go: typed ${s.go!.at} in ${s.go!.session}, covering ${s.go!.rows.length} row${s.go!.rows.length === 1 ? '' : 's'}`);
+  else if (s.kind === 'unread')
+    say('One go: found, not checked yet. Make these reads, then run plan again; nothing starts under it before that:', ...s.reads.map((r) => ` ${r}`));
+  else if (s.kind === 'ended') say("One go: ended with the first public build, so every row needs the PM's pick until they say otherwise.");
+  else if (s.kind === 'blind') say("One go: this session's own record was not read, so none can be found or offered here. Every row needs a typed pick; tell the PM.");
+  else say(`One go: none${s.why ? ` (${s.why})` : ''}`);
+  if (s.took.length) say('Taken from what the PM typed (say so to them):', ...s.took.map((x) => ` ${x}`));
+  if (s.open.length) say(`Not settled, so ${s.open.some((x) => pauses.read.includes(x)) ? 'nothing starts, and ' : ''}no offer and no update goes out before it is:`, ...s.open.map((x) => ` ${x}`));
+  if (!s.owner.mine) {
+    const { session, at } = s.owner;
+    lines.unshift(
+      `Moved: ${session ?? 'another session'} runs this project now${at ? ` (its update of ${at})` : ''}. Start nothing here and write no Board. Pass on what woke you. A go or a pause typed here counts: post the update printed below when one is due. "take over" typed here brings the project back.`,
+      ...(s.owner.unread ? [` Not read: ${s.owner.unread}`] : []),
+    );
+    return { lines, pauses };
   }
-  const mine = p.goHeld.filter((h) => h.by === 'dispatch');
-  if (mine.length) lines.push('Covered, and yours to put right before they start (then run plan again):', ...mine.map((h) => ` PR-${h.row} — ${h.why}`));
+  if (pauses.paused) say(` Paused: ${pauses.paused}`);
+  say(...pauses.stop.map((x) => ` Paused: ${x}`), ...pauses.read.filter((x) => !s.open.includes(x)).map((x) => ` Not read, so nothing starts yet: ${x}`), ...pauses.note.map((x) => ` Note: ${x}`), ...s.notes.map((x) => ` Note: ${x}`));
+  if (f.said.length) say(` Not given, and it holds nothing: ${f.said.map((k) => `\`${k}\``).join(', ')}`);
+
+  const starts = startsNow({ launch: p.launch, state: s, pauses, now: f.clock });
+  const named = (xs: string[]) => xs.map((r) => `PR-${r}${s.picks.has(r) ? ' (picked)' : ''}`).join(', ');
+  if (starts.now.length) {
+    say(`Start now, no word needed: ${named(starts.now)}`);
+    for (const r of starts.now) say(...rowLines(p, r));
+  } else if (s.since) say('Start now: none');
+  if (starts.held.length) say(`Ready, and held by the lines above: ${named(starts.held)}`);
+  if (starts.night.length) say(`Ready, held for the night (10 PM to 7 AM): ${named(starts.night)}. Arm one check-in for ${morningOf(p.alias, f.launches.map((l) => l.project))}.`);
+  const waiting = [...s.picks.keys()].filter((r) => !p.launch.includes(r) && !p.goHeld.some((h) => h.row === r));
+  const why = (r: string) => p.verdicts.find((v) => v.row === r);
+  for (const r of waiting) {
+    const v = why(r);
+    if (v?.state.kind === 'none') say(` PR-${r} (picked) waits: ${v.reasons.join('; ') || 'for a free slot'}`);
+    else if (!v) say(` ${r} (picked) has no row here: \`plan --row\`, then step 7b, once a slot is free`);
+  }
+  const held = (by: 'you' | 'dispatch') => p.goHeld.filter((h) => h.by === by).map((h) => ` PR-${h.row} — ${h.why}`);
+  if (held('dispatch').length) say('Covered, and yours to put right before they start (then run plan again):', ...held('dispatch'));
+  if (f.go && held('you').length) say('Covered by no go yet, or needing one more word from the PM ("go <row>"):', ...held('you'));
   const out = p.goHeld.filter((h) => h.by === 'out').map((h) => h.row);
-  if (out.length) lines.push(`Left out of the go: ${prs(out)} ("go ${out[0]}" starts one)`);
-  return lines;
+  if (out.length) say(`Left out: ${prs(out)} ("go ${out[0].split(' + ')[0]}" starts one)`);
+  return { lines, pauses };
+}
+
+// What the PM is asked about the whole project: the kickoff, where there is no go or they paused
+// it, and the asks the Board and the progress update both print.
+function kickoffOf(f: Loaded, p: Plan, pauses: Pauses, adhoc = false): { k?: Kickoff; open: string[]; go: BoardGo } {
+  const s = f.state;
+  const paused = isPaused(s);
+  const open = [...f.unread, ...s.open];
+  const k = !adhoc && f.record && s.owner.mine && (s.kind === 'none' || (s.kind === 'live' && paused))
+    ? kickoff(p, f.ref, { started: p.verdicts.some((v) => v.state.kind === 'merged') || f.launches.some((l) => l.project === p.alias), productionLib: f.productionLib, out: s.outs.keys() })
+    : undefined;
+  return { k, open, go: { live: s.kind === 'live', paused: paused ? s.pausedAt : undefined, stopped: pauses.stop.join('; '), offered: !!k && !whyNoOffer(k, p, open), settling: open.length > 0 || s.kind === 'unread' } };
 }
 
 function rowLines(p: Plan, r: string): string[] {
   const v = p.verdicts.find((x) => x.row === r)!;
   const g = v.gate;
-  const why = p.goHeld.find((h) => h.row === r)?.why;
   return [
     ` PR-${r}  ${v.what}  · ${g.mode.toLowerCase()}`,
-    ...(why ? [`    Needs a word: ${why}.`] : []),
     `    ${v.onPath ? 'on the path' : 'off the path (never recommended, never on a go, never queued)'}. Asks you ≈ ${v.asks.n}: ${v.asks.parts.join(', ') || 'nothing unless it stops'}.`,
     `    ${g.line === 'plan' ? `plan-gated: ${g.planGated.join(', ')}` : 'routine'}${g.kept === 'none' ? ' · kept: none' : ` · kept: ${g.kept}`}${v.flags.length ? ` · ⚠ ${v.flags.join(' · ')}` : ''}`,
   ];
 }
 
-function plan(f: Loaded, shape: BoardShape): string {
+function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
   const p = planDispatch(f);
   const merged = new Map(
     p.verdicts.filter((v) => v.state.kind === 'merged').map((v) => [v.row, (v.state as { pr: number }).pr] as [string, number]),
@@ -188,7 +257,20 @@ function plan(f: Loaded, shape: BoardShape): string {
   const out: string[] = [];
   const say = (s = '') => out.push(s);
   say(`/dispatch · ${p.alias} · facts as of ${f.now} (dry run: nothing is written)`);
-  for (const l of goSection(f, p)) say(l);
+  const { lines, pauses } = goSection(f, p);
+  lines.forEach((l) => say(l));
+  const closing = () => {
+    const c = closingOf(f, p);
+    const changed = due(f.runs[0], c);
+    say();
+    say(`Closing lines for an update (${changed.length ? `one is due now, whatever else this run did: ${changed.join(', ')} changed` : 'none is due for these alone'}):`);
+    for (const l of closingLines(c)) say(`  ${l}`);
+  };
+  if (!f.state.owner.mine) {
+    closing();
+    return out.join('\n');
+  }
+  const { k, open, go } = kickoffOf(f, p, pauses, adhoc);
   say(`Slots: ${p.arithmetic}`);
   say(`       waiting on the PM ${p.subLimits.waitingOnPm} of 3 · writes production ${p.subLimits.writesProduction} of 3 · migrations ${p.subLimits.migrations} of 1`);
   say(`       parked (no slot, files reserved): ${p.parked.map((x) => x.label).join('; ') || 'nothing'}`);
@@ -217,12 +299,17 @@ function plan(f: Loaded, shape: BoardShape): string {
   }
   say();
   say(`Proposed, each needing a pick (rank order): ${prs(p.proposal) || 'none'}`);
-  say(`Recommended (on the path): ${p.recommended.map((r) => `PR-${r}`).join(', ') || (p.page.doneMeans ? 'none' : 'none: the page has no Done means (rows): line (Unblock kind g)')}`);
+  // Where the offer below is the one ask, a second recommendation beside it would compete.
+  if (go.offered) say('Recommended: the offer at the end, and nothing beside it');
+  else say(`Recommended (on the path): ${prs(p.recommended) || (p.page.doneMeans ? 'none' : 'none: the page has no Done means (rows): line (Unblock kind g)')}`);
+  if (p.page.doneMeansUnread) say(`Done means: "${p.page.doneMeansUnread}" names no row this can read, so whatever it means is off the path (Unblock kind g)`);
   if (!p.page.shipBar) say('Ship bar: the page has no Ship bar: line, so hardening has no stated end (Unblock kind g)');
   for (const r of p.proposal) for (const l of rowLines(p, r)) say(l);
   say(`Ready but over the cap${f.go ? ' (one the go covers starts as a slot frees)' : ''}: ${prs(p.overCap) || 'none'}`);
   say('Held:');
   for (const v of p.verdicts.filter((x) => x.row && !x.ready && x.state.kind !== 'merged')) say(` PR-${v.row} — ${v.reasons.join('; ')}`);
+  if (p.doubled.length) say('Two sessions on one row (Needs you: which one goes on; close the other):');
+  for (const d of p.doubled) say(` PR-${d.row} — ${d.sessions.join(' and ')}`);
   if (p.sort) {
     const s = p.sort;
     say();
@@ -236,6 +323,10 @@ function plan(f: Loaded, shape: BoardShape): string {
     for (const w of s.writes) say(` ${w.issue}: ${w.write} — ${w.why}`);
     say('The read, per finding:');
     for (const x of s.sorted.filter((y) => y.finding)) say(` ${x.id} — door ${x.door}${x.park ? ` (${x.park})` : ''}: ${x.why.join('; ')}`);
+  }
+  if (!f.checkRuns) {
+    say();
+    say('Idle children: not read (no `checkRuns` in the facts)');
   }
   // CUL-1623: a child idle on a green, mergeable PR never wakes on its own. Its checks are
   // read here from the raw runs, never judged by hand (one passed run is not a green PR).
@@ -264,7 +355,7 @@ function plan(f: Loaded, shape: BoardShape): string {
       else if (s.heldBy) say(` ${s.row} #${s.pr} — stalled; the note is held: ${s.heldBy}`);
       else if (s.notedAt) say(` ${s.row} #${s.pr} — stalled; this head was noted at ${s.notedAt}, so nothing is sent again`);
       else {
-        say(` ${s.row} #${s.pr} — stalled: send_message to ${s.session}:`);
+        say(` ${s.row} #${s.pr} — stalled: send_message to ${s.session}${f.notes ? '' : ' (no `notes` in the facts: only if none went out for this head)'}:`);
         say(`    ${s.note}`);
       }
     }
@@ -279,25 +370,21 @@ function plan(f: Loaded, shape: BoardShape): string {
     for (const x of prompts) say(` ${promptLine(x)}`);
     if (missing.length) say(` not read for ${missing.join(', ')}: add each to needsAction from get_session`);
   }
-  if (f.updates || f.branches) {
-    const d = memoryCheck({ slugs: [...new Set([p.slug, p.nameSlug])], updates: runUpdates(f.updates ?? []), branches: f.branches ?? [], prs: f.prs, mergedRows: merged, now: f.now, since: f.updatesSince ?? new Date(new Date(f.now).getTime() - 14 * 86_400_000).toISOString() });
-    say();
+  say();
+  if (!f.branches) say('Memory against GitHub: not compared (no `branches` in the facts)');
+  else {
+    const d = memoryCheck({ slugs: f.slugs, updates: f.runs.map((r) => r.body), branches: f.branches, prs: f.prs, mergedRows: merged, now: f.now, since: utc(f.updatesSince) ?? new Date(ms(f.now) - 14 * 86_400_000).toISOString() });
     say(`Memory against GitHub: ${d.length ? '' : 'agrees'}`);
     for (const x of d) say(` - ${x}`);
   }
+  closing();
   say();
-  say('Closing lines for this run\'s status update:');
-  for (const l of closingLines(closingOf(f, p))) say(`  ${l}`);
-  say();
-  const board = renderBoard({ plan: p, now: f.now, shape, unblock: f.unblock, index: f.index });
-  const errs = validateBoard(board, { now: f.now, merged: new Set(merged.keys()), rows: new Set(p.verdicts.map((v) => v.row)) });
+  const board = renderBoard({ plan: p, now: f.now, shape, unblock: f.unblock, index: f.index, go });
+  const errs = validateBoard(board, { now: f.clock, merged: new Set(merged.keys()), rows: new Set(p.verdicts.map((v) => v.row)) });
   say(`Board (${shape}; ${errs.length ? `REFUSED: ${errs.join('; ')}` : 'parses'}):`);
   say(board);
-  // A project with no go, or one the PM paused: the kickoff, ending in the one thing to type.
-  const paused = f.state.kind === 'live' && !!f.pausedAt && new Date(f.pausedAt).getTime() > new Date(f.state.go.at).getTime();
-  if (f.record && (f.state.kind === 'none' || paused)) {
-    const started = p.verdicts.some((v) => v.state.kind === 'merged') || f.launches.some((l) => l.project === p.alias);
-    say(renderKickoff(kickoff(p, f.ref, { ruled: f.ruled, started, productionLib: f.productionLib }), p));
+  if (k) {
+    say(renderKickoff(k, p, open));
     say();
   }
   for (const l of handoffLines(f.record?.tokens, f.project.name, p.alias, closingOf(f, p))) say(l);
@@ -315,7 +402,9 @@ function progress(f: ProgressFacts): { alias: string; text: string } {
   const p = planDispatch(f);
   const own = f.launches.filter((l) => l.project === p.alias);
   const table = p.verdicts.some((v) => v.row);
-  const units = table ? unitsFromPlan(p, f.prs) : unitsFromIssues(f.projectIssues ?? [], own, f.prs, f.queued ?? []);
+  const queued = [...f.state.picks.keys()];
+  const { go } = kickoffOf(f, p, goSection(f, p).pauses);
+  const units = table ? unitsFromPlan(p, f.prs) : unitsFromIssues(f.projectIssues ?? [], own, f.prs, queued);
   const flying = units.filter((u) => u.state === 'running' || u.state === 'open').length;
   const text = renderProgress({
     alias: p.alias,
@@ -326,9 +415,9 @@ function progress(f: ProgressFacts): { alias: string; text: string } {
     wakes: f.wakes,
     cycles: cyclesFrom(own, f.prs),
     repoCycles: cyclesFrom(f.launches, f.prs),
-    next: table ? nextFromPlan(p) : nextFromQueued(f.queued ?? []),
+    next: table ? nextFromPlan(p, !!go.paused) : nextFromQueued(queued),
     holds: table
-      ? holdsFromPlan(p)
+      ? holdsFromPlan(p, asksFor(p, go))
       : (f.projectIssues ?? []).filter((i) => i.labels?.includes('Waiting on PM') && !['completed', 'canceled', 'duplicate'].includes(i.stateType)).map((i) => ({ text: `${i.id} (Waiting on PM)` })),
     index: f.index,
     slots: p.slots + flying,
@@ -344,25 +433,28 @@ const flags = [a, b, ...rest];
 // The digest is the default Board (D4, CUL-1622): the PM reads the digests, not a table.
 const shape: BoardShape = flags.includes('--board') ? (flags[flags.indexOf('--board') + 1] as BoardShape) || 'digest' : 'digest';
 if (cmd === 'plan' && a) {
-  const text = plan(load(a), shape);
+  const text = plan(load(a, true), shape, flags.includes('--row'));
   const keep = flags.includes('--for-pr') ? flags.slice(flags.indexOf('--for-pr') + 1).filter((x) => /^CUL-\d+$/.test(x)) : [];
   console.log(flags.includes('--for-pr') ? prSafe(text, keep) : text);
 } else if (cmd === 'check-update' && a && b) {
   const f = load(b);
   const p = planDispatch(f);
-  const merged = new Set(p.verdicts.filter((v) => v.state.kind === 'merged').map((v) => v.row));
-  const errs = validateStatusUpdate(fs.readFileSync(a, 'utf8'), { now: f.now, mergedRows: merged, go: closingOf(f, p).go });
+  // A session started here since the updates in the facts begin, which none of them lists yet.
+  const listed = new Set(f.runs.flatMap((r) => parseLaunchLines(r.body)).map((l) => l.session));
+  const oldest = f.runs.at(-1)?.at;
+  const started = (f.record?.created ?? []).filter((c) => createdHere(c, f.slugs) && !listed.has(c.session) && !(ms(c.at) < ms(oldest)));
+  const errs = validateStatusUpdate(fs.readFileSync(a, 'utf8'), { now: f.clock, closing: closingOf(f, p), open: f.state.open, started, made: f.record?.created.map((c) => c.session) });
   console.log(errs.length ? `REFUSED:\n${errs.map((e) => ` - ${e}`).join('\n')}` : 'OK');
   process.exit(errs.length ? 1 : 0);
 } else if (cmd === 'check-board' && a && b) {
   const f = load(b);
   const p = planDispatch(f);
   const merged = new Set(p.verdicts.filter((v) => v.state.kind === 'merged').map((v) => v.row));
-  const errs = validateBoard(fs.readFileSync(a, 'utf8'), { now: f.now, merged, rows: new Set(p.verdicts.map((v) => v.row)) });
+  const errs = validateBoard(fs.readFileSync(a, 'utf8'), { now: f.clock, merged, rows: new Set(p.verdicts.map((v) => v.row)) });
   console.log(errs.length ? `REFUSED:\n${errs.map((e) => ` - ${e}`).join('\n')}` : 'OK');
   process.exit(errs.length ? 1 : 0);
 } else if (cmd === 'progress' && a) {
-  const f = load(a) as ProgressFacts;
+  const f = load(a, true) as ProgressFacts;
   const { alias, text } = progress(f);
   if (flags.includes('--email')) console.log(JSON.stringify(progressEmail(text, alias, f.now, flags[flags.indexOf('--email') + 1]), null, 2));
   else {
@@ -373,5 +465,5 @@ if (cmd === 'plan' && a) {
   const f = load(a);
   console.log(readout(planDispatch(f), f.run ?? fail('readout needs `run` in the facts file')));
 } else {
-  fail('usage: cli.ts plan <facts.json> [--board digest|table] [--for-pr] | check-update <update.md> <facts.json> | check-board <board.md> <facts.json> | progress <facts.json> [--for-pr] [--email <owner>] | readout <facts.json>');
+  fail('usage: cli.ts plan <facts.json> [--row] [--board digest|table] [--for-pr] | check-update <update.md> <facts.json> | check-board <board.md> <facts.json> | progress <facts.json> [--for-pr] [--email <owner>] | readout <facts.json>');
 }

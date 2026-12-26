@@ -1,15 +1,17 @@
+#!/usr/bin/env -S node --experimental-strip-types --no-warnings
 // What still holds one PR's head commit (CUL-3367, R1). The shell around checks.ts: it reads
 // GitHub with `gh api`, prints the verdict and writes nothing. A session runs it on each wake
 // while it waits for CI, and once more immediately before the merge.
 //
-//   node --experimental-strip-types --no-warnings scripts/steward/checks-cli.ts <pr> [--repo <owner/name>]
+//   scripts/steward/checks-cli.ts <pr> [--repo <owner/name>]
 //
-// First line: `checks: READY | WAITING | FAILED | NO MACHINE at <sha>`; the reasons follow.
+// First line: `checks: READY | WAITING | FAILED | NO MACHINE at <sha> · <repo>#<pr>`; the reasons follow.
+// `--repo` for the website's PR, which has no named check and no native code.
 // Exit 0 for READY, 1 for the rest, 3 when GitHub could not be read, which is never a pass.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 
-import { type CheckRun, nativeFiles, renderVerdict, SIM_CHECK, type Step, verdict } from './checks.ts';
+import { type CheckRun, isWebsite, nativeFiles, renderVerdict, requiredFor, SIM_CHECK, type Step, verdict } from './checks.ts';
 import { readPull } from './pull.ts';
 
 function fail(msg: string): never {
@@ -62,13 +64,14 @@ const sha = pull.head.sha;
 type Run = CheckRun & { id: number };
 type Job = { run_id: number; run_attempt?: number; steps?: Step[] };
 const runs = pages<Run>(`repos/${repo}/commits/${sha}/check-runs`, (p) => (p as { check_runs?: Run[] }).check_runs);
-const files = pages<{ filename: string }>(`repos/${repo}/pulls/${pr}/files`, (p) => p as { filename: string }[]).map((f) => f.filename);
+const files = isWebsite(repo) ? [] : pages<{ filename: string }>(`repos/${repo}/pulls/${pr}/files`, (p) => p as { filename: string }[]).map((f) => f.filename);
 
 // The simulator job is read only when something needs it: a native change.
 const simRun = nativeFiles(files).length ? runs.find((r) => r.name === SIM_CHECK) : undefined;
 const job = simRun && read<Job>(`repos/${repo}/actions/jobs/${simRun.id}`);
 
 const head = { sha, runs, files, sim: job && { runId: job.run_id, attempt: job.run_attempt ?? 1, steps: job.steps ?? [] } };
-const v = verdict(head);
-for (const line of renderVerdict(head, v)) console.log(line.replace('{owner}/{repo}', repo));
+const v = verdict(head, requiredFor(repo));
+// The first line names the PR it read: run without `--repo`, a website PR's number is some app PR's.
+renderVerdict(head, v).forEach((line, i) => console.log(i ? line.replace('{owner}/{repo}', repo) : `${line} · ${repo}#${pr}`));
 process.exit(v.state === 'READY' ? 0 : 1);

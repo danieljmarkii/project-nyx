@@ -4,10 +4,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import type { Go } from './go.ts';
+import { pausesOf, type Go } from './go.ts';
 import { parsePage } from './page.ts';
 import * as F from './fixtures/facts-2026-10-05.ts';
-import { PARKED_UNTIL_TRACK, gateOf, pathsIn, planDispatch, planVerdict, queueCount, type PlanInput, type QueueItem } from './plan.ts';
+import { PARKED_UNTIL_TRACK, gateOf, pathsIn, planDispatch, planVerdict, queueCount, type IssueFact, type Launch, type Plan, type PlanInput, type PrFact, type QueueItem } from './plan.ts';
 import { WAITING_ON_PM } from './sort.ts';
 
 const AT_2110 = '2026-10-05T21:10:19Z';
@@ -302,27 +302,35 @@ it('a first dispatch has one slot, whatever the arithmetic', () => {
 describe('the rows the go starts', () => {
   const NOTE = 'Done when: it prints. Verify with: the suite.';
   const row = (id: string, after = '—', issue = `CUL-${Number(id.slice(0, 2))}`) => `| ${id} | ${issue} | Row ${id} | ${after} | A |`;
-  const page = (rows: string[], notes: Record<string, string> = {}, extra = '') => ({
+  const idOf = (line: string) => line.slice(2, 5).replace(' ', '');
+  const page = (rows: string[], notes: Record<string, string> = {}, extra = '', done = rows.map(idOf).filter((id) => id !== '09').join(', ')) => ({
     name: 'Tiny: a test page',
     description: [
       '| PR | Issue(s) | What it is | After | Lane |',
       '| -- | -- | -- | -- | -- |',
       ...rows,
       '',
-      ...rows.map((r) => r.slice(2, 5).replace(' ', '')).flatMap((id) => [`**PR-${id}:** \`scripts/x${id}.ts\`. ${notes[id] ?? NOTE}`, '']),
+      ...rows.map(idOf).flatMap((id) => [`**PR-${id}:** \`scripts/x${id}.ts\`. ${notes[id] ?? NOTE}`, '']),
       extra,
-      `Done means (rows): ${rows.map((r) => r.slice(2, 5).replace(' ', '')).filter((id) => id !== '09').join(', ')}`,
+      `Done means (rows): ${done}`,
       '',
     ].join('\n'),
   });
   const SESSION = 'session_01Dispatcher';
   const go = (ids: string[], over: Partial<Go> = {}): Go => ({ session: SESSION, offer: 'o', go: 'g', at: '2026-10-05T20:00:00Z', rows: ids.map((id) => ({ row: id, what: `Row ${id}` })), except: [], ...over });
-  const run = (project: ReturnType<typeof page>, over: Partial<PlanInput> = {}) => {
-    const issues: PlanInput['issues'] = Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`CUL-${i + 1}`, { id: `CUL-${i + 1}`, state: 'Todo', labels: [] }]));
-    return planDispatch({ now: AT_2110, project, prs: [], issues, claims: [], sessions: {}, launches: [], mainMigrations: [], ...over });
-  };
-  const pr = (id: string, state: 'open' | 'merged') => ({ number: 500 + Number(id), title: `Tiny PR-${id}: x`, state, headRef: `claude/tiny-pr${id}-10052000`, createdAt: '2026-10-05T20:10:00Z', lastCommitAt: AT_2110 });
+  // An issue as a whole read brings it back; `issues` is the nine of them, with `changed` in place.
+  const issue = (id: string, over: Partial<IssueFact> = {}): IssueFact => ({ id, state: 'Todo', labels: [], blockedBy: [], ...over });
+  const issues = (...changed: IssueFact[]): PlanInput['issues'] => Object.fromEntries([...Array.from({ length: 9 }, (_, i) => issue(`CUL-${i + 1}`)), ...changed].map((f) => [f.id, f]));
+  const run = (project: ReturnType<typeof page>, over: Partial<PlanInput> = {}) =>
+    planDispatch({ now: AT_2110, project, prs: [], issues: issues(), claims: [], sessions: {}, launches: [], mainMigrations: [], ...over });
+  const pr = (id: string, state: 'open' | 'merged', over: Partial<PrFact> = {}): PrFact => ({ number: 500 + Number(id), title: `Tiny PR-${id}: x`, state, headRef: `claude/tiny-pr${id}-10052000`, createdAt: '2026-10-05T20:10:00Z', lastCommitAt: AT_2110, files: [], ...over });
+  const AT_2030 = '2026-10-05T20:30:00Z';
+  const launched = (id: string, over: Partial<Launch> = {}): Launch => ({ project: 'Tiny', row: id, issue: `CUL-${Number(id)}`, session: 's0', branch: `claude/tiny-pr${id}-10052030`, at: AT_2030, how: 'go', ...over });
+  const of = (p: Plan, id: string) => p.verdicts.find((v) => v.row === id)!;
   const three = page([row('01'), row('02', 'PR-01'), row('03')]);
+  const SHARED = `${NOTE} Hotspot: \`scripts/shared.ts\`.`;
+  const sharing = page([row('01'), row('03')], { '01': SHARED, '03': SHARED });
+  const all = go(['01', '02', '03']);
 
   it('with no go nothing starts by itself, and with one every ready row does', () => {
     expect(run(three)).toMatchObject({ launch: [], proposal: ['01', '03'], goHeld: [] });
@@ -349,9 +357,12 @@ describe('the rows the go starts', () => {
     ['a row that was not on the list', { go: go(['01']) }, 'you', /not on the list your go answered/],
     ['a row the PM left out', { go: go(['01', '03'], { except: ['03'] }) }, 'out', /you left it out/],
     ['a row whose title changed', { go: go(['01', '03'], { rows: [{ row: '01', what: 'Row 01' }, { row: '03', what: 'Something else' }] }) }, 'you', /its title changed/],
-    ['an issue that was not read', { go: go(['01', '03']), issues: { 'CUL-1': { id: 'CUL-1', state: 'Todo' } } }, 'dispatch', /CUL-3 was not read/],
-    ['an issue that is closed', { go: go(['01', '03']), issues: { 'CUL-1': { id: 'CUL-1', state: 'Todo' }, 'CUL-3': { id: 'CUL-3', state: 'Done' } } }, 'dispatch', /CUL-3 is Done/],
-    ['an issue that waits for the PM', { go: go(['01', '03']), issues: { 'CUL-1': { id: 'CUL-1', state: 'Todo' }, 'CUL-3': { id: 'CUL-3', state: 'Todo', labels: [WAITING_ON_PM] } } }, 'you', /CUL-3 waits for your answer/],
+    ['an issue that was not read', { go: go(['01', '03']), issues: { 'CUL-1': issue('CUL-1') } }, 'dispatch', /^CUL-3 was not read$/],
+    // A list of issues brings back neither, and a label or a blocker is what would hold the row.
+    ['an issue whose labels were not read', { go: go(['01', '03']), issues: issues(issue('CUL-3', { labels: undefined })) }, 'dispatch', /^CUL-3's labels and what blocks it were not read \(its `labels` and `blockedBy`, an empty list for none\)$/],
+    ['an issue whose blockers were not read', { go: go(['01', '03']), issues: issues(issue('CUL-3', { blockedBy: undefined })) }, 'dispatch', /^CUL-3's labels and what blocks it were not read/],
+    ['an issue that is closed', { go: go(['01', '03']), issues: issues(issue('CUL-3', { state: 'Done' })) }, 'dispatch', /^CUL-3 is Done and no PR of this row has merged$/],
+    ['an issue that waits for the PM', { go: go(['01', '03']), issues: issues(issue('CUL-3', { labels: [WAITING_ON_PM] })) }, 'you', /^CUL-3 waits for your answer$/],
   ])('%s does not start', (_k, over, by, why) => {
     const p = run(three, over);
     expect(p.launch).toEqual(['01']);
@@ -372,16 +383,24 @@ describe('the rows the go starts', () => {
     const p = run(page([row('01'), row('09')]), { go: go(['01', '09']) });
     expect(p.launch).toEqual(['01']);
     expect(p.goHeld).toEqual([{ row: '09', by: 'you', why: 'it is off the Done means path' }]);
+    expect([p.proposal, p.recommended]).toEqual([['09'], []]);
   });
 
   it('two rows sharing a file never start in the same run', () => {
-    const both = page([row('01'), row('03')], { '01': `${NOTE} Hotspot: \`scripts/shared.ts\`.`, '03': `${NOTE} Hotspot: \`scripts/shared.ts\`.` });
-    const p = run(both, { go: go(['01', '03']) });
+    const p = run(sharing, { go: go(['01', '03']) });
     expect(p.launch).toEqual(['01']);
     expect(p.verdicts.find((v) => v.row === '03')!.reasons).toEqual(['hotspot scripts/shared.ts goes to PR-01, which starts first']);
     // A folder holds what is inside it, either way round.
     const folder = page([row('01'), row('03')], { '01': `${NOTE} Hotspot: \`scripts/shared/\`.`, '03': `${NOTE} Hotspot: \`scripts/shared/a.ts\`.` });
     expect(run(folder, { go: go(['01', '03']) }).launch).toEqual(['01']);
+  });
+
+  it.each([
+    ['the file it names', 'scripts/shared.ts', 'scripts/shared.ts'],
+    ['a file in the folder it names', 'scripts/shared/', 'scripts/shared/a.ts'],
+  ])('nor does a row beside an open pull request that changes %s, whoever opened it', (_k, hotspot, file) => {
+    const p = run(page([row('01'), row('03')], { '03': `${NOTE} Hotspot: \`${hotspot}\`.` }), { go: go(['01', '03']), prs: [pr('08', 'open', { title: 'Something else', headRef: 'claude/x-1', files: [file] })] });
+    expect([p.launch, of(p, '03').reasons]).toEqual([['01'], [`hotspot ${hotspot} is held by #508`]]);
   });
 
   it('nor two rows the page runs one at a time', () => {
@@ -426,10 +445,186 @@ describe('the rows the go starts', () => {
     expect(p.verdicts.find((v) => v.row === '03')!.reasons).toEqual(['migrations: 1 of 1']);
   });
 
+  // The page holds a second note for the row, in a shape no mark opens: its gate would be lost.
+  it('a row with a note line nobody read waits for dispatch', () => {
+    const p = run(page([row('01'), row('03')], {}, 'PR-03: Merge gate: after the cut tag.\n'), { go: go(['01', '03']) });
+    expect(p.launch).toEqual(['01']);
+    expect(p.goHeld).toEqual([{ row: '03', by: 'dispatch', why: 'its build note was not read: the page names the row at "PR-03: Merge gate: after the cut tag.", which is no note marker (write `**PR-03:**` or `**PR-03 · title.**`)' }]);
+  });
+
+  it('a Done means range puts every row in it on the path', () => {
+    const p = run(page([row('01'), row('03'), row('04'), row('05')], {}, '', "01 to 04, then the PM's device pass"), { go: go(['01', '03', '04', '05']) });
+    expect(p.launch).toEqual(['01', '03', '04']);
+    expect(p.goHeld).toEqual([{ row: '05', by: 'you', why: 'it is off the Done means path' }]);
+  });
+
+  // A bare number is the row it names, and what the script cannot see end holds, in words.
+  const landed: Partial<PlanInput> = { prs: [pr('01', 'merged')] };
+  const answered: Partial<PlanInput> = { issues: issues(issue('CUL-7', { state: 'Done' })) };
+  it.each<[string, string, Partial<PlanInput>, string[]]>([
+    ['01', 'not merged', {}, ['after PR-01, not merged']],
+    ['01', 'merged', landed, []],
+    ['PR-01 to PR-03', 'its first row merged', landed, ['could not read After item "PR-01 to PR-03"']],
+    ['PR-01 or PR-03', 'one of them merged', landed, ['could not read After item "PR-01 or PR-03"']],
+    ['#1849', 'nothing read of it', {}, ['could not read After item "#1849"']],
+    ['CUL-7 merged', 'its issue open', {}, ['after CUL-7, not done']],
+    ['CUL-7 merged', 'its issue Done', answered, []],
+    ['CUL-99 merged', 'its issue not read', {}, ['after CUL-99, not done']],
+    // The ` ✓` is the PM's answer on the page: it frees the row in the same read.
+    ['Q-3 ruled (CUL-7)', 'no answer', {}, ['a ruling: "Q-3 ruled (CUL-7)"']],
+    ['Q-3 ruled (CUL-7) ✓', 'its answer on the page', {}, []],
+    ['CUL-7 Q3', 'its issue open', {}, ['a PM action: "CUL-7 Q3"']],
+    ['CUL-7 Q3', 'its issue Done', answered, []],
+  ])('After "%s", %s', (after, _k, facts, reasons) => {
+    const p = run(page([row('01'), row('04', after)]), { go: go(['01', '04']), ...facts });
+    expect(of(p, '04').reasons).toEqual(reasons);
+    expect(p.launch.includes('04')).toBe(!reasons.length);
+  });
+
+  it('two questions on one issue are two asks, and work that is not done asks the PM nothing', () => {
+    const p = run(page([row('01', 'Q-1 ruled (CUL-7)'), row('02', 'Q-2 ruled (CUL-7)'), row('03', 'Q-1 ruled (CUL-7), CUL-8 merged'), row('04', 'CUL-8 merged')]));
+    expect(p.pmHolds).toEqual([
+      { key: 'CUL-7 Q-1', text: 'Q-1 ruled (CUL-7)', rowsHeld: ['01', '03'], freesOutright: ['01'] },
+      { key: 'CUL-7 Q-2', text: 'Q-2 ruled (CUL-7)', rowsHeld: ['02'], freesOutright: ['02'] },
+    ]);
+  });
+
+  // ---- what the page keeps apart ----
+  const apart = (rule: string, notes: Record<string, string> = {}) => page(['01', '02', '03', '04'].map((id) => row(id)), notes, `**Never at the same time:** ${rule}\n`);
+  const four = go(['01', '02', '03', '04']);
+
+  it('a rule on the bold line holds a row beside one that runs, and beside one that starts', () => {
+    const rule = apart('01 and 03, one at a time (both edit the reader).');
+    const together = run(rule, { go: four });
+    expect([together.launch, of(together, '03').reasons]).toEqual([['01', '02', '04'], ['one at a time with PR-01, which starts first']]);
+    const beside = run(rule, { go: four, launches: [launched('01')], sessions: { s0: 'working' } });
+    expect([beside.launch, of(beside, '03').reasons]).toEqual([['02', '04'], ['one at a time with PR-01, which is in flight']]);
+  });
+
+  // Another page's row, however it is known to be under way.
+  const lantern = (note = NOTE) => ({ ...page([row('08', '—', 'CUL-70')], { '08': note }), name: 'Lantern: another page' });
+  const lanternRuns = (over: Partial<Launch> = {}) => launched('08', { project: 'Lantern', issue: 'CUL-70', branch: 'claude/lantern-pr08-10052030', ...over });
+  const days = { createdAt: '2026-09-30T20:00:00Z', lastCommitAt: '2026-10-01T20:00:00Z' };
+  it.each<[string, Partial<PlanInput>]>([
+    ['a session at work', { launches: [lanternRuns()], sessions: { s0: 'working' } }],
+    ['a live claim on a branch whose open PR does not name it', { claims: [{ issue: 'CUL-70', branch: 'claude/x-1', at: AT_2030 }], prs: [pr('09', 'open', { title: 'Something else', headRef: 'claude/x-1' })] }],
+    ['an open PR, days old, that names it', { prs: [pr('09', 'open', { title: 'The lamp row (CUL-70)', headRef: 'claude/x-1', ...days })] }],
+    ['an open PR, days old, of its row', { others: [lantern()], prs: [pr('08', 'open', { title: 'Lantern PR-08: x', headRef: 'claude/lantern-pr08-1', ...days })] }],
+  ])('a rule that names another page\'s issue holds while it has %s', (_k, facts) => {
+    const rule = apart('PR-03 and Lantern PR-08 (CUL-70), one at a time.');
+    expect(run(rule, { go: four }).launch).toEqual(['01', '02', '03', '04']);
+    const p = run(rule, { go: four, ...facts });
+    expect([p.launch, of(p, '03').reasons]).toEqual([['01', '02', '04'], ['one at a time with CUL-70, which is in flight']]);
+  });
+
+  const TWO = "No more than two of this project's rows run at once.";
+  it.each<[string, string, Partial<PlanInput>, string[], string[], string]>([
+    ['the rows that start in one run count', TWO, {}, ['01', '02'], ['03', '04'], 'PR-01, PR-02'],
+    ['so does an open pull request', TWO, { prs: [pr('03', 'open')] }, ['01'], ['02', '04'], 'PR-03, PR-01'],
+    ['and two of those leave no room', TWO, { prs: [pr('03', 'open'), pr('04', 'open')] }, [], ['01', '02'], 'PR-03, PR-04'],
+    ['a rule that names its rows counts those alone', 'No more than two of PR-02, PR-03 and PR-04 at once.', { prs: [pr('01', 'open'), pr('02', 'open')] }, ['03'], ['04'], 'PR-02, PR-03'],
+  ])('at most two at once: %s', (_k, rule, facts, launch, wait, first) => {
+    const p = run(apart(rule), { go: four, ...facts });
+    expect(p.launch).toEqual(launch);
+    for (const id of wait) expect(of(p, id).reasons).toEqual([`no more than 2 of this project's rows at once, and ${first} come first`]);
+  });
+
+  it('a row over that count is no pick either, and is never over it because of itself', () => {
+    // An unfinished note alone leaves a row ready for a typed pick; the page's rule does not.
+    const full = run(apart(TWO, { '01': 'Builds x.' }), { go: four, prs: [pr('03', 'open'), pr('04', 'open')] });
+    expect([full.goHeld, of(full, '01').ready]).toEqual([[], false]);
+    const claimed = run(apart(TWO), { go: four, claims: [{ issue: 'CUL-1', branch: 'claude/x-1', at: AT_2030 }], prs: [pr('03', 'open')] });
+    expect([claimed.launch, of(claimed, '01').reasons]).toEqual([[], [`a live claim on CUL-1 (claude/x-1, ${AT_2030})`]]);
+  });
+
+  it('a rule nobody could read is said beside its row', () => {
+    const p = run(apart('PR-03 and Lantern PR-08, one at a time (**see** [the page](https://x.y/a-b)).'), { go: four });
+    expect([of(p, '01').flags, of(p, '03').flags]).toEqual([[], ['an order rule nobody could read: "PR-03 and Lantern PR-08, one at a time (see the page)"']]);
+  });
+
+  // ---- a fact nobody read (CUL-3367): never "nothing there" ----
+  // What the shell does with the plan: go.ts weighs its unread facts, and any one holds every start.
+  const weigh = (facts: Partial<PlanInput>) => {
+    const plan = run(three, { go: all, ...facts });
+    const { launches = [], sessions = {}, prs = [], wakes = [] } = facts;
+    const { stop, read } = pausesOf({
+      now: AT_2110, go: all, plan, launches, sessions, prs, wakes, updates: [],
+      mainRuns: [{ status: 'completed', conclusion: 'success', created_at: AT_2030 }], needsAction: Object.fromEntries(launches.map((l) => [l.session, null])),
+    });
+    return { read, starts: stop.length || read.length ? [] : plan.launch };
+  };
+  const doing = (who: string) => `what these sessions are doing: ${who} (get_session each, into \`sessions\`; "gone" when there is none)`;
+  const filesOf = (which: string) => `the changed files of ${which} (into each open PR's \`files\`), which other rows must stay out of`;
+
+  it.each<[string, Partial<PlanInput>, string, Partial<PlanInput>, string[]]>([
+    ['what a session is doing', { launches: [launched('01')] }, doing('s0 (Tiny PR-01)'), { sessions: { s0: 'working' } }, ['03']],
+    ['a session filed by its issue', { launches: [launched('CUL-1', { issue: 'CUL-1' })] }, doing('s0 (Tiny CUL-1)'), { sessions: { s0: 'working' } }, ['03']],
+    ["another project's sessions", { launches: [lanternRuns(), lanternRuns({ row: 'CUL-71', issue: 'CUL-71', session: 's1', branch: 'claude/y-1' })] }, doing('s0 (Lantern PR-08), s1 (Lantern CUL-71)'), { sessions: { s0: 'gone', s1: 'gone' } }, ['01', '03']],
+    ["an open pull request's files", { prs: [pr('01', 'open', { files: undefined })] }, filesOf('#501'), { prs: [pr('01', 'open')] }, ['03']],
+    ["another project's files", { prs: [pr('08', 'open', { title: 'Lantern PR-08: x', headRef: 'claude/lantern-pr08-1', files: undefined }), pr('01', 'open', { files: undefined })] }, filesOf('#508, #501'), { prs: [] }, ['01', '03']],
+  ])('%s, not read: it says so and starts nothing', (_k, facts, line, read, then) => {
+    expect(weigh(facts)).toEqual({ read: [line], starts: [] });
+    expect(weigh({ ...facts, ...read })).toEqual({ read: [], starts: then });
+  });
+
+  it('the row of an unread session says which, and is offered to nobody', () => {
+    const p = run(three, { go: all, launches: [launched('01')] });
+    expect(of(p, '01').reasons).toEqual([`started ${AT_2030} in s0, and what that session is doing was not read`]);
+    expect([p.goHeld, p.proposal, of(p, '01').before]).toEqual([[], [], undefined]);
+  });
+
+  it('nobody is sent to read what holds nothing: a session whose PR answers for it, a PR a fortnight old', () => {
+    expect(run(three, { prs: [pr('01', 'merged'), pr('03', 'open')], launches: [launched('01'), launched('03', { session: 's1' })] }).unread).toEqual([]);
+    expect(run(three, { prs: [pr('01', 'open', { files: undefined, createdAt: '2026-09-01T20:00:00Z', lastCommitAt: '2026-09-02T20:00:00Z' })] }).unread).toEqual([]);
+  });
+
+  it('a PR that waits for its gate keeps its slot until its session is known to be idle', () => {
+    const gated = page([row('01'), row('03')], { '01': `${NOTE} Merge gate: after the cut tag.` });
+    const at = (sessions: PlanInput['sessions']) => {
+      const p = run(gated, { prs: [pr('01', 'open')], launches: [launched('01')], sessions });
+      return [p.parked.map((x) => x.label), p.arithmetic, p.unread];
+    };
+    expect(at({})).toEqual([[], '6 − PR-01 (#501) = 5', [doing('s0 (Tiny PR-01)')]]);
+    expect(at({ s0: 'working' })).toEqual([[], '6 − PR-01 (#501) = 5', []]);
+    for (const s0 of ['completed', 'review_ready', 'gone'] as const) expect(at({ s0 })).toEqual([['PR-01 (#501, parked)'], '6 − nothing in flight = 6', []]);
+  });
+
+  it('a row that names a shared file waits while another project runs a row whose page was not read', () => {
+    const shared = page([row('01'), row('03')], { '03': SHARED });
+    const at = (over: Partial<PlanInput> = {}) => run(shared, { go: go(['01', '03']), launches: [lanternRuns()], sessions: { s0: 'working' }, ...over });
+    expect([at().launch, at().goHeld]).toEqual([['01'], [{ row: '03', by: 'dispatch', why: "its files may be held by Lantern PR-08, and that project's page was not read (add it to `others`)" }]]);
+    // Read, the page says whether the files meet; a session that has gone holds none.
+    expect(of(at({ others: [lantern(SHARED)] }), '03').reasons).toEqual(['hotspot scripts/shared.ts is held by Lantern PR-08']);
+    expect(at({ others: [lantern(`${NOTE} Hotspot: \`scripts/other.ts\`.`)] }).launch).toEqual(['01', '03']);
+    expect(at({ sessions: { s0: 'gone' } }).launch).toEqual(['01', '03']);
+  });
+
+  // ---- a merge undone on main ----
+  describe('a merge that was rolled back', () => {
+    const undone = (over: Partial<PlanInput> = {}) => run(three, { go: all, prs: [pr('01', 'merged')], rollbacks: [{ pr: 501, why: 'it broke the build' }], ...over });
+    it("is no merge: what waits on it waits, and its row is the PM's to start again", () => {
+      const p = undone();
+      expect(p.launch).toEqual(['03']);
+      expect(of(p, '02').reasons).toEqual(['after PR-01, not merged']);
+      expect(of(p, '01').flags).toEqual(['#501 was rolled back (it broke the build)']);
+      expect(p.goHeld).toEqual([{ row: '01', by: 'you', why: '#501 was rolled back (it broke the build)' }]);
+      expect(p.proposal).toEqual(['01']);
+      expect(undone({ rollbacks: [{ pr: 501 }] }).goHeld).toEqual([{ row: '01', by: 'you', why: '#501 was rolled back' }]);
+    });
+    it('is behind a newer pull request, open or merged', () => {
+      const again = (state: 'open' | 'merged') => undone({ prs: [pr('01', 'merged'), pr('01', state, { number: 600, createdAt: AT_2030 })] });
+      expect([again('merged').launch, of(again('merged'), '01').flags, again('merged').goHeld]).toEqual([['02', '03'], [], []]);
+      expect([again('open').launch, of(again('open'), '01').reasons, of(again('open'), '01').flags]).toEqual([['03'], ['an open PR: #600'], []]);
+    });
+    it('leaves every other merge standing', () => {
+      expect(undone({ rollbacks: [{ pr: 999 }] }).launch).toEqual(['02', '03']);
+    });
+  });
+
   describe('a row started before', () => {
     const started = (bucket: 'failed' | 'completed', wakes: PlanInput['wakes'] = [], n = 1): Partial<PlanInput> => ({
       go: go(['01', '03']),
-      launches: Array.from({ length: n }, (_, i) => ({ project: 'Tiny', row: '01', issue: 'CUL-1', session: `s${i}`, branch: `claude/tiny-pr01-1005200${i}`, at: `2026-10-05T20:0${i + 1}:00Z`, how: 'go' as const })),
+      launches: Array.from({ length: n }, (_, i) => launched('01', { session: `s${i}`, branch: `claude/tiny-pr01-1005200${i}`, at: `2026-10-05T20:0${i + 1}:00Z` })),
       sessions: Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${i}`, bucket])),
       wakes,
     });
@@ -455,14 +650,44 @@ describe('the rows the go starts', () => {
         expect(p.arithmetic).toBe('6 − PR-01 = 5');
         expect(p.subLimits.waitingOnPm).toBe(1);
         // And the files its note names: the next row that edits them waits.
-        const both = page([row('01'), row('03')], { '01': `${NOTE} Hotspot: \`scripts/shared.ts\`.`, '03': `${NOTE} Hotspot: \`scripts/shared.ts\`.` });
-        const held = run(both, started(bucket as 'failed', [{ session: 's0', kind: 'stopped', at: AT_2110 }]));
+        const held = run(sharing, started(bucket as 'failed', [{ session: 's0', kind: 'stopped', at: AT_2110 }]));
         expect(held.launch).toEqual([]);
         expect(held.verdicts.find((v) => v.row === '03')!.reasons).toEqual(['hotspot scripts/shared.ts is held by PR-01']);
       }
       // Its newest word decides: one that answered since and then ended is not waiting.
       const since = run(three, started('completed', [{ session: 's0', kind: 'stopped', at: '2026-10-05T20:02:00Z' }, { session: 's0', kind: 'done', at: AT_2110 }]));
       expect(since.verdicts.find((v) => v.row === '01')!.state.kind).toBe('none');
+    });
+    // `/dispatch CUL-1` files its launch by the issue, and the row looked never started.
+    it('is known by its own issue too, unless two rows share it', () => {
+      const byIssue = launched('CUL-1', { issue: 'CUL-1' });
+      const p = run(three, { go: all, launches: [byIssue], sessions: { s0: 'working' } });
+      expect([p.launch, of(p, '01').reasons]).toEqual([['03'], [`running since ${AT_2030}`]]);
+      expect(of(run(sharing, { launches: [byIssue], sessions: { s0: 'working' } }), '03').reasons).toEqual(['hotspot scripts/shared.ts is held by PR-01']);
+      const twice = run(three, { go: all, launches: [byIssue, { ...byIssue, session: 's1', branch: 'claude/x-1', at: '2026-10-05T20:40:00Z' }], sessions: { s0: 'failed', s1: 'failed' }, wakes: [] });
+      expect(twice.goHeld).toEqual([{ row: '01', by: 'you', why: 'its session crashed 2 times under this go' }]);
+      const shared = run(page([row('01'), row('03', '—', 'CUL-1')]), { launches: [byIssue], sessions: { s0: 'failed' } });
+      expect([of(shared, '01').before, of(shared, '03').before]).toEqual([undefined, undefined]);
+      // Another row's number beside the issue is that row's launch.
+      expect(of(run(three, { launches: [launched('03', { issue: 'CUL-1' })], sessions: { s0: 'failed' } }), '01').before).toBeUndefined();
+    });
+    it('is known by either number of a joined row', () => {
+      const p = run(page([row('01'), row('03 + 04')]), { go: go(['01', '03 + 04']), launches: [launched('04', { issue: 'CUL-3' })], sessions: { s0: 'working' } });
+      expect([p.launch, of(p, '03 + 04').reasons]).toEqual([['01'], [`running since ${AT_2030}`]]);
+    });
+    it('that ended before the go stands on its list, and the earlier session is named', () => {
+      const p = run(three, { go: all, launches: [launched('01', { at: '2026-10-05T19:00:00Z' })], sessions: { s0: 'gone' } });
+      expect([p.launch, p.goHeld, of(p, '01').before]).toEqual([['01', '03'], [], 's0']);
+      const unnamed = run(three, { launches: [launched('01', { session: undefined })] });
+      expect([of(unnamed, '01').before, unnamed.unread]).toEqual(['a session its update does not name', []]);
+    });
+    it('in two sessions that both live is named with both, the newest first', () => {
+      const two = (s0: 'working' | 'review_ready' | 'gone', over: Partial<PlanInput> = {}) =>
+        run(three, { go: all, launches: [launched('01'), launched('01', { session: 's1', branch: 'claude/tiny-pr01-10052040', at: '2026-10-05T20:40:00Z' })], sessions: { s0, s1: 'working' }, ...over });
+      expect(two('working').doubled).toEqual([{ row: '01', sessions: ['s1', 's0'] }]);
+      expect(two('review_ready').doubled).toEqual([{ row: '01', sessions: ['s1', 's0'] }]);
+      expect(two('gone').doubled).toEqual([]);
+      expect(two('working', { prs: [pr('01', 'merged')] }).doubled).toEqual([]);
     });
   });
 });
@@ -508,6 +733,13 @@ describe('found by review (each red before its fix)', () => {
       }));
       expect(p.verdicts.find((x) => x.row === '01')!.reasons).toEqual(['a PM action: "CUL-559"']);
       expect(p.pmHolds.map((h) => [h.key, h.freesOutright, h.rowsHeld])).toEqual([['CUL-559', ['01', '02'], ['01', '02']]]);
+      // One question on the issue is the same gate as the relation to it.
+      const question = planDispatch(base({
+        project: page('| 01 | CUL-1 | a | Q-2 ruled (CUL-559) | A |'),
+        issues: { 'CUL-1': { id: 'CUL-1', state: 'Todo', blockedBy: [{ id: 'CUL-559', open: true, waitingOnPm }] } },
+      }));
+      expect(question.verdicts[0].reasons).toEqual(['a ruling: "Q-2 ruled (CUL-559)"']);
+      expect(question.pmHolds.map((h) => [h.key, h.freesOutright])).toEqual([['CUL-559 Q-2', ['01']]]);
     }
   });
 

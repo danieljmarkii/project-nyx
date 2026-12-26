@@ -4,9 +4,10 @@ import { ENGINES_V3, OUT_OF_BETA } from './fixtures/facts-2026-10-05.ts';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { classifyAfter, hotspotsOf, parsePage, slugOf, aliasOf } from './page.ts';
+import { hotspotsOf, parsePage, slugOf, aliasOf, type AfterItem, type OrderRule } from './page.ts';
 import { gateOf, planDispatch, type PlanInput } from './plan.ts';
 import { kickoff } from './preflight.ts';
+import { classifyAfter } from './rules.ts';
 
 const ev3 = parsePage(ENGINES_V3.description);
 const oob = parsePage(OUT_OF_BETA.description);
@@ -56,8 +57,53 @@ describe('After', () => {
     ['CUL-1313', 'pm'],
     ['D2', 'ruling'],
     ['CUL-1519 merged (PR One Home language mock)', 'issue-merged'],
+    ['the inbox row (CUL-900) merged', 'issue-merged'],
+    // The page marks a question answered with a ` ✓`, and its rows are free in the same read.
+    ['Q-3 ruled (CUL-900) ✓', 'satisfied'],
+    // The house links every issue, and a slug can hold any word: only the cell's own words count.
+    ['[CUL-900](https://linear.app/x/issue/CUL-900/rule-the-second-ruling-sheet)', 'pm'],
+    ['[CUL-900](https://linear.app/x/issue/CUL-900/goes-live-soon) merged', 'issue-merged'],
   ])('%s is %s', (text, kind) => {
     expect(classifyAfter(text).kind).toBe(kind);
+  });
+
+  // One issue can hold many questions, so an answer to one is never an answer to the rest.
+  it.each([
+    ['Q-3 ruled (CUL-900)', 'ruling', 'CUL-900 Q-3'],
+    ['CUL-900 Q2', 'pm', 'CUL-900 Q2'],
+    ['CUL-900 ruling 5', 'ruling', 'CUL-900 ruling 5'],
+    ['CUL-900', 'pm', 'CUL-900'],
+    // A decision's own number is one question already.
+    ['PMD-4 ruled (Q-2 of its brief)', 'ruling', 'PMD-4'],
+    ['your word on both sheets', 'pm', 'your word on both sheets'],
+  ])('%s is a hold of its own', (text, kind, key) => {
+    expect(classifyAfter(text)).toEqual({ kind, text, key });
+  });
+
+  // Under the go a row starts once its cell is met, so the cell is read whole. A number is a
+  // row only where the page has that row (one live page wrote all nine of its waits so).
+  const cell = (after: string) =>
+    parsePage(`| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n${['01', '05', '02', '03a'].map((id) => `| ${id} | CUL-1 | x | ${id === '05' ? after : '—'} | A |`).join('\n')}\n`).rows.find((r) => r.id === '05')!.after;
+  const pr = (row: string, text = `PR-${row}`): AfterItem => ({ kind: 'pr', row, text });
+  it.each<[string, AfterItem[]]>([
+    ['01', [pr('01', '01')]],
+    ['01, 03a', [pr('01', '01'), pr('03a', '03a')]],
+    ['03a ✓ · PR-02', [pr('03a', '03a ✓'), pr('02')]],
+    ['02 (its column)', [pr('02', '02 (its column)')]],
+    ['PR-02 (or PR-01)', [pr('02', 'PR-02 (or PR-01)')]],
+    ['PR-01, then your look', [pr('01'), { kind: 'pm', text: 'then your look', key: 'then your look' }]],
+    ['Lantern PR-01, PR-02', [{ kind: 'unknown', text: 'Lantern PR-01' }, pr('02')]],
+    ['—', []],
+    ['— (runs beside PR-02)', []],
+  ])('the cell "%s" is read item by item', (after, items) => {
+    expect(cell(after)).toEqual(items);
+  });
+
+  it.each([
+    'PR-01 to PR-03a', 'PR-01–PR-03a', '01 to 02', 'every row above', 'PR-01 or PR-02', 'PR-01 / PR-02', 'PR-01 + PR-02',
+    'Lantern PR-01', '99', '#1849', '2026-12-28', 'after the holidays', 'PR-01 deployed', 'spec v3.1 merged', 'the data export project',
+  ])('"%s" ends in nothing the script can see, so it is one unread item', (after) => {
+    expect(cell(after)).toEqual([{ kind: 'unknown', text: after }]);
   });
 
   it('a group of work is one hold, not three', () => {
@@ -67,10 +113,113 @@ describe('After', () => {
 
 describe('order rules and critical paths', () => {
   it('reads a bare id after an arrow, and "then" as order between segments', () => {
-    const chain = ev3.order.find((o) => o.kind === 'chain' && o.rows.includes('14b'))!;
-    expect(chain.rows).toEqual(['14', '14b', '14c', '14d', '14e', '19', '32', '33']);
-    expect(ev3.order.find((o) => o.kind === 'one-at-a-time')!.rows).toEqual(['19', '32', '33']);
-    expect(ev3.order.find((o) => o.kind === 'chain' && o.rows[0] === '35')!.rows).toEqual(['35', '36']);
+    expect(ev3.order.map(said)).toEqual(['?']);
+  });
+
+  // Under the go these rules are all that keeps two rows apart (CUL-3367): 14 of 27 live pages
+  // wrote them under a bold line, and none was read.
+  const SIX = `| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n${['01', '02', '03', '04', '05', '06'].map((id) => `| ${id} | CUL-${Number(id)} | x | — | A |`).join('\n')}\n\n`;
+  // One rule in one line: its kind, its rows, `+` the issues of other pages, `(n)` the most at once.
+  const said = (o: OrderRule) => o.kind === 'unread' ? `unread: ${o.text}` : [o.kind, ...o.rows, ...(o.kind === 'one-at-a-time' && o.issues.length ? ['+', ...o.issues] : []), ...(o.kind === 'at-most' ? [`(${o.most})`] : [])].join(' ');
+  const rulesOf = (section: string, table = SIX) => parsePage(table + section).order.map(said);
+
+  it.each([
+    ['a heading, then a bullet', '## Never at the same time\n\n* PR-05 and PR-06, one at a time: both edit the reader.'],
+    ['a deeper heading, then a dash', '#### Never at the same time\n- PR-05 and PR-06, one at a time.'],
+    ['a heading, then a sentence', '### Never at the same time\n\nPR-05 and PR-06, one at a time.'],
+    ['a bold line, then a bullet', '**Never at the same time:**\n\n+ PR-05 and PR-06, one at a time.'],
+    ['a bold line with bare numbers on it', '**Never at the same time:** 05, 06, one at a time (both edit the reader).'],
+    ['a bold line with no colon', '**Never at the same time** PR-05 and PR-06.'],
+    ['a bold line with the colon outside', '**Never at the same time**: PR-05 and PR-06.'],
+  ])('reads the rule under %s', (_k, section) => {
+    expect(rulesOf(section)).toEqual(['one-at-a-time 05 06']);
+  });
+
+  it.each([
+    ['the next heading', '### Never at the same time\n\n* PR-01 and PR-02.\n\n### The rest\n\n* PR-05 and PR-06.'],
+    ['another field, under a heading', '### Never at the same time\n\n* PR-01 and PR-02.\n\nShip bar: PR-05 and PR-06 are merged.\n* PR-05 and PR-06.'],
+    ['another field in bold, under a heading', '### Never at the same time\n\n* PR-01 and PR-02.\n\n**Ship bar:** PR-05 and PR-06 are merged.\n* PR-05 and PR-06.'],
+    ['another field, under a bold line', '**Never at the same time:**\n\n* PR-01 and PR-02.\n\n**Ship bar:** PR-05 and PR-06 are merged.\n* PR-05 and PR-06.'],
+  ])('stops at %s', (_k, section) => {
+    expect(rulesOf(section)).toEqual(['one-at-a-time 01 02']);
+  });
+
+  it('keeps the words of a rule, for the line that prints it', () => {
+    expect(parsePage(`${SIX}**Never at the same time:** 05, 06 (the reader).`).order).toEqual([{ kind: 'one-at-a-time', rows: ['05', '06'], issues: [], text: '05, 06 (the reader)' }]);
+  });
+
+  it.each<[string, string[]]>([
+    // In order: an arrow, "then", or both, with a bare number after either.
+    ['PR-05 → 06', ['chain 05 06']],
+    ['01 then 02 then 03', ['chain 01 02 03']],
+    ['PR-01 → 02 (the reader), then PR-03', ['chain 01 02 03']],
+    ['Lane A (PR-01 → 02 → 03), then PR-04, PR-05, PR-06, one at a time', ['one-at-a-time 04 05 06', 'chain 01 02 03 04 05 06']],
+    ['PR-01 → PR-02, then CUL-900', ['chain 01 02', 'one-at-a-time 01 02 + CUL-900']],
+    // Apart: a list of rows is a rule by itself. A stop or `;` splits it, outside parentheses.
+    ['PR-05 and PR-06: both edit the reader', ['one-at-a-time 05 06']],
+    ['PR-01 and PR-02; PR-03 and PR-04 (the reader. both; all). 05 & 06', ['one-at-a-time 01 02', 'one-at-a-time 03 04', 'one-at-a-time 05 06']],
+    ['PR-05 and PR-06 (the reader. PR-01 and PR-02 only print it; so do the rest)', ['one-at-a-time 05 06']],
+    ['PR-05 edits `scripts/x.ts` and so does PR-06', ['one-at-a-time 05 06']],
+    ['PR-05 and PR-06, 28 files between them', ['one-at-a-time 05 06']],
+    ['PR-05 and PR-06, 03-01 at the latest', ['one-at-a-time 05 06']],
+    ['PR-05 and PR-06 (PR-01 may start at once)', ['one-at-a-time 05 06']],
+    ['PR-04 runs alone', ['01', '02', '03', '05', '06'].map((x) => `one-at-a-time 04 ${x}`)],
+    // Another page's work, by its issue: its number is no row of this page, a link's words are none.
+    ['PR-02 and CUL-900, one at a time', ['one-at-a-time 02 + CUL-900']],
+    ['PR-02 and Lantern PR-03 (CUL-900), one at a time', ['one-at-a-time 02 + CUL-900']],
+    ['PR-02 and [CUL-900](https://linear.app/x/issue/CUL-900/pr-03-the-note), one at a time', ['one-at-a-time 02 + CUL-900']],
+    ['PR-02 and PR-03 (CUL-3), one at a time', ['one-at-a-time 02 03']],
+    ['PR-02 and CUL-5, one at a time', ['one-at-a-time 02 05']],
+    // How many at once, of the page or of the rows it names.
+    ["No more than two of this project's rows run at once (R6)", ['at-most (2)']],
+    ['No more than 3 of PR-03, PR-05 and PR-06 at once', ['at-most 03 05 06 (3)']],
+    // Leave to run together holds nobody; the same words with a "never" in them do.
+    ['PR-05 and PR-06 may run together: different files', ['allowed 05 06']],
+    ['PR-05 and PR-06 may start at once', ['allowed 05 06']],
+    ['PR-05 can run beside PR-06', ['allowed 05 06']],
+    ['PR-05 runs alongside PR-06', ['allowed 05 06']],
+    ['PR-05 and PR-06 run side by side', ['allowed 05 06']],
+    ['PR-05 and PR-06 may not run together', ['one-at-a-time 05 06']],
+    ['PR-05 must never run beside PR-06', ['one-at-a-time 05 06']],
+    ["PR-05 and PR-06 edit one screen, so don't run them side by side", ['one-at-a-time 05 06']],
+    ['There is no day PR-05 and PR-06 can run together', ['one-at-a-time 05 06']],
+    // A rule the PM lifted stays on the page as history.
+    ['Lifted 2026-12-01: PR-05 and PR-06, one at a time', []],
+    // One row and nothing the script can keep it from: said, never dropped.
+    ['PR-05 owns the notes file', ['unread 05']],
+    ['PR-05 and Lantern PR-20, one at a time', ['unread 05']],
+  ])('"%s" under either form', (rule, rules) => {
+    for (const lead of ['### Never at the same time\n\n* ', '**Never at the same time:** ']) expect(rulesOf(`${lead}${rule}.`)).toEqual(rules);
+  });
+
+  it('an issue two rows share names both, and the one row it stands beside', () => {
+    const shared = SIX.replace('| 04 | CUL-4 |', '| 04 | CUL-3 |');
+    expect(rulesOf('**Never at the same time:** PR-02 and CUL-3. PR-02 and PR-03 (CUL-3).', shared)).toEqual(['one-at-a-time 02 03 04', 'one-at-a-time 02 03']);
+  });
+
+  it('a sentence that opens on a linked issue is a rule, not another field of the page', () => {
+    expect(rulesOf('### Never at the same time\n\nPR-05 and [CUL-900](https://linear.app/x/issue/CUL-900/the-note), one at a time.')).toEqual(['one-at-a-time 05 + CUL-900']);
+  });
+
+  // Three live pages' shapes, small and made up.
+  it.each<[string, string, string[]]>([
+    [
+      'a bold line, then bullets that name rows of other pages',
+      '**Never at the same time:**\n\n* PR-01, Lantern PR-02 ([CUL-900](https://linear.app/x/issue/CUL-900/a)) and Lantern PR-03 ([CUL-901](https://linear.app/x/issue/CUL-901/b)): all edit the settings screen.\n* PR-03 and PR-04, one at a time: each paints the header.\n',
+      ['one-at-a-time 01 + CUL-900 CUL-901', 'one-at-a-time 03 04'],
+    ],
+    [
+      'a bold line that holds every rule, in bare numbers',
+      '**Never at the same time:** 01 → 02 (the column first). 03, 04, 06, one at a time (all edit the reader).\n\n**Allowed, and named:** PR-01 and PR-05 may start at once.\n',
+      ['chain 01 02', 'one-at-a-time 03 04 06', 'allowed 01 05'],
+    ],
+    [
+      'a heading, a chain, a sentence about another page and what is allowed',
+      '### Never at the same time\n\n* Lane A (PR-01 → 02 → 03), then PR-04, PR-05, one at a time: the reader.\n\nOf the Lantern project, [CUL-900](https://linear.app/x/issue/CUL-900/a) (the lamp row) paints the same header as PR-01 and PR-06.\n\n**Allowed, and named:** PR-02 beside PR-06.\n',
+      ['one-at-a-time 04 05', 'chain 01 02 03 04 05', 'one-at-a-time 01 06 + CUL-900', 'allowed 02 06'],
+    ],
+  ])('reads %s', (_k, section, rules) => {
+    expect(rulesOf(section)).toEqual(rules);
   });
 
   it('ranks a labelled sub-chain right after its line, and never reads the Board reprint', () => {
@@ -93,6 +242,37 @@ describe('build notes', () => {
   it('names hotspots from the Hotspot line and the always-shared files anywhere', () => {
     expect(hotspotsOf('Hotspot: the mock page.')).toEqual(['the mock page']);
     expect(hotspotsOf('edits `generate-signal/pipeline.ts` in the summary step')).toEqual(['supabase/functions/generate-signal/pipeline.ts']);
+  });
+});
+
+// Off this line a row is off the path, and the go never covers it. `01 to 05` read as row 01
+// alone, so a page of five offered one (CUL-3367).
+describe('the Done means line', () => {
+  // The page's order is not the numbers': a range runs down the table.
+  const done = (line: string) => {
+    const { doneMeans, doneMeansUnread } = parsePage(`| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n${['01', '14', '14b', '03 + 04', '02'].map((id) => `| ${id} | CUL-1 | x | — | A |`).join('\n')}\n\n${line}\n`);
+    return { doneMeans, doneMeansUnread };
+  };
+  it.each<[string, string[]]>([
+    ['01, PR-14 · 02', ['01', '14', '02']],
+    ['03 + 04; 01', ['03', '04', '01']],
+    ["01 to 02, then the PM's device pass", ['01', '14', '14b', '03', '04', '02']],
+    ['PR-14 through PR-04 and 01', ['14', '14b', '03', '04', '01']],
+    ['14–04', ['14', '14b', '03', '04']],
+    ['14 — 04', ['14', '14b', '03', '04']],
+    ['14 - 04', ['14', '14b', '03', '04']],
+    ['14 … 04', ['14', '14b', '03', '04']],
+  ])('"%s"', (rows, doneMeans) => {
+    for (const lead of ['Done means (rows):', '**Done means (rows):**']) expect(done(`${lead} ${rows}`)).toEqual({ doneMeans });
+  });
+
+  it('a range it cannot walk is said, and the rows beside it are still read', () => {
+    expect(done('Done means (rows): 02 to 14, 01')).toEqual({ doneMeans: ['01'], doneMeansUnread: '02 to 14' });
+    expect(done('Done means (rows): 01, 14 to 09, 08 to 02')).toEqual({ doneMeans: ['01'], doneMeansUnread: '14 to 09' });
+  });
+
+  it('no line is no path, never an empty one', () => {
+    expect(done('Nothing here.')).toEqual({});
   });
 });
 
@@ -227,7 +407,8 @@ describe('a build note past a blank line, and a deeply nested marker', () => {
   it('the fixture row alone is routine, so each case below is what gates it', () => {
     const r = parsePage(fixture).rows.find((x) => x.id === '06')!;
     expect(gateOf(r).line).toBe('routine');
-    expect(preOf(fixture).open.map((o) => o.key)).not.toContain('PR-06');
+    const { migrations, asks } = preOf(fixture);
+    expect([...migrations.map((m) => m.row), ...asks.flatMap((a) => a.rows)]).not.toContain('06');
   });
 
   it("reads a list item's indented second paragraph, through the gate and the kickoff", () => {
@@ -412,5 +593,50 @@ describe('a build note written as a lead sentence and a bulleted list', () => {
     expect(n['07'].hotspots).toEqual(['lib/session.ts', 'lib/notificationRouting.ts']);
     expect(n['01'].hotspots).toEqual(['CLAUDE.md']);
     expect(n['02'].note).toContain('RLS:');
+  });
+});
+
+// CUL-3367: three live pages open their notes `**PR-NN** · words`, and none was read. A line
+// added under one, as the missing-note text asks, then read as the whole note: six rows lost
+// their merge gate, and each child would have merged its own PR.
+describe('how a note opens, and the gate it holds', () => {
+  const TABLE = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | x | — | A |\n| 02 | CUL-2 | y | — | A |\n\n';
+  const read = (body: string) => {
+    const { note, mergeGate, hotspots, noteUnread } = parsePage(TABLE + body).rows[0];
+    return { note, mergeGate, hotspots, noteUnread };
+  };
+  const WORDS = 'Done when: x. Verify with: y. Merge gate: after the cut tag. Hotspot: `lib/a.ts`.';
+  const WHOLE = { note: WORDS, mergeGate: 'after the cut tag', hotspots: ['lib/a.ts'] };
+
+  it.each(['**PR-01:**', '**PR-01** (CUL-1):', '**PR-01** ·', '**PR-01 ·**', '**PR-01** —', '**PR-01 —**', '**PR-01** –', '**PR-01** -', '**PR-01**:', '**PR-01 to PR-02:**'])('"%s" opens a note, in a list or not', (mark) => {
+    for (const lead of ['', '* ', '1. ']) expect(read(`${lead}${mark} ${WORDS}\n`)).toEqual(WHOLE);
+  });
+
+  it('a title inside the bold is the note\'s first words', () => {
+    for (const mark of ['**PR-01 · The reader.**', '**PR-01 — The reader**', '**PR-01 The reader:**']) expect(read(`* ${mark} ${WORDS}`)).toMatchObject({ mergeGate: 'after the cut tag', hotspots: ['lib/a.ts'], noteUnread: undefined });
+    expect(read(`**PR-01 · The reader** ${WORDS}`).note).toBe(`The reader. ${WORDS}`);
+  });
+
+  it('a line added under a note leaves its gate and its files standing', () => {
+    expect(read(`* **PR-01** · ${WORDS}\n\n**PR-01:** Mode: BUILD.`)).toEqual({ ...WHOLE, note: `${WORDS} Mode: BUILD.` });
+  });
+
+  // The row has a note, so nothing would say this line was missed but its first words.
+  it.each([
+    '**PR-01** Merge gate: after the cut tag.', 'PR-01: Merge gate: after the cut tag.', '### PR-01 · Hotspot: `lib/a.ts`.', '*PR-1* Fork: one table or two?',
+    'PR-01 Done when: y.', 'PR-01 Verify: y.', 'PR-01 Verify with: y.', 'PR-01 GA gate: y.', 'PR-01 Mode: BUILD.', 'PR-01 Forks: y, z.', 'PR-01 is plan-gated.',
+  ])('a second note no mark opens is named beside the one that was read: %s', (line) => {
+    expect(read(`**PR-01:** Done when: x.\n\n${line}\n`)).toEqual({ note: 'Done when: x.', mergeGate: undefined, hotspots: [], noteUnread: line });
+  });
+
+  it.each(['PR-01 lands first.', 'Merge gate: PR-01 has landed.', '| PR-01 | Merge gate: x |', '**PR-02** · Merge gate: x.'])('a line that is no note of the row is not taken for one: %s', (line) => {
+    expect(read(`**PR-01:** Done when: x.\n\n${line}\n`).noteUnread).toBeUndefined();
+  });
+
+  it.each([
+    ['none', undefined], ['None', undefined], ['none; the reaction gates PR-02', undefined], ['none (see the round)', undefined], ['n/a', undefined], ['—', undefined],
+    ['none of the others may be open', 'none of the others may be open'],
+  ])('"Merge gate: %s."', (gate, mergeGate) => {
+    expect(read(`**PR-01:** Done when: x. Merge gate: ${gate}.`).mergeGate).toBe(mergeGate);
   });
 });

@@ -121,7 +121,9 @@ const MUTANTS: Mutant[] = [
   { check: 'the gate reads reviews named in plain words', file: 'scripts/steward/planRead.ts', from: 'GATE_NAMES.filter(([r, re]) => re.test(plan) || namedReviews(plan).includes(r))', to: 'GATE_NAMES.filter(([r]) => namedReviews(plan).includes(r))' },
   { check: 'the gate reads its own review names', file: S, from: 'const named = plan === null ? [] : gateReviews(plan);', to: 'const named = plan === null ? [] : gateReviews(plan).filter((r) => r === "code-reviewer");' },
   { check: 'a file named to be left alone is not named', file: S, from: "atHead ? 'gate' : 'none', true);", to: "atHead ? 'gate' : 'none', false);" },
-  { check: 'the left-alone words are read', file: 'scripts/steward/planRead.ts', from: '!(strict && NOT_WRITTEN_WORDS.test(x))', to: '!(strict && false)' },
+  { check: 'the left-alone words are read', file: 'scripts/steward/planRead.ts', from: '!(strict && NOT_WRITTEN_WORDS.test(around(x)))', to: '!(strict && false)' },
+  // CUL-3367: a path whose own name holds one of those words (#1857's reads.ts).
+  { check: 'a path\'s own name is no word about it', file: 'scripts/steward/planRead.ts', from: "s.replace(FILE_TOKEN, ' ')", to: 's' },
   { check: 'a line carrying `Review:` anywhere is read', file: S, from: 'if (!/review\\s*:/i.test(l)) continue;', to: 'if (!/^\\W*review\\s*:/i.test(l)) continue;' },
   { check: 'a path nothing places needs its reviews', file: S, from: "return { why: 'a path the list does not place (it may ship in the app)', kept: false };", to: 'return null;' },
   { check: 'a review the gate cannot place holds', file: S, from: 'for (const u of plan === null ? [] : unplacedReviews(plan)) out.push(', to: 'for (const u of [] as string[]) out.push(' },

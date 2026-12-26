@@ -46,7 +46,7 @@ interface Job {
   steps?: Step[];
 }
 const load = (rel: string) =>
-  YAML.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8')) as { jobs: Record<string, Job>; on: unknown; permissions?: unknown };
+  YAML.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8')) as { jobs: Record<string, Job>; on: unknown; permissions?: unknown; concurrency?: unknown };
 
 const ci = load('.github/workflows/ci.yml');
 const jobs = ci.jobs;
@@ -143,20 +143,31 @@ describe('the checks that report and never hold (CUL-3367)', () => {
     expect(at(COLD_BUILD)[0].run).toContain('xcodebuild');
     expect(at(WARM_BUILD)).toHaveLength(1);
     expect(at(WARM_BUILD)[0].if).toBe("steps.cache.outputs.cache-hit == 'true'");
-    expect(at('Restore the built app')[0].with?.key).toContain('steps.fp.outputs.hash');
+    const key = at('Restore the built app')[0].with?.key;
+    expect(key).toContain('steps.fp.outputs.hash');
+    // The fingerprint does not read the share extension's Swift (CUL-3367).
+    expect(key).toContain("hashFiles('modules/**', 'plugins/**', 'widgets/**')");
   });
 
-  it('every path that counts as native starts the simulator run', () => {
-    const on = load('.github/workflows/sim-smoke.yml').on as { pull_request: { paths: string[] } };
-    const paths = on.pull_request.paths;
-    for (const dir of ['modules', 'patches', 'plugins', 'widgets']) {
-      expect(nativeFiles([`${dir}/x.swift`])).toHaveLength(1);
-      expect(paths).toContain(`${dir}/**`);
-    }
-    for (const f of ['app.json', 'eas.json', 'package.json', 'package-lock.json']) {
-      expect(nativeFiles([f])).toHaveLength(1);
-      expect(paths).toContain(f);
-    }
+  // Read both ways: a native path that starts no run would never compile, and a path that
+  // starts one and is not native would merge over a build that failed.
+  it('on a PR the simulator runs for native code and its own harness, and for nothing else', () => {
+    const on = load('.github/workflows/sim-smoke.yml').on as { pull_request: { paths: string[] }; push: { branches: string[]; paths: string[] } };
+    const HARNESS = ['.maestro/**', 'scripts/sim/**', '.github/workflows/sim-smoke.yml'];
+    const native = on.pull_request.paths.filter((p) => !HARNESS.includes(p));
+    expect(native.sort()).toEqual(['app.json', 'assets/**', 'eas.json', 'modules/**', 'package-lock.json', 'package.json', 'patches/**', 'plugins/**', 'widgets/**']);
+    for (const p of native) expect(nativeFiles([p.replace('**', 'x.swift')])).toHaveLength(1);
+    for (const p of on.push.paths.filter((x) => !native.includes(x))) expect(nativeFiles([p.replace('**', 'x.ts')])).toEqual([]);
+  });
+
+  // GitHub wakes a waiting session when every check is over, so one that never holds still
+  // costs a merge its running time; and an app saved on a PR's branch reaches no other branch.
+  it('after a merge it runs on main for all that can change what launches, and a run there is never cut short', () => {
+    const wf = load('.github/workflows/sim-smoke.yml');
+    const on = wf.on as { pull_request: { paths: string[] }; push: { branches: string[]; paths: string[] } };
+    expect(on.push.branches).toEqual(['main']);
+    expect(on.push.paths).toEqual(expect.arrayContaining([...on.pull_request.paths, 'app/**', 'components/**', 'lib/**', 'store/**', 'hooks/**', 'constants/**']));
+    expect(wf.concurrency).toEqual({ group: 'sim-smoke-${{ github.ref }}', 'cancel-in-progress': "${{ github.event_name == 'pull_request' }}" });
   });
 });
 

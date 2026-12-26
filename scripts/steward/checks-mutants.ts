@@ -20,6 +20,7 @@ const S = 'scripts/steward/checks.ts';
 const CLI = 'scripts/steward/checks-cli.ts';
 const CI = '.github/workflows/ci.yml';
 const SIM = '.github/workflows/sim-smoke.yml';
+const STALL = 'scripts/dispatch/stall.ts';
 const FAILS = "if (holding.some((r) => finished(r) && !passed(r))) return { state: 'failure' };";
 
 const MUTANTS: Mutant[] = [
@@ -31,10 +32,15 @@ const MUTANTS: Mutant[] = [
   { check: 'cancelled is never a pass', file: S, from: "new Set(['success', 'neutral', 'skipped'])", to: "new Set(['success', 'neutral', 'skipped', 'cancelled'])" },
   { check: 'a required check that has not reported is pending', file: S, from: "  if (required.some((n) => !names.has(n))) return { state: 'pending' };\n", to: '' },
   { check: 'a queued, running or undated run is pending', file: S, from: "  if (times.some((t) => Number.isNaN(t))) return { state: 'pending' };\n", to: '' },
-  { check: 'the finder waits for native code to pass the simulator', file: S, from: 'if (nativeFiles(files).length && ', to: 'if (false && ' },
-  { check: 'a modules/ file is native', file: S, from: '(modules|patches|plugins|widgets)', to: '(patches|plugins|widgets)' },
+  { check: 'the finder waits for native code to pass the simulator', file: S, from: 'const sim = nativeFiles(files).length ? ', to: 'const sim = false ? ' },
+  { check: 'a run that ended without a pass is not a pass', file: S, from: "if (sim && !sim.some((r) => r.conclusion === 'success')) {", to: "if (sim && !sim.some((r) => r.conclusion)) {" },
+  { check: 'a modules/ file is native', file: S, from: '(assets|modules|patches|plugins|widgets)', to: '(assets|patches|plugins|widgets)' },
+  { check: "the app's icon is native", file: S, from: '(assets|modules|patches|plugins|widgets)', to: '(modules|patches|plugins|widgets)' },
+  { check: 'only the website, by its full name, needs no named check', file: S, from: '/^danieljmarkii\\/culprit-web$/i.test(repo)', to: '/culprit-web$/i.test(repo)' },
+  { check: 'a repository nobody knows is held to the full list', file: S, from: '(isWebsite(repo) ? [] : REQUIRED_CHECKS)', to: "(repo.endsWith('project-nyx') ? REQUIRED_CHECKS : [])" },
   { check: 'a package file is native', file: S, from: '|package(-lock)?\\.json)$', to: ')$' },
-  { check: 'a skipped cold build alone proves nothing', file: S, from: " && warm && warm.status !== 'queued' && warm.conclusion !== 'skipped')", to: ')' },
+  { check: 'a skipped cold build alone proves nothing', file: S, from: " && warm && /^(in_progress|completed)$/.test(warm.status) && warm.conclusion !== 'skipped')", to: ')' },
+  { check: 'a reuse that has not started proves nothing', file: S, from: "/^(in_progress|completed)$/.test(warm.status) && ", to: "warm.status !== 'queued' && " },
   { check: 'a failed build is failed while the job still runs', file: S, from: "  if (cold?.conclusion && cold.conclusion !== 'skipped') return 'failed';\n", to: '' },
   { check: 'a run still going is waiting', file: S, from: "  if (!run || !finished(run)) return 'waiting';\n", to: '' },
   { check: 'a red check is FAILED before anything else', file: S, from: "if (red.length) return out('FAILED'", to: "if (false) return out('FAILED'" },
@@ -46,27 +52,36 @@ const MUTANTS: Mutant[] = [
   { check: 'a finished check with no end time is not green', file: S, from: '    ...holding.filter((r) => finished(r) && Number.isNaN(endOf(r))).map((r) => `${r.name} finished with no readable end time`),\n', to: '' },
   { check: 'a check still running is named', file: S, from: '    ...holding.filter((r) => !finished(r)).map((r) => `${r.name} is ${word(r)}`),\n', to: '' },
   { check: 'the asking stops after three tries', file: S, from: 'tries < MACHINE_TRIES', to: 'tries < 99' },
+  { check: "it runs as the gate's text names it", file: CLI, from: '#!/usr/bin/env -S node --experimental-strip-types --no-warnings\n', to: '' },
   { check: 'a read that fails is never a pass', file: CLI, from: '  process.exit(3);', to: '  process.exit(0);' },
   { check: 'the second page of checks is read', file: CLI, from: '    if (rows.length < 100) return out;', to: '    return out;' },
   { check: 'only READY exits 0', file: CLI, from: "process.exit(v.state === 'READY' ? 0 : 1);", to: 'process.exit(0);' },
   { check: 'the changed files reach the verdict', file: CLI, from: 'const head = { sha, runs, files, sim:', to: 'const head = { sha, runs, files: [], sim:' },
   { check: 'a required job never carries the marker', file: CI, from: '    name: Edge Functions (deno test)\n', to: '    name: Edge Functions (deno test) (reported, not gating)\n' },
   { check: 'a cancelled run never reports as failed', file: CI, from: 'which no gate reads as a pass.\n    if: ${{ !cancelled() }}\n', to: 'which no gate reads as a pass.\n    if: ${{ always() }}\n' },
-  { check: 'a native module starts the simulator run', file: SIM, from: "      - 'modules/**'\n", to: '' },
+  { check: 'a native module starts the simulator run', file: SIM, from: "      # Native code and config (checks.ts NATIVE): nothing else compiles it.\n      - 'app.json'\n", to: "      # Native code and config (checks.ts NATIVE): nothing else compiles it.\n" },
+  { check: 'the saved app is keyed on the Swift the fingerprint leaves out', file: SIM, from: "-${{ hashFiles('modules/**', 'plugins/**', 'widgets/**') }}", to: '' },
   { check: 'the cold build keeps the name the rule reads', file: SIM, from: '      - name: Build for the simulator (cold)\n', to: '      - name: Build the app\n' },
   { check: 'the warm build keeps the name the rule reads', file: SIM, from: "      - name: Repack this commit's JS (warm)\n", to: '      - name: Repack\n' },
   // Makes a merge wait for what must not hold it.
   { check: 'a marked check never holds', file: S, from: '!name.trim().endsWith(REPORTED)', to: 'true' },
   { check: 'the simulator keeps its marker', file: SIM, from: '    name: Simulator smoke (reported, not gating)\n', to: '    name: Simulator smoke\n' },
   { check: 'a test or a note under a native folder is not native', file: S, from: ' && !NEVER_COMPILED.test(f)', to: '' },
-  { check: 'a native path is from the root', file: S, from: '|^(modules|', to: '|(modules|' },
+  { check: 'a native path is from the root', file: S, from: '|^(assets|', to: '|(assets|' },
+  { check: 'a run that is over is never "still running"', file: S, from: "{ state: 'unsure', doneAt: at(ended) }", to: "{ state: 'pending' }" },
+  { check: 'a run asked for again is waited for', file: S, from: 'sim.every(finished)', to: 'sim.some(finished)' },
+  { check: "a screen's PR starts no simulator run", file: SIM, from: "      # The harness, so a change to it proves itself on its own run.\n", to: "      - 'app/**'\n" },
+  { check: 'a run on main is never cut short', file: SIM, from: "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", to: 'cancel-in-progress: true' },
+  { check: 'a merge starts the simulator on main', file: SIM, from: '    branches: [main]\n', to: "    branches: ['release']\n" },
+  { check: 'a session with no Mac is told each time a try ends', file: STALL, from: ' && !(unsure && ms(pr.checks!.doneAt!) > ms(n.at))', to: '' },
+  { check: 'a session with no Mac is told at all', file: STALL, from: "const unsure = pr.checks?.state === 'unsure';", to: 'const unsure = false;' },
   { check: 'a compiled app does not wait for the flow after it', file: S, from: "  if (cold?.conclusion === 'success') return 'compiled';\n", to: '' },
-  { check: 'the reused app counts as compiled', file: S, from: "warm.status !== 'queued' && warm.conclusion !== 'skipped') return 'compiled';", to: "warm.status !== 'queued' && warm.conclusion !== 'skipped') return 'waiting';" },
+  { check: 'the reused app counts as compiled', file: S, from: "warm.conclusion !== 'skipped') return 'compiled';", to: "warm.conclusion !== 'skipped') return 'waiting';" },
   { check: 'no machine is not a failure', file: S, from: "return steps.length ? 'failed' : 'no machine';", to: "return 'failed';" },
-  { check: 'green is dated by the last completion', file: S, from: 'new Date(Math.max(...times))', to: 'new Date(Math.min(...times))' },
+  { check: 'green is dated by the last completion', file: S, from: "doneAt: at(Math.max(...times))", to: "doneAt: at(Math.min(...times))" },
 ];
 
-const SUITES = ['scripts/steward/checks.test.ts', 'scripts/steward/checks-cli.test.ts', 'guards/ciShape.test.ts'];
+const SUITES = ['scripts/steward/checks.test.ts', 'scripts/steward/checks-cli.test.ts', 'guards/ciShape.test.ts', 'scripts/dispatch/stall.test.ts'];
 
 let survived = 0;
 for (const m of MUTANTS) {

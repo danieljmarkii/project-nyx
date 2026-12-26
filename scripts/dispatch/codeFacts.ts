@@ -1,6 +1,6 @@
-// Facts the dispatch script reads from the repository's own code rather than from the
+// Facts the dispatch script reads from the repository's own files rather than from the
 // dispatcher (CUL-1872): what a hand-written list could get wrong, and where being wrong is
-// QUIET. Read-only; it never touches the network.
+// QUIET. Read-only; its one network call is the fetch of main that `rollbacksOnMain` makes.
 //
 // WHY. The sort's dark proof honours the `{"enabled": false, "allowlist": []}` object only for
 // a key the code reads through the allowlist resolver. A kill switch read by
@@ -8,6 +8,7 @@
 // is ON for every account (adversarial pass 2). The lists of allowlist-read keys live in the
 // code; a facts file is never trusted for them.
 
+import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
@@ -29,4 +30,27 @@ export function allowlistKeysFromCode(): string[] | undefined {
   const a = readList('lib/appConfig.ts', 'ALLOWLIST_FLAG_KEYS');
   const b = readList('supabase/functions/_shared/engineFlags.ts', 'ENGINE_KEYS');
   return a && b && a.length && b.length ? [...new Set([...a, ...b])] : undefined;
+}
+
+// The merges that were undone on main (CUL-2885). GitHub calls such a PR merged for ever, so
+// the rows waiting on it would start over code that is not there. A dispatcher's checkout is as
+// old as its session, so main is fetched first, as rollback-cli.ts does, and a fetch that fails
+// is not read. With no fetch (the tests, and `run` stands in for git in them), main's last
+// known copy, then this checkout's. Undefined when it cannot be read.
+const ROLLBACKS = 'scripts/steward/rollbacks.json';
+export type Git = (args: string[]) => string;
+const git: Git = (args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 });
+export function rollbacksOnMain(o: { fetch: boolean; run?: Git }): { pr: number; why?: string }[] | undefined {
+  const run = o.run ?? git;
+  const main = () => run(['show', `origin/main:${ROLLBACKS}`]);
+  const copies = o.fetch ? [() => (run(['fetch', '--quiet', 'origin', 'main']), main())] : [main, () => fs.readFileSync(path.join(ROOT, ROLLBACKS), 'utf8')];
+  for (const read of copies) {
+    try {
+      const { rollbacks } = JSON.parse(read()) as { rollbacks: { pr: number; why?: string }[] };
+      return rollbacks.map((r) => ({ pr: r.pr, why: r.why }));
+    } catch {
+      continue; // no such ref, no network, or not the ledger's shape: the next copy, or the caller's word
+    }
+  }
+  return undefined;
 }

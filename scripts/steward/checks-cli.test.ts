@@ -36,8 +36,9 @@ function github(runs: unknown[], files = ['lib/a.ts']) {
   for (let n = 1; n <= Math.floor(runs.length / 100) + 1; n++) answer(`repos/${REPO}/commits/${SHA}/check-runs?per_page=100&page=${n}`, { check_runs: runs.slice((n - 1) * 100, n * 100) });
   answer(`repos/${REPO}/pulls/7/files?per_page=100&page=1`, files.map((filename) => ({ filename })));
 }
+// Run as the merge gate's text names it, `scripts/steward/checks-cli.ts <n>`, with nothing before it.
 function cli(...args: string[]) {
-  const r = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', CLI, ...args], {
+  const r = spawnSync(CLI, args, {
     encoding: 'utf8',
     env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
   });
@@ -48,17 +49,17 @@ const seven = () => cli('7', '--repo', REPO);
 describe('checks-cli.ts', () => {
   it('READY exits 0, with the simulator cancelled', () => {
     github([...GREEN, check(SIM_CHECK, 'cancelled')]);
-    expect(seven()).toEqual({ code: 0, out: ['checks: READY at a1b2c3d', '  3 checks passed', '  never holds: Simulator smoke (cancelled)'] });
+    expect(seven()).toEqual({ code: 0, out: [`checks: READY at a1b2c3d · ${REPO}#7`, '  3 checks passed', '  never holds: Simulator smoke (cancelled)'] });
   });
 
   it('a check still running exits 1', () => {
     github([...GREEN, check('Vet report extraction', null)]);
-    expect(seven()).toEqual({ code: 1, out: ['checks: WAITING at a1b2c3d', '  Vet report extraction is in progress'] });
+    expect(seven()).toEqual({ code: 1, out: [`checks: WAITING at a1b2c3d · ${REPO}#7`, '  Vet report extraction is in progress'] });
   });
 
   it('a red check on the second page is read', () => {
     github([...GREEN, ...Array.from({ length: 97 }, (_, i) => check(`shard ${i}`)), check('the last one', 'failure')]);
-    expect(seven()).toMatchObject({ code: 1, out: ['checks: FAILED at a1b2c3d', '  the last one: failure'] });
+    expect(seven()).toMatchObject({ code: 1, out: [`checks: FAILED at a1b2c3d · ${REPO}#7`, '  the last one: failure'] });
   });
 
   it('native code reads the simulator job, and says how to ask for a Mac again', () => {
@@ -66,7 +67,7 @@ describe('checks-cli.ts', () => {
     answer(`repos/${REPO}/actions/jobs/42`, { run_id: 900, run_attempt: 2, steps: [] });
     const none = seven();
     expect(none.code).toBe(1);
-    expect(none.out[0]).toBe('checks: NO MACHINE at a1b2c3d');
+    expect(none.out[0]).toBe(`checks: NO MACHINE at a1b2c3d · ${REPO}#7`);
     expect(none.out[1]).toContain(`gh api -X POST repos/${REPO}/actions/runs/900/rerun-failed-jobs`);
 
     const steps = [
@@ -74,7 +75,18 @@ describe('checks-cli.ts', () => {
       { name: WARM_BUILD, status: 'completed', conclusion: 'skipped' },
     ];
     answer(`repos/${REPO}/actions/jobs/42`, { run_id: 900, run_attempt: 2, steps });
-    expect(seven()).toMatchObject({ code: 0, out: ['checks: READY at a1b2c3d', '  3 checks passed, and the app compiled', expect.any(String)] });
+    expect(seven()).toMatchObject({ code: 0, out: [`checks: READY at a1b2c3d · ${REPO}#7`, '  3 checks passed, and the app compiled', expect.any(String)] });
+  });
+
+  it("the website's PR is READY with no checks, and its package.json is not native code here", () => {
+    const site = 'danieljmarkii/culprit-web';
+    answer(`repos/${site}/pulls/10`, { number: 10, state: 'open', title: 't', body: 'b', head: { sha: SHA, ref: 'x' }, base: { ref: 'main' } });
+    answer(`repos/${site}/commits/${SHA}/check-runs?per_page=100&page=1`, { check_runs: [] });
+    answer(`repos/${site}/pulls/10/files?per_page=100&page=1`, [{ filename: 'package.json' }]);
+    expect(cli('10', '--repo', site)).toEqual({ code: 0, out: [`checks: READY at a1b2c3d · ${site}#10`, '  this repository runs no check on a branch, so there is none to wait for'] });
+    // The same PR with no checks anywhere else is not ready.
+    github([]);
+    expect(seven().out[0]).toBe(`checks: WAITING at a1b2c3d · ${REPO}#7`);
   });
 
   it.each([

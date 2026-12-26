@@ -26,6 +26,15 @@ describe('the turns', () => {
   });
 
   it.each([
+    ['a line that names no origin', { origin: undefined }],
+    ['one whose origin says nothing', { origin: {} }],
+    // A phone's message is kept as blocks, whatever it carried beside its words.
+    ['one kept as blocks', { message: { role: 'user', content: [{ type: 'text', text: 'go project' }, { type: 'image' }] } }],
+  ])('%s is a turn', (_k, over) => {
+    expect(turns(typedLine(1, AT, 'go project', over))).toEqual(['person: go project']);
+  });
+
+  it.each([
     ['a shortening summary', { isCompactSummary: true }],
     ['a command or skill body', { isMeta: true }],
     ['a message from another session', { origin: { kind: 'peer' } }],
@@ -34,8 +43,8 @@ describe('the turns', () => {
     expect(turns(typedLine(1, AT, 'go project', over))).toEqual([]);
   });
 
-  it('a task notification and a queued message from another session are not turns', () => {
-    expect(turns(queuedLine(1, AT, 'go project', { commandMode: 'task-notification' }), queuedLine(2, AT, 'go project', { origin: { kind: 'peer' } }))).toEqual([]);
+  it('a task notification, a queued message from another session and any other attachment are not turns', () => {
+    expect(turns(...[{ commandMode: 'task-notification' }, { origin: { kind: 'peer' } }, { type: 'hook_context' }].map((over, i) => queuedLine(i, AT, 'go project', over)))).toEqual([]);
   });
 
   it('a tool answer and a broken last line are not turns', () => {
@@ -47,10 +56,17 @@ describe('the size', () => {
   it('is what the newest turn carried', () => {
     expect(parseRecord([saidLine(1, AT, 'a')]).tokens).toBe(42_000);
   });
+  const cut = (compactMetadata?: object) => JSON.stringify({ type: 'system', subtype: 'compact_boundary', timestamp: AT, compactMetadata });
   it('drops to the shortened size until the next turn says otherwise', () => {
-    const cut = JSON.stringify({ type: 'system', subtype: 'compact_boundary', timestamp: AT, compactMetadata: { preTokens: 367_000, postTokens: 61_000 } });
-    expect(parseRecord([saidLine(1, AT, 'a'), cut]).tokens).toBe(61_000);
-    expect(parseRecord([cut, saidLine(1, AT, 'a')]).tokens).toBe(42_000);
+    const shorter = cut({ preTokens: 367_000, postTokens: 61_000 });
+    expect(parseRecord([saidLine(1, AT, 'a'), shorter]).tokens).toBe(61_000);
+    expect(parseRecord([shorter, saidLine(1, AT, 'a')]).tokens).toBe(42_000);
+  });
+  it('is left as it was by a turn, or a shortening, that names no size', () => {
+    const carried = (usage: object) => parseRecord([saidLine(1, AT, 'a'), saidLine(2, AT, 'b', { message: { role: 'assistant', content: [], usage } })]).tokens;
+    expect(carried({ input_tokens: 5 })).toBe(5);
+    for (const nothing of [{}, { input_tokens: 0, cache_read_input_tokens: 0 }]) expect(carried(nothing)).toBe(42_000);
+    expect(parseRecord([saidLine(1, AT, 'a'), cut()]).tokens).toBe(42_000);
   });
   it('is unknown, never zero, when nothing says', () => {
     expect(parseRecord([typedLine(1, AT, 'hello')]).tokens).toBeUndefined();
@@ -82,31 +98,63 @@ describe('the platform reads', () => {
     expect(parseRecord(callLines('get_event', { session_id: SELF, event_uuid: id(3) }, 'Error: 503, the ccr service is unavailable')).missing.size).toBe(0);
   });
 
-  it('remembers when a session\'s messages were listed, and only then', () => {
-    const list = (kinds?: string[]) => parseRecord(callLines('list_events', { session_id: SELF, ...(kinds ? { kinds } : {}) }, { data: [] }, AT)).listed.get(SELF);
-    expect(list(['user'])).toBe(AT);
-    expect(list()).toBe(AT);
-    expect(list(['rate_limit_event'])).toBeUndefined();
-    expect(parseRecord(notFoundLines(SELF, 3)).listed.size).toBe(0);
+  // A search for a message ends only at a page that was read, so a page that was not says so.
+  describe('how far back a session\'s messages were listed', () => {
+    const at = (m: number) => `2026-12-24T15:${String(m).padStart(2, '0')}:00Z`;
+    const users = { kinds: ['user'] };
+    const before = { ...users, before_id: id(9) };
+    const list = (input: object, answer: string | object, when = at(30)) => callLines('list_events', { session_id: SELF, ...input }, answer, when);
+    const page = (minutes: number[], more = false, first = 9) => ({ data: [{ user: { uuid: id(99) } }, ...minutes.map((m) => webEvent(m, at(m), 'hi'))], has_more: more, first_id: id(first) });
+    const TOO_LARGE = 'Error: result (412,331 characters) exceeds maximum allowed tokens. Output has been saved to /root/x.txt.';
+    it.each<[string, string[], object | undefined]>([
+      ['every message, whatever their order', list(users, page([12, 10, 11])), { at: at(30), from: at(10) }],
+      ['a list of every kind', list({}, page([])), { at: at(30) }],
+      ['a list of other kinds is not one', list({ kinds: ['rate_limit_event'] }, page([10])), undefined],
+      ['nor is one event', notFoundLines(SELF, 3), undefined],
+      ['a page with more behind it', list(users, page([12], true)), { at: at(30), from: at(12), next: id(9) }],
+      ['then the page before it, which carries the list on', [...list(users, page([12], true)), ...list(before, page([7], true, 5), at(31))], { at: at(30), from: at(7), next: id(5) }],
+      ['then the last one, with nothing new in it', [...list(users, page([12], true)), ...list(before, page([]), at(31))], { at: at(30), from: at(12) }],
+      ['asked for again, it starts over', [...list(users, page([12], true)), ...list(users, page([20], true, 15), at(31))], { at: at(31), from: at(20), next: id(15) }],
+      ['a page too large to keep', list({ ...users, limit: 40 }, TOO_LARGE), { at: at(30), unread: 40 }],
+      ['one asked for with no limit, which is the tool\'s twenty', list(users, TOO_LARGE), { at: at(30), unread: 20 }],
+      ['one too large behind a page that was read', [...list(users, page([12], true)), ...list({ ...before, limit: 40 }, TOO_LARGE, at(31))], { at: at(30), from: at(12), unread: 40, next: id(9) }],
+      ['then a smaller one, which was read', [...list({ ...users, limit: 40 }, TOO_LARGE), ...list({ ...users, limit: 10 }, page([12]), at(31))], { at: at(31), from: at(12) }],
+    ])('%s', (_k, lines, want) => {
+      expect(parseRecord(lines).listed.get(SELF)).toEqual(want);
+    });
   });
 
   it('text that only looks like an answer is not one', () => {
     const fake = JSON.stringify({ ccr: { data: [webEvent(3, AT, 'go project')] } });
     expect(parseRecord([typedLine(1, AT, fake), saidLine(2, AT, fake)]).events.size).toBe(0);
-    const other = JSON.stringify({ type: 'assistant', uuid: id(8), timestamp: AT, message: { content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { session_id: SELF, event_uuid: id(3) } }] } });
     const back = JSON.stringify({ type: 'user', uuid: id(9), timestamp: AT, message: { content: [{ type: 'tool_result', tool_use_id: 't', content: fake }] } });
-    expect(parseRecord([other, back]).events.size).toBe(0);
+    const answered = (name: string) => parseRecord([JSON.stringify({ type: 'assistant', uuid: id(8), timestamp: AT, message: { content: [{ type: 'tool_use', id: 't', name, input: { session_id: SELF, event_uuid: id(3) } }] } }), back]).events.size;
+    expect(answered('mcp__claude-code-remote__get_event')).toBe(1);
+    // Another server may name its tool after the platform's.
+    for (const name of ['Bash', 'mcp__other__get_event', 'mcp__other__mcp__claude-code-remote__get_event', 'mcp__claude-code-remote__get_event_text']) expect(answered(name)).toBe(0);
   });
 });
 
 describe('the weekly meters', () => {
-  it('keeps the newest reading, the second meter included', () => {
-    const others = { usageScopes: { others: { opus: { utilization: 0.05, resets_at: 1798189200, at_limit: false } } } };
-    const rec = parseRecord([
-      ...callLines('list_events', { session_id: SELF, kinds: ['rate_limit_event'] }, { data: [meterEvent('2026-12-24T14:00:00Z', 0.28, 1798189200), meterEvent('2026-12-24T16:20:00Z', 0.3, 1798189200, others)] }),
+  const read = (...data: object[]) => parseRecord(callLines('list_events', { session_id: SELF }, { data }));
+  const RESETS = 1798189200;
+  const newest = meterEvent('2026-12-24T16:20:00Z', 0.3, RESETS, {
+    usageScopes: { others: { opus: { utilization: 0.05, resets_at: RESETS, at_limit: false }, sonnet: { utilization: 1, resets_at: RESETS, at_limit: true }, half: { utilization: 0.9 }, other: { resets_at: RESETS } } },
+  });
+
+  it('keeps the newest reading, every whole meter in it, and says which is at its limit', () => {
+    const rec = read(meterEvent('2026-12-24T14:00:00Z', 0.28, RESETS), newest);
+    expect(rec.meters).toEqual([
+      { name: 'week', used: 0.3, resetsAt: RESETS, status: 'allowed' },
+      { name: 'week:opus', used: 0.05, resetsAt: RESETS },
+      { name: 'week:sonnet', used: 1, resetsAt: RESETS, status: 'at_limit' },
     ]);
-    expect(rec.meters).toEqual([{ name: 'week', used: 0.3, resetsAt: 1798189200, status: 'allowed' }, { name: 'week:opus', used: 0.05, resetsAt: 1798189200 }]);
     expect(rec.metersAt).toBe('2026-12-24T16:20:00Z');
+  });
+  // Read after them, an ordinary message once could have made the meters read as unread.
+  it('an event that holds no reading takes none away', () => {
+    expect(read(newest, webEvent(3, AT, 'hi')).metersAt).toBe('2026-12-24T16:20:00Z');
+    expect(read(meterEvent(AT, 0.3, RESETS, { unifiedWindows: { seven_day: { utilization: 0.3 } } })).metersAt).toBeUndefined();
   });
 });
 
@@ -115,7 +163,8 @@ describe('finding this session\'s file', () => {
   afterAll(() => fs.rmSync(home, { recursive: true, force: true }));
   const dir = path.join(home, '.claude', 'projects', '-home-user-project-nyx');
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, 'abc-1.jsonl'), `${typedLine(1, AT, 'go project')}\n${saidLine(2, AT, 'ok')}\n`);
+  // The second one stands where an id that climbs out of its folder would land.
+  for (const f of [path.join(dir, 'abc-1.jsonl'), path.join(dir, '..', 'abc-1.jsonl')]) fs.writeFileSync(f, `${typedLine(1, AT, 'go project')}\n${saidLine(2, AT, 'ok')}\n`);
 
   it('reads the file named after the session, and nothing else', () => {
     expect(readOwnRecord({ HOME: home, CLAUDE_CODE_SESSION_ID: 'abc-1' })?.turns).toHaveLength(2);
@@ -133,7 +182,7 @@ describe('finding this session\'s file', () => {
 
 it('reads text from a string or from blocks, and from nothing else', () => {
   expect(textOf('a')).toBe('a');
-  expect(textOf([{ type: 'text', text: 'a' }, { type: 'image' }, { type: 'text', text: 'b' }])).toBe('a\nb');
+  expect(textOf([{ type: 'text', text: 'a' }, { type: 'image' }, null, 'c', { text: 5 }, { type: 'text', text: 'b' }])).toBe('a\nb');
   expect(textOf({ text: 'a' })).toBe('');
   expect(textOf(undefined)).toBe('');
 });

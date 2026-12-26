@@ -5,40 +5,37 @@
 // confirmed rows that then waited for a second word, `auto <rows>`. No dispatcher ever ran it.
 // This one needs no command and refuses nothing: an open question holds its own rows, a row
 // that is not written well enough is dispatch's to finish, and the go covers both, so neither
-// needs a second word when it clears.
+// needs a second word when it clears. The page is where an answer is kept: dispatch marks the
+// question ` ✓` in After, and it leaves this list and frees its rows in the same read.
 //
-// Pure: the plan plus `ruled` (an After ruling's key → the PM's words, read from the
-// `**Ruled before kickoff**` comment on the row's issue) come in; text comes out.
+// Pure: the plan comes in; text comes out.
 //
 // STATED BLIND SPOTS (C-38):
-//   - `ruled` is what the dispatcher read from those comments. The script cannot tell one the
-//     PM's typed ruling produced from one any session on the account posted; dispatch.md has
-//     the dispatcher write them only from the PM's reply.
+//   - A ` ✓` in After is whoever wrote it. The script cannot tell one the PM's typed answer
+//     produced from one a session added; dispatch.md has the dispatcher write it only from the
+//     PM's reply, beside a comment holding their words.
 //   - A design surface is a row the kept list calls taste. Its round counts as ratified only
 //     when the note names one after the word `ratified` (`Ratified round: R-3`); the script
 //     cannot check that the PM ratified it (kept.ts's same blind spot). A row with none is
 //     named as one that may come back with a design question, and its session decides.
 
-import { offerBlock, projectKey, type OfferInput, type ProjectRef } from './go.ts';
+import { offerBlock, projectKey, type OfferInput, type ProjectRef } from './offer.ts';
 import { asksOf, type Plan, type Verdict } from './plan.ts';
 import { normRow, type PageRow, type RowId } from './page.ts';
 import { noteGaps, type Unready } from './ready.ts';
 
-export type Ruling = {
-  key: string; // the hold's key for an After ruling
-  row: RowId;
-  issue?: string;
-  text: string; // what it waits on, in the page's words
-  brief: string[]; // the decision brief, ~4 lines
-  ruled?: string; // the PM's ruling, when given
-};
+// What only the PM can settle before a row starts: a question, an action of theirs, or something
+// no record shows ("two weeks of the PM's use"). `text` is the page's own words, less a
+// "ruled" that says what has not happened yet.
+export type Ask = { key: string; text: string; rows: RowId[] };
 export type MigrationStep = { row: RowId; issue?: string; applies: string[] };
 
+// Everything in it is about the rows the go would start: a row under way, one off the path and
+// one the PM took out need nothing said here.
 export type Kickoff = {
   alias: string;
-  rows: RowId[]; // unmerged rows, page order
-  rulings: Ruling[];
-  open: Ruling[]; // rulings not yet ruled
+  rows: RowId[]; // page order
+  asks: Ask[];
   migrations: MigrationStep[];
   unready: Unready[];
   offer: OfferInput;
@@ -65,92 +62,126 @@ export function comesBackFor(row: PageRow, v: Verdict): string[] {
   return out;
 }
 
-export function kickoff(plan: Plan, project: ProjectRef, opts: { ruled?: Record<string, string>; started?: boolean; productionLib?: string[] } = {}): Kickoff {
-  const ruled = opts.ruled ?? {};
+const ROLLED_BACK = /^#\d+ was rolled back/;
+
+export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boolean; productionLib?: string[]; out?: Iterable<RowId> } = {}): Kickoff {
   const verdictOf = (id: RowId) => plan.verdicts.find((v) => v.row === id)!;
   const live = plan.page.rows.filter((r) => r.id && verdictOf(r.id).state.kind !== 'merged');
   // The offer lists every row on the path that has not started: one that waits on a ruling or
-  // on dispatch is held, not left off, so clearing it needs no second word.
-  const rows = live.filter((r) => verdictOf(r.id).onPath && verdictOf(r.id).state.kind === 'none');
+  // on dispatch is held, not left off, so clearing it needs no second word. Two kinds are named
+  // beside it instead, since only a typed `go <row>` starts them: one the PM took out, and one
+  // whose merge was undone.
+  const open = live.filter((r) => verdictOf(r.id).onPath && verdictOf(r.id).state.kind === 'none');
+  const out = new Set(opts.out);
+  const left = open.filter((r) => out.has(r.id));
+  const undone = open.filter((r) => !out.has(r.id)).flatMap((r) => verdictOf(r.id).flags.filter((f) => ROLLED_BACK.test(f)).slice(0, 1).map((why) => ({ row: r.id, why })));
+  const rows = open.filter((r) => !left.includes(r) && !undone.some((u) => u.row === r.id));
 
-  const rulings: Ruling[] = [];
-  const held = new Map<string, RowId[]>();
-  for (const row of live) {
+  // A wait the script cannot see end holds its row for ever with nobody told. One that names
+  // the PM (`two weeks of the PM's use`) is asked beside the questions; any other (`the data
+  // export project`, `PR-01's flag live`) is dispatch's to name on the page.
+  const unseen = (row: PageRow) => row.after.filter((a) => a.kind === 'partial' || a.kind === 'group' || a.kind === 'unknown').map((a) => a.text);
+  const NAMES_PM = /\bPM\b/;
+  const here = new Set(plan.page.rows.flatMap((r) => r.issues));
+  const gather = (of: (row: PageRow) => { key: string; text: string }[]): Ask[] => {
+    const all = new Map<string, Ask>();
+    for (const row of rows)
+      for (const { key, text } of of(row)) {
+        const a = all.get(key) ?? { key, text, rows: [] };
+        all.set(key, { ...a, rows: [...new Set([...a.rows, row.id])] });
+      }
+    return [...all.values()];
+  };
+  const asks = gather((row) => {
     const v = verdictOf(row.id);
-    // An After item that waits on a ruling or a PM action is a ruling the run would meet.
-    // (`CUL-NNN merged` is a dependency, not a ruling: its hold is kind pm too, so the After
-    // item's own kind decides.)
-    const asks = new Set(row.after.filter((a) => a.kind === 'ruling' || a.kind === 'pm').map((a) => (a as { key: string }).key));
-    for (const h of v.holds.filter((x) => x.kind === 'waits' || ((x.kind === 'ruling' || x.kind === 'pm') && asks.has(x.key)))) {
-      held.set(h.key, [...new Set([...(held.get(h.key) ?? []), row.id])]);
-      if (rulings.some((r) => r.key === h.key)) continue;
-      rulings.push({
-        key: h.key,
-        row: row.id,
-        issue: v.issue,
-        text: h.text,
-        brief: [`Deciding: ${h.text} (holds PR-${row.id}).`, 'Options: (a) rule it now (recommended: its rows then start in order); (b) leave it, and only those rows wait.', 'Consequence: nothing else waits for it.'],
-        ...(ruled[h.key] ? { ruled: ruled[h.key] } : {}),
-      });
-    }
-  }
-  const open = rulings.filter((r) => !r.ruled);
+    return [
+      ...v.holds.filter((h) => h.kind === 'ruling' || h.kind === 'pm' || h.kind === 'waits').map((h) => ({ key: h.key, text: h.kind === 'waits' ? h.key : h.text })),
+      ...unseen(row).filter((t) => NAMES_PM.test(t)).map((t) => ({ key: t, text: t })),
+      ...v.onPm.map((i) => ({ key: i, text: `your answer on ${i}` })),
+    ].map(({ key, text }) => ({ key, text: text.replace(/^(?:a |the )?ruling on /i, '').replace(/ ruled\b/i, '') }));
+  });
+  // What is neither the PM's nor on this page: an issue of another project, a release.
+  const outside = gather((row) => verdictOf(row.id).holds.filter((h) => h.kind === 'release' || h.kind === 'ga' || (h.kind === 'work' && !here.has(h.key))));
 
-  const migrations: MigrationStep[] = live
+  // In the page's own order. By rank, Record listed PR-14 before the PR-01 it follows.
+  const migrations: MigrationStep[] = rows
     .filter((r) => verdictOf(r.id).gate.migration)
-    .sort((a, b) => verdictOf(a.id).rank - verdictOf(b.id).rank || live.indexOf(a) - live.indexOf(b))
     .map((r) => ({ row: r.id, issue: verdictOf(r.id).issue, applies: appliesOf(r) }));
-  const unready: Unready[] = live.map((r) => ({ row: r.id, why: noteGaps(r, verdictOf(r.id).gate) })).filter((u) => u.why.length);
+  const unready: Unready[] = rows
+    .map((r) => ({
+      row: r.id,
+      why: [
+        ...noteGaps(r, verdictOf(r.id).gate),
+        ...unseen(r).filter((t) => !NAMES_PM.test(t)).map((t) => `its After says "${t}", which nothing here can see end: name the \`PR-NN\` or \`CUL-NNN merged\` that ends it`),
+      ],
+    }))
+    .filter((u) => u.why.length);
 
   const offered = new Set(rows.map((r) => r.id));
-  const back = new Map<string, RowId[]>();
-  for (const r of rows) for (const what of comesBackFor(r, verdictOf(r.id))) back.set(what, [...(back.get(what) ?? []), r.id]);
+  // A row that waits for one the go does not start would sit with nobody told why.
+  const partsOf = (id: RowId) => id.split(' + ');
+  const behind = rows.flatMap((r) => {
+    const chained = plan.page.order.flatMap((o) => {
+      const at = o.kind === 'chain' ? o.rows.findIndex((x) => partsOf(r.id).includes(x)) : -1;
+      return at > 0 ? (o as { rows: RowId[] }).rows.slice(0, at) : [];
+    });
+    const before = [...new Set([...r.after.flatMap((a) => (a.kind === 'pr' ? [a.row] : [])), ...chained])];
+    const on = live.filter((x) => !offered.has(x.id) && verdictOf(x.id).state.kind === 'none' && partsOf(x.id).some((part) => before.includes(part)));
+    return on.map((x) => ({ row: r.id, on: x.id }));
+  });
+  const back = gather((r) => comesBackFor(r, verdictOf(r.id)).map((what) => ({ key: what, text: what })));
+  const said = (xs: Ask[]) => xs.map((a) => ({ what: a.text, rows: a.rows }));
   const offer: OfferInput = {
     project,
     rows: rows.map((r) => ({ row: r.id, what: r.what })),
-    comesBack: [...back].map(([what, on]) => ({ what, rows: on })),
-    waitsOn: open.flatMap((r) => {
-      const on = (held.get(r.key) ?? []).filter((x) => offered.has(x));
-      return on.length ? [`${r.text} (${on.map((x) => `PR-${x}`).join(', ')})`] : [];
-    }),
-    notYet: unready.map((u) => u.row).filter((r) => offered.has(r)),
+    comesBack: said(back),
+    waitsOn: said(asks),
+    outside: said(outside),
+    notYet: unready.map((u) => u.row),
+    rules: plan.page.order.filter((o) => o.kind === 'unread').length + (plan.page.doneMeansUnread ? 1 : 0),
+    behind,
+    again: rows.map((r) => r.id).filter((r) => verdictOf(r).before),
+    undone,
+    leftOut: left.map((r) => r.id),
     // The 30 question limit speaks here and nowhere else (R6): the PM reads it beside the offer,
     // and their `go project` is the answer to it. It holds no row.
     ...(plan.queue?.over && !opts.started ? { queueOver: `Your queue holds ${plan.queue.actionable} questions, past its limit of ${plan.queue.cap}, so answering some first is the better order. "go project" still starts it.` } : {}),
   };
 
   const perRow: Record<RowId, number> = {};
-  for (const row of live) perRow[row.id] = asksOf(row, verdictOf(row.id).gate, { covered: offered.has(row.id), rulings: 0, productionLib: opts.productionLib }).n;
-  // `go project` itself, each open ruling, then what every row asks on its own.
-  const inputs = 1 + open.length + Object.values(perRow).reduce((a, b) => a + b, 0);
-  return { alias: plan.alias, rows: live.map((r) => r.id), rulings, open, migrations, unready, offer, forecast: { rows: live.length, inputs, perRow } };
+  for (const row of rows) perRow[row.id] = asksOf(row, verdictOf(row.id).gate, { covered: true, rulings: 0, productionLib: opts.productionLib }).n;
+  // `go project` itself, each thing to settle first, then what every row asks on its own.
+  const inputs = 1 + asks.length + Object.values(perRow).reduce((a, b) => a + b, 0);
+  return { alias: plan.alias, rows: rows.map((r) => r.id), asks, migrations, unready, offer, forecast: { rows: rows.length, inputs, perRow } };
 }
 
-// Why there is nothing to offer, or undefined when there is.
-export function whyNoOffer(k: Kickoff, plan: Plan): string | undefined {
+// Why there is nothing to offer, or undefined when there is. `open`: what nobody has read or
+// settled yet. The list is the one thing the PM answers, so it goes out only when it is right.
+export function whyNoOffer(k: Kickoff, plan: Plan, open: string[] = []): string | undefined {
+  if (open.length) return 'what is not read or not settled above comes first. Then run plan again';
   if (!plan.page.doneMeans) return 'the page has no Done means (rows): line, so nothing says which rows the project is (Unblock kind g)';
-  if (!k.offer.rows.length) return 'no row on the Done means path is waiting to start';
   if (!projectKey(k.offer.project.url)) return 'the facts carry no `project.url` (get_project returns it), so a go could not be tied to this project';
-  return undefined;
+  if (k.offer.rows.length) return undefined;
+  const alone = [...(k.offer.leftOut ?? []), ...(k.offer.undone ?? []).map((u) => u.row)];
+  return alone.length
+    ? `every row left on the Done means path needs its own word (${alone.map((r) => `"go ${r.split(' + ')[0]}"`).join(', ')}): the PM took it out, or its merge was undone`
+    : 'no row on the Done means path is waiting to start';
 }
 
-export function renderKickoff(k: Kickoff, plan: Plan): string {
+export function renderKickoff(k: Kickoff, plan: Plan, open: string[] = []): string {
   const out: string[] = [];
   const say = (s = '') => out.push(s);
-  const none = whyNoOffer(k, plan);
-  if (k.rulings.length) {
-    say(`Questions this project needs: ${k.open.length} open of ${k.rulings.length}`);
-    for (const r of k.rulings) {
-      say(` ${r.key}${r.ruled ? ` ✓ ruled: ${r.ruled}` : ''}`);
-      if (!r.ruled) for (const l of r.brief) say(`    ${l}`);
-    }
+  const none = whyNoOffer(k, plan, open);
+  if (k.asks.length) {
+    say('Waiting on the PM before their rows can start (write each question as a decision brief, from its issue):');
+    for (const a of k.asks) say(` ${a.text} · holds ${a.rows.map((r) => `PR-${r}`).join(', ')}`);
   }
   if (k.migrations.length) say(`Database changes, in order: ${k.migrations.map((m) => `PR-${m.row} (${m.applies.join(', ')})`).join(' · ')}`);
   if (k.unready.length) {
-    say('Notes to finish, each from its own issue, before its row can start (yours, never a question for the PM):');
+    say('To finish on the page, each from its own issue, before its row can start (yours, never a question for the PM):');
     for (const u of k.unready) say(` PR-${u.row} — ${u.why.join('; ')}`);
   }
-  say(`Forecast: ${k.forecast.rows} rows · ${k.forecast.inputs} typed inputs (go project, ${k.open.length} open question${k.open.length === 1 ? '' : 's'}, then ${k.rows.map((r) => `PR-${r} ${k.forecast.perRow[r]}`).join(' · ')})`);
+  if (k.rows.length) say(`Forecast: ${k.forecast.rows} rows · ${k.forecast.inputs} typed inputs (go project, ${k.asks.length} to settle first, then ${k.rows.map((r) => `PR-${r} ${k.forecast.perRow[r]}`).join(' · ')})`);
   if (none) say(`No offer: ${none}.`);
   else {
     say('The offer. Print it whole and unchanged as the last thing in your message, with a "Go project" button:');

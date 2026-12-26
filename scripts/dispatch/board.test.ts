@@ -2,9 +2,9 @@
 // the prose-written one carried, and the parse that refuses the one it actually wrote.
 
 import * as F from './fixtures/facts-2026-10-05.ts';
-import { markPath, renderBoard, shortReason, validateBoard } from './board.ts';
+import { markPath, renderBoard, shortReason, validateBoard, type BoardInput, type BoardShape } from './board.ts';
 import { stripTags } from './page.ts';
-import { planDispatch } from './plan.ts';
+import { planDispatch, type PlanInput } from './plan.ts';
 
 const NOW = '2026-10-05T12:35:00Z';
 const plan = planDispatch({
@@ -69,34 +69,92 @@ describe('the digest shape (D4: the PM reads the digests)', () => {
   });
 });
 
-// CUL-3367 R6: a session that stopped to ask is the PM's, not a row that runs.
-describe('a session that waits for an answer, and the picks the Board asks for', () => {
-  const page = (done?: string) => [
+// CUL-3367 R6: what the Board says of the one go, and what it puts under Needs you.
+describe('the go, and what needs the PM', () => {
+  // PR-05 waits for PR-01, and PR-09 is off the path. The notes are whole and the issues read,
+  // which a row needs before a go starts it.
+  const ROWS = ['01', '02', '03', '04', '05', '09'];
+  const DONE = 'Done means (rows): 01, 02, 03, 04, 05';
+  const PAGE = [
     '| PR | Issue(s) | What it is | After | Lane |', '| -- | -- | -- | -- | -- |',
-    '| 01 | CUL-1 | a | — | A |', '| 02 | CUL-2 | b | — | A |', '| 09 | CUL-9 | c | — | A |', '',
-    ...(done ? [`Done means (rows): ${done}`, ''] : []),
+    ...ROWS.map((r) => `| ${r} | CUL-${Number(r)} | Row ${r} | ${r === '05' ? 'PR-01' : '—'} | A |`), '', DONE, '',
+    ...ROWS.map((r) => `**PR-${r} · Row ${r}.** \`lib/f${r}.ts\`. Mode: BUILD. Verify with: jest. Done when it is.`),
   ].join('\n');
-  const at = '2026-10-05T11:00:00Z';
-  const boardOf = (done?: string) =>
-    renderBoard({
-      now: NOW,
-      shape: 'digest',
+  const go = { session: 'session_01Me', offer: 'o1', go: 'g1', at: '2026-10-05T10:00:00Z', rows: ROWS.slice(0, 5).map((row) => ({ row, what: `Row ${row}` })), except: [] };
+  const launch = (row: string, session: string, at = '2026-10-05T11:00:00Z') => ({ project: 'Tiny', row, issue: `CUL-${Number(row)}`, session, branch: `claude/tiny-pr${row}-${session}`, at });
+  const ASKED: Partial<PlanInput> = { launches: [launch('01', 's1')], sessions: { s1: 'blocked' } };
+  // PR-01 waits for an answer, two sessions build PR-02, and PR-03 is in review.
+  const BUSY: Partial<PlanInput> = {
+    launches: [launch('01', 's1'), launch('02', 's2a'), launch('02', 's2b', '2026-10-05T11:30:00Z')],
+    sessions: { s1: 'blocked', s2a: 'working', s2b: 'working' },
+    prs: [{ number: 700, title: 'Tiny PR-03: x', state: 'open', headRef: 'claude/tiny-pr03-1', createdAt: '2026-10-05T11:00:00Z' }],
+  };
+  const render = (shape: BoardShape, over: Partial<PlanInput>, says?: BoardInput['go'], page = PAGE) => {
+    const text = renderBoard({
+      now: NOW, shape, go: says,
       plan: planDispatch({
-        now: NOW, project: { name: 'Tiny: a test page', description: page(done) }, prs: [], issues: {}, claims: [], sessions: { s1: 'blocked' }, mainMigrations: [],
-        launches: [{ project: 'Tiny', row: '01', issue: 'CUL-1', session: 's1', branch: 'claude/tiny-pr01-10051100', at, how: 'go' }],
+        now: NOW, project: { name: 'Tiny: a test page', description: page }, prs: [], claims: [], sessions: {}, launches: [], mainMigrations: [],
+        issues: Object.fromEntries(ROWS.map((r) => `CUL-${Number(r)}`).map((id) => [id, { id, state: 'Todo', labels: [], blockedBy: [] }])),
+        ...over,
       }),
-    }).split('\n');
-  const needs = (done?: string) => boardOf(done).find((l) => l.startsWith('* **Needs you:**'));
+    });
+    expect(validateBoard(text, { now: NOW, merged: new Set(), rows: new Set(ROWS) })).toEqual([]);
+    return text;
+  };
+  const boardOf = (over: Partial<PlanInput>, says?: BoardInput['go'], page = PAGE) =>
+    Object.fromEntries([...render('digest', over, says, page).matchAll(/^\* \*\*(.+?):\*\* (.*)$/gm)].map((m) => [m[1], m[2]]));
 
-  it('is under Needs you, and not under Running', () => {
-    expect(needs('01, 02')).toBe('* **Needs you:** PR-01 (an answer in its session, since 10/5); a pick: PR-02');
-    expect(boardOf('01, 02')).toContain('* **Running:** nothing');
+  it('a session that waits for an answer is under Needs you, and not under Running', () => {
+    const b = boardOf(ASKED);
+    expect(b['Needs you']).toBe('PR-01 (an answer in its session, since 10/5); a pick: PR-02, PR-03, PR-04');
+    expect(b.Running).toBe('nothing');
   });
 
   it('asks for a pick on the path only, and for every row when the page names no path', () => {
-    expect(needs('01, 02')).not.toContain('PR-09');
-    expect(boardOf('01, 02').find((l) => l.startsWith('* **Next:**'))).toContain('PR-09 (proposed)');
-    expect(needs()).toBe('* **Needs you:** PR-01 (an answer in its session, since 10/5); a pick: PR-02, PR-09');
+    expect(boardOf(ASKED).Next).toContain('PR-09 (proposed)');
+    expect(boardOf(ASKED, undefined, PAGE.replace(DONE, ''))['Needs you']).toMatch(/; a pick: PR-02, PR-03, PR-04, PR-09$/);
+  });
+
+  // Under a standing pause it read "Needs you: nothing" and "PR-02 (on your go)", and before
+  // the go it asked for a pick while the chat asked for "go project".
+  const each = (how: string) => ['01', '02', '03', '04'].map((r) => `PR-${r} (${how})`).join('; ');
+  const PAUSED = 'you paused it (2026-10-05T12:00:00Z); "go project", or "go <row>" for one, starts it again';
+  it.each<[string, Partial<PlanInput>, BoardInput['go'], string, string]>([
+    ['no go, and nothing to offer', {}, { live: false }, 'a pick: PR-01, PR-02, PR-03, PR-04', `${each('proposed')}; PR-09 (proposed); PR-05 after PR-01`],
+    ['no go, and an offer', {}, { live: false, offered: true }, '"go project", to start its rows', `${each('ready')}; PR-09 (ready); PR-05 after PR-01`],
+    ['a go', { go }, { live: true }, 'nothing', `${each('starts by itself')}; PR-09 (proposed); PR-05 after PR-01`],
+    ['a go the PM paused', { go }, { live: true, stopped: PAUSED, offered: true }, `paused: ${PAUSED}; "go project", to start its rows`, `${each('ready, and paused')}; PR-09 (ready); PR-05 after PR-01`],
+    ['a go two crashes paused', { go }, { live: true, stopped: 'two sessions in a row ended with nothing' }, 'paused: two sessions in a row ended with nothing', `${each('ready, and paused')}; PR-09 (proposed); PR-05 after PR-01`],
+  ])('%s', (_what, over, says, needs, next) => {
+    const b = boardOf(over, says);
+    expect(b['Needs you']).toBe(needs);
+    expect(b.Next).toBe(next);
+  });
+
+  it('puts the pause first and the ask last, and names both sessions that build one row', () => {
+    const b = boardOf({ ...BUSY, go }, { live: true, stopped: 'you paused it', offered: true });
+    expect(b['Needs you'].split('; ')).toEqual([
+      'paused: you paused it',
+      'PR-01 (an answer in its session, since 10/5)',
+      'PR-03 (#700)',
+      'PR-02 (two sessions build it, close one: s2b, s2a)',
+      '"go project", to start its rows',
+    ]);
+    expect(b.Next).toBe('PR-04 (ready, and paused); PR-09 (ready); PR-05 after PR-01');
+  });
+
+  // Read through the plan, whose sentences these are.
+  it('names the order rule that holds a row, in the table\'s own words', () => {
+    const rules = "## Never at the same time\n\n* PR-03, PR-04\n* PR-09, CUL-700\n* No more than two of this project's rows run at once\n";
+    const other = { ...BUSY.prs![0], number: 701, title: 'Another project (CUL-700)', headRef: 'claude/other' };
+    const table = render('table', { ...BUSY, prs: [...BUSY.prs!, other] }, undefined, `${PAGE}\n\n${rules}`);
+    expect(table.split('\n').filter((l) => /^\| (?:04|05|09) /.test(l))).toEqual([
+      '| 04 | CUL-4 | waiting on PR-03 (one at a time) |',
+      '| 05 | CUL-5 | waiting on PR-01 |',
+      '| 09 | CUL-9 | waiting on CUL-700 (one at a time) |',
+    ]);
+    const full = render('table', BUSY, undefined, `${PAGE}\n\n${rules.replace('* PR-03, PR-04\n', '')}`);
+    expect(full).toContain('| 04 | CUL-4 | waiting on a free place (2 at once) |');
   });
 });
 
@@ -122,6 +180,8 @@ it.each([
   ['after PR-31, not merged', 'PR-31'],
   ['hotspot CLAUDE.md is held by #1064 (PR-60, parked)', '#1064 (CLAUDE.md)'],
   ['a ruling: "ruling sheet drug and age items"', 'ruling: ruling sheet drug'],
+  ['hotspot lib/a.ts goes to PR-05, which starts first', 'PR-05 (starts first)'],
+  ['one at a time with PR-05, which starts first', 'PR-05 (one at a time)'],
 ])('shortReason(%s)', (r, s) => expect(shortReason(r)).toBe(s));
 
 it('a row with no readable PR number still renders a Board that parses (found by review)', () => {

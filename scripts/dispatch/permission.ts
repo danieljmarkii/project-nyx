@@ -11,9 +11,11 @@
 import type { Launch, SessionBucket } from './plan.ts';
 import { rowLabel, type Wake } from './stall.ts';
 
-// The wording of a permission dialog's summary. Loose on purpose: a false match puts one
-// extra line in front of the PM; a miss leaves a child frozen until the next check-in.
-export const PERMISSION = /\b(approve|deny|allow|permission)\b/i;
+// A permission dialog's summary always opens so (`Approve or deny Bash`, every one measured).
+// It was any of four words until this stopped a whole project (CUL-3367): a session asking "Do
+// you approve the one-line edit to the spec?" is a question, and no dialog. A dialog in words
+// this does not know still shows as `blocked`, beside a stop that goes on.
+export const PERMISSION = /^\s*approve or deny\b/i;
 
 export type PromptInput = {
   alias: string;
@@ -34,7 +36,7 @@ export type Prompt = {
 };
 
 // A working child has answered (or never had) the dialog; a gone one cannot be answered.
-const mayWait = (bucket: SessionBucket) => bucket !== 'working' && bucket !== 'gone';
+const mayWait = (bucket?: SessionBucket) => bucket !== 'working' && bucket !== 'gone';
 
 export function findPrompts(input: PromptInput): Prompt[] {
   const out: Prompt[] = [];
@@ -46,7 +48,7 @@ export function findPrompts(input: PromptInput): Prompt[] {
     const session = l.session!;
     if (seen.has(session)) continue;
     seen.add(session);
-    const bucket = input.sessions[session] ?? 'gone';
+    const bucket = input.sessions[session]; // nobody read it: plan.ts asks for it, and it may wait
     if (!mayWait(bucket)) continue;
     const text = (input.needsAction[session] ?? '').trim();
     const base = { row: rowLabel(l), session, title: input.titles?.[session] ?? session, needsAction: text || '(none read)' };
@@ -63,7 +65,7 @@ export function findPrompts(input: PromptInput): Prompt[] {
 // as "no prompt", the quiet answer, so the caller says so instead. It asks only for the ones
 // whose answer `findPrompts` would use.
 export function unread(input: Pick<PromptInput, 'alias' | 'launches' | 'sessions' | 'needsAction'>): string[] {
-  const live = input.launches.filter((l) => l.project === input.alias && l.session && mayWait(input.sessions[l.session] ?? 'gone'));
+  const live = input.launches.filter((l) => l.project === input.alias && l.session && mayWait(input.sessions[l.session]));
   return [...new Set(live.map((l) => l.session!))].filter((s) => !(s in input.needsAction));
 }
 

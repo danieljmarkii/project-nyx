@@ -21,7 +21,7 @@ const ROOT = path.resolve(DIR, '../..');
 
 type Mutant = { check: string; file: string; from: string; to: string };
 
-const MUTANTS: Mutant[] = [
+export const MUTANTS: Mutant[] = [
   // The 21:10Z slot arithmetic.
   { check: 'slots are cap minus in flight', file: 'plan.ts', from: 'const rawSlots = cap - inFlight.length;', to: 'const rawSlots = cap - inFlight.length + 1;' },
   { check: 'a parked PR takes no slot', file: 'plan.ts', from: '    if (pr && parkedPrs.has(pr.number)) continue;\n', to: '' },
@@ -445,6 +445,7 @@ const MUTANTS: Mutant[] = [
   { check: 'a closed PR is not a crash', file: 'go.ts', from: "pr.state === 'open' ? 'going' : 'gone';", to: "pr.state === 'open' ? 'going' : 'died';" },
   // The pauses.
   { check: "the PM's pause stops it", file: 'go.ts', from: 'if (f.pausedAt && ms(f.pausedAt) > ms(f.go.at)) out.stop.push(', to: 'if (false) out.stop.push(' },
+  { check: 'the posted updates unread holds the start', file: 'go.ts', from: 'if (!f.updates) out.read.push(', to: 'if (false) out.read.push(' },
   { check: 'a newer go lifts the pause', file: 'go.ts', from: 'if (f.pausedAt && ms(f.pausedAt) > ms(f.go.at)) out.stop.push(', to: 'if (f.pausedAt) out.stop.push(' },
   { check: 'a broken main stops it', file: 'go.ts', from: "else if (done.conclusion !== 'success') out.stop.push(", to: 'else if (false) out.stop.push(' },
   { check: 'main not read starts nothing', file: 'go.ts', from: '  if (!done) out.read.push(', to: '  if (!done) out.note.push(' },
@@ -569,6 +570,7 @@ const MUTANTS: Mutant[] = [
   // The command line, end to end (cli.test.ts).
   { check: 'a go in the facts file is dropped', file: 'cli.ts', from: "go: state.kind === 'live' ? state.go : undefined };", to: "go: state.kind === 'live' ? state.go : (f as Loaded).go };" },
   { check: 'the go an update carries is found past one that says none', file: 'cli.ts', from: ".map((u) => closingLine(u, 'Go')).find((l) => parseGoLine(l));", to: ".map((u) => closingLine(u, 'Go'))[0];" },
+  { check: 'the pause check sees whether the updates were read', file: 'cli.ts', from: 'pausedAt: f.pausedAt, updates: f.updates, mainRuns: f.mainRuns,', to: 'pausedAt: f.pausedAt, updates: f.updates ?? [], mainRuns: f.mainRuns,' },
   { check: 'a posted pause is read', file: 'cli.ts', from: "const pauses = [state.kind === 'live' ? state.pausedAt : undefined, pausePosted(f.updates ?? [], f.now)]", to: "const pauses = [state.kind === 'live' ? state.pausedAt : undefined]" },
   { check: 'a pointer not read yet is carried on', file: 'cli.ts', from: "go: f.go ?? (f.state.kind === 'unread' ? parseGoLine(f.carried) : undefined),", to: 'go: f.go,' },
   { check: 'a held go starts nothing', file: 'cli.ts', from: 'else if (pauses.stop.length || pauses.read.length) lines.push(', to: 'else if (false) lines.push(' },
@@ -592,36 +594,41 @@ function suiteGreen(where = 'scripts/dispatch/'): boolean {
   return r.status === 0;
 }
 
-if (!suiteGreen()) {
-  console.error('the suite is red before any mutant: fix it first');
-  process.exit(1);
+function main() {
+  if (!suiteGreen()) {
+    console.error('the suite is red before any mutant: fix it first');
+    process.exit(1);
+  }
+
+  const arg = (name: string) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
+  const only = arg('--only')?.split(',');
+  const [shard, shards] = (arg('--shard') ?? '1/1').split('/').map(Number);
+  const RUN = MUTANTS.filter((m) => !only || only.includes(m.file)).filter((_, i) => i % shards === shard - 1);
+  let failed = 0;
+  for (const m of RUN) {
+    const file = path.join(DIR, m.file);
+    const original = fs.readFileSync(file, 'utf8');
+    const hits = original.split(m.from).length - 1;
+    if (hits !== 1) {
+      console.log(`ANCHOR  ${m.check} (${m.file}: matched ${hits} times)`);
+      failed++;
+      continue;
+    }
+    try {
+      fs.writeFileSync(file, original.replace(m.from, () => m.to));
+      // Its own suite first, where most die; only a survivor there needs the rest. A `.md` has
+      // none, and jest answers "no tests found" with the same exit code as a red run.
+      const own = m.file.endsWith('.ts') ? path.join(DIR, m.file.replace(/\.ts$/, '.test.ts')) : '';
+      const green = (!own || !fs.existsSync(own) || suiteGreen(own)) && suiteGreen();
+      console.log(`${green ? 'SURVIVED' : 'killed  '}  ${m.check}`);
+      if (green) failed++;
+    } finally {
+      fs.writeFileSync(file, original);
+    }
+  }
+  console.log(`${RUN.length - failed} of ${RUN.length} mutants killed`);
+  process.exit(failed ? 1 : 0);
 }
 
-const arg = (name: string) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
-const only = arg('--only')?.split(',');
-const [shard, shards] = (arg('--shard') ?? '1/1').split('/').map(Number);
-const RUN = MUTANTS.filter((m) => !only || only.includes(m.file)).filter((_, i) => i % shards === shard - 1);
-let failed = 0;
-for (const m of RUN) {
-  const file = path.join(DIR, m.file);
-  const original = fs.readFileSync(file, 'utf8');
-  const hits = original.split(m.from).length - 1;
-  if (hits !== 1) {
-    console.log(`ANCHOR  ${m.check} (${m.file}: matched ${hits} times)`);
-    failed++;
-    continue;
-  }
-  try {
-    fs.writeFileSync(file, original.replace(m.from, () => m.to));
-    // Its own suite first, where most die; only a survivor there needs the rest. A `.md` has
-    // none, and jest answers "no tests found" with the same exit code as a red run.
-    const own = m.file.endsWith('.ts') ? path.join(DIR, m.file.replace(/\.ts$/, '.test.ts')) : '';
-    const green = (!own || !fs.existsSync(own) || suiteGreen(own)) && suiteGreen();
-    console.log(`${green ? 'SURVIVED' : 'killed  '}  ${m.check}`);
-    if (green) failed++;
-  } finally {
-    fs.writeFileSync(file, original);
-  }
-}
-console.log(`${RUN.length - failed} of ${RUN.length} mutants killed`);
-process.exit(failed ? 1 : 0);
+// Importing the list (a check of its anchors does) runs nothing.
+if (process.argv[1] === new URL(import.meta.url).pathname) main();

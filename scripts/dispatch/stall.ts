@@ -48,7 +48,8 @@ export type Stall = {
   row: string; // `PR-23a`, or the issue id for a `--row` launch
   session: string;
   pr: number;
-  kind: 'stalled' | 'ci-wait'; // stalled → send the note; ci-wait → idle while checks run, keep a check-in near
+  // stalled → send the note; ci-wait → idle while checks run, keep a check-in near
+  kind: 'stalled' | 'ci-wait';
   note?: string; // the facts-only text, absent when this head was already noted
   notedAt?: string;
   heldBy?: string; // the note is held, and why
@@ -81,7 +82,11 @@ export function rowLabel(l: Pick<Launch, 'row'>): string {
 // through it (guards/productionGate.test.ts).
 export function noteText(row: string, pr: ChildPr): string {
   const sha = pr.headSha ? ` at ${pr.headSha.slice(0, 7)}` : '';
-  return `/dispatch note · ${row} · #${pr.number}${sha}: every check that counts passed (the last at ${pr.checks?.doneAt ?? 'unknown'}), GitHub reports it mergeable, and this session is idle.`;
+  // GitHub gives up on a Mac without a word to anyone, so this is the only way the session hears.
+  const state = pr.checks?.state === 'unsure'
+    ? `the simulator run its native change waits for ended without a pass at ${pr.checks.doneAt ?? 'an unknown time'}, the other checks that count passed`
+    : `every check that counts passed (the last at ${pr.checks?.doneAt ?? 'unknown'}), GitHub reports it mergeable`;
+  return `/dispatch note · ${row} · #${pr.number}${sha}: ${state}, and this session is idle.`;
 }
 
 export function findStalls(input: StallInput): Stall[] {
@@ -103,13 +108,16 @@ export function findStalls(input: StallInput): Stall[] {
       continue;
     }
     // No head sha read → no once-per-head record, so nothing is sent (it would re-send every run).
-    if (pr.checks?.state !== 'success' || pr.mergeable !== true || !pr.checks.doneAt || !pr.headSha) continue;
+    const unsure = pr.checks?.state === 'unsure';
+    if (!unsure && (pr.checks?.state !== 'success' || pr.mergeable !== true)) continue;
+    if (!pr.checks?.doneAt || !pr.headSha) continue;
     if (now - ms(pr.checks.doneAt) < STALL_GRACE_MIN * 60_000) continue;
     if (input.overCap?.includes(row)) {
       out.push({ row, session, pr: pr.number, kind: 'stalled', heldBy: 'over the findings cap: fold its findings into one class issue first' });
       continue;
     }
-    const noted = input.notes.find((n) => n.session === session && n.sha === pr.headSha);
+    // A Mac is asked for three times on one head, so each run that ends gets its own note.
+    const noted = input.notes.find((n) => n.session === session && n.sha === pr.headSha && !(unsure && ms(pr.checks!.doneAt!) > ms(n.at)));
     out.push({ row, session, pr: pr.number, kind: 'stalled', ...(noted ? { notedAt: noted.at } : { note: noteText(row, pr) }) });
   }
   return out;

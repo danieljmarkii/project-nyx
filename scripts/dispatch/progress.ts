@@ -124,12 +124,13 @@ export function unitsFromPlan(plan: Plan, prs: PrFact[]): Unit[] {
   return out;
 }
 
-export function nextFromPlan(plan: Plan): NextItem[] {
-  const out: NextItem[] = [...plan.launch, ...plan.proposal, ...plan.overCap].map((r) => ({ id: `PR-${r}`, on: 'now' }));
+// `paused`: the PM stopped it, so what is ready waits for their word (CUL-3367).
+export function nextFromPlan(plan: Plan, paused = false): NextItem[] {
+  const out: NextItem[] = [...plan.launch, ...plan.proposal, ...plan.overCap].map((r) => ({ id: `PR-${r}`, on: paused ? 'your "go project" (it is paused)' : 'now' }));
   for (const v of plan.verdicts) {
     if (!v.row || v.state.kind !== 'none' || !v.reasons.length) continue;
-    const deps = v.reasons.map((r) => /^after PR-(\w+), not merged$/.exec(r)?.[1]);
-    if (deps.every(Boolean)) out.push({ id: `PR-${v.row}`, on: `${deps.map((d) => `PR-${d}`).join(' + ')} merging` });
+    const deps = v.reasons.map((r) => /^after (PR-\w+), not merged$/.exec(r)?.[1] ?? /^after (CUL-\d+), not done$/.exec(r)?.[1]);
+    if (deps.every(Boolean)) out.push({ id: `PR-${v.row}`, on: `${deps.join(' + ')} merging` });
   }
   for (const h of plan.pmHolds) for (const r of h.freesOutright) out.push({ id: `PR-${r}`, on: `your ruling: ${h.key}` });
   return out;
@@ -162,7 +163,9 @@ export function scopeLine(s?: Scope): string {
   return `Scope: ${planned} · ${s.now} now (${added})`;
 }
 
-export const holdsFromPlan = (plan: Plan): HoldLine[] => [
+// `asks`: what the PM is asked for about the go (board.ts's `asksFor`), before the questions.
+export const holdsFromPlan = (plan: Plan, asks: string[] = []): HoldLine[] => [
+  ...asks.map((text) => ({ text })),
   ...plan.verdicts.flatMap((v) => (v.state.kind === 'running' && v.state.onYou ? [{ text: `PR-${v.row} waits for an answer in its session` }] : [])),
   ...plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length })),
 ];

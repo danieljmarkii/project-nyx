@@ -396,6 +396,7 @@ const ROWS: Row[] = [
   relay('relay.note-facts', 'a CUL id row and typography', remote('/dispatch note · CUL-1616 · CUL-1600 closed — acceptance criteria unchanged; cherry-picked onto main'), null),
   relay('relay.note-facts', 'the note dispatch prints for a stalled row, exactly as printed (CUL-3367)', remote(noteText('PR-14', STALLED_PR)), null),
   relay('relay.note-facts', 'and for a stalled --row launch', remote(noteText('CUL-1621', STALLED_PR)), null),
+  relay('relay.note-facts', 'and for a native change no Mac compiled', remote(noteText('PR-14', { ...STALLED_PR, checks: { state: 'unsure', doneAt: '2026-10-06T18:00:00Z' } })), null),
   relay('relay.note-url', "a link's slug is not read as a sentence", note('see https://linear.app/projectnyx/issue/CUL-1700/approve-the-plan'), null),
   relay('relay.note-extra', 'a section sign is house typography', note('steward §2 merge-check passed'), null),
   relay('relay.note-safe', 'merge-gate (one token) is a fact', note('merge-gate CUL-1600 closed'), null),

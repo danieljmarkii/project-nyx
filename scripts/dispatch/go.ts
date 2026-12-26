@@ -13,21 +13,24 @@
 //   the go      the PM's typed reply to it.
 // The platform stamps who typed a turn and no session can write that stamp, so nothing a
 // session says, posts or edits can stand in for the go. The status update carries only a
-// POINTER to the two (`Go: session_… · offer <id> · go <id>`), so a new dispatcher reads the
-// same two messages and needs nothing else.
+// POINTER to the two (`Go: session_… · offer <id> · go <id> · <when>`), so a new dispatcher
+// reads the same two messages and needs nothing else.
 //
 // WHAT IT COVERS is what the PM saw: the rows on the offer whose title still begins with
-// the words offered, less any the reply left out. A row added later is not on the list. The
-// plan's own rules (plan.ts) still decide when a row is ready, and a row that needs the PM
-// (a database change, a server secret, sharing, a brief to react to) starts and then stops.
+// the words offered. A row added later is not on the list. The plan's own rules (plan.ts) still
+// decide when a row is ready, and a row that needs the PM (a database change, a server secret,
+// sharing, a brief to react to) starts and then stops.
+//
+// EVERYTHING ELSE THE PM TYPES IS DATED, and the newest word about a row wins (goState):
+//   a row taken out stays out until a newer `go <row>`; no newer `go project` puts it back;
+//   a pause stands until a newer `go project`, or for one row until a newer `go <row>`;
+//   a picked row starts once, and a launch of it uses the pick up.
 //
 // Pure: the clock, the record and the facts are arguments.
 //
 // STATED BLIND SPOTS (C-38):
 //   - The go covers a row's title, not its build note. A note edited after the go launches
 //     as edited; the gate (a database change, a secret, sharing) is read fresh at launch.
-//   - Words added at the END of a title do not void the go for it, by design: pages gather
-//     them. Words that change its beginning do.
 //   - A plain `go` counts when the offer was the last thing said. The session that heard it
 //     checks that from its own record; a later dispatcher sees only the two messages, so
 //     there it counts when typed within a day of the offer.
@@ -36,217 +39,27 @@
 //     this project's offer beside a go typed for another project in the same session would
 //     pass too: finding a go here takes the nearest offer above it, and `check-update` refuses
 //     any `Go:` line but the one this run read or found.
+//   - Words typed to a dispatcher that died before it posted them are asked for, never seen
+//     (`lost`): the answer in `heard` is the dispatcher's.
 
 import type { Launch, Plan, PrFact, RowState, SessionBucket } from './plan.ts';
+import { projectKey, readOffer, stillReads, type OfferRow, type ProjectRef } from './offer.ts';
 import { normRow, type RowId } from './page.ts';
 import { findPrompts, promptLine, unread } from './permission.ts';
 import { eventKey, textOf, type Meter, type RawEvent, type SessionRecord, type Turn } from './record.ts';
 import type { Wake } from './stall.ts';
+import { carriedIn, whoRuns, type Owner, type Post } from './status.ts';
+import { hear, readTyped, rowsNamed, type Dated, type Events, type Heard, type Known, type PageRows } from './typed.ts';
+import { readHeard } from './words.ts';
 
 const ms = (iso?: string) => new Date(iso ?? NaN).getTime();
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
+const earlier = (a: string, b?: string) => (b && ms(b) < ms(a) ? b : a);
+const later = (a: string | undefined, b: string | undefined) => (a && !(ms(b) > ms(a)) ? a : b);
 
-export type OfferRow = { row: RowId; what: string };
-export type Pointer = { session: string; offer: string; go: string };
-export type Go = Pointer & { at: string; rows: OfferRow[]; except: RowId[] };
-export type ProjectRef = { name: string; alias: string; url?: string };
-
-// ---- the offer -------------------------------------------------------------------------
-
-// The end of a project's link, which a rename never changes; two projects never share one.
-export function projectKey(url?: string): string | undefined {
-  return /linear\.app\/[^/\s]+\/project\/[\w-]*?([0-9a-f]{12})(?![\w-])/i.exec(url ?? '')?.[1].toLowerCase();
-}
-
-const WIDTH = 80;
-// Marks go, and so do angle brackets: a page's `<NNN>` would vanish when the offer is drawn.
-const shown = (s: string) => s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`~<>]/g, '').replace(/\s+/g, ' ').trim();
-export function clipWhat(what: string): string {
-  const t = shown(what);
-  if (t.length <= WIDTH) return t;
-  return `${t.slice(0, WIDTH).replace(/\s+\S*$/, '')}…`;
-}
-const bare = (s: string) => shown(s).replace(/[_\\]/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').trim().toLowerCase();
-const stillReads = (offered: string, now: string) => {
-  const o = bare(offered).replace(/\s*…$/, '');
-  return o.length > 0 && bare(now).startsWith(o);
-};
-
-export type OfferInput = {
-  project: ProjectRef;
-  rows: OfferRow[];
-  comesBack: { what: string; rows: RowId[] }[]; // what the PM will be asked once its rows have started
-  waitsOn: string[]; // rulings and actions only the PM can give, each with the rows it holds
-  notYet: RowId[]; // rows whose note dispatch finishes first
-  queueOver?: string; // the 30 question limit, when it is passed and the project has not started
-};
-
-const HEAD = 'Go project';
-const CLOSE = 'Type "go project"';
-const label = (r: RowId) => `PR-${r}`;
-
-// Printed whole and unchanged by the dispatcher, last in its message. The reader below takes
-// back exactly the header and the row lines; the rest is for the PM.
-export function offerBlock(o: OfferInput): string[] {
-  const n = o.rows.length;
-  const say = [
-    'Each starts by itself once what it waits on has merged, 7 AM to 10 PM. A merge the rules hold still comes to you. "pause" stops new ones.',
-    ...(o.comesBack.length ? [['Some start, then come back to you:', ...o.comesBack.map((x) => `* ${x.what}: ${x.rows.map(label).join(', ')}`)].join('\n')] : []),
-    ...(o.waitsOn.length ? [`These wait for your answer first: ${o.waitsOn.join('; ')}.`] : []),
-    ...(o.notYet.length ? [`Dispatch finishes the build notes of ${o.notYet.length === n && n > 1 ? `all ${n}` : o.notYet.map(label).join(', ')} first. That needs nothing from you.`] : []),
-    ...(o.queueOver ? [o.queueOver] : []),
-  ].flatMap((l) => l.split('\n'));
-  return [
-    `**${HEAD} · ${o.project.alias}** · ${o.project.url}`,
-    '',
-    ...o.rows.map((r) => `* ${label(r.row)} · ${clipWhat(r.what)}`),
-    '',
-    ...say.flatMap((l, i) => (l.startsWith('* ') && say[i + 1]?.startsWith('* ') ? [l] : [l, ''])),
-    `**${CLOSE} to start ${n === 1 ? 'it' : n === 2 ? 'both' : `all ${n}`}**${n > 1 ? `, or "go project except ${o.rows[n - 1].row}" to leave one out` : ''}.`,
-  ];
-}
-
-export type Offer = { project: string; rows: OfferRow[]; last: boolean };
-const LEAD = /^[\s>*_`#-]*/;
-const CLOSES = /^[\s>*_`#-]*Type ["“'‘]?go project\b/i;
-const ROW = /^PR-(\d{2}[a-z]?(?: \+ \d{2}[a-z]?)*) · (.+?)[\s*_`]*$/;
-
-// The newest offer in a message. Marks a session may add around a line (a bullet, bold, a
-// code fence) are read past; a line that is not a row is not a row.
-export function readOffer(text: string): Offer | undefined {
-  const lines = text.split('\n');
-  const isHead = (l: string) => l.replace(LEAD, '').startsWith(`${HEAD} ·`) && !!projectKey(l);
-  const at = lines.map(isHead).lastIndexOf(true);
-  if (at < 0) return undefined;
-  const rows: OfferRow[] = [];
-  let closed = -1;
-  for (let i = at + 1; i < lines.length; i++) {
-    if (CLOSES.test(lines[i])) {
-      closed = i;
-      break;
-    }
-    const m = ROW.exec(lines[i].replace(LEAD, ''));
-    if (m) rows.push({ row: normRow(m[1]), what: m[2] });
-  }
-  if (!rows.length || closed < 0) return undefined;
-  const last = lines.slice(closed + 1).every((l) => !l.replace(/[`\s]/g, ''));
-  return { project: projectKey(lines[at])!, rows, last };
-}
-
-// ---- the reply -------------------------------------------------------------------------
-
-export type Reply = { kind: 'project'; except: RowId[]; plain: boolean } | { kind: 'other' } | { kind: 'refused'; why: string };
-
-const YES = String.raw`(?:\W*(?:ok(?:ay)?|yes|yep|yeah|sure|please|great|perfect|alright|let'?s|love it)\b)*\W*`;
-// It opens the line, or follows something said first ("Looks great, go project"), which is
-// then read like any other line.
-const GO_PROJECT = new RegExp(`^(?:(.*?)[.!,:]\\s*)?${YES}go project\\b`, 'i');
-const GO = new RegExp(`^${YES}go\\b`, 'i');
-const HARMLESS = new Set(
-  "go project projects all both them these those everything it ahead please yes yep yeah ok okay sure let's lets start now thanks thank you claude and the this that for with w on do every each row rows of your recommendation recommendations recommended great perfect one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split(' '),
-);
-const LEAVE_OUT = new Set('except excluding without minus not skip hold leave but'.split(' '));
-const LIMITS = new Set('once after until till if when unless yet later tomorrow tonight monday tuesday wednesday thursday friday saturday sunday wait then first before only just'.split(' '));
-// Another verb the dispatcher takes, in the same line: "go project, merge 1819".
-const NEXT_VERB = /[\s,.]+(?:and |then )?(?:merge|apply|fix|drop|dismiss|add|close|reopen|unlink|rule)\b[\s\S]*$/i;
-// Words anywhere else in the message that may hold the go back, or leave something out.
-const HOLDS_BACK = /\b(?:wait|until|till|unless|if|when|once|after|before|pause|stop|don'?t|not|never|hold|skip|except|excluding|without|leave|cancel)\b|\?/i;
-
-const tidy = (s: string) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
-
-function readWords(words: string, offer: Offer, project: ProjectRef): { except: RowId[] } | { why: string } {
-  if (words.includes('?')) return { why: 'it asks a question' };
-  const names = new Set(`${project.alias} ${project.name}`.toLowerCase().split(/[^a-z0-9']+/).filter((w) => w && !/^\d/.test(w)));
-  const tokens = words.toLowerCase().split(/[\s,&+/]+/).map((t) => t.replace(/^[("'`*_[]+|[)"'`*_\].!:]+$/g, '')).filter(Boolean);
-  const except: RowId[] = [];
-  let leaving = false;
-  for (const [i, t] of tokens.entries()) {
-    if (LEAVE_OUT.has(t)) {
-      leaving = true;
-      continue;
-    }
-    if (leaving && t === 'out') continue; // "leave 04 out"
-    if (LIMITS.has(t)) return { why: `"${t}" puts a condition on it` };
-    const row = /^(?:pr-?)?(\d{1,2}[a-z]?)$/.exec(t)?.[1];
-    if (row) {
-      if (tokens[i - 1] === 'all' && Number(row) === offer.rows.length) continue; // "all 14"
-      const id = normRow(row.replace(/^\d(?!\d)/, '0$&'));
-      if (!leaving) return { why: `it names ${label(id)} without saying to leave it out` };
-      if (!offer.rows.some((r) => r.row.split(' + ').includes(id))) return { why: `${label(id)} is not on that list` };
-      except.push(id);
-      continue;
-    }
-    if (!HARMLESS.has(t) && !names.has(t)) return { why: `"${t}" is a word it will not guess at` };
-  }
-  if (leaving && !except.length) return { why: 'it leaves something out and names no row' };
-  return { except };
-}
-
-// What a typed message says about the offer above it. Anything the script would have to
-// guess at is refused, with the reason, and the dispatcher asks again in one line.
-export function readReply(text: string, offer: Offer, project: ProjectRef): Reply {
-  const clauses = tidy(text).split(/[\n;·•]+/).map((c) => c.trim()).filter(Boolean);
-  const at = clauses.findIndex((c) => GO_PROJECT.test(c));
-  if (at < 0) {
-    if (/\bgo project\b/i.test(text)) return { kind: 'refused', why: 'the words are inside another sentence' };
-    if (clauses.length !== 1 || !GO.test(clauses[0])) return { kind: 'other' };
-    const read = readWords(clauses[0].replace(GO, ''), offer, project);
-    return 'why' in read ? { kind: 'other' } : { kind: 'project', except: read.except, plain: true };
-  }
-  const read = readWords(clauses[at].replace(GO_PROJECT, '').replace(NEXT_VERB, ''), offer, project);
-  if ('why' in read) return { kind: 'refused', why: read.why };
-  const first = GO_PROJECT.exec(clauses[at])![1] ?? '';
-  const other = [first, ...clauses.filter((_, i) => i !== at)].find((c) => HOLDS_BACK.test(c));
-  if (other) return { kind: 'refused', why: `another line may hold it back ("${other.slice(0, 60)}")` };
-  return { kind: 'project', except: read.except, plain: false };
-}
-
-// ---- finding it, in this session's own record --------------------------------------------
-
-export type Found = { pointer?: Pointer; turn?: Turn; ignored?: string; pausedAt?: string };
-
-// A pause errs toward stopping: `pause`, a bare `stop`, or a sentence that stops "the go
-// project" and asks nothing. The dispatcher reads the rest and posts the pause itself.
-const PAUSE = /^\W*(?:(?:ok|okay|please|actually|hey|claude|let'?s)\W+)*(?:pause\b|stop\W*$)/i;
-const STOPS_IT = /\b(?:pause|stop|hold|cancel|undo|don'?t|not)\b/i;
-
-export function findGo(turns: Turn[], self: string, project: ProjectRef): Found {
-  const key = projectKey(project.url);
-  const offers = turns.map((t) => (t.who === 'session' && t.text.includes(HEAD) ? readOffer(t.text) : undefined));
-  const out: Found = {};
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const t = turns[i];
-    if (t.who !== 'person') continue;
-    const text = tidy(t.text);
-    const names = /\bgo project\b/i.test(text);
-    const unread = (why: string) => (out.ignored ??= `"${t.text.trim().slice(0, 80)}" (${t.at}) was not read as the go: ${why}`);
-    let o = i - 1;
-    while (o >= 0 && !offers[o]) o--;
-    const offer = o < 0 ? undefined : offers[o]!;
-    const reply = offer && offer.project === key ? readReply(t.text, offer, project) : undefined;
-    if (reply?.kind === 'project') {
-      let said = i - 1;
-      while (said >= 0 && turns[said].who !== 'session') said--;
-      // A plain `go` to something else is not this go.
-      if (!reply.plain || (said === o && offer!.last)) return { ...out, pointer: { session: self, offer: turns[o].uuid, go: t.uuid }, turn: t };
-    }
-    if (PAUSE.test(text) || (names && STOPS_IT.test(text) && !text.includes('?'))) out.pausedAt ??= t.at;
-    if (reply?.kind === 'refused') unread(reply.why);
-    else if (!offer && GO_PROJECT.test(text)) unread('no list of rows was printed above it');
-  }
-  return out;
-}
-
-// ---- the pointer a status update carries ---------------------------------------------------
-
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const POINTER = new RegExp(`^(session_\\w+) · offer (${UUID}) · go (${UUID})$`);
-export function parseGoLine(line?: string): Pointer | undefined {
-  const m = POINTER.exec((line ?? '').replace(/`/g, '').trim());
-  return m ? { session: m[1], offer: m[2], go: m[3] } : undefined;
-}
-export const goLine = (p?: Pointer) => `Go: ${p ? `${p.session} · offer ${p.offer} · go ${p.go}` : 'none'}`;
+export type Pointer = { session: string; offer: string; go: string; at?: string };
+export type Go = Pointer & { at: string; rows: OfferRow[] };
 
 // ---- proving it, from the platform's copies --------------------------------------------------
 
@@ -266,9 +79,9 @@ export function whyNotTyped(ev: RawEvent, session: string): string | undefined {
 }
 
 export type Reader = (session: string, uuid: string) => RawEvent | 'missing' | undefined;
-export type Proof = { go: Go } | { unread: string[] } | { why: string };
+export type Proof = { go: Go } | { unread: string[] } | { why: string; early?: boolean }; // early: typed before that offer
 
-export function proveGo(p: Pointer, read: Reader, project: ProjectRef, now: string): Proof {
+export function proveGo(p: Pointer, read: Reader, project: ProjectRef, now: string, known: Known, means?: string): Proof {
   const offered = read(p.session, p.offer);
   const typed = read(p.session, p.go);
   const unreadIds = [...(offered ? [] : [p.offer]), ...(typed ? [] : [p.go])];
@@ -283,26 +96,19 @@ export function proveGo(p: Pointer, read: Reader, project: ProjectRef, now: stri
   if (offer.project !== projectKey(project.url)) return { why: `its offer ${p.offer} is for another project` };
   const untyped = whyNotTyped(typed as RawEvent, p.session);
   if (untyped) return { why: `its go ${p.go} ${untyped}` };
-  const at = ms((typed as RawEvent).created_at);
-  const from = ms((offered as RawEvent).created_at);
-  if (!(from <= at) || !(at <= ms(now))) return { why: `its go ${p.go} was not typed between the offer and now` };
-  const reply = readReply(textOf((typed as RawEvent).user!.internal_anthropic_catchall!.message!.content), offer, project);
-  if (reply.kind !== 'project') return { why: `its go ${p.go} does not read as one${reply.kind === 'refused' ? `: ${reply.why}` : ''}` };
-  if (reply.plain && (!offer.last || at - from > DAY)) return { why: `its go ${p.go} is a plain "go", and the offer was not the last thing said or is over a day old` };
-  return { go: { ...p, at: (typed as RawEvent).created_at!, rows: offer.rows, except: reply.except } };
+  const [at, from] = [ms((typed as RawEvent).created_at), ms((offered as RawEvent).created_at)];
+  if (!(from <= at) || !(at <= ms(now))) return { why: `its go ${p.go} was not typed between the offer and now`, early: at < from };
+  const text = textOf((typed as RawEvent).user!.internal_anthropic_catchall!.message!.content);
+  const reply = readTyped(text, means, { alias: project.alias, name: project.name, rows: offer.rows.length, asks: offer.asks }, known);
+  const says = 'said' in reply ? reply.said.go : undefined;
+  if (!says) return { why: `its go ${p.go} does not read as one${'why' in reply ? `: ${reply.why}. If it is, say it in \`heard\`: {"${p.go}": "go project"}, with what it leaves out` : ''}` };
+  if (says === 'plain' && (!offer.last || at - from > DAY)) return { why: `its go ${p.go} is a plain "go", and the offer was not the last thing said or is over a day old` };
+  return { go: { ...p, at: earlier((typed as RawEvent).created_at!, p.at), rows: offer.rows } };
 }
 
 // After the first public build the PM is asked again (ruled 2026-12-24). Their yes is
 // written here, in a gate file, so it lands on the PM's own merge.
 export const ONE_GO_AFTER_PUBLIC: { on: string; issue: string } | null = null;
-
-// `unread`: the reads that prove it have not been made here. `list` asks for this session's
-// own messages, and `blind` says the record itself was not read, so no read can help.
-export type GoState =
-  | { kind: 'live'; go: Go; pausedAt?: string; ignored?: string }
-  | { kind: 'none'; why?: string }
-  | { kind: 'unread'; reads: { session: string; event: string }[]; list?: string; blind?: boolean }
-  | { kind: 'ended' };
 
 // A phone's message may be kept here under another id than the platform's (nothing measured
 // says it is, or is not). When the platform has none by ours, its copy is the typed message
@@ -317,60 +123,200 @@ function platformId(rec: SessionRecord, self: string, t: Turn): string | undefin
   return undefined;
 }
 
-export function goState(input: {
+// ---- where the project stands: the go, and every dated word since ------------------------------
+
+// live     proven, and it covers `go.rows`
+// unread   found, and the reads that prove it have not been made here
+// blind    this session's own record was not read, so no read can find one
+// ended    the first public build shipped
+export type GoState = {
+  kind: 'live' | 'none' | 'unread' | 'blind' | 'ended';
+  go?: Go;
+  pointer?: Pointer; // the newest one known, proven or not: carried on, never dropped
+  why?: string; // what was not taken as the go, and why
+  reads: string[]; // the calls that prove it
+  owner: Owner; // which session runs the project
+  pausedAt?: string; // the newest pause, wherever it was typed
+  outs: Map<string, string>; // what stands taken out: a row, or an issue no row carries
+  picks: Map<string, string>; // what stands picked, and has not started since
+  since?: string; // the go's time, or the oldest standing pick's: what the pauses count from
+  holds: string[]; // typed or lost, and not understood: nothing starts over these
+  open: string[]; // every one of them, which the offer and the next update wait for
+  took: string[];
+  notes: string[];
+  readTo?: { session: string; id: string; at: string }; // the last message typed here
+};
+
+export type StateInput = {
   project: ProjectRef;
-  now: string;
+  rows: (PageRows[number] & { offPath?: boolean })[]; // the page's
+  now: string; // the machine's clock: a go typed after the facts were read is still a go
+  known: Known;
   self?: string;
   record?: SessionRecord;
-  carried?: string; // the newest update's `Go:` line that names one
+  posts: Post[]; // the run and pause updates, newest first
+  sessions: Record<string, SessionBucket>;
+  launchedAt: (name: string) => string | undefined; // the newest launch of a row, or of an issue
+  heard?: Heard;
+  picked?: string[]; // rows the PM typed, given only when the record cannot be read
   publicBuild: boolean;
   renewed?: { on: string; issue: string } | null;
-}): GoState {
-  if (input.publicBuild && !(input.renewed ?? ONE_GO_AFTER_PUBLIC)) return { kind: 'ended' };
-  const { record: rec, self } = input;
-  if (!rec || !self) return { kind: 'unread', reads: [], blind: true };
-  const found = findGo(rec.turns, self, input.project);
-  if (found.pointer && found.turn && rec.missing.has(eventKey(self, found.pointer.go))) {
-    const id = platformId(rec, self, found.turn);
-    if (id) found.pointer = { ...found.pointer, go: id };
-    else if (!(ms(rec.listed.get(self)) > ms(found.turn.at))) return { kind: 'unread', reads: [], list: self };
+};
+
+export function goState(i: StateInput): GoState {
+  const { record: rec, self, project } = i;
+  const carried = carriedIn(i.posts);
+  const heard = i.heard ?? {};
+  const read: Reader = (s, u) => rec?.events.get(eventKey(s, u)) ?? (rec?.missing.has(eventKey(s, u)) ? 'missing' : undefined);
+  const platform = (id: string) => (self ? rec?.events.get(eventKey(self, id))?.created_at : undefined);
+  const prove = (p: Pointer) => proveGo(p, read, project, i.now, i.known, heard[p.go]);
+
+  // The newest go typed here, under the list it answers. A message that lands while a session is
+  // still writing sits after that answer in the record, and answers the list above it.
+  const late = new Set<string>();
+  let ev: Events;
+  let found: (Pointer & { offeredAt: string }) | undefined;
+  let list: string | undefined;
+  for (;;) {
+    ev = hear({ turns: rec?.turns ?? [], project, rows: i.rows, known: i.known, heard, late, readTo: self ? carried.readTo.get(self) : undefined, platform });
+    const g = ev.gos.at(-1);
+    found = g && self ? { session: self, offer: g.offer, go: g.go, at: g.at, offeredAt: g.offeredAt } : undefined;
+    if (!found || !rec) break;
+    if (rec.missing.has(eventKey(self!, found.go))) {
+      const turn = rec.turns.find((t) => t.uuid === found!.go)!;
+      const id = platformId(rec, self!, turn);
+      const l = rec.listed.get(self!);
+      const since = l && ms(l.at) > ms(turn.at);
+      // Absent from a list only when the list was read, and reaches back past it. A page too
+      // large to keep is asked for again smaller, and one of two that still is ends the search.
+      const limit = !since || l.unread === undefined ? 40 : l.unread > 10 ? 10 : l.unread > 2 ? 2 : 0;
+      if (id) found = { ...found, go: id };
+      else if (limit && (!since || l.unread !== undefined || (l.next && !(ms(l.from) < ms(turn.at) - NEAR))))
+        list = `list_events · session_id ${self} · kinds ["user"] · limit ${limit}${since && l.next ? ` · before_id ${l.next}` : ''} (the platform keeps the message under another id)`;
+    }
+    const proof = list ? undefined : prove(found);
+    if (!proof || !('early' in proof && proof.early)) break;
+    late.add(found.offer);
   }
-  const carried = parseGoLine(input.carried);
-  const pointers = [found.pointer, carried].filter((p, i, all): p is Pointer => !!p && all.findIndex((q) => q && goLine(q) === goLine(p)) === i);
-  const read: Reader = (s, u) => rec.events.get(eventKey(s, u)) ?? (rec.missing.has(eventKey(s, u)) ? 'missing' : undefined);
-  const proofs = pointers.map((p) => ({ p, proof: proveGo(p, read, input.project, input.now) }));
-  // Two different pointers (a newer go typed here, an older one carried) are both read before
-  // either counts: which is newer is the platform's to say.
-  const reads = proofs.flatMap(({ p, proof }) => ('unread' in proof ? proof.unread.map((event) => ({ session: p.session, event })) : []));
-  if (reads.length) return { kind: 'unread', reads };
+
+  // Words nobody can see here: typed in this session before its record begins, or in the one it
+  // took the project from, after the last update that had read that session. They are asked for,
+  // and count from right after that update. What `heard` says of them can start nothing: the
+  // time of a word nobody can see is a guess, and the PM can type it again.
+  const owner = whoRuns({ posts: i.posts, self, sessions: i.sessions, takeOver: ev.takeOver?.at, now: i.now });
+  const outs = new Map(ev.outs);
+  const picks = new Map<string, Dated>(ev.picks);
+  let pausedAt = ev.pause;
+  const takeOut = (name: string, at: string) => (rowsNamed(i.rows, name) ?? []).forEach((r) => outs.set(r, later(outs.get(r), at)!));
+  const pick = (name: string, p: Dated) => (rowsNamed(i.rows, name) ?? []).forEach((r) => void (ms(picks.get(r)?.at) > ms(p.at) || picks.set(r, p)));
+  const upTo = (s: string) => carried.readTo.get(s)?.posted;
+  const lost = [
+    ...(rec && self && !rec.whole && !(ms(rec.from) <= ms(upTo(self))) ? [{ session: self, what: `typed here before this record begins (${rec.from ?? 'at a time it does not say'})` }] : []),
+    ...(owner.mine && owner.from ? [{ session: owner.from, what: `typed in ${owner.from}, which ran this before (list_events on it, kinds ["user"], or ask)` }] : []),
+  ];
+  const told: string[] = [];
+  const gaps = lost.flatMap(({ session, what }) => {
+    const after = upTo(session);
+    const at = new Date(after ? ms(after) + 1000 : (ms(rec?.from) || 0) - 1).toISOString();
+    const line = `what the PM ${what}${after ? `, after ${after}` : ''}`;
+    const means = heard[session];
+    const r = means === undefined ? undefined : readHeard(means, project);
+    if (!r || 'why' in r || r.said.go || r.said.start.length || r.said.takeOver)
+      return [{ at, line: `${line}${r ? ` ("${means}" cannot stand for it)` : ''}. Say it in \`heard\`: {"${session}": "nothing"}, "pause" or "skip 07"; a go in it is typed again` }];
+    r.said.out.forEach((n) => takeOut(n, at));
+    if (r.said.pause) pausedAt = later(pausedAt, at);
+    told.push(`${line} as "${means}"`);
+    return [];
+  });
+  const unsettled = [...gaps, ...ev.unread.filter((u) => !u.again).map((u) => ({ at: u.at, line: `${u.line}. Say what it means in \`heard\`: {"${u.id}": "pause"}, "skip 07", "go 07 13" or "nothing"` }))];
+
+  for (const at of carried.pauses) pausedAt = later(pausedAt, at);
+  for (const o of carried.out) takeOut(o.name, o.at);
+  for (const q of carried.queued) pick(q.name, { id: '', at: q.at });
+  if (!rec) for (const n of i.picked ?? []) pick(n, { id: '', at: i.now });
+
+  // A launch after it was typed uses a pick up (its line may be kept to the minute), and answers
+  // an older word that took the row out.
+  const left = new Map([...outs].filter(([k, at]) => !(ms(picks.get(k)?.at) > ms(at)) && !(ms(i.launchedAt(k)) > ms(at))));
+  const standing = [...picks].filter(([k, p]) => !(ms(i.launchedAt(k)) + 60_000 > ms(p.at)) && !left.has(k));
+  // A row off the Done means path is never queued (D1 rule 4): a pick of one is for now.
+  const over = (k: string, p: Dated) => !!i.rows.find((r) => r.id === k)?.offPath && !isFresh(p.at, i.now);
+  const waiting = standing.filter(([k, p]) => !over(k, p));
+  // A new machine dates the message it is handed again by its own clock, so in a record that
+  // starts in the middle the platform says when a start was typed. A stop needs no such read.
+  const dated = rec && self && !rec.whole ? [...waiting.map(([k, p]) => ({ what: `"go ${k}"`, id: p.id })), ...(ev.takeOver ? [{ what: '"take over"', id: ev.takeOver.id }] : [])] : [];
+  const undated = dated.filter((x) => x.id && !platform(x.id)).map((x) => `when ${x.what} was typed: get_event · session_id ${self} · event_uuid ${x.id}`);
+
+  const readTo = ev.newest ?? (self ? carried.readTo.get(self) : undefined);
+  const state: Omit<GoState, 'kind'> = {
+    reads: [],
+    owner,
+    ...(pausedAt ? { pausedAt } : {}),
+    outs: left,
+    picks: new Map(waiting.map(([k, p]) => [k, p.at])),
+    holds: [],
+    open: unsettled.map((u) => u.line),
+    took: [...ev.took, ...told],
+    notes: [
+      ...carried.notes,
+      // The page was renumbered, or the row left it. Said, since a pick nobody can place is the PM's word lost.
+      ...[...carried.queued, ...carried.out].filter((x) => !rowsNamed(i.rows, x.name)).map((x) => `the last update names PR-${x.name}, which is no row of the page now. Ask the PM which row they meant`),
+      ...standing.filter(([k, p]) => over(k, p)).map(([k, p]) => `PR-${k} is off the Done means path, so your "go ${k}" (${p.at}) ran out after two hours without a start. Only a new one starts it`),
+    ],
+    ...(self && readTo?.id && readTo.at ? { readTo: { session: self, id: readTo.id, at: readTo.at } } : {}),
+  };
+  // What nobody has understood holds a start only when it was typed after what starts it.
+  const from = (start?: string, listed = start) => ({ ...state, since: start, holds: start ? [...undated, ...unsettled.filter((u) => ms(u.at) > ms(listed)).map((u) => u.line)] : [] });
+  const oldest = waiting.map(([, p]) => p.at).sort((a, b) => ms(a) - ms(b))[0];
+  if (i.publicBuild && !(i.renewed ?? ONE_GO_AFTER_PUBLIC)) return { kind: 'ended', ...from(oldest) };
+
+  const pointers = [found, ...carried.go].filter((p, n, all): p is Pointer => !!p && all.findIndex((q) => q?.go === p.go) === n);
+  const pointerOf = (p: Pointer): Pointer => ({ session: p.session, offer: p.offer, go: p.go, ...(p.at ? { at: p.at } : {}) });
+  const pointer = pointers[0] && { pointer: pointerOf(pointers[0]) };
+  if (!rec || !self) return { kind: 'blind', ...from(oldest), ...pointer };
+  const proofs = pointers.map((p) => ({ p, proof: p === found && list ? { unread: [] } : prove(p) }));
+  // Different pointers (a newer go typed here, older ones carried) are all read before any
+  // counts: which is newest is the platform's to say.
+  const reads = [...(list ? [list] : []), ...proofs.flatMap(({ p, proof }) => ('unread' in proof ? proof.unread.map((id) => `get_event · session_id ${p.session} · event_uuid ${id}`) : []))];
+  if (reads.length) return { kind: 'unread', ...from(oldest), reads, ...pointer };
   const go = proofs.flatMap(({ proof }) => ('go' in proof ? [proof.go] : [])).sort((a, b) => ms(b.at) - ms(a.at))[0];
-  if (go) return { kind: 'live', go, ...(found.pausedAt ? { pausedAt: found.pausedAt } : {}), ...(found.ignored ? { ignored: found.ignored } : {}) };
-  const why = [found.ignored, ...proofs.map(({ proof }) => ('why' in proof ? proof.why : undefined))].filter(Boolean).join('; ');
-  return { kind: 'none', ...(why ? { why } : {}) };
+  const refused = [...proofs.flatMap(({ proof }) => ('why' in proof ? [proof.why] : [])), ...ev.unread.filter((u) => u.again).map((u) => `${u.line}: print the offer and ask for it again`)];
+  if (!go) return { kind: 'none', ...from(oldest), ...(refused.length ? { why: refused.join('; ') } : {}) };
+  return {
+    kind: 'live',
+    // A go typed here answers what was typed after its list was printed, before the go itself too.
+    ...from(go.at, go.go === found?.go ? earlier(found!.offeredAt, go.at) : go.at),
+    go: { session: go.session, offer: go.offer, go: go.go, at: go.at, rows: go.rows },
+    pointer: pointerOf(go),
+    notes: [...state.notes, ...refused.map((r) => `not taken as a newer go, and the older one stands: ${r}`)],
+  };
 }
+
+export const isPaused = (s: Pick<GoState, 'pausedAt' | 'go'>) => !!s.pausedAt && !(ms(s.go?.at) > ms(s.pausedAt));
 
 // ---- what it covers, and what holds a covered row ---------------------------------------------
 
-// Undefined when the go covers the row; else why not. `out`: the PM left it out on purpose.
-export function whyNotCovered(go: Go, row: { id: RowId; what: string }): { why: string; by: 'you' | 'out' } | undefined {
+// Undefined when the go covers the row; else why not.
+export function whyNotCovered(go: Go, row: { id: RowId; what: string }): { why: string; by: 'you' } | undefined {
   const o = go.rows.find((r) => r.row === row.id);
   if (!o) return { why: 'it was not on the list your go answered', by: 'you' };
-  if (row.id.split(' + ').some((part) => go.except.includes(part))) return { why: 'you left it out of the go', by: 'out' };
   if (!stillReads(o.what, row.what)) return { why: `its title changed since your go (it read "${o.what}")`, by: 'you' };
   return undefined;
 }
 
-export type LaunchFacts = { launches: Launch[]; sessions: Record<string, SessionBucket>; prs: PrFact[]; wakes?: Wake[] };
-export type End = 'going' | 'landed' | 'died' | 'spoke' | 'silent' | 'gone';
+export type EndFacts = { sessions: Record<string, SessionBucket>; prs: PrFact[]; wakes?: Wake[] };
+export type LaunchFacts = EndFacts & { launches: Launch[] };
+export type End = 'going' | 'landed' | 'died' | 'spoke' | 'silent' | 'gone' | 'unread';
 
 // How one launch ended, by what GitHub and the session list say. A row whose PR the plan
 // matched under another branch name has landed or is going, whatever its launch line says.
-export function endOf(l: Launch, f: LaunchFacts, row?: RowState): End {
+export function endOf(l: Launch, f: EndFacts, row?: RowState): End {
   if (row?.kind === 'merged') return 'landed';
   if (row?.kind === 'open' || row?.kind === 'parked') return 'going';
   const pr = f.prs.find((p) => p.headRef === l.branch);
   if (pr) return pr.state === 'merged' ? 'landed' : pr.state === 'open' ? 'going' : 'gone';
-  const bucket = l.session ? f.sessions[l.session] ?? 'gone' : 'gone';
+  const bucket = l.session ? f.sessions[l.session] : 'gone';
+  if (!bucket) return 'unread'; // plan.ts asks for it, and starts nothing before it is read
   if (bucket === 'working' || bucket === 'blocked' || bucket === 'review_ready') return 'going';
   if ((f.wakes ?? []).some((w) => w.session === l.session)) return 'spoke';
   return bucket === 'failed' ? 'died' : bucket === 'completed' ? 'silent' : 'gone';
@@ -384,17 +330,19 @@ export function notLanded(alias: string, f: LaunchFacts, plan: Pick<Plan, 'verdi
 
 export const STARTS_UNDER_ONE_GO = 2; // the start, and one more when its session crashed
 
-// A covered, ready row that was started before. A session that crashed is started again once,
-// since the go already covers the row; every other end is the PM's to read. (One that waits for
-// an answer is not ready: plan.ts holds its row for that session.)
-export function whyNotAgain(go: Go, alias: string, row: RowId, f: LaunchFacts): { why: string; by: 'you' | 'dispatch' } | undefined {
-  const own = f.launches.filter((l) => l.project === alias && normRow(l.row) === row).sort((a, b) => ms(b.at) - ms(a.at));
+// A covered, ready row that was started before (`own`: its launches, newest first). A session
+// that crashed is started again once, since the go already covers the row; every other end is
+// the PM's to read. A session that had ended before the go holds nothing: the row stood on the
+// list they said go to. (One that waits for an answer is not ready: plan.ts holds its row.)
+export function whyNotAgain(go: Go, own: Launch[], f: EndFacts): { why: string; by: 'you' | 'dispatch' } | undefined {
   if (!own.length) return undefined;
   const end = endOf(own[0], f);
   const name = own[0].session ?? 'its session';
   const you = (why: string) => ({ why, by: 'you' as const });
   if (end === 'landed') return you('started before, and its PR has merged');
   if (end === 'going') return you(`started before (${own[0].at}) and still going in ${name}`);
+  if (!(ms(own[0].at) > ms(go.at))) return undefined;
+  if (end === 'unread') return { why: `started before, and what ${name} is doing was not read`, by: 'dispatch' };
   if (end === 'gone') return you(`started before, and ${name} was closed`);
   if (!f.wakes) return { why: `started before, and whether ${name} reported anything was not read (the \`wakes\` fact)`, by: 'dispatch' };
   if (end === 'spoke') return you(`started before, and ${name} reported and opened no PR`);
@@ -405,23 +353,24 @@ export function whyNotAgain(go: Go, alias: string, row: RowId, f: LaunchFacts): 
 
 // ---- the pauses -----------------------------------------------------------------------------
 
-export type MainRun = { status?: string; conclusion?: string | null; head_sha?: string; created_at?: string; html_url?: string };
+// `path` is the workflow's file; a run without one counts as the CI run the go waits on.
+export type MainRun = { status?: string; conclusion?: string | null; head_sha?: string; created_at?: string; html_url?: string; path?: string };
 
 export type PauseInput = LaunchFacts & {
   now: string;
-  go: Go;
-  plan: Pick<Plan, 'alias' | 'alarms' | 'verdicts'>;
-  pausedAt?: string; // `pause`, typed here or posted as a `**/dispatch pause**` update
-  mainRuns?: MainRun[]; // main's CI runs, raw from GitHub, newest page
+  state: Pick<GoState, 'go' | 'since' | 'pausedAt' | 'holds'>;
+  plan: Pick<Plan, 'alias' | 'alarms' | 'verdicts' | 'unread'>;
+  mainRuns?: MainRun[]; // main's workflow runs, raw from GitHub, newest page
   needsAction?: Record<string, string | null>;
   titles?: Record<string, string>;
   meters?: Meter[];
   metersAt?: string;
 };
 
-// `stop` starts nothing and tells the PM once. `read` starts nothing until the dispatcher
-// has read it. `note` is said and holds nothing.
-export type Pauses = { stop: string[]; read: string[]; note: string[] };
+// `paused` is the PM's own word, and a newer `go <row>` lifts it for that row. `stop` starts
+// nothing by itself and tells the PM once. `read` starts nothing until the dispatcher has read
+// it. `note` is said and holds nothing.
+export type Pauses = { paused?: string; stop: string[]; read: string[]; note: string[] };
 
 const WEEK = 7 * DAY;
 export const METER_FLOOR = 0.5; // below half used, a fast first day says nothing yet
@@ -439,23 +388,33 @@ export function meterVerdict(m: Meter, now: string): string | undefined {
 export function pausesOf(f: PauseInput): Pauses {
   const out: Pauses = { stop: [], read: [], note: [] };
   const { alias } = f.plan;
-  if (f.pausedAt && ms(f.pausedAt) > ms(f.go.at)) out.stop.push(`you paused it (${f.pausedAt}); "go project" starts it again`);
+  out.read.push(...f.plan.unread, ...f.state.holds);
+  if (isPaused(f.state)) out.paused = `you paused it (${f.state.pausedAt}); "go project" starts it again, and "go <row>" one row`;
+  // Nothing starts by itself, so nothing below could stop it.
+  if (!f.state.since) return out;
 
-  const done = (f.mainRuns ?? []).filter((r) => r.status === 'completed' && r.conclusion && !/^(cancelled|skipped)$/.test(r.conclusion)).sort((a, b) => ms(b.created_at) - ms(a.created_at))[0];
+  const finished = (file: string, orNone = false) =>
+    (f.mainRuns ?? []).filter((r) => (r.path ? r.path.endsWith(`/${file}`) : orNone) && r.status === 'completed' && r.conclusion && !/^(cancelled|skipped)$/.test(r.conclusion)).sort((a, b) => ms(b.created_at) - ms(a.created_at))[0];
+  const says = (r: MainRun) => `${r.conclusion} at ${(r.head_sha ?? '').slice(0, 9)}${r.html_url ? ` (${r.html_url})` : ''}`;
+  const done = finished('ci.yml', true);
   if (!done) out.read.push("main's newest finished CI run (the `mainRuns` fact)");
-  else if (done.conclusion !== 'success') out.stop.push(`main is broken: its newest finished CI run says ${done.conclusion} at ${(done.head_sha ?? '').slice(0, 9)}${done.html_url ? ` (${done.html_url})` : ''}`);
+  else if (done.conclusion !== 'success') out.stop.push(`main is broken: its newest finished CI run says ${says(done)}`);
+  // The simulator run holds nothing, so nobody sees it red unless this says so.
+  const sim = finished('sim-smoke.yml');
+  if (sim && sim.conclusion !== 'success') out.note.push(`the simulator run on main says ${says(sim)}. It holds nothing; read it, and file what it found if nobody has`);
 
-  // Two in a row: the two newest launches under this go that have ended, both with nothing.
+  // Two in a row: the two newest launches since the go (or the oldest pick that waits) that have
+  // ended, both with nothing.
   const ends = f.launches
-    .filter((l) => l.project === alias && ms(l.at) > ms(f.go.at))
+    .filter((l) => l.project === alias && ms(l.at) > ms(f.state.since))
     .sort((a, b) => ms(b.at) - ms(a.at))
     .map((l) => ({ l, end: endOf(l, f, f.plan.verdicts.find((v) => v.row === normRow(l.row))?.state) }))
-    .filter((x) => x.end !== 'going')
+    .filter((x) => x.end !== 'going' && x.end !== 'unread')
     .slice(0, 2);
   const nothing: End[] = ['died', 'silent', 'gone'];
   const both = ends.length === 2 && ends.every((x) => nothing.includes(x.end));
   if (both && !f.wakes) out.read.push('whether the last two sessions reported before they ended (the `wakes` fact, an empty list if none did)');
-  else if (both) out.stop.push(`two sessions in a row ended with nothing: ${ends.map((x) => `PR-${x.l.row} (${x.l.session ?? 'no session'})`).join(', ')}`);
+  else if (both) out.stop.push(`two sessions in a row ended with nothing: ${ends.map((x) => `PR-${x.l.row} (${x.l.session ?? 'no session'})`).join(', ')}; "go project" starts it again, and "go <row>" one row`);
 
   const asked = f.needsAction ?? {};
   const still = notLanded(alias, f, f.plan);
@@ -467,10 +426,29 @@ export function pausesOf(f: PauseInput): Pauses {
   for (const a of f.plan.alarms) if (a.kind === 'forecast') out.stop.push(`the project passed its forecast: ${a.fork}`);
 
   const fresh = f.meters?.length && f.metersAt && ms(f.now) - ms(f.metersAt) < METER_STALE ? f.meters : undefined;
-  if (!fresh) out.note.push('the weekly usage meters were not read (list_events on this session, kinds rate_limit_event)');
+  if (!fresh) out.note.push('the weekly usage meters were not read: list_events on this session, kinds ["rate_limit_event"], limit 100; none in it, the same with before_id set to its first_id');
   for (const m of fresh ?? []) {
     const v = meterVerdict(m, f.now);
     if (v) out.stop.push(v);
+  }
+  return out;
+}
+
+// Which of the rows ready to start do, now. Nothing starts over a fact or a message nobody read.
+// A row the PM named in the last two hours is asked for by name, so only their own later pause
+// holds it; every other row waits out the stops and the night too.
+const FRESH = 2 * HOUR;
+export const isFresh = (typed: string | undefined, now: string) => ms(now) - ms(typed) < FRESH;
+export type Starts = { now: RowId[]; held: RowId[]; night: RowId[] };
+export function startsNow(i: { launch: RowId[]; state: Pick<GoState, 'go' | 'pausedAt' | 'picks'>; pauses: Pauses; now: string }): Starts {
+  const out: Starts = { now: [], held: [], night: [] };
+  for (const r of i.launch) {
+    const at = i.state.picks.get(r);
+    const paused = !!i.pauses.paused && !(ms(at) > ms(i.state.pausedAt));
+    const fresh = isFresh(at, i.now);
+    if (i.pauses.read.length || paused || (!fresh && i.pauses.stop.length)) out.held.push(r);
+    else if (!fresh && !isDaytime(i.now)) out.night.push(r);
+    else out.now.push(r);
   }
   return out;
 }
@@ -482,4 +460,9 @@ export const DAY_END_HOUR = 22;
 export function isDaytime(iso: string): boolean {
   const h = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', hourCycle: 'h23' }).format(new Date(iso))) % 24;
   return h >= DAY_START_HOUR && h < DAY_END_HOUR;
+}
+// Two dispatchers that wake in the same minute count the same free slots, so each project's
+// held rows start at a minute of its own: its place among the live ones, by name.
+export function morningOf(alias: string, live: string[]): string {
+  return `07:${30 + ([...new Set([alias, ...live])].sort().indexOf(alias) % 30)}`;
 }
