@@ -347,3 +347,38 @@ describe('has she eaten since', () => {
     expect(vetList(k, readClues(k), true)?.lines.join('\n')).toMatch(/Eating: no meal logged since a vomit was found on \w+ \d+ at about 10 am\./)
   })
 })
+
+describe('a sign that comes in runs, on a medicine that does nothing for it', () => {
+  // Sneezing for four days, every five weeks, before the powder and on it.
+  const flares = (to: number): ClueSign[] => Array.from({ length: to + 1 }, (_, d) => d).filter((d) => d % 35 >= 13 && d % 35 <= 16).map((d) => sign('sneeze', at(d, 12)))
+  test('a card that could never tell does not turn into "tell your vet now" at the next run', () => {
+    const rec = log({ signs: flares(170), feeds: three(170), doses: pills('Powder', 90, 80), courses: [course('Powder', 90, 'sneeze')] })
+    for (let d = 94; d <= 168; d += 1) expect([d, isWorking(rec, d)?.settle ?? '']).toEqual([d, expect.not.stringMatching(/Tell your vet about this now/)])
+    expect(isWorking(rec, 155)?.title).toBe("Powder: we can't tell yet")
+  })
+})
+
+describe('the vet list never prints a zero that something may be hiding', () => {
+  const list = (o: Partial<ClueRecord>, call = false): string => {
+    const rec = log({ signs: [...Array.from({ length: 12 }, (_, i) => sign('vomit', at(60 + i * 3, 12))), sign('cough', at(110, 9)), sign('cough', at(115, 9))], feeds: three(125), booked: [{ at: at(128, 10), typed: at(120, 9) }], ...o })
+    return vetList(knownAt(rec, evening(124)), [], call)?.lines.find((l) => /logged\)/.test(l)) ?? ''
+  }
+  test('with nothing on board, none is none', () => {
+    expect(list({})).toMatch(/^In the last 28 days \(28 of 28 days logged\): coughing 2 times on 2 days and no vomiting\. The 28 days before \(28 logged\): no coughing and vomiting 9 times on 9 days\.$/)
+  })
+  test.each([['Prednisolone 5mg', 96, 28], ['Prednisolone 5mg', 70, 15], ['Mystery drops', 96, 28]])('%s from day %i for %i days: it says what may be hiding it', (label, from, days) => {
+    const line = list({ doses: pills(label, from, days) })
+    expect(line).toMatch(new RegExp(`coughing 2 times on 2 days\\. We can't count vomiting: ${label} may be hiding it\\.`))
+    expect(line).not.toMatch(/no vomiting/)
+  })
+  test('a medicine that ended more than six weeks before the stretch, and one that hides nothing, leave the zero alone', () => {
+    expect(list({ doses: pills('Prednisolone', 40, 10) })).toMatch(/and no vomiting\./)
+    expect(list({ doses: pills('Meloxicam', 96, 28) })).toMatch(/and no vomiting\./)
+  })
+  test('nor after a visit, where an injection may have been given and never logged', () => {
+    expect(list({ visits: [{ at: at(100, 10), typed: at(100, 12) }] })).toMatch(/^Since the visit on Apr 16 .*We can't count vomiting: anything given at the visit may be hiding it\./)
+  })
+  test('and on a call night too', () => {
+    expect(list({ doses: pills('Prednisolone', 96, 28), signs: [...Array.from({ length: 12 }, (_, i) => sign('vomit', at(80 + i * 3, 12))), ...[120, 121, 122].map((d) => sign('diarrhea', at(d, 9)))] }, true)).toMatch(/^In the last 7 days \(7 of 7 days logged\): loose stool 3 times on 3 days\. We can't count vomiting: Prednisolone may be hiding it\./)
+  })
+})

@@ -11,6 +11,7 @@
 
 import { clockOf, CLUE_CONFIG, dateOf, listOf, n, runsOf, signWord, unitSlip, weightsKept, type Clue } from './clues.ts'
 import { DAY, HOUR, LOOKBACK_DAYS, type ClueWeight, type Known } from './clueRecord.ts'
+import { ALL_SIGNS, maskingSpansFor, spansTouching, type MaskSign } from '../../lib/maskingSpans.ts'
 import { WEIGHT_RULES } from '../../lib/weightStory.ts'
 
 export interface VetList { title: string; /** Said over the list on a night that asks for a call. */ first: string | null; lines: string[]; ask: string }
@@ -75,6 +76,20 @@ function newFoodLine(k: Known, onDay: (d: number) => string, callTonight: boolea
   return `New to eat ${since !== null ? 'since that visit' : 'in the last four weeks'}: ${listOf(say)}${all.length > 3 ? `, and ${all.length - 3} more before that` : ''}.`
 }
 
+/** What may be hiding a sign between two days: a medicine that can, from its first dose until six weeks after its last,
+ *  or a visit up to six weeks before, where an injection the log never sees may have been given. The table and the
+ *  spans are the live app's (lib/maskingSpans.ts), and so is the rule: a zero beside one of these reads as "it worked",
+ *  so it is never printed (docs/nyx-care-state-requirements.md 5.1). A name the table doesn't know may hide anything. */
+export function mayHide(k: Known, type: string, from: number, to: number): string | null {
+  const key = (d: number): string => new Date(d * DAY).toISOString().slice(0, 10)
+  const courses = [...new Map([...k.courses, ...k.doses].filter((d) => !d.local).map((d) => [d.drug, d.label]))].flatMap(([drug, label]) => runsOf(k, drug).map((r) => ({ drugLabel: label, names: [label], startedOn: key(r.from), endedOn: r.open ? null : key(r.to) })))
+  const input = { courses, visitsOn: k.visits.map((v) => key(k.day(v.at))), todayIndex: k.today, timeZone: k.rec.tz }
+  // A sign the table doesn't cover is treated as one any medicine may hide.
+  const spans = (ALL_SIGNS as readonly string[]).includes(type) ? maskingSpansFor(type as MaskSign, input) : ALL_SIGNS.flatMap((s) => maskingSpansFor(s, input))
+  const span = spansTouching(spans, from, to)[0]
+  return span === undefined ? null : span.kind === 'course' ? span.course.course.drugLabel : 'anything given at the visit'
+}
+
 /** Each sign as the log shows it: how many entries, on how many days, out of how many days with anything logged.
  *  On a night that asks for a call it is this week against the four before it: that is why she is calling.
  *  What the warning is about leads (`about`), then what is new in this stretch, then what is logged most. A dog who
@@ -103,9 +118,14 @@ function signLine(k: Known, on: (ms: number) => string, callTonight: boolean, ab
   const others = all.slice(3).filter((x) => x.now.times > 0).map((x) => signWord(x.t).is)
   if (kinds.length === 0) return null
   const say = (t: string, c: { times: number; days: number }): string => (c.times === 0 ? `no ${signWord(t).is}` : `${signWord(t).is} ${n(c.times, 'time')} on ${n(c.days, 'day')}`)
+  // A zero that something may be hiding is not printed, and the line says what may be hiding it.
+  const blank = new Map<string, string[]>()
+  for (const x of kinds) { const by = x.now.times === 0 ? mayHide(k, x.t, from, k.today) : null; if (by !== null) blank.set(by, [...(blank.get(by) ?? []), x.t]) }
+  const shown = kinds.filter((x) => ![...blank.values()].some((ts) => ts.includes(x.t)))
+  const unseen = [...blank].map(([by, ts]) => ` We can't count ${listOf(ts.map((t) => signWord(t).is))}: ${by} may be hiding ${ts.length === 1 ? 'it' : 'them'}.`).join('')
   const lead = from === firstDay && days < want ? `Since the log began on ${on(dayMs(from))}` : since !== null ? `Since the visit on ${on(since)}` : `In the last ${days} days`
   const thin = now.kept < days / 2 ? ' Most days have nothing logged, so there may be more.' : ''
-  return `${lead} (${now.kept} of ${n(days, 'day')} logged): ${listOf(kinds.map((x) => say(x.t, x.now)))}.${others.length > 0 ? ` Also logged: ${listOf(others)}.` : ''}${thin}${compare ? ` The ${back} days before (${was.kept} logged): ${listOf(kinds.map((x) => say(x.t, x.was)))}.` : days === want ? ' There is too little logged before that to compare.' : ''}`
+  return `${lead} (${now.kept} of ${n(days, 'day')} logged)${shown.length > 0 ? `: ${listOf(shown.map((x) => say(x.t, x.now)))}` : ''}.${unseen}${others.length > 0 ? ` Also logged: ${listOf(others)}.` : ''}${thin}${compare ? ` The ${back} days before (${was.kept} logged): ${listOf(kinds.map((x) => say(x.t, x.was)))}.` : days === want ? ' There is too little logged before that to compare.' : ''}`
 }
 /** Noon on a local day number, for printing its date in UTC. */
 const dayMs = (d: number): number => d * DAY + 12 * HOUR

@@ -139,7 +139,7 @@ if (arg('--mode', 'shelf') === 'shelf') {
         }
         if (N > 90) bad('2 blames the owner for days the engine never read', `${id}: ${line}`)
       } else {
-        const lead = /^(In the last|Since the [a-z]+ (?:began )?on [A-Z][a-z]+ \d+) ?(\d+)? ?(?:days )?\((\d+) of (\d+) days? logged\): ([^.]*)\./.exec(line)
+        const lead = /^(In the last|Since the [a-z]+ (?:began )?on [A-Z][a-z]+ \d+) ?(\d+)? ?(?:days )?\((\d+) of (\d+) days? logged\)(?:: ([^.]*))?\./.exec(line)
         if (line && !lead) bad('0 a line the recount cannot read', `${id}: ${line}`)
         const N = Number(lead?.[4])
         const anything = new Set([...signs, ...seen(rec.feeds), ...seen(rec.doses)].map((x) => day(x.at)))
@@ -152,14 +152,24 @@ if (arg('--mode', 'shelf') === 'shelf') {
             if (!type || mine.length !== Number(m[2]) || new Set(mine).size !== Number(m[3])) bad('1 a count differs from the log', `${id}: ${m[0]} but the log has ${mine.length} on ${new Set(mine).size}`)
           }
         }
-        if (lead) check(lead[5], today - N + 1, today, Number(lead[3]))
+        if (lead) check(lead[5] ?? '', today - N + 1, today, Number(lead[3]))
+        // A bare zero while something that may hide the sign is on board, for six weeks after it, or for six weeks after
+        // a visit. A probiotic may hide loose stool and nothing else; any other medicine on these logs may hide anything.
+        const hides = (a: number, b: number, sign = ''): boolean => plain.courses.some((c) => !c.local && c.from <= T && c.typed <= T && !(/probiotic/i.test(c.label) && sign !== 'loose stool') && day(c.from) <= b && Math.min(today, day(c.to ?? T)) + 42 >= a) || seen(rec.visits).some((v) => day(v.at) < today && day(v.at) <= b && day(v.at) + 42 >= a)
+        const zero = (part: string): string | undefined => /\bno ((?:loose stool|[a-z]+))/.exec(part)?.[1]
+        if (lead && hides(today - N + 1, today)) add('lists where something may be hiding a sign')
+        const z = zero(lead?.[5] ?? '')
+        if (z && hides(today - N + 1, today, z)) bad('11 prints a zero that something may be hiding', `${id}: ${line}`)
+        if (/may be hiding/.test(line)) { add('lists that say what may be hiding a sign'); if (!hides(today - N + 1, today, 'loose stool')) bad('12 says something may be hiding a sign, and nothing on the log could', `${id}: ${line}`) }
         const was = /The (\d+) days before \((\d+) logged\): ([^.]*)\./.exec(line)
         if (was) check(was[3], today - N - Number(was[1]) + 1, today - N, Number(was[2]))
         // The same recount on a night that asks for a call, where the list reads this week against the four before it.
         const tonight = vetList(k, readClues(k), true, warned)?.lines.find((l) => /^(In the last|Since the log)/.test(l)) ?? ''
-        const lead7 = /^(?:In the last 7 days|Since the log began on [A-Z][a-z]+ \d+) \((\d+) of (\d+) days? logged\): ([^.]*)\./.exec(tonight)
+        const lead7 = /^(?:In the last 7 days|Since the log began on [A-Z][a-z]+ \d+) \((\d+) of (\d+) days? logged\)(?:: ([^.]*))?\./.exec(tonight)
         if (tonight && !lead7) bad('0 a line the recount cannot read', `${id}: ${tonight}`)
-        if (lead7) { add('call night lists with a count of signs'); check(lead7[3], today - Number(lead7[2]) + 1, today, Number(lead7[1])) }
+        if (lead7) { add('call night lists with a count of signs'); check(lead7[3] ?? '', today - Number(lead7[2]) + 1, today, Number(lead7[1])) }
+        const z7 = zero(lead7?.[3] ?? '')
+        if (z7 && hides(today - Number(lead7?.[2]) + 1, today, z7)) bad('11 prints a zero that something may be hiding', `${id}, a call night: ${tonight}`)
         const was28 = /The 28 days before \((\d+) logged\): ([^.]*)\./.exec(tonight)
         if (was28) check(was28[2], today - 34, today - 7, Number(was28[1]))
       }

@@ -102,6 +102,25 @@ if (import.meta.main) {
       const still = runs.filter((r) => by.get(r.pet)?.right.length === 0)
       console.log(idea.padEnd(20) + pc(got.length, able.length).padStart(9) + String(able.length).padStart(6) + med(got).padStart(6) + String(all.length).padStart(8) + pc(all.filter((s) => s.verdict === 'right').length, all.length).padStart(7) + pc(all.filter((s) => s.verdict === 'fair').length, all.length).padStart(6) + pc(all.filter((s) => s.verdict === 'wrong').length, all.length).padStart(7) + `   ${pc(still.filter((r) => r.shown.some((s) => of(s.kind) && s.verdict === 'wrong')).length, still.length)} | ${pc(still.filter((r) => r.shown.some((s) => of(s.kind) && (s.verdict === 'wrong' || s.leans))).length, still.length)}`)
     }
+    // "Tell your vet about this now", by what the medicine really does. The days run from the start of the course she
+    // was on that evening, and from the day the answer became true when that is later (a medicine that stops working).
+    const does = (id: string): string => {
+      const ways = (by.get(id)?.right ?? []).map((x) => x.split('|')).filter((x) => x[0] === 'is_it_working').map((x) => x[3])
+      return ways.some((w) => w === 'more' || w === 'leaving_food') ? 'upsets the pet' : ways.includes('same') ? 'does nothing' : ways.includes('fewer') ? 'works' : (by.get(id)?.right.length ?? 0) === 0 ? 'nothing to find' : ''
+    }
+    const into = (r: PetRun): number => {
+      const p = by.get(r.pet)
+      if (r.tell === null || !p) return Infinity
+      const tell = r.tell
+      const starts = (p.courses ?? []).map((c) => c.from).filter((d) => d <= tell)
+      return tell - Math.max(...starts, p.since <= tell ? p.since : 0)
+    }
+    console.log('\n"tell your vet about this now" about a medicine: pets who were ever told, and by when\n' + 'the medicine'.padEnd(20) + 'pets'.padStart(6) + '2 weeks'.padStart(9) + '4 weeks'.padStart(9) + '8 weeks'.padStart(9) + 'ever'.padStart(7))
+    for (const what of ['upsets the pet', 'works', 'does nothing', 'nothing to find']) {
+      const mine = runs.filter((r) => does(r.pet) === what)
+      const pc = (days: number): string => (mine.length ? `${Math.round((100 * mine.filter((r) => r.tell !== null && into(r) <= days).length) / mine.length)}%` : '-')
+      console.log(what.padEnd(20) + String(mine.length).padStart(6) + pc(14).padStart(9) + pc(28).padStart(9) + pc(56).padStart(9) + pc(Infinity).padStart(7))
+    }
   } else {
     const seeds = Number(arg('--seeds', '40'))
     const from = Number(arg('--from', '1')) // the build was tuned on 1 to 60 and 5001 on; report from anywhere else

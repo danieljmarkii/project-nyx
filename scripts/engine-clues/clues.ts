@@ -954,8 +954,10 @@ export function isItWorking(k: Known): Clue[] {
       // now" also needs them to be rare for her days ON it so far: at two a month, three in a fortnight is often luck.
       // Between the two the card says that some is back, and how many more would settle it.
       const turned = (set: Line & { rate: number; expected: number }, tonight: Line): Line => {
-        if (!latest.open || set.way === 'more' || isUp(set) || !judged(type)) return set
         const less = set.way === 'fewer' || (set.expected >= C.expectAtLeast && set.ratio <= C.lessAt)
+        // "We can't tell" is no answer, so there is nothing to take back. Reading her last fortnight again every evening
+        // would only be one more chance for luck each night, and a sign that comes in runs has plenty.
+        if (!latest.open || !judged(type) || !(less || set.way === 'same')) return set
         // "No change" can also be a good month and a bad one added together.
         const month = latest.from + C.lookDays[0]
         const early = k.bouts(type).filter((b) => k.day(b.at) >= latest.from && k.day(b.at) < month).length
