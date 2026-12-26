@@ -483,6 +483,23 @@ describe('after the last dose, the card looks at what came next', () => {
     const rec = log({ signs: [...every('cough', 0, 58, 2), ...every('cough', 89, 119, 2), ...every('cough', 149, 170, 2)], feeds: three(170), ...two })
     expect(isWorking(rec, 158)?.maybe).toBe('It came back after both courses, so Tablet may have been holding it down.')
   })
+  test('another medicine that was there for the same days and ended too is named, since it could be that one', () => {
+    const coughs = [...every('cough', 0, 78, 2), ...every('cough', 143, 160, 2)]
+    const card = (rec: ClueRecord, label: string): Clue | undefined => readClues(knownAt(rec, evening(156))).find((c) => c.kind === 'is_it_working' && c.title.endsWith(`${label} ended`))
+    const both = (to: number): ClueRecord => { const a = given('Tablet', 80, 140, 'cough'); const b = given('Syrup', 85, to, 'cough'); return log({ signs: coughs, feeds: three(160), doses: [...a.doses, ...b.doses].sort((x, y) => x.at - y.at), courses: [...a.courses, ...b.courses] }) }
+    expect(card(both(140), 'Tablet')?.title).toBe('Coughing is back since Tablet ended')
+    expect(card(both(140), 'Tablet')?.maybe).toBe('Tablet and Syrup were given over the same days and have both ended. Either may have been holding it down, or this may be a new bad patch.')
+    expect(card(both(140), 'Syrup')?.maybe).toBe('Syrup and Tablet were given over the same days and have both ended. Either may have been holding it down, or this may be a new bad patch.')
+    // One she is still on is not what was holding it down: it is back all the same.
+    expect(card(both(160), 'Tablet')?.maybe).toBe('Tablet may have been holding it down, or this may be a new bad patch.')
+  })
+  test('fewer meals logged on it, and the card says it may never have gone down', () => {
+    const thin = three(160).filter((f) => { const d = Math.floor((f.at - at(0, 0)) / DAY); return d < 80 || d > 140 || (f.at - at(d, 0)) / 3_600_000 < 9 })
+    const rec = log({ signs: [...every('cough', 0, 78, 2), ...every('cough', 84, 138, 9), ...every('cough', 143, 160, 2)], feeds: thin, ...given('Tablet', 80, 140, 'cough') })
+    expect(isWorking(rec, 156)?.title).toBe('Coughing is back since Tablet ended')
+    expect(isWorking(rec, 156)?.maybe).toBe('You logged fewer meals while she was on Tablet, so some coughs may have been missed then, and it may never have gone down. Or this may be a new bad patch.')
+    expect(isWorking(rec, 156)?.settle).toMatch(/^Tell your vet about this now/)
+  })
   test('a medicine that has stopped is not one to "keep giving", or to "stop or change"', () => {
     const same = log({ signs: every('cough', 0, 120, 2), feeds: three(125), ...given('Tablet', 80, 110, 'cough') })
     expect(words(isWorking(same, 109))).toMatch(/Keep giving it until you have asked/)

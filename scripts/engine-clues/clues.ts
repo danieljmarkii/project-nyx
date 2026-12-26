@@ -870,8 +870,9 @@ type Left = Record<'long' | 'before' | 'single' | 'bare' | 'early', number>
 /** What stops a gap from being the medicine's doing. Each has its own words. */
 type Why = { is: 'logged_more' | 'logged_less' | 'eased_first' | 'stayed_low' | 'no_better' | 'more_so_far' } | { is: 'came_first'; because: string } | { is: 'together'; with: string[] }
   | { is: 'some_back'; since: number; days: number; usual: number } | { is: 'picking_up'; was: 'fewer' | 'same'; since: number; days: number } | { is: 'more_lately'; was: 'same' | 'unsure'; since: number; days: number; usual: number }
-  /** `every`: it came back after each course, and there were this many. */
-  | { is: 'back'; was: 'fewer' | 'same' | 'unsure'; since: number; days: number; usual: number; every: number }
+  /** `every`: it came back after each course, and there were this many. `with`: other medicines given over the same days
+   *  that have ended too. `thin`: fewer meals were logged on it, so the low count may only be fewer things written down. */
+  | { is: 'back'; was: 'fewer' | 'same' | 'unsure'; since: number; days: number; usual: number; every: number; with: string[]; thin: boolean }
 /** There is more of it now, whatever the reason. An owner reads this before any good news about another sign. */
 const isUp = (l: Line): boolean => l.way === 'more' || ['came_first', 'logged_more', 'picking_up', 'some_back', 'more_so_far', 'more_lately', 'back'].includes(l.why?.is ?? '')
 /** Good news in the numbers, whoever gets the credit for it. */
@@ -935,7 +936,7 @@ export function isItWorking(k: Known): Clue[] {
       const named = forSign === null ? null : type === forSign
       const cameFirstIn = whyFirst(k, type, runs, label, named)
       const dosedOn = new Set(runs.flatMap((r) => r.doses).filter((d) => d.taken !== 'none').map((d) => k.day(d.at)))
-      const read = (until: number): Line & { expected: number; rate: number; keener: number } => {
+      const read = (until: number): Line & { expected: number; rate: number; keener: number; thin: boolean } => {
         const days: number[] = []
         for (let d = first; d <= until; d += 1) if (covered.has(d)) days.push(d) // a day with only the sign on it would count bad days and miss quiet ones
         const on = days.filter((d) => within(runs, d))
@@ -967,7 +968,8 @@ export function isItWorking(k: Known): Clue[] {
         // How many times more meals a day get logged on it than off it: an owner who starts a diary with a
         // medicine sees more of everything.
         const keener = fed(1) > 0 && fed(0) > 0 ? Math.max(1, (fed(1) / onDays) / (fed(0) / offDays)) : 1
-        const base = { sign: type, on: sum(1), onDays, dosed: on.filter((d) => dosedOn.has(d)).length, apart: leftOut, off: sum(0), offDays, ratio, expected, rate, keener, upTo: until, left }
+        const thin = byMeal > C.lessAt || fed(1) / Math.max(1, onDays) <= C.mealsDown * (fed(0) / Math.max(1, offDays))
+        const base = { sign: type, on: sum(1), onDays, dosed: on.filter((d) => dosedOn.has(d)).length, apart: leftOut, off: sum(0), offDays, ratio, expected, rate, keener, thin, upTo: until, left }
         type Read = typeof base & Line
         if (offDays < C.runUpDays) return { ...base, way: 'cannot_tell', slide: -1 }
         const cameFirst = ratio > 1 ? cameFirstIn(rate, until) : null
@@ -985,7 +987,7 @@ export function isItWorking(k: Known): Clue[] {
           const easing = runUp.reduce((a, d) => a + (boutDays.get(d) ?? 0), 0) < C.most * rate * runUp.length
           const ended = !runs.some((r) => r.open) && until - runs[runs.length - 1].to >= C.lookAfterDays
           const both = changedWith(k, days, runs, others)
-          if (byMeal > C.lessAt || fed(1) / onDays <= C.mealsDown * (fed(0) / offDays)) return maybe({ is: 'logged_less' })
+          if (thin) return maybe({ is: 'logged_less' })
           if (both.length > 0) return maybe({ is: 'together', with: both })
           if (ended && back.after === 0 && days.filter((d) => d > lastDay).reduce((a, d) => a + (boutDays.get(d) ?? 0), 0) <= C.lessAt * rate * (until - lastDay)) return maybe({ is: 'stayed_low' })
           if (easing && runUp.length > 0 && back.after === 0) return maybe({ is: 'eased_first' })
@@ -1046,7 +1048,7 @@ export function isItWorking(k: Known): Clue[] {
       // an owner most needs to hear that a sign is back. Read since the last dose, over the last fortnight and over the last
       // week, so a fast return and a slow one both show. "Less" gives way as soon as any of the three is past the "less"
       // band. An answer that never said "less" gives way when there is far more now than on it, or than her usual.
-      const after = (set: Line & { rate: number; expected: number }): Line => {
+      const after = (set: Line & { rate: number; expected: number; thin: boolean }): Line => {
         const less = isLow(set)
         if (!(less || plainly(set))) return set
         const whole = k.today - lastDay
@@ -1057,7 +1059,10 @@ export function isItWorking(k: Known): Clue[] {
           const than = set.way === 'same' ? usual : ((set.on + 1) / Math.max(1, set.onDays)) * days
           if (less ? since <= C.lessAt * usual : since <= C.lessAt * usual || atLeast(since, than) > C.rare) continue
           const before = comesBack(k, type, runs.slice(0, -1))
-          return { ...set, way: 'cannot_tell', why: { is: 'back', was: less ? 'fewer' : set.way === 'same' ? 'same' : 'unsure', since, days, usual, every: before.runs > 0 && before.after === before.runs ? before.runs + 1 : 0 } }
+          // One that ended with it could be the one that was holding it down. One she is still on is not: it is back all the same.
+          const gone = others.filter((o) => o.runs.length > 0 && !o.runs[o.runs.length - 1].open)
+          const alike = changedWith(k, [...covered].filter((d) => d >= first && d <= k.today), runs, gone).filter((x) => gone.some((o) => o.name === x))
+          return { ...set, way: 'cannot_tell', why: { is: 'back', was: less ? 'fewer' : set.way === 'same' ? 'same' : 'unsure', since, days, usual, every: before.runs > 0 && before.after === before.runs ? before.runs + 1 : 0, with: alike, thin: less && set.thin } }
         }
         return moreLately(set)
       }
@@ -1186,8 +1191,11 @@ export function isItWorking(k: Known): Clue[] {
           case 'more_lately': return { title: y.was === 'same' ? `No less ${w.is} on ${label}, and more lately` : `More ${w.is} lately on ${label}`, maybe: `It may be a bad patch, or ${label} may not be holding it.`, settle: `Tell your vet it has gone up lately. ${hold} If it gets worse, call now.` }
           case 'back': return {
             title: y.was === 'same' ? `More ${w.is} since ${label} ended` : `${cap(w.is)} is back since ${label} ended`,
-            maybe: y.every > 0 ? `It came back after ${y.every === 2 ? 'both courses' : `each of the ${y.every} courses`}, so ${label} may have been holding it down.`
-              : y.was === 'same' ? `There was no less of it on ${label}, so this may be a new bad patch.` : `${label} may have been holding it down, or this may be a new bad patch.`,
+            maybe: y.every > 0 ? `It came back after ${y.every === 2 ? 'both courses' : `each of the ${y.every} courses`}, so ${label} may have been holding it down.${y.with.length > 0 ? ` ${cap(listOf(y.with.slice(0, 2)))} ended too, so it may not have been ${label}.` : ''}`
+              : y.was === 'same' ? `There was no less of it on ${label}, so this may be a new bad patch.`
+              : y.with.length > 0 ? `${cap(listOf([label, ...y.with.slice(0, 2)]))} were given over the same days and have ${y.with.length === 1 ? 'both' : 'all'} ended. ${y.with.length === 1 ? 'Either' : 'Any of them'} may have been holding it down, or this may be a new bad patch.`
+              : y.thin ? `You logged fewer meals while ${she} ${she === 'they' ? 'were' : 'was'} on ${label}, so some ${w.many} may have been missed then, and it may never have gone down. Or this may be a new bad patch.`
+              : `${label} may have been holding it down, or this may be a new bad patch.`,
             settle: `Tell your vet about this now, and when ${label} ended. Ask before you give it again.`,
           }
           case 'picking_up': return { title: y.was === 'fewer' ? `It was less on ${label}, but the ${w.is} is picking up` : `More ${w.is} lately on ${label}`, maybe: `${cap(n(y.since, w.one, w.many))} in the last ${n(y.days, 'day')}. It could be a bug, or ${label} may not be holding it.`, settle: tell }
