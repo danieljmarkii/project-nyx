@@ -42,8 +42,12 @@ jest.mock('./utils', () => ({
 // The second filter is the identity gate, answered by the database in the write that depends
 // on it, so the first `.eq` returns something both awaitable and chainable.
 const mockPetsGate = jest.fn().mockResolvedValue({ error: null });
-const mockPetsEq = jest.fn(() =>
-  Object.assign(Promise.resolve({ error: null }), { in: mockPetsGate, or: mockPetsGate }),
+const mockFilter = (answer: Promise<{ error: null }>) => {
+  const query = Object.assign(answer, { in: mockPetsGate, or: mockPetsGate, abortSignal: () => query });
+  return query;
+};
+const mockPetsEq = jest.fn((): ReturnType<typeof mockFilter> =>
+  mockFilter(Promise.resolve({ error: null })),
 );
 const mockPetsUpdate = jest.fn(() => ({ eq: mockPetsEq }));
 jest.mock('./supabase', () => ({
@@ -70,7 +74,7 @@ import {
   insertWeightCheck, getLatestWeightKg, getLatestWeighing, getWeightKgForEvent, updateWeightCheck,
   getWeightHistory, getWeightReadings, getWeightReadingCount,
   computeWeightTrend, reconcileWeightSnapshotAfterDelete,
-  describeWeightDelta, formatWeightDate, weightHint, weightFarOffLine, weighInWhen, pushWeightSnapshot, SNAPSHOT_WAIT_MS, type WeightTrend,
+  describeWeightDelta, formatWeightDate, weightHint, weightFarOffLine, weighInWhen, pushWeightSnapshot, type WeightTrend,
 } from './weight';
 import { usePetStore, type Pet } from '../store/petStore';
 
@@ -827,7 +831,7 @@ describe('reconcileWeightSnapshotAfterDelete (CUL-641)', () => {
       const answer = new Promise<{ error: null }>((resolve) => {
         land = () => { order.push('save landed'); resolve({ error: null }); };
       });
-      return Object.assign(answer, { in: mockPetsGate, or: mockPetsGate });
+      return mockFilter(answer);
     });
     void pushWeightSnapshot('pet-1', 56.25, 4.2);
     localReads({ latestKg: 5.62 });
@@ -841,22 +845,6 @@ describe('reconcileWeightSnapshotAfterDelete (CUL-641)', () => {
     await flush();
     // The save's write may have failed, so the number it replaced is allowed too.
     expect(mockPetsGate).toHaveBeenCalledWith('weight_kg', [4.2, 56.25]);
-  });
-
-  it('a later save waits a bounded time for a request that never answers', async () => {
-    jest.useFakeTimers();
-    try {
-      mockPetsEq.mockImplementationOnce(() => Object.assign(new Promise<{ error: null }>(() => {}), { in: mockPetsGate, or: mockPetsGate }));
-      void pushWeightSnapshot('pet-hung', 56.25, null);
-      await jest.advanceTimersByTimeAsync(0);
-      void pushWeightSnapshot('pet-hung', 5.62, 56.25);
-      await jest.advanceTimersByTimeAsync(SNAPSHOT_WAIT_MS - 1);
-      expect(mockPetsUpdate).toHaveBeenCalledTimes(1);
-      await jest.advanceTimersByTimeAsync(1);
-      expect(mockPetsUpdate).toHaveBeenLastCalledWith({ weight_kg: 5.62 });
-    } finally {
-      jest.useRealTimers();
-    }
   });
 
   // ── The gate: a delete may only undo the snapshot write THIS reading made ───

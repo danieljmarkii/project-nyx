@@ -81,9 +81,12 @@ export async function saveWeight(input: SaveWeightInput): Promise<SavedWeight> {
   // phone's copy moves now, before this resolves, so an Undo always finds it in place; the
   // server's follows, and stays owed until it lands.
   try {
-    if (weightKg !== previousSnapshotKg && await isLatestWeighIn(petId, result.eventId)) {
-      snapshotWrittenKg = weightKg;
-      usePetStore.getState().patchPetById(petId, { weight_kg: weightKg });
+    if (await isLatestWeighIn(petId, result.eventId)) {
+      if (weightKg !== previousSnapshotKg) {
+        snapshotWrittenKg = weightKg;
+        usePetStore.getState().patchPetById(petId, { weight_kg: weightKg });
+      }
+      // Sent even when the phone already shows this number: the server may hold another.
       void pushWeightSnapshot(petId, weightKg, previousSnapshotKg);
     }
   } catch (e) {

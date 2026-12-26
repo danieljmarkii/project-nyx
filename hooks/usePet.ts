@@ -5,6 +5,7 @@ import { usePetStore, loadPersistedActivePetId } from '../store/petStore';
 import { useAuthStore } from '../store/authStore';
 import { decideOnboarding } from '../lib/onboarding';
 import { currentSignOutEpoch } from '../lib/signOutEpoch';
+import { showOwedProfileWeights } from '../lib/weight';
 
 export function usePet() {
   const { user } = useAuthStore();
@@ -110,6 +111,8 @@ export function usePet() {
       // the rows are visible.
       if (petData && petData.length > 0) {
         setPets(petData, persistedId);
+        // CUL-3379: a weigh-in's profile weight the server has not been told yet.
+        void showOwedProfileWeights();
       }
 
       const petCount = petData?.length ?? 0;

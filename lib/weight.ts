@@ -69,9 +69,8 @@ export const MAX_WEIGHT_LBS = 500;
 //
 // Scope, so this is not read as more than it is: calling this function is what
 // protects a path, and every path that writes a WEIGH-IN does (`lib/weightLog.ts` for
-// the value and the Log button alike, `app/edit-event.tsx`). `pets.weight_kg` is
-// NOT thereby safe — `EditPetModal` writes that column through a hand-rolled
-// `!isNaN` and never reaches here, so it still accepts 0 and negatives (CUL-765).
+// the value and the Log button alike, `app/edit-event.tsx`), and so does Edit profile's
+// check on an edited weight (`isEditedWeightInvalid`, CUL-1286).
 // A future writer of either column inherits nothing by being nearby; it inherits
 // this only by calling it.
 export function parseWeightLbsToKg(input: string): number | null {
@@ -351,19 +350,13 @@ const OWED_KEY = 'profile_weight_owed:';
 
 const profileWriteInFlight = new Map<string, Promise<void>>();
 
-/** How long a later SAVE waits for the one before it. Bounded, so a request that never
- *  answers holds no later weight up. An Undo's write has no bound: sent early, the save's
- *  own request could still land after it. */
+/** A move unanswered this long is given up and stays owed. The next write waits for that, so
+ *  a stalled request can neither hold a later weight up nor land after it. */
 export const SNAPSHOT_WAIT_MS = 10_000;
 
 /** Run `write` behind this pet's in-flight profile weight write. */
-function inProfileQueue<T>(petId: string, write: () => Promise<T>, bounded: boolean): Promise<T> {
-  const prior = profileWriteInFlight.get(petId);
-  const turn = !prior ? Promise.resolve() : !bounded ? prior : new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, SNAPSHOT_WAIT_MS);
-    void prior.then(() => { clearTimeout(timer); resolve(); });
-  });
-  const run = turn.then(write);
+function inProfileQueue<T>(petId: string, write: () => Promise<T>): Promise<T> {
+  const run = (profileWriteInFlight.get(petId) ?? Promise.resolve()).then(write);
   const settled = run.then(() => undefined, () => undefined);
   profileWriteInFlight.set(petId, settled);
   void settled.then(() => {
@@ -391,7 +384,6 @@ async function readOwed(petId: string): Promise<{ text: string; move: OwedMove }
 async function moveProfileWeight(
   petId: string,
   next: (owed: OwedMove | null) => OwedMove,
-  bounded: boolean,
 ): Promise<void> {
   const recorded = inOwedLedger(async () => {
     const owed = (await readOwed(petId))?.move ?? null;
@@ -404,13 +396,14 @@ async function moveProfileWeight(
     );
   });
   try {
-    await inProfileQueue(petId, async () => { await recorded; await sendOwed(petId); }, bounded);
+    await inProfileQueue(petId, async () => { await recorded; await sendOwed(petId); });
   } catch (e) {
     console.warn('[weight] profile weight write threw:', e);
   }
 }
 
-/** Send this pet's owed move, and strike it off once the server has answered. */
+/** Send this pet's owed move, and strike it off once the server has answered. Returns the move
+ *  when nothing newer was recorded meanwhile. */
 async function sendOwed(petId: string): Promise<OwedMove | null> {
   const owed = await readOwed(petId);
   if (!owed) return null;
@@ -420,41 +413,69 @@ async function sendOwed(petId: string): Promise<OwedMove | null> {
   if (!session) return null;
 
   const { to, from, newer } = owed.move;
-  const update = supabase.from('pets').update({ weight_kg: to }).eq('id', petId);
+  const giveUp = new AbortController();
+  const timer = setTimeout(() => giveUp.abort(), SNAPSHOT_WAIT_MS);
+  const update = supabase.from('pets').update({ weight_kg: to }).eq('id', petId).abortSignal(giveUp.signal);
   // The database answers "does the profile still hold what this move replaces?" in the write
   // that depends on it, so a stale copy on this phone can never overwrite a typed weight.
   const kgs = from.filter((kg): kg is number => kg != null);
   const { error } = await (newer ? update
     : kgs.length === from.length ? update.in('weight_kg', kgs)
-      : update.or(`weight_kg.is.null,weight_kg.in.(${kgs.join(',')})`));
+      : update.or(`weight_kg.is.null,weight_kg.in.(${kgs.join(',')})`)).then(
+    (r) => { clearTimeout(timer); return r; },
+    (e: unknown) => { clearTimeout(timer); throw e; },
+  );
   if (error) {
     console.warn('[weight] profile weight update failed, still owed:', error.message);
     return null;
   }
   // By its text: a move recorded while this one was in flight is a different one, still owed.
-  await getDb().runAsync(
-    'DELETE FROM sync_watermarks WHERE table_name = ? AND watermark = ?', [OWED_KEY + petId, owed.text],
+  return (await strikeOff(petId, owed.text)) ? owed.move : null;
+}
+
+async function strikeOff(petId: string, text: string): Promise<boolean> {
+  const { changes } = await getDb().runAsync(
+    'DELETE FROM sync_watermarks WHERE table_name = ? AND watermark = ?', [OWED_KEY + petId, text],
   );
-  return owed.move;
+  return changes > 0;
+}
+
+/** The pets with a move still owed. */
+async function petsOwed(): Promise<string[]> {
+  const rows = (await getDb().getAllAsync<{ table_name: string }>(
+    'SELECT table_name FROM sync_watermarks WHERE substr(table_name, 1, ?) = ?', [OWED_KEY.length, OWED_KEY],
+  )) ?? [];
+  return rows.map((r) => r.table_name.slice(OWED_KEY.length));
+}
+
+/** Bring the phone's copy up to a move the copy it loaded from the server does not show. */
+function showMove(petId: string, move: OwedMove): void {
+  const held = usePetStore.getState().pets.find((p) => p.id === petId)?.weight_kg;
+  if (held !== undefined && move.from.some((kg) => sameWeightOrNone(kg, held))) {
+    usePetStore.getState().patchPetById(petId, { weight_kg: move.to });
+  }
+}
+
+/** Called when the pets load (`usePet`). They come from the server, so a pet with a move still
+ *  owed arrives with its old number, which would read as one the owner typed. */
+export async function showOwedProfileWeights(): Promise<void> {
+  try {
+    for (const petId of await petsOwed()) {
+      const owed = await readOwed(petId);
+      if (owed) showMove(petId, owed.move);
+    }
+  } catch (e) {
+    console.warn('[weight] owed profile weights not shown:', e);
+  }
 }
 
 /** Retry every profile weight move the server has not answered. Each sync cycle calls it. */
 export async function sendOwedProfileWeights(): Promise<void> {
-  const rows = (await getDb().getAllAsync<{ table_name: string }>(
-    'SELECT table_name FROM sync_watermarks WHERE substr(table_name, 1, ?) = ?', [OWED_KEY.length, OWED_KEY],
-  )) ?? [];
-  for (const { table_name } of rows) {
-    const petId = table_name.slice(OWED_KEY.length);
+  for (const petId of await petsOwed()) {
     if (profileWriteInFlight.has(petId)) continue; // Being sent now.
     try {
-      const sent = await inProfileQueue(petId, () => sendOwed(petId), true);
-      if (!sent) continue;
-      // After a restart the phone holds the server's old number. Left there, it would read as
-      // one the owner typed.
-      const held = usePetStore.getState().pets.find((p) => p.id === petId)?.weight_kg;
-      if (held !== undefined && sent.from.some((kg) => sameWeightOrNone(kg, held))) {
-        usePetStore.getState().patchPetById(petId, { weight_kg: sent.to });
-      }
+      const sent = await inProfileQueue(petId, () => sendOwed(petId));
+      if (sent) showMove(petId, sent);
     } catch (e) {
       console.warn('[weight] owed profile weight retry threw:', e);
     }
@@ -465,28 +486,28 @@ export async function sendOwedProfileWeights(): Promise<void> {
 export function pushWeightSnapshot(petId: string, weightKg: number, previousKg: number | null): Promise<void> {
   return moveProfileWeight(petId, (owed) => (
     { to: weightKg, from: [...(owed?.from ?? []), ...(owed ? [owed.to] : []), previousKg], newer: true }
-  ), true);
+  ));
 }
 
 /** The owner's own typing (Edit profile). It takes its turn behind a weigh-in's write, and
- *  once it lands nothing older is owed. */
+ *  once it lands, what was owed before it is not. A weigh-in logged while it was being sent
+ *  is newer, and stays owed. */
 export function writeTypedProfileWeight<R extends { error: unknown }>(
   petId: string,
   send: () => PromiseLike<R>,
 ): Promise<R> {
   return inProfileQueue(petId, async () => {
+    const before = await readOwed(petId).catch(() => null);
     const result = await send();
-    if (!result.error) {
+    if (before && !result.error) {
       try {
-        await inOwedLedger(async () => {
-          await getDb().runAsync('DELETE FROM sync_watermarks WHERE table_name = ?', [OWED_KEY + petId]);
-        });
+        await strikeOff(petId, before.text);
       } catch (e) {
         console.warn('[weight] profile weight saved, but an older move is still owed:', e);
       }
     }
     return result;
-  }, true);
+  });
 }
 
 // ── Edit side (B-197) ─────────────────────────────────────────────────────────
@@ -538,9 +559,7 @@ export async function updateWeightCheck(
   if (!row) return null;
   // Read before the write, so the number being corrected is one of them. Removed ones count:
   // what one left behind is still a copy.
-  const readingKgs = ((await db.getAllAsync<{ weight_kg: number }>(
-    'SELECT DISTINCT weight_kg FROM weight_checks WHERE pet_id = ?', [row.pet_id],
-  )) ?? []).map((r) => r.weight_kg);
+  const readingKgs = await everyReadingKg(row.pet_id);
 
   await db.runAsync(
     // Leaves source / source_basis alone on purpose (migration 081): a new value is still
@@ -556,14 +575,18 @@ export async function updateWeightCheck(
       && await hasWeighInAfter(row.pet_id, eventId, movedFrom);
     // The phone's copy and the server's are asked separately: they may differ.
     const heldKg = usePetStore.getState().pets.find((p) => p.id === row.pet_id)?.weight_kg;
-    if (becameNewest || (heldKg != null && readingKgs.some((kg) => isSameStoredWeight(kg, heldKg)))) {
+    if (becameNewest || (heldKg != null && isIn(readingKgs, heldKg))) {
       snapshotKg = latest.weight_kg;
     }
-    void moveProfileWeight(row.pet_id, (owed) => ({
-      to: latest.weight_kg,
-      from: [...(owed?.from ?? []), ...readingKgs],
-      newer: becameNewest || (owed?.newer ?? false),
-    }), true);
+    void moveProfileWeight(row.pet_id, (owed) => {
+      // An Undo still owes the server the number the owner typed. A correction leaves it.
+      if (owed && !becameNewest && !isIn(readingKgs, owed.to)) return owed;
+      return {
+        to: latest.weight_kg,
+        from: [...(owed?.from ?? []), ...readingKgs],
+        newer: becameNewest || (owed?.newer ?? false),
+      };
+    });
   }
 
   // No sync push here (deliberate). The caller's updateEvent just marked this
@@ -574,6 +597,14 @@ export async function updateWeightCheck(
   // meals + weight_checks), exactly as it already does for a meal edit; that
   // ordering is what lets the child land right after its re-synced parent.
   return { petId: row.pet_id, snapshotKg };
+}
+
+/** Every weight ever read for this pet, removed ones too. */
+async function everyReadingKg(petId: string): Promise<number[]> {
+  const rows = await getDb().getAllAsync<{ weight_kg: number }>(
+    'SELECT DISTINCT weight_kg FROM weight_checks WHERE pet_id = ?', [petId],
+  );
+  return (rows ?? []).map((r) => r.weight_kg);
 }
 
 /** Does another of the pet's weigh-ins come after this moment? */
@@ -589,7 +620,7 @@ async function hasWeighInAfter(petId: string, eventId: string, iso: string): Pro
 
 // ── Delete side (CUL-641) ────────────────────────────────────────────────────
 //
-// The write side re-points `pets.weight_kg` at the latest reading (`saveWeight`,
+// The write side points `pets.weight_kg` at a new latest reading (`saveWeight`,
 // lib/weightLog.ts) and so does the edit side (updateWeightCheck above). No
 // DELETE path had a counterpart, so the snapshot sat on the deleted reading
 // indefinitely.
@@ -665,6 +696,10 @@ const STORED_WEIGHT_EPSILON_KG = 0.005;
 
 function isSameStoredWeight(a: number, b: number): boolean {
   return Math.abs(a - b) < STORED_WEIGHT_EPSILON_KG;
+}
+
+function isIn(kgs: number[], kg: number | null): boolean {
+  return kg != null && kgs.some((k) => isSameStoredWeight(k, kg));
 }
 
 function sameWeightOrNone(a: number | null, b: number | null): boolean {
@@ -816,14 +851,16 @@ export async function reconcileWeightSnapshotAfterDelete(
     // write that depends on it. A snapshot that is somebody else's value — an owner-typed
     // profile weight, or a newer reading this delete does not concern — matches zero rows
     // and is left exactly as it is.
+    const readingKgs = await everyReadingKg(row.pet_id);
     void moveProfileWeight(row.pet_id, (owed) => {
       // A move still owed for another reading is not this delete's to undo.
       if (owed && !(owed.to != null && isSameStoredWeight(owed.to, heldKg))) return owed;
       // The save's own write may never have landed, so the server may still hold what it
-      // replaced. That is never cleared to nothing on a guess, only when Undo says it was.
-      const landedOrNot = owed && (intendedSnapshotKg != null || restore) ? owed.from : [];
+      // replaced. Unless Undo says so, only a weigh-in's number is cleared to nothing: any
+      // other may be the owner's.
+      const landedOrNot = (owed?.from ?? []).filter((kg) => intendedSnapshotKg != null || restore || isIn(readingKgs, kg));
       return { to: intendedSnapshotKg, from: [...landedOrNot, heldKg], newer: false };
-    }, false);
+    });
 
     return { petId: row.pet_id, intendedSnapshotKg };
   } catch (e) {

@@ -1723,9 +1723,10 @@ describe('the weigh-in pushes leave the profile weight alone (CUL-3379)', () => 
       /FROM sync_watermarks/.test(sql)
         ? [{ table_name: 'profile_weight_owed:pet-A', watermark: JSON.stringify({ to: 5.4, from: [6], newer: true }) }]
         : []);
-    const eq = jest.fn().mockResolvedValue({ error: null });
+    const eq = jest.fn(() => ({ abortSignal: async () => ({ error: null }) }));
     const update = jest.fn(() => ({ eq }));
     mockFrom.mockReset().mockImplementation(() => ({ update }));
+    mockRunAsync.mockResolvedValue({ changes: 1 });
     await flushPendingForSignOut();
     expect(update).toHaveBeenCalledWith({ weight_kg: 5.4 });
     expect(eq).toHaveBeenCalledWith('id', 'pet-A');

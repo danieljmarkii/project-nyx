@@ -16,6 +16,13 @@ const mockUpdate = jest.fn((..._a: unknown[]) => ({ eq: (...b: unknown[]) => moc
 const mockFrom = jest.fn((..._a: unknown[]) => ({ update: (...b: unknown[]) => mockUpdate(...b) }));
 jest.mock('../../lib/supabase', () => ({ supabase: { from: (...a: unknown[]) => mockFrom(...a) } }));
 
+// Which saves take their turn behind a weigh-in's write (CUL-3379).
+const mockTyped = jest.fn();
+jest.mock('../../lib/weight', () => ({
+  ...jest.requireActual('../../lib/weight'),
+  writeTypedProfileWeight: (petId: string, send: () => unknown) => { mockTyped(petId); return send(); },
+}));
+
 jest.mock('@react-native-community/datetimepicker', () => 'DateTimePicker');
 let mockOnline = true;
 jest.mock('../../hooks/useIsOnline', () => ({ useIsOnline: () => mockOnline }));
@@ -58,6 +65,7 @@ beforeEach(() => {
   mockOnline = true;
   mockFrom.mockClear();
   mockUpdate.mockClear();
+  mockTyped.mockClear();
   mockEq.mockClear().mockResolvedValue({ error: null });
   seed(NYX);
 });
@@ -77,6 +85,7 @@ describe('EditPetModal weight on save', () => {
     const payload = sentUpdate();
     expect(payload.name).toBe('Nyx II');
     expect(payload).not.toHaveProperty('weight_kg');
+    expect(mockTyped).not.toHaveBeenCalled();
     expect(mockEq).toHaveBeenCalledWith('id', NYX.id);
     // The store keeps the exact stored value too.
     expect(usePetStore.getState().activePet?.weight_kg).toBe(3.73);
@@ -106,6 +115,7 @@ describe('EditPetModal weight on save', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
 
     expect(sentUpdate().weight_kg).toBe(lbsToKg(9));
+    expect(mockTyped).toHaveBeenCalledWith(NYX.id);
     expect(usePetStore.getState().activePet?.weight_kg).toBe(lbsToKg(9));
   });
 
