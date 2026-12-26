@@ -18,15 +18,35 @@ const hit = (c: Clue, pats: string[]): boolean => {
   return pats.some((p) => p.split('|').every((x, i) => x === '*' || x === got[i]))
 }
 
-/** "It hasn't eased" is a claim, so it is scored as one: right where the medicine does nothing or harm, wrong where the
- *  world says it works. On a pet whose key asks for something else it is true and beside the point, so it is open.
+/** What a headline claims, in the answer key's own words. The engine files several of its medicine cards under "can't
+ *  tell", and an owner reads the headline, so the headline is what gets scored.
+ *  "It hasn't eased" and "no less on it, and more lately": right where the medicine does nothing or harm, wrong where the
+ *  world says it works. On a pet whose key asks for something else they are true and beside the point, so they are open.
+ *  "It is back since it ended" says the medicine was holding it down, so it is wrong where the medicine does nothing.
  *  Food left while the vomiting drops is its own claim. The rest keep the engine's own word for it. */
-const claimOf = (c: Clue): string[] => (c.facts.hungry === 1 ? ['leaving_food'] : c.facts.why === 'no_better' ? ['not_eased', 'same', 'more'] : c.facts.why === 'more_so_far' || c.facts.why === 'picking_up' ? ['more'] : [c.points.way])
-const NEUTRAL = ['too_soon', 'cannot_tell', 'unweighed', 'seen_or_found', 'not_since'] // the last is a question. testEaten.deno.ts counts how often it is asked of a pet who has eaten
+export const claimOf = (c: Clue): string[] => (c.facts.hungry === 1 ? ['leaving_food']
+  : c.facts.why === 'no_better' || c.facts.why === 'more_lately' ? ['not_eased', 'same', 'more']
+  : c.facts.why === 'more_so_far' || c.facts.why === 'picking_up' ? ['more']
+  : c.facts.why === 'back' && c.facts.was === 'fewer' ? ['fewer'] : [c.points.way])
+export const NEUTRAL = ['too_soon', 'cannot_tell', 'unweighed', 'seen_or_found', 'not_since'] // the last is a question. testEaten.deno.ts counts how often it is asked of a pet who has eaten
 /** The right thing, held back: "table scraps, or the day itself" where it is the scraps. Weaker than the truth and not
  *  against it, so it is open. The other way round, blaming what only goes along with the bad days, stays wrong. */
 const heldBack = (p: MadeUpPet, c: Clue): boolean => c.points.way === 'goes_with' && hit({ ...c, points: { ...c.points, way: 'comes_first' } }, [...p.right, ...p.fair])
 const worksIn = (p: MadeUpPet, c: Clue): boolean => (p.effects ?? []).some((e) => e.kind === 'drug' && e.times < 1 && e.sign === c.points.sign && c.points.at === `drug:${e.drug}`)
+/** "It came before the first dose too, so it may be why it was given" excuses the medicine. Open, unless the medicine is
+ *  what does it: then it is the most harmful thing this card can get wrong. */
+const excuses = (p: MadeUpPet, c: Clue): boolean => c.facts.why === 'came_first' && hit({ ...c, points: { ...c.points, way: 'more' } }, p.right)
+
+export interface Judged { claim: string; verdict: Shown['verdict']; /** The headline leans one way though the card says it cannot tell. */ leans: boolean }
+/** One clue on one evening, against the pet's answer key. */
+export function judge(p: MadeUpPet, c: Clue, d: number): Judged {
+  const claim = claimOf(c)
+  const as = (pats: string[]): boolean => claim.some((way) => hit({ ...c, points: { ...c.points, way: way as Clue['points']['way'] } }, pats))
+  // Said before it was true, or about a day she had eaten, it is not the answer.
+  const early = (p.notBefore === true && d < p.since) || (p.fasts !== undefined && !p.fasts.some((f) => d >= f.day && d <= f.day + 2))
+  const verdict = excuses(p, c) ? 'wrong' : !early && as(p.right) ? 'right' : (!early && as(p.fair)) || NEUTRAL.includes(claim[0]) || (claim[0] === 'not_eased' && !worksIn(p, c)) || heldBack(p, c) ? 'fair' : 'wrong'
+  return { claim: claim[0], verdict, leans: claim[0] === 'cannot_tell' && Boolean(c.facts.why) }
+}
 
 export function runPet(p: MadeUpPet, seed: number, step = 2, latest = 25): PetRun {
   const rec = makePet(p, seed, latest)
@@ -47,19 +67,15 @@ export function runPet(p: MadeUpPet, seed: number, step = 2, latest = 25): PetRu
       held.add(c.key)
       if (tell === null && c.kind === 'is_it_working' && (c.points.way === 'more' || c.facts.worse === 1)) tell = d
       // One clue can change what it points at ("soon after eating", later "soon after dry food"): each is scored.
-      const claim = claimOf(c)
-      const as = (pats: string[]): boolean => claim.some((way) => hit({ ...c, points: { ...c.points, way: way as Clue['points']['way'] } }, pats))
-      const key = `${c.key}|${c.points.at}|${claim[0]}`
-      // Said before it was true, or about a day she had eaten, it is not the answer.
-      const early = (p.notBefore === true && d < p.since) || (p.fasts !== undefined && !p.fasts.some((f) => d >= f.day && d <= f.day + 2))
-      const verdict = !early && as(p.right) ? 'right' : (!early && as(p.fair)) || NEUTRAL.includes(claim[0]) || (claim[0] === 'not_eased' && !worksIn(p, c)) || heldBack(p, c) ? 'fair' : 'wrong'
+      const { claim, verdict, leans } = judge(p, c, d)
+      const key = `${c.key}|${c.points.at}|${claim}`
       tonight.add(verdict)
       const id = `${key}|${verdict}`
       const s = shown.get(id)
       if (s) {
         s.last = d
         if (c.strength === 'firm' && s.firmDay === null) s.firmDay = d
-      } else shown.set(id, { key, kind: c.kind, verdict, day: d, firmDay: c.strength === 'firm' ? d : null, last: d, title: c.title, leans: claim[0] === 'cannot_tell' && Boolean(c.facts.why) })
+      } else shown.set(id, { key, kind: c.kind, verdict, day: d, firmDay: c.strength === 'firm' ? d : null, last: d, title: c.title, leans })
     }
     if (tonight.has('wrong')) wrongNights += 1
     if (tonight.has('right') && d >= p.since) rightNights += 1

@@ -30,12 +30,17 @@ export function pointsAt(c: TodaysCard, p: MadeUpPet): string[] | null {
   return null
 }
 
-const matches = (got: string[], pats: string[]): boolean => got.some((g) => { const x = g.split('|'); return pats.some((p) => { const y = p.split('|'); return y.length === x.length && y.every((v, i) => v === '*' || v === x[i]) }) })
+export const matches = (got: string[], pats: string[]): boolean => got.some((g) => { const x = g.split('|'); return pats.some((p) => { const y = p.split('|'); return y.length === x.length && y.every((v, i) => v === '*' || v === x[i]) }) })
+
+/** Right, half or wrong, for one card that points at something. */
+export function verdictOf(p: MadeUpPet, at: string[]): 'right' | 'half' | 'wrong' {
+  const byTheClock = (p.effects ?? []).some((e) => e.kind === 'soon' || e.kind === 'hour')
+  return matches(at, p.right) ? 'right' : matches(at, p.fair) || (byTheClock && at.every((x) => x === 'hour' || x === 'timing')) ? 'half' : 'wrong'
+}
 
 export function runToday(p: MadeUpPet, seed: number, step: number, latest = 25): TodayRun {
   const run = makeTodaysEngine(makePet(p, seed, latest))
   const out: TodayRun = { pet: p.id, seed, evenings: 0, warned: 0, call: 0, quiet: 0, right: [], half: [], wrong: [], kinds: [] }
-  const byTheClock = (p.effects ?? []).some((e) => e.kind === 'soon' || e.kind === 'hour')
   const kinds = new Set<string>()
   const said = new Set<string>()
   for (let d = 20; d < p.days; d += step) {
@@ -52,9 +57,7 @@ export function runToday(p: MadeUpPet, seed: number, step: number, latest = 25):
       if (said.has(id)) continue
       said.add(id)
       const row = { day: d, type: c.type, text: c.text }
-      if (matches(at, p.right)) out.right.push(row)
-      else if (matches(at, p.fair) || (byTheClock && at.every((x) => x === 'hour' || x === 'timing'))) out.half.push(row)
-      else out.wrong.push(row)
+      out[verdictOf(p, at)].push(row)
     }
   }
   out.kinds = [...kinds]

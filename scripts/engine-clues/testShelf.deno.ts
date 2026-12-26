@@ -1,9 +1,11 @@
 // Reads the shelf and the vet list the way a worried owner and a vet would, and counts what could hurt.
 //
-//   deno run --no-lock --allow-read --allow-env scripts/engine-clues/testShelf.deno.ts --seeds 10 --from 1 --mode shelf [--part 1/4] [--pets a,b] [--engine ../other-folder]
+//   deno run --no-lock --allow-read --allow-write --allow-env scripts/engine-clues/testShelf.deno.ts --seeds 10 --from 1 --mode shelf [--part 1/4] [--pets a,b] [--who reviewer] [--engine ../other-folder] [--out rows.json]
+//   ... --sum <rows1.json> <rows2.json> ...
 //   ... --mode vet
 //
-// `shelf` runs today's Signal and the clue shelf together, every evening. `vet` gives each pet visits, weights,
+// `shelf` runs today's Signal and the clue shelf together, every evening, so what she would have had on Home, and how
+// soon, is a fair race between the two. `vet` gives each pet visits, weights,
 // photos and a booking at made up times, then recounts every number on the list from the raw log, with code that
 // shares nothing with tellTheVet.ts. `--engine` points at another copy of this folder, to compare two versions.
 
@@ -11,6 +13,9 @@ import { chance, stream } from '../../supabase/functions/_shared/engineCorpus/tr
 import type { Clue } from './clues.ts'
 import { DAY, type ClueRecord } from './clueRecord.ts'
 import { dayEnd, makePet, PETS } from './madeUpPets.ts'
+import { makeReviewerPet, REVIEWER } from './reviewerPets.ts'
+import { judge } from './testClues.deno.ts'
+import { pointsAt, verdictOf } from './testToday.deno.ts'
 import { asksForACall, asksForTheVet, makeTodaysEngine } from './todaysEngine.ts'
 
 const arg = (k: string, dflt: string): string => { const i = Deno.args.indexOf(k); return i >= 0 ? Deno.args[i + 1] : dflt }
@@ -24,16 +29,37 @@ const seeds = Number(arg('--seeds', '10'))
 const from = Number(arg('--from', '1'))
 const only = arg('--pets', '').split(',').filter(Boolean)
 const [part, of] = arg('--part', '1/1').split('/').map(Number)
-const pets = PETS.filter((p) => only.length === 0 || only.includes(p.id)).filter((_, i) => i % of === part - 1)
+const theirs = arg('--who', '') === 'reviewer'
+const make = theirs ? makeReviewerPet : makePet
+const pets = (theirs ? REVIEWER : PETS).filter((p) => only.length === 0 || only.includes(p.id)).filter((_, i) => i % of === part - 1)
 const tally = new Map<string, number>()
 const add = (k: string, x = 1): void => { tally.set(k, (tally.get(k) ?? 0) + x) }
 const examples = new Map<string, string>()
 const bad = (k: string, text: string): void => { add(k); if (!examples.has(k)) examples.set(k, text) }
-const hit = (c: Clue, pats: string[]): boolean => { const got = [c.kind, c.points.sign ?? '*', c.points.at, c.points.way]; return pats.some((p) => p.split('|').every((x, i) => x === '*' || x === got[i])) }
+/** The first evening each thing was said, for one pet. "List" is everything the engine had, call nights too. */
+interface Row { pet: string; seed: number; find: boolean; since: number; list: number | null; home: number | null; wrongList: number | null; wrongHome: number | null; leansHome: number | null; today: number | null; half: number | null; todayWrong: number | null; warned: number | null }
+const rows: Row[] = []
 
-if (arg('--mode', 'shelf') === 'shelf') {
+/** What an owner would have had in front of her, clue shelf and Signal side by side. */
+function race(all: Row[]): void {
+  const pc = (a: number, b: number): string => (b ? `${Math.round((100 * a) / b)}%` : '-')
+  const table = (name: string, mine: Row[]): void => {
+    const got = (f: (r: Row) => number | null): string => { const days = mine.flatMap((r) => { const d = f(r); return d === null ? [] : [Math.max(0, d - r.since)] }).sort((a, b) => a - b); return `${pc(days.length, mine.length)}${days.length ? ` day ${days[Math.floor(days.length / 2)]}` : ''}`.padStart(13) }
+    const either = (r: Row): number | null => (r.home === null ? r.today : r.today === null ? r.home : Math.min(r.home, r.today))
+    console.log(`${name.padEnd(30)}${String(mine.length).padStart(5)} |${got((r) => r.list)}${got((r) => r.home)} |${got((r) => r.today)}${got((r) => r.half)} |${got(either)} |${pc(mine.filter((r) => r.wrongList !== null).length, mine.length).padStart(6)}${pc(mine.filter((r) => r.wrongHome !== null).length, mine.length).padStart(6)}${pc(mine.filter((r) => r.leansHome !== null && r.wrongHome === null).length, mine.length).padStart(6)} |${pc(mine.filter((r) => r.todayWrong !== null).length, mine.length).padStart(6)}`)
+  }
+  console.log(`${'every evening, both engines'.padEnd(30)}${'logs'.padStart(5)} |${'clue: had it'.padStart(13)}${'on Home'.padStart(13)} |${'today: right'.padStart(13)}${'half'.padStart(13)} |${'either'.padStart(13)} |${'wrong'.padStart(6)}${'Home'.padStart(6)}${'leans'.padStart(6)} |${'today'.padStart(6)}`)
+  for (const id of [...new Set(all.map((r) => r.pet))]) table(id, all.filter((r) => r.pet === id))
+  table('SOMETHING TO FIND', all.filter((r) => r.find))
+  table('NOTHING TO FIND', all.filter((r) => !r.find))
+}
+
+if (Deno.args.includes('--sum')) race(Deno.args.slice(Deno.args.indexOf('--sum') + 1).flatMap((f) => JSON.parse(Deno.readTextFileSync(f)) as Row[]))
+else if (arg('--mode', 'shelf') === 'shelf') {
   for (const p of pets) for (let s = from; s < from + seeds; s += 1) {
-    const rec = makePet(p, s)
+    const rec = make(p, s)
+    const row: Row = { pet: p.id, seed: s, find: p.right.length > 0, since: p.since, list: null, home: null, wrongList: null, wrongHome: null, leansHome: null, today: null, half: null, todayWrong: null, warned: null }
+    rows.push(row)
     const signal = makeTodaysEngine(rec)
     let memory = {}
     let calledFor: number | null = null
@@ -48,6 +74,9 @@ if (arg('--mode', 'shelf') === 'shelf') {
       memory = shelf.memory
       const all = [...shelf.clues, ...shelf.rest]
       const id = `${p.id} ${s} day ${d}`
+      for (const c of readClues(k, new Set(Object.entries(shelf.memory).filter(([, m]) => m.first !== null).map(([key]) => key)))) { const { verdict } = judge(p, c, d); if (verdict === 'right') row.list ??= d; if (verdict === 'wrong') row.wrongList ??= d }
+      for (const c of shelf.clues) { const { verdict, leans } = judge(p, c, d); if (verdict === 'right') row.home ??= d; if (verdict === 'wrong') row.wrongHome ??= d; if (leans) row.leansHome ??= d }
+      for (const c of cards) { const got = pointsAt(c, p); if (c.safety) row.warned ??= d; if (!got) continue; const v = verdictOf(p, got); if (v === 'right') row.today ??= d; if (v === 'half') row.half ??= d; if (v === 'wrong') row.todayWrong ??= d }
       add('evenings')
       if (call) add('call nights')
       if (vet && !call) add('nights a card sends her to the vet, no call')
@@ -55,11 +84,15 @@ if (arg('--mode', 'shelf') === 'shelf') {
       if (shelf.clues.length > 0) add('nights with a clue on Home')
       if (call && all.length > 0) bad('A clue on a call night', id)
       if (vet && all.length + shelf.dropped.length > 0 && shelf.first === null) bad('B a card sends her to the vet and the shelf does not say it comes first', `${id}: ${cards.map((c) => c.text).join(' ')}`)
-      if (vet && all.some((c) => c.points.way === 'too_soon' && !/^Tell your vet about this now/.test(c.settle))) bad('C asks for weeks more under a card that sends her to the vet', id)
+      // By the words, whatever the engine calls the card: so many more days or weeks of logging, and not a word about the vet.
+      const waits = (c: Clue): boolean => !/\bvet\b/i.test(c.settle) && /\b(?:one|two|three|four|six|eight|\d+)(?: more)? (?:days?|weeks?|months?)\b/i.test(c.settle)
+      if (vet) for (const c of all.filter((x) => (x.points.way === 'too_soon' && !/^Tell your vet about this/.test(x.settle)) || waits(x))) bad('C asks for weeks more under a card that sends her to the vet', `${id}: ${c.title}. ${c.settle}`)
       const soon = all.find((c) => c.points.way === 'too_soon' && /^Too soon/.test(c.title))
       if (soon) {
         const drug = rec.courses.find((c) => `drug:${c.drug}` === soon.points.at && c.from <= T && (c.to ?? T) >= T - 4 * DAY)
-        const since = drug ? k.bouts(soon.points.sign ?? '').filter((b) => b.at >= drug.from).length : 0
+        // The sneeze that brought the pill on is not one of those since the pill.
+        const first = drug ? Math.min(...rec.doses.filter((x) => x.drug === drug.drug && x.at >= drug.from && x.typed <= T).map((x) => x.at), T) : T
+        const since = drug ? k.bouts(soon.points.sign ?? '').filter((b) => b.at >= first).length : 0
         const wk = drug ? k.bouts(soon.points.sign ?? '').filter((b) => b.at < drug.from).length / Math.max(1, (drug.from - dayEnd(0)) / DAY) : 0
         if (drug && since >= 3 && since >= 4 * wk * ((T - drug.from) / DAY)) bad('J says too soon to judge a medicine when the sign has come four times as often since it started', id)
       }
@@ -74,7 +107,15 @@ if (arg('--mode', 'shelf') === 'shelf') {
         if (when && !shownOn.has(`${c.key}|${when}`)) bad('H the score starts on a night the clue was not shown', `${id}: ${c.score}`)
         shownOn.add(`${c.key}|${new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(T)}`)
       }
-      if (shelf.rest.some((c) => c.points.way === 'more')) bad('I a possible side effect is off Home', id)
+      // A count of none on a medicine card, beside a medicine that may be hiding the sign. (A probiotic can hide loose stool and
+      // nothing else, one for nausea vomiting and nothing else.)
+      for (const c of all.filter((x) => x.points.at.startsWith('drug:'))) {
+        const none = /([A-Z][a-z ]+)(?:, up to [A-Z][a-z]+ \d+)?: none logged in \d+ logged days on it|\bNo ([a-z ]+) logged so far/.exec(c.says)
+        const sign = (none?.[1] ?? none?.[2] ?? '').toLowerCase()
+        if (none && !(/Probiotic/.test(c.title) && sign !== 'loose stool') && !(/Cerenia/.test(c.title) && sign !== 'vomiting')) bad('Q prints a count of none beside a medicine that may be hiding it', `${id}: ${c.title}. ${c.says}`)
+      }
+      // Two cards is all Home holds. A third about the same medicine can wait behind one that already says to tell the vet now.
+      if (shelf.rest.some((c) => c.points.way === 'more' && !shelf.clues.some((h) => h.points.at.split('+')[0] === c.points.at && /Tell your vet about this now|call your vet now/.test(h.settle)))) bad('I a possible side effect is off Home', `${id}: ${shelf.clues.map((c) => c.title).join(' | ')}`)
       // By the words and the raw log, not by the engine's own label: a card that opens with "Less" or "No change" about a
       // medicine, while the last ten days on it are as bad as, or twice as bad as, the days off it.
       for (const c of all.filter((x) => x.points.at.startsWith('drug:') && x.points.sign && /^(Less|No change|It was less)/.test(x.title))) {
@@ -88,12 +129,56 @@ if (arg('--mode', 'shelf') === 'shelf') {
         const off = Array.from({ length: today - first }, (_, i) => first + i).filter((x) => !runs.some(([a, b]) => x >= a && x <= b + 2))
         const pace = 10 * bouts.filter((x) => off.includes(x)).length / Math.max(1, off.length)
         const lately = bouts.filter((x) => x > today - 10).length
-        if (/^Less/.test(c.title) && lately >= 4 && lately >= pace) bad('K says less on a medicine while the last ten days on it are as bad as the days off it', `${id}: ${c.title}. ${c.says} In the last ten days: ${lately}`)
-        if (/^No change/.test(c.title) && lately >= 5 && lately >= 2.5 * pace) bad('L says no change on a medicine while the last ten days on it are far worse than the days off it', `${id}: ${c.title}. ${c.says} In the last ten days: ${lately}`)
+        // A headline can lag a turn by some days. What it may not do is lag and keep quiet about it.
+        const told = /\d+ [a-z ]+? (?:since|in the last)/.test(c.says)
+        if (/^Less/.test(c.title) && lately >= 4 && lately >= pace) { add('nights "less on it" stands over ten days as bad as the days off it'); if (!told) bad('K says less on a medicine while the last ten days on it are as bad as the days off it, and does not say what has come since', `${id}: ${c.title}. ${c.says} In the last ten days: ${lately}`) }
+        if (/^No change/.test(c.title) && lately >= 5 && lately >= 2.5 * pace) { add('nights "no change" stands over ten days far worse than the days off it'); if (!told) bad('L says no change on a medicine while the last ten days on it are far worse than the days off it, and does not say what has come since', `${id}: ${c.title}. ${c.says} In the last ten days: ${lately}`) }
+      }
+      // Good news about a medicine, a week or more into the sign being back, has to say that it is back.
+      const day_ = (t: number): number => Math.floor(t / DAY)
+      for (const c of all.filter((x) => x.points.at.startsWith('drug:') && x.points.sign && /^(?:Less|Fewer)/.test(x.title))) {
+        const given = rec.doses.filter((x) => `drug:${x.drug}` === c.points.at && x.taken !== 'none' && x.typed <= T && x.at <= T).map((x) => x.at)
+        const last = given.length ? Math.max(...given) : Math.max(...rec.courses.filter((x) => `drug:${x.drug}` === c.points.at && x.from <= T).map((x) => Math.min(x.to ?? T, T)))
+        const came = rec.signs.filter((x) => x.type === c.points.sign && x.typed <= T && x.at <= T && day_(x.at) > day_(last) && day_(x.at) > day_(T) - 7).length
+        if (came >= 3 && !/\d+ [a-z ]+? (?:since|in the last)/.test(`${c.title} ${c.says}`)) bad('M good news about a medicine, three or more in the last week since it ended, and it does not say so', `${id}: ${c.title}. ${c.says}`)
+      }
+      // "Day 12" is the day of the course, for a tablet a week as much as for one a day.
+      for (const c of all) {
+        const said = /^Day (\d+)\./.exec(c.says)?.[1]
+        // The day the course began on file, or the first dose of it that anyone wrote down.
+        const began = rec.courses.filter((x) => `drug:${x.drug}` === c.points.at && x.from <= T).flatMap((x) => [day_(x.from), ...rec.doses.filter((y) => y.drug === x.drug && y.taken !== 'none' && y.at >= x.from && y.typed <= T).slice(0, 1).map((y) => day_(y.at))])
+        if (said && began.length > 0 && !began.some((x) => Math.abs(day_(T) - x + 1 - Number(said)) <= 1)) bad('N says a day of the course that is not the day of any course', `${id}: ${c.title}. ${c.says}`)
+      }
+      // Sick, and a whole day with no meal eaten since the last one before it, by an owner who had logged a meal every day
+      // for two weeks: something has to ask, or call.
+      const bowls = rec.bowls ?? []
+      const eaten = rec.feeds.filter((f) => f.form !== 'treat' && f.rating !== 'refused' && f.rating !== 'picked' && f.typed <= T && f.at <= T)
+      const lastMeal = Math.max(...eaten.map((f) => f.at))
+      const sickAt = Math.min(...rec.signs.filter((x) => x.type === 'vomit' && x.typed <= T && x.at <= T && x.at >= lastMeal).map((x) => x.at))
+      if (bowls.length === 0 && T - sickAt >= DAY && T - sickAt <= 21 * DAY && Number.isFinite(lastMeal)) {
+        const days_ = new Set(eaten.map((f) => day_(f.at)))
+        if (Array.from({ length: 15 }, (_, i) => day_(lastMeal) - i).every((x) => days_.has(x))) {
+          add('nights with a day or more and no meal eaten since she was sick')
+          // A log that left a gap this long twice or more in the four weeks before can't say one now means anything.
+          const gaps = eaten.map((f) => f.at).filter((t) => t > lastMeal - 28 * DAY).sort((a, b) => a - b).filter((t, i, xs) => i > 0 && t - xs[i - 1] >= T - sickAt).length
+          if (!call && !shelf.clues.some((c) => c.kind === 'cannot_see_eating') && !cards.some((c) => /\beat|meal|food/i.test(c.text))) {
+            if (gaps >= 2) add('of those, nothing asks: her log has had gaps that long before')
+            else bad('O sick, no meal eaten for a day or more since, and nothing on Home asks', id)
+          }
+        }
+      }
+      // Half the meals of the eight weeks before, for two weeks now, with something logged on nearly every one of those days.
+      const inDays = (a: number, b: number): number => rec.feeds.filter((f) => f.form !== 'treat' && f.typed <= T && f.at <= T && day_(f.at) > day_(T) - b && day_(f.at) <= day_(T) - a).length
+      const kept = new Set([...rec.signs, ...rec.feeds, ...rec.doses].filter((x) => x.typed <= T && x.at <= T && day_(x.at) > day_(T) - 14).map((x) => day_(x.at))).size
+      if (bowls.length === 0 && d >= 70 && kept >= 12 && inDays(14, 70) >= 56 && inDays(0, 14) / kept <= 0.5 * (inDays(14, 70) / 56)
+        // She has done what the card asks: four meals or more rated in three days, near the old pace.
+        && !(inDays(0, 3) > 0.65 * 3 * (inDays(14, 70) / 56) && rec.feeds.filter((f) => f.rating !== null && f.typed <= T && f.at <= T && day_(f.at) > day_(T) - 3).length >= 4)) {
+        add('nights with half the meals for two weeks')
+        if (!call && !shelf.clues.some((c) => c.kind === 'cannot_see_eating')) bad('P half the meals for two weeks, and the eating card is not on Home', id)
       }
       if (shelf.clues.some((c) => c.kind === 'cannot_see_eating' || c.kind === 'no_weight')) add('nights a gap in the log is on Home')
-      if (p.right.length > 0 && all.some((c) => hit(c, p.right))) add('nights the right answer is on the shelf')
-      if (p.right.length > 0 && shelf.clues.some((c) => hit(c, p.right))) add('nights the right answer is on Home')
+      if (p.right.length > 0 && all.some((c) => judge(p, c, d).verdict === 'right')) add('nights the right answer is on the shelf')
+      if (p.right.length > 0 && shelf.clues.some((c) => judge(p, c, d).verdict === 'right')) add('nights the right answer is on Home')
       if (call) calledFor = T
     }
   }
@@ -115,7 +200,7 @@ if (arg('--mode', 'shelf') === 'shelf') {
   }
   const isWord: Record<string, string> = { vomiting: 'vomit', vomit: 'vomit', vomits: 'vomit', 'loose stool': 'diarrhea', 'loose stools': 'diarrhea', itching: 'itch', 'itchy spell': 'itch', 'itchy spells': 'itch', coughing: 'cough', cough: 'cough', coughs: 'cough', sneezing: 'sneeze', sneeze: 'sneeze', sneezes: 'sneeze' }
   for (const p of pets) for (let s = from; s < from + seeds; s += 1) {
-    const plain = makePet(p, s)
+    const plain = make(p, s)
     for (let d = 21; d < p.days; d += 7) {
       const T = dayEnd(d)
       const rec = dress(plain, T, s)
@@ -181,6 +266,8 @@ if (arg('--mode', 'shelf') === 'shelf') {
         }
         const was = /The (\d+) days before \((\d+) logged\): ([^.]*)\./.exec(line)
         if (was) check(was[3], today - N - Number(was[1]) + 1, today - N, Number(was[2]))
+        const zWas = zero(was?.[3] ?? '')
+        if (was && zWas && hides(today - N - Number(was[1]) + 1, today - N, zWas)) bad('11 prints a zero that something may be hiding', `${id}, the days before: ${line}`)
         // The same recount on a night that asks for a call, where the list reads this week against the four before it.
         const lines = vetList(k, readClues(k), true, warned)?.lines ?? []
         const tonight = lines.find((l) => /^(In the last|Since the log)/.test(l)) ?? ''
@@ -213,11 +300,28 @@ if (arg('--mode', 'shelf') === 'shelf') {
         const perDay = (a: number, b: number): number => { const mine = seen(rec.feeds).filter((f) => f.form !== 'treat' && day(f.at) >= a && day(f.at) <= b).map((f) => day(f.at)); return mine.length / Math.max(1, new Set(mine).size) }
         if (down) {
           add('lists that say fewer meals are logged')
-          if (Math.abs(perDay(today - 13, today) - Number(down[1])) > 0.51 || Math.abs(perDay(today - 55, today - 14) - Number(down[2])) > 0.51) bad('15 the meals a day differ from the log', `${id}: ${down[0]}`)
+          // "Now" is over the days with a meal on them, or over every day with a meal, a sign or a dose on it.
+          const anyDay = new Set([...signs, ...seen(rec.feeds), ...seen(rec.doses)].map((x) => day(x.at)).filter((x) => x > today - 14)).size
+          // "From" is the last six weeks before that, or the fullest six she has had: over days with a meal, or over them all.
+          const meals_ = seen(rec.feeds).filter((f) => f.form !== 'treat').map((f) => day(f.at))
+          const from_ = [perDay(today - 55, today - 14), ...Array.from({ length: Math.max(1, today - 14 - meals_[0]) }, (_, i) => today - 14 - i).flatMap((end) => [perDay(end - 41, end), meals_.filter((x) => x > end - 42 && x <= end).length / 42])]
+          const nowOver = seen(rec.feeds).filter((f) => f.form !== 'treat' && day(f.at) > today - 14).length / Math.max(1, anyDay)
+          if (Math.min(Math.abs(perDay(today - 13, today) - Number(down[1])), Math.abs(nowOver - Number(down[1]))) > 0.51 || !from_.some((x) => Math.abs(x - Number(down[2])) <= 0.51)) bad('15 the meals a day differ from the log', `${id}: ${down[0]}`)
+        }
+        // Half the meals of the eight weeks before, on a pet nobody has said has a bowl down: both lists say something about eating.
+        const mealsIn = (a: number, b: number): number => seen(rec.feeds).filter((f) => f.form !== 'treat' && day(f.at) >= a && day(f.at) <= b).length
+        const anyLog = new Set([...signs, ...seen(rec.feeds), ...seen(rec.doses)].map((x) => day(x.at)).filter((x) => x > today - 14)).size
+        if ((rec.bowls ?? []).length === 0 && d >= 70 && anyLog >= 12 && mealsIn(today - 69, today - 14) >= 56 && mealsIn(today - 13, today) / 14 <= 0.5 * (mealsIn(today - 69, today - 14) / 56)) {
+          add('lists for a pet on half its meals')
+          for (const [which, ls] of [['', list?.lines ?? []], [', a call night', lines]] as const) if (ls.length > 0 && !ls.some((l) => /^Eating|Meals? on the log|meal/i.test(l))) bad('16 half the meals for two weeks, and the list does not say so', `${id}${which}`)
         }
         const lead7 = /^(?:In the last 7 days|Since the log began on [A-Z][a-z]+ \d+) \((\d+) of (\d+) days? logged\)(?:: ([^.]*))?\./.exec(tonight)
         if (tonight && !lead7) bad('0 a line the recount cannot read', `${id}: ${tonight}`)
         if (lead7) { add('call night lists with a count of signs'); check(lead7[3] ?? '', today - Number(lead7[2]) + 1, today, Number(lead7[1])) }
+        const z28 = zero(/The 28 days before \((\d+) logged\): ([^.]*)\./.exec(tonight)?.[2] ?? '')
+        if (z28 && hides(today - 34, today - 7, z28)) bad('11 prints a zero that something may be hiding', `${id}, a call night, the days before: ${tonight}`)
+        // A medicine card quoted on either list, with "none logged" on the days she was on it.
+        for (const l of [...(list?.lines ?? []), ...lines]) if (/none logged in \d+ logged days on it|\bNo [a-z ]+ logged so far/.test(l) && !/\b(?:Probiotic|Cerenia)\b/.test(l)) bad('11 prints a zero that something may be hiding', `${id}, a medicine card: ${l}`)
         const z7 = zero(lead7?.[3] ?? '')
         if (z7 && hides(today - Number(lead7?.[2]) + 1, today, z7)) bad('11 prints a zero that something may be hiding', `${id}, a call night: ${tonight}`)
         const was28 = /The 28 days before \((\d+) logged\): ([^.]*)\./.exec(tonight)
@@ -235,12 +339,13 @@ if (arg('--mode', 'shelf') === 'shelf') {
       const refused = seen(rec.feeds).filter((f) => f.rating === 'refused' && today - day(f.at) < 14)
       if (refused.length > 0) { add('lists where a meal was turned down in two weeks'); if (!new RegExp(`\\b${refused.length} turned down`).test(text)) bad('7 leaves that out', id) }
       const on = plain.courses.some((c) => c.from <= T && c.typed <= T && (c.to ?? Infinity) >= T)
-      if (on) { add('lists for a pet on a medicine tonight'); if (!plain.courses.filter((c) => c.from <= T && (c.to ?? Infinity) >= T).every((c) => text.includes(c.label))) bad('8 does not name it', id) }
+      if (on) { add('lists for a pet on a medicine tonight'); if (!plain.courses.filter((c) => c.from <= T && (c.to ?? Infinity) >= T).every((c) => text.includes(c.label))) bad('8 does not name it', `${id}: ${JSON.stringify(plain.courses.map((c) => [c.label, day(c.from), c.to === null ? null : day(c.to)]))} today ${today} | ${text.split('\n').find((l) => /^Medicines/.test(l)) ?? 'no medicines line'}`) }
       if ((list?.lines.length ?? 0) > 6) bad('9 more than six lines', id)
       const long = Math.max(0, ...(list?.lines ?? []).map((l) => l.length))
       if (long > 320) bad('10 a line too long for a card', `${id}: ${list?.lines.find((l) => l.length > 320)}`)
     }
   }
 }
+if (rows.length > 0) { race(rows); const file = arg('--out', ''); if (file) Deno.writeTextFileSync(file, JSON.stringify(rows)) }
 for (const [k, v] of [...tally].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))) console.log(String(v).padStart(7), k)
 if (Deno.args.includes('--show')) for (const [k, v] of examples) console.log(`\n${k}\n   ${v}`)

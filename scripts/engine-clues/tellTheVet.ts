@@ -161,7 +161,7 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
   // `drop`: what goes first when there are too many. A guess goes before a fact, and one that can't tell goes before
   // all. Never dropped: a worrying photo, the signs, food left, weight that is down, and a medicine she may be getting
   // worse on.
-  const lines: { text: string; drop?: number }[] = []
+  const lines: { text: string; drop?: number; med?: boolean }[] = []
 
   // 1. Every photo that worried the reader, blood before anything else. It is easy to lose under later cards,
   // and a later photo of something else must not hide an earlier one of blood.
@@ -194,7 +194,7 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
   // Fewer meals on the log than there were. It may be the pet or the owner, and the vet should hear it either way. It goes
   // beside food left, or else beside the weight, so it never costs the list a line.
   const fewer = clues.find((c) => c.kind === 'cannot_see_eating' && (c.facts.dropped === 1 || c.facts.unlogged === 1))
-  const count = !fewer ? null : fewer.facts.dropped === 1 ? `Meals on the log are down to about ${half(Number(fewer.facts.now))} a day, from about ${half(Number(fewer.facts.was))}.`
+  const count = !fewer ? null : fewer.facts.dropped === 1 && Number(fewer.facts.feeds) > 0 ? `Meals on the log are down to ${Number(fewer.facts.now) < 0.25 ? `${fewer.facts.feeds} in two weeks` : `about ${half(Number(fewer.facts.now))} a day`}, from about ${half(Number(fewer.facts.was))}${Number(fewer.facts.now) < 0.25 ? ' a day' : ''}.`
     : Number(fewer.facts.days) === 0 ? 'No meal has been logged in two weeks.' : `Meals were logged on only ${n(Number(fewer.facts.days), 'day')} of the last two weeks.`
   const meals_ = count ? `${count} That is eating less or logging less, and the log can't say which.` : null
   const scale = weightLine(k, on)
@@ -232,7 +232,7 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
     const said = all.length === 1 ? (first ? `${first}${now ? '' : `, last logged ${onDay(r.last)}`}` : now ? `since ${onDay(r.from)}` : stretch(r))
       : courses && !first ? `${now ? `since ${onDay(r.from)}` : stretch(r)}, and ${stretch(all[0])}`
       : `on and off ${first ?? `since ${onDay(all[0].from)}`}${now ? '' : `, last logged ${onDay(r.last)}`}`
-    return [{ to: r.last, text: `${label} ${said}` }]
+    return [{ to: r.last, label, now, text: `${label} ${said}` }]
   }).sort((a, b) => b.to - a.to)
   const drugsLine = given.length > 0 ? `Medicines on the log: ${listOf(given.slice(0, 4).map((g) => g.text))}${given.length > 4 ? `, and ${given.length - 4} more` : ''}.` : null
   if (drugsLine) lines.push({ drop: 1, text: drugsLine })
@@ -251,7 +251,7 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
     let text = `${med.title.replace(": we can't tell yet", ', too mixed to tell')}. ${med.says}${typeof med.facts.fair === 'string' && med.facts.fair ? ` ${med.facts.fair}` : ''}`
     for (const spare of [/ We count any within [^.]*\./, / Counted up to [^.]*\./]) if ((text + also).length > LINE_MAX) text = text.replace(spare, '')
     if ((text + also).length > LINE_MAX) text = `${med.title}.`
-    lines.push({ drop: worse.length > 0 ? 0 : med.points.way === 'cannot_tell' && !med.facts.why ? 5 : 4, text: `${text}${also}` })
+    lines.push({ drop: worse.length > 0 ? 0 : med.points.way === 'cannot_tell' && !med.facts.why ? 5 : 4, text: `${text}${also}`, med: true })
   }
 
   // 6. The clue worth asking about: a medicine first, then a new kind, then something new just before, then what comes
@@ -296,6 +296,14 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
   while (lines.length > room) {
     const most = Math.max(...lines.map((l) => l.drop ?? 0))
     lines.splice(lines.map((l) => l.drop ?? 0).lastIndexOf(most), 1)
+  }
+  // "What is she on?" is asked before most of this. When that line had to go, a medicine she is getting now rides on another,
+  // the one about a medicine first.
+  const unnamed = given.filter((g) => g.now && !lines.some((l) => l.text.includes(g.label)))
+  if (unnamed.length > 0) {
+    const tail = ` Also on the log: ${listOf(unnamed.map((g) => g.text))}.`
+    const host = lines.filter((l) => l.text.length + tail.length <= LINE_MAX).sort((a, b) => Number(b.med ?? false) - Number(a.med ?? false) || a.text.length - b.text.length)[0]
+    if (host) host.text += tail
   }
   const out = lines.map((l) => l.text)
   if (gaps.length > 0 && !callTonight) out.push(`Not on the log: ${listOf(gaps)}. Your vet will ask.`)

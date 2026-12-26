@@ -20,6 +20,7 @@ import { readClues, type Clue } from './clues.ts'
 import { knownAt, type ClueRecord } from './clueRecord.ts'
 import { BLIND, START, type BlindPet } from './blindPets.ts'
 import { makeTodaysEngine, type TodaysCard } from './todaysEngine.ts'
+import { claimOf, NEUTRAL } from './testClues.deno.ts'
 
 const DAY = 86_400_000
 /** Ten at night on a day, as in the other made up pets. */
@@ -31,9 +32,6 @@ interface TodaySeen { type: string; text: string; verdict: 'right' | 'half' | 'w
 interface BlindRun { pet: string; seed: number; clues: Seen[]; today: TodaySeen[] }
 
 const match = (got: string, pats: string[]): boolean => { const x = got.split('|'); return pats.some((p) => { const y = p.split('|'); return y.length === x.length && y.every((v, i) => v === '*' || v === x[i]) }) }
-/** The same reading of a clue's claim as testClues.deno.ts: "it hasn't eased" is scored as "same" or "more". */
-const claims = (c: Clue): string[] => (c.facts.hungry === 1 ? ['leaving_food'] : c.facts.why === 'no_better' ? ['not_eased', 'same', 'more'] : c.facts.why === 'more_so_far' || c.facts.why === 'picking_up' ? ['more'] : [c.points.way])
-const NEUTRAL = ['too_soon', 'cannot_tell', 'unweighed', 'seen_or_found', 'not_since']
 
 export function runBlind(p: BlindPet, seed: number, today: boolean): BlindRun {
   const rec = p.make(seed) as unknown as ClueRecord
@@ -46,17 +44,18 @@ export function runBlind(p: BlindPet, seed: number, today: boolean): BlindRun {
     held.clear()
     for (const c of clues) {
       held.add(c.key)
-      const said = claims(c)
+      const said = claimOf(c) // the same reading of a headline as testClues.deno.ts
       const base = `${c.kind}|${c.points.sign ?? '*'}|${c.points.at}`
       const got = said.map((w) => `${base}|${w}`)
       const id = `${c.key}|${c.points.at}|${said[0]}`
       let s = seen.get(id)
       if (!s) {
-        const right = got.some((g) => match(g, p.right))
-        const fair = got.some((g) => match(g, p.fair))
+        const excused = c.facts.why === 'came_first' && match(`${base}|more`, p.right) // "it may be why it was given", of the medicine that does it
+        const right = !excused && got.some((g) => match(g, p.right))
+        const fair = !excused && got.some((g) => match(g, p.fair))
         const works = match(`${base}|fewer`, [...p.right, ...p.fair])
         const heldBack = c.points.way === 'goes_with' && match(`${base}|comes_first`, [...p.right, ...p.fair])
-        s = { id, kind: c.kind, title: c.title, day: d, harm: [], key: right ? 'right' : fair ? 'fair' : 'wrong', usual: right ? 'right' : fair || NEUTRAL.includes(said[0]) || (said[0] === 'not_eased' && !works) || heldBack ? 'fair' : 'wrong' }
+        s = { id, kind: c.kind, title: c.title, day: d, harm: [], key: right ? 'right' : fair ? 'fair' : 'wrong', usual: excused ? 'wrong' : right ? 'right' : fair || NEUTRAL.includes(said[0]) || (said[0] === 'not_eased' && !works) || heldBack ? 'fair' : 'wrong' }
         seen.set(id, s)
       }
       if (harm(got, d)) s.harm.push(d)

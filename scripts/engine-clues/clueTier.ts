@@ -137,8 +137,10 @@ export function shelfFor(k: Known, memory: ShelfMemory, above: Above): Shelf {
   // less for a month is worse news than for a day. And "less of it on this medicine" while a card above still sends her
   // to the vet, since read together the second takes the edge off the first.
   const fewerMeals = (c: Clue): boolean => c.facts.dropped === 1 || c.facts.unlogged === 1
+  // Two weeks of the same headline and a clue gives its place to a newer one. Not that one, for the same reason.
+  const tired = (c: Clue): boolean => old(c) && !fewerMeals(c)
   const aside = (c: Clue): boolean => (old(c) && !fewerMeals(c) && (c.points.way === 'unseen' || c.points.way === 'unweighed' || (c.points.way === 'cannot_tell' && (!c.facts.why || c.facts.why === 'came_first')))) || (above.warning && goodNews(c))
-  const shown = clues.filter((c) => !(above.warning && asksToWait(c))).sort((a, b) => rank(a) + (old(a) ? 10 : 0) - rank(b) - (old(b) ? 10 : 0))
+  const shown = clues.filter((c) => !(above.warning && asksToWait(c))).sort((a, b) => rank(a) + (tired(a) ? 10 : 0) - rank(b) - (tired(b) ? 10 : 0))
   const home = shown.filter((c) => !aside(c)).slice(0, SHELF_CAP)
   const called = above.calledFor ?? null
   const stands = called !== null && k.now - called <= CALL_STANDS_DAYS * DAY && !k.visits.some((v) => k.day(v.at) >= k.day(called))

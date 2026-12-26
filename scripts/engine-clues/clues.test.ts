@@ -130,14 +130,22 @@ describe('the clue tier and the warnings', () => {
       if (s.clues.length < SHELF_CAP) for (const c of s.rest) expect(['unseen', 'unweighed', 'cannot_tell', 'fewer']).toContain(c.points.way)
     }
   })
-  test('a clue with nothing new to say steps behind a newer one', () => {
+  test('a clue with nothing new to say steps behind a newer one, and one that says fewer meals are going in never does', () => {
     const k = knownAt(makePet(pet('two-useless-drugs'), 1), dayEnd(150))
     const first = shelfFor(k, {}, { call: false, warning: false })
     const all = [...first.clues, ...first.rest]
-    expect(all.length).toBeGreaterThan(1)
-    const lead = all[0]
-    const old: ShelfMemory = { ...first.memory, [lead.key]: { ...first.memory[lead.key], first: k.now - 40 * DAY, newsAt: k.now - (STALE_DAYS + 1) * DAY } }
-    const later = shelfFor(k, old, { call: false, warning: false })
+    const eating = all.find((c) => c.facts.dropped === 1) as Clue
+    const other = all.find((c) => c !== eating) as Clue
+    const aged = (lead: Clue): ShelfMemory => ({ ...first.memory, [lead.key]: { ...first.memory[lead.key], first: k.now - 40 * DAY, newsAt: k.now - (STALE_DAYS + 1) * DAY } })
+    const order = (memory: ShelfMemory): string[] => { const s = shelfFor(k, memory, { call: false, warning: false }); return [...s.clues, ...s.rest].map((c) => c.key) }
+    expect(order(aged(other)).pop()).toBe(other.key)
+    expect(order(aged(eating))[0]).toBe(eating.key)
+    // The same for one of two that are both ordinary.
+    const dry = knownAt(makePet(pet('dry-food-careful'), 1), dayEnd(150))
+    const both = shelfFor(dry, {}, { call: false, warning: false })
+    const lead = both.clues[0]
+    const later = shelfFor(dry, { ...both.memory, [lead.key]: { ...both.memory[lead.key], first: dry.now - 40 * DAY, newsAt: dry.now - (STALE_DAYS + 1) * DAY } }, { call: false, warning: false })
+    expect(both.clues.length + both.rest.length).toBeGreaterThan(1)
     expect([...later.clues, ...later.rest].pop()?.key).toBe(lead.key)
   })
   test('keeps score in the open from the night it was first shown', () => {
@@ -175,7 +183,7 @@ describe('nobody reads the shelf and does less than the warning asks', () => {
   })
   test('a medicine check prints what the log has, and stops asking for time when the sign has jumped', () => {
     const early = [1, 2, 3, 4, 5, 6].flatMap((s) => [104, 106, 108, 110, 112].flatMap((d) => readClues(knownAt(makePet(pet('antibiotic-loose-stool'), s), dayEnd(d))).filter((c) => /^Day \d+\./.test(c.says))))
-    expect(early.every((c) => /(No \D+|\d+ \D+) logged so far\./.test(c.says))).toBe(true)
+    expect(early.every((c) => /^Day \d+\. (\d+ \D+ logged so far\. )?At /.test(c.says))).toBe(true)
     const jumped = early.filter((c) => c.facts.worse === 1)
     expect(jumped.length).toBeGreaterThan(0)
     for (const c of jumped) expect([c.title, c.settle].join(' ')).toMatch(/^More loose stool than usual since Antibiotic started .*Tell your vet about this now, and don't wait .*Ask before you stop or change/)

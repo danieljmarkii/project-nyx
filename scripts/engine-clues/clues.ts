@@ -13,6 +13,7 @@
 
 import { atLeast, atLeastOf, hitsTo, jumped, missesTo, newStake, play, slideShare, worth, type Stake } from './clueMath.ts'
 import { DAY, HOUR, hourOf, LOOKBACK_DAYS, MIN, type ClueBowl, type ClueDose, type ClueSign, type ClueWeight, type Form, type Known, type Rating, type Sitting } from './clueRecord.ts'
+import { ALL_SIGNS, maskingSpansFor, type MaskSign } from '../../lib/maskingSpans.ts'
 import { DEFAULT_MEAL_TIMING_CONFIG } from '../../lib/mealTiming.ts'
 import { WEIGHT_RULES } from '../../lib/weightStory.ts'
 
@@ -1079,7 +1080,14 @@ export function isItWorking(k: Known): Clue[] {
     // `mixed`: the two lines printed were counted up to different days, so the older one carries its own date.
     // "On it" takes in the days between doses. When many of them had none, and the doses keep no rhythm, the card says so.
     const gappy = (l: Line): boolean => l.dosed > 0 && l.dosed < C.nearlyAlways * l.onDays && latest.every <= 1
-    const pair = (l: Line, mixed = false): string => `${cap(signWord(l.sign).is)}${mixed && l.upTo < k.today ? `, up to ${onDay(l.upTo)}` : ''}: ${l.on === 0 ? 'none logged' : l.on} in ${l.onDays} logged days on it${gappy(l) ? ` (a dose on ${l.dosed})` : ''}, ${l.off === 0 ? 'none logged' : l.off} in ${l.offDays} off it${l.apart.length === 0 ? '' : ` and off ${l.apart.length > 2 ? `${l.apart.length} other medicines` : listOf(l.apart)}`}`
+    // Where the medicine may be hiding the sign, none of it is not printed as none: "fewer" says all we know.
+    const pair = (l: Line, mixed = false): string => {
+      const other = l.apart.length === 0 ? '' : ` and off ${l.apart.length > 2 ? `${l.apart.length} other medicines` : listOf(l.apart)}`
+      const doses = gappy(l) ? ` (a dose on ${l.dosed})` : ''
+      const lead = `${cap(signWord(l.sign).is)}${mixed && l.upTo < k.today ? `, up to ${onDay(l.upTo)}` : ''}: `
+      if (l.on === 0 && l.off > 0 && canHide(k, l.sign, label)) return `${lead}${l.off} in ${l.offDays} logged days off it${other}. Fewer on it, over ${l.onDays} logged days${doses}`
+      return `${lead}${l.on === 0 ? 'none logged' : l.on} in ${l.onDays} logged days on it${doses}, ${l.off === 0 ? 'none logged' : l.off} in ${l.offDays} off it${other}`
+    }
     const pairs = (ls: Line[]): string => { const mixed = new Set(ls.map((l) => l.upTo)).size > 1; return `${cap(ls.map((l) => pair(l, mixed)).join('. '))}.${!mixed && ls[0].upTo < k.today ? ` Counted up to ${onDay(ls[0].upTo)}.` : ''}` }
     // What has come since the counts were made is read first, from the very first one, while she is on it and after. The
     // counts can be weeks old, and "less of it" over a week of it coming back is how a relapse gets missed. A zero is never
@@ -1202,7 +1210,7 @@ export function isItWorking(k: Known): Clue[] {
       // One shot is not a course: "it takes three weeks on it" would be about doses nobody is giving.
       const given = new Set(latest.doses.filter((d) => d.taken !== 'none').map((d) => k.day(d.at))).size
       if (given < 2 && !k.courses.some((c) => c.drug === drug && (c.to === null || c.to > k.now))) continue
-      const counted = (sign: string, soFar: number, usual: number): string => `Day ${dayOn}. ${soFar === 0 ? `No ${signWord(sign).is}` : cap(n(soFar, signWord(sign).one, signWord(sign).many))} logged so far. At ${name}'s usual pace it would be ${usually(usual)}`
+      const counted = (sign: string, soFar: number, usual: number): string => `Day ${dayOn}. ${soFar === 0 && canHide(k, sign, label) ? '' : `${soFar === 0 ? `No ${signWord(sign).is}` : cap(n(soFar, signWord(sign).one, signWord(sign).many))} logged so far. `}At ${name}'s usual pace it would be ${usually(usual)}`
       if (still) {
         const many = still.before === null && still.usual < C.rareBefore * dayOn && still.soFar >= C.twice * still.usual
         const not = (many ? moreSoFar : notEased)(label, signWord(still.sign).is, forSign !== null, hold, true)
@@ -1230,6 +1238,17 @@ export function isItWorking(k: Known): Clue[] {
     }
   }
   return out
+}
+
+/**
+ * Can this medicine hide this sign? Then a count of none beside it would read as "it worked", so none is never printed
+ * (docs/nyx-care-state-requirements.md 5.1). The table is the live app's own (lib/maskingSpans.ts), and so is its caution: a
+ * name it doesn't know, or a sign it doesn't cover, may be hidden.
+ */
+function canHide(k: Known, sign: string, label: string): boolean {
+  const input = { courses: [{ drugLabel: label, names: [label], startedOn: new Date(k.today * DAY).toISOString().slice(0, 10), endedOn: null }], visitsOn: [], todayIndex: k.today, timeZone: k.rec.tz }
+  const known = (ALL_SIGNS as readonly string[]).includes(sign)
+  return (known ? [sign as MaskSign] : ALL_SIGNS).some((s) => maskingSpansFor(s, input).length > 0)
 }
 
 /** She has had more of it than before, not enough to say the medicine did it, and too much to say "no change". */
@@ -1637,10 +1656,12 @@ export function cannotSeeEating(k: Known): Clue[] {
 }
 
 function eatingGap(k: Known): Clue[] {
-  const care = k.signs.some((s) => k.now - s.at <= 28 * DAY)
-  if (!care || k.feeds.length < 40) return []
   const t = k.today
   const fort = C.eatingWarningDays
+  // Someone to watch: a sign in four weeks, or a medicine she is on. One that takes the sign away can take her appetite too.
+  const onNow = new Set(k.doses.filter((d) => d.taken !== 'none' && t - k.day(d.at) < fort).map((d) => k.day(d.at))).size >= C.spellBouts
+  const care = onNow || k.signs.some((s) => k.now - s.at <= 28 * DAY)
+  if (!care || k.feeds.length < 40) return []
   const meals = k.feeds.filter((f) => f.form !== 'treat')
   const count = (from: number, to: number): { perDay: number; days: number; rated: number; feeds: number } => {
     const mine = meals.filter((f) => k.day(f.at) >= from && k.day(f.at) <= to)
@@ -1671,23 +1692,41 @@ function eatingGap(k: Known): Clue[] {
   // She has done what the clue asks: three days of meals, rated, back near the old pace, the last one eaten.
   const three = count(t - 2, t)
   const answered = !poor && three.rated >= C.eatingWarningNeeds && three.perDay > C.mealsDown * was.perDay
+  // The days of this fortnight with something else on them, a sign or a dose.
+  const other = new Set([...k.signs, ...k.doses].map((x) => k.day(x.at)).filter((d) => t - d < fort))
+  const fed = new Set(meals.map((f) => k.day(f.at)))
   // Or the smaller number has been her pace for most of two months and she finishes what is put down: fewer, bigger meals.
-  const settled = recent.days >= fort && recent.perDay <= C.mealsDown * was.perDay && rated.length >= C.eatingWarningNeeds && rated.every((f) => f.rating === 'most' || f.rating === 'all')
+  // That is a meal on nearly every day. A day with a pill and no meal is not one of those.
+  const settled = [...other].filter((d) => !fed.has(d)).length <= (1 - C.nearlyAlways) * fort && recent.days >= fort && recent.perDay <= C.mealsDown * was.perDay && rated.length >= C.eatingWarningNeeds && rated.every((f) => f.rating === 'most' || f.rating === 'all')
   // Down by a third or more on the days she still logs.
   const dropped = !answered && !settled && lately.days >= 7 && was.perDay >= 1.5 && lately.perDay <= C.mealsDown * was.perDay && low(lately.feeds, was.perDay * lately.days, C.rare / 2)
   // Hardly any meals logged at all, by an owner who is still logging the bad days.
   const unlogged = lately.days < 7 && k.signs.some((s) => t - k.day(s.at) < fort) && low(lately.days, usual(kept.days, kept.span), eachFortnight)
+  // A pill given or a cough seen, on day after day with no meal on it. An owner who had stopped logging would have left the
+  // whole day blank, so blank days are left out and these are not: meals over every day she logged anything, against her
+  // own fullest six weeks. Those are counted by the calendar, blank days and all, so that an owner who skips days is not
+  // asked about it on the day a pill has her logging every one.
+  const bare = [...other].filter((d) => !fed.has(d)).length
+  const over = lately.days + bare
+  const full = stretches.reduce((x, y) => (y.feeds / y.span > x.feeds / x.span ? y : x))
+  const pace = full.feeds / full.span
+  const mealless = !answered && !settled && bare > 0 && over >= 7 && pace >= 1.5 && lately.feeds <= C.mealsDown * pace * over && low(lately.feeds, pace * over, eachFortnight)
   const unrated = lately.rated < C.eatingWarningNeeds && recent.days >= fort && low(lately.rated, usual(recent.rated, recent.span), eachFortnight)
-  if (!dropped && !unlogged && !unrated) return []
+  if (!dropped && !unlogged && !mealless && !unrated) return []
 
   const { name, species } = k.rec.pet
   const { she } = pron(k)
   const isCat = species === 'cat'
-  const facts = { now: round(lately.perDay), was: round(was.perDay), dropped: dropped ? 1 : 0, stopped: unrated ? 1 : 0, unlogged: unlogged ? 1 : 0, days: lately.days, rated: rated.length }
+  const now = mealless ? lately.feeds / over : lately.perDay
+  const before = mealless ? pace : was.perDay
+  const down = dropped || mealless
+  const facts = { now: round(now), was: round(before), dropped: down ? 1 : 0, stopped: unrated ? 1 : 0, unlogged: unlogged ? 1 : 0, days: lately.days, feeds: lately.feeds, bare: mealless ? bare : 0, rated: rated.length }
+  // Under a quarter of a meal a day rounds to none, and there were some. Those are counted, not averaged.
+  const few = `${lately.feeds === 0 ? 'No meal has' : `Only ${n(lately.feeds, 'meal')} ${lately.feeds === 1 ? 'has' : 'have'}`} been logged in two weeks`
   if (poor) {
     return [{
       key: 'cannot_see_eating', kind: 'cannot_see_eating', title: `${name} ${last.rating === 'refused' ? 'turned down' : 'barely touched'} the last meal you rated`, strength: 'early', trail: [],
-      says: `That was on ${dateOf(last.at, k.rec.tz)}. ${rated.length < C.eatingWarningNeeds ? `Only ${n(rated.length, 'meal')} ${rated.length === 1 ? 'has' : 'have'} been rated in two weeks, so our warning for not eating can miss this.` : `You also log about ${n(Number(half(lately.perDay)), 'meal')} a day now, down from about ${half(was.perDay)} before.`}`,
+      says: `That was on ${dateOf(last.at, k.rec.tz)}. ${rated.length < C.eatingWarningNeeds ? `Only ${n(rated.length, 'meal')} ${rated.length === 1 ? 'has' : 'have'} been rated in two weeks, so our warning for not eating can miss this.` : now < 0.25 ? `${few}, down from about ${half(before)} a day.` : `You also log about ${n(Number(half(now)), 'meal')} a day now, down from about ${half(before)} before.`}`,
       maybe: null,
       settle: `Rate the very next meal. If ${name} turns that down too, call your vet today and don't wait for more logs.${isCat ? ' For a cat, one day without food is enough to call.' : ''}`,
       points: { sign: null, at: 'eating', way: 'leaving' }, facts,
@@ -1696,16 +1735,16 @@ function eatingGap(k: Known): Clue[] {
   const w = k.weights[k.weights.length - 1]
   const age = w ? t - k.day(w.at) : null
   const parts: string[] = []
-  if (dropped) parts.push(`You log about ${n(Number(half(lately.perDay)), 'meal')} a day now, down from about ${half(was.perDay)} before. The log can't tell us why.`)
-  if (unlogged) parts.push(lately.days === 0 ? 'No meal has been logged in two weeks.' : `Meals were logged on only ${n(lately.days, 'day')} of the last two weeks.`)
-  if (unrated && !unlogged) parts.push(`${lately.rated === 0 ? 'No meal has' : `Only ${n(lately.rated, 'meal')} ${lately.rated === 1 ? 'has' : 'have'}`} been rated in two weeks.`)
+  if (down) parts.push(`${now < 0.25 ? `${few}, down from about ${half(before)} a day.` : `You log about ${n(Number(half(now)), 'meal')} a day now, down from about ${half(before)} before.`} ${mealless ? `On ${bare === fort ? 'every one' : bare} of the last ${fort} days you logged something else and no meal.` : 'The log can\'t tell us why.'}`)
+  if (unlogged && !mealless) parts.push(lately.days === 0 ? 'No meal has been logged in two weeks.' : `Meals were logged on only ${n(lately.days, 'day')} of the last two weeks.`)
+  if (unrated && !unlogged && !mealless) parts.push(`${lately.rated === 0 ? 'No meal has' : `Only ${n(lately.rated, 'meal')} ${lately.rated === 1 ? 'has' : 'have'}`} been rated in two weeks.`)
   if (unrated) parts.push(`Our warning for not eating needs those ratings, so right now it can't see.`)
   // The weight she has just given us is not asked for again.
   if (age === null) parts.push('No weight has been logged.')
   else if (age > 28) parts.push(`The last weight is ${n(age, 'day')} old.`)
   return [{
-    key: 'cannot_see_eating', kind: 'cannot_see_eating', title: dropped ? `Is ${name} eating less, or are you logging less?` : `We can't see how much ${name} is eating`, strength: 'early', trail: [],
-    says: parts.join(' '), maybe: dropped ? 'Fewer, bigger meals would look like this too.' : null,
+    key: 'cannot_see_eating', kind: 'cannot_see_eating', title: down ? `Is ${name} eating less, or are you logging less?` : `We can't see how much ${name} is eating`, strength: 'early', trail: [],
+    says: parts.join(' '), maybe: down && !mealless ? 'Fewer, bigger meals would look like this too.' : null,
     settle: `Log every meal for three days, and how much of it went. If ${she} ${she === 'they' ? 'are' : 'is'} leaving food or turning it down, call your vet now and don't wait for the log.${isCat ? ' For a cat, one day without food is enough to call.' : ''}`,
     points: { sign: null, at: 'eating', way: 'unseen' }, facts: { ...facts, weightAge: age ?? -1 },
   }]
