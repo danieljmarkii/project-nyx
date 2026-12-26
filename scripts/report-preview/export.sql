@@ -167,7 +167,7 @@ reads as (
   union all
   select 'weight_checks', count(*), coalesce(json_agg(json_build_object(
       'event_id', w.event_id, 'weight_kg', w.weight_kg, 'source', w.source,
-      'source_basis', w.source_basis,
+      'source_basis', w.source_basis, 'created_at', w.created_at,
       'events', (select json_build_object('occurred_at', ev.occurred_at, 'deleted_at', ev.deleted_at)
         from events ev where ev.id = w.event_id and ev.pet_id = (select id from subj))
     ) order by w.created_at desc, w.id desc)::text, '[]')

@@ -294,6 +294,8 @@ interface WeightRow {
   // without them (an older fixture) still maps for the weight block.
   source?: string | null
   source_basis?: string | null
+  // CUL-3378: optional the same way; it orders two weigh-ins at one instant.
+  created_at?: string | null
   events: ParentEventJoin | ParentEventJoin[] | null
 }
 
@@ -703,6 +705,7 @@ export function mapWeightRows(rows: WeightRow[], lookbackMs?: number): ReportWei
       eventId: r.event_id,
       weightKg: kg,
       occurredAt: ev.occurred_at,
+      ...(r.created_at ? { createdAt: r.created_at } : {}),
       // Only the values the lane knows; anything else leaves the reading out of the lane (the
       // shared mapper's rule, generate-signal/pipeline.ts `mapWeightCheckRows`).
       ...(r.source === 'clinic' || r.source === 'home_scale' || r.source === 'estimate' ? { source: r.source } : {}),
@@ -1650,7 +1653,7 @@ export async function buildReportSnapshotForPet(
     fetchAll<WeightRow>('weight_checks', (r) => r.event_id, (from, to) =>
       supabase
       .from('weight_checks')
-      .select('event_id, weight_kg, source, source_basis, events(occurred_at, deleted_at)', { count: 'exact' })
+      .select('event_id, weight_kg, source, source_basis, created_at, events(occurred_at, deleted_at)', { count: 'exact' })
       .eq('pet_id', petId)
       // `created_at`, not the weigh-in's instant — that is on the embedded parent and
       // PostgREST cannot ORDER a page by an embedded column reliably. `event_id` is UNIQUE.

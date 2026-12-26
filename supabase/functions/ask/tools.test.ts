@@ -749,6 +749,22 @@ Deno.test('weightSummary — delta + direction from oldest to newest, soft-delet
   assert.equal(r.direction, 'down')
 })
 
+Deno.test('CUL-3378 weightSummary — at one instant, and at one second, the entry made last is the latest', () => {
+  const wrong = { weightKg: 4.4, occurredAt: '2026-07-10T10:30:00+00:00', createdAt: '2026-07-10T10:31:00+00:00', deletedAt: null }
+  for (const at of ['2026-07-10T10:30:00+00:00', '2026-07-10T10:30:00.001+00:00']) {
+    const right = { weightKg: 3.72, occurredAt: at, createdAt: '2026-07-10T10:32:00+00:00', deletedAt: null }
+    for (const rows of [[right, wrong], [wrong, right]]) {
+      const r = weightSummary(rows, { window: 'all', nowMs: NOW_MS })
+      assert.equal(r.latestLbs, 8.2)
+      assert.equal(r.direction, 'down')
+    }
+  }
+  // And the pull carries it.
+  const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url))
+  assert.match(src, /\.from\('weight_checks'\)\s*\.select\('[^']*\bcreated_at\b[^']*events!inner\(/)
+  assert.match(src, /createdAt: r\.created_at/)
+})
+
 // ════════════════════════════════════════════════════════════════════════════════════
 // Diet trial + free-fed + medications
 // ════════════════════════════════════════════════════════════════════════════════════

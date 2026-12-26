@@ -38,7 +38,7 @@ import { foodFormatTag } from '../lib/food';
 import { useEventStore } from '../store/eventStore';
 import { uuid, formatExifAttribution, deriveOccurredAt, confidenceUpdateForEdit } from '../lib/utils';
 import { formatRecordWhen } from '../lib/recordWhen';
-import { getWeightKgForEvent, updateWeightCheck, parseWeightLbsToKg, kgToLbs, MAX_WEIGHT_LBS } from '../lib/weight';
+import { getWeightKgForEvent, updateWeightCheck, parseWeightLbsToKg, kgToLbs, freeWeighInInstantForEdit, MAX_WEIGHT_LBS } from '../lib/weight';
 import { resolveWeightFieldSave } from '../lib/weightUnits';
 import { usePetStore } from '../store/petStore';
 import { IntakeChipRow, IntakeRating } from '../components/log/IntakeChipRow';
@@ -777,12 +777,21 @@ export default function EditEventModal() {
       // that beats the async reconstruct cannot flatten it, and so the time this
       // save writes is judged against what the row holds NOW.
       let stored = await getEventTimeFields(id);
-      let write = timeWriteForEdit({
-        ownerAsserted: confidenceTouched.current,
-        pointMoved: pointMovedRef.current,
-        form: { occurredAt: tf.occurredAt, source: tf.source },
-        stored,
-      });
+      const judgeWrite = async () => {
+        const judged = timeWriteForEdit({
+          ownerAsserted: confidenceTouched.current,
+          pointMoved: pointMovedRef.current,
+          form: { occurredAt: tf.occurredAt, source: tf.source },
+          stored,
+        });
+        // CUL-3378 — a weigh-in moved into another's minute takes its place there by when it
+        // was entered, as a new one does.
+        // Only the plain picker's point: inside a found-it window the bounds own the point.
+        if (!isWeight || showConfidenceControl || !judged.restated) return judged;
+        const free = await freeWeighInInstantForEdit(id, new Date(judged.occurredAt));
+        return { ...judged, occurredAt: free.toISOString() };
+      };
+      let write = await judgeWrite();
       // One retry: a sync that lands between the read above and the write is re-read
       // and re-judged, and usually changes nothing this save cares about. A second
       // one in a row is not worth chasing; the owner looks instead.
@@ -813,12 +822,7 @@ export default function EditEventModal() {
             if (!(e instanceof EventTimeMovedError)) throw e;
             raced = true;
             stored = await getEventTimeFields(id);
-            write = timeWriteForEdit({
-              ownerAsserted: confidenceTouched.current,
-              pointMoved: pointMovedRef.current,
-              form: { occurredAt: tf.occurredAt, source: tf.source },
-              stored,
-            });
+            write = await judgeWrite();
           }
         }
         if (refused || (raced && attempt >= 1)) {

@@ -4,6 +4,7 @@
 // properties the spec names: the caveat and a raised row never together, an estimate never
 // anchors, confirmation both ways, order invariance.
 import {
+  compareWeighIns,
   weightStory,
   noiseBandKg,
   isJuvenile,
@@ -465,6 +466,32 @@ describe('properties', () => {
       expect(b.state).toBe(a.state);
       expect(b.row).toEqual(a.row);
     }
+  });
+
+  // CUL-3378's own case: 9.7 lb and its correction, 8.2 lb, at one instant.
+  it('at one instant the entry made last is the latest, whichever order the read chose', () => {
+    const at = '2026-09-16T10:30:00+00:00';
+    const pair = (wrongMade: string, rightMade: string): WeightReading[] => [
+      home(4.45, '2026-07-01'), home(4.42, '2026-08-01'),
+      { kg: 4.4, occurredAt: at, source: 'home_scale', createdAt: wrongMade },
+      { kg: 3.72, occurredAt: '2026-09-16T10:30:00.000Z', source: 'home_scale', createdAt: rightMade },
+    ];
+    const corrected = pair('2026-09-16T10:31:00.000Z', '2026-09-16T10:32:00+00:00');
+    for (const rows of [corrected, [...corrected].reverse()]) {
+      const s = story(rows);
+      expect(s.latest?.kg).toBe(3.72);
+      expect(s.state).toBe('drop_firm');
+    }
+    // The other way round, the heavier one is the correction.
+    expect(story(pair('2026-09-16T10:32:00Z', '2026-09-16T10:31:00Z')).latest?.kg).toBe(4.4);
+  });
+
+  it('compareWeighIns parses: a later millisecond is later, however the two are spelled', () => {
+    const second = { occurredAt: '2026-09-16T10:30:00+00:00', createdAt: '2026-09-16T10:32:00Z' };
+    const milli = { occurredAt: '2026-09-16T10:30:00.001+00:00', createdAt: '2026-09-16T10:31:00Z' };
+    expect(milli.occurredAt.localeCompare(second.occurredAt)).toBeLessThan(0); // as text it is not
+    expect(compareWeighIns(second, milli)).toBeLessThan(0);
+    expect(compareWeighIns(milli, second)).toBeGreaterThan(0);
   });
 
   it('the band is the smaller of 5% and 0.5 lb', () => {
