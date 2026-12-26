@@ -756,13 +756,36 @@ Deno.test('CUL-3378 weightSummary — at one instant, and at one second, the ent
     for (const rows of [[right, wrong], [wrong, right]]) {
       const r = weightSummary(rows, { window: 'all', nowMs: NOW_MS })
       assert.equal(r.latestLbs, 8.2)
-      assert.equal(r.direction, 'down')
+      // One weigh-in and its correction, so never a loss between the two (CUL-3380).
+      assert.equal(r.readingCount, 1)
+      assert.equal(r.direction, null)
     }
   }
   // And the pull carries it.
   const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url))
   assert.match(src, /\.from\('weight_checks'\)\s*\.select\('[^']*\bcreated_at\b[^']*events!inner\(/)
   assert.match(src, /createdAt: r\.created_at/)
+})
+
+Deno.test('CUL-3380 weightSummary — under a minute apart only the entry made last counts, also across the window edge', () => {
+  const row = (weightKg: number, occurredAt: string, createdAt: string) => ({ weightKg, occurredAt, createdAt, deletedAt: null })
+  const before = row(4.45, '2026-07-01T10:30:00Z', '2026-07-01T10:31:00Z')
+  const wrong = row(4.4, '2026-07-10T10:30:42+00:00', '2026-07-10T10:31:00+00:00')
+  const right = row(3.72, '2026-07-10T10:30:00+00:00', '2026-07-10T10:32:00+00:00')
+  for (const rows of [[before, right, wrong], [wrong, right, before]]) {
+    const r = weightSummary(rows, { window: 'all', nowMs: NOW_MS })
+    assert.equal(r.latestLbs, 8.2)
+    assert.equal(r.readingCount, 2)
+    assert.equal(r.direction, 'down')
+  }
+  // The window opens between the two: the weight inside it was replaced, so it does not come back.
+  const w = resolveWindow('7d', NOW_MS)
+  const edge = (offsetMs: number) => new Date(w.startMs! + offsetMs).toISOString()
+  const r = weightSummary(
+    [row(4.4, edge(10_000), '2026-07-20T00:00:00Z'), row(3.72, edge(-10_000), '2026-07-20T00:01:00Z')],
+    { window: '7d', nowMs: NOW_MS },
+  )
+  assert.equal(r.readingCount, 0)
 })
 
 // ════════════════════════════════════════════════════════════════════════════════════

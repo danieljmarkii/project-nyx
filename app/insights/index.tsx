@@ -310,6 +310,8 @@ export default function PatternsScreen() {
           <WeightCard
             readings={weightSeries.readings}
             readingCount={weightSeries.count}
+            // A read under its limit returned every weigh-in that counts.
+            countedCount={weightSeries.readings.length < WEIGHT_SERIES_LIMIT ? weightSeries.readings.length : weightSeries.count}
             petName={activePet.name}
             petId={activePet.id}
             drawIn

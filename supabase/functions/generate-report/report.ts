@@ -169,7 +169,7 @@ import {
 // B-494's flag carries the refusal fact verbatim rather than flattening it, so the
 // band and the trial block on the same page cannot state different numbers.
 import { carriesTrialDiet, COVERAGE_FLOOR, REFUSAL_MIN_RATED, REFUSAL_MIN_SPAN_MS, VEHICLE_HOW_GIVEN, type TrialDietRefusal, type TrialSpecies } from '../../../lib/dietTrial.ts'
-import { compareWeighIns, countedWeighIns, WEIGHT_RULES, weightStory, type WeightPoint, type WeightReading } from '../../../lib/weightStory.ts'
+import { collapseWeighIns, countedWeighIns, WEIGHT_RULES, weightStory, type WeightPoint, type WeightReading } from '../../../lib/weightStory.ts'
 import { isEngineKeyOn, type EngineFlags } from '../_shared/engineFlags.ts'
 // Visit summary PR-15: the S4 split's predicate, shared with generate-signal (pure).
 import { doseCreditOf, mayConfound } from '../_shared/visitOriginCourses.ts'
@@ -5259,9 +5259,9 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   // not duplicates (DEDUP_OBSERVATION_TYPES note). But a double-tap / offline-sync retry
   // produces two near-simultaneous rows for ONE weigh-in, which would inflate readingCount
   // and draw a phantom point on the sparkline (adversarial finding A5). So collapse readings
-  // within DEDUP_WINDOW_MS of the prior kept one, keeping the LATER row (last-write-wins,
-  // the project's sync-conflict rule) — a correction 5 s later wins, a retry of the same
-  // value is idempotent. Distinct readings minutes+ apart are always preserved.
+  // under a minute apart, keeping the one ENTERED last (last-write-wins, the project's
+  // sync-conflict rule) — a correction wins whichever clock time it carries, a retry of the
+  // same value is idempotent. Distinct readings minutes+ apart are always preserved.
   // First drop any weigh-in whose PARENT event was collapsed by the type-and-minute event
   // de-dup (only reachable if the I/O shell also placed the weight_check event in input.events
   // — weight_check is in DEDUP_OBSERVATION_TYPES; a no-op when weightChecks is a standalone
@@ -5271,7 +5271,7 @@ export function assembleReport(input: ReportInput): ReportSnapshot {
   // Adversarial pass 1 on CUL-2286: an estimate of 5.00 kg read as the latest weigh-in on the tile
   // and the signalment line over a confirmed 20% loss.
   // Estimates leave BEFORE the retry collapse, never after (adversarial pass 2, QUIET): the collapse
-  // keeps the later of two rows under a minute apart, so a scale reading of 4.10 kg followed 30 s
+  // keeps the last entered of two rows under a minute apart, so a scale reading of 4.10 kg followed 30 s
   // later by an estimate was collapsed into the estimate, and dropping the estimate then erased an
   // 18% loss. A scale reading and an estimate are never one weigh-in; each list collapses its own.
   const isEstimate = (r: ReportWeightCheckInput): boolean => r.source === 'estimate'
@@ -7911,27 +7911,13 @@ function symptomDayCountsOf(
 // ── Assembly sub-helpers ──────────────────────────────────────────────────────
 
 /**
- * Weigh-ins in time order, minus any whose parent event the event de-dup dropped, with a
- * near-simultaneous pair (a double-tap or a sync retry, < DEDUP_WINDOW_MS apart) collapsed to
- * its LATER row (last-write-wins): a correction 5 s later wins, a retry of the same value is
- * idempotent, and distinct readings minutes apart are always kept (adversarial finding A5).
- * At one instant the later row is the one entered last (CUL-3378): the pull is newest first and
- * the sort is stable, so a tie used to keep the older entry and drop its correction.
+ * Weigh-ins in time order, minus any whose parent event the event de-dup dropped, with those
+ * under a minute apart (a double-tap, a sync retry, a correction) collapsed to the one entered
+ * LAST, whichever clock time it carries (CUL-3380). Distinct readings a minute or more apart are
+ * always kept (adversarial finding A5).
  */
 function dedupeWeighIns(rows: readonly ReportWeightCheckInput[], droppedEventIds: Set<string>): ReportWeightCheckInput[] {
-  const sorted = rows.filter((r) => !droppedEventIds.has(r.eventId)).sort(compareWeighIns)
-  const out: ReportWeightCheckInput[] = []
-  for (const r of sorted) {
-    const prev = out[out.length - 1]
-    const prevMs = prev ? parseMs(prev.occurredAt) : null
-    const curMs = parseMs(r.occurredAt)
-    if (prev && prevMs !== null && curMs !== null && curMs - prevMs < DEDUP_WINDOW_MS) {
-      out[out.length - 1] = r
-    } else {
-      out.push(r)
-    }
-  }
-  return out
+  return collapseWeighIns(rows.filter((r) => !droppedEventIds.has(r.eventId)))
 }
 
 /**

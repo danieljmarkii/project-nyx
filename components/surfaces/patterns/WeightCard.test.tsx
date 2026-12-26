@@ -209,6 +209,14 @@ describe('WeightCard (Design v2)', () => {
     expect(getByTestId('weight-card-delta')).toHaveTextContent(/1\.6/);
   });
 
+  it('a weight corrected in its minute: the header counts one, the door opens both (CUL-3380)', () => {
+    const { getByTestId, getByText } = render(
+      <WeightCard readings={[r(3.72, at(2026, 9, 12))]} readingCount={2} countedCount={1} petId="p1" />,
+    );
+    expect(getByTestId('weight-card-header')).toHaveTextContent('Weight · 1 reading');
+    expect(getByText('All 2')).toBeTruthy();
+  });
+
   it('empty: the invitation to weigh, no door, the action', () => {
     const { getByText, queryByTestId } = render(<WeightCard readings={[]} readingCount={0} petName="Nyx" petId="p1" />);
     expect(getByText(/no weigh-ins logged yet/i)).toBeTruthy();

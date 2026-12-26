@@ -4,7 +4,9 @@
 // properties the spec names: the caveat and a raised row never together, an estimate never
 // anchors, confirmation both ways, order invariance.
 import {
+  collapseWeighIns,
   compareWeighIns,
+  countedWeighIns,
   weightStory,
   noiseBandKg,
   isJuvenile,
@@ -484,6 +486,163 @@ describe('properties', () => {
     }
     // The other way round, the heavier one is the correction.
     expect(story(pair('2026-09-16T10:32:00Z', '2026-09-16T10:31:00Z')).latest?.kg).toBe(4.4);
+  });
+
+  // CUL-3380: 4.40 logged "now" at 10:30:42, then the 3.72 correction set to 10:30 by the picker.
+  it('under a minute apart the entry made last is the latest, and one weigh-in', () => {
+    const pair = (wrongMade: string, rightMade: string): WeightReading[] => [
+      home(4.45, '2026-07-01'), home(4.42, '2026-08-01'),
+      { kg: 4.4, occurredAt: '2026-09-16T10:30:42+00:00', source: 'home_scale', createdAt: wrongMade },
+      { kg: 3.72, occurredAt: '2026-09-16T10:30:00.000Z', source: 'home_scale', createdAt: rightMade },
+    ];
+    const corrected = pair('2026-09-16T10:31:00.000Z', '2026-09-16T10:32:00+00:00');
+    for (const rows of [corrected, [...corrected].reverse()]) {
+      const s = story(rows);
+      expect(s.latest?.kg).toBe(3.72);
+      expect(s.state).toBe('drop_firm');
+      expect(countedWeighIns({ readings: rows, nowMs: NOW })).toBe(3);
+    }
+    expect(story(pair('2026-09-16T10:32:00Z', '2026-09-16T10:31:00Z')).latest?.kg).toBe(4.4);
+  });
+
+  it('two scale readings inside a minute still confirm a drop between them', () => {
+    const twice = [home(4.4, '2026-07-01'), home(4.41, '2026-08-01'),
+      { kg: 4.12, occurredAt: '2026-09-16T10:30:00Z', source: 'home_scale' as const, createdAt: '2026-09-16T10:30:05Z' },
+      { kg: 4.1, occurredAt: '2026-09-16T10:30:30Z', source: 'home_scale' as const, createdAt: '2026-09-16T10:30:35Z' }];
+    expect(story(twice).row).not.toBeNull();
+    expect(story(twice.slice(0, 3)).row).toBeNull(); // one of them alone does not
+  });
+
+  // [seconds into 10:30, kg, entered] on Sep 16.
+  const minute = (...rows: [number, number, number][]): WeightReading[] => rows.map(([s, kg, made]) => ({
+    kg, source: 'home_scale', occurredAt: new Date(Date.parse('2026-09-16T10:30:00Z') + s * 1000).toISOString(),
+    createdAt: new Date(Date.parse('2026-09-16T11:00:00Z') + made * 1000).toISOString(),
+  }));
+
+  it('a corrected typo is never the high a loss is measured from, whichever clock time it carries', () => {
+    const level = [home(3.72, '2026-05-01'), home(3.73, '2026-08-01')];
+    for (const wrongAt of [-20, 42]) {
+      const s = story([...level, ...minute([wrongAt, 4.5, 1], [0, 3.72, 2])]);
+      expect([s.state, s.highBefore?.kg]).toEqual(['level_or_up', 3.73]);
+      // Nor once a later weigh-in follows it.
+      expect(story([...level, ...minute([wrongAt, 4.5, 1], [0, 3.72, 2]), home(3.71, '2026-09-20')]).row).toBeNull();
+    }
+  });
+
+  it('a corrected typo never takes away a loss the readings around it confirm', () => {
+    const lost = [home(4.45, '2026-05-01'), home(4.42, '2026-06-01'), home(3.96, '2026-08-01'), home(3.94, '2026-08-20')];
+    const alone = story([...lost, ...minute([0, 3.93, 2])]).row;
+    expect(alone).not.toBeNull();
+    for (const typo of [4.4, 9, 0.4]) {
+      const s = story([...lost, ...minute([42, typo, 1], [0, 3.93, 2])]).row;
+      expect([s?.tier, s?.high.kg]).toEqual([alone?.tier, alone?.high.kg]);
+      expect(s!.low.kg).toBeLessThanOrEqual(alone!.low.kg);
+    }
+  });
+
+  it('a replaced typo never comes between two readings that confirm each other', () => {
+    // Three entries in a minute: 3.96, a slip of 4.40, then 3.95.
+    expect(story([home(4.42, '2026-07-10'), home(4.41, '2026-07-17'), home(3.97, '2026-07-24'),
+      ...minute([20, 3.96, 1], [0, 4.4, 2], [55, 3.95, 3])]).state).toBe('drop_firm');
+    // A slip of 3.70, then 4.41, then a real fall: the high stands on the readings that count.
+    for (const wrongAt of [-20, 42]) {
+      expect(story([home(4.2, '2026-08-01'), ...minute([wrongAt, 3.7, 1], [0, 4.41, 2]),
+        home(3.97, '2026-09-20'), home(3.96, '2026-09-25')]).row).not.toBeNull();
+    }
+  });
+
+  it('a typo corrected to the number of the weigh-in before never takes the row away', () => {
+    // An exact copy never pairs, so the typo was the only pair at the newest end.
+    const lost = [home(4.42, '2026-07-01'), home(4.41, '2026-07-10'), home(3.96, '2026-08-01'), home(3.95, '2026-08-20')];
+    expect(story(lost).state).toBe('drop_firm');
+    for (const typo of [4.4, 39.5, 9]) {
+      for (const wrongAt of [-30, 30]) {
+        expect(story([...lost, ...minute([wrongAt, typo, 1], [0, 3.95, 2])]).state).toBe('drop_firm');
+      }
+    }
+  });
+
+  it('support follows a run of replacements to the reading that counts', () => {
+    expect(story([home(4.42, '2026-07-10'), home(4.41, '2026-07-17'),
+      ...minute([0, 3.96, 1], [50, 3.95, 2], [100, 3.95, 3])]).state).toBe('drop_firm');
+  });
+
+  it('weighed twice at a stand-down, the level there is the weight it was', () => {
+    const rec = [home(4.42, '2026-06-01'), home(4.41, '2026-06-10'), home(3.96, '2026-07-01'), home(3.95, '2026-07-10'),
+      ...minute([0, 4.4, 1], [30, 4.42, 2]), home(4.1, '2026-09-20'), home(4.09, '2026-09-25')];
+    expect(story(rec, { standDowns: ['2026-09-17T00:00:00Z'] }).row).not.toBeNull();
+  });
+
+  it('at a stand-down, a replaced reading from another scale never softens the loss after it', () => {
+    const rec = (replaced: WeightReading[]) => [clinic(4.1, '2026-07-01'), ...replaced,
+      { ...minute([0, 4.23, 2])[0], source: 'home_scale' as const }, clinic(3.6, '2026-09-25')];
+    const at = { standDowns: ['2026-09-17T00:00:00Z'] };
+    const other: WeightReading[] = [{ ...minute([30, 4.2, 1])[0], source: 'clinic' }, minute([30, 4.4, 1])[0]];
+    for (const y of other) expect(story(rec([y]), at).row?.tier).toBe(story(rec([]), at).row?.tier);
+    expect(story(rec([]), at).row?.tier).toBe('firm');
+  });
+
+  it('weighed twice in a minute is still the level a later loss is measured from', () => {
+    const later = [home(4.12, '2026-09-20'), home(4.11, '2026-09-25')];
+    expect(story([...minute([0, 4.42, 1], [30, 4.4, 2]), ...later]).row?.high.kg).toBe(4.4);
+    expect(story([...minute([30, 4.4, 2]), ...later]).row).toBeNull();
+  });
+
+  // Whatever was typed and replaced, the readings that count never raise less than on their own.
+  it('a replaced weight only ever adds support', () => {
+    const rand = lcg(3380);
+    const rank = { soft: 1, firm: 2 };
+    const tier = (s: ReturnType<typeof story>) => (s.row ? rank[s.row.tier] : 0);
+    let raised = 0;
+    for (let k = 0; k < 3000; k++) {
+      // Every other record on a coarse grid, as pounds to 0.1 are: repeats are where pairing stops.
+      const base = randomRecord(rand).map((r) => ({
+        ...r, kg: k % 2 ? r.kg : Math.round(r.kg * 10) / 10, createdAt: '2026-10-01T00:00:01Z',
+      }));
+      const withTypos = base.flatMap((r) => (rand() < 0.4
+        ? [r, { ...r, kg: r.kg * (0.6 + rand() * 0.8), occurredAt: new Date(Date.parse(r.occurredAt) + 1000 * (Math.floor(rand() * 80) - 40)).toISOString(), createdAt: '2026-10-01T00:00:00Z' }]
+        : [r]));
+      const a = story(base);
+      const b = story(withTypos);
+      raised += tier(a) ? 1 : 0;
+      expect(tier(b)).toBeGreaterThanOrEqual(tier(a));
+      expect(b.latest?.kg).toBe(a.latest?.kg);
+      expect(b.highBefore?.kg).toBe(a.highBefore?.kg);
+    }
+    expect(raised).toBeGreaterThan(100);
+  });
+
+  it('an estimate between two weigh-ins never reorders them', () => {
+    const at = (kg: number, s: number, made: number, source: WeightReading['source']): WeightReading => (
+      { kg, source, occurredAt: new Date(Date.parse('2026-09-16T10:30:00Z') + s * 1000).toISOString(), createdAt: new Date(Date.parse('2026-09-16T11:00:00Z') + made * 1000).toISOString() });
+    expect(story([at(4.4, 0, 2, 'home_scale'), at(9, 50, 3, 'estimate'), at(3.7, 100, 1, 'home_scale')]).latest?.kg).toBe(3.7);
+  });
+
+  // [seconds, entered] in; the seconds that count out.
+  it.each([
+    ['in order, a minute between the first and the last', [[0, 1], [45, 2], [90, 3]], [90]],
+    ['the middle one entered last takes both', [[0, 1], [45, 3], [90, 2]], [45]],
+    ['the middle one entered first: the outer two are 90 seconds apart', [[0, 3], [45, 1], [90, 2]], [0, 90]],
+    ['the same, the outer two swapped', [[0, 2], [45, 1], [90, 3]], [0, 90]],
+    ['entered backwards', [[0, 3], [45, 2], [90, 1]], [0]],
+    ['a pair, then a real one 70 seconds after the kept row and 28 after the other', [[0, 2], [42, 1], [70, 3]], [0, 70]],
+    ['70 seconds apart', [[0, 2], [70, 1]], [0, 70]],
+    ['a minute exactly', [[0, 2], [60, 1]], [0, 60]],
+    ['a hair under a minute', [[0, 2], [59.999, 1]], [0]],
+    ['entered at one moment: the later taken', [[0, 1], [30, 1]], [30]],
+  ] as [string, [number, number][], number[]][])('collapse: %s', (_name, rows, kept) => {
+    const t0 = Date.parse('2026-09-16T10:30:00Z');
+    const iso = (s: number) => new Date(t0 + s * 1000).toISOString();
+    const recs = rows.map(([s, made]) => ({ s, occurredAt: iso(s), createdAt: iso(3600 + made) }));
+    for (const order of [recs, [...recs].reverse()]) {
+      expect(collapseWeighIns(order).map((r) => r.s)).toEqual(kept);
+      expect(collapseWeighIns(collapseWeighIns(order))).toEqual(collapseWeighIns(order));
+    }
+  });
+
+  it('collapse: a time it cannot read replaces nothing and is not replaced', () => {
+    const rows = [{ occurredAt: 'nope', createdAt: '2026-09-16T10:32:00Z' }, { occurredAt: 'nah' }, { occurredAt: '2026-09-16T10:30:00Z' }];
+    expect(collapseWeighIns(rows)).toHaveLength(3);
   });
 
   it('compareWeighIns parses: a later millisecond is later, however the two are spelled', () => {

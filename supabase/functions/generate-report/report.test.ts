@@ -1996,6 +1996,38 @@ Deno.test('CUL-3378 — at one instant the entry made last survives the collapse
   }
 })
 
+// CUL-3380: 4.40 kg logged "now" at 10:30:42, then its correction dated 10:30 by the picker. The
+// later clock time won: 1% and no flag, where the correction reads 16%.
+Deno.test('CUL-3380 — under a minute apart the entry made last survives the collapse, whichever clock time it carries', () => {
+  const src = { source: 'home_scale' as const }
+  const row = (eventId: string, weightKg: number, occurredAt: string, createdAt: string): ReportWeightCheckInput => ({ eventId, weightKg, occurredAt, createdAt, ...src })
+  const before = [
+    row('b1', 4.42, '2026-05-20T10:30:00+00:00', '2026-05-20T10:31:00+00:00'),
+    row('b0', 4.45, '2026-05-01T10:30:00+00:00', '2026-05-01T10:31:00+00:00'),
+  ]
+  const wrong = row('w', 4.4, '2026-06-20T10:30:42+00:00', '2026-06-20T10:31:00+00:00')
+  const right = row('r', 3.72, '2026-06-20T10:30:00+00:00', '2026-06-20T10:32:00+00:00')
+  for (const rows of [[right, wrong, ...before], [wrong, right, ...before]]) {
+    // The history is what the lane reads; without it the change reads the collapsed list.
+    for (const over of [{ weightChecks: rows, weightHistory: rows, engineFlags: EN8 }, { weightChecks: rows }]) {
+      const snap = assembleReport(baseInput(over))
+      assert.equal(snap.weight.latest?.kg, 3.72)
+      assert.equal(snap.weight.trend!.readingCount, 3)
+      assert.equal(snap.weight.change!.latest.kg, 3.72)
+      assert.equal(snap.weight.change!.pct, 16)
+      if ('engineFlags' in over) assert.ok(snap.safetyFlags.some((f) => f.kind === 'weight_loss'), 'the loss is flagged')
+    }
+  }
+  // The mistake can be the heavier one: a corrected typo is never a loss on the page.
+  const typo = [row('r', 3.72, right.occurredAt, right.createdAt!), row('w', 4.5, wrong.occurredAt, wrong.createdAt!), row('b1', 3.73, before[0].occurredAt, before[0].createdAt!), row('b0', 3.72, before[1].occurredAt, before[1].createdAt!)]
+  const calm = assembleReport(baseInput({ weightChecks: typo, weightHistory: typo, engineFlags: EN8 }))
+  assert.equal(calm.weight.change!.pct, 0)
+  assert.ok(!calm.safetyFlags.some((f) => f.kind === 'weight_loss'), 'no loss from a corrected typo')
+  // A real weigh-in 70 seconds on is its own reading, though the replaced one sat between them.
+  const next = row('n', 3.7, '2026-06-20T10:31:10+00:00', '2026-06-20T10:33:00+00:00')
+  assert.equal(assembleReport(baseInput({ weightChecks: [next, wrong, right, ...before] })).weight.trend!.readingCount, 4)
+})
+
 // ── Adversarial re-verify follow-ups (PR 4 round 2) ──────────────────────────────────
 
 Deno.test('A3b — a format=treat item (non-treat foodType) is counted in Appendix B + the antigen tally', () => {
