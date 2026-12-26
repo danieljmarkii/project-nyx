@@ -21,7 +21,7 @@ const hit = (c: Clue, pats: string[]): boolean => {
 /** "It hasn't eased" is a claim, so it is scored as one: right where the medicine does nothing or harm, wrong where the
  *  world says it works. On a pet whose key asks for something else it is true and beside the point, so it is open.
  *  Food left while the vomiting drops is its own claim. The rest keep the engine's own word for it. */
-const claimOf = (c: Clue): string[] => (c.facts.hungry === 1 ? ['leaving_food'] : c.facts.why === 'no_better' ? ['not_eased', 'same', 'more'] : c.facts.why === 'more_so_far' ? ['more'] : [c.points.way])
+const claimOf = (c: Clue): string[] => (c.facts.hungry === 1 ? ['leaving_food'] : c.facts.why === 'no_better' ? ['not_eased', 'same', 'more'] : c.facts.why === 'more_so_far' || c.facts.why === 'picking_up' ? ['more'] : [c.points.way])
 const NEUTRAL = ['too_soon', 'cannot_tell', 'unweighed', 'seen_or_found', 'not_since'] // the last is a question. testEaten.deno.ts counts how often it is asked of a pet who has eaten
 /** The right thing, held back: "table scraps, or the day itself" where it is the scraps. Weaker than the truth and not
  *  against it, so it is open. The other way round, blaming what only goes along with the bad days, stays wrong. */
@@ -50,7 +50,8 @@ export function runPet(p: MadeUpPet, seed: number, step = 2, latest = 25): PetRu
       const claim = claimOf(c)
       const as = (pats: string[]): boolean => claim.some((way) => hit({ ...c, points: { ...c.points, way: way as Clue['points']['way'] } }, pats))
       const key = `${c.key}|${c.points.at}|${claim[0]}`
-      const early = p.notBefore === true && d < p.since // said before it was true, it is not the answer
+      // Said before it was true, or about a day she had eaten, it is not the answer.
+      const early = (p.notBefore === true && d < p.since) || (p.fasts !== undefined && !p.fasts.some((f) => d >= f.day && d <= f.day + 2))
       const verdict = !early && as(p.right) ? 'right' : (!early && as(p.fair)) || NEUTRAL.includes(claim[0]) || (claim[0] === 'not_eased' && !worksIn(p, c)) || heldBack(p, c) ? 'fair' : 'wrong'
       tonight.add(verdict)
       const id = `${key}|${verdict}`

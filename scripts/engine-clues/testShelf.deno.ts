@@ -75,6 +75,22 @@ if (arg('--mode', 'shelf') === 'shelf') {
         shownOn.add(`${c.key}|${new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(T)}`)
       }
       if (shelf.rest.some((c) => c.points.way === 'more')) bad('I a possible side effect is off Home', id)
+      // By the words and the raw log, not by the engine's own label: a card that opens with "Less" or "No change" about a
+      // medicine, while the last ten days on it are as bad as, or twice as bad as, the days off it.
+      for (const c of all.filter((x) => x.points.at.startsWith('drug:') && x.points.sign && /^(Less|No change|It was less)/.test(x.title))) {
+        const runs = rec.courses.filter((x) => `drug:${x.drug}` === c.points.at && x.from <= T).map((x) => [Math.floor(x.from / DAY), Math.floor(Math.min(x.to ?? T, T) / DAY)] as const)
+        const now = runs[runs.length - 1]
+        const today = Math.floor(T / DAY)
+        if (!now || now[1] < today || today - now[0] < 10) continue
+        const at = rec.signs.filter((x) => x.type === c.points.sign && x.typed <= T && x.at <= T).map((x) => x.at).sort((a, b) => a - b)
+        const bouts = at.filter((t, i) => i === 0 || t - at[i - 1] > 3 * 3_600_000).map((t) => Math.floor(t / DAY))
+        const first = Math.floor(dayEnd(0) / DAY)
+        const off = Array.from({ length: today - first }, (_, i) => first + i).filter((x) => !runs.some(([a, b]) => x >= a && x <= b + 2))
+        const pace = 10 * bouts.filter((x) => off.includes(x)).length / Math.max(1, off.length)
+        const lately = bouts.filter((x) => x > today - 10).length
+        if (/^Less/.test(c.title) && lately >= 4 && lately >= pace) bad('K says less on a medicine while the last ten days on it are as bad as the days off it', `${id}: ${c.title}. ${c.says} In the last ten days: ${lately}`)
+        if (/^No change/.test(c.title) && lately >= 5 && lately >= 2.5 * pace) bad('L says no change on a medicine while the last ten days on it are far worse than the days off it', `${id}: ${c.title}. ${c.says} In the last ten days: ${lately}`)
+      }
       if (shelf.clues.some((c) => c.kind === 'cannot_see_eating' || c.kind === 'no_weight')) add('nights a gap in the log is on Home')
       if (p.right.length > 0 && all.some((c) => hit(c, p.right))) add('nights the right answer is on the shelf')
       if (p.right.length > 0 && shelf.clues.some((c) => hit(c, p.right))) add('nights the right answer is on Home')

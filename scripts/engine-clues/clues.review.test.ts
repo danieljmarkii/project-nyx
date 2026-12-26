@@ -272,6 +272,40 @@ describe('what the blind pets caught', () => {
   })
 })
 
+describe('a card never says "less" while she is being sick again, and never "picking up" about days off the medicine', () => {
+  // Sick every other day, then a quieter fortnight, then the medicine and a quiet month.
+  const before = [...Array.from({ length: 33 }, (_, i) => 1 + i * 2), 70, 76]
+  const on = (from: number, days: number): Partial<ClueRecord> => ({ doses: pills('Steroid', from, days), courses: [{ ...course('Steroid', from, 'vomit'), to: at(from + days - 1, 8) }] })
+  test('"less, but it began before" comes down on the fourth vomit of a bad patch', () => {
+    const rec = (n: number): ClueRecord => log({ signs: [...before, 90, ...[117, 118, 119, 120].slice(0, n)].map((d) => sign('vomit', at(d, 15))), feeds: three(120), ...on(80, 60) })
+    expect(isWorking(rec(0), 116)?.title).toBe('Less vomiting, but it began before Steroid')
+    expect(isWorking(rec(4), 120)?.title).toBe('It was less on Steroid, but the vomiting is picking up')
+    expect(isWorking(rec(4), 120)?.settle).toMatch(/^Tell your vet about this now/)
+  })
+  test('and just as fast when the bad patch comes weeks after the card went up', () => {
+    const rec = log({ signs: [...before, 90, 126, 127, 129, 130, 131].map((d) => sign('vomit', at(d, 15))), feeds: three(132), ...on(80, 60) })
+    expect(isWorking(rec, 125)?.title).toMatch(/^Less vomiting/)
+    expect(isWorking(rec, 131)?.title).toBe('It was less on Steroid, but the vomiting is picking up')
+  })
+  test('nearly her old pace again, but not rare for her days on it: some is back, and how many more would settle it', () => {
+    const rec = log({ signs: [...before, 82, 88, 97, 109, 112, 114, 116, 119].map((d) => sign('vomit', at(d, 15))), feeds: three(122), ...on(80, 60) })
+    const c = isWorking(rec, 120)
+    expect(c?.title).toBe('Steroid: less vomiting at first, but some is back')
+    expect(c?.maybe).toMatch(/^5 vomits in the last 13 days\. Without Steroid it was about 7 in that time\./)
+    expect(c?.settle).toBe('Mention it to your vet. One more this week and it looks like it has come back: call then. Ask before you stop or change Steroid.')
+    expect(c?.facts.worse).toBe(0)
+  })
+  test('a second course, started because it came back, is not said to have stopped working on its first day', () => {
+    const gap = Array.from({ length: 14 }, (_, i) => 111 + i * 2)
+    const steady = Array.from({ length: 40 }, (_, i) => i * 2)
+    const two = { doses: [...pills('Steroid', 80, 28), ...pills('Steroid', 140, 28)], courses: [{ ...course('Steroid', 80, 'vomit'), to: at(107, 8) }, { ...course('Steroid', 140, 'vomit'), to: at(167, 8) }] }
+    const rec = log({ signs: [...steady, 95, ...gap].map((d) => sign('vomit', at(d, 15))), feeds: three(150), ...two })
+    for (const d of [140, 141, 145, 150]) expect(isWorking(rec, d)?.title).not.toMatch(/picking up|lately/)
+    const worse = log({ signs: [...steady, 95, ...gap, 141, 143, 145, 147, 149].map((d) => sign('vomit', at(d, 15))), feeds: three(150), ...two })
+    expect(isWorking(worse, 149)?.title).toMatch(/picking up|hasn't eased/)
+  })
+})
+
 describe('has she eaten since', () => {
   const four = (to: number, skip: (d: number, h: number) => boolean = () => false): ClueFeed[] => meals(0, to, [[7, () => DRY], [12, () => WET], [18, () => DRY], [21, () => WET]]).filter((f) => !skip(Math.floor((f.at - at(0, 0)) / DAY), Math.floor(((f.at - at(0, 0)) % DAY) / HOUR)))
   const after = (d: number, h: number) => (x: number, y: number): boolean => x > d || (x === d && y >= h)

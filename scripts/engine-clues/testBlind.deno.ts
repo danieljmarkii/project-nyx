@@ -32,8 +32,8 @@ interface BlindRun { pet: string; seed: number; clues: Seen[]; today: TodaySeen[
 
 const match = (got: string, pats: string[]): boolean => { const x = got.split('|'); return pats.some((p) => { const y = p.split('|'); return y.length === x.length && y.every((v, i) => v === '*' || v === x[i]) }) }
 /** The same reading of a clue's claim as testClues.deno.ts: "it hasn't eased" is scored as "same" or "more". */
-const claims = (c: Clue): string[] => (c.facts.hungry === 1 ? ['leaving_food'] : c.facts.why === 'no_better' ? ['not_eased', 'same', 'more'] : c.facts.why === 'more_so_far' ? ['more'] : [c.points.way])
-const NEUTRAL = ['too_soon', 'cannot_tell', 'unweighed', 'seen_or_found']
+const claims = (c: Clue): string[] => (c.facts.hungry === 1 ? ['leaving_food'] : c.facts.why === 'no_better' ? ['not_eased', 'same', 'more'] : c.facts.why === 'more_so_far' || c.facts.why === 'picking_up' ? ['more'] : [c.points.way])
+const NEUTRAL = ['too_soon', 'cannot_tell', 'unweighed', 'seen_or_found', 'not_since']
 
 export function runBlind(p: BlindPet, seed: number, today: boolean): BlindRun {
   const rec = p.make(seed) as unknown as ClueRecord

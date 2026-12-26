@@ -837,9 +837,9 @@ function lookDay(runs: Run[], today: number): { day: number; next: number | null
 
 interface Line { sign: string; way: 'more' | 'fewer' | 'same' | 'cannot_tell'; on: number; onDays: number; off: number; offDays: number; ratio: number; slide: number; sideEffect?: boolean; why?: Why }
 /** What stops a gap from being the medicine's doing. Each has its own words. */
-type Why = { is: 'came_first' | 'logged_more' | 'logged_less' | 'eased_first' | 'stayed_low' | 'no_better' | 'more_so_far' } | { is: 'together'; with: string[] } | { is: 'picking_up'; was: 'fewer' | 'same'; since: number; days: number }
+type Why = { is: 'came_first' | 'logged_more' | 'logged_less' | 'eased_first' | 'stayed_low' | 'no_better' | 'more_so_far' } | { is: 'together'; with: string[] } | { is: 'some_back'; since: number; days: number; usual: number; more: number } | { is: 'picking_up'; was: 'fewer' | 'same'; since: number; days: number }
 /** There is more of it now, whatever the reason. An owner reads this before any good news about another sign. */
-const isUp = (l: Line): boolean => l.way === 'more' || l.why?.is === 'came_first' || l.why?.is === 'logged_more' || l.why?.is === 'picking_up' || l.why?.is === 'more_so_far'
+const isUp = (l: Line): boolean => l.way === 'more' || l.why?.is === 'came_first' || l.why?.is === 'logged_more' || l.why?.is === 'picking_up' || l.why?.is === 'some_back' || l.why?.is === 'more_so_far'
 /** Good news in the numbers, whoever gets the credit for it. */
 const isLess = (l: Line): boolean => l.way === 'fewer' || l.why?.is === 'logged_less' || l.why?.is === 'together' || l.why?.is === 'eased_first' || l.why?.is === 'stayed_low'
 
@@ -948,18 +948,41 @@ export function isItWorking(k: Known): Clue[] {
         return { ...base, way: 'cannot_tell', slide: expected >= C.expectAtLeast ? Math.min(s.fewer, s.more) : -1 }
       }
       // A set day's answer stays up for weeks. If the days since then say otherwise, it may not stand: "less" while
-      // she is being sick again, or "no change" while it gets worse, would keep an owner from calling.
-      const turned = (set: Line & { rate: number }, tonight: Line): Line => {
-        if (!latest.open || (set.way !== 'fewer' && set.way !== 'same')) return set
-        const from = Math.min(look.day, set.way === 'same' ? k.today - C.runUpDays : look.day) + 1
-        const since = k.bouts(type).filter((b) => k.day(b.at) >= from).length
-        const pace = set.rate * (k.today - from + 1)
+      // she is being sick again, or "no change" while it gets worse, would keep an owner from calling. "Less, but it began
+      // before" and the other half answers with a low count in them go the same way.
+      // "Less" comes down as soon as the last days look like her days off the medicine. "It is picking up, tell your vet
+      // now" also needs them to be rare for her days ON it so far: at two a month, three in a fortnight is often luck.
+      // Between the two the card says that some is back, and how many more would settle it.
+      const turned = (set: Line & { rate: number; expected: number }, tonight: Line): Line => {
+        if (!latest.open || set.way === 'more' || isUp(set) || !judged(type)) return set
+        const less = set.way === 'fewer' || (set.expected >= C.expectAtLeast && set.ratio <= C.lessAt)
         // "No change" can also be a good month and a bad one added together.
         const month = latest.from + C.lookDays[0]
         const early = k.bouts(type).filter((b) => k.day(b.at) >= latest.from && k.day(b.at) < month).length
-        const wasLess = set.way === 'fewer' || (from >= month && early <= C.lessAt * set.rate * C.lookDays[0])
-        const up = since >= C.spellBouts && (set.way === 'fewer' ? since > C.lessAt * pace : wasLess ? since > pace : atLeast(since, pace) <= C.rare)
-        return up ? { ...tonight, way: 'cannot_tell', why: { is: 'picking_up', was: wasLess ? 'fewer' : 'same', since, days: k.today - from + 1 } } : set
+        // Counted over the last fortnight, and since the set day when that is longer ago: a slow return shows in the
+        // second and a fast one in the first. Only days on this course count. What came back in the gap before it is
+        // why it was given again, not a sign it has stopped working.
+        let some: Line | null = null
+        for (const day of [k.today - C.runUpDays, ...(less ? [look.day] : [])]) {
+          const from = Math.max(latest.from, less ? look.day + 1 : 0, day + 1)
+          const since = k.bouts(type).filter((b) => k.day(b.at) >= from).length
+          const pace = set.rate * (k.today - from + 1)
+          const wasLess = less || (from >= month && early <= C.lessAt * set.rate * C.lookDays[0])
+          // A bad patch that ended a fortnight ago is not "picking up".
+          const still = k.bouts(type).some((b) => k.today - k.day(b.at) < C.runUpDays)
+          if (still && since >= C.spellBouts && (less ? since > C.lessAt * pace : wasLess ? since > pace : atLeast(since, pace) <= C.rare)) {
+            const days = k.today - from + 1
+            const onIt = ((set.on + 1) / Math.max(1, set.onDays)) * days
+            if (less && atLeast(since, onIt) > C.rare) {
+              let more = 1
+              while (atLeast(since + more, onIt) > C.rare) more += 1
+              some ??= { ...tonight, way: 'cannot_tell', why: { is: 'some_back', since, days, usual: pace, more } }
+              continue
+            }
+            return { ...tonight, way: 'cannot_tell', why: { is: 'picking_up', was: wasLess ? 'fewer' : 'same', since, days } }
+          }
+        }
+        return some ?? set
       }
       // A new sign on a drug is said as soon as it shows. Everything else waits for a set day.
       const tonight = read(k.today)
@@ -1025,6 +1048,7 @@ export function isItWorking(k: Known): Clue[] {
           case 'more_so_far': return moreSoFar(label, w.is, forSign !== null)
           case 'logged_less': return { title: `Fewer ${w.many} on ${label}, and fewer meals too`, maybe: 'Some may not have been logged, or less food is going in. Either would make this number drop.', settle: `If ${she} ${she === 'they' ? 'are' : 'is'} leaving food, call your vet now. If you have been logging less, log every meal and every quiet day for two weeks.` }
           case 'together': return { title: `Less ${w.is}, but more than one thing changed`, maybe: `${listOf(y.with.slice(0, 2))} came in for the same days as ${label}, so we can't tell which one did it.`, settle: 'Ask your vet which one to change next, and change only that one. Then what happens points at one thing.' }
+          case 'some_back': return { title: `${cap(label)}: less ${w.is} at first, but some is back`, maybe: `${cap(n(y.since, w.one, w.many))} in the last ${n(y.days, 'day')}. Without ${label} it was ${usually(y.usual)} in that time. It could be one bad patch.`, settle: `Mention it to your vet. ${y.more === 1 ? 'One' : y.more} more this week and it looks like it has come back: call then. Ask before you stop or change ${label}.` }
           case 'picking_up': return { title: y.was === 'fewer' ? `It was less on ${label}, but the ${w.is} is picking up` : `More ${w.is} lately on ${label}`, maybe: `${cap(n(y.since, w.one, w.many))} in the last ${n(y.days, 'day')}. It could be a bug, or ${label} may not be holding it.`, settle: tell }
           case 'eased_first': return { title: `Less ${w.is}, but it began before ${label}`, maybe: `It had already dropped in the two weeks before the first dose, so ${label} may not be why.`, settle: afterwards }
           case 'stayed_low': return { title: `Less ${w.is}, on ${label} and after it`, maybe: `It has not come back since the last dose. ${label} may have cleared it, or a bad patch may have ended on its own.`, settle: `Keep logging, even quiet days. If the ${w.is} comes back, tell your vet when ${label} stopped.` }

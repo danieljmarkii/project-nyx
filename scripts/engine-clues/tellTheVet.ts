@@ -183,7 +183,7 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
   // wrong one. Otherwise the one given last. On a call night nothing that reads as good news, or as "can't tell".
   const checks = clues.filter((c) => c.kind === 'is_it_working').sort((a, b) => lastDose(b) - lastDose(a))
   const worse = checks.filter((c) => c.points.way === 'more' || c.facts.worse === 1)
-  const other = checks.filter((c) => c.points.way !== 'too_soon' && (!callTonight || c.points.way === 'same' || ['no_better', 'more_so_far', 'came_first', 'logged_more'].includes(String(c.facts.why ?? ''))))
+  const other = checks.filter((c) => c.points.way !== 'too_soon' && (!callTonight || c.points.way === 'same' || ['no_better', 'more_so_far', 'some_back', 'came_first', 'logged_more'].includes(String(c.facts.why ?? ''))))
   for (const med of worse.length > 0 ? worse.slice(0, 2) : other.slice(0, 1)) {
     lines.push({ drop: worse.length > 0 ? 0 : med.points.way === 'cannot_tell' && !med.facts.why ? 5 : 4, text: `${med.title.replace(": we can't tell yet", ', too mixed to tell')}. ${med.says}${typeof med.facts.fair === 'string' && med.facts.fair ? ` ${med.facts.fair}` : ''}` })
   }
