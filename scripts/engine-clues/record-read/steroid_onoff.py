@@ -19,11 +19,11 @@ for col in ("vomits","bouts","cough","sneeze"):
     for wash in (0,3,5):
         r=shift(D[col].values.astype(float),on,wash)
         print(f"{col:7s} skip first {wash}d: on {int(r[0])} in {r[1]}d ({7*r[0]/r[1]:.2f}/wk)  off {int(r[2])} in {r[3]}d ({7*r[2]/r[3]:.2f}/wk)  ratio {r[4]:.2f}  shift p={r[5]:.3f}")
-# leave out the chicken days and the 3 days after, and the sitter days
+# leave out the chicken days and the 3 days after, and five days logged differently
 ex=pd.Series(False,index=D.index); ex["2026-10-18":"2026-10-31"]=True; ex["2026-11-24":"2026-11-28"]=True
 for col in ("vomits","bouts"):
     a=on&~ex; b=~on&~ex
-    print(col,"without chicken window and sitter days: on",D[col][a].sum(),a.sum(),"off",D[col][b].sum(),b.sum(),"ratio %.2f"%((D[col][a].sum()/a.sum())/(D[col][b].sum()/b.sum())))
+    print(col,"without the chicken window and five days logged differently: on",D[col][a].sum(),a.sum(),"off",D[col][b].sum(),b.sum(),"ratio %.2f"%((D[col][a].sum()/a.sum())/(D[col][b].sum()/b.sum())))
 # days since each course ended to each vomit; first 14 days after
 v=D.vomits
 for s,e in (("2026-10-11","2026-10-17"),("2026-10-11","2026-10-24"),("2026-12-06","2026-12-19"),("2026-12-06","2026-12-25")): print("after course",s,e,int(v[s:e].sum()),"in",len(v[s:e]))

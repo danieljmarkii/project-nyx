@@ -41,8 +41,8 @@ for name, a, z in (("to 11-11", TRIAL, R3), ("whole", TRIAL, END), ("new weeks",
     put(f"A kibble v wet, {name}", dry=f"{sd} of {nd}", wet=f"{sw} of {nw}", p=round(stats.fisher_exact([[sd, nd - sd], [sw, nw - sw]])[1], 4), found_ones_left_out=f"{kd - sd} dry, {kw - sw} wet", typed_before_the_vomit=len(first))
 
 # B. slow feeder, started 09-21 18:27. Soon after kibble, per week and per dry feed, rabbit only days
-sf = T("2026-09-21 18:27"); chick = (T("2026-10-18 15:13"), T("2026-10-29")); sit = (T("2026-11-24"), T("2026-11-29"))
-def rabbit_after(z): return [(sf, chick[0]), (chick[1], sit[0]), (sit[1], z)]
+sf = T("2026-09-21 18:27"); chick = (T("2026-10-18 15:13"), T("2026-10-29")); odd = (T("2026-11-24"), T("2026-11-29"))  # five days logged differently
+def rabbit_after(z): return [(sf, chick[0]), (chick[1], odd[0]), (odd[1], z)]
 for name, z in (("to 11-11", R3), ("whole", END)):
     segs = [(a, min(q, z)) for a, q in rabbit_after(z) if a < z]
     k2 = sum(int((b.soon & (b.lf == "dry_kibble") & (b.t >= a) & (b.t < q)).sum()) for a, q in segs); d2 = sum(days(a, q) for a, q in segs)
