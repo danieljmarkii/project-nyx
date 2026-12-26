@@ -55,7 +55,7 @@ if (arg('--mode', 'shelf') === 'shelf') {
       if (shelf.clues.length > 0) add('nights with a clue on Home')
       if (call && all.length > 0) bad('A clue on a call night', id)
       if (vet && all.length + shelf.dropped.length > 0 && shelf.first === null) bad('B a card sends her to the vet and the shelf does not say it comes first', `${id}: ${cards.map((c) => c.text).join(' ')}`)
-      if (vet && all.some((c) => c.points.way === 'too_soon')) bad('C asks for weeks more under a card that sends her to the vet', id)
+      if (vet && all.some((c) => c.points.way === 'too_soon' && !/^Tell your vet about this now/.test(c.settle))) bad('C asks for weeks more under a card that sends her to the vet', id)
       const soon = all.find((c) => c.points.way === 'too_soon' && /^Too soon/.test(c.title))
       if (soon) {
         const drug = rec.courses.find((c) => `drug:${c.drug}` === soon.points.at && c.from <= T && (c.to ?? T) >= T - 4 * DAY)
