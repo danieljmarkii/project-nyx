@@ -38,26 +38,43 @@ jest.mock('./utils', () => ({
   uuid: () => `id-${++mockIdCounter}`,
 }));
 
-// supabase.from('pets').update({ weight_kg }).eq('id', petId)[.eq('weight_kg', …)]
-// Two shapes share this mock, so the first `.eq` returns something that is BOTH
-// awaitable and chainable: `updateWeightCheck` (B-197) stops after one filter, while
-// the CUL-641 delete-side reconcile adds a second — the identity gate, evaluated by
-// the database in the write that depends on it.
-const mockPetsEqWeight = jest.fn().mockResolvedValue({ error: null });
-const mockPetsEq = jest.fn(() =>
-  Object.assign(Promise.resolve({ error: null }), { eq: mockPetsEqWeight }),
+// supabase.from('pets').update({ weight_kg }).eq('id', petId)[.in('weight_kg', […])]
+// The second filter is the identity gate, answered by the database in the write that depends
+// on it, so the first `.eq` returns something both awaitable and chainable.
+const mockPetsGate = jest.fn().mockResolvedValue({ error: null });
+const mockFilter = (answer: Promise<{ error: null }>) => {
+  const query = Object.assign(answer, { in: mockPetsGate, or: mockPetsGate, abortSignal: () => query });
+  return query;
+};
+const mockPetsEq = jest.fn((): ReturnType<typeof mockFilter> =>
+  mockFilter(Promise.resolve({ error: null })),
 );
 const mockPetsUpdate = jest.fn(() => ({ eq: mockPetsEq }));
 jest.mock('./supabase', () => ({
-  supabase: { from: jest.fn(() => ({ update: mockPetsUpdate })) },
+  supabase: {
+    from: jest.fn(() => ({ update: mockPetsUpdate })),
+    auth: { getSession: async () => ({ data: { session: {} } }) },
+  },
 }));
+
+// The one row of the local table the writer keeps its unsent moves in, per pet.
+const mockOwed = new Map<string, string>();
+const mockLocalRun = async (sql: string, params: unknown[] = []) => {
+  if (/INSERT INTO sync_watermarks/.test(sql)) mockOwed.set(params[0] as string, params[1] as string);
+  if (/DELETE FROM sync_watermarks/.test(sql) && mockOwed.get(params[0] as string) === params[1]) mockOwed.delete(params[0] as string);
+  return { changes: 1 };
+};
+const mockLocalAll = async (sql: string, params: unknown[] = []) => {
+  const owed = /FROM sync_watermarks WHERE table_name/.test(sql) ? mockOwed.get(params[0] as string) : undefined;
+  return owed ? [{ watermark: owed }] : [];
+};
 
 import {
   kgToLbs, kgToLbsNum, lbsToKg, parseWeightLbsToKg, MAX_WEIGHT_LBS,
   insertWeightCheck, getLatestWeightKg, getLatestWeighing, getWeightKgForEvent, updateWeightCheck,
   getWeightHistory, getWeightReadings, getWeightReadingCount,
   computeWeightTrend, reconcileWeightSnapshotAfterDelete,
-  describeWeightDelta, formatWeightDate, weightHint, weightFarOffLine, weighInWhen, pushWeightSnapshot, SNAPSHOT_WAIT_MS, type WeightTrend,
+  describeWeightDelta, formatWeightDate, weightHint, weightFarOffLine, weighInWhen, pushWeightSnapshot, type WeightTrend,
 } from './weight';
 import { usePetStore, type Pet } from '../store/petStore';
 
@@ -66,14 +83,15 @@ import { usePetStore, type Pet } from '../store/petStore';
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
-  mockRunAsync.mockClear();
+  mockOwed.clear();
+  mockRunAsync.mockClear().mockImplementation(mockLocalRun);
   mockGetFirstAsync.mockClear().mockResolvedValue(null);
-  mockGetAllAsync.mockClear().mockResolvedValue([]);
+  mockGetAllAsync.mockClear().mockImplementation(mockLocalAll);
   mockWithTransactionAsync.mockClear();
   mockSyncPendingEvents.mockClear();
   mockSyncPendingWeightChecks.mockClear();
   mockPetsEq.mockClear();
-  mockPetsEqWeight.mockClear().mockResolvedValue({ error: null });
+  mockPetsGate.mockClear().mockResolvedValue({ error: null });
   mockPetsUpdate.mockClear();
   mockIdCounter = 0;
 });
@@ -304,10 +322,13 @@ describe('getWeightKgForEvent (edit pre-fill, B-197)', () => {
 
 describe('updateWeightCheck (edit the value, B-197)', () => {
   it('updates the child (synced=0), re-points the snapshot, does NOT self-push, returns petId+snapshot', async () => {
-    // 1st getFirstAsync = pet_id lookup; 2nd = getLatestWeightKg (the new snapshot).
+    // 1st getFirstAsync = pet_id lookup; 2nd = the latest reading (the new snapshot).
     mockGetFirstAsync
       .mockResolvedValueOnce({ pet_id: 'pet-1' })
-      .mockResolvedValueOnce({ weight_kg: 4.2 });
+      .mockResolvedValueOnce({ event_id: 'evt-9', weight_kg: 4.2 });
+    mockGetAllAsync.mockImplementation(async (sql: string, params: unknown[] = []) =>
+      /DISTINCT weight_kg/.test(sql) ? [{ weight_kg: 5 }] : mockLocalAll(sql, params));
+    usePetStore.setState({ pets: [{ id: 'pet-1', weight_kg: 5 } as Pet] });
 
     const res = await updateWeightCheck('evt-9', 4.2);
     await flush();
@@ -747,14 +768,14 @@ describe('reconcileWeightSnapshotAfterDelete (CUL-641)', () => {
   });
 
   // Every server write below carries TWO filters: `.eq('id', …)` and
-  // `.eq('weight_kg', <the deleted reading's own value>)`. That second one is the
+  // `.in('weight_kg', [<the deleted reading's own value>])`. That second one is the
   // identity gate, and it lives in the write rather than ahead of it — asked of the
   // database, against the authoritative value, atomically. The first version asked the
   // pet STORE and then acted on the server, and the adversarial pass broke it in both
   // directions: a stale store refused a correction the server needed (permanently, when
   // no reading remained), and permitted one the server had to refuse (a shared-credential
   // household where the other device had typed a profile weight).
-  const gate = (kg: number) => expect(mockPetsEqWeight).toHaveBeenCalledWith('weight_kg', kg);
+  const gate = (kg: number) => expect(mockPetsGate).toHaveBeenCalledWith('weight_kg', [kg]);
 
   it('re-points the snapshot at the latest REMAINING reading', async () => {
     localReads({ latestKg: 5.62 });
@@ -810,35 +831,20 @@ describe('reconcileWeightSnapshotAfterDelete (CUL-641)', () => {
       const answer = new Promise<{ error: null }>((resolve) => {
         land = () => { order.push('save landed'); resolve({ error: null }); };
       });
-      return Object.assign(answer, { eq: mockPetsEqWeight });
+      return mockFilter(answer);
     });
-    void pushWeightSnapshot('pet-1', 56.25);
+    void pushWeightSnapshot('pet-1', 56.25, 4.2);
     localReads({ latestKg: 5.62 });
     await reconcileWeightSnapshotAfterDelete('ev-1');
     // The phone's own copy never waits.
     expect(usePetStore.getState().activePet?.weight_kg).toBe(5.62);
     await flush();
     expect(order).toEqual(['save sent']);
-    expect(mockPetsEqWeight).not.toHaveBeenCalled();
+    expect(mockPetsGate).not.toHaveBeenCalled();
     land();
     await flush();
-    gate(56.25);
-  });
-
-  it('a later save waits a bounded time for a request that never answers', async () => {
-    jest.useFakeTimers();
-    try {
-      mockPetsEq.mockImplementationOnce(() => Object.assign(new Promise<{ error: null }>(() => {}), { eq: mockPetsEqWeight }));
-      void pushWeightSnapshot('pet-hung', 56.25);
-      await jest.advanceTimersByTimeAsync(0);
-      void pushWeightSnapshot('pet-hung', 5.62);
-      await jest.advanceTimersByTimeAsync(SNAPSHOT_WAIT_MS - 1);
-      expect(mockPetsUpdate).toHaveBeenCalledTimes(1);
-      await jest.advanceTimersByTimeAsync(1);
-      expect(mockPetsUpdate).toHaveBeenLastCalledWith({ weight_kg: 5.62 });
-    } finally {
-      jest.useRealTimers();
-    }
+    // The save's write may have failed, so the number it replaced is allowed too.
+    expect(mockPetsGate).toHaveBeenCalledWith('weight_kg', [4.2, 56.25]);
   });
 
   // ── The gate: a delete may only undo the snapshot write THIS reading made ───
@@ -990,7 +996,7 @@ describe('reconcileWeightSnapshotAfterDelete (CUL-641)', () => {
 
   it('patches the store even when the server write fails — the device stays right offline', async () => {
     localReads({ latestKg: 5.62 });
-    mockPetsEqWeight.mockResolvedValueOnce({ error: { message: 'network' } });
+    mockPetsGate.mockResolvedValueOnce({ error: { message: 'network' } });
     await expect(reconcileWeightSnapshotAfterDelete('ev-1')).resolves.toEqual({
       petId: 'pet-1', intendedSnapshotKg: 5.62,
     });

@@ -10,6 +10,9 @@ import { usePetStore } from '../store/petStore';
 // likely to regress silently).
 
 jest.mock('../lib/supabase', () => ({ supabase: { from: jest.fn() } }));
+// A weigh-in's profile weight still owed is shown over the server's old copy (CUL-3379).
+const mockShowOwed = jest.fn();
+jest.mock('../lib/weight', () => ({ showOwedProfileWeights: () => mockShowOwed() }));
 jest.mock('expo-router', () => ({ router: { replace: jest.fn() } }));
 jest.mock('../store/authStore', () => ({
   useAuthStore: jest.fn(() => ({ user: { id: 'user-1' } })),
@@ -84,6 +87,7 @@ describe('usePet gate wiring', () => {
     renderHook(() => usePet());
     await waitFor(() => expect(setOnboarded).toHaveBeenCalledWith(true));
     expect(setPets).toHaveBeenCalledWith([PET], null);
+    expect(mockShowOwed.mock.invocationCallOrder[0]).toBeGreaterThan(setPets.mock.invocationCallOrder[0]);
     expect(mockedReplace).not.toHaveBeenCalled();
   });
 

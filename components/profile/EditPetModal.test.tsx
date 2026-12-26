@@ -16,6 +16,17 @@ const mockUpdate = jest.fn((..._a: unknown[]) => ({ eq: (...b: unknown[]) => moc
 const mockFrom = jest.fn((..._a: unknown[]) => ({ update: (...b: unknown[]) => mockUpdate(...b) }));
 jest.mock('../../lib/supabase', () => ({ supabase: { from: (...a: unknown[]) => mockFrom(...a) } }));
 
+// Which saves take their turn behind a weigh-in's write (CUL-3379).
+const mockTyped = jest.fn();
+let mockNewerWeighIn = false;
+jest.mock('../../lib/weight', () => ({
+  ...jest.requireActual('../../lib/weight'),
+  writeTypedProfileWeight: async (petId: string, send: () => Promise<{ error: unknown }>) => {
+    mockTyped(petId);
+    return { ...(await send()), newerWeighIn: mockNewerWeighIn };
+  },
+}));
+
 jest.mock('@react-native-community/datetimepicker', () => 'DateTimePicker');
 let mockOnline = true;
 jest.mock('../../hooks/useIsOnline', () => ({ useIsOnline: () => mockOnline }));
@@ -58,6 +69,8 @@ beforeEach(() => {
   mockOnline = true;
   mockFrom.mockClear();
   mockUpdate.mockClear();
+  mockTyped.mockClear();
+  mockNewerWeighIn = false;
   mockEq.mockClear().mockResolvedValue({ error: null });
   seed(NYX);
 });
@@ -77,6 +90,7 @@ describe('EditPetModal weight on save', () => {
     const payload = sentUpdate();
     expect(payload.name).toBe('Nyx II');
     expect(payload).not.toHaveProperty('weight_kg');
+    expect(mockTyped).not.toHaveBeenCalled();
     expect(mockEq).toHaveBeenCalledWith('id', NYX.id);
     // The store keeps the exact stored value too.
     expect(usePetStore.getState().activePet?.weight_kg).toBe(3.73);
@@ -106,7 +120,19 @@ describe('EditPetModal weight on save', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
 
     expect(sentUpdate().weight_kg).toBe(lbsToKg(9));
+    expect(mockTyped).toHaveBeenCalledWith(NYX.id);
     expect(usePetStore.getState().activePet?.weight_kg).toBe(lbsToKg(9));
+  });
+
+  it('leaves the phone at a weigh-in logged while the save was out (CUL-3379)', async () => {
+    mockNewerWeighIn = true;
+    const onClose = jest.fn();
+    render(<EditPetModal visible onClose={onClose} />);
+    fireEvent.changeText(screen.getByDisplayValue('8.2'), '9');
+    fireEvent.changeText(screen.getByDisplayValue('Nyx'), 'Nyx II');
+    fireEvent.press(screen.getByText('Save'));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(usePetStore.getState().activePet).toMatchObject({ name: 'Nyx II', weight_kg: 3.73 });
   });
 
   it('writes a weight typed with a decimal comma in full (CUL-3370)', async () => {

@@ -957,7 +957,7 @@ export default function EditEventModal() {
         ?? (isWeight && write.restated ? (await getWeightKgForEvent(id)) ?? loadedWeightKgRef.current : null);
       if (kgToWrite != null) {
         if (weightKg != null) weightWriteTriedRef.current = true;
-        const res = await updateWeightCheck(id, kgToWrite);
+        const res = await updateWeightCheck(id, kgToWrite, occurredAtParam);
         // A weight_check must have its child row; a null return means nothing was
         // written (e.g. a partial-hydration window) — fail into the catch below
         // ("Could not save") rather than claim success, matching updateMealFood/
@@ -965,7 +965,8 @@ export default function EditEventModal() {
         if (!res) throw new Error(`updateWeightCheck: no weight_checks row for event ${id}`);
         // Keep THIS RECORD's pet in step, on screen or not, so the profile header reads the
         // new value without waiting for a reload. Left stale, the corrected typo would look
-        // like a weight typed in Edit profile, and an Undo would put it back (CUL-3352).
+        // like a weight typed in Edit profile, and an Undo would put it back (CUL-3352). Null
+        // when the profile holds a weight the owner typed, which stays (CUL-3379).
         if (res.snapshotKg != null) {
           usePetStore.getState().patchPetById(res.petId, { weight_kg: res.snapshotKg });
         }

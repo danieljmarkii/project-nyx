@@ -7,7 +7,6 @@ import { VISIT_FIELD, VISIT_FIELDS_ALL, VISIT_FIELD_COLUMNS, type VisitFieldColu
 import { beginVisitPush, markSignalUnseen, markSignalUnseenIfAbsent } from './signalUnseen';
 import { markRecordHydrated } from './coldStart';
 import { isUploadInFlight, markAttachmentSyncedIfLive, purgeRemovedAttachment } from './attachments';
-import { LATEST_WEIGHT_KG_QUERY } from './weightQueries';
 import { uploadPhoto, compressForUpload, MEDICATION_PHOTOS_BUCKET, FOOD_PHOTOS_BUCKET } from './storage';
 import { foodSlotFilled, foodPathsWith } from './captureUploads';
 import {
@@ -1430,7 +1429,7 @@ async function drainWeightChecksQueue(): Promise<void> {
   if (unsynced.length === 0) return;
 
   const childCtx = await childPushContext(db, 'weight_checks', unsynced, mark);
-  const landed = await pushRows(db, 'weight_checks', unsynced, (w) => ({
+  await pushRows(db, 'weight_checks', unsynced, (w) => ({
     id: w.id,
     event_id: w.event_id,
     pet_id: w.pet_id,
@@ -1447,19 +1446,6 @@ async function drainWeightChecksQueue(): Promise<void> {
     // lands with a usable updated_at for the next device to compare.
     updated_at: w.updated_at,
   }), childCtx);
-
-  // CUL-293 — reconcile the denormalized pets.weight_kg snapshot for each pet whose
-  // reading just landed. The inline snapshot write at log/edit time (lib/weightLog.ts and
-  // lib/weight.ts updateWeightCheck) is best-effort and is silently SKIPPED offline —
-  // the direct pets update simply fails and is only console.warn'd, so the server
-  // snapshot drifts from the reliably-synced weight_checks and never self-corrects.
-  // This is the retry path: syncPendingWeightChecks runs on foreground + reconnect, so
-  // once a reading syncs, its pet's snapshot is brought current here too. Only pets
-  // whose weight row actually LANDED are reconciled — never one still queued.
-  const landedPetIds = [...new Set(unsynced.filter((w) => landed.has(w.id)).map((w) => w.pet_id))];
-  for (const petId of landedPetIds) {
-    await reconcilePetWeightSnapshot(petId);
-  }
 }
 
 /**
@@ -1722,36 +1708,6 @@ async function adoptRefusedEventLinks(db: Db, sent: readonly LocalEventLink[], e
   }
 }
 
-// Re-point the server-side pets.weight_kg snapshot at a pet's LATEST reading (by
-// occurred_at, soft-delete filtered) from the local mirror. The snapshot is a
-// denormalized convenience the profile header + weight pre-fill read; the source of
-// truth is weight_checks (which sync), and no server consumer treats pets.weight_kg as
-// a weigh-in (generate-report reads weight_checks and calls this column "the onboarding
-// snapshot"). Best-effort by contract: a failure is logged and swallowed so a snapshot
-// write can never block or throw into the sync loop, exactly like the inline writes it
-// backstops (CUL-293).
-//
-// The latest-reading read shares lib/weight.ts getLatestWeightKg's SQL via the I/O-free
-// LATEST_WEIGHT_KG_QUERY leaf module — imported by both sides rather than duplicated,
-// which is what lets sync.ts reuse it without the weight → sync import cycle.
-//
-// PRECONDITION: the caller owns the Pattern 4 session-freshness check. Both callers —
-// syncPendingWeightChecks (a landed reading, CUL-293) and syncPendingEvents (a landed
-// weight_check TOMBSTONE, CUL-641) — call getSession() and bail on null before their
-// reconcile loop, and this write rides that same authed client. A future caller must do
-// the same (a session-less write would RLS-fail to 0 rows anyway). Exported for unit test.
-export async function reconcilePetWeightSnapshot(petId: string): Promise<void> {
-  try {
-    const db = getDb();
-    const latest = await db.getFirstAsync<{ weight_kg: number }>(LATEST_WEIGHT_KG_QUERY, [petId]);
-    if (latest?.weight_kg == null) return;
-    const { error } = await supabase.from('pets').update({ weight_kg: latest.weight_kg }).eq('id', petId);
-    if (error) console.warn('[sync] pets.weight_kg snapshot reconcile failed:', error.message);
-  } catch (e) {
-    console.warn('[sync] pets.weight_kg snapshot reconcile error:', e);
-  }
-}
-
 // Flush unsynced local events to Supabase.
 // Called on app foreground and reconnect. Last-write-wins on updated_at.
 export function syncPendingEvents(): Promise<void> {
@@ -1811,110 +1767,6 @@ async function drainEventsQueue(): Promise<void> {
 
   // CUL-1986 / CUL-2032 — a log that lands gives its parked children a fresh try: markSynced
   // re-arms them (`rearmChildrenOf`), before the children's drains run in pushAllQueues.
-
-  // CUL-641 — the RETRY half of the delete-side snapshot reconcile, and the exact
-  // mirror of the CUL-293 loop in syncPendingWeightChecks above. Removing a weigh-in
-  // re-points pets.weight_kg through a direct write (lib/weight.ts
-  // reconcileWeightSnapshotAfterDelete), which is best-effort and simply does not
-  // land offline — the on-device store is patched either way, so the owner sees the
-  // right number immediately, but the SERVER snapshot would stay on the deleted
-  // reading until some later weigh-in happened to re-point it. Once a weight_check
-  // TOMBSTONE lands, bring that pet's snapshot current.
-  //
-  // It carries the SAME identity gate the client applied, and that is the whole point
-  // rather than a detail. The first version of this loop called
-  // `reconcilePetWeightSnapshot`, which re-points at the latest remaining reading
-  // UNCONDITIONALLY — so a delete of an unrelated older reading destroyed an
-  // owner-typed Edit-profile weight on the server, one line after the client's gate had
-  // correctly refused to touch it. The rule was enforced in one layer and skipped in
-  // the seam, which is the same shape as the defect this whole issue is about: a
-  // side-effect that exists on one path and not the one beside it.
-  //
-  // KNOWN LIMIT, stated rather than implied: this reconciles to a remaining reading or
-  // to nothing. It cannot restore a DISPLACED value, because only the delete site ever
-  // knew it — so where no reading remains, this CLEARS the server snapshot rather than
-  // putting the displaced number back. CUL-694 is where restoring it exactly lives.
-  //
-  // WHAT TRIGGERS IT is broader than "offline" — which is how this limit was first
-  // written, and the correction is the whole of CUL-699. `reverseLoggedEvent` calls the
-  // client-side reconcile and THEN syncPendingEvents, so every Undo of a weigh-in puts
-  // two writes on the wire carrying the SAME `.eq('weight_kg', …)` filter and different
-  // values: the client's restored weight, and this retry's `latest ?? null`. They
-  // disagree on two sets — no reading remains AND a restore was supplied, which is the
-  // mis-typed first-ever weigh-in CUL-641 was filed about; and a displaced weight the
-  // owner had TYPED, which the client puts back over the latest reading (CUL-3352). Both
-  // are on CUL-3379. Normally the client
-  // wins and this write matches zero rows, because the snapshot is no longer the deleted
-  // reading's value. But that client write is fire-and-forget behind a console.warn, so
-  // ANY failure to land hands the outcome to this one — and a 401 in the token-expiry
-  // window is reachable online, since the getSession() above is what refreshes. Offline
-  // is the obvious trigger, not the only one, and a limit that under-scopes its own
-  // trigger is how the next reviewer skips it.
-  const tombstonedWeightEvents = unsyncedEvents.filter(
-    (e) => e.event_type === 'weight_check' && e.deleted_at != null && landedEvents.has(e.id),
-  );
-  for (const e of tombstonedWeightEvents) {
-    await reconcileSnapshotAfterWeightTombstone(e.id, e.pet_id);
-  }
-}
-
-// The delete-side reconcile's server half, retried (CUL-641). Mirrors
-// lib/weight.ts `reconcileWeightSnapshotAfterDelete`'s gate-2 exactly: the identity
-// question is asked of the DATABASE, in the write that depends on it, so this path
-// cannot re-point a snapshot the deleted reading never set.
-//
-// Why it is not `reconcilePetWeightSnapshot` (which the CUL-293 landed-READING loop
-// still uses, correctly — a reading that lands SHOULD re-point, same as the write
-// path): that helper is ungated by design and would destroy an owner-entered weight
-// here. It also bails when no reading remains, which is precisely the case a delete
-// needs to act on — clearing a snapshot whose only reading is gone.
-//
-// The deleted reading's own value comes from the local child, which survives the
-// parent's soft delete (weight_checks has no deleted_at of its own). A child that has
-// not hydrated yet leaves the question unanswerable, so this writes nothing rather
-// than guessing — the same call lib/weight.ts makes.
-//
-// SECOND KNOWN LIMIT (CUL-699), the mirror image of that one and NOT closed here: the
-// LATEST REMAINING reading is read from the local mirror too, and there a null is
-// ambiguous in a way the deleted reading's own value is not. `hydrateEvents` runs
-// eleven steps ahead of `hydrateWeightChecks`, and a failed page skips that table until
-// the next foreground — so on a reinstall or a second device, "no reading remains" can
-// mean "this device has not pulled them yet". Log a weigh-in in that window and remove
-// it: the gate legitimately matches (this device DID set the snapshot) while the account
-// still holds other readings, so pets.weight_kg is cleared over a record that is not
-// empty. That is CUL-575's rule — a read that has not answered is never an empty record
-// — arriving in the sync layer. Left stated rather than fixed because the exposure
-// predates this loop and is shared by the client reconcile and lib/weightLog.ts,
-// so a fix belongs in one place across all three; CUL-694 largely absorbs it, since a
-// stored displaced value is what the null then falls through to.
-//
-// Nothing heals it in the meantime — the CUL-293 reconcile fires only when a READING
-// lands — and running that reconcile after hydrateWeightChecks is NOT the fix, though it
-// looks like one: `reconcilePetWeightSnapshot` is ungated by design, so it would
-// re-point every pet's snapshot on every pull and destroy an owner-typed profile weight
-// newer than the latest reading. That is precisely the defect this loop's gate exists to
-// prevent, re-opened one layer out to close a narrower case (CUL-745).
-//
-// PRECONDITION: the caller owns the Pattern 4 session-freshness check, as
-// syncPendingEvents does before reaching this loop.
-async function reconcileSnapshotAfterWeightTombstone(eventId: string, petId: string): Promise<void> {
-  try {
-    const db = getDb();
-    const child = await db.getFirstAsync<{ weight_kg: number }>(
-      `SELECT weight_kg FROM weight_checks WHERE event_id = ?`,
-      [eventId],
-    );
-    if (child?.weight_kg == null) return;
-    const latest = await db.getFirstAsync<{ weight_kg: number }>(LATEST_WEIGHT_KG_QUERY, [petId]);
-    const { error } = await supabase
-      .from('pets')
-      .update({ weight_kg: latest?.weight_kg ?? null })
-      .eq('id', petId)
-      .eq('weight_kg', child.weight_kg);
-    if (error) console.warn('[sync] weight tombstone snapshot reconcile failed:', error.message);
-  } catch (e) {
-    console.warn('[sync] weight tombstone snapshot reconcile error:', e);
-  }
 }
 
 export function syncPendingVetVisits(): Promise<void> {
@@ -6586,6 +6438,16 @@ async function pushAllQueues(): Promise<void> {
   await syncPendingMeals();
   // B-186: weight_checks FK→events; pushed after events (parents land first).
   await syncPendingWeightChecks();
+  // CUL-3379: a profile weight a weigh-in, its edit or its Undo moved while this phone could
+  // not reach the server. Required lazily: lib/weight.ts imports this file.
+  // home-write-ok: the sync cycle resending a write already made, not a control on Home.
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { sendOwedProfileWeights } = require('./weight') as typeof import('./weight');
+    await sendOwedProfileWeights();
+  } catch (e) {
+    console.warn('[sync] owed profile weights not sent:', e);
+  }
   // CUL-868: looks FK→events AND trg_looks_same_pet requires the parent check_in to
   // be visible, so the parent must land first. The drain holds it behind a parent still
   // waiting to land regardless (`parentLandedSql`); this ordering only saves a cycle.

@@ -74,7 +74,6 @@ import {
   markSyncedInsertOnly,
   prepareAttachmentUpload,
   reapStalePendingFoods,
-  reconcilePetWeightSnapshot,
   refreshFoodCache,
   refreshMedicationCache,
   syncPendingAttachments,
@@ -85,6 +84,7 @@ import {
   syncPendingMeals,
   syncPendingVetDocuments,
   syncPendingVetVisits,
+  flushPendingForSignOut,
   syncPendingWeightChecks,
 } from './sync';
 
@@ -1713,277 +1713,60 @@ describe('reapStalePendingFoods (B-369)', () => {
   });
 });
 
-// CUL-293 — the pets.weight_kg snapshot is a denormalized convenience written inline at
-// log/edit time by a best-effort direct supabase update that is silently skipped
-// offline, so the server snapshot drifts from the reliably-synced weight_checks.
-// reconcilePetWeightSnapshot re-points pets.weight_kg at the pet's latest local reading,
-// and syncPendingWeightChecks calls it for every pet whose weight row actually landed.
-describe('reconcilePetWeightSnapshot (CUL-293)', () => {
-  beforeEach(() => {
-    mockGetFirstAsync.mockReset();
-    mockFrom.mockReset();
-  });
-
-  it("writes the pet's latest local weight to the pets.weight_kg snapshot", async () => {
-    mockGetFirstAsync.mockResolvedValue({ weight_kg: 5.4 });
-    const eq = jest.fn().mockResolvedValue({ error: null });
-    const update = jest.fn().mockReturnValue({ eq });
-    mockFrom.mockReturnValue({ update });
-
-    await reconcilePetWeightSnapshot('pet-A');
-
-    expect(mockFrom).toHaveBeenCalledWith('pets');
+// CUL-3379 — a push never writes the profile weight itself. It used to, twice, from the newest
+// local weigh-in: once per landed reading (over a weight the owner had typed) and once per
+// landed removal (clearing a number an Undo had put back). What a weigh-in still owes the
+// profile is sent as recorded (`sendOwedProfileWeights`, lib/weight.ts), from the full cycle.
+describe('the weigh-in pushes leave the profile weight alone (CUL-3379)', () => {
+  it('the full cycle sends what is still owed', async () => {
+    mockGetAllAsync.mockReset().mockImplementation(async (sql: string) =>
+      /FROM sync_watermarks/.test(sql)
+        ? [{ table_name: 'profile_weight_owed:pet-A', watermark: JSON.stringify({ to: 5.4, from: [6], newer: true }) }]
+        : []);
+    const eq = jest.fn(() => ({ abortSignal: async () => ({ error: null }) }));
+    const update = jest.fn(() => ({ eq }));
+    mockFrom.mockReset().mockImplementation(() => ({ update }));
+    mockRunAsync.mockResolvedValue({ changes: 1 });
+    await flushPendingForSignOut();
     expect(update).toHaveBeenCalledWith({ weight_kg: 5.4 });
     expect(eq).toHaveBeenCalledWith('id', 'pet-A');
   });
 
-  it('writes nothing when the pet has no readings (latest is null)', async () => {
-    mockGetFirstAsync.mockResolvedValue(null);
-    const update = jest.fn();
-    mockFrom.mockReturnValue({ update });
-
-    await reconcilePetWeightSnapshot('pet-A');
-
-    expect(update).not.toHaveBeenCalled();
-  });
-
-  it('swallows a snapshot-write failure — best-effort, never throws into the sync loop', async () => {
-    mockGetFirstAsync.mockResolvedValue({ weight_kg: 5.4 });
-    const eq = jest.fn().mockResolvedValue({ error: { message: 'network down' } });
-    mockFrom.mockReturnValue({ update: jest.fn().mockReturnValue({ eq }) });
-
-    await expect(reconcilePetWeightSnapshot('pet-A')).resolves.toBeUndefined();
-  });
-});
-
-describe('syncPendingWeightChecks — snapshot reconcile wiring (CUL-293)', () => {
-  beforeEach(() => {
-    mockGetSession.mockReset().mockResolvedValue({ data: { session: { user: { id: 'u1' } } } });
-    mockGetAllAsync.mockReset();
-    mockGetFirstAsync.mockReset();
-    mockRunAsync.mockReset().mockResolvedValue(undefined);
-    mockFrom.mockReset();
-  });
-
-  it('reconciles pets.weight_kg after a reading lands', async () => {
-    mockGetAllAsync.mockResolvedValue([
-      { id: 'w1', event_id: 'e1', pet_id: 'pet-A', weight_kg: 5.2, notes: null, created_at: 't', updated_at: 't' },
-    ]);
-    // The post-push latest-by-occurred_at read: a newer (back-dated) reading wins.
-    mockGetFirstAsync.mockResolvedValue({ weight_kg: 5.4 });
-
-    const petEq = jest.fn().mockResolvedValue({ error: null });
-    const petUpdate = jest.fn().mockReturnValue({ eq: petEq });
-    const wcSelect = jest.fn().mockResolvedValue({ data: [{ id: 'w1' }], error: null });
-    const wcUpsert = jest.fn().mockReturnValue({ select: wcSelect });
-    mockFrom.mockImplementation((table: string) =>
-      table === 'pets' ? { update: petUpdate } : { upsert: wcUpsert },
-    );
-
-    await syncPendingWeightChecks();
-
-    expect(petUpdate).toHaveBeenCalledWith({ weight_kg: 5.4 });
-    expect(petEq).toHaveBeenCalledWith('id', 'pet-A');
-  });
-
-  it('pushes each reading with its source and how it was decided (migration 081)', async () => {
-    mockGetAllAsync.mockResolvedValue([
-      { id: 'w1', event_id: 'e1', pet_id: 'pet-A', weight_kg: 5.2, notes: null,
-        source: 'home_scale', source_basis: 'entry', created_at: 't', updated_at: 't' },
-    ]);
-    mockGetFirstAsync.mockResolvedValue({ weight_kg: 5.2 });
-    const wcSelect = jest.fn().mockResolvedValue({ data: [{ id: 'w1' }], error: null });
-    const wcUpsert = jest.fn().mockReturnValue({ select: wcSelect });
-    const petEq = jest.fn().mockResolvedValue({ error: null });
-    mockFrom.mockImplementation((table: string) =>
-      table === 'pets' ? { update: jest.fn().mockReturnValue({ eq: petEq }) } : { upsert: wcUpsert },
-    );
-
-    await syncPendingWeightChecks();
-
-    // Sent explicitly: left out, the server would label a current build's reading 'legacy'.
-    const payload = wcUpsert.mock.calls[0][0] as Record<string, unknown>[];
-    expect(payload[0]).toMatchObject({ source: 'home_scale', source_basis: 'entry' });
-  });
-
-  it('does NOT reconcile a pet whose weight row failed to land (RLS-blocked / not returned)', async () => {
-    mockGetAllAsync.mockResolvedValue([
-      { id: 'w1', event_id: 'e1', pet_id: 'pet-A', weight_kg: 5.2, notes: null, created_at: 't', updated_at: 't' },
-    ]);
-    const petUpdate = jest.fn();
-    // Success-with-0-rows: pushRows treats a returned-no-id row as RLS-blocked and leaves
-    // it OUT of `landed`, so its pet is never reconciled — the snapshot must not be written
-    // for a reading the server never accepted.
-    const wcSelect = jest.fn().mockResolvedValue({ data: [], error: null });
-    const wcUpsert = jest.fn().mockReturnValue({ select: wcSelect });
-    mockFrom.mockImplementation((table: string) =>
-      table === 'pets' ? { update: petUpdate } : { upsert: wcUpsert },
-    );
-
-    await syncPendingWeightChecks();
-
-    expect(petUpdate).not.toHaveBeenCalled();
-    expect(mockGetFirstAsync).not.toHaveBeenCalled();
-  });
-
-  it('is a no-op with nothing queued — never touches the pets snapshot', async () => {
-    mockGetAllAsync.mockResolvedValue([]);
-    const petUpdate = jest.fn();
-    mockFrom.mockImplementation((table: string) =>
-      table === 'pets' ? { update: petUpdate } : { upsert: jest.fn() },
-    );
-
-    await syncPendingWeightChecks();
-
-    expect(petUpdate).not.toHaveBeenCalled();
-    expect(mockGetFirstAsync).not.toHaveBeenCalled();
-  });
-});
-
-// CUL-641 — the RETRY half of the delete-side snapshot reconcile. Removing a weigh-in
-// re-points pets.weight_kg through a direct write that simply cannot land offline, and
-// the CUL-293 loop above never covers it: that one fires on a landed weight_checks ROW,
-// and a soft delete writes its tombstone on the parent EVENT, so no weight row is ever
-// queued. This is the hook that lets the server snapshot self-heal on reconnect.
-describe('syncPendingEvents — weight tombstone reconcile (CUL-641)', () => {
-  const TOMBSTONE = {
+  const EVENT = {
     id: 'e1', pet_id: 'pet-A', event_type: 'weight_check', occurred_at: 't',
     severity: null, notes: null, source: 'manual', occurred_at_source: 'manual',
     occurred_at_confidence: null, occurred_at_earliest: null, occurred_at_latest: null,
     deleted_at: '2026-08-28T00:00:00.000Z', created_at: 't', updated_at: 't', logged_via: 'app',
   };
-
-  /**
-   * The pets update is now a CHAINED filter — `.eq('id', …).eq('weight_kg', …)` — so the
-   * mock has to return a builder from the first `eq`, not a promise. That shape IS the
-   * fix: the second filter is the identity gate, evaluated by the database.
-   */
-  function wire(landedIds: string[] = ['e1']) {
-    const petEqWeight = jest.fn().mockResolvedValue({ error: null });
-    const petEqId = jest.fn().mockReturnValue({ eq: petEqWeight });
-    const petUpdate = jest.fn().mockReturnValue({ eq: petEqId });
-    const evSelect = jest.fn().mockResolvedValue({ data: landedIds.map((id) => ({ id })), error: null });
-    const evUpsert = jest.fn().mockReturnValue({ select: evSelect });
-    mockFrom.mockImplementation((table: string) =>
-      table === 'pets' ? { update: petUpdate } : { upsert: evUpsert },
-    );
-    return { petUpdate, petEqId, petEqWeight };
-  }
-
+  const READING = {
+    id: 'w1', event_id: 'e1', pet_id: 'pet-A', weight_kg: 5.2, notes: null,
+    source: 'home_scale', source_basis: 'entry', created_at: 't', updated_at: 't',
+  };
+  let upsert: jest.Mock;
   beforeEach(() => {
     mockGetSession.mockReset().mockResolvedValue({ data: { session: { user: { id: 'u1' } } } });
-    mockGetAllAsync.mockReset();
-    mockGetFirstAsync.mockReset();
+    mockGetFirstAsync.mockReset().mockResolvedValue({ weight_kg: 5.4 });
     mockRunAsync.mockReset().mockResolvedValue(undefined);
-    mockFrom.mockReset();
+    mockFrom.mockReset().mockImplementation(() => ({ upsert }));
   });
 
-  it('re-points the snapshot once a weight_check tombstone lands — GATED on the deleted value', async () => {
-    // 1st getFirstAsync = the deleted reading's own weight_kg; 2nd = the latest remaining.
-    mockGetAllAsync.mockResolvedValue([TOMBSTONE]);
-    mockGetFirstAsync
-      .mockResolvedValueOnce({ weight_kg: 6.1 })
-      .mockResolvedValueOnce({ weight_kg: 5.4 });
-    const { petUpdate, petEqId, petEqWeight } = wire();
-
-    await syncPendingEvents();
-
-    expect(petUpdate).toHaveBeenCalledWith({ weight_kg: 5.4 });
-    expect(petEqId).toHaveBeenCalledWith('id', 'pet-A');
-    // THE FIX. The first version of this loop called the ungated
-    // `reconcilePetWeightSnapshot`, so it re-pointed the snapshot on ANY weight
-    // tombstone — destroying an owner-typed Edit-profile weight on the server one line
-    // after the client's gate had correctly refused to touch it. This assertion is the
-    // difference: the write only lands where the snapshot IS the deleted reading, and
-    // the database decides that, in the write that depends on it.
-    expect(petEqWeight).toHaveBeenCalledWith('weight_kg', 6.1);
+  it.each([
+    ['a landed reading', READING, () => syncPendingWeightChecks()],
+    ['a landed removal', EVENT, () => syncPendingEvents()],
+  ])('%s', async (_name, row, push) => {
+    mockGetAllAsync.mockReset().mockResolvedValue([row]);
+    upsert = jest.fn(() => ({ select: jest.fn().mockResolvedValue({ data: [{ id: row.id }], error: null }) }));
+    await push();
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(mockFrom).not.toHaveBeenCalledWith('pets');
   });
 
-  it('CLEARS the snapshot when the tombstoned reading was the last one', async () => {
-    // The case `reconcilePetWeightSnapshot` could not reach — it bails when no reading
-    // remains, which left a removed weigh-in standing as the server's profile weight
-    // for every other device and every reinstall. Gated, so it can only clear a
-    // snapshot the deleted reading itself set.
-    mockGetAllAsync.mockResolvedValue([TOMBSTONE]);
-    mockGetFirstAsync
-      .mockResolvedValueOnce({ weight_kg: 6.1 })
-      .mockResolvedValueOnce(null);
-    const { petUpdate, petEqWeight } = wire();
-
-    await syncPendingEvents();
-
-    expect(petUpdate).toHaveBeenCalledWith({ weight_kg: null });
-    expect(petEqWeight).toHaveBeenCalledWith('weight_kg', 6.1);
-  });
-
-  it('writes nothing when the deleted reading has no local child to identify it by', async () => {
-    // Partial hydration on the PULL path: the parent landed, the child has not. The
-    // identity question is unanswerable, so this guesses at nothing.
-    mockGetAllAsync.mockResolvedValue([TOMBSTONE]);
-    mockGetFirstAsync.mockResolvedValueOnce(null);
-    const { petUpdate } = wire();
-
-    await syncPendingEvents();
-
-    expect(petUpdate).not.toHaveBeenCalled();
-  });
-
-  it('ignores a weight_check event that is not a tombstone', async () => {
-    // An ordinary weigh-in syncing for the first time is the CUL-293 path's business,
-    // reached from its own landed ROW. Reconciling here too would fire a second
-    // redundant pets write on every single weigh-in.
-    mockGetAllAsync.mockResolvedValue([{ ...TOMBSTONE, deleted_at: null }]);
-    const { petUpdate } = wire();
-
-    await syncPendingEvents();
-
-    expect(petUpdate).not.toHaveBeenCalled();
-    expect(mockGetFirstAsync).not.toHaveBeenCalled();
-  });
-
-  it('ignores a tombstone for any other event type', async () => {
-    mockGetAllAsync.mockResolvedValue([{ ...TOMBSTONE, event_type: 'vomit' }]);
-    const { petUpdate } = wire();
-
-    await syncPendingEvents();
-
-    expect(petUpdate).not.toHaveBeenCalled();
-  });
-
-  it('does NOT reconcile when the tombstone itself failed to land', async () => {
-    // Success-with-0-rows: pushRows leaves an RLS-blocked row out of `landed`. The
-    // server still holds the event as live, so re-pointing its pet's snapshot would
-    // assert a removal the server never accepted.
-    mockGetAllAsync.mockResolvedValue([TOMBSTONE]);
-    mockFrom.mockImplementation((table: string) =>
-      table === 'pets'
-        ? { update: jest.fn() }
-        : { upsert: jest.fn().mockReturnValue({ select: jest.fn().mockResolvedValue({ data: [], error: null }) }) },
-    );
-
-    await syncPendingEvents();
-
-    expect(mockGetFirstAsync).not.toHaveBeenCalled();
-  });
-
-  it('reconciles PER TOMBSTONE, because each carries its own identity value', async () => {
-    // Deliberately not deduped per pet any more. The gate compares against the deleted
-    // READING's value, so two tombstones for the same pet are two different questions —
-    // collapsing them would drop one, and the one dropped might be the only one whose
-    // value actually matches the snapshot. Each write is gated, so the extra calls are
-    // no-ops server-side rather than repeated re-points.
-    mockGetAllAsync.mockResolvedValue([
-      TOMBSTONE,
-      { ...TOMBSTONE, id: 'e2' },
-      { ...TOMBSTONE, id: 'e3', pet_id: 'pet-B' },
-    ]);
-    mockGetFirstAsync.mockResolvedValue({ weight_kg: 5.4 });
-    const { petUpdate, petEqId } = wire(['e1', 'e2', 'e3']);
-
-    await syncPendingEvents();
-
-    expect(petUpdate).toHaveBeenCalledTimes(3);
-    expect(petEqId.mock.calls.map((c) => c[1])).toEqual(['pet-A', 'pet-A', 'pet-B']);
+  it('pushes each reading with its source and how it was decided (migration 081)', async () => {
+    mockGetAllAsync.mockReset().mockResolvedValue([READING]);
+    upsert = jest.fn(() => ({ select: jest.fn().mockResolvedValue({ data: [{ id: 'w1' }], error: null }) }));
+    await syncPendingWeightChecks();
+    // Sent explicitly: left out, the server would label a current build's reading 'legacy'.
+    expect(upsert.mock.calls[0][0][0]).toMatchObject({ source: 'home_scale', source_basis: 'entry' });
   });
 });
 

@@ -18,7 +18,7 @@ import { ThemedText } from '../ui/ThemedText';
 import { BreedPicker } from '../pet/BreedPicker';
 import { supabase } from '../../lib/supabase';
 import { kgToLbs, resolveWeightFieldSave } from '../../lib/weightUnits';
-import { MAX_WEIGHT_LBS, parseWeightLbsToKg } from '../../lib/weight';
+import { MAX_WEIGHT_LBS, parseWeightLbsToKg, writeTypedProfileWeight } from '../../lib/weight';
 import { dateToYmd, formatBirthdayField, resolveDobPrecisionOnSave, DobPrecision } from '../../lib/age';
 import { usePetStore, Pet } from '../../store/petStore';
 import { useIsOnline } from '../../hooks/useIsOnline';
@@ -211,13 +211,15 @@ export function EditPetModal({ visible, onClose }: Props) {
         date_of_birth_precision: savePrecision,
       };
 
-      const { error } = await supabase
-        .from('pets')
-        .update(updates)
-        .eq('id', activePet.id);
+      const send = () => supabase.from('pets').update(updates).eq('id', activePet.id);
+      const saved = weight.write ? await writeTypedProfileWeight(activePet.id, send) : await send();
+      const { error } = saved;
 
       if (error) throw error;
 
+      // The form can be closed and a weigh-in logged while a slow save is out. It is newer than
+      // the typed number, and the phone already shows it.
+      if ('newerWeighIn' in saved && saved.newerWeighIn) delete updates.weight_kg;
       updatePet(updates);
       onClose();
     } catch (e) {
