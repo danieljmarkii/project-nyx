@@ -1,0 +1,58 @@
+// The sixth idea: "What to tell your vet", five lines at most, from the record and the clues.
+//
+// It opens when a visit is booked within ten days, or on a night a warning asks for a call. It is the
+// only part of the clue tier that shows on such a night, because it helps with the call. Every line is
+// a count or a fact from the log. None says a pet is well, and none is a reason not to call.
+
+import { cap, dateOf, listOf, n, signWord, type Clue } from './clues.ts'
+import { DAY, type Known } from './clueRecord.ts'
+
+export interface VetList { title: string; lines: string[]; ask: string }
+
+const KG_LB = 2.20462
+const big = 0.05 // five in a hundred of body weight: past the wobble of a home scale, below what anyone calls normal
+
+export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean): VetList | null {
+  const soon = k.booked !== null && k.booked.at - k.now <= 10 * DAY
+  if (!soon && !callTonight) return null
+  const { name, units } = k.rec.pet
+  const on = (ms: number): string => dateOf(ms, k.rec.tz)
+  const lines: string[] = []
+
+  // 1. A photo that worried the reader, first. It is easy to lose under later cards.
+  const flag = k.photoFlags.filter((f) => k.now - f.at <= 60 * DAY).pop()
+  if (flag) lines.push(`Photo from ${on(flag.at)}: ${flag.flag === 'blood' ? 'may show blood, fresh or old' : 'may show something that is not food'}. Show the photo itself, even if it was a while ago.`)
+
+  // 2. Weight, when it moved.
+  const last = k.weights[k.weights.length - 1]
+  const prior = k.weights.filter((w) => last && last.at - w.at >= 21 * DAY)[0]
+  const show = (kg: number): string => (units === 'lb' ? `${(kg * KG_LB).toFixed(1)} lb` : `${kg.toFixed(1)} kg`)
+  if (last && prior && Math.abs(last.kg - prior.kg) / prior.kg >= big) lines.push(`Weight: ${show(last.kg)} on ${on(last.at)}, ${last.kg < prior.kg ? 'down' : 'up'} from ${show(prior.kg)} on ${on(prior.at)}.`)
+
+  // 3. What changed since the last visit, in the sign that brought them in.
+  const visit = k.visits[k.visits.length - 1]
+  const from = visit && k.now - visit.at >= 14 * DAY ? visit.at : k.now - 28 * DAY
+  const days = Math.round((k.now - from) / DAY)
+  const types = [...new Set(k.signs.map((s) => s.type))].map((t) => ({ t, now: k.bouts(t).filter((b) => b.at >= from).length, was: k.bouts(t).filter((b) => b.at < from && b.at >= from - days * DAY).length })).filter((x) => x.now + x.was >= 3)
+  types.sort((a, b) => Math.abs(b.now - b.was) - Math.abs(a.now - a.was))
+  if (types.length > 0) lines.push(cap(`${listOf(types.slice(0, 2).map((x) => `${n(x.now, signWord(x.t).one, signWord(x.t).many)} in the last ${days} days (${x.was} in the ${days} before)`))}.`))
+
+  // 4. What each medicine did, and the clue worth asking about.
+  for (const c of clues.filter((x) => x.kind === 'is_it_working' && x.points.way !== 'too_soon').slice(0, 1)) lines.push(`${c.title}: ${c.says}${c.facts.fair ? ` ${c.facts.fair}` : ''}`)
+  const cause = clues.find((c) => c.kind === 'what_was_new' || c.kind === 'new_kind') ?? clues.find((c) => c.points.way === 'comes_first')
+  if (cause) lines.push(`Early clue, not confirmed: ${cause.says}`)
+
+  // 5. What the log cannot answer, so it does not come as a surprise in the room.
+  const gaps: string[] = []
+  const lately = <R extends { at: number; typed: number }>(rows: readonly R[]): R[] => rows.filter((r) => r.typed <= k.now && r.at <= k.now && k.now - r.at <= 60 * DAY)
+  const gut = lately(k.signs).some((s) => s.type === 'vomit' || s.type === 'diarrhea')
+  const stool = lately(k.signs).some((s) => s.type === 'diarrhea') || lately(k.rec.otherLogs).some((o) => o.kind === 'stool_normal')
+  if (gut && !stool) gaps.push('stool has not been logged in two months')
+  if (!last || k.now - last.at > 28 * DAY) gaps.push(last ? `the last weight is ${n(Math.round((k.now - last.at) / DAY), 'day')} old` : 'there is no weight')
+  const unsized = [...new Set(k.doses.filter((d) => k.now - d.at <= 60 * DAY && d.sized === false).map((d) => d.label))].filter((l) => !k.doses.some((d) => d.label === l && d.sized))
+  if (unsized.length > 0) gaps.push(`no dose size is written down for ${listOf(unsized.slice(0, 2))}`)
+  if (gaps.length > 0) lines.push(`Not in the log: ${listOf(gaps)}. Your vet will ask.`)
+
+  if (lines.length < 2) return null
+  return { title: `What to tell your vet about ${name}`, lines: lines.slice(0, 6), ask: 'Ask which one thing to change next, so you will both know what did it.' }
+}

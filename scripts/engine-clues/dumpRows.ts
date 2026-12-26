@@ -22,7 +22,7 @@ export type Json = string | number | boolean | null | Json[] | { [k: string]: Js
 type Row = Record<string, Json>
 
 export interface Dump {
-  pet: { name: string; species: string; dob: string | null }
+  pet: { name: string; species: string; dob: string | null; sex: string | null }
   tz: string
   events: Row[]
   meals: Row[]
@@ -49,7 +49,7 @@ export function parseDump(record: Row, mealsFile: Row): Dump {
   const meals = (mealsFile.meals as Json[][]).map((m) => Object.fromEntries(cols.map((c, i) => [c, m[i]])) as Row)
   const pet = record.pet as Row
   return {
-    pet: { name: String(pet.name), species: String(pet.species), dob: str(pet.date_of_birth) },
+    pet: { name: String(pet.name), species: String(pet.species), dob: str(pet.date_of_birth), sex: str(pet.sex) },
     tz: String(record.tz),
     events: list(record.events_not_meals),
     meals,

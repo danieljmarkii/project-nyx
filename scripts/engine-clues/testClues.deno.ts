@@ -1,0 +1,66 @@
+// Runs the clue engine over made up pets with known answers and counts how it did.
+//   deno run --no-lock --allow-read --allow-write scripts/engine-clues/testClues.deno.ts --seeds 100 --part 1/4 --out <file.json>
+// Then: ... testClues.deno.ts --sum <file1.json> <file2.json> ...
+
+import { readClues, type Clue } from './clues.ts'
+import { knownAt } from './clueRecord.ts'
+import { dayEnd, makePet, PETS, type MadeUpPet } from './madeUpPets.ts'
+
+export interface Shown { key: string; kind: string; verdict: 'right' | 'fair' | 'wrong'; day: number; firmDay: number | null; last: number; title: string }
+export interface PetRun { pet: string; seed: number; shown: Shown[]; words: number }
+
+const hit = (c: Clue, pats: string[]): boolean => {
+  const got = [c.kind, c.points.sign ?? '*', c.points.at, c.points.way]
+  return pats.some((p) => p.split('|').every((x, i) => x === '*' || x === got[i]))
+}
+
+export function runPet(p: MadeUpPet, seed: number, step = 2): PetRun {
+  const rec = makePet(p, seed)
+  const held = new Set<string>()
+  const shown = new Map<string, Shown>()
+  for (let d = 20; d < p.days; d += step) {
+    const clues = readClues(knownAt(rec, dayEnd(d)), held)
+    held.clear()
+    for (const c of clues) {
+      held.add(c.key)
+      const id = `${c.key}|${c.points.way}`
+      const s = shown.get(id)
+      if (s) {
+        s.last = d
+        if (c.strength === 'firm' && s.firmDay === null) s.firmDay = d
+      } else shown.set(id, { key: id, kind: c.kind, verdict: hit(c, p.right) ? 'right' : hit(c, p.fair) || c.points.way === 'too_soon' || c.points.way === 'cannot_tell' ? 'fair' : 'wrong', day: d, firmDay: c.strength === 'firm' ? d : null, last: d, title: c.title })
+    }
+  }
+  return { pet: p.id, seed, shown: [...shown.values()], words: 0 }
+}
+
+if (import.meta.main) {
+  const arg = (k: string, dflt: string): string => { const i = Deno.args.indexOf(k); return i >= 0 ? Deno.args[i + 1] : dflt }
+  const sum = Deno.args.indexOf('--sum')
+  if (sum >= 0) {
+    const runs = Deno.args.slice(sum + 1).flatMap((f) => JSON.parse(Deno.readTextFileSync(f)) as PetRun[])
+    const med = (xs: number[]): string => (xs.length ? String([...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]) : '')
+    console.log('pet'.padEnd(30), 'n'.padStart(4), 'right'.padStart(6), 'days'.padStart(5), 'firm'.padStart(5), 'wrong'.padStart(6), 'firmW'.padStart(6), ' fair'.padStart(6), ' what was wrong')
+    for (const p of PETS) {
+      const mine = runs.filter((r) => r.pet === p.id)
+      if (!mine.length) continue
+      const pct = (f: (r: PetRun) => boolean): string => `${Math.round((100 * mine.filter(f).length) / mine.length)}%`
+      const first = mine.flatMap((r) => { const x = r.shown.filter((s) => s.verdict === 'right').map((s) => s.day); return x.length ? [Math.max(0, Math.min(...x) - p.since)] : [] })
+      const bad = new Map<string, number>()
+      for (const r of mine) for (const k of new Set(r.shown.filter((s) => s.verdict === 'wrong').map((s) => s.kind))) bad.set(k, (bad.get(k) ?? 0) + 1)
+      console.log(p.id.padEnd(30), String(mine.length).padStart(4), (p.right.length ? pct((r) => r.shown.some((s) => s.verdict === 'right')) : '-').padStart(6), med(first).padStart(5),
+        pct((r) => r.shown.some((s) => s.verdict === 'right' && s.firmDay !== null)).padStart(5), pct((r) => r.shown.some((s) => s.verdict === 'wrong')).padStart(6), pct((r) => r.shown.some((s) => s.verdict === 'wrong' && s.firmDay !== null)).padStart(6),
+        pct((r) => r.shown.some((s) => s.verdict === 'fair' && !s.key.endsWith('too_soon') && !s.key.endsWith('cannot_tell'))).padStart(6), ' ', [...bad].map(([k, v]) => `${k} ${Math.round((100 * v) / mine.length)}%`).join(', '))
+    }
+  } else {
+    const seeds = Number(arg('--seeds', '40'))
+    const [part, of] = arg('--part', '1/1').split('/').map(Number)
+    const only = arg('--pet', '')
+    const out: PetRun[] = []
+    for (const p of PETS) {
+      if (only && p.id !== only) continue
+      for (let s = 1; s <= seeds; s += 1) if (s % of === part - 1) out.push(runPet(p, s))
+    }
+    Deno.writeTextFileSync(arg('--out', '/dev/stdout'), JSON.stringify(out))
+  }
+}
