@@ -176,7 +176,7 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
   // wrong one. Otherwise the one given last. On a call night nothing that reads as good news, or as "can't tell".
   const checks = clues.filter((c) => c.kind === 'is_it_working').sort((a, b) => lastDose(b) - lastDose(a))
   const worse = checks.filter((c) => c.points.way === 'more' || c.facts.worse === 1)
-  const other = checks.filter((c) => c.points.way !== 'too_soon' && (!callTonight || c.points.way === 'same' || ['no_better', 'came_first', 'logged_more'].includes(String(c.facts.why ?? ''))))
+  const other = checks.filter((c) => c.points.way !== 'too_soon' && (!callTonight || c.points.way === 'same' || ['no_better', 'more_so_far', 'came_first', 'logged_more'].includes(String(c.facts.why ?? ''))))
   for (const med of worse.length > 0 ? worse.slice(0, 2) : other.slice(0, 1)) {
     lines.push({ drop: worse.length > 0 ? 0 : med.points.way === 'cannot_tell' && !med.facts.why ? 5 : 4, text: `${med.title.replace(": we can't tell yet", ', too mixed to tell')}. ${med.says}${typeof med.facts.fair === 'string' && med.facts.fair ? ` ${med.facts.fair}` : ''}` })
   }
@@ -187,6 +187,8 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
   if (cause) {
     const text = `Early clue, not confirmed: ${cause.says}`
     lines.push({ drop: cause.points.at.startsWith('drug:') ? 0 : 3, text: text.length <= LINE_MAX ? text : text.replace(/ We count any within [^.]*\./, '') })
+    // An old habit with something new beside it: the vet needs the second half more than the first.
+    if (cause.facts.changed === 1 && cause.maybe) lines.push({ drop: 1, text: cause.maybe.replace(" This clue doesn't explain those.", '') })
   }
   if (lines.length === 0) return null
 

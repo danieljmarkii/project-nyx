@@ -21,7 +21,7 @@ const hit = (c: Clue, pats: string[]): boolean => {
 /** "It hasn't eased" is a claim, so it is scored as one: right where the medicine does nothing or harm, wrong where the
  *  world says it works. On a pet whose key asks for something else it is true and beside the point, so it is open.
  *  Food left while the vomiting drops is its own claim. The rest keep the engine's own word for it. */
-const claimOf = (c: Clue): string[] => (c.facts.hungry === 1 ? ['leaving_food'] : c.facts.why === 'no_better' ? ['not_eased', 'same', 'more'] : [c.points.way])
+const claimOf = (c: Clue): string[] => (c.facts.hungry === 1 ? ['leaving_food'] : c.facts.why === 'no_better' ? ['not_eased', 'same', 'more'] : c.facts.why === 'more_so_far' ? ['more'] : [c.points.way])
 const NEUTRAL = ['too_soon', 'cannot_tell', 'unweighed', 'seen_or_found']
 /** The right thing, held back: "table scraps, or the day itself" where it is the scraps. Weaker than the truth and not
  *  against it, so it is open. The other way round, blaming what only goes along with the bad days, stays wrong. */

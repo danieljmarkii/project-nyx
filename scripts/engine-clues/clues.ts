@@ -97,6 +97,9 @@ export const CLUE_CONFIG = {
   /** "No change" is from three in ten fewer to one in five more. Past that she has had more, not the same, and the
    *  clue says it has not eased. */
   sameBand: [0.7, 1.2],
+  /** "More of it" is at least twice as many as off the medicine. For a sign she hardly had before, too few to be sure of
+   *  still says more, and never "no less": three on it and none before is not a medicine that has yet to help. */
+  twice: 2,
   /** Below this many bouts expected on the drug if it did nothing, no answer. At 3, none at all would
    *  happen by luck 1 time in 20. */
   expectAtLeast: 3,
@@ -467,6 +470,14 @@ export function rightAfter(k: Known, held: ReadonlySet<string> = new Set()): Clu
   }
   const withPill = [...pills.values()].map((b) => ({ b, c: soon.filter((x) => x.pills.has(b.key)).length })).filter((x) => x.c >= 2 && x.c >= C.most * soon.length).sort((x, y) => y.c - x.c)[0]
   const alsoPill = withPill ? ` ${withPill.b.name} was given just before ${withPill.c} of them, so ask your vet about that too.` : ''
+  // Most of the lately timed ones did not come after eating. The habit is still true and no longer the story, so the
+  // title says so, the card sends that to the vet, and nothing about the food is firm or put to a test meanwhile.
+  const recent = k.bouts('vomit').filter((b) => k.now - b.at <= C.newAfterDays * DAY)
+  const fits = recent.filter((b) => soon.some((x) => x.at === b.at)).length
+  const elsewhere = recent.filter((b) => b.timed).length - fits
+  const changed = elsewhere >= C.spellBouts && elsewhere > fits && !bowlAt(k, k.now)
+  const lately = changed ? `Of the ${n(recent.length, 'vomit')} in the last three weeks, ${fits === 0 ? 'none' : fits} came soon after eating${recent.length > fits + elsewhere ? `, ${elsewhere} did not, and ${recent.length - fits - elsewhere} ${recent.length - fits - elsewhere === 1 ? 'was' : 'were'} found` : ` and ${elsewhere} did not`}. This clue doesn't explain those.` : ''
+  const ask = 'Tell your vet it has changed. When the next one comes, log what came up: food, foam or yellow liquid. If you see blood, or meals are being left, call now.'
   if (!top) {
     // "Soon after eating" with no food in it is a claim about the clock, so the clock has to carry it alone.
     if (byClock < (held.has(key) ? C.dropAt : C.showAt)) return []
@@ -476,17 +487,17 @@ export function rightAfter(k: Known, held: ReadonlySet<string> = new Set()): Clu
     const share1 = lead1 ? usual.filter((s) => s.forms.has(lead1.f)).length / Math.max(1, usual.length) : 0
     const tally = bowlLine ? bowlLine : usable < 3 ? (bowlThen > 0 ? loggedFirst : ` The meal was logged after the vomit for ${after} of those, so they can't show which food it is.`) : !lead1 ? '' : lead1.c === soon.length ? ` All ${soon.length} came after ${FORM_WORD[lead1.f]}, but so ${share1 >= 0.5 ? 'do' : 'does'} ${inTen(share1)} of ${her} meals, so we can't blame it yet.` : ` ${cap(listOf(each.map((x) => `${FORM_WORD[x.f]} came first ${n(x.c, 'time')}`)))}.`
     return [{
-      key, kind: 'right_after', title: 'Sick soon after eating', strength: 'early', trail: w.trail,
+      key, kind: 'right_after', title: changed ? 'Sick soon after eating, and at other times now' : 'Sick soon after eating', strength: 'early', trail: w.trail,
       says: `${lead}${tally}`,
-      maybe: `${fast ? 'Eating too fast can do this. So can trouble in the food pipe, where food slides back up with no heaving.' : 'It could be something in the food, or how much goes down at once.'}${alsoPill}`,
-      settle: fast ? 'Film the next one, or note whether there was heaving and whether the food looked chewed. That tells your vet which of the two it is.' : 'Film the next one, or note whether there was heaving and what came up: food, foam or yellow liquid. That tells your vet a lot.',
-      points: { sign: 'vomit', at: 'any', way: 'comes_first' }, facts: { ...facts, loggedAfter: after },
+      maybe: changed ? lately : `${fast ? 'Eating too fast can do this. So can trouble in the food pipe, where food slides back up with no heaving.' : 'It could be something in the food, or how much goes down at once.'}${alsoPill}`,
+      settle: changed ? ask : fast ? 'Film the next one, or note whether there was heaving and whether the food looked chewed. That tells your vet which of the two it is.' : 'Film the next one, or note whether there was heaving and what came up: food, foam or yellow liquid. That tells your vet a lot.',
+      points: { sign: 'vomit', at: 'any', way: 'comes_first' }, facts: { ...facts, loggedAfter: after, changed: changed ? 1 : 0 },
     }]
   }
   const { bet, count, on, exact, share } = top
   const part = 0.5 / (exact ? foods.size : forms.size)
   const contrast = bet.plays ? part * worth(bet.stake) : 0
-  const settled = contrast >= 1 && byFood >= C.firmAt && !bowl
+  const settled = contrast >= 1 && byFood >= C.firmAt && !bowl && !changed
   const more = Math.min(12, hitsTo(bet.stake, Math.max(share, 0.05), C.firmAt, part))
   const mine = (s: Sitting): boolean => (exact ? s.foods.has(bet.key) : s.forms.has(bet.key as Form))
   // Pace of the vomits this food explains, over the last eight weeks it was on the menu.
@@ -501,7 +512,7 @@ export function rightAfter(k: Known, held: ReadonlySet<string> = new Set()): Clu
   const near = Math.min(0.9, w.allowed / Math.max(1, timed))
   const stray = weeks < Infinity ? (rest / (1 - near)) * near * (weeks / Math.max(1, Math.min(C.longDays * DAY, k.now - k.sittings[0].start) / (7 * DAY))) : 0
   const hold = holdFood(k)
-  const fair = weeks <= C.testWeeks[1] && !withPill && likely && atLeast(2, stray) <= C.testClears
+  const fair = weeks <= C.testWeeks[1] && !withPill && likely && !changed && atLeast(2, stray) <= C.testClears
   const test = fair && !hold ? `Ask your vet about ${weeks} weeks without ${bet.name}, what to feed instead, and weighing ${them_}. Change nothing else. Count only vomits you see within ${within_} of a meal: expect about ${C.testExpects} if it isn't the food. None points at the food, one is no answer, more points elsewhere. If ${she} ${she === 'they' ? 'eat' : 'eats'} less, call that day.` : undefined
   // A brand's dry food that is nearly all the dry food she gets can't be told apart from dry food of any kind.
   const kin = exact ? (['dry', 'wet', 'treat'] as Form[]).find((f) => eaten.length > 0 && eaten.every((s) => s.forms.has(f))) : undefined
@@ -513,16 +524,16 @@ export function rightAfter(k: Known, held: ReadonlySet<string> = new Set()): Clu
   const how = fast ? `how fast ${name} eats it` : `how much of it ${name} eats at once`
   const began = k.sittings.find(mine)?.start ?? 0
   return [{
-    key, kind: 'right_after', title: likely ? `Sick soon after ${bet.name}` : `Sick soon after eating, mostly ${bet.name} so far`, strength: settled ? 'firm' : 'early', trail: scoreOf((x) => mine(x.sit), began),
+    key, kind: 'right_after', title: changed ? `Sick soon after ${likely ? bet.name : 'eating'}, and at other times now` : likely ? `Sick soon after ${bet.name}` : `Sick soon after eating, mostly ${bet.name} so far`, strength: settled ? 'firm' : 'early', trail: scoreOf((x) => mine(x.sit), began),
     says: `${lead}${loggedFirst} ${cap(what)}.${bowlLine}`,
-    maybe: settled
+    maybe: changed ? lately : settled
       ? (hourly ? `At that hour it is nearly always ${bet.name}, so it could be the hour and not the food.` : `It could be ${how}, or one thing in it, and not ${bet.name} as such.`) + only + alsoPill
       : `${share >= 0.3 ? `${cap(inTen(share))} of ${her} meals ${exact ? 'include it' : `are ${bet.name}`} anyway, so it could be ${fast ? 'eating fast' : 'eating at all'} and not the food.` : `It could be ${how}, or the hour it is given.`}${only}${alsoPill}`,
-    settle: settled ? `It is ${bet.name} more than its share of ${her} meals, and it has kept coming true. Show this to your vet.`
+    settle: changed ? ask : settled ? `It is ${bet.name} more than its share of ${her} meals, and it has kept coming true. Show this to your vet.`
       : `Log each meal as you put it down, before anything happens. ${cap(n(more, 'more time'))} like this would make ${bet.name} stand out${hourly ? ', though it could still be the hour' : ''}. ${after > 0 ? `${after} so far had the food logged afterwards, which can't show that. ` : ''}If they start to follow other food, we will say so.`,
     ...(test ? { test } : fair && hold ? { notNow: hold } : {}),
     points: { sign: 'vomit', at: exact ? `food:${bet.key}` : `form:${bet.key}`, way: 'comes_first' },
-    facts: { ...facts, count, on, hits: bet.hits, plays: bet.plays, share: round(share), contrast: round(contrast), loggedAfter: after, toFirm: more, hourTied: bet.hourTied, stray: round(stray), testWeeks: weeks === Infinity ? -1 : weeks },
+    facts: { ...facts, count, on, hits: bet.hits, plays: bet.plays, share: round(share), contrast: round(contrast), loggedAfter: after, toFirm: more, hourTied: bet.hourTied, stray: round(stray), testWeeks: weeks === Infinity ? -1 : weeks, changed: changed ? 1 : 0 },
   }]
 }
 
@@ -546,11 +557,18 @@ export function weightDown(k: Known): { last: ClueWeight; top: ClueWeight; befor
 /** One weight is about 2.2 times the other: a number typed in under the wrong unit looks just like this. */
 export const unitSlip = (a: number, b: number): boolean => Math.abs(Math.max(a, b) / Math.min(a, b) / 2.20462 - 1) <= 0.1
 
-/** In the last two weeks a meal was turned down, or at least half of those rated were not mostly eaten. */
-function leavingFood(k: Known): boolean {
+/** The meals rated in the last two weeks, and how many of those were not mostly eaten. */
+function ratedLately(k: Known): { rated: number; left: number; refused: number } {
   const rated = k.feeds.filter((f) => f.form !== 'treat' && f.rating !== null && k.today - k.day(f.at) < C.eatingWarningDays)
   const left = rated.filter((f) => f.rating === 'refused' || f.rating === 'picked' || f.rating === 'some').length
-  return rated.some((f) => f.rating === 'refused') || (rated.length > 0 && left >= C.most * rated.length)
+  return { rated: rated.length, left, refused: rated.filter((f) => f.rating === 'refused').length }
+}
+
+/** In the last two weeks a meal was turned down, or at least half of those rated were not mostly eaten. Any hint is
+ *  enough here, because all it does is hold something back. Saying it to an owner takes more: see `isItWorking`. */
+function leavingFood(k: Known): boolean {
+  const { rated, left, refused } = ratedLately(k)
+  return refused > 0 || (rated > 0 && left >= C.most * rated)
 }
 
 /**
@@ -814,9 +832,9 @@ function lookDay(runs: Run[], today: number): { day: number; next: number | null
 
 interface Line { sign: string; way: 'more' | 'fewer' | 'same' | 'cannot_tell'; on: number; onDays: number; off: number; offDays: number; ratio: number; slide: number; sideEffect?: boolean; why?: Why }
 /** What stops a gap from being the medicine's doing. Each has its own words. */
-type Why = { is: 'came_first' | 'logged_more' | 'logged_less' | 'eased_first' | 'stayed_low' | 'no_better' } | { is: 'together'; with: string[] } | { is: 'picking_up'; was: 'fewer' | 'same'; since: number; days: number }
+type Why = { is: 'came_first' | 'logged_more' | 'logged_less' | 'eased_first' | 'stayed_low' | 'no_better' | 'more_so_far' } | { is: 'together'; with: string[] } | { is: 'picking_up'; was: 'fewer' | 'same'; since: number; days: number }
 /** There is more of it now, whatever the reason. An owner reads this before any good news about another sign. */
-const isUp = (l: Line): boolean => l.way === 'more' || l.why?.is === 'came_first' || l.why?.is === 'logged_more' || l.why?.is === 'picking_up'
+const isUp = (l: Line): boolean => l.way === 'more' || l.why?.is === 'came_first' || l.why?.is === 'logged_more' || l.why?.is === 'picking_up' || l.why?.is === 'more_so_far'
 /** Good news in the numbers, whoever gets the credit for it. */
 const isLess = (l: Line): boolean => l.way === 'fewer' || l.why?.is === 'logged_less' || l.why?.is === 'together' || l.why?.is === 'eased_first' || l.why?.is === 'stayed_low'
 
@@ -834,7 +852,11 @@ export function isItWorking(k: Known): Clue[] {
   // A bowl turned down or picked at is not a meal that could have come back up.
   const mealsOn = new Map<number, number>()
   for (const f of k.feeds) if (f.form !== 'treat' && f.rating !== 'refused' && f.rating !== 'picked') mealsOn.set(k.day(f.at), (mealsOn.get(k.day(f.at)) ?? 0) + 1)
-  const leaving = leavingFood(k)
+  // "Is leaving food" is a claim, and a loud one, so it takes the number of rated meals the live warning needs. On
+  // fewer than that the card keeps its headline and says what was left, and out of how many.
+  const eats = ratedLately(k)
+  const leaving = eats.rated >= C.eatingWarningNeeds && eats.left >= C.most * eats.rated
+  const leftSome = !leaving && leavingFood(k)
   const { name } = k.rec.pet
   const { she } = pron(k)
   for (const [drug, label] of drugs) {
@@ -898,7 +920,7 @@ export function isItWorking(k: Known): Clue[] {
         const sideEffect = rate < C.rareBefore && !cameFirst
         const slideByMeal = (): { fewer: number; more: number } => (fed(1) > 0 && fed(0) > 0 ? slideShare(mark, count, meals) : s)
         const maybe = (why: Why): Read => ({ ...base, way: 'cannot_tell', why, slide: Math.min(s.fewer, s.more) })
-        if (base.on >= 4 && ratio >= 2 && s.more <= (sideEffect ? C.sideEffectAt : slideAt)) {
+        if (base.on >= 4 && ratio >= C.twice && s.more <= (sideEffect ? C.sideEffectAt : slideAt)) {
           if (cameFirst) return maybe({ is: 'came_first' })
           return byMeal >= 2 && slideByMeal().more <= (sideEffect ? C.sideEffectAt : slideAt) ? { ...base, way: 'more', slide: s.more, sideEffect } : maybe({ is: 'logged_more' })
         }
@@ -916,7 +938,7 @@ export function isItWorking(k: Known): Clue[] {
           return { ...base, way: 'fewer', slide: s.fewer }
         }
         // More of it than off the medicine, and at least three: "no change", and "can be luck", would both be too kind.
-        if (base.on >= C.spellBouts && (ratio > C.sameBand[1] || (ratio >= 1 && byMeal > C.sameBand[1]))) return { ...base, way: 'cannot_tell', why: { is: cameFirst ? 'came_first' : 'no_better' }, slide: Math.min(s.fewer, s.more) }
+        if (base.on >= C.spellBouts && (ratio > C.sameBand[1] || (ratio >= 1 && byMeal > C.sameBand[1]))) return { ...base, way: 'cannot_tell', why: { is: cameFirst ? 'came_first' : sideEffect && ratio >= C.twice ? 'more_so_far' : 'no_better' }, slide: Math.min(s.fewer, s.more) }
         if (onDays >= C.sameDays && ratio >= C.sameBand[0] && ratio <= C.sameBand[1] && byMeal >= C.sameBand[0] && atLeast(base.on, expected / 2) <= C.sameAt) return { ...base, way: 'same', slide: Math.min(s.fewer, s.more) }
         return { ...base, way: 'cannot_tell', slide: expected >= C.expectAtLeast ? Math.min(s.fewer, s.more) : -1 }
       }
@@ -995,6 +1017,7 @@ export function isItWorking(k: Known): Clue[] {
           case 'came_first': return { title: `More ${w.is} around ${label}`, maybe: `The ${w.is} was already up in the days before the first dose, so it may be why ${label} was given.`, settle: `Ask your vet if ${label} is doing what it should. Ask before you stop or change it. If it gets worse, call now.` }
           case 'logged_more': return { title: `More ${w.is} on ${label}, or more logging?`, maybe: `You log more meals now than you did before ${label}, so some earlier ${w.many} may have been missed.`, settle: `Ask your vet about this, and say that you log more now. Ask before you stop or change ${label}. If it gets worse, call now.` }
           case 'no_better': return notEased(label, w.is, forSign !== null)
+          case 'more_so_far': return moreSoFar(label, w.is, forSign !== null)
           case 'logged_less': return { title: `Fewer ${w.many} on ${label}, and fewer meals too`, maybe: 'Some may not have been logged, or less food is going in. Either would make this number drop.', settle: `If ${she} ${she === 'they' ? 'are' : 'is'} leaving food, call your vet now. If you have been logging less, log every meal and every quiet day for two weeks.` }
           case 'together': return { title: `Less ${w.is}, but more than one thing changed`, maybe: `${listOf(y.with.slice(0, 2))} came in for the same days as ${label}, so we can't tell which one did it.`, settle: 'Ask your vet which one to change next, and change only that one. Then what happens points at one thing.' }
           case 'picking_up': return { title: y.was === 'fewer' ? `It was less on ${label}, but the ${w.is} is picking up` : `More ${w.is} lately on ${label}`, maybe: `${cap(n(y.since, w.one, w.many))} in the last ${n(y.days, 'day')}. It could be a bug, or ${label} may not be holding it.`, settle: tell }
@@ -1007,7 +1030,7 @@ export function isItWorking(k: Known): Clue[] {
       const hungry = leaving && isLess(lead)
       const words: { title: string; maybe: string | null; settle: string } = hungry ? {
         title: `Fewer ${w.many} on ${label}, but ${name} is leaving food`,
-        maybe: 'Less food going in can mean less coming back up. That is not the same as getting better.',
+        maybe: lead.sign === 'vomit' || lead.sign === 'diarrhea' ? `Less food going in can mean less ${lead.sign === 'vomit' ? 'coming back up' : 'to come out'}. That is not the same as getting better.` : `${eats.left} of the ${eats.rated} meals you rated in two weeks were left or barely touched. That matters whatever the ${w.is} does.`,
         settle: `Tell your vet about the food now, and don't wait for more logs. Ask before you stop or change ${label}.${k.rec.pet.species === 'cat' ? ' For a cat, one day without food is enough to call.' : ''}`,
       }
         : lead.way === 'fewer' ? { title: `Less ${w.is} on ${label}`, maybe: 'Bad patches also end on their own. We left out the two weeks before the first dose for that reason.', settle: afterwards }
@@ -1018,12 +1041,13 @@ export function isItWorking(k: Known): Clue[] {
         }
         : lead.way === 'same' ? { title: `No change in ${w.is} on ${label} yet`, maybe: null, settle: 'Ask your vet what should have changed by now. Keep giving it until you have asked.' }
         : why(lead.why)
+      const crumbs = leftSome && isLess(lead) ? `${name} left food at ${eats.left} of the ${n(eats.rated, 'meal')} you rated in two weeks. If that goes on, call your vet, whatever the ${w.is} does.` : null
       const unsure = lead.way === 'cannot_tell' && !lead.why
       const said = forSign !== null || hungry || lead.why || (lead.way !== 'cannot_tell' && lead.way !== 'same')
       out.push({
         key, kind: 'is_it_working', strength: firm && !hungry ? 'firm' : 'early', trail: [], title: words.title,
         says: `${cap(lines.slice(0, 2).map(pair).join('. '))}.${cameBack}${foldNote(k, lead.sign, runs[0].at - 90 * DAY)}`,
-        maybe: lead.way === 'more' || lead.why || hungry ? words.maybe : fair[0] ?? words.maybe,
+        maybe: crumbs ?? (lead.way === 'more' || lead.why || hungry ? words.maybe : fair[0] ?? words.maybe),
         settle: said ? words.settle
           : `Tell us what ${label} is for, and we will watch that sign first. ${lead.way === 'same' ? 'Keep giving it until you have asked your vet what should have changed by now.' : 'Then log every meal and every quiet day through the course, and for three weeks after it.'}`,
         // "Log, and we'll see" is a reason to wait. Under a card that sends her to the vet, this clue has other words.
@@ -1037,14 +1061,15 @@ export function isItWorking(k: Known): Clue[] {
       if (given < 2 && !k.courses.some((c) => c.drug === drug && (c.to === null || c.to > k.now))) continue
       const counted = (sign: string, soFar: number, usual: number): string => `Day ${dayOn}. ${soFar === 0 ? `No ${signWord(sign).is}` : cap(n(soFar, signWord(sign).one, signWord(sign).many))} logged so far. At ${name}'s usual pace it would be ${usually(usual)}`
       if (still) {
-        const not = notEased(label, signWord(still.sign).is, forSign !== null)
+        const many = !still.before && still.usual < C.rareBefore * dayOn && still.soFar >= C.twice * still.usual
+        const not = (many ? moreSoFar : notEased)(label, signWord(still.sign).is, forSign !== null)
         out.push({
           key, kind: 'is_it_working', title: not.title, strength: 'early', trail: [],
           says: `${counted(still.sign, still.soFar, still.usual)}.${foldNote(k, still.sign, latest.at)}`,
           maybe: still.before ? `The ${signWord(still.sign).is} was already up in the days before the first dose, so it may be why ${label} was given.` : not.maybe,
           settle: not.settle,
           points: { sign: still.sign, at: `drug:${drug}`, way: 'cannot_tell' },
-          facts: { dayOn, soFar: still.soFar, usual: round(still.usual), worse: 0, why: 'no_better', fair: fair.length },
+          facts: { dayOn, soFar: still.soFar, usual: round(still.usual), worse: 0, why: many ? 'more_so_far' : 'no_better', fair: fair.length },
         })
       } else if (wait) {
         const { is } = signWord(wait.sign)
@@ -1069,6 +1094,16 @@ const notEased = (label: string, is: string, known: boolean): { title: string; m
   title: known ? `${cap(is)} hasn't eased on ${label} so far` : `${cap(label)}: no less ${is} so far`,
   maybe: known ? 'It may need longer, or it may not be the right thing for this.' : `We don't know what ${label} is for, so this may not be what it should change.`,
   settle: `Tell your vet ${known ? 'it' : `the ${is}`} has not eased. Ask before you stop or change ${label}. If it gets worse, call now.${known ? '' : ` Then tell us what ${label} is for.`}`,
+})
+
+/** A sign she hardly had before the medicine, twice as often on it or more, and too few of them to be sure. The headline
+ *  says so. (One she often had, and may have been given it for, "has not eased".) The ask stays the one for a
+ *  medicine that isn't helping, not "now": a pill given on her bad days looks just like this, and an alarm that goes off
+ *  for half of those stops being read. "Now" is kept for the counts luck can't explain. */
+const moreSoFar = (label: string, is: string, known: boolean): { title: string; maybe: string; settle: string } => ({
+  title: `More ${is} on ${label} so far`,
+  maybe: `A few like this can be chance or a bug${known ? `, or ${label} may not be holding it` : `, or the illness ${label} was given for`}.`,
+  settle: `Tell your vet it has gone up on ${label}. Ask before you stop or change it. If it gets worse, call now.${known ? '' : ` Then tell us what ${label} is for, so we watch the right thing.`}`,
 })
 
 /** Was this sign already up in the three days (to the hour) before a run's first dose? For a sign she rarely has, any at
@@ -1248,6 +1283,10 @@ export function whatWasNew(k: Known): Clue[] {
     const all = newThings(k).filter((t) => t.at < from && !(t.level === 'drug' && followed(k, type, t.at)) && (!t.local || type === 'itch' || type === 'skin_reaction')) // plain food or a pill given because she was sick is not what made her sick
     const days = beganOn - k.day(k.feeds[0]?.at ?? k.now) - C.newAfterDays
     if (days < C.newAfterDays) continue
+    // Her usual is the higher of two paces: the two months before, and the last two weeks. Itch that has been building
+    // since the pollen came has a worst three days in it somewhere, and whatever was new that week did not start it.
+    const fortnight = k.bouts(type).filter((b) => b.at < from && b.at >= from - C.runUpDays * DAY).length
+    if (atLeast(spell.bouts.length, (fortnight / C.runUpDays) * (C.spellHours / 24)) >= C.rare) continue
     let best: { thing: NewThing; lucky: number } | null = null
     const levels = new Set(all.map((t) => t.level))
     for (const level of levels) {

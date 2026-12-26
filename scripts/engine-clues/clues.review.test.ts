@@ -217,3 +217,56 @@ describe('the proof that no warning changed', () => {
     for (const file of ['clues.ts', 'clueTier.ts', 'tellTheVet.ts', 'proveNoWarningChanged.deno.ts']) expect(names).not.toContain(file)
   })
 })
+
+describe('what the blind pets caught', () => {
+  const plate = (left: number[], from: number, to: number) => (d: number, h: number): Rating | null => (h === 7 && d >= from && d <= to ? (left.includes(d) ? 'some' : 'all') : null)
+  // Itch most days for five weeks, then a tablet, then next to none.
+  const itchy = (rating: (d: number, h: number) => Rating | null): ClueRecord => log({
+    pet: { name: 'Poppy', species: 'dog', sex: 'female' },
+    signs: [...Array.from({ length: 24 }, (_, i) => sign('itch', at(2 + Math.floor(i * 1.5), 20))), sign('itch', at(45, 20))],
+    feeds: three(75, rating), doses: pills('Tablet', 40, 36), courses: [course('Tablet', 40, 'itch')],
+  })
+  test('one plate left out of two rated is not "leaving food"', () => {
+    const c = isWorking(itchy((d, h) => (h === 7 && d === 70 ? 'some' : h === 7 && d === 72 ? 'all' : null)), 74)
+    expect(c?.title).toBe('Less itching on Tablet')
+    expect(c?.maybe).toBe('Poppy left food at 1 of the 2 meals you rated in two weeks. If that goes on, call your vet, whatever the itching does.')
+  })
+  test('four left out of six is, and an itch does not come back up', () => {
+    const c = isWorking(itchy(plate([68, 70, 72, 73], 68, 73)), 74)
+    expect(c?.title).toBe('Fewer itchy spells on Tablet, but Poppy is leaving food')
+    expect(c?.maybe).toMatch(/^4 of the 6 meals you rated in two weeks were left or barely touched/)
+    expect(c?.maybe).not.toMatch(/coming back up/)
+  })
+  test.each([null, 'cough'])('three on a medicine and none before it is never "no less" (given for: %s)', (forSign) => {
+    const type = forSign ?? 'vomit'
+    const rec = log({ signs: [sign('sneeze', at(5, 9)), sign('sneeze', at(9, 9)), sign('sneeze', at(14, 9)), ...[52, 57, 63].map((d) => sign(type, at(d, 15)))], feeds: three(80), doses: pills('Tablet', 45, 30), courses: [course('Tablet', 45, forSign)] })
+    const said = Array.from({ length: 28 }, (_, i) => isWorking(rec, 47 + i)?.title ?? '')
+    expect(said.filter((x) => /no less|hasn't eased|No change/i.test(x))).toEqual([])
+    expect(said.some((x) => /^More (vomiting|coughing)/.test(x))).toBe(true)
+  })
+  test('an old habit says so when the new ones do not fit it, and stops being a food test', () => {
+    // Up within minutes of dry food once a week for ten weeks; then foam in the small hours as well.
+    const habit = Array.from({ length: 12 }, (_, i) => sign('vomit', at(8 + i * 7, 7.2), { typed: at(8 + i * 7, 7.4) }))
+    const foam = [80, 83, 86, 89, 91].map((d) => sign('vomit', at(d, 3)))
+    const before = readClues(knownAt(log({ signs: habit, feeds: three(95) }), evening(78))).find((c) => c.kind === 'right_after')
+    expect(before?.title).toBe('Sick soon after dry food')
+    const k = knownAt(log({ signs: [...habit, ...foam], feeds: three(95), booked: [{ at: at(96, 10), typed: at(85, 9) }] }), evening(92))
+    const shown = readClues(k, new Set(['right_after']))
+    const c = shown.find((x) => x.kind === 'right_after')
+    expect(c?.title).toBe('Sick soon after dry food, and at other times now')
+    expect(c?.maybe).toBe("Of the 7 vomits in the last three weeks, 2 came soon after eating and 5 did not. This clue doesn't explain those.")
+    expect(c?.settle).toMatch(/^Tell your vet it has changed/)
+    expect([c?.strength, c?.test, c?.notNow]).toEqual(['early', undefined, undefined])
+    expect(vetList(k, shown.filter((x) => x.kind !== 'new_kind'), false)?.lines.join(' ')).toMatch(/Of the 7 vomits in the last three weeks, 2 came soon after eating and 5 did not/)
+    expect(shown.some((x) => x.title === 'A different kind of vomiting')).toBe(true) // every meal is on this log, so the stricter clue sees it too
+  })
+  test('an itch that was already building is not pinned on the food that was new that week', () => {
+    const slow = [30, 38, 46, 50, 53, 55, 57, 59].map((d) => sign('itch', at(d, 20)))
+    const run = [62, 62.4, 63, 63.4].map((d) => sign('itch', at(Math.floor(d), d % 1 ? 21 : 9)))
+    const NEW: Food = ['new', 'Salmon kibble', 'dry', 'salmon']
+    const feeds = [...three(61), ...meals(62, 70, [[7, () => NEW], [13, () => WET], [19, () => WET]])]
+    const newOnes = (signs: ClueSign[]): Clue[] => readClues(knownAt(log({ signs, feeds }), evening(64))).filter((c) => c.kind === 'what_was_new')
+    expect(newOnes(run).length).toBe(1) // out of nowhere, and the new food is worth naming
+    expect(newOnes([...slow, ...run])).toEqual([])
+  })
+})
