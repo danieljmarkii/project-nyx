@@ -1,0 +1,25 @@
+The live time of day card on random hours (clockByLuck.deno.ts)
+
+Seen between 7 am and 11 pm
+   5 vomits: up   0.0%
+   6 vomits: up   4.3%
+   7 vomits: up  10.8%
+   8 vomits: up  23.0%
+   9 vomits: up   9.1%
+  10 vomits: up  17.4%
+  11 vomits: up   6.7%
+  12 vomits: up   3.0%
+  13 vomits: up   5.4%
+  14 vomits: up   2.4%
+Seen at any hour
+   5 vomits: up   0.0%
+   6 vomits: up   1.1%
+   7 vomits: up   3.3%
+   8 vomits: up   7.2%
+   9 vomits: up   2.0%
+  10 vomits: up   4.7%
+  11 vomits: up   1.4%
+  12 vomits: up   0.3%
+  13 vomits: up   0.7%
+  14 vomits: up   0.2%
+Read again after each new one, 7 am to 11 pm, ever up by the: 6th 4.2%, 7th 11.4%, 8th 22.8%, 9th 22.8%, 10th 27.0%, 12th 27.0%

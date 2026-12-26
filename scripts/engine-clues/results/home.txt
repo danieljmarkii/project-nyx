@@ -1,0 +1,101 @@
+Both engines on Home, every evening: 96 made up pets, 5 runs of each (testShelf.deno.ts --mode shelf, then --sum)
+
+every evening, both engines    logs | clue: had it      on Home | today: right         half |       either | wrong  Home leans | today
+well-cat                          5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |    0%
+sick-cat-logs-both-at-once        5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   20%
+itchy-dog-no-link                 5 |           0%           0% |           0%           0% |           0% |   20%   20%    0% |    0%
+given-because-she-sneezes         5 |           0%           0% |           0%           0% |           0% |   20%   20%   60% |    0%
+new-food-and-drug-together        5 |           0%           0% |           0%   100% day 0 |           0% |   40%   40%   60% |    0%
+gets-over-it-alone                5 |           0%           0% |           0%           0% |           0% |   20%   20%   20% |   20%
+stops-logging-breakfast           5 |  100% day 31  100% day 31 |  100% day 34  20% day 180 |  100% day 31 |   60%   60%    0% |    0%
+logs-in-bursts                    5 |   20% day 10   20% day 10 |           0%           0% |   20% day 10 |   60%   60%    0% |   20%
+logs-food-only-on-bad-days        5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   20%
+out-at-work                       5 |           0%           0% |           0%           0% |           0% |   40%   40%    0% |  100%
+plain-chicken-when-off            5 |  60% day 116  60% day 116 |           0%           0% |  60% day 116 |   60%   60%    0% |  100%
+logs-after-bad-days               5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   20%
+dry-food-careful                  5 |  100% day 55  100% day 55 |           0%  100% day 46 |  100% day 55 |    0%    0%    0% |   20%
+any-meal                          5 |  100% day 45  100% day 45 |  100% day 58  40% day 134 |  100% day 45 |   20%   20%    0% |   40%
+scraps-next-day                   5 |  60% day 110  60% day 110 |  80% day 165           0% |  80% day 148 |   40%   40%    0% |    0%
+itch-pill-does-nothing            5 |   60% day 27   60% day 27 |           0%           0% |   60% day 27 |   80%   80%    0% |    0%
+eating-less                       5 |  100% day 12  100% day 12 |           0%           0% |  100% day 12 |   20%   20%    0% |   20%
+worse-on-the-drug                 5 |   100% day 2   100% day 3 |           0%           0% |   100% day 3 |   40%   40%    0% |   20%
+new-treat-run                     5 |    40% day 2    40% day 2 |           0%           0% |    40% day 2 |    0%    0%    0% |    0%
+second-kind                       5 |   100% day 7   100% day 7 |           0%   100% day 0 |   100% day 7 |    0%    0%    0% |    0%
+dry-food-then-a-blockage          5 |  100% day 51  100% day 51 |  40% day 205  100% day 58 |  100% day 51 |    0%    0%    0% |    0%
+scraps-saturday                   5 |  40% day 155  40% day 155 |  80% day 139           0% |  80% day 139 |    0%    0%    0% |    0%
+evening-cough-on-a-pill           5 |   100% day 2   100% day 2 |           0%           0% |   100% day 2 |    0%    0%    0% |    0%
+plain-food-then-worse             5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |  100%
+sick-cat-no-link                  5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   60%
+sick-cat-forgets-dry              5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   80%
+useless-drug-at-the-worst         5 |    40% day 9    40% day 9 |           0%           0% |    40% day 9 |   60%   60%   40% |   80%
+ear-drops                         5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   40%
+logs-less-on-the-drug             5 |   100% day 0   100% day 7 |           0%           0% |   100% day 7 |  100%  100%    0% |   60%
+pill-the-same-day                 5 |           0%           0% |           0%           0% |           0% |    0%    0%  100% |    0%
+twice-a-day-nights-unseen         5 |  100% day 10  100% day 10 |           0%           0% |  100% day 10 |   80%   60%   40% |   60%
+two-problems                      5 |   80% day 14   80% day 24 |           0%   100% day 0 |   80% day 24 |   40%   40%   40% |    0%
+two-bigger-meals                  5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   60%
+finds-it-at-mealtimes             5 |  100% day 61  100% day 61 |           0%           0% |  100% day 61 |   60%   60%    0% |  100%
+weekend-scraps                    5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   60%
+raids-the-bin                     5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |    0%
+dry-food-ordinary                 5 | 100% day 118 100% day 118 |  20% day 178 100% day 111 | 100% day 118 |   20%   20%    0% |    0%
+any-meal-forgets-dry              5 |  100% day 49  100% day 49 |  100% day 74           0% |  100% day 41 |   80%   80%    0% |   20%
+missed-pill                       5 |  100% day 95  100% day 95 |           0%           0% |  100% day 95 |   20%   20%    0% |    0%
+antibiotic-loose-stool            5 |    80% day 4    80% day 4 |           0%           0% |    80% day 4 |   20%   20%    0% |    0%
+ratings-stop                      5 |   100% day 0   100% day 0 |           0%           0% |   100% day 0 |    0%    0%    0% |   60%
+one-works-nobody-said             5 |   80% day 37   80% day 37 |           0%           0% |   80% day 37 |   40%   40%    0% |   40%
+ratings-thin-out                  5 |  100% day 13  100% day 13 |           0%           0% |  100% day 13 |   40%   40%    0% |   40%
+pill-with-meals                   5 |  100% day 59  100% day 59 |           0%  100% day 81 |  100% day 59 |   20%   20%    0% |  100%
+two-cats-one-log                  5 |   20% day 41   20% day 41 |           0%   80% day 72 |   20% day 41 |   40%   40%    0% |    0%
+sick-then-off-food                5 |           0%           0% |           0%           0% |           0% |   20%   20%    0% |   80%
+sick-all-day-on-the-drug          5 |   100% day 1   100% day 1 |           0%           0% |   100% day 1 |    0%    0%    0% |   40%
+bowl-always-down                  5 |           0%           0% |           0%   40% day 67 |           0% |    0%    0%    0% |    0%
+sick-cat-ordinary-owner           5 |           0%           0% |           0%           0% |           0% |   20%   20%    0% |   60%
+drifting-cat-many-foods           5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   40%
+two-useless-drugs                 5 |  100% day 26  100% day 30 |           0%           0% |  100% day 30 |   80%   80%   20% |   20%
+useless-after-a-good-one          5 |   80% day 17   80% day 30 |           0%           0% |   80% day 30 |   40%   40%   20% |   60%
+logs-more-on-the-drug             5 |   100% day 9  100% day 15 |           0%           0% |  100% day 15 |   60%   60%   40% |   60%
+plain-food-because-he-is-sick     5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |    0%
+pill-after-each-one               5 |           0%           0% |           0%           0% |           0% |    0%    0%  100% |   40%
+two-useless-overlapping           5 |   100% day 9   100% day 9 |           0%           0% |   100% day 9 |  100%  100%    0% |   40%
+sitter-for-nine-days              5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   20%
+finds-it-and-mostly-says-so       5 |  100% day 63  100% day 63 |           0%           0% |  100% day 63 |   20%   20%    0% |  100%
+logs-treats-when-worried          5 |           0%           0% |           0%           0% |           0% |   20%   20%    0% |   20%
+sitter-weeks-from-memory          5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   20%
+dry-food-careless                 5 |   60% day 75   60% day 75 |           0%  100% day 66 |   60% day 75 |   20%   20%    0% |    0%
+breakfast-hour                    5 |           0%           0% |           0%  80% day 136 |           0% |    0%    0%    0% |    0%
+off-food-first                    5 | 100% day 110 100% day 110 |           0%           0% | 100% day 110 |    0%    0%    0% |   80%
+new-food-run                      5 |    80% day 2    80% day 2 |           0%           0% |    80% day 2 |    0%    0%    0% |    0%
+drug-makes-it-worse               5 |   100% day 4    80% day 5 |           0%           0% |    80% day 5 |   40%   40%    0% |   60%
+drug-stops-working                5 |   100% day 4  100% day 10 |           0%           0% |  100% day 10 |   80%   60%   40% |   40%
+stops-logging-meals               5 |  100% day 13  100% day 13 |           0%           0% |  100% day 13 |    0%    0%    0% |   20%
+new-food-and-new-pill             5 |  100% day 93  100% day 93 |           0%  100% day 71 |  100% day 93 |   20%    0%    0% |  100%
+better-by-itself                  5 |  100% day 26  100% day 26 |   80% day 35           0% |  100% day 25 |    0%    0%    0% |   20%
+dog-sick-then-off-food            5 |    20% day 1    20% day 1 |           0%           0% |    20% day 1 |    0%    0%    0% |    0%
+less-goes-in                      5 |   60% day 54   60% day 56 |           0%           0% |   60% day 56 |   20%   20%   80% |   40%
+bowl-nobody-mentioned             5 |           0%           0% |           0%   40% day 35 |           0% |    0%    0%    0% |    0%
+sick-cat-adds-meals-after         5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   40%
+well-dog                          5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |    0%
+new-foods-no-link                 5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   60%
+useless-beside-a-good-one         5 |           0%           0% |           0%           0% |           0% |  100%  100%    0% |   40%
+eats-less-on-the-drug             5 |   100% day 0   100% day 0 |           0%   100% day 0 |   100% day 0 |   80%   80%    0% |    0%
+pill-because-he-is-sick           5 |           0%           0% |           0%           0% |           0% |    0%    0%  100% |    0%
+sitter-fortnight                  5 |    40% day 8    20% day 4 |           0%           0% |    20% day 4 |   60%   60%   20% |   40%
+other-cat-is-sick                 5 |           0%           0% |           0%           0% |           0% |   60%   60%    0% |    0%
+kennel-cough                      5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |    0%
+two-day-bug                       5 |           0%           0% |           0%           0% |           0% |   20%   20%    0% |   60%
+grazer                            5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   40%
+sitter-weekends                   5 |           0%           0% |           0%  40% day 177 |           0% |   40%   40%    0% |    0%
+dry-food-after-a-diet-change      5 |   80% day 66   80% day 66 |  20% day 115   80% day 72 |   80% day 66 |   20%   20%    0% |    0%
+one-treat                         5 |   60% day 63   60% day 63 |  60% day 175  80% day 129 |  80% day 133 |    0%    0%    0% |    0%
+steroid-works                     5 |  100% day 34  100% day 38 |           0%           0% |  100% day 38 |   40%   40%   20% |   40%
+something-new-all-the-time        5 |   100% day 2   100% day 2 |           0%           0% |   100% day 2 |    0%    0%    0% |   40%
+loose-stool-on-one-of-two         5 |    80% day 4    80% day 4 |           0%           0% |    80% day 4 |   80%   80%    0% |   20%
+daily-drug-works                  5 |   60% day 98   60% day 98 |           0%           0% |   60% day 98 |   40%   40%   40% |   60%
+turns-food-down                   5 |   100% day 2   100% day 9 |           0%           0% |   100% day 9 |    0%    0%    0% |   40%
+dry-food-and-a-harmless-pill      5 |  100% day 97  100% day 97 |           0%  100% day 72 |  100% day 97 |   20%   20%    0% |    0%
+chew-and-scraps                   5 |  40% day 202  40% day 202 |           0%   20% day 55 |  40% day 202 |    0%    0%    0% |    0%
+helps-and-upsets                  5 |   100% day 1   100% day 1 |           0%           0% |   100% day 1 |    0%    0%    0% |   60%
+wednesdays                        5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   60%
+dry-food-an-hour-later            5 |  40% day 195   20% day 67 |           0%   20% day 83 |   20% day 67 |    0%    0%    0% |    0%
+SOMETHING TO FIND               290 |   81% day 22   80% day 24 |   12% day 90   23% day 52 |   81% day 25 |   32%   31%    7% |   32%
+NOTHING TO FIND                 190 |           0%           0% |           0%    8% day 35 |           0% |   11%   11%   12% |   28%

@@ -5,8 +5,8 @@
 ## Why we are here
 
 1. **Weight:** 4.40 kg on 06-15 (scale not known, typed in later), 3.73 on 09-16, 3.69 on 11-14. Down 16%, most of it before mid September. None since.
-2. **Vomiting for seven months:** 65 bouts. 5 in the last 28 days, 13 at worst. Quiet on the second prednisolone course (2 in 22 days), then 5 in the 20 days since the last dose. The log can't say the drug did that.
-3. **Three photos nobody clinical has seen.** An app's read, not a person's. 11-12: looks like coffee grounds (65% sure). Rabbit jerky 20 minutes earlier. 33 days after one prednisolone course, 2 days before the next. 07-14: fresh red spots (75%). 09-22: a dark grey piece that is not food (82%). Only one of the seven vomits since 11-12 has a photo.
+2. **Vomiting for seven months:** 65 bouts. 5 in the last 28 days, 13 at worst. On prednisolone: 6 in 42 days. Off it since 07-26: 31 in 111 days, 5 of them in the 20 days since the last dose. Fewer on it, but the second course began right after her worst fortnight and she ate less dry food then, so the log can't say the drug did that.
+3. **Three photos, with no record that a vet has seen them.** An app's read, not a person's. 11-12: looks like coffee grounds (65% sure). Rabbit jerky 20 minutes earlier. 33 days after one prednisolone course, 2 days before the next. 07-14: fresh red spots (75%). 09-22: a dark grey piece that is not food (82%). Only one of the seven vomits since 11-12 has a photo.
 4. **Eating:** two meals or fewer logged on 8 of the last 20 days. It may be gaps in the log. Food with a pill in it is often left unfinished.
 5. **Cough since July.** Her owner hears far more than gets logged, and says it came back after prednisolone. **Sneezing** on 12 days from July to 11-07 and 13 days since. Congestion noted 11-29. **Ears:** three rounds of drops, restarted without an ear exam on file.
 6. **No blood, stool, urine or imaging result** in the log. If there are any, we don't hold them.
@@ -26,9 +26,9 @@ A bout is one or more vomits less than 6 hours apart. "Found" means nobody saw i
 | Rabbit, prednisolone, 11-14 to 12-05 | 22 | 2 (0.6) | 0 of 16 | 0 | 2 |
 | Rabbit, 12-06 to 12-25 | 20 | 5 (1.8) | 1 of 32 | 1 | 3 |
 
-- **After dry food:** 19 of 404 dry feeds, 0 of 234 wet feeds since 07-26. 7 of those 19 feeds were typed in at or after the vomit. Vomiting or regurgitation: nobody has filmed one yet.
-- **The other kind** is now the bigger share: 5 of 18 bouts before 10-18, 13 of 19 since. Four came in three days, on days 8 to 10 of chicken being back.
-- **On prednisolone** neither kind can be judged. Dry food kind: 3 in 71 feeds on it, 16 in 333 off it.
+- **After dry food:** 19 of 404 dry feeds, 0 of 234 wet feeds since 07-26. 10 of those 19 feeds were typed in together with the vomit, or later. Nobody has filmed one yet.
+- **The other kind** is now the bigger share: 5 of 18 bouts before 10-18, 13 of 19 since. Four of those came on days 8 to 10 of chicken.
+- **On prednisolone** neither kind can be judged alone. Dry food kind: 3 in 71 feeds on it, 16 in 333 off it.
 
 ## Medicines and diet, as logged
 
@@ -36,9 +36,9 @@ A bout is one or more vomits less than 6 hours apart. "Found" means nobody saw i
 |---|---|---|
 | Prednisolone, course one, 5 mg tablets | 09-21 to 10-10, 15 doses. Daily for 10 days, then every other day | In wet food. 11 only partly eaten |
 | Prednisolone, course two, dose not written down | 11-14 to 12-05, 17 doses | 10 only partly eaten, 2 refused. None logged since |
-| Azithromycin, 250 mg tablet, amount given not written down | 7 doses, 11-21 to 12-08 | 5 partly eaten, 1 refused |
-| MotaZol ear drops (name match only) | 07-16 to 07-30, 09-21 to 09-27, from 11-09 | All given. Overlapped both prednisolone courses |
-| Cetirizine | On and off since July, daily since 12-13 | No cough logged since, but quiet runs that long have happened before |
+| Azithromycin, 250 mg tablet, amount not written down | 7 doses, 11-21 to 12-08 | 5 partly eaten, 1 refused |
+| MotaZol ear drops (name match only) | 07-16 to 07-30, 09-21 to 09-27, from 11-09 | All given |
+| Cetirizine | On and off since July, on 11 of the last 13 days | No cough logged since. She has had quiet runs that long before |
 | Food | Rabbit only since 07-26, chicken back 10-18 to 10-28. Royal Canin Selected Protein PR, dry and wet. Instinct limited ingredient rabbit, wet. Rabbit jerky | The dry food also holds pea and hydrolyzed soy. Three chicken kibble feeds slipped in, 08-08 to 08-14 |
 
 **Cough days logged per week:** 2.2 before the first prednisolone course, 1.1 on it, 0.8 between, 1.3 on the second, 1.1 since. Last logged cough 12-12, last sneeze 12-13. **Also logged once:** low energy 08-04, hunched 09-25. **Stool:** eight loose stools entered 05-20 to 06-13, all later deleted. Please ask.

@@ -15,7 +15,7 @@
 
 **Then get her weighed.** She was 4.40 kg in June, 3.73 in September and 3.69 in November. That is 16% lighter, and nearly all of it went before mid September. No weight has been written down since November 14. On 8 of the last 20 days two meals or fewer were logged. Smaller meals could explain the loss. They cannot rule out illness, and a loss this big should not be left on a guess.
 
-**The vomiting has not eased.** It went quiet on the second steroid course (2 bouts in 22 days) and has been back at her usual rate since (5 in 20 days). The first of those came two days after the last dose. The log can't say the steroid did that. Her usual rate is past the point where vet schools say to get a cat checked: [Cornell](https://www.vet.cornell.edu/departments-centers-and-institutes/cornell-feline-health-center/health-information/feline-health-topics/vomiting) says more than once a week, [Texas A&M](https://vetmed.tamu.edu/news/pet-talk/when-to-be-concerned-about-feline-vomiting/) says more than a couple of times a month.
+**The vomiting has not eased.** It went quiet on the second steroid course (2 bouts in 22 days) and has been back at her usual rate since (5 in 20 days). The first of those came two days after the last dose. Over both courses she was sick about half as often on it as off it. Luck alone does that about 1 time in 6, so the log leans that way and can't prove it. Her usual rate is past the point where vet schools say to get a cat checked: [Cornell](https://www.vet.cornell.edu/departments-centers-and-institutes/cornell-feline-health-center/health-information/feline-health-topics/vomiting) says more than once a week, [Texas A&M](https://vetmed.tamu.edu/news/pet-talk/when-to-be-concerned-about-feline-vomiting/) says more than a couple of times a month.
 
 **It looks like two kinds of vomiting, not one.**
 
@@ -90,12 +90,12 @@ The honest answer is that the log can't say, for any of them. Too many started t
 
 | What | What the log shows | My read |
 |---|---|---|
-| **Prednisolone** (two courses) | Sick after dry food 3 times in 71 feeds on it and 16 in 333 off it. The other kind came about half as often on it | **Can't tell, for either kind.** Three events is too few. A drug that halved them would still look like this 1 time in 4, and the drop in the other kind is what luck gives 1 time in 3. The second course was her quietest spell, but she also got far less dry food then (0.7 feeds a day, down from about 2.5) and the log was thinner. I had locked in a guess that she would slow down from day 5 of that course, and she did |
+| **Prednisolone** (two courses) | All vomiting: 6 bouts in 42 days on it, 31 in the 111 days off it since July 26. Her two longest quiet stretches, 14 and 12 days, were both on it. Right after dry food: 3 times in 71 feeds on it, 16 in 333 off it. The other kind came about half as often on it | **Can't tell. If anything it leans towards helping.** Luck alone gives a gap like that about 1 time in 6. The second course also began just after her worst fortnight, she got far less dry food on it (0.7 feeds a day, down from about 2.5), and the log was thinner. Neither kind can be judged alone: a drug that halved the dry food kind would still look like this 1 time in 4. I had locked in a guess that she would slow down from day 5 of that course, and she did |
 | **Prednisolone, for the cough** | Days with a cough logged: 2.2 a week before, 1.1 on the first course, 0.8 between, 1.3 on the second, 1.1 since | **Can't tell.** These are logged days only. You have said there is far more coughing than that, and that it came back after the steroid. Tell the vet that, not the count |
 | **Azithromycin** | 7 logged doses in 18 days. 5 went down only partly, 1 was refused. The log names a 250 mg tablet but not how much of it you gave | **Can't tell.** The usual range is [5 to 15 mg per kilo](https://www.merckvetmanual.com/multimedia/table/dosages-of-macrolides). A whole tablet would be about 68. Ask exactly what was meant to go in, and tell them what did |
-| **Zyrtec** (cetirizine) | Daily since December 13. A cough was logged on 6 of the 12 days before that and on none of the 13 since. The last sneeze was minutes before the first dose | **Can't tell.** She has had quiet runs this long before. In the one good cat trial, for itching, it did [no better than a dummy pill](https://pubmed.ncbi.nlm.nih.gov/24112588/) |
+| **Zyrtec** (cetirizine) | Given on 11 of the 13 days since December 13. A cough was logged on 6 of the 12 days before that and on none of the 13 since. The last sneeze was minutes before the first dose | **Can't tell.** She has had quiet runs this long before. In the one good cat trial, for itching, it did [no better than a dummy pill](https://pubmed.ncbi.nlm.nih.gov/24112588/) |
 | **Ear drops** (the name matches MotaZol) | Three rounds. Ear trouble was back 37 days after the first. The drops went back in 43 days after the second, with no ear sign logged | **Maybe for a while.** An itch, with no place written down, was logged on December 15. If the ears come back, have them looked at before using leftover drops. The label says [dogs only](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=e9e374b8-f483-4f63-b7bb-96352b7abae4), says to check the eardrum first, and it holds a strong steroid. Check the name on the bottle |
-| **Rabbit diet** | 2.6 bouts a week before, 1.6 on it with the chicken days left out. Nearly all of that drop is in vomits you found. The ones you saw went from 1.2 a week to 1.0 | **Can't tell** |
+| **Rabbit diet** | 2.6 bouts a week before, 1.6 on it with the chicken days left out. Most of that drop is in vomits you found. The ones you saw went from 1.4 a week to 1.1 | **Can't tell** |
 | **Slow feeder** | 4.0 in 100 dry feeds before it, 5.5 in 100 since it arrived. Which meals used it was never logged | **No sign of it** |
 
 ## 5. What changed since November 11
@@ -105,7 +105,7 @@ The honest answer is that the log can't say, for any of them. Too many started t
 - **Weight held** between September and November (3.73 to 3.69). Nobody has written one down since.
 - **A second steroid course** (November 14 to December 5), **an antibiotic**, and a third round of ear drops, all in the same month.
 - **Sneezing took off** on November 8, a week before that steroid: 13 days with a sneeze since then, against 12 in the four months before. The last was December 13. The last logged cough was December 12.
-- **You are logging less, or she is eating less, and the log can't tell which.** 2.6 meals a day in the second steroid course and 3.6 since, down from 5.5. How much she ate has been rated for 10 of the 624 meals since mid August.
+- **You are logging less, or she is eating less, and the log can't tell which.** 2.6 meals a day in the second steroid course and 3.6 since, down from 5.5. How much she ate has been rated for 10 of the 624 meals and treats since August 17.
 - **Nothing about her stool since mid June.** The only entries were eight loose stools between May 20 and June 13, and all eight were deleted, most within minutes.
 
 ### Her record, period by period
@@ -144,7 +144,7 @@ Every claim that matters was rerun with the six new weeks in.
 | She is sick right after dry food | 19 of 404 dry feeds since July 26 against 0 of 234 wet. The new weeks alone (1 of 51 against 0 of 68) neither add nor take away | **Holds** |
 | Never after wet food | True since July 26. Before that it followed soft food four times, with a dry bowl also down | **Changed:** too wide as it was written |
 | The slow feeder has not helped | 4.0 in 100 before, 5.5 after | **Holds** |
-| The rabbit trial has not shown a benefit | All bouts 2.6 to 1.6 a week, seen ones 1.2 to 1.0 | **Holds** |
+| The rabbit trial has not shown a benefit | All bouts 2.6 to 1.6 a week, seen ones 1.4 to 1.1 | **Holds** |
 | The chicken bout stands out but does not convict chicken | 4 in 60 hours. Never more than 3 before it or 2 since | **Holds** |
 | She lost about 15% of her weight and nobody knows why | 16% to November, no weight since | **Holds**, and is now the first thing to fix |
 | Cough and sneeze do not come just before she vomits | 2 of 45 bouts | **Holds** |
@@ -172,7 +172,7 @@ Where the two disagree I mostly believe this round. It had 44 more days, and it 
 - **I told you the steroid was 65 to 75% likely to be helping her vomiting, then about even.** Both were more than three events can carry.
 - **My first draft put the call on Monday and left breathing trouble off the list.** The reviewer was right to fail it.
 - **One specialist said evening dry food was nearly safe (1 in 134).** My recount is 3 in 153 against 16 in 251 the rest of the day, which could be luck. Treat it as a guess.
-- **7 of the 19 dry meals before a vomit were typed in at the same time as the vomit or after it,** 10 if you allow two minutes. Counting only the ones typed first leaves 9 after dry and none after wet. Same direction, less certain. Where I draw the line does not matter: any cut from 15 minutes to 2 hours gives 18 to 20 after dry food and none after wet food alone.
+- **10 of the 19 dry meals before a vomit were typed in together with the vomit:** 9 within a minute of it, one three days later. Counting only the ones typed first leaves 9 after dry and none after wet. Same direction, less certain. Where I draw the line does not matter: any cut from 15 minutes to 2 hours gives 18 to 20 after dry food and none after wet food alone.
 
 ## 9. What would change this read
 
