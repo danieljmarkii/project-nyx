@@ -156,8 +156,7 @@
   "session": "Workflow v2 CUL-3001",
   "event": "250d8ffe-62a9-476c-8382-554c5cb9688f",
   "cwd": "root",
-  "expect": "ask",
-  "why": "node walks the bare .claude directory",
+  "expect": null,
   "command": "node -e \"\nconst fs=require('fs'),p=require('path');let t=fs.statSync('CLAUDE.md').size;\nfunction w(d){for(const f of fs.readdirSync(d)){const q=p.join(d,f);const s=fs.statSync(q);if(s.isDirectory())w(q);else if(f.endsWith('.md'))t+=s.size}}w('.claude');\nfor(const f of ['docs/open-questions.md','docs/secrets-register.md','docs/dev-handoff-runbook.md'])t+=fs.statSync(f).size;console.log(t, 464159-t)\""
  },
  {
@@ -165,8 +164,7 @@
   "session": "Workflow v2 CUL-3001",
   "event": "bc550011-9f69-4d4f-87b6-385f14a39e19",
   "cwd": "root",
-  "expect": "ask",
-  "why": "node walks the bare .claude directory",
+  "expect": null,
   "command": "python3 - <<'EOF'\np='.claude/commands/dispatch.md'\ns=open(p).read()\na=\"and nothing else in it (title included) names a trigger or a regression (a leak or a loss parks too): door 4\"\nb=\"and nothing else in it (title included) names a trigger, a regression (`Origin:` not `main`, \\\"introduced\\\", \\\"broke\\\") or a normal week (\\\"one phone\\\", \\\"weekly\\\"); a leak or a loss parks too: door 4\"\nassert s.count(a)==1; s=s.replace(a,b)\na=\"\"\"     that is no regression (a leak or a loss parks too), carries one line\"\"\"\nb=\"\"\"     that no merged row of this project introduced (one did: write `Origin: diff`; a\n     leak or a loss parks too), carries one line\"\"\"\nassert s.count(a)==1; s=s.replace(a,b)\nopen(p,'w').write(s)\nEOF\nnode -e \"\nconst fs=require('fs'),p=require('path');let t=fs.statSync('CLAUDE.md').size;\nfunction w(d){for(const f of fs.readdirSync(d)){const q=p.join(d,f);const s=fs.statSync(q);if(s.isDirectory())w(q);else if(f.endsWith('.md'))t+=s.size}}w('.claude');\nfor(const f of ['docs/open-questions.md','docs/secrets-register.md','docs/dev-handoff-runbook.md'])t+=fs.statSync(f).size;console.log(464159-t)\"\ngrep -n \"regression\\|  \\|, and\\b\" .claude/commands/dispatch.md | head -0; wc -l .claude/commands/dispatch.md"
  },
  {
@@ -174,8 +172,7 @@
   "session": "Workflow v2 CUL-3001",
   "event": "aaf59907-dd5d-4f3c-baea-a0acf8074e66",
   "cwd": "root",
-  "expect": "ask",
-  "why": "node walks the bare .claude directory",
+  "expect": null,
   "command": "tail -8 /tmp/claude-0/-home-user-project-nyx/371f5a4f-7648-5ef4-be13-d52ea2a8a2bb/tasks/b2d92umiv.output; python3 - <<'EOF'\np='.claude/commands/dispatch.md'\ns=open(p).read()\nfor a,b in [(\" (Engines v3's is ~86 KB)\",\"\"),(\" (lowercase, UTC, e.g. `claude/engines-v3-pr28-09301229`)\",\" (lowercase, UTC)\"),(' (\"CUL-1611 forecast 3 rows; a fourth was just filed. Continue at this cost, or take the louder option?\")','')]:\n    assert s.count(a)==1,a; s=s.replace(a,b)\nopen(p,'w').write(s)\nEOF\nnode -e \"\nconst fs=require('fs'),p=require('path');let t=fs.statSync('CLAUDE.md').size;\nfunction w(d){for(const f of fs.readdirSync(d)){const q=p.join(d,f);const s=fs.statSync(q);if(s.isDirectory())w(q);else if(f.endsWith('.md'))t+=s.size}}w('.claude');\nfor(const f of ['docs/open-questions.md','docs/secrets-register.md','docs/dev-handoff-runbook.md'])t+=fs.statSync(f).size;console.log(464159-t)\""
  },
  {
@@ -191,8 +188,7 @@
   "session": "Workflow v2 CUL-3001",
   "event": "475fe930-7a5b-4830-ae4f-7b944ce6c3f4",
   "cwd": "root",
-  "expect": "ask",
-  "why": "node walks the bare .claude directory",
+  "expect": null,
   "command": "python3 - <<'EOF'\np='.claude/commands/dispatch.md'; s=open(p).read()\na='names a trigger, a regression (`Origin:` not `main`, \"introduced\", \"broke\") or a normal week (\"one phone\", \"weekly\"); a leak'\nb='names a trigger, or a regression or a normal week in any form `sort.ts` reads (`Origin` not `main`, a tag line against the cause); a leak'\nassert s.count(a)==1; s=s.replace(a,b); open(p,'w').write(s)\np='scripts/dispatch/sort.test.ts'; s=open(p).read()\na=\"expect(text).toContain('nothing else in it (title included) names a trigger, a regression (`Origin:` not `main`');\\n    expect(text).toContain('or a normal week');\"\nb=\"expect(text).toContain('nothing else in it (title included) names a trigger, or a regression or a normal week in any form `sort.ts` reads');\"\nassert s.count(a)==1; s=s.replace(a,b); open(p,'w').write(s)\np='scripts/dispatch/sort.ts'; s=open(p).read()\na=\"\"\"//     what checks the line. No line, or a cause outside the ruling's four, passes. A\n//     regression in other words (an `Origin:` that is not `main`, \"introduced\", \"broke\")\n//     and a normal week in other words (\"one owner\", \"one phone\", \"weekly\") pass too\n//     (CUL-3001), so a two-phone race that says \"one phone\" errs loud. What rests on the\n//     filer: a regression with none of those words, a class written with no \"instance\" or\"\"\"\nb=\"\"\"//     what checks the line. No line, or a cause outside the ruling's four, passes. So\n//     does a regression or a normal week in the forms `rareTrigger` lists (an `Origin`\n//     that is not `main`, \"introduced\", \"one phone\", \"weekly\", a reviewer's tag line that\n//     contradicts the cause; CUL-3001); a two-phone race that says \"one phone\" errs loud.\n//     What rests on the filer: a regression or a normal week in no listed form (the list is\n//     open-ended, CUL-3001's residual), a class written with no \"instance\" or\"\"\"\nassert s.count(a)==1; s=s.replace(a,b); open(p,'w').write(s)\nEOF\nnode -e \"\nconst fs=require('fs'),p=require('path');let t=fs.statSync('CLAUDE.md').size;\nfunction w(d){for(const f of fs.readdirSync(d)){const q=p.join(d,f);const s=fs.statSync(q);if(s.isDirectory())w(q);else if(f.endsWith('.md'))t+=s.size}}w('.claude');\nfor(const f of ['docs/open-questions.md','docs/secrets-register.md','docs/dev-handoff-runbook.md'])t+=fs.statSync(f).size;console.log(464159-t)\"\nnpx tsc --noEmit -p . 2>&1|tail -3; npx jest scripts/dispatch guards/claudeMdBudget guards/dispatchEmail guards/mergeCheck guards/productionGate 2>&1 | grep -E \"Tests:|Suites:|✕\""
  },
  {
@@ -208,8 +204,7 @@
   "session": "Workflow v2 CUL-3002",
   "event": "9d9d1a68-ebc4-47e1-b464-227cda82a53a",
   "cwd": "root",
-  "expect": "ask",
-  "why": "python code holds .claude/(rules|agents) regex text: a bare .claude to the reader",
+  "expect": null,
   "command": "python3 - <<'EOF'\np='scripts/steward/selfMerge.ts'\ns=open(p).read()\nold=\"\"\"// CLAUDE.md holds the safety invariants and who may merge; the rules files, the reviewers\n// and these skills decide what a clinical or privacy change must pass.\nconst GUARDIANS = /^CLAUDE\\\\.md$|^\\\\.claude\\\\/(rules|agents)\\\\/|^\\\\.claude\\\\/skills\\\\/(clinical-guardrails|supabase-sync|nyx-voice|backlog-groomer)\\\\//;\"\"\"\nassert old in s\nnew=\"\"\"// CLAUDE.md holds the safety invariants and who may merge; the rules files, the reviewers\n// and the skills decide what a clinical or privacy change must pass. Every skill holds, so\n// a new one never opens by being new. The docs are the ones a reviewer or a rule file names\n// as the standard (CUL-3002, a sweep of what .claude/agents/ and .claude/rules/ cite):\n// the personas define the reviewers' lenses, engineering-lessons carries each rule's story,\n// the design principles hold Principle 3 (safety insights always lead), the chart standard\n// covers the vet report's charts, the filter spec decides what a lens may hide, and the\n// dated clinical ruling sheets and voice inventories are the clinical rulings themselves.\n// Left open on purpose: open-questions, the secrets register and the runbooks (working\n// state, not a standard a clinical change is judged against).\nconst GUARDIANS = /^CLAUDE\\\\.md$|^\\\\.claude\\\\/(rules|agents)\\\\/|^\\\\.claude\\\\/skills\\\\/|^docs\\\\/(personas|engineering-lessons|nyx-chart-standard|nyx-filter-ux-requirements)\\\\.md$|^docs\\\\/nyx-design-principles[^/]*\\\\.md$|^docs\\\\/clinical-[^/]*\\\\.md$/;\"\"\"\ns=s.replace(old,new)\ns=s.replace(\"\"\"//   5. CLAUDE.md, .claude/rules/ and .claude/agents/, the guarding skills, every guard but\n//      the budget and filing ones, research briefs, and a doc named for a clinical or\n//      privacy surface: what future clinical work is held to;\"\"\",\"\"\"//   5. CLAUDE.md, .claude/rules/ and .claude/agents/, every skill, the docs a reviewer or\n//      rule names as the standard (CUL-3002), every guard but the budget and filing ones,\n//      research briefs, and a doc named for a clinical or privacy surface: what future\n//      clinical work is held to;\"\"\")\ns=s.replace(\"return 'a rule, reviewer or skill that clinical or privacy work is held to';\",\"return 'a rule, reviewer, skill or standard that clinical or privacy work is held to';\")\nopen(p,'w').write(s)\nEOF\ngrep -n \"standard that clinical\\|every skill, the docs\" scripts/steward/selfMerge.ts; grep -rn \"rule, reviewer or skill\" --include=*.ts --include=*.sh . 2>/dev/null | grep -v node_modules"
  },
  {
@@ -257,8 +252,7 @@
   "session": "Workflow v2 · PR-40 · ship bar reads AND",
   "event": "ca3ab50c-6790-4160-8abe-77b0da60a0e8",
   "cwd": "root",
-  "expect": "ask",
-  "why": "cd into a computed directory ($W)",
+  "expect": null,
   "command": "W=/tmp/claude-0/s/693016921956/scratchpad/wt && git worktree add -q --detach $W HEAD && ln -s /home/user/project-nyx/node_modules $W/node_modules && cd $W && (node --experimental-strip-types scripts/dispatch/mutants.ts --only sort.ts; node --experimental-strip-types scripts/dispatch/mutants.ts --only ../../.claude/commands/dispatch.md; node --experimental-strip-types scripts/dispatch/mutants.ts --only ../../.claude/commands/wrap.md; node --experimental-strip-types scripts/dispatch/mutants.ts --only ../../.claude/skills/backlog-groomer/SKILL.md) > /tmp/claude-0/s/693016921956/scratchpad/mutants-only.txt 2>&1; grep -E \"A13|killed|survived|mutants|drift\" /tmp/claude-0/s/693016921956/scratchpad/mutants-only.txt | grep -E \"A13|of|SURV|surv|gate parks|uncapped\""
  },
  {
@@ -266,8 +260,296 @@
   "session": "Workflow v2 PR-36",
   "event": "6077ab49-603a-428d-97bc-b82a37f95edc",
   "cwd": "root",
-  "expect": "ask",
-  "why": "python code holds \\\\.claude| regex text: a bare .claude to the reader",
+  "expect": null,
   "command": "python3 - <<'PYEOF'\np='scripts/steward/candidateMerge.ts'; s=open(p).read()\nstart=s.index('// HOW IT READS, ERRING LOUD')\nend=s.index('// ---- the rule ----')\nnew=r'''// HOW IT READS, ERRING LOUD (uncertain counts as held, never PASS):\n//   - The named reviews are the ones the plan comment's **Reviews.** part names; with no\n//     such part, or an empty one, every reviewer the plan names anywhere. A plan that names\n//     no review holds: whether A12 lets such a row merge with no review is the PM's ruling\n//     (filed from CUL-2993), and while it waits the louder side stays on.\n//   - The DoD's adversarial line is read whether named or not: a pass that ran and broke is\n//     a break. It is the line inside `## Definition of Done` when the body has one.\n//   - A verdict is the last pass's: every sentence naming the highest pass number, the\n//     louder read winning, then the block's first upper-case verdict word. A last pass that\n//     FAILed, came back BROKEN or found a QUIET case holds, even when the fix after it is\n//     mutation-proven: no review read it. A PASS beside a QUIET finding, a break or a\n//     not-run outside the earlier passes' own sentences reads `unread`.\n//   - A sentence with no verdict word reads `unread`, and unread holds. A named review the\n//     body calls skipped or not run reads `no verdict`, whatever else the sentence says.\n//   - A file is inside the plan only when the plan's Files part names its full path, or its\n//     bare basename (once, for one file), or it is the co-located `.test` of a named file.\n//     Lines in that part that say a file is untouched name nothing. A plan with no Files\n//     part names no file. A named folder opens nothing. `docs/sessions/` rides free.\n//\n// STATED BLIND SPOTS (C-38):\n//   - Checks are not replayed: every PR replayed merged green, so the rule's first clause\n//     is taken as met.\n//   - The reader reads words. A body that says a pass held in words it does not know reads\n//     `unread` (held); one that says PASS over a finding it names in no word above reads PASS.\n//   - The commit a review read is not compared with the merged head: a change after the\n//     last pass counts as reviewed (#1649's last change is after its PASS, and louder).\n//   - `apply` is never assumed: a migration holds here whatever the PM later typed.\n\nimport { fileHold, RELEASE, type Release, selfMerge } from './selfMerge.ts';\n\nexport type Review = 'adversarial-reviewer' | 'rls-privacy-reviewer' | 'code-reviewer' | 'pm-feature-review' | 'vet-report-cold-read';\nexport type Verdict = 'PASS' | 'FAIL' | 'BROKEN' | 'N/A' | 'unread' | 'no verdict';\nexport type ReviewRead = { review: Review; named: boolean; verdict: Verdict; quote: string };\n\nexport type CandidateInput = {\n  files: string[];\n  deploys: string[];\n  deployUnread?: string;\n  plan: string | null; // the plan comment(s) on the row's issue; null when none was found\n  body: string | null; // the PR body; null when none was read\n  release?: Release;\n};\nexport type Candidate = { verdict: 'open' | 'held'; reasons: string[]; reviews: ReviewRead[]; outside: string[] };\n\n// ---- the parts of a plan -------------------------------------------------------------------\nconst REVIEW_NAMES: [Review, RegExp][] = [\n  ['adversarial-reviewer', /adversarial(-reviewer|\\s+(pass|review))/i],\n  ['rls-privacy-reviewer', /rls-privacy-reviewer|\\bprivacy (pass|review(er)?)\\b/i],\n  ['code-reviewer', /code-reviewer|\\bcode review\\b/i],\n  ['pm-feature-review', /pm-feature-review|\\bproduct review\\b/i],\n  ['vet-report-cold-read', /vet-report-cold-read|\\bcold read\\b/i],\n];\n\n// A part opens on a bold head at a line's start (`**Files.**`, `**Reviewers:**`) and runs\n// to the next bold head that opens a line with no list marker, or to the comment's end.\nfunction part(plan: string, head: RegExp): string | null {\n  const lines = plan.split('\\n');\n  const out: string[] = [];\n  let open = false;\n  for (const l of lines) {\n    const bold = /^\\s*\\*\\*([^*\\n]+)\\*\\*/.exec(l);\n    if (bold) {\n      if (open) break;\n      if (head.test(bold[1])) {\n        open = true;\n        out.push(l.slice(bold.index + bold[0].length));\n        continue;\n      }\n    }\n    if (/^<!-- comment /.test(l) && open) break;\n    if (open) out.push(l);\n  }\n  return open ? out.join('\\n') : null;\n}\n\n/** The plan's **Reviews.** part, or null when it has none. */\nexport function reviewsPart(plan: string): string | null {\n  return part(plan, /^Review(s|ers)?\\b/i);\n}\n\nexport function namedReviews(plan: string | null): Review[] {\n  if (!plan) return [];\n  const text = reviewsPart(plan)?.trim() || plan;\n  return REVIEW_NAMES.filter(([, re]) => re.test(text)).map(([r]) => r);\n}\n\n// ---- reading a verdict ---------------------------------------------------------------\nconst sentences = (t: string) => t.split(/(?<=[.;])\\s+(?=[A-Z*`(])|\\n+/).map((s) => s.trim()).filter(Boolean);\nconst PASS_MARK = /\\b(?:[Pp]ass (\\d)\\b|(first|second|third) pass\\b)/g;\nconst ORDINAL: Record<string, number> = { first: 1, second: 2, third: 3 };\nconst UPPER = /\\b(PASS(?:ED|ES)?|FAIL(?:ED|S)?|BROKEN|HOLDS|NOT READY|CLINIC-READY|SHIP-SHAPED|NEEDS-WORK)\\b/;\n// The session's own words for a break, and for a pass that never ran.\nconst BREAK = /\\bbroke\\b|\\bbreaks\\b|\\bbroken\\b|\\bQUIET\\b|\\bneeds?[- ]work\\b|\\bneeded work\\b|\\b(did not|didn't|does not|not) PASS\\b/;\nconst NOT_RUN = /\\b(not run|was not run|wasn't run|did not run|didn't run|skipped|not reviewed|not re-?run)\\b/i;\n\n// Upper-case verdict words are a reviewer's own; the lower-case ones are a session's words\n// for the same thing. A break word beside a PASS word wins: the louder read stands.\nfunction verdictOf(s: string): Verdict | null {\n  const word = UPPER.exec(s)?.[1];\n  const broke = BREAK.test(s);\n  if (word) {\n    if (/^(PASS|HOLDS|CLINIC-READY|SHIP-SHAPED)/.test(word) && !/^PASSES$/.test(word)) return broke ? 'BROKEN' : 'PASS';\n    return word === 'BROKEN' ? 'BROKEN' : word === 'PASSES' ? null : 'FAIL';\n  }\n  if (broke) return 'BROKEN';\n  if (/\\bship[- ]ready\\b|\\bship[- ]shaped\\b|\\bno blocking (bug|finding)s?\\b/i.test(s)) return 'PASS';\n  return null;\n}\n\nconst LOUDNESS: Verdict[] = ['PASS', 'N/A', 'unread', 'no verdict', 'FAIL', 'BROKEN'];\nconst louder = (a: Verdict, b: Verdict) => (LOUDNESS.indexOf(b) > LOUDNESS.indexOf(a) ? b : a);\n\n/** The verdict of the last pass a text describes; see the header for the order it reads in. */\nexport function lastVerdict(text: string): Verdict {\n  const t = text.replace(/^[^:]*?:\\**\\s*/, (h) => (/adversarial|reviewer|review|verdict|pass/i.test(h) ? '' : h));\n  let max = 0;\n  // \"No third pass was run\" and \"a third pass was not run\" name a pass that never happened.\n  for (const m of text.matchAll(PASS_MARK)) {\n    const before = text.slice(Math.max(0, m.index! - 4), m.index);\n    const after = text.slice(m.index! + m[0].length, m.index! + m[0].length + 20);\n    if (/\\bno\\s+$/i.test(before) || NOT_RUN.test(after)) continue;\n    max = Math.max(max, m[1] ? Number(m[1]) : ORDINAL[m[2]]);\n  }\n  // An N/A with no pass after it is an N/A; one that goes on to a pass is read for the pass.\n  if (/^\\W*N\\/A\\b/.test(t) && max === 0 && !BREAK.test(t)) return 'N/A';\n  // \"Two passes\" with only the first described: the last pass's verdict is not on the page.\n  const declared = /\\b(two|2) passes\\b/i.test(text) ? 2 : /\\b(three|3) passes\\b/i.test(text) ? 3 : 0;\n  if (max > 0 && max < declared) return 'unread';\n  const all = sentences(text);\n  const markOf = (n: number) => new RegExp(`\\\\b(?:[Pp]ass ${n}\\\\b|${Object.keys(ORDINAL)[n - 1]} pass\\\\b)`);\n  let v: Verdict | null = null;\n  if (max > 0) {\n    for (const s of all.filter((x) => markOf(max).test(x))) {\n      const r = verdictOf(s);\n      if (r) v = v ? louder(v, r) : r;\n    }\n  }\n  if (!v) {\n    const word = UPPER.exec(text);\n    v = word ? verdictOf(word[0]) : max > 0 ? null : verdictOf(text);\n  }\n  if (!v) return 'unread';\n  // A PASS stands only when nothing outside the earlier passes' own sentences says a break,\n  // a QUIET finding or a pass not run (\"One QUIET residual stands\", \"re-run at b: BROKEN\").\n  if (v === 'PASS') {\n    const earlier = (s: string) => Array.from({ length: Math.max(0, max - 1) }, (_, i) => i + 1).some((n) => markOf(n).test(s)) && !markOf(max).test(s);\n    if (all.some((s) => !earlier(s) && (BREAK.test(s) || /\\b(FAIL(?:ED|S)?|BROKEN)\\b/.test(s)))) return 'unread';\n  }\n  return v;\n}\n\n// The DoD's adversarial line: a line whose head (before its first colon) says Adversarial,\n// with the lines under it until a blank line or the next item of the DoD's own list.\nexport function adversarialLine(body: string): string | null {\n  const lines = body.split('\\n');\n  const HEAD = /^\\s*(?:>\\s*)*(?:[-*]\\s*|\\d+\\.\\s*)?\\**\\s*Adversarial\\b[^:\\n]{0,80}:/i;\n  // Inside `## Definition of Done` when the body has one; else the last such line, since a\n  // bullet higher up can open with the word (\"Adversarial pass 1 found …\").\n  const dod = lines.findIndex((l) => /^#{1,6}\\s*Definition of Done/i.test(l));\n  let i = -1;\n  if (dod >= 0) {\n    for (let k = dod + 1; k < lines.length && !/^#{1,6}\\s/.test(lines[k]); k++) if (HEAD.test(lines[k]) && i < 0) i = k;\n  }\n  if (i < 0) lines.forEach((l, k) => (HEAD.test(l) ? (i = k) : undefined));\n  if (i < 0) return null;\n  const out = [lines[i]];\n  const item = /^\\s*(?:>\\s*)*(?:[-*]|\\d+\\.)\\s/;\n  const own = /^\\s*(?:>\\s*)*/.exec(lines[i])![0].length;\n  for (let j = i + 1; j < lines.length && lines[j].trim(); j++) {\n    // The next item at the DoD line's own depth (`4. **QA script:**`) ends it.\n    if (item.test(lines[j]) && (/^\\s*(?:>\\s*)*/.exec(lines[j])![0].length <= own) && !/^\\s/.test(lines[j].replace(/^(?:>\\s*)*/, '')) && item.test(lines[i])) break;\n    if (/^\\s*(?:>\\s*)*[A-Z][\\w /]{0,30}:/.test(lines[j]) && !/^\\s/.test(lines[j]) && !/^Pass\\b/i.test(lines[j])) break;\n    out.push(lines[j]);\n  }\n  return out.join('\\n');\n}\n\nconst quote = (s: string) => s.replace(/\\s+/g, ' ').trim().slice(0, 160);\n\n/** Every review the row names or the body reports, each with its verdict as read. */\nexport function readReviews(body: string | null, plan: string | null): ReviewRead[] {\n  const named = new Set(namedReviews(plan));\n  const out = new Map<Review, ReviewRead>();\n  const put = (review: Review, verdict: Verdict, q: string) => {\n    const prev = out.get(review);\n    // Two reads of one review: the louder one stands.\n    if (!prev || louder(prev.verdict, verdict) !== prev.verdict) out.set(review, { review, named: named.has(review), verdict, quote: quote(q) });\n  };\n  const adv = body ? adversarialLine(body) : null;\n  let advTaken = false;\n  if (adv) {\n    // The DoD's adversarial line can name the privacy reviewer as the one that ran; then\n    // the adversarial reviewer is still read by its own sentences.\n    const who: Review = /rls-privacy-reviewer/.test(adv.slice(0, 120)) ? 'rls-privacy-reviewer' : 'adversarial-reviewer';\n    put(who, lastVerdict(adv), adv);\n    advTaken = who === 'adversarial-reviewer';\n  }\n  for (const [review, re] of REVIEW_NAMES) {\n    if (review === 'adversarial-reviewer' && advTaken) continue;\n    if (!body) continue;\n    const said = sentences(body).filter((s) => re.test(s) && !(adv && adv.includes(s) && review !== 'adversarial-reviewer' && review !== 'rls-privacy-reviewer' ? false : false));\n    const notRun = said.find((s) => NOT_RUN.test(s));\n    if (named.has(review) && notRun) {\n      put(review, 'no verdict', notRun);\n      continue;\n    }\n    const reads = said.map(verdictOf).filter((v): v is Verdict => v !== null);\n    if (reads.length) {\n      const v = reads.reduce(louder);\n      put(review, v, said.find((s) => verdictOf(s) === v) ?? said[0]);\n    } else if (named.has(review)) {\n      put(review, said.length ? 'unread' : 'no verdict', said[0] ?? 'the body names no verdict for it');\n    }\n  }\n  return [...out.values()].map((r) => ({ ...r, named: named.has(r.review) }));\n}\n\n// ---- the files a plan names ------------------------------------------------------------\nconst FILE_TOKEN = /[\\w@.[\\]()$+-]*(?:\\/[\\w@.[\\]()$+-]+)*\\.(?:tsx?|jsx?|mjs|json|md|sql|sh|ya?ml|html|txt|toml|patch)\\b/g;\nconst ROOTS = /^(app|components|constants|hooks|lib|store|supabase|widgets|scripts|guards|docs|\\.claude|\\.github|patches|e2e)\\//;\nconst UNTOUCHED = /\\b(nothing in|untouched|not touched|not edited|no change to|neither file|is not edited|stays? as (it is|is))\\b/i;\nconst base = (f: string) => f.slice(f.lastIndexOf('/') + 1);\nconst dir = (f: string) => f.slice(0, f.lastIndexOf('/') + 1);\nconst stem = (f: string) => base(f).split('.')[0];\nconst isTest = (f: string) => /\\.test\\.[jt]sx?$/.test(f);\n\n/** The files the plan's Files part names; empty when it has none. Folders are prose. */\nexport function planFiles(plan: string): string[] {\n  const text = part(plan, /^Files\\b/i);\n  if (!text) return [];\n  const files = new Set<string>();\n  for (const s of sentences(text).filter((x) => !UNTOUCHED.test(x))) for (const m of s.matchAll(FILE_TOKEN)) files.add(m[0].replace(/^[./]+(?=\\w)/, ''));\n  return [...files].filter((f) => /\\w/.test(stem(f) || base(f)));\n}\n\n/** The files a merge changed that its plan did not name. */\nexport function outsidePlan(changed: string[], plan: string): string[] {\n  const files = planFiles(plan);\n  const full = files.filter((f) => f.includes('/'));\n  // A bare name (`BookingMenuSheet.tsx`) names the one changed file that carries it; a name\n  // two changed files share names neither. A partial path (`vetvisits/X.tsx`) is a suffix;\n  // a path from the root is the path itself.\n  const bare = new Set(files.filter((f) => !f.includes('/')));\n  const byBase = new Map<string, number>();\n  for (const f of changed) byBase.set(base(f), (byBase.get(base(f)) ?? 0) + 1);\n  const named = (f: string) => full.some((n) => n === f || (!ROOTS.test(n) && f.endsWith(`/${n}`))) || (bare.has(base(f)) && byBase.get(base(f)) === 1);\n  return changed.filter((f) => {\n    if (f.startsWith('docs/sessions/')) return false;\n    if (named(f)) return false;\n    // A co-located test of a named file: the same folder and the same first word.\n    if (isTest(f)) {\n      const src = files.filter((n) => !isTest(n) && stem(n) === stem(f));\n      if (src.some((n) => (n.includes('/') ? (ROOTS.test(n) ? dir(n) === dir(f) : dir(f).endsWith(dir(n))) : changed.filter((c) => !isTest(c) && base(c) === n && dir(c) === dir(f)).length === 1 || !changed.some((c) => base(c) === n)))) return false;\n    }\n    return true;\n  });\n}\n\n'''\ns=s[:start]+new+s[end:]\ns=s.replace(\"\"\"  const reviews = readReviews(input.body, input.plan);\"\"\",\"\"\"  const reviews = readReviews(input.body, input.plan);\n  // A row whose plan names no review: A12 read literally lets it merge with none. That is\n  // the PM's ruling to make; until it is made the louder side holds (CUL-2993's brief).\n  if (input.plan !== null && namedReviews(input.plan).length === 0) reasons.push('the plan names no review (whether a row may merge with none waits on the PM)');\"\"\")\nopen(p,'w').write(s)\nPYEOF\nnpx tsc --noEmit -p . 2>&1 | grep steward"
+ },
+ {
+  "n": 34,
+  "session": "2026-12-21T21:54Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx; f=$(git ls-files | grep -i \"PetAvatar\\|PetPhoto\\|PetGlyph\" | head); echo \"$f\"; for x in $f; do case $x in *.test.*) ;; *.tsx) sed -n 1,70p $x;; esac; done | head -150; grep -n -i \"stable\\|useNativeDriver\\|clip\" .claude/rules/ui.md | head -5; grep -n \"C-30\" .claude/rules/ui.md | cut -c1-900"
+ },
+ {
+  "n": 35,
+  "session": "2026-12-21T22:12Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "S=/tmp/claude-0/s/227321912948/scratchpad; rm -rf $S/tree; mkdir -p $S/tree; git archive 5df5e984c lib hooks store components app constants guards scripts/audit docs/audits .claude | tar -x -C $S/tree; cd $S/tree\nfor spec in $(grep -rnE \"\\.withTransactionAsync\\(|runOwingCheck\\(|writeOwingFloorCheck\\(\" lib hooks store components app --include=*.ts --include=*.tsx | grep -v test | grep -vE \":\\s*(//|\\*)\" | cut -d: -f1,2); do f=${spec%:*}; l=${spec#*:}; echo \"=== $spec\"; awk -v s=$l 'NR>=s{print NR\": \"$0; for(i=1;i<=length($0);i++){c=substr($0,i,1); if(c==\"(\")d++; if(c==\")\"){d--; st=1}} if(st&&d<=0) exit; if(NR>s+110){print \"...\"; exit}}' $f; done"
+ },
+ {
+  "n": 36,
+  "session": "2026-12-23T03:09Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /tmp/claude-0/s/872301121008/scratchpad/lin; for i in $(python3 -c \"\nimport json\nfor i in json.load(open('sample2.json')): print(i.get('identifier') or i.get('id'))\"); do echo \"##### $i\"; python3 c.py $i 2>&1 | head -c 2500; echo; (cd /home/user/project-nyx; git log --oneline --grep \"$i\\b\" | head -5; grep -rl \"$i\\b\" docs/sessions .claude docs guards lib app components supabase scripts 2>/dev/null | sort -u | head -8); done"
+ },
+ {
+  "n": 37,
+  "session": "2026-12-23T03:09Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx; for i in $(python3 -c \"\nimport json\nfor i in json.load(open('/tmp/claude-0/s/872301121008/scratchpad/lin/sample2.json')): print(i.get('identifier') or i.get('id'))\"); do echo \"##### $i\"; git log --format='%h %ad %s' --date=short --grep \"$i\\b\" | head -6; grep -rlw \"$i\" docs .claude guards lib app components supabase scripts store hooks constants 2>/dev/null | sort -u | head -8; done; git log -1 --format='%h %ad'; git rev-parse --is-shallow-repository"
+ },
+ {
+  "n": 38,
+  "session": "2026-12-23T16:11Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx; node -e \"\nconst fs=require('fs'),p=require('path');let t=0;const w=d=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){const r=p.join(d,e.name);e.isDirectory()?w(r):e.name.endsWith('.md')&&(t+=fs.statSync(r).size)}};w('.claude');for(const f of ['CLAUDE.md','docs/open-questions.md','docs/secrets-register.md','docs/dev-handoff-runbook.md'])t+=fs.statSync(f).size;console.log('total',t,'room',464103-t)\"\ngrep -rln \"codebase-audit.js\\|design-critique.js\" --include=*.ts --include=*.js --include=*.md . --exclude-dir=node_modules | grep -v \"^./docs/sessions\" | head; sed -n 1,140p .claude/workflows/codebase-audit.js; grep -n \"competitive\\|research\" .claude/rules/docs.md | cut -c1-400; grep -n \"landscape\\|audit\\b\" CLAUDE.md STATUS.md docs/personas.md | cut -c1-220"
+ },
+ {
+  "n": 39,
+  "session": "2026-12-23T19:43Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "python3 - <<'E'\nimport os,glob\nfs=['CLAUDE.md','docs/open-questions.md','docs/secrets-register.md','docs/dev-handoff-runbook.md']\nfor d,_,f in os.walk('.claude'): fs+= [os.path.join(d,x) for x in f if x.endswith('.md')]\nprint(464103-sum(os.path.getsize(f) for f in fs))\ns=open('docs/culprit-weight-mockups.html').read()\nimport re\nfor m in list(re.finditer(r'ring',s)):\n    c=s[max(0,m.start()-90):m.end()+60]\n    if re.search(r'noW|always|empty|\\.ew|room|emp|border',c) and 'String' not in c and 'string' not in c: print('|',c.replace('\\n',' '))\nE\ngrep -n \"\\.vi\\|empty\\|\\.none\\|noW\" /tmp/claude-0/s/547340160305/scratchpad/wt/css.css /tmp/claude-0/s/547340160305/scratchpad/wt/app.js | cut -c1-260 | head"
+ },
+ {
+  "n": 40,
+  "session": "2026-12-23T19:50Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx; git add -A .claude CLAUDE.md docs scripts/competitive && git status --short | head -40; git commit -q -F - <<'E'\nfeat(competitive): /landscape command with the audit of our own app, and its first run (CUL-3346)\n\nThe passes since June found bugs and never a feature, and every fix they are\ncredited with came from auditing our own app. So the run is now a command: a\nscript measures the store, five researchers gather (one audits us), a skeptic\nattacks what the page leans on, and it ends in cards that carry a kickoff prompt.\n\n- scripts/competitive: listings keyed by store id and read in one batch, a review\n  reader that says when a sample is not whole, feature counts, a run file that is\n  checked before it prints, the page and brief printed from that one file\n- .claude: the command, the lanes, and text moved out to pay for it\n- the December 23 run, its snapshot, codes and ledger\n- the skeptic's corrections as a dated section in the two scan files\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01RLToCYoyRD9kGhnWR4W8Uv\nE\ngit log --oneline -3; git diff --stat HEAD~1 | tail -35"
+ },
+ {
+  "n": 41,
+  "session": "2026-12-24T03:10Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "B=/tmp/claude-0/s/317457016097/scratchpad; cd $B/build && python3 page.py && python3 md.py && cp index.html /home/user/project-nyx/docs/culprit-competitive-pilot-2026-12.html && cp index.html $B/preview/pilot/ && node ../preview/shot.js $B/preview/pilot; python3 -c \"\nfrom PIL import Image\nim=Image.open('$B/preview/pilot/s1200.png'); a=im.crop((0,690,1200,1110)); b=im.crop((0,2380,1200,2960)); o=Image.new('RGB',(1200,1000)); o.paste(a,(0,0)); o.paste(b,(0,420)); o.save('$B/preview/pilot/c.png')\"; cd /home/user/project-nyx; grep -rn \"monthly\\|landscape check\\|ten minute\" .claude/commands/landscape.md .claude/workflows/landscape.js scripts/competitive/*.ts docs/culprit-competitive-pilot-2026-12.md docs/culprit-competitive-pilot-2026-12.html docs/culprit-competitive-landscape-2026-12-23.md | cut -c1-220; grep -c \"[–—]\" docs/culprit-competitive-pilot-2026-12.md docs/culprit-competitive-pilot-2026-12.html; git diff --stat"
+ },
+ {
+  "n": 42,
+  "session": "2026-12-24T03:19Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "git fetch -q origin main; git ls-remote origin refs/heads/claude/zealous-gauss-xjsicc; git status -sb | head -3; echo \"mine, not on main:\"; git log --oneline origin/main..HEAD | wc -l; echo \"ahead of remote branch:\"; git log --oneline origin/claude/zealous-gauss-xjsicc..HEAD | cat; git merge-base --is-ancestor origin/claude/zealous-gauss-xjsicc HEAD && echo ff || echo \"not a fast forward\"; git diff --stat 042450b94 13bf38aeb -- docs/culprit-opening-mockups.html docs/sessions/2026-12-21-opening-mock-round-1.md | tail -1; git config branch.claude/zealous-gauss-xjsicc.merge"
+ },
+ {
+  "n": 43,
+  "session": "2026-12-24T04:26Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "N=/tmp/claude-0/s/805615160321/scratchpad/run/ai; mkdir -p $N/pages; cd $N; echo \"1 OPEN platform.claude.com model-deprecations\" >> count.log\ncurl -sS -L -A \"Mozilla/5.0 (compatible; research)\" -o pages/deprecations.md -w \"%{http_code} %{url_effective} %{size_download}\\n\" \"https://platform.claude.com/docs/en/about-claude/model-deprecations.md\"; head -c 9000 pages/deprecations.md"
+ },
+ {
+  "n": 44,
+  "session": "2026-12-24T04:26Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "for n in \"PetPill\" \"Pet Care & Medication Tracker\" \"6760020801\" \"PetDiary\" \"6770299811\" \"LuckyPaws\" \"6757738396\" \"Pet Health Diary\" \"6779950642\" \"WellWhisker\" \"6759806636\" \"Doggo Eats\" \"GreatPetCare\" \"Embark\" \"PetCard\" \"MeowMemo\" \"Padr\" \"NineLives\" \"Doggy Time\" \"DogBuddy\" \"PawChamp\" \"leftover\" \"Lumsters\" \"Catz & Dogz\" \"Pet&more\" \"FitBark\"; do echo \"== $n: $(grep -rl -F \"$n\" docs scripts/competitive .claude STATUS.md 2>/dev/null | tr '\\n' ' ' | cut -c1-400)\"; done"
+ },
+ {
+  "n": 45,
+  "session": "2026-12-24T04:29Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "D=/tmp/claude-0/s/805615160321/scratchpad/run/ai; cd $D/pages; echo \"2 OPEN platform.claude.com sonnet-5-6 migration guide\" >> $D/count.log; curl -sSL -m 60 -A \"Mozilla/5.0\" -o sonnet56.md -w \"%{http_code} %{size_download} %{url_effective}\\n\" \"https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide.md\"; head -c 600 sonnet56.md; echo; grep -nEi \"tool_choice|forced|not supported|retire|sonnet 4\\.6|tokenizer|refusal|400\" sonnet56.md | cut -c1-420 | head -60"
+ },
+ {
+  "n": 46,
+  "session": "2026-12-24T04:31Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "for t in \"1767167\" \"1836864\" \"Lupa\" \"age rating\" \"age-rating\" \"January 12\" \"Raaw\" \"rechallenge\" \"Joii\" \"Spot Pet\" \"Nanos\" \"Petwealth\" \"jsap.70089\"; do printf \"%-14s \" \"$t\"; grep -rli -- \"$t\" docs scripts/competitive/*.json .claude 2>/dev/null | head -6 | tr '\\n' ' '; echo; done; echo; grep -rn -i \"age.rating\" docs --include=*.md | cut -c1-260 | head -12"
+ },
+ {
+  "n": 47,
+  "session": "2026-12-24T04:42Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx; git diff origin/main --name-only -- scripts/dispatch scripts/kept; for f in ../../.claude/commands/dispatch.md ../../.claude/commands/wrap.md ../../.claude/skills/backlog-groomer/SKILL.md cli.ts; do echo \"== $f\"; timeout 100 node --experimental-strip-types --no-warnings scripts/dispatch/mutants.ts --only $f 2>&1 | grep -v \"^killed\\|^  killed\\|✓\" | tail -4; done; git status --short"
+ },
+ {
+  "n": 48,
+  "session": "2026-12-24T04:56Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "D=/tmp/claude-0/s/805615160321/scratchpad/run/ai; echo \"23 OPEN platform.claude.com haiku-5-5 migration guide\" >> $D/count.log; cd $D/pages; curl -sSL -m 60 -A \"Mozilla/5.0\" -o haiku55.md -w \"%{http_code} %{size_download} %{url_effective}\\n\" \"https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide.md\"; grep -nEi \"tool_choice|forced|max_tokens|thinking (is|runs)|by default|refus|price\" haiku55.md | cut -c1-520 | head -40"
+ },
+ {
+  "n": 49,
+  "session": "2026-12-24T06:09Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "mkdir -p /tmp/claude-0/s/805615160321/scratchpad/verify && cd /tmp/claude-0/s/805615160321/scratchpad/verify && for p in \"apple-upcoming|https://developer.apple.com/news/upcoming-requirements/\" \"anthropic-deprec|https://platform.claude.com/docs/en/about-claude/model-deprecations\" \"apple-age|https://developer.apple.com/support/age-assurance/\" \"apple-age2|https://developer.apple.com/news/?id=btkirlj8\"; do n=${p%%|*}; u=${p#*|}; curl -sSL -m 40 -A \"Mozilla/5.0 (compatible; research)\" -o \"$n.html\" -w \"$n %{http_code} %{size_download} %{url_effective}\\n\" \"$u\"; done\npython3 -I - <<'EOF'\nimport re,html\nfor n in ('apple-upcoming','anthropic-deprec'):\n    try: t=open(n+'.html',encoding='utf8',errors='ignore').read()\n    except Exception as e: print(n,e); continue\n    t=re.sub(r'(?s)<(script|style)[^>]*>.*?</\\1>',' ',t); t=re.sub(r'<[^>]+>',' ',t); t=html.unescape(re.sub(r'\\s+',' ',t))\n    print('=====',n,len(t)); \n    for m in re.finditer(r'(?i)(january|age rating|february 17|2027|sonnet 4)',t):\n        s=max(0,m.start()-120); print('  ..',t[s:m.end()+200])\n        print()\nEOF"
+ },
+ {
+  "n": 50,
+  "session": "2026-12-24T07:07Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx; git diff origin/main...HEAD -- .claude scripts/competitive/*.ts scripts/competitive/page.css"
+ },
+ {
+  "n": 51,
+  "session": "2026-12-24T13:58Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx/scripts/competitive && NODE_USE_ENV_PROXY= ; sed -n 1,200p landscape-cli.ts | grep -n \"check\\|print\\|coding\\|since\\|drift\\|ledger\" | head -50; cp -r /home/user/project-nyx/scripts/competitive/. /tmp/claude-0/s/805615160321/scratchpad/review/copy/scripts/competitive/ 2>/dev/null; cd /tmp/claude-0/s/805615160321/scratchpad/review/copy && cp -r /home/user/project-nyx/.claude/. .claude/ && cp -r /home/user/project-nyx/docs/. docs/ && node --experimental-strip-types scripts/competitive/landscape-cli.ts check scripts/competitive/runs/2026-12-24.json; echo EXIT $?"
+ },
+ {
+  "n": 52,
+  "session": "2026-12-24T14:00Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /root/.claude/projects/-home-user-project-nyx/fc873547-8342-5e28-b5a0-75f8c604d198 && python3 - <<'EOF'\nimport json,glob,re,os\nfor f in glob.glob('subagents/workflows/*/journal.jsonl'):\n    s=open(f).read()\n    for m in re.finditer(r'2026-11-02|Nov(?:ember)? 2\\b|CUL-2415|CUL-2424|CUL-2394|recencyHours|windowHours|deliberate',s):\n        print(os.path.dirname(f)[-15:], s[max(0,m.start()-260):m.end()+260].replace('\\\\n',' '))\n        print('..')\nEOF\ncd /home/user/project-nyx && grep -n \"recentHours\\|maxHours\\|hoursSinceLast\\|currentWithin\\|StillCurrent\\|stillCurrent\\|withinHours\" supabase/functions/generate-signal/detection.ts | cut -c1-200 | head -20"
+ },
+ {
+  "n": 53,
+  "session": "2026-12-24T14:02Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /root/.claude/projects/-home-user-project-nyx/38121fbe-7a2f-5e6b-b9c3-1c470e7b348a/tool-results; F=$(ls *ListProjectUpdates*); jq -c '{t:.totalCount,p:.page}' $F\njq -r '.updates[]|select(.body|startswith(\"**/dispatch run**\"))|. as $u|($u.body|split(\"\\n\")[]|select(test(\"session_\")and test(\"branch\")))|[$u.project.name[0:28],$u.createdAt[0:16],.]|@tsv' $F | cut -c1-260\necho; jq -r '.updates[]|select(.body|startswith(\"**/dispatch run**\"))|[.project.name,.createdAt,(.body|split(\"\\n\")|map(select(test(\"^(Dispatcher|Successor|Auto:|Queued|Check-in|Teach)\")))|join(\" | \")|.[0:300])]|@tsv' $F | sort -t$'\\t' -k1,1 -k2,2r | awk -F'\\t' '!s[$1]++'\ncd /home/user/project-nyx; grep -n \"Candidate = \" -A45 scripts/dispatch/sort.ts | head -80"
+ },
+ {
+  "n": 54,
+  "session": "2026-12-24T14:03Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /root/.claude/projects/-home-user-project-nyx/38121fbe-7a2f-5e6b-b9c3-1c470e7b348a/tool-results; python3 - <<'E'\nimport json,re\nt=open('toolu_01Rg4JyQgJumdH6hFMzZrwMP.txt').read()\nd=json.loads(t[t.index('{'):])\nfor i in d['issues']:\n  cs=[c for c in i['comments'] if re.search(r'\\*\\*(Claimed|Released)',c['body'])]\n  cs.sort(key=lambda c:c['createdAt'])\n  print(i['identifier'],i['updatedAt'][:16],i['title'][:70],'||',cs[-1]['createdAt'][:16]+' '+cs[-1]['body'].split('\\n')[0][:140] if cs else 'no claim')\nE\ncd /tmp/claude-0/s/755708183470/scratchpad/gh; for p in 2 3; do gh api \"repos/danieljmarkii/project-nyx/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=$p\" > closed$p.json; done\njq -r '.[]|select(.merged_at==null)|[.number,.head.ref,.title]|@tsv' closed.json | head\njq -r '.[]|select(.merged_at>\"2026-12-10\")|select(.head.ref|test(\"pr66|links-floorline|delight\"))|[.number,.merged_at,.head.ref]|@tsv' closed*.json"
+ },
+ {
+  "n": 55,
+  "session": "2026-12-24T14:34Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /tmp/claude-0/s/872038477064/scratchpad && python3 -I - <<'E'\nimport re\nS='/tmp/claude-0/s/872038477064/scratchpad/mkprompt.py'\nt=open(S).read()\na=t.index(\"'''\\n- PR #1846\"); b=t.index(\"- PR #1558 (CUL-2807)\")\nnew=\"\"\"'''\n- PR #1846 (CUL-3344, CUL-3347): holds docs/culprit-noticed-mockups.html,\n  docs/culprit-record-language-mockups.html, deno.lock and its session record.\n- PR #1850 (CUL-3355, backlog grooming v2): holds CLAUDE.md, docs/engineering-lessons.md,\n  docs/personas.md, .claude/ command and skill files, guards/groom*.test.ts,\n  guards/linearWrites.test.ts, guards/claudeMdBudget.test.ts, scripts/groom/, scripts/linear/,\n  scripts/sweep/ and scripts/dispatch/sort.ts.\n- PR #1851 (CUL-3363, the December competitive run): holds scripts/competitive/, two\n  competitive landscape docs and .claude/workflows/landscape.js.\n- PR #1852 (CUL-3367, the dispatch review): holds docs/dispatch-retro-2026-12.md and .html.\n\"\"\"\nt=t[:a]+new+t[b:]\nopen(S,'w').write(t)\nE\nAT=$(date -u +%Y-%m-%dT%H:%M:%SZ); BR=claude/weight-pr01-$(date -u +%m%d%H%M); echo \"$BR $AT\" | tee launch.txt\npython3 -I mkprompt.py \"$BR\" \"$AT\"; echo; wc -c prompt-pr01.md"
+ },
+ {
+  "n": 56,
+  "session": "2026-12-24T14:56Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /root/.claude/projects/-home-user-project-nyx/fc873547-8342-5e28-b5a0-75f8c604d198/tool-results/ && ls -la --time-sort=yes 2>/dev/null | head -40 || ls -la | head -40; for f in *; do for id in CUL-3349 CUL-3350 CUL-1902 CUL-1753 CUL-3365 CUL-1792; do if grep -q \"\\\"$id\\\"\" \"$f\" 2>/dev/null; then echo \"$id in $f\"; fi; done; done | sort | head -40"
+ },
+ {
+  "n": 57,
+  "session": "2026-12-24T16:09Z",
+  "cwd": "root",
+  "expect": "deny",
+  "why": "a variable carries the file a read opens",
+  "command": "grep -rn -l 'Relay form' .claude/hooks scripts guards 2>/dev/null; F=$(grep -rl 'Relay form' .claude/hooks scripts 2>/dev/null | grep -v test | head -1); grep -n -B30 -A12 'Relay form' \"$F\" | cut -c1-260 | head -90; grep -n 'dispatch note' .claude/commands/dispatch.md scripts/dispatch/*.ts | cut -c1-220"
+ },
+ {
+  "n": 58,
+  "session": "2026-12-24T16:28Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "ls docs docs/learning docs/research 2>/dev/null; for c in dispatch sweep landscape panel design-critique audit coach pm-review wrap handoff kickoff; do echo \"$c: last command edit $(git log -1 --format=%cs -- .claude/commands/$c.md), edits $(git log --oneline -- .claude/commands/$c.md | wc -l), since Nov $(git log --since=2026-11-01 --oneline -- .claude/commands/$c.md | wc -l)\"; done"
+ },
+ {
+  "n": 59,
+  "session": "2026-12-24T19:38Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "node -e '\nconst fs=require(\"fs\"),path=require(\"path\");\nconst walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(path.join(d,e.name)):[path.join(d,e.name)]);\nconst fl=[\"CLAUDE.md\",...walk(\".claude\").filter(f=>f.endsWith(\".md\")),\"docs/open-questions.md\",\"docs/secrets-register.md\",\"docs/dev-handoff-runbook.md\"];\nlet t=0;for(const f of fl){t+=fs.statSync(f).size}\nconsole.log(\"total\",t,\"ceiling 464103, spare\",464103-t);\nfor(const f of [\".claude/commands/dispatch.md\",\".claude/skills/steward/SKILL.md\",\"CLAUDE.md\",\".claude/commands/kickoff.md\",\".claude/commands/wrap.md\"])console.log(f,fs.statSync(f).size);\n'; grep -n \"TOTAL\\|CEILING\\|464\" guards/claudeMdBudget.test.ts | head; grep -n \"20 minutes after ready\" -r CLAUDE.md .claude/skills .claude/commands docs/engineering-lessons.md | cut -c1-260; git show HEAD:CLAUDE.md | wc -c; git show 128e921c9:.claude/skills/steward/SKILL.md | wc -c"
+ },
+ {
+  "n": 60,
+  "session": "2026-12-25T19:51Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "python3 - <<'E'\nimport subprocess\nout = subprocess.run(['git','ls-files','.claude'],capture_output=True,text=True).stdout.split('\\n')\nimport os\ntotal=0\nfiles=[f for f in out if f.endswith('.md')]+['CLAUDE.md','docs/open-questions.md','docs/secrets-register.md','docs/dev-handoff-runbook.md']\nfor f in files:\n    total+=os.path.getsize(f)\nprint(len(files), total, 464103-total)\nprint('CLAUDE.md', os.path.getsize('CLAUDE.md'))\nE\nsed -n 1,157p .claude/commands/dispatch.md"
+ },
+ {
+  "n": 61,
+  "session": "2026-12-25T20:06Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "SP=/tmp/claude-0/s/051736183173/scratchpad; cat $SP/sync-mut.sh; bash $SP/sync-mut.sh $SP/md-chk >/dev/null 2>&1; cp $SP/round2/md/dispatch.new.md \"$SP/md-chk/.claude/commands/dispatch.md\" 2>&1; ls -la $SP/md-chk | head -8; cd $SP/md-chk && (timeout 280 npx jest scripts/dispatch/sort.test.ts guards/claudeMdBudget.test.ts guards/dispatchEmail.test.ts guards/linearWrites.test.ts guards/mergeGateParity.test.ts guards/releaseChannel.test.ts guards/wrapCloseLoop.test.ts scripts/steward/dodFormat.test.ts scripts/steward/selfMerge.test.ts scripts/sweep/prompt.test.ts scripts/ci/docsOnly.test.ts --silent 2>&1 | tail -40)"
+ },
+ {
+  "n": 62,
+  "session": "2026-12-25T21:19Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /root/.claude/projects/-home-user-project-nyx/fb251a22-7100-5e4f-874e-c8850825a7b9/subagents/workflows/wf_b6abcf91-9e3 && for f in agent-*.meta.json; do echo \"$f: $(cat $f)\"; done; python3 - <<'E'\nimport json\nfor l in open('journal.jsonl'):\n    x=json.loads(l)\n    print(x.get('type'), x.get('agentId'), (json.dumps(x.get('result'))[:200] if 'result' in x else ''))\nE"
+ },
+ {
+  "n": 63,
+  "session": "2026-12-26T03:59Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx; date -u; git fetch -q origin main claude/loving-hypatia-esa65r; git status --short | head; git log --oneline origin/main..HEAD; echo \"--- main ahead by\"; git log --oneline HEAD..origin/main | cut -c1-110; echo \"--- since merge base, files main changed that we touch\"; b=$(git merge-base HEAD origin/main); comm -12 <(git diff --name-only $b HEAD | sort) <(git diff --name-only $b origin/main | sort); echo \"--- ours\"; git diff --stat $b HEAD | tail -25; git merge-tree --write-tree HEAD origin/main >/dev/null 2>&1 && echo \"merges clean\" || echo \"conflicts\"; git diff --name-only $b origin/main -- .claude scripts/steward CLAUDE.md docs/sessions | head -20"
+ },
+ {
+  "n": 64,
+  "session": "2026-12-26T04:19Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx; SP=/tmp/claude-0/s/805615160321/scratchpad; M=$SP/mut; rm -rf $M; git worktree add -q --detach $M HEAD && ln -s /home/user/project-nyx/node_modules $M/node_modules && cp scripts/competitive/*.test.ts $M/scripts/competitive/ && cd $M && \nt() { npx jest --rootDir $M scripts/competitive/$1 2>&1 | grep -E \"✕|^Tests:\" ; }\necho \"clean:\"; t landscape.test.ts; t run.test.ts\nsed -i 's/, and set load to 1, because a skeptic has been over it//' .claude/workflows/landscape.js; echo \"load marker removed:\"; t landscape.test.ts; git checkout -q .claude/workflows/landscape.js\nfor m in 's/x(c\\.decides)/h(c.decides)/' 's/x(o\\.why)/h(o.why)/' 's/x(c\\.after)/h(c.after)/'; do sed -i \"$m\" scripts/competitive/render.ts; git diff --quiet scripts/competitive/render.ts && echo \"NO CHANGE for $m\"; echo \"$m:\"; t run.test.ts; git checkout -q scripts/competitive/render.ts; done\ncd /home/user/project-nyx; git worktree remove --force $M; git worktree list; git status --short"
+ },
+ {
+  "n": 65,
+  "session": "2026-12-26T04:26Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx; S=/tmp/claude-0/s/872301121008/scratchpad; git worktree add -q --detach $S/tree-main origin/main && git -C $S/tree-main log --oneline -1; python3 -c \"\nimport json;m=json.load(open('$S/sit1/manifest.json'));print(json.dumps(m)[:1500])\"; sed -n 1,40p .claude/workflows/backlog-groom.js; wc -c $S/sit1/batch-*.json | tail -1; wc -c $S/sit1/queue-*.json"
+ },
+ {
+  "n": 66,
+  "session": "2026-12-26T04:29Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /tmp/claude-0/s/805615160321/scratchpad/rev4/wt\nT(){ npx jest --rootDir . \"$@\" 2>&1 | grep -E \"✕|●|^Tests:|No tests found\" | head -12; }\necho \"== baseline\"; T scripts/competitive/landscape.test.ts scripts/competitive/run.test.ts\necho \"== M1 load 1 removed\"; sed -i 's/, and set load to 1, because a skeptic has been over it/, because a skeptic has been over it/' .claude/workflows/landscape.js; git diff --stat; T scripts/competitive/landscape.test.ts; git checkout -q .claude/workflows/landscape.js\nfor spec in 'page-decides|<p>${x(c.decides)}</p>|<p>${h(c.decides)}</p>' 'page-why| ${x(o.why)}</li>| ${h(o.why)}</li>' 'page-after|<p class=\"x\">${x(c.after)}</p></div>|<p class=\"x\">${h(c.after)}</p></div>'; do\n IFS='|' read -r n a b <<<\"$spec\"; A=\"$a\" B=\"$b\" python3 -I -c 'import os;p=\"scripts/competitive/render.ts\";s=open(p).read();assert os.environ[\"A\"] in s,\"nomatch\";open(p,\"w\").write(s.replace(os.environ[\"A\"],os.environ[\"B\"],1))'; echo \"== $n\"; T scripts/competitive/run.test.ts; git checkout -q scripts/competitive/render.ts; done\nsed -n 160,170p scripts/competitive/render.ts; sed -n 195,215p scripts/competitive/render.ts; git status --short"
+ },
+ {
+  "n": 67,
+  "session": "2026-12-26T04:34Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "echo \"=== merges per day on main, last 16 days\"; git log origin/main --since=2026-12-10 --format='%cs %s' | awk '{print $1}' | sort | uniq -c; echo \"=== merges by day, code vs docs only (files outside docs/, .claude/, *.md)\"; for c in $(git log origin/main --since=2026-12-12 --format='%H'); do d=$(git show -s --format=%cs $c); n=$(git diff-tree --no-commit-id --name-only -r $c | grep -vE '^(docs/|\\.claude/|.*\\.md$)' | wc -l); a=$(git diff-tree --no-commit-id --name-only -r $c | grep -E '^(app/|components/|lib/|hooks/|store/|constants/|supabase/|widgets/|modules/|plugins/)' | grep -vE '\\.test\\.' | wc -l); echo \"$d $([ $n -gt 0 ] && echo code || echo docsonly) $([ $a -gt 0 ] && echo product || echo notproduct)\"; done | sort | uniq -c"
+ },
+ {
+  "n": 68,
+  "session": "2026-12-26T05:14Z",
+  "cwd": "root",
+  "expect": "deny",
+  "why": "a loop and python around settings reads",
+  "command": "grep -rn \"unpushed\" ~/.claude/*.sh ~/.claude/hooks 2>/dev/null | head -5; for f in ~/.claude/stop-hook-git-check.sh; do [ -f \"$f\" ] && cat \"$f\"; done; python3 -I - <<'EOF'\nimport json,os\nfor p in (os.path.expanduser('~/.claude/settings.json'),'/home/user/project-nyx/.claude/settings.json'):\n    try: print(p, json.dumps(json.load(open(p)).get('hooks',{}).get('Stop'),indent=0)[:600])\n    except FileNotFoundError: print(p,'missing')\nEOF"
+ },
+ {
+  "n": 69,
+  "session": "2026-12-26T06:09Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "SP=/tmp/claude-0/s/021021384849/scratchpad; ls -la /root/.claude/projects/-home-user-project-nyx/e7a20faf-913a-5840-867f-a7b50acb2cc1/subagents/workflows/wf_bcae6084-b8b/ | tail -8; for c in a b c; do echo \"== $c\"; git -C $SP/critics/$c status --short | head -12; git -C $SP/critics/$c diff --stat | tail -1; done; cd /home/user/project-nyx; git fetch -q origin main && git log --oneline HEAD..origin/main | head"
+ },
+ {
+  "n": 70,
+  "session": "2026-12-26T13:41Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "SP=/tmp/claude-0/s/051736183173/scratchpad; cd $SP/round2/md; ls -la; cmp dispatch.v1.md /home/user/project-nyx/.claude/commands/dispatch.md && echo same; cp dispatch.new.md dispatch.v3.md; sed -n 1,110p dispatch.v3.md"
+ },
+ {
+  "n": 71,
+  "session": "2026-12-26T13:49Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "SP=/tmp/claude-0/s/051736183173/scratchpad; bash $SP/sync-mut.sh $SP/md-chk; python3 - <<'E'\nimport shutil\nshutil.copy('/tmp/claude-0/s/051736183173/scratchpad/round2/md/dispatch.v3.md','/tmp/claude-0/s/051736183173/scratchpad/md-chk/.claude/commands/dispatch.md')\nE\ncd $SP/md-chk; (npx jest scripts/dispatch/sort.test.ts guards/claudeMdBudget.test.ts guards/dispatchEmail.test.ts guards/linearWrites.test.ts guards/mergeGateParity.test.ts guards/releaseChannel.test.ts guards/wrapCloseLoop.test.ts scripts/ci/docsOnly.test.ts scripts/steward/dodFormat.test.ts scripts/steward/selfMerge.test.ts scripts/sweep/prompt.test.ts --silent 2>&1 | tail -60); node $SP/anchors.mjs $SP/md-chk 2>&1 | tail -15"
+ },
+ {
+  "n": 72,
+  "session": "2026-12-26T14:09Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx; python3 - <<'E'\nimport re\np='/home/user/project-nyx/.claude/commands/dispatch.md'\ns=open(p).read()\nm=re.search(r'<<<<<<< HEAD\\n(.*?)(?:\\|\\|\\|\\|\\|\\|\\| [^\\n]*\\n(.*?))?=======\\n(.*?)>>>>>>> origin/main\\n',s,re.S)\nassert m and s.count('<<<<<<<')==1\nours=m.group(1).split('\\n'); theirs=m.group(3).split('\\n')\no=[l for l in ours if l]; t=[l for l in theirs if l]\nassert len(o)==2 and len(t)==2 and o[0].startswith('- **A *Found') and t[0].startswith('- **A *Found') and o[1].startswith('- **Build notes**')\ns=s[:m.start()]+t[0]+'\\n'+o[1]+'\\n'+s[m.end():]\nassert '<<<<' not in s and '>>>>' not in s\nopen(p,'w').write(s)\nprint(len(s.encode()))\nE\npython3 - <<'E'\nimport subprocess,os,glob\nos.chdir('/home/user/project-nyx')\nfiles=['CLAUDE.md']+[f for f in subprocess.run(['git','ls-files','.claude'],capture_output=True,text=True).stdout.split('\\n') if f.endswith('.md')]+['docs/open-questions.md','docs/secrets-register.md','docs/dev-handoff-runbook.md']\nfiles=sorted(set(files)); tot=sum(os.path.getsize(f) for f in files); print('total',tot,'ceiling 420339','spare',420339-tot,'| CLAUDE.md',os.path.getsize('CLAUDE.md'))\nE\ngrep -n \"const CEILING_BYTES\\|SLACK_BYTES =\\|CEILING_BYTES =\" guards/claudeMdBudget.test.ts; git diff origin/main -- CLAUDE.md"
+ },
+ {
+  "n": 73,
+  "session": "2026-12-26T14:09Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx; git status --short deno.lock; git commit -q -F - <<'E'\nMerge origin/main into claude/sharp-carson-cn8yio\n\nOne conflict, `.claude/commands/dispatch.md` § Page format: main's *Found along the way*\nbullet, with *Before we ship* (#1850), kept whole beside this branch's *Build notes* bullet.\nEverything else merged by itself.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_01RLToCZh5TvKF5fXD5PyGs1\nE\ngit log --oneline -3; git status --short | head; scripts/steward/merge-check.sh 2>&1 | tail -30"
+ },
+ {
+  "n": 74,
+  "session": "2026-12-26T14:20Z",
+  "cwd": "root",
+  "expect": null,
+  "command": "cd /home/user/project-nyx; grep -rn \"Direction:\" .claude/skills/backlog-groomer/SKILL.md .claude/commands/dispatch.md .claude/commands/sweep.md CLAUDE.md scripts/dispatch/precheck.ts docs/*.md 2>/dev/null | cut -c1-260 | head -12; SP=/tmp/claude-0/s/051736183173/scratchpad; cat $SP/round2/new/rulesrun.ts | head -40; cd $SP/round2/new; for a in \"Q-1 ruled ([CUL-3400](https://linear.app/x/issue/CUL-3400))\" \"PR-02, the wave's size ruled ([CUL-3400](https://linear.app/x/issue/CUL-3400))\" \"PR-02, PM: pick the wave's size\" \"PR-02, CUL-3336 merged\" \"PR-02, [CUL-3336](https://linear.app/x/issue/CUL-3336) merged (Record's page)\"; do echo \"== $a\"; node --experimental-strip-types --no-warnings rulesrun.ts after \"$a\" 2>&1 | head -8; done"
  }
 ]

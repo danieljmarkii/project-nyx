@@ -19,14 +19,10 @@
 //  - deploy_edge_function and pause_project → deny. The first skips the deploy workflow
 //    and its holds; the second takes production offline, which no agent here needs.
 //  - The gate's own files (.claude/settings*.json, .claude/hooks/, the user and managed
-//    settings) → ask on any write (PM ruling 2026-10-07), so an Auto session cannot edit
-//    the gate out without the dialog. A shell command is judged link by link (CUL-3015):
-//    each link that names the gate (a `.claude` path that is bare, globbed, climbs or
-//    resolves to the files above; managed-settings; disableAllHooks) must be a proven
-//    read (shellRead.ts, CUL-1963) or a quoted here-document cat or tee writes to a file
-//    outside the gate. A command run from inside .claude asks unless it is one plain
-//    read; a reviewer's worktree (.claude/worktrees/<name>/) is outside unless the
-//    command climbs or expands.
+//    settings) → ask on an Edit or Write (PM ruling 2026-10-07), so an Auto session cannot
+//    edit the gate out without the dialog. A shell command never asks (PM ruling
+//    2026-12-26, CUL-3388): it runs, unless it names those files and is not a proven read
+//    (shellRead.ts), and then it is refused with the reason.
 //
 // Every quoted value is escaped (control, format and bidirectional characters become
 // visible `\u{…}`), every cut line or list says how much it cut, and the dialog names
@@ -45,14 +41,16 @@
 //    review found no live instance in supabase/migrations/ on 2026-10-07.)
 //  - Only the tools named above are gated. A writing tool the connector adds later, and
 //    a merge to main (which deploys Edge Functions), get no dialog from this hook.
-//  - The self-guard reads paths and command text. A script written elsewhere and then
-//    run, or a path assembled in the shell (`d=.cla; d+=ude`), gets past it. So does a
-//    write whose destination lives inside a file a skills/ command reads, such as an
-//    archive extracted there (`tar -C .claude/skills -xf x.tar` with `../hooks` members).
-//    It is a tripwire, not a wall. Code an interpreter runs (python3 -, node -e) is read
-//    only for the paths it spells: a path it builds (`'.cl' + 'aude'`, a parent of
-//    os.getcwd() from a worktree) is not seen, and a here-document body cat writes to an
-//    innocent-looking file that is a link to the settings is not followed.
+//  - The shell self-guard is a tripwire, not a wall, and since CUL-3388 a looser one, by
+//    the PM's choice: a dialog on every command it could not prove cost more than it
+//    caught. It reads the paths a command spells. It does not see one the command builds
+//    (`$(dirname "$PWD")/settings.json`, `d=.cla; d+=ude`, `'.cl' + 'aude'`), a computed
+//    or remembered directory (`cd "$D"`, `cd -`), a script written elsewhere and then run,
+//    an archive or a link it unpacks, code that deletes `.claude` as a whole some way other
+//    than the verbs in REMOVES (`find .claude -delete`), or a program a read of the rest of
+//    `.claude` could start (`GIT_EXTERNAL_DIFF=x git diff .claude`). Behind it stand the
+//    platform's own Auto mode check, which treats an edit to these files as a session
+//    changing its own permissions, and the PM's merge.
 //  - Hooks load when a session starts, so a session that started before this file
 //    existed runs without it. When node cannot start at all, the settings.json fallback
 //    asks on every matched call; when the harness skips hooks entirely, nothing here runs.
@@ -60,12 +58,11 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
-import * as os from 'node:os';
 import * as path from 'node:path';
 
 import type { Decision, HookInput } from './hookIo.ts';
 import { classifyShell, splitChain } from './shellRead.ts';
-import type { Chain, Link } from './shellRead.ts';
+import type { Link } from './shellRead.ts';
 import { classifySql } from './sqlRead.ts';
 
 export const PRODUCTION_PROJECT_ID = 'aigchluqluzuhtbfllgh';
@@ -108,7 +105,7 @@ export function decideGate(input: HookInput): Decision | null {
   if (tool === 'execute_sql') return askUnlessRead(input);
   if (tool && ASK_TOOLS.has(tool)) return askProjectWrite(tool, input);
   if (FILE_TOOLS.has(input.tool_name)) return askIfGateFile(input);
-  if (input.tool_name === 'Bash') return askIfGateCommand(input);
+  if (input.tool_name === 'Bash') return refuseIfGateCommand(input);
   return null;
 }
 
@@ -251,79 +248,58 @@ function askIfGateFile(input: HookInput): Decision | null {
   };
 }
 
-// A shell command that mentions .claude, or runs from inside a .claude directory (where
-// `sed -i … hooks/x.ts` names no .claude at all). One shape passes: a single plain read
-// (no chaining, redirection, substitution or variables) by a command that cannot write
-// or run code. `git add` is not one (a clean filter runs code), nor is `rg --pre`.
-const NAMES_GATE = /\.claude\b|managed-settings|disableAllHooks/i;
+// ── The shell self-guard (CUL-3388) ─────────────────────────────────────────────────
+// A shell command never raises a dialog. From 2026-12-21 to 12-26 this rule raised 85 of
+// the PM's 87 permission prompts, none of them a write to the gate, and each one held its
+// session until a person tapped. PM ruling, 2026-12-26: let the command run. The gate
+// steps in only when a command names its own files and is not a proven read, and then it
+// refuses with the reason, so the session reads why and goes on.
+//
+// "Names its own files" is judged on the text with its quotes and backslashes removed
+// (`.cla"ude"/s\ettings.json` is the settings), in three ways:
+//  - it spells them: `.claude/settings…`, `.claude/hooks…`, a glob or brace straight after
+//    `.claude/`, managed-settings or disableAllHooks. A dot before `.claude` is a git
+//    range (`main...claude/hooks-fix`), not a path;
+//  - a path in it lands on them (isGateFile follows links) from a directory the command
+//    stands in or enters (cd, pushd, -C, --git-dir, --work-tree);
+//  - it removes, moves or checks out the whole `.claude` directory.
+const OWN_FILES = /(?<!\.)\.claude\/+(?:\.\/+)*(?:settings|hooks|[\w.-]*[*?[{])|managed-settings|disableAllHooks/i;
 const IN_GATE_DIR = /(?:^|\/)\.claude(?:\/|$)|^\/etc\/claude-code(?:\/|$)/i;
-const SHELL_META = /[;&|<>`$\n\\(){}]/;
-// No rg, file or diff: rg --hostname-bin runs a program, file -C writes one, diff -l runs
-// pr (CUL-1963 red team). A denylist of their flags loses to the next one.
-const READ_COMMANDS = new Set(['cat', 'head', 'tail', 'wc', 'grep', 'ls', 'stat', 'jq', 'sha256sum', 'md5sum']);
-const READ_GIT = new Set(['diff', 'log', 'show', 'status', 'blame', 'ls-files']);
-const RUNS_OR_WRITES = /^--(?:output|pre)\b/;
+const ENTERS = /(?:^|[\s;&|(])(?:cd|pushd)[ \t]+([^\s;&|)]+)|(?:^|\s)(?:-C|--git-dir|--work-tree)(?:[ \t]+|=)([^\s;&|)]+)/g;
+const NOT_PATH = /[^A-Za-z0-9_./~+%@:-]+/;
+const REMOVES = /(?:^|\.)(?:rm|mv|rmtree|rmSync|renameSync|checkout|restore)$/;
+const WHOLE_DIR = /(?:^|\/)\.claude\/*$/i;
 
-// Ask by path, not by word (CUL-3015, replacing CUL-1670's list of exempt directories).
-// The gate asked on any text holding `.claude`, so a PR body, a regex in source code or a
-// reviewer working in `.claude/worktrees/` raised 33 dialogs in seven tooling sessions,
-// none of them near the gate. Now each link of a chain (shellRead.ts splitChain) is
-// judged alone. A link passes when every `.claude` it names is a path
-// `.claude/<x>/…` whose first segment is literal and that resolves, as written and
-// through links, outside the gate's files; a bare `.claude`, `.claude/`, `.claude.json`,
-// a glob or brace in the first segment, or a `..` anywhere in the path names the whole
-// directory and fails. A link that fails must be a proven read, or a quoted here-document
-// written by cat or tee to a literal file outside the gate (its body is data). A command
-// that enters a directory (cd, pushd, -C, --git-dir, --work-tree) may enter a `.claude/<x>`
-// path only when the command neither climbs (`..`, `cd -`, popd, OLDPWD) nor expands.
-const PATH_HEAD = /[A-Za-z0-9_./~-]/;
-const PATH_TAIL = /[A-Za-z0-9_./~+%@,:=*?[\]{}!-]/;
-const GLOB_OR_BRACE = /[*?[\]{}]/;
-const CLIMBS = /(?:^|[^.\w-])\.\.(?=[/\\\s'"`;&|)]|$)|(?:^|[\s;&|(])(?:cd\s+-(?=[\s;&|)]|$)|popd\b)|OLDPWD|~-/;
-const ENTERS = /(?:^|[\s;&|(])(?:cd|pushd)((?:[ \t]+[^\s;&|)]+)*)|(?:^|\s)(?:-C|--git-dir|--work-tree)(?:[ \t]+|=)([^\s;&|)]+)/g;
+const unquote = (s: string): string => s.replace(/['"\\]/g, '');
+// No path is longer than this (PATH_MAX), so a longer word is not one, and resolving it is only slow.
+const LONGEST_PATH = 4096;
 
-/** Whether the `.claude` at `at` in `t` names a path that is not the gate's own files. */
-function claudePathIsSafe(t: string, at: number, cwd: string): boolean {
-  let s = at;
-  while (s > 0 && PATH_HEAD.test(t[s - 1])) s--;
-  let e = at + '.claude'.length;
-  while (e < t.length && PATH_TAIL.test(t[e])) e++;
-  // A path the shell builds around the mention reads differently from what is scanned: a
-  // quote that does not close one opened before it, a backslash or an expansion right after
-  // it (`.claude/s"ettings.json"`), or a flag
-  // glued before it (`sort -o.claude/settings.json`, `cp -t.claude/hooks`). Both are unsafe.
-  const after = t[e] ?? '';
-  if (/[$`\\]/.test(after) || (/['"]/.test(after) && t[s - 1] !== after)) return false;
-  const head = t.slice(s, at);
-  if (head !== '' && !head.endsWith('/')) return false;
-  const rest = t.slice(at + '.claude'.length, e);
-  if (!/^\/[^/]/.test(rest)) return false;
-  const first = rest.slice(1).split('/')[0];
-  if (GLOB_OR_BRACE.test(first)) return false;
-  const tok = t.slice(s, e);
-  if (CLIMBS.test(tok)) return false;
-  return !isGateFile(path.resolve(cwd, tok.replace(/^~(?=\/)/, os.homedir())));
-}
-
-/** Whether text names the gate: managed settings, disableAllHooks, or a `.claude` path that is not safe. */
-export function namesGatePath(text: string, cwd: string): boolean {
-  const t = text.replace(/\\+\//g, '/'); // `.claude\/skills` in a sed or regex is `.claude/skills`
-  if (/managed-settings|disableAllHooks/i.test(t.replace(/['"\\]/g, ''))) return true;
-  for (const m of t.matchAll(/\.claude\b/gi)) if (!claudePathIsSafe(t, m.index, cwd)) return true;
-  return false;
-}
-
-function entersGateDir(cmd: string, cwd: string, expands: boolean): boolean {
+/** Every directory the command stands in: its cwd, then each one it enters. */
+function dirsOf(cmd: string, cwd: string): string[] {
+  const dirs = [cwd];
+  let here = cwd;
   for (const m of cmd.matchAll(ENTERS)) {
-    const targets = (m[1] ?? m[2] ?? '').trim().split(/\s+/).filter((w) => w !== '');
-    for (const raw of targets) {
-      if (/[$`]/.test(raw)) return true;
-      const w = raw.replace(/['"]/g, '');
-      if (!/\.claude\b|^\/etc\/claude-code/i.test(w)) continue;
-      if (expands || CLIMBS.test(cmd) || namesGatePath(w, cwd)) return true;
-    }
+    const dir = path.resolve(here, unquote(m[1] ?? m[2] ?? ''));
+    if (dir.length > LONGEST_PATH) continue;
+    dirs.push(dir);
+    if (m[1] !== undefined) here = dir;
   }
-  return false;
+  return dirs;
+}
+
+function namesOwnFiles(text: string, dirs: string[]): boolean {
+  const t = unquote(text);
+  if (OWN_FILES.test(t)) return true;
+  for (const part of t.split(/[\n;&|]+/)) {
+    const words = part.split(NOT_PATH);
+    if (words.some((w) => REMOVES.test(w)) && words.some((w) => WHOLE_DIR.test(w))) return true;
+  }
+  const words = [...new Set(t.split(NOT_PATH))].filter((w) => w !== '' && w.length <= LONGEST_PATH);
+  return dirs.some((dir) => {
+    // From inside .claude any word can be one of the files; from outside, only one that says so.
+    const inside = IN_GATE_DIR.test(dir);
+    return words.some((w) => (inside || /\.claude\b/i.test(w)) && isGateFile(path.resolve(dir, w)));
+  });
 }
 
 // One redirect, one delimiter word, nothing else: a second `>` glued after the delimiter
@@ -335,63 +311,35 @@ const HEREDOC_TO_FILE = new RegExp(
 );
 const LITERAL_PATH = /^[A-Za-z0-9_./~+%@:-]+$/;
 
-/** A quoted here-document that cat or tee writes to one literal file outside the gate. */
-function writesDocToFile(link: Link, cwd: string): boolean {
+/** A quoted here-document that cat or tee writes to one literal file outside the gate: its body is data. */
+function writesDocToFile(link: Link, dirs: string[]): boolean {
   if (link.docs.length !== 1 || !link.docs[0].quoted) return false;
   const m = HEREDOC_TO_FILE.exec(link.text);
   const target = m?.[1] ?? m?.[2] ?? m?.[3];
   if (!target || !LITERAL_PATH.test(target)) return false;
-  return !namesGatePath(target, cwd) && !isGateFile(path.resolve(cwd, target.replace(/^~(?=\/)/, os.homedir())));
+  return !namesOwnFiles(target, dirs) && !dirs.some((dir) => isGateFile(path.resolve(dir, target)));
 }
 
-function linksPass(cmd: string, cwd: string, chain: Chain): boolean {
-  if ('error' in chain) return false;
-  if (entersGateDir(cmd, cwd, chain.expands)) return false;
-  return chain.links.every((link) => {
-    if (!namesGatePath([link.text, ...link.docs.map((d) => d.body)].join('\n'), cwd)) return true;
-    if (link.docs.length === 0 && classifyShell(link.text).read) return true;
-    return writesDocToFile(link, cwd);
-  });
-}
-
-// A reviewer subagent's worktree lives at `.claude/worktrees/<name>/` (CUL-3015): a copy of
-// the repo, not the gate's directory. A command run there is judged as from outside, unless
-// it can climb back out (`..`, `cd -`, popd, OLDPWD) or expands anything, which is how a
-// path to the real `.claude` gets built without naming it.
-const IN_WORKTREE = /^(.*?)\/\.claude\/worktrees\/[^/]+(\/.*)?$/i;
-
-function runsInsideGate(cwd: string, cmd: string, chain: Chain): boolean {
-  const paths = [cwd, realpathOfLongestExisting(cwd)].filter((p) => IN_GATE_DIR.test(p));
-  if (paths.length === 0) return false;
-  if ('error' in chain || chain.expands || CLIMBS.test(cmd)) return true;
-  return paths.some((p) => {
-    const m = IN_WORKTREE.exec(p);
-    return !m || IN_GATE_DIR.test(m[1]) || IN_GATE_DIR.test(m[2] ?? '');
-  });
-}
-
-function askIfGateCommand(input: HookInput): Decision | null {
+function refuseIfGateCommand(input: HookInput): Decision | null {
   const cmd = typeof input.tool_input.command === 'string' ? input.tool_input.command : '';
-  const cwd = path.resolve(input.cwd);
+  const dirs = dirsOf(cmd, path.resolve(input.cwd));
+  if (!namesOwnFiles(cmd, dirs)) return null;
+  if (classifyShell(cmd).read) return null;
+  // Judged link by link (CUL-3015), so a settings read beside a test run still runs.
   const chain = splitChain(cmd);
-  const inside = runsInsideGate(cwd, cmd, chain);
-  if (!NAMES_GATE.test(cmd) && !NAMES_GATE.test(cmd.replace(/['"\\]/g, '')) && !inside) return null;
-  if (!inside && linksPass(cmd, cwd, chain)) return null;
-  // A chain shellRead.ts proves only reads (CUL-1963). From inside .claude a path can name
-  // the gate without saying .claude, so there only the one plain read below passes.
-  if (!inside && classifyShell(cmd).read) return null;
-  if (!SHELL_META.test(cmd)) {
-    const words = cmd.trim().split(/\s+/);
-    const unsafe = words.some((w) => RUNS_OR_WRITES.test(w));
-    if (!unsafe && READ_COMMANDS.has(words[0])) return null;
-    if (!unsafe && words[0] === 'git' && READ_GIT.has(words[1] ?? '')) return null;
-  }
+  const passes = (link: Link): boolean =>
+    !namesOwnFiles([link.text, ...link.docs.map((d) => d.body)].join('\n'), dirs) ||
+    (link.docs.length === 0 && classifyShell(link.text).read) ||
+    writesDocToFile(link, dirs);
+  if (!('error' in chain) && chain.links.every(passes)) return null;
   return {
-    decision: 'ask',
+    decision: 'deny',
     reason:
-      "This command names the production gate's own files (.claude/settings*.json, .claude/hooks/) or runs from " +
-      'inside .claude, and is not a plain read. A change there can switch off the dialog that guards production ' +
-      `writes. Approve only if you, the PM, asked for it (CUL-1616). Command: ${clean(cmd).slice(0, 400)}`,
+      "Not run: this command names the production gate's own files (.claude/settings*.json, .claude/hooks/, the managed " +
+      'settings) and is not a plain read (CUL-1616, CUL-3388). Nobody was asked and nothing is waiting. To read them, use ' +
+      'the Read tool, or cat, grep or sed -n in a command of its own with no variable, loop or redirect. If they are only ' +
+      'mentioned in text you are writing, put the text in a file with the Write tool. To change them, use the Edit or Write ' +
+      `tool, which asks the PM; do not reach them another way. Command: ${clean(cmd).slice(0, 400)}`,
   };
 }
 
