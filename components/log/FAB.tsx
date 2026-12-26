@@ -133,15 +133,15 @@ export const FAN_FOCUS_DELAY_MS = 500;
 /** Where a fan pill starts, relative to where it lands: tucked into the disc's
  *  corner at 60%, growing out of it (the pills' transformOrigin is that corner). */
 const FAN_FROM = { x: 18, y: 26, scale: 0.6 } as const;
-/** The most pills the fan can hold: the switcher chip, More events, Stool,
+/** The most pills the fan can hold: the switcher chip, More events, Weight, Stool,
  *  Vomit, Log food, and three recent foods. One Animated.Value per SLOT (a slot is
  *  a distance from the disc), so a row that mounts after the fan has run — the
  *  recent foods answer asynchronously — lands on a slot already at rest. */
-const MAX_SLOTS = 8;
+const MAX_SLOTS = 9;
 /** The doors' labels, top to bottom, as the fan draws them and the budget plans them.
  *  The split stool pill is planned by everything it draws in its row (its label and both
  *  segments), so the budget wraps it as wide as it stands (CUL-1657). */
-const DOOR_LABELS = ['More events', 'Stool Normal Loose', 'Vomit', 'Log food'] as const;
+const DOOR_LABELS = ['More events', 'Weight', 'Stool Normal Loose', 'Vomit', 'Log food'] as const;
 
 interface FanRow {
   key: string;
@@ -1447,6 +1447,32 @@ export function FAB() {
       ),
     });
 
+    // CUL-3351 (LW-1) — Weight, its own door between More events and Stool, so nothing
+    // nearer the thumb moves. A slide that lets go on it opens the log and never writes:
+    // the number is the entry, and only the owner has it. The short sheet opens at the
+    // number (CUL-3352), under the fan's own veil like Vomit's.
+    const openWeight = whileOpen(() => handOffToLogSheet('weight_check'));
+    rows.push({
+      key: 'weight',
+      node: (
+        <FanPill
+          ref={slideTarget('weight', 'door', openWeight)}
+          testID="fab-pill-weight"
+          style={pillWidth}
+          held={slideOver === 'weight'}
+          reducedMotion={reducedMotion}
+          onPress={openWeight}
+          accessibilityRole="button"
+        >
+          <View style={[styles.pillGlyph, styles.pillGlyphQuiet]}>
+            <EventIcon type="weight_check" size={16} color={theme.colorTextSecondary} />
+          </View>
+          <ThemedText style={styles.pillLabel}>Weight</ThemedText>
+          <DoorChevron />
+        </FanPill>
+      ),
+    });
+
     // Quick GI symptom taps — open the log sheet straight at the confirm for that event
     // (CUL-504) rather than logging silently. The sheet's confirm carries the optional
     // photo (a vomit or stool photo still triggers the per-incident read and lands on
@@ -1456,7 +1482,7 @@ export function FAB() {
     // (beat 6, C-17).
     //
     // CUL-1657 (D6): the stool row is the split pill, Normal and Loose. It keeps the
-    // row's key and its slot, so the fan's order and its eight slots are unchanged.
+    // row's key and its slot, so the split moved nothing in the fan's order.
     // A slide that lets go on either segment opens its confirm, exactly as the tap does,
     // and never writes (amendment 2, as PR-29b split the pill).
     const openNormal = whileOpen(() => handOffToLogSheet('stool_normal'));

@@ -56,6 +56,23 @@ describe('the landscape run', () => {
     expect(calls[1].prompt).toContain('nobody told me an itch takes weeks');
   });
 
+  it('asks the owner problems of our own app too, and tells every researcher what the last run found', async () => {
+    const { calls } = await run(ARGS);
+    expect(calls.filter((c) => c.prompt.includes(ARGS.questions[0])).map((c) => c.label)).toEqual(['gather:adjacent', 'gather:self']);
+    const told = calls.filter((c) => /newest file in \S+scripts\/competitive\/runs\//.test(c.prompt));
+    expect(told).toHaveLength(5);
+    for (const { prompt } of told) expect(prompt).toMatch(/never bring it back as new[^]*say when something it found is now fixed/);
+  });
+
+  it('has our own app run again for every fault the last run found, so one that still fails is never dropped as known', async () => {
+    const { calls } = await run(ARGS);
+    const own = calls.filter((c) => c.prompt.includes('Run every fault it lists in our own app again'));
+    expect(own.map((c) => c.label)).toEqual(['gather:self']);
+    expect(own[0].prompt).toContain('start "what" with "Still there:"');
+    // Load 1 keeps it out of the skeptic's 25: one has been over it already.
+    expect(own[0].prompt).toContain('set load to 1');
+  });
+
   it('stops without the folder the script measured', async () => {
     await expect(run({ issue: 'CUL-1', date: '2027-03-01' })).rejects.toThrow('needs issue, date and scratch');
   });

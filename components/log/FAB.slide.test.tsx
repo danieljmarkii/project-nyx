@@ -43,7 +43,8 @@ jest.mock('../pet/PetSwitcherSheet', () => ({ PetSwitcherSheet: () => null }));
 // The fan at rest on a 390pt phone, in window points: 44pt pills 8pt apart, the split
 // stool pill's two segments side by side, the disc below the lowest food.
 const mockFrames: Record<string, { x: number; y: number; width: number; height: number }> = {
-  'fab-pill-more': { x: 100, y: 300, width: 260, height: 44 },
+  'fab-pill-more': { x: 100, y: 248, width: 260, height: 44 },
+  'fab-pill-weight': { x: 100, y: 300, width: 260, height: 44 },
   'fab-stool-normal': { x: 250, y: 352, width: 52, height: 44 },
   'fab-stool-loose': { x: 306, y: 352, width: 52, height: 44 },
   'fab-pill-vomit': { x: 100, y: 404, width: 260, height: 44 },
@@ -211,6 +212,19 @@ describe('amendment 2 — a symptom opens its confirm and never writes', () => {
     move(view, centreOf(testID));
     lift(view, centreOf(testID));
     expect(useUiStore.getState().logSheet).toEqual({ initialType, veil: 'handed' });
+    expect(insertMeal).not.toHaveBeenCalled();
+  });
+
+  // CUL-3351 (weight log spec §7 criterion 3).
+  it('Weight opens the log and writes nothing', async () => {
+    const view = await mount();
+    await hold(view);
+    move(view, centreOf('fab-pill-weight'));
+    expect(StyleSheet.flatten(view.getByTestId('fab-pill-weight').props.style).backgroundColor).toBe(theme.colorSurfaceSubtle);
+    expect(useUiStore.getState().logSheet).toBeNull();
+    lift(view, centreOf('fab-pill-weight'));
+    expect(router.push).not.toHaveBeenCalled();
+    expect(useUiStore.getState().logSheet).toEqual({ initialType: 'weight_check', veil: 'handed' });
     expect(insertMeal).not.toHaveBeenCalled();
   });
 

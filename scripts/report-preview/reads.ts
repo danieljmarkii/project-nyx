@@ -140,7 +140,7 @@ export const READS: readonly ReadSpec[] = [
   {
     name: 'weight_checks',
     table: 'weight_checks',
-    select: 'event_id, weight_kg, source, source_basis, events(occurred_at, deleted_at)',
+    select: 'event_id, weight_kg, source, source_basis, created_at, events(occurred_at, deleted_at)',
     order: NEWEST,
     preApplied: [PET],
     single: false,

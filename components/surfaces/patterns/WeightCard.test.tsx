@@ -22,6 +22,7 @@ import { WeightCard } from './WeightCard';
 import { LABEL_ROOM, WeightDots } from '../../charts/WeightDots';
 import { HOME_SCALE_CAVEAT } from '../../../lib/chartCopy';
 import { theme } from '../../../constants/theme';
+import { useUiStore } from '../../../store/uiStore';
 
 configure({ defaultIncludeHiddenElements: true });
 
@@ -118,11 +119,18 @@ describe('WeightCard (Design v2)', () => {
   });
 
   it('n = 1: the number and its date, the note, no band; the door is "Add ›" into the weigh-in (§04)', () => {
-    const { getByTestId, queryByTestId } = render(<WeightCard readings={[r(4.6, at(2026, 9, 12))]} readingCount={1} petId="p1" />);
+    (router.push as jest.Mock).mockClear();
+    const { getByTestId, queryByTestId, getByLabelText } = render(<WeightCard readings={[r(4.6, at(2026, 9, 12))]} readingCount={1} petId="p1" />);
     expect(getByTestId('weight-card-header').props.children).toBe('Weight · 1 reading');
     expect(getByTestId('weight-card-door').props.accessibilityLabel).toBe('Add a second reading');
     fireEvent.press(getByTestId('weight-card-door'));
-    expect(router.push).toHaveBeenLastCalledWith('/log?type=weight_check');
+    expect(router.push).not.toHaveBeenCalled();
+    expect(useUiStore.getState().logSheet).toEqual({ initialType: 'weight_check', veil: 'own' });
+    useUiStore.setState({ logSheet: null });
+    fireEvent.press(getByLabelText('Log a weigh-in for your pet'));
+    expect(router.push).not.toHaveBeenCalled();
+    expect(useUiStore.getState().logSheet).toEqual({ initialType: 'weight_check', veil: 'own' });
+    useUiStore.setState({ logSheet: null });
     expect(getByTestId('weight-number-value').props.children).toBe('10.1 lbs');
     expect(getByTestId('weight-card-note').props.children).toBe('One reading is a number, not a line. The second one draws the band.');
     expect(queryByTestId('weight-plot')).toBeNull();
@@ -188,6 +196,17 @@ describe('WeightCard (Design v2)', () => {
     const bg = flat(getByTestId('weight-dot-0').props.style).backgroundColor as unknown as string;
     expect(bg).not.toBe(theme.colorAccent);
     expect(bg).not.toBe(theme.colorEventSymptom);
+  });
+
+  it('at one instant the delta reads to the entry made last (CUL-3378)', () => {
+    const when = at(2026, 9, 12);
+    const readings = [
+      { ...r(4.45, at(2026, 8, 1)), createdAt: at(2026, 8, 1) },
+      { ...r(3.72, when), createdAt: at(2026, 9, 14) },
+      { ...r(4.4, when), createdAt: at(2026, 9, 13) },
+    ];
+    const { getByTestId } = render(<WeightCard readings={readings} readingCount={3} petId="p1" />);
+    expect(getByTestId('weight-card-delta')).toHaveTextContent(/1\.6/);
   });
 
   it('empty: the invitation to weigh, no door, the action', () => {

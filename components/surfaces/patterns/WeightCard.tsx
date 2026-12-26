@@ -8,6 +8,7 @@ import { formatWeightDate, kgToLbsNum, type WeightReading } from '../../../lib/w
 import { petNameOrYours, pluralize } from '../../../lib/dashboardCards';
 import { WeightDots } from '../../charts/WeightDots';
 import { ThemedText } from '../../ui/ThemedText';
+import { useUiStore } from '../../../store/uiStore';
 
 // WeightCard (Design v2) — readings as dots by DATE on a stepped band (D2-5 · CUL-1067;
 // design authority `docs/culprit-design-v4-mockups.html` §04 option A, ruled R4-4: "dots by
@@ -67,11 +68,12 @@ export function weightHeader(drawn: number, total: number): string {
 
 export function WeightCard({ readings, readingCount, petName, petId, drawIn = false }: Props) {
   const name = petNameOrYours(petName);
+  const openLogSheet = useUiStore((s) => s.openLogSheet);
   // One set of readings for both models: a stored weight that rounds to 0.0 lbs is not
   // drawn, so it must not set the line's direction from the kilograms either.
   const drawable = readings.filter((r) => kgToLbsNum(r.weightKg) > 0);
-  const model = weightBand(drawable.map((r) => ({ value: kgToLbsNum(r.weightKg), occurredAt: r.occurredAt })));
-  const modelKg = weightBand(drawable.map((r) => ({ value: r.weightKg, occurredAt: r.occurredAt })));
+  const model = weightBand(drawable.map((r) => ({ value: kgToLbsNum(r.weightKg), occurredAt: r.occurredAt, createdAt: r.createdAt })));
+  const modelKg = weightBand(drawable.map((r) => ({ value: r.weightKg, occurredAt: r.occurredAt, createdAt: r.createdAt })));
   const count = Math.max(readingCount, model.points.length);
   const delta = weightDeltaLine(model, UNIT, formatWeightDate, { model: modelKg, noiseAbs: HOME_SCALE_NOISE_KG });
 
@@ -90,7 +92,7 @@ export function WeightCard({ readings, readingCount, petName, petId, drawIn = fa
             style={styles.door}
             onPress={() =>
               count === 1
-                ? router.push('/log?type=weight_check')
+                ? openLogSheet('weight_check')
                 : router.push({ pathname: '/weight-history', params: { petId } })
             }
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
@@ -127,7 +129,7 @@ export function WeightCard({ readings, readingCount, petName, petId, drawIn = fa
       {/* The primary action, every state — the next reading is always the wanted next step.
           No hitSlop: a 44pt box, with the door above it (C-5). */}
       <Pressable
-        onPress={() => router.push('/log?type=weight_check')}
+        onPress={() => openLogSheet('weight_check')}
         style={styles.action}
         accessibilityRole="button"
         accessibilityLabel={`Log a weigh-in for ${name}`}

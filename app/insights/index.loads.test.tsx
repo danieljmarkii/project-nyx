@@ -92,6 +92,7 @@ jest.mock('../../lib/weight', () => ({
 import { act, render } from '@testing-library/react-native';
 import PatternsScreen from './index';
 import { usePetStore } from '../../store/petStore';
+import { useRecordChangeStore } from '../../store/recordChangeStore';
 import * as analytics from '../../lib/analytics';
 import { notEnoughData } from '../../lib/analytics';
 
@@ -161,5 +162,16 @@ describe('Patterns — one load per focus', () => {
       false,
       expect.any(Number),
     );
+  });
+
+  // CUL-3352: the weight sheet saves OVER this page, so focus never changes for it.
+  it('a weight saved or undone from the sheet is one more load, without leaving the page', async () => {
+    usePetStore.setState({ pets: [OTHER], activePet: OTHER });
+    render(<PatternsScreen />);
+    await settle();
+    expect(A.getSymptomCounts).toHaveBeenCalledTimes(1);
+    act(() => useRecordChangeStore.getState().notifyChanged());
+    await settle();
+    expect(A.getSymptomCounts).toHaveBeenCalledTimes(2);
   });
 });

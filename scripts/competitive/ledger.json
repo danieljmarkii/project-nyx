@@ -1,4 +1,9 @@
 [
+  {"id": "CR-9", "run": "2026-12-24", "kind": "Our own app", "title": "Say which trial food nobody has read", "ruling": "open", "ruled": null, "outcome": "none"},
+  {"id": "CR-10", "run": "2026-12-24", "kind": "Table stakes", "title": "Let a medicine be weekly or monthly", "ruling": "open", "ruled": null, "outcome": "none"},
+  {"id": "CR-11", "run": "2026-12-24", "kind": "Adjacent", "title": "Ask what else the pet ate on a trial day", "ruling": "open", "ruled": null, "outcome": "none"},
+  {"id": "CR-12", "run": "2026-12-24", "kind": "Adjacent", "title": "Show the record is saved, and how to get back in", "ruling": "open", "ruled": null, "outcome": "none"},
+  {"id": "CR-13", "run": "2026-12-24", "kind": "Adjacent", "title": "Ask for three full days before the recheck, then stop", "ruling": "open", "ruled": null, "outcome": "none"},
   {"id": "CR-8", "run": "2026-12-23", "kind": "Our own app", "title": "Keep a warning up while the pet is still unwell", "ruling": "open", "ruled": null, "outcome": "none", "issue": "CUL-3349"},
   {"id": "CR-1", "run": "2026-12-23", "kind": "Adjacent", "title": "Ask one good question, when the answer exists", "ruling": "open", "ruled": null, "outcome": "none"},
   {"id": "CR-2", "run": "2026-12-23", "kind": "Quick win", "title": "Repair the visit summary, then test it on three real visits", "ruling": "open", "ruled": null, "outcome": "none", "issue": "CUL-1783"},

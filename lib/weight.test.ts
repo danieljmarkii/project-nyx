@@ -34,6 +34,7 @@ jest.mock('./sync', () => ({
 
 let mockIdCounter = 0;
 jest.mock('./utils', () => ({
+  ...jest.requireActual('./utils'),
   uuid: () => `id-${++mockIdCounter}`,
 }));
 
@@ -53,10 +54,10 @@ jest.mock('./supabase', () => ({
 
 import {
   kgToLbs, kgToLbsNum, lbsToKg, parseWeightLbsToKg, MAX_WEIGHT_LBS,
-  insertWeightCheck, getLatestWeightKg, getWeightKgForEvent, updateWeightCheck,
+  insertWeightCheck, getLatestWeightKg, getLatestWeighing, getWeightKgForEvent, updateWeightCheck,
   getWeightHistory, getWeightReadings, getWeightReadingCount,
   computeWeightTrend, reconcileWeightSnapshotAfterDelete,
-  describeWeightDelta, formatWeightDate, type WeightTrend,
+  describeWeightDelta, formatWeightDate, weightHint, weightFarOffLine, weighInWhen, pushWeightSnapshot, SNAPSHOT_WAIT_MS, type WeightTrend,
 } from './weight';
 import { usePetStore, type Pet } from '../store/petStore';
 
@@ -102,6 +103,18 @@ describe('parseWeightLbsToKg (the no-junk-in-the-trend gate)', () => {
     expect(parseWeightLbsToKg('abc')).toBeNull();
     expect(parseWeightLbsToKg('0')).toBeNull();
     expect(parseWeightLbsToKg('-5')).toBeNull();
+  });
+
+  // CUL-3370: 9,7 then 9,1 used to store 9 and 9, so the loss vanished.
+  it('keeps the decimals of a comma, so a loss between two weigh-ins survives', () => {
+    expect(parseWeightLbsToKg('9,7')).toBe(lbsToKg(9.7));
+    expect(parseWeightLbsToKg('9,1')).toBe(lbsToKg(9.1));
+  });
+
+  it('refuses text it cannot read in full rather than storing the part it could', () => {
+    expect(parseWeightLbsToKg('8 9')).toBeNull();
+    expect(parseWeightLbsToKg('8,9,1')).toBeNull();
+    expect(parseWeightLbsToKg('1,250')).toBeNull();
   });
 
   it('rejects an implausibly-large value so it never wedges the sync queue', () => {
@@ -247,8 +260,28 @@ describe('getLatestWeightKg', () => {
   it('orders by occurred_at and filters soft-deleted parents', async () => {
     await getLatestWeightKg('pet-1');
     const sql = mockGetFirstAsync.mock.calls[0][0] as string;
-    expect(sql).toMatch(/ORDER BY e\.occurred_at DESC/);
+    expect(sql).toMatch(/ORDER BY julianday\(e\.occurred_at\) DESC, julianday\(e\.created_at\) DESC/);
     expect(sql).toMatch(/e\.deleted_at IS NULL/);
+  });
+});
+
+// Three answers, never two (CUL-3351): the hint says "first weigh-in" only over a null.
+describe('getLatestWeighing', () => {
+  const occurred_at = '2026-10-02T13:00:00.000Z';
+
+  it('a reading, with its date', async () => {
+    mockGetFirstAsync.mockResolvedValueOnce({ weight_kg: 3.67, occurred_at });
+    expect(await getLatestWeighing('p1')).toEqual({ weightKg: 3.67, occurredAt: occurred_at });
+  });
+
+  it('null for a pet never weighed', async () => {
+    mockGetFirstAsync.mockResolvedValueOnce(null);
+    expect(await getLatestWeighing('p1')).toBeNull();
+  });
+
+  it('undefined, not null, for a weigh-in whose value is not on this phone yet', async () => {
+    mockGetFirstAsync.mockResolvedValueOnce({ weight_kg: null, occurred_at });
+    expect(await getLatestWeighing('p1')).toBeUndefined();
   });
 });
 
@@ -336,7 +369,7 @@ describe('getWeightHistory', () => {
     const [sql, args] = mockGetAllAsync.mock.calls[0];
     expect(sql).toMatch(/JOIN events e ON e\.id = wc\.event_id/);
     expect(sql).toMatch(/e\.deleted_at IS NULL/);
-    expect(sql).toMatch(/ORDER BY e\.occurred_at DESC/);
+    expect(sql).toMatch(/ORDER BY julianday\(e\.occurred_at\) DESC, julianday\(e\.created_at\) DESC/);
     expect(sql).toMatch(/LIMIT \?/);
     expect(args).toEqual(['pet-1', 12]);
   });
@@ -378,7 +411,7 @@ describe('getWeightReadings (CUL-223 — the history screen\'s read)', () => {
     const [sql, args] = mockGetAllAsync.mock.calls[0];
     expect(sql).toMatch(/JOIN events e ON e\.id = wc\.event_id/);
     expect(sql).toMatch(/e\.deleted_at IS NULL/);
-    expect(sql).toMatch(/ORDER BY e\.occurred_at DESC/);
+    expect(sql).toMatch(/ORDER BY julianday\(e\.occurred_at\) DESC, julianday\(e\.created_at\) DESC/);
     expect(sql).not.toMatch(/LIMIT/);
     expect(args).toEqual(['pet-1']);
   });
@@ -454,6 +487,16 @@ describe('computeWeightTrend — the window is not the record (CUL-223)', () => 
 });
 
 describe('computeWeightTrend (descriptive, never a verdict)', () => {
+  it('at one instant, and at one second, the later entry is the latest (CUL-3378)', () => {
+    const first = { weightKg: 4.4, occurredAt: '2026-06-10T10:30:00.000Z', createdAt: '2026-06-10T10:31:00.000Z' };
+    const fix = { weightKg: 3.72, occurredAt: '2026-06-10T10:30:00+00:00', createdAt: '2026-06-10T10:32:00+00:00' };
+    expect(computeWeightTrend([first, fix]).latestLbs).toBe(8.2);
+    expect(computeWeightTrend([fix, first]).latestLbs).toBe(8.2);
+    const milli = { ...fix, occurredAt: '2026-06-10T10:30:00.001+00:00' };
+    const synced = { ...first, occurredAt: '2026-06-10T10:30:00+00:00' };
+    expect(computeWeightTrend([milli, synced]).latestLbs).toBe(8.2);
+  });
+
   const r = (weightKg: number, occurredAt: string) => ({ weightKg, occurredAt });
 
   it('returns the empty shape for no readings', () => {
@@ -578,6 +621,87 @@ describe('formatWeightDate', () => {
   });
 });
 
+// The line under the log's empty field (weight log spec §2.2, CUL-3351).
+describe('weightHint', () => {
+  // Built from local components (C-29): the hint names a local day.
+  const nov14 = new Date(new Date().getFullYear(), 10, 14, 19, 30).toISOString();
+
+  it('names the last weigh-in and its day, whatever the profile says', () => {
+    const last = { weightKg: 3.67, occurredAt: nov14 };
+    expect(weightHint({ petName: 'Nyx', last, profileKg: 3.67 })).toBe('Last: 8.1 lb on Nov 14');
+    expect(weightHint({ petName: 'Nyx', last, profileKg: 21 })).toBe('Last: 8.1 lb on Nov 14');
+    expect(weightHint({ petName: 'Nyx', last, profileKg: null })).toBe('Last: 8.1 lb on Nov 14');
+  });
+
+  it('stamps the year on a weigh-in from another year', () => {
+    const year = new Date().getFullYear() - 1;
+    const last = { weightKg: 3.67, occurredAt: new Date(year, 10, 14, 19, 30).toISOString() };
+    expect(weightHint({ petName: 'Nyx', last, profileKg: null })).toBe(`Last: 8.1 lb on Nov 14, ${year}`);
+  });
+
+  it('says a setup weight is the profile’s, and never calls it a weigh-in', () => {
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: 3.67 })).toBe('From Nyx’s profile: 8.1 lb');
+  });
+
+  it('with neither, says this is the first', () => {
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: null })).toBe('Nyx’s first weigh-in');
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: undefined })).toBe('Nyx’s first weigh-in');
+  });
+
+  it('a profile value that is not a weight is not offered as one', () => {
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: 0 })).toBe('Nyx’s first weigh-in');
+    expect(weightHint({ petName: 'Nyx', last: null, profileKg: -2 })).toBe('Nyx’s first weigh-in');
+  });
+
+  it('a read that has not answered says nothing, with a profile weight or without', () => {
+    expect(weightHint({ petName: 'Nyx', last: undefined, profileKg: 3.67 })).toBeNull();
+    expect(weightHint({ petName: 'Nyx', last: undefined, profileKg: null })).toBeNull();
+  });
+});
+
+// Weight log spec §2.2's last row and §7 criterion 8 (CUL-3352).
+describe('weightFarOffLine', () => {
+  const nov14 = new Date(new Date().getFullYear(), 10, 14, 19, 30).toISOString();
+  const eight = { weightKg: 3.67, occurredAt: nov14 }; // 8.1 lb
+  const eighty = { weightKg: 36.51, occurredAt: nov14 }; // 80.5 lb
+  const line = (typed: string, last: typeof eight | null | undefined = eight, settled = false) =>
+    weightFarOffLine({ typed, last, settled });
+
+  it('shows at 81 and at 0.8 against 8.1, in the ruled words', () => {
+    const words = 'That’s a long way from 8.1 lb on Nov 14. Check the number, or log it if it’s right.';
+    expect(line('81')).toBe(words);
+    expect(line('0.8')).toBe(words);
+    expect(line('0,8')).toBe(words);
+  });
+
+  it('never at the 8 on the way to 80.5; only once the typing rests on it', () => {
+    for (const step of ['8', '80', '80.', '80.5']) expect(line(step, eighty)).toBeNull();
+    expect(line('8', eighty, true)).toContain('80.5 lb');
+    expect(line('8.', eighty)).toBeNull();
+  });
+
+  it('is quiet between two thirds and one and a half times the last one', () => {
+    for (const near of ['5.4', '8.1', '12.1']) expect(line(near, eight, true)).toBeNull();
+    expect(line('5.3')).not.toBeNull();
+    expect(line('12.2')).not.toBeNull();
+  });
+
+  it('never invites a save the button refuses, and needs a weigh-in to compare with', () => {
+    for (const refused of ['', '0', '0.0', '801', '8..1', '8,125']) expect(line(refused, eight, true)).toBeNull();
+    expect(line('81', null, true)).toBeNull();
+    expect(weightFarOffLine({ typed: '81', last: undefined, settled: true })).toBeNull();
+  });
+});
+
+describe('weighInWhen', () => {
+  const now = new Date(2026, 10, 15, 0, 20);
+  it('names today, yesterday, then the date, on local days', () => {
+    expect(weighInWhen(new Date(2026, 10, 15, 0, 5), now)).toMatch(/^today, 12:05/);
+    expect(weighInWhen(new Date(2026, 10, 14, 23, 50), now)).toMatch(/^yesterday, 11:50/);
+    expect(weighInWhen(new Date(2025, 10, 13, 9, 0), now)).toMatch(/^Nov 13, 2025, 0?9:00/);
+  });
+});
+
 // ── CUL-641: the delete-side snapshot reconcile ──────────────────────────────
 //
 // The defect this closes: `pets.weight_kg` is re-pointed on every weigh-in WRITE
@@ -676,6 +800,45 @@ describe('reconcileWeightSnapshotAfterDelete (CUL-641)', () => {
     expect(mockPetsUpdate).toHaveBeenCalledWith({ weight_kg: null });
     gate(56.25);
     expect(usePetStore.getState().activePet?.weight_kg).toBeNull();
+  });
+
+  it('waits for the save’s own server write, or the undone number would land last (CUL-3352)', async () => {
+    let land: () => void = () => undefined;
+    const order: string[] = [];
+    mockPetsEq.mockImplementationOnce(() => {
+      order.push('save sent');
+      const answer = new Promise<{ error: null }>((resolve) => {
+        land = () => { order.push('save landed'); resolve({ error: null }); };
+      });
+      return Object.assign(answer, { eq: mockPetsEqWeight });
+    });
+    void pushWeightSnapshot('pet-1', 56.25);
+    localReads({ latestKg: 5.62 });
+    await reconcileWeightSnapshotAfterDelete('ev-1');
+    // The phone's own copy never waits.
+    expect(usePetStore.getState().activePet?.weight_kg).toBe(5.62);
+    await flush();
+    expect(order).toEqual(['save sent']);
+    expect(mockPetsEqWeight).not.toHaveBeenCalled();
+    land();
+    await flush();
+    gate(56.25);
+  });
+
+  it('a later save waits a bounded time for a request that never answers', async () => {
+    jest.useFakeTimers();
+    try {
+      mockPetsEq.mockImplementationOnce(() => Object.assign(new Promise<{ error: null }>(() => {}), { eq: mockPetsEqWeight }));
+      void pushWeightSnapshot('pet-hung', 56.25);
+      await jest.advanceTimersByTimeAsync(0);
+      void pushWeightSnapshot('pet-hung', 5.62);
+      await jest.advanceTimersByTimeAsync(SNAPSHOT_WAIT_MS - 1);
+      expect(mockPetsUpdate).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(mockPetsUpdate).toHaveBeenLastCalledWith({ weight_kg: 5.62 });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   // ── The gate: a delete may only undo the snapshot write THIS reading made ───

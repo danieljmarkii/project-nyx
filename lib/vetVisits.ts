@@ -1571,6 +1571,33 @@ export async function readHomeAppointment(
 }
 
 /**
+ * The clock time of today's booking for this pet, for *At the vet* on the weight sheet
+ * (weight log spec §2.1, LT-6, CUL-3352), or null when there is none to offer.
+ *
+ * A booking whose visit has been LOGGED still answers: an owner who logs the visit first and
+ * the weight after it was at the same appointment. A booking with no time does not (the
+ * midnight sentinel is not a time), nor one whose time is still to come: a weight can't be
+ * dated later than now. With two today, the later one that has passed.
+ *
+ * Provenance for a time the owner taps, never a count (`guards/visitReaders.test.ts`).
+ */
+export async function readTodayVisitTime(petId: string, now: Date = new Date()): Promise<Date | null> {
+  const rows = await getDb().getAllAsync<{ scheduled_at: string }>(
+    `SELECT scheduled_at FROM vet_appointments
+      WHERE pet_id = ? AND deleted_at IS NULL AND cancelled_at IS NULL`,
+    [petId],
+  );
+  const today = localDateKey(now);
+  const passed = rows
+    .filter((r) => appointmentTimeKnown(r.scheduled_at))
+    // Parsed, never compared as text (C-40).
+    .map((r) => new Date(r.scheduled_at))
+    .filter((d) => localDateKey(d) === today && d.getTime() <= now.getTime())
+    .sort((a, b) => b.getTime() - a.getTime());
+  return passed[0] ?? null;
+}
+
+/**
  * An appointment plus its questions.
  *
  * `questions` is off `LocalVetAppointment` deliberately: the card and the list never

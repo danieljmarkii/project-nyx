@@ -95,6 +95,8 @@ export interface NamedPayload {
   // `null` is "it was genuinely unset" — so this is read with an explicit
   // `undefined` check, never `?? null`.
   previousSnapshotKg?: number | null;
+  // CUL-3352 — what the save moved the profile weight to (`SavedWeight.snapshotWrittenKg`).
+  snapshotWrittenKg?: number;
   // CUL-645 — whether this record carries a photo, so the card can gate Undo
   // behind a confirm that NAMES what is about to go (§ the ruling on this issue).
   //
@@ -293,6 +295,14 @@ export interface SheetBeatPayload {
   floorLine?: FloorAnnouncement | null;
   // CUL-1835, frame D0 — NamedPayload's field: the sheet is the default symptom path.
   offerRead?: boolean;
+  // CUL-3352, a weight — NamedPayload's field, with its meaning: absent is "nobody knows",
+  // `null` is "it was genuinely unset". The profile weight the save replaced, for Undo.
+  previousSnapshotKg?: number | null;
+  // CUL-3352 — what the save moved the profile weight to (`SavedWeight.snapshotWrittenKg`).
+  snapshotWrittenKg?: number;
+  // CUL-3352 — this beat draws a door beside Undo (*See it in History*), so there is a
+  // choice to read, not only a receipt: it takes the named card's window.
+  hasDoor?: boolean;
 }
 
 export type MomentPayload =
@@ -531,6 +541,10 @@ export const LOOK_DWELL_MS = 5000;
 // back a full interactive window on release (TOUCH_RESET_DWELL_MS). PM-ruled
 // 2026-09-14 against raising the base.
 export const SHEET_BEAT_DWELL_MS = 1800;
+/** The beat's window: its own, or the named card's when it carries a door to choose. */
+export function sheetBeatDwellMs(payload: { hasDoor?: boolean }): number {
+  return payload.hasDoor ? NAMED_DURATION_MS : SHEET_BEAT_DWELL_MS;
+}
 // Medication-card dwell once the B-157 double-dose note is riding along: the card now
 // carries a line of safety prose the owner has not seen before and cannot get back by
 // tapping (the note is passive by design; its durable home is the dose detail screen).
@@ -927,7 +941,7 @@ export const useMomentStore = create<MomentState>((set) => ({
     present(set, { kind: 'medication', ...payload }, opts, MEDICATION_DURATION_MS),
   showLook: (payload, opts) => present(set, { kind: 'look', ...payload }, opts, LOOK_DWELL_MS),
   showSheetBeat: (payload, opts) =>
-    present(set, { kind: 'sheetBeat', ...payload }, opts, payload.floorLine ? FLOOR_LINE_DWELL_MS : SHEET_BEAT_DWELL_MS),
+    present(set, { kind: 'sheetBeat', ...payload }, opts, payload.floorLine ? FLOOR_LINE_DWELL_MS : sheetBeatDwellMs(payload)),
   hide: () => {
     clearTimers();
     // clearTimers() cancelled any pending reveal, so nothing is incoming any more.
@@ -979,7 +993,7 @@ export const useMomentStore = create<MomentState>((set) => ({
     clearHideTimer();
     try {
       // CUL-641 — a reversed weigh-in has to take `pets.weight_kg` with it, or the
-      // Profile chip and the next weigh-in's pre-fill go on offering the number the
+      // Profile chip and the next weigh-in's hint go on offering the number the
       // owner just undid. reverseLoggedEvent decides for itself whether this event
       // was a weight check; all this card contributes is the one fact only it holds
       // — what that write displaced. `!== undefined`, not `??`: a payload that
@@ -994,8 +1008,11 @@ export const useMomentStore = create<MomentState>((set) => ({
       // (a)). Only this card passes it; the event screen's Remove does not.
       await reverseLoggedEvent(payload.eventId, {
         purgePhotos: true,
-        ...(payload.kind === 'named' && payload.previousSnapshotKg !== undefined
-          ? { restoreWeightSnapshotToKg: payload.previousSnapshotKg }
+        ...((payload.kind === 'named' || payload.kind === 'sheetBeat') && payload.previousSnapshotKg !== undefined
+          ? {
+            restoreWeightSnapshotToKg: payload.previousSnapshotKg,
+            ...(payload.snapshotWrittenKg !== undefined ? { weightSnapshotWrittenKg: payload.snapshotWrittenKg } : {}),
+          }
           : {}),
       });
     } catch (e) {

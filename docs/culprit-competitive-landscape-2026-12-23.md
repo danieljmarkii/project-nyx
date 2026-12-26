@@ -28,9 +28,9 @@
 
 **Do we fix our own warnings before any new idea?**
 - **Deciding:** What the next session works on.
-- **Recommended:** Yes. Card CR-8 first, then switch on the stronger vomit check. Home goes quiet on a pet that is still unwell. That matters more than anything a rival has.
+- **Recommended:** Yes. Card CR-8 first, then switch on the stronger vomit check. ⚠ §V.5 Home goes quiet on a pet that is still unwell. That matters more than anything a rival has.
 - No. Start a borrowed idea now. The app has few owners today, so the risk is small until launch.
-- **After:** Yes: it takes my pick on both issues, hold the warning and turn the check on. 4 PRs in all.
+- **After:** Yes: it takes my pick on both issues, hold the warning and turn the check on. 4 PRs in all. ⚠ §V.5
 
 **Which card goes after that?**
 - **Deciding:** The next kickoff once the warnings are fixed.
@@ -354,11 +354,11 @@ Evidence: docs/culprit-competitive-landscape-2026-12-23.md, card CR-7. Check any
 |---|---|---|---|---|
 | It is broken | A dog with loose stool every day gets a warning, then Home goes quiet for over a week while nothing has improved. | Ran the real Home logic day by day for a new owner. Days 9 to 13: a warning. Days 14 to 21: "No pattern right now. That isn't an all-clear." From day 22: a softer warning. Itching and skin trouble do the same. Switching on every unreleased rule changes nothing. | `supabase/functions/generate-signal/detection.ts:5488` | Card CR-8. [CUL-3349](https://linear.app/projectnyx/issue/CUL-3349) |
 | It is broken | A pet that leaves half of every meal is flagged for about two weeks, then Home goes quiet. | Ten days of finished meals, then half of every meal. A cat is told to call the vet on days 11 to 23, then nothing on days 24 to 40. Poor eating becomes the pet's normal, so the check stops seeing it. | `supabase/functions/generate-signal/detection.ts:4909` | Card CR-8. [CUL-3349](https://linear.app/projectnyx/issue/CUL-3349) |
-| It is broken | Ten vomits in one day gets "worth booking a vet visit soon", not a call. | Ran 4, 6 and 10 vomits inside nine hours for a cat and a dog. Home gave the same soft line each time. Our own stronger check answers "call now" for all of them. It is built, and on for one account. | `supabase/functions/generate-signal/phrasing.ts:269` | Rule the switch. [CUL-3350](https://linear.app/projectnyx/issue/CUL-3350) |
+| It is broken | Ten vomits in one day gets "worth booking a vet visit soon", not a call. ⚠ §V.5 | Ran 4, 6 and 10 vomits inside nine hours for a cat and a dog. Home gave the same soft line each time. Our own stronger check answers "call now" for all of them. It is built, and on for one account. | `supabase/functions/generate-signal/phrasing.ts:269` | Rule the switch. [CUL-3350](https://linear.app/projectnyx/issue/CUL-3350) |
 | We say it and it is not true | We say the repeat vomiting check works with no photo. Without one, it waits until the owner opens that entry. | Read the save path and ran its tests: a log with no photo starts no check. Three vomits in six hours left Home saying "No pattern right now". Not tried on a phone. The same switch fixes it. | `lib/simpleEvent.ts:145` | Rule the switch. [CUL-3350](https://linear.app/projectnyx/issue/CUL-3350) |
 | It is broken | Low energy logged every day for a month is never mentioned on Home. | Ran 32 days in a row for a dog and a cat: no card on any day. Home never reads low energy or sneezing, though both are in the log. The vet report does count low energy. | `supabase/functions/generate-signal/detection.ts:181` | Part of card CR-8. [CUL-3349](https://linear.app/projectnyx/issue/CUL-3349) |
 | It is broken | An owner who logs meals in two taps can never get an eating warning, and nothing tells them. | The two tap log saves no rating, and the check needs ratings. The app writes a line that explains this. No screen shows it. | `hooks/useSignal.ts:29` | Show the line that is already written. [CUL-3349](https://linear.app/projectnyx/issue/CUL-3349) |
-| It is broken | A warning in the Americas can say "on 8 of the last 7 days". | Ran loose stool logged at 8am and 9pm in Los Angeles. Days are counted in UTC, not the owner's time zone. It makes the warning louder, never quieter, but it costs trust. | `supabase/functions/generate-signal/detection.ts:5326` | Count the owner's own days, in the same fix as the report. [CUL-336](https://linear.app/projectnyx/issue/CUL-336) |
+| It is broken | A warning in the Americas can say "on 8 of the last 7 days". | Ran loose stool logged at 8am and 9pm in Los Angeles. Days are counted in UTC, not the owner's time zone. It makes the warning louder, never quieter, ⚠ §V.6 but it costs trust. | `supabase/functions/generate-signal/detection.ts:5326` | Count the owner's own days, in the same fix as the report. [CUL-336](https://linear.app/projectnyx/issue/CUL-336) |
 | We say it and it is not true | The first sample a new owner sees says "Vomiting is down 60%". The app can never say that. | Put the sentence through our own wording check: refused, because percentages are banned on these cards. | `components/onboarding/ValuePreview.tsx:95` | Swap in a sentence the app does write. [CUL-1686](https://linear.app/projectnyx/issue/CUL-1686) |
 | We say it and it is not true | The store page says each pet keeps its own foods. The Foods tab shows one shared list. | Ran the food list for a home with a cat and a dog. Both foods show whichever pet is picked. The quick log is right. | `docs/store-listing-copy.md:76` | Say "its own recent foods". [CUL-560](https://linear.app/projectnyx/issue/CUL-560) |
 | It is true and we never say it | A cat that stops eating gets a "call your vet today" about 24 hours after her last good meal. | Ran a cat that ate well and then refused, one that only picked at food, and one with a two week gap in the log. The warning came at 24 to 26 hours. | `supabase/functions/generate-signal/detection.ts:4724` | Keep it off the store page until the half eaten meals gap is closed. |
@@ -368,12 +368,12 @@ Evidence: docs/culprit-competitive-landscape-2026-12-23.md, card CR-7. Check any
 
 ## Table stakes, counted
 
-Culprit has 11 of the 14 most common features in full. The trackers are our watchlist, which leans toward small new apps, and a listing that says nothing counts as no, so these are floors.
+Culprit has 11 of the 14 most common features in full. ⚠ §V.3 The trackers are our watchlist, which leans toward small new apps, and a listing that says nothing counts as no, so these are floors.
 
 | Feature | All 104 | 18 most rated | 43 newest | 20 closest | Culprit |
 |---|---|---|---|---|---|
 | Trends and charts | 77 (74%) | 15 | 29 | 18 | Have it |
-| Medicine log | 73 (70%) | 13 | 32 | 18 | Have it |
+| Medicine log | 73 (70%) | 13 | 32 | 18 | Have it ⚠ §V.3 |
 | Symptom log | 72 (69%) | 13 | 27 | 20 | Have it |
 | More than one pet | 69 (66%) | 10 | 28 | 16 | Have it |
 | Report or summary for the vet | 69 (66%) | 11 | 27 | 17 | Have it |
@@ -393,7 +393,7 @@ Less common overall, but high among the newest or the most rated:
 |---|---|---|---|---|---|
 | Photos on entries | 40 (38%) | 6 | 18 | 9 | Have it |
 | PDF export | 39 (38%) | 5 | 18 | 12 | Have it |
-| Works offline or with no account | 34 (33%) | 0 | 24 | 5 | Works offline |
+| Works offline or with no account | 34 (33%) | 0 | 24 | 5 | Works offline ⚠ §V.4 |
 | Core tracking free | 30 (29%) | 4 | 18 | 8 | Have it |
 | Reads vet documents | 24 (23%) | 5 | 14 | 2 | Built, off |
 | Data export | 21 (20%) | 2 | 15 | 5 | Planned |
@@ -402,20 +402,20 @@ Less common overall, but high among the newest or the most rated:
 
 | Feature | What owners say | Where we are | Next |
 |---|---|---|---|
-| Medicine and care reminders | Reminders are praised in 135 of 2,034 reviews. 29 complain of reminders that misfire. | Waiting on your ruling since October 13. The scheduler already exists: vet visit reminders use it. | Rule the reminders brief. [CUL-1902](https://linear.app/projectnyx/issue/CUL-1902) |
+| Medicine and care reminders | Reminders are praised in 135 of 2,034 reviews. 29 complain of reminders that misfire. | Waiting on your ruling since October 13. The scheduler already exists: vet visit reminders use it. ⚠ §V.8 | Rule the reminders brief. [CUL-1902](https://linear.app/projectnyx/issue/CUL-1902) |
 | Vaccine records | Having records to hand is the most praised need: 164 of 2,034 reviews, visits and documents included. | The app can hold the certificate but not the date. No earlier pass named this gap and no issue exists. | Your third call, above. |
-| Shared with family or sitter | Praised in 88 reviews. 22 complain that a second person cannot get in. | Two specs written. Ten rulings waiting. | Rule the round. [CUL-1935](https://linear.app/projectnyx/issue/CUL-1935) |
+| Shared with family or sitter | Praised in 88 reviews. 22 complain that a second person cannot get in. | Two specs written. Ten rulings waiting. ⚠ §V.7 | Rule the round. [CUL-1935](https://linear.app/projectnyx/issue/CUL-1935) |
 | Data export | 33 reviews lost their data. 13 could not get the record out. | Every ruling made on December 11. None of its 15 PRs has started. | Start it. The first two PRs need nothing from you. |
 | Reads vet documents | 6 reviews praise an app for explaining what the vet meant. | Built and switched off, with a fault in the one call that matters. | Card CR-2. |
 
 ## AI: what we use
 
-**Eight AI features written, two used in the last 30 days.** We underuse AI, but the gap is what we have switched on and where we point it. Almost all of it describes the record. Almost none helps an owner make one: of 98 meals logged in the last 30 days, one got an eating rating. Counts are from our own database on December 23, with one active household, so zero means untested, not unwanted.
+**Eight AI features written, two used in the last 30 days.** ⚠ §V.1 We underuse AI, but the gap is what we have switched on and where we point it. Almost all of it describes the record. Almost none helps an owner make one: of 98 meals logged in the last 30 days, one got an eating rating. Counts are from our own database on December 23, with one active household, so zero means untested, not unwanted.
 
 | Feature | Last 30 days | In all | Where it stands |
 |---|---|---|---|
-| Wording on Signal cards | 159 | 1,138 | Live |
-| Vomit photo read | 6 | 138 | Live |
+| Wording on Signal cards | 159 | 1,138 | Live ⚠ §V.1 |
+| Vomit photo read | 6 | 138 | Live ⚠ §V.2 |
 | Ask | 0 | 50 | Two accounts. Last message October 11 |
 | Food label read | 0 | 13 | Live. Last used November 7 |
 | Medicine label read | 0 | 1 | Live. Last used November 22 |
@@ -491,3 +491,16 @@ A skeptic attacked 18 claims: 9 held, 9 had to be narrowed and none broke. What 
 ## How the counting works
 
 Definitions, by feature: `reminders_care` reminds the owner about medication, vaccines, preventives, refills or appointments; `reminders_any` any reminder or notification the owner can set or receive about pet care (includes feeding, walks); `medication` log or schedule medication; `vaccines` store vaccine records; `weight` record weight; `meal_log` record meals, food or feedings as entries; `symptom_log` record symptoms, incidents or health observations (including vomiting, itching); `stool_log` record stool, poop or potty events; `sharing` more than one person can use or see the same pet's record (family, sitter, partner); `multi_pet` more than one pet; `vet_share` a report, summary, PDF or link the owner can give a vet; `pdf` PDF export; `data_export` CSV, JSON, spreadsheet or full data export (not only a PDF report); `photo_attach` attach photos to entries, records or a journal; `video_attach` attach video to entries or records; `ai_any` any AI feature; `ai_chat` owner can chat with or ask an AI; `ai_photo` AI reads a photo of the pet, its waste, skin, or food label; `doc_reader` reads or imports a vet document, record, invoice or lab result into data (not mere storage); `doc_store` stores documents or records as files; `voice` log by voice or dictation; `siri` Siri, Shortcuts or App Intents; `widget` home or lock screen widget; `watch` Apple Watch; `live_activity` Live Activity or Dynamic Island; `trends` charts, trends or patterns over time; `food_link` relates food or ingredients to symptoms or reactions; `diet_trial` a structured elimination or food trial; `food_scan` scans a food label or barcode; `toxic` toxic food, plant or safe-food lookup; `appointments` records or schedules vet appointments; `qol` mood, energy, wellness or quality-of-life score the owner records or sees; `expenses` tracks pet spending; `on_device` says data stays on device, works offline, or needs no account; `free_core` says core tracking is free with no subscription; `dark_mode` dark mode.
+
+## §V · Corrected 2026-12-24
+
+Added by hand after the next run ([CUL-3363](https://linear.app/projectnyx/issue/CUL-3363)) checked our own numbers again. Nothing above was reworded: each line below is marked ⚠ where it stands. Do not print this file from its data again, because that drops this section.
+
+1. **Wording on Signal cards, 159 and 1,138.** These count rebuilds of Home, not AI sentences. We ran all 14 kinds of card. 13 are never sent to the AI, and for the one that is, the reply is thrown away every time. A few cards from before December 11 may have carried one. So of the two AI features "used in the last 30 days", only the photo read is certain, and since December 11 it is the only one.
+2. **Vomit photo read, 6 and 138.** These count entries. 1 and 122 of them had a photo to read.
+3. **Medicine log, "Have it".** Only for daily medicines. The form offers one to four times a day, or as needed, and a monthly tablet given on time reads "3% given" on day 30. We have 10 of the 14 most common features in full, not 11.
+4. **Works offline.** Only while the app is still open. Opened fresh with no signal, it never reaches a place to log.
+5. **The stronger vomit check.** The run was ten vomits in nine hours, and ten spread over a whole day are not "call now". The same switch also turns on a quieter rule for stool photos, which an October 2 ruling keeps off until one more check is built. So it waits for that check ([CUL-3369](https://linear.app/projectnyx/issue/CUL-3369)) and for the count of calls ([CUL-1439](https://linear.app/projectnyx/issue/CUL-1439)). That makes it 3 PRs, not 1.
+6. **"On 8 of the last 7 days".** "Louder, never quieter" was wrong in one narrow case, and "UTC, not the owner's time zone" was only part of the cause. We ran loose stool on four separate days in Los Angeles, and Home dropped from "worth booking a vet visit soon" to "worth a word with your vet" 20 hours early. Itching, scratching and skin trouble do the same. Vomiting does not. And every time zone can print "8 of the last 7 days", because the app's week is 168 hours and touches eight dates, so counting on the owner's clock alone would not cure it. It is filed as a live fault ([CUL-336](https://linear.app/projectnyx/issue/CUL-336)).
+7. **Shared with family or sitter, "Ten rulings waiting".** Nine. The tenth was the price, ruled on November 29: all sharing is free for good. The December 24 brief said ten as well, until December 25.
+8. **Medicine and care reminders, "The scheduler already exists".** Vet visit reminders have a scheduler of their own, and it carries nothing else. Medicine reminders would copy its pattern, not run on it, so they are a build of about 3 PRs. The December 24 brief made the same mistake until December 25.

@@ -64,17 +64,14 @@ export type LoggedRecord =
 // The card's sentence. `occurredAtIso` is the row's canonical point (the same
 // value written to events.occurred_at).
 //
-// The unit string is "lbs", matching WeightTrendCard and WeightCard — the two
-// places an owner already reads a weight in this app. The round-2 mock drew
-// "12.4 lb"; a mock abbreviation does not outrank the app's own shipped unit,
-// and a completion beat that spelled the unit differently from the trend card it
-// feeds would read as a different app talking.
+// The unit is "lb", as the sheet, the full screen and their buttons say it (weight log
+// spec LT-9, CUL-3352). The profile and Patterns cards keep "lbs" until they go.
 export function summarizeLoggedRecord(
   record: LoggedRecord,
   occurredAtIso: string,
   now?: Date,
 ): string {
-  if (record.kind === 'weight') return `Weight · ${kgToLbs(record.weightKg)} lbs`;
+  if (record.kind === 'weight') return `Weight · ${kgToLbs(record.weightKg)} lb`;
   const occurredAt = new Date(occurredAtIso);
   if (record.confidence === null) {
     // An unclassified row is "NOT a claim either way" (migration 012), so it
@@ -165,13 +162,13 @@ export function timeEditPrompt(record: LoggedRecord): string | null {
 export function canChangeTime(record: LoggedRecord): boolean {
   // A WEIGHT CHECK gets no picker, for two reasons that compound.
   //
-  // The card's sentence names the VALUE ("Weight · 12.4 lbs") and no time at all,
+  // The card's sentence names the VALUE ("Weight · 12.4 lb") and no time at all,
   // so a time control here edits a field the owner can see neither before nor
   // after — there is nothing on screen to catch a mis-set date against.
   //
-  // And a back-date desynchronises the record: handleConfirmWeight repoints the
+  // And a back-date desynchronises the record: the save (lib/weightLog.ts) repoints the
   // pets.weight_kg snapshot at log time, and moving occurred_at behind an
-  // existing reading leaves the profile chip and the next weigh-in's pre-fill on
+  // existing reading leaves the profile chip and the next weigh-in's hint on
   // a value the trend card no longer shows. app/edit-event.tsx reconciles that on
   // the same edit; a completion card is not the place to grow a second copy of
   // that logic. Withholding costs nothing against the surface this replaced —

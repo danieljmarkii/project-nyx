@@ -59,7 +59,8 @@ export type HistoryDoorId =
   | 'rundown'
   | 'food-mixed-bowls'
   | 'visit-clips'
-  | 'add-link-older';
+  | 'add-link-older'
+  | 'weight-saved';
 
 export const HISTORY_DOORS: readonly HistoryDoor[] = [
   {
@@ -167,6 +168,19 @@ export const HISTORY_DOORS: readonly HistoryDoor[] = [
       'The owner opens the log and adds the link with the record\'s own door',
     frozen: false,
   },
+  {
+    id: 'weight-saved',
+    // The weight sheet's saved line, beside Undo (CUL-3352; spec
+    // docs/nyx-weight-log-requirements.md §2.3).
+    senders: ['components/log/EventTypeSheet.tsx'],
+    builder: { file: 'lib/historyDoors.ts', fn: 'savedWeightDoor' },
+    sends: '`type=weight_check`, `pet` (the pet the weight was SAVED for), `ts`',
+    lands:
+      'Weight, All time, on that pet (switched once per tap, as the widget\'s is), so a weight dated back is in the ' +
+      'list too. It reads *See it in History*; once Record is open for the account, *See it on Record*, and the same ' +
+      'route is Record\'s Weight view (Record spec T-2)',
+    frozen: false,
+  },
 ];
 
 // ── The builders ──────────────────────────────────────────────────────────────────
@@ -239,4 +253,29 @@ export function rundownHistoryHref(
 export function visitClipsHistoryHref(petId: string, nowMs: number = Date.now()): HistoryHref {
   const href = historyHref({ type: LINKED_TYPE_PARAM }, nowMs);
   return { pathname: href.pathname, params: { ...href.params, pet: petId } };
+}
+
+/**
+ * Whether Record is open for this account. Off for everyone, and a constant because the
+ * `record` switch does not exist yet: Record's own first row (CUL-3324) adds it.
+ * `lib/historyDoors.test.ts` fails the day the key arrives while this still stands in for
+ * it, so the real read cannot be forgotten.
+ */
+export const RECORD_PAGE_OPEN: boolean = false;
+
+/**
+ * The saved weight's door: History on weights, on the pet it was saved for, or Record's
+ * Weight view once Record is open. One route for both, because Record keeps `/history`
+ * (Record spec T-2); only the words change.
+ */
+export function savedWeightDoor(
+  petId: string,
+  recordOpen: boolean,
+  nowMs: number = Date.now(),
+): { label: string; href: HistoryHref } {
+  const href = historyHref({ type: 'weight_check' }, nowMs);
+  return {
+    label: recordOpen ? 'See it on Record' : 'See it in History',
+    href: { pathname: href.pathname, params: { ...href.params, pet: petId } },
+  };
 }

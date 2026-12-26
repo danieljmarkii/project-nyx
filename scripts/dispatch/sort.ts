@@ -59,6 +59,9 @@ export const SORT_START = '2026-10-11T00:00:00Z'; // team-wide Direction / relat
 export const LIVE_HARM = 'Live harm';
 export const WAITING_ON_PM = 'Waiting on PM';
 export const FINDINGS_MILESTONE = /found along the way/i;
+// The finds a project does before it ships (PM, 2026-12-23, CUL-3355). A grooming run puts one
+// here after reading it, so it needs no `blocks` relation to be offered as a row.
+export const BEFORE_SHIP_MILESTONE = /^\s*before we ship\s*$/i;
 export const HARM_GATES = ['Gate: clinical', 'Gate: privacy'];
 const DAY = 24 * 3600 * 1000;
 
@@ -330,6 +333,9 @@ export function sortFindings(input: SortInput): SortResult {
     if (!row || input.rowState(row) === 'merged') return undefined;
     return row.split(' + ').map(normRow).some((p) => onPath.has(p)) ? row : undefined;
   };
+  // The last on-path row still open: what a Before we ship find holds. None open, no offer.
+  const lastPathRow = [...input.rowIssues.entries()].map(([issue]) => pathRowOf(issue)).filter((r): r is RowId => !!r).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).pop();
+  const shipRowOf = (c: Candidate) => (BEFORE_SHIP_MILESTONE.test(c.milestone ?? '') && c.inProject ? lastPathRow : undefined);
   // (c) Covered and skipped suppress only a door-3 offer, never the harm read above it.
   const offerSuppressed = (c: Candidate) =>
     new RegExp(`\\b${c.id}\\b`).test(input.page.plain) || !!c.skipped || hasLabel(c.labels, WAITING_ON_PM) || c.id === input.index;
@@ -424,10 +430,11 @@ export function sortFindings(input: SortInput): SortResult {
 
       // (b) Not harm. Only a `neither` finding can block the goal; LOUD-only always parks.
       const row = tag === 'neither' ? (c.blocks ?? []).map(pathRowOf).find(Boolean) : undefined;
-      if (row) {
-        s.blocksRow = row;
+      const shipRow = shipRowOf(c); // read and placed by a grooming run, so its tag no longer decides
+      if (row || shipRow) {
+        s.blocksRow = row ?? shipRow;
         s.door = offerSuppressed(c) ? 'covered' : 3;
-        s.why.push(`tagged neither; blocks on-path PR-${row}`);
+        s.why.push(row ? `tagged neither; blocks on-path PR-${row}` : 'in Before we ship: an owner would meet it on the main path');
         continue;
       }
       s.door = 4;
@@ -439,11 +446,11 @@ export function sortFindings(input: SortInput): SortResult {
     }
 
     // (c) Asked-for work: offered only when it blocks an on-path row and nothing covers it.
-    const row = (c.blocks ?? []).map(pathRowOf).find(Boolean);
+    const row = (c.blocks ?? []).map(pathRowOf).find(Boolean) ?? shipRowOf(c);
     if (row && c.inProject) {
       s.blocksRow = row;
       s.door = offerSuppressed(c) ? 'covered' : 3;
-      s.why.push(`asked-for work; blocks on-path PR-${row}`);
+      s.why.push(BEFORE_SHIP_MILESTONE.test(c.milestone ?? '') ? 'in Before we ship: an owner would meet it on the main path' : `asked-for work; blocks on-path PR-${row}`);
     }
   }
 

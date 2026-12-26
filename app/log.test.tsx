@@ -73,6 +73,7 @@ jest.mock('../lib/weight', () => ({
   ...jest.requireActual('../lib/weight'),
   insertWeightCheck: (...a: unknown[]) => mockInsertWeightCheck(...a),
   getLatestWeightKg: jest.fn().mockResolvedValue(null),
+  freeWeighInInstant: async (_petId: string, at: Date) => at,
   getLatestWeighing: (...a: unknown[]) => mockGetLatestWeighing(...a),
 }));
 
@@ -352,14 +353,13 @@ describe('/log — the double-submit guard (CUL-822, CUL-251)', () => {
 // The weight confirm is the half CUL-822 does not name and CUL-251 does. Same
 // defect, same file, same hook — a duplicate reading is worse than a duplicate
 // symptom in one specific way: `pets.weight_kg` is a denormalized snapshot, so
-// the second write also re-points the profile header and the next weigh-in's
-// pre-fill.
+// the second write also re-points the profile header.
 describe('/log — the weight confirm double-submit guard (CUL-251)', () => {
   it('a double-tapped weight confirm writes ONE reading', async () => {
     mockTypeParam = 'weight_check';
-    const { getByText, getByPlaceholderText } = render(<LogScreen />);
-    fireEvent.changeText(getByPlaceholderText('e.g. 12.5'), '12.4');
-    const confirm = getByText('Log 12.4 lbs');
+    const { getByText, getByLabelText } = render(<LogScreen />);
+    fireEvent.changeText(getByLabelText('Weight in pounds'), '12.4');
+    const confirm = getByText('Log 12.4 lb');
     fireEvent.press(confirm);
     fireEvent.press(confirm);
     await waitFor(() => expect(mockBack).toHaveBeenCalled());
@@ -369,9 +369,9 @@ describe('/log — the weight confirm double-submit guard (CUL-251)', () => {
   it('releases after a FAILED weight write so the retry lands', async () => {
     mockTypeParam = 'weight_check';
     mockInsertWeightCheck.mockRejectedValueOnce(new Error('disk full'));
-    const { getByText, getByPlaceholderText } = render(<LogScreen />);
-    fireEvent.changeText(getByPlaceholderText('e.g. 12.5'), '12.4');
-    const confirm = getByText('Log 12.4 lbs');
+    const { getByText, getByLabelText } = render(<LogScreen />);
+    fireEvent.changeText(getByLabelText('Weight in pounds'), '12.4');
+    const confirm = getByText('Log 12.4 lb');
     fireEvent.press(confirm);
     await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith("Couldn't save that", expect.any(String)));
     fireEvent.press(confirm);
@@ -456,9 +456,9 @@ describe('/log — a throw after the save never writes twice (CUL-3197)', () => 
   it.each(steps)('a weight confirm writes ONE reading when $name throws', async ({ arm }) => {
     mockTypeParam = 'weight_check';
     const stepFn = arm();
-    const { getByText, getByPlaceholderText } = render(<LogScreen />);
-    fireEvent.changeText(getByPlaceholderText('e.g. 12.5'), '12.4');
-    await tapTwiceAcrossSettle(getByText('Log 12.4 lbs'), stepFn);
+    const { getByText, getByLabelText } = render(<LogScreen />);
+    fireEvent.changeText(getByLabelText('Weight in pounds'), '12.4');
+    await tapTwiceAcrossSettle(getByText('Log 12.4 lb'), stepFn);
     expect(mockInsertWeightCheck).toHaveBeenCalledTimes(1);
     expect(Alert.alert).not.toHaveBeenCalled();
   });
@@ -514,6 +514,122 @@ describe('/log — the weight step on the kit (CUL-1908)', () => {
     expect(getByText('When was this weight taken?')).toBeTruthy();
     fireEvent.press(getByText('Cancel'));
     expect(queryByText('When was this weight taken?')).toBeNull();
+  });
+});
+
+// CUL-3351 (weight log spec §2.2, §7 criterion 4) — the field opens empty and the last
+// number is a line under it, so saving an untouched form can never record a weight nobody took.
+describe('/log — the weight field opens empty, with a hint (CUL-3351)', () => {
+  const field = (tree: ReturnType<typeof render>) => tree.getByLabelText('Weight in pounds');
+  // Built from local components (C-29): the hint names a local day.
+  const nov14 = new Date(new Date().getFullYear(), 10, 14, 19, 30).toISOString();
+  const seedPet = (weight_kg: number | null) =>
+    usePetStore.setState({ activePet: { id: 'p1', name: 'Biscuit', weight_kg } as never });
+
+  beforeEach(() => { mockTypeParam = 'weight_check'; });
+
+  it.each([
+    ['a weigh-in', 3.67, { weightKg: 3.67, occurredAt: nov14 }, 'Last: 8.1 lb on Nov 14'],
+    ['only a setup weight', 3.67, null, 'From Biscuit’s profile: 8.1 lb'],
+    ['neither', null, null, 'Biscuit’s first weigh-in'],
+  ] as const)('with %s: empty, its own hint, and nothing to save', async (_name, kg, last, hint) => {
+    seedPet(kg);
+    mockGetLatestWeighing.mockResolvedValueOnce(last);
+    const tree = render(<LogScreen />);
+    expect(await tree.findByText(hint)).toBeTruthy();
+    expect(mockGetLatestWeighing).toHaveBeenCalledWith('p1');
+    expect(field(tree).props.value).toBe('');
+    // No example number either: the one number on screen is the pet's own.
+    expect(field(tree).props.placeholder).toBeUndefined();
+    const commit = tree.getByRole('button', { name: 'Enter a weight to log' });
+    expect(commit.props.accessibilityState).toMatchObject({ disabled: true });
+    await act(async () => { fireEvent.press(commit); });
+    expect(mockInsertWeightCheck).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['has not answered', () => new Promise(() => undefined)],
+    ['failed', () => Promise.reject(new Error('locked'))],
+    ['found a weigh-in with no value on this phone yet', () => Promise.resolve(undefined)],
+  ] as const)('a read that %s says nothing: no first weigh-in, no profile', async (_name, answer) => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    for (const kg of [null, 3.67]) {
+      seedPet(kg);
+      mockGetLatestWeighing.mockImplementationOnce(answer);
+      const tree = render(<LogScreen />);
+      await act(async () => {});
+      expect(tree.queryByText(/first weigh-in|From Biscuit|Last:/)).toBeNull();
+      // The log itself is unaffected.
+      fireEvent.changeText(field(tree), '8');
+      expect(tree.getByRole('button', { name: 'Log 8 lb' })).toBeTruthy();
+      tree.unmount();
+    }
+    warn.mockRestore();
+  });
+
+  it('follows the pet: a late answer for the pet that left is never shown for the one on screen', async () => {
+    let answerFirst: (v: unknown) => void = () => {};
+    seedPet(3.67);
+    mockGetLatestWeighing.mockImplementationOnce(() => new Promise((r) => { answerFirst = r; }));
+    const tree = render(<LogScreen />);
+    mockGetLatestWeighing.mockResolvedValueOnce(null);
+    await act(async () => {
+      usePetStore.setState({ activePet: { id: 'p2', name: 'Mochi', weight_kg: null } as never });
+    });
+    expect(mockGetLatestWeighing).toHaveBeenLastCalledWith('p2');
+    expect(tree.getByText('Mochi’s first weigh-in')).toBeTruthy();
+    await act(async () => { answerFirst({ weightKg: 3.67, occurredAt: nov14 }); });
+    expect(tree.queryByText(/Last:/)).toBeNull();
+    expect(tree.getByText('Mochi’s first weigh-in')).toBeTruthy();
+  });
+
+  it('a pet that loads after the screen gets its hint', async () => {
+    usePetStore.setState({ activePet: null });
+    const tree = render(<LogScreen />);
+    await act(async () => {});
+    expect(tree.queryByText(/first weigh-in/)).toBeNull();
+    mockGetLatestWeighing.mockResolvedValueOnce({ weightKg: 3.67, occurredAt: nov14 });
+    await act(async () => { seedPet(3.67); });
+    expect(tree.getByText('Last: 8.1 lb on Nov 14')).toBeTruthy();
+  });
+
+  it('opened from the type grid it is empty too', async () => {
+    mockTypeParam = undefined;
+    seedPet(3.67);
+    mockGetLatestWeighing.mockResolvedValueOnce({ weightKg: 3.67, occurredAt: nov14 });
+    const tree = render(<LogScreen />);
+    fireEvent.press(tree.getByText('Weight'));
+    expect(await tree.findByText('Last: 8.1 lb on Nov 14')).toBeTruthy();
+    expect(field(tree).props.value).toBe('');
+  });
+
+  // CUL-3352: the sheet's far off line is this screen's too, and stops nothing.
+  it('a number a long way from the last one asks for a check, and still logs', async () => {
+    seedPet(3.67);
+    mockGetLatestWeighing.mockResolvedValueOnce({ weightKg: 3.67, occurredAt: nov14 });
+    const tree = render(<LogScreen />);
+    await act(async () => {});
+    fireEvent.changeText(field(tree), '81');
+    expect(tree.getByText(/^That’s a long way from 8\.1 lb on Nov 14\./)).toBeTruthy();
+    expect(tree.queryByText(/^Last:/)).toBeNull();
+    await act(async () => { fireEvent.press(tree.getByRole('button', { name: 'Log 81 lb' })); });
+    expect(mockInsertWeightCheck).toHaveBeenCalledTimes(1);
+  });
+
+  // CUL-3370: a decimal pad types a comma in half the world.
+  it('a typed comma keeps its decimals to the write', async () => {
+    seedPet(null);
+    const tree = render(<LogScreen />);
+    await act(async () => {});
+    fireEvent.changeText(field(tree), '8,9');
+    await act(async () => { fireEvent.press(tree.getByRole('button', { name: 'Log 8.9 lb' })); });
+    expect(mockInsertWeightCheck).toHaveBeenCalledWith(expect.objectContaining({ petId: 'p1', weightKg: 4.04 }));
+  });
+
+  it('the unit reads lb', () => {
+    const tree = render(<LogScreen />);
+    expect(tree.getByText('lb')).toBeTruthy();
+    expect(tree.queryByText(/lbs/)).toBeNull();
   });
 });
 
@@ -630,44 +746,11 @@ describe('/log — the design pass (CUL-1908)', () => {
     expect(getByText('Tap a food to log it now.')).toBeTruthy();
   });
 
-  it('P9: the prefill says where it came from, and the button says the number it writes', async () => {
-    mockTypeParam = 'weight_check';
-    usePetStore.setState({ activePet: { id: 'p1', name: 'Biscuit', weight_kg: 19.3 } as never });
-    // Built from local components (C-29): the caption is a local date.
-    const taken = new Date(new Date().getFullYear(), 0, 2, 9, 0);
-    mockGetLatestWeighing.mockResolvedValueOnce({ weightKg: 19.3, occurredAt: taken.toISOString() });
-    const { findByText, getByPlaceholderText, getByText } = render(<LogScreen />);
-    const prefill = (getByPlaceholderText('e.g. 12.5').props.value as string);
-    expect(await findByText(new RegExp(`^Last weighed .+: ${prefill} lbs$`))).toBeTruthy();
-    expect(getByText(`Log ${prefill} lbs`)).toBeTruthy();
-    fireEvent.changeText(getByPlaceholderText('e.g. 12.5'), '43.1');
-    expect(getByText('Log 43.1 lbs')).toBeTruthy();
-  });
-
-  it('P9: a profile weight that differs from the last reading gets no caption under it', async () => {
-    mockTypeParam = 'weight_check';
-    // Profile edited to 21 kg after a 19.3 kg weighing: the caption would name a number
-    // the field does not hold.
-    usePetStore.setState({ activePet: { id: 'p1', name: 'Biscuit', weight_kg: 21 } as never });
-    mockGetLatestWeighing.mockResolvedValueOnce({ weightKg: 19.3, occurredAt: new Date(2026, 0, 2).toISOString() });
-    const { queryByText } = render(<LogScreen />);
-    await act(async () => {});
-    expect(mockGetLatestWeighing).toHaveBeenCalled();
-    expect(queryByText(/Last weighed/)).toBeNull();
-  });
-
   it('P9: the button states the parsed number, never the raw keystrokes', () => {
     mockTypeParam = 'weight_check';
-    const { getByPlaceholderText, getByRole } = render(<LogScreen />);
-    fireEvent.changeText(getByPlaceholderText('e.g. 12.5'), '012.40');
-    expect(getByRole('button', { name: /^Log 12\.4 lbs$/ })).toBeTruthy();
-  });
-
-  it('P9: a pet never weighed gets no caption, as before', async () => {
-    mockTypeParam = 'weight_check';
-    const { queryByText } = render(<LogScreen />);
-    await act(async () => {});
-    expect(queryByText(/Last weighed/)).toBeNull();
+    const { getByLabelText, getByRole } = render(<LogScreen />);
+    fireEvent.changeText(getByLabelText('Weight in pounds'), '012.40');
+    expect(getByRole('button', { name: /^Log 12\.4 lb$/ })).toBeTruthy();
   });
 
   it('P10: Other leads with the note, names the pet on its commit, and never blocks an empty note', async () => {
@@ -770,9 +853,9 @@ describe('/log — Undo on a note-only record confirms and names the note (CUL-2
   it('a weight check with a note confirms too (the screen\'s other named card)', async () => {
     mockTypeParam = 'weight_check';
     const tree = renderWithCard();
-    fireEvent.changeText(tree.getByPlaceholderText('e.g. 12.5'), '12.4');
+    fireEvent.changeText(tree.getByLabelText('Weight in pounds'), '12.4');
     fireEvent.changeText(tree.getByLabelText('Note'), 'After the long walk');
-    await logAndUndo(tree, 'Log 12.4 lbs');
+    await logAndUndo(tree, 'Log 12.4 lb');
     expect(lastAlert()[1]).toBe('The note you wrote goes with it.');
     expect(mockReverse).not.toHaveBeenCalled();
   });

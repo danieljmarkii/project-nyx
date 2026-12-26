@@ -65,6 +65,7 @@
 
 import { canonicalizeProtein, readProteinSet } from '../generate-signal/protein.ts'
 import { attributeDoses, type AttributableDose } from '../../../lib/medications.ts'
+import { compareWeighIns } from '../../../lib/weightStory.ts'
 import { tierLabelOf, type TierRow } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK, type AskReasonRow } from '../../../lib/incidentAskWords.ts'
 
@@ -377,6 +378,8 @@ export interface AskMealRow {
 export interface AskWeightRow {
   weightKg: number
   occurredAt: string
+  /** When the entry was made: settles two readings at one instant (CUL-3378). */
+  createdAt?: string
   deletedAt: string | null
 }
 
@@ -1411,7 +1414,7 @@ export function weightSummary(
 ): WeightSummaryResult {
   const w = resolveWindow(params.window, params.nowMs, params.trialStartMs, params.timezone)
   const live = liveEvents(readings).filter((r) => inSpan(r.occurredAt, w))
-  const sorted = [...live].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
+  const sorted = [...live].sort(compareWeighIns)
   const seriesLbs = sorted.map((r) => kgToLbsNum(r.weightKg))
   const count = seriesLbs.length
 

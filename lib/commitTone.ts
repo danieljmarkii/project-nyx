@@ -9,15 +9,17 @@ import type { MomentTone } from '../store/momentStore';
 import { isGivenAssumed } from './medications';
 
 /** The beat a commit of this type lands with: 'calm' (no gold, the soft tap) for every
- *  symptom and for `other`, 'celebrate' for the rest. What an owner logs under Other is
+ *  symptom, for `other` and for a weight, 'celebrate' for the rest. What an owner logs under Other is
  *  often the worrying thing ("ate a sock"), and Principle 9 never rewards a symptom, so
  *  an unclassified log is acknowledged like one. It is NOT a symptom for any other
  *  purpose (tint, lanes, the report); only the beat asks this. stool_normal keeps the
- *  celebrate beat, because a normal stool is the good day in a diet trial. The one rule
+ *  celebrate beat, because a normal stool is the good day in a diet trial. A weight is calm
+ *  because gold over a number reads as a verdict on it, and a weight never gets one (weight
+ *  log spec §5; the full screen always showed it calm, CUL-3352). The one rule
  *  both commit paths ask (the log sheet and the full-screen /log flow), so the two
  *  cannot drift, and a leaf that joins SYMPTOM_TYPES is never celebrated. */
 export function commitToneOf(type: EventTypeKey | null | undefined): MomentTone {
-  return type != null && (SYMPTOM_TYPES.has(type) || type === 'other') ? 'calm' : 'celebrate';
+  return type != null && (SYMPTOM_TYPES.has(type) || type === 'other' || type === 'weight_check') ? 'calm' : 'celebrate';
 }
 
 /** The dose's gold (CUL-1691 §2.1): only a dose the owner asserted was given, with no

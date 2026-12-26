@@ -154,6 +154,28 @@ describe('the page and the brief', () => {
     expect(hostile).not.toContain('<script>x');
   });
 
+  it('keep an issue id on one line, and let every other link wrap', () => {
+    const links = page.match(/<a href="https:[^>]*>/g) ?? [];
+    const issues = links.filter((l) => l.includes('/issue/'));
+    expect(issues.length).toBeGreaterThan(0);
+    expect(issues.length).toBeLessThan(links.length);
+    expect(links.filter((l) => l.includes('white-space:nowrap'))).toEqual(issues);
+  });
+
+  it('link every issue id in a sentence, once, and in the prompt a session starts from', () => {
+    const r = run({ moved: [{ title: 'Dec 21', text: 'A rule changed.', note: 'Yours to fill in (CUL-12).' }], cards: [card({ read: ['CUL-14'], have: 'See CUL-13.' })], calls: [{ title: 'Ask it?', decides: 'What CUL-15 does.', options: [{ label: 'Yes.', why: 'CUL-16 is small.', pick: true }, { label: 'No.', why: 'It waits.' }], after: 'CUL-17 starts.' }] });
+    const [p, b] = [renderPage(r, facts, ''), renderBrief(r, facts)];
+    const at = (n: number) => `https://linear.app/projectnyx/issue/CUL-${n}`;
+    for (const n of [12, 13, 15, 16, 17]) expect(p).toMatch(new RegExp(`<a href="${at(n)}"[^>]*>CUL-${n}</a>`));
+    expect(p).toContain(`Read first: [CUL-14](${at(14)}).`);
+    expect(b).toContain(`Yours to fill in ([CUL-12](${at(12)})).`);
+    for (const n of [15, 16, 17]) expect(b).toContain(`[CUL-${n}](${at(n)})`);
+    expect(b).toContain(`Read first: [CUL-14](${at(14)}).`);
+    // The run's own issue was a link already, and stays one link.
+    expect(b).toContain('**Issue:** [CUL-1](https://linear.app/x/issue/CUL-1)');
+    expect(p).toContain('>CUL-1</a>.</p>');
+  });
+
   it('link only to sections and cards that exist', () => {
     const ids = new Set([...page.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
     const links = [...page.matchAll(/href="#([^"]+)"/g)].map((m) => m[1]);

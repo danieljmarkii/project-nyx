@@ -37,10 +37,11 @@ import { cachedAiConsent, loadAiConsent } from '../store/aiConsentStore';
 import { useEventStore } from '../store/eventStore';
 import { useMomentStore } from '../store/momentStore';
 import { getActiveRegimenForDrug, getEventOccurredAt, getMealForEvent, PickerFood, PickerMedication } from '../lib/db';
-import { supabase } from '../lib/supabase';
 import { insertMeal } from '../lib/meals';
 import { insertMedicationDose, applyLogTimeDoubleDoseCheck, optimisticDoseRow, rateDoseAdherence } from '../lib/medicationDose';
-import { insertWeightCheck, getLatestWeightKg, getLatestWeighing, parseWeightLbsToKg, kgToLbs } from '../lib/weight';
+import { parseWeightLbsToKg, kgToLbs } from '../lib/weight';
+import { saveWeight, type SavedWeight } from '../lib/weightLog';
+import { useWeightHint } from '../hooks/useWeightHint';
 import { inferDoseVehicleFromFoodType, initialComboDoseAdherence, isVehicleNotFinished, drugDisplayName, type DoseAdherence } from '../lib/medications';
 // The simple-event write side-effects (event row + photo + its AI read + sync +
 // regen) now live in lib/simpleEvent (imported near the eventTimeEdit import
@@ -61,7 +62,7 @@ type Step = 'type' | 'food' | 'medication' | 'simple' | 'weight';
 const PHOTO_THUMB = theme.space4 + theme.space1;
 
 // "Oct 2", or "Oct 2, 2025" outside this year: a date stamps its year when it is not
-// the current one, since a weighing can be months old (P9's caption).
+// the current one.
 function shortDate(d: Date, now: Date = new Date()): string {
   return d.toLocaleDateString([], {
     month: 'short',
@@ -234,20 +235,12 @@ export default function LogModal() {
   // can never race in and overwrite an EXIF stamp with the wall clock.
   const photoInFlight = useRef(false);
 
-  // Weight state (B-186). The lbs the owner is entering — pre-filled with the
-  // pet's last known weight (the pets.weight_kg snapshot, converted to lbs) so a
-  // re-weigh is a small adjustment, not a from-scratch entry. Weight is the one
-  // event where the value IS the entry (Principle 1's confirm-don't-enter can't
+  // Weight state (B-186). The lbs the owner is entering. It opens EMPTY (CUL-3351,
+  // LW-2): it used to hold the pet's last weight, and saving that untouched recorded a
+  // weight nobody took. The last number is the hint under the field instead. Weight is
+  // the one event where the value IS the entry (Principle 1's confirm-don't-enter can't
   // apply), so this field is the screen.
   const [weightLbsStr, setWeightLbsStr] = useState('');
-  // CUL-1908 P9 — where the prefill came from: the last reading and the day it was taken,
-  // said under the value so a number nobody re-took never reads as today's weighing.
-  // Null until read, and when the pet was never weighed (then nothing is said, as before).
-  const [lastWeighing, setLastWeighing] = useState<{ weightKg: number; occurredAt: string } | null>(null);
-  // The prefill as seeded, so the caption is said only when it describes that number: the
-  // profile weight has other writers (EditPetModal), and a caption naming a different
-  // reading under it would pass off a number nobody weighed as a weighing.
-  const [weightPrefill, setWeightPrefill] = useState('');
 
   // Shared
   const [notes, setNotes] = useState('');
@@ -310,7 +303,6 @@ export default function LogModal() {
       // Weight has hasFood:false but needs its own numeric step, not the simple
       // step — special-cased like medication (handleTypeSelect mirrors this).
       setSelectedType('weight_check');
-      seedWeightPrefill();
       setStep('weight');
     } else if (isLoggableTypeParam(typeParam)) {
       const t = typeParam;
@@ -366,30 +358,19 @@ export default function LogModal() {
     resetTimeStateForWitnessed(type);
     if (config.hasFood) setStep('food');
     else if (type === 'medication') setStep('medication');
-    else if (type === 'weight_check') { seedWeightPrefill(); setStep('weight'); }
+    else if (type === 'weight_check') setStep('weight');
     // Stool needs no branch: the grid's split tile emits stool_normal / diarrhea
     // directly from its Normal / Loose segments (B-745 PR 2), so both go to 'simple'.
     else setStep('simple');
   }
 
-  // Pre-fill the weight field with the pet's last known weight (the snapshot),
-  // converted to lbs — so a re-weigh is an adjustment, not a fresh entry. Blank
-  // when no weight is on file yet (first-ever check).
-  function seedWeightPrefill() {
-    const pet = usePetStore.getState().activePet;
-    const lastKg = pet?.weight_kg ?? null;
-    const seeded = lastKg != null ? kgToLbs(lastKg) : '';
-    setWeightLbsStr(seeded);
-    setWeightPrefill(seeded);
-    setLastWeighing(null);
-    if (!pet) return;
-    // A local read; a failure only costs the caption, never the log.
-    getLatestWeighing(pet.id)
-      .then((w) => {
-        if (usePetStore.getState().activePet?.id === pet.id) setLastWeighing(w);
-      })
-      .catch((e) => console.warn('[log] last weighing read failed:', e));
-  }
+  // The line under the weight field, the sheet's own (CUL-3352). Read only on that step.
+  const weightLine = useWeightHint({
+    petId: step === 'weight' ? activePet?.id ?? null : null,
+    petName: activePet?.name ?? 'your pet',
+    profileKg: activePet?.weight_kg ?? null,
+    typed: weightLbsStr,
+  });
 
   // Chooser first, then only the chosen source's permission (CUL-577, lib/photoSource).
   // The old order gated everything behind the media-library grant, so a
@@ -822,12 +803,9 @@ export default function LogModal() {
     router.back();
   }
 
-  // Weight log from the numeric step — the weight twin of handlePickFood /
-  // handlePickMedication (B-186). insertWeightCheck owns the event + weight_checks
-  // child write and the sync push; here we mirror the other paths' caller concerns:
-  // the optimistic store update (prependEvent), the pets.weight_kg snapshot refresh,
-  // and the completion card. Witnessed by construction (you read the scale), with a
-  // "Change time" escape hatch for a back-dated reading.
+  // Weight log from the numeric step. The save is `lib/weightLog.ts`'s, shared with the log
+  // sheet; this screen stays for the widget's log chip, which needs a route (weight log spec
+  // LT-11), and says the save on the named card.
   // Returns whether a reading was COMMITTED — the double-submit guard's contract
   // (B-336, extended to this path by CUL-251). `false` means nothing was written
   // (no active pet, an unparseable value, or a failed write the owner was alerted
@@ -838,27 +816,14 @@ export default function LogModal() {
     // active when the log is confirmed (the queue-then-switch edge).
     const pet = usePetStore.getState().activePet;
     if (!pet) return false;
-    // CUL-641 — the snapshot this write is about to displace, read BEFORE the
-    // re-point below, so the card's Undo can put it back. Captured into its own
-    // const rather than read off `pet` at the end: `pet` is a write-time snapshot
-    // object and `updatePet` replaces the store's pet rather than mutating this
-    // one, so reading it later happens to still work — and that is exactly the
-    // kind of "happens to" a later refactor turns into the wrong number.
-    const displacedSnapshotKg = pet.weight_kg;
     const weightKg = parseWeightLbsToKg(weightLbsStr);
     // The Log button is disabled on an invalid value, so this is a belt-and-braces
     // guard — never store a 0/NaN that would corrupt a trend line.
     if (weightKg == null) return false;
 
-    let result: Awaited<ReturnType<typeof insertWeightCheck>>;
+    let saved: SavedWeight;
     try {
-      result = await insertWeightCheck({
-        petId: pet.id,
-        weightKg,
-        occurredAt,
-        occurredAtSource,
-        notes: notes.trim() || null,
-      });
+      saved = await saveWeight({ petId: pet.id, weightKg, occurredAt, occurredAtSource, notes });
     } catch (e) {
       console.error('[log] weight check write failed:', e);
       Alert.alert("Couldn't save that", 'Something went wrong. Please try again.');
@@ -867,59 +832,14 @@ export default function LogModal() {
 
     // CUL-3197 — the reading is ON DISK from here down; each presentation step runs in
     // its own try so no throw can release the submit guard and let a second tap write a
-    // second reading (which would also re-point pets.weight_kg). See handleConfirm.
-    // Optimistic timeline insert. The weight value rides along so a future History/
-    // Today renderer (PR 4) can show it without a re-query; today the row renders as
-    // a plain "Weight" entry like any other event.
-    try {
-      prependEvent({
-        id: result.eventId,
-        pet_id: pet.id,
-        event_type: 'weight_check',
-        occurred_at: result.occurredAtIso,
-        occurred_at_confidence: 'witnessed',
-        severity: null,
-        notes: notes.trim() || null,
-        source: 'manual',
-        deleted_at: null,
-        created_at: result.now,
-        updated_at: result.now,
-        weight_kg: weightKg,
-      });
-    } catch (e) {
-      console.error('[log] weight saved, but its optimistic row failed:', e);
-    }
-
-    // Keep the pets.weight_kg snapshot pointed at the LATEST reading (by
-    // occurred_at, not insertion order — a back-dated entry must not overwrite a
-    // newer reading's snapshot). getLatestWeightKg reads the local mirror that the
-    // insert above just wrote, so the just-logged value wins when it's the most
-    // recent. Best-effort: a snapshot-sync failure never blocks the log — the
-    // weight_check row is the source of truth; the snapshot is a denormalized
-    // convenience (it's what the profile header + EditPetModal pre-fill read).
-    try {
-      const latestKg = await getLatestWeightKg(pet.id);
-      if (latestKg != null && latestKg !== pet.weight_kg) {
-        const { error } = await supabase.from('pets').update({ weight_kg: latestKg }).eq('id', pet.id);
-        if (error) {
-          console.warn('[log] pets.weight_kg snapshot update failed:', error.message);
-        } else if (usePetStore.getState().activePet?.id === pet.id) {
-          // Only patch the store if this pet is still active (updatePet patches the
-          // active pet); if it was switched away, the next load reads the synced row.
-          usePetStore.getState().updatePet({ weight_kg: latestKg });
-        }
-      }
-    } catch (e) {
-      console.warn('[log] weight snapshot refresh failed:', e);
-    }
-
+    // second reading. See handleConfirm.
     // Dismiss the modal, then land the named card at the root layer. A weight
     // check is neutral clinical data, never a celebration of the number — and the
     // never-reassure guardrail forbids any "looking good" verdict — so it gets the
     // calm tone, no gold. delayMs clears the dismissing modal so the card isn't
     // briefly occluded on iOS.
     //
-    // CUL-606: the card names the VALUE ("Weight · 12.4 lbs"). The retired
+    // CUL-606: the card names the VALUE ("Weight · 12.4 lb"). The retired
     // white takeover never echoed the number back at all — the one path where the
     // owner had typed something and the confirmation showed no trace of it, which
     // is the one place a fat-fingered entry could have been caught.
@@ -932,15 +852,16 @@ export default function LogModal() {
       showNamedMoment(
         {
           tone: 'calm',
-          eventId: result.eventId,
-          petId: pet.id,
-          occurredAt: result.occurredAtIso,
+          eventId: saved.eventId,
+          petId: saved.petId,
+          occurredAt: saved.occurredAtIso,
           record: { kind: 'weight', weightKg },
           // CUL-641 — what this write displaced, so Undo restores it rather than
-          // leaving a mis-typed 124 lbs as the profile weight and the next
-          // weigh-in's pre-fill. Always passed (never conditionally), so the
-          // key's PRESENCE means "the log site knew" and its value may be null.
-          previousSnapshotKg: displacedSnapshotKg,
+          // leaving a mis-typed 124 lbs as the profile weight. Always passed (never
+          // conditionally), so the key's PRESENCE means "the log site knew" and its
+          // value may be null.
+          previousSnapshotKg: saved.previousSnapshotKg,
+          snapshotWrittenKg: saved.snapshotWrittenKg,
           // CUL-2197 — the note this form wrote is not recreatable, so Undo confirms and
           // names it (C-21), as every other door to this record does.
           hasNote: !!notes.trim(),
@@ -1493,15 +1414,12 @@ export default function LogModal() {
 
   if (step === 'weight') {
     // Weight is the one event where confirm-don't-enter can't apply — there's no
-    // value to confirm, so we minimise friction instead: a pre-filled numeric pad
+    // value to confirm, so we minimise friction instead: the number pad up on open
     // and a single Log button (Principle 1 / Jordan). The button only enables on a
     // real positive number (parseWeightLbsToKg), never a 0/NaN that would corrupt a
     // trend line.
     const parsedWeightKg = parseWeightLbsToKg(weightLbsStr);
     const canConfirmWeight = parsedWeightKg != null;
-    const lastWeighedCaption = lastWeighing && kgToLbs(lastWeighing.weightKg) === weightPrefill
-      ? `Last weighed ${shortDate(new Date(lastWeighing.occurredAt))}: ${kgToLbs(lastWeighing.weightKg)} lbs`
-      : null;
     return (
       <SafeAreaView style={styles.container}>
         <Header title={`What does ${petName} weigh?`} leading={stepLeading} onLeadingPress={handleBack} />
@@ -1510,11 +1428,11 @@ export default function LogModal() {
             <NumberField
               value={weightLbsStr}
               onChangeText={setWeightLbsStr}
-              unit="lbs"
+              unit="lb"
               accessibilityLabel="Weight in pounds"
-              placeholder="e.g. 12.5"
               autoFocus
-              caption={lastWeighedCaption}
+              caption={weightLine.line}
+              captionAlert={weightLine.farOff}
             />
             {renderNotesInput()}
             {renderTimeRowWithPicker('When was this weight taken?')}
@@ -1525,7 +1443,7 @@ export default function LogModal() {
             <PrimaryButton
               // P9 — the button says the number it writes (Principle 8).
               // Formatted from the parsed value, so it is the number the write carries.
-              label={parsedWeightKg != null ? `Log ${kgToLbs(parsedWeightKg)} lbs` : 'Enter a weight to log'}
+              label={parsedWeightKg != null ? `Log ${kgToLbs(parsedWeightKg)} lb` : 'Enter a weight to log'}
               onPress={() => { void guardSubmit(handleConfirmWeight); }}
               disabled={!canConfirmWeight}
             />

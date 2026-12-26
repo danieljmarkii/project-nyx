@@ -7,7 +7,7 @@
 
 jest.mock('react-native-gifted-charts', () => ({ LineChart: () => null }));
 
-import { render, fireEvent, waitFor } from '@testing-library/react-native';
+import { act, render, fireEvent, waitFor } from '@testing-library/react-native';
 import { StyleSheet, View } from 'react-native';
 
 const mockPush = jest.fn();
@@ -29,6 +29,8 @@ jest.mock('../../lib/weight', () => ({
 }));
 
 import { WeightTrendCard } from './WeightTrendCard';
+import { useRecordChangeStore } from '../../store/recordChangeStore';
+import { useUiStore } from '../../store/uiStore';
 
 const readings = (n: number) =>
   Array.from({ length: n }, (_, i) => ({
@@ -117,5 +119,26 @@ describe('the scroll anchor (CUL-753)', () => {
     // is the property under test as much as the callback firing.
     const root = tree.UNSAFE_getByType(View);
     expect(root.props.onLayout).toBe(onLayout);
+  });
+});
+
+// CUL-3352 — the log opens as a sheet over this card, so its focus never changes.
+describe('logging from the card', () => {
+  it('opens the sheet at the number, over the profile', async () => {
+    const { getByLabelText } = render(<WeightTrendCard petId="pet-A" petName="Nyx" snapshotKg={null} />);
+    await waitFor(() => expect(getByLabelText(/See all readings/)).toBeTruthy());
+    fireEvent.press(getByLabelText('Log a weigh-in for Nyx'));
+    expect(mockPush).not.toHaveBeenCalled();
+    expect(useUiStore.getState().logSheet).toEqual({ initialType: 'weight_check', veil: 'own' });
+    act(() => useUiStore.setState({ logSheet: null }));
+  });
+
+  it('shows the new weight without the page being left and come back to', async () => {
+    const { getByLabelText } = render(<WeightTrendCard petId="pet-A" petName="Nyx" snapshotKg={null} />);
+    await waitFor(() => expect(getByLabelText(/4 readings/)).toBeTruthy());
+    mockGetWeightHistory.mockResolvedValue(readings(5));
+    mockGetWeightReadingCount.mockResolvedValue(5);
+    act(() => useRecordChangeStore.getState().notifyChanged());
+    await waitFor(() => expect(getByLabelText(/5 readings/)).toBeTruthy());
   });
 });

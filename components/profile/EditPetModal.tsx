@@ -76,11 +76,14 @@ export const WEIGHT_INVALID_LINE = `Enter a weight above 0 and up to ${MAX_WEIGH
  * "Couldn't save". Same rule as the weigh-in step (parseWeightLbsToKg). An emptied
  * field is still the explicit clear, and an untouched field writes nothing, so a
  * legacy out-of-range stored value never blocks an unrelated edit.
+ *
+ * CUL-3370: "writes nothing" means untouched only over a stored weight. With none stored,
+ * unreadable text also writes nothing, and saving would drop what the owner typed.
  */
 export function isEditedWeightInvalid(weightStr: string, seededKg: number | null): boolean {
   const trimmed = weightStr.trim();
   if (trimmed === '') return false;
-  if (!resolveWeightFieldSave(weightStr, seededKg).write) return false;
+  if (seededKg != null && !resolveWeightFieldSave(weightStr, seededKg).write) return false;
   return parseWeightLbsToKg(trimmed) == null;
 }
 

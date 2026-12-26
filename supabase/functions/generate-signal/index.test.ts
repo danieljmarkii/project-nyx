@@ -458,8 +458,8 @@ Deno.test('EN-8 reads — every weigh-in in the window with its source, and the 
   const { readWeightFacts } = await import('./index.ts')
   const NOW = Date.parse('2026-10-03T12:00:00.000Z')
   const ROWS = [
-    { id: 'w2', weight_kg: 3.73, source: 'clinic', source_basis: 'owner', events: { occurred_at: '2026-09-16T22:51:00.000Z' } },
-    { id: 'w1', weight_kg: '4.40', source: 'home_scale', source_basis: 'legacy', events: { occurred_at: '2026-06-15T09:00:00.000Z' } },
+    { id: 'w2', weight_kg: 3.73, source: 'clinic', source_basis: 'owner', created_at: '2026-09-16T22:55:00.000Z', events: { occurred_at: '2026-09-16T22:51:00.000Z' } },
+    { id: 'w1', weight_kg: '4.40', source: 'home_scale', source_basis: 'legacy', created_at: '2026-06-15T09:01:00.000Z', events: { occurred_at: '2026-06-15T09:00:00.000Z' } },
     // Dropped, never guessed: an unknown source, a non-positive weight, a missing parent.
     { id: 'w0', weight_kg: 4.1, source: 'scale', source_basis: 'entry', events: { occurred_at: '2026-06-01T09:00:00.000Z' } },
     { id: 'wz', weight_kg: 0, source: 'home_scale', source_basis: 'entry', events: { occurred_at: '2026-06-02T09:00:00.000Z' } },
@@ -471,14 +471,14 @@ Deno.test('EN-8 reads — every weigh-in in the window with its source, and the 
   const facts = await readWeightFacts(client, 'pet-1', NOW)
   assertEquals(facts, {
     readings: [
-      { kg: 3.73, occurredAt: '2026-09-16T22:51:00.000Z', source: 'clinic', sourceBasis: 'owner' },
-      { kg: 4.4, occurredAt: '2026-06-15T09:00:00.000Z', source: 'home_scale', sourceBasis: 'legacy' },
+      { kg: 3.73, occurredAt: '2026-09-16T22:51:00.000Z', source: 'clinic', sourceBasis: 'owner', createdAt: '2026-09-16T22:55:00.000Z' },
+      { kg: 4.4, occurredAt: '2026-06-15T09:00:00.000Z', source: 'home_scale', sourceBasis: 'legacy', createdAt: '2026-06-15T09:01:00.000Z' },
     ],
     dateOfBirth: '2023-09-01',
   })
   const w = calls.find((c) => c.table === 'weight_checks')!
   assertEquals(w.ops.filter(([op]) => op !== 'range'), [
-    ['select', ['id, weight_kg, source, source_basis, events!inner(occurred_at)', { count: 'exact' }]],
+    ['select', ['id, weight_kg, source, source_basis, created_at, events!inner(occurred_at)', { count: 'exact' }]],
     ['eq', ['pet_id', 'pet-1']],
     ['is', ['events.deleted_at', null]],
     ['gte', ['events.occurred_at', '2025-10-02T12:00:00.000Z']],

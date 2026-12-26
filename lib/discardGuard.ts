@@ -32,10 +32,16 @@ export interface ConfirmDraft {
   timeTouched: boolean;
   /** A non-empty note has been typed (whitespace does not count). */
   hasNote: boolean;
+  /** A weight has been typed (the weight stage, CUL-3352). Omitted by a confirm that has
+   *  no number to lose. */
+  hasNumber?: boolean;
+  /** The save is being written (CUL-3352). There is nothing to discard and not yet anything
+   *  to undo, so the host waits rather than offering to lose a row that is landing. */
+  saving?: boolean;
 }
 
 export function isConfirmDirty(draft: ConfirmDraft): boolean {
-  return draft.hasPhoto || draft.timeTouched || draft.hasNote;
+  return draft.hasPhoto || draft.timeTouched || draft.hasNote || draft.hasNumber === true;
 }
 
 /**
@@ -49,6 +55,7 @@ export function isConfirmDirty(draft: ConfirmDraft): boolean {
 export function discardGuardCopy(draft: ConfirmDraft): { title: string; body: string } | null {
   if (!isConfirmDirty(draft)) return null;
   const parts: string[] = [];
+  if (draft.hasNumber) parts.push('the number');
   if (draft.hasPhoto) parts.push('the photo');
   if (draft.timeTouched) parts.push('the time you set');
   if (draft.hasNote) parts.push('the note');

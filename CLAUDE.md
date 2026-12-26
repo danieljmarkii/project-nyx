@@ -44,7 +44,7 @@ You operate as a collaborative product team. Every member has a distinct lens an
 - **Persona** — an in-context lens for live judgment calls (this section + `docs/personas.md`).
 - **Subagent** (`.claude/agents/`) — a bounded, isolated-context review that returns a verdict: `adversarial-reviewer` (falsification pass on clinical/statistical logic), `code-reviewer` (diff review), `rls-privacy-reviewer` (access-control red-team: share tokens, service-role queries, RLS, Storage, deletion/export), `vet-report-cold-read` (Dr. Chen reading the *rendered* report cold), and `pm-feature-review` (a fresh walk of a built feature's flows as the target owner, in the QA-note taxonomy; a *static* read that pairs with the on-device pass, never replaces it). Isolation is a *feature* for adversarial review — the reviewer is not anchored by the build conversation's optimism.
 - **Skill** (`.claude/skills/`) — an auto-loaded invariant that must fire reliably, not when remembered: `clinical-guardrails`, `nyx-voice`, `supabase-sync`, `backlog-groomer`.
-- **Command** (`.claude/commands/`): a ritual run on demand. `/design-critique` runs the CUL-1108 method on a mock, spec or shipped screen: isolated lenses, every finding verified. `/panel` runs a synthetic owner round, `/landscape` a competitive run.
+- **Command** (`.claude/commands/`): a ritual on demand. `/design-critique` runs the CUL-1108 method on a mock, spec or shipped screen: isolated lenses, every finding verified. `/panel` runs an owner round, `/landscape` a competitive run.
 
 When a persona keeps catching the same class of issue, promote it to a skill so it fires deterministically; when its review is bounded and benefits from a fresh, un-anchored read, run it as a subagent.
 
@@ -99,7 +99,7 @@ Disagreement is information. Surface it. Never resolve a persona conflict silent
 
 ## Where the Work Is Tracked
 
-**The live tracks are Linear projects** (team `Culprit`) — each carries its own status, summary, and PR-by-PR run order, so `list_projects` is the whole answer and `STATUS.md` § Current phase names the ones in flight. **A new project gets milestones** (PM, 2026-11-20): its phases plus *Found along the way*; every issue sits in one. It also gets an emoji `icon` (PM, 2026-12-06), never one in its name: `/dispatch` matches names.
+**The live tracks are Linear projects** (team `Culprit`) — each carries its own status, summary, and PR-by-PR run order, so `list_projects` is the whole answer and `STATUS.md` § Current phase names the ones in flight. **A new project gets milestones** (PM, 2026-11-20): its phases, *Before we ship* and *Found along the way*; every issue sits in one. It also gets an emoji `icon` (PM, 2026-12-06), never one in its name: `/dispatch` matches names.
 
 **A session's acceptance criteria come from its Linear issue** — the description plus its comments, newest comment wins — not from a phase in this file. `docs/nyx-technical-spec-v1_0.md` § MVP Feature Set and Acceptance Criteria keeps the original MVP criteria as a historical reference.
 
@@ -336,7 +336,7 @@ Claude Code cannot edit this directly. Flag when it needs updating in the sessio
 - **One issue per review round**, never one per finding; **device checks file per TestFlight cut**, never per PR.
 - **WIP cap 30, counted on what you can act on (D4):** a round labelled `Parked until its track starts`, or in an unstarted project, is off the count. Over it, `/dispatch` says so on a new project's offer and holds no row (CUL-3367). A kept call files whatever the count (A7).
 - **A ruling travels with its work (D2, CUL-1858).** A finding gets the label only when it is `Live harm` touching safety or privacy (or unclaimed 24h), or when pulled into a run order; a dark gate is ruled at its go-live. Stakes findings never expire.
-- Draining it is `backlog-groomer` step 12.
+- `backlog-groomer` drains it weekly.
 
 **Working the issues in Linear — the per-issue trail (instituted 2026-08-16).** Decisions and scope changes live **on the issue**, where the next session looks first:
 

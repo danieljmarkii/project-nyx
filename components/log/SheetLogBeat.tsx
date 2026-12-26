@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Animated, View, TouchableOpacity, Alert, type GestureResponderEvent } from 'react-native';
-import { theme } from '../../constants/theme';
+import { colorRoles, theme } from '../../constants/theme';
 import { LOG_IT_MOTION, logItUndoDelayMs } from '../motion/completionMotion';
 import { ThemedText, fontFamilyForWeight } from '../ui/ThemedText';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
-import { useMomentStore, SHEET_BEAT_DWELL_MS } from '../../store/momentStore';
+import { useMomentStore, sheetBeatDwellMs } from '../../store/momentStore';
 import { removedNoticeCopy, undoGateCopy, undoLinksGone, HITSLOP_ACTION_SOLO } from '../../lib/completionCard';
 import { readUndoLinkCounts } from '../../lib/removeLinkCounts';
 import type { MomentTone } from '../../store/momentStore';
@@ -49,7 +49,7 @@ import { ReadOfferLine } from '../ui/ReadOfferLine';
 // re-deriving or missing: the dwell clock, the touch pause, the staleness guard on
 // the undo target, and the §5.6 commit haptic.
 //
-// THE DWELL IS THE STORE'S (`SHEET_BEAT_DWELL_MS`), and this component's only job
+// THE DWELL IS THE STORE'S (`sheetBeatDwellMs`), and this component's only job
 // around it is to tell the host when the register has dismissed — see `onDone`.
 
 interface Props {
@@ -107,11 +107,17 @@ interface Props {
    * (CUL-662: a pushed screen renders behind the sheet's Modal).
    */
   onOpenRaisedRead: (eventId: string) => void;
+  /**
+   * CUL-3352 — a door to where the record keeps what was just saved, beside Undo. The host
+   * owns the leaving, for `onOpenRaisedRead`'s reason, and tells the register it is there
+   * (`hasDoor`), which gives an owner time to choose it.
+   */
+  door?: { label: string; onOpen: () => void };
 }
 
 // `tone` stays on the props: the host hands the register its tone, and the beat's
 // caller reads the same `commitToneOf`. The line itself paints no tone.
-export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead }: Props) {
+export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead, door }: Props) {
   const reduced = useReducedMotion();
 
   const visible = useMomentStore((s) => s.visible);
@@ -184,7 +190,7 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
         // longer floor and banks under a resting finger.
         const st = useMomentStore.getState();
         if (st.visible && st.payload?.kind === 'sheetBeat' && st.payload.eventId === eventId) {
-          st.rescheduleHide(SHEET_BEAT_DWELL_MS);
+          st.rescheduleHide(sheetBeatDwellMs(st.payload));
         }
       });
     }
@@ -293,6 +299,13 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
     );
   }
 
+  // The door gives way to an Undo already tapped: leaving hides the beat, and `undo()` then
+  // refuses in silence, so the weight the owner took back would stay in the record.
+  function openDoor() {
+    if (undoReading.current || gateOpen.current || useMomentStore.getState().undoing === eventId) return;
+    door?.onOpen();
+  }
+
   function releaseGate() {
     gateOpen.current = false;
     resumeDwell();
@@ -395,7 +408,7 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
           the owner never saw the control for. */}
       {!removed && (
         <Animated.View
-          style={{ opacity: surfaceOpacity }}
+          style={[styles.actions, { opacity: surfaceOpacity }]}
           pointerEvents={shown ? 'auto' : 'none'}
           // A screen reader can activate what touch cannot, so it waits for the fade too.
           accessibilityElementsHidden={!shown}
@@ -404,13 +417,25 @@ export function SheetLogBeat({ title, petName, eventId, onDone, onOpenRaisedRead
         >
           <TouchableOpacity
             onPress={handleUndo}
-            hitSlop={HITSLOP_ACTION_SOLO}
+            // Beside a door neither button reaches past its own 44pt box (C-5): this one
+            // removes the log.
+            hitSlop={door ? undefined : HITSLOP_ACTION_SOLO}
             style={styles.undoBtn}
             accessibilityRole="button"
             accessibilityLabel="Undo — remove this log"
           >
             <ThemedText style={styles.undoText}>Undo</ThemedText>
           </TouchableOpacity>
+          {door ? (
+            <TouchableOpacity
+              onPress={openDoor}
+              style={styles.undoBtn}
+              accessibilityRole="button"
+              testID="sheet-beat-door"
+            >
+              <ThemedText style={[styles.undoText, styles.doorText]}>{door.label}</ThemedText>
+            </TouchableOpacity>
+          ) : null}
         </Animated.View>
       )}
     </View>
@@ -454,6 +479,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: theme.space3,
     marginTop: theme.space1 * 0.25,
   },
+  // Undo, and a door beside it when there is one. They stack at the largest text.
+  actions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: theme.space1,
+  },
+  doorText: {
+    textAlign: 'center',
+    color: colorRoles.action.onLight,
+  },
   // A quiet pill on the sheet's light ground — subordinate to the mark and the
   // sentence, which is the right weight for a correction nobody usually needs. The
   // explicit 44pt floor is what carries the tap target: the visual height of a 13pt
@@ -461,6 +497,8 @@ const styles = StyleSheet.create({
   // pinning it here means the hitSlop above is reach, not rescue.
   undoBtn: {
     minHeight: 44,
+    // At the largest text the door's words wrap inside the sheet, never past it.
+    maxWidth: '100%',
     justifyContent: 'center',
     paddingHorizontal: theme.space2,
     borderRadius: 999,

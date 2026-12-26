@@ -17,11 +17,14 @@ import { useMomentStore, type MomentTone } from '../../store/momentStore';
 import { GroupedEventGrid } from './EventTypePicker';
 import { SimpleEventConfirm, SHEET_HEADER_DISC } from './SimpleEventConfirm';
 import { summarizeLoggedRecord, type LoggedRecord } from '../../lib/completionCard';
+import { WeightConfirm } from './WeightConfirm';
 import { SheetLogBeat } from './SheetLogBeat';
 import { PetSwitcherPanel } from '../pet/PetSwitcherSheet';
 import { PetAvatar } from '../pet/PetAvatar';
 import { discardGuardCopy, type ConfirmDraft } from '../../lib/discardGuard';
 import { noPetToLogForCopy } from '../../lib/logCopy';
+import { RECORD_PAGE_OPEN, savedWeightDoor } from '../../lib/historyDoors';
+import type { SavedWeight } from '../../lib/weightLog';
 import type { LogSheetConfirmType } from '../../store/uiStore';
 import { useSheetMotion, type SheetVeil } from '../motion/sheetMotion';
 import { useAppActive } from '../../hooks/useAppActive';
@@ -48,8 +51,9 @@ const noPetCopy = noPetToLogForCopy();
 //               Cough / Sneeze under Breathing).
 //   'confirm' → a simple event (symptom / stool / Other) completes IN PLACE via
 //               SimpleEventConfirm — the picker never leaves the sheet, Home never
-//               leaves the screen (frames 2–3). Meal / Medication / Weight still
-//               route to their own screens (they have their own pickers).
+//               leaves the screen (frames 2–3). A weight completes in place too, on
+//               its own stage (WeightConfirm, CUL-3352). Meal / Medication still route
+//               to their own screens (they have their own pickers).
 //   'done'    → the completion beat lands in the sheet, then it closes.
 // Presentation + step structure only (§1): the write goes through lib/simpleEvent,
 // the same path the full-screen flow uses, so no data semantics change.
@@ -84,11 +88,10 @@ interface Props {
 
 type Stage = 'grid' | 'confirm' | 'done';
 
-// Which types complete in the sheet vs. route to their own screen. Meal (food
-// picker), Medication (med picker) and Weight (numeric) each need a dedicated flow;
-// everything else is a one-surface simple event.
+// Which types complete in the sheet vs. route to their own screen. Meal (food picker) and
+// Medication (med picker) each need a dedicated flow; everything else completes here.
 function routesOut(type: EventTypeKey): boolean {
-  return type === 'meal' || type === 'medication' || type === 'weight_check';
+  return type === 'meal' || type === 'medication';
 }
 
 // The title row's CONTENT — the pet's disc and the sentence naming it. One
@@ -209,6 +212,8 @@ export function EventTypeSheet({
   // onto Home" path byte-identical. Decided at commit time rather than at onDone:
   // by then the confirm is unmounted and its photo state is gone.
   const [landOnEventId, setLandOnEventId] = useState<string | null>(null);
+  // CUL-3352 — the saved weight's door, once tapped: where the beat hands the owner on.
+  const [landOnDoor, setLandOnDoor] = useState<ReturnType<typeof savedWeightDoor>['href'] | null>(null);
   // CUL-612 — what the confirm currently holds, reported up by SimpleEventConfirm.
   // It lives HERE because the gestures that destroy it are this component's: a
   // backdrop tap and the Android back button both unmount the confirm, so the
@@ -253,6 +258,7 @@ export function EventTypeSheet({
       // no stale value can reach a push today. It resets with its siblings so that
       // stays true of a future path that shows the beat without re-deciding.
       setLandOnEventId(null);
+      setLandOnDoor(null);
       setSwitcherVisible(false);
     }
   }, [visible]);
@@ -273,6 +279,9 @@ export function EventTypeSheet({
   // the grid — the tests pin both, because a guard that fires on a clean sheet
   // would put a dialog between the FAB and closing it.
   function requestClose() {
+    // Mid-write (CUL-3352): "Discard this log?" would be asked over a row already landing.
+    // The beat follows in a moment, with Undo, or the failure is said and the close works.
+    if (stage === 'confirm' && draft?.saving) return;
     const copy = stage === 'confirm' && draft ? discardGuardCopy(draft) : null;
     if (!copy) { onClose(); return; }
     Alert.alert(copy.title, copy.body, [
@@ -328,6 +337,9 @@ export function EventTypeSheet({
   function handleLogged(result: {
     eventId: string; occurredAtIso: string; record: LoggedRecord;
     hasAttachment: boolean; hasNote: boolean; floor: FloorAnnouncement | null;
+    /** A weight only: the profile weight the save replaced, for Undo. */
+    previousSnapshotKg?: number | null;
+    snapshotWrittenKg?: number;
   }) {
     // If the sheet was dismissed while the write was in flight, don't resurface — the
     // event is written and will appear on Home; showing a beat on a hidden/reopened
@@ -387,6 +399,10 @@ export function EventTypeSheet({
         hasNote: result.hasNote,
         floorLine: result.floor,
         offerRead,
+        // Present only for a weight: absent means "nobody knows", never "none" (CUL-641).
+        ...(result.previousSnapshotKg !== undefined
+          ? { previousSnapshotKg: result.previousSnapshotKg, snapshotWrittenKg: result.snapshotWrittenKg, hasDoor: true }
+          : {}),
       });
     } catch (e) {
       console.error('[EventTypeSheet] saved, but the beat failed to register:', e);
@@ -403,6 +419,27 @@ export function EventTypeSheet({
     }
     setBeatEventId(result.eventId);
     setStage('done');
+  }
+
+  function handleWeightSaved(saved: SavedWeight) {
+    handleLogged({
+      eventId: saved.eventId,
+      occurredAtIso: saved.occurredAtIso,
+      record: { kind: 'weight', weightKg: saved.weightKg },
+      hasAttachment: false,
+      hasNote: false,
+      floor: null,
+      previousSnapshotKg: saved.previousSnapshotKg,
+      snapshotWrittenKg: saved.snapshotWrittenKg,
+    });
+  }
+
+  // The saved weight's door (CUL-3352), on the pet it was written for. It leaves the way the
+  // floor line's does: the beat is dismissed, the sheet closes, and only then the push.
+  function handleOpenSavedWeight() {
+    if (!confirm) return;
+    setLandOnDoor(savedWeightDoor(confirm.petId, RECORD_PAGE_OPEN).href);
+    useMomentStore.getState().hide();
   }
 
   // Where the beat hands the owner off. The sheet is an RN <Modal>, and a pushed
@@ -439,7 +476,26 @@ export function EventTypeSheet({
     // travels from the beat rather than being re-read here: the register's `removed`
     // flag survives the fade but its payload may already belong to another commit.
     if (!removed && landOnEventId) router.push(`/event/${landOnEventId}`);
+    else if (!removed && landOnDoor) router.push(landOnDoor);
   }
+
+  const beat = stage === 'done' && confirm && beatSentence && beatEventId ? (
+    <SheetLogBeat
+      onOpenRaisedRead={handleOpenRaisedRead}
+      tone={beatTone}
+      title={beatSentence}
+      eventId={beatEventId}
+      // The pet captured at grid→confirm, NOT a re-read active pet: this names the pet the
+      // row was actually written for, and the store's active pet can have moved on by now
+      // (the multi-pet queue-then-switch guard the completion payloads carry for the same
+      // reason).
+      petName={confirm.petName}
+      onDone={handleBeatDone}
+      door={confirm.type === 'weight_check'
+        ? { label: savedWeightDoor(confirm.petId, RECORD_PAGE_OPEN).label, onOpen: handleOpenSavedWeight }
+        : undefined}
+    />
+  ) : null;
 
   return (
     <Modal
@@ -541,7 +597,7 @@ export function EventTypeSheet({
 
                 One gate closes both halves of the old defect. The in-sheet half was
                 handleSelect's bare onClose(); the routes-out half never reached that
-                guard at all — Meal/Medication/Weight closed the sheet and pushed
+                guard at all — Meal/Medication closed the sheet and pushed
                 /log, whose pickers are themselves gated on activePet, so the owner
                 landed on an empty screen under a "What did your pet eat?" header.
 
@@ -641,28 +697,28 @@ export function EventTypeSheet({
                 cannot separate; gating on it keeps the beat's required title honest
                 without a fallback string that would re-open the bare-"Logged" door. */}
             {(stage === 'confirm' || stage === 'done') && confirm && (
-              <SimpleEventConfirm
-                type={confirm.type}
-                petId={confirm.petId}
-                petName={confirm.petName}
-                onBack={() => { setStage('grid'); setConfirm(null); setDraft(null); }}
-                onLogged={handleLogged}
-                onDraftChange={setDraft}
-                beat={stage === 'done' && beatSentence && beatEventId ? (
-                  <SheetLogBeat
-                    onOpenRaisedRead={handleOpenRaisedRead}
-                    tone={beatTone}
-                    title={beatSentence}
-                    eventId={beatEventId}
-                    // The pet captured at grid→confirm, NOT a re-read active pet: this
-                    // names the pet the row was actually written for, and the store's
-                    // active pet can have moved on by now (the multi-pet queue-then-switch
-                    // guard the completion payloads carry for the same reason).
-                    petName={confirm.petName}
-                    onDone={handleBeatDone}
-                  />
-                ) : null}
-              />
+              confirm.type === 'weight_check' ? (
+                // No way back to the grid, by design: the header's close is the sheet's own,
+                // through the same guard as a tap outside it.
+                <WeightConfirm
+                  petId={confirm.petId}
+                  petName={confirm.petName}
+                  onClose={requestClose}
+                  onSaved={handleWeightSaved}
+                  onDraftChange={setDraft}
+                  beat={beat}
+                />
+              ) : (
+                <SimpleEventConfirm
+                  type={confirm.type}
+                  petId={confirm.petId}
+                  petName={confirm.petName}
+                  onBack={() => { setStage('grid'); setConfirm(null); setDraft(null); }}
+                  onLogged={handleLogged}
+                  onDraftChange={setDraft}
+                  beat={beat}
+                />
+              )
             )}
           </Animated.View>
         </KeyboardAvoidingView>

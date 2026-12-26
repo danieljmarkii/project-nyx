@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Stack, useFocusEffect, router } from 'expo-router';
 import { colorRoles, theme } from '../../constants/theme';
 import { usePetStore } from '../../store/petStore';
+import { useRecordChangeStore } from '../../store/recordChangeStore';
 import {
   getSymptomCounts,
   getTopFoods,
@@ -132,6 +133,10 @@ export default function PatternsScreen() {
   // generalized here because there are two callers — the focus effect and retry).
   const loadIdRef = useRef(0);
 
+  // The weight sheet saves OVER this page, so a save or its Undo never changes the focus the
+  // effect below re-reads on (CUL-3352).
+  const recordVersion = useRecordChangeStore((s) => s.version);
+
   const load = useCallback(async (showLoading: boolean) => {
     const pet = usePetStore.getState().activePet;
     if (!pet) return;
@@ -190,7 +195,9 @@ export default function PatternsScreen() {
       loadedPetRef.current = activePet.id;
       load(firstForPet);
       setMonthTick((t) => t + 1);
-    }, [activePet?.id, load]),
+      // `recordVersion` re-runs this; nothing here reads it.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activePet?.id, load, recordVersion]),
   );
 
   // The v2 panels load on their own (independent of the seeded-card read above), so a

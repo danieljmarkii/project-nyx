@@ -129,11 +129,11 @@ describe('summarizeLoggedRecord', () => {
 
   // The weight card names the VALUE. The unit is "lbs" — what WeightTrendCard and
   // WeightCard already print — not the round-2 mock's "lb".
-  it('a weight check names the value in lbs, on the app-wide rounding rule', () => {
+  it('a weight check names the value in lb, on the app-wide rounding rule', () => {
     expect(summarizeLoggedRecord({ kind: 'weight', weightKg: 5.62 }, at(9, 0).toISOString(), NOW))
-      .toBe('Weight · 12.4 lbs');
+      .toBe('Weight · 12.4 lb');
     expect(summarizeLoggedRecord({ kind: 'weight', weightKg: 4.54 }, at(9, 0).toISOString(), NOW))
-      .toBe('Weight · 10 lbs');
+      .toBe('Weight · 10 lb');
   });
 
   // §5's sentence rule, stated as an assertion rather than a comment: whatever the

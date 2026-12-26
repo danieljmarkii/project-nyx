@@ -975,6 +975,20 @@ describe('momentStore — undo', () => {
     expect(reverse).toHaveBeenCalledWith('w-1', { purgePhotos: true, restoreWeightSnapshotToKg: 4.2 });
   });
 
+  // CUL-3352 — the same fact from the weight sheet's beat, which is how most weights are
+  // logged now; and a beat that never knew it says nothing about it.
+  it.each([[4.2, { restoreWeightSnapshotToKg: 4.2 }], [null, { restoreWeightSnapshotToKg: null }], [undefined, {}]] as const)(
+    'the sheet’s beat hands over %p as it was given',
+    async (previousSnapshotKg, restores) => {
+      useMomentStore.getState().showSheetBeat({
+        tone: 'calm', eventId: 'w-9', occurredAt: '2026-11-14T10:30:00.000Z',
+        ...(previousSnapshotKg !== undefined ? { previousSnapshotKg } : {}),
+      });
+      await useMomentStore.getState().undo('w-9');
+      expect(reverse).toHaveBeenCalledWith('w-9', { purgePhotos: true, ...restores });
+    },
+  );
+
   it('passes a displaced NULL through rather than treating it as "nothing to restore"', async () => {
     // A pet with no weight on file whose FIRST weigh-in is undone. `null` here is a
     // value to put back, and `?? null` at the read site would have made it
