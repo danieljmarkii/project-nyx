@@ -352,7 +352,7 @@ Five AI researchers, each on one kind of question. About 590 searches, about 360
 - [Treating IBD and lymphoma without a biopsy](https://www.dvm360.com/view/treating-ibd-and-lymphoma-without-a-biopsy) (2022). "Many infectious conditions can be made much worse by starting steroids, so ruling them out is important" *News report of one specialist's talk.*
 - [Comprehensive comparison of upper and lower endoscopic small intestinal biopsy in cats with chronic enteropathy](https://pmc.ncbi.nlm.nih.gov/articles/PMC7848359/) (2021). "cats treated with corticosteroids within 2 weeks before endoscopy were excluded" *57 cats with bowel inflammation or lymphoma. This is an entry rule, not a tested waiting time.*
 - [Characterization of the intestinal mucosal proteome in cats with inflammatory bowel disease and alimentary small cell lymphoma](https://pmc.ncbi.nlm.nih.gov/articles/PMC7848303/) (2021). "Cats that had received corticosteroids within 4 weeks before biopsy were excluded from the study" *20 cats. An entry rule, not a tested waiting time.*
-- [MotaZol Otic Suspension label](https://www.accessdata.fda.gov/spl/data/76871c52-e3ee-4cb9-b28d-da179c7a9070/76871c52-e3ee-4cb9-b28d-da179c7a9070.xml) (not checked). "For Otic Use in Dogs Only" *Dog drug label. The case log spells the name Motozol, so the match needs checking.*
+- [MotaZol Otic Suspension label](https://www.accessdata.fda.gov/spl/data/76871c52-e3ee-4cb9-b28d-da179c7a9070/76871c52-e3ee-4cb9-b28d-da179c7a9070.xml) (not checked). "For Otic Use in Dogs Only" *Dog drug label.*
 
 **What is an emergency for vomiting and for breathing?**
 
