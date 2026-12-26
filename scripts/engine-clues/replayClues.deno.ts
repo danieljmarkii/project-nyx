@@ -12,6 +12,7 @@ import { readClues } from './clues.ts'
 import { shelfFor, type Shelf, type ShelfMemory } from './clueTier.ts'
 import { vetList, type VetList } from './tellTheVet.ts'
 import { parseDump } from './dumpRows.ts'
+import { asksForACall } from './todaysEngine.ts'
 
 export interface ClueEvening { day: string; call: boolean; signal: string[]; shelf: Shelf; vet: VetList | null }
 
@@ -21,24 +22,24 @@ if (import.meta.main) {
   const record = read(arg('--record'))
   record.tz = arg('--tz')
   const dump = parseDump(record, read(arg('--meals')))
-  const nights = read(arg('--signal')) as { day: string; at: string; cards: { text: string }[] }[]
+  const nights = read(arg('--signal')) as { day: string; at: string; cards: { text: string; safety: boolean }[] }[]
   let memory: ShelfMemory = {}
   const out: ClueEvening[] = []
   const seen = new Set<string>()
   let lastVet = ''
   for (const e of nights) {
     const T = Date.parse(e.at)
-    const call = e.cards.some((c) => /call (to )?your vet today/i.test(c.text))
+    const call = asksForACall(e.cards)
     const k = knownAt(clueRecordAtT(dump, T), T)
-    const shelf = shelfFor(k, memory, call)
+    const shelf = shelfFor(k, memory, { call, warning: e.cards.some((c) => c.safety) })
     memory = shelf.memory
     const vet = vetList(k, readClues(k, new Set(Object.keys(memory))), call)
     out.push({ day: e.day, call, signal: e.cards.map((c) => c.text), shelf, vet })
-    for (const c of shelf.clues) {
-      const id = `${c.key}|${c.points.way}|${c.strength}`
+    for (const [i, c] of [...shelf.clues, ...shelf.rest].entries()) {
+      const id = `${c.title}|${c.points.way}|${c.strength}`
       if (seen.has(id)) continue
       seen.add(id)
-      console.log(`\n${e.day}  [${c.label}]  ${c.title}\n   ${c.says}\n   Could also be: ${c.maybe ?? '-'}\n   Settles it: ${c.settle}\n   ${c.score ?? ''} ${JSON.stringify(c.facts)}`)
+      console.log(`\n${e.day}  [${c.label}]${i < shelf.clues.length ? '' : ' (behind "more clues")'}  ${c.title}\n   ${c.says}\n   Could also be: ${c.maybe ?? '-'}\n   Settles it: ${c.settle}${c.test ? `\n   Test: ${c.test}` : ''}\n   ${c.score ?? ''} ${JSON.stringify(c.facts)}`)
     }
     for (const d of shelf.dropped) console.log(`\n${e.day}  DROPPED ${d}`)
     if (vet && vet.lines.join('|') !== lastVet && Deno.args.includes('--vet')) console.log(`\n${e.day}  ${vet.title}\n   - ${vet.lines.join('\n   - ')}`)
@@ -46,5 +47,5 @@ if (import.meta.main) {
   }
   Deno.writeTextFileSync(arg('--out'), JSON.stringify(out))
   const withClue = out.filter((x) => x.shelf.clues.length > 0).length
-  console.log(`\n${out.length} evenings, ${withClue} with a clue on the shelf, ${new Set(out.flatMap((x) => x.shelf.clues.map((c) => c.key))).size} different clues`)
+  console.log(`\n${out.length} evenings, ${withClue} with a clue on the shelf, ${new Set(out.flatMap((x) => [...x.shelf.clues, ...x.shelf.rest].map((c) => c.key))).size} different clues`)
 }

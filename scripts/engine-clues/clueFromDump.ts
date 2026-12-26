@@ -25,6 +25,19 @@ export function shortName(brand: string | null, product: string | null, protein:
   return full.length <= 32 ? full : `${full.slice(0, 32).replace(/\s+\S*$/, '')}`
 }
 
+/** The owner's "what is it for", as a sign the app logs. Anything else ("ear infection") is null. */
+export function signFor(text: string | null): string | null {
+  if (!text) return null
+  const t = text.toLowerCase()
+  if (/cough|asthma|wheez/.test(t)) return 'cough'
+  if (/vomit|nausea|throwing up/.test(t)) return 'vomit'
+  if (/diarr|loose stool/.test(t)) return 'diarrhea'
+  if (/sneez|congest|runny nose/.test(t)) return 'sneeze'
+  if (/itch|scratch|allerg/.test(t)) return 'itch'
+  return null
+}
+const LOCAL = new Set(['otic', 'ophthalmic', 'topical', 'drops'])
+
 const SIGNS = new Set(['vomit', 'diarrhea', 'itch', 'scratch', 'skin_reaction', 'cough', 'sneeze'])
 
 export function clueRecordAtT(d: Dump, T: number): ClueRecord {
@@ -35,6 +48,12 @@ export function clueRecordAtT(d: Dump, T: number): ClueRecord {
     return (m && (str(m.brand_name) ?? str(m.generic_name))) ?? 'the medicine'
   }
   const adminByEvent = new Map(d.administrations.map((a) => [String(a.event_id), a]))
+  const isLocal = (id: Json | undefined): boolean => {
+    const m = d.medItems.get(String(id))
+    return (m !== undefined && (LOCAL.has(String(m.form)) || LOCAL.has(String(m.default_route)))) || d.regimens.some((r) => r.medication_item_id === id && LOCAL.has(String(r.route)))
+  }
+  const partsOf = new Map<string, string[]>()
+  for (const c of d.components) if (ms(c.created_at) <= T && (c.deleted_at == null || ms(c.deleted_at) > T) && c.food_item_id != null) partsOf.set(String(c.event_id), [...(partsOf.get(String(c.event_id)) ?? []), String(c.food_item_id)])
   const flags: CluePhotoFlag[] = []
   for (const a of d.analyses) {
     if (ms(a.created_at) > T) continue
@@ -50,21 +69,26 @@ export function clueRecordAtT(d: Dump, T: number): ClueRecord {
       id: String(e.id), type: String(e.event_type), at: ms(e.occurred_at), typed: ms(e.created_at),
       timed: onsetIsTimeEligible(str(e.occurred_at_confidence) as OnsetConfidence | null),
     })),
-    feeds: d.meals.filter(here).map((m) => {
-      const f = d.foods.get(String(m.food_item_id))
-      const label = f ? shortName(str(f.brand), str(f.product_name), str(f.primary_protein)) : 'a mixed bowl'
-      return {
-        id: String(m.event_id), at: ms(m.occurred_at), typed: ms(m.created_at), food: String(m.food_item_id ?? `mixed:${m.event_id}`), label,
-        form: formOf(f ? str(f.format) : null, f ? str(f.food_type) : null),
-        proteins: f && Array.isArray(f.proteins) ? (f.proteins as string[]) : [],
-        rating: str(m.intake_rating) as Rating | null,
-      }
+    // A mixed bowl is read as its parts, all put down together. One whose parts were never named is left as
+    // one unnamed food, so it can never look like something new.
+    feeds: d.meals.filter(here).flatMap((m) => {
+      const parts = m.food_item_id != null ? [String(m.food_item_id)] : partsOf.get(String(m.event_id)) ?? ['unnamed']
+      return parts.map((id) => {
+        const f = d.foods.get(id)
+        return {
+          id: `${String(m.event_id)}:${id}`, at: ms(m.occurred_at), typed: ms(m.created_at), food: id,
+          label: f ? shortName(str(f.brand), str(f.product_name), str(f.primary_protein)) : 'a food with no name',
+          form: formOf(f ? str(f.format) : null, f ? str(f.food_type) : null),
+          proteins: f && Array.isArray(f.proteins) ? (f.proteins as string[]) : [],
+          rating: str(m.intake_rating) as Rating | null,
+        }
+      })
     }),
     doses: events.filter((e) => e.event_type === 'medication' && adminByEvent.has(String(e.id))).map((e) => {
       const a = adminByEvent.get(String(e.id)) as Record<string, Json>
-      return { at: ms(e.occurred_at), typed: ms(e.created_at), drug: String(a.medication_item_id), label: drugName(a.medication_item_id), taken: a.adherence === 'given' ? 'full' : a.adherence === 'partial' ? 'partial' : 'none', sized: a.dose_amount != null && a.dose_amount !== '' }
+      return { at: ms(e.occurred_at), typed: ms(e.created_at), drug: String(a.medication_item_id), label: drugName(a.medication_item_id), taken: a.adherence === 'given' ? 'full' : a.adherence === 'partial' ? 'partial' : 'none', sized: a.dose_amount != null && a.dose_amount !== '', local: isLocal(a.medication_item_id) }
     }),
-    courses: d.regimens.map((c) => ({ drug: String(c.medication_item_id), label: drugName(c.medication_item_id), from: ms(c.started_at), to: c.ended_at == null ? null : ms(c.ended_at), typed: ms(c.created_at) })),
+    courses: d.regimens.map((c) => ({ drug: String(c.medication_item_id), label: drugName(c.medication_item_id), from: ms(c.started_at), to: c.ended_at == null ? null : ms(c.ended_at), typed: ms(c.created_at), forSign: signFor(str(c.indication)), local: isLocal(c.medication_item_id) })),
     weights: d.weights.flatMap((w) => {
       const e = events.find((x) => x.id === w.event_id)
       return e ? [{ at: ms(e.occurred_at), typed: ms(e.created_at), kg: Number(w.weight_kg) }] : []
