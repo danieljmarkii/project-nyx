@@ -10,7 +10,7 @@
 // shares nothing with tellTheVet.ts. `--engine` points at another copy of this folder, to compare two versions.
 
 import { chance, stream } from '../../supabase/functions/_shared/engineCorpus/trajectory/rng.ts'
-import { signWord, type Clue } from './clues.ts'
+import { onDay, signWord, type Clue } from './clues.ts'
 import { DAY, LOOKBACK_DAYS, type ClueRecord } from './clueRecord.ts'
 import { dayEnd, makePet, PETS } from './madeUpPets.ts'
 import { makeReviewerPet, REVIEWER } from './reviewerPets.ts'
@@ -76,7 +76,7 @@ else if (arg('--mode', 'shelf') === 'shelf') {
       const id = `${p.id} ${s} day ${d}`
       for (const c of readClues(k, new Set(Object.entries(shelf.memory).filter(([, m]) => m.first !== null).map(([key]) => key)))) { const { verdict } = judge(p, c, d); if (verdict === 'right') row.list ??= d; if (verdict === 'wrong') row.wrongList ??= d }
       for (const c of shelf.clues) { const { verdict, leans } = judge(p, c, d); if (verdict === 'right') row.home ??= d; if (verdict === 'wrong') row.wrongHome ??= d; if (leans) row.leansHome ??= d }
-      for (const c of cards) { const got = pointsAt(c, p); if (c.safety) row.warned ??= d; if (!got) continue; const v = verdictOf(p, got); if (v === 'right') row.today ??= d; if (v === 'half') row.half ??= d; if (v === 'wrong') row.todayWrong ??= d }
+      for (const c of cards) { const got = pointsAt(c, p, d); if (c.safety) row.warned ??= d; if (!got) continue; const v = verdictOf(p, got); if (v === 'right') row.today ??= d; if (v === 'half') row.half ??= d; if (v === 'wrong') row.todayWrong ??= d }
       add('evenings')
       if (call) add('call nights')
       if (vet && !call) add('nights a card sends her to the vet, no call')
@@ -209,8 +209,14 @@ else if (arg('--mode', 'shelf') === 'shelf') {
     // up pets' own medicines have plain names ("Steroid") that the table can't place, so it treats them as able to hide anything.
     const known: ClueRecord['courses'] = []
     if (chance(rng, 0.4)) { const from = ago(1, 80); const label = chance(rng, 0.5) ? 'Prednisolone' : 'Cerenia'; known.push({ drug: label.toLowerCase(), label, from, to: Math.min(T, from + Math.floor(rng() * 30) * DAY), typed: from }) }
+    // On three in ten, a treat or two she would not take. It is on the list, and it is never counted as a meal.
+    const own = rec.feeds.find((f) => f.form === 'treat')
+    const jerky = { food: 'jerky', label: 'Jerky treat', form: 'treat' as const, proteins: ['duck'] }
+    const treats = chance(rng, 0.3) ? Array.from({ length: 1 + Math.floor(rng() * 2) }, () => ago(0.1, 20)).map((at, i) => ({ ...(own ?? jerky), id: `turned-down-${i}`, at, typed: at, rating: 'refused' as const })) : []
+    // On three in twenty, no meal logged for the last one to five days.
+    const blank = chance(rng, 0.15) ? 1 + Math.floor(rng() * 5) : 0
     const pills = known.flatMap((c) => Array.from({ length: Math.round(((c.to ?? T) - c.from) / DAY) + 1 }, (_, i) => ({ at: c.from + i * DAY, typed: c.from + i * DAY, drug: c.drug, label: c.label, taken: 'full' as const })))
-    return { ...rec, visits, weights, photoFlags, courses: [...rec.courses, ...known], doses: [...rec.doses, ...pills].sort((a, b) => a.at - b.at), booked: [{ at: T + 2 * DAY, typed: T - DAY }] }
+    return { ...rec, visits, weights, photoFlags, feeds: [...rec.feeds.filter((f) => f.at <= T - blank * DAY || f.at > T), ...treats].sort((a, b) => a.at - b.at), courses: [...rec.courses, ...known], doses: [...rec.doses, ...pills].sort((a, b) => a.at - b.at), booked: [{ at: T + 2 * DAY, typed: T - DAY }] }
   }
   const isWord: Record<string, string> = { vomiting: 'vomit', vomit: 'vomit', vomits: 'vomit', 'loose stool': 'diarrhea', 'loose stools': 'diarrhea', itching: 'itch', 'itchy spell': 'itch', 'itchy spells': 'itch', coughing: 'cough', cough: 'cough', coughs: 'cough', sneezing: 'sneeze', sneeze: 'sneeze', sneezes: 'sneeze' }
   for (const p of pets) for (let s = from; s < from + seeds; s += 1) {
@@ -310,17 +316,36 @@ else if (arg('--mode', 'shelf') === 'shelf') {
           const other = lines.some((l) => /in the last three weeks/.test(l))
           if (!said && !one ? week.length > 0 && !other : says[0] !== week.filter(Boolean).length || says[1] !== week.length) bad('14 quotes a habit, and is wrong or silent about this week', `${id}: ${habit} | the log has ${week.filter(Boolean).length} of ${week.length}`)
         }
-        const down = /Meals on the log are down to about ([\d.]+) a day, from about ([\d.]+)\./.exec(lines.join(' '))
-        const perDay = (a: number, b: number): number => { const mine = seen(rec.feeds).filter((f) => f.form !== 'treat' && day(f.at) >= a && day(f.at) <= b).map((f) => day(f.at)); return mine.length / Math.max(1, new Set(mine).size) }
-        if (down) {
-          add('lists that say fewer meals are logged')
-          // "Now" is over the days with a meal on them, or over every day with a meal, a sign or a dose on it.
-          const anyDay = new Set([...signs, ...seen(rec.feeds), ...seen(rec.doses)].map((x) => day(x.at)).filter((x) => x > today - 14)).size
-          // "From" is the last six weeks before that, or the fullest six she has had: over days with a meal, or over them all.
-          const meals_ = seen(rec.feeds).filter((f) => f.form !== 'treat').map((f) => day(f.at))
-          const from_ = [perDay(today - 55, today - 14), ...Array.from({ length: Math.max(1, today - 14 - meals_[0]) }, (_, i) => today - 14 - i).flatMap((end) => [perDay(end - 41, end), meals_.filter((x) => x > end - 42 && x <= end).length / 42])]
-          const nowOver = seen(rec.feeds).filter((f) => f.form !== 'treat' && day(f.at) > today - 14).length / Math.max(1, anyDay)
-          if (Math.min(Math.abs(perDay(today - 13, today) - Number(down[1])), Math.abs(nowOver - Number(down[1]))) > 0.51 || !from_.some((x) => Math.abs(x - Number(down[2])) <= 0.51)) bad('15 the meals a day differ from the log', `${id}: ${down[0]}`)
+        // How many meals she gets, from what, and since when none was logged: every number and date in it, on both lists.
+        const plates = seen(rec.feeds).filter((f) => f.form !== 'treat').map((f) => day(f.at))
+        const fed = Math.max(...plates)
+        const inFort = (e: number): number[] => plates.filter((x) => x > e - 14 && x <= e)
+        const perDay = (a: number, b: number): number => { const mine = plates.filter((x) => x >= a && x <= b); return mine.length / Math.max(1, new Set(mine).size) }
+        const near = (a: number, b: number): boolean => Math.abs(a - b) <= 0.51
+        // "Now" is over the days with a meal on them, or over every day with a meal, a sign or a dose on it. "From" is the last six
+        // weeks before that, or the fullest six she has had: over days with a meal, or over them all.
+        const now_ = (e: number): number[] => [perDay(e - 13, e), inFort(e).length / Math.max(1, new Set([...signs, ...seen(rec.feeds), ...seen(rec.doses)].map((x) => day(x.at)).filter((x) => x > e - 14 && x <= e)).size)]
+        const was_ = (e: number): number[] => [perDay(e - 55, e - 14), ...Array.from({ length: Math.max(1, e - 14 - plates[0]) }, (_, i) => e - 14 - i).flatMap((end) => [perDay(end - 41, end), plates.filter((x) => x > end - 42 && x <= end).length / 42])]
+        for (const [which, ls] of [['', list?.lines ?? []], [', a call night', lines]] as const) {
+          const said = ls.join(' ')
+          const gap = /No meal is logged (?:for today yet|since ([A-Z][a-z]+ \d+))\./.exec(said)
+          if (gap) { add('lists that open with no meal logged since a day'); if (gap[1] ? onDay(fed) !== gap[1] || fed >= today - 1 : fed !== today - 1) bad('17 says when the last meal was logged, and is wrong', `${id}${which}: ${gap[0]} the last was ${onDay(fed)}`) }
+          // With no meal since, it is read on an evening between that meal and tonight, and it names the evening when it gives a total.
+          const ends = (named?: string): number[] => Array.from({ length: gap ? today - fed + 1 : 1 }, (_, i) => today - i).filter((e) => named === undefined || onDay(e) === named)
+          const down = /[Mm]eals on the log (?:are|were) down to about ([\d.]+) a day, from about ([\d.]+)\./.exec(said)
+          if (down) { add('lists that say fewer meals are logged'); if (!ends().some((e) => now_(e).some((x) => near(x, Number(down[1]))) && was_(e).some((x) => near(x, Number(down[2]))))) bad('15 the meals a day differ from the log', `${id}${which}: ${down[0]}`) }
+          const total = /[Mm]eals on the log (?:are|were) down to (\d+) in (?:two weeks|the two weeks to ([A-Z][a-z]+ \d+)), from about ([\d.]+) a day\./.exec(said)
+          if (total) { add('lists that say fewer meals are logged'); if (!ends(total[2]).some((e) => inFort(e).length === Number(total[1]) && was_(e).some((x) => near(x, Number(total[3]))))) bad('15 the meals a day differ from the log', `${id}${which}: ${total[0]}`) }
+          const only = /Meals were logged on only (\d+) days? of (?:the last two weeks|the two weeks to ([A-Z][a-z]+ \d+))\./.exec(said)
+          if (only) { add('lists that say meals were logged on few days'); if (!ends(only[2]).some((e) => new Set(inFort(e)).size === Number(only[1]))) bad('15 the meals a day differ from the log', `${id}${which}: ${only[0]}`) }
+          if (/[Mm]eals (?:on the log (?:are|were) down|were logged on only)/.test(said) && !down && !total && !only) bad('0 a line the recount cannot read', `${id}${which}: ${ls.find((l) => /[Mm]eals/.test(l))}`)
+          // A treat she would not take: said once, with the last day, and never among the meals.
+          const treats = seen(rec.feeds).filter((f) => f.form === 'treat' && f.rating === 'refused' && today - day(f.at) < 14).map((f) => day(f.at))
+          if (treats.length > 0 && ls.length > 0) {
+            add('lists for a pet who turned a treat down')
+            const last = onDay(Math.max(...treats))
+            if (!said.includes(treats.length === 1 ? `A treat was turned down on ${last}.` : `${treats.length} treats were turned down, the last on ${last}.`)) bad('18 leaves out a treat turned down, or counts it wrong', `${id}${which}: ${treats.length}, the last on ${last}`)
+          } else if (/treats? (?:was|were) turned down/.test(said)) bad('18 leaves out a treat turned down, or counts it wrong', `${id}${which}: none was`)
         }
         // Half the meals of the eight weeks before, on a pet nobody has said has a bowl down: both lists say something about eating.
         const mealsIn = (a: number, b: number): number => seen(rec.feeds).filter((f) => f.form !== 'treat' && day(f.at) >= a && day(f.at) <= b).length
@@ -356,8 +381,14 @@ else if (arg('--mode', 'shelf') === 'shelf') {
       if (lastW && top > 0 && (top - lastW.kg) / top >= 0.05) { add('lists where weight is down five in a hundred from its high'); if (!/down from/.test(text)) bad('5 does not say so', `${id}: ${weights.map((w) => `${w.kg}kg ${Math.round((T - w.at) / DAY)}d ago`).join(', ')}`) }
       const blood = rec.photoFlags.some((f) => f.flag === 'blood' && T - f.at <= 60 * DAY)
       if (blood) { add('lists with a photo of possible blood'); if (!/blood/.test(text)) bad('6 leaves the blood out', id) }
-      const refused = seen(rec.feeds).filter((f) => f.rating === 'refused' && today - day(f.at) < 14)
-      if (refused.length > 0) { add('lists where a meal was turned down in two weeks'); if (!new RegExp(`\\b${refused.length} turned down`).test(text)) bad('7 leaves that out', id) }
+      const refused = seen(rec.feeds).filter((f) => f.form !== 'treat' && f.rating === 'refused' && today - day(f.at) < 14)
+      if (refused.length > 0) { add('lists where a meal was turned down in two weeks'); 
+        // Some may be in the line about a pet who has not eaten since she was sick, which counts the meals offered after it.
+        const after = /(\d+) meals? offered since (?:was|were) ([a-z ]+)\./.exec(text)
+        const before = Number(/\b(\d+) turned down/.exec(text.replace(after?.[0] ?? '', ''))?.[1] ?? 0)
+        const all = before + Number(after?.[1] ?? 0)
+        if (after && after[2] !== 'turned down' ? all < refused.length : all !== refused.length) bad('7 leaves that out', `${id}: ${refused.length} | ${text.split('\n').find((l) => /^Eating/.test(l))}`)
+      }
       const on = plain.courses.some((c) => c.from <= T && c.typed <= T && (c.to ?? Infinity) >= T)
       if (on) { add('lists for a pet on a medicine tonight'); if (!plain.courses.filter((c) => c.from <= T && (c.to ?? Infinity) >= T).every((c) => text.includes(c.label))) bad('8 does not name it', `${id}: ${JSON.stringify(plain.courses.map((c) => [c.label, day(c.from), c.to === null ? null : day(c.to)]))} today ${today} | ${text.split('\n').find((l) => /^Medicines/.test(l)) ?? 'no medicines line'}`) }
       if ((list?.lines.length ?? 0) > 6) bad('9 more than six lines', id)

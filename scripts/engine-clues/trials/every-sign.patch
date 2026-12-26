@@ -1,33 +1,48 @@
 --- a/scripts/engine-clues/clues.ts
 +++ b/scripts/engine-clues/clues.ts
-@@ -980,8 +980,10 @@
-           if (cameFirst !== null) return maybe({ is: 'came_first', because: cameFirst })
-           return byMeal >= 2 && slideByMeal().more <= (sideEffect ? C.sideEffectAt : slideAt) ? { ...base, way: 'more', slide: s.more, sideEffect } : maybe({ is: 'logged_more' })
-         }
--        if (!judged(type)) return { ...base, way: 'cannot_tell', slide: expected >= C.expectAtLeast ? 1 : -1 }
--        if (expected >= C.expectAtLeast && ratio <= C.lessAt && s.fewer <= slideAt) {
-+        // Trial: a sign it was not given for can be "less" on it too, at the bar for "nobody said what it is for".
-+        const lessBar = judged(type) ? slideAt : C.slideAt / (2 * Math.max(1, types.length) * unsaid)
-+        if (!judged(type) && !(expected >= C.expectAtLeast && ratio <= C.lessAt && s.fewer <= lessBar)) return { ...base, way: 'cannot_tell', slide: expected >= C.expectAtLeast ? 1 : -1 }
-+        if (expected >= C.expectAtLeast && ratio <= C.lessAt && s.fewer <= lessBar) {
-           const back = comesBack(k, type, runs)
-           const runUp = days.filter((d) => runs.some((r) => d < r.from && d >= r.from - C.runUpDays) && !within(runs, d))
-           const easing = runUp.reduce((a, d) => a + (boutDays.get(d) ?? 0), 0) < C.most * rate * runUp.length
-@@ -1085,7 +1087,7 @@
-       const plain = tonight.rate * dayOn
-       if (latest.open && tonight.offDays >= C.runUpDays && judged(type) && soFar >= C.spellBouts && soFar > C.sameBand[1] * plain && (!still || soFar - plain > still.soFar - still.usual)) still = { sign: type, soFar, usual: plain, before }
-       if (tonight.way === 'more' && tonight.sideEffect) lines.push(tonight)
--      else if (set && set.slide >= 0) lines.push(!judged(type) ? set : latest.open ? turned(set, tonight) : after(set))
-+      else if (set && set.slide >= 0) lines.push(!judged(type) && !isLow(set) ? set : latest.open ? turned(set, tonight) : after(set))
-       else if (tonight.rate > 0 && tonight.off >= 3 && tonight.offDays >= C.runUpDays && latest.open && judged(type)) {
-         // Days on it before "none at all" (3 expected) or "half as many" (about 12 expected) would stand out.
-         const none = Math.ceil(C.expectAtLeast / tonight.rate)
-@@ -1150,7 +1152,7 @@
-     const order = (l: Line): number => (l.way === 'more' ? 0 : isUp(l) || l.sign === jump?.sign ? 1 : l.way === 'fewer' ? 2 : l.why?.is === 'no_better' ? 3 : l.way === 'same' ? 4 : 5)
+@@ -992,8 +992,10 @@
+         if (cameFirst !== null) return maybe({ is: 'came_first', because: cameFirst })
+         return byMeal >= 2 && slideByMeal().more <= (sideEffect ? C.sideEffectAt : slideAt) ? { ...base, way: 'more', slide: s.more, sideEffect } : maybe({ is: 'logged_more' })
+       }
+-      if (!judged(type)) return { ...base, way: 'cannot_tell', slide: expected >= C.expectAtLeast ? 1 : -1 }
+-      if (expected >= C.expectAtLeast && ratio <= C.lessAt && s.fewer <= slideAt) {
++      // Trial: a sign it was not given for can be "less" on it too, at the bar for "nobody said what it is for".
++      const lessBar = judged(type) ? slideAt : C.slideAt / (2 * Math.max(1, types.length) * unsaid)
++      if (!judged(type) && !(expected >= C.expectAtLeast && ratio <= C.lessAt && s.fewer <= lessBar)) return { ...base, way: 'cannot_tell', slide: expected >= C.expectAtLeast ? 1 : -1 }
++      if (expected >= C.expectAtLeast && ratio <= C.lessAt && s.fewer <= lessBar) {
+         const back = comesBack(k, type, runs)
+         const runUp = days.filter((d) => runs.some((r) => d < r.from && d >= r.from - C.runUpDays) && !within(runs, d))
+         const easing = runUp.reduce((a, d) => a + (boutDays.get(d) ?? 0), 0) < C.most * rate * runUp.length
+@@ -1080,7 +1082,7 @@
+     }
+     // A new sign on a drug is said as soon as it shows. Everything else waits for a set day.
+     const tonight = read(k.today)
+-    if (judged(type)) tonights.set(type, tonight)
++    tonights.set(type, tonight)
+     const set = look.day >= 0 ? read(look.day) : null
+     // Far more than her usual since the first dose, for ANY sign, whatever the medicine is for. Her usual is the
+     // highest of three: her days off it (with one bout added, so that a sign she hardly ever had still has a
+@@ -1098,7 +1100,7 @@
+     const plain = tonight.rate * dayOn
+     if (latest.open && tonight.offDays >= C.runUpDays && judged(type) && soFar >= C.spellBouts && soFar > C.sameBand[1] * plain && (!still || soFar - plain > still.soFar - still.usual)) still = { sign: type, soFar, usual: plain, before }
+     if (tonight.way === 'more' && tonight.sideEffect) lines.push(tonight)
+-    else if (set && set.slide >= 0) lines.push(!judged(type) ? set : latest.open ? turned(set, tonight) : after(set))
++    else if (set && set.slide >= 0) lines.push(!judged(type) && !isLow(set) ? set : latest.open ? turned(set, tonight) : after(set))
+     else if (tonight.rate > 0 && tonight.off >= 3 && tonight.offDays >= C.runUpDays && latest.open && judged(type)) {
+       // Days on it before "none at all" (3 expected) or "half as many" (about 12 expected) would stand out.
+       const none = Math.ceil(C.expectAtLeast / tonight.rate)
+@@ -1216,10 +1218,12 @@
+     const over = (l: Line): boolean => !latest.open && daysSince >= 7 && !(sinceLast(l.sign) >= C.spellBouts && sinceLast(l.sign) > (l.off / Math.max(1, l.offDays)) * daysSince)
+     const tell = `Tell your vet about this now. ${hold}`
+     // Something is up first, then good news, then the rest. The sign that jumped is one of those that are up.
+-    const order = (l: Line): number => (l.way === 'more' ? 0 : isUp(l) || l.sign === jump?.sign ? 1 : l.way === 'fewer' ? 2 : l.why?.is === 'no_better' ? 3 : l.way === 'same' ? 4 : 5)
++    // Trial: the sign it was given for keeps the lead when it has not eased. "Less" of another one comes after that.
++    const notYet = still !== null && latest.open && k.today - latest.from <= C.lookDays[0]
++    const order = (l: Line): number => (isLess(l) && !judged(l.sign) ? 4.5 : l.way === 'more' ? 0 : isUp(l) || l.sign === jump?.sign ? 1 : l.way === 'fewer' ? 2 : l.why?.is === 'no_better' ? 3 : l.way === 'same' ? 4 : 5)
      lines.sort((a, b) => order(a) - order(b) || Number(b.sign === forSign) - Number(a.sign === forSign) || a.slide - b.slide)
      // A sign the medicine is not for only leads when there is more of it.
 -    if (!lines.some((l) => isUp(l) || judged(l.sign))) lines.length = 0
-+    if (!lines.some((l) => isUp(l) || isLess(l) || judged(l.sign))) lines.length = 0
++    if (!lines.some((l) => isUp(l) || (isLess(l) && !notYet) || judged(l.sign))) lines.length = 0
      // "Too soon to judge", "a gap this size can be luck", "it was up before" and "less of it" must never be what she
      // reads while she is having far more than her usual of anything. Only a card that already says to tell the vet now
      // comes before it.

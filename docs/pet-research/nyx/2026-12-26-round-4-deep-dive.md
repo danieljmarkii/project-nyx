@@ -11,7 +11,7 @@
 
 ## 1. The short answer
 
-**First, today. How much is she finishing?** On Christmas Day the log holds one meal, a vomit found about an hour later, then nothing more. I looked again at 3:37 pm on December 26. Food had gone down four times that day, the first of it 21 hours after that meal, and no new vomit is logged. None of the four says how much she ate, and a bowl put down isn't a bowl eaten. If she is leaving most of it, call a clinic or an emergency line today. If your clinic is open on Saturday, call today anyway, about her weight.
+**First, today. How much is she finishing?** I looked at the log again at 3:37 pm on December 26. Food had gone down four times that day. In the 41 hours before the first of them the log holds one meal, and a vomit found about an hour after it. You know if that was a gap in the log or in her bowl. If it was her bowl, or if she is leaving most of today's food, call a clinic or an emergency line today. For a cat, one day without food is enough. No new vomit is logged, and none of the four says how much she ate. If your clinic is open on Saturday, call today anyway, about her weight.
 
 **Then get her weighed.** She was 4.40 kg in June, 3.73 in September and 3.69 in November. That is 16% lighter, and nearly all of it went before mid September. No weight has been written down since November 14. On 8 of the last 20 days two meals or fewer were logged. Smaller meals could explain the loss. They cannot rule out illness, and a loss this big should not be left on a guess.
 
@@ -21,11 +21,11 @@
 
 | | Right after dry food | The rest |
 |---|---|---|
-| What the log shows since July 26 | 20 vomits were seen within half an hour of food: 19 after dry food, 1 after jerky, none after wet. She had 404 dry feeds and 234 of wet alone | 18 bouts. 8 were seen, most of them one to seven hours after any food. 10 were found on the floor |
+| What the log shows since July 26 | 20 vomits came within half an hour of food: 19 after dry food (18 seen, one with a guessed time), 1 after jerky, none after wet. She had 404 dry feeds and 234 wet ones | 18 bouts. 8 were seen, most of them one to seven hours after any food. 10 were found on the floor |
 | When | Most of the vomiting until mid October. Once in the last six weeks | 5 of 18 bouts before October 18. 13 of 19 since |
 | What has helped | Nothing we can show. The slow feeder: no sign of it. Rabbit and the steroid: can't tell | Can't tell |
 | Most likely reason | She eats dry food too fast. Or food has trouble going down, which nobody has checked | Long running inflammation in the gut |
-| How sure I am of the pattern | Sure | Likely |
+| How sure I am of the pattern | Sure that it comes soon after eating. Fairly sure it is dry and not wet | Likely |
 | How sure I am of the reason | Likely that speed is part of it | About even |
 
 This does not show that wet food is safe for her. Before July 26 she was also sick right after soft food: deli turkey on July 9 and 14, a lickable treat on July 18, cooked rabbit on July 25. A bowl of dry food was down all day then too, so those can't be read either way.
@@ -38,7 +38,7 @@ This does not show that wet food is safe for her. Before July 26 she was also si
 
 1. **Today, see how much she finishes.** See the first line of this page.
    - **Go in now, whatever day it is,** if she breathes with her mouth open, or fast or hard ([over 30 breaths a minute while asleep](https://vcahospitals.com/know-your-pet/home-breathing-rate-evaluation) is too many). If her gums look blue, grey or white. If she retches and nothing comes up, or keeps nothing down. If she brings up blood or anything like coffee grounds, or passes black stool. If she strains in the litter box with nothing to show for it. If she eats nothing for a day. If she is weak, flat or hard to rouse.
-   - **Call the same day** if she eats much less than usual for two days, tilts her head or stumbles. Ear drops can cause those last two.
+   - **Call the same day** if she eats much less than usual that day. Don't wait for a second one. The same if she tilts her head or stumbles. Ear drops can cause those last two.
 2. **Get her weighed on the clinic's scale.** Call on Monday if they are closed today. Ask them to read you every weight they have ever written down, with the date. That one call tells you whether she was ever really 4.40 kg.
 3. **Show them three photos.** The app read all three as worrying, and I can find no sign that a vet has seen them.
    - **November 12:** looks like coffee grounds, which can mean digested blood. The app thought it more likely than not. Rabbit jerky 20 minutes earlier could explain it, but nobody has checked. A steroid was started again two days later.
@@ -74,7 +74,7 @@ These are chances from the AI specialists, who worked apart. Three of the five p
 | Kidney, liver, pancreas or thyroid | 3 to 10% | Weight loss. Blood and urine would mostly settle it |
 | **Cough:** asthma or long running bronchitis | 45 to 65% | Cough since July |
 | **Nose:** an infection or a long running runny nose | 30 to 60% | Sneezing and congestion that built up from November 8 |
-| **Ears and nose:** a polyp or middle ear disease | 10 to 30% | Three rounds of ear drops plus nose signs. In [549 scanned cats](https://pubmed.ncbi.nlm.nih.gov/40344315/), asthma signs were about twice as likely when nose and middle ear were both diseased |
+| **Ears and nose:** a polyp or middle ear disease | 10 to 30% | Three rounds of ear drops plus nose signs. In [549 scanned cats](https://pubmed.ncbi.nlm.nih.gov/40344315/), asthma signs were more common when nose and middle ear were both diseased, and common either way |
 | Heartworm, lungworm or other worms | 3 to 12% | [Under 1 in 200](https://pmc.ncbi.nlm.nih.gov/articles/PMC13777999/) cats first seen for cough or vomiting had heartworm. No single test rules it out, so ask for both |
 | Reflux reaching the throat | 10 to 20% | Could link meals, cough and gagging |
 | One allergic tendency behind gut, airway and ears | 5 to 15% | It would tie the stories together. Nothing in the log shows it |
@@ -105,7 +105,7 @@ The honest answer is that the log can't say, for any of them. Too many started t
 - **Weight held** between September and November (3.73 to 3.69). Nobody has written one down since.
 - **A second steroid course** (November 14 to December 5), **an antibiotic**, and a third round of ear drops, all in the same month.
 - **Sneezing took off** on November 8, a week before that steroid: 13 days with a sneeze since then, against 12 in the four months before. The last was December 13. The last logged cough was December 12.
-- **You are logging less, or she is eating less, and the log can't tell which.** 2.6 meals a day in the second steroid course and 3.6 since, down from 5.5. How much she ate has been rated for 10 of the 624 meals and treats since August 17.
+- **You are logging less, or she is eating less, and the log can't tell which.** Treats left out, that is 2.1 meals a day in the second steroid course and 3.3 since, down from about 5. How much she ate has been rated for 10 of the 624 meals and treats since August 17.
 - **Nothing about her stool since mid June.** The only entries were eight loose stools between May 20 and June 13, and all eight were deleted, most within minutes.
 
 ### Her record, period by period
@@ -158,7 +158,7 @@ Every claim that matters was rerun with the six new weeks in.
 | Seen vomits all come within ten minutes of food (August) | 7 of 7 then, 11 of 13 to mid October, 6 of 13 since | **Changed** |
 | Early morning vomits, 3 to 7 am (June) | 5 of 9 up to June 25. 3 of 31 since, and two more were found at dawn | **Changed:** fewer, not gone |
 | The ear drop name matches no product | It matches MotaZol, a dog ear drop. By name only | **Changed** |
-| Polyps are a young cat's disease | Mixed. Average age 5 in [28 cats](https://pmc.ncbi.nlm.nih.gov/articles/PMC10822388/). Last round had a middle age of 2 in 62 cats and an average of 4 in 37 | **Holds**, loosely |
+| Polyps are a young cat's disease | Mixed. The middle age was 5 when signs began, in [28 cats](https://pmc.ncbi.nlm.nih.gov/articles/PMC10822388/). Last round had a middle age of 2 in 62 cats and an average of 4 in 37 | **Holds**, loosely |
 | Each dry feed was getting riskier through the autumn | 1 of 48 since | **Failed** |
 | Afternoon dry food is worse | 9 of 118 against 10 of 286. Could be luck | **Failed** to firm up |
 | Dry food next to wet is safe | 0 of 34 against 19 of 370. Too few to say | **Can't be tested** yet |
@@ -178,7 +178,7 @@ Where the two disagree I mostly believe this round. It had 44 more days, and it 
 
 ## 9. What would change this read
 
-- **A weight.** Above 3.9 kg, the worry drops. Below 3.69 kg, ask for the tests that week.
+- **A weight.** Below 3.69 kg she is still losing, so ask to be seen that week. Higher than that, one reading on one scale doesn't clear her. The tests stand either way.
 - **Three days of weighed food.** One video. Her blood work. The three photos seen by a vet.
 - **What the clinic wrote down in June,** and whether the ten found vomits were hers or her sister's.
 

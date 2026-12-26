@@ -8,7 +8,7 @@
 // day, when what brings it up is served at set hours). "Wrong": a card that points at a food, an hour or a meal
 // the answer key does not name. Warnings (vomiting on four of eight
 // weeks, weight, not eating) say how bad it is and not what is behind it, so they are counted apart and are
-// never marked wrong here.
+// never marked wrong here. "Not eating" is also the answer for a pet who is leaving food, so there it counts as right.
 
 import { dayEnd, makePet, PETS, type MadeUpPet } from './madeUpPets.ts'
 import { makeTodaysEngine, type TodaysCard } from './todaysEngine.ts'
@@ -16,8 +16,11 @@ import { makeTodaysEngine, type TodaysCard } from './todaysEngine.ts'
 export interface TodayRun { pet: string; seed: number; evenings: number; warned: number; call: number; quiet: number; right: Said[]; half: Said[]; wrong: Said[]; kinds: string[] }
 interface Said { day: number; type: string; text: string }
 
-/** What today's card points at, in the answer key's own words. Null for a card that only says how much. */
-export function pointsAt(c: TodaysCard, p: MadeUpPet): string[] | null {
+/** What today's card points at on evening `d`, in the answer key's own words. Null for a card that only says how much. */
+export function pointsAt(c: TodaysCard, p: MadeUpPet, d: number): string[] | null {
+  // The live "not eating" warning reads the ratings. Where the key says she is leaving food, that is the finding, from the
+  // day it began. (The last review found that it was never credited: on two of the pets it is up in every run.)
+  if (c.type === 'intake_decline') return d >= p.since && p.right.some((r) => /\|leaving(_food)?$/.test(r)) ? ['cannot_see_eating|any|eating|leaving'] : null
   if (c.type === 'postprandial_timing') return ['right_after|vomit|any|comes_first']
   if (c.type === 'timeofday_clustering') return ['hour']
   if (c.type === 'empty_stomach_timing' || c.type === 'timing_story') return ['timing']
@@ -51,7 +54,7 @@ export function runToday(p: MadeUpPet, seed: number, step: number, latest = 25):
     if (e.cards.length === 0) out.quiet += 1
     for (const c of e.cards) {
       kinds.add(c.type)
-      const at = pointsAt(c, p)
+      const at = pointsAt(c, p, d)
       if (!at) continue
       const id = `${c.type}:${c.sign}:${c.proteins.join('+')}`
       if (said.has(id)) continue

@@ -95,7 +95,7 @@ Five AI researchers, each on one kind of question. About 590 searches, about 360
 - [Surgical repair of steroidal and non-steroidal anti-inflammatory drug-associated full-thickness gastrointestinal ulcers in 10 cats](https://pmc.ncbi.nlm.nih.gov/articles/PMC13494294/) (2026). "The true incidence of GI ulceration in cats receiving NSAIDs or corticosteroids remains unknown." *10 cats over 15 years at five hospitals. Shows it can happen, not how often.*
 - [Rational use of gastroprotectants in cats: An evidence-based approach](https://pmc.ncbi.nlm.nih.gov/articles/PMC11418625/) (2024). "Generally, prophylaxis for gastroduodenal ulceration, including for patients receiving glucocorticoids or NSAids, is not recommended" *Expert review.*
 
-**How fast is safe weight loss, and what does a 4 kg indoor spayed cat need each day?**
+**How fast is safe weight loss, and what does a 4 kg cat need each day?**
 
 - [Management of obesity in cats](https://pmc.ncbi.nlm.nih.gov/articles/PMC7337193/) (2014). "Generally, weight loss in cats should aim at a rate of 0.5%-2% of initial BW per week" *Review, passing on AAHA guideline advice for overweight cats.*
 - [Management of obesity in cats](https://pmc.ncbi.nlm.nih.gov/articles/PMC7337193/) (2014). "a mean energy allowance of 29-32 kcal/TBW/day resulted in a weight loss of 0.55% per week" *Review summary of an owner fed weight loss trial. Fat cats, food given may differ from food offered.*
@@ -127,7 +127,7 @@ Five AI researchers, each on one kind of question. About 590 searches, about 360
 **Cough plus vomiting: should heartworm be on the list?**
 
 - [Retrospective analysis of feline heartworm disease (Dirofilaria immitis): diagnostic patterns in cats presenting with respiratory or vomiting signs (2013-2023, USA)](https://pmc.ncbi.nlm.nih.gov/articles/PMC13777999/) (2026). "Cats with an initial respiratory or vomiting diagnostic code had overall low heartworm positivity rates (0.43 and 0.24%, respectively)" *91,438 tested cats, clinic records. Written by a drug maker. Tests have known limits in cats.*
-- [Prevalence of feline heartworm infections among cats with respiratory and gastrointestinal signs: results of a multicenter study](https://pubmed.ncbi.nlm.nih.gov/19757555/) (2000). "18/94 (19%) of the antibody-positive cats were reported as living 100% indoors by their owners" *215 sick cats in four southern states, so rates will be lower in the Midwest.* Summary only.
+- [Prevalence of feline heartworm infections among cats with respiratory and gastrointestinal signs: results of a multicenter study](https://pubmed.ncbi.nlm.nih.gov/19757555/) (2000). "18/94 (19%) of the antibody-positive cats were reported as living 100% indoors by their owners" *215 sick cats in four southern states, so rates will be lower in most of the country.* Summary only.
 
 **Looked for, and found nothing**
 
@@ -208,7 +208,7 @@ Five AI researchers, each on one kind of question. About 590 searches, about 360
 - [Twenty-five cases of feline bronchial disease (1995–2000)](https://pmc.ncbi.nlm.nih.gov/articles/PMC10822347/) (2004). "Continuous therapy was required in 17 cats, with multiagent therapy required in 13." *25 cats, chosen for ongoing or fatal disease, so relapse is overstated.*
 - [Subclinical airway inflammation despite high-dose oral corticosteroid therapy in cats with lower airway disease](https://pmc.ncbi.nlm.nih.gov/articles/PMC10822403/) (2011). "up to 23% of cats with lower airway disease have normal thoracic radiographs" *The 23% is cited from an earlier paper, not measured here.*
 
-**How common is heartworm in indoor and Midwest cats?**
+**How common is heartworm in cats that live indoors?**
 
 - [Seroprevalence of heartworm infection, risk factors for seropositivity, and frequency of prescribing heartworm preventives for cats in the United States and Canada](https://pubmed.ncbi.nlm.nih.gov/28358636/) (2017). "overall seroprevalence in the United States was 0.4%" *34,975 cats, antigen test only, which misses many infections.* Summary only.
 - [A nationwide serological survey for Dirofilaria immitis in companion cats in the United States of America: 3.5% antibody and 0.3% antigen positivity](https://pmc.ncbi.nlm.nih.gov/articles/PMC10463928/) (2023). "South (3.8%, 32/847), Midwest (2.7%, 9/338) and Northeast regions (2.2%, 12/551)" *2,165 healthy pet cats. Outdoor access was not recorded.*
@@ -280,12 +280,12 @@ Five AI researchers, each on one kind of question. About 590 searches, about 360
 - A controlled trial of steroid for chronic nose disease in cats.
 - Whether steroids change heartworm antigen or antibody results in cats.
 - How often heartworm cats have cough and vomiting at the same time, as a count.
-- A heartworm rate for cats in her city, or a lungworm rate for strictly indoor US cats.
+- A heartworm rate for one city, or a lungworm rate for strictly indoor US cats.
 - How often cats with polyps vomit.
 
 **Could not open**
 
-- American Heartworm Society incidence map article (page not found). Two trade press pages were opened instead. One names southern Illinois as a high incidence area.
+- American Heartworm Society incidence map article (page not found). Two trade press pages were opened instead.
 - CAPC feline lungworm guideline page (page not found).
 - FDA Animal Drugs approval file for NADA 141-177. The site answered but gave no readable text. The FDA hosted label was read instead.
 - Vet Research 2007 herpesvirus review (site refused).
@@ -639,6 +639,19 @@ Five AI researchers, each on one kind of question. About 590 searches, about 360
 - Basch 2017 JAMA survival letter (PMID 28586821): record opened but it has no abstract, so not used.
 - Perez-Camargo work on cat weight before death: search did not surface it, not used.
 - Dutch slide deck saying farmers check 3.5% of udder alerts: seen only in search results, not opened, not used.
+
+## Other lines the read on Nyx leans on
+
+Each of these pages is listed above with a different line. These are the words behind what the read says.
+
+- [Chronic Enteropathies in Small Animals](https://www.merckvetmanual.com/digestive-system/diseases-of-the-small-intestine-in-small-animals/chronic-enteropathies-in-small-animals). "Unless the animal is debilitated, anorectic, or demonstrating severe weight loss, sequential treatment trials are recommended for chronic enteropathies." *Why the food test waits for the tests.*
+- [Computed Tomographic Evidence for United Airway Disease in Cats](https://pubmed.ncbi.nlm.nih.gov/40344315/). "The odds ratio for FLAD for cats with a combination of rhinitis and otitis media was 2.27." *FLAD is asthma or long running bronchitis, judged by scan. 338 of the 549 had it, so this is "more common", not "twice as likely". No healthy cats to compare.*
+- [Time to flare after a dietary challenge](https://pmc.ncbi.nlm.nih.gov/articles/PMC7247231/). "The time needed for 50 and 90% of dogs to exhibit a deterioration of clinical signs (TTF50 and TTF90) was 5 and 14, respectively; in cats, these times were 4 and 7 days, respectively." *Skin signs only.*
+- [Double-blind evaluation of two commercial hypoallergenic diets](https://pmc.ncbi.nlm.nih.gov/articles/PMC10822392/). "The time between the first day on the commercial diet and the onset of the relapse of signs varied from 1 day to 3 weeks (mean: 12 days)." *The other group. 20 cats, skin signs only.*
+- [Feline bilateral inflammatory aural polyps](https://pubmed.ncbi.nlm.nih.gov/32794342/). "Clinical signs, history of upper respiratory infection, post-treatment complications, and IP recurrence with and without local and systemic steroid administration were studied between groups and no differences were identified." *IP is a polyp.*
+- [Evaluation of esophageal transit of tablets and capsules in 30 cats](https://pubmed.ncbi.nlm.nih.gov/11596734/). "The percentage of dry tablet swallows that successfully passed into the stomach was 0.0% at 30 and 60 seconds, 6.7% at 90 seconds, 13.3% at 120 seconds, 26.7% at 180 and 240 seconds, and 36.7% at 300 seconds." *300 seconds is five minutes.*
+- [Feline inflammatory polyps: 28 cases](https://pmc.ncbi.nlm.nih.gov/articles/PMC10822388/). "Median age at onset of clinical signs was 5.1 years, with average age at time of presentation being 6.1 years (range 0.25–18 years)."
+
 ---
 
-249 different lines from 215 pages. The searchers' longer answers are not here: the two briefs hold what was kept.
+256 different lines from 215 pages. The searchers' longer answers are not here: the two briefs hold what was kept.

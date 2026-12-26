@@ -1114,14 +1114,14 @@ function medicineOn(k: Known, drug: string): Medicine | null {
  * into "less of it, keep logging" with the pet still being sick. So before good news, or "we can't tell", about a sign
  * that has come in the last two weeks, the evenings before are read as they stood. If one of them said to tell the vet
  * now, and there has been no quiet fortnight since, the card still says it. Two things end that: the quiet fortnight,
- * and a new course that has got to its own set day, which is a new answer. A dose or a week of a new course is neither.
+ * and a new course that has had the four weeks a first look takes, which is a new answer. A leftover pill is neither.
  *
  * Only "now" is kept like this. A medicine that halves a sign has some of it in every fortnight, so if "some of it is
  * back" stood the same way, a medicine that helps would never be said to.
  */
 function stillBack(k: Known, drug: string, m: Medicine): Line[] {
   const lines = [...m.lines]
-  const from = m.look.day >= m.latest.from ? m.latest.from : m.runs[0].from
+  const from = m.look.day >= m.latest.from + C.lookDays[0] - 1 ? m.latest.from : m.runs[0].from
   for (const [sign, tonight] of m.tonights) {
     const line = lines.find((l) => l.sign === sign)
     if (line && !isLess(line) && !(line.way === 'cannot_tell' && !line.why)) continue

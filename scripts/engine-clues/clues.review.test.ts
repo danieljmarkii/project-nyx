@@ -1054,9 +1054,23 @@ describe('"it is back, tell your vet now" is not taken back by a slower week', (
     expect(card(rec, 113)?.title).toBe('It was less on Tablet, but the coughing is picking up')
     for (let d = 113; d <= 126; d += 1) expect([d, /^Tell your vet about this now/.test(card(rec, d)?.settle ?? '')]).toEqual([d, true])
   })
-  test('a new course is a new start: it is not held to what came back before it', () => {
-    const rec = log({ signs: cough([...often, 84, 97, 118, 119, 120, 129]), feeds: three(190), doses: [...pills('Tablet', 75, 42), ...pills('Tablet', 135, 40)], courses: [{ ...course('Tablet', 75, 'cough'), to: at(116, 8) }, { ...course('Tablet', 135, 'cough'), to: at(174, 8) }] })
-    for (let d = 150; d <= 170; d += 2) expect([d, card(rec, d)?.title]).not.toEqual([d, 'Coughing came back after Tablet ended'])
+  test('one leftover pill does not switch it off, and the words fit a medicine she has just had again', () => {
+    const one = tablet(116, [118, 119, 120, 129])
+    const rec = log({ ...one, doses: [...one.doses, dose(at(123, 8), 'Tablet')] })
+    for (let d = 121; d <= 142; d += 1) {
+      const c = card(rec, d)
+      expect([d, /^(Coughing is back since|Coughing came back after) Tablet ended$/.test(c?.title ?? '')]).toEqual([d, true])
+      expect([d, /^Tell your vet about this now/.test(c?.settle ?? '')]).toEqual([d, true])
+    }
+    expect(card(rec, 124)?.says).toMatch(/^\d coughs in the last 14 days\. Tablet was started again on May 9\. /)
+    expect(card(rec, 124)?.settle).toBe('Tell your vet about this now. Ask before you stop or change Tablet.')
+  })
+  test('a new course ends it on its own set day, not on its first', () => {
+    // A cough every ten days or so on the second course: far fewer than before, and never two quiet weeks.
+    const more = [118, 119, 120, 129, 139, 149, 159, 169]
+    const rec = log({ signs: cough([...often, 84, 97, ...more]), feeds: three(190), doses: [...pills('Tablet', 75, 42), ...pills('Tablet', 135, 40)], courses: [{ ...course('Tablet', 75, 'cough'), to: at(116, 8) }, { ...course('Tablet', 135, 'cough'), to: at(174, 8) }] })
+    for (let d = 135; d < 162; d += 1) expect([d, card(rec, d)?.title]).toEqual([d, 'Coughing came back after Tablet ended'])
+    expect(card(rec, 163)?.title).toMatch(/^Less coughing on Tablet/)
   })
 })
 

@@ -1,21 +1,21 @@
 --- a/scripts/engine-clues/clues.ts
 +++ b/scripts/engine-clues/clues.ts
-@@ -1660,7 +1660,8 @@
-   const back = Array.from({ length: C.shareDays }, (_, i) => (i + Math.max(1, skip)) * DAY).filter((ms) => eaten[0].at <= sick.at - ms)
-   if (back.length < C.runUpDays) return null
-   const empty = back.filter((ms) => !eaten.some((f) => f.at > sick.at - ms && f.at <= k.now - ms && f.typed <= k.now - ms)).length
--  if (empty > C.testAt * back.length) return null
+@@ -1743,7 +1743,8 @@
+   if (k.today - k.day(last.at) >= C.eatingWarningDays) return null
+   let asked = usual(k.now)
+   for (let now = k.now - DAY; !asked && now > sick.at; now -= DAY) asked = usual(now)
+-  if (!asked) return null
 +  // Trial: a whole day with no meal on the log is asked about whatever her log usually looks like.
-+  if (empty > C.testAt * back.length && k.now - last.at < DAY) return null
++  if (!asked && k.now - last.at < DAY) return null
    const { name, species } = k.rec.pet
    const { she } = pron(k)
    const were = she === 'they' ? 'were' : 'was'
-@@ -1671,7 +1672,7 @@
+@@ -1754,7 +1755,7 @@
    const since = offered.length === 0 ? 'no meal has been logged since' : offered.length === 1 ? `the one meal logged since was ${how}` : `the ${offered.length} meals logged since were ${how}`
    return {
      key: 'cannot_see_eating', kind: 'cannot_see_eating', title: `Has ${name} eaten since ${she} ${were} sick?`, strength: 'early', trail: [],
 -    says: `${sick.timed ? `${cap(she)} ${were} sick at ${when}` : `You found a vomit at ${when}`}, and ${since}.${ago >= 2 ? ` That is ${n(ago, 'day')}.` : offered.length === 0 ? ' There is nearly always one by now.' : ''}`,
-+    says: `${sick.timed ? `${cap(she)} ${were} sick at ${when}` : `You found a vomit at ${when}`}, and ${since}.${ago >= 2 ? ` That is ${n(ago, 'day')}.` : offered.length === 0 && empty <= C.testAt * back.length ? ' There is nearly always one by now.' : ''}`,
++    says: `${sick.timed ? `${cap(she)} ${were} sick at ${when}` : `You found a vomit at ${when}`}, and ${since}.${ago >= 2 ? ` That is ${n(ago, 'day')}.` : offered.length === 0 && asked ? ' There is nearly always one by now.' : ''}`,
      maybe: offered.length === 0 ? 'You may just not have logged it.' : null,
      settle: `If ${she} ${she === 'they' ? 'have' : 'has'} eaten${offered.length > 0 ? ' since' : ''}, log it. If not,${offered.length > 0 ? '' : ` or ${she} ${she === 'they' ? 'turn' : 'turns'} food down,`} call your vet today.${species === 'cat' ? ' For a cat, one day without food is enough to call.' : ''}`,
-     points: { sign: 'vomit', at: 'eating', way: 'not_since' }, facts: { sickAt: sick.at, ateAt: last.at, found: sick.timed ? 0 : 1, days: back.length, empty, offered: offered.length, how },
+     points: { sign: 'vomit', at: 'eating', way: 'not_since' }, facts: { sickAt: sick.at, ateAt: last.at, found: sick.timed ? 0 : 1, ...asked, offered: offered.length, how },

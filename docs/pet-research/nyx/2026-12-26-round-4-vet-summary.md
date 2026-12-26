@@ -1,14 +1,14 @@
 # Nyx: one page for her vet
 
-**Prepared:** 2026-12-26. **Patient:** Nyx, female American Shorthair, born 2023-09-01. One other cat in the home. **Source:** her owner's app log, 2026-05-14 to 12-25. Nobody clinical has reviewed it, and nothing here is a diagnosis. **Not recorded:** stool since mid June, water, urine, portion size, how much of each meal she ate since mid August, vaccines, worming, whether she is spayed, indoor or outdoor, whether the other cat is well.
+**Prepared:** 2026-12-26. **Patient:** Nyx, female American Shorthair, born 2023-09-01. One other cat in the home. **Source:** her owner's app log, 2026-05-14 to 12-25, with a last look on 12-26. Nobody clinical has reviewed it, and nothing here is a diagnosis. **Not recorded:** stool since mid June, water, urine, portion size, how much of each meal she ate since mid August, vaccines, worming, whether she is spayed, indoor or outdoor, whether the other cat is well.
 
 ## Why we are here
 
 1. **Weight:** 4.40 kg on 06-15 (scale not known, typed in later), 3.73 on 09-16, 3.69 on 11-14. Down 16%, most of it before mid September. None since.
 2. **Vomiting for seven months:** 65 bouts. 5 in the last 28 days, 13 at worst. On prednisolone: 6 in 42 days. Off it since 07-26: 31 in 111 days, 5 of them in the 20 days since the last dose. Fewer on it, but the second course began right after her worst fortnight and she ate less dry food then, so the log can't say the drug did that.
 3. **Three photos, with no record that a vet has seen them.** An app's read, not a person's. 11-12: looks like coffee grounds (65% sure). Rabbit jerky 20 minutes earlier. 33 days after one prednisolone course, 2 days before the next. 07-14: fresh red spots (75%). 09-22: a dark grey piece that is not food (82%). Only one of the seven vomits since 11-12 has a photo.
-4. **Eating:** two meals or fewer logged on 8 of the last 20 days. It may be gaps in the log. Food with a pill in it is often left unfinished.
-5. **Cough since July.** Her owner hears far more than gets logged, and says it came back after prednisolone. **Sneezing** on 12 days from July to 11-07 and 13 days since. Congestion noted 11-29. **Ears:** three rounds of drops, restarted without an ear exam on file.
+4. **Eating:** two meals or fewer logged on 8 of the last 20 days, and one meal in the 41 hours to 07:46 on 12-26. It may be gaps in the log. Food with a pill in it is often left unfinished.
+5. **Cough since July.** Her owner hears far more than gets logged, and says it came back after prednisolone. **Sneezing** on 12 days from July to 11-07 and 13 days since. Congestion noted 11-29. **Ears:** three rounds of drops. No ear exam on file before the one in November.
 6. **No blood, stool, urine or imaging result** in the log. If there are any, we don't hold them.
 
 ## Two kinds of vomiting
@@ -37,7 +37,7 @@ A bout is one or more vomits less than 6 hours apart. "Found" means nobody saw i
 | Prednisolone, course one, 5 mg tablets | 09-21 to 10-10, 15 doses. Daily for 10 days, then every other day | In wet food. 11 only partly eaten |
 | Prednisolone, course two, dose not written down | 11-14 to 12-05, 17 doses | 10 only partly eaten, 2 refused. None logged since |
 | Azithromycin, 250 mg tablet, amount not written down | 7 doses, 11-21 to 12-08 | 5 partly eaten, 1 refused |
-| MotaZol ear drops (name match only) | 07-16 to 07-30, 09-21 to 09-27, from 11-09 | All given |
+| MotaZol ear drops (name match only) | 07-16 to 07-30, 09-21 to 09-27, 11-09 to 11-22 | All given. None logged since |
 | Cetirizine | On and off since July, on 11 of the last 13 days | No cough logged since. She has had quiet runs that long before |
 | Food | Rabbit only since 07-26, chicken back 10-18 to 10-28. Royal Canin Selected Protein PR, dry and wet. Instinct limited ingredient rabbit, wet. Rabbit jerky | The dry food also holds pea and hydrolyzed soy. Three chicken kibble feeds slipped in, 08-08 to 08-14 |
 
