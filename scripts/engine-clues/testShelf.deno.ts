@@ -1,6 +1,6 @@
 // Reads the shelf and the vet list the way a worried owner and a vet would, and counts what could hurt.
 //
-//   deno run --no-lock --allow-read --allow-env scripts/engine-clues/testShelf.deno.ts --seeds 10 --from 1 --mode shelf [--pets a,b] [--engine ../other-folder]
+//   deno run --no-lock --allow-read --allow-env scripts/engine-clues/testShelf.deno.ts --seeds 10 --from 1 --mode shelf [--part 1/4] [--pets a,b] [--engine ../other-folder]
 //   ... --mode vet
 //
 // `shelf` runs today's Signal and the clue shelf together, every evening. `vet` gives each pet visits, weights,
@@ -23,7 +23,8 @@ const old = where !== '.'
 const seeds = Number(arg('--seeds', '10'))
 const from = Number(arg('--from', '1'))
 const only = arg('--pets', '').split(',').filter(Boolean)
-const pets = PETS.filter((p) => only.length === 0 || only.includes(p.id))
+const [part, of] = arg('--part', '1/1').split('/').map(Number)
+const pets = PETS.filter((p) => only.length === 0 || only.includes(p.id)).filter((_, i) => i % of === part - 1)
 const tally = new Map<string, number>()
 const add = (k: string, x = 1): void => { tally.set(k, (tally.get(k) ?? 0) + x) }
 const examples = new Map<string, string>()
@@ -98,7 +99,9 @@ if (arg('--mode', 'shelf') === 'shelf') {
       const T = dayEnd(d)
       const rec = dress(plain, T, s)
       const k = knownAt(rec, T)
-      const list = vetList(k, readClues(k), false)
+      // Half the lists are made under a warning about one of this pet's signs, which has to be on the list too.
+      const warned = rec.signs.length > 0 && (d + s) % 2 === 0 ? [rec.signs[(d * 7 + s) % rec.signs.length].type] : []
+      const list = vetList(k, readClues(k), false, warned)
       add('lists')
       const id = `${p.id} ${s} day ${d}`
       const text = list?.lines.join('\n') ?? ''
@@ -137,7 +140,7 @@ if (arg('--mode', 'shelf') === 'shelf') {
         const was = /The (\d+) days before \((\d+) logged\): ([^.]*)\./.exec(line)
         if (was) check(was[3], today - N - Number(was[1]) + 1, today - N, Number(was[2]))
         // The same recount on a night that asks for a call, where the list reads this week against the four before it.
-        const tonight = vetList(k, readClues(k), true)?.lines.find((l) => /^(In the last|Since the log)/.test(l)) ?? ''
+        const tonight = vetList(k, readClues(k), true, warned)?.lines.find((l) => /^(In the last|Since the log)/.test(l)) ?? ''
         const lead7 = /^(?:In the last 7 days|Since the log began on [A-Z][a-z]+ \d+) \((\d+) of (\d+) days? logged\): ([^.]*)\./.exec(tonight)
         if (tonight && !lead7) bad('0 a line the recount cannot read', `${id}: ${tonight}`)
         if (lead7) { add('call night lists with a count of signs'); check(lead7[3], today - Number(lead7[2]) + 1, today, Number(lead7[1])) }

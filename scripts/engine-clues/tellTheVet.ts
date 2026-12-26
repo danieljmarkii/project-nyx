@@ -16,6 +16,8 @@ import { WEIGHT_RULES } from '../../lib/weightStory.ts'
 export interface VetList { title: string; /** Said over the list on a night that asks for a call. */ first: string | null; lines: string[]; ask: string }
 
 export const VET_LINES = 6
+/** The longest a line may be: what the live Signal allows one card (phrasing.ts). */
+export const LINE_MAX = 320
 const KG_LB = 2.20462
 /** The two weeks the live "not eating" warning reads. */
 const EATING_DAYS = CLUE_CONFIG.eatingWarningDays
@@ -116,7 +118,8 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
   const on = (ms: number): string => dateOf(ms, k.rec.tz)
   const onDay = (d: number): string => dateOf(dayMs(d), 'UTC')
   // `drop`: what goes first when there are too many. A guess goes before a fact, and one that can't tell goes before
-  // all. Never dropped: a worrying photo, the signs, food left, and a medicine she may be getting worse on.
+  // all. Never dropped: a worrying photo, the signs, food left, weight that is down, and a medicine she may be getting
+  // worse on.
   const lines: { text: string; drop?: number }[] = []
 
   // 1. Every photo that worried the reader, blood before anything else. It is easy to lose under later cards,
@@ -149,7 +152,8 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
   const weight = weightLine(k, on)
   const signs = signLine(k, on, callTonight, about)
   const order = callTonight ? [signs, eating] : no > 0 ? [eating, weight, signs] : [weight, signs, eating]
-  for (const text of order) if (text) lines.push({ text, drop: text === weight ? 1 : 0 })
+  const weightDrop = weight !== null && /down from/.test(weight) ? 0 : 1
+  for (const text of order) if (text) lines.push({ text, drop: text === weight ? weightDrop : 0 })
   const fresh = newFoodLine(k, onDay, callTonight)
   if (fresh) lines.push({ text: fresh, drop: 2 })
 
@@ -164,8 +168,9 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
     const now = r.open && k.today - r.to <= 1
     return [{ to: r.to, text: `${label} ${old ? 'for six months or more' : now ? `since ${onDay(r.from)}` : r.from === r.to ? `on ${onDay(r.from)}` : `from ${onDay(r.from)}`}${now || (r.from === r.to && !old) ? '' : old ? `, last logged ${onDay(r.to)}` : ` to ${onDay(r.to)}`}` }]
   }).sort((a, b) => b.to - a.to)
-  if (given.length > 0) lines.push({ drop: 2, text: `Medicines on the log: ${listOf(given.slice(0, 4).map((g) => g.text))}${given.length > 4 ? `, and ${given.length - 4} more` : ''}.` })
-  if (callTonight && weight) lines.push({ text: weight, drop: 1 })
+  const drugsLine = given.length > 0 ? `Medicines on the log: ${listOf(given.slice(0, 4).map((g) => g.text))}${given.length > 4 ? `, and ${given.length - 4} more` : ''}.` : null
+  if (drugsLine) lines.push({ drop: 1, text: drugsLine })
+  if (callTonight && weight) lines.push({ text: weight, drop: weightDrop })
   const lastDose = (c: Clue): number => Math.max(0, ...k.doses.filter((d) => `drug:${d.drug}` === c.points.at).map((d) => d.at))
   // Every medicine she may be getting worse on, two at most: with two started a day apart, naming one would point at the
   // wrong one. Otherwise the one given last. On a call night nothing that reads as good news, or as "can't tell".
@@ -179,7 +184,10 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
   // 6. The clue worth asking about: a medicine first, then a new kind, then something new just before, then what comes
   // right before.
   const cause = clues.find((c) => c.kind !== 'is_it_working' && c.points.at.startsWith('drug:')) ?? clues.find((c) => c.kind === 'new_kind') ?? clues.find((c) => c.points.way === 'new_before') ?? clues.find((c) => c.points.way === 'comes_first') ?? clues.find((c) => c.points.way === 'too_many')
-  if (cause) lines.push({ drop: cause.points.at.startsWith('drug:') ? 0 : 3, text: `Early clue, not confirmed: ${cause.says}` })
+  if (cause) {
+    const text = `Early clue, not confirmed: ${cause.says}`
+    lines.push({ drop: cause.points.at.startsWith('drug:') ? 0 : 3, text: text.length <= LINE_MAX ? text : text.replace(/ We count any within [^.]*\./, '') })
+  }
   if (lines.length === 0) return null
 
   // 7. What the log cannot answer, so it does not come as a surprise in the room. Never on a call night: she
@@ -197,6 +205,13 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
   if (unsized.length > 0) gaps.push(`the dose of ${listOf(unsized.slice(0, 2))}`)
 
   const room = VET_LINES - (gaps.length > 0 && !callTonight ? 1 : 0)
+  // On a full page the medicines and the new foods share a line before either one goes. Together they are what changed.
+  const both = `${drugsLine ?? ''} ${fresh ?? ''}`
+  if (lines.length > room && drugsLine && fresh && both.length <= LINE_MAX) {
+    lines.splice(lines.findIndex((l) => l.text === fresh), 1)
+    const at = lines.findIndex((l) => l.text === drugsLine)
+    lines[at] = { text: both, drop: 1 }
+  }
   while (lines.length > room) {
     const most = Math.max(...lines.map((l) => l.drop ?? 0))
     lines.splice(lines.map((l) => l.drop ?? 0).lastIndexOf(most), 1)

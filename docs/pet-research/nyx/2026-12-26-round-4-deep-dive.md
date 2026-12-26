@@ -3,7 +3,7 @@
 **Date:** 2026-12-26. The record was read to the evening of December 25. Issue: [CUL-3382](https://linear.app/projectnyx/issue/CUL-3382).
 **For:** the PM, as Nyx's owner, then her vet.
 **Goes with:** [one page for the vet](./2026-12-26-round-4-vet-summary.md) · [what this round taught the engine](../../research/2026-12-engine-clues-from-nyx-round-4.md).
-**How it was made:** a fresh audit of the record before any past round was opened, five specialists who could not see each other, predictions locked on November 11 and scored on the six weeks after, about 360 sources opened with the lines that carry weight checked by a second reader, then every past claim rerun.
+**How it was made:** a fresh audit of the record before any past round was opened. Five specialists who could not see each other. Predictions locked on November 11 and scored on the six weeks after. About 360 sources opened, with the lines that carry weight checked by a second reader. Every past claim rerun. Then a reviewer whose only job was to break this page. The first draft failed that review, so this is a rewrite.
 
 > **What this is.** One owner's app log for one cat, read by a model. Nobody here examined her. Nothing below is a diagnosis, and no specialist in this work is a real vet. Any change to her food or medicine is written as a question for her vet.
 >
@@ -11,86 +11,110 @@
 
 ## 1. The short answer
 
-**Weigh her, and call the clinic on Monday.** She was 4.40 kg in June, 3.73 in September and 3.69 in November. That is 16% lighter, and nearly all of it went before mid September. No weight has been written down since November 14, and in those six weeks you logged a bit over half the meals you used to. Smaller, measured meals could explain the loss. They cannot rule out illness, and a loss this big should not be left on a guess.
+**First, today. Did she eat normally yesterday and this morning?** The log ends on December 25 with one meal, a vomit found about an hour later, then nothing. It may only be a gap in the logging: the app's last read of her says part of her record had not loaded, so some logs may still be sitting on your phone. If that one meal is all she ate, or she is leaving food today, call a clinic or an emergency line today. If your clinic is open on Saturday, call today anyway.
 
-**The vomiting has eased. It has not stopped.** 5 bouts in the last 28 days, against 13 at her worst. That is still past the point where vet schools say to get a cat checked: [Cornell](https://www.vet.cornell.edu/departments-centers-and-institutes/cornell-feline-health-center/health-information/feline-health-topics/vomiting) says more than once a week, [Texas A&M](https://vetmed.tamu.edu/news/pet-talk/when-to-be-concerned-about-feline-vomiting/) says more than a couple of times a month.
+**Then get her weighed.** She was 4.40 kg in June, 3.73 in September and 3.69 in November. That is 16% lighter, and nearly all of it went before mid September. No weight has been written down since November 14. On 8 of the last 20 days two meals or fewer were logged. Smaller meals could explain the loss. They cannot rule out illness, and a loss this big should not be left on a guess.
 
-**It looks like two problems with her stomach, not one.**
+**The vomiting has not eased.** It went quiet on the second steroid course (2 bouts in 22 days) and has been back at her usual rate since (5 in 20 days). The first of those came two days after the last dose. The log can't say the steroid did that. Her usual rate is past the point where vet schools say to get a cat checked: [Cornell](https://www.vet.cornell.edu/departments-centers-and-institutes/cornell-feline-health-center/health-information/feline-health-topics/vomiting) says more than once a week, [Texas A&M](https://vetmed.tamu.edu/news/pet-talk/when-to-be-concerned-about-feline-vomiting/) says more than a couple of times a month.
 
-| | Right after dry food | Not after dry food |
+**It looks like two kinds of vomiting, not one.**
+
+| | Right after dry food | The rest |
 |---|---|---|
-| What the log shows, since July 26 | 19 times in 404 dry feeds. 0 times in 234 wet feeds | 18 bouts: 8 seen, most of them one to seven hours after any food, and 10 found on the floor |
+| What the log shows since July 26 | 20 vomits were seen within half an hour of food: 19 after dry food, 1 after jerky, none after wet. She had 404 dry feeds and 234 of wet alone | 18 bouts. 8 were seen, most of them one to seven hours after any food. 10 were found on the floor |
 | When | Most of the vomiting until mid October. Once in the last six weeks | 5 of 18 bouts before October 18. 13 of 19 since |
-| What has helped | Nothing so far. Not rabbit, not the slow feeder, not the steroid | Maybe the steroid. About an even bet |
-| Most likely reason | She eats dry food too fast. Or it has trouble going down, which nobody has checked | Long running inflammation in the gut |
+| What has helped | Nothing we can show. The slow feeder: no sign of it. Rabbit and the steroid: can't tell | Can't tell |
+| Most likely reason | She eats dry food too fast. Or food has trouble going down, which nobody has checked | Long running inflammation in the gut |
 | How sure I am of the pattern | Sure | Likely |
-| How sure I am of the reason | Likely that speed is part of it | A bit better than even |
+| How sure I am of the reason | Likely that speed is part of it | About even |
 
-**The cough, the sneezing and the ears look like a third story of their own.** They do not rise and fall with the vomiting. Asthma or an allergic airway is the front runner. A growth behind the nose or in the middle ear is the one not to miss, because it can cause ear trouble, sneezing and congestion together. I can find no sign that anyone has looked.
+This does not show that wet food is safe for her. Before July 26 she was also sick right after soft food: deli turkey on July 9 and 14, a lickable treat on July 18, cooked rabbit on July 25. A bowl of dry food was down all day then too, so those can't be read either way.
+
+**The cough, the sneezing and the ears look like a story of their own.** They do not rise and fall with the vomiting. Asthma or an allergic airway is the front runner. A growth behind the nose or in the middle ear is the one not to miss, because it can cause ear trouble, sneezing and congestion together. I can find no sign that anyone has looked.
 
 **Chicken is not convicted and not cleared.** Four bouts in three days, on days 8 to 10 of having it back, stand out from everything else in her record. One bad spell cannot prove a food.
 
 ## 2. What to do next, in order
 
-1. **Call the clinic on Monday and get her weighed.** Ask them to read you every weight they have ever written down, with the date. That one call tells you whether she was ever really 4.40 kg.
-   *Don't wait for Monday* if she stops eating for a day, can't keep water down, strains, seems weak or flat, or brings up blood or anything like coffee grounds. The log has only one meal on December 19 and on December 25. If that is what she really ate, call that day.
-2. **Show them the photo from November 12.** The app's photo read thought it looked like coffee grounds, which can mean digested blood. It was only 65% sure, and she had eaten rabbit jerky 20 minutes before, which can look the same. A steroid was started again two days later. I can't find any sign that a vet has seen the picture.
-3. **Ask to do tests before any more steroid.** Her last logged dose was December 5. Steroids can quiet the signs and blur the results: research teams keep cats off them for [two](https://pmc.ncbi.nlm.nih.gov/articles/PMC12326187/) to [four](https://pmc.ncbi.nlm.nih.gov/articles/PMC7848303/) weeks before taking gut samples. She is three weeks clear today, so this is a good window. What to ask about: blood work with B12 and folate, a stool test, a heartworm test (antigen and antibody), a belly ultrasound, a chest X ray, and a look behind the soft palate and down both ears if she is ever under for something.
-4. **Weigh her every week on the same scale, and weigh her food for three days.** In grams, dry and wet apart. She needs roughly 190 to 220 calories a day at her size now. If she is eating that and still losing, that changes everything.
-5. **Film the next one, from the first bite to the end.** Heaving means vomiting. Food sliding back up with no effort means the food pipe. That decides which end they look at.
-6. **Then ask about a fair test of dry food.** About five weeks with no dry food, calories kept up with wet, nothing else changed. If dry food had nothing to do with it, about three would still come at her pace since the end of October. None would point at the dry food. If they stop, try the same food again soaked. Do this after the weigh in, not before: these home trials are for cats who are holding their weight.
-7. **One change at a time from here, two or three weeks apart.** In the two weeks before the run of coughing in early August, eight things were new. On September 21 the steroid, the ear drops and the slow feeder all started on one day. That is why so much below ends in "can't tell".
+1. **Today, check that she is eating.** See the first line of this page.
+   - **Go in now, whatever day it is,** if she breathes with her mouth open, or fast or hard ([over 30 breaths a minute while asleep](https://vcahospitals.com/know-your-pet/home-breathing-rate-evaluation) is too many). If her gums look blue, grey or white. If she retches and nothing comes up, or keeps nothing down. If she brings up blood or anything like coffee grounds, or passes black stool. If she strains in the litter box with nothing to show for it. If she eats nothing for a day. If she is weak, flat or hard to rouse.
+   - **Call the same day** if she eats much less than usual for two days, tilts her head or stumbles. Ear drops can cause those last two.
+2. **Get her weighed on the clinic's scale.** Call on Monday if they are closed today. Ask them to read you every weight they have ever written down, with the date. That one call tells you whether she was ever really 4.40 kg.
+3. **Show them three photos.** The app read all three as worrying, and I can find no sign that a vet has seen them.
+   - **November 12:** looks like coffee grounds, which can mean digested blood. The app thought it more likely than not. Rabbit jerky 20 minutes earlier could explain it, but nobody has checked. A steroid was started again two days later.
+   - **July 14:** fresh red spots.
+   - **September 22:** a dark grey piece that is not food.
+   - Only one of the seven vomits since November 12 has a photo, so I can't say it has not happened again. Take one every time from here.
+4. **Ask to do tests before any more steroid.** Her last logged dose was December 5. Steroids can quiet the signs and blur the results: research teams keep cats off them for [two](https://pmc.ncbi.nlm.nih.gov/articles/PMC12326187/) to [four](https://pmc.ncbi.nlm.nih.gov/articles/PMC7848303/) weeks before taking gut samples. She is three weeks clear, past the shorter line and a week short of the longer. Those lines are for tissue samples, so blood, stool, urine and X rays need not wait. **If she is struggling to breathe, treatment comes first.**
+   What to ask about, roughly in order: weight, body condition and muscle. Blood work with B12 and folate, and urine. A stool test that includes lungworm. A heartworm test, both antigen and antibody. A chest X ray. A belly ultrasound. And if she is ever put under for something, one planned look down both ears, behind the soft palate and into the airway.
+5. **Weigh her every week on the same scale, and weigh her food for three days.** In grams, dry and wet apart. A cat of her weight needs roughly 180 to 205 calories a day ([one](https://pubmed.ncbi.nlm.nih.gov/22005410/), [two](https://pubmed.ncbi.nlm.nih.gov/20100376/)).
+   - If she is eating that and still losing, that changes everything. Tell the clinic.
+   - If she is eating well under that, it is **not** an all clear. Eating too little can be the illness. Tell the clinic that day.
+6. **Film the next one, from the first bite to the end.** Heaving points to vomiting. Food sliding back up with no effort points to the food pipe. It helps them decide where to look first.
+7. **After the tests, and if her vet agrees, a fair test of dry food.** About five weeks with no dry food, calories kept up with wet, nothing else changed.
+   - Count only the vomits you see within half an hour of a meal. About five of the other kind may come either way, and they don't count against the food.
+   - None would be a hint, not proof. That kind has come once in the last six weeks, so luck alone would give five clean weeks about 4 times in 10.
+   - What settles it is putting the dry food back for as long. If they come back too, you have your answer.
+   - Not before the tests: [Merck](https://www.merckvetmanual.com/digestive-system/diseases-of-the-small-intestine-in-small-animals/chronic-enteropathies-in-small-animals) leaves animals with severe weight loss out of step by step food trials.
+8. **One change at a time from here, two or three weeks apart.** In the two weeks before the run of coughing in early August, eight things were new. On September 21 the steroid, the ear drops and the slow feeder all started on one day. That is why so much below ends in "can't tell".
 
 ## 3. What is most likely behind it
 
-These are chances from five AI specialists who worked apart. They are judgement, not measurement, and they overlap: more than one can be true.
+These are chances from the AI specialists, who worked apart. Three of the five put numbers on them, and each row is the widest of their ranges. They are judgement, not measurement, and they overlap: more than one can be true.
 
 | What | Chance | Why it is on the list |
 |---|---|---|
-| Eating dry food fast is part of it | 75 to 90% | The dry against wet gap. No study has ever tested eating speed in cats, so this is common sense plus her own log |
-| Long running gut inflammation | 45 to 65% | Seven months, weight loss, partial change on diet and steroid. It was the most common finding in [300 cats tested for signs like hers](https://pubmed.ncbi.nlm.nih.gov/26331421/), though those cats already had a thickened bowel |
-| Asthma or an allergic airway | 45 to 65% | Cough, better for a while around the first steroid course |
-| Nose infection or a long running runny nose | 30 to 60% | Sneezing and congestion that built up from November 8 |
-| One allergic tendency behind gut, airway and ears | 15 to 30% | It would tie the stories together. Nothing in the log shows it |
-| A polyp, or middle ear disease | 10 to 30% | Three rounds of ear drops plus nose signs. In [549 scanned cats](https://pubmed.ncbi.nlm.nih.gov/40344315/), asthma signs were about twice as likely when nose and middle ear were both diseased |
+| Eating dry food too fast is part of it | 50 to 90% | Food back within minutes, after dry and not after wet. I found no study of eating speed in cats, so this is common sense plus her own log |
+| Long running gut inflammation | 35 to 65% | Seven months of it, and weight loss. In [300 cats tested for signs like hers](https://pubmed.ncbi.nlm.nih.gov/26331421/), 150 had inflammation and 124 had lymphoma. Those cats were picked because their bowel was already thickened |
+| Chicken sets off the later kind | 20 to 45% | The October bout. Only one |
+| A food pipe or swallowing problem | 5 to 30% | It would look just like eating too fast. Last round put it at about 1 in 4. One video would help more than anything else here |
+| Something else in the rabbit dry food | 5 to 15% | It also has pea and [hydrolyzed soy](https://www.royalcanin.com/us/cats/products/vet-products/selected-protein-pr-dry-cat-food) |
+| Gut lymphoma | 3 to 15% | The slow kind is [very uncommon under age 8](https://pmc.ncbi.nlm.nih.gov/articles/PMC10229359/), but the same paper has cases from age 4. That line is only about the slow kind |
+| A swallowed object, a hairball or a bleeding stomach | 3 to 10% | The three photos |
+| Kidney, liver, pancreas or thyroid | 3 to 10% | Weight loss. Blood and urine would mostly settle it |
+| **Cough:** asthma or long running bronchitis | 45 to 65% | Cough since July |
+| **Nose:** an infection or a long running runny nose | 30 to 60% | Sneezing and congestion that built up from November 8 |
+| **Ears and nose:** a polyp or middle ear disease | 10 to 30% | Three rounds of ear drops plus nose signs. In [549 scanned cats](https://pubmed.ncbi.nlm.nih.gov/40344315/), asthma signs were about twice as likely when nose and middle ear were both diseased |
+| Heartworm, lungworm or other worms | 3 to 12% | [Under 1 in 200](https://pmc.ncbi.nlm.nih.gov/articles/PMC13777999/) cats first seen for cough or vomiting had heartworm. No single test rules it out, so ask for both |
 | Reflux reaching the throat | 10 to 20% | Could link meals, cough and gagging |
-| A problem in the food pipe itself | 5 to 12% | Food back within minutes |
-| Heartworm, lungworm or other worms | 3 to 12% | Cheap to rule out. [Under 1 in 200](https://pmc.ncbi.nlm.nih.gov/articles/PMC13777999/) in cats first seen for cough or vomiting |
-| Lymphoma | 4 to 10% | [Very uncommon under age 8](https://pmc.ncbi.nlm.nih.gov/articles/PMC10229359/), but the same paper has cases from age 4 |
+| One allergic tendency behind gut, airway and ears | 5 to 15% | It would tie the stories together. Nothing in the log shows it |
+| **Weight:** mostly eating fewer calories | 40 to 65% | See below |
 
-**The weight, worked through.** 0.67 kg between June 15 and September 16 is a shortfall of about 55 calories a day. Taking away an all day bowl of dry food and her treats, both on July 26, is enough to do that. If the loss only began then, it was closer to 100 calories a day and 2% a week, which is the fast end of what vets allow in fat cats on a diet. In [colony cats weighed every month for four years](https://pmc.ncbi.nlm.nih.gov/articles/PMC3997493/), a drop this size over a summer happened in 5 of 152 summers. So it is rare, it has an innocent explanation, and the explanation has never been checked.
+**The weight, worked through.** Losing 0.67 kg between June 15 and September 16 is a shortfall of about 55 calories a day, or about 43 if she was already 4.40 kg in mid May, as her profile said. Taking away an all day bowl of dry food and her treats, both on July 26, is enough to do that. If the loss only began then, it was closer to 100 calories a day and 2% a week, the fast end of what vets allow in fat cats on a diet. In [38 colony cats weighed every month for four years](https://pmc.ncbi.nlm.nih.gov/articles/PMC3997493/) a drop this size over one summer happened about 5 times in 152 summers, by my own count from their figures. 16 of the 38 had one like it at some point. So it is not common, it has an innocent explanation, and nobody has checked the explanation.
 
-**What the food label says.** The rabbit dry food also has peas and [hydrolyzed soy](https://www.royalcanin.com/us/cats/products/vet-products/selected-protein-pr-dry-cat-food) in it. The trial took away chicken. It did not test those.
+**What the trial never took away.** The rabbit diet removed chicken, which was in 523 of 633 things logged before it. It did not remove pea, which was in at least 223 of the 470 earlier foods and treats whose labels we could read. Three chicken kibble feeds also slipped in on August 8, 12 and 14, and she was sick four minutes after the first.
 
 ## 4. Is anything she is being given working?
 
+The honest answer is that the log can't say, for any of them. Too many started together, and most doses went down only partly.
+
 | What | What the log shows | My read |
 |---|---|---|
-| **Prednisolone** (two courses) | After dry food she was sick as often on it as off it: 3 in 71 feeds on, 16 in 333 off. The other kind came about half as often on it, which luck alone would do about 1 time in 3 | **No** for the dry food kind. **About even** for the other kind. In the second course you also gave far less dry food (0.7 feeds a day, down from 2.3), so part of that quiet spell is not the steroid's |
-| **Prednisolone, for the cough** | Cough days fell from 2.2 to 1.1 a week on the first course, then stayed low after it ended | **Can't tell.** It may have been easing anyway |
-| **Azithromycin** | 7 logged doses in 18 days. 5 went down only partly, 1 was refused. No dose size written down | **Can't tell**, and that is worth saying to the vet. The usual range is [5 to 15 mg per kilo](https://www.merckvetmanual.com/multimedia/table/dosages-of-macrolides), so ask what she was meant to get |
-| **Zyrtec** (cetirizine) | Nearly daily since December 13. Coughing and vomiting no different | **No sign of it.** In the one good cat trial, for itching, it did [no better than a dummy pill](https://pubmed.ncbi.nlm.nih.gov/24112588/) |
-| **Ear drops** (MotaZol) | Three rounds. Trouble came back 37 and 43 days after the first two | **For a while each time.** If the pattern holds, look for it between December 29 and January 4. The label says [dogs only](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=e9e374b8-f483-4f63-b7bb-96352b7abae4) and it holds a strong steroid, so ask if it is still the right one |
-| **Rabbit diet** | 2.6 bouts a week before, 1.6 since. But the drop is in vomits you found, not ones you saw (1.2 a week before, 1.0 since) | **Not shown** |
-| **Slow feeder** | 4.0 in 100 dry feeds before it, 5.5 in 100 with it | **No sign of it** |
+| **Prednisolone** (two courses) | Sick after dry food 3 times in 71 feeds on it and 16 in 333 off it. The other kind came about half as often on it | **Can't tell, for either kind.** Three events is too few. A drug that halved them would still look like this 1 time in 4, and the drop in the other kind is what luck gives 1 time in 3. The second course was her quietest spell, but she also got far less dry food then (0.7 feeds a day, down from about 2.5) and the log was thinner. I had locked in a guess that she would slow down from day 5 of that course, and she did |
+| **Prednisolone, for the cough** | Days with a cough logged: 2.2 a week before, 1.1 on the first course, 0.8 between, 1.3 on the second, 1.1 since | **Can't tell.** These are logged days only. You have said there is far more coughing than that, and that it came back after the steroid. Tell the vet that, not the count |
+| **Azithromycin** | 7 logged doses in 18 days. 5 went down only partly, 1 was refused. The log names a 250 mg tablet but not how much of it you gave | **Can't tell.** The usual range is [5 to 15 mg per kilo](https://www.merckvetmanual.com/multimedia/table/dosages-of-macrolides). A whole tablet would be about 68. Ask exactly what was meant to go in, and tell them what did |
+| **Zyrtec** (cetirizine) | Daily since December 13. A cough was logged on 6 of the 12 days before that and on none of the 13 since. The last sneeze was minutes before the first dose | **Can't tell.** She has had quiet runs this long before. In the one good cat trial, for itching, it did [no better than a dummy pill](https://pubmed.ncbi.nlm.nih.gov/24112588/) |
+| **Ear drops** (the name matches MotaZol) | Three rounds. Ear trouble was back 37 days after the first. The drops went back in 43 days after the second, with no ear sign logged | **Maybe for a while.** An itch, with no place written down, was logged on December 15. If the ears come back, have them looked at before using leftover drops. The label says [dogs only](https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=e9e374b8-f483-4f63-b7bb-96352b7abae4), says to check the eardrum first, and it holds a strong steroid. Check the name on the bottle |
+| **Rabbit diet** | 2.6 bouts a week before, 1.6 on it with the chicken days left out. Nearly all of that drop is in vomits you found. The ones you saw went from 1.2 a week to 1.0 | **Can't tell** |
+| **Slow feeder** | 4.0 in 100 dry feeds before it, 5.5 in 100 since it arrived. Which meals used it was never logged | **No sign of it** |
 
 ## 5. What changed since November 11
 
-- **Fewer bouts than anyone expected.** 8 in 44 days. Two forecasters who saw only the earlier record both expected 14 or 15.
-- **A different mix.** Only one of the eight came right after dry food. Five were found on the floor, so when they happened is a guess.
-- **Weight held** between the two clinic visits (3.73 to 3.69), then nobody wrote one down.
+- **The mix.** Only one of the last eight bouts came right after dry food. Five were found on the floor, so when they happened is a guess.
+- **A quiet spell, then back.** 2 bouts in 22 days, then 5 in 20. Two forecasters who saw only the earlier record both expected 14 or 15 over the 44 days. There were 8.
+- **Weight held** between September and November (3.73 to 3.69). Nobody has written one down since.
 - **A second steroid course** (November 14 to December 5), **an antibiotic**, and a third round of ear drops, all in the same month.
-- **Sneezing took off** on November 8, a week before that steroid, and eased after December 13. The last logged cough was December 12.
-- **You are logging less.** 2.6 meals a day in the second steroid course and 3.6 since, down from 5.5. How much she ate has been rated for 10 of the 624 meals since mid August.
-- **Nothing about her stool since mid June.**
+- **Sneezing took off** on November 8, a week before that steroid: 13 days with a sneeze since then, against 12 in the four months before. The last was December 13. The last logged cough was December 12.
+- **You are logging less, or she is eating less, and the log can't tell which.** 2.6 meals a day in the second steroid course and 3.6 since, down from 5.5. How much she ate has been rated for 10 of the 624 meals since mid August.
+- **Nothing about her stool since mid June.** The only entries were eight loose stools between May 20 and June 13, and all eight were deleted, most within minutes.
 
 ### Her record, period by period
 
-A bout is one or more vomits less than three hours apart. "Found" means nobody saw it, in a home with two cats. 47 older vomit logs were deleted, so the first row is a floor.
+A bout is one or more vomits less than six hours apart. "Found" means nobody saw it, in a home with two cats. 47 older vomit logs were deleted, so the first row is a floor. Two more bouts came on May 14 to 16, before meals were being logged.
 
 | Period | Days | Bouts (a week) | Right after dry food | Other, seen | Found | Cough days | Sneeze days |
 |---|---|---|---|---|---|---|---|
-| Bowl down all day, chicken, May 17 to Jul 25 | 70 | 26 (2.6) | can't read | 14 | 12 | 7 | 4 |
+| Bowl down all day, chicken, May 17 to Jul 25 | 70 | 26 (2.6) | can't read | can't read | 12 | 7 | 4 |
 | Rabbit, Jul 26 to Sep 20 | 57 | 12 (1.5) | 8 of 222 | 0 | 4 | 19 | 5 |
 | Rabbit, steroid, Sep 21 to Oct 10 | 20 | 4 (1.4) | 3 of 55 | 1 | 0 | 3 | 1 |
 | Rabbit, Oct 11 to 17 | 7 | 2 (2.0) | 2 of 17 | 0 | 0 | 0 | 1 |
@@ -102,14 +126,14 @@ A bout is one or more vomits less than three hours apart. "Found" means nobody s
 ## 6. What the research adds, and where it disagrees with me
 
 - **There is no good count of how often healthy cats vomit.** One team picking healthy cats [threw out any that vomited more than twice a month](https://pmc.ncbi.nlm.nih.gov/articles/PMC7848303/). In [one owner survey](https://pmc.ncbi.nlm.nih.gov/articles/PMC10816388/), 31% of the healthy comparison cats were said to vomit, with no rate given.
-- **Nobody has tested eating speed, kibble size, soaking or slow feeders against vomiting.** More than ten searches, no trial. Dry food does [leave the stomach more slowly](https://pubmed.ncbi.nlm.nih.gov/9563617/) than the same calories of wet, in 20 healthy cats. That is the closest there is.
-- **Real food reactions in the gut usually clear in days, not months.** Of [55 cats](https://pubmed.ncbi.nlm.nih.gov/11215916/), 29% were proven food sensitive. Another 20% got better on the new food and then did **not** relapse on the old one. So better on a new food is not proof, and only partly better after five months leans against food allergy as the whole story.
-- **Day 8 is not too late for a reaction to chicken.** In skin cases, [90% flared by day 7](https://pmc.ncbi.nlm.nih.gov/articles/PMC7247231/), but another group averaged 12 days. All of that is skin. I found nothing that times it for the gut.
+- **I found nobody who tested eating speed, kibble size, soaking or slow feeders against vomiting.** More than ten searches, no trial. Dry food does [leave the stomach more slowly](https://pubmed.ncbi.nlm.nih.gov/9563617/) than the same calories of wet, in 20 healthy cats. That is the closest there is, and it does not show less vomiting on wet.
+- **Real food reactions in the gut usually clear in days, not months.** Of [55 cats](https://pubmed.ncbi.nlm.nih.gov/11215916/), 29% were proven food sensitive. Another 20% got better on the new food and then did **not** relapse on the old one. So better on a new food is not proof. Five months with only a small change leans against food allergy as the whole story.
+- **Day 8 is neither ruled in nor out for chicken.** In those same 55 cats, gut signs came back within 3 to 4 days, and nobody watched past day 7. In skin cases [90% flared by day 7](https://pmc.ncbi.nlm.nih.gov/articles/PMC7247231/), while another group averaged 12 days.
 - **Getting better on a steroid does not tell inflammation from lymphoma.** The [2023 specialist consensus](https://pmc.ncbi.nlm.nih.gov/articles/PMC10229359/) says no single test does.
-- **Asthma rarely comes with vomiting.** [1 of 25 cats](https://pmc.ncbi.nlm.nih.gov/articles/PMC10822347/). That is one reason I keep the two stories apart.
-- **A steroid may or may not hide a polyp.** One [small group](https://pubmed.ncbi.nlm.nih.gov/11132674/) says it calms them. [Another](https://pubmed.ncbi.nlm.nih.gov/32794342/) found no difference.
+- **Vomiting is rarely written down in asthma.** [1 of 25 charts](https://pmc.ncbi.nlm.nih.gov/articles/PMC10822347/) in severe cases. An [older study of 65 cats](https://pubmed.ncbi.nlm.nih.gov/2470710/) does list it among the signs. It leans me toward two stories, no more than that.
+- **A steroid may or may not hide a polyp.** One [small group](https://pubmed.ncbi.nlm.nih.gov/11132674/) says it helps, [another](https://pubmed.ncbi.nlm.nih.gov/32794342/) found no difference. Both looked at polyps growing back after removal, not at one still there.
 - **Owners see improvement that is not there.** In a pain trial, [54 to 74% of cats on a dummy pill](https://pubmed.ncbi.nlm.nih.gov/28270539/) were rated better by their owners. That is why I trust counts over "she seems better", mine included.
-- **Pills given dry get stuck.** Five minutes later [only about a third](https://pubmed.ncbi.nlm.nih.gov/11596734/) had reached the stomach. A teaspoon of water after each one fixes it.
+- **Pills given dry get stuck.** Five minutes later [only about a third](https://pubmed.ncbi.nlm.nih.gov/11596734/) had reached the stomach. Cornell says to [follow each one with a teaspoon of water](https://www.vet.cornell.edu/hospitals/pharmacy/consumer-clinical-care-guidelines-animals/giving-your-cat-oral-medications).
 
 ## 7. The earlier rounds, graded
 
@@ -117,38 +141,44 @@ Every claim that matters was rerun with the six new weeks in.
 
 | Claim | Now | My mark |
 |---|---|---|
-| She is sick right after dry food, never after wet | 19 of 404 against 0 of 234. Chance of that by luck: 2 in 10,000. The new weeks alone (1 of 51 against 0 of 68) neither add nor take away | **Holds** |
+| She is sick right after dry food | 19 of 404 dry feeds since July 26 against 0 of 234 wet. The new weeks alone (1 of 51 against 0 of 68) neither add nor take away | **Holds** |
+| Never after wet food | True since July 26. Before that it followed soft food four times, with a dry bowl also down | **Changed:** too wide as it was written |
 | The slow feeder has not helped | 4.0 in 100 before, 5.5 after | **Holds** |
 | The rabbit trial has not shown a benefit | All bouts 2.6 to 1.6 a week, seen ones 1.2 to 1.0 | **Holds** |
 | The chicken bout stands out but does not convict chicken | 4 in 60 hours. Never more than 3 before it or 2 since | **Holds** |
 | She lost about 15% of her weight and nobody knows why | 16% to November, no weight since | **Holds**, and is now the first thing to fix |
 | Cough and sneeze do not come just before she vomits | 2 of 45 bouts | **Holds** |
-| Logging more does not make her look sicker | No link at all between meals logged and bouts | **Holds** |
-| The last four weeks were her worst since the trial | True on November 11. The latest four weeks have 5 | **Changed** |
-| The steroid cannot be judged | It can now, a little: no effect on the dry food kind, about even on the other | **Changed** |
-| Coughing and sneezing eased on the steroid | True of course one. Sneezing doubled in course two | **Changed** |
+| The steroid can't be judged | Still true. Three events after dry food on it, one of them under four hours after a first dose that was only partly eaten | **Holds** |
+| Day 8 is past what any gut study watched | True. I missed this at first and had to be corrected | **Holds** |
+| Logging more does not make her look sicker | Day to day, no link. Across the eight periods they do move together, and the calmest has the fewest meals logged | **Changed:** open again |
+| The last four weeks were her worst since the trial | True on November 11. The latest four weeks have 5 bouts | **Changed** |
+| Coughing and sneezing eased on the steroid | True of course one. In course two sneezing was at its highest | **Changed** |
+| Seen vomits all come within ten minutes of food (August) | 7 of 7 then, 11 of 13 to mid October, 6 of 13 since | **Changed** |
+| Early morning vomits, 3 to 7 am (June) | 5 of 9 up to June 25. 3 of 31 since, and two more were found at dawn | **Changed:** fewer, not gone |
+| The ear drop name matches no product | It matches MotaZol, a dog ear drop. By name only | **Changed** |
+| Polyps are a young cat's disease | Mixed. Average age 5 in [28 cats](https://pmc.ncbi.nlm.nih.gov/articles/PMC10822388/). Last round had a middle age of 2 in 62 cats and an average of 4 in 37 | **Holds**, loosely |
 | Each dry feed was getting riskier through the autumn | 1 of 48 since | **Failed** |
 | Afternoon dry food is worse | 9 of 118 against 10 of 286. Could be luck | **Failed** to firm up |
 | Dry food next to wet is safe | 0 of 34 against 19 of 370. Too few to say | **Can't be tested** yet |
-| Early morning vomits, 3 to 7 am (June) | 5 of 9 in June, 2 of 26 since | **Gone** |
-| Seen vomits all come within ten minutes of food (August) | 7 of 7 then, 6 of 13 since October 18 | **Changed** |
-| The ear drop name matches no product | It is MotaZol, a dog ear drop | **Failed** |
-| Polyps are a young cat's disease | [Average age at first signs was 5](https://pmc.ncbi.nlm.nih.gov/articles/PMC10822388/), in 28 cats | **Changed** |
-| Her ears flare about 40 days after drops stop | Two for two. The next one is due December 29 to January 4 | **Can't be tested** until then |
+| Her ears flare about 40 days after drops stop | Once, at 37 days. The second time is only the day the drops went back in | **Can't be tested** yet |
 
-Where the two disagree I believe this round. It had 44 more days, a second steroid course to compare with the first, and it counted the two kinds of vomiting apart before asking what helped.
+Where the two disagree I mostly believe this round. It had 44 more days, and it counted the two kinds of vomiting apart before asking what helped. On two points the last round was right and my first draft was wrong: how long a gut reaction takes, and the age polyps turn up.
 
 ## 8. How much was tested, and what I got wrong
 
-- **About 700 comparisons were run on this one record.** The specialists ran 555, I ran about 90, the regrade 36, the locked predictions 23. At that number, about 35 would look interesting by luck alone. Only the dry against wet gap is strong enough to stand on its own. Everything else here is a lead.
+- **About 700 comparisons were run on this one record.** The specialists ran 555, I ran about 90, the regrade 36, the locked predictions 23. At that number, about 35 would look interesting by luck alone. One thing clears that bar with room to spare: 18 vomits were seen in the half hour after dry food, where the clock alone would put one or two. The gap between dry and wet is strong, but at 700 tries it would turn up by luck about 1 time in 8. Everything else here is a lead.
 - **Predictions locked on November 11 and scored after: 9 right, 10 wrong, 4 that could not be scored.** That is a coin flip. The wrong ones were mostly about how much she would vomit. Nobody can forecast her well, me included.
-- **I told you the steroid was 65 to 75% likely to be helping her vomiting.** Then I split the vomits by kind and it fell to about even. I should have split them first.
+- **I told you the vomiting had eased.** It had not. I averaged a quiet spell and a normal one.
+- **I told you the steroid was 65 to 75% likely to be helping her vomiting, then about even.** Both were more than three events can carry.
+- **My first draft put the call on Monday and left breathing trouble off the list.** The reviewer was right to fail it.
 - **One specialist said evening dry food was nearly safe (1 in 134).** My recount is 3 in 153 against 16 in 251 the rest of the day, which could be luck. Treat it as a guess.
-- **About half the dry meals before a vomit were typed in at the same time as the vomit or after it.** Counting only the ones typed first leaves 9 after dry and none after wet. Same direction, less certain. Where I draw the line does not matter: any cut from 15 minutes to 2 hours gives 18 to 20 after dry food and none after wet food alone.
+- **7 of the 19 dry meals before a vomit were typed in at the same time as the vomit or after it,** 10 if you allow two minutes. Counting only the ones typed first leaves 9 after dry and none after wet. Same direction, less certain. Where I draw the line does not matter: any cut from 15 minutes to 2 hours gives 18 to 20 after dry food and none after wet food alone.
 
 ## 9. What would change this read
 
-A weight above 3.9 kg. Three days of weighed food. One video. Her blood work. What the clinic has written down for June. Whether the ten found vomits were hers or her sister's.
+- **A weight.** Above 3.9 kg, the worry drops. Below 3.69 kg, ask for the tests that week.
+- **Three days of weighed food.** One video. Her blood work. The three photos seen by a vet.
+- **What the clinic wrote down in June,** and whether the ten found vomits were hers or her sister's.
 
 **What the record cannot say:** how much she eats, what her stool has been like since June, what she weighed between June and September, whether anything was ever given for worms, and what happened at the November visit.
 

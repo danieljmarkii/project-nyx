@@ -2,7 +2,7 @@
 
   python3 -I read_numbers.py <scratch>/clean
 
-A bout is one or more vomits less than three hours apart. "Quick" is a vomit within 30 minutes of a dry feed. Dates and
+A bout is one or more vomits less than six hours apart. "Quick" is a vomit within 30 minutes of a dry feed. Dates and
 times are the owner's local ones (build_clean.py settles them). Prints numbers only: no notes, no names.
 """
 import sys

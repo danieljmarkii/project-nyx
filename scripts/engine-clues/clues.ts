@@ -157,9 +157,11 @@ export const CLUE_CONFIG = {
   testClears: 0.1,
   /** This many new things in the two weeks before a bad spell and no one of them can be blamed. */
   tooMany: 3,
-  /** Near misses luck alone should have made by now, this close: at most this many. */
+  /** Near misses luck alone should have made by now, this close: at most this many. The same odds it takes to name a
+   *  food (`nameAt`). Halved, one new thing is named less often; doubled, it is named wrongly more often. */
   luckyNear: 0.15,
-  /** A clue that compared many things in the log at once is held to a higher stake. */
+  /** A clue that compared many things in the log at once is held to twice the stake (`showAt`): with forty foods in
+   *  the log, the best of them looks good by luck far more often than any one of them does. */
   showManyAt: 8,
 } as const
 
