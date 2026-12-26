@@ -4,7 +4,10 @@
 // properties the spec names: the caveat and a raised row never together, an estimate never
 // anchors, confirmation both ways, order invariance.
 import {
+  collapseWeighIns,
   compareWeighIns,
+  countedWeighIns,
+  orderWeighIns,
   weightStory,
   noiseBandKg,
   isJuvenile,
@@ -484,6 +487,67 @@ describe('properties', () => {
     }
     // The other way round, the heavier one is the correction.
     expect(story(pair('2026-09-16T10:32:00Z', '2026-09-16T10:31:00Z')).latest?.kg).toBe(4.4);
+  });
+
+  // CUL-3380: 4.40 logged "now" at 10:30:42, then the 3.72 correction set to 10:30 by the picker.
+  it('under a minute apart the entry made last is the latest, and nothing is dropped', () => {
+    const pair = (wrongMade: string, rightMade: string): WeightReading[] => [
+      home(4.45, '2026-07-01'), home(4.42, '2026-08-01'),
+      { kg: 4.4, occurredAt: '2026-09-16T10:30:42+00:00', source: 'home_scale', createdAt: wrongMade },
+      { kg: 3.72, occurredAt: '2026-09-16T10:30:00.000Z', source: 'home_scale', createdAt: rightMade },
+    ];
+    const corrected = pair('2026-09-16T10:31:00.000Z', '2026-09-16T10:32:00+00:00');
+    for (const rows of [corrected, [...corrected].reverse()]) {
+      const s = story(rows);
+      expect(s.latest?.kg).toBe(3.72);
+      expect(s.state).toBe('drop_firm');
+      expect(countedWeighIns({ readings: rows, nowMs: NOW })).toBe(4);
+    }
+    expect(story(pair('2026-09-16T10:32:00Z', '2026-09-16T10:31:00Z')).latest?.kg).toBe(4.4);
+  });
+
+  it('two scale readings inside a minute still confirm a drop between them', () => {
+    const twice = [home(4.4, '2026-07-01'), home(4.41, '2026-08-01'),
+      { kg: 4.12, occurredAt: '2026-09-16T10:30:00Z', source: 'home_scale' as const, createdAt: '2026-09-16T10:30:05Z' },
+      { kg: 4.1, occurredAt: '2026-09-16T10:30:30Z', source: 'home_scale' as const, createdAt: '2026-09-16T10:30:35Z' }];
+    expect(story(twice).row).not.toBeNull();
+    expect(story(twice.slice(0, 3)).row).toBeNull(); // one of them alone does not
+  });
+
+  it('an estimate between two weigh-ins never reorders them', () => {
+    const at = (kg: number, s: number, made: number, source: WeightReading['source']): WeightReading => (
+      { kg, source, occurredAt: new Date(Date.parse('2026-09-16T10:30:00Z') + s * 1000).toISOString(), createdAt: new Date(Date.parse('2026-09-16T11:00:00Z') + made * 1000).toISOString() });
+    expect(story([at(4.4, 0, 2, 'home_scale'), at(9, 50, 3, 'estimate'), at(3.7, 100, 1, 'home_scale')]).latest?.kg).toBe(3.7);
+  });
+
+  // [seconds, entered] in; the seconds that count out.
+  it.each([
+    ['in order, a minute between the first and the last', [[0, 1], [45, 2], [90, 3]], [90]],
+    ['the middle one entered last takes both', [[0, 1], [45, 3], [90, 2]], [45]],
+    ['the middle one entered first: the outer two are 90 seconds apart', [[0, 3], [45, 1], [90, 2]], [0, 90]],
+    ['the same, the outer two swapped', [[0, 2], [45, 1], [90, 3]], [0, 90]],
+    ['entered backwards', [[0, 3], [45, 2], [90, 1]], [0]],
+    ['a pair, then a real one 70 seconds after the kept row and 28 after the other', [[0, 2], [42, 1], [70, 3]], [0, 70]],
+    ['70 seconds apart', [[0, 2], [70, 1]], [0, 70]],
+    ['a minute exactly', [[0, 2], [60, 1]], [0, 60]],
+    ['a hair under a minute', [[0, 2], [59.999, 1]], [0]],
+    ['entered at one moment: the later taken', [[0, 1], [30, 1]], [30]],
+  ] as [string, [number, number][], number[]][])('collapse: %s', (_name, rows, kept) => {
+    const t0 = Date.parse('2026-09-16T10:30:00Z');
+    const iso = (s: number) => new Date(t0 + s * 1000).toISOString();
+    const recs = rows.map(([s, made]) => ({ s, occurredAt: iso(s), createdAt: iso(3600 + made) }));
+    for (const order of [recs, [...recs].reverse()]) {
+      expect(collapseWeighIns(order).map((r) => r.s)).toEqual(kept);
+      expect(collapseWeighIns(collapseWeighIns(order))).toEqual(collapseWeighIns(order));
+      const ordered = orderWeighIns(order);
+      expect(ordered).toHaveLength(rows.length);
+      expect(ordered[ordered.length - 1].s).toBe(kept[kept.length - 1]);
+    }
+  });
+
+  it('collapse: a time it cannot read replaces nothing and is not replaced', () => {
+    const rows = [{ occurredAt: 'nope', createdAt: '2026-09-16T10:32:00Z' }, { occurredAt: 'nah' }, { occurredAt: '2026-09-16T10:30:00Z' }];
+    expect(collapseWeighIns(rows)).toHaveLength(3);
   });
 
   it('compareWeighIns parses: a later millisecond is later, however the two are spelled', () => {

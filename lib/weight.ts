@@ -25,8 +25,8 @@ import { getDb } from './db';
 import { supabase } from './supabase';
 import { syncPendingEvents, syncPendingWeightChecks } from './sync';
 import { formatTime, localDayIndex, uuid } from './utils';
-import { LATEST_WEIGHING_QUERY, LATEST_WEIGHT_KG_QUERY, NEWEST_WEIGH_IN_FIRST_SQL } from './weightQueries';
-import { compareWeighIns } from './weightStory';
+import { COUNTED_WEIGH_IN_SQL, LATEST_WEIGHING_QUERY, LATEST_WEIGHT_KG_QUERY, NEWEST_WEIGH_IN_FIRST_SQL } from './weightQueries';
+import { collapseWeighIns, compareWeighIns } from './weightStory';
 import { usePetStore } from '../store/petStore';
 import { kgToLbs, kgToLbsNum, lbsToKg, parseTypedLbs } from './weightUnits';
 
@@ -267,7 +267,7 @@ export function weighInWhen(at: Date, now: Date = new Date()): string {
 /**
  * Where a weigh-in lands in its minute, so the entry made last is the later reading there. The
  * picker sets minutes and no surface shows a second, so one minute is one instant to the owner,
- * and the report keeps only the later of two readings under a minute apart.
+ * and of two readings under a minute apart only the one entered last counts.
  *
  * It goes a second past the last reading entered before it, never past one entered after it and
  * never into the next minute: with no whole second to take, it ties the earlier-entered one and
@@ -577,7 +577,7 @@ export async function updateWeightCheck(
   let snapshotKg: number | null = null;
   if (latest) {
     const becameNewest = movedFrom != null && latest.event_id === eventId
-      && await hasWeighInAfter(row.pet_id, eventId, movedFrom);
+      && await wasNotLatestAt(row.pet_id, eventId, movedFrom);
     // The phone's copy and the server's are asked separately: they may differ.
     const heldKg = usePetStore.getState().pets.find((p) => p.id === row.pet_id)?.weight_kg;
     if (becameNewest || (heldKg != null && isIn(readingKgs, heldKg))) {
@@ -613,15 +613,18 @@ async function everyReadingKg(petId: string): Promise<number[]> {
   return (rows ?? []).map((r) => r.weight_kg);
 }
 
-/** Does another of the pet's weigh-ins come after this moment? */
-async function hasWeighInAfter(petId: string, eventId: string, iso: string): Promise<boolean> {
-  const row = await getDb().getFirstAsync<{ found: number }>(
-    `SELECT 1 AS found FROM events
-      WHERE pet_id = ? AND id != ? AND event_type = 'weight_check' AND deleted_at IS NULL
-        AND julianday(occurred_at) > julianday(?) LIMIT 1`,
-    [petId, eventId, iso],
-  );
-  return row != null;
+/** With this weigh-in back at `iso`, was another one the pet's latest? Asked by the rule that
+ *  picks the latest: an earlier entry 42 seconds on never was (CUL-3380). */
+async function wasNotLatestAt(petId: string, eventId: string, iso: string): Promise<boolean> {
+  const rows = (await getDb().getAllAsync<{ id: string; occurred_at: string; created_at: string }>(
+    `SELECT id, occurred_at, created_at FROM events
+      WHERE pet_id = ? AND event_type = 'weight_check' AND deleted_at IS NULL`,
+    [petId],
+  )) ?? [];
+  const counted = collapseWeighIns(rows.map((r) => (
+    { id: r.id, occurredAt: r.id === eventId ? iso : r.occurred_at, createdAt: r.created_at }
+  )));
+  return counted.length > 0 && counted[counted.length - 1].id !== eventId;
 }
 
 // ── Delete side (CUL-641) ────────────────────────────────────────────────────
@@ -892,14 +895,15 @@ export interface WeightReading {
 // occurred_at + the soft-delete filter, since deletedness lives on the parent), so it
 // works offline and reflects a just-logged reading immediately. The query takes the
 // most-recent N (newest first, LIMIT) then reverses to chronological — so a long
-// history shows its latest window, never an ancient prefix.
+// history shows its latest window, never an ancient prefix. A weigh-in replaced within its
+// minute is left out here (CUL-3380) and stays in the history list and the count that labels it.
 export async function getWeightHistory(petId: string, limit = 12): Promise<WeightReading[]> {
   const db = getDb();
   const rows = await db.getAllAsync<{ weight_kg: number; occurred_at: string; created_at: string }>(
     `SELECT wc.weight_kg AS weight_kg, e.occurred_at AS occurred_at, e.created_at AS created_at
        FROM weight_checks wc
        JOIN events e ON e.id = wc.event_id
-      WHERE wc.pet_id = ? AND e.deleted_at IS NULL
+      WHERE wc.pet_id = ? AND e.deleted_at IS NULL AND ${COUNTED_WEIGH_IN_SQL}
       ORDER BY ${NEWEST_WEIGH_IN_FIRST_SQL}
       LIMIT ?`,
     [petId, limit],

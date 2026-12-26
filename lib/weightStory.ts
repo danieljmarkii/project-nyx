@@ -50,6 +50,60 @@ export function compareWeighIns(
   return x < y ? -1 : x > y ? 1 : 0
 }
 
+/** Two weigh-ins closer than this are one, and the entry made last is the one that counts. */
+export const SAME_WEIGH_IN_MS = 60_000
+
+/**
+ * Each weigh-in, oldest first, with the index of the one that takes its place: another under a
+ * minute away that was entered after it, or itself when none was (CUL-3380: a correction dated
+ * 10:30 lost to the wrong weight logged at 10:30:42, and a 16% loss read as 1%). Asked of every
+ * pair, never along a chain of kept rows, so the answer cannot depend on which row a gap is
+ * measured from. Entries made at one moment fall back to when they were taken.
+ */
+function replacements<T extends { occurredAt: string; createdAt?: string | null }>(
+  rows: readonly T[],
+): { sorted: T[]; replacedBy: number[]; enteredAfter: (i: number, j: number) => boolean } {
+  const sorted = [...rows].sort(compareWeighIns)
+  const taken = sorted.map((r) => sortKey(r.occurredAt))
+  const entered = sorted.map((r) => sortKey(r.createdAt))
+  const enteredAfter = (i: number, j: number) => (entered[i] !== entered[j] ? entered[i] > entered[j] : i > j)
+  const replacedBy = sorted.map((_, i) => {
+    let last = i
+    for (const step of [-1, 1]) {
+      // An unreadable time is NaN away from everything, so it replaces nothing and stays.
+      for (let j = i + step; Math.abs(taken[j] - taken[i]) < SAME_WEIGH_IN_MS; j += step) {
+        if (enteredAfter(j, last)) last = j
+      }
+    }
+    return last
+  })
+  return { sorted, replacedBy, enteredAfter }
+}
+
+/**
+ * The weigh-ins that count, oldest first: one replaced under a minute away is dropped.
+ * `COUNTED_WEIGH_IN_SQL` (lib/weightQueries.ts) is the same rule for the phone's queries.
+ */
+export function collapseWeighIns<T extends { occurredAt: string; createdAt?: string | null }>(rows: readonly T[]): T[] {
+  const { sorted, replacedBy } = replacements(rows)
+  return sorted.filter((_, i) => replacedBy[i] === i)
+}
+
+/**
+ * Every weigh-in, with each replaced one placed before the one that took its place. The story
+ * orders and never drops: two scale readings inside a minute can confirm a drop, and losing one
+ * would take a raised row away (CUL-3380).
+ */
+export function orderWeighIns<T extends { occurredAt: string; createdAt?: string | null }>(rows: readonly T[]): T[] {
+  const { sorted, replacedBy, enteredAfter } = replacements(rows)
+  // Each step is to a later entry, so this ends at one that counts.
+  const counts = (i: number): number => (replacedBy[i] === i ? i : counts(replacedBy[i]))
+  return sorted
+    .map((r, i) => ({ r, i, at: counts(i) }))
+    .sort((a, b) => a.at - b.at || (a.i === b.i ? 0 : enteredAfter(a.i, b.i) ? 1 : -1))
+    .map(({ r }) => r)
+}
+
 /**
  * A vet-set planned-loss state (ruling sheet W6; who may set it is CUL-1390 W6, PR-37's client
  * work). Nothing writes one yet, so every caller passes none today.
@@ -446,9 +500,10 @@ export function weightStory(input: WeightStoryInput): WeightStory {
   const inWindow = readingsInWindow(input)
 
   const notCounted = inWindow.filter(({ r }) => r.source === 'estimate').map(({ r }) => r)
-  const counted: Indexed[] = inWindow
-    .filter(({ r }) => r.source === 'clinic' || r.source === 'home_scale')
-    .map(({ r, ms }) => ({ r: r as Indexed['r'], ms }))
+  // Ordered without the estimates: one is never the same weigh-in as a scale reading.
+  const counted: Indexed[] = orderWeighIns(
+    inWindow.map(({ r }) => r).filter((r): r is Indexed['r'] => r.source === 'clinic' || r.source === 'home_scale'),
+  ).map((r) => ({ r, ms: Date.parse(r.occurredAt) }))
 
   if (counted.length === 0) return { state: 'none', latest: null, highBefore: null, row: null, notCounted }
 

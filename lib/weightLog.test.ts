@@ -93,7 +93,8 @@ import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { supabase } from './supabase';
 import { reverseLoggedEvent } from './undoLog';
 import {
-  computeWeightTrend, freeWeighInInstantForEdit, getWeightHistory, getWeightReadings, sendOwedProfileWeights,
+  computeWeightTrend, freeWeighInInstantForEdit, getLatestWeightKg, getWeightHistory, getWeightReadingCount, getWeightReadings,
+  isLatestWeighIn, sendOwedProfileWeights,
   showOwedProfileWeights, SNAPSHOT_WAIT_MS,
   updateWeightCheck, writeTypedProfileWeight,
 } from './weight';
@@ -466,6 +467,30 @@ describe('a typed profile weight', () => {
     await typeInProfile(4);
     await edit(reading.eventId, 3.5, NOV_14);
     await expectProfile(4);
+  });
+
+  // CUL-3380: stored before weigh-ins were placed in their minute, so an older entry sits later in it.
+  it('stays when the entry that counts in its minute is corrected', async () => {
+    const wrong = await save(4.4, NOV_14);
+    const right = await save(3.72, NOV_14);
+    mockDb.prepare('UPDATE events SET occurred_at = ?, created_at = ? WHERE id = ?')
+      .run(new Date(NOV_14.getTime() + 42_000).toISOString(), '2026-11-14T00:00:00.000Z', wrong.eventId);
+    mockDb.prepare('UPDATE events SET occurred_at = ?, created_at = ? WHERE id = ?')
+      .run(NOV_14.toISOString(), '2026-11-14T00:01:00.000Z', right.eventId);
+    expect(await getLatestWeightKg('nyx')).toBe(3.72);
+    expect(await isLatestWeighIn('nyx', right.eventId)).toBe(true);
+    // The trend drops the replaced one, oldest first; the history list and its count keep it.
+    await save(3.9, JUN_15);
+    expect((await getWeightHistory('nyx')).map((r) => r.weightKg)).toEqual([3.9, 3.72]);
+    expect(await getWeightReadings('nyx')).toHaveLength(3);
+    expect(await getWeightReadingCount('nyx')).toBe(3);
+
+    await typeInProfile(4);
+    await edit(right.eventId, 3.7, NOV_14); // a number corrected, not a newer weigh-in
+    await expectProfile(4);
+    // The replaced one was not the newest, so moving it on past the other makes it a newer one.
+    await edit(wrong.eventId, 3.6, new Date(NOV_14.getTime() + 42_000), DEC_1);
+    await expectProfile(3.6);
   });
 
   it('is replaced by a weigh-in whose date is put right to the newest', async () => {
