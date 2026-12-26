@@ -108,3 +108,11 @@ export function atLeastOf(k: number, n: number, p: number): number {
   }
   return Math.max(0, 1 - below)
 }
+
+/**
+ * Has something started to come more often? A bet that it now comes twice, or five times, as often as it did.
+ * `mean` is how many there would be by now at the old pace. For a pet whose pace has not changed it is worth 4
+ * at most 1 time in 4, and 20 at most 1 time in 20, however many evenings are looked at. Holding each evening to a
+ * plain 1 in 50 found luck in most long courses.
+ */
+export const jumped = (count: number, mean: number): number => (Math.exp(-mean) * 2 ** count + Math.exp(-4 * mean) * 5 ** count) / 2

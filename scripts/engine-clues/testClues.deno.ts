@@ -7,8 +7,10 @@ import { knownAt } from './clueRecord.ts'
 import { dayEnd, makePet, PETS, type MadeUpPet } from './madeUpPets.ts'
 
 export interface Shown { key: string; kind: string; verdict: 'right' | 'fair' | 'wrong'; day: number; firmDay: number | null; last: number; title: string }
-/** `nights`: evenings looked at; `wrongNights` and `rightNights`: evenings with one of those on the list. */
-export interface PetRun { pet: string; seed: number; shown: Shown[]; nights: number; wrongNights: number; rightNights: number }
+/** `nights`: evenings looked at; `wrongNights` and `rightNights`: evenings with one of those on the list; `tell`: the
+ *  first day a clue said a sign had gone up on a medicine and to tell the vet now. That one is counted apart: it is a
+ *  true count on any pet, and what matters is how often a pet with nothing behind it brings it up. */
+export interface PetRun { pet: string; seed: number; shown: Shown[]; nights: number; wrongNights: number; rightNights: number; tell: number | null }
 
 const hit = (c: Clue, pats: string[]): boolean => {
   const got = [c.kind, c.points.sign ?? '*', c.points.at, c.points.way]
@@ -22,6 +24,7 @@ export function runPet(p: MadeUpPet, seed: number, step = 2): PetRun {
   let nights = 0
   let wrongNights = 0
   let rightNights = 0
+  let tell: number | null = null
   for (let d = 20; d < p.days; d += step) {
     const clues = readClues(knownAt(rec, dayEnd(d)), held)
     held.clear()
@@ -29,6 +32,7 @@ export function runPet(p: MadeUpPet, seed: number, step = 2): PetRun {
     const tonight = new Set<Shown['verdict']>()
     for (const c of clues) {
       held.add(c.key)
+      if (tell === null && c.kind === 'is_it_working' && (c.points.way === 'more' || c.facts.worse === 1)) tell = d
       // One clue can change what it points at ("soon after eating", later "soon after dry food"): each is scored.
       const id = `${c.key}|${c.points.at}|${c.points.way}`
       const verdict = hit(c, p.right) ? 'right' : hit(c, p.fair) || c.points.way === 'too_soon' || c.points.way === 'cannot_tell' || c.points.way === 'unweighed' || c.points.way === 'seen_or_found' ? 'fair' : 'wrong'
@@ -42,7 +46,7 @@ export function runPet(p: MadeUpPet, seed: number, step = 2): PetRun {
     if (tonight.has('wrong')) wrongNights += 1
     if (tonight.has('right')) rightNights += 1
   }
-  return { pet: p.id, seed, shown: [...shown.values()], nights, wrongNights, rightNights }
+  return { pet: p.id, seed, shown: [...shown.values()], nights, wrongNights, rightNights, tell }
 }
 
 if (import.meta.main) {
@@ -51,7 +55,7 @@ if (import.meta.main) {
   if (sum >= 0) {
     const runs = Deno.args.slice(sum + 1).flatMap((f) => JSON.parse(Deno.readTextFileSync(f)) as PetRun[])
     const med = (xs: number[]): string => (xs.length ? String([...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]) : '')
-    console.log('pet'.padEnd(30), 'n'.padStart(4), 'right'.padStart(6), 'days'.padStart(5), 'firm'.padStart(5), 'wrong'.padStart(6), 'nights'.padStart(6), 'firmW'.padStart(6), ' fair'.padStart(6), ' what was wrong (nights: share of evenings with a wrong clue on the list)')
+    console.log('pet'.padEnd(30), 'n'.padStart(4), 'right'.padStart(6), 'days'.padStart(5), 'firm'.padStart(5), 'wrong'.padStart(6), 'nights'.padStart(6), 'firmW'.padStart(6), ' fair'.padStart(6), 'tell'.padStart(5), 'days'.padStart(5), ' what was wrong (nights: share of evenings with a wrong clue on the list)')
     for (const p of PETS) {
       const mine = runs.filter((r) => r.pet === p.id)
       if (!mine.length) continue
@@ -61,7 +65,8 @@ if (import.meta.main) {
       for (const r of mine) for (const k of new Set(r.shown.filter((s) => s.verdict === 'wrong').map((s) => s.kind))) bad.set(k, (bad.get(k) ?? 0) + 1)
       console.log(p.id.padEnd(30), String(mine.length).padStart(4), (p.right.length ? pct((r) => r.shown.some((s) => s.verdict === 'right')) : '-').padStart(6), med(first).padStart(5),
         pct((r) => r.shown.some((s) => s.verdict === 'right' && s.firmDay !== null)).padStart(5), pct((r) => r.shown.some((s) => s.verdict === 'wrong')).padStart(6), `${Math.round((100 * mine.reduce((a, r) => a + r.wrongNights, 0)) / mine.reduce((a, r) => a + r.nights, 0))}%`.padStart(6), pct((r) => r.shown.some((s) => s.verdict === 'wrong' && s.firmDay !== null)).padStart(6),
-        pct((r) => r.shown.some((s) => s.verdict === 'fair' && !/(too_soon|cannot_tell|unweighed|seen_or_found)$/.test(s.key))).padStart(6), ' ', [...bad].map(([k, v]) => `${k} ${Math.round((100 * v) / mine.length)}%`).join(', '))
+        pct((r) => r.shown.some((s) => s.verdict === 'fair' && !/(too_soon|cannot_tell|unweighed|seen_or_found)$/.test(s.key))).padStart(6),
+        pct((r) => r.tell !== null).padStart(5), med(mine.flatMap((r) => (r.tell === null ? [] : [Math.max(0, r.tell - p.since)]))).padStart(5), ' ', [...bad].map(([k, v]) => `${k} ${Math.round((100 * v) / mine.length)}%`).join(', '))
     }
   } else {
     const seeds = Number(arg('--seeds', '40'))

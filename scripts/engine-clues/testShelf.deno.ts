@@ -135,7 +135,14 @@ if (arg('--mode', 'shelf') === 'shelf') {
         }
         if (lead) check(lead[5], today - N + 1, today, Number(lead[3]))
         const was = /The (\d+) days before \((\d+) logged\): ([^.]*)\./.exec(line)
-        if (was) check(was[3], today - 2 * N + 1, today - N, Number(was[2]))
+        if (was) check(was[3], today - N - Number(was[1]) + 1, today - N, Number(was[2]))
+        // The same recount on a night that asks for a call, where the list reads this week against the four before it.
+        const tonight = vetList(k, readClues(k), true)?.lines.find((l) => /^(In the last|Since the log)/.test(l)) ?? ''
+        const lead7 = /^(?:In the last 7 days|Since the log began on [A-Z][a-z]+ \d+) \((\d+) of (\d+) days? logged\): ([^.]*)\./.exec(tonight)
+        if (tonight && !lead7) bad('0 a line the recount cannot read', `${id}: ${tonight}`)
+        if (lead7) { add('call night lists with a count of signs'); check(lead7[3], today - Number(lead7[2]) + 1, today, Number(lead7[1])) }
+        const was28 = /The 28 days before \((\d+) logged\): ([^.]*)\./.exec(tonight)
+        if (was28) check(was28[2], today - 34, today - 7, Number(was28[1]))
       }
       const kept = new Set([...signs, ...seen(rec.feeds), ...seen(rec.doses)].filter((x) => day(x.at) > today - 28).map((x) => day(x.at))).size
       if (line && kept < 14 && (old ? /last 28 days/ : /of 28 days/).test(line) && /against|days before \(/.test(line) && !/may be more/.test(line)) bad('3 compares, and does not say most of the last four weeks is blank', `${id}: ${line}`)
