@@ -119,7 +119,7 @@ function weightFactsFor(pet: Row) {
     .flatMap((w) => {
       const e = eventsById.get(w.event_id as string)
       if (!e || !live(e) || Date.parse(e.occurred_at as string) < since) return []
-      return [{ id: w.id as string, weight_kg: w.weight_kg as number, source: 'home_scale', source_basis: 'legacy', events: { occurred_at: e.occurred_at as string } }]
+      return [{ id: w.id as string, weight_kg: w.weight_kg as number, source: 'home_scale', source_basis: 'legacy', created_at: w.created_at as string, events: { occurred_at: e.occurred_at as string } }]
     })
   return { readings: mapWeightCheckRows(rows), dateOfBirth: null }
 }

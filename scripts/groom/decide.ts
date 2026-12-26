@@ -231,6 +231,21 @@ export function tallies(marks: MarkedComment[], now: string, granted: Partial<Re
 // and an issue is offered for `Not now`. Harm has no clock.
 export const PACK_DAYS = 60;
 const IDEA_DAYS = 30;
+const READ = '**Groomed · read**';
+const READ_DAYS = 60;
+
+/** The run's reading list, for one comment on the grooming log. Numbers only: a written
+ *  `CUL-…` would make Linear link every one of them to the log. */
+export const readList = (ids: string[], date: string): string =>
+  `${READ} ${ids.length} issues, ${date}. The next run skips these for ${READ_DAYS} days.\n\n${ids.map((id) => id.replace(/\D/g, '')).join(' ')}`;
+
+export function readLately(marks: MarkedComment[], now: string): Set<string> {
+  const ids = marks
+    .filter((m) => m.body.startsWith(READ) && Date.parse(now) - Date.parse(m.at) <= READ_DAYS * 86_400_000)
+    .flatMap((m) => (m.body.split('\n\n')[1] ?? '').match(/\d+/g) ?? []);
+  return new Set(ids.map((n) => `CUL-${n}`));
+}
+
 export function expired(issues: Issue[], marks: MarkedComment[], now: string): Issue[] {
   const joined = new Map<string, number>(); // the clock starts when it joined, not when it was filed
   for (const m of marks) if (m.body.startsWith('**Groomed · pack**')) joined.set(m.id, Math.max(joined.get(m.id) ?? 0, Date.parse(m.at)));

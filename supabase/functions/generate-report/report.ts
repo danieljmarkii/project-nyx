@@ -169,7 +169,7 @@ import {
 // B-494's flag carries the refusal fact verbatim rather than flattening it, so the
 // band and the trial block on the same page cannot state different numbers.
 import { carriesTrialDiet, COVERAGE_FLOOR, REFUSAL_MIN_RATED, REFUSAL_MIN_SPAN_MS, VEHICLE_HOW_GIVEN, type TrialDietRefusal, type TrialSpecies } from '../../../lib/dietTrial.ts'
-import { countedWeighIns, WEIGHT_RULES, weightStory, type WeightPoint, type WeightReading } from '../../../lib/weightStory.ts'
+import { compareWeighIns, countedWeighIns, WEIGHT_RULES, weightStory, type WeightPoint, type WeightReading } from '../../../lib/weightStory.ts'
 import { isEngineKeyOn, type EngineFlags } from '../_shared/engineFlags.ts'
 // Visit summary PR-15: the S4 split's predicate, shared with generate-signal (pure).
 import { doseCreditOf, mayConfound } from '../_shared/visitOriginCourses.ts'
@@ -512,6 +512,9 @@ export interface ReportWeightCheckInput {
   eventId: string
   weightKg: number
   occurredAt: string // ISO, from the parent event
+  /** When the entry was made: at one instant, the entry made last is the later reading (CUL-3378).
+   *  Optional so older fixtures compile; every pulled row carries it. */
+  createdAt?: string
   /** weight_checks.source / source_basis (CUL-2026): what the weight lane reads to decide which
    *  readings count. Optional so older fixtures compile; a reading without one never reaches it. */
   source?: WeightLaneInput['readings'][number]['source']
@@ -4570,6 +4573,7 @@ export function weightLaneFor(
       occurredAt: w.occurredAt,
       source: w.source,
       ...(w.sourceBasis !== undefined ? { sourceBasis: w.sourceBasis } : {}),
+      ...(w.createdAt !== undefined ? { createdAt: w.createdAt } : {}),
     })
   }
   return { weight: { readings, dateOfBirth: input.pet.dateOfBirth } }
@@ -7911,9 +7915,11 @@ function symptomDayCountsOf(
  * near-simultaneous pair (a double-tap or a sync retry, < DEDUP_WINDOW_MS apart) collapsed to
  * its LATER row (last-write-wins): a correction 5 s later wins, a retry of the same value is
  * idempotent, and distinct readings minutes apart are always kept (adversarial finding A5).
+ * At one instant the later row is the one entered last (CUL-3378): the pull is newest first and
+ * the sort is stable, so a tie used to keep the older entry and drop its correction.
  */
 function dedupeWeighIns(rows: readonly ReportWeightCheckInput[], droppedEventIds: Set<string>): ReportWeightCheckInput[] {
-  const sorted = rows.filter((r) => !droppedEventIds.has(r.eventId)).sort((a, b) => a.occurredAt.localeCompare(b.occurredAt))
+  const sorted = rows.filter((r) => !droppedEventIds.has(r.eventId)).sort(compareWeighIns)
   const out: ReportWeightCheckInput[] = []
   for (const r of sorted) {
     const prev = out[out.length - 1]
@@ -7963,6 +7969,7 @@ export function weightChangeOf(
       occurredAt: r.occurredAt,
       source: r.source ?? 'home_scale',
       ...(r.sourceBasis !== undefined ? { sourceBasis: r.sourceBasis } : {}),
+      ...(r.createdAt !== undefined ? { createdAt: r.createdAt } : {}),
     })
   }
   const story = weightStory({ readings, nowMs, dateOfBirth })

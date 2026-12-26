@@ -25,7 +25,8 @@ import { getDb } from './db';
 import { supabase } from './supabase';
 import { syncPendingEvents, syncPendingWeightChecks } from './sync';
 import { formatTime, localDayIndex, uuid } from './utils';
-import { LATEST_WEIGHING_QUERY, LATEST_WEIGHT_KG_QUERY } from './weightQueries';
+import { LATEST_WEIGHING_QUERY, LATEST_WEIGHT_KG_QUERY, NEWEST_WEIGH_IN_FIRST_SQL } from './weightQueries';
+import { compareWeighIns } from './weightStory';
 import { usePetStore } from '../store/petStore';
 import { kgToLbs, kgToLbsNum, lbsToKg, parseTypedLbs } from './weightUnits';
 
@@ -258,14 +259,33 @@ export function weighInWhen(at: Date, now: Date = new Date()): string {
 }
 
 /**
- * The instant to store a weigh-in at: `at`, or a second past any reading this pet already
- * has there. *At the vet* gives every weight of a visit the booking's one instant, and a tie
- * has no "later": the report kept the first entry and dropped the correction, so a 16% loss
- * read as 1% (adversarial pass, CUL-3352). A second is never shown, and it puts the
- * entry the owner made last, last, for every reader. A SECOND, not a millisecond: once synced
- * the two read `…:00+00:00` and `…:00.001+00:00`, and the readers that sort with
- * `localeCompare` (the report, Ask, the cards' trend) put the dot first, which is the same
- * wrong answer again (pass 2).
+ * Where a weigh-in lands in its minute, so the entry made last is the later reading there. The
+ * picker sets minutes and no surface shows a second, so one minute is one instant to the owner,
+ * and the report keeps only the later of two readings under a minute apart.
+ *
+ * It goes a second past the last reading entered before it, never past one entered after it and
+ * never into the next minute: with no whole second to take, it ties the earlier-entered one and
+ * `created_at` decides (`compareWeighIns`). A SECOND, not a millisecond: once synced the two read `…:00+00:00` and
+ * `…:00.001+00:00`, and a build already installed sorts that text, dot first (CUL-3352, pass 2).
+ */
+function placeInMinute(at: Date, enteredBefore: number[], enteredAfter: number[]): Date {
+  const minute = Math.floor(at.getTime() / 60_000);
+  const inMinute = (ms: number) => Math.floor(ms / 60_000) === minute;
+  const limit = Math.min(...enteredAfter.filter(inMinute), Infinity);
+  const from = Math.min(at.getTime(), limit);
+  const last = Math.max(...enteredBefore.filter((ms) => inMinute(ms) && ms >= from), -Infinity);
+  if (last === -Infinity) return new Date(from);
+  const next = last + 1000;
+  return new Date(next < limit && inMinute(next) ? next : last);
+}
+
+/**
+ * The instant to store a NEW weigh-in at: `at`, or a second past any reading this pet already
+ * has from there to the end of that minute. *At the vet* gives every weight of a visit the
+ * booking's one instant, and a tie has no "later": the report kept the first entry and dropped
+ * the correction, so a 16% loss read as 1% (adversarial pass, CUL-3352). The whole minute, not
+ * the one instant: after an undo the instant is free again while the wrong weight sits a second
+ * past it (CUL-3378).
  */
 export async function freeWeighInInstant(petId: string, at: Date): Promise<Date> {
   const rows = await getDb().getAllAsync<{ occurred_at: string }>(
@@ -273,10 +293,27 @@ export async function freeWeighInInstant(petId: string, at: Date): Promise<Date>
     [petId],
   );
   // Parsed, never matched as text (C-40).
-  const taken = new Set((rows ?? []).map((r) => new Date(r.occurred_at).getTime()));
-  let ms = at.getTime();
-  while (taken.has(ms)) ms += 1000;
-  return new Date(ms);
+  return placeInMinute(at, (rows ?? []).map((r) => new Date(r.occurred_at).getTime()), []);
+}
+
+/**
+ * The same for a weigh-in whose time is being EDITED (CUL-3378), which may be older than what it
+ * lands beside: stepped blindly, the old wrong number would follow its own correction.
+ */
+export async function freeWeighInInstantForEdit(eventId: string, at: Date): Promise<Date> {
+  const rows = (await getDb().getAllAsync<{ id: string; occurred_at: string; created_at: string }>(
+    `SELECT id, occurred_at, created_at FROM events
+      WHERE pet_id = (SELECT pet_id FROM events WHERE id = ?)
+        AND event_type = 'weight_check' AND deleted_at IS NULL`,
+    [eventId],
+  )) ?? [];
+  const own = rows.find((r) => r.id === eventId);
+  if (!own) return at;
+  const enteredMs = new Date(own.created_at).getTime();
+  const others = rows.filter((r) => r.id !== eventId);
+  const isBefore = (r: { created_at: string }) => new Date(r.created_at).getTime() < enteredMs;
+  const taken = (rs: typeof rows) => rs.map((r) => new Date(r.occurred_at).getTime());
+  return placeInMinute(at, taken(others.filter(isBefore)), taken(others.filter((r) => !isBefore(r))));
 }
 
 // ── The profile weight's server write (CUL-3352) ──────────────────────────────
@@ -663,27 +700,28 @@ export async function reconcileWeightSnapshotAfterDelete(
 export interface WeightReading {
   weightKg: number;
   occurredAt: string; // ISO, from the parent event
+  createdAt?: string; // ISO, when it was entered: settles two readings at one instant
 }
 
 // The most-recent `limit` weight readings for a pet, returned OLDEST-FIRST (the order
 // the sparkline draws). Read from the local mirror (joins weight_checks→events for
 // occurred_at + the soft-delete filter, since deletedness lives on the parent), so it
 // works offline and reflects a just-logged reading immediately. The query takes the
-// most-recent N (ORDER BY … DESC LIMIT) then reverses to chronological — so a long
+// most-recent N (newest first, LIMIT) then reverses to chronological — so a long
 // history shows its latest window, never an ancient prefix.
 export async function getWeightHistory(petId: string, limit = 12): Promise<WeightReading[]> {
   const db = getDb();
-  const rows = await db.getAllAsync<{ weight_kg: number; occurred_at: string }>(
-    `SELECT wc.weight_kg AS weight_kg, e.occurred_at AS occurred_at
+  const rows = await db.getAllAsync<{ weight_kg: number; occurred_at: string; created_at: string }>(
+    `SELECT wc.weight_kg AS weight_kg, e.occurred_at AS occurred_at, e.created_at AS created_at
        FROM weight_checks wc
        JOIN events e ON e.id = wc.event_id
       WHERE wc.pet_id = ? AND e.deleted_at IS NULL
-      ORDER BY e.occurred_at DESC
+      ORDER BY ${NEWEST_WEIGH_IN_FIRST_SQL}
       LIMIT ?`,
     [petId, limit],
   );
   return (rows ?? [])
-    .map((r) => ({ weightKg: r.weight_kg, occurredAt: r.occurred_at }))
+    .map((r) => ({ weightKg: r.weight_kg, occurredAt: r.occurred_at, createdAt: r.created_at }))
     .reverse();
 }
 
@@ -728,7 +766,7 @@ export async function getWeightReadings(petId: string): Promise<WeightReadingRow
        FROM weight_checks wc
        JOIN events e ON e.id = wc.event_id
       WHERE wc.pet_id = ? AND e.deleted_at IS NULL
-      ORDER BY e.occurred_at DESC`,
+      ORDER BY ${NEWEST_WEIGH_IN_FIRST_SQL}`,
     [petId],
   );
   return (rows ?? []).map((r) => ({
@@ -796,7 +834,7 @@ export interface WeightTrend {
 // uncapped caller, and the reason this is a defaulted parameter rather than a required
 // one the sparkline's caller would have to invent a value for.
 export function computeWeightTrend(readings: WeightReading[], totalCount?: number): WeightTrend {
-  const sorted = [...readings].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
+  const sorted = [...readings].sort(compareWeighIns);
   const seriesLbs = sorted.map((r) => kgToLbsNum(r.weightKg));
 
   // TWO counts, and keeping them apart is the whole point of `totalCount`. `window`

@@ -147,13 +147,25 @@ export const inFindings = (i: Issue): boolean => /found along the way/i.test(i.m
 const HOLDING = 'Legacy Backlog';
 export const inLiveProject = (i: Issue): boolean => i.project !== null && i.project !== HOLDING && LIVE_PROJECT.has(i.projectState ?? '');
 
-/** Projects that shipped work once and have finished nothing for 30 days. Most predate the
- *  findings milestone, so their leftovers read as planned work and no run ever looked. */
-export function quietProjects(issues: Issue[], now: string): Set<string> {
+/** Projects that shipped work once and have finished nothing for 30 days, by what is left.
+ *
+ *  `quiet`: odds and ends. Most predate the findings milestone, so their leftovers read as
+ *  planned work and no run ever looked.
+ *  `paused`: half or more of what is left sits in a milestone, so somebody laid it out. App
+ *  Store 1.2.0 stood still for 66 days, and its launch rows are no leftovers. */
+export function stopped(issues: Issue[], now: string): { quiet: Set<string>; paused: Set<string> } {
   const last = new Map<string, number>();
   for (const i of issues) if (inLiveProject(i) && i.completedAt !== null) last.set(i.project as string, Math.max(last.get(i.project as string) ?? 0, Date.parse(i.completedAt)));
-  return new Set([...last.entries()].filter(([, at]) => Date.parse(now) - at > 30 * DAY).map(([p]) => p));
+  const out = { quiet: new Set<string>(), paused: new Set<string>() };
+  for (const [p, at] of last) {
+    if (Date.parse(now) - at <= 30 * DAY) continue;
+    const own = issues.filter((i) => i.project === p && isOpen(i) && !inFindings(i));
+    const laidOut = own.filter((i) => i.milestone !== null).length;
+    (laidOut > 0 && laidOut * 2 >= own.length ? out.paused : out.quiet).add(p);
+  }
+  return out;
 }
+export const quietProjects = (issues: Issue[], now: string): Set<string> => stopped(issues, now).quiet;
 
 /** A row somebody planned: the project's own work, never the groomer's to move. In a quiet
  *  project only a numbered row (`PR-12 · …`) counts, and the rest are read. */
@@ -171,9 +183,11 @@ export function poolOf(i: Issue, quiet: Set<string>): Pool | null {
 }
 
 /** Harm first, then the newest finds, then the oldest loose work: new intake is sorted while
- *  the session that filed it is fresh, and the old pile is worked from its far end. */
-export function pickReads(issues: Issue[], limit: number, now: string): Issue[] {
-  const quiet = quietProjects(issues, now);
+ *  the session that filed it is fresh, and the old pile is worked from its far end. What a
+ *  run read in the last 60 days waits, or every run would start with the same ones. */
+export function pickReads(all: Issue[], limit: number, now: string, readLately: Set<string> = new Set()): Issue[] {
+  const quiet = quietProjects(all, now);
+  const issues = all.filter((i) => !readLately.has(i.id));
   const num = (i: Issue) => Number(i.id.replace(/\D/g, ''));
   const by = (p: Pool) => issues.filter((i) => poolOf(i, quiet) === p);
   const harm = by('protected').sort((a, b) => Number(hasLabel(b, LIVE_HARM)) - Number(hasLabel(a, LIVE_HARM)) || num(a) - num(b));
@@ -187,12 +201,13 @@ export function pickReads(issues: Issue[], limit: number, now: string): Issue[] 
 
 // ---- projects that can finish -----------------------------------------------------------
 
-export type ProjectState = { project: string; planned: number; beforeShip: number; finds: number; harm: number; doneLast30: number; verdict: 'finish' | 'moving' | 'stalled' };
+export type ProjectState = { project: string; planned: number; beforeShip: number; finds: number; harm: number; doneLast30: number; lastDone: string | null; verdict: 'finish' | 'moving' | 'paused' | 'stalled' | 'waiting' };
 
 /** A project is finished when its planned rows and its Before we ship work are closed. What
  *  it merely found along the way moves to the fix pack or `Not now`; it never holds it open. */
 export function projectStates(issues: Issue[], now: string): ProjectState[] {
   const by = new Map<string, Issue[]>();
+  const { paused } = stopped(issues, now);
   for (const i of issues) if (i.project !== null && LIVE_PROJECT.has(i.projectState ?? '')) by.set(i.project, [...(by.get(i.project) ?? []), i]);
   const t = Date.parse(now);
   return [...by.entries()]
@@ -202,7 +217,7 @@ export function projectStates(issues: Issue[], now: string): ProjectState[] {
       const own = open.filter((i) => !inFindings(i));
       const beforeShip = own.filter((i) => (i.milestone ?? '').toLowerCase() === BEFORE_SHIP.toLowerCase()).length;
       const doneLast30 = all.filter((i) => t - Date.parse(i.completedAt ?? '') <= 30 * DAY).length;
-      const started = all.some((i) => i.completedAt !== null);
+      const lastDone = all.reduce<string | null>((max, i) => (i.completedAt !== null && (max === null || i.completedAt > max) ? i.completedAt : max), null);
       return {
         project,
         planned: own.length - beforeShip,
@@ -210,7 +225,8 @@ export function projectStates(issues: Issue[], now: string): ProjectState[] {
         finds: finds.length,
         harm: finds.filter(isProtected).length,
         doneLast30,
-        verdict: started && own.length === 0 ? 'finish' : doneLast30 ? 'moving' : 'stalled',
+        lastDone,
+        verdict: lastDone === null ? 'waiting' : own.length === 0 ? 'finish' : doneLast30 ? 'moving' : paused.has(project) ? 'paused' : 'stalled',
       };
     })
     .sort((a, b) => a.project.localeCompare(b.project));

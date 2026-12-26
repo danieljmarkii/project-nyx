@@ -3,7 +3,7 @@
 // overridden, or a level of trust nobody granted.
 
 import { type Issue } from './board.ts';
-import { byTitle, decide, decideQueue, expired, hiddenLabels, plantedMisses, queueWrites, secondLook, standing, tallies, unlabelledHarm, usableEvidence, writesFor, type Challenge, type Kind, type MarkedComment, type QueueRead, type Read } from './decide.ts';
+import { byTitle, decide, decideQueue, expired, hiddenLabels, plantedMisses, queueWrites, readLately, readList, secondLook, standing, tallies, unlabelledHarm, usableEvidence, writesFor, type Challenge, type Kind, type MarkedComment, type QueueRead, type Read } from './decide.ts';
 
 const NOW = '2026-12-24T12:00:00.000Z';
 const ago = (days: number) => new Date(Date.parse(NOW) - days * 86_400_000).toISOString();
@@ -192,6 +192,13 @@ describe('trust is granted by the PM and kept by the record', () => {
 });
 
 describe('the fix pack has a clock, and harm has none', () => {
+  it('remembers what a run read for 60 days, and the list is no move', () => {
+    const list = (at: string, ids: string[]): MarkedComment => ({ id: 'CUL-1962', body: readList(ids, '2026-12-24'), at, issue: { state: { name: 'Todo', type: 'unstarted' }, labels: [], milestone: null } });
+    const marks = [list(ago(3), ['CUL-7', 'CUL-80']), list(ago(61), ['CUL-9'])];
+    expect(readLately(marks, NOW)).toEqual(new Set(['CUL-7', 'CUL-80'])); // not the count, the date or the 60
+    expect(marks[0].body).not.toMatch(/CUL-/);
+    expect(tallies(marks, NOW)).toMatchObject({ putBack: [], toRead: [] });
+  });
   it('names what waited over 60 days in the pack, however old the issue is', () => {
     const pack = { labels: ['Fix pack'] };
     const list = [issue({ id: 'CUL-1', ...pack }), issue({ id: 'CUL-2', ...pack }), issue({ id: 'CUL-3', labels: ['Fix pack', 'Live harm'] }), issue({ id: 'CUL-4', ...pack, state: { name: 'In Progress', type: 'started' } }), issue({ id: 'CUL-5', ...pack })];

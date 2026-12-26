@@ -453,6 +453,18 @@ describe('weightBand — dots by date on a stepped band', () => {
     expect(b).toBeCloseTo(1 / 71, 6);
   });
 
+  it('at one instant the entry made last is the last point, whichever order they came in (CUL-3378)', () => {
+    const at = '2026-09-16T10:30:00.000Z';
+    const wrong = { value: 9.7, occurredAt: at, createdAt: '2026-09-16T10:31:00.000Z' };
+    const right = { value: 8.2, occurredAt: '2026-09-16T10:30:00+00:00', createdAt: '2026-09-16T10:32:00+00:00' };
+    const first = r(9.8, '2026-08-01T08:00:00Z');
+    for (const rows of [[first, wrong, right], [right, wrong, first]]) {
+      const m = weightBand(rows);
+      expect(m.last?.value).toBe(8.2);
+      expect(m.delta).toBeCloseTo(-1.6, 9);
+    }
+  });
+
   it('the band centres on the FIRST reading and stops at ±30 %: past it, a reading clips to the edge', () => {
     const m = weightBand([r(4.6, '2026-07-03T08:00:00Z'), r(3.0, '2026-08-03T08:00:00Z')]);
     expect(m.band).toEqual({ ref: 4.6, lo: 4.6 * (1 - 0.3), hi: 4.6 * (1 + 0.3), frac: 0.3 });

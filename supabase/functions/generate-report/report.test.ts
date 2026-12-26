@@ -1973,6 +1973,29 @@ Deno.test('A5 — near-simultaneous duplicate weigh-ins collapse (readingCount n
   assert.equal(snap.weight.latest?.kg, 4.40, 'the genuine later weigh-in is untouched')
 })
 
+// CUL-3378: 9.7 lb and its correction, 8.2 lb, at one instant. The pull is newest entry first,
+// so a stable sort put the older entry last and the collapse kept it: 16% read as 1%.
+Deno.test('CUL-3378 — at one instant the entry made last survives the collapse, on the block and in the lane', () => {
+  const src = { source: 'home_scale' as const }
+  const before: ReportWeightCheckInput[] = [
+    { eventId: 'b1', weightKg: 4.42, occurredAt: '2026-05-20T10:30:00+00:00', createdAt: '2026-05-20T10:31:00+00:00', ...src },
+    { eventId: 'b0', weightKg: 4.45, occurredAt: '2026-05-01T10:30:00+00:00', createdAt: '2026-05-01T10:31:00+00:00', ...src },
+  ]
+  const wrong: ReportWeightCheckInput = { eventId: 'w', weightKg: 4.4, occurredAt: '2026-06-20T10:30:00+00:00', createdAt: '2026-06-20T10:31:00+00:00', ...src }
+  // The second spelling is a millisecond later, which text sorts first.
+  for (const at of ['2026-06-20T10:30:00+00:00', '2026-06-20T10:30:00.001+00:00']) {
+    const right: ReportWeightCheckInput = { eventId: 'r', weightKg: 3.72, occurredAt: at, createdAt: '2026-06-20T10:32:00+00:00', ...src }
+    for (const rows of [[right, wrong, ...before], [wrong, right, ...before]]) {
+      const snap = assembleReport(baseInput({ weightChecks: rows, weightHistory: rows, engineFlags: EN8 }))
+      assert.equal(snap.weight.latest?.kg, 3.72)
+      assert.equal(snap.weight.trend!.readingCount, 3)
+      assert.equal(snap.weight.change!.latest.kg, 3.72)
+      assert.equal(snap.weight.change!.pct, 16)
+      assert.ok(snap.safetyFlags.some((f) => f.kind === 'weight_loss'), 'the loss is flagged')
+    }
+  }
+})
+
 // ── Adversarial re-verify follow-ups (PR 4 round 2) ──────────────────────────────────
 
 Deno.test('A3b — a format=treat item (non-treat foodType) is counted in Appendix B + the antigen tally', () => {

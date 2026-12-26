@@ -26,6 +26,28 @@ export interface WeightReading {
   occurredAt: string
   source: WeightSource
   sourceBasis?: WeightSourceBasis
+  /** ISO instant the entry was made: what settles two readings at one `occurredAt`. */
+  createdAt?: string
+}
+
+function sortKey(iso: string | null | undefined): number {
+  const ms = iso ? Date.parse(iso) : NaN
+  return Number.isFinite(ms) ? ms : -Infinity
+}
+
+/**
+ * Oldest first: when it was taken, then when it was entered, so at one instant the entry made
+ * last is the later reading (CUL-3378: a tie dropped the correction, and a 16% loss read as 1%).
+ * Every weigh-in sort uses this. Instants are parsed, never compared as text (C-40): text puts
+ * `…:00.001+00:00` before `…:00+00:00`.
+ */
+export function compareWeighIns(
+  a: { occurredAt: string; createdAt?: string | null },
+  b: { occurredAt: string; createdAt?: string | null },
+): number {
+  const byTaken: [number, number] = [sortKey(a.occurredAt), sortKey(b.occurredAt)]
+  const [x, y] = byTaken[0] !== byTaken[1] ? byTaken : [sortKey(a.createdAt), sortKey(b.createdAt)]
+  return x < y ? -1 : x > y ? 1 : 0
 }
 
 /**
@@ -414,8 +436,9 @@ function readingsInWindow(input: Pick<WeightStoryInput, 'readings' | 'nowMs'>) {
   return input.readings
     .map((r) => ({ r, ms: Date.parse(r.occurredAt) }))
     .filter(({ r, ms }) => isFiniteKg(r.kg) && Number.isFinite(ms) && ms > windowStart && ms <= nowMs + WEIGHT_RULES.futureSlackMs)
-    // Canonical order, so the answer never depends on the order the read chose: time, then value.
-    .sort((a, b) => a.ms - b.ms || a.r.kg - b.r.kg || a.r.source.localeCompare(b.r.source))
+    // Canonical order, so the answer never depends on the order the read chose: the value and the
+    // source decide only between entries nothing else tells apart.
+    .sort((a, b) => compareWeighIns(a.r, b.r) || a.r.kg - b.r.kg || a.r.source.localeCompare(b.r.source))
 }
 
 export function weightStory(input: WeightStoryInput): WeightStory {

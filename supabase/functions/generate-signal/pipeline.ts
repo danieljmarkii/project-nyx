@@ -571,6 +571,7 @@ export interface WeightCheckRow {
   weight_kg: number | string
   source: string | null
   source_basis: string | null
+  created_at: string
   events: { occurred_at: string } | { occurred_at: string }[] | null
 }
 
@@ -592,6 +593,7 @@ export function mapWeightCheckRows(rows: readonly WeightCheckRow[]): WeightReadi
       ...(typeof r.source_basis === 'string' && WEIGHT_SOURCE_BASES.has(r.source_basis)
         ? { sourceBasis: r.source_basis as NonNullable<WeightReading['sourceBasis']> }
         : {}),
+      createdAt: r.created_at,
     })
   }
   return out

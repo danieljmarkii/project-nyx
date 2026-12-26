@@ -39,9 +39,11 @@ jest.mock('../lib/sync', () => ({
 }));
 
 const mockUpdateEvent = jest.fn();
+// The pet's weigh-ins, for the step off a taken instant (CUL-3378).
+let mockWeighIns: { id: string; occurred_at: string; created_at: string }[] = [];
 jest.mock('../lib/db', () => ({
   getDb: () => ({
-    getAllAsync: jest.fn().mockResolvedValue([]),
+    getAllAsync: jest.fn(async (sql: string) => (/event_type = 'weight_check'/.test(sql) ? mockWeighIns : [])),
     getFirstAsync: jest.fn().mockResolvedValue({ pet_id: 'pet-cat' }),
     runAsync: jest.fn(),
   }),
@@ -104,6 +106,7 @@ let alertSpy: jest.SpyInstance;
 beforeEach(() => {
   jest.clearAllMocks();
   mockStoredKg = 2.71;
+  mockWeighIns = [];
   mockUpdateEvent.mockResolvedValue(undefined);
   mockUpdateWeightCheck.mockImplementation(async (_id: string, kg: number) => {
     mockStoredKg = kg;
@@ -155,6 +158,32 @@ describe('a weigh-in edit that leaves the weight alone (CUL-3371)', () => {
     expect(mockUpdateEvent).toHaveBeenCalledWith('evt-1', expect.objectContaining({ occurred_at: mockMovedTo.toISOString() }));
     expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 2.71]]);
     expect(mockPatchPet).toHaveBeenCalledWith('pet-cat', { weight_kg: 2.71 });
+  });
+
+  it('moved onto an earlier entry\'s instant, it lands a second later, on the row and in Today (CUL-3378)', async () => {
+    mockWeighIns = [
+      { id: 'evt-1', occurred_at: '2026-09-22T07:30:00.000Z', created_at: '2026-09-24T09:00:00.000Z' },
+      { id: 'evt-0', occurred_at: '2026-09-23T07:30:00+00:00', created_at: '2026-09-23T07:31:00+00:00' },
+    ];
+    const { getByText, getAllByText, getByTestId, save } = await open();
+    fireEvent.press(getByTestId('time-when'));
+    await act(async () => { fireEvent.press(getByText('move-the-point')); });
+    await act(async () => { fireEvent.press(getAllByText('Save')[1]); });
+    await save();
+    const stepped = expect.objectContaining({ occurred_at: '2026-09-23T07:30:01.000Z' });
+    expect(mockUpdateEvent).toHaveBeenCalledWith('evt-1', stepped);
+    expect(mockPatchInToday).toHaveBeenCalledWith('evt-1', stepped);
+  });
+
+  it('a note edit on a tied weigh-in moves no time', async () => {
+    mockWeighIns = [
+      { id: 'evt-1', occurred_at: '2026-09-22T07:30:00.000Z', created_at: '2026-09-24T09:00:00.000Z' },
+      { id: 'evt-0', occurred_at: '2026-09-22T07:30:00.000Z', created_at: '2026-09-22T07:31:00.000Z' },
+    ];
+    const { getByLabelText, save } = await open();
+    fireEvent.changeText(getByLabelText('Note'), 'After breakfast');
+    await save();
+    expect(mockUpdateEvent).toHaveBeenCalledWith('evt-1', expect.objectContaining({ occurred_at: '2026-09-22T07:30:00.000Z' }));
   });
 
   it('a moved time keeps a weight that synced in while the screen was open', async () => {

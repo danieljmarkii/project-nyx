@@ -67,7 +67,7 @@ jest.mock('./incidentFloorQueue', () => ({ writeOwingFloorCheck: (_id: string, w
 jest.mock('./trialContaminant', () => ({ forgetFlagsSpentByEvent: jest.fn(async () => {}), forgetFlaggedFoodInTrial: jest.fn() }));
 
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
-import { computeWeightTrend, getWeightHistory } from './weight';
+import { computeWeightTrend, freeWeighInInstantForEdit, getWeightHistory, getWeightReadings } from './weight';
 import { saveWeight } from './weightLog';
 import { useEventStore } from '../store/eventStore';
 import { useMomentStore } from '../store/momentStore';
@@ -160,6 +160,116 @@ describe('the save', () => {
     expect(computeWeightTrend(await getWeightHistory('nyx')).latestLbs).toBe(8.2);
     // Another pet's reading, or an undone one, takes no instant.
     expect((await save(5, NOV_14, { petId: 'mochi' })).occurredAtIso).toBe(NOV_14.toISOString());
+  });
+
+  it('a correction lands last in its minute, whatever was removed or logged on the clock there (CUL-3378)', async () => {
+    const first = await save(4.5, NOV_14);
+    await save(4.4, NOV_14);
+    mockDb.prepare('UPDATE events SET deleted_at = ? WHERE id = ?').run('2026-11-15T00:00:00Z', first.eventId);
+    await save(3.72, NOV_14); // the first instant is free again
+    await settle();
+    expect((await getWeightReadings('nyx'))[0].weightKg).toBe(3.72);
+    expect(profileKg()).toBe(3.72);
+    await save(4.4, new Date(NOV_14.getTime() + 42_000), { occurredAtSource: 'now' });
+    await save(3.7, NOV_14);
+    expect((await getWeightReadings('nyx'))[0].weightKg).toBe(3.7);
+  });
+
+  // CUL-3378: a weigh-in's time edited onto another's.
+  describe('an edit onto an instant already taken', () => {
+    const at = (id: string, iso: string) => mockDb.prepare('UPDATE events SET occurred_at = ? WHERE id = ?').run(iso, id);
+    const made = (id: string, iso: string) => mockDb.prepare('UPDATE events SET created_at = ? WHERE id = ?').run(iso, id);
+    const edit = async (id: string, to: Date) => at(id, (await freeWeighInInstantForEdit(id, to)).toISOString());
+    const latest = async () => ({
+      trend: computeWeightTrend(await getWeightHistory('nyx')).latestLbs,
+      list: (await getWeightReadings('nyx'))[0].weightKg,
+    });
+    let wrong: string;
+    let right: string;
+    beforeEach(async () => {
+      wrong = (await save(4.4, JUN_15)).eventId;
+      right = (await save(3.72, NOV_14)).eventId;
+      made(wrong, '2026-11-14T20:00:00.000Z');
+      made(right, '2026-11-14T20:01:00+00:00');
+    });
+
+    it('the newer entry steps a second past the older one', async () => {
+      at(wrong, DEC_1.toISOString().replace('.000Z', '+00:00')); // as it reads once synced
+      expect((await freeWeighInInstantForEdit(right, DEC_1)).getTime()).toBe(DEC_1.getTime() + 1000);
+      await edit(right, DEC_1);
+      expect(await latest()).toEqual({ trend: 8.2, list: 3.72 });
+    });
+
+    it('the older entry stays on the tie, so its correction is still the latest', async () => {
+      await edit(wrong, NOV_14);
+      expect(readings().map((r) => r.occurred_at)).toEqual([NOV_14.toISOString(), NOV_14.toISOString()]);
+      expect(await latest()).toEqual({ trend: 8.2, list: 3.72 });
+    });
+
+    it('between an older and a newer entry it passes neither', async () => {
+      const middle = (await save(4, DEC_1)).eventId;
+      made(middle, '2026-11-14T20:00:30.000Z');
+      at(wrong, NOV_14.toISOString());
+      at(right, new Date(NOV_14.getTime() + 1000).toISOString());
+      expect(await freeWeighInInstantForEdit(middle, NOV_14)).toEqual(NOV_14);
+      await edit(middle, NOV_14);
+      expect((await getWeightReadings('nyx')).map((r) => r.weightKg)).toEqual([3.72, 4, 4.4]);
+    });
+
+    // Adversarial pass 1: a step that looked only at whole seconds landed the old number after
+    // a correction half a second on, and the report lost its weight loss flag.
+    it('never passes a newer entry between two seconds', async () => {
+      const middle = (await save(4, DEC_1)).eventId;
+      made(middle, '2026-11-14T20:00:30.000Z');
+      at(wrong, NOV_14.toISOString());
+      at(right, new Date(NOV_14.getTime() + 500).toISOString());
+      await edit(middle, NOV_14);
+      expect((await getWeightReadings('nyx')).map((r) => r.weightKg)).toEqual([3.72, 4, 4.4]);
+    });
+
+    it('never steps into the next minute, past a newer entry there', async () => {
+      const middle = (await save(4, DEC_1)).eventId;
+      made(middle, '2026-11-14T20:00:30.000Z');
+      at(wrong, new Date(NOV_14.getTime() + 59_500).toISOString());
+      at(right, new Date(NOV_14.getTime() + 60_000).toISOString());
+      await edit(middle, NOV_14);
+      expect((await getWeightReadings('nyx')).map((r) => r.weightKg)).toEqual([3.72, 4, 4.4]);
+    });
+
+    // A minute an earlier build already left out of order: the oldest number must not end up last.
+    it('is not pulled back behind an older entry to stay before a newer one', async () => {
+      const newest = (await save(3.73, DEC_1)).eventId;
+      made(newest, '2026-11-14T20:02:00.000Z');
+      at(wrong, new Date(NOV_14.getTime() + 30_000).toISOString());
+      at(newest, new Date(NOV_14.getTime() + 10_000).toISOString());
+      await edit(right, new Date(NOV_14.getTime() + 42_000));
+      expect((await getWeightReadings('nyx'))[0].weightKg).toBe(3.72);
+    });
+
+    it('a new entry never steps over a reading in the next minute', async () => {
+      at(wrong, new Date(DEC_1.getTime() + 59_500).toISOString());
+      at(right, new Date(DEC_1.getTime() + 60_000).toISOString());
+      made(wrong, '2026-11-01T00:00:00.000Z');
+      await save(4.41, DEC_1);
+      expect((await getWeightReadings('nyx')).map((r) => r.weightKg)).toEqual([3.72, 4.41, 4.4]);
+    });
+
+    it('the older entry never lands later in the minute than its correction', async () => {
+      await edit(wrong, new Date(NOV_14.getTime() + 42_000));
+      expect(await latest()).toEqual({ trend: 8.2, list: 3.72 });
+      // The next minute is another reading, and stays where it was put.
+      const next = new Date(NOV_14.getTime() + 60_000);
+      expect(await freeWeighInInstantForEdit(wrong, next)).toEqual(next);
+    });
+
+    it('a free instant, its own, another pet\'s and a removed one are not stepped off', async () => {
+      const other = (await save(5, DEC_1, { petId: 'mochi' })).eventId;
+      expect(await freeWeighInInstantForEdit(right, NOV_14)).toEqual(NOV_14);
+      expect(await freeWeighInInstantForEdit(right, DEC_1)).toEqual(DEC_1);
+      expect(await freeWeighInInstantForEdit(other, NOV_14)).toEqual(NOV_14);
+      mockDb.prepare('UPDATE events SET deleted_at = ? WHERE id = ?').run('2026-11-15T00:00:00Z', wrong);
+      expect(await freeWeighInInstantForEdit(right, JUN_15)).toEqual(JUN_15);
+    });
   });
 
   it('is done once it is on the phone, however slow the network is', async () => {
