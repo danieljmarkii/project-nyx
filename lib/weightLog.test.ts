@@ -646,6 +646,21 @@ describe('a typed profile weight', () => {
       await expectProfile(null);
     });
 
+    it('nor when another weigh-in was logged between the correction and the removals', async () => {
+      seedProfile(null);
+      const typo = await save(36.7, NOV_14);
+      await settle();
+      mockOffline = true;
+      await edit(typo.eventId, 3.67, NOV_14);
+      const later = await save(3.5, DEC_1);
+      await reverseLoggedEvent(later.eventId);
+      await reverseLoggedEvent(typo.eventId);
+      await settle();
+      mockOffline = false;
+      await sendOwedProfileWeights();
+      await expectProfile(null);
+    });
+
     it('a weigh-in equal to the number the server still holds replaces an older one still owed', async () => {
       mockOffline = true;
       await save(5, NOV_14);
