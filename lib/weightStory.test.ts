@@ -573,6 +573,15 @@ describe('properties', () => {
     expect(story(rec, { standDowns: ['2026-09-17T00:00:00Z'] }).row).not.toBeNull();
   });
 
+  it('at a stand-down, a replaced reading from another scale never softens the loss after it', () => {
+    const rec = (replaced: WeightReading[]) => [clinic(4.1, '2026-07-01'), ...replaced,
+      { ...minute([0, 4.23, 2])[0], source: 'home_scale' as const }, clinic(3.6, '2026-09-25')];
+    const at = { standDowns: ['2026-09-17T00:00:00Z'] };
+    const other: WeightReading[] = [{ ...minute([30, 4.2, 1])[0], source: 'clinic' }, minute([30, 4.4, 1])[0]];
+    for (const y of other) expect(story(rec([y]), at).row?.tier).toBe(story(rec([]), at).row?.tier);
+    expect(story(rec([]), at).row?.tier).toBe('firm');
+  });
+
   it('weighed twice in a minute is still the level a later loss is measured from', () => {
     const later = [home(4.12, '2026-09-20'), home(4.11, '2026-09-25')];
     expect(story([...minute([0, 4.42, 1], [30, 4.4, 2]), ...later]).row?.high.kg).toBe(4.4);

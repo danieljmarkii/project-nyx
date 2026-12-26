@@ -324,13 +324,15 @@ function boundaryAt(counted: readonly Indexed[], t: number, notBefore: number): 
   // Exact copies collapse first: a pre-filled copy of a spike must not pair with it (§4.3).
   let k = before.length - 2
   while (k >= 0 && isExactCopy(before[k].r, last.r)) k--
-  let prev = k >= 0 ? before[k] : null
-  // A reading `last` replaced may be the nearer of the two. It only ever raises the
-  // level, and from the same kind of scale, so the mixed margin stays out of it.
+  const prev = k >= 0 ? before[k] : null
+  let anchor = prev !== null && prev.r.kg < last.r.kg ? prev : last
+  // A reading `last` replaced may be the nearer of the two. It only ever raises the level, and
+  // only to one from the same kind of scale, so the mixed margin never joins with it.
   for (const y of last.replaced) {
-    if (prev !== null && y.r.source === prev.r.source && y.ms <= t && y.r.kg > prev.r.kg && !isExactCopy(y.r, last.r)) prev = y
+    const level = y.r.kg < last.r.kg ? y : last
+    if (y.ms <= t && !isExactCopy(y.r, last.r) && level.r.kg > anchor.r.kg && level.r.source === anchor.r.source) anchor = level
   }
-  return { floor: t, anchor: prev !== null && prev.r.kg < last.r.kg ? prev : last }
+  return { floor: t, anchor }
 }
 
 function anchorBoundary(input: WeightStoryInput, counted: readonly Indexed[]): Boundary {
@@ -384,8 +386,7 @@ function planEndMs(plan: WeightPlan, startMs: number): number {
  *     level, unless they are an exact copy (§4.3);
  *   • a home reading right after a clinic reading confirms the higher of the two as a low
  *     level (the conservative reading of "the higher of the latest two");
- *   • `withReplaced`: a home reading and one it replaced under a minute away pair as two readings
- *     do, since the animal may have been weighed twice (CUL-3380). A mistyped weight pairs too, and
+ *   • `withReplaced`: a home reading and any it replaced pair as two readings do, since the animal may have been weighed twice (CUL-3380). A mistyped weight pairs too, and
  *     can stand where a real level would, so the caller decides both ways and keeps the louder.
  */
 function levels(set: readonly Indexed[], withReplaced: boolean): { highs: Level[]; lows: Level[] } {
