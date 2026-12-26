@@ -787,7 +787,7 @@ async function fetchContext(
     fetchAll<WeightRowDb>('weight_checks', (r) => r.event_id, (from, to) =>
       client
       .from('weight_checks')
-      .select('event_id, weight_kg, events!inner(occurred_at, deleted_at)', { count: 'exact' })
+      .select('event_id, weight_kg, created_at, events!inner(occurred_at, deleted_at)', { count: 'exact' })
       .eq('pet_id', petId)
       .is('events.deleted_at', null)
       .order('created_at', { ascending: false })
@@ -895,11 +895,11 @@ async function fetchContext(
   const meals: AskMealRow[] = mapAskMealRows(mealsPull.rows)
 
   // ── weights ──
-  type WeightRowDb = { event_id: string; weight_kg: number; events: { occurred_at: string } | { occurred_at: string }[] | null }
+  type WeightRowDb = { event_id: string; weight_kg: number; created_at: string; events: { occurred_at: string } | { occurred_at: string }[] | null }
   const weights: AskWeightRow[] = weightsPull.rows
     .map((r): AskWeightRow | null => {
       const ev = first(r.events)
-      return ev ? { weightKg: Number(r.weight_kg), occurredAt: ev.occurred_at, deletedAt: null } : null
+      return ev ? { weightKg: Number(r.weight_kg), occurredAt: ev.occurred_at, createdAt: r.created_at, deletedAt: null } : null
     })
     .filter((w): w is AskWeightRow => w !== null)
 

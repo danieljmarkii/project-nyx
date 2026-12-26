@@ -260,7 +260,7 @@ describe('getLatestWeightKg', () => {
   it('orders by occurred_at and filters soft-deleted parents', async () => {
     await getLatestWeightKg('pet-1');
     const sql = mockGetFirstAsync.mock.calls[0][0] as string;
-    expect(sql).toMatch(/ORDER BY e\.occurred_at DESC/);
+    expect(sql).toMatch(/ORDER BY julianday\(e\.occurred_at\) DESC, julianday\(e\.created_at\) DESC/);
     expect(sql).toMatch(/e\.deleted_at IS NULL/);
   });
 });
@@ -369,7 +369,7 @@ describe('getWeightHistory', () => {
     const [sql, args] = mockGetAllAsync.mock.calls[0];
     expect(sql).toMatch(/JOIN events e ON e\.id = wc\.event_id/);
     expect(sql).toMatch(/e\.deleted_at IS NULL/);
-    expect(sql).toMatch(/ORDER BY e\.occurred_at DESC/);
+    expect(sql).toMatch(/ORDER BY julianday\(e\.occurred_at\) DESC, julianday\(e\.created_at\) DESC/);
     expect(sql).toMatch(/LIMIT \?/);
     expect(args).toEqual(['pet-1', 12]);
   });
@@ -411,7 +411,7 @@ describe('getWeightReadings (CUL-223 — the history screen\'s read)', () => {
     const [sql, args] = mockGetAllAsync.mock.calls[0];
     expect(sql).toMatch(/JOIN events e ON e\.id = wc\.event_id/);
     expect(sql).toMatch(/e\.deleted_at IS NULL/);
-    expect(sql).toMatch(/ORDER BY e\.occurred_at DESC/);
+    expect(sql).toMatch(/ORDER BY julianday\(e\.occurred_at\) DESC, julianday\(e\.created_at\) DESC/);
     expect(sql).not.toMatch(/LIMIT/);
     expect(args).toEqual(['pet-1']);
   });
@@ -487,6 +487,16 @@ describe('computeWeightTrend — the window is not the record (CUL-223)', () => 
 });
 
 describe('computeWeightTrend (descriptive, never a verdict)', () => {
+  it('at one instant, and at one second, the later entry is the latest (CUL-3378)', () => {
+    const first = { weightKg: 4.4, occurredAt: '2026-06-10T10:30:00.000Z', createdAt: '2026-06-10T10:31:00.000Z' };
+    const fix = { weightKg: 3.72, occurredAt: '2026-06-10T10:30:00+00:00', createdAt: '2026-06-10T10:32:00+00:00' };
+    expect(computeWeightTrend([first, fix]).latestLbs).toBe(8.2);
+    expect(computeWeightTrend([fix, first]).latestLbs).toBe(8.2);
+    const milli = { ...fix, occurredAt: '2026-06-10T10:30:00.001+00:00' };
+    const synced = { ...first, occurredAt: '2026-06-10T10:30:00+00:00' };
+    expect(computeWeightTrend([milli, synced]).latestLbs).toBe(8.2);
+  });
+
   const r = (weightKg: number, occurredAt: string) => ({ weightKg, occurredAt });
 
   it('returns the empty shape for no readings', () => {

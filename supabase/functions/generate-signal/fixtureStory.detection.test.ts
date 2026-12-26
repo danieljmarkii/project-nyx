@@ -138,6 +138,7 @@ function weightFactsFor(pet: FixturePet, nowMs: number, flags: EngineFlags): Wei
       weight_kg: e.weight!.weightKg,
       source: 'home_scale',
       source_basis: 'legacy',
+      created_at: materializeInstantIso(e.time, nowMs),
       events: { occurred_at: materializeInstantIso(e.time, nowMs) },
     }))
     .filter((r) => Date.parse((r.events as { occurred_at: string }).occurred_at) >= since)

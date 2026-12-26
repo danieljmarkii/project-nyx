@@ -230,6 +230,17 @@ Deno.test('CUL-2026 mapWeightRows: carries the source the weight lane counts by,
   ])
 })
 
+Deno.test('CUL-3378 mapWeightRows: carries when the entry was made, and the pull asks for it', () => {
+  const ev = { occurred_at: '2026-06-01T12:00:00Z', deleted_at: null }
+  const rows = mapWeightRows([
+    { event_id: 'a', weight_kg: '4.1', created_at: '2026-06-01T12:05:00Z', events: ev },
+    { event_id: 'b', weight_kg: '4.1', events: ev },
+  ])
+  assert.deepEqual(rows.map((r) => r.createdAt), ['2026-06-01T12:05:00Z', undefined])
+  const src = Deno.readTextFileSync(new URL('./index.ts', import.meta.url))
+  assert.match(src, /\.from\('weight_checks'\)\s*\.select\('[^']*\bcreated_at\b[^']*events\(/)
+})
+
 // ── mapDoseRows ─────────────────────────────────────────────────────────────
 
 Deno.test('mapDoseRows: timing from parent, soft-deleted dropped, paired link carried', () => {
