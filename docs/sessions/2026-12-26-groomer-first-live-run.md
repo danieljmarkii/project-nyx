@@ -35,4 +35,4 @@ How sure are we that this is worth doing, and will Claude take the steps itself.
 
 ## Next
 
-The PM's answer on the list. The Sunday run is scheduled once the two fixes are on main. The recommendation changed: skip the other four sittings, let the weekly run work through the rest, and put the effort into 1.2.0.
+The PM's answer on the list, and the PM's `merge` on this PR: it edits the merge gate's own files, so it is a held self merge. The Sunday run is scheduled (18:41 Chicago) and stops itself, changing nothing, if these fixes or the repository are missing. The recommendation changed: skip the other four sittings, let the weekly run work through the rest, and put the effort into 1.2.0.
