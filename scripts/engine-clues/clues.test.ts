@@ -9,7 +9,7 @@ import { atLeast, atLeastOf, jumped, newStake, play, slideShare, worth } from '.
 import { DAY, HOUR, knownAt, MIN, type ClueRecord } from './clueRecord'
 import { CLUE_CONFIG, readClues, type Clue } from './clues'
 import { FIRST_ABOVE, SHELF_CAP, SHELF_NOTE, shelfFor, STALE_DAYS, withClues, type ShelfMemory } from './clueTier'
-import { signFor } from './clueFromDump'
+import { shortName, signFor } from './clueFromDump'
 import { CAREFUL, dayEnd, makePet, PETS, type MadeUpPet } from './madeUpPets'
 import { CALL_DAYS, vetList, VET_LINES } from './tellTheVet'
 import { asksForTheVet } from './todaysEngine'
@@ -221,6 +221,24 @@ describe('nobody reads the shelf and does less than the warning asks', () => {
       expect(c?.title).toMatch(/^More vomiting (than usual since|on) Itch pill/)
       expect(c?.settle).toMatch(/Tell your vet about this now/)
     }
+  })
+  test('a named food says whether it is dry, wet or a treat', () => {
+    expect(shortName('Acme', 'Hydrolysed adult 2 kg', 'Duck', 'dry')).toBe('Acme duck dry food')
+    expect(shortName('Acme', 'Duck pate', 'Duck', 'wet')).toBe('Acme duck wet food')
+    expect(shortName(null, 'Duck jerky', null, 'treat')).toBe('Duck jerky')
+    expect(shortName('Acme', 'Mixed', 'Duck')).toBe('Acme duck')
+  })
+  test('an owner who knows the "Found it" button gets the clue with the question in it, and one who does not gets only the question', () => {
+    const base = makePet(pet('finds-it-at-mealtimes'), 3)
+    const at = dayEnd(90)
+    const asked = readClues(knownAt(base, at)).find((c) => c.kind === 'right_after')
+    expect(asked?.points.way).toBe('seen_or_found')
+    const others = [5, 25, 45].map((d, i) => ({ id: `f${i}`, type: 'vomit', at: dayEnd(d) - 20 * HOUR, typed: dayEnd(d) - 12 * HOUR, timed: false }))
+    const knows = { ...base, signs: [...base.signs, ...others].sort((a, b) => a.at - b.at) }
+    const told = [60, 70, 80, 90].flatMap((d) => readClues(knownAt(knows, dayEnd(d))).filter((c) => c.kind === 'right_after'))
+    expect(told.length).toBeGreaterThan(0)
+    for (const c of told) expect(c.points.way).toBe('comes_first')
+    expect(told.some((c) => /change them to "Found it" and they stop counting/.test(c.settle))).toBe(true)
   })
   test('a food the clue no longer names is taken down out loud, and going from a kind of food to one food is not', () => {
     const k = knownAt(rec1, dayEnd(150))

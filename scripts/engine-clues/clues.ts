@@ -59,6 +59,10 @@ export const CLUE_CONFIG = {
   /** A vomit logged within ten minutes of the meal (the engine's own "typed in as it happened" lag) may have
    *  been found when she came to feed, so it can raise the question but can't answer it. */
   sameVisitMinutes: 10,
+  /** Three marked "Found it" and an owner knows the button is there. Fewer, and the clue asks before it claims. */
+  knowsFound: 3,
+  /** That question goes with the clue for two weeks after the last one, and is not asked again until the next. */
+  askDays: 14,
   /** How far back "how often does she get this food" looks: four weeks is long enough for a share and
    *  short enough to follow a change of diet. */
   shareDays: 28,
@@ -313,15 +317,20 @@ export function rightAfter(k: Known, held: ReadonlySet<string> = new Set()): Clu
   const { name } = k.rec.pet
   const { her, she } = pron(k)
   const lead = `${soon.length} of the ${timed} vomits we could time came within half an hour of eating. By the clock alone it would be about ${Math.max(1, Math.round(byClock))}.`
-  const facts = { soon: soon.length, timed, clock: round(byClock), stake: round(worth(time)), sameVisit, away: round(worth(away)) }
+  const facts = { soon: soon.length, timed, clock: round(byClock), stake: round(worth(time)), sameVisit, found: k.bouts('vomit').filter((v) => !v.timed).length, away: round(worth(away)) }
 
-  // Seen, or found? Logged on the same visit as the meal, the two look the same here, so the clue asks.
+  // Seen, or found? Logged on the same visit as the meal, the two look the same here. An owner who has hardly ever
+  // marked one as "found" may not know the difference matters, so the clue asks and claims nothing. One who has
+  // knows it does: she gets the clue, and the question with it while the last one is fresh.
   // Not once the food is settled: finding a mess at mealtimes happens after any food alike.
   const byFood = 0.5 * mean(forms) + 0.5 * mean(foods)
-  if (sameVisit > soon.length / 2 && worth(away) < C.showAt && byFood < C.firmAt) return [{
+  const unsure = sameVisit > soon.length / 2 && worth(away) < C.showAt && byFood < C.firmAt
+  const them_ = them(k)
+  const check = unsure && k.now - last.at <= C.askDays * DAY ? `${sameVisit === soon.length ? 'All' : sameVisit} of these were logged within ten minutes of the meal. If you found any of those when you came to feed ${them_}, change them to "Found it" and they stop counting.` : null
+  if (unsure && facts.found < C.knowsFound) return [{
     key, kind: 'right_after', title: 'Did you see these come up, or find them?', strength: 'early', trail: [],
     says: `${lead} But ${sameVisit === soon.length ? 'all of them' : `${sameVisit} of those`} were logged within ten minutes of the meal.`,
-    maybe: `You may have found them when you came to feed ${her === 'his' ? 'him' : her === 'their' ? 'them' : 'her'}. Then they say nothing about the food.`,
+    maybe: `You may have found them when you came to feed ${them_}. Then they say nothing about the food.`,
     settle: `Open those entries and change any you did not see happen to "Found it". Next time, tap "Saw it" only if you watched it come up.`,
     points: { sign: 'vomit', at: 'any', way: 'seen_or_found' }, facts,
   }]
@@ -371,7 +380,7 @@ export function rightAfter(k: Known, held: ReadonlySet<string> = new Set()): Clu
       key, kind: 'right_after', title: 'Sick soon after eating', strength: 'early', trail,
       says: `${lead} ${tally}`,
       maybe: `Eating too fast can do this. So can trouble in the food pipe, where food slides back up with no heaving.${alsoPill}`,
-      settle: 'Film the next one, or note whether there was heaving and whether the food looked chewed. That tells your vet which of the two it is.',
+      settle: check ? `${check} If you saw them all, film the next one: heaving or none tells your vet a lot.` : 'Film the next one, or note whether there was heaving and whether the food looked chewed. That tells your vet which of the two it is.',
       points: { sign: 'vomit', at: 'any', way: 'comes_first' }, facts: { ...facts, loggedAfter: after },
     }]
   }
@@ -387,14 +396,19 @@ export function rightAfter(k: Known, held: ReadonlySet<string> = new Set()): Clu
   const weeks = weeksOn > 0 && mineNow.length >= 3 ? Math.max(C.testWeeks[0], Math.ceil(C.testExpects / (mineNow.length / weeksOn))) : Infinity
   const likely = settled || atLeastOf(count, on, share) <= C.testAt
   const test = weeks <= C.testWeeks[1] && !withPill && likely ? `To find out, ask your vet about ${weeks} weeks without ${bet.name}, and what to feed instead. Change nothing else. If it is not the food, about ${C.testExpects} more would come. None points at the food. One is no answer. More points elsewhere. If they stop, ask about trying it again to be sure. If ${she} ${she === 'they' ? 'eat' : 'eats'} less, call your vet that day.` : undefined
-  const what = on < soon.length ? `${bet.name} was on the menu for ${on} of those, and ${count === on ? `all ${count}` : count} came after it` : `${count === on ? `all ${count}` : `${count} of those ${on}`} came after ${bet.name}`
+  // A brand's dry food that is nearly all the dry food she gets can't be told apart from dry food of any kind.
+  const kin = exact ? (['dry', 'wet', 'treat'] as Form[]).find((f) => eaten.length > 0 && eaten.every((s) => s.forms.has(f))) : undefined
+  const alike = kin ? k.sittings.filter((s) => s.forms.has(kin) && k.now - s.start <= C.longDays * DAY).length : 0
+  const only = kin && eaten.length >= C.nearlyAlways * alike ? ` It is nearly all the ${FORM_WORD[kin]} ${she} ${she === 'they' ? 'get' : 'gets'}, so it could be any ${FORM_WORD[kin]}.` : ''
+  const what = on < soon.length ? `${bet.name} ${/[^s]s$/.test(bet.name) ? 'were' : 'was'} on the menu for ${on} of those, and ${count === on ? `all ${count}` : count} came after it` : `${count === on ? `all ${count}` : `${count} of those ${on}`} came after ${bet.name}`
   return [{
     key, kind: 'right_after', title: likely ? `Sick soon after ${bet.name}` : `Sick soon after eating, mostly ${bet.name} so far`, strength: settled ? 'firm' : 'early', trail: settled ? bet.trail : trail,
     says: `${lead} ${cap(what)}.`,
     maybe: settled
-      ? (bet.hourTied >= 0.8 * bet.hits ? `At that hour it is nearly always ${bet.name}, so it could be the hour and not the food.` : `It could be how fast ${name} eats it, or one thing in it, and not ${bet.name} as such.`) + alsoPill
-      : `${share >= 0.3 ? `${cap(inTen(share))} of ${her} meals ${exact ? 'include it' : `are ${bet.name}`} anyway, so it could be eating fast and not the food.` : `It could be how fast ${name} eats it, or the hour it is given.`}${alsoPill}`,
-    settle: settled ? `It is ${bet.name} more than its share of ${her} meals, and it has kept coming true. Show this to your vet.` : `Log each meal as you put it down, before anything happens. ${cap(n(more, 'more time'))} like this would show it is the food. ${after > 0 ? `${after} so far had the food logged afterwards, which can't show that. ` : ''}If they start to follow other food, we will say so.`,
+      ? (bet.hourTied >= 0.8 * bet.hits ? `At that hour it is nearly always ${bet.name}, so it could be the hour and not the food.` : `It could be how fast ${name} eats it, or one thing in it, and not ${bet.name} as such.`) + only + alsoPill
+      : `${share >= 0.3 ? `${cap(inTen(share))} of ${her} meals ${exact ? 'include it' : `are ${bet.name}`} anyway, so it could be eating fast and not the food.` : `It could be how fast ${name} eats it, or the hour it is given.`}${only}${alsoPill}`,
+    settle: settled ? `It is ${bet.name} more than its share of ${her} meals, and it has kept coming true. Show this to your vet.` : check ? `${check} If you saw them all, ${n(more, 'more time')} like this would show it is the food.`
+      : `Log each meal as you put it down, before anything happens. ${cap(n(more, 'more time'))} like this would show it is the food. ${after > 0 ? `${after} so far had the food logged afterwards, which can't show that. ` : ''}If they start to follow other food, we will say so.`,
     ...(test ? { test } : {}),
     points: { sign: 'vomit', at: exact ? `food:${bet.key}` : `form:${bet.key}`, way: 'comes_first' },
     facts: { ...facts, count, on, hits: bet.hits, plays: bet.plays, share: round(share), contrast: round(contrast), loggedAfter: after, toFirm: more, hourTied: bet.hourTied, testWeeks: weeks === Infinity ? -1 : weeks },

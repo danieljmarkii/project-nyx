@@ -69,7 +69,9 @@ function changedItsMind(was: string, now: string): boolean {
 }
 
 export function shelfFor(k: Known, memory: ShelfMemory, above: Above): Shelf {
-  const found = readClues(k, new Set(Object.keys(memory)))
+  // Only a clue she has been shown is held on to as it fades. One found on a call night and not shown has to pass
+  // the bar again on the first night that shows clues.
+  const found = readClues(k, new Set(Object.entries(memory).filter(([, m]) => m.first !== null).map(([key]) => key)))
   const next: ShelfMemory = {}
   const clues = found.map((c): ShelfClue => {
     const was = memory[c.key]

@@ -21,10 +21,12 @@ export function formOf(format: string | null, type: string | null): Form {
 
 /** A name short enough to read on a card: the maker and the meat ("Instinct rabbit"), else the product cut
  *  at a word. */
-export function shortName(brand: string | null, product: string | null, protein: string | null): string {
-  if (brand && protein) return `${brand} ${protein.toLowerCase()}`
+export function shortName(brand: string | null, product: string | null, protein: string | null, form: Form = 'other'): string {
   const full = `${brand ?? ''} ${product ?? ''}`.trim()
-  return full.length <= 32 ? full : `${full.slice(0, 32).replace(/\s+\S*$/, '')}`
+  const name = brand && protein ? `${brand} ${protein.toLowerCase()}` : full.length <= 32 ? full : `${full.slice(0, 32).replace(/\s+\S*$/, '')}`
+  // One brand sells the same meat dry, wet and as a treat, so the name says which.
+  const kind = form === 'dry' ? 'dry food' : form === 'wet' ? 'wet food' : form === 'treat' ? 'treats' : ''
+  return !kind || /\b(dry|kibble|biscuits?|wet|pate|canned|treats?|jerky)\b/i.test(name) ? name : `${name} ${kind}`
 }
 
 /** The owner's "what is it for", as a sign the app logs. Anything else ("ear infection") is null. */
@@ -77,10 +79,11 @@ export function clueRecordAtT(d: Dump, T: number): ClueRecord {
       const parts = m.food_item_id != null ? [String(m.food_item_id)] : partsOf.get(String(m.event_id)) ?? ['unnamed']
       return parts.map((id) => {
         const f = d.foods.get(id)
+        const form = formOf(f ? str(f.format) : null, f ? str(f.food_type) : null)
         return {
           id: `${String(m.event_id)}:${id}`, at: ms(m.occurred_at), typed: ms(m.created_at), food: id,
-          label: f ? shortName(str(f.brand), str(f.product_name), str(f.primary_protein)) : 'a food with no name',
-          form: formOf(f ? str(f.format) : null, f ? str(f.food_type) : null),
+          label: f ? shortName(str(f.brand), str(f.product_name), str(f.primary_protein), form) : 'a food with no name',
+          form,
           proteins: f && Array.isArray(f.proteins) ? (f.proteins as string[]) : [],
           rating: str(m.intake_rating) as Rating | null,
         }
