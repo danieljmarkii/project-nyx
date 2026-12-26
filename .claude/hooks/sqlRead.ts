@@ -241,7 +241,7 @@ const READ_FUNCTIONS = new Set([
   'json_each_text', 'jsonb_each', 'jsonb_each_text', 'json_array_elements',
   'json_array_elements_text', 'jsonb_array_elements', 'jsonb_array_elements_text',
   'json_object_keys', 'jsonb_object_keys', 'jsonb_strip_nulls', 'jsonb_pretty',
-  'jsonb_path_query', 'jsonb_path_exists', 'jsonb_to_record', 'jsonb_to_recordset',
+  'jsonb_path_query', 'jsonb_path_query_array', 'jsonb_path_query_first', 'jsonb_path_exists', 'jsonb_to_record', 'jsonb_to_recordset',
   // arrays and sets
   'array_length', 'cardinality', 'unnest', 'array_position', 'array_positions',
   'array_remove', 'array_append', 'array_prepend', 'array_cat', 'array_dims', 'array_upper',

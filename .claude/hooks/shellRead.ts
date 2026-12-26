@@ -1,10 +1,7 @@
-// Proves a shell command only READS, or says why it cannot (CUL-1963). The gate asks on
-// any command that names .claude and is not one plain read, so agents searching the
-// repo's own rules (`git grep -n x origin/main -- .claude/ | head`, `find .claude -name
-// '*.md'`) raised a dialog each time: 56 of 82 dialogs in four sessions, every one a
-// read. Like sqlRead.ts, the question is never "does this write?" but "can I show this
-// only reads?", answered by an allowlist, and anything this module cannot prove is NOT
-// a read, so the gate still asks a person.
+// Proves a shell command only READS, or says why it cannot (CUL-1963). The gate refuses a
+// command that names its own files unless this module proves it a read (CUL-3388). Like
+// sqlRead.ts, the question is never "does this write?" but "can I show this only reads?",
+// answered by an allowlist, and anything this module cannot prove is NOT a read.
 //
 // What a proven read is: every command in the chain (`|`, `&&`, `||`, `;`, newline) is
 // a reader below whose arguments hold no flag that writes or runs a program; nothing
@@ -12,8 +9,8 @@
 // own chain is a proven read, standing as a whole word, and never feeding a reader a
 // glob could turn into a writer (CUL-3015); no subshell,
 // group, brace, here-document or background job; and output goes nowhere but the pipe,
-// /dev/null or another stream. A glob reaches a command only where no flag of it writes
-// (a file named `-delete` would expand into find's arguments).
+// /dev/null or another stream. A glob reaches a reader with a flag that writes only when it
+// starts with literal text (a file named `-delete` would expand into find's arguments).
 //
 // Blind spots, stated so they do not read as coverage: a reader trusts the binary its
 // name resolves to on PATH, and git trusts the repository's own config (a diff driver
@@ -217,7 +214,9 @@ const checkSed: Check = (args) => {
   return null;
 };
 
-const GIT_READS = new Set(['grep', 'ls-tree', 'ls-files', 'log', 'show', 'diff', 'status', 'blame', 'rev-parse', 'merge-base', 'rev-list']);
+// `add` and `commit` are here because they write git's own store and never the working tree
+// (CUL-3388): refusing them would leave an edit of the gate the PM approved uncommittable.
+const GIT_READS = new Set(['grep', 'ls-tree', 'ls-files', 'log', 'show', 'diff', 'status', 'blame', 'rev-parse', 'merge-base', 'rev-list', 'add', 'commit']);
 // `git grep -O<pager>` opens the matches in a program (its long forms are above).
 const GIT_RUNS = /^-[^-]*O/;
 
@@ -238,8 +237,11 @@ const READERS = new Map<string, Check>([
   ['find', checkFind], ['sort', checkSort], ['uniq', checkUniq], ['sed', checkSed], ['git', checkGit],
 ]);
 
-// Readers where a glob could expand into a flag that writes or runs.
+// Readers where a glob could expand into a flag that writes or runs. One that starts with
+// literal text (`.claude/hooks/*.ts`) only becomes names that start the same way, so it
+// passes, except to uniq, whose second operand is a file it writes.
 const GLOB_SENSITIVE = new Set(['find', 'sort', 'uniq', 'sed', 'git']);
+const startsLiteral = (w: Word): boolean => /^[\w./]/.test(w.v);
 
 export function classifyShell(cmd: string): ShellRead {
   const lexed = lex(cmd);
@@ -255,7 +257,7 @@ export function classifyShell(cmd: string): ShellRead {
     const check = READERS.get(head.v);
     if (!check || head.glob) return { read: false, why: `${head.v} is not a reader this gate knows` };
     if (args.some((a) => writesOrRuns(a.v))) return { read: false, why: `${head.v} with a flag that writes or runs` };
-    if (GLOB_SENSITIVE.has(head.v) && args.some((a) => a.glob)) return { read: false, why: `an unquoted glob reaching ${head.v}` };
+    if (GLOB_SENSITIVE.has(head.v) && args.some((a) => a.glob && (head.v === 'uniq' || !startsLiteral(a)))) return { read: false, why: `an unquoted glob reaching ${head.v}` };
     const why = check(args);
     if (why !== null) return { read: false, why };
   }
@@ -268,17 +270,19 @@ export function classifyShell(cmd: string): ShellRead {
 // any command is. Pipes, subshells, `$(…)` and backticks stay inside their link, since
 // data flows through them. Here-document bodies travel with the link that reads them.
 // Anything this splitter cannot read whole (an unterminated quote, here-document or
-// parenthesis) is an error, and the gate then asks.
+// parenthesis) is an error, and the gate then refuses.
 
 export type HereDoc = { delim: string; quoted: boolean; body: string };
 export type Link = { text: string; docs: HereDoc[] };
-export type Chain = { links: Link[]; expands: boolean } | { error: string };
+export type Chain = { links: Link[] } | { error: string };
 
-// What follows a `$` that makes bash expand it.
-const EXPANDS = /[({A-Za-z_0-9@*#?$!-]/;
 // The delimiter must be one whole word: all quoted, or a plain bare word. Anything else
 // (`'A'B`, `\$'EOF'`) has a delimiter bash reads differently, and is an error.
 const HEREDOC = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n$`\\]*)"|([A-Za-z0-9_.-]+))(?=[\s;&|<>()]|$)/;
+
+const COMMENT_AFTER = /[\s;&|<>()]/;
+// A here-document that could pass (writesDocToFile) has a quoted delimiter, so the quote covers it.
+const CARRIES_ON = /['"`]|\\$/;
 
 export function splitChain(cmd: string): Chain {
   const links: Link[] = [];
@@ -286,7 +290,7 @@ export function splitChain(cmd: string): Chain {
   let docs: HereDoc[] = [];
   let pending: { delim: string; quoted: boolean; strip: boolean }[] = [];
   let depth = 0;
-  let expands = false;
+  let clearTo = 0;
   const flush = (): void => {
     if (text.trim() !== '' || docs.length > 0) links.push({ text, docs });
     text = '';
@@ -305,7 +309,6 @@ export function splitChain(cmd: string): Chain {
       let j = i + 1;
       for (; j < n && cmd[j] !== '"'; j++) {
         if (cmd[j] === '\\') j++;
-        else if (cmd[j] === '`' || (cmd[j] === '$' && EXPANDS.test(cmd[j + 1] ?? ''))) expands = true;
       }
       if (j >= n) return { error: 'an unterminated quote' };
       text += cmd.slice(i, j + 1);
@@ -314,7 +317,6 @@ export function splitChain(cmd: string): Chain {
       text += cmd.slice(i, i + 2);
       i += 2;
     } else if (c === '`') {
-      expands = true;
       let j = i + 1;
       for (; j < n && cmd[j] !== '`'; j++) if (cmd[j] === '\\') j++;
       if (j >= n) return { error: 'an unterminated backtick' };
@@ -323,11 +325,17 @@ export function splitChain(cmd: string): Chain {
     } else if (c === '$') {
       // `$'…'` has its own escapes (`\'` is a quote), so this splitter cannot track it.
       if (cmd[i + 1] === "'") return { error: "ANSI-C quoting ($'…')" };
-      if (EXPANDS.test(cmd[i + 1] ?? '')) expands = true;
       text += c;
       i++;
-      // No comment handling: a `#` stays in its link, so its text is read like any other.
-      // Telling bash's comments apart (`x\ #`, `a\<newline>#`) cost a pass of the review.
+    } else if (c === '#' && i >= clearTo && (i === 0 || COMMENT_AFTER.test(cmd[i - 1]))) {
+      // Perhaps a comment, which bash ends at the line break. Telling one apart (`x\ #`,
+      // `a\<newline>#`) cost a pass of the review, so its text is read like any other, unless
+      // it opens something that would carry on past that break and hide the next line.
+      const end = cmd.indexOf('\n', i);
+      clearTo = end < 0 ? n : end;
+      if (CARRIES_ON.test(cmd.slice(i, clearTo))) return { error: 'a comment that may hide the next line' };
+      text += c;
+      i++;
     } else if (c === '<' && cmd[i + 1] === '<' && cmd[i + 2] !== '<') {
       const m = HEREDOC.exec(cmd.slice(i));
       if (!m) return { error: 'a here-document this gate cannot read' };
@@ -352,12 +360,14 @@ export function splitChain(cmd: string): Chain {
           lines.push(line);
         }
         const body = lines.join('\n');
-        if (!p.quoted && /`|\$[({A-Za-z_0-9@*#?$!-]/.test(body)) expands = true;
         docs.push({ delim: p.delim, quoted: p.quoted, body });
       }
       pending = [];
-      if (depth === 0) flush();
-      else text += '\n';
+      // A pipe that ends a line goes on to the next, so the link does too. The line break
+      // stays in the text: after an escaped `\|` it still ends a command.
+      if (depth > 0) text += '\n';
+      else if (/(?:^|[^|])\|\s*$/.test(text.slice(-80))) text = `${text.trimEnd()}\n`;
+      else flush();
     } else if (c === '(') {
       depth++;
       text += c;
@@ -380,5 +390,5 @@ export function splitChain(cmd: string): Chain {
   if (pending.length > 0) return { error: 'an unterminated here-document' };
   if (depth !== 0) return { error: 'an unbalanced parenthesis' };
   flush();
-  return { links, expands };
+  return { links };
 }
