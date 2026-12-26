@@ -9,16 +9,14 @@
 // nothing is compared with days the log does not reach. A wrong count in front of a vet is worse than none.
 // None of these lines says a pet is well, and none is a reason not to call.
 
-import { clockOf, CLUE_CONFIG, dateOf, half, listOf, n, onDay, runsOf, signWord, unitSlip, weightsKept, type Clue } from './clues.ts'
-import { DAY, HOUR, LOOKBACK_DAYS, type ClueWeight, type Known } from './clueRecord.ts'
+import { clockOf, CLUE_CONFIG, dateOf, half, LINE_MAX, listOf, n, onDay, runsOf, signWord, unitSlip, weightsKept, type Clue } from './clues.ts'
+import { DAY, HOUR, isMeal, LOOKBACK_DAYS, type ClueWeight, type Known } from './clueRecord.ts'
 import { ALL_SIGNS, maskingSpansFor, spansTouching, type MaskSign } from '../../lib/maskingSpans.ts'
 import { WEIGHT_RULES } from '../../lib/weightStory.ts'
 
 export interface VetList { title: string; /** Said over the list on a night that asks for a call. */ first: string | null; lines: string[]; ask: string }
 
 export const VET_LINES = 6
-/** The longest a line may be: what the live Signal allows one card (phrasing.ts). */
-export const LINE_MAX = 320
 const KG_LB = 2.20462
 /** The two weeks the live "not eating" warning reads. */
 const EATING_DAYS = CLUE_CONFIG.eatingWarningDays
@@ -177,7 +175,7 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
   // When she has been sick and has not eaten since, that is the line, and what came before it is counted apart.
   const since = clues.find((c) => c.points.way === 'not_since')
   const sickAt = since ? Number(since.facts.sickAt) : Infinity
-  const meals = k.feeds.filter((f) => f.form !== 'treat' && k.today - k.day(f.at) < EATING_DAYS && f.at <= sickAt)
+  const meals = k.feeds.filter((f) => isMeal(f) && k.today - k.day(f.at) < EATING_DAYS && f.at <= sickAt)
   const rated = meals.filter((f) => f.rating !== null)
   let eating: string | null = null
   const no = rated.filter((f) => f.rating === 'refused').length
@@ -248,9 +246,13 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
   for (const med of leads) {
     const too = worse.filter((c) => c !== med && c.points.sign === med.points.sign).map((c) => drugs.get(c.points.at.slice(5)) ?? 'another medicine')
     const also = too.length === 0 ? '' : ` The same goes for ${listOf(too)}.`
-    let text = `${med.title.replace(": we can't tell yet", ', too mixed to tell')}. ${med.says}${typeof med.facts.fair === 'string' && med.facts.fair ? ` ${med.facts.fair}` : ''}`
-    for (const spare of [/ We count any within [^.]*\./, / Counted up to [^.]*\./]) if ((text + also).length > LINE_MAX) text = text.replace(spare, '')
-    if ((text + also).length > LINE_MAX) text = `${med.title}.`
+    // With little room the note on how bouts are counted goes first, then why some were left out, then the second sign, then
+    // what else started that week, which the lines above already list. The counts for the first sign, and the day they stop
+    // at, are what a vet will ask for.
+    const title = `${med.title.replace(": we can't tell yet", ', too mixed to tell')}.`
+    const fair = typeof med.facts.fair === 'string' && med.facts.fair ? ` ${med.facts.fair}` : ''
+    const ways = med.versions ?? [med.says]
+    const text = [...ways.map((v) => `${title} ${v}${fair}`), ...ways.map((v) => `${title} ${v}`), `${title} ${ways[ways.length - 1].replace(/ Counted up to [^.]*\./, '')}`].find((t) => (t + also).length <= LINE_MAX) ?? `${med.title}.`
     lines.push({ drop: worse.length > 0 ? 0 : med.points.way === 'cannot_tell' && !med.facts.why ? 5 : 4, text: `${text}${also}`, med: true })
   }
 

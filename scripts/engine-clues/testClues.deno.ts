@@ -10,8 +10,9 @@ export interface Shown { key: string; kind: string; verdict: 'right' | 'fair' | 
 /** `nights`: evenings looked at; `since`: those after the answer became true; `wrongNights`: evenings with a
  *  wrong one on the list; `rightNights`: evenings since then with a right one; `tell`: the
  *  first day a clue said a sign had gone up on a medicine and to tell the vet now. That one is counted apart: it is a
- *  true count on any pet, and what matters is how often a pet with nothing behind it brings it up. */
-export interface PetRun { pet: string; seed: number; shown: Shown[]; nights: number; since: number; wrongNights: number; rightNights: number; tell: number | null }
+ *  true count on any pet, and what matters is how often a pet with nothing behind it brings it up. `back`: the first day
+ *  a clue said the sign is back since a medicine ended, which asks for the same call and blames nothing. */
+export interface PetRun { pet: string; seed: number; shown: Shown[]; nights: number; since: number; wrongNights: number; rightNights: number; tell: number | null; back: number | null }
 
 const hit = (c: Clue, pats: string[]): boolean => {
   const got = [c.kind, c.points.sign ?? '*', c.points.at, c.points.way]
@@ -57,6 +58,7 @@ export function runPet(p: MadeUpPet, seed: number, step = 2, latest = 25): PetRu
   let wrongNights = 0
   let rightNights = 0
   let tell: number | null = null
+  let back: number | null = null
   for (let d = 20; d < p.days; d += step) {
     const clues = readClues(knownAt(rec, dayEnd(d)), held)
     held.clear()
@@ -65,7 +67,8 @@ export function runPet(p: MadeUpPet, seed: number, step = 2, latest = 25): PetRu
     const tonight = new Set<Shown['verdict']>()
     for (const c of clues) {
       held.add(c.key)
-      if (tell === null && c.kind === 'is_it_working' && (c.points.way === 'more' || c.facts.worse === 1)) tell = d
+      if (c.kind === 'is_it_working' && c.facts.why === 'back') back ??= d
+      else if (c.kind === 'is_it_working' && (c.points.way === 'more' || c.facts.worse === 1)) tell ??= d
       // One clue can change what it points at ("soon after eating", later "soon after dry food"): each is scored.
       const { claim, verdict, leans } = judge(p, c, d)
       const key = `${c.key}|${c.points.at}|${claim}`
@@ -80,7 +83,7 @@ export function runPet(p: MadeUpPet, seed: number, step = 2, latest = 25): PetRu
     if (tonight.has('wrong')) wrongNights += 1
     if (tonight.has('right') && d >= p.since) rightNights += 1
   }
-  return { pet: p.id, seed, shown: [...shown.values()], nights, since, wrongNights, rightNights, tell }
+  return { pet: p.id, seed, shown: [...shown.values()], nights, since, wrongNights, rightNights, tell, back }
 }
 
 if (import.meta.main) {
@@ -120,6 +123,8 @@ if (import.meta.main) {
     }
     // "Tell your vet about this now", by what the medicine really does. The days run from the start of the course she
     // was on that evening, and from the day the answer became true when that is later (a medicine that stops working).
+    // "Back since it ended" is the same call for another reason, so it has a column of its own: right when the medicine
+    // was holding the sign down, and no reason at all when it did nothing.
     const does = (id: string): string => {
       const ways = (by.get(id)?.right ?? []).map((x) => x.split('|')).filter((x) => x[0] === 'is_it_working').map((x) => x[3])
       return ways.some((w) => w === 'more' || w === 'leaving_food') ? 'upsets the pet' : ways.includes('same') ? 'does nothing' : ways.includes('fewer') ? 'works' : (by.get(id)?.right.length ?? 0) === 0 ? 'nothing to find' : ''
@@ -131,11 +136,11 @@ if (import.meta.main) {
       const starts = (p.courses ?? []).map((c) => c.from).filter((d) => d <= tell)
       return tell - Math.max(...starts, p.since <= tell ? p.since : 0)
     }
-    console.log('\n"tell your vet about this now" about a medicine: pets who were ever told, and by when\n' + 'the medicine'.padEnd(20) + 'pets'.padStart(6) + '2 weeks'.padStart(9) + '4 weeks'.padStart(9) + '8 weeks'.padStart(9) + 'ever'.padStart(7))
+    console.log('\n"tell your vet about this now" about a medicine: pets who were ever told, and by when\n' + 'the medicine'.padEnd(20) + 'pets'.padStart(6) + '2 weeks'.padStart(9) + '4 weeks'.padStart(9) + '8 weeks'.padStart(9) + 'ever'.padStart(7) + '   told it is back since the medicine ended')
     for (const what of ['upsets the pet', 'works', 'does nothing', 'nothing to find']) {
       const mine = runs.filter((r) => does(r.pet) === what)
       const pc = (days: number): string => (mine.length ? `${Math.round((100 * mine.filter((r) => r.tell !== null && into(r) <= days).length) / mine.length)}%` : '-')
-      console.log(what.padEnd(20) + String(mine.length).padStart(6) + pc(14).padStart(9) + pc(28).padStart(9) + pc(56).padStart(9) + pc(Infinity).padStart(7))
+      console.log(what.padEnd(20) + String(mine.length).padStart(6) + pc(14).padStart(9) + pc(28).padStart(9) + pc(56).padStart(9) + pc(Infinity).padStart(7) + (mine.length ? `${Math.round((100 * mine.filter((r) => r.back !== null).length) / mine.length)}%` : '-').padStart(8))
     }
   } else {
     const seeds = Number(arg('--seeds', '40'))

@@ -10,8 +10,8 @@
 // shares nothing with tellTheVet.ts. `--engine` points at another copy of this folder, to compare two versions.
 
 import { chance, stream } from '../../supabase/functions/_shared/engineCorpus/trajectory/rng.ts'
-import type { Clue } from './clues.ts'
-import { DAY, type ClueRecord } from './clueRecord.ts'
+import { signWord, type Clue } from './clues.ts'
+import { DAY, LOOKBACK_DAYS, type ClueRecord } from './clueRecord.ts'
 import { dayEnd, makePet, PETS } from './madeUpPets.ts'
 import { makeReviewerPet, REVIEWER } from './reviewerPets.ts'
 import { judge } from './testClues.deno.ts'
@@ -141,6 +141,20 @@ else if (arg('--mode', 'shelf') === 'shelf') {
         const last = given.length ? Math.max(...given) : Math.max(...rec.courses.filter((x) => `drug:${x.drug}` === c.points.at && x.from <= T).map((x) => Math.min(x.to ?? T, T)))
         const came = rec.signs.filter((x) => x.type === c.points.sign && x.typed <= T && x.at <= T && day_(x.at) > day_(last) && day_(x.at) > day_(T) - 7).length
         if (came >= 3 && !/\d+ [a-z ]+? (?:since|in the last)/.test(`${c.title} ${c.says}`)) bad('M good news about a medicine, three or more in the last week since it ended, and it does not say so', `${id}: ${c.title}. ${c.says}`)
+      }
+      // What a card says came off a medicine, against the raw log: every one on a plain day in the six weeks before the first
+      // dose, with no other medicine within two weeks of it, is in the count or in what the card says it left out.
+      for (const c of all.filter((x) => x.points.at.startsWith('drug:'))) for (const m of c.says.matchAll(/([A-Z][a-z ]+?)(?:, up to [A-Z][a-z]+ \d+)?: (?:(?:none logged|\d+) in \d+ logged days on it(?: \(a dose on \d+\))?, (none logged|\d+) in \d+ off it|(\d+) in \d+ logged days off it)/g)) {
+        const type = [...new Set(rec.signs.map((x) => x.type))].find((x) => signWord(x).is === m[1].toLowerCase())
+        const drug = c.points.at.slice(5)
+        const given = [...rec.doses.filter((x) => x.taken !== 'none' && x.typed <= T && x.at <= T).map((x) => ({ drug: x.drug, from: day_(x.at), to: day_(x.at) })), ...rec.courses.filter((x) => x.typed <= T && x.from <= T).map((x) => ({ drug: x.drug, from: day_(x.from), to: day_(Math.min(x.to ?? T, T)) }))]
+        const start = Math.min(...given.filter((x) => x.drug === drug).map((x) => x.from))
+        const at = rec.signs.filter((x) => x.type === type && x.typed <= T && x.at <= T && x.at >= T - LOOKBACK_DAYS * DAY).map((x) => x.at).sort((a, b) => a - b)
+        const plain = at.filter((t, i) => i === 0 || t - at[i - 1] > 3 * 3_600_000).map(day_).filter((x) => x < start && x >= start - 42 && !given.some((g) => g.drug !== drug && x >= g.from - 14 && x <= g.to + 14)).length
+        const w = signWord(type ?? '')
+        const said = Number((m[2] ?? m[3]).replace('none logged', '0')) + Number(new RegExp(`(\\d+) more (?:${w.one}|${w.many})\\b`).exec(c.says)?.[1] ?? 0)
+        add('counts off a medicine, checked against the raw log')
+        if (plain > said) bad('R fewer off a medicine than the log holds, and the card does not say it left some out', `${id}: ${c.title}. ${c.says} In the log: ${plain}`)
       }
       // "Day 12" is the day of the course, for a tablet a week as much as for one a day.
       for (const c of all) {

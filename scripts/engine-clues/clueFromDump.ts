@@ -91,6 +91,7 @@ export function clueRecordAtT(d: Dump, T: number): ClueRecord {
           form,
           proteins: f && Array.isArray(f.proteins) ? (f.proteins as string[]) : [],
           rating: str(m.intake_rating) as Rating | null,
+          ...(f?.food_type === 'treat' ? { treat: true } : {}),
         }
       })
     }),

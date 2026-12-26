@@ -19,7 +19,9 @@ export type Form = 'dry' | 'wet' | 'treat' | 'other'
 export type Rating = 'refused' | 'picked' | 'some' | 'most' | 'all'
 
 export interface ClueSign { id: string; type: string; at: number; typed: number; /** Someone can say when it happened (seen, or a fair guess). A found one cannot be timed. */ timed: boolean }
-export interface ClueFeed { id: string; at: number; typed: number; food: string; label: string; form: Form; proteins: string[]; rating: Rating | null }
+export interface ClueFeed { id: string; at: number; typed: number; food: string; label: string; form: Form; proteins: string[]; rating: Rating | null; /** Logged as a treat, whatever it is made of. */ treat?: boolean }
+/** Kibble given as a treat is still dry food to a clue about what comes before a vomit. It is not one of her meals. */
+export const isMeal = (f: ClueFeed): boolean => f.form !== 'treat' && !f.treat
 export interface ClueDose { at: number; typed: number; drug: string; label: string; taken: 'full' | 'partial' | 'none'; /** A dose size was written down. */ sized?: boolean; /** Ear, eye or skin: it is not judged on what the gut or chest does. */ local?: boolean }
 export interface ClueCourse { drug: string; label: string; from: number; to: number | null; typed: number; /** The sign the owner said it is for, when that is a sign the app logs. */ forSign?: string | null; local?: boolean }
 export interface ClueWeight { at: number; typed: number; kg: number }
