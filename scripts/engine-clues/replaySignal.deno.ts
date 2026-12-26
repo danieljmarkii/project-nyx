@@ -2,7 +2,7 @@
 //
 //   deno run --no-lock --allow-read --allow-write scripts/engine-clues/replaySignal.deno.ts \
 //     --record <private>/q1.json --meals <private>/q2.json --from 2026-05-20 --to 2026-12-25 \
-//     [--at 2026-12-25T18:00:04.824Z] [--out <private>/ledger.json]
+//     [--tz America/Chicago] [--at 2026-12-25T18:00:04.824Z] [--incomplete] [--out <private>/ledger.json]
 //
 // Why a second replay beside scripts/engine-replay/signalReplay.deno.ts: that one stops at the
 // detectors on their default settings. This one runs the whole live path (`runSignalPipeline`) with
@@ -69,6 +69,8 @@ function arg(name: string, fallback?: string): string {
 
 if (import.meta.main) {
   const d = parseDump(readJson(arg('record')), readJson(arg('meals')))
+  // The profile's zone is the phone's latest one, so a trip changes it. --tz sets the home zone.
+  d.tz = arg('tz', d.tz)
   const run = makeReplayer(d, { doses: Deno.args.includes('--doses') })
   const out: ReplayEvening[] = []
   const last = arg('at', '')
@@ -82,7 +84,7 @@ if (import.meta.main) {
   if (last !== '') {
     const { payload, cards } = run(Date.parse(last), Deno.args.includes('--incomplete') ? ['unsent'] : [])
     out.push({ day: last.slice(0, 10), at: last, cards, summary: payload.summary?.text ?? null })
-    console.log(JSON.stringify(payload, null, 1).slice(0, 6000))
+    if (Deno.args.includes('--print')) console.log(JSON.stringify(payload, null, 1))
   }
   const file = arg('out', '')
   if (file) Deno.writeTextFileSync(file, JSON.stringify(out, null, 1))

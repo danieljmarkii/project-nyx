@@ -1,0 +1,125 @@
+{
+ "what": "What happened to the 23 locked predictions on November 12 to December 25, 2026, scored by test_predictions.py on each reader's own wrong_if line.",
+ "score": {
+  "right": 9,
+  "wrong": 10,
+  "void": 4
+ },
+ "results": [
+  {
+   "id": "B1",
+   "verdict": "WRONG",
+   "what_happened": "8 bouts"
+  },
+  {
+   "id": "B2",
+   "verdict": "VOID",
+   "what_happened": "1 of 3 known-time bouts right after dry; 1.16 dry rows a day"
+  },
+  {
+   "id": "B3",
+   "verdict": "RIGHT",
+   "what_happened": "wet 0 of 68, dry 1 of 51"
+  },
+  {
+   "id": "B4",
+   "verdict": "WRONG",
+   "what_happened": "2.0% of 51 dry feeds"
+  },
+  {
+   "id": "B5",
+   "verdict": "RIGHT",
+   "what_happened": "after a vomiting day 0.00, after a clear day 0.19"
+  },
+  {
+   "id": "B6",
+   "verdict": "RIGHT",
+   "what_happened": "8 coughs"
+  },
+  {
+   "id": "B7",
+   "verdict": "WRONG",
+   "what_happened": "16 steroid days; coughs a day 0.25 on, 0.10 off"
+  },
+  {
+   "id": "B8",
+   "verdict": "RIGHT",
+   "what_happened": "1 bouts in the first 7 days of the course"
+  },
+  {
+   "id": "B9",
+   "verdict": "VOID",
+   "what_happened": "0 of 1 readable bouts show bile"
+  },
+  {
+   "id": "B10",
+   "verdict": "WRONG",
+   "what_happened": "5 of 8 found later"
+  },
+  {
+   "id": "B11",
+   "verdict": "RIGHT",
+   "what_happened": "longest clear run 11 days"
+  },
+  {
+   "id": "B12",
+   "verdict": "WRONG",
+   "what_happened": "sneeze on 17% of 12 cetirizine days, 25% of the rest"
+  },
+  {
+   "id": "H1",
+   "verdict": "WRONG",
+   "what_happened": "dry 1 of 51, other 0 of 90, ratio 3.5"
+  },
+  {
+   "id": "H2",
+   "verdict": "RIGHT",
+   "what_happened": "evening 0 of 17, other hours 1 of 34"
+  },
+  {
+   "id": "H3",
+   "verdict": "WRONG",
+   "what_happened": "1 of 51 = 2.0%"
+  },
+  {
+   "id": "H4",
+   "verdict": "WRONG",
+   "what_happened": "8 bouts"
+  },
+  {
+   "id": "H5",
+   "verdict": "RIGHT",
+   "what_happened": "longest gap 11.8 days"
+  },
+  {
+   "id": "H6",
+   "verdict": "VOID",
+   "what_happened": "0 of 1 readable photos show bile"
+  },
+  {
+   "id": "H7",
+   "verdict": "RIGHT",
+   "what_happened": "9 in 14 days (0.64 a day), 15 in 30 (0.50 a day)"
+  },
+  {
+   "id": "H8",
+   "verdict": "WRONG",
+   "what_happened": "0 of 8 bouts"
+  },
+  {
+   "id": "H9",
+   "verdict": "VOID",
+   "what_happened": "0 of 1 late bouts followed within 72 hours"
+  },
+  {
+   "id": "H10",
+   "verdict": "WRONG",
+   "what_happened": "22 treats; 25% of bouts against 36% of the time"
+  },
+  {
+   "id": "H11",
+   "verdict": "RIGHT",
+   "what_happened": "0.062 bouts a day from day 5 against 0.471 before, ratio 0.13"
+  }
+ ]
+}

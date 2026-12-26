@@ -274,14 +274,14 @@ export function careRecordAtT(d: Dump, T: number, referenceDays: number): CareRe
       anchorOn: String(a.anchor_on),
       createdAt: String(a.created_at),
       retracts: str(a.retracts),
-      // The shell hands the answer the trial's first length. That field is one of the three
-      // reserved for the vet report; this is the shipped engine's own read, restated, and no
-      // clue prototype touches it.
+      // The live shell also reads the trial's first length here. That field is reserved for the vet
+      // report (guards/dietTrialProvenance.test.ts), so this copy uses the current length. On the
+      // one record it was checked against, no evening's Signal changes.
       trial: t
         ? {
           startedOn: String(t.started_at),
           endedOn: t.ended_at != null && ms(t.updated_at) <= T ? String(t.ended_at) : null,
-          initialTargetDays: num(t.target_duration_days_initial) ?? num(t.target_duration_days),
+          initialTargetDays: num(t.target_duration_days),
         }
         : null,
       course: null,
