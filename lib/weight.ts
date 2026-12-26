@@ -621,10 +621,14 @@ async function wasNotLatestAt(petId: string, eventId: string, iso: string): Prom
       WHERE pet_id = ? AND event_type = 'weight_check' AND deleted_at IS NULL`,
     [petId],
   )) ?? [];
+  // Not moved: a corrected number is never a newer weigh-in. Asked first, since a later one whose
+  // value has not reached this phone would otherwise read as one this edit passed.
+  const own = rows.find((r) => r.id === eventId);
+  if (!own || new Date(own.occurred_at).getTime() === new Date(iso).getTime()) return false;
   const counted = collapseWeighIns(rows.map((r) => (
     { id: r.id, occurredAt: r.id === eventId ? iso : r.occurred_at, createdAt: r.created_at }
   )));
-  return counted.length > 0 && counted[counted.length - 1].id !== eventId;
+  return counted[counted.length - 1].id !== eventId;
 }
 
 // ── Delete side (CUL-641) ────────────────────────────────────────────────────

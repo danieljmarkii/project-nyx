@@ -14,11 +14,15 @@ export const NEWEST_WEIGH_IN_FIRST_SQL = 'julianday(e.occurred_at) DESC, juliand
 // SQL form of `collapseWeighIns` (lib/weightStory.ts, CUL-3380), held to it by a parity test.
 // SQLite keeps an instant in whole milliseconds, so ROUND gives the exact gap back and two
 // weights at 10:30 and 10:31 stay two. `withValue`: the replacing entry must have its weight on
-// this phone, for a query that reads only entries that do.
+// this phone, for a query that reads only entries that do. The text range only lets the
+// (pet_id, occurred_at) index find the few candidates; it is wider than the rule by a minute each
+// side, so how an instant is spelled never decides (C-40), and the parsed gap does.
 const countedWeighInSql = (withValue: boolean) =>
   `NOT EXISTS (
-      SELECT 1 FROM events s${withValue ? ' JOIN weight_checks sw ON sw.event_id = s.id' : ''}
+      SELECT 1 FROM events s${withValue ? ' CROSS JOIN weight_checks sw ON sw.event_id = s.id' : ''}
        WHERE s.pet_id = e.pet_id AND s.event_type = 'weight_check' AND s.deleted_at IS NULL AND s.id <> e.id
+         AND s.occurred_at BETWEEN strftime('%Y-%m-%dT%H:%M', e.occurred_at, '-2 minutes')
+                               AND strftime('%Y-%m-%dT%H:%M', e.occurred_at, '+2 minutes')
          AND ABS(ROUND((julianday(s.occurred_at) - julianday(e.occurred_at)) * 86400000)) < ${SAME_WEIGH_IN_MS}
          AND (julianday(s.created_at) > julianday(e.created_at)
            OR (julianday(s.created_at) = julianday(e.created_at)

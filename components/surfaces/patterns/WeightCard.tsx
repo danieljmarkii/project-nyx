@@ -46,6 +46,9 @@ interface Props {
   readings: readonly WeightReading[];
   /** How many readings the pet HAS — the whole record. */
   readingCount: number;
+  /** How many of them COUNT, when a weight corrected inside its minute was replaced (CUL-3380).
+   *  The header says this one; the door says `readingCount`, which its list holds. */
+  countedCount?: number;
   petName?: string;
   /** Whose readings the `All ›` door opens (CUL-574: passed, never re-read from the selection). */
   petId: string;
@@ -66,7 +69,7 @@ export function weightHeader(drawn: number, total: number): string {
   return `Weight · last ${drawn} of ${total} readings`;
 }
 
-export function WeightCard({ readings, readingCount, petName, petId, drawIn = false }: Props) {
+export function WeightCard({ readings, readingCount, countedCount = readingCount, petName, petId, drawIn = false }: Props) {
   const name = petNameOrYours(petName);
   const openLogSheet = useUiStore((s) => s.openLogSheet);
   // One set of readings for both models: a stored weight that rounds to 0.0 lbs is not
@@ -81,7 +84,7 @@ export function WeightCard({ readings, readingCount, petName, petId, drawIn = fa
     <View style={styles.card} testID="weight-card-v2">
       <View style={styles.headerRow}>
         <ThemedText style={styles.label} testID="weight-card-header">
-          {weightHeader(model.points.length, count)}
+          {weightHeader(model.points.length, Math.max(countedCount, model.points.length))}
         </ThemedText>
         {count > 0 && (
           // The header's door: "All ›" into the readings list — except at ONE reading,

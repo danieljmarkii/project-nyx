@@ -2018,6 +2018,11 @@ Deno.test('CUL-3380 — under a minute apart the entry made last survives the co
       if ('engineFlags' in over) assert.ok(snap.safetyFlags.some((f) => f.kind === 'weight_loss'), 'the loss is flagged')
     }
   }
+  // The mistake can be the heavier one: a corrected typo is never a loss on the page.
+  const typo = [row('r', 3.72, right.occurredAt, right.createdAt!), row('w', 4.5, wrong.occurredAt, wrong.createdAt!), row('b1', 3.73, before[0].occurredAt, before[0].createdAt!), row('b0', 3.72, before[1].occurredAt, before[1].createdAt!)]
+  const calm = assembleReport(baseInput({ weightChecks: typo, weightHistory: typo, engineFlags: EN8 }))
+  assert.equal(calm.weight.change!.pct, 0)
+  assert.ok(!calm.safetyFlags.some((f) => f.kind === 'weight_loss'), 'no loss from a corrected typo')
   // A real weigh-in 70 seconds on is its own reading, though the replaced one sat between them.
   const next = row('n', 3.7, '2026-06-20T10:31:10+00:00', '2026-06-20T10:33:00+00:00')
   assert.equal(assembleReport(baseInput({ weightChecks: [next, wrong, right, ...before] })).weight.trend!.readingCount, 4)

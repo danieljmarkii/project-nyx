@@ -54,15 +54,15 @@ export function compareWeighIns(
 export const SAME_WEIGH_IN_MS = 60_000
 
 /**
- * Each weigh-in, oldest first, with the index of the one that takes its place: another under a
- * minute away that was entered after it, or itself when none was (CUL-3380: a correction dated
- * 10:30 lost to the wrong weight logged at 10:30:42, and a 16% loss read as 1%). Asked of every
+ * The weigh-ins that count, oldest first, each with the ones it replaced: a weigh-in gives way to
+ * another under a minute away that was entered after it (CUL-3380: a correction dated 10:30 lost
+ * to the wrong weight logged at 10:30:42, and a 16% loss read as 1%). Asked of every
  * pair, never along a chain of kept rows, so the answer cannot depend on which row a gap is
  * measured from. Entries made at one moment fall back to when they were taken.
  */
-function replacements<T extends { occurredAt: string; createdAt?: string | null }>(
+function weighInsWithReplaced<T extends { occurredAt: string; createdAt?: string | null }>(
   rows: readonly T[],
-): { sorted: T[]; replacedBy: number[]; enteredAfter: (i: number, j: number) => boolean } {
+): { counts: T; replaced: T[] }[] {
   const sorted = [...rows].sort(compareWeighIns)
   const taken = sorted.map((r) => sortKey(r.occurredAt))
   const entered = sorted.map((r) => sortKey(r.createdAt))
@@ -77,7 +77,9 @@ function replacements<T extends { occurredAt: string; createdAt?: string | null 
     }
     return last
   })
-  return { sorted, replacedBy, enteredAfter }
+  return sorted.flatMap((r, i) => (
+    replacedBy[i] === i ? [{ counts: r, replaced: sorted.filter((_, j) => j !== i && replacedBy[j] === i) }] : []
+  ))
 }
 
 /**
@@ -85,23 +87,7 @@ function replacements<T extends { occurredAt: string; createdAt?: string | null 
  * `COUNTED_WEIGH_IN_SQL` (lib/weightQueries.ts) is the same rule for the phone's queries.
  */
 export function collapseWeighIns<T extends { occurredAt: string; createdAt?: string | null }>(rows: readonly T[]): T[] {
-  const { sorted, replacedBy } = replacements(rows)
-  return sorted.filter((_, i) => replacedBy[i] === i)
-}
-
-/**
- * Every weigh-in, with each replaced one placed before the one that took its place. The story
- * orders and never drops: two scale readings inside a minute can confirm a drop, and losing one
- * would take a raised row away (CUL-3380).
- */
-export function orderWeighIns<T extends { occurredAt: string; createdAt?: string | null }>(rows: readonly T[]): T[] {
-  const { sorted, replacedBy, enteredAfter } = replacements(rows)
-  // Each step is to a later entry, so this ends at one that counts.
-  const counts = (i: number): number => (replacedBy[i] === i ? i : counts(replacedBy[i]))
-  return sorted
-    .map((r, i) => ({ r, i, at: counts(i) }))
-    .sort((a, b) => a.at - b.at || (a.i === b.i ? 0 : enteredAfter(a.i, b.i) ? 1 : -1))
-    .map(({ r }) => r)
+  return weighInsWithReplaced(rows).map((w) => w.counts)
 }
 
 /**
@@ -253,6 +239,8 @@ export interface WeightStory {
 interface Indexed {
   r: WeightReading & { source: 'clinic' | 'home_scale' }
   ms: number
+  /** Readings this one replaced under a minute away. They support it and are never an end. */
+  replaced: Indexed[]
 }
 
 /** A confirmed level: a value the record supports, the reading that carries it, and where it ends. */
@@ -388,7 +376,10 @@ function planEndMs(plan: WeightPlan, startMs: number): number {
  *   • two consecutive home readings confirm the lower as a high level and the higher as a low
  *     level, unless they are an exact copy (§4.3);
  *   • a home reading right after a clinic reading confirms the higher of the two as a low
- *     level (the conservative reading of "the higher of the latest two").
+ *     level (the conservative reading of "the higher of the latest two");
+ *   • a home reading and one it replaced under a minute away pair as two home readings do: the
+ *     animal was weighed twice (CUL-3380). Beside a mistyped weight this adds only a weaker level
+ *     than the reading's own, which never displaces it (`low`, below).
  */
 function levels(set: readonly Indexed[]): { highs: Level[]; lows: Level[] } {
   const highs: Level[] = []
@@ -398,6 +389,12 @@ function levels(set: readonly Indexed[]): { highs: Level[]; lows: Level[] } {
     if (x.r.source === 'clinic') {
       highs.push({ kg: x.r.kg, reading: x, end: k })
       lows.push({ kg: x.r.kg, reading: x, end: k })
+    }
+    for (const y of x.replaced) {
+      if (x.r.source !== 'home_scale' || y.r.source !== 'home_scale' || isExactCopy(x.r, y.r)) continue
+      const [lo, hi] = y.r.kg <= x.r.kg ? [y, x] : [x, y]
+      highs.push({ kg: lo.r.kg, reading: lo, end: k })
+      lows.push({ kg: hi.r.kg, reading: hi, end: k })
     }
     if (k === 0) continue
     const a = set[k - 1]
@@ -481,7 +478,17 @@ function louder(a: WeightRow | null, b: WeightRow | null): WeightRow | null {
  * cannot disagree.
  */
 export function countedWeighIns(input: Pick<WeightStoryInput, 'readings' | 'nowMs'>): number {
-  return readingsInWindow(input).filter(({ r }) => r.source === 'clinic' || r.source === 'home_scale').length
+  return countedOf(readingsInWindow(input)).length
+}
+
+/** Told apart from the estimates first: one is never the same weigh-in as a scale reading. */
+function countedOf(inWindow: ReturnType<typeof readingsInWindow>): Indexed[] {
+  const index = (r: Indexed['r'], replaced: Indexed['r'][]): Indexed => (
+    { r, ms: Date.parse(r.occurredAt), replaced: replaced.map((y) => index(y, [])) }
+  )
+  return weighInsWithReplaced(
+    inWindow.map(({ r }) => r).filter((r): r is Indexed['r'] => r.source === 'clinic' || r.source === 'home_scale'),
+  ).map((w) => index(w.counts, w.replaced))
 }
 
 function readingsInWindow(input: Pick<WeightStoryInput, 'readings' | 'nowMs'>) {
@@ -500,10 +507,7 @@ export function weightStory(input: WeightStoryInput): WeightStory {
   const inWindow = readingsInWindow(input)
 
   const notCounted = inWindow.filter(({ r }) => r.source === 'estimate').map(({ r }) => r)
-  // Ordered without the estimates: one is never the same weigh-in as a scale reading.
-  const counted: Indexed[] = orderWeighIns(
-    inWindow.map(({ r }) => r).filter((r): r is Indexed['r'] => r.source === 'clinic' || r.source === 'home_scale'),
-  ).map((r) => ({ r, ms: Date.parse(r.occurredAt) }))
+  const counted = countedOf(inWindow)
 
   if (counted.length === 0) return { state: 'none', latest: null, highBefore: null, row: null, notCounted }
 
@@ -519,7 +523,7 @@ export function weightStory(input: WeightStoryInput): WeightStory {
       !isExactCopy(x.r, y.r) &&
       Math.abs(x.ms - y.ms) <= WEIGHT_RULES.agreeMaxDays * MS_PER_DAY &&
       Math.abs(x.r.kg - y.r.kg) <= WEIGHT_RULES.agreeBandShare * noiseBandKg(Math.max(x.r.kg, y.r.kg)) + EPS
-    return agrees(within[k - 1]) || agrees(within[k + 1])
+    return agrees(within[k - 1]) || agrees(within[k + 1]) || x.replaced.some(agrees)
   }
   const confirmedHigh = (x: Indexed) => supported(x, counted)
   const confirmedLow = (x: Indexed) => supported(x, counted)
@@ -550,8 +554,9 @@ export function weightStory(input: WeightStoryInput): WeightStory {
   if (set.length + anchorHigh.length >= 2 && set.length >= 1) {
     const { highs: setHighs, lows } = levels(set)
     const highs = [...anchorHigh, ...setHighs]
-    // The confirmed low: the most recent low level (spec §5.3).
-    const low = lows.reduce<Level | null>((acc, l) => (acc === null || l.end >= acc.end ? l : acc), null)
+    // The confirmed low: the most recent low level (spec §5.3), the lowest one resting on it.
+    const low = lows.reduce<Level | null>(
+      (acc, l) => (acc === null || l.end > acc.end || (l.end === acc.end && l.kg <= acc.kg) ? l : acc), null)
 
     if (low !== null) {
       const lowPt = point(low.reading, true)

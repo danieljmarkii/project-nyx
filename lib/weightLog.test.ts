@@ -493,6 +493,15 @@ describe('a typed profile weight', () => {
     await expectProfile(3.6);
   });
 
+  it('stays when a number is corrected before a later weigh-in\'s value has reached this phone', async () => {
+    const first = await save(4.4, JUN_15);
+    const later = await save(3.72, NOV_14);
+    mockDb.prepare('DELETE FROM weight_checks WHERE event_id = ?').run(later.eventId);
+    await typeInProfile(4);
+    await edit(first.eventId, 4.3, JUN_15);
+    await expectProfile(4);
+  });
+
   it('is replaced by a weigh-in whose date is put right to the newest', async () => {
     await save(3.67, NOV_14);
     await typeInProfile(4);
