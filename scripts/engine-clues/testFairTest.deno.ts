@@ -5,7 +5,8 @@
 // The first evening a clue names a food and offers a test, a copy of the pet goes on that test: the food is
 // swapped for another one the pet already eats, for the weeks the clue asked for, and nothing else changes. Then
 // the log is read the way the clue said it would be: no vomit soon after eating points at the food, one or more
-// says it is something else.
+// says it is something else. One left over is no answer. When they stop, the food comes back for as many weeks: if
+// they come back too, it is settled.
 
 import { DAY, MIN, knownAt } from './clueRecord.ts'
 import { CLUE_CONFIG, readClues } from './clues.ts'
@@ -27,11 +28,13 @@ if (import.meta.main) {
   const seeds = Number(arg('--seeds', '60'))
   const first = Number(arg('--from', '1'))
   const only = arg('--pet', '').split(',').filter(Boolean)
-  console.log('pet'.padEnd(30), 'offered'.padStart(8), 'day'.padStart(4), 'weeks'.padStart(6), 'names'.padStart(6), ' says it is the food | says it is not')
+  console.log('pet'.padEnd(30), 'offered'.padStart(8), 'day'.padStart(4), 'weeks'.padStart(6), 'names'.padStart(6), ' points at the food | no answer | points elsewhere ; back with the food')
   for (const p of PETS) {
     if (only.length && !only.includes(p.id)) continue
     let offered = 0
     let isFood = 0
+    let unsure = 0
+    let settled = 0
     const days: number[] = []
     const weeks: number[] = []
     const named = new Map<string, number>()
@@ -54,14 +57,19 @@ if (import.meta.main) {
         const swap = others.find((x) => x.form !== 'treat') ?? others[0]
         const to = d + 7 * w
         const onTest: MadeUpPet = {
-          ...p, days: to + 1,
-          feeding: (day, rng) => p.feeding(day, rng).flatMap((sl) => (day <= d || !sl.pick.some(([x]) => out(x)) ? [sl] : swap ? [{ ...sl, pick: sl.pick.map(([x, q]) => [out(x) ? swap : x, q] as [Food, number]) }] : [])),
+          ...p, days: to + 7 * w + 1,
+          feeding: (day, rng) => p.feeding(day, rng).flatMap((sl) => (day <= d || day > to || !sl.pick.some(([x]) => out(x)) ? [sl] : swap ? [{ ...sl, pick: sl.pick.map(([x, q]) => [out(x) ? swap : x, q] as [Food, number]) }] : [])),
         }
-        if (quick(onTest, s, d, to) === 0) isFood += 1
+        const left = quick(onTest, s, d, to)
+        if (left === 1) unsure += 1
+        if (left === 0) {
+          isFood += 1
+          if (quick(onTest, s, to, to + 7 * w) > 0) settled += 1
+        }
         break
       }
     }
     const med = (xs: number[]): string => (xs.length ? String([...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]) : '')
-    if (offered > 0) console.log(p.id.padEnd(30), `${Math.round((100 * offered) / seeds)}%`.padStart(8), med(days).padStart(4), med(weeks).padStart(6), String(offered).padStart(6), ` ${Math.round((100 * isFood) / offered)}% | ${Math.round((100 * (offered - isFood)) / offered)}%   named: ${[...named].map(([k, v]) => `${k} ${v}`).join(', ')}`)
+    if (offered > 0) console.log(p.id.padEnd(30), `${Math.round((100 * offered) / seeds)}%`.padStart(8), med(days).padStart(4), med(weeks).padStart(6), String(offered).padStart(6), ` ${Math.round((100 * isFood) / offered)}% | ${Math.round((100 * unsure) / offered)}% | ${Math.round((100 * (offered - isFood - unsure)) / offered)}% ; ${Math.round((100 * settled) / offered)}%   named: ${[...named].map(([k, v]) => `${k} ${v}`).join(', ')}`)
   }
 }

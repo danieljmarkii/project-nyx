@@ -51,22 +51,28 @@ export function missesTo(s: Stake, share: number, floor: number, weight = 1): nu
  * good? `mark[i]` is 1 on a day in the block, -1 on a day left out (the run up to it), 0 otherwise,
  * and `count[i]` is that day's bouts; both run over the same logged days in order. Sliding keeps bad
  * weeks together, which a plain count of days does not: a sign that comes in runs makes almost any
- * block look special.
+ * block look special. `per[i]` is what that day counts for: 1 to count by the day, or its meals to count
+ * by the meal.
  */
-export function slideShare(mark: readonly number[], count: readonly number[]): { fewer: number; more: number } {
+export function slideShare(mark: readonly number[], count: readonly number[], per?: readonly number[]): { fewer: number; more: number } {
   const n = mark.length
   const nOn = mark.filter((m) => m === 1).length
   const nOff = mark.filter((m) => m === 0).length
   const at = (k: number): number => {
     let on = 0
     let off = 0
+    let dOn = per ? 0 : nOn
+    let dOff = per ? 0 : nOff
     for (let i = 0; i < n; i += 1) {
-      const c = count[(i + k) % n]
+      const j = (i + k) % n
+      const c = count[j]
+      if (per && mark[i] === 1) dOn += per[j]
+      else if (per && mark[i] === 0) dOff += per[j]
       if (c === 0) continue
       if (mark[i] === 1) on += c
       else if (mark[i] === 0) off += c
     }
-    return (on + 0.5) / nOn / ((off + 0.5) / nOff)
+    return (on + 0.5) / Math.max(1, dOn) / ((off + 0.5) / Math.max(1, dOff))
   }
   const seen = at(0)
   let fewer = 1

@@ -12,7 +12,9 @@ Work for [CUL-3382](https://linear.app/projectnyx/issue/CUL-3382). Discovery onl
 | `clueMath.ts` | The maths: a bet against luck that stays honest when it is looked at every night. |
 | `clueRecord.ts` | What the engine reads, as it stood on one evening. Every row keeps the time it was typed in. |
 | `clueTier.ts` | The shelf an owner sees under the warnings: two clues at most, a running score, and nothing on a night that asks for a call. |
-| `tellTheVet.ts` | "What to tell your vet", six lines at most. |
+| `tellTheVet.ts` | "What to tell your vet", six lines at most. Every count is the log's own, and says how many days were logged. |
+| `readShelf.deno.ts` | Prints one pet's evenings as an owner reads them: the Signal, the shelf and the vet list. |
+| `testShelf.deno.ts` | Counts evenings where the shelf could lead her to do less than a warning asks, and recounts the vet list from the raw log. |
 | `madeUpPets.ts` | Made up cats and dogs with a known answer, seen through careful and careless owners. |
 | `clueFromCorpus.ts` | The repo's own made up pets, in the clue engine's shape. |
 | `todaysEngine.ts` | Today's shipped Signal, imported unchanged and run on the same pets. |
@@ -38,6 +40,11 @@ $D/testToday.deno.ts --sum t1.json t2.json t3.json t4.json
 # Both engines on the repo's own pets.
 $D/testCorpus.deno.ts --seeds 40 --from 20001 --step 7 --part 1/4 --out c1.json
 $D/testCorpus.deno.ts --sum c1.json c2.json c3.json c4.json
+
+# Read some evenings, then count the ones that could do harm, then recount the vet list by hand.
+$D/readShelf.deno.ts --pet eating-less --seed 1 --from 100
+$D/testShelf.deno.ts --mode shelf --seeds 3 --from 30001 --show
+$D/testShelf.deno.ts --mode vet --seeds 10 --from 30001 --show
 
 # Does the food test a clue suggests give the right answer?
 $D/testFairTest.deno.ts --seeds 60 --from 20001

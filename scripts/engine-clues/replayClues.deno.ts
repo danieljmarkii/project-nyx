@@ -12,7 +12,7 @@ import { readClues } from './clues.ts'
 import { shelfFor, type Shelf, type ShelfMemory } from './clueTier.ts'
 import { vetList, type VetList } from './tellTheVet.ts'
 import { parseDump } from './dumpRows.ts'
-import { asksForACall } from './todaysEngine.ts'
+import { asksForACall, asksForTheVet } from './todaysEngine.ts'
 
 export interface ClueEvening { day: string; call: boolean; signal: string[]; shelf: Shelf; vet: VetList | null }
 
@@ -24,6 +24,7 @@ if (import.meta.main) {
   const dump = parseDump(record, read(arg('--meals')))
   const nights = read(arg('--signal')) as { day: string; at: string; cards: { text: string; safety: boolean }[] }[]
   let memory: ShelfMemory = {}
+  let calledFor: number | null = null
   const out: ClueEvening[] = []
   const seen = new Set<string>()
   let lastVet = ''
@@ -31,8 +32,9 @@ if (import.meta.main) {
     const T = Date.parse(e.at)
     const call = asksForACall(e.cards)
     const k = knownAt(clueRecordAtT(dump, T), T)
-    const shelf = shelfFor(k, memory, { call, warning: e.cards.some((c) => c.safety) })
+    const shelf = shelfFor(k, memory, { call, warning: asksForTheVet(e.cards), calledFor })
     memory = shelf.memory
+    if (call) calledFor = T
     const vet = vetList(k, readClues(k, new Set(Object.keys(memory))), call)
     out.push({ day: e.day, call, signal: e.cards.map((c) => c.text), shelf, vet })
     for (const [i, c] of [...shelf.clues, ...shelf.rest].entries()) {

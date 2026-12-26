@@ -31,7 +31,7 @@ export function runPet(p: MadeUpPet, seed: number, step = 2): PetRun {
       held.add(c.key)
       // One clue can change what it points at ("soon after eating", later "soon after dry food"): each is scored.
       const id = `${c.key}|${c.points.at}|${c.points.way}`
-      const verdict = hit(c, p.right) ? 'right' : hit(c, p.fair) || c.points.way === 'too_soon' || c.points.way === 'cannot_tell' || c.points.way === 'unweighed' ? 'fair' : 'wrong'
+      const verdict = hit(c, p.right) ? 'right' : hit(c, p.fair) || c.points.way === 'too_soon' || c.points.way === 'cannot_tell' || c.points.way === 'unweighed' || c.points.way === 'seen_or_found' ? 'fair' : 'wrong'
       tonight.add(verdict)
       const s = shown.get(id)
       if (s) {
@@ -61,7 +61,7 @@ if (import.meta.main) {
       for (const r of mine) for (const k of new Set(r.shown.filter((s) => s.verdict === 'wrong').map((s) => s.kind))) bad.set(k, (bad.get(k) ?? 0) + 1)
       console.log(p.id.padEnd(30), String(mine.length).padStart(4), (p.right.length ? pct((r) => r.shown.some((s) => s.verdict === 'right')) : '-').padStart(6), med(first).padStart(5),
         pct((r) => r.shown.some((s) => s.verdict === 'right' && s.firmDay !== null)).padStart(5), pct((r) => r.shown.some((s) => s.verdict === 'wrong')).padStart(6), `${Math.round((100 * mine.reduce((a, r) => a + r.wrongNights, 0)) / mine.reduce((a, r) => a + r.nights, 0))}%`.padStart(6), pct((r) => r.shown.some((s) => s.verdict === 'wrong' && s.firmDay !== null)).padStart(6),
-        pct((r) => r.shown.some((s) => s.verdict === 'fair' && !/(too_soon|cannot_tell|unweighed)$/.test(s.key))).padStart(6), ' ', [...bad].map(([k, v]) => `${k} ${Math.round((100 * v) / mine.length)}%`).join(', '))
+        pct((r) => r.shown.some((s) => s.verdict === 'fair' && !/(too_soon|cannot_tell|unweighed|seen_or_found)$/.test(s.key))).padStart(6), ' ', [...bad].map(([k, v]) => `${k} ${Math.round((100 * v) / mine.length)}%`).join(', '))
     }
   } else {
     const seeds = Number(arg('--seeds', '40'))

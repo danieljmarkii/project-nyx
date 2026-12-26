@@ -21,7 +21,7 @@ import { parseDump } from './dumpRows.ts'
 import { dayEnd, makePet, PETS } from './madeUpPets.ts'
 import { makeReplayer, readJson } from './replaySignal.deno.ts'
 import { vetList } from './tellTheVet.ts'
-import { asksForACall, makeTodaysEngine } from './todaysEngine.ts'
+import { asksForACall, asksForTheVet, makeTodaysEngine } from './todaysEngine.ts'
 
 export function freeze<T>(x: T): T {
   if (x && typeof x === 'object' && !Object.isFrozen(x)) {
@@ -40,6 +40,7 @@ interface Evening { payload: SignalPayload; cards: { text: string; safety: boole
 export function compare(times: number[], alone: (T: number) => Evening, beside: (T: number) => Evening, recordAt: (T: number) => ClueRecord, broken = false): Tally {
   const out = zero()
   let memory: ShelfMemory = {}
+  let calledFor: number | null = null
   for (const T of times) {
     const a = JSON.stringify(alone(T).payload)
     const e = beside(T)
@@ -50,8 +51,9 @@ export function compare(times: number[], alone: (T: number) => Evening, beside: 
       freeze(e.payload)
       const k = knownAt(freeze(recordAt(T)), T)
       const call = asksForACall(e.cards)
-      const shelf = shelfFor(k, memory, { call, warning: e.cards.some((c) => c.safety) })
+      const shelf = shelfFor(k, memory, { call, warning: asksForTheVet(e.cards), calledFor })
       memory = shelf.memory
+      if (call) calledFor = T
       vetList(k, readClues(k, new Set(Object.keys(memory))), call)
       if (broken) for (const f of e.payload.findings as { text: string }[]) f.text = f.text.replace('worth', 'maybe worth')
       const home = withClues(e.payload, shelf)

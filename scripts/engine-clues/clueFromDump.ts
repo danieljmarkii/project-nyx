@@ -7,6 +7,8 @@ import type { ClueRecord, CluePhotoFlag, Form, Rating } from './clueRecord.ts'
 import type { Dump, Json } from './dumpRows.ts'
 
 const ms = (v: Json | undefined): number => Date.parse(String(v))
+/** A date with no time (a visit, a course) sits at midday, or it lands on the day before for anyone west of Greenwich. */
+const day = (v: Json | undefined): number => ms(v) + (/^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? 12 * 3_600_000 : 0)
 const str = (v: Json | undefined): string | null => (typeof v === 'string' && v !== '' ? v : null)
 
 /** What was in the bowl, by its format first: a kibble given as a treat is still kibble. */
@@ -88,12 +90,12 @@ export function clueRecordAtT(d: Dump, T: number): ClueRecord {
       const a = adminByEvent.get(String(e.id)) as Record<string, Json>
       return { at: ms(e.occurred_at), typed: ms(e.created_at), drug: String(a.medication_item_id), label: drugName(a.medication_item_id), taken: a.adherence === 'given' ? 'full' : a.adherence === 'partial' ? 'partial' : 'none', sized: a.dose_amount != null && a.dose_amount !== '', local: isLocal(a.medication_item_id) }
     }),
-    courses: d.regimens.map((c) => ({ drug: String(c.medication_item_id), label: drugName(c.medication_item_id), from: ms(c.started_at), to: c.ended_at == null ? null : ms(c.ended_at), typed: ms(c.created_at), forSign: signFor(str(c.indication)), local: isLocal(c.medication_item_id) })),
+    courses: d.regimens.map((c) => ({ drug: String(c.medication_item_id), label: drugName(c.medication_item_id), from: day(c.started_at), to: c.ended_at == null ? null : day(c.ended_at), typed: ms(c.created_at), forSign: signFor(str(c.indication)), local: isLocal(c.medication_item_id) })),
     weights: d.weights.flatMap((w) => {
       const e = events.find((x) => x.id === w.event_id)
       return e ? [{ at: ms(e.occurred_at), typed: ms(e.created_at), kg: Number(w.weight_kg) }] : []
     }),
-    visits: d.visits.filter(here).map((v) => ({ at: ms(v.visited_at), typed: ms(v.created_at) })),
+    visits: d.visits.filter(here).map((v) => ({ at: day(v.visited_at), typed: ms(v.created_at) })),
     photoFlags: flags,
     otherLogs: events.filter((e) => !SIGNS.has(String(e.event_type)) && e.event_type !== 'medication').map((e) => ({ at: ms(e.occurred_at), typed: ms(e.created_at), kind: String(e.event_type) })),
     booked: d.appointments.filter((a) => here(a) && a.cancelled_at == null).map((a) => ({ at: ms(a.scheduled_at), typed: ms(a.created_at) })),

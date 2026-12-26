@@ -84,3 +84,7 @@ export function makeTodaysEngine(rec: ClueRecord): (T: number) => TodaysEvening 
 /** Is tonight a night the Signal asks for a call? Read from the words Home shows, and wider than any one
  *  phrase: a call missed here would put clues beside it. The real build reads the card's own tier. */
 export const asksForACall = (cards: readonly { text: string }[]): boolean => cards.some((c) => /\bcall (to )?(your|the|a|an) ((emergency )?vet|(emergency )?clinic)\b|\bcall (today|now)\b/i.test(c.text))
+
+/** Does any card up there send her to the vet? Wider than the live "safety" mark, which leaves out the card
+ *  that says a warning has stood down and that the visit is still worth booking. */
+export const asksForTheVet = (cards: readonly { text: string; safety: boolean }[]): boolean => cards.some((c) => c.safety || /\b(vet|visit|clinic)\b/i.test(c.text))

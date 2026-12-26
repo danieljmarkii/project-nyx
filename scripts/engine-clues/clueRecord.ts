@@ -54,6 +54,7 @@ export interface Known {
   feeds: ClueFeed[]
   doses: ClueDose[]
   courses: ClueCourse[]
+  /** Every weight ever logged, however old: "no weight" has to be true. */
   weights: ClueWeight[]
   photoFlags: CluePhotoFlag[]
   visits: ClueVisit[]
@@ -72,8 +73,8 @@ const BOUT_GAP = 3 * HOUR
 
 export function knownAt(rec: ClueRecord, T: number): Known {
   const from = T - LOOKBACK_DAYS * DAY
-  const see = <R extends { at: number; typed: number }>(rows: R[]): R[] =>
-    rows.filter((r) => r.typed <= T && r.at <= T && r.at >= from).sort((a, b) => a.at - b.at)
+  const see = <R extends { at: number; typed: number }>(rows: R[], back = from): R[] =>
+    rows.filter((r) => r.typed <= T && r.at <= T && r.at >= back).sort((a, b) => a.at - b.at)
   const day = dayIn(rec.tz)
   const signs = see(rec.signs)
   const feeds = see(rec.feeds)
@@ -125,7 +126,7 @@ export function knownAt(rec: ClueRecord, T: number): Known {
     return out
   }
 
-  return { rec, now: T, today: day(T), signs, feeds, doses, courses, weights: see(rec.weights), photoFlags: see(rec.photoFlags), visits: rec.visits.filter((v) => v.typed <= T && v.at <= T).sort((a, b) => a.at - b.at), booked: rec.booked.filter((b) => b.typed <= T && b.at > T).sort((a, b) => a.at - b.at)[0] ?? null, sittings, covered, day, bouts, label }
+  return { rec, now: T, today: day(T), signs, feeds, doses, courses, weights: see(rec.weights, -Infinity), photoFlags: see(rec.photoFlags), visits: rec.visits.filter((v) => v.typed <= T && v.at <= T).sort((a, b) => a.at - b.at), booked: rec.booked.filter((b) => b.typed <= T && b.at > T).sort((a, b) => a.at - b.at)[0] ?? null, sittings, covered, day, bouts, label }
 }
 
 const dayCache = new Map<string, Map<number, number>>()
