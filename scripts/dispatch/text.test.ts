@@ -73,8 +73,12 @@ describe('the forms dispatch.md gives are forms the readers take', () => {
     expect(rules).toHaveLength(3);
     expect(rules.map((x) => page({ order: named(x) }).order.map((r) => r.kind))).toEqual([['chain'], ['one-at-a-time'], ['at-most']]);
     // The sentence that says what any other wording does is true of the reader.
-    expect(bullet).toContain('Any other wording holds every start until it is rewritten.');
+    expect(bullet).toContain('Any other wording holds every start until rewritten.');
     expect(page({ order: 'PR-01 and PR-02 never together' }).order.map((r) => r.kind)).toEqual(['unread']);
+    expect(bullet).toContain('**Allowed, and named** lists rows that may run together, and no wait.');
+    const leave = (says: string) => page({ order: `**Allowed, and named:** ${says}` }).order.map((r) => r.kind);
+    expect(leave('PR-01 and PR-02 may run together.')).toEqual(['allowed']);
+    expect(leave('PR-01 and PR-02 may run together once PR-03 merges.')).toEqual(['unread']);
   });
 
   it('each thing a row can wait for', () => {

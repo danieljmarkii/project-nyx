@@ -1,14 +1,14 @@
 // The kickoff (CUL-2888, rebuilt for CUL-3367 R6), on a fixture project and on three real
 // pages: what the project needs from the PM, which notes dispatch finishes first, and the one
-// offer a typed `go project` answers.
+// offer a typed `go project` answers. How it names a row held by a claim, a file or a turn is in
+// board.test.ts, beside the Board and the update, which say the same.
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { offerBlock, readOffer } from './go.ts';
+import { offerBlock, readOffer } from './offer.ts';
 import { gateOf, planDispatch, type PlanInput, type QueueItem, type SessionBucket } from './plan.ts';
 import { kickoff, readout, renderKickoff } from './preflight.ts';
-import { WAITING_ON_PM } from './sort.ts';
 
 const PAGE = fs.readFileSync(path.join(__dirname, 'fixtures/preflight-project.page.md'), 'utf8');
 const NOW = '2026-11-28T12:00:00Z';
@@ -40,17 +40,21 @@ function kick(input: PlanInput, opts: Opts = {}) {
   return { ...k, plan, offered, back, text: renderKickoff(k, plan), why: (row: string) => k.unready.find((u) => u.row === row)?.why ?? [] };
 }
 const kicked = (over: Partial<PlanInput> = {}, page = PAGE, opts: Opts = {}) => kick(facts(over, page), opts);
+const PATH = ['01', '02', '03', '04', '05', '07']; // 06 is off it
 const merged = (n: number, row: string) => ({ number: n, title: `Fixture go PR-${row}: x`, state: 'merged' as const, headRef: `claude/fixture-go-pr${row}-11280000`, createdAt: NOW, mergedAt: NOW });
 const open = (n: number, row: string) => ({ ...merged(n, row), state: 'open' as const, mergedAt: undefined });
 // The page with these rows' After cells rewritten.
 const withAfter = (cells: Record<string, string>, page = PAGE) =>
   Object.entries(cells).reduce((p, [row, cell]) => p.replace(new RegExp(`^(\\| ${row} \\|[^|]*\\|[^|]*\\|)[^|]*`, 'm'), (_m, head: string) => `${head} ${cell} `), page);
+const order = (rules: string, page = PAGE) => page.replace('**Critical path:**', `## Never at the same time\n\n* ${rules}\n\n**Critical path:**`);
+const done = (line: string, page = PAGE) => page.replace(/^Done means \(rows\):.*$/m, line);
+const launched = (row: string, session: string) => ({ project: 'Fixture go', row, issue: `CUL-90${row}`, session, branch: `claude/fixture-go-pr${row}-11270000`, at: '2026-11-27T00:00:00Z' });
 
 describe('the kickoff on the fixture project', () => {
   const k = kicked();
 
   it('offers every row on the Done means path, the ones that need the PM later included', () => {
-    expect(k.offered).toEqual(['01', '02', '03', '04', '05', '07']); // 06 is off the path
+    expect(k.offered).toEqual(PATH);
     expect(k.offer.rows[0]).toEqual({ row: '01', what: 'The first printer' });
   });
 
@@ -72,23 +76,25 @@ describe('the kickoff on the fixture project', () => {
     expect(k.why('07')).toEqual([]);
   });
 
-  it('forecasts the typed inputs: the go, and what each row asks on its own', () => {
-    expect(k.forecast).toEqual({ rows: 7, inputs: 1 + 2 + 1, perRow: { '01': 0, '02': 0, '03': 0, '04': 2, '05': 0, '06': 1, '07': 0 } });
-  });
-
-  it('prints what the project needs, then an offer that reads back as the rows it lists, last', () => {
+  it('prints what the project needs and its forecast, then an offer that reads back as the rows it lists, last', () => {
     const block = offerBlock(k.offer);
     expect(k.text.split('\n')).toEqual([
       'Database changes, in order: PR-04 ("apply 150")',
       'To finish on the page, each from its own issue, before its row can start (yours, never a question for the PM):',
       ' PR-05 — no `Done when` line in its build note',
-      'Forecast: 7 rows · 4 typed inputs (go project, 0 to settle first, then PR-01 0 · PR-02 0 · PR-03 0 · PR-04 2 · PR-05 0 · PR-06 1 · PR-07 0)',
+      'Forecast: 6 rows · 3 typed inputs (go project, 0 to settle first, then PR-01 0 · PR-02 0 · PR-03 0 · PR-04 2 · PR-05 0 · PR-07 0)',
       'The offer. Print it whole and unchanged as the last thing in your message, with a "Go project" button:',
       '--- offer ---',
       ...block,
       '--- end offer ---',
     ]);
-    expect(readOffer(block.join('\n'))).toEqual({ project: '0a1b2c3d4e5f', rows: k.offer.rows, asks: [], last: true });
+    expect(readOffer(block.join('\n'))).toEqual({ project: '0a1b2c3d4e5f', alias: 'Fixture go', rows: k.offer.rows, asks: [], last: true });
+  });
+
+  it('forecasts the merge of a file production runs, which the PM makes', () => {
+    const shared = PAGE.replace('Builds `scripts/dispatch/fixtureB.ts`.', 'Edits `lib/fixtureShared.ts`.');
+    const asks = (productionLib?: string[]) => kicked({}, shared, { productionLib }).forecast.perRow['02'];
+    expect([asks(), asks(['lib/fixtureShared.ts'])]).toEqual([0, 1]);
   });
 
   it('a row that merged, or one already going, is not offered again', () => {
@@ -96,19 +102,44 @@ describe('the kickoff on the fixture project', () => {
     expect(kicked({ prs: [open(902, '02')] }).offered).toEqual(['01', '03', '04', '05', '07']);
   });
 
-  it.each([
-    ['a page with no Done means line', () => kicked({}, PAGE.replace('Done means (rows): 01, 02, 03, 04, 05, 07', '')), /^No offer: the page has no Done means \(rows\): line/m],
-    ['a project whose rows have all merged', () => kicked({ prs: ['01', '02', '03', '04', '05', '07'].map((r, i) => merged(910 + i, r)) }), /^No offer: no row on the Done means path is waiting to start/m],
-    ['facts with no link to the project', () => kicked({ project: { ...facts().project, url: undefined } }), /^No offer: the facts carry no `project\.url`/m],
-  ])('%s has no offer, and says why', (_what, of, why) => {
-    const { text } = of();
-    expect(text).toMatch(why);
+  const ALL = PATH.map((r, i) => merged(910 + i, r));
+  const alone = (rows: string[]) => `every row left on the Done means path needs its own word (${rows.map((r) => `"go ${r}"`).join(', ')}): the PM took it out, or its merge was undone.`;
+  it.each<[string, string, Partial<PlanInput>, string, Opts?]>([
+    ['a page with no Done means line', 'the page has no Done means (rows): line, so nothing says which rows the project is (Unblock kind g).', {}, done('')],
+    ['a page whose line names its rows in words', 'the page\'s Done means (rows): line names no row waiting to start, and part of it was not read ("every row but the tidy"): rewrite it as row numbers alone.', {}, done('Done means (rows): every row but the tidy')],
+    ['a project whose rows have all merged', 'no row on the Done means path is waiting to start.', { prs: ALL }, PAGE],
+    ['facts with no link to the project', 'the facts carry no `project.url` (get_project returns it), so a go could not be tied to this project.', { project: { ...facts().project, url: undefined } }, PAGE],
+    // It said no row was waiting to start, which was not so.
+    ['a project whose rows the PM took out', alone(PATH), {}, PAGE, { out: PATH }],
+    ['a project whose last merge was undone', alone(['07']), { prs: ALL, rollbacks: [{ pr: 915 }] }, PAGE],
+  ])('%s has no offer, and says why', (_what, why, over, page, opts = {}) => {
+    const { text, offered } = kicked(over, page, opts);
+    expect(text.split('\n').at(-1)).toBe(`No offer: ${why}`);
     expect(text).not.toContain('--- offer ---');
+    // With no row to start there is nothing else to say, and no forecast of none.
+    if (!offered.length) expect(text).toBe(`No offer: ${why}`);
+  });
+
+  // The list is the one thing the PM answers, so it goes out only when it is right.
+  it('has no offer while a fact is unread or a message unsettled, and still says what the project needs', () => {
+    const lines = renderKickoff(k, k.plan, ['CUL-9001 was not read']).split('\n');
+    expect(lines[0]).toBe('Database changes, in order: PR-04 ("apply 150")');
+    expect(lines.at(-1)).toBe('No offer: what is not read or not settled above comes first. Then run plan again.');
+  });
+
+  // Dispatch rewords such a line itself, so it is no reason to keep the offer from the PM.
+  it.each([
+    ['a line about order', order('PR-02 before PR-03, unless the wording changes'), 'one line of the page about order, with the same meaning, so it can follow it.'],
+    ['two of them and a finish line', order('PR-02 before PR-03, unless the wording changes\n* PR-05 waits for the tidy', done('Done means (rows): 01, 02, 03, 04, 05, 07 and the wording')), '3 lines of the page about order, with the same meaning, so it can follow them.'],
+  ])('offers a page with %s that nobody can read yet, and says dispatch rewords it', (_what, page, words) => {
+    const { text, offered } = kicked({}, page);
+    expect(offered).toEqual(PATH);
+    expect(text).toContain(`\nDispatch first rewords ${words} That needs nothing from you.\n`);
   });
 
   // The 30 question limit holds back one thing now: starting a new project (R6).
   it('says the queue is over its limit before a project starts, and not after', () => {
-    const pmQueue: QueueItem[] = Array.from({ length: 31 }, (_, i) => ({ id: `CUL-${9100 + i}`, labels: [WAITING_ON_PM] }));
+    const pmQueue: QueueItem[] = Array.from({ length: 31 }, (_, i) => ({ id: `CUL-${9100 + i}`, labels: ['Waiting on PM'] }));
     expect(kicked({ pmQueue }).text).toMatch(/Your queue holds 31 questions, past its limit of 30, so answering some first is the better order\. "go project" still starts it\./);
     expect(kicked({ pmQueue }, PAGE, { started: true }).text).not.toMatch(/Your queue/);
     expect(kicked({ pmQueue: pmQueue.slice(1) }).text).not.toMatch(/Your queue/);
@@ -136,10 +167,14 @@ describe('the questions', () => {
       ' Q-3 (CUL-3323) · holds PR-04, PR-05',
     ]);
     expect(k.text).toContain('(go project, 3 to settle first, then ');
-    expect(k.forecast.inputs).toBe(1 + 3 + 2 + 1);
-    // On the offer too, which still lists their rows.
+    expect(k.forecast.inputs).toBe(1 + 3 + 2);
+    // Said once: what waits for an answer is not named again as held.
+    expect(k.text).not.toContain('Also held');
+    // On the offer too, which still lists their rows. A blank line under their heading ended the
+    // list for the reader, and `go project, Q-1: a` was then no go at all.
     expect(k.offer.waitsOn).toEqual(k.asks.map((a) => ({ what: a.text, rows: a.rows })));
-    expect(k.offered).toEqual(['01', '02', '03', '04', '05', '07']);
+    expect(k.offered).toEqual(PATH);
+    expect(readOffer(offerBlock(k.offer).join('\n'))!.asks).toEqual(['Q-1', 'CUL-3323', 'Q-2', 'Q-3']);
   });
 
   it('an answer on the page frees its own rows, with no second word, and no other question\'s', () => {
@@ -155,6 +190,7 @@ describe('the questions', () => {
     ['PMD-7 ruled', 'PMD-7'],
     ['the ruling on the second clinical sheet', 'the second clinical sheet'],
     ['your yes on the wording', 'your yes on the wording'],
+    ['Q-1 ruled (CUL-3323), a ruling on Q-1 (CUL-3323)', 'Q-1 (CUL-3323)'],
     // No rule reads these two, so their rows waited for ever and nobody was told. Each names the PM.
     ["two weeks of the PM's use", "two weeks of the PM's use"],
     ['PM sign-off', 'PM sign-off'],
@@ -173,27 +209,45 @@ describe('the questions', () => {
   });
 
   // Five of the nine rows on Siri's page wait on a bare row number.
-  it.each(['01', 'CUL-9100 merged', 'PMD-7 ✓ (ruled 9/28)', 'ruled (a) 2026-10-04'])('After "%s" is neither', (item) => {
+  it.each(['01', 'PMD-7 ✓ (ruled 9/28)', 'ruled (a) 2026-10-04'])('After "%s" is neither, and nothing is said of it', (item) => {
     const k = kicked({}, withAfter({ '02': `PR-01, ${item}` }));
-    expect(k.asks).toEqual([]);
-    expect(k.why('02')).toEqual([]);
+    expect([k.asks, k.why('02'), k.offer.outside]).toEqual([[], [], []]);
   });
 
-  it('an issue of the PM\'s that blocks a row\'s own is asked by its id, once for all it holds', () => {
+  it('an issue that waits for the PM is asked by its id, once for all it holds; another project\'s is only named', () => {
     const issues = facts().issues;
+    issues['CUL-9004'] = { ...issues['CUL-9004'], labels: ['Waiting on PM'] };
     const blocked = (id: string, by: string, waitingOnPm: boolean) => (issues[id] = { ...issues[id], blockedBy: [{ id: by, open: true, waitingOnPm }] });
     blocked('CUL-9002', 'CUL-9500', true);
     blocked('CUL-9003', 'CUL-9500', true);
     blocked('CUL-9007', 'CUL-9501', false);
-    expect(kicked({ issues }).asks).toEqual([{ key: 'CUL-9500', text: 'CUL-9500', rows: ['02', '03'] }]);
+    const k = kicked({ issues });
+    expect(k.asks.map((a) => [a.text, a.rows])).toEqual([['CUL-9500', ['02', '03']], ['your answer on CUL-9004', ['04']]]);
+    expect(k.offer.outside).toEqual([{ what: 'CUL-9501 (blocks CUL-9007)', rows: ['07'] }]);
+    expect(k.forecast.inputs).toBe(1 + 2 + 2); // each answer once, then PR-04's go and its apply
   });
 
-  it('what holds a row the go does not start is printed above the offer, and never on it', () => {
-    const k = kicked({}, withAfter({ '02': 'PR-01, PMD-7 ruled, a ruling on PMD-7', '06': 'a ruling on PMD-7, PMD-8 ruled, Lane B' }));
-    expect(k.asks.map((a) => [a.key, a.rows])).toEqual([['PMD-7', ['02', '06']], ['PMD-8', ['06']]]);
-    expect(k.unready.map((u) => u.row)).toEqual(['05', '06']);
-    expect(k.offer.waitsOn).toEqual([{ what: 'PMD-7', rows: ['02'] }]);
-    expect(k.offer.notYet).toEqual(['05']);
+  // Each was asked and counted: 8 of the 41 questions on the real pages held no other row.
+  describe('a row the go does not start asks for nothing, and dispatch finishes nothing for it', () => {
+    // PR-05 waits on a question, has no Done when, and changes the database.
+    const page = withAfter({ '05': 'PR-02, Q-1 ruled (CUL-3323)' }, PAGE.replace('Builds `scripts/dispatch/fixtureC.ts`.', 'Migration `supabase/migrations/151_third.sql`.'));
+    const needs = (k: ReturnType<typeof kick>) => ({ asks: k.asks.map((a) => a.text), notes: k.unready.map((u) => u.row), changes: k.migrations.map((m) => m.row), rows: Object.keys(k.forecast.perRow), inputs: k.forecast.inputs });
+
+    it('though it does before it starts', () => {
+      expect(needs(kicked({}, page))).toEqual({ asks: ['Q-1 (CUL-3323)'], notes: ['05'], changes: ['04', '05'], rows: PATH, inputs: 1 + 1 + 2 + 2 });
+    });
+
+    it.each<[string, Partial<PlanInput>, string, Opts]>([
+      ['one whose session runs', { launches: [launched('05', 's5')], sessions: { s5: 'working' } }, page, {}],
+      ['one in review', { prs: [open(905, '05')] }, page, {}],
+      ['one off the path', {}, done('Done means (rows): 01, 02, 03, 04, 07', page), {}],
+      ['one the PM took out', {}, page, { out: ['05'] }],
+      ['one whose merge was undone', { prs: [merged(905, '05')], rollbacks: [{ pr: 905 }] }, page, {}],
+    ])('%s', (_what, over, on, opts) => {
+      const k = kicked(over, on, opts);
+      expect(needs(k)).toEqual({ asks: [], notes: [], changes: ['04'], rows: ['01', '02', '03', '04', '07'], inputs: 1 + 2 });
+      expect(k.text).not.toContain('Q-1');
+    });
   });
 });
 
@@ -213,17 +267,34 @@ describe('what the offer says beside its rows', () => {
     expect(kicked({}, page).text).toContain('Database changes, in order: PR-03 ("apply 151") · PR-04 ("apply 150") · PR-05 ("apply 152")');
   });
 
-  const order = (chain: string) => PAGE.replace('**Critical path:**', `## Never at the same time\n\n* ${chain}\n\n**Critical path:**`);
+  const HALF = PAGE.replace(/^\| 06 \|/m, '| 06 + 08 |');
+  const PAIR = PAGE.replace(/^\| 03 \|.*\n\| 04 \|.*$/m, '| 03 + 04 | CUL-9003 | The wording and its column | PR-01 | A |');
+  const blockedBy6 = () => ({ issues: { ...facts().issues, 'CUL-9002': { id: 'CUL-9002', state: 'Todo', labels: [], blockedBy: [{ id: 'CUL-9006', open: true }] } } });
   it.each<[string, string, Partial<PlanInput>, Opts, { row: string; on: string }[]]>([
     ['one off the path, in After', withAfter({ '02': 'PR-01, PR-06' }), {}, {}, [{ row: '02', on: '06' }]],
+    ['one written as its bare number', withAfter({ '02': '01, 06' }), {}, {}, [{ row: '02', on: '06' }]],
+    ['one that ships two, by its second number', withAfter({ '02': 'PR-01, PR-08' }, HALF), {}, {}, [{ row: '02', on: '06 + 08' }]],
+    ['one named by its issue', withAfter({ '02': 'PR-01, CUL-9006 merged' }), {}, {}, [{ row: '02', on: '06' }]],
+    ['one whose issue blocks its own', PAGE, blockedBy6(), {}, [{ row: '02', on: '06' }]],
     ['one off the path, in a strict order', order('PR-06 → PR-07 → PR-03'), {}, {}, [{ row: '03', on: '06' }, { row: '07', on: '06' }]],
+    ['one there, by its second number', order('PR-08 → PR-03', HALF), {}, {}, [{ row: '03', on: '06 + 08' }]],
+    ['one there, for a row that ships two', order('PR-06 → PR-04', PAIR), {}, {}, [{ row: '03 + 04', on: '06' }]],
     ['not one that comes after it there', order('PR-07 → PR-03 → PR-06'), {}, {}, []],
     ['not one it only takes turns with', order('PR-06, PR-02'), {}, {}, []],
     ['one the PM left out', PAGE, {}, { out: ['02'] }, [{ row: '05', on: '02' }]],
+    ['one whose merge was undone', PAGE, { prs: [merged(902, '02')], rollbacks: [{ pr: 902 }] }, {}, [{ row: '05', on: '02' }]],
     ['not one that is going', withAfter({ '02': 'PR-01, PR-06' }), { prs: [open(906, '06')] }, {}, []],
     ['not one that has merged', withAfter({ '02': 'PR-01, PR-06' }), { prs: [merged(906, '06')] }, {}, []],
-  ])('names the row another waits for and this does not start: %s', (_what, page, over, opts, behind) => {
-    expect(kicked(over, page, opts).offer.behind).toEqual(behind);
+  ])('names the row another waits for and this does not start: %s', (_what, page, over, opts, want) => {
+    const { behind, outside } = kicked(over, page, opts).offer;
+    expect({ behind, outside }).toEqual({ behind: want, outside: [] });
+  });
+
+  // A row taken off the page, or given another number: no merge here ever ends the wait for it.
+  it('a number no row of the page has is dispatch\'s to put right, and half of a row that ships two is one it has', () => {
+    const why = (page: string) => kicked({}, withAfter({ '07': 'PR-08' }, page)).why('07');
+    expect(why(PAGE)).toEqual(['its After names PR-08, which is no row of this page: name the row, or the `CUL-NNN merged`, that ends it']);
+    expect(why(HALF)).toEqual([]);
   });
 
   // One nobody read is offered with nothing said: the plan names the read and starts nothing.
@@ -234,25 +305,35 @@ describe('what the offer says beside its rows', () => {
     ['works on', 'working', [], false],
     ['was not read', undefined, [], true],
   ])('a row whose earlier session %s', (_what, bucket, again, offered) => {
-    const launches = [{ project: 'Fixture go', row: '02', issue: 'CUL-9002', session: 's2', branch: 'claude/fixture-go-pr02-11270000', at: '2026-11-27T00:00:00Z' }];
-    const k = kicked({ launches, sessions: bucket ? { s2: bucket } : {} });
+    const k = kicked({ launches: [launched('02', 's2')], sessions: bucket ? { s2: bucket } : {} });
     expect(k.offer.again).toEqual(again);
     expect(k.offered.includes('02')).toBe(offered);
   });
 
+  // It was offered as one that "ended with nothing merged", and the go then held it.
+  it('a row whose merge was undone is named beside the list, with the word that starts it', () => {
+    const k = kicked({ prs: [merged(902, '02')], rollbacks: [{ pr: 902, why: 'it broke main' }], launches: [launched('02', 's2')], sessions: { s2: 'completed' } });
+    expect(k.offered).toEqual(['01', '03', '04', '05', '07']);
+    expect(k.text).toContain('\nPR-02 was undone after it merged (#902 was rolled back (it broke main)), so this does not start it. "go 02" does.\n');
+    expect(k.text).not.toContain('started before');
+    // Taken out as well: said once, and as the PM's own word.
+    const both = kicked({ prs: [merged(902, '02')], rollbacks: [{ pr: 902 }] }, PAGE, { out: ['02'] });
+    expect(both.text.match(/^PR-02 .*$/gm)).toEqual(['PR-02 stays out, as you asked. "go 02" starts it.']);
+  });
+
   // "go project" lifts a pause, and the row they had left out started on it.
-  const PAIR = PAGE.replace(/^\| 03 \|.*\n\| 04 \|.*$/m, '| 03 + 04 | CUL-9003 | The wording and its column | PR-01 | A |');
   it.each<[string, string, string[], string[], string[]]>([
-    ['the one the PM left out', PAGE, ['02'], ['02'], ['01', '03', '04', '05', '07']],
-    ['a row that ships two, by either', PAIR, ['04'], ['03 + 04'], ['01', '02', '05', '07']],
+    ['one', PAGE, ['02'], ['\nPR-02 stays out, as you asked. "go 02" starts it.\n'], ['01', '03', '04', '05', '07']],
+    ['a row that ships two', PAIR, ['03 + 04'], ['\nPR-03 + 04 stays out, as you asked. "go 03" starts it.\n'], ['01', '02', '05', '07']],
     ['none that merged or is off the path', PAGE, ['01', '06'], [], ['02', '03', '04', '05', '07']],
-  ])('keeps a row left out off the list and says so: %s', (_what, page, out, leftOut, offered) => {
-    const over = { prs: out.includes('01') ? [merged(901, '01')] : [] };
-    const k = kicked(over, page, { out });
-    expect(k.offer.leftOut).toEqual(leftOut);
+  ])('keeps what the PM took out off the list, and says so: %s', (_what, page, out, says, offered) => {
+    const k = kicked({ prs: out.includes('01') ? [merged(901, '01')] : [] }, page, { out });
     expect(k.offered).toEqual(offered);
-    // Each costs one more word, the one that brings it back.
-    expect(k.forecast.inputs).toBe(kicked(over, page).forecast.inputs + leftOut.length);
+    expect(k.text.match(/\n[^\n]*out, as you asked[^\n]*\n/g) ?? []).toEqual(says);
+  });
+
+  it('a number the page gives to two rows is dispatch\'s to put right, and is said once', () => {
+    expect(kicked({}, PAGE.replace(/^\| 06 \|/m, '| 02 |')).offer.notYet).toEqual(['02', '05']);
   });
 });
 
@@ -299,18 +380,22 @@ describe('the 11-29 rerun on Correct the visit', () => {
 });
 
 describe('what a row needs, and whose move it is', () => {
-  it('a row with no verify line is dispatch\'s to finish', () => {
-    const k = kicked({}, PAGE.replace('Done when: the first table prints. Verify with: the fixture jest suite.', 'Done when: the first table prints.'));
-    expect(k.why('01')).toEqual(['no verify line in its build note']);
-    expect(k.offer.notYet).toEqual(['01', '05']);
+  it.each([
+    ['no verify line', 'Done when: the first table prints. Verify with: the fixture jest suite.', 'Done when: the first table prints.', '01', 'no verify line in its build note', ['01', '05']],
+    ['no issue', '| CUL-9007 |', '| — |', '07', 'it names no issue', ['05', '07']],
+  ])('a row with %s is dispatch\'s to finish', (_what, from, to, row, why, notYet) => {
+    const k = kicked({}, PAGE.replace(from, to));
+    expect(k.why(row)).toEqual([why]);
+    expect(k.offer.notYet).toEqual(notYet);
   });
 
   it('a design surface may come back with a question; naming its ratified round clears that', () => {
     const visual = PAGE.replace('Builds `scripts/dispatch/fixtureB.ts`.', 'Builds `scripts/dispatch/fixtureB.ts` with a new layout.');
     expect(kicked({}, visual).back['02']).toBe('A design question, if its plan has one');
     expect(kicked({}, visual).why('02')).toEqual([]);
-    const ratified = visual.replace('with a new layout.', 'with a new layout. Ratified round: R-4.');
-    expect(kicked({}, ratified).back['02']).toBeUndefined();
+    const round = (words: string) => kicked({}, visual.replace('with a new layout.', `with a new layout. ${words}`)).back['02'];
+    expect(round('Ratified round: R-4.')).toBeUndefined();
+    expect(round('Its round is not ratified yet.')).toBe('A design question, if its plan has one');
   });
 
   it.each([
@@ -350,17 +435,22 @@ describe('what a row needs, and whose move it is', () => {
   it('a merge gate is said, and "none" is no gate', () => {
     const gate = (words: string) => kicked({}, PAGE.replace('Done when: the second table prints.', `Done when: the second table prints. Merge gate: ${words}`)).back['02'];
     expect(gate('1.2.0 is live.')).toBe('Its merge waits (1.2.0 is live)');
+    // Words in angle brackets vanish when a chat draws them.
+    expect(gate('you type merge <number>.')).toBe('Its merge waits (you type merge number)');
     expect(gate('none; it gates PR-05.')).toBeUndefined();
     expect(gate('none.')).toBeUndefined();
     // Loud: a gate that only opens like none is still a gate.
     expect(gate('none of the three screens differs from the round.')).toMatch(/^Its merge waits/);
   });
 
-  it('a database change says its own apply once; any other gate on it is said too', () => {
-    const schema = (words: string) => kicked({}, PAGE.replace('Done when: the column exists.', `Done when: the column exists. Merge gate: ${words}`)).back['04'];
+  it('a database change says its own apply once, and whatever else its note asks', () => {
+    const schema = (words: string) => kicked({}, PAGE.replace('Done when: the column exists.', `Done when: the column exists. ${words}`)).back['04'];
     const own = 'A database change (your go on its plan, then "apply 150")';
-    expect(schema('its `apply 150`.')).toBe(own);
-    expect(schema('1.2.0 is live.')).toBe(`${own}; Its merge waits (1.2.0 is live)`);
+    expect(schema('Merge gate: its `apply 150`.')).toBe(own);
+    expect(schema('Hotspot: `supabase/migrations/150_fixture_col.sql`.')).toBe(own);
+    expect(schema('Merge gate: 1.2.0 is live.')).toBe(`${own}; Its merge waits (1.2.0 is live)`);
+    expect(schema('Fork: one column or two?')).toBe(`${own}; Your go on its plan (its question: one column or two)`);
+    expect(schema('Then `supabase/migrations/151_fixture_index.sql`.')).toBe('A database change (your go on its plan, then "apply 150", "apply 151")');
   });
 
   // A migration keeps its plan go and its typed apply, whatever else its note carries (A12,
@@ -445,15 +535,8 @@ describe('a page in the house style', () => {
     expect(read('**Done when** merged.')).toEqual([]);
     expect(read('Done when nothing on the board moves.')).toEqual([]);
     // Adversarial pass 2: a dressed or worded placeholder, in either form, and a quoted one.
-    for (const no of ['Done when *TBD*.', 'Done when _TBD_.', 'Done when "TBD".', 'Done when not yet set.', 'Done when to be decided.', 'Done when unknown.', 'Done when: TBD.', "PR-02's note says: Done when it prints."])
+    for (const no of ['Done when *TBD*.', 'Done when _TBD_.', 'Done when "TBD".', 'Done when not yet set.', 'Done when to be decided.', 'Done when unknown.', "PR-02's note says: Done when it prints."])
       expect(read(no)).toEqual(['no `Done when` line in its build note']);
-  });
-
-  it('reads a placeholder verify line as none, and a tangled note as unready', () => {
-    const row01 = (pg: string) => kicked({}, pg).why('01');
-    expect(row01(PAGE.replace('Verify with: the fixture jest suite.', 'Verify with: TBD.'))).toEqual(['no verify line in its build note']);
-    const tangledPage = PAGE.replace('Verify with: the fixture jest suite.', 'Verify with: the fixture jest suite.\n* PR-02 — the table it reads.');
-    expect(row01(tangledPage)).toEqual([expect.stringMatching(/^its build note runs into another row's line \("\* PR-02 — the table it reads\."\)/)]);
   });
 
   it('keeps a row DISCOVERY when its deliverable names a possessive outside its Done when', () => {

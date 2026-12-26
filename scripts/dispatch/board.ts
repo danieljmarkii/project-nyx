@@ -54,6 +54,8 @@ export function shortReason(reason: string): string {
     [/^a ruling: "(.*)"/, (m) => `ruling: ${m[1].split(/\s+/).slice(0, 3).join(' ')}`],
     [/^a PM action: "(.*)"/, (m) => `you: ${m[1].replace(/\*/g, '').split(/\s+/).slice(0, 3).join(' ')}`],
     [/^after (CUL-\d+), not done/, (m) => m[1]],
+    [/^after (CUL-\d+), and (#\d+), which closed it, was undone/, (m) => `${m[1]} (${m[2]} was undone)`],
+    [/^the page gives PR-.* to more than one row/, () => 'its number, given twice'],
     [/^a release gate/, () => 'the release gate'],
     [/^a GA gate/, () => 'a GA gate'],
     [/^a partial or conditional After/, () => 'a partial After'],
@@ -74,6 +76,12 @@ export function shortReason(reason: string): string {
     if (m) return f(m);
   }
   return reason.split(/\s+/).slice(0, 5).join(' ');
+}
+
+// Each hold once. A row its After cell and an order rule both name waits for one thing.
+export function shortReasons(reasons: string[]): string[] {
+  const all = [...new Set(reasons.map((x) => cell(shortReason(x))))];
+  return all.filter((x) => !(x.endsWith(' (in order)') && all.includes(x.slice(0, -' (in order)'.length))));
 }
 
 function stateCell(v: Verdict): string {
@@ -104,6 +112,8 @@ function waveLines(plan: Plan): { wave: string; done: number; of: number }[] {
 }
 
 const list = (xs: string[]) => (xs.length ? xs.join('; ') : 'nothing');
+// A row whose merge was undone: the offer leaves it out, and only its own word starts it.
+export const undone = (plan: Plan, row: RowId) => !!plan.verdicts.find((v) => v.row === row)?.flags.some((f) => /^#\d+ was rolled back/.test(f));
 const typed = (row: RowId) => `"go ${row.split(' + ')[0]}"`;
 
 // What the PM is asked for beside the pull requests and sessions that wait for them: their go,
@@ -133,9 +143,10 @@ function heads(plan: Plan, go?: BoardGo) {
   for (const d of plan.doubled) waiting.push(`PR-${d.row} (two sessions build it, close one: ${d.sessions.join(', ')})`);
   const ready = [
     ...plan.launch.map((r) => `PR-${r} (${go?.paused ? 'ready, and paused' : go?.stopped ? 'ready, and held' : 'starts by itself'})`),
-    ...plan.proposal.map((r) => `PR-${r} (${go?.offered ? 'ready' : 'proposed'})`),
+    ...plan.proposal.map((r) => `PR-${r} (${go?.offered && plan.recommended.includes(r) && !undone(plan, r) ? 'ready' : 'proposed'})`), // "ready" is said only of a row the offer starts
     ...plan.overCap.map((r) => `PR-${r} (over the cap)`),
     ...plan.goHeld.filter((h) => h.by === 'dispatch').map((h) => `PR-${h.row} (dispatch settles this first: ${cell(h.why).split('; ')[0]})`),
+    ...plan.goHeld.filter((h) => h.by === 'out').map((h) => `PR-${h.row} (${h.why}, ${typed(h.row)} starts it)`),
   ];
   // Every other row that has not started, with what it waits for: one held by anything but a
   // merge was on no line the PM reads.
@@ -143,7 +154,7 @@ function heads(plan: Plan, go?: BoardGo) {
     .filter((v) => !v.ready && v.state.kind === 'none' && v.reasons.length)
     .map((v) => {
       const after = v.reasons.map((x) => /^after (PR-\S+), not merged/.exec(x)?.[1]);
-      return after.every(Boolean) ? `PR-${v.row} after ${after.join(', ')}` : `PR-${v.row} waits on ${[...new Set(v.reasons.map((x) => cell(shortReason(x))))].join(', ')}`;
+      return after.every(Boolean) ? `PR-${v.row} after ${after.join(', ')}` : `PR-${v.row} waits on ${shortReasons(v.reasons).join(', ')}`;
     });
   const top = plan.pmHolds.slice(0, 3).map((h) => `${cell(h.text)} (frees ${h.freesOutright.length})`);
   const forYou = plan.pmHolds.length > 3 ? [...top, `and ${plan.pmHolds.length - 3} more`] : top;

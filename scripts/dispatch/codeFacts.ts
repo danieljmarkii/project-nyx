@@ -19,7 +19,7 @@ const ROOT = process.cwd();
 function readList(rel: string, name: string): string[] | undefined {
   const file = path.join(ROOT, rel);
   if (!fs.existsSync(file)) return undefined;
-  const src = fs.readFileSync(file, 'utf8');
+  const src = fs.readFileSync(file, 'utf8').replace(/\/\/.*$/gm, ''); // a comment's apostrophe is no quote
   const m = new RegExp(`export const ${name}\\b[^=]*=\\s*\\[([^\\]]*)\\]`).exec(src);
   return m ? [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : undefined;
 }

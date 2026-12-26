@@ -4,8 +4,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { OLD, SELF, callLines, id, meterEvent, notFoundLines, phoneEvent, queuedLine, readLines, saidEvent, saidLine, typedLine, webEvent } from './fixtures/record.ts';
-import { eventKey, ownRecordFile, ownSession, parseRecord, readOwnRecord, textOf } from './record.ts';
+import { FIRST, MIDDLE, OLD, SELF, callLines, id, meterEvent, notFoundLines, phoneEvent, queuedLine, readLines, saidEvent, saidLine, shortenedLine, typedLine, webEvent } from './fixtures/record.ts';
+import { eventKey, ownRecordFile, ownSession, parseRecord, readOwnRecord, textOf, utc } from './record.ts';
 
 const AT = '2026-12-24T15:00:00Z';
 const turns = (...lines: string[]) => parseRecord(lines).turns.map((t) => `${t.who}: ${t.text}`);
@@ -34,10 +34,16 @@ describe('the turns', () => {
     expect(turns(typedLine(1, AT, 'go project', over))).toEqual(['person: go project']);
   });
 
+  // "Looks good so far." with "skip 7" on the next line once kept its first line alone.
+  it('keeps every line of a message, sent while the session worked or not', () => {
+    for (const line of [typedLine, queuedLine]) expect(turns(line(1, AT, 'Looks good so far.\nskip 7'))).toEqual(['person: Looks good so far.\nskip 7']);
+  });
+
   it.each([
     ['a shortening summary', { isCompactSummary: true }],
     ['a command or skill body', { isMeta: true }],
     ['a message from another session', { origin: { kind: 'peer' } }],
+    ['a background notice', { origin: { kind: 'task-notification' } }],
     ['a helper', { isSidechain: true }],
   ])('%s is not a turn', (_k, over) => {
     expect(turns(typedLine(1, AT, 'go project', over))).toEqual([]);
@@ -50,23 +56,99 @@ describe('the turns', () => {
   it('a tool answer and a broken last line are not turns', () => {
     expect(turns(...callLines('get_event', { session_id: SELF, event_uuid: id(9) }, 'go project'), '{"type":"user","uuid":"x","mess')).toEqual([]);
   });
+
+  // A message kept once an answer was done carries the time it was sent, before that answer's.
+  it('stand in the record\'s order, each later than the one before; a time that disagrees is kept beside it', () => {
+    const at = parseRecord([saidLine(1, AT, 'The offer'), queuedLine(2, '2026-12-24T14:58:00Z', 'go project'), saidLine(3, AT, 'Started.'), typedLine(4, '2026-12-24T15:01:00Z', 'thanks')]).turns.map((t) => [t.at, t.stamp]);
+    expect(at).toStrictEqual([[AT, undefined], ['2026-12-24T15:00:00.001Z', '2026-12-24T14:58:00Z'], ['2026-12-24T15:00:00.002Z', AT], ['2026-12-24T15:01:00Z', undefined]]);
+    expect(parseRecord([saidLine(1, AT, 'a'), typedLine(2, '', 'no time')]).turns[1]).toStrictEqual({ uuid: id(2), at: '2026-12-24T15:00:00.001Z', who: 'person', text: 'no time' });
+  });
+});
+
+// A machine that replaces another is given the record from its last shortening on.
+describe('where the record begins', () => {
+  it.each<[string, string[], boolean]>([
+    ['with the session\'s own first line', [saidLine(1, AT, 'a', FIRST), typedLine(2, AT, 'b', MIDDLE)], true],
+    ['with it, whatever was shortened since', [saidLine(1, AT, 'a', FIRST), shortenedLine(AT)], true],
+    ['with lines before it that name no parent at all', [JSON.stringify({ type: 'system', subtype: 'init', timestamp: AT }), saidLine(1, AT, 'a', FIRST)], true],
+    ['at a line whose parent is not there', [saidLine(1, AT, 'a', MIDDLE), saidLine(2, AT, 'b', FIRST)], false],
+    ['at the mark of a shortening', [shortenedLine(AT), saidLine(1, AT, 'a', MIDDLE)], false],
+    ['nowhere it says', [saidLine(1, AT, 'a')], false],
+    ['with nothing in it', [], false],
+  ])('%s: whole is %s', (_k, lines, whole) => {
+    expect(parseRecord(lines).whole).toBe(whole);
+  });
+
+  it('and when: its first line that has a time', () => {
+    expect(parseRecord([JSON.stringify({ type: 'system', subtype: 'init' }), shortenedLine(AT), typedLine(1, '2026-12-24T16:00:00Z', 'hi')]).from).toBe(AT);
+    expect(parseRecord([]).from).toBeUndefined();
+  });
+});
+
+describe('a time as the updates write it', () => {
+  it.each([
+    ['2026-12-24T15:00:00Z', '2026-12-24T15:00:00Z'],
+    ['2026-12-24T15:00Z', '2026-12-24T15:00:00Z'],
+    [' 2026-12-24T15:00:00.000+00:00 ', '2026-12-24T15:00:00Z'],
+    ['2026-12-24T15:00:00.25Z', '2026-12-24T15:00:00.250Z'],
+    ['2026-12-24T15:00:00.123456Z', '2026-12-24T15:00:00.123Z'],
+    // No clock ever read these. A pause at 24:10 once stopped nothing, and hid a real one.
+    ['2026-12-24T24:10:00Z', undefined],
+    ['2026-02-30T10:00:00Z', undefined],
+    ['2026-12-24T15:61:00Z', undefined],
+    ['2026-12-24T15:00:00-06:00', undefined],
+    ['2026-12-24', undefined],
+    ['last night', undefined],
+    [null, undefined],
+    [undefined, undefined],
+  ])('%j reads as %j', (said, want) => {
+    expect(utc(said)).toBe(want);
+  });
+});
+
+// What no update may list yet, from the brief the call carried and the platform's answer.
+describe('the sessions this one started', () => {
+  const NEW = 'session_01Child';
+  const brief = (first: string, spec = 'Your spec is CUL-9107 (its description and comments; newest comment wins) plus the plan excerpt below, and CUL-9007, its parent, for context.') => `${first}\n\n${spec}`;
+  const INPUT = { prompt: brief('You are building Links PR-07; its one-line What is the first line of the excerpt below.'), outcome_branch: 'claude/links-pr07-12241606', tags: ['dispatch', 'dispatch:links', 'wave:1'] };
+  const start = (input: object, answer: string | object = { id: NEW, created_at: '2026-12-24T15:00:02.000Z' }) => parseRecord(callLines('create_session', input, answer, AT)).created;
+  const FULL = { session: NEW, at: '2026-12-24T15:00:02Z', slug: 'links', branch: 'claude/links-pr07-12241606', row: '07', issue: 'CUL-9107' };
+
+  it.each<[string, object, object]>([
+    ['the row, the issue and not its parent, the branch and the project', {}, {}],
+    ['a branch with no row in it: the first line names it', { outcome_branch: 'claude/links-adhoc-12241606' }, { branch: 'claude/links-adhoc-12241606' }],
+    ['a branch that names another row: the branch is what GitHub will show', { outcome_branch: 'claude/links-pr04b-12241606' }, { branch: 'claude/links-pr04b-12241606', row: '04b' }],
+    ['a branch that is none', { outcome_branch: 'main' }, { branch: undefined }],
+    ['no line that names the spec: the issue is on the first one', { prompt: brief('You are building CUL-9107 for Links PR-07.', 'Read CUL-1 first.') }, {}],
+    ['or nowhere', { prompt: brief('You are building Links PR-07.', 'Read CUL-1 first.') }, { issue: undefined }],
+    ['no tag that names a project', { tags: ['dispatch'] }, { slug: undefined }],
+  ])('%s', (_k, input, want) => {
+    expect(start({ ...INPUT, ...input })).toEqual([{ ...FULL, ...want }]);
+  });
+
+  it('one with none of the brief\'s words still counts, from the time of the call when the answer has none', () => {
+    expect(start({}, { id: NEW })).toStrictEqual([{ session: NEW, at: AT }]);
+  });
+
+  it('one the platform refused was not started, and no other call starts one', () => {
+    expect(start(INPUT, 'Error: environment not found in the ccr service')).toEqual([]);
+    expect(parseRecord(callLines('get_event', INPUT, { id: NEW }, AT)).created).toEqual([]);
+  });
 });
 
 describe('the size', () => {
   it('is what the newest turn carried', () => {
     expect(parseRecord([saidLine(1, AT, 'a')]).tokens).toBe(42_000);
   });
-  const cut = (compactMetadata?: object) => JSON.stringify({ type: 'system', subtype: 'compact_boundary', timestamp: AT, compactMetadata });
   it('drops to the shortened size until the next turn says otherwise', () => {
-    const shorter = cut({ preTokens: 367_000, postTokens: 61_000 });
-    expect(parseRecord([saidLine(1, AT, 'a'), shorter]).tokens).toBe(61_000);
-    expect(parseRecord([shorter, saidLine(1, AT, 'a')]).tokens).toBe(42_000);
+    expect(parseRecord([saidLine(1, AT, 'a'), shortenedLine(AT)]).tokens).toBe(61_000);
+    expect(parseRecord([shortenedLine(AT), saidLine(1, AT, 'a')]).tokens).toBe(42_000);
   });
   it('is left as it was by a turn, or a shortening, that names no size', () => {
     const carried = (usage: object) => parseRecord([saidLine(1, AT, 'a'), saidLine(2, AT, 'b', { message: { role: 'assistant', content: [], usage } })]).tokens;
     expect(carried({ input_tokens: 5 })).toBe(5);
     for (const nothing of [{}, { input_tokens: 0, cache_read_input_tokens: 0 }]) expect(carried(nothing)).toBe(42_000);
-    expect(parseRecord([saidLine(1, AT, 'a'), cut()]).tokens).toBe(42_000);
+    expect(parseRecord([saidLine(1, AT, 'a'), shortenedLine(AT, {})]).tokens).toBe(42_000);
   });
   it('is unknown, never zero, when nothing says', () => {
     expect(parseRecord([typedLine(1, AT, 'hello')]).tokens).toBeUndefined();
@@ -136,7 +218,8 @@ describe('the platform reads', () => {
 });
 
 describe('the weekly meters', () => {
-  const read = (...data: object[]) => parseRecord(callLines('list_events', { session_id: SELF }, { data }));
+  // Asked for as the printed note says.
+  const read = (...data: object[]) => parseRecord(callLines('list_events', { session_id: SELF, kinds: ['rate_limit_event'] }, { data }));
   const RESETS = 1798189200;
   const newest = meterEvent('2026-12-24T16:20:00Z', 0.3, RESETS, {
     usageScopes: { others: { opus: { utilization: 0.05, resets_at: RESETS, at_limit: false }, sonnet: { utilization: 1, resets_at: RESETS, at_limit: true }, half: { utilization: 0.9 }, other: { resets_at: RESETS } } },

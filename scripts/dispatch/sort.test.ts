@@ -485,6 +485,18 @@ describe('adversarial pass 1 (CUL-1872): the breaks, each a named test', () => {
     expect(planDispatch(p).verdicts.find((v) => v.row === '27e')!.asks.parts.filter((x) => x === 'apply <NNN>')).toHaveLength(2);
   });
 
+  it('asksOf counts a merge gate the note states as one typed merge, and none when the gate is the apply', () => {
+    const partsWith = (note: string) => {
+      const p = input();
+      p.project = { ...p.project, description: p.project.description.replace('**PR-27e:** the read, per CUL-1611 option A.', `**PR-27e:** the read. ${note}`) };
+      return planDispatch(p).verdicts.find((v) => v.row === '27e')!.asks.parts;
+    };
+    expect(partsWith('Files: `lib/a.ts`.')).not.toContain('merge');
+    expect(partsWith('Files: `lib/a.ts`. Merge gate: the PM approves the wording.').filter((x) => x === 'merge')).toHaveLength(1);
+    expect(partsWith('Migration `supabase/migrations/105_a.sql`. Merge gate: the PM types `apply 105`.')).toEqual(expect.arrayContaining(['apply <NNN>']));
+    expect(partsWith('Migration `supabase/migrations/105_a.sql`. Merge gate: the PM types `apply 105`.')).not.toContain('merge');
+  });
+
   it('CR-1 a follow-up that is also an issue fact keeps its blocks and relatedTo', () => {
     const fs = ['CUL-1701', 'CUL-1702', 'CUL-1703'].map((id) => finding(id, { description: tagged('LOUD'), relatedTo: ['CUL-1300'] }));
     const p = input({ findings: fs });

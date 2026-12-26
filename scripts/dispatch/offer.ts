@@ -27,7 +27,8 @@ export function clipWhat(what: string): string {
 const bare = (s: string) => shown(s).replace(/[_\\]/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').trim().toLowerCase();
 export const stillReads = (offered: string, now: string) => {
   const o = bare(offered).replace(/\s*…$/, '');
-  return o.length > 0 && bare(now).startsWith(o);
+  // The words, whole: "Drop the row" is not "Drop the rows". Only one word wider than the list is cut inside.
+  return o.length > 0 && bare(now).startsWith(o) && (o.length >= WIDTH || !/^[\p{L}\p{N}]/u.test(bare(now).slice(o.length)));
 };
 
 export type OfferInput = {
@@ -51,7 +52,7 @@ const CLOSE = 'Type "go project"';
 const label = (r: RowId) => `PR-${r}`;
 
 // Printed whole and unchanged by the dispatcher, last in its message. The reader below takes
-// back exactly the header and the row lines; the rest is for the PM.
+// back the header, the rows, the names of the questions and the last line; the rest is for the PM.
 export function offerBlock(o: OfferInput): string[] {
   const n = o.rows.length;
   const say = [
@@ -80,12 +81,13 @@ export function offerBlock(o: OfferInput): string[] {
 // `asks`: the names of the questions printed beside the rows (`CUL-3323`, `Q-3`).
 export type Offer = { project: string; alias: string; rows: OfferRow[]; asks: string[]; last: boolean };
 const NAME = /\b(?!PR-)(?:CUL-\d+|[A-Z]{1,4}-?\d+[a-z]?|ruling \d+)\b/g;
-const LEAD = /^[\s>*_`#-]*/;
-const CLOSES = /^[\s>*_`#-]*Type ["“'‘]?go project\b/i;
+const LEAD = /^[\s*_`#-]*/;
+const CLOSES = /^[\s*_`#-]*Type ["“'‘]?go project\b/i;
 const ROW = /^PR-(\d{2}[a-z]?(?: \+ \d{2}[a-z]?)*) · (.+?)[\s*_`]*$/;
 
 // The newest list in a message. Marks a session may add around a line (a bullet, bold, a
-// code fence) are read past; a line that is not a row is not a row.
+// code fence) are read past; a line that is not a row is not a row, and a list quoted with `>`
+// is one that was printed somewhere else.
 export function readOffer(text: string): Offer | undefined {
   const lines = text.split('\n');
   const isHead = (l: string) => l.replace(LEAD, '').startsWith(`${HEAD} ·`) && !!projectKey(l);

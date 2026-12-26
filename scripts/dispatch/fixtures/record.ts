@@ -2,6 +2,7 @@
 // measured on real sessions on 2026-12-24 (ids and words replaced).
 
 import type { RawEvent } from '../record.ts';
+import type { Post } from '../status.ts';
 
 export const SELF = 'session_01Dispatcher';
 export const OLD = 'session_01Predecessor';
@@ -19,7 +20,7 @@ export const queuedLine = (n: number, at: string, text: string, over: object = {
   JSON.stringify({ type: 'attachment', uuid: id(n + 9000), timestamp: at, attachment: { type: 'queued_command', prompt: [{ type: 'text', text }], source_uuid: id(n), origin: { kind: 'human' }, commandMode: 'prompt', ...over } });
 
 let calls = 0;
-export function callLines(tool: 'get_event' | 'list_events', input: object, answer: string | object, at = '2026-12-24T16:00:00Z'): string[] {
+export function callLines(tool: 'get_event' | 'list_events' | 'create_session', input: object, answer: string | object, at = '2026-12-24T16:00:00Z'): string[] {
   const call = `toolu_${++calls}`;
   const text = typeof answer === 'string' ? answer : JSON.stringify({ ccr: answer });
   return [
@@ -56,4 +57,21 @@ export const SCHEDULED: Partial<Stamp> = { client_platform: 'scheduled_trigger',
 export const meterEvent = (at: string, used: number, resetsAt: number, over: object = {}) => ({
   created_at: at,
   rate_limit_event: { internal_anthropic_catchall: { rate_limit_info: { unifiedWindows: { seven_day: { utilization: used, resetsAt, status: 'allowed' } }, ...over } } },
+});
+
+// ---- what a new machine and an update leave (measured 2026-12-26) ---------------------------
+
+// A record's first line says where it begins: a session's own start has no parent, and a record
+// that begins in the middle names one that is not in the file, or opens with the mark a
+// shortening leaves. A machine that replaces another is given the record from that mark on.
+export const FIRST = { parentUuid: null };
+export const MIDDLE = { parentUuid: id(8888) };
+export const shortenedLine = (at: string, compactMetadata: object = { preTokens: 367_000, postTokens: 61_000 }) =>
+  JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: id(8887), parentUuid: null, timestamp: at, compactMetadata });
+
+// A run's posted update, by its closing lines. `undefined` leaves a line out, as an update from
+// before that line existed does.
+export const runPost = (at: string, lines: Record<string, string | undefined> = {}): Post => ({
+  at,
+  body: ['**/dispatch run**', '', ...Object.entries({ Dispatcher: SELF, Teach: 'none', 'Check-in': 'none', Go: 'none', Paused: 'none', 'Left out': 'none', Queued: 'none', 'Read to': 'none', ...lines }).flatMap(([k, v]) => (v === undefined ? [] : [`${k}: ${v}`]))].join('\n'),
 });

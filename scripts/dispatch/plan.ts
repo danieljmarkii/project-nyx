@@ -383,7 +383,7 @@ export function planVerdict(gate: Gate, forks: PlanFork[]): string {
 const PRODUCTION_MERGE = /supabase\/functions\/|\bEdge Functions?\b|\bredeploys?\b|\.claude\/hooks\/|\.claude\/settings|edge-deploy|deploy-edge|merge-check/i;
 
 export function asksOf(
-  row: Pick<PageRow, 'what' | 'note' | 'migration'>,
+  row: Pick<PageRow, 'what' | 'note' | 'migration' | 'mergeGate'>,
   gate: Gate,
   opts: { covered: boolean; rulings: number; productionLib?: string[] },
 ): Asks {
@@ -395,7 +395,9 @@ export function asksOf(
   const files = new Set([...`${row.what} ${row.note}`.matchAll(/supabase\/migrations\/(\d+[a-z]?)_/g)].map((m) => m[1]));
   if (gate.migration) for (let i = 0; i < Math.max(1, files.size); i++) parts.push('apply <NNN>');
   const t = `${row.what} ${row.note}`;
-  if (PRODUCTION_MERGE.test(t) || (opts.productionLib ?? []).some((f) => t.includes(f))) parts.push('merge');
+  // A gate the note states is one typed merge, unless the `apply` counted above is that gate.
+  const gated = !!row.mergeGate && !(gate.migration && /\bapply\b/.test(row.mergeGate));
+  if (gated || PRODUCTION_MERGE.test(t) || (opts.productionLib ?? []).some((f) => t.includes(f))) parts.push('merge');
   for (let i = 0; i < opts.rulings; i++) parts.push('the pending ruling');
   return { n: parts.length, parts };
 }
@@ -435,6 +437,8 @@ const opensWith = (title: string, name: string) => title.toLowerCase().startsWit
 
 // Two names for one file: a folder holds what is under it, and a page may write a short path.
 export const sameFile = (a: string, b: string) => a === b || (a.endsWith('/') && b.startsWith(a)) || (b.endsWith('/') && a.startsWith(b)) || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+
+const REVERT = /^Revert "(.+)"/; // the title GitHub's own Revert button writes
 
 // Step 1's match, row → PRs (newest first). `rivals`: the other projects' names, since the
 // longest one a title opens with is whose PR it is.
@@ -480,43 +484,50 @@ function matchPrs(ctx: ProjectCtx, prs: PrFact[], issues: Record<string, IssueFa
   const share = new Map<string, number>();
   for (const r of rows) for (const i of r.issues) share.set(i, (share.get(i) ?? 0) + 1);
   for (const pr of prs) {
-    if (matched.has(pr.number)) continue;
+    // GitHub's Revert quotes the title it takes back, issue id and all: once merged, it built no row.
+    if (matched.has(pr.number) || (pr.state !== 'open' && REVERT.test(pr.title))) continue;
     const named = [...pr.title.matchAll(/CUL-\d+/g)].map((m) => m[0]);
     const lifted = named.map((i) => [i, issues[i]?.parentId ?? undefined]).flat().filter((x): x is string => !!x);
     const hit = rows.filter((r) => r.issues.some((i) => lifted.includes(i) && share.get(i) === 1));
-    if (hit.length === 1) add(hit[0].id, pr), matched.add(pr.number);
+    // Open, it holds every row it names; merged, it is a row's only when it names one.
+    if (hit.length === 1 || pr.state === 'open') for (const r of hit) add(r.id, pr), matched.add(pr.number);
   }
   for (const l of out.values()) l.sort((a, b) => ms(b.createdAt) - ms(a.createdAt));
   return out;
 }
 
 // A day old and nobody on it, a claim is stale; one whose session still works, or whose branch
-// has an open PR, never is.
-function liveClaim(c: ClaimFact, now: number, prs: PrFact[], sessions: Record<string, SessionBucket>): boolean {
+// has an open PR, never is. `unread`: only its session can say, and nobody read that one.
+function liveClaim(c: ClaimFact, now: number, prs: PrFact[], sessions: Record<string, SessionBucket>): boolean | 'unread' {
   if (c.released) return false;
   const merged = prs.some((p) => p.state === 'merged' && p.headRef === c.branch && p.title.includes(c.issue));
   if (merged) return false;
   const open = prs.some((p) => p.state === 'open' && p.headRef === c.branch);
-  return now - ms(c.at) < DAY || open || (!!c.session && isAlive(sessions[c.session]));
+  return now - ms(c.at) < DAY || open || (!!c.session && (sessions[c.session] ? isAlive(sessions[c.session]) : 'unread'));
 }
 
+const askWhatOf = (sessions: string[]) => `what these sessions are doing: ${[...new Set(sessions)].join(', ')} (get_session each, into \`sessions\`; "gone" when there is none)`;
 const isWaiting = (b?: SessionBucket) => b === 'blocked' || b === 'review_ready';
 const isAlive = (b?: SessionBucket) => b === 'working' || isWaiting(b);
 
+const partsOf = (id: RowId) => id.split(' + ').map(normRow);
+const names = (l: Launch, row: Pick<PageRow, 'id'>) => partsOf(l.row).some((x) => partsOf(row.id).includes(x));
+
 // The launches of one row, newest first: by its number, or by its own issue when no other row
-// shares it, so a row started with `--row CUL-NNN` is not started again.
+// shares it, so a row started with `--row CUL-NNN`, or under a number the page has changed since,
+// is not started again.
 export function launchesOf(launches: Launch[], alias: string, row: Pick<PageRow, 'id' | 'issues'>, page: Pick<Page, 'rows'>): Launch[] {
   const own = new Set(row.issues.filter((i) => page.rows.filter((r) => r.issues.includes(i)).length === 1));
-  const parts = [row.id, ...row.id.split(' + ').map(normRow)];
-  return launches.filter((l) => l.project === alias && (parts.includes(normRow(l.row)) || (!/^\d/.test(l.row) && own.has(l.issue)))).sort((a, b) => ms(b.at) - ms(a.at));
+  return launches.filter((l) => l.project === alias && (names(l, row) || (own.has(l.issue) && !page.rows.some((r) => names(l, r))))).sort((a, b) => ms(b.at) - ms(a.at));
 }
 
 export function planDispatch(given: PlanInput): Plan {
   // A merge that was undone on main has not merged, for the row or for what waits on it. GitHub's
   // own Revert button writes no ledger line, so a merged `Revert "…"` undoes the title it quotes.
   const undone = new Map((given.rollbacks ?? []).map((r) => [r.pr, r.why]));
-  for (const r of given.prs) {
-    const title = r.state === 'merged' ? /^Revert "(.+)"/.exec(r.title)?.[1] : undefined;
+  // Newest first, since a revert that was itself reverted undoes nothing.
+  for (const r of [...given.prs].sort((a, b) => b.number - a.number)) {
+    const title = r.state === 'merged' && !undone.has(r.number) ? REVERT.exec(r.title)?.[1] : undefined;
     const of = title && given.prs.filter((p) => p.state === 'merged' && p.title.trim() === title.trim() && p.number < r.number).sort((a, b) => b.number - a.number)[0];
     if (of && !undone.has(of.number)) undone.set(of.number, `reverted by #${r.number}`);
   }
@@ -534,7 +545,7 @@ export function planDispatch(given: PlanInput): Plan {
     for (const [rid, prs] of prsOf.get(c.alias)!)
       for (const pr of prs) rowOfPr.set(pr.number, { ctx: c, row: c.page.rows.find((r) => r.id === rid)! });
 
-  const claims = input.claims.filter((c) => liveClaim(c, now, input.prs, input.sessions));
+  const claims = input.claims.filter((c) => liveClaim(c, now, input.prs, input.sessions) === true);
   const claimByIssue = new Map(claims.map((c) => [c.issue, c]));
   // A claim on a sub-issue holds the row whose issue is its parent, unless a launch says which
   // row that sub-issue is.
@@ -542,12 +553,16 @@ export function planDispatch(given: PlanInput): Plan {
     const up = input.issues[c.issue]?.parentId;
     if (up && !claimByIssue.has(up) && !input.launches.some((l) => l.issue === c.issue && /^\d/.test(l.row))) claimByIssue.set(up, c);
   }
-  // The launch that speaks for a row: one whose session is still there, else the newest. A live
-  // session filed by an issue two rows share holds both.
+  // The launch that speaks for a row: one whose session is still there, one that stopped to ask,
+  // else the newest. A session filed by an issue two rows share is both rows'.
   const aliveIn = (l: Launch) => !!l.session && isAlive(input.sessions[l.session]);
+  const launchesFor = (ctx: ProjectCtx, row: PageRow): Launch[] => [
+    ...launchesOf(input.launches, ctx.alias, row, ctx.page),
+    ...input.launches.filter((l) => l.project === ctx.alias && row.issues.includes(l.issue) && !ctx.page.rows.some((r) => names(l, r))),
+  ];
   const launchFor = (ctx: ProjectCtx, row: PageRow): Launch | undefined => {
-    const own = launchesOf(input.launches, ctx.alias, row, ctx.page);
-    return own.find(aliveIn) ?? input.launches.find((l) => l.project === ctx.alias && !/^\d/.test(l.row) && row.issues.includes(l.issue) && aliveIn(l)) ?? own[0];
+    const its = launchesFor(ctx, row);
+    return its.find(aliveIn) ?? its.find(asksPm) ?? launchesOf(input.launches, ctx.alias, row, ctx.page)[0];
   };
   // An idle session the PM owes an answer: its list entry says so, or its newest wake says it
   // stopped (one that posts its plan and ends its turn can read `completed`).
@@ -602,9 +617,11 @@ export function planDispatch(given: PlanInput): Plan {
 
   // (a) launched rows, every project, that are running or waiting on you
   const noPage: string[] = []; // live rows of a project whose page is not in the facts
+  const noRow: string[] = []; // live sessions under a number this page does not have
   for (const l of [...input.launches].sort((a, b) => ms(a.at) - ms(b.at))) {
     const ctx = all.find((c) => c.alias === l.project);
-    const row = ctx?.page.rows.find((r) => r.id && launchesOf([l], ctx.alias, r, ctx.page).length);
+    const its = ctx?.page.rows.filter((r) => r.id && launchesOf([l], ctx.alias, r, ctx.page).length) ?? [];
+    const row = its.find((r) => !prsOf.get(ctx!.alias)!.get(r.id)?.some((p) => p.state === 'merged')) ?? its[0];
     const prs = (row && ctx ? prsOf.get(ctx.alias)!.get(row.id) : undefined) ?? input.prs.filter((p) => p.headRef === l.branch);
     const pr = prs.find((p) => p.state === 'open') ?? prs.find((p) => p.state === 'merged');
     if (pr?.state === 'merged') continue;
@@ -615,7 +632,8 @@ export function planDispatch(given: PlanInput): Plan {
     const running = bucket === 'working';
     if (!waiting && !running) continue; // died
     if (!ctx) noPage.push(`${l.project} ${/^\d/.test(l.row) ? `PR-${normRow(l.row)}` : l.issue}`);
-    const label = `${ctx ? labelRow(ctx, me, normRow(l.row)) : `${l.project} ${l.row}`}${pr ? ` (#${pr.number})` : running ? ' (running)' : ''}`;
+    if (ctx === me && !pr && /^\d/.test(l.row) && !me.page.rows.some((r) => names(l, r) || r.issues.includes(l.issue))) noRow.push(`${l.session} (PR-${normRow(l.row)})`);
+    const label = `${ctx && /^\d/.test(l.row) ? labelRow(ctx, me, normRow(l.row)) : `${ctx === me ? '' : `${l.project} `}${l.row}`}${pr ? ` (#${pr.number})` : running ? ' (running)' : ''}`;
     const pf = prFacts(pr);
     push({
       label,
@@ -661,7 +679,7 @@ export function planDispatch(given: PlanInput): Plan {
 
   // ---- reservations (step 3) ---------------------------------------------------------
   const reserving = input.prs.filter(
-    (p) => p.state === 'open' && (parkedPrs.has(p.number) || now - ms(p.updatedAt ?? p.lastCommitAt ?? p.createdAt) < FORTNIGHT),
+    (p) => p.state === 'open' && (parkedPrs.has(p.number) || now - ms(p.updatedAt ?? p.lastCommitAt ?? input.now) < FORTNIGHT), // touched when nobody says: now
   );
   const holderOf = (pr: PrFact) => {
     const hit = rowOfPr.get(pr.number);
@@ -669,9 +687,10 @@ export function planDispatch(given: PlanInput): Plan {
   };
   const noFiles = reserving.filter((p) => !p.files).map((p) => `#${p.number}`);
   const unread = [
-    ...(noSession.length ? [`what these sessions are doing: ${[...new Set(noSession)].join(', ')} (get_session each, into \`sessions\`; "gone" when there is none)`] : []),
+    ...(noSession.length ? [askWhatOf(noSession)] : []),
     ...(noFiles.length ? [`the changed files of ${noFiles.join(', ')} (into each open PR's \`files\`), which other rows must stay out of`] : []),
     ...(noPage.length ? [`the page of each project with work in flight here: ${[...new Set(noPage)].join(', ')} (add it to \`others\`)`] : []),
+    ...(noRow.length ? [`which row these sessions build, since the page has no such number: ${[...new Set(noRow)].join(', ')} (its row or its issue now, in \`launches\`)`] : []),
   ];
   const fileHolders = new Map<string, string[]>();
   for (const pr of reserving) for (const f of pr.files ?? []) fileHolders.set(f, [...(fileHolders.get(f) ?? []), holderOf(pr)]);
@@ -722,7 +741,6 @@ export function planDispatch(given: PlanInput): Plan {
   };
   const states = new Map(me.page.rows.filter((r) => r.id).map((r) => [r.id, stateOf(r)]));
   // `03 + 04` ships as one row: an order rule or a path names its parts.
-  const partsOf = (id: RowId) => id.split(' + ').map(normRow);
   const rowOfPart = (part: RowId) => [...states.keys()].find((k) => k === part || partsOf(k).includes(part));
   const mergedRow = (id: RowId) => {
     const own = [...states.entries()].find(([k]) => k === id || k.split(' + ').map(normRow).includes(id));
@@ -735,7 +753,7 @@ export function planDispatch(given: PlanInput): Plan {
   };
 
   // Linear calls an issue Done for ever, and the merge that closed it may have been undone.
-  const issueUndone = (i: string) => input.prs.find((p) => undone.has(p.number) && (new RegExp(`\\b${i}\\b`).test(p.title) || rowOfPr.get(p.number)?.row.issues.includes(i)))?.number;
+  const issueUndone = (i: string) => input.prs.find((p) => undone.has(p.number) && !REVERT.test(p.title) && (new RegExp(`\\b${i}\\b`).test(p.title) || rowOfPr.get(p.number)?.row.issues.includes(i)))?.number;
   // Work of another page, by its issue: in flight, claimed, or in an open PR, parked or not.
   const issueBusy = (i: string) =>
     inFlight.some((f) => f.issues.includes(i)) ||
@@ -785,11 +803,15 @@ export function planDispatch(given: PlanInput): Plan {
     const rewrite = 'dispatch rewrites it in its closed form, with the same meaning';
     for (const r of me.page.order) if (r.kind === 'unread') unread.push(`an order rule on the page: "${plainText(r.text).slice(0, 160)}" (${rewrite})`);
     if (me.page.doneMeansUnread) unread.push(`the page's Done means (rows): line, at "${plainText(me.page.doneMeansUnread).slice(0, 90)}" (${rewrite})`);
+    const free = new Set(me.page.rows.filter((r) => r.id && states.get(r.id)?.kind === 'none').flatMap((r) => r.issues));
+    for (const r of me.page.order) if (r.kind === 'one-at-a-time') r.issues.forEach((i) => free.add(i));
+    const old = input.claims.filter((c) => liveClaim(c, now, input.prs, input.sessions) === 'unread' && [c.issue, input.issues[c.issue]?.parentId].some((i) => !!i && free.has(i)));
+    if (old.length) unread.push(askWhatOf(old.map((c) => `${c.session} (its claim on ${c.issue})`)));
     // A session that ended before it reported anything looks the same as one that stopped with a
     // question, unless its wakes are in the facts.
     const mute = me.page.rows.flatMap((r) => {
-      const l = r.id && states.get(r.id)?.kind === 'none' ? launchFor(me, r) : undefined;
-      return l?.session && /^(?:completed|failed)$/.test(input.sessions[l.session] ?? '') ? [`${l.session} (PR-${r.id})`] : [];
+      const its = r.id && states.get(r.id)?.kind === 'none' ? launchesFor(me, r) : [];
+      return [...new Set(its.filter((l) => l.session && /^(?:completed|failed)$/.test(input.sessions[l.session] ?? '')).map((l) => `${l.session} (PR-${r.id})`))];
     });
     if (!input.wakes && mute.length) unread.push(`whether these sessions stopped with a question before they ended: ${mute.join(', ')} (the \`wakes\` fact, an empty list if none sent one)`);
   }
@@ -850,7 +872,8 @@ export function planDispatch(given: PlanInput): Plan {
     if (shut) v.before ??= `#${shut.number}`;
     const back = (myPrs.get(row.id) ?? []).find((p) => undone.has(p.number));
     if (state.kind === 'none' && back) v.flags.push(`#${back.number} was rolled back${undone.get(back.number) ? ` (${undone.get(back.number)})` : ''}`);
-    if (row.shippedTitle && !(myPrs.get(row.id) ?? []).length) v.reasons.push(`unmatched: the page says shipped ("${row.shippedTitle}") and no PR has that title`);
+    const shipped = row.shippedTitle ? `"${row.shippedTitle}") and no merged PR has that title` : row.shippedNumber && `#${row.shippedNumber}) and no merged PR has that number`;
+    if (shipped && !(myPrs.get(row.id) ?? []).some((p) => p.state === 'open' || undone.has(p.number))) v.reasons.push(`unmatched: the page says shipped (${shipped}`);
 
     for (const a of row.after) holdFor(a, v, mergedRow, input.issues, issueUndone);
 

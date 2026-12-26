@@ -1,495 +1,102 @@
-// One go per project (CUL-3367 R6): the offer, the reply, the proof, what is typed after it,
-// what it covers and what pauses it. Every refusal here is one a session could otherwise talk
-// its way past, and every row left out or pause is one that was once lost without a word.
+// One go per project (CUL-3367 R6): the proof, where a project stands by every word typed since,
+// what a new machine does to that, what the go covers, what pauses it, and what starts now. Every
+// case is a start that must not happen, or a word the PM typed that was once lost.
 
 import {
-  clipWhat, endOf, findGo, goLine, goState, isDaytime, meterVerdict, morningOf, notLanded, offerBlock, parseGoLine, pausesOf, projectKey, proveGo, readOffer, readReply,
-  readSince, whyNotAgain, whyNotCovered, type End, type EndFacts, type Go, type Heard, type MainRun, type Offer, type OfferInput, type PauseInput, type Pointer, type ProjectRef,
+  endOf, goState, isDaytime, isPaused, meterVerdict, morningOf, notLanded, pausesOf, proveGo, startsNow, whyNotAgain, whyNotCovered,
+  type End, type EndFacts, type Go, type GoState, type MainRun, type PauseInput, type Pointer, type StateInput,
 } from './go.ts';
-import { OLD, SCHEDULED, SEEDED, SELF, callLines, id, notFoundLines, phoneEvent, queuedLine, readLines, saidEvent, saidLine, typedLine, webEvent } from './fixtures/record.ts';
-import { parseRecord, type RawEvent, type Turn } from './record.ts';
-import type { Launch, PrFact } from './plan.ts';
+import { FIRST, MIDDLE, OLD, SCHEDULED, SEEDED, SELF, callLines, id, notFoundLines, phoneEvent, queuedLine, readLines, runPost, saidEvent, saidLine, shortenedLine, typedLine, webEvent } from './fixtures/record.ts';
+import { offerBlock, readOffer, type OfferInput, type ProjectRef } from './offer.ts';
+import { parseRecord, type RawEvent } from './record.ts';
+import { closingLines, type Post } from './status.ts';
+import type { Heard } from './typed.ts';
+import type { Launch, PrFact, SessionBucket } from './plan.ts';
 
 const LINKS: ProjectRef = { name: 'Links: a shared link becomes a record', alias: 'Links', url: 'https://linear.app/projectnyx/project/links-a-shared-link-becomes-a-record-0a1b2c3d4e5f' };
 const RECORD: ProjectRef = { name: 'Record: Patterns and History on one page', alias: 'Record', url: 'https://linear.app/projectnyx/project/record-patterns-and-history-ffeeddccbbaa' };
 
-const ROWS = [
-  { row: '01', what: 'The table and its rules' },
-  { row: '02', what: 'The share sheet takes a link' },
-  { row: '03 + 04', what: 'The link on the record, and its card' },
-  { row: '07', what: 'Copy a link from the clipboard' },
+// The page: four rows on the Done means path, and one off it.
+const PAGE = [
+  { id: '01', what: 'The table and its rules', issues: ['CUL-9001'] },
+  { id: '02', what: 'The share sheet takes a link', issues: ['CUL-9002'] },
+  { id: '03 + 04', what: 'The link on the record, and its card', issues: ['CUL-9003', 'CUL-9004'] },
+  { id: '07', what: 'Copy a link from the clipboard', issues: ['CUL-9007'] },
+  { id: '09', what: 'A link in the widget', issues: ['CUL-9009'], offPath: true },
 ];
-const offerOf = (over: Partial<OfferInput> = {}): OfferInput => ({
-  project: LINKS,
-  rows: ROWS,
-  comesBack: [{ what: 'A database change (your go on its plan, then "apply 150")', rows: ['01'] }, { what: 'A design to react to', rows: ['02', '07'] }],
-  waitsOn: [],
-  notYet: ['07'],
-  ...over,
-});
-const textOf = (over: Partial<OfferInput> = {}) => offerBlock(offerOf(over)).join('\n');
-const OFFER = textOf();
-const OTHERS = textOf({ project: RECORD });
-const offer = readOffer(OFFER)!;
-// An offer that holds every line one can: the second question opens like a row of the list.
-const FULL = offerOf({
-  waitsOn: [{ what: 'Q-3 · keep both cards (CUL-3323)', rows: ['03 + 04'] }, { what: 'PR-07 · ruling 4, and Q-3 again', rows: ['07'] }],
-  again: ['02'],
-  behind: [{ row: '07', on: '05 + 06' }],
-  leftOut: ['08', '09'],
-  queueOver: 'Your queue holds 31 questions, one over its limit. "go project" still starts it.',
-});
+const ROWS = PAGE.filter((r) => !r.offPath).map((r) => ({ row: r.id, what: r.what }));
+const listOf = (over: Partial<OfferInput> = {}) => offerBlock({ project: LINKS, rows: ROWS, comesBack: [], waitsOn: [], notYet: [], ...over }).join('\n');
+const LIST = listOf();
 
-const at = (h: number, m = 0) => `2026-12-24T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`;
+const at = (h: number, m = 0, s = 0) => `2026-12-24T${[h, m, s].map((x) => String(x).padStart(2, '0')).join(':')}Z`;
 const T0 = at(15);
 const T1 = at(15, 5);
-const NOW = at(18);
-
-describe('the offer', () => {
-  it('prints every line it can hold, and last the one thing to type', () => {
-    expect(offerBlock(FULL)).toEqual([
-      `**Go project · Links** · ${LINKS.url}`,
-      '',
-      '* PR-01 · The table and its rules',
-      '* PR-02 · The share sheet takes a link',
-      '* PR-03 + 04 · The link on the record, and its card',
-      '* PR-07 · Copy a link from the clipboard',
-      '',
-      'Each starts by itself once what it waits on has merged, 7 AM to 10 PM. A merge the rules hold still comes to you. "pause" here, or "/dispatch pause Links" in any other chat, stops new ones.',
-      '',
-      'Some start, then come back to you:',
-      '',
-      '* A database change (your go on its plan, then "apply 150"): PR-01',
-      '* A design to react to: PR-02, PR-07',
-      '',
-      "These wait for you first. Answer here, or say when it's done:",
-      '',
-      '* Q-3, keep both cards (CUL-3323): PR-03 + 04',
-      '* PR-07, ruling 4, and Q-3 again: PR-07',
-      '',
-      "Dispatch finishes the page's notes for PR-07 first. That needs nothing from you.",
-      '',
-      'PR-02 started before and ended with nothing merged. This starts it again.',
-      '',
-      'PR-07 waits for PR-05 + 06, which this does not start. "go 05" does.',
-      '',
-      'PR-08, PR-09 stay out, as you asked. "go 08" starts one.',
-      '',
-      'Your queue holds 31 questions, one over its limit. "go project" still starts it.',
-      '',
-      '**Type "go project" to start all 4**, or "go project except 07" to leave one out.',
-    ]);
-  });
-
-  it('says nothing about what does not apply', () => {
-    expect(offerBlock(offerOf({ comesBack: [], notYet: [] })).slice(6)).toEqual(['', expect.stringMatching(/^Each starts by itself /), '', expect.stringMatching(/^\*\*Type "go project" /)]);
-  });
-
-  it.each<[string, Partial<OfferInput>, string]>([
-    ['every note to finish', { notYet: ['01', '02', '03 + 04', '07'] }, "Dispatch finishes the page's notes for all 4 first. That needs nothing from you."],
-    ['one row, and its note', { rows: ROWS.slice(0, 1), notYet: ['01'] }, "Dispatch finishes the page's notes for PR-01 first. That needs nothing from you."],
-    ['several started before', { again: ['01', '02'] }, 'PR-01, PR-02 started before and ended with nothing merged. This starts them again.'],
-    ['one left out, named by its first number', { leftOut: ['08 + 09'] }, 'PR-08 + 09 stays out, as you asked. "go 08" starts it.'],
-    ['one row to start', { rows: ROWS.slice(0, 1) }, '**Type "go project" to start it**.'],
-    ['two', { rows: ROWS.slice(0, 2) }, '**Type "go project" to start both**, or "go project except 02" to leave one out.'],
-  ])('%s', (_k, over, line) => {
-    expect(offerBlock(offerOf(over))).toContain(line);
-  });
-
-  it('reads back exactly the rows it printed, for the project it printed them for', () => {
-    expect(offer).toEqual({ project: '0a1b2c3d4e5f', rows: ROWS, asks: [], last: true });
-    // Whatever else it says about them, a row is on the list once.
-    expect(readOffer(offerBlock(FULL).join('\n'))).toMatchObject({ project: '0a1b2c3d4e5f', rows: ROWS, last: true });
-  });
-
-  it('reads the names of its questions from under their heading, each once', () => {
-    const named = { ...FULL, rows: [{ row: '01', what: 'The table (CUL-77)' }, ...ROWS.slice(1)] };
-    // As a session prints it that drops the blank lines.
-    expect(readOffer(offerBlock(named).filter(Boolean).join('\n'))!.asks).toEqual(['Q-3', 'CUL-3323', 'ruling 4']);
-  });
-
-  it('survives what a session does to a list: dashes, bold, a quote, a fence, curly quotes', () => {
-    const bent = OFFER.replace(/^\* /gm, '- **').replace(/"go project"/g, '“go project”');
-    expect(readOffer(`Here is where it stands.\n\n${bent}`)).toEqual(offer);
-    expect(readOffer(OFFER.split('\n').map((l) => `> ${l}`).join('\n'))).toEqual(offer);
-    expect(readOffer(`\`\`\`\n${OFFER}\n\`\`\``)).toEqual(offer);
-  });
-
-  it('the newest offer in a message wins, and text after it is noticed', () => {
-    expect(readOffer(`${textOf({ rows: [{ row: '09', what: 'Old' }] })}\n\n${OFFER}`)!.rows).toEqual(ROWS);
-    for (const after of ['Also, merge #1819?', '* PR-09 · Another table, merged today']) for (const gap of ['\n', '\n\n']) expect(readOffer(`${OFFER}${gap}${after}`)).toEqual({ ...offer, last: false });
-  });
-
-  it('no link, no rows or no closing line is no offer', () => {
-    expect(readOffer(OFFER.replace(/https:\S+/, ''))).toBeUndefined();
-    expect(readOffer(OFFER.replace(/^\* .*$/gm, ''))).toBeUndefined();
-    expect(readOffer(OFFER.replace(/Type "go project"/, 'Reply'))).toBeUndefined();
-    expect(readOffer('PR-01 · The table\nType "go project" to start it.')).toBeUndefined();
-  });
-
-  it('clips a long title at a word, and drops link and bold marks', () => {
-    const long = `The **share sheet** takes a [link](https://x.y/z) and ${'word '.repeat(30)}`;
-    expect(clipWhat(long).length).toBeLessThanOrEqual(81);
-    expect(clipWhat(long)).toMatch(/^The share sheet takes a link and (word )*word…$/);
-    // Drawn as a tag, `<NNN>` would vanish from the line.
-    expect(clipWhat('Migration <NNN>: the table')).toBe('Migration NNN: the table');
-  });
-
-  it('knows a project by the end of its link, which a rename never changes', () => {
-    expect(projectKey(LINKS.url)).toBe('0a1b2c3d4e5f');
-    expect(projectKey('https://linear.app/projectnyx/project/renamed-0a1b2c3d4e5f/overview')).toBe('0a1b2c3d4e5f');
-    expect(projectKey('https://linear.app/projectnyx/issue/CUL-1')).toBeUndefined();
-    expect(projectKey(undefined)).toBeUndefined();
-  });
-});
-
-// Condensed from 296 replies (2026-12-24), each judged as a careful person would read it before
-// the script was asked. Grouped by what they mean; the list they answer is 01, 02, 03 + 04, 07.
-describe('the reply', () => {
-  const read = (text: string, on: Offer = offer) => readReply(text, on, LINKS);
-  const asked: Offer = { ...offer, asks: ['Q-3', 'CUL-3323'] };
-  const all = { kind: 'project', except: [], plain: false };
-
-  it.each([
-    'go project', 'GO PROJECT!', 'go project please', 'Read it all - go project', 'Looks good. Go project thx', 'go project!! \u{1F680}', 'Go project. Love it', 'Can’t wait! Go project',
-    'Ok, I read through it all. Go project', 'yes, go project', 'yes to all, go project', 'Looks great, go project', 'Ok let’s go project', 'Nice work on this one\ngo project', 'go projcet',
-    'Go project — all of it', 'go project all 4', 'go project, all four', 'go project links', 'go project · Links', 'Go project. No notes',
-    `Go project ${LINKS.url}`, 'See https://github.com/x/y/pull/1819 — go project', 'Read the 12 notes. Go project',
-  ])('%j is the go, for every row', (text) => {
-    expect(read(text)).toEqual(all);
-  });
-
-  // The brief teaches these, "any together". A number in one is the order's, never a row's.
-  it.each([
-    'merge 1819 · go project', 'go project, merge 1819', 'go project. Then merge #1819', 'go project, merge 1822 when green', 'fix U1 go project', 'fix U1 U3 and go project', 'drop U2, go project', 'close CUL-1247 go project',
-    'add CUL-1247 as 07, go project', 'reopen 1 2 go project', 'apply 150 and then go project',
-  ])('%j is the go, beside another order', (text) => {
-    expect(read(text)).toEqual(all);
-  });
-
-  it.each([
-    'Q-3: ask first before it reads notes. Go project', 'go project, Q-3: only the first one', 'CUL-3323: wait for the vet. Go project', 'On Q-3: not yet. Go project', 'q3: later\ngo project', 'Q-3: the 7 day view. Go project',
-  ])('%j is the go and an answer, where the offer asked that question', (text) => {
-    expect(read(text, asked)).toEqual(all);
-    expect(read(text).kind).toBe('refused');
-  });
-
-  it.each<[string, string[]]>([
-    ['go project except 07', ['07']],
-    ['go project except 01 and 07', ['01', '07']],
-    ['go project without 01, 02', ['01', '02']],
-    ['go project except 03 + 04', ['03', '04']],
-    ['go project, skip PR-04', ['04']],
-    ['go project, leave 04 out please', ['04']],
-    ['go project but not #1', ['01']],
-    ['go project (not 7)', ['07']],
-    ['go project Links w/o 7', ['07']],
-    ['go project. leave out 7', ['07']],
-    ['go project, drop 07', ['07']],
-    ['go project · park 7', ['07']],
-    ['go project · 7 later', ['07']],
-    ['go project\n7 can wait', ['07']],
-    ['go project, 7 is mine', ['07']],
-    ['Everything but 7. Go project', ['07']],
-    ['yes to all but 7, go project', ['07']],
-    ['No 7 for now. Go project', ['07']],
-    ['Do not launch 07, go project', ['07']],
-    ["go project, don't start 07", ['07']],
-    ['go project, merge 1819 and skip 7', ['07']],
-    ['go project, fix U1, hold 07', ['07']],
-    // An order's own condition ends where the next thing said begins.
-    ['go project, merge 1819 when green and skip 7', ['07']],
-    ['go project, merge 1819 once green, hold 07', ['07']],
-    ['go project, skip 1, skip 7', ['01', '07']],
-    ['skip 04; go project except 01', ['01', '04']],
-  ])('%j leaves those out', (text, except) => {
-    expect(read(text)).toEqual({ kind: 'project', except, plain: false });
-  });
-
-  it.each<[string, string]>([
-    ['go project?', 'it asks a question'],
-    ['should I type go project', 'the words are inside another sentence'],
-    ["Don't go project yet", 'the words are inside another sentence'],
-    ['go project when 02 lands', '"when" puts a condition on it'],
-    ['go project tomorrow', '"tomorrow" puts a condition on it'],
-    ['go project, only 01 for now', '"only" puts a condition on it'],
-    ['go project, wait for 7', '"wait" puts a condition on it'],
-    ['go project, skip 7 until 02 lands', '"until" puts a condition on it'],
-    ['If CI is green, go project', 'another part of it may hold it back ("If CI is green")'],
-    ['Tomorrow morning, go project', 'another part of it may hold it back ("Tomorrow morning")'],
-    ['Just 1 and 2 for now, go project', 'another part of it names PR-01 ("Just 1 and 2 for now")'],
-    ['I want to see 7 first. Go project', 'another part of it names PR-07 ("I want to see 7 first.")'],
-    ['go project\nstart with 01 and 02 only', 'another part of it names PR-01 ("start with 01 and 02 only")'],
-    ['go project\nskip 7?', 'another part of it names PR-07 ("skip 7?")'],
-    ['go project\nbut wait for the brief on 02', 'another part of it names PR-02 ("but wait for the brief on 02")'],
-    ['go project 01', 'it names PR-01 without saying to leave it out'],
-    ['go project one and two', '"one" could be a row or a count'],
-    ['go project all 5', 'that list holds 4, not 5'],
-    ['go project, both', 'that list holds 4, not 2'],
-    ['go project except 99', 'PR-99 is not on that list'],
-    ['go project except', 'it leaves something out and names no row'],
-    ['go project except the clipboard one', '"clipboard" is a word it will not guess at'],
-    ['go project except 07 and the shared one', '"shared" is a word it will not guess at'], // a word of the project's own name
-    ['go project but start with 7', '"start" is a word it will not guess at'],
-    ['go project is out', '"is" is a word it will not guess at'],
-    ['go project, skip 7 and do 2', '"do" is a word it will not guess at'],
-    ...['but not', 'but', 'not', 'no'].map((w): [string, string] => [`go project, skip 7 ${w} 2`, 'it could leave PR-02 in or out']),
-    ['go project, merge nothing until I look', '"merge" is a word it will not guess at'],
-    ...['Go project · Weight', 'go project weight'].map((t): [string, string] => [t, '"weight" is a word it will not guess at']), // typed in the wrong chat
-    [`Go project\n${RECORD.url}`, 'it links another project'],
-  ])('%j is refused, with the reason', (text, why) => {
-    expect(read(text)).toEqual({ kind: 'refused', why });
-  });
-
-  // Taken off the script's list, any one of them would start every row.
-  it('every word that may hold it back does, wherever it stands', () => {
-    const words = "wait,until,till,unless,if,when,once,after,before,first,only,later,tomorrow,tonight,yet,instead,rather,monday,tuesday,wednesday,thursday,friday,saturday,sunday,next week,in the morning,pause,stop,don't,dont,do not,not,never,hold,skip,park,but,except,excluding,without,leave,cancel,no";
-    for (const w of words.split(',')) expect(read(`The header, ${w} this. Go project`)).toEqual({ kind: 'refused', why: `another part of it may hold it back ("The header, ${w} this.")` });
-  });
-
-  it.each([
-    ['Q-3: skip 7. Go project', 'another part of it names PR-07 ("Q-3: skip 7.")'],
-    ['Q-3: only on pr-07. Go project', 'another part of it names PR-07 ("Q-3: only on pr-07.")'],
-    ['Q-33: when it lands. Go project', 'another part of it may hold it back ("Q-33: when it lands.")'], // a question it never asked
-  ])('%j is more than an answer', (text, why) => {
-    expect(read(text, asked)).toEqual({ kind: 'refused', why });
-  });
-
-  it.each(['go', 'Go!', 'yes go', 'go ahead', 'go all four', "Let's go w your recommendations on all", 'looks good to me. go', 'merge 1819\ngo', 'go · merge 1819'])('%j is a plain go', (text) => {
-    expect(read(text)).toEqual({ ...all, plain: true });
-  });
-  it('a plain go can leave a row out, and stand beside an answer', () => {
-    expect(read('go except 07')).toEqual({ kind: 'project', except: ['07'], plain: true });
-    expect(read('Q-3 a\ngo', asked)).toEqual({ ...all, plain: true });
-  });
-
-  it.each([
-    'go 07', 'go 07 13', 'fix U1 go 28', 'merge · go CUL-3053', 'go 15 once #1786 lands', 'Go both', 'go all five', 'Go one and two', 'go?', 'go for a walk', 'go\nand look at the header on Links', 'Go prepare the cut', 'going', 'ago', 'merge 1819', 'thanks', 'Not yet',
-    `go ${RECORD.url}`,
-  ])('%j is something else', (text) => {
-    expect(read(text)).toEqual({ kind: 'other' });
-  });
-});
-
-const turn = (n: number, when: string, who: Turn['who'], text: string): Turn => ({ uuid: id(n), at: when, who, text });
-// Turns five minutes apart from 15:00, with ids 1, 2, 3 …
-const talk = (...said: [Turn['who'], string][]) => said.map(([who, text], i) => turn(i + 1, at(15, i * 5), who, text));
+const NOW = at(18); // noon in Chicago
 const POINTER: Pointer = { session: SELF, offer: id(1), go: id(2) };
+const LIVE: Go = { ...POINTER, at: T1, rows: ROWS };
 
-describe('finding it in this session\'s record', () => {
-  const find = (...said: [Turn['who'], string][]) => findGo(talk(...said), SELF, LINKS);
-
-  it('pairs the go with the offer above it, across other talk', () => {
-    expect(find(['session', OFFER], ['session', 'A child merged.'], ['person', 'go project']).pointer).toEqual({ session: SELF, offer: id(1), go: id(3) });
-  });
-
-  it('a plain go is the go when the offer was the last thing the session said', () => {
-    expect(find(['session', OFFER], ['person', 'go']).pointer).toEqual(POINTER);
-    expect(find(['session', OFFER], ['person', 'thanks'], ['person', 'go']).pointer).toEqual({ ...POINTER, go: id(3) });
-    expect(find(['session', OFFER], ['person', 'merge 1819'], ['session', OFFER], ['person', 'go']).pointer).toEqual({ session: SELF, offer: id(3), go: id(4) });
-  });
-
-  it('answers the nearest offer: another project\'s list in between is that project\'s', () => {
-    const ts = talk(['session', OFFER], ['session', OTHERS], ['person', 'go project']);
-    expect(findGo(ts, SELF, LINKS)).toEqual({});
-    expect(findGo(ts, SELF, RECORD).pointer).toEqual({ session: SELF, offer: id(2), go: id(3) });
-  });
-
-  it('the newest go wins, and a newer one it cannot read is said beside it', () => {
-    expect(find(['session', OFFER], ['person', 'go project'], ['session', OFFER], ['person', 'go project except 07']).pointer).toEqual({ session: SELF, offer: id(3), go: id(4) });
-    expect(find(['session', OFFER], ['person', 'go project'], ['person', 'go project when 02 lands'])).toEqual({
-      pointer: POINTER,
-      turn: turn(2, T1, 'person', 'go project'),
-      ignored: `"go project when 02 lands" (${at(15, 10)}) was not read as the go: "when" puts a condition on it`,
-    });
-  });
-
-  it('nothing a session says is a go, even in the words of one, and a list the person pasted is no offer', () => {
-    expect(find(['session', OFFER], ['session', 'go project'])).toEqual({});
-    expect(find(['person', 'merge 1819'])).toEqual({});
-    expect(find(['session', OFFER], ['person', OFFER], ['person', 'go project']).pointer).toEqual({ session: SELF, offer: id(1), go: id(3) });
-  });
-
-  it('a message kept after an answer it was typed before goes with the list above that one', () => {
-    const ts = talk(['session', OFFER], ['session', OFFER], ['person', 'go project']);
-    expect(findGo(ts, SELF, LINKS).pointer!.offer).toBe(id(2));
-    expect(findGo(ts, SELF, LINKS, {}, new Set([id(2)])).pointer!.offer).toBe(id(1));
-  });
-
-  const AFTER_IT = 'something was said after the list, so a plain "go" could answer that';
-  it.each<[string, [Turn['who'], string][], string]>([
-    ['no list above it', [['person', 'merge 1819\ngo project']], 'no list of rows was printed above it'],
-    ['one it cannot read', [['session', OFFER], ['person', 'go project when 02 lands']], '"when" puts a condition on it'],
-    ['a plain go to something said since', [['session', OFFER], ['session', 'Merge #1819? Say go.'], ['person', 'go']], AFTER_IT],
-    ['a plain go to the line under the list', [['session', `${OFFER}\n\nAlso: merge #1819?`], ['person', 'go']], AFTER_IT],
-    // "Is that PR-07?" and the same list again: a yes to the question is no go for all four.
-    ['a plain go after a refused one', [['session', OFFER], ['person', 'go project except the clipboard one'], ['session', `Is that PR-07?\n\n${OFFER}`], ['person', 'yes, go']], 'the reply before it may leave something out, and the list is the same'],
-  ])('%s is no go, and says why', (_k, said, why) => {
-    const newest = talk(...said).at(-1)!;
-    expect(find(...said)).toEqual({ ignored: `"${newest.text.replace('\n', ' ')}" (${newest.at}) was not read as the go: ${why}` });
-    // Once the dispatcher has said what it meant, it is not asked about again.
-    expect(findGo(talk(...said), SELF, LINKS, { [newest.uuid]: 'nothing' }).pointer).toBeUndefined();
-    expect(findGo(talk(...said), SELF, LINKS, { [newest.uuid]: 'nothing' }).ignored).not.toBe(find(...said).ignored);
-  });
-
-  it('a plain go after a refused one counts on a list that changed', () => {
-    const changed = textOf({ rows: ROWS.slice(0, 3), leftOut: ['07'] });
-    expect(find(['session', OFFER], ['person', 'go project except the clipboard one'], ['session', changed], ['person', 'yes, go']).pointer).toEqual({ session: SELF, offer: id(3), go: id(4) });
-    expect(find(['session', OTHERS], ['person', 'go project except the clipboard one'], ['session', OFFER], ['person', 'go']).pointer).toEqual({ session: SELF, offer: id(3), go: id(4) });
-  });
+// A run on which nothing else is wrong.
+const RESET = Date.parse('2026-12-25T09:00:00Z') / 1000;
+const mainRun = (conclusion: string | null, created_at: string, over: Partial<MainRun> = {}): MainRun => ({ status: 'completed', conclusion, created_at, head_sha: 'bbbbbbbbbbbb', ...over });
+const calm = (over: Partial<PauseInput> = {}): PauseInput => ({
+  now: NOW, state: { go: LIVE, since: T1, holds: [] }, plan: { alias: 'Links', alarms: [], verdicts: [], unread: [] }, launches: [], sessions: {}, prs: [], needsAction: {},
+  mainRuns: [mainRun('success', T1)], meters: [{ name: 'week', used: 0.3, resetsAt: RESET, status: 'allowed' }], metersAt: at(17), ...over,
 });
 
-describe('what is typed after the go', () => {
-  const typed = (...says: string[]) => talk(['session', OFFER], ['person', 'go project'], ['session', 'Two started.'], ...says.map((s): [Turn['who'], string] => ['person', s]));
-  const since = (says: string[], heard: Heard = {}, carried: string[] = []) => readSince(typed(...says), LINKS, ROWS, 1, heard, carried);
+// What a run says, in one line: what starts, and what holds the rest. Every row of the page
+// counts as ready (that is plan.ts's), so what is left is the go, the words typed and the pauses.
+function says(s: GoState, now = NOW, started: ReadonlyMap<string, string> = new Map()): string {
+  if (!s.owner.mine) return `${s.owner.session === SELF ? 'here' : 'there'} runs it`;
+  const ready = PAGE.filter((r) => s.picks.has(r.id) || (s.go && !started.has(r.id) && !s.outs.has(r.id) && !whyNotCovered(s.go, r)));
+  const starts = startsNow({ launch: ready.map((r) => r.id), state: s, pauses: pausesOf(calm({ now, state: s })), now });
+  const asks = (x: string) => (x.startsWith('what the PM') ? 'for lost words' : x.startsWith('when ') ? 'when it was typed' : `about ${/^"[^"]*"/.exec(x)![0]}`);
+  return [
+    `starts ${starts.now.join(', ') || 'nothing'}`,
+    ...(starts.night.length ? [`holds ${starts.night.join(', ')} for the night`] : []),
+    ...(isPaused(s) ? ['paused'] : []),
+    ...(s.outs.size ? [`left out ${[...s.outs.keys()].join(', ')}`] : []),
+    ...s.open.map((x) => `asks ${asks(x)}`),
+  ].join(' · ');
+}
+const ALL = 'starts 01, 02, 03 + 04, 07';
 
-  it.each([
-    'pause', 'Pause please', 'please pause everything', 'ok, pause links', 'puase', 'wait, pause', 'Heading out. Pause please', 'Can we pause this for now please', 'I want to pause', 'Stop!', 'stop launching', 'stop everything',
-    'hold off for tonight', 'hold off on the go project until Monday', "don't go project any more", 'undo go project', 'never mind the go project',
-  ])('%j pauses it', (text) => {
-    expect(since([text])).toEqual({ pausedAt: at(15, 15), out: [], unsettled: [] });
-  });
+const state = (lines: string[] | undefined, over: Partial<StateInput> = {}): GoState =>
+  goState({ project: LINKS, rows: PAGE, now: NOW, known: { others: ['Record', 'Weight'] }, self: SELF, record: lines && parseRecord(lines), posts: [], sessions: {}, launchedAt: () => undefined, publicBuild: false, ...over });
+// The closing lines that run prints, as cli.ts fills them in.
+const dated = (xs: Map<string, string>) => [...xs].map(([name, when]) => ({ name, at: when }));
+const closing = (s: GoState, self = SELF) =>
+  closingLines({ dispatcher: s.owner.mine ? self : s.owner.session!, go: s.pointer, pausedAt: isPaused(s) ? s.pausedAt : undefined, out: dated(s.outs), queued: dated(s.picks), readTo: s.readTo });
+const posted = (when: string, s: GoState, self = SELF): Post => ({ at: when, body: `**/dispatch run**\n\n${closing(s, self).join('\n')}` });
 
-  it('every plain way to call it off pauses it', () => {
-    for (const lead of ['', 'Ok, ', 'okay ', 'Please ', 'actually, ', "let's ", 'And then '])
-      for (const verb of ['pause', 'stop', 'hold', 'hold off on', 'cancel', 'undo', "don't", 'do not', 'never mind', 'nevermind']) expect([lead, verb, since([`${lead}${verb} the go project`]).pausedAt]).toEqual([lead, verb, at(15, 15)]);
-    for (const verb of ['pause', 'stop', 'hold', 'halt', 'freeze', 'cancel']) expect([verb, since([`${verb} everything`]).pausedAt]).toEqual([verb, at(15, 15)]);
-  });
-
-  const MAY = 'it may hold the project back';
-  it.each([
-    ["don't start anything else until I'm back", MAY],
-    ['no more launches today', MAY],
-    ['hold on', MAY],
-    ['skip the clipboard one', MAY],
-    ['skip 99', MAY],
-    ['skip 7?', MAY],
-    ['the pause screen looks good', MAY],
-    ['stop asking', MAY],
-    ['stop showing me the board table', MAY],
-    ['merge 1819 · skip 7', MAY],
-    // A complaint that nothing starts was once read as a pause.
-    ["I typed Go project and it's not doing anything", 'the words are inside another sentence'],
-    ['did the go project stop?', 'the words are inside another sentence'],
-    ['go project tomorrow', '"tomorrow" puts a condition on it'],
-    ['go project, only 01 for now', '"only" puts a condition on it'],
-    ['go project after I have read the briefs', '"after" puts a condition on it'],
-    ['go project except the clipboard one, I want to see it first', '"clipboard" is a word it will not guess at'],
-  ])('%j is not guessed at: nothing starts until it is settled', (text, why) => {
-    expect(since([text])).toEqual({ out: [], unsettled: [{ turn: turn(4, at(15, 15), 'person', text), why }] });
-  });
-
-  // One that fell off the script's list would print "start now" over it.
-  it('every word that may stop it is held, wherever it stands', () => {
-    const words = "pause,pausing,stop,stopping,halt,freeze,hold,holding,wait,cancel,undo,never mind,nevermind,scratch that,no more,nothing else,nothing new,nothing more,not yet,not now,not until,don't,dont,do not,until,skip";
-    for (const w of words.split(',')) expect([w, since([`The header, ${w} this`]).unsettled.map((u) => u.why)]).toEqual([w, [MAY]]);
-  });
-
-  it.each(['merge 1819', 'thanks', "What's PR-07 about?", 'resume', 'go 02', 'the photo on Links looks off'])('%j leaves the go as it was', (text) => {
-    expect(since([text])).toEqual({ out: [], unsettled: [] });
-  });
-
-  it.each<[string[], string[]]>([
-    [['skip 7'], ['07']],
-    [['hold off on 7'], ['07']],
-    [['7 can wait'], ['07']],
-    [['actually not 7'], ['07']],
-    [['skip 3. Also park 7'], ['03', '07']],
-    [['go project except 07. Thanks!'], ['07']],
-    [['go project except 01', 'go project except 07'], ['01', '07']], // the second takes nothing back in
-    [['skip 1 and 7', 'go 07 please'], ['01']],
-    [['skip 1 and 7', 'go 01 and 07'], []],
-    [['skip 7', 'go 02'], ['07']],
-    [['skip 7', '07'], ['07']],
-    [['skip 7', 'go 07 once 02 lands'], ['07']],
-  ])('%j leaves out %j', (says, out) => {
-    expect(since(says)).toEqual({ out, unsettled: [] });
-  });
-
-  it('"go 7" with a second thought beside it puts nothing back', () => {
-    expect(since(['skip 7', 'go 07. Not yet though'])).toMatchObject({ out: ['07'], unsettled: [{ why: MAY }] });
-  });
-
-  it('the newest pause is the one that stands', () => {
-    expect(since(['pause', 'pause']).pausedAt).toBe(at(15, 20));
-  });
-
-  it('a row left out stays out of a later go; a pause and an unsettled word do not outlive one', () => {
-    const ts = talk(['session', OFFER], ['person', 'go project except 07'], ['person', 'pause'], ['person', 'hold on'], ['session', OFFER], ['person', 'go project']);
-    expect(readSince(ts, LINKS, ROWS, 5)).toEqual({ out: ['07'], unsettled: [] });
-    expect(readSince(ts, LINKS, ROWS, 1)).toMatchObject({ out: ['07'], pausedAt: at(15, 10), unsettled: [{ why: MAY }] });
-  });
-
-  it('what follows another project\'s list is about that project', () => {
-    const ts = talk(['session', OFFER], ['person', 'go project'], ['session', OTHERS], ['person', 'pause'], ['person', 'skip 7']);
-    expect(readSince(ts, LINKS, ROWS, 1)).toEqual({ out: [], unsettled: [] });
-    expect(readSince(ts, RECORD, ROWS, 1)).toEqual({ out: ['07'], pausedAt: at(15, 15), unsettled: [] });
-  });
-
-  // A dispatcher that took over holds no list of its own: the go's rows and its time stand in.
-  it('is read against the nearest list, and against the go\'s rows in a session that printed none', () => {
-    expect(readSince(talk(['session', textOf({ rows: [...ROWS, { row: '09', what: 'One more' }] })], ['person', 'go project'], ['person', 'skip 9']), LINKS, ROWS, 1)).toEqual({ out: ['09'], unsettled: [] });
-    const ts = talk(['person', 'pause'], ['person', 'skip 7'], ['person', 'go project except 01'], ['person', 'hold on']);
-    expect(readSince(ts, LINKS, ROWS, at(14, 59))).toEqual({ out: ['07', '01'], pausedAt: T0, unsettled: [{ turn: ts[3], why: MAY }] });
-    expect(readSince(ts, LINKS, ROWS, at(15, 30))).toEqual({ out: ['07', '01'], unsettled: [] });
-    expect(readSince(ts, LINKS, ROWS.slice(0, 2), T0).unsettled.map((u) => u.turn.text)).toEqual(['skip 7', 'hold on']);
-  });
-
-  it('rows an earlier update lists as left out stay out until they are asked for', () => {
-    expect(since([], {}, ['01', '07']).out).toEqual(['01', '07']);
-    expect(since(['go 07'], {}, ['01', '07']).out).toEqual(['01']);
-  });
-
-  it.each<[string, object]>([
-    ['pause', { pausedAt: at(15, 15), out: [], unsettled: [] }],
-    ['pause, until Monday', { pausedAt: at(15, 15), out: [], unsettled: [] }],
-    ['out 1 and PR-07', { out: ['01', '07'], unsettled: [] }],
-    ['nothing', { out: [], unsettled: [] }],
-    ['no pause, nothing out', { out: [], unsettled: [{ turn: turn(4, at(15, 15), 'person', 'skip the clipboard one'), why: '`heard` says "no pause, nothing out" for it' }] }],
-    ['', { out: [], unsettled: [{ turn: turn(4, at(15, 15), 'person', 'skip the clipboard one'), why: '`heard` says "" for it' }] }],
-  ])('heard as %j', (means, want) => {
-    expect(since(['skip the clipboard one'], { [id(4)]: means })).toEqual(want);
-  });
-
-  it('what was heard before the go is over, but for a row it left out', () => {
-    const ts = talk(['person', 'enough for now'], ['person', 'not the clipboard one'], ['person', 'hmm'], ['session', OFFER], ['person', 'go project']);
-    expect(readSince(ts, LINKS, ROWS, 4, { [id(1)]: 'pause', [id(2)]: 'out 07', [id(3)]: 'who knows' })).toEqual({ out: ['07'], unsettled: [] });
-  });
-});
-
-describe('the pointer on a status update', () => {
-  it('round trips, and anything else is none', () => {
-    const line = goLine(POINTER).replace(/^Go: /, '');
-    for (const x of [line, ` \`${line}\` `]) expect(parseGoLine(x)).toEqual(POINTER);
-    expect(goLine()).toBe('Go: none');
-    for (const x of [undefined, 'none', 'session_01A · offer x · go y', `session_01A · go ${id(1)}`]) expect(parseGoLine(x)).toBeUndefined();
-  });
-});
+// A go typed here under its list, then what follows it; and the same with the platform's copies read.
+const asked = (...after: string[]) => [saidLine(1, T0, LIST, FIRST), typedLine(2, T1, 'go project'), ...after];
+const COPIES = [saidEvent(1, T0, LIST), webEvent(2, T1, 'go project')];
+const live = (...after: string[]) => asked(...readLines(SELF, ...COPIES), ...after);
+// The same go as another chat's updates carry it, read in one that opened later.
+const goLine = (session: string, offer: number, go: number, when?: string) => `${session} · offer ${id(offer)} · go ${id(go)}${when ? ` · ${when}` : ''}`;
+const CARRIED = [runPost(at(15, 10), { Go: goLine(OLD, 1, 2, T1) })];
+const later = (...after: string[]) => [saidLine(50, at(15, 30), 'Reading the page.', FIRST), ...readLines(OLD, COPIES[0], phoneEvent(2, T1, 'go project')), ...after];
 
 describe('the proof, from the platform\'s copies', () => {
-  const reader = (...evs: [number, RawEvent | 'missing'][]) => {
-    const m = new Map(evs.map(([n, e]) => [`${SELF} ${id(n)}`, e]));
-    return (s: string, u: string) => m.get(`${s} ${u}`);
-  };
-  const prove = (offered: RawEvent | 'missing' | undefined, typed: RawEvent | 'missing' | undefined, project = LINKS, now = NOW) =>
-    proveGo(POINTER, reader(...([[1, offered], [2, typed]].filter((x) => x[1]) as [number, RawEvent | 'missing'][])), project, now);
-  const said = saidEvent(1, T0, OFFER);
-  const why = (r: ReturnType<typeof prove>) => ('why' in r ? r.why : JSON.stringify(r));
+  const said = saidEvent(1, T0, LIST);
+  type Copy = RawEvent | 'missing' | undefined;
+  const prove = (offered: Copy, typed: Copy, { project = LINKS, now = NOW, means, when }: { project?: ProjectRef; now?: string; means?: string; when?: string } = {}) =>
+    proveGo({ ...POINTER, ...(when ? { at: when } : {}) }, (s, u) => (s !== SELF ? undefined : u === id(1) ? offered : typed), project, now, { others: ['Weight'] }, means);
+  const why = (p: ReturnType<typeof prove>) => ('why' in p ? p.why : JSON.stringify(p));
 
-  it('two messages prove it: what the session printed and what the PM typed', () => {
-    expect(prove(said, webEvent(2, T1, 'go project except 07'))).toEqual({ go: { ...POINTER, at: T1, rows: ROWS, except: ['07'] } });
-  });
-
-  it('one typed on a phone counts the same', () => {
-    expect(prove(said, phoneEvent(2, T1, 'go project'))).toEqual({ go: { ...POINTER, at: T1, rows: ROWS, except: [] } });
+  it('two messages prove it, from the web or a phone: what the session printed and what the PM typed', () => {
+    for (const typed of [webEvent(2, T1, 'go project'), phoneEvent(2, T1, 'go project')]) expect(prove(said, typed)).toEqual({ go: LIVE });
+    // What it leaves out is a dated word like any other, so the go itself still names every row.
+    expect(prove(said, webEvent(2, T1, 'go project except 07'))).toEqual({ go: LIVE });
   });
 
   it('asks for a copy it has not read, and proves nothing without it', () => {
     expect(prove(undefined, webEvent(2, T1, 'go project'))).toEqual({ unread: [id(1)] });
+    expect(prove(said, undefined)).toEqual({ unread: [id(2)] });
     expect(prove(undefined, undefined)).toEqual({ unread: [id(1), id(2)] });
   });
 
-  it.each([
+  it.each<[string, Copy, RegExp]>([
     ['a session another session opened with those words', webEvent(2, T1, 'go project', SELF, SEEDED), /was not typed \(mcp_create_session\)/],
     ['a scheduled task\'s first turn', webEvent(2, T1, 'go project', SELF, SCHEDULED), /was not typed \(trigger_fire\)/],
     ['a relayed message wearing a typed client', webEvent(2, T1, 'go project', SELF, { inbound_origin: 'mcp_send_message' }), /was not typed \(mcp_send_message\)/],
@@ -502,14 +109,40 @@ describe('the proof, from the platform\'s copies', () => {
     ['the session\'s own words', saidEvent(2, T1, 'go project'), /is not a message to that session/],
     ['a user line holding the session\'s own words', webEvent(2, T1, '', SELF, { message: { role: 'assistant', content: 'go project' } }), /is not a message to that session/],
     ['a tool answer', webEvent(2, T1, '', SELF, { message: { role: 'user', content: [{ type: 'tool_result', content: 'go project' }] } }), /does not read as one/],
-    ['a go from the future', webEvent(2, '2026-12-24T18:00:01Z', 'go project'), /not typed between the offer and now/],
+    ['a go from the future', webEvent(2, at(18, 0, 1), 'go project'), /not typed between the offer and now/],
     ['a go with no time', { ...webEvent(2, T1, 'go project'), created_at: undefined }, /not typed between the offer and now/],
-    ['a condition', webEvent(2, T1, 'go project when 02 lands'), /does not read as one: "when"/],
-    ['another project\'s name', webEvent(2, T1, 'go project · Weight'), /does not read as one: "weight"/],
+    ['a condition', webEvent(2, T1, 'go project when 02 lands'), /does not read as one: .*If it is, say it in `heard`: \{"0{8}-0000-4000-8000-0{11}2": "go project"\}/],
+    ['another project\'s name', webEvent(2, T1, 'go project · Weight'), /does not read as one: /],
     ['a pick', webEvent(2, T1, 'go 01'), /does not read as one$/],
-    ['an event the platform does not have', 'missing' as const, /is not in session_01Dispatcher/],
-  ])('%s proves nothing', (_k, ev, re) => {
-    expect(why(prove(said, ev))).toMatch(re);
+    ['an event the platform does not have', 'missing', /its go \S+ is not in session_01Dispatcher/],
+  ])('%s proves nothing', (_k, typed, re) => {
+    expect(why(prove(said, typed))).toMatch(re);
+  });
+
+  it.each<[string, Copy, RegExp]>([
+    ['another project\'s list', saidEvent(1, T0, listOf({ project: RECORD })), /is for another project/],
+    ['something the PM pasted', webEvent(1, T0, LIST), /is not something that session said/],
+    ['a helper\'s words', saidEvent(1, T0, LIST, { parent_tool_use_id: 'toolu_1' }), /is not something that session said/],
+    ['a line of the session\'s holding someone else\'s words', saidEvent(1, T0, '', { message: { role: 'user', content: LIST } }), /is not something that session said/],
+    ['a message with no list in it', saidEvent(1, T0, 'Ready when you are.'), /holds no list of rows/],
+    ['an event the platform does not have', 'missing', /its offer \S+ is not in/],
+  ])('%s is no offer', (_k, offered, re) => {
+    expect(why(prove(offered, webEvent(2, T1, 'go project')))).toMatch(re);
+  });
+
+  it('a project with no link proves nothing', () => {
+    expect(why(prove(said, webEvent(2, T1, 'go project'), { project: { ...LINKS, url: undefined } }))).toMatch(/no project.url/);
+  });
+
+  // `heard` could once correct only a message the script had refused, never one it had taken.
+  it.each<[string, string, string, RegExp | object]>([
+    ['takes the go back', 'go project', 'pause', /does not read as one/],
+    ['makes a slip of two letters the go', 'go projcet except the clipboard one', 'go project except 07', { go: LIVE }],
+    ['makes nothing else the go', 'start the lot', 'go project', /never typed "go project"/],
+  ])('what the dispatcher heard %s', (_k, text, means, want) => {
+    const p = prove(said, webEvent(2, T1, text), { means });
+    if (want instanceof RegExp) expect(why(p)).toMatch(want);
+    else expect(p).toEqual(want);
   });
 
   it('a go typed before the offer answers the one above it: only that refusal says so', () => {
@@ -518,97 +151,85 @@ describe('the proof, from the platform\'s copies', () => {
     expect(prove(said, webEvent(2, T0, 'go project'))).toMatchObject({ go: { at: T0 } });
   });
 
-  it.each([
-    ['another project\'s list', saidEvent(1, T0, OTHERS), /is for another project/],
-    ['something the PM pasted', webEvent(1, T0, OFFER), /is not something that session said/],
-    ['a helper\'s words', saidEvent(1, T0, OFFER, { parent_tool_use_id: 'toolu_1' }), /is not something that session said/],
-    ['a line of the session\'s holding someone else\'s words', saidEvent(1, T0, '', { message: { role: 'user', content: OFFER } }), /is not something that session said/],
-    ['a message with no list in it', saidEvent(1, T0, 'Ready when you are.'), /holds no list of rows/],
-    ['an event the platform does not have', 'missing' as const, /its offer \S+ is not in/],
-  ])('%s is no offer', (_k, ev, re) => {
-    expect(why(prove(ev, webEvent(2, T1, 'go project')))).toMatch(re);
-  });
-
-  it('a project with no link proves nothing', () => {
-    expect(why(prove(said, webEvent(2, T1, 'go project'), { ...LINKS, url: undefined }))).toMatch(/no project.url/);
+  it('counts from when it was typed, by whichever clock says earlier', () => {
+    expect(prove(said, webEvent(2, at(15, 5, 20), 'go project'), { when: T1 })).toMatchObject({ go: { at: T1 } });
+    expect(prove(said, webEvent(2, T1, 'go project'), { when: at(17) })).toMatchObject({ go: { at: T1 } });
   });
 
   it('a plain go counts for a day, and only when the offer ended the message', () => {
-    expect(prove(said, webEvent(2, T1, 'go'))).toMatchObject({ go: { except: [] } });
-    expect(why(prove(said, webEvent(2, '2026-12-25T15:00:01Z', 'go'), LINKS, '2026-12-26T15:00:00Z'))).toMatch(/plain "go"/);
-    expect(why(prove(saidEvent(1, T0, `${OFFER}\n\nAlso: merge #1819?`), webEvent(2, T1, 'go')))).toMatch(/plain "go"/);
-    expect(prove(said, webEvent(2, '2026-12-25T15:00:01Z', 'go project'), LINKS, '2026-12-26T15:00:00Z')).toMatchObject({ go: {} });
+    const [nextDay, twoOn] = ['2026-12-25T15:00:01Z', '2026-12-26T15:00:00Z'];
+    expect(prove(said, webEvent(2, T1, 'go'))).toEqual({ go: LIVE });
+    expect(why(prove(said, webEvent(2, nextDay, 'go'), { now: twoOn }))).toMatch(/plain "go"/);
+    expect(why(prove(saidEvent(1, T0, `${LIST}\n\nAlso: merge #1819?`), webEvent(2, T1, 'go')))).toMatch(/plain "go"/);
+    expect(prove(said, webEvent(2, nextDay, 'go project'), { now: twoOn })).toMatchObject({ go: { at: nextDay } });
   });
 });
 
-describe('the state a run reads', () => {
-  const state = (ls: string[], over: Partial<Parameters<typeof goState>[0]> = {}) => goState({ project: LINKS, now: NOW, self: SELF, record: parseRecord(ls), publicBuild: false, ...over });
-  const both = [saidEvent(1, T0, OFFER), webEvent(2, T1, 'go project')];
-  const lead = (...extra: string[]) => [saidLine(1, T0, OFFER), typedLine(2, T1, 'go project'), ...extra];
-  const proven = (...extra: string[]) => lead(...readLines(SELF, ...both), ...extra);
-  const LIVE_HERE = { kind: 'live', go: { ...POINTER, at: T1, rows: ROWS, except: [] }, unsettled: [] };
-  const pointsTo = (session: string, o: number, g: number) => goLine({ session, offer: id(o), go: id(g) }).replace('Go: ', '');
-  const CARRIED = [pointsTo(OLD, 1, 2)];
-  const theirs = (...extra: string[]) => [...readLines(OLD, both[0], phoneEvent(2, T1, 'go project')), ...extra];
+describe('the go a run finds', () => {
+  const reads = (session: string, ...ns: number[]) => ns.map((n) => `get_event · session_id ${session} · event_uuid ${id(n)}`);
 
-  it('a go in the record is only a lead: it names the two reads that prove it', () => {
-    expect(state(lead())).toEqual({ kind: 'unread', reads: [{ session: SELF, event: id(1) }, { session: SELF, event: id(2) }] });
-  });
-
-  it('is live once the platform\'s copies are read here', () => {
-    expect(state(proven())).toEqual(LIVE_HERE);
+  it('one in the record is only a lead: it names the two reads that prove it, and is live once they are made', () => {
+    expect(state(asked())).toMatchObject({ kind: 'unread', reads: reads(SELF, 1, 2), pointer: { ...POINTER, at: T1 } });
+    expect(says(state(asked()))).toBe('starts nothing');
+    expect(state(live())).toMatchObject({ kind: 'live', go: LIVE, since: T1, pointer: { ...POINTER, at: T1 }, notes: [] });
+    expect(says(state(live()))).toBe(ALL);
   });
 
   // The failure the old design had: a go died with its dispatcher.
   it('survives a change of dispatcher: the next one reads the same two messages', () => {
-    expect(state([], { carried: CARRIED })).toEqual({ kind: 'unread', reads: [{ session: OLD, event: id(1) }, { session: OLD, event: id(2) }] });
-    expect(state(theirs(), { carried: CARRIED })).toEqual({ ...LIVE_HERE, go: { ...LIVE_HERE.go, session: OLD } });
+    expect(state([], { posts: CARRIED })).toMatchObject({ kind: 'unread', reads: reads(OLD, 1, 2) });
+    expect(state(later(), { posts: CARRIED })).toMatchObject({ kind: 'live', go: { ...LIVE, session: OLD } });
+    // An update that says `none` after it, posted by a run that had not made the reads, loses nothing.
+    expect(state(later(), { posts: [runPost(at(15, 20)), ...CARRIED] }).kind).toBe('live');
   });
 
   it('a pointer nobody can prove is no go, with the reason', () => {
-    const forged = readLines(OLD, both[0], webEvent(2, T1, 'go project', OLD, SEEDED));
-    expect(state(forged, { carried: CARRIED })).toEqual({ kind: 'none', out: [], why: `its go ${id(2)} was not typed (mcp_create_session)` });
-    expect(state([], { carried: ['none', 'session_01A'] })).toEqual({ kind: 'none', out: [] });
+    const forged = readLines(OLD, COPIES[0], webEvent(2, T1, 'go project', OLD, SEEDED));
+    expect(state(forged, { posts: CARRIED })).toMatchObject({ kind: 'none', why: `its go ${id(2)} was not typed (mcp_create_session)` });
+    const nothing = state([], { posts: [runPost(at(16)), runPost(at(15), { Go: 'session_01A' })] });
+    expect(nothing.kind).toBe('none');
+    expect(nothing).not.toHaveProperty('why');
   });
 
   it('of every go it is pointed to, the newest typed is the one, whichever update came last', () => {
-    const third = readLines('session_01Third', saidEvent(11, T0, OFFER), webEvent(12, at(16), 'go project except 07', 'session_01Third'));
-    const carried = [pointsTo(OLD, 1, 2), pointsTo('session_01Third', 11, 12)];
-    for (const lines of [carried, [...carried].reverse()]) {
-      expect(state(theirs(...third), { carried: lines })).toMatchObject({ kind: 'live', go: { session: 'session_01Third', except: ['07'] } });
+    const third = readLines('session_01Third', saidEvent(11, T0, LIST), webEvent(12, at(16), 'go project', 'session_01Third'));
+    const two = [goLine(OLD, 1, 2), goLine('session_01Third', 11, 12)];
+    for (const lines of [two, [...two].reverse()]) {
+      const posts = lines.map((Go, i) => runPost(at(17, 30 - i), { Go }));
+      expect(state(later(...third), { posts })).toMatchObject({ kind: 'live', go: { session: 'session_01Third' } });
       // Which is newest is the platform's to say, so every one is read before any counts.
-      expect(state(theirs(), { carried: lines })).toEqual({ kind: 'unread', reads: [{ session: 'session_01Third', event: id(11) }, { session: 'session_01Third', event: id(12) }] });
+      expect(state(later(), { posts })).toMatchObject({ kind: 'unread', reads: reads('session_01Third', 11, 12) });
     }
-    // One typed here counts the same way, and an update that names it too is not read twice.
-    expect(state(proven(...third), { carried })).toMatchObject({ kind: 'unread', reads: [{ session: OLD }, { session: OLD }] });
-    expect(state(proven(...theirs(), ...third), { carried })).toMatchObject({ go: { session: 'session_01Third' } });
-    expect(state(lead(), { carried: [pointsTo(SELF, 1, 2)] })).toMatchObject({ reads: [{ event: id(1) }, { event: id(2) }] });
+    // One typed here counts the same way: past an older one an update carries, and read once when an update names it too.
+    const older = readLines(OLD, saidEvent(11, at(14), LIST), webEvent(12, at(14, 5), 'go project', OLD));
+    expect(state(live(...older), { posts: [runPost(at(14, 10), { Go: goLine(OLD, 11, 12) })] })).toMatchObject({ kind: 'live', go: { session: SELF } });
+    expect(state(asked(), { posts: [runPost(at(15, 10), { Go: goLine(SELF, 1, 2) })] }).reads).toEqual(reads(SELF, 1, 2));
   });
 
   it('is judged by the clock it is given, the machine\'s: one typed since the facts were read counts', () => {
-    expect(state(proven(), { now: T1 })).toEqual(LIVE_HERE);
-    expect(state(proven(), { now: at(15, 4) })).toMatchObject({ kind: 'none', why: expect.stringMatching(/not typed between the offer and now/) });
+    expect(state(live(), { now: T1 }).kind).toBe('live');
+    expect(state(live(), { now: at(15, 4) })).toMatchObject({ kind: 'none', why: expect.stringMatching(/not typed between the offer and now/) });
   });
 
   // The message was sent while the session was still writing an answer that ends in the list again.
-  it('a go typed before the list above it in the record answers the list before that', () => {
-    const ls = [saidLine(1, T0, OFFER), saidLine(3, at(15, 10), OFFER), queuedLine(2, T1, 'go project')];
-    const second = readLines(SELF, saidEvent(3, at(15, 10), OFFER), both[1]);
-    expect(state(ls)).toMatchObject({ kind: 'unread', reads: [{ event: id(3) }, { event: id(2) }] });
-    expect(state([...ls, ...second])).toEqual({ kind: 'unread', reads: [{ session: SELF, event: id(1) }] });
-    expect(state([...ls, ...second, ...readLines(SELF, both[0])])).toEqual(LIVE_HERE);
+  it('one typed before the list above it in the record answers the list before that', () => {
+    const both = [saidLine(1, T0, LIST, FIRST), saidLine(3, at(15, 10), LIST), queuedLine(2, T1, 'go project')];
+    const second = readLines(SELF, saidEvent(3, at(15, 10), LIST), COPIES[1]);
+    expect(state(both).reads).toEqual(reads(SELF, 3, 2));
+    expect(state([...both, ...second]).reads).toEqual(reads(SELF, 1));
+    expect(state([...both, ...second, ...readLines(SELF, COPIES[0])])).toMatchObject({ kind: 'live', go: LIVE });
     // With no list before it, it answers nothing.
-    expect(state([...ls.slice(1), ...second])).toMatchObject({ kind: 'none', why: expect.stringMatching(/no list of rows was printed above it$/) });
+    expect(state([...both.slice(1), ...second])).toMatchObject({ kind: 'none', why: expect.stringMatching(/no list of this project's rows was printed above it: print the offer and ask for it again$/) });
   });
 
   describe('a phone\'s message the platform keeps under another id', () => {
-    const gone = lead(...readLines(SELF, both[0]), ...notFoundLines(SELF, 2));
+    const lost = asked(...readLines(SELF, COPIES[0]), ...notFoundLines(SELF, 2));
     const list = (answer: string | object, input: object = {}, when = at(16)) => callLines('list_events', { session_id: SELF, kinds: ['user'], limit: 40, ...input }, answer, when);
     const TOO_LARGE = 'Error: result (412,331 characters) exceeds maximum allowed tokens. Output has been saved to /root/x.txt.';
-    const older = (when: string) => ({ data: [phoneEvent(90, when, 'thanks')], has_more: true, first_id: id(89) });
-    const asks = (limit: number, before?: string) => ({ kind: 'unread', reads: [], list: { session: SELF, limit, ...(before ? { before } : {}) } });
-    const NOT_THERE = { kind: 'none', out: [], why: `its go ${id(2)} is not in ${SELF}` };
+    const page = (when: string) => ({ data: [phoneEvent(90, when, 'thanks')], has_more: true, first_id: id(89) });
     const before = { before_id: id(89) };
+    const asks = (limit: number, cursor = '') => ({ kind: 'unread', reads: [`list_events · session_id ${SELF} · kinds ["user"] · limit ${limit}${cursor && ` · before_id ${cursor}`} (the platform keeps the message under another id)`] });
+    const NOT_THERE = { kind: 'none', why: `its go ${id(2)} is not in ${SELF}` };
 
     it.each<[string, string[], object]>([
       ['nothing is listed yet', [], asks(40)],
@@ -616,108 +237,587 @@ describe('the state a run reads', () => {
       ['the page was too large to keep', list(TOO_LARGE), asks(10)],
       ['so was one of ten', [...list(TOO_LARGE), ...list(TOO_LARGE, { limit: 10 })], asks(2)],
       ['so was one of two, and the search ends', [...list(TOO_LARGE), ...list(TOO_LARGE, { limit: 2 })], NOT_THERE],
-      ['the page stops short of it', list(older(at(15, 30))), asks(40, id(89))],
-      ['the page reaches back to the two minutes around it', list(older('2026-12-24T15:03:30Z')), asks(40, id(89))],
+      ['the page stops short of it', list(page(at(15, 30))), asks(40, id(89))],
+      ['the page reaches back to the two minutes around it', list(page(at(15, 3, 30))), asks(40, id(89))],
       ['the page held none of the messages', list({ data: [], has_more: true, first_id: id(89) }), asks(40, id(89))],
-      ['the next page was too large', [...list(older(at(15, 30))), ...list(TOO_LARGE, before)], asks(10, id(89))],
-      ['the next page reaches back past it', [...list(older(at(15, 30))), ...list(older(at(15, 2)), before)], NOT_THERE],
+      ['the next page was too large', [...list(page(at(15, 30))), ...list(TOO_LARGE, before)], asks(10, id(89))],
+      ['the next page reaches back past it', [...list(page(at(15, 30))), ...list(page(at(15, 2)), before)], NOT_THERE],
       ['every message is listed', list({ data: [phoneEvent(90, at(15, 30), 'thanks')], has_more: false }), NOT_THERE],
     ])('%s', (_k, listed, want) => {
-      expect(state([...gone, ...listed])).toEqual(want);
+      expect(state([...lost, ...listed])).toMatchObject(want);
     });
 
-    it('is found by its words and its time, and a pause from before it is still over', () => {
-      const kept = '2026-12-24T15:06:30Z';
-      expect(state([typedLine(9, at(14, 50), 'pause'), ...gone, ...list({ data: [phoneEvent(77, kept, 'go project ')] })])).toEqual({ ...LIVE_HERE, go: { ...LIVE_HERE.go, go: id(77), at: kept } });
-      // Other words, another moment, or a turn nobody typed is not it.
-      for (const ev of [phoneEvent(77, T1, 'go project except 01'), phoneEvent(77, at(15, 9), 'go project'), webEvent(77, T1, 'go project', SELF, SEEDED)]) expect(state([...gone, ...list({ data: [ev] })])).toEqual(NOT_THERE);
-      expect(state([...gone, ...list({ data: [] }), ...readLines(OLD, phoneEvent(77, T1, 'go project'))])).toEqual(NOT_THERE);
+    it('is found by its words and its time, and by nothing else', () => {
+      const kept = at(15, 6, 30);
+      expect(state([...lost, ...list({ data: [phoneEvent(77, kept, 'go project ')] })])).toMatchObject({ kind: 'live', go: { ...LIVE, go: id(77) } });
+      for (const ev of [phoneEvent(77, T1, 'go project except 01'), phoneEvent(77, at(15, 9), 'go project'), webEvent(77, T1, 'go project', SELF, SEEDED)]) expect(state([...lost, ...list({ data: [ev] })])).toMatchObject(NOT_THERE);
+      expect(state([...lost, ...list({ data: [] }), ...readLines(OLD, phoneEvent(77, T1, 'go project'))])).toMatchObject(NOT_THERE);
+    });
+
+    // Kept once the answer was done, and moved behind it, it still carries the time it was sent.
+    it('is looked for at the time it was sent, when the session wrote on for five minutes over it', () => {
+      const busy = [saidLine(1, T0, LIST, FIRST), saidLine(3, at(15, 10), 'Two pages read.'), queuedLine(2, T1, 'go project'), ...readLines(SELF, COPIES[0]), ...notFoundLines(SELF, 2)];
+      expect(state([...busy, ...list({ data: [phoneEvent(77, at(15, 5, 20), 'go project')] })])).toMatchObject({ kind: 'live', go: { go: id(77), at: T1 } });
+      // A page that ends between the two times has not reached it yet.
+      expect(state([...busy, ...list(page(at(15, 7)))])).toMatchObject(asks(40, id(89)));
+    });
+
+    // The line that asks about such a go names it by that id.
+    it('that id is no mistake in `heard`', () => {
+      const ls = [saidLine(1, T0, LIST, FIRST), typedLine(2, T1, 'go project'), typedLine(3, at(15, 10), 'hmm'), ...readLines(SELF, COPIES[0]), ...notFoundLines(SELF, 2), ...list({ data: [phoneEvent(77, at(15, 5, 20), 'go project')] })];
+      expect(state(ls, { heard: { [id(77)]: 'go project' } }).notes).toEqual([]);
     });
   });
 
-  it('an unread record is said, never guessed at', () => {
-    expect(goState({ project: LINKS, now: NOW, self: SELF, publicBuild: false })).toEqual({ kind: 'unread', reads: [], blind: true });
-    expect(state(lead(), { self: undefined })).toEqual({ kind: 'unread', reads: [], blind: true });
+  it('with no record of its own, or no id, it says so, and still says what the updates know', () => {
+    const posts = [runPost(at(15, 10), { Go: goLine(OLD, 1, 2, T1), Paused: at(15, 8), 'Left out': `PR-07 (${at(15, 7)})` })];
+    for (const s of [state(undefined, { posts }), state([], { posts, self: undefined })]) expect([s.kind, isPaused(s), [...s.outs.keys()], s.pointer]).toEqual(['blind', true, ['07'], { session: OLD, offer: id(1), go: id(2), at: T1 }]);
   });
 
-  it('ends the day the app goes public, until the PM says otherwise', () => {
-    expect(state(proven(), { publicBuild: true })).toEqual({ kind: 'ended' });
-    expect(state(proven(), { publicBuild: true, renewed: { on: '2027-02-01', issue: 'CUL-1' } })).toEqual(LIVE_HERE);
-  });
-
-  it('carries what was typed since: a pause, a row taken back, and what it could not settle', () => {
-    expect(state(proven(typedLine(3, at(16), 'pause')))).toEqual({ ...LIVE_HERE, pausedAt: at(16) });
-    expect(state(proven(typedLine(3, at(16), 'skip 7')))).toEqual({ ...LIVE_HERE, go: { ...LIVE_HERE.go, except: ['07'] } });
-    expect(state(proven(typedLine(3, at(16), 'go project 01')))).toEqual({
-      ...LIVE_HERE,
-      unsettled: [{ at: at(16), line: `"go project 01" (${at(16)}): it names PR-01 without saying to leave it out. Say what it means in \`heard\`: {"${id(3)}": "pause"}, "out 10 12" or "nothing"` }],
-    });
-    expect(state(proven(typedLine(3, at(16), 'go project 01')), { heard: { [id(3)]: 'out 02 07' } })).toEqual({ ...LIVE_HERE, go: { ...LIVE_HERE.go, except: ['02', '07'] } });
-  });
-
-  // The offer taught him the words; the chat that took over never printed it.
-  it('reads them in the session that took over, by the go it carries', () => {
-    const now = (...typed: string[]) => state(theirs(...typed), { carried: CARRIED });
-    expect(now(typedLine(20, at(16), 'go project except 07'))).toMatchObject({ kind: 'live', go: { session: OLD, except: ['07'] }, unsettled: [] });
-    expect(now(typedLine(20, at(16), 'pause'))).toMatchObject({ kind: 'live', pausedAt: at(16) });
-    expect(now(typedLine(20, at(16), 'go project tomorrow'))).toMatchObject({ unsettled: [{ at: at(16) }] });
-    expect(now(typedLine(20, at(15, 4), 'pause'))).not.toHaveProperty('pausedAt'); // older than the go
-    expect(state(theirs(), { carried: CARRIED, carriedOut: ['02'] })).toMatchObject({ go: { except: ['02'] } });
-  });
-
-  // This machine dates the pause and the platform dates the go, so their order in the record decides.
-  it('a pause typed right after the go counts, though the platform dates the go later', () => {
-    const ls = [saidLine(1, T0, OFFER), typedLine(2, T1, 'go project'), typedLine(3, '2026-12-24T15:05:10Z', 'pause')];
-    expect(state([...ls, ...readLines(SELF, both[0], webEvent(2, '2026-12-24T15:05:20Z', 'go project'))])).toMatchObject({ kind: 'live', pausedAt: '2026-12-24T15:05:10Z' });
-  });
-
-  it('a newer go typed in another session is past a pause typed here before it', () => {
-    const newer = readLines(OLD, saidEvent(11, T0, OFFER), webEvent(12, at(16), 'go project except 07', OLD));
-    expect(state(proven(typedLine(3, at(15, 30), 'pause'), ...newer), { carried: [pointsTo(OLD, 11, 12)] })).toEqual({ ...LIVE_HERE, go: { session: OLD, offer: id(11), go: id(12), at: at(16), rows: ROWS, except: ['07'] } });
-  });
-
-  it('a row left out stays out of the go that lifts a pause', () => {
-    const ls = [saidLine(1, T0, OFFER), typedLine(2, T1, 'go project except 07'), typedLine(3, at(16), 'pause'), saidLine(4, at(17), OFFER), typedLine(5, at(17, 5), 'go project')];
-    const read = readLines(SELF, saidEvent(4, at(17), OFFER), webEvent(5, at(17, 5), 'go project'));
-    expect(state([...ls, ...read])).toEqual({ ...LIVE_HERE, go: { session: SELF, offer: id(4), go: id(5), at: at(17, 5), rows: ROWS, except: ['07'] } });
-  });
-
-  it('with no go, a pause and a row left out are still said', () => {
-    expect(state([])).toEqual({ kind: 'none', out: [] });
-    expect(state([typedLine(1, T0, 'pause')])).toEqual({ kind: 'none', out: [], pausedAt: T0 });
-    expect(state([saidLine(1, T0, OFFER), typedLine(2, T1, 'skip 7'), typedLine(3, at(16), 'pause')], { carriedOut: ['02'] })).toEqual({ kind: 'none', out: ['02', '07'], pausedAt: at(16) });
-    expect(state([typedLine(2, T1, 'go project')])).toEqual({ kind: 'none', out: [], why: `"go project" (${T1}) was not read as the go: no list of rows was printed above it` });
+  it('ends the day the app goes public, until the PM says otherwise; a pause outlives it', () => {
+    const ended = state(live(typedLine(3, at(16), 'pause')), { publicBuild: true });
+    expect([ended.kind, ended.go, isPaused(ended)]).toEqual(['ended', undefined, true]);
+    expect(state(live(), { publicBuild: true, renewed: { on: '2027-02-01', issue: 'CUL-1' } })).toMatchObject({ kind: 'live', go: LIVE });
   });
 });
 
-const LIVE: Go = { ...POINTER, at: T1, rows: ROWS, except: [] };
+describe('what is typed since is dated, and the newest word about a row wins', () => {
+  const said = (...words: string[]) => words.map((w, i) => typedLine(10 + i, at(16, 10 * i), w));
+
+  // Each was once passed over in silence, and every row started.
+  it.each([
+    ['skip 7', 'starts 01, 02, 03 + 04 · left out 07'],
+    ['Park 7. Thanks!', 'starts 01, 02, 03 + 04 · left out 07'],
+    ['fix U1 U2, leave out 7', 'starts 01, 02, 03 + 04 · left out 07'],
+    ['skip CUL-9007', 'starts 01, 02, 03 + 04 · left out 07'],
+    ['Pause. Skip 7.', 'starts nothing · paused · left out 07'],
+    ['merge 1819, 7 later', 'starts nothing · asks about "merge 1819, 7 later"'],
+    ['oh, not 7', 'starts nothing · asks about "oh, not 7"'],
+    ['not tonight', 'starts nothing · asks about "not tonight"'],
+    ['take back the go', 'starts nothing · asks about "take back the go"'],
+    ['the clipboard one is mine', 'starts nothing · asks about "the clipboard one is mine"'],
+    ['merge 1819', ALL],
+    ['/dispatch pause Weight', ALL],
+  ])('%j after the go: %s', (text, want) => {
+    expect(says(state(live(...said(text))))).toBe(want);
+  });
+
+  it.each<[string, string[], string]>([
+    ['a row taken out stays out of the newer go that ends a pause', ['skip 7', 'pause', 'go project'], 'starts 01, 02, 03 + 04 · left out 07'],
+    ['and comes back with a newer word for it', ['skip 7', 'go 7'], ALL],
+    ['what a go leaves out stays out the same way', ['go project except 7'], 'starts 01, 02, 03 + 04 · left out 07'],
+    ['and comes back the same way', ['go project except 7', 'go 7'], ALL],
+    ['a bundled row goes and comes back by either number', ['skip 3', 'go 4'], ALL],
+    ['a question brings nothing back', ['skip 7', 'go 7?'], 'starts nothing · left out 07 · asks about "go 7?"'],
+    ['a pause ends with a newer go for the project', ['pause', 'go project'], ALL],
+    ['or for one row, with a newer word for it', ['pause', 'go 1'], 'starts 01 · paused'],
+    ['but not for a row picked before it', ['go 1', 'pause'], 'starts nothing · paused'],
+    ['a row picked, then taken back, leaves the queue', ['go 9', 'skip 9'], 'starts 01, 02, 03 + 04, 07 · left out 09'],
+    ['the chat may have moved on since', ['skip 7', ...Array.from({ length: 60 }, (_, i) => `merge ${1800 + i}`)], 'starts 01, 02, 03 + 04 · left out 07'],
+  ])('%s', (_k, words, want) => {
+    const gos = words.flatMap((w, i) => (w.startsWith('go project') ? readLines(SELF, webEvent(10 + i, at(16, 10 * i), w)) : []));
+    expect(says(state(live(...said(...words), ...gos), { now: at(23) }), at(23))).toBe(want);
+  });
+
+  it('with no go at all, the words still count', () => {
+    const none = (...words: string[]) => state([saidLine(1, T0, 'Reading the page.', FIRST), ...said(...words)]);
+    expect(says(none())).toBe('starts nothing');
+    expect(says(none('pause'))).toBe('starts nothing · paused');
+    expect(says(none('skip 7'))).toBe('starts nothing · left out 07');
+    expect(says(none('go 7'))).toBe('starts 07');
+    expect(none('go 7', 'go 1').since).toBe(at(16)); // a stop counts from the oldest word that waits
+    expect(says(none('go 7', 'can we wait with that one'))).toBe('starts nothing · asks about "can we wait with that one"');
+  });
+
+  // This machine dates the pause, and the platform dates the go it stops twenty seconds later.
+  it('a pause typed seconds after the go stands, here and in the next chat', () => {
+    const copies = [COPIES[0], webEvent(2, at(15, 5, 20), 'go project')];
+    const here = state(asked(typedLine(3, at(15, 5, 10), 'pause'), ...readLines(SELF, ...copies)));
+    expect(says(here)).toBe('starts nothing · paused');
+    expect(says(state([saidLine(50, at(15, 30), 'Reading the page.', FIRST), ...readLines(SELF, ...copies)], { self: OLD, posts: [posted(at(15, 7), here)], sessions: { [SELF]: 'gone' }, heard: { [SELF]: 'nothing' } }))).toBe('starts nothing · paused');
+  });
+
+  // "ok thanks" once cleared the way for a plain go to start the row they had just kept back.
+  it('a reply nobody has read holds the go that follows it, whatever is typed between them', () => {
+    const ask = `Is that PR-07?\n\n${LIST}`;
+    const talk = (...between: string[]) => [
+      saidLine(1, T0, LIST, FIRST), typedLine(2, T1, 'go project, not the clipboard one'), saidLine(3, at(15, 10), ask),
+      ...between.map((w, i) => typedLine(4 + i, at(15, 11 + i), w)), typedLine(8, at(15, 20), 'go'), ...readLines(SELF, saidEvent(3, at(15, 10), ask), webEvent(8, at(15, 20), 'go')),
+    ];
+    const about = 'asks about "go project, not the clipboard one"';
+    expect(says(state(talk()))).toBe(`starts nothing · ${about}`);
+    expect(says(state(talk('ok thanks')))).toBe(`starts nothing · ${about} · asks about "ok thanks"`);
+    expect(says(state(talk('ok thanks'), { heard: { [id(4)]: 'nothing' } }))).toBe(`starts nothing · ${about}`);
+    expect(says(state(talk('ok thanks'), { heard: { [id(4)]: 'nothing', [id(2)]: 'skip 07' } }))).toBe('starts 01, 02, 03 + 04 · left out 07');
+  });
+
+  it('what the dispatcher says a message meant is taken, printed, and asks no more', () => {
+    const heard = (means: string) => state(live(...said('hold on, how is 03 doing?')), { heard: { [id(10)]: means } });
+    expect(state(live(...said('hold on, how is 03 doing?'))).open).toEqual([`"hold on, how is 03 doing?" (${at(16)}): it asks something. Say what it means in \`heard\`: {"${id(10)}": "pause"}, "skip 07", "go 07 13" or "nothing"`]);
+    expect(says(heard('pause'))).toBe('starts nothing · paused');
+    expect(says(heard('skip 03'))).toBe('starts 01, 02, 07 · left out 03 + 04');
+    expect(says(heard('nothing'))).toBe(ALL);
+    expect(heard('nothing').took).toEqual([`"hold on, how is 03 doing?" (${at(16)}) as nothing`]);
+    // It was never a pause, so no update carries one.
+    expect(closing(heard('nothing'))).toContain('Paused: none');
+  });
+
+  // Each was once refused without a word while an older go stood.
+  it.each<[string, string[], string]>([
+    ['from an app the script does not know', [saidLine(4, at(16, 30), LIST), ...readLines(SELF, saidEvent(4, at(16, 30), LIST), webEvent(5, at(16, 40), 'go project', SELF, { client_platform: 'android' }))], `its go ${id(5)} came from android, not one a person types in`],
+    ['with no list printed in this chat', [], `"go project" (${at(16, 40)}): no list of this project's rows was printed above it: print the offer and ask for it again`],
+  ])('a newer go %s is refused out loud', (_k, before, why) => {
+    const s = state(later(typedLine(3, at(16), 'pause'), ...before, typedLine(5, at(16, 40), 'go project')), { posts: CARRIED });
+    expect(says(s)).toBe('starts nothing · paused');
+    expect(s.notes).toEqual([`not taken as a newer go, and the older one stands: ${why}`]);
+  });
+
+  it('what a refused go leaves out is left out', () => {
+    expect(says(state(later(typedLine(3, at(16), 'go project except 07')), { posts: CARRIED }))).toBe('starts 01, 02, 03 + 04 · left out 07');
+  });
+
+  it('one refused before the go that stands was asked for again, and is not said again', () => {
+    expect(state([typedLine(9, at(14), 'go project', FIRST), ...live()]).notes).toEqual([]);
+    const before = readLines(OLD, saidEvent(11, at(14), LIST), webEvent(12, at(14, 5), 'go project', OLD, { client_platform: 'android' }));
+    expect(state(live(...before), { posts: [runPost(at(14, 10), { Go: goLine(OLD, 11, 12, at(14, 5)) })] })).toMatchObject({ kind: 'live', notes: [] });
+  });
+
+  it('a pause is seen when the facts give the project no link', () => {
+    expect(isPaused(state(asked(...said('pause')), { project: { ...LINKS, url: undefined } }))).toBe(true);
+  });
+});
+
+describe('what the updates carry', () => {
+  const GO = goLine(OLD, 1, 2, T1);
+  const run = (posts: Post[], ...typed: string[]) => state(later(...typed), { posts });
+
+  // The new chat works out its lines, the old chat posts a pause, then the new chat posts.
+  it('a pause or a row left out stands, whatever another chat posts after it', () => {
+    const wiped = runPost(at(16, 5), { Go: GO });
+    expect(says(run([wiped, runPost(at(16), { Dispatcher: OLD, Go: GO, Paused: at(15, 59) }), ...CARRIED]))).toBe('starts nothing · paused');
+    expect(says(run([wiped, runPost(at(16), { Dispatcher: OLD, Go: GO, 'Left out': `PR-07 (${at(15, 59)})` }), ...CARRIED]))).toBe('starts 01, 02, 03 + 04 · left out 07');
+  });
+
+  it('a pause posted from another chat counts from when it was posted, whatever its text says', () => {
+    const pause = (when: string) => ({ at: at(16), body: `**/dispatch pause** · Links · ${when}` });
+    for (const when of [at(16), 'around noon', '2026-12-24T24:10Z', at(3)]) expect(run([pause(when), ...CARRIED])).toMatchObject({ kind: 'live', pausedAt: at(16) });
+    expect(says(run([pause(at(16)), ...CARRIED]))).toBe('starts nothing · paused');
+    expect(isPaused(run([{ ...pause(at(16)), at: at(15) }, ...CARRIED]))).toBe(false); // the go is newer
+  });
+
+  // Each once stopped nothing, or one run only, or hid the real pause posted before it.
+  it.each(['last night', '2026-12-24T24:10Z', '2026-02-30T10:00:00Z', '2027-01-01T00:00:00Z'])('a pause dated %j is as old as its update, and is carried on from there', (Paused) => {
+    const first = run([runPost(at(16), { Go: GO, Paused }), runPost(at(15, 30), { Go: GO, Paused: at(15, 20) })]);
+    expect(first.pausedAt).toBe(at(16));
+    expect(says(first)).toBe('starts nothing · paused');
+    expect(says(run([posted(at(16, 30), first)]))).toBe('starts nothing · paused');
+  });
+
+  // An older "go 7" here once undid a newer update's "Left out: PR-07".
+  it.each<[string, Record<string, string>, [string, string], string]>([
+    ['left out there after "go 7" here', { 'Left out': `PR-07 (${at(16, 30)})` }, [at(15, 40), 'go 7'], 'starts 01, 02, 03 + 04 · left out 07'],
+    ['and before it', { 'Left out': `PR-07 (${at(15, 35)})` }, [at(15, 40), 'go 7'], ALL],
+    ['picked there after "skip 7" here', { Queued: `PR-07 (${at(16, 30)})` }, [at(15, 40), 'skip 7'], ALL],
+    ['and before it, whatever took it out first', { Queued: `PR-07 (${at(15, 40)})`, 'Left out': `PR-07 (${at(15, 20)})` }, [at(16), 'skip 7'], 'starts 01, 02, 03 + 04 · left out 07'],
+    ['picked there, then again here', { Queued: `PR-09 (${at(15, 20)})` }, [at(17, 30), 'go 9'], 'starts 01, 02, 03 + 04, 07, 09'],
+  ])('the newest word about a row wins, whichever chat it was typed in: %s', (_k, there, [when, here], want) => {
+    expect(says(run([runPost(at(16, 40), { Go: GO, ...there })], typedLine(3, when, here)))).toBe(want);
+  });
+
+  it('so does the newest word about the project', () => {
+    const paused = (when: string) => [runPost(at(16, 40), { Go: GO, Paused: when })];
+    for (const [there, here] of [[at(16, 30), at(15)], [at(15), at(16, 30)]]) expect(run(paused(there), typedLine(3, here, 'pause')).pausedAt).toBe(at(16, 30));
+    const newer = readLines(OLD, saidEvent(11, at(15, 50), LIST), webEvent(12, at(16), 'go project', OLD));
+    expect(says(state(live(typedLine(3, at(15, 30), 'pause'), ...newer), { posts: [runPost(at(16, 10), { Go: goLine(OLD, 11, 12) })] }))).toBe(ALL);
+  });
+
+  it('a row an update queues leaves the queue when it is taken back', () => {
+    const lines = closing(run([runPost(at(16), { Go: GO, Queued: `PR-07 (${at(15, 40)})` })], typedLine(3, at(16, 10), 'skip 7')));
+    expect(lines).toEqual(expect.arrayContaining(['Queued: none', `Left out: PR-07 (${at(16, 10)})`]));
+  });
+
+  it('a row picked is started once: a launch after it uses it up, and so does one kept to the minute', () => {
+    const queued = [runPost(at(16), { Queued: `PR-07 (${at(15, 40, 30)})` })];
+    const at7 = (when?: string) => says(state([saidLine(50, at(15, 30), 'Reading the page.', FIRST)], { posts: queued, launchedAt: () => when }));
+    expect(at7()).toBe('starts 07');
+    expect(at7(at(15, 30))).toBe('starts 07'); // the start before this word
+    for (const when of [at(15, 41), at(15, 40)]) expect(at7(when)).toBe('starts nothing');
+  });
+
+  // It ran because of a newer word than the one that took it out, which no update may hold now.
+  it('a launch answers an older word that took the row out', () => {
+    const posts = [runPost(at(16), { Go: GO, 'Left out': `PR-07 (${at(15, 20)})` })];
+    expect(state(later(), { posts, launchedAt: (r) => (r === '07' ? at(15, 50) : undefined) }).outs.size).toBe(0);
+    expect(state(later(), { posts, launchedAt: (r) => (r === '07' ? at(15, 10) : undefined) }).outs.size).toBe(1);
+  });
+
+  it('a row off the Done means path is never queued: a pick of one runs out after two hours, and says so', () => {
+    const picked = (now: string) => state([typedLine(3, at(16), 'go 9 and 7', FIRST)], { now });
+    expect(says(picked(at(17, 59)), at(17, 59))).toBe('starts 07, 09');
+    expect(says(picked(at(18)))).toBe('starts 07');
+    expect(picked(at(18)).notes).toEqual([`PR-09 is off the Done means path, so your "go 09" (${at(16)}) ran out after two hours without a start. Only a new one starts it`]);
+  });
+
+  it('a queued word no update can carry is said', () => {
+    expect(run([runPost(at(16), { Queued: 'PR-07 once PR-02 lands' }), ...CARRIED]).notes).toEqual([expect.stringMatching(/^"PR-07 once PR-02 lands" on the last `Queued:` line is not carried on/)]);
+  });
+
+  it('a row the page no longer has is asked about once, however many updates name it', () => {
+    const line = { Queued: `PR-08 (${at(14)})`, 'Left out': `PR-08 (${at(13)})` };
+    expect(run([runPost(at(16), line), runPost(at(15, 50), line), ...CARRIED]).notes).toEqual(['an update names PR-08, which is no row of the page now. Ask the PM which row they meant']);
+  });
+
+  it('while a go\'s reads are still to be made, what was said of the project is carried on', () => {
+    const typed = [typedLine(3, at(16), 'pause'), typedLine(4, at(16, 1), 'skip 7')];
+    const unread = state([saidLine(50, at(15, 30), 'Reading the page.', FIRST), ...typed], { posts: CARRIED });
+    expect(unread.kind).toBe('unread');
+    expect(closing(unread)).toEqual(expect.arrayContaining([`Go: ${GO}`, `Paused: ${at(16)}`, `Left out: PR-07 (${at(16, 1)})`, `Read to: ${SELF} · ${id(4)} · ${at(16, 1)}`]));
+    // A go typed here goes out too, before a single read is made: the next chat then has it.
+    expect(closing(state(asked()))).toContain(`Go: ${goLine(SELF, 1, 2, T1)}`);
+  });
+
+  it('a run that sees nothing typed says again how far the last one had read', () => {
+    const line = `${SELF} · ${id(3)} · ${at(15, 40)}`;
+    expect(closing(state([shortenedLine(at(15, 50))], { posts: [runPost(at(16), { 'Read to': line })] }))).toContain(`Read to: ${line}`);
+  });
+
+  it('a pick given by hand counts only where the record cannot be read', () => {
+    expect([...state(undefined, { picked: ['07'] }).picks]).toEqual([['07', NOW]]);
+    expect(state(live(), { picked: ['07'] }).picks.size).toBe(0);
+  });
+});
+
+describe('which chat runs the project', () => {
+  const THIRD = 'session_01Third';
+  const typed = (when: string, words: string) => typedLine(3, when, words);
+  const from = (posts: Post[], sessions: Record<string, SessionBucket>, ...lines: string[]) => state([saidLine(1, at(14), 'Reading the page.', FIRST), ...lines], { posts, sessions });
+  const byOld = runPost(at(16), { Dispatcher: OLD });
+
+  it.each<[string, GoState, object]>([
+    ['one no update names is new, and runs it', from([], {}), { mine: true }],
+    ['another one at work keeps it', from([byOld], { [OLD]: 'working' }), { mine: false, session: OLD }],
+    ['and so does an idle one', from([byOld], { [OLD]: 'completed' }), { mine: false, session: OLD }],
+    // Handed the project and then replaced before its first update, it once still started rows.
+    ['one that took it since this chat was handed it', from([runPost(at(16), { Dispatcher: THIRD }), runPost(at(15), { Dispatcher: OLD, Successor: SELF })], { [THIRD]: 'working' }), { mine: false, session: THIRD }],
+    ['a hand over whose blank was never filled in names nobody new', from([runPost(at(16), { Dispatcher: OLD, Successor: '<the new session id>' })], { [OLD]: 'working' }), { mine: false, session: OLD }],
+    ['"take over" typed after its last update brings it here', from([byOld], { [OLD]: 'working' }, typed(at(16, 10), 'take over')), { mine: true, from: OLD }],
+    ['and one typed before does not', from([byOld], { [OLD]: 'working' }, typed(at(15, 50), 'take over')), { mine: false, session: OLD }],
+    ['nor one beside an update with no time', from([{ ...byOld, at: '' }], { [OLD]: 'working' }, typed(at(15, 50), 'take over')), { mine: false, session: OLD }],
+    ['one that failed gives it up', from([byOld], { [OLD]: 'failed' }), { mine: true, from: OLD }],
+    ['so does one two days silent', state([], { now: '2026-12-26T16:00:01Z', posts: [byOld], sessions: { [OLD]: 'review_ready' } }), { mine: true, from: OLD }],
+    ['and not a minute sooner', state([], { now: '2026-12-26T15:59:00Z', posts: [byOld], sessions: { [OLD]: 'review_ready' } }), { mine: false, session: OLD }],
+    ['one nobody has looked at is asked about', from([byOld], {}), { mine: false, session: OLD, unread: expect.stringMatching(/^whether session_01Predecessor still runs this project/) }],
+  ])('%s', (_k, s, owner) => {
+    expect(s.owner).toMatchObject(owner);
+  });
+
+  // "go 05" typed in the chat the project had left once went nowhere.
+  it('a word typed in a chat the project has left goes out with its update, and counts where it runs', () => {
+    const here = from([byOld], { [OLD]: 'working' }, typed(at(16, 10), 'go 7'));
+    expect(says(here)).toBe('there runs it');
+    expect(closing(here)).toEqual(expect.arrayContaining([`Dispatcher: ${OLD}`, `Queued: PR-07 (${at(16, 10)})`]));
+    expect(says(state([saidLine(1, at(14), 'Reading the page.', FIRST)], { self: OLD, posts: [posted(at(16, 11), here), byOld] }))).toBe('starts 07');
+  });
+});
+
+// A machine that replaces another is given this session's record from its last shortening on, and is
+// handed the last typed message again under its own time. What stood before that is only in the
+// updates, and what no update took in is asked for.
+describe('words nobody can see', () => {
+  const AFTER = 'Say what of it still stands in `heard`: ';
+  const answers = (session: string) => `{"${session}": "nothing"}, "pause" or "skip 07"; a go in it is typed again`;
+  const HERE = `what the PM typed here before this record begins (${at(16)}), after ${at(15, 10)}. ${AFTER}${answers(SELF)}`;
+  const THERE = `what the PM typed in ${OLD}, which ran this before (list_events on it, kinds ["user"], or ask), after ${at(15, 10)}. ${AFTER}${answers(OLD)}`;
+  const mine = [runPost(at(15, 10), { Go: goLine(OLD, 1, 2, T1) })];
+  const theirs = [runPost(at(15, 10), { Dispatcher: OLD, Go: goLine(OLD, 1, 2, T1) })];
+  const proofs = readLines(OLD, COPIES[0], phoneEvent(2, T1, 'go project'));
+  const cut = (...after: string[]) => [shortenedLine(at(16)), ...proofs, ...after];
+  const whole = (...after: string[]) => [saidLine(50, at(15, 30), 'Reading the page.', FIRST), ...proofs, ...after];
+
+  it.each<[string, GoState, string[]]>([
+    ['a record that begins after the last update', state(cut(), { posts: mine }), [HERE]],
+    ['one whose first line names a line that is not there', state([saidLine(50, at(16), 'Still here.', MIDDLE), ...proofs], { posts: mine }), [HERE]],
+    ['one that begins before it lost nothing', state([shortenedLine(at(15, 10)), ...proofs], { posts: mine }), []],
+    ['nor did one from the session\'s own start', state(whole(), { posts: mine }), []],
+    ['the last words of the session it was taken from', state(whole(), { posts: theirs, sessions: { [OLD]: 'gone' } }), [THERE]],
+    // This session posted once too, before it was handed the project again.
+    ['both at once', state(cut(), { posts: [...theirs, runPost(at(15, 10))], sessions: { [OLD]: 'gone' } }), [HERE, THERE]],
+    ['a session that never posted', state(cut(), { posts: [] }), [HERE.replace(`, after ${at(15, 10)}`, '')]],
+  ])('%s', (_k, s, open) => {
+    expect(s.open).toEqual(open);
+    expect(s.holds).toEqual(s.go ? open : []);
+  });
+
+  it.each([
+    ['nothing', ALL],
+    ['pause', 'starts nothing · paused'],
+    ['skip 07 01', 'starts 02, 03 + 04 · left out 07, 01'],
+    ['pause · skip 07', 'starts nothing · paused · left out 07'],
+  ])('said to be %j: %s', (means, want) => {
+    const s = state(cut(), { posts: mine, heard: { [SELF]: means } });
+    expect(says(s)).toBe(want);
+    expect(s.took).toEqual([`${HERE.split('. ')[0]} as "${means}"`]);
+  });
+
+  // The time of a word nobody can see is a guess, so none of them may start anything.
+  it.each(['go project', 'go 07', 'take over', 'skip 99', 'I think they said to wait'])('%j cannot stand for them', (means) => {
+    const s = state(cut(), { posts: mine, heard: { [SELF]: means } });
+    expect(says(s)).toBe('starts nothing · asks for lost words');
+    expect(s.open).toEqual([HERE.replace('. Say', ` ("${means}" cannot stand for it). Say`)]);
+  });
+
+  it('this session\'s own are older than every word its record holds', () => {
+    const since = [saidLine(5, at(16, 10), LIST), typedLine(6, at(16, 20), 'go project'), typedLine(7, at(16, 30), 'go 7'), ...readLines(SELF, saidEvent(5, at(16, 10), LIST), webEvent(6, at(16, 20), 'go project'), webEvent(7, at(16, 30), 'go 7'))];
+    expect(says(state(cut(...since), { posts: mine, heard: { [SELF]: 'pause · skip 07' } }))).toBe(ALL);
+  });
+
+  const again = [queuedLine(3, at(17), 'go 7'), ...readLines(SELF, webEvent(3, at(15), 'go 7'))];
+  it.each<[string, string[], Post[]]>([
+    ['after an update', cut(), mine],
+    ['with no update to go by', cut(), []],
+    ['handed a message again that an update had taken in', cut(...again), [runPost(at(15, 10), { 'Read to': `${SELF} · ${id(3)} · ${at(15)}` })]],
+  ])('and they count from just before it begins, %s', (_k, lines, posts) => {
+    expect(state(lines, { posts, heard: { [SELF]: 'pause' } }).pausedAt).toBe(at(15, 59, 59));
+  });
+
+  // They may have been typed after the start that stands here, so a stop among them holds it,
+  // out loud, until this chat's next update has given it a time.
+  it('a stop typed in the chat it came from stands over a start typed here, until a newer start', () => {
+    const typed = [saidLine(50, at(14, 30), 'Reading the page.', FIRST), typedLine(6, at(15, 20), 'go 7')];
+    const from = { posts: [runPost(at(15, 10), { Dispatcher: OLD })], sessions: { [OLD]: 'gone' as const } };
+    const told = (means: string) => state(typed, { ...from, heard: { [OLD]: means } });
+    expect(says(told('nothing'))).toBe('starts 07');
+    expect(says(told('skip 07'))).toBe('starts nothing · left out 07');
+    expect(told('skip 07').outs).toEqual(new Map([['07', at(15, 20)]]));
+    expect(says(told('pause'))).toBe('starts nothing · paused');
+    expect(told('pause').pausedAt).toBe(at(15, 20));
+    const posted = { posts: [runPost(at(15, 30), { 'Left out': `PR-07 (${at(15, 20)})`, 'Read to': `${SELF} · ${id(6)} · ${at(15, 20)}` }), ...from.posts], sessions: from.sessions };
+    expect(says(state(typed, posted))).toBe('starts nothing · left out 07');
+    expect(says(state([...typed, typedLine(7, at(15, 40), 'go 7')], posted))).toBe('starts 07');
+  });
+
+  it.each<[string, object]>([
+    ['that posted last', { Dispatcher: OLD }],
+    ['it was handed to, which never posted', { Dispatcher: 'session_01Third', Successor: OLD, 'Read to': 'none' }],
+  ])('a pause typed in the session %s holds the go from before it, with nothing typed here', (_k, by) => {
+    expect(says(state(whole(), { posts: [runPost(at(15, 10), { Go: goLine(OLD, 1, 2, T1), ...by })], sessions: { [OLD]: 'gone' }, heard: { [OLD]: 'pause' } }))).toBe('starts nothing · paused');
+  });
+
+  it('an id in `heard` that nothing here has is named while something is still asked', () => {
+    const typo = { [`${SELF}x`]: 'pause' };
+    expect(state(cut(), { posts: mine, heard: typo }).notes).toEqual([`\`heard\` has an entry for ${SELF}x, which is no message or session here. Check the id`]);
+    expect(state(cut(), { posts: mine, heard: { ...typo, [SELF]: 'nothing' } }).notes).toEqual([]);
+    expect(state(cut(typedLine(9, at(16, 10), 'hmm')), { posts: mine, heard: { [SELF]: 'nothing', [OLD]: 'nothing', [id(2)]: 'go project' } }).notes).toEqual([`\`heard\` has an entry for ${OLD}, which is no message or session here. Check the id`]);
+    expect(state(cut(typedLine(8, at(16, 5), 'not tonight'), typedLine(9, at(16, 10), 'hmm')), { posts: mine, heard: { [SELF]: 'nothing', [id(8)]: 'pause' } }).notes).toEqual([]);
+  });
+
+  it('an update from before the `Read to:` line took in all that was typed until it was posted', () => {
+    const talk = [typedLine(3, at(16), 'not tonight', FIRST), typedLine(4, at(16, 5), 'go 7'), typedLine(5, at(16, 20), 'hold on')];
+    const before = [runPost(at(16, 10), { 'Read to': undefined })];
+    expect(says(state(talk, { posts: before }))).toBe('starts nothing · asks about "hold on"');
+    expect(says(state([saidLine(50, at(16), 'Reading the page.', FIRST)], { posts: [runPost(at(16, 10), { Dispatcher: OLD, 'Read to': undefined })], sessions: { [OLD]: 'gone' } }))).toBe('starts nothing · asks for lost words');
+  });
+});
+
+describe('what starts work is dated by the platform, in a record that begins in the middle', () => {
+  const again = (words: string) => [shortenedLine(at(16)), queuedLine(3, at(17), words)];
+  const run = (lines: string[], over: Partial<StateInput> = {}) => state(lines, { posts: [], heard: { [SELF]: 'nothing' }, ...over });
+
+  it('a pick is asked for before anything starts or any update goes out, and then has its own time', () => {
+    const s = run(again('go 7'));
+    expect(s.open).toEqual([`when "go 07" was typed: get_event · session_id ${SELF} · event_uuid ${id(3)}`]);
+    expect(says(s)).toBe('starts nothing · asks when it was typed');
+    const read = run([...again('go 7'), ...readLines(SELF, webEvent(3, at(14), 'go 7'))]);
+    expect([says(read), read.picks.get('07')]).toEqual(['starts 07', at(14)]);
+  });
+
+  it('so is a take over', () => {
+    const over = { posts: [runPost(at(15), { Dispatcher: OLD })], sessions: { [OLD]: 'working' as const }, heard: { [SELF]: 'nothing', [OLD]: 'nothing' } };
+    expect(run(again('take over'), over).open).toEqual([`when "take over" was typed: get_event · session_id ${SELF} · event_uuid ${id(3)}`]);
+    expect(says(run([...again('take over'), ...readLines(SELF, webEvent(3, at(14), 'take over'))], over))).toBe('there runs it');
+  });
+
+  it('one the platform does not have is typed again, not asked for forever', () => {
+    const none = [...again('go 7'), ...notFoundLines(SELF, 3)];
+    expect(run(none).open).toEqual([`when "go 07" was typed: the platform has no message ${id(3)}. Say "nothing" for it in \`heard\`, and ask for those words again`]);
+    expect(says(run(none, { heard: { [SELF]: 'nothing', [id(3)]: 'nothing' } }))).toBe('starts nothing');
+  });
+
+  it('a stop needs no such read, and neither does a pick an update carries or a whole record holds', () => {
+    expect(run(again('pause')).open).toEqual([]);
+    expect(run([shortenedLine(at(16))], { posts: [runPost(at(16, 30), { Queued: `PR-07 (${at(15)})` })] }).open).toEqual([]);
+    expect(run([typedLine(3, at(16), 'go 7', FIRST), queuedLine(3, at(17), 'go 7')])).toMatchObject({ open: [], picks: new Map([['07', at(16)]]) });
+  });
+});
+
+// POSTED MEANS SETTLED, told as stories: what was typed, posted and restarted, in order and ten
+// minutes apart, in one chat or two; then what the last run says. The helper keeps what really
+// happens. Each chat writes its record. The platform keeps its own copy of every message, dated
+// twenty seconds later. An update is what a run prints once it has made the reads it asks for, and
+// none goes out while it asks for anything else. A new machine is given the record from the last
+// shortening on, the last typed message again under its own time, and nothing that was in `heard`.
+type Chat = { id: string; lines: string[]; from: number; heard: Heard; ids: Map<string, string>; last?: [number, string] };
+function tell(story: string): string {
+  let clock = Date.parse(at(14));
+  let n = 100;
+  let told = '';
+  const now = (seconds = 0) => new Date(clock + seconds * 1000).toISOString().replace('.000Z', 'Z');
+  const platform = new Map<string, RawEvent>();
+  const posts: Post[] = [];
+  const started = new Map<string, string>();
+  const chat = (session: string): Chat => ({ id: session, lines: [saidLine(++n, now(), 'Reading the page.', FIRST)], from: 0, heard: {}, ids: new Map() });
+  const chats: Record<string, Chat> = { here: chat(SELF), there: chat(OLD) };
+  const run = (c: Chat): GoState => {
+    for (let round = 0; round < 5; round++) {
+      const s = state(c.lines, { now: now(), self: c.id, posts, heard: c.heard, sessions: { [SELF]: 'working', [OLD]: 'working' }, launchedAt: (r) => started.get(r) });
+      const reads = [...s.reads, ...s.open].flatMap((x) => /get_event · session_id (\S+) · event_uuid (\S+)$/.exec(x)?.slice(1).join(' ') ?? []);
+      if (!reads.length) return s;
+      for (const key of reads) c.lines.push(...readLines(key.split(' ')[0], platform.get(key)!));
+    }
+    throw new Error('it asks for the same read again and again');
+  };
+  const steps: [RegExp, (c: Chat, words: string, means: string) => void][] = [
+    [/^prints the list$/, (c) => {
+      c.lines.push(saidLine(++n, now(), LIST));
+      platform.set(`${c.id} ${id(n)}`, saidEvent(n, now(), LIST));
+    }],
+    [/^types "(.+)"$/, (c, words) => {
+      c.lines.push(typedLine(++n, now(), words));
+      platform.set(`${c.id} ${id(n)}`, webEvent(n, now(20), words, c.id));
+      c.last = [n, words];
+      c.ids.set(words, id(n));
+    }],
+    [/^hears "(.+)" as "(.+)"$/, (c, words, means) => void (c.heard[c.ids.get(words)!] = means)],
+    [/^hears the lost words as "(.+)"$/, (c, means) => void Object.assign(c.heard, { [SELF]: means, [OLD]: means })],
+    [/^starts (.+)$/, (_c, row) => void started.set(row, now())],
+    [/^waits (\d+) hours$/, (_c, hours) => void (clock += Number(hours) * 3600_000)],
+    [/^is shortened$/, (c) => void (c.from = c.lines.push(shortenedLine(now())) - 1)],
+    [/^gets a new machine$/, (c) => {
+      c.lines = [...c.lines.slice(c.from), ...(c.last ? [queuedLine(c.last[0], now(1), c.last[1])] : [])];
+      c.from = 0;
+      c.heard = {};
+    }],
+    [/^posts$/, (c) => {
+      const s = run(c);
+      if (s.open.length) throw new Error(`no update may go out yet: ${s.open.join('; ')}`);
+      posts.unshift(posted(now(60), s, c.id));
+    }],
+    [/^runs$/, (c) => void (told = says(run(c), now(), started))],
+  ];
+  for (const line of story.trim().split('\n')) {
+    const [, who, what] = /^\s*(here|there): (.+)$/.exec(line)!;
+    for (const step of what.split(' · ')) {
+      clock += 10 * 60_000;
+      const [does, m] = steps.map(([re, act]) => [act, re.exec(step)] as const).find(([, x]) => x)!;
+      does(chats[who], m![1], m![2]);
+    }
+  }
+  return told;
+}
+
+describe('what a new machine does to a project', () => {
+  it.each<[string, string, string]>([
+    ['the go, and a row left out of it, come back from the updates', `
+      here: prints the list · types "go project" · types "skip 07" · is shortened · posts · gets a new machine · runs`,
+    'starts 01, 02, 03 + 04 · left out 07'],
+    ['a pause stands, on one new machine and the next', `
+      here: prints the list · types "go project" · types "pause" · is shortened · posts · gets a new machine · posts · gets a new machine · runs`,
+    'starts nothing · paused'],
+    ['a pause a newer go ended does not come back', `
+      here: is shortened · prints the list · types "pause" · posts · types "go project" · posts · gets a new machine · posts · gets a new machine · runs`,
+    ALL],
+    ['nor one that a newer go in another chat ended', `
+      here: prints the list · types "go project" · types "pause" · posts
+      there: types "take over" · hears the lost words as "nothing" · prints the list · types "go project" · posts
+      here: is shortened · gets a new machine · types "take over" · hears the lost words as "nothing" · posts · runs`,
+    ALL],
+    ['nor does a row stay out once a newer word in another chat asked for it', `
+      here: types "skip 07" · posts
+      there: types "take over" · hears the lost words as "nothing" · types "go 07" · posts
+      here: is shortened · gets a new machine · types "take over" · hears the lost words as "nothing" · posts · runs`,
+    'starts 07'],
+    ['a row picked, posted and started does not start again', `
+      here: types "go 07" · is shortened · posts · starts 07 · gets a new machine · posts · gets a new machine · runs`,
+    'starts nothing'],
+    ['nor does one started before any update said so', `
+      here: posts · types "go 07" · starts 07 · is shortened · gets a new machine · hears the lost words as "nothing" · posts · runs`,
+    'starts nothing'],
+    ['a row picked that still waits does start', `
+      here: posts · types "go 07" · is shortened · gets a new machine · hears the lost words as "nothing" · posts · gets a new machine · runs`,
+    'starts 07'],
+    ['but not in the night, on a word from the morning', `
+      here: posts · types "go 07" · waits 14 hours · is shortened · gets a new machine · hears the lost words as "nothing" · runs`,
+    'starts nothing · holds 07 for the night'],
+    ['nor off the Done means path, three hours on', `
+      here: posts · types "go 09" · waits 3 hours · is shortened · gets a new machine · hears the lost words as "nothing" · runs`,
+    'starts nothing'],
+    ['an old "take over" does not take back a project handed on since', `
+      there: posts
+      here: types "take over" · hears the lost words as "nothing" · posts
+      there: types "take over" · hears the lost words as "nothing" · posts
+      here: is shortened · gets a new machine · runs`,
+    'there runs it'],
+    ['nor does one that no update ever took in', `
+      there: posts
+      here: types "take over"
+      there: posts
+      here: is shortened · gets a new machine · runs`,
+    'there runs it'],
+    ['a sentence heard as a pause is still one, and is not asked about again', `
+      here: prints the list · types "go project" · types "not tonight" · hears "not tonight" as "pause" · is shortened · posts · gets a new machine · posts · gets a new machine · runs`,
+    'starts nothing · paused'],
+    ['one heard as nothing is not asked about again either', `
+      here: prints the list · types "go project" · types "how is 03 doing?" · hears "how is 03 doing?" as "nothing" · is shortened · posts · gets a new machine · runs`,
+    ALL],
+    ['words no update took in are asked for', `
+      here: prints the list · types "go project" · posts · types "skip 07" · types "merge 1819" · is shortened · gets a new machine · runs`,
+    'starts nothing · asks for lost words'],
+    ['and what they stopped stays stopped, a row that had started before them too', `
+      here: prints the list · types "go project" · posts · starts 07 · types "skip 07" · types "merge 1819" · is shortened · gets a new machine · hears the lost words as "skip 07" · posts · gets a new machine · runs`,
+    'starts 01, 02, 03 + 04 · left out 07'],
+    ['a row picked after a pause that was lost does start', `
+      here: types "pause" · types "go 07" · is shortened · gets a new machine · hears the lost words as "pause" · runs`,
+    'starts 07 · paused'],
+    ['a go that no update took in has lost its list, and starts nothing', `
+      here: posts · prints the list · types "go project" · is shortened · gets a new machine · hears the lost words as "nothing" · runs`,
+    'starts nothing'],
+    ['a session that was never shortened comes back whole, and nothing is asked', `
+      here: prints the list · types "go project" · types "go 07" · starts 07 · gets a new machine · gets a new machine · runs`,
+    'starts 01, 02, 03 + 04'],
+  ])('%s', (_name, story, want) => {
+    expect(tell(story)).toBe(want);
+  });
+});
 
 describe('what it covers', () => {
-  const go: Go = { ...LIVE, except: ['04'] };
-  it.each([
+  const YOU = { by: 'you', why: 'it was not on the list your go answered' };
+  const changed = { by: 'you', why: 'its title changed since your go (it read "The share sheet takes a link")' };
+  it.each<[string, { id: string; what: string }, object | undefined]>([
     ['a row on the list', { id: '02', what: 'The share sheet takes a link' }, undefined],
     ['one whose title gained words at the end', { id: '02', what: 'The share sheet takes a **link**, video links too' }, undefined],
-    ['one added later', { id: '09', what: 'The share sheet takes a link' }, { by: 'you', why: 'it was not on the list your go answered' }],
-    ['one that became something else', { id: '02', what: 'Delete every link' }, { by: 'you', why: 'its title changed since your go (it read "The share sheet takes a link")' }],
-    ['one left out by either of its numbers', { id: '03 + 04', what: 'The link on the record, and its card' }, { by: 'out', why: 'you left it out of the go' }],
+    ['one added later', { id: '09', what: 'The share sheet takes a link' }, YOU],
+    ['one bundled with a row added later', { id: '02 + 09', what: 'The share sheet takes a link' }, YOU],
+    ['one that became something else', { id: '02', what: 'Delete every link' }, changed],
+    ['one with words put in front', { id: '02', what: 'Delete: the share sheet takes a link' }, changed],
+    ['one that changed further along', { id: '02', what: 'The share sheet is deleted' }, changed],
   ])('%s', (_k, row, why) => {
-    expect(whyNotCovered(go, row)).toEqual(why);
+    expect(whyNotCovered(LIVE, row)).toEqual(why);
   });
 
   it('a title with no words in it covers nothing', () => {
-    for (const what of ['…', '**…**', '`']) expect(whyNotCovered({ ...go, rows: [{ row: '02', what }] }, { id: '02', what: 'Delete every link' })?.by).toBe('you');
+    for (const what of ['…', '**…**', '`']) expect(whyNotCovered({ ...LIVE, rows: [{ row: '02', what }] }, { id: '02', what: 'Delete every link' })?.by).toBe('you');
   });
 
   it('a clipped title still matches the whole one', () => {
     const what = `The share sheet takes a link ${'and more '.repeat(20)}`;
-    const long = readOffer(textOf({ rows: [{ row: '02', what }] }))!;
+    const long = readOffer(listOf({ rows: [{ row: '02', what }] }))!;
     expect(long.rows[0].what.endsWith('…')).toBe(true);
-    expect(whyNotCovered({ ...go, rows: long.rows }, { id: '02', what })).toBeUndefined();
+    expect(whyNotCovered({ ...LIVE, rows: long.rows }, { id: '02', what })).toBeUndefined();
   });
 });
 
 const launch = (row: string, when: string, session: string, over: Partial<Launch> = {}): Launch => ({ project: 'Links', row, issue: `CUL-${row}`, session, branch: `claude/links-pr${row}-12241600`, at: when, how: 'go', ...over });
-const pr = (row: string, state: PrFact['state'], over: Partial<PrFact> = {}): PrFact => ({ number: 100 + Number(row), title: `Links: x PR-${row}`, state, headRef: `claude/links-pr${row}-12241600`, createdAt: T1, ...over });
+const pr = (row: string, how: PrFact['state'], over: Partial<PrFact> = {}): PrFact => ({ number: 100 + Number(row), title: `Links: x PR-${row}`, state: how, headRef: `claude/links-pr${row}-12241600`, createdAt: T1, ...over });
 
 describe('a row started before', () => {
   const facts = (over: Partial<EndFacts> = {}): EndFacts => ({ sessions: {}, prs: [], wakes: [], ...over });
@@ -760,6 +860,7 @@ describe('a row started before', () => {
     ['crashed once: started again', [first], { sessions: { s1: 'failed' } }, undefined],
     ['crashed twice', [second, first], { sessions: { s1: 'failed', s2: 'failed' } }, { by: 'you', why: 'its session crashed 2 times under this go' }],
     ['crashed before the go, and once under it', [second, early], { sessions: { s1: 'failed', s2: 'failed' } }, undefined],
+    ['crashed before the go, and ended saying nothing under it', [second, early], { sessions: { s1: 'failed', s2: 'completed' } }, you('s2 ended with no PR and no word')],
     ['landed', [first], { prs: [pr('01', 'merged')] }, you('its PR has merged')],
     ['working', [first], { sessions: { s1: 'working' } }, going(at(16))],
     ['waiting for an answer', [first], { sessions: { s1: 'review_ready' } }, going(at(16))],
@@ -783,51 +884,45 @@ describe('a row started before', () => {
 });
 
 describe('what pauses it', () => {
-  const RESET = Date.parse('2026-12-25T09:00:00Z') / 1000;
-  const plan: PauseInput['plan'] = { alias: 'Links', alarms: [], verdicts: [], unread: [] };
-  const run = (conclusion: string | null, created_at: string, over: Partial<MainRun> = {}): MainRun => ({ status: 'completed', conclusion, created_at, head_sha: 'bbbbbbbbbbbb', ...over });
-  const green = run('success', T1);
-  const calm = (over: Partial<PauseInput> = {}): PauseInput => ({
-    now: NOW, go: LIVE, plan, launches: [], sessions: {}, prs: [], needsAction: {}, updates: [], mainRuns: [green],
-    meters: [{ name: 'week', used: 0.3, resetsAt: RESET, status: 'allowed' }], metersAt: at(17), ...over,
-  });
   const none = { stop: [], read: [], note: [] };
+  const plan = calm().plan;
+  const since = (over: Partial<PauseInput['state']>) => calm({ state: { ...calm().state, ...over } });
 
   it('nothing, on a calm run', () => {
     expect(pausesOf(calm())).toEqual(none);
   });
 
-  it('the PM\'s pause, until a newer go', () => {
-    expect(pausesOf(calm({ paused: { at: at(16) } }))).toEqual({ ...none, stop: [`you paused it (${at(16)}); "go project" starts it again`] });
-    expect(pausesOf(calm({ paused: { at: T0 } }))).toEqual(none);
+  it('the PM\'s pause, until a newer go, and the line says what ends it', () => {
+    expect(pausesOf(since({ pausedAt: at(16) }))).toEqual({ ...none, paused: `you paused it (${at(16)}); "go project" starts it again, and "go <row>" one row` });
+    expect(pausesOf(since({ pausedAt: T0 }))).toEqual(none);
   });
 
-  // Taken as now, a pause in an unknown shape was one no later go could lift.
-  it('a posted pause whose time it cannot read is a read, not a pause that never ends', () => {
-    expect(pausesOf(calm({ paused: { unreadable: 'Thursday noon' } }))).toEqual({ ...none, read: [`when a posted pause was typed ("Thursday noon"): put its time in the \`updates\` fact as ${NOW}`] });
+  it.each<[string, PauseInput, string]>([
+    ['a fact nobody could read', calm({ plan: { ...plan, unread: ['what these sessions are doing: s1'] } }), 'what these sessions are doing: s1'],
+    ['a message nobody understood', since({ holds: ['"hold on" (16:00): not read'] }), '"hold on" (16:00): not read'],
+    ['main', calm({ mainRuns: undefined }), "main's newest finished CI run (the `mainRuns` fact)"],
+    ['main, with no run yet', calm({ mainRuns: [] }), "main's newest finished CI run (the `mainRuns` fact)"],
+  ])('%s: not read, so nothing starts yet', (_k, input, line) => {
+    expect(pausesOf(input)).toEqual({ ...none, read: [line] });
   });
 
-  it.each<[string, Partial<PauseInput>, string]>([
-    ['facts older than the clock allows', { stale: 'the facts are from 15:00' }, 'the facts are from 15:00'],
-    ['a fact the plan could not read', { plan: { ...plan, unread: ['what these sessions are doing: s1'] } }, 'what these sessions are doing: s1'],
-    ['something typed that nobody settled', { unsettled: [{ line: '"hold on": it may hold the project back' }] }, '"hold on": it may hold the project back'],
-    // One typed in another session shows only among the posted updates.
-    ['the posted updates', { updates: undefined }, "the project's posted updates, where a pause typed in another session shows (the `updates` fact, an empty list if there are none)"],
-    ['main', { mainRuns: undefined }, "main's newest finished CI run (the `mainRuns` fact)"],
-    ['main, with no run yet', { mainRuns: [] }, "main's newest finished CI run (the `mainRuns` fact)"],
-  ])('%s: not read, so nothing starts yet', (_k, over, line) => {
-    expect(pausesOf(calm(over))).toEqual({ ...none, read: [line] });
+  // With no go, a row the PM picked still starts by itself, and once none of this was said for it.
+  it('counts for a picked row with no go, and for nothing when no row could start by itself', () => {
+    const bad: Partial<PauseInput> = { mainRuns: [mainRun('failure', at(16))], launches: [launch('01', at(16), 's1')], sessions: { s1: 'blocked' }, needsAction: { s1: 'Approve or deny Bash' } };
+    const picked = pausesOf(calm({ ...bad, state: { since: at(15, 30), pausedAt: at(15), holds: [] } }));
+    expect([picked.paused, picked.stop.length]).toEqual([expect.stringMatching(/^you paused it/), 2]);
+    expect(pausesOf(calm({ ...bad, plan: { ...plan, unread: ['the page'] }, state: { pausedAt: at(15), holds: [] } }))).toEqual({ ...none, paused: picked.paused, read: ['the page'] });
   });
 
   it('a broken main: the newest run that finished decides, and a cancelled one did not finish', () => {
     const after = (...mainRuns: MainRun[]) => pausesOf(calm({ mainRuns }));
     const broken = { ...none, stop: ['main is broken: its newest finished CI run says failure at bbbbbbbbb'] };
-    expect(after(run('success', at(14)), run('failure', at(15)))).toEqual(broken);
-    expect(after(run('failure', at(14)), run('success', at(15)))).toEqual(none);
-    expect(after(run('failure', at(14)), run('cancelled', at(15)), run(null, at(16), { status: 'in_progress' }))).toEqual(broken);
-    for (const nothing of ['cancelled', 'skipped']) expect(after(run('success', at(14)), run(nothing, at(15)))).toEqual(none);
+    expect(after(mainRun('success', at(14)), mainRun('failure', at(15)))).toEqual(broken);
+    expect(after(mainRun('failure', at(14)), mainRun('success', at(15)))).toEqual(none);
+    expect(after(mainRun('failure', at(14)), mainRun('cancelled', at(15)), mainRun(null, at(16), { status: 'in_progress' }))).toEqual(broken);
+    for (const nothing of ['cancelled', 'skipped']) expect(after(mainRun('success', at(14)), mainRun(nothing, at(15)))).toEqual(none);
     // The order GitHub returned them in never decides, and neither does a longer time stamp.
-    expect(after(run('success', '2026-12-24T15:00:00.000Z'), run('failure', '2026-12-24T15:00:01Z'))).toEqual(broken);
+    expect(after(mainRun('success', '2026-12-24T15:00:00.000Z'), mainRun('failure', '2026-12-24T15:00:01Z'))).toEqual(broken);
   });
 
   describe('main has more than one workflow', () => {
@@ -835,11 +930,11 @@ describe('what pauses it', () => {
     const SIM = { path: '.github/workflows/sim-smoke.yml', html_url: 'https://github.com/x/y/actions/runs/9' };
     const NOTE = 'the simulator run on main says failure at bbbbbbbbb (https://github.com/x/y/actions/runs/9). It holds nothing; read it, and file what it found if nobody has';
     it.each<[string, MainRun[], object]>([
-      ['a red simulator run holds nothing, and is said', [run('success', at(14), CI), run('failure', at(15), SIM)], { ...none, note: [NOTE] }],
-      ['a green one, or one that never ran out', [run('success', at(14), CI), run('failure', at(13), SIM), run('success', at(15), SIM), run('cancelled', at(16), SIM)], none],
-      ['another workflow says nothing', [run('success', at(14), CI), run('failure', at(15), { path: '.github/workflows/clock-skew.yml' })], none],
-      ['a green simulator run is not CI', [run('success', at(15), SIM)], { ...none, read: ["main's newest finished CI run (the `mainRuns` fact)"] }],
-      ['a red CI run stops it, whatever ran since', [run('failure', at(14), CI), run('success', at(15), SIM)], { ...none, stop: ['main is broken: its newest finished CI run says failure at bbbbbbbbb'] }],
+      ['a red simulator run holds nothing, and is said', [mainRun('success', at(14), CI), mainRun('failure', at(15), SIM)], { ...none, note: [NOTE] }],
+      ['a green one, or one that never ran out', [mainRun('success', at(14), CI), mainRun('failure', at(13), SIM), mainRun('success', at(15), SIM), mainRun('cancelled', at(16), SIM)], none],
+      ['another workflow says nothing', [mainRun('success', at(14), CI), mainRun('failure', at(15), { path: '.github/workflows/clock-skew.yml' })], none],
+      ['a green simulator run is not CI', [mainRun('success', at(15), SIM)], { ...none, read: ["main's newest finished CI run (the `mainRuns` fact)"] }],
+      ['a red CI run stops it, whatever ran since', [mainRun('failure', at(14), CI), mainRun('success', at(15), SIM)], { ...none, stop: ['main is broken: its newest finished CI run says failure at bbbbbbbbb'] }],
     ])('%s', (_k, mainRuns, want) => {
       expect(pausesOf(calm({ mainRuns }))).toEqual(want);
     });
@@ -850,9 +945,11 @@ describe('what pauses it', () => {
     const third = launch('07', at(16, 30), 's3');
     const stop = (over: Partial<PauseInput> = {}) => pausesOf(calm({ ...two, wakes: [], ...over }));
     // Nothing new starts while it stands, so the line itself says what ends it.
-    const dead = (rows: string) => ({ ...none, stop: [`two sessions in a row ended with nothing: ${rows}; "go project" starts it again`] });
+    const dead = (rows: string) => ({ ...none, stop: [`two sessions in a row ended with nothing: ${rows}; "go project" starts it again, and "go <row>" one row`] });
     const stopped = dead('PR-02 (s2), PR-01 (s1)');
     expect(stop()).toEqual(stopped);
+    expect(stop({ sessions: { s1: 'gone', s2: 'gone' } })).toEqual(stopped);
+    expect(stop({ launches: [launch('01', at(15, 10), 's1'), launch('01', at(16), 's2')] })).toEqual(dead('PR-01 (s2), PR-01 (s1)'));
     // A third changes which two are the newest, and nothing else.
     expect(stop({ launches: [...two.launches!, third], sessions: { ...two.sessions, s3: 'failed' } })).toEqual(dead('PR-07 (s3), PR-02 (s2)'));
     // One that said why it stopped is no silent end, and a word nobody read is not "no word".
@@ -868,20 +965,29 @@ describe('what pauses it', () => {
       expect(stop({ launches: [...two.launches!, third], sessions: { ...two.sessions, ...(s3 ? { s3 } : {}) } })).toEqual(stopped);
       expect(stop({ launches: [two.launches![0], third], sessions: { s1: 'failed', ...(s3 ? { s3 } : {}) } })).toEqual(none);
     }
-    // Another project's, or from before this go, is not this row's story.
+    // Another project's, or from before this go, is not this row's story. With no go it counts from the pick.
     expect(stop({ launches: [two.launches![1], launch('01', at(15, 10), 's1', { project: 'Record' })] })).toEqual(none);
     expect(stop({ launches: [two.launches![1], launch('01', at(14), 's1')] })).toEqual(none);
+    expect(stop({ state: { since: at(15, 30), holds: [] } })).toEqual(none);
   });
 
-  it('a session frozen on a permission prompt, and one nobody checked', () => {
-    const one: Partial<PauseInput> = { launches: [launch('01', at(16), 's1')], sessions: { s1: 'blocked' } };
-    const unasked = { ...none, read: ['whether these sessions sit on a prompt: s1 (get_session, into `needsAction`)'] };
-    expect(pausesOf(calm({ ...one, needsAction: { s1: 'Approve: Bash(git push)' }, titles: { s1: 'Links PR-01' } }))).toEqual({ ...none, stop: ['a session is frozen: PR-01 — a permission prompt: "Approve: Bash(git push)" in "Links PR-01" (s1); open that session and answer it'] });
-    expect(pausesOf(calm({ ...one, needsAction: undefined }))).toEqual(unasked);
-    expect(pausesOf(calm({ ...one, sessions: {} }))).toEqual(unasked);
-    expect(pausesOf(calm({ ...one, needsAction: { s1: null } }))).toEqual(none);
-    // One whose row landed is not asked about.
-    expect(pausesOf(calm({ ...one, prs: [pr('01', 'merged')] }))).toEqual(none);
+  describe('a session that waits', () => {
+    const one: Partial<PauseInput> = { launches: [launch('01', at(16), 's1')], sessions: { s1: 'blocked' }, titles: { s1: 'Links PR-01' } };
+    const FROZEN = 'a session is frozen: PR-01 — a permission prompt: "Approve or deny Bash" in "Links PR-01" (s1); open that session and answer it';
+    const two = (first: string | null, second: string | null): Partial<PauseInput> => ({ launches: [...one.launches!, launch('02', at(16, 30), 's2')], sessions: { s1: 'blocked', s2: 'blocked' }, titles: one.titles, needsAction: { s1: first, s2: second } });
+    const unasked = 'whether these sessions sit on a prompt: s1 (get_session, into `needsAction`)';
+    it.each<[string, Partial<PauseInput>, object]>([
+      ['on a permission prompt stops the project', { ...one, needsAction: { s1: 'Approve or deny Bash' } }, { ...none, stop: [FROZEN] }],
+      ['so does one from before the go', { ...one, launches: [launch('01', at(14), 's1')], needsAction: { s1: 'Approve or deny Bash' } }, { ...none, stop: [FROZEN] }],
+      ['and one behind a newer one that only asks something', two('Approve or deny Bash', 'Pick a color'), { ...none, stop: [FROZEN] }],
+      ['on a question stops nothing, whatever it asks to approve', { ...one, needsAction: { s1: 'Do you approve the one-line edit to the spec?' } }, none],
+      ['on nothing it says stops nothing', { ...one, needsAction: { s1: null } }, none],
+      ['that nobody asked is a read', { ...one, needsAction: undefined }, { ...none, read: [unasked] }],
+      ['so is one whose state nobody read', { ...one, sessions: {} }, { ...none, read: [unasked] }],
+      ['whose row landed is not asked about, nor waited for', { ...one, prs: [pr('01', 'merged')], needsAction: { s1: 'Approve or deny Bash' } }, none],
+    ])('%s', (_k, over, want) => {
+      expect(pausesOf(calm(over))).toEqual(want);
+    });
   });
 
   it('a project past its forecast, and no other alarm', () => {
@@ -915,6 +1021,26 @@ describe('what pauses it', () => {
   });
 });
 
+describe('what starts now', () => {
+  const NIGHT = '2026-12-25T05:00:00Z'; // 11 PM in Chicago
+  const FREE = { stop: [], read: [], note: [] };
+  // PR-01 is only on the go. PR-07 was picked just now, PR-02 three hours ago.
+  const starts = (pauses: Partial<ReturnType<typeof pausesOf>>, now = NOW, pausedAt?: string) => {
+    const ago = (hours: number) => new Date(Date.parse(now) - hours * 3600_000).toISOString();
+    return startsNow({ launch: ['01', '02', '07'], state: { go: LIVE, pausedAt, picks: new Map([['07', ago(1)], ['02', ago(3)]]) }, pauses: { ...FREE, ...pauses }, now });
+  };
+  it.each<[string, object, object]>([
+    ['every ready row, by day', starts({}), { now: ['01', '02', '07'], held: [], night: [] }],
+    ['by night, only the one just picked', starts({}, NIGHT), { now: ['07'], held: [], night: ['01', '02'] }],
+    ['over a stop too: they asked for it by name', starts({ stop: ['main is broken'] }), { now: ['07'], held: ['01', '02'], night: [] }],
+    ['nothing over a fact or a message nobody read', starts({ read: ['the page'] }), { now: [], held: ['01', '02', '07'], night: [] }],
+    ['nothing over a pause newer than the picks', starts({ paused: 'x' }, NOW, at(17, 30)), { now: [], held: ['01', '02', '07'], night: [] }],
+    ['under an older pause, the rows picked since', starts({ paused: 'x' }, NOW, at(14)), { now: ['02', '07'], held: ['01'], night: [] }],
+  ])('%s', (_k, got, want) => {
+    expect(got).toEqual(want);
+  });
+});
+
 // The day is the PM's, in Chicago, whatever the process zone: CST and CDT, both edges, and
 // both clock changes (C-29). UTC literals, read through an explicit zone.
 describe('the PM\'s daytime', () => {
@@ -934,9 +1060,16 @@ describe('the PM\'s daytime', () => {
     expect(isDaytime(iso)).toBe(day);
   });
 
-  // At one shared 07:30 two dispatchers counted the same free slots and started seven.
-  it('what the night held starts at a minute the project keeps, from 07:30 to 07:59', () => {
-    expect(new Set(['Links', 'Record', 'Ask v2', 'Workflow v2'].map(morningOf)).size).toBe(4);
-    for (let i = 0; i < 100; i++) expect(morningOf(`Project ${i}`)).toMatch(/^07:[345]\d$/);
+  // At one shared 07:30 two dispatchers counted the same free slots and started seven. A minute
+  // worked out from the name alone still gave four real projects the same one.
+  it('what the night held starts at a minute each live project has to itself, from 07:30 to 07:59', () => {
+    const live = Array.from({ length: 30 }, (_, i) => `Project ${i}`);
+    const minutes = live.map((alias) => morningOf(alias, live));
+    expect(new Set(minutes).size).toBe(30);
+    for (const m of minutes) expect(m).toMatch(/^07:[345]\d$/);
+    // Each works it out alone, so neither the order of the list nor its own absence from it counts.
+    expect(morningOf('Project 7', [...live].reverse())).toBe(morningOf('Project 7', live));
+    expect(morningOf('Links', ['Record', 'Weight'])).toBe('07:30');
+    expect(morningOf('Weight', ['Record', 'Record', 'Weight'])).toBe('07:31');
   });
 });

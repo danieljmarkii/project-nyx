@@ -55,13 +55,15 @@ export const saysGoProject = (text: string) => [...flat(text).matchAll(/\bgo\s+(
 
 const words = (s: string) => new Set(s.split(' '));
 const phrases = (s: string) => s.split(' / ').map((p) => p.split(' '));
-const YES = words('ok okay k yes yep yup yeah sure fine alright');
-const POLITE = words('please pls great perfect awesome amazing excellent cool nice thanks thx claude hey hi now also too actually lgtm 👍 🚀 🎉 🙏 ✅ 💯 🔥 🙌 :)');
-const PHRASES = phrases("thank you / love it / love this / love that / looks good to me / looks good / looks great / sounds good / sounds great / let's do it / lets do it / let's do this / lets do this");
+const YES = words('ok okay k yes yep yup yeah sure fine alright lgtm 👍 ✅ 💯');
+const AGREES = phrases("looks good to me / looks good / looks great / sounds good / sounds great / let's do it / lets do it / let's do this / lets do this");
+const POLITE = words('please pls great perfect awesome amazing excellent cool nice thanks thx claude hey hi now also too actually 🚀 🎉 🙏 🔥 🙌 :)');
+const PRAISES = phrases('thank you / love it / love this / love that');
 const COUNTS = 'one two three four five six seven eight nine ten eleven twelve'.split(' ');
 const countOf = (w?: string) => (w ? (/^\d+$/.test(w) ? Number(w) : COUNTS.indexOf(w) + 1) : 0);
 
 const TAKES_OUT = words('except excluding without minus not skip hold park leave drop');
+const EXCEPTS = words('but except excluding without minus not');
 const AFTER_OUT = phrases('for now / for later / later / out');
 const STOPS = words('pause stop hold halt');
 const STOPPED = words('it everything all the this project launches launching launch starting new ones sessions here');
@@ -104,6 +106,9 @@ export function read(text: string, ctx: Context): Read {
   const said: Said = { start: [], out: [] };
   let yes = false; // a yes is in it
   let orders = false; // the brief's own orders are
+  // The form just read. An exception belongs to it: "go project, not 8" leaves 8 out, while "skip 7
+  // but not 8" and "pause, except 8" keep it in, which is no form here.
+  let before: 'go' | 'not' | 'other' = 'go';
   // `07`, `PR 07`, `rows 07, 13 and 14`, `CUL-3197`: one kind of name after a verb.
   const list = (i: number, one: (w?: string) => string | undefined): { ids: string[]; to: number } => {
     const ids: string[] = [];
@@ -113,7 +118,8 @@ export function read(text: string, ctx: Context): Read {
       if (ids.length) while (/^(?:,|&|\+|and)$/.test(sep(from) ?? '')) from++;
       if (/^(?:pr|prs|row|rows)$/.test(word(from) ?? '')) from++;
       const id = one(word(from));
-      if (!id) return { ids, to: at };
+      // `go 7, CUL-3323 a` ends at the 7: the rest answers a question of the list.
+      if (!id || (ids.length && answer(from))) return { ids, to: at };
       ids.push(id);
       at = from + 1;
     }
@@ -124,9 +130,10 @@ export function read(text: string, ctx: Context): Read {
   let i = 0;
   while (i < ts.length) {
     const w = word(i);
-    const kind = follows(i, PHRASES) || (w === undefined || w === PROJECT || ends(i) ? 1 : 0);
+    const agrees = follows(i, AGREES);
+    const kind = agrees || follows(i, PRAISES) || (w === undefined || w === PROJECT || ends(i) ? 1 : 0);
     if (kind) {
-      yes ||= w !== undefined && YES.has(w);
+      yes ||= !!agrees || (w !== undefined && YES.has(w));
       i += kind;
       continue;
     }
@@ -137,6 +144,7 @@ export function read(text: string, ctx: Context): Read {
     if (w === 'go' && (word(i + 1) === 'project' || word(i + 1) === PROJECT)) {
       if (said.go) return { why: 'it says go twice' };
       said.go = 'project';
+      before = 'go';
       i += 2;
       const all = follows(i, phrases('all of it / all of them / all / everything'));
       i += all;
@@ -150,6 +158,7 @@ export function read(text: string, ctx: Context): Read {
       const { ids, to } = named(i + 1);
       if (ids.length) {
         said.start.push(...ids);
+        before = 'go';
         i = to;
         continue;
       }
@@ -178,6 +187,9 @@ export function read(text: string, ctx: Context): Read {
       at += verb === 'hold' ? follows(at, [['off', 'on']]) : verb === 'leave' ? follows(at, [['out']]) : 0;
       const { ids, to } = named(at);
       if (ids.length) {
+        const lead = TAKES_OUT.has(verb ?? '') ? verb! : 'but';
+        if (EXCEPTS.has(lead) && (before === 'other' || (before === 'not' && lead !== 'not'))) return { why: `"${lead} ${shown(at)}" there could be the one that starts` };
+        before = lead === 'not' ? 'not' : 'other';
         said.out.push(...ids);
         i = to + follows(to, AFTER_OUT);
         continue;
@@ -189,6 +201,7 @@ export function read(text: string, ctx: Context): Read {
       at += follows(at, [['for', 'now']]);
       if (ends(at)) {
         said.pause = true;
+        before = 'other';
         i = at;
         continue;
       }
@@ -196,6 +209,7 @@ export function read(text: string, ctx: Context): Read {
     const end = order(i);
     if (!end) return { why: `"${shown(i)}" is not a word it reads there` };
     orders = true;
+    before = 'other';
     i = end;
   }
 
@@ -221,10 +235,15 @@ export function read(text: string, ctx: Context): Read {
       while (MERGE_WORDS.has(word(k) ?? '') || (word(k - 1) === 'all' && countOf(word(k)))) k++;
       return ends(k) ? k : 0;
     }
+    return answer(at);
+  }
+  function answer(at: number): number {
+    const w = word(at) ?? '';
     const bareName = (x: string) => x.toLowerCase().replace(/[-\s]/g, '');
     const asks = (ctx.asks ?? []).flatMap((a) => [bareName(a), ...(/^cul-\d+$/i.test(a) ? [a.slice(4)] : [])]);
-    if (!asks.includes(bareName(w))) return 0;
-    const k = sep(at + 1) === ':' ? at + 2 : at + 1;
+    const n = asks.includes(bareName(w)) ? 1 : asks.includes(bareName(w + (word(at + 1) ?? ''))) ? 2 : 0; // `ruling 4` is two words
+    if (!n) return 0;
+    const k = sep(at + n) === ':' ? at + n + 1 : at + n;
     return /^[a-h]$/.test(word(k) ?? '') ? k + 1 : 0;
   }
 

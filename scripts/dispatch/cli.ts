@@ -155,7 +155,7 @@ function closingOf(f: Loaded, p: Plan): Closing {
   const s = f.state;
   // In a session the project has left, what is not about the PM's words is the newest update's.
   // So is what the facts leave out: a line nobody filled in is not a line that says none.
-  const theirs = (key: string) => closingLine(f.runs[0]?.body ?? '', key);
+  const theirs = (key: string) => f.runs.map((r) => closingLine(r.body, key)).find((x) => x !== undefined) ?? '';
   const mine = s.owner.mine;
   const later = (at?: string) => (ms(at) > ms(f.clock) ? at : undefined);
   const standing = (xs: Map<string, string>) => [...xs].filter(([name]) => p.verdicts.find((v) => v.row === name)?.state.kind !== 'merged').map(([name, at]) => ({ name, at }));
@@ -216,8 +216,9 @@ function goSection(f: Loaded, p: Plan): { lines: string[]; pauses: Pauses } {
   const why = (r: string) => p.verdicts.find((v) => v.row === r);
   for (const r of waiting) {
     const v = why(r);
-    if (v?.state.kind === 'none') say(` PR-${r} (picked) waits: ${v.reasons.join('; ') || 'for a free slot'}`);
-    else if (!v) say(` ${r} (picked) has no row here: \`plan --row\`, then step 7b, once a slot is free`);
+    if (!v) say(` ${r} (picked) has no row here: \`plan --row\`, then step 7b, once a slot is free`);
+    else if (v.state.kind === 'merged') say(` PR-${r} (picked) has merged as #${v.state.pr}, so nothing starts for it`);
+    else say(` PR-${r} (picked) waits: ${v.reasons.join('; ') || 'for a free slot'}`);
   }
   const held = (by: 'you' | 'dispatch') => p.goHeld.filter((h) => h.by === by).map((h) => ` PR-${h.row} — ${h.why}`);
   if (held('dispatch').length) say('Covered, and yours to put right before they start (then run plan again):', ...held('dispatch'));
@@ -232,7 +233,8 @@ function goSection(f: Loaded, p: Plan): { lines: string[]; pauses: Pauses } {
 function kickoffOf(f: Loaded, p: Plan, pauses: Pauses, adhoc = false): { k?: Kickoff; open: string[]; go: BoardGo } {
   const s = f.state;
   const paused = isPaused(s);
-  const open = [...f.unread, ...s.open];
+  // A line of the page nobody can read holds every start and not the offer, which counts those lines.
+  const open = [...pauses.read.filter((x) => !x.includes('dispatch rewrites it in its closed form')), ...s.open];
   const k = !adhoc && f.record && s.owner.mine && (s.kind === 'none' || (s.kind === 'live' && paused))
     ? kickoff(p, f.ref, { started: p.verdicts.some((v) => v.state.kind === 'merged') || f.launches.some((l) => l.project === p.alias), productionLib: f.productionLib, out: s.outs.keys() })
     : undefined;

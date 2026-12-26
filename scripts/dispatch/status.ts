@@ -36,7 +36,7 @@ const plain = (s: string) =>
     .replace(/\[([^\]]*)\]\([^)\s]*\)/g, '$1')
     .replace(/<\/?issue\b[^>]*>/gi, '')
     .replace(/[*`]/g, '')
-    .replace(/\\([^\w\s])/g, '$1')
+    .replace(/\\([^A-Za-z0-9\s])/g, '$1')
     .replace(/^\s*(?:[-•]|\d+[.)])\s+/, '')
     .trim();
 
@@ -255,17 +255,19 @@ export function validateStatusUpdate(text: string, facts: { now: string; closing
     const row = s.row && normRow(s.row);
     if (!l) errors.push(`no launch line for ${s.session}, started here at ${s.at}${row ? ` for PR-${row}` : s.issue ? ` for ${s.issue}` : ''}`);
     else if ((row && !l.row.split(' + ').includes(row)) || (!row && s.issue && l.issue !== s.issue) || (s.branch && l.branch !== s.branch))
-      errors.push(`the launch line for ${s.session} says ${/^\d/.test(l.row) ? `PR-${l.row}` : l.issue} on ${l.branch}, and it was started for ${row ? `PR-${row}` : s.issue} on ${s.branch}`);
+      errors.push(`the launch line for ${s.session} says ${/^\d/.test(l.row) ? `PR-${l.row}` : l.issue} on ${l.branch}, and it was started for ${row ? `PR-${row}` : s.issue}${s.branch ? ` on ${s.branch}` : ''}`);
   }
+  const printed = closingLines(facts.closing);
   for (const line of text.split('\n')) {
-    if (/^(Check-in|Successor):/.test(plain(line))) continue; // a check-in is in the future by design
+    if (printed.includes(plain(line)) || /^(Check-in|Successor):/.test(plain(line))) continue; // plan's own lines, and a check-in is in the future by design
     for (const t of line.match(ISO) ?? []) if (ms(t) > ms(facts.now) + 60_000) errors.push(`${t} is ahead of the clock (${facts.now})`);
   }
-  for (const line of closingLines(facts.closing)) {
+  for (const line of printed) {
     const key = line.slice(0, line.indexOf(':'));
     const said = closingLine(text, key);
     if (said === undefined) errors.push(`no ${key}: line`);
     else if (`${key}: ${said}` !== line) errors.push(`${key}: is not the line plan printed ("${line}")`);
+    else if (key === 'Dispatcher' && !sessionIn(said)) errors.push('Dispatcher: names no session. Put this session\'s own id (get_session with no id) into `dispatcher`, and run plan again');
   }
   // A hand off names the session this one started for it, never a blank or itself.
   const successor = closingLine(text, 'Successor');

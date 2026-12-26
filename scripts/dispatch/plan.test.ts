@@ -4,10 +4,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { pausesOf, type Go } from './go.ts';
+import { pausesOf, startsNow, type Go } from './go.ts';
 import { parsePage } from './page.ts';
 import * as F from './fixtures/facts-2026-10-05.ts';
-import { PARKED_UNTIL_TRACK, gateOf, pathsIn, planDispatch, planVerdict, queueCount, type IssueFact, type Launch, type Plan, type PlanInput, type PrFact, type QueueItem } from './plan.ts';
+import { PARKED_UNTIL_TRACK, asksOf, gateOf, pathsIn, planDispatch, planVerdict, queueCount, type ClaimFact, type IssueFact, type Launch, type Plan, type PlanInput, type PrFact, type QueueItem, type SessionBucket } from './plan.ts';
 import { WAITING_ON_PM } from './sort.ts';
 
 const AT_2110 = '2026-10-05T21:10:19Z';
@@ -76,8 +76,9 @@ describe('the 10/5 21:10Z Engines v3 slot arithmetic', () => {
     for (const r of [...p.proposal, ...p.overCap]) expect(merged.has(r)).toBe(false);
   });
 
-  it('a stale claim (over 24 hours, no open PR) holds nothing and takes no slot', () => {
-    const q = planDispatch(enginesAt2110({ claims: [{ ...F.CLAIMS_AT_2110[0], at: '2026-10-04T19:00:00Z' }] }));
+  it('a stale claim (over 24 hours, no open PR, its session gone) holds nothing and takes no slot', () => {
+    const [claim] = F.CLAIMS_AT_2110;
+    const q = planDispatch(enginesAt2110({ claims: [{ ...claim, at: '2026-10-04T19:00:00Z' }], sessions: { ...F.SESSIONS_AT_2110, [claim.session!]: 'gone' } }));
     expect(q.arithmetic).toBe('6 − PR-36 (#1072) − PR-36a (#1074) = 4');
     // The stale claim no longer holds it, and a clinical row waits on no one (CUL-2995).
     expect(q.verdicts.find((v) => v.row === '23c')!.reasons).toEqual([]);
@@ -196,7 +197,9 @@ describe('the gate predicate reads the kept list (CUL-2886) and stops only on a 
   it.each([
     ['a note that cites a spec', { what: 'The day', note: 'Per spec §3, `lib/day.ts`.' }, 'DISCOVERY', true],
     ['the same, declared', { what: 'The day', note: 'Per spec §3, `lib/day.ts`. Mode: BUILD.' }, 'BUILD', false],
+    ['the same, where a sentence only ends in those words', { what: 'The day', note: 'Per spec §3. The header then shows Mode: BUILD.' }, 'DISCOVERY', true],
     ['a title that names the work', { what: 'The requirements spec', note: 'Per spec §3.' }, 'DISCOVERY', false],
+    ['such a title, declared a build', { what: 'The mock round', note: 'Mode: BUILD.' }, 'DISCOVERY', false],
     ['a lane alone that names it', { what: 'The day', note: 'Per the round.', lane: 'mock' }, 'DISCOVERY', true],
     ['a title and a lane that name it', { what: 'The mock round', note: 'Per the round.', lane: 'mock' }, 'DISCOVERY', false],
     ['both declared', { what: 'The day', note: 'Mode: BUILD. Mode: DISCOVERY.' }, 'DISCOVERY', true],
@@ -205,9 +208,19 @@ describe('the gate predicate reads the kept list (CUL-2886) and stops only on a 
     expect(gateOf({ ...row, migration: false })).toMatchObject({ mode, modeGuessed });
   });
 
+  it.each([
+    ['a research brief', ['your answer to what it brings back'], 'The research brief', '`docs/day.md`.'],
+    ['a row that only cites a spec', [], 'The day', 'Per spec §3, `lib/day.ts`.'], // its mode is a guess
+    ['a row whose merge deploys a function', ['merge'], 'The report', '`supabase/functions/report/index.ts`.'],
+  ])('%s asks the PM for %j', (_k, asks, what, note) => {
+    const row = { what, note, migration: false };
+    expect(asksOf(row, gateOf(row), { covered: true, rulings: 0 }).parts).toEqual(asks);
+  });
+
   // CUL-2997 adversarial pass 2: worded as schema work with no migration file, each is one.
   it.each([
     ['create a table', 'Create a visit_notes table for the notes; `lib/visitNotes.ts` reads it.'],
+    ['add a column', 'Add a nullable note column to visits; `lib/visits.ts` reads it.'],
     ['create an index', 'Create an index on entries (pet_id, logged_at); `lib/timeline.ts`.'],
     ['an RPC', 'Add a get_visit_summary RPC; `lib/visits.ts` calls it.'],
     ['a trigger', 'Add a trigger that stamps updated_at on entries; `lib/entries.ts`.'],
@@ -316,64 +329,78 @@ describe('the rows the go starts', () => {
       '',
     ].join('\n'),
   });
-  const SESSION = 'session_01Dispatcher';
-  const go = (ids: string[], over: Partial<Go> = {}): Go => ({ session: SESSION, offer: 'o', go: 'g', at: '2026-10-05T20:00:00Z', rows: ids.map((id) => ({ row: id, what: `Row ${id}` })), except: [], ...over });
+  type Project = ReturnType<typeof page>;
+  type Facts = Partial<PlanInput>;
+  const go = (ids: string[], over: Partial<Go> = {}): Go => ({ session: 'session_01Dispatcher', offer: 'o', go: 'g', at: '2026-10-05T20:00:00Z', rows: ids.map((id) => ({ row: id, what: `Row ${id}` })), ...over });
   // An issue as a whole read brings it back; `issues` is the nine of them, with `changed` in place.
   const issue = (id: string, over: Partial<IssueFact> = {}): IssueFact => ({ id, state: 'Todo', labels: [], blockedBy: [], ...over });
   const issues = (...changed: IssueFact[]): PlanInput['issues'] => Object.fromEntries([...Array.from({ length: 9 }, (_, i) => issue(`CUL-${i + 1}`)), ...changed].map((f) => [f.id, f]));
-  const run = (project: ReturnType<typeof page>, over: Partial<PlanInput> = {}) =>
-    planDispatch({ now: AT_2110, project, prs: [], issues: issues(), claims: [], sessions: {}, launches: [], mainMigrations: [], ...over });
-  const pr = (id: string, state: 'open' | 'merged', over: Partial<PrFact> = {}): PrFact => ({ number: 500 + Number(id), title: `Tiny PR-${id}: x`, state, headRef: `claude/tiny-pr${id}-10052000`, createdAt: '2026-10-05T20:10:00Z', lastCommitAt: AT_2110, files: [], ...over });
+  const run = (project: Project, over: Facts = {}) =>
+    planDispatch({ now: AT_2110, project, prs: [], issues: issues(), claims: [], sessions: {}, launches: [], mainMigrations: [], wakes: [], ...over });
+  const pr = (id: string, state: PrFact['state'], over: Partial<PrFact> = {}): PrFact => ({ number: 500 + Number(id), title: `Tiny PR-${id}: x`, state, headRef: `claude/tiny-pr${id}-10052000`, createdAt: '2026-10-05T20:10:00Z', lastCommitAt: AT_2110, files: [], ...over });
   const AT_2030 = '2026-10-05T20:30:00Z';
   const launched = (id: string, over: Partial<Launch> = {}): Launch => ({ project: 'Tiny', row: id, issue: `CUL-${Number(id)}`, session: 's0', branch: `claude/tiny-pr${id}-10052030`, at: AT_2030, how: 'go', ...over });
+  const claimed = (over: Partial<ClaimFact> = {}): ClaimFact => ({ issue: 'CUL-1', branch: 'claude/x-1', at: AT_2030, ...over });
   const of = (p: Plan, id: string) => p.verdicts.find((v) => v.row === id)!;
   const three = page([row('01'), row('02', 'PR-01'), row('03')]);
   const SHARED = `${NOTE} Hotspot: \`scripts/shared.ts\`.`;
   const sharing = page([row('01'), row('03')], { '01': SHARED, '03': SHARED });
   const all = go(['01', '02', '03']);
+  const both = go(['01', '03']);
 
   it('with no go nothing starts by itself, and with one every ready row does', () => {
     expect(run(three)).toMatchObject({ launch: [], proposal: ['01', '03'], goHeld: [] });
-    expect(run(three, { go: go(['01', '02', '03']) })).toMatchObject({ launch: ['01', '03'], proposal: [], goHeld: [] });
+    expect(run(three, { go: all })).toMatchObject({ launch: ['01', '03'], proposal: [], goHeld: [] });
   });
 
   it('the next row starts when what it waits on has merged, with no second word', () => {
-    expect(run(three, { go: go(['01', '02', '03']), prs: [pr('01', 'merged'), pr('03', 'open')] }).launch).toEqual(['02']);
+    expect(run(three, { go: all, prs: [pr('01', 'merged'), pr('03', 'open')] }).launch).toEqual(['02']);
   });
 
   it('a go lifts the first run\'s one slot', () => {
     const first = { ...page([row('01'), row('03')]), firstDispatch: true };
     expect(run(first).slots).toBe(1);
-    expect(run(first, { go: go(['01', '03']) }).launch).toEqual(['01', '03']);
+    expect(run(first, { go: both }).launch).toEqual(['01', '03']);
   });
 
-  it('never starts past the slots', () => {
-    const p = run(three, { go: go(['01', '02', '03']), cap: 1 });
-    expect(p.launch).toEqual(['01']);
-    expect(p.overCap).toEqual(['03']);
+  it('never starts past the slots, and the critical path goes first', () => {
+    const p = run(three, { go: all, cap: 1 });
+    expect([p.launch, p.overCap]).toEqual([['01'], ['03']]);
+    const path = run(page([row('01'), row('03')], {}, '**Critical path to it:** PR-03 → PR-01\n'), { go: both, cap: 1 });
+    expect([path.launch, path.overCap]).toEqual([['03'], ['01']]);
+    const joined = run(page([row('01'), row('03 + 04')], {}, '**Critical path to it:** PR-04 → PR-01\n'), { go: go(['01', '03 + 04']), cap: 1 });
+    expect(joined.launch).toEqual(['03 + 04']);
   });
 
-  it.each<[string, Partial<PlanInput>, 'you' | 'dispatch' | 'out', RegExp]>([
+  const second = page([row('01'), row('03', '—', 'CUL-3, CUL-4')]);
+  it.each<[string, Facts, 'you' | 'dispatch' | 'out', RegExp, Project?]>([
     ['a row that was not on the list', { go: go(['01']) }, 'you', /not on the list your go answered/],
-    ['a row the PM left out', { go: go(['01', '03'], { except: ['03'] }) }, 'out', /you left it out/],
+    ['a row the PM left out', { go: both, out: ['03'] }, 'out', /^you left it out$/],
     ['a row whose title changed', { go: go(['01', '03'], { rows: [{ row: '01', what: 'Row 01' }, { row: '03', what: 'Something else' }] }) }, 'you', /its title changed/],
-    ['an issue that was not read', { go: go(['01', '03']), issues: { 'CUL-1': issue('CUL-1') } }, 'dispatch', /^CUL-3 was not read$/],
+    ['an issue that was not read', { go: both, issues: { 'CUL-1': issue('CUL-1') } }, 'dispatch', /^CUL-3 was not read$/],
     // A list of issues brings back neither, and a label or a blocker is what would hold the row.
-    ['an issue whose labels were not read', { go: go(['01', '03']), issues: issues(issue('CUL-3', { labels: undefined })) }, 'dispatch', /^CUL-3's labels and what blocks it were not read \(its `labels` and `blockedBy`, an empty list for none\)$/],
-    ['an issue whose blockers were not read', { go: go(['01', '03']), issues: issues(issue('CUL-3', { blockedBy: undefined })) }, 'dispatch', /^CUL-3's labels and what blocks it were not read/],
-    ['an issue that is closed', { go: go(['01', '03']), issues: issues(issue('CUL-3', { state: 'Done' })) }, 'dispatch', /^CUL-3 is Done and no PR of this row has merged$/],
-    ['an issue that waits for the PM', { go: go(['01', '03']), issues: issues(issue('CUL-3', { labels: [WAITING_ON_PM] })) }, 'you', /^CUL-3 waits for your answer$/],
-  ])('%s does not start', (_k, over, by, why) => {
-    const p = run(three, over);
+    ['an issue whose labels were not read', { go: both, issues: issues(issue('CUL-3', { labels: undefined })) }, 'dispatch', /^CUL-3's labels and what blocks it were not read \(its `labels` and `blockedBy`, an empty list for none\)$/],
+    ['an issue whose blockers were not read', { go: both, issues: issues(issue('CUL-3', { blockedBy: undefined })) }, 'dispatch', /^CUL-3's labels and what blocks it were not read/],
+    ...['Done', 'Canceled', 'Duplicate'].map((state): [string, Facts, 'dispatch', RegExp] => [`an issue that is ${state}`, { go: both, issues: issues(issue('CUL-3', { state })) }, 'dispatch', new RegExp(`^CUL-3 is ${state} and no PR of this row has merged$`)]),
+    ['an issue that waits for the PM', { go: both, issues: issues(issue('CUL-3', { labels: [WAITING_ON_PM] })) }, 'you', /^CUL-3 waits for your answer$/],
+    ['a second issue that waits for the PM', { go: both, issues: issues(issue('CUL-4', { labels: [WAITING_ON_PM] })) }, 'you', /^CUL-4 waits for your answer$/, second],
+    ['a second issue that was not read', { go: both, issues: { 'CUL-1': issue('CUL-1'), 'CUL-3': issue('CUL-3') } }, 'dispatch', /^CUL-4 was not read$/, second],
+  ])('%s does not start', (_k, over, by, why, project = three) => {
+    const p = run(project, over);
     expect(p.launch).toEqual(['01']);
     expect(p.goHeld).toEqual([{ row: '03', by, why: expect.stringMatching(why) }]);
     // What needs a word is offered as a pick; what does not is never asked for.
     expect(p.proposal).toEqual(by === 'you' ? ['03'] : []);
-    expect(p.verdicts.find((v) => v.row === '03')!.ready).toBe(true);
+    expect(of(p, '03').ready).toBe(true);
+  });
+
+  it('a row that waits for the PM is named with every slot taken, so the answer comes in time', () => {
+    const p = run(three, { go: all, cap: 1, launches: [launched('01')], sessions: { s0: 'working' }, issues: issues(issue('CUL-3', { labels: [WAITING_ON_PM] })) });
+    expect([p.slots, p.launch, p.goHeld]).toEqual([0, [], [{ row: '03', by: 'you', why: 'CUL-3 waits for your answer' }]]);
   });
 
   it('a row with a gap in its note waits for dispatch, not for the PM', () => {
-    const p = run(page([row('01'), row('03')], { '03': 'Per spec §2.' }), { go: go(['01', '03']) });
+    const p = run(page([row('01'), row('03')], { '03': 'Per spec §2.' }), { go: both });
     expect(p.launch).toEqual(['01']);
     expect(p.goHeld).toEqual([{ row: '03', by: 'dispatch', why: expect.stringMatching(/no `Done when` line.*no verify line.*its mode is a guess/) }]);
     expect(p.proposal).toEqual([]);
@@ -386,46 +413,139 @@ describe('the rows the go starts', () => {
     expect([p.proposal, p.recommended]).toEqual([['09'], []]);
   });
 
-  it('two rows sharing a file never start in the same run', () => {
-    const p = run(sharing, { go: go(['01', '03']) });
-    expect(p.launch).toEqual(['01']);
-    expect(p.verdicts.find((v) => v.row === '03')!.reasons).toEqual(['hotspot scripts/shared.ts goes to PR-01, which starts first']);
-    // A folder holds what is inside it, either way round.
-    const folder = page([row('01'), row('03')], { '01': `${NOTE} Hotspot: \`scripts/shared/\`.`, '03': `${NOTE} Hotspot: \`scripts/shared/a.ts\`.` });
-    expect(run(folder, { go: go(['01', '03']) }).launch).toEqual(['01']);
+  it('a joined row is on the path by either of its numbers', () => {
+    expect(run(page([row('01'), row('03 + 04')], {}, '', '01, 04'), { go: go(['01', '03 + 04']) }).launch).toEqual(['01', '03 + 04']);
   });
+
+  // ---- what the PM picked by number, and what they left out (cli.ts sets both) ----
+  const fresh = { at: AT_2030, fresh: true };
+  const queued = { at: '2026-10-05T09:00:00Z', fresh: false };
+
+  it('a pick of the last two hours goes first, then an older one, then the rows the go covers', () => {
+    const ids = ['01', '03', '04', '05', '06'];
+    const p = run(page(ids.map((id) => row(id))), { go: go(ids), picks: { '04': queued, '05': fresh }, cap: 3 });
+    expect([p.launch, p.overCap]).toEqual([['05', '04', '01'], ['03', '06']]);
+  });
+
+  it('with no go a picked row starts, a row left out is not even offered, and the rest are', () => {
+    const p = run(page([row('01'), row('03'), row('04')]), { picks: { '03': queued }, out: ['04'] });
+    expect([p.launch, p.proposal, p.goHeld]).toEqual([['03'], ['01'], [{ row: '04', by: 'out', why: 'you left it out' }]]);
+  });
+
+  it.each<[string, Facts, Project?]>([
+    ['the go does not list', { go: go(['03']) }],
+    ['is off the Done means path', {}, page([row('01'), row('03')], {}, '', '03')],
+    ['has a new title since the go', { go: go(['03'], { rows: [{ row: '01', what: 'Another row' }, { row: '03', what: 'Row 03' }] }) }],
+    ['waits for the PM on its issue', { issues: issues(issue('CUL-1', { labels: [WAITING_ON_PM] })) }],
+    ['merged and was undone', { prs: [pr('01', 'merged')], rollbacks: [{ pr: 501 }] }],
+    ['had its pull request closed', { prs: [pr('01', 'closed')] }],
+    ['had its session closed', { launches: [launched('01')], sessions: { s0: 'gone' } }],
+  ])('a row that %s starts with a pick and not with the go alone', (_k, facts, project = page([row('01'), row('03')])) => {
+    const at = (picks?: PlanInput['picks']) => run(project, { go: both, ...facts, picks });
+    expect([at().launch, at().goHeld]).toEqual([['03'], [{ row: '01', by: 'you', why: expect.any(String) }]]);
+    expect([at({ '01': fresh }).launch, at({ '01': fresh }).goHeld]).toEqual([['01', '03'], []]);
+  });
+
+  it.each<[string, Facts, Project?]>([
+    ['its note has a gap', {}, page([row('01'), row('03')], { '01': 'Builds x.' })],
+    ['its issue was not read', { issues: { 'CUL-3': issue('CUL-3') } }],
+    ['its issue is closed', { issues: issues(issue('CUL-1', { state: 'Canceled' })) }],
+    ['it names no issue', {}, page([row('01', '—', '—'), row('03')])],
+    ['what it waits for has not merged', {}, page([row('01', 'PR-05'), row('03')])],
+    ['somebody else has claimed it', { claims: [claimed()] }],
+  ])('a pick starts no row while %s', (_k, facts, project = page([row('01'), row('03')])) => {
+    expect(run(project, { go: both, ...facts, picks: { '01': fresh } }).launch).toEqual(['03']);
+  });
+
+  // ---- files two rows share ----
+  it('two rows sharing a file never start in the same run', () => {
+    const p = run(sharing, { go: both });
+    expect(p.launch).toEqual(['01']);
+    expect(of(p, '03').reasons).toEqual(['hotspot scripts/shared.ts goes to PR-01, which starts first']);
+  });
+
+  // 01 has an open pull request or somebody on it, and 03 names the same file.
+  const daysAgo = (n: number) => new Date(Date.parse(AT_2110) - n * 86_400_000).toISOString();
+  it.each<[string, Facts, string | undefined]>([
+    ['a draft that has not got to the file yet', { prs: [pr('01', 'open', { draft: true, files: ['docs/x.md'] })], launches: [launched('01')], sessions: { s0: 'working' } }, 'PR-01'],
+    ['a pull request nobody launched, the file not in it yet', { prs: [pr('01', 'open', { files: ['docs/x.md'] })] }, 'PR-01'],
+    ['a pull request that changed the file', { prs: [pr('01', 'open', { files: ['scripts/shared.ts'] })] }, '#501 (PR-01)'],
+    ['a pull request quiet for three days', { prs: [pr('01', 'open', { files: ['scripts/shared.ts'], createdAt: daysAgo(4), lastCommitAt: daysAgo(3) })] }, '#501 (PR-01)'],
+    ['a pull request opened long ago, its last touch not given', { prs: [pr('01', 'open', { files: ['scripts/shared.ts'], createdAt: daysAgo(20), lastCommitAt: undefined })] }, '#501 (PR-01)'],
+    ['a claim made by hand', { claims: [claimed()] }, 'PR-01'],
+    ['a session that stopped to ask', { launches: [launched('01')], sessions: { s0: 'blocked' } }, 'PR-01'],
+    ['a session that waits for the PM, its pull request merged', { prs: [pr('01', 'merged')], launches: [launched('01')], sessions: { s0: 'review_ready' } }, undefined],
+    ['a pull request that changed the file, untouched for a fortnight', { prs: [pr('01', 'open', { files: ['scripts/shared.ts'], createdAt: daysAgo(20), lastCommitAt: daysAgo(15) })] }, undefined],
+    ['a pull request untouched for a fortnight, the file not in it', { prs: [pr('01', 'open', { files: ['docs/x.md'], createdAt: daysAgo(20), lastCommitAt: daysAgo(15) })] }, undefined],
+  ])('beside %s', (_k, facts, holder) => {
+    const p = run(sharing, { go: both, ...facts });
+    expect(of(p, '03').reasons).toEqual(holder ? [`hotspot scripts/shared.ts is held by ${holder}`] : []);
+    expect(p.launch).toEqual(holder ? [] : ['03']);
+  });
+
+  // A page may write a path short, or name the folder.
+  it.each<[string, string, string, boolean]>([
+    ['the file itself', 'scripts/shared.ts', 'scripts/shared.ts', true],
+    ['the folder it is in', 'scripts/shared/', 'scripts/shared/a.ts', true],
+    ['the end of its path', 'report/render.ts', 'supabase/functions/report/render.ts', true],
+    ['a file whose name only ends the same', 'report/render.ts', 'supabase/functions/old-report/render.ts', false],
+    ['another file of the folder', 'scripts/shared/a.ts', 'scripts/shared/b.ts', false],
+  ])('a row that names %s', (_k, named, file, held) => {
+    const naming = (h: string) => `${NOTE} Hotspot: \`${h}\`.`;
+    const beside = run(page([row('01'), row('03')], { '03': naming(named) }), { go: both, prs: [pr('08', 'open', { title: 'Something else', headRef: 'claude/x-1', files: [file] })] });
+    expect([beside.launch, of(beside, '03').reasons]).toEqual(held ? [['01'], [`hotspot ${named} is held by #508`]] : [['01', '03'], []]);
+    // Two rows, either way round: one that runs, and one that starts in the same run.
+    for (const [a, b] of [[named, file], [file, named]]) {
+      const two = page([row('01'), row('03')], { '01': naming(a), '03': naming(b) });
+      expect(run(two, { go: both }).launch).toEqual(held ? ['01'] : ['01', '03']);
+      expect(run(two, { go: both, launches: [launched('01')], sessions: { s0: 'working' } }).launch).toEqual(held ? [] : ['03']);
+    }
+  });
+
+  // ---- the three limits: rows that wait on the PM, that write production, that change the database ----
+  const noted = (note: string) => page(['01', '03', '04', '05', '06'].map((id) => row(id)), Object.fromEntries(['01', '03', '04', '05', '06'].map((id) => [id, `${note} ${NOTE}`])));
+  const five = go(['01', '03', '04', '05', '06']);
+  const MIGRATION = 'Migration `supabase/migrations/200_a.sql`.';
+  const PRODUCTION = 'Edits `supabase/functions/f/index.ts`.';
 
   it.each([
-    ['the file it names', 'scripts/shared.ts', 'scripts/shared.ts'],
-    ['a file in the folder it names', 'scripts/shared/', 'scripts/shared/a.ts'],
-  ])('nor does a row beside an open pull request that changes %s, whoever opened it', (_k, hotspot, file) => {
-    const p = run(page([row('01'), row('03')], { '03': `${NOTE} Hotspot: \`${hotspot}\`.` }), { go: go(['01', '03']), prs: [pr('08', 'open', { title: 'Something else', headRef: 'claude/x-1', files: [file] })] });
-    expect([p.launch, of(p, '03').reasons]).toEqual([['01'], [`hotspot ${hotspot} is held by #508`]]);
+    ['stop for a plan go', 'Fork: one table or two?', 'waiting on the PM: 3 of 3'],
+    ['wait at a merge gate', 'Merge gate: after the cut tag.', 'waiting on the PM: 3 of 3'],
+    ['write production', PRODUCTION, 'writes production: 3 of 3'],
+  ])('no more than three rows that %s start in one run', (_k, note, why) => {
+    const p = run(noted(note), { go: five });
+    expect([p.launch, of(p, '05').reasons]).toEqual([['01', '03', '04'], [why]]);
   });
 
-  it('nor two rows the page runs one at a time', () => {
-    const p = run(page([row('01'), row('03')], {}, '### Never at the same time\n\n* PR-01 and PR-03, one at a time.\n\n## Rest\n'), { go: go(['01', '03']) });
-    expect(p.launch).toEqual(['01']);
-    expect(p.verdicts.find((v) => v.row === '03')!.reasons).toEqual(['one at a time with PR-01, which starts first']);
+  it('two database changes never start in the same run', () => {
+    const p = run(noted(MIGRATION), { go: five });
+    expect([p.launch, of(p, '03').reasons]).toEqual([['01'], ['migrations: 1 of 1']]);
   });
 
-  // The sub-limits still hold, and the rows starting in this run count against them.
-  const five = ['01', '03', '04', '05', '06'];
-  it('no more than three rows that will stop for the PM start in one run', () => {
-    const p = run(page(five.map((id) => row(id)), Object.fromEntries(five.map((id) => [id, `Fork: one table or two? ${NOTE}`]))), { go: go(five) });
-    expect(p.launch).toEqual(['01', '03', '04']);
-    expect(p.verdicts.find((v) => v.row === '05')!.reasons).toEqual(['waiting on the PM: 3 of 3']);
+  const working = (...ids: string[]): Facts => ({ launches: ids.map((id) => launched(id, { session: `s${id}` })), sessions: Object.fromEntries(ids.map((id) => [`s${id}`, 'working' as const])) });
+  it.each<[string, string, Facts, string]>([
+    ['three rows that write production run, with no pull request yet', PRODUCTION, working('03', '04', '05'), 'writes production: 3 of 3'],
+    ['three rows that write production are claimed by hand', PRODUCTION, { claims: ['3', '4', '5'].map((n) => claimed({ issue: `CUL-${n}`, branch: `claude/x-${n}` })) }, 'writes production: 3 of 3'],
+    ['a database change runs, with no pull request yet', MIGRATION, working('03'), 'migrations: 1 of 1'],
+    ['a database change is claimed by hand', MIGRATION, { claims: [claimed({ issue: 'CUL-3' })] }, 'migrations: 1 of 1'],
+    ['a database change has an open pull request, its SQL not pushed yet', MIGRATION, { prs: [pr('03', 'open')] }, 'migrations: 1 of 1'],
+  ])('what is under way counts: %s', (_k, note, facts, why) => {
+    expect(of(run(noted(note), { go: five, ...facts }), '01').reasons).toEqual([why]);
   });
 
-  it('nor more than three that write production', () => {
-    const p = run(page(five.map((id) => row(id)), Object.fromEntries(five.map((id) => [id, `Edits \`supabase/functions/f${id}/index.ts\`. ${NOTE}`]))), { go: go(five) });
-    expect(p.launch).toEqual(['01', '03', '04']);
-    expect(p.verdicts.find((v) => v.row === '05')!.reasons).toEqual(['writes production: 3 of 3']);
+  it('a draft pull request waits on nobody, nor does one whose session still works', () => {
+    const waiting = (over: Partial<PrFact>, facts: Facts = {}) => run(three, { prs: [pr('01', 'open', over)], ...facts }).subLimits.waitingOnPm;
+    expect([waiting({ draft: true }), waiting({ draft: false }), waiting({})]).toEqual([0, 1, 1]);
+    const by = (s0: SessionBucket): Facts => ({ launches: [launched('01')], sessions: { s0 } });
+    expect([waiting({}, by('working')), waiting({}, by('review_ready'))]).toEqual([0, 1]);
   });
 
-  it('a draft pull request waits on nobody', () => {
-    const waiting = (draft?: boolean) => run(three, { prs: [{ ...pr('01', 'open'), draft }] }).subLimits.waitingOnPm;
-    expect([waiting(true), waiting(false), waiting()]).toEqual([0, 1, 1]);
+  it("a session's pull request takes a slot for a day after its last push, or its last touch when no push is given", () => {
+    const slots = (over: Partial<PrFact>) => run(three, { prs: [pr('01', 'open', { createdAt: daysAgo(3), lastCommitAt: undefined, ...over })] }).slots;
+    expect([slots({ lastCommitAt: AT_2030 }), slots({ updatedAt: AT_2030 })]).toEqual([5, 5]);
+    expect([slots({ lastCommitAt: daysAgo(2), updatedAt: AT_2030 }), slots({ updatedAt: daysAgo(2) }), slots({})]).toEqual([6, 6, 6]);
+    // One the PM wrote by hand is nobody's session.
+    expect(slots({ lastCommitAt: AT_2030, headRef: 'fix/the-reader' })).toBe(6);
   });
 
   it('the rows the go covers take the slots before a row that needs a word', () => {
@@ -433,35 +553,35 @@ describe('the rows the go starts', () => {
     expect([p.launch, p.proposal, p.overCap]).toEqual([['03', '04'], [], ['01']]);
   });
 
+  it('a row with no number is nobody\'s to start, and says what stands in its place', () => {
+    const p = run(page([row('01'), '| PM | CUL-3 | Rule on the words | — | A |'], {}, '', '01'), { go: go(['01']) });
+    expect([p.launch, p.verdicts.map((v) => [v.row, v.reasons])]).toEqual([['01'], [['01', []], ['', ['no PR number (PM)']]]]);
+  });
+
   it('a row that names no issue never starts', () => {
-    const p = run(page([row('01'), row('03', '—', '—')]), { go: go(['01', '03']) });
+    const p = run(page([row('01'), row('03', '—', '—')]), { go: both });
     expect(p.launch).toEqual(['01']);
     expect(p.goHeld).toEqual([{ row: '03', by: 'dispatch', why: 'it names no issue' }]);
   });
 
-  it('two database changes never start in the same run', () => {
-    const p = run(page([row('01'), row('03')], { '01': `Migration \`supabase/migrations/200_a.sql\`. ${NOTE}`, '03': `Migration \`supabase/migrations/201_b.sql\`. ${NOTE}` }), { go: go(['01', '03']) });
-    expect(p.launch).toEqual(['01']);
-    expect(p.verdicts.find((v) => v.row === '03')!.reasons).toEqual(['migrations: 1 of 1']);
-  });
-
   // The page holds a second note for the row, in a shape no mark opens: its gate would be lost.
   it('a row with a note line nobody read waits for dispatch', () => {
-    const p = run(page([row('01'), row('03')], {}, 'PR-03: Merge gate: after the cut tag.\n'), { go: go(['01', '03']) });
+    const p = run(page([row('01'), row('03')], {}, 'PR-03: Merge gate: after the cut tag.\n'), { go: both });
     expect(p.launch).toEqual(['01']);
     expect(p.goHeld).toEqual([{ row: '03', by: 'dispatch', why: 'its build note was not read: the page names the row at "PR-03: Merge gate: after the cut tag.", which is no note marker (write `**PR-03:**` or `**PR-03 · title.**`)' }]);
   });
 
   it('a Done means range puts every row in it on the path', () => {
-    const p = run(page([row('01'), row('03'), row('04'), row('05')], {}, '', "01 to 04, then the PM's device pass"), { go: go(['01', '03', '04', '05']) });
+    const p = run(page([row('01'), row('03'), row('04'), row('05')], {}, '', '01 to 04'), { go: go(['01', '03', '04', '05']) });
     expect(p.launch).toEqual(['01', '03', '04']);
     expect(p.goHeld).toEqual([{ row: '05', by: 'you', why: 'it is off the Done means path' }]);
   });
 
+  // ---- what a row waits for: its After cell, and its issue ----
   // A bare number is the row it names, and what the script cannot see end holds, in words.
-  const landed: Partial<PlanInput> = { prs: [pr('01', 'merged')] };
-  const answered: Partial<PlanInput> = { issues: issues(issue('CUL-7', { state: 'Done' })) };
-  it.each<[string, string, Partial<PlanInput>, string[]]>([
+  const landed: Facts = { prs: [pr('01', 'merged')] };
+  const answered: Facts = { issues: issues(issue('CUL-7', { state: 'Done' })) };
+  it.each<[string, string, Facts, string[]]>([
     ['01', 'not merged', {}, ['after PR-01, not merged']],
     ['01', 'merged', landed, []],
     ['PR-01 to PR-03', 'its first row merged', landed, ['could not read After item "PR-01 to PR-03"']],
@@ -475,10 +595,26 @@ describe('the rows the go starts', () => {
     ['Q-3 ruled (CUL-7) ✓', 'its answer on the page', {}, []],
     ['CUL-7 Q3', 'its issue open', {}, ['a PM action: "CUL-7 Q3"']],
     ['CUL-7 Q3', 'its issue Done', answered, []],
+    ['before GA: the legal read', 'nobody to see it end', {}, ['a GA gate in After: "before GA: the legal read" (move it to the build note)']],
   ])('After "%s", %s', (after, _k, facts, reasons) => {
     const p = run(page([row('01'), row('04', after)]), { go: go(['01', '04']), ...facts });
     expect(of(p, '04').reasons).toEqual(reasons);
     expect(p.launch.includes('04')).toBe(!reasons.length);
+  });
+
+  it('After one number of a joined row waits for the joined row', () => {
+    const p = (facts: Facts = {}) => run(page([row('03 + 04'), row('05', 'PR-04')]), { go: go(['03 + 04', '05']), ...facts });
+    expect(of(p(), '05').reasons).toEqual(['after PR-04, not merged']);
+    expect(p({ prs: [pr('03', 'merged', { title: 'Tiny PR-03 + 04: x' })] }).launch).toEqual(['05']);
+  });
+
+  it.each<[string, Partial<IssueFact>, string[]]>([
+    ['is blocked by open work', { blockedBy: [{ id: 'CUL-7', open: true }] }, ['its issue waits: CUL-3 is blocked by CUL-7']],
+    ['was blocked by work that has closed', { blockedBy: [{ id: 'CUL-7', open: false }] }, []],
+    ['is held by a comment dispatch read', { waits: 'hold until the round is ruled' }, ['its issue says it waits: "hold until the round is ruled"']],
+  ])('a row whose issue %s', (_k, over, reasons) => {
+    const p = run(three, { go: both, issues: issues(issue('CUL-3', over)) });
+    expect([of(p, '03').reasons, p.launch]).toEqual([reasons, reasons.length ? ['01'] : ['01', '03']]);
   });
 
   it('two questions on one issue are two asks, and work that is not done asks the PM nothing', () => {
@@ -489,25 +625,55 @@ describe('the rows the go starts', () => {
     ]);
   });
 
+  it('the answer that frees a row by itself is asked for first, and a gate is not asked for', () => {
+    const p = run(page([row('01', 'Q-1 ruled (CUL-7), CUL-8 merged'), row('02', 'Q-1 ruled (CUL-7), CUL-8 merged'), row('03', 'Q-2 ruled (CUL-7)'), row('04', 'before GA: the legal read')]));
+    expect(p.pmHolds.map((h) => [h.key, h.rowsHeld])).toEqual([['CUL-7 Q-2', ['03']], ['CUL-7 Q-1', ['01', '02']]]);
+    expect(p.gateHolds).toEqual([{ key: 'before GA: the legal read', text: 'before GA: the legal read', rowsHeld: ['04'] }]);
+  });
+
+  it('a merge gate, and an issue another row shares, are said beside the row', () => {
+    const p = run(page([row('01'), row('03', '—', 'CUL-1')], { '01': `Merge gate: after the cut tag. ${NOTE}` }));
+    expect([of(p, '01').flags, of(p, '03').flags]).toEqual([['needs a sub-issue', 'merge gate: after the cut tag', 'its note says merge'], ['needs a sub-issue']]);
+  });
+
   // ---- what the page keeps apart ----
-  const apart = (rule: string, notes: Record<string, string> = {}) => page(['01', '02', '03', '04'].map((id) => row(id)), notes, `**Never at the same time:** ${rule}\n`);
+  const apart = (rule: string, notes: Record<string, string> = {}, first = row('01')) => page([first, ...['02', '03', '04'].map((id) => row(id))], notes, `**Never at the same time:** ${rule}\n`);
   const four = go(['01', '02', '03', '04']);
 
-  it('a rule on the bold line holds a row beside one that runs, and beside one that starts', () => {
-    const rule = apart('01 and 03, one at a time (both edit the reader).');
-    const together = run(rule, { go: four });
-    expect([together.launch, of(together, '03').reasons]).toEqual([['01', '02', '04'], ['one at a time with PR-01, which starts first']]);
-    const beside = run(rule, { go: four, launches: [launched('01')], sessions: { s0: 'working' } });
-    expect([beside.launch, of(beside, '03').reasons]).toEqual([['02', '04'], ['one at a time with PR-01, which is in flight']]);
+  it('a rule holds a row beside one that starts in the same run', () => {
+    const p = run(apart('01 and 03, one at a time (both edit the reader).'), { go: four });
+    expect([p.launch, of(p, '03').reasons]).toEqual([['01', '02', '04'], ['one at a time with PR-01, which starts first']]);
+  });
+
+  it.each<[string, Facts, Project?]>([
+    ['its session works', { launches: [launched('01')], sessions: { s0: 'working' } }],
+    ['its pull request is open', { prs: [pr('01', 'open')] }],
+    ['its pull request waits at its merge gate', { prs: [pr('01', 'open')], launches: [launched('01')], sessions: { s0: 'gone' } }, apart('01 and 03, one at a time.', { '01': `Merge gate: after the cut tag. ${NOTE}` })],
+    ['its second issue is claimed', { claims: [claimed({ issue: 'CUL-9' })] }, apart('01 and 03, one at a time.', {}, row('01', '—', 'CUL-1, CUL-9'))],
+  ])('and beside one in work: %s', (_k, facts, project = apart('01 and 03, one at a time.')) => {
+    const p = run(project, { go: four, ...facts });
+    expect([p.launch, of(p, '03').reasons]).toEqual([['02', '04'], ['one at a time with PR-01, which is in flight']]);
+  });
+
+  it('a rule that names one number of a joined row keeps the joined row apart', () => {
+    const joined = page([row('01'), row('03 + 04')], {}, '**Never at the same time:** PR-01 and PR-04, one at a time.\n');
+    const ids = go(['01', '03 + 04']);
+    expect(of(run(joined, { go: ids }), '03 + 04').reasons).toEqual(['one at a time with PR-01, which starts first']);
+    expect(of(run(joined, { go: ids, launches: [launched('03')], sessions: { s0: 'working' } }), '01').reasons).toEqual(['one at a time with PR-04, which is in flight']);
+  });
+
+  it('a row in a strict order waits for every row before it, not only the last', () => {
+    const p = run(apart('PR-01 → PR-02 → PR-03, strictly in order.'), { go: four, prs: [pr('02', 'merged')] });
+    expect([p.launch, of(p, '03').reasons]).toEqual([['01', '04'], ['after PR-01 in "PR-01 → PR-02 → PR-03, strictly in order" (strictly in order)']]);
   });
 
   // Another page's row, however it is known to be under way.
   const lantern = (note = NOTE) => ({ ...page([row('08', '—', 'CUL-70')], { '08': note }), name: 'Lantern: another page' });
   const lanternRuns = (over: Partial<Launch> = {}) => launched('08', { project: 'Lantern', issue: 'CUL-70', branch: 'claude/lantern-pr08-10052030', ...over });
   const days = { createdAt: '2026-09-30T20:00:00Z', lastCommitAt: '2026-10-01T20:00:00Z' };
-  it.each<[string, Partial<PlanInput>]>([
+  it.each<[string, Facts]>([
     ['a session at work', { launches: [lanternRuns()], sessions: { s0: 'working' } }],
-    ['a live claim on a branch whose open PR does not name it', { claims: [{ issue: 'CUL-70', branch: 'claude/x-1', at: AT_2030 }], prs: [pr('09', 'open', { title: 'Something else', headRef: 'claude/x-1' })] }],
+    ['a live claim on a branch whose open PR does not name it', { claims: [claimed({ issue: 'CUL-70' })], prs: [pr('09', 'open', { title: 'Something else', headRef: 'claude/x-1' })] }],
     ['an open PR, days old, that names it', { prs: [pr('09', 'open', { title: 'The lamp row (CUL-70)', headRef: 'claude/x-1', ...days })] }],
     ['an open PR, days old, of its row', { others: [lantern()], prs: [pr('08', 'open', { title: 'Lantern PR-08: x', headRef: 'claude/lantern-pr08-1', ...days })] }],
   ])('a rule that names another page\'s issue holds while it has %s', (_k, facts) => {
@@ -518,7 +684,7 @@ describe('the rows the go starts', () => {
   });
 
   const TWO = "No more than two of this project's rows run at once.";
-  it.each<[string, string, Partial<PlanInput>, string[], string[], string]>([
+  it.each<[string, string, Facts, string[], string[], string]>([
     ['the rows that start in one run count', TWO, {}, ['01', '02'], ['03', '04'], 'PR-01, PR-02'],
     ['so does an open pull request', TWO, { prs: [pr('03', 'open')] }, ['01'], ['02', '04'], 'PR-03, PR-01'],
     ['and two of those leave no room', TWO, { prs: [pr('03', 'open'), pr('04', 'open')] }, [], ['01', '02'], 'PR-03, PR-04'],
@@ -533,38 +699,46 @@ describe('the rows the go starts', () => {
     // An unfinished note alone leaves a row ready for a typed pick; the page's rule does not.
     const full = run(apart(TWO, { '01': 'Builds x.' }), { go: four, prs: [pr('03', 'open'), pr('04', 'open')] });
     expect([full.goHeld, of(full, '01').ready]).toEqual([[], false]);
-    const claimed = run(apart(TWO), { go: four, claims: [{ issue: 'CUL-1', branch: 'claude/x-1', at: AT_2030 }], prs: [pr('03', 'open')] });
-    expect([claimed.launch, of(claimed, '01').reasons]).toEqual([[], [`a live claim on CUL-1 (claude/x-1, ${AT_2030})`]]);
-  });
-
-  it('a rule nobody could read is said beside its row', () => {
-    const p = run(apart('PR-03 and Lantern PR-08, one at a time (**see** [the page](https://x.y/a-b)).'), { go: four });
-    expect([of(p, '01').flags, of(p, '03').flags]).toEqual([[], ['an order rule nobody could read: "PR-03 and Lantern PR-08, one at a time (see the page)"']]);
+    const taken = run(apart(TWO), { go: four, claims: [claimed()], prs: [pr('03', 'open')] });
+    expect([taken.launch, of(taken, '01').reasons]).toEqual([[], [`a live claim on CUL-1 (claude/x-1, ${AT_2030})`]]);
   });
 
   // ---- a fact nobody read (CUL-3367): never "nothing there" ----
-  // What the shell does with the plan: go.ts weighs its unread facts, and any one holds every start.
-  const weigh = (facts: Partial<PlanInput>) => {
-    const plan = run(three, { go: all, ...facts });
-    const { launches = [], sessions = {}, prs = [], wakes = [] } = facts;
-    const { stop, read } = pausesOf({
-      now: AT_2110, go: all, plan, launches, sessions, prs, wakes, updates: [],
+  // What the command makes of a plan: go.ts weighs its unread facts, and any one holds every start.
+  const startsIn = (project: Project, facts: Facts) => {
+    const plan = run(project, { go: four, ...facts });
+    const { launches = [], sessions = {}, prs = [] } = facts;
+    const state = { go: four, since: four.at, pausedAt: undefined, holds: [], picks: new Map<string, string>() };
+    const pauses = pausesOf({
+      now: AT_2110, state, plan, launches, sessions, prs, wakes: 'wakes' in facts ? facts.wakes : [],
       mainRuns: [{ status: 'completed', conclusion: 'success', created_at: AT_2030 }], needsAction: Object.fromEntries(launches.map((l) => [l.session, null])),
     });
-    return { read, starts: stop.length || read.length ? [] : plan.launch };
+    return { read: pauses.read, starts: startsNow({ launch: plan.launch, state, pauses, now: AT_2110 }).now };
   };
   const doing = (who: string) => `what these sessions are doing: ${who} (get_session each, into \`sessions\`; "gone" when there is none)`;
   const filesOf = (which: string) => `the changed files of ${which} (into each open PR's \`files\`), which other rows must stay out of`;
+  const REWRITE = '(dispatch rewrites it in its closed form, with the same meaning)';
+  const upTo04 = (done: string) => page([row('01'), row('03'), row('04')], {}, '', done);
 
-  it.each<[string, Partial<PlanInput>, string, Partial<PlanInput>, string[]]>([
+  // The unread fact and its line; then the fact given (the page put right), and what starts.
+  it.each<[string, Facts, string, Facts, string[], Project?, Project?]>([
     ['what a session is doing', { launches: [launched('01')] }, doing('s0 (Tiny PR-01)'), { sessions: { s0: 'working' } }, ['03']],
     ['a session filed by its issue', { launches: [launched('CUL-1', { issue: 'CUL-1' })] }, doing('s0 (Tiny CUL-1)'), { sessions: { s0: 'working' } }, ['03']],
     ["another project's sessions", { launches: [lanternRuns(), lanternRuns({ row: 'CUL-71', issue: 'CUL-71', session: 's1', branch: 'claude/y-1' })] }, doing('s0 (Lantern PR-08), s1 (Lantern CUL-71)'), { sessions: { s0: 'gone', s1: 'gone' } }, ['01', '03']],
+    ['a session whose claim is two days old', { claims: [claimed({ at: daysAgo(2), session: 's9' })] }, doing('s9 (its claim on CUL-1)'), { sessions: { s9: 'gone' } }, ['01', '03']],
+    ['one whose claim is on a part of the issue', { claims: [claimed({ issue: 'CUL-90', at: daysAgo(2), session: 's9' })], issues: issues(issue('CUL-90', { parentId: 'CUL-1' })) }, doing('s9 (its claim on CUL-90)'), { sessions: { s9: 'working' } }, ['03']],
+    ["one whose claim is on another page's issue an order rule names", { claims: [claimed({ issue: 'CUL-70', at: daysAgo(2), session: 's9' })] }, doing('s9 (its claim on CUL-70)'), { sessions: { s9: 'working' } }, ['01', '02', '04'], apart('PR-03 and CUL-70, one at a time.')],
+    ['a session under a number the page does not have', { launches: [launched('07')], sessions: { s0: 'working' } }, 'which row these sessions build, since the page has no such number: s0 (PR-07) (its row or its issue now, in `launches`)', { launches: [launched('01')] }, ['03']],
+    ['whether a session that ended had asked something', { launches: [launched('01', { at: '2026-10-05T19:00:00Z' })], sessions: { s0: 'completed' }, wakes: undefined }, 'whether these sessions stopped with a question before they ended: s0 (PR-01) (the `wakes` fact, an empty list if none sent one)', { wakes: [] }, ['01', '03']],
+    ['whether one that failed had', { launches: [launched('01', { at: '2026-10-05T19:00:00Z' })], sessions: { s0: 'failed' }, wakes: undefined }, 'whether these sessions stopped with a question before they ended: s0 (PR-01) (the `wakes` fact, an empty list if none sent one)', { wakes: [] }, ['01', '03']],
     ["an open pull request's files", { prs: [pr('01', 'open', { files: undefined })] }, filesOf('#501'), { prs: [pr('01', 'open')] }, ['03']],
     ["another project's files", { prs: [pr('08', 'open', { title: 'Lantern PR-08: x', headRef: 'claude/lantern-pr08-1', files: undefined }), pr('01', 'open', { files: undefined })] }, filesOf('#508, #501'), { prs: [] }, ['01', '03']],
-  ])('%s, not read: it says so and starts nothing', (_k, facts, line, read, then) => {
-    expect(weigh(facts)).toEqual({ read: [line], starts: [] });
-    expect(weigh({ ...facts, ...read })).toEqual({ read: [], starts: then });
+    ['the page of another project at work here', { launches: [lanternRuns()], sessions: { s0: 'working' } }, 'the page of each project with work in flight here: Lantern PR-08 (add it to `others`)', { others: [lantern()] }, ['01', '03']],
+    ['an order rule written its own way', {}, `an order rule on the page: "PR-03 and Lantern PR-08, one at a time (see the page)" ${REWRITE}`, {}, ['01', '02', '03', '04'], apart('PR-03 and Lantern PR-08, one at a time (**see** [the page](https://x.y/a-b)).'), apart('PR-03 and CUL-70, one at a time.')],
+    ['a Done means line with words in it', {}, `the page's Done means (rows): line, at "then the PM's device pass" ${REWRITE}`, {}, ['01', '03'], upTo04("01 to 03, then the PM's device pass"), upTo04('01 to 03')],
+  ])('%s, not read: it says so and starts nothing', (_k, facts, line, read, then, project = three, righted = project) => {
+    expect(startsIn(project, facts)).toEqual({ read: [line], starts: [] });
+    expect(startsIn(righted, { ...facts, ...read })).toEqual({ read: [], starts: then });
   });
 
   it('the row of an unread session says which, and is offered to nobody', () => {
@@ -573,13 +747,21 @@ describe('the rows the go starts', () => {
     expect([p.goHeld, p.proposal, of(p, '01').before]).toEqual([[], [], undefined]);
   });
 
-  it('nobody is sent to read what holds nothing: a session whose PR answers for it, a PR a fortnight old', () => {
-    expect(run(three, { prs: [pr('01', 'merged'), pr('03', 'open')], launches: [launched('01'), launched('03', { session: 's1' })] }).unread).toEqual([]);
-    expect(run(three, { prs: [pr('01', 'open', { files: undefined, createdAt: '2026-09-01T20:00:00Z', lastCommitAt: '2026-09-02T20:00:00Z' })] }).unread).toEqual([]);
+  it('nobody is sent to read what holds nothing', () => {
+    const unread = (project: Project, facts: Facts) => run(project, facts).unread;
+    // A session whose pull request answers for it, and a pull request a fortnight old.
+    expect(unread(three, { prs: [pr('01', 'merged'), pr('03', 'open')], launches: [launched('01'), launched('03', { session: 's1' })] })).toEqual([]);
+    expect(unread(three, { prs: [pr('01', 'open', { files: undefined, createdAt: daysAgo(34), lastCommitAt: daysAgo(33) })] })).toEqual([]);
+    // A session under a number the page has dropped, for an issue it still has.
+    expect(unread(three, { launches: [launched('07', { issue: 'CUL-3' })], sessions: { s0: 'working' } })).toEqual([]);
+    // Another page's old claim; and, with no row left to start, the page's own words and who asked.
+    expect(unread(three, { claims: [claimed({ issue: 'CUL-70', at: daysAgo(2), session: 's9' })] })).toEqual([]);
+    const done = { prs: ['01', '02', '03', '04'].map((id) => pr(id, 'merged')), launches: [launched('01')], sessions: { s0: 'completed' as const }, wakes: undefined };
+    expect(unread(apart('Only what is safe.'), done)).toEqual([]);
   });
 
-  it('a PR that waits for its gate keeps its slot until its session is known to be idle', () => {
-    const gated = page([row('01'), row('03')], { '01': `${NOTE} Merge gate: after the cut tag.` });
+  it('a PR that waits for its gate keeps its slot until its session is known to be idle, and its files for good', () => {
+    const gated = page([row('01'), row('03')], { '01': `${SHARED} Merge gate: after the cut tag.`, '03': SHARED });
     const at = (sessions: PlanInput['sessions']) => {
       const p = run(gated, { prs: [pr('01', 'open')], launches: [launched('01')], sessions });
       return [p.parked.map((x) => x.label), p.arithmetic, p.unread];
@@ -587,21 +769,77 @@ describe('the rows the go starts', () => {
     expect(at({})).toEqual([[], '6 − PR-01 (#501) = 5', [doing('s0 (Tiny PR-01)')]]);
     expect(at({ s0: 'working' })).toEqual([[], '6 − PR-01 (#501) = 5', []]);
     for (const s0 of ['completed', 'review_ready', 'gone'] as const) expect(at({ s0 })).toEqual([['PR-01 (#501, parked)'], '6 − nothing in flight = 6', []]);
+    const old = run(gated, { go: both, prs: [pr('01', 'open', { files: ['scripts/shared.ts'], createdAt: daysAgo(21), lastCommitAt: daysAgo(20) })] });
+    expect([old.launch, of(old, '01').reasons, of(old, '03').reasons]).toEqual([[], ['an open PR: #501 (parked)'], ['hotspot scripts/shared.ts is held by #501 (PR-01, parked)']]);
   });
 
-  it('a row that names a shared file waits while another project runs a row whose page was not read', () => {
-    const shared = page([row('01'), row('03')], { '03': SHARED });
-    const at = (over: Partial<PlanInput> = {}) => run(shared, { go: go(['01', '03']), launches: [lanternRuns()], sessions: { s0: 'working' }, ...over });
-    expect([at().launch, at().goHeld]).toEqual([['01'], [{ row: '03', by: 'dispatch', why: "its files may be held by Lantern PR-08, and that project's page was not read (add it to `others`)" }]]);
-    // Read, the page says whether the files meet; a session that has gone holds none.
-    expect(of(at({ others: [lantern(SHARED)] }), '03').reasons).toEqual(['hotspot scripts/shared.ts is held by Lantern PR-08']);
-    expect(at({ others: [lantern(`${NOTE} Hotspot: \`scripts/other.ts\`.`)] }).launch).toEqual(['01', '03']);
-    expect(at({ sessions: { s0: 'gone' } }).launch).toEqual(['01', '03']);
+  it('a row that names a shared file waits while another page\'s row on it runs', () => {
+    const at = (note: string, s0: 'working' | 'gone' = 'working') => run(page([row('01'), row('03')], { '03': SHARED }), { go: both, launches: [lanternRuns()], sessions: { s0 }, others: [lantern(note)] });
+    expect(of(at(SHARED), '03').reasons).toEqual(['hotspot scripts/shared.ts is held by Lantern PR-08']);
+    expect(at(`${NOTE} Hotspot: \`scripts/other.ts\`.`).launch).toEqual(['01', '03']);
+    expect(at(SHARED, 'gone').launch).toEqual(['01', '03']);
+  });
+
+  // ---- whose pull request it is: 02 waits for 01, so it starts only on 01's own merge ----
+  const short = page([row('01'), row('02', 'PR-01'), row('03')], {}, 'Alias: TP\n');
+  it.each<[string, string, boolean, Facts?, string?]>([
+    ['Tiny PR-01: the reader', 'feat/x', true],
+    ['tiny PR-01: the reader', 'feat/x', true],
+    // On a page that gives TP as its short name, either name will do.
+    ['TP PR-01: the reader', 'feat/x', true, { project: short }],
+    ['Tiny: a test page PR-01: the reader', 'feat/x', true, { project: short }],
+    ['The reader', 'claude/tiny-pr01-10052000', true],
+    ['The reader', 'claude/tiny-a-test-page-pr01-1', true],
+    ['The reader (CUL-1)', 'claude/x-1', true],
+    ['The reader, first half (CUL-90)', 'claude/x-1', true, { issues: issues(issue('CUL-90', { parentId: 'CUL-1' })) }],
+    // Nothing in the pull request says it, and the page does: by its number, then by its title.
+    ['A new lamp', 'claude/x-1', true, {}, '01 ✓ #700'],
+    ['The reader', 'claude/x-1', true, {}, '01 ✓ The reader'],
+    // Another project's row, a mention, and a merge that took this one back.
+    ['Tiny.1 PR-01: the reader', 'claude/tiny-1-pr01-1', false],
+    ['Tiny Two PR-01: the reader', 'claude/y-1', false, { others: [{ ...page([row('01', '—', 'CUL-60')]), name: 'Tiny Two: another page' }] }],
+    ['Tidy up after PR-01', 'claude/x-1', false],
+    ['Revert "The reader (CUL-1)"', 'revert-600-claude/x-1', false],
+  ])('a merged "%s" on %s is row 01\'s: %s', (title, headRef, its, facts = {}, cell = '01') => {
+    const p = run(page([row(cell, '—', 'CUL-1'), row('02', 'PR-01'), row('03')]), { go: all, prs: [pr('01', 'merged', { number: 700, title, headRef })], ...facts });
+    expect(of(p, '01').state.kind).toBe(its ? 'merged' : 'none');
+    expect(p.launch).toEqual(its ? ['02', '03'] : ['01', '03']);
+  });
+
+  it('an open pull request for an issue two rows share does not put the merged one back in work', () => {
+    const p = run(page([row('01'), row('02', 'PR-01'), row('03', '—', 'CUL-1')]), { go: all, prs: [pr('01', 'merged'), pr('08', 'open', { title: 'The second half (CUL-1)', headRef: 'claude/x-1' })] });
+    expect([of(p, '01').state.kind, of(p, '02').reasons]).toEqual(['merged', []]);
+  });
+
+  it.each([
+    ['01 ✓', 'PR cell has ✓ with no evidence: "01 ✓"'],
+    ['01 ✓ #1234', 'unmatched: the page says shipped (#1234) and no merged PR has that number'],
+    ['01 ✓ The reader', 'unmatched: the page says shipped ("The reader") and no merged PR has that title'],
+  ])('a row the page marks "%s", with no such merge in the facts, is not built again', (cell, why) => {
+    const at = (facts: Facts = {}) => run(page([row(cell, '—', 'CUL-1'), row('03')]), { go: both, ...facts });
+    expect([at().launch, of(at(), '01').reasons]).toEqual([['03'], [why]]);
+    // An older pull request of the row, closed, is no evidence either.
+    expect(at({ prs: [pr('01', 'closed', { createdAt: daysAgo(9), lastCommitAt: daysAgo(9) })] }).launch).toEqual(['03']);
+  });
+
+  it.each([
+    ['its title gives both numbers', 'Tiny PR-01 + PR-03: both readers', 'claude/tiny-pr01-1'],
+    ['its title names both issues', 'Both readers (CUL-1, CUL-3)', 'claude/x-1'],
+  ])('an open pull request for two rows holds both: %s', (_k, title, headRef) => {
+    const p = run(three, { go: all, prs: [pr('01', 'open', { title, headRef })] });
+    expect([p.launch, of(p, '01').reasons, of(p, '03').reasons]).toEqual([[], ['an open PR: #501'], ['an open PR: #501']]);
+  });
+  // Its title may finish one row and only mention the other. The merge closed both issues all the same.
+  it("a merged one that names two rows' issues settles neither, and dispatch is told", () => {
+    const done = issues(issue('CUL-1', { state: 'Done' }), issue('CUL-3', { state: 'Done' }));
+    const p = run(three, { go: all, issues: done, prs: [pr('01', 'merged', { title: 'Both readers (CUL-1, CUL-3)', headRef: 'claude/x-1' })] });
+    expect([p.launch, of(p, '02').reasons]).toEqual([[], ['after PR-01, not merged']]);
+    expect(p.goHeld).toEqual(['1', '3'].map((n) => ({ row: `0${n}`, by: 'dispatch', why: `CUL-${n} is Done and no PR of this row has merged` })));
   });
 
   // ---- a merge undone on main ----
   describe('a merge that was rolled back', () => {
-    const undone = (over: Partial<PlanInput> = {}) => run(three, { go: all, prs: [pr('01', 'merged')], rollbacks: [{ pr: 501, why: 'it broke the build' }], ...over });
+    const undone = (over: Facts = {}) => run(three, { go: all, prs: [pr('01', 'merged')], rollbacks: [{ pr: 501, why: 'it broke the build' }], ...over });
     it("is no merge: what waits on it waits, and its row is the PM's to start again", () => {
       const p = undone();
       expect(p.launch).toEqual(['03']);
@@ -616,14 +854,79 @@ describe('the rows the go starts', () => {
       expect([again('merged').launch, of(again('merged'), '01').flags, again('merged').goHeld]).toEqual([['02', '03'], [], []]);
       expect([again('open').launch, of(again('open'), '01').reasons, of(again('open'), '01').flags]).toEqual([['03'], ['an open PR: #600'], []]);
     });
-    it('leaves every other merge standing', () => {
+    it('is in work, and in a slot, while its session is back at it', () => {
+      const p = undone({ launches: [launched('01')], sessions: { s0: 'working' } });
+      expect([p.launch, of(p, '01').reasons, p.slots]).toEqual([['03'], [`running since ${AT_2030}`], 5]);
+    });
+    it('leaves every other merge standing, but no older one of the same row', () => {
       expect(undone({ rollbacks: [{ pr: 999 }] }).launch).toEqual(['02', '03']);
+      const p = undone({ prs: [pr('01', 'merged', { number: 400, createdAt: daysAgo(2), mergedAt: daysAgo(1) }), pr('01', 'merged', { mergedAt: AT_2030 })] });
+      expect([p.launch, of(p, '02').reasons]).toEqual([['03'], ['after PR-01, not merged']]);
+    });
+    it('holds a row that waits on its issue too, though Linear still says Done', () => {
+      const at = (rollbacks: PlanInput['rollbacks']) => run(page([row('01'), row('04', 'CUL-1 merged')]), { go: go(['01', '04']), prs: [pr('01', 'merged')], rollbacks, issues: issues(issue('CUL-1', { state: 'Done' })) });
+      expect(at([]).launch).toEqual(['04']);
+      expect([at([{ pr: 501 }]).launch, of(at([{ pr: 501 }]), '04').reasons]).toEqual([[], ['after CUL-1, and #501, which closed it, was undone on main']]);
+    });
+    it('holds it for a pull request no row claims, by the issue in its title', () => {
+      const at = (rollbacks: PlanInput['rollbacks']) => run(page([row('01'), row('04', 'CUL-7 merged')]), { go: go(['01', '04']), prs: [pr('08', 'merged', { title: 'The lamp (CUL-7)', headRef: 'claude/x-1' })], rollbacks, ...answered }).launch;
+      expect([at([]), at([{ pr: 508 }])]).toEqual([['01', '04'], ['01']]);
+    });
+    // GitHub's Revert button writes no line in the ledger, and quotes the title it takes back.
+    it.each(['Tiny PR-01: the reader', 'The reader (CUL-1)'])('is one GitHub\'s own Revert took back too: "%s"', (title) => {
+      const waiting = page([row('01'), row('02', 'PR-01'), row('03'), row('04', 'CUL-1 merged')]);
+      const at = (...prs: PrFact[]) => run(waiting, { go: go(['01', '02', '03', '04']), prs, issues: issues(issue('CUL-1', { state: 'Done' })) });
+      const first = pr('01', 'merged', { title, headRef: 'claude/x-1', mergedAt: '2026-10-05T20:20:00Z' });
+      const back = pr('01', 'merged', { number: 600, title: `Revert "${title}"`, headRef: 'revert-501-claude/x-1', createdAt: AT_2030, mergedAt: AT_2030 });
+      const p = at(first, back);
+      expect([p.launch, of(p, '01').flags]).toEqual([['03'], ['#501 was rolled back (reverted by #600)']]);
+      expect([of(p, '02').reasons, of(p, '04').reasons]).toEqual([['after PR-01, not merged'], ['after CUL-1, and #501, which closed it, was undone on main']]);
+      // One that was reverted in its turn took nothing back, and the same title landed again is a new merge.
+      const forth = pr('01', 'merged', { number: 601, title: `Revert "Revert "${title}""`, headRef: 'revert-600-revert-501-claude/x-1', createdAt: AT_2110, mergedAt: AT_2110 });
+      expect(at(first, back, forth).launch).toEqual(['02', '03', '04']);
+      expect(at(first, back, { ...first, number: 700, createdAt: AT_2110, mergedAt: AT_2110 }).launch).toEqual(expect.arrayContaining(['02', '03']));
+    });
+    it('is in work again while a Revert that names its issue is open', () => {
+      const p = run(three, { go: all, prs: [pr('01', 'merged'), pr('01', 'open', { number: 600, title: 'Revert "The reader (CUL-1)"', headRef: 'revert-501-claude/x-1', createdAt: AT_2030 })] });
+      expect([p.launch, of(p, '01').reasons]).toEqual([['03'], ['an open PR: #600']]);
     });
   });
 
+  // ---- who has claimed a row ----
+  it.each<[string, Partial<ClaimFact>, Facts, boolean]>([
+    ['made this evening', {}, {}, true],
+    ['released', { released: true }, {}, false],
+    ['two days old, on a session that works', { at: daysAgo(2), session: 's9' }, { sessions: { s9: 'working' } }, true],
+    ['two days old, on a session that waits for the PM', { at: daysAgo(2), session: 's9' }, { sessions: { s9: 'review_ready' } }, true],
+    ['two days old, on a session that is gone', { at: daysAgo(2), session: 's9' }, { sessions: { s9: 'gone' } }, false],
+    ['two days old, on a session nobody knows of', { at: daysAgo(2) }, {}, false],
+    ['two days old, on a branch whose open pull request names no row', { at: daysAgo(2) }, { prs: [pr('08', 'open', { title: 'Something else', headRef: 'claude/x-1' })] }, true],
+    ['on a part of its issue', { issue: 'CUL-90' }, { issues: issues(issue('CUL-90', { parentId: 'CUL-1' })) }, true],
+    ["on a part of its issue that is another row's", { issue: 'CUL-90' }, { issues: issues(issue('CUL-90', { parentId: 'CUL-1' })), launches: [launched('03', { issue: 'CUL-90' })], sessions: { s0: 'failed' } }, false],
+  ])('a claim %s', (_k, over, facts, held) => {
+    const c = claimed(over);
+    const p = run(three, { go: all, claims: [c], ...facts });
+    expect(of(p, '01').reasons).toEqual(held ? [`a live claim on CUL-1 (claude/x-1, ${c.at})`] : []);
+    expect(p.launch.includes('01')).toBe(!held);
+  });
+
+  it("a claim on a row's second issue holds it as well", () => {
+    expect(of(run(second, { go: both, claims: [claimed({ issue: 'CUL-4' })] }), '03').reasons).toEqual([`a live claim on CUL-4 (claude/x-1, ${AT_2030})`]);
+  });
+
+  // Rows 01 and 03 are two halves of one issue, and the first has merged from claude/x-1.
+  it.each<[string, string, string[]]>([
+    ['the branch that merged is over', 'claude/x-1', []],
+    ['another branch is the second half, being built', 'claude/y-1', [`a live claim on CUL-1 (claude/y-1, ${AT_2030})`]],
+  ])('a claim on an issue two rows share, from %s', (_k, branch, reasons) => {
+    const halves = page([row('01'), row('03', '—', 'CUL-1')]);
+    const p = run(halves, { go: both, claims: [claimed({ branch })], prs: [pr('01', 'merged', { title: 'Tiny PR-01: the first half (CUL-1)', headRef: 'claude/x-1' })] });
+    expect([of(p, '03').reasons, p.launch]).toEqual([reasons, reasons.length ? [] : ['03']]);
+  });
+
   describe('a row started before', () => {
-    const started = (bucket: 'failed' | 'completed', wakes: PlanInput['wakes'] = [], n = 1): Partial<PlanInput> => ({
-      go: go(['01', '03']),
+    const started = (bucket: SessionBucket, wakes: PlanInput['wakes'] = [], n = 1): Facts => ({
+      go: both,
       launches: Array.from({ length: n }, (_, i) => launched('01', { session: `s${i}`, branch: `claude/tiny-pr01-1005200${i}`, at: `2026-10-05T20:0${i + 1}:00Z` })),
       sessions: Object.fromEntries(Array.from({ length: n }, (_, i) => [`s${i}`, bucket])),
       wakes,
@@ -635,45 +938,73 @@ describe('the rows the go starts', () => {
       expect(twice.goHeld).toEqual([{ row: '01', by: 'you', why: 'its session crashed 2 times under this go' }]);
       expect(twice.proposal).toEqual(['01']);
     });
-    it('is the PM\'s to read when it ended saying nothing, or stopped with a reason', () => {
-      expect(run(three, started('completed')).goHeld[0]).toMatchObject({ row: '01', by: 'you', why: expect.stringMatching(/ended with no PR and no word/) });
-      expect(run(three, started('completed', [{ session: 's0', kind: 'done', at: AT_2110 }])).goHeld[0]).toMatchObject({ row: '01', by: 'you', why: expect.stringMatching(/reported and opened no PR/) });
+    it.each<[string, Facts, string]>([
+      ['ended saying nothing', started('completed'), 'started before, and s0 ended with no PR and no word'],
+      ['stopped with a reason', started('completed', [{ session: 's0', kind: 'done', at: AT_2110 }]), 'started before, and s0 reported and opened no PR'],
+      ['had its pull request closed since the go', { prs: [pr('01', 'closed')] }, 'its PR #501 was closed without merging'],
+      // A free title on a free branch: only the launch line says whose it was.
+      ['crashed, its pull request closed', { launches: [launched('01', { branch: 'claude/x-1' })], sessions: { s0: 'failed' }, prs: [pr('08', 'closed', { title: 'Something else', headRef: 'claude/x-1' })] }, 'started before, and s0 was closed'],
+    ])('is the PM\'s to read when it %s', (_k, facts, why) => {
+      const p = run(three, { go: both, ...facts });
+      expect([p.launch, p.goHeld]).toEqual([['03'], [{ row: '01', by: 'you', why }]]);
+    });
+    it('starts when its pull request was closed before the go, and that one is named', () => {
+      const p = run(three, { go: all, prs: [pr('01', 'closed', { createdAt: daysAgo(3), updatedAt: daysAgo(2) })] });
+      expect([p.launch, of(p, '01').before]).toEqual([['01', '03'], '#501']);
     });
     // A child that posts its plan and ends its turn may read `completed`. The PM's answer goes
     // there, so the row is that session's: never started again, never offered as a new pick.
     it('stays with the session that stopped to ask, however the list reads it', () => {
       for (const bucket of ['blocked', 'review_ready', 'completed', 'failed'] as const) {
-        const p = run(three, started(bucket as 'failed', [{ session: 's0', kind: 'done', at: '2026-10-05T20:02:00Z' }, { session: 's0', kind: 'stopped', at: AT_2110 }]));
-        expect(p.verdicts.find((v) => v.row === '01')!.reasons).toEqual(['waiting for your answer in its session (s0, since 2026-10-05T20:01:00Z)']);
+        const p = run(three, started(bucket, [{ session: 's0', kind: 'done', at: '2026-10-05T20:02:00Z' }, { session: 's0', kind: 'stopped', at: AT_2110 }]));
+        expect(of(p, '01').reasons).toEqual(['waiting for your answer in its session (s0, since 2026-10-05T20:01:00Z)']);
         expect([p.launch, p.goHeld, p.proposal]).toEqual([['03'], [], []]);
         // It holds its slot, and counts as one waiting on the PM.
         expect(p.arithmetic).toBe('6 − PR-01 = 5');
         expect(p.subLimits.waitingOnPm).toBe(1);
         // And the files its note names: the next row that edits them waits.
-        const held = run(sharing, started(bucket as 'failed', [{ session: 's0', kind: 'stopped', at: AT_2110 }]));
+        const held = run(sharing, started(bucket, [{ session: 's0', kind: 'stopped', at: AT_2110 }]));
         expect(held.launch).toEqual([]);
-        expect(held.verdicts.find((v) => v.row === '03')!.reasons).toEqual(['hotspot scripts/shared.ts is held by PR-01']);
+        expect(of(held, '03').reasons).toEqual(['hotspot scripts/shared.ts is held by PR-01']);
       }
-      // Its newest word decides: one that answered since and then ended is not waiting.
-      const since = run(three, started('completed', [{ session: 's0', kind: 'stopped', at: '2026-10-05T20:02:00Z' }, { session: 's0', kind: 'done', at: AT_2110 }]));
-      expect(since.verdicts.find((v) => v.row === '01')!.state.kind).toBe('none');
+      // Its own newest word decides: one that answered since and then ended is not waiting, and
+      // another session's question is not its.
+      const since = run(three, started('completed', [{ session: 's0', kind: 'stopped', at: '2026-10-05T20:02:00Z' }, { session: 's0', kind: 'done', at: '2026-10-05T20:40:00Z' }, { session: 's9', kind: 'stopped', at: AT_2110 }]));
+      expect(of(since, '01').state.kind).toBe('none');
     });
     // `/dispatch CUL-1` files its launch by the issue, and the row looked never started.
-    it('is known by its own issue too, unless two rows share it', () => {
+    it('is known by its own issue too', () => {
       const byIssue = launched('CUL-1', { issue: 'CUL-1' });
       const p = run(three, { go: all, launches: [byIssue], sessions: { s0: 'working' } });
-      expect([p.launch, of(p, '01').reasons]).toEqual([['03'], [`running since ${AT_2030}`]]);
+      expect([p.launch, of(p, '01').reasons, p.arithmetic]).toEqual([['03'], [`running since ${AT_2030}`], '6 − CUL-1 (running) = 5']);
       expect(of(run(sharing, { launches: [byIssue], sessions: { s0: 'working' } }), '03').reasons).toEqual(['hotspot scripts/shared.ts is held by PR-01']);
-      const twice = run(three, { go: all, launches: [byIssue, { ...byIssue, session: 's1', branch: 'claude/x-1', at: '2026-10-05T20:40:00Z' }], sessions: { s0: 'failed', s1: 'failed' }, wakes: [] });
+      const twice = run(three, { go: all, launches: [byIssue, { ...byIssue, session: 's1', branch: 'claude/x-1', at: '2026-10-05T20:40:00Z' }], sessions: { s0: 'failed', s1: 'failed' } });
       expect(twice.goHeld).toEqual([{ row: '01', by: 'you', why: 'its session crashed 2 times under this go' }]);
-      const shared = run(page([row('01'), row('03', '—', 'CUL-1')]), { launches: [byIssue], sessions: { s0: 'failed' } });
-      expect([of(shared, '01').before, of(shared, '03').before]).toEqual([undefined, undefined]);
       // Another row's number beside the issue is that row's launch.
       expect(of(run(three, { launches: [launched('03', { issue: 'CUL-1' })], sessions: { s0: 'failed' } }), '01').before).toBeUndefined();
     });
-    it('is known by either number of a joined row', () => {
-      const p = run(page([row('01'), row('03 + 04')]), { go: go(['01', '03 + 04']), launches: [launched('04', { issue: 'CUL-3' })], sessions: { s0: 'working' } });
-      expect([p.launch, of(p, '03 + 04').reasons]).toEqual([['01'], [`running since ${AT_2030}`]]);
+    it.each<[string, SessionBucket, PlanInput['wakes'], string[]]>([
+      ['works', 'working', [], [`running since ${AT_2030}`]],
+      ['stopped to ask, and ended', 'completed', [{ session: 's0', kind: 'stopped', at: AT_2110 }], [`waiting for your answer in its session (s0, since ${AT_2030})`]],
+      ['is over', 'gone', [], []],
+    ])('when two rows share an issue, both are the session\'s that was filed by it: it %s', (_k, s0, wakes, reasons) => {
+      const p = run(page([row('01'), row('03', '—', 'CUL-1')]), { go: both, launches: [launched('CUL-1', { issue: 'CUL-1' })], sessions: { s0 }, wakes });
+      expect([of(p, '01').reasons, of(p, '03').reasons]).toEqual([reasons, reasons]);
+      expect(p.launch).toEqual(reasons.length ? [] : ['01', '03']);
+    });
+    it('is known by the numbers it was started under', () => {
+      const at = (rows: string[], id: string, over: Partial<Launch> = {}) => {
+        const p = run(page(rows.map((r) => row(r))), { go: go(rows), launches: [launched(id, over)], sessions: { s0: 'working' } });
+        return p.verdicts.filter((v) => v.state.kind === 'running').map((v) => v.row);
+      };
+      expect(at(['01', '03 + 04'], '04')).toEqual(['03 + 04']);
+      expect(at(['01', '03', '04'], '03 + 04', { issue: 'CUL-3' })).toEqual(['03', '04']);
+      expect(at(['01', '03a'], '03A', { issue: '' })).toEqual(['03a']);
+      // The page has split 03 since: the row that kept its issue is the one being built.
+      expect(at(['01', '03a'], '03', { issue: 'CUL-3' })).toEqual(['03a']);
+      // One session on two rows: with the first merged it is at the second, and in one slot still.
+      const half = run(page([row('01'), row('03'), row('04')]), { go: go(['01', '03', '04']), launches: [launched('03 + 04', { issue: 'CUL-3' })], sessions: { s0: 'working' }, prs: [pr('03', 'merged')] });
+      expect([half.launch, half.slots]).toEqual([['01'], 5]);
     });
     it('that ended before the go stands on its list, and the earlier session is named', () => {
       const p = run(three, { go: all, launches: [launched('01', { at: '2026-10-05T19:00:00Z' })], sessions: { s0: 'gone' } });
@@ -681,12 +1012,23 @@ describe('the rows the go starts', () => {
       const unnamed = run(three, { launches: [launched('01', { session: undefined })] });
       expect([of(unnamed, '01').before, unnamed.unread]).toEqual(['a session its update does not name', []]);
     });
-    it('in two sessions that both live is named with both, the newest first', () => {
-      const two = (s0: 'working' | 'review_ready' | 'gone', over: Partial<PlanInput> = {}) =>
+    // A second session was started on the row and ended; the first is still at it.
+    it.each(['gone', 'completed', 'failed'] as const)('is the older session\'s while that one lives, whatever became of a newer one (%s)', (s1) => {
+      const at = (s0: SessionBucket, hour: number, wakes: PlanInput['wakes'] = []) =>
+        run(sharing, { go: both, launches: [launched('01', { at: `2026-10-05T${hour}:10:00Z` }), launched('01', { session: 's1', branch: 'claude/tiny-pr01-2', at: `2026-10-05T${hour}:40:00Z` })], sessions: { s0, s1 }, wakes });
+      // Both before the go (20:00), or both after it.
+      for (const hour of [19, 20]) {
+        expect([at('working', hour).launch, of(at('working', hour), '01').reasons]).toEqual([[], [`running since 2026-10-05T${hour}:10:00Z`]]);
+        const asked = at('completed', hour, [{ session: 's0', kind: 'stopped', at: AT_2110 }]);
+        expect([asked.launch, of(asked, '01').reasons]).toEqual([[], [`waiting for your answer in its session (s0, since 2026-10-05T${hour}:10:00Z)`]]);
+      }
+    });
+    it('in two sessions that both live takes two slots and is named with both, the newest first', () => {
+      const two = (s0: SessionBucket, over: Facts = {}) =>
         run(three, { go: all, launches: [launched('01'), launched('01', { session: 's1', branch: 'claude/tiny-pr01-10052040', at: '2026-10-05T20:40:00Z' })], sessions: { s0, s1: 'working' }, ...over });
-      expect(two('working').doubled).toEqual([{ row: '01', sessions: ['s1', 's0'] }]);
+      expect([two('working').doubled, two('working').arithmetic]).toEqual([[{ row: '01', sessions: ['s1', 's0'] }], '6 − PR-01 (running) − PR-01 (running) = 4']);
       expect(two('review_ready').doubled).toEqual([{ row: '01', sessions: ['s1', 's0'] }]);
-      expect(two('gone').doubled).toEqual([]);
+      expect([two('gone').doubled, two('gone').slots]).toEqual([[], 5]);
       expect(two('working', { prs: [pr('01', 'merged')] }).doubled).toEqual([]);
     });
   });
@@ -741,13 +1083,6 @@ describe('found by review (each red before its fix)', () => {
       expect(question.verdicts[0].reasons).toEqual(['a ruling: "Q-2 ruled (CUL-559)"']);
       expect(question.pmHolds.map((h) => [h.key, h.freesOutright])).toEqual([['CUL-559 Q-2', ['01']]]);
     }
-  });
-
-  it('a blocker After does not name still holds the row', () => {
-    const p = planDispatch(base({
-      issues: { 'CUL-1': { id: 'CUL-1', state: 'Todo', blockedBy: [{ id: 'CUL-7', open: true }] } },
-    }));
-    expect(p.verdicts.find((x) => x.row === '01')!.reasons).toEqual(['its issue waits: CUL-1 is blocked by CUL-7']);
   });
 });
 

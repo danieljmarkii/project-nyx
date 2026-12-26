@@ -46,9 +46,9 @@ import type { Launch, Plan, PrFact, RowState, SessionBucket } from './plan.ts';
 import { projectKey, readOffer, stillReads, type OfferRow, type ProjectRef } from './offer.ts';
 import { normRow, type RowId } from './page.ts';
 import { findPrompts, promptLine, unread } from './permission.ts';
-import { eventKey, textOf, type Meter, type RawEvent, type SessionRecord, type Turn } from './record.ts';
+import { eventKey, textOf, utc, type Meter, type RawEvent, type SessionRecord, type Turn } from './record.ts';
 import type { Wake } from './stall.ts';
-import { carriedIn, whoRuns, type Owner, type Post } from './status.ts';
+import { carriedIn, closingLine, runPosts, whoRuns, type Owner, type Post } from './status.ts';
 import { hear, readTyped, rowsNamed, type Dated, type Events, type Heard, type Known, type PageRows } from './typed.ts';
 import { readHeard } from './words.ts';
 
@@ -114,11 +114,12 @@ export const ONE_GO_AFTER_PUBLIC: { on: string; issue: string } | null = null;
 // says it is, or is not). When the platform has none by ours, its copy is the typed message
 // with the same words in the same two minutes.
 const NEAR = 2 * 60_000;
+const sentAt = (t: Turn) => ms(t.stamp ?? t.at); // not where it stands, behind an answer it landed in
 function platformId(rec: SessionRecord, self: string, t: Turn): string | undefined {
   for (const [key, ev] of rec.events) {
     const said = ev.user;
     if (!said?.uuid || key !== eventKey(self, said.uuid) || whyNotTyped(ev, self)) continue;
-    if (textOf(said.internal_anthropic_catchall!.message!.content).trim() === t.text.trim() && Math.abs(ms(ev.created_at) - ms(t.at)) < NEAR) return said.uuid;
+    if (textOf(said.internal_anthropic_catchall!.message!.content).trim() === t.text.trim() && Math.abs(ms(ev.created_at) - sentAt(t)) < NEAR) return said.uuid;
   }
   return undefined;
 }
@@ -170,28 +171,34 @@ export function goState(i: StateInput): GoState {
   const read: Reader = (s, u) => rec?.events.get(eventKey(s, u)) ?? (rec?.missing.has(eventKey(s, u)) ? 'missing' : undefined);
   const platform = (id: string) => (self ? rec?.events.get(eventKey(self, id))?.created_at : undefined);
   const prove = (p: Pointer) => proveGo(p, read, project, i.now, i.known, heard[p.go]);
+  // A message keeps the time an update took it in with. Dated by the new machine that hands it
+  // over again, an old pause would stop what a newer go elsewhere had started.
+  const settled = new Map(runPosts(i.posts).flatMap((p) => {
+    const [, id, at] = closingLine(p.body, 'Read to')?.split(' · ') ?? [];
+    return id && at ? [[id, at] as const] : [];
+  }));
 
   // The newest go typed here, under the list it answers. A message that lands while a session is
   // still writing sits after that answer in the record, and answers the list above it.
   const late = new Set<string>();
   let ev: Events;
-  let found: (Pointer & { offeredAt: string }) | undefined;
+  let found: Pointer | undefined;
   let list: string | undefined;
   for (;;) {
-    ev = hear({ turns: rec?.turns ?? [], project, rows: i.rows, known: i.known, heard, late, readTo: self ? carried.readTo.get(self) : undefined, platform });
+    ev = hear({ turns: rec?.turns ?? [], project, rows: i.rows, known: i.known, heard, late, readTo: self ? carried.readTo.get(self) : undefined, platform: (id) => platform(id) ?? settled.get(id) });
     const g = ev.gos.at(-1);
-    found = g && self ? { session: self, offer: g.offer, go: g.go, at: g.at, offeredAt: g.offeredAt } : undefined;
+    found = g && self ? { session: self, offer: g.offer, go: g.go, at: g.at } : undefined;
     if (!found || !rec) break;
     if (rec.missing.has(eventKey(self!, found.go))) {
       const turn = rec.turns.find((t) => t.uuid === found!.go)!;
       const id = platformId(rec, self!, turn);
       const l = rec.listed.get(self!);
-      const since = l && ms(l.at) > ms(turn.at);
+      const since = l && ms(l.at) > sentAt(turn);
       // Absent from a list only when the list was read, and reaches back past it. A page too
       // large to keep is asked for again smaller, and one of two that still is ends the search.
       const limit = !since || l.unread === undefined ? 40 : l.unread > 10 ? 10 : l.unread > 2 ? 2 : 0;
       if (id) found = { ...found, go: id };
-      else if (limit && (!since || l.unread !== undefined || (l.next && !(ms(l.from) < ms(turn.at) - NEAR))))
+      else if (limit && (!since || l.unread !== undefined || (l.next && !(ms(l.from) < sentAt(turn) - NEAR))))
         list = `list_events · session_id ${self} · kinds ["user"] · limit ${limit}${since && l.next ? ` · before_id ${l.next}` : ''} (the platform keeps the message under another id)`;
     }
     const proof = list ? undefined : prove(found);
@@ -200,9 +207,10 @@ export function goState(i: StateInput): GoState {
   }
 
   // Words nobody can see here: typed in this session before its record begins, or in the one it
-  // took the project from, after the last update that had read that session. They are asked for,
-  // and count from right after that update. What `heard` says of them can start nothing: the
-  // time of a word nobody can see is a guess, and the PM can type it again.
+  // took the project from, after the last update that had read that session. They are asked for.
+  // What `heard` says of them can start nothing: the time of a word nobody can see is a guess, and
+  // the PM can type it again. For the same reason a stop from another session counts as newer than
+  // all that was typed here: it may have been, and this session's next update settles its time.
   const owner = whoRuns({ posts: i.posts, self, sessions: i.sessions, takeOver: ev.takeOver?.at, now: i.now });
   const outs = new Map(ev.outs);
   const picks = new Map<string, Dated>(ev.picks);
@@ -215,20 +223,29 @@ export function goState(i: StateInput): GoState {
     ...(owner.mine && owner.from ? [{ session: owner.from, what: `typed in ${owner.from}, which ran this before (list_events on it, kinds ["user"], or ask)` }] : []),
   ];
   const told: string[] = [];
+  // Its own lost words came just before the next one it holds: the first in the record, or the last
+  // message handed over again, by the platform's date.
+  const typedHere = [ms(rec?.from), ...(rec?.turns ?? []).filter((t) => t.who === 'person').map((t) => Math.min(sentAt(t), ms(platform(t.uuid)) || Infinity))];
   const gaps = lost.flatMap(({ session, what }) => {
     const after = upTo(session);
-    const at = new Date(after ? ms(after) + 1000 : (ms(rec?.from) || 0) - 1).toISOString();
+    const first = after ? ms(after) + 1000 : (ms(rec?.from) || 0) - 1;
+    const next = session === self ? typedHere.filter((x) => x > (ms(after) || 0)) : [];
+    const at = utc(new Date(next.length ? Math.min(...next) - 1000 : Math.max(first, ms(ev.newest?.at) || 0)).toISOString())!; // as an update writes it, or one more is due
     const line = `what the PM ${what}${after ? `, after ${after}` : ''}`;
     const means = heard[session];
     const r = means === undefined ? undefined : readHeard(means, project);
-    if (!r || 'why' in r || r.said.go || r.said.start.length || r.said.takeOver)
-      return [{ at, line: `${line}${r ? ` ("${means}" cannot stand for it)` : ''}. Say it in \`heard\`: {"${session}": "nothing"}, "pause" or "skip 07"; a go in it is typed again` }];
+    if (!r || 'why' in r || r.said.go || r.said.start.length || r.said.takeOver || r.said.out.some((n) => !rowsNamed(i.rows, n)))
+      return [`${line}${r ? ` ("${means}" cannot stand for it)` : ''}. Say what of it still stands in \`heard\`: {"${session}": "nothing"}, "pause" or "skip 07"; a go in it is typed again`];
     r.said.out.forEach((n) => takeOut(n, at));
     if (r.said.pause) pausedAt = later(pausedAt, at);
     told.push(`${line} as "${means}"`);
     return [];
   });
-  const unsettled = [...gaps, ...ev.unread.filter((u) => !u.again).map((u) => ({ at: u.at, line: `${u.line}. Say what it means in \`heard\`: {"${u.id}": "pause"}, "skip 07", "go 07 13" or "nothing"` }))];
+  const unsettled = [...gaps, ...ev.unread.filter((u) => !u.again).map((u) => `${u.line}. Say what it means in \`heard\`: {"${u.id}": "pause"}, "skip 07", "go 07 13" or "nothing"`)];
+
+  // An id written wrong settles nothing, and what it was for is still asked: say which one it is.
+  const asked = [...(rec?.turns ?? []).map((t) => t.uuid), ...lost.map((l) => l.session), ...carried.go.map((p) => p.go), ...(found ? [found.go] : [])];
+  const strays = unsettled.length ? Object.keys(heard).filter((k) => !asked.includes(k)) : [];
 
   for (const at of carried.pauses) pausedAt = later(pausedAt, at);
   for (const o of carried.out) takeOut(o.name, o.at);
@@ -245,7 +262,7 @@ export function goState(i: StateInput): GoState {
   // A new machine dates the message it is handed again by its own clock, so in a record that
   // starts in the middle the platform says when a start was typed. A stop needs no such read.
   const dated = rec && self && !rec.whole ? [...waiting.map(([k, p]) => ({ what: `"go ${k}"`, id: p.id })), ...(ev.takeOver ? [{ what: '"take over"', id: ev.takeOver.id }] : [])] : [];
-  const undated = dated.filter((x) => x.id && !platform(x.id)).map((x) => `when ${x.what} was typed: get_event · session_id ${self} · event_uuid ${x.id}`);
+  const undated = dated.filter((x) => x.id && !platform(x.id)).map((x) => `when ${x.what} was typed: ${read(self!, x.id) === 'missing' ? `the platform has no message ${x.id}. Say "nothing" for it in \`heard\`, and ask for those words again` : `get_event · session_id ${self} · event_uuid ${x.id}`}`);
 
   const readTo = ev.newest ?? (self ? carried.readTo.get(self) : undefined);
   const state: Omit<GoState, 'kind'> = {
@@ -255,18 +272,20 @@ export function goState(i: StateInput): GoState {
     outs: left,
     picks: new Map(waiting.map(([k, p]) => [k, p.at])),
     holds: [],
-    open: unsettled.map((u) => u.line),
+    open: [...undated, ...unsettled],
     took: [...ev.took, ...told],
     notes: [
       ...carried.notes,
+      ...strays.map((k) => `\`heard\` has an entry for ${k}, which is no message or session here. Check the id`),
       // The page was renumbered, or the row left it. Said, since a pick nobody can place is the PM's word lost.
-      ...[...carried.queued, ...carried.out].filter((x) => !rowsNamed(i.rows, x.name)).map((x) => `the last update names PR-${x.name}, which is no row of the page now. Ask the PM which row they meant`),
+      ...new Set([...carried.queued, ...carried.out].filter((x) => !rowsNamed(i.rows, x.name)).map((x) => `an update names PR-${x.name}, which is no row of the page now. Ask the PM which row they meant`)),
       ...standing.filter(([k, p]) => over(k, p)).map(([k, p]) => `PR-${k} is off the Done means path, so your "go ${k}" (${p.at}) ran out after two hours without a start. Only a new one starts it`),
     ],
     ...(self && readTo?.id && readTo.at ? { readTo: { session: self, id: readTo.id, at: readTo.at } } : {}),
   };
-  // What nobody has understood holds a start only when it was typed after what starts it.
-  const from = (start?: string, listed = start) => ({ ...state, since: start, holds: start ? [...undated, ...unsettled.filter((u) => ms(u.at) > ms(listed)).map((u) => u.line)] : [] });
+  // What nobody has understood holds a start whenever it was typed: "not the clipboard one" stands
+  // before the list and the "go" that answers it, and the row would have started by the update.
+  const from = (start?: string) => ({ ...state, since: start, holds: start ? state.open : [] });
   const oldest = waiting.map(([, p]) => p.at).sort((a, b) => ms(a) - ms(b))[0];
   if (i.publicBuild && !(i.renewed ?? ONE_GO_AFTER_PUBLIC)) return { kind: 'ended', ...from(oldest) };
 
@@ -280,15 +299,15 @@ export function goState(i: StateInput): GoState {
   const reads = [...(list ? [list] : []), ...proofs.flatMap(({ p, proof }) => ('unread' in proof ? proof.unread.map((id) => `get_event · session_id ${p.session} · event_uuid ${id}`) : []))];
   if (reads.length) return { kind: 'unread', ...from(oldest), reads, ...pointer };
   const go = proofs.flatMap(({ proof }) => ('go' in proof ? [proof.go] : [])).sort((a, b) => ms(b.at) - ms(a.at))[0];
-  const refused = [...proofs.flatMap(({ proof }) => ('why' in proof ? [proof.why] : [])), ...ev.unread.filter((u) => u.again).map((u) => `${u.line}: print the offer and ask for it again`)];
-  if (!go) return { kind: 'none', ...from(oldest), ...(refused.length ? { why: refused.join('; ') } : {}) };
+  const refused = [...proofs.flatMap(({ p, proof }) => ('why' in proof ? [{ at: p.at, why: proof.why }] : [])), ...ev.unread.filter((u) => u.again).map((u) => ({ at: u.at, why: `${u.line}: print the offer and ask for it again` }))];
+  if (!go) return { kind: 'none', ...from(oldest), ...(refused.length ? { why: refused.map((r) => r.why).join('; ') } : {}) };
   return {
     kind: 'live',
-    // A go typed here answers what was typed after its list was printed, before the go itself too.
-    ...from(go.at, go.go === found?.go ? earlier(found!.offeredAt, go.at) : go.at),
+    ...from(go.at),
     go: { session: go.session, offer: go.offer, go: go.go, at: go.at, rows: go.rows },
     pointer: pointerOf(go),
-    notes: [...state.notes, ...refused.map((r) => `not taken as a newer go, and the older one stands: ${r}`)],
+    // One typed before the go that stands was asked for again, and this is the answer.
+    notes: [...state.notes, ...refused.filter((r) => !(ms(r.at) < ms(go.at))).map((r) => `not taken as a newer go, and the older one stands: ${r.why}`)],
   };
 }
 

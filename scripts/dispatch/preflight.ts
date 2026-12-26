@@ -19,6 +19,7 @@
 //     cannot check that the PM ratified it (kept.ts's same blind spot). A row with none is
 //     named as one that may come back with a design question, and its session decides.
 
+import { shortReasons } from './board.ts';
 import { offerBlock, projectKey, type OfferInput, type ProjectRef } from './offer.ts';
 import { asksOf, type Plan, type Verdict } from './plan.ts';
 import { normRow, type PageRow, type RowId } from './page.ts';
@@ -83,6 +84,7 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
   const unseen = (row: PageRow) => row.after.filter((a) => a.kind === 'partial' || a.kind === 'group' || a.kind === 'unknown').map((a) => a.text);
   const NAMES_PM = /\bPM\b/;
   const here = new Set(plan.page.rows.flatMap((r) => r.issues));
+  const numbers = new Set(plan.page.rows.flatMap((r) => r.id.split(' + ')));
   const gather = (of: (row: PageRow) => { key: string; text: string }[]): Ask[] => {
     const all = new Map<string, Ask>();
     for (const row of rows)
@@ -111,8 +113,11 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
     .map((r) => ({
       row: r.id,
       why: [
+        ...(r.unreadable ? [r.unreadable] : []),
+        ...(r.issues.length ? [] : ['it names no issue']),
         ...noteGaps(r, verdictOf(r.id).gate),
         ...unseen(r).filter((t) => !NAMES_PM.test(t)).map((t) => `its After says "${t}", which nothing here can see end: name the \`PR-NN\` or \`CUL-NNN merged\` that ends it`),
+        ...r.after.flatMap((a) => (a.kind === 'pr' && !numbers.has(a.row) ? [`its After names PR-${a.row}, which is no row of this page: name the row, or the \`CUL-NNN merged\`, that ends it`] : [])),
       ],
     }))
     .filter((u) => u.why.length);
@@ -126,7 +131,8 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
       return at > 0 ? (o as { rows: RowId[] }).rows.slice(0, at) : [];
     });
     const before = [...new Set([...r.after.flatMap((a) => (a.kind === 'pr' ? [a.row] : [])), ...chained])];
-    const on = live.filter((x) => !offered.has(x.id) && verdictOf(x.id).state.kind === 'none' && partsOf(x.id).some((part) => before.includes(part)));
+    const named = verdictOf(r.id).holds.filter((h) => h.kind === 'work').map((h) => h.key); // a row may be named by its issue
+    const on = live.filter((x) => !offered.has(x.id) && verdictOf(x.id).state.kind === 'none' && (partsOf(x.id).some((part) => before.includes(part)) || x.issues.some((i) => named.includes(i))));
     return on.map((x) => ({ row: r.id, on: x.id }));
   });
   const back = gather((r) => comesBackFor(r, verdictOf(r.id)).map((what) => ({ key: what, text: what })));
@@ -137,7 +143,7 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
     comesBack: said(back),
     waitsOn: said(asks),
     outside: said(outside),
-    notYet: unready.map((u) => u.row),
+    notYet: [...new Set(unready.map((u) => u.row))],
     rules: plan.page.order.filter((o) => o.kind === 'unread').length + (plan.page.doneMeansUnread ? 1 : 0),
     behind,
     again: rows.map((r) => r.id).filter((r) => verdictOf(r).before),
@@ -165,7 +171,9 @@ export function whyNoOffer(k: Kickoff, plan: Plan, open: string[] = []): string 
   const alone = [...(k.offer.leftOut ?? []), ...(k.offer.undone ?? []).map((u) => u.row)];
   return alone.length
     ? `every row left on the Done means path needs its own word (${alone.map((r) => `"go ${r.split(' + ')[0]}"`).join(', ')}): the PM took it out, or its merge was undone`
-    : 'no row on the Done means path is waiting to start';
+    : plan.page.doneMeansUnread
+      ? `the page's Done means (rows): line names no row waiting to start, and part of it was not read ("${plan.page.doneMeansUnread}"): rewrite it as row numbers alone`
+      : 'no row on the Done means path is waiting to start';
 }
 
 export function renderKickoff(k: Kickoff, plan: Plan, open: string[] = []): string {
@@ -181,6 +189,13 @@ export function renderKickoff(k: Kickoff, plan: Plan, open: string[] = []): stri
     say('To finish on the page, each from its own issue, before its row can start (yours, never a question for the PM):');
     for (const u of k.unready) say(` PR-${u.row} — ${u.why.join('; ')}`);
   }
+  // A claim, a file, a turn, a limit: what no list here says, so that no row waits unnamed.
+  const told = new Set([...k.asks, ...(k.offer.outside ?? [])].flatMap((a) => a.rows).concat(k.unready.map((u) => u.row), (k.offer.behind ?? []).map((b) => b.row)));
+  const also = plan.verdicts.filter((v) => k.rows.includes(v.row) && !told.has(v.row)).flatMap((v) => {
+    const why = shortReasons(v.reasons.filter((x) => !/^after PR-/.test(x)));
+    return why.length ? [`PR-${v.row} waits on ${why.join(', ')}`] : [];
+  });
+  if (also.length) say(`Also held for now: ${also.join(' · ')}`);
   if (k.rows.length) say(`Forecast: ${k.forecast.rows} rows · ${k.forecast.inputs} typed inputs (go project, ${k.asks.length} to settle first, then ${k.rows.map((r) => `PR-${r} ${k.forecast.perRow[r]}`).join(' · ')})`);
   if (none) say(`No offer: ${none}.`);
   else {

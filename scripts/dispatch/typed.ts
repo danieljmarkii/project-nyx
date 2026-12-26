@@ -26,7 +26,7 @@ export type Heard = Record<string, string>; // a typed message's id, or a sessio
 export type PageRows = { id: RowId; issues: string[] }[];
 // `again`: only the PM typing it under a printed list settles it, so it never holds that list back.
 export type Unsettled = { id: string; at: string; line: string; again?: true };
-export type GoTyped = { offer: string; offeredAt: string; go: string; at: string };
+export type GoTyped = { offer: string; go: string; at: string };
 export type Dated = { id: string; at: string };
 
 export type Events = {
@@ -55,21 +55,30 @@ export function rowsNamed(rows: PageRows, name: string): string[] | undefined {
 
 // A command the PM typed, as its text or in the tags the app keeps it in. Two of them say
 // something about what starts: a pause, and on Loose ends a sweep.
-export type Known = { others: string[]; sweep?: boolean }; // the other projects' names; is this one Loose ends
+// `others`: the other projects' names. `sweep`: this one is Loose ends. `here`: this one, when the
+// list a message stands under is another's.
+export type Known = { others: string[]; sweep?: boolean; here?: Pick<ProjectRef, 'name' | 'alias'> };
 const NOTHING: Read = { said: { start: [], out: [] } };
+const wordsOf = (s: string) => s.toLowerCase().replace(/["'“”‘’`*]/g, '').split(/[\s:,.·—]+/).filter(Boolean);
 function command(text: string, project: Pick<ProjectRef, 'name' | 'alias'>, known: Known): Read | undefined {
   const tagged = /^\s*<command-/.test(text) ? `${/<command-name>\s*([^<]*?)\s*<\//.exec(text)?.[1] ?? ''} ${/<command-args>([^]*?)<\/command-args>/.exec(text)?.[1] ?? ''}` : text;
   const m = /^\s*\/([\w:-]+)(?:\s+([^]*))?$/.exec(tagged);
   if (!m) return undefined;
-  const [verb, rest] = [m[1].toLowerCase(), (m[2] ?? '').replace(/["'“”`*]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()];
+  const [verb, rest] = [m[1].toLowerCase(), (m[2] ?? '').replace(/["'“”‘’`*]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()];
   if (verb === 'sweep') return known.sweep ? { said: { start: [], out: [], takeOver: true } } : NOTHING;
+  // `/pause`, or `/disptach pause`: a word meant for dispatch, under a name it does not have.
+  if (/^(?:(?:pause|stop|hold|halt|skip|park|go|start|launch)\b|dispatch.)/.test(verb) || (verb !== 'dispatch' && /^pause\b/.test(rest))) return { why: `"/${verb}" is no command of dispatch` };
   if (verb !== 'dispatch' || /^(?:wake|note|progress|fresh)\b/.test(rest)) return NOTHING;
-  // `weight food` names "Weight: food and amounts": every word of it is in the name.
-  const names = (words: string, of: string[]) => !!words && of.some((n) => words.split(' ').every((w) => n.toLowerCase().includes(w)));
-  const here = (words: string) => names(words, [project.name, project.alias]);
+  // `weight food` names "Weight: food and amounts": it opens as the name does, and each word of it
+  // is one of the name's. "it", or "hold", is a word of some project's name too, and names none.
+  const names = (words: string, of: string[]) => of.some((n) => wordsOf(n)[0] === wordsOf(words)[0] && wordsOf(words).every((w) => wordsOf(n).includes(w)));
+  const whole = (words: string, of: string[]) => of.some((n) => wordsOf(n).join(' ') === wordsOf(words).join(' '));
+  const mine = [project.name, project.alias];
+  const here = (words: string) => names(words, mine);
   const pause = /^pause\b\s*(.*)$/.exec(rest);
   if (pause) {
-    if (!pause[1] || (here(pause[1]) && !known.others.some((n) => n.toLowerCase() === pause[1]))) return { said: { start: [], out: [], pause: true } };
+    // Typed whole, a name is that project's: this one's first, should the facts list it among the others.
+    if (!pause[1] || whole(pause[1], mine) || (here(pause[1]) && !whole(pause[1], known.others))) return { said: { start: [], out: [], pause: true } };
     return names(pause[1], known.others) ? NOTHING : { why: `it pauses "${pause[1]}", which is no project the facts name` };
   }
   const bare = rest.replace(/--dry-run\b|--row\s+cul-\d+/g, '').trim();
@@ -78,7 +87,7 @@ function command(text: string, project: Pick<ProjectRef, 'name' | 'alias'>, know
 
 // The one reader, for a message in this record and for the platform's copy of a go.
 export function readTyped(text: string, means: string | undefined, ctx: Context, known: Known): Read {
-  const own = command(text, ctx, known) ?? read(text, ctx);
+  const own = command(text, known.here ?? ctx, known) ?? read(text, ctx);
   if (means === undefined) return own;
   const r = readHeard(means, ctx);
   if ('why' in r) return { why: `\`heard\` says "${means}" for it: ${r.why}` };
@@ -127,7 +136,7 @@ export function hear(i: HearInput): Events {
     const ours = !list || list.offer.project === key;
     const named = ours ? i.project : { alias: list!.offer.alias, name: list!.offer.alias };
     const means = i.heard?.[t.uuid];
-    const got = readTyped(t.text, means, { alias: named.alias, name: named.name, rows: list?.offer.rows.length, asks: list?.offer.asks }, i.known);
+    const got = readTyped(t.text, means, { alias: named.alias, name: named.name, rows: list?.offer.rows.length, asks: list?.offer.asks }, { ...i.known, here: i.project });
     if ('why' in got) {
       unread(got.why);
       continue;
@@ -137,8 +146,10 @@ export function hear(i: HearInput): Events {
     const [start, out] = [mine(s.start), mine(s.out)];
     const lost = [...start, ...out].find((x) => !rowsNamed(i.rows, x) && !(out.includes(x) && list?.offer.rows.some((r) => rowsNamed([{ id: r.row, issues: [] }], x))));
     const shared = start.find((x) => (rowsNamed(i.rows, x)?.length ?? 0) > 1);
-    if (lost || shared) {
-      unread(lost ? `the page has no PR-${lost}` : `${shared} is on ${rowsNamed(i.rows, shared!)!.map((r) => `PR-${r}`).join(' and ')}, so it names no one row`);
+    // `go 3, skip 4` over the row `03 + 04`: one session builds both, so it cannot do the one alone.
+    const both = start.flatMap((x) => rowsNamed(i.rows, x) ?? []).find((r) => out.some((x) => rowsNamed(i.rows, x)?.includes(r)));
+    if (lost || shared || both) {
+      unread(lost ? `the page has no PR-${lost}` : shared ? `${shared} is on ${rowsNamed(i.rows, shared)!.map((r) => `PR-${r}`).join(' and ')}, so it names no one row` : `it starts PR-${both} and leaves it out`);
       continue;
     }
     for (const x of out) for (const r of rowsNamed(i.rows, x) ?? []) ev.outs.set(r, later(ev.outs.get(r), at));
@@ -146,11 +157,11 @@ export function hear(i: HearInput): Events {
     if (posted) continue;
     for (const x of start) for (const r of rowsNamed(i.rows, x)!) if (!(ms(ev.picks.get(r)?.at) > ms(at))) ev.picks.set(r, { id: t.uuid, at });
     if (s.takeOver && !(ms(ev.takeOver?.at) > ms(at))) ev.takeOver = { id: t.uuid, at };
-    if (means !== undefined) ev.took.push(`${quote} as ${inWords(s)}`);
+    if (means !== undefined) ev.took.push(`${quote} as ${inWords(s)}${s.go && !ours ? `, for ${named.alias}: it starts nothing here` : ''}`);
     if (!s.go || !ours) continue;
     if (s.go === 'plain' && !(list && said === list.turn && list.offer.last)) unread(`${list ? 'something was said after the list' : 'no list was printed above it'}, so a plain "go" could answer that. Say which rows it starts`);
     else if (!list) unread("no list of this project's rows was printed above it", true);
-    else ev.gos.push({ offer: list.turn.uuid, offeredAt: list.turn.at, go: t.uuid, at });
+    else ev.gos.push({ offer: list.turn.uuid, go: t.uuid, at });
   }
   return ev;
 }

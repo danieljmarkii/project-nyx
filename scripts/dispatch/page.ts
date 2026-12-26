@@ -182,13 +182,15 @@ function leadMarkerOf(line: string): LeadMarker | undefined {
 // like the parenthesised form; a range (`PR-03 to PR-05`) keeps its colon form.
 const TITLED_PR = new RegExp(`${LINE_LEAD}(\\*\\*PR-(\\d{2}[a-z]?)(?:\\s+to\\s+PR-(\\d{2}[a-z]?))?(?![\\w:*])(?!\\s+to\\s+PR-)\\s*[·—–-]?\\s*([^*]*?)\\*\\*:?)`, 'i');
 // `also`: every other row the bold lead names (`**PR-03 and PR-04**: …`). The line goes to
-// each and tangles each: whose words they are is a reader's call, and no line is dropped.
+// each and tangles each: whose words they are is a reader's call, and no line is dropped. Right
+// after the first number a bare one names a row too (`**PR-01/02:**`, `**PR-01, 02 · …**`).
 function titledMarkerOf(line: string): (LeadMarker & { title: string; to?: string; also: string[] }) | undefined {
   const m = TITLED_PR.exec(line);
   if (!m || !m[4].trim()) return undefined;
   const index = m.index + m[0].length - m[1].length;
   const title = m[4].trim();
-  const also = [...title.matchAll(/\bPR-(\d{2}[a-z]?)\b/gi)].map((x) => x[1]);
+  const bare = /^(?:(?:[/,+&]|and\b)\s*(?:PR-)?\d{2}[a-z]?\b\s*)+/i.exec(title)?.[0].match(/\d{2}[a-z]?/gi) ?? [];
+  const also = [...bare, ...[...title.matchAll(/\bPR-(\d{2}[a-z]?)\b/gi)].map((x) => x[1])];
   return { index, len: m[1].length, from: m[2], to: m[3], span: index + m[1].length, title: /[.;:!?]$/.test(title) ? title : `${title}.`, also };
 }
 // `**PR-NN** · words` and `**PR-NN ·** words`: the bold holds only the number. Links wrote its
@@ -201,9 +203,25 @@ function plainMarkerOf(line: string): LeadMarker | undefined {
   return { index, len: m[1].length, from: m[2], span: index + m[1].length };
 }
 const opensNote = (line: string) => !!leadMarkerOf(line) || !!titledMarkerOf(line) || !!plainMarkerOf(line) || /\*\*PR-\d{2}[a-z]?(?: to PR-\d{2}[a-z]?)?:\*\*/.test(line);
-const NOTE_FIELD = /\bDone when\b|\bVerify(?: with)?:|\bMerge gate:|\bGA gate:|\bHotspot:|\bMode:|\bForks?:|\bplan-gated\b/i;
+const NOTE_FIELD = /\bDone when\b|\bVerify(?: with)?:|\bMerge gates?\b[^.:]*:|\bGA gate:|\bHotspot:|\bMode:|\bForks?:|\bplan-gated\b/i;
 // A line that opens by naming one row, heading marks included: where an unread note sits.
-const UNREAD_LEAD = /^\s*(?:>\s*)?(?:(?:[*+-]|\d+[.)])\s+)?[#*_`(\[\s]*PR[-\s]?(\d+[a-z]?)\b(?!\s*(?:,|→|->|and\s+PR))/i;
+const UNREAD_LEAD = /^\s*(?:>\s*)?(?:(?:[*+-]|\d+[.)])\s+)?[#*_`(\[\s]*PR[-\s]?(\d+[a-z]?)(?![a-z0-9])(?!\s*(?:,|→|->|and\s+PR))/i;
+// With one of a note's fields beside it, a line may name several (`PR-01 and PR-02: Merge gate:`)
+// or name them after the field (`Merge gate on PR-01, 02:`), and a heading or a line of merge
+// gates may name them anywhere.
+const FIELD_LEAD = /^\s*(?:>\s*)?(?:(?:[*+-]|\d+[.)])\s+)?[*_`(\[\s]*(?:Merge gates? (?:on|for|of) )?(PR[-\s]?\d+[a-z]?(?:[\s*_`]*(?:[,/+&]|and|to)[\s*_`]*(?:PR[-\s]?)?\d+[a-z]?)*)[*_`)\]\s]*[:·—–]/i;
+const padded = (id: string) => normRow(id).replace(/^(\d)(?!\d)/, '0$1');
+const rowsNamed = (line: string): RowId[] => {
+  const lead = /^\s*#|^\W*Merge gates\W*:/i.test(line) ? line.match(/\bPR[-\s]?\d+[a-z]?/gi)?.join() : (FIELD_LEAD.exec(line) ?? UNREAD_LEAD.exec(line))?.[1];
+  return (lead?.match(/\d+[a-z]?/gi) ?? []).map(padded);
+};
+// A gate listed for several rows (`Merge gate on PR-01, 05: …`) that the row's own note says too.
+const saysToo = (note: string, line: string) => {
+  const gate = /\bMerge gates? (?:on|for|of) [^:]*:\s*(.+?)(?:\.(?:\s|$)|$)/i.exec(line)?.[1];
+  return !!gate && note.includes(gate);
+};
+// In the order section a bold line that names several rows and holds no field is a rule, not a note.
+const isRule = (line: string) => !NOTE_FIELD.test(line) && /^\W*PR-\d{2}[a-z]?\**\s*(?:→|->|,|and\b|[^:.·—–]*\bPR-\d)/i.test(line);
 // Each row's note as the pieces it was read from, one per source line: a Hotspot is read
 // per piece as well as over the whole, so a phrase with no closing period never swallows
 // the line joined after it (adversarial pass 2).
@@ -397,8 +415,8 @@ export function parsePage(raw: string): Page {
       continue;
     }
     if (/^\|\s*-/.test(rawLine.trim())) continue;
-    // A bold cell is a wave's title, unless what it holds is a row's number.
-    if (/^\*\*.*\*\*$/.test(p[0]) && !PR_CELL.test(p[0].replace(/\*\*/g, '').trim())) {
+    // A bold cell is a wave's title, unless it holds a row's number or the line names an issue.
+    if (/^\*\*.*\*\*$/.test(p[0]) && !/\bCUL-\d/.test(p[1] ?? '') && !PR_CELL.test(p[0].replace(/\*\*/g, '').trim())) {
       wave = p[0].replace(/\*\*/g, '');
       continue;
     }
@@ -431,13 +449,17 @@ export function parsePage(raw: string): Page {
   const parts = new Set(order.flatMap((id) => id.split(' + ').map(normRow)));
   const notes = buildNotes(plain, order, tangled);
   // A line that opens by naming a row, in no shape a marker reads, and holds one of a note's
-  // fields (a heading: on it, or under it as far as the next heading or note) is a note nobody
-  // read, beside another that was: its gate would be lost (CUL-3367).
+  // fields (a title: on it, or under it as far as the next note, or the next heading of its own
+  // weight or that names a row) is a note nobody read, beside another that was: its gate would be
+  // lost (CUL-3367). A title is a heading, or a line alone above a paragraph, which no note takes.
   const lines = plain.split('\n');
+  const weight = (l: string) => /^\s*(#{1,6})\s/.exec(l)?.[1].length ?? 7;
   const unreadFields = lines.filter((l, n) => {
-    if (/^\s*\|/.test(l) || !UNREAD_LEAD.test(l) || opensNote(l)) return false;
-    const under = /^\s*#/.test(l) ? lines.slice(n + 1) : [];
-    const end = under.findIndex((x) => /^\s*#{1,6}\s/.test(x) || opensNote(x));
+    const below = lines[n + 1]?.trim() ? '' : (lines[n + 2] ?? '');
+    const alone = /^\W*(?:\*\*PR-[^*]*\*\*:?|PR-[^*.]*)\s*$/i.test(l) && /^[^\s|#>]/.test(below) && !TOP_ITEM.test(below);
+    if (/^\s*\|/.test(l) || (opensNote(l) && !alone) || !rowsNamed(l).length) return false;
+    const under = alone || weight(l) < 7 ? lines.slice(n + 1) : [];
+    const end = under.findIndex((x) => opensNote(x) || (weight(x) < 7 && (weight(x) <= weight(l) || rowsNamed(x).length > 0)));
     return NOTE_FIELD.test([l, ...(end < 0 ? under : under.slice(0, end))].join('\n'));
   });
   for (const r of rows) {
@@ -450,7 +472,7 @@ export function parsePage(raw: string): Page {
     // No note read, yet a line outside the table opens by naming the row: the page has a
     // note the parser cannot read. Said as that, never as "no Done when" (CUL-3041).
     if (r.id) {
-      const named = (r.note.trim() ? unreadFields : plain.split('\n').filter((l) => !/^\s*\|/.test(l))).find((l) => ids.includes(normRow((UNREAD_LEAD.exec(l)?.[1] ?? '').replace(/^(\d)(?!\d)/, '0$1'))));
+      const named = unreadFields.find((l) => rowsNamed(l).some((x) => ids.includes(x)) && !saysToo(r.note, l)) ?? (r.note.trim() ? undefined : lines.find((l) => !/^\s*\|/.test(l) && ids.includes(padded(UNREAD_LEAD.exec(l)?.[1] ?? ''))));
       if (named) r.noteUnread = named.trim().slice(0, 60);
     }
     r.hotspots = [...new Set([...hotspotsOf(r.note), ...pieces.flatMap(hotspotsOf)])];
@@ -469,7 +491,7 @@ export function parsePage(raw: string): Page {
   }
   return {
     rows,
-    order: parseOrder(plain, rows, opensNote),
+    order: parseOrder(plain, rows, (l) => opensNote(l) && !isRule(l)),
     paths: parsePaths(plain),
     pathLines: plain
       .split('\n')
