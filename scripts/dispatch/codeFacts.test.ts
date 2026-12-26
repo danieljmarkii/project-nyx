@@ -6,7 +6,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { ALLOWLIST_FLAG_KEYS } from '../../lib/appConfig';
 import { ENGINE_KEYS } from '../../supabase/functions/_shared/engineFlags';
-import { allowlistKeysFromCode, rollbacksOnMain, type Git } from './codeFacts.ts';
+import { fingerprintFunctions } from '../edge-deploy/fingerprint';
+import { allowlistKeysFromCode, productionLibFromCode, rollbacksOnMain, type Git } from './codeFacts.ts';
 
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 
@@ -48,6 +49,48 @@ describe('the switches the code reads through the allowlist', () => {
     ['neither', {}, undefined],
   ])('from a checkout with %s', (_k, files, keys) => {
     expect(from(files, (m) => m.allowlistKeysFromCode())).toEqual(keys);
+  });
+});
+
+describe('the lib/ files production runs', () => {
+  // The deploy's own list, by a parser. A file this one misses is a fourth production write nobody
+  // counts, and one too many asks the PM for a merge that deploys nothing.
+  it('are the ones the deploy finds in the functions', () => {
+    const deployed = Object.values(fingerprintFunctions(process.cwd())).flatMap((f) => f.closure);
+    expect(productionLibFromCode()).toEqual([...new Set(deployed)].filter((f) => f.startsWith('lib/')).sort());
+  });
+
+  it('through every form of import, a file in between and a cycle, and never from a comment', () => {
+    const files = {
+      'supabase/functions/one/index.ts': [
+        "import { a } from '../../../lib/a.ts';",
+        "import type { B } from '../../../lib/b';",
+        "export * from '../_shared/bridge.ts';",
+        "import '../../../lib/bare.ts';",
+        "type D = import('../../../lib/d.ts').D;",
+        "const e = await import('../../../lib/e/index.ts');",
+        "import { serve } from 'https://example.test/lib/far.ts';",
+        "// import { x } from '../../../lib/said.ts';",
+        "/* it carries `import type { … } from '../../../lib/said.ts'` */",
+        "import { gone } from '../../../lib/gone.ts';",
+      ].join('\n'),
+      'supabase/functions/_shared/bridge.ts': "import {\n  c,\n} from '../../../lib/c.ts';",
+      'supabase/functions/two/index.ts': "import list from '../../../lib/list.json';",
+      'supabase/functions/three/notes.ts': "import '../../../lib/said.ts';",
+      'lib/a.ts': "import './b';\nimport './a.ts';",
+      'lib/b.ts': "import './a';\nimport { p } from './panel';",
+      'lib/panel.tsx': "import './f';",
+      'lib/f/index.ts': '',
+      ...Object.fromEntries(['bare.ts', 'c.ts', 'd.ts', 'e/index.ts', 'said.ts', 'other.ts', 'list.json'].map((f) => [`lib/${f}`, ''])),
+    };
+    expect(from(files, (m) => m.productionLibFromCode())).toEqual(['a.ts', 'b.ts', 'bare.ts', 'c.ts', 'd.ts', 'e/index.ts', 'f/index.ts', 'list.json', 'panel.tsx'].map((f) => `lib/${f}`));
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['no functions folder', { 'lib/a.ts': '' }],
+    ['no function in it', { 'supabase/functions/_shared/a.ts': '' }],
+  ])('are not known from a checkout with %s', (_k, files) => {
+    expect(from(files, (m) => m.productionLibFromCode())).toBeUndefined();
   });
 });
 

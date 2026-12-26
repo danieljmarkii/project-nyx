@@ -12,8 +12,8 @@
 // STATED BLIND SPOTS (C-38):
 //   - A run-order table is one whose header is exactly `PR | Issue(s) | What it is | After |
 //     Lane` (a trailing `Status` column is tolerated). Any other table is not read.
-//   - A build note is the text after a bold `**PR-NN:**` (or `**PR-NN to PR-MM:**`, or
-//     `**PR-NN** (CUL-NNN …):`) up to the next marker, joined with the lines below it until
+//   - A build note is the text after a bold `**PR-NN:**` (or `**PR-NN · title.**`, `**PR-NN** ·`,
+//     `**PR-NN to PR-MM:**` or `**PR-NN** (CUL-NNN …):`) up to the next marker, joined with the lines below it until
 //     a blank line, heading, table row, rule, quote, fence, new bullet or bold `**PR-`
 //     (CUL-2913). Inside a list item, a blank line followed by a line indented to the item's
 //     content column rejoins that item's note, the deepest item the indent reaches (a tab
@@ -25,7 +25,7 @@
 //     its lead, with or without a blank line between, until a paragraph at the margin, a
 //     new block or a marker. A list item, or a line continuing a note, that opens by naming
 //     a row or issue, or a list item holding another row's marker, keeps the list going and
-//     marks the note tangled (`noteTangled`), which the preflight reads as unready. A marker
+//     marks the note tangled (`noteTangled`), which holds the row. A marker
 //     in a fence, an HTML comment, an indented code line, a quote, a heading or a table row
 //     opens no list (CUL-2926). A list that is the page's own, straight under a note with no
 //     heading between, reads as that note's, as Markdown and a reader take it: its words gate
@@ -49,6 +49,7 @@ export type PageRow = {
   shippedTitle?: string; // `✓ <pull-request>title</pull-request>`
   shippedNumber?: number; // `✓ #<n>`
   unreadable?: string; // why the PR cell cannot be trusted; it holds the row
+  twice?: true; // another row has its number, so a merge under it could be either's
   issues: string[]; // the row's own issue(s), never a parent
   parents: string[];
   what: string;
@@ -57,10 +58,9 @@ export type PageRow = {
   lane: string;
   note: string; // the build note, plain ('' when none)
   noteTangled?: string; // the line that tangles its note with another row's (CUL-2926)
-  noteUnread?: string; // a line that names the row in a shape no marker reads, when no note was read (CUL-3041)
+  noteUnread?: string; // a line that names the row in a shape no marker reads (CUL-3041)
   hotspots: string[];
   mergeGate?: string;
-  gaGate?: string;
   migration: boolean;
 };
 
@@ -75,8 +75,6 @@ export type Page = {
   order: OrderRule[];
   paths: CriticalPath[];
   pathLines: { label: string; text: string }[]; // each critical-path line, whole, for the Board
-  boardRaw?: { from: string; to: string }; // anchors of `## Board` .. next `## `
-  hasBoard: boolean;
   alias?: string;
   // The `Done means (rows):` line (§ The sort rule 6): the rows on the path, by PR number.
   // Absent means the page has no path, so every row is off it (Unblock kind g).
@@ -444,7 +442,7 @@ export function parsePage(raw: string): Page {
   // One number on two rows: a PR, a launch or a go that names it could mean either.
   for (const r of rows) {
     const twice = partsOf(r).find((x) => rows.filter((o) => partsOf(o).includes(x)).length > 1);
-    if (twice) r.unreadable = `the page gives PR-${twice} to more than one row`;
+    if (twice) Object.assign(r, { twice: true, unreadable: `the page gives PR-${twice} to more than one row` });
   }
   const parts = new Set(order.flatMap((id) => id.split(' + ').map(normRow)));
   const notes = buildNotes(plain, order, tangled);
@@ -477,17 +475,9 @@ export function parsePage(raw: string): Page {
     }
     r.hotspots = [...new Set([...hotspotsOf(r.note), ...pieces.flatMap(hotspotsOf)])];
     r.mergeGate = mergeGateOf(r.note);
-    r.gaGate = /GA gate:\s*(.*?)(?:\.(?=\s|$)|$)/.exec(r.note)?.[1]?.trim();
     // A `schema` lane or a note saying `plan-gated: migration` is a migration too: Correct the
     // visit's PR-03 said both and read as no migration, so only its file name held its go (CUL-2995).
     r.migration = /\bmigration\b/i.test(r.what) || /supabase\/migrations\//.test(r.note) || /^Migration\b|\bMigration;|\bMigration,/.test(r.note) || /\bschema\b/i.test(r.lane) || /\bplan-gated:\s*migration\b/i.test(r.note);
-  }
-  const boardStart = rawLines.find((l) => /^## Board\s*$/.test(l));
-  let boardRaw: Page['boardRaw'];
-  if (boardStart) {
-    const i = rawLines.indexOf(boardStart);
-    const next = rawLines.slice(i + 1).find((l) => /^## /.test(l));
-    if (next) boardRaw = { from: boardStart, to: next };
   }
   return {
     rows,
@@ -498,8 +488,6 @@ export function parsePage(raw: string): Page {
       .map((l) => /^\*\*(Critical path[^:]*):\*\*\s*(.*)$/.exec(l.trim()))
       .filter((x): x is RegExpExecArray => !!x)
       .map((x) => ({ label: x[1], text: x[2].trim() })),
-    boardRaw,
-    hasBoard: !!boardStart,
     alias: /^Alias:\s*(.+)$/m.exec(plain)?.[1]?.trim(),
     ...parseDoneMeans(plain, order),
     shipBar: parseShipBar(plain),

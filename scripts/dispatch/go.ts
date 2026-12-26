@@ -145,7 +145,7 @@ export type GoState = {
   open: string[]; // every one of them, which the offer and the next update wait for
   took: string[];
   notes: string[];
-  readTo?: { session: string; id: string; at: string }; // the last message typed here
+  readTo?: { session: string; id?: string; at?: string }; // this session, and the last message typed here
 };
 
 export type StateInput = {
@@ -159,7 +159,7 @@ export type StateInput = {
   sessions: Record<string, SessionBucket>;
   launchedAt: (name: string) => string | undefined; // the newest launch of a row, or of an issue
   heard?: Heard;
-  picked?: string[]; // rows the PM typed, given only when the record cannot be read
+  picked?: { name: string; at: string }[]; // rows the PM typed, given only when the record cannot be read
   publicBuild: boolean;
   renewed?: { on: string; issue: string } | null;
 };
@@ -224,14 +224,17 @@ export function goState(i: StateInput): GoState {
   ];
   const told: string[] = [];
   // Its own lost words came just before the next one it holds: the first in the record, or the last
-  // message handed over again, by the platform's date.
-  const typedHere = [ms(rec?.from), ...(rec?.turns ?? []).filter((t) => t.who === 'person').map((t) => Math.min(sentAt(t), ms(platform(t.uuid)) || Infinity))];
+  // message handed over again, by the time an update or the platform gives it.
+  const typedHere = [ms(rec?.from), ...(rec?.turns ?? []).filter((t) => t.who === 'person').map((t) => Math.min(sentAt(t), ms(settled.get(t.uuid) ?? platform(t.uuid)) || Infinity))];
   const gaps = lost.flatMap(({ session, what }) => {
     const after = upTo(session);
+    // The PM may have typed on while that update was written, so they come after the word it had
+    // read, or after nothing when it had read none.
+    const since = carried.readTo.get(session)?.at;
     const first = after ? ms(after) + 1000 : (ms(rec?.from) || 0) - 1;
-    const next = session === self ? typedHere.filter((x) => x > (ms(after) || 0)) : [];
+    const next = session === self ? typedHere.filter((x) => x > (ms(since) || 0)) : [];
     const at = utc(new Date(next.length ? Math.min(...next) - 1000 : Math.max(first, ms(ev.newest?.at) || 0)).toISOString())!; // as an update writes it, or one more is due
-    const line = `what the PM ${what}${after ? `, after ${after}` : ''}`;
+    const line = `what the PM ${what}${since ? `, after ${since}` : ''}`;
     const means = heard[session];
     const r = means === undefined ? undefined : readHeard(means, project);
     if (!r || 'why' in r || r.said.go || r.said.start.length || r.said.takeOver || r.said.out.some((n) => !rowsNamed(i.rows, n)))
@@ -250,7 +253,7 @@ export function goState(i: StateInput): GoState {
   for (const at of carried.pauses) pausedAt = later(pausedAt, at);
   for (const o of carried.out) takeOut(o.name, o.at);
   for (const q of carried.queued) pick(q.name, { id: '', at: q.at });
-  if (!rec) for (const n of i.picked ?? []) pick(n, { id: '', at: i.now });
+  if (!rec) for (const n of i.picked ?? []) pick(n.name, { id: '', at: n.at });
 
   // A launch after it was typed uses a pick up (its line may be kept to the minute), and answers
   // an older word that took the row out.
@@ -281,7 +284,7 @@ export function goState(i: StateInput): GoState {
       ...new Set([...carried.queued, ...carried.out].filter((x) => !rowsNamed(i.rows, x.name)).map((x) => `an update names PR-${x.name}, which is no row of the page now. Ask the PM which row they meant`)),
       ...standing.filter(([k, p]) => over(k, p)).map(([k, p]) => `PR-${k} is off the Done means path, so your "go ${k}" (${p.at}) ran out after two hours without a start. Only a new one starts it`),
     ],
-    ...(self && readTo?.id && readTo.at ? { readTo: { session: self, id: readTo.id, at: readTo.at } } : {}),
+    ...(self ? { readTo: { session: self, ...(readTo?.id && readTo.at ? { id: readTo.id, at: readTo.at } : {}) } } : {}),
   };
   // What nobody has understood holds a start whenever it was typed: "not the clipboard one" stands
   // before the list and the "go" that answers it, and the row would have started by the update.
@@ -312,6 +315,8 @@ export function goState(i: StateInput): GoState {
 }
 
 export const isPaused = (s: Pick<GoState, 'pausedAt' | 'go'>) => !!s.pausedAt && !(ms(s.go?.at) > ms(s.pausedAt));
+// A row the PM named since is past the pause.
+export const isHeldByPause = (s: Pick<GoState, 'pausedAt' | 'go'>, named?: string) => isPaused(s) && !(ms(named) > ms(s.pausedAt));
 
 // ---- what it covers, and what holds a covered row ---------------------------------------------
 
@@ -366,7 +371,7 @@ export function whyNotAgain(go: Go, own: Launch[], f: EndFacts): { why: string; 
   if (!f.wakes) return { why: `started before, and whether ${name} reported anything was not read (the \`wakes\` fact)`, by: 'dispatch' };
   if (end === 'spoke') return you(`started before, and ${name} reported and opened no PR`);
   if (end === 'silent') return you(`started before, and ${name} ended with no PR and no word`);
-  if (own.filter((l) => ms(l.at) > ms(go.at)).length >= STARTS_UNDER_ONE_GO) return you(`its session crashed ${STARTS_UNDER_ONE_GO} times under this go`);
+  if (own.filter((l) => ms(l.at) > ms(go.at)).length >= STARTS_UNDER_ONE_GO) return you(`started ${STARTS_UNDER_ONE_GO} times under this go, and neither session finished`);
   return undefined;
 }
 
@@ -384,6 +389,7 @@ export type PauseInput = LaunchFacts & {
   titles?: Record<string, string>;
   meters?: Meter[];
   metersAt?: string;
+  noGo?: boolean; // none can count here: no record, no link to the project, or the public build shipped
 };
 
 // `paused` is the PM's own word, and a newer `go <row>` lifts it for that row. `stop` starts
@@ -407,17 +413,24 @@ export function meterVerdict(m: Meter, now: string): string | undefined {
 export function pausesOf(f: PauseInput): Pauses {
   const out: Pauses = { stop: [], read: [], note: [] };
   const { alias } = f.plan;
-  out.read.push(...f.plan.unread, ...f.state.holds);
-  if (isPaused(f.state)) out.paused = `you paused it (${f.state.pausedAt}); "go project" starts it again, and "go <row>" one row`;
-  // Nothing starts by itself, so nothing below could stop it.
-  if (!f.state.since) return out;
+  out.read.push(...new Set([...f.plan.unread, ...f.state.holds]));
+  // No `<row>`: a page takes it for a tag and shows nothing there.
+  const again = f.noGo ? '"go" and its number starts one row' : '"go project" starts it again, and "go" and its number one row';
+  if (isPaused(f.state)) out.paused = `you paused it (${f.state.pausedAt}); ${again}`;
 
   const finished = (file: string, orNone = false) =>
     (f.mainRuns ?? []).filter((r) => (r.path ? r.path.endsWith(`/${file}`) : orNone) && r.status === 'completed' && r.conclusion && !/^(cancelled|skipped)$/.test(r.conclusion)).sort((a, b) => ms(b.created_at) - ms(a.created_at))[0];
   const says = (r: MainRun) => `${r.conclusion} at ${(r.head_sha ?? '').slice(0, 9)}${r.html_url ? ` (${r.html_url})` : ''}`;
   const done = finished('ci.yml', true);
+  const broken = done && done.conclusion !== 'success' ? `main is broken: its newest finished CI run says ${says(done)}` : undefined;
+  // Nothing starts by itself, so nothing here could stop it. The one thing a go would run into at
+  // once is said beside the offer.
+  if (!f.state.since) {
+    if (broken) out.note.push(`${broken}. A go would start nothing before that is fixed: say so with the offer`);
+    return out;
+  }
   if (!done) out.read.push("main's newest finished CI run (the `mainRuns` fact)");
-  else if (done.conclusion !== 'success') out.stop.push(`main is broken: its newest finished CI run says ${says(done)}`);
+  if (broken) out.stop.push(broken);
   // The simulator run holds nothing, so nobody sees it red unless this says so.
   const sim = finished('sim-smoke.yml');
   if (sim && sim.conclusion !== 'success') out.note.push(`the simulator run on main says ${says(sim)}. It holds nothing; read it, and file what it found if nobody has`);
@@ -433,7 +446,7 @@ export function pausesOf(f: PauseInput): Pauses {
   const nothing: End[] = ['died', 'silent', 'gone'];
   const both = ends.length === 2 && ends.every((x) => nothing.includes(x.end));
   if (both && !f.wakes) out.read.push('whether the last two sessions reported before they ended (the `wakes` fact, an empty list if none did)');
-  else if (both) out.stop.push(`two sessions in a row ended with nothing: ${ends.map((x) => `PR-${x.l.row} (${x.l.session ?? 'no session'})`).join(', ')}; "go project" starts it again, and "go <row>" one row`);
+  else if (both) out.stop.push(`two sessions in a row ended with nothing: ${ends.map((x) => `PR-${x.l.row} (${x.l.session ?? 'no session'})`).join(', ')}; ${again}`);
 
   const asked = f.needsAction ?? {};
   const still = notLanded(alias, f, f.plan);
@@ -463,9 +476,8 @@ export function startsNow(i: { launch: RowId[]; state: Pick<GoState, 'go' | 'pau
   const out: Starts = { now: [], held: [], night: [] };
   for (const r of i.launch) {
     const at = i.state.picks.get(r);
-    const paused = !!i.pauses.paused && !(ms(at) > ms(i.state.pausedAt));
     const fresh = isFresh(at, i.now);
-    if (i.pauses.read.length || paused || (!fresh && i.pauses.stop.length)) out.held.push(r);
+    if (i.pauses.read.length || isHeldByPause(i.state, at) || (!fresh && i.pauses.stop.length)) out.held.push(r);
     else if (!fresh && !isDaytime(i.now)) out.night.push(r);
     else out.now.push(r);
   }
@@ -481,7 +493,7 @@ export function isDaytime(iso: string): boolean {
   return h >= DAY_START_HOUR && h < DAY_END_HOUR;
 }
 // Two dispatchers that wake in the same minute count the same free slots, so each project's
-// held rows start at a minute of its own: its place among the live ones, by name.
+// held rows start at a minute of its own: its place among the live ones, by name (up to thirty).
 export function morningOf(alias: string, live: string[]): string {
   return `07:${30 + ([...new Set([alias, ...live])].sort().indexOf(alias) % 30)}`;
 }

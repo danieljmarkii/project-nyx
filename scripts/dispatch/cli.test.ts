@@ -29,7 +29,7 @@ jest.setTimeout(30_000); // a busy machine takes its time to start a process
 // ---- the facts file, as a dispatcher writes it ------------------------------------------
 
 // Any shape at all may be in it: the command is what checks them.
-type Facts = { [K in keyof FactsFile | 'go' | 'picks' | 'rollbacks' | 'allowlistKeys' | 'progressSince' | 'projectIssues']?: unknown };
+type Facts = { [K in keyof FactsFile | 'go' | 'picks' | 'rollbacks' | 'allowlistKeys' | 'productionLib' | 'progressSince' | 'projectIssues']?: unknown };
 const PROJECT = { name: `${ALIAS}: a project for the preflight`, description: PAGE, url: 'https://linear.app/projectnyx/project/fixture-go-0a1b2c3d4e5f', firstDispatch: true };
 const BEGUN = { ...PROJECT, firstDispatch: false }; // more than one place, with no go
 const page = (...edits: [string, string][]) => ({ ...PROJECT, description: edits.reduce((p, [from, to]) => p.replace(from, to), PAGE) });
@@ -60,7 +60,7 @@ const finding = (n: number, direction: string, over: object = {}) => ({ id: `CUL
 const SORTED = { appConfig: {}, goLives: {}, roots: [], rowOutputs: {}, lastRun: '2026-12-22T00:00:00Z' };
 
 // A run update as Linear gives it, with every closing line; a case names the ones it is about.
-const LINES = { Dispatcher: SELF, Teach: 'none', 'Check-in': 'none', Go: 'none', Paused: 'none', 'Left out': 'none', Queued: 'none', 'Read to': 'none' };
+const LINES = { Dispatcher: SELF, Teach: 'none', 'Check-in': 'none', Go: 'none', Paused: 'none', 'Left out': 'none', Queued: 'none', 'Read to': `${SELF} · none` };
 type Lines = Partial<typeof LINES & { Successor: string }>;
 const lines = (over: Lines = {}) => Object.entries({ ...LINES, ...over }).map(([k, v]) => `${k}: ${v}`);
 const update = (createdAt: string, over: Lines = {}, ...launches: string[]) => ({ createdAt, body: ['**/dispatch run**', '', ...launches, '', ...lines(over)].join('\n') });
@@ -107,6 +107,49 @@ const rowsOffered = (offer: string) => [...offer.matchAll(/^\* PR-(\w+) · /gm)]
 const absent = (p: { lines: string[] }, wanted: (string | RegExp)[]) => wanted.filter((w) => !p.lines.some((l) => (typeof w === 'string' ? l === w : w.test(l))));
 const board = (text: string, line: string) => new RegExp(`^\\* \\*\\*${line}:\\*\\* (.*)$`, 'm').exec(text)?.[1];
 
+// ---- a repository of its own ------------------------------------------------------------
+
+// What the command reads from the repository it runs in: the two lists of flags, a server
+// function with the one file of lib/ it runs, and the ledger of the merges that were undone.
+const LEDGER = 'scripts/steward/rollbacks.json';
+const CODE: Record<string, string> = {
+  ...Object.fromEntries(['lib/appConfig.ts', 'supabase/functions/_shared/engineFlags.ts'].map((f) => [f, fs.readFileSync(path.join(REPO, f), 'utf8')])),
+  'supabase/functions/print/index.ts': "import { ink } from '../../../lib/ink.ts';\n",
+  'lib/ink.ts': "export const ink = 'blue';\n",
+};
+const NOTHING = '{ "rollbacks": [] }';
+const git = (cwd: string, args: string[], input = '') => {
+  const who = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' };
+  return execFileSync('git', args, { cwd, env: { NODE_ENV: 'test', PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...who }, encoding: 'utf8', input }).trim();
+};
+// `main`: the ledger on the main it last fetched. `tree`: the one in its own files. `ahead`: the
+// one on the main of the repository it was cloned from, which it has not fetched yet. `without`:
+// a file it does not have.
+function checkout({ main, tree, ahead, without }: { main?: string; tree?: string; ahead?: string; without?: string }): string {
+  const root = fs.mkdtempSync(path.join(dir, 'root-'));
+  const put = (rel: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), text);
+  };
+  for (const [rel, text] of Object.entries(CODE)) if (rel !== without) put(rel, text);
+  if (tree !== undefined) put(LEDGER, tree);
+  git(root, ['init', '--quiet']);
+  const commit = (at: string, ref: string, text: string) => {
+    git(at, ['update-index', '--add', '--cacheinfo', `100644,${git(at, ['hash-object', '-w', '--stdin'], text)},${LEDGER}`]);
+    git(at, ['update-ref', ref, git(at, ['commit-tree', git(at, ['write-tree']), '-m', 'the ledger'])]);
+  };
+  if (main !== undefined) commit(root, 'refs/remotes/origin/main', main);
+  if (ahead !== undefined) {
+    const origin = fs.mkdtempSync(path.join(dir, 'origin-'));
+    git(origin, ['init', '--quiet']);
+    commit(origin, 'refs/heads/main', ahead);
+    git(root, ['remote', 'add', 'origin', origin]);
+  }
+  return root;
+}
+
+// ---- what was said ------------------------------------------------------------------------
+
 // The session prints the kickoff's offer, as the command line gave it, and the PM answers.
 const HELLO = saidLine(1, '2026-12-24T15:59:00Z', 'Reading the page.', FIRST);
 const kickoff = plan(facts(), [HELLO]);
@@ -129,6 +172,7 @@ const STARTS_01 = '\nStart now, no word needed: PR-01\n';
 const HELD_01 = '\nStart now: none\nReady, and held by the lines above: PR-01 (picked)\n';
 const pausedAt = (at: string) => `\n Paused: you paused it (${at}); `;
 const ASKS_AGAIN = '"go project" starts it again (you paused it 12/24)';
+const ASKS_ONE = '"go" and its number starts a row (you paused it 12/24)'; // where no go can count
 const NOT_YET = 'No offer: what is not read or not settled above comes first. Then run plan again.';
 
 describe('one go, from the offer to the next session', () => {
@@ -138,7 +182,7 @@ describe('one go, from the offer to the next session', () => {
     expect(kickoff.text).not.toMatch(/Start now/);
     expect(kickoff.text).toContain('\nProposed, each needing a pick (rank order): PR-01\nRecommended: the offer at the end, and nothing beside it\n');
     expect(kickoff.text).toContain('\n PR-01  The first printer  · build\n    on the path. Asks you ≈ 1: the pick.\n    routine · kept: none\nReady but over the cap: PR-06, PR-07\n');
-    expect(kickoff.text).toContain('\nBoard (digest; parses):\n');
+    expect(absent(kickoff, ['Idle children: none', 'Memory against GitHub: agrees', 'Board (digest; parses):'])).toEqual([]);
     expect(board(kickoff.text, 'Needs you')).toBe('"go project", to start its rows');
     expect(kickoff.lines.at(-1)).toBe('--- end offer ---');
     expect(OFFER).toMatch(/^\*\*Go project · Fixture go\*\* · https:/);
@@ -166,7 +210,7 @@ describe('one go, from the offer to the next session', () => {
       'Start now, no word needed: PR-01, PR-07',
       ' PR-01  The first printer  · build',
     ]);
-    expect(p.text).toContain('Proposed, each needing a pick (rank order): PR-06'); // off the path
+    expect(p.text).toMatch(/\nProposed, each needing a pick \(rank order\): PR-06\n[^]*\n PR-06 {2}An off-path tidy {2}· build\n {4}off the path \(never recommended, and on no go\)/);
     expect(board(p.text, 'Next')).toMatch(/^PR-01 \(starts by itself\); PR-07 \(starts by itself\); PR-06 \(proposed\); /);
     expect(p.text).not.toContain('--- offer ---');
     expect(closing(p.text)).toEqual(lines(AFTER_GO));
@@ -223,14 +267,14 @@ describe('what stands in for a go, and does not', () => {
 
   it('with no record there is no go and no offer, and only the rows the dispatcher says were picked start', () => {
     // Nor does this machine know its session's id, so the dispatcher gives that too.
-    const p = plan(facts({ project: BEGUN, picked: ['7'], dispatcher: SELF }), null, { session: null });
+    const p = plan(facts({ project: BEGUN, picked: { 7: LATER }, dispatcher: SELF }), null, { session: null });
     expect(p.status).toBe(0);
     expect(p.text).toContain("One go: this session's own record was not read, so none can be found or offered here. Every row needs a typed pick; tell the PM.");
     expect(p.text).toContain('\nStart now, no word needed: PR-07 (picked)\n');
     expect(p.text).toContain('Proposed, each needing a pick (rank order): PR-01, PR-06\nRecommended (on the path): PR-01\n');
     expect(p.text).not.toContain('--- offer ---');
     expect(p.lines.at(-1)).toBe('Size: not read, and it holds nothing.');
-    expect(closing(p.text)).toEqual(lines({ Queued: `PR-07 (${NOON})` }));
+    expect(closing(p.text)).toEqual(lines({ Queued: `PR-07 (${LATER})` }));
   });
 
   // The switch is a line of code, so this runs a copy of the command with it flipped.
@@ -240,8 +284,9 @@ describe('what stands in for a go, and does not', () => {
     const file = path.join(copy, 'scripts/steward/selfMerge.ts');
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('PUBLIC_BUILD_SHIPPED = false', 'PUBLIC_BUILD_SHIPPED = true'));
     const p = plan(facts(), [...WITH_GO, typedLine(8, LATER, 'pause')], { script: path.join(copy, 'scripts/dispatch/cli.ts') }).text;
-    expect(p).toContain(`\nOne go: ended with the first public build, so every row needs the PM's pick until they say otherwise.${pausedAt(LATER)}`);
-    expect(p).not.toMatch(/Start now|--- offer ---/);
+    expect(p).toContain(`\nOne go: ended with the first public build, so every row needs the PM's pick until they say otherwise.${pausedAt(LATER)}"go" and its number starts one row\n`);
+    expect(p).not.toMatch(/Start now|--- offer ---|"go project"/);
+    expect(board(p, 'Needs you')).toBe(`${ASKS_ONE}; a pick: PR-01`);
     expect(closing(p)).toContain(`Paused: ${LATER}`);
   });
 });
@@ -263,21 +308,24 @@ describe('an update carries the lines this run printed, or does not go out', () 
     expect(checkUpdate(text, facts(), [HELLO])).toMatchObject(refused('Go: is not the line plan printed ("Go: none")', 'Successor: "<the new session id>" is no session started here'));
   });
 
-  it('without the line of each session started since the last one, its own row on it, or handing over to one nobody made here', () => {
+  it('without the line of each session started since the last one, its own row on it, with one nobody started, or handing over to one nobody made here', () => {
     const at = '2026-12-24T18:05:00Z';
     // Three more this one started need no line: one an update lists already, one older than the
     // updates that were read, and one for another project.
     const older = [...made('session_06', '2026-12-24T16:10:00Z', '06'), ...made('session_07', '2026-12-24T16:20:00Z', '07'), ...made('session_99', at, '01', 'Weight')];
     const record = [...WITH_GO, ...older, ...made('session_01', at, '01'), ...made('session_02', at, '02'), ...made(NEXT, at)];
-    const f = facts({ updates: [update('2026-12-24T16:30:00Z', AFTER_GO, launchLine('07', 'session_07', '2026-12-24T16:20:00Z')), update('2026-12-24T16:12:00Z', AFTER_GO)] });
+    const f = facts({ launches: [started('04', 'session_04')], updates: [update('2026-12-24T16:30:00Z', AFTER_GO, launchLine('07', 'session_07', '2026-12-24T16:20:00Z')), update('2026-12-24T16:12:00Z', AFTER_GO)] });
     const post = (next: string, ...launches: string[]) => checkUpdate(handedTo(next, update(at, AFTER_GO, ...launches).body), f, record, { clock: '2026-12-24T18:06:00Z' });
     const [first, second] = [launchLine('01', 'session_01', at), launchLine('02', 'session_02', at)];
-    expect(post(NEXT, first, second)).toMatchObject(OK);
-    expect(post('session_01Elsewhere', first.replace('PR-01', 'PR-07'))).toMatchObject(refused(
+    expect(post(NEXT, first, second, launchLine('04', 'session_04'))).toMatchObject(OK); // the last from another chat, by the facts
+    expect(post('session_01Elsewhere', first.replace('PR-01', 'PR-07'), launchLine('03', 'session_03', at))).toMatchObject(refused(
+      'the launch line for session_03: nothing here says that session was started (one that was goes into `launches` first)',
       `the launch line for session_01 says PR-07 on ${headRef('01')}, and it was started for PR-01 on ${headRef('01')}`,
       `no launch line for session_02, started here at ${at} for PR-02`,
       'Successor: "session_01Elsewhere" is no session started here',
     ));
+    // A machine without its record cannot tell, so it does not say.
+    expect(checkUpdate(update(NOON, {}, launchLine('03', 'session_03')).body, facts({ dispatcher: SELF }), null)).toMatchObject(OK);
   });
 });
 
@@ -319,6 +367,7 @@ describe('what holds a start, with a go or with none', () => {
     ]);
     expect(p.text).toContain(HELD_01);
     expect(p.text).toContain('\n not read for s7, s6: add each to needsAction from get_session\n');
+    expect(board(p.text, 'Next')).toMatch(/^PR-01 \(ready, and held\)/);
     // One of those sessions may be building a row the list would offer.
     expect(p.lines.at(-1)).toBe(NOT_YET);
   });
@@ -334,7 +383,15 @@ describe('what holds a start, with a go or with none', () => {
     expect(p.text).toContain(HELD_01);
     expect(p.text).not.toContain(' Not read'); // the words are said once, above
     expect(board(p.text, 'Needs you')?.startsWith(`${ASKS_AGAIN}; paused: main is broken: `)).toBe(true);
+    expect(board(p.text, 'Needs you')?.match(/PR-07/g)).toHaveLength(1);
     expect(p.lines.at(-1)).toBe(NOT_YET);
+  });
+
+  // The PM would answer the offer and see nothing start.
+  it('with no go, a broken main is said for the offer that goes out all the same', () => {
+    const p = plan(facts({ mainRuns: [mainRun('failure', LATER, 'abcdef1234')] }), [HELLO]).text;
+    expect(p).toContain('\nOne go: none\n Note: main is broken: its newest finished CI run says failure at abcdef123. A go would start nothing before that is fixed: say so with the offer\n');
+    expect(offerIn(p)).toBe(OFFER);
   });
 
   it('the night, by the machine\'s clock, until a minute that is this project\'s own; a row picked just now does not wait', () => {
@@ -342,8 +399,10 @@ describe('what holds a start, with a go or with none', () => {
     const early = { project: 'Early', issue: 'CUL-8001', branch: 'claude/early-pr01-12241606' };
     const f = facts({ now: '2026-12-25T03:55:00Z', project: BEGUN, others: [other('Early')], launches: [started('01', 'w1', early)], sessions: { w1: 'working' } });
     const p = plan(f, [...QUEUED, typedLine(8, '2026-12-25T03:50:00Z', 'go 07')], { clock: '2026-12-25T04:05:00Z' }).text;
+    expect(p).toContain(' · facts as of 2026-12-25T03:55:00Z ('); // how old they are is there to see
     expect(p).toContain('\nStart now, no word needed: PR-07 (picked)\n');
     expect(p).toContain('\nReady, held for the night (10 PM to 7 AM): PR-01 (picked). Arm one check-in for 07:31.\n');
+    expect(board(p, 'Next')).toMatch(/PR-01 \(starts in the morning\).*PR-07 \(starts by itself\)|PR-07 \(starts by itself\).*PR-01 \(starts in the morning\)/);
   });
 
   it('a session that waits for an answer holds its own row, and nothing else', () => {
@@ -355,25 +414,25 @@ describe('what holds a start, with a go or with none', () => {
     expect(p).not.toMatch(/Proposed[^\n]*PR-01/);
   });
 
-  it('two sessions in a row that ended with nothing', () => {
-    const f = facts({ launches: [started('01', 's1'), started('07', 's7', { at: '2026-12-24T16:07:00Z' })], sessions: { s1: 'failed', s7: 'completed' } });
-    expect(plan(f, WITH_GO).text).toContain('\n Paused: two sessions in a row ended with nothing: PR-07 (s7), PR-01 (s1); ');
-  });
-
-  it('a weekly meter that runs out early', () => {
+  it('two sessions in a row that ended with nothing, and a weekly meter that runs out early', () => {
     const resets = Date.parse('2026-12-28T18:00:00Z') / 1000; // three days gone, four to go
     const meter = callLines('list_events', { session_id: SELF, kinds: ['rate_limit_event'] }, { data: [meterEvent('2026-12-24T17:50:00Z', 0.6, resets)] });
-    const p = plan(facts(), [...WITH_GO, ...meter]).text;
+    const f = facts({ launches: [started('01', 's1'), started('07', 's7', { at: '2026-12-24T16:07:00Z' })], sessions: { s1: 'failed', s7: 'completed' } });
+    const p = plan(f, [...WITH_GO, ...meter]).text;
+    expect(p).toContain('\n Paused: two sessions in a row ended with nothing: PR-07 (s7), PR-01 (s1); "go project" starts it again, and "go" and its number one row\n');
     expect(p).toMatch(/\n Paused: the weekly usage meter runs out before it resets \(60% used, on pace for 140%\)/);
     expect(p).not.toMatch(/Start now, no word|\n Note:/);
+    // It goes on the project's page, where anything between < and > would vanish.
+    expect(board(p, 'Needs you')).not.toContain('<');
   });
 });
 
 describe('a pause', () => {
+  const POSTED = update('2026-12-24T16:30:00Z', AFTER_GO);
   it.each<[string, Facts, string[], string?]>([
-    ['typed here, past an older one the go lifted', { updates: [pausePost(OFFERED)] }, [typedLine(8, LATER, 'pause')]],
+    ['typed here, past an older one the go lifted', { updates: [POSTED, pausePost(OFFERED)] }, [typedLine(8, LATER, 'pause')]],
     // The session that posts it writes the hour itself, and one in Chicago's would come before the go.
-    ['posted from another session, with the wrong hour in its words', { updates: [pausePost(LATER, '2026-12-24T11:30:00Z')] }, []],
+    ['posted from another session, with the wrong hour in its words', { updates: [pausePost(LATER, '2026-12-24T11:30:00Z'), POSTED] }, []],
     // Written so nobody can date it, it stands from the update that says it, on this run and the next.
     ['carried in words that are no time', { updates: [update('2026-12-24T17:40:00Z', { ...AFTER_GO, Paused: 'this evening' })] }, [], '2026-12-24T17:40:00Z'],
   ])('%s, holds a proven go, and the offer comes back with it', (_, over, typed, at = LATER) => {
@@ -384,16 +443,27 @@ describe('a pause', () => {
     // The Board asks for one thing, once.
     expect(board(p, 'Needs you')).toBe(ASKS_AGAIN);
     expect(board(p, 'Next')).toMatch(/^PR-01 \(ready, and paused\)/);
+    // The next update says so, and has nothing else to say but how far this session was read.
     expect(closing(p)).toContain(`Paused: ${at}`);
+    expect(p).toMatch(/\(one is due now, whatever else this run did: Paused(?:, Read to)? changed\):\n/);
   });
 
-  it.each([
-    ['with the go\'s two messages still to be read', UNPROVEN],
-    ['on a machine with no record of the session', null],
-  ])('is printed and posted, %s', (_, record) => {
-    const p = plan(facts({ updates: [pausePost(LATER)] }), record).text;
+  it('is printed and posted with the go\'s two messages still to be read', () => {
+    const p = plan(facts({ updates: [pausePost(LATER)] }), UNPROVEN).text;
     expect(p).toContain(pausedAt(LATER));
-    expect(closing(p)).toContain(`Paused: ${LATER}`);
+    expect(closing(p)).toEqual(expect.arrayContaining([`Dispatcher: ${SELF}`, `Paused: ${LATER}`]));
+  });
+
+  it('on a machine with no record of the session, nor its id, is lifted a row at a time by what was picked after it, and no go is asked for', () => {
+    // A first run has one place, and the row that is paused leaves it to the one that can start.
+    const picked = { '01': '2026-12-24T17:29:00Z', '07': '2026-12-24T17:31:00Z' };
+    const p = plan(facts({ updates: [pausePost(LATER)], picked }), null, { session: null }).text;
+    expect(p).toContain(`${pausedAt(LATER)}"go" and its number starts one row\n`);
+    expect(p).toContain('\nStart now, no word needed: PR-07 (picked)\n');
+    expect(p).toContain('\n PR-01 (picked) waits: for a free slot\n');
+    expect(board(p, 'Needs you')).toBe(ASKS_ONE);
+    expect(p).not.toContain('"go project"');
+    expect(closing(p)).toEqual(expect.arrayContaining(['Dispatcher: <this session>', `Paused: ${LATER}`, 'Read to: none']));
   });
 
   it('is lifted by a newer go, wherever it was typed and however its time was written', () => {
@@ -411,6 +481,7 @@ describe('a pause', () => {
     expect(p).toContain('\nReady, and held by the lines above: PR-01\n');
     expect(p).toContain('\nBoard (table; parses):\n');
     expect(board(p, 'Waiting on you')).toBe(ASKS_AGAIN);
+    expect(board(p, 'Ready')).toMatch(/^PR-07 \(starts by itself\); PR-01 \(ready, and paused\)/);
   });
 
   it('in a project with no go holds the row queued behind it, and the offer leaves out what was taken out', () => {
@@ -431,7 +502,7 @@ describe('a row the PM picked', () => {
     const p = plan(facts({ cap: 1, updates: [update('2026-12-24T15:30:00Z', { Queued: 'PR-01 (2026-12-24T15:00:00Z)' })] }), [...WITH_GO, typedLine(8, LATER, 'go 07')]).text;
     expect(p).toContain('\nStart now, no word needed: PR-07 (picked)\n');
     expect(p).toContain('\n PR-01 (picked) waits: for a free slot\n');
-    expect(p).toContain('\nReady but over the cap (one the go covers starts as a slot frees): PR-01, PR-06\n');
+    expect(p).toMatch(/\nReady but over the cap \(one the go covers starts as a slot frees\): PR-01\b/);
   });
 
   it('starts once: its launch uses the word up, an issue with no row included, and one off the finish line runs out, out loud', () => {
@@ -451,7 +522,7 @@ describe('a row the PM picked', () => {
 
   it('is named with what it waits for, or why nothing starts for it, whatever its state', () => {
     const f = facts({ prs: [merged('01'), pull('07')], launches: ['01', '02', '07'].map((r) => started(r, `s${r}`)), sessions: { s01: 'completed', s02: 'working', s07: 'completed' }, needsAction: { s07: null } });
-    const p = plan(f, [...WITH_GO, typedLine(8, LATER, 'go 01, 02, 05, 06, 07, CUL-9088')]);
+    const p = plan(f, [...WITH_GO, typedLine(8, LATER, 'go 01, 02, CUL-9005, 06, 07, CUL-9088')]); // PR-05 by its issue
     expect(p.lines.filter((l) => l.includes('(picked)'))).toEqual([
       'Start now, no word needed: PR-06 (picked), PR-03, PR-04',
       ' PR-01 (picked) has merged as #901, so nothing starts for it',
@@ -479,7 +550,7 @@ describe('what nobody read, short of holding every start', () => {
     const p = plan(facts({ branches: undefined, triggers: undefined, notes: undefined, checkRuns: undefined, needsAction: undefined, appliedMigrations: undefined, updates: [update('2026-12-24T16:30:00Z', { ...AFTER_GO, ...kept })] }), WITH_GO);
     expect(p.text).toContain(STARTS_BOTH);
     expect(absent(p, [
-      /^ Not given, and it holds nothing: `branches`, `triggers`, `notes`, `checkRuns`/,
+      ' Not given, and it holds nothing: `branches`, `triggers`, `notes`, `checkRuns`',
       'PM queue: not read (no pmQueue in the facts)',
       '       (no applied-migrations list given: every PR migration reads as unapplied, so an idle one parks)',
       'Found since last run: the sort did not run (no findings in the facts file)',
@@ -504,6 +575,8 @@ describe('a project with no go', () => {
     expect(p.lines.at(-1)).toBe('No offer: the facts carry no `project.url` (get_project returns it), so a go could not be tied to this project.');
     expect(p.text).toContain('\nRecommended (on the path): PR-01\n');
     expect(p.text).toContain(pausedAt(LATER));
+    expect(p.text).not.toContain('"go project"'); // none could be proven
+    expect(board(p.text, 'Needs you')).toBe(`${ASKS_ONE}; a pick: PR-01`);
     expect(closing(p.text)).toContain(`Paused: ${LATER}`);
   });
 
@@ -540,14 +613,21 @@ describe('a project with no go', () => {
     expect(offer).toContain('Your queue holds 32 questions, past its limit of 30');
   });
 
+  it('three things that wait for the PM are named with what they hold, and any more are counted', () => {
+    const after: Record<string, string> = { '02': 'The second printer | PR-01', '03': 'Vomit escalation wording | PR-01', '04': 'A migration for the fixture column | PR-01', '05': 'The third printer | PR-02' };
+    const waits = (...rows: string[]) => plan(facts({ project: page(...rows.map((r): [string, string] => [after[r], `${after[r]}, question ${Number(r)} ruled`])) }), [HELLO]).lines.find((l) => l.startsWith('Holding rows on you:'));
+    expect(waits('02', '03', '04')).toMatch(/^Holding rows on you: (?:question \d ruled \(frees 0, holds \d\)(?:; |$)){3}$/);
+    expect(waits('02', '03', '04', '05')).toMatch(/^Holding rows on you: (?:question \d ruled \(frees 0, holds \d\)(?:; )?){3} and 1 more$/);
+  });
+
   it('on a busy project everything that holds a row, and everything else the run found, is there to read', () => {
     const others = (number: number, migration: string) => pull('10', { number, headRef: `claude/other-${number}`, files: ['lib/sync.ts', migration] });
     const p = plan(facts({
-      project: page(['| Vomit escalation wording | PR-01 |', '| Vomit escalation wording | PR-01, the wording ruled |'], ['| The third printer | PR-02 |', '| The third printer | PR-02, before GA |']),
+      project: page(['| Vomit escalation wording | PR-01 |', '| Vomit escalation wording | PR-01, the wording ruled |'], ['| The third printer | PR-02 |', '| The third printer | PR-02, before GA |'], ['Builds `scripts/dispatch/fixtureF.ts`', 'Builds `lib/ink.ts`']),
       cap: 3, launches: [started('04', 's4')], sessions: { s4: 'blocked' }, needsAction: { s4: 'Approve or deny Bash' }, titles: { s4: 'The migration' }, pmQueue: FULL_QUEUE,
       prs: [others(910, 'supabase/migrations/151_a.sql'), others(911, 'supabase/migrations/151_b.sql')],
-      productionLib: ['scripts/dispatch/fixtureF.ts'], unblock: ['U1 · add the Done when line of PR-05'], index: 'CUL-9900', issues: ADDED,
-    }), [HELLO]);
+      productionLib: [], unblock: ['U1 · add the Done when line of PR-05'], index: 'CUL-9900', issues: ADDED,
+    }), [HELLO], { cwd: checkout({ main: NOTHING, tree: NOTHING }) });
     expect(absent(p, [
       '       waiting on the PM 3 of 3 · writes production 3 of 3 · migrations 3 of 1',
       'Scope: 6 planned · 7 now (+1 added this week)',
@@ -557,8 +637,9 @@ describe('a project with no go', () => {
       'Holding rows on you: the wording ruled (frees 0, holds 1)',
       'Release and GA gates: before GA (holds PR-05)',
       'Ready but over the cap: PR-01, PR-06',
+      'Held:',
       ' PR-03 — after PR-01, not merged; a ruling: "the wording ruled"',
-      ' PR-07 — writes production: 3 of 3', // the server runs the file it builds, so its merge is the PM's too
+      ' PR-07 — writes production: 3 of 3', // the server runs the file it builds, whatever the facts say, so its merge is the PM's too
       ' PR-04 — a permission prompt: "Approve or deny Bash" in "The migration" (s4); open that session and answer it',
       '* **Unblock:** U1 · add the Done when line of PR-05',
       '* **For you:** the wording ruled (frees 0) → CUL-9900',
@@ -583,7 +664,7 @@ describe('a row taken back stays out until the PM names it', () => {
     const f = facts({ dispatcher: SELF, updates: [bare('2026-12-24T17:02:00Z'), { body: handedTo(NEXT, updateOf(taken)), createdAt: '2026-12-24T17:01:00Z' }] });
     const next = plan(f, [HELLO, ...reads()], { session: NEXT }).text;
     expect(next).toContain(STARTS_01);
-    expect(closing(next)).toEqual(lines({ Dispatcher: NEXT, Go: GO, 'Left out': OUT_07 }));
+    expect(closing(next)).toEqual(lines({ Dispatcher: NEXT, Go: GO, 'Left out': OUT_07, 'Read to': `${NEXT} · none` }));
   });
 
   it('typed before the go\'s two messages were read, as a pause is: the session after has both from the update', () => {
@@ -621,6 +702,7 @@ describe('a row taken back stays out until the PM names it', () => {
     expect(open.startsWith(`"can we wait with the last one" (${LATER}): `)).toBe(true);
     expect(open).toContain(`\`heard\`: {"${id(8)}": "pause"}`); // where its meaning goes
     expect(p).toContain('\nReady, and held by the lines above: PR-01, PR-07\n');
+    expect(board(p, 'Next')).toMatch(/^PR-01 \(ready, and held\); PR-07 \(ready, and held\); /);
     expect(checkUpdate(updateOf(p), facts(), record)).toMatchObject(refused(`not settled: ${open}`));
     const told = plan(facts({ heard: { [id(8)]: 'skip 07' } }), record).text;
     expect(told).toContain(`\nTaken from what the PM typed (say so to them):\n "can we wait with the last one" (${LATER}) as skip 07\n`);
@@ -662,9 +744,11 @@ describe('another session runs the project now', () => {
     expect(closing(p)).toEqual(lines({ ...carried, 'Check-in': 'none', 'Read to': typed.length ? `${SELF} · ${id(8)} · ${LATER}` : AFTER_GO['Read to'] }));
   });
 
-  it('what was typed over there is asked for before anything starts here', () => {
-    const p = plan(facts({ updates, sessions: { [NEXT]: 'gone' } }), WITH_GO).text;
-    expect(p).toMatch(new RegExp(`\nNot settled, so nothing starts, .*:\n what the PM typed in ${NEXT}, .*, after 2026-12-24T17:00:00Z\\. .*\`heard\`: {"${NEXT}": "nothing"}`));
+  it('what was typed over there after the last word its update had read is asked for before anything starts here', () => {
+    const read = '2026-12-24T16:58:00Z';
+    const last = update('2026-12-24T17:00:00Z', { Dispatcher: NEXT, ...carried, 'Read to': `${NEXT} · ${id(5)} · ${read}` });
+    const p = plan(facts({ updates: [last], sessions: { [NEXT]: 'gone' } }), WITH_GO).text;
+    expect(p).toMatch(new RegExp(`\nNot settled, so nothing starts, .*:\n what the PM typed in ${NEXT}, .*, after ${read}\\. .*\`heard\`: {"${NEXT}": "nothing"}`));
     expect(p).toContain('\nStart now: none\n');
   });
 
@@ -679,6 +763,7 @@ describe('another session runs the project now', () => {
     const p = plan(facts({ updates: [update('2026-12-24T16:30:00Z', { ...AFTER_GO, 'Check-in': LATER, Successor: NEXT })] }), [...WITH_GO, typedLine(8, '2026-12-24T16:29:00Z', 'take over'), saidLine(9, LATER, 'Take over is what brings it back here.')]);
     expect(p.lines.slice(1, 3)).toEqual([moved('2026-12-24T16:30:00Z'), ` Not read: whether ${NEXT} still runs this project (get_session, into \`sessions\`; "gone" when there is none or it is archived)`]);
     expect(closing(p.text)).toContain('Check-in: none'); // the one it carried has passed
+    expect(p.text).toContain('\nClosing lines for an update (none is due for these alone):\n'); // the hand over was the update
   });
 
   it('a typed /sweep takes over the loose ends', () => {
@@ -702,7 +787,7 @@ describe('what GitHub and the updates say, over the list the dispatcher wrote', 
       updates: [update('2026-12-24T16:40:00Z', AFTER_GO), older],
       launches: [
         started('03', undefined), // its session is in the update
-        started('04', 'session_04', { project: PROJECT.name, branch: undefined, issue: 'CUL-8004' }), // the full name
+        started('4', 'session_04', { project: PROJECT.name, branch: undefined, issue: 'CUL-8004' }), // the full name, and nothing but its number to find it by
         started('6', 'session_06', { project: 'the fixture', branch: undefined, issue: 'CUL-9006' }), // a name of the dispatcher's own
       ],
       sessions: inState('working', ['01', '02', '03', '04', '06', '07'].map((r) => `session_${r}`)),
@@ -808,12 +893,16 @@ describe('what was found since the last run', () => {
       'Class stop: no surface read for CUL-9101, CUL-9102, CUL-9106, CUL-9107, so they count toward no class (add each one\'s surface to the facts)',
       'Alarm (follow-up): PR-01 has 3 follow-ups in 7 days (CUL-9101, CUL-9102, CUL-9103). Is its design right before another?',
       /^ {4}holds CUL-9103; file a Live harm stopgap issue \(/,
+      'No row on the page (door 3 only): ',
       ' CUL-9103 — PR-07 needs a second plug → proposed PR-?, blocks PR-07 · held: third follow-up in 7 days under PR-01',
       ' CUL-9105 — PR-07 cannot build → proposed PR-?, blocks PR-07',
+      'Live fixes (door 1, "go CUL-NNN" launches via --row): ',
       /^ CUL-9104 — A warning never shows, Fixture go, unclaimed since 2026-12-23T12:00:00Z; prompt line: if the fix needs a ruling, ship the stopgap first: /,
       'Parked but holding a row ("unlink CUL-NNN"): CUL-9106 — CUL-9005',
+      'Sort writes (each with its comment quoting why): ',
       /^ CUL-9104: add label Live harm — tagged QUIET; /,
       ' CUL-9104: add label Waiting on PM — Live harm with no live claim 24 hours after it was filed',
+      'The read, per finding:',
       ' CUL-9105 — door 3: tagged neither; blocks on-path PR-07',
     ])).toEqual([]);
   });
@@ -821,38 +910,7 @@ describe('what was found since the last run', () => {
 
 // The command reads these from the repository it runs in, so each case gets a root of its own.
 describe('what it reads from the repository, never from the facts', () => {
-  const LEDGER = 'scripts/steward/rollbacks.json';
-  const KEYS = ['lib/appConfig.ts', 'supabase/functions/_shared/engineFlags.ts'];
-  const NOTHING = '{ "rollbacks": [] }';
   const UNDONE = JSON.stringify({ rollbacks: [{ pr: 901, why: 'it broke the build' }, { pr: 850, why: 'another row' }, { pr: 907, why: 'the wrong printer' }] });
-  const git = (cwd: string, args: string[], input = '') => {
-    const who = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' };
-    return execFileSync('git', args, { cwd, env: { NODE_ENV: 'test', PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...who }, encoding: 'utf8', input }).trim();
-  };
-  // `main`: the ledger on the main it last fetched. `tree`: the one in its own files. `ahead`: the
-  // one on the main of the repository it was cloned from, which it has not fetched yet.
-  function checkout(files: string[], { main, tree, ahead }: { main?: string; tree?: string; ahead?: string }): string {
-    const root = fs.mkdtempSync(path.join(dir, 'root-'));
-    const put = (rel: string, text: string) => {
-      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
-      fs.writeFileSync(path.join(root, rel), text);
-    };
-    for (const rel of files) put(rel, fs.readFileSync(path.join(REPO, rel), 'utf8'));
-    if (tree !== undefined) put(LEDGER, tree);
-    git(root, ['init', '--quiet']);
-    const commit = (at: string, ref: string, text: string) => {
-      git(at, ['update-index', '--add', '--cacheinfo', `100644,${git(at, ['hash-object', '-w', '--stdin'], text)},${LEDGER}`]);
-      git(at, ['update-ref', ref, git(at, ['commit-tree', git(at, ['write-tree']), '-m', 'the ledger'])]);
-    };
-    if (main !== undefined) commit(root, 'refs/remotes/origin/main', main);
-    if (ahead !== undefined) {
-      const origin = fs.mkdtempSync(path.join(dir, 'origin-'));
-      git(origin, ['init', '--quiet']);
-      commit(origin, 'refs/heads/main', ahead);
-      git(root, ['remote', 'add', 'origin', origin]);
-    }
-    return root;
-  }
   const f = facts({ prs: [merged('01'), merged('07')], rollbacks: [] });
   const [UNDID_01, UNDID_07] = ['\n PR-01 — #901 was rolled back (it broke the build)\n', '\n PR-07 — #907 was rolled back (the wrong printer)\n'];
 
@@ -860,7 +918,7 @@ describe('what it reads from the repository, never from the facts', () => {
     ['main\'s own copy, where the checkout is older', { main: UNDONE, tree: NOTHING }],
     ['the checkout\'s, where main\'s is not the ledger', { main: '[]', tree: UNDONE }],
   ])('a merge that was undone frees no row, and its own needs a word, by %s', (_, ledger) => {
-    const p = plan(f, WITH_GO, { cwd: checkout(KEYS, ledger) }).text;
+    const p = plan(f, WITH_GO, { cwd: checkout(ledger) }).text;
     expect(p).toContain('\nStart now: none\n');
     expect(p).toContain('\n PR-02 — after PR-01, not merged\n');
     expect(p).toContain(UNDID_01);
@@ -873,19 +931,23 @@ describe('what it reads from the repository, never from the facts', () => {
     ['plan', UNDID_01],
     ['progress', 'PR-01: #901 was rolled back (it broke the build) ("go 01" starts it)'],
   ])('one undone since the last fetch is seen by %s', (command, says) => {
-    const cwd = checkout(KEYS, { main: NOTHING, tree: NOTHING, ahead: UNDONE });
+    const cwd = checkout({ main: NOTHING, tree: NOTHING, ahead: UNDONE });
     expect(cli((_, file) => [command, file], { ...f, now: new Date().toISOString() }, WITH_GO, { cwd, clock: null }).text).toContain(says);
   });
 
   it('where main cannot be asked, or the facts are old by this machine\'s clock, nothing starts', () => {
-    const p = plan(f, WITH_GO, { cwd: checkout(KEYS, { main: NOTHING, tree: NOTHING }), clock: null }).text;
+    const p = plan(f, WITH_GO, { cwd: checkout({ main: NOTHING, tree: NOTHING }), clock: null }).text;
     expect(p).toContain('\n Not read, so nothing starts yet: which merges were undone on main (`git fetch origin main` failed here, or scripts/steward/rollbacks.json is not on it)\n');
     expect(p).toMatch(/\n Not read, so nothing starts yet: (?:anything after 2026-12-24T18:00:00Z, \d+ minutes ago by this machine's clock|the facts' time, 2026-12-24T18:00:00Z, is ahead of this machine's \()/);
     expect(p).not.toContain('Start now, no word needed');
   });
 
-  it('which flags take an allowlist is never guessed: with half of them unread the run stops', () => {
-    expect(plan(facts({ allowlistKeys: ['a_key_the_facts_name'] }), WITH_GO, { cwd: checkout(KEYS.slice(0, 1), { tree: UNDONE }) })).toMatchObject({ status: 2, text: '', err: 'could not read ALLOWLIST_FLAG_KEYS and ENGINE_KEYS from the code\n' });
+  it.each([
+    ['which flags take an allowlist', 'supabase/functions/_shared/engineFlags.ts', 'could not read ALLOWLIST_FLAG_KEYS and ENGINE_KEYS from the code\n'],
+    ['which files of lib/ production runs', 'supabase/functions/print/index.ts', 'could not read supabase/functions, so nothing says which lib/ files production runs\n'],
+  ])('%s is never guessed: with one file of the code gone the run stops', (_, without, err) => {
+    const told = facts({ allowlistKeys: ['a_key_the_facts_name'], productionLib: ['lib/ink.ts'] });
+    expect(plan(told, WITH_GO, { cwd: checkout({ tree: NOTHING, without }) })).toMatchObject({ status: 2, text: '', err });
   });
 });
 
@@ -937,20 +999,23 @@ describe('the progress update', () => {
     expect(absent({ lines: mail.body.split('\n') }, [
       /^Progress: 0 of 7 merged .* · 1 in flight$/,
       'Scope: 6 planned · 7 now (+1 added this week)',
-      'Moved since Dec 23 12:00 CT: stopped 01 (your word on its plan) · launched 01',
+      'Moved since Dec 23 12:00 CT: stopped PR-01 (your word on its plan) · launched PR-01',
       /^Next: ready now: PR-07 · on your "go 06": PR-06 · on PR-01 merging: PR-02, PR-03, PR-04 · /,
       'On you: nothing',
       /^Estimate: 6 rows to run ≈ 1 round of 6 slots .*\(basis: 3 merged launches repo-wide \(only 0 here\).*; not counted: 1 waiting on you/,
     ])).toEqual([]);
   });
 
-  it.each<[string, string[], string, string]>([
-    ['paused', [...WITH_GO, typedLine(8, LATER, 'pause')], 'Next: on your "go project" (it is paused): PR-01, PR-07', `On you: ${ASKS_AGAIN} → CUL-9900`],
-    ['with no go yet', [HELLO], 'Next: ready now: PR-01', 'On you: "go project", to start its rows → CUL-9900'],
-  ])('of a project that is %s asks for what the Board asks for', (_, record, next, ask) => {
-    const p = progress(facts({ index: 'CUL-9900' }), record);
-    expect(says(p, 'Next')?.slice(0, next.length)).toBe(next);
-    expect(says(p, 'On you')).toBe(ask);
+  it.each<[string, Facts, string[], string, string]>([
+    ['paused, with one row named since', {}, [...WITH_GO, typedLine(8, LATER, 'pause'), typedLine(9, '2026-12-24T17:45:00Z', 'go 07')], 'ready now: PR-07 · on your "go project" (it is paused): PR-01', ASKS_AGAIN],
+    ['stopped by a broken main', { mainRuns: [mainRun('failure', LATER, 'abcdef1234')] }, WITH_GO, 'on what stopped the go: PR-01, PR-07', 'paused: main is broken: its newest finished CI run says failure at abcdef123'],
+    ['run by another session now', { updates: [update('2026-12-24T17:00:00Z', { ...AFTER_GO, Dispatcher: NEXT })], sessions: { [NEXT]: 'working' } }, WITH_GO, 'on dispatch settling it first: PR-01, PR-07', 'nothing'],
+    ['held for the night', { now: '2026-12-25T05:00:00Z' }, WITH_GO, 'on 7 AM: PR-01, PR-07', 'nothing'],
+    ['with no go yet', {}, [HELLO], 'ready now: PR-01, PR-07', '"go project", to start its rows'],
+  ])('of a project that is %s says what the run and the Board say', (_, over, record, ready, ask) => {
+    const p = progress(facts({ index: 'CUL-9900', ...over }), record);
+    expect(says(p, 'Next')).toBe(`Next: ${ready} · on your "go 06": PR-06 · on PR-01 merging: PR-02, PR-03, PR-04 · on PR-02 merging: PR-05`);
+    expect(says(p, 'On you')).toBe(ask === 'nothing' ? 'On you: nothing' : `On you: ${ask} → CUL-9900`);
   });
 
   it('of a project with no table counts its issues, and names the ones picked and the ones that wait for the PM', () => {

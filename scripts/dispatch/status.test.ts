@@ -96,13 +96,17 @@ describe('a launch line', () => {
       'Relaunching PR-03 in session_01Child',
       'PR-03 (the third printer): session session_01Child',
       '**CUL-9003** is in session_01Child now',
+      '| PR-03 | session_01Child | claude/fixture-go-pr03-12241705 |',
+      'The PM typed "go 03". PR-03 is running on `claude/fixture-go-pr03-12241705`, session session_01Child.',
     ];
-    const text = [...own, `* ${LINE}`, 'The PM typed "go 03", so claude/fixture-go-pr03-12241705 is building it.', 'Started two rows.'].join('\n');
+    const text = [...own, `* ${LINE}`, 'The PM typed "go 03", so claude/fixture-go-pr03-12241705 is building it.', 'This session took over from session_01Child.', 'Started two rows.'].join('\n');
     expect(unreadLaunches(text, new Set())).toEqual([
       'Launched CUL-9003, session_01Child, branch claude/fixture-go-pr03-12241705.',
       'Relaunching PR-03 in session_01Child',
       'PR-03 (the third printer): session session_01Child',
       'CUL-9003 is in session_01Child now',
+      '| PR-03 | session_01Child | claude/fixture-go-pr03-12241705 |',
+      'The PM typed "go 03". PR-03 is running on claude/fixture-go-pr03-12241705, session session_01Child.',
     ]);
     expect(unreadLaunches(text, new Set([CHILD]))).toEqual([]);
   });
@@ -111,6 +115,7 @@ describe('a launch line', () => {
 describe('the closing lines', () => {
   it('say none on every line that has nothing', () => {
     expect(closingLines(EMPTY)).toEqual(['Dispatcher: session_01Me', 'Teach: none', 'Check-in: none', 'Go: none', 'Paused: none', 'Left out: none', 'Queued: none', 'Read to: none']);
+    expect(closingLines({ ...EMPTY, readTo: { session: ME } }).at(-1)).toBe('Read to: session_01Me · none');
   });
 
   // Whatever is lost here is a pause that lifts itself, or a row the PM took out that starts.
@@ -137,7 +142,7 @@ describe('the closing lines', () => {
     });
     expect([closingLine(p.body, 'Teach'), closingLine(p.body, 'Check-in')]).toEqual(['PR-03 + 04', FULL.checkIn]);
     expect(whoRuns({ posts: [p], self: ME, sessions: { [NEXT]: 'working' }, now: NOW })).toEqual({ mine: false, session: NEXT, at: POSTED });
-    expect(due(p, FULL)).toEqual([]);
+    expect(due(p, { ...FULL, dispatcher: NEXT })).toEqual([]);
   });
 
   it('are the last lines that open with their names, whatever the digest above says', () => {
@@ -233,8 +238,10 @@ describe('what the posted updates remember', () => {
       [NEXT, { id: 'c3', at: '2026-12-24T17:20:00Z', posted: POSTED }],
       [OLD, { id: 'b2', at: '2026-12-24T13:50:00Z', posted: EARLIER }],
     ]);
-    // `none`: that run had read nothing typed, which is not the same as having read it all.
-    expect([...carriedIn([post(run(...closingLines(EMPTY)))]).readTo]).toEqual([[ME, { posted: POSTED }]]);
+    // `none` beside a session: it had read nothing typed there, which is not having read it all.
+    // `none` alone is nobody's: a chat can post for a project that another one runs.
+    const after = (readTo?: Closing['readTo']) => [...carriedIn([post(run(...closingLines({ ...EMPTY, readTo })))]).readTo];
+    expect([after({ session: ME }), after()]).toEqual([[[ME, { posted: POSTED }]], []]);
   });
 });
 
@@ -328,6 +335,13 @@ describe('an update is refused', () => {
     if (to !== THIRD) expect(refusals(run(...closingLines({ ...EMPTY, successor: to })))).toHaveLength(1);
   });
 
+  // Posted, such a line keeps its row taken for a session that is not there.
+  it('that lists a launch of a session nothing here knows', () => {
+    const text = run(launched, '', ...closingLines(EMPTY));
+    expect(refusals(text, EMPTY, { known: [THIRD] })).toEqual([`the launch line for ${CHILD}: nothing here says that session was started (one that was goes into \`launches\` first)`]);
+    for (const known of [[THIRD, CHILD], undefined]) expect(refusals(text, EMPTY, { known })).toEqual([]);
+  });
+
   it('for a launch with a part missing, the second as well as the first', () => {
     const without = (part: string) => launched.replace(part, '').replace('* ', '');
     const lines = [' · session session_01Child', ' · branch claude/fixture-go-pr03-12241705', ' · 2026-12-24T17:05:00Z', ' · CUL-9003'].map(without);
@@ -379,7 +393,16 @@ describe('an update is due', () => {
     ['a queued row started', { queued: FULL.queued.slice(1) }, ['Queued']],
     ['two of them at once', { pausedAt: undefined, queued: [] }, ['Paused', 'Queued']],
   ])('when %s', (_what, over, want) => {
-    expect(due(post(run(...closingLines(FULL))), { ...FULL, ...over })).toEqual(want);
+    const mine = { ...FULL, successor: undefined };
+    expect(due(post(run(...closingLines(mine))), { ...mine, ...over })).toEqual(want);
+  });
+
+  // The chat that handed the project over was told, right after, that one more was due.
+  it('for its dispatcher only when the update that handed it over named nobody', () => {
+    const handed = (to: string) => post(run(...closingLines({ ...EMPTY, successor: to })));
+    expect(due(handed(NEXT), { ...EMPTY, dispatcher: NEXT })).toEqual([]);
+    expect(due(handed(NEXT), EMPTY)).toEqual(['Dispatcher']); // taken back here
+    expect(due(handed('<the new session id>'), EMPTY)).toEqual([]);
   });
 
   it('for what the PM said on a project with no update, and for nothing on one with nothing said', () => {

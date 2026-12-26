@@ -4,8 +4,9 @@
 // row. Its reviewers found nine ways to write a fact so that it said nothing at all: a pull
 // request `MERGED`, a session `running`, a row written `1`, a time of `T24:10Z`, a list left out.
 // So every fact comes through here first. One that can be read one way is put in the planner's own
-// form; any other is named in `unread`, and nothing starts until it is given. What holds nothing
-// is named in `said`, so no line below reads as if somebody had looked.
+// form; any other is named in `unread`, and nothing starts until it is given (an issue half read
+// holds its own row alone, plan.ts). What holds nothing is named in `said`, so no line below reads
+// as if somebody had looked.
 
 import type { MainRun } from './go.ts';
 import type { ProjectRef } from './offer.ts';
@@ -22,7 +23,8 @@ import { rowIn } from './words.ts';
 type PageInput = ProjectInput & { descriptionFile?: string };
 
 // facts.json, as the dispatcher writes it (cli.ts's header says what each one is).
-export type Facts = Omit<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'rollbacks' | 'allowlistKeys'> & {
+// What cli.ts reads for itself, from the code, main or the PM's words, is no fact.
+export type Facts = Omit<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'out' | 'rollbacks' | 'allowlistKeys' | 'productionLib'> & {
   project: PageInput;
   others?: PageInput[];
   updates?: RawPost[];
@@ -33,7 +35,7 @@ export type Facts = Omit<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'rol
   index?: string;
   dispatcher?: string;
   teach?: string;
-  picked?: string[];
+  picked?: Record<string, string>;
   heard?: Heard;
   checkRuns?: Record<string, CheckRun[]>;
   headShas?: Record<string, string>;
@@ -43,7 +45,8 @@ export type Facts = Omit<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'rol
   mainRuns?: MainRun[] | { workflow_runs: MainRun[] };
   run?: RunFacts;
 };
-export type Checked = Omit<Facts, 'updates' | 'mainRuns'> & { posts: Post[]; mainRuns?: MainRun[] };
+export type Pick = { name: string; at: string };
+export type Checked = Omit<Facts, 'updates' | 'mainRuns' | 'picked'> & { posts: Post[]; mainRuns?: MainRun[]; picked?: Pick[] };
 
 const ms = (iso?: string) => new Date(iso ?? NaN).getTime();
 export const FACTS_KEEP_MIN = 30;
@@ -62,6 +65,7 @@ const clockTime = (x: unknown) => (typeof x === 'string' ? utc(x) : undefined);
 const yes = (x: unknown) => nameKey(x) === 'true';
 const issueOf = (x: unknown) => (typeof x === 'string' && /^cul-\d+$/i.test(x.trim()) ? x.trim().toUpperCase() : undefined);
 const sessionOf = <T>(x: T) => (typeof x === 'string' ? x.trim().replace(/^cse_/, 'session_') : x);
+const bySession = <T>(x: Record<string, T>) => Object.fromEntries(Object.entries(x).map(([s, v]) => [sessionOf(s), v]));
 // GitHub's own names for what a dispatcher may copy as they stand.
 type AsGitHub = { merged?: boolean; merged_at?: string | null; created_at?: string; updated_at?: string };
 
@@ -140,7 +144,7 @@ export function checkFacts(given: Facts, clock: string): { facts: Checked; unrea
     const row = rowOf(l.row) ?? issueOf(l.row);
     const issue = issueOf(l.issue) ?? issueOf(l.row);
     const session = sessionOf(l.session);
-    const who = session ?? l.branch ?? `the launch of ${l.row}`;
+    const who = session ?? l.branch ?? (issue ? `the launch on ${issue}` : 'a launch that names no session');
     if (!row && (!issue || /\d/.test(String(l.row)))) unread.push(`which row ${who} was started for (its \`row\` is ${quoted(l.row)})`);
     return { ...l, issue: issue ?? '', session, row: row ?? issue ?? String(l.row), at: time(l.at, `when ${who} was started`) };
   });
@@ -155,7 +159,11 @@ export function checkFacts(given: Facts, clock: string): { facts: Checked; unrea
   const mainMigrations = list<string>('mainMigrations', "main's migration files", (f) => typeof f === 'string');
   const heard = isObject(given.heard) && strings(Object.values(given.heard)) ? given.heard : undefined;
   if (given.heard !== undefined && !heard) unread.push("what the PM's messages mean: `heard` is an object, a message's id to words this reads");
-  const picked = given.picked && [given.picked].flat().map((r) => rowOf(r) ?? issueOf(r) ?? (unread.push(`which row the PM picked (\`picked\` says ${quoted(r)})`), String(r)));
+  // Each row with the time it was typed: one with none could outrun a pause typed after it.
+  const picked = isObject(given.picked)
+    ? Object.entries(given.picked).map(([r, at]) => ({ name: rowOf(r) ?? issueOf(r) ?? (unread.push(`which row the PM picked (\`picked\` says ${quoted(r)})`), r), at: time(at, `when the PM named ${r}, in \`picked\``) }))
+    : undefined;
+  if (given.picked && !picked) unread.push('which rows the PM picked: `picked` is an object, each row to the time it was typed');
   const wakes = Array.isArray(given.wakes)
     ? entries<Wake>(given.wakes, 'what the sessions reported').map((w) => {
         const kind = nameKey(w.kind) as Wake['kind'];
@@ -168,20 +176,21 @@ export function checkFacts(given: Facts, clock: string): { facts: Checked; unrea
   const whole = /^\d+$/.test(String(cap));
   if (cap !== undefined && !whole) unread.push(`how many rows may run at once (\`cap\` is ${quoted(cap)}, no whole number)`);
   const runs = Array.isArray(given.mainRuns) ? given.mainRuns : given.mainRuns?.workflow_runs;
-  const paths = (key: 'appliedMigrations' | 'productionLib', what: string): string[] | undefined => {
-    if (given[key] && !strings(given[key])) unread.push(`${what} (the \`${key}\` fact, a list of names)`);
-    return strings(given[key]) ? given[key] : undefined;
-  };
-  for (const key of ['branches', 'triggers', 'notes', 'checkRuns', 'needsAction'] as const) if (!given[key]) said.push(key);
+  const applied = strings(given.appliedMigrations) ? given.appliedMigrations : undefined;
+  if (given.appliedMigrations && !applied) unread.push('which migrations are in production (the `appliedMigrations` fact, a list of names)');
+  // A session left out of this one is asked for by itself (go.ts), so it is not on the list below.
+  const asked = isObject(given.needsAction) && Object.values(given.needsAction).every((x) => !x || typeof x === 'string') ? given.needsAction : undefined;
+  if (given.needsAction && !asked) unread.push("what each session asks for (the `needsAction` fact: a session to get_session's own words, or to nothing)");
+  for (const key of ['branches', 'triggers', 'notes', 'checkRuns'] as const) if (!given[key]) said.push(key);
 
   return {
     facts: {
       ...given, now: now ?? clock, prs, issues, sessions, claims, launches, posts, mainMigrations, picked, wakes, heard,
-      cap: whole ? Number(cap) : undefined,
-      appliedMigrations: paths('appliedMigrations', 'which migrations are in production'), productionLib: paths('productionLib', "the `lib/` files production's functions import"),
+      needsAction: asked && bySession(asked), titles: isObject(given.titles) ? bySession(given.titles) : undefined,
+      cap: whole ? Number(cap) : undefined, appliedMigrations: applied,
       mainRuns: Array.isArray(runs) && runs.every(isObject) ? runs : undefined,
     },
-    unread,
+    unread: [...new Set(unread)],
     said,
   };
 }

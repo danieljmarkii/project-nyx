@@ -196,7 +196,7 @@ describe('what the update says of the go', () => {
 
   const cycles = [30, 40, 50].map((minutes, i) => ({ id: `${i}`, pr: i, launchedAt: NOW, mergedAt: NOW, minutes }));
   const update = (p: ReturnType<typeof planOf>, says: BoardGo) =>
-    renderProgress({ alias: 'Fixture go', now: NOW, since: NOW, units: unitsFromPlan(p, []), launches: [], cycles, next: nextFromPlan(p, !!says.paused), holds: holdsFromPlan(p, asksFor(p, says)), slots: 6 }).split('\n');
+    renderProgress({ alias: 'Fixture go', now: NOW, since: NOW, units: unitsFromPlan(p, []), launches: [], cycles, next: nextFromPlan(p, says), holds: holdsFromPlan(p, asksFor(p, says)), slots: 6 }).split('\n');
 
   // PR-06 is off the path, where no "go project" reaches. A paused project said its rows were
   // ready, and that nothing waited on the PM.

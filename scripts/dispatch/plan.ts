@@ -17,7 +17,7 @@
 //     name, by a branch `claude/<slug>-pr<nn>-…`, by a `✓` title on the page, or by the
 //     row's own issue id in its title when no other row shares that issue. Anything else
 //     is unmatched, never guessed. An owner's PR closed without merging holds its row only
-//     when it was opened after the go.
+//     when it was last touched after the go.
 //   - Files are what the caller passes: a PR's files list (GitHub caps it), a row's
 //     Hotspot line. A row that edits a shared file its note never names is invisible here.
 //   - Other projects' rows count only through their launches and their open PRs; their
@@ -103,7 +103,7 @@ export type PlanInput = {
   productionLib?: string[]; // the lib/ closure Edge Functions import (CLAUDE.md C-26)
   go?: Go; // the PM's one go, proven by go.ts; set by the CLI, never read from the facts file
   // The rows the PM picked by number and no launch has used up yet (go.ts), set by the CLI too.
-  picks?: Record<RowId, { at: string; fresh: boolean }>;
+  picks?: Record<RowId, { at: string; fresh: boolean; paused?: boolean }>;
   out?: RowId[]; // rows the PM took out, and has not named since (go.ts): the CLI's to set as well
   wakes?: Wake[]; // the children's wakes: tells a session that crashed from one that stopped
   cap?: number;
@@ -720,7 +720,7 @@ export function planDispatch(given: PlanInput): Plan {
   const firstDispatch = !!input.project.firstDispatch && !input.go; // a go lifts it (R6)
   const rawSlots = cap - inFlight.length;
   const slots = Math.max(0, firstDispatch ? Math.min(1, rawSlots) : rawSlots);
-  const arithmetic = `${cap}${inFlight.length ? inFlight.map((f) => ` − ${f.label}`).join('') : ' − nothing in flight'} = ${rawSlots}${firstDispatch ? ' (first dispatch: 1 slot at most)' : ''}`;
+  const arithmetic = `${cap}${inFlight.length ? inFlight.map((f) => ` − ${f.label}`).join('') : ' − nothing in flight'} = ${Math.max(0, rawSlots)}${firstDispatch ? ' (first dispatch: 1 slot at most)' : ''}`;
 
   // ---- verdicts (step 3) -------------------------------------------------------------
   const myPrs = prsOf.get(me.alias)!;
@@ -730,7 +730,7 @@ export function planDispatch(given: PlanInput): Plan {
     if (open) return parkedPrs.has(open.number) ? { kind: 'parked', pr: open.number } : { kind: 'open', pr: open.number };
     // The newest merge speaks for the row: with a later one undone, the earlier is not the row.
     const merged = prs.filter((p) => p.state === 'merged' || undone.has(p.number)).sort((a, b) => ms(b.mergedAt ?? b.createdAt) - ms(a.mergedAt ?? a.createdAt))[0];
-    if (merged && !undone.has(merged.number)) return { kind: 'merged', pr: merged.number };
+    if (merged && !undone.has(merged.number) && !row.twice) return { kind: 'merged', pr: merged.number };
     const l = launchFor(me, row);
     const bucket = l?.session ? input.sessions[l.session] : undefined;
     if (l && bucket === 'working') return { kind: 'running', since: l.at, branch: l.branch };
@@ -765,7 +765,7 @@ export function planDispatch(given: PlanInput): Plan {
       if (rule.kind !== 'at-most') continue;
       const under = (x: RowId) => !rule.rows.length || partsOf(x).some((part) => rule.rows.includes(part));
       const live = [...new Set([...[...states.keys()].filter((x) => partsOf(x).some(busy)), ...starting])].filter((x) => x !== id && under(x));
-      if (under(id) && live.length >= rule.most) return `no more than ${rule.most} of this project's rows at once, and ${live.map((b) => `PR-${b}`).join(', ')} come first`;
+      if (under(id) && live.length >= rule.most) return `no more than ${rule.most} of this project's rows at once, and ${live.map((b) => `PR-${b}`).join(', ')} ${live.length === 1 ? 'comes' : 'come'} first`;
     }
     return undefined;
   };
@@ -1021,8 +1021,12 @@ export function planDispatch(given: PlanInput): Plan {
 
   // Sub-limits hold an otherwise ready row; a row that will wait on the PM, write
   // production or add a migration is checked against what is already in flight plus the
-  // rows starting ahead of it. Rows the PM picked take the slots first, then those their go covers.
-  const turn = (v: Verdict) => (input.picks?.[v.row]?.fresh ? 0 : input.picks?.[v.row] ? 1 : 2);
+  // rows starting ahead of it. Rows the PM picked take the slots first, then those their go covers;
+  // one they paused since takes none from a row that can start.
+  const turn = (v: Verdict) => {
+    const pick = input.picks?.[v.row];
+    return !pick || pick.paused ? 2 : pick.fresh ? 0 : 1;
+  };
   const candidates = verdicts.filter((v) => v.row && v.state.kind !== 'merged' && !v.reasons.length).sort((a, b) => turn(a) - turn(b) || a.rank - b.rank || order(me, a.row) - order(me, b.row));
   const used = { ...subLimits };
   const launch: RowId[] = [];

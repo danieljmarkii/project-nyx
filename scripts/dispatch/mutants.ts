@@ -7,7 +7,10 @@
 //
 // `--only preflight.ts` runs one file's mutants, for iterating; the full run is the proof.
 // `--shard 1/4` runs every fourth: a mutant edits the tree it runs in, so give each shard its
-// own copy of the repo.
+// own copy of the repo. An entry's `test` is the name of the one that catches it, tried before the
+// rest of its suite: cli.test.ts starts a process for every case, and takes a minute whole.
+//
+// A source file with many has its own list in `mutants/`.
 //
 // Exit 0 when every mutant is killed; 1 when one survives or a mutant's anchor no longer
 // matches exactly once (the anchor drifted from the source: fix the mutant, never skip it).
@@ -16,49 +19,30 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { BOARD } from './mutants/board.ts';
+import { CLI } from './mutants/cli.ts';
+import { CODE_FACTS } from './mutants/codeFacts.ts';
+import { FACTS } from './mutants/facts.ts';
+import { GO } from './mutants/go.ts';
+import { OFFER } from './mutants/offer.ts';
+import { PAGE } from './mutants/page.ts';
+import { PERMISSION } from './mutants/permission.ts';
+import { PLAN } from './mutants/plan.ts';
+import { PREFLIGHT } from './mutants/preflight.ts';
+import { PROGRESS } from './mutants/progress.ts';
+import { READY } from './mutants/ready.ts';
+import { RECORD } from './mutants/record.ts';
+import { RULES } from './mutants/rules.ts';
+import { STATUS } from './mutants/status.ts';
+import { TYPED } from './mutants/typed.ts';
+import { WORDS } from './mutants/words.ts';
+
 const DIR = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(DIR, '../..');
 
-type Mutant = { check: string; file: string; from: string; to: string };
+export type Mutant = { check: string; file: string; from: string; to: string; test?: string };
 
 export const MUTANTS: Mutant[] = [
-  // The 21:10Z slot arithmetic.
-  { check: 'slots are cap minus in flight', file: 'plan.ts', from: 'const rawSlots = cap - inFlight.length;', to: 'const rawSlots = cap - inFlight.length + 1;' },
-  { check: 'a parked PR takes no slot', file: 'plan.ts', from: '    if (pr && parkedPrs.has(pr.number)) continue;\n', to: '' },
-  { check: 'in flight is deduplicated by issue and branch', file: 'plan.ts', from: 'if (f.issues.some((i) => seenIssue.has(i)) || (f.branch && seenBranch.has(f.branch))) return;', to: 'if (false) return;' },
-  { check: 'a stale claim is not live', file: 'plan.ts', from: 'return now - ms(c.at) < DAY || open;', to: 'return true;' },
-  { check: 'a first dispatch has one slot', file: 'plan.ts', from: 'firstDispatch ? Math.min(1, rawSlots) : rawSlots', to: 'rawSlots' },
-  { check: 'two sub-issues of one parent are two in flight', file: 'plan.ts', from: '      issues: named,', to: "      issues: [...named, ...named.map((i) => input.issues[i]?.parentId ?? '')].filter(Boolean)," },
-  { check: 'a combined row obeys rules naming its parts', file: 'plan.ts', from: 'const mine = partsOf(row.id).filter', to: 'const mine = [row.id].filter' },
-  { check: 'a blocker After names is one hold (CUL-2249)', file: 'plan.ts', from: 'if (b.open && !v.holds.some((h) => h.key === b.id)) {', to: 'if (b.open) {' },
-  { check: 'a blocker After does not name still holds', file: 'plan.ts', from: 'if (b.open && !v.holds.some((h) => h.key === b.id)) {', to: 'if (false) {' },
-  // The 084 clash.
-  { check: 'the lower PR (or main) keeps a clashing number', file: 'plan.ts', from: '({ number, keeps: h[0], renumbers: h.slice(1) })', to: '({ number, keeps: h[h.length - 1], renumbers: h.slice(0, -1) })' },
-  { check: 'a clashing row is held', file: 'plan.ts', from: "if (r.startsWith(`#${state.pr} `) || r === `#${state.pr}`) v.reasons.push", to: 'if (false) v.reasons.push' },
-  { check: 'the next migration number is past every reserved one', file: 'plan.ts', from: 'String(top + 1).padStart(3, ', to: 'String(top).padStart(3, ' },
-  { check: 'migrations are one at a time', file: 'plan.ts', from: 'used.migrations >= SUB_LIMITS.migrations', to: 'used.migrations > SUB_LIMITS.migrations' },
-  // Selection.
-  { check: 'a merged row is never proposed', file: 'plan.ts', from: "verdicts.filter((v) => v.row && v.state.kind !== 'merged' && !v.reasons.length)", to: 'verdicts.filter((v) => v.row && !v.reasons.length)' },
-  { check: 'an unmerged After PR holds', file: 'plan.ts', from: 'if (!merged(a.row)) v.reasons.push', to: 'if (false) v.reasons.push' },
-  { check: 'defect 2: a merged After PR never holds ("waiting on PR-53")', file: 'plan.ts', from: 'if (!merged(a.row)) v.reasons.push', to: 'if (true) v.reasons.push' },
-  { check: 'a hotspot an open PR holds holds the row', file: 'plan.ts', from: '.filter(([f]) => f === h ||', to: '.filter(([f]) => false ||' },
-  { check: 'a live claim holds its row', file: 'plan.ts', from: "if (c && state.kind !== 'open') v.reasons.push", to: 'if (false) v.reasons.push' },
-  // The Board's three defects.
-  { check: 'defect 1: rows are built from parsed cells', file: 'board.ts', from: 'lines.push(`| ${cell(r.id)} | ${cell(issue)} |', to: "lines.push(`| ${r.rawLine.split('|')[1].trim()} | ${cell(issue)} |" },
-  { check: 'a row with no PR number renders a parsable line', file: 'board.ts', from: "${/^(PM|parked)$/.test(r.cell) ? r.cell : '—'}", to: "${cell(r.cell || '—')}" },
-  { check: 'defect 3: a merged PR on a path carries ✓', file: 'board.ts', from: '(merged(normRow(id)) ? `${tok} ✓` : tok)', to: '(false ? `${tok} ✓` : tok)' },
-  { check: 'the parse refuses "waiting on" a merged PR', file: 'board.ts', from: 'if (w && facts.merged.has(normRow(w[1])))', to: 'if (false)' },
-  { check: 'the parse refuses a merged PR with no ✓', file: 'board.ts', from: 'if (facts.merged.has(id) && !m[2])', to: 'if (false)' },
-  { check: 'the parse refuses a link tag', file: 'board.ts', from: 'if (/<\\/?(issue|pull-request)\\b/.test(text))', to: 'if (false)' },
-  { check: 'the parse refuses a stamp ahead of the clock', file: 'board.ts', from: '> new Date(facts.now).getTime() + 60_000) errors.push(`the stamp', to: '> new Date(facts.now).getTime() + 86_400_000) errors.push(`the stamp' },
-  { check: 'the parse refuses a malformed line', file: 'board.ts', from: "if (cells.length !== 3 || !l.endsWith('|'))", to: 'if (false)' },
-  // Validation on write and memory.
-  { check: 'a launch line needs a session id', file: 'status.ts', from: 'if (!l.session) errors.push', to: 'if (false) errors.push' },
-  { check: 'a launch line needs a branch', file: 'status.ts', from: 'if (!l.branch) errors.push', to: 'if (false) errors.push' },
-  { check: 'a timestamp ahead of the clock is refused', file: 'status.ts', from: 'if (new Date(t).getTime() > now + 60_000)', to: 'if (false)' },
-  { check: 'the check-in is read from the routines', file: 'status.ts', from: '.filter((x) => (x.prompt ?? x.message ??', to: '.filter((x) => true || (x.prompt ?? x.message ??' },
-  { check: 'memory names a launch never recorded', file: 'status.ts', from: 'if (!known.has(b)) {', to: 'if (false) {' },
-  { check: 'an issue id never reaches a PR body whole', file: 'status.ts', from: '(keep.includes(m.toUpperCase()) ? m : `${k}\\u2011${n}`)', to: '(keep.includes(m.toUpperCase()) ? m : m)' },
   // A child idle on a green PR (CUL-1623, #1084). What green means is scripts/steward/checks.ts's
   // rule, proven by scripts/steward/checks-mutants.ts (CUL-3367).
   { check: 'a working session is not stalled', file: 'stall.ts', from: "const IDLE: SessionBucket[] = ['review_ready', 'blocked', 'completed'];", to: "const IDLE: SessionBucket[] = ['review_ready', 'blocked', 'completed', 'working'];" },
@@ -67,50 +51,14 @@ export const MUTANTS: Mutant[] = [
   { check: 'a PR not mergeable is not stalled', file: 'stall.ts', from: ' || pr.mergeable !== true', to: '' },
   { check: 'the grace keeps a subscription wake unraced', file: 'stall.ts', from: 'if (now - ms(pr.checks.doneAt) < STALL_GRACE_MIN * 60_000) continue;', to: '' },
   { check: 'idle with CI running is a ci-wait', file: 'stall.ts', from: "if (pr.checks?.state === 'pending') {", to: 'if (false) {' },
-  { check: 'one head is noted once', file: 'stall.ts', from: '&& n.sha === pr.headSha);', to: '&& false);' },
+  { check: 'one head is noted once', file: 'stall.ts', from: '&& n.sha === pr.headSha && !(unsure', to: '&& false && !(unsure' },
   { check: 'no head sha, no note', file: 'stall.ts', from: ' || !pr.headSha) continue;', to: ') continue;' },
   { check: 'the CI-wait reason is exact', file: 'stall.ts', from: '/^waiting on CI\\.?$/i', to: '/waiting on CI/i' },
   { check: 'a terminal wake ends it', file: 'stall.ts', from: "if (last.kind !== 'stopped') return true;", to: "if (last.kind !== 'stopped') return false;" },
   { check: 'a CI-wait stop never holds', file: 'stall.ts', from: "if (CI_WAIT.test((last.reason ?? '').trim())) return false;", to: '' },
   { check: 'a push after a stop ends the stop', file: 'stall.ts', from: 'return !(pr.lastCommitAt && ms(pr.lastCommitAt) > ms(last.at));', to: 'return true;' },
   // CUL-2903: a child on a permission prompt.
-  { check: 'a permission prompt is listed', file: 'permission.ts', from: 'if (text && PERMISSION.test(text)) out.push', to: 'if (false) out.push' },
-  { check: 'the permission wording is matched', file: 'permission.ts', from: '/\\b(approve|deny|allow|permission)\\b/i', to: '/^never$/' },
-  { check: 'a blocked child on an unknown wording is listed', file: 'permission.ts', from: "else if (bucket === 'blocked') out.push", to: 'else if (false) out.push' },
-  { check: 'a stop never hides a blocked child', file: 'permission.ts', from: "else if (bucket === 'blocked') out.push", to: "else if (bucket === 'blocked' && !input.wakes.some((w) => w.session === l.session)) out.push" },
-  { check: 'a launched child missing from needsAction is named', file: 'permission.ts', from: ".filter((s) => !(s in input.needsAction));", to: '.filter(() => false);' },
-  { check: 'a gone child is not listed', file: 'permission.ts', from: "input.sessions[session] ?? 'gone'", to: "input.sessions[session] ?? 'blocked'" },
-  { check: 'a prompt is this project\'s', file: 'permission.ts', from: '.filter((l) => l.project === input.alias && l.session)', to: '.filter((l) => l.session)' },
-  { check: 'a relaunch reads its session once', file: 'permission.ts', from: '    if (seen.has(session)) continue;\n    seen.add(session);\n    const bucket', to: '    const bucket' },
   { check: 'another project\'s launch is not this dispatcher\'s', file: 'stall.ts', from: 'l.project === input.alias && ', to: '' },
-  // The reader.
-  { check: 'the Board is never read back as plan', file: 'page.ts', from: 'const plain = stripTags(withoutBoard(rawLines).join', to: 'const plain = stripTags(rawLines.join' },
-  { check: 'a merge gate reads past the dots in a version', file: 'page.ts', from: '/Merge gate:\\s*(.*?)(?:\\.(?=\\s|$)|$)/', to: '/Merge gate:\\s*([^.]*)/' },
-  { check: 'Linear escapes are undone before a title match', file: 'page.ts', from: 'out.shippedTitle = unescapeMd(stripTags(tagTitle).trim())', to: 'out.shippedTitle = stripTags(tagTitle).trim()' },
-  // The progress update (CUL-1624).
-  { check: 'a cycle is a launch matched to its merged PR by branch', file: 'progress.ts', from: "p.state === 'merged' && p.mergedAt && p.headRef === l.branch", to: "p.state === 'merged' && p.mergedAt" },
-  { check: 'one cycle per PR', file: 'progress.ts', from: 'if (!pr || seen.has(pr.number)) continue;', to: 'if (!pr) continue;' },
-  { check: 'the window starts at the newest progress update', file: 'progress.ts', from: '.filter((u) => u.body.trimStart().startsWith(PROGRESS_HEAD))', to: '' },
-  { check: 'moved counts only the window', file: 'progress.ts', from: 'const inWindow = (t?: string) => !!t && ms(t) >= since && ms(t) <= now;', to: 'const inWindow = (t?: string) => !!t;' },
-  { check: 'a parent is never counted beside its children', file: 'progress.ts', from: '|| parents.has(i.id)) continue;', to: ') continue;' },
-  { check: 'a canceled issue is not counted', file: 'progress.ts', from: "if (i.stateType === 'canceled' || ", to: 'if (' },
-  { check: "the PM's label beats the launch it stopped on", file: 'progress.ts', from: "else if (i.labels?.includes(PM_LABEL)) out.push({ id: i.id, wave, state: 'on-you' });", to: '' },
-  { check: 'a launched issue is running', file: 'progress.ts', from: 'else if (branches.length) out.push', to: 'else if (false) out.push' },
-  { check: 'a row held on a ruling is on you', file: 'progress.ts', from: "if (v.holds.some((h) => h.kind === 'pm' || h.kind === 'ruling' || h.kind === 'waits'))", to: 'if (false)' },
-  { check: 'next names a row waiting only on unmerged PRs', file: 'progress.ts', from: 'if (deps.every(Boolean))', to: 'if (false)' },
-  { check: 'the bar never rounds up to done', file: 'progress.ts', from: 'Math.floor((done / total) * width)', to: 'Math.round((done / total) * width)' },
-  { check: 'a wave prints its short name', file: 'progress.ts', from: "w.split(' · ')[0] || 'no wave'", to: "w || 'no wave'" },
-  { check: 'the median interpolates', file: 'progress.ts', from: '(h - lo) * (', to: '0 * (' },
-  { check: 'rows waiting on the PM are never estimated', file: 'progress.ts', from: "['running', 'open', 'ready', 'held'].includes(u.state)", to: "['running', 'open', 'ready', 'held', 'on-you'].includes(u.state)" },
-  { check: 'rounds round up', file: 'progress.ts', from: 'Math.ceil(runnable / slots)', to: 'Math.floor(runnable / slots)' },
-  { check: 'no free slot counts as one', file: 'progress.ts', from: 'Math.max(1, input.slots)', to: 'input.slots' },
-  { check: 'too few cycles here falls back to the repo', file: 'progress.ts', from: '    pool = input.repoCycles!;\n', to: '' },
-  { check: 'too few cycles anywhere is no estimate', file: 'progress.ts', from: 'if (pool.length < MIN_CYCLES) return', to: 'if (false) return' },
-  { check: 'the update is six lines', file: 'progress.ts', from: 'if (lines.length !== LABELS.length)', to: 'if (false)' },
-  { check: 'the update carries no link tag', file: 'progress.ts', from: "if (/<\\/?(issue|pull-request)\\b/.test(text)) errors.push('a link tag", to: "if (false) errors.push('a link tag" },
-  { check: 'the email needs the owner address', file: 'progress.ts', from: 'if (!owner || !ADDRESS.test(owner.trim())) return', to: 'if (!owner) return' },
-  { check: 'the email goes to one address, never a list', file: 'progress.ts', from: 'const ADDRESS = /^[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+$/;', to: 'const ADDRESS = /^.+@.+\\..+$/;' },
-  { check: 'the email carries the six lines and nothing else', file: 'progress.ts', from: 'if (errors.length) return { skipped:', to: 'if (false) return { skipped:' },
   // The sort (CUL-1872): the harm read, the dark proof, the doors, the writes.
   { check: 'population: the project window starts 10-03', file: 'sort.ts', from: 'if (c.inProject && ms(c.createdAt) >= ms(V12_START)) return true;', to: 'if (c.inProject) return true;' },
   { check: 'population: team-wide Live harm and Gate: at any date', file: 'sort.ts', from: '  if (hasLabel(c.labels, LIVE_HARM) || hasGate(c.labels)) return true;\n', to: '' },
@@ -149,28 +97,6 @@ export const MUTANTS: Mutant[] = [
   { check: 'an alarm never holds a Live harm row', file: 'alarms.ts', from: ' && !r.issues.some((i) => input.liveHarm.has(i))', to: '' },
   { check: 'the follow-up alarm fires at the third', file: 'alarms.ts', from: 'if (ups.length < FOLLOW_UP_LIMIT) continue;', to: 'if (ups.length < FOLLOW_UP_LIMIT - 1) continue;' },
   { check: 'a row under a forecast is never follow-up counted', file: 'alarms.ts', from: '    if (forecastRoot.has(r.id)) continue; // a forecast root counts it instead\n', to: '' },
-  { check: 'an alarm holds the verdicts it names', file: 'plan.ts', from: '    for (const r of a.holdsRows) verdicts.find((v) => v.row === r)?.reasons.push(a.reason);\n', to: '' },
-  // The cost and scope lines, and the path (CUL-1872).
-  { check: 'only on-path rows are recommended', file: 'plan.ts', from: 'recommended: proposal.filter((r) => verdicts.find((v) => v.row === r)!.onPath),', to: 'recommended: proposal,' },
-  { check: 'a plan-gated row asks a plan go', file: 'plan.ts', from: "if (gate.line === 'plan') parts.push(", to: 'if (false) parts.push(' },
-  // PR-31 (CUL-2887) and CUL-2912: post and proceed; a migration row keeps its plan go.
-  { check: 'a migration row is plan-gated', file: 'plan.ts', from: "if (migration) planGated.push('migration');", to: '' },
-  { check: 'the line follows planGated', file: 'plan.ts', from: "const line = planGated.length ? 'plan' : 'routine';", to: "const line = planGated.length && !row.migration ? 'plan' : 'routine';" },
-  // CUL-2995: a note's `Fork:` waits for its go; a kept fork in the plan stops; a team call does not.
-  { check: 'a note that names a fork is plan-gated', file: 'plan.ts', from: "planGated.push(`fork: ${m[1].trim()}`)", to: 'void m' },
-  { check: 'Fork: none names no fork', file: 'plan.ts', from: 'if (!NO_FORK.test(m[1])) ', to: '' },
-  { check: 'a fork is read in any case', file: 'plan.ts', from: '(?:\\?|\\.(?=\\s|$)|$)/gi;', to: '(?:\\?|\\.(?=\\s|$)|$)/g;' },
-  { check: 'a kept fork in the plan stops', file: 'plan.ts', from: "forks.filter((f) => f.kept !== 'none')", to: 'forks.filter(() => false)' },
-  { check: 'a team call never stops', file: 'plan.ts', from: "forks.filter((f) => f.kept !== 'none')", to: 'forks' },
-  { check: 'a schema lane is a migration', file: 'page.ts', from: " || /\\bschema\\b/i.test(r.lane)", to: '' },
-  { check: 'a note saying plan-gated: migration is a migration', file: 'page.ts', from: " || /\\bplan-gated:\\s*migration\\b/i.test(r.note)", to: '' },
-  { check: 'a migration row asks its plan go', file: 'plan.ts', from: "if (gate.line === 'plan') parts.push(", to: "if (gate.line === 'plan' && !gate.migration) parts.push(" },
-  { check: 'every issue on the row is read', file: 'plan.ts', from: 'const facts = row.issues.map((i) => input.issues[i]);', to: 'const facts = row.issues.slice(0, 1).map((i) => input.issues[i]);' },
-  { check: 'a production merge asks a merge', file: 'plan.ts', from: 'if (PRODUCTION_MERGE.test(t) ||', to: 'if (false ||' },
-  { check: 'a pending ruling asks one', file: 'plan.ts', from: 'for (let i = 0; i < opts.rulings; i++)', to: 'for (let i = 0; i < 0; i++)' },
-  { check: 'the Done means line is read', file: 'page.ts', from: 'doneMeans: parseDoneMeans(plain),', to: 'doneMeans: undefined,' },
-  { check: 'scope: planned is the Done means rows', file: 'progress.ts', from: 'planned: plan.page.doneMeans ? plan.page.doneMeans.length : null,', to: 'planned: plan.page.rows.length,' },
-  { check: 'scope: added counts only this week', file: 'progress.ts', from: 'ms(now) - ms(createdAt[r.issues[0]]!) <= WEEK', to: 'true' },
   // Adversarial pass 1 (CUL-1872) and the anchors the fixes moved.
   { check: 'Directions and Direction of are prose, never a tag', file: 'sort.ts', from: "const DIRECTION = /\\bDirection\\b[*_`\\s]*[:|]", to: "const DIRECTION = /Direction[*_`\\s]*[:|]?" },
   { check: 'quiet anywhere in a tagged issue is QUIET (the worst instance wins, in any order)', file: 'sort.ts', from: "  if (/\\bquiet/i.test(description)) return 'QUIET';\n", to: '' },
@@ -192,28 +118,11 @@ export const MUTANTS: Mutant[] = [
   { check: 'output on means a stopgap', file: 'alarms.ts', from: "return why.length ? { stopgap: true,", to: "return false ? { stopgap: true," },
   { check: 'an unreadable forecast alarms at once', file: 'alarms.ts', from: "const forecast = read === 'unreadable' ? 0 : read;", to: "if (read === 'unreadable') continue;\n    const forecast = read;" },
   { check: 'a forecast range takes its lower bound', file: 'alarms.ts', from: '(?:\\\\s*(?:-|–|to)\\\\s*(?:${w}))?', to: '' },
-  { check: 'a covered door-3 finding counts under its root', file: 'plan.ts', from: "    ...(sort?.sorted ?? []).filter((x) => x.door === 'covered' && x.blocksRow && !rowIssueSet.has(x.id))", to: "    ...(sort?.sorted ?? []).filter((x) => false && x.blocksRow && !rowIssueSet.has(x.id))" },
-  { check: 'a follow-up keeps its finding relations over the issue fact', file: 'plan.ts', from: 'byId.set(c.id, { id: c.id, createdAt: c.createdAt, parentId: c.parentId ?? prior?.parentId, blocks: c.blocks, relatedTo: c.relatedTo });', to: 'if (!prior) byId.set(c.id, { id: c.id, createdAt: c.createdAt, parentId: c.parentId, blocks: c.blocks, relatedTo: c.relatedTo });' },
-  { check: 'a migration asks an apply', file: 'plan.ts', from: "if (gate.migration) for (let i = 0; i < Math.max(1, files.size); i++) parts.push('apply <NNN>');", to: '' },
-  { check: 'one apply per migration file', file: 'plan.ts', from: 'Math.max(1, files.size)', to: '1' },
-  { check: 'only a migration in an open PR can be shown unapplied', file: 'plan.ts', from: ".filter((p) => p.state === 'open')\n    .flatMap((p) => migrationsIn(p.files)", to: ".flatMap((p) => migrationsIn(p.files)" },
   // Adversarial pass 2 (CUL-1872).
   { check: 'a Direction tag needs no colon', file: 'sort.ts', from: " || new RegExp(DIRECTION_LOOSE.source, 'i').test(d);", to: ';' },
   { check: 'labels compare case-insensitively', file: 'sort.ts', from: "const labelKey = (l: string) => l.toLowerCase().replace(/\\s+/g, '');", to: 'const labelKey = (l: string) => l;' },
   { check: "a forecast stopgap reads the rows under the root", file: 'alarms.ts', from: 'const s = stopgapFor([root, ...rowFacts], input.liveOf);', to: 'const s = stopgapFor([root], input.liveOf);' },
   { check: "a follow-up stopgap reads every one of the row's issues", file: 'alarms.ts', from: 'const s = stopgapFor(r.issues.map((i) => input.rowOutputs?.[i]), input.liveOf);', to: 'const s = stopgapFor([input.rowOutputs?.[r.issues[0]]], input.liveOf);' },
-  // The gate reads the kept list (CUL-2886).
-  { check: 'a schema row the page missed is a migration', file: 'plan.ts', from: "r === 'stakes: schema' ||", to: '' },
-  { check: 'a SQL reason makes a migration', file: 'plan.ts', from: " || r.startsWith('stakes: irreversible (SQL')", to: '' },
-  { check: 'schema words make a migration', file: 'plan.ts', from: '    SCHEMA_WORDS.test(scan) ||\n', to: '' },
-  { check: 'a schema or database lane makes a migration', file: 'plan.ts', from: "/\\b(?:schema|db|database|rls|sql|supabase)\\b/i.test(row.lane ?? '')", to: 'false' },
-  { check: 'the reviewer name alone is no schema word', file: 'plan.ts', from: "text.replace(/\\brls-privacy-reviewer\\b/gi, '')", to: 'text' },
-  { check: 'the SQL editor is privileged', file: 'plan.ts', from: 'db push|SQL editor|', to: 'db push|' },
-  { check: 'the gate passes labels to the kept list', file: 'plan.ts', from: 'keptOf({ labels: issue?.labels ?? [], files:', to: 'keptOf({ labels: [], files:' },
-  // pathsIn itself lives in scripts/kept/kept.ts and is proven by scripts/kept/mutants.ts.
-  { check: 'the gate reads the paths a note names', file: 'plan.ts', from: 'files: pathsIn(text), text,', to: 'text,' },
-  // The two taste mutants retired with the kept-reason plan gate (A12, CUL-2995).
-  { check: 'the allowlist-read keys include the engine keys', file: 'codeFacts.ts', from: "[...a, ...b]", to: '[...a]' },
   // The likelihood gate (CUL-2123): ahead of the Live harm door, only an explicit rare
   // trigger parks, a leak or loss parks too (A13's AND, CUL-2996), and the rule text a child
   // reads says so. The three AND mutants put back each branch the OR had.
@@ -248,7 +157,6 @@ export const MUTANTS: Mutant[] = [
   { check: 'a > quote is a copy, never its own', file: 'sort.ts', from: 'const CLEAN_RARE = /^[\\s*_#-]*Trigger', to: 'const CLEAN_RARE = /^[\\s>*_#-]*Trigger' },
   { check: 'the gate reads the title too', file: 'sort.ts', from: 'rareTrigger(`${c.title}\\n${c.description}`)', to: 'rareTrigger(c.description)' },
   { check: 'a regression label passes the gate', file: 'sort.ts', from: ' && !regressLabel ?', to: ' ?' },
-  { check: 'a placeholder Ship bar states no bar', file: 'page.ts', from: "return v && !/^(tbd|todo|none|n\\/a|[-—–.?]+)\\.?$/i.test(v) ? v : undefined;", to: 'return v || undefined;' },
   { check: "a clean line names exactly one of the ruling's four causes", file: 'sort.ts', from: '(?:two phones|timing|storage failure|clock skew)', to: '[^)]*' },
   { check: 'a clean line is a line of its own', file: 'sort.ts', from: 'const CLEAN_RARE = /^[\\s*_#-]*Trigger', to: 'const CLEAN_RARE = /Trigger' },
   { check: 'a clean value starts with rare (a negation passes)', file: 'sort.ts', from: ':[*_`]*\\s*(rare\\s*\\(', to: ':[*_`]*.*(rare\\s*\\(' },
@@ -266,31 +174,7 @@ export const MUTANTS: Mutant[] = [
   { check: "A13: step 5's rare park in dark code keeps its gate and go-live", file: '../../.claude/commands/dispatch.md', from: 'uncapped, with any gate label and go-live `blocks` the\n     dark bullet gives it.', to: 'uncapped.' },
   { check: "A13: /wrap parks a rare leak or loss", file: '../../.claude/commands/wrap.md', from: 'clean rare `Trigger:` line, a leak or a loss too;', to: 'clean rare `Trigger:` line;' },
   { check: 'the digest counts rare parks', file: 'sort.ts', from: "${k('rare') ? `", to: '${false ? `' },
-  { check: 'the page reads its Ship bar line', file: 'page.ts', from: '    shipBar: parseShipBar(plain),', to: '    shipBar: undefined,' },
-  // CUL-2913: a build note keeps its continuation lines, and stops at the next block.
-  { check: 'a build note keeps its second line', file: 'page.ts', from: '    if (!stop) add(open, example || open.length > 1 ? unMode(head) : head);\n', to: '' },
-  { check: "the note's rows carry to the next line", file: 'page.ts', from: '      open = targets;\n', to: '' },
-  { check: 'a build note stops at a blank line, bullet or table row', file: 'page.ts', from: '    if (stop) open = [];\n', to: '' },
-  { check: 'a line opening with a bold PR- closes the note above', file: 'page.ts', from: ' || BOLD_PR_LEAD.test(line)', to: '' },
-  { check: 'a marker on a heading or table row is read', file: 'page.ts', from: '    if (!stop) add(open, example || open.length > 1 ? unMode(head) : head);', to: '    if (!stop) add(open, example || open.length > 1 ? unMode(head) : head);\n    if (stop) continue;' },
-  { check: 'the `**PR-NN** (CUL-NNN):` marker is read', file: 'page.ts', from: '    if (lead) hits.push(', to: '    if (false) hits.push(' },
-  { check: 'the `**PR-NN** (…):` marker counts only where it leads a line', file: 'page.ts', from: String.raw`const LEAD_PR = new RegExp(${'`${'}LINE_LEAD}(\\*\\*PR-(`, to: String.raw`const LEAD_PR = new RegExp(${'`'}(\\*\\*PR-(` },
-  { check: 'the titled marker counts only where it leads a line', file: 'page.ts', from: String.raw`const TITLED_PR = new RegExp(${'`${'}LINE_LEAD}(`, to: String.raw`const TITLED_PR = new RegExp(${'`'}(` },
-  { check: 'a phrase Hotspot is read per line', file: 'page.ts', from: ', ...pieces.flatMap(hotspotsOf)', to: '' },
   // CUL-2915: a list item's second paragraph rejoins its note; a marker label nests to any depth.
-  { check: "a list item's paragraph rejoins after a blank line", file: 'page.ts', from: '        open = items[at].targets;\n', to: '' },
-  { check: 'only an item the indent reaches takes the paragraph', file: 'page.ts', from: 'items.map((e) => e.col <= width)', to: 'items.map(() => true)' },
-  { check: 'a tab indents four', file: 'page.ts', from: "(c === '\\t' ? 4 : 1)", to: '1' },
-  { check: 'a nested item keeps its parent open', file: 'page.ts', from: '[...items.filter((e) => e.col < col), {', to: '[{' },
-  { check: 'a new block ends every open item', file: 'page.ts', from: '    if (NOTE_STOP.test(line)) items = [];\n', to: '' },
-  { check: 'a `**PR-NN** (…):` label nests to any depth', file: 'page.ts', from: "if (line[j] === '(') level++;", to: "if (line[j] === '(') level = 1;" },
-  { check: 'an unbalanced label reads to its first `):`', file: 'page.ts', from: 'return k >= 0 ? {', to: 'return false ? {' },
-  { check: 'a label closed without `:` is prose', file: 'page.ts', from: '      break;\n    }\n  }\n  const k', to: '      return { index, len: j + 2 - index, from: m[2] };\n    }\n  }\n  const k' },
-  { check: 'a note outside a list rejoins an indented paragraph', file: 'page.ts', from: ': [{ targets: open, col: 1 }];', to: ': [];' },
-  { check: 'a heading or table row holds no note across a blank line', file: 'page.ts', from: '      open = [];\n      items = [];\n    }\n  }\n  return notes;', to: '      open = [];\n    }\n  }\n  return notes;' },
-  { check: "a label closed early keeps its words", file: 'page.ts', from: '      if (h.label) add(targets, h.label);\n', to: '' },
-  { check: 'a marker inside a lead label is prose', file: 'page.ts', from: 'if (!lead || h.index! >= lead.span) hits.push', to: 'hits.push' },
-  { check: 'a build note stops at a quote mark or fence', file: 'page.ts', from: String.raw`|\||>|${'```'}|~~~|`, to: String.raw`|\||` },
   { check: '§ The sort states the gate ahead of door 1', file: '../../.claude/commands/dispatch.md', from: '**1b · The likelihood gate, ahead of door 1**', to: '**1b · The likelihood gate**' },
   { check: 'the gate keeps the clinical ruling', file: '../../.claude/commands/dispatch.md', from: 'a clinical finding that passes still needs its ruling', to: 'a clinical finding that passes is fixed' },
   { check: "step 5's block carries the gate ahead of Live harm", file: '../../.claude/commands/dispatch.md', from: '   - The likelihood gate, ahead of `Live harm`, only', to: '   - The likelihood gate, only' },
@@ -322,33 +206,6 @@ export const MUTANTS: Mutant[] = [
   { check: 'a class is never rare', file: 'precheck.ts', from: '!isClass(f) && (', to: '(' },
   { check: 'no trigger line for a bundle, a class, harm, a leak or a loss', file: 'precheck.ts', from: "if (f.items?.length || isClass(f) || norm(f.harm) !== 'none' || harmValues(words).some((h) => h !== 'none') || NEVER_PARKS.test(words)) return undefined;", to: "if (f.items?.length || isClass(f) || norm(f.harm) !== 'none') return undefined;" },
   { check: 'no trigger line for a bundle', file: 'precheck.ts', from: "if (f.items?.length || isClass(f) || norm(f.harm) !== 'none' ||", to: "if (isClass(f) || norm(f.harm) !== 'none' ||" },
-  // The kickoff's lists (PR-32, CUL-2888).
-  { check: 'a ruled ruling is no longer open', file: 'preflight.ts', from: 'const open = rulings.filter((r) => !r.ruled);', to: 'const open = rulings;' },
-  { check: 'an After ruling is a ruling before kickoff', file: 'preflight.ts', from: "x.kind === 'waits' || ((x.kind === 'ruling'", to: "x.kind === 'waits' || ((false" },
-  { check: 'an issue merging is a dependency, not a ruling', file: 'preflight.ts', from: '&& asks.has(x.key))', to: ')' },
-  { check: 'every migration is listed as an apply', file: 'preflight.ts', from: '    .filter((r) => verdictOf(r.id).gate.migration)\n', to: '    .filter((r) => verdictOf(r.id).gate.migration && false)\n' },
-  { check: 'the forecast counts go project and every open ruling', file: 'preflight.ts', from: 'const inputs = 1 + open.length +', to: 'const inputs = ' },
-  { check: 'the readout counts a merged row asked about as not quiet', file: 'preflight.ts', from: 'const quiet = merged.filter((r) => !asked.has(r));', to: 'const quiet = merged;' },
-  // The PM queue cap (D4 of CUL-2854, CUL-2877): the count rule.
-  { check: 'the parked label takes a round off the count', file: 'plan.ts', from: 'if (i.labels.includes(PARKED_UNTIL_TRACK) || i.projectStarted === false)', to: 'if (i.projectStarted === false)' },
-  { check: 'an unstarted project takes a round off the count', file: 'plan.ts', from: 'if (i.labels.includes(PARKED_UNTIL_TRACK) || i.projectStarted === false)', to: 'if (i.labels.includes(PARKED_UNTIL_TRACK))' },
-  { check: 'a round with no project read still counts', file: 'plan.ts', from: 'i.projectStarted === false)', to: 'i.projectStarted !== true)' },
-  { check: 'a parked round is subtracted, not merely reported', file: 'plan.ts', from: '[...ids].filter((id) => !parked.has(id)).length', to: 'ids.size' },
-  { check: 'an issue listed twice counts once', file: 'plan.ts', from: '[...ids].filter((id) => !parked.has(id)).length', to: 'items.filter((i) => !parked.has(i.id)).length' },
-  { check: 'at the cap is not over it', file: 'plan.ts', from: 'over: actionable > cap', to: 'over: actionable >= cap' },
-  { check: 'over the cap is over it', file: 'plan.ts', from: 'over: actionable > cap', to: 'over: actionable > cap + 1' },
-  { check: 'the cap is 30', file: 'plan.ts', from: 'export const PM_QUEUE_CAP = 30;', to: 'export const PM_QUEUE_CAP = 31;' },
-  // CUL-3041: the gate reads the page's common shapes, a declared field wins, a misread says what it read.
-  { check: 'a titled bold lead is a note marker', file: 'page.ts', from: 'const lead = leadMarkerOf(line) ?? titledMarkerOf(line);', to: 'const lead = leadMarkerOf(line);' },
-  { check: 'an unread note is recorded with its line', file: 'page.ts', from: 'if (named) r.noteUnread = named.trim().slice(0, 60);', to: '' },
-  { check: 'a declared Mode line wins', file: 'plan.ts', from: ": declared ?? (read || named ? 'DISCOVERY' : 'BUILD');", to: ": read || named ? 'DISCOVERY' : 'BUILD';" },
-  { check: 'only an exact sentence declares a mode', file: 'plan.ts', from: 'const MODE_DECLARED = /^[*_`]*Mode', to: 'const MODE_DECLARED = /[*_`]*Mode' },
-  { check: 'a declared BUILD cannot undo a What or lane that names the work', file: 'plan.ts', from: "(declared === 'BUILD' && named) ? 'DISCOVERY'", to: "false ? 'DISCOVERY'" },
-  { check: 'a note declaring both modes is a discovery', file: 'plan.ts', from: "declared === 'DISCOVERY' || declares.size > 1 ||", to: "declared === 'DISCOVERY' ||" },
-  { check: 'a Mode field in an example is not read', file: 'page.ts', from: "const example = hidden || /^\\s*>/.test(line);", to: 'const example = false;' },
-  { check: 'a Mode field on a line shared between rows is not read', file: 'page.ts', from: 'add(targets, example || targets.length > 1 ? unMode(text) : text);', to: 'add(targets, text);' },
-  { check: 'a bold lead naming two rows goes to both', file: 'page.ts', from: ': [...new Set([from, ...(h.also ?? []).map(normRow)])];', to: ': [from];' },
-  { check: 'a bold lead naming two rows tangles both', file: 'page.ts', from: 'if (h.also?.length) tangle(targets, line);', to: '' },
   // The findings cap and the class stop (CUL-2992).
   { check: 'cap: the fourth finding puts a row over', file: 'findingsCap.ts', from: 'over: counted.length > FINDINGS_CAP', to: 'over: counted.length > FINDINGS_CAP + 1' },
   { check: 'cap: a safety label is never counted', file: 'findingsCap.ts', from: 'return harm.has(c.id) || hasSafetyLabel(c.labels);', to: 'return harm.has(c.id);' },
@@ -357,241 +214,38 @@ export const MUTANTS: Mutant[] = [
   { check: 'cap: a closed finding is not counted', file: 'findingsCap.ts', from: '.filter((c) => c.open && !issues', to: '.filter((c) => !issues' },
   { check: 'cap: a relaunch counts from the earliest launch', file: 'findingsCap.ts', from: 'ms(l.at) < ms(prior.at)', to: 'ms(l.at) > ms(prior.at)' },
   { check: 'cap: over the cap, the stall note is held', file: 'stall.ts', from: 'if (input.overCap?.includes(row)) {', to: 'if (false) {' },
-  { check: 'cap: the planner hands the over rows to the stall read', file: 'plan.ts', from: 'const findingsByRow = findingsPerRow({ alias: me.alias, launches: input.launches,', to: 'const findingsByRow = findingsPerRow({ alias: me.alias, launches: [],' },
   { check: 'cap: a Live harm row\'s note is never held', file: 'findingsCap.ts', from: '.filter((r) => r.over && !r.safetyRow)', to: '.filter((r) => r.over)' },
-  { check: 'cap: a Gate: row is a safety row', file: 'plan.ts', from: '.filter(([, f]) => hasSafetyLabel(f.labels ?? []))', to: '.filter(() => false)' },
   { check: 'class stop: the third issue stops a class', file: 'findingsCap.ts', from: 'if (cs.length < CLASS_STOP_AT) continue;', to: 'if (cs.length <= CLASS_STOP_AT) continue;' },
   { check: 'class stop: the PM\'s ruling resets the count', file: 'findingsCap.ts', from: 'if (ruled && ms(c.createdAt) <= ms(ruled)) continue;', to: '' },
   { check: 'class stop: a Live harm row is never held', file: 'findingsCap.ts', from: " && !r.issues.some((i) => input.liveHarm.has(i)),", to: ',' },
   { check: 'class stop: a launched row is never held', file: 'findingsCap.ts', from: " && input.rowState(r.id) === 'unlaunched'", to: '' },
-  { check: 'class stop: it joins the alarms that hold rows', file: 'plan.ts', from: '  alarms.push(\n    ...classStops({', to: '  [].push(\n    ...classStops({' },
-  // One go per project (CUL-3367 R6): what starts with no second word, so every door is proven.
-  // The offer and the reply.
-  { check: "an offer needs the project's own link", file: 'go.ts', from: 'startsWith(`${HEAD} ·`) && !!projectKey(l);', to: 'startsWith(`${HEAD} ·`);' },
-  { check: 'the newest offer in a message is the one read', file: 'go.ts', from: 'lines.map(isHead).lastIndexOf(true)', to: 'lines.map(isHead).indexOf(true)' },
-  { check: 'an offer cut short is no offer', file: 'go.ts', from: 'if (!rows.length || closed < 0) return undefined;', to: 'if (!rows.length) return undefined;' },
-  { check: 'the text after an offer is read', file: 'go.ts', from: "const last = lines.slice(closed + 1).every((l) => !l.replace(/[`\\s]/g, ''));", to: 'const last = true;' },
-  { check: 'a title that begins another way is not the row offered', file: 'go.ts', from: 'return o.length > 0 && bare(now).startsWith(o);', to: 'return o.length > 0;' },
-  { check: 'an empty title covers nothing', file: 'go.ts', from: 'return o.length > 0 && bare(now).startsWith(o);', to: 'return bare(now).startsWith(o);' },
-  { check: 'an angle bracket never hides words of the offer', file: 'go.ts', from: "replace(/[*`~<>]/g, '')", to: "replace(/[*`~]/g, '')" },
-  { check: 'a question is no go', file: 'go.ts', from: "if (words.includes('?')) return { why: 'it asks a question' };", to: '' },
-  { check: 'a condition is no go', file: 'go.ts', from: 'if (LIMITS.has(t)) return', to: 'if (false) return' },
-  { check: 'a row named without leaving it out is no go', file: 'go.ts', from: 'if (!leaving) return { why: `it names', to: 'if (false) return { why: `it names' },
-  { check: 'only a row on the list is left out', file: 'go.ts', from: "if (!offer.rows.some((r) => r.row.split(' + ').includes(id))) return", to: 'if (false) return' },
-  { check: 'a row is left out by its number', file: 'go.ts', from: '      except.push(id);\n', to: '' },
-  { check: 'a word it cannot read is no go', file: 'go.ts', from: 'if (!HARMLESS.has(t) && !names.has(t)) return', to: 'if (false) return' },
-  { check: 'leaving something out names a row', file: 'go.ts', from: 'if (leaving && !except.length) return', to: 'if (false) return' },
-  { check: 'another line may hold the go back', file: 'go.ts', from: "  if (other) return { kind: 'refused'", to: "  if (false) return { kind: 'refused'" },
-  { check: 'words before the go are read too', file: 'go.ts', from: '[first, ...clauses.filter((_, i) => i !== at)]', to: '[...clauses.filter((_, i) => i !== at)]' },
-  { check: 'the words inside another sentence are no go', file: 'go.ts', from: "if (/\\bgo project\\b/i.test(text)) return { kind: 'refused'", to: "if (false) return { kind: 'refused'" },
-  { check: 'a plain go stands alone', file: 'go.ts', from: 'if (clauses.length !== 1 || !GO.test(clauses[0]))', to: 'if (!GO.test(clauses[0]))' },
-  // Finding the go in the session's own record.
-  { check: "a go answers this project's offer", file: 'go.ts', from: 'const reply = offer && offer.project === key ? readReply', to: 'const reply = offer ? readReply' },
-  { check: 'a plain go answers the last thing said', file: 'go.ts', from: 'if (!reply.plain || (said === o && offer!.last)) return', to: 'if (!reply.plain || offer!.last) return' },
-  { check: 'a plain go needs the offer to end its message', file: 'go.ts', from: 'if (!reply.plain || (said === o && offer!.last)) return', to: 'if (!reply.plain || said === o) return' },
-  { check: "only the person's words are a go", file: 'go.ts', from: "    if (t.who !== 'person') continue;\n", to: '' },
-  { check: 'a typed pause is read', file: 'go.ts', from: 'if (PAUSE.test(text) || (names', to: 'if ((names' },
-  { check: 'a word that stops the go project is a pause', file: 'go.ts', from: "(names && STOPS_IT.test(text) && !text.includes('?'))", to: 'false' },
-  { check: 'a question about it is no pause', file: 'go.ts', from: " && STOPS_IT.test(text) && !text.includes('?'))", to: ' && STOPS_IT.test(text))' },
-  { check: 'a refused go is said', file: 'go.ts', from: "    if (reply?.kind === 'refused') unread(reply.why);\n    else if", to: '    if' },
-  { check: 'a go with no list above it is said', file: 'go.ts', from: 'else if (!offer && GO_PROJECT.test(text)) unread(', to: 'else if (false) unread(' },
-  // Proving it from the platform's copies.
-  { check: 'the go is a message to that session', file: 'go.ts', from: "if (!c || c.message?.role !== 'user') return", to: 'if (!c) return' },
-  { check: 'a seeded or fired message is no go', file: 'go.ts', from: 'if (c.inbound_origin !== undefined || c.text_not_typed === true || c.isSynthetic === true) return', to: 'if (false) return' },
-  { check: 'inbound_origin alone is not typed', file: 'go.ts', from: 'if (c.inbound_origin !== undefined || c.text_not_typed', to: 'if (c.text_not_typed' },
-  { check: 'text_not_typed alone is not typed', file: 'go.ts', from: 'c.text_not_typed === true || c.isSynthetic === true) return', to: 'c.isSynthetic === true) return' },
-  { check: 'isSynthetic alone is not typed', file: 'go.ts', from: 'c.text_not_typed === true || c.isSynthetic === true) return', to: 'c.text_not_typed === true) return' },
-  { check: "a helper's message is no go", file: 'go.ts', from: "if (c.parent_tool_use_id) return 'was sent", to: "if (false) return 'was sent" },
-  { check: 'only a client a person types in', file: 'go.ts', from: "if (!TYPED_CLIENTS.includes(c.client_platform ?? '')) return", to: 'if (false) return' },
-  { check: 'the phone is one of them', file: 'go.ts', from: "export const TYPED_CLIENTS = ['web_claude_ai', 'ios'];", to: "export const TYPED_CLIENTS = ['web_claude_ai'];" },
-  { check: 'a message naming another session is no go', file: 'go.ts', from: 'if (c.session_id !== undefined && c.session_id !== session) return', to: 'if (false) return' },
-  { check: 'a phone message naming no session is one', file: 'go.ts', from: 'if (c.session_id !== undefined && c.session_id !== session) return', to: 'if (c.session_id !== session) return' },
-  { check: 'both messages are read before either counts', file: 'go.ts', from: 'if (unreadIds.length) return { unread: unreadIds };', to: "if (unreadIds.length) return { why: 'not read' };" },
-  { check: 'an offer that is not there proves nothing', file: 'go.ts', from: "if (offered === 'missing') return", to: 'if (false) return' },
-  { check: 'a go that is not there proves nothing', file: 'go.ts', from: "if (typed === 'missing') return", to: 'if (false) return' },
-  { check: 'the offer is what the session said', file: 'go.ts', from: "if (!said || said.message?.role !== 'assistant' || said.parent_tool_use_id) return", to: 'if (!said) return' },
-  { check: 'a project with no link has no go', file: 'go.ts', from: 'if (!projectKey(project.url)) return', to: 'if (false) return' },
-  { check: 'the offer is for this project', file: 'go.ts', from: 'if (offer.project !== projectKey(project.url)) return', to: 'if (false) return' },
-  { check: 'the go was typed', file: 'go.ts', from: 'if (untyped) return { why:', to: 'if (false) return { why:' },
-  { check: 'the go is after its offer', file: 'go.ts', from: 'if (!(from <= at) || !(at <= ms(now))) return', to: 'if (!(at <= ms(now))) return' },
-  { check: 'the go is not ahead of the clock', file: 'go.ts', from: 'if (!(from <= at) || !(at <= ms(now))) return', to: 'if (!(from <= at)) return' },
-  { check: 'the words are read again', file: 'go.ts', from: "if (reply.kind !== 'project') return { why:", to: 'if (false) return { why:' },
-  { check: 'a plain go answers an offer that ended its message', file: 'go.ts', from: 'if (reply.plain && (!offer.last || at - from > DAY)) return', to: 'if (reply.plain && at - from > DAY) return' },
-  { check: 'a plain go a day later is no go', file: 'go.ts', from: 'if (reply.plain && (!offer.last || at - from > DAY)) return', to: 'if (reply.plain && !offer.last) return' },
-  { check: 'one go ends with the first public build', file: 'go.ts', from: "if (input.publicBuild && !(input.renewed ?? ONE_GO_AFTER_PUBLIC)) return { kind: 'ended' };", to: '' },
-  { check: "the PM's later yes renews it", file: 'go.ts', from: 'if (input.publicBuild && !(input.renewed ?? ONE_GO_AFTER_PUBLIC)) return', to: 'if (input.publicBuild) return' },
-  { check: 'the later yes is not written yet', file: 'go.ts', from: 'export const ONE_GO_AFTER_PUBLIC: { on: string; issue: string } | null = null;', to: "export const ONE_GO_AFTER_PUBLIC: { on: string; issue: string } | null = { on: '', issue: '' };" },
-  { check: 'no record of its own is said', file: 'go.ts', from: "if (!rec || !self) return { kind: 'unread', reads: [], blind: true };", to: "if (!rec || !self) return { kind: 'none' };" },
-  { check: 'a go found here is read from the platform', file: 'go.ts', from: '[found.pointer, carried].filter(', to: '[carried].filter(' },
-  { check: 'a go an update carries is read', file: 'go.ts', from: '[found.pointer, carried].filter(', to: '[found.pointer].filter(' },
-  { check: 'both goes are read before the newer counts', file: 'go.ts', from: "  if (reads.length) return { kind: 'unread', reads };\n", to: '' },
-  { check: 'the newer go counts', file: 'go.ts', from: '.sort((a, b) => ms(b.at) - ms(a.at))[0];\n  if (go) return', to: '.sort((a, b) => ms(a.at) - ms(b.at))[0];\n  if (go) return' },
-  { check: 'a message kept under another id is found by its words', file: 'go.ts', from: '    if (id) found.pointer = { ...found.pointer, go: id };\n    else if', to: '    if' },
-  { check: 'the same words an hour apart are two messages', file: 'go.ts', from: 'Math.abs(ms(ev.created_at) - ms(t.at)) < NEAR', to: 'true' },
-  // What it covers, and what holds a covered row.
-  { check: 'a row not on the list is not covered', file: 'go.ts', from: "if (!o) return { why: 'it was not on the list your go answered', by: 'you' };", to: 'if (!o) return undefined;' },
-  { check: 'a row left out is not covered', file: 'go.ts', from: "if (row.id.split(' + ').some((part) => go.except.includes(part))) return", to: 'if (false) return' },
-  { check: 'a row whose title changed is not covered', file: 'go.ts', from: 'if (!stillReads(o.what, row.what)) return', to: 'if (false) return' },
-  { check: 'a row whose session is still going is not started again', file: 'go.ts', from: "if (end === 'going') return you(", to: 'if (false) return you(' },
-  { check: 'a row that landed is not started again', file: 'go.ts', from: "if (end === 'landed') return you(", to: 'if (false) return you(' },
-  { check: "a row whose session was closed is the PM's", file: 'go.ts', from: "if (end === 'gone') return you(", to: 'if (false) return you(' },
-  { check: 'wakes nobody read start nothing again', file: 'go.ts', from: 'if (!f.wakes) return { why: `started before', to: 'if (false) return { why: `started before' },
-  { check: "a row whose session reported is the PM's", file: 'go.ts', from: "if (end === 'spoke') return you(", to: 'if (false) return you(' },
-  { check: "a row whose session went silent is the PM's", file: 'go.ts', from: "if (end === 'silent') return you(", to: 'if (false) return you(' },
-  { check: "a second crash is the PM's", file: 'go.ts', from: '>= STARTS_UNDER_ONE_GO) return you(', to: '>= STARTS_UNDER_ONE_GO + 1) return you(' },
-  { check: 'crashes before this go do not count', file: 'go.ts', from: 'own.filter((l) => ms(l.at) > ms(go.at)).length', to: 'own.length' },
-  { check: 'a session that reported is not a crash', file: 'go.ts', from: "if ((f.wakes ?? []).some((w) => w.session === l.session)) return 'spoke';", to: '' },
-  { check: 'a session waiting for an answer is going', file: 'go.ts', from: "if (bucket === 'working' || bucket === 'blocked' || bucket === 'review_ready') return 'going';", to: "if (bucket === 'working') return 'going';" },
-  { check: 'a row merged under another branch has landed', file: 'go.ts', from: "if (row?.kind === 'merged') return 'landed';", to: '' },
-  { check: 'a closed PR is not a crash', file: 'go.ts', from: "pr.state === 'open' ? 'going' : 'gone';", to: "pr.state === 'open' ? 'going' : 'died';" },
-  // The pauses.
-  { check: "the PM's pause stops it", file: 'go.ts', from: 'if (f.pausedAt && ms(f.pausedAt) > ms(f.go.at)) out.stop.push(', to: 'if (false) out.stop.push(' },
-  { check: 'the posted updates unread holds the start', file: 'go.ts', from: 'if (!f.updates) out.read.push(', to: 'if (false) out.read.push(' },
-  { check: 'a newer go lifts the pause', file: 'go.ts', from: 'if (f.pausedAt && ms(f.pausedAt) > ms(f.go.at)) out.stop.push(', to: 'if (f.pausedAt) out.stop.push(' },
-  { check: 'a broken main stops it', file: 'go.ts', from: "else if (done.conclusion !== 'success') out.stop.push(", to: 'else if (false) out.stop.push(' },
-  { check: 'main not read starts nothing', file: 'go.ts', from: '  if (!done) out.read.push(', to: '  if (!done) out.note.push(' },
-  { check: 'a cancelled run says nothing about main', file: 'go.ts', from: ' && !/^(cancelled|skipped)$/.test(r.conclusion))', to: ')' },
-  { check: "main's newest run decides", file: 'go.ts', from: '.sort((a, b) => ms(b.created_at) - ms(a.created_at))[0];', to: '.sort((a, b) => ms(a.created_at) - ms(b.created_at))[0];' },
-  { check: 'two sessions in a row with nothing stop it', file: 'go.ts', from: '  else if (both) out.stop.push(', to: '  else if (false) out.stop.push(' },
-  { check: 'one with nothing does not', file: 'go.ts', from: 'const both = ends.length === 2 && ends.every(', to: 'const both = ends.length > 0 && ends.every(' },
-  { check: 'two in a row with the wakes not read is a read', file: 'go.ts', from: 'if (both && !f.wakes) out.read.push(', to: 'if (false) out.read.push(' },
-  { check: 'one still going neither breaks the row nor counts', file: 'go.ts', from: "    .filter((x) => x.end !== 'going')\n", to: '' },
-  { check: "another project's sessions are not this go's", file: 'go.ts', from: '.filter((l) => l.project === alias && ms(l.at) > ms(f.go.at))', to: '.filter((l) => ms(l.at) > ms(f.go.at))' },
-  { check: 'sessions from before the go are not its story', file: 'go.ts', from: '.filter((l) => l.project === alias && ms(l.at) > ms(f.go.at))', to: '.filter((l) => l.project === alias)' },
-  { check: 'a prompt nobody read for starts nothing', file: 'go.ts', from: '  if (missing.length) out.read.push(', to: '  if (false) out.read.push(' },
-  { check: 'a session on a permission prompt stops it', file: 'go.ts', from: "if (p.kind === 'permission') out.stop.push(", to: 'if (false) out.stop.push(' },
-  { check: 'a session waiting on a question stops nothing else', file: 'go.ts', from: "if (p.kind === 'permission') out.stop.push(", to: 'out.stop.push(' },
-  { check: 'a landed session is not read for a prompt', file: 'go.ts', from: "!== 'landed');\n}", to: '!== undefined);\n}' },
-  { check: 'the forecast alarm stops it', file: 'go.ts', from: "for (const a of f.plan.alarms) if (a.kind === 'forecast') out.stop.push(", to: 'for (const a of f.plan.alarms) if (false) out.stop.push(' },
-  { check: 'another alarm holds its own rows only', file: 'go.ts', from: "for (const a of f.plan.alarms) if (a.kind === 'forecast') out.stop.push(", to: 'for (const a of f.plan.alarms) out.stop.push(' },
-  { check: 'a meter at its limit stops it', file: 'go.ts', from: "if (m.status && !m.status.startsWith('allowed')) return", to: 'if (false) return' },
-  { check: 'a meter that runs out early stops it', file: 'go.ts', from: 'return m.used >= METER_FLOOR && pace > 1 ?', to: 'return false ?' },
-  { check: 'a fast first day does not', file: 'go.ts', from: 'return m.used >= METER_FLOOR && pace > 1 ?', to: 'return pace > 1 ?' },
-  { check: 'a meter that lasts does not', file: 'go.ts', from: 'return m.used >= METER_FLOOR && pace > 1 ?', to: 'return m.used >= METER_FLOOR ?' },
-  { check: 'a meter that has reset says nothing', file: 'go.ts', from: 'if (left <= 0 || left > WEEK) return undefined;', to: '' },
-  { check: 'either meter stops it', file: 'go.ts', from: 'for (const m of fresh ?? []) {', to: 'for (const m of (fresh ?? []).slice(0, 1)) {' },
-  { check: 'an old reading is not read', file: 'go.ts', from: ' && ms(f.now) - ms(f.metersAt) < METER_STALE ? f.meters', to: ' ? f.meters' },
-  { check: 'a meter nobody read is said', file: 'go.ts', from: '  if (!fresh) out.note.push(', to: '  if (false) out.note.push(' },
-  { check: 'nothing starts before 07:00', file: 'go.ts', from: 'export const DAY_START_HOUR = 7;', to: 'export const DAY_START_HOUR = 6;' },
-  { check: 'nothing starts after 22:00', file: 'go.ts', from: 'export const DAY_END_HOUR = 22;', to: 'export const DAY_END_HOUR = 23;' },
-  { check: "the day is Chicago's", file: 'go.ts', from: "timeZone: 'America/Chicago'", to: "timeZone: 'UTC'" },
-  // This session's own record.
-  { check: 'a message written twice is heard once', file: 'record.ts', from: '    if (heard.has(t.uuid)) return;\n', to: '' },
-  { check: "a helper's lines are not this session's", file: 'record.ts', from: '    if (l.isSidechain) continue;\n', to: '' },
-  { check: 'a shortening resets the size', file: 'record.ts', from: "if (typeof l.compactMetadata?.postTokens === 'number') rec.tokens = l.compactMetadata.postTokens;", to: '' },
-  { check: 'the size counts what was cached', file: 'record.ts', from: 'n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens)', to: 'n(u.input_tokens)' },
-  { check: 'text loaded by a command is not typed', file: 'record.ts', from: ' && !l.isMeta && !l.isCompactSummary', to: ' && !l.isCompactSummary' },
-  { check: "a shortening's summary is not typed", file: 'record.ts', from: ' && !l.isMeta && !l.isCompactSummary', to: ' && !l.isMeta' },
-  { check: 'a line another origin wrote is not typed', file: 'record.ts', from: '!l.isCompactSummary && typed(l.origin))', to: '!l.isCompactSummary)' },
-  { check: 'a task notice is not typed', file: 'record.ts', from: " || a.commandMode === 'task-notification'", to: '' },
-  { check: 'a message that landed mid turn keeps its own id', file: 'record.ts', from: 'const uuid = a.source_uuid ?? l.uuid;', to: 'const uuid = l.uuid;' },
-  { check: 'an event belongs to the session that was asked', file: 'record.ts', from: 'if (uuid) rec.events.set(eventKey(call.session, uuid), ev);', to: "if (uuid) rec.events.set(eventKey('any', uuid), ev);" },
-  { check: 'only a read of the platform is an event', file: 'record.ts', from: "if (b.type !== 'tool_use' || !b.id || !READS.test(b.name ?? '')) continue;", to: "if (b.type !== 'tool_use' || !b.id) continue;" },
-  { check: 'an event that is not there is said', file: 'record.ts', from: 'rec.missing.add(eventKey(call.session, call.event));', to: 'void 0;' },
-  { check: 'a failed read is not a missing event', file: 'record.ts', from: ' && /(?:event|session) not found/i.test(textOf(r.content)))', to: ')' },
-  { check: "a list of the person's messages is noted", file: 'record.ts', from: 'if (!call.event && call.users) rec.listed.set(call.session, at);', to: '' },
-  { check: 'a list of other kinds is not one', file: 'record.ts', from: 'if (!call.event && call.users) rec.listed.set(call.session, at);', to: 'if (!call.event) rec.listed.set(call.session, at);' },
-  { check: 'both weekly meters are read', file: 'record.ts', from: 'for (const [id, m] of Object.entries(others))', to: 'for (const [id, m] of Object.entries({} as typeof others))' },
-  { check: "the session id is the platform's", file: 'record.ts', from: "env.CLAUDE_CODE_REMOTE_SESSION_ID?.replace(/^cse_/, 'session_')", to: 'env.CLAUDE_CODE_REMOTE_SESSION_ID' },
-  // What makes a build note whole (ready.ts).
-  { check: 'an unread note is said as unread', file: 'ready.ts', from: 'if (row.noteUnread) return [', to: 'if (false) return [' },
-  { check: 'a row with no Done when is a gap', file: 'ready.ts', from: 'if (!DONE_WHEN.test(row.note)) why.push', to: 'if (false) why.push' },
-  { check: 'a row with no verify line is a gap', file: 'ready.ts', from: 'if (!VERIFY.test(row.note)) why.push', to: 'if (false) why.push' },
-  { check: 'a tangled note is a gap', file: 'ready.ts', from: 'if (row.noteTangled) why.push', to: 'if (false) why.push' },
-  { check: 'a mode nobody wrote is a gap', file: 'ready.ts', from: 'if (gate.modeGuessed) why.push', to: 'if (false) why.push' },
-  { check: 'a placeholder is no line', file: 'ready.ts', from: '(?!(?:yet|tbd|tbc|todo|unknown|none|pending|later|n\\/a|not|to be)(?![a-z0-9]))', to: '' },
-  // The planner under one go.
-  { check: 'a go lifts the first dispatch limit', file: 'plan.ts', from: '!!input.project.firstDispatch && !input.go;', to: '!!input.project.firstDispatch;' },
-  { check: 'a draft PR waits on nobody', file: 'plan.ts', from: 'waitsOnPm: !pr.draft,', to: 'waitsOnPm: true,' },
-  { check: 'a session waiting on an answer keeps its row', file: 'plan.ts', from: 'if (l && asksPm(l)) return', to: 'if (false) return' },
-  { check: 'one that stopped and reads completed is waiting', file: 'plan.ts', from: "if (bucket !== 'completed' && bucket !== 'failed') return false;", to: 'return false;' },
-  { check: 'its newest word decides', file: 'plan.ts', from: ".sort((a, b) => ms(b.at) - ms(a.at))[0]?.kind === 'stopped';", to: ".some((w) => w.kind === 'stopped');" },
-  { check: 'it holds a slot', file: 'plan.ts', from: 'const waiting = !!pr || asksPm(l);', to: 'const waiting = !!pr || isWaiting(bucket);' },
-  { check: 'it holds its files', file: 'plan.ts', from: "|| (asksPm(l) && !prs.some((p) => p.state === 'merged'));", to: ';' },
-  { check: 'only a row on the path is covered', file: 'plan.ts', from: "onPath ? whyNotCovered(input.go, row) : { why: 'it is off the Done means path', by: 'you' };", to: 'whyNotCovered(input.go, row);' },
-  { check: 'a row naming no issue never starts', file: 'plan.ts', from: 'if (!row.issues.length) return {', to: 'if (false) return {' },
-  { check: 'an issue nobody read never starts', file: 'plan.ts', from: "if (!f) return { row: v.row, why: `${i} was not read`, by: 'dispatch' };", to: 'if (!f) continue;' },
-  { check: 'a closed issue never starts', file: 'plan.ts', from: 'if (/^(done|canceled|cancelled|duplicate)$/i.test(f.state)) return', to: 'if (false) return' },
-  { check: 'an issue that waits for an answer never starts', file: 'plan.ts', from: 'if (f.labels?.includes(WAITING_ON_PM)) return { row', to: 'if (false) return { row' },
-  { check: 'an unfinished note never starts', file: 'plan.ts', from: 'if (gaps.length) return { row', to: 'if (false) return { row' },
-  { check: 'a row started before is read first', file: 'plan.ts', from: 'return again ? { row: v.row, ...again } : undefined;', to: 'return undefined;' },
-  { check: 'two rows of one run never share a file', file: 'plan.ts', from: '      if (file) return `hotspot', to: '      if (false) return `hotspot' },
-  { check: 'two rows run one at a time never start together', file: 'plan.ts', from: "if (me.page.order.some((r) => r.kind === 'one-at-a-time' && partsOf(id)", to: 'if (me.page.order.some((r) => false && partsOf(id)' },
-  { check: 'rows starting take the slots', file: 'plan.ts', from: 'if (launch.length + proposal.length >= slots) {', to: 'if (proposal.length >= slots) {' },
-  { check: 'the picks share the slots', file: 'plan.ts', from: 'if (launch.length + proposal.length >= slots) {', to: 'if (launch.length >= slots) {' },
-  { check: 'covered rows take the slots first', file: 'plan.ts', from: '    if (input.go && !held) take(v, launch);\n    else rest.push(v);', to: "    if (input.go && !held) take(v, launch);\n    else if (!held || held.by === 'you') take(v, proposal);\n    else rest.push(v);" },
-  { check: 'a row dispatch must finish is no pick', file: 'plan.ts', from: "if (held && held.by !== 'you') v.ready = true;", to: 'if (false) v.ready = true;' },
-  { check: 'a row starting counts as one waiting', file: 'plan.ts', from: '    if (v.waitsOnPmIfLaunched) used.waitingOnPm++;\n', to: '' },
-  { check: 'a row starting counts as one writing production', file: 'plan.ts', from: '    if (v.writesProduction) used.writesProduction++;\n', to: '' },
-  { check: 'a row starting counts as one migration', file: 'plan.ts', from: '    if (v.gate.migration) used.migrations++;\n', to: '' },
-  // What a go never covers without a word (R6).
-  { check: 'the words that stop a row are read', file: 'plan.ts', from: "if (words.test(linkless(text)) || (deploys && why === 'a production write')) planGated.push(why);", to: '' },
-  { check: 'the Gate: deploy label stops it', file: 'plan.ts', from: "if (words.test(linkless(text)) || (deploys && why === 'a production write')) planGated.push(why);", to: 'if (words.test(linkless(text))) planGated.push(why);' },
-  { check: 'a server secret stops it', file: 'plan.ts', from: "['a server secret', /", to: "['a server secret', /x^/ || /" },
-  { check: 'sharing stops it', file: 'plan.ts', from: "'sharing',\n    /", to: "'sharing',\n    /x^/ || /" },
-  { check: 'the PM in the session stops it', file: 'plan.ts', from: "['you in the session', /", to: "['you in the session', /x^/ || /" },
-  { check: 'a production write stops it', file: 'plan.ts', from: "['a production write', /", to: "['a production write', /x^/ || /" },
-  { check: 'a step nothing can undo stops it', file: 'plan.ts', from: "'a step nothing can undo',\n    /", to: "'a step nothing can undo',\n    /x^/ || /" },
-  { check: "a link's address is no word of the note", file: 'plan.ts', from: 'if (words.test(linkless(text))', to: 'if (words.test(text)' },
-  { check: 'a mode read from one word is a guess', file: 'plan.ts', from: 'const modeGuessed = declares.size > 1 || (!declared && !!read !== !!named);', to: 'const modeGuessed = declares.size > 1;' },
-  { check: 'a title that names the work is no guess', file: 'plan.ts', from: 'const modeGuessed = declares.size > 1 || (!declared && !!read !== !!named);', to: 'const modeGuessed = declares.size > 1 || (!declared && (!!read || !!named));' },
-  { check: 'a lane alone is a guess', file: 'plan.ts', from: 'const modeGuessed = declares.size > 1 || (!declared && !!read !== !!named);', to: 'const modeGuessed = declares.size > 1 || (!declared && !!read && !named);' },
-  { check: 'a lane alone reads as what it names', file: 'plan.ts', from: "(read || named ? 'DISCOVERY' : 'BUILD')", to: "(read ? 'DISCOVERY' : 'BUILD')" },
-  { check: 'two modes declared is a guess', file: 'plan.ts', from: 'const modeGuessed = declares.size > 1 || (!declared && !!read !== !!named);', to: 'const modeGuessed = !declared && declares.size < 2 && !!read !== !!named;' },
-  { check: 'a covered row asks no pick', file: 'plan.ts', from: "if (!opts.covered) parts.push('the pick');", to: "parts.push('the pick');" },
-  { check: 'a research row asks for its answer', file: 'plan.ts', from: "if (gate.mode === 'DISCOVERY' && !gate.modeGuessed) parts.push(", to: 'if (false) parts.push(' },
-  { check: 'a guessed mode asks for none', file: 'plan.ts', from: "if (gate.mode === 'DISCOVERY' && !gate.modeGuessed) parts.push(", to: "if (gate.mode === 'DISCOVERY') parts.push(" },
-  // The offer the kickoff builds.
-  { check: 'only rows on the path are offered', file: 'preflight.ts', from: "live.filter((r) => verdictOf(r.id).onPath && verdictOf(r.id).state.kind === 'none')", to: "live.filter((r) => verdictOf(r.id).state.kind === 'none')" },
-  { check: 'a row already started is not offered', file: 'preflight.ts', from: "live.filter((r) => verdictOf(r.id).onPath && verdictOf(r.id).state.kind === 'none')", to: 'live.filter((r) => verdictOf(r.id).onPath)' },
-  { check: 'a database change is said to come back', file: 'preflight.ts', from: 'if (g.migration) out.push(', to: 'if (false) out.push(' },
-  { check: 'a plan gate is said to come back', file: 'preflight.ts', from: "for (const w of g.planGated) if (w !== 'migration') out.push(", to: 'for (const w of g.planGated) if (false) out.push(' },
-  { check: 'a research row is said to come back', file: 'preflight.ts', from: "if (g.mode === 'DISCOVERY' && !g.modeGuessed) out.push(", to: 'if (false) out.push(' },
-  { check: 'a guessed mode is not said to', file: 'preflight.ts', from: "if (g.mode === 'DISCOVERY' && !g.modeGuessed) out.push(", to: "if (g.mode === 'DISCOVERY') out.push(" },
-  { check: 'a design with no ratified round is said to', file: 'preflight.ts', from: ' && !RATIFIED.test(row.note)) out.push(', to: ') out.push(' },
-  { check: 'a held merge is said to come back', file: 'preflight.ts', from: 'if (row.mergeGate && !(g.migration && /\\bapply\\b/.test(row.mergeGate))) out.push(', to: 'if (false) out.push(' },
-  { check: "a database change's own apply is said once", file: 'preflight.ts', from: 'if (row.mergeGate && !(g.migration && /\\bapply\\b/.test(row.mergeGate))) out.push(', to: 'if (row.mergeGate) out.push(' },
-  { check: 'the rows that wait on an answer are named', file: 'preflight.ts', from: 'return on.length ? [`${r.text} (', to: 'return false ? [`${r.text} (' },
-  { check: 'the notes dispatch finishes are named', file: 'preflight.ts', from: 'notYet: unready.map((u) => u.row).filter((r) => offered.has(r)),', to: 'notYet: [],' },
-  { check: 'the queue limit is said for a project not started', file: 'preflight.ts', from: '...(plan.queue?.over && !opts.started ?', to: '...(false ?' },
-  { check: 'and never for one that is', file: 'preflight.ts', from: '...(plan.queue?.over && !opts.started ?', to: '...(plan.queue?.over ?' },
-  { check: 'a page with no Done means has no offer', file: 'preflight.ts', from: "if (!plan.page.doneMeans) return 'the page", to: "if (false) return 'the page" },
-  { check: 'nothing left to start has no offer', file: 'preflight.ts', from: 'if (!k.offer.rows.length) return', to: 'if (false) return' },
-  { check: 'a project with no link has no offer', file: 'preflight.ts', from: 'if (!projectKey(k.offer.project.url)) return', to: 'if (false) return' },
-  // The status update, the hand over and the pause it carries.
-  { check: 'the hand over is at 400K', file: 'status.ts', from: 'export const HANDOFF_TOKENS = 400_000;', to: 'export const HANDOFF_TOKENS = 150_000;' },
-  { check: 'a session under it hands nothing over', file: 'status.ts', from: '  if (tokens < HANDOFF_TOKENS) return [];\n', to: '' },
-  { check: 'a size nobody read stops nothing', file: 'status.ts', from: "if (typeof tokens !== 'number' || !Number.isFinite(tokens)) return ['Size: not read, and it holds nothing.'];", to: '' },
-  { check: 'the Go: line is the one plan printed', file: 'status.ts', from: 'if (go !== undefined && `Go: ${go}` !== goLine(facts.go)) errors.push(', to: 'if (false) errors.push(' },
-  { check: 'an update with no Go: line is refused', file: 'status.ts', from: "for (const key of ['Dispatcher', 'Teach', 'Check-in', 'Go', 'Queued'])", to: "for (const key of ['Dispatcher', 'Teach', 'Check-in', 'Queued'])" },
-  { check: 'a launch under the go is read back', file: 'status.ts', from: '(picked|queued|auto|adhoc|go)', to: '(picked|queued|auto|adhoc)' },
-  { check: 'the newest pause counts', file: 'status.ts', from: 'return at.sort((x, y) => new Date(y).getTime() - new Date(x).getTime())[0];', to: 'return at.sort((x, y) => new Date(x).getTime() - new Date(y).getTime())[0];' },
-  { check: 'a pause with no time is now', file: 'status.ts', from: 'match(ISO)?.[0] ?? now);', to: 'match(ISO)?.[0]).filter((x): x is string => !!x);' },
-  { check: 'a pause is no run', file: 'status.ts', from: 'updates.filter((u) => /^\\*\\*\\/dispatch run\\*\\*/.test(u.trim()));', to: 'updates;' },
-  // The command line, end to end (cli.test.ts).
-  { check: 'a go in the facts file is dropped', file: 'cli.ts', from: "go: state.kind === 'live' ? state.go : undefined };", to: "go: state.kind === 'live' ? state.go : (f as Loaded).go };" },
-  { check: 'the go an update carries is found past one that says none', file: 'cli.ts', from: ".map((u) => closingLine(u, 'Go')).find((l) => parseGoLine(l));", to: ".map((u) => closingLine(u, 'Go'))[0];" },
-  { check: 'the pause check sees whether the updates were read', file: 'cli.ts', from: 'pausedAt: f.pausedAt, updates: f.updates, mainRuns: f.mainRuns,', to: 'pausedAt: f.pausedAt, updates: f.updates ?? [], mainRuns: f.mainRuns,' },
-  { check: 'a posted pause is read', file: 'cli.ts', from: "const pauses = [state.kind === 'live' ? state.pausedAt : undefined, pausePosted(f.updates ?? [], f.now)]", to: "const pauses = [state.kind === 'live' ? state.pausedAt : undefined]" },
-  { check: 'a pointer not read yet is carried on', file: 'cli.ts', from: "go: f.go ?? (f.state.kind === 'unread' ? parseGoLine(f.carried) : undefined),", to: 'go: f.go,' },
-  { check: 'a held go starts nothing', file: 'cli.ts', from: 'else if (pauses.stop.length || pauses.read.length) lines.push(', to: 'else if (false) lines.push(' },
-  { check: 'an unread fact starts nothing', file: 'cli.ts', from: 'else if (pauses.stop.length || pauses.read.length) lines.push(', to: 'else if (pauses.stop.length) lines.push(' },
-  { check: 'nothing starts at night', file: 'cli.ts', from: '  else if (night) lines.push(', to: '  else if (false) lines.push(' },
-  { check: 'a proven go prints no offer', file: 'cli.ts', from: "if (f.record && (f.state.kind === 'none' || paused)) {", to: 'if (f.record) {' },
-  { check: 'a paused one prints it again', file: 'cli.ts', from: "if (f.record && (f.state.kind === 'none' || paused)) {", to: "if (f.record && f.state.kind === 'none') {" },
-  { check: 'the hand over is printed last', file: 'cli.ts', from: '  for (const l of handoffLines(f.record?.tokens, f.project.name, p.alias, closingOf(f, p))) say(l);\n', to: '' },
-  // The Board and the progress update, for a session waiting on an answer.
-  { check: 'the Board puts it under Needs you', file: 'board.ts', from: 'return s.onYou ? [`PR-${v.row} (an answer in its session', to: 'return false ? [`PR-${v.row} (an answer in its session' },
-  { check: 'and not under Running', file: 'board.ts', from: "(v.state.kind === 'running' && !v.state.onYou ? [`PR-${v.row} (${v.issue}", to: "(v.state.kind === 'running' ? [`PR-${v.row} (${v.issue}" },
-  { check: 'Needs you asks for no row off the path', file: 'board.ts', from: 'const picks = plan.page.doneMeans ? plan.recommended : plan.proposal;', to: 'const picks = plan.proposal;' },
-  { check: 'a page with no path asks for every row', file: 'board.ts', from: 'const picks = plan.page.doneMeans ? plan.recommended : plan.proposal;', to: 'const picks = plan.recommended;' },
-  { check: 'the progress update counts it on the PM', file: 'progress.ts', from: "state: s.onYou ? 'on-you' : 'running' });", to: "state: 'running' });" },
-  { check: 'and names it', file: 'progress.ts', from: "...plan.verdicts.flatMap((v) => (v.state.kind === 'running' && v.state.onYou ? [{ text: `PR-${v.row} waits for an answer in its session` }] : [])),", to: '' },
-  { check: 'a working or gone session is not read for a prompt', file: 'permission.ts', from: "const mayWait = (bucket: SessionBucket) => bucket !== 'working' && bucket !== 'gone';", to: 'const mayWait = (_bucket: SessionBucket) => true;' },
+  // The instructions stay in step with the code (text.test.ts).
+  { check: "the prompt keeps a research row's PR open for the PM's words", file: '../../.claude/commands/dispatch.md', from: 'leave your PR open, and merge it only after\n   the PM\'s words, typed in this session.', to: 'and merge it when it is done.' },
+  { check: 'a page rule is taught in the form the script reads', file: '../../.claude/commands/dispatch.md', from: '`A, B, C, one at a time: <why>`', to: '`A, B and C never together`' },
+  { check: "only the script's Start now rows launch", file: '../../.claude/commands/dispatch.md', from: "7. **Launch the script's `Start now` rows, and nothing else.**", to: '7. **Launch what was picked.**' },
+  { check: 'a message nobody can place is a pause', file: '../../.claude/commands/dispatch.md', from: 'in doubt, it is a pause', to: 'in doubt, it is nothing' },
+  ...WORDS,
+  ...TYPED,
+  ...OFFER,
+  ...GO,
+  ...RECORD,
+  ...PERMISSION,
+  ...RULES,
+  ...PAGE,
+  ...READY,
+  ...PLAN,
+  ...FACTS,
+  ...CODE_FACTS,
+  ...PREFLIGHT,
+  ...BOARD,
+  ...PROGRESS,
+  ...STATUS,
+  ...CLI,
 ];
 
-function suiteGreen(where = 'scripts/dispatch/'): boolean {
-  const r = spawnSync('npx', ['jest', '--silent', '--bail', where], { cwd: ROOT, encoding: 'utf8' });
+function suiteGreen(where = 'scripts/dispatch/', test?: string): boolean {
+  const named = test ? ['-t', test.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')] : [];
+  const r = spawnSync('npx', ['jest', '--silent', '--bail', where, ...named], { cwd: ROOT, encoding: 'utf8' });
   return r.status === 0;
 }
 
@@ -620,7 +274,7 @@ function main() {
       // Its own suite first, where most die; only a survivor there needs the rest. A `.md` has
       // none, and jest answers "no tests found" with the same exit code as a red run.
       const own = m.file.endsWith('.ts') ? path.join(DIR, m.file.replace(/\.ts$/, '.test.ts')) : '';
-      const green = (!own || !fs.existsSync(own) || suiteGreen(own)) && suiteGreen();
+      const green = (!own || !fs.existsSync(own) || ((!m.test || suiteGreen(own, m.test)) && suiteGreen(own))) && suiteGreen();
       console.log(`${green ? 'SURVIVED' : 'killed  '}  ${m.check}`);
       if (green) failed++;
     } finally {

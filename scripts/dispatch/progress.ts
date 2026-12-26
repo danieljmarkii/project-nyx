@@ -11,8 +11,9 @@
 //
 // STATED BLIND SPOTS (C-38):
 //   - The estimate is RUNNING time, never a date: it cannot see nights, a PM who rules late,
-//     or a review that sits. It counts only rows dispatch can run without the PM; rows
-//     waiting on a ruling and issues with no row are named beside it, never estimated.
+//     or a review that sits. It counts every row on the path that waits for no ruling, also
+//     where no go stands and each takes the PM's pick; rows waiting on a ruling and issues with
+//     no row are named beside it, never estimated.
 //   - A cycle is a launch line matched to a merged PR by branch. A row merged by hand, or a
 //     launch whose branch the child superseded, is not a measured cycle.
 //   - Rounds assume each round fills every usable slot; a strict chain on the page runs one
@@ -20,7 +21,7 @@
 //   - On a project with no run-order table, an issue's state is Linear's, and a parent whose
 //     children are in the project is not counted (its children are).
 
-import { shortReasons, undone } from './board.ts';
+import { shortReasons, undone, type BoardGo } from './board.ts';
 import type { Launch, Plan, PrFact } from './plan.ts';
 import type { Wake } from './stall.ts';
 
@@ -112,7 +113,8 @@ export function sinceOf(updates: { body: string; createdAt: string }[], now: str
 // or one whose merge was undone, is on no go), or dispatch. Named so, and never as ready.
 function heldFor(plan: Plan): Map<string, string> {
   const word = (r: string) => `your "go ${r.split(' + ')[0]}"`;
-  const off = plan.page.doneMeans ? plan.proposal.filter((r) => !plan.recommended.includes(r) || undone(plan, r)) : [];
+  const onPath = (r: string) => !!plan.verdicts.find((v) => v.row === r)?.onPath;
+  const off = plan.page.doneMeans ? [...plan.proposal, ...plan.overCap].filter((r) => !onPath(r) || undone(plan, r)) : [];
   return new Map([...off.map((r): [string, string] => [r, word(r)]), ...plan.goHeld.map((h): [string, string] => [h.row, h.by === 'dispatch' ? 'dispatch settling it first' : word(h.row)])]);
 }
 
@@ -127,18 +129,21 @@ export function unitsFromPlan(plan: Plan, prs: PrFact[]): Unit[] {
     else if (s.kind === 'open' || s.kind === 'parked') out.push({ id, wave, state: s.kind, pr: s.pr });
     else if (s.kind === 'running') out.push({ id, wave, state: s.onYou ? 'on-you' : 'running' });
     else if (heldFor(plan).get(v.row)?.startsWith('your')) out.push({ id, wave, state: 'on-you' });
-    else if (!v.reasons.length || plan.overCap.includes(v.row)) out.push({ id, wave, state: 'ready' });
+    else if (!v.reasons.length) out.push({ id, wave, state: 'ready' });
     else if (v.holds.some((h) => h.kind === 'pm' || h.kind === 'ruling' || h.kind === 'waits')) out.push({ id, wave, state: 'on-you' });
     else out.push({ id, wave, state: 'held' });
   }
   return out;
 }
 
-// `paused`: the PM stopped it, so what is ready waits for their word (CUL-3367).
-export function nextFromPlan(plan: Plan, paused = false): NextItem[] {
+// What a row that waits for no merge waits for, as the run itself says it (go.ts, startsNow): a
+// row this run starts is ready now, whatever holds the others.
+export function nextFromPlan(plan: Plan, go: BoardGo = { live: false }): NextItem[] {
   const held = heldFor(plan);
   const free = [...plan.launch, ...plan.proposal, ...plan.overCap].filter((r) => !held.has(r));
-  const out: NextItem[] = [...free.map((r) => ({ id: `PR-${r}`, on: paused ? 'your "go project" (it is paused)' : 'now' })), ...[...held].map(([r, on]) => ({ id: `PR-${r}`, on }))];
+  const stop = go.paused ? `your ${go.noGo ? '"go" and its number' : '"go project"'} (it is paused)` : go.stopped ? 'what stopped the go' : go.starts?.held.length ? 'dispatch settling it first' : 'now';
+  const when = (r: string) => (go.starts?.now.includes(r) ? 'now' : go.starts?.night.includes(r) ? '7 AM' : stop);
+  const out: NextItem[] = [...free.map((r) => ({ id: `PR-${r}`, on: when(r) })), ...[...held].map(([r, on]) => ({ id: `PR-${r}`, on }))];
   for (const v of plan.verdicts) {
     if (!v.row || v.state.kind !== 'none' || !v.reasons.length) continue;
     const deps = v.reasons.map((r) => /^after (PR-\w+), not merged$/.exec(r)?.[1] ?? /^after (CUL-\d+), not done$/.exec(r)?.[1]);
@@ -216,7 +221,7 @@ export function nextFromQueued(queued: string[]): NextItem[] {
 }
 
 // ---------------------------------------------------------------------------------
-// The five lines.
+// The six lines.
 
 function progressLine(units: Unit[]): string {
   const done = units.filter((u) => u.state === 'merged').length;
@@ -237,7 +242,8 @@ function movedLine(input: ProgressInput): string {
   const since = ms(input.since);
   const now = ms(input.now);
   const inWindow = (t?: string) => !!t && ms(t) >= since && ms(t) <= now;
-  const rowOf = (session: string) => input.launches.find((l) => l.session === session)?.row ?? session;
+  const named = (row: string) => (/^\d/.test(row) ? `PR-${row}` : row);
+  const rowOf = (session: string) => named(input.launches.find((l) => l.session === session)?.row ?? session);
   const merged = input.units.filter((u) => u.state === 'merged' && inWindow(u.mergedAt)).sort((a, b) => ms(a.mergedAt!) - ms(b.mergedAt!));
   const stopped = (input.wakes ?? []).filter((w) => w.kind === 'stopped' && inWindow(w.at));
   const short = (input.wakes ?? []).filter((w) => w.kind === 'done' && inWindow(w.at));
@@ -246,7 +252,7 @@ function movedLine(input: ProgressInput): string {
   if (merged.length) parts.push(`merged ${merged.map((u) => `${u.id}${u.pr ? ` (#${u.pr})` : ''}`).join(', ')}`);
   if (stopped.length) parts.push(`stopped ${stopped.map((w) => `${rowOf(w.session)}${w.reason ? ` (${w.reason})` : ''}`).join(', ')}`);
   if (short.length) parts.push(`done short ${short.map((w) => `${rowOf(w.session)}${w.reason ? ` (${w.reason})` : ''}`).join(', ')}`);
-  if (launched.length) parts.push(`launched ${[...new Set(launched.map((l) => l.row))].join(', ')}`);
+  if (launched.length) parts.push(`launched ${[...new Set(launched.map((l) => named(l.row)))].join(', ')}`);
   return `Moved since ${localTime(input.since)}: ${parts.join(' · ') || 'nothing'}`;
 }
 

@@ -6,8 +6,8 @@
 // a `go 07` here never undoes a newer `skip 07` posted from another chat (go.ts folds in what
 // the updates carry).
 //
-// A message that is not read is never dropped. It holds the start (go.ts says when), the offer
-// and the next update until the dispatcher says what it meant, in `heard`, in the same words the
+// A message that is not read is never dropped. It holds the start, the offer and the next update
+// until the dispatcher says what it meant, in `heard`, in the same words the
 // PM can type. `heard` can start rows, take them out, pause, or say `nothing`. It can turn a
 // message into the project's go only when the message holds those words.
 //

@@ -481,9 +481,11 @@ describe('what the updates carry', () => {
     expect(closing(state([shortenedLine(at(15, 50))], { posts: [runPost(at(16), { 'Read to': line })] }))).toContain(`Read to: ${line}`);
   });
 
-  it('a pick given by hand counts only where the record cannot be read', () => {
-    expect([...state(undefined, { picked: ['07'] }).picks]).toEqual([['07', NOW]]);
-    expect(state(live(), { picked: ['07'] }).picks.size).toBe(0);
+  it('a pick given by hand counts only where the record cannot be read, and until the row has started', () => {
+    const picked = [{ name: '07', at: at(16) }];
+    expect([...state(undefined, { picked }).picks]).toEqual([['07', at(16)]]);
+    expect(state(undefined, { picked, launchedAt: () => at(16, 5) }).picks.size).toBe(0);
+    expect(state(live(), { picked }).picks.size).toBe(0);
   });
 });
 
@@ -526,11 +528,16 @@ describe('which chat runs the project', () => {
 describe('words nobody can see', () => {
   const AFTER = 'Say what of it still stands in `heard`: ';
   const answers = (session: string) => `{"${session}": "nothing"}, "pause" or "skip 07"; a go in it is typed again`;
-  const HERE = `what the PM typed here before this record begins (${at(16)}), after ${at(15, 10)}. ${AFTER}${answers(SELF)}`;
-  const THERE = `what the PM typed in ${OLD}, which ran this before (list_events on it, kinds ["user"], or ask), after ${at(15, 10)}. ${AFTER}${answers(OLD)}`;
-  const mine = [runPost(at(15, 10), { Go: goLine(OLD, 1, 2, T1) })];
-  const theirs = [runPost(at(15, 10), { Dispatcher: OLD, Go: goLine(OLD, 1, 2, T1) })];
+  const HERE = `what the PM typed here before this record begins (${at(16)}), after ${at(15, 8)}. ${AFTER}${answers(SELF)}`;
+  const THERE = `what the PM typed in ${OLD}, which ran this before (list_events on it, kinds ["user"], or ask), after ${at(15, 8)}. ${AFTER}${answers(OLD)}`;
+  const ALL_OF_IT = HERE.replace(`, after ${at(15, 8)}`, '');
+  // They come after the last word an update had read, not after the update: a pause typed while
+  // one was being written was asked for by nobody.
+  const readTo = (session: string) => ({ 'Read to': `${session} · ${id(3)} · ${at(15, 8)}` });
+  const mine = [runPost(at(15, 10), { Go: goLine(OLD, 1, 2, T1), ...readTo(SELF) })];
+  const theirs = [runPost(at(15, 10), { Dispatcher: OLD, Go: goLine(OLD, 1, 2, T1), ...readTo(OLD) })];
   const proofs = readLines(OLD, COPIES[0], phoneEvent(2, T1, 'go project'));
+  const readTo3 = runPost(at(15, 10), { 'Read to': `${SELF} · ${id(3)} · ${at(15)}` });
   const cut = (...after: string[]) => [shortenedLine(at(16)), ...proofs, ...after];
   const whole = (...after: string[]) => [saidLine(50, at(15, 30), 'Reading the page.', FIRST), ...proofs, ...after];
 
@@ -541,8 +548,13 @@ describe('words nobody can see', () => {
     ['nor did one from the session\'s own start', state(whole(), { posts: mine }), []],
     ['the last words of the session it was taken from', state(whole(), { posts: theirs, sessions: { [OLD]: 'gone' } }), [THERE]],
     // This session posted once too, before it was handed the project again.
-    ['both at once', state(cut(), { posts: [...theirs, runPost(at(15, 10))], sessions: { [OLD]: 'gone' } }), [HERE, THERE]],
-    ['a session that never posted', state(cut(), { posts: [] }), [HERE.replace(`, after ${at(15, 10)}`, '')]],
+    ['both at once', state(cut(), { posts: [...theirs, runPost(at(15, 10), readTo(SELF))], sessions: { [OLD]: 'gone' } }), [HERE, THERE]],
+    ['a session that never posted', state(cut(), { posts: [] }), [ALL_OF_IT]],
+    ['one whose update had read nothing typed', state(cut(), { posts: [runPost(at(15, 10))] }), [ALL_OF_IT]],
+    // Another chat can post for a project this one runs, and what it says it read is its own.
+    ['one that another chat posted for', state(cut(), { posts: [runPost(at(16, 5), { 'Read to': `${OLD} · none` }), ...mine] }), [HERE]],
+    ['one with nothing typed when it last posted', state(cut(), { posts: [runPost(at(16, 5), { 'Read to': `${SELF} · none` })] }), []],
+    ['one whose update is older than that line', state(cut(), { posts: [runPost(at(15, 10), { 'Read to': undefined })] }), [HERE.replace(at(15, 8), at(15, 10))]],
   ])('%s', (_k, s, open) => {
     expect(s.open).toEqual(open);
     expect(s.holds).toEqual(s.go ? open : []);
@@ -571,13 +583,15 @@ describe('words nobody can see', () => {
     expect(says(state(cut(...since), { posts: mine, heard: { [SELF]: 'pause · skip 07' } }))).toBe(ALL);
   });
 
-  const again = [queuedLine(3, at(17), 'go 7'), ...readLines(SELF, webEvent(3, at(15), 'go 7'))];
-  it.each<[string, string[], Post[]]>([
-    ['after an update', cut(), mine],
-    ['with no update to go by', cut(), []],
-    ['handed a message again that an update had taken in', cut(...again), [runPost(at(15, 10), { 'Read to': `${SELF} · ${id(3)} · ${at(15)}` })]],
-  ])('and they count from just before it begins, %s', (_k, lines, posts) => {
-    expect(state(lines, { posts, heard: { [SELF]: 'pause' } }).pausedAt).toBe(at(15, 59, 59));
+  // The platform dates a message some twenty seconds later than the record did.
+  const again = (n: number, typed: string) => cut(queuedLine(n, at(17), 'go 7'), ...readLines(SELF, webEvent(n, typed, 'go 7')));
+  it.each<[string, string[], Post[], string]>([
+    ['it begins', cut(), mine, at(15, 59, 59)],
+    ['it begins, with no update to go by', cut(), [], at(15, 59, 59)],
+    ['it begins, when all it was handed again is a message an update had read', again(3, at(15, 0, 20)), [readTo3], at(15, 59, 59)],
+    ['a message it was handed again, typed while that update was written', again(4, at(15, 5, 20)), [readTo3], at(15, 5, 19)],
+  ])('and they count from just before %s', (_k, lines, posts, from) => {
+    expect(state(lines, { posts, heard: { [SELF]: 'pause' } }).pausedAt).toBe(from);
   });
 
   // They may have been typed after the start that stands here, so a stop among them holds it,
@@ -858,7 +872,8 @@ describe('a row started before', () => {
   it.each<[string, Launch[], Partial<EndFacts>, object | undefined]>([
     ['never started', [], {}, undefined],
     ['crashed once: started again', [first], { sessions: { s1: 'failed' } }, undefined],
-    ['crashed twice', [second, first], { sessions: { s1: 'failed', s2: 'failed' } }, { by: 'you', why: 'its session crashed 2 times under this go' }],
+    ['crashed twice', [second, first], { sessions: { s1: 'failed', s2: 'failed' } }, { by: 'you', why: 'started 2 times under this go, and neither session finished' }],
+    ['ended saying nothing, and then crashed', [second, first], { sessions: { s1: 'completed', s2: 'failed' } }, { by: 'you', why: 'started 2 times under this go, and neither session finished' }],
     ['crashed before the go, and once under it', [second, early], { sessions: { s1: 'failed', s2: 'failed' } }, undefined],
     ['crashed before the go, and ended saying nothing under it', [second, early], { sessions: { s1: 'failed', s2: 'completed' } }, you('s2 ended with no PR and no word')],
     ['landed', [first], { prs: [pr('01', 'merged')] }, you('its PR has merged')],
@@ -886,20 +901,23 @@ describe('a row started before', () => {
 describe('what pauses it', () => {
   const none = { stop: [], read: [], note: [] };
   const plan = calm().plan;
-  const since = (over: Partial<PauseInput['state']>) => calm({ state: { ...calm().state, ...over } });
+  const since = (over: Partial<PauseInput['state']>, rest: Partial<PauseInput> = {}) => calm({ ...rest, state: { ...calm().state, ...over } });
 
   it('nothing, on a calm run', () => {
     expect(pausesOf(calm())).toEqual(none);
   });
 
   it('the PM\'s pause, until a newer go, and the line says what ends it', () => {
-    expect(pausesOf(since({ pausedAt: at(16) }))).toEqual({ ...none, paused: `you paused it (${at(16)}); "go project" starts it again, and "go <row>" one row` });
+    expect(pausesOf(since({ pausedAt: at(16) }))).toEqual({ ...none, paused: `you paused it (${at(16)}); "go project" starts it again, and "go" and its number one row` });
+    // Nobody is told to type a go where none can count.
+    expect(pausesOf(since({ pausedAt: at(16) }, { noGo: true }))).toEqual({ ...none, paused: `you paused it (${at(16)}); "go" and its number starts one row` });
     expect(pausesOf(since({ pausedAt: T0 }))).toEqual(none);
   });
 
   it.each<[string, PauseInput, string]>([
     ['a fact nobody could read', calm({ plan: { ...plan, unread: ['what these sessions are doing: s1'] } }), 'what these sessions are doing: s1'],
     ['a message nobody understood', since({ holds: ['"hold on" (16:00): not read'] }), '"hold on" (16:00): not read'],
+    ['one that both of them name, once', since({ holds: ['the page'] }, { plan: { ...plan, unread: ['the page'] } }), 'the page'],
     ['main', calm({ mainRuns: undefined }), "main's newest finished CI run (the `mainRuns` fact)"],
     ['main, with no run yet', calm({ mainRuns: [] }), "main's newest finished CI run (the `mainRuns` fact)"],
   ])('%s: not read, so nothing starts yet', (_k, input, line) => {
@@ -909,9 +927,12 @@ describe('what pauses it', () => {
   // With no go, a row the PM picked still starts by itself, and once none of this was said for it.
   it('counts for a picked row with no go, and for nothing when no row could start by itself', () => {
     const bad: Partial<PauseInput> = { mainRuns: [mainRun('failure', at(16))], launches: [launch('01', at(16), 's1')], sessions: { s1: 'blocked' }, needsAction: { s1: 'Approve or deny Bash' } };
+    // The PM is about to be asked for the go, and it would start nothing.
+    const note = ['main is broken: its newest finished CI run says failure at bbbbbbbbb. A go would start nothing before that is fixed: say so with the offer'];
     const picked = pausesOf(calm({ ...bad, state: { since: at(15, 30), pausedAt: at(15), holds: [] } }));
     expect([picked.paused, picked.stop.length]).toEqual([expect.stringMatching(/^you paused it/), 2]);
-    expect(pausesOf(calm({ ...bad, plan: { ...plan, unread: ['the page'] }, state: { pausedAt: at(15), holds: [] } }))).toEqual({ ...none, paused: picked.paused, read: ['the page'] });
+    expect(pausesOf(calm({ ...bad, plan: { ...plan, unread: ['the page'] }, state: { pausedAt: at(15), holds: [] } }))).toEqual({ ...none, paused: picked.paused, read: ['the page'], note });
+    for (const mainRuns of [[mainRun('success', at(16))], [], undefined]) expect(pausesOf(calm({ mainRuns, state: { holds: [] } }))).toEqual(none);
   });
 
   it('a broken main: the newest run that finished decides, and a cancelled one did not finish', () => {
@@ -945,7 +966,7 @@ describe('what pauses it', () => {
     const third = launch('07', at(16, 30), 's3');
     const stop = (over: Partial<PauseInput> = {}) => pausesOf(calm({ ...two, wakes: [], ...over }));
     // Nothing new starts while it stands, so the line itself says what ends it.
-    const dead = (rows: string) => ({ ...none, stop: [`two sessions in a row ended with nothing: ${rows}; "go project" starts it again, and "go <row>" one row`] });
+    const dead = (rows: string) => ({ ...none, stop: [`two sessions in a row ended with nothing: ${rows}; "go project" starts it again, and "go" and its number one row`] });
     const stopped = dead('PR-02 (s2), PR-01 (s1)');
     expect(stop()).toEqual(stopped);
     expect(stop({ sessions: { s1: 'gone', s2: 'gone' } })).toEqual(stopped);
@@ -1027,7 +1048,7 @@ describe('what starts now', () => {
   // PR-01 is only on the go. PR-07 was picked just now, PR-02 three hours ago.
   const starts = (pauses: Partial<ReturnType<typeof pausesOf>>, now = NOW, pausedAt?: string) => {
     const ago = (hours: number) => new Date(Date.parse(now) - hours * 3600_000).toISOString();
-    return startsNow({ launch: ['01', '02', '07'], state: { go: LIVE, pausedAt, picks: new Map([['07', ago(1)], ['02', ago(3)]]) }, pauses: { ...FREE, ...pauses }, now });
+    return startsNow({ launch: ['01', '02', '07'], state: { go: { ...LIVE, at: at(13) }, pausedAt, picks: new Map([['07', ago(1)], ['02', ago(3)]]) }, pauses: { ...FREE, ...pauses }, now });
   };
   it.each<[string, object, object]>([
     ['every ready row, by day', starts({}), { now: ['01', '02', '07'], held: [], night: [] }],
@@ -1036,6 +1057,7 @@ describe('what starts now', () => {
     ['nothing over a fact or a message nobody read', starts({ read: ['the page'] }), { now: [], held: ['01', '02', '07'], night: [] }],
     ['nothing over a pause newer than the picks', starts({ paused: 'x' }, NOW, at(17, 30)), { now: [], held: ['01', '02', '07'], night: [] }],
     ['under an older pause, the rows picked since', starts({ paused: 'x' }, NOW, at(14)), { now: ['02', '07'], held: ['01'], night: [] }],
+    ['a pause older than the go is over', starts({}, NOW, at(12)), { now: ['01', '02', '07'], held: [], night: [] }],
   ])('%s', (_k, got, want) => {
     expect(got).toEqual(want);
   });

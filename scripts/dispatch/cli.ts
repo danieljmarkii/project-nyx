@@ -31,7 +31,8 @@
 // `heard` is the one thing the dispatcher adds: what a message meant that is in no form the
 // script reads, in the forms words.ts lists (`{ "<the message's id>": "skip 07" }`), or what was
 // typed where the script cannot see (`{ "<the session's id>": "nothing" }`). `picked`: the rows
-// the PM named, only where the record itself was not read.
+// the PM named, each with the time it was typed (`{ "07": "<UTC>" }`), only where the record
+// itself was not read.
 // The time is this machine's: facts older than half an hour start nothing, since a pause, a
 // merge or another session's launch may have landed since. `DISPATCH_CLOCK` sets it for the
 // tests, which fetch nothing.
@@ -53,8 +54,9 @@
 // passed too, so the class count sees what was filed) and `classBrief` (a class-stop brief is
 // posted on it); `classRulings` (surface → the time of the PM's newest `**Class ruled**`).
 //
-// The kickoff (preflight.ts) is part of `plan` for a project with no go. `run` (preflight.ts
-// RunFacts) feeds readout.
+// The kickoff (preflight.ts) is part of `plan` for a project with no go, or a paused one. `run`
+// (preflight.ts RunFacts) feeds readout. Which `lib/` files production imports is read from the
+// code, and which merges were undone from main: neither is a fact.
 //
 // `--for-pr [CUL-NNN …]` breaks every issue id but the ones listed, so the output can be
 // pasted into a PR body without its merge closing them (status.ts, prSafe).
@@ -62,11 +64,11 @@
 import * as fs from 'node:fs';
 
 import { asksFor, renderBoard, validateBoard, type BoardGo, type BoardShape } from './board.ts';
-import { allowlistKeysFromCode, rollbacksOnMain } from './codeFacts.ts';
+import { allowlistKeysFromCode, productionLibFromCode, rollbacksOnMain } from './codeFacts.ts';
 import { checkFacts, createdHere, everyLaunch, nameKey, rowOf, type Checked, type Facts } from './facts.ts';
 import { findingsLine, heldRows, unreadSurfaces } from './findingsCap.ts';
-import { goState, isFresh, isPaused, morningOf, notLanded, pausesOf, startsNow, type GoState, type Pauses } from './go.ts';
-import type { ProjectRef } from './offer.ts';
+import { goState, isFresh, isHeldByPause, isPaused, morningOf, notLanded, pausesOf, startsNow, type GoState, type Pauses, type Starts } from './go.ts';
+import { projectKey, type ProjectRef } from './offer.ts';
 import { aliasOf, parsePage, slugOf } from './page.ts';
 import { findPrompts, promptLine, unread } from './permission.ts';
 import { launchesOf, planDispatch, type Plan, type PlanInput, type ProjectInput } from './plan.ts';
@@ -82,7 +84,7 @@ import { PROJECT as LOOSE_ENDS } from '../sweep/prompt.ts';
 // What `load` adds to the facts: this session's record, the machine's clock, and where the
 // project stands by every word the PM typed (go.ts).
 type Loaded = Omit<Checked, 'project' | 'others'> &
-  Pick<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'out' | 'rollbacks' | 'allowlistKeys'> & {
+  Pick<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'out' | 'rollbacks' | 'allowlistKeys' | 'productionLib'> & {
     clock: string;
     ref: ProjectRef;
     slugs: string[];
@@ -142,12 +144,13 @@ function load(file: string, fetch = false): Loaded {
   return {
     ...facts, project, others, ref, slugs, clock, record, self, runs, state, said, rollbacks,
     allowlistKeys: allowlistKeysFromCode() ?? fail('could not read ALLOWLIST_FLAG_KEYS and ENGINE_KEYS from the code'),
+    productionLib: productionLibFromCode() ?? fail('could not read supabase/functions, so nothing says which lib/ files production runs'),
     launches: all.launches,
     unread: [...unread, ...all.unread],
-    // Set here and nowhere else: a `go`, a pick or a row taken out in the facts file is dropped.
+    // Set here and nowhere else: any of these in the facts file is dropped.
     go: state.kind === 'live' ? state.go : undefined,
     out: [...state.outs.keys()],
-    picks: Object.fromEntries([...state.picks].filter(([name]) => rows.some((r) => r.id === name)).map(([name, at]) => [name, { at, fresh: isFresh(at, clock) }])),
+    picks: Object.fromEntries([...state.picks].filter(([name]) => rows.some((r) => r.id === name)).map(([name, at]) => [name, { at, fresh: isFresh(at, clock), paused: isHeldByPause(state, at) }])),
   };
 }
 
@@ -173,15 +176,19 @@ function closingOf(f: Loaded, p: Plan): Closing {
 
 const prs = (xs: string[]) => xs.map((r) => `PR-${r}`).join(', ');
 
+// Where no go can count, nobody is told to type one.
+const noGo = (f: Loaded) => f.state.kind === 'blind' || f.state.kind === 'ended' || !projectKey(f.ref.url);
+
 // The go, first in the output: what it covers, what stops it, and what starts now.
-function goSection(f: Loaded, p: Plan): { lines: string[]; pauses: Pauses } {
+type Section = { lines: string[]; pauses: Pauses; starts: Starts };
+function goSection(f: Loaded, p: Plan): Section {
   const s = f.state;
   const lines: string[] = [];
   const say = (...xs: string[]) => void lines.push(...xs);
   const pauses = pausesOf({
     now: f.clock, state: s, plan: { ...p, unread: [...f.unread, ...p.unread] }, mainRuns: f.mainRuns,
     launches: f.launches, sessions: f.sessions, prs: f.prs, wakes: f.wakes, needsAction: f.needsAction, titles: f.titles,
-    meters: f.record?.meters, metersAt: f.record?.metersAt,
+    meters: f.record?.meters, metersAt: f.record?.metersAt, noGo: noGo(f),
   });
   if (s.kind === 'live')
     say(`One go: typed ${s.go!.at} in ${s.go!.session}, covering ${s.go!.rows.length} row${s.go!.rows.length === 1 ? '' : 's'}`);
@@ -198,7 +205,7 @@ function goSection(f: Loaded, p: Plan): { lines: string[]; pauses: Pauses } {
       `Moved: ${session ?? 'another session'} runs this project now${at ? ` (its update of ${at})` : ''}. Start nothing here and write no Board. Pass on what woke you. A go or a pause typed here counts: post the update printed below when one is due. "take over" typed here brings the project back.`,
       ...(s.owner.unread ? [` Not read: ${s.owner.unread}`] : []),
     );
-    return { lines, pauses };
+    return { lines, pauses, starts: { now: [], held: p.launch, night: [] } };
   }
   if (pauses.paused) say(` Paused: ${pauses.paused}`);
   say(...pauses.stop.map((x) => ` Paused: ${x}`), ...pauses.read.filter((x) => !s.open.includes(x)).map((x) => ` Not read, so nothing starts yet: ${x}`), ...pauses.note.map((x) => ` Note: ${x}`), ...s.notes.map((x) => ` Note: ${x}`));
@@ -225,20 +232,20 @@ function goSection(f: Loaded, p: Plan): { lines: string[]; pauses: Pauses } {
   if (f.go && held('you').length) say('Covered by no go yet, or needing one more word from the PM ("go <row>"):', ...held('you'));
   const out = p.goHeld.filter((h) => h.by === 'out').map((h) => h.row);
   if (out.length) say(`Left out: ${prs(out)} ("go ${out[0].split(' + ')[0]}" starts one)`);
-  return { lines, pauses };
+  return { lines, pauses, starts };
 }
 
 // What the PM is asked about the whole project: the kickoff, where there is no go or they paused
-// it, and the asks the Board and the progress update both print.
-function kickoffOf(f: Loaded, p: Plan, pauses: Pauses, adhoc = false): { k?: Kickoff; open: string[]; go: BoardGo } {
+// it, and what the Board and the progress update both say of the go.
+function kickoffOf(f: Loaded, p: Plan, { pauses, starts }: Section, adhoc = false): { k?: Kickoff; open: string[]; go: BoardGo } {
   const s = f.state;
   const paused = isPaused(s);
   // A line of the page nobody can read holds every start and not the offer, which counts those lines.
   const open = [...pauses.read.filter((x) => !x.includes('dispatch rewrites it in its closed form')), ...s.open];
-  const k = !adhoc && f.record && s.owner.mine && (s.kind === 'none' || (s.kind === 'live' && paused))
+  const k = !adhoc && s.owner.mine && (s.kind === 'none' || (s.kind === 'live' && paused))
     ? kickoff(p, f.ref, { started: p.verdicts.some((v) => v.state.kind === 'merged') || f.launches.some((l) => l.project === p.alias), productionLib: f.productionLib, out: s.outs.keys() })
     : undefined;
-  return { k, open, go: { live: s.kind === 'live', paused: paused ? s.pausedAt : undefined, stopped: pauses.stop.join('; '), offered: !!k && !whyNoOffer(k, p, open), settling: open.length > 0 || s.kind === 'unread' } };
+  return { k, open, go: { live: s.kind === 'live', paused: paused ? s.pausedAt : undefined, stopped: pauses.stop.join('; '), offered: !!k && !whyNoOffer(k, p, open), settling: open.length > 0 || s.kind === 'unread', starts, noGo: noGo(f) } };
 }
 
 function rowLines(p: Plan, r: string): string[] {
@@ -246,7 +253,7 @@ function rowLines(p: Plan, r: string): string[] {
   const g = v.gate;
   return [
     ` PR-${r}  ${v.what}  · ${g.mode.toLowerCase()}`,
-    `    ${v.onPath ? 'on the path' : 'off the path (never recommended, never on a go, never queued)'}. Asks you ≈ ${v.asks.n}: ${v.asks.parts.join(', ') || 'nothing unless it stops'}.`,
+    `    ${v.onPath ? 'on the path' : 'off the path (never recommended, and on no go)'}. Asks you ≈ ${v.asks.n}: ${v.asks.parts.join(', ') || 'nothing unless it stops'}.`,
     `    ${g.line === 'plan' ? `plan-gated: ${g.planGated.join(', ')}` : 'routine'}${g.kept === 'none' ? ' · kept: none' : ` · kept: ${g.kept}`}${v.flags.length ? ` · ⚠ ${v.flags.join(' · ')}` : ''}`,
   ];
 }
@@ -259,8 +266,8 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
   const out: string[] = [];
   const say = (s = '') => out.push(s);
   say(`/dispatch · ${p.alias} · facts as of ${f.now} (dry run: nothing is written)`);
-  const { lines, pauses } = goSection(f, p);
-  lines.forEach((l) => say(l));
+  const section = goSection(f, p);
+  section.lines.forEach((l) => say(l));
   const closing = () => {
     const c = closingOf(f, p);
     const changed = due(f.runs[0], c);
@@ -272,7 +279,7 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
     closing();
     return out.join('\n');
   }
-  const { k, open, go } = kickoffOf(f, p, pauses, adhoc);
+  const { k, open, go } = kickoffOf(f, p, section, adhoc);
   say(`Slots: ${p.arithmetic}`);
   say(`       waiting on the PM ${p.subLimits.waitingOnPm} of 3 · writes production ${p.subLimits.writesProduction} of 3 · migrations ${p.subLimits.migrations} of 1`);
   say(`       parked (no slot, files reserved): ${p.parked.map((x) => x.label).join('; ') || 'nothing'}`);
@@ -285,7 +292,7 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
   say(`Migrations: next free number ${p.nextMigration}${p.clashes.map((c) => `; ${c.number} held by ${c.keeps} and ${c.renumbers.join(', ')} (the later renumbers)`).join('')}`);
   const shared = p.reservations.filter((r) => r.holders.length > 1);
   if (shared.length) say(`Files held twice: ${shared.map((r) => `${r.file} (${r.holders.join(', ')})`).join('; ')}`);
-  say(`Holding rows on you: ${p.pmHolds.slice(0, 3).map((h) => `${h.text} (frees ${h.freesOutright.length}, holds ${h.rowsHeld.length})`).join('; ') || 'nothing'}`);
+  say(`Holding rows on you: ${p.pmHolds.slice(0, 3).map((h) => `${h.text} (frees ${h.freesOutright.length}, holds ${h.rowsHeld.length})`).join('; ') || 'nothing'}${p.pmHolds.length > 3 ? ` and ${p.pmHolds.length - 3} more` : ''}`);
   if (p.gateHolds.length) say(`Release and GA gates: ${p.gateHolds.map((h) => `${h.text} (holds ${h.rowsHeld.map((r) => `PR-${r}`).join(', ')})`).join('; ')}`);
   const scope = scopeFromPlan(p, Object.fromEntries(Object.entries(f.issues).map(([k, i]) => [k, i.createdAt])), f.now);
   say(scopeLine(scope));
@@ -405,7 +412,7 @@ function progress(f: ProgressFacts): { alias: string; text: string } {
   const own = f.launches.filter((l) => l.project === p.alias);
   const table = p.verdicts.some((v) => v.row);
   const queued = [...f.state.picks.keys()];
-  const { go } = kickoffOf(f, p, goSection(f, p).pauses);
+  const { go } = kickoffOf(f, p, goSection(f, p));
   const units = table ? unitsFromPlan(p, f.prs) : unitsFromIssues(f.projectIssues ?? [], own, f.prs, queued);
   const flying = units.filter((u) => u.state === 'running' || u.state === 'open').length;
   const text = renderProgress({
@@ -417,7 +424,7 @@ function progress(f: ProgressFacts): { alias: string; text: string } {
     wakes: f.wakes,
     cycles: cyclesFrom(own, f.prs),
     repoCycles: cyclesFrom(f.launches, f.prs),
-    next: table ? nextFromPlan(p, !!go.paused) : nextFromQueued(queued),
+    next: table ? nextFromPlan(p, go) : nextFromQueued(queued),
     holds: table
       ? holdsFromPlan(p, asksFor(p, go))
       : (f.projectIssues ?? []).filter((i) => i.labels?.includes('Waiting on PM') && !['completed', 'canceled', 'duplicate'].includes(i.stateType)).map((i) => ({ text: `${i.id} (Waiting on PM)` })),
@@ -445,7 +452,8 @@ if (cmd === 'plan' && a) {
   const listed = new Set(f.runs.flatMap((r) => parseLaunchLines(r.body)).map((l) => l.session));
   const oldest = f.runs.at(-1)?.at;
   const started = (f.record?.created ?? []).filter((c) => createdHere(c, f.slugs) && !listed.has(c.session) && !(ms(c.at) < ms(oldest)));
-  const errs = validateStatusUpdate(fs.readFileSync(a, 'utf8'), { now: f.clock, closing: closingOf(f, p), open: f.state.open, started, made: f.record?.created.map((c) => c.session) });
+  const made = f.record?.created.map((c) => c.session);
+  const errs = validateStatusUpdate(fs.readFileSync(a, 'utf8'), { now: f.clock, closing: closingOf(f, p), open: f.state.open, started, made, known: made && [...made, ...f.launches.flatMap((l) => l.session ?? [])] });
   console.log(errs.length ? `REFUSED:\n${errs.map((e) => ` - ${e}`).join('\n')}` : 'OK');
   process.exit(errs.length ? 1 : 0);
 } else if (cmd === 'check-board' && a && b) {

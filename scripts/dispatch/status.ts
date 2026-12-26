@@ -61,12 +61,15 @@ export function parseLaunchLines(text: string): LaunchLine[] {
 }
 
 // Lines that tell of a launch in no form this reads, and name none of the sessions or branches
-// already known.
+// already known: one that opens like a launch, or that names a session beside a branch (three of
+// 974 real updates told a start inside a sentence, and each named both).
 export function unreadLaunches(text: string, known: Set<string>): string[] {
   const read = new Set(parseLaunchLines(text).map((l) => l.raw));
+  const opens = /^(?:\|\s*)?(?:(?:re)?(?:launch|start)(?:ed|ing)\b|PR-\d|adhoc\b|CUL-\d)/i;
   return text.split('\n').filter((raw) => {
     const names = raw.match(/\bsession_\w+|\bclaude\/[\w-]+/g) ?? [];
-    return !read.has(raw) && names.length > 0 && /^(?:re)?(?:launch|start)(?:ed|ing)\b|^PR-\d|^adhoc\b|^CUL-\d/i.test(plain(raw)) && !names.some((n) => known.has(n));
+    const both = names.some((n) => n.startsWith('session_')) && names.some((n) => n.startsWith('claude/'));
+    return !read.has(raw) && names.length > 0 && !names.some((n) => known.has(n)) && (both || opens.test(plain(raw)));
   }).map((raw) => plain(raw).slice(0, 120));
 }
 
@@ -108,7 +111,6 @@ export function checkInFrom(triggers: Trigger[], alias: string, now: string): st
 // stops.
 export type Post = { body: string; at: string };
 export type RawPost = { body: string; createdAt: string };
-export const postsOf = (raw: RawPost[]): Post[] => raw.map((u) => ({ body: u.body, at: u.createdAt })).sort((a, b) => ms(b.at) - ms(a.at));
 // By their first line: a run's, and a pause's (`/dispatch pause`, posted by whichever session
 // the PM typed it in). A run's closing lines carry the pause on, so it outlives the 14 days of
 // updates a run reads and the session that heard it.
@@ -149,10 +151,11 @@ export function carriedIn(posts: Post[]): Carried {
     const left = itemsIn(closingLine(p.body, 'Left out'));
     for (const x of left.items) out.out.push({ name: x.name, at: dated(p, x.at) });
     for (const x of left.odd.flatMap((o) => o.match(new RegExp(`CUL-\\d+|PR-${ROW}`, 'g')) ?? [])) out.out.push({ name: x.startsWith('CUL-') ? x : rowName(x), at: p.at });
-    // One from before this line existed took in everything typed until it was posted.
-    const read = closingLine(p.body, 'Read to')?.split(' · ');
-    const by = sessionIn(read?.[0]) ?? sessionIn(closingLine(p.body, 'Dispatcher'));
-    if (by && !out.readTo.has(by)) out.readTo.set(by, read ? { id: read[1], at: utc(read[2]), posted: p.at } : { at: p.at, posted: p.at });
+    // One from before this line existed took in everything typed until it was posted. One that
+    // names no session read nobody: a chat can post for a project another one runs.
+    const [who, id, at] = closingLine(p.body, 'Read to')?.split(' · ') ?? [];
+    const by = sessionIn(who ?? closingLine(p.body, 'Dispatcher'));
+    if (by && !out.readTo.has(by)) out.readTo.set(by, who === undefined ? { at: p.at, posted: p.at } : { ...(at && { id, at: utc(at) }), posted: p.at });
   }
   const queued = itemsIn(closingLine(runs[0]?.body ?? '', 'Queued'));
   // One with no time of its own has waited since the oldest update in a row that carries it so.
@@ -199,7 +202,7 @@ export type Closing = {
   pausedAt?: string; // a pause that stands
   out: Entry[]; // what the PM took out
   queued: Entry[]; // what the PM picked, and has not started
-  readTo?: { session: string; id: string; at: string }; // the last message typed here that these lines take in
+  readTo?: { session: string; id?: string; at?: string }; // this session, and the last message typed here that these lines take in
   successor?: string; // hand-off: the fresh dispatcher's session id
 };
 
@@ -215,14 +218,16 @@ export function closingLines(c: Closing): string[] {
     `Paused: ${c.pausedAt ?? 'none'}`,
     `Left out: ${entries(c.out)}`,
     `Queued: ${entries(c.queued)}`,
-    `Read to: ${c.readTo ? `${c.readTo.session} · ${c.readTo.id} · ${c.readTo.at}` : 'none'}`,
+    `Read to: ${c.readTo ? [c.readTo.session, ...(c.readTo.id && c.readTo.at ? [c.readTo.id, c.readTo.at] : ['none'])].join(' · ') : 'none'}`,
   ];
 }
 
 // The lines that hold what the PM said, where the newest update says something else: one is due
 // at once, since a machine that is replaced keeps only what was posted.
 export function due(newest: Post | undefined, c: Closing): string[] {
-  const was = (key: string) => closingLine(newest?.body ?? '', key) ?? 'none';
+  const line = (key: string) => closingLine(newest?.body ?? '', key);
+  // A hand over has said who runs it from here.
+  const was = (key: string) => (key === 'Dispatcher' ? sessionIn(line('Successor')) : undefined) ?? line(key) ?? 'none';
   return closingLines(c)
     .map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)])
     .filter(([key, now]) => ['Dispatcher', 'Go', 'Paused', 'Left out', 'Queued'].includes(key) && now !== was(key) && !(key === 'Dispatcher' && !newest))
@@ -239,13 +244,16 @@ export function launchLine(l: Launch): string {
 // `closing`: what this run worked out. The next dispatcher reads who runs the project, the go,
 // the pause and the rows picked or taken out from these lines alone, so each one is the line
 // `plan` printed or nothing is. `started`: the sessions this one started for the project that no
-// update lists yet, and `open`: typed messages nobody has settled.
-export function validateStatusUpdate(text: string, facts: { now: string; closing: Closing; started?: Created[]; made?: string[]; open?: string[] }): string[] {
+// update lists yet; `made`: every session it started, the only ones it can hand over to;
+// `known`: those and the ones the facts name, the only ones a launch line can be about; and
+// `open`: typed messages nobody has settled.
+export function validateStatusUpdate(text: string, facts: { now: string; closing: Closing; started?: Created[]; made?: string[]; known?: string[]; open?: string[] }): string[] {
   const errors: string[] = [...(facts.open ?? []).map((x) => `not settled: ${x}`)];
   if (!/^\*\*\/dispatch run\*\*/.test(text.trim())) errors.push('the first line is not **/dispatch run**');
   const lines = parseLaunchLines(text);
   for (const l of lines) {
     if (!l.session) errors.push(`a launch line with no session id: "${plain(l.raw)}"`);
+    else if (facts.known && !facts.known.includes(l.session)) errors.push(`the launch line for ${l.session}: nothing here says that session was started (one that was goes into \`launches\` first)`);
     if (!l.branch) errors.push(`a launch line with no branch: "${plain(l.raw)}"`);
     if (!l.at) errors.push(`a launch line with no UTC time: "${plain(l.raw)}"`);
     if (!l.issue) errors.push(`a launch line with no issue: "${plain(l.raw)}"`);
@@ -345,7 +353,4 @@ export function handoffLines(tokens: number | undefined, project: string, alias:
 const ISSUE_ID = /\b(CUL)-(\d+)\b/gi;
 export function prSafe(text: string, keep: string[] = []): string {
   return text.replace(ISSUE_ID, (m: string, k: string, n: string) => (keep.includes(m.toUpperCase()) ? m : `${k}\u2011${n}`));
-}
-export function issueIdsIn(text: string): string[] {
-  return [...new Set([...text.matchAll(ISSUE_ID)].map((m) => m[0]))];
 }

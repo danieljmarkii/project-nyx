@@ -267,19 +267,17 @@ const TABLE: Record<keyof Facts, Entry[] | string> = {
       named: ([['one as text', 'a'], ['objects', [{ name: 'a' }]]] as Way[]).map(([how, v]): Named => [how, v, 'which migrations are in production (the `appliedMigrations` fact, a list of names)']),
     },
   ],
-  productionLib: [
-    {
-      it: "the files production's functions import", beside: { prs: pr({ files: ['lib/utils.ts'] }) }, right: ['lib/utils.ts'],
-      named: ([['one as text', 'lib/utils.ts'], ['objects', [{ path: 'lib/utils.ts' }]]] as Way[]).map(([how, v]): Named => [how, v, "the `lib/` files production's functions import (the `productionLib` fact, a list of names)"]),
-    },
-  ],
   cap: [{ it: 'how many rows may run at once', right: 1, same: [['as text', '1']], named: ['one', 1.5, -1, '', true].map((v): Named => [`the word ${JSON.stringify(v)}`, v, `how many rows may run at once (\`cap\` is "${v}", no whole number)`]) }],
   picked: [
     {
-      it: 'a row the PM picked', right: ['01'], same: ['01', ['1'], [1], ['PR-01'], 'pr-01'].map((v): Way => [JSON.stringify(v), v]),
-      named: ['seven', '', null, '01, 03', 'all'].map((v): Named => [`the word ${JSON.stringify(v)}`, [v], `which row the PM picked (\`picked\` says "${v}")`]),
+      it: 'a row the PM picked', right: { '01': AT }, same: ['1', 'PR-01', 'pr-01'].map((v): Way => [JSON.stringify(v), { [v]: AT }]),
+      named: [
+        ...['seven', '', '01, 03', 'all'].map((v): Named => [`the word ${JSON.stringify(v)}`, { [v]: AT }, `which row the PM picked (\`picked\` says "${v}")`]),
+        ...([['a list of rows', ['01']], ['a word', '01'], ['a number', 1]] as Way[]).map(([how, v]): Named => [how, v, 'which rows the PM picked: `picked` is an object, each row to the time it was typed']),
+        ...badTimes('when the PM named 01, in `picked`', (at) => ({ '01': at })),
+      ],
     },
-    { it: 'an issue the PM picked', right: ['CUL-247'], same: [['in small letters', ['cul-247']]] },
+    { it: 'an issue the PM picked', right: { 'CUL-247': AT }, same: [['in small letters', { 'cul-247': AT }]] },
   ],
   heard: [
     {
@@ -297,12 +295,12 @@ const TABLE: Record<keyof Facts, Entry[] | string> = {
   needsAction: [
     {
       it: 'a session that sits on a prompt', beside: { launches: launch(), sessions: { [S]: 'blocked' } }, right: { [S]: 'Approve or deny Bash' },
-      named: ([['left out', undefined], ['null', null], ['a list', []], ["the session's other name", { [cse]: null }]] as Way[]).map(([how, v]): Named => [how, v, `whether these sessions sit on a prompt: ${S} (get_session, into \`needsAction\`)`]),
+      same: [["the session's other name", { [cse]: 'Approve or deny Bash' }]],
+      named: ([['left out', undefined], ['null', null], ['nothing for it', {}]] as Way[]).map(([how, v]): Named => [how, v, `whether these sessions sit on a prompt: ${S} (get_session, into \`needsAction\`)`]),
     },
   ],
   project: 'cli.ts reads the page itself, and stops without one',
   others: 'cli.ts reads their pages, and plan.ts asks for one that has work here',
-  out: 'cli.ts sets it from what the PM typed, over anything written here',
   pmQueue: 'a count the brief prints, or says it does not have',
   findings: 'the sort, which says when it did not run',
   appConfig: 'the sort',
@@ -386,8 +384,24 @@ describe('every fact the dispatcher writes down', () => {
 
   it('what nobody read, and nothing waits for, is said', () => {
     const said = (over: object) => checkFacts({ ...BASE, needsAction: undefined, ...over } as unknown as Facts, NOW).said;
-    expect(said({})).toEqual(['branches', 'triggers', 'notes', 'checkRuns', 'needsAction']);
-    expect(said({ branches: [], triggers: [], notes: [], checkRuns: {}, needsAction: {} })).toEqual([]);
+    // A session missing from `needsAction` holds every start, so that fact is not one of them.
+    expect(said({})).toEqual(['branches', 'triggers', 'notes', 'checkRuns']);
+    expect(said({ branches: [], triggers: [], notes: [], checkRuns: {} })).toEqual([]);
+  });
+
+  // Plain text here stopped the whole run: the reader of prompts took a letter for a session.
+  it.each([['a list', []], ['a word', 'none'], ['an object for its words', { [S]: { needs_action: 'Approve or deny Bash' } }]])('what a session asks for, given as %s, is named beside the session it leaves unread', (_how, needsAction) => {
+    const { read, starts } = outcome({ launches: launch(), sessions: { [S]: 'blocked' }, needsAction });
+    expect(read).toEqual([
+      "what each session asks for (the `needsAction` fact: a session to get_session's own words, or to nothing)",
+      `whether these sessions sit on a prompt: ${S} (get_session, into \`needsAction\`)`,
+    ]);
+    expect(starts).toEqual([]);
+  });
+
+  it("a session's title is found under its other name", () => {
+    const { facts } = checkFacts({ ...BASE, titles: { [cse]: 'The reader' } } as unknown as Facts, NOW);
+    expect(facts.titles).toEqual({ [S]: 'The reader' });
   });
 });
 

@@ -413,6 +413,12 @@ describe('the rows the go starts', () => {
     expect([p.proposal, p.recommended]).toEqual([['09'], []]);
   });
 
+  // Either row could be the one that merged, and the other one would never be built.
+  it('a merge under a number the page gives twice is neither row\'s, and frees nothing', () => {
+    const p = run(page([row('01'), row('01', '—', 'CUL-2'), row('03', 'PR-01')]), { go: go(['01', '03']), prs: [pr('01', 'merged')] });
+    expect([p.launch, p.verdicts.map((v) => v.state.kind), of(p, '03').reasons]).toEqual([[], ['none', 'none', 'none'], ['after PR-01, not merged']]);
+  });
+
   it('a joined row is on the path by either of its numbers', () => {
     expect(run(page([row('01'), row('03 + 04')], {}, '', '01, 04'), { go: go(['01', '03 + 04']) }).launch).toEqual(['01', '03 + 04']);
   });
@@ -425,6 +431,11 @@ describe('the rows the go starts', () => {
     const ids = ['01', '03', '04', '05', '06'];
     const p = run(page(ids.map((id) => row(id))), { go: go(ids), picks: { '04': queued, '05': fresh }, cap: 3 });
     expect([p.launch, p.overCap]).toEqual([['05', '04', '01'], ['03', '06']]);
+  });
+
+  it('a pick the PM paused since leaves the slot to one they made after it', () => {
+    const picks = { '01': { ...fresh, paused: true }, '03': queued };
+    expect(run(page([row('01'), row('03')]), { picks, cap: 1 })).toMatchObject({ launch: ['03'], overCap: ['01'] });
   });
 
   it('with no go a picked row starts, a row left out is not even offered, and the rest are', () => {
@@ -935,7 +946,7 @@ describe('the rows the go starts', () => {
       expect(run(three, started('failed')).launch).toEqual(['01', '03']);
       const twice = run(three, started('failed', [], 2));
       expect(twice.launch).toEqual(['03']);
-      expect(twice.goHeld).toEqual([{ row: '01', by: 'you', why: 'its session crashed 2 times under this go' }]);
+      expect(twice.goHeld).toEqual([{ row: '01', by: 'you', why: 'started 2 times under this go, and neither session finished' }]);
       expect(twice.proposal).toEqual(['01']);
     });
     it.each<[string, Facts, string]>([
@@ -979,7 +990,7 @@ describe('the rows the go starts', () => {
       expect([p.launch, of(p, '01').reasons, p.arithmetic]).toEqual([['03'], [`running since ${AT_2030}`], '6 − CUL-1 (running) = 5']);
       expect(of(run(sharing, { launches: [byIssue], sessions: { s0: 'working' } }), '03').reasons).toEqual(['hotspot scripts/shared.ts is held by PR-01']);
       const twice = run(three, { go: all, launches: [byIssue, { ...byIssue, session: 's1', branch: 'claude/x-1', at: '2026-10-05T20:40:00Z' }], sessions: { s0: 'failed', s1: 'failed' } });
-      expect(twice.goHeld).toEqual([{ row: '01', by: 'you', why: 'its session crashed 2 times under this go' }]);
+      expect(twice.goHeld).toEqual([{ row: '01', by: 'you', why: 'started 2 times under this go, and neither session finished' }]);
       // Another row's number beside the issue is that row's launch.
       expect(of(run(three, { launches: [launched('03', { issue: 'CUL-1' })], sessions: { s0: 'failed' } }), '01').before).toBeUndefined();
     });
@@ -1029,6 +1040,7 @@ describe('the rows the go starts', () => {
       expect([two('working').doubled, two('working').arithmetic]).toEqual([[{ row: '01', sessions: ['s1', 's0'] }], '6 − PR-01 (running) − PR-01 (running) = 4']);
       expect(two('review_ready').doubled).toEqual([{ row: '01', sessions: ['s1', 's0'] }]);
       expect([two('gone').doubled, two('gone').slots]).toEqual([[], 5]);
+      expect([two('working', { cap: 1 }).arithmetic, two('working', { cap: 1 }).slots]).toEqual(['1 − PR-01 (running) − PR-01 (running) = 0', 0]);
       expect(two('working', { prs: [pr('01', 'merged')] }).doubled).toEqual([]);
     });
   });

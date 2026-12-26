@@ -13,6 +13,7 @@
 //     Waves done), no table, no critical-path reprint, plain ids.
 // Either way the section is replaced whole, and nothing in it is a link tag.
 
+import type { Starts } from './go.ts';
 import { normRow, type RowId } from './page.ts';
 import type { Plan, Verdict } from './plan.ts';
 
@@ -20,9 +21,10 @@ export type BoardShape = 'table' | 'digest';
 
 // The PM's one go (go.ts): whether it is live, when they paused it, what else stops it, and
 // whether the offer for one is printed. `settling`: the run is not finished, since a fact, a
-// message or the go itself is still to be read, so it asks for no go and no pick yet. Absent,
-// the Board asks for picks and says nothing of it.
-export type BoardGo = { live: boolean; paused?: string; stopped?: string; offered?: boolean; settling?: boolean };
+// message or the go itself is still to be read, so it asks for no go and no pick yet. `starts`:
+// which ready rows this run starts, leaves to the morning or holds. `noGo`: no go can count here,
+// so nobody is told to type one. Absent, the Board asks for picks and says nothing of it.
+export type BoardGo = { live: boolean; paused?: string; stopped?: string; offered?: boolean; settling?: boolean; starts?: Starts; noGo?: boolean };
 
 export type BoardInput = {
   plan: Plan;
@@ -65,10 +67,7 @@ export function shortReason(reason: string): string {
     [/^waiting on the PM: /, () => 'the PM queue (full)'],
     [/^writes production: /, () => 'production writes (full)'],
     [/^migrations: /, () => 'the migration slot'],
-    [/^migration (\d+) clashes/, (m) => `renumbering migration ${m[1]}`],
     [/^unmatched/, () => 'an unmatched shipped title'],
-    [/^running since/, () => 'running'],
-    [/^waiting for your answer in its session/, () => 'you, in its session'],
     [/^started \S+ in (session_\w+), and what/, (m) => `a look at ${m[1]}`],
   ];
   for (const [re, f] of rules) {
@@ -125,10 +124,16 @@ export function asksFor(plan: Plan, go?: BoardGo): string[] {
   const own = plan.goHeld.filter((h) => h.by === 'you' && onPath(h.row)).map((h) => `PR-${h.row}: ${cell(h.why)} (${typed(h.row)} starts it)`);
   const picks = plan.page.doneMeans ? plan.recommended : plan.proposal;
   return [
-    ...(go?.paused ? [`"go project" starts it again (you paused it ${md(go.paused)})`] : []),
+    ...(go?.paused ? [`${go.noGo ? '"go" and its number starts a row' : '"go project" starts it again'} (you paused it ${md(go.paused)})`] : []),
     ...(go?.stopped ? [`paused: ${cell(go.stopped)}`] : []),
     ...(go?.live ? own : go?.offered ? (go.paused ? [] : ['"go project", to start its rows']) : picks.length && !go?.settling ? [`a pick: ${picks.map((r) => `PR-${r}`).join(', ')}`] : []),
   ];
+}
+
+function startOf(r: RowId, go?: BoardGo): string {
+  if (go?.starts ? go.starts.now.includes(r) : !go?.paused && !go?.stopped) return 'starts by itself';
+  if (go?.starts?.night.includes(r)) return 'starts in the morning';
+  return go?.paused ? 'ready, and paused' : 'ready, and held';
 }
 
 function heads(plan: Plan, go?: BoardGo) {
@@ -136,13 +141,14 @@ function heads(plan: Plan, go?: BoardGo) {
   const running = live.flatMap((v) => (v.state.kind === 'running' && !v.state.onYou ? [`PR-${v.row} (${v.issue}, since ${md(v.state.since)})`] : []));
   const waiting = live.flatMap((v) => {
     const s = v.state;
-    if (s.kind === 'running') return s.onYou ? [`PR-${v.row} (an answer in its session, since ${md(s.since)})`] : [];
+    // A frozen one is named by the stop it causes, above.
+    if (s.kind === 'running') return s.onYou && !go?.stopped?.includes(`PR-${v.row} — `) ? [`PR-${v.row} (an answer in its session, since ${md(s.since)})`] : [];
     if (s.kind !== 'open' && s.kind !== 'parked') return [];
     return [`PR-${v.row} (#${s.pr}${s.kind === 'parked' ? ', parked' : ''}${v.flags.filter((f) => f.startsWith('merge gate')).map((f) => `, ${f}`).join('')})`];
   });
   for (const d of plan.doubled) waiting.push(`PR-${d.row} (two sessions build it, close one: ${d.sessions.join(', ')})`);
   const ready = [
-    ...plan.launch.map((r) => `PR-${r} (${go?.paused ? 'ready, and paused' : go?.stopped ? 'ready, and held' : 'starts by itself'})`),
+    ...plan.launch.map((r) => `PR-${r} (${startOf(r, go)})`),
     ...plan.proposal.map((r) => `PR-${r} (${go?.offered && plan.recommended.includes(r) && !undone(plan, r) ? 'ready' : 'proposed'})`), // "ready" is said only of a row the offer starts
     ...plan.overCap.map((r) => `PR-${r} (over the cap)`),
     ...plan.goHeld.filter((h) => h.by === 'dispatch').map((h) => `PR-${h.row} (dispatch settles this first: ${cell(h.why).split('; ')[0]})`),
@@ -205,7 +211,7 @@ export function renderBoard(input: BoardInput): string {
     if (r.wave !== wave) {
       wave = r.wave;
       const w = waves.find((x) => x.wave === wave);
-      if (w) lines.push(`| **${cell(wave)}** | | ${w.done === w.of ? '✓ shipped' : `in progress: ${w.done} of ${w.of} merged`} |`);
+      if (w) lines.push(`| **${cell(wave) || 'all rows'}** | | ${w.done === w.of ? '✓ shipped' : `in progress: ${w.done} of ${w.of} merged`} |`);
     }
     const v = plan.verdicts.find((x) => x.row === r.id && x.issue === r.issues[0] && x.what === r.what);
     const issue = r.issues.length ? r.issues.join(' + ') : '—';
@@ -263,12 +269,4 @@ export function validateBoard(text: string, facts: BoardFacts): string[] {
       if (!facts.merged.has(id) && m[2] && facts.rows.has(id)) errors.push(`PR-${m[1]} carries a ✓ and has not merged`);
     }
   return errors;
-}
-
-export function summaryLine(firstSentence: string, plan: Plan, hasBoard: boolean): string {
-  const running = plan.verdicts.filter((v) => v.state.kind === 'running' && !v.state.onYou).map((v) => `PR-${v.row}`);
-  const ready = [...plan.launch, ...plan.proposal].map((r) => `PR-${r}`);
-  const tail = hasBoard ? 'Board in the description.' : 'Run order in the description.';
-  const full = `${firstSentence} Running: ${running.join(', ') || 'nothing'}; ready: ${ready.join(', ') || 'nothing'}. ${tail}`;
-  return full.length > 255 ? full.slice(0, full.length - tail.length - 1) : full;
 }
