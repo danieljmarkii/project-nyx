@@ -842,3 +842,17 @@ Each paragraph below stood in `.claude/skills/backlog-groomer/SKILL.md` and is k
 ### P-22 · A reaction round republishes as one proposal, full text (2026-09-09; moved out of `.claude/rules/docs.md` 2026-12-23, CUL-3346)
 
 **A reaction round republishes as ONE proposal (2026-09-09, PM directive).** When the PM has reacted to a side-by-side round, the next round is not a second side-by-side: the retired directions **leave the page** (git keeps them; the page names the commit), every alternative that is still a real decision sits in a **labelled box** (*option, drawn for the decision, not the current proposal*) beside the frame it competes with, every current frame carries a *current* tag, and a **ledger at the top maps each reaction to what it ruled and what moved on the page** (a reaction that was a clarification, not a change, says so in the ledger rather than silently). First instance: `culprit-daily-look-mockups.html` round 2 (CUL-840).
+
+### P-23 · Why the groomer was rebuilt: it checked itself and moved nothing (2026-12-24, CUL-3355)
+
+**What happened.** In 17 weeks the board went from about 500 open issues to about 1,400 while a groomer ran. It had grown to 18 steps and 56 KB, four of them hunting wrong statuses that were never found, and its one drain was a label with a 7 day veto. Every review filed its finds into the project it reviewed, so projects stalled at 70 to 80 percent and no step decided what a find was for.
+
+**What replaced it.** Three doors for a find, ruled by the PM on 2026-12-23: real work before the project ships, medium work in a dated fix pack, everything else `Not now`, a closed status that stays searchable. Agents read and argue with read tools only; `scripts/groom/decide.ts` decides; the session writes one batch with an undo file.
+
+**What the scored rounds taught, in order:**
+
+1. **A veto in code beat agreement between agents.** On three harm issues the challenger agreed to the removal and still ticked the harm field. The rule reads the field, not the verdict, so all three stayed.
+2. **A dry run over the real board found what 85 unit tests did not.** The 160 issues in Legacy Backlog read as planned work because the holding project has a live state, so the oldest pile would never have been read. Run a selector over the real population before trusting it.
+3. **Do not hide a label's protection from the count.** A safety label on harmless work kept it forever, silently. It is now offered to the PM by title, and never moved alone.
+4. **The agents' numbers are small samples.** 0 wrong of 15 removals still allows a true rate near one in five. The weekly second look and the undo record are the real measure.
+

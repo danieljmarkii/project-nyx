@@ -265,6 +265,7 @@ The PM owns product vision, roadmap, and all final calls. When something require
 
 **Active responsibilities:**
 - **Reconcile** each Linear issue's `state` against what actually shipped (commits, merged PRs, `docs/sessions/` records) — an item that merged is `Done` (with the PR linked), not `In Progress` / `Todo`.
+- **Sort what projects find** (CUL-3355): before it ships, the next fix pack, or `Not now`. Harm is none of these: it is fixed, or the PM rules.
 - **Re-prioritize** when reality moves: a `Now` item that's been `Now` for several sessions without progress is either blocked (say why), mis-prioritized (move it), or quietly dead (mark it).
 - **Surface** at session start any Linear issue whose description names the Current Phase (or whose project is the current build-track), and any stale Urgent/High items.
 - **Enforce the issue contract** — every issue leads its description with a one-line _why_, names its **Blocks:**, and has a `priority`, a `project`, and a current `state`. Reject "log it for later" that skips the why.

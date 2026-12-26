@@ -40,7 +40,7 @@ function markdownUnder(dir: string): string[] {
 }
 
 // A script that prints "apply this with <tool>" instructs a session as surely as a command
-// file does (scripts/steward/rollback.ts, scripts/groom/weekly.ts), so sources are read too.
+// file does (scripts/steward/rollback.ts, scripts/groom/decide.ts), so sources are read too.
 // Tests are not: this guard's own mutants and scripts/linear's WHY name the old tools.
 function sourcesUnder(dir: string): string[] {
   const out: string[] = [];
@@ -86,7 +86,7 @@ const real: Inputs = {
 describe('Linear writes go through scripts/linear/linear.sh (CUL-2909)', () => {
   it('reads the manual, the commands and the skills', () => {
     // Non-vacuity: a scan that found no files would pass everything below.
-    expect(Object.keys(real.docs)).toEqual(expect.arrayContaining(['CLAUDE.md', '.claude/commands/dispatch.md', '.claude/commands/wrap.md', '.claude/skills/backlog-groomer/SKILL.md', 'scripts/steward/rollback.ts', 'scripts/groom/weekly.ts']));
+    expect(Object.keys(real.docs)).toEqual(expect.arrayContaining(['CLAUDE.md', '.claude/commands/dispatch.md', '.claude/commands/wrap.md', '.claude/skills/backlog-groomer/SKILL.md', 'scripts/steward/rollback.ts', 'scripts/groom/cli.ts']));
   });
 
   it('finds no connector write in any instruction file, and the allow rule in place', () => {

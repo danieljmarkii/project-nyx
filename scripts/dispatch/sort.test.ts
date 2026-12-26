@@ -279,6 +279,20 @@ describe('door 3 (only neither, only an unmerged on-path row)', () => {
   });
 });
 
+describe('Before we ship: the finds a project does before it ships (CUL-3355)', () => {
+  const ship = (id: string, over: Partial<Candidate> = {}) => finding(id, { description: tagged('neither'), blocks: [], milestone: 'Before we ship', ...over });
+  it('is offered as a row with no blocks relation, held to the last on-path row still open', () => {
+    const r = run([ship('CUL-1850'), ship('CUL-1851', { description: tagged('LOUD') }), ship('CUL-1852', { description: UNTAGGED, relatedTo: [] })]);
+    expect(r.sorted.map((s) => [s.door, s.blocksRow])).toEqual([[3, '41'], [3, '41'], [3, '41']]);
+    expect(r.noRow.map((n) => n.id)).toEqual(['CUL-1850', 'CUL-1851', 'CUL-1852']);
+  });
+  it('never takes harm out of its door, and another project’s is not offered here', () => {
+    expect(door([ship('CUL-1853', { description: tagged('QUIET'), keys: [] })], 'CUL-1853')).toBe(1);
+    expect(door([ship('CUL-1854', { inProject: false })], 'CUL-1854')).toBe(4);
+  });
+  it('the same find in Found along the way still parks', () => expect(door([ship('CUL-1855', { milestone: 'Found along the way' })], 'CUL-1855')).toBe(4));
+});
+
 describe('the digest line', () => {
   it('counts only what was filed since the last run, by door', () => {
     const r = run(

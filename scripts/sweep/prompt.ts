@@ -62,9 +62,10 @@ in this project, \`relatedTo\` <CUL-NNN> and never its sub-issue:
   \`Gate: clinical\` (QUIET, corruption) or \`Gate: privacy\` (exposure, loss).
 - Tagged \`neither\`, and it stops a row on the page's \`Done means (rows):\` line being
   correct: \`Todo\`, \`blocks\` that row's issue, one sentence on what an owner would see.
-- Anything else (LOUD-only, polish, a hypothetical, a second-order guard, a process
-  idea): \`Backlog\`, in the project's "Found along the way" milestone, \`**Blocks:** —\`,
+- Anything else (LOUD-only, polish, a process idea): \`Backlog\`, in the project's "Found along the way" milestone, \`**Blocks:** —\`,
   no \`blocks\` relation, no \`Waiting on PM\`. It asks the PM nothing until it is pulled into a run order.
+  One that can do no harm and needs a coincidence, or a guard for a guard, is not filed:
+  one line under the PR's \`## Along the way\`.
 While a fork you raised waits on the PM, the quieter behaviour stays off: never build or
 switch on the quieter output to finish this row.
 A finding that is harm (QUIET, untagged and not plainly LOUD-only or polish, or able to

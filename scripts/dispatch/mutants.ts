@@ -342,7 +342,6 @@ const MUTANTS: Mutant[] = [
   { check: "A13: step 5's bullet parks a leak or a loss", file: '../../.claude/commands/dispatch.md', from: 'leak or a loss parks too), carries one line', to: 'leak or loss) and cannot expose or lose data, carries one line' },
   { check: "A13: step 5's rare park in dark code keeps its gate and go-live", file: '../../.claude/commands/dispatch.md', from: 'uncapped, with any gate label and go-live `blocks` the\n     dark bullet gives it.', to: 'uncapped.' },
   { check: "A13: /wrap parks a rare leak or loss", file: '../../.claude/commands/wrap.md', from: 'clean rare `Trigger:` line, a leak or a loss too;', to: 'clean rare `Trigger:` line;' },
-  { check: "A13: the groomer does not hold a rare loss Misrouted", file: '../../.claude/skills/backlog-groomer/SKILL.md', from: "1b's clean shape (`/dispatch` § The sort); report", to: "1b's clean shape (`/dispatch` § The sort) and it cannot expose or lose data; report" },
   { check: 'the digest counts rare parks', file: 'sort.ts', from: "${k('rare') ? `", to: '${false ? `' },
   { check: 'the page reads its Ship bar line', file: 'page.ts', from: '    shipBar: parseShipBar(plain),', to: '    shipBar: undefined,' },
   // CUL-2913: a build note keeps its continuation lines, and stops at the next block.
@@ -375,6 +374,8 @@ const MUTANTS: Mutant[] = [
   { check: "step 5's block keeps the clinical ruling", file: '../../.claude/commands/dispatch.md', from: 'clinical one still needs its ruling', to: 'clinical one is fixed' },
   { check: 'the page template carries the Ship bar', file: '../../.claude/commands/dispatch.md', from: '- **`Ship bar:`** one line under Done means', to: '- **Ship bar** under Done means' },
   { check: '/wrap names the gate', file: '../../.claude/commands/wrap.md', from: 'the likelihood gate (§ The sort, 1b)', to: 'the gate' },
+  { check: 'CUL-3355: Before we ship offers a row', file: 'sort.ts', from: "BEFORE_SHIP_MILESTONE.test(c.milestone ?? '') && c.inProject ? lastPathRow", to: 'false ? lastPathRow' },
+  { check: 'CUL-3355: only this project’s Before we ship', file: 'sort.ts', from: "BEFORE_SHIP_MILESTONE.test(c.milestone ?? '') && c.inProject ?", to: "BEFORE_SHIP_MILESTONE.test(c.milestone ?? '') ?" },
   { check: 'the groomer does not re-sort a rare park', file: '../../.claude/skills/backlog-groomer/SKILL.md', from: 'unless its every `Trigger:` line is rare', to: 'unless rare' },
   // The filing precheck (PR-15, CUL-2876): the shield is checked first and every reason holds.
   { check: 'an untagged, null or unreadable direction is shielded', file: 'precheck.ts', from: "if (!SAFE_DIRECTION.has(d)) why.push", to: "if (d === 'quiet') why.push" },
