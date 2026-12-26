@@ -9,8 +9,8 @@
 // own chain is a proven read, standing as a whole word, and never feeding a reader a
 // glob could turn into a writer (CUL-3015); no subshell,
 // group, brace, here-document or background job; and output goes nowhere but the pipe,
-// /dev/null or another stream. A glob reaches a command only where no flag of it writes
-// (a file named `-delete` would expand into find's arguments).
+// /dev/null or another stream. A glob reaches a reader with a flag that writes only when it
+// starts with literal text (a file named `-delete` would expand into find's arguments).
 //
 // Blind spots, stated so they do not read as coverage: a reader trusts the binary its
 // name resolves to on PATH, and git trusts the repository's own config (a diff driver
@@ -237,8 +237,11 @@ const READERS = new Map<string, Check>([
   ['find', checkFind], ['sort', checkSort], ['uniq', checkUniq], ['sed', checkSed], ['git', checkGit],
 ]);
 
-// Readers where a glob could expand into a flag that writes or runs.
+// Readers where a glob could expand into a flag that writes or runs. One that starts with
+// literal text (`.claude/hooks/*.ts`) only becomes names that start the same way, so it
+// passes, except to uniq, whose second operand is a file it writes.
 const GLOB_SENSITIVE = new Set(['find', 'sort', 'uniq', 'sed', 'git']);
+const startsLiteral = (w: Word): boolean => /^[\w./]/.test(w.v);
 
 export function classifyShell(cmd: string): ShellRead {
   const lexed = lex(cmd);
@@ -254,7 +257,7 @@ export function classifyShell(cmd: string): ShellRead {
     const check = READERS.get(head.v);
     if (!check || head.glob) return { read: false, why: `${head.v} is not a reader this gate knows` };
     if (args.some((a) => writesOrRuns(a.v))) return { read: false, why: `${head.v} with a flag that writes or runs` };
-    if (GLOB_SENSITIVE.has(head.v) && args.some((a) => a.glob)) return { read: false, why: `an unquoted glob reaching ${head.v}` };
+    if (GLOB_SENSITIVE.has(head.v) && args.some((a) => a.glob && (head.v === 'uniq' || !startsLiteral(a)))) return { read: false, why: `an unquoted glob reaching ${head.v}` };
     const why = check(args);
     if (why !== null) return { read: false, why };
   }
@@ -277,12 +280,17 @@ export type Chain = { links: Link[] } | { error: string };
 // (`'A'B`, `\$'EOF'`) has a delimiter bash reads differently, and is an error.
 const HEREDOC = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n$`\\]*)"|([A-Za-z0-9_.-]+))(?=[\s;&|<>()]|$)/;
 
+const COMMENT_AFTER = /[\s;&|<>()]/;
+// A here-document that could pass (writesDocToFile) has a quoted delimiter, so the quote covers it.
+const CARRIES_ON = /['"`]|\\$/;
+
 export function splitChain(cmd: string): Chain {
   const links: Link[] = [];
   let text = '';
   let docs: HereDoc[] = [];
   let pending: { delim: string; quoted: boolean; strip: boolean }[] = [];
   let depth = 0;
+  let clearTo = 0;
   const flush = (): void => {
     if (text.trim() !== '' || docs.length > 0) links.push({ text, docs });
     text = '';
@@ -319,8 +327,15 @@ export function splitChain(cmd: string): Chain {
       if (cmd[i + 1] === "'") return { error: "ANSI-C quoting ($'…')" };
       text += c;
       i++;
-      // No comment handling: a `#` stays in its link, so its text is read like any other.
-      // Telling bash's comments apart (`x\ #`, `a\<newline>#`) cost a pass of the review.
+    } else if (c === '#' && i >= clearTo && (i === 0 || COMMENT_AFTER.test(cmd[i - 1]))) {
+      // Perhaps a comment, which bash ends at the line break. Telling one apart (`x\ #`,
+      // `a\<newline>#`) cost a pass of the review, so its text is read like any other, unless
+      // it opens something that would carry on past that break and hide the next line.
+      const end = cmd.indexOf('\n', i);
+      clearTo = end < 0 ? n : end;
+      if (CARRIES_ON.test(cmd.slice(i, clearTo))) return { error: 'a comment that may hide the next line' };
+      text += c;
+      i++;
     } else if (c === '<' && cmd[i + 1] === '<' && cmd[i + 2] !== '<') {
       const m = HEREDOC.exec(cmd.slice(i));
       if (!m) return { error: 'a here-document this gate cannot read' };
@@ -348,8 +363,11 @@ export function splitChain(cmd: string): Chain {
         docs.push({ delim: p.delim, quoted: p.quoted, body });
       }
       pending = [];
-      if (depth === 0) flush();
-      else text += '\n';
+      // A pipe that ends a line goes on to the next, so the link does too. The line break
+      // stays in the text: after an escaped `\|` it still ends a command.
+      if (depth > 0) text += '\n';
+      else if (/(?:^|[^|])\|\s*$/.test(text.slice(-80))) text = `${text.trimEnd()}\n`;
+      else flush();
     } else if (c === '(') {
       depth++;
       text += c;

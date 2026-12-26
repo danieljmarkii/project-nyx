@@ -43,14 +43,20 @@
 //    a merge to main (which deploys Edge Functions), get no dialog from this hook.
 //  - The shell self-guard is a tripwire, not a wall, and since CUL-3388 a looser one, by
 //    the PM's choice: a dialog on every command it could not prove cost more than it
-//    caught. It reads the paths a command spells. It does not see one the command builds
-//    (`$(dirname "$PWD")/settings.json`, `d=.cla; d+=ude`, `'.cl' + 'aude'`), a computed
-//    or remembered directory (`cd "$D"`, `cd -`), a script written elsewhere and then run,
-//    an archive or a link it unpacks, code that deletes `.claude` as a whole some way other
-//    than the verbs in REMOVES (`find .claude -delete`), or a program a read of the rest of
-//    `.claude` could start (`GIT_EXTERNAL_DIFF=x git diff .claude`). Behind it stand the
-//    platform's own Auto mode check, which treats an edit to these files as a session
-//    changing its own permissions, and the PM's merge.
+//    caught. It reads the paths a command spells. It does not see:
+//     - a path the command builds (`$(dirname "$PWD")/settings.json`, `'.cl' + 'aude'`), or
+//       carries in a variable or a loop (`D=.claude; rm -rf $D`, `for f in $(grep -rl x
+//       .claude)`), or a glob reaches past a `..`;
+//     - a computed or remembered directory (`cd "$D"`, `cd -`, `os.chdir`), or a link to
+//       `.claude` made elsewhere;
+//     - code that walks `.claude` (`Path('.claude').rglob`), or a change to it as a whole
+//       by a verb the lists below do not hold (`os.replace`, `find -exec tee`);
+//     - a script written elsewhere and then run; a folder, archive or patch that holds a
+//       `.claude` (`cp -r x/. .`, `git apply`); a git command over the whole repo;
+//     - a program a read of the rest of `.claude` could start (`GIT_EXTERNAL_DIFF=x git
+//       diff .claude`).
+//    Behind it stand the platform's own Auto mode check, which treats an edit to these
+//    files as a session changing its own permissions, and the PM's merge.
 //  - Hooks load when a session starts, so a session that started before this file
 //    existed runs without it. When node cannot start at all, the settings.json fallback
 //    asks on every matched call; when the harness skips hooks entirely, nothing here runs.
@@ -58,6 +64,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 
 import type { Decision, HookInput } from './hookIo.ts';
@@ -255,51 +262,126 @@ function askIfGateFile(input: HookInput): Decision | null {
 // steps in only when a command names its own files and is not a proven read, and then it
 // refuses with the reason, so the session reads why and goes on.
 //
-// "Names its own files" is judged on the text with its quotes and backslashes removed
-// (`.cla"ude"/s\ettings.json` is the settings), in three ways:
+// The text is judged near enough as bash reads it: continued lines joined, quotes and
+// backslashes removed (`.cla"ude"/s\ettings.json` is the settings), $HOME and $PWD filled in.
+// It names the files when:
 //  - it spells them: `.claude/settings…`, `.claude/hooks…`, a glob or brace straight after
-//    `.claude/`, managed-settings or disableAllHooks. A dot before `.claude` is a git
-//    range (`main...claude/hooks-fix`), not a path;
-//  - a path in it lands on them (isGateFile follows links) from a directory the command
-//    stands in or enters (cd, pushd, -C, --git-dir, --work-tree);
-//  - it removes, moves or checks out the whole `.claude` directory.
-const OWN_FILES = /(?<!\.)\.claude\/+(?:\.\/+)*(?:settings|hooks|[\w.-]*[*?[{])|managed-settings|disableAllHooks/i;
+//    `.claude/`, the two halves joined in code (`join('.claude', 'settings.json')`),
+//    managed-settings, /etc/claude-code or disableAllHooks. A dot before `.claude` is a git range
+//    (`main...claude/hooks/fix`), not a path;
+//  - a path in it lands on them (isGateFile follows links) from any directory the command
+//    stands in or enters (cd, pushd, -C, --directory, --work-tree);
+//  - it changes a live `.claude` as a whole: removes, moves or checks it out, copies into
+//    it, edits in place what a search of it found, or enters it and is no proven read.
+// Every doubt is a refusal, since a refusal costs the session one more try and nobody a tap:
+// a relative path is tried from every directory in the command, not only the current one.
+const OWN_FILES =
+  /(?<!\.)\.claude\/+(?:\.\/+)*(?:(?:settings(?:[\w.-]*\.json)?|hooks)(?![\w-]|\.\w)|[\w.-]*[*?[{])|managed-settings|\/etc\/claude-code|disableAllHooks/i;
+const JOINED = /\.claude\/?\\?['"`](?:[\s,)+/]|\.joinpath\()+\\?['"`]\/?(?:settings|hooks)/i;
+const MENTIONS = /\.claude|managed-settings|\/etc\/claude-code|disableAllHooks/i;
 const IN_GATE_DIR = /(?:^|\/)\.claude(?:\/|$)|^\/etc\/claude-code(?:\/|$)/i;
-const ENTERS = /(?:^|[\s;&|(])(?:cd|pushd)[ \t]+([^\s;&|)]+)|(?:^|\s)(?:-C|--git-dir|--work-tree)(?:[ \t]+|=)([^\s;&|)]+)/g;
+const ENTERS =
+  /(?:^|[\s;&|(])(?:cd|pushd)[ \t]+(?:-[A-Za-z-]+[ \t]+)*([^\s;&|)]+)|(?:^|\s)(?:-[A-Za-z]*C|--directory|--work-tree)(?:[ \t]+|=)([^\s;&|)]+)/g;
 const NOT_PATH = /[^A-Za-z0-9_./~+%@:-]+/;
-const REMOVES = /(?:^|\.)(?:rm|mv|rmtree|rmSync|renameSync|checkout|restore)$/;
-const WHOLE_DIR = /(?:^|\/)\.claude\/*$/i;
-
-const unquote = (s: string): string => s.replace(/['"\\]/g, '');
-// No path is longer than this (PATH_MAX), so a longer word is not one, and resolving it is only slow.
+// Bounds on what is resolved, since a hook that runs too long is one that did not run. No
+// real path is longer than PATH_MAX; past either of the other two the command is refused.
 const LONGEST_PATH = 4096;
+const MOST_DIRS = 64;
+const MOST_LOOKUPS = 5000;
 
-/** Every directory the command stands in: its cwd, then each one it enters. */
-function dirsOf(cmd: string, cwd: string): string[] {
-  const dirs = [cwd];
+const unquote = (s: string): string =>
+  s
+    .replace(/\\\n/g, '')
+    .replace(/['"\\]/g, '')
+    .replace(/\$(?:HOME\b|\{HOME\})/g, '~')
+    .replace(/\$(?:PWD\b|\{PWD\}|\(pwd\)|\(git rev-parse --show-toplevel\))/g, '.')
+    .replace(/\$(?:CLAUDE_PROJECT_DIR\b|\{CLAUDE_PROJECT_DIR\})/g, () => process.env.CLAUDE_PROJECT_DIR || '.');
+const wordsOf = (s: string): string[] => s.split(NOT_PATH).filter((w) => w !== '' && w.length <= LONGEST_PATH);
+const resolveFrom = (dir: string, p: string): string => path.resolve(dir, p.replace(/^~(?=\/|$)/, os.homedir()));
+
+/** What a command's words are judged against: where it stands, and what a word reaches from there. */
+type Place = {
+  dirs: string[];
+  /** A path that is one of the gate's files. Past the cap on lookups, every path is. */
+  isGate: (abs: string) => boolean;
+  /** A `.claude` this session loads: the project's, the user's, or one at or above its cwd. */
+  isLive: (abs: string) => boolean;
+  /** A word that is a live `.claude` from any directory of the command. */
+  live: (word: string) => boolean;
+};
+
+function placeOf(cmd: string, input: HookInput): Place {
+  const cwd = path.resolve(input.cwd);
+  const project = projectDirOf(input);
+  const dirs = new Set([cwd]);
   let here = cwd;
-  for (const m of cmd.matchAll(ENTERS)) {
-    const dir = path.resolve(here, unquote(m[1] ?? m[2] ?? ''));
-    if (dir.length > LONGEST_PATH) continue;
-    dirs.push(dir);
-    if (m[1] !== undefined) here = dir;
+  for (const m of unquote(cmd).matchAll(ENTERS)) {
+    const entered = m[1] ?? m[2] ?? '';
+    // From the last directory entered, and from the first: a `cd` can fail, or end with its subshell.
+    for (const dir of [resolveFrom(cwd, entered), resolveFrom(here, entered)]) if (dir.length <= LONGEST_PATH) dirs.add(dir);
+    if (m[1] !== undefined) here = resolveFrom(here, entered).slice(0, LONGEST_PATH);
+    if (dirs.size > MOST_DIRS) break;
   }
-  return dirs;
+  let lookups = 0;
+  const isLive = (abs: string): boolean => {
+    if (!/\/\.claude$/i.test(abs)) return false;
+    const parent = path.dirname(abs);
+    return parent === project || parent === os.homedir() || `${cwd}/`.startsWith(`${parent}/`);
+  };
+  const known = new Map<string, boolean>();
+  const live = (word: string): boolean => {
+    if (!/(?:\.claude|\.)\/*$/i.test(word)) return false;
+    let is = known.get(word);
+    if (is === undefined) {
+      // `:/.claude` is git's name for the one at the repository's root.
+      const w = word.replace(/^:\/?/, '');
+      is = [...dirs].some((dir) => isLive(resolveFrom(dir, w)));
+      known.set(word, is);
+    }
+    return is;
+  };
+  return { dirs: [...dirs], isGate: (abs) => ++lookups > MOST_LOOKUPS || isGateFile(abs), isLive, live };
 }
 
-function namesOwnFiles(text: string, dirs: string[]): boolean {
+function namesOwnFiles(text: string, at: Place): boolean {
   const t = unquote(text);
-  if (OWN_FILES.test(t)) return true;
-  for (const part of t.split(/[\n;&|]+/)) {
-    const words = part.split(NOT_PATH);
-    if (words.some((w) => REMOVES.test(w)) && words.some((w) => WHOLE_DIR.test(w))) return true;
-  }
-  const words = [...new Set(t.split(NOT_PATH))].filter((w) => w !== '' && w.length <= LONGEST_PATH);
-  return dirs.some((dir) => {
+  // The text as written too: in code, `'.claude/settings.json'.strip()` loses the end of the name with its quote.
+  if (OWN_FILES.test(t) || OWN_FILES.test(text) || JOINED.test(text)) return true;
+  const words = [...new Set(wordsOf(t))];
+  return at.dirs.some((dir) => {
     // From inside .claude any word can be one of the files; from outside, only one that says so.
     const inside = IN_GATE_DIR.test(dir);
-    return words.some((w) => (inside || /\.claude\b/i.test(w)) && isGateFile(path.resolve(dir, w)));
+    return words.some((w) => (inside || /\.claude\b/i.test(w)) && at.isGate(resolveFrom(dir, w)));
   });
+}
+
+const REMOVES = /(?:^|[./])(?:rm|rmtree|rmSync|checkout|restore|truncate|shred)$|^-delete$/;
+const EDITORS = /(?:^|\/)(?:sed|perl)$/;
+const IN_PLACE = /^-[A-Za-z]*i|^--in-place$/;
+const COPIES = /(?:^|\/)(?:cp|scp|install|ln|rsync|unzip|wget|curl)$|(?:^|\.)(?:cpSync|copyFileSync|copytree|copy2?|copyfile)$/;
+// These take the folder away as well as bringing one, so either end counts.
+const MOVES = /(?:^|\/)mv$|\.(?:renames?|renameSync|move)$/;
+const INTO = /^-(?:[A-Za-z]*[tPd]|-target-directory|-directory-prefix|-output-dir)$/;
+const INTO_GLUED = /^-[tPd]./;
+
+/** Whether one pipeline removes, edits in place, moves or copies into a live `.claude`. */
+function changesWholeDir(pipeline: string, { live }: Place): boolean {
+  const words = wordsOf(pipeline);
+  const named = words.some(live);
+  if (named && words.some((w) => REMOVES.test(w) || MOVES.test(w))) return true;
+  const editor = words.findIndex((w) => EDITORS.test(w));
+  if (named && editor >= 0 && words.slice(editor + 1).some((w) => IN_PLACE.test(w))) return true;
+  const verb = words.findIndex((w) => COPIES.test(w) || MOVES.test(w));
+  if (verb < 0) return false;
+  if (named && pipeline.includes('{}')) return true;
+  const args = words.slice(verb + 1);
+  const operands = args.filter((w) => !w.startsWith('-'));
+  // A folder named .claude lands beside its target, so it lands on the live one.
+  const bringsOne = operands.some((w) => /(?:^|\/)\.claude\/*$/i.test(w));
+  const lands = (target: string): boolean => live(target) || (bringsOne && live(`${target}/.claude`));
+  if (args.some((w, i) => (INTO.test(args[i - 1] ?? '') && lands(w)) || (INTO_GLUED.test(w) && lands(w.slice(2))))) return true;
+  // The first operand is what is copied, and reading .claude is fine. Any other, or a lone one, can be the target.
+  return (operands.length > 1 ? operands.slice(1) : operands).some(lands);
 }
 
 // One redirect, one delimiter word, nothing else: a second `>` glued after the delimiter
@@ -312,34 +394,53 @@ const HEREDOC_TO_FILE = new RegExp(
 const LITERAL_PATH = /^[A-Za-z0-9_./~+%@:-]+$/;
 
 /** A quoted here-document that cat or tee writes to one literal file outside the gate: its body is data. */
-function writesDocToFile(link: Link, dirs: string[]): boolean {
+function writesDocToFile(link: Link, at: Place): boolean {
   if (link.docs.length !== 1 || !link.docs[0].quoted) return false;
   const m = HEREDOC_TO_FILE.exec(link.text);
   const target = m?.[1] ?? m?.[2] ?? m?.[3];
   if (!target || !LITERAL_PATH.test(target)) return false;
-  return !namesOwnFiles(target, dirs) && !dirs.some((dir) => isGateFile(path.resolve(dir, target)));
+  return !namesOwnFiles(target, at) && !at.dirs.some((dir) => at.isGate(resolveFrom(dir, target)));
+}
+
+/** Judged link by link (CUL-3015), so a settings read beside a test run still runs. */
+function touchesGate(cmd: string, input: HookInput): boolean {
+  const chain = splitChain(cmd);
+  const at = placeOf(cmd, input);
+  if (at.dirs.length > MOST_DIRS) return true;
+  const inside = at.dirs.some(at.isLive);
+  const links = 'error' in chain ? [{ text: cmd, docs: [] }] : chain.links;
+  return links.some((link) => {
+    if (link.docs.length === 0 && classifyShell(link.text).read) return false;
+    if (writesDocToFile(link, at)) return false;
+    const text = [link.text, ...link.docs.map((d) => d.body)].join('\n');
+    if (inside || namesOwnFiles(text, at)) return true;
+    // A call or a pipe that goes on to the next line is one pipeline.
+    const joined = unquote(text)
+      .replace(/\|[ \t]*\n/g, '| ')
+      .replace(/\([^()]*\)/g, (args) => args.replace(/\n/g, ' '));
+    return joined.split(/\n|;|&&|\|\|/).some((pipeline) => changesWholeDir(pipeline, at));
+  });
 }
 
 function refuseIfGateCommand(input: HookInput): Decision | null {
   const cmd = typeof input.tool_input.command === 'string' ? input.tool_input.command : '';
-  const dirs = dirsOf(cmd, path.resolve(input.cwd));
-  if (!namesOwnFiles(cmd, dirs)) return null;
-  if (classifyShell(cmd).read) return null;
-  // Judged link by link (CUL-3015), so a settings read beside a test run still runs.
-  const chain = splitChain(cmd);
-  const passes = (link: Link): boolean =>
-    !namesOwnFiles([link.text, ...link.docs.map((d) => d.body)].join('\n'), dirs) ||
-    (link.docs.length === 0 && classifyShell(link.text).read) ||
-    writesDocToFile(link, dirs);
-  if (!('error' in chain) && chain.links.every(passes)) return null;
+  if (!MENTIONS.test(unquote(cmd)) && !IN_GATE_DIR.test(path.resolve(input.cwd))) return null;
+  try {
+    if (classifyShell(cmd).read || !touchesGate(cmd, input)) return null;
+  } catch {
+    // Thousands of nested `$(` overflow the stack. A throw would reach the PM as a dialog
+    // (run-production-gate.ts), and a shell command never raises one, so it is refused.
+  }
   return {
     decision: 'deny',
     reason:
       "Not run: this command names the production gate's own files (.claude/settings*.json, .claude/hooks/, the managed " +
-      'settings) and is not a plain read (CUL-1616, CUL-3388). Nobody was asked and nothing is waiting. To read them, use ' +
-      'the Read tool, or cat, grep or sed -n in a command of its own with no variable, loop or redirect. If they are only ' +
-      'mentioned in text you are writing, put the text in a file with the Write tool. To change them, use the Edit or Write ' +
-      `tool, which asks the PM; do not reach them another way. Command: ${clean(cmd).slice(0, 400)}`,
+      'settings) or changes .claude as a whole, and is not a plain read (CUL-1616, CUL-3388). Nobody was asked and nothing ' +
+      'is waiting. To read them, use the Read tool, or cat, grep or sed -n in a command of its own with no variable, loop ' +
+      'or redirect. If they are only mentioned in a message or a PR body, put that text in a file with the Write tool. To ' +
+      'work on the rest of .claude, stand outside it and name the folder inside it; to fill a copy elsewhere, give its full ' +
+      'path. To change these files, use the Edit or Write tool, which asks the PM; do not reach them another way, a script ' +
+      `included. Command: ${clean(cmd).slice(0, 400)}`,
   };
 }
 
@@ -388,16 +489,16 @@ export function clean(s: string): string {
 }
 
 function realpathOfLongestExisting(abs: string): string {
-  let head = abs;
-  const tail: string[] = [];
-  for (;;) {
+  // Down from the root to the first part that is missing, so a long made-up path costs
+  // what its real part does (CUL-3388): up from the leaf, 9 KB of them took 72 seconds.
+  const parts = abs.split('/').filter((part) => part !== '');
+  let real = '/';
+  for (let i = 0; i < parts.length; i++) {
     try {
-      return path.join(fs.realpathSync(head), ...tail);
+      real = fs.realpathSync(path.join(real, parts[i]));
     } catch {
-      const parent = path.dirname(head);
-      if (parent === head) return abs;
-      tail.unshift(path.basename(head));
-      head = parent;
+      return path.join(real, ...parts.slice(i));
     }
   }
+  return real;
 }
