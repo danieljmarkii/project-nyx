@@ -162,6 +162,19 @@ describe('the save', () => {
     expect((await save(5, NOV_14, { petId: 'mochi' })).occurredAtIso).toBe(NOV_14.toISOString());
   });
 
+  it('a correction lands last in its minute, whatever was removed or logged on the clock there (CUL-3378)', async () => {
+    const first = await save(4.5, NOV_14);
+    await save(4.4, NOV_14);
+    mockDb.prepare('UPDATE events SET deleted_at = ? WHERE id = ?').run('2026-11-15T00:00:00Z', first.eventId);
+    await save(3.72, NOV_14); // the first instant is free again
+    await settle();
+    expect((await getWeightReadings('nyx'))[0].weightKg).toBe(3.72);
+    expect(profileKg()).toBe(3.72);
+    await save(4.4, new Date(NOV_14.getTime() + 42_000), { occurredAtSource: 'now' });
+    await save(3.7, NOV_14);
+    expect((await getWeightReadings('nyx'))[0].weightKg).toBe(3.7);
+  });
+
   // CUL-3378: a weigh-in's time edited onto another's.
   describe('an edit onto an instant already taken', () => {
     const at = (id: string, iso: string) => mockDb.prepare('UPDATE events SET occurred_at = ? WHERE id = ?').run(iso, id);
@@ -201,6 +214,25 @@ describe('the save', () => {
       expect(await freeWeighInInstantForEdit(middle, NOV_14)).toEqual(NOV_14);
       await edit(middle, NOV_14);
       expect((await getWeightReadings('nyx')).map((r) => r.weightKg)).toEqual([3.72, 4, 4.4]);
+    });
+
+    // Adversarial pass 1: a step that looked only at whole seconds landed the old number after
+    // a correction half a second on, and the report lost its weight loss flag.
+    it('never passes a newer entry between two seconds', async () => {
+      const middle = (await save(4, DEC_1)).eventId;
+      made(middle, '2026-11-14T20:00:30.000Z');
+      at(wrong, NOV_14.toISOString());
+      at(right, new Date(NOV_14.getTime() + 500).toISOString());
+      await edit(middle, NOV_14);
+      expect((await getWeightReadings('nyx')).map((r) => r.weightKg)).toEqual([3.72, 4, 4.4]);
+    });
+
+    it('the older entry never lands later in the minute than its correction', async () => {
+      await edit(wrong, new Date(NOV_14.getTime() + 42_000));
+      expect(await latest()).toEqual({ trend: 8.2, list: 3.72 });
+      // The next minute is another reading, and stays where it was put.
+      const next = new Date(NOV_14.getTime() + 60_000);
+      expect(await freeWeighInInstantForEdit(wrong, next)).toEqual(next);
     });
 
     it('a free instant, its own, another pet\'s and a removed one are not stepped off', async () => {

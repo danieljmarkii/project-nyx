@@ -259,14 +259,32 @@ export function weighInWhen(at: Date, now: Date = new Date()): string {
 }
 
 /**
- * The instant to store a weigh-in at: `at`, or a second past any reading this pet already
- * has there. *At the vet* gives every weight of a visit the booking's one instant, and a tie
- * has no "later": the report kept the first entry and dropped the correction, so a 16% loss
- * read as 1% (adversarial pass, CUL-3352). A second is never shown, and it puts the
- * entry the owner made last, last, for every reader. A SECOND, not a millisecond: once synced
- * the two read `…:00+00:00` and `…:00.001+00:00`, and a reader that sorts the text puts the
- * dot first, the same wrong answer again (pass 2). Ours parse now (`compareWeighIns`); the
- * builds already installed do not.
+ * Where a weigh-in lands in its minute, so the entry made last is the later reading there. The
+ * picker sets minutes and no surface shows a second, so one minute is one instant to the owner,
+ * and the report keeps only the later of two readings under a minute apart.
+ *
+ * It goes a second past the last reading entered before it, and never past one entered after it:
+ * with no whole second between the two, it ties the earlier-entered one and `created_at` decides
+ * (`compareWeighIns`). A SECOND, not a millisecond: once synced the two read `…:00+00:00` and
+ * `…:00.001+00:00`, and a build already installed sorts that text, dot first (CUL-3352, pass 2).
+ */
+function placeInMinute(at: Date, enteredBefore: number[], enteredAfter: number[]): Date {
+  const minute = Math.floor(at.getTime() / 60_000);
+  const inMinute = (ms: number) => Math.floor(ms / 60_000) === minute;
+  const limit = Math.min(...enteredAfter.filter(inMinute), Infinity);
+  const from = Math.min(at.getTime(), limit);
+  const last = Math.max(...enteredBefore.filter((ms) => inMinute(ms) && ms >= from && ms < limit), -Infinity);
+  if (last === -Infinity) return new Date(from);
+  return new Date(last + 1000 < limit ? last + 1000 : last);
+}
+
+/**
+ * The instant to store a NEW weigh-in at: `at`, or a second past any reading this pet already
+ * has from there to the end of that minute. *At the vet* gives every weight of a visit the
+ * booking's one instant, and a tie has no "later": the report kept the first entry and dropped
+ * the correction, so a 16% loss read as 1% (adversarial pass, CUL-3352). The whole minute, not
+ * the one instant: after an undo the instant is free again while the wrong weight sits a second
+ * past it (CUL-3378).
  */
 export async function freeWeighInInstant(petId: string, at: Date): Promise<Date> {
   const rows = await getDb().getAllAsync<{ occurred_at: string }>(
@@ -274,32 +292,27 @@ export async function freeWeighInInstant(petId: string, at: Date): Promise<Date>
     [petId],
   );
   // Parsed, never matched as text (C-40).
-  const taken = new Set((rows ?? []).map((r) => new Date(r.occurred_at).getTime()));
-  let ms = at.getTime();
-  while (taken.has(ms)) ms += 1000;
-  return new Date(ms);
+  return placeInMinute(at, (rows ?? []).map((r) => new Date(r.occurred_at).getTime()), []);
 }
 
 /**
- * The same step for a weigh-in whose time is being EDITED (CUL-3378), past readings entered
- * before it only. Where one entered AFTER it already sits there it stays on the tie, which every
- * reader settles by `created_at`: a second later, the old number would follow its own correction.
+ * The same for a weigh-in whose time is being EDITED (CUL-3378), which may be older than what it
+ * lands beside: stepped blindly, the old wrong number would follow its own correction.
  */
 export async function freeWeighInInstantForEdit(eventId: string, at: Date): Promise<Date> {
-  const rows = await getDb().getAllAsync<{ id: string; occurred_at: string; created_at: string }>(
+  const rows = (await getDb().getAllAsync<{ id: string; occurred_at: string; created_at: string }>(
     `SELECT id, occurred_at, created_at FROM events
       WHERE pet_id = (SELECT pet_id FROM events WHERE id = ?)
         AND event_type = 'weight_check' AND deleted_at IS NULL`,
     [eventId],
-  );
-  const own = (rows ?? []).find((r) => r.id === eventId);
+  )) ?? [];
+  const own = rows.find((r) => r.id === eventId);
   if (!own) return at;
   const enteredMs = new Date(own.created_at).getTime();
-  for (let ms = at.getTime(); ; ms += 1000) {
-    const there = rows.filter((r) => r.id !== eventId && new Date(r.occurred_at).getTime() === ms);
-    if (there.length === 0) return new Date(ms);
-    if (!there.every((r) => new Date(r.created_at).getTime() < enteredMs)) return at;
-  }
+  const others = rows.filter((r) => r.id !== eventId);
+  const isBefore = (r: { created_at: string }) => new Date(r.created_at).getTime() < enteredMs;
+  const taken = (rs: typeof rows) => rs.map((r) => new Date(r.occurred_at).getTime());
+  return placeInMinute(at, taken(others.filter(isBefore)), taken(others.filter((r) => !isBefore(r))));
 }
 
 // ── The profile weight's server write (CUL-3352) ──────────────────────────────
