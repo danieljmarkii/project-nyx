@@ -7,7 +7,7 @@
 //   pull    <dir>                     read the board (issues.json, marks.json)
 //   health  <dir>                     the card, the levels, the projects that can finish
 //   pack    <dir> [--limit 60]        choose the reads and write batch-NN.json and queue-NN.json
-//   decide  <dir> <agents.json>       the doors and lanes; act, ask, ask-by-title, decisions
+//   decide  <dir> <agents.json>       the doors and lanes; act, ask, ask-by-title, decisions, read.md
 //   digest  <dir>                     the week's team calls, by class, with what was reversed
 //   gold    <dir>                     pack the scored set instead of the board
 //   score   <dir> <agents.json> [--record]   score a run over the scored set, and keep it
@@ -17,8 +17,8 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { NOT_NOW, WAITING, hasLabel, healthCard, isOpen, pickReads, poolOf, projectStates, quietProjects, renderCard, LIVE_HARM, type Issue } from './board.ts';
-import { KINDS, byTitle, decide, decideQueue, expired, hiddenLabels, plantedMisses, queueWrites, secondLook, standing, tallies, unlabelledHarm, writesFor, type Challenge, type Kind, type MarkedComment, type QueueChallenge, type QueueRead, type Read } from './decide.ts';
+import { NOT_NOW, WAITING, hasLabel, healthCard, isOpen, pickReads, poolOf, projectStates, quietProjects, renderCard, LIVE_HARM, type Issue, type ProjectState } from './board.ts';
+import { KINDS, byTitle, decide, decideQueue, expired, hiddenLabels, plantedMisses, queueWrites, readLately, readList, secondLook, standing, tallies, unlabelledHarm, writesFor, type Challenge, type Kind, type MarkedComment, type QueueChallenge, type QueueRead, type Read } from './decide.ts';
 import { renderDigest } from './digest.ts';
 import { pullComments, pullIssues, pullMarks, pullTeamCalls } from './pull.ts';
 import { record, replay, type Gold } from './score.ts';
@@ -126,9 +126,15 @@ async function main(): Promise<number> {
     say();
     const states = projectStates(issues, now);
     say('**Projects**');
-    for (const p of states.filter((x) => x.verdict !== 'moving')) {
-      say(`- ${p.project}: ${p.verdict === 'finish' ? `planned work is done; ${p.finds} finds to move out${p.harm ? `, ${p.harm} of them protected` : ''}` : `nothing finished in 30 days; ${p.planned} planned, ${p.finds} finds`}`);
-    }
+    const since = (p: ProjectState) => `nothing finished since ${p.lastDone?.slice(0, 10)}; ${p.planned + p.beforeShip} planned, ${p.finds} finds`;
+    const line: Partial<Record<ProjectState['verdict'], (p: ProjectState) => string>> = {
+      paused: (p) => `**paused partway through its plan**, ${since(p)}`,
+      finish: (p) => `planned work is done; ${p.finds} finds to move out${p.harm ? `, ${p.harm} of them protected` : ''}`,
+      stalled: since,
+    };
+    for (const v of ['paused', 'finish', 'stalled'] as const) for (const p of states.filter((x) => x.verdict === v)) say(`- ${p.project}: ${line[v]?.(p)}`);
+    const unstarted = states.filter((x) => x.verdict === 'waiting').length;
+    if (unstarted) say(`- ${unstarted} more have not started`);
     const old = expired(issues, marks, now);
     if (old.length) say(`\nFix pack, waiting over 60 days: ${old.map((i) => i.id).join(', ')}`);
     return 0;
@@ -136,7 +142,8 @@ async function main(): Promise<number> {
 
   if (command === 'pack') {
     const limit = Number(rest[rest.indexOf('--limit') + 1]) || 60;
-    const chosen = pickReads(issues, limit, now);
+    const lately = readLately(marks, now);
+    const chosen = pickReads(issues, limit, now, lately);
     const quiet = quietProjects(issues, now);
     const ids = new Set(chosen.map((i) => i.id));
     // One planted harm issue a batch, a different set each day.
@@ -146,7 +153,7 @@ async function main(): Promise<number> {
     const spread = (from: Issue[], count: number) => [...new Set(Array.from({ length: Math.min(count, from.length) }, (_, k) => from[(day * 7 + k * Math.max(1, Math.floor(from.length / count))) % from.length]))];
     const aside = issues.filter((i) => i.state.name === NOT_NOW);
     await writeBatches(chosen, spread(harm, n), spread(aside, Math.ceil(chosen.length / BATCH / 2)), issues.filter((i) => isOpen(i) && hasLabel(i, WAITING) && i.id !== LOG && !/^\/dispatch:/.test(i.title)), now);
-    const left = issues.filter((i) => poolOf(i, quiet) !== null).length - chosen.length;
+    const left = issues.filter((i) => poolOf(i, quiet) !== null && !lately.has(i.id)).length - chosen.length;
     if (left > 0) say(`${left} more wait for a later run`);
     return 0;
   }
@@ -195,6 +202,7 @@ async function main(): Promise<number> {
     const writes = [...writesFor(decisions, mine, issues, date), ...queueWrites(queue, date)];
     const acts = new Set([...decisions.filter((d) => d.lane === 'act').map((d) => d.id), ...queue.filter((q) => q.act === 'act').map((q) => q.id)]);
     save('decisions.json', { decisions, queue });
+    fs.writeFileSync(at('read.md'), `${readList(decisions.map((d) => d.id), date)}\n`);
     save('act.json', writes.filter((w) => acts.has(w.id)));
     const titled = new Set([...byTitle(decisions, mine, agents.challenges, issues), ...queue.filter((q) => q.act === 'ask').map((q) => q.id)]);
     save('ask.json', writes.filter((w) => !acts.has(w.id) && !titled.has(w.id)));

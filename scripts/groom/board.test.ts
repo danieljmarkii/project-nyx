@@ -1,6 +1,6 @@
 // The health card and the choice of what a run reads (CUL-3355).
 
-import { healthCard, pickReads, poolOf, projectStates, quietProjects, readingAt, renderCard, type Issue } from './board.ts';
+import { healthCard, pickReads, poolOf, projectStates, quietProjects, readingAt, renderCard, stopped, type Issue } from './board.ts';
 
 const NOW = '2026-12-24T12:00:00.000Z';
 const ago = (days: number) => new Date(Date.parse(NOW) - days * 86_400_000).toISOString();
@@ -69,6 +69,25 @@ describe('what a run may read', () => {
     expect([...quietProjects(issues, NOW)]).toEqual(['Old']);
   });
 
+  it('a stopped project whose rows are laid out in milestones is paused, and no run reads its plan', () => {
+    const at = { project: 'Launch', projectState: 'started' };
+    const plan = [issue({ ...at, milestone: 'Wave 5' }), issue({ ...at, milestone: 'Wave 6' }), issue({ ...at, title: 'File the trademark' }), issue(at)];
+    const find = issue({ ...at, milestone: 'Found along the way' });
+    const board = [done(90, 66, at), ...plan, find];
+    expect(stopped(board, NOW)).toEqual({ quiet: new Set(), paused: new Set(['Launch']) });
+    expect(pickReads(board, 50, NOW).map((i) => i.id)).toEqual([find.id]); // its finds are still sorted
+    expect(projectStates(board, NOW)[0]).toMatchObject({ verdict: 'paused', planned: 4, finds: 1 });
+    // One more loose row than laid out ones, and what is left is odds and ends.
+    expect(stopped([...board, issue(at)], NOW).quiet).toEqual(new Set(['Launch']));
+    // Findings are no plan, whatever milestone holds them.
+    expect(stopped([done(90, 66, at), find, issue(at)], NOW).quiet).toEqual(new Set(['Launch']));
+  });
+
+  it('skips what a run read lately', () => {
+    const issues = Array.from({ length: 6 }, () => issue({ labels: ['Live harm'] }));
+    expect(pickReads(issues, 3, NOW, new Set(issues.slice(0, 3).map((i) => i.id))).map((i) => i.id)).toEqual(issues.slice(3).map((i) => i.id));
+  });
+
   it('gives harm, finds and loose work a third each, harm first, and fills what is left', () => {
     const issues = [
       ...Array.from({ length: 9 }, () => issue({ labels: ['Live harm'] })),
@@ -87,9 +106,9 @@ describe('a project can finish', () => {
   it('when its rows and its Before we ship work are closed, whatever it found along the way', () => {
     const find = issue({ ...live, milestone: 'Found along the way', labels: ['Live harm'] });
     const shipped = done(60, 3, live);
-    expect(projectStates([shipped, find], NOW)).toEqual([{ project: 'Links', planned: 0, beforeShip: 0, finds: 1, harm: 1, doneLast30: 1, verdict: 'finish' }]);
+    expect(projectStates([shipped, find], NOW)).toEqual([{ project: 'Links', planned: 0, beforeShip: 0, finds: 1, harm: 1, doneLast30: 1, lastDone: shipped.completedAt, verdict: 'finish' }]);
     const must = issue({ ...live, milestone: 'Before we ship' });
     expect(projectStates([shipped, find, must], NOW)[0]).toMatchObject({ beforeShip: 1, verdict: 'moving' });
   });
-  it('never calls a project that has shipped nothing finished', () => expect(projectStates([issue({ ...live, milestone: 'Found along the way' })], NOW)[0].verdict).toBe('stalled'));
+  it('never calls a project that has shipped nothing finished, or stalled', () => expect(projectStates([issue({ ...live, milestone: 'Found along the way' })], NOW)[0].verdict).toBe('waiting'));
 });
