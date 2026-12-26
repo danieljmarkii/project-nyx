@@ -263,9 +263,9 @@ export function weighInWhen(at: Date, now: Date = new Date()): string {
  * picker sets minutes and no surface shows a second, so one minute is one instant to the owner,
  * and the report keeps only the later of two readings under a minute apart.
  *
- * It goes a second past the last reading entered before it, and never past one entered after it:
- * with no whole second between the two, it ties the earlier-entered one and `created_at` decides
- * (`compareWeighIns`). A SECOND, not a millisecond: once synced the two read `…:00+00:00` and
+ * It goes a second past the last reading entered before it, never past one entered after it and
+ * never into the next minute: with no whole second to take, it ties the earlier-entered one and
+ * `created_at` decides (`compareWeighIns`). A SECOND, not a millisecond: once synced the two read `…:00+00:00` and
  * `…:00.001+00:00`, and a build already installed sorts that text, dot first (CUL-3352, pass 2).
  */
 function placeInMinute(at: Date, enteredBefore: number[], enteredAfter: number[]): Date {
@@ -275,7 +275,8 @@ function placeInMinute(at: Date, enteredBefore: number[], enteredAfter: number[]
   const from = Math.min(at.getTime(), limit);
   const last = Math.max(...enteredBefore.filter((ms) => inMinute(ms) && ms >= from && ms < limit), -Infinity);
   if (last === -Infinity) return new Date(from);
-  return new Date(last + 1000 < limit ? last + 1000 : last);
+  const next = last + 1000;
+  return new Date(next < limit && inMinute(next) ? next : last);
 }
 
 /**

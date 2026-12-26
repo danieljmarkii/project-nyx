@@ -227,6 +227,15 @@ describe('the save', () => {
       expect((await getWeightReadings('nyx')).map((r) => r.weightKg)).toEqual([3.72, 4, 4.4]);
     });
 
+    it('never steps into the next minute, past a newer entry there', async () => {
+      const middle = (await save(4, DEC_1)).eventId;
+      made(middle, '2026-11-14T20:00:30.000Z');
+      at(wrong, new Date(NOV_14.getTime() + 59_500).toISOString());
+      at(right, new Date(NOV_14.getTime() + 60_000).toISOString());
+      await edit(middle, NOV_14);
+      expect((await getWeightReadings('nyx')).map((r) => r.weightKg)).toEqual([3.72, 4, 4.4]);
+    });
+
     it('the older entry never lands later in the minute than its correction', async () => {
       await edit(wrong, new Date(NOV_14.getTime() + 42_000));
       expect(await latest()).toEqual({ trend: 8.2, list: 3.72 });
