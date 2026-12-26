@@ -12,7 +12,7 @@
 // THE NUMBERS. Each constant says where it comes from. None was chosen by looking at a real pet.
 
 import { atLeast, atLeastOf, hitsTo, jumped, missesTo, newStake, play, slideShare, worth, type Stake } from './clueMath.ts'
-import { DAY, HOUR, hourOf, isMeal, LOOKBACK_DAYS, MIN, type ClueBowl, type ClueDose, type ClueSign, type ClueWeight, type Form, type Known, type Rating, type Sitting } from './clueRecord.ts'
+import { DAY, HOUR, hourOf, isMeal, knownAt, LOOKBACK_DAYS, MIN, type ClueBowl, type ClueDose, type ClueSign, type ClueWeight, type Form, type Known, type Rating, type Sitting } from './clueRecord.ts'
 import { ALL_SIGNS, maskingSpansFor, type MaskSign } from '../../lib/maskingSpans.ts'
 import { DEFAULT_MEAL_TIMING_CONFIG } from '../../lib/mealTiming.ts'
 import { WEIGHT_RULES } from '../../lib/weightStory.ts'
@@ -869,29 +869,286 @@ interface Line { sign: string; way: 'more' | 'fewer' | 'same' | 'cannot_tell'; o
 type Left = Record<'long' | 'before' | 'single' | 'bare' | 'early', number>
 /** What stops a gap from being the medicine's doing. Each has its own words. */
 type Why = { is: 'logged_more' | 'logged_less' | 'eased_first' | 'stayed_low' | 'no_better' | 'more_so_far' } | { is: 'came_first'; because: string } | { is: 'together'; with: string[] }
-  | { is: 'some_back'; since: number; days: number; usual: number } | { is: 'picking_up'; was: 'fewer' | 'same'; since: number; days: number } | { is: 'more_lately'; was: 'same' | 'unsure'; since: number; days: number; usual: number }
-  /** `every`: it came back after each course, and there were this many. `with`: other medicines given over the same days
+  | { is: 'some_back'; since: number; days: number; usual: number } | { is: 'picking_up'; was: 'fewer' | 'same'; since: number; days: number; held?: true } | { is: 'more_lately'; was: 'same' | 'unsure'; since: number; days: number; usual: number }
+  /** `held`: an evening before tonight said so, and there has been no quiet fortnight since. See `stillBack`.
+   *  `every`: it came back after each course, and there were this many. `with`: other medicines given over the same days
    *  that have ended too. `thin`: fewer meals were logged on it, so the low count may only be fewer things written down. */
-  | { is: 'back'; was: 'fewer' | 'same' | 'unsure'; since: number; days: number; usual: number; every: number; with: string[]; thin: boolean }
+  | { is: 'back'; was: 'fewer' | 'same' | 'unsure'; since: number; days: number; usual: number; every: number; with: string[]; thin: boolean; held?: true }
 /** There is more of it now, whatever the reason. An owner reads this before any good news about another sign. */
 const isUp = (l: Line): boolean => l.way === 'more' || ['came_first', 'logged_more', 'picking_up', 'some_back', 'more_so_far', 'more_lately', 'back'].includes(l.why?.is ?? '')
 /** Good news in the numbers, whoever gets the credit for it. */
 const isLess = (l: Line): boolean => l.way === 'fewer' || l.why?.is === 'logged_less' || l.why?.is === 'together' || l.why?.is === 'eased_first' || l.why?.is === 'stayed_low'
 
-/**
- * What a treatment is and is not doing, sign by sign: bouts on its days against bouts off them, over
- * logged days only. Early on, the honest answer is how long it would take to know.
- */
-export function isItWorking(k: Known): Clue[] {
-  const out: Clue[] = []
+/** Every medicine in the log and the name it goes by. `local`: the ones that stay in the ear or on the skin. */
+function medicinesIn(k: Known): { drugs: Map<string, string>; local: Set<string> } {
   const drugs = new Map<string, string>()
   const local = new Set([...k.doses, ...k.courses].filter((d) => d.local).map((d) => d.drug))
   for (const d of k.doses) drugs.set(d.drug, d.label)
   for (const c of k.courses) if (!drugs.has(c.drug)) drugs.set(c.drug, c.label)
+  return { drugs, local }
+}
+
+/** One medicine on one evening: its courses, and a line for each sign there is something to say about. */
+interface Medicine {
+  label: string; forSign: string | null; every: Run[]; runs: Run[]; latest: Run; lastDay: number; look: { day: number; next: number | null }; dayOn: number
+  judged: (sign: string) => boolean; lines: Line[]
+  /** The counts up to tonight, for each sign the verdict can be about. */
+  tonights: Map<string, Line>
+  wait: { sign: string; none: number; half: number; rate: number } | null
+  still: { sign: string; soFar: number; usual: number; before: string | null } | null
+  jump: { sign: string; soFar: number; usual: number } | null
+}
+
+/**
+ * What a treatment is and is not doing, sign by sign: bouts on its days against bouts off them, over logged days only.
+ * This is the reading of one evening by itself. `isItWorking` puts it beside the evenings before, and into words.
+ */
+function medicineOn(k: Known, drug: string): Medicine | null {
+  const { drugs, local } = medicinesIn(k)
+  const label = drugs.get(drug)
+  if (label === undefined) return null
   const unsaid = Math.max(1, [...drugs.keys()].filter((d) => !local.has(d) && !k.courses.some((c) => c.drug === d && c.forSign)).length)
   // A bowl turned down or picked at is not a meal that could have come back up.
   const mealsOn = new Map<number, number>()
   for (const f of k.feeds) if (isMeal(f) && f.rating !== 'refused' && f.rating !== 'picked') mealsOn.set(k.day(f.at), (mealsOn.get(k.day(f.at)) ?? 0) + 1)
+  // What the owner said it is for. A medicine that stays in the ear or on the skin is judged on that
+  // sign or not at all.
+  const forSign = k.courses.filter((c) => c.drug === drug && c.forSign).pop()?.forSign ?? null
+  if (local.has(drug) && !forSign) return null
+  const every = runsOf(k, drug)
+  const runs = every.filter((r) => r.to - r.from >= 3 || r.open)
+  if (runs.length === 0) return null
+  const latest = runs[runs.length - 1]
+  // A dose or two on their own are not a course, and those days are not days without it either. One given after the
+  // course is still the last dose.
+  const odd = every.filter((r) => !runs.includes(r))
+  const lastDay = every[every.length - 1].last
+  if (k.today - latest.to > C.restDays) return null
+  const look = lookDay(runs, k.today)
+  const others = [...drugs].filter(([id]) => id !== drug).map(([id, other]) => ({ name: other, runs: runsOf(k, id) }))
+  const lines: Line[] = []
+  const tonights = new Map<string, Line>()
+  let wait: { sign: string; none: number; half: number; rate: number } | null = null
+  let still: { sign: string; soFar: number; usual: number; before: string | null } | null = null
+  let jump: { sign: string; soFar: number; usual: number } | null = null
+  const dayOn = (latest.open ? k.today : latest.to) - latest.from + 1
+  const types = [...new Set(k.signs.map((s) => s.type))].filter((t) => k.bouts(t).length >= 3 && (!local.has(drug) || t === forSign))
+  // The verdict is about the sign the medicine is for; the others are only watched for getting worse. When
+  // nobody said what it is for, every sign is a chance for luck, and so is every such medicine, so the bar goes
+  // up and the clue asks.
+  const known = forSign !== null && types.includes(forSign)
+  const judged = (type: string): boolean => forSign === null || type === forSign
+  const slideAt = known ? C.slideAt : C.slideAt / (2 * Math.max(1, types.length) * unsaid)
+  for (const type of types) {
+    const covered = k.covered(type)
+    const boutDays = new Map<number, number>()
+    for (const b of k.bouts(type)) boutDays.set(k.day(b.at), (boutDays.get(k.day(b.at)) ?? 0) + 1)
+    const first = Math.max(runs[0].from - 90, k.day(k.feeds[0]?.at ?? k.now))
+    // The sign the owner said it is for, another one, or null when nobody said.
+    const named = forSign === null ? null : type === forSign
+    const cameFirstIn = whyFirst(k, type, runs, label, named)
+    const dosedOn = new Set(runs.flatMap((r) => r.doses).filter((d) => d.taken !== 'none').map((d) => k.day(d.at)))
+    const read = (until: number): Line & { expected: number; rate: number; keener: number; thin: boolean } => {
+      const days: number[] = []
+      for (let d = first; d <= until; d += 1) if (covered.has(d)) days.push(d) // a day with only the sign on it would count bad days and miss quiet ones
+      const on = days.filter((d) => within(runs, d))
+      // Another medicine that ran while this one did not would make the days off it look like that one's days.
+      // They are left out, unless it was there for most of this course too: then the two are alike in that.
+      const apart = others.filter((o) => on.filter((d) => within(o.runs, d)).length < C.most * on.length)
+      const aside = (d: number): boolean => within(odd, d) || runs.some((r) => d < r.from && d >= r.from - C.runUpDays)
+      const mark = days.map((d) => (within(runs, d) ? 1 : aside(d) || apart.some((o) => within(o.runs, d)) ? -1 : 0))
+      const leftOut = apart.filter((o) => days.some((d) => within(o.runs, d) && !within(runs, d) && !aside(d))).map((o) => o.name)
+      const count = days.map((d) => boutDays.get(d) ?? 0)
+      const left: Left = { long: 0, before: 0, single: 0, bare: 0, early: 0 }
+      for (const [d, c] of boutDays) {
+        if (d > until || (d >= first && covered.has(d) && (within(runs, d) || !aside(d)))) continue
+        left[d < runs[0].from - 90 ? 'long' : d < first ? 'early' : within(odd, d) ? 'single' : aside(d) && !within(runs, d) ? 'before' : 'bare'] += c
+      }
+      const meals = days.map((d) => mealsOn.get(d) ?? 0)
+      const sum = (m: number): number => count.reduce((a, c, i) => a + (mark[i] === m ? c : 0), 0)
+      const len = (m: number): number => mark.filter((x) => x === m).length
+      const onDays = len(1)
+      const offDays = len(0)
+      const rate = offDays ? sum(0) / offDays : 0
+      const expected = rate * onDays
+      const s = onDays >= 3 && offDays >= C.runUpDays ? slideShare(mark, count) : { fewer: 1, more: 1 }
+      const ratio = expected > 0 ? sum(1) / expected : sum(1) > 0 ? Infinity : 1
+      // The same gap, counted by the meal and not by the day. An owner who logs half as much sees half as many
+      // bouts, and so does a cat who eats half as much: a gap has to be there both ways to be the medicine's.
+      const fed = (m: number): number => meals.reduce((a, c, i) => a + (mark[i] === m ? c : 0), 0)
+      const byMeal = fed(1) > 0 && fed(0) > 0 ? ratio * (fed(0) / offDays) / (fed(1) / onDays) : ratio
+      // How many times more meals a day get logged on it than off it: an owner who starts a diary with a
+      // medicine sees more of everything.
+      const keener = fed(1) > 0 && fed(0) > 0 ? Math.max(1, (fed(1) / onDays) / (fed(0) / offDays)) : 1
+      const thin = byMeal > C.lessAt || fed(1) / Math.max(1, onDays) <= C.mealsDown * (fed(0) / Math.max(1, offDays))
+      const base = { sign: type, on: sum(1), onDays, dosed: on.filter((d) => dosedOn.has(d)).length, apart: leftOut, off: sum(0), offDays, ratio, expected, rate, keener, thin, upTo: until, left }
+      type Read = typeof base & Line
+      if (offDays < C.runUpDays) return { ...base, way: 'cannot_tell', slide: -1 }
+      const cameFirst = ratio > 1 ? cameFirstIn(rate, until) : null
+      const sideEffect = rate < C.rareBefore && cameFirst === null
+      const slideByMeal = (): { fewer: number; more: number } => (fed(1) > 0 && fed(0) > 0 ? slideShare(mark, count, meals) : s)
+      const maybe = (why: Why): Read => ({ ...base, way: 'cannot_tell', why, slide: Math.min(s.fewer, s.more) })
+      if (base.on >= 4 && ratio >= C.twice && s.more <= (sideEffect ? C.sideEffectAt : slideAt)) {
+        if (cameFirst !== null) return maybe({ is: 'came_first', because: cameFirst })
+        return byMeal >= 2 && slideByMeal().more <= (sideEffect ? C.sideEffectAt : slideAt) ? { ...base, way: 'more', slide: s.more, sideEffect } : maybe({ is: 'logged_more' })
+      }
+      if (!judged(type)) return { ...base, way: 'cannot_tell', slide: expected >= C.expectAtLeast ? 1 : -1 }
+      if (expected >= C.expectAtLeast && ratio <= C.lessAt && s.fewer <= slideAt) {
+        const back = comesBack(k, type, runs)
+        const runUp = days.filter((d) => runs.some((r) => d < r.from && d >= r.from - C.runUpDays) && !within(runs, d))
+        const easing = runUp.reduce((a, d) => a + (boutDays.get(d) ?? 0), 0) < C.most * rate * runUp.length
+        const ended = !runs.some((r) => r.open) && until - runs[runs.length - 1].to >= C.lookAfterDays
+        const both = changedWith(k, days, runs, others)
+        if (thin) return maybe({ is: 'logged_less' })
+        if (both.length > 0) return maybe({ is: 'together', with: both })
+        if (ended && back.after === 0 && days.filter((d) => d > lastDay).reduce((a, d) => a + (boutDays.get(d) ?? 0), 0) <= C.lessAt * rate * (until - lastDay)) return maybe({ is: 'stayed_low' })
+        if (easing && runUp.length > 0 && back.after === 0) return maybe({ is: 'eased_first' })
+        return { ...base, way: 'fewer', slide: s.fewer }
+      }
+      // More of it than off the medicine, and at least three: "no change", and "can be luck", would both be too kind.
+      if (base.on >= C.spellBouts && (ratio > C.sameBand[1] || (ratio >= 1 && byMeal > C.sameBand[1]))) return { ...base, way: 'cannot_tell', why: cameFirst !== null ? { is: 'came_first', because: cameFirst } : { is: sideEffect && ratio >= C.twice ? 'more_so_far' : 'no_better' }, slide: Math.min(s.fewer, s.more) }
+      if (onDays >= C.sameDays && ratio >= C.sameBand[0] && ratio <= C.sameBand[1] && byMeal >= C.sameBand[0] && atLeast(base.on, expected / 2) <= C.sameAt) return { ...base, way: 'same', slide: Math.min(s.fewer, s.more) }
+      return { ...base, way: 'cannot_tell', slide: expected >= C.expectAtLeast ? Math.min(s.fewer, s.more) : -1 }
+    }
+    // A set day's answer stays up for weeks. If the days since then say otherwise, it may not stand: "less" while
+    // she is being sick again, or "no change" while it gets worse, would keep an owner from calling. "Less, but it began
+    // before" and the other half answers with a low count in them go the same way. This is looked at every evening,
+    // while she is on it and after the last dose.
+    const lately = (days: number): number => k.bouts(type).filter((b) => k.day(b.at) > k.today - days).length
+    const isLow = (set: Line & { expected: number }): boolean => set.way === 'fewer' || (set.expected >= C.expectAtLeast && set.ratio <= C.lessAt)
+    const plainly = (set: Line): boolean => set.way === 'same' || (set.way === 'cannot_tell' && !set.why)
+    // Twice her usual or more in the last fortnight: "no change" and "we can't tell" would both be too kind.
+    const moreLately = (set: Line & { rate: number }): Line => {
+      const since = lately(C.runUpDays)
+      const usual = set.rate * C.runUpDays
+      return plainly(set) && since >= C.spellBouts && since >= C.twice * usual ? { ...set, way: 'cannot_tell', why: { is: 'more_lately', was: set.way === 'same' ? 'same' : 'unsure', since, days: C.runUpDays, usual } } : set
+    }
+    // WHILE SHE IS ON IT. "Less" comes down as soon as the last days look like her days off the medicine. "It is picking
+    // up, tell your vet now" also needs them to be rare for her days ON it so far: at two a month, three in a fortnight
+    // is often luck. Between the two the card says that some is back. It never says how many more to wait for.
+    const turned = (set: Line & { rate: number; expected: number }, tonight: Line): Line => {
+      const less = isLow(set)
+      // "We can't tell" is no answer, so there is nothing to take back, and reading her last fortnight again every
+      // evening for "tell your vet now" would only be one more chance for luck each night. A rise is still said.
+      if (!(less || set.way === 'same')) return moreLately(set)
+      // "No change" can also be a good month and a bad one added together.
+      const month = latest.from + C.lookDays[0]
+      const early = k.bouts(type).filter((b) => k.day(b.at) >= latest.from && k.day(b.at) < month).length
+      // Counted over the last fortnight, and since the set day when that is longer ago: a slow return shows in the
+      // second and a fast one in the first. Only days on this course count. What came back in the gap before it is
+      // why it was given again, not a sign it has stopped working.
+      let some: Line | null = null
+      for (const day of [k.today - C.runUpDays, ...(less ? [look.day] : [])]) {
+        const from = Math.max(latest.from, less ? look.day + 1 : 0, day + 1)
+        const since = k.bouts(type).filter((b) => k.day(b.at) >= from).length
+        const pace = set.rate * (k.today - from + 1)
+        const wasLess = less || (from >= month && early <= C.lessAt * set.rate * C.lookDays[0])
+        // A bad patch that ended a fortnight ago is not "picking up".
+        if (lately(C.runUpDays) > 0 && since >= C.spellBouts && (less ? since > C.lessAt * pace : wasLess ? since > pace : atLeast(since, pace) <= C.rare)) {
+          const days = k.today - from + 1
+          const onIt = ((set.on + 1) / Math.max(1, set.onDays)) * days
+          if (less && atLeast(since, onIt) > C.rare) {
+            some ??= { ...tonight, way: 'cannot_tell', why: { is: 'some_back', since, days, usual: pace } }
+            continue
+          }
+          return { ...tonight, way: 'cannot_tell', why: { is: 'picking_up', was: wasLess ? 'fewer' : 'same', since, days } }
+        }
+      }
+      return some ?? moreLately(set)
+    }
+    // AFTER THE LAST DOSE. The best evidence there is about a medicine is what happens without it, and it is the moment
+    // an owner most needs to hear that a sign is back. Read since the last dose, over the last fortnight and over the last
+    // week, so a fast return and a slow one both show. "Less" gives way as soon as any of the three is past the "less"
+    // band. An answer that never said "less" gives way when there is far more now than on it, or than her usual.
+    const after = (set: Line & { rate: number; expected: number; thin: boolean }): Line => {
+      const less = isLow(set)
+      if (!(less || plainly(set))) return set
+      const whole = k.today - lastDay
+      for (const days of [whole, C.runUpDays, 7]) {
+        const since = lately(days)
+        const usual = set.rate * days
+        if (days > whole || since < C.spellBouts || lately(C.runUpDays) === 0) continue
+        const than = set.way === 'same' ? usual : ((set.on + 1) / Math.max(1, set.onDays)) * days
+        if (less ? since <= C.lessAt * usual : since <= C.lessAt * usual || atLeast(since, than) > C.rare) continue
+        const before = comesBack(k, type, runs.slice(0, -1))
+        // One that ended with it could be the one that was holding it down. One she is still on is not: it is back all the same.
+        const gone = others.filter((o) => o.runs.length > 0 && !o.runs[o.runs.length - 1].open)
+        const alike = changedWith(k, [...covered].filter((d) => d >= first && d <= k.today), runs, gone).filter((x) => gone.some((o) => o.name === x))
+        return { ...set, way: 'cannot_tell', why: { is: 'back', was: less ? 'fewer' : set.way === 'same' ? 'same' : 'unsure', since, days, usual, every: before.runs > 0 && before.after === before.runs ? before.runs + 1 : 0, with: alike, thin: less && set.thin } }
+      }
+      return moreLately(set)
+    }
+    // A new sign on a drug is said as soon as it shows. Everything else waits for a set day.
+    const tonight = read(k.today)
+    if (judged(type)) tonights.set(type, tonight)
+    const set = look.day >= 0 ? read(look.day) : null
+    // Far more than her usual since the first dose, for ANY sign, whatever the medicine is for. Her usual is the
+    // highest of three: her days off it (with one bout added, so that a sign she hardly ever had still has a
+    // pace), the fortnight before the first dose, and the last three days when it was already there in them. The bar
+    // is any clue's own (`showAt`), times the signs looked at when it is not the one the medicine is for. When the
+    // sign was there before the first dose the medicine may have been given for it, in a bad patch that carried on by
+    // itself, so then the bar is a firm clue's. Until it is passed the card says it has not eased, with the counts.
+    const since = (days: number): number => k.bouts(type).filter((b) => b.at < latest.at && b.at >= latest.at - days * DAY).length
+    const pace = (tonight.off + 1) / Math.max(1, tonight.offDays)
+    const soFar = k.bouts(type).filter((b) => b.at >= latest.at && k.day(b.at) <= latest.from + dayOn - 1).length
+    const before = whyFirst(k, type, [latest], label, named)(tonight.rate, k.today) ?? cameFirstIn(tonight.rate, k.today)
+    const usual = Math.max(pace, since(C.runUpDays) / C.runUpDays, before !== null ? since(C.justBeforeDays) / C.justBeforeDays : 0) * tonight.keener * dayOn
+    if (tonight.offDays >= C.runUpDays && soFar >= C.spellBouts && jumped(soFar, usual) >= (before !== null ? C.firmAt : C.showAt) * (type === forSign ? 1 : types.length) && (!jump || soFar / usual > jump.soFar / jump.usual)) jump = { sign: type, soFar, usual }
+    // Past her usual pace already, by less than that: not eased, whatever the reason, and not a thing to wait on.
+    const plain = tonight.rate * dayOn
+    if (latest.open && tonight.offDays >= C.runUpDays && judged(type) && soFar >= C.spellBouts && soFar > C.sameBand[1] * plain && (!still || soFar - plain > still.soFar - still.usual)) still = { sign: type, soFar, usual: plain, before }
+    if (tonight.way === 'more' && tonight.sideEffect) lines.push(tonight)
+    else if (set && set.slide >= 0) lines.push(!judged(type) ? set : latest.open ? turned(set, tonight) : after(set))
+    else if (tonight.rate > 0 && tonight.off >= 3 && tonight.offDays >= C.runUpDays && latest.open && judged(type)) {
+      // Days on it before "none at all" (3 expected) or "half as many" (about 12 expected) would stand out.
+      const none = Math.ceil(C.expectAtLeast / tonight.rate)
+      if (!wait || none < wait.none) wait = { sign: type, none, half: Math.ceil(12 / tonight.rate), rate: tonight.rate }
+    }
+  }
+  return { label, forSign, every, runs, latest, lastDay, look, dayOn, judged, lines, tonights, wait, still, jump }
+}
+
+/**
+ * "It is back, tell your vet now" stands until two weeks have gone by without any. The counts behind it are read again
+ * every evening, and one slower week, or a set day that takes the bad days into her usual pace, can turn the same log
+ * into "less of it, keep logging" with the pet still being sick. So before good news, or "we can't tell", about a sign
+ * that has come in the last two weeks, the evenings before are read as they stood. If one of them said to tell the vet
+ * now, and there has been no quiet fortnight since, the card still says it. Two things end that: the quiet fortnight,
+ * and a new course that has got to its own set day, which is a new answer. A dose or a week of a new course is neither.
+ *
+ * Only "now" is kept like this. A medicine that halves a sign has some of it in every fortnight, so if "some of it is
+ * back" stood the same way, a medicine that helps would never be said to.
+ */
+function stillBack(k: Known, drug: string, m: Medicine): Line[] {
+  const lines = [...m.lines]
+  const from = m.look.day >= m.latest.from ? m.latest.from : m.runs[0].from
+  for (const [sign, tonight] of m.tonights) {
+    const line = lines.find((l) => l.sign === sign)
+    if (line && !isLess(line) && !(line.way === 'cannot_tell' && !line.why)) continue
+    const days = k.bouts(sign).map((b) => k.day(b.at))
+    const lately = (upTo: number): boolean => days.some((d) => d <= upTo && d > upTo - C.runUpDays)
+    if (!lately(k.today)) continue
+    for (let ago = 1; k.today - ago >= from && lately(k.today - ago) && days.filter((d) => d >= from && d <= k.today - ago).length >= C.spellBouts; ago += 1) {
+      const said = medicineOn(knownAt(k.rec, k.now - ago * DAY), drug)?.lines.find((l) => l.sign === sign)?.why
+      if (said?.is !== 'back' && said?.is !== 'picking_up') continue
+      const base = line ?? tonight
+      const whole = k.today - m.lastDay
+      const over = said.is === 'back' && !m.latest.open && days.some((d) => d > m.lastDay) ? whole : C.runUpDays
+      const count = { since: days.filter((d) => d > k.today - over).length, days: over, held: true as const }
+      const kept: Line = { ...base, way: 'cannot_tell', why: said.is === 'back' ? { ...said, ...count, usual: (base.off / Math.max(1, base.offDays)) * over } : { ...said, ...count } }
+      if (line) lines[lines.indexOf(line)] = kept
+      else lines.push(kept)
+      break
+    }
+  }
+  return lines
+}
+
+/**
+ * Is it working? Early on, the honest answer is how long it would take to know.
+ */
+export function isItWorking(k: Known): Clue[] {
+  const out: Clue[] = []
   // "Is leaving food" is a claim, and a loud one, so it takes the number of rated meals the live warning needs. On
   // fewer than that the card keeps its headline and says what was left, and out of how many.
   const eats = ratedLately(k)
@@ -899,199 +1156,11 @@ export function isItWorking(k: Known): Clue[] {
   const leftSome = !leaving && leavingFood(k)
   const { name } = k.rec.pet
   const { she } = pron(k)
-  for (const [drug, label] of drugs) {
-    // What the owner said it is for. A medicine that stays in the ear or on the skin is judged on that
-    // sign or not at all.
-    const forSign = k.courses.filter((c) => c.drug === drug && c.forSign).pop()?.forSign ?? null
-    if (local.has(drug) && !forSign) continue
-    const every = runsOf(k, drug)
-    const runs = every.filter((r) => r.to - r.from >= 3 || r.open)
-    if (runs.length === 0) continue
-    const latest = runs[runs.length - 1]
-    // A dose or two on their own are not a course, and those days are not days without it either. One given after the
-    // course is still the last dose.
-    const odd = every.filter((r) => !runs.includes(r))
-    const lastDay = every[every.length - 1].last
-    if (k.today - latest.to > C.restDays) continue
-    const look = lookDay(runs, k.today)
-    const others = [...drugs].filter(([id]) => id !== drug).map(([id, other]) => ({ name: other, runs: runsOf(k, id) }))
-    const lines: Line[] = []
-    let wait: { sign: string; none: number; half: number; rate: number } | null = null
-    let still: { sign: string; soFar: number; usual: number; before: string | null } | null = null
-    let jump: { sign: string; soFar: number; usual: number } | null = null
-    const dayOn = (latest.open ? k.today : latest.to) - latest.from + 1
-    const types = [...new Set(k.signs.map((s) => s.type))].filter((t) => k.bouts(t).length >= 3 && (!local.has(drug) || t === forSign))
-    // The verdict is about the sign the medicine is for; the others are only watched for getting worse. When
-    // nobody said what it is for, every sign is a chance for luck, and so is every such medicine, so the bar goes
-    // up and the clue asks.
-    const known = forSign !== null && types.includes(forSign)
-    const judged = (type: string): boolean => forSign === null || type === forSign
-    const slideAt = known ? C.slideAt : C.slideAt / (2 * Math.max(1, types.length) * unsaid)
-    for (const type of types) {
-      const covered = k.covered(type)
-      const boutDays = new Map<number, number>()
-      for (const b of k.bouts(type)) boutDays.set(k.day(b.at), (boutDays.get(k.day(b.at)) ?? 0) + 1)
-      const first = Math.max(runs[0].from - 90, k.day(k.feeds[0]?.at ?? k.now))
-      // The sign the owner said it is for, another one, or null when nobody said.
-      const named = forSign === null ? null : type === forSign
-      const cameFirstIn = whyFirst(k, type, runs, label, named)
-      const dosedOn = new Set(runs.flatMap((r) => r.doses).filter((d) => d.taken !== 'none').map((d) => k.day(d.at)))
-      const read = (until: number): Line & { expected: number; rate: number; keener: number; thin: boolean } => {
-        const days: number[] = []
-        for (let d = first; d <= until; d += 1) if (covered.has(d)) days.push(d) // a day with only the sign on it would count bad days and miss quiet ones
-        const on = days.filter((d) => within(runs, d))
-        // Another medicine that ran while this one did not would make the days off it look like that one's days.
-        // They are left out, unless it was there for most of this course too: then the two are alike in that.
-        const apart = others.filter((o) => on.filter((d) => within(o.runs, d)).length < C.most * on.length)
-        const aside = (d: number): boolean => within(odd, d) || runs.some((r) => d < r.from && d >= r.from - C.runUpDays)
-        const mark = days.map((d) => (within(runs, d) ? 1 : aside(d) || apart.some((o) => within(o.runs, d)) ? -1 : 0))
-        const leftOut = apart.filter((o) => days.some((d) => within(o.runs, d) && !within(runs, d) && !aside(d))).map((o) => o.name)
-        const count = days.map((d) => boutDays.get(d) ?? 0)
-        const left: Left = { long: 0, before: 0, single: 0, bare: 0, early: 0 }
-        for (const [d, c] of boutDays) {
-          if (d > until || (d >= first && covered.has(d) && (within(runs, d) || !aside(d)))) continue
-          left[d < runs[0].from - 90 ? 'long' : d < first ? 'early' : within(odd, d) ? 'single' : aside(d) && !within(runs, d) ? 'before' : 'bare'] += c
-        }
-        const meals = days.map((d) => mealsOn.get(d) ?? 0)
-        const sum = (m: number): number => count.reduce((a, c, i) => a + (mark[i] === m ? c : 0), 0)
-        const len = (m: number): number => mark.filter((x) => x === m).length
-        const onDays = len(1)
-        const offDays = len(0)
-        const rate = offDays ? sum(0) / offDays : 0
-        const expected = rate * onDays
-        const s = onDays >= 3 && offDays >= C.runUpDays ? slideShare(mark, count) : { fewer: 1, more: 1 }
-        const ratio = expected > 0 ? sum(1) / expected : sum(1) > 0 ? Infinity : 1
-        // The same gap, counted by the meal and not by the day. An owner who logs half as much sees half as many
-        // bouts, and so does a cat who eats half as much: a gap has to be there both ways to be the medicine's.
-        const fed = (m: number): number => meals.reduce((a, c, i) => a + (mark[i] === m ? c : 0), 0)
-        const byMeal = fed(1) > 0 && fed(0) > 0 ? ratio * (fed(0) / offDays) / (fed(1) / onDays) : ratio
-        // How many times more meals a day get logged on it than off it: an owner who starts a diary with a
-        // medicine sees more of everything.
-        const keener = fed(1) > 0 && fed(0) > 0 ? Math.max(1, (fed(1) / onDays) / (fed(0) / offDays)) : 1
-        const thin = byMeal > C.lessAt || fed(1) / Math.max(1, onDays) <= C.mealsDown * (fed(0) / Math.max(1, offDays))
-        const base = { sign: type, on: sum(1), onDays, dosed: on.filter((d) => dosedOn.has(d)).length, apart: leftOut, off: sum(0), offDays, ratio, expected, rate, keener, thin, upTo: until, left }
-        type Read = typeof base & Line
-        if (offDays < C.runUpDays) return { ...base, way: 'cannot_tell', slide: -1 }
-        const cameFirst = ratio > 1 ? cameFirstIn(rate, until) : null
-        const sideEffect = rate < C.rareBefore && cameFirst === null
-        const slideByMeal = (): { fewer: number; more: number } => (fed(1) > 0 && fed(0) > 0 ? slideShare(mark, count, meals) : s)
-        const maybe = (why: Why): Read => ({ ...base, way: 'cannot_tell', why, slide: Math.min(s.fewer, s.more) })
-        if (base.on >= 4 && ratio >= C.twice && s.more <= (sideEffect ? C.sideEffectAt : slideAt)) {
-          if (cameFirst !== null) return maybe({ is: 'came_first', because: cameFirst })
-          return byMeal >= 2 && slideByMeal().more <= (sideEffect ? C.sideEffectAt : slideAt) ? { ...base, way: 'more', slide: s.more, sideEffect } : maybe({ is: 'logged_more' })
-        }
-        if (!judged(type)) return { ...base, way: 'cannot_tell', slide: expected >= C.expectAtLeast ? 1 : -1 }
-        if (expected >= C.expectAtLeast && ratio <= C.lessAt && s.fewer <= slideAt) {
-          const back = comesBack(k, type, runs)
-          const runUp = days.filter((d) => runs.some((r) => d < r.from && d >= r.from - C.runUpDays) && !within(runs, d))
-          const easing = runUp.reduce((a, d) => a + (boutDays.get(d) ?? 0), 0) < C.most * rate * runUp.length
-          const ended = !runs.some((r) => r.open) && until - runs[runs.length - 1].to >= C.lookAfterDays
-          const both = changedWith(k, days, runs, others)
-          if (thin) return maybe({ is: 'logged_less' })
-          if (both.length > 0) return maybe({ is: 'together', with: both })
-          if (ended && back.after === 0 && days.filter((d) => d > lastDay).reduce((a, d) => a + (boutDays.get(d) ?? 0), 0) <= C.lessAt * rate * (until - lastDay)) return maybe({ is: 'stayed_low' })
-          if (easing && runUp.length > 0 && back.after === 0) return maybe({ is: 'eased_first' })
-          return { ...base, way: 'fewer', slide: s.fewer }
-        }
-        // More of it than off the medicine, and at least three: "no change", and "can be luck", would both be too kind.
-        if (base.on >= C.spellBouts && (ratio > C.sameBand[1] || (ratio >= 1 && byMeal > C.sameBand[1]))) return { ...base, way: 'cannot_tell', why: cameFirst !== null ? { is: 'came_first', because: cameFirst } : { is: sideEffect && ratio >= C.twice ? 'more_so_far' : 'no_better' }, slide: Math.min(s.fewer, s.more) }
-        if (onDays >= C.sameDays && ratio >= C.sameBand[0] && ratio <= C.sameBand[1] && byMeal >= C.sameBand[0] && atLeast(base.on, expected / 2) <= C.sameAt) return { ...base, way: 'same', slide: Math.min(s.fewer, s.more) }
-        return { ...base, way: 'cannot_tell', slide: expected >= C.expectAtLeast ? Math.min(s.fewer, s.more) : -1 }
-      }
-      // A set day's answer stays up for weeks. If the days since then say otherwise, it may not stand: "less" while
-      // she is being sick again, or "no change" while it gets worse, would keep an owner from calling. "Less, but it began
-      // before" and the other half answers with a low count in them go the same way. This is looked at every evening,
-      // while she is on it and after the last dose.
-      const lately = (days: number): number => k.bouts(type).filter((b) => k.day(b.at) > k.today - days).length
-      const isLow = (set: Line & { expected: number }): boolean => set.way === 'fewer' || (set.expected >= C.expectAtLeast && set.ratio <= C.lessAt)
-      const plainly = (set: Line): boolean => set.way === 'same' || (set.way === 'cannot_tell' && !set.why)
-      // Twice her usual or more in the last fortnight: "no change" and "we can't tell" would both be too kind.
-      const moreLately = (set: Line & { rate: number }): Line => {
-        const since = lately(C.runUpDays)
-        const usual = set.rate * C.runUpDays
-        return plainly(set) && since >= C.spellBouts && since >= C.twice * usual ? { ...set, way: 'cannot_tell', why: { is: 'more_lately', was: set.way === 'same' ? 'same' : 'unsure', since, days: C.runUpDays, usual } } : set
-      }
-      // WHILE SHE IS ON IT. "Less" comes down as soon as the last days look like her days off the medicine. "It is picking
-      // up, tell your vet now" also needs them to be rare for her days ON it so far: at two a month, three in a fortnight
-      // is often luck. Between the two the card says that some is back. It never says how many more to wait for.
-      const turned = (set: Line & { rate: number; expected: number }, tonight: Line): Line => {
-        const less = isLow(set)
-        // "We can't tell" is no answer, so there is nothing to take back, and reading her last fortnight again every
-        // evening for "tell your vet now" would only be one more chance for luck each night. A rise is still said.
-        if (!(less || set.way === 'same')) return moreLately(set)
-        // "No change" can also be a good month and a bad one added together.
-        const month = latest.from + C.lookDays[0]
-        const early = k.bouts(type).filter((b) => k.day(b.at) >= latest.from && k.day(b.at) < month).length
-        // Counted over the last fortnight, and since the set day when that is longer ago: a slow return shows in the
-        // second and a fast one in the first. Only days on this course count. What came back in the gap before it is
-        // why it was given again, not a sign it has stopped working.
-        let some: Line | null = null
-        for (const day of [k.today - C.runUpDays, ...(less ? [look.day] : [])]) {
-          const from = Math.max(latest.from, less ? look.day + 1 : 0, day + 1)
-          const since = k.bouts(type).filter((b) => k.day(b.at) >= from).length
-          const pace = set.rate * (k.today - from + 1)
-          const wasLess = less || (from >= month && early <= C.lessAt * set.rate * C.lookDays[0])
-          // A bad patch that ended a fortnight ago is not "picking up".
-          if (lately(C.runUpDays) > 0 && since >= C.spellBouts && (less ? since > C.lessAt * pace : wasLess ? since > pace : atLeast(since, pace) <= C.rare)) {
-            const days = k.today - from + 1
-            const onIt = ((set.on + 1) / Math.max(1, set.onDays)) * days
-            if (less && atLeast(since, onIt) > C.rare) {
-              some ??= { ...tonight, way: 'cannot_tell', why: { is: 'some_back', since, days, usual: pace } }
-              continue
-            }
-            return { ...tonight, way: 'cannot_tell', why: { is: 'picking_up', was: wasLess ? 'fewer' : 'same', since, days } }
-          }
-        }
-        return some ?? moreLately(set)
-      }
-      // AFTER THE LAST DOSE. The best evidence there is about a medicine is what happens without it, and it is the moment
-      // an owner most needs to hear that a sign is back. Read since the last dose, over the last fortnight and over the last
-      // week, so a fast return and a slow one both show. "Less" gives way as soon as any of the three is past the "less"
-      // band. An answer that never said "less" gives way when there is far more now than on it, or than her usual.
-      const after = (set: Line & { rate: number; expected: number; thin: boolean }): Line => {
-        const less = isLow(set)
-        if (!(less || plainly(set))) return set
-        const whole = k.today - lastDay
-        for (const days of [whole, C.runUpDays, 7]) {
-          const since = lately(days)
-          const usual = set.rate * days
-          if (days > whole || since < C.spellBouts || lately(C.runUpDays) === 0) continue
-          const than = set.way === 'same' ? usual : ((set.on + 1) / Math.max(1, set.onDays)) * days
-          if (less ? since <= C.lessAt * usual : since <= C.lessAt * usual || atLeast(since, than) > C.rare) continue
-          const before = comesBack(k, type, runs.slice(0, -1))
-          // One that ended with it could be the one that was holding it down. One she is still on is not: it is back all the same.
-          const gone = others.filter((o) => o.runs.length > 0 && !o.runs[o.runs.length - 1].open)
-          const alike = changedWith(k, [...covered].filter((d) => d >= first && d <= k.today), runs, gone).filter((x) => gone.some((o) => o.name === x))
-          return { ...set, way: 'cannot_tell', why: { is: 'back', was: less ? 'fewer' : set.way === 'same' ? 'same' : 'unsure', since, days, usual, every: before.runs > 0 && before.after === before.runs ? before.runs + 1 : 0, with: alike, thin: less && set.thin } }
-        }
-        return moreLately(set)
-      }
-      // A new sign on a drug is said as soon as it shows. Everything else waits for a set day.
-      const tonight = read(k.today)
-      const set = look.day >= 0 ? read(look.day) : null
-      // Far more than her usual since the first dose, for ANY sign, whatever the medicine is for. Her usual is the
-      // highest of three: her days off it (with one bout added, so that a sign she hardly ever had still has a
-      // pace), the fortnight before the first dose, and the last three days when it was already there in them. The bar
-      // is any clue's own (`showAt`), times the signs looked at when it is not the one the medicine is for. When the
-      // sign was there before the first dose the medicine may have been given for it, in a bad patch that carried on by
-      // itself, so then the bar is a firm clue's. Until it is passed the card says it has not eased, with the counts.
-      const since = (days: number): number => k.bouts(type).filter((b) => b.at < latest.at && b.at >= latest.at - days * DAY).length
-      const pace = (tonight.off + 1) / Math.max(1, tonight.offDays)
-      const soFar = k.bouts(type).filter((b) => b.at >= latest.at && k.day(b.at) <= latest.from + dayOn - 1).length
-      const before = whyFirst(k, type, [latest], label, named)(tonight.rate, k.today) ?? cameFirstIn(tonight.rate, k.today)
-      const usual = Math.max(pace, since(C.runUpDays) / C.runUpDays, before !== null ? since(C.justBeforeDays) / C.justBeforeDays : 0) * tonight.keener * dayOn
-      if (tonight.offDays >= C.runUpDays && soFar >= C.spellBouts && jumped(soFar, usual) >= (before !== null ? C.firmAt : C.showAt) * (type === forSign ? 1 : types.length) && (!jump || soFar / usual > jump.soFar / jump.usual)) jump = { sign: type, soFar, usual }
-      // Past her usual pace already, by less than that: not eased, whatever the reason, and not a thing to wait on.
-      const plain = tonight.rate * dayOn
-      if (latest.open && tonight.offDays >= C.runUpDays && judged(type) && soFar >= C.spellBouts && soFar > C.sameBand[1] * plain && (!still || soFar - plain > still.soFar - still.usual)) still = { sign: type, soFar, usual: plain, before }
-      if (tonight.way === 'more' && tonight.sideEffect) lines.push(tonight)
-      else if (set && set.slide >= 0) lines.push(!judged(type) ? set : latest.open ? turned(set, tonight) : after(set))
-      else if (tonight.rate > 0 && tonight.off >= 3 && tonight.offDays >= C.runUpDays && latest.open && judged(type)) {
-        // Days on it before "none at all" (3 expected) or "half as many" (about 12 expected) would stand out.
-        const none = Math.ceil(C.expectAtLeast / tonight.rate)
-        if (!wait || none < wait.none) wait = { sign: type, none, half: Math.ceil(12 / tonight.rate), rate: tonight.rate }
-      }
-    }
+  for (const drug of medicinesIn(k).drugs.keys()) {
+    const m = medicineOn(k, drug)
+    if (!m) continue
+    const { label, forSign, every, runs, latest, lastDay, look, dayOn, judged, wait, still, jump } = m
+    const lines = stillBack(k, drug, m)
     const fair = fairTest(k, drug, runs)
     const key = `is_it_working:${drug}`
     // `mixed`: the two lines printed were counted up to different days, so the older one carries its own date.
@@ -1155,7 +1224,8 @@ export function isItWorking(k: Known): Clue[] {
     // reads while she is having far more than her usual of anything. Only a card that already says to tell the vet now
     // comes before it.
     // A course that did this and has ended still says so. What has come back since the last dose is newer, and leads.
-    if (jump && !lines.some((l) => l.way === 'more' || l.why?.is === 'back' || (l.why?.is === 'picking_up' && l.sign === jump?.sign))) {
+    // What an earlier evening said is older than a sign that has jumped on the course she is on now.
+    if (jump && !lines.some((l) => l.way === 'more' || (l.why?.is === 'back' && !(l.why.held && latest.open)) || (l.why?.is === 'picking_up' && !l.why.held && l.sign === jump.sign))) {
       const w = signWord(jump.sign)
       const good = lines.find(isLess)
       const since = sinceLast(jump.sign)
@@ -1177,6 +1247,7 @@ export function isItWorking(k: Known): Clue[] {
       const w = signWord(lead.sign)
       const cameBack = back.after > 0 && lead.way === 'fewer' ? ` It came back ${back.runs > 1 ? `after ${back.after} of ${back.runs} courses` : runs.length > 1 ? 'after the course before' : 'after the last dose'}.` : ''
       const afterwards = `Less is not fixed: a medicine can quiet ${w.is} and leave the cause. Keep logging every meal, and something on quiet days too, for three weeks after the last dose. If it comes back, your vet needs to know.`
+      const slower = ' A slower week can be a gap in a bad patch, so this stays up until two weeks go by without any.'
       const why = (y: Why | undefined): { title: string; maybe: string; settle: string } => {
         switch (y?.is) {
           case 'came_first': return { title: `More ${w.is} around ${label}`, maybe: y.because, settle: `${lead.sign === forSign || forSign === null ? `Ask your vet if ${label} is doing what it should.` : `Tell your vet about the ${w.is}, and when ${label} started.`} ${hold} If it gets worse, call now.` }
@@ -1190,15 +1261,15 @@ export function isItWorking(k: Known): Clue[] {
             : { title: `${cap(label)}: less ${w.is} at first, but some is back`, maybe: 'It could be one bad patch.', settle: `Tell your vet some of it is back. ${hold} If it gets worse, call now.` }
           case 'more_lately': return { title: y.was === 'same' ? `No less ${w.is} on ${label}, and more lately` : `More ${w.is} lately on ${label}`, maybe: `It may be a bad patch, or ${label} may not be holding it.`, settle: `Tell your vet it has gone up lately. ${hold} If it gets worse, call now.` }
           case 'back': return {
-            title: y.was === 'same' ? `More ${w.is} since ${label} ended` : `${cap(w.is)} is back since ${label} ended`,
-            maybe: y.every > 0 ? `It came back after ${y.every === 2 ? 'both courses' : `each of the ${y.every} courses`}, so ${label} may have been holding it down.${y.with.length > 0 ? ` ${cap(listOf(y.with.slice(0, 2)))} ended too, so it may not have been ${label}.` : ''}`
+            title: y.was === 'same' ? `More ${w.is} ${y.held ? 'after' : 'since'} ${label} ended` : `${cap(w.is)} ${y.held ? 'came back after' : 'is back since'} ${label} ended`,
+            maybe: `${y.every > 0 ? `It came back after ${y.every === 2 ? 'both courses' : `each of the ${y.every} courses`}, so ${label} may have been holding it down.${y.with.length > 0 ? ` ${cap(listOf(y.with.slice(0, 2)))} ended too, so it may not have been ${label}.` : ''}`
               : y.was === 'same' ? `There was no less of it on ${label}, so this may be a new bad patch.`
               : y.with.length > 0 ? `${cap(listOf([label, ...y.with.slice(0, 2)]))} were given over the same days and have ${y.with.length === 1 ? 'both' : 'all'} ended. ${y.with.length === 1 ? 'Either' : 'Any of them'} may have been holding it down, or this may be a new bad patch.`
               : y.thin ? `You logged fewer meals while ${she} ${she === 'they' ? 'were' : 'was'} on ${label}, so some ${w.many} may have been missed then, and it may never have gone down. Or this may be a new bad patch.`
-              : `${label} may have been holding it down, or this may be a new bad patch.`,
-            settle: `Tell your vet about this now, and when ${label} ended. Ask before you give it again.`,
+              : `${label} may have been holding it down, or this may be a new bad patch.`}${y.held ? slower : ''}`,
+            settle: y.held && latest.open ? tell : `Tell your vet about this now, and when ${label} ended. Ask before you give it again.`,
           }
-          case 'picking_up': return { title: y.was === 'fewer' ? `It was less on ${label}, but the ${w.is} is picking up` : `More ${w.is} lately on ${label}`, maybe: `${cap(n(y.since, w.one, w.many))} in the last ${n(y.days, 'day')}. It could be a bug, or ${label} may not be holding it.`, settle: tell }
+          case 'picking_up': return { title: y.was === 'fewer' ? `It was less on ${label}, ${y.held ? `then the ${w.is} came back` : `but the ${w.is} is picking up`}` : `More ${w.is} ${y.held ? 'at times' : 'lately'} on ${label}`, maybe: `${cap(n(y.since, w.one, w.many))} in the last ${n(y.days, 'day')}. It could be a bug, or ${label} may not be holding it.${y.held ? slower : ''}`, settle: tell }
           case 'eased_first': return { title: `Less ${w.is}, but it began before ${label}`, maybe: `It had already dropped in the two weeks before the first dose, so ${label} may not be why.`, settle: afterwards }
           case 'stayed_low': return { title: `Less ${w.is}, on ${label} and after it`, maybe: `${label} may have cleared it, or a bad patch may have ended on its own.`, settle: `Keep logging, even quiet days. If the ${w.is} comes back, tell your vet when ${label} ended.` }
           default: return { title: `${cap(label)}: we can't tell yet`, maybe: 'A gap this size can be luck.', settle: 'Log every meal and every quiet day through the course, and for three weeks after it. Ask your vet before starting another one, so the next is a fair test.' }
@@ -1225,25 +1296,29 @@ export function isItWorking(k: Known): Clue[] {
       if (isLess(lead) && !hungry) words.title += newest(lead).upTo
       // What has happened lately is read before the long count, which may be weeks old.
       const y = lead.why
-      const fresh = y?.is === 'back' ? `${cap(n(y.since, w.one, w.many))} in the ${y.days === daysSince ? `${n(y.days, 'day')} since the last dose on ${lastOn}` : `last ${n(y.days, 'day')}. The last dose was on ${lastOn}`}. Without ${label} it was ${usually(y.usual)} in that time. `
+      const fresh = y?.is === 'back' && y.held && latest.open ? `${cap(n(y.since, w.one, w.many))} in the last ${n(y.days, 'day')}. ${label} was started again on ${onDay(latest.from)}. Without it, it was ${usually(y.usual)} in that time. `
+        : y?.is === 'back' ? `${cap(n(y.since, w.one, w.many))} in the ${y.days === daysSince ? `${n(y.days, 'day')} since the last dose on ${lastOn}` : `last ${n(y.days, 'day')}. The last dose was on ${lastOn}`}. Without ${label} it was ${usually(y.usual)} in that time. `
         : y?.is === 'some_back' || y?.is === 'more_lately' ? `${cap(n(y.since, w.one, w.many))} in the last ${n(y.days, 'day')}. Without ${label} it was ${usually(y.usual)} in that time. ` : newest(lead).says
       const beside = jump && jump.sign !== lead.sign && y?.is === 'back' ? ` There was also more ${signWord(jump.sign).is} than usual on it: ${jump.soFar} in ${n(dayOn, 'day')}.` : ''
       const crumbs = leftSome && isLess(lead) ? `${name} left food at ${eats.left} of the ${n(eats.rated, 'meal')} you rated in two weeks. If that goes on, call your vet, whatever the ${w.is} does.` : null
       const unsure = lead.way === 'cannot_tell' && !lead.why
       const fold = foldNote(k, lead.sign, runs[0].at - 90 * DAY)
-      const count = (many: number, end: string, short = false): string => `${fresh}${pairs(lines.slice(0, many), short)}${beside}${cameBack}${end}`
+      // The second sign's counts stop on a set day too, so what has come since is said for it as well. A card that says
+      // "3 sneezes since Aug 8" and nothing of the 8 coughs reads as if there were none.
+      const second = lines[1] ? newest(lines[1]).says : ''
+      const count = (many: number, end: string, short = false, also = true): string => `${fresh}${also ? second : ''}${pairs(lines.slice(0, many), short)}${beside}${cameBack}${end}`
       const said = forSign !== null || hungry || lead.why || (lead.way !== 'cannot_tell' && lead.way !== 'same')
       out.push({
         key, kind: 'is_it_working', strength: firm && !hungry ? 'firm' : 'early', trail: [], title: words.title,
         // What else went up on it is a warning, so it stays: the long count gives way to what has come lately and to that.
-        ...fit([...[...(beside ? [] : [2]), 1].flatMap((many) => [count(many, fold), count(many, ''), count(many, '', true)]), ...(beside ? [`${fresh.trim()}${beside}`] : [])]),
+        ...fit([...[...(beside ? [] : [2]), 1].flatMap((many) => [count(many, fold), count(many, ''), count(many, '', true)]), ...(second ? [count(1, fold, false, false), count(1, '', false, false), count(1, '', true, false)] : []), ...(beside ? [`${fresh.trim()}${beside}`] : [])]),
         maybe: crumbs ?? (lead.way === 'more' || lead.why || hungry ? words.maybe : fair[0] ?? words.maybe),
         settle: said ? words.settle
           : `Tell us what ${label} is for, and we will watch that sign first. ${lead.way !== 'same' ? 'Then log every meal and every quiet day through the course, and for three weeks after it.' : latest.open ? 'Keep giving it until you have asked your vet what should have changed by now.' : `Ask your vet what should have changed. ${hold}`}`,
         // "Log, and we'll see" is a reason to wait. Under a card that sends her to the vet, this clue has other words.
         ...(unsure ? { above: `Take this to your vet with the advice above, and ask what should have changed by now. ${hold}` } : {}),
         points: { sign: lead.sign, at: `drug:${drug}`, way: lead.way },
-        facts: { on: lead.on, onDays: lead.onDays, off: lead.off, offDays: lead.offDays, ratio: round(lead.ratio), slide: round(lead.slide), runs: runs.length, cameBack: back.after, why: y?.is ?? '', was: y?.is === 'back' ? y.was : '', since: sinceLast(lead.sign), worse: hungry || y?.is === 'picking_up' || y?.is === 'back' ? 1 : 0, hungry: hungry ? 1 : 0, lines: lines.map((l) => `${l.sign}:${l.way}`).join(' '), fair: fair.join(' ') },
+        facts: { on: lead.on, onDays: lead.onDays, off: lead.off, offDays: lead.offDays, ratio: round(lead.ratio), slide: round(lead.slide), runs: runs.length, cameBack: back.after, why: y?.is ?? '', was: y?.is === 'back' ? y.was : '', held: (y?.is === 'back' || y?.is === 'picking_up') && y.held ? 1 : 0, since: sinceLast(lead.sign), worse: hungry || y?.is === 'picking_up' || y?.is === 'back' ? 1 : 0, hungry: hungry ? 1 : 0, lines: lines.map((l) => `${l.sign}:${l.way}`).join(' '), fair: fair.join(' ') },
       })
     } else if ((wait || still) && latest.open && k.today - latest.from <= C.lookDays[0]) {
       // One shot is not a course: "it takes three weeks on it" would be about doses nobody is giving.
@@ -1665,6 +1740,7 @@ export function notEatenSince(k: Known): Clue | null {
     const empty = back.filter((ms) => !eaten.some((f) => f.at > sick.at - ms && f.at <= now - ms && f.typed <= now - ms)).length
     return back.length >= C.runUpDays && empty <= C.testAt * back.length ? { days: back.length, empty } : null
   }
+  if (k.today - k.day(last.at) >= C.eatingWarningDays) return null
   let asked = usual(k.now)
   for (let now = k.now - DAY; !asked && now > sick.at; now -= DAY) asked = usual(now)
   if (!asked) return null
@@ -1704,9 +1780,11 @@ export function cannotSeeEating(k: Known): Clue[] {
 function eatingGap(k: Known): Clue[] {
   // A day with no meal on it is not a day of eating well. Read by itself it takes a low day off the far end of the fortnight
   // and puts nothing in its place, the average goes up, and the question goes away on the one evening she has had nothing.
-  // So if it was right to ask on any evening since her last meal, it is still asked, for up to two weeks. A meal ends that.
+  // So if it was right to ask on any evening since her last meal, it is still asked. A meal ends that, and so do two weeks
+  // with none: by then it is the log that has stopped, and tonight's own answer says whether to ask about that.
   const fed = Math.max(-Infinity, ...k.feeds.filter(isMeal).map((f) => k.day(f.at)))
-  for (let t = k.today; t >= Math.max(fed, k.today - C.eatingWarningDays + 1); t -= 1) {
+  const back = k.today - fed < C.eatingWarningDays ? fed : k.today
+  for (let t = k.today; t >= back; t -= 1) {
     const asks = eatingGapOn(k, t, fed)
     if (asks.length > 0) return asks
   }

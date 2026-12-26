@@ -724,7 +724,8 @@ describe('small things that were not true', () => {
     const rated = three(90).map((f): ClueFeed => (f.at > at(83, 0) ? { ...f, rating: f.at > at(89, 0) ? 'some' : 'all' } : f))
     const eatingLine = (feeds: ClueFeed[]): string | undefined => { const k = knownAt(log({ signs: every('vomit', 5, 90, 9), feeds }), evening(90)); return vetList(k, readClues(k), true)?.lines.find((l) => l.startsWith('Eating:')) }
     expect(eatingLine(rated)).toMatch(/^Eating: \d+ meals rated in two weeks, \d only partly eaten\./)
-    expect(eatingLine([...rated, ...snack])).toBe(eatingLine(rated))
+    expect(eatingLine([...rated, ...snack])).toMatch(/ A treat was turned down on Apr \d+\.$/)
+    expect(eatingLine([...rated, ...snack])?.replace(/ A treat was turned down on Apr \d+\.$/, '')).toBe(eatingLine(rated))
     expect(eatingLine([...rated, ...snack.map(({ treat: _, ...f }) => f)])).not.toBe(eatingLine(rated))
     // Sick at noon, and a handful of kibble since: that is not a meal, so it still asks.
     const sick = log({ signs: [...every('vomit', 5, 80, 15), sign('vomit', at(89, 12))], feeds: [...three(90).filter((f) => f.at < at(89, 12)), { ...snack[0], id: 'last', at: at(89, 20), typed: at(89, 20) }] })
@@ -1027,5 +1028,44 @@ describe('a treat turned down', () => {
     const text = vetList(knownAt(rec, evening(100)), readClues(knownAt(rec, evening(100))), false)?.lines.join('\n') ?? ''
     expect(text).toMatch(/A treat was turned down on Apr 12\./)
     expect(text).not.toMatch(/turned down in two weeks|1 turned down/)
+  })
+})
+
+describe('"it is back, tell your vet now" is not taken back by a slower week', () => {
+  const card = (rec: ClueRecord, d: number): Clue | undefined => isWorking(rec, d)
+  const cough = (days: readonly number[]): ClueSign[] => days.map((d) => sign('cough', at(d, 10)))
+  const often = Array.from({ length: 28 }, (_, i) => 3 + i * 2.5).map(Math.floor)
+  const tablet = (last: number, more: readonly number[]): ClueRecord => log({ signs: cough([...often, 84, 97, ...more]), feeds: three(last + 60), doses: pills('Tablet', 75, last - 74), courses: [{ ...course('Tablet', 75, 'cough'), to: at(last, 8) }] })
+  test('back after the last dose, then slower: it stays up until two weeks have gone by without any', () => {
+    const rec = tablet(116, [118, 119, 120, 129, 137])
+    expect(card(rec, 121)?.title).toBe('Coughing is back since Tablet ended')
+    for (let d = 121; d <= 150; d += 1) {
+      const c = card(rec, d)
+      expect([d, /^(Less|Fewer)|can't tell yet/.test(c?.title ?? '')]).toEqual([d, false])
+      expect([d, /^Tell your vet about this now/.test(c?.settle ?? '')]).toEqual([d, true])
+      expect([d, /^\d+ coughs?/.test(c?.says ?? '')]).toEqual([d, true])
+    }
+    expect(card(rec, 140)?.title).toBe('Coughing came back after Tablet ended')
+    expect(card(rec, 140)?.maybe).toMatch(/slower.*until two weeks/i)
+    expect(card(rec, 153)?.settle ?? '').not.toMatch(/Tell your vet about this now/)
+  })
+  test('picking up while she is on it, and the tablets run out: still "tell your vet now"', () => {
+    const rec = tablet(116, [108, 109, 110, 111, 112, 113])
+    expect(card(rec, 113)?.title).toBe('It was less on Tablet, but the coughing is picking up')
+    for (let d = 113; d <= 126; d += 1) expect([d, /^Tell your vet about this now/.test(card(rec, d)?.settle ?? '')]).toEqual([d, true])
+  })
+  test('a new course is a new start: it is not held to what came back before it', () => {
+    const rec = log({ signs: cough([...often, 84, 97, 118, 119, 120, 129]), feeds: three(190), doses: [...pills('Tablet', 75, 42), ...pills('Tablet', 135, 40)], courses: [{ ...course('Tablet', 75, 'cough'), to: at(116, 8) }, { ...course('Tablet', 135, 'cough'), to: at(174, 8) }] })
+    for (let d = 150; d <= 170; d += 2) expect([d, card(rec, d)?.title]).not.toEqual([d, 'Coughing came back after Tablet ended'])
+  })
+})
+
+describe('the second sign on a medicine card', () => {
+  test('what has come since the counts stopped is said for both signs, not only the first', () => {
+    // Sneezing drops on the tablet and stays low. The cough does too, and then comes back after the day we looked.
+    const signs = [...Array.from({ length: 24 }, (_, i) => sign('sneeze', at(4 + i * 3, 9))), ...Array.from({ length: 24 }, (_, i) => sign('cough', at(5 + i * 3, 15))), sign('sneeze', at(92, 9)), sign('cough', at(95, 15)), ...[111, 115].map((d) => sign('sneeze', at(d, 9))), ...[110, 113, 116].map((d) => sign('cough', at(d, 15)))]
+    const rec = log({ signs, feeds: three(125), doses: pills('Tablet', 80, 40), courses: [course('Tablet', 80)] })
+    expect(isWorking(rec, 114)?.says).toMatch(/^1 sneeze since Apr 23\. 2 coughs since Apr 23\. /)
+    expect(isWorking(rec, 117)?.says).toMatch(/^3 coughs in the last 10 days\. Without Tablet it was about 3 in that time\. 2 sneezes since Apr 23\. /)
   })
 })
