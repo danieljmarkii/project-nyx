@@ -4,13 +4,15 @@
 **One thing:** P4 L1 — Leading vs lagging indicators: a count of what the machine did is not a count of what reached the owner · check: pending
 **One thing (re-ask):** P6 L1 — Deciding to decide (from 2026-12-23, asked again on today's calls: medicine reminders have waited for a ruling since October 13; what has that wait cost that a "no" would not have?) · check: pending
 
-**Outcome:** shipped via #1851 for [CUL-3363](https://linear.app/projectnyx/issue/CUL-3363). The second `/landscape` run, and the first one the workflow made end to end. Five cards, three calls, and an audit that found four new faults in our own app and more cases of two we knew. None of the nine faults December 23 found has been fixed yet. No app code changed.
+**Outcome:** shipped via #1851 for [CUL-3363](https://linear.app/projectnyx/issue/CUL-3363). The second `/landscape` run, and the first one the workflow made end to end. Five cards, three calls, and an audit that found four new faults in our own app and more cases of two we knew. None of the nine faults December 23 found has been fixed yet. No app code changed, and nothing is ruled: the PM chose to merge first and pick what to build after.
 
 ## What the PM asked
 
 `/landscape`, with nothing typed after it. So the run picked its own aim: the twenty closest rivals, and three owner problems from `docs/owner-voice.md`.
 
 On December 25, after the message with the calls: two shells of projects in Linear to come back to later, for medication reminders and for sharing with family or a sitter, with the competitive research on each and a link both ways to [CUL-3363](https://linear.app/projectnyx/issue/CUL-3363). The three calls were not ruled in that message.
+
+On December 26 (UTC), in reply to the same list: wrap and merge, then pick what to build in a follow up. So the three calls, thirteen ideas and four small rulings are all still open. Every card reads `open` in `scripts/competitive/ledger.json`, and the whole list, with a pick on each line, is on [CUL-3356](https://linear.app/projectnyx/issue/CUL-3356).
 
 ## What we found
 
@@ -82,3 +84,4 @@ The page was read at desktop and phone width with every fold open and closed. No
 - The usage counts come from one active household. Zero means untested, not unwanted.
 - The table stakes count what a listing says. A listing that says nothing counts as no.
 - Do not print `docs/culprit-competitive-landscape-2026-12-23.md` from its data again. That would drop its corrections.
+- The run's one stop asked for about twenty rulings at once, and none came back in it. The next run should ask for fewer.
