@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-26
 
-**Outcome:** v2 merged as #1850. Two fixes shipped via #1858 ([CUL-3381](https://linear.app/projectnyx/issue/CUL-3381)). The first sitting of 240 issues ran and moved nothing; its list waits for the PM.
+**Outcome:** v2 merged as #1850. Two fixes shipped via #1858 ([CUL-3381](https://linear.app/projectnyx/issue/CUL-3381)). The first sitting read 240 issues, and on the PM's `go` 86 of them moved.
 
 ## What the PM asked for
 
@@ -35,4 +35,10 @@ How sure are we that this is worth doing, and will Claude take the steps itself.
 
 ## Next
 
-The PM's answer on the list, and the PM's `merge` on this PR: it edits the merge gate's own files, so it is a held self merge. The Sunday run is scheduled (18:41 Chicago) and stops itself, changing nothing, if these fixes or the repository are missing. The recommendation changed: skip the other four sittings, let the weekly run work through the rest, and put the effort into 1.2.0.
+The PM typed `Go on the list and merge` the same day.
+
+- **86 issues moved**, each read back from Linear: 14 closed, 46 to *Not now*, 23 to the fix pack, 3 to *Before we ship*. Open issues went from 1,430 to 1,369. The undo files are on the grooming log.
+- The list said 89. Three had been archived in September, and the pull still counted them as open. That is filed as a small fix.
+- The Sunday run is scheduled (18:41 Chicago). It stops itself, changing nothing, if the repository is missing from the task.
+
+The recommendation changed: skip the other four sittings, let the weekly run work through the rest, and put the effort into App Store 1.2.0. Fourteen finished or dead projects still wait for their leftovers to be sorted.
