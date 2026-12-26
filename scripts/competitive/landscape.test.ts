@@ -69,6 +69,8 @@ describe('the landscape run', () => {
     const own = calls.filter((c) => c.prompt.includes('Run every fault it lists in our own app again'));
     expect(own.map((c) => c.label)).toEqual(['gather:self']);
     expect(own[0].prompt).toContain('start "what" with "Still there:"');
+    // Load 1 keeps it out of the skeptic's 25: one has been over it already.
+    expect(own[0].prompt).toContain('set load to 1');
   });
 
   it('stops without the folder the script measured', async () => {

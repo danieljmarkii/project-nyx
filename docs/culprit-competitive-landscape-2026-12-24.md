@@ -348,11 +348,11 @@ Of 172 listings compared with 2026-12-23: 4 shipped a new version, 1 rewrote the
 
 A skeptic attacked 26 claims: 8 held, 16 had to be narrowed and 2 broke. What broke is not on this page. What was narrowed appears here in its corrected words.
 
-- **Four things the last run had wrong.** It counted 1,138 AI sentences on Home, which were rebuilds of the page. It counted 138 vomit photos read, and 16 of those entries had no photo. It marked our medicine log and working offline as things we have, and we have half of each.
+- **What the last run had wrong.** It counted 1,138 AI sentences on Home, which were rebuilds of the page. It counted 138 vomit photos read, and 16 of those entries had no photo. It marked our medicine log and working offline as things we have, and we have half of each. Those are four of eight, and all eight are at the foot of its brief.
 - **Two ideas were tested and dropped.** A weekly question about eating, and a second photo for an unclear vomit. Both failed on our own log, so neither is a card.
 - **What the totals count.** 179 is the listings on our watchlist, and 394 and 403 are every listing this run had read when that search ran. 2,034 is every review we have coded. 612 leaves out seven clinic and AI vet apps, and 354 also leaves out DogLog and DogNote.
 - **One day passed.** This run compares with December 23. Little moved because little time did, and nothing in our own app has changed since.
-- **The skeptic read a sample.** It attacks the claims a decision would lean on. Lines it did not attack rest on one reader. "We found none" means we searched, not that none exists.
+- **The skeptic read a sample.** It attacks the claims a decision would lean on. Lines it did not attack rest on one reader. It read 25 claims. The 26th in the table, about our widest gap, got past it, and a fact check found it on December 25. "We found none" means we searched, not that none exists.
 - **Our own app was run, not used.** On the real code, with made up pets. Nothing was tried on a phone, and the sign out was not tried on two.
 - **Our own counts are one household.** They show what happens in a home that logs every day. They cannot show how many homes are like it.
 - **No one used a rival.** Everything about rivals is from listings, reviews and release notes. Listings overstate.
