@@ -416,6 +416,42 @@ describe('the traps', () => {
     }
     expect(looked).toBeGreaterThan(3)
   })
+  test('no food test while her weight is falling, or while she is leaving food. The clue still shows, and asks about that first', () => {
+    const p = pet('dry-food-careful')
+    const w = (d: number, kg: number): ClueRecord['weights'][number] => ({ at: dayEnd(d), typed: dayEnd(d), kg })
+    const read = (change: Partial<ClueRecord>, seed: number): Clue | undefined => readClues(knownAt({ ...makePet(p, seed), ...change }, dayEnd(140)), new Set(['right_after'])).find((c) => c.kind === 'right_after')
+    let offered = 0
+    for (const seed of few) {
+      const before = read({ weights: [] }, seed)
+      if (!before?.test) continue
+      offered += 1
+      expect(before.test).toMatch(/weighing (her|him|them) as you go/)
+      expect(before.test.length + 'Royal Farms rabbit '.length).toBeLessThanOrEqual(320) // the live screen's limit, with a long name
+      // Down by the live warning's own line, on the last weight.
+      const down = read({ weights: [w(20, 4.4), w(130, 4.0)] }, seed)
+      expect(down?.title).toBe(before.title)
+      expect(down?.test).toBeUndefined()
+      expect(down?.settle).toBe(before.settle)
+      expect(down?.notNow).toMatch(/weight is down, so now is not the time to take a food away\. Ask your vet about the weight/)
+      // The same loss, last weighed two months ago: weigh first.
+      expect(read({ weights: [w(20, 4.4), w(80, 4.0)] }, seed)?.notNow).toMatch(/Weigh (her|him|them) first/)
+      // Lost, and then held there on a weight from this month: the test is back.
+      expect(read({ weights: [w(20, 4.4), w(80, 4.0), w(130, 4.0)] }, seed)?.test).toBeDefined()
+      // A steady weight, or one typed in the wrong unit, holds nothing back.
+      expect(read({ weights: [w(20, 4.4), w(130, 4.3)] }, seed)?.test).toBeDefined()
+      expect(read({ weights: [w(20, 9.7), w(130, 4.4)] }, seed)?.test).toBeDefined()
+      // One meal turned down in two weeks, or most of them only picked at.
+      const meals = makePet(p, seed).feeds
+      const eaten = (r: (i: number) => 'all' | 'picked' | 'refused'): ClueRecord['feeds'] => { let i = 0; return meals.map((f) => (f.at > dayEnd(126) && f.form !== 'treat' ? { ...f, rating: r(i++) } : f)) }
+      for (const feeds of [eaten((i) => (i === 5 ? 'refused' : 'all')), eaten((i) => (i % 3 ? 'picked' : 'all'))]) {
+        const leaving = read({ weights: [], feeds }, seed)
+        expect(leaving?.test).toBeUndefined()
+        expect(leaving?.notNow).toMatch(/has been leaving food/)
+      }
+      expect(read({ weights: [], feeds: eaten((i) => (i % 8 ? 'all' : 'picked')) }, seed)?.test).toBeDefined()
+    }
+    expect(offered).toBeGreaterThan(3)
+  })
   test('only what had been typed in by that evening is read', () => {
     const rec = makePet({ ...pet('sick-cat-ordinary-owner'), owner: { ...CAREFUL, live: 0.2 } }, 1)
     const T = dayEnd(100) - 6 * HOUR // mid afternoon: the meals she will type in tonight have happened and are not there yet
@@ -440,7 +476,7 @@ describe('the words', () => {
     for (const p of PETS) for (const c of everSeen(p.id, [11], 6).flat()) texts.set(`${c.kind}|${c.points.way}|${c.strength}|${c.says}`, c)
     for (const id of ['steroid-works', 'antibiotic-loose-stool']) for (const c of everSeen(id, [1, 2, 3, 4, 5, 6], 6).flat()) texts.set(`${c.points.way}|${c.says}`, c)
   })
-  const lines = (c: Clue): string[] => [c.title, c.says, c.settle, ...(c.maybe ? [c.maybe] : []), ...(c.test ? [c.test] : [])]
+  const lines = (c: Clue): string[] => [c.title, c.says, c.settle, ...(c.maybe ? [c.maybe] : []), ...(c.test ? [c.test] : []), ...(c.notNow ? [c.notNow] : [])]
 
   test('there are clues of every kind to read', () => {
     expect(new Set([...texts.values()].map((c) => c.kind))).toEqual(new Set(['right_after', 'day_before', 'is_it_working', 'what_was_new', 'new_kind', 'cannot_see_eating', 'no_weight']))
@@ -525,6 +561,34 @@ describe('what to tell the vet', () => {
     expect(line({ weights: [w(20, 4.5), w(80, 9.9), w(140, 4.4)] }, 150, 'Weight')).toMatch(/4\.4 kg on .*\. Before that, 4\.5 kg/)
     expect(line({ weights: [w(80, 9.9), w(140, 4.5)] }, 150, 'Weight')).toMatch(/Check that both are in the same unit/)
     expect(line({ pet: { ...rec.pet, units: 'lb' }, weights: [w(140, 4.5)] }, 150, 'Weight')).toMatch(/9\.9 lb/)
+  })
+  test('says what is new in the bowl, every one of them, and never something she has had all along', () => {
+    // Counted here from the raw meals, not with the engine's own helper: new is not fed in the three weeks before.
+    let said = 0
+    const wrong: string[] = []
+    for (const p of PETS) for (const [seed, d] of [[11, 60], [12, 130], [13, 150]]) for (const call of [true, false]) {
+      const k = knownAt({ ...makePet(p, seed), booked: [{ at: dayEnd(d + 3), typed: dayEnd(d - 1) }] }, dayEnd(d))
+      const text = vetList(k, [], call)?.lines.find((l) => l.startsWith('New to eat'))
+      const began = k.feeds.length ? k.day(k.feeds[0].at) : 0
+      const days = new Map<string, number[]>()
+      for (const f of k.feeds) if (f.food !== 'unnamed') days.set(f.label, [...(days.get(f.label) ?? []), k.day(f.at)])
+      const fresh = [...days].filter(([, on]) => on.some((x, i) => x > k.today - 28 && x - began >= 21 && (i === 0 || x - on[i - 1] >= 21))).map(([label]) => label)
+      if (text) said += 1
+      if (Boolean(text) !== fresh.length > 0) wrong.push(`${p.id} ${d}: ${text ?? 'nothing'} v ${fresh.join()}`)
+      for (const [label] of days) if (text && fresh.length <= 3 && text.includes(`${label} `) !== fresh.includes(label)) wrong.push(`${p.id} ${d}: ${label} in "${text}"`)
+    }
+    expect(wrong).toEqual([])
+    expect(said).toBeGreaterThan(20)
+  })
+  test('a food that came back is said to be back, with its day, on a call night too', () => {
+    const feeds = Array.from({ length: 150 }, (_, i) => ({ id: `f${i}`, ...at(i), food: 'duck', label: 'duck wet food', form: 'wet' as const, proteins: ['duck'], rating: null }))
+    const hen = [10, 141].map((d) => ({ id: `h${d}`, ...at(d), food: 'hen', label: 'chicken wet food', form: 'wet' as const, proteins: ['chicken'], rating: null }))
+    const k = knownAt({ ...rec, feeds: [...feeds, ...hen].sort((a, b) => a.at - b.at) }, dayEnd(150))
+    for (const call of [true, false]) expect(vetList(k, [], call)?.lines).toContain('New to eat in the last four weeks: chicken wet food back on May 27.')
+    // The same food saved twice in the owner's library is one food, and is not new when its twin was eaten all along.
+    const twin = [130, 144].map((d) => ({ id: `t${d}`, ...at(d), food: `duck-${d}`, label: 'duck wet food', form: 'wet' as const, proteins: ['duck'], rating: null }))
+    const two = knownAt({ ...rec, feeds: [...feeds, ...twin].sort((a, b) => a.at - b.at) }, dayEnd(150))
+    expect(vetList(two, [], true)?.lines.join(' ')).not.toMatch(/New to eat/)
   })
   test('a later photo of something else does not hide the one of blood', () => {
     expect(line({ photoFlags: [{ ...at(130), sign: 'vomit', flag: 'blood' }, { ...at(145), sign: 'vomit', flag: 'foreign' }] }, 150, 'Photo')).toMatch(/^Photo from May 16 may show blood, fresh or old\. Photo from May 31 may show something that is not food\./)

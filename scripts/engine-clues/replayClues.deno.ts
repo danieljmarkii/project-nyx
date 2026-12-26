@@ -41,7 +41,7 @@ if (import.meta.main) {
       const id = `${c.title}|${c.points.way}|${c.strength}`
       if (seen.has(id)) continue
       seen.add(id)
-      console.log(`\n${e.day}  [${c.label}]${i < shelf.clues.length ? '' : ' (behind "more clues")'}  ${c.title}\n   ${c.says}\n   Could also be: ${c.maybe ?? '-'}\n   Settles it: ${c.settle}${c.test ? `\n   Test: ${c.test}` : ''}\n   ${c.score ?? ''} ${JSON.stringify(c.facts)}`)
+      console.log(`\n${e.day}  [${c.label}]${i < shelf.clues.length ? '' : ' (behind "more clues")'}  ${c.title}\n   ${c.says}\n   Could also be: ${c.maybe ?? '-'}\n   Settles it: ${c.settle}${c.test ? `\n   Test: ${c.test}` : ''}${c.notNow ? `\n   No food test now: ${c.notNow}` : ''}\n   ${c.score ?? ''} ${JSON.stringify(c.facts)}`)
     }
     for (const d of shelf.dropped) console.log(`\n${e.day}  DROPPED ${d}`)
     if (vet && vet.lines.join('|') !== lastVet && Deno.args.includes('--vet')) console.log(`\n${e.day}  ${vet.title}\n   - ${vet.lines.join('\n   - ')}`)

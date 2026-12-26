@@ -12,8 +12,9 @@
 // THE NUMBERS. Each constant says where it comes from. None was chosen by looking at a real pet.
 
 import { atLeast, atLeastOf, hitsTo, jumped, missesTo, newStake, play, slideShare, worth, type Stake } from './clueMath.ts'
-import { DAY, HOUR, hourOf, LOOKBACK_DAYS, MIN, type ClueDose, type ClueSign, type Form, type Known, type Sitting } from './clueRecord.ts'
+import { DAY, HOUR, hourOf, LOOKBACK_DAYS, MIN, type ClueDose, type ClueSign, type ClueWeight, type Form, type Known, type Sitting } from './clueRecord.ts'
 import { DEFAULT_MEAL_TIMING_CONFIG } from '../../lib/mealTiming.ts'
+import { WEIGHT_RULES } from '../../lib/weightStory.ts'
 
 export type ClueKind = 'right_after' | 'day_before' | 'is_it_working' | 'what_was_new' | 'new_kind' | 'cannot_see_eating' | 'no_weight'
 
@@ -29,6 +30,8 @@ export interface Clue {
   settle: string
   /** A way to find out for sure, worded as a question for the vet. Only when the clue names a food. */
   test?: string
+  /** Why there is no food test on offer tonight, when there would have been one: her weight, or food she is leaving. */
+  notNow?: string
   /** 'early': not confirmed. 'firm': it kept coming true. */
   strength: 'early' | 'firm'
   /** Each time the clue was tested, in order: did it fit? The tier counts the ones since it was first shown. */
@@ -209,6 +212,7 @@ function runFirst(k: Known, c: Clue): Clue {
     maybe: 'A run like this can have its own cause, and not the one in this clue.',
     settle: `We counted ${n(count, signWord(type).one, signWord(type).many)} in three days. That matters more than this clue. If ${she} can't keep water down, ${she === 'they' ? 'seem' : 'seems'} weak, or ${she === 'they' ? 'stop' : 'stops'} eating, call your vet now.${pill ? ` Mention ${pill}, and ask before you stop or change it.` : ''}`,
     test: undefined,
+    notNow: undefined,
     facts: { ...c.facts, run: count },
   }
 }
@@ -395,7 +399,9 @@ export function rightAfter(k: Known, held: ReadonlySet<string> = new Set()): Clu
   const weeksOn = eaten.length ? Math.max(1, (k.now - eaten[0].start) / (7 * DAY)) : 0
   const weeks = weeksOn > 0 && mineNow.length >= 3 ? Math.max(C.testWeeks[0], Math.ceil(C.testExpects / (mineNow.length / weeksOn))) : Infinity
   const likely = settled || atLeastOf(count, on, share) <= C.testAt
-  const test = weeks <= C.testWeeks[1] && !withPill && likely ? `To find out, ask your vet about ${weeks} weeks without ${bet.name}, and what to feed instead. Change nothing else. If it is not the food, about ${C.testExpects} more would come. None points at the food. One is no answer. More points elsewhere. If they stop, ask about trying it again to be sure. If ${she} ${she === 'they' ? 'eat' : 'eats'} less, call your vet that day.` : undefined
+  const hold = holdFood(k)
+  const fair = weeks <= C.testWeeks[1] && !withPill && likely
+  const test = fair && !hold ? `Ask your vet about ${weeks} weeks without ${bet.name}, what to feed instead, and weighing ${them_} as you go. Change nothing else. If it isn't the food, expect about ${C.testExpects} more. None points at the food, one is no answer, more points elsewhere. If they stop, ask about trying it again. If ${she} ${she === 'they' ? 'eat' : 'eats'} less, call that day.` : undefined
   // A brand's dry food that is nearly all the dry food she gets can't be told apart from dry food of any kind.
   const kin = exact ? (['dry', 'wet', 'treat'] as Form[]).find((f) => eaten.length > 0 && eaten.every((s) => s.forms.has(f))) : undefined
   const alike = kin ? k.sittings.filter((s) => s.forms.has(kin) && k.now - s.start <= C.longDays * DAY).length : 0
@@ -409,10 +415,47 @@ export function rightAfter(k: Known, held: ReadonlySet<string> = new Set()): Clu
       : `${share >= 0.3 ? `${cap(inTen(share))} of ${her} meals ${exact ? 'include it' : `are ${bet.name}`} anyway, so it could be eating fast and not the food.` : `It could be how fast ${name} eats it, or the hour it is given.`}${only}${alsoPill}`,
     settle: settled ? `It is ${bet.name} more than its share of ${her} meals, and it has kept coming true. Show this to your vet.` : check ? `${check} If you saw them all, ${n(more, 'more time')} like this would show it is the food.`
       : `Log each meal as you put it down, before anything happens. ${cap(n(more, 'more time'))} like this would show it is the food. ${after > 0 ? `${after} so far had the food logged afterwards, which can't show that. ` : ''}If they start to follow other food, we will say so.`,
-    ...(test ? { test } : {}),
+    ...(test ? { test } : fair && hold ? { notNow: hold } : {}),
     points: { sign: 'vomit', at: exact ? `food:${bet.key}` : `form:${bet.key}`, way: 'comes_first' },
     facts: { ...facts, count, on, hits: bet.hits, plays: bet.plays, share: round(share), contrast: round(contrast), loggedAfter: after, toFirm: more, hourTied: bet.hourTied, testWeeks: weeks === Infinity ? -1 : weeks },
   }]
+}
+
+/** The last year of weights. A lone reading that is out by the pounds and kilos step from the ones on both sides of
+ *  it is left out. */
+export function weightsKept(k: Known): ClueWeight[] {
+  const year = k.weights.filter((w) => k.now - w.at <= WEIGHT_RULES.windowDays * DAY)
+  return year.filter((w, i) => !(i > 0 && i < year.length - 1 && unitSlip(w.kg, year[i - 1].kg) && unitSlip(w.kg, year[i + 1].kg) && w.kg > year[i - 1].kg === w.kg > year[i + 1].kg))
+}
+
+/** Down from the highest of them by the live weight warning's first line (WEIGHT_RULES), or null. */
+export function weightDown(k: Known): { last: ClueWeight; top: ClueWeight; before: ClueWeight } | null {
+  const all = weightsKept(k)
+  const last = all[all.length - 1]
+  const before = all.filter((w) => last && k.day(w.at) < k.day(last.at))
+  if (!last || before.length === 0) return null
+  const top = before.reduce((a, b) => (b.kg >= a.kg ? b : a))
+  return (top.kg - last.kg) / top.kg >= WEIGHT_RULES.softLossFrac ? { last, top, before: before[before.length - 1] } : null
+}
+
+/** One weight is about 2.2 times the other: a number typed in under the wrong unit looks just like this. */
+export const unitSlip = (a: number, b: number): boolean => Math.abs(Math.max(a, b) / Math.min(a, b) / 2.20462 - 1) <= 0.1
+
+/**
+ * Taking a food away is for a pet who can spare it. A vet does not start step by step food tests in one who is
+ * losing weight or off her food, so the clue asks about that first. A loss stops holding it back once a weight from
+ * the last four weeks is no lower than the one before it, give or take what the shipped weight rules call noise.
+ */
+function holdFood(k: Known): string | null {
+  const { name } = k.rec.pet
+  const rated = k.feeds.filter((f) => f.form !== 'treat' && f.rating !== null && k.today - k.day(f.at) < C.eatingWarningDays)
+  const left = rated.filter((f) => f.rating === 'refused' || f.rating === 'picked' || f.rating === 'some').length
+  if (rated.some((f) => f.rating === 'refused') || (rated.length > 0 && left >= C.most * rated.length)) return `${name} has been leaving food, so now is not the time to take one away. Ask your vet about that first.`
+  const down = weightDown(k)
+  if (!down || unitSlip(down.last.kg, down.top.kg)) return null
+  const fresh = k.today - k.day(down.last.at) <= C.shareDays
+  if (fresh && down.last.kg >= down.before.kg - Math.min(WEIGHT_RULES.noiseFrac * down.before.kg, WEIGHT_RULES.noiseKg)) return null
+  return `${name}'s weight is down, so now is not the time to take a food away. ${fresh ? '' : `Weigh ${them(k)} first. `}Ask your vet about the weight, then about a food test.`
 }
 
 /** Nothing to learn from a food that is always there or never there. */

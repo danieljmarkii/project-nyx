@@ -68,6 +68,21 @@ if (import.meta.main) {
         pct((r) => r.shown.some((s) => s.verdict === 'fair' && !/(too_soon|cannot_tell|unweighed|seen_or_found)$/.test(s.key))).padStart(6),
         pct((r) => r.tell !== null).padStart(5), med(mine.flatMap((r) => (r.tell === null ? [] : [Math.max(0, r.tell - p.since)]))).padStart(5), ' ', [...bad].map(([k, v]) => `${k} ${Math.round((100 * v) / mine.length)}%`).join(', '))
     }
+    // By idea. "Found" and "days": pets whose true answer is of that kind. "Shown" and what follows: every clue of that
+    // kind on any pet, once each. The mix of made up pets sets those shares, so they compare ideas and are not a promise.
+    const IDEAS: Record<string, string[]> = { 'comes right after': ['right_after'], 'the day before': ['day_before'], 'is it working': ['is_it_working'], 'what was new': ['what_was_new'], 'a new kind': ['new_kind'], 'cannot see eating': ['cannot_see_eating'], 'no weight': ['no_weight'], 'all of them': [] }
+    const by = new Map(PETS.map((p) => [p.id, p]))
+    const quiet = PETS.filter((p) => p.right.length === 0)
+    console.log(`\nby idea\n${'idea'.padEnd(20)}${'found in'.padStart(9)}${'pets'.padStart(6)}${'days'.padStart(6)}${'shown'.padStart(8)}${'right'.padStart(7)}${'open'.padStart(6)}${'wrong'.padStart(7)}   wrong ever, pets with nothing to find (${quiet.length} kinds)`)
+    for (const [idea, kinds] of Object.entries(IDEAS)) {
+      const of = (kind: string): boolean => kinds.length === 0 || kinds.includes(kind)
+      const able = runs.filter((r) => by.get(r.pet)?.right.some((x) => of(x.split('|')[0])))
+      const got = able.flatMap((r) => { const x = r.shown.filter((s) => of(s.kind) && s.verdict === 'right').map((s) => s.day); return x.length ? [Math.max(0, Math.min(...x) - (by.get(r.pet)?.since ?? 0))] : [] })
+      const all = runs.flatMap((r) => r.shown.filter((s) => of(s.kind)))
+      const pc = (a: number, b: number): string => (b ? `${Math.round((100 * a) / b)}%` : '-')
+      const still = runs.filter((r) => by.get(r.pet)?.right.length === 0)
+      console.log(idea.padEnd(20) + pc(got.length, able.length).padStart(9) + String(able.length).padStart(6) + med(got).padStart(6) + String(all.length).padStart(8) + pc(all.filter((s) => s.verdict === 'right').length, all.length).padStart(7) + pc(all.filter((s) => s.verdict === 'fair').length, all.length).padStart(6) + pc(all.filter((s) => s.verdict === 'wrong').length, all.length).padStart(7) + `   ${pc(still.filter((r) => r.shown.some((s) => of(s.kind) && s.verdict === 'wrong')).length, still.length)}`)
+    }
   } else {
     const seeds = Number(arg('--seeds', '40'))
     const from = Number(arg('--from', '1')) // the build was tuned on 1 to 60 and 5001 on; report from anywhere else
