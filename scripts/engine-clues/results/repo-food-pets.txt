@@ -1,0 +1,22 @@
+Both engines on the three pets in the repo's own set with a meal or a food behind the vomiting (testCorpusFoods.deno.ts)
+
+inj-postprandial: 40 runs, 16 vomits logged in half a year (the middle one)
+   23  today: timeofday_clustering, day 108
+    8  clue: Sick soon after eating, day 136
+    5  today: postprandial_timing, day 108
+    2  clue: Salmon wet, then vomiting, day 109
+    1  clue: A run of vomiting after something new, day 163
+
+inj-protein-reaction-rr3: 40 runs, 14 vomits logged in half a year (the middle one)
+    2  today: timeofday_clustering, day 73
+    2  clue: Beef wet, then vomiting, day 152
+    1  today: empty_stomach_timing, day 149
+    1  clue: Beef wet around bad days, day 113
+    1  clue: Lamb dry, then vomiting, day 123
+
+inj-protein-reaction-hidden: 40 runs, 17 vomits logged in half a year (the middle one)
+    5  today: timeofday_clustering, day 128
+    4  today: food_symptom_correlation chicken, day 113
+    2  today: food_symptom_correlation duck, day 172
+    1  clue: Chicken dry, then vomiting, day 170
+    1  clue: Tuna wet, then vomiting, day 156

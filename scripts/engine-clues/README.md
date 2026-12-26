@@ -24,6 +24,7 @@ Work for [CUL-3382](https://linear.app/projectnyx/issue/CUL-3382). Discovery onl
 | `clueFromDump.ts`, `dumpRows.ts` | One real pet's private dump, in both engines' shapes. No data is in either file. |
 | `clues.test.ts`, `clues.review.test.ts` | The rules, the traps, the wording screen, and every fault a reviewer found. Both run in `npm test`. |
 | `testClues`, `testToday`, `testBlind`, `testCorpus` | How often each engine is right, wrong and how soon: on my pets, on the blind ones, on the repo's own. |
+| `testCorpusFoods` | The three pets in the repo's own set with a meal or a food behind the vomiting. They are hard, and both engines miss most. |
 | `testShelf` | Both engines side by side, every evening, as an owner would have them. And the faults that could do harm. |
 | `testReview` | The nine faults that failed the second review, one line each: held or broke. |
 | `testEaten`, `testFairTest`, `halfAndDouble` | The narrower questions. See below. |
@@ -52,6 +53,7 @@ $D/testToday.deno.ts --sum t1.json t2.json t3.json t4.json
 # Both engines on the repo's own pets.
 $D/testCorpus.deno.ts --seeds 40 --from 20001 --step 7 --part 1/4 --out c1.json
 $D/testCorpus.deno.ts --sum c1.json c2.json c3.json c4.json
+$D/testCorpusFoods.deno.ts --part 1/4 --out f1.json     # ... then --sum. Three of them, every evening, by name.
 
 # The blind pets.
 $D/testBlind.deno.ts --seeds 40 --from 1 --part 1/4 --out b1.json      # ... then --sum

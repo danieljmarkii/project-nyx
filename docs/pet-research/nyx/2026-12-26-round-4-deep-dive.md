@@ -1,8 +1,8 @@
 # Nyx, round 4: what is likely going on, and what to do next
 
-**Date:** 2026-12-26. The record was read to the evening of December 25. Issue: [CUL-3382](https://linear.app/projectnyx/issue/CUL-3382).
+**Date:** 2026-12-26. The record was read to the evening of December 25, with one more look at 3:37 pm on December 26. Issue: [CUL-3382](https://linear.app/projectnyx/issue/CUL-3382).
 **For:** the PM, as Nyx's owner, then her vet.
-**Goes with:** [one page for the vet](./2026-12-26-round-4-vet-summary.md) · [what this round taught the engine](../../research/2026-12-engine-clues-from-nyx-round-4.md).
+**Goes with:** [one page for the vet](./2026-12-26-round-4-vet-summary.md) · [what this round taught the engine](../../research/2026-12-engine-clues-from-nyx-round-4.md) · [every source, with the line relied on](../../research/2026-12-nyx-round-4-sources.md).
 **How it was made:** a fresh audit of the record before any past round was opened. Five specialists who could not see each other. Predictions locked on November 11 and scored on the six weeks after. About 360 sources opened, with the lines that carry weight checked by a second reader. Every past claim rerun. Then a reviewer whose only job was to break this page. The first draft failed that review, so this is a rewrite.
 
 > **What this is.** One owner's app log for one cat, read by a model. Nobody here examined her. Nothing below is a diagnosis, and no specialist in this work is a real vet. Any change to her food or medicine is written as a question for her vet.
@@ -11,7 +11,7 @@
 
 ## 1. The short answer
 
-**First, today. Did she eat normally yesterday and this morning?** The log ends on December 25 with one meal, a vomit found about an hour later, then nothing. It may only be a gap in the logging: the app's last read of her says part of her record had not loaded, so some logs may still be sitting on your phone. If that one meal is all she ate, or she is leaving food today, call a clinic or an emergency line today. If your clinic is open on Saturday, call today anyway.
+**First, today. How much is she finishing?** On Christmas Day the log holds one meal, a vomit found about an hour later, then nothing more. I looked again at 3:37 pm on December 26. Food had gone down four times that day, the first of it 21 hours after that meal, and no new vomit is logged. None of the four says how much she ate, and a bowl put down isn't a bowl eaten. If she is leaving most of it, call a clinic or an emergency line today. If your clinic is open on Saturday, call today anyway, about her weight.
 
 **Then get her weighed.** She was 4.40 kg in June, 3.73 in September and 3.69 in November. That is 16% lighter, and nearly all of it went before mid September. No weight has been written down since November 14. On 8 of the last 20 days two meals or fewer were logged. Smaller meals could explain the loss. They cannot rule out illness, and a loss this big should not be left on a guess.
 
@@ -36,7 +36,7 @@ This does not show that wet food is safe for her. Before July 26 she was also si
 
 ## 2. What to do next, in order
 
-1. **Today, check that she is eating.** See the first line of this page.
+1. **Today, see how much she finishes.** See the first line of this page.
    - **Go in now, whatever day it is,** if she breathes with her mouth open, or fast or hard ([over 30 breaths a minute while asleep](https://vcahospitals.com/know-your-pet/home-breathing-rate-evaluation) is too many). If her gums look blue, grey or white. If she retches and nothing comes up, or keeps nothing down. If she brings up blood or anything like coffee grounds, or passes black stool. If she strains in the litter box with nothing to show for it. If she eats nothing for a day. If she is weak, flat or hard to rouse.
    - **Call the same day** if she eats much less than usual for two days, tilts her head or stumbles. Ear drops can cause those last two.
 2. **Get her weighed on the clinic's scale.** Call on Monday if they are closed today. Ask them to read you every weight they have ever written down, with the date. That one call tells you whether she was ever really 4.40 kg.
@@ -124,6 +124,8 @@ A bout is one or more vomits less than six hours apart. "Found" means nobody saw
 | Rabbit, Dec 6 to 25 | 20 | 5 (1.8) | 1 of 32 | 1 | 3 | 3 | 2 |
 
 ## 6. What the research adds, and where it disagrees with me
+
+The quoted lines behind each of these, and what I looked for and did not find, are in the [source list](../../research/2026-12-nyx-round-4-sources.md).
 
 - **There is no good count of how often healthy cats vomit.** One team picking healthy cats [threw out any that vomited more than twice a month](https://pmc.ncbi.nlm.nih.gov/articles/PMC7848303/). In [one owner survey](https://pmc.ncbi.nlm.nih.gov/articles/PMC10816388/), 31% of the healthy comparison cats were said to vomit, with no rate given.
 - **I found nobody who tested eating speed, kibble size, soaking or slow feeders against vomiting.** More than ten searches, no trial. Dry food does [leave the stomach more slowly](https://pubmed.ncbi.nlm.nih.gov/9563617/) than the same calories of wet, in 20 healthy cats. That is the closest there is, and it does not show less vomiting on wet.
