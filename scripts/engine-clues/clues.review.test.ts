@@ -300,6 +300,10 @@ describe('has she eaten since', () => {
   test('an owner who often forgets the evening meals is not asked', () => {
     expect(asked(log({ signs: sick, feeds: four(20, (d, h) => after(20, 10)(d, h) || (d % 5 === 0 && h >= 12)) }), 20)).toBeUndefined()
   })
+  test('nor is one who types every meal in at night, when it is asked before that hour', () => {
+    const night = four(20, after(20, 10)).map((f) => ({ ...f, typed: at(Math.floor((f.at - at(0, 0)) / DAY), 23) }))
+    expect(asked(log({ signs: sick, feeds: night }), 20)).toBeUndefined()
+  })
   test('nor is one with a bowl always down, or with less than two weeks of meals', () => {
     expect(asked(log({ signs: sick, feeds: four(20, after(20, 10)), bowls: [{ from: at(0, 0), to: null, typed: at(0, 0), food: 'dry', label: 'Dry food', form: 'dry' }] }), 20)).toBeUndefined()
     expect(asked(log({ signs: [sign('vomit', at(12, 10))], feeds: four(12, after(12, 10)) }), 12)).toBeUndefined()
