@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-26
 
-**Outcome:** shipped via #PRNUM ([CUL-3388](https://linear.app/projectnyx/issue/CUL-3388)). A shell command no longer raises a permission prompt.
+**Outcome:** shipped via #1863 ([CUL-3388](https://linear.app/projectnyx/issue/CUL-3388)). A shell command no longer raises a permission prompt.
 
 ## What the PM asked for
 
