@@ -18,7 +18,7 @@ import { ThemedText } from '../ui/ThemedText';
 import { BreedPicker } from '../pet/BreedPicker';
 import { supabase } from '../../lib/supabase';
 import { kgToLbs, resolveWeightFieldSave } from '../../lib/weightUnits';
-import { MAX_WEIGHT_LBS, parseWeightLbsToKg } from '../../lib/weight';
+import { MAX_WEIGHT_LBS, parseWeightLbsToKg, writeTypedProfileWeight } from '../../lib/weight';
 import { dateToYmd, formatBirthdayField, resolveDobPrecisionOnSave, DobPrecision } from '../../lib/age';
 import { usePetStore, Pet } from '../../store/petStore';
 import { useIsOnline } from '../../hooks/useIsOnline';
@@ -211,10 +211,8 @@ export function EditPetModal({ visible, onClose }: Props) {
         date_of_birth_precision: savePrecision,
       };
 
-      const { error } = await supabase
-        .from('pets')
-        .update(updates)
-        .eq('id', activePet.id);
+      const send = () => supabase.from('pets').update(updates).eq('id', activePet.id);
+      const { error } = await (weight.write ? writeTypedProfileWeight(activePet.id, send) : send());
 
       if (error) throw error;
 

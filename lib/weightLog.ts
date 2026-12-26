@@ -10,7 +10,7 @@
 import { useEventStore } from '../store/eventStore';
 import { usePetStore } from '../store/petStore';
 import { useRecordChangeStore } from '../store/recordChangeStore';
-import { freeWeighInInstant, getLatestWeightKg, insertWeightCheck, pushWeightSnapshot } from './weight';
+import { freeWeighInInstant, insertWeightCheck, isLatestWeighIn, pushWeightSnapshot } from './weight';
 
 export interface SaveWeightInput {
   /** The pet on screen at the tap. Passed, never re-read here: the surface that named the
@@ -30,9 +30,8 @@ export interface SavedWeight {
   occurredAtIso: string;
   /** The profile weight as it stood before this save, for Undo. `null` means none was set. */
   previousSnapshotKg: number | null;
-  /** What this save moved the profile weight TO, absent when it moved nothing. Not always
-   *  `weightKg`: one dated back points the profile at the newest reading, and only this lets
-   *  Undo recognise that number as the save's doing. */
+  /** What this save moved the profile weight TO, absent when it moved nothing (one dated back,
+   *  or the number the profile already held). Lets Undo recognise that number as its doing. */
   snapshotWrittenKg?: number;
 }
 
@@ -77,16 +76,15 @@ export async function saveWeight(input: SaveWeightInput): Promise<SavedWeight> {
   }
 
   let snapshotWrittenKg: number | undefined;
-  // The profile weight follows the newest reading BY DATE, so a weight dated back never
-  // replaces a newer one. The phone's copy moves now, before this resolves, so an Undo always
-  // finds it in place; the server's copy follows, and the reading's own push re-points it if
-  // this write fails (lib/sync.ts).
+  // Only the newest reading BY DATE moves the profile weight. One dated back moves nothing: the
+  // profile already holds the newer reading, or a number the owner typed since (CUL-3379). The
+  // phone's copy moves now, before this resolves, so an Undo always finds it in place; the
+  // server's follows, and stays owed until it lands.
   try {
-    const latestKg = await getLatestWeightKg(petId);
-    if (latestKg != null && latestKg !== previousSnapshotKg) {
-      snapshotWrittenKg = latestKg;
-      usePetStore.getState().patchPetById(petId, { weight_kg: latestKg });
-      void pushWeightSnapshot(petId, latestKg);
+    if (weightKg !== previousSnapshotKg && await isLatestWeighIn(petId, result.eventId)) {
+      snapshotWrittenKg = weightKg;
+      usePetStore.getState().patchPetById(petId, { weight_kg: weightKg });
+      void pushWeightSnapshot(petId, weightKg, previousSnapshotKg);
     }
   } catch (e) {
     console.warn('[weightLog] saved, but the profile weight was not re-pointed:', e);

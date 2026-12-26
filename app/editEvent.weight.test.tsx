@@ -156,7 +156,7 @@ describe('a weigh-in edit that leaves the weight alone (CUL-3371)', () => {
     await save();
 
     expect(mockUpdateEvent).toHaveBeenCalledWith('evt-1', expect.objectContaining({ occurred_at: mockMovedTo.toISOString() }));
-    expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 2.71]]);
+    expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 2.71, '2026-09-22T07:30:00.000Z']]);
     expect(mockPatchPet).toHaveBeenCalledWith('pet-cat', { weight_kg: 2.71 });
   });
 
@@ -193,7 +193,7 @@ describe('a weigh-in edit that leaves the weight alone (CUL-3371)', () => {
     await act(async () => { fireEvent.press(getByText('move-the-point')); });
     await act(async () => { fireEvent.press(getAllByText('Save')[1]); });
     await save();
-    expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 2.5]]);
+    expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 2.5, '2026-09-22T07:30:00.000Z']]);
   });
 });
 
@@ -216,9 +216,18 @@ describe('a weigh-in edit that changes the weight', () => {
     const { save, type } = await open();
     type('5.9');
     await save();
-    expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 2.68]]);
+    expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 2.68, '2026-09-22T07:30:00.000Z']]);
     expect(mockPatchPet).toHaveBeenCalledWith('pet-cat', { weight_kg: 2.68 });
     expect(mockPatchInToday.mock.calls[0][1]).toEqual(expect.objectContaining({ weight_kg: 2.68 }));
+  });
+
+  it('leaves a profile weight the owner typed (CUL-3379)', async () => {
+    mockUpdateWeightCheck.mockResolvedValueOnce({ petId: 'pet-cat', snapshotKg: null });
+    const { save, type } = await open();
+    type('5.9');
+    await save();
+    expect(mockPatchPet).not.toHaveBeenCalled();
+    expect(router.back).toHaveBeenCalled();
   });
 
   it.each(['', '0', '1,250', '9999'])('refuses %p before anything is written', async (text) => {
@@ -258,7 +267,7 @@ describe('a weigh-in edit that changes the weight', () => {
       type('8');
       await save();
       await save();
-      expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 3.63], ['evt-1', 3.63]]);
+      expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 3.63, '2026-09-22T07:30:00.000Z'], ['evt-1', 3.63, '2026-09-22T07:30:00.000Z']]);
       expect(mockPatchInToday.mock.calls[1][1]).toEqual(expect.objectContaining({ weight_kg: 3.63 }));
     });
   });

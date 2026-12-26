@@ -1,8 +1,6 @@
-// I/O-free leaf module holding shared weight SQL, so a query can be imported by both
-// lib/weight.ts (the write-side owner, which imports lib/sync.ts for the push) and
-// lib/sync.ts (the snapshot-reconcile path) WITHOUT the weight → sync import cycle that
-// would otherwise force the SQL to be duplicated. Mirrors lib/foodQueries.ts /
-// lib/eventAttachmentQueries.ts / lib/medicationQueries.ts (CUL-293, code-review).
+// I/O-free leaf module holding the shared weight SQL, so a query can be run by lib/weight.ts
+// and tested over a real database without the sync and Supabase imports. Mirrors
+// lib/foodQueries.ts / lib/eventAttachmentQueries.ts / lib/medicationQueries.ts.
 
 // Newest weigh-in first: when it was taken, then when it was entered, so at one instant the
 // entry made last is the latest (CUL-3378). Parsed, never text (C-40): a row this phone wrote
@@ -13,9 +11,9 @@ export const NEWEST_WEIGH_IN_FIRST_SQL = 'julianday(e.occurred_at) DESC, juliand
 // A pet's LATEST weight reading (kg): newest by the parent event's occurred_at — a
 // back-dated entry sorts to its true place, never where it was typed — and soft-delete
 // filtered, since deletedness lives on the parent event (weight_checks has no own
-// deleted_at). One bound param: the pet id. Returns a single { weight_kg } row or none.
+// deleted_at). One bound param: the pet id. Returns a single { event_id, weight_kg } row or none.
 export const LATEST_WEIGHT_KG_QUERY =
-  `SELECT wc.weight_kg AS weight_kg
+  `SELECT wc.event_id AS event_id, wc.weight_kg AS weight_kg
      FROM weight_checks wc
      JOIN events e ON e.id = wc.event_id
     WHERE wc.pet_id = ? AND e.deleted_at IS NULL

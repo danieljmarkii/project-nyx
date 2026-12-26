@@ -183,9 +183,16 @@ export async function insertWeightCheck(
 // (not insertion order) means a back-dated entry never wrongly overwrites a newer
 // reading's snapshot.
 export async function getLatestWeightKg(petId: string): Promise<number | null> {
-  const db = getDb();
-  const row = await db.getFirstAsync<{ weight_kg: number }>(LATEST_WEIGHT_KG_QUERY, [petId]);
-  return row?.weight_kg ?? null;
+  return (await latestReading(petId))?.weight_kg ?? null;
+}
+
+function latestReading(petId: string): Promise<{ event_id: string; weight_kg: number } | null> {
+  return getDb().getFirstAsync<{ event_id: string; weight_kg: number }>(LATEST_WEIGHT_KG_QUERY, [petId]);
+}
+
+/** Is this weigh-in the pet's latest? The only kind that may replace a typed profile weight. */
+export async function isLatestWeighIn(petId: string, eventId: string): Promise<boolean> {
+  return (await latestReading(petId))?.event_id === eventId;
 }
 
 // The latest reading with the day it was taken, null when the pet was never weighed, or
@@ -316,47 +323,170 @@ export async function freeWeighInInstantForEdit(eventId: string, at: Date): Prom
   return placeInMinute(at, taken(others.filter(isBefore)), taken(others.filter((r) => !isBefore(r))));
 }
 
-// ── The profile weight's server write (CUL-3352) ──────────────────────────────
+// ── The profile weight's one writer (CUL-3352, CUL-3379) ─────────────────────
 //
-// `lib/weightLog.ts` calls a weigh-in saved once it is on the phone, and this write follows
-// behind. So an Undo can arrive while it is still in flight, and the reversal's own server
-// write is gated on the row holding the reading's value: sent first, it would match nothing,
-// and this one would then land the number the owner had just undone. The delete side below
-// waits for whatever is in flight here for that pet before it sends its own.
-const snapshotWriteInFlight = new Map<string, Promise<void>>();
+// `pets.weight_kg` holds either a copy of a weigh-in or a number the owner typed in Edit
+// profile, and it is never the source of a weigh-in. THE RULE: a typed number stays until a
+// newer weigh-in replaces it. So every change to the column goes through here, and each one
+// a weigh-in makes is a MOVE: from the values it replaces, to the new one.
+//
+// A move is written down on the phone before it is sent, and struck off once the server has
+// answered it. One that failed is therefore retried as itself (`sendOwedProfileWeights`, each
+// sync cycle). The retries this replaced re-derived the value from the newest weigh-in: they
+// could not know a displaced number, and wrote over a typed one.
+//
+// Writes for one pet go one at a time: `lib/weightLog.ts` calls a weigh-in saved once it is on
+// the phone, so an Undo can arrive while its write is still in flight.
+interface OwedMove {
+  to: number | null;
+  /** What the server may hold if the moves before this one never landed. */
+  from: (number | null)[];
+  /** A newer weigh-in: it replaces whatever the server holds. Otherwise only a `from`. */
+  newer: boolean;
+}
+
+// Rows in the sync layer's local key and value table, beside the cold start marker
+// (lib/coldStart.ts): sign-out wipes it and its write fence covers it.
+const OWED_KEY = 'profile_weight_owed:';
+
+const profileWriteInFlight = new Map<string, Promise<void>>();
 
 /** How long a later SAVE waits for the one before it. Bounded, so a request that never
- *  answers holds no later weight up: past this the order is not guaranteed, and the later
- *  reading's own push re-points the column (lib/sync.ts). An Undo's write has no bound: sent
- *  early it matches nothing, and nothing would send it again. */
+ *  answers holds no later weight up. An Undo's write has no bound: sent early, the save's
+ *  own request could still land after it. */
 export const SNAPSHOT_WAIT_MS = 10_000;
 
-/** Resolves when this pet's in-flight snapshot write settles, or at the bound. */
-function afterSnapshotWrite(petId: string): Promise<void> | null {
-  const prior = snapshotWriteInFlight.get(petId);
-  if (!prior) return null;
-  return new Promise((resolve) => {
+/** Run `write` behind this pet's in-flight profile weight write. */
+function inProfileQueue<T>(petId: string, write: () => Promise<T>, bounded: boolean): Promise<T> {
+  const prior = profileWriteInFlight.get(petId);
+  const turn = !prior ? Promise.resolve() : !bounded ? prior : new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, SNAPSHOT_WAIT_MS);
     void prior.then(() => { clearTimeout(timer); resolve(); });
   });
+  const run = turn.then(write);
+  const settled = run.then(() => undefined, () => undefined);
+  profileWriteInFlight.set(petId, settled);
+  void settled.then(() => {
+    if (profileWriteInFlight.get(petId) === settled) profileWriteInFlight.delete(petId);
+  });
+  return run;
 }
 
-/** Point `pets.weight_kg` at `weightKg` on the server. Best effort: a failure is said in the
- *  log, and the reading's own push re-points the column when it lands (lib/sync.ts). */
-export function pushWeightSnapshot(petId: string, weightKg: number): Promise<void> {
-  const write = (afterSnapshotWrite(petId) ?? Promise.resolve()).then(async () => {
+// Changes to the owed rows, one at a time: each reads the row it then replaces.
+let owedLedger: Promise<void> = Promise.resolve();
+function inOwedLedger(change: () => Promise<void>): Promise<void> {
+  const run = owedLedger.then(change);
+  owedLedger = run.catch(() => undefined);
+  return run;
+}
+
+async function readOwed(petId: string): Promise<{ text: string; move: OwedMove } | null> {
+  const [row] = (await getDb().getAllAsync<{ watermark: string }>(
+    'SELECT watermark FROM sync_watermarks WHERE table_name = ?', [OWED_KEY + petId],
+  )) ?? [];
+  return row ? { text: row.watermark, move: JSON.parse(row.watermark) as OwedMove } : null;
+}
+
+/** Record a move, merged with one still owed, and send it. Never throws. */
+async function moveProfileWeight(
+  petId: string,
+  next: (owed: OwedMove | null) => OwedMove,
+  bounded: boolean,
+): Promise<void> {
+  const recorded = inOwedLedger(async () => {
+    const owed = (await readOwed(petId))?.move ?? null;
+    const move = next(owed);
+    if (move === owed) return;
+    await getDb().runAsync(
+      `INSERT INTO sync_watermarks (table_name, watermark) VALUES (?, ?)
+       ON CONFLICT(table_name) DO UPDATE SET watermark = excluded.watermark`,
+      [OWED_KEY + petId, JSON.stringify({ ...move, from: [...new Set(move.from)] })],
+    );
+  });
+  try {
+    await inProfileQueue(petId, async () => { await recorded; await sendOwed(petId); }, bounded);
+  } catch (e) {
+    console.warn('[weight] profile weight write threw:', e);
+  }
+}
+
+/** Send this pet's owed move, and strike it off once the server has answered. */
+async function sendOwed(petId: string): Promise<OwedMove | null> {
+  const owed = await readOwed(petId);
+  if (!owed) return null;
+  // With no session the update matches no row and reports no error, which would strike off a
+  // move that never landed.
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) return null;
+
+  const { to, from, newer } = owed.move;
+  const update = supabase.from('pets').update({ weight_kg: to }).eq('id', petId);
+  // The database answers "does the profile still hold what this move replaces?" in the write
+  // that depends on it, so a stale copy on this phone can never overwrite a typed weight.
+  const kgs = from.filter((kg): kg is number => kg != null);
+  const { error } = await (newer ? update
+    : kgs.length === from.length ? update.in('weight_kg', kgs)
+      : update.or(`weight_kg.is.null,weight_kg.in.(${kgs.join(',')})`));
+  if (error) {
+    console.warn('[weight] profile weight update failed, still owed:', error.message);
+    return null;
+  }
+  // By its text: a move recorded while this one was in flight is a different one, still owed.
+  await getDb().runAsync(
+    'DELETE FROM sync_watermarks WHERE table_name = ? AND watermark = ?', [OWED_KEY + petId, owed.text],
+  );
+  return owed.move;
+}
+
+/** Retry every profile weight move the server has not answered. Each sync cycle calls it. */
+export async function sendOwedProfileWeights(): Promise<void> {
+  const rows = (await getDb().getAllAsync<{ table_name: string }>(
+    'SELECT table_name FROM sync_watermarks WHERE substr(table_name, 1, ?) = ?', [OWED_KEY.length, OWED_KEY],
+  )) ?? [];
+  for (const { table_name } of rows) {
+    const petId = table_name.slice(OWED_KEY.length);
+    if (profileWriteInFlight.has(petId)) continue; // Being sent now.
     try {
-      const { error } = await supabase.from('pets').update({ weight_kg: weightKg }).eq('id', petId);
-      if (error) console.warn('[weight] pets.weight_kg snapshot update failed:', error.message);
+      const sent = await inProfileQueue(petId, () => sendOwed(petId), true);
+      if (!sent) continue;
+      // After a restart the phone holds the server's old number. Left there, it would read as
+      // one the owner typed.
+      const held = usePetStore.getState().pets.find((p) => p.id === petId)?.weight_kg;
+      if (held !== undefined && sent.from.some((kg) => sameWeightOrNone(kg, held))) {
+        usePetStore.getState().patchPetById(petId, { weight_kg: sent.to });
+      }
     } catch (e) {
-      console.warn('[weight] pets.weight_kg snapshot update threw:', e);
+      console.warn('[weight] owed profile weight retry threw:', e);
     }
-  });
-  snapshotWriteInFlight.set(petId, write);
-  void write.then(() => {
-    if (snapshotWriteInFlight.get(petId) === write) snapshotWriteInFlight.delete(petId);
-  });
-  return write;
+  }
+}
+
+/** Point the profile at a newer weigh-in. `previousKg` is what it held. */
+export function pushWeightSnapshot(petId: string, weightKg: number, previousKg: number | null): Promise<void> {
+  return moveProfileWeight(petId, (owed) => (
+    { to: weightKg, from: [...(owed?.from ?? []), ...(owed ? [owed.to] : []), previousKg], newer: true }
+  ), true);
+}
+
+/** The owner's own typing (Edit profile). It takes its turn behind a weigh-in's write, and
+ *  once it lands nothing older is owed. */
+export function writeTypedProfileWeight<R extends { error: unknown }>(
+  petId: string,
+  send: () => PromiseLike<R>,
+): Promise<R> {
+  return inProfileQueue(petId, async () => {
+    const result = await send();
+    if (!result.error) {
+      try {
+        await inOwedLedger(async () => {
+          await getDb().runAsync('DELETE FROM sync_watermarks WHERE table_name = ?', [OWED_KEY + petId]);
+        });
+      } catch (e) {
+        console.warn('[weight] profile weight saved, but an older move is still owed:', e);
+      }
+    }
+    return result;
+  }, true);
 }
 
 // ── Edit side (B-197) ─────────────────────────────────────────────────────────
@@ -381,13 +511,14 @@ export async function getWeightKgForEvent(eventId: string): Promise<number | nul
 // denormalized snapshot, mirroring how insertWeightCheck splits the write.
 //
 // Steps: bump the child (weight_kg + updated_at, synced=0 so it re-pushes under
-// last-write-wins — updated_at is ISO for cross-device LWW, B-055), then re-point
-// the pets.weight_kg snapshot at the LATEST reading by occurred_at. Re-pointing
-// after every edit is correct both ways: editing the newest reading changes the
-// snapshot, editing an older one leaves it (getLatestWeightKg still returns the
-// newest). Returns { petId, snapshotKg } so the caller can sync the in-memory pet
-// store (screens own store writes, as log.tsx does); null when the event has no
-// weight child (nothing was written — the caller should treat that as a failure).
+// last-write-wins — updated_at is ISO for cross-device LWW, B-055), then point the profile
+// weight at the LATEST reading by occurred_at, when it may move (CUL-3379): the profile holds
+// a weigh-in's value, or `movedFrom` (when the reading was taken before this edit) says the
+// edit made this reading the newest. Correcting a number is not a newer weigh-in, so a typed
+// profile weight stays. Returns { petId, snapshotKg } so the caller can sync the in-memory pet
+// store (screens own store writes); `snapshotKg` is null when the phone's copy stays as it is.
+// Returns null when the event has no weight child (nothing was written — the caller should
+// treat that as a failure).
 //
 // Does NOT push the child to Supabase — the CALLER must, AFTER its event push
 // (the child's sync gate requires the parent event synced=1). This matches the
@@ -396,6 +527,7 @@ export async function getWeightKgForEvent(eventId: string): Promise<number | nul
 export async function updateWeightCheck(
   eventId: string,
   weightKg: number,
+  movedFrom?: string,
 ): Promise<{ petId: string; snapshotKg: number | null } | null> {
   const db = getDb();
   const now = new Date().toISOString();
@@ -404,6 +536,11 @@ export async function updateWeightCheck(
     [eventId],
   );
   if (!row) return null;
+  // Read before the write, so the number being corrected is one of them. Removed ones count:
+  // what one left behind is still a copy.
+  const readingKgs = ((await db.getAllAsync<{ weight_kg: number }>(
+    'SELECT DISTINCT weight_kg FROM weight_checks WHERE pet_id = ?', [row.pet_id],
+  )) ?? []).map((r) => r.weight_kg);
 
   await db.runAsync(
     // Leaves source / source_basis alone on purpose (migration 081): a new value is still
@@ -412,13 +549,21 @@ export async function updateWeightCheck(
     [weightKg, now, eventId],
   );
 
-  // Re-point the denormalized snapshot at the latest reading (best-effort: a
-  // snapshot-sync failure never blocks the edit — same non-fatal treatment the
-  // log path uses).
-  const snapshotKg = await getLatestWeightKg(row.pet_id);
-  if (snapshotKg != null) {
-    const { error } = await supabase.from('pets').update({ weight_kg: snapshotKg }).eq('id', row.pet_id);
-    if (error) console.warn('[updateWeightCheck] snapshot update failed:', error.message);
+  const latest = await latestReading(row.pet_id);
+  let snapshotKg: number | null = null;
+  if (latest) {
+    const becameNewest = movedFrom != null && latest.event_id === eventId
+      && await hasWeighInAfter(row.pet_id, eventId, movedFrom);
+    // The phone's copy and the server's are asked separately: they may differ.
+    const heldKg = usePetStore.getState().pets.find((p) => p.id === row.pet_id)?.weight_kg;
+    if (becameNewest || (heldKg != null && readingKgs.some((kg) => isSameStoredWeight(kg, heldKg)))) {
+      snapshotKg = latest.weight_kg;
+    }
+    void moveProfileWeight(row.pet_id, (owed) => ({
+      to: latest.weight_kg,
+      from: [...(owed?.from ?? []), ...readingKgs],
+      newer: becameNewest || (owed?.newer ?? false),
+    }), true);
   }
 
   // No sync push here (deliberate). The caller's updateEvent just marked this
@@ -431,15 +576,23 @@ export async function updateWeightCheck(
   return { petId: row.pet_id, snapshotKg };
 }
 
+/** Does another of the pet's weigh-ins come after this moment? */
+async function hasWeighInAfter(petId: string, eventId: string, iso: string): Promise<boolean> {
+  const row = await getDb().getFirstAsync<{ found: number }>(
+    `SELECT 1 AS found FROM events
+      WHERE pet_id = ? AND id != ? AND event_type = 'weight_check' AND deleted_at IS NULL
+        AND julianday(occurred_at) > julianday(?) LIMIT 1`,
+    [petId, eventId, iso],
+  );
+  return row != null;
+}
+
 // ── Delete side (CUL-641) ────────────────────────────────────────────────────
 //
 // The write side re-points `pets.weight_kg` at the latest reading (`saveWeight`,
 // lib/weightLog.ts) and so does the edit side (updateWeightCheck above). No
-// DELETE path had a counterpart, and `reconcilePetWeightSnapshot` (lib/sync.ts)
-// could not stand in for one: it fires only from syncPendingWeightChecks, over
-// `weight_checks` rows with `synced = 0`, and a soft delete writes its tombstone
-// on the PARENT event — so no weight row is ever queued, the reconcile never
-// runs, and the snapshot sits on the deleted reading indefinitely.
+// DELETE path had a counterpart, so the snapshot sat on the deleted reading
+// indefinitely.
 //
 // What that costs is worst on UNDO, which is the affordance §5 built to catch a
 // mis-typed weight: the owner types 12.4 as 124, reads "Weight · 124 lbs" on the
@@ -514,6 +667,10 @@ function isSameStoredWeight(a: number, b: number): boolean {
   return Math.abs(a - b) < STORED_WEIGHT_EPSILON_KG;
 }
 
+function sameWeightOrNone(a: number | null, b: number | null): boolean {
+  return a == null || b == null ? a === b : isSameStoredWeight(a, b);
+}
+
 /** Readings undone earlier count too: what one left behind is still a copy, never the owner's
  *  typing. The one being undone NOW does not: the weight was displaced before it existed, so
  *  an owner who typed 4.0 and then logged 4.0 typed it. */
@@ -543,8 +700,7 @@ async function isOneOfTheReadings(petId: string, kg: number, undoneEventId: stri
  * that is what the owner sees on this device; the SERVER write is fired without
  * awaiting so an Undo tap never waits on a network round trip to show its removal
  * line — a flaky connection would otherwise leave the card frozen on the state the
- * owner just reversed. `syncPendingEvents` picks the server half back up on
- * reconnect (see the tombstone reconcile in lib/sync.ts).
+ * owner just reversed. One that fails stays owed, and the next sync cycle sends it.
  *
  * RETURNS the value the snapshot is INTENDED to take, never a report of what it
  * now holds — hence `intendedSnapshotKg` rather than `snapshotKg` (CUL-699). Both
@@ -602,9 +758,9 @@ export async function reconcileWeightSnapshotAfterDelete(
     // "this device has not pulled them yet" — and the snapshot is then cleared over a
     // record the server knows is not empty. CUL-575's rule (a read that has not
     // answered is never an empty record) reaching the sync layer. Stated rather than
-    // fixed here because lib/weightLog.ts and lib/sync.ts's retry share the
-    // same read, so the discrimination belongs in one place across all three; CUL-694
-    // largely absorbs it by giving the null a stored displaced value to fall through to.
+    // fixed here because lib/weightLog.ts shares the same read, so the discrimination
+    // belongs in one place; CUL-694 largely absorbs it by giving the null a stored
+    // displaced value to fall through to.
     const latestKg = await getLatestWeightKg(row.pet_id);
     // What the snapshot becomes IF the gates below agree this reading owns it — the
     // INTENT, which is all this function ever returns. The null is honest rather than
@@ -655,35 +811,19 @@ export async function reconcileWeightSnapshotAfterDelete(
       usePetStore.getState().patchPetById(row.pet_id, { weight_kg: intendedSnapshotKg });
     }
 
-    // Gate 2, the SERVER row: `.eq('weight_kg', …)` makes the database itself answer
-    // the identity question, against the authoritative value, atomically, in the write
-    // that depends on it. No extra round trip, no oracle to go stale, and no window
-    // between deciding and acting. A snapshot that is somebody else's value — an
-    // owner-typed profile weight, or a newer reading this delete does not concern —
-    // simply matches zero rows and is left exactly as it is.
-    //
-    // This is the shape the sync-side retry uses too (lib/sync.ts), which is the point:
-    // the rule cannot be enforced in one layer and skipped in the other.
-    const sendReconcile = () => supabase
-      .from('pets')
-      .update({ weight_kg: intendedSnapshotKg })
-      .eq('id', row.pet_id)
-      .eq('weight_kg', heldKg)
-      .then(
-        ({ error }: { error: { message: string } | null }) => {
-          if (error) console.warn('[weight] snapshot reconcile after delete failed:', error.message);
-        },
-        // A REJECTION, not a returned `{ error }` — a transport-layer throw. Handled
-        // rather than left to the platform because this function's contract is that it
-        // never throws, and an un-caught rejection from a fire-and-forget cosmetic
-        // write is exactly the kind of noise that gets a real one ignored.
-        (e: unknown) => console.warn('[weight] snapshot reconcile after delete threw:', e),
-      );
-    // Behind the save's own write when that is still in flight (`pushWeightSnapshot`), or the
-    // gate would match nothing and the undone number would land after it.
-    const saveInFlight = snapshotWriteInFlight.get(row.pet_id);
-    if (saveInFlight) void saveInFlight.then(sendReconcile);
-    else void sendReconcile();
+    // Gate 2, the SERVER row: the move names the value it replaces, so the database itself
+    // answers the identity question, against the authoritative value, atomically, in the
+    // write that depends on it. A snapshot that is somebody else's value — an owner-typed
+    // profile weight, or a newer reading this delete does not concern — matches zero rows
+    // and is left exactly as it is.
+    void moveProfileWeight(row.pet_id, (owed) => {
+      // A move still owed for another reading is not this delete's to undo.
+      if (owed && !(owed.to != null && isSameStoredWeight(owed.to, heldKg))) return owed;
+      // The save's own write may never have landed, so the server may still hold what it
+      // replaced. That is never cleared to nothing on a guess, only when Undo says it was.
+      const landedOrNot = owed && (intendedSnapshotKg != null || restore) ? owed.from : [];
+      return { to: intendedSnapshotKg, from: [...landedOrNot, heldKg], newer: false };
+    }, false);
 
     return { petId: row.pet_id, intendedSnapshotKg };
   } catch (e) {

@@ -35,18 +35,32 @@ const mockServer = { weight_kg: null as number | null };
 // by luck, and the order between them is the claim.
 let mockHold: Promise<void> | null = null;
 const mockTakeHold = () => { const held = mockHold ?? Promise.resolve(); mockHold = null; return held; };
+// A phone that cannot reach the server: every write answers with an error and changes nothing.
+let mockOffline = false;
+let mockSignedIn = true;
 jest.mock('./supabase', () => ({
   supabase: {
+    auth: { getSession: async () => ({ data: { session: mockSignedIn ? {} : null } }) },
     from: () => ({
       update: (patch: { weight_kg: number | null }) => {
-        const filters: [string, unknown][] = [];
+        let gate: (kg: number | null) => boolean = () => true;
         const query = {
-          eq: (column: string, value: unknown) => { filters.push([column, value]); return query; },
-          then: (ok: (r: { error: null }) => unknown, no?: (e: unknown) => unknown) => mockTakeHold().then(() => {
-            const gate = filters.find(([c]) => c === 'weight_kg');
-            if (!gate || gate[1] === mockServer.weight_kg) mockServer.weight_kg = patch.weight_kg;
-            return { error: null };
-          }).then(ok, no),
+          eq: () => query,
+          in: (_column: string, kgs: number[]) => { gate = (kg) => kg != null && kgs.includes(kg); return query; },
+          // `weight_kg.is.null,weight_kg.in.(4.2,3.67)`
+          or: (filter: string) => {
+            const kgs = /^weight_kg\.is\.null,weight_kg\.in\.\(([\d.,]*)\)$/.exec(filter)![1].split(',').map(Number);
+            gate = (kg) => kg == null || kgs.includes(kg);
+            return query;
+          },
+          then: (ok: (r: { error: { message: string } | null }) => unknown, no?: (e: unknown) => unknown) => {
+            const offline = mockOffline;
+            return mockTakeHold().then(() => {
+              if (offline) return { error: { message: 'offline' } };
+              if (mockSignedIn && gate(mockServer.weight_kg)) mockServer.weight_kg = patch.weight_kg;
+              return { error: null };
+            }).then(ok, no);
+          },
         };
         return query;
       },
@@ -67,7 +81,12 @@ jest.mock('./incidentFloorQueue', () => ({ writeOwingFloorCheck: (_id: string, w
 jest.mock('./trialContaminant', () => ({ forgetFlagsSpentByEvent: jest.fn(async () => {}), forgetFlaggedFoodInTrial: jest.fn() }));
 
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
-import { computeWeightTrend, freeWeighInInstantForEdit, getWeightHistory, getWeightReadings } from './weight';
+import { supabase } from './supabase';
+import { reverseLoggedEvent } from './undoLog';
+import {
+  computeWeightTrend, freeWeighInInstantForEdit, getWeightHistory, getWeightReadings, sendOwedProfileWeights,
+  updateWeightCheck, writeTypedProfileWeight,
+} from './weight';
 import { saveWeight } from './weightLog';
 import { useEventStore } from '../store/eventStore';
 import { useMomentStore } from '../store/momentStore';
@@ -99,6 +118,8 @@ beforeEach(async () => {
   await applyColumnUpgrades(async (sql) => mockDb.exec(sql));
   mockFailInsert = false;
   mockHold = null;
+  mockOffline = false;
+  mockSignedIn = true;
   seedProfile(4.2);
   useMomentStore.setState({ visible: false, payload: null, removed: false });
   jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -373,5 +394,177 @@ describe.each(['sheet', 'full screen'] as const)('Undo from the %s', (surface) =
     release();
     await settle();
     expect(mockServer.weight_kg).toBe(4.2);
+  });
+});
+
+// CUL-3379. A number the owner typed in Edit profile stays until a newer weigh-in replaces it,
+// whichever write is late, fails or is retried.
+describe('a typed profile weight', () => {
+  /** Edit profile's Save, as `EditPetModal` makes it. */
+  const typeInProfile = async (kg: number | null) => {
+    const { error } = await writeTypedProfileWeight('nyx', () => supabase.from('pets').update({ weight_kg: kg }).eq('id', 'nyx'));
+    if (!error) usePetStore.getState().patchPetById('nyx', { weight_kg: kg });
+  };
+  /** The app closed and opened: the phone's pets come from the server again. */
+  const restart = () => usePetStore.getState().patchPetById('nyx', { weight_kg: mockServer.weight_kg });
+  const owed = () => mockDb.prepare("SELECT * FROM sync_watermarks").all().length;
+  const undo = (s: Awaited<ReturnType<typeof save>>) => reverseLoggedEvent(s.eventId, {
+    restoreWeightSnapshotToKg: s.previousSnapshotKg,
+    ...(s.snapshotWrittenKg !== undefined ? { weightSnapshotWrittenKg: s.snapshotWrittenKg } : {}),
+  });
+  /** An edit as the screen makes it: the time first, then the number and the profile. */
+  async function edit(eventId: string, kg: number, from: Date, to: Date = from) {
+    mockDb.prepare('UPDATE events SET occurred_at = ? WHERE id = ?').run(to.toISOString(), eventId);
+    const res = await updateWeightCheck(eventId, kg, from.toISOString());
+    if (res?.snapshotKg != null) usePetStore.getState().patchPetById('nyx', { weight_kg: res.snapshotKg });
+  }
+  const expectProfile = async (kg: number | null) => {
+    await settle();
+    expect([profileKg(), mockServer.weight_kg]).toEqual([kg, kg]);
+  };
+
+  it('stays when an older weigh-in is logged, and when that is undone', async () => {
+    await save(3.67, NOV_14);
+    await typeInProfile(4);
+    const older = await save(4.4, JUN_15);
+    await expectProfile(4);
+    await undo(older);
+    await expectProfile(4);
+  });
+
+  it('is replaced by a newer weigh-in', async () => {
+    await save(3.67, NOV_14);
+    await typeInProfile(4);
+    await save(3.5, DEC_1);
+    await expectProfile(3.5);
+  });
+
+  it('cleared on purpose, stays clear when an older weigh-in is logged', async () => {
+    await save(3.67, NOV_14);
+    await typeInProfile(null);
+    await save(4.4, JUN_15);
+    await expectProfile(null);
+  });
+
+  it('stays when a weigh-in is corrected; a copy of that weigh-in follows it', async () => {
+    const reading = await save(3.67, NOV_14);
+    await edit(reading.eventId, 3.6, NOV_14);
+    await expectProfile(3.6);
+    await typeInProfile(4);
+    await edit(reading.eventId, 3.5, NOV_14);
+    await expectProfile(4);
+  });
+
+  it('is replaced by a weigh-in whose date is put right to the newest', async () => {
+    await save(3.67, NOV_14);
+    await typeInProfile(4);
+    const misdated = await save(3.5, JUN_15);
+    await expectProfile(4);
+    await edit(misdated.eventId, 3.5, JUN_15, DEC_1);
+    await expectProfile(3.5);
+  });
+
+  it('typed after a weigh-in the server never heard about, it is not written over by the retry', async () => {
+    mockOffline = true;
+    await save(3.67, NOV_14);
+    await settle();
+    mockOffline = false;
+    await typeInProfile(4);
+    await sendOwedProfileWeights();
+    await expectProfile(4);
+    expect(owed()).toBe(0);
+  });
+
+  it('takes its turn behind a weigh-in still being sent', async () => {
+    let release: () => void = () => {};
+    mockHold = new Promise((r) => { release = r; });
+    await save(3.67, NOV_14);
+    await settle();
+    const typed = typeInProfile(4);
+    await settle();
+    expect(mockServer.weight_kg).toBe(4.2);
+    release();
+    await typed;
+    await expectProfile(4);
+  });
+
+  it('a failed Edit profile save cancels nothing', async () => {
+    mockOffline = true;
+    await save(3.67, NOV_14);
+    await typeInProfile(4);
+    mockOffline = false;
+    await sendOwedProfileWeights();
+    await expectProfile(3.67);
+  });
+
+  describe('and the writes a phone with no signal still owes', () => {
+    it('a weigh-in reaches the profile at the next sync, a restart between or not', async () => {
+      mockOffline = true;
+      await save(3.67, NOV_14);
+      await settle();
+      expect([profileKg(), mockServer.weight_kg]).toEqual([3.67, 4.2]);
+      restart();
+      mockOffline = false;
+      await sendOwedProfileWeights();
+      await expectProfile(3.67);
+      expect(owed()).toBe(0);
+    });
+
+    it.each([[4.2], [null]])('an undone first weigh-in gives back %p, never a blank it was not', async (before) => {
+      seedProfile(before);
+      const first = await save(36.7, NOV_14);
+      await settle();
+      expect(mockServer.weight_kg).toBe(36.7);
+      mockOffline = true;
+      await undo(first);
+      await settle();
+      mockOffline = false;
+      await sendOwedProfileWeights();
+      await expectProfile(before);
+      expect(owed()).toBe(0);
+    });
+
+    it.each([[4.2], [null]])('over %p, two weigh-ins and the second undone: the first stands', async (before) => {
+      seedProfile(before);
+      mockOffline = true;
+      await save(3.67, NOV_14);
+      const wrong = await save(37, DEC_1);
+      await undo(wrong);
+      await settle();
+      mockOffline = false;
+      await sendOwedProfileWeights();
+      await expectProfile(3.67);
+    });
+
+    it('a weigh-in, then its correction: the correction lands', async () => {
+      mockOffline = true;
+      const reading = await save(3.67, NOV_14);
+      await edit(reading.eventId, 3.6, NOV_14);
+      await settle();
+      mockOffline = false;
+      await sendOwedProfileWeights();
+      await expectProfile(3.6);
+    });
+
+    it('a weigh-in removed later never clears the number the server still holds', async () => {
+      mockOffline = true;
+      const only = await save(3.67, NOV_14);
+      await settle();
+      await reverseLoggedEvent(only.eventId);
+      await settle();
+      mockOffline = false;
+      await sendOwedProfileWeights();
+      expect(mockServer.weight_kg).toBe(4.2);
+    });
+
+    it('stays owed while signed out', async () => {
+      mockSignedIn = false;
+      await save(3.67, NOV_14);
+      await settle();
+      expect(owed()).toBe(1);
+      mockSignedIn = true;
+      await sendOwedProfileWeights();
+      await expectProfile(3.67);
+    });
   });
 });
