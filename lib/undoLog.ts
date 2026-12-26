@@ -120,6 +120,7 @@ import { forgetFlagsSpentByEvent } from './trialContaminant';
  * With no reading left to fall back on, that is the only correct answer — see
  * lib/weight.ts's delete-side header for why the alternative (nulling) loses data.
  * Omitted by every other caller, and omission is not the same as `null`.
+ * `weightSnapshotWrittenKg` goes with it: what that save moved the profile weight to.
  *
  * `purgePhotos` is the completion card's too (CUL-639, PM ruling (a)): an undone
  * log's photo is deleted from the server even if its upload already landed. Every
@@ -129,7 +130,7 @@ import { forgetFlagsSpentByEvent } from './trialContaminant';
  */
 export async function reverseLoggedEvent(
   eventId: string,
-  opts?: { restoreWeightSnapshotToKg?: number | null; purgePhotos?: boolean },
+  opts?: { restoreWeightSnapshotToKg?: number | null; weightSnapshotWrittenKg?: number; purgePhotos?: boolean },
 ): Promise<void> {
   // Engines v3 PR-28b (CUL-1436, §8.3): deleting a vomit, lethargy or meal log re-checks
   // the reads around it, and the marker shares the soft delete's transaction. The server's
@@ -169,7 +170,10 @@ export async function reverseLoggedEvent(
   await reconcileWeightSnapshotAfterDelete(
     eventId,
     opts?.restoreWeightSnapshotToKg !== undefined
-      ? { restoreToKg: opts.restoreWeightSnapshotToKg }
+      ? {
+        restoreToKg: opts.restoreWeightSnapshotToKg,
+        ...(opts.weightSnapshotWrittenKg !== undefined ? { writtenKg: opts.weightSnapshotWrittenKg } : {}),
+      }
       : undefined,
   );
   // CUL-639 — after the soft delete, never before: the queue purges an unsynced

@@ -1,6 +1,10 @@
-import { StyleSheet, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useRef, type RefObject } from 'react';
+import {
+  Pressable, StyleSheet, TextInput, View, type StyleProp, type TextInputInstance, type ViewStyle,
+} from 'react-native';
 import { theme } from '../../constants/theme';
 import { ThemedText } from './ThemedText';
+import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 
 // One number entered as the screen's whole answer, with its unit beside it (CUL-1908,
 // the log form round F2: the weight step's value, and the event editor's after it).
@@ -11,6 +15,10 @@ import { ThemedText } from './ThemedText';
 // value does not collapse the row and jump the unit left as the owner types.
 const VALUE_MIN_WIDTH = theme.space6 * 2 - theme.space1;
 
+// `large` starts at nearly twice the size, so it stops growing sooner: at the largest text
+// "100.5" and its unit still fit across a 320pt phone (CUL-3352).
+const LARGE_VALUE_MAX_SCALE = 1.4;
+
 interface Props {
   value: string;
   onChangeText: (text: string) => void;
@@ -19,21 +27,46 @@ interface Props {
   accessibilityLabel: string;
   placeholder?: string;
   autoFocus?: boolean;
-  // A line under the value, for where a prefilled number came from (P9). Plain text,
-  // read after the field.
+  // A line under the value: where the last number came from, or a request to check this
+  // one. Also the field's hint, because a screen reader lands on the field and the line
+  // below it can arrive a moment later (CUL-3351's parked find).
   caption?: string | null;
+  // The caption is something the owner should hear now, not on their way past it: it is
+  // announced as it appears, and set in the page's own ink. Never a warning colour.
+  captionAlert?: boolean;
+  // The number alone on a short sheet (CUL-3352): the largest step of the scale.
+  large?: boolean;
+  editable?: boolean;
+  onFocus?: () => void;
+  // For a host that swaps the number pad for something else and back.
+  inputRef?: RefObject<TextInputInstance | null>;
   style?: StyleProp<ViewStyle>;
   testID?: string;
 }
 
 export function NumberField({
-  value, onChangeText, unit, accessibilityLabel, placeholder, autoFocus = false, caption, style, testID,
+  value, onChangeText, unit, accessibilityLabel, placeholder, autoFocus = false, caption, captionAlert = false,
+  large = false, editable = true, onFocus, inputRef, style, testID,
 }: Props) {
+  const ownRef = useRef<TextInputInstance | null>(null);
+  const ref = inputRef ?? ownRef;
+  // The iOS half of the caption's live region below (C-44).
+  useLiveRegionAnnouncement(captionAlert && caption ? caption : null);
   return (
     <View style={[styles.block, style]}>
-      <View style={styles.row}>
+      {/* The whole row takes the tap: with the pad down, an empty field is a sliver beside
+          its unit. Not a control of its own to a screen reader, which has the field. */}
+      <Pressable
+        style={styles.row}
+        onPress={() => ref.current?.focus()}
+        disabled={!editable}
+        accessible={false}
+        testID="number-field-row"
+      >
         <TextInput
-          style={styles.value}
+          ref={ref}
+          style={[styles.value, large && styles.valueLarge]}
+          maxFontSizeMultiplier={large ? LARGE_VALUE_MAX_SCALE : undefined}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
@@ -41,12 +74,22 @@ export function NumberField({
           keyboardType="decimal-pad"
           returnKeyType="done"
           autoFocus={autoFocus}
+          editable={editable}
+          onFocus={onFocus}
           accessibilityLabel={accessibilityLabel}
+          accessibilityHint={caption ?? undefined}
           testID={testID}
         />
         <ThemedText style={styles.unit}>{unit}</ThemedText>
-      </View>
-      {caption ? <ThemedText style={styles.caption}>{caption}</ThemedText> : null}
+      </Pressable>
+      {caption ? (
+        <ThemedText
+          style={[styles.caption, captionAlert && styles.captionAlert]}
+          accessibilityLiveRegion={captionAlert ? 'polite' : 'none'}
+        >
+          {caption}
+        </ThemedText>
+      ) : null}
     </View>
   );
 }
@@ -63,6 +106,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     // The value may shrink to fit beside its unit, never push the unit off the row.
     maxWidth: '100%',
+    minHeight: theme.hitTarget,
     alignItems: 'baseline',
     justifyContent: 'center',
     gap: theme.space1,
@@ -77,6 +121,9 @@ const styles = StyleSheet.create({
     textAlign: 'right',
     padding: 0,
   },
+  valueLarge: {
+    fontSize: theme.textEntryNumber,
+  },
   unit: {
     fontSize: theme.textLG,
     color: theme.colorTextSecondary,
@@ -86,5 +133,9 @@ const styles = StyleSheet.create({
     lineHeight: theme.lineHeightSM,
     color: theme.colorTextSecondary,
     textAlign: 'center',
+  },
+  captionAlert: {
+    fontWeight: theme.weightMedium,
+    color: theme.colorTextPrimary,
   },
 });

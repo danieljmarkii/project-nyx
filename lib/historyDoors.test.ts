@@ -18,9 +18,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { resolveTapThrough, type AskHistoryReach } from './ask';
+import { ALLOWLIST_FLAG_KEYS } from './appConfig';
 import { historyDayHref } from './historyDateFilter';
 import { historyDoorRequestOf, type HistoryDoorParams } from './historyDoorParams';
-import { HISTORY_DOORS, historyHref, rundownHistoryHref, visitClipsHistoryHref, type HistoryDoorId } from './historyDoors';
+import { HISTORY_DOORS, historyHref, rundownHistoryHref, RECORD_PAGE_OPEN, savedWeightDoor, visitClipsHistoryHref, type HistoryDoorId } from './historyDoors';
 import { olderLogsHistoryHref } from './linkTargets';
 import { lookMoreTodayHref } from './lookCard';
 import { noticedCardHref } from './lookPatterns';
@@ -132,6 +133,13 @@ const CASES: Record<HistoryDoorId, Case[]> = {
       lands: { filter: { kind: 'linked' }, window: ALL },
     },
   ],
+  'weight-saved': [
+    {
+      name: 'savedWeightDoor, as the weight sheet calls it with the pet it saved for: every weight, whatever its date',
+      params: paramsOf(savedWeightDoor('pet-biscuit', RECORD_PAGE_OPEN, NOW).href),
+      lands: { filter: { kind: 'type', type: 'weight_check' }, window: ALL },
+    },
+  ],
   'add-link-older': [
     {
       name: 'olderLogsHistoryHref, as Add to which log? calls it with the sheet\'s pet: History as the owner left it',
@@ -222,5 +230,25 @@ describe('historyHref', () => {
       pathname: '/(tabs)/history',
       params: { type: 'vomit', ts: '5' },
     });
+  });
+});
+
+// CUL-3352 (weight log spec §2.3): one route, two sentences.
+describe('the saved weight\'s door', () => {
+  it('says History while Record is closed, Record once it is open, and lands on the same pet and filter', () => {
+    const closed = savedWeightDoor('p2', false, NOW);
+    const open = savedWeightDoor('p2', true, NOW);
+    expect(closed.label).toBe('See it in History');
+    expect(open.label).toBe('See it on Record');
+    expect(open.href).toEqual(closed.href);
+    expect(closed.href.params).toEqual({ type: 'weight_check', pet: 'p2', ts: String(NOW) });
+  });
+
+  // RECORD_PAGE_OPEN stands in for a switch that does not exist yet. The day `record` joins
+  // the allowlist keys, this reds: read the key where the sheet asks for the door
+  // (components/log/EventTypeSheet.tsx), and delete the constant and this test together.
+  it('the constant stands in only while the `record` switch does not exist', () => {
+    expect(RECORD_PAGE_OPEN).toBe(false);
+    expect(ALLOWLIST_FLAG_KEYS as readonly string[]).not.toContain('record');
   });
 });

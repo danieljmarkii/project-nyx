@@ -6,6 +6,8 @@ import { colorRoles, theme } from '../../constants/theme';
 import { Card } from '../ui/Card';
 import { ThemedText } from '../ui/ThemedText';
 import { WhorlSpinner } from '../brand/WhorlSpinner';
+import { useRecordChangeStore } from '../../store/recordChangeStore';
+import { useUiStore } from '../../store/uiStore';
 import { Sparkline } from '../dashboard/Sparkline';
 import {
   computeWeightTrend,
@@ -57,6 +59,9 @@ const SERIES_LIMIT = 12;
 export function WeightTrendCard({ petId, petName, snapshotKg, onLayout }: Props) {
   const [trend, setTrend] = useState<WeightTrend | null>(null);
   const [loading, setLoading] = useState(true);
+  const openLogSheet = useUiStore((s) => s.openLogSheet);
+  // The sheet saves OVER this card, so the focus below never fires for it (CUL-3352).
+  const recordVersion = useRecordChangeStore((s) => s.version);
 
   // Clear to the loading state the instant the active pet changes, so a pet switch
   // never flashes the previous pet's trend while the new read is in flight.
@@ -91,7 +96,9 @@ export function WeightTrendCard({ petId, petName, snapshotKg, onLayout }: Props)
         }
       })();
       return () => { cancelled = true; };
-    }, [petId]),
+      // `recordVersion` re-runs the read; nothing here reads it.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [petId, recordVersion]),
   );
 
   const hasReadings = trend != null && trend.readingCount > 0;
@@ -113,13 +120,13 @@ export function WeightTrendCard({ petId, petName, snapshotKg, onLayout }: Props)
       {/* Primary action, every state — logging the next reading is always the wanted
           next step (the empty/single states explicitly invite it). Weight is the one
           event whose value IS the entry, so this can't be a one-tap like "Log a dose";
-          it opens the numeric quick-log step (pre-filled with the last reading). */}
+          it opens the log sheet at the number, which starts empty. */}
       {/* No hitSlop: this is already a 44pt box, so slop buys it no reach and only
           reaches UP into the readings row above it — the CUL-612 overlap, where a tap
           meant for "see the readings" would resolve to "open the log screen" by
           z-order (CUL-579: grow the box, or delete the slop; never both). */}
       <Pressable
-        onPress={() => router.push('/log?type=weight_check')}
+        onPress={() => openLogSheet('weight_check')}
         style={styles.action}
         accessibilityRole="button"
         accessibilityLabel={`Log a weigh-in for ${petName}`}

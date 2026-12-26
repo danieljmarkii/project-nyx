@@ -6,10 +6,10 @@
 import { EVENT_TYPES, EventTypeKey, SYMPTOM_TYPES } from '../constants/eventTypes';
 import { commitToneOf, doseCelebrates } from './commitTone';
 
-describe('commitToneOf: the calm beat rides SYMPTOM_TYPES, plus Other', () => {
-  it('the calm beat is exactly SYMPTOM_TYPES ∪ {other}, over every EVENT_TYPES key', () => {
+describe('commitToneOf: the calm beat rides SYMPTOM_TYPES, plus Other and a weight', () => {
+  it('the calm beat is exactly SYMPTOM_TYPES ∪ {other, weight_check}, over every EVENT_TYPES key', () => {
     const calm = (Object.keys(EVENT_TYPES) as EventTypeKey[]).filter((k) => commitToneOf(k) === 'calm').sort();
-    expect(calm).toEqual([...SYMPTOM_TYPES, 'other'].sort());
+    expect(calm).toEqual([...SYMPTOM_TYPES, 'other', 'weight_check'].sort());
   });
 
   it('a normal stool and a meal keep the celebrate beat', () => {

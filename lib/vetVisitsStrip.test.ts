@@ -4,6 +4,7 @@ import {
   formatAppointmentDay,
   parseAppointmentQuestions,
   readHomeAppointment,
+  readTodayVisitTime,
   resolveStripPhase,
   saveAppointmentQuestions,
 } from './vetVisits';
@@ -372,5 +373,40 @@ describe('a possible phantom recheck booking on Home (CUL-2793)', () => {
     const strip = await readHomeAppointment('pet-a', now);
     expect(strip?.view.where).toBe('Riverside Animal Hospital · Dental cleaning');
     expect(strip?.view.when).not.toMatch(/^Recheck around/);
+  });
+});
+
+// *At the vet* on the weight sheet (weight log spec §7 criterion 6, CUL-3352). Every instant
+// is built from local components (C-29), so the CI zones move the day with the clock.
+describe('readTodayVisitTime — the booking a weight can be dated to', () => {
+  const now = new Date(2026, 10, 14, 19, 30);
+  const booked = (d: Date) => ({ scheduled_at: d.toISOString() });
+  const tenThirty = new Date(2026, 10, 14, 10, 30);
+
+  it('answers with the booking’s own time, in either ISO spelling', async () => {
+    rows.appointments = [booked(tenThirty)];
+    expect((await readTodayVisitTime('pet-a', now))?.getTime()).toBe(tenThirty.getTime());
+    rows.appointments = [{ scheduled_at: tenThirty.toISOString().replace(/\.\d{3}Z$/, '+00:00') }];
+    expect((await readTodayVisitTime('pet-a', now))?.getTime()).toBe(tenThirty.getTime());
+  });
+
+  it.each([
+    ['yesterday', new Date(2026, 10, 13, 10, 30)],
+    ['tomorrow', new Date(2026, 10, 15, 10, 30)],
+    ['today with no time given', new Date(2026, 10, 14, 0, 0)],
+    ['later today, which a weight can’t be dated to', new Date(2026, 10, 14, 20, 0)],
+  ])('offers nothing for a booking %s', async (_name, at) => {
+    rows.appointments = [booked(at)];
+    expect(await readTodayVisitTime('pet-a', now)).toBeNull();
+  });
+
+  it('takes the later of two that have passed, and still answers once the visit is logged', async () => {
+    const noon = new Date(2026, 10, 14, 12, 0);
+    rows.appointments = [booked(noon), booked(tenThirty), booked(new Date(2026, 10, 14, 21, 0))];
+    readCalls.length = 0;
+    expect((await readTodayVisitTime('pet-a', now))?.getTime()).toBe(noon.getTime());
+    const sql = readCalls.find((q) => /FROM vet_appointments/.test(q));
+    expect(sql).toMatch(/deleted_at IS NULL AND cancelled_at IS NULL/);
+    expect(sql).not.toMatch(/vet_visit_id/);
   });
 });

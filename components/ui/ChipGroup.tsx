@@ -106,7 +106,7 @@ function SettlingChip({ active, variant, disabled, children }: {
   // parent's bounds (Android rejects the touch at the parent), and this wrapper is sized
   // exactly to the chip, so without it the 44pt floor (C-5) would shrink to the 32pt box.
   return (
-    <View style={disabled && styles.disabled} hitSlop={FILTER_CHIP_HITSLOP} testID="chip-group-chip">
+    <View style={[styles.chip, disabled && styles.disabled]} hitSlop={FILTER_CHIP_HITSLOP} testID="chip-group-chip">
       <View pointerEvents="none" style={[paint.base, styles.layer]} />
       <Animated.View
         pointerEvents="none"
@@ -128,6 +128,10 @@ const styles = StyleSheet.create({
     // overlap into a shared, ambiguous band. space2 keeps the rows' tap zones apart.
     columnGap: theme.space1,
     rowGap: theme.space2,
+  },
+  // A long option at the largest text wraps its words inside the group, never past it.
+  chip: {
+    maxWidth: '100%',
   },
   // Each layer fills the chip's box exactly; `minHeight` from the paint is overridden so
   // a layer never pushes past a chip that is shorter than it.

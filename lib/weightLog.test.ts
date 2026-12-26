@@ -1,0 +1,267 @@
+// The one save for a weight, and its Undo, over a REAL database (node:sqlite on the app's own
+// schema): weight log spec §7 criteria 7 and 9 (CUL-3352). The claims are about what the
+// RECORD and the profile weight hold afterwards, so the reads, the soft delete and the
+// reversal are the shipped ones; only the network and the screens' own edges are stubbed.
+
+const { DatabaseSync } = require('node:sqlite');
+
+interface RawDb {
+  exec(sql: string): void;
+  prepare(sql: string): {
+    run(...params: unknown[]): { changes: number };
+    all(...params: unknown[]): Record<string, unknown>[];
+    get(...params: unknown[]): Record<string, unknown> | undefined;
+  };
+}
+let mockDb: RawDb;
+let mockFailInsert = false;
+const mockAdapter = {
+  runAsync: async (sql: string, params: unknown[] = []) => {
+    if (mockFailInsert && /INSERT INTO weight_checks/.test(sql)) throw new Error('disk full');
+    return mockDb.prepare(sql).run(...params);
+  },
+  getAllAsync: async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).all(...params),
+  getFirstAsync: async (sql: string, params: unknown[] = []) => mockDb.prepare(sql).get(...params) ?? null,
+  withTransactionAsync: async (task: () => Promise<void>) => {
+    mockDb.exec('BEGIN');
+    try { await task(); mockDb.exec('COMMIT'); } catch (e) { mockDb.exec('ROLLBACK'); throw e; }
+  },
+};
+jest.mock('expo-sqlite', () => ({ openDatabaseSync: () => mockAdapter }));
+
+// `pets` on the server: one row, its writes applied as PostgREST would, filters included.
+const mockServer = { weight_kg: null as number | null };
+// Holds the NEXT write only: holding every write would let a later one keep its place in line
+// by luck, and the order between them is the claim.
+let mockHold: Promise<void> | null = null;
+const mockTakeHold = () => { const held = mockHold ?? Promise.resolve(); mockHold = null; return held; };
+jest.mock('./supabase', () => ({
+  supabase: {
+    from: () => ({
+      update: (patch: { weight_kg: number | null }) => {
+        const filters: [string, unknown][] = [];
+        const query = {
+          eq: (column: string, value: unknown) => { filters.push([column, value]); return query; },
+          then: (ok: (r: { error: null }) => unknown, no?: (e: unknown) => unknown) => mockTakeHold().then(() => {
+            const gate = filters.find(([c]) => c === 'weight_kg');
+            if (!gate || gate[1] === mockServer.weight_kg) mockServer.weight_kg = patch.weight_kg;
+            return { error: null };
+          }).then(ok, no),
+        };
+        return query;
+      },
+    }),
+  },
+}));
+jest.mock('./sync', () => ({
+  syncPendingEvents: jest.fn(async () => {}),
+  syncPendingWeightChecks: jest.fn(async () => {}),
+  syncPendingAttachments: jest.fn(async () => {}),
+}));
+jest.mock('./signal', () => ({ triggerSignalRegenDebounced: jest.fn() }));
+jest.mock('./attachments', () => ({ queueRemovedLogPhotosForPurge: jest.fn(async () => {}) }));
+jest.mock('./haptics', () => ({
+  commitRoutine: jest.fn(), commitSymptom: jest.fn(), selectChip: jest.fn(), destructiveConfirm: jest.fn(),
+}));
+jest.mock('./incidentFloorQueue', () => ({ writeOwingFloorCheck: (_id: string, write: () => Promise<unknown>) => write() }));
+jest.mock('./trialContaminant', () => ({ forgetFlagsSpentByEvent: jest.fn(async () => {}), forgetFlaggedFoodInTrial: jest.fn() }));
+
+import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
+import { computeWeightTrend, getWeightHistory } from './weight';
+import { saveWeight } from './weightLog';
+import { useEventStore } from '../store/eventStore';
+import { useMomentStore } from '../store/momentStore';
+import { usePetStore } from '../store/petStore';
+import { useRecordChangeStore } from '../store/recordChangeStore';
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const profileKg = (id = 'nyx') => usePetStore.getState().pets.find((p) => p.id === id)?.weight_kg;
+const readings = () => mockDb.prepare(
+  `SELECT wc.weight_kg AS kg, wc.source, wc.source_basis, e.occurred_at, e.occurred_at_source, e.pet_id
+     FROM weight_checks wc JOIN events e ON e.id = wc.event_id WHERE e.deleted_at IS NULL ORDER BY e.occurred_at`,
+).all();
+
+const NOV_14 = new Date(2026, 10, 14, 19, 30);
+const JUN_15 = new Date(2026, 5, 15, 9, 0);
+const DEC_1 = new Date(2026, 11, 1, 8, 0);
+const save = (weightKg: number, occurredAt: Date, over: Partial<Parameters<typeof saveWeight>[0]> = {}) =>
+  saveWeight({ petId: 'nyx', weightKg, occurredAt, occurredAtSource: 'manual', ...over });
+
+function seedProfile(kg: number | null) {
+  const pets = [{ id: 'nyx', name: 'Nyx', weight_kg: kg }, { id: 'mochi', name: 'Mochi', weight_kg: 5 }];
+  usePetStore.setState({ pets: pets as never, activePet: pets[0] as never });
+  mockServer.weight_kg = kg;
+}
+
+beforeEach(async () => {
+  mockDb = new DatabaseSync(':memory:');
+  mockDb.exec(BASE_SCHEMA_SQL);
+  await applyColumnUpgrades(async (sql) => mockDb.exec(sql));
+  mockFailInsert = false;
+  mockHold = null;
+  seedProfile(4.2);
+  useMomentStore.setState({ visible: false, payload: null, removed: false });
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+});
+afterEach(() => {
+  useMomentStore.getState().hide();
+  jest.restoreAllMocks();
+});
+
+describe('the save', () => {
+  it('writes one home scale reading as the owner gave it, moves the profile weight, and tells the cards', async () => {
+    const before = useRecordChangeStore.getState().version;
+    const saved = await save(3.67, NOV_14);
+    await settle();
+    expect(readings()).toEqual([{
+      kg: 3.67, source: 'home_scale', source_basis: 'entry', pet_id: 'nyx',
+      occurred_at: NOV_14.toISOString(), occurred_at_source: 'manual',
+    }]);
+    expect(saved).toMatchObject({ petId: 'nyx', weightKg: 3.67, previousSnapshotKg: 4.2 });
+    expect(profileKg()).toBe(3.67);
+    expect(mockServer.weight_kg).toBe(3.67);
+    expect(useRecordChangeStore.getState().version).toBe(before + 1);
+  });
+
+  it('a weight dated back lands on its day and leaves the profile at the newest reading', async () => {
+    await save(3.67, NOV_14);
+    await save(4.4, JUN_15);
+    await settle();
+    expect(readings().map((r) => r.kg)).toEqual([4.4, 3.67]);
+    expect(profileKg()).toBe(3.67);
+    expect(mockServer.weight_kg).toBe(3.67);
+  });
+
+  it('writes for the pet it was given, whichever is selected', async () => {
+    await save(5.2, NOV_14, { petId: 'mochi' });
+    await settle();
+    expect(readings()[0].pet_id).toBe('mochi');
+    expect(profileKg('mochi')).toBe(5.2);
+    expect(profileKg('nyx')).toBe(4.2);
+  });
+
+  // Two weights at one *At the vet*: a tie would let the first, wrong one stand.
+  it('at an instant already taken, the later entry sorts last and wins', async () => {
+    await save(4.4, NOV_14);
+    await save(3.72, NOV_14);
+    const third = await save(3.73, NOV_14);
+    await settle();
+    expect(readings().map((r) => r.kg)).toEqual([4.4, 3.72, 3.73]);
+    expect(Date.parse(third.occurredAtIso) - NOV_14.getTime()).toBe(2000);
+    expect(profileKg()).toBe(3.73);
+    // Once synced, the rows come back in PostgREST's spelling, and the report, Ask and the
+    // cards sort that text with localeCompare: the corrected weight must still be the latest.
+    for (const { occurred_at } of readings()) {
+      const synced = String(occurred_at).replace(/\.000Z$/, '+00:00').replace(/Z$/, '+00:00');
+      mockDb.prepare('UPDATE events SET occurred_at = ? WHERE occurred_at = ?').run(synced, occurred_at);
+    }
+    expect(readings().map((r) => String(r.occurred_at)).sort((a, b) => a.localeCompare(b)))
+      .toEqual(readings().map((r) => r.occurred_at));
+    expect(computeWeightTrend(await getWeightHistory('nyx')).latestLbs).toBe(8.2);
+    // Another pet's reading, or an undone one, takes no instant.
+    expect((await save(5, NOV_14, { petId: 'mochi' })).occurredAtIso).toBe(NOV_14.toISOString());
+  });
+
+  it('is done once it is on the phone, however slow the network is', async () => {
+    let answer: () => void = () => {};
+    mockHold = new Promise((r) => { answer = r; });
+    await expect(save(3.67, NOV_14)).resolves.toMatchObject({ weightKg: 3.67 });
+    expect(profileKg()).toBe(3.67);
+    expect(mockServer.weight_kg).toBe(4.2);
+    answer();
+    await settle();
+    expect(mockServer.weight_kg).toBe(3.67);
+  });
+
+  it('rejects only when nothing was written, and then moves nothing', async () => {
+    mockFailInsert = true;
+    await expect(save(3.67, NOV_14)).rejects.toThrow('disk full');
+    expect(mockDb.prepare('SELECT COUNT(*) AS n FROM events').get()).toEqual({ n: 0 });
+    expect(profileKg()).toBe(4.2);
+  });
+
+  it('a throw after the write is still a save', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const prepend = useEventStore.getState().prependEvent;
+    useEventStore.setState({ prependEvent: () => { throw new Error('row'); } });
+    await expect(save(3.67, NOV_14)).resolves.toMatchObject({ weightKg: 3.67 });
+    useEventStore.setState({ prependEvent: prepend });
+    expect(readings()).toHaveLength(1);
+  });
+});
+
+// Criterion 9, from each register's own Undo: the sheet's beat, and the full screen's card.
+describe.each(['sheet', 'full screen'] as const)('Undo from the %s', (surface) => {
+  async function saveAndUndo(kg: number, at: Date, whileSaved?: () => Promise<void>) {
+    const saved = await save(kg, at);
+    await whileSaved?.();
+    const common = {
+      tone: 'calm' as const, eventId: saved.eventId, occurredAt: saved.occurredAtIso,
+      previousSnapshotKg: saved.previousSnapshotKg, snapshotWrittenKg: saved.snapshotWrittenKg,
+    };
+    if (surface === 'sheet') useMomentStore.getState().showSheetBeat({ ...common, hasDoor: true });
+    else useMomentStore.getState().showNamed({ ...common, petId: saved.petId, record: { kind: 'weight', weightKg: kg } });
+    expect(await useMomentStore.getState().undo(saved.eventId)).toBe('removed');
+  }
+
+  it.each([[4.2], [null]])('a first weigh-in gives back the profile weight it replaced: %p', async (before) => {
+    seedProfile(before);
+    await saveAndUndo(36.7, NOV_14, async () => {
+      await settle();
+      expect(profileKg()).toBe(36.7);
+      expect(mockServer.weight_kg).toBe(36.7);
+    });
+    await settle();
+    expect(readings()).toHaveLength(0);
+    expect(profileKg()).toBe(before);
+    expect(mockServer.weight_kg).toBe(before);
+  });
+
+  it('a later one goes back to the reading before it; one dated back moves nothing', async () => {
+    await save(3.67, NOV_14);
+    await saveAndUndo(37, DEC_1);
+    await settle();
+    expect(profileKg()).toBe(3.67);
+    expect(mockServer.weight_kg).toBe(3.67);
+    await saveAndUndo(4.4, JUN_15);
+    await settle();
+    expect(readings().map((r) => r.kg)).toEqual([3.67]);
+    expect(profileKg()).toBe(3.67);
+    expect(mockServer.weight_kg).toBe(3.67);
+  });
+
+  it.each([
+    ['newer', 36.7, DEC_1], ['dated back', 36.7, JUN_15],
+    ['newer, the same number', 4, DEC_1], ['dated back, the same number', 4, JUN_15],
+  ])('a weight typed in Edit profile since the last weigh-in comes back too: %s', async (_name, kg, at) => {
+    await save(3.67, NOV_14);
+    await settle();
+    usePetStore.getState().patchPetById('nyx', { weight_kg: 4 });
+    mockServer.weight_kg = 4;
+    await saveAndUndo(kg, at);
+    await settle();
+    expect(profileKg()).toBe(4);
+    expect(mockServer.weight_kg).toBe(4);
+  });
+
+  it('a stale copy of an older reading does not: the latest reading answers', async () => {
+    await save(4.4, JUN_15);
+    await save(3.67, NOV_14);
+    await settle();
+    usePetStore.getState().patchPetById('nyx', { weight_kg: 4.4 });
+    await saveAndUndo(36.7, DEC_1);
+    await settle();
+    expect(profileKg()).toBe(3.67);
+    expect(mockServer.weight_kg).toBe(3.67);
+  });
+
+  it('beats its own save to the network: the undone number never lands last', async () => {
+    let release: () => void = () => {};
+    mockHold = new Promise((r) => { release = r; });
+    await saveAndUndo(36.7, NOV_14);
+    expect(profileKg()).toBe(4.2);
+    release();
+    await settle();
+    expect(mockServer.weight_kg).toBe(4.2);
+  });
+});

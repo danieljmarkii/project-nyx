@@ -60,3 +60,12 @@ describe('discardGuardCopy', () => {
     }
   });
 });
+
+describe('a typed weight (CUL-3352)', () => {
+  it('asks, and names the number first', () => {
+    expect(discardGuardCopy({ ...clean, hasNumber: true })?.body).toBe('The number won’t be saved.');
+    expect(discardGuardCopy({ ...clean, hasNumber: true, timeTouched: true })?.body)
+      .toBe('The number and the time you set won’t be saved.');
+    expect(discardGuardCopy({ ...clean, hasNumber: false })).toBeNull();
+  });
+});

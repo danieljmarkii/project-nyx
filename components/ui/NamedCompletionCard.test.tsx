@@ -184,7 +184,7 @@ describe('NamedCompletionCard — what it says', () => {
   it('names the weight value the owner just typed', () => {
     const view = render(<NamedCompletionCard />);
     seed({ record: { kind: 'weight', weightKg: 5.62 } });
-    view.getByText('Weight · 12.4 lbs');
+    view.getByText('Weight · 12.4 lb');
   });
 
   it('says where the record went, naming the pet', () => {

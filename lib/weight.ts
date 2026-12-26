@@ -24,7 +24,7 @@
 import { getDb } from './db';
 import { supabase } from './supabase';
 import { syncPendingEvents, syncPendingWeightChecks } from './sync';
-import { uuid } from './utils';
+import { formatTime, localDayIndex, uuid } from './utils';
 import { LATEST_WEIGHING_QUERY, LATEST_WEIGHT_KG_QUERY } from './weightQueries';
 import { usePetStore } from '../store/petStore';
 import { kgToLbs, kgToLbsNum, lbsToKg, parseTypedLbs } from './weightUnits';
@@ -67,7 +67,7 @@ export const MAX_WEIGHT_LBS = 500;
 // unreadable text and the fat-fingered `9999` before any conversion happens.
 //
 // Scope, so this is not read as more than it is: calling this function is what
-// protects a path, and every path that writes a WEIGH-IN does (`app/log.tsx` for
+// protects a path, and every path that writes a WEIGH-IN does (`lib/weightLog.ts` for
 // the value and the Log button alike, `app/edit-event.tsx`). `pets.weight_kg` is
 // NOT thereby safe — `EditPetModal` writes that column through a hand-rolled
 // `!isNaN` and never reaches here, so it still accepts 0 and negatives (CUL-765).
@@ -218,8 +218,108 @@ export function weightHint(input: {
   const { petName, last, profileKg } = input;
   if (last === undefined) return null;
   if (last) return `Last: ${kgToLbs(last.weightKg)} lb on ${formatWeightDate(last.occurredAt)}`;
-  if (profileKg != null && profileKg > 0) return `From ${petName}'s profile: ${kgToLbs(profileKg)} lb`;
-  return `${petName}'s first weigh-in`;
+  if (profileKg != null && profileKg > 0) return `From ${petName}’s profile: ${kgToLbs(profileKg)} lb`;
+  return `${petName}’s first weigh-in`;
+}
+
+// The line that takes the hint's place when the typed number is a long way from the last
+// weigh-in: over one and a half times it, or under two thirds of it (weight log spec §2.2,
+// LT-5, CUL-3352). It asks for a check and never stops a save.
+//
+// A low number may be the start of a longer one: the "8" of "80.5" is a tenth of the last
+// reading for one keystroke. So a low one waits until it holds a decimal digit, or until the
+// typing has paused (`settled`, the caller's clock). A high one is already wrong as typed.
+//
+// Null for a number the save would refuse: "log it if it's right" beside a button that is off
+// would not be true. Read against the last WEIGH-IN only, never a weight typed at setup.
+export function weightFarOffLine(input: {
+  typed: string;
+  last: { weightKg: number; occurredAt: string } | null | undefined;
+  settled: boolean;
+}): string | null {
+  const { typed, last, settled } = input;
+  if (!last || parseWeightLbsToKg(typed) == null) return null;
+  const lbs = parseTypedLbs(typed);
+  if (lbs == null) return null;
+  const lastLbs = kgToLbsNum(last.weightKg);
+  const high = lbs * 2 > lastLbs * 3;
+  const low = lbs * 3 < lastLbs * 2 && (settled || /[.,]\d/.test(typed));
+  if (!high && !low) return null;
+  return `That’s a long way from ${kgToLbs(last.weightKg)} lb on ${formatWeightDate(last.occurredAt)}. `
+    + 'Check the number, or log it if it’s right.';
+}
+
+// "today, 9:41 PM" · "yesterday, 7:02 AM" · "Nov 14, 10:30 AM", on LOCAL days. The day
+// matters here more than on other logs: a weight is often written down well after the scale.
+export function weighInWhen(at: Date, now: Date = new Date()): string {
+  const days = localDayIndex(now.getTime()) - localDayIndex(at.getTime());
+  const day = days === 0 ? 'today' : days === 1 ? 'yesterday' : formatWeightDate(at.toISOString());
+  return `${day}, ${formatTime(at)}`;
+}
+
+/**
+ * The instant to store a weigh-in at: `at`, or a second past any reading this pet already
+ * has there. *At the vet* gives every weight of a visit the booking's one instant, and a tie
+ * has no "later": the report kept the first entry and dropped the correction, so a 16% loss
+ * read as 1% (adversarial pass, CUL-3352). A second is never shown, and it puts the
+ * entry the owner made last, last, for every reader. A SECOND, not a millisecond: once synced
+ * the two read `…:00+00:00` and `…:00.001+00:00`, and the readers that sort with
+ * `localeCompare` (the report, Ask, the cards' trend) put the dot first, which is the same
+ * wrong answer again (pass 2).
+ */
+export async function freeWeighInInstant(petId: string, at: Date): Promise<Date> {
+  const rows = await getDb().getAllAsync<{ occurred_at: string }>(
+    `SELECT occurred_at FROM events WHERE pet_id = ? AND event_type = 'weight_check' AND deleted_at IS NULL`,
+    [petId],
+  );
+  // Parsed, never matched as text (C-40).
+  const taken = new Set((rows ?? []).map((r) => new Date(r.occurred_at).getTime()));
+  let ms = at.getTime();
+  while (taken.has(ms)) ms += 1000;
+  return new Date(ms);
+}
+
+// ── The profile weight's server write (CUL-3352) ──────────────────────────────
+//
+// `lib/weightLog.ts` calls a weigh-in saved once it is on the phone, and this write follows
+// behind. So an Undo can arrive while it is still in flight, and the reversal's own server
+// write is gated on the row holding the reading's value: sent first, it would match nothing,
+// and this one would then land the number the owner had just undone. The delete side below
+// waits for whatever is in flight here for that pet before it sends its own.
+const snapshotWriteInFlight = new Map<string, Promise<void>>();
+
+/** How long a later SAVE waits for the one before it. Bounded, so a request that never
+ *  answers holds no later weight up: past this the order is not guaranteed, and the later
+ *  reading's own push re-points the column (lib/sync.ts). An Undo's write has no bound: sent
+ *  early it matches nothing, and nothing would send it again. */
+export const SNAPSHOT_WAIT_MS = 10_000;
+
+/** Resolves when this pet's in-flight snapshot write settles, or at the bound. */
+function afterSnapshotWrite(petId: string): Promise<void> | null {
+  const prior = snapshotWriteInFlight.get(petId);
+  if (!prior) return null;
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, SNAPSHOT_WAIT_MS);
+    void prior.then(() => { clearTimeout(timer); resolve(); });
+  });
+}
+
+/** Point `pets.weight_kg` at `weightKg` on the server. Best effort: a failure is said in the
+ *  log, and the reading's own push re-points the column when it lands (lib/sync.ts). */
+export function pushWeightSnapshot(petId: string, weightKg: number): Promise<void> {
+  const write = (afterSnapshotWrite(petId) ?? Promise.resolve()).then(async () => {
+    try {
+      const { error } = await supabase.from('pets').update({ weight_kg: weightKg }).eq('id', petId);
+      if (error) console.warn('[weight] pets.weight_kg snapshot update failed:', error.message);
+    } catch (e) {
+      console.warn('[weight] pets.weight_kg snapshot update threw:', e);
+    }
+  });
+  snapshotWriteInFlight.set(petId, write);
+  void write.then(() => {
+    if (snapshotWriteInFlight.get(petId) === write) snapshotWriteInFlight.delete(petId);
+  });
+  return write;
 }
 
 // ── Edit side (B-197) ─────────────────────────────────────────────────────────
@@ -296,8 +396,8 @@ export async function updateWeightCheck(
 
 // ── Delete side (CUL-641) ────────────────────────────────────────────────────
 //
-// The write side re-points `pets.weight_kg` at the latest reading (app/log.tsx's
-// handleConfirmWeight) and so does the edit side (updateWeightCheck above). No
+// The write side re-points `pets.weight_kg` at the latest reading (`saveWeight`,
+// lib/weightLog.ts) and so does the edit side (updateWeightCheck above). No
 // DELETE path had a counterpart, and `reconcilePetWeightSnapshot` (lib/sync.ts)
 // could not stand in for one: it fires only from syncPendingWeightChecks, over
 // `weight_checks` rows with `synced = 0`, and a soft delete writes its tombstone
@@ -315,8 +415,9 @@ export async function updateWeightCheck(
 // ── THE RULE, IN ONE SENTENCE ────────────────────────────────────────────────
 // A delete may only ever undo the snapshot write THIS reading made. So: if the
 // snapshot is not this reading's value, leave it entirely alone; if it is, it
-// becomes the latest REMAINING reading, else the value this reading displaced if
-// the caller knows it, else null.
+// becomes the value this reading displaced when the caller knows it and it was the
+// owner's own typing (CUL-3352), else the latest REMAINING reading, else the displaced
+// value, else null.
 //
 // ── WHY THE GATE, AND WHY THE FIRST DRAFT WITHOUT IT WAS WRONG ───────────────
 // The first version had no gate: it re-pointed at the latest remaining reading
@@ -376,6 +477,17 @@ function isSameStoredWeight(a: number, b: number): boolean {
   return Math.abs(a - b) < STORED_WEIGHT_EPSILON_KG;
 }
 
+/** Readings undone earlier count too: what one left behind is still a copy, never the owner's
+ *  typing. The one being undone NOW does not: the weight was displaced before it existed, so
+ *  an owner who typed 4.0 and then logged 4.0 typed it. */
+async function isOneOfTheReadings(petId: string, kg: number, undoneEventId: string): Promise<boolean> {
+  const row = await getDb().getFirstAsync<{ found: number }>(
+    `SELECT 1 AS found FROM weight_checks WHERE pet_id = ? AND event_id != ? AND ABS(weight_kg - ?) < ? LIMIT 1`,
+    [petId, undoneEventId, kg, STORED_WEIGHT_EPSILON_KG],
+  );
+  return row != null;
+}
+
 /**
  * Re-point `pets.weight_kg` after an event has been soft-deleted. A no-op for
  * every event that is not a weight check.
@@ -409,7 +521,7 @@ function isSameStoredWeight(a: number, b: number): boolean {
  */
 export async function reconcileWeightSnapshotAfterDelete(
   eventId: string,
-  restore?: { restoreToKg: number | null },
+  restore?: { restoreToKg: number | null; writtenKg?: number },
 ): Promise<{ petId: string; intendedSnapshotKg: number | null } | null> {
   try {
     const db = getDb();
@@ -453,21 +565,32 @@ export async function reconcileWeightSnapshotAfterDelete(
     // "this device has not pulled them yet" — and the snapshot is then cleared over a
     // record the server knows is not empty. CUL-575's rule (a read that has not
     // answered is never an empty record) reaching the sync layer. Stated rather than
-    // fixed here because app/log.tsx's write path and lib/sync.ts's retry share the
+    // fixed here because lib/weightLog.ts and lib/sync.ts's retry share the
     // same read, so the discrimination belongs in one place across all three; CUL-694
     // largely absorbs it by giving the null a stored displaced value to fall through to.
     const latestKg = await getLatestWeightKg(row.pet_id);
     // What the snapshot becomes IF the gates below agree this reading owns it — the
     // INTENT, which is all this function ever returns. The null is honest rather than
     // lossy: the displaced value was already gone before this delete began (header).
-    const intendedSnapshotKg = latestKg ?? (restore ? restore.restoreToKg : null);
+    // A displaced weight that is none of this pet's readings was TYPED (Edit profile), after
+    // the last weigh-in, and has no other home on the phone, so it goes back as it was. One
+    // that matches a reading is a copy of it, perhaps a stale one, and the record answers.
+    const displacedKg = restore?.restoreToKg ?? null;
+    const typedKg = latestKg != null && displacedKg != null && !(await isOneOfTheReadings(row.pet_id, displacedKg, eventId))
+      ? displacedKg : null;
+    const intendedSnapshotKg = typedKg ?? latestKg ?? displacedKg;
+
+    // The number the gates look for: what the save WROTE when the caller knows it, else the
+    // reading's own. They differ for a weight dated back, whose save points the profile at
+    // the newest reading instead (CUL-3352).
+    const heldKg = restore?.writtenKg ?? row.weight_kg;
 
     // ── TWO GATES, because there are two copies of the snapshot ──────────────
     // The identity question — "is the snapshot THIS reading's value?" — has to be
     // asked separately of the local copy and the server row, because they are allowed
-    // to disagree and the app knows it: `app/log.tsx` patches the store only when its
-    // server write SUCCEEDED and the pet is still active, and nothing re-reads `pets`
-    // except `usePet`'s `[user]` effect. Asking the store and then acting on the
+    // to disagree and the app knows it: `lib/weightLog.ts` patches the store as the reading
+    // lands on the phone and its server write follows, or fails, behind it, and nothing
+    // re-reads `pets` except `usePet`'s `[user]` effect. Asking the store and then acting on the
     // server — which is what the first version of this gate did — gets it wrong in
     // both directions, and the adversarial pass found both:
     //
@@ -491,7 +614,7 @@ export async function reconcileWeightSnapshotAfterDelete(
     // the pet the record belonged to, and `selectPet` never refetches, so switching to
     // that pet re-showed the number the owner had just removed.
     const pet = usePetStore.getState().pets.find((p) => p.id === row.pet_id);
-    if (pet?.weight_kg != null && isSameStoredWeight(pet.weight_kg, row.weight_kg)) {
+    if (pet?.weight_kg != null && isSameStoredWeight(pet.weight_kg, heldKg)) {
       usePetStore.getState().patchPetById(row.pet_id, { weight_kg: intendedSnapshotKg });
     }
 
@@ -504,11 +627,11 @@ export async function reconcileWeightSnapshotAfterDelete(
     //
     // This is the shape the sync-side retry uses too (lib/sync.ts), which is the point:
     // the rule cannot be enforced in one layer and skipped in the other.
-    void supabase
+    const sendReconcile = () => supabase
       .from('pets')
       .update({ weight_kg: intendedSnapshotKg })
       .eq('id', row.pet_id)
-      .eq('weight_kg', row.weight_kg)
+      .eq('weight_kg', heldKg)
       .then(
         ({ error }: { error: { message: string } | null }) => {
           if (error) console.warn('[weight] snapshot reconcile after delete failed:', error.message);
@@ -519,6 +642,11 @@ export async function reconcileWeightSnapshotAfterDelete(
         // write is exactly the kind of noise that gets a real one ignored.
         (e: unknown) => console.warn('[weight] snapshot reconcile after delete threw:', e),
       );
+    // Behind the save's own write when that is still in flight (`pushWeightSnapshot`), or the
+    // gate would match nothing and the undone number would land after it.
+    const saveInFlight = snapshotWriteInFlight.get(row.pet_id);
+    if (saveInFlight) void saveInFlight.then(sendReconcile);
+    else void sendReconcile();
 
     return { petId: row.pet_id, intendedSnapshotKg };
   } catch (e) {

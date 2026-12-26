@@ -221,11 +221,10 @@ describe('amendment 2 — a symptom opens its confirm and never writes', () => {
     await hold(view);
     move(view, centreOf('fab-pill-weight'));
     expect(StyleSheet.flatten(view.getByTestId('fab-pill-weight').props.style).backgroundColor).toBe(theme.colorSurfaceSubtle);
-    expect(router.push).not.toHaveBeenCalled();
-    lift(view, centreOf('fab-pill-weight'));
-    expect(router.push).toHaveBeenCalledTimes(1);
-    expect(router.push).toHaveBeenCalledWith('/log?type=weight_check');
     expect(useUiStore.getState().logSheet).toBeNull();
+    lift(view, centreOf('fab-pill-weight'));
+    expect(router.push).not.toHaveBeenCalled();
+    expect(useUiStore.getState().logSheet).toEqual({ initialType: 'weight_check', veil: 'handed' });
     expect(insertMeal).not.toHaveBeenCalled();
   });
 

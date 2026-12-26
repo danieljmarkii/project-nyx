@@ -1449,7 +1449,7 @@ async function drainWeightChecksQueue(): Promise<void> {
   }), childCtx);
 
   // CUL-293 — reconcile the denormalized pets.weight_kg snapshot for each pet whose
-  // reading just landed. The inline snapshot write at log/edit time (app/log.tsx and
+  // reading just landed. The inline snapshot write at log/edit time (lib/weightLog.ts and
   // lib/weight.ts updateWeightCheck) is best-effort and is silently SKIPPED offline —
   // the direct pets update simply fails and is only console.warn'd, so the server
   // snapshot drifts from the reliably-synced weight_checks and never self-corrects.
@@ -1839,9 +1839,11 @@ async function drainEventsQueue(): Promise<void> {
   // written, and the correction is the whole of CUL-699. `reverseLoggedEvent` calls the
   // client-side reconcile and THEN syncPendingEvents, so every Undo of a weigh-in puts
   // two writes on the wire carrying the SAME `.eq('weight_kg', …)` filter and different
-  // values: the client's `restore.restoreToKg`, and this retry's `latest ?? null`. They
-  // disagree on exactly one set — no reading remains AND a restore was supplied, which
-  // is the mis-typed first-ever weigh-in CUL-641 was filed about. Normally the client
+  // values: the client's restored weight, and this retry's `latest ?? null`. They
+  // disagree on two sets — no reading remains AND a restore was supplied, which is the
+  // mis-typed first-ever weigh-in CUL-641 was filed about; and a displaced weight the
+  // owner had TYPED, which the client puts back over the latest reading (CUL-3352). Both
+  // are on CUL-3379. Normally the client
   // wins and this write matches zero rows, because the snapshot is no longer the deleted
   // reading's value. But that client write is fire-and-forget behind a console.warn, so
   // ANY failure to land hands the outcome to this one — and a 401 in the token-expiry
@@ -1882,7 +1884,7 @@ async function drainEventsQueue(): Promise<void> {
 // still holds other readings, so pets.weight_kg is cleared over a record that is not
 // empty. That is CUL-575's rule — a read that has not answered is never an empty record
 // — arriving in the sync layer. Left stated rather than fixed because the exposure
-// predates this loop and is shared by the client reconcile and app/log.tsx's write path,
+// predates this loop and is shared by the client reconcile and lib/weightLog.ts,
 // so a fix belongs in one place across all three; CUL-694 largely absorbs it, since a
 // stored displaced value is what the null then falls through to.
 //

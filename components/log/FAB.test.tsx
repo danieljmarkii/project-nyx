@@ -188,15 +188,14 @@ describe('FAB — the rows that open the log sheet', () => {
   });
 });
 
-// CUL-3351 (LW-1, weight log spec §1): Weight is its own door, and until the short sheet
-// ships it opens the full screen, as Log food does.
+// CUL-3351 (LW-1, weight log spec §1): Weight is its own door. It opens the short sheet at
+// the number, under the fan's veil, over the page the owner was on (CUL-3352).
 describe('FAB — the Weight row', () => {
-  it('opens the weight log, and closes the menu', async () => {
+  it('opens the weight sheet over the page, and closes the menu', async () => {
     const view = await openMenu();
     fireEvent.press(view.getByText('Weight'));
-    expect(router.push).toHaveBeenCalledTimes(1);
-    expect(router.push).toHaveBeenCalledWith('/log?type=weight_check');
-    expect(useUiStore.getState().logSheet).toBeNull();
+    expect(router.push).not.toHaveBeenCalled();
+    expect(useUiStore.getState().logSheet).toEqual({ initialType: 'weight_check', veil: 'handed' });
     await settleAnimations();
     expect(useUiStore.getState().fabMenuOpen).toBe(false);
   });

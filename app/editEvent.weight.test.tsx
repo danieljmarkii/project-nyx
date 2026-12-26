@@ -79,10 +79,11 @@ jest.mock('../store/eventStore', () => {
   const state = { patchInToday: (...a: unknown[]) => mockPatchInToday(...a) };
   return { useEventStore: Object.assign(() => state, { getState: () => state }) };
 });
-const mockUpdatePet = jest.fn();
+const mockPatchPet = jest.fn();
 jest.mock('../store/petStore', () => {
   const pets = [{ id: 'pet-cat', name: 'Pixel', species: 'cat', sex: 'female' }];
-  const state = { pets, activePet: pets[0], updatePet: (...a: unknown[]) => mockUpdatePet(...a) };
+  // Another pet is on screen: the record's own pet is the one kept in step.
+  const state = { pets, activePet: { ...pets[0], id: 'pet-dog', name: 'Rex' }, patchPetById: (...a: unknown[]) => mockPatchPet(...a) };
   return {
     ANONYMOUS_PET_NAME: 'your pet',
     resolveRecordPetName: (ps: { id: string; name?: string }[], petId: string | null) =>
@@ -130,7 +131,7 @@ describe('a weigh-in edit that leaves the weight alone (CUL-3371)', () => {
 
     expect(mockUpdateEvent).toHaveBeenCalledWith('evt-1', expect.objectContaining({ notes: 'After breakfast' }));
     expect(mockUpdateWeightCheck).not.toHaveBeenCalled();
-    expect(mockUpdatePet).not.toHaveBeenCalled();
+    expect(mockPatchPet).not.toHaveBeenCalled();
     expect(mockPatchInToday.mock.calls[0][1]).not.toHaveProperty('weight_kg');
     expect(mockStoredKg).toBe(2.71);
     expect(router.back).toHaveBeenCalled();
@@ -153,7 +154,7 @@ describe('a weigh-in edit that leaves the weight alone (CUL-3371)', () => {
 
     expect(mockUpdateEvent).toHaveBeenCalledWith('evt-1', expect.objectContaining({ occurred_at: mockMovedTo.toISOString() }));
     expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 2.71]]);
-    expect(mockUpdatePet).toHaveBeenCalledWith({ weight_kg: 2.71 });
+    expect(mockPatchPet).toHaveBeenCalledWith('pet-cat', { weight_kg: 2.71 });
   });
 
   it('a moved time keeps a weight that synced in while the screen was open', async () => {
@@ -187,7 +188,7 @@ describe('a weigh-in edit that changes the weight', () => {
     type('5.9');
     await save();
     expect(mockUpdateWeightCheck.mock.calls).toEqual([['evt-1', 2.68]]);
-    expect(mockUpdatePet).toHaveBeenCalledWith({ weight_kg: 2.68 });
+    expect(mockPatchPet).toHaveBeenCalledWith('pet-cat', { weight_kg: 2.68 });
     expect(mockPatchInToday.mock.calls[0][1]).toEqual(expect.objectContaining({ weight_kg: 2.68 }));
   });
 

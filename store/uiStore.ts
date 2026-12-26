@@ -91,14 +91,14 @@ export interface IntakeDoorRequest {
 
 /**
  * The types the log sheet can open STRAIGHT AT its confirm (CUL-504). Everything the
- * sheet completes in place, and nothing it hands off: Meal, Medication and Weight route
- * out to their own screens from the grid, and a `check_in` is a look, whose only door is
+ * sheet completes in place, Weight included (CUL-3352), and nothing it hands off: Meal and
+ * Medication route out to their own screens from the grid, and a `check_in` is a look, whose only door is
  * the Noticed card (E-6). Spelled here rather than imported from the sheet because this
  * file is in Home's import closure (see below) and the sheet is not allowed to be.
  */
 export type LogSheetConfirmType = Exclude<
   EventTypeKey,
-  'meal' | 'medication' | 'weight_check' | 'check_in'
+  'meal' | 'medication' | 'check_in'
 >;
 
 /**
@@ -123,7 +123,7 @@ export type LogSheetConfirmType = Exclude<
  *
  * The request is the sheet's visibility: non-null while it is up. `initialType` starts
  * the open at the confirm instead of the grid — the FAB's Vomit / Loose stool quick
- * taps. Null opens the grid.
+ * taps, and every door that logs a weight. Null opens the grid.
  *
  * `veil` (CUL-1642, D1 = D) says whose dim is on screen as the sheet opens. The fan's
  * three doors open the sheet from UNDER the fan's veil, the same `colorScrim`, so they
