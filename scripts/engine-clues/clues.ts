@@ -1727,8 +1727,12 @@ function eatingGap(k: Known): Clue[] {
   const other = new Set([...k.signs, ...k.doses].map((x) => k.day(x.at)).filter((d) => t - d < fort))
   const fed = new Set(meals.map((f) => k.day(f.at)))
   // Or the smaller number has been her pace for most of two months and she finishes what is put down: fewer, bigger meals.
+  // Both halves of the six weeks before have to be at it, and it has to have stopped falling: read as one, three weeks at
+  // her old pace and three of less already look like a new pace, with the pet now on half of even that.
   // That is a meal on nearly every day. A day with a pill and no meal is not one of those.
-  const settled = [...other].filter((d) => !fed.has(d)).length <= (1 - C.nearlyAlways) * fort && recent.days >= fort && recent.perDay <= C.mealsDown * was.perDay && rated.length >= C.eatingWarningNeeds && rated.every((f) => f.rating === 'most' || f.rating === 'all')
+  const halves = [count(t - 55, t - 35), count(t - 34, t - fort)]
+  const lasted = halves.every((x) => x.days >= 7 && x.perDay <= C.mealsDown * was.perDay) && lately.perDay > C.mealsDown * recent.perDay
+  const settled = [...other].filter((d) => !fed.has(d)).length <= (1 - C.nearlyAlways) * fort && lasted && rated.length >= C.eatingWarningNeeds && rated.every((f) => f.rating === 'most' || f.rating === 'all')
   // Down by a third or more on the days she still logs.
   const dropped = !answered && !settled && lately.days >= 7 && was.perDay >= 1.5 && lately.perDay <= C.mealsDown * was.perDay && low(lately.feeds, was.perDay * lately.days, C.rare / 2)
   // Hardly any meals logged at all, by an owner who is still logging the bad days, or the medicine that ended them.

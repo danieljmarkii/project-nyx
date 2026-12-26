@@ -327,7 +327,13 @@ else if (arg('--mode', 'shelf') === 'shelf') {
         const anyLog = new Set([...signs, ...seen(rec.feeds), ...seen(rec.doses)].map((x) => day(x.at)).filter((x) => x > today - 14)).size
         if ((rec.bowls ?? []).length === 0 && d >= 70 && anyLog >= 12 && mealsIn(today - 69, today - 14) >= 56 && mealsIn(today - 13, today) / 14 <= 0.5 * (mealsIn(today - 69, today - 14) / 56)) {
           add('lists for a pet on half its meals')
-          for (const [which, ls] of [['', list?.lines ?? []], [', a call night', lines]] as const) if (ls.length > 0 && !ls.some((l) => /^Eating|Meals? on the log|meal/i.test(l))) bad('16 half the meals for two weeks, and the list does not say so', `${id}${which}`)
+          // The question has been answered when the last three days are near the old pace, four meals or more rated and the last one eaten. Same as check P.
+          const three = rec.feeds.filter((f) => f.form !== 'treat' && f.rating !== null && f.typed <= T && f.at <= T && day(f.at) > today - 3).sort((x, y) => x.at - y.at)
+          const back = three.length >= 4 && !['refused', 'picked'].includes(String(three[three.length - 1].rating)) && mealsIn(today - 2, today) > 0.65 * 3 * (mealsIn(today - 69, today - 14) / 56)
+          for (const [which, ls] of [['', list?.lines ?? []], [', a call night', lines]] as const) if (ls.length > 0 && !ls.some((l) => /^Eating|Meals? on the log|meal/i.test(l))) {
+            if (back) add('of those, no line, since she has just had three full days, rated and eaten')
+            else bad('16 half the meals for two weeks, and the list does not say so', `${id}${which}`)
+          }
         }
         const lead7 = /^(?:In the last 7 days|Since the log began on [A-Z][a-z]+ \d+) \((\d+) of (\d+) days? logged\)(?:: ([^.]*))?\./.exec(tonight)
         if (tonight && !lead7) bad('0 a line the recount cannot read', `${id}: ${tonight}`)

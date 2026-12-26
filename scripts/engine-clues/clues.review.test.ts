@@ -623,6 +623,15 @@ describe('eating less for a long time is still eating less', () => {
     const rec = log({ signs: cough, feeds: [...at4(0, 59, [7, 12, 17, 20], 'all'), ...at4(60, 120, [7], 'all')] })
     expect(readClues(knownAt(rec, evening(118))).some((c) => c.kind === 'cannot_see_eating')).toBe(false)
   })
+  test('fewer meals that are all finished is only her new pace once it has lasted, and stopped falling', () => {
+    // One a day from four, four to six weeks ago: much of the six weeks it is read against was still at four.
+    const lately = log({ signs: cough, feeds: [...at4(0, 59, [7, 12, 17, 20], 'all'), ...at4(60, 120, [7], 'all')] })
+    for (const d of [90, 96, 100, 104]) expect([d, readClues(knownAt(lately, evening(d))).some((c) => c.kind === 'cannot_see_eating')]).toEqual([d, true])
+    // Two a day for two months, then one. The two had become her pace. The one has not.
+    const again = log({ signs: cough, feeds: [...at4(0, 39, [7, 12, 17, 20], 'all'), ...at4(40, 105, [7, 17], 'all'), ...at4(106, 130, [7], 'all')] })
+    expect(readClues(knownAt(again, evening(104))).some((c) => c.kind === 'cannot_see_eating')).toBe(false)
+    for (const d of [119, 122, 126]) expect([d, readClues(knownAt(again, evening(d))).some((c) => c.kind === 'cannot_see_eating')]).toEqual([d, true])
+  })
   test('hardly any meals logged is on the vet list too, on a night she calls', () => {
     const rec = log({ signs: [...every('vomit', 3, 73, 10), ...every('vomit', 85, 88)], feeds: [...three(70), ...meals(75, 88, [[7, () => DRY]]).filter((_, i) => i % 6 === 0)] })
     const k = knownAt(rec, evening(88))
