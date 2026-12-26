@@ -1647,8 +1647,10 @@ const notEaten = (f: { rating: Rating | null }): boolean => f.rating === 'refuse
  * one by now. In the same hours on the four weeks before she stopped, a meal had been eaten and typed in by this time on
  * all but 1 day in 20 (`testAt`), so an owner who forgets some, or who types them all in at night, is not asked every
  * time. It counts from the first vomit after her last meal, so being sick again does not start it over. It is a question,
- * and one thing ends it: a meal that was eaten. A meal turned down is said, and does not. Two weeks after her last meal it
- * is the log that has stopped, and the card below takes over, if it has something to say.
+ * and one thing ends it: a meal that was eaten. A meal turned down is said, and does not. Nor does waiting longer: the
+ * days she is compared with move back as the wait goes on, and an old gap among them can make a long one look usual, so
+ * a question that was right to ask last night is still asked. Two weeks after her last meal it is the log that has
+ * stopped, and the card below takes over, if it has something to say.
  */
 export function notEatenSince(k: Known): Clue | null {
   const meals = k.feeds.filter(isMeal)
@@ -1656,11 +1658,16 @@ export function notEatenSince(k: Known): Clue | null {
   const last = eaten[eaten.length - 1]
   const sick = last && k.signs.find((s) => s.type === 'vomit' && s.at >= last.at)
   if (!sick || k.now - sick.at > C.shareDays * DAY || k.bowls.some((b) => b.from <= k.now && (b.to === null || b.to >= sick.at))) return null
-  const skip = Math.ceil((k.now - last.at) / DAY) // the days she is being compared with all end before that last meal
-  const back = Array.from({ length: C.shareDays }, (_, i) => (i + Math.max(1, skip)) * DAY).filter((ms) => eaten[0].at <= sick.at - ms)
-  if (back.length < C.runUpDays) return null
-  const empty = back.filter((ms) => !eaten.some((f) => f.at > sick.at - ms && f.at <= k.now - ms && f.typed <= k.now - ms)).length
-  if (empty > C.testAt * back.length) return null
+  /** Would there be a meal by `now`, going by the four weeks before? The days it looks at, and how many had none. */
+  const usual = (now: number): { days: number; empty: number } | null => {
+    const skip = Math.ceil((now - last.at) / DAY) // the days she is being compared with all end before that last meal
+    const back = Array.from({ length: C.shareDays }, (_, i) => (i + Math.max(1, skip)) * DAY).filter((ms) => eaten[0].at <= sick.at - ms)
+    const empty = back.filter((ms) => !eaten.some((f) => f.at > sick.at - ms && f.at <= now - ms && f.typed <= now - ms)).length
+    return back.length >= C.runUpDays && empty <= C.testAt * back.length ? { days: back.length, empty } : null
+  }
+  let asked = usual(k.now)
+  for (let now = k.now - DAY; !asked && now > sick.at; now -= DAY) asked = usual(now)
+  if (!asked) return null
   const { name, species } = k.rec.pet
   const { she } = pron(k)
   const were = she === 'they' ? 'were' : 'was'
@@ -1674,7 +1681,7 @@ export function notEatenSince(k: Known): Clue | null {
     says: `${sick.timed ? `${cap(she)} ${were} sick at ${when}` : `You found a vomit at ${when}`}, and ${since}.${ago >= 2 ? ` That is ${n(ago, 'day')}.` : offered.length === 0 ? ' There is nearly always one by now.' : ''}`,
     maybe: offered.length === 0 ? 'You may just not have logged it.' : null,
     settle: `If ${she} ${she === 'they' ? 'have' : 'has'} eaten${offered.length > 0 ? ' since' : ''}, log it. If not,${offered.length > 0 ? '' : ` or ${she} ${she === 'they' ? 'turn' : 'turns'} food down,`} call your vet today.${species === 'cat' ? ' For a cat, one day without food is enough to call.' : ''}`,
-    points: { sign: 'vomit', at: 'eating', way: 'not_since' }, facts: { sickAt: sick.at, ateAt: last.at, found: sick.timed ? 0 : 1, days: back.length, empty, offered: offered.length, how },
+    points: { sign: 'vomit', at: 'eating', way: 'not_since' }, facts: { sickAt: sick.at, ateAt: last.at, found: sick.timed ? 0 : 1, ...asked, offered: offered.length, how },
   }
 }
 
@@ -1695,13 +1702,28 @@ export function cannotSeeEating(k: Known): Clue[] {
 }
 
 function eatingGap(k: Known): Clue[] {
-  const t = k.today
+  // A day with no meal on it is not a day of eating well. Read by itself it takes a low day off the far end of the fortnight
+  // and puts nothing in its place, the average goes up, and the question goes away on the one evening she has had nothing.
+  // So if it was right to ask on any evening since her last meal, it is still asked, for up to two weeks. A meal ends that.
+  const fed = Math.max(-Infinity, ...k.feeds.filter(isMeal).map((f) => k.day(f.at)))
+  for (let t = k.today; t >= Math.max(fed, k.today - C.eatingWarningDays + 1); t -= 1) {
+    const asks = eatingGapOn(k, t, fed)
+    if (asks.length > 0) return asks
+  }
+  return []
+}
+
+/** The same question, read as of one day: today, or an earlier one with no meal since. `lastFed`: the last day with a meal. */
+function eatingGapOn(k: Known, t: number, lastFed: number): Clue[] {
   const fort = C.eatingWarningDays
+  // The six months behind that day, not behind tonight: what was asked last night is read from the same rows tonight.
+  const since = k.now - (k.today - t + LOOKBACK_DAYS) * DAY
+  const feeds = t === k.today ? k.feeds : k.rec.feeds.filter((f) => f.typed <= k.now && f.at <= k.now && f.at >= since).sort((a, b) => a.at - b.at || a.typed - b.typed)
   // Someone to watch: a sign in four weeks, or a medicine she is on. One that takes the sign away can take her appetite too.
   const onNow = new Set(k.doses.filter((d) => d.taken !== 'none' && t - k.day(d.at) < fort).map((d) => k.day(d.at))).size >= C.spellBouts
-  const care = onNow || k.signs.some((s) => k.now - s.at <= 28 * DAY)
-  if (!care || k.feeds.length < 40) return []
-  const meals = k.feeds.filter(isMeal)
+  const care = onNow || k.signs.some((s) => k.now - (k.today - t) * DAY - s.at <= 28 * DAY)
+  if (!care || feeds.length < 40) return []
+  const meals = feeds.filter(isMeal)
   const count = (from: number, to: number): { perDay: number; days: number; rated: number; feeds: number } => {
     const mine = meals.filter((f) => k.day(f.at) >= from && k.day(f.at) <= to)
     const days = new Set(mine.map((f) => k.day(f.at))).size
@@ -1711,7 +1733,7 @@ function eatingGap(k: Known): Clue[] {
   // Six weeks at a time, back to the first meal. The latest six are what ratings are read against. How many meals a day
   // is read against the best six she has had: next to the last six, a drop that has gone on for two months becomes the
   // pace it is compared with, and the question goes away with the pet still on a quarter of her meals.
-  const began = k.day(k.feeds[0].at)
+  const began = Math.min(...feeds.map((f) => k.day(f.at)))
   const stretches = Array.from({ length: Math.ceil(LOOKBACK_DAYS / fort) }, (_, i) => t - fort * (i + 1)).filter((end) => end - began >= fort - 1)
     .map((end) => ({ ...count(Math.max(began, end - 41), end), span: end - Math.max(began, end - 41) + 1 })).filter((x) => x.days >= fort)
   if (stretches.length === 0) return []
@@ -1732,7 +1754,7 @@ function eatingGap(k: Known): Clue[] {
   const three = count(t - 2, t)
   const answered = !poor && three.rated >= C.eatingWarningNeeds && three.perDay > C.mealsDown * was.perDay
   // The days of this fortnight with something else on them, a sign or a dose.
-  const other = new Set([...k.signs, ...k.doses].map((x) => k.day(x.at)).filter((d) => t - d < fort))
+  const other = new Set([...k.signs, ...k.doses].map((x) => k.day(x.at)).filter((d) => d <= t && t - d < fort))
   const fed = new Set(meals.map((f) => k.day(f.at)))
   // Or the smaller number has been her pace for most of two months and she finishes what is put down: fewer, bigger meals.
   // Both halves of the six weeks before have to be at it, and it has to have stopped falling: read as one, three weeks at
@@ -1763,24 +1785,28 @@ function eatingGap(k: Known): Clue[] {
   const now = mealless ? lately.feeds / over : lately.perDay
   const before = mealless ? pace : was.perDay
   const down = dropped || mealless
-  const facts = { now: round(now), was: round(before), dropped: down ? 1 : 0, stopped: unrated ? 1 : 0, unlogged: unlogged ? 1 : 0, days: lately.days, feeds: lately.feeds, bare: mealless ? bare : 0, rated: rated.length }
+  const facts = { now: round(now), was: round(before), dropped: down ? 1 : 0, stopped: unrated ? 1 : 0, unlogged: unlogged ? 1 : 0, days: lately.days, feeds: lately.feeds, bare: mealless ? bare : 0, rated: rated.length, behind: k.today - t, fedAgo: k.today - lastFed }
   // Under a quarter of a meal a day rounds to none, and there were some. Those are counted, not averaged.
-  const few = `${lately.feeds === 0 ? 'No meal has' : `Only ${n(lately.feeds, 'meal')} ${lately.feeds === 1 ? 'has' : 'have'}`} been logged in two weeks`
+  // Counts read on an earlier day say which two weeks they are.
+  const [two, last14] = t < k.today ? [`the two weeks to ${onDay(t)}`, `the ${fort} days to ${onDay(t)}`] : ['two weeks', `the last ${fort} days`]
+  const few = `${lately.feeds === 0 ? 'No meal has' : `Only ${n(lately.feeds, 'meal')} ${lately.feeds === 1 ? 'has' : 'have'}`} been logged in ${two}`
   if (poor) {
     return [{
       key: 'cannot_see_eating', kind: 'cannot_see_eating', title: `${name} ${last.rating === 'refused' ? 'turned down' : 'barely touched'} the last meal you rated`, strength: 'early', trail: [],
-      says: `That was on ${dateOf(last.at, k.rec.tz)}. ${rated.length < C.eatingWarningNeeds ? `Only ${n(rated.length, 'meal')} ${rated.length === 1 ? 'has' : 'have'} been rated in two weeks, so our warning for not eating can miss this.` : now < 0.25 ? `${few}, down from about ${half(before)} a day.` : `You also log about ${n(Number(half(now)), 'meal')} a day now, down from about ${half(before)} before.`}`,
+      says: `That was on ${dateOf(last.at, k.rec.tz)}. ${rated.length < C.eatingWarningNeeds ? `Only ${n(rated.length, 'meal')} ${rated.length === 1 ? 'has' : 'have'} been rated in ${two}, so our warning for not eating can miss this.` : now < 0.25 ? `${few}, down from about ${half(before)} a day.` : `You also log about ${n(Number(half(now)), 'meal')} a day now, down from about ${half(before)} before.`}`,
       maybe: null,
       settle: `Rate the very next meal. If ${name} turns that down too, call your vet today and don't wait for more logs.${isCat ? ' For a cat, one day without food is enough to call.' : ''}`,
       points: { sign: null, at: 'eating', way: 'leaving' }, facts,
     }]
   }
   const w = k.weights[k.weights.length - 1]
-  const age = w ? t - k.day(w.at) : null
+  const age = w ? k.today - k.day(w.at) : null
   const parts: string[] = []
-  if (down) parts.push(`${now < 0.25 ? `${few}, down from about ${half(before)} a day.` : `You log about ${n(Number(half(now)), 'meal')} a day now, down from about ${half(before)} before.`} ${mealless ? `On ${bare === fort ? 'every one' : bare} of the last ${fort} days you logged something else and no meal.` : 'The log can\'t tell us why.'}`)
-  if (unlogged && !mealless) parts.push(lately.days === 0 ? 'No meal has been logged in two weeks.' : `Meals were logged on only ${n(lately.days, 'day')} of the last two weeks.`)
-  if (unrated && !unlogged && !mealless) parts.push(`${lately.rated === 0 ? 'No meal has' : `Only ${n(lately.rated, 'meal')} ${lately.rated === 1 ? 'has' : 'have'}`} been rated in two weeks.`)
+  const blank = t === k.today ? null : `No meal is logged ${k.today - lastFed === 1 ? 'for today yet' : `since ${onDay(lastFed)}`}.`
+  if (blank) parts.push(blank)
+  if (down) parts.push(`${now < 0.25 ? `${few}, down from about ${half(before)} a day.` : blank ? `Before that you logged about ${n(Number(half(now)), 'meal')} a day, down from about ${half(before)}.` : `You log about ${n(Number(half(now)), 'meal')} a day now, down from about ${half(before)} before.`} ${mealless ? `On ${bare === fort ? 'every one' : bare} of ${last14} you logged something else and no meal.` : 'The log can\'t tell us why.'}`)
+  if (unlogged && !mealless) parts.push(lately.days === 0 ? 'No meal has been logged in two weeks.' : `Meals were logged on only ${n(lately.days, 'day')} of ${blank ? two : 'the last two weeks'}.`)
+  if (unrated && !unlogged && !mealless) parts.push(`${lately.rated === 0 ? 'No meal has' : `Only ${n(lately.rated, 'meal')} ${lately.rated === 1 ? 'has' : 'have'}`} been rated in ${two}.`)
   if (unrated) parts.push(`Our warning for not eating needs those ratings, so right now it can't see.`)
   // The weight she has just given us is not asked for again.
   if (age === null) parts.push('No weight has been logged.')

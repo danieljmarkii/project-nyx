@@ -189,11 +189,21 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, 
     eating = `Eating: ${n(rated.length, 'meal')} rated in two weeks, ${listOf(did)}. ${rest}`
   }
 
+  // A treat turned down is not a meal turned down, so it is in none of those counts. A vet still wants to hear it: a pet who
+  // says no to a treat is often one who is off her food.
+  const treats = k.feeds.filter((f) => !isMeal(f) && f.rating === 'refused' && k.today - k.day(f.at) < EATING_DAYS)
+  const treat = treats.length === 0 ? null : treats.length === 1 ? `A treat was turned down on ${on(treats[0].at)}.` : `${treats.length} treats were turned down, the last on ${on(treats[treats.length - 1].at)}.`
+  if (treat) eating = `${eating ?? 'Eating:'} ${treat}`
+
   // Fewer meals on the log than there were. It may be the pet or the owner, and the vet should hear it either way. It goes
   // beside food left, or else beside the weight, so it never costs the list a line.
   const fewer = clues.find((c) => c.kind === 'cannot_see_eating' && (c.facts.dropped === 1 || c.facts.unlogged === 1))
-  const count = !fewer ? null : fewer.facts.dropped === 1 && Number(fewer.facts.feeds) > 0 ? `Meals on the log are down to ${Number(fewer.facts.now) < 0.25 ? `${fewer.facts.feeds} in two weeks` : `about ${half(Number(fewer.facts.now))} a day`}, from about ${half(Number(fewer.facts.was))}${Number(fewer.facts.now) < 0.25 ? ' a day' : ''}.`
-    : Number(fewer.facts.days) === 0 ? 'No meal has been logged in two weeks.' : `Meals were logged on only ${n(Number(fewer.facts.days), 'day')} of the last two weeks.`
+  // Read as of an earlier day, when no meal has been logged since. The list says so first: it is the news.
+  const behind = Number(fewer?.facts.behind ?? 0)
+  const upTo = onDay(k.today - behind)
+  const blank = behind === 0 ? '' : `No meal is logged ${fewer?.facts.fedAgo === 1 ? 'for today yet' : `since ${onDay(k.today - Number(fewer?.facts.fedAgo))}`}. `
+  const count = !fewer ? null : fewer.facts.dropped === 1 && Number(fewer.facts.feeds) > 0 ? `${blank}${blank ? 'Before that, meals on the log were' : 'Meals on the log are'} down to ${Number(fewer.facts.now) < 0.25 ? `${fewer.facts.feeds} in ${blank ? `the two weeks to ${upTo}` : 'two weeks'}` : `about ${half(Number(fewer.facts.now))} a day`}, from about ${half(Number(fewer.facts.was))}${Number(fewer.facts.now) < 0.25 ? ' a day' : ''}.`
+    : Number(fewer.facts.days) === 0 ? 'No meal has been logged in two weeks.' : `${blank}Meals were logged on only ${n(Number(fewer.facts.days), 'day')} of ${blank ? `the two weeks to ${upTo}` : 'the last two weeks'}.`
   const meals_ = count ? `${count} That is eating less or logging less, and the log can't say which.` : null
   const scale = weightLine(k, on)
   if (meals_ && (eating || !scale)) eating = `${eating ?? 'Eating:'} ${meals_}`

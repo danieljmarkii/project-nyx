@@ -970,3 +970,62 @@ describe('what she is on tonight is never left off the list', () => {
     expect(Math.max(...(list?.lines ?? []).map((l) => l.length))).toBeLessThanOrEqual(320)
   })
 })
+
+describe('a day with no meal logged never takes a question about eating away', () => {
+  const eating = (rec: ClueRecord, d: number): Clue | undefined => readClues(knownAt(rec, evening(d))).find((c) => c.kind === 'cannot_see_eating')
+  const HOURS = [7, 11, 16, 20]
+  // Four meals a day for three months, then one, then two or three. The day with one is two weeks old on the first evening with none.
+  const count = (d: number): number => (d < 90 ? 4 : d === 90 ? 1 : d > 103 ? 0 : d % 3 === 0 ? 2 : 3)
+  const fed = (to: number, n = count): ClueFeed[] => Array.from({ length: to + 1 }, (_, d) => d).flatMap((d) => meals(d, d, HOURS.slice(0, n(d)).map((h) => [h, () => WET])))
+  const sick = [20, 48, 77, 95, 103].map((d) => sign('vomit', at(d, 6.5)))
+  test('two weeks of fewer meals, then a day with none: it still asks, and says there was none', () => {
+    const rec = log({ signs: sick, feeds: fed(103) })
+    expect(eating(rec, 103)?.title).toBe('Is Poppy eating less, or are you logging less?')
+    expect(eating(rec, 104)?.title).toBe('Is Poppy eating less, or are you logging less?')
+    expect(eating(rec, 104)?.says).toMatch(/^No meal is logged for today yet\. Before that you logged about 2\.5 meals a day, down from about 4\./)
+    expect(eating(rec, 105)?.says).toMatch(/^No meal is logged since Apr 19\. Before that/)
+  })
+  test('and so does the vet list', () => {
+    const rec = log({ signs: sick, feeds: fed(103), booked: [{ at: at(108, 10), typed: at(100, 10) }] })
+    const text = vetList(knownAt(rec, evening(104)), readClues(knownAt(rec, evening(104))), false)?.lines.join('\n') ?? ''
+    expect(text).toMatch(/No meal is logged for today yet\. Before that, meals on the log were down to about 2\.5 a day, from about 4\./)
+  })
+  test('a meal ends the wait, and the count is read as it always was', () => {
+    const rec = log({ signs: sick, feeds: fed(104, (d) => (d === 104 ? 3 : count(d))) })
+    expect(eating(rec, 104)?.says ?? '').not.toMatch(/No meal is logged/)
+  })
+  test('it starts nothing: on a pet who was not being asked about, an empty day is only an empty day', () => {
+    const rec = log({ signs: sick, feeds: fed(103, (d) => (d > 103 ? 0 : 4)) })
+    for (const d of [103, 104, 105, 107]) expect(eating(rec, d)).toBeUndefined()
+  })
+  test.each(['eating-less', 'stops-logging-meals', 'turns-food-down', 'sick-then-off-food', 'ratings-stop'])('%s: once it asks, it goes on asking until a meal is logged', (pet) => {
+    const p = PETS.find((x) => x.id === pet) as (typeof PETS)[number]
+    let evenings = 0
+    for (let seed = 30001; seed <= 30004; seed += 1) {
+      const rec = makePet(p, seed)
+      let asked = false
+      let typed = 0
+      for (let d = 100; d < p.days; d += 1) {
+        const k = knownAt(rec, dayEnd(d))
+        const up = readClues(k).some((c) => c.kind === 'cannot_see_eating')
+        const now = k.feeds.filter(isMeal)
+        const latest = Math.max(...now.map((f) => f.typed))
+        // No meal typed in since last night's look, and the last one within two weeks.
+        if (asked && latest <= typed && k.today - k.day(now[now.length - 1].at) < 14) { evenings += 1; expect([pet, seed, d, up]).toEqual([pet, seed, d, true]) }
+        asked = up
+        typed = latest
+      }
+    }
+    expect(evenings).toBeGreaterThan(0)
+  })
+})
+
+describe('a treat turned down', () => {
+  test('is on the vet list, with the day, and is never counted as a meal', () => {
+    const treat = (d: number): ClueFeed => ({ ...meals(d, d, [[15, () => TREAT]])[0], rating: 'refused' })
+    const rec = log({ signs: [10, 40, 70, 98].map((d) => sign('vomit', at(d, 10))), feeds: [...three(100), treat(96)], booked: [{ at: at(104, 10), typed: at(95, 10) }] })
+    const text = vetList(knownAt(rec, evening(100)), readClues(knownAt(rec, evening(100))), false)?.lines.join('\n') ?? ''
+    expect(text).toMatch(/A treat was turned down on Apr 12\./)
+    expect(text).not.toMatch(/turned down in two weeks|1 turned down/)
+  })
+})
