@@ -1,7 +1,8 @@
-// The nine faults that failed the second review, one line each: HELD or BROKE.
+// The nine faults that failed the second review, and the three it found on its last read, one line each: HELD or BROKE.
 //
-// The second reviewer wrote this, from the raw log and not from the engine's own rules, so that a repair can be checked
-// without trusting the engine about itself. Every pet here is made up. It takes about a minute.
+// The second reviewer wrote the first nine, from the raw log and not from the engine's own rules, so that a repair can be
+// checked without trusting the engine about itself. The last three are their counts too, put in here by the repair. Every
+// pet here is made up. It takes about two minutes.
 //
 //   deno run --no-lock --allow-read --allow-env scripts/engine-clues/testReview.deno.ts
 
@@ -176,3 +177,60 @@ const line = (id: string, ok: boolean, what: string): void => console.log(`${ok 
   const r = rec({ signs: [6, 20, 34, 48, 62, 76, 90, 104, 118].map((d) => sign('cough', d, 12)), feeds: [...some(0, 59, [7, 12, 17, 20], true), ...some(60, 120, [7], false)] })
   const ns = nights(r, 74, 120, 40), on = ns.filter((n) => n.shelf.clues.some((c) => c.kind === 'cannot_see_eating')).length, found = ns.filter((n) => n.clues.some((c) => c.kind === 'cannot_see_eating')).length
   line('9 ', on === ns.length, `two weeks after the drop and on, ${ns.length} evenings: on Home ${on}, found at all ${found}`) }
+
+// The last read's three.
+
+// 10. Once it has said "tell your vet about this now", one slower week must not turn it back into "less, keep logging". The
+// same 90 pets as 1a, every evening, however few of the sign there were that week. Two quiet weeks may end it.
+{ let took = 0, eves = 0
+  for (let seed = 1; seed <= 90; seed += 1) {
+    const rng = stream('flip', seed), type = ['cough', 'sneeze', 'itch'][seed % 3]
+    const per = 0.45 + rng() * 0.5, from = 70, days = 40 + Math.floor(rng() * 25), last = from + days - 1, back = last - 1 + Math.floor(rng() * 4)
+    const signs: ClueSign[] = []
+    for (let d = 0; d <= last + 21; d += 1) for (let i = poisson(rng, d < from ? per : d < back ? per * 0.05 : per * 1.2); i > 0; i -= 1) signs.push(sign(type, d, 7 + rng() * 14))
+    const r = rec({ pet: { name: 'Poppy', species: type === 'itch' ? 'dog' : 'cat', sex: 'female' }, signs, feeds: meals(0, last + 21, three), doses: pills('Tablet', from, days), courses: [course('Tablet', from, last, type)] })
+    let told = false, n0 = 0
+    for (const n of nights(r, last - 1, last + 21, last - 10)) {
+      const c = shown(n)
+      if (!c) continue
+      if (now(c)) told = true
+      else if (told && /^(Less|Fewer)/.test(c.title) && raw(r, type, n.T - 14 * DAY, n.T) > 0) n0 += 1
+    }
+    eves += n0
+    if (n0) took += 1
+  }
+  line('10', took === 0, `relapse after a course that helped, 90 pets: "tell your vet now" taken back in ${took}, on ${eves} evenings`) }
+
+// 11. "Is she eating less?" must not go away because a whole day has no meal logged.
+{ let asked = 0, gone = 0, pets = 0
+  for (let seed = 1; seed <= 60; seed += 1) {
+    const rng = stream('blank', seed), feeds: ClueFeed[] = [], blank = new Set<number>()
+    for (let d = 0; d <= 130; d += 1) {
+      if (d >= 80 && chance(rng, 0.2)) { blank.add(d); continue }
+      for (const h of [7, 12, 17, 20]) if (d < 70 || chance(rng, 0.45)) feeds.push(feed(h % 2 ? DRY : WET, d, h))
+    }
+    const r = rec({ signs: [6, 20, 34, 48, 62, 76, 90, 104, 118].map((d) => sign('cough', d, 12)), feeds })
+    let up = false, lost = false
+    for (let d = 79; d <= 130; d += 1) {
+      const is = readClues(knownAt(r, evening(d))).some((c) => c.kind === 'cannot_see_eating')
+      if (up && blank.has(d)) { asked += 1; if (!is) { gone += 1; lost = true } }
+      up = is
+    }
+    if (lost) pets += 1
+  }
+  line('11', gone === 0, `60 pets on half their meals: ${asked} evenings with no meal logged, after an evening it was asking; gone on ${gone}, for ${pets} pets`) }
+
+// 12. A card that counts two signs up to a set day says what has come of either since.
+{ let cards = 0, unsaid = 0
+  for (let seed = 1; seed <= 40; seed += 1) {
+    const rng = stream('second', seed), signs: ClueSign[] = []
+    for (let d = 0; d <= 150; d += 1) for (const type of ['cough', 'sneeze']) for (let i = poisson(rng, d >= 80 && d <= 121 ? 0.04 : 0.4); i > 0; i -= 1) signs.push(sign(type, d, 7 + rng() * 14))
+    const r = rec({ signs, feeds: meals(0, 150, three), doses: pills('Tablet', 80, 42), courses: [course('Tablet', 80, 121)] })
+    for (let d = 100; d <= 150; d += 1) for (const c of readClues(knownAt(r, evening(d)))) {
+      const upTo = c.kind === 'is_it_working' ? /Counted up to ([A-Z][a-z]{2} \d+)/.exec(c.says) : null
+      if (!upTo) continue
+      const cut = Date.parse(`${upTo[1]} 2025 UTC`) + DAY
+      for (const [type, name, one] of [['cough', 'Coughing', 'cough'], ['sneeze', 'Sneezing', 'sneeze']]) if (c.says.includes(`${name}:`) && bouts(r, type, cut, evening(d)) >= 3) { cards += 1; if (!new RegExp(`${one}s? (?:since|in the)`).test(c.says)) unsaid += 1 }
+    }
+  }
+  line('12', cards > 0 && unsaid === 0, `40 pets with two signs: ${cards} times a sign on the card had come three times or more since its count stopped; not said ${unsaid} times`) }

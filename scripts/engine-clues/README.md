@@ -26,7 +26,7 @@ Work for [CUL-3382](https://linear.app/projectnyx/issue/CUL-3382). Discovery onl
 | `testClues`, `testToday`, `testBlind`, `testCorpus` | How often each engine is right, wrong and how soon: on my pets, on the blind ones, on the repo's own. |
 | `testCorpusFoods` | The three pets in the repo's own set with a meal or a food behind the vomiting. They are hard, and both engines miss most. |
 | `testShelf` | Both engines side by side, every evening, as an owner would have them. And the faults that could do harm. |
-| `testReview` | The nine faults that failed the second review, one line each: held or broke. |
+| `testReview` | The nine faults that failed the second review, and the three from its last read, one line each: held or broke. |
 | `testEaten`, `testFairTest`, `halfAndDouble` | The narrower questions. See below. |
 | `signalAlone`, `proveNoWarningChanged` | The proof that no warning changes. Two programs on purpose: the first never loads the clues. |
 | `replaySignal`, `replayClues` | One real pet, evening by evening, from a private dump. |
@@ -58,7 +58,7 @@ $D/testCorpusFoods.deno.ts --part 1/4 --out f1.json     # ... then --sum. Three 
 # The blind pets.
 $D/testBlind.deno.ts --seeds 40 --from 1 --part 1/4 --out b1.json      # ... then --sum
 
-# The reviewer's nine faults. About a minute and a half.
+# The reviewer's nine faults, and the three from the last read. About two minutes.
 $D/testReview.deno.ts
 
 # Read some evenings as an owner would.
@@ -100,7 +100,7 @@ The engine was built on seeds 1 to 60, 101 to 124 and 5001 to 5250. Report numbe
 
 **Reading the clue table.** The last block of `testClues --sum` is how often a medicine card says "tell your vet about this now", for medicines that upset the pet, that work and that do nothing. There are two reasons it can say so, and they are counted apart: more of the sign on the medicine (within two, four and eight weeks, then ever), and the sign being back since the medicine ended (last column). One pet needs care: `drug-stops-working` counts "less" as wrong for its whole length, though the medicine did work at first.
 
-**What `testShelf` looks for.** `--mode shelf` walks every evening with today's Signal beside the clues and counts eighteen faults, A to R: a clue on a call night, a clue that asks for weeks more under a card that sends her to the vet, a call that hangs on what a scale says, and so on. It also adds up every medicine card's count again from the raw log. `--mode vet` counts sixteen on the vet list, the same way. The ones that came from real mistakes are 11 (a zero printed where a medicine may be hiding the sign), 12 (naming a medicine that could not be hiding it), 13 (naming one the app doesn't know when a known one was on board) 14 (quoting a habit on a call night without saying that this week's were different) and 16 (half the meals for two weeks, and the list silent about it). Each prints its first example with `--show`.
+**What `testShelf` looks for.** `--mode shelf` walks every evening with today's Signal beside the clues and counts eighteen faults, A to R: a clue on a call night, a clue that asks for weeks more under a card that sends her to the vet, a call that hangs on what a scale says, and so on. It also adds up every medicine card's count again from the raw log. `--mode vet` counts eighteen on the vet list, the same way. The ones that came from real mistakes are 11 (a zero printed where a medicine may be hiding the sign), 12 (naming a medicine that could not be hiding it), 13 (naming one the app doesn't know when a known one was on board), 14 (quoting a habit on a call night without saying that this week's were different) 16 (half the meals for two weeks, and the list silent about it), 17 (the wrong date for the last meal) and 18 (a treat turned down, left out or counted wrong). Each prints its first example with `--show`.
 
 ## Rerun the record read
 
