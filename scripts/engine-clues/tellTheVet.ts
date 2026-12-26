@@ -74,8 +74,11 @@ function newFoodLine(k: Known, onDay: (d: number) => string, callTonight: boolea
 }
 
 /** Each sign as the log shows it: how many entries, on how many days, out of how many days with anything logged.
- *  On a night that asks for a call it is this week against the four before it: that is why she is calling. */
-function signLine(k: Known, on: (ms: number) => string, callTonight: boolean): string | null {
+ *  On a night that asks for a call it is this week against the four before it: that is why she is calling.
+ *  What the warning is about leads (`about`), then what is new in this stretch, then what is logged most. A dog who
+ *  itches every day and has just started vomiting is being rung about for the vomiting. One entry is enough, and
+ *  whatever there is no room to count is still named. */
+function signLine(k: Known, on: (ms: number) => string, callTonight: boolean, about: readonly string[]): string | null {
   const logged = k.covered('')
   const firstDay = Math.min(...logged)
   if (!Number.isFinite(firstDay)) return null
@@ -91,18 +94,22 @@ function signLine(k: Known, on: (ms: number) => string, callTonight: boolean): s
   const back = callTonight ? USUAL_DAYS : days
   const was = within(from - back, from - 1)
   const compare = firstDay <= from - back && was.kept >= back / 2
-  const kinds = [...new Set(k.signs.map((s) => s.type))].map((t) => ({ t, now: now.of(t), was: was.of(t) })).filter((x) => Math.max(x.now.times, compare ? x.was.times : 0) >= (callTonight ? 1 : 3))
-    .sort((a, b) => b.now.times - a.now.times).slice(0, 3)
+  const all = [...new Set(k.signs.map((s) => s.type))].map((t) => ({ t, now: now.of(t), was: was.of(t) })).filter((x) => x.now.times > 0 || (compare && x.was.times >= 3))
+  const lead_ = (x: (typeof all)[number]): number => (about.includes(x.t) ? 0 : compare && x.now.times > 0 && x.was.times === 0 ? 1 : 2)
+  all.sort((a, b) => lead_(a) - lead_(b) || b.now.times - a.now.times)
+  const kinds = all.slice(0, 3)
+  const others = all.slice(3).filter((x) => x.now.times > 0).map((x) => signWord(x.t).is)
   if (kinds.length === 0) return null
   const say = (t: string, c: { times: number; days: number }): string => (c.times === 0 ? `no ${signWord(t).is}` : `${signWord(t).is} ${n(c.times, 'time')} on ${n(c.days, 'day')}`)
   const lead = from === firstDay && days < want ? `Since the log began on ${on(dayMs(from))}` : since !== null ? `Since the visit on ${on(since)}` : `In the last ${days} days`
   const thin = now.kept < days / 2 ? ' Most days have nothing logged, so there may be more.' : ''
-  return `${lead} (${now.kept} of ${n(days, 'day')} logged): ${listOf(kinds.map((x) => say(x.t, x.now)))}.${thin}${compare ? ` The ${back} days before (${was.kept} logged): ${listOf(kinds.map((x) => say(x.t, x.was)))}.` : days === want ? ' There is too little logged before that to compare.' : ''}`
+  return `${lead} (${now.kept} of ${n(days, 'day')} logged): ${listOf(kinds.map((x) => say(x.t, x.now)))}.${others.length > 0 ? ` Also logged: ${listOf(others)}.` : ''}${thin}${compare ? ` The ${back} days before (${was.kept} logged): ${listOf(kinds.map((x) => say(x.t, x.was)))}.` : days === want ? ' There is too little logged before that to compare.' : ''}`
 }
 /** Noon on a local day number, for printing its date in UTC. */
 const dayMs = (d: number): number => d * DAY + 12 * HOUR
 
-export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean): VetList | null {
+/** `about`: the signs tonight's warnings are about, from the cards themselves. */
+export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean, about: readonly string[] = []): VetList | null {
   const soon = k.booked !== null && k.booked.at - k.now <= 10 * DAY
   if (!soon && !callTonight) return null
   const { name } = k.rec.pet
@@ -140,7 +147,7 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean):
   // 3. The signs. 4. Weight, always, when there is one. On a call night the signs come first, since they are
   // why she is calling. Before a visit food turned down leads, then weight: those two weigh most in the room.
   const weight = weightLine(k, on)
-  const signs = signLine(k, on, callTonight)
+  const signs = signLine(k, on, callTonight, about)
   const order = callTonight ? [signs, eating] : no > 0 ? [eating, weight, signs] : [weight, signs, eating]
   for (const text of order) if (text) lines.push({ text, drop: text === weight ? 1 : 0 })
   const fresh = newFoodLine(k, onDay, callTonight)
@@ -160,12 +167,19 @@ export function vetList(k: Known, clues: readonly Clue[], callTonight: boolean):
   if (given.length > 0) lines.push({ drop: 2, text: `Medicines on the log: ${listOf(given.slice(0, 4).map((g) => g.text))}${given.length > 4 ? `, and ${given.length - 4} more` : ''}.` })
   if (callTonight && weight) lines.push({ text: weight, drop: 1 })
   const lastDose = (c: Clue): number => Math.max(0, ...k.doses.filter((d) => `drug:${d.drug}` === c.points.at).map((d) => d.at))
-  const med = clues.filter((c) => c.kind === 'is_it_working' && c.points.way !== 'too_soon').sort((a, b) => Number(b.points.way === 'more') - Number(a.points.way === 'more') || lastDose(b) - lastDose(a))[0]
-  if (med) lines.push({ drop: med.points.way === 'more' ? 0 : med.points.way === 'cannot_tell' ? 5 : 4, text: `${med.points.way === 'cannot_tell' ? med.title.replace(": we can't tell yet", ', too mixed to tell') : med.title}. ${med.says}${med.facts.fair ? ` ${med.facts.fair}` : ''}` })
+  // Every medicine she may be getting worse on, two at most: with two started a day apart, naming one would point at the
+  // wrong one. Otherwise the one given last. On a call night nothing that reads as good news, or as "can't tell".
+  const checks = clues.filter((c) => c.kind === 'is_it_working').sort((a, b) => lastDose(b) - lastDose(a))
+  const worse = checks.filter((c) => c.points.way === 'more' || c.facts.worse === 1)
+  const other = checks.filter((c) => c.points.way !== 'too_soon' && (!callTonight || c.points.way === 'same' || ['no_better', 'came_first', 'logged_more'].includes(String(c.facts.why ?? ''))))
+  for (const med of worse.length > 0 ? worse.slice(0, 2) : other.slice(0, 1)) {
+    lines.push({ drop: worse.length > 0 ? 0 : med.points.way === 'cannot_tell' && !med.facts.why ? 5 : 4, text: `${med.title.replace(": we can't tell yet", ', too mixed to tell')}. ${med.says}${typeof med.facts.fair === 'string' && med.facts.fair ? ` ${med.facts.fair}` : ''}` })
+  }
 
-  // 6. The clue worth asking about: a new kind first, then something new just before, then what comes right before.
-  const cause = clues.find((c) => c.kind === 'new_kind') ?? clues.find((c) => c.points.way === 'new_before') ?? clues.find((c) => c.points.way === 'comes_first') ?? clues.find((c) => c.points.way === 'too_many')
-  if (cause) lines.push({ drop: 3, text: `Early clue, not confirmed: ${cause.says}` })
+  // 6. The clue worth asking about: a medicine first, then a new kind, then something new just before, then what comes
+  // right before.
+  const cause = clues.find((c) => c.kind !== 'is_it_working' && c.points.at.startsWith('drug:')) ?? clues.find((c) => c.kind === 'new_kind') ?? clues.find((c) => c.points.way === 'new_before') ?? clues.find((c) => c.points.way === 'comes_first') ?? clues.find((c) => c.points.way === 'too_many')
+  if (cause) lines.push({ drop: cause.points.at.startsWith('drug:') ? 0 : 3, text: `Early clue, not confirmed: ${cause.says}` })
   if (lines.length === 0) return null
 
   // 7. What the log cannot answer, so it does not come as a surprise in the room. Never on a call night: she

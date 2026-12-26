@@ -25,6 +25,10 @@ export interface ClueCourse { drug: string; label: string; from: number; to: num
 export interface ClueWeight { at: number; typed: number; kg: number }
 export interface ClueVisit { at: number; typed: number }
 export interface CluePhotoFlag { at: number; typed: number; sign: string; flag: 'blood' | 'foreign' }
+/** A bowl left down all day. It is never logged as meals, so while it is there nobody can say what was eaten last. */
+export interface ClueBowl { food: string; label: string; form: Form; from: number; to: number | null; typed: number }
+/** The owner answered "did you see these come up, or find them?". Whatever is still marked as seen by then, she saw. */
+export interface ClueAnswer { typed: number; to: 'seen_or_found' }
 
 export interface ClueRecord {
   pet: { name: string; species: Species; sex?: 'female' | 'male' | null; units?: 'lb' | 'kg' }
@@ -40,6 +44,8 @@ export interface ClueRecord {
   otherLogs: { at: number; typed: number; kind?: string }[]
   /** A visit on the calendar, as of `typed`. */
   booked: { at: number; typed: number }[]
+  bowls?: ClueBowl[]
+  answers?: ClueAnswer[]
 }
 
 /** A sitting: feeds put down within ten minutes of each other. */
@@ -59,6 +65,10 @@ export interface Known {
   photoFlags: CluePhotoFlag[]
   visits: ClueVisit[]
   booked: { at: number; typed: number } | null
+  /** Bowls she had been told about by now. */
+  bowls: ClueBowl[]
+  /** When the owner last said which vomits she saw. Everything typed in before it is settled. */
+  answeredAt: number
   sittings: Sitting[]
   /** Local days with anything logged other than the sign being asked about: `covered(type)`. */
   covered: (type: string) => Set<number>
@@ -69,12 +79,14 @@ export interface Known {
 
 const SITTING_GAP = 10 * MIN
 const LIVE_LAG = 10 * MIN
-const BOUT_GAP = 3 * HOUR
+/** Entries within three hours of the first are one bout. Counted from the first, never from the last: a pet sick every
+ *  two hours for two days is not one bout. (The live engine chains from the last, and counts entries where it matters.) */
+const BOUT_HOURS = 3 * HOUR
 
 export function knownAt(rec: ClueRecord, T: number): Known {
   const from = T - LOOKBACK_DAYS * DAY
   const see = <R extends { at: number; typed: number }>(rows: R[], back = from): R[] =>
-    rows.filter((r) => r.typed <= T && r.at <= T && r.at >= back).sort((a, b) => a.at - b.at)
+    rows.filter((r) => r.typed <= T && r.at <= T && r.at >= back).sort((a, b) => a.at - b.at || a.typed - b.typed) // at one instant, the one typed in last stands
   const day = dayIn(rec.tz)
   const signs = see(rec.signs)
   const feeds = see(rec.feeds)
@@ -103,11 +115,11 @@ export function knownAt(rec: ClueRecord, T: number): Known {
     const hit = boutCache.get(type)
     if (hit) return hit
     const out: ClueSign[] = []
-    let last = -Infinity
+    let first = -Infinity
     for (const s of signs) {
-      if (s.type !== type) continue
-      if (s.at - last > BOUT_GAP) out.push(s)
-      last = s.at
+      if (s.type !== type || s.at - first <= BOUT_HOURS) continue
+      out.push(s)
+      first = s.at
     }
     boutCache.set(type, out)
     return out
@@ -126,7 +138,8 @@ export function knownAt(rec: ClueRecord, T: number): Known {
     return out
   }
 
-  return { rec, now: T, today: day(T), signs, feeds, doses, courses, weights: see(rec.weights, -Infinity), photoFlags: see(rec.photoFlags), visits: rec.visits.filter((v) => v.typed <= T && v.at <= T).sort((a, b) => a.at - b.at), booked: rec.booked.filter((b) => b.typed <= T && b.at > T).sort((a, b) => a.at - b.at)[0] ?? null, sittings, covered, day, bouts, label }
+  return { rec, now: T, today: day(T), signs, feeds, doses, courses, weights: see(rec.weights, -Infinity), photoFlags: see(rec.photoFlags), visits: rec.visits.filter((v) => v.typed <= T && v.at <= T).sort((a, b) => a.at - b.at), booked: rec.booked.filter((b) => b.typed <= T && b.at > T).sort((a, b) => a.at - b.at)[0] ?? null,
+    bowls: (rec.bowls ?? []).filter((b) => b.typed <= T && b.from <= T), answeredAt: Math.max(-Infinity, ...(rec.answers ?? []).filter((a) => a.typed <= T).map((a) => a.typed)), sittings, covered, day, bouts, label }
 }
 
 const dayCache = new Map<string, Map<number, number>>()

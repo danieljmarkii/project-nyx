@@ -5,7 +5,7 @@
 import type { SyntheticRecord } from '../../supabase/functions/_shared/engineCorpus/trajectory/types.ts'
 import type { ClueRecord, Rating } from './clueRecord.ts'
 
-const SIGNS = new Set(['vomit', 'diarrhea', 'itch', 'scratch', 'skin_reaction', 'cough', 'sneeze'])
+const SIGNS = new Set(['vomit', 'diarrhea', 'itch', 'scratch', 'skin_reaction', 'cough', 'sneeze', 'lethargy'])
 
 export function clueRecordOfCorpus(r: SyntheticRecord, petKey: string): ClueRecord {
   const pet = r.pets.find((p) => p.key === petKey)

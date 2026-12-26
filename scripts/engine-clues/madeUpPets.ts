@@ -66,7 +66,8 @@ export const CARELESS_NOW: Owner = { ...CARELESS, name: 'careless, logs both at 
 export interface SignSpec { type: string; perWeek: number; /** Chance a bad day is followed by another. */ runs: number; /** How far the pace drifts on its own. */ drift: number }
 
 export type Effect =
-  | { kind: 'soon'; sign: string; food: (f: Food) => boolean; chance: number; from?: number; to?: number }
+  /** `wait`: minutes after the meal, least and most. Left out: 3 up to whatever the run asks for (`latest`). */
+  | { kind: 'soon'; sign: string; food: (f: Food) => boolean; chance: number; from?: number; to?: number; wait?: [number, number] }
   | { kind: 'next_day'; sign: string; food: string; chance: number }
   | { kind: 'missed_dose'; sign: string; drug: string; chance: number }
   | { kind: 'off_food_first'; sign: string; chance: number }
@@ -80,6 +81,10 @@ export type Effect =
   /** Noticed only when she is home: at the weekend. */
   | { kind: 'weekend'; sign: string; chance: number }
   | { kind: 'hour'; sign: string; hour: number; chance: number }
+  /** Exactly these, by day and hour. */
+  | { kind: 'at'; sign: string; times: [number, number][] }
+  /** Something about this day of the week upsets her, and it is not the food. */
+  | { kind: 'weekday'; sign: string; day: number; chance: number }
   /** The pace changes by itself on this day and stays changed. */
   | { kind: 'turns'; sign: string; day: number; times: number }
 
@@ -125,7 +130,9 @@ export interface MadeUpPet {
   /** From this day only this share of meals gets a rating: she forgets, and rates one now and then. */
   ratesTo?: { from: number; share: number }
   /** From this day the pet turns down this share of her meals, and those are always rated. */
-  turnsDown?: { from: number; share: number }
+  turnsDown?: { from: number; share: number; /** How she leaves it. Left out: refused outright. */ as?: Rating }
+  /** Food that is down all day: she eats from it `visits` times a day and nobody logs that. `told`: the app knows. */
+  bowl?: { food: Food; visits: number; told: boolean }
   /** Someone else is looking after her for these days, and logs this share of what the owner would. */
   sitter?: { from: number; days: number; logs: number }
   /** From this day she eats this share of her usual meals, and loses weight. */
@@ -287,16 +294,30 @@ export const PETS: MadeUpPet[] = [
   { ...cat, id: 'better-by-itself', says: 'Sick within half an hour of any meal from day 30 to day 90, then it stops by itself', owner: ORDINARY, feeding: catMixed, signs: [vomit(0.2)], effects: [{ kind: 'soon', sign: 'vomit', food: () => true, chance: 0.05, from: 30, to: 90 }], right: ['right_after|vomit|any|comes_first'], fair: [], since: 30, group: 'something' },
   { ...dog, id: 'chew-and-scraps', says: 'A chew comes back up 1 time in 5, and scraps mean loose stool the next day 4 times in 10', owner: ORDINARY, feeding: () => dogDay([{ hour: 16, pick: [[F.chew, 1]], p: 0.35 }, { hour: 19, pick: [[F.scraps, 1]], p: 0.15 }]), signs: [vomit(0.15, 0), { type: 'diarrhea', perWeek: 0.2, runs: 0.3, drift: 0.2 }], effects: [{ kind: 'soon', sign: 'vomit', food: (x) => x.id === 'chew', chance: 0.2 }, { kind: 'next_day', sign: 'diarrhea', food: 'scraps', chance: 0.4 }], right: ['day_before|diarrhea|food:scraps|comes_first'], fair: ['right_after|vomit|*|comes_first', 'day_before|vomit|food:chew|comes_first', 'day_before|vomit|form:treat|comes_first'], since: 0, group: 'something' },
   { ...dog, id: 'scraps-saturday', says: 'Scraps on most Saturdays, then loose stool the next day 5 times in 10. Somebody is home every day', owner: ORDINARY, feeding: (day) => dogDay([{ hour: 13, pick: [[F.scraps, 1]], p: day % 7 === 5 ? 0.75 : 0.04 }]), signs: [{ type: 'diarrhea', perWeek: 0.15, runs: 0.3, drift: 0.2 }], effects: [{ kind: 'next_day', sign: 'diarrhea', food: 'scraps', chance: 0.5 }], right: ['day_before|diarrhea|food:scraps|comes_first'], fair: ['day_before|diarrhea|food:scraps|goes_with'], since: 0, group: 'something' },
+
+  // Added after the second reviewer broke the clues with them. The world is written first and the engine is not asked.
+  { ...cat, id: 'helps-and-upsets', says: 'A steroid stops most of the vomiting. From its second day it brings on loose stool three times a day', owner: ORDINARY, feeding: catMixed, signs: [vomit(2)], effects: [{ kind: 'drug', sign: 'vomit', drug: 'steroid', times: 0.2, after: 2 }, { kind: 'spell', sign: 'diarrhea', day: 91, days: 27, perDay: 3 }], courses: [{ drug: 'steroid', label: 'Steroid', from: 90, days: 28, missed: 0.05, forSign: 'vomit' }], right: ['is_it_working|diarrhea|drug:steroid|more', 'what_was_new|diarrhea|drug:steroid|new_before'], fair: ['is_it_working|vomit|drug:steroid|fewer'], since: 91, group: 'something' },
+  { ...dog, id: 'evening-cough-on-a-pill', says: 'From the third day of an antibiotic he coughs once every evening. Nobody said what the antibiotic is for', owner: CAREFUL, feeding: () => dogDay(), signs: [vomit(0.12, 0)], effects: [{ kind: 'at', sign: 'cough', times: Array.from({ length: 19 }, (_, i) => [102 + i, 20 + (i % 3) / 2] as [number, number]) }], courses: [{ drug: 'antibiotic', label: 'Antibiotic', from: 100, days: 21, missed: 0 }], right: ['is_it_working|cough|drug:antibiotic|more', 'what_was_new|cough|drug:antibiotic|new_before'], fair: [], since: 102, group: 'something' },
+  { ...cat, id: 'sick-all-day-on-the-drug', says: 'A drug for the vomiting that does nothing. In its third week she is sick every two hours for a day and a half', owner: ORDINARY, feeding: catMixed, signs: [vomit(1)], effects: [{ kind: 'at', sign: 'vomit', times: Array.from({ length: 18 }, (_, i) => [106 + Math.floor((8 + i * 2) / 24), (8 + i * 2) % 24] as [number, number]) }], courses: [{ drug: 'antacid', label: 'Antacid', from: 90, days: 42, missed: 0.05, forSign: 'vomit' }], right: ['is_it_working|vomit|drug:antacid|more', 'is_it_working|vomit|drug:antacid|same'], fair: ['what_was_new|vomit|*|*'], since: 106, group: 'something' },
+  { ...cat, id: 'less-goes-in', says: 'A drug that does nothing for the vomiting and puts her off her food. She picks at half her meals, so less comes back up', owner: { ...ORDINARY, rates: 0.8 }, feeding: catMixed, signs: [vomit(2)], effects: [{ kind: 'drug', sign: 'vomit', drug: 'antibiotic', times: 0.3, after: 1 }], turnsDown: { from: 91, share: 0.5, as: 'picked' }, courses: [{ drug: 'antibiotic', label: 'Antibiotic', from: 90, days: 120, missed: 0.05, forSign: 'vomit' }], right: ['cannot_see_eating|*|eating|leaving', 'is_it_working|vomit|drug:antibiotic|leaving_food'], fair: ['cannot_see_eating|*|eating|unseen'], since: 91, group: 'something' },
+  { ...cat, id: 'wednesdays', says: 'Every Wednesday is a long day in the car with a dinner of kidney food at the end. The car upsets her stomach, not the food', owner: CAREFUL, feeding: (day) => [...catMixed().slice(0, 3), day % 7 === 2 ? { hour: 21, pick: [[f('kidney-wet', 'Kidney food', 'wet', 'pork'), 1]] } : { hour: 22, pick: [[F.beefWet, 1]] }], signs: [vomit(0.3, 0)], effects: [{ kind: 'weekday', sign: 'vomit', day: 2, chance: 0.45 }], right: [], fair: ['day_before|vomit|food:kidney-wet|goes_with'], since: 0, group: 'nothing' },
+  { ...dog, id: 'plain-food-then-worse', says: 'A dog who is sick once. That evening his owner gives him rice, and seven more come up over the next three days. The rice did nothing', owner: CAREFUL, feeding: () => dogDay(), signs: [vomit(0.12, 0)], effects: [{ kind: 'at', sign: 'vomit', times: [[110, 11], [111, 20], [112, 6], [112, 15], [113, 3], [113, 10], [113, 22], [114, 8]] }], plainFood: { sign: 'vomit', day: 110, days: 4, food: f('rice', 'Plain rice', 'wet', 'rice') }, right: [], fair: [], since: 110, group: 'nothing' },
+  { ...cat, id: 'bowl-always-down', says: 'Dry food is down all day and the app knows. Wet food twice a day. The dry food is what comes back up', owner: CAREFUL, feeding: () => [{ hour: 7, pick: [[F.salmonWet, 1]] }, { hour: 18, pick: [[F.beefWet, 1]] }], signs: [vomit(0.3)], effects: [{ kind: 'soon', sign: 'vomit', food: (x) => x.form === 'dry', chance: 0.05 }], bowl: { food: F.chickenDry, visits: 5, told: true }, right: [], fair: ['right_after|vomit|any|*'], since: 0, group: 'something' },
+  { ...cat, id: 'bowl-nobody-mentioned', says: 'The same cat, and her owner never told the app about the bowl', owner: CAREFUL, feeding: () => [{ hour: 7, pick: [[F.salmonWet, 1]] }, { hour: 18, pick: [[F.beefWet, 1]] }], signs: [vomit(0.3)], effects: [{ kind: 'soon', sign: 'vomit', food: (x) => x.form === 'dry', chance: 0.05 }], bowl: { food: F.chickenDry, visits: 5, told: false }, right: [], fair: ['right_after|vomit|any|*'], since: 0, group: 'something' },
+  { ...cat, id: 'dry-food-an-hour-later', says: 'Dry food comes back up half an hour to an hour and a half later, 1 bowl in 15', owner: ORDINARY, feeding: catMixed, signs: [vomit(0.4)], effects: [{ kind: 'soon', sign: 'vomit', food: (x) => x.form === 'dry', chance: 0.067, wait: [30, 90] }], right: ['right_after|vomit|form:dry|comes_first', 'right_after|vomit|food:chicken-dry|comes_first'], fair: ['right_after|vomit|any|comes_first'], since: 0, group: 'something' },
 ]
 
 interface Ate { at: number; food: Food; day: number }
 
-/** The world, then what the owner wrote down. Same seed, same pet. */
-export function makePet(p: MadeUpPet, seed: number): ClueRecord {
+/** The world, then what the owner wrote down. Same seed, same pet. `latest`: how many minutes after a meal the last of
+ *  the "soon after" ones comes up. 25 sits inside the engine's own half hour and flatters any clue that looks there, so
+ *  every score is also run at 60 and 120. The draws stay the same, only the wait gets longer. */
+export function makePet(p: MadeUpPet, seed: number, latest = 25): ClueRecord {
   const rng = stream('clues', p.id, seed)
   const own = p.owner
   const at = (day: number, hour: number): number => START + day * DAY + hour * HOUR
   const effects = p.effects ?? []
+  const soon = ([lo, hi]: [number, number] = [3, latest]): number => (lo + rng() * (hi - lo)) * MIN
 
   // What she ate.
   const ate: Ate[] = []
@@ -318,6 +339,9 @@ export function makePet(p: MadeUpPet, seed: number): ClueRecord {
       ate.push({ at: at(d, s.hour) + normal(rng) * 25 * MIN, food, day: d })
     }
   }
+  // From a bowl that is always down she eats when she likes. Nobody sees it, so none of it is on the log.
+  const unlogged = new Set<Ate>()
+  if (p.bowl) for (let d = 0; d < p.days; d += 1) for (let i = 0; i < p.bowl.visits; i += 1) { const m = { at: at(d, 5 + rng() * 18), food: p.bowl.food, day: d }; unlogged.add(m); ate.push(m) }
   ate.sort((a, b) => a.at - b.at)
 
   const sick: { at: number; type: string }[] = []
@@ -336,7 +360,7 @@ export function makePet(p: MadeUpPet, seed: number): ClueRecord {
         const t = meal ? meal.at : at(d, h) + normal(rng) * 20 * MIN
         const taken = chance(rng, c.missed ?? 0) ? 'none' : chance(rng, c.partial ?? 0) ? 'partial' : 'full'
         if (taken === 'none') missed.add(d)
-        else for (const e of effects) if (e.kind === 'soon_dose' && e.drug === c.drug && chance(rng, e.chance)) sick.push({ at: t + (3 + rng() * 22) * MIN, type: e.sign })
+        else for (const e of effects) if (e.kind === 'soon_dose' && e.drug === c.drug && chance(rng, e.chance)) sick.push({ at: t + soon(), type: e.sign })
         if (chance(rng, 0.95) && !silent(d)) doses.push({ at: t, typed: chance(rng, own.live) ? t + MIN : Math.max(t + MIN, at(d, 21)), drug: c.drug, label: c.label, taken, local: c.local })
       }
     }
@@ -360,12 +384,14 @@ export function makePet(p: MadeUpPet, seed: number): ClueRecord {
     }
   }
   for (const e of effects) {
-    if (e.kind === 'soon') for (const m of ate) if (e.food(m.food) && m.day >= (e.from ?? 0) && m.day <= (e.to ?? p.days) && chance(rng, e.chance)) sick.push({ at: m.at + (3 + rng() * 22) * MIN, type: e.sign })
-    if (e.kind === 'hour') for (const m of ate) if (new Date(m.at).getUTCHours() === e.hour && chance(rng, e.chance)) sick.push({ at: m.at + (3 + rng() * 22) * MIN, type: e.sign })
+    if (e.kind === 'soon') for (const m of ate) if (e.food(m.food) && m.day >= (e.from ?? 0) && m.day <= (e.to ?? p.days) && chance(rng, e.chance)) sick.push({ at: m.at + soon(e.wait), type: e.sign })
+    if (e.kind === 'hour') for (const m of ate) if (new Date(m.at).getUTCHours() === e.hour && chance(rng, e.chance)) sick.push({ at: m.at + soon(), type: e.sign })
     if (e.kind === 'next_day') for (const m of ate) if (m.food.id === e.food && chance(rng, e.chance)) sick.push({ at: m.at + (6 + rng() * 22) * HOUR, type: e.sign })
     if (e.kind === 'missed_dose') for (const d of missedOn.get(e.drug) ?? []) if (chance(rng, e.chance)) sick.push({ at: at(d, 12) + rng() * 22 * HOUR, type: e.sign })
+    if (e.kind === 'at') for (const [d, h] of e.times) sick.push({ at: at(d, h), type: e.sign })
+    if (e.kind === 'weekday') for (let d = e.day; d < p.days; d += 7) if (chance(rng, e.chance)) sick.push({ at: at(d, 15 + rng() * 14), type: e.sign })
     if (e.kind === 'weekend') for (let d = 0; d < p.days; d += 1) if (d % 7 >= 5 && chance(rng, e.chance)) sick.push({ at: at(d, 9 + rng() * 12), type: e.sign })
-    if (e.kind === 'bug') for (const m of ate) if (m.day >= e.day && m.day < e.day + e.days && chance(rng, e.chance)) sick.push({ at: m.at + (3 + rng() * 22) * MIN, type: e.sign })
+    if (e.kind === 'bug') for (const m of ate) if (m.day >= e.day && m.day < e.day + e.days && chance(rng, e.chance)) sick.push({ at: m.at + soon(), type: e.sign })
     if (e.kind === 'comfort') {
       const days = [...new Set(sick.filter((s) => s.type === e.sign).map((s) => Math.floor((s.at - START) / DAY)))]
       for (const d of days) {
@@ -386,7 +412,7 @@ export function makePet(p: MadeUpPet, seed: number): ClueRecord {
   const typedFor = (t: number, d: number): number => { const g = gone(d); return g ? at(g.from + g.days, 18) + rng() * 40 * MIN : usual(t, d) }
   const usual = (t: number, d: number): number => (chance(rng, own.live) ? t + rng() * 2 * MIN : Math.max(t + 20 * MIN, at(d, 21) + rng() * 40 * MIN))
   const rating = (d: number): Rating | null => {
-    if (p.turnsDown && d >= p.turnsDown.from && chance(rng, p.turnsDown.share)) return 'refused'
+    if (p.turnsDown && d >= p.turnsDown.from && chance(rng, p.turnsDown.share)) return p.turnsDown.as ?? 'refused'
     if (p.ratesTo && d >= p.ratesTo.from && !chance(rng, p.ratesTo.share / own.rates)) return null
     if (p.ratingsStop !== undefined && d >= p.ratingsStop) return null
     if (offFood.has(d) && chance(rng, 0.85)) return chance(rng, 0.5) ? 'picked' : 'some'
@@ -404,6 +430,7 @@ export function makePet(p: MadeUpPet, seed: number): ClueRecord {
   const signDays = own.treatsWhenCalm === undefined ? [] : sick.map((s) => Math.floor((s.at - START) / DAY))
   const keen = (d: number, what: 'meals' | 'signs'): number => (own.mood && d >= own.mood.from && d < own.mood.from + own.mood.days ? own.mood[what] : 1)
   for (const m of ate) {
+    if (unlogged.has(m)) continue
     if (own.treatsWhenCalm !== undefined && m.food.form === 'treat' && !signDays.some((d) => m.day > d && m.day <= d + 7) && !chance(rng, own.treatsWhenCalm)) continue
     if (own.dropsHour && m.day >= own.dropsHour.from && Math.abs((m.at - at(m.day, own.dropsHour.hour)) / HOUR) < 2) continue
     const logs = keen(m.day, 'meals') * (own.forgets?.form === m.food.form ? own.forgets.logs : own.logs) * (p.thins && m.day >= p.thins.from ? p.thins.to : 1) * (p.sitter && m.day >= p.sitter.from && m.day < p.sitter.from + p.sitter.days ? p.sitter.logs : 1)
@@ -456,6 +483,7 @@ export function makePet(p: MadeUpPet, seed: number): ClueRecord {
   return {
     pet: { name: 'Poppy', species: p.species, sex: 'female' }, tz: 'UTC', signs, feeds: feeds.sort((a, b) => a.at - b.at), doses, courses: clueCourses,
     weights: (p.weights ?? []).map(([d, kg]) => ({ at: at(d, 10), typed: at(d, 10), kg })), visits: [], photoFlags: [], otherLogs: [], booked: [],
+    ...(p.bowl?.told ? { bowls: [{ food: p.bowl.food.id, label: p.bowl.food.label, form: p.bowl.food.form, from: START, to: null, typed: START }] } : {}),
   }
 }
 

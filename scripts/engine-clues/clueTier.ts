@@ -19,7 +19,7 @@ export interface ShelfClue extends Clue {
   score: string | null
 }
 /** `news`: what the clue last had to say, and `newsAt`: when it first said that. */
-export type ShelfMemory = Record<string, { /** Null while it has only been found on nights that showed no clues. */ first: number | null; title: string; /** The food, medicine or thing it named. */ at: string; trail: { at: number; fit: boolean }[]; news: string; newsAt: number }>
+export type ShelfMemory = Record<string, { /** When it was first shown saying this. Null while it has only been found on nights that showed no clues. */ first: number | null; title: string; /** The food, medicine or thing it named, and what it said about it. */ at: string; way: string; trail: { at: number; fit: boolean }[]; news: string; newsAt: number }>
 /** What the shelf is allowed to know about the Signal above it. */
 export interface Above { call: boolean; /** Any card up there is a warning or sends her to the vet. */ warning: boolean; /** The last evening a card asked for a call. */ calledFor?: number | null }
 export interface Shelf { /** Said once, over the clues, while the advice above still stands. */ first: string | null; clues: ShelfClue[]; /** Behind "more clues". */ rest: ShelfClue[]; dropped: string[]; memory: ShelfMemory }
@@ -62,10 +62,33 @@ function rank(c: Clue): number {
 }
 
 /** It named one food or medicine and now names none, or another of the same sort. Going from "dry food" to one
- *  dry food is not a change of mind. */
+ *  dry food is not a change of mind. Going from a medicine to anything else always is. */
 function changedItsMind(was: string, now: string): boolean {
   if (was === 'any' || was.startsWith(now) || now.startsWith(was)) return false
-  return now === 'any' || was.split(':')[0] === now.split(':')[0]
+  return now === 'any' || was.startsWith('drug:') || was.split(':')[0] === now.split(':')[0]
+}
+
+/**
+ * What is said when a clue comes down. A food is said out loud, since she may have changed something because of it.
+ * Food left, a missed pill and a sign that came before go quietly: "don't act on it" would take back "if she leaves
+ * most of it, call your vet". A medicine is never taken back either. Whatever the newer logs say, it is still worth
+ * telling the vet.
+ */
+function takenDown(m: ShelfMemory[string]): string[] {
+  if (m.way === 'seen_or_found') return [] // it was only a question
+  if (m.at.startsWith('drug:')) return [`Newer logs don't line up with "${m.title}". It is still worth telling your vet. Ask before you stop or change it.`]
+  if (m.at === 'any' || m.at.startsWith('food:') || m.at.startsWith('form:')) return [`We took down "${m.title}". Newer logs don't fit it. If you changed anything because of it, tell your vet.`]
+  return []
+}
+
+/** The shelf, or nothing at all. The clue tier runs after the Signal has been made and saved, and nothing that goes
+ *  wrong in here may reach it: a clock it can't read, a row it did not expect. */
+export function shelfOrNothing(read: () => Known, memory: ShelfMemory, above: Above): Shelf {
+  try {
+    return shelfFor(read(), memory, above)
+  } catch {
+    return { first: null, clues: [], rest: [], dropped: [], memory }
+  }
 }
 
 export function shelfFor(k: Known, memory: ShelfMemory, above: Above): Shelf {
@@ -75,15 +98,18 @@ export function shelfFor(k: Known, memory: ShelfMemory, above: Above): Shelf {
   const next: ShelfMemory = {}
   const clues = found.map((c): ShelfClue => {
     const was = memory[c.key]
-    // A clue found on a call night is not shown, so its score and its age start on the first night it is.
-    const first = was?.first ?? (above.call ? null : k.now)
+    // A clue found on a call night is not shown, so its score and its age start on the first night it is. They start
+    // again when it comes to say something else: "sick after eating" being right is not "after dry food" being right.
+    const same = was !== undefined && was.at === c.points.at && was.way === c.points.way
+    const first = (same ? was.first : null) ?? (above.call ? null : k.now)
     const news = `${c.title}|${c.strength}|${c.trail.length}`
-    next[c.key] = { first, title: c.title, at: c.points.at, trail: c.trail, news, newsAt: was && was.first !== null && was.news === news ? was.newsAt : k.now }
+    next[c.key] = { first, title: c.title, at: c.points.at, way: c.points.way, trail: c.trail, news, newsAt: was && was.first !== null && was.news === news ? was.newsAt : k.now }
     const since = first === null ? [] : c.trail.filter((t) => t.at > first)
     const right = since.filter((t) => t.fit).length
     const wrong = since.length - right
     return {
       ...c,
+      settle: above.warning && c.above ? c.above : c.settle,
       label: c.strength === 'firm' ? 'Keeps coming true. Still not proof' : LABEL[c.points.way],
       score: first === null || since.length === 0 ? null : `Since we first showed this on ${dateOf(first, k.rec.tz)}: ${right === 0 ? 'not right yet' : `right ${n(right, 'time')}`}, ${wrong === 0 ? 'not wrong yet' : `wrong ${n(wrong, 'time')}`}.`,
     }
@@ -99,7 +125,7 @@ export function shelfFor(k: Known, memory: ShelfMemory, above: Above): Shelf {
     const gone = m.first !== null && (now ? changedItsMind(m.at, now.points.at) : tested)
     if (!gone) continue
     if (above.call) next[key] = m
-    else dropped.push(`We took down "${m.title}". The log no longer backs it up, so please don't act on it.`)
+    else dropped.push(...takenDown(m))
   }
   if (above.call) return { first: null, clues: [], rest: [], dropped: [], memory: next }
 
@@ -107,7 +133,7 @@ export function shelfFor(k: Known, memory: ShelfMemory, above: Above): Shelf {
   // Kept one tap away: a gap in the log, or a "can't tell", that has said the same thing for two weeks, and "less
   // of it on this medicine" while a card above still sends her to the vet, since read together the second takes
   // the edge off the first.
-  const aside = (c: Clue): boolean => (old(c) && (c.points.way === 'unseen' || c.points.way === 'unweighed' || c.points.way === 'cannot_tell')) || (above.warning && goodNews(c))
+  const aside = (c: Clue): boolean => (old(c) && (c.points.way === 'unseen' || c.points.way === 'unweighed' || (c.points.way === 'cannot_tell' && !c.facts.why))) || (above.warning && goodNews(c))
   const shown = clues.filter((c) => !(above.warning && asksToWait(c))).sort((a, b) => rank(a) + (old(a) ? 10 : 0) - rank(b) - (old(b) ? 10 : 0))
   const home = shown.filter((c) => !aside(c)).slice(0, SHELF_CAP)
   const called = above.calledFor ?? null

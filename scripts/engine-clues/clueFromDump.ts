@@ -3,7 +3,7 @@
 // (the time a row was typed in) and the doses it already has behind a switch.
 
 import { onsetIsTimeEligible, type OnsetConfidence } from '../../lib/mealTiming.ts'
-import type { ClueRecord, CluePhotoFlag, Form, Rating } from './clueRecord.ts'
+import { DAY, type ClueRecord, type CluePhotoFlag, type Form, type Rating } from './clueRecord.ts'
 import type { Dump, Json } from './dumpRows.ts'
 
 const ms = (v: Json | undefined): number => Date.parse(String(v))
@@ -42,7 +42,7 @@ export function signFor(text: string | null): string | null {
 }
 const LOCAL = new Set(['otic', 'ophthalmic', 'topical', 'drops'])
 
-const SIGNS = new Set(['vomit', 'diarrhea', 'itch', 'scratch', 'skin_reaction', 'cough', 'sneeze'])
+const SIGNS = new Set(['vomit', 'diarrhea', 'itch', 'scratch', 'skin_reaction', 'cough', 'sneeze', 'lethargy'])
 
 export function clueRecordAtT(d: Dump, T: number): ClueRecord {
   const here = (r: Record<string, Json>): boolean => ms(r.created_at) <= T && (r.deleted_at == null || ms(r.deleted_at) > T)
@@ -102,5 +102,11 @@ export function clueRecordAtT(d: Dump, T: number): ClueRecord {
     photoFlags: flags,
     otherLogs: events.filter((e) => !SIGNS.has(String(e.event_type)) && e.event_type !== 'medication').map((e) => ({ at: ms(e.occurred_at), typed: ms(e.created_at), kind: String(e.event_type) })),
     booked: d.appointments.filter((a) => here(a) && a.cancelled_at == null).map((a) => ({ at: ms(a.scheduled_at), typed: ms(a.created_at) })),
+    bowls: d.arrangements.filter((a) => a.method === 'free_choice' && here(a)).map((a) => {
+      const f = d.foods.get(String(a.food_item_id))
+      const form = formOf(f ? str(f.format) : null, f ? str(f.food_type) : null)
+      const end = a.ended_at != null ? ms(a.ended_at) : a.active_until == null ? null : ms(a.active_until) + DAY // the last day counts
+      return { food: String(a.food_item_id), label: f ? shortName(str(f.brand), str(f.product_name), str(f.primary_protein), form) : 'a bowl', form, from: ms(a.active_from), to: end, typed: ms(a.created_at) }
+    }),
   }
 }

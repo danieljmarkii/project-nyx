@@ -47,7 +47,12 @@ export function inputAt(rec: ClueRecord, T: number): Omit<SignalPipelineInput, '
         },
       })) as SignalPipelineInput['rows']['meals'],
       activeTrials: [],
-      arrangements: [],
+      // A bowl that is always down, as the app stores it. The live engine reads these, so it is handed them too.
+      arrangements: (rec.bowls ?? []).filter((b) => b.typed <= T && b.from <= T).map((b, i) => {
+        const over = b.to !== null && b.to <= T
+        const proteins = rec.feeds.find((f) => f.food === b.food)?.proteins ?? []
+        return { id: `bowl-${i}`, food_item_id: b.food, created_at: iso(b.typed), is_shared: false, active_from: isoDay(b.from, rec.tz), active_until: over ? isoDay(b.to as number, rec.tz) : null, ended_at: over ? iso(b.to as number) : null, food_items: { primary_protein: proteins[0] ?? null, proteins: proteins.length > 0 ? proteins : null } }
+      }) as SignalPipelineInput['rows']['arrangements'],
       timezone: rec.tz,
       regimens: rec.courses.filter((c) => c.typed <= T).map((c, i) => {
         const ended = c.to !== null && c.to <= T
@@ -88,3 +93,6 @@ export const asksForACall = (cards: readonly { text: string }[]): boolean => car
 /** Does any card up there send her to the vet? Wider than the live "safety" mark, which leaves out the card
  *  that says a warning has stood down and that the visit is still worth booking. */
 export const asksForTheVet = (cards: readonly { text: string; safety: boolean }[]): boolean => cards.some((c) => c.safety || /\b(vet|visit|clinic)\b/i.test(c.text))
+
+/** The signs tonight's warnings are about, from the cards themselves, for the vet list. */
+export const signsWarnedOf = (cards: readonly { sign?: string | null; safety: boolean; text: string }[]): string[] => [...new Set(cards.filter((c) => c.sign && (c.safety || asksForTheVet([c]))).map((c) => c.sign as string))]

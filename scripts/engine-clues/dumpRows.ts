@@ -255,6 +255,7 @@ export function weightFactsAtT(d: Dump, T: number): WeightLaneInput {
       weight_kg: Number(w.weight_kg),
       source: str(w.source),
       source_basis: str(w.source_basis),
+      created_at: String(w.created_at),
       events: { occurred_at: String(ev.occurred_at) },
     }]
   })

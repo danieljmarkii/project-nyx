@@ -32,8 +32,8 @@ export function pointsAt(c: TodaysCard, p: MadeUpPet): string[] | null {
 
 const matches = (got: string[], pats: string[]): boolean => got.some((g) => { const x = g.split('|'); return pats.some((p) => { const y = p.split('|'); return y.length === x.length && y.every((v, i) => v === '*' || v === x[i]) }) })
 
-export function runToday(p: MadeUpPet, seed: number, step: number): TodayRun {
-  const run = makeTodaysEngine(makePet(p, seed))
+export function runToday(p: MadeUpPet, seed: number, step: number, latest = 25): TodayRun {
+  const run = makeTodaysEngine(makePet(p, seed, latest))
   const out: TodayRun = { pet: p.id, seed, evenings: 0, warned: 0, call: 0, quiet: 0, right: [], half: [], wrong: [], kinds: [] }
   const byTheClock = (p.effects ?? []).some((e) => e.kind === 'soon' || e.kind === 'hour')
   const kinds = new Set<string>()
@@ -86,11 +86,12 @@ if (import.meta.main) {
     const from = Number(arg('--from', '1'))
     const step = Number(arg('--step', '7'))
     const [part, of] = arg('--part', '1/1').split('/').map(Number)
-    const only = arg('--pet', '')
+    const only = arg('--pet', '').split(',').filter(Boolean)
+    const latest = Number(arg('--delay', '25')) // minutes from the meal to the last of the "soon after" ones
     const out: TodayRun[] = []
     for (const p of PETS) {
-      if (only && p.id !== only) continue
-      for (let s = from; s < from + seeds; s += 1) if (s % of === part - 1) out.push(runToday(p, s, step))
+      if (only.length > 0 && !only.includes(p.id)) continue
+      for (let s = from; s < from + seeds; s += 1) if (s % of === part - 1) out.push(runToday(p, s, step, latest))
     }
     Deno.writeTextFileSync(arg('--out', '/dev/stdout'), JSON.stringify(out))
   }
