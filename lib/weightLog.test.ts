@@ -236,6 +236,24 @@ describe('the save', () => {
       expect((await getWeightReadings('nyx')).map((r) => r.weightKg)).toEqual([3.72, 4, 4.4]);
     });
 
+    // A minute an earlier build already left out of order: the oldest number must not end up last.
+    it('is not pulled back behind an older entry to stay before a newer one', async () => {
+      const newest = (await save(3.73, DEC_1)).eventId;
+      made(newest, '2026-11-14T20:02:00.000Z');
+      at(wrong, new Date(NOV_14.getTime() + 30_000).toISOString());
+      at(newest, new Date(NOV_14.getTime() + 10_000).toISOString());
+      await edit(right, new Date(NOV_14.getTime() + 42_000));
+      expect((await getWeightReadings('nyx'))[0].weightKg).toBe(3.72);
+    });
+
+    it('a new entry never steps over a reading in the next minute', async () => {
+      at(wrong, new Date(DEC_1.getTime() + 59_500).toISOString());
+      at(right, new Date(DEC_1.getTime() + 60_000).toISOString());
+      made(wrong, '2026-11-01T00:00:00.000Z');
+      await save(4.41, DEC_1);
+      expect((await getWeightReadings('nyx')).map((r) => r.weightKg)).toEqual([3.72, 4.41, 4.4]);
+    });
+
     it('the older entry never lands later in the minute than its correction', async () => {
       await edit(wrong, new Date(NOV_14.getTime() + 42_000));
       expect(await latest()).toEqual({ trend: 8.2, list: 3.72 });

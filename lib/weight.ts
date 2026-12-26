@@ -273,7 +273,7 @@ function placeInMinute(at: Date, enteredBefore: number[], enteredAfter: number[]
   const inMinute = (ms: number) => Math.floor(ms / 60_000) === minute;
   const limit = Math.min(...enteredAfter.filter(inMinute), Infinity);
   const from = Math.min(at.getTime(), limit);
-  const last = Math.max(...enteredBefore.filter((ms) => inMinute(ms) && ms >= from && ms < limit), -Infinity);
+  const last = Math.max(...enteredBefore.filter((ms) => inMinute(ms) && ms >= from), -Infinity);
   if (last === -Infinity) return new Date(from);
   const next = last + 1000;
   return new Date(next < limit && inMinute(next) ? next : last);
