@@ -342,6 +342,8 @@ interface OwedMove {
   from: (number | null)[];
   /** A newer weigh-in: it replaces whatever the server holds. Otherwise only a `from`. */
   newer: boolean;
+  /** Weigh-in numbers since corrected: `weight_checks` no longer holds them, the server may. */
+  corrected?: number[];
 }
 
 // Rows in the sync layer's local key and value table, beside the cold start marker
@@ -350,8 +352,8 @@ const OWED_KEY = 'profile_weight_owed:';
 
 const profileWriteInFlight = new Map<string, Promise<void>>();
 
-/** A move unanswered this long is given up and stays owed. The next write waits for that, so
- *  a stalled request can neither hold a later weight up nor land after it. */
+/** A move unanswered this long is given up and stays owed. The next write waits for that, so a
+ *  stalled request holds no later weight up. One the server already has cannot be recalled. */
 export const SNAPSHOT_WAIT_MS = 10_000;
 
 /** Run `write` behind this pet's in-flight profile weight write. */
@@ -485,28 +487,31 @@ export async function sendOwedProfileWeights(): Promise<void> {
 /** Point the profile at a newer weigh-in. `previousKg` is what it held. */
 export function pushWeightSnapshot(petId: string, weightKg: number, previousKg: number | null): Promise<void> {
   return moveProfileWeight(petId, (owed) => (
-    { to: weightKg, from: [...(owed?.from ?? []), ...(owed ? [owed.to] : []), previousKg], newer: true }
+    { to: weightKg, from: [...(owed?.from ?? []), ...(owed ? [owed.to] : []), previousKg], newer: true, corrected: owed?.corrected }
   ));
 }
 
 /** The owner's own typing (Edit profile). It takes its turn behind a weigh-in's write, and
- *  once it lands, what was owed before it is not. A weigh-in logged while it was being sent
- *  is newer, and stays owed. */
+ *  once it lands, what was owed when the owner saved it is not. A weigh-in logged since is
+ *  newer and stays owed: `newerWeighIn` tells the caller its number is not the profile's. */
 export function writeTypedProfileWeight<R extends { error: unknown }>(
   petId: string,
   send: () => PromiseLike<R>,
-): Promise<R> {
+): Promise<R & { newerWeighIn: boolean }> {
+  // Read now, behind the moves already being recorded, not when this write's turn comes.
+  const owedAtSave = owedLedger.then(() => readOwed(petId)).catch(() => null);
   return inProfileQueue(petId, async () => {
-    const before = await readOwed(petId).catch(() => null);
+    const before = await owedAtSave;
     const result = await send();
-    if (before && !result.error) {
-      try {
-        await strikeOff(petId, before.text);
-      } catch (e) {
-        console.warn('[weight] profile weight saved, but an older move is still owed:', e);
-      }
+    let newerWeighIn = false;
+    try {
+      if (before && !result.error) await strikeOff(petId, before.text);
+      const since = await readOwed(petId);
+      newerWeighIn = since != null && since.text !== before?.text && since.move.newer;
+    } catch (e) {
+      console.warn('[weight] profile weight saved, but an older move may still be owed:', e);
     }
-    return result;
+    return { ...result, newerWeighIn };
   });
 }
 
@@ -585,6 +590,7 @@ export async function updateWeightCheck(
         to: latest.weight_kg,
         from: [...(owed?.from ?? []), ...readingKgs],
         newer: becameNewest || (owed?.newer ?? false),
+        corrected: [...new Set([...(owed?.corrected ?? []), ...readingKgs])],
       };
     });
   }
@@ -858,8 +864,9 @@ export async function reconcileWeightSnapshotAfterDelete(
       // The save's own write may never have landed, so the server may still hold what it
       // replaced. Unless Undo says so, only a weigh-in's number is cleared to nothing: any
       // other may be the owner's.
-      const landedOrNot = (owed?.from ?? []).filter((kg) => intendedSnapshotKg != null || restore || isIn(readingKgs, kg));
-      return { to: intendedSnapshotKg, from: [...landedOrNot, heldKg], newer: false };
+      const numbersRead = [...readingKgs, ...(owed?.corrected ?? [])];
+      const landedOrNot = (owed?.from ?? []).filter((kg) => intendedSnapshotKg != null || restore || isIn(numbersRead, kg));
+      return { to: intendedSnapshotKg, from: [...landedOrNot, heldKg], newer: false, corrected: owed?.corrected };
     });
 
     return { petId: row.pet_id, intendedSnapshotKg };

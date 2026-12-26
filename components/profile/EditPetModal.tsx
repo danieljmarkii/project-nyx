@@ -212,10 +212,14 @@ export function EditPetModal({ visible, onClose }: Props) {
       };
 
       const send = () => supabase.from('pets').update(updates).eq('id', activePet.id);
-      const { error } = await (weight.write ? writeTypedProfileWeight(activePet.id, send) : send());
+      const saved = weight.write ? await writeTypedProfileWeight(activePet.id, send) : await send();
+      const { error } = saved;
 
       if (error) throw error;
 
+      // The form can be closed and a weigh-in logged while a slow save is out. It is newer than
+      // the typed number, and the phone already shows it.
+      if ('newerWeighIn' in saved && saved.newerWeighIn) delete updates.weight_kg;
       updatePet(updates);
       onClose();
     } catch (e) {

@@ -412,8 +412,8 @@ describe.each(['sheet', 'full screen'] as const)('Undo from the %s', (surface) =
 describe('a typed profile weight', () => {
   /** Edit profile's Save, as `EditPetModal` makes it. */
   const typeInProfile = async (kg: number | null) => {
-    const { error } = await writeTypedProfileWeight('nyx', () => supabase.from('pets').update({ weight_kg: kg }).eq('id', 'nyx'));
-    if (!error) usePetStore.getState().patchPetById('nyx', { weight_kg: kg });
+    const { error, newerWeighIn } = await writeTypedProfileWeight('nyx', () => supabase.from('pets').update({ weight_kg: kg }).eq('id', 'nyx'));
+    if (!error && !newerWeighIn) usePetStore.getState().patchPetById('nyx', { weight_kg: kg });
   };
   /** The app closed and opened: the phone's pets come from the server again. */
   const restart = async () => {
@@ -513,8 +513,19 @@ describe('a typed profile weight', () => {
     await save(3.5, DEC_1);
     release();
     await typed;
+    await expectProfile(3.5);
+  });
+
+  it('a newer weigh-in logged while the typed number waits its turn replaces it', async () => {
+    let release: () => void = () => {};
+    mockHold = new Promise((r) => { release = r; });
+    await save(3.67, NOV_14);
     await settle();
-    expect(mockServer.weight_kg).toBe(3.5);
+    const typed = typeInProfile(4);
+    await save(3.5, DEC_1);
+    release();
+    await typed;
+    await expectProfile(3.5);
   });
 
   it('a stalled weigh-in is given up, never landed over the number typed after it', async () => {
@@ -616,6 +627,19 @@ describe('a typed profile weight', () => {
         await reverseLoggedEvent(nov.eventId);
         await reverseLoggedEvent(june.eventId);
       });
+      await settle();
+      mockOffline = false;
+      await sendOwedProfileWeights();
+      await expectProfile(null);
+    });
+
+    it('a mistyped weigh-in corrected, then removed: the typo does not come back', async () => {
+      seedProfile(null);
+      const typo = await save(36.7, NOV_14);
+      await settle();
+      mockOffline = true;
+      await edit(typo.eventId, 3.67, NOV_14);
+      await reverseLoggedEvent(typo.eventId);
       await settle();
       mockOffline = false;
       await sendOwedProfileWeights();
