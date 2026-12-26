@@ -784,7 +784,8 @@ export default function EditEventModal() {
           form: { occurredAt: tf.occurredAt, source: tf.source },
           stored,
         });
-        // CUL-3378 — a weigh-in moved onto another's instant steps off it, as a new one does.
+        // CUL-3378 — a weigh-in moved into another's minute takes its place there by when it
+        // was entered, as a new one does.
         // Only the plain picker's point: inside a found-it window the bounds own the point.
         if (!isWeight || showConfidenceControl || !judged.restated) return judged;
         const free = await freeWeighInInstantForEdit(id, new Date(judged.occurredAt));

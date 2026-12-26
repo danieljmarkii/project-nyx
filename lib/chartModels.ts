@@ -57,6 +57,7 @@ import {
   type MealTimingConfig,
   type TimingBand,
 } from './mealTiming';
+import { compareWeighIns } from './weightStory';
 
 // ── Day-key arithmetic ────────────────────────────────────────────────────────
 
@@ -605,6 +606,8 @@ export interface WeightBandReading {
   /** ISO instant (the parent event's `occurred_at`). The value is in whatever unit the
    *  caller displays (the app shows lbs over a kg column); the band is a ratio. */
   occurredAt: string;
+  /** When it was entered: at one instant, the entry made last is the later (CUL-3378). */
+  createdAt?: string;
 }
 
 export interface WeightPoint {
@@ -655,12 +658,13 @@ export interface WeightBandModel {
  * point sits at x = 0.5 rather than dividing by zero.
  */
 export function weightBand(readings: readonly WeightBandReading[]): WeightBandModel {
-  // Sorted by instant, with a TOTAL order: two readings at one instant tie-break on the
-  // value, then on the spelling of the instant. The band's reference, every y, the clip
+  // Sorted by instant, with a TOTAL order: two readings at one instant order by when each was
+  // entered (`compareWeighIns`: a tie on the value drew the heavier last, over its own
+  // correction), then on the value, then on the spelling of the instant. The band's reference, every y, the clip
   // set and the delta's sign all follow the first reading, so an order left to the
   // caller's array would let the same record read "down" or "up" (C-42's lesson — no
-  // time column is unique — applied to a JS sort). The tie-break is arbitrary and
-  // written down; what it must not be is the caller's.
+  // time column is unique — applied to a JS sort). Past the entry time the tie-break is
+  // arbitrary and written down; what it must not be is the caller's.
   // A reading of zero or less is not a weight: with `ref = 0` the band collapses to a
   // point and every reading draws at the centre line, `clipped: false`; a negative ref
   // inverts the band so a loss draws upward (the adversarial pass on CUL-1067). Such a
@@ -668,7 +672,7 @@ export function weightBand(readings: readonly WeightBandReading[]): WeightBandMo
   const parsed = readings
     .map((r) => ({ ...r, ms: Date.parse(r.occurredAt) }))
     .filter((r) => Number.isFinite(r.ms) && Number.isFinite(r.value) && r.value > 0)
-    .sort((a, b) => a.ms - b.ms || a.value - b.value || (a.occurredAt < b.occurredAt ? -1 : a.occurredAt > b.occurredAt ? 1 : 0));
+    .sort((a, b) => compareWeighIns(a, b) || a.value - b.value || (a.occurredAt < b.occurredAt ? -1 : a.occurredAt > b.occurredAt ? 1 : 0));
   if (parsed.length === 0) {
     return { state: 'empty', points: [], band: null, first: null, last: null, delta: null, deltaFrac: null, spanDays: null };
   }

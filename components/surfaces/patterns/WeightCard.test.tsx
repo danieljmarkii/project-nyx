@@ -198,6 +198,17 @@ describe('WeightCard (Design v2)', () => {
     expect(bg).not.toBe(theme.colorEventSymptom);
   });
 
+  it('at one instant the delta reads to the entry made last (CUL-3378)', () => {
+    const when = at(2026, 9, 12);
+    const readings = [
+      { ...r(4.45, at(2026, 8, 1)), createdAt: at(2026, 8, 1) },
+      { ...r(3.72, when), createdAt: at(2026, 9, 14) },
+      { ...r(4.4, when), createdAt: at(2026, 9, 13) },
+    ];
+    const { getByTestId } = render(<WeightCard readings={readings} readingCount={3} petId="p1" />);
+    expect(getByTestId('weight-card-delta')).toHaveTextContent(/1\.6/);
+  });
+
   it('empty: the invitation to weigh, no door, the action', () => {
     const { getByText, queryByTestId } = render(<WeightCard readings={[]} readingCount={0} petName="Nyx" petId="p1" />);
     expect(getByText(/no weigh-ins logged yet/i)).toBeTruthy();
