@@ -36,7 +36,10 @@ describe('a child on a permission prompt', () => {
     expect(line({ 'PR-15': ['134', '135'] })).toContain('waits for "apply 134", then "apply 135", typed here');
     // Applied already, or another row's to apply.
     const none: PromptInput['applies'][] = [{ 'PR-15': [] }, { 'PR-14': ['134'] }, undefined];
-    for (const applies of none) expect(line(applies)).toBe(`PR-15 — blocked: "${words}" in "Workflow v2 PR-15" (${S}); open that session and answer it`);
+    for (const applies of none) {
+      expect(line(applies)).toBe(`PR-15 — blocked: "${words}" in "Workflow v2 PR-15" (${S}); open that session and answer it`);
+      expect(findPrompts(base({ needsAction: { [S]: words }, applies }))[0]).not.toHaveProperty('applies');
+    }
   });
 
   // Told to type "apply 134", the PM would have put a change live that its own session held back.

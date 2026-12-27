@@ -47,7 +47,7 @@ const WAITS = new RegExp(
       String.raw`(?:also )?blocked by|depends on|needs (?:${NAMED}|(?:the|a|your) ruling|your)`,
       String.raw`on hold|hold (?:until|for)|paused|parked|skip for now`,
     ].join('|') +
-    String.raw`)(?![a-z0-9])[^.;\n]*)`,
+    String.raw`)\b[^.;\n]*)`,
   'gi',
 );
 // The same wait as After's with a reason, and nothing more: `after PR-08, because both edit it`. A

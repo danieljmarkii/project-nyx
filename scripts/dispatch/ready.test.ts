@@ -54,12 +54,12 @@ describe('a wait nothing else reads', () => {
     'Never beside PR-02', 'Never before the cut', 'Never alongside another row of this lane', 'Not yet', 'Do not start this one', "Can't start before the key", 'Cannot start this week',
     'Blocked by CUL-900', 'Also blocked by [CUL-900]', 'Depends on the brief', 'Needs PR-02', 'Needs CUL-900 first', 'Needs your ruling', 'Needs the ruling on CUL-900', 'Needs a ruling', 'Needs your look', 'Hold for the look', 'Hold until the look', 'Never with PR-02', 'Never until the look', 'Don’t start this one yet', 'Can’t start before the key', 'Paused', 'Skip for now',
   ])('"%s" is said wherever a sentence of the note opens with it', (wait) => {
-    for (const note of [`${wait}. ${WHOLE}`, `${WHOLE} ${wait}.`, `${WHOLE}\n\n* **${wait}.**`, `${WHOLE}\n\n* The files; ${wait}.`]) expect(gaps(note)).toEqual([said(wait)]);
+    for (const note of [`${wait}. ${WHOLE}`, `${WHOLE} ${wait}.`, `${WHOLE}\n\n* **${wait}.**`, `${WHOLE} _${wait}_.`, `${WHOLE}\n\n* The files; ${wait}.`]) expect(gaps(note)).toEqual([said(wait)]);
     // A bullet inside the note's own list item.
     expect(gapsOf(`* **PR-01:** ${WHOLE}\n  * ${wait}`)).toEqual([said(wait)]);
   });
 
-  it.each(['The reader waits on the server, then prints.', 'A row that is on hold prints a dash.', 'It starts when the app opens.'])('words about what is built are no wait: %s', (words) => {
+  it.each(['The reader waits on the server, then prints.', 'A row that is on hold prints a dash.', 'It starts when the app opens.', 'paused_at is set when the app closes.'])('words about what is built are no wait: %s', (words) => {
     expect(gaps(`${WHOLE} ${words}`)).toEqual([]);
   });
 

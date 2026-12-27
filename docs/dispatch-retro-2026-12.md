@@ -1,7 +1,7 @@
 # /dispatch review, December 2026: one go, core first, and what your yes was standing in for
 
 **Date:** 2026-12-24 · **Issue:** [CUL-3367](https://linear.app/projectnyx/issue/CUL-3367) · **Status:** 🧊 dated record (correct it additively, never in place)
-**Round:** 1 of the research and requirements. Findings and a proposal; nothing here is built or ruled.
+**Round:** 1 of the research and requirements. Findings and a proposal; nothing here is built or ruled. ⚠ (§ 11.5)
 **Covers:** five dispatcher sessions since December 8 (Links, Visit summary, Delight, Loose ends, Weight), 618 launches since September 28, and the 135 pull requests merged December 10 to 24.
 **Evidence:**
 - Every message the PM typed in those five dispatchers (185), read against what was on screen.
@@ -122,11 +122,11 @@ Nobody dropped these on purpose. Nothing checks that a ruling took effect, so a 
 
 The cause is a rule from October 11 ([CUL-1858](https://linear.app/projectnyx/issue/CUL-1858)). A find with a safety label is "fixed now" when it is live, and live includes "a key with any account on its allowlist, the PM's included" and code waiting for the next build.
 
-**On Links, the core did come first, and there was no place to stop.** 14 planned rows, 74 issues found, 53 shipped. Round by round, shipped: 17, 9, 7, 9, 5, 3, 3. The first round was found while building the core, the second while fixing the first. After the first round, each one found about as many problems as it fixed. 31 of the 43 fix sessions started after the core had landed.
+**On Links, the core did come first, and there was no place to stop.** 14 planned rows, 74 issues found, 53 shipped. ⚠ (§ 11.5) Round by round, shipped: 17, 9, 7, 9, 5, 3, 3. The first round was found while building the core, the second while fixing the first. After the first round, each one found about as many problems as it fixed. 31 of the 43 fix sessions started after the core had landed.
 
 **Our own rules had already set many of them aside.** 25 of the 53 were parked, with no safety label and nothing waiting on them, when they were launched. They went out because "launch as much as possible" reaches parked finds too. Of the 27 found in round three or later, 12 were caused by an earlier fix. The other 15 were older problems a reviewer happened to notice.
 
-**What waiting costs.** The first round was 17 of the 53. From it, a wave of up to five plus every safety labelled fix would have held about 12, so about 41 would have waited. Seventeen of those 41 carried a safety label: eight live harm, mostly VoiceOver cutting off a "worth a call" line, and nine privacy. So Links would have shipped with between 12 and 29 of its 53 fixes. A parked safety issue has waited a median of 11.5 days. So a limit alone is not safe; § 6 R9 says which finds are never counted against it.
+**What waiting costs.** The first round was 17 of the 53. From it, a wave of up to five plus every safety labelled fix would have held about 12, so about 41 would have waited. ⚠ (§ 11.5) Seventeen of those 41 carried a safety label: eight live harm, mostly VoiceOver cutting off a "worth a call" line, and nine privacy. So Links would have shipped with between 12 and 29 of its 53 fixes. A parked safety issue has waited a median of 11.5 days. So a limit alone is not safe; § 6 R9 says which finds are never counted against it.
 
 ### 3.7 Finishing
 
@@ -192,7 +192,7 @@ This happened on Weight while this review was being finished.
 - Basecamp: "If they don't finish, by default the project doesn't get an extension" ([Shape Up](https://basecamp.com/shapeup/2.2-chapter-08)).
 - Linear, on its own bugs: "we eliminated the option of sending bugs to the backlog." Each is fixed on a clock or closed as won't fix ([September 2025](https://linear.app/blog/zero-bugs-policy)).
 - **Against us:** Scrum.org says "There is no such thing as a hardening Sprint in Scrum", because work should be releasable at every step ([2021](https://www.scrum.org/resources/blog/hardening-sprint-fallacy-making-your-scrum-work-2)). Our answer is that every row still passes its own review; the wave is for what only shows up when the pieces meet.
-- No source gives a number at which to stop. Five is our judgment.
+- No source gives a number at which to stop. Five is our judgment. ⚠ (§ 11.5)
 
 **Believe a failed review.** Google measured fixes needed within 60 days: 0.9% after a clean AI review, 3.4% normally, 7.6% when code merged past a critical warning ([November 2026](https://cloud.google.com/blog/products/application-development/lessons-from-building-sashiko-an-agentic-code-review-system)).
 
@@ -211,7 +211,7 @@ This happened on Weight while this review was being finished.
 | **Kickoff** | Puts every question the project needs, the finish line and the forecast on one page | Answers in one sitting, then types `go project` |
 | **Build** | Each merge launches the next ready core piece. Finds are filed and sorted, and stay off the screen | Nothing, unless a database change, a merge today's rules still hold, or a question only they can settle comes up |
 | **Break** | The core lands on the phone, and one agent pass tries to break it | Uses it once, for real |
-| **Fix** | One list, one wave: up to five, plus every find on the harm list (§ 6 R9) | Picks from the list, once |
+| **Fix** | One list, one wave: up to five, plus every find on the harm list (§ 6 R9) ⚠ (§ 11.5) | Picks from the list, once |
 | **Ship** | Closes the project. What is left goes where grooming v2 sends it | Says when other people get it, and rules any safety question still tied to that switch |
 
 ### 5.2 The one stop list
@@ -236,7 +236,7 @@ This happened on Weight while this review was being finished.
 | Only a typed pick can launch a row | Sep 28 | One go covers every core row that was on the page when it was typed |
 | A project's first dispatch gets one slot | Sep 28 | Gone once the project has its go |
 | `auto` rows never launch on a ping | Nov 28 | `auto` is deleted, and with it the rule that a standing yes needs its own word (Dec 6). The go replaces both |
-| While more than 30 questions wait on the PM, dispatch holds back any piece that brings another | Nov 21 (the limit itself Oct 2) | Limits starting a new project, never a piece inside a started one |
+| While more than 30 questions wait on the PM, dispatch holds back any piece that brings another | Nov 21 (the limit itself Oct 2) | Limits starting a new project, never a piece inside a started one ⚠ (§ 11.5) |
 | Approval never travels between sessions | Oct 6 | An answer typed in dispatch counts when dispatch showed the exact question. A database change is still typed where it runs |
 | Nothing launches from 10 PM to 7 AM, and no check is set overnight | Oct 2, Jul 25 | Lifted once R3 has held for a week |
 | Live includes the PM's own account, and code waiting for the next build | Oct 11 | Live means someone else can hit it. Assume so unless production settings prove otherwise. A database change already applied always counts |
@@ -254,16 +254,16 @@ This happened on Weight while this review was being finished.
 
 **No decision card.** R1 is already ruled. R3 and R4 are team calls. R2 changes the October 8 limit and R5 the October 6 note, so merging those two is the PM's yes to that.
 
-- **R1 · The simulator check stops holding merges.** The checks that hold a merge are one named list in code, read by the merge check and by the stuck session finder (`scripts/dispatch/stall.ts`, which today misreads 28 of 135 merged changes as failed). A check marked "reported, not gating" never holds, finished or not. A name the list does not know holds. One exception to the November 21 ruling: a change to native iPhone code still waits for the app to compile, because nothing else compiles it. That means splitting the build from the test flow, so only the build can hold. If no machine arrives within an hour, it comes to the PM with that reason. The same row stops a cancelled test run from reporting a failure (§ 3.8): one word in the CI file, and the line of the test that pins it. *Done when:* ten merges in a row land without waiting for it, and one native change does wait.
+- **R1 · The simulator check stops holding merges.** The checks that hold a merge are one named list in code ⚠ (§ 11.5), read by the merge check and by the stuck session finder (`scripts/dispatch/stall.ts`, which today misreads 28 of 135 merged changes as failed). A check marked "reported, not gating" never holds, finished or not. A name the list does not know holds. One exception to the November 21 ruling: a change to native iPhone code still waits for the app to compile, because nothing else compiles it. That means splitting the build from the test flow, so only the build can hold. If no machine arrives within an hour, it comes to the PM with that reason. ⚠ (§ 11.5) The same row stops a cancelled test run from reporting a failure (§ 3.8): one word in the CI file, and the line of the test that pins it. *Done when:* ten merges in a row land without waiting for it, and one native change does wait.
 - **R2 · Dispatch never refuses a go because of its own size.** It launches first and hands over after, and the number goes back to 400K, where it stood until October 8. The 150K limit was set to save cost, because every wake sends the whole session again. It saves nothing now: a fresh replacement holds 279K before its first brief. A dispatcher the PM opens is shortened by the platform at about 367K, so it will rarely reach the limit, and reads its place back from its status updates each time. One opened by another session is left alone until about 784K, so the number still matters there. The size is counted from the session's own record, not the meter, and a size it cannot read never stops a go. *Done when:* a dispatcher past 150K launches a row the PM named and starts no replacement first, and one that has just been shortened launches the next row correctly.
-- **R3 · No session sits silent.** A session waiting on a tap for ten minutes, or one that dies, reaches the PM's phone. Dispatch cannot be the one to raise it, because dispatch can be the one that is stuck. The first choice is a repo hook in the stuck session itself: the docs say a hook can run when a permission prompt appears ([hooks](https://code.claude.com/docs/en/hooks.md)), but they do not promise it for cloud sessions, so this row starts by proving it on one frozen session. One way out worth trying first is Linear, whose API can set a reminder for its own user and which every session can already reach. If neither works, a small scheduled check does the looking. The same row removes the live cause by narrowing the production guard: a plain read of a session's own saved results no longer asks. Writes, and anything that can reach the guard's own files, still ask. Our rules say no agent changes that guard on its own, so this part gets a safety review and the PM's yes to the exact change. Editing it raises a tap by design, so it is built while the PM is at the desk. *Done when:* one build session and one dispatcher are frozen on purpose and both alerts arrive, and a dispatcher reads its own saved results with no prompt. ([CUL-3229](https://linear.app/projectnyx/issue/CUL-3229), which today relies on the dispatcher.)
+- **R3 · No session sits silent.** A session waiting on a tap for ten minutes, or one that dies, reaches the PM's phone. Dispatch cannot be the one to raise it, because dispatch can be the one that is stuck. The first choice is a repo hook in the stuck session itself: the docs say a hook can run when a permission prompt appears ([hooks](https://code.claude.com/docs/en/hooks.md)), but they do not promise it for cloud sessions, so this row starts by proving it on one frozen session. One way out worth trying first is Linear, whose API can set a reminder for its own user and which every session can already reach. If neither works, a small scheduled check does the looking. The same row removes the live cause by narrowing the production guard ⚠ (§ 11.5): a plain read of a session's own saved results no longer asks. Writes, and anything that can reach the guard's own files, still ask. Our rules say no agent changes that guard on its own, so this part gets a safety review and the PM's yes to the exact change. Editing it raises a tap by design, so it is built while the PM is at the desk. *Done when:* one build session and one dispatcher are frozen on purpose and both alerts arrive, and a dispatcher reads its own saved results with no prompt. ([CUL-3229](https://linear.app/projectnyx/issue/CUL-3229), which today relies on the dispatcher.)
 - **R4 · Dispatch asks for a merge once, by number, with the reason.** The same message says why each change is held and ends on one question naming them. "Merge 1819 when it's green" counts once the reasons are on screen; a new push or a new reason needs it again, as today. A missing review is run, not asked about. Every merge records who said the word ([CUL-3230](https://linear.app/projectnyx/issue/CUL-3230)). *Done when:* ten held changes in a row land on one message each.
 - **R5 · One short daily note across all projects.** What merged, what needs the PM, what is still unproven on a phone. This changes one thing the PM asked for on October 6, a weekday note per project. Three of those have failed every morning since November because their sessions went idle and lost the command, so the new one runs on its own. It arrives as a phone notice and one Linear post, and the October 6 email stops unless the PM wants it back. *Done when:* it has arrived five mornings in a row.
 
 **Needs decision 1.**
 
 - **R6 · One go.** `go project`, offered at kickoff as the reply to type, launches every core row on the page when what it waits on has merged. No second word. A core row added later needs a word, as today. A ping launches, and a project's first run is no longer held to one row.
-  - **The proof.** The go is the PM's own typed message, read back from the record each time, so it survives a change of dispatcher and nothing a session says can stand in for it. Today's check for `auto` rows cannot be reused. It accepts only the word `auto`, only from a computer, and only in a session opened by typing `/dispatch <name>`; at least three of these five opened with a plain sentence. R6 accepts `go project` from phone or computer, ties it to the project by the brief it answers, and works when typed in a session that took over from another.
+  - **The proof.** The go is the PM's own typed message, read back from the record each time ⚠ (§ 11.5), so it survives a change of dispatcher and nothing a session says can stand in for it. Today's check for `auto` rows cannot be reused. It accepts only the word `auto`, only from a computer, and only in a session opened by typing `/dispatch <name>`; at least three of these five opened with a plain sentence. R6 accepts `go project` from phone or computer, ties it to the project by the brief it answers, and works when typed in a session that took over from another.
   - **The hours.** 7 AM to 10 PM until R3 has held for a week, then nights. If no session has reported for 90 minutes while work is running, dispatch checks once and does not repeat. CLAUDE.md allows that by day; nights need it changed.
   - **The end.** Database changes, server secrets, sharing, and research or design rows still stop. It ends the day the app goes public, and is asked again then.
   - *Done when:* on a real project, three sessions in a row start with no word typed between them, and one go typed on a phone and one typed after a handover both launch the next row. (Absorbs [CUL-3227](https://linear.app/projectnyx/issue/CUL-3227).)
@@ -273,10 +273,10 @@ This happened on Weight while this review was being finished.
 
 - **R8 · The core goes first.** When a core row and a fix need the same file, the core row goes, unless someone other than the PM can hit the problem today. Then the fix goes first, as now. Unless production settings prove otherwise, assume someone can. A safety fix in code that has reached nobody else may wait behind the core, but it is tied to that release, the way a hidden feature's is today, so the release cannot go out without it. "As much as possible" means core rows. When only finds are left, dispatch says the core is done and offers the phone check. *Done when:* on one project no fix that could wait started while a core row was ready, and dispatch said the core was done without being asked.
 - **R9 · One try at breaking it, one wave of fixes.** The day the core lands, dispatch puts it on the phone with a short script and runs one agent pass over the finished feature. The finds are sorted that day, not at the weekly run.
-  - **The wave** is up to five, plus every find on **the harm list**: it hides, weakens or delays a warning, loses or corrupts an owner's data, puts a wrong fact in front of an owner or a vet, or shows data to the wrong person. A find nobody has sorted counts as on the list until someone reads it.
-  - **Rare problems still wait.** The December 6 rule comes first ([CUL-2996](https://linear.app/projectnyx/issue/CUL-2996)). A find that needs two phones, exact timing, a storage failure or a wrong clock, and that we did not cause, is set aside with its safety label kept. It does not join the wave or hold the project open. It still holds any switch it is tied to.
-  - **Filling it.** Grooming v2 ([#1850](https://github.com/danieljmarkii/project-nyx/pull/1850)) sorts finds into three homes. The five come from its first, "Before we ship". If more than five land there, the PM sees the whole list and picks; the rest move to its fix pack. A find on the harm list keeps its label and joins the wave.
-  - **What a fix turns up** goes through the same sort and does not reopen the wave, unless the fix caused it. If it is on the harm list, it is fixed on its own, straight away, and the project stays open until it lands.
+  - **The wave** is up to five, plus every find on **the harm list** ⚠ (§ 11.5): it hides, weakens or delays a warning, loses or corrupts an owner's data, puts a wrong fact in front of an owner or a vet, or shows data to the wrong person. A find nobody has sorted counts as on the list until someone reads it.
+  - **Rare problems still wait.** ⚠ (§ 11.5) The December 6 rule comes first ([CUL-2996](https://linear.app/projectnyx/issue/CUL-2996)). A find that needs two phones, exact timing, a storage failure or a wrong clock, and that we did not cause, is set aside with its safety label kept. It does not join the wave or hold the project open. It still holds any switch it is tied to.
+  - **Filling it.** ⚠ (§ 11.5) Grooming v2 ([#1850](https://github.com/danieljmarkii/project-nyx/pull/1850)) sorts finds into three homes. The five come from its first, "Before we ship". If more than five land there, the PM sees the whole list and picks; the rest move to its fix pack. A find on the harm list keeps its label and joins the wave.
+  - **What a fix turns up** ⚠ (§ 11.5) goes through the same sort and does not reopen the wave, unless the fix caused it. If it is on the harm list, it is fixed on its own, straight away, and the project stays open until it lands.
   - *Done when:* one project ships with one wave, plus any harm fixes listed by name.
 
 **Needs decision 3.**
@@ -289,32 +289,32 @@ This happened on Weight while this review was being finished.
 
 ## 7. Decisions
 
-**1 · One go per project**
+**1 · One go per project** ⚠ (ruled, § 11.1)
 - **Deciding:** whether one typed `go project` lets dispatch launch the rest of that project by itself.
 - **Options:** (a) **Yes, 7 AM to 10 PM first, nights once a frozen session can reach your phone. Recommended:** launching is the word you give most predictably, and the 34 hour freeze is the reason to wait on nights. (b) Yes, day and night from the start. (c) Keep picking each row.
 - **What you get:** about 13 of 38 hours back on a project like Visit summary, nearly all of it from lifting the 30 question limit. On one like Links, about 1 of 37 in the daytime, or 3 with nights.
 - **What you give up:** pieces start while you are away, and more questions can pile up while a project runs. It spends the week's allowance sooner, not more of it.
-- **Consequence:** lifts five rules, the first five rows of the table in § 5.3: you pick every piece; a new project starts with one; a ping starts only what you named; an answer counts only in the session that asked; and nothing that brings you a question starts while more than 30 wait. That last one stays for starting a new project. When nights start, two more go: nothing launches from 10 PM to 7 AM (October 2), and no check is set overnight (July 25). On November 21 you approved one go per project ([CUL-2888](https://linear.app/projectnyx/issue/CUL-2888)); it never ran because dispatch did not offer it and it asked for a second word. Lifting the 30 question limit inside a running project, and letting an answer count in another session, are new. It ends the day the app goes public, and you are asked again then.
+- **Consequence:** lifts five rules, the first five rows of the table in § 5.3: you pick every piece; a new project starts with one; a ping starts only what you named; an answer counts only in the session that asked; and nothing that brings you a question starts while more than 30 wait. That last one stays for starting a new project. ⚠ (§ 11.5) When nights start, two more go: nothing launches from 10 PM to 7 AM (October 2), and no check is set overnight (July 25). On November 21 you approved one go per project ([CUL-2888](https://linear.app/projectnyx/issue/CUL-2888)); it never ran because dispatch did not offer it and it asked for a second word. Lifting the 30 question limit inside a running project, and letting an answer count in another session, are new. It ends the day the app goes public, and you are asked again then.
 - **Forecast:** 2 rows.
 
-**2 · Core first, one try at breaking it, one wave, ship**
+**2 · Core first, one try at breaking it, one wave, ship** ⚠ (ruled, § 11.1)
 - **Deciding:** what happens to a problem found while the core is being built.
-- **Options:** (a) **It waits, then one wave of up to five plus everything on the harm list. Recommended:** after the first round, each round on Links found about as many problems as it fixed, so a second wave mostly buys a third. (b) The same with two waves. On December 10 you floated one or two, before the phone check. (c) As today.
-- **What you give up:** on Links, the wave would have held about 12 of the 53 fixes. Up to 17 more carried a safety label, and any real one keeps the project open until it is fixed. The rest, at least 24, would have waited until after ship or never been done. A missed warning or lost data that only your own account can hit can wait for the wave.
-- **Not affected:** a problem someone other than you can hit today never waits. Five is my judgment; nobody publishes a proven number.
+- **Options:** (a) **It waits, then one wave of up to five plus everything on the harm list. Recommended:** ⚠ (§ 11.5) after the first round, each round on Links found about as many problems as it fixed, so a second wave mostly buys a third. (b) The same with two waves. On December 10 you floated one or two, before the phone check. (c) As today.
+- **What you give up:** on Links, the wave would have held about 12 of the 53 fixes. ⚠ (§ 11.5) Up to 17 more carried a safety label, and any real one keeps the project open until it is fixed. The rest, at least 24, would have waited until after ship or never been done. A missed warning or lost data that only your own account can hit can wait for the wave.
+- **Not affected:** a problem someone other than you can hit today never waits. Five is my judgment; nobody publishes a proven number. ⚠ (§ 11.5)
 - **Consequence:** replaces "live includes the PM's own account" and the rule that each fix outside the core needs its own pick (both October 11). Keeps the December 6 rule that a rare problem waits, the limit of three finds per session (December 4), and the stop after a third problem in one place (December 16). Builds on your December 23 ruling and on grooming v2, which has to merge first.
 - **Forecast:** 1 row.
 
-**3 · A second look replaces your word**
+**3 · A second look replaces your word** ⚠ (ruled, § 11.1)
 - **Deciding:** who checks a fix made after a failed review.
 - **Options:** (a) **A fresh reviewer reads only the fix. A pass merges itself, a fail comes to you. Recommended:** nobody reads it today. (b) The same, and you still type merge. (c) As today.
 - **What you give up:** a bad fix that fools both reviewers lands without you, and server code is live the moment it merges. Anything left on the harm list comes to you even after a pass.
-- **Consequence:** changes three rulings: two reviews at most (October 10), failed reviews go to you (December 6), and "Keep" on the merge rule (December 16), as one narrow exception. At least 20 of the last 135 changes would have had this one extra, short review. **Dissent:** the November retro said to add no more review passes. This one replaces a word that carried no information, which is why it is worth the exception.
+- **Consequence:** changes three rulings: two reviews at most (October 10), failed reviews go to you (December 6), and "Keep" on the merge rule (December 16), as one narrow exception. At least 20 of the last 135 changes would have had this one extra, short review. ⚠ (§ 11.5) **Dissent:** the November retro said to add no more review passes. This one replaces a word that carried no information, which is why it is worth the exception.
 - **Forecast:** 1 row.
 
 ## 8. Order, pilot and targets
 
-1. **Read the 20 or more fixes that merged unread, server ones first.** This needs no decision, no code and no rule change. It starts when the PM says "read them". The PM hears only about one that fails.
+1. **Read the 20 or more fixes that merged unread, server ones first.** ⚠ (§ 11.5) This needs no decision, no code and no rule change. It starts when the PM says "read them". The PM hears only about one that fails.
 2. **Only the PM can do these.**
    - Cut the phone build ([CUL-2863](https://linear.app/projectnyx/issue/CUL-2863)).
    - Save the Expo token ([CUL-2873](https://linear.app/projectnyx/issue/CUL-2873)). It unlocks the piece that sends merged work to the phone by itself. That piece is planned in another project, is not built, and is not one of the eight rows here. Until it lands, each phone check takes commands typed by the PM.
@@ -322,8 +322,8 @@ This happened on Weight while this review was being finished.
    - Turn on GitHub's protection for main, which has none today ([CUL-1491](https://linear.app/projectnyx/issue/CUL-1491)).
    - Approve the corrected privacy wording ([CUL-1769](https://linear.app/projectnyx/issue/CUL-1769)), once a session has added the few lines it still needs. The draft has waited since October 11.
    - Say off to five scheduled tasks that deliver nothing: three weekday progress notes (Clinical voice, Vet report v2, App Store 1.2.0) and the launcher's two.
-3. **Try it today with nothing built.** The Weight session is waiting on the PM now (§ 3.10). In "Dispatch, Weight logging from the plus", reply `1, and past the limit for this whole project. go 02 once 01 lands`. The option it offers covers one launch only, so the reply has to lift the limit for the second piece as well. If the second piece does not start when the first merges, type `go 02` there. The replacement session can be closed.
-4. **Rows 1 to 4:** R1 with R2 (both remove a stop that protects nothing), R3, R4, R5.
+3. **Try it today with nothing built.** ⚠ (§ 11.5) The Weight session is waiting on the PM now (§ 3.10). In "Dispatch, Weight logging from the plus", reply `1, and past the limit for this whole project. go 02 once 01 lands`. The option it offers covers one launch only, so the reply has to lift the limit for the second piece as well. If the second piece does not start when the first merges, type `go 02` there. The replacement session can be closed.
+4. **Rows 1 to 4:** ⚠ (§ 11.5) R1 with R2 (both remove a stop that protects nothing), R3, R4, R5.
 5. **Rows 5 and 6:** R6, R7. Then **Record** runs as the first real project under one go.
 6. **Rows 7 and 8:** R8 with R9, then R10.
 
@@ -360,3 +360,167 @@ Questions and changes of direction are not counted. Fewer of those would be a ba
 **What is not verified.** Whether a hook runs when a cloud session hits a permission prompt (R3), and whether one session can read a message typed in another (R7): each row starts by trying it. The Expo build list cannot be read from a session, so a newer phone build cut by hand would change § 3.7. The Visit summary call has not been tried live. Who typed each merge is not recorded, so self merge counts are estimates. Waiting times are rebuilt from transcripts and check times.
 
 **What the frozen reviewers leave open.** Four stopped before a verdict: platform facts, the standing go in code, the safety replay, and word counts. The main session checked the claims used here directly. The standing go's code path has had one read, so R6's plan should start with a second.
+
+## 11. Round 2, December 24 to 26: rulings, what is built, and corrections
+
+Everything above is round 1 as published. Where a claim above changed, it keeps its words and points here.
+
+### 11.1 What the PM said, and what it settled
+
+> "One go per project. Love it. Let's pull the trigger. Core first then wave. Love the concept. But I'd say.. let's not cap at a hard number. Five might work for a small to medium project. But five might not work for a larger one. Maybe that's something like.. a percentage. Not sure. But that's at least my feedback. Second reviewer replaces my look. I'll defer to you on that one!"
+
+| Decision | Ruled | By |
+|---|---|---|
+| 1 · One go per project | **(a), built now.** § 11.4 | PM, December 24 |
+| 2 · Core first, one try at breaking it, one wave, ship | **The shape is ruled, the size is not.** § 11.2 proposes one that grows with the project | PM, December 24 |
+| 3 · Who checks a fix after a failed review | **(a), a fresh reviewer.** § 11.3 has the evidence | Team call, December 24. The PM deferred it |
+
+### 11.2 How big the wave gets
+
+The PM was right about five, and round 1 had a bigger hole beside it. "Up to five, plus every find on the harm list" was never five, because the harm list had no limit. On Vet report v2 the same words would have held 134 to 159 fixes; on App Store 1.2.0, 43 to 46.
+
+So the size was worked out again from the last 17 projects that built a core: 824 finds filed while those cores were being built, each read by two separate readers who did not see each other's answers.
+
+**1. One question decides who gets in.** Would an ordinary owner or vet run into this, weekly or now and then, on what this project ships? It is the same question for a harm find and for any other. For a hidden warning, lost data or a leak, it asks whether the thing would *happen* in ordinary use, not whether anyone would notice.
+
+**2. The size is half the core, rounded up, and never fewer than three.** Six pieces make a wave of three; ten make five; fifteen make eight; twenty four make twelve. So a project never costs more than about one and a half times its plan before it ships.
+
+**3. It is a line, not a cut.** Under it, everything that passes goes in and nobody is asked. Past it, dispatch starts the most serious ones and asks once about the rest. Harm that passes the question always goes in. If harm alone passes the line, the core is not done, and dispatch says that instead of calling it a wave.
+
+**What stays out, and where it goes:**
+
+| A find that | Goes |
+|---|---|
+| could do harm, but only when something unusual happens (two phones, exact timing, a failed disk, a wrong clock) | Keeps its safety label, is never closed, and is named once at go live for the PM's yes |
+| is about another part of the app | `/sweep`, harm first |
+| is anything else | The new grooming's homes, a fix pack or `Not now` ([#1850](https://github.com/danieljmarkii/project-nyx/pull/1850), merged December 26) |
+| turns up while the wave is being fixed | Through the same question. It does not reopen the wave unless a fix caused it |
+
+**On 17 real projects.** Finds that pass, as a range where the two readers differed:
+
+| Project | Core pieces | Half | Finds that pass | Of those, harm |
+|---|---|---|---|---|
+| Out of beta | 3 | 3 | 0 to 1 | 0 to 1 |
+| Completion card | 4 | 3 | 0 | 0 |
+| Colour fills and links | 5 | 3 | 2 | 0 |
+| Mixed meals | 6 | 3 | **8 to 9** | 2 |
+| Vet visits: after the visit | 6 | 3 | 1 to 2 | 1 to 2 |
+| Clinical voice | 7 | 4 | **5 to 7** | 4 to 5 |
+| Delight | 7 | 4 | 0 | 0 |
+| Vet contacts | 8 | 4 | **6** | 5 |
+| Every iPhone | 10 | 5 | 5 to **8** | 0 |
+| Engines v3 | 12 | 6 | 6 | 5 |
+| Vet visits: the visit can be corrected | 12 | 6 | 5 to 6 | 4 to 5 |
+| Visit summary | 13 | 7 | **11 to 12** | 8 to 9 |
+| App Store 1.2.0 | 14 | 7 | 4 | 2 |
+| Design system, one kit | 15 | 8 | 2 to 5 | 1 |
+| Links | 15 | 8 | 5 | 2 to 3 |
+| The FAB, round 2 | 19 | 10 | 0 | 0 |
+| Vet report v2 | 24 | 12 | **97 to 119** | 70 to 91 |
+
+- **Eleven or twelve of the 17 would never have asked.** Bold is where dispatch would have asked once. A flat five would have fitted 9 to 12, and it fails on the bigger projects, which is what the PM said.
+- **Harm is what pushes a project over.** Counting only the finds that are not harm, half the core is enough on 14 or 15 of the 17.
+- **Links, in plain terms.** 48 finds were filed while its core was being built, and 40 of them shipped. Five pass: a clip of something not logged yet can land on the latest log; a message can sit over the "call your vet" line for a few seconds; removing a log does not say its videos and links go too; the log screen does not mention the link it is carrying; and Home can fold away a meal that has a video on it.
+
+**The newest case is Weight,** which finished on December 26, after the 17 were counted. It had two core pieces and five fixes found along the way. Its second core piece could have started when the first merged, at 10:24 AM on December 24. It started almost 28 hours later, because two of those fixes went first. Two more readers put the five through the same question, mixed in with 20 finds the first readers had judged, and matched them on all 20. Three of the five pass: each would happen in ordinary use, and could hide a weight loss or replace a weight somebody typed. Two wait, because they need two weights saved at almost the same moment. Three is exactly the room a project of two pieces gets.
+
+**Limits.** Fix sessions were running in the middle of those cores, and fixes make finds, so a real wave should be smaller early and may be larger at the end. The two readers agreed on 91 to 98% of their answers. 126 serious finds that nobody would notice were read a second time for how often they really happen; that changed one project, Vet report v2. "Half" is our judgment. It fits the past; it is not proven to be best.
+
+**The one decision left open:**
+
+**2 · How big the wave gets**
+- **Deciding:** how many fixes go out between a finished core and shipping before dispatch stops and asks.
+- **Options:** (a) **Half the core, rounded up, never fewer than three. Recommended:** it grows with the project, 11 or 12 of the last 17 would never have asked, and it holds a project to about one and a half times its plan. (b) Two thirds. Fits one or two more projects, and each wave runs longer. (c) No size; the question alone decides. Vet report v2 would have run about 100 fixes with no stop.
+- **Consequence:** replaces "up to five plus the harm list" in § 6 R9 and § 7. It narrows round 1's harm list and keeps the December 6 rule that a rare problem waits ([CUL-2996](https://linear.app/projectnyx/issue/CUL-2996)). R8 and R9 are built once this is ruled. The new grooming has merged, and its *Before we ship* list asks the same question, so the wave is drawn from there.
+- **Forecast:** 1 row, as before.
+
+### 11.3 The second look, tried on 34 real fixes
+
+Decision 3 was ours to call, so we tried it before calling it. 34 merged changes had a last recorded review reading FAIL, and for at least 20 of them nobody had read the fix again. A fresh reviewer read only each fix and the case that broke it. Every fail then went to a second reviewer told to disprove it. One of the 34 is the guard on production writes, which no agent may work on, so the session that wrote this read it.
+
+**20 hold. 9 fail, and all 9 survived the attempt to disprove them.** The other 5 turned up something true that is not about the fix. So the second look catches a real problem in about one fix in four, and a typed merge could have caught none of them. It cost about 83,000 tokens a fix, the second reviewer included.
+
+**The call: (a).** A pass merges itself. A fail, or anything left on the harm list, comes to the PM with the reviewer's one sentence. One such look per change. It changes three rulings: two reviews at most (October 10), a failed review waits for the PM (December 6), and "Keep" on the merge rule (December 16), as one narrow exception.
+
+**Then it was run on this build's own fixes** (§ 11.4), and it earned its place at once. Six fresh readers found 58 faults, a second reviewer could disprove none of them, and 32 were made by the fixes themselves. A typed merge would have let every one through.
+
+**What would reverse it:** two weeks of looks that catch nothing, or one pass that lets a fault reach an owner.
+
+The nine, who meets each one, and where each is filed are on [CUL-3367](https://linear.app/projectnyx/issue/CUL-3367). § 8 step 1 is done with this.
+
+### 11.4 What is built
+
+R1, R2 and R6 are in [#1852](https://github.com/danieljmarkii/project-nyx/pull/1852). It changes the merge check's own files, so it waits for the PM's merge, and that one merge turns one go on. `dispatch.md` was rewritten with them and is smaller than it was, as R11 asks.
+
+| Row | Built as § 6 says, except |
+|---|---|
+| **R1** | A check's name decides, so there is no list to keep: one ending "(reported, not gating)" never holds, any other does. The compile is read inside the simulator's run, not split out of it. A Mac is asked for three times, about 45 minutes, before it comes to the PM. And the simulator runs at a different moment, below |
+| **R2** | The PM can type "stay" to keep the same chat past 400K |
+| **R6** | How the script reads what the PM types, and what a page says, is stricter than § 6 asked. Both are below |
+
+**The simulator now runs after a merge, not before it.** Holding nothing was not enough. GitHub tells a waiting session its checks are done only when every one of them is, and the simulator is always last. On the last 130 merged changes the checks that count took nine minutes, and waiting for the rest took about half an hour more, or over an hour more for one in ten. So a pull request runs it only when native iPhone code, or the simulator's own setup, changed. Every other change gets it on `main` after the merge, and dispatch names a red one to the PM. It is cheaper too: of 16 recent runs, the 11 that got a Mac all built the app from nothing, because a saved copy is shared only from `main`. What is left is the layout pictures. They ran on 52 of the 130 and finished about ten minutes after the checks that count.
+
+This moves the check ruled on November 21 ([CUL-2854](https://linear.app/projectnyx/issue/CUL-2854)). It still reports and still blocks nothing.
+
+**What one go covers.** Every row on the offer the PM answered, under the name it had there. A row added later, renamed, left out, rolled back, or whose session ended with nothing to show needs `go <row>`.
+
+**What still comes to the PM.** Of 552 rows on the 33 project pages we have, 72 start and then wait for a yes: 61 are database changes, and 11 touch a server secret, sharing, a production write or something nobody can undo. Another 93 are research or design, and end with something to react to. A merge the rules hold comes to the PM as before.
+
+**What pauses it.** The list in § 5.2, plus anything the script could not read. A pause says why, once, and lifts when its cause does. The forecast it checks is the line on the project's own page. 21 of the 33 pages have one, nothing had ever read it, and four projects still under way are already past theirs. The offer says so, and `go project` is the yes to the new number.
+
+**How it reads what the PM types.** By a closed list of forms: `go project`, `go 07 13`, `skip 07`, `pause`, `merge 1704` and their like. 86 of the PM's 185 real messages to dispatch are in one. Anything else is read by dispatch itself, and while a go is live nothing starts until it has said what the message meant. In doubt, it is a pause. Against 296 replies that a careful reader had scored one by one, it misread none.
+
+**How it reads a page.** The same way. 95 of 120 real lines about order read as written. One that does not holds every start on its page until dispatch has put it in the set form, with the same meaning, and the offer says when it will. 23 of the 33 pages print an offer as they stand. Seven have no *Done means* line, so nothing says which pieces the project needs, and three need a line or a number put right by dispatch first.
+
+**What a restart keeps.** Found while building this: when the machine under a session restarts, the session's own record goes back to its last shortening, and of everything typed since, only the last message returns. So dispatch's posted updates are its memory. One is due whenever they no longer match what it knows, and whatever starts work is dated by the platform's own copy of the PM's message.
+
+**Calls made on the way.** Merging the pull request is the yes to all of them.
+
+| The call | What it replaces |
+|---|---|
+| The 30 question limit is a line on a new project's offer, and holds nothing | § 7 kept it as a limit on starting a new project |
+| Dispatch may add a build note's missing lines from its own issue, and put a rule it cannot read in the set form, meaning unchanged | Stopping to ask |
+| Research and design rows wait for the PM's word before they merge | CLAUDE.md's "it merges once finished" |
+| What kind of work a row is comes from its note. Where only a lane or a stray word says research, dispatch settles it first | 55 of the 552 rows hung on one stray word, "spec" most often. By our reading 46 of those are builds that would have started as research |
+| The yes before building is asked for five kinds of work, whether the go or a pick starts the row | Any of a list of verbs in the note, which stopped 91 of the 552 rows for a word alone |
+| A draft pull request no longer counts as waiting on the PM | It used up one of three places |
+| Dispatch looks at least once a day while a go has something left to start | It slept until something woke it, so a piece freed from outside its project waited for the next unrelated wake. A look on a quiet day costs about $2.40. In a replayed week on Record it added two, both on the weekend |
+| A session sitting idle on failed checks, or on a conflict with `main`, gets one note with the facts, and dispatch looks again 20 minutes later. Checks that never finish are the PM's after two hours | Only a green pull request got a note, so the others sat unseen |
+| A paused project's list is printed once | Printing it at every wake |
+| 7 AM to 10 PM, and a row that comes free at night starts in the morning | Nights follow R3, as ruled |
+| A session's plan names its files as bare paths and its reviewers by name | A plan with no set shape. 17 of 50 held merges were paperwork (§ 3.9), and on Weight, December 24 to 26, it held one of seven merges by itself and had a part in three more. The merge check's rules are unchanged, with two reading faults fixed: it skipped a file for a word in the file's own name, and it took the title "Plan, revised after review" for a review nobody had named |
+
+**Deleted:** `auto`, the second word, and `scripts/dispatch/fresh.ts` with its test (871 lines). The launcher's two scheduled tasks now stop at once when they fire. They stay on until the PM says off.
+
+**Proof before the merge.** Two rounds of fresh reviewers tried to make it start something the PM never asked for, lose a pause, or sit silent. The first, on the first build, brought 61 findings and is why that build was replaced. The second found 72 faults in the rebuilt one. Someone else tried to disprove each: 54 held in full, 18 in part, none fell. The second look then found 58 more in the fixes (§ 11.3). All are fixed, or named in the pull request as left. Every rule has a test that fails when the rule is taken out: 3,748 deliberate breakages, all caught.
+
+The finished code was then run over the PM's 185 real messages, the 33 real pages, a simulated week on Record four times over, and 120 random histories of a project. In the plain week one go merged 21 of 24 pieces, and the PM typed six messages, 24 words in all. None of it started a piece nobody had asked for, and none of it went silent.
+
+**The rest of the build** is a project of its own, [Workflow v3: one go per project](https://linear.app/projectnyx/project/workflow-v3-one-go-per-project-41ebd70c883b): seven rows, written in the form dispatch reads, so it can run on one go itself.
+
+**One half of R3 is already in.** On December 26 the PM asked another session how to end the permission prompts, and typed "Build the looser guard". That session counted 87 prompts in five days. 85 came from this one guard, none of them was a problem, and sessions waited 76 hours on them between them, the longest for 24. The change ([CUL-3388](https://linear.app/projectnyx/issue/CUL-3388)) had its own reviews and the PM merged it the same day, in [#1863](https://github.com/danieljmarkii/project-nyx/pull/1863). The row here is now the alert alone.
+
+**The 150K rule, once more.** On the evening of December 26 *Opening*, a project of three rows, went through three dispatcher chats in under two hours. The first had read 328K when the rule made it hand over, and the second was at 314K eighteen minutes after it took over. Five minutes after the second handed over, the PM typed "Go 02" in it and nothing started. The row began six minutes later, once they had typed it again in the third chat, behind the word "stay", and they waived the limit for that project. This build would not have handed over at 328K. A word typed in a chat the project has left is now passed on to the one that runs it, and "stay" keeps a chat past 400K.
+
+**Proof still owed.** R11 holds this open until a real project has used it. **Record** is that project. R1 needs ten merges in a row that do not wait and one native change that does; R2, a dispatcher past 150K that launches what the PM named; R6, three starts in a row with nothing typed between.
+
+### 11.5 Corrections to round 1
+
+Each claim keeps its words above, with a ⚠ pointing here.
+
+| Where | It said | Now |
+|---|---|---|
+| Header | Round 1, nothing built or ruled | Decisions 1 and 3 are ruled, and rows R1, R2 and R6 are built |
+| § 3.6 | 14 planned rows on Links | 15, counting the one that carries [CUL-3232](https://linear.app/projectnyx/issue/CUL-3232) |
+| § 3.6, § 7 | "a wave of up to five plus every safety labelled fix would have held about 12" | § 11.2 replaces that wave. With a size of half the core, Links has room for eight and five pass |
+| § 4, § 7 | "Five is our judgment" | Half the core is our judgment now, checked against 17 projects |
+| § 5.1, § 6 R9, § 7 | "up to five, plus every find on the harm list" | Never a limit of five: the harm list had no ceiling. § 11.2 |
+| § 5.3, § 7 | The 30 question limit stays for starting a new project | It speaks on the offer and holds nothing |
+| § 6 R1 | "one named list in code", and an hour for a machine | The check's own name decides, and it is three tries, about 45 minutes |
+| § 6 R6 | The go is "read back from the record each time" | From the platform's copy. A session's own record does not survive a restart whole |
+| § 6 R3 | Two parts, the alert and a narrower guard | The alert alone. The guard was loosened further than R3 asked, on the PM's word, in [CUL-3388](https://linear.app/projectnyx/issue/CUL-3388) |
+| § 6 R9 | Four parts: the wave, rare problems, filling it, what a fix turns up | § 11.2 replaces all four |
+| § 7 decision 3 | "At least 20 of the last 135 changes" would have had the look | 34 had a failed last review. All 34 have now been read |
+| § 8 step 1 | Read the fixes that merged unread | Done, § 11.3 |
+| § 8 step 3 | Try it on Weight today | Overtaken. The PM merged its first piece at 10:24 AM on December 24 and the project carried on |
+| § 8 steps 4 to 6 | R1 with R2, R3, R4, R5, then R6 and R7 | R1, R2 and R6 came first, because the PM said go. Next R10, because one fix in four fails and one go means more merges. Then R8 with R9 once the size is ruled, before Record's core is done. Then R3, which opens the nights, R7, R4 and R5 |

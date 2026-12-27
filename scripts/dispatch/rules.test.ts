@@ -389,6 +389,8 @@ describe('After', () => {
     ['rides the first build after 1.2.0', 'a release'],
     ['before Wave 4 goes live', 'a go live'],
     ["PR-11a's corpus format (null scenarios can be written now)", 'a part'],
+    ["PR-11a's corpus format", 'a part'],
+    ['PR-11a’s corpus format', 'a part'],
   ])('"%s" is one hold, on %s', (cell, wait) => {
     expect(waits(cell)).toEqual([wait]);
   });

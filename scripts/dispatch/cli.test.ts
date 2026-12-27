@@ -232,7 +232,7 @@ describe('one go, from the offer to the next session', () => {
     ]);
     expect(p.text).toMatch(/\nProposed, each needing a pick \(rank order\): PR-06\n[^]*\n PR-06 {2}An off-path tidy {2}· build\n {4}off the path \(never recommended, and on no go\)/);
     expect(board(p.text, 'Next')).toMatch(/^PR-01 \(starts by itself\); PR-07 \(starts by itself\); PR-06 \(proposed\); /);
-    expect(p.text).not.toContain('--- offer ---');
+    expect(p.text).not.toMatch(/--- offer ---|the one this chat showed last/);
     expect(p.text).toContain(`\n${arm('2026-12-24T19:30:00Z', 'Dec 24 13:30', NOW_STARTED)[0]}\nClosing lines for an update (`);
     expect(closing(p.text)).toEqual(lines(AFTER_GO));
   });
