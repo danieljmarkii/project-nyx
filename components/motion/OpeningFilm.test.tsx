@@ -255,6 +255,31 @@ describe('a piece of the app leaves the screen mid film (CUL-3389)', () => {
     },
   );
 
+  it('a phone that does report back is heard once: the wait for a stall says nothing after it', () => {
+    const onDone = jest.fn();
+    const onHold = jest.fn();
+    const view = render(scene(openingHandover.plus, { onDone, onHold, end: null }));
+    wait(dur + 2 * STALL_MS);
+    expect(onHold).toHaveBeenCalledTimes(1);
+    view.rerender(scene(openingHandover.plus, { onDone, onHold, end: { to: 'home' } }));
+    wait(dur + 2 * STALL_MS);
+    expect(onHold).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    view.unmount();
+    wait(0);
+  });
+
+  it.each([['knowing where it ends', undefined], ['still to be told', null]] as const)('taken away mid film, %s: its own stop is not an end', (_name, end) => {
+    const onDone = jest.fn();
+    const onHold = jest.fn();
+    const view = render(scene(openingHandover.plus, { onDone, onHold, end }));
+    wait(20);
+    view.unmount();
+    wait(dur + 2 * STALL_MS);
+    expect(onDone).not.toHaveBeenCalled();
+    expect(onHold).not.toHaveBeenCalled();
+  });
+
   it.each([['knows where it ends', {}], ['is still to be told', { end: null }]] as const)(
     'a phone whose animations never report back, and it %s: it ends all the same',
     (_name, props) => {
