@@ -63,7 +63,8 @@ export const PLUS_R = 28;
 export const TAB_DOT_R = 2;
 /** The dot lands a little fat, then takes the tab dot's size. */
 const LANDED_DOT_R = 3.4;
-/** The real + is two bars, 20 by 2.5 (`FAB.tsx`); the film's copy is the same drawing. */
+/** The real + is two bars, 20 by 2.5 (`FAB.test.tsx` holds the two
+ *  together); the film's copy is the same drawing. */
 export const PLUS_LENGTH = 20;
 export const PLUS_WEIGHT = 2.5;
 /** The trailing moon's opening, the icon's own proportion: (330 - 270) / 189. */

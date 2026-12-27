@@ -2393,6 +2393,18 @@ describe('the opening holds the + back (CUL-3345)', () => {
   };
   afterEach(() => act(() => endHandover()));
 
+  // The film draws its own copy of this +, so a change to one without the other would jump.
+  it('is the + the film draws: two bars of its length and weight', () => {
+    const { PLUS_LENGTH, PLUS_WEIGHT } = require('../motion/openingMotion');
+    const view = render(<FAB />);
+    const bars = view.UNSAFE_root
+      .findAll((n: TreeNode) => typeof n.type === 'string' && StyleSheet.flatten(n.props.style)?.borderRadius === PLUS_WEIGHT / 2)
+      .map((n: TreeNode) => StyleSheet.flatten(n.props.style))
+      .map((st: { width: number; height: number }) => [st.width, st.height]);
+    // Under Reduce Motion the × is stacked over the + as two more of the same bars.
+    expect(bars.slice(0, 2)).toEqual([[PLUS_LENGTH, PLUS_WEIGHT], [PLUS_WEIGHT, PLUS_LENGTH]]);
+  });
+
   it('is in full with no film, hidden while one plays, and in full again after', () => {
     const view = render(<FAB />);
     const before = JSON.stringify(view.toJSON());

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Switch, View } from 'react-native';
-import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
 import { theme } from '../../constants/theme';
@@ -25,6 +25,9 @@ import { useAuthStore } from '../../store/authStore';
 const SLOW_HOLD = 2400;
 /** The first picture stands this long: the launch splash the real opening starts from. */
 const FIRST_PICTURE = 400;
+/** Home reads its record only while it is the screen in front, so a cold start gives it this
+ *  long before the test screen stands on it. */
+const HOME_LOADS = 3500;
 /** Busy app: the JavaScript thread blocked this long, then let go for the rest. */
 const BUSY = { block: 120, breathe: 12 } as const;
 
@@ -56,19 +59,33 @@ export default function OpeningTestRoute() {
   return <OpeningTestScreen />;
 }
 
-function OpeningTestScreen() {
-  const { over } = useLocalSearchParams<{ over?: string }>();
-  const signedIn = useAuthStore((s) => s.session !== null);
-  const placed = over === 'home';
+interface StackRoute {
+  name: string;
+  state?: { index?: number };
+}
 
-  // A link opens this over whatever was up, or over nothing on a cold start. So it goes
-  // Home first, then comes back standing on it.
+/** Is the screen right under this one the tabs, on Home? */
+function standsOnHome(routes: readonly StackRoute[]): boolean {
+  const under = routes[routes.length - 2];
+  return under?.name === '(tabs)' && (under.state?.index ?? 0) === 0;
+}
+
+function OpeningTestScreen() {
+  const navigation = useNavigation();
+  const signedIn = useAuthStore((s) => s.session !== null);
+  // `returned` is this screen's own trip Home, taken at its word so it can never go twice.
+  const { returned } = useLocalSearchParams<{ returned?: string }>();
+  const [placed] = useState(() => returned === '1' || standsOnHome(navigation.getState()?.routes ?? []));
+
+  // Opened from another tab or screen, or from a cold start with nothing under it: go
+  // Home, let it load as the front screen, then come back standing on it. The timer
+  // outlives this screen on purpose, since going Home closes it.
   const sent = useRef(false);
   useEffect(() => {
     if (placed || !signedIn || sent.current) return;
     sent.current = true;
     router.dismissTo('/(tabs)');
-    router.push({ pathname: '/dev/opening', params: { over: 'home' } });
+    setTimeout(() => router.push('/dev/opening?returned=1'), HOME_LOADS);
   }, [placed, signedIn]);
 
   if (!placed) {
@@ -112,6 +129,12 @@ function OpeningControls() {
     done();
     setControls(true);
   };
+
+  // A fold or a turn moves the real + and dot, so a film aimed at the old seats is over.
+  const aimedAt = run?.seats;
+  useEffect(() => {
+    if (aimedAt && aimedAt !== seats) done();
+  }, [aimedAt, seats, done]);
 
   const blocking = run?.busy ?? false;
   useEffect(() => (blocking ? keepBusy() : undefined), [blocking]);

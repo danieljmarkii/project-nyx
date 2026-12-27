@@ -793,6 +793,17 @@ describe('the opening (CUL-3345)', () => {
     }
   });
 
+  it('the film counts the tabs the app has, and lands the dot at its size', () => {
+    const { TAB_COUNT } = require('../motion/OpeningFilm');
+    const { TAB_DOT_R } = require('../motion/openingMotion');
+    const layout = require('fs').readFileSync(require('path').join(__dirname, '../../app/(tabs)/_layout.tsx'), 'utf8');
+    expect(layout.match(/<Tabs\.Screen name=/g)).toHaveLength(TAB_COUNT);
+    expect(layout.match(/<Tabs\.Screen name="(\w+)"/)[1]).toBe('index');
+    const view = render(<NyxTabBar {...makeProps(0)} />);
+    const dot = view.getByTestId('nyx-tab-dot', HIDDEN).children[0] as unknown as { props: { style: object } };
+    expect(StyleSheet.flatten(dot.props.style)).toMatchObject({ width: 2 * TAB_DOT_R, height: 2 * TAB_DOT_R });
+  });
+
   it('with no film the bar is as it was: the dot in full, no twin, before and after one', () => {
     const view = render(<NyxTabBar {...makeProps(0)} />);
     const before = JSON.stringify(view.toJSON());

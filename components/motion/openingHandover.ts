@@ -59,11 +59,26 @@ export function beginHandover(): void {
   setPlaying(true);
 }
 
+/** One frame: the shortest animation that reports back. */
+const REPORT_FRAME = 1000 / 60;
+
+/**
+ * Put every piece back. Setting the value is not enough when a film is cut short: a native
+ * animation answers its own stop AFTER this runs, with the value it stopped on (0, a hidden
+ * +), and React Native writes that over the JavaScript value and re-renders the view with
+ * it. So each piece then runs one frame to the value it already has: that animation's
+ * report is queued behind the stopped one's, and the last word is always rest.
+ */
 export function endHandover(): void {
-  openingHandover.plus.setValue(1);
-  openingHandover.dot.setValue(1);
-  openingHandover.tabInk.setValue(1);
-  openingHandover.house.setValue(0);
+  if (!playing) return;
+  const rest = (value: Animated.Value, toValue: number) => {
+    value.setValue(toValue);
+    Animated.timing(value, { toValue, duration: REPORT_FRAME, useNativeDriver: true }).start();
+  };
+  rest(openingHandover.plus, 1);
+  rest(openingHandover.dot, 1);
+  rest(openingHandover.tabInk, 1);
+  rest(openingHandover.house, 0);
   setPlaying(false);
 }
 

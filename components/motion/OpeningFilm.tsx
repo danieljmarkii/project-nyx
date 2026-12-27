@@ -23,7 +23,7 @@ import {
 // way) the real + and the real dot are put back by the same `endHandover`.
 
 /** The app's four tabs (`app/(tabs)/_layout.tsx`); the first is Home. */
-const TAB_COUNT = 4;
+export const TAB_COUNT = 4;
 /** The clock and the battery, in from their edges, on the status bar's line. */
 const CLOCK_IN = { left: 64, right: 48, y: 28 } as const;
 

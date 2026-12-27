@@ -8,7 +8,10 @@ jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => true }));
 const mockBack = jest.fn();
 const mockDismissTo = jest.fn();
 const mockPush = jest.fn();
-let mockParams: { over?: string } = { over: 'home' };
+type Routes = { name: string; state?: { index: number } }[];
+const ON_HOME: Routes = [{ name: '(tabs)', state: { index: 0 } }, { name: 'dev/opening' }];
+let mockRoutes: Routes = ON_HOME;
+let mockReturned: string | undefined;
 jest.mock('expo-router', () => {
   const { Text } = jest.requireActual('react-native');
   return {
@@ -17,7 +20,8 @@ jest.mock('expo-router', () => {
       dismissTo: (to: string) => mockDismissTo(to),
       push: (to: unknown) => mockPush(to),
     },
-    useLocalSearchParams: () => mockParams,
+    useLocalSearchParams: () => ({ returned: mockReturned }),
+    useNavigation: () => ({ getState: () => ({ routes: mockRoutes }) }),
     Redirect: ({ href }: { href: string }) => <Text>{`redirect ${href}`}</Text>,
   };
 });
@@ -34,6 +38,9 @@ jest.mock('../../store/authStore', () => ({
   useAuthStore: (pick: (s: { session: object | null }) => unknown) => pick({ session: mockSession }),
 }));
 
+let mockWindow = { width: 393, height: 852, scale: 3, fontScale: 1 };
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({ __esModule: true, default: () => mockWindow }));
+
 const HIDDEN = { includeHiddenElements: true } as const;
 const plus = () => (openingHandover.plus as unknown as { __getValue: () => number }).__getValue();
 
@@ -41,7 +48,8 @@ describe('the opening test screen', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
-    mockParams = { over: 'home' };
+    mockRoutes = ON_HOME;
+    mockReturned = undefined;
     mockSession = {};
   });
   afterEach(() => {
@@ -64,16 +72,32 @@ describe('the opening test screen', () => {
     }
   });
 
-  it('opened from a link it goes Home first, then stands on it, once', () => {
-    mockParams = {};
+  it('opened over Home it stays there, so Home is never reloaded', () => {
+    expect(render(<OpeningTestRoute />).getByText('Replay')).toBeTruthy();
+    expect(mockDismissTo).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Routes]>([
+    ['a cold start', [{ name: 'dev/opening' }]],
+    ['another tab', [{ name: '(tabs)', state: { index: 2 } }, { name: 'dev/opening' }]],
+    ['another screen', [{ name: '(tabs)' }, { name: 'settings' }, { name: 'dev/opening' }]],
+  ])('opened from %s it goes Home, gives it time to load, and comes back once', (_from, routes) => {
+    mockRoutes = routes;
     const view = render(<OpeningTestRoute />);
     view.rerender(<OpeningTestRoute />);
     expect(mockDismissTo.mock.calls).toEqual([['/(tabs)']]);
-    expect(mockPush.mock.calls).toEqual([[{ pathname: '/dev/opening', params: { over: 'home' } }]]);
+    expect(mockPush).not.toHaveBeenCalled();
+    // Going Home closes this screen; it still comes back.
+    view.unmount();
+    act(() => { jest.advanceTimersByTime(3500); });
+    expect(mockPush.mock.calls).toEqual([['/dev/opening?returned=1']]);
+    mockReturned = '1';
+    expect(render(<OpeningTestRoute />).getByText('Replay')).toBeTruthy();
+    expect(mockDismissTo).toHaveBeenCalledTimes(1);
   });
 
   it('says to log in when there is no Home to stand on', () => {
-    mockParams = {};
+    mockRoutes = [{ name: 'dev/opening' }];
     mockSession = null;
     const view = render(<OpeningTestRoute />);
     expect(view.getByText(/Log in first/)).toBeTruthy();
@@ -117,6 +141,18 @@ describe('the opening test screen', () => {
     } finally {
       looks.mockRestore();
     }
+  });
+
+  it('a fold mid film ends it, since the + and the dot have moved', () => {
+    const view = render(<OpeningTestRoute />);
+    fireEvent.press(view.getByText('Replay'));
+    expect(view.getByTestId('opening-film', HIDDEN)).toBeTruthy();
+    const phone = mockWindow;
+    mockWindow = { ...phone, width: 678 };
+    view.rerender(<OpeningTestRoute />);
+    expect(view.queryByTestId('opening-film', HIDDEN)).toBeNull();
+    expect(plus()).toBe(1);
+    mockWindow = phone;
   });
 
   it('closes back to Home', () => {

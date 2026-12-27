@@ -1,3 +1,4 @@
+import { Animated } from 'react-native';
 import { beatsAt, beginHandover, endHandover, openingHandover, openingHouse, openingTabGrey } from './openingHandover';
 import { TAB_GESTURE } from './tabMotion';
 
@@ -31,5 +32,26 @@ describe('the opening handover', () => {
     expect(read(openingHouse.houseY)).toBeCloseTo(0.88, 2);
     openingHandover.house.setValue(1);
     expect([read(openingHouse.houseX), read(openingHouse.houseY)]).toEqual([1, 1]);
+  });
+
+  // React Native's order (Animation.js, RCTFrameAnimation.mm): a stopped native animation
+  // reports the value it stopped on once JavaScript has moved on, and that report is
+  // written over the value. Staged here, since the test renderer has no native side.
+  it('cut short, the stopped film\'s late report never has the last word', () => {
+    type Native = Animated.Value & { __onAnimatedValueUpdateReceived: (v: number) => void };
+    const pieces = Object.values(openingHandover) as Native[];
+    const reports: (() => void)[] = [];
+    const timing = jest.spyOn(Animated, 'timing').mockImplementation(((value: Native, { toValue }: { toValue: number }) => ({
+      start: () => reports.push(() => value.__onAnimatedValueUpdateReceived(toValue)),
+    })) as unknown as typeof Animated.timing);
+    try {
+      beginHandover();
+      pieces.forEach((v) => reports.push(() => v.__onAnimatedValueUpdateReceived(0.4)));
+      endHandover();
+      reports.forEach((deliver) => deliver());
+      expect(pieces.map(read)).toEqual([1, 1, 1, 0]);
+    } finally {
+      timing.mockRestore();
+    }
   });
 });
