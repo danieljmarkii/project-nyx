@@ -1,7 +1,7 @@
 -- ============================================================
 -- Migration 135: the opening goes live for the PM's account
--- See: CUL-3390; lib/opening.ts and components/motion/Opening.tsx (the only readers);
---      102_engines_v3_rest_pm_seed.sql (the shape this copies).
+-- See: CUL-3390; components/motion/Opening.tsx (the row's only reader); lib/opening.ts
+--      (what the phone remembers of it); 102_engines_v3_rest_pm_seed.sql (the shape this copies).
 -- ============================================================
 --
 -- WHAT IT DOES
@@ -11,7 +11,9 @@
 -- phone only; no Edge Function resolves this key.
 --
 -- WHEN IT SHOWS: the phone remembers the answer for its NEXT launch (lib/opening.ts), so
--- one ordinary open reads the row and the cold start after it plays the opening.
+-- one signed in, online open reads the row and the cold start after it plays the opening.
+-- The memory is the phone's, not the account's: on a phone the PM has used, it holds after
+-- sign out, until the next account to sign in has its own answer read.
 --
 -- WHY THE UID IS LOOKED UP, NOT WRITTEN: 098's ruling B. Exactly one match or nothing is
 -- written (C-27). The closing check RAISEs unless the row is off for everyone and lists
@@ -30,7 +32,7 @@
 --                  WHERE key = 'opening_film';
 --                 NEVER a DELETE: the app reads a missing row as no answer and keeps the
 --                 last one it was given, so the opening would stay on. Like the switch
---                 on, it reaches the launch after the one that reads it.
+--                 on, it reaches the launch after the signed in one that reads it.
 --   Backfill:     N/A.
 --   Affected tables: app_config. Check before applying:
 --     SELECT key, value FROM public.app_config WHERE key = 'opening_film';
