@@ -31,10 +31,10 @@ const check = (name: string, conclusion: string | null = 'success', id = 1) => (
 });
 const GREEN = REQUIRED_CHECKS.map((n) => check(n));
 
-function github(runs: unknown[], files = ['lib/a.ts']) {
+function github(runs: unknown[], files: (string | { filename: string; previous_filename: string })[] = ['lib/a.ts']) {
   answer(`repos/${REPO}/pulls/7`, { number: 7, state: 'open', title: 't', body: 'b', head: { sha: SHA, ref: 'x' }, base: { ref: 'main' } });
   for (let n = 1; n <= Math.floor(runs.length / 100) + 1; n++) answer(`repos/${REPO}/commits/${SHA}/check-runs?per_page=100&page=${n}`, { check_runs: runs.slice((n - 1) * 100, n * 100) });
-  answer(`repos/${REPO}/pulls/7/files?per_page=100&page=1`, files.map((filename) => ({ filename })));
+  answer(`repos/${REPO}/pulls/7/files?per_page=100&page=1`, files.map((f) => (typeof f === 'string' ? { filename: f } : f)));
 }
 // Run as the merge gate's text names it, `scripts/steward/checks-cli.ts <n>`, with nothing before it.
 function cli(...args: string[]) {
@@ -76,6 +76,13 @@ describe('checks-cli.ts', () => {
     ];
     answer(`repos/${REPO}/actions/jobs/42`, { run_id: 900, run_attempt: 2, steps });
     expect(seven()).toMatchObject({ code: 0, out: [`checks: READY at a1b2c3d · ${REPO}#7`, '  3 checks passed, and the app compiled', expect.any(String)] });
+  });
+
+  it('a native file moved out of its folder is a native change, under the name it had', () => {
+    github(GREEN, [{ filename: 'scripts/native/ShareViewController.swift', previous_filename: 'plugins/shareExtension/ShareViewController.swift' }]);
+    expect(seven()).toMatchObject({ code: 1, out: [`checks: WAITING at a1b2c3d · ${REPO}#7`, expect.stringContaining('plugins/shareExtension/ShareViewController.swift')] });
+    github(GREEN, [{ filename: 'lib/b.ts', previous_filename: 'lib/a.ts' }]);
+    expect(seven().code).toBe(0);
   });
 
   it("the website's PR is READY with no checks, and its package.json is not native code here", () => {

@@ -30,7 +30,7 @@ describe('the lines dispatch.md sends the dispatcher to are lines the script pri
   const CLI = read('scripts/dispatch/cli.ts');
   const code = CLI.slice(CLI.indexOf("import * as fs"));
 
-  it.each(['Start now', 'Not settled', 'Moved:', 'Paused:', 'Covered, and yours to put right', 'Slots:', 'Holding rows on you', 'Idle children', 'Permission prompts', 'Memory against GitHub'])('%s', (label) => {
+  it.each(['Start now', 'Not settled', 'Moved:', 'Paused:', 'Yours to put right', 'Slots:', 'Holding rows on you', 'Idle children', 'Permission prompts', 'Memory against GitHub'])('%s', (label) => {
     expect(MD).toContain(label);
     expect(code).toContain(label);
   });
@@ -75,7 +75,7 @@ describe('the forms dispatch.md gives are forms the readers take', () => {
     // The sentence that says what any other wording does is true of the reader.
     expect(bullet).toContain('Any other wording holds every start until rewritten.');
     expect(page({ order: 'PR-01 and PR-02 never together' }).order.map((r) => r.kind)).toEqual(['unread']);
-    expect(bullet).toContain('**Allowed, and named** lists rows that may run together, and no wait.');
+    expect(bullet).toContain('**Allowed, and named** says which rows run together (`PR-05 and PR-06 run together`), or what one owns (`PR-05 owns <file>`), and no more.');
     const leave = (says: string) => page({ order: `**Allowed, and named:** ${says}` }).order.map((r) => r.kind);
     expect(leave('PR-01 and PR-02 may run together.')).toEqual(['allowed']);
     expect(leave('PR-01 and PR-02 may run together once PR-03 merges.')).toEqual(['unread']);

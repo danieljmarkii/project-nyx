@@ -29,6 +29,28 @@ describe('a child on a permission prompt', () => {
     expect(promptLine(findPrompts(base({ needsAction: {} }))[0])).toBe(`PR-15 — blocked: "(none read)" in "Workflow v2 PR-15" (${S}); open that session and answer it`);
   });
 
+  // The session may not apply it, so the PM typed the number there and nothing happened.
+  it.each(['Ready for apply 134', 'The migration is ready', 'Type merge when you are happy'])('a session that waits with %j, on a database change, is answered in the dispatcher\'s chat', (words) => {
+    const line = (applies: PromptInput['applies']) => promptLine(findPrompts(base({ needsAction: { [S]: words }, applies }))[0]);
+    expect(line({ 'PR-15': ['134'] })).toBe(`PR-15 — waits for "apply 134", typed here and not in its own session: "${words}" in "Workflow v2 PR-15" (${S})`);
+    expect(line({ 'PR-15': ['134', '135'] })).toContain('waits for "apply 134", then "apply 135", typed here');
+    // Applied already, or another row's to apply.
+    const none: PromptInput['applies'][] = [{ 'PR-15': [] }, { 'PR-14': ['134'] }, undefined];
+    for (const applies of none) expect(line(applies)).toBe(`PR-15 — blocked: "${words}" in "Workflow v2 PR-15" (${S}); open that session and answer it`);
+  });
+
+  it('one that asks something else, or sits on a dialog, is answered in its own, whatever its row has to apply', () => {
+    for (const words of ['Should the label be shorter?', 'Approve or deny apply_migration']) expect(promptLine(findPrompts(base({ needsAction: { [S]: words }, applies: { 'PR-15': ['134'] } }))[0])).toMatch(/; open that session and answer it$/);
+  });
+
+  // The word "migration" made it ready to apply, and the PM was told to type the number for a question.
+  it.each(['Should the migration drop the old column?', 'Migration 134: which default', 'Apply it now, or wait for the cut', 'Decide whether the migration backfills'])('a question about the database change is answered in its own: %j', (words) => {
+    const line = (applies: string[]) => promptLine(findPrompts(base({ needsAction: { [S]: words }, applies: { 'PR-15': applies } }))[0]);
+    const asked = `PR-15 — blocked: "${words}" in "Workflow v2 PR-15" (${S}); open that session and answer it`;
+    expect(line(['134', '135'])).toBe(`${asked}. "apply 134", then "apply 135" itself is typed here, never there`);
+    expect(line([])).toBe(asked);
+  });
+
   it.each(['Approve or deny Bash', ' approve or deny mcp__linear__save_issue\n', 'Approve or deny Edit: the plan is on the issue'])('%j is a permission prompt', (words) => {
     expect(findPrompts(base({ needsAction: { [S]: words } }))[0]?.kind).toBe('permission');
   });

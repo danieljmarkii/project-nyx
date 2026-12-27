@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { pausesOf, startsNow, type Go } from './go.ts';
 import { parsePage } from './page.ts';
 import * as F from './fixtures/facts-2026-10-05.ts';
-import { PARKED_UNTIL_TRACK, asksOf, gateOf, pathsIn, planDispatch, planVerdict, queueCount, type ClaimFact, type IssueFact, type Launch, type Plan, type PlanInput, type PrFact, type QueueItem, type SessionBucket } from './plan.ts';
+import { PARKED_UNTIL_TRACK, asksOf, gateOf, pathsIn, planDispatch, planVerdict, plainText, questionIn, queueCount, type ClaimFact, type IssueFact, type Launch, type Plan, type PlanInput, type PrFact, type QueueItem, type SessionBucket } from './plan.ts';
 import { WAITING_ON_PM } from './sort.ts';
 
 const AT_2110 = '2026-10-05T21:10:19Z';
@@ -331,7 +331,7 @@ describe('the rows the go starts', () => {
   });
   type Project = ReturnType<typeof page>;
   type Facts = Partial<PlanInput>;
-  const go = (ids: string[], over: Partial<Go> = {}): Go => ({ session: 'session_01Dispatcher', offer: 'o', go: 'g', at: '2026-10-05T20:00:00Z', rows: ids.map((id) => ({ row: id, what: `Row ${id}` })), ...over });
+  const go = (ids: string[], over: Partial<Go> = {}): Go => ({ session: 'session_01Dispatcher', offer: 'o', go: 'g', at: '2026-10-05T20:00:00Z', listedAt: '2026-10-05T19:55:00Z', rows: ids.map((id) => ({ row: id, what: `Row ${id}` })), ...over });
   // An issue as a whole read brings it back; `issues` is the nine of them, with `changed` in place.
   const issue = (id: string, over: Partial<IssueFact> = {}): IssueFact => ({ id, state: 'Todo', labels: [], blockedBy: [], ...over });
   const issues = (...changed: IssueFact[]): PlanInput['issues'] => Object.fromEntries([...Array.from({ length: 9 }, (_, i) => issue(`CUL-${i + 1}`)), ...changed].map((f) => [f.id, f]));
@@ -417,6 +417,9 @@ describe('the rows the go starts', () => {
   it('a merge under a number the page gives twice is neither row\'s, and frees nothing', () => {
     const p = run(page([row('01'), row('01', '—', 'CUL-2'), row('03', 'PR-01')]), { go: go(['01', '03']), prs: [pr('01', 'merged')] });
     expect([p.launch, p.verdicts.map((v) => v.state.kind), of(p, '03').reasons]).toEqual([[], ['none', 'none', 'none'], ['after PR-01, not merged']]);
+    // One naming the second row's issue is said once, as the number it is.
+    const named = run(page([row('01'), row('01', '—', 'CUL-2'), row('03')]), { prs: [pr('01', 'merged', { title: 'Tiny PR-01: x (CUL-2)' })] });
+    expect(named.settle).toEqual(['CUL-1', 'CUL-2'].map((i) => ({ row: '01', what: `the page's row "01" (${i}): the page gives PR-01 to more than one row. Give it a number of its own`, beforeOffer: true })));
   });
 
   it('a joined row is on the path by either of its numbers', () => {
@@ -466,6 +469,89 @@ describe('the rows the go starts', () => {
     ['somebody else has claimed it', { claims: [claimed()] }],
   ])('a pick starts no row while %s', (_k, facts, project = page([row('01'), row('03')])) => {
     expect(run(project, { go: both, ...facts, picks: { '01': fresh } }).launch).toEqual(['03']);
+  });
+
+  // What became of the row since the PM's word is news to them; what they had seen is not.
+  const seen = (project: Project, facts: Facts, why: string | RegExp | undefined, by: 'you' | 'dispatch' = 'you') => {
+    const p = run(project, { go: both, ...facts });
+    expect([p.launch, p.goHeld]).toEqual(why ? [['03'], [{ row: '01', by, why: expect.stringMatching(why) }]] : [['01', '03'], []]);
+    expect(p.proposal).toEqual(why && by === 'you' ? ['01'] : []);
+  };
+  const pair = page([row('01'), row('03')]);
+  const at20 = (minute: number) => `2026-10-05T20:${minute}:00Z`;
+  const reader = pr('01', 'merged', { title: 'The reader (CUL-1)', mergedAt: at20(15) });
+  const takenBack = (over: Partial<PrFact>) => ({ prs: [reader, pr('01', 'merged', { number: 600, title: 'Revert "The reader (CUL-1)"', headRef: 'revert-501-claude/x-1', createdAt: at20(25), ...over })] });
+  it.each<[string, Facts, boolean]>([
+    ['before it', { prs: [pr('01', 'merged', { mergedAt: at20(20) })], rollbacks: [{ pr: 501 }] }, false],
+    ['before it, its pull request touched since', { prs: [pr('01', 'merged', { mergedAt: at20(20), updatedAt: at20(50) })], rollbacks: [{ pr: 501 }] }, false],
+    ['after it, since it had not merged by then', { prs: [pr('01', 'merged', { mergedAt: at20(40) })], rollbacks: [{ pr: 501 }] }, true],
+    ['after it, since it was not even open by then', { prs: [pr('01', 'merged', { createdAt: at20(40) })], rollbacks: [{ pr: 501 }] }, true],
+    ["by GitHub's Revert before it", takenBack({ mergedAt: at20(28) }), false],
+    ["by GitHub's Revert after it", takenBack({ mergedAt: at20(40) }), true],
+    ["by GitHub's Revert opened after it", takenBack({ createdAt: at20(40) }), true],
+  ])('a pick, and a merge undone %s', (_k, facts, news) => {
+    seen(pair, { ...facts, picks: { '01': fresh } }, news ? /^#501 was rolled back/ : undefined);
+  });
+
+  it.each<[string, Partial<PrFact>, Facts, boolean]>([
+    ['between the list and the go', { closedAt: '2026-10-05T19:57:00Z' }, {}, true],
+    ['before the list, and touched since', { closedAt: '2026-10-05T19:50:00Z', updatedAt: at20(20) }, {}, false],
+    ['some time before its last touch, which came after the list', { createdAt: '2026-10-02T20:00:00Z', updatedAt: at20(20) }, {}, true],
+    ['before a pick', { closedAt: at20(20) }, { picks: { '01': fresh } }, false],
+    ['after a pick', { closedAt: at20(40) }, { picks: { '01': fresh } }, true],
+  ])('a pull request closed %s', (_k, over, facts, news) => {
+    seen(pair, { ...facts, prs: [pr('01', 'closed', over)] }, news ? /^its PR #501 was closed without merging$/ : undefined);
+  });
+
+  // The branch a launch makes carries the row and the minute, so one with nothing beside it may be
+  // a start whose line was lost.
+  const JANUARY: Facts = { now: '2027-01-02T15:00:00Z', go: go(['01', '03'], { at: '2026-12-31T20:00:00Z', listedAt: '2026-12-31T19:55:00Z' }) };
+  it.each<[string, string, Facts, boolean, Project?]>([
+    ['made since the list', 'claude/tiny-pr01-10052010', {}, true],
+    ['made between the list and the go', 'claude/tiny-pr01-10051957', {}, true],
+    ["under the project's full name", 'claude/tiny-a-test-page-pr01-10052010', {}, true],
+    ['made by a clock a little ahead', 'claude/tiny-pr01-10052115', {}, true],
+    ['made since a pick', 'claude/tiny-pr01-10052040', { picks: { '01': fresh } }, true],
+    ['made at the end of last year, in January', 'claude/tiny-pr01-12312010', JANUARY, true],
+    ['made before the list', 'claude/tiny-pr01-10051950', {}, false],
+    ['made before a pick', 'claude/tiny-pr01-10052010', { picks: { '01': fresh } }, false],
+    ['made last December', 'claude/tiny-pr01-12262010', {}, false],
+    ['of a row the page does not have', 'claude/tiny-pr07-10052010', {}, false],
+    ["of another project's row", 'claude/lantern-pr01-10052010', {}, false],
+    ['with its launch beside it', 'claude/tiny-pr01-10052030', { launches: [launched('01')], sessions: { s0: 'failed' } }, false],
+    ['with a claim beside it, released', 'claude/tiny-pr01-10052010', { claims: [claimed({ branch: 'claude/tiny-pr01-10052010', released: true })] }, false],
+  ])('a branch %s, and nothing more', (_k, branch, facts, held) => {
+    seen(pair, { branches: ['main', branch], ...facts }, held ? `^${branch} is on the remote with no launch, claim or PR beside it, so somebody may have started it \\(find its session, and add it to \`launches\`\\)$` : undefined, 'dispatch');
+  });
+
+  it('a branch with a pull request beside it holds nothing, even one whose title is another row\'s', () => {
+    const branch = 'claude/tiny-pr01-10052010';
+    expect(run(pair, { go: both, branches: [branch], prs: [pr('03', 'merged', { headRef: branch })] }).launch).toEqual(['01']);
+  });
+
+  it.each([['03 + 04', '04'], ['03a', '03a']])('a branch holds row %s by the number %s', (id, number) => {
+    const p = run(page([row('01'), row(id)]), { go: go(['01', id]), branches: [`claude/tiny-pr${number}-10052010`] });
+    expect([p.launch, p.goHeld.map((h) => [h.row, h.by])]).toEqual([['01'], [[id, 'dispatch']]]);
+  });
+
+  // The newer list names only what had not started, so a row that ran on past it is the older go's.
+  it('a row an earlier go started is that go\'s, in all that is asked of it', () => {
+    const earlier = [go(['01', '03'], { at: '2026-10-05T18:00:00Z', listedAt: '2026-10-05T17:55:00Z' })];
+    const ran = (hour: string, session = 's0') => launched('01', { at: `2026-10-05T${hour}:00Z`, session, branch: `claude/x-${session}` });
+    const under = (facts: Facts, why?: RegExp) => seen(pair, { go: go(['03'], { earlier }), sessions: { s0: 'failed', s1: 'failed' }, ...facts }, why);
+    under({ launches: [ran('19:00')] });
+    under({ launches: [] }, /^it was not on the list your go answered$/);
+    under({ launches: [ran('19:00'), ran('18:30', 's1')] }, /^started 2 times under this go, and neither session finished$/);
+    under({ launches: [ran('19:00')], prs: [pr('01', 'closed', { closedAt: '2026-10-05T19:30:00Z' })] }, /^its PR #501 was closed without merging$/);
+  });
+
+  it('a pick starts a row that stands under a heading that sets it aside, and the go does not', () => {
+    const under = (done: string) => {
+      const p = page([row('01'), row('03')], {}, '', done);
+      return { ...p, description: `### Not now\n\n${p.description}` };
+    };
+    const picks = { '01': fresh, '03': fresh };
+    expect(run(under('01'), { go: both, picks })).toMatchObject({ launch: ['03'], goHeld: [{ row: '01', by: 'dispatch', why: expect.stringMatching(/^it stands under "Not now"/) }] });
   });
 
   // ---- files two rows share ----
@@ -522,6 +608,7 @@ describe('the rows the go starts', () => {
   it.each([
     ['stop for a plan go', 'Fork: one table or two?', 'waiting on the PM: 3 of 3'],
     ['wait at a merge gate', 'Merge gate: after the cut tag.', 'waiting on the PM: 3 of 3'],
+    ['bring research back', 'Mode: DISCOVERY.', 'waiting on the PM: 3 of 3'],
     ['write production', PRODUCTION, 'writes production: 3 of 3'],
   ])('no more than three rows that %s start in one run', (_k, note, why) => {
     const p = run(noted(note), { go: five });
@@ -542,6 +629,11 @@ describe('the rows the go starts', () => {
     ['a database change has an open pull request, its SQL not pushed yet', MIGRATION, { prs: [pr('03', 'open')] }, 'migrations: 1 of 1'],
   ])('what is under way counts: %s', (_k, note, facts, why) => {
     expect(of(run(noted(note), { go: five, ...facts }), '01').reasons).toEqual([why]);
+  });
+
+  it("a pull request on a file production's functions import writes production", () => {
+    const writes = (file: string) => run(three, { productionLib: ['lib/day.ts'], prs: [pr('08', 'open', { title: 'Something else', headRef: 'claude/x-1', files: [file] })] }).subLimits.writesProduction;
+    expect([writes('lib/day.ts'), writes('lib/night.ts')]).toEqual([1, 0]);
   });
 
   it('a draft pull request waits on nobody, nor does one whose session still works', () => {
@@ -567,6 +659,22 @@ describe('the rows the go starts', () => {
   it('a row with no number is nobody\'s to start, and says what stands in its place', () => {
     const p = run(page([row('01'), '| PM | CUL-3 | Rule on the words | — | A |'], {}, '', '01'), { go: go(['01']) });
     expect([p.launch, p.verdicts.map((v) => [v.row, v.reasons])]).toEqual([['01'], [['01', []], ['', ['no PR number (PM)']]]]);
+    expect(p.settle).toEqual([]);
+  });
+
+  // A go, a merge and every After name a row by its number, so the list waits until it has one.
+  const FIRST_TRY = '| 03 (first try) | CUL-6, CUL-8 | Row 03 | — | A |';
+  const shut = (...ids: string[]) => issues(...ids.map((id) => issue(id, { state: 'Done' })));
+  it.each<[string, string, Facts, { row?: string; what: string }?]>([
+    ['nobody can read', FIRST_TRY, {}, { what: `the page's row "03 (first try)" (CUL-6): PR cell unreadable: "03 (first try)". Give it a number of its own` }],
+    ['nobody can read, on a row half done', FIRST_TRY, { issues: shut('CUL-6') }, { what: expect.stringContaining('Give it a number of its own') }],
+    ['nobody can read, its second issue not read', FIRST_TRY, { issues: { 'CUL-1': issue('CUL-1'), 'CUL-6': issue('CUL-6', { state: 'Done' }) } }, { what: expect.stringContaining('Give it a number of its own') }],
+    ['nobody can read, on a row with no issue', FIRST_TRY.replace('CUL-6, CUL-8', '—'), {}, { what: expect.stringMatching(/^the page's row "03 \(first try\)": PR cell/) }],
+    ['nobody can read, on a row that is over', FIRST_TRY, { issues: shut('CUL-6', 'CUL-8') }],
+    ['ticked with nothing beside it', row('03 ✓', '—', 'CUL-3'), {}, { row: '03', what: expect.stringMatching(/^the page's row "03 ✓" \(CUL-3\): PR cell has ✓ with no evidence/) }],
+    ['ticked so, and merged', row('03 ✓', '—', 'CUL-3'), { prs: [pr('03', 'merged')] }],
+  ])('a number %s', (_k, line, facts, settle = undefined) => {
+    expect(run(page([row('01'), line]), facts).settle).toEqual(settle ? [{ ...settle, beforeOffer: true }] : []);
   });
 
   it('a row that names no issue never starts', () => {
@@ -592,25 +700,81 @@ describe('the rows the go starts', () => {
   // A bare number is the row it names, and what the script cannot see end holds, in words.
   const landed: Facts = { prs: [pr('01', 'merged')] };
   const answered: Facts = { issues: issues(issue('CUL-7', { state: 'Done' })) };
-  it.each<[string, string, Facts, string[]]>([
+  const unseen = (after: string) => `its After says "${after}", which nothing here can see end: name the \`PR-NN\` or \`CUL-NNN merged\` that ends it`;
+  const stateOf = (id: string) => `its After waits for ${id}, whose state was not read: add it to \`issues\``;
+  // The last column is what dispatch puts right with no word from the PM.
+  it.each<[string, string, Facts, string[], string?]>([
     ['01', 'not merged', {}, ['after PR-01, not merged']],
     ['01', 'merged', landed, []],
-    ['PR-01 to PR-03', 'its first row merged', landed, ['could not read After item "PR-01 to PR-03"']],
-    ['PR-01 or PR-03', 'one of them merged', landed, ['could not read After item "PR-01 or PR-03"']],
-    ['#1849', 'nothing read of it', {}, ['could not read After item "#1849"']],
+    ['PR-07', 'a number no row has', {}, ['after PR-07, which is no row of this page'], 'its After names PR-07, which is no row of this page: name the row, or the `CUL-NNN merged`, that ends it'],
+    ['PR-01 to PR-03', 'its first row merged', landed, ['could not read After item "PR-01 to PR-03"'], unseen('PR-01 to PR-03')],
+    ['PR-01 or PR-03', 'one of them merged', landed, ['could not read After item "PR-01 or PR-03"'], unseen('PR-01 or PR-03')],
+    ['PR-01 once the PM has looked', 'its row merged', landed, ['could not read After item "PR-01 once the PM has looked"']],
+    ['#1849', 'nothing read of it', {}, ['could not read After item "#1849"'], unseen('#1849')],
+    ["PR-01's `day` half", 'its row merged', landed, ['a partial or conditional After: "PR-01\'s `day` half"'], unseen("PR-01's day half")],
+    ["the PM's look at PR-01", 'its row merged', landed, ['a partial or conditional After: "the PM\'s look at PR-01"']],
+    ['Lane B', 'nothing read of it', {}, ['a lane or group, not a PR: "Lane B"'], unseen('Lane B')],
     ['CUL-7 merged', 'its issue open', {}, ['after CUL-7, not done']],
     ['CUL-7 merged', 'its issue Done', answered, []],
-    ['CUL-99 merged', 'its issue not read', {}, ['after CUL-99, not done']],
+    ['CUL-99 merged', 'its issue not read', {}, ['after CUL-99, whose state was not read'], stateOf('CUL-99')],
     // The ` ✓` is the PM's answer on the page: it frees the row in the same read.
     ['Q-3 ruled (CUL-7)', 'no answer', {}, ['a ruling: "Q-3 ruled (CUL-7)"']],
     ['Q-3 ruled (CUL-7) ✓', 'its answer on the page', {}, []],
+    ['Q-3 ruled (CUL-7)', 'its issue Done', answered, ['a ruling: "Q-3 ruled (CUL-7)"'], 'CUL-7 is Done, and its After still waits for Q-3 (CUL-7): read the answer there, and tick it (`Q-3 ruled (CUL-7) ✓`)'],
+    ['Q-3 ruled (CUL-99)', 'its issue not read', {}, ['a ruling: "Q-3 ruled (CUL-99)"'], stateOf('CUL-99')],
+    // A question may have a name of its own, and the issue beside it holds it.
+    ['D3 ruled (CUL-7)', 'its issue open', {}, ['a ruling: "D3 ruled (CUL-7)"']],
+    ['D3 ruled (CUL-7)', 'its issue Done', answered, ['a ruling: "D3 ruled (CUL-7)"'], 'CUL-7 is Done, and its After still waits for D3 (CUL-7): read the answer there, and tick it (`D3 ruled (CUL-7) ✓`)'],
+    ['PMD-3 ruled (CUL-99)', 'its issue not read', {}, ['a ruling: "PMD-3 ruled (CUL-99)"'], stateOf('CUL-99')],
+    ['PMD-3 ruled', 'a question no issue holds', {}, ['a ruling: "PMD-3 ruled"']],
     ['CUL-7 Q3', 'its issue open', {}, ['a PM action: "CUL-7 Q3"']],
     ['CUL-7 Q3', 'its issue Done', answered, []],
+    ['CUL-99 Q3', 'its issue not read', {}, ['a PM action: "CUL-99 Q3"'], stateOf('CUL-99')],
+    ['**your look**', 'an action no issue holds', {}, ['a PM action: "**your look**"']],
     ['before GA: the legal read', 'nobody to see it end', {}, ['a GA gate in After: "before GA: the legal read" (move it to the build note)']],
-  ])('After "%s", %s', (after, _k, facts, reasons) => {
+  ])('After "%s", %s', (after, _k, facts, reasons, what = '') => {
     const p = run(page([row('01'), row('04', after)]), { go: go(['01', '04']), ...facts });
     expect(of(p, '04').reasons).toEqual(reasons);
     expect(p.launch.includes('04')).toBe(!reasons.length);
+    expect(p.settle).toEqual(what ? [{ row: '04', what }] : []);
+  });
+
+  // Done settles the one thing its issue is. Beside a condition of its own, the rest still waits.
+  it.each([
+    ...['CUL-7', 'CUL-7 Q-3', 'your yes on CUL-7', 'your device check on CUL-7', 'CUL-7 (your device check)', 'CUL-7 (the day-one check)', 'Your yes on **CUL-7**', '[CUL-7](https://x.y/a) Q3'].map((after): [string, boolean] => [after, true]),
+    ...['CUL-7 and two weeks of use', 'two weeks of use from CUL-7', 'CUL-7 (a week of use)', 'CUL-7 (your check: two pets)'].map((after): [string, boolean] => [after, false]),
+    ...['and', 'or', 'plus', 'then', 'after', 'once', 'until', 'if', 'but', 'not'].map((word): [string, boolean] => [`CUL-7 (your look ${word} a week of use)`, false]),
+  ])('After "%s", its issue Done, frees the row: %s', (after, frees) => {
+    const p = run(page([row('04', after)]), { go: go(['04']), ...answered });
+    expect([p.launch, of(p, '04').reasons, p.settle]).toEqual(frees ? [['04'], [], []] : [[], [`a PM action: "${after}"`], []]);
+  });
+
+  it('a wait that names the PM is asked of them in plain words, and one whose answer is in is not', () => {
+    const asks = (after: string, facts: Facts = {}) => run(page([row('04', after)]), facts).pmHolds.map((h) => h.text);
+    expect(asks('**your look** at `day.ts`')).toEqual(['your look at day.ts']);
+    expect(asks("the PM's `day` pass")).toEqual(["the PM's day pass"]);
+    expect([asks('Q-3 ruled (CUL-7)'), asks('Q-3 ruled (CUL-7)', answered)]).toEqual([['your answer to Q-3 (CUL-7)'], []]);
+    expect(asks("PR-01's first half")).toEqual([]);
+  });
+
+  it.each([
+    ['Q-3 ruled (CUL-7)', 'Q-3 (CUL-7)'],
+    ['a ruling on the **lamp**', 'the lamp'],
+    ['The ruling on [the lamp](https://x.y/a)', 'the lamp'],
+    ['Ruling on `day.ts`', 'day.ts'],
+    ['the sheet, Ruled', 'the sheet,'],
+    ['the overruled sheet', 'the overruled sheet'],
+  ])('"%s" asks for "%s"', (text, asks) => {
+    expect(questionIn(text)).toBe(asks);
+  });
+
+  it("the page's words are printed without its marks", () => {
+    expect(plainText(' **PR-03** and [the page](https://x.y/a-b), in `day.ts` ')).toBe('PR-03 and the page, in day.ts');
+  });
+
+  it('what a row waits for is nobody\'s to put right once it is under way', () => {
+    const p = run(page([row('04', 'PR-07, Q-3 ruled (CUL-99)')]), { launches: [launched('04')], sessions: { s0: 'working' } });
+    expect([of(p, '04').reasons.length, p.settle]).toEqual([3, []]);
   });
 
   it('After one number of a joined row waits for the joined row', () => {
@@ -628,11 +792,66 @@ describe('the rows the go starts', () => {
     expect([of(p, '03').reasons, p.launch]).toEqual([reasons, reasons.length ? ['01'] : ['01', '03']]);
   });
 
+  // A comment's wait names what ends it, and that may have landed since dispatch wrote it down.
+  const merged900 = pr('09', 'merged', { number: 900, title: 'Something else', headRef: 'claude/x-9' });
+  it.each<[string, string, Facts, string?]>([
+    ['the pull request it names has merged', 'hold until #900 is in', { prs: [merged900] }, '#900 has'],
+    ['that one is open still', 'hold until #900 is in', { prs: [{ ...merged900, state: 'open' }] }],
+    ['another one has merged', 'hold until #90 is in', { prs: [merged900] }],
+    ['the issue it names is Done', 'hold until CUL-7 is in', answered, 'CUL-7 has'],
+    ['that one is open', 'hold until CUL-7 is in', {}],
+    ['its merge was undone', 'hold until #900 is in', { prs: [merged900], rollbacks: [{ pr: 900 }] }],
+    ["that issue's was", 'hold until CUL-7 is in', { ...answered, prs: [{ ...merged900, title: 'Something else (CUL-7)' }], rollbacks: [{ pr: 900 }] }],
+    ['both have landed', 'after #900 and CUL-7', { prs: [merged900], ...answered }, '#900 and CUL-7 have'],
+    ['it names its own issue alone', 'CUL-3 holds until the round', { issues: issues(issue('CUL-3', { state: 'Done' })) }],
+    ['its row is under way', 'hold until CUL-7 is in', { ...answered, launches: [launched('03')], sessions: { s0: 'working' } }],
+  ])('a wait in a comment, and %s', (_k, waits, facts, landedNow = '') => {
+    const read = facts.issues ?? issues();
+    const p = run(three, { go: both, ...facts, issues: { ...read, 'CUL-3': { ...read['CUL-3'], waits } } });
+    expect(of(p, '03').reasons).toContain(`its issue says it waits: "${waits}"`);
+    expect(p.launch).toEqual(['01']);
+    expect(p.settle).toEqual(landedNow ? [{ row: '03', what: `CUL-3 says "${waits}", and ${landedNow} landed: if that was the wait, take \`waits\` off; if not, say in it what is left` }] : []);
+  });
+
+  // ---- a row off the Done means path that the path waits for ----
+  const blocked = (id: string, by: string, open = true) => issue(id, { blockedBy: [{ id: by, open }] });
+  it.each<[string, string[], Facts, Plan['needed'], string?]>([
+    ['its After names it', [row('01', 'PR-09'), row('09')], {}, [{ row: '09', by: ['01'] }]],
+    ['two rows name it', [row('01', 'PR-09'), row('03', 'PR-09'), row('09')], {}, [{ row: '09', by: ['01', '03'] }]],
+    ['it is reached through another', [row('01', 'PR-08'), row('08', 'PR-09'), row('09')], {}, [{ row: '08', by: ['01'] }, { row: '09', by: ['08'] }]],
+    ['the two off it wait for each other', [row('01', 'PR-08'), row('08', 'PR-09'), row('09', 'PR-08')], {}, [{ row: '08', by: ['01', '09'] }, { row: '09', by: ['08'] }]],
+    ['its After names its issue', [row('01', 'CUL-9 merged'), row('09')], {}, [{ row: '09', by: ['01'] }]],
+    ['its issue is blocked by it', [row('01'), row('09')], { issues: issues(blocked('CUL-1', 'CUL-9')) }, [{ row: '09', by: ['01'] }]],
+    ['it was, and that is over', [row('01'), row('09')], { issues: issues(blocked('CUL-1', 'CUL-9', false)) }, []],
+    ['one of its two issues blocks the other', [row('01', 'PR-09'), row('09', '—', 'CUL-9, CUL-8')], { issues: issues(blocked('CUL-9', 'CUL-8')) }, [{ row: '09', by: ['01'] }]],
+    ['it comes before in a strict order', [row('01'), row('03'), row('09')], {}, [{ row: '09', by: ['03'] }], 'PR-09 → PR-03'],
+    ['it comes after in one', [row('01'), row('03'), row('09')], {}, [], 'PR-03 → PR-09'],
+    ['its After names one number of a joined row', [row('01', 'PR-09'), row('08 + 09')], {}, [{ row: '08 + 09', by: ['01'] }]],
+    ['the one that waits is a joined row', [row('01 + 03'), row('09')], {}, [{ row: '09', by: ['01 + 03'] }], 'PR-09 → PR-03'],
+    ['it has merged', [row('01', 'PR-09'), row('09')], { prs: [pr('09', 'merged')] }, []],
+    ['what waited for it has merged', [row('01', 'PR-09'), row('09')], { prs: [pr('01', 'merged')] }, []],
+    ['nothing on the path waits for it', [row('01'), row('08', 'PR-09'), row('09')], {}, []],
+    ['what it waits for is on the path', [row('01', 'PR-03'), row('03')], {}, []],
+  ])('the rows off the path that it waits for: %s', (_k, rows, facts, needed, chain = '') => {
+    const done = rows.map(idOf).filter((id) => !['08', '09'].includes(id)).join(', ');
+    expect(run(page(rows, {}, chain ? `**Never at the same time:** ${chain}, strictly in order.\n` : '', done), facts).needed).toEqual(needed);
+  });
+
+  // "go 09" would start nothing, so its line is dispatch's to put right.
+  it('one of them whose issue is closed is dispatch\'s to settle, once', () => {
+    const closed = (over: Facts = {}, state = 'Done') => run(page([row('01', 'PR-09'), row('03', 'PR-09'), row('09')], {}, '', '01, 03'), { issues: issues(issue('CUL-9', { state })), ...over });
+    expect(closed().settle).toEqual([{ row: '09', what: 'CUL-9 is Done with nothing merged, and PR-01, PR-03 wait for it: put its line on the page right' }]);
+    expect(closed({}, 'Todo').settle).toEqual([]);
+    expect(run(page([row('01'), row('09')], {}, '', '01'), { issues: issues(issue('CUL-9', { state: 'Done' })) }).settle).toEqual([]);
+    const picked = closed({ picks: { '09': { at: AT_2030, fresh: true } } });
+    expect([picked.goHeld.map((h) => h.row), picked.settle]).toEqual([['09'], []]);
+  });
+
   it('two questions on one issue are two asks, and work that is not done asks the PM nothing', () => {
     const p = run(page([row('01', 'Q-1 ruled (CUL-7)'), row('02', 'Q-2 ruled (CUL-7)'), row('03', 'Q-1 ruled (CUL-7), CUL-8 merged'), row('04', 'CUL-8 merged')]));
     expect(p.pmHolds).toEqual([
-      { key: 'CUL-7 Q-1', text: 'Q-1 ruled (CUL-7)', rowsHeld: ['01', '03'], freesOutright: ['01'] },
-      { key: 'CUL-7 Q-2', text: 'Q-2 ruled (CUL-7)', rowsHeld: ['02'], freesOutright: ['02'] },
+      { key: 'CUL-7 Q-1', text: 'your answer to Q-1 (CUL-7)', rowsHeld: ['01', '03'], freesOutright: ['01'] },
+      { key: 'CUL-7 Q-2', text: 'your answer to Q-2 (CUL-7)', rowsHeld: ['02'], freesOutright: ['02'] },
     ]);
   });
 
@@ -846,6 +1065,71 @@ describe('the rows the go starts', () => {
     const p = run(three, { go: all, issues: done, prs: [pr('01', 'merged', { title: 'Both readers (CUL-1, CUL-3)', headRef: 'claude/x-1' })] });
     expect([p.launch, of(p, '02').reasons]).toEqual([[], ['after PR-01, not merged']]);
     expect(p.goHeld).toEqual(['1', '3'].map((n) => ({ row: `0${n}`, by: 'dispatch', why: `CUL-${n} is Done and no PR of this row has merged` })));
+  });
+
+  // A tick one line off, or a number used twice, would free what waits for a row nobody built.
+  const partOf = (id: string, parentId: string) => issues(issue(id, { parentId }));
+  it.each<[string, string, Facts, boolean, Project?]>([
+    ["another row's issue", 'CUL-3', {}, true],
+    ["a part of another row's issue", 'CUL-90', { issues: partOf('CUL-90', 'CUL-3') }, true],
+    ["its own issue and another row's", 'CUL-1, CUL-3', {}, false],
+    ["a part of its own issue and another row's", 'CUL-90, CUL-3', { issues: partOf('CUL-90', 'CUL-1') }, false],
+    ["an issue that is no row's", 'CUL-60', {}, false],
+    ["another row's issue, its own Done", 'CUL-3', { issues: issues(issue('CUL-1', { state: 'Done' })) }, false],
+    ["another row's issue, one of its own two Done", 'CUL-3', { issues: issues(issue('CUL-1', { state: 'Done' })) }, false, page([row('01', '—', 'CUL-1, CUL-4'), row('02', 'PR-01'), row('03')])],
+    ["another row's issue, its own not read", 'CUL-3', { issues: { 'CUL-2': issue('CUL-2'), 'CUL-3': issue('CUL-3') } }, false],
+    ["another row's issue, on a row that has none", 'CUL-3', {}, false, page([row('01', '—', '—'), row('02', 'PR-01'), row('03')])],
+  ])('a merge titled PR-01 that names %s', (_k, names, facts, misfiled, project = three) => {
+    const p = run(project, { go: all, prs: [pr('01', 'merged', { title: `Tiny PR-01: the reader (${names})` })], ...facts });
+    if (!misfiled) return void expect([of(p, '01').state.kind, p.launch, p.settle]).toEqual(['merged', ['02', '03'], []]);
+    expect([p.launch, of(p, '01').reasons, of(p, '02').reasons]).toEqual([[], [`#501 is filed under its number and names ${names}, not CUL-1`], ['after PR-01, not merged']]);
+    expect(p.settle).toEqual([{ row: '01', what: `#501 is filed under PR-01 (CUL-1, still open) and names ${names}: put the tick or the number right on the page` }]);
+    expect(of(p, '03').state.kind).toBe('merged'); // its own issue says so
+  });
+
+  it('nor does a tick one line off free what waits for the row it stands on', () => {
+    const p = run(page([row('01 ✓ #700', '—', 'CUL-1'), row('02', 'PR-01'), row('03')]), { go: all, prs: [pr('03', 'merged', { number: 700, title: 'The lamp (CUL-3)', headRef: 'claude/x-1' })] });
+    expect([p.launch, of(p, '02').reasons, p.settle.map((x) => x.row)]).toEqual([[], ['after PR-01, not merged'], ['01']]);
+    // Said as what it is, and never as a merge nobody has.
+    expect(of(p, '01').reasons).toEqual(['#700 is filed under its number and names CUL-3, not CUL-1']);
+  });
+
+  it('nor is a merge of the first try the row\'s that has its number now', () => {
+    const again = page(['| 07 (first try) | CUL-6 | Row 06 | — | A |', row('07'), row('08', 'PR-07')]);
+    const p = run(again, { go: go(['07', '08']), prs: [pr('07', 'merged', { title: 'Tiny PR-07: the reader (CUL-6)' })], issues: issues(issue('CUL-6', { state: 'Done' })) });
+    expect([of(p, '07').reasons, of(p, '08').reasons]).toEqual([['#507 is filed under its number and names CUL-6, not CUL-7'], ['after PR-07, not merged']]);
+  });
+
+  it('an open pull request is the row\'s its number says, and nobody is sent to put right a row in work', () => {
+    const p = run(three, { go: all, prs: [pr('01', 'open', { title: 'Tiny PR-01: the reader (CUL-3)' })] });
+    expect([of(p, '01').reasons, of(p, '03').reasons, p.settle]).toEqual([['an open PR: #501'], [], []]);
+    const both01 = run(three, { go: all, prs: [pr('01', 'merged', { title: 'Tiny PR-01: the reader (CUL-3)' }), pr('01', 'open', { number: 600 })] });
+    expect([of(both01, '01').reasons, both01.settle]).toEqual([['an open PR: #600'], []]);
+  });
+
+  it.each<[string, Facts, string | undefined]>([
+    ['whose issue is Done, with nothing merged', { issues: shut('CUL-3') }, 'CUL-3 is Done'],
+    ['whose second issue is', { issues: shut('CUL-4') }, 'CUL-4 is Done'],
+    ['whose issue is open', {}, undefined],
+    ['whose issue is Done, its pull request open', { issues: shut('CUL-3'), prs: [pr('03', 'open')] }, undefined],
+    ['whose issue is Done, its pull request merged', { issues: shut('CUL-3'), prs: [pr('03', 'merged')] }, undefined],
+  ])('a row %s, says what closed it', (_k, facts, closed) => {
+    const p = run(second, { go: both, ...facts });
+    expect([of(p, '03').closed, p.goHeld.map((h) => h.why)]).toEqual([closed, closed ? [`${closed} and no PR of this row has merged`] : []]);
+  });
+
+  it('an open pull request says which database changes it waits for you to apply', () => {
+    const sql = ['supabase/migrations/200_day.sql', 'lib/day.ts', 'supabase/migrations/201_night.sql'];
+    const applies = (over: Partial<PrFact>, facts: Facts = {}) => {
+      const v = of(run(three, { prs: [pr('01', 'open', { files: sql, ...over })], ...facts }), '01');
+      return [v.state.kind, v.applies];
+    };
+    const working: Facts = { launches: [launched('01')], sessions: { s0: 'working' } };
+    expect(applies({}, working)).toEqual(['open', ['200', '201']]);
+    expect(applies({}, { ...working, sessions: { s0: 'gone' } })).toEqual(['parked', ['200', '201']]);
+    expect(applies({}, { ...working, appliedMigrations: ['day'] })).toEqual(['open', ['201']]);
+    expect(applies({}, { ...working, appliedMigrations: ['day', 'night'] })).toEqual(['open', undefined]);
+    expect(applies({ state: 'merged' })).toEqual(['merged', undefined]);
   });
 
   // ---- a merge undone on main ----

@@ -13,6 +13,7 @@ import { runPosts } from './status.ts';
 
 const NOW = '2026-10-05T21:10:19Z';
 const AT = '2026-10-05T20:30:00Z'; // after the go
+const BEFORE = '2026-10-05T19:00:00Z';
 const S = 'session_01Child';
 const S2 = 'session_01Second';
 
@@ -30,12 +31,12 @@ const page = (name: string, rows: [string, string][]) => ({
 const TINY = page('Tiny: a test page', [['01', 'CUL-1'], ['03', 'CUL-3'], ['04', 'CUL-4']]);
 const LANTERN = page('Lantern: another page', [['08', 'CUL-70']]);
 const NAMES = new Map(['Tiny', TINY.name].map((n) => [nameKey(n), 'Tiny']));
-const GO: Go = { session: 'session_01Dispatcher', offer: 'o', go: 'g', at: '2026-10-05T20:00:00Z', rows: ['01', '03', '04'].map((row) => ({ row, what: `Row ${row}` })) };
+const GO: Go = { session: 'session_01Dispatcher', offer: 'o', go: 'g', at: '2026-10-05T20:00:00Z', listedAt: '2026-10-05T19:55:00Z', rows: ['01', '03', '04'].map((row) => ({ row, what: `Row ${row}` })) };
 
 const todo = (over: object = {}) => ({ state: 'Todo', labels: [], blockedBy: [], ...over });
 const issues = (...first: unknown[]) => ({ 'CUL-1': first.length ? first[0] : todo(), 'CUL-3': todo(), 'CUL-4': todo() });
 const BASE = {
-  now: NOW, project: TINY, prs: [], issues: issues(), claims: [], sessions: {}, launches: [], mainMigrations: [], updates: [], wakes: [],
+  now: NOW, project: TINY, prs: [], issues: issues(), claims: [], sessions: {}, launches: [], mainMigrations: [], updates: [], updatesSince: 'all', wakes: [],
   mainRuns: [{ status: 'completed', conclusion: 'success', created_at: AT }], needsAction: { [S]: null, [S2]: null },
 };
 
@@ -45,7 +46,7 @@ function outcome(over: Record<string, unknown> = {}, created: Created[] = []) {
   const { facts, unread } = checkFacts({ ...BASE, ...over } as unknown as Facts, NOW);
   const others = facts.others ?? [];
   const names = new Map([...NAMES, ...(others.length ? [[nameKey('Lantern'), 'Lantern'] as const] : [])]);
-  const all = everyLaunch({ given: facts.launches, posts: runPosts(facts.posts), created, project: { name: TINY.name, alias: 'Tiny', slugs: ['tiny', 'tiny-a-test-page'] }, names, issues: ['CUL-1', 'CUL-3', 'CUL-4'] });
+  const all = everyLaunch({ given: facts.launches, posts: runPosts(facts.posts), created, project: { name: TINY.name, alias: 'Tiny', slugs: ['tiny', 'tiny-a-test-page'] }, names, issues: ['CUL-1', 'CUL-3', 'CUL-4'], claims: facts.claims, prs: facts.prs, now: NOW });
   const plan = planDispatch({ ...facts, launches: all.launches, go: GO });
   const state = { go: GO, since: GO.at, pausedAt: undefined, holds: [], picks: new Map<string, string>() };
   const pauses = pausesOf({ ...facts, launches: all.launches, state, plan: { ...plan, unread: [...unread, ...all.unread, ...plan.unread] } });
@@ -120,8 +121,8 @@ const TABLE: Record<keyof Facts, Entry[] | string> = {
       it: 'an open pull request', right: pr(),
       same: [['its state in capitals', pr({ state: 'OPEN' })], ["GitHub's name for its time", pr({ createdAt: undefined, created_at: AT, updated_at: AT })], ['draft: "false"', pr({ draft: 'false' })]],
       named: [
-        ...notList('every open pull request, and the merged ones (the `prs` fact, an empty list if there are none)'),
-        ['an empty entry', [null], 'every open pull request, and the merged ones: one is given as "null"'],
+        ...notList('every open pull request, and the closed ones, merged or not (the `prs` fact, an empty list if there are none)'),
+        ['an empty entry', [null], 'every open pull request, and the closed ones, merged or not: one is given as "null"'],
         ...['draft', 'ready', '', undefined].map((state): Named => [`the state ${JSON.stringify(state)}`, pr({ state }), prLine(String(state))]),
         ['its number as text', pr({ number: '501' }), prLine('open')],
         ['no number', pr({ number: undefined }), prLine('open', '?')],
@@ -148,7 +149,11 @@ const TABLE: Record<keyof Facts, Entry[] | string> = {
       ],
       named: badTimes("#501's mergedAt", (mergedAt) => pr({ state: 'merged', mergedAt })).slice(1),
     },
-    { it: 'one that was closed', right: pr({ state: 'closed' }), same: [["GitHub's empty merge time", pr({ state: 'CLOSED', merged_at: null, merged: false })]] },
+    {
+      it: 'one from before the go that was closed after it', right: pr({ createdAt: BEFORE, state: 'closed', closedAt: AT }),
+      same: [["GitHub's empty merge time", pr({ createdAt: BEFORE, state: 'CLOSED', closedAt: AT, merged_at: null, merged: false })], ["GitHub's name for the time it was closed", pr({ createdAt: BEFORE, state: 'closed', closed_at: AT })]],
+      named: badTimes("#501's closedAt", (closedAt) => pr({ state: 'closed', closedAt })).slice(1),
+    },
   ],
   issues: [
     {
@@ -315,10 +320,11 @@ const TABLE: Record<keyof Facts, Entry[] | string> = {
   teach: 'a line the update prints',
   titles: "a session's name in a line",
   dispatcher: 'this session, where the machine does not say',
-  updatesSince: 'the check of the updates against GitHub',
-  branches: 'the check of the updates against GitHub',
-  triggers: 'the check-in the update prints',
-  checkRuns: 'the check for stalled sessions',
+  // Their own tests are below: they come in more shapes than one, and hold no start.
+  updatesSince: [],
+  branches: [],
+  triggers: [],
+  checkRuns: [],
   headShas: 'the check for stalled sessions',
   notes: 'the check for stalled sessions',
 };
@@ -389,6 +395,18 @@ describe('every fact the dispatcher writes down', () => {
     expect(said({ branches: [], triggers: [], notes: [], checkRuns: {} })).toEqual([]);
   });
 
+  it('a launch that names no session is asked about by its branch, then by its issue', () => {
+    const asked = (over: object) => checkFacts({ ...BASE, launches: launch({ session: undefined, at: 'today', ...over }) } as unknown as Facts, NOW).unread;
+    expect(asked({})).toEqual(['when claude/tiny-pr01-1 was started ("today" is no time)']);
+    expect(asked({ branch: undefined })).toEqual(['when the launch on CUL-1 was started ("today" is no time)']);
+    expect(asked({ branch: undefined, row: undefined, issue: undefined, at: AT })).toEqual(['which row a launch that names no session was started for (its `row` is "undefined")']);
+  });
+
+  it('what two entries leave out alike is asked for once', () => {
+    const prs = [...pr({ number: undefined }), ...pr({ number: undefined, title: 'Tiny PR-03: the writer' })];
+    expect(checkFacts({ ...BASE, prs } as unknown as Facts, NOW).unread).toEqual([prLine('open', '?')]);
+  });
+
   // Plain text here stopped the whole run: the reader of prompts took a letter for a session.
   it.each([['a list', []], ['a word', 'none'], ['an object for its words', { [S]: { needs_action: 'Approve or deny Bash' } }]])('what a session asks for, given as %s, is named beside the session it leaves unread', (_how, needsAction) => {
     const { read, starts } = outcome({ launches: launch(), sessions: { [S]: 'blocked' }, needsAction });
@@ -397,6 +415,71 @@ describe('every fact the dispatcher writes down', () => {
       `whether these sessions sit on a prompt: ${S} (get_session, into \`needsAction\`)`,
     ]);
     expect(starts).toEqual([]);
+  });
+
+  // What `list_triggers` gives keeps the message one level down, and names its session and its time
+  // in its own way. Read wrong, the next look is booked a second time, or never.
+  const ROUTINE = { prompt: '/dispatch wake · Tiny · check-in', nextRunAt: '2026-10-05T22:40:00Z', enabled: true, session: S };
+  const raw = { id: 'trig_01', name: 'Tiny check-in', persistent_session_id: S, next_run_at: '2026-10-05T22:40:00.000Z', enabled: true, derived_state: { prompt: ROUTINE.prompt } };
+  it.each<[string, unknown, object?]>([
+    ['as dispatch writes one', [ROUTINE]],
+    ["in the platform's own answer", { data: [raw], has_more: false }],
+    ["as the platform's list alone", [raw]],
+    ["with the session's other name", [{ ...raw, persistent_session_id: cse }]],
+    ['with its message under `message`', [{ ...ROUTINE, prompt: undefined, message: ROUTINE.prompt }]],
+    // One that has fired keeps a next time, and will not run at it.
+    ['that has fired', { data: [{ ...raw, enabled: false, ended_reason: 'run_once_fired' }], has_more: false }, { enabled: false }],
+    ['that does not say whether it is on', [{ ...raw, enabled: undefined }], { enabled: undefined }],
+  ])('a routine %s is read', (_how, triggers, over = {}) => {
+    const { facts, said } = checkFacts({ ...BASE, triggers } as unknown as Facts, NOW);
+    expect([facts.triggers, said]).toEqual([[{ ...ROUTINE, ...over }], ['branches', 'notes', 'checkRuns']]);
+  });
+
+  // A look on the second page would be booked again.
+  it('the first page of them is no whole list, and it says so', () => {
+    const { facts, unread, said } = checkFacts({ ...BASE, triggers: { data: [raw], has_more: true }, branches: [], notes: [], checkRuns: {} } as unknown as Facts, NOW);
+    expect([facts.triggers, unread, said]).toEqual([[ROUTINE], [], ['the rest of `triggers` (its answer says there is more)']]);
+  });
+
+  it.each([['a word', 'none'], ['an answer of another shape', { routines: [raw] }], ['an empty entry beside a good one', [raw, null]]])('routines given as %s are not read, and it says so', (_how, triggers) => {
+    const { facts, unread, said } = checkFacts({ ...BASE, triggers, branches: [], notes: [], checkRuns: {} } as unknown as Facts, NOW);
+    expect([facts.triggers, unread, said]).toEqual([undefined, [], ['triggers']]);
+  });
+
+  it.each<[string, object, string[]]>([
+    ['a time nobody can read', { next_run_at: 'this evening' }, [`when the routine "${ROUTINE.prompt}" runs`]],
+    ['no time', { next_run_at: undefined }, [`when the routine "${ROUTINE.prompt}" runs`]],
+    ['no time, and turned off', { next_run_at: undefined, enabled: false }, []],
+    ["no time, and another command's message", { next_run_at: undefined, derived_state: { prompt: '/dispatch fresh' } }, []],
+  ])("a routine with %s holds nothing, and dispatch's own is named", (_how, over, named) => {
+    const { facts, unread, said } = checkFacts({ ...BASE, triggers: [{ ...raw, ...over }], branches: [], notes: [], checkRuns: {} } as unknown as Facts, NOW);
+    expect([facts.triggers![0].nextRunAt, unread, said]).toEqual([undefined, [], named]);
+  });
+
+  it("a pull request's checks are read as a list or as GitHub's own answer, and any other is named by its number", () => {
+    const run = { name: 'App (typecheck + jest)', status: 'completed', conclusion: 'success' };
+    const { facts, said } = checkFacts({ ...BASE, branches: [], triggers: [], notes: [], checkRuns: { 501: [run], 502: { total_count: 1, check_runs: [run] }, 503: 'green', 504: [null] } } as unknown as Facts, NOW);
+    expect([facts.checkRuns, said]).toStrictEqual([{ 501: [run], 502: [run] }, ['checkRuns of #503', 'checkRuns of #504']]);
+    // With no number, nothing says whose they are.
+    expect(checkFacts({ ...BASE, branches: [], triggers: [], notes: [], checkRuns: [run] } as unknown as Facts, NOW)).toMatchObject({ facts: { checkRuns: undefined }, said: ['checkRuns'] });
+  });
+
+  it('a branch is read by its own name, whatever stands before it', () => {
+    expect(checkFacts({ ...BASE, branches: ['refs/heads/claude/a-1', 'origin/claude/b-1', 'claude/c-1'] } as unknown as Facts, NOW).facts.branches).toEqual(['claude/a-1', 'claude/b-1', 'claude/c-1']);
+    expect(checkFacts({ ...BASE, branches: [{ name: 'claude/a-1' }] } as unknown as Facts, NOW)).toMatchObject({ facts: { branches: undefined }, said: expect.arrayContaining(['branches']) });
+  });
+
+  // It says whether an older update may hold a go, a pause or a start that nobody has read.
+  it.each<[unknown, string | undefined, string[]]>([
+    ['all', 'all', []],
+    ['All', 'all', []],
+    ['2026-09-21T21:10Z', '2026-09-21T21:10:00Z', []],
+    [undefined, undefined, []],
+    ['two weeks', undefined, ['how far back the updates were read (`updatesSince` is "two weeks", neither a time nor "all")']],
+    [null, undefined, ['how far back the updates were read (`updatesSince` is "null", neither a time nor "all")']],
+  ])('how far back the updates go, given as %j', (updatesSince, read, named) => {
+    const { facts, unread } = checkFacts({ ...BASE, updatesSince } as unknown as Facts, NOW);
+    expect([facts.updatesSince, unread]).toEqual([read, named]);
   });
 
   it("a session's title is found under its other name", () => {
@@ -448,6 +531,7 @@ describe('every launch there is', () => {
     ['an update and this session', posted(`PR-03 · CUL-3 · ${rest}`), made()],
     ['two updates', { updates: [...posted(`PR-03 · CUL-3 · ${rest}`).updates, ...posted(`PR-03 · CUL-3 · session ${S} · ${AT} · go`).updates] }, []],
     ['all three', { ...listed(), ...posted(`PR-03 · CUL-3 · ${rest}`) }, made()],
+    ['the list and a claim, which knows the branch', { ...listed(), claims: [{ issue: 'CUL-3', branch: B, session: S, at: AT }] }, []],
     // Each knows what the other left out: the branch, then the session and the issue.
     ['the list by its branch, and an update', { ...listed({ session: undefined, issue: undefined, branch: B }), ...posted(`PR-03 · CUL-3 · ${rest}`) }, []],
   ])('one start, in %s, is one launch and takes one slot', (_k, facts, created) => {
@@ -505,6 +589,40 @@ describe('every launch there is', () => {
   ])('a session made here with %s, which no update lists', (_k, over, running, read) => {
     const at = outcome({ ...works, ...posted('Nothing started.') }, made(over));
     expect([at.running, at.read]).toEqual([running, read]);
+  });
+
+  // Dispatch claims an issue on the row's own branch before it starts the session, then writes the
+  // session's id in the reply. A crash before the update leaves only that.
+  const CLAIMED = 'claude/tiny-pr03-10052000';
+  const claimed = (over: object = {}) => ({ claims: [{ issue: 'CUL-3', branch: CLAIMED, at: '2026-10-05T20:00:00Z', ...over }] });
+  it('a claim on one of its branches, with a session in the reply, is a start', () => {
+    const at = outcome({ ...works, ...claimed({ session: cse }) });
+    expect(at).toMatchObject({ read: [], running: ['03'], launches: [{ project: 'Tiny', row: '03', issue: 'CUL-3', session: S, branch: CLAIMED, at: '2026-10-05T20:00:00Z' }] });
+    expect(outcome({ ...works, ...claimed({ session: S, branch: 'claude/tiny-adhoc-10052000', issue: 'CUL-99' }) }).launches).toMatchObject([{ row: 'CUL-99', issue: 'CUL-99', session: S }]);
+  });
+
+  it.each<[string, object, object[]]>([
+    ['on the branch of a row with a letter', { branch: 'claude/tiny-pr03b-10052000' }, [{ row: '03b', issue: 'CUL-3' }]],
+    ['that was released', { released: true }, []],
+    ["on another project's branch", { branch: 'claude/lantern-pr03-10052000' }, []],
+    ["on a branch that is not dispatch's", { branch: 'claude/x-1' }, []],
+  ])('a claim that names its session, %s', (_k, over, launches) => {
+    const at = outcome({ ...works, ...claimed({ session: S, ...over }) });
+    expect([at.read, at.launches]).toEqual([[], launches.map((l) => expect.objectContaining(l))]);
+  });
+
+  const LONE = `which session CUL-3 was claimed for on ${CLAIMED}, at 2026-10-05T20:00:00Z: its id is in the reply under the claim (into the claim's \`session\`). With none there, nothing was started: release the claim`;
+  it.each<[string, Record<string, unknown>, string[]]>([
+    ['and nothing else to show for it', claimed(), [LONE]],
+    ['half an hour ago', claimed({ at: '2026-10-05T20:40:19Z' }), []],
+    ['a second more than that', claimed({ at: '2026-10-05T20:40:18Z' }), [LONE.replace('2026-10-05T20:00:00Z', '2026-10-05T20:40:18Z')]],
+    ['and released', claimed({ released: true }), []],
+    ["on a branch that is not dispatch's", claimed({ branch: 'claude/x-1' }), []],
+    ["on another project's branch", claimed({ branch: 'claude/lantern-pr03-10052000' }), []],
+    ['with a launch on its branch', { ...claimed(), ...listed({ branch: CLAIMED }) }, []],
+    ['with a pull request on its branch', { ...claimed(), prs: pr({ title: 'Tiny PR-03: the reader', headRef: CLAIMED }) }, []],
+  ])('a claim that names no session, %s', (_k, facts, read) => {
+    expect(outcome({ ...works, ...facts }).read).toEqual(read);
   });
 
   it("one for an issue that is no row, on a branch of the project's, takes a slot", () => {

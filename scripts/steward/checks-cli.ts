@@ -64,7 +64,9 @@ const sha = pull.head.sha;
 type Run = CheckRun & { id: number };
 type Job = { run_id: number; run_attempt?: number; steps?: Step[] };
 const runs = pages<Run>(`repos/${repo}/commits/${sha}/check-runs`, (p) => (p as { check_runs?: Run[] }).check_runs);
-const files = isWebsite(repo) ? [] : pages<{ filename: string }>(`repos/${repo}/pulls/${pr}/files`, (p) => p as { filename: string }[]).map((f) => f.filename);
+// A moved file counts under both its names: moved out of its folder, native code is gone from the build.
+type Changed = { filename: string; previous_filename?: string };
+const files = isWebsite(repo) ? [] : pages<Changed>(`repos/${repo}/pulls/${pr}/files`, (p) => p as Changed[]).flatMap((f) => (f.previous_filename ? [f.filename, f.previous_filename] : [f.filename]));
 
 // The simulator job is read only when something needs it: a native change.
 const simRun = nativeFiles(files).length ? runs.find((r) => r.name === SIM_CHECK) : undefined;

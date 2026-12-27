@@ -325,7 +325,7 @@ describe('the cost line: Asks you ≈ N (rule 4, from the gate predicate)', () =
   };
   const v = (p: ReturnType<typeof planDispatch>, row: string) => p.verdicts.find((x) => x.row === row)!;
 
-  const goOver = (row: string, what: string) => ({ session: 's', offer: 'o', go: 'g', at: '2026-10-11T20:00:00Z', rows: [{ row, what }], except: [] });
+  const goOver = (row: string, what: string) => ({ session: 's', offer: 'o', go: 'g', at: '2026-10-11T20:00:00Z', listedAt: '2026-10-11T19:55:00Z', rows: [{ row, what }] });
 
   it('a routine on-path row asks only the pick; one the go covers asks nothing', () => {
     expect(v(asks(), '23').asks).toEqual({ n: 1, parts: ['the pick'] });

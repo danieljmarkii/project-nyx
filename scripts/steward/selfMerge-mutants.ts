@@ -109,6 +109,8 @@ const MUTANTS: Mutant[] = [
   { check: 'a co-located test sits in its named file\'s folder', file: 'scripts/steward/planRead.ts', from: 'ROOTS.test(n) && dir(n) === dir(f)', to: 'ROOTS.test(n)' },
   // The CLI and merge-check: the evidence reaches the rule.
   { check: 'the body is pinned to the head checked', file: CLI, from: 'else if (own.head.sha !== at) bodyUnread', to: 'else if (false) bodyUnread' },
+  { check: 'a PR GitHub holds at another commit is held, open paths too', file: CLI, from: "const verdict = otherHead ? 'held' : r.verdict;", to: 'const verdict = r.verdict;' },
+  { check: 'and the line says which commit', file: CLI, from: 'if (otherHead) console.log(', to: 'if (false) console.log(' },
   { check: 'a review of the base holds', file: CLI, from: "else if (ok(['merge-base', '--is-ancestor', c, base]))", to: 'else if (false)' },
   { check: 'a review of a commit off this branch holds', file: CLI, from: "else if (!ok(['merge-base', '--is-ancestor', c, headSha]))", to: 'else if (false)' },
   { check: 'a sha this clone cannot place holds', file: CLI, from: "if (!c) afterReview[sha] = 'is not", to: "if (false) afterReview[sha] = 'is not" },
@@ -130,12 +132,16 @@ const MUTANTS: Mutant[] = [
   { check: 'a change after the review is read', file: CLI, from: '.filter((f) => f && mine.has(f))', to: '.filter((f) => f && false)' },
   { check: 'merge-check: --pr reaches the verdict', file: MC, from: '[ -n "$pr_number" ] && sm_args+=(--pr', to: 'false && sm_args+=(--pr' },
   { check: 'merge-check: --plan reaches the verdict', file: MC, from: '[ -n "$plan_file" ] && sm_args+=(--plan', to: 'false && sm_args+=(--plan' },
+  { check: 'a title that says when the plan was written asks for no review', file: 'scripts/steward/planRead.ts', from: "(TITLE.test(l) ? l.replace(WRITTEN_AFTER, '') : l)", to: 'l' },
+  { check: 'on the title line alone', file: 'scripts/steward/planRead.ts', from: '(TITLE.test(l) ? l.replace', to: '(true ? l.replace' },
+  { check: 'and those words alone', file: 'scripts/steward/planRead.ts', from: "l.replace(WRITTEN_AFTER, '')", to: "''" },
   // CUL-3284: the native files a plan names (planRead.test.ts).
   { check: 'a plan names a native or plugin file (#1819\'s podspec and Swift module)', file: 'scripts/steward/planRead.ts', from: '|patch|swift|podspec|m|h|kt|gradle|plist)\\b/g;', to: '|patch)\\b/g;' },
   { check: 'a .swift file the plan does not name is still outside it', file: 'scripts/steward/planRead.ts', from: 'if (named(f)) return false;', to: "if (named(f) || f.endsWith('.swift')) return false;" },
   { check: 'a modules/ path is from the root', file: 'scripts/steward/planRead.ts', from: '|docs|modules|plugins|', to: '|docs|plugins|' },
   { check: 'a plugins/ path is from the root', file: 'scripts/steward/planRead.ts', from: '|modules|plugins|', to: '|modules|' },
   // Holds what must open.
+  { check: 'a PR that could not be read holds no ordinary merge', file: CLI, from: "const verdict = otherHead ? 'held'", to: "const verdict = bodyUnread ? 'held'" },
   { check: 'a deploying copy change for an opened function qualifies', file: S, from: 'if (input.deployUnread) reasons.push(', to: 'if (deploys) reasons.push(' },
   { check: 'an opened function is read from the table', file: S, from: 'const open = input.openFunctions ?? OPEN_FUNCTIONS;', to: 'const open = OPEN_FUNCTIONS;' },
   { check: 'the opened lib/fabFootprint.ts opens', file: S, from: "  'lib/fabFootprint.ts': ", to: "  'x/lib/fabFootprint.ts': " },

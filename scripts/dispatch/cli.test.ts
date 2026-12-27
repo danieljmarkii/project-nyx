@@ -46,6 +46,7 @@ const facts = (over: Facts = {}): Facts => ({
   mainMigrations: ['supabase/migrations/149_before.sql'],
   appliedMigrations: ['before'],
   mainRuns: [mainRun(null, '2026-12-24T17:55:00Z', 'bbb'), mainRun('success', LATER)],
+  updatesSince: 'all', // how far back they were read: every one, since a go must be read from its own day
   needsAction: {}, branches: [], triggers: [], checkRuns: {}, notes: [],
   ...over,
 });
@@ -68,6 +69,9 @@ const bare = (createdAt: string) => ({ createdAt, body: '**/dispatch run**\n\nNo
 const pausePost = (createdAt: string, says = createdAt) => ({ createdAt, body: `**/dispatch pause** · ${ALIAS} · ${says}` });
 const handedTo = (session: string, body: string) => body.replace(/^Dispatcher: .*$/m, `$&\nSuccessor: ${session}`);
 const GO = `${SELF} · offer ${id(2)} · go ${id(3)} · ${TYPED}`;
+// A queued row goes with its title, since the page may give its number to other work later.
+const TITLES = { '01': 'The first printer', '02': 'The second printer', '05': 'The third printer', '06': 'An off path tidy', '07': 'The fourth printer' };
+const queued = (row: keyof typeof TITLES, at: string) => `PR-${row} (${at} · ${TITLES[row]})`;
 const AFTER_GO = { Go: GO, 'Read to': `${SELF} · ${id(3)} · ${TYPED}` }; // what an update posted after the go carries
 
 // ---- one run ----------------------------------------------------------------------------
@@ -105,14 +109,23 @@ const offerIn = (text: string) => part(text, '--- offer ---', '\n--- end offer -
 const rowsOffered = (offer: string) => [...offer.matchAll(/^\* PR-(\w+) · /gm)].map((m) => m[1]);
 // The lines a run should have printed and did not, so a failure names them.
 const absent = (p: { lines: string[] }, wanted: (string | RegExp)[]) => wanted.filter((w) => !p.lines.some((l) => (typeof w === 'string' ? l === w : w.test(l))));
+// The look it books: the one line, or none.
+const looks = (text: string) => text.split('\n').filter((l) => /^(?:Arm one check-in|Next look): /.test(l));
+const arm = (at: string, clockSays: string, why: string) => [`Arm one check-in: send_later · at ${at} (${clockSays} CT) · message "/dispatch wake · ${ALIAS} · check-in" · ${why}`];
 const board = (text: string, line: string) => new RegExp(`^\\* \\*\\*${line}:\\*\\* (.*)$`, 'm').exec(text)?.[1];
 
 // ---- a repository of its own ------------------------------------------------------------
 
 // What the command reads from the repository it runs in: the two lists of flags, a server
-// function with the one file of lib/ it runs, and the ledger of the merges that were undone.
+// function with the one file of lib/ it runs, the ledger of the merges that were undone, and
+// whether the first public build has shipped.
 const LEDGER = 'scripts/steward/rollbacks.json';
+const GATE = 'scripts/steward/selfMerge.ts';
+const gate = (shipped = false) => `export const PUBLIC_BUILD_SHIPPED = ${shipped}; // the first one\n`;
+const YES_FILE = 'scripts/dispatch/go.ts'; // where the PM's yes to going on after it is written
+const RENEWED = "export const ONE_GO_AFTER_PUBLIC: { on: string; issue: string } | null = { on: '2026-12-20', issue: 'CUL-9900' };\n";
 const CODE: Record<string, string> = {
+  [GATE]: gate(),
   ...Object.fromEntries(['lib/appConfig.ts', 'supabase/functions/_shared/engineFlags.ts'].map((f) => [f, fs.readFileSync(path.join(REPO, f), 'utf8')])),
   'supabase/functions/print/index.ts': "import { ink } from '../../../lib/ink.ts';\n",
   'lib/ink.ts': "export const ink = 'blue';\n",
@@ -124,8 +137,9 @@ const git = (cwd: string, args: string[], input = '') => {
 };
 // `main`: the ledger on the main it last fetched. `tree`: the one in its own files. `ahead`: the
 // one on the main of the repository it was cloned from, which it has not fetched yet. `without`:
-// a file it does not have.
-function checkout({ main, tree, ahead, without }: { main?: string; tree?: string; ahead?: string; without?: string }): string {
+// a file it does not have. `shipped`: the first public build is out, by main or by its own files, or
+// by main with the PM's yes beside it.
+function checkout({ main, tree, ahead, without, shipped }: { main?: string; tree?: string; ahead?: string; without?: string; shipped?: true | 'here' | 'renewed' }): string {
   const root = fs.mkdtempSync(path.join(dir, 'root-'));
   const put = (rel: string, text: string) => {
     fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
@@ -133,9 +147,10 @@ function checkout({ main, tree, ahead, without }: { main?: string; tree?: string
   };
   for (const [rel, text] of Object.entries(CODE)) if (rel !== without) put(rel, text);
   if (tree !== undefined) put(LEDGER, tree);
+  if (shipped === 'here') put(GATE, gate(true));
   git(root, ['init', '--quiet']);
   const commit = (at: string, ref: string, text: string) => {
-    git(at, ['update-index', '--add', '--cacheinfo', `100644,${git(at, ['hash-object', '-w', '--stdin'], text)},${LEDGER}`]);
+    for (const [rel, body] of [[LEDGER, text], [GATE, gate(shipped === true || shipped === 'renewed')], ...(shipped === 'renewed' ? [[YES_FILE, RENEWED]] : [])]) git(at, ['update-index', '--add', '--cacheinfo', `100644,${git(at, ['hash-object', '-w', '--stdin'], body)},${rel}`]);
     git(at, ['update-ref', ref, git(at, ['commit-tree', git(at, ['write-tree']), '-m', 'the ledger'])]);
   };
   if (main !== undefined) commit(root, 'refs/remotes/origin/main', main);
@@ -170,9 +185,13 @@ const made = (session: string, at: string, row?: string, alias = ALIAS) =>
 const STARTS_BOTH = '\nStart now, no word needed: PR-01, PR-07\n';
 const STARTS_01 = '\nStart now, no word needed: PR-01\n';
 const HELD_01 = '\nStart now: none\nReady, and held by the lines above: PR-01 (picked)\n';
-const pausedAt = (at: string) => `\n Paused: you paused it (${at}); `;
+const pausedAt = (at: string, words = 'pause') => `\n Paused: you paused it (${at}${words && `, with "${words}"`}); `;
+const RED = 'main is broken: its newest finished CI run says failure at abcdef123';
+const RED_ENDS = `${RED}. It starts again by itself once a CI run on main passes; "go" and its number starts one row now`;
 const ASKS_AGAIN = '"go project" starts it again (you paused it 12/24)';
 const ASKS_ONE = '"go" and its number starts a row (you paused it 12/24)'; // where no go can count
+// Why a look is booked.
+const [NOW_STARTED, WAITS] = ['in case a session started now says nothing', 'rows wait, and what they wait for may end without a word here'];
 const NOT_YET = 'No offer: what is not read or not settled above comes first. Then run plan again.';
 
 describe('one go, from the offer to the next session', () => {
@@ -181,9 +200,10 @@ describe('one go, from the offer to the next session', () => {
     expect(kickoff.text).toContain('\nOne go: none\n');
     expect(kickoff.text).not.toMatch(/Start now/);
     expect(kickoff.text).toContain('\nProposed, each needing a pick (rank order): PR-01\nRecommended: the offer at the end, and nothing beside it\n');
-    expect(kickoff.text).toContain('\n PR-01  The first printer  · build\n    on the path. Asks you ≈ 1: the pick.\n    routine · kept: none\nReady but over the cap: PR-06, PR-07\n');
+    expect(kickoff.text).toContain('\n PR-01  The first printer  · build\n    on the path. Asks you ≈ 1: the pick.\n    routine · kept: none\nReady but over the cap, each needing a pick: PR-06, PR-07\n');
     expect(absent(kickoff, ['Idle children: none', 'Memory against GitHub: agrees', 'Board (digest; parses):'])).toEqual([]);
     expect(board(kickoff.text, 'Needs you')).toBe('"go project", to start its rows');
+    expect(looks(kickoff.text)).toEqual([]); // the PM's go is what wakes it
     expect(kickoff.lines.at(-1)).toBe('--- end offer ---');
     expect(OFFER).toMatch(/^\*\*Go project · Fixture go\*\* · https:/);
     expect(rowsOffered(OFFER)).toEqual(['01', '02', '03', '04', '05', '07']);
@@ -213,6 +233,7 @@ describe('one go, from the offer to the next session', () => {
     expect(p.text).toMatch(/\nProposed, each needing a pick \(rank order\): PR-06\n[^]*\n PR-06 {2}An off-path tidy {2}· build\n {4}off the path \(never recommended, and on no go\)/);
     expect(board(p.text, 'Next')).toMatch(/^PR-01 \(starts by itself\); PR-07 \(starts by itself\); PR-06 \(proposed\); /);
     expect(p.text).not.toContain('--- offer ---');
+    expect(p.text).toContain(`\n${arm('2026-12-24T19:30:00Z', 'Dec 24 13:30', NOW_STARTED)[0]}\nClosing lines for an update (`);
     expect(closing(p.text)).toEqual(lines(AFTER_GO));
   });
 
@@ -229,6 +250,7 @@ describe('one go, from the offer to the next session', () => {
     const p = plan(facts({ now: '2026-12-24T16:04:00Z', mainRuns: [mainRun('success', '2026-12-24T15:50:00Z')] }), WITH_GO, { clock: '2026-12-24T16:06:00Z' }).text;
     expect(p).toContain(STARTS_BOTH);
     expect(p).not.toContain('--- offer ---');
+    expect(looks(p)).toEqual(arm('2026-12-24T17:36:00Z', 'Dec 24 11:36', NOW_STARTED));
   });
 
   it('when a row merges, however GitHub writes it, the next ones start with no second word, each with what it will ask', () => {
@@ -274,27 +296,28 @@ describe('what stands in for a go, and does not', () => {
     expect(p.text).toContain('Proposed, each needing a pick (rank order): PR-01, PR-06\nRecommended (on the path): PR-01\n');
     expect(p.text).not.toContain('--- offer ---');
     expect(p.lines.at(-1)).toBe('Size: not read, and it holds nothing.');
-    expect(closing(p.text)).toEqual(lines({ Queued: `PR-07 (${LATER})` }));
+    expect(closing(p.text)).toEqual(lines({ Queued: queued('07', LATER) }));
   });
 
-  // The switch is a line of code, so this runs a copy of the command with it flipped.
+  // The switch is a line of code on main, which this session's own checkout may be older than.
   it('after the first public build no go counts, out loud, and a pause typed then still holds', () => {
-    const copy = path.join(dir, 'public');
-    for (const folder of ['dispatch', 'kept', 'steward', 'sweep']) fs.cpSync(path.join(REPO, 'scripts', folder), path.join(copy, 'scripts', folder), { recursive: true });
-    const file = path.join(copy, 'scripts/steward/selfMerge.ts');
-    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('PUBLIC_BUILD_SHIPPED = false', 'PUBLIC_BUILD_SHIPPED = true'));
-    const p = plan(facts(), [...WITH_GO, typedLine(8, LATER, 'pause')], { script: path.join(copy, 'scripts/dispatch/cli.ts') }).text;
+    const cwd = checkout({ main: NOTHING, tree: NOTHING, shipped: true });
+    const p = plan(facts(), [...WITH_GO, typedLine(8, LATER, 'pause')], { cwd }).text;
     expect(p).toContain(`\nOne go: ended with the first public build, so every row needs the PM's pick until they say otherwise.${pausedAt(LATER)}"go" and its number starts one row\n`);
     expect(p).not.toMatch(/Start now|--- offer ---|"go project"/);
     expect(board(p, 'Needs you')).toBe(`${ASKS_ONE}; a pick: PR-01`);
     expect(closing(p)).toContain(`Paused: ${LATER}`);
+    // Where main says it has not, this checkout's own copy changes nothing.
+    expect(plan(facts(), WITH_GO, { cwd: checkout({ main: NOTHING, tree: NOTHING, shipped: 'here' }) }).text).toContain(STARTS_BOTH);
+    // Nor does a build that shipped with the PM's yes to going on, written there.
+    expect(plan(facts(), WITH_GO, { cwd: checkout({ main: NOTHING, tree: NOTHING, shipped: 'renewed' }) }).text).toContain(STARTS_BOTH);
   });
 });
 
 // The next dispatcher knows the go, the pause and the rows taken out from these lines alone.
 describe('an update carries the lines this run printed, or does not go out', () => {
   it('with another dispatcher, lesson, check-in, go, pause, row left out or row queued', () => {
-    const record = [...WITH_GO, typedLine(8, '2026-12-24T17:00:00Z', 'skip 07'), typedLine(9, LATER, 'pause')];
+    const record = [...WITH_GO, typedLine(8, '2026-12-24T17:00:00Z', 'skip 01, 07'), typedLine(9, LATER, 'pause')]; // PR-01 has merged since
     const f = facts({ prs: [merged('01')], launches: [started('01', 's1')], sessions: { s1: 'completed' } });
     const printed = closing(plan(f, record).text);
     expect(printed).toEqual(lines({ Go: GO, Paused: LATER, 'Left out': 'PR-07 (2026-12-24T17:00:00Z)', 'Read to': `${SELF} · ${id(9)} · ${LATER}` }));
@@ -352,11 +375,13 @@ describe('what holds a start, with a go or with none', () => {
       updates: undefined, mainRuns: undefined,
       prs: [pull('10', { number: 910, headRef: 'claude/another', files: undefined }), merged('04', { state: 'landed' })],
       launches: [started('07', 's7'), started('06', 's6'), started('01', 'w1', WEIGHTS)], sessions: { s7: 'blocked', w1: 'working' },
+      claims: [{ issue: 'CUL-9003', branch: headRef('03'), at: '2026-12-24T16:10:00Z', released: false }],
       project: page(['**Critical path:**', '**Never at the same time:** the printers take turns\n\n**Critical path:**']),
     }), [...QUEUED, ...callLines('create_session', { prompt: 'Fix the printer.', tags: ['dispatch:fixture-go'] }, { id: 's9', created_at: LATER }, LATER)]);
     expect(p.lines.filter((l) => l.startsWith(' Not read')).map((l) => l.replace(' Not read, so nothing starts yet: ', ''))).toEqual([
       expect.stringMatching(/^pull request #904: .*"landed"/),
       expect.stringMatching(/^the project's posted updates\b.*`updates`/),
+      expect.stringMatching(/^which session CUL-9003 was claimed for on claude\/fixture-go-pr03-12241606, .*`session`/),
       expect.stringMatching(/^which row s9 was started for\b.*`launches`/),
       expect.stringMatching(/^what these sessions are doing: s6 \(Fixture go PR-06\) .*`sessions`/),
       expect.stringMatching(/^the changed files of #910 .*`files`/),
@@ -379,7 +404,8 @@ describe('what holds a start, with a go or with none', () => {
     }), [...QUEUED, typedLine(8, LATER, 'pause'), typedLine(9, '2026-12-24T17:31:00Z', 'can we wait with that one')]);
     expect(p.text).toContain('\nNot settled, so nothing starts, and no offer and no update goes out before it is:\n "can we wait with that one" (2026-12-24T17:31:00Z): ');
     expect(p.text).toContain(pausedAt(LATER));
-    expect(p.text).toContain('\n Paused: main is broken: its newest finished CI run says failure at abcdef123\n Paused: a session is frozen: PR-07 — a permission prompt: "Approve or deny Bash" in "The fourth printer" (s7); open that session and answer it\n');
+    expect(p.text).toContain(`\n Paused: ${RED_ENDS}\n`);
+    expect(p.text).toContain('\n Paused: a session is frozen: PR-07 — a permission prompt: "Approve or deny Bash" in "The fourth printer" (s7); open that session and answer it\n');
     expect(p.text).toContain(HELD_01);
     expect(p.text).not.toContain(' Not read'); // the words are said once, above
     expect(board(p.text, 'Needs you')?.startsWith(`${ASKS_AGAIN}; paused: main is broken: `)).toBe(true);
@@ -401,7 +427,8 @@ describe('what holds a start, with a go or with none', () => {
     const p = plan(f, [...QUEUED, typedLine(8, '2026-12-25T03:50:00Z', 'go 07')], { clock: '2026-12-25T04:05:00Z' }).text;
     expect(p).toContain(' · facts as of 2026-12-25T03:55:00Z ('); // how old they are is there to see
     expect(p).toContain('\nStart now, no word needed: PR-07 (picked)\n');
-    expect(p).toContain('\nReady, held for the night (10 PM to 7 AM): PR-01 (picked). Arm one check-in for 07:31.\n');
+    expect(p).toContain('\nReady, held for the night (10 PM to 7 AM): PR-01 (picked)\n');
+    expect(p).toContain('\nArm one check-in: send_later · at 2026-12-25T13:31:00Z (Dec 25 07:31 CT) · message "/dispatch wake · Fixture go · check-in" · ');
     expect(board(p, 'Next')).toMatch(/PR-01 \(starts in the morning\).*PR-07 \(starts by itself\)|PR-07 \(starts by itself\).*PR-01 \(starts in the morning\)/);
   });
 
@@ -425,19 +452,46 @@ describe('what holds a start, with a go or with none', () => {
     // It goes on the project's page, where anything between < and > would vanish.
     expect(board(p, 'Needs you')).not.toContain('<');
   });
+
+  it('two that ended with nothing bring the offer back, and the go typed under it starts their rows again', () => {
+    const f = facts({ launches: [started('01', 's1'), started('07', 's7', { at: '2026-12-24T16:07:00Z' })], sessions: { s1: 'failed', s7: 'completed' }, needsAction: { s1: null, s7: null } });
+    const stopped = plan(f, WITH_GO).text;
+    expect(stopped).toContain('\nStart now: none\n');
+    const offer = offerIn(stopped);
+    expect(rowsOffered(offer)).toEqual(['01', '02', '03', '04', '05', '07']);
+    const [printed, answered] = ['2026-12-24T17:20:00Z', LATER];
+    const p = plan(f, [...WITH_GO, saidLine(5, printed, offer), typedLine(6, answered, 'go project'), ...readLines(SELF, saidEvent(5, printed, offer), webEvent(6, answered, 'go project'))]).text;
+    expect(p).toContain(`\nOne go: typed ${answered} in ${SELF}, covering 6 rows\n`);
+    expect(p).toContain(STARTS_BOTH);
+    expect(p).not.toMatch(/\n Paused:|--- offer ---/);
+  });
+
+  // One an older update holds may have started the very row, and nothing else here would say so.
+  it('updates not read back to where the go or the oldest pick begins', () => {
+    const asked = (from: string, what: string) => `\n Not read, so nothing starts yet: the project's run updates back to ${from}, where ${what} begins (in \`updatesSince\`, the time they were read back to, or "all")\n`;
+    expect(plan(facts({ updatesSince: '2026-12-24T16:02:00Z' }), WITH_GO).text).toContain(asked(OFFERED, 'this go')); // between its list and its go
+    expect(plan(facts({ updatesSince: undefined }), QUEUED).text).toContain(asked(EARLY, 'the oldest pick'));
+    expect(plan(facts({ updatesSince: OFFERED }), WITH_GO).text).toContain(STARTS_BOTH);
+  });
+
+  it('whether the first public build has shipped, where main cannot say', () => {
+    const p = plan(facts(), WITH_GO, { cwd: checkout({ tree: NOTHING, without: GATE }) }).text;
+    expect(p).toContain('\n Not read, so nothing starts yet: whether the first public build has shipped, which ends every go (`PUBLIC_BUILD_SHIPPED`, in scripts/steward/selfMerge.ts on main)\n');
+    expect(p).toContain('\nStart now: none\nReady, and held by the lines above: PR-01, PR-07\n');
+  });
 });
 
 describe('a pause', () => {
   const POSTED = update('2026-12-24T16:30:00Z', AFTER_GO);
   it.each<[string, Facts, string[], string?]>([
-    ['typed here, past an older one the go lifted', { updates: [POSTED, pausePost(OFFERED)] }, [typedLine(8, LATER, 'pause')]],
+    ['typed here, past an older one the go lifted', { updates: [POSTED, pausePost(OFFERED)] }, [typedLine(8, LATER, 'Hold it.')]],
     // The session that posts it writes the hour itself, and one in Chicago's would come before the go.
     ['posted from another session, with the wrong hour in its words', { updates: [pausePost(LATER, '2026-12-24T11:30:00Z'), POSTED] }, []],
     // Written so nobody can date it, it stands from the update that says it, on this run and the next.
     ['carried in words that are no time', { updates: [update('2026-12-24T17:40:00Z', { ...AFTER_GO, Paused: 'this evening' })] }, [], '2026-12-24T17:40:00Z'],
   ])('%s, holds a proven go, and the offer comes back with it', (_, over, typed, at = LATER) => {
     const p = plan(facts(over), [...WITH_GO, ...typed]).text;
-    expect(p).toContain(pausedAt(at));
+    expect(p).toContain(pausedAt(at, typed.length ? 'Hold it.' : ''));
     expect(p).toContain('\nStart now: none\nReady, and held by the lines above: PR-01, PR-07\n');
     expect(p).toContain('--- offer ---');
     // The Board asks for one thing, once.
@@ -450,7 +504,7 @@ describe('a pause', () => {
 
   it('is printed and posted with the go\'s two messages still to be read', () => {
     const p = plan(facts({ updates: [pausePost(LATER)] }), UNPROVEN).text;
-    expect(p).toContain(pausedAt(LATER));
+    expect(p).toContain(pausedAt(LATER, ''));
     expect(closing(p)).toEqual(expect.arrayContaining([`Dispatcher: ${SELF}`, `Paused: ${LATER}`]));
   });
 
@@ -458,9 +512,9 @@ describe('a pause', () => {
     // A first run has one place, and the row that is paused leaves it to the one that can start.
     const picked = { '01': '2026-12-24T17:29:00Z', '07': '2026-12-24T17:31:00Z' };
     const p = plan(facts({ updates: [pausePost(LATER)], picked }), null, { session: null }).text;
-    expect(p).toContain(`${pausedAt(LATER)}"go" and its number starts one row\n`);
+    expect(p).toContain(`${pausedAt(LATER, '')}"go" and its number starts one row\n`);
     expect(p).toContain('\nStart now, no word needed: PR-07 (picked)\n');
-    expect(p).toContain('\n PR-01 (picked) waits: for a free slot\n');
+    expect(p).toContain('\nReady, and waiting for a free slot: PR-01 (picked)\n');
     expect(board(p, 'Needs you')).toBe(ASKS_ONE);
     expect(p).not.toContain('"go project"');
     expect(closing(p)).toEqual(expect.arrayContaining(['Dispatcher: <this session>', `Paused: ${LATER}`, 'Read to: none']));
@@ -485,7 +539,7 @@ describe('a pause', () => {
   });
 
   it('in a project with no go holds the row queued behind it, and the offer leaves out what was taken out', () => {
-    const left = { 'Left out': 'PR-07 (2026-12-24T16:20:00Z)', Queued: 'PR-01 (2026-12-24T16:21:00Z)' };
+    const left = { 'Left out': 'PR-07 (2026-12-24T16:20:00Z)', Queued: queued('01', '2026-12-24T16:21:00Z') };
     const p = plan(facts({ updates: [update('2026-12-24T16:30:00Z', left)], prs: [merged('06')], pmQueue: FULL_QUEUE }), [HELLO, typedLine(8, LATER, 'pause')]).text;
     expect(p).toContain(`\nOne go: none${pausedAt(LATER)}`);
     expect(p).toContain(HELD_01);
@@ -501,18 +555,20 @@ describe('a row the PM picked', () => {
   it('starts first when places are short, the newest word before one that has waited, which says what it waits for', () => {
     const p = plan(facts({ cap: 1, updates: [update('2026-12-24T15:30:00Z', { Queued: 'PR-01 (2026-12-24T15:00:00Z)' })] }), [...WITH_GO, typedLine(8, LATER, 'go 07')]).text;
     expect(p).toContain('\nStart now, no word needed: PR-07 (picked)\n');
-    expect(p).toContain('\n PR-01 (picked) waits: for a free slot\n');
-    expect(p).toMatch(/\nReady but over the cap \(one the go covers starts as a slot frees\): PR-01\b/);
+    expect(p).toContain('\nReady, and waiting for a free slot: PR-01 (picked)\n');
+    expect(p).not.toContain('(picked) waits'); // said once
+    expect(p).toContain('\nReady but over the cap, each needing a pick: PR-06\n'); // no go covers it
   });
 
   it('starts once: its launch uses the word up, an issue with no row included, and one off the finish line runs out, out loud', () => {
     const adhoc = started('CUL-9088', 's9', { issue: 'CUL-9088', branch: 'claude/fixture-go-adhoc-12241606' });
+    const older = started('CUL-9088', 's8', { ...adhoc, session: 's8', branch: 'claude/fixture-go-adhoc-12241530', at: '2026-12-24T15:30:00Z' });
     const before = started('01', 's0', { at: '2026-12-24T15:30:00Z', branch: 'claude/fixture-go-pr01-12241530' }); // from before the word
-    const f = facts({ launches: [started('01', 's1'), before, adhoc], sessions: { s0: 'gone', s1: 'gone', s9: 'working' } });
+    const f = facts({ launches: [started('01', 's1'), before, older, adhoc], sessions: { s0: 'gone', s1: 'gone', s8: 'gone', s9: 'working' } });
     const p = plan(f, [HELLO, typedLine(7, EARLY, 'go 01, 06, 07, CUL-9088')]).text;
     expect(p).toContain('\nStart now, no word needed: PR-07 (picked)\n');
     expect(p).toContain(`\n Note: PR-06 is off the Done means path, so your "go 06" (${EARLY}) ran out after two hours without a start. Only a new one starts it\n`);
-    expect(closing(p)).toContain(`Queued: PR-07 (${EARLY})`);
+    expect(closing(p)).toContain(`Queued: ${queued('07', EARLY)}`);
   });
 
   it('that does the work of two is one row by either number, on the finish line when the page names one of them', () => {
@@ -520,19 +576,56 @@ describe('a row the PM picked', () => {
     expect(plan(facts({ project }), [HELLO, typedLine(7, EARLY, 'go 08')]).text).toContain('\nStart now, no word needed: PR-07 + 08 (picked)\n');
   });
 
+  // No go starts one off the finish line, so the row behind it would wait for a word nobody asks for.
+  it('and one off the finish line that a row on it waits for is asked for, until it is picked or at work', () => {
+    const needs = (f: Facts, ...typed: string[]) => plan(facts(f), [...WITH_GO, ...typed]).lines.filter((l) => l.startsWith('Off the path, and'));
+    const one = page(['| 06 |', '| 06 + 08 |'], ['| The third printer | PR-02 |', '| The third printer | PR-06 |']);
+    expect(needs({ project: one })).toEqual(['Off the path, and PR-05 waits for it: PR-06 + 08 ("go 06" starts it)']);
+    const two = page(['| The second printer | PR-01 |', '| The second printer | PR-06 |'], ['| The third printer | PR-02 |', '| The third printer | PR-06 |'], ['| An off-path tidy | — |', '| An off-path tidy | PR-07 |']);
+    expect(needs({ project: two })).toEqual(['Off the path, and PR-02, PR-05 wait for it: PR-06 (not ready: after PR-07, not merged)']);
+    expect(needs({ project: two }, typedLine(8, LATER, 'go 06'))).toEqual([]);
+    // Closed, that word would start nothing.
+    expect(needs({ project: one, issues: { ...issues, 'CUL-9006': issue(6, { state: 'Done' }) } })).toEqual(["Off the path, and PR-05 waits for it: PR-06 + 08 (CUL-9006 is Done with nothing merged, which is dispatch's to put right)"]);
+    expect(needs({ project: two, launches: [started('06', 's6')], sessions: { s6: 'working' } })).toEqual([]);
+  });
+
   it('is named with what it waits for, or why nothing starts for it, whatever its state', () => {
     const f = facts({ prs: [merged('01'), pull('07')], launches: ['01', '02', '07'].map((r) => started(r, `s${r}`)), sessions: { s01: 'completed', s02: 'working', s07: 'completed' }, needsAction: { s07: null } });
-    const p = plan(f, [...WITH_GO, typedLine(8, LATER, 'go 01, 02, CUL-9005, 06, 07, CUL-9088')]); // PR-05 by its issue
+    const p = plan(f, [...WITH_GO, typedLine(8, LATER, 'go 01, 02, CUL-9005, 06, 07')]); // PR-05 by its issue
     expect(p.lines.filter((l) => l.includes('(picked)'))).toEqual([
       'Start now, no word needed: PR-06 (picked), PR-03, PR-04',
       ' PR-01 (picked) has merged as #901, so nothing starts for it',
-      ' PR-02 (picked) waits: running since 2026-12-24T16:06:00Z',
+      ' PR-02 (picked) is at work already (running since 2026-12-24T16:06:00Z), so the pick starts nothing more',
       expect.stringMatching(/^ PR-05 \(picked\) waits: after PR-02, not merged; /),
-      ' PR-07 (picked) waits: an open PR: #907',
-      ' CUL-9088 (picked) has no row here: `plan --row`, then step 7b, once a slot is free',
+      ' PR-07 (picked) is at work already (an open PR: #907), so the pick starts nothing more',
     ]);
-    // What merged leaves the queue. The rest wait in it.
-    expect(closing(p.text)).toContain(`Queued: PR-02 (${LATER}), PR-05 (${LATER}), PR-06 (${LATER}), PR-07 (${LATER}), CUL-9088 (${LATER})`);
+    // What merged leaves the queue, and so does what is at work: carried on, it would start again
+    // once that ends. The rest wait in it.
+    expect(closing(p.text)).toContain(`Queued: ${queued('05', LATER)}, ${queued('06', LATER)}`);
+  });
+
+  // It was started whatever its state said: closed, claimed by another chat, or in the night.
+  it('that is an issue with no row says what stands in its way, as a row does', () => {
+    const bare = (n: number, over: object = {}) => [`CUL-908${n}`, { id: `CUL-908${n}`, state: 'Todo', labels: [], blockedBy: [], ...over }];
+    const f = facts({
+      issues: { ...issues, ...Object.fromEntries([bare(1), bare(2, { state: 'Canceled' }), bare(3), bare(4, { labels: ['Live harm'] })]) },
+      claims: [{ issue: 'CUL-9083', branch: 'claude/another-chat', at: LATER, released: false }, { issue: 'CUL-9081', branch: 'claude/one-that-let-go', at: LATER, released: true }],
+    });
+    const pick = typedLine(8, LATER, 'go CUL-9081, CUL-9082, CUL-9083, CUL-9084, CUL-9085');
+    const said = (p: { lines: string[] }) => p.lines.filter((l) => l.startsWith(' CUL-')).map((l) => l.replace(' (picked)', ''));
+    const START = 'has no row here: `plan --row`, then step 7b, once a slot is free';
+    const settled = [' CUL-9082 is Canceled, so nothing starts for it', ` CUL-9083 is claimed on claude/another-chat since ${LATER}: read that session before anything starts`];
+    const UNREAD = ' CUL-9085 has no row here, and its state was not read: add it to `issues`';
+    expect(said(plan(f, [...WITH_GO, pick]))).toEqual([` CUL-9081 ${START}`, ...settled, ` CUL-9084 ${START}`, UNREAD]);
+    // What stops the go holds one as it holds a row, a word from two hours back or a main that broke
+    // since, and never a live harm.
+    const HELD = ' CUL-9081 has no row here, and waits for the lines above';
+    const frozen = { ...f, launches: [started('07', 's7')], sessions: { s7: 'blocked' }, needsAction: { s7: 'Approve or deny Bash' } };
+    expect(said(plan(frozen, [...WITH_GO, pick]))[0]).toBe(` CUL-9081 ${START}`);
+    expect(said(plan(frozen, [...WITH_GO, typedLine(8, OFFERED, 'go CUL-9081, CUL-9084')]))).toEqual([HELD, ` CUL-9084 ${START}`]);
+    expect(said(plan({ ...f, mainRuns: [mainRun('failure', NOON, 'abcdef1234')] }, [...WITH_GO, pick]))).toEqual([HELD, ...settled, ` CUL-9084 ${START}`, UNREAD]);
+    const night = '2026-12-25T07:00:00Z'; // 1 AM
+    expect(said(plan({ ...f, now: night, mainRuns: [mainRun('success', LATER)] }, [...WITH_GO, pick]))[0]).toBe(' CUL-9081 has no row here, and waits for the morning');
   });
 });
 
@@ -541,7 +634,7 @@ describe('what nobody read, short of holding every start', () => {
     const p = plan(facts({ prs: [merged('01')], issues: { ...issues, 'CUL-9002': issue(2, { labels: undefined }), 'CUL-9007': issue(7, { blockedBy: undefined }) } }), [...WITH_GO, typedLine(8, LATER, 'go 02')]).text;
     const why = (n: number) => ` PR-0${n} — CUL-900${n}'s labels and what blocks it were not read (its \`labels\` and \`blockedBy\`, an empty list for none)`;
     expect(p).toContain('\nStart now, no word needed: PR-03, PR-04\n');
-    expect(p).toContain(`\nCovered, and yours to put right before they start (then run plan again):\n${why(2)}\n${why(7)}\n`);
+    expect(p).toContain(`\nYours to put right, with no word from the PM (then run plan again):\n${why(2)}\n${why(7)}\n`);
     expect(p).not.toContain('(picked) waits'); // said once
   });
 
@@ -558,7 +651,57 @@ describe('what nobody read, short of holding every start', () => {
       'Permission prompts (Needs you): not read; add needsAction from get_session for every launched child',
       'Memory against GitHub: not compared (no `branches` in the facts)',
     ])).toEqual([]);
+    expect(looks(p.text)).toEqual(arm('2026-12-24T19:30:00Z', 'Dec 24 13:30', `${NOW_STARTED} (\`triggers\` was not given: only if none is armed)`));
     expect(closing(p.text)).toEqual(lines({ ...AFTER_GO, ...kept }));
+  });
+
+  it('an After that names an issue nobody read holds its row, is dispatch\'s to read, and keeps back no offer', () => {
+    const p = plan(facts({ project: page(['| The second printer | PR-01 |', '| The second printer | CUL-9800 merged |']) }), [HELLO]).text;
+    expect(p).toContain('\nYours to put right, with no word from the PM (then run plan again):\n PR-02 — its After waits for CUL-9800, whose state was not read: add it to `issues`\n');
+    expect(rowsOffered(offerIn(p))).toEqual(['01', '02', '03', '04', '05', '07']);
+  });
+
+  it('a row whose number nobody can read is among the held, by its own words, and no list goes out before it has one', () => {
+    const project = page(['| 07 | CUL-9007 |', '| 8th | CUL-9008 | An older printer | — | B |\n| 07 | CUL-9007 |']);
+    const p = plan(facts({ project }), [HELLO]);
+    expect(p.text).toContain('\nYours to put right, with no word from the PM (then run plan again):\n the page\'s row "8th" (CUL-9008): PR cell unreadable: "8th". Give it a number of its own\n');
+    expect(p.text).toContain('\n "8th" (CUL-9008) — PR cell unreadable: "8th"\n');
+    expect(p.lines.at(-1)).toBe(NOT_YET);
+  });
+});
+
+// A merge here wakes dispatch, and nothing that ends elsewhere does: the project would stand still.
+describe('the next look, one line before the closing ones', () => {
+  const routine = (kind: string, nextRunAt: string, session = SELF) => ({ prompt: `/dispatch wake · ${ALIAS} · ${kind}`, nextRunAt, session });
+  const early = started('01', 'w1', { project: 'Early', issue: 'CUL-8001', branch: 'claude/early-pr01-12241606', at: LATER });
+  const spoke = (session: string, at: string) => ({ session, kind: 'stopped', reason: 'your word on its plan', at });
+  // PR-01 spoke last of this project's own.
+  const AT_WORK: Facts = {
+    others: [other('Early')], launches: [started('01', 's1'), started('07', 's7', { at: '2026-12-24T17:10:00Z' }), early],
+    sessions: inState('working', ['s1', 's7', 'w1']), wakes: [spoke('s1', '2026-12-24T17:20:00Z'), spoke('w1', '2026-12-24T17:50:00Z')],
+  };
+  // The one place there is belongs to another project, and the one session started here has landed.
+  const NO_SLOT: Facts = {
+    cap: 1, others: [other('Early', ['`scripts/dispatch/fixtureA.ts`', '`scripts/dispatch/scale.ts`'])], prs: [merged('07')],
+    launches: [started('07', 's7', { at: '2026-12-24T17:10:00Z' }), early], sessions: { s7: 'completed', w1: 'working' },
+  };
+  const RED_MAIN: Facts = { mainRuns: [mainRun('failure', LATER, 'abcdef1234')] };
+  const LANDED = ['01', '02', '03', '04', '05'].map((r) => merged(r));
+  const alone = (n: number, state: string) => ({ [`CUL-908${n}`]: { id: `CUL-908${n}`, state, labels: [], blockedBy: [] } });
+
+  it.each<[string, Facts, string[], string[]]>([
+    ['a session at work is given 90 minutes from its last word', AT_WORK, [], arm('2026-12-24T18:50:00Z', 'Dec 24 12:50', 'no session here has reported since')],
+    ['one this session has booked near enough does for it', { ...AT_WORK, triggers: [routine('check-in', '2026-12-24T18:30:00Z', OLD), routine('check-in', '2026-12-24T19:20:00Z')] }, [], ['Next look: Dec 24 13:20 CT, booked already (no session here has reported since)']],
+    ['rows that wait for what another project holds are looked at tomorrow, at this one\'s own minute', NO_SLOT, [], arm('2026-12-25T13:31:00Z', 'Dec 25 07:31', WAITS)],
+    ['and by the morning update, where one is due', { ...NO_SLOT, triggers: [routine('progress', '2026-12-25T13:45:00Z')] }, [], [`Next look: Dec 25 07:45 CT, booked already (${WAITS})`]],
+    ['that update starts nothing, so rows held for the night get a look of their own', { now: '2026-12-25T05:00:00Z', triggers: [routine('progress', '2026-12-25T13:45:00Z')] }, [], arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', 'rows wait for the morning')],
+    ['with main broken, once it may be green again, for the row named since the pause', RED_MAIN, [typedLine(8, '2026-12-24T17:20:00Z', 'pause'), typedLine(9, '2026-12-24T17:25:00Z', 'go 07')], arm('2026-12-24T19:00:00Z', 'Dec 24 13:00', 'main may be green again')],
+    ['not where a frozen session stops it too: main alone starts nothing', { ...RED_MAIN, launches: [started('07', 's7')], sessions: { s7: 'blocked' }, needsAction: { s7: 'Approve or deny Bash' } }, [], arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS)],
+    ['nor in a project the PM paused, a row picked before that included', RED_MAIN, [typedLine(8, '2026-12-24T17:20:00Z', 'go 07'), typedLine(9, LATER, 'pause')], []],
+    ['a picked issue with no row waits as a row does', { prs: [...LANDED, merged('07')], issues: { ...issues, ...alone(1, 'Todo') } }, [typedLine(8, LATER, 'go CUL-9081')], arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS)],
+    ['with nothing left but what the PM took out and what is closed there is none', { prs: LANDED, issues: { ...issues, ...alone(2, 'Done'), ...alone(3, 'Duplicate') } }, [typedLine(8, LATER, 'skip 07'), typedLine(9, LATER, 'go CUL-9082, CUL-9083')], []],
+  ])('%s', (_, over, record, line) => {
+    expect(looks(plan(facts(over), [...WITH_GO, ...record]).text)).toEqual(line);
   });
 });
 
@@ -616,8 +759,8 @@ describe('a project with no go', () => {
   it('three things that wait for the PM are named with what they hold, and any more are counted', () => {
     const after: Record<string, string> = { '02': 'The second printer | PR-01', '03': 'Vomit escalation wording | PR-01', '04': 'A migration for the fixture column | PR-01', '05': 'The third printer | PR-02' };
     const waits = (...rows: string[]) => plan(facts({ project: page(...rows.map((r): [string, string] => [after[r], `${after[r]}, question ${Number(r)} ruled`])) }), [HELLO]).lines.find((l) => l.startsWith('Holding rows on you:'));
-    expect(waits('02', '03', '04')).toMatch(/^Holding rows on you: (?:question \d ruled \(frees 0, holds \d\)(?:; |$)){3}$/);
-    expect(waits('02', '03', '04', '05')).toMatch(/^Holding rows on you: (?:question \d ruled \(frees 0, holds \d\)(?:; )?){3} and 1 more$/);
+    expect(waits('02', '03', '04')).toMatch(/^Holding rows on you: (?:your answer to question \d \(frees 0, holds \d\)(?:; |$)){3}$/);
+    expect(waits('02', '03', '04', '05')).toMatch(/^Holding rows on you: (?:your answer to question \d \(frees 0, holds \d\)(?:; )?){3} and 1 more$/);
   });
 
   it('on a busy project everything that holds a row, and everything else the run found, is there to read', () => {
@@ -634,15 +777,15 @@ describe('a project with no go', () => {
       "PM queue: 32 actionable of 30 (0 parked until their track starts): over the cap (a new project's offer says so; it holds no row)",
       'Migrations: next free number 152; 151 held by #910 and #911 (the later renumbers)',
       'Files held twice: lib/sync.ts (#910, #911)',
-      'Holding rows on you: the wording ruled (frees 0, holds 1)',
+      'Holding rows on you: your answer to the wording (frees 0, holds 1)',
       'Release and GA gates: before GA (holds PR-05)',
-      'Ready but over the cap: PR-01, PR-06',
+      'Ready but over the cap, each needing a pick: PR-01, PR-06',
       'Held:',
       ' PR-03 — after PR-01, not merged; a ruling: "the wording ruled"',
       ' PR-07 — writes production: 3 of 3', // the server runs the file it builds, whatever the facts say, so its merge is the PM's too
       ' PR-04 — a permission prompt: "Approve or deny Bash" in "The migration" (s4); open that session and answer it',
       '* **Unblock:** U1 · add the Done when line of PR-05',
-      '* **For you:** the wording ruled (frees 0) → CUL-9900',
+      '* **For you:** your answer to the wording (frees 0) → CUL-9900',
       'Forecast: 5 rows · 3 typed inputs (go project, 1 to settle first, then PR-01 0 · PR-02 0 · PR-03 0 · PR-05 0 · PR-07 1)',
     ])).toEqual([]);
     // It has started, so its offer says nothing of the queue.
@@ -661,10 +804,14 @@ describe('a row taken back stays out until the PM names it', () => {
     expect(taken).toContain('\nLeft out: PR-07 ("go 07" starts one)\n');
     // An update posted with no closing lines brings nothing back, and a dispatcher's id left in
     // the facts from before names nobody: the machine knows which session it is.
-    const f = facts({ dispatcher: SELF, updates: [bare('2026-12-24T17:02:00Z'), { body: handedTo(NEXT, updateOf(taken)), createdAt: '2026-12-24T17:01:00Z' }] });
+    const f = facts({ dispatcher: SELF, sessions: { [SELF]: 'review_ready' }, updates: [bare('2026-12-24T17:02:00Z'), { body: handedTo(NEXT, updateOf(taken)), createdAt: '2026-12-24T17:01:00Z' }] });
     const next = plan(f, [HELLO, ...reads()], { session: NEXT }).text;
     expect(next).toContain(STARTS_01);
     expect(closing(next)).toEqual(lines({ Dispatcher: NEXT, Go: GO, 'Left out': OUT_07, 'Read to': `${NEXT} · none` }));
+    // What was typed in the chat it came from is that chat's to post, if it is still there.
+    const unasked = plan({ ...f, sessions: {} }, [HELLO, ...reads()], { session: NEXT }).text;
+    expect(unasked).toContain(`:\n whether ${SELF}, which handed this over, is still there (get_session, into \`sessions\`; "gone" when there is none or it is archived)\n`);
+    expect(unasked).toContain('\nStart now: none\n');
   });
 
   it('typed before the go\'s two messages were read, as a pause is: the session after has both from the update', () => {
@@ -672,8 +819,8 @@ describe('a row taken back stays out until the PM names it', () => {
     const waiting = plan(f, [HELLO, skip, typedLine(9, LATER, 'pause')], { session: NEXT }).text;
     expect(waiting).toContain('\nOne go: found, not checked yet.');
     expect(closing(waiting)).toEqual(lines({ Dispatcher: NEXT, Go: GO, Paused: LATER, 'Left out': OUT_07, 'Read to': `${NEXT} · ${id(9)} · ${LATER}` }));
-    const after = plan(facts({ updates: [{ body: handedTo(THIRD, updateOf(waiting)), createdAt: '2026-12-24T17:31:00Z' }] }), [HELLO, ...reads()], { session: THIRD }).text;
-    expect(after).toContain(pausedAt(LATER));
+    const after = plan(facts({ sessions: { [NEXT]: 'review_ready' }, updates: [{ body: handedTo(THIRD, updateOf(waiting)), createdAt: '2026-12-24T17:31:00Z' }] }), [HELLO, ...reads()], { session: THIRD }).text;
+    expect(after).toContain(pausedAt(LATER, ''));
     expect(after).toContain('\nReady, and held by the lines above: PR-01\n');
   });
 
@@ -689,10 +836,27 @@ describe('a row taken back stays out until the PM names it', () => {
     expect(closing(p)).toEqual(expect.arrayContaining(['Paused: none', `Left out: PR-07 (${TYPED})`]));
   });
 
+  it('and where it had started it goes on, says so, and starts no second time', () => {
+    const f = facts({
+      launches: ['01', '04', '07'].map((r) => started(r, `s${r}`)), sessions: { s01: 'working', s04: 'completed', s07: 'completed' }, needsAction: { s04: null, s07: null },
+      prs: [pull('04', { files: ['supabase/migrations/150_fixture_col.sql'] }), pull('07')],
+    });
+    const p = plan(f, [...WITH_GO, typedLine(8, LATER, 'skip 01, 04, 07')]).text;
+    expect(p).toContain('\nLeft out after they had started, so they go on unless the PM stops them there, and start no second time: PR-01, PR-04, PR-07\n');
+    expect(p).not.toContain('\nLeft out: ');
+  });
+
   it('from the queue as well', () => {
     const p = plan(facts({ updates: [update('2026-12-24T16:30:00Z', { Queued: 'PR-07 (2026-12-24T16:20:00Z)' })] }), [HELLO, skip]).text;
     expect(p).not.toContain('Start now, no word needed');
     expect(closing(p)).toEqual(lines({ 'Left out': OUT_07, 'Read to': `${SELF} · ${id(8)} · 2026-12-24T17:00:00Z` }));
+  });
+
+  it('and one queued under a title that is other work on the page now starts nothing, and is asked about', () => {
+    const p = plan(facts({ updates: [update('2026-12-24T16:30:00Z', { Queued: 'PR-07 (2026-12-24T16:20:00Z · The old plotter)' })] }), [HELLO]).text;
+    expect(p).not.toContain('Start now, no word needed');
+    expect(p).toContain('\n Note: an update queued PR-07 as "The old plotter", and the page\'s PR-07 is other work now, so it starts nothing. Ask the PM which row they meant\n');
+    expect(closing(p)).toContain('Queued: none');
   });
 
   it('a message it cannot place holds everything, an update too, until the dispatcher says what it means', () => {
@@ -713,7 +877,7 @@ describe('a row taken back stays out until the PM names it', () => {
 
 // A session that handed over is still open, is still woken, and still holds the go.
 describe('another session runs the project now', () => {
-  const carried = { Teach: 'PR-03', 'Check-in': '2026-12-24T18:31:00Z', Go: GO, 'Left out': 'PR-01 (2026-12-24T16:40:00Z), PR-07 (2026-12-24T16:40:00Z)', Queued: 'PR-02 (2026-12-24T16:41:00Z)' };
+  const carried = { Teach: 'PR-03', 'Check-in': '2026-12-24T18:31:00Z', Go: GO, 'Left out': 'PR-01 (2026-12-24T16:40:00Z), PR-07 (2026-12-24T16:40:00Z)', Queued: queued('02', '2026-12-24T16:41:00Z') };
   const theirs = update('2026-12-24T17:00:00Z', { Dispatcher: NEXT, ...carried });
   const updates = [theirs, update('2026-12-24T16:30:00Z', AFTER_GO)];
   const moved = (at = '2026-12-24T17:00:00Z') => `Moved: ${NEXT} runs this project now (its update of ${at}). Start nothing here and write no Board. Pass on what woke you. A go or a pause typed here counts: post the update printed below when one is due. "take over" typed here brings the project back.`;
@@ -755,7 +919,7 @@ describe('another session runs the project now', () => {
   it('it stays there while that session is only idle, past an update with no closing lines, and from a new chat beside it', () => {
     const p = plan(facts({ updates: [bare('2026-12-24T17:10:00Z'), theirs], sessions: { [NEXT]: 'completed' } }), [HELLO, ...reads()], { session: THIRD });
     expect(p.lines[1]).toBe(moved());
-    expect(p.text).not.toMatch(/Start now/);
+    expect(p.text).not.toMatch(/Start now|Arm one check-in|Next look/); // the look is the other session's to book
     expect(closing(p.text)).toEqual(expect.arrayContaining([`Dispatcher: ${NEXT}`, 'Teach: PR-03', 'Check-in: 2026-12-24T18:31:00Z', `Left out: ${carried['Left out']}`]));
   });
 
@@ -797,6 +961,37 @@ describe('what GitHub and the updates say, over the list the dispatcher wrote', 
     expect(p).not.toContain('Two sessions on one row');
   });
 
+  // A day on, a claim holds nothing by itself: what holds PR-01 is that it was started.
+  it('a claim that names its session is a launch, and one whose pull request is open asks for none', () => {
+    const claim = (row: string, session?: string) => ({ issue: `CUL-90${row}`, branch: headRef(row), session, at: '2026-12-24T16:06:00Z', released: false });
+    const p = plan(facts({ now: '2026-12-25T18:00:00Z', mainRuns: [mainRun('success', '2026-12-25T17:00:00Z')], claims: [claim('01', 's1'), claim('07')], prs: [pull('07')], sessions: { s1: 'completed' }, needsAction: { s1: null } }), WITH_GO).text;
+    expect(p).toContain('\nStart now: none\n');
+    expect(p).toContain('\n PR-01 — started before, and s1 ended with no PR and no word\n');
+    expect(p).not.toContain(' Not read');
+  });
+
+  it('a branch with nothing beside it holds its row, since somebody may have started it', () => {
+    const p = plan(facts({ branches: [headRef('01'), headRef('07')] }), WITH_GO).text;
+    const lone = (row: string) => ` PR-${row} — ${headRef(row)} is on the remote with no launch, claim or PR beside it, so somebody may have started it (find its session, and add it to \`launches\`)\n`;
+    expect(p).toContain('\nStart now: none\n');
+    expect(p).toContain(`\nYours to put right, with no word from the PM (then run plan again):\n${lone('01')}${lone('07')}`);
+  });
+
+  it('a pull request its session left to the PM is asked for, a database change by the word that applies it, and one still at work is not', () => {
+    const stopped = (row: string, reason: string) => ({ session: `s${row}`, kind: 'stopped', reason, at: LATER });
+    const f = facts({
+      prs: [merged('01'), pull('02'), pull('04', { files: ['supabase/migrations/150_fixture_col.sql'] }), pull('07')], launches: ['02', '04', '07'].map((r) => started(r, `s${r}`)),
+      sessions: { s02: 'working', s04: 'blocked', s07: 'completed' }, needsAction: { s04: 'Reply with apply 150', s07: null }, titles: { s04: 'The fixture column' },
+      wakes: [stopped('04', 'waiting on PM: apply 150'), stopped('07', 'which of two names')],
+    });
+    const ask = 'PR-04 (#904): type "apply 150" in the dispatcher\'s chat; PR-07 waits for you (#907: which of two names)';
+    const p = plan(f, WITH_GO).text;
+    expect(p).toContain('\n PR-04 — waits for "apply 150", typed here and not in its own session: "Reply with apply 150" in "The fixture column" (s04)\n');
+    expect(board(p, 'Needs you')).toBe(ask);
+    expect(board(p, 'Running')).toBe('PR-02 (#902, in review)');
+    expect(progress(f, WITH_GO)).toContain(`\nOn you: ${ask}\n`);
+  });
+
   it('a line about a row nobody started holds nothing, and a launch whose session was left out still holds its own', () => {
     const p = plan(facts({ updates: [update('2026-12-24T16:07:00Z', AFTER_GO, '* PR-01 · CUL-9001 · waits for a slot', launchLine('07', 'nobody').replace(' · session nobody', ''))] }), WITH_GO).text;
     expect(p).toContain(STARTS_01);
@@ -827,11 +1022,16 @@ describe('what GitHub and the updates say, over the list the dispatcher wrote', 
   it('what the updates remember is held against the branches and merges there are', () => {
     const long = 'claude/fixture-go-a-project-for-the-preflight-pr02-12241700'; // named in full, as before projects had an alias
     const earlier = { number: 880, headRef: 'claude/fixture-go-pr03-12110900', createdAt: '2026-12-11T09:00:00Z', mergedAt: '2026-12-11T10:00:00Z' }; // from before the oldest update read
-    const p = plan(facts({
+    const f = facts({
       branches: [headRef('01'), headRef('07'), long], prs: [merged('01'), merged('03', earlier)], sessions: { session_01: 'completed' },
       updates: [update('2026-12-24T17:10:00Z', { ...AFTER_GO, Queued: 'PR-01 (2026-12-24T16:30:00Z)' }, launchLine('01', 'session_01'))], updatesSince: '2026-12-12T00:00:00Z',
-    }), WITH_GO).text;
-    expect(part(p, 'Memory against GitHub', '\n\nClosing lines')).toBe(`Memory against GitHub: \n - ${headRef('07')} has no launch line: a launch never recorded\n - ${long} has no launch line: a launch never recorded\n - Queued: still names PR-01, merged as #901`);
+    });
+    const p = plan(f, WITH_GO).text;
+    expect(part(p, 'Memory against GitHub', '\n\nArm one check-in')).toBe(`Memory against GitHub: \n - ${headRef('07')} has no launch line: a launch never recorded\n - ${long} has no launch line: a launch never recorded\n - Queued: still names PR-01, merged as #901`);
+    // Read whole, they reach back to the oldest one; with nothing said of how far, two weeks.
+    const OLDER = `\n - ${earlier.headRef} (#880, merged) has no launch line: a launch never recorded\n`;
+    expect(plan({ ...f, updates: [...(f.updates as object[]), bare('2026-12-11T08:00:00Z')], updatesSince: 'all' }, WITH_GO).text).toContain(OLDER);
+    expect(plan({ ...f, updatesSince: undefined }, WITH_GO).text).toContain(OLDER);
   });
 });
 
@@ -864,6 +1064,7 @@ describe('launched rows whose checks are over', () => {
       ' PR-07 #907 — stalled: send_message to s07:',
       '    /dispatch note · PR-07 · #907 at eee: the simulator run its native change waits for ended without a pass at 2026-12-24T17:20:00Z, the other checks that count passed, and this session is idle.',
     ].join('\n'));
+    expect(looks(p)).toEqual(arm('2026-12-24T18:20:00Z', 'Dec 24 12:20', 'a session waits for its checks'));
   });
 
   it('with the notes it sent left out, it says that it cannot know whether one went out', () => {
@@ -963,7 +1164,8 @@ describe('the size of the session never stops a launch', () => {
   });
 
   it('past 400K it starts the row first and hands over last, by the project\'s full name, with every line the next one needs', () => {
-    const triggers = [{ prompt: `/dispatch wake · ${ALIAS} · check-in`, nextRunAt: '2026-12-24T19:00:00Z' }];
+    const wake = { prompt: `/dispatch wake · ${ALIAS} · check-in`, nextRunAt: '2026-12-24T19:00:00Z' };
+    const triggers = [wake, { ...wake, nextRunAt: '2026-12-24T18:45:00Z', session: OLD }]; // the last one is another session's
     const p = plan(facts({ triggers, teach: '3' }), [...WITH_GO, typedLine(8, '2026-12-24T17:00:00Z', 'skip 07'), sized(587_000)]);
     const at = (s: string) => p.text.indexOf(s);
     expect(at(STARTS_01)).toBeGreaterThan(-1);
@@ -971,7 +1173,7 @@ describe('the size of the session never stops a launch', () => {
     expect(p.text).toContain(`prompt \`/dispatch ${PROJECT.name}\`.\n`);
     const [dispatcher, ...rest] = lines({ Teach: 'PR-03', 'Check-in': '2026-12-24T19:00:00Z', Go: GO, 'Left out': 'PR-07 (2026-12-24T17:00:00Z)', 'Read to': `${SELF} · ${id(8)} · 2026-12-24T17:00:00Z` });
     expect(p.text).toContain([dispatcher, 'Successor: <the new session id>', ...rest].map((l) => `       ${l}\n`).join(''));
-    expect(p.lines.at(-1)).toMatch(/^ {2}4\. Stop\./);
+    expect(p.lines.at(-1)).toMatch(/^ {2}4\. Tell the PM .* Then stop\./);
   });
 
   it('just shortened, it still holds the go and starts the next row', () => {
@@ -1004,18 +1206,22 @@ describe('the progress update', () => {
       'On you: nothing',
       /^Estimate: 6 rows to run ≈ 1 round of 6 slots .*\(basis: 3 merged launches repo-wide \(only 0 here\).*; not counted: 1 waiting on you/,
     ])).toEqual([]);
+    expect(looks(mail.body)).toEqual([]); // what dispatch must do is in no mail
   });
 
-  it.each<[string, Facts, string[], string, string]>([
-    ['paused, with one row named since', {}, [...WITH_GO, typedLine(8, LATER, 'pause'), typedLine(9, '2026-12-24T17:45:00Z', 'go 07')], 'ready now: PR-07 · on your "go project" (it is paused): PR-01', ASKS_AGAIN],
-    ['stopped by a broken main', { mainRuns: [mainRun('failure', LATER, 'abcdef1234')] }, WITH_GO, 'on what stopped the go: PR-01, PR-07', 'paused: main is broken: its newest finished CI run says failure at abcdef123'],
-    ['run by another session now', { updates: [update('2026-12-24T17:00:00Z', { ...AFTER_GO, Dispatcher: NEXT })], sessions: { [NEXT]: 'working' } }, WITH_GO, 'on dispatch settling it first: PR-01, PR-07', 'nothing'],
-    ['held for the night', { now: '2026-12-25T05:00:00Z' }, WITH_GO, 'on 7 AM: PR-01, PR-07', 'nothing'],
-    ['with no go yet', {}, [HELLO], 'ready now: PR-01, PR-07', '"go project", to start its rows'],
-  ])('of a project that is %s says what the run and the Board say', (_, over, record, ready, ask) => {
+  it.each<[string, Facts, string[], string, string, string[]]>([
+    ['paused, with one row named since', {}, [...WITH_GO, typedLine(8, LATER, 'pause'), typedLine(9, '2026-12-24T17:45:00Z', 'go 07')], 'ready now: PR-07 · on your "go project" (it is paused): PR-01', ASKS_AGAIN, arm('2026-12-24T18:05:00Z', 'Dec 24 12:05', 'PR-07 can start, and this update starts nothing')],
+    ['stopped by a broken main', { mainRuns: [mainRun('failure', LATER, 'abcdef1234')] }, WITH_GO, 'on what stopped the go: PR-01, PR-07', `paused: ${RED_ENDS}`, arm('2026-12-24T19:00:00Z', 'Dec 24 13:00', 'main may be green again')],
+    ['run by another session now', { updates: [update('2026-12-24T17:00:00Z', { ...AFTER_GO, Dispatcher: NEXT })], sessions: { [NEXT]: 'working' } }, WITH_GO, 'on dispatch settling it first: PR-01, PR-07', 'nothing', []],
+    ['held for the night', { now: '2026-12-25T05:00:00Z' }, WITH_GO, 'on 7 AM: PR-01, PR-07', 'nothing', arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', 'rows wait for the morning')],
+    // Every project's update is posted in this minute, and each one's rows start at one of its own.
+    ['ready at 07:45', { now: '2026-12-25T13:45:00Z', mainRuns: [mainRun('success', '2026-12-25T13:00:00Z')], others: [other('Early')], launches: [started('01', 'w1', { project: 'Early', issue: 'CUL-8001', branch: 'claude/early-pr01-12241606' })], sessions: { w1: 'working' } }, WITH_GO, 'ready now: PR-01, PR-07', 'nothing', arm('2026-12-25T14:01:00Z', 'Dec 25 08:01', 'PR-01, PR-07 can start, and this update starts nothing')],
+    ['with no go yet', {}, [HELLO], 'ready now: PR-01, PR-07', '"go project", to start its rows', []],
+  ])('of a project that is %s says what the run and the Board say', (_, over, record, ready, ask, look) => {
     const p = progress(facts({ index: 'CUL-9900', ...over }), record);
     expect(says(p, 'Next')).toBe(`Next: ${ready} · on your "go 06": PR-06 · on PR-01 merging: PR-02, PR-03, PR-04 · on PR-02 merging: PR-05`);
     expect(says(p, 'On you')).toBe(ask === 'nothing' ? 'On you: nothing' : `On you: ${ask} → CUL-9900`);
+    expect(p.split('\n').slice(6)).toEqual([...(look.length ? ['', ...look] : []), '']); // under its six lines, and none of them
   });
 
   it('of a project with no table counts its issues, and names the ones picked and the ones that wait for the PM', () => {
@@ -1042,7 +1248,9 @@ describe('the commands beside plan, and how each one ends', () => {
     const p = plan(f, WITH_GO, {}, '--for-pr', 'CUL-9001').text;
     expect(p).toContain('\n PR-01 — CUL-9001 waits for your answer\n PR-07 — CUL\u20119007 waits for your answer\n');
     expect(p).not.toMatch(/CUL-900[2-7]/);
-    expect(progress(f, WITH_GO, '--for-pr', 'CUL-9001')).toContain('\nOn you: PR-01: CUL-9001 waits for your answer ("go 01" starts it); PR-07: CUL\u20119007 waits for your answer ("go 07" starts it)');
+    const text = progress(f, WITH_GO, '--for-pr', 'CUL-9001');
+    expect(looks(text)).toEqual([]);
+    expect(text).toContain('\nOn you: PR-01: CUL-9001 waits for your answer ("go 01" starts it); PR-07: CUL\u20119007 waits for your answer ("go 07" starts it)');
   });
 
   it('a Board is checked before it is written: 0 as printed, 1 when its heading, its stamp or a mark on its path is wrong', () => {

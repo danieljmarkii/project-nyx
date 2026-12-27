@@ -17,7 +17,8 @@
 // THE ONE EXCEPTION. Nothing but the simulator run compiles native iPhone code, so a change to
 // it waits for that run's BUILD step, and never for the flow that comes after it. GitHub gives
 // up after 15 minutes when no Mac is free and calls the job cancelled with no step run: that is
-// "no machine", never a failure of the change.
+// "no machine", never a failure of the change. A run that got its Mac and died before the build
+// ended is "cut short": it compiled nothing and says nothing of the change, so it is run again.
 
 export const REPORTED = '(reported, not gating)';
 
@@ -59,7 +60,7 @@ const NEVER_COMPILED = /\.test\.tsx?$|\.md$/;
 export const nativeFiles = (files: readonly string[]): string[] => files.filter((f) => NATIVE.test(f) && !NEVER_COMPILED.test(f));
 
 export type Step = { name: string; status: string; conclusion?: string | null };
-export type NativeBuild = 'compiled' | 'waiting' | 'failed' | 'no machine';
+export type NativeBuild = 'compiled' | 'waiting' | 'failed' | 'cut short' | 'no machine';
 
 /** Did the native code compile? `steps` are the simulator job's own. */
 export function nativeBuild(run: CheckRun | undefined, steps: readonly Step[]): NativeBuild {
@@ -70,9 +71,9 @@ export function nativeBuild(run: CheckRun | undefined, steps: readonly Step[]): 
   // The cached app is keyed on the native code, so reusing it means this exact native code has
   // compiled before. A skipped cold step alone proves nothing: a step before it may have failed.
   if (cold?.conclusion === 'skipped' && warm && /^(in_progress|completed)$/.test(warm.status) && warm.conclusion !== 'skipped') return 'compiled';
-  if (cold?.conclusion && cold.conclusion !== 'skipped') return 'failed';
+  if (cold?.conclusion && !/^(skipped|cancelled)$/.test(cold.conclusion)) return 'failed';
   if (!run || !finished(run)) return 'waiting';
-  return steps.length ? 'failed' : 'no machine';
+  return steps.length ? 'cut short' : 'no machine';
 }
 
 // ---- one reading of a head commit ---------------------------------------------------------
@@ -128,6 +129,11 @@ export function verdict(h: HeadReading, required: readonly string[] = REQUIRED_C
   const build = native.length ? nativeBuild(h.runs.find((r) => r.name === SIM_CHECK), h.sim?.steps ?? []) : 'compiled';
   const changed = `${native.slice(0, 3).join(', ')}${native.length > 3 ? ` and ${native.length - 3} more` : ''}`;
   if (build === 'failed') return out('FAILED', [`the app did not compile, and this change touches native code (${changed})`]);
+  const again = `gh api -X POST repos/{owner}/{repo}/actions/runs/${h.sim?.runId ?? '<run id>'}/rerun-failed-jobs`;
+  if (build === 'cut short') {
+    const step = h.sim?.steps.find((s) => s.conclusion && !PASS.has(s.conclusion))?.name;
+    return out('FAILED', [`the simulator run ended${step ? ` at its step "${step}"` : ''} before the app was built, so nothing has compiled this change's native code (${changed}). Run it again: ${again}. Ended there twice, that step is the one to fix`]);
+  }
 
   const waiting = [
     ...required.filter((n) => !holding.some((r) => r.name === n)).map((n) => `${n} has not reported`),
@@ -138,7 +144,7 @@ export function verdict(h: HeadReading, required: readonly string[] = REQUIRED_C
     const tries = h.sim?.attempt ?? 1;
     const next =
       tries < MACHINE_TRIES
-        ? `ask again (try ${tries} of ${MACHINE_TRIES}): gh api -X POST repos/{owner}/{repo}/actions/runs/${h.sim?.runId ?? '<run id>'}/rerun-failed-jobs`
+        ? `ask again (try ${tries} of ${MACHINE_TRIES}): ${again}`
         : `no Mac was free in ${MACHINE_TRIES} tries: it is the PM's, whose \`merge\` typed after this line lands this head`;
     return out(waiting.length ? 'WAITING' : 'NO MACHINE', [...waiting, `native code changed (${changed}) and nothing has compiled it; ${next}`]);
   }

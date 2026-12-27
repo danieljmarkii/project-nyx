@@ -1,7 +1,7 @@
 // A green, mergeable PR whose child sits idle (CUL-1623), replayed on #1084's facts.
 
 import * as F from './fixtures/stall-1084.ts';
-import { checksOf, findStalls, noteText, STALL_GRACE_MIN, type StallInput } from './stall.ts';
+import { checksOf, findStalls, movesOf, noteText, STALL_GRACE_MIN, type StallInput, type Wake } from './stall.ts';
 
 const base = (over: Partial<StallInput>): StallInput => ({
   now: '2026-10-06T18:53:00Z',
@@ -145,5 +145,51 @@ describe('what is not a stall', () => {
   it('a stop that is a CI wait never holds it', () => {
     const wakes = [{ session: F.SESSION, kind: 'stopped' as const, reason: 'waiting on CI', at: '2026-10-06T17:28:37Z' }];
     expect(findStalls(base({ wakes }))[0].kind).toBe('stalled');
+  });
+});
+
+// #1084's last push is at 17:27:21Z, and its session has said nothing since.
+describe('whose move an open pull request is', () => {
+  const said = (kind: Wake['kind'], reason?: string, at = '2026-10-06T17:45:00Z', session = F.SESSION): Wake => ({ session, kind, reason, at });
+  const going = { row: 'CUL-1621', pr: 1084, going: true };
+  const yours = (reason?: string) => ({ row: 'CUL-1621', pr: 1084, going: false, reason });
+  const EARLY = '2026-10-06T17:00:00Z';
+
+  it.each<[string, Partial<StallInput>, object]>([
+    ['at work', { sessions: { [F.SESSION]: 'working' } }, going],
+    ['idle while its checks run', {}, going],
+    ['stopped for the PM, in its words', { wakes: [said('stopped', 'plan go')] }, yours('plan go')],
+    ['stopped with no word why', { wakes: [said('stopped')] }, yours()],
+    ['stopped, and pushed to since', { wakes: [said('stopped', 'plan go', EARLY)] }, going],
+    ['stopped for its checks', { wakes: [said('stopped', 'waiting on CI')] }, going],
+    ['done, the merge left to the PM', { wakes: [said('done', 'PR left for the PM')] }, yours('PR left for the PM')],
+    ['done, and pushed to since', { wakes: [said('done', 'PR left for the PM', EARLY)] }, yours('PR left for the PM')],
+    // What merged was an earlier one: this one is open.
+    ['after a merge its session told of', { wakes: [said('merged')] }, going],
+    ['by the last thing its session said', { wakes: [said('stopped', 'plan go'), said('stopped', 'waiting on PM merge', '2026-10-06T17:50:00Z')] }, yours('waiting on PM merge')],
+    ['and never by another session\'s', { wakes: [said('stopped', 'plan go'), said('stopped', 'waiting on PM merge', '2026-10-06T17:50:00Z', 'session_01Other')] }, yours('plan go')],
+    ['stopped, and its session closed since', { wakes: [said('stopped', 'plan go')], sessions: { [F.SESSION]: 'gone' } }, yours('plan go')],
+    ['its session closed', { sessions: { [F.SESSION]: 'gone' } }, yours('its session has ended')],
+    ['its session failed', { sessions: { [F.SESSION]: 'failed' } }, yours('its session has ended')],
+    ['its session read by nobody', { sessions: {} }, yours('its session has ended')],
+  ])('%s', (_what, over, move) => {
+    expect(movesOf(base(over))).toEqual([move]);
+  });
+
+  it('the newest launch on its branch is the one that has it, by its row', () => {
+    const again = { ...F.LAUNCH, row: '07', session: 'session_01Again', at: '2026-10-06T18:20:00Z' };
+    expect(movesOf(base({ launches: [F.LAUNCH, again], sessions: { [F.SESSION]: 'gone', session_01Again: 'working' } }))).toEqual([{ row: 'PR-07', pr: 1084, going: true }]);
+  });
+
+  it.each<[string, Partial<StallInput>]>([
+    ['one that has merged', { prs: [{ ...F.pr1084(undefined), state: 'merged' }] }],
+    ['one no launch names', { launches: [] }],
+    ['one whose launch names no session', { launches: [{ ...F.LAUNCH, session: undefined }] }],
+    ["another project's", { alias: 'Engines v3' }],
+  ])('%s is left out, and hides no other', (_what, over) => {
+    expect(movesOf(base(over))).toEqual([]);
+    const other = { ...F.LAUNCH, project: over.alias ?? F.ALIAS, row: '07', session: 'session_01Other', branch: 'claude/other-pr07' };
+    const prs = [...(over.prs ?? base({}).prs), { ...F.pr1084(undefined), number: 1900, headRef: other.branch }];
+    expect(movesOf(base({ ...over, launches: [...(over.launches ?? [F.LAUNCH]), other], prs, sessions: { session_01Other: 'working' } }))).toEqual([{ row: 'PR-07', pr: 1900, going: true }]);
   });
 });

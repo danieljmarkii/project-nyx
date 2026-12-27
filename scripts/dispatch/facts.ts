@@ -30,14 +30,14 @@ export type Facts = Omit<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'out
   updates?: RawPost[];
   updatesSince?: string;
   branches?: string[];
-  triggers?: Trigger[];
+  triggers?: Trigger[] | { data: unknown[]; has_more?: boolean };
   unblock?: string[];
   index?: string;
   dispatcher?: string;
   teach?: string;
   picked?: Record<string, string>;
   heard?: Heard;
-  checkRuns?: Record<string, CheckRun[]>;
+  checkRuns?: Record<string, CheckRun[] | { check_runs: CheckRun[] }>;
   headShas?: Record<string, string>;
   notes?: Note[];
   needsAction?: Record<string, string | null>;
@@ -46,7 +46,7 @@ export type Facts = Omit<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'out
   run?: RunFacts;
 };
 export type Pick = { name: string; at: string };
-export type Checked = Omit<Facts, 'updates' | 'mainRuns' | 'picked'> & { posts: Post[]; mainRuns?: MainRun[]; picked?: Pick[] };
+export type Checked = Omit<Facts, 'updates' | 'mainRuns' | 'picked' | 'triggers' | 'checkRuns'> & { posts: Post[]; mainRuns?: MainRun[]; picked?: Pick[]; triggers?: Trigger[]; checkRuns?: Record<string, CheckRun[]> };
 
 const ms = (iso?: string) => new Date(iso ?? NaN).getTime();
 export const FACTS_KEEP_MIN = 30;
@@ -67,7 +67,13 @@ const issueOf = (x: unknown) => (typeof x === 'string' && /^cul-\d+$/i.test(x.tr
 const sessionOf = <T>(x: T) => (typeof x === 'string' ? x.trim().replace(/^cse_/, 'session_') : x);
 const bySession = <T>(x: Record<string, T>) => Object.fromEntries(Object.entries(x).map(([s, v]) => [sessionOf(s), v]));
 // GitHub's own names for what a dispatcher may copy as they stand.
-type AsGitHub = { merged?: boolean; merged_at?: string | null; created_at?: string; updated_at?: string };
+type AsGitHub = { merged?: boolean; merged_at?: string | null; closed_at?: string | null; created_at?: string; updated_at?: string };
+// A list, or the whole answer that holds it under `key`.
+const listIn = (x: unknown, key: string): Record<string, unknown>[] | undefined => {
+  const xs = isObject(x) ? x[key] : x;
+  return Array.isArray(xs) && xs.every(isObject) ? xs : undefined;
+};
+const textIn = (...xs: unknown[]) => xs.find((x): x is string => typeof x === 'string');
 
 // `1`, `PR-07`, `PR-07 + 08`: a row as the page writes it. `adhoc` stands for its issue.
 export const rowOf = (s: unknown): string | undefined => {
@@ -100,8 +106,8 @@ export function checkFacts(given: Facts, clock: string): { facts: Checked; unrea
   else if (off > FACTS_KEEP_MIN) unread.push(`anything after ${now}, ${Math.round(off)} minutes ago by this machine's clock: ${again}`);
   else if (off < -AHEAD_MIN) unread.push(`the facts' time, ${now}, is ahead of this machine's (${clock}): ${again}`);
 
-  const prs = list<PrFact & AsGitHub>('prs', 'every open pull request, and the merged ones').flatMap((pr): PrFact[] => {
-    const p = { ...pr, createdAt: pr.createdAt ?? pr.created_at, updatedAt: pr.updatedAt ?? pr.updated_at, mergedAt: pr.mergedAt ?? pr.merged_at ?? undefined };
+  const prs = list<PrFact & AsGitHub>('prs', 'every open pull request, and the closed ones, merged or not').flatMap((pr): PrFact[] => {
+    const p = { ...pr, createdAt: pr.createdAt ?? pr.created_at, updatedAt: pr.updatedAt ?? pr.updated_at, mergedAt: pr.mergedAt ?? pr.merged_at ?? undefined, closedAt: pr.closedAt ?? pr.closed_at ?? undefined };
     const at = nameKey(p.state);
     const state = at === 'merged' || (at === 'closed' && (p.mergedAt || yes(p.merged))) ? 'merged' : at === 'open' || at === 'closed' ? at : undefined;
     if (!state || !Number.isInteger(p.number) || typeof p.title !== 'string' || typeof p.headRef !== 'string') {
@@ -109,8 +115,8 @@ export function checkFacts(given: Facts, clock: string): { facts: Checked; unrea
       return [];
     }
     const files = Array.isArray(p.files) ? (p.files as unknown[]).map((f) => (isObject(f) ? f.filename : f)) : undefined;
-    const when = (k: 'updatedAt' | 'mergedAt' | 'lastCommitAt') => (p[k] ? { [k]: time(p[k], `#${p.number}'s ${k}`) } : {});
-    return [{ ...p, state, draft: yes(p.draft), createdAt: time(p.createdAt, `when #${p.number} was opened`), updatedAt: undefined, mergedAt: undefined, lastCommitAt: undefined, ...when('updatedAt'), ...when('mergedAt'), ...when('lastCommitAt'), files: strings(files) ? files : undefined }];
+    const when = (k: 'updatedAt' | 'mergedAt' | 'closedAt' | 'lastCommitAt') => (p[k] ? { [k]: time(p[k], `#${p.number}'s ${k}`) } : {});
+    return [{ ...p, state, draft: yes(p.draft), createdAt: time(p.createdAt, `when #${p.number} was opened`), updatedAt: undefined, mergedAt: undefined, closedAt: undefined, lastCommitAt: undefined, ...when('updatedAt'), ...when('mergedAt'), ...when('closedAt'), ...when('lastCommitAt'), files: strings(files) ? files : undefined }];
   });
 
   // An issue read in part is held by its own row (plan.ts), so what is wrong is taken away here.
@@ -156,6 +162,9 @@ export function checkFacts(given: Facts, clock: string): { facts: Checked; unrea
     return [];
   }).sort((a, b) => ms(b.at) - ms(a.at));
 
+  // `all`: every run update the project has, so nothing older is left to ask for.
+  const updatesSince = nameKey(given.updatesSince) === 'all' ? 'all' : clockTime(given.updatesSince);
+  if (given.updatesSince !== undefined && !updatesSince) unread.push(`how far back the updates were read (\`updatesSince\` is ${quoted(given.updatesSince)}, neither a time nor "all")`);
   const mainMigrations = list<string>('mainMigrations', "main's migration files", (f) => typeof f === 'string');
   const heard = isObject(given.heard) && strings(Object.values(given.heard)) ? given.heard : undefined;
   if (given.heard !== undefined && !heard) unread.push("what the PM's messages mean: `heard` is an object, a message's id to words this reads");
@@ -175,34 +184,48 @@ export function checkFacts(given: Facts, clock: string): { facts: Checked; unrea
   const cap = given.cap ?? undefined;
   const whole = /^\d+$/.test(String(cap));
   if (cap !== undefined && !whole) unread.push(`how many rows may run at once (\`cap\` is ${quoted(cap)}, no whole number)`);
-  const runs = Array.isArray(given.mainRuns) ? given.mainRuns : given.mainRuns?.workflow_runs;
+  const runs = listIn(given.mainRuns, 'workflow_runs') as MainRun[] | undefined;
+  // `list_triggers` keeps the message one level down, and calls its session and its time by other names.
+  const triggers = listIn(given.triggers, 'data')?.map((t): Trigger => ({
+    prompt: textIn(t.prompt, t.message, isObject(t.derived_state) ? t.derived_state.prompt : undefined), nextRunAt: clockTime(textIn(t.nextRunAt, t.next_run_at)),
+    enabled: typeof t.enabled === 'boolean' ? t.enabled : undefined, session: sessionOf(textIn(t.session, t.persistent_session_id)),
+  }));
+  const checks = isObject(given.checkRuns) ? Object.entries(given.checkRuns).map(([n, x]) => [n, listIn(x, 'check_runs') as CheckRun[] | undefined] as const) : undefined;
+  const checkRuns = checks && Object.fromEntries(checks.filter((x): x is [string, CheckRun[]] => !!x[1]));
   const applied = strings(given.appliedMigrations) ? given.appliedMigrations : undefined;
   if (given.appliedMigrations && !applied) unread.push('which migrations are in production (the `appliedMigrations` fact, a list of names)');
   // A session left out of this one is asked for by itself (go.ts), so it is not on the list below.
   const asked = isObject(given.needsAction) && Object.values(given.needsAction).every((x) => !x || typeof x === 'string') ? given.needsAction : undefined;
   if (given.needsAction && !asked) unread.push("what each session asks for (the `needsAction` fact: a session to get_session's own words, or to nothing)");
-  for (const key of ['branches', 'triggers', 'notes', 'checkRuns'] as const) if (!given[key]) said.push(key);
+  const branches = strings(given.branches) ? given.branches.map((b) => b.replace(/^(?:refs\/heads\/|origin\/)/, '')) : undefined;
+  for (const [key, x] of Object.entries({ branches, triggers, notes: given.notes, checkRuns })) if (!x) said.push(key);
+  for (const [n, x] of checks ?? []) if (!x) said.push(`checkRuns of #${n}`);
+  if (isObject(given.triggers) && given.triggers.has_more === true) said.push('the rest of `triggers` (its answer says there is more)');
+  // One whose time nobody can read is no booking: a look is booked beside it, and nothing waits on it.
+  for (const t of triggers ?? []) if (t.enabled !== false && !t.nextRunAt && /^\/dispatch wake ·/.test(t.prompt ?? '')) said.push(`when the routine "${t.prompt!.slice(0, 60)}" runs`);
 
   return {
     facts: {
-      ...given, now: now ?? clock, prs, issues, sessions, claims, launches, posts, mainMigrations, picked, wakes, heard,
+      ...given, now: now ?? clock, prs, issues, sessions, claims, launches, posts, updatesSince, mainMigrations, picked, wakes, heard,
       needsAction: asked && bySession(asked), titles: isObject(given.titles) ? bySession(given.titles) : undefined,
-      cap: whole ? Number(cap) : undefined, appliedMigrations: applied,
-      mainRuns: Array.isArray(runs) && runs.every(isObject) ? runs : undefined,
+      cap: whole ? Number(cap) : undefined, appliedMigrations: applied, mainRuns: runs, branches, triggers, checkRuns,
     },
     unread: [...new Set(unread)],
     said,
   };
 }
 
+const CLAIM_ALONE_MIN = 30; // longer than a launch takes, from its claim to the reply that names its session
+
 // A session this one made for the project, by the tag on it or the branch in its prompt.
 const onBranch = (branch: string | undefined, slugs: string[]) => !!branch && slugs.some((s) => new RegExp(`^claude/${s}-(?:pr\\d|adhoc)`).test(branch));
 export const createdHere = (c: Created, slugs: string[]) => (c.slug ? slugs.includes(c.slug) : onBranch(c.branch, slugs));
 
-// Every launch there is: the ones the dispatcher listed, the ones the project's updates carry, and
-// the ones this session made that no update holds yet. One that is missed leaves its row free to
-// start a second time. A launch on this project's branches is this project's whatever name it was
-// given, and so is one for an issue of its page under a name nobody knows.
+// Every launch there is: the ones the dispatcher listed, the ones the project's updates carry, the
+// ones this session made that no update holds yet, and the ones dispatch claimed an issue for,
+// which a crash before the update leaves with nothing else to say so. One that is missed leaves its
+// row free to start a second time. A launch on this project's branches is this project's whatever
+// name it was given, and so is one for an issue of its page under a name nobody knows.
 export function everyLaunch(i: {
   given: Launch[];
   posts: Post[]; // the run updates
@@ -210,6 +233,9 @@ export function everyLaunch(i: {
   project: ProjectRef & { slugs: string[] };
   names: Map<string, string>; // the `nameKey` of each project's name and alias → its alias
   issues: string[]; // the page's
+  claims: ClaimFact[];
+  prs: PrFact[];
+  now: string;
 }): { launches: Launch[]; unread: string[] } {
   const { alias, slugs } = i.project;
   const known = new Set(i.names.values());
@@ -226,6 +252,12 @@ export function everyLaunch(i: {
   const here = i.created.filter((x) => createdHere(x, slugs) || (!x.slug && !!x.issue && i.issues.includes(x.issue)));
   for (const c of here) if (c.row || c.issue) add({ row: c.row ?? c.issue!, issue: c.issue ?? '', session: c.session, branch: c.branch, at: c.at });
   for (const p of i.posts) for (const l of parseLaunchLines(p.body)) add({ row: /^\d/.test(l.row) ? l.row : l.issue ?? l.row, issue: l.issue ?? '', session: l.session, branch: l.branch, at: utc(l.at) ?? p.at, how: l.how as Launch['how'] });
+  // Its branch is the launch's, and its session's id stands in the reply under it.
+  for (const c of i.claims.filter((x) => !x.released && onBranch(x.branch, slugs))) {
+    if (c.session) add({ row: /-pr(\d{2}[a-z]?)-/.exec(c.branch)?.[1] ?? c.issue, issue: c.issue, session: c.session, branch: c.branch, at: c.at });
+    else if (ms(i.now) - ms(c.at) > CLAIM_ALONE_MIN * 60_000 && !out.some((l) => l.branch === c.branch) && !i.prs.some((p) => p.headRef === c.branch))
+      unread.push(`which session ${c.issue} was claimed for on ${c.branch}, at ${c.at}: its id is in the reply under the claim (into the claim's \`session\`). With none there, nothing was started: release the claim`);
+  }
   for (const c of here) if (!out.some((x) => x.session === c.session)) unread.push(`which row ${c.session} was started for, here at ${c.at} (add it to \`launches\`)`);
   for (const l of out) if (!nameKey(l.project)) unread.push(`which project ${l.session ?? l.branch ?? `PR-${l.row}`} was started for (its \`project\` in \`launches\`)`);
   const placed = new Set(out.flatMap((l) => [l.session, l.branch]).filter((x): x is string => !!x));

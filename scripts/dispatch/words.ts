@@ -12,11 +12,13 @@
 // THE FORMS, any of them together, in any order, with ordinary politeness around them:
 //   go project [all]            the project's go (`go <its short name>` too)
 //   go project except 07 09     the same, less those
-//   go                          the same, only as the whole message, right under the list
+//   go · go all 14 · launch both
+//                               the same, only as the whole message, right under the list
 //   go 07 13 · go CUL-NNN       start these             skip 07 · hold 07 · park CUL-NNN
 //   pause                       start nothing new       take over
 //   merge 1819 [when green], apply 150, fix U1, add CUL-NNN and the brief's other orders, and
 //   `Q-3 a` for a question the list printed: known, and nothing to do with what starts
+//   wake                        look again, which changes nothing
 //   nothing                     `heard` only: it says nothing about what starts
 //
 // A question mark, a quoted line, a link, a bracket, a condition, a word outside the forms, or
@@ -162,7 +164,8 @@ export function read(text: string, ctx: Context): Read {
         i = to;
         continue;
       }
-      if (w !== 'go') return { why: `"${w} ${shown(i + 1) ?? ''}" is not a form it reads` };
+      // `launch all 4` is `go all 4`; `launch` alone names nothing.
+      if (w !== 'go' && !/^(?:all|both)$/.test(word(i + 1) ?? '')) return { why: `"${w} ${shown(i + 1) ?? ''}" is not a form it reads` };
       i++;
       const both = word(i) === 'both' && ctx.rows === 2 ? 1 : 0;
       const all = both || follows(i, phrases('ahead / for it / all of them / all'));
@@ -216,6 +219,7 @@ export function read(text: string, ctx: Context): Read {
   // The brief's own orders, and an answer to a question the list printed.
   function order(at: number): number {
     const w = word(at)!;
+    if (w === 'wake') return at + 1;
     const some = (one: (x?: string) => string | undefined) => {
       const { ids, to } = list(at + 1, one);
       return ids.length ? to : 0;

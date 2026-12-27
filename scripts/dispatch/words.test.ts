@@ -31,7 +31,7 @@ const WAYS = {
   // The brief's own orders, and an answer to a question the list printed.
   nothing: [
     'merge', 'merge 1819', 'merge #1819 and #1820', 'merge PR 1826', 'merge 1819 when green', "merge 1819 once it's green", 'merge whatever can be merged', 'merge anything else that is ready', 'merge both PRs', 'merge all three',
-    'fix U1 U2', 'drop U2', 'dismiss U1 and U3', 'reopen 1 2', 'close CUL-88', 'unlink CUL-88', 'add CUL-88', 'add CUL-88 as 07', 'apply 150', 'apply 150b',
+    'fix U1 U2', 'drop U2', 'dismiss U1 and U3', 'reopen 1 2', 'close CUL-88', 'unlink CUL-88', 'add CUL-88', 'add CUL-88 as 07', 'apply 150', 'apply 150b', 'wake', 'Wake!',
     'Q-3 a', 'Q-3: b', 'q3 c', 'CUL-3323 a', '3323: b', 'ruling 4 a', 'Ruling 4: c',
   ],
 };
@@ -54,6 +54,17 @@ describe('the forms', () => {
     }
   });
 
+  // "Launch all 4" is how the PM answers a list (CUL-3367). Alone, the word names nothing.
+  it('"launch" and "start" read like "go" before "all" or "both", and in no other place', () => {
+    for (const verb of ['launch', 'start', 'Launch', 'Start']) {
+      for (const all of ['all', 'all 4', 'all four', 'all of them']) expect([verb, all, reads(`${verb} ${all}`)]).toEqual([verb, all, 'a plain go']);
+      expect(reads(`${verb} both`, { ...LIST, rows: 2 })).toBe('a plain go');
+      expect(reads(`${verb} both`)).toBe(NOT_READ);
+      expect(read(`${verb} all 14`, LIST)).toEqual({ why: 'that list holds 4, not 14' });
+      expect([reads(verb), reads(`${verb} it`), reads(`${verb} ahead`), reads(`${verb} project`), reads(`${verb} all the easy ones`)]).toEqual(Array(5).fill(NOT_READ));
+    }
+  });
+
   // On a list of four, `go 4` once started all four.
   it('a number after "go" is a row, never a count', () => {
     expect(reads('go 4')).toBe('go 04');
@@ -69,6 +80,7 @@ describe('the forms', () => {
     ['go rows 7, 13 and PR 14', 'go 07 13 14'],
     ['go cul-3307', 'go CUL-3307'],
     ['go 7, 7 and 07', 'go 07'],
+    ['go 7, CUL-3323 a', 'go 07'], // the second is a question of the list, with its answer
     ['skip 7. Go project except 7', 'go project except 07'],
   ])('%j reads as %s', (text, means) => {
     expect(reads(text)).toBe(means);

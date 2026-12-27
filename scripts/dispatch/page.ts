@@ -44,6 +44,7 @@ export type PageRow = {
   cell: string; // the PR cell, plain
   rawLine: string;
   wave: string;
+  under?: string; // the heading its table stands under, or a bold line straight above it
   auto: boolean;
   bundle: boolean;
   shippedTitle?: string; // `✓ <pull-request>title</pull-request>`
@@ -82,6 +83,9 @@ export type Page = {
   doneMeansUnread?: string; // the part of that line no row could be read from
   // The `Ship bar:` line (§ The sort 1b and rule 6): when hardening ends. Absent → Unblock kind g.
   shipBar?: string;
+  // The `Forecast: 8 rows` line: how many rows the PM said yes to (D3, CUL-1858).
+  forecast?: number;
+  forecastUnread?: string; // a line that opens with the word and gives no number of rows
   plain: string; // the page minus its Board, tags stripped: what "covered" reads
 };
 
@@ -400,11 +404,19 @@ export function parsePage(raw: string): Page {
   const rows: PageRow[] = [];
   let inTable = false;
   let wave = '';
+  let under = ''; // the heading the table stands under, or a bold line straight above it
+  let heading = '';
+  let bold = '';
   for (const rawLine of withoutBoard(rawLines)) {
+    const line = stripTags(rawLine).trim();
+    const above = bold;
+    heading = /^#{1,6}\s+(.+)$/.exec(line)?.[1].trim() ?? heading;
+    if (line) bold = /^\*\*([^*]+)\*\*:?$/.exec(line)?.[1].trim() ?? '';
     const c = cells(rawLine).map((x) => x);
     const p = c.map((x) => stripTags(x).trim());
     if (p.length >= 5 && p[0] === 'PR' && /^Issue/.test(p[1]) && p[2] === 'What it is' && p[3] === 'After' && p[4] === 'Lane') {
       inTable = true;
+      under = above || heading;
       continue;
     }
     if (!inTable) continue;
@@ -425,6 +437,7 @@ export function parsePage(raw: string): Page {
       cell: p[0],
       rawLine,
       wave,
+      under,
       issues,
       parents,
       what: p[2] ?? '',
@@ -491,8 +504,22 @@ export function parsePage(raw: string): Page {
     alias: /^Alias:\s*(.+)$/m.exec(plain)?.[1]?.trim(),
     ...parseDoneMeans(plain, order),
     shipBar: parseShipBar(plain),
+    ...parseForecast(plain),
     plain,
   };
+}
+
+// The first line that opens with `Forecast` and counts rows, or the last `New forecast` on such a
+// line or one of its own; what it says of the next stop ("At 11 the plan returns") is no forecast.
+// A new one in words nobody can count is asked for, never passed over for the old one.
+const FORECAST = String.raw`forecast\b\W*(?:about\s+)?(\d+)\s+(?:[a-z]+\s+)?rows?\b`;
+export function parseForecast(plain: string): Pick<Page, 'forecast' | 'forecastUnread'> {
+  const lines = plain.split('\n').filter((l) => /^\W*(?:new )?forecast\b/i.test(l));
+  const newer = lines.flatMap((l) => [...l.matchAll(/\bnew forecast\b(?=[*_]*:|\W*(?:about\s+)?\d).*?(?=\bnew forecast\b|$)/gi)].map((m) => m[0])).at(-1);
+  const line = newer ?? lines.find((l) => new RegExp(`^\\W*${FORECAST}`, 'i').test(l)) ?? lines.find((l) => /^\W*Forecast\b\W*[^\s\W]/i.test(l));
+  if (!line) return {};
+  const rows = new RegExp(`^\\W*(?:new )?${FORECAST}`, 'i').exec(line)?.[1];
+  return rows ? { forecast: Number(rows) } : { forecastUnread: line.trim().slice(0, 80) };
 }
 
 // `Ship bar: <text>`. A placeholder (`TBD`, `none`, a dash) states no bar: the gate stays off.

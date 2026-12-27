@@ -3,6 +3,8 @@ import type { Mutant } from '../mutants.ts';
 
 const F = 'words.ts';
 export const WORDS: Mutant[] = [
+  { check: 'the reply the round ends on is read, and starts nothing', file: F, from: "if (w === 'wake') return at + 1;", to: '' },
+  { check: 'and hides nothing typed behind it', file: F, from: "if (w === 'wake') return at + 1;", to: "if (w === 'wake') return ts.length;" },
   { check: 'curly quotes read as straight ones', file: F, from: 's.replace(/[‘’]/g, "\'").replace(/[“”]/g, \'"\')', to: 's.replace(/[“”]/g, \'"\')' },
   { check: 'bold and code marks are read past', file: F, from: ".replace(/[*`]/g, '')", to: '' },
   { check: 'a slip in "go project" still lets `heard` call it the go', file: F, from: "letters(m[1]) === letters('project')", to: "m[1].toLowerCase() === 'project'" },
@@ -31,7 +33,9 @@ export const WORDS: Mutant[] = [
   { check: '"go project 4" is no count', file: F, from: 'if (all === 1 && countOf(word(i))) {', to: 'if (countOf(word(i))) {' },
   { check: '"go four" is no count', file: F, from: "const both = word(i) === 'both' && ctx.rows === 2 ? 1 : 0;", to: "const both = (word(i) === 'both' && ctx.rows === 2) || countOf(word(i)) === ctx.rows ? 1 : 0;" },
   { check: '"both" is two', file: F, from: "word(i) === 'both' && ctx.rows === 2 ? 1 : 0", to: "word(i) === 'both' ? 1 : 0" },
-  { check: 'launch and start name their rows', file: F, from: '      if (w !== \'go\') return { why: `"${w} ${shown(i + 1) ?? \'\'}" is not a form it reads` };\n', to: '' },
+  { check: 'launch and start name their rows', file: F, from: '      if (w !== \'go\' && !/^(?:all|both)$/.test(word(i + 1) ?? \'\')) return { why: `"${w} ${shown(i + 1) ?? \'\'}" is not a form it reads` };\n', to: '' },
+  { check: 'or say "all"', file: F, from: '/^(?:all|both)$/.test(word(i + 1)', to: '/^both$/.test(word(i + 1)' },
+  { check: 'or "both"', file: F, from: '/^(?:all|both)$/.test(word(i + 1)', to: '/^all$/.test(word(i + 1)' },
   { check: '"go merge 1819" is no go', file: F, from: '      if (!ends(i)) return { why: `"go ${shown(i)}" is not a form it reads` };\n', to: '' },
   { check: 'a go by row starts it', file: F, from: '        said.start.push(...ids);\n', to: '' },
   { check: 'take over is read', file: F, from: "if (w === 'take' && word(i + 1) === 'over') {", to: 'if (false) {' },
@@ -62,6 +66,7 @@ export const WORDS: Mutant[] = [
   { check: "a question's name may be two words", file: F, from: ": asks.includes(bareName(w + (word(at + 1) ?? ''))) ? 2 : 0;", to: ': 0;' },
   { check: 'CUL-3323 may be typed 3323', file: F, from: ', ...(/^cul-\\d+$/i.test(a) ? [a.slice(4)] : [])', to: '' },
   { check: 'an answer is one letter', file: F, from: "/^[a-h]$/.test(word(k) ?? '')", to: '/^\\w+$/.test(word(k) ?? \'\')' },
+  { check: 'nor is "no", which is no politeness', file: F, from: "const POLITE = words('please", to: "const POLITE = words('no please" },
   { check: 'thanks alone is not read', file: F, from: '  if (!moves && !orders) return { why: \'it says yes or thanks, and only you know to what\' };\n', to: '' },
   { check: 'a yes beside an order is not read', file: F, from: 'if (!moves && yes) return', to: 'if (false) return' },
   { check: 'a yes in other words is one', file: F, from: 'yes ||= !!agrees || (w !== undefined && YES.has(w));', to: 'yes ||= w !== undefined && YES.has(w);' },

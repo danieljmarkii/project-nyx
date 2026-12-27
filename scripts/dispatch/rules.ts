@@ -18,8 +18,9 @@
 // A label may lead (`Migrations: `) and a reason may follow in brackets or after a colon; one
 // that names any row or issue outside the rule makes it unread, and so does one that restricts
 // (`only`, `unless`, `after the cut`), or gives rows that run one at a time an order.
-// A line that opens **Allowed, and named** and goes on is leave, and the only one. One that also
-// says who waits, when, or who keeps off is unread: that would be dropped with the leave.
+// A line that opens **Allowed, and named** and goes on is leave, and the only one: every clause that
+// names a row or an issue is `<rows> run together` (`beside <rows>`, `at once`) or `PR-05 owns <file>`.
+// One that says anything more of a row is unread: it would be dropped with the leave.
 //
 // AFTER, items between `,` `;` and ` · `: `PR-07`, `07`, `CUL-9 merged`, one thing and a ✓,
 // `ruled (a) 2026-10-04`. A question, an action or a gate in other words holds as what it is.
@@ -92,9 +93,13 @@ const HEADING = /^\s*(#{1,6})\s+(.*)$/;
 const SECTION = /^(?:[^\w|]|_|\d+[.)]\s)*Never (?:\w+ ){0,3}at the same time\b(?:\s*\((?:(?!PR|CUL)[^()])*\))?[\s:*_`]*(.*)$/i;
 const ALLOWED = /^\s*(?:(?:[*+-]|\d+[.)])\s+)?Allowed, and named\b\W*\w/i;
 const BULLET = /^\s*(?:[*+-]|\d+[.)])\s+/;
-// What ends the section besides a heading: a table row, a line across the page, the page's own
-// fields, and a build note after a blank line. Anything else under it is a rule, read or unread.
-const ENDS = /^\s*(?:\||(?:[-*_]\s*){3,}$|(?:Done means|Ship bar|Forecast|Alias|Critical path|Lanes|Reading the table|Written)\b)/i;
+// What ends the section besides a heading: the page's own table and fields, and a build note after
+// a blank line. Anything else under it is a rule, read or unread: also below a line across the page,
+// and in a table of its own, where a line that names two rows is one nobody can read.
+const ENDS = /^\s*(?:\|\s*PR\s*\|\s*Issue|(?:Done means|Ship bar|Forecast|Alias|Critical path|Lanes|Reading the table|Written)\b)/i;
+const ACROSS = /^\s*(?:[-*_]\s*){3,}$/;
+const DATE = /\b\d{4}-\d{2}-\d{2}\b/g;
+const WORK_NAMED = new RegExp(`\\bPR[- ]?\\d{1,2}[a-z]?\\b|\\bCUL-\\d+\\b|(?<![\\w.#])${ROW}(?![\\w.%])`, 'gi');
 
 const ARROW = /\s*(?:→|->)\s*/;
 const COUNTS = ['one', 'two', 'three', 'four', 'five'];
@@ -102,19 +107,45 @@ const AT_MOST = /^no more than (one|two|three|four|five|\d+) of (?:(this project
 // A reason is words about why, a label words about what. One that says who else must keep off, or
 // when the rule counts, is a rule of its own; so is an order, where the rule only keeps apart.
 const RESTRICTS = /^[(:]?\s*(?:after|before|from|till)\s|\b(?:never|not|no (?:other|longer)|only|except|but|unless|until|or|if|once|when|alone|any other|nothing else|wait(?:s|ing)?|allowed|lifted)\b/i;
-const ORDERS = /\b(?:first|last|before|after|then)\b(?!-)/i;
+const ORDERS = /\b(?:first|last|before|after|then|follows?|sequential(?:ly)?|goes (?:second|third)|in (?:this |that )?order(?! to\b))\b(?!-)/i;
 // Inside a line of leave: an order, a wait, a ban. `At once` is no wait, `not a file` no ban.
 const WAITS_TOO = new RegExp(
   [
     ARROW.source,
     ORDERS.source,
     String.raw`(?<!\bat )\bonce\b`,
-    String.raw`\b(?:until|unless|if|when|while|as soon as|only|except|never|no more|no other|alone|one at a time|wait(?:s|ing)?|(?:follows?|needs?) PR-)\b`,
+    String.raw`\b(?:until|unless|if|when|while|as soon as|only|except|never|avoid|no more|no other|alone|one at a time|wait(?:s|ing)?|needs? PR-)\b`,
+    String.raw`\b(?:you|your|PM|later|for now|on hold|held|parked|paused)\b`,
     String.raw`(?:\b(?:can)?not|n['’]t)\b(?! (?:a|the|share|touch|edit)\b)`,
   ].join('|'),
   'i',
 );
 const uncoded = (s: string) => s.replace(/`[^`]*`/g, '');
+// Leave says who runs beside whom, or what one owns, in every stretch of it that names a row or an
+// issue, and nothing more of any of them: "PR-01 and PR-03 run together and PR-07 is for later" gives
+// it to two, and what it says of the third would be dropped with it. A bracket is a reason, and is
+// read the same way.
+const WORK = String.raw`(?:(?:PR-)?${ROW}|CUL-\d+)`;
+const WORKS = `${WORK}(?:(?:\\s*\\+\\s*|\\s+(?:and|or)\\s+)${WORK})*`;
+const NAMES_WORK = new RegExp(`\\bPR[- ]?\\d|\\bCUL-\\d|(?<![\\w./-])${ROW}(?![\\w./-])`, 'i');
+const NAMES_ONLY = one(`(?:(?:and|or)\\s+)?${WORKS}`);
+const ANY = `(?:each other|(?:each|both|all|any|either)(?: of (?:them|these))?|(?:any|every)thing(?: else)?|(?:any|each|every|all) other rows?(?: of(?: (?!(?:and|or)\\b)[\\w'’-]+){1,4})?)`;
+const RUNS = one(
+  `(?:and\\s+)?${WORKS}(?:\\s+(?:may|can))?(?:\\s+(?:all|both|each))?(?:\\s+(?:runs?|starts?|goe?s?|launch|build|(?:be|are) open))?\\s+` +
+    `(?:together|side by side|at once|at the same time|in parallel|(?:beside|alongside)\\s+(?:${WORKS}|${ANY}))`,
+);
+const OWNS = new RegExp(`^(?:and\\s+)?PR-${ROW} (?:owns|edits|touches|adds) (?!.*(?:\\bPR-\\d|\\bCUL-\\d|\\b(?:goes|is|are|stays|needs|comes|runs|starts|lands|ships|merges|belongs|gets)\\b))`, 'i');
+const BRACKET = /\s*\(((?:[^()]|\([^()]*\))*)\)/g;
+function isLeave(text: string): boolean {
+  if (WAITS_TOO.test(uncoded(text))) return false;
+  const says = text.replace(/^\W*Allowed, and named\W*/i, '').replace(/`[^`]*`/g, 'it');
+  const inside = [...says.matchAll(BRACKET)].map((m) => m[1].trim());
+  if (inside.some((x) => NAMES_WORK.test(x) && !one(`${WORKS}(?:, ${WORKS})*`).test(x) && !OWNS.test(x))) return false;
+  return says.replace(BRACKET, '').split(/;|\.(?=\s|$)/).every((clause) => {
+    const parts = clause.split(/,|:(?=\s|$)/).map((x) => x.trim()).filter((x) => NAMES_WORK.test(x) && !OWNS.test(x));
+    return parts.every((x) => NAMES_ONLY.test(x) || RUNS.test(x)) && (!parts.length || parts.some((x) => RUNS.test(x)));
+  });
+}
 
 function linesOf(plain: string, opensNote: (line: string) => boolean): string[] {
   const out: string[] = [];
@@ -132,7 +163,7 @@ function linesOf(plain: string, opensNote: (line: string) => boolean): string[] 
       if (head[1].length <= level) level = 0;
       else if (level && /\d|^\W*Allowed\b/i.test(head[2])) out.push(head[2]);
     } else if (level && (ENDS.test(line) || (afterBlank && opensNote(raw)))) level = 0;
-    else if (level && line.trim()) out.push(line);
+    else if (level && line.trim() && !ACROSS.test(raw) && (!/^\s*\|/.test(line) || (uncoded(line).replace(DATE, '').match(WORK_NAMED) ?? []).length > 1)) out.push(line);
     afterBlank = !line.trim();
   }
   return out;
@@ -141,7 +172,7 @@ function linesOf(plain: string, opensNote: (line: string) => boolean): string[] 
 export function parseOrder(plain: string, rows: Rows, opensNote: (line: string) => boolean = () => false): OrderRule[] {
   return linesOf(plain, opensNote).flatMap((line): OrderRule[] => {
     const text = line.replace(BULLET, '').trim();
-    if (ALLOWED.test(line)) return WAITS_TOO.test(uncoded(text)) ? [{ kind: 'unread', text }] : [{ kind: 'allowed', rows: tokens(text), text }];
+    if (ALLOWED.test(line)) return isLeave(text) ? [{ kind: 'allowed', rows: tokens(text), text }] : [{ kind: 'unread', text }];
     const rules = splitTop(text, /;|\.(?=\s|$)/g).map((x) => readRule(x, rows));
     const unread = rules.filter((r) => r.kind === 'unread').map((r) => r.text);
     return [...rules.filter((r) => r.kind !== 'unread'), ...(unread.length ? [{ kind: 'unread' as const, text: unread.join('. ') }] : [])];
@@ -303,12 +334,20 @@ export function parseDoneMeans(plain: string, order: readonly RowId[] = []): { d
   return { doneMeans: rows, ...(lost ? { doneMeansUnread: lost } : {}) };
 }
 
-// Every gate a note states, joined. `Merge gate: none; the reaction gates PR-06` states none,
-// `none, once the cut tag is pushed` states one, and a gate in other words ("merge gated on the
-// PM's look") is kept as one.
-const NO_GATE = /^[*_`]*(?:none|n\/a|[-—])[*_`]*\s*(?:$|[;,(](?!.*\b(?:once|until|unless|except|but|before|after|when|if|only|or|not)\b))/i;
+// Every gate a note states, joined. `Merge gate: none; the PM's reaction gates PR-06` states none, and
+// so does a `none` whose reason says what kind of change it is, in the words below. Any other reason
+// may say who, or when, however it is put ("none, PM looks first", "none; following the cut"), so it
+// states one, and a gate in other words ("merge gated on the PM's look") is kept as one.
+const NONE = /^[*_`]*(?:none|n\/a|[-—])[*_`]*\s*(?:$|[;(](.*)$)/i;
+const GATES_ANOTHER = new RegExp(`[^;,(]*\\bgates PR-${ROW}(?: to PR-${ROW})?`, 'gi');
+const TURNS_IT = /\b(?:once|until|unless|except|but|before|after|when|if|only|or|not)\b/i;
+const PLAIN = /^(?:(?:a|the|it|and|no|see|round|routine|small|docs|tests|tooling|copy|code|change|migration|merges|itself)\b|[\s,;)])*$/i;
+const isNoGate = (gate: string) => {
+  const m = NONE.exec(gate);
+  return !!m && PLAIN.test((m[1] ?? '').replace(GATES_ANOTHER, (other) => (TURNS_IT.test(other) ? other : '')));
+};
 export function mergeGateOf(note: string): string | undefined {
   const t = unbold(note);
-  const gates = [...t.matchAll(/\b(no )?merge[- ]gat(?:e|es|ed)\b\s*:?\s*(.*?)(?=\.(?:\s|$)|\bmerge[- ]gate:|$)/gi)].filter((m) => !(m[1] && !m[2].trim()) && !NO_GATE.test(m[2].trim()));
+  const gates = [...t.matchAll(/\b(no )?merge[- ]gat(?:e|es|ed)\b\s*:?\s*(.*?)(?=\.(?:\s|$)|\bmerge[- ]gate:|$)/gi)].filter((m) => !(m[1] && !m[2].trim()) && !isNoGate(m[2].trim()));
   return gates.length ? gates.map((m) => m[2].trim() || 'a gate it does not name').join('; ') : undefined;
 }

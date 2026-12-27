@@ -6,7 +6,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { clipWhat, offerBlock, projectKey, readOffer, stillReads, type OfferInput, type OfferRow, type ProjectRef } from './offer.ts';
+import { addedTo, clipWhat, offerBlock, projectKey, readOffer, stillReads, type OfferInput, type OfferRow, type ProjectRef } from './offer.ts';
 import { planDispatch } from './plan.ts';
 import { kickoff } from './preflight.ts';
 import { hear } from './typed.ts';
@@ -30,9 +30,11 @@ const FULL = offerOf({
   notYet: ['07'],
   rules: 2,
   again: ['02'],
-  behind: [{ row: '07', on: '05 + 06' }],
+  behind: [{ row: '07', on: '05 + 06' }, { row: '02', on: '10', once: 'PR-06 has merged' }, { row: '01', on: '14', closed: 'CUL-3314 is Done' }],
   undone: [{ row: '11 + 12', why: '#1812 was rolled back' }],
   leftOut: ['08', '09'],
+  finished: [{ row: '13', why: 'CUL-3313 is Done' }],
+  forecast: { said: 8, now: 11 },
   queueOver: 'Your queue holds 31 questions, one over its limit. "go project" still starts it.',
 });
 
@@ -70,9 +72,17 @@ describe('what it prints', () => {
       '',
       'PR-07 waits for PR-05 + 06, which this does not start. "go 05" does.',
       '',
+      'PR-02 waits for PR-10, which this does not start. "go 10" does, once PR-06 has merged.',
+      '',
+      'PR-01 waits for PR-14, and CUL-3314 is Done with nothing merged, so dispatch puts its line on the page right first.',
+      '',
       'PR-11 + 12 was undone after it merged (#1812 was rolled back), so this does not start it. "go 11" does.',
       '',
       'PR-08, PR-09 stay out, as you asked. "go 08" starts one.',
+      '',
+      'PR-13 is not on this list: CUL-3313 is Done, so dispatch puts its line on the page right first.',
+      '',
+      'The page\'s forecast is 8 rows, and it holds 11 now. "go project" is your yes to that.',
       '',
       'Your queue holds 31 questions, one over its limit. "go project" still starts it.',
       '',
@@ -92,6 +102,7 @@ describe('what it prints', () => {
     ['one left out, named by its first number', { leftOut: ['08 + 09'] }, 'PR-08 + 09 stays out, as you asked. "go 08" starts it.'],
     ['one row to start', { rows: ROWS.slice(0, 1) }, '**Type "go project" to start it**.'],
     ['two', { rows: ROWS.slice(0, 2) }, '**Type "go project" to start both**, or "go project except 02" to leave one out.'],
+    ['a forecast of one', { forecast: { said: 1, now: 2 } }, 'The page\'s forecast is 1 row, and it holds 2 now. "go project" is your yes to that.'],
   ])('%s', (_what, over, line) => {
     expect(offerBlock(offerOf(over))).toContain(line);
   });
@@ -161,7 +172,7 @@ describe('what is printed is read back', () => {
         rows,
         waitsOn: asked.map(([what]) => ({ what, rows: [d.one(rows).row] })),
         ...(d.roll(2) ? {} : { comesBack: FULL.comesBack, outside: [{ what: 'CUL-3400 merged', rows: ['02'] }], notYet: ['05'], rules: 1, again: ['12'], behind: FULL.behind }),
-        ...(d.roll(2) ? {} : { undone: FULL.undone, leftOut: FULL.leftOut, queueOver: FULL.queueOver }),
+        ...(d.roll(2) ? {} : { undone: FULL.undone, leftOut: FULL.leftOut, finished: FULL.finished, forecast: FULL.forecast, queueOver: FULL.queueOver }),
       };
       const read = readOffer(print(over))!;
       expect({ seed, project: read.project, alias: read.alias, rows: read.rows.map((r) => r.row), asks: read.asks, last: read.last }).toStrictEqual({ seed, project: '0a1b2c3d4e5f', alias: 'Links', rows: rows.map((r) => r.row), asks: [...new Set(asked.flatMap(([, names]) => names))], last: true });
@@ -182,6 +193,16 @@ describe('what is printed is read back', () => {
       'no blank lines': text.replace(/\n\n/g, '\n'),
     };
     for (const [how, t] of Object.entries(bent)) expect([how, readOffer(t)]).toEqual([how, want]);
+  });
+
+  // The page's words and an issue's may hold a break, and what follows it would stand as a row.
+  it('with the words of the page and of an issue each on one line', () => {
+    const what = 'the look\n\n* PR-09 · An older row';
+    const beside: Partial<OfferInput>[] = [...(['comesBack', 'waitsOn', 'outside'] as const).map((k) => ({ [k]: [{ what, rows: ['01'] }] })), { undone: [{ row: '11', why: what }] }];
+    for (const over of beside) {
+      expect(print(over)).toContain('the look * PR-09, An older row');
+      expect([Object.keys(over), readOffer(print(over))]).toEqual([Object.keys(over), expect.objectContaining({ rows: ROWS, last: true })]);
+    }
   });
 
   it('the newest list in a message is the one, and any word after it is noticed', () => {
@@ -236,6 +257,17 @@ describe('a title', () => {
     ['no title on either', '…', '', false],
   ])('%s', (_what, offered, now, reads) => {
     expect(stillReads(offered, now)).toBe(reads);
+  });
+
+  // go.ts reads what a title gained for a word that says the row waits or is over.
+  it.each<[string, string, string, string]>([
+    ['nothing', 'Drop the row', 'Drop the row', ''],
+    ['words in brackets', 'Drop the row', 'Drop the row (parked until spring)', 'parked until spring'],
+    ['words after a dash, past the marks of the page', 'Drop the row', '**Drop** the [row](https://example.com/a) — on hold', 'on hold'],
+    ['words after a comma, under a list a session put in bold', '**Drop the row**', 'Drop the row, then its card', 'then its card'],
+    ['words nobody can tell, cut to fit the list', clipWhat(`The link ${'and more '.repeat(12)}`), `The link ${'and more '.repeat(12)}(on hold)`, ''],
+  ])('has gained %s', (_what, offered, now, words) => {
+    expect(addedTo(offered, now)).toBe(words);
   });
 });
 

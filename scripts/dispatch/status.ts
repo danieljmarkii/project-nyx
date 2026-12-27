@@ -79,28 +79,35 @@ export function closingLine(text: string, key: string): string | undefined {
 }
 const isNone = (line: string) => /^(?:none|nothing)\b/i.test(line) || /^[—–-]?$/.test(line);
 
-// `PR-07 (2026-12-26T05:00:00Z), CUL-3247`: a row or an issue, and when the PM typed it. `odd`
-// is an entry with words of its own ("after PR-10 merges"), which no form holds.
-type Item = { name: string; at?: string };
+// A row's title as an entry carries it: its first words, with no mark a line is split at.
+export const titleOf = (what: string) => what.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').slice(0, 6).join(' ');
+
+// `PR-07 (2026-12-26T05:00:00Z), CUL-3247`: a row or an issue, and when the PM typed it, then for
+// a row that is queued its title's first words. `odd` is an entry with words of its own ("after
+// PR-10 merges"), which no form holds.
+type Item = { name: string; at?: string; what?: string };
 function itemsIn(line?: string): { items: Item[]; odd: string[] } {
   const out: { items: Item[]; odd: string[] } = { items: [], odd: [] };
   if (!line || isNone(line)) return out;
   for (const part of line.split(/,(?![^(]*\))/).map((x) => x.trim())) {
     const m = new RegExp(`^(?:(CUL-\\d+)|(?:PR-)?(${ROW}))(?:\\s*\\(([^()]*)\\))?$`).exec(part);
-    const at = utc(m?.[3]);
-    if (!m || (m[3] !== undefined && !at)) out.odd.push(part);
-    else out.items.push({ name: m[1] ?? rowName(m[2]), ...(at ? { at } : {}) });
+    const [when, what] = m?.[3]?.split(' · ') ?? [];
+    const at = utc(when);
+    if (!m || (when !== undefined && !at)) out.odd.push(part);
+    else out.items.push({ name: m[1] ?? rowName(m[2]), ...(at ? { at } : {}), ...(what ? { what } : {}) });
   }
   return out;
 }
 
 // The `Check-in:` time, read from the routines list, never remembered: the earliest
-// future routine whose message is this project's check-in wake.
-export type Trigger = { prompt?: string; message?: string; nextRunAt?: string | null; enabled?: boolean };
-export function checkInFrom(triggers: Trigger[], alias: string, now: string): string | undefined {
+// future routine that wakes this session with this project's check-in, or with its weekday
+// update. One set in a chat that ran the project before wakes that chat, not this one.
+export type Trigger = { prompt?: string; nextRunAt?: string | null; enabled?: boolean; session?: string };
+export function checkInFrom(triggers: Trigger[], alias: string, now: string, self?: string, which: 'check-in' | 'progress' = 'check-in'): string | undefined {
   const t = triggers
     .filter((x) => x.enabled !== false && x.nextRunAt && new Date(x.nextRunAt).getTime() > new Date(now).getTime())
-    .filter((x) => (x.prompt ?? x.message ?? '').startsWith(`/dispatch wake · ${alias} · check-in`))
+    .filter((x) => !self || !x.session || x.session === self)
+    .filter((x) => (x.prompt ?? '').startsWith(`/dispatch wake · ${alias} · ${which}`))
     .map((x) => x.nextRunAt!)
     .sort((a, b) => new Date(a).getTime() - new Date(b).getTime()); // never lexical (C-40)
   return t[0];
@@ -125,7 +132,7 @@ export function parseGoLine(line?: string): Pointer | undefined {
 }
 export const goLine = (p?: Pointer) => `Go: ${p ? `${p.session} · offer ${p.offer} · go ${p.go}${p.at ? ` · ${p.at}` : ''}` : 'none'}`;
 
-export type Entry = { name: string; at: string };
+export type Entry = { name: string; at: string; what?: string };
 export type Carried = {
   go: Pointer[]; // every update's, newest first: one posted before its reads were made may say none
   pauses: string[];
@@ -167,7 +174,7 @@ export function carriedIn(posts: Post[]): Carried {
     }
     return at;
   };
-  out.queued = queued.items.map((x) => ({ name: x.name, at: x.at ? dated(runs[0], x.at) : since(x.name) }));
+  out.queued = queued.items.map((x) => ({ ...x, at: x.at ? dated(runs[0], x.at) : since(x.name) }));
   out.notes = queued.odd.map((o) => `"${o}" on the last \`Queued:\` line is not carried on. Ask for "go <row>", and write what it waits for in that issue's \`waits\``);
   return out;
 }
@@ -178,19 +185,30 @@ export function carriedIn(posts: Post[]): Carried {
 const sessionIn = (line?: string) => /\bsession_\w+/.exec(line ?? '')?.[0];
 const SILENT = 48 * HOUR;
 export type Owner =
-  | { mine: true; from?: string } // `from`: the session it was taken from, whose last words nobody has read
+  // `from`: the session it was taken from, whose last words nobody has read. `unread`: whether the
+  // one that handed it over is still there to pass on what is typed in it.
+  | { mine: true; from?: string; unread?: string }
   | { mine: false; session?: string; at?: string; unread?: string };
 export function whoRuns(i: { posts: Post[]; self?: string; sessions: Record<string, SessionBucket>; takeOver?: string; now: string }): Owner {
-  const named = runPosts(i.posts).flatMap((p) => {
-    const session = sessionIn(closingLine(p.body, 'Successor')) ?? sessionIn(closingLine(p.body, 'Dispatcher'));
-    return session ? [{ session, at: p.at }] : [];
+  const last = runPosts(i.posts).flatMap((p) => {
+    const by = sessionIn(closingLine(p.body, 'Dispatcher'));
+    const session = sessionIn(closingLine(p.body, 'Successor')) ?? by;
+    return session ? [{ named: { session, at: p.at }, by }] : [];
   })[0];
-  if (!named || named.session === i.self) return { mine: true };
+  const named = last?.named;
+  const dead = (s: string) => i.sessions[s] === 'gone' || i.sessions[s] === 'failed';
+  if (!named) return { mine: true };
+  // Handed to this one: a word typed on in the chat it came from is that chat's to post while it
+  // is there, and once it is not, nobody's.
+  if (named.session === i.self) {
+    const by = last.by !== i.self ? last.by : undefined;
+    return { mine: true, ...(!by ? {} : dead(by) ? { from: by } : i.sessions[by] ? {} : { unread: `whether ${by}, which handed this over, is still there (get_session, into \`sessions\`; "gone" when there is none or it is archived)` }) };
+  }
   if (!i.self) return { mine: false, ...named, unread: "this session's own id (get_session with no id, into `dispatcher`)" };
   if (ms(i.takeOver) > ms(named.at)) return { mine: true, from: named.session };
   const bucket = i.sessions[named.session];
   if (!bucket) return { mine: false, ...named, unread: `whether ${named.session} still runs this project (get_session, into \`sessions\`; "gone" when there is none or it is archived)` };
-  if (bucket === 'gone' || bucket === 'failed' || ms(i.now) - ms(named.at) > SILENT) return { mine: true, from: named.session };
+  if (dead(named.session) || ms(i.now) - ms(named.at) > SILENT) return { mine: true, from: named.session };
   return { mine: false, ...named };
 }
 
@@ -207,7 +225,7 @@ export type Closing = {
 };
 
 const nameOf = (n: string) => (n.startsWith('CUL-') ? n : `PR-${n}`);
-const entries = (xs: Entry[]) => xs.map((x) => `${nameOf(x.name)} (${x.at})`).join(', ') || 'none';
+const entries = (xs: Entry[]) => xs.map((x) => `${nameOf(x.name)} (${x.at}${x.what ? ` · ${x.what}` : ''})`).join(', ') || 'none';
 export function closingLines(c: Closing): string[] {
   return [
     `Dispatcher: ${c.dispatcher}`,
@@ -341,7 +359,7 @@ export function handoffLines(tokens: number | undefined, project: string, alias:
     '  2. Post one **/dispatch run** status update ending in these lines, the new id filled in (check-update first):',
     ...closingLines({ ...closing, successor: '<the new session id>' }).map((l) => `       ${l}`),
     `  3. Delete this session's \`/dispatch progress · ${alias}\` trigger; the successor arms its own.`,
-    '  4. Stop. Step 0 forwards every later wake to the successor.',
+    `  4. Tell the PM in one line that ${alias} carries on in the new session, and to leave this chat open until the rows it started have landed: they report here. Then stop. Step 0 forwards every later wake.`,
   ];
 }
 

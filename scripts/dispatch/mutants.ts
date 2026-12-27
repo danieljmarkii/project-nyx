@@ -3,9 +3,10 @@
 // reading the test). Each mutant replaces ONE exact string, runs this directory's jest
 // suite, expects it RED, and restores the file whatever happens.
 //
-//   node --experimental-strip-types scripts/dispatch/mutants.ts [--only <file>[,<file>]] [--shard <i>/<n>]
+//   node --experimental-strip-types scripts/dispatch/mutants.ts [--only <file>[,<file>]] [--check <words>] [--shard <i>/<n>]
 //
-// `--only preflight.ts` runs one file's mutants, for iterating; the full run is the proof.
+// `--only preflight.ts` runs one file's mutants and `--check "the offer"` those whose name holds
+// the words, for iterating; the full run is the proof.
 // `--shard 1/4` runs every fourth: a mutant edits the tree it runs in, so give each shard its
 // own copy of the repo. An entry's `test` is the name of the one that catches it, tried before the
 // rest of its suite: cli.test.ts starts a process for every case, and takes a minute whole.
@@ -59,6 +60,22 @@ export const MUTANTS: Mutant[] = [
   { check: 'a push after a stop ends the stop', file: 'stall.ts', from: 'return !(pr.lastCommitAt && ms(pr.lastCommitAt) > ms(last.at));', to: 'return true;' },
   // CUL-2903: a child on a permission prompt.
   { check: 'another project\'s launch is not this dispatcher\'s', file: 'stall.ts', from: 'l.project === input.alias && ', to: '' },
+  { check: "an open pull request of another project's session is not this one's", file: 'stall.ts', from: 'l.project === i.alias && ', to: '' },
+  { check: 'nor one of a launch with no session', file: 'stall.ts', from: 'l.project === i.alias && l.session && l.branch', to: 'l.project === i.alias && l.branch' },
+  { check: 'one no launch names is left out', file: 'stall.ts', from: '    if (!l) return [];\n    const is', to: '    const is' },
+  { check: "one that has merged is nobody's move", file: 'stall.ts', from: "i.prs.filter((p) => p.state === 'open').flatMap(", to: 'i.prs.flatMap(' },
+  { check: 'the newest launch on a branch has its pull request', file: 'stall.ts', from: 'l.project === i.alias && l.session && l.branch).sort((a, b) => ms(b.at) - ms(a.at));', to: 'l.project === i.alias && l.session && l.branch);' },
+  { check: 'a move is named by its row', file: 'stall.ts', from: 'row: rowLabel(l), pr: pr.number };', to: 'row: l.row, pr: pr.number };' },
+  { check: 'a session is read by its own words', file: 'stall.ts', from: 'i.wakes.filter((w) => w.session === l.session)', to: '[...i.wakes]' },
+  { check: 'and by the last of them', file: 'stall.ts', from: 'i.wakes.filter((w) => w.session === l.session).sort((a, b) => ms(b.at) - ms(a.at))[0];', to: 'i.wakes.filter((w) => w.session === l.session)[0];' },
+  { check: 'a merge says nothing of a pull request still open', file: 'stall.ts', from: "last && last.kind !== 'merged' && heldByWake", to: 'last && heldByWake' },
+  { check: "a stop that is over is not the PM's", file: 'stall.ts', from: ' && heldByWake(l.session!, pr, i.wakes)) return', to: ') return' },
+  { check: 'one that holds is', file: 'stall.ts', from: "if (last && last.kind !== 'merged' && heldByWake(l.session!, pr, i.wakes))", to: 'if (false)' },
+  { check: 'in its own words', file: 'stall.ts', from: '...(last.reason ? { reason: last.reason } : {}) }', to: '}' },
+  { check: 'one whose session closed is theirs', file: 'stall.ts', from: "bucket === 'gone' || bucket === 'failed' ?", to: "bucket === 'failed' ?" },
+  { check: 'or failed', file: 'stall.ts', from: "bucket === 'gone' || bucket === 'failed' ?", to: "bucket === 'gone' ?" },
+  { check: 'or nobody read', file: 'stall.ts', from: "i.sessions[l.session!] ?? 'gone'", to: "i.sessions[l.session!] ?? 'working'" },
+  { check: 'and it says why', file: 'stall.ts', from: ", reason: 'its session has ended' }", to: ' }' },
   // The sort (CUL-1872): the harm read, the dark proof, the doors, the writes.
   { check: 'population: the project window starts 10-03', file: 'sort.ts', from: 'if (c.inProject && ms(c.createdAt) >= ms(V12_START)) return true;', to: 'if (c.inProject) return true;' },
   { check: 'population: team-wide Live harm and Gate: at any date', file: 'sort.ts', from: '  if (hasLabel(c.labels, LIVE_HARM) || hasGate(c.labels)) return true;\n', to: '' },
@@ -258,7 +275,8 @@ function main() {
   const arg = (name: string) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
   const only = arg('--only')?.split(',');
   const [shard, shards] = (arg('--shard') ?? '1/1').split('/').map(Number);
-  const RUN = MUTANTS.filter((m) => !only || only.includes(m.file)).filter((_, i) => i % shards === shard - 1);
+  const words = arg('--check');
+  const RUN = MUTANTS.filter((m) => (!only || only.includes(m.file)) && (!words || m.check.includes(words))).filter((_, i) => i % shards === shard - 1);
   let failed = 0;
   for (const m of RUN) {
     const file = path.join(DIR, m.file);

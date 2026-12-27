@@ -15,7 +15,8 @@
 
 import type { Starts } from './go.ts';
 import { normRow, type RowId } from './page.ts';
-import type { Plan, Verdict } from './plan.ts';
+import { plainText, questionIn, type Plan, type Verdict } from './plan.ts';
+import type { PrMove } from './stall.ts';
 
 export type BoardShape = 'table' | 'digest';
 
@@ -23,8 +24,9 @@ export type BoardShape = 'table' | 'digest';
 // whether the offer for one is printed. `settling`: the run is not finished, since a fact, a
 // message or the go itself is still to be read, so it asks for no go and no pick yet. `starts`:
 // which ready rows this run starts, leaves to the morning or holds. `noGo`: no go can count here,
-// so nobody is told to type one. Absent, the Board asks for picks and says nothing of it.
-export type BoardGo = { live: boolean; paused?: string; stopped?: string; offered?: boolean; settling?: boolean; starts?: Starts; noGo?: boolean };
+// so nobody is told to type one. `moves`: whose move each open pull request is; without it (no wake
+// was read) each is the PM's. Absent, the Board asks for picks and says nothing of it.
+export type BoardGo = { live: boolean; paused?: string; stopped?: string; offered?: boolean; settling?: boolean; starts?: Starts; noGo?: boolean; moves?: PrMove[] };
 
 export type BoardInput = {
   plan: Plan;
@@ -42,9 +44,19 @@ const md = (iso: string) => {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
 };
 
-// The hold in five words or fewer, for a Board cell.
+// The page's own words, the first few of them.
+const clip = (s: string, n: number) => {
+  const words = plainText(s).split(/\s+/);
+  return words.length > n ? `${words.slice(0, n).join(' ')}…` : words.join(' ');
+};
+const QUESTION = /\b(?:CUL-\d+(?: Q-?\d+| ruling \d+)?|[A-Z]{1,4}-?\d+[a-z]?)\b/;
+
+// The hold in a few words, for a Board cell.
 export function shortReason(reason: string): string {
   const rules: [RegExp, (m: RegExpExecArray) => string][] = [
+    [/^after (PR-\S+), which is no row of this page/, (m) => `${m[1]}, which is no row here`],
+    [/^after (CUL-\d+), whose state was not read/, (m) => `${m[1]} (not read)`],
+    [/^(#\d+) is filed under its number/, (m) => `${m[1]}, filed under its number`],
     [/^after PR-(\S+), not merged/, (m) => `PR-${m[1]}`],
     [/^after (PR-[\w]+)[^"]* in "/, (m) => `${m[1]} (in order)`],
     [/^one at a time with ((?:PR|CUL)-\w+)/, (m) => `${m[1]} (one at a time)`],
@@ -53,17 +65,17 @@ export function shortReason(reason: string): string {
     [/^hotspot (\S+) is held by (#\d+)/, (m) => `${m[2]} (${m[1].split('/').filter(Boolean).pop()})`],
     [/^hotspot (\S+) is held by ([^,]+)/, (m) => m[2]],
     [/^(?:hotspot|one at a time) .*(PR-\w+(?: \+ \w+)?), which starts first/, (m) => `${m[1]} (starts first)`],
-    [/^a ruling: "(.*)"/, (m) => `ruling: ${m[1].split(/\s+/).slice(0, 3).join(' ')}`],
-    [/^a PM action: "(.*)"/, (m) => `you: ${m[1].replace(/\*/g, '').split(/\s+/).slice(0, 3).join(' ')}`],
+    [/^a ruling: "(.*)"/, (m) => `your answer to ${QUESTION.exec(questionIn(m[1]))?.[0] ?? clip(questionIn(m[1]), 6)}`],
+    [/^a PM action: "(.*)"/, (m) => `you: ${clip(m[1], 8)}`],
     [/^after (CUL-\d+), not done/, (m) => m[1]],
     [/^after (CUL-\d+), and (#\d+), which closed it, was undone/, (m) => `${m[1]} (${m[2]} was undone)`],
     [/^the page gives PR-.* to more than one row/, () => 'its number, given twice'],
     [/^a release gate/, () => 'the release gate'],
     [/^a GA gate/, () => 'a GA gate'],
-    [/^a partial or conditional After/, () => 'a partial After'],
-    [/^a lane or group/, () => 'a group of work'],
+    [/^(?:a partial or conditional After|a lane or group, not a PR|could not read After item):? "(.*)"/, (m) => `${/\bPM\b/.test(m[1]) ? 'you: ' : ''}"${clip(m[1], 8)}"`],
+    [/^PR cell has ✓ with no evidence/, () => 'its tick, which names no PR'],
     [/^its issue waits: \S+ is blocked by (CUL-\d+)/, (m) => m[1]],
-    [/^its issue says it waits/, () => 'its issue (a comment)'],
+    [/^its issue says it waits: "(.*)"/, (m) => `its issue ("${clip(m[1], 8)}")`],
     [/^waiting on the PM: /, () => 'the PM queue (full)'],
     [/^writes production: /, () => 'production writes (full)'],
     [/^migrations: /, () => 'the migration slot'],
@@ -119,15 +131,50 @@ const typed = (row: RowId) => `"go ${row.split(' + ')[0]}"`;
 // a word about a row it does not start, or a pick. One ask, never the same one twice. A row off
 // the path is offered under Next and asked for by nobody: naming it here would put it in front
 // of the PM on every run of a project they have already said go to.
+// One that a row on the path waits for is asked for: no go starts it, and the project stands still.
 export function asksFor(plan: Plan, go?: BoardGo): string[] {
-  const onPath = (r: RowId) => !plan.page.doneMeans || !!plan.verdicts.find((v) => v.row === r)?.onPath;
+  const of = (r: RowId) => plan.verdicts.find((v) => v.row === r);
+  const onPath = (r: RowId) => !plan.page.doneMeans || !!of(r)?.onPath;
   const own = plan.goHeld.filter((h) => h.by === 'you' && onPath(h.row)).map((h) => `PR-${h.row}: ${cell(h.why)} (${typed(h.row)} starts it)`);
-  const picks = plan.page.doneMeans ? plan.recommended : plan.proposal;
+  const needed = plan.needed
+    .filter((n) => of(n.row)?.ready && !of(n.row)?.closed && !plan.launch.includes(n.row))
+    .map((n) => `PR-${n.row}: ${n.by.map((r) => `PR-${r}`).join(', ')} ${n.by.length === 1 ? 'waits' : 'wait'} for it (${typed(n.row)} starts it)`);
+  const picks = (plan.page.doneMeans ? plan.recommended : plan.proposal).filter((r) => !of(r)?.closed);
   return [
     ...(go?.paused ? [`${go.noGo ? '"go" and its number starts a row' : '"go project" starts it again'} (you paused it ${md(go.paused)})`] : []),
     ...(go?.stopped ? [`paused: ${cell(go.stopped)}`] : []),
-    ...(go?.live ? own : go?.offered ? (go.paused ? [] : ['"go project", to start its rows']) : picks.length && !go?.settling ? [`a pick: ${picks.map((r) => `PR-${r}`).join(', ')}`] : []),
+    ...(go?.live ? [...own, ...needed] : go?.offered ? (go.paused ? [] : ['"go project", to start its rows']) : go?.settling ? [] : [...(picks.length ? [`a pick: ${picks.map((r) => `PR-${r}`).join(', ')}`] : []), ...needed]),
   ];
+}
+
+// What a session that has stopped waits for the PM to do. A database change is applied, and its PR
+// merged, by a word typed in the dispatcher's chat: the session that wrote it may do neither. One
+// that asks something is answered in its own words, whatever they are about: "should the migration
+// drop the old column?" is no migration ready to apply. A merge the page holds names what holds it,
+// unless that is only the word the line already asks for.
+export const isQuestion = (why: string) => /\?|\b(?:should|whether|or|choose|decide|pick)\b|(?<!,\s*)\bwhich\b/i.test(why);
+const ONLY_THE_APPLY = /^merge gate: (?:the PM(?:['’]s| types) )?`?apply [^\s`;]+`?$/i;
+const FOR_A_MERGE = /^(?:waiting on (?:the )?PM(?:['’]s)? merge\.?)?$|\b(?:apply|applied|migration)\b/i;
+export function moveLine(m: PrMove, v?: Verdict): string {
+  const why = (m.reason ?? '').trim();
+  if (!FOR_A_MERGE.test(why) || isQuestion(why)) return `${m.row} waits for you (#${m.pr}: ${cell(why)})`;
+  const gate = v?.flags.filter((f) => f.startsWith('merge gate') && !ONLY_THE_APPLY.test(f)).map((f) => `, ${f}`).join('') ?? '';
+  if (v?.applies?.length) return `${m.row} (#${m.pr}${gate}): type ${v.applies.map((n) => `"apply ${n}"`).join(', then ')} in the dispatcher's chat`;
+  return gate ? `${m.row} (#${m.pr}${v!.state.kind === 'parked' ? ', parked' : ''}${gate})` : `${m.row} waits for your merge (#${m.pr})`;
+}
+// Every open pull request that waits for the PM, a row's or one started beside the page: the one
+// list the Board and the progress update both print. One whose session's word nobody has is the PM's.
+const prOf = (v: Verdict) => (v.state.kind === 'open' || v.state.kind === 'parked' ? v.state.pr : undefined);
+const goingPr = (v: Verdict, moves: PrMove[] = []) => v.state.kind === 'open' && moves.some((m) => m.going && m.pr === prOf(v));
+export function movesForPm(plan: Plan, moves: PrMove[] = []): string[] {
+  const told = moves.filter((m) => !m.going);
+  const rest = plan.verdicts.flatMap((v) => {
+    const pr = prOf(v);
+    if (!v.row || !pr || goingPr(v, moves) || told.some((m) => m.pr === pr)) return [];
+    const gate = v.flags.filter((f) => f.startsWith('merge gate')).map((f) => `, ${f}`).join('');
+    return [v.applies?.length ? moveLine({ row: `PR-${v.row}`, pr, going: false }, v) : `PR-${v.row} (#${pr}${v.state.kind === 'parked' ? ', parked' : ''}${gate})`];
+  });
+  return [...rest, ...told.map((m) => moveLine(m, plan.verdicts.find((v) => prOf(v) === m.pr)))];
 }
 
 function startOf(r: RowId, go?: BoardGo): string {
@@ -138,30 +185,34 @@ function startOf(r: RowId, go?: BoardGo): string {
 
 function heads(plan: Plan, go?: BoardGo) {
   const live = plan.verdicts.filter((v) => v.row && v.state.kind !== 'merged');
-  const running = live.flatMap((v) => (v.state.kind === 'running' && !v.state.onYou ? [`PR-${v.row} (${v.issue}, since ${md(v.state.since)})`] : []));
+  const running = live.flatMap((v) => (goingPr(v, go?.moves) ? [`PR-${v.row} (#${prOf(v)}, in review)`] : v.state.kind === 'running' && !v.state.onYou ? [`PR-${v.row} (${v.issue}, since ${md(v.state.since)})`] : []));
   const waiting = live.flatMap((v) => {
     const s = v.state;
     // A frozen one is named by the stop it causes, above.
-    if (s.kind === 'running') return s.onYou && !go?.stopped?.includes(`PR-${v.row} — `) ? [`PR-${v.row} (an answer in its session, since ${md(s.since)})`] : [];
-    if (s.kind !== 'open' && s.kind !== 'parked') return [];
-    return [`PR-${v.row} (#${s.pr}${s.kind === 'parked' ? ', parked' : ''}${v.flags.filter((f) => f.startsWith('merge gate')).map((f) => `, ${f}`).join('')})`];
+    return s.kind === 'running' && s.onYou && !go?.stopped?.includes(`PR-${v.row} — `) ? [`PR-${v.row} (an answer in its session, since ${md(s.since)})`] : [];
   });
+  waiting.push(...movesForPm(plan, go?.moves));
   for (const d of plan.doubled) waiting.push(`PR-${d.row} (two sessions build it, close one: ${d.sessions.join(', ')})`);
+  const orClosed = (r: RowId, says: string) => {
+    const closed = plan.verdicts.find((v) => v.row === r)?.closed;
+    return `PR-${r} (${closed ? `dispatch settles this first: ${closed}, with nothing merged` : says})`;
+  };
   const ready = [
     ...plan.launch.map((r) => `PR-${r} (${startOf(r, go)})`),
-    ...plan.proposal.map((r) => `PR-${r} (${go?.offered && plan.recommended.includes(r) && !undone(plan, r) ? 'ready' : 'proposed'})`), // "ready" is said only of a row the offer starts
-    ...plan.overCap.map((r) => `PR-${r} (over the cap)`),
+    ...plan.proposal.map((r) => orClosed(r, go?.offered && plan.recommended.includes(r) && !undone(plan, r) ? 'ready' : 'proposed')), // "ready" is said only of a row the offer starts
+    ...plan.overCap.map((r) => orClosed(r, 'over the cap')),
     ...plan.goHeld.filter((h) => h.by === 'dispatch').map((h) => `PR-${h.row} (dispatch settles this first: ${cell(h.why).split('; ')[0]})`),
     ...plan.goHeld.filter((h) => h.by === 'out').map((h) => `PR-${h.row} (${h.why}, ${typed(h.row)} starts it)`),
   ];
   // Every other row that has not started, with what it waits for: one held by anything but a
   // merge was on no line the PM reads.
-  const then = live
+  const then = [...new Set(live
     .filter((v) => !v.ready && v.state.kind === 'none' && v.reasons.length)
     .map((v) => {
       const after = v.reasons.map((x) => /^after (PR-\S+), not merged/.exec(x)?.[1]);
-      return after.every(Boolean) ? `PR-${v.row} after ${after.join(', ')}` : `PR-${v.row} waits on ${shortReasons(v.reasons).join(', ')}`;
-    });
+      if (after.every(Boolean)) return `PR-${v.row} after ${after.join(', ')}`;
+      return `PR-${v.row} waits on ${shortReasons(v.reasons).join(', ')}${plan.settle.some((x) => x.row === v.row) ? ' (dispatch puts this right first)' : ''}`;
+    }))];
   const top = plan.pmHolds.slice(0, 3).map((h) => `${cell(h.text)} (frees ${h.freesOutright.length})`);
   const forYou = plan.pmHolds.length > 3 ? [...top, `and ${plan.pmHolds.length - 3} more`] : top;
   return { running, needs: [...asksFor(plan, go), ...waiting], ready, then, forYou };

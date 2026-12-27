@@ -21,7 +21,7 @@ export default {
     h2: 'Your week',
     deck: 'What the system asks of you, and where it waits on you.',
     steps: [
-      { when: 'To start work', what: "Paste a Linear issue's prompt, or run `/dispatch` and name the rows to start." },
+      { when: 'To start work', what: "Run `/dispatch` on a project and type `go project`: each piece starts by itself as the one before it merges. Or name the rows to start, or paste a Linear issue's prompt." },
       { when: 'Early in a build', what: 'Read the plan and say go. A mechanical fix or a routine `/dispatch` row skips this.' },
       { when: 'During a session', what: 'Rule on decision briefs. React to mock rounds, republished to the same URL each round.' },
       { when: 'Before a live write', what: 'Type `apply <NNN>` before any migration is applied, in the session that applies it. Do the App Store and console steps only you can reach.' },

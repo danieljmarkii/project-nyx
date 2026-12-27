@@ -128,16 +128,19 @@ describe('did the native code compile', () => {
     expect(nativeBuild(sim('success'), [step(COLD_BUILD, 'skipped'), step(WARM_BUILD, 'success')])).toBe('compiled');
     expect(nativeBuild(sim(null), [step(COLD_BUILD, 'skipped'), step(WARM_BUILD, null, 'in_progress')])).toBe('compiled');
   });
-  it('no, when a step before the build failed and both build steps were skipped', () => {
-    expect(nativeBuild(sim('failure'), [step('Install dependencies', 'failure'), step(COLD_BUILD, 'skipped'), step(WARM_BUILD, 'skipped')])).toBe('failed');
+  it('cut short, when the run ended before the build did: a step before it failed, or the runner was lost', () => {
+    expect(nativeBuild(sim('failure'), [step('Install dependencies', 'failure'), step(COLD_BUILD, 'skipped'), step(WARM_BUILD, 'skipped')])).toBe('cut short');
+    expect(nativeBuild(sim('failure'), [step('Install dependencies', 'failure')])).toBe('cut short');
+    expect(nativeBuild(sim('cancelled'), [step(COLD_BUILD, 'cancelled')])).toBe('cut short');
+    // Still ending: nothing can be run again before it is over.
+    expect(nativeBuild(sim(null), [step(COLD_BUILD, 'cancelled')])).toBe('waiting');
   });
   it('not yet, while the cold step was skipped and the reuse has not started', () => {
     for (const s of ['queued', 'pending', 'waiting']) expect(nativeBuild(sim(null), [step(COLD_BUILD, 'skipped'), step(WARM_BUILD, null, s)])).toBe('waiting');
   });
-  it('no, when the build failed or was stopped, and at once: not when the job ends', () => {
+  it('no, when the build failed, and at once: not when the job ends', () => {
     expect(nativeBuild(sim('failure'), [step(COLD_BUILD, 'failure')])).toBe('failed');
     expect(nativeBuild(sim(null), [step(COLD_BUILD, 'failure')])).toBe('failed');
-    expect(nativeBuild(sim('cancelled'), [step(COLD_BUILD, 'cancelled')])).toBe('failed');
   });
   it('waiting, before it starts and while it builds', () => {
     expect(nativeBuild(undefined, [])).toBe('waiting');
@@ -188,6 +191,14 @@ describe('what a session reads before it merges', () => {
     const v = verdict(head({ files: NATIVE, runs: [...GREEN, run(SIM_CHECK, 'failure')], sim: { runId: 1, attempt: 1, steps: [step(COLD_BUILD, 'failure')] } }));
     expect(v.state).toBe('FAILED');
     expect(v.why[0]).toMatch(/did not compile/);
+  });
+
+  it('a run that ended before it built anything is not READY, and never "did not compile": it names the step and how to run it again', () => {
+    const at = (...steps: ReturnType<typeof step>[]) => verdict(head({ files: NATIVE, runs: [...GREEN, run(SIM_CHECK, 'failure')], sim: { runId: 960, attempt: 1, steps } }));
+    const early = at(step('Set up job', 'success'), step('Install dependencies', 'failure'), step(COLD_BUILD, 'skipped'), step(WARM_BUILD, 'skipped'));
+    expect(early.state).toBe('FAILED');
+    expect(early.why).toEqual([expect.stringMatching(/^the simulator run ended at its step "Install dependencies" before the app was built, .*runs\/960\/rerun-failed-jobs/)]);
+    expect(at(step('Set up job', 'success')).why[0]).toMatch(/^the simulator run ended before the app was built/);
   });
 
   it('#1792: no Mac came. It says how to ask again, and after the last try whose it is', () => {

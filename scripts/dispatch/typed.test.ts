@@ -132,14 +132,33 @@ describe('what `heard` makes of a message', () => {
   it.each<[string, string, string[]]>([
     ['skip the clipboard one', 'skip 07', ['07 out 15:01']],
     ['not tonight', 'pause', ['paused 15:01']],
-    ['the first two please', 'go 01 02', ['01 starts 15:01', '02 starts 15:01']],
+    ['launch the first two please', 'go 01 02', ['01 starts 15:01', '02 starts 15:01']],
+    ['start all 4 of them tonight', 'go 01 02 03 07', ['01 starts 15:01', '02 starts 15:01', '03 + 04 starts 15:01', '07 starts 15:01']],
+    ['kick off CUL-3307 when you can', 'go 07', ['07 starts 15:01']],
+    ['go 7 tonight', 'go CUL-3307', ['07 starts 15:01']],
     ['this one is yours now', 'take over', ['takes over 15:01']],
     ['how is 03 doing?', 'nothing', []],
-    // It corrects what the script read, the go included.
-    ['go project', 'pause', ['paused 15:01']],
-    ['go project', 'nothing', []],
+    // It starts a row only where the PM said go, start or launch, and named no other row.
+    ['the first two please', 'go 01 02', [notRead('the first two please', 1, '`heard` says "go 01 02" for it, and the message says neither go, start nor launch. Ask for "go 01 02"')]],
+    ['how is 03 doing?', 'go 03', [notRead('how is 03 doing?', 1, '`heard` says "go 03" for it, and the message says neither go, start nor launch. Ask for "go 03"')]],
+    ['go 3 tonight', 'go 07', [notRead('go 3 tonight', 1, '`heard` says "go 07" for it, and the message names PR-03 + 04, and not PR-07. Ask for "go 07"')]],
+    ['go CUL-3301 tonight', 'go 02', [notRead('go CUL-3301 tonight', 1, '`heard` says "go 02" for it, and the message names PR-01, and not PR-02. Ask for "go 02"')]],
+    ['start 7 and maybe 2', 'go 02 CUL-88', [notRead('start 7 and maybe 2', 1, '`heard` says "go 02 CUL-88" for it, and the message names PR-02, PR-07, and not CUL-88. Ask for "go 02 CUL-88"')]],
+    ['merge #1807, then launch the second one at 7:30', 'go 02', ['02 starts 15:01']],
+    // Of a message the script read by itself it can only take more out.
+    ['go project', 'pause', ['m2 is the go for list m1', 'paused 15:01']],
+    ['go project', 'nothing', ['m2 is the go for list m1']],
+    ['go project', 'go project except 07', ['m2 is the go for list m1', '07 out 15:01']],
     ['go 7', 'skip 07', ['07 out 15:01']],
-    ['/dispatch pause', 'nothing', []],
+    ['go 7', 'nothing', ['07 starts 15:01']],
+    ['go 7', 'go 01', ['07 starts 15:01']],
+    ['skip 7', 'nothing', ['07 out 15:01']],
+    ['/dispatch pause', 'nothing', ['paused 15:01']],
+    ['take over', 'nothing', ['takes over 15:01']],
+    // An order of the brief's says nothing about what starts, so here `heard` may add it.
+    ['merge 1819', 'skip 07', ['07 out 15:01']],
+    ['merge 1819', 'take over', ['takes over 15:01']],
+    ['merge 1819', 'go 07', [notRead('merge 1819', 1, '`heard` says "go 07" for it, and the message says neither go, start nor launch. Ask for "go 07"')]],
     // And it makes a message the go only where the PM typed that go.
     ['go project, the clipboard one is mine', 'go project except 07', ['m2 is the go for list m1', '07 out 15:01']],
     ['go projcet', 'go project', ['m2 is the go for list m1']],
@@ -154,11 +173,114 @@ describe('what `heard` makes of a message', () => {
     expect(told(heard([cc(LIST), pm(text)], { heard: { m2: means } }))).toEqual(want);
   });
 
+  // The words that start something, whole: a start in the past is none, and nor is "ago".
+  it.each(['go with', 'start', 'launch', 'dispatch', 'kick off', 'run'])('"%s the first two" can be heard as their start', (verb) => {
+    expect(told(heard([cc(LIST), pm(`${verb} the first two`)], { heard: { m2: 'go 01 02' } }))).toEqual(['01 starts 15:01', '02 starts 15:01']);
+  });
+
+  it.each(['I started the first two myself', 'the first two from an hour ago'])('%j cannot', (text) => {
+    expect(told(heard([cc(LIST), pm(text)], { heard: { m2: 'go 01 02' } }))).toEqual([notRead(text, 1, '`heard` says "go 01 02" for it, and the message says neither go, start nor launch. Ask for "go 01 02"')]);
+  });
+
+  const WITH_4B: PageRows = [...PAGE, { id: '04b', issues: ['CUL-3314'] }];
+  it.each([
+    ['go 3 tonight', '03 + 04'],
+    ['go 04 tonight', '03 + 04'],
+    ['go PR-03 tonight', '03 + 04'],
+    ['go pr 3 tonight', '03 + 04'],
+    ['go PR3 tonight', '03 + 04'],
+    ['go 4b tonight', '04b'],
+    ['go CUL-3304 tonight', '03 + 04'],
+    ['go 3304 tonight', '03 + 04'],
+  ])('%j names PR-%s, so nothing else starts from it', (text, row) => {
+    expect(told(heard([cc(LIST), pm(text)], { rows: WITH_4B, heard: { m2: 'go 07' } }))).toEqual([notRead(text, 1, `\`heard\` says "go 07" for it, and the message names PR-${row}, and not PR-07. Ask for "go 07"`)]);
+  });
+
+  // Each holds a 2, or a 4, and none of them is PR-02 or PR-04.
+  it.each([
+    ...['more', 'new ones', 'sessions', 'slots', 'rows', 'PRs', 'pieces', 'rounds', 'days', 'hours', 'minutes', 'weeks', 'of the others wait'].map((what) => `launch the last one, 2 ${what}`),
+    'launch all 4 tonight', 'launch the last one, the 2nd is mine', 'launch the last one at 2am', 'launch the last one at 2:30', 'launch the last one at 10:02', 'launch the last one on 2/9', 'launch the last one on 9/2', 'launch the last one at 2%',
+    'launch the last one for 2.1', 'launch the last one for 1.2', 'launch the last one, like #2', 'launch the last one, like 1802', 'launch the last one, as CUL-2 says', 'launch the last one, like 13302', 'launch the last one, like 33021',
+  ])('%j names no row by its number', (text) => {
+    expect(told(heard([cc(LIST), pm(text)], { heard: { m2: 'go 07' } }))).toEqual(['07 starts 15:01']);
+  });
+
   it('is printed for the PM to see, and only for the message it names', () => {
     const ev = heard([cc(LIST), pm('skip the clipboard one'), pm('how is 03 doing?'), pm('skip 1')], { heard: { m2: 'skip 7', m3: 'nothing', m9: 'pause' } });
     expect(ev.took).toEqual([`"skip the clipboard one" (${at(1)}) as skip 07`, `"how is 03 doing?" (${at(2)}) as nothing`]);
     expect(told(ev)).toEqual(['07 out 15:01', '01 out 15:03']);
   });
+});
+
+// `go 06` is a row of each of them, so a number belongs to the list or brief it stands right under.
+describe('a chat where a second project was opened', () => {
+  const BRIEF = '/dispatch · Meals · Dec 24, 9:30 AM\n\n✅ Proposed: PR-07. Type "go 07".';
+  const OURS = BRIEF.replace('Meals', 'Links');
+  const NEITHER = "two projects have been open in this chat, and it stands under neither one's list or brief";
+  it.each<[string, Line[], string[]]>([
+    ['a number under neither one is asked about', [cc(LIST), pm('/dispatch Meals'), cc('Reading its page.'), pm('go 7')], [notRead('go 7', 3, NEITHER)]],
+    ['and so is one left out, and a go', [cc(LIST), pm('/dispatch Meals'), cc('Reading.'), pm('skip 7'), pm('go project')], [notRead('skip 7', 3, NEITHER), notRead('go project', 4, NEITHER)]],
+    ["under the other's brief it is that project's", [cc(LIST), pm('/dispatch Meals'), cc(BRIEF), pm('go 7')], []],
+    ["also when nobody typed the command, or typed it as the app keeps it", [cc(LIST), cc(BRIEF), pm('go 7')], []],
+    ["and right under this one's brief it is this one's", [cc(LIST), cc(BRIEF), cc(OURS), pm('go 7'), pm('skip 1')], ['01 out 15:04', '07 starts 15:03']],
+    ['but not once something else was said', [cc(LIST), cc(BRIEF), cc(OURS), cc('PR-01 merged.'), pm('go 7')], [notRead('go 7', 4, NEITHER)]],
+    ['an issue says whose it is, wherever it stands', [cc(LIST), pm('/dispatch Meals'), cc('Reading.'), pm('go CUL-3307')], ['07 starts 15:03']],
+    ['a pause and a take over count for both', [cc(LIST), pm('/dispatch Meals'), cc('Reading.'), pm('pause'), pm('take over')], ['paused 15:03', 'takes over 15:04']],
+    ["a brief of a project the facts do not name is nobody's", [cc(LIST), cc(BRIEF.replace('Meals', 'Naps')), pm('go 7')], [notRead('go 7', 2, NEITHER)]],
+    // None of these opens another project.
+    ['its own command opens nothing', [cc(LIST), pm('/dispatch Links'), cc('Reading.'), pm('go 7')], ['07 starts 15:03']],
+    ['nor does a wake, a note or a bare command', [cc(LIST), pm('/dispatch wake · Meals · PR-01 merged'), pm('/dispatch note · PR-01 · 1819 is green'), pm('/dispatch'), cc('Reading.'), pm('go 7')], ['07 starts 15:05']],
+    ['nor does one with a switch, a pause of the other, a digest or another skill', [cc(LIST), pm('/dispatch Links --dry-run'), pm('/dispatch pause Meals'), pm('/dispatch progress'), pm('/dispatch fresh'), pm('/wrap and hold'), cc('Reading.'), pm('go 7')], ['07 starts 15:07']],
+    ['a sweep does', [cc(LIST), pm('/sweep'), cc('Reading.'), pm('go 7')], [notRead('go 7', 3, NEITHER)]],
+    // Where a brief starts.
+    ['a brief in bold under a line of talk is one', [cc(LIST), cc(`Here is where it stands.\n\n${BRIEF.replace(/^.*$/m, '**$&**')}`), pm('go 7')], []],
+    ['one only spoken of is none', [cc(LIST), cc('As in the /dispatch · Meals · 9:30 AM brief.'), pm('go 7')], ['07 starts 15:02']],
+    // Its rows are this one's, and it is no answer to the list of the other.
+    ["a go under this one's brief, with only the other's list above", [cc(OTHER), cc(OURS), pm('go project')], [notRead('go project', 2, NO_LIST)]],
+  ])('%s', (_what, lines, want) => {
+    expect(told(heard(lines))).toEqual(want);
+  });
+
+  // Each number below was taken for the longer name's row, though the list and the command say whose it is.
+  it("a project whose name begins with another's leaves that one its own", () => {
+    const second: ProjectRef = { ...MEALS, name: 'Links v2: the next ones', alias: 'Links v2' };
+    const inIt = (lines: Line[]) => told(heard([cc(listFor(second, 'Q-9 · one meal or two')), ...lines], { project: second, known: { others: [LINKS.name, LINKS.alias] } }));
+    expect(inIt([cc(OURS), pm('go 7')])).toEqual([]);
+    expect(inIt([pm('/dispatch Links'), cc('Reading.'), pm('go 7')])).toEqual([notRead('go 7', 3, NEITHER)]);
+    // Its own name, whole or by its first words, is still its own.
+    for (const own of ['Links v2', 'Links v2: the next ones']) expect([own, inIt([pm(`/dispatch ${own}`), cc('Reading.'), pm('go 7')])]).toEqual([own, ['07 starts 15:03']]);
+    expect(inIt([cc(OURS), cc(BRIEF.replace('Meals', 'Links v2')), pm('go 7')])).toEqual(['07 starts 15:03']);
+  });
+
+  it('on Loose ends a sweep opens nothing else', () => {
+    expect(told(heard([cc(LIST), pm('/sweep'), cc('Reading.'), pm('go 7')], { known: { others: OTHERS, sweep: true } }))).toEqual(['takes over 15:01', '07 starts 15:03']);
+  });
+
+  it('a list printed before the project was renamed is still its own', () => {
+    expect(told(heard([cc(listFor({ ...LINKS, alias: 'Shares' }, 'Q-3 · keep both cards')), pm('go project')]))).toEqual(['m2 is the go for list m1']);
+  });
+
+  it("what is surely this page's stands, whatever `heard` makes of it, and what may be the other's does not", () => {
+    const heardAsNothing = (lines: Line[]) => told(heard(lines, { heard: { [`m${lines.length}`]: 'nothing' } }));
+    expect(heardAsNothing([cc(LIST), cc('PR-01 merged.'), pm('go 7')])).toEqual(['07 starts 15:02']);
+    expect(heardAsNothing([cc(LIST), cc(BRIEF), cc(OURS), pm('go 7')])).toEqual(['07 starts 15:03']);
+    expect(heardAsNothing([cc(LIST), cc(OTHER), pm('go 7')])).toEqual([]);
+  });
+
+  it('what `heard` says is about this page, whosever list the message stands under, and may undo what it read there', () => {
+    const under = [cc(LIST), cc(OTHER), pm('leave 7 alone for now ok'), pm('skip 7'), pm('go 7')];
+    expect(told(heard(under, { heard: { m3: 'skip 07' } }))).toEqual(['07 out 15:02']);
+    const lost = [cc(LIST), pm('/dispatch Meals'), cc('Reading.'), pm('go 7')];
+    expect(told(heard(lost, { heard: { m4: 'go 07' } }))).toEqual(['07 starts 15:03']);
+    expect(told(heard(lost, { heard: { m4: 'nothing' } }))).toEqual([]);
+    expect(told(heard(lost, { heard: { m4: 'go 01' } }))).toEqual([notRead('go 7', 3, '`heard` says "go 01" for it, and the message names PR-07, and not PR-01. Ask for "go 01"')]);
+  });
+});
+
+it('a message that holds a condition is marked as one, since no form of words here keeps it', () => {
+  const marks = (text: string) => heard([cc(LIST), pm(text)]).unread.map((u) => u.when);
+  for (const text of ['go 7 once 1819 lands', 'go 7 when green', 'start 7 after 1', 'go 7 if it is clear', 'launch 7 as soon as 1 merges', 'hold until noon', 'not unless 1 is in']) expect([text, marks(text)]).toEqual([text, [true]]);
+  for (const text of ['hmm', 'go 7 tonight']) expect([text, marks(text)]).toEqual([text, [undefined]]);
 });
 
 describe('a message an update has taken in', () => {

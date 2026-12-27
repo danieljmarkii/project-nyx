@@ -122,3 +122,20 @@ export function findStalls(input: StallInput): Stall[] {
   }
   return out;
 }
+
+// Whose move each open pull request of this project's own sessions is, by that session's last word.
+// `going`: it is at work, or waits for its checks (above). Else it is the PM's: the session stopped
+// for them, ended leaving the merge to them, or is gone. One the branch has moved past is over.
+export type PrMove = { row: string; pr: number; going: boolean; reason?: string };
+export function movesOf(i: Pick<StallInput, 'alias' | 'launches' | 'prs' | 'wakes' | 'sessions'>): PrMove[] {
+  const own = i.launches.filter((l) => l.project === i.alias && l.session && l.branch).sort((a, b) => ms(b.at) - ms(a.at));
+  return i.prs.filter((p) => p.state === 'open').flatMap((pr): PrMove[] => {
+    const l = own.find((x) => x.branch === pr.headRef);
+    if (!l) return [];
+    const is = { row: rowLabel(l), pr: pr.number };
+    const last = i.wakes.filter((w) => w.session === l.session).sort((a, b) => ms(b.at) - ms(a.at))[0];
+    if (last && last.kind !== 'merged' && heldByWake(l.session!, pr, i.wakes)) return [{ ...is, going: false, ...(last.reason ? { reason: last.reason } : {}) }];
+    const bucket = i.sessions[l.session!] ?? 'gone';
+    return [bucket === 'gone' || bucket === 'failed' ? { ...is, going: false, reason: 'its session has ended' } : { ...is, going: true }];
+  });
+}

@@ -2,7 +2,7 @@
 // merge gate makes (selfMerge.ts rule 11: `outsidePlan(files, plan, 'gate', true)`), so a case
 // here is the gate's own reading. Proven by mutation in selfMerge-mutants.ts.
 
-import { outsidePlan, planFiles } from './planRead.ts';
+import { outsidePlan, planFiles, unplacedReviews } from './planRead.ts';
 
 // #1819's plan as posted on CUL-3215 (2026-12-19): its Files line word for word, its Approach cut
 // to the first paragraph.
@@ -69,5 +69,17 @@ describe("planRead: a path whose name holds a left-alone word", () => {
   it('is still left out by the words around it', () => {
     for (const s of ['`scripts/report-preview/reads.ts` is not touched.', 'Nothing changes in `lib/weight.ts`, which reads `scripts/report-preview/reads.ts`.', 'Leaves `scripts/report-preview/reads.ts` alone.', 'No edit: scripts/report-preview/reads.ts(unchanged)'])
       expect(gate(['scripts/report-preview/reads.ts'], s)).toEqual(['scripts/report-preview/reads.ts']);
+  });
+});
+
+// CUL-3367: #1862 waited for the PM over its second plan's title, "**Plan, revised after review**".
+describe('planRead: a title that says when the plan was written', () => {
+  it.each(['**Plan, revised after review** (CUL-3380, branch `claude/x`). It replaces the plan above.', '## Plan (updated after both reviews)', '**Revised plan, amended after the review**', '**Second plan, revised after its review.**'])('asks for no review: %s', (title) => {
+    expect(unplacedReviews(`${title}\n**Files.** \`lib/weight.ts\``)).toEqual([]);
+  });
+
+  // The rest of the title is read, and so is every other line.
+  it.each(['**Plan: merge after the review**', '**Plan, revised after review; the clinical audit signs off**', '**Files.** Step 3 is updated after review.', 'The plan is revised after review.'])('still holds: %s', (line) => {
+    expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toHaveLength(1);
   });
 });

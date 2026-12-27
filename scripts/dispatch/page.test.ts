@@ -93,6 +93,28 @@ describe('rows', () => {
     expect(parsePage(THREE + other + status).rows.map((r) => r.id)).toEqual(['01', '02', '03', '04']);
   });
 
+  // A page sets rows aside under a heading, or under a line in bold, and ready.ts holds them.
+  it.each([
+    ['its heading', '## Run order\n\nEvery row waits for its own line.\n\n', 'Run order'],
+    ['the last of two', '## Later\n\n### Run order\n\n', 'Run order'],
+    ['one that names an issue', '## Later, with <issue id="0a1b">CUL-9001</issue>\n\n', 'Later, with CUL-9001'],
+    ['a line in bold straight above it', '## Run order\n\n**Later**\n', 'Later'],
+    ['one past blank lines, with a colon', '## Run order\n\n**Later**:\n\n\n', 'Later'],
+    ['its heading, where the bold line is further up', '## Run order\n\n**Later**\n\nThe rest of it.\n\n', 'Run order'],
+    ['its heading, where a line is bold in part', '## Run order\n\n**Later:** nothing yet.\n\n', 'Run order'],
+    ['nothing', '', ''],
+  ])('a table stands under %s', (_what, above, under) => {
+    expect(parsePage(`${above}${table('| 01 | CUL-1 | x | — | A |')}`).rows.map((r) => r.under)).toEqual([under]);
+  });
+
+  it('a second table stands under its own heading, and with none under the last one of the page', () => {
+    const under = (...parts: string[]) => parsePage(parts.join('')).rows.map((r) => r.under);
+    const [one, two] = ['01', '02'].map((id) => table(`| ${id} | CUL-1 | x | — | A |`));
+    expect(under('## Run order\n\n', one, '### Later\n\n', two)).toEqual(['Run order', 'Later']);
+    expect(under('## Run order\n\n', one, '**Later**\n\n', two)).toEqual(['Run order', 'Later']);
+    expect(under('## Run order\n\n**Later**\n\n', one, two)).toEqual(['Later', 'Run order']);
+  });
+
   it.each([
     ['its What says so', '| 01 | CUL-1 | the migration for the column | — | A |', '**PR-01:** the column.', true],
     ['its lane is the schema', '| 01 | CUL-1 | x | — | schema |', '**PR-01:** the column.', true],
@@ -109,14 +131,15 @@ describe('rows', () => {
 
 // Under the go these lines are all that keeps two rows apart (CUL-3367).
 describe('order rules and critical paths of a page', () => {
-  it("reads a live page's rules, and says the two it cannot", () => {
+  it("reads a live page's rules, and says the three it cannot", () => {
     expect(ev3.order.map((r) => (r.kind === 'unread' ? `not read: ${r.text}` : [r.kind, ...r.rows].join(' ')))).toEqual([
       'not read: `detection.ts`: Lane C (PR-14 → 14b → 14c → 14d → 14e), then PR-19, PR-32, PR-33, one at a time',
       'chain 11a 11b 09 13a',
       'chain 26 28 29',
       'not read: `app/vet-visits/*` and the Signal screen: PR-35 then PR-36',
       'chain 27a 27',
-      'allowed 20 24 26 27',
+      // Two rows on "different mock pages" may still have to take turns: it never says they run together.
+      'not read: Allowed, and named: PR-20 and PR-24 are both discovery but publish to different mock pages; PR-26 and PR-27 run side by side (server vs `components/designV2/`).',
     ]);
   });
 
@@ -145,7 +168,7 @@ describe('what a go starts', () => {
     const plan = planDispatch({
       now: '2026-10-05T21:10:00Z', project: { name: 'Tiny: a test page', description }, prs: [], claims: [], sessions: {}, launches: [], mainMigrations: [],
       issues: Object.fromEntries(['CUL-1', 'CUL-2', 'CUL-3', 'CUL-800', 'CUL-801'].map((id) => [id, { id, state: id === 'CUL-800' ? 'Done' : 'Todo', labels: [], blockedBy: [] }])),
-      go: { session: 's', offer: 'o', go: 'g', at: '2026-10-05T20:00:00Z', rows: [['01', 'The printer'], ['02', what], ['03', 'The writer']].map(([r, w]) => ({ row: r, what: w })) },
+      go: { session: 's', offer: 'o', go: 'g', at: '2026-10-05T20:00:00Z', listedAt: '2026-10-05T19:55:00Z', rows: [['01', 'The printer'], ['02', what], ['03', 'The writer']].map(([r, w]) => ({ row: r, what: w })) },
     } as PlanInput);
     return plan.unread.length ? 'nothing' : plan.launch.join(' ');
   };
@@ -202,6 +225,50 @@ describe('the files and gates a note names', () => {
     const joined = table('| 01 | CUL-1 | x | — | A |', '| 02 + 03 | CUL-2 | y | — | A |');
     expect(read('**PR-02:** The reader.\n\n**PR-03:** The writer. Merge gate: the look. Hotspot: `lib/a.ts`.', joined)['02 + 03']).toMatchObject({ note: 'The reader. The writer. Merge gate: the look. Hotspot: `lib/a.ts`.', mergeGate: 'the look', hotspots: ['lib/a.ts'] });
     expect(read('**PR-02:** The reader.\n\nPR-03: Merge gate: the look.', joined)['02 + 03'].noteUnread).toBe('PR-03: Merge gate: the look.');
+  });
+});
+
+// The number the PM said yes to: a go stops for a project that has passed it.
+describe('the forecast', () => {
+  const says = (line: string) => {
+    const { forecast, forecastUnread } = parsePage(`${THREE}${line}\n`);
+    return { forecast, forecastUnread };
+  };
+
+  it.each<[string, number]>([
+    ['Forecast: 8 rows', 8],
+    ['**Forecast:** 8 rows (CUL-9001).', 8],
+    ['* Forecast: about 12 rows', 12],
+    ['Forecast: 8 build rows', 8],
+    ['Forecast: 1 row', 1],
+    ['Forecast: 8 rows. New forecast: 11 rows, said yes to on 2026-11-20.', 11],
+    ['Forecast: 8 rows. The first forecast: 5 rows. At 11 the plan returns.', 8],
+    ['Forecast: 8 rows.\n\n* **New forecast:** 11 rows', 11],
+    ['New forecast: about 11 rows', 11],
+    ['Forecast: 8 rows. New forecast about 11 rows.', 11],
+    ['Forecast: a handful; the first forecast: 5 rows.\n\nForecast: 8 rows', 8],
+    ['Forecast: 8 rows. New forecast: 11 rows. New forecast 14 rows', 14],
+    ['Forecast: 8 rows. At 11 a new forecast is asked for.', 8],
+    ['Forecast: a handful.\n\nForecast: 8 rows', 8],
+  ])('"%s" counts %d', (line, forecast) => {
+    expect(says(line)).toEqual({ forecast, forecastUnread: undefined });
+  });
+
+  it.each(['Forecast: a handful', '**Forecast:** 8 to 10 rows', 'Forecast: 8', 'Forecast: eight rows', 'Forecast: 8 days'])('"%s" gives no number of rows, and is said', (line) => {
+    expect(says(line)).toEqual({ forecast: undefined, forecastUnread: line });
+  });
+
+  // Read as the old number, the PM's yes to more would have stopped the go at it.
+  it.each(['New forecast: a handful', 'New forecast: 11'])('"%s", after a number, is asked for and never passed over', (line) => {
+    for (const between of [' ', '\n\n']) expect(says(`Forecast: 8 rows.${between}${line}`)).toEqual({ forecast: undefined, forecastUnread: line });
+  });
+
+  it('a long one is cut where it is said', () => {
+    expect(says(`Forecast: ${'as many as it takes, '.repeat(6)}`).forecastUnread).toHaveLength(80);
+  });
+
+  it.each(['## Forecast', '**Forecast:**', 'The first forecast: 5 rows', 'Forecasting is for the brief.', 'No line of the page counts them.', 'We may ask for a new forecast: 5 rows'])('"%s" is no forecast, and nothing is said of it', (line) => {
+    expect(says(line)).toEqual({ forecast: undefined, forecastUnread: undefined });
   });
 });
 

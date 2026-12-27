@@ -63,8 +63,13 @@ export function gateReviews(plan: string): Review[] {
 /** Each plan sentence that speaks of a review none of GATE_NAMES places ("the clinical
  *  audit", "a red-team"): the gate cannot tell which review it requires, so it holds. */
 const REVIEW_WORD = /\breview(s|ed|er|ers|ing)?\b|\baudit|\bred[- ]team|falsif|\bsecond look\b/i;
+// A plan's own title may say when it was written ("**Plan, revised after review**", #1862), and
+// asks for no review there. Those words alone, on that line alone: the rest is read (CUL-3367).
+const TITLE = /^\s*(?:\*\*|#{1,6} )(?:[\w-]+ )?plan\b/i;
+const WRITTEN_AFTER = /\b(?:revised|updated|amended)(?: plan)?,? after (?:the |its |both )?reviews?\b/i;
+const untitled = (plan: string) => plan.split('\n').map((l) => (TITLE.test(l) ? l.replace(WRITTEN_AFTER, '') : l)).join('\n');
 export function unplacedReviews(plan: string): string[] {
-  return sentences(plan).filter((s) => REVIEW_WORD.test(s) && !GATE_NAMES.some(([, re]) => re.test(s)) && !REVIEW_NAMES.some(([, re]) => re.test(s)));
+  return sentences(untitled(plan)).filter((s) => REVIEW_WORD.test(s) && !GATE_NAMES.some(([, re]) => re.test(s)) && !REVIEW_NAMES.some(([, re]) => re.test(s)));
 }
 
 export function namedReviews(plan: string | null): Review[] {

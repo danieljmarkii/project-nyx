@@ -121,7 +121,7 @@
 //
 // HOW MAIN'S CI IS FAKED. The script reads it with `gh api`, and every case runs with a
 // stub `gh` first on PATH (written under the fixture root) that serves a JSON file named
-// by FAKE_GH_MAIN for main's runs and FAKE_GH_OWN for this branch's, and one PR from
+// by FAKE_GH_MAIN for main's runs, FAKE_GH_SIM for the simulator's on main and FAKE_GH_OWN for this branch's, and one PR from
 // FAKE_GH_PULLS/<n>.json (CUL-2925), and fails like a 404 when the variable or file is unset. The default is one green run, so the cases written
 // before CUL-1522 read main as green. The stub never touches the network.
 //
@@ -219,6 +219,9 @@ function runsFile(name: string, runs: CiRun[]): string {
   fs.writeFileSync(file, JSON.stringify({ total_count: runs.length, workflow_runs }), 'utf8');
   return file;
 }
+
+/** The repository as merge-check's `repo_slug` reads it off origin. */
+const slugOf = (s: string): string => git(s, ['remote', 'get-url', 'origin']).trim().replace(/\.git\/?$/, '').replace(/\/+$/, '').replace(/^.*[:/]([^/:]+\/[^/:]+)$/, '$1');
 
 // Every case passes the named issues' labels as none unless it says otherwise: left out,
 // the self merge verdict holds (CUL-2874), which `NO_LABELS` asks for by name.
@@ -343,6 +346,7 @@ beforeAll(() => {
       'for a in "$@"; do case "$a" in repos/*) endpoint=$a ;; esac; done',
       'case "${endpoint:-}" in',
       '  *edge-deploy.yml*) src=${FAKE_GH_DEPLOY:-} ;;',
+      '  *sim-smoke.yml*) src=${FAKE_GH_SIM:-} ;;',
       // One PR (CUL-2925): FAKE_GH_PULLS/<n>.json, else a 404.
       '  */pulls/*) src=${FAKE_GH_PULLS:+$FAKE_GH_PULLS/${endpoint##*/}.json}; [ -f "${src:-/nonexistent}" ] || src= ;;',
       // GitHub answers head_sha with status= by an empty page (measured 2026-11-22), so the stub does too.
@@ -860,6 +864,29 @@ describe('scripts/steward/merge-check.sh', () => {
     expect(check(s, [], { FAKE_GH_MAIN: rerunRed }).out).toContain("main's CI: RED");
   });
 
+  // The simulator's run on main holds nothing (CUL-2854, D6), so it moves no verdict. It is said
+  // to whoever merges next, since nothing may wake dispatch after the run ends (CUL-3367).
+  it('a red simulator run on main, or one no Mac took, is a note beside a CLEAN verdict; a green or unread one is silent', () => {
+    const fx = fixture();
+    const s = session(fx, 'claude/feature', { 'feature.txt': 'new\n' });
+    const sim = (...runs: CiRun[]) => {
+      const r = check(s, [], { FAKE_GH_SIM: runsFile('sim', runs) });
+      expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
+      return r.out.split('\n').filter((l) => /simulator/.test(l));
+    };
+    const run = (id: number, conclusion: string, status = 'completed'): CiRun => ({ id, conclusion, status, sha: 'd'.repeat(40) });
+    const red = 'note: the simulator run on main says failure (https://ci.example.invalid/runs/71). It holds nothing; read it, and file what it found if nobody has';
+    expect(sim(run(71, 'failure'), run(70, 'success'))).toEqual([red]);
+    // Read past a run still going and one a newer merge replaced, to the newest that ended.
+    expect(sim(run(73, '', 'in_progress'), run(72, 'cancelled'), run(71, 'failure'))).toEqual([red]);
+    const none = `note: the newest simulator run on main never got a Mac (https://ci.example.invalid/runs/74), so nothing has run the app since. Ask for it again: gh api -X POST repos/${slugOf(s)}/actions/runs/74/rerun-failed-jobs`;
+    expect(sim(run(74, 'cancelled'), run(70, 'success'))).toEqual([none]);
+    expect(sim(run(74, 'cancelled'), run(71, 'failure'))).toEqual([red, none]);
+    expect(sim(run(71, 'success'), run(70, 'failure'))).toEqual([]);
+    expect(sim()).toEqual([]);
+    expect(check(s).out).not.toMatch(/simulator/);
+  });
+
   // Never read silence as green: a failed read, and a page with no run that passed or
   // failed, are both REVIEW.
   it('main\'s CI that cannot be read is REVIEW, never CLEAN', () => {
@@ -1080,7 +1107,7 @@ describe('scripts/steward/merge-check.sh', () => {
     function reviewed(s: string, lines: string[], plan: string, own: { sha?: string } = {}): { args: string[]; env: Record<string, string> } {
       const dir = path.join(root, `reviewed-${(seq += 1)}`);
       fs.mkdirSync(dir, { recursive: true });
-      const slug = git(s, ['remote', 'get-url', 'origin']).trim().replace(/\.git\/?$/, '').replace(/\/+$/, '').replace(/^.*[:/]([^/:]+\/[^/:]+)$/, '$1');
+      const slug = slugOf(s);
       const body = `## What changed\n\nWhy.\n\n## Definition of Done\n\n${lines.join('\n')}\n`;
       fs.writeFileSync(path.join(dir, '900.json'), JSON.stringify({ number: 900, title: 'Work', body, state: 'open', base: { ref: 'main' }, head: { sha: own.sha ?? head(s), ref: 'claude/work', repo: { full_name: slug } }, merge_commit_sha: null }));
       const planFile = path.join(dir, 'plan.md');
@@ -1114,6 +1141,20 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file\nself-merge: open\n');
       expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
       expect(r.code).toBe(0);
+    });
+
+    // The verdict is for one commit, and the merge lands the one GitHub holds.
+    it('open paths are held while GitHub holds another commit of the PR; a PR that could not be read is not', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/notes', { 'docs/notes.md': 'notes\n' });
+      const at900 = reviewed(s, [], 'no plan');
+      expect(check(s, at900.args, at900.env).out).toContain('self-merge: open\n');
+      const ahead = reviewed(s, [], 'no plan', { sha: 'e'.repeat(40) });
+      const r = check(s, ahead.args, ahead.env);
+      expect(r.out).toContain(`self-merge: held\n  held      #900's head on GitHub is eeeeeee, not the head checked (${head(s).slice(0, 7)}): check the commit it will land\n`);
+      expect(lastLine(r.out)).toBe('MERGE CHECK: REVIEW');
+      expect(r.code).toBe(2);
+      expect(check(s, at900.args, { FAKE_GH_PULLS: path.join(root, 'no-such-folder') }).out).toContain('self-merge: open\n');
     });
 
     it('a clinical path merges on its reviews and its plan, and holds on anything short of them', () => {

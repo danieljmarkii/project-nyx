@@ -15,6 +15,10 @@
 // line's sha is placed with git: a commit on this branch, not on the base, and the files
 // this PR changes that moved between it and the head. `--plan` is the session's copy of the
 // plan comment on its issue (the check cannot read Linear).
+//
+// The verdict is for one commit and the merge lands the one GitHub holds, so a PR whose head
+// there is any other commit is held, whatever it changes. A PR that could not be read is not:
+// a failed read would hold every ordinary merge, and the merge itself names the commit.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -53,6 +57,7 @@ try {
 // ---- rule 10's evidence: the body GitHub holds, and where each review's commit sits ----------
 let body: string | null = null;
 let bodyUnread = '';
+let otherHead = '';
 const head = opt('--head');
 const pr = opt('--pr');
 if (pr !== undefined) {
@@ -62,7 +67,7 @@ if (pr !== undefined) {
   const at = head ? spawnSync('git', ['rev-parse', '--verify', '--quiet', `${head}^{commit}`], { encoding: 'utf8' }).stdout.trim() : '';
   if (typeof own === 'string') bodyUnread = `#${pr} could not be read (${own})`;
   else if (!at) bodyUnread = 'no head was named (--head), so the body cannot be pinned to the commit checked';
-  else if (own.head.sha !== at) bodyUnread = `#${pr}'s head on GitHub is ${own.head.sha.slice(0, 7)}, not the head checked (${at.slice(0, 7)})`;
+  else if (own.head.sha !== at) bodyUnread = otherHead = `#${pr}'s head on GitHub is ${own.head.sha.slice(0, 7)}, not the head checked (${at.slice(0, 7)})`;
   else if (own.state !== 'open') bodyUnread = `#${pr} is ${own.state}, not open`;
   else if (!baseBranch || own.base?.ref !== baseBranch) bodyUnread = `#${pr} merges into ${own.base?.ref ?? 'an unread base'}, not ${baseBranch || 'a base this check could name'}`;
   else if (own.head.repo?.full_name?.toLowerCase() !== repo.toLowerCase()) bodyUnread = `#${pr}'s head is in ${own.head.repo?.full_name ?? 'an unread repository'}, not ${repo}`;
@@ -112,7 +117,9 @@ const r = selfMerge({
   body,
   afterReview,
 });
-console.log(`self-merge: ${r.verdict}`);
+const verdict = otherHead ? 'held' : r.verdict;
+console.log(`self-merge: ${verdict}`);
+if (otherHead) console.log(`  held      ${otherHead}: check the commit it will land`);
 for (const why of r.reasons) console.log(`  held      ${why}${bodyUnread && /PR body was not read/.test(why) ? ` (${bodyUnread})` : ''}`);
-if (r.verdict === 'open') for (const why of r.lifted) console.log(`  reviewed  ${why}`);
-process.exit(r.verdict === 'open' ? 0 : 1);
+if (verdict === 'open') for (const why of r.lifted) console.log(`  reviewed  ${why}`);
+process.exit(verdict === 'open' ? 0 : 1);

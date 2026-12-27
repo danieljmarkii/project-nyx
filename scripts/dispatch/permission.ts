@@ -8,6 +8,7 @@
 // that can see it is the dispatcher, through `get_session`. Every run, wake and check-in
 // passes each child's `needs_action` here, and what this returns goes under *Needs you*.
 
+import { isQuestion } from './board.ts';
 import type { Launch, SessionBucket } from './plan.ts';
 import { rowLabel, type Wake } from './stall.ts';
 
@@ -23,6 +24,7 @@ export type PromptInput = {
   sessions: Record<string, SessionBucket>;
   needsAction: Record<string, string | null | undefined>; // session → post_turn_summary.needs_action, raw
   titles?: Record<string, string>; // session → its title, so the PM can find it
+  applies?: Record<string, string[]>; // `PR-07` → the numbers of the migrations its open PR adds, not applied yet
   wakes: Wake[]; // kept for the caller's shape; a wake never hides a prompt (a stop predates the dialog)
 };
 
@@ -33,6 +35,7 @@ export type Prompt = {
   needsAction: string;
   // permission → the dialog's own words; blocked → blocked on wording (or none) this does not know
   kind: 'permission' | 'blocked';
+  applies?: string[];
 };
 
 // A working child has answered (or never had) the dialog; a gone one cannot be answered.
@@ -56,7 +59,10 @@ export function findPrompts(input: PromptInput): Prompt[] {
     // Blocked on a wording this does not know, or on none: the child may be on a dialog the
     // regex misses, and a stop it sent earlier says nothing about one opened since, so it is
     // listed whatever its wakes. A child also waiting on its own stop shows twice; that errs loud.
-    else if (bucket === 'blocked') out.push({ ...base, kind: 'blocked' });
+    else if (bucket === 'blocked') {
+      const applies = /\b(?:apply|migration|merge)\b/i.test(text) ? input.applies?.[base.row] : undefined;
+      out.push({ ...base, kind: 'blocked', ...(applies?.length ? { applies } : {}) });
+    }
   }
   return out;
 }
@@ -69,7 +75,12 @@ export function unread(input: Pick<PromptInput, 'alias' | 'launches' | 'sessions
   return [...new Set(live.map((l) => l.session!))].filter((s) => !(s in input.needsAction));
 }
 
+// A database change is applied by a word typed in the dispatcher's chat. The session that wrote it
+// may not apply it, so the PM is never sent there with that word. A question about it is answered
+// there all the same, and only that session can take the answer.
 export function promptLine(p: Prompt): string {
+  const words = p.applies?.map((n) => `"apply ${n}"`).join(', then ');
+  if (words && !isQuestion(p.needsAction)) return `${p.row} — waits for ${words}, typed here and not in its own session: "${p.needsAction}" in "${p.title}" (${p.session})`;
   const what = p.kind === 'permission' ? 'a permission prompt' : 'blocked';
-  return `${p.row} — ${what}: "${p.needsAction}" in "${p.title}" (${p.session}); open that session and answer it`;
+  return `${p.row} — ${what}: "${p.needsAction}" in "${p.title}" (${p.session}); open that session and answer it${words ? `. ${words} itself is typed here, never there` : ''}`;
 }

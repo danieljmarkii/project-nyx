@@ -14,13 +14,16 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
-type Mutant = { check: string; file: string; from: string; to: string };
+/** `cases`: the end to end cases that prove it, for a file the four suites below never run. */
+type Mutant = { check: string; file: string; from: string; to: string; cases?: string };
 
 const S = 'scripts/steward/checks.ts';
 const CLI = 'scripts/steward/checks-cli.ts';
 const CI = '.github/workflows/ci.yml';
 const SIM = '.github/workflows/sim-smoke.yml';
 const STALL = 'scripts/dispatch/stall.ts';
+const MC = 'scripts/steward/merge-check.sh';
+const MC_SIM = 'simulator run on main';
 const FAILS = "if (holding.some((r) => finished(r) && !passed(r))) return { state: 'failure' };";
 
 const MUTANTS: Mutant[] = [
@@ -41,7 +44,10 @@ const MUTANTS: Mutant[] = [
   { check: 'a package file is native', file: S, from: '|package(-lock)?\\.json)$', to: ')$' },
   { check: 'a skipped cold build alone proves nothing', file: S, from: " && warm && /^(in_progress|completed)$/.test(warm.status) && warm.conclusion !== 'skipped')", to: ')' },
   { check: 'a reuse that has not started proves nothing', file: S, from: "/^(in_progress|completed)$/.test(warm.status) && ", to: "warm.status !== 'queued' && " },
-  { check: 'a failed build is failed while the job still runs', file: S, from: "  if (cold?.conclusion && cold.conclusion !== 'skipped') return 'failed';\n", to: '' },
+  { check: 'a failed build is failed while the job still runs', file: S, from: "  if (cold?.conclusion && !/^(skipped|cancelled)$/.test(cold.conclusion)) return 'failed';\n", to: '' },
+  { check: 'a run that ended before the build is not "no machine"', file: S, from: "return steps.length ? 'cut short' : 'no machine';", to: "return 'no machine';" },
+  { check: 'a run that ended before the build is never READY', file: S, from: "if (build === 'cut short') {", to: 'if (false) {' },
+  { check: 'a native file moved out of its folder is read under its old name', file: CLI, from: '(f.previous_filename ? [f.filename, f.previous_filename] : [f.filename])', to: '[f.filename]' },
   { check: 'a run still going is waiting', file: S, from: "  if (!run || !finished(run)) return 'waiting';\n", to: '' },
   { check: 'a red check is FAILED before anything else', file: S, from: "if (red.length) return out('FAILED'", to: "if (false) return out('FAILED'" },
   { check: 'a native change is read for its build', file: S, from: 'const build = native.length ? nativeBuild(', to: "const build = native.length > 99 ? nativeBuild(" },
@@ -77,7 +83,16 @@ const MUTANTS: Mutant[] = [
   { check: 'a session with no Mac is told at all', file: STALL, from: "const unsure = pr.checks?.state === 'unsure';", to: 'const unsure = false;' },
   { check: 'a compiled app does not wait for the flow after it', file: S, from: "  if (cold?.conclusion === 'success') return 'compiled';\n", to: '' },
   { check: 'the reused app counts as compiled', file: S, from: "warm.conclusion !== 'skipped') return 'compiled';", to: "warm.conclusion !== 'skipped') return 'waiting';" },
-  { check: 'no machine is not a failure', file: S, from: "return steps.length ? 'failed' : 'no machine';", to: "return 'failed';" },
+  { check: 'no machine is not a failure', file: S, from: "return steps.length ? 'cut short' : 'no machine';", to: "return 'cut short';" },
+  { check: 'a stopped build is not a build that failed', file: S, from: '!/^(skipped|cancelled)$/.test(cold.conclusion)', to: '!/^skipped$/.test(cold.conclusion)' },
+  { check: 'it names the step the run ended at', file: S, from: 's.conclusion && !PASS.has(s.conclusion)', to: "s.conclusion === 'cancelled'" },
+  { check: 'and how to run it again', file: S, from: 'Run it again: ${again}. ', to: '' },
+  // The simulator on main holds nothing, so whoever merges next is told of a red one.
+  { check: 'a red simulator run on main is said', file: MC, from: 'select(. != null and .conclusion != "success")', to: 'select(false)', cases: MC_SIM },
+  { check: 'a run still going, or one a newer merge replaced, is read past', file: MC, from: '[$runs[] | select(.status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped")][0]', to: '$runs[0]', cases: MC_SIM },
+  { check: 'a Mac that never came is said', file: MC, from: ' and .status == "completed" and .conclusion == "cancelled")', to: ' and false)', cases: MC_SIM },
+  { check: 'and only of the newest run', file: MC, from: '($runs[0] | select(. != null and .status', to: '([$runs[] | select(.status == "completed")][0] | select(. != null and .status', cases: MC_SIM },
+  { check: 'a note about the simulator moves no verdict', file: MC, from: '    "$tmp/sim-runs.json" 2>/dev/null\nfi\n', to: '    "$tmp/sim-runs.json" 2>/dev/null\n  ci_red=1\nfi\n', cases: MC_SIM },
   { check: 'green is dated by the last completion', file: S, from: "doneAt: at(Math.max(...times))", to: "doneAt: at(Math.min(...times))" },
 ];
 
@@ -94,7 +109,8 @@ for (const m of MUTANTS) {
   }
   fs.writeFileSync(abs, original.replace(m.from, () => m.to));
   try {
-    if (spawnSync('npx', ['jest', '--silent', ...SUITES], { cwd: ROOT, encoding: 'utf8' }).status !== 0) console.log(`✓ killed   ${m.check}`);
+    const suites = m.cases ? ['guards/mergeCheck.test.ts', '-t', m.cases] : SUITES;
+    if (spawnSync('npx', ['jest', '--silent', ...suites], { cwd: ROOT, encoding: 'utf8' }).status !== 0) console.log(`✓ killed   ${m.check}`);
     else {
       console.log(`✗ SURVIVED ${m.check}`);
       survived += 1;

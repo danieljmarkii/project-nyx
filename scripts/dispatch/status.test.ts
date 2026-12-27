@@ -19,6 +19,7 @@ import {
   parseLaunchLines,
   prSafe,
   runPosts,
+  titleOf,
   unreadLaunches,
   validateStatusUpdate,
   whoRuns,
@@ -46,7 +47,7 @@ const FULL: Closing = {
   go: GO,
   pausedAt: PAUSE,
   out: [{ name: '07', at: '2026-12-24T16:20:00Z' }, { name: 'CUL-9012', at: '2026-12-24T16:30:00Z' }],
-  queued: [{ name: '05 + 06', at: '2026-12-24T15:00:00Z' }, { name: 'CUL-9011', at: '2026-12-24T15:10:00Z' }],
+  queued: [{ name: '05 + 06', at: '2026-12-24T15:00:00Z', what: 'The third printer reads the tag' }, { name: 'CUL-9011', at: '2026-12-24T15:10:00Z' }],
   readTo: { session: OLD, id: '7c1d2e3f-3333-4abc-8def-0123456789ab', at: '2026-12-24T17:10:00Z' },
 };
 const EMPTY: Closing = { dispatcher: ME, out: [], queued: [] };
@@ -97,6 +98,7 @@ describe('a launch line', () => {
       'PR-03 (the third printer): session session_01Child',
       '**CUL-9003** is in session_01Child now',
       '| PR-03 | session_01Child | claude/fixture-go-pr03-12241705 |',
+      '| PR-03 | session_01Child | at work |',
       'The PM typed "go 03". PR-03 is running on `claude/fixture-go-pr03-12241705`, session session_01Child.',
     ];
     const text = [...own, `* ${LINE}`, 'The PM typed "go 03", so claude/fixture-go-pr03-12241705 is building it.', 'This session took over from session_01Child.', 'Started two rows.'].join('\n');
@@ -106,6 +108,7 @@ describe('a launch line', () => {
       'PR-03 (the third printer): session session_01Child',
       'CUL-9003 is in session_01Child now',
       '| PR-03 | session_01Child | claude/fixture-go-pr03-12241705 |',
+      '| PR-03 | session_01Child | at work |',
       'The PM typed "go 03". PR-03 is running on claude/fixture-go-pr03-12241705, session session_01Child.',
     ]);
     expect(unreadLaunches(text, new Set([CHILD]))).toEqual([]);
@@ -143,6 +146,20 @@ describe('the closing lines', () => {
     expect([closingLine(p.body, 'Teach'), closingLine(p.body, 'Check-in')]).toEqual(['PR-03 + 04', FULL.checkIn]);
     expect(whoRuns({ posts: [p], self: ME, sessions: { [NEXT]: 'working' }, now: NOW })).toEqual({ mine: false, session: NEXT, at: POSTED });
     expect(due(p, { ...FULL, dispatcher: NEXT })).toEqual([]);
+  });
+
+  // One mark left in it splits the entry, and the row is no longer queued.
+  it.each([
+    ['The third printer', 'The third printer'],
+    ['Print, then (once) check · the tag, twice over', 'Print then once check the tag'],
+    [`The [third printer](https://example.com/a) of ${linked('CUL-9003')} + 4`, 'The third printer of CUL 9003'],
+    ['**Étiquette** für `Tür` 7: наклейка', 'Étiquette für Tür 7 наклейка'],
+    ['—', ''],
+  ])('carry the title %j as %j', (title, what) => {
+    expect(titleOf(title)).toBe(what);
+    const queued = [{ name: '03', at: PAUSE, ...(what && { what }) }, { name: '04', at: PAUSE }];
+    expect(carriedIn([post(run(...closingLines({ ...EMPTY, queued })))])).toMatchObject({ queued, notes: [] });
+    expect(closingLines({ ...EMPTY, queued })[6]).toBe(`Queued: PR-03 (${PAUSE}${what && ` · ${what}`}), PR-04 (${PAUSE})`);
   });
 
   it('are the last lines that open with their names, whatever the digest above says', () => {
@@ -274,6 +291,18 @@ describe('who runs the project', () => {
       const posts = [post(by(ME, `Successor: ${NEXT}`), handed), post(by(NEXT), first)];
       for (const listed of [posts, [...posts].reverse()]) expect(who(listed)).toEqual({ ...theirs, at: late });
     }
+  });
+
+  // A word typed on in the chat that handed it over is posted by that chat, or by nobody.
+  it.each<[string, Post[], SessionBucket | null, object]>([
+    ['is still there', [post(by(NEXT, `Successor: ${ME}`))], 'completed', { mine: true }],
+    ['is gone', [post(by(NEXT, `Successor: ${ME}`))], 'gone', { mine: true, from: NEXT }],
+    ['failed', [post(by(NEXT, `Successor: ${ME}`))], 'failed', { mine: true, from: NEXT }],
+    ['nobody looked at', [post(by(NEXT, `Successor: ${ME}`))], null, { mine: true, unread: `whether ${NEXT}, which handed this over, is still there (get_session, into \`sessions\`; "gone" when there is none or it is archived)` }],
+    ['named nobody as its dispatcher', [post(by('<this session>', `Successor: ${ME}`))], null, { mine: true }],
+    ['is gone, and this one has posted since', [post(by(ME)), post(by(NEXT, `Successor: ${ME}`), '2026-12-24T09:00:00Z')], 'gone', { mine: true }],
+  ])('it was handed to this one by a chat that %s', (_what, posts, state, want) => {
+    expect(who(posts, { state })).toEqual(want);
   });
 
   it.each<[string, Over, object]>([
@@ -413,18 +442,36 @@ describe('an update is due', () => {
 });
 
 describe('the check-in', () => {
+  const wake = (alias: string, nextRunAt: string, more = {}) => ({ prompt: `/dispatch wake · ${alias} · check-in`, nextRunAt, ...more });
+
   it("is this project's next one in the routines, and never one that is off or gone by", () => {
-    const wake = (alias: string, nextRunAt: string, more = {}) => ({ prompt: `/dispatch wake · ${alias} · check-in`, nextRunAt, ...more });
     const triggers = [
       wake('Fixture go', '2026-12-25T13:41:00Z'),
       wake('Fixture go', '2026-12-24T19:30:00Z', { enabled: false }),
       wake('Fixture go', '2026-12-24T17:00:00Z'),
       wake('Another project', '2026-12-24T18:30:00Z'),
-      { message: '/dispatch wake · Fixture go · check-in', nextRunAt: '2026-12-25T14:41:00+02:00' }, // 12:41Z, and first
+      wake('Fixture go', '2026-12-25T14:41:00+02:00'), // 12:41Z, and first
       { prompt: '/dispatch progress · Fixture go', nextRunAt: '2026-12-24T18:45:00Z' },
+      { nextRunAt: '2026-12-24T18:50:00Z' },
     ];
     expect(checkInFrom(triggers, 'Fixture go', NOW)).toBe('2026-12-25T14:41:00+02:00');
     expect(checkInFrom(triggers.slice(1, 4), 'Fixture go', NOW)).toBeUndefined();
+  });
+
+  // One armed in the chat that ran the project before wakes that chat, so nobody looked here.
+  it("is this session's own: another one's wakes another chat", () => {
+    const theirs = wake('Fixture go', '2026-12-24T19:00:00Z', { session: OLD });
+    const mine = wake('Fixture go', '2026-12-25T13:41:00Z', { session: ME });
+    expect(checkInFrom([theirs, mine], 'Fixture go', NOW, ME)).toBe('2026-12-25T13:41:00Z');
+    expect(checkInFrom([theirs], 'Fixture go', NOW, ME)).toBeUndefined();
+    expect(checkInFrom([theirs, mine], 'Fixture go', NOW)).toBe('2026-12-24T19:00:00Z');
+    expect(checkInFrom([wake('Fixture go', '2026-12-24T19:00:00Z')], 'Fixture go', NOW, ME)).toBe('2026-12-24T19:00:00Z');
+  });
+
+  it("the weekday update's own wake is asked for by its kind, and is no check-in", () => {
+    const update = { prompt: '/dispatch wake · Fixture go · progress', nextRunAt: '2026-12-24T19:45:00Z' };
+    expect(checkInFrom([update], 'Fixture go', NOW)).toBeUndefined();
+    expect(checkInFrom([update, wake('Fixture go', '2026-12-24T19:00:00Z')], 'Fixture go', NOW, ME, 'progress')).toBe('2026-12-24T19:45:00Z');
   });
 });
 
@@ -480,7 +527,7 @@ describe('the hand over', () => {
     expect(lines.slice(3, 12).map((l) => l.trim())).toEqual(closingLines({ ...FULL, successor: '<the new session id>' }));
     expect(lines.slice(12)).toEqual([
       "  3. Delete this session's `/dispatch progress · Fixture go` trigger; the successor arms its own.",
-      '  4. Stop. Step 0 forwards every later wake to the successor.',
+      '  4. Tell the PM in one line that Fixture go carries on in the new session, and to leave this chat open until the rows it started have landed: they report here. Then stop. Step 0 forwards every later wake.',
     ]);
   });
 

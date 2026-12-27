@@ -12,6 +12,7 @@
 #      cause, and does any of them add a migration with the same number as this branch?
 #   4. Is main's own CI red right now? Landing on a red main buries the failure under
 #      one more merge (2026-10-03: an hour red while children kept merging, CUL-1522).
+#      A red simulator run on main is a note beside it, and moves nothing (CUL-2854, D6).
 #   5. May it merge itself (CUL-2874, A12 in CUL-2994)? scripts/steward/selfMerge.ts holds
 #      the gate's own files, a migration, the guarding docs and a deploy under the 1.2.0
 #      checkpoint; product, clinical and privacy paths open on the reviews the plan names
@@ -159,6 +160,7 @@ base_ref="origin/main"
 # PATH, and production uses whatever `gh` the session has.
 ci_workflow="ci.yml"
 deploy_workflow="edge-deploy.yml"
+sim_workflow="sim-smoke.yml"
 head_ref="HEAD"
 fetch=1
 max_list=20
@@ -687,6 +689,20 @@ else
   fi
 fi
 echo "$ci_line"
+
+# The simulator run on main holds nothing, so these are notes and never the verdict. They are
+# printed here because `/dispatch` names a red one only when something wakes it after the run
+# ends, and whoever merges next reads this. A read that fails says nothing.
+if [ -n "${slug:-}" ] && gh api "repos/$slug/actions/workflows/$sim_workflow/runs?branch=$main_branch&event=push&per_page=10" >"$tmp/sim-runs.json" 2>/dev/null; then
+  jq -r --arg slug "$slug" '[.workflow_runs[]?] as $runs
+    | ([$runs[] | select(.status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped")][0]
+       | select(. != null and .conclusion != "success")
+       | "note: the simulator run on main says \(.conclusion) (\(.html_url)). It holds nothing; read it, and file what it found if nobody has"),
+      # The newest cannot have been replaced by a later one, so cancelled there means no Mac came.
+      ($runs[0] | select(. != null and .status == "completed" and .conclusion == "cancelled")
+       | "note: the newest simulator run on main never got a Mac (\(.html_url)), so nothing has run the app since. Ask for it again: gh api -X POST repos/\($slug)/actions/runs/\(.id)/rerun-failed-jobs")' \
+    "$tmp/sim-runs.json" 2>/dev/null
+fi
 
 # ---- 5. Is landing it a production write? ------------------------------------------------
 

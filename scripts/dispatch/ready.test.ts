@@ -8,10 +8,10 @@ import { noteGaps } from './ready.ts';
 
 const DONE = 'no `Done when` line in its build note';
 const VERIFY = 'no verify line in its build note';
-const gapsOf = (body: string, what = 'The printer') => {
-  const table = `| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | ${what} | — | A |\n| 02 | CUL-2 | The reader | — | A |\n`;
+const gapsOf = (body: string, what = 'The printer', { after = '—', over = '', wave = '', onPath }: { after?: string; over?: string; wave?: string; onPath?: boolean } = {}) => {
+  const table = `${over}| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n${wave}| 01 | CUL-1 | ${what} | ${after} | A |\n| 02 | CUL-2 | The reader | — | A |\n`;
   const row = parsePage(`${table}\n${body}\n`).rows[0];
-  return noteGaps(row, gateOf(row));
+  return noteGaps(row, gateOf(row), onPath);
 };
 const gaps = (note: string, what?: string) => gapsOf(`**PR-01:** ${note}`, what);
 const WHOLE = 'Mode: BUILD. Done when: it prints. Verify with: the suite.';
@@ -50,6 +50,9 @@ describe('a wait nothing else reads', () => {
   it.each([
     'On hold until the round is ruled', 'Do not start before PR-02', "Don't start this one yet", 'Waits on Gate 8 of CUL-900', 'Wait for the look', 'Waits until spring',
     'Starts when PR-02 merges', 'Starts only after the cut', 'Start once the key is in', 'Not before 2027-01-05', 'Not until the look', 'Parked until spring',
+    'Must wait for PR-02', 'Runs after the cut', 'Comes after the look', 'Only after PR-02', 'After PR-02, because the printer reads it', 'Once PR-02 merges', 'After CUL-900 merges', 'Once CUL-900 merges', 'Once [CUL-900] merges', 'Runs last', 'Goes second', 'Lands alone', 'Comes third', 'Runs by itself',
+    'Never beside PR-02', 'Never before the cut', 'Never alongside another row of this lane', 'Not yet', 'Do not start this one', "Can't start before the key", 'Cannot start this week',
+    'Blocked by CUL-900', 'Also blocked by [CUL-900]', 'Depends on the brief', 'Needs PR-02', 'Needs CUL-900 first', 'Needs your ruling', 'Needs the ruling on CUL-900', 'Needs a ruling', 'Needs your look', 'Hold for the look', 'Hold until the look', 'Never with PR-02', 'Never until the look', 'Don’t start this one yet', 'Can’t start before the key', 'Paused', 'Skip for now',
   ])('"%s" is said wherever a sentence of the note opens with it', (wait) => {
     for (const note of [`${wait}. ${WHOLE}`, `${WHOLE} ${wait}.`, `${WHOLE}\n\n* **${wait}.**`, `${WHOLE}\n\n* The files; ${wait}.`]) expect(gaps(note)).toEqual([said(wait)]);
     // A bullet inside the note's own list item.
@@ -60,19 +63,70 @@ describe('a wait nothing else reads', () => {
     expect(gaps(`${WHOLE} ${words}`)).toEqual([]);
   });
 
+  // Its After holds the row on the same thing, and the note only says why.
+  it.each<[string, string, boolean]>([
+    ['After PR-02, because both edit the reader', 'PR-02', true],
+    ['Runs after PR-02 (both edit the reader)', 'PR-02', true],
+    ['Starts after PR-02 and CUL-900, since both edit the reader', 'PR-02, CUL-900 merged', true],
+    ['After PR-02', 'PR-02', true],
+    ['After PR-02, CUL-900', 'PR-02, CUL-900 merged', true],
+    ['Comes after PR-02, so the reader is there', 'PR-02', true],
+    ...['all three edit it', 'they share a file', 'it prints the reader'].map((why): [string, string, boolean] => [`After PR-02 (${why})`, 'PR-02', true]),
+    ['After PR-02 (and the cut tag)', 'PR-02', false],
+    ['Runs after CUL-900, because both edit the reader', '—', false],
+    ['After PR-02, because both edit the reader', '—', false],
+    ['After PR-02 and CUL-900', 'PR-02', false],
+    ['After PR-02, once the PM has looked', 'PR-02', false],
+    ['After PR-02 and the cut tag', 'PR-02', false],
+  ])('"%s" with After "%s" repeats it: %s', (words, after, repeats) => {
+    expect(gapsOf(`**PR-01:** ${WHOLE} ${words}.`, undefined, { after })).toEqual(repeats ? [] : [said(words)]);
+  });
+
+  it('a label with nothing behind it hides no wait', () => {
+    expect(gaps('Mode: BUILD. Verify with: the suite. Done when: not yet; waits on the cut.')).toEqual([DONE, said('waits on the cut')]);
+  });
+
   it('a link in it is printed by its words', () => {
+    expect(gapsOf(`**PR-01:** ${WHOLE} Runs after [CUL-900](https://linear.app/x/issue/CUL-900/the-brief), because both edit the reader.`, undefined, { after: 'CUL-900 merged' })).toEqual([]);
     expect(gaps(`${WHOLE} Waits on [CUL-900](https://linear.app/x/issue/CUL-900/the-brief) to be ruled.`)).toEqual([said('Waits on [CUL-900] to be ruled')]);
   });
 });
 
 it.each([
   'The printer (on hold)', '~~The printer~~', 'The printer (parked until spring)', 'The printer (held)', 'The printer (Paused)', 'The printer (dropped)', 'The printer (cut from this round)', 'The printer (canceled)', 'The printer (cancelled)',
-  'The printer [on hold]', 'The printer (**on hold**)', '(On hold) The printer', 'The printer (blocked)', 'The printer (deferred)', 'The printer (postponed)', 'The printer (waiting on the look)',
+  'The printer (not now)', 'The printer (later)', 'The printer (after the cut tag)', 'The printer (until the round is ruled)', 'The printer (skipped)', 'The printer (removed)', 'The printer (superseded by 03)', 'The printer (merged as #1900)', 'The printer (done)', 'The printer. **Moved to Record**', 'The printer. **Folded into 01**',
+  'The printer [on hold]', 'The printer (**on hold**)', 'The printer (*on hold*)', 'The printer (_on hold_)', 'The printer (__held__)', '(On hold) The printer', 'The printer (blocked)', 'The printer (deferred)', 'The printer (postponed)', 'The printer (waiting on the look)',
 ])('a title that says the row is held or dropped holds it: %s', (what) => {
   expect(gaps(WHOLE, what)).toEqual(['its title says it is held or dropped: say in After what it waits for, or take it off Done means']);
 });
 
-it.each(['A held note prints its reason', 'The cut tag (after the build)', 'The printer (a paper hold)'])('a title that only uses such a word does not: %s', (what) => {
+// A page sets rows aside under a heading or a wave's title, and the row's own line says nothing.
+describe('a row that stands with the ones set aside', () => {
+  const aside = (title: string) => `it stands under "${title}", which reads as set aside: say in After what it waits for, or take it off Done means`;
+  const NOTE = `**PR-01:** ${WHOLE}`;
+  it.each(['Later', 'Not now', 'Parked', 'On hold', 'Cut from this round', 'Deferred to spring', 'After your device look', 'Wave 3: after the PM rules', 'Waits for the ruling', 'Waits on the key', 'Paused', 'Dropped', 'Off the run order'])('"%s" over it holds it, as a heading or a wave', (title) => {
+    expect(gapsOf(NOTE, undefined, { over: `### ${title}\n\n` })).toEqual([aside(title)]);
+    expect(gapsOf(NOTE, undefined, { wave: `| **${title}** | | | | |\n` })).toEqual([aside(title)]);
+    // Off the Done means path no go reaches it, and the PM's own word starts it.
+    expect(gapsOf(NOTE, undefined, { over: `### ${title}\n\n`, onPath: false })).toEqual([]);
+  });
+
+  it.each(['Run order', 'Wave 2: the reader', 'What we build', 'After the reader lands'])('"%s" over it does not', (title) => {
+    expect(gapsOf(NOTE, undefined, { over: `### ${title}\n\n`, wave: `| **${title}** | | | | |\n` })).toEqual([]);
+  });
+
+  it('a heading counts for the rows of each wave under it', () => {
+    expect(gapsOf(NOTE, undefined, { over: '### Later\n\n', wave: '| **Wave 2: the reader** | | | | |\n' })).toEqual([aside('Later')]);
+  });
+
+  it('a long title is cut, and the row under the next heading is free of it', () => {
+    const long = 'Parked until the export is signed off by everyone who reads it, and then some more';
+    expect(gapsOf(NOTE, undefined, { over: `### ${long}\n\n` })).toEqual([aside(long.slice(0, 60))]);
+    expect(gapsOf(NOTE, undefined, { over: '### Parked\n\nNothing.\n\n### Run order\n\n' })).toEqual([]);
+  });
+});
+
+it.each(['A held note prints its reason', 'The cut tag, after the build', 'The printer (a paper hold)'])('a title that only uses such a word does not: %s', (what) => {
   expect(gaps(WHOLE, what)).toEqual([]);
 });
 

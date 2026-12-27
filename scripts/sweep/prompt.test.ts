@@ -81,6 +81,9 @@ describe('a rendered prompt', () => {
 
   it('never ends a turn mid-CI, since no stalled-child note will come', () => {
     expect(render(pick())).toMatch(/wait with a background `sleep`/);
+    // On what holds a merge, never on every run: the layout pictures can take an hour more.
+    expect(render(pick())).toMatch(/run `scripts\/steward\/checks-cli\.ts <n>`\. While it prints `checks: WAITING`, wait/);
+    expect(render(pick())).not.toMatch(/any run is queued or running/);
   });
 
   it('routine, plan-gated and shaping rows each get their own gate', () => {

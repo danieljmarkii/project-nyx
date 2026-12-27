@@ -1,6 +1,6 @@
 // Facts the dispatch script reads from the repository's own files rather than from the
 // dispatcher (CUL-1872): what a hand-written list could get wrong, and where being wrong is
-// QUIET. Read-only; its one network call is the fetch of main that `rollbacksOnMain` makes.
+// QUIET. Read-only; its one network call is the fetch of main that `factsOnMain` makes.
 //
 // WHY. The sort's dark proof honours the `{"enabled": false, "allowlist": []}` object only for
 // a key the code reads through the allowlist resolver. A kill switch read by
@@ -57,25 +57,39 @@ export function productionLibFromCode(): string[] | undefined {
   return files.map((f) => path.relative(ROOT, f)).filter((f) => f.startsWith('lib/')).sort();
 }
 
-// The merges that were undone on main (CUL-2885). GitHub calls such a PR merged for ever, so
-// the rows waiting on it would start over code that is not there. A dispatcher's checkout is as
-// old as its session, so main is fetched first, as rollback-cli.ts does, and a fetch that fails
-// is not read. With no fetch (the tests, and `run` stands in for git in them), main's last
-// known copy, then this checkout's. Undefined when it cannot be read.
+// What main says now: the merges that were undone there (CUL-2885), whether the first public build
+// has shipped, which ends every go, and the PM's yes to going on after it (CUL-3367). GitHub calls
+// an undone PR merged for ever, so the rows waiting on it would start over code that is not there.
+// A dispatcher's checkout is as old as its session, so main is fetched first, as rollback-cli.ts
+// does, and a fetch that fails is not read. With no fetch (the tests, and `run` stands in for git
+// in them), main's last known copy, then this checkout's. Each is undefined when it cannot be read.
 const ROLLBACKS = 'scripts/steward/rollbacks.json';
+const GATE = 'scripts/steward/selfMerge.ts';
+const GO = 'scripts/dispatch/go.ts';
 export type Git = (args: string[]) => string;
+export type OnMain = { rollbacks?: { pr: number; why?: string }[]; publicBuild?: boolean; renewed?: { on: string; issue: string } };
 const git: Git = (args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 });
-export function rollbacksOnMain(o: { fetch: boolean; run?: Git }): { pr: number; why?: string }[] | undefined {
+export function factsOnMain(o: { fetch: boolean; run?: Git }): OnMain {
   const run = o.run ?? git;
-  const main = () => run(['show', `origin/main:${ROLLBACKS}`]);
-  const copies = o.fetch ? [() => (run(['fetch', '--quiet', 'origin', 'main']), main())] : [main, () => fs.readFileSync(path.join(ROOT, ROLLBACKS), 'utf8')];
-  for (const read of copies) {
+  const tried = <T>(read: () => T): T | undefined => {
     try {
-      const { rollbacks } = JSON.parse(read()) as { rollbacks: { pr: number; why?: string }[] };
-      return rollbacks.map((r) => ({ pr: r.pr, why: r.why }));
+      return read();
     } catch {
-      continue; // no such ref, no network, or not the ledger's shape: the next copy, or the caller's word
+      return undefined; // no such ref, no network, or another shape: the next copy, or the caller's word
     }
-  }
-  return undefined;
+  };
+  if (o.fetch && tried(() => run(['fetch', '--quiet', 'origin', 'main'])) === undefined) return {};
+  const read = <T>(file: string, of: (text: string) => T): T | undefined =>
+    tried(() => of(run(['show', `origin/main:${file}`]))) ?? (o.fetch ? undefined : tried(() => of(fs.readFileSync(path.join(ROOT, file), 'utf8'))));
+  return {
+    rollbacks: read(ROLLBACKS, (text) => (JSON.parse(text) as { rollbacks: { pr: number; why?: string }[] }).rollbacks.map((r) => ({ pr: r.pr, why: r.why }))),
+    publicBuild: read(GATE, (text) => {
+      const says = /^export const PUBLIC_BUILD_SHIPPED = (true|false);/m.exec(text)?.[1];
+      return says === undefined ? undefined : says === 'true';
+    }),
+    renewed: read(GO, (text) => {
+      const [, on, issue] = /^export const ONE_GO_AFTER_PUBLIC\b[^=]*= \{ on: '([^']+)', issue: '([^']+)' \};/m.exec(text) ?? [];
+      return on && issue ? { on, issue } : undefined;
+    }),
+  };
 }

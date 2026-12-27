@@ -164,9 +164,12 @@ describe('a run order (Engines v3 at 21:10Z on 10/5)', () => {
 
   it('on you: each question once, with the rows it frees by itself and the rows it holds', () => {
     const holds = holdsFromPlan(plan);
-    expect(holds).toContainEqual({ text: 'D2', frees: 1, holds: 1 });
+    expect(holds).toContainEqual({ text: 'your answer to D2', frees: 1, holds: 1 });
     // The last two hold one row between them, so neither frees it alone.
-    expect(holds.map((h) => [h.frees, h.holds])).toEqual([[1, 1], [1, 1], [0, 1], [0, 1]]);
+    const asked = holds.filter((h) => h.holds);
+    expect(asked.map((h) => [h.frees, h.holds])).toEqual([[1, 1], [1, 1], [0, 1], [0, 1]]);
+    // Before them, each pull request whose session's word nobody has.
+    expect(holds.map((h) => h.text)).toEqual(['PR-36 (#1072)', 'PR-36a (#1074)', ...asked.map((h) => h.text)]);
   });
 
   // CUL-3367 R6: PR-23a's session stopped to ask, so its row waits on the PM and does not run.
@@ -190,7 +193,7 @@ describe('what the update says of the go', () => {
   const issues = (over: Record<string, object> = {}) => Object.fromEntries(Array.from({ length: 7 }, (_, i) => `CUL-900${i + 1}`).map((id) => [id, { id, state: 'Todo', labels: [], blockedBy: [], ...over[id] }]));
   const planOf = (over: Partial<PlanInput>, page = PAGE) =>
     planDispatch({ now: NOW, project: { name: 'Fixture go: a project for the preflight', description: page }, prs: [], issues: issues(), claims: [], sessions: {}, launches: [], mainMigrations: [], ...over });
-  const go = { session: 'session_01Me', offer: 'o1', go: 'g1', at: '2026-11-28T09:00:00Z', rows: planOf({}).page.rows.filter((r) => r.id).map((r) => ({ row: r.id, what: r.what })) };
+  const go = { session: 'session_01Me', offer: 'o1', go: 'g1', at: '2026-11-28T09:00:00Z', listedAt: '2026-11-28T08:55:00Z', rows: planOf({}).page.rows.filter((r) => r.id).map((r) => ({ row: r.id, what: r.what })) };
   const PAUSED = '2026-11-28T11:00:00Z';
   const FIRST = { number: 901, title: 'Fixture go PR-01: x', state: 'merged' as const, headRef: 'claude/fixture-go-pr01-11280000', createdAt: NOW, mergedAt: NOW };
 
@@ -205,6 +208,7 @@ describe('what the update says of the go', () => {
     ['beside an offer without PR-01, whose merge was undone', { prs: [FIRST], rollbacks: [{ pr: 901 }] }, { live: false, offered: true }, 'ready now: PR-07 · on your "go 01": PR-01', '"go project", to start its rows'],
     ['under a go', { go }, { live: true }, 'ready now: PR-01, PR-07', 'nothing'],
     ['under a go the PM paused', { go }, { live: true, paused: PAUSED }, 'on your "go project" (it is paused): PR-01, PR-07', '"go project" starts it again (you paused it 11/28)'],
+    ['paused where no go can count', {}, { live: false, paused: PAUSED, noGo: true }, 'on your "go" and its number (it is paused): PR-01, PR-07', '"go" and its number starts a row (you paused it 11/28); a pick: PR-01, PR-07'],
     ['paused before any go', {}, { live: false, paused: PAUSED, offered: true }, 'on your "go project" (it is paused): PR-01, PR-07', '"go project" starts it again (you paused it 11/28)'],
   ])('%s', (_what, over, says, ready, onYou) => {
     const lines = update(planOf(over), says);
@@ -214,9 +218,35 @@ describe('what the update says of the go', () => {
 
   it('a row one answer frees is on that answer, and on nothing else', () => {
     const asks = PAGE.replace(/^(\| 07 \|[^|]*\|[^|]*\|)[^|]*/m, '$1 Q-1 ruled (CUL-3323) ');
-    expect(update(planOf({ go }, asks), { live: true }).slice(3, 5)).toEqual([
+    const read = { ...issues(), 'CUL-3323': { id: 'CUL-3323', state: 'Todo', labels: [], blockedBy: [] } };
+    expect(update(planOf({ go, issues: read }, asks), { live: true }).slice(3, 5)).toEqual([
       'Next: ready now: PR-01 · on your "go 06": PR-06 · on PR-01 merging: PR-02, PR-03, PR-04 · on PR-02 merging: PR-05 · on your ruling: CUL-3323 Q-1: PR-07',
-      'On you: Q-1 ruled (CUL-3323) (frees 1, holds 1)',
+      'On you: your answer to Q-1 (CUL-3323) (frees 1, holds 1)',
+    ]);
+  });
+
+  // Its answer is given and only the page is behind, or nobody read the issue it is on.
+  it('a row dispatch must settle first is on dispatch once, and on no answer of the PM\'s', () => {
+    const asks = PAGE.replace(/^(\| 07 \|[^|]*\|[^|]*\|)[^|]*/m, '$1 Q-1 ruled (CUL-3323) ');
+    const done = { ...issues(), 'CUL-3323': { id: 'CUL-3323', state: 'Done', labels: [], blockedBy: [] } };
+    for (const read of [done, issues()]) expect(update(planOf({ go, issues: read }, asks), { live: true })[3]).toBe('Next: ready now: PR-01 · on your "go 06": PR-06 · on PR-01 merging: PR-02, PR-03, PR-04 · on PR-02 merging: PR-05 · on dispatch settling it first: PR-07');
+  });
+
+  // Its work may be on main already, so no pick of it is ready.
+  it('a row whose issue is closed is on dispatch, with no go or with one', () => {
+    const closed = { issues: issues({ 'CUL-9001': { state: 'Done' } }) };
+    const next = (over: Partial<PlanInput>, says: BoardGo) => update(planOf(over), says)[3];
+    expect([next(closed, { live: false, offered: true }), next({ ...closed, go }, { live: true })]).toEqual([
+      'Next: on dispatch settling it first: PR-01 · ready now: PR-07 · on your "go 06": PR-06 · on PR-01 merging: PR-02, PR-03, PR-04 · on PR-02 merging: PR-05',
+      'Next: ready now: PR-07 · on your "go 06": PR-06 · on dispatch settling it first: PR-01 · on PR-01 merging: PR-02, PR-03, PR-04 · on PR-02 merging: PR-05',
+    ]);
+  });
+
+  it('the pull requests that wait for the PM come after what the go asks and before the questions, and one that is going is not there', () => {
+    const asks = PAGE.replace(/^(\| 07 \|[^|]*\|[^|]*\|)[^|]*/m, '$1 Q-1 ruled (CUL-3323) ');
+    const moves = [{ row: 'PR-02', pr: 902, going: false, reason: 'plan go' }, { row: 'PR-03', pr: 903, going: true }, { row: 'CUL-9050', pr: 904, going: false }];
+    expect(holdsFromPlan(planOf({ go }, asks), ['"go project", to start its rows'], moves).map((h) => h.text)).toEqual([
+      '"go project", to start its rows', 'PR-02 waits for you (#902: plan go)', 'CUL-9050 waits for your merge (#904)', 'your answer to Q-1 (CUL-3323)',
     ]);
   });
 

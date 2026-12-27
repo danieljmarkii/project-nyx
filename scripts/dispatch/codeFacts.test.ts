@@ -1,5 +1,6 @@
 // What the script reads from the repository itself, where being wrong is quiet: which switches
-// the code reads through the allowlist, and which merges were undone on main.
+// the code reads through the allowlist, and what main says now: the merges undone there, and
+// whether a go still counts.
 
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -7,7 +8,9 @@ import * as path from 'node:path';
 import { ALLOWLIST_FLAG_KEYS } from '../../lib/appConfig';
 import { ENGINE_KEYS } from '../../supabase/functions/_shared/engineFlags';
 import { fingerprintFunctions } from '../edge-deploy/fingerprint';
-import { allowlistKeysFromCode, productionLibFromCode, rollbacksOnMain, type Git } from './codeFacts.ts';
+import { PUBLIC_BUILD_SHIPPED } from '../steward/selfMerge.ts';
+import { allowlistKeysFromCode, factsOnMain, productionLibFromCode, type Git } from './codeFacts.ts';
+import { ONE_GO_AFTER_PUBLIC } from './go.ts';
 
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 
@@ -94,54 +97,78 @@ describe('the lib/ files production runs', () => {
   });
 });
 
-describe('the merges that were undone on main', () => {
+describe('what main says now', () => {
+  const [LEDGER, GATE, GO] = ['scripts/steward/rollbacks.json', 'scripts/steward/selfMerge.ts', 'scripts/dispatch/go.ts'];
   const ledger = (...rollbacks: object[]) => JSON.stringify({ rollbacks });
   const TWO = ledger({ pr: 501, why: 'it broke the build', by: 'the gate' }, { pr: 502 });
   const undone = [{ pr: 501, why: 'it broke the build' }, { pr: 502, why: undefined }];
-  // A stand-in for git: what `fetch` and `show` answer, or that they fail. It keeps the order.
-  const git = (answers: { fetch?: string; show?: string }) => {
+  const SHIPPED = { [GATE]: 'const A = 1;\nexport const PUBLIC_BUILD_SHIPPED = true; // the first one\n' };
+  // A stand-in for git: what main holds, and whether it can be fetched. It keeps what was asked.
+  const git = (main: Record<string, string>, fetches = true) => {
     const asked: string[] = [];
-    const run: Git = ([verb, ...rest]) => {
-      asked.push([verb, ...rest].join(' '));
-      const answer = answers[verb as 'fetch' | 'show'];
-      if (answer === undefined) throw new Error(`fatal: ${verb}`);
-      return answer;
+    const run: Git = (args) => {
+      asked.push(args.join(' '));
+      const text = args[0] === 'fetch' ? (fetches ? '' : undefined) : main[args[1].replace('origin/main:', '')];
+      if (text === undefined) throw new Error(`fatal: ${args[0]}`);
+      return text;
     };
     return { run, asked };
   };
 
-  it('are read from main as it is now: fetched first, then its ledger, every line of it', () => {
-    const { run, asked } = git({ fetch: '', show: TWO });
-    expect(rollbacksOnMain({ fetch: true, run })).toStrictEqual(undone);
-    expect(asked).toEqual(['fetch --quiet origin main', 'show origin/main:scripts/steward/rollbacks.json']);
-  });
-
-  it('are none when main says so', () => {
-    expect(rollbacksOnMain({ fetch: true, run: git({ fetch: '', show: ledger() }).run })).toEqual([]);
+  it('is read from main as it is now: fetched first, then its three files, every line of the ledger', () => {
+    const { run, asked } = git({ [LEDGER]: TWO, ...SHIPPED });
+    expect(factsOnMain({ fetch: true, run })).toStrictEqual({ rollbacks: undone, publicBuild: true, renewed: undefined });
+    expect(asked).toEqual(['fetch --quiet origin main', ...[LEDGER, GATE, GO].map((f) => `show origin/main:${f}`)]);
+    expect(factsOnMain({ fetch: true, run: git({ [LEDGER]: ledger() }).run }).rollbacks).toEqual([]);
   });
 
   // A dispatcher runs for days, and its copy of main is as old as its last fetch. "Not read"
   // stops the start; an old list, or an empty one, would let a row follow code that is gone.
-  it.each<[string, { fetch?: string; show?: string }]>([
-    ['the fetch failed, though an older copy of it is there', { show: TWO }],
-    ['main has no such file', { fetch: '' }],
-    ['the file is no JSON', { fetch: '', show: '<<<<<<< HEAD' }],
-    ['the file has another shape', { fetch: '', show: '[]' }],
-    ['the file is empty', { fetch: '', show: '' }],
-  ])('are not read when %s', (_k, answers) => {
-    expect(rollbacksOnMain({ fetch: true, run: git(answers).run })).toBeUndefined();
+  it('is not read at all when the fetch failed, though an older copy of it is there', () => {
+    expect(factsOnMain({ fetch: true, run: git({ [LEDGER]: TWO, ...SHIPPED }, false).run })).toEqual({});
+  });
+  it.each<[string, Record<string, string>]>([
+    ['main has no such file', {}],
+    ['the file is no JSON', { [LEDGER]: '<<<<<<< HEAD' }],
+    ['the file has another shape', { [LEDGER]: '[]' }],
+    ['the file is empty', { [LEDGER]: '' }],
+  ])('leaves the merges undone there not read when %s, and reads the rest', (_k, main) => {
+    expect(factsOnMain({ fetch: true, run: git({ ...main, ...SHIPPED }).run })).toEqual({ publicBuild: true });
+  });
+
+  // A go ends with the first public build, and the constant that says so is on main, not in the
+  // checkout of a session that has run since before it shipped.
+  it.each<[string, string, boolean | undefined]>([
+    ['shipped', 'export const PUBLIC_BUILD_SHIPPED = true;', true],
+    ['not yet', 'export const PUBLIC_BUILD_SHIPPED = false;', false],
+    ['in a comment alone', '// export const PUBLIC_BUILD_SHIPPED = true;', undefined],
+    ['as something to work out', 'export const PUBLIC_BUILD_SHIPPED = shipped();', undefined],
+    ['nowhere', '', undefined],
+  ])('the first public build, said to be %s', (_k, text, says) => {
+    expect(factsOnMain({ fetch: true, run: git({ [GATE]: text }).run }).publicBuild).toBe(says);
+  });
+
+  it("the PM's yes to going on after it, in the line that holds it", () => {
+    const line = /^export const ONE_GO_AFTER_PUBLIC\b.*$/m.exec(fs.readFileSync(GO, 'utf8'))![0];
+    const read = (text: string) => factsOnMain({ fetch: true, run: git({ [GO]: text }).run }).renewed;
+    expect(read(`// a line above\n${line.replace(/= .*$/, "= { on: '2027-02-01', issue: 'CUL-1' };")}\n`)).toEqual({ on: '2027-02-01', issue: 'CUL-1' });
+    expect(read(line.replace(/= .*$/, '= null;'))).toBeUndefined();
+    expect(read(`// ${line.replace(/= .*$/, "= { on: '2027-02-01', issue: 'CUL-1' };")}`)).toBeUndefined();
+    expect(read(line.replace(/= .*$/, "= { on: '', issue: 'CUL-1' };"))).toBeUndefined();
   });
 
   describe('with no fetch, as the tests run it', () => {
-    it("are main's last known copy, before this checkout's own", () => {
-      const { run, asked } = git({ show: TWO });
-      expect(rollbacksOnMain({ fetch: false, run })).toStrictEqual(undone);
-      expect(asked).toEqual(['show origin/main:scripts/steward/rollbacks.json']);
+    it("is main's last known copy, before this checkout's own", () => {
+      const { run, asked } = git({ [LEDGER]: TWO, ...SHIPPED });
+      expect(factsOnMain({ fetch: false, run })).toMatchObject({ rollbacks: undone, publicBuild: true });
+      expect(asked[0]).toBe(`show origin/main:${LEDGER}`);
     });
-    it("are this checkout's when there is no copy of main, and not read when it has none either", () => {
-      const read = (m: Module) => m.rollbacksOnMain({ fetch: false, run: git({}).run });
-      expect(from({ 'scripts/steward/rollbacks.json': TWO }, read)).toStrictEqual(undone);
-      expect(from({}, read)).toBeUndefined();
+    it("is this checkout's when there is no copy of main, and not read when it has none either", () => {
+      const read = (m: Module) => m.factsOnMain({ fetch: false, run: git({}).run });
+      expect(from({ [LEDGER]: TWO, ...SHIPPED }, read)).toStrictEqual({ rollbacks: undone, publicBuild: true, renewed: undefined });
+      expect(from({}, read)).toEqual({});
+      // The two constants as they stand in the code, so a line written another way is not lost.
+      expect(factsOnMain({ fetch: false, run: git({}).run })).toMatchObject({ publicBuild: PUBLIC_BUILD_SHIPPED, renewed: ONE_GO_AFTER_PUBLIC ?? undefined });
     });
   });
 });

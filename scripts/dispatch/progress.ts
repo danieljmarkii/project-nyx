@@ -21,9 +21,9 @@
 //   - On a project with no run-order table, an issue's state is Linear's, and a parent whose
 //     children are in the project is not counted (its children are).
 
-import { shortReasons, undone, type BoardGo } from './board.ts';
+import { movesForPm, shortReasons, undone, type BoardGo } from './board.ts';
 import type { Launch, Plan, PrFact } from './plan.ts';
-import type { Wake } from './stall.ts';
+import type { PrMove, Wake } from './stall.ts';
 
 export type { Wake };
 
@@ -143,14 +143,20 @@ export function nextFromPlan(plan: Plan, go: BoardGo = { live: false }): NextIte
   const free = [...plan.launch, ...plan.proposal, ...plan.overCap].filter((r) => !held.has(r));
   const stop = go.paused ? `your ${go.noGo ? '"go" and its number' : '"go project"'} (it is paused)` : go.stopped ? 'what stopped the go' : go.starts?.held.length ? 'dispatch settling it first' : 'now';
   const when = (r: string) => (go.starts?.now.includes(r) ? 'now' : go.starts?.night.includes(r) ? '7 AM' : stop);
-  const out: NextItem[] = [...free.map((r) => ({ id: `PR-${r}`, on: when(r) })), ...[...held].map(([r, on]) => ({ id: `PR-${r}`, on }))];
+  const mending = new Set(plan.settle.map((x) => x.row));
+  const closed = (r: string) => !!plan.verdicts.find((v) => v.row === r)?.closed;
+  const out: NextItem[] = [...free.map((r) => ({ id: `PR-${r}`, on: closed(r) ? 'dispatch settling it first' : when(r) })), ...[...held].map(([r, on]) => ({ id: `PR-${r}`, on }))];
   for (const v of plan.verdicts) {
     if (!v.row || v.state.kind !== 'none' || !v.reasons.length) continue;
+    if (mending.has(v.row)) {
+      out.push({ id: `PR-${v.row}`, on: 'dispatch settling it first' });
+      continue;
+    }
     const deps = v.reasons.map((r) => /^after (PR-\w+), not merged$/.exec(r)?.[1] ?? /^after (CUL-\d+), not done$/.exec(r)?.[1]);
     if (deps.every(Boolean)) out.push({ id: `PR-${v.row}`, on: `${deps.join(' + ')} merging` });
     else if (!plan.pmHolds.some((h) => h.freesOutright.includes(v.row))) out.push({ id: `PR-${v.row}`, on: shortReasons(v.reasons).join(', ') });
   }
-  for (const h of plan.pmHolds) for (const r of h.freesOutright) out.push({ id: `PR-${r}`, on: `your ruling: ${h.key}` });
+  for (const h of plan.pmHolds) for (const r of h.freesOutright) if (!mending.has(r)) out.push({ id: `PR-${r}`, on: `your ruling: ${h.key}` });
   return out;
 }
 
@@ -181,9 +187,11 @@ export function scopeLine(s?: Scope): string {
   return `Scope: ${planned} · ${s.now} now (${added})`;
 }
 
-// `asks`: what the PM is asked for about the go (board.ts's `asksFor`), before the questions.
-export const holdsFromPlan = (plan: Plan, asks: string[] = []): HoldLine[] => [
+// `asks`: what the PM is asked for about the go (board.ts's `asksFor`), then the pull requests whose
+// session has stopped for them, and never one that merges itself, before the questions.
+export const holdsFromPlan = (plan: Plan, asks: string[] = [], moves?: PrMove[]): HoldLine[] => [
   ...asks.map((text) => ({ text })),
+  ...movesForPm(plan, moves).map((text) => ({ text })),
   ...plan.verdicts.flatMap((v) => (v.state.kind === 'running' && v.state.onYou ? [{ text: `PR-${v.row} waits for an answer in its session` }] : [])),
   ...plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length })),
 ];
