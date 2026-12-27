@@ -2379,3 +2379,29 @@ describe('FAB — the disc’s seat follows the bar', () => {
     expect(fabSeatFor({ rail: null, gutterRight: 54.5, safeBottom: 20 }).fanOffset).toBe(0);
   });
 });
+
+describe('the opening holds the + back (CUL-3345)', () => {
+  const { beginHandover, endHandover } = require('../motion/openingHandover');
+  const { FAB_DISC } = require('../../lib/fanBudget');
+  const discOpacity = (view: ReturnType<typeof render>) => {
+    const discs = view.UNSAFE_root.findAll(
+      (n: TreeNode) => typeof n.type === 'string' && StyleSheet.flatten(n.props.style)?.backgroundColor === theme.colorBrandNightElevated
+        && StyleSheet.flatten(n.props.style)?.width === FAB_DISC,
+    );
+    expect(discs).toHaveLength(1);
+    return StyleSheet.flatten(discs[0].props.style).opacity;
+  };
+  afterEach(() => act(() => endHandover()));
+
+  it('is in full with no film, hidden while one plays, and in full again after', () => {
+    const view = render(<FAB />);
+    const before = JSON.stringify(view.toJSON());
+    expect(discOpacity(view)).toBe(1);
+    act(() => beginHandover());
+    view.rerender(<FAB />);
+    expect(discOpacity(view)).toBe(0);
+    act(() => endHandover());
+    view.rerender(<FAB />);
+    expect(JSON.stringify(view.toJSON())).toBe(before);
+  });
+});

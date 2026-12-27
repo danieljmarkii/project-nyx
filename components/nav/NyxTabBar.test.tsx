@@ -750,3 +750,84 @@ describe('each glyph answers the tap (CUL-2254)', () => {
     expect(spring).not.toHaveBeenCalled();
   });
 });
+
+describe('the opening (CUL-3345)', () => {
+  const { Animated } = require('react-native');
+  const { SafeAreaInsetsContext } = require('react-native-safe-area-context');
+  const { columnFor, sidesFor, tabRailFor } = require('../../hooks/useLayoutClass');
+  const { beginHandover, endHandover, openingHandover } = require('../motion/openingHandover');
+  const { homeDotSeatFor } = require('./NyxTabBar');
+  const HIDDEN = { includeHiddenElements: true } as const;
+  const TWIN = 'nyx-tab-opening-twin';
+  const HEIGHT = 852;
+
+  afterEach(() => {
+    act(() => endHandover());
+    mockBarEdge.mockReturnValue(null);
+  });
+
+  // The seat the film lands on is read against the style the bar really renders.
+  it.each([
+    [320, null], [375, null], [393, null], [440, null], [669, null], [466, 'trailing'], [466, 'leading'],
+  ] as const)('at %ipt (system bar: %s) the seat is the centre of the dot the bar draws', (width, edge) => {
+    setWindowWidth(width);
+    mockBarEdge.mockReturnValue(edge);
+    const insets = { top: 0, bottom: 34, left: 0, right: 0 };
+    const view = render(
+      <SafeAreaInsetsContext.Provider value={insets}>
+        <NyxTabBar {...makeProps(0)} />
+      </SafeAreaInsetsContext.Provider>,
+    );
+    const sides = sidesFor(insets, edge);
+    const seat = homeDotSeatFor({
+      frame: { width, height: HEIGHT }, rail: tabRailFor(sides), column: columnFor(width, sides), safeBottom: 34, tabCount: 4,
+    });
+    const track = StyleSheet.flatten(view.getByTestId('nyx-tab-dot', HIDDEN).props.style);
+    const bar = StyleSheet.flatten(view.getByTestId('nyx-tab-bar').props.style);
+    expect(HEIGHT - seat.y).toBe(track.bottom + 2);
+    if (edge === null) {
+      expect(seat.x).toBe(track.left + track.width / 2);
+    } else {
+      const inner = bar.width - 1;
+      expect(edge === 'trailing' ? width - seat.x : seat.x).toBe(inner / 2);
+    }
+  });
+
+  it('with no film the bar is as it was: the dot in full, no twin, before and after one', () => {
+    const view = render(<NyxTabBar {...makeProps(0)} />);
+    const before = JSON.stringify(view.toJSON());
+    expect(StyleSheet.flatten(view.getByTestId('nyx-tab-dot', HIDDEN).props.style).opacity).toBe(1);
+    expect(view.queryByTestId(TWIN, HIDDEN)).toBeNull();
+    act(() => beginHandover());
+    expect(view.getByTestId(TWIN, HIDDEN)).toBeTruthy();
+    expect(StyleSheet.flatten(view.getByTestId('nyx-tab-dot', HIDDEN).props.style).opacity).toBe(0);
+    act(() => endHandover());
+    expect(JSON.stringify(view.toJSON())).toBe(before);
+  });
+
+  it('the twin is Home as an unfocused tab, laid out as the tab is, and says nothing', () => {
+    const view = render(<NyxTabBar {...makeProps(0)} />);
+    act(() => beginHandover());
+    const twin = view.getByTestId(TWIN, HIDDEN);
+    const style = StyleSheet.flatten(twin.props.style);
+    expect(style).toMatchObject({ position: 'absolute', backgroundColor: theme.colorSurface, alignItems: 'center', justifyContent: 'center' });
+    expect(twin.props.accessibilityElementsHidden).toBe(true);
+    expect(twin.props.pointerEvents).toBe('none');
+    const stroke = (node: any) => JSON.stringify(collect(node, 'RNSVGSvgView')[0].props.stroke);
+    expect(stroke(twin)).toBe(stroke(view.getByLabelText('History')));
+  });
+
+  it('only Home, and only while you are on it, has a twin', () => {
+    const view = render(<NyxTabBar {...makeProps(1)} />);
+    act(() => beginHandover());
+    expect(view.queryByTestId(TWIN, HIDDEN)).toBeNull();
+  });
+
+  it('the shared values rest where the app draws itself', () => {
+    const read = (v: InstanceType<typeof Animated.Value>) => v.__getValue();
+    expect(read(openingHandover.plus)).toBe(1);
+    expect(read(openingHandover.dot)).toBe(1);
+    expect(read(openingHandover.tabInk)).toBe(1);
+    expect(read(openingHandover.house)).toBe(0);
+  });
+});

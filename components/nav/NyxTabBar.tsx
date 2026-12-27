@@ -1,7 +1,9 @@
 import { useMemo } from 'react';
 import { Animated, View, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { TAB_RAIL_WIDTH, useColumn, useSafeBottom, useTabRail } from '../../hooks/useLayoutClass';
+import {
+  TAB_RAIL_WIDTH, useColumn, useSafeBottom, useTabRail, type Gutters, type TabRailGeometry,
+} from '../../hooks/useLayoutClass';
 import { fabBottomFor, FAB_DISC } from '../../lib/fanBudget';
 import { colorRoles, theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
@@ -9,6 +11,7 @@ import { PetAvatar } from '../pet/PetAvatar';
 import { usePetStore } from '../../store/petStore';
 import { useAppActive } from '../../hooks/useAppActive';
 import { useTabDot, useTabGestures, type TabGesture } from '../motion/tabMotion';
+import { openingHandover, openingHouse, openingTabGrey, useOpeningPlaying } from '../motion/openingHandover';
 import { HomeGlyph, HistoryGlyph, FoodsGlyph, type NavGlyph } from './navGlyphs';
 import {
   petTabAccessibilityLabel,
@@ -75,6 +78,9 @@ const ROUTE_GLYPHS: Record<string, NavGlyph> = {
 
 /** The route whose label is the pet's name (spec §1: "Pet tab = PetAvatar mini"). */
 export const PET_ROUTE_NAME = 'profile';
+
+/** Home, the tab the opening lands on. */
+const HOME_ROUTE_NAME = 'index';
 
 /** Route → the gesture its glyph answers a tap with (CUL-2254). A route with none plays
  *  nothing: the dot still travels. */
@@ -150,10 +156,44 @@ export const TAB_HEIGHT = TAB_CONTENT_HEIGHT + TAB_TOP_PAD + TAB_BOTTOM_PAD;
 // The room between is the system's to grow into.
 export const RAIL_TAB_HEIGHT = TAB_CONTENT_HEIGHT + TAB_TOP_PAD * 2;
 const RAIL_PLUS_GAP = theme.space2;
+/** The rail's one border, on the edge that faces the content. */
+const RAIL_DIVIDER = 1;
 
 /** The rail's foot: the +'s seat (`fabBottomFor`), its disc, and the gap the tabs keep above it. */
 export function railFootFor(safeBottom: number): number {
   return fabBottomFor(true, safeBottom) + FAB_DISC + RAIL_PLUS_GAP;
+}
+
+/** The rail's dot track, from its foot: the first tab's tick slot. */
+function railDotBottomFor(safeBottom: number, tabCount: number): number {
+  return railFootFor(safeBottom) + TAB_TOP_PAD + (tabCount - 1) * RAIL_TAB_HEIGHT;
+}
+
+/**
+ * The centre of the dot under the FIRST tab, Home, in window points (CUL-3345): where the
+ * opening drops its own. The same numbers the bar's dot is styled from, so the two cannot
+ * part; `NyxTabBar.test.tsx` reads the rendered style against it.
+ */
+export function homeDotSeatFor(args: {
+  frame: { width: number; height: number };
+  rail: TabRailGeometry | null;
+  column: { width: number; gutters: Gutters };
+  safeBottom: number;
+  tabCount: number;
+}): { x: number; y: number } {
+  const { frame, rail, column, safeBottom, tabCount } = args;
+  if (rail) {
+    // Centred between the rail's outer edge and its one-sided divider.
+    const fromEdge = (rail.width - RAIL_DIVIDER) / 2;
+    return {
+      x: rail.edge === 'left' ? fromEdge : frame.width - fromEdge,
+      y: frame.height - railDotBottomFor(safeBottom, tabCount) - TICK_SIZE / 2,
+    };
+  }
+  return {
+    x: column.gutters.left + column.width / Math.max(tabCount, 1) / 2,
+    y: frame.height - TAB_BOTTOM_PAD - TICK_SIZE / 2,
+  };
 }
 
 export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBarProps) {
@@ -183,6 +223,9 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
   const appActive = useAppActive();
   const dot = useTabDot({ index: state.index, stepPt, appActive });
   const gestures = useTabGestures({ index: state.index, appActive });
+  const openingPlaying = useOpeningPlaying();
+  // While the opening plays, the Home icon answers the dot's landing with its own squash.
+  const openingMotion = useMemo(() => ({ ...gestures.values, ...openingHouse }), [gestures.values]);
   const ringOffset = useMemo(
     () => Animated.multiply(gestures.values.ringUndrawn, RING_LENGTH),
     [gestures.values],
@@ -206,6 +249,7 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
         const isFocused = state.index === index;
         const isPetTab = route.name === PET_ROUTE_NAME;
         const Icon = ROUTE_GLYPHS[route.name];
+        const inOpening = openingPlaying && isFocused && route.name === HOME_ROUTE_NAME;
         const tint = isFocused ? theme.colorNeutralDark : theme.colorTextTertiary;
 
         // The pet tab's label is the pet; every other tab keeps its route title.
@@ -275,7 +319,7 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
                   </Svg>
                 </View>
               ) : (
-                Icon && <Icon size={GLYPH_SIZE} color={tint} strokeWidth={1.75} motion={gestures.values} />
+                Icon && <Icon size={GLYPH_SIZE} color={tint} strokeWidth={1.75} motion={inOpening ? openingMotion : gestures.values} />
               )}
             </View>
             <ThemedText
@@ -299,6 +343,30 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
               {label}
             </ThemedText>
             <View style={styles.tickSlot} />
+            {/* The opening (CUL-3345): this tab as it looks when you are not on it, over
+                the inked one, fading as the dot lands. Mounted only while a film plays, and
+                laid out as the tab is, so nothing under it moves. */}
+            {inOpening && Icon && (
+              <Animated.View
+                testID="nyx-tab-opening-twin"
+                pointerEvents="none"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                style={[StyleSheet.absoluteFill, styles.tab, styles.openingTwin, { opacity: openingTabGrey }]}
+              >
+                <View style={styles.iconSlot}>
+                  <Icon size={GLYPH_SIZE} color={theme.colorTextTertiary} strokeWidth={1.75} motion={openingMotion} />
+                </View>
+                <ThemedText
+                  style={[styles.tabLabel, { fontSize: labelSize, color: theme.colorTextTertiary }]}
+                  numberOfLines={1}
+                  allowFontScaling={false}
+                >
+                  {label}
+                </ThemedText>
+                <View style={styles.tickSlot} />
+              </Animated.View>
+            )}
           </TouchableOpacity>
         );
       })}
@@ -312,13 +380,19 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
             ? [
                 styles.dotTrackRail,
                 {
-                  bottom: railFootFor(safeBottom) + TAB_TOP_PAD + (tabCount - 1) * RAIL_TAB_HEIGHT,
+                  bottom: railDotBottomFor(safeBottom, tabCount),
+                  opacity: openingHandover.dot,
                   transform: [{ translateY: dot.offset }],
                 },
               ]
             : [
                 styles.dotTrackBar,
-                { left: held ? gutters.left : 0, width: stepPt, transform: [{ translateX: dot.offset }] },
+                {
+                  left: held ? gutters.left : 0,
+                  width: stepPt,
+                  opacity: openingHandover.dot,
+                  transform: [{ translateX: dot.offset }],
+                },
               ]
         }
       >
@@ -348,10 +422,10 @@ const styles = StyleSheet.create({
     borderColor: theme.colorBorder,
   },
   railOnRight: {
-    borderLeftWidth: 1,
+    borderLeftWidth: RAIL_DIVIDER,
   },
   railOnLeft: {
-    borderRightWidth: 1,
+    borderRightWidth: RAIL_DIVIDER,
   },
   // A fixed box, never `flex: 0`: react-native-web spells that with a zero basis, which
   // beats the height and lays every tab out zero tall.
@@ -389,6 +463,9 @@ const styles = StyleSheet.create({
     lineHeight: LABEL_LINE_HEIGHT,
     letterSpacing: theme.trackingWide,
     marginTop: GLYPH_LABEL_GAP,
+  },
+  openingTwin: {
+    backgroundColor: theme.colorSurface,
   },
   tabLabelActive: {
     fontWeight: theme.weightSemibold,

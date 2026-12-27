@@ -221,6 +221,7 @@ export const theme = {
   // the dark indigo. On colorBrandNight #13112E: 10.42:1 (AAA).
   colorMoonlitTeal: '#4FD8C4',
   colorBorderOnNight: 'rgba(196,190,255,0.16)', // hairlines/dividers on night grounds
+  colorFirstLight: '#B9B0E4',                 // the opening's wash on Home as the night lifts (CUL-3345)
   colorAuroraViolet: '#221C56',               // hero radial glow stop 1
   colorAuroraIndigo: '#191449',               // hero radial glow stop 2
   colorAuroraTeal: 'rgba(0,194,168,0.10)',    // restrained teal radial near the Signal dot
@@ -458,6 +459,11 @@ export const colorRoles = {
     // The label on the moonlight action fill, a button on a night ground (CUL-2200, C3):
     // the night itself, so the button reads as a cut-out of the ground it sits on.
     labelOnNightFill: theme.colorBrandNight,
+  },
+  // The Culprit mark itself, a logo and so outside the contrast floor (WCAG 1.4.11): the
+  // dot beside the moon in the opening (CUL-3345). Never a control and never a fact.
+  brand: {
+    markDot: theme.colorAccent,
   },
   // A good fact: a meal eaten, a dose given, a clean day.
   positive: {

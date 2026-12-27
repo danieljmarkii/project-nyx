@@ -26,7 +26,11 @@ import { GLYPH_UNITS, TAB_GESTURE, type TabGestureValues } from '../motion/tabMo
 // glyph is one `GlyphSvg`, as it always was.
 
 /** A tab glyph: the icon-kit trio, plus the tab bar's gesture values when it moves. */
-export type NavGlyphProps = GlyphProps & { motion?: TabGestureValues };
+export type NavGlyphProps = GlyphProps & { motion?: NavGlyphMotion };
+/** The house's two scales are only read here, so the opening may derive them from its own
+ *  clock (`openingHouse`). */
+export type NavGlyphMotion = Omit<TabGestureValues, 'houseX' | 'houseY'> &
+  Record<'houseX' | 'houseY', Animated.Value | Animated.AnimatedInterpolation<number>>;
 export type NavGlyph = ComponentType<NavGlyphProps>;
 
 /** One viewBox unit in points at this size. */

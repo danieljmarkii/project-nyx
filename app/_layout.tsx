@@ -547,6 +547,12 @@ function RootLayoutTree() {
           name="add-link"
           options={{ presentation: 'transparentModal', animation: 'none', gestureEnabled: false }}
         />
+        {/* CUL-3345: the opening's test screen, dev builds only. Transparent, so the film
+            plays over the real Home standing under it. */}
+        <Stack.Screen
+          name="dev/opening"
+          options={{ presentation: 'transparentModal', animation: 'none', gestureEnabled: false }}
+        />
         <Stack.Screen name="rundown" />
         <Stack.Screen name="settings" />
         <Stack.Screen name="settings/notifications" />
