@@ -90,6 +90,16 @@ function useAfter(ms: number, running: boolean): boolean {
   return past;
 }
 
+/** What opened the app. A phone that cannot say gets no film: a launch never fails for one. */
+function readSentBy(): ReturnType<typeof sentByOf> {
+  try {
+    return sentByOf(Linking.getLinkingURL(), Notifications.getLastNotificationResponse());
+  } catch (e) {
+    console.warn('[opening] could not read what opened the app:', e);
+    return 'link';
+  }
+}
+
 function hidePicture(fade: boolean): void {
   try {
     SplashScreen.setOptions({ fade, duration: PICTURE_FADE_MS });
@@ -155,7 +165,7 @@ function Cover() {
       wanted,
       lastLongDay,
       reducedMotion: reducedMotionNow(),
-      sentBy: sentByOf(Linking.getLinkingURL(), Notifications.getLastNotificationResponse()),
+      sentBy: readSentBy(),
       resetting: launch === 'resetting',
       now: new Date(),
     });

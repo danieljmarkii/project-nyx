@@ -57,7 +57,9 @@ jest.mock('expo-router', () => {
 let mockLink: string | null = null;
 let mockResponse: object | null = null;
 jest.mock('expo-linking', () => ({ getLinkingURL: () => mockLink, addEventListener: () => ({ remove: () => {} }) }));
-jest.mock('expo-notifications', () => ({ getLastNotificationResponse: () => mockResponse }));
+jest.mock('expo-notifications', () => ({
+  getLastNotificationResponse: () => { if (mockResponse instanceof Error) throw mockResponse; return mockResponse; },
+}));
 type Answer = { data: { session: unknown }; error: unknown };
 let mockAnswer: (a: Answer) => void = () => {};
 let mockOnAuth: (event: string, session: unknown) => Promise<void> = async () => {};
@@ -371,6 +373,10 @@ describe('nothing plays', () => {
   it.each<[string, () => void, Parameters<typeof launch>[0]]>([
     ['from a notification', () => { mockResponse = { notification: {} }; }, {}],
     ['from a widget', () => { mockLink = 'nyx:///'; }, {}],
+    ['when the phone cannot say what opened it', () => {
+      mockResponse = new Error('unavailable');
+      jest.spyOn(console, 'warn').mockImplementationOnce(() => {});
+    }, {}],
     ['with the setting off', () => {}, { wanted: false }],
   ])('%s: the picture stays up to Home, then fades', async (_name, stage, memory) => {
     stage();
