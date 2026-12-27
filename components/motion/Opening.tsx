@@ -10,7 +10,7 @@ import { useAppActive } from '../../hooks/useAppActive';
 import { useAllowlistFlagsRaw } from '../../hooks/useAppConfig';
 import { resolveAllowlistFlag } from '../../lib/appConfig';
 import {
-  DECIDE_WITHIN_MS, FIRST_PICTURE_MS, HOLD_CEILING_MS, MEASURE_WITHIN_MS, PICTURE_FADE_MS,
+  DECIDE_WITHIN_MS, FIRST_PICTURE_MS, HOLD_CEILING_MS, MEASURE_WITHIN_MS, PHOTO_WAIT_MS, PICTURE_FADE_MS,
   openingFor, sentByOf, type Opening as Version,
 } from '../../lib/opening';
 import { toLocalDayKey } from '../../lib/utils';
@@ -60,14 +60,17 @@ function usePlace(): Place {
   return 'elsewhere';
 }
 
-/** The pet is known, its photo is there or known to be missing, and the Signal has answered.
+/** The pet is known, the Signal has answered, and its photo is there, known to be missing, or
+ *  has had its short wait.
  *  An account whose every pet is archived has none of the three to wait for. */
 function useHomeCanDraw(): boolean {
   const petId = usePetStore((s) => s.activePet?.id ?? null);
   const petless = usePetStore((s) => s.petsLoaded && s.isOnboarded && s.activePet === null);
   const photoFor = useOpeningStore((s) => s.photoFor);
   const signalFor = useOpeningStore((s) => s.signalFor);
-  return petless || (petId !== null && photoFor === petId && signalFor === petId);
+  const answered = petId !== null && signalFor === petId;
+  const photoLate = useAfter(PHOTO_WAIT_MS, answered);
+  return petless || (answered && (photoFor === petId || photoLate));
 }
 
 /** Keeps this phone's copy of the account's switch, for the launch after this one. */
@@ -212,7 +215,10 @@ function Cover() {
   }, [run, holding, end]);
 
   // 4. No film, or one cut short: the cover stays until a screen may be seen.
-  const screenIsUp = place !== 'welcome' || endsOnWelcome || launch === 'resetting' || ceiling;
+  // A session kept but not refreshed, with no film to wait under: the welcome screen at once,
+  // as it was before there was an opening (CUL-3389).
+  const waitsForNothing = useOpeningStore((s) => s.retained) && version === 'none' && !isLoading;
+  const screenIsUp = place !== 'welcome' || endsOnWelcome || launch === 'resetting' || ceiling || waitsForNothing;
   const plain = version === 'none' || cut || skipped;
   useEffect(() => {
     if (plain && screenIsUp) endOpening();

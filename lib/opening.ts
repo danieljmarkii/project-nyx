@@ -14,6 +14,10 @@ export const LONG_FROM_HOUR = 6;
 export const LONG_UNTIL_HOUR = 22;
 /** How long the finished logo may wait for Home before the night folds onto whatever is there. */
 export const HOLD_CEILING_MS = 4000;
+/** How long the photo may keep the logo up once the Signal has answered. Short, because Home
+ *  has warnings the opening cannot hear of (a "worth a call" row in Today, a day that would
+ *  not load), and none of them may wait for a picture (CUL-3389). */
+export const PHOTO_WAIT_MS = 400;
 /** How long the launch picture waits for the session decision, so the first picture already
  *  knows where it is going. The picture does not change while it waits. */
 export const DECIDE_WITHIN_MS = 300;
@@ -21,6 +25,9 @@ export const DECIDE_WITHIN_MS = 300;
  *  on purpose: it answers as soon as it is laid out, and a busy launch can hold that answer
  *  back past a third of a second while the picture, which does not move, is all there is. */
 export const MEASURE_WITHIN_MS = 1000;
+/** How long past its length a stretch of film may run before the film stops waiting to hear
+ *  that it ended, and goes on without. */
+export const STALL_MS = 1000;
 /** The launch picture stands this long once the film is under it. */
 export const FIRST_PICTURE_MS = 48;
 /** The launch picture's own fade, when no film plays. */

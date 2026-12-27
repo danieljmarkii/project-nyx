@@ -4,6 +4,7 @@ import Svg, { Path } from 'react-native-svg';
 import { colorRoles, theme } from '../../constants/theme';
 import { useAppActive } from '../../hooks/useAppActive';
 import { useColumn, useSafeBottom, useTabRail, useWindowFrame, type ColumnGeometry, type TabRailGeometry } from '../../hooks/useLayoutClass';
+import { STALL_MS } from '../../lib/opening';
 import { FAB_DISC, fabSeatFor } from '../../lib/fanBudget';
 import { homeDotSeatFor } from '../nav/NyxTabBar';
 import { beginHandover, endHandover, openingHandover } from './openingHandover';
@@ -95,6 +96,11 @@ interface Life {
   over: boolean;
   running: Animated.CompositeAnimation | null;
   later: (ms: number, run: () => void) => void;
+  /** Plays `anim`, `ms` long, then `next`, once, HOWEVER it ends. React Native stops a value's
+   *  animation when the last view reading it unmounts (`AnimatedValue.__detach`), so "it did
+   *  not finish" may only mean a button has gone. A film that waited for a clean finish would
+   *  stand over the app for good (CUL-3389). */
+  play: (anim: Animated.CompositeAnimation, ms: number, next: () => void) => void;
   stop: () => void;
   /** Plays from `from` to the end. */
   last: (film: Film, from: number) => void;
@@ -113,7 +119,8 @@ function stretch(t: Clock, film: Film, from: number, to: number, withApp: boolea
   const landed = film.handover(film.dur);
   const pieces = PIECES.filter((key) => landed[key] !== null).map((key) =>
     run(openingHandover[key], 1, (x) => film.handover(from + x * duration)[key] ?? 0));
-  return Animated.parallel([clock, ...pieces]);
+  // Never together: a piece whose view has gone stops alone, and the picture plays on.
+  return Animated.parallel([clock, ...pieces], { stopTogether: false });
 }
 
 export interface OpeningFilmProps {
@@ -175,6 +182,17 @@ export const OpeningFilm = memo(function OpeningFilm({
       later: (ms, run) => {
         timers.push(setTimeout(run, ms));
       },
+      play: (anim, ms, next) => {
+        let ended = false;
+        const end = () => {
+          if (ended || me.over) return;
+          ended = true;
+          next();
+        };
+        me.running = anim;
+        anim.start(end);
+        me.later(ms + STALL_MS, end);
+      },
       stop: () => {
         me.over = true;
         timers.forEach(clearTimeout);
@@ -184,10 +202,7 @@ export const OpeningFilm = memo(function OpeningFilm({
       },
       last: (played, from) => {
         me.later(Math.max(0, played.clockAt - from), () => calls.current.onClockDark?.());
-        me.running = stretch(t, played, from, played.dur, true);
-        me.running.start(({ finished }) => {
-          if (finished) finish.current();
-        });
+        me.play(stretch(t, played, from, played.dur, true), played.dur - from, () => finish.current());
       },
     };
     life.current = me;
@@ -204,9 +219,7 @@ export const OpeningFilm = memo(function OpeningFilm({
         me.last(first, 0);
         return;
       }
-      me.running = stretch(t, first, 0, first.hold, false);
-      me.running.start(({ finished }) => {
-        if (!finished || me.over) return;
+      me.play(stretch(t, first, 0, first.hold, false), first.hold, () => {
         if (known) me.later(holdFor, () => me.last(first, first.hold));
         else {
           setAtHold(true);

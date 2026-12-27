@@ -1,6 +1,7 @@
 import { act, render } from '@testing-library/react-native';
 import { Animated, Image, StyleSheet, View } from 'react-native';
-import { OpeningFilm, openingSeatsFor } from './OpeningFilm';
+import { STALL_MS } from '../../lib/opening';
+import { OpeningFilm, openingSeatsFor, type OpeningFilmProps } from './OpeningFilm';
 import { endHandover, openingHandover } from './openingHandover';
 import { LAYERS, openingFilm, type OpeningEnd, type OpeningKind } from './openingMotion';
 
@@ -15,6 +16,11 @@ const SEATS = openingSeatsFor({
   safeBottom: 34,
 });
 const HIDDEN = { includeHiddenElements: true } as const;
+
+/** React Native's own door to the native animations. It ships no types. */
+const NATIVE = (jest.requireActual('react-native/src/private/animated/NativeAnimatedHelper') as {
+  default: { API: { startAnimatingNode: (...args: unknown[]) => void } };
+}).default.API;
 const read = (v: unknown): number => (v as { __getValue: () => number }).__getValue();
 const app = () => [openingHandover.plus, openingHandover.dot, openingHandover.tabInk].map(read);
 
@@ -196,4 +202,99 @@ describe('OpeningFilm', () => {
     expect(played.slice(1).map((p) => p.value)).toEqual([mark, word, way]);
     expect(played.every((p) => p.toValue === 1 || p.toValue === 2300)).toBe(true);
   });
+});
+
+// React Native's own Animated, not the fake above: when the last view reading a value leaves
+// the screen, the value stops its own animation and reports it unfinished
+// (`AnimatedValue.__detach`). A tab the owner is moved off, or the welcome screen's buttons
+// going as a late session lands, does exactly that to one of the film's pieces.
+describe('a piece of the app leaves the screen mid film (CUL-3389)', () => {
+  const Piece = ({ of }: { of: Animated.Value }) => <Animated.View style={{ opacity: of }} />;
+  const scene = (piece: Animated.Value | null, props: Partial<OpeningFilmProps>) => (
+    <View>
+      {piece && <Piece of={piece} />}
+      <OpeningFilm kind="reduced" seats={SEATS} onDone={jest.fn()} {...props} />
+    </View>
+  );
+  /** The native side: every animation runs its real length, unless `stalls`. */
+  let stalls = false;
+  beforeEach(() => {
+    jest.restoreAllMocks();
+    stalls = false;
+    jest.spyOn(NATIVE, 'startAnimatingNode').mockImplementation((...[, , config, done]: unknown[]) => {
+      if (!stalls) setTimeout(() => (done as (r: { finished: boolean }) => void)({ finished: true }), ((config as { frames: number[] }).frames.length * 1000) / 60);
+    });
+  });
+  const { dur } = openingFilm('reduced', SEATS);
+
+  it('the control: with everything in place it plays its length and ends', () => {
+    const onDone = jest.fn();
+    const view = render(scene(openingHandover.plus, { onDone }));
+    wait(dur - 100);
+    expect(onDone).not.toHaveBeenCalled();
+    wait(200);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    // Let go of the + on the fake clock, or the next test is not the last view to leave it.
+    view.unmount();
+    wait(0);
+  });
+
+  it.each([['the +', 'plus'], ['the dot', 'dot'], ['the tab ink', 'tabInk'], ['the welcome buttons', 'way']] as const)(
+    '%s: the film still ends, and nothing stays hidden',
+    async (_name, key) => {
+      const onDone = jest.fn();
+      const view = render(scene(openingHandover[key], { onDone }));
+      wait(100);
+      await act(async () => { view.rerender(scene(null, { onDone })); });
+      // It plays on: a piece that has gone is no reason to cut the picture short.
+      wait(dur - 300);
+      expect(onDone).not.toHaveBeenCalled();
+      wait(300);
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(app()).toEqual([1, 1, 1]);
+    },
+  );
+
+  it('a phone that does report back is heard once: the wait for a stall says nothing after it', () => {
+    const onDone = jest.fn();
+    const onHold = jest.fn();
+    const view = render(scene(openingHandover.plus, { onDone, onHold, end: null }));
+    wait(dur + 2 * STALL_MS);
+    expect(onHold).toHaveBeenCalledTimes(1);
+    view.rerender(scene(openingHandover.plus, { onDone, onHold, end: { to: 'home' } }));
+    wait(dur + 2 * STALL_MS);
+    expect(onHold).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledTimes(1);
+    view.unmount();
+    wait(0);
+  });
+
+  it.each([['knowing where it ends', undefined], ['still to be told', null]] as const)('taken away mid film, %s: its own stop is not an end', (_name, end) => {
+    const onDone = jest.fn();
+    const onHold = jest.fn();
+    const view = render(scene(openingHandover.plus, { onDone, onHold, end }));
+    wait(20);
+    view.unmount();
+    wait(dur + 2 * STALL_MS);
+    expect(onDone).not.toHaveBeenCalled();
+    expect(onHold).not.toHaveBeenCalled();
+  });
+
+  it.each([['knows where it ends', {}], ['is still to be told', { end: null }]] as const)(
+    'a phone whose animations never report back, and it %s: it ends all the same',
+    (_name, props) => {
+      stalls = true;
+      const onDone = jest.fn();
+      const onHold = jest.fn();
+      const view = render(scene(openingHandover.plus, { onDone, onHold, ...props }));
+      wait(dur + STALL_MS);
+      if ('end' in props) {
+        expect(onHold).toHaveBeenCalledTimes(1);
+        view.rerender(scene(openingHandover.plus, { onDone, onHold, end: { to: 'home' } }));
+        wait(dur + STALL_MS);
+      }
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(app()).toEqual([1, 1, 1]);
+    },
+  );
 });

@@ -25,7 +25,7 @@ import { noteSignalAnswered } from '../../store/openingStore';
 import { useSyncStore } from '../../store/syncStore';
 import { useFloorOn } from '../../hooks/useFloorOn';
 import { lookSpeciesOf } from '../../constants/lookWords';
-import { signalDoorLabel, type EmergencyRead } from '../../lib/lookEmergency';
+import { SIGNAL_DOOR_LABEL, signalDoorLabel, type EmergencyRead } from '../../lib/lookEmergency';
 import { loadEmergencyRead } from '../../lib/emergencyDoorRead';
 import { reportHref } from '../../lib/reportRoute';
 import { LookEmergencySheet } from './LookEmergencySheet';
@@ -701,12 +701,6 @@ export function SignalZone({
     const t = setTimeout(() => setLoadTimedOut(true), SIGNAL_LOAD_SKELETON_MS);
     return () => clearTimeout(t);
   }, [loading]);
-  // The opening waits for the first answer, found or not, and for nothing more once that
-  // answer is a safety finding (CUL-3360).
-  const holdsSafety = rendered.some((f) => f.finding.priorityClass === 'safety');
-  useEffect(() => {
-    if (petId && !loading) noteSignalAnswered(petId, holdsSafety);
-  }, [petId, loading, holdsSafety]);
   const showSkeleton = loading && !loadTimedOut;
   const state: DisplayState = loading ? 'building' : displayState;
 
@@ -831,6 +825,19 @@ export function SignalZone({
   const vetDoor: SignalVetDoor | null = species
     ? { label: signalDoorLabel(species, read, floorOn), onPress: () => setSheetOpen(true) }
     : null;
+
+  // The opening waits for the first answer, found or not (CUL-3360), and for nothing more once
+  // this card has a warning to show, whichever read brought it: a safety finding, the gap
+  // warning, or a vet door that has stopped resting (CUL-3389). A warning is an answer even
+  // while the findings are still out.
+  const warns =
+    gapSentence !== null ||
+    (quiet && vetDoor !== null && vetDoor.label !== SIGNAL_DOOR_LABEL) ||
+    rendered.some((f) => f.finding.priorityClass === 'safety');
+  useEffect(() => {
+    if (petId && (warns || !loading)) noteSignalAnswered(petId, warns);
+  }, [petId, loading, warns]);
+
   const onReport = petId && eventCount > 0 ? () => router.push(reportHref(petId)) : null;
 
   // ── The warning's arrival (round 7: the rail leads, the box opens, the sentence lands) ─

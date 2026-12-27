@@ -81,6 +81,7 @@ import {
 } from '../../lib/signalCopy';
 import { SIGNAL_DOOR_CALL_TODAY, SIGNAL_DOOR_LABEL } from '../../lib/lookEmergency';
 import { usePetStore } from '../../store/petStore';
+import { __resetOpeningForTest, useOpeningStore } from '../../store/openingStore';
 import { router } from 'expo-router';
 import { RowSpeechContext } from '../dayRow/rowSpeech';
 import type { TrialCardTrial } from '../../lib/dietTrialCard';
@@ -1807,5 +1808,56 @@ describe('SignalZone — the labeled stand-down line (CUL-786)', () => {
     expect(lineFlat.fontSize).toBe(theme.textSM);
     expect(lineFlat.fontFamily).not.toBe(theme.fontDisplay);
     expect(getByLabelText(STOOD_DOWN_TEXT)).toBeTruthy();
+  });
+});
+
+// The opening waits for Home's photo before it lifts, up to four seconds. It never waits once
+// this card has a warning to show; `photoFor` is that wait, already over (CUL-3360, CUL-3389).
+describe('SignalZone: the opening never holds a warning back for a photo', () => {
+  const waits = () => {
+    const { signalFor, photoFor } = useOpeningStore.getState();
+    return { signal: signalFor, photo: photoFor };
+  };
+  beforeEach(() => __resetOpeningForTest({ read: true, enabled: true, stage: 'covering' }));
+  afterEach(() => __resetOpeningForTest());
+
+  it.each<[string, () => void]>([
+    ['a safety finding', () => mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [liveFinding] }))],
+    ['the gap warning', () => {
+      mockUseGapWarning.mockReturnValue({ text: GAP, answered: true });
+      mockUseSignal.mockReturnValue(signalState());
+    }],
+    ['a vet door that says to call today', () => {
+      mockLoadEmergencyRead.mockResolvedValue({
+        status: 'ready', facts: { refusedRecently: true, vomitCount24h: 0, lethargyRecently: false },
+      });
+      mockUseSignal.mockReturnValue(signalState());
+    }],
+  ])('%s', async (_name, stage) => {
+    stage();
+    render(<SignalZone />);
+    await settle();
+    expect(waits()).toEqual({ signal: 'pet-1', photo: 'pet-1' });
+  });
+
+  it('the gap warning while the findings are still out', () => {
+    jest.useFakeTimers();
+    try {
+      mockUseGapWarning.mockImplementation((enabled: boolean) => ({ text: enabled ? GAP : null, answered: enabled }));
+      mockUseSignal.mockReturnValue(signalState({ isLoading: true }));
+      render(<SignalZone />);
+      expect(waits()).toEqual({ signal: null, photo: null });
+      act(() => { jest.advanceTimersByTime(3000); });
+      expect(waits()).toEqual({ signal: 'pet-1', photo: 'pet-1' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a card with nothing to warn of answers, and leaves the photo its wait', async () => {
+    mockUseSignal.mockReturnValue(signalState());
+    render(<SignalZone />);
+    await settle();
+    expect(waits()).toEqual({ signal: 'pet-1', photo: null });
   });
 });

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import RootLayout from './_layout';
-import { HOLD_CEILING_MS, MEASURE_WITHIN_MS } from '../lib/opening';
+import { HOLD_CEILING_MS, MEASURE_WITHIN_MS, PHOTO_WAIT_MS } from '../lib/opening';
 import { CRASH_COPY } from '../components/CrashScreen';
 import { openingHandover } from '../components/motion/openingHandover';
 import { useAuthStore } from '../store/authStore';
@@ -156,6 +156,11 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
 }));
 
 const HIDDEN = { includeHiddenElements: true } as const;
+
+/** React Native's own door to the native animations. It ships no types. */
+const NATIVE = (jest.requireActual('react-native/src/private/animated/NativeAnimatedHelper') as {
+  default: { API: { startAnimatingNode: (...args: unknown[]) => void } };
+}).default.API;
 const SESSION = { user: { id: 'owner-1' } };
 const hide = SplashScreen.hideAsync as jest.Mock;
 const options = SplashScreen.setOptions as jest.Mock;
@@ -225,6 +230,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  jest.restoreAllMocks();
   jest.useRealTimers();
 });
 
@@ -278,19 +284,35 @@ describe('signed in', () => {
     expect(plus()).toBe(1);
   });
 
-  it.each(['pet', 'photo', 'signal'] as const)('does not fold while the %s has not answered', async (missing) => {
+  it.each(['pet', 'signal'] as const)('does not fold while the %s has not answered', async (missing) => {
     await launch({ lastLongDay: '2027-03-14' });
     await sessionReads(SESSION);
     await firstFrame();
     act(() => {
       if (missing !== 'pet') usePetStore.setState({ activePet: { id: 'p1', name: 'Nyx' } as never });
-      if (missing !== 'photo') notePhotoSettled('p1');
+      notePhotoSettled('p1');
       if (missing !== 'signal') noteSignalAnswered('p1');
     });
     await wait(2500);
     expect(film()).toBeTruthy();
     act(homeDraws);
     await wait(1400);
+    expect(cover()).toBeNull();
+  });
+
+  it('waits for the photo once the Signal has answered, and only a moment (CUL-3389)', async () => {
+    await launch({ lastLongDay: '2027-03-14' });
+    await sessionReads(SESSION);
+    await firstFrame();
+    await wait(300);
+    act(() => {
+      usePetStore.setState({ activePet: { id: 'p1', name: 'Nyx' } as never });
+      noteSignalAnswered('p1');
+    });
+    await wait(PHOTO_WAIT_MS - 100);
+    expect(film()).toBeTruthy();
+    // Past it, the fold: a frame of it in this renderer.
+    await wait(200);
     expect(cover()).toBeNull();
   });
 
@@ -406,6 +428,27 @@ describe('signed in', () => {
   });
 });
 
+it('no signal, then the session lands as the night lifts off the welcome screen: the film still ends, on Home (CUL-3389)', async () => {
+  // Every native animation runs its real length here, so the session can land inside one.
+  jest.spyOn(NATIVE, 'startAnimatingNode').mockImplementation((...[, , config, done]: unknown[]) => {
+    setTimeout(() => (done as (r: { finished: boolean }) => void)({ finished: true }), ((config as { frames: number[] }).frames.length * 1000) / 60);
+  });
+  mockFontScale = 2;
+  await launch({ lastLongDay: '2027-03-14' });
+  await sessionReads(null, { message: 'offline' });
+  await wait(300);
+  await firstFrame();
+  await wait(HOLD_CEILING_MS + 500);
+  expect(screen.getByTestId('landing-log-in', HIDDEN)).toBeTruthy();
+  expect(film()).toBeTruthy();
+  // The welcome screen, its words and its buttons go, and Home is under the film.
+  await act(async () => { await mockOnAuth('TOKEN_REFRESHED', SESSION); });
+  expect(mockMoves).toEqual([{ to: '/(tabs)', slides: false }]);
+  await wait(3000);
+  expect(cover()).toBeNull();
+  expect(plus()).toBe(1);
+});
+
 describe('nothing plays', () => {
   it.each<[string, () => void, Parameters<typeof launch>[0]]>([
     ['from a notification', () => { mockResponse = { notification: {} }; }, {}],
@@ -427,6 +470,18 @@ describe('nothing plays', () => {
     expect(hide).toHaveBeenCalledTimes(1);
     expect(mockMoves).toEqual([{ to: '/(tabs)', slides: false }]);
     expect(mockWelcomeDrawn).toBe(0);
+  });
+
+  it.each<[string, () => void, Parameters<typeof launch>[0]]>([
+    ['from a notification', () => { mockResponse = { notification: {} }; }, {}],
+    ['with the setting off', () => {}, { wanted: false }],
+  ])('%s, with no signal: the picture never outwaits the launch it had before (CUL-3389)', async (_name, stage, memory) => {
+    stage();
+    await launch(memory);
+    await sessionReads(null, { message: 'offline' });
+    await wait(400);
+    expect(hide).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('landing-log-in')).toBeTruthy();
   });
 
   it('from a password reset link: the handler owns it, and the reset screen is up at once', async () => {

@@ -8,8 +8,8 @@ jest.mock('../../hooks/useSignal', () => ({ useCrossPetSafetyBanner: () => mockB
 jest.mock('../../lib/storage', () => ({}));
 jest.mock('../pet/PetAvatar', () => ({ PetAvatar: () => null }));
 
-// CUL-3360: the opening waits for Home's photo, and a warning about another pet never waits
-// behind it.
+// CUL-3360, CUL-3389: the opening waits for this pet's Signal and photo, and a warning about
+// another pet never waits behind either.
 describe('the banner and the opening', () => {
   beforeEach(() => {
     __resetOpeningForTest({ stage: 'covering' });
@@ -17,12 +17,12 @@ describe('the banner and the opening', () => {
   });
   afterEach(() => __resetOpeningForTest());
 
-  it('ends the wait for the photo when it has something to say, and not otherwise', () => {
+  it('ends both waits when it has something to say, and not otherwise', () => {
     mockBanner = null;
     const view = render(<CrossPetSafetyBanner />);
-    expect(useOpeningStore.getState().photoFor).toBeNull();
+    expect(useOpeningStore.getState()).toMatchObject({ signalFor: null, photoFor: null });
     mockBanner = { petId: 'p2', petName: 'Mochi', text: 'Mochi has eaten less than usual.' };
     view.rerender(<CrossPetSafetyBanner />);
-    expect(useOpeningStore.getState().photoFor).toBe('p1');
+    expect(useOpeningStore.getState()).toMatchObject({ signalFor: 'p1', photoFor: 'p1' });
   });
 });
