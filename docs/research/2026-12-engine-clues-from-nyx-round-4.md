@@ -150,6 +150,7 @@ Two rules hold for all six. **No more than two on Home, and none on a night that
 > **Sick soon after dry food**
 > 11 of the 18 vomits we could time came within half an hour of eating. By the clock alone it would be about 1. We count one a day. The meal was logged first for 8 of those. All 8 came after dry food.
 > *What else it could be:* It could be how fast Poppy eats it, or one thing in it, and not dry food as such.
+> *To settle it:* It is dry food more than its share of her meals, and it has kept coming true. Show this to your vet.
 > *Its score:* Since we first showed this on May 4: right 5 times, wrong 2 times.
 
 And when it is steady, a fair test to take to the vet:
@@ -183,6 +184,7 @@ File one Linear issue for this row and claim it before you start.
 > **A blind spot**
 > **We can't see how much Poppy is eating**
 > Only 2 meals have been rated in two weeks. Our warning for not eating needs those ratings, so right now it can't see. The last weight is 91 days old.
+> *To settle it:* Log every meal for three days, and how much of it went. If she is leaving food or turning it down, call your vet now and don't wait for the log. For a cat, one day without food is enough to call.
 
 It also says "Poppy barely touched the last meal you rated", "Is Poppy eating less, or are you logging less?" and "No weight logged for Poppy".
 
@@ -247,6 +249,8 @@ File one Linear issue for this row and claim it before you start.
 > **Early clue. Not confirmed**
 > **A different kind of vomiting**
 > Before May 6, 6 of the 6 vomits we could time came within half an hour of eating. 4 since then did not. Two kinds can mean two causes, and one total hides that.
+> *What else it could be:* A meal that was not logged would make a vomit look like this. We only counted days with your usual number of meals.
+> *To settle it:* Tell your vet it has changed. When the next one comes, log what came up: food, foam or yellow liquid. If you see blood, or meals are being left, call now.
 
 When several things were new at once, it says that instead: too much was new to say why.
 
@@ -268,15 +272,15 @@ File one Linear issue for this row and claim it before you start.
 
 > **Early clue. Not confirmed**
 > **Less vomiting on Steroid**
-> Vomiting: 1 in 27 logged days on it, 25 in 62 off it. 8 more vomits came on a day with nothing else logged or in the two weeks before the first dose. We leave them out.
+> Vomiting: 1 in 27 logged days on it, 25 in 62 off it. 8 more vomits came on a day with nothing else logged or in the two weeks before the first dose. We leave them out. We count any within three hours as one.
 > *What else it could be:* 8 of 26 doses were not fully taken, so this is not a full test of it.
-> *To settle it:* Less is not fixed: a medicine can quiet vomiting and leave the cause. Keep logging every meal, and something on quiet days too, for three weeks after the last dose.
+> *To settle it:* Less is not fixed: a medicine can quiet vomiting and leave the cause. Keep logging every meal, and something on quiet days too, for three weeks after the last dose. If it comes back, your vet needs to know.
 
 Twelve days later, for the same cat:
 
 > **Medicine check**
 > **Vomiting is back since Steroid ended**
-> 3 vomits in the 12 days since the last dose on Apr 23. Without Steroid it was about 5 in that time.
+> 3 vomits in the 12 days since the last dose on Apr 23. Without Steroid it was about 5 in that time. Vomiting: 1 in 27 logged days on it, 25 in 62 off it. 8 more vomits came on a day with nothing else logged or in the two weeks before the first dose. We leave them out. Counted up to Apr 23.
 > *What else it could be:* Steroid may have been holding it down, or this may be a new bad patch.
 > *To settle it:* Tell your vet about this now, and when Steroid ended. Ask before you give it again.
 
@@ -284,7 +288,7 @@ And for a pill that does nothing:
 
 > **Four week check**
 > **No change in itching on Itch pill yet**
-> Itching: 14 in 27 logged days on it, 27 in 49 off it. 16 more itchy spells came in the two weeks before the first dose or on a day with nothing else logged. We leave them out.
+> Itching: 14 in 27 logged days on it, 27 in 49 off it. 16 more itchy spells came in the two weeks before the first dose or on a day with nothing else logged. We leave them out. We count any within three hours as one.
 > *To settle it:* Ask your vet what should have changed by now. Keep giving it until you have asked.
 
 It also says "Too soon to judge", with how many days it takes, and "More since it started: tell your vet about this now".
@@ -324,6 +328,7 @@ File one Linear issue for this row and claim it before you start.
 > **A missed Allergy pill, then itching**
 > Poppy had 4 bad spells of itching we could check. 3 of them started within a day and a half of a missed Allergy pill. On an ordinary day that is there about 1 time in 11.
 > *What else it could be:* The dose may have been missed because she already felt off. We compared 1 thing to find this one.
+> *To settle it:* This has kept coming true. Show it to your vet.
 
 - **Why.** This is what migraine and allergy diaries look for, and the hardest to get right. Most triggers people believe in don't hold up when tested.
 - **How it did.** 58% found, but it takes about 120 days, and 37% of what it says is wrong.
