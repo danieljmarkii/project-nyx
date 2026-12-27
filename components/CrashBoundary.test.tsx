@@ -4,7 +4,6 @@ import { CrashBoundary } from './CrashBoundary';
 import { CRASH_COPY } from './CrashScreen';
 import { installCrashHandlers, resetCrashHandlersForTest } from '../lib/crashHandlers';
 import { useCrashStore } from '../store/crashStore';
-import { __resetOpeningForTest, useOpeningStore } from '../store/openingStore';
 
 // CUL-1841: each of the three doors lands on the one designed screen, and "Try again"
 // brings the tree back.
@@ -122,20 +121,5 @@ it('a render error that comes straight back after Try again really crashes the a
   fireEvent.press(screen.getByTestId('crash-screen-retry'));
   expect(native).toHaveBeenCalledTimes(1);
   expect(native.mock.calls[0][1]).toBe(true);
-  consoleError.mockRestore();
-});
-
-it('Try again is not a fresh start: no opening plays over what comes back (CUL-3360)', () => {
-  const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
-  __resetOpeningForTest({ read: true, enabled: true, stage: 'covering' });
-  shouldThrow = true;
-  render(
-    <CrashBoundary>
-      <Child />
-    </CrashBoundary>,
-  );
-  shouldThrow = false;
-  fireEvent.press(screen.getByTestId('crash-screen-retry'));
-  expect(useOpeningStore.getState().stage).toBe('over');
   consoleError.mockRestore();
 });

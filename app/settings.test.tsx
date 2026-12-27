@@ -12,6 +12,7 @@ import { formatAppVersion, formatJsBundle } from '../lib/support';
 import { APP_VERSION, APP_BUILD } from '../lib/appInfo';
 import { router } from 'expo-router';
 import { fireEvent } from '@testing-library/react-native';
+import { __resetOpeningForTest, useOpeningStore } from '../store/openingStore';
 import { useAiConsentStore, loadAiConsent } from '../store/aiConsentStore';
 
 // Pins the B-747 fix at its fix SITE — the "You" screen's Beta-features row:
@@ -309,5 +310,26 @@ describe('Settings — sign-out lets go of the clip holder id first (CUL-3232)',
     expect(mockOrder).toEqual(['signOut']);
     warn.mockRestore();
     alert.mockRestore();
+  });
+});
+
+// CUL-3360: the opening's off switch is here only where the opening is.
+describe('the opening row', () => {
+  afterEach(() => __resetOpeningForTest());
+
+  it('is not here while the switch is off', () => {
+    __resetOpeningForTest({ enabled: false });
+    expect(render(<SettingsScreen />).queryByText('Opening animation')).toBeNull();
+  });
+
+  it('turns it off and on', () => {
+    __resetOpeningForTest({ enabled: true, wanted: true });
+    const view = render(<SettingsScreen />);
+    expect(view.getByText('Plays when you open Culprit')).toBeTruthy();
+    const toggle = () => view.getByLabelText('Opening animation');
+    expect(toggle().props.value).toBe(true);
+    fireEvent(toggle(), 'valueChange', false);
+    expect(useOpeningStore.getState().wanted).toBe(false);
+    expect(toggle().props.value).toBe(false);
   });
 });

@@ -1,7 +1,6 @@
 import { Component, Fragment, ReactNode } from 'react';
 import { useCrashStore } from '../store/crashStore';
 import { handleCrash } from '../lib/crashHandlers';
-import { endOpening } from '../store/openingStore';
 import { CrashScreen } from './CrashScreen';
 
 // The root of the app's crash handling (CUL-1841). It draws the one designed screen
@@ -40,8 +39,6 @@ class CrashBoundaryInner extends Component<InnerProps, InnerState> {
   }
 
   private retry = (): void => {
-    // Trying again is not a fresh start: nothing plays over what comes back (CUL-3360).
-    endOpening();
     this.props.onRetry(Date.now());
     this.setState((s) => ({ caught: false, generation: s.generation + 1 }));
   };

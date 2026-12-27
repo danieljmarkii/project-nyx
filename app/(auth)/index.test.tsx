@@ -2,6 +2,7 @@ import { render, fireEvent, act } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import LandingScreen from './index';
 import { useAuthStore } from '../../store/authStore';
+import { __resetOpeningForTest, showWelcome, useOpeningStore } from '../../store/openingStore';
 import { theme } from '../../constants/theme';
 import type { Session } from '@supabase/supabase-js';
 
@@ -221,5 +222,38 @@ describe('LandingScreen', () => {
     expect(queryByTestId('landing-log-in')).toBeNull();
     expect(queryByTestId('landing-how-it-works')).toBeNull();
     expect(mockedReplace).not.toHaveBeenCalled();
+  });
+
+  // CUL-3360: under the opening this screen is bare night until it is where the launch ends.
+  describe('under the opening', () => {
+    beforeEach(() => __resetOpeningForTest({ read: true, enabled: true, stage: 'covering' }));
+    afterEach(() => __resetOpeningForTest());
+
+    it('draws nothing of itself while covered, and still sends a session Home', () => {
+      const { getByTestId, queryByText } = render(<LandingScreen />);
+      expect(getByTestId('landing-covered')).toBeTruthy();
+      expect(queryByText('Culprit')).toBeNull();
+      act(() => useAuthStore.setState({ session: liveSession }));
+      expect(mockedReplace.mock.calls).toEqual([['/(tabs)']]);
+    });
+
+    it('still asks for the stale clip hold check on a signed out launch', () => {
+      render(<LandingScreen />);
+      expect(mockPurgeStaleClipHold).toHaveBeenCalledTimes(1);
+    });
+
+    it('once it is the end it draws itself whole and says where its mark stands', () => {
+      const RN = require('react-native') as typeof import('react-native');
+      const view = render(<LandingScreen />);
+      act(() => showWelcome());
+      expect(view.getByTestId('landing-log-in')).toBeTruthy();
+      const marks = view.UNSAFE_getAllByType(RN.Animated.View).filter((v) => typeof v.props.onLayout === 'function');
+      expect(marks).toHaveLength(1);
+      // The test renderer has no native layout, so the measured node answers as the phone would.
+      const host = marks[0].findByType(RN.View).instance as { measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) => void };
+      host.measureInWindow = (cb) => cb(110, 180, 173, 173);
+      act(() => marks[0].props.onLayout({ nativeEvent: {} }));
+      expect(useOpeningStore.getState().mark).toEqual({ x: 110, y: 180, size: 173 });
+    });
   });
 });

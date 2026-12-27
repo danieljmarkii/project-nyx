@@ -295,3 +295,28 @@ describe('PetAvatar reads a signed link, never a public URL', () => {
     expect(mockSign).toHaveBeenCalledTimes(2);
   });
 });
+
+// CUL-3360: the opening waits for Home's photo, so the disc says when it is as it will stay.
+describe('onSettled', () => {
+  it('no photo: at once', () => {
+    const onSettled = jest.fn();
+    render(<PetAvatar name="Biscuit" photoPath={null} size={30} onSettled={onSettled} />);
+    expect(onSettled).toHaveBeenCalledTimes(1);
+  });
+
+  it('a photo: when it has loaded, not when its link is signed', async () => {
+    const onSettled = jest.fn();
+    render(<PetAvatar name="Biscuit" photoPath="p/settle.jpg" size={30} onSettled={onSettled} />);
+    await settle();
+    expect(onSettled).not.toHaveBeenCalled();
+    fireEvent(screen.getByTestId('pet-avatar-photo', INSIDE), 'load');
+    expect(onSettled).toHaveBeenCalledTimes(1);
+  });
+
+  it('a photo that will not load: once it is believed', async () => {
+    const onSettled = jest.fn();
+    render(<PetAvatar name="Biscuit" photoPath="p/settle-fail.jpg" size={30} onSettled={onSettled} />);
+    await failTwice();
+    expect(onSettled).toHaveBeenCalled();
+  });
+});

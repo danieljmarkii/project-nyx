@@ -537,8 +537,18 @@ export function openingTables(film: OpeningFilm): OpeningTables {
   for (let t = 0; t < film.dur; t += SAMPLE) ts.push(t);
   ts.push(film.dur);
   const poses = ts.map(film.pose);
-  const table = (layer: LayerName, key: keyof Pose) =>
-    reduceCurve(ts, poses.map((p) => p[layer][key]), toleranceFor(layer, key, film.nightR));
+  // Half the curves are another one again (a scale's two axes, the dot's two colours), and
+  // this runs while the owner waits, so a curve already reduced is used as it is.
+  const done: { ys: number[]; tolerance: number; table: Table }[] = [];
+  const table = (layer: LayerName, key: keyof Pose): Table => {
+    const ys = poses.map((p) => p[layer][key]);
+    const tolerance = toleranceFor(layer, key, film.nightR);
+    const same = done.find((d) => d.tolerance === tolerance && d.ys.every((y, i) => y === ys[i]));
+    if (same) return same.table;
+    const reduced = reduceCurve(ts, ys, tolerance);
+    done.push({ ys, tolerance, table: reduced });
+    return reduced;
+  };
   const out = {} as OpeningTables;
   LAYERS.forEach((layer) => {
     out[layer] = {

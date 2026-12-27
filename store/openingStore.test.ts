@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { OPENING_KEYS, OPENING_READ_MS } from '../lib/opening';
+import { useCrashStore } from './crashStore';
 import {
   __resetOpeningForTest, endOpening, noteLongPlayed, notePhotoSettled, noteSignalAnswered,
   rememberSwitch, setOpeningWanted, startOpeningRead, useOpeningStore,
@@ -77,4 +78,11 @@ it('the write that fails is said, and the choice still holds for now', async () 
   await settle();
   expect(useOpeningStore.getState().wanted).toBe(false);
   expect(warn).toHaveBeenCalledTimes(1);
+});
+
+it('a crash ends it, even one before the cover was drawn', () => {
+  __resetOpeningForTest({ read: true, enabled: true, stage: 'covering' });
+  useCrashStore.setState({ crashed: true });
+  expect(useOpeningStore.getState().stage).toBe('over');
+  useCrashStore.setState({ crashed: false });
 });

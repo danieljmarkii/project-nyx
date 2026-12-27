@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { MarkBox } from '../components/motion/openingMotion';
+import { useCrashStore } from './crashStore';
 import { OPENING_READ_MS, readOpeningMemory, writeOpeningMemory } from '../lib/opening';
 
 // Where this launch's opening stands (CUL-3360). `components/motion/Opening.tsx` drives it;
@@ -66,6 +67,12 @@ export function startOpeningRead(): void {
 export function endOpening(): void {
   useOpeningStore.setState({ stage: 'over', mark: null, photoFor: null, signalFor: null });
 }
+
+// A crash is the end of it, even one before the cover was ever drawn: trying again is not a
+// fresh start. Listened for here because the crash boundary may import nothing of the app's.
+useCrashStore.subscribe((s) => {
+  if (s.crashed) endOpening();
+});
 
 const whileCovering = (next: Partial<OpeningState>) => {
   if (useOpeningStore.getState().stage === 'covering') useOpeningStore.setState(next);

@@ -140,7 +140,8 @@ export const OpeningFilm = memo(function OpeningFilm({
   // logo, where every ending is the same picture and the clock has stopped: tables swapped
   // under a running native clock would draw a frame from the clock's stale JavaScript copy.
   const [ending, setEnding] = useState(end);
-  const playedEnd = ending ?? HOME;
+  // One object for Home whoever asks, so being told "Home" at the logo costs no new tables.
+  const playedEnd = ending === null || ending.to === 'home' ? HOME : ending;
   // Fixed at mount: a film plays the window it opened on. A caller remounts it (by key) to
   // play again.
   const { film, tables } = useMemo(() => {
