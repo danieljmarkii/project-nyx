@@ -494,10 +494,12 @@ export function pausesOf(f: PauseInput): Pauses {
   const failing = rerun && !(ms(done?.created_at) > ms(rerun.created_at)) ? rerun : done && done.conclusion !== 'success' ? done : undefined;
   const broken = failing && (failing === rerun ? `main may be broken: its newest CI run failed and is being run again${link(failing)}` : `main is broken: its newest finished CI run says ${says(failing)}`);
   // The simulator run holds nothing, so nobody sees it red, or never run, unless this says so.
+  // GitHub ends a run no Mac took as a failure with no step run (6 of 6), so a red one names both.
   const sims = runsOf('sim-smoke.yml');
   const sim = finished(sims);
-  if (sim && sim.conclusion !== 'success') out.note.push(`the simulator run on main says ${says(sim)}. It holds nothing; read it, and file what it found if nobody has`);
-  if (sims[0]?.status === 'completed' && sims[0].conclusion === 'cancelled') out.note.push(`the newest simulator run on main was cancelled${link(sims[0])}: no Mac was free, or it ran out of time, so nothing has run the app since. Ask for it again: gh api -X POST repos/danieljmarkii/project-nyx/actions/runs/${sims[0].id ?? '<run id>'}/rerun-failed-jobs`);
+  const askFor = (r: MainRun) => `ask for it again: gh api -X POST repos/danieljmarkii/project-nyx/actions/runs/${r.id ?? '<run id>'}/rerun-failed-jobs`;
+  if (sim && sim.conclusion !== 'success') out.note.push(`the simulator run on main says ${says(sim)}. It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free and nothing has run the app since, so ${askFor(sim)}`);
+  if (sims[0]?.status === 'completed' && sims[0].conclusion === 'cancelled') out.note.push(`the newest simulator run on main was cancelled${link(sims[0])}: it ran out of time or was stopped, and nothing has run the app since, so ${askFor(sims[0])}`);
   if (f.plan.page?.forecastUnread) out.note.push(`the page's Forecast line gives no number of rows ("${f.plan.page.forecastUnread}"), so nothing says when it is passed. Write it as \`Forecast: 8 rows\``);
   // Nothing starts by itself, so nothing here could stop it. The one thing a go would run into at
   // once is said beside the offer.

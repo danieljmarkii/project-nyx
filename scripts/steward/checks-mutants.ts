@@ -105,10 +105,23 @@ const MUTANTS: Mutant[] = [
   // The simulator on main holds nothing, so whoever merges next is told of a red one.
   { check: 'a red simulator run on main is said', file: MC, from: 'select(. != null and .conclusion != "success")', to: 'select(false)', cases: MC_SIM },
   { check: 'a run still going, or one a newer merge replaced, is read past', file: MC, from: '[$runs[] | select(.status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped")][0]', to: '$runs[0]', cases: MC_SIM },
-  { check: 'a Mac that never came is said', file: MC, from: ' and .status == "completed" and .conclusion == "cancelled")', to: ' and false)', cases: MC_SIM },
-  { check: 'a cancelled run may have run out of time, so no Mac is not the one cause named', file: MC, from: 'was cancelled (\\(.html_url)): no Mac was free, or it ran out of time, so', to: 'never got a Mac (\\(.html_url)), so', cases: MC_SIM },
+  { check: 'one that was cut off is said', file: MC, from: ' and .status == "completed" and .conclusion == "cancelled")', to: ' and false)', cases: MC_SIM },
+  { check: 'with what cuts one off', file: MC, from: ': it ran out of time or was stopped, and nothing', to: ', and nothing', cases: MC_SIM },
+  { check: 'a red one says what a run no Mac took looks like', file: MC, from: ' If none did, no Mac was free and nothing has run the app since, so \\(again)"),', to: '"),', cases: MC_SIM },
+  { check: 'each asks for its own run again', file: MC, from: '/actions/runs/\\(.id)/rerun-failed-jobs";', to: '/actions/runs/<run id>/rerun-failed-jobs";', cases: MC_SIM },
   { check: 'and only of the newest run', file: MC, from: '($runs[0] | select(. != null and .status', to: '([$runs[] | select(.status == "completed")][0] | select(. != null and .status', cases: MC_SIM },
   { check: 'a note about the simulator moves no verdict', file: MC, from: '    "$tmp/sim-runs.json" 2>/dev/null\nfi\n', to: '    "$tmp/sim-runs.json" 2>/dev/null\n  ci_red=1\nfi\n', cases: MC_SIM },
+  // A flow whose driver never started says nothing of the app, and only that reads as it (CUL-2945).
+  { check: 'the driver gets longer than its own two minutes', file: SIM, from: "      MAESTRO_DRIVER_STARTUP_TIMEOUT: '300000'\n", to: '' },
+  { check: 'a driver that never started is not a failed flow', file: SIM, from: `|| result='never started'`, to: '|| true' },
+  { check: 'nor is it a pass', file: SIM, from: 'This says nothing about the app: run it again"; exit 1 ;;', to: 'This says nothing about the app: run it again"; exit 0 ;;' },
+  { check: 'one try that ran a flow is a failed flow', file: SIM, from: '; then ran=yes; fi', to: '; then ran=yes; else ran=no; fi' },
+  { check: 'a flow with a report ran', file: SIM, from: '[ -s "$SIM/maestro-$n.xml" ] || ! grep', to: '! grep' },
+  { check: 'any other error is a flow that ran', file: SIM, from: ' || ! grep -q IOSDriverTimeoutException "$SIM/maestro-out-$n.log"; then', to: '; then' },
+  { check: "Maestro's own exit is read, not the copy's", file: SIM, from: 'code=${PIPESTATUS[0]}', to: 'code=${PIPESTATUS[1]}' },
+  { check: 'a flow that failed stays red', file: SIM, from: 'see the video and the Maestro debug output"; exit 1 ;;', to: 'see the video and the Maestro debug output"; exit 0 ;;' },
+  { check: 'a pass is a pass', file: SIM, from: '[ "$result" = passed ] || [ "$ran" = yes ]', to: '[ "$ran" = yes ]' },
+  { check: 'the summary says it too', file: SIM, from: `if [ "\${FLOW_RESULT:-}" = 'never started' ]; then`, to: 'if false; then' },
   { check: 'green is dated by the last completion', file: S, from: "doneAt: at(Math.max(...times))", to: "doneAt: at(Math.min(...times))" },
 ];
 

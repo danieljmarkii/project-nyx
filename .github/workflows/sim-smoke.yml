@@ -119,6 +119,9 @@ jobs:
       # never through the unpinned install script.
       MAESTRO_VERSION: 2.12.0
       MAESTRO_SHA256: a6044a84542f522f434c5dc3d609e60c7446d423f3ed1b2ae513f5c48663ec5e
+      # Milliseconds. Maestro gives its iOS driver 2 minutes, and a slow Mac needs longer: the
+      # flow then ends with no step run (CUL-2945).
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: '300000'
       EXPO_PUBLIC_SUPABASE_ANON_KEY: fixture-anon-key
       CI: '1'
       EXPO_NO_TELEMETRY: '1'
@@ -374,6 +377,7 @@ jobs:
           [ -n "$FIXTURE_EMAIL" ] && [ -n "$FIXTURE_PASSWORD" ] || { echo "::error::could not read the fixture credentials"; exit 1; }
           flow="$GITHUB_WORKSPACE/.maestro/golden-meal.yaml"
           result=failed
+          ran=no
           for n in 1 2; do
             echo "::group::Attempt $n"
             node --experimental-strip-types scripts/sim/fixtureServer.ts "$FIXTURE_PORT" > "$SIM/fixture-$n.log" 2>&1 &
@@ -389,8 +393,8 @@ jobs:
                 --format junit --output "$SIM/maestro-$n.xml" \
                 --test-output-dir "$SHOTS/attempt-$n" --debug-output "$SIM/maestro-debug-$n" \
                 -e APP_ID="$APP_ID" -e FIXTURE_EMAIL="$FIXTURE_EMAIL" -e FIXTURE_PASSWORD="$FIXTURE_PASSWORD" \
-                "$flow" )
-            code=$?
+                "$flow" ) 2>&1 | tee "$SIM/maestro-out-$n.log"
+            code=${PIPESTATUS[0]}
             # The flow proves the local write and Home's render. The push is async, so whether
             # the meal reached the fixture host is read after, for up to 20s, and reported.
             if [ "$code" -eq 0 ]; then
@@ -414,10 +418,18 @@ jobs:
             echo "VIDEO=$SHOTS/golden-meal-$n.mp4" >> "$GITHUB_ENV"
             echo "MEAL_WRITES=$(grep -c ' write meals ' "$SIM/fixture-$n.log" || true)" >> "$GITHUB_ENV"
             if [ "$code" -eq 0 ]; then result=passed; break; fi
+            # With no report and this one error, Maestro's driver never came up and no step ran
+            # (CUL-2945). Anything else is a flow that ran, so a real fault is never read as this.
+            if [ -s "$SIM/maestro-$n.xml" ] || ! grep -q IOSDriverTimeoutException "$SIM/maestro-out-$n.log"; then ran=yes; fi
             echo "::warning::attempt $n of the golden flow failed (exit $code)"
           done
+          [ "$result" = passed ] || [ "$ran" = yes ] || result='never started'
           echo "FLOW_RESULT=$result" >> "$GITHUB_ENV"
-          [ "$result" = passed ] || { echo "::error::the golden flow failed on both attempts: see the video and the Maestro debug output"; exit 1; }
+          case "$result" in
+            passed) ;;
+            'never started') echo "::error::no step of the golden flow ran: the driver that moves the simulator did not start on either attempt. This says nothing about the app: run it again"; exit 1 ;;
+            *) echo "::error::the golden flow failed on both attempts: see the video and the Maestro debug output"; exit 1 ;;
+          esac
 
       - name: Device log
         if: ${{ !cancelled() && env.SIM_UDID != '' }}
@@ -476,6 +488,7 @@ jobs:
             ${{ runner.temp }}/sim/app-console.log
             ${{ runner.temp }}/sim/fixture-*.log
             ${{ runner.temp }}/sim/maestro-*.xml
+            ${{ runner.temp }}/sim/maestro-out-*.log
             ${{ runner.temp }}/sim/maestro-debug-*/**
             ~/.maestro/tests/**
           if-no-files-found: ignore
@@ -508,7 +521,8 @@ jobs:
             echo "| Golden meal | ${FLOW_RESULT:-did not run}${FLOW_ATTEMPTS:+ (attempt $FLOW_ATTEMPTS of 2)} |"
             echo "| Meal rows pushed to the fixture | ${MEAL_WRITES:-?} |"
             echo
-            if [ "${FLOW_ATTEMPTS:-1}" = 2 ]; then echo "> The first attempt failed and the retry ran: a flaky step is fixed, never quarantined (CUL-2875)."; echo; fi
+            if [ "${FLOW_RESULT:-}" = 'never started' ]; then echo "> The driver that moves the simulator did not start in time on either attempt, so no step of the flow ran. This says nothing about the app: run it again (CUL-2945)."; echo
+            elif [ "${FLOW_ATTEMPTS:-1}" = 2 ]; then echo "> The first attempt failed and the retry ran: a flaky step is fixed, never quarantined (CUL-2875)."; echo; fi
             if [ -n "$VIDEO_URL" ]; then echo "- [Video of the golden meal]($VIDEO_URL)"; fi
             if [ -n "$FLOWSHOTS_URL" ]; then echo "- [The flow's screenshots and every attempt's video]($FLOWSHOTS_URL)"; fi
             if [ -n "$SHOT_URL" ]; then echo "- [Launch screenshot]($SHOT_URL)"; else echo "No screenshot was taken: see the failing step."; fi

@@ -3,7 +3,7 @@
 **Date:** 2026-12-27
 **One thing:** P2 L1 — Reversibility: one go covers the work that can be undone, and stops for the work that can't · check: pending
 
-**Outcome:** shipped via #1852 for [CUL-3367](https://linear.app/projectnyx/issue/CUL-3367). Two rounds in one session. The PM reads [one page](https://claude.ai/artifact/W7e6PQZPHzaw8HSG9UPvBA). The record is `docs/dispatch-retro-2026-12.md`, and § 11 is round 2.
+**Outcome:** shipped via #1852 for [CUL-3367](https://linear.app/projectnyx/issue/CUL-3367), with [CUL-2945](https://linear.app/projectnyx/issue/CUL-2945). Two rounds in one session. The PM reads [one page](https://claude.ai/artifact/W7e6PQZPHzaw8HSG9UPvBA). The record is `docs/dispatch-retro-2026-12.md`, and § 11 is round 2.
 
 ## What the PM asked
 
@@ -35,6 +35,7 @@ One go per project: yes, build it. Core first, then a wave: yes, but not a hard 
 - **The rebuild broke things too, and so did its fixes.** A second round of reviewers found 72 faults in it. Six fresh readers then read only the fixes and found 58 more, 32 of them made by the fixes. Someone else tried to disprove all 130 and could not disprove one. A few were quiet and mattered: a pause lost in a hand over, a leftover "go 07" starting a piece again.
 - **A restarted machine forgets.** A session's own record goes back to its last shortening, and of what was typed since, only the last message returns. Dispatch's posted updates are its memory now.
 - **The checks were exempt the wrong way round.** The first version treated any other repository as having no checks. Only the website is exempt now, by name.
+- **The simulator check failed on this pull request, and nothing was wrong with the app.** The tool that drives the simulator gets two minutes to start, and a slow Mac needed longer. It has five now, and running out of time reads as "never started", not as a failed test. Reading why turned up a second fault: GitHub marks a run that never got a Mac as failed, which is 6 of the last 7 red ones. The note on `main` had expected "cancelled". It now says how to tell the two apart.
 - **Two of the reviewers froze on a permission prompt**, 41 and 34 minutes, because their shell commands reached a `.claude` folder through a variable. That is what R3 is for.
 
 ## Worth knowing next time

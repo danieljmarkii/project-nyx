@@ -694,13 +694,15 @@ echo "$ci_line"
 # printed here because `/dispatch` names a red one only when something wakes it after the run
 # ends, and whoever merges next reads this. A read that fails says nothing.
 if [ -n "${slug:-}" ] && gh api "repos/$slug/actions/workflows/$sim_workflow/runs?branch=$main_branch&event=push&per_page=10" >"$tmp/sim-runs.json" 2>/dev/null; then
-  jq -r --arg slug "$slug" '[.workflow_runs[]?] as $runs
+  # GitHub ends a run no Mac took as a failure with no step run; cancelled is its time, or a person.
+  jq -r --arg slug "$slug" 'def again: "ask for it again: gh api -X POST repos/\($slug)/actions/runs/\(.id)/rerun-failed-jobs";
+    [.workflow_runs[]?] as $runs
     | ([$runs[] | select(.status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped")][0]
        | select(. != null and .conclusion != "success")
-       | "note: the simulator run on main says \(.conclusion) (\(.html_url)). It holds nothing; read it, and file what it found if nobody has"),
-      # The newest cannot have been replaced by a later one, so cancelled there is no Mac, or its time.
+       | "note: the simulator run on main says \(.conclusion) (\(.html_url)). It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free and nothing has run the app since, so \(again)"),
+      # Only the newest: an older one that was cancelled made way for it.
       ($runs[0] | select(. != null and .status == "completed" and .conclusion == "cancelled")
-       | "note: the newest simulator run on main was cancelled (\(.html_url)): no Mac was free, or it ran out of time, so nothing has run the app since. Ask for it again: gh api -X POST repos/\($slug)/actions/runs/\(.id)/rerun-failed-jobs")' \
+       | "note: the newest simulator run on main was cancelled (\(.html_url)): it ran out of time or was stopped, and nothing has run the app since, so \(again)")' \
     "$tmp/sim-runs.json" 2>/dev/null
 fi
 

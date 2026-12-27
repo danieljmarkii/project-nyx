@@ -12,16 +12,21 @@
 //   (5) which checks hold a merge is their NAME (scripts/steward/checks.ts, CUL-3367): the
 //       jobs carrying `(reported, not gating)` are exactly the three below, so a rename
 //       cannot take a check out of the gate, and the simulator's job, its two build steps
-//       and its native paths are the ones the rule reads.
+//       and its native paths are the ones the rule reads;
+//   (6) the simulator's flow step says when its driver never started, which is no word on
+//       the app (CUL-2945). This one RUNS the step's shell, with stand-ins for a Mac's tools.
 // Plus the rerun: main only, push only, attempt 1 only, failed jobs only.
 //
 // Blind spot, stated: this reads the YAML, it does not run Actions. That a skipped job
 // reports success to the ruleset is GitHub's documented behaviour, checked on this PR's
 // own docs only commit, not here.
 
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import YAML from 'yaml';
+
+import { createFixtureRoot, removeFixtureRoot, writeFixture } from './fixtureRoot';
 
 import { COLD_BUILD, nativeFiles, REPORTED, REQUIRED_CHECKS, SIM_CHECK, WARM_BUILD } from '../scripts/steward/checks';
 
@@ -39,6 +44,7 @@ interface Job {
   name?: string;
   needs?: string | string[];
   if?: string;
+  env?: Record<string, string>;
   permissions?: Record<string, string>;
   'continue-on-error'?: boolean;
   environment?: string;
@@ -168,6 +174,63 @@ describe('the checks that report and never hold (CUL-3367)', () => {
     expect(on.push.branches).toEqual(['main']);
     expect(on.push.paths).toEqual(expect.arrayContaining([...on.pull_request.paths, 'app/**', 'components/**', 'lib/**', 'store/**', 'hooks/**', 'constants/**', 'index.ts', 'babel.config.js', 'metro.config.js', 'tsconfig.json']));
     expect(wf.concurrency).toEqual({ group: 'sim-smoke-${{ github.ref }}', 'cancel-in-progress': "${{ github.event_name == 'pull_request' }}" });
+  });
+
+  describe('the golden flow', () => {
+    const { job } = named.find(({ job: j }) => j.name === SIM_CHECK)!;
+    const shell = (name: string) => job.steps!.find((s) => s.name?.startsWith(name))!.run!;
+    const NO_DRIVER = "echo 'xcuitest.installer.LocalXCTestInstaller$IOSDriverTimeoutException: iOS driver not ready in time'";
+    // What Maestro does on a try. It writes its report once a flow has run, passed or failed.
+    const MAESTRO = {
+      'no driver': `${NO_DRIVER}; exit 1`,
+      'driver lost midway': `echo x > "$5"; ${NO_DRIVER}; exit 1`,
+      crashed: 'echo boom; exit 1',
+      failed: 'echo x > "$5"; exit 1',
+      passed: 'echo x > "$5"',
+    };
+    type Try = keyof typeof MAESTRO;
+    let root: string;
+    beforeEach(() => { root = createFixtureRoot('golden-flow', ['bin', 'sim', 'shots']); });
+    afterEach(() => { removeFixtureRoot(root); });
+
+    function run(first: Try, second: Try) {
+      const tools: Record<string, string> = {
+        node: "echo ' write meals '", // the fixture owner's name, and the fixture host's log
+        curl: '',
+        sleep: '',
+        xcrun: 'for last; do :; done; echo x > "$last"',
+        maestro: `case "$5" in *maestro-1.xml) ${MAESTRO[first]} ;; *) ${MAESTRO[second]} ;; esac`,
+      };
+      for (const [name, body] of Object.entries(tools)) fs.chmodSync(writeFixture(root, `bin/${name}`, `#!/bin/sh\n${body}\n`), 0o755);
+      const env = {
+        ...process.env, PATH: `${root}/bin:${process.env.PATH}`, SIM: `${root}/sim`, SHOTS: `${root}/shots`, GITHUB_WORKSPACE: root,
+        GITHUB_ENV: `${root}/env`, GITHUB_STEP_SUMMARY: `${root}/summary`, FIXTURE_PORT: '1', SIM_UDID: 'x', APP_ID: 'x', JOB_START: '0',
+      };
+      const bash = (step: string, flags: string[], more = {}) => spawnSync('bash', [...flags, writeFixture(root, 'step.sh', shell(step))], { env: { ...env, ...more }, encoding: 'utf8' });
+      const flow = bash('Golden flow', ['-eo', 'pipefail']); // as Actions runs a step that names bash
+      const kept = Object.fromEntries(fs.readFileSync(env.GITHUB_ENV, 'utf8').trim().split('\n').map((l) => l.split(/=(.*)/s).slice(0, 2)));
+      expect(bash('Summary', ['-e'], kept).status).toBe(0);
+      const summary = fs.readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8');
+      return { exit: flow.status, says: /^::error::([^:]*)/m.exec(flow.stdout)?.[1], row: /Golden meal \| (.*) \|/.exec(summary)?.[1], note: /^> ([^,:]*)/m.exec(summary)?.[1] };
+    }
+    const NEVER = { exit: 1, says: 'no step of the golden flow ran', row: 'never started (attempt 2 of 2)', note: 'The driver that moves the simulator did not start in time on either attempt' };
+    const FAILED = { exit: 1, says: 'the golden flow failed on both attempts', row: 'failed (attempt 2 of 2)', note: 'The first attempt failed and the retry ran' };
+
+    it.each<[Try, Try, object]>([
+      ['no driver', 'no driver', NEVER],
+      ['no driver', 'failed', FAILED],
+      ['failed', 'no driver', FAILED],
+      ['driver lost midway', 'driver lost midway', FAILED],
+      ['crashed', 'crashed', FAILED],
+      ['no driver', 'passed', { exit: 0, row: 'passed (attempt 2 of 2)', note: FAILED.note }],
+      ['passed', 'failed', { exit: 0, row: 'passed (attempt 1 of 2)' }],
+    ])('%s, then %s', (first, second, want) => {
+      expect(run(first, second)).toEqual(want);
+    });
+
+    it('its driver gets five minutes, not the two Maestro gives it', () => {
+      expect(job.env?.MAESTRO_DRIVER_STARTUP_TIMEOUT).toBe('300000');
+    });
   });
 });
 

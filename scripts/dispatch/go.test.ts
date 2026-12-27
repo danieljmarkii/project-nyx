@@ -1131,14 +1131,17 @@ describe('what pauses it', () => {
   describe('main has more than one workflow', () => {
     const CI = { path: '.github/workflows/ci.yml' };
     const SIM = { path: '.github/workflows/sim-smoke.yml', html_url: 'https://github.com/x/y/actions/runs/9' };
-    const NOTE = 'the simulator run on main says failure at bbbbbbbbb (https://github.com/x/y/actions/runs/9). It holds nothing; read it, and file what it found if nobody has';
-    const NO_MAC = (run: string) => `the newest simulator run on main was cancelled (https://github.com/x/y/actions/runs/9): no Mac was free, or it ran out of time, so nothing has run the app since. Ask for it again: gh api -X POST repos/danieljmarkii/project-nyx/actions/runs/${run}/rerun-failed-jobs`;
+    const ask = (run: string) => `nothing has run the app since, so ask for it again: gh api -X POST repos/danieljmarkii/project-nyx/actions/runs/${run}/rerun-failed-jobs`;
+    // GitHub ends a run no Mac took as a failure, so a red one says how to tell the two apart.
+    const NOTE = (run = '<run id>') => `the simulator run on main says failure at bbbbbbbbb (https://github.com/x/y/actions/runs/9). It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free and ${ask(run)}`;
+    const CUT = (run = '<run id>') => `the newest simulator run on main was cancelled (https://github.com/x/y/actions/runs/9): it ran out of time or was stopped, and ${ask(run)}`;
     it.each<[string, MainRun[], object]>([
-      ['a red simulator run holds nothing, and is said', [mainRun('success', at(14), CI), mainRun('failure', at(15), SIM)], { ...none, note: [NOTE] }],
+      ['a red simulator run holds nothing, and is said', [mainRun('success', at(14), CI), mainRun('failure', at(15), { ...SIM, id: 7 })], { ...none, note: [NOTE('7')] }],
       ['a green one says nothing', [mainRun('success', at(14), CI), mainRun('failure', at(13), SIM), mainRun('success', at(15), SIM), mainRun(null, at(16), { ...SIM, status: 'in_progress' })], none],
-      // Nothing on main cancels a simulator run but the wait for a machine and its own time limit.
-      ['one that never got a machine is said, with how to ask again', [mainRun('success', at(14), CI), mainRun('success', at(15), SIM), mainRun('cancelled', at(16), { ...SIM, id: 9 })], { ...none, note: [NO_MAC('9')] }],
-      ['and so is one before it that was red', [mainRun('success', at(14), CI), mainRun('failure', at(15), SIM), mainRun('cancelled', at(16), SIM)], { ...none, note: [NOTE, NO_MAC('<run id>')] }],
+      // Nothing on main cancels a simulator run but its own time limit, or a person.
+      ['one that was cut off is said, with how to ask again', [mainRun('success', at(14), CI), mainRun('success', at(15), SIM), mainRun('cancelled', at(16), { ...SIM, id: 9 })], { ...none, note: [CUT('9')] }],
+      ['and so is one before it that was red, each by its own number', [mainRun('success', at(14), CI), mainRun('failure', at(15), { ...SIM, id: 7 }), mainRun('cancelled', at(16), { ...SIM, id: 9 })], { ...none, note: [NOTE('7'), CUT('9')] }],
+      ['with no number, the line says one is to be found', [mainRun('success', at(14), CI), mainRun('failure', at(15), SIM), mainRun('cancelled', at(16), SIM)], { ...none, note: [NOTE(), CUT()] }],
       ['one that has a newer run is not', [mainRun('success', at(14), CI), mainRun('cancelled', at(15), SIM), mainRun('success', at(16), SIM)], none],
       ['another workflow says nothing', [mainRun('success', at(14), CI), mainRun('failure', at(15), { path: '.github/workflows/clock-skew.yml' })], none],
       ['a green simulator run is not CI', [mainRun('success', at(15), SIM)], { ...none, read: ["main's newest finished CI run (the `mainRuns` fact)"] }],
@@ -1150,7 +1153,7 @@ describe('what pauses it', () => {
     it('what the simulator run says is said with nothing to start, and so is a forecast nobody can count', () => {
       const mainRuns = [mainRun('success', at(14), CI), mainRun('failure', at(15), SIM), mainRun('cancelled', at(16), { ...SIM, id: 9 })];
       const { note } = pausesOf(calm({ mainRuns, state: { holds: [] }, plan: { ...plan, page: { forecastUnread: 'a handful' } } }));
-      expect(note).toEqual([NOTE, NO_MAC('9'), expect.stringMatching(/^the page's Forecast line gives no number of rows/)]);
+      expect(note).toEqual([NOTE(), CUT('9'), expect.stringMatching(/^the page's Forecast line gives no number of rows/)]);
     });
   });
 

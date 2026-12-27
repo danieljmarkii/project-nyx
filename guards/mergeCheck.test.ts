@@ -875,13 +875,15 @@ describe('scripts/steward/merge-check.sh', () => {
       return r.out.split('\n').filter((l) => /simulator/.test(l));
     };
     const run = (id: number, conclusion: string, status = 'completed'): CiRun => ({ id, conclusion, status, sha: 'd'.repeat(40) });
-    const red = 'note: the simulator run on main says failure (https://ci.example.invalid/runs/71). It holds nothing; read it, and file what it found if nobody has';
+    const ask = (id: number) => `nothing has run the app since, so ask for it again: gh api -X POST repos/${slugOf(s)}/actions/runs/${id}/rerun-failed-jobs`;
+    // GitHub ends a run no Mac took as a failure, so a red one says how to tell the two apart.
+    const red = `note: the simulator run on main says failure (https://ci.example.invalid/runs/71). It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free and ${ask(71)}`;
     expect(sim(run(71, 'failure'), run(70, 'success'))).toEqual([red]);
     // Read past a run still going and one a newer merge replaced, to the newest that ended.
     expect(sim(run(73, '', 'in_progress'), run(72, 'cancelled'), run(71, 'failure'))).toEqual([red]);
-    const none = `note: the newest simulator run on main was cancelled (https://ci.example.invalid/runs/74): no Mac was free, or it ran out of time, so nothing has run the app since. Ask for it again: gh api -X POST repos/${slugOf(s)}/actions/runs/74/rerun-failed-jobs`;
-    expect(sim(run(74, 'cancelled'), run(70, 'success'))).toEqual([none]);
-    expect(sim(run(74, 'cancelled'), run(71, 'failure'))).toEqual([red, none]);
+    const cut = `note: the newest simulator run on main was cancelled (https://ci.example.invalid/runs/74): it ran out of time or was stopped, and ${ask(74)}`;
+    expect(sim(run(74, 'cancelled'), run(70, 'success'))).toEqual([cut]);
+    expect(sim(run(74, 'cancelled'), run(71, 'failure'))).toEqual([red, cut]);
     expect(sim(run(71, 'success'), run(70, 'failure'))).toEqual([]);
     expect(sim()).toEqual([]);
     expect(check(s).out).not.toMatch(/simulator/);

@@ -16,9 +16,10 @@
 //
 // THE ONE EXCEPTION. Nothing but the simulator run compiles native iPhone code, so a change to
 // it waits for that run's BUILD step, and never for the flow that comes after it. GitHub gives
-// up after 15 minutes when no Mac is free and calls the job cancelled with no step run: that is
-// "no machine", never a failure of the change. A run that got its Mac and died before the build
-// ended is "cut short": it compiled nothing and says nothing of the change, so it is run again.
+// up after 15 minutes when no Mac is free. It calls the job cancelled, with no step run, and the
+// whole run a failure: that is "no machine", never a failure of the change. A run that got its
+// Mac and died before the build ended is "cut short": it compiled nothing and says nothing of
+// the change, so it is run again.
 
 export const REPORTED = '(reported, not gating)';
 
