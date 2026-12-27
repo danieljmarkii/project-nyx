@@ -12,7 +12,6 @@ import {
   closingLine,
   closingLines,
   due,
-  handoffLines,
   isMemory,
   launchLine,
   memoryCheck,
@@ -51,6 +50,8 @@ const FULL: Closing = {
   readTo: { session: OLD, id: '7c1d2e3f-3333-4abc-8def-0123456789ab', at: '2026-12-24T17:10:00Z' },
 };
 const EMPTY: Closing = { dispatcher: ME, out: [], queued: [] };
+// A dispatcher on the older rules handed its project on, in a line of its own after the first.
+const handedOn = (to: string, [first, ...rest]: string[]) => [first, `Successor: ${to}`, ...rest];
 
 describe('a launch line', () => {
   const REST = 'session session_01Child · branch claude/fixture-go-pr03-12241705 · 2026-12-24T17:05:00Z';
@@ -133,7 +134,7 @@ describe('the closing lines', () => {
     ['with each value in code marks', (t) => t.replace(/: (.*)$/gm, ': `$1`')],
     ['with every mark escaped', (t) => t.replace(/[_()+·-]/g, '\\$&')],
   ])('are read back whole %s', (_how, rewritten) => {
-    const p = post(run(rewritten(closingLines({ ...FULL, successor: NEXT }).join('\n'))));
+    const p = post(run(rewritten(handedOn(NEXT, closingLines(FULL)).join('\n'))));
     const read = carriedIn([p]);
     expect({ ...read, readTo: [...read.readTo] }).toEqual({
       go: [GO],
@@ -144,8 +145,8 @@ describe('the closing lines', () => {
       notes: [],
     });
     expect([closingLine(p.body, 'Teach'), closingLine(p.body, 'Check-in')]).toEqual(['PR-03 + 04', FULL.checkIn]);
-    expect(whoRuns({ posts: [p], self: ME, sessions: { [NEXT]: 'working' }, now: NOW })).toEqual({ mine: false, session: NEXT, at: POSTED });
-    expect(due(p, { ...FULL, dispatcher: NEXT })).toEqual([]);
+    expect(whoRuns({ posts: [p], self: ME, sessions: { [NEXT]: 'working' } })).toEqual({ mine: false, session: NEXT, at: POSTED });
+    expect(due(p, { ...FULL, dispatcher: NEXT })).toEqual(['Dispatcher']); // it says so itself
   });
 
   // One mark left in it splits the entry, and the row is no longer queued.
@@ -268,7 +269,7 @@ describe('who runs the project', () => {
   const theirs = { mine: false, session: NEXT, at: POSTED };
   type Over = { self?: string | null; state?: SessionBucket | null; takeOver?: string; now?: string };
   const who = (posts: Post[], { self = ME, state = 'working', takeOver, now = NOW }: Over = {}) =>
-    whoRuns({ posts: read(posts), ...(self ? { self } : {}), sessions: state ? { [NEXT]: state, [THIRD]: state } : {}, takeOver, now });
+    whoRuns({ posts: read(posts), ...(self ? { self } : {}), sessions: state ? { [NEXT]: state, [THIRD]: state } : {}, takeOver });
 
   it.each<[string, Post[], object]>([
     ['nothing was ever posted', [], { mine: true }],
@@ -311,8 +312,6 @@ describe('who runs the project', () => {
     ['its turn is over', { state: 'completed' }, theirs],
     ['it is gone', { state: 'gone' }, { mine: true, from: NEXT }],
     ['it failed', { state: 'failed' }, { mine: true, from: NEXT }],
-    ['it has posted nothing for two days', { now: '2026-12-26T17:31:00Z' }, { mine: true, from: NEXT }],
-    ['it has posted nothing for a day', { now: '2026-12-25T17:31:00Z' }, theirs],
     ['the PM typed "take over" since its last update', { takeOver: '2026-12-24T17:45:00Z' }, { mine: true, from: NEXT }],
     ['the PM typed it before that update', { takeOver: '2026-12-24T17:15:00Z' }, theirs],
     ['nobody looked whether it is still there', { state: null }, { ...theirs, unread: expect.stringContaining(`whether ${NEXT} still runs this project`) }],
@@ -328,7 +327,7 @@ describe('an update is refused', () => {
   const refusals = (text: string, closing: Closing = EMPTY, over: Partial<Parameters<typeof validateStatusUpdate>[1]> = {}) => validateStatusUpdate(text, { now: NOW, closing, ...over });
 
   it('never as plan printed it, with its launches', () => {
-    for (const c of [EMPTY, FULL]) expect(refusals(`\n${run(launched, '', ...closingLines(c))}\n`, c, { started: [made], made: [CHILD] })).toEqual([]);
+    for (const c of [EMPTY, FULL]) expect(refusals(`\n${run(launched, '', ...closingLines(c))}\n`, c, { started: [made] })).toEqual([]);
   });
 
   it('that does not open as a run', () => {
@@ -352,16 +351,9 @@ describe('an update is refused', () => {
     expect(refusals(run(...closingLines(blank)), blank)).toEqual([expect.stringMatching(/^Dispatcher: names no session\./)]);
   });
 
-  it.each<[string, string, string[]?]>([
-    ['a blank', '<the new session id>', [NEXT]],
-    ['this session itself', ME, [NEXT, ME]],
-    ['one this session never started', THIRD, [NEXT]],
-    ['words beside the id', `${NEXT} (starting)`, [NEXT]],
-  ])('that hands over to %s', (_what, to, sessions = []) => {
-    expect(refusals(run(...closingLines({ ...EMPTY, successor: to })), EMPTY, { made: sessions })).toEqual([`Successor: "${to}" is no session started here`]);
-    expect(refusals(run(...closingLines({ ...EMPTY, successor: NEXT })), EMPTY, { made: sessions })).toEqual([]);
-    // With no record to say what was started here, a blank is still no session.
-    if (to !== THIRD) expect(refusals(run(...closingLines({ ...EMPTY, successor: to })))).toHaveLength(1);
+  // Such a line is still read, so one posted here would give the project away.
+  it.each([NEXT, ME, '<the new session id>'])('that hands the project on to %s', (to) => {
+    expect(refusals(run(...handedOn(to, closingLines(EMPTY))))).toEqual(['Successor: this chat keeps the project to its end (step 9.7)']);
   });
 
   // Posted, such a line keeps its row taken for a session that is not there.
@@ -422,22 +414,21 @@ describe('an update is due', () => {
     ['a queued row started', { queued: FULL.queued.slice(1) }, ['Queued']],
     ['two of them at once', { pausedAt: undefined, queued: [] }, ['Paused', 'Queued']],
   ])('when %s', (_what, over, want) => {
-    const mine = { ...FULL, successor: undefined };
-    expect(due(post(run(...closingLines(mine))), { ...mine, ...over })).toEqual(want);
-  });
-
-  // The chat that handed the project over was told, right after, that one more was due.
-  it('for its dispatcher only when the update that handed it over named nobody', () => {
-    const handed = (to: string) => post(run(...closingLines({ ...EMPTY, successor: to })));
-    expect(due(handed(NEXT), { ...EMPTY, dispatcher: NEXT })).toEqual([]);
-    expect(due(handed(NEXT), EMPTY)).toEqual(['Dispatcher']); // taken back here
-    expect(due(handed('<the new session id>'), EMPTY)).toEqual([]);
+    expect(due(post(run(...closingLines(FULL))), { ...FULL, ...over })).toEqual(want);
   });
 
   it('for what the PM said on a project with no update, and for nothing on one with nothing said', () => {
     expect(due(undefined, FULL)).toEqual(['Go', 'Paused', 'Left out', 'Queued']);
     expect(due(undefined, EMPTY)).toEqual([]);
     expect(due(post(run(`Dispatcher: ${ME}`)), EMPTY)).toEqual([]); // from before those lines
+  });
+
+  // The chat an old one names reads it as its own, so a word that took the project back is undone
+  // by that chat's next update unless this one posts first.
+  it('for as long as the newest one hands the project on, whoever runs it', () => {
+    const handed = post(run(...handedOn(NEXT, closingLines(EMPTY))));
+    expect(due(handed, EMPTY)).toEqual(['Dispatcher']); // taken back here
+    expect(due(handed, { ...EMPTY, dispatcher: NEXT })).toEqual(['Dispatcher']);
   });
 });
 
@@ -508,30 +499,5 @@ describe('the PR-body guard', () => {
   it('breaks every issue id but the ones the PR finishes', () => {
     const text = 'Reply "close CUL-9001" or "add cul-9002". Ships CUL-9003, on claude/cul-9003-x after claude/cul-9004-x.';
     expect(prSafe(text, ['CUL-9003'])).toBe('Reply "close CUL\u20119001" or "add cul\u20119002". Ships CUL-9003, on claude/cul-9003-x after claude/cul\u20119004-x.');
-  });
-});
-
-// CUL-3367 R2: a note at the end of the run, which stops nothing. At 150K, printed first, it
-// refused a typed go.
-describe('the hand over', () => {
-  const at = (tokens: number | undefined) => handoffLines(tokens, 'Fixture go: a project', 'Fixture go', FULL);
-
-  it('says nothing under 400K', () => {
-    for (const n of [40_000, 160_000, 399_999]) expect(at(n)).toEqual([]);
-  });
-
-  it('past it, asks for the run to be finished first, then carries every closing line over', () => {
-    const lines = at(400_000);
-    expect(lines[0]).toBe('Hand over after this run: this session holds 400000 tokens, past 400000. Finish everything above first, launches and the status update included. Then:');
-    expect(lines[1]).toBe("  1. create_session in this session's environment, prompt `/dispatch Fixture go: a project`.");
-    expect(lines.slice(3, 12).map((l) => l.trim())).toEqual(closingLines({ ...FULL, successor: '<the new session id>' }));
-    expect(lines.slice(12)).toEqual([
-      "  3. Delete this session's `/dispatch progress · Fixture go` trigger; the successor arms its own.",
-      '  4. Tell the PM in one line that Fixture go carries on in the new session, that a go, a skip, a pause, an apply and a merge are typed there from now on, and to leave this chat open until the rows it started have landed: they report here. Then stop. Step 0 forwards every later wake.',
-    ]);
-  });
-
-  it('a size nobody read says so and holds nothing', () => {
-    for (const n of [undefined, Number.NaN]) expect(at(n)).toEqual(['Size: not read, and it holds nothing.']);
   });
 });

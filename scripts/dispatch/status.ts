@@ -1,5 +1,5 @@
 // The dispatcher's memory: its `**/dispatch run**` status updates (CUL-1615, scope items
-// 1, 3, 4 and 5). Writes the closing lines from facts, reads them back, refuses an update that
+// 1, 3 and 4). Writes the closing lines from facts, reads them back, refuses an update that
 // would lie, and compares what the updates remember with what GitHub says. Pure.
 //
 // WHY. The retro (CUL-1606 F2) found the memory drifting in a dispatcher that never
@@ -15,17 +15,16 @@
 // WHAT A CLOSING LINE CARRIES is a word the PM typed and when. Each entry has its own time, so
 // the newest word about a row wins across sessions (go.ts), and an entry nobody can date takes
 // the time of the update that carries it, never none.
+//
+// ONE CHAT, START TO FINISH (CUL-3367 R2, the PM's question of 2026-12-27). A dispatcher used to
+// hand its project to a new chat once it grew past a size (400K, then 150K). It bought nothing:
+// 62 slips over 2,416 turns came no more often in a full chat than in a fresh one, the platform
+// shortens a chat by itself at about 367K, and a word typed in the old chat started nothing.
 
 import type { Pointer } from './go.ts';
 import { normRow } from './page.ts';
 import type { Launch, PrFact, SessionBucket } from './plan.ts';
 import { utc, type Created } from './record.ts';
-
-// 400K, as it was until 2026-10-08 (CUL-3367 R2, the PM's yes on its merge). At 150K the
-// check ran first and refused a typed go (2026-12-24), and it saved nothing: a fresh
-// dispatcher held 279K before its first brief. The platform shortens a session the PM opened
-// at about 367K, so this mostly serves one another session opened (left alone to about 784K).
-export const HANDOFF_TOKENS = 400_000;
 
 const ms = (iso?: string) => new Date(iso ?? NaN).getTime();
 const HOUR = 3600_000;
@@ -179,17 +178,19 @@ export function carriedIn(posts: Post[]): Carried {
   return out;
 }
 
-// Which session runs the project now: the one the newest update that names one hands it to or
-// was posted by. This one takes it over on the PM's typed "take over" (a typed `/sweep`, on
-// Loose ends) or when that session is gone, failed, or two days silent.
+// Which session runs the project now: the one the newest update that names one was posted by.
+// This one takes it over on the PM's typed "take over" (a typed `/sweep`, on Loose ends) or when
+// that session is gone or failed. Silence moves nothing: a chat that waits for the PM over a long
+// weekend says nothing either. No dispatcher hands a project on any more; one still on the older
+// rules may, in a `Successor:` line, and passing it over would leave the project to a chat that
+// has stopped.
 const sessionIn = (line?: string) => /\bsession_\w+/.exec(line ?? '')?.[0];
-const SILENT = 48 * HOUR;
 export type Owner =
   // `from`: the session it was taken from, whose last words nobody has read. `unread`: whether the
   // one that handed it over is still there to pass on what is typed in it.
   | { mine: true; from?: string; unread?: string }
   | { mine: false; session?: string; at?: string; unread?: string };
-export function whoRuns(i: { posts: Post[]; self?: string; sessions: Record<string, SessionBucket>; takeOver?: string; now: string }): Owner {
+export function whoRuns(i: { posts: Post[]; self?: string; sessions: Record<string, SessionBucket>; takeOver?: string }): Owner {
   const last = runPosts(i.posts).flatMap((p) => {
     const by = sessionIn(closingLine(p.body, 'Dispatcher'));
     const session = sessionIn(closingLine(p.body, 'Successor')) ?? by;
@@ -208,7 +209,7 @@ export function whoRuns(i: { posts: Post[]; self?: string; sessions: Record<stri
   if (ms(i.takeOver) > ms(named.at)) return { mine: true, from: named.session };
   const bucket = i.sessions[named.session];
   if (!bucket) return { mine: false, ...named, unread: `whether ${named.session} still runs this project (get_session, into \`sessions\`; "gone" when there is none or it is archived)` };
-  if (dead(named.session) || ms(i.now) - ms(named.at) > SILENT) return { mine: true, from: named.session };
+  if (dead(named.session)) return { mine: true, from: named.session };
   return { mine: false, ...named };
 }
 
@@ -221,7 +222,6 @@ export type Closing = {
   out: Entry[]; // what the PM took out
   queued: Entry[]; // what the PM picked, and has not started
   readTo?: { session: string; id?: string; at?: string }; // this session, and the last message typed here that these lines take in
-  successor?: string; // hand-off: the fresh dispatcher's session id
 };
 
 const nameOf = (n: string) => (n.startsWith('CUL-') ? n : `PR-${n}`);
@@ -229,7 +229,6 @@ const entries = (xs: Entry[]) => xs.map((x) => `${nameOf(x.name)} (${x.at}${x.wh
 export function closingLines(c: Closing): string[] {
   return [
     `Dispatcher: ${c.dispatcher}`,
-    ...(c.successor ? [`Successor: ${c.successor}`] : []),
     `Teach: ${c.teach ? `PR-${c.teach}` : 'none'}`,
     `Check-in: ${c.checkIn ?? 'none'}`,
     goLine(c.go),
@@ -241,14 +240,13 @@ export function closingLines(c: Closing): string[] {
 }
 
 // The lines that hold what the PM said, where the newest update says something else: one is due
-// at once, since a machine that is replaced keeps only what was posted.
+// at once, since a machine that is replaced keeps only what was posted. An old `Successor:` line
+// gives the project to the chat it names until the next update, whoever took it back since.
 export function due(newest: Post | undefined, c: Closing): string[] {
-  const line = (key: string) => closingLine(newest?.body ?? '', key);
-  // A hand over has said who runs it from here.
-  const was = (key: string) => (key === 'Dispatcher' ? sessionIn(line('Successor')) : undefined) ?? line(key) ?? 'none';
+  const handed = closingLine(newest?.body ?? '', 'Successor') !== undefined;
   return closingLines(c)
     .map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)])
-    .filter(([key, now]) => ['Dispatcher', 'Go', 'Paused', 'Left out', 'Queued'].includes(key) && now !== was(key) && !(key === 'Dispatcher' && !newest))
+    .filter(([key, now]) => ['Dispatcher', 'Go', 'Paused', 'Left out', 'Queued'].includes(key) && (now !== (closingLine(newest?.body ?? '', key) ?? 'none') || (handed && key === 'Dispatcher')) && !(key === 'Dispatcher' && !newest))
     .map(([key]) => key);
 }
 
@@ -262,10 +260,9 @@ export function launchLine(l: Launch): string {
 // `closing`: what this run worked out. The next dispatcher reads who runs the project, the go,
 // the pause and the rows picked or taken out from these lines alone, so each one is the line
 // `plan` printed or nothing is. `started`: the sessions this one started for the project that no
-// update lists yet; `made`: every session it started, the only ones it can hand over to;
-// `known`: those and the ones the facts name, the only ones a launch line can be about; and
-// `open`: typed messages nobody has settled.
-export function validateStatusUpdate(text: string, facts: { now: string; closing: Closing; started?: Created[]; made?: string[]; known?: string[]; open?: string[] }): string[] {
+// update lists yet; `known`: every session it started and the ones the facts name, the only ones
+// a launch line can be about; and `open`: typed messages nobody has settled.
+export function validateStatusUpdate(text: string, facts: { now: string; closing: Closing; started?: Created[]; known?: string[]; open?: string[] }): string[] {
   const errors: string[] = [...(facts.open ?? []).map((x) => `not settled: ${x}`)];
   if (!/^\*\*\/dispatch run\*\*/.test(text.trim())) errors.push('the first line is not **/dispatch run**');
   const lines = parseLaunchLines(text);
@@ -283,9 +280,11 @@ export function validateStatusUpdate(text: string, facts: { now: string; closing
     else if ((row && !l.row.split(' + ').includes(row)) || (!row && s.issue && l.issue !== s.issue) || (s.branch && l.branch !== s.branch))
       errors.push(`the launch line for ${s.session} says ${/^\d/.test(l.row) ? `PR-${l.row}` : l.issue} on ${l.branch}, and it was started for ${row ? `PR-${row}` : s.issue}${s.branch ? ` on ${s.branch}` : ''}`);
   }
+  // `whoRuns` still reads this line, so one written here would give the project away.
+  if (closingLine(text, 'Successor') !== undefined) errors.push('Successor: this chat keeps the project to its end (step 9.7)');
   const printed = closingLines(facts.closing);
   for (const line of text.split('\n')) {
-    if (printed.includes(plain(line)) || /^(Check-in|Successor):/.test(plain(line))) continue; // plan's own lines, and a check-in is in the future by design
+    if (printed.includes(plain(line)) || /^Check-in:/.test(plain(line))) continue; // plan's own lines, and a check-in is in the future by design
     for (const t of line.match(ISO) ?? []) if (ms(t) > ms(facts.now) + 60_000) errors.push(`${t} is ahead of the clock (${facts.now})`);
   }
   for (const line of printed) {
@@ -295,10 +294,6 @@ export function validateStatusUpdate(text: string, facts: { now: string; closing
     else if (`${key}: ${said}` !== line) errors.push(`${key}: is not the line plan printed ("${line}")`);
     else if (key === 'Dispatcher' && !sessionIn(said)) errors.push('Dispatcher: names no session. Put this session\'s own id (get_session with no id) into `dispatcher`, and run plan again');
   }
-  // A hand off names the session this one started for it, never a blank or itself.
-  const successor = closingLine(text, 'Successor');
-  if (successor !== undefined && (!/^session_\w+$/.test(successor) || successor === facts.closing.dispatcher || (facts.made && !facts.made.includes(successor))))
-    errors.push(`Successor: "${successor}" is no session started here`);
   return errors;
 }
 
@@ -345,22 +340,6 @@ export function memoryCheck(input: MemoryInput): string[] {
   const checkIn = utc(closingLine(newest, 'Check-in'));
   if (checkIn && ms(checkIn) > ms(input.now) + 26 * HOUR) out.push(`Check-in: ${checkIn} is more than a day ahead, so it was composed, not read`);
   return out;
-}
-
-// Scope item 5: a session past HANDOFF_TOKENS finishes this run, then hands over. Nothing
-// here refuses (R2): the lines are printed last, after everything the run is for, and a size
-// that could not be read says so and stops nothing.
-export function handoffLines(tokens: number | undefined, project: string, alias: string, closing: Closing): string[] {
-  if (typeof tokens !== 'number' || !Number.isFinite(tokens)) return ['Size: not read, and it holds nothing.'];
-  if (tokens < HANDOFF_TOKENS) return [];
-  return [
-    `Hand over after this run: this session holds ${tokens} tokens, past ${HANDOFF_TOKENS}. Finish everything above first, launches and the status update included. Then:`,
-    `  1. create_session in this session's environment, prompt \`/dispatch ${project}\`.`,
-    '  2. Post one **/dispatch run** status update ending in these lines, the new id filled in (check-update first):',
-    ...closingLines({ ...closing, successor: '<the new session id>' }).map((l) => `       ${l}`),
-    `  3. Delete this session's \`/dispatch progress · ${alias}\` trigger; the successor arms its own.`,
-    `  4. Tell the PM in one line that ${alias} carries on in the new session, that a go, a skip, a pause, an apply and a merge are typed there from now on, and to leave this chat open until the rows it started have landed: they report here. Then stop. Step 0 forwards every later wake.`,
-  ];
 }
 
 // An issue id in a PR's title or body closes that issue when the PR merges (CLAUDE.md,

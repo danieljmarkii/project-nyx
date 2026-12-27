@@ -50,7 +50,7 @@ export const GO: Mutant[] = [
   { check: 'the names of the other projects reach the reader', file: F, from: 'known: i.known, heard, late', to: 'known: { others: [] }, heard, late' },
   { check: 'what the dispatcher heard reaches it too', file: F, from: 'known: i.known, heard, late', to: 'known: i.known, heard: {}, late' },
   { check: 'a project with no link still hears its pauses', file: F, from: 'hear({ turns: rec?.turns ?? [], project,', to: 'hear({ turns: (projectKey(project.url) && rec?.turns) || [], project,' },
-  { check: 'a typed take over is one', file: F, from: 'takeOver: takeOver?.at,', to: 'takeOver: undefined,' },
+  { check: 'a typed take over is one', file: F, from: 'takeOver: takeOver?.at }', to: 'takeOver: undefined }' },
   { check: 'a record that begins in the middle has lost words', file: F, from: '...(rec && self && !rec.whole && !(ms(rec.from) <= ms(upTo(self))) ? [', to: '...(false ? [' },
   { check: 'a whole one has not', file: F, from: '!rec.whole && !(ms(rec.from)', to: '!(ms(rec.from)' },
   { check: 'nor has one that begins before the last update', file: F, from: ' && !(ms(rec.from) <= ms(upTo(self))) ? [{ session: self', to: ' ? [{ session: self' },

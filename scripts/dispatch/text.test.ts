@@ -30,20 +30,27 @@ describe('the lines dispatch.md sends the dispatcher to are lines the script pri
   const CLI = read('scripts/dispatch/cli.ts');
   const code = CLI.slice(CLI.indexOf("import * as fs"));
 
-  it.each(['Start now', 'Not settled', 'Moved:', 'Paused:', 'Yours to put right', 'Slots:', 'Holding rows on you', 'Idle children', 'Permission prompts', 'Memory against GitHub'])('%s', (label) => {
+  it.each(['Read again:', 'Start now', 'Not settled', 'Moved:', 'Paused:', 'Yours to put right', 'Slots:', 'Holding rows on you', 'Idle children', 'Permission prompts', 'Memory against GitHub'])('%s', (label) => {
     expect(MD).toContain(label);
     expect(code).toContain(label);
   });
 
   it('each closing line it names is one the script writes', () => {
-    const written = closingLines({ dispatcher: 'x', successor: 'y', out: [], queued: [] }).map((l) => l.slice(0, l.indexOf(':') + 1));
-    for (const key of ['Dispatcher:', 'Successor:', 'Check-in:', 'Go:', 'Queued:']) {
+    const written = closingLines({ dispatcher: 'x', out: [], queued: [] }).map((l) => l.slice(0, l.indexOf(':') + 1));
+    for (const key of ['Dispatcher:', 'Check-in:', 'Go:', 'Queued:']) {
       expect(MD).toContain(`\`${key}`);
       expect(written).toContain(key);
     }
     expect(written).toContain('Teach:');
     expect(MD).toContain('`Teach: PR-<NN>`');
   });
+});
+
+// The platform cuts a long command where its own limit falls, so the one line that says so stands
+// at the top, and names the last heading there is.
+it('a copy of dispatch.md that was cut says where the rest is', () => {
+  const last = /^## (.+?)(?: \(|$)/m.exec(MD.slice(MD.lastIndexOf('\n## ') + 1))?.[1];
+  expect(MD.slice(0, 2_000)).toContain(`\n\n**If this text stops before § ${last}, this chat was shortened: before you merge, apply, launch or post, read \`.claude/commands/dispatch.md\` from where it stops to its end.**\n`);
 });
 
 describe('the forms dispatch.md gives are forms the readers take', () => {

@@ -8,8 +8,12 @@
 // earlier). So the record says where it begins, the posted updates are the memory (status.ts),
 // and whatever starts work is dated by the platform's copy (go.ts). It decides nothing:
 //
-//   tokens   what the newest turn carried, for the hand off (status.ts). The meter the
-//            facts used to carry was a number the session copied, and a copy can be skipped.
+//   shown    what was put before this session since the platform last shortened it, and nothing
+//            when it never did. It gives a command back as far as its own limit and no further
+//            (60,000 characters where it was measured; dispatch.md is half as long again), and
+//            after 16 of 19 shortenings nobody opened that file again. `unreadFrom` holds a rule
+//            file against it line by line: an outline, the last page alone and a mention in
+//            passing all look like the file and are not.
 //   events   the platform's copies of messages, as `get_event` answered them here. These
 //            are the ONLY thing that proves a go (go.ts): the platform stamps who typed a
 //            turn, no session can write that stamp, and an answer belongs to the session
@@ -71,7 +75,7 @@ export type Created = { session: string; at: string; slug?: string; branch?: str
 export type SessionRecord = {
   whole: boolean; // it begins where the session did
   from?: string; // its first line's time
-  tokens?: number;
+  shown?: string;
   events: Map<string, RawEvent>; // `${session} ${uuid}`
   missing: Set<string>; // the same key, for a read the platform answered with nothing
   listed: Map<string, Listing>;
@@ -99,14 +103,12 @@ type Line = {
   isMeta?: boolean;
   isCompactSummary?: boolean;
   origin?: { kind?: string };
-  message?: { content?: unknown; usage?: Record<string, unknown> };
-  attachment?: { type?: string; prompt?: unknown; source_uuid?: string; commandMode?: string; origin?: { kind?: string } };
-  compactMetadata?: { postTokens?: number };
+  message?: { content?: unknown };
+  attachment?: { type?: string; prompt?: unknown; source_uuid?: string; commandMode?: string; origin?: { kind?: string }; skills?: { content?: string }[] };
 };
 type Block = { type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown };
 
 const READS = /^mcp__claude-code-remote__(get_event|list_events|create_session)$/;
-const n = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
 const typed = (o?: { kind?: string }) => !o || o.kind === undefined || o.kind === 'human';
 
 // The JSON inside a read's answer. Another session's events come wrapped in a tag that says
@@ -147,11 +149,38 @@ function createdFrom(input: Record<string, unknown>): Omit<Created, 'session' | 
   return { ...(slug ? { slug } : {}), ...(branch ? { branch } : {}), ...(row ? { row } : {}), ...(issue ? { issue } : {}) };
 }
 
+// What one line of the record put before the session: a command the platform gave back or was
+// asked for again, or an answer as the session got it. A long one it is only shown the start of,
+// and the record keeps more of that beside it (`toolUseResult`), which nobody saw.
+function shownIn(raw: string): string[] {
+  let l: Line;
+  try {
+    l = JSON.parse(raw) as Line;
+  } catch {
+    return [];
+  }
+  if (l.isSidechain) return [];
+  if (l.attachment?.type === 'invoked_skills') return (l.attachment.skills ?? []).map((s) => s.content ?? '');
+  const results = ((Array.isArray(l.message?.content) ? l.message!.content : []) as Block[]).filter((b) => b?.type === 'tool_result');
+  return results.length ? results.map((r) => textOf(r.content)) : l.isMeta ? [textOf(l.message?.content)] : [];
+}
+
+// The first line of a rule file that `shown` does not hold whole, so where to read on from: the
+// line the platform's copy was cut in, as a rule. A command comes without the lines above its
+// title, and a line too short to say a rule is no sign of anything.
+export function unreadFrom(shown: string, file: string): number | undefined {
+  const lines = file.split('\n');
+  const title = lines.findIndex((l) => l.startsWith('# '));
+  const at = lines.findIndex((l, i) => i >= title && l.length > 20 && !shown.includes(l));
+  return at < 0 ? undefined : at + 1;
+}
+
 export function parseRecord(lines: Iterable<string>): SessionRecord {
   const rec: SessionRecord = { whole: false, events: new Map(), missing: new Set(), listed: new Map(), turns: [], created: [], meters: [] };
   const calls = new Map<string, { session?: string; event?: string; before?: string; limit?: number; users: boolean; create?: Record<string, unknown> }>();
   let begun = false;
   let last = -1;
+  let since: string[] | undefined; // the lines after the last shortening that may hold what it was shown
   // A restarted machine is handed its last message again, and writes it a second time. The
   // first copy is where it was typed; the second would sit after offers it never answered.
   const heard = new Set<string>();
@@ -166,6 +195,7 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
   for (const raw of lines) {
     // Most of a record is tool output. Only the lines this module reads are parsed.
     const reply = raw.includes('"tool_result"');
+    if (reply || raw.includes('"invoked_skills"') || raw.includes('"isMeta":true')) since?.push(raw);
     if (reply ? !raw.includes('ccr') && !raw.includes(' not found') && !raw.includes('exceeds maximum allowed') : !/"type":"(assistant|user|attachment|system)"/.test(raw)) continue;
     let l: Line;
     try {
@@ -176,22 +206,18 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
     if (l.isSidechain) continue;
     const at = l.timestamp ?? '';
     if (at) rec.from ??= at;
-    // A session's first line has no parent. One that starts in the middle names a parent that is
-    // not here, or is the mark of a shortening.
+    // A session's first line has no parent. One that starts in the middle, so at a shortening,
+    // names a parent that is not here or is that shortening's own mark.
     if (!begun && l.parentUuid !== undefined) {
       begun = true;
       rec.whole = l.parentUuid === null && l.subtype !== 'compact_boundary';
+      if (!rec.whole) since = [raw];
     }
     if (l.type === 'system' && l.subtype === 'compact_boundary') {
-      if (typeof l.compactMetadata?.postTokens === 'number') rec.tokens = l.compactMetadata.postTokens;
+      since = [];
       continue;
     }
     if (l.type === 'assistant') {
-      const u = l.message?.usage;
-      if (u) {
-        const size = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens);
-        if (size) rec.tokens = size;
-      }
       for (const b of (Array.isArray(l.message?.content) ? l.message!.content : []) as Block[]) {
         if (b.type !== 'tool_use' || !b.id || !READS.test(b.name ?? '')) continue;
         const kinds = b.input?.kinds;
@@ -246,6 +272,7 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
       }
     }
   }
+  if (since) rec.shown = since.flatMap(shownIn).join('\n');
   return rec;
 }
 

@@ -3,7 +3,7 @@
 **Date:** 2026-12-27
 **One thing:** P2 L1 — Reversibility: one go covers the work that can be undone, and stops for the work that can't · check: pending
 
-**Outcome:** shipped via #1852 for [CUL-3367](https://linear.app/projectnyx/issue/CUL-3367), with [CUL-2945](https://linear.app/projectnyx/issue/CUL-2945). Two rounds in one session. The PM reads [one page](https://claude.ai/artifact/W7e6PQZPHzaw8HSG9UPvBA). The record is `docs/dispatch-retro-2026-12.md`, and § 11 is round 2.
+**Outcome:** shipped via #1852 for [CUL-3367](https://linear.app/projectnyx/issue/CUL-3367), with [CUL-2945](https://linear.app/projectnyx/issue/CUL-2945). Two rounds in one session, and one question before the merge. The PM reads [one page](https://claude.ai/artifact/W7e6PQZPHzaw8HSG9UPvBA). The record is `docs/dispatch-retro-2026-12.md`: § 11 is round 2 and § 11.6 is the question.
 
 ## What the PM asked
 
@@ -29,6 +29,14 @@ One go per project: yes, build it. Core first, then a wave: yes, but not a hard 
 
 **The second look, called and tried.** A fresh reviewer reads only the fix. Thirty four fixes had merged after a failed last review: 20 hold, 9 don't, and 5 turned up something else. The nine are filed. One reaches owners today ([CUL-3319](https://linear.app/projectnyx/issue/CUL-3319)).
 
+## The question before the merge, December 27
+
+The PM read the ask and questioned one part of it: should dispatch hand over at all, at 400K or 150K, when *Opening* was three pieces and got three dispatchers? Does it truly get worse? They also asked for a refresher on what merges and why.
+
+**No, so the hand over is out of the build.** Readers who were not told how full a chat was marked 62 slips over 2,416 turns, no more often in a full chat than in a fresh one. The platform shortened these chats 19 times and nothing was lost. Of 16 hand overs, eight cost the PM something and none shows the new chat doing better. What a shortening does lose is the last third of `dispatch.md`, and dispatch had not opened the file again after 16 of the 19. Now `plan` asks for that first, from the line where the copy was cut. Two readers attacked the change, and their 11 findings are handled: the reminder had been too easy to satisfy, and two days of silence could have left two chats each sure it ran the project. § 11.6 has the numbers and where they are weak.
+
+**The page is now the refresher:** the problem, what changes, what still comes back to the PM, this question, and what the merge says yes to. How big the wave gets left it, because it belongs to the next piece ([CUL-3386](https://linear.app/projectnyx/issue/CUL-3386)).
+
 ## What broke on the way
 
 - **The first build guessed.** It read the PM's messages, the project pages and the platform's answers with lists of words. Five reviewers and four test sessions found about 100 faults, and nearly all came from that one habit. It was rebuilt on closed forms: whatever the script cannot place stops the start and says so.
@@ -46,6 +54,7 @@ One go per project: yes, build it. Core first, then a wave: yes, but not a hard 
 - **Read the fix, not only the finding.** More than half of what the last look found, the fixes had made.
 - **Take each rule out and see if a test notices.** Writing the missing tests turned up about 35 small faults no reader had seen.
 - **A session's size meter cannot be trusted.** It reads zero through the first turn and is out of date after a shortening. Count from the session's record.
+- **When the PM doubts a rule, measure the rule.** This one was set in October for a real need, the platform took the need away in December, and the rule went on costing words. It had been retuned twice, once by this build, before anyone asked whether it should exist.
 - **A ruling is not in force until something checks it.** The simulator check and one go per project were both ruled in November, and neither took hold.
 
 ## Left alone on purpose

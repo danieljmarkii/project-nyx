@@ -580,8 +580,8 @@ describe('which chat runs the project', () => {
     ['and one typed before does not', from([byOld], { [OLD]: 'working' }, typed(at(15, 50), 'take over')), { mine: false, session: OLD }],
     ['nor one beside an update with no time', from([{ ...byOld, at: '' }], { [OLD]: 'working' }, typed(at(15, 50), 'take over')), { mine: false, session: OLD }],
     ['one that failed gives it up', from([byOld], { [OLD]: 'failed' }), { mine: true, from: OLD }],
-    ['so does one two days silent', state([], { now: '2026-12-26T16:00:01Z', posts: [byOld], sessions: { [OLD]: 'review_ready' } }), { mine: true, from: OLD }],
-    ['and not a minute sooner', state([], { now: '2026-12-26T15:59:00Z', posts: [byOld], sessions: { [OLD]: 'review_ready' } }), { mine: false, session: OLD }],
+    // It once gave the project back to the chat it was taken from, over a long weekend.
+    ['one that has said nothing for a week does not', state([], { now: '2026-12-31T16:00:00Z', posts: [byOld], sessions: { [OLD]: 'review_ready' } }), { mine: false, session: OLD }],
     ['one nobody has looked at is asked about', from([byOld], {}), { mine: false, session: OLD, unread: expect.stringMatching(/^whether session_01Predecessor still runs this project/) }],
   ])('%s', (_k, s, owner) => {
     expect(s.owner).toMatchObject(owner);

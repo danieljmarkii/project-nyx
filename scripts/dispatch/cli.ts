@@ -27,7 +27,8 @@
 //
 // What the PM typed is never a fact (CUL-3367 R6, go.ts): this reads it from the session's own
 // record and the updates' closing lines, prints the `get_event` reads that prove the go, and
-// lists what starts. The session's size and the weekly meters come from the record too.
+// lists what starts. The weekly meters come from the record too, and so does a shortening of the
+// session since its rules were last read whole: `plan` opens with that.
 // `heard` is the one thing the dispatcher adds: what a message meant that is in no form the
 // script reads, in the forms words.ts lists (`{ "<the message's id>": "skip 07" }`), or what was
 // typed where the script cannot see (`{ "<the session's id>": "nothing" }`). `picked`: the rows
@@ -74,10 +75,10 @@ import { findPrompts, promptLine, unread } from './permission.ts';
 import { launchesOf, planDispatch, type Plan, type PlanInput, type ProjectInput } from './plan.ts';
 import { kickoff, readout, renderKickoff, whyNoOffer, type Kickoff } from './preflight.ts';
 import { cyclesFrom, holdsFromPlan, localTime, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
-import { ownSession, readOwnRecord, utc, type SessionRecord } from './record.ts';
+import { ownSession, readOwnRecord, unreadFrom, utc, type SessionRecord } from './record.ts';
 import { LIVE_HARM } from './sort.ts';
 import { checksOf, CI_WAIT_CHECK_IN_MIN, findStalls, movesOf, type Stall, type StallInput } from './stall.ts';
-import { checkInFrom, closingLine, closingLines, due, handoffLines, memoryCheck, parseLaunchLines, prSafe, runPosts, titleOf, validateStatusUpdate, type Closing, type Post } from './status.ts';
+import { checkInFrom, closingLine, closingLines, due, memoryCheck, parseLaunchLines, prSafe, runPosts, titleOf, validateStatusUpdate, type Closing, type Post } from './status.ts';
 import { asksForList } from './typed.ts';
 import { PUBLIC_BUILD_SHIPPED } from '../steward/selfMerge.ts';
 import { PROJECT as LOOSE_ENDS } from '../sweep/prompt.ts';
@@ -202,6 +203,19 @@ function issueStart(f: Loaded, pauses: Pauses, id: string): string {
 // Where no go can count, nobody is told to type one.
 const noGo = (f: Loaded) => f.state.kind === 'blind' || f.state.kind === 'ended' || !projectKey(f.ref.url);
 
+// What a shortening left out of this chat's rules and nobody has read since. The part that is gone
+// says who may merge, what a go covers and what is posted, and the chat goes on as if it had it.
+function readAgain(f: Loaded): string[] {
+  const { shown } = f.record ?? {};
+  if (shown === undefined || !f.state.owner.mine) return [];
+  const files = ['dispatch.md', ...(nameKey(f.project.name) === nameKey(LOOSE_ENDS) ? ['sweep.md'] : [])];
+  const gaps = files.flatMap((name) => {
+    const from = unreadFrom(shown, fs.readFileSync(new URL(`../../.claude/commands/${name}`, import.meta.url), 'utf8'));
+    return from ? [`.claude/commands/${name} from line ${from} to its end`] : [];
+  });
+  return gaps.length ? [`Read again: this chat was shortened, and its rules did not all come back. Read ${gaps.join(', and ')} before you do anything else.`] : [];
+}
+
 // The go, first in the output: what it covers, what stops it, and what starts now.
 type Section = { lines: string[]; pauses: Pauses; starts: Starts };
 function goSection(f: Loaded, p: Plan): Section {
@@ -228,7 +242,7 @@ function goSection(f: Loaded, p: Plan): Section {
       `Moved: ${session ?? 'another session'} runs this project now${at ? ` (its update of ${at})` : ''}. Start nothing here and write no Board. Pass on what woke you. A go or a pause typed here counts: post the update printed below when one is due. An "apply" or a "merge" typed here does nothing: tell the PM at once to type it in ${session ?? 'that session'}. "take over" typed here brings the project back.`,
       ...(s.owner.unread ? [` Not read: ${s.owner.unread}`] : []),
     );
-    return { lines, pauses, starts: { now: [], held: p.launch, night: [] } };
+    return { lines, pauses, starts: { now: [], held: [], night: [] } };
   }
   if (pauses.paused) say(` Paused: ${pauses.paused}`);
   say(...pauses.stop.map((x) => ` Paused: ${x}`), ...pauses.read.filter((x) => !s.open.includes(x)).map((x) => ` Not read, so nothing starts yet: ${x}`), ...pauses.note.map((x) => ` Note: ${x}`), ...s.notes.map((x) => ` Note: ${x}`));
@@ -362,6 +376,7 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
   const out: string[] = [];
   const say = (s = '') => out.push(s);
   say(`/dispatch · ${p.alias} · facts as of ${f.now} (dry run: nothing is written)`);
+  readAgain(f).forEach((l) => say(l));
   const section = goSection(f, p);
   section.lines.forEach((l) => say(l));
   const closing = () => {
@@ -487,7 +502,6 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
     say(same ? 'Its list is the one this chat showed last, so print no list: one line, that it is paused and what starts it again.' : renderKickoff(k, p, open));
     say();
   }
-  for (const l of handoffLines(f.record?.tokens, f.project.name, p.alias, closingOf(f, p))) say(l);
   return out.join('\n');
 }
 
@@ -501,6 +515,13 @@ type ProgressFacts = Loaded & { progressSince?: string; projectIssues?: ProjectI
 // `next`: what is still to read and the look this update books, printed after it and in no update.
 function progress(f: ProgressFacts): { alias: string; text: string; next: string[] } {
   const p = planDispatch(f);
+  const { owner } = f.state;
+  // This chat's morning routine outlives the project's move to another one, which posts its own.
+  if (!owner.mine) {
+    const who = owner.session ?? 'another session';
+    const text = [`Moved: ${who} runs this project now. Post and mail nothing here.`, owner.unread ? `Not read: ${owner.unread}. Make that read, then run progress again.` : `Turn this chat's "/dispatch progress · ${p.alias}" routine off: ${who} sends its own.`];
+    return { alias: p.alias, text: text.join('\n'), next: [] };
+  }
   const own = f.launches.filter((l) => l.project === p.alias);
   const table = p.verdicts.some((v) => v.row);
   const queued = [...f.state.picks.keys()];
@@ -527,12 +548,11 @@ function progress(f: ProgressFacts): { alias: string; text: string; next: string
       ? scopeFromPlan(p, Object.fromEntries(Object.entries(f.issues).map(([k, i]) => [k, i.createdAt])), f.now)
       : scopeFromIssues(f.projectIssues ?? [], f.now),
   });
-  if (!f.state.owner.mine) return { alias: p.alias, text, next: [] };
   const { reads, unread, why } = leftToDo(f, p, section);
   // Every project's update runs at 07:45, so what it leaves is done at a minute of the project's own.
   const own8 = nextAt(morningOf(p.alias, f.launches.map((l) => l.project), true), f.clock);
   const starts = why ? { at: ms(own8) - ms(f.clock) <= 60 * 60_000 ? own8 : after(f.clock, 5), why } : undefined;
-  return { alias: p.alias, text, next: [...reads, ...unread, ...lookLines(f, p, lookOf(f, p, section, starts))] };
+  return { alias: p.alias, text, next: [...readAgain(f), ...reads, ...unread, ...lookLines(f, p, lookOf(f, p, section, starts))] };
 }
 
 // The update starts nothing, writes nothing on the page and sends no session a note. What any of
@@ -572,8 +592,7 @@ if (cmd === 'plan' && a) {
   const listed = new Set(f.runs.flatMap((r) => parseLaunchLines(r.body)).map((l) => l.session));
   const oldest = f.runs.at(-1)?.at;
   const started = (f.record?.created ?? []).filter((c) => createdHere(c, f.slugs) && !listed.has(c.session) && !(ms(c.at) < ms(oldest)));
-  const made = f.record?.created.map((c) => c.session);
-  const errs = validateStatusUpdate(fs.readFileSync(a, 'utf8'), { now: f.clock, closing: closingOf(f, p), open: f.state.open, started, made, known: made && [...made, ...f.launches.flatMap((l) => l.session ?? [])] });
+  const errs = validateStatusUpdate(fs.readFileSync(a, 'utf8'), { now: f.clock, closing: closingOf(f, p), open: f.state.open, started, known: f.record && [...f.record.created.map((c) => c.session), ...f.launches.flatMap((l) => l.session ?? [])] });
   console.log(errs.length ? `REFUSED:\n${errs.map((e) => ` - ${e}`).join('\n')}` : 'OK');
   process.exit(errs.length ? 1 : 0);
 } else if (cmd === 'check-board' && a && b) {

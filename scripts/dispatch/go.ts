@@ -219,7 +219,7 @@ export function goState(i: StateInput): GoState {
   // the PM can type it again. For the same reason a stop from another session counts as newer than
   // all that was typed here: it may have been, and this session's next update settles its time.
   const { takeOver } = ev;
-  const owner = whoRuns({ posts: i.posts, self, sessions: i.sessions, takeOver: takeOver?.at, now: i.now });
+  const owner = whoRuns({ posts: i.posts, self, sessions: i.sessions, takeOver: takeOver?.at });
   const outs = new Map(ev.outs);
   const picks = new Map<string, Dated>(ev.picks);
   let pausedAt = ev.pause;

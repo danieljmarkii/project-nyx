@@ -66,8 +66,17 @@ export const meterEvent = (at: string, used: number, resetsAt: number, over: obj
 // shortening leaves. A machine that replaces another is given the record from that mark on.
 export const FIRST = { parentUuid: null };
 export const MIDDLE = { parentUuid: id(8888) };
-export const shortenedLine = (at: string, compactMetadata: object = { preTokens: 367_000, postTokens: 61_000 }) =>
-  JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: id(8887), parentUuid: null, timestamp: at, compactMetadata });
+export const shortenedLine = (at: string) =>
+  JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: id(8887), parentUuid: null, timestamp: at, compactMetadata: { preTokens: 367_000, postTokens: 61_000 } });
+// What it hands the session in place of all that was said.
+export const summaryLine = (at: string, says: string) =>
+  JSON.stringify({ type: 'user', uuid: id(8886), timestamp: at, isCompactSummary: true, message: { role: 'user', content: `This session is being continued. ${says}` } });
+// The commands it was running, given back after that and cut where the platform's own limit falls.
+export const givenBackLine = (at: string, ...contents: string[]) =>
+  JSON.stringify({ type: 'attachment', uuid: id(8884), timestamp: at, attachment: { type: 'invoked_skills', skills: contents.map((content, i) => ({ name: `command-${i}`, path: `command-${i}`, content })) } });
+// A file the session read, as it came back.
+export const fileLine = (at: string, text: string, over: object = {}) =>
+  JSON.stringify({ type: 'user', uuid: id(8885), timestamp: at, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_read', content: text }] }, ...over });
 
 // A run's posted update, by its closing lines. `undefined` leaves a line out, as an update from
 // before that line existed does.

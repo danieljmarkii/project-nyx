@@ -10,7 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import type { Facts as FactsFile } from './facts.ts';
-import { FIRST, OLD, SELF, id, meterEvent, callLines, notFoundLines, phoneEvent, queuedLine, readLines, saidEvent, saidLine, SEEDED, shortenedLine, typedLine, webEvent } from './fixtures/record.ts';
+import { FIRST, OLD, SELF, id, meterEvent, callLines, fileLine, givenBackLine, notFoundLines, phoneEvent, queuedLine, readLines, saidEvent, saidLine, SEEDED, shortenedLine, summaryLine, typedLine, webEvent } from './fixtures/record.ts';
 import { REQUIRED_CHECKS, SIM_CHECK } from '../steward/checks.ts';
 
 const REPO = path.resolve(__dirname, '../..');
@@ -295,7 +295,7 @@ describe('what stands in for a go, and does not', () => {
     expect(p.text).toContain('\nStart now, no word needed: PR-07 (picked)\n');
     expect(p.text).toContain('Proposed, each needing a pick (rank order): PR-01, PR-06\nRecommended (on the path): PR-01\n');
     expect(p.text).not.toContain('--- offer ---');
-    expect(p.lines.at(-1)).toBe('Size: not read, and it holds nothing.');
+    expect(p.text).not.toContain('Read again:'); // it cannot tell, so it does not say
     expect(closing(p.text)).toEqual(lines({ Queued: queued('07', LATER) }));
   });
 
@@ -326,26 +326,25 @@ describe('an update carries the lines this run printed, or does not go out', () 
     expect(checkUpdate(changed, f, record)).toMatchObject(refused(...printed.map((l) => `${l.split(':')[0]}: is not the line plan printed ("${l}")`)));
   });
 
-  it('with a go nobody proved, or a hand over that still names no session', () => {
-    const text = handedTo('<the new session id>', update(NOON, { Go: GO }).body);
-    expect(checkUpdate(text, facts(), [HELLO])).toMatchObject(refused('Go: is not the line plan printed ("Go: none")', 'Successor: "<the new session id>" is no session started here'));
+  it('with a go nobody proved, or a line that hands the project on', () => {
+    const text = handedTo(NEXT, update(NOON, { Go: GO }).body);
+    expect(checkUpdate(text, facts(), [HELLO])).toMatchObject(refused('Successor: this chat keeps the project to its end (step 9.7)', 'Go: is not the line plan printed ("Go: none")'));
   });
 
-  it('without the line of each session started since the last one, its own row on it, with one nobody started, or handing over to one nobody made here', () => {
+  it('without the line of each session started since the last one, its own row on it, or with one nobody started', () => {
     const at = '2026-12-24T18:05:00Z';
     // Three more this one started need no line: one an update lists already, one older than the
     // updates that were read, and one for another project.
     const older = [...made('session_06', '2026-12-24T16:10:00Z', '06'), ...made('session_07', '2026-12-24T16:20:00Z', '07'), ...made('session_99', at, '01', 'Weight')];
-    const record = [...WITH_GO, ...older, ...made('session_01', at, '01'), ...made('session_02', at, '02'), ...made(NEXT, at)];
+    const record = [...WITH_GO, ...older, ...made('session_01', at, '01'), ...made('session_02', at, '02')];
     const f = facts({ launches: [started('04', 'session_04')], updates: [update('2026-12-24T16:30:00Z', AFTER_GO, launchLine('07', 'session_07', '2026-12-24T16:20:00Z')), update('2026-12-24T16:12:00Z', AFTER_GO)] });
-    const post = (next: string, ...launches: string[]) => checkUpdate(handedTo(next, update(at, AFTER_GO, ...launches).body), f, record, { clock: '2026-12-24T18:06:00Z' });
+    const post = (...launches: string[]) => checkUpdate(update(at, AFTER_GO, ...launches).body, f, record, { clock: '2026-12-24T18:06:00Z' });
     const [first, second] = [launchLine('01', 'session_01', at), launchLine('02', 'session_02', at)];
-    expect(post(NEXT, first, second, launchLine('04', 'session_04'))).toMatchObject(OK); // the last from another chat, by the facts
-    expect(post('session_01Elsewhere', first.replace('PR-01', 'PR-07'), launchLine('03', 'session_03', at))).toMatchObject(refused(
+    expect(post(first, second, launchLine('04', 'session_04'))).toMatchObject(OK); // the last from another chat, by the facts
+    expect(post(first.replace('PR-01', 'PR-07'), launchLine('03', 'session_03', at))).toMatchObject(refused(
       'the launch line for session_03: nothing here says that session was started (one that was goes into `launches` first)',
       `the launch line for session_01 says PR-07 on ${headRef('01')}, and it was started for PR-01 on ${headRef('01')}`,
       `no launch line for session_02, started here at ${at} for PR-02`,
-      'Successor: "session_01Elsewhere" is no session started here',
     ));
     // A machine without its record cannot tell, so it does not say.
     expect(checkUpdate(update(NOON, {}, launchLine('03', 'session_03')).body, facts({ dispatcher: SELF }), null)).toMatchObject(OK);
@@ -946,7 +945,6 @@ describe('another session runs the project now', () => {
   it.each<[string, Facts, string[]]>([
     ['the PM types "take over" here', { sessions: { [NEXT]: 'working' } }, [typedLine(8, LATER, 'Take over')]],
     ['the other session failed', { sessions: { [NEXT]: 'failed' } }, []],
-    ['nothing was heard of it for three days', { sessions: { [NEXT]: 'completed' }, now: '2026-12-27T18:00:00Z' }, []],
   ])('it comes back here, with every line it carried, when %s', (_, over, typed) => {
     const p = plan(facts({ updates, heard: { [NEXT]: 'nothing' }, ...over }), [...WITH_GO, ...typed]).text;
     expect(p).not.toContain('Moved:');
@@ -975,7 +973,6 @@ describe('another session runs the project now', () => {
     const p = plan(facts({ updates: [update('2026-12-24T16:30:00Z', { ...AFTER_GO, 'Check-in': LATER, Successor: NEXT })] }), [...WITH_GO, typedLine(8, '2026-12-24T16:29:00Z', 'take over'), saidLine(9, LATER, 'Take over is what brings it back here.')]);
     expect(p.lines.slice(1, 3)).toEqual([moved('2026-12-24T16:30:00Z'), ` Not read: whether ${NEXT} still runs this project (get_session, into \`sessions\`; "gone" when there is none or it is archived)`]);
     expect(closing(p.text)).toContain('Check-in: none'); // the one it carried has passed
-    expect(p.text).toContain('\nClosing lines for an update (none is due for these alone):\n'); // the hand over was the update
   });
 
   it('a typed /sweep takes over the loose ends', () => {
@@ -1223,35 +1220,43 @@ describe('what it reads from the repository, never from the facts', () => {
   });
 });
 
+// What a session has just after the platform shortened it: the mark, a summary, and its command cut
+// where the platform's limit falls, in the middle of a line. What is gone says who may merge.
+const RULES = fs.readFileSync(path.join(REPO, '.claude/commands/dispatch.md'), 'utf8');
+const GIVEN = RULES.slice(0, RULES.indexOf('# /dispatch') + 60_000);
+const CUT = GIVEN.split('\n').length;
+const REST = RULES.split('\n').slice(CUT - 1).map((l, i) => `${CUT + i}\t${l}`).join('\n');
+const SHORTENED = [shortenedLine('2026-12-24T17:58:00Z'), summaryLine('2026-12-24T17:58:01Z', 'The PM typed "stop".'), givenBackLine('2026-12-24T17:58:02Z', GIVEN.slice(GIVEN.indexOf('# /dispatch')))];
+const readAgain = (what: string) => `Read again: this chat was shortened, and its rules did not all come back. Read ${what} before you do anything else.`;
+
 // R2, "Done when": a dispatcher past 150K launches a row the PM named and starts no
 // replacement first, and one that has just been shortened launches the next row correctly.
 describe('the size of the session never stops a launch', () => {
-  const sized = (tokens: number) => saidLine(9, '2026-12-24T17:59:00Z', 'Reading.', { message: { role: 'assistant', content: [{ type: 'text', text: 'Reading.' }], usage: { cache_read_input_tokens: tokens } } });
-
-  it('at 160K it starts the row and says nothing of a hand off', () => {
-    const p = plan(facts(), [...WITH_GO, sized(160_000)]).text;
-    expect(p).toContain(STARTS_BOTH);
-    expect(p).not.toMatch(/Hand over|REFUSED|Successor/);
-  });
-
-  it('past 400K it starts the row first and hands over last, by the project\'s full name, with every line the next one needs', () => {
+  it('at 950K tokens it starts the row, posts every line that is kept, and speaks of no other chat', () => {
     const wake = { prompt: `/dispatch wake · ${ALIAS} · check-in`, nextRunAt: '2026-12-24T19:00:00Z' };
     const triggers = [wake, { ...wake, nextRunAt: '2026-12-24T18:45:00Z', session: OLD }]; // the last one is another session's
-    const p = plan(facts({ triggers, teach: '3' }), [...WITH_GO, typedLine(8, '2026-12-24T17:00:00Z', 'skip 07'), sized(587_000)]);
-    const at = (s: string) => p.text.indexOf(s);
-    expect(at(STARTS_01)).toBeGreaterThan(-1);
-    expect(at('Hand over after this run: this session holds 587000 tokens')).toBeGreaterThan(at('Board ('));
-    expect(p.text).toContain(`prompt \`/dispatch ${PROJECT.name}\`.\n`);
-    const [dispatcher, ...rest] = lines({ Teach: 'PR-03', 'Check-in': '2026-12-24T19:00:00Z', Go: GO, 'Left out': 'PR-07 (2026-12-24T17:00:00Z)', 'Read to': `${SELF} · ${id(8)} · 2026-12-24T17:00:00Z` });
-    expect(p.text).toContain([dispatcher, 'Successor: <the new session id>', ...rest].map((l) => `       ${l}\n`).join(''));
-    expect(p.lines.at(-1)).toMatch(/^ {2}4\. Tell the PM .* Then stop\./);
+    const full = saidLine(9, '2026-12-24T17:59:00Z', 'Reading.', { message: { role: 'assistant', content: [{ type: 'text', text: 'Reading.' }], usage: { cache_read_input_tokens: 950_000 } } });
+    const p = plan(facts({ triggers, teach: '3' }), [...WITH_GO, typedLine(8, '2026-12-24T17:00:00Z', 'skip 07'), full]).text;
+    expect(p).toContain(STARTS_01);
+    expect(closing(p)).toEqual(lines({ Teach: 'PR-03', 'Check-in': '2026-12-24T19:00:00Z', Go: GO, 'Left out': 'PR-07 (2026-12-24T17:00:00Z)', 'Read to': `${SELF} · ${id(8)} · 2026-12-24T17:00:00Z` }));
+    expect(p).not.toMatch(/hand over|Successor|new session/i);
   });
 
-  it('just shortened, it still holds the go and starts the next row', () => {
-    const summary = JSON.stringify({ type: 'user', uuid: id(21), timestamp: '2026-12-24T17:58:01Z', isCompactSummary: true, message: { role: 'user', content: 'This session is being continued. The PM typed "stop".' } });
-    const p = plan(facts({ prs: [merged('01'), merged('07')] }), [...WITH_GO, shortenedLine('2026-12-24T17:58:00Z'), summary]).text;
-    expect(p).toContain('\nStart now, no word needed: PR-02, PR-03, PR-04\n');
-    expect(p).not.toMatch(/Hand over|\n Paused:/);
+  it('just shortened, it still holds the go and starts the next row, and first of all asks for the rest of its rules', () => {
+    const f = facts({ prs: [merged('01'), merged('07')] });
+    const p = plan(f, [...WITH_GO, ...SHORTENED]);
+    expect(p.lines[1]).toBe(readAgain(`.claude/commands/dispatch.md from line ${CUT} to its end`));
+    expect(p.text).toContain('\nStart now, no word needed: PR-02, PR-03, PR-04\n');
+    expect(p.text).not.toContain('\n Paused:');
+    // Once it has them it is not asked again, and nor is a chat the project has left.
+    expect(plan(f, [...WITH_GO, ...SHORTENED, fileLine(LATER, REST)]).text).toBe(p.text.replace(`${p.lines[1]}\n`, ''));
+    const moved = plan(facts({ updates: [update('2026-12-24T17:00:00Z', { Dispatcher: NEXT })], sessions: { [NEXT]: 'working' } }), [HELLO, ...SHORTENED]);
+    expect(moved.lines[1]).toMatch(/^Moved: /);
+  });
+
+  it('on the loose ends the rules of the sweep are asked for too', () => {
+    const p = plan(facts({ project: { ...PROJECT, name: 'Loose ends' } }), [HELLO, ...SHORTENED, fileLine(LATER, REST)]);
+    expect(p.lines[1]).toBe(readAgain('.claude/commands/sweep.md from line 1 to its end'));
   });
 });
 
@@ -1283,7 +1288,6 @@ describe('the progress update', () => {
   it.each<[string, Facts, string[], string, string, string[]]>([
     ['paused, with one row named since', {}, [...WITH_GO, typedLine(8, LATER, 'pause'), typedLine(9, '2026-12-24T17:45:00Z', 'go 07')], 'ready now: PR-07 · on your "go project" (it is paused): PR-01', ASKS_AGAIN, arm('2026-12-24T18:05:00Z', 'Dec 24 12:05', 'PR-07 can start, and this update starts nothing')],
     ['stopped by a broken main', { mainRuns: [mainRun('failure', LATER, 'abcdef1234')] }, WITH_GO, 'on what stopped the go: PR-01, PR-07', `paused: ${RED_ENDS}`, arm('2026-12-24T19:00:00Z', 'Dec 24 13:00', 'main may be green again')],
-    ['run by another session now', { updates: [update('2026-12-24T17:00:00Z', { ...AFTER_GO, Dispatcher: NEXT })], sessions: { [NEXT]: 'working' } }, WITH_GO, 'on dispatch settling it first: PR-01, PR-07', 'nothing', []],
     ['held for the night', { now: '2026-12-25T05:00:00Z' }, WITH_GO, 'on 7 AM: PR-01, PR-07', 'nothing', arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', 'rows wait for the morning')],
     // Every project's update is posted in this minute, and each one's rows start at one of its own.
     ['ready at 07:45', { now: '2026-12-25T13:45:00Z', mainRuns: [mainRun('success', '2026-12-25T13:00:00Z')], others: [other('Early')], launches: [started('01', 'w1', { project: 'Early', issue: 'CUL-8001', branch: 'claude/early-pr01-12241606' })], sessions: { w1: 'working' } }, WITH_GO, 'ready now: PR-01, PR-07', 'nothing', arm('2026-12-25T14:01:00Z', 'Dec 25 08:01', 'PR-01, PR-07 can start, and this update starts nothing')],
@@ -1293,6 +1297,22 @@ describe('the progress update', () => {
     expect(says(p, 'Next')).toBe(`Next: ${ready} · on your "go 06": PR-06 · on PR-01 merging: PR-02, PR-03, PR-04 · on PR-02 merging: PR-05`);
     expect(says(p, 'On you')).toBe(ask === 'nothing' ? 'On you: nothing' : `On you: ${ask} → CUL-9900`);
     expect(p.split('\n').slice(6)).toEqual([...(look.length ? ['', ...look] : []), '']); // under its six lines, and none of them
+  });
+
+  // Its mail and its post are two of the rules a shortening leaves out.
+  it('of a chat just shortened asks for the rest of its rules under it', () => {
+    const p = progress(facts(), [...WITH_GO, ...SHORTENED]).split('\n').slice(6);
+    expect(p.slice(0, 2)).toEqual(['', readAgain(`.claude/commands/dispatch.md from line ${CUT} to its end`)]);
+  });
+
+  // The routine that wakes a chat every morning outlives the project's move to another one.
+  it('of a project another chat runs now is that chat\'s to send, and this one\'s routine ends', () => {
+    const updates = [update('2026-12-24T17:00:00Z', { ...AFTER_GO, Dispatcher: NEXT })];
+    const theirs = facts({ updates, sessions: { [NEXT]: 'working' } });
+    const MOVED = `Moved: ${NEXT} runs this project now. Post and mail nothing here.\n`;
+    expect(progress(theirs, WITH_GO)).toBe(`${MOVED}Turn this chat's "/dispatch progress · ${ALIAS}" routine off: ${NEXT} sends its own.\n`);
+    expect(JSON.parse(progress(theirs, WITH_GO, '--email', 'owner@example.test'))).toEqual({ skipped: expect.any(String) });
+    expect(progress(facts({ updates }), WITH_GO)).toBe(`${MOVED}Not read: whether ${NEXT} still runs this project (get_session, into \`sessions\`; "gone" when there is none or it is archived). Make that read, then run progress again.\n`);
   });
 
   // The update starts nothing, sends no note and writes nothing on the page. What any of that would

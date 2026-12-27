@@ -4,8 +4,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { FIRST, MIDDLE, OLD, SELF, callLines, id, meterEvent, notFoundLines, phoneEvent, queuedLine, readLines, saidEvent, saidLine, shortenedLine, typedLine, webEvent } from './fixtures/record.ts';
-import { eventKey, ownRecordFile, ownSession, parseRecord, readOwnRecord, textOf, utc } from './record.ts';
+import { FIRST, MIDDLE, OLD, SELF, callLines, fileLine, givenBackLine, id, meterEvent, notFoundLines, phoneEvent, queuedLine, readLines, saidEvent, saidLine, shortenedLine, summaryLine, typedLine, webEvent } from './fixtures/record.ts';
+import { eventKey, ownRecordFile, ownSession, parseRecord, readOwnRecord, textOf, unreadFrom, utc } from './record.ts';
 
 const AT = '2026-12-24T15:00:00Z';
 const turns = (...lines: string[]) => parseRecord(lines).turns.map((t) => `${t.who}: ${t.text}`);
@@ -136,22 +136,61 @@ describe('the sessions this one started', () => {
   });
 });
 
-describe('the size', () => {
-  it('is what the newest turn carried', () => {
-    expect(parseRecord([saidLine(1, AT, 'a')]).tokens).toBe(42_000);
+// A shortened session is given the start of its rules and no more, and goes on as if it had them.
+describe('what a shortening left out of the rules', () => {
+  const FILE = [
+    '---', 'description: a line no command is given', '---', // 1 to 3
+    '# /rules: who may do what', '', 'The first says who may merge a pull request.', // 4 to 6
+    '1. The second says what a go covers, and it is a long one.', // 7
+    '   - The third is set in, and says what pauses it.', // 8
+    '- **The fourth.** It says what is posted, and to whom.', // 9
+    '$ARGUMENTS',
+  ].join('\n');
+  const read = (from: number, to: number) => FILE.split('\n').slice(from - 1, to).map((l, i) => `${from + i}\t${l}`).join('\n');
+  const REST = read(7, 9);
+  const FRESH = typedLine(1, AT, 'hello', FIRST);
+  // Cut in the middle of line 7.
+  const BACK = givenBackLine(AT, 'Another command.', `${FILE.slice(FILE.indexOf('# '), FILE.indexOf(', and it is'))}\n\n[... cut here]`);
+  const SHORTENED = [FRESH, saidLine(2, AT, 'a'), fileLine(AT, REST), shortenedLine(AT), summaryLine(AT, 'All is well.'), BACK];
+  const from = (...lines: string[]) => {
+    const { shown } = parseRecord(lines);
+    return shown === undefined ? 'never shortened' : unreadFrom(shown, FILE);
+  };
+
+  it('is nothing where there was none', () => {
+    expect(from(FRESH, saidLine(2, AT, 'a'), fileLine(AT, read(4, 6)))).toBe('never shortened');
   });
-  it('drops to the shortened size until the next turn says otherwise', () => {
-    expect(parseRecord([saidLine(1, AT, 'a'), shortenedLine(AT)]).tokens).toBe(61_000);
-    expect(parseRecord([shortenedLine(AT), saidLine(1, AT, 'a')]).tokens).toBe(42_000);
+
+  it.each<[string, string[], number | undefined]>([
+    ['begins with the line the copy was cut in, whatever was read before', [], 7],
+    ['is nothing once the rest was read', [fileLine(AT, REST)], undefined],
+    ['or read in two goes', [fileLine(AT, read(7, 7)), fileLine(AT, read(8, 9))], undefined],
+    ['or the command was typed again', [typedLine(5, AT, FILE.slice(FILE.indexOf('# ')), { isMeta: true })], undefined],
+    ['or all of it was given back', [givenBackLine(AT, FILE)], undefined],
+    ['is all of it after the part that was read', [fileLine(AT, read(7, 7))], 8],
+    ['is still there when the last page alone was read', [fileLine(AT, read(9, 9))], 7],
+    ['when an outline was', [fileLine(AT, `${read(4, 4)}\n${read(7, 7)}\n${read(9, 9)}`)], 8],
+    ['when each line came back clipped', [fileLine(AT, REST.split('\n').map((l) => l.slice(0, 40)).join('\n'))], 7],
+    // The record keeps more of a long answer than the session was shown.
+    ['when a long answer was shown as its first lines', [fileLine(AT, `Output too large. Preview:\n${read(4, 6)}`, { toolUseResult: { stdout: REST } })], 7],
+    ['when the answer is still being written', [fileLine(AT, REST).slice(0, -3)], 7],
+    ['when a helper read it', [fileLine(AT, REST, { isSidechain: true })], 7],
+    ['when the summary quotes it', [summaryLine(AT, REST)], 7],
+    ['when the session says it by itself', [saidLine(3, AT, REST), typedLine(4, AT, REST)], 7],
+    ['and is there again after the next one', [fileLine(AT, REST), shortenedLine(AT), BACK], 7],
+    ['whole, when the command did not come back', [fileLine(AT, REST), shortenedLine(AT)], 4],
+  ])('%s', (_what, lines, want) => {
+    expect(from(...SHORTENED, ...lines)).toBe(want);
   });
-  it('is left as it was by a turn, or a shortening, that names no size', () => {
-    const carried = (usage: object) => parseRecord([saidLine(1, AT, 'a'), saidLine(2, AT, 'b', { message: { role: 'assistant', content: [], usage } })]).tokens;
-    expect(carried({ input_tokens: 5 })).toBe(5);
-    for (const nothing of [{}, { input_tokens: 0, cache_read_input_tokens: 0 }]) expect(carried(nothing)).toBe(42_000);
-    expect(parseRecord([saidLine(1, AT, 'a'), shortenedLine(AT, {})]).tokens).toBe(42_000);
+
+  it('is what is not there, on a machine that was given the record from the middle on', () => {
+    expect(from(typedLine(1, AT, 'go 03', MIDDLE))).toBe(4);
+    expect(from(typedLine(1, AT, FILE, { ...MIDDLE, isMeta: true }))).toBe(undefined);
   });
-  it('is unknown, never zero, when nothing says', () => {
-    expect(parseRecord([typedLine(1, AT, 'hello')]).tokens).toBeUndefined();
+
+  it('never waits for a line too short to say anything', () => {
+    expect(unreadFrom('', '# A title\n\nToo short to matter.\n')).toBe(undefined); // 20 characters
+    expect(unreadFrom('', '# A title\n\nLong enough to count.\n')).toBe(3);
   });
 });
 
