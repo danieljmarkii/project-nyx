@@ -4,11 +4,11 @@
 
 ## Why we are here
 
-1. **Weight:** 4.40 kg on 06-15 (scale not known, typed in later), 3.73 on 09-16, 3.69 on 11-14. Down 16%, most of it before mid September. None since.
+1. **Weight:** 4.40 kg by 06-08 (unknown scale), 3.73 on 09-16 (your scale), 3.69 on 11-14 (probably yours). Down 16%, most of it by mid September. None since.
 2. **Vomiting for seven months:** 65 bouts. 5 in the last 28 days, 13 at worst. On prednisolone: 6 in 42 days. Off it since 07-26: 31 in 111 days, 5 of them in the 20 days since the last dose. Fewer on it, but the second course began right after her worst fortnight and she ate less dry food then, so the log can't say the drug did that.
 3. **Three photos, with no record that a vet has seen them.** An app's read, not a person's. 11-12: looks like coffee grounds (65% sure). Rabbit jerky 20 minutes earlier. 33 days after one prednisolone course, 2 days before the next. 07-14: fresh red spots (75%). 09-22: a dark grey piece that is not food (82%). Only one of the seven vomits since 11-12 has a photo.
 4. **Eating:** two meals or fewer logged on 8 of the last 20 days, and one meal in the 41 hours to 07:46 on 12-26. It may be gaps in the log. Food with a pill in it is often left unfinished.
-5. **Cough since July.** Her owner hears far more than gets logged, and says it came back after prednisolone. **Sneezing** on 12 days from July to 11-07 and 13 days since. Congestion noted 11-29. **Ears:** three rounds of drops. No ear exam on file before the one in November.
+5. **Cough since July.** Her owner hears far more than gets logged, and says it came back after prednisolone. **Sneezing** on 12 days from July to 11-07 and 13 days since. Congestion noted 11-29. **Ears:** three rounds of drops. No ear exam on file before the November round.
 6. **No blood, stool, urine or imaging result** in the log. If there are any, we don't hold them.
 
 ## Two kinds of vomiting
