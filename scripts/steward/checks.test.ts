@@ -74,6 +74,15 @@ describe('the finder\'s reading', () => {
     expect(checksOf([...without('App (jest, non-UTC timezones)'), run('App (jest, non-UTC timezones)', 'cancelled')]).state).toBe('failure');
   });
 
+  it('a failure says when it ended: the last red check to end, or nothing when none has a time', () => {
+    const red = (name: string, at: string | null) => run(name, 'failure', at);
+    // The green check that ended later dates nothing.
+    const reds = [red('App (typecheck + jest)', '2026-12-24T15:03:00Z'), red('Edge Functions (deno test)', '2026-12-24T15:05:00Z')];
+    expect(checksOf([run('App (jest, non-UTC timezones)'), ...reds])).toEqual({ state: 'failure', doneAt: '2026-12-24T15:05:00Z' });
+    expect(checksOf([...reds, red('A check added tomorrow', null)])).toEqual({ state: 'failure', doneAt: '2026-12-24T15:05:00Z' });
+    expect(checksOf([...GREEN, red('A check added tomorrow', null)])).toEqual({ state: 'failure' });
+  });
+
   it('native code waits for the simulator run to pass; its tests and notes do not', () => {
     expect(checksOf(GREEN, NATIVE).state).toBe('pending');
     expect(checksOf([...GREEN, run(SIM_CHECK, null)], NATIVE).state).toBe('pending');
@@ -205,7 +214,7 @@ describe('what a session reads before it merges', () => {
     const at = (attempt: number) => verdict(head({ files: NATIVE, runs: [...GREEN, run(SIM_CHECK, 'cancelled')], sim: { runId: 50098233655, attempt, steps: [] } }));
     expect(at(1).state).toBe('NO MACHINE');
     expect(at(1).why[0]).toMatch(/try 1 of 3.*runs\/50098233655\/rerun-failed-jobs/);
-    expect(at(MACHINE_TRIES).why[0]).toMatch(/no Mac was free in 3 tries: it is the PM's, whose `merge` typed after this line lands this head/);
+    expect(at(MACHINE_TRIES).why[0]).toMatch(/3 tries ended without a build, the last because no Mac was free: it is the PM's, whose `merge` typed after this line lands this head/);
     expect(at(MACHINE_TRIES).why[0]).not.toMatch(/rerun-failed-jobs/);
   });
 

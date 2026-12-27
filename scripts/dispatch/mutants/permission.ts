@@ -25,9 +25,9 @@ export const PERMISSION: Mutant[] = [
   { check: 'one that asks something else is not', file: F, from: '/\\b(?:apply|migration|merge)\\b/i.test(text) ? ', to: '' },
   { check: 'by its own row', file: F, from: 'input.applies?.[base.row]', to: 'Object.values(input.applies ?? {})[0]' },
   { check: 'with nothing left to apply it is as any other', file: F, from: 'applies?.length ? { applies } : {}', to: 'applies ? { applies } : {}' },
-  { check: 'the number to type is given', file: F, from: 'if (words && !isQuestion(p.needsAction)) return', to: 'if (false && !isQuestion(p.needsAction)) return' },
+  { check: 'the number to type is given', file: F, from: 'if (words && isReady(p.needsAction)) return', to: 'if (false && isReady(p.needsAction)) return' },
   { check: 'each of them', file: F, from: 'p.applies?.map((n) =>', to: 'p.applies?.slice(0, 1).map((n) =>' },
   { check: 'and where to type it', file: F, from: ', typed here and not in its own session:', to: ':' },
-  { check: 'a question about a database change is answered in its session', file: F, from: 'if (words && !isQuestion(p.needsAction)) return', to: 'if (words) return' },
+  { check: 'anything it says of a database change but that it is ready is answered in its session', file: F, from: 'if (words && isReady(p.needsAction)) return', to: 'if (words) return' },
   { check: 'and the number is still typed here', file: F, from: "${words ? `. ${words} itself is typed here, never there` : ''}", to: '' },
 ];

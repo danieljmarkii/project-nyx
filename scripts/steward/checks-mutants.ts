@@ -14,7 +14,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
-/** `cases`: the end to end cases that prove it, for a file the four suites below never run. */
+/** `cases`: the end to end cases that prove it, for a file the suites below never run. */
 type Mutant = { check: string; file: string; from: string; to: string; cases?: string };
 
 const S = 'scripts/steward/checks.ts';
@@ -24,14 +24,14 @@ const SIM = '.github/workflows/sim-smoke.yml';
 const STALL = 'scripts/dispatch/stall.ts';
 const MC = 'scripts/steward/merge-check.sh';
 const MC_SIM = 'simulator run on main';
-const FAILS = "if (holding.some((r) => finished(r) && !passed(r))) return { state: 'failure' };";
+const PROMPT = 'scripts/sweep/prompt.ts';
 
 const MUTANTS: Mutant[] = [
   // Lets through what must hold.
   { check: 'a check nobody knows holds', file: S, from: '!name.trim().endsWith(REPORTED)', to: 'REQUIRED_CHECKS.some((n) => n === name)' },
   { check: 'the marker counts only at the end of the name', file: S, from: '.endsWith(REPORTED)', to: '.includes(REPORTED)' },
   { check: 'the timezone roll-up is required', file: S, from: ", 'App (jest, non-UTC timezones)'] as const", to: '] as const' },
-  { check: 'one failed run is red', file: S, from: `  ${FAILS}\n`, to: '' },
+  { check: 'one failed run is red', file: S, from: '  if (red.length) {\n', to: '  if (false) {\n' },
   { check: 'cancelled is never a pass', file: S, from: "new Set(['success', 'neutral', 'skipped'])", to: "new Set(['success', 'neutral', 'skipped', 'cancelled'])" },
   { check: 'a required check that has not reported is pending', file: S, from: "  if (required.some((n) => !names.has(n))) return { state: 'pending' };\n", to: '' },
   { check: 'a queued, running or undated run is pending', file: S, from: "  if (times.some((t) => Number.isNaN(t))) return { state: 'pending' };\n", to: '' },
@@ -79,24 +79,40 @@ const MUTANTS: Mutant[] = [
   { check: "a screen's PR starts no simulator run", file: SIM, from: "      # The harness, so a change to it proves itself on its own run.\n", to: "      - 'app/**'\n" },
   { check: 'a run on main is never cut short', file: SIM, from: "cancel-in-progress: ${{ github.event_name == 'pull_request' }}", to: 'cancel-in-progress: true' },
   { check: 'a merge starts the simulator on main', file: SIM, from: '    branches: [main]\n', to: "    branches: ['release']\n" },
-  { check: 'a session with no Mac is told each time a try ends', file: STALL, from: ' && !(unsure && ms(pr.checks!.doneAt!) > ms(n.at))', to: '' },
-  { check: 'a session with no Mac is told at all', file: STALL, from: "const unsure = pr.checks?.state === 'unsure';", to: 'const unsure = false;' },
+  { check: 'a session with no Mac is told each time a try ends', file: STALL, from: ' && !(again && ms(read.at!) > ms(n.at))', to: '' },
+  { check: 'a session with no Mac is told at all', file: STALL, from: "if (checks === 'pending') return overdue(", to: "if (checks === 'pending' || checks === 'unsure') return overdue(" },
   { check: 'a compiled app does not wait for the flow after it', file: S, from: "  if (cold?.conclusion === 'success') return 'compiled';\n", to: '' },
   { check: 'the reused app counts as compiled', file: S, from: "warm.conclusion !== 'skipped') return 'compiled';", to: "warm.conclusion !== 'skipped') return 'waiting';" },
   { check: 'no machine is not a failure', file: S, from: "return steps.length ? 'cut short' : 'no machine';", to: "return 'cut short';" },
   { check: 'a stopped build is not a build that failed', file: S, from: '!/^(skipped|cancelled)$/.test(cold.conclusion)', to: '!/^skipped$/.test(cold.conclusion)' },
   { check: 'it names the step the run ended at', file: S, from: 's.conclusion && !PASS.has(s.conclusion)', to: "s.conclusion === 'cancelled'" },
   { check: 'and how to run it again', file: S, from: 'Run it again: ${again}. ', to: '' },
+  { check: 'the third try says what the last one lacked, not that no try got a Mac', file: S, from: '`${MACHINE_TRIES} tries ended without a build, the last because no Mac was free: ', to: '`no Mac was free in ${MACHINE_TRIES} tries: ' },
+  // A failure says when it ended, so a session told of it is told how long it has waited.
+  { check: 'a failure says when it ended', file: S, from: "{ state: 'failure', ...(ended.length ? { doneAt: at(Math.max(...ended)) } : {}) }", to: "{ state: 'failure' }" },
+  { check: 'by the last red check to end', file: S, from: 'at(Math.max(...ended))', to: 'at(Math.min(...ended))' },
+  { check: 'and never by a green one', file: S, from: 'red.map(endOf)', to: 'holding.map(endOf)' },
+  { check: 'a red check with no end time is still a failure', file: S, from: '.filter((t) => !Number.isNaN(t))', to: '' },
+  // What builds and opens every screen starts a run on main: no other check bundles the app.
+  { check: "the app's entry file starts the simulator on main", file: SIM, from: "      - 'index.ts'\n", to: '' },
+  { check: "Babel's settings start the simulator on main", file: SIM, from: "      - 'babel.config.js'\n", to: '' },
+  { check: "Metro's settings start the simulator on main", file: SIM, from: "      - 'metro.config.js'\n", to: '' },
+  { check: "TypeScript's settings start the simulator on main", file: SIM, from: "      - 'tsconfig.json'\n", to: '' },
+  // What a child session is told of the checks and of its plan.
+  { check: 'a session waits on a read that failed too', file: PROMPT, from: ' or \\`UNREAD\\`, wait', to: ', wait' },
+  { check: 'a routine plan names a review in its Reviews part alone', file: PROMPT, from: 'name and named nowhere else, the approach) on <CUL-NNN> and in this session. A fork', to: 'name, the approach) on <CUL-NNN> and in this session. A fork' },
+  { check: 'and so does a gated one', file: PROMPT, from: '\nand named nowhere else, the approach) on <CUL-NNN> and in this session, then', to: ', the approach) on <CUL-NNN> and in this session, then' },
   // The simulator on main holds nothing, so whoever merges next is told of a red one.
   { check: 'a red simulator run on main is said', file: MC, from: 'select(. != null and .conclusion != "success")', to: 'select(false)', cases: MC_SIM },
   { check: 'a run still going, or one a newer merge replaced, is read past', file: MC, from: '[$runs[] | select(.status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped")][0]', to: '$runs[0]', cases: MC_SIM },
   { check: 'a Mac that never came is said', file: MC, from: ' and .status == "completed" and .conclusion == "cancelled")', to: ' and false)', cases: MC_SIM },
+  { check: 'a cancelled run may have run out of time, so no Mac is not the one cause named', file: MC, from: 'was cancelled (\\(.html_url)): no Mac was free, or it ran out of time, so', to: 'never got a Mac (\\(.html_url)), so', cases: MC_SIM },
   { check: 'and only of the newest run', file: MC, from: '($runs[0] | select(. != null and .status', to: '([$runs[] | select(.status == "completed")][0] | select(. != null and .status', cases: MC_SIM },
   { check: 'a note about the simulator moves no verdict', file: MC, from: '    "$tmp/sim-runs.json" 2>/dev/null\nfi\n', to: '    "$tmp/sim-runs.json" 2>/dev/null\n  ci_red=1\nfi\n', cases: MC_SIM },
   { check: 'green is dated by the last completion', file: S, from: "doneAt: at(Math.max(...times))", to: "doneAt: at(Math.min(...times))" },
 ];
 
-const SUITES = ['scripts/steward/checks.test.ts', 'scripts/steward/checks-cli.test.ts', 'guards/ciShape.test.ts', 'scripts/dispatch/stall.test.ts'];
+const SUITES = ['scripts/steward/checks.test.ts', 'scripts/steward/checks-cli.test.ts', 'guards/ciShape.test.ts', 'scripts/dispatch/stall.test.ts', 'scripts/sweep/prompt.test.ts'];
 
 let survived = 0;
 for (const m of MUTANTS) {

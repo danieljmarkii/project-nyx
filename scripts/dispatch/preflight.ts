@@ -71,22 +71,24 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
   const verdictOf = (id: RowId) => plan.verdicts.find((v) => v.row === id)!;
   const live = plan.page.rows.filter((r) => r.id && verdictOf(r.id).state.kind !== 'merged');
   // The offer lists every row on the path that has not started: one that waits on a ruling or
-  // on dispatch is held, not left off, so clearing it needs no second word. Three kinds are named
-  // beside it instead: one the PM took out and one whose merge was undone, since only a typed
-  // `go <row>` starts them, and one whose issue is closed, since it has nothing left to start.
+  // on dispatch is held, not left off, so clearing it needs no second word. One whose issue is closed
+  // with nothing merged is on it too: whether it is over is for dispatch to find, and one that is
+  // not starts like the rest. Two kinds are named beside it instead: one the PM took out and one
+  // whose merge was undone, since only a typed `go <row>` starts them.
   const open = live.filter((r) => verdictOf(r.id).onPath && verdictOf(r.id).state.kind === 'none');
   const out = new Set(opts.out);
   const left = open.filter((r) => out.has(r.id));
   const undone = open.filter((r) => !out.has(r.id)).flatMap((r) => verdictOf(r.id).flags.filter((f) => ROLLED_BACK.test(f)).slice(0, 1).map((why) => ({ row: r.id, why })));
   const beside = open.filter((r) => !left.includes(r) && !undone.some((u) => u.row === r.id));
   const finished = beside.flatMap((r) => (verdictOf(r.id).closed ? [{ row: r.id, why: verdictOf(r.id).closed! }] : []));
-  const rows = beside.filter((r) => !finished.some((x) => x.row === r.id));
+  const rows = finished.length < beside.length ? beside : []; // a list of closed rows alone asks for nothing
+  const toStart = rows.filter((r) => !finished.some((x) => x.row === r.id));
   const mending = new Set(plan.settle.map((x) => x.row));
 
   const here = new Set(plan.page.rows.flatMap((r) => r.issues));
   const gather = (of: (row: PageRow) => { key: string; text: string }[]): Ask[] => {
     const all = new Map<string, Ask>();
-    for (const row of rows)
+    for (const row of toStart)
       for (const { key, text } of of(row)) {
         const a = all.get(key) ?? { key, text, rows: [] };
         all.set(key, { ...a, rows: [...new Set([...a.rows, row.id])] });
@@ -105,17 +107,17 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
   const outside = gather((row) => verdictOf(row.id).holds.filter((h) => h.kind === 'release' || h.kind === 'ga' || (h.kind === 'work' && !here.has(h.key) && !ANSWER.test(h.text))));
 
   // In the page's own order. By rank, Record listed PR-14 before the PR-01 it follows.
-  const migrations: MigrationStep[] = rows
+  const migrations: MigrationStep[] = toStart
     .filter((r) => verdictOf(r.id).gate.migration)
     .map((r) => ({ row: r.id, issue: verdictOf(r.id).issue, applies: appliesOf(r) }));
-  const unready: Unready[] = rows
+  const unready: Unready[] = toStart
     .map((r) => ({ row: r.id, why: [...(r.issues.length ? [] : ['it names no issue']), ...noteGaps(r, verdictOf(r.id).gate)] }))
     .filter((u) => u.why.length);
 
   const offered = new Set(rows.map((r) => r.id));
   // A row that waits for one the go does not start would sit with nobody told why.
   const partsOf = (id: RowId) => id.split(' + ');
-  const direct = rows.flatMap((r) => {
+  const direct = toStart.flatMap((r) => {
     const chained = plan.page.order.flatMap((o) => {
       const at = o.kind === 'chain' ? o.rows.findIndex((x) => partsOf(r.id).includes(x)) : -1;
       return at > 0 ? (o as { rows: RowId[] }).rows.slice(0, at) : [];
@@ -126,14 +128,14 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
     return on.map((x) => ({ row: r.id, on: x.id }));
   });
   // And one off the path that waits for another off it, when a row the go starts waits for the first.
-  const reached = new Set(offered);
+  const reached = new Set(toStart.map((r) => r.id));
   for (let size = -1; size !== reached.size; ) {
     size = reached.size;
     for (const n of plan.needed) if (n.by.some((r) => reached.has(r))) reached.add(n.row);
   }
   const through = plan.needed.flatMap((n) => n.by.filter((r) => reached.has(r)).map((row) => ({ row, on: n.row })));
   const behind = [...new Map([...direct, ...through].map((b) => [`${b.row} ${b.on}`, b])).values()]
-    .filter((b) => verdictOf(b.on).state.kind === 'none' && !finished.some((x) => x.row === b.on))
+    .filter((b) => verdictOf(b.on).state.kind === 'none')
     .map((b) => {
       const { reasons, closed } = verdictOf(b.on);
       if (closed) return { ...b, closed }; // no word starts it
@@ -151,7 +153,7 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
     comesBack: said(back),
     waitsOn: said(asks),
     outside: said(outside),
-    notYet: [...new Set(rows.filter((r) => mending.has(r.id) || unready.some((u) => u.row === r.id)).map((r) => r.id))],
+    notYet: [...new Set(toStart.filter((r) => mending.has(r.id) || unready.some((u) => u.row === r.id)).map((r) => r.id))],
     rules: plan.page.order.filter((o) => o.kind === 'unread').length + (plan.page.doneMeansUnread ? 1 : 0),
     behind,
     again: rows.map((r) => r.id).filter((r) => verdictOf(r).before),
@@ -165,7 +167,7 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
   };
 
   const perRow: Record<RowId, number> = {};
-  for (const row of rows) perRow[row.id] = asksOf(row, verdictOf(row.id).gate, { covered: true, rulings: 0, productionLib: opts.productionLib }).n;
+  for (const row of rows) perRow[row.id] = toStart.includes(row) ? asksOf(row, verdictOf(row.id).gate, { covered: true, rulings: 0, productionLib: opts.productionLib }).n : 0;
   // `go project` itself, each thing to settle first, then what every row asks on its own.
   const inputs = 1 + asks.length + Object.values(perRow).reduce((a, b) => a + b, 0);
   return { alias: plan.alias, rows: rows.map((r) => r.id), asks, migrations, unready, offer, forecast: { rows: rows.length, inputs, perRow } };
@@ -202,7 +204,7 @@ export function renderKickoff(k: Kickoff, plan: Plan, open: string[] = []): stri
     for (const u of k.unready) say(` PR-${u.row} — ${u.why.join('; ')}`);
   }
   // A claim, a file, a turn, a limit: what no list here says, so that no row waits unnamed.
-  const told = new Set([...k.asks, ...(k.offer.outside ?? [])].flatMap((a) => a.rows).concat(k.offer.notYet, (k.offer.behind ?? []).map((b) => b.row)));
+  const told = new Set([...k.asks, ...(k.offer.outside ?? [])].flatMap((a) => a.rows).concat(k.offer.notYet, [...(k.offer.behind ?? []), ...(k.offer.finished ?? [])].map((b) => b.row)));
   const also = plan.verdicts.filter((v) => k.rows.includes(v.row) && !told.has(v.row)).flatMap((v) => {
     const why = shortReasons(v.reasons.filter((x) => !/^after PR-/.test(x)));
     return why.length ? [`PR-${v.row} waits on ${why.join(', ')}`] : [];

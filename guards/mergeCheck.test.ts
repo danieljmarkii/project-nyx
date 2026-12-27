@@ -866,7 +866,7 @@ describe('scripts/steward/merge-check.sh', () => {
 
   // The simulator's run on main holds nothing (CUL-2854, D6), so it moves no verdict. It is said
   // to whoever merges next, since nothing may wake dispatch after the run ends (CUL-3367).
-  it('a red simulator run on main, or one no Mac took, is a note beside a CLEAN verdict; a green or unread one is silent', () => {
+  it('a red simulator run on main, or a cancelled one, is a note beside a CLEAN verdict; a green or unread one is silent', () => {
     const fx = fixture();
     const s = session(fx, 'claude/feature', { 'feature.txt': 'new\n' });
     const sim = (...runs: CiRun[]) => {
@@ -879,7 +879,7 @@ describe('scripts/steward/merge-check.sh', () => {
     expect(sim(run(71, 'failure'), run(70, 'success'))).toEqual([red]);
     // Read past a run still going and one a newer merge replaced, to the newest that ended.
     expect(sim(run(73, '', 'in_progress'), run(72, 'cancelled'), run(71, 'failure'))).toEqual([red]);
-    const none = `note: the newest simulator run on main never got a Mac (https://ci.example.invalid/runs/74), so nothing has run the app since. Ask for it again: gh api -X POST repos/${slugOf(s)}/actions/runs/74/rerun-failed-jobs`;
+    const none = `note: the newest simulator run on main was cancelled (https://ci.example.invalid/runs/74): no Mac was free, or it ran out of time, so nothing has run the app since. Ask for it again: gh api -X POST repos/${slugOf(s)}/actions/runs/74/rerun-failed-jobs`;
     expect(sim(run(74, 'cancelled'), run(70, 'success'))).toEqual([none]);
     expect(sim(run(74, 'cancelled'), run(71, 'failure'))).toEqual([red, none]);
     expect(sim(run(71, 'success'), run(70, 'failure'))).toEqual([]);
@@ -1104,12 +1104,12 @@ describe('scripts/steward/merge-check.sh', () => {
      * A12 (CUL-2994): this branch's PR #900 as GitHub holds it, its body carrying `lines`, and
      * the plan comment saved to a file. Returns the args and env merge-check needs.
      */
-    function reviewed(s: string, lines: string[], plan: string, own: { sha?: string } = {}): { args: string[]; env: Record<string, string> } {
+    function reviewed(s: string, lines: string[], plan: string, own: { sha?: string; base?: string; state?: string } = {}): { args: string[]; env: Record<string, string> } {
       const dir = path.join(root, `reviewed-${(seq += 1)}`);
       fs.mkdirSync(dir, { recursive: true });
       const slug = slugOf(s);
       const body = `## What changed\n\nWhy.\n\n## Definition of Done\n\n${lines.join('\n')}\n`;
-      fs.writeFileSync(path.join(dir, '900.json'), JSON.stringify({ number: 900, title: 'Work', body, state: 'open', base: { ref: 'main' }, head: { sha: own.sha ?? head(s), ref: 'claude/work', repo: { full_name: slug } }, merge_commit_sha: null }));
+      fs.writeFileSync(path.join(dir, '900.json'), JSON.stringify({ number: 900, title: 'Work', body, state: own.state ?? 'open', base: { ref: own.base ?? 'main' }, head: { sha: own.sha ?? head(s), ref: 'claude/work', repo: { full_name: slug } }, merge_commit_sha: null }));
       const planFile = path.join(dir, 'plan.md');
       fs.writeFileSync(planFile, plan);
       return { args: ['--pr', '900', '--plan', planFile], env: { FAKE_GH_PULLS: dir } };
@@ -1143,18 +1143,40 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(r.code).toBe(0);
     });
 
-    // The verdict is for one commit, and the merge lands the one GitHub holds.
-    it('open paths are held while GitHub holds another commit of the PR; a PR that could not be read is not', () => {
+    // The verdict is for one commit into one branch, and the merge lands what GitHub holds. The
+    // session puts either right itself, so the PM is asked for no word.
+    const REDO = "next: do what that held line says, then run this again; it says then what is the PM's\nMERGE CHECK: REVIEW";
+    it('open paths are held while GitHub holds another commit of the PR, or another base, and no typed merge is asked for', () => {
       const fx = withFns();
       const s = session(fx, 'claude/notes', { 'docs/notes.md': 'notes\n' });
       const at900 = reviewed(s, [], 'no plan');
-      expect(check(s, at900.args, at900.env).out).toContain('self-merge: open\n');
+      const right = check(s, at900.args, at900.env);
+      expect(right.out).toContain('self-merge: open\n');
+      expect(right.out).not.toMatch(/ {2}note {6}/);
+      expect(lastLine(right.out)).toBe('MERGE CHECK: CLEAN');
       const ahead = reviewed(s, [], 'no plan', { sha: 'e'.repeat(40) });
       const r = check(s, ahead.args, ahead.env);
-      expect(r.out).toContain(`self-merge: held\n  held      #900's head on GitHub is eeeeeee, not the head checked (${head(s).slice(0, 7)}): check the commit it will land\n`);
-      expect(lastLine(r.out)).toBe('MERGE CHECK: REVIEW');
+      expect(r.out).toContain(`self-merge: held\n  held      #900's head on GitHub is eeeeeee, not the head checked (${head(s).slice(0, 7)}): push yours, or fetch the one on GitHub, then run this again; no typed merge clears it\n`);
+      expect(r.out.trimEnd().endsWith(REDO)).toBe(true);
+      expect(r.out).not.toContain("only the PM's typed merge");
       expect(r.code).toBe(2);
-      expect(check(s, at900.args, { FAKE_GH_PULLS: path.join(root, 'no-such-folder') }).out).toContain('self-merge: open\n');
+      const elsewhere = reviewed(s, [], 'no plan', { base: 'claude/other' });
+      const b = check(s, elsewhere.args, elsewhere.env);
+      expect(b.out).toContain('self-merge: held\n  held      #900 merges into claude/other, not main: point it at main, or check it against the branch it lands on; no typed merge clears it\n');
+      expect(b.out.trimEnd().endsWith(REDO)).toBe(true);
+      expect(b.code).toBe(2);
+      // Closed, at the commit checked: compared, so there is no head left to name.
+      const shut = reviewed(s, [], 'no plan', { state: 'closed' });
+      expect(check(s, shut.args, shut.env).out).toContain('self-merge: open\n  note      #900 is closed, not open\n');
+    });
+
+    it('a PR that could not be read holds nothing on open paths, and the verdict says so', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/notes', { 'docs/notes.md': 'notes\n' });
+      const r = check(s, ['--pr', '900'], { FAKE_GH_PULLS: path.join(root, 'no-such-folder') });
+      expect(r.out).toMatch(/self-merge: open\n {2}note {6}#900 could not be read \(.+\), so nothing here was compared with it: name the head's sha in the merge call\n/);
+      expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
+      expect(r.code).toBe(0);
     });
 
     it('a clinical path merges on its reviews and its plan, and holds on anything short of them', () => {
@@ -1163,7 +1185,7 @@ describe('scripts/steward/merge-check.sh', () => {
       const plan = '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.';
       const r = check(s);
       expect(r.out).toContain("production: landing it is a production write; a self-merge waits for the PM's typed merge");
-      expect(r.out).toContain('never cleared in writing');
+      expect(r.out).toContain("next: a production line or a held self merge is never cleared in writing; only the PM's typed merge");
       expect(lastLine(r.out)).toBe('MERGE CHECK: REVIEW');
       expect(r.code).toBe(2);
 
@@ -1182,7 +1204,10 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(check(s, outside.args, outside.env).out).toContain("  held      rule 11: outside the plan's files: lib/signalCopy.ts");
       // A body GitHub holds at another head is not this PR's body.
       const stale = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 1 of 1`], plan, { sha: 'e'.repeat(40) });
-      expect(check(s, stale.args, stale.env).out).toMatch(/rule 10: the PR body was not read \(--pr\), so no `Review:` line is \(#900's head on GitHub is eeeeeee/);
+      const st = check(s, stale.args, stale.env).out;
+      expect(st).toMatch(/rule 10: the PR body was not read \(--pr\), so no `Review:` line is \(#900's head on GitHub is eeeeeee/);
+      // The push comes first: the run after it says whether the PM's word is still needed.
+      expect(st.trimEnd().endsWith(REDO)).toBe(true);
     });
 
     it('a review that read an earlier commit holds unless only tests changed after it', () => {

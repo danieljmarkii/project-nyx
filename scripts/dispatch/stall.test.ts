@@ -46,8 +46,9 @@ describe('#1084, replayed', () => {
     expect(out).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'ci-wait' }]);
   });
 
-  it(`17:40Z: green but inside the ${STALL_GRACE_MIN}-minute grace, so a subscription wake is not raced`, () => {
-    expect(findStalls(base({ now: '2026-10-06T17:40:00Z' }))).toEqual([]);
+  it(`17:40Z: green but inside the ${STALL_GRACE_MIN}-minute grace, so a subscription wake is not raced, and a look is due when it ends`, () => {
+    expect(findStalls(base({ now: '2026-10-06T17:40:00Z' }))).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'soon', at: '2026-10-06T17:47:37.000Z' }]);
+    expect(findStalls(base({ now: '2026-10-06T17:47:37Z' }))[0].kind).toBe('stalled');
   });
 
   it('17:48Z: green, mergeable, idle, no stop sent → stalled, with the facts-only note', () => {
@@ -79,7 +80,7 @@ describe('a native change whose simulator run ended without a pass', () => {
   const at = (now: string, notes: StallInput['notes'] = []) => findStalls(base({ now, prs: [pr()], notes }));
 
   it('is told so, whatever GitHub says about merging, once the grace is over', () => {
-    expect(at('2026-10-06T18:05:00Z')).toEqual([]);
+    expect(at('2026-10-06T18:05:00Z')).toMatchObject([{ kind: 'soon', at: '2026-10-06T18:10:00.000Z' }]);
     const [s] = at('2026-10-06T18:11:00Z');
     expect(s.note).toBe('/dispatch note · CUL-1621 · #1084 at 443a08b: the simulator run its native change waits for ended without a pass at 2026-10-06T18:00:00Z, the other checks that count passed, and this session is idle.');
     expect(s.note).not.toMatch(/\b(go|approved|yes|merge|apply|ship it)\b/i);
@@ -97,10 +98,82 @@ describe('a native change whose simulator run ended without a pass', () => {
   });
 });
 
-describe('what is not a stall', () => {
-  it('a head with no sha read: nothing to note it once by, so nothing is sent', () => {
-    expect(findStalls(base({ prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), headSha: undefined }] }))).toEqual([]);
+// Its last push is at 17:27:21Z and its last check ended at 17:37:37Z. Only a green one was ever
+// looked at: a session idle on a red one or a conflict was named by nothing, for ever.
+describe('what the pull request of an idle session shows', () => {
+  const green = checksOf(F.RUNS_FINAL);
+  const pr = (over: object, checks: Parameters<typeof F.pr1084>[0] = green) => ({ ...F.pr1084(checks), ...over });
+  const other = (mergedAt: string, state: 'merged' | 'open' = 'merged') => ({ ...F.pr1084(green), number: 1099, headRef: 'claude/another', state, mergedAt });
+  const shown = (now: string, prs: StallInput['prs'], over: Partial<StallInput> = {}) => findStalls(base({ now: `2026-10-06T${now}:00Z`, prs, ...over }));
+  const note = (said: string) => `/dispatch note · CUL-1621 · #1084 at 443a08b: ${said}, and this session is idle.`;
+
+  it('a conflict with main is noted, whatever its checks say, or nobody read of them', () => {
+    for (const checks of [green, { state: 'pending' as const }, { state: 'failure' as const, doneAt: '2026-10-06T18:50:00Z' }, { state: 'unsure' as const, doneAt: '2026-10-06T18:50:00Z' }, undefined]) {
+      expect(shown('18:53', [{ ...pr({ mergeable: false }), checks }])).toMatchObject([{ kind: 'stalled', note: note('GitHub reports it in conflict with main') }]);
+    }
   });
+
+  it("its grace runs from this one's last push or the last merge on main, whichever was later", () => {
+    const at = (now: string, ...more: StallInput['prs']) => shown(now, [pr({ mergeable: false }), ...more])[0];
+    expect(at('17:36')).toMatchObject({ kind: 'soon', at: '2026-10-06T17:37:21.000Z', why: 'it conflicts with main' });
+    expect(at('17:38').kind).toBe('stalled');
+    expect(at('18:20', other('2026-10-06T18:15:00Z'), other('2026-10-06T16:00:00Z'))).toMatchObject({ kind: 'soon', at: '2026-10-06T18:25:00.000Z' });
+    expect(at('18:26', other('2026-10-06T18:15:00Z')).kind).toBe('stalled');
+    // One that has not merged moved nothing on main.
+    expect(at('18:20', other('2026-10-06T18:15:00Z', 'open')).kind).toBe('stalled');
+  });
+
+  it('a failed check is noted, whatever GitHub says about merging, and dated by when it failed', () => {
+    const red = { state: 'failure' as const, doneAt: '2026-10-06T18:00:00Z' };
+    for (const mergeable of [true, null, undefined]) expect(shown('18:20', [pr({ mergeable }, red)])).toMatchObject([{ kind: 'stalled', note: note('a check that counts failed at 2026-10-06T18:00:00Z') }]);
+    expect(shown('18:05', [pr({}, red)])).toMatchObject([{ kind: 'soon', at: '2026-10-06T18:10:00.000Z', why: 'its checks failed' }]);
+    // With no time beside it, by its last push.
+    expect(shown('17:36', [pr({}, { state: 'failure' })])).toMatchObject([{ kind: 'soon', at: '2026-10-06T17:37:21.000Z' }]);
+    expect(shown('17:38', [pr({}, { state: 'failure' })])[0].kind).toBe('stalled');
+  });
+
+  it('each is noted once for a head, as a green one is', () => {
+    const notes = [{ session: F.SESSION, sha: F.HEAD, at: '2026-10-06T18:11:00Z' }];
+    for (const p of [pr({ mergeable: false }), pr({}, { state: 'failure', doneAt: '2026-10-06T18:30:00Z' }), pr({ mergeable: false }, { state: 'unsure', doneAt: '2026-10-06T18:30:00Z' })]) {
+      expect(shown('18:53', [p], { notes })).toMatchObject([{ kind: 'stalled', notedAt: '2026-10-06T18:11:00Z' }]);
+      expect(shown('18:53', [p], { notes })[0].note).toBeUndefined();
+      // A merge on main since is no news of a conflict it was told of.
+      expect(shown('18:53', [p, other('2026-10-06T18:15:00Z')], { notes })[0].note).toBeUndefined();
+    }
+  });
+
+  // GitHub can leave a check queued for ever, or never start one. A look every 20 minutes found it
+  // still running, all day.
+  it('checks that have not finished two hours after the last push are waited for no longer', () => {
+    const waiting = pr({}, { state: 'pending' });
+    expect(shown('19:27', [waiting])).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'ci-wait' }]);
+    expect(shown('19:28', [waiting])).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'stuck', why: 'its checks have not finished, 2 hours after its last commit' }]);
+    // With no push read, from when it was opened.
+    expect(shown('19:27', [{ ...waiting, lastCommitAt: undefined }])[0].kind).toBe('stuck');
+  });
+
+  // GitHub forgets whether a pull request merges each time main moves.
+  it('a green one GitHub has not worked out yet is read again in ten minutes, and for two hours', () => {
+    const unknown = pr({ mergeable: null });
+    expect(shown('18:53', [unknown])).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'soon', at: '2026-10-06T19:03:00.000Z', why: 'GitHub has not said yet whether it can merge' }]);
+    expect(shown('19:37', [unknown])[0].kind).toBe('soon');
+    expect(shown('19:38', [unknown])).toMatchObject([{ kind: 'stuck', why: 'GitHub never said whether it can merge' }]);
+  });
+
+  it('what nobody read is said, and nothing is sent', () => {
+    const says = (p: object, checks: Parameters<typeof F.pr1084>[0] = green) => shown('18:53', [{ ...pr(p), checks }]);
+    expect(says({ mergeable: undefined })).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'unread', why: 'whether it can merge was not read (`mergeable`)' }]);
+    // With no head there is no once for it, so a note would go out every run.
+    expect(says({ headSha: undefined })).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'unread', why: 'its head commit was not read (`headShas`)' }]);
+    expect(says({ headSha: undefined }, { state: 'pending' })[0].kind).toBe('ci-wait');
+  });
+
+  it('checks nobody read are said to be so', () => {
+    expect(shown('18:53', [{ ...pr({}), checks: undefined }])).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'unread', why: 'its checks were not read (`checkRuns`)' }]);
+  });
+});
+
+describe('what is not a stall', () => {
 
   it('a PM-waiting stop whose reason only mentions CI still holds', () => {
     const wakes = [{ session: F.SESSION, kind: 'stopped' as const, reason: 'waiting on CI config ruling', at: '2026-10-06T17:28:37Z' }];
@@ -120,11 +193,6 @@ describe('what is not a stall', () => {
     expect(findStalls(base({ parked: [1084] }))).toEqual([]);
   });
 
-  it('not mergeable, or red', () => {
-    expect(findStalls(base({ prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), mergeable: false }] }))).toEqual([]);
-    expect(findStalls(base({ prs: [F.pr1084({ state: 'failure' })] }))).toEqual([]);
-  });
-
   it('another project\'s launch', () => {
     expect(findStalls(base({ alias: 'Engines v3' }))).toEqual([]);
   });
@@ -132,6 +200,8 @@ describe('what is not a stall', () => {
   it('a terminal wake ends it: the PR was left for the PM', () => {
     const wakes = [{ session: F.SESSION, kind: 'done' as const, reason: 'PR left for the PM', at: '2026-10-06T17:45:00Z' }];
     expect(findStalls(base({ wakes }))).toEqual([]);
+    // A merge it told of was of another one: this one is open, and idle.
+    expect(findStalls(base({ wakes: [{ ...wakes[0], kind: 'merged', reason: undefined }] }))[0].kind).toBe('stalled');
   });
 
   it('a stop waiting on the PM holds it, until the branch moves after the stop', () => {
@@ -154,10 +224,33 @@ describe('whose move an open pull request is', () => {
   const going = { row: 'CUL-1621', pr: 1084, going: true };
   const yours = (reason?: string) => ({ row: 'CUL-1621', pr: 1084, going: false, reason });
   const EARLY = '2026-10-06T17:00:00Z';
+  const NOTED = [{ session: F.SESSION, sha: F.HEAD, at: '2026-10-06T18:00:00Z' }];
 
   it.each<[string, Partial<StallInput>, object]>([
     ['at work', { sessions: { [F.SESSION]: 'working' } }, going],
-    ['idle while its checks run', {}, going],
+    ['at work, on checks that never finish', { sessions: { [F.SESSION]: 'working' }, now: '2026-10-06T19:30:00Z', prs: [F.pr1084({ state: 'pending' })] }, going],
+    ['idle, and its note goes out now', {}, going],
+    ['idle while its checks run', { prs: [F.pr1084({ state: 'pending' })] }, going],
+    ['idle on checks that are just over', { now: '2026-10-06T17:40:00Z' }, going],
+    ['idle on checks nobody read', { prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), checks: undefined }] }, going],
+    // The note went out and nothing came of it, or nothing here can send one.
+    ['idle on green, and noted', { notes: NOTED }, yours()],
+    ['noted for an older head', { notes: [{ ...NOTED[0], sha: 'abc1234' }] }, going],
+    ['a draft, and noted', { notes: NOTED, prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), draft: true }] }, yours('it is still a draft, and its session is idle')],
+    ['idle on a failed check, and noted', { notes: NOTED, prs: [{ ...F.pr1084({ state: 'failure', doneAt: '2026-10-06T18:00:00Z' }), draft: true }] }, yours('its checks failed, and its session is idle')],
+    ['idle on a conflict, and noted', { notes: NOTED, prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), mergeable: false }] }, yours('it conflicts with main, and its session is idle')],
+    ['idle on a simulator run that ended without a pass, and noted', { notes: NOTED, prs: [F.pr1084({ state: 'unsure', doneAt: '2026-10-06T17:50:00Z' })] }, yours('the simulator run its native change waits for ended without a pass, and its session is idle')],
+    ['idle on checks that never finish', { now: '2026-10-06T19:30:00Z', prs: [F.pr1084({ state: 'pending' })] }, yours('its checks have not finished, 2 hours after its last commit, and its session is idle')],
+    // A parked one gets no note, so its session is waited for as long as a note would take.
+    ['parked, and green a while', { parked: [1084] }, yours()],
+    ['parked, on checks just over', { parked: [1084], now: '2026-10-06T17:40:00Z' }, going],
+    ['parked, while its checks run', { parked: [1084], prs: [F.pr1084({ state: 'pending' })] }, going],
+    ['parked, on a failed check', { parked: [1084], prs: [F.pr1084({ state: 'failure', doneAt: '2026-10-06T18:00:00Z' })] }, yours('its checks failed, and its session is idle')],
+    // It asks in its own chat, and no wake said so.
+    ['blocked', { sessions: { [F.SESSION]: 'blocked' } }, yours('its session waits for an answer')],
+    ['blocked again, past an answered stop', { sessions: { [F.SESSION]: 'blocked' }, wakes: [said('stopped', 'plan go', EARLY)] }, yours('its session waits for an answer')],
+    ['blocked, in its own words', { sessions: { [F.SESSION]: 'blocked' }, wakes: [said('stopped', 'plan go')] }, yours('plan go')],
+    ['ended with its checks failed', { sessions: { [F.SESSION]: 'completed' }, notes: NOTED, prs: [F.pr1084({ state: 'failure', doneAt: '2026-10-06T18:00:00Z' })] }, yours('its checks failed, and its session is idle')],
     ['stopped for the PM, in its words', { wakes: [said('stopped', 'plan go')] }, yours('plan go')],
     ['stopped with no word why', { wakes: [said('stopped')] }, yours()],
     ['stopped, and pushed to since', { wakes: [said('stopped', 'plan go', EARLY)] }, going],
@@ -186,10 +279,12 @@ describe('whose move an open pull request is', () => {
     ['one no launch names', { launches: [] }],
     ['one whose launch names no session', { launches: [{ ...F.LAUNCH, session: undefined }] }],
     ["another project's", { alias: 'Engines v3' }],
+    // It is listed as what it is, and nobody can say whose move it is.
+    ['a parked one whose checks nobody read', { parked: [1084], prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), checks: undefined }] }],
   ])('%s is left out, and hides no other', (_what, over) => {
     expect(movesOf(base(over))).toEqual([]);
     const other = { ...F.LAUNCH, project: over.alias ?? F.ALIAS, row: '07', session: 'session_01Other', branch: 'claude/other-pr07' };
     const prs = [...(over.prs ?? base({}).prs), { ...F.pr1084(undefined), number: 1900, headRef: other.branch }];
-    expect(movesOf(base({ ...over, launches: [...(over.launches ?? [F.LAUNCH]), other], prs, sessions: { session_01Other: 'working' } }))).toEqual([{ row: 'PR-07', pr: 1900, going: true }]);
+    expect(movesOf(base({ ...over, launches: [...(over.launches ?? [F.LAUNCH]), other], prs, sessions: { [F.SESSION]: 'review_ready', session_01Other: 'working' } }))).toEqual([{ row: 'PR-07', pr: 1900, going: true }]);
   });
 });

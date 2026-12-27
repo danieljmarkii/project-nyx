@@ -72,8 +72,23 @@ describe('rows', () => {
     expect(read('', table('| 01 ✓ | CUL-1 | x | — | A |'))['01'].unreadable).toBe('PR cell has ✓ with no evidence: "01 ✓"');
   });
 
-  it("a line in bold with no number and no issue is a wave's title, for the rows under it", () => {
-    expect(parsePage(table('| **Wave 2: the reader** | | | | |', '| 01 | CUL-1 | x | — | A |')).rows).toMatchObject([{ id: '01', wave: 'Wave 2: the reader' }]);
+  it.each([
+    ['in bold with no number and no issue', '| **Wave 2: the reader** | | | | |', 'Wave 2: the reader'],
+    ['in bold, with words beside it', '| **Wave 2: the reader** | two rows | | | |', 'Wave 2: the reader'],
+    ['bold in part, with nothing beside it', '| **Not now** (PM, 2026-12-20) | | | | |', 'Not now (PM, 2026-12-20)'],
+    ['in no bold at all, with dashes beside it', '| Later | — | – | - | |', 'Later'],
+  ])("a line %s is a wave's title, for the rows under it", (_what, line, wave) => {
+    expect(parsePage(table(line, '| 01 | CUL-1 | x | — | A |')).rows).toMatchObject([{ id: '01', wave }]);
+  });
+
+  it('a row with nothing beside its number is a row, and a wave ends with its table', () => {
+    expect(parsePage(table('| 04 | | | | |')).rows).toMatchObject([{ id: '04', wave: '' }]);
+    const two = table('| **Later** | | | | |', '| 01 | CUL-1 | x | — | A |') + table('| 02 | CUL-2 | y | — | A |');
+    expect(parsePage(two).rows.map((r) => r.wave)).toEqual(['Later', '']);
+  });
+
+  it('a blank line of the table ends no wave', () => {
+    expect(parsePage(table('| **Later** | | | | |', '| | | | | |', '| 01 | CUL-1 | x | — | A |')).rows.at(-1)).toMatchObject({ id: '01', wave: 'Later' });
   });
 
   it('a number the page gives twice is said on both rows, a joined row included', () => {
@@ -94,15 +109,21 @@ describe('rows', () => {
   });
 
   // A page sets rows aside under a heading, or under a line in bold, and ready.ts holds them.
-  it.each([
-    ['its heading', '## Run order\n\nEvery row waits for its own line.\n\n', 'Run order'],
-    ['the last of two', '## Later\n\n### Run order\n\n', 'Run order'],
-    ['one that names an issue', '## Later, with <issue id="0a1b">CUL-9001</issue>\n\n', 'Later, with CUL-9001'],
-    ['a line in bold straight above it', '## Run order\n\n**Later**\n', 'Later'],
-    ['one past blank lines, with a colon', '## Run order\n\n**Later**:\n\n\n', 'Later'],
-    ['its heading, where the bold line is further up', '## Run order\n\n**Later**\n\nThe rest of it.\n\n', 'Run order'],
-    ['its heading, where a line is bold in part', '## Run order\n\n**Later:** nothing yet.\n\n', 'Run order'],
-    ['nothing', '', ''],
+  it.each<[string, string, string[]]>([
+    ['its heading', '## Run order\n\nEvery row waits for its own line.\n\n', ['Run order']],
+    ['each heading it is inside', '## Later\n\n### Run order\n\n', ['Later', 'Run order']],
+    ['and none it has left', '# The plan\n\n## Later\n\n### The log\n\n## Run order\n\n', ['The plan', 'Run order']],
+    ['one that names an issue', '## Later, with <issue id="0a1b">CUL-9001</issue>\n\n', ['Later, with CUL-9001']],
+    ['a line in bold straight above it', '## Run order\n\n**Later**\n', ['Run order', 'Later']],
+    ['one past blank lines, with a colon', '## Run order\n\n**Later**:\n\n\n', ['Run order', 'Later']],
+    ['one with a colon, and a paragraph between', '## Run order\n\n**Later**:\n\nThe rest of it.\n\n', ['Run order', 'Later']],
+    ['one with a paragraph between', '## Run order\n\n**Later**\n\nThe rest of it.\n\nAnd more.\n\n', ['Run order', 'Later']],
+    ['the last of two such lines', '## Run order\n\n**Later**\n\n**Now**\n\n', ['Run order', 'Now']],
+    ['none from above its heading', '**Later**\n\n## Run order\n\n', ['Run order']],
+    ['the bold words that open the line above it', '## Run order\n\n**Later:** nothing yet.\n\n', ['Run order', 'Later:']],
+    ['and no such line further up', '## Run order\n\n**Later:** nothing yet.\n\nThe rest of it.\n\n', ['Run order']],
+    ['one of each', '## Run order\n\n**Later**\n\n**Not now (PM, 2027-01-05):** they asked to park it.\n\n', ['Run order', 'Later', 'Not now (PM, 2027-01-05):']],
+    ['nothing', '', []],
   ])('a table stands under %s', (_what, above, under) => {
     expect(parsePage(`${above}${table('| 01 | CUL-1 | x | — | A |')}`).rows.map((r) => r.under)).toEqual([under]);
   });
@@ -110,9 +131,9 @@ describe('rows', () => {
   it('a second table stands under its own heading, and with none under the last one of the page', () => {
     const under = (...parts: string[]) => parsePage(parts.join('')).rows.map((r) => r.under);
     const [one, two] = ['01', '02'].map((id) => table(`| ${id} | CUL-1 | x | — | A |`));
-    expect(under('## Run order\n\n', one, '### Later\n\n', two)).toEqual(['Run order', 'Later']);
-    expect(under('## Run order\n\n', one, '**Later**\n\n', two)).toEqual(['Run order', 'Later']);
-    expect(under('## Run order\n\n**Later**\n\n', one, two)).toEqual(['Later', 'Run order']);
+    expect(under('## Run order\n\n', one, '## Later\n\n', two)).toEqual([['Run order'], ['Later']]);
+    expect(under('## Run order\n\n', one, '**Later**\n\n', two)).toEqual([['Run order'], ['Run order', 'Later']]);
+    expect(under('## Run order\n\n**Later**\n\n', one, two)).toEqual([['Run order', 'Later'], ['Run order']]);
   });
 
   it.each([
@@ -249,6 +270,11 @@ describe('the forecast', () => {
     ['Forecast: a handful; the first forecast: 5 rows.\n\nForecast: 8 rows', 8],
     ['Forecast: 8 rows. New forecast: 11 rows. New forecast 14 rows', 14],
     ['Forecast: 8 rows. At 11 a new forecast is asked for.', 8],
+    ['Forecast (PM, 2026-12-20): 14 rows', 14],
+    ['Forecast: 8 rows\n\nNew forecast (22 rows)', 22],
+    ['Forecast: 8 rows\n\nNew forecast (22 rows), 9 rows of them landed', 22],
+    ['Forecast: 8 rows\n\n**New forecast (PM, 2027-01-02):** 22 rows', 22],
+    ['Forecast: 8 rows. New forecast (PM, 2027-01-02): 22 rows. New forecast (PM, 2027-01-09): 25 rows', 25],
     ['Forecast: a handful.\n\nForecast: 8 rows', 8],
   ])('"%s" counts %d', (line, forecast) => {
     expect(says(line)).toEqual({ forecast, forecastUnread: undefined });
@@ -259,12 +285,16 @@ describe('the forecast', () => {
   });
 
   // Read as the old number, the PM's yes to more would have stopped the go at it.
-  it.each(['New forecast: a handful', 'New forecast: 11'])('"%s", after a number, is asked for and never passed over', (line) => {
+  it.each(['New forecast: a handful', 'New forecast: 11', 'New forecast (PM, 2027-01-02): a handful'])('"%s", after a number, is asked for and never passed over', (line) => {
     for (const between of [' ', '\n\n']) expect(says(`Forecast: 8 rows.${between}${line}`)).toEqual({ forecast: undefined, forecastUnread: line });
   });
 
   it('a long one is cut where it is said', () => {
     expect(says(`Forecast: ${'as many as it takes, '.repeat(6)}`).forecastUnread).toHaveLength(80);
+  });
+
+  it('a line that opens as a new forecast is one, however it goes on', () => {
+    for (const line of ['New forecast is twenty rows or so', '**New forecast** agreed with the PM']) expect([line, says(`Forecast: 8 rows\n\n${line}`)]).toEqual([line, { forecast: undefined, forecastUnread: line }]);
   });
 
   it.each(['## Forecast', '**Forecast:**', 'The first forecast: 5 rows', 'Forecasting is for the brief.', 'No line of the page counts them.', 'We may ask for a new forecast: 5 rows'])('"%s" is no forecast, and nothing is said of it', (line) => {
@@ -391,6 +421,11 @@ describe('a build note on more than one line', () => {
     expect(note('**PR-01** (a (b): c): x.')).toBe('x.');
     // A leading `**PR-NN** (…)` with no `):` on its line is prose, as before.
     expect(note('**PR-01** (the column) waits on the ruling.')).toBe('');
+  });
+
+  it('drops a clean label, unless it may say what the row waits for', () => {
+    expect(note('**PR-01** (CUL-1, was PR-04): x.')).toBe('x.');
+    for (const label of ['(CUL-1, on hold until the round is ruled)', '(CUL-1, parked)', '(waits for the look)', '(not now)']) expect(note(`**PR-01** ${label}: x.`)).toBe(`x. ${label}`);
   });
 
   // Adversarial pass 2: a note outside a list, a label closed early, a marker in a label.

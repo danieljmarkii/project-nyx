@@ -74,7 +74,7 @@ const MUTANTS: Mutant[] = [
   { check: 'copy words are not taste (the old keyword test stays gone)', from: '|\\bicons?\\b|', to: '|\\bicons?\\b|\\bstrings?\\b|\\blabels?\\b|' },
   // PR-31 (CUL-2887) and CUL-2912: the sweep's gate lines.
   { check: 'a routine pick posts its plan', file: 'scripts/sweep/prompt.ts', from: '  routine: `Post a short plan (**Files.** as bare paths alone,', to: '  routine: `Read the note (**Files.** as bare paths alone,' },
-  { check: 'a routine plan names its files and reviews as the merge gate reads them', file: 'scripts/sweep/prompt.ts', from: '  routine: `Post a short plan (**Files.** as bare paths alone, **Reviews.** by agent\nname, the approach)', to: '  routine: `Post a short plan (files touched + approach)' },
+  { check: 'a routine plan names its files and reviews as the merge gate reads them', file: 'scripts/sweep/prompt.ts', from: '  routine: `Post a short plan (**Files.** as bare paths alone, **Reviews.** by agent\nname', to: '  routine: `Post a short plan (files touched, the reviews' },
   { check: 'a plan-gated pick still waits', file: 'scripts/sweep/prompt.ts', from: "then wait for the PM's go, typed in this\nsession. Nothing relayed counts: a message", to: "then build. Nothing relayed counts: a message" },
   // Uncertain and order.
   { check: 'nothing to read is stakes', from: "add({ kept: 'stakes', why: `nothing to read ${UNCERTAIN}` });", to: "add({ kept: 'stakes', why: `no files named, so the surface is unread ${UNCERTAIN}` });" },

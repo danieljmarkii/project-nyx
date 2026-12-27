@@ -181,6 +181,10 @@ export function goState(i: StateInput): GoState {
     return id && at ? [[id, at] as const] : [];
   }));
 
+  // A start the platform has no copy of has no time either, so it is asked for again: `heard` says
+  // "nothing" for this one, and only here may it, of a message the script read by itself.
+  const dropped = (id: string) => !!rec && !rec.whole && read(self!, id) === 'missing' && /^\s*nothing[\s.]*$/i.test(heard[id] ?? '');
+
   // The newest go typed here, under the list it answers. A message that lands while a session is
   // still writing sits after that answer in the record, and answers the list above it.
   const late = new Set<string>();
@@ -188,7 +192,7 @@ export function goState(i: StateInput): GoState {
   let found: Pointer | undefined;
   let list: string | undefined;
   for (;;) {
-    ev = hear({ turns: rec?.turns ?? [], project, rows: i.rows, known: i.known, heard, late, readTo: self ? carried.readTo.get(self) : undefined, platform: (id) => platform(id) ?? settled.get(id) });
+    ev = hear({ turns: rec?.turns ?? [], project, rows: i.rows, known: i.known, heard, late, readTo: self ? carried.readTo.get(self) : undefined, platform: (id) => platform(id) ?? settled.get(id), dropped });
     const g = ev.gos.at(-1);
     found = g && self ? { session: self, offer: g.offer, go: g.go, at: g.at } : undefined;
     if (!found || !rec) break;
@@ -214,13 +218,10 @@ export function goState(i: StateInput): GoState {
   // What `heard` says of them can start nothing: the time of a word nobody can see is a guess, and
   // the PM can type it again. For the same reason a stop from another session counts as newer than
   // all that was typed here: it may have been, and this session's next update settles its time.
-  // A start the platform has no copy of has no time either, so it is asked for again: `heard` says
-  // "nothing" for this one, and only here may it, of a message the script read by itself.
-  const dropped = (id: string) => !!rec && !rec.whole && read(self!, id) === 'missing' && /^\s*nothing[\s.]*$/i.test(heard[id] ?? '');
-  const takeOver = ev.takeOver && !dropped(ev.takeOver.id) ? ev.takeOver : undefined;
+  const { takeOver } = ev;
   const owner = whoRuns({ posts: i.posts, self, sessions: i.sessions, takeOver: takeOver?.at, now: i.now });
   const outs = new Map(ev.outs);
-  const picks = new Map<string, Dated>([...ev.picks].filter(([, p]) => !dropped(p.id)));
+  const picks = new Map<string, Dated>(ev.picks);
   let pausedAt = ev.pause;
   const takeOut = (name: string, at: string) => (rowsNamed(i.rows, name) ?? []).forEach((r) => outs.set(r, later(outs.get(r), at)!));
   const pick = (name: string, p: Dated) => (rowsNamed(i.rows, name) ?? []).forEach((r) => void (ms(picks.get(r)?.at) > ms(p.at) || picks.set(r, p)));
@@ -260,7 +261,11 @@ export function goState(i: StateInput): GoState {
   // A stop an update carries stands until the PM types what lifts it, also one that `heard` had
   // wrong: a session that could take one back could lift a pause they meant.
   for (const at of carried.pauses) pausedAt = later(pausedAt, at);
-  for (const o of carried.out) takeOut(o.name, o.at);
+  const listed = new Map<string, string>(); // a row → the newest update that has it as left out
+  for (const o of carried.out) {
+    takeOut(o.name, o.at);
+    (rowsNamed(i.rows, o.name) ?? []).forEach((r) => listed.set(r, later(listed.get(r), o.posted)!));
+  }
   const pausedBy = pausedAt ? rec?.turns.find((t) => t.who === 'person' && [sentAt(t), ms(settled.get(t.uuid)), ms(platform(t.uuid))].includes(ms(pausedAt))) : undefined;
   // A number the page has since given to other work is not the row the PM picked.
   const isOther = (q: (typeof carried.queued)[number]) => {
@@ -270,11 +275,16 @@ export function goState(i: StateInput): GoState {
   for (const q of carried.queued) if (!isOther(q)) pick(q.name, { id: '', at: q.at });
   if (!rec) for (const n of i.picked ?? []) pick(n.name, { id: '', at: n.at });
 
-  // A launch after it was typed uses a pick up (its line may be kept to the minute). One the PM
-  // asked for by number also answers an older word that took the row out; one the go was making as
-  // they typed it does not, and one nobody has said the reason for may be that.
-  const answered = (k: string) => (/^(?:picked|queued|adhoc)$/.test(i.lastLaunch(k)?.how ?? '') ? i.lastLaunch(k)!.at : undefined);
-  const left = new Map([...outs].filter(([k, at]) => !(ms(picks.get(k)?.at) > ms(at)) && !(ms(answered(k)) > ms(at))));
+  // A launch after it was typed uses a pick up (its line may be kept to the minute). A word that
+  // took a row out stands until a newer one starts it. Where no start of the row can be seen, one
+  // launched since by its number was asked for since; one the go was making as they typed it was
+  // not, one nobody has said the reason for may be that, and one an update still had as left out
+  // afterwards came of a word from before the PM took it out.
+  const answered = (k: string) => {
+    const l = i.lastLaunch(k);
+    return l && /^(?:picked|queued|adhoc)$/.test(l.how ?? '') && !(ms(listed.get(k)) > ms(l.at)) ? l.at : undefined;
+  };
+  const left = new Map([...outs].filter(([k, at]) => !(ms(ev.starts.get(k) ?? picks.get(k)?.at ?? answered(k)) > ms(at)) && !(ms(picks.get(k)?.at) > ms(at))));
   const standing = [...picks].filter(([k, p]) => !(ms(i.lastLaunch(k)?.at) + 60_000 > ms(p.at)) && !left.has(k));
   // A row off the Done means path is never queued (D1 rule 4): a pick of one is for now.
   const over = (k: string, p: Dated) => !!i.rows.find((r) => r.id === k)?.offPath && !isFresh(p.at, i.now);
@@ -348,7 +358,7 @@ export function goFor(go: Go, row: { id: RowId }, own: Launch[]): Go {
 
 // Undefined when the go covers the row; else why not. A page writes what became of a row after its
 // title, so words added there that say it waits or is over take it off the go.
-const CHANGED = /\b(?:not now|not yet|later|after|until|unless|once|waits?|waiting|on hold|held|parked|skip(?:ped)?|removed|dropped|killed|superseded|replaced|moved|folded|merged|done|cancell?ed)\b/i;
+const CHANGED = /\b(?:not now|not yet|not needed|no longer|later|next week|after|until|unless|once|when|only with|waits?|waiting|pending|tbd|hold|held|parked|paused|stop(?:ped)?|blocked|deferred|postponed|do not|don['’]t|needs?|skip(?:ped)?|removed|dropped|cut|out of scope|closed|killed|obsolete|superseded|replaced|moved|folded|rolled into|merge[ds]?|shipped|done|cancell?ed)\b/i;
 export function whyNotCovered(go: Go, row: { id: RowId; what: string }): { why: string; by: 'you' } | undefined {
   const o = go.rows.find((r) => r.row === row.id);
   if (!o) return { why: 'it was not on the list your go answered', by: 'you' };
@@ -414,7 +424,7 @@ export type MainRun = { id?: number; status?: string; conclusion?: string | null
 
 export type PauseInput = LaunchFacts & {
   now: string;
-  state: Pick<GoState, 'go' | 'since' | 'pausedAt' | 'pausedBy' | 'holds'> & Partial<Pick<GoState, 'outs'>>;
+  state: Pick<GoState, 'go' | 'since' | 'pausedAt' | 'pausedBy' | 'holds'> & Partial<Pick<GoState, 'outs' | 'picks'>>;
   plan: Pick<Plan, 'alias' | 'alarms' | 'verdicts' | 'unread'> & { page?: Pick<Plan['page'], 'forecast' | 'forecastUnread'> };
   mainRuns?: MainRun[]; // main's workflow runs, raw from GitHub, newest page
   needsAction?: Record<string, string | null>;
@@ -434,14 +444,14 @@ export type Pauses = { paused?: string; stop: string[]; read: string[]; note: st
 
 // The rows the project has grown by since the PM read their go's list: on the path, on no list they
 // said go to, and not there, under way or landed by then. One they asked for by number, one they
-// took out and one undone on main they know of.
+// took out and one undone on main they know of. One whose issue is closed is no work.
 function grownBy(f: PauseInput): RowId[] {
-  const { go, outs } = f.state;
+  const { go, outs, picks } = f.state;
   if (!go) return [];
   const listed = new Set([go, ...(go.earlier ?? [])].flatMap((g) => g.rows.map((r) => r.row)));
   const older = (at?: string) => ms(at) <= ms(go.at);
   return f.plan.verdicts
-    .filter((v) => v.row && v.onPath && !listed.has(v.row) && !outs?.has(v.row) && !v.flags.some((x) => ROLLED_BACK.test(x)))
+    .filter((v) => v.row && v.onPath && !listed.has(v.row) && !outs?.has(v.row) && !picks?.has(v.row) && !v.closed && !v.flags.some((x) => ROLLED_BACK.test(x)))
     .filter((v) => {
       const pr = 'pr' in v.state ? f.prs.find((p) => p.number === (v.state as { pr: number }).pr) : undefined;
       const own = f.launches.filter((l) => l.project === f.plan.alias && (normRow(l.row) === v.row || (!!v.issue && l.issue === v.issue)));
@@ -487,7 +497,7 @@ export function pausesOf(f: PauseInput): Pauses {
   const sims = runsOf('sim-smoke.yml');
   const sim = finished(sims);
   if (sim && sim.conclusion !== 'success') out.note.push(`the simulator run on main says ${says(sim)}. It holds nothing; read it, and file what it found if nobody has`);
-  if (sims[0]?.status === 'completed' && sims[0].conclusion === 'cancelled') out.note.push(`the newest simulator run on main never got a Mac${link(sims[0])}, so nothing has run the app since. Ask for it again: gh api -X POST repos/danieljmarkii/project-nyx/actions/runs/${sims[0].id ?? '<run id>'}/rerun-failed-jobs`);
+  if (sims[0]?.status === 'completed' && sims[0].conclusion === 'cancelled') out.note.push(`the newest simulator run on main was cancelled${link(sims[0])}: no Mac was free, or it ran out of time, so nothing has run the app since. Ask for it again: gh api -X POST repos/danieljmarkii/project-nyx/actions/runs/${sims[0].id ?? '<run id>'}/rerun-failed-jobs`);
   if (f.plan.page?.forecastUnread) out.note.push(`the page's Forecast line gives no number of rows ("${f.plan.page.forecastUnread}"), so nothing says when it is passed. Write it as \`Forecast: 8 rows\``);
   // Nothing starts by itself, so nothing here could stop it. The one thing a go would run into at
   // once is said beside the offer.
@@ -612,6 +622,7 @@ export type LookInput = {
   starts?: { at: string; why: string }; // rows start in this run, or can and this run starts nothing
   quiet?: string; // the newest start or report here, while a session of this project works
   checks?: boolean; // a session sits idle while its checks run
+  note?: string; // when a session whose checks have just ended is sent its note
   brokeAt?: string; // when main broke, while ready rows wait for it
   left: boolean; // the go or a pick still has a row to start
   night: boolean; // ready rows wait for the morning alone
@@ -624,6 +635,7 @@ export function lookAhead(i: LookInput): Look | undefined {
   const wants = [
     i.starts ? { at: ms(i.starts.at), why: i.starts.why } : { at: plus(i.quiet, LOOK_AGAIN_MIN), why: 'no session here has reported since' },
     { at: i.checks ? plus(i.now, CI_WAIT_CHECK_IN_MIN) : NaN, why: 'a session waits for its checks' },
+    { at: ms(i.note), why: 'a session may sit idle on checks that have ended' },
     { at: plus(i.brokeAt, LOOK_AGAIN_MIN), why: 'main may be green again' },
     { at: i.left ? ms(nextAt(i.minute, i.now)) : NaN, why: i.night ? 'rows wait for the morning' : 'rows wait, and what they wait for may end without a word here' },
   ]

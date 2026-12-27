@@ -114,7 +114,8 @@ export function checkFacts(given: Facts, clock: string): { facts: Checked; unrea
       unread.push(`pull request #${p.number ?? '?'}: its number, title, head branch and state (${quoted(p.state)}; open, merged or closed)`);
       return [];
     }
-    const files = Array.isArray(p.files) ? (p.files as unknown[]).map((f) => (isObject(f) ? f.filename : f)) : undefined;
+    // A moved file is read under both its names: it may have left a folder that holds native code.
+    const files = Array.isArray(p.files) ? (p.files as unknown[]).flatMap((f) => (isObject(f) ? [f.filename, ...(f.previous_filename ? [f.previous_filename] : [])] : [f])) : undefined;
     const when = (k: 'updatedAt' | 'mergedAt' | 'closedAt' | 'lastCommitAt') => (p[k] ? { [k]: time(p[k], `#${p.number}'s ${k}`) } : {});
     return [{ ...p, state, draft: yes(p.draft), createdAt: time(p.createdAt, `when #${p.number} was opened`), updatedAt: undefined, mergedAt: undefined, closedAt: undefined, lastCommitAt: undefined, ...when('updatedAt'), ...when('mergedAt'), ...when('closedAt'), ...when('lastCommitAt'), files: strings(files) ? files : undefined }];
   });
@@ -256,7 +257,7 @@ export function everyLaunch(i: {
   for (const c of i.claims.filter((x) => !x.released && onBranch(x.branch, slugs))) {
     if (c.session) add({ row: /-pr(\d{2}[a-z]?)-/.exec(c.branch)?.[1] ?? c.issue, issue: c.issue, session: c.session, branch: c.branch, at: c.at });
     else if (ms(i.now) - ms(c.at) > CLAIM_ALONE_MIN * 60_000 && !out.some((l) => l.branch === c.branch) && !i.prs.some((p) => p.headRef === c.branch))
-      unread.push(`which session ${c.issue} was claimed for on ${c.branch}, at ${c.at}: its id is in the reply under the claim (into the claim's \`session\`). With none there, nothing was started: release the claim`);
+      unread.push(`which session ${c.issue} was claimed for on ${c.branch}, at ${c.at}: its id is in the reply under the claim (into the claim's \`session\`). With none there, look for the session by its title in list_sessions, and only where there is none release the claim`);
   }
   for (const c of here) if (!out.some((x) => x.session === c.session)) unread.push(`which row ${c.session} was started for, here at ${c.at} (add it to \`launches\`)`);
   for (const l of out) if (!nameKey(l.project)) unread.push(`which project ${l.session ?? l.branch ?? `PR-${l.row}`} was started for (its \`project\` in \`launches\`)`);

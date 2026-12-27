@@ -169,9 +169,9 @@ describe('what the PM is asked for about the go', () => {
     expect(b['Needs you'].split('; ')).toEqual([
       START,
       'PR-01 (an answer in its session, since 10/5)',
+      'PR-02 (two sessions build it, close one: session_02b, session_02a)',
       'PR-03 (#700, merge gate: after the cut tag)',
       'PR-04 (#650, parked, merge gate: 1.2.0 is live)',
-      'PR-02 (two sessions build it, close one: session_02b, session_02a)',
     ]);
     expect(b.Running).toBe('PR-02 (CUL-2, since 10/5)');
     expect(b.Next).toBe('PR-09 (proposed); PR-05 after PR-01');
@@ -200,14 +200,17 @@ describe('whose move an open pull request is', () => {
     expect(b.Running).toBe('nothing');
   });
 
-  // Nobody can say it is going: no wake was read, or no launch line names its branch.
-  it('one nobody can place is the PM\'s, with the word that applies its database change', () => {
-    for (const moves of [undefined, []]) expect(board(moves)).toMatchObject({ 'Needs you': `PR-03 (#700); ${APPLY}`, Running: 'nothing' });
+  // Nobody can say it is going, or that it is ready: no wake was read, or no launch line names its
+  // branch. Asked for by the word that applies it, a draft with a failed check would have gone live.
+  it('one nobody can place is the PM\'s, by its number and what it adds, and no word to type for it', () => {
+    for (const moves of [undefined, []]) expect(board(moves)).toMatchObject({ 'Needs you': 'PR-03 (#700); PR-04 (#650, parked, adds migration 151, 152)', Running: 'nothing' });
   });
 
-  it('a parked one still waits for its gate, whatever its session does', () => {
+  it('a parked one is in review while its session works on it, and waits for its gate after that', () => {
     const prs = [pr(650, 'Tiny PR-04: x', { createdAt: '2026-09-29T11:00:00Z' })];
-    expect(board([going('PR-04', 650)], { go, prs }, noted('04', 'Merge gate: 1.2.0 is live.'))).toMatchObject({ 'Needs you': 'PR-04 (#650, parked, merge gate: 1.2.0 is live)', Running: 'nothing' });
+    const page = noted('04', 'Merge gate: 1.2.0 is live.');
+    expect(board([going('PR-04', 650)], { go, prs }, page)).toMatchObject({ 'Needs you': 'nothing', Running: 'PR-04 (#650, in review)' });
+    for (const moves of [undefined, [stopped('PR-04', 650)]]) expect(board(moves, { go, prs }, page)).toMatchObject({ 'Needs you': 'PR-04 (#650, parked, merge gate: 1.2.0 is live)', Running: 'nothing' });
   });
 
   it.each<[string | undefined, string]>([
@@ -215,10 +218,18 @@ describe('whose move an open pull request is', () => {
     ['waiting on PM merge', 'PR-03 waits for your merge (#700)'],
     ['Waiting on the PM\'s merge.', 'PR-03 waits for your merge (#700)'],
     ['waiting on the PM’s merge', 'PR-03 waits for your merge (#700)'],
-    ['apply 151, then merge', 'PR-03 waits for your merge (#700)'],
-    ['applied, and ready', 'PR-03 waits for your merge (#700)'],
-    ['its migration is ready', 'PR-03 waits for your merge (#700)'],
-    // Anything else is an answer it waits for, and merging is not that.
+    ...[
+      'waiting on your merge', 'waits for the PM to merge', 'waiting for you to merge', 'held for merge', 'ready to merge', 'Ready for merge.', 'needs the PM\'s merge', 'still waiting on "merge"', '  waiting on PM merge  ', 'waiting on PM: merge', 'Reply with merge', 'type "merge"', 'Say merge.',
+      'waiting on apply 151', 'needs the PM to type "apply 151"', 'waiting on PM apply 151, then merge', 'held for the PM’s apply 151 and the merge', 'waiting on your `apply 151`', 'waiting on apply migration 151 then the PM\'s merge',
+      'apply 151', 'Apply migration 151.', 'waiting on PM: apply 151', 'Reply with apply 151', 'Type "apply 151", then merge', 'say apply 151', 'apply 151, then merge', '“apply 151” and the merge',
+      'the migration is ready', 'migration 151 ready', 'migration 151 is ready to be applied', 'the migration is ready for apply',
+    ].map((said): [string, string] => [said, 'PR-03 waits for your merge (#700)']),
+    // Anything else is an answer it waits for, and merging is not that. Read as ready, a database
+    // change whose review had failed was asked for by the word that applies it.
+    ...[
+      'applied, and ready', 'its migration is ready', 'not ready to merge', 'do not apply yet, privacy review short of PASS', 'second red CI round: migration-numbers', 'waiting on apply 151 and a review', 'the migration is ready but for the review',
+      'waiting on apply 15', 'waiting on the merge of #12', 'ready to merge?', 'type merge when the phone looks right', 'reply with the merge order', 'say apply', 'needs a merge of main', 'waiting on PM merge or apply',
+    ].map((said): [string, string] => [said, `PR-03 waits for you (#700: ${said})`]),
     ['waiting on PM merge of #12', 'PR-03 waits for you (#700: waiting on PM merge of #12)'],
     ['waiting on PM', 'PR-03 waits for you (#700: waiting on PM)'],
     ['keep A | drop B', 'PR-03 waits for you (#700: keep A / drop B)'],
@@ -227,25 +238,46 @@ describe('whose move an open pull request is', () => {
     ['migration 151: keep the old column?', 'PR-03 waits for you (#700: migration 151: keep the old column?)'],
     ['which migration goes first', 'PR-03 waits for you (#700: which migration goes first)'],
     ['whether to apply it before the cut', 'PR-03 waits for you (#700: whether to apply it before the cut)'],
+    ['should it apply before the cut', 'PR-03 waits for you (#700: should it apply before the cut)'],
     ['apply it now or after the cut', 'PR-03 waits for you (#700: apply it now or after the cut)'],
     ...['choose', 'decide', 'pick'].map((ask): [string, string] => [`${ask} the migration's default`, `PR-03 waits for you (#700: ${ask} the migration's default)`]),
-    ['apply 151, which adds the table', 'PR-03 waits for your merge (#700)'],
+    ['apply 151, which adds the table', 'PR-03 waits for you (#700: apply 151, which adds the table)'],
   ])('a session that stopped with %j', (reason, line) => {
-    expect(movesForPm(planOf({ go, prs: open.prs.slice(0, 1) }), [stopped('PR-03', 700, reason)])).toEqual([line]);
+    expect(movesForPm(planOf({ go, prs: open.prs.slice(0, 1) }), [stopped('PR-03', 700, reason)])).toEqual({ now: [line], gated: [] });
   });
 
   // "PR-03 waits for your merge", and its page said not before 1.2.0 is live.
   it('a merge the page holds says what holds it, whatever its session asks for', () => {
     const held = noted('03', 'Merge gate: 1.2.0 is live.', noted('04', 'Merge gate: the cut tag.'));
     const asked = (page: string, moves = [stopped('PR-03', 700, 'waiting on PM merge'), stopped('PR-04', 650)]) => movesForPm(planOf(open, page), moves);
-    expect(asked(held)).toEqual(['PR-03 (#700, merge gate: 1.2.0 is live)', 'PR-04 (#650, merge gate: the cut tag): type "apply 151", then "apply 152" in the dispatcher\'s chat']);
+    expect(asked(held)).toEqual({ now: ['PR-04 (#650, merge gate: the cut tag): type "apply 151", then "apply 152" in the dispatcher\'s chat'], gated: ['PR-03 (#700, merge gate: 1.2.0 is live)'] });
+    // The gate in the session's own words is no question.
+    expect(asked(held, [stopped('PR-03', 700, 'merge gate: 1.2.0 is live')]).gated).toEqual(['PR-03 (#700, merge gate: 1.2.0 is live)']);
     // A question is asked first, and merging is not its answer.
-    expect(asked(held, [stopped('PR-03', 700, 'one card or two?')])).toContain('PR-03 waits for you (#700: one card or two?)');
+    expect(asked(held, [stopped('PR-03', 700, 'one card or two?')]).now).toContain('PR-03 waits for you (#700: one card or two?)');
+    // With no gate on the page, one its session names is told as it said it.
+    expect(asked(TINY, [stopped('PR-03', 700, 'merge gate: 1.2.0 is live')]).now).toContain('PR-03 waits for you (#700: merge gate: 1.2.0 is live)');
     const parked = planOf({ go, prs: [pr(650, 'Tiny PR-04: x', { createdAt: '2026-09-29T11:00:00Z' })] }, held);
-    expect(movesForPm(parked, [stopped('PR-04', 650, 'waiting on PM merge')])).toEqual(['PR-04 (#650, parked, merge gate: the cut tag)']);
+    expect(movesForPm(parked, [stopped('PR-04', 650, 'waiting on PM merge')])).toEqual({ now: [], gated: ['PR-04 (#650, parked, merge gate: the cut tag)'] });
     // The line asks for that word already.
-    for (const gate of ['`apply <NNN>`', 'the PM types `apply <NNN>`', "the PM's `apply 151`"]) expect([gate, asked(noted('04', `Merge gate: ${gate}.`))]).toEqual([gate, ['PR-03 waits for your merge (#700)', APPLY]]);
-    expect(asked(noted('04', 'Merge gate: a review; applied only on the PM\'s `apply <NNN>`.'))[1]).toContain('merge gate: a review; applied only on');
+    for (const gate of ['`apply <NNN>`', 'the PM types `apply <NNN>`', "the PM's `apply 151`"]) expect([gate, asked(noted('04', `Merge gate: ${gate}.`))]).toEqual([gate, { now: ['PR-03 waits for your merge (#700)', APPLY], gated: [] }]);
+    expect(asked(noted('04', 'Merge gate: a review; applied only on the PM\'s `apply <NNN>`.')).now[1]).toContain('merge gate: a review; applied only on');
+    // One with more in it than that word is said whole.
+    expect(asked(noted('04', 'Merge gate: the PM types `apply 151` and the cut is tagged.')).now[1]).toContain('merge gate: the PM types `apply 151` and the cut is tagged)');
+  });
+
+  // Three merges that waited for a release filled the update's three places, and the question a
+  // session waited on was "1 more".
+  it('one that only a release or a date frees comes after all they can answer now', () => {
+    const page = (gate: string) => noted('03', `Merge gate: ${gate}.`);
+    const of = (gate: string, moves = [stopped('PR-03', 700)]) => { const { now, gated } = movesForPm(planOf({ go, prs: open.prs.slice(0, 1) }, page(gate)), moves); return now.length ? 'now' : gated.length ? 'gated' : 'nowhere'; };
+    expect(['1.2.0 is live', 'the cut tag', 'two weeks in use'].map((g) => of(g))).toEqual(['gated', 'gated', 'gated']);
+    expect(['the PM approves the words', 'your look on the phone', 'you have read it', 'the PM and the cut tag'].map((g) => of(g))).toEqual(['now', 'now', 'now', 'now']);
+    // Its session stopped with something else, or nobody has its word: the first is asked, and the second waits for the gate all the same.
+    expect(of('1.2.0 is live', [stopped('PR-03', 700, 'which words?')])).toBe('now');
+    expect(of('1.2.0 is live', [])).toBe('gated');
+    const both = boardOf({ go, prs: [pr(700, 'Tiny PR-03: x'), pr(701, 'Tiny PR-02: x')] }, { live: true, moves: [stopped('PR-03', 700), stopped('PR-02', 701, 'one card or two?')] }, page('1.2.0 is live'));
+    expect(both['Needs you']).toBe('PR-02 waits for you (#701: one card or two?); PR-03 (#700, merge gate: 1.2.0 is live)');
   });
 
   // The update said "On you: nothing" while the Board asked for the word that applies its change.

@@ -483,23 +483,53 @@ describe('what holds a start, with a go or with none', () => {
 
 describe('a pause', () => {
   const POSTED = update('2026-12-24T16:30:00Z', AFTER_GO);
+  const theirs = OFFER.split('fixture-go-0a1b2c3d4e5f').join('weight-5e4d3c2b1a0f').split(ALIAS).join('Weight');
   it.each<[string, Facts, string[], string?]>([
     ['typed here, past an older one the go lifted', { updates: [POSTED, pausePost(OFFERED)] }, [typedLine(8, LATER, 'Hold it.')]],
+    ['typed here, with another project\'s list shown since', { updates: [POSTED] }, [typedLine(8, LATER, 'Hold it.'), saidLine(9, '2026-12-24T17:40:00Z', theirs)]],
     // The session that posts it writes the hour itself, and one in Chicago's would come before the go.
     ['posted from another session, with the wrong hour in its words', { updates: [pausePost(LATER, '2026-12-24T11:30:00Z'), POSTED] }, []],
     // Written so nobody can date it, it stands from the update that says it, on this run and the next.
     ['carried in words that are no time', { updates: [update('2026-12-24T17:40:00Z', { ...AFTER_GO, Paused: 'this evening' })] }, [], '2026-12-24T17:40:00Z'],
-  ])('%s, holds a proven go, and the offer comes back with it', (_, over, typed, at = LATER) => {
+  ])('%s, holds a proven go, and the list this chat showed last is not printed again', (_, over, typed, at = LATER) => {
     const p = plan(facts(over), [...WITH_GO, ...typed]).text;
     expect(p).toContain(pausedAt(at, typed.length ? 'Hold it.' : ''));
     expect(p).toContain('\nStart now: none\nReady, and held by the lines above: PR-01, PR-07\n');
-    expect(p).toContain('--- offer ---');
+    expect(p).not.toContain('--- offer ---');
+    expect(p).toContain('\nRecommended: nothing while it is paused\n');
+    expect(p.trimEnd().split('\n').at(-1)).toBe('Its list is the one this chat showed last, so print no list: one line, that it is paused and what starts it again.');
     // The Board asks for one thing, once.
     expect(board(p, 'Needs you')).toBe(ASKS_AGAIN);
     expect(board(p, 'Next')).toMatch(/^PR-01 \(ready, and paused\)/);
     // The next update says so, and has nothing else to say but how far this session was read.
     expect(closing(p)).toContain(`Paused: ${at}`);
     expect(p).toMatch(/\(one is due now, whatever else this run did: Paused(?:, Read to)? changed\):\n/);
+  });
+
+  // Nobody has answered it, so it is still the one thing asked.
+  it('with no go yet the list goes out again, though this chat showed it last', () => {
+    const p = plan(facts({ updates: [pausePost(LATER)] }), [HELLO, said]).text;
+    expect(p).toContain(`\nOne go: none${pausedAt(LATER, '')}`);
+    expect(offerIn(p)).toBe(OFFER);
+  });
+
+  // A wake every hour would print the same six rows each time, and the PM reads past them.
+  const TOLD = saidEvent(2, OFFERED, SAID);
+  const ELSEWHERE: Facts = { updates: [update('2026-12-24T17:00:00Z', { ...AFTER_GO, Successor: SELF, Dispatcher: OLD, Go: GO.replace(SELF, OLD), 'Read to': 'none' })], sessions: { [OLD]: 'review_ready' } };
+  const THEIR_GO = [HELLO, ...readLines(OLD, TOLD, phoneEvent(3, TYPED, 'Go project'))];
+  const five = offerIn(plan(facts({ prs: [merged('07')] }), [HELLO]).text);
+  it.each<[string, Facts, string[], string[]]>([
+    ['its rows are not the ones on it any more', { prs: [merged('07')] }, WITH_GO, ['01', '02', '03', '04', '05']],
+    ['the PM asked for the project since', {}, [...WITH_GO, typedLine(9, '2026-12-24T17:40:00Z', '<command-name>/dispatch</command-name>\n<command-args>Fixture go</command-args>')], ['01', '02', '03', '04', '05', '07']],
+    ['this chat showed another one after it', {}, [...WITH_GO, saidLine(9, '2026-12-24T17:40:00Z', five)], ['01', '02', '03', '04', '05', '07']],
+    ['another chat showed it', ELSEWHERE, THEIR_GO, ['01', '02', '03', '04', '05', '07']],
+    // A go typed under it here would answer nothing: only what a session said is a list.
+    ['the PM pasted it here', { ...ELSEWHERE, heard: { [id(9)]: 'nothing' } }, [...THEIR_GO, typedLine(9, '2026-12-24T17:40:00Z', OFFER)], ['01', '02', '03', '04', '05', '07']],
+  ])('brings the list back where %s', (_, over, record, rows) => {
+    const p = plan(facts({ ...over, updates: [pausePost(LATER), ...((over.updates as object[]) ?? [])] }), record).text;
+    expect(p).toContain(pausedAt(LATER, ''));
+    expect(p).toContain('\nRecommended: the offer at the end, and nothing beside it\n');
+    expect(rowsOffered(offerIn(p))).toEqual(rows);
   });
 
   it('is printed and posted with the go\'s two messages still to be read', () => {
@@ -664,7 +694,7 @@ describe('what nobody read, short of holding every start', () => {
   it('a row whose number nobody can read is among the held, by its own words, and no list goes out before it has one', () => {
     const project = page(['| 07 | CUL-9007 |', '| 8th | CUL-9008 | An older printer | — | B |\n| 07 | CUL-9007 |']);
     const p = plan(facts({ project }), [HELLO]);
-    expect(p.text).toContain('\nYours to put right, with no word from the PM (then run plan again):\n the page\'s row "8th" (CUL-9008): PR cell unreadable: "8th". Give it a number of its own\n');
+    expect(p.text).toContain('\nYours to put right, with no word from the PM (then run plan again):\n the page\'s row "8th" (CUL-9008): PR cell unreadable: "8th". Give it a number of its own, with nothing else in the cell\n');
     expect(p.text).toContain('\n "8th" (CUL-9008) — PR cell unreadable: "8th"\n');
     expect(p.lines.at(-1)).toBe(NOT_YET);
   });
@@ -703,6 +733,24 @@ describe('the next look, one line before the closing ones', () => {
   ])('%s', (_, over, record, line) => {
     expect(looks(plan(facts(over), [...WITH_GO, ...record]).text)).toEqual(line);
   });
+});
+
+// The PM pauses, and answers a newer list that leaves out what was at work when it was made.
+it('a row that only an earlier go covers gets its look too, in the morning or while a stop holds it', () => {
+  const run = { launches: ['01', '07'].map((r) => started(r, `s${r}`)), sessions: inState('working', ['s01', 's07']), updates: [update('2026-12-24T16:07:00Z', AFTER_GO)] };
+  const paused = [...WITH_GO, typedLine(4, '2026-12-24T17:00:00Z', 'pause')];
+  const offer = offerIn(plan(facts(run), paused).text);
+  expect(rowsOffered(offer)).toEqual(['02', '03', '04', '05']);
+  const [printed, answered] = ['2026-12-24T17:20:00Z', LATER];
+  const record = [...paused, saidLine(5, printed, offer), typedLine(6, answered, 'go project'), ...readLines(SELF, saidEvent(5, printed, offer), webEvent(6, answered, 'go project'))];
+  const crashed = { ...run, prs: ['01', '02', '03', '04', '05'].map((r) => merged(r)), sessions: { s01: 'completed', s07: 'failed' }, needsAction: { s01: null, s07: null } };
+  const night = plan(facts({ ...crashed, now: '2026-12-25T05:00:00Z', mainRuns: [mainRun('success', '2026-12-25T04:00:00Z')] }), record).text;
+  expect(night).toContain('\nReady, held for the night (10 PM to 7 AM): PR-07\n');
+  expect(looks(night)).toEqual(arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', 'rows wait for the morning'));
+  const meter = callLines('list_events', { session_id: SELF, kinds: ['rate_limit_event'] }, { data: [meterEvent('2026-12-24T17:50:00Z', 0.6, Date.parse('2026-12-28T18:00:00Z') / 1000)] });
+  const stopped = plan(facts(crashed), [...record, ...meter]).text;
+  expect(stopped).toContain('\nReady, and held by the lines above: PR-07\n');
+  expect(looks(stopped)).toEqual(arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS));
 });
 
 describe('a project with no go', () => {
@@ -880,7 +928,7 @@ describe('another session runs the project now', () => {
   const carried = { Teach: 'PR-03', 'Check-in': '2026-12-24T18:31:00Z', Go: GO, 'Left out': 'PR-01 (2026-12-24T16:40:00Z), PR-07 (2026-12-24T16:40:00Z)', Queued: queued('02', '2026-12-24T16:41:00Z') };
   const theirs = update('2026-12-24T17:00:00Z', { Dispatcher: NEXT, ...carried });
   const updates = [theirs, update('2026-12-24T16:30:00Z', AFTER_GO)];
-  const moved = (at = '2026-12-24T17:00:00Z') => `Moved: ${NEXT} runs this project now (its update of ${at}). Start nothing here and write no Board. Pass on what woke you. A go or a pause typed here counts: post the update printed below when one is due. "take over" typed here brings the project back.`;
+  const moved = (at = '2026-12-24T17:00:00Z') => `Moved: ${NEXT} runs this project now (its update of ${at}). Start nothing here and write no Board. Pass on what woke you. A go or a pause typed here counts: post the update printed below when one is due. An "apply" or a "merge" typed here does nothing: tell the PM at once to type it in ${NEXT}. "take over" typed here brings the project back.`;
 
   it('nothing starts here and no Board is written; what was typed here is passed on in the other session\'s name', () => {
     // A sweep is no word about this project.
@@ -1060,11 +1108,34 @@ describe('launched rows whose checks are over', () => {
       'Idle children: ',
       ' PR-01 #901 — stalled; this head was noted at 2026-12-24T17:40:00Z, so nothing is sent again',
       ' PR-03 #903 — stalled; the note is held: over the findings cap: fold its findings into one class issue first',
-      ' PR-06 #906 — idle while its checks run: keep a check-in ~20 min out',
+      ' PR-06 #906 — idle while its checks run',
       ' PR-07 #907 — stalled: send_message to s07:',
       '    /dispatch note · PR-07 · #907 at eee: the simulator run its native change waits for ended without a pass at 2026-12-24T17:20:00Z, the other checks that count passed, and this session is idle.',
     ].join('\n'));
     expect(looks(p)).toEqual(arm('2026-12-24T18:20:00Z', 'Dec 24 12:20', 'a session waits for its checks'));
+  });
+
+  // Left out, it would read as a session that waits for nothing.
+  it('one that cannot be judged yet, or whose checks will not end, is named with why', () => {
+    const late = (name: string) => ({ ...check(name, 'success'), completed_at: '2026-12-24T17:56:00Z' });
+    const p = plan({ ...f, prs: [
+      { ...idle('01'), mergeable: null }, idle('02'), { ...idle('03'), mergeable: undefined }, idle('04', 'supabase/migrations/150_fixture_col.sql'),
+      { ...idle('06'), lastCommitAt: '2026-12-24T15:50:00Z' }, idle('07'),
+    ], checkRuns: { ...(f.checkRuns as object), 907: REQUIRED_CHECKS.map(late) } }, WITH_GO).text;
+    expect(part(p, 'Idle children', '\n\nPermission')).toBe([
+      'Idle children: ',
+      ' PR-01 #901 — idle: GitHub has not said yet whether it can merge. It gets its note at 2026-12-24T18:10:00Z, unless its own wake comes first',
+      ' PR-03 #903 — idle, and whether it can merge was not read (`mergeable`): add it to the facts and run plan again',
+      ' PR-06 #906 — idle: its checks have not finished, 2 hours after its last commit. Read them on GitHub: nothing here waits for them any more',
+      ' PR-07 #907 — idle: its checks are over. It gets its note at 2026-12-24T18:06:00Z, unless its own wake comes first',
+    ].join('\n'));
+    expect(looks(p)).toEqual(arm('2026-12-24T18:06:00Z', 'Dec 24 12:06', 'a session may sit idle on checks that have ended'));
+  });
+
+  it('one that gets its note now is looked at once more, 20 minutes on', () => {
+    const p = plan({ ...f, prs: [idle('07')], launches: [started('07', 's07')], checkRuns: { 907: green }, findings: undefined }, WITH_GO).text;
+    expect(p).toContain('\n PR-07 #907 — stalled: send_message to s07:\n');
+    expect(looks(p)).toEqual(arm('2026-12-24T18:20:00Z', 'Dec 24 12:20', 'a session may sit idle on checks that have ended'));
   });
 
   it('with the notes it sent left out, it says that it cannot know whether one went out', () => {
@@ -1222,6 +1293,30 @@ describe('the progress update', () => {
     expect(says(p, 'Next')).toBe(`Next: ${ready} · on your "go 06": PR-06 · on PR-01 merging: PR-02, PR-03, PR-04 · on PR-02 merging: PR-05`);
     expect(says(p, 'On you')).toBe(ask === 'nothing' ? 'On you: nothing' : `On you: ${ask} → CUL-9900`);
     expect(p.split('\n').slice(6)).toEqual([...(look.length ? ['', ...look] : []), '']); // under its six lines, and none of them
+  });
+
+  // The update starts nothing, sends no note and writes nothing on the page. What any of that would
+  // move now is looked at the same morning: the next update would only find it again.
+  const again = (why: string) => arm('2026-12-24T18:05:00Z', 'Dec 24 12:05', why);
+  const due = REQUIRED_CHECKS.map((name) => ({ name, status: 'completed', conclusion: 'success', completed_at: '2026-12-24T17:20:00Z' }));
+  const idle07: Facts = { prs: [pull('07', { mergeable: true, lastCommitAt: '2026-12-24T16:40:00Z' })], launches: [started('01', 's1'), started('07', 's7')], sessions: { s1: 'working', s7: 'completed' }, needsAction: { s7: null }, headShas: { 907: 'eee' }, checkRuns: { 907: due } };
+  const settling = page(['| The third printer | PR-02 |', '| The third printer | CUL-9800 merged |']);
+  it.each<[string, Facts, string[], (string | RegExp)[]]>([
+    ['a go nobody has checked yet', {}, UNPROVEN, ['A go is found and not checked yet. Make these reads, then run progress again:', /^ get_event/, /^ get_event/, ...again('a go is found and not checked yet')]],
+    ['a fact that was not read', { claims: undefined }, WITH_GO, [/^Not read, so nothing starts yet: .*`claims`/, ...again('nothing starts before the lines above are read')]],
+    ['a session that sits idle on checks that passed', idle07, WITH_GO, again('PR-07 sits idle and gets its note')],
+    ['one whose checks nobody read', { ...idle07, checkRuns: {} }, WITH_GO, ['Not read, so nobody knows what it waits for: PR-07 #907 sits idle, and its checks were not read (`checkRuns`)', ...arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS)]],
+    ['a line of the page that is dispatch\'s to put right', { ...idle07, prs: [], sessions: { s1: 'working', s7: 'working' }, project: settling }, WITH_GO, again('dispatch has lines to put right')],
+    ['the same, while the PM has paused it', { project: settling, claims: undefined }, [...WITH_GO, typedLine(8, LATER, 'pause')], []],
+    ['the same, with no go and nothing picked', { project: settling, claims: undefined }, [HELLO], []],
+    ['the same, with one row picked', { project: settling, claims: undefined }, QUEUED, [/^Not read, so nothing starts yet: .*`claims`/, ...again('nothing starts before the lines above are read')]],
+    ['the same, with that row paused', { project: settling, claims: undefined }, [...QUEUED, typedLine(8, LATER, 'pause')], []],
+    ['words nobody has placed', {}, [...WITH_GO, typedLine(8, LATER, 'can we wait with the last one')], [/^Not read, so nothing starts yet: "can we wait with the last one"/, ...again('nothing starts before the lines above are read')]],
+    ['a row whose issue was half read', { launches: [started('01', 's1')], sessions: { s1: 'working' }, issues: { ...issues, 'CUL-9007': issue(7, { labels: undefined }) } }, WITH_GO, again('dispatch has lines to put right')],
+    ['nothing, where a row waits for the PM alone', { prs: [...['01', '02', '03', '04', '05'].map((r) => merged(r)), merged('07')] }, WITH_GO, []],
+  ])('says under it what it leaves undone, and books a look for it: %s', (_, over, record, under) => {
+    const said = progress(facts(over), record).split('\n').slice(6).filter(Boolean);
+    expect(said).toEqual(under.map((u) => (typeof u === 'string' ? u : expect.stringMatching(u))));
   });
 
   it('of a project with no table counts its issues, and names the ones picked and the ones that wait for the PM', () => {

@@ -80,7 +80,7 @@ describe('what it prints', () => {
       '',
       'PR-08, PR-09 stay out, as you asked. "go 08" starts one.',
       '',
-      'PR-13 is not on this list: CUL-3313 is Done, so dispatch puts its line on the page right first.',
+      'PR-13: CUL-3313 is Done with nothing merged, so dispatch puts its line on the page right first. That needs nothing from you.',
       '',
       'The page\'s forecast is 8 rows, and it holds 11 now. "go project" is your yes to that.',
       '',

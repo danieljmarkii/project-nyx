@@ -135,7 +135,12 @@ const TABLE: Record<keyof Facts, Entry[] | string> = {
     },
     {
       it: 'the files an open pull request changed', right: pr({ title: 'Something else', headRef: 'claude/y-1', files: ['scripts/shared.ts'] }),
-      same: [["GitHub's list of files", pr({ title: 'Something else', headRef: 'claude/y-1', files: [{ filename: 'scripts/shared.ts', status: 'modified' }] })]],
+      same: [
+        ["GitHub's list of files", pr({ title: 'Something else', headRef: 'claude/y-1', files: [{ filename: 'scripts/shared.ts', status: 'modified' }] })],
+        // A file that was moved is a change to the place it left as well.
+        ['one that moved it away', pr({ title: 'Something else', headRef: 'claude/y-1', files: [{ filename: 'lib/shared.ts', previous_filename: 'scripts/shared.ts', status: 'renamed' }] })],
+        ['and one that moved it there', pr({ title: 'Something else', headRef: 'claude/y-1', files: [{ filename: 'scripts/shared.ts', previous_filename: 'lib/shared.ts', status: 'renamed' }] })],
+      ],
       named: ([['left out', undefined], ['null', null], ['one path as text', 'scripts/shared.ts'], ['a count', 1], ['an empty entry', [null]]] as Way[]).map(([how, files]): Named => [how, pr({ title: 'Something else', headRef: 'claude/y-1', files }), filesOf]),
     },
     {
@@ -611,7 +616,7 @@ describe('every launch there is', () => {
     expect([at.read, at.launches]).toEqual([[], launches.map((l) => expect.objectContaining(l))]);
   });
 
-  const LONE = `which session CUL-3 was claimed for on ${CLAIMED}, at 2026-10-05T20:00:00Z: its id is in the reply under the claim (into the claim's \`session\`). With none there, nothing was started: release the claim`;
+  const LONE = `which session CUL-3 was claimed for on ${CLAIMED}, at 2026-10-05T20:00:00Z: its id is in the reply under the claim (into the claim's \`session\`). With none there, look for the session by its title in list_sessions, and only where there is none release the claim`;
   it.each<[string, Record<string, unknown>, string[]]>([
     ['and nothing else to show for it', claimed(), [LONE]],
     ['half an hour ago', claimed({ at: '2026-10-05T20:40:19Z' }), []],

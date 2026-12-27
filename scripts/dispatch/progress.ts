@@ -187,14 +187,19 @@ export function scopeLine(s?: Scope): string {
   return `Scope: ${planned} · ${s.now} now (${added})`;
 }
 
-// `asks`: what the PM is asked for about the go (board.ts's `asksFor`), then the pull requests whose
-// session has stopped for them, and never one that merges itself, before the questions.
-export const holdsFromPlan = (plan: Plan, asks: string[] = [], moves?: PrMove[]): HoldLine[] => [
-  ...asks.map((text) => ({ text })),
-  ...movesForPm(plan, moves).map((text) => ({ text })),
-  ...plan.verdicts.flatMap((v) => (v.state.kind === 'running' && v.state.onYou ? [{ text: `PR-${v.row} waits for an answer in its session` }] : [])),
-  ...plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length })),
-];
+// `asks`: what the PM is asked for about the go (board.ts's `asksFor`). Then the sessions that wait
+// for an answer, the pull requests that do, and never one that merges itself, and the questions. The
+// line prints three, so what a release holds, and no word of theirs, comes last.
+export const holdsFromPlan = (plan: Plan, asks: string[] = [], moves?: PrMove[]): HoldLine[] => {
+  const { now, gated } = movesForPm(plan, moves);
+  return [
+    ...asks.map((text) => ({ text })),
+    ...plan.verdicts.flatMap((v) => (v.state.kind === 'running' && v.state.onYou ? [{ text: `PR-${v.row} waits for an answer in its session` }] : [])),
+    ...now.map((text) => ({ text })),
+    ...plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length })),
+    ...gated.map((text) => ({ text })),
+  ];
+};
 
 export type ProjectIssue = { id: string; stateType: string; milestone?: string | null; labels?: string[]; parentId?: string | null; createdAt?: string };
 

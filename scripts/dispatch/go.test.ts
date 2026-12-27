@@ -469,7 +469,7 @@ describe('what the updates carry', () => {
     for (const when of [at(15, 41), at(15, 40)]) expect(at7(when)).toBe('starts nothing');
   });
 
-  // It ran because of a newer word than the one that took it out, which no update may hold now.
+  // It ran because of a newer word than the one that took it out, which nothing here may hold now.
   // The go that was starting the row as they typed "skip 07" is no such word.
   it.each<[string, Launch['how'], number, number]>([
     ['one they asked for by number, after it', 'picked', 50, 0],
@@ -479,8 +479,32 @@ describe('what the updates carry', () => {
     ['nor one the go made', 'go', 50, 1],
     ['nor one whose line does not say', undefined, 50, 1],
   ])('a launch answers an older word that took the row out: %s', (_k, how, minute, left) => {
-    const posts = [runPost(at(16), { Go: GO, 'Left out': `PR-07 (${at(15, 20)})` })];
-    expect(state(later(), { posts, lastLaunch: (r) => (r === '07' ? ran(at(15, minute), how) : undefined) }).outs.size).toBe(left);
+    const out = (when: string) => runPost(when, { Go: GO, 'Left out': `PR-07 (${at(15, 20)})` });
+    const after = (posts: Post[]) => state(later(), { posts, lastLaunch: (r) => (r === '07' ? ran(at(15, minute), how) : undefined) }).outs.size;
+    expect(after([out(at(15, 30))])).toBe(left);
+    expect(after([out(at(16)), out(at(15, 30))])).toBe(1); // an update since had it as left out still
+  });
+
+  // Dispatch was creating the session as they typed the skip, and the row started again after a crash.
+  it.each<[string, [string, string][], number]>([
+    ['asked for, then taken out: it stays out', [[at(15, 40), 'go 7'], [at(15, 45), 'skip 7']], 1],
+    ['taken out, then asked for: it does not', [[at(15, 40), 'skip 7'], [at(15, 45), 'go 7']], 0],
+    ['asked for, taken out, and asked for again', [[at(15, 40), 'go 7'], [at(15, 45), 'skip 7'], [at(15, 48), 'go 7']], 0],
+  ])('a start of a row counts for the word it was asked for with: %s', (_k, words, left) => {
+    const lines = words.map(([when, text], n) => typedLine(3 + n, when, text, n ? {} : FIRST));
+    const lastLaunch = (r: string) => (r === '07' ? ran(at(15, 50), 'picked') : undefined);
+    expect(state(lines, { lastLaunch }).outs.size).toBe(left);
+    // The same once an update has taken in all but the last of them.
+    const read = runPost(at(15, 46), { 'Read to': `${SELF} · ${id(1 + words.length)} · ${words.at(-2)![0]}` });
+    expect(state(lines, { posts: [read], lastLaunch }).outs.size).toBe(left);
+  });
+
+  it('so does one another chat queued, before the word that took it out or after it', () => {
+    const queued = (when: string, posted: string) => runPost(posted, { Go: GO, Queued: `PR-07 (${when})` });
+    const lastLaunch = (r: string) => (r === '07' ? ran(at(15, 50), 'picked') : undefined);
+    expect(state(later(typedLine(3, at(15, 45), 'skip 7')), { posts: [queued(at(15, 40), at(15, 42))], lastLaunch }).outs.size).toBe(1);
+    const out = runPost(at(15, 46), { Go: GO, 'Left out': `PR-07 (${at(15, 45)})` });
+    expect(state(later(typedLine(3, at(15, 40), 'go 7')), { posts: [queued(at(15, 48), at(15, 49)), out] }).outs.size).toBe(0);
   });
 
   it('a row off the Done means path is never queued: a pick of one runs out after two hours, and says so', () => {
@@ -910,7 +934,13 @@ describe('what it covers', () => {
     for (const what of ['…', '**…**', '`']) expect(whyNotCovered({ ...LIVE, rows: [{ row: '02', what }] }, { id: '02', what: 'Delete every link' })?.by).toBe('you');
   });
 
-  it.each(['on hold', 'after 03', 'until the round is ruled', 'parked', 'skipped', 'removed', 'dropped', 'superseded by 03', 'moved to Record', 'merged with 03', 'done', 'cancelled', 'waits for 03', 'later', 'not now', 'not yet', 'unless 03 lands', 'once 03 lands', 'wait for 03', 'waiting for 03', 'held', 'skip', 'killed', 'replaced by 03', 'folded into 03', 'canceled', 'LATER'])('"… (%s)" is taken off the go', (words) => {
+  it('nor does one that always had such a word, and gained another kind', () => {
+    const go = { ...LIVE, rows: [{ row: '02', what: 'Press and hold to share' }] };
+    expect(whyNotCovered(go, { id: '02', what: 'Press and hold to share, on iPad too' })).toBeUndefined();
+    expect(whyNotCovered(go, { id: '02', what: 'Press and hold to share. **Hold.**' })?.by).toBe('you');
+  });
+
+  it.each(['hold', 'blocked', 'paused', 'deferred', 'postponed', 'pending', 'closed', 'cut', 'do not start yet', "don't start", 'don’t start', 'needs your ruling', 'need a ruling', 'on hold', 'after 03', 'until the round is ruled', 'parked', 'skipped', 'removed', 'dropped', 'superseded by 03', 'moved to Record', 'merged with 03', 'done', 'cancelled', 'waits for 03', 'later', 'not now', 'not yet', 'unless 03 lands', 'once 03 lands', 'wait for 03', 'waiting for 03', 'held', 'skip', 'killed', 'replaced by 03', 'folded into 03', 'canceled', 'LATER', 'not needed any more', 'no longer wanted', 'next week', 'when 03 lands', 'only with 03', 'TBD', 'stop', 'stopped', 'out of scope', 'obsolete', 'rolled into 03', 'merges into 03', 'merge with 03', 'shipped'])('"… (%s)" is taken off the go', (words) => {
     expect(whyNotCovered(LIVE, { id: '02', what: `The share sheet takes a link (${words})` })?.by).toBe('you');
   });
 
@@ -1102,11 +1132,11 @@ describe('what pauses it', () => {
     const CI = { path: '.github/workflows/ci.yml' };
     const SIM = { path: '.github/workflows/sim-smoke.yml', html_url: 'https://github.com/x/y/actions/runs/9' };
     const NOTE = 'the simulator run on main says failure at bbbbbbbbb (https://github.com/x/y/actions/runs/9). It holds nothing; read it, and file what it found if nobody has';
-    const NO_MAC = (run: string) => `the newest simulator run on main never got a Mac (https://github.com/x/y/actions/runs/9), so nothing has run the app since. Ask for it again: gh api -X POST repos/danieljmarkii/project-nyx/actions/runs/${run}/rerun-failed-jobs`;
+    const NO_MAC = (run: string) => `the newest simulator run on main was cancelled (https://github.com/x/y/actions/runs/9): no Mac was free, or it ran out of time, so nothing has run the app since. Ask for it again: gh api -X POST repos/danieljmarkii/project-nyx/actions/runs/${run}/rerun-failed-jobs`;
     it.each<[string, MainRun[], object]>([
       ['a red simulator run holds nothing, and is said', [mainRun('success', at(14), CI), mainRun('failure', at(15), SIM)], { ...none, note: [NOTE] }],
       ['a green one says nothing', [mainRun('success', at(14), CI), mainRun('failure', at(13), SIM), mainRun('success', at(15), SIM), mainRun(null, at(16), { ...SIM, status: 'in_progress' })], none],
-      // Nothing on main cancels a simulator run but the wait for a machine.
+      // Nothing on main cancels a simulator run but the wait for a machine and its own time limit.
       ['one that never got a machine is said, with how to ask again', [mainRun('success', at(14), CI), mainRun('success', at(15), SIM), mainRun('cancelled', at(16), { ...SIM, id: 9 })], { ...none, note: [NO_MAC('9')] }],
       ['and so is one before it that was red', [mainRun('success', at(14), CI), mainRun('failure', at(15), SIM), mainRun('cancelled', at(16), SIM)], { ...none, note: [NOTE, NO_MAC('<run id>')] }],
       ['one that has a newer run is not', [mainRun('success', at(14), CI), mainRun('cancelled', at(15), SIM), mainRun('success', at(16), SIM)], none],
@@ -1178,7 +1208,7 @@ describe('what pauses it', () => {
   // they said go. What stood on their list is no news, and an old Forecast line once stopped a
   // project the moment they typed the go.
   describe('a project past its forecast', () => {
-    type Row = { row: string; onPath: boolean; flags: string[]; state: object };
+    type Row = { row: string; onPath: boolean; flags: string[]; state: object; closed?: string };
     const row = (id: string, over: Partial<Row> = {}): Row => ({ row: id, onPath: true, flags: [], state: { kind: 'none' }, ...over });
     const LISTED = ['01', '02', '03 + 04', '07'].map((id) => row(id));
     const on = (rows: Row[], page: object | undefined, over: Partial<PauseInput> = {}, of: Partial<PauseInput['state']> = {}) =>
@@ -1197,6 +1227,10 @@ describe('what pauses it', () => {
       ['nor by one they took out, past it already', on([row('08')], { forecast: 3 }, {}, { outs: new Map([['08', at(16)]]) }), none],
       ['nor by one they took out', on([row('08')], { forecast: 4 }, {}, { outs: new Map([['08', at(16)]]) }), none],
       ['nor by one they asked for by number', on([row('08')], { forecast: 4 }, { launches: [launch('08', at(16), 's8', { how: 'picked' })], sessions: { s8: 'working' } }), none],
+      ['nor by one they asked for that still waits its turn', on([row('08')], { forecast: 4 }, {}, { picks: new Map([['08', at(16)]]) }), none],
+      ['but by another beside it', on([row('08'), row('10')], { forecast: 4 }, {}, { picks: new Map([['08', at(16)]]) }), past(4, 6, 'PR-10')],
+      ['nor by one whose issue is closed: there is no work in it', on([row('08', { closed: 'CUL-8 is Canceled' })], { forecast: 4 }), none],
+      ['but by another beside that one', on([row('08', { closed: 'CUL-8 is Done' }), row('10')], { forecast: 4 }), past(4, 6, 'PR-10')],
       ['nor by one off the queue', on([row('08')], { forecast: 4 }, { launches: [launch('08', at(16), 's8', { how: 'queued' })], sessions: { s8: 'working' } }), none],
       ['nor by an issue they asked for that has a row now', on([row('08')], { forecast: 4 }, { launches: [launch('08', at(16), 's8', { how: 'adhoc' })], sessions: { s8: 'working' } }), none],
       ['but by one the go itself started', on([row('08')], { forecast: 4 }, { launches: [launch('08', at(16), 's8')], sessions: { s8: 'working' } }), past(4, 5, 'PR-08')],
@@ -1319,6 +1353,7 @@ describe('the next look', () => {
     ['nor for one that was silent when a row still waits', { quiet: at(16, 30), left: true }, { at: MORNING, why: WAIT, booked: false }],
     ['rows start in this run', { starts: { at: at(19, 30), why: 'x' }, quiet: at(17, 40) }, { at: at(19, 30), why: 'x', booked: false }],
     ['a session sits idle while its checks run', { checks: true, quiet: at(17, 40) }, { at: at(18, 20), why: 'a session waits for its checks', booked: false }],
+    ['one gets its note in a while', { note: at(18, 40), quiet: at(17, 40) }, { at: at(18, 40), why: 'a session may sit idle on checks that have ended', booked: false }],
     ['main broke, and rows wait for it', { brokeAt: at(17), left: true }, { at: at(18, 30), why: 'main may be green again', booked: false }],
     ['and is still broken: tomorrow', { brokeAt: at(16), left: true }, { at: MORNING, why: WAIT, booked: false }],
     ['the soonest of them', { starts: { at: at(19, 30), why: 'x' }, checks: true, brokeAt: at(17, 10), left: true }, { at: at(18, 20), why: 'a session waits for its checks', booked: false }],
@@ -1362,6 +1397,9 @@ it.each([
   ['asked for late that evening, with an hour more', '2026-11-01T04:30:00Z', '2026-11-01T13:31:00Z'],
 ])('07:31 in Chicago, %s', (_k, from, want) => {
   expect(nextAt('07:31', from)).toBe(want);
+});
+it('a time still to come this evening is this evening\'s, though UTC has the next date', () => {
+  expect(nextAt('19:30', '2026-12-25T00:30:00Z')).toBe('2026-12-25T01:30:00Z');
 });
 
 // The day is the PM's, in Chicago, whatever the process zone: CST and CDT, both edges, and

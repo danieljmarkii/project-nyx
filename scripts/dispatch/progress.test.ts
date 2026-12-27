@@ -248,6 +248,15 @@ describe('what the update says of the go', () => {
     expect(holdsFromPlan(planOf({ go }, asks), ['"go project", to start its rows'], moves).map((h) => h.text)).toEqual([
       '"go project", to start its rows', 'PR-02 waits for you (#902: plan go)', 'CUL-9050 waits for your merge (#904)', 'your answer to Q-1 (CUL-3323)',
     ]);
+    // A session that sits on a question comes before a pull request that is done.
+    const asking = { launches: [{ project: 'Fixture go', row: '04', issue: 'CUL-9004', session: 'session_04', branch: 'claude/by-hand-04', at: NOW }], sessions: { session_04: 'blocked' as const } };
+    expect(holdsFromPlan(planOf({ go, ...asking }), [], moves).map((h) => h.text)).toEqual(['PR-04 waits for an answer in its session', 'PR-02 waits for you (#902: plan go)', 'CUL-9050 waits for your merge (#904)']);
+    // What only a release frees is no word of theirs: it comes last, and never takes a place of one that is.
+    const gated = asks.replace(/^(\*\*PR-02:\*\* .*)$/m, '$1 Merge gate: 1.2.0 is live.');
+    const open = { ...FIRST, number: 902, title: 'Fixture go PR-02: x', state: 'open' as const, mergedAt: undefined, headRef: 'claude/by-hand-02' };
+    expect(holdsFromPlan(planOf({ go, prs: [FIRST, open] }, gated), [], [{ row: 'PR-02', pr: 902, going: false }, moves[2]]).map((h) => h.text)).toEqual([
+      'CUL-9050 waits for your merge (#904)', 'your answer to Q-1 (CUL-3323)', 'PR-02 (#902, merge gate: 1.2.0 is live)',
+    ]);
   });
 
   // PR-02 is taken out, PR-03's issue waits for the PM and PR-06 is off the path. PR-07 has no

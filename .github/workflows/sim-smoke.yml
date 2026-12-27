@@ -84,6 +84,11 @@ on:
       - 'scripts/fixture/**'
       - 'scripts/demo/**'
       - 'scripts/web-capture/fixtureRest.ts'
+      # What builds and opens every screen: no other check bundles the app.
+      - 'index.ts'
+      - 'babel.config.js'
+      - 'metro.config.js'
+      - 'tsconfig.json'
   workflow_dispatch:
     inputs:
       runner:

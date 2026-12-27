@@ -64,12 +64,16 @@ export function gateReviews(plan: string): Review[] {
  *  audit", "a red-team"): the gate cannot tell which review it requires, so it holds. */
 const REVIEW_WORD = /\breview(s|ed|er|ers|ing)?\b|\baudit|\bred[- ]team|falsif|\bsecond look\b/i;
 // A plan's own title may say when it was written ("**Plan, revised after review**", #1862), and
-// asks for no review there. Those words alone, on that line alone: the rest is read (CUL-3367).
-const TITLE = /^\s*(?:\*\*|#{1,6} )(?:[\w-]+ )?plan\b/i;
-const WRITTEN_AFTER = /\b(?:revised|updated|amended)(?: plan)?,? after (?:the |its |both )?reviews?\b/i;
-const untitled = (plan: string) => plan.split('\n').map((l) => (TITLE.test(l) ? l.replace(WRITTEN_AFTER, '') : l)).join('\n');
+// asks for no review there: those words alone, right behind "plan" and nowhere else on the line,
+// since a plan on one line says what it asks for on the line it opens (CUL-3367). "Revised after
+// review by the vet" goes on to say whose, so it may be one still to come.
+const WRITTEN_AFTER = /^(\s*(?:\*\*|#{1,6} ))(?:(?:revised|updated|amended) plan,?|(?:(?:revised|updated|amended|new|second|third) )?plan[,(: ]+(?:revised|updated|amended)) after (?:the |its |both )?reviews?(?=\s*(?:\*\*|[.()]|round \d|$))/gim;
+const untitled = (plan: string) => plan.replace(WRITTEN_AFTER, '$1plan');
+// A file's name (`docs/app-review-notes.md`) and a link's address ask for nothing. A link's own words
+// do, so its address goes before the file names, which would take `review](docs/a.md` as one.
+const unlinked = (s: string) => around(s.replace(/\]\([^)\s]*\)|https?:\/\/[^\s)>]+/g, ' '));
 export function unplacedReviews(plan: string): string[] {
-  return sentences(untitled(plan)).filter((s) => REVIEW_WORD.test(s) && !GATE_NAMES.some(([, re]) => re.test(s)) && !REVIEW_NAMES.some(([, re]) => re.test(s)));
+  return sentences(untitled(plan)).filter((s) => REVIEW_WORD.test(unlinked(s)) && !GATE_NAMES.some(([, re]) => re.test(s)) && !REVIEW_NAMES.some(([, re]) => re.test(s)));
 }
 
 export function namedReviews(plan: string | null): Review[] {

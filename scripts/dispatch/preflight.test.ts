@@ -273,6 +273,21 @@ describe('the questions', () => {
       expect(needs(k)).toEqual({ asks: [], notes: [], changes: ['04'], rows: ['01', '02', '03', '04', '07'], inputs: 1 + 2 });
       expect(k.text).not.toContain('Q-1');
     });
+
+    // It is on the list, and whether it is over is for dispatch to find before anybody is asked.
+    it('one whose issue is closed, though it is on the list', () => {
+      const k = kicked(filed({ 'CUL-9005': { state: 'Done' } }), page);
+      expect(k.offered).toEqual(PATH);
+      expect(needs(k)).toEqual({ asks: [], notes: [], changes: ['04'], rows: PATH, inputs: 1 + 2 });
+      expect(k.offer).toMatchObject({ waitsOn: [], notYet: [], comesBack: [{ rows: ['04'] }] });
+      expect(k.text).not.toContain('Q-1');
+    });
+
+    it('a list whose rows are all closed, which is no list', () => {
+      const k = kicked(filed(Object.fromEntries(PATH.map((r) => [`CUL-90${r}`, { state: 'Done' }]))), page);
+      expect(needs(k)).toEqual({ asks: [], notes: [], changes: [], rows: [], inputs: 1 });
+      expect([k.offered, k.offer.finished!.map((f) => f.row)]).toEqual([[], PATH]);
+    });
   });
 });
 
@@ -317,6 +332,8 @@ describe('what the offer says beside its rows', () => {
     ['nor what that one waits for in its turn', withAfter({ '07': 'PR-06', '06': 'PR-08' }, EIGHT), filed({ 'CUL-9008': {} }), { out: ['07'] }, []],
     ['one there whose issue is closed, which no word starts', withAfter({ '02': 'PR-01, PR-06' }), filed({ 'CUL-9006': { state: 'Done' } }), {}, [{ row: '02', on: '06', closed: 'CUL-9006 is Done' }]],
     ['not one whose issue is closed, which is said by itself', PAGE, filed({ 'CUL-9002': { state: 'Done' } }), {}, []],
+    ['not one a closed row waits for', PAGE, filed({ 'CUL-9005': { state: 'Done' } }), { out: ['02'] }, []],
+    ['nor one off the path that it does', withAfter({ '02': 'PR-01, PR-06' }), filed({ 'CUL-9002': { state: 'Done' } }), {}, []],
     ['not one that is going', withAfter({ '02': 'PR-01, PR-06' }), { prs: [open(906, '06')] }, {}, []],
     ['not one that has merged', withAfter({ '02': 'PR-01, PR-06' }), { prs: [merged(906, '06')] }, {}, []],
   ])('names the row another waits for and this does not start: %s', (_what, page, over, opts, want) => {
@@ -368,15 +385,15 @@ describe('what the offer says beside its rows', () => {
     expect(both.text.match(/^PR-02 .*$/gm)).toEqual(['PR-02 stays out, as you asked. "go 02" starts it.']);
   });
 
-  // On the list, it would sit under the go with nothing left to start.
-  it.each(['Done', 'Canceled'])('a row whose issue is %s with nothing merged is named beside the list, and is not on it', (state) => {
+  // Left off it, a row that was not over after all read as new work, and stopped a project at its forecast.
+  it.each(['Done', 'Canceled'])('a row whose issue is %s with nothing merged is on the list, and what becomes of it is said beside it', (state) => {
     const closed = filed({ 'CUL-9002': { state } });
     const k = kicked(closed);
-    expect([k.offered, k.offer.finished]).toEqual([['01', '03', '04', '05', '07'], [{ row: '02', why: `CUL-9002 is ${state}` }]]);
-    expect(k.text).toContain(`\nPR-02 is not on this list: CUL-9002 is ${state}, so dispatch puts its line on the page right first.\n`);
+    expect([k.offered, k.offer.finished]).toEqual([['01', '02', '03', '04', '05', '07'], [{ row: '02', why: `CUL-9002 is ${state}` }]]);
+    expect(k.text).toContain(`\nPR-02: CUL-9002 is ${state} with nothing merged, so dispatch puts its line on the page right first. That needs nothing from you.\n`);
     expect(readOffer(offerBlock(k.offer).join('\n'))!.rows).toEqual(k.offer.rows);
     // Its merge closed the issue, or the PM took the row out: said once, as that.
-    const said = (over: Partial<PlanInput>, opts?: Opts) => kicked({ ...closed, ...over }, PAGE, opts).text.match(/^PR-02 .*$/gm);
+    const said = (over: Partial<PlanInput>, opts?: Opts) => kicked({ ...closed, ...over }, PAGE, opts).text.match(/^PR-02\b.*$/gm);
     expect(said({}, { out: ['02'] })).toEqual(['PR-02 stays out, as you asked. "go 02" starts it.']);
     expect(said({ prs: [merged(902, '02')], rollbacks: [{ pr: 902 }] })).toEqual(['PR-02 was undone after it merged (#902 was rolled back), so this does not start it. "go 02" does.']);
   });

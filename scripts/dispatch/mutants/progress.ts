@@ -83,7 +83,10 @@ export const PROGRESS: Mutant[] = [
   { check: 'a row dispatch must settle is on dispatch', file: F, from: 'if (mending.has(v.row)) {', to: 'if (false) {' },
   { check: 'and on nothing else', file: F, from: "on: 'dispatch settling it first' });\n      continue;", to: "on: 'dispatch settling it first' });" },
   { check: "nor on an answer of the PM's", file: F, from: 'if (!mending.has(r)) out.push(', to: 'out.push(' },
-  { check: 'the pull requests that wait for the PM are on you', file: F, from: '  ...movesForPm(plan, moves).map((text) => ({ text })),\n', to: '' },
-  { check: 'and come before the questions', file: F, from: '  ...movesForPm(plan, moves).map((text) => ({ text })),\n  ...plan.verdicts.flatMap(', to: '  ...plan.pmHolds.slice(0, 1).map((h) => ({ text: h.text })),\n  ...movesForPm(plan, moves).map((text) => ({ text })),\n  ...plan.verdicts.flatMap(' },
+  { check: 'the pull requests that wait for the PM are on you', file: F, from: '    ...now.map((text) => ({ text })),\n', to: '' },
+  { check: 'and come before the questions', file: F, from: '    ...now.map((text) => ({ text })),\n    ...plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length })),\n', to: '    ...plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length })),\n    ...now.map((text) => ({ text })),\n' },
+  { check: 'and after the sessions that wait for an answer', file: F, from: "    ...plan.verdicts.flatMap((v) => (v.state.kind === 'running' && v.state.onYou ? [{ text: `PR-${v.row} waits for an answer in its session` }] : [])),\n    ...now.map((text) => ({ text })),\n", to: "    ...now.map((text) => ({ text })),\n    ...plan.verdicts.flatMap((v) => (v.state.kind === 'running' && v.state.onYou ? [{ text: `PR-${v.row} waits for an answer in its session` }] : [])),\n" },
+  { check: 'one that only a release frees is on you too', file: F, from: '    ...gated.map((text) => ({ text })),\n', to: '' },
+  { check: 'and comes last', file: F, from: '    ...plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length })),\n    ...gated.map((text) => ({ text })),\n', to: '    ...gated.map((text) => ({ text })),\n    ...plan.pmHolds.map((h) => ({ text: h.text, frees: h.freesOutright.length, holds: h.rowsHeld.length })),\n' },
   { check: 'a row whose issue is closed is not ready now', file: F, from: "on: closed(r) ? 'dispatch settling it first' : when(r)", to: 'on: when(r)' },
 ];

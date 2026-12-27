@@ -30,13 +30,20 @@ describe('a child on a permission prompt', () => {
   });
 
   // The session may not apply it, so the PM typed the number there and nothing happened.
-  it.each(['Ready for apply 134', 'The migration is ready', 'Type merge when you are happy'])('a session that waits with %j, on a database change, is answered in the dispatcher\'s chat', (words) => {
+  it.each(['Ready for apply 134', 'The migration is ready', 'waiting on PM merge'])('a session that waits with %j, on a database change, is answered in the dispatcher\'s chat', (words) => {
     const line = (applies: PromptInput['applies']) => promptLine(findPrompts(base({ needsAction: { [S]: words }, applies }))[0]);
     expect(line({ 'PR-15': ['134'] })).toBe(`PR-15 — waits for "apply 134", typed here and not in its own session: "${words}" in "Workflow v2 PR-15" (${S})`);
     expect(line({ 'PR-15': ['134', '135'] })).toContain('waits for "apply 134", then "apply 135", typed here');
     // Applied already, or another row's to apply.
     const none: PromptInput['applies'][] = [{ 'PR-15': [] }, { 'PR-14': ['134'] }, undefined];
     for (const applies of none) expect(line(applies)).toBe(`PR-15 — blocked: "${words}" in "Workflow v2 PR-15" (${S}); open that session and answer it`);
+  });
+
+  // Told to type "apply 134", the PM would have put a change live that its own session held back.
+  it.each(['do not apply yet, privacy review short of PASS', 'Type merge when you are happy', 'should the migration drop the old column?'])('one that waits with %j is answered in its own session, and the number is typed here', (words) => {
+    const line = (applies: PromptInput['applies']) => promptLine(findPrompts(base({ needsAction: { [S]: words }, applies }))[0]);
+    expect(line({ 'PR-15': ['134', '135'] })).toBe(`PR-15 — blocked: "${words}" in "Workflow v2 PR-15" (${S}); open that session and answer it. "apply 134", then "apply 135" itself is typed here, never there`);
+    expect(line(undefined)).toMatch(/; open that session and answer it$/);
   });
 
   it('one that asks something else, or sits on a dialog, is answered in its own, whatever its row has to apply', () => {

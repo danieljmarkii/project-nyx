@@ -5,7 +5,7 @@
 
 import { offerBlock, type ProjectRef } from './offer.ts';
 import type { Turn } from './record.ts';
-import { hear, readTyped, type Events, type HearInput, type PageRows } from './typed.ts';
+import { asksForList, hear, readTyped, type Events, type HearInput, type PageRows } from './typed.ts';
 
 // Invented projects. "it", "all" and "hold" are words of the other two's names.
 const LINKS: ProjectRef = { name: 'Links: a shared link becomes a record', alias: 'Links', url: 'https://linear.app/projectnyx/project/links-a-shared-link-becomes-a-record-0a1b2c3d4e5f' };
@@ -173,6 +173,47 @@ describe('what `heard` makes of a message', () => {
     expect(told(heard([cc(LIST), pm(text)], { heard: { m2: means } }))).toEqual(want);
   });
 
+  // Read by the script alone, each of these was asked about again whatever `heard` said of it, and
+  // no update could go out. What the script can hold is still held.
+  it.each<[string, Line[], string, string[]]>([
+    ['a plain go away from its list', [cc(LIST), cc('1819 is green.'), pm('go')], 'go 01 02', ['01 starts 15:02', '02 starts 15:02']],
+    ['which was an answer to something else', [cc(LIST), cc('1819 is green. Merge it?'), pm('go')], 'nothing', []],
+    ['with no list at all', [pm('go')], 'skip 07', ['07 out 15:00']],
+    ['a pause and all', [pm('go')], 'pause', ['paused 15:00']],
+    ['and a plain go under its list is the go, whatever `heard` says', [cc(LIST), pm('go')], 'go 01', ['m2 is the go for list m1']],
+    ['a row the page has not got', [pm('go 60')], 'nothing', []],
+    ['one beside a row it has', [pm('go 7 60')], 'go 07', ['07 starts 15:00']],
+    ['one left out', [pm('skip 60')], 'nothing', []],
+    ['one left out beside a row it has, which stays out', [pm('skip 1 60')], 'nothing', ['01 out 15:00']],
+    ['also where `heard` would start that one', [pm('go 2, skip 1 60')], 'go 01 02', ['01 out 15:00', '02 starts 15:00']],
+    ['a pause beside one stands', [pm('pause, skip 60')], 'nothing', ['paused 15:00']],
+    ['an issue of two rows, as one of the two', [pm('go CUL-3399')], 'go 07', ['07 starts 15:00']],
+    ['and as no other', [pm('go CUL-3399')], 'go 01', [notRead('go CUL-3399', 0, '`heard` says "go 01" for it, and the message names PR-02, PR-07, and not PR-01. Ask for "go 01"')]],
+    ['a row both started and left out', [pm('go 3, skip 4')], 'nothing', ['03 + 04 out 15:00']],
+  ])('settles what the script can read and cannot place: %s', (_what, lines, means, want) => {
+    expect(told(heard(lines, { heard: { [`m${lines.length}`]: means } }))).toEqual(want);
+  });
+
+  // "All four recommended" is how the PM takes a list that recommends rows.
+  it('takes "recommended" for a start right under this project\'s own list or brief, and nowhere else', () => {
+    const OURS = '/dispatch · Links · Dec 24, 9:30 AM\n\n✅ Proposed: PR-01, PR-02.';
+    const starts = ['01 starts 15:01', '02 starts 15:01'];
+    for (const words of ['All four recommended', 'Both recommendations', 'your recommendation']) {
+      for (const list of [LIST, OURS]) expect([words, told(heard([cc(list), pm(words)], { heard: { m2: 'go 01 02' } }))]).toEqual([words, starts]);
+      for (const above of [[cc(OURS), cc('1819 is green.')], [cc('Reading.')], [cc(OURS.replace('Links', 'Meals'))]]) {
+        const ev = heard([...above, pm(words)], { heard: { [`m${above.length + 1}`]: 'go 01 02' } });
+        expect([[...ev.picks], ev.unread.map((u) => /neither go, start nor launch/.test(u.line))]).toEqual([[], [true]]);
+      }
+    }
+    expect(heard([cc(OURS), pm('I would not recommend it')], { heard: { m2: 'go 01 02' } }).picks.size).toBe(0);
+  });
+
+  it('a start nobody can date is said to be dropped, as `heard` was asked to drop it', () => {
+    const lost = (words: string) => heard([cc(LIST), pm(words)], { heard: { m2: 'nothing' }, dropped: (id) => id === 'm2' });
+    for (const words of ['go 7', 'take over']) expect([told(lost(words)), lost(words).took]).toEqual([[], [`"${words}" (${at(1)}) as nothing`]]);
+    expect(told(lost('go 7, skip 1'))).toEqual(['01 out 15:01']); // what it holds stands
+  });
+
   // The words that start something, whole: a start in the past is none, and nor is "ago".
   it.each(['go with', 'start', 'launch', 'dispatch', 'kick off', 'run'])('"%s the first two" can be heard as their start', (verb) => {
     expect(told(heard([cc(LIST), pm(`${verb} the first two`)], { heard: { m2: 'go 01 02' } }))).toEqual(['01 starts 15:01', '02 starts 15:01']);
@@ -231,6 +272,16 @@ describe('a chat where a second project was opened', () => {
     ['its own command opens nothing', [cc(LIST), pm('/dispatch Links'), cc('Reading.'), pm('go 7')], ['07 starts 15:03']],
     ['nor does a wake, a note or a bare command', [cc(LIST), pm('/dispatch wake · Meals · PR-01 merged'), pm('/dispatch note · PR-01 · 1819 is green'), pm('/dispatch'), cc('Reading.'), pm('go 7')], ['07 starts 15:05']],
     ['nor does one with a switch, a pause of the other, a digest or another skill', [cc(LIST), pm('/dispatch Links --dry-run'), pm('/dispatch pause Meals'), pm('/dispatch progress'), pm('/dispatch fresh'), pm('/wrap and hold'), cc('Reading.'), pm('go 7')], ['07 starts 15:07']],
+    // A command says whose words come next no better than a brief does until that project has printed one.
+    ["a number after a command, with the other's brief still on screen", [cc(LIST), cc(BRIEF), pm('/dispatch Links'), pm('go 7')], [notRead('go 7', 3, NEITHER)]],
+    ['and so is one left out', [cc(LIST), cc(BRIEF), pm('/dispatch Links'), pm('skip 7')], [notRead('skip 7', 3, NEITHER)]],
+    ["and one after the other's command, with this one's brief still there", [cc(LIST), cc(OURS), pm('/dispatch Meals'), pm('go 7')], [notRead('go 7', 3, NEITHER)]],
+    // Typed while the other's brief was being written, and filed after it.
+    ['a number typed before a brief was said is no answer to it', [cc(LIST), cc(BRIEF), cc(OURS), cc(BRIEF), pm('skip 7', { stamp: at(2) })], ['07 out 15:02']],
+    ['one message with a brief of each is no answer to either', [cc(LIST), cc(`${BRIEF}\n\n${OURS}`), pm('go 7')], [notRead('go 7', 2, NEITHER)]],
+    ['whichever comes last', [cc(LIST), cc(`${OURS}\n\n${BRIEF}`), pm('skip 7')], [notRead('skip 7', 2, NEITHER)]],
+    ['one with briefs of two others is no word to this one', [cc(LIST), cc(`${BRIEF}\n\n${BRIEF.replace('Meals', 'Nights')}`), pm('go 7')], []],
+    ['one with two of the same is', [cc(LIST), cc(BRIEF), cc(`${OURS}\n\n${OURS}`), pm('go 7')], ['07 starts 15:03']],
     ['a sweep does', [cc(LIST), pm('/sweep'), cc('Reading.'), pm('go 7')], [notRead('go 7', 3, NEITHER)]],
     // Where a brief starts.
     ['a brief in bold under a line of talk is one', [cc(LIST), cc(`Here is where it stands.\n\n${BRIEF.replace(/^.*$/m, '**$&**')}`), pm('go 7')], []],
@@ -254,6 +305,8 @@ describe('a chat where a second project was opened', () => {
 
   it('on Loose ends a sweep opens nothing else', () => {
     expect(told(heard([cc(LIST), pm('/sweep'), cc('Reading.'), pm('go 7')], { known: { others: OTHERS, sweep: true } }))).toEqual(['takes over 15:01', '07 starts 15:03']);
+    // It opens this one, as its own command does: the brief above it no longer says whose a number is.
+    expect(told(heard([cc(LIST), cc(BRIEF), pm('/sweep'), pm('go 7')], { known: { others: OTHERS, sweep: true } }))).toEqual(['takes over 15:02', notRead('go 7', 3, NEITHER)]);
   });
 
   it('a list printed before the project was renamed is still its own', () => {
@@ -265,6 +318,12 @@ describe('a chat where a second project was opened', () => {
     expect(heardAsNothing([cc(LIST), cc('PR-01 merged.'), pm('go 7')])).toEqual(['07 starts 15:02']);
     expect(heardAsNothing([cc(LIST), cc(BRIEF), cc(OURS), pm('go 7')])).toEqual(['07 starts 15:03']);
     expect(heardAsNothing([cc(LIST), cc(OTHER), pm('go 7')])).toEqual([]);
+  });
+
+  it('a pause by this project\'s name is its own, whatever else is open and whatever `heard` makes of it', () => {
+    const typed = (words: string) => told(heard([cc(LIST), cc(BRIEF), pm(words)], { heard: { m3: 'nothing' } }));
+    expect(typed('/dispatch pause Links')).toEqual(['paused 15:02']);
+    for (const words of ['/dispatch pause Meals', '/dispatch pause', 'pause']) expect([words, typed(words)]).toEqual([words, []]);
   });
 
   it('what `heard` says is about this page, whosever list the message stands under, and may undo what it read there', () => {
@@ -299,6 +358,13 @@ describe('a message an update has taken in', () => {
 
   it('is known by its name, though a new machine has stamped it again', () => {
     expect(told(heard([...typed.slice(0, 5), pm('not today', { at: at(40) })], { readTo: { id: 'm6', at: at(5) } }))).toEqual(allTaken);
+  });
+
+  // A launch is set against the word it was asked for with, and an update may have taken that in.
+  it('still says when a row was last asked for', () => {
+    const ev = heard([cc(LIST), pm('go 2'), pm('go CUL-3303'), pm('go 2')], { readTo: { id: 'm3', at: at(2) } });
+    expect([[...ev.starts], [...ev.picks.keys()]]).toEqual([[['02', at(3)], ['03 + 04', at(2)]], ['02']]);
+    expect([...heard([cc(LIST), pm('go 2', { at: at(9) }), pm('go 2', { at: at(12) })], { platform: (id) => (id === 'm3' ? at(4) : undefined) }).starts]).toEqual([['02', at(9)]]);
   });
 
   it('is not printed again as `heard`', () => {
@@ -393,6 +459,11 @@ describe('a command', () => {
 
   it('a pause of this project is one, though the facts list it among the others too', () => {
     for (const text of ['/dispatch pause Links', `/dispatch pause ${LINKS.name}`]) expect([text, run(text, { known: { others: [...OTHERS, LINKS.name, LINKS.alias] } })]).toEqual([text, ['paused 15:00']]);
+  });
+
+  it('asks for a list, or does not', () => {
+    for (const text of ['/dispatch', '/dispatch Links', '/Dispatch links --dry-run', '/dispatch Wakeful nights', '<command-name>/dispatch</command-name>\n<command-args>Links</command-args>']) expect([text, asksForList(text)]).toEqual([text, true]);
+    for (const text of ['/dispatch wake · Links · PR-07 merged', '/dispatch pause', '/dispatch pause Links', '<command-name>/dispatch</command-name>\n<command-args>pause Links</command-args>', '/sweep', '/wrap', 'go project', 'dispatch Links']) expect([text, asksForList(text)]).toEqual([text, false]);
   });
 
   // go.ts reads the platform's copy of one message with no list beside it.

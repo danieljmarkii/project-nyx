@@ -136,7 +136,7 @@ export type Entry = { name: string; at: string; what?: string };
 export type Carried = {
   go: Pointer[]; // every update's, newest first: one posted before its reads were made may say none
   pauses: string[];
-  out: Entry[];
+  out: (Entry & { posted: string })[]; // `posted`: when the update that lists it was
   queued: Entry[]; // the newest run's alone: a row that left the queue left it
   // A session → the last message typed in it that an update took in, and when that was posted.
   readTo: Map<string, { id?: string; at?: string; posted: string }>;
@@ -156,8 +156,8 @@ export function carriedIn(posts: Post[]): Carried {
     const paused = closingLine(p.body, 'Paused');
     if (paused !== undefined && !isNone(paused)) out.pauses.push(dated(p, utc(paused)));
     const left = itemsIn(closingLine(p.body, 'Left out'));
-    for (const x of left.items) out.out.push({ name: x.name, at: dated(p, x.at) });
-    for (const x of left.odd.flatMap((o) => o.match(new RegExp(`CUL-\\d+|PR-${ROW}`, 'g')) ?? [])) out.out.push({ name: x.startsWith('CUL-') ? x : rowName(x), at: p.at });
+    for (const x of left.items) out.out.push({ name: x.name, at: dated(p, x.at), posted: p.at });
+    for (const x of left.odd.flatMap((o) => o.match(new RegExp(`CUL-\\d+|PR-${ROW}`, 'g')) ?? [])) out.out.push({ name: x.startsWith('CUL-') ? x : rowName(x), at: p.at, posted: p.at });
     // One from before this line existed took in everything typed until it was posted. One that
     // names no session read nobody: a chat can post for a project another one runs.
     const [who, id, at] = closingLine(p.body, 'Read to')?.split(' · ') ?? [];
@@ -359,7 +359,7 @@ export function handoffLines(tokens: number | undefined, project: string, alias:
     '  2. Post one **/dispatch run** status update ending in these lines, the new id filled in (check-update first):',
     ...closingLines({ ...closing, successor: '<the new session id>' }).map((l) => `       ${l}`),
     `  3. Delete this session's \`/dispatch progress · ${alias}\` trigger; the successor arms its own.`,
-    `  4. Tell the PM in one line that ${alias} carries on in the new session, and to leave this chat open until the rows it started have landed: they report here. Then stop. Step 0 forwards every later wake.`,
+    `  4. Tell the PM in one line that ${alias} carries on in the new session, that a go, a skip, a pause, an apply and a merge are typed there from now on, and to leave this chat open until the rows it started have landed: they report here. Then stop. Step 0 forwards every later wake.`,
   ];
 }
 

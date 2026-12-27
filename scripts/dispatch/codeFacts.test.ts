@@ -100,15 +100,16 @@ describe('the lib/ files production runs', () => {
 describe('what main says now', () => {
   const [LEDGER, GATE, GO] = ['scripts/steward/rollbacks.json', 'scripts/steward/selfMerge.ts', 'scripts/dispatch/go.ts'];
   const ledger = (...rollbacks: object[]) => JSON.stringify({ rollbacks });
-  const TWO = ledger({ pr: 501, why: 'it broke the build', by: 'the gate' }, { pr: 502 });
-  const undone = [{ pr: 501, why: 'it broke the build' }, { pr: 502, why: undefined }];
+  const TWO = ledger({ pr: 501, why: 'it broke the build', by: 'the gate', date: '2026-12-20' }, { pr: 502 });
+  const undone = [{ pr: 501, why: 'it broke the build', at: '2026-12-20T23:59:59Z' }, { pr: 502, why: undefined, at: undefined }];
   const SHIPPED = { [GATE]: 'const A = 1;\nexport const PUBLIC_BUILD_SHIPPED = true; // the first one\n' };
-  // A stand-in for git: what main holds, and whether it can be fetched. It keeps what was asked.
-  const git = (main: Record<string, string>, fetches = true) => {
+  // A stand-in for git: what main holds, whether it can be fetched, and when each line of the ledger
+  // was written. It keeps what was asked.
+  const git = (main: Record<string, string>, fetches = true, written: Record<string, string> = {}) => {
     const asked: string[] = [];
     const run: Git = (args) => {
       asked.push(args.join(' '));
-      const text = args[0] === 'fetch' ? (fetches ? '' : undefined) : main[args[1].replace('origin/main:', '')];
+      const text = args[0] === 'fetch' ? (fetches ? '' : undefined) : args[0] === 'log' ? written[args[3]] : main[args[1].replace('origin/main:', '')];
       if (text === undefined) throw new Error(`fatal: ${args[0]}`);
       return text;
     };
@@ -118,8 +119,26 @@ describe('what main says now', () => {
   it('is read from main as it is now: fetched first, then its three files, every line of the ledger', () => {
     const { run, asked } = git({ [LEDGER]: TWO, ...SHIPPED });
     expect(factsOnMain({ fetch: true, run })).toStrictEqual({ rollbacks: undone, publicBuild: true, renewed: undefined });
-    expect(asked).toEqual(['fetch --quiet origin main', ...[LEDGER, GATE, GO].map((f) => `show origin/main:${f}`)]);
+    expect(asked.filter((x) => !x.startsWith('log '))).toEqual(['fetch --quiet origin main', ...[LEDGER, GATE, GO].map((f) => `show origin/main:${f}`)]);
     expect(factsOnMain({ fetch: true, run: git({ [LEDGER]: ledger() }).run }).rollbacks).toEqual([]);
+  });
+
+  // The ledger holds the day alone, and a row asked for again that day was asked for before the
+  // merge was undone or after it. The commit that wrote its line knows the minute.
+  it('dates an undone merge by the commit that wrote its line, and by the end of its day where no commit is found', () => {
+    const { run, asked } = git({ [LEDGER]: TWO }, true, { '-S"pr": 501,': '2026-12-20T15:04:05+00:00\n' });
+    expect(factsOnMain({ fetch: true, run }).rollbacks!.map((r) => r.at)).toEqual(['2026-12-20T15:04:05+00:00', undefined]);
+    expect(asked.filter((x) => x.startsWith('log '))).toEqual([501, 502].map((n) => `log -1 --format=%cI -S"pr": ${n}, origin/main -- ${LEDGER}`));
+    // Found, and empty: git says nothing, and no error.
+    expect(factsOnMain({ fetch: true, run: git({ [LEDGER]: TWO }, true, { '-S"pr": 501,': '\n' }).run }).rollbacks![0].at).toBe('2026-12-20T23:59:59Z');
+  });
+
+  // A cloud checkout holds the last 50 commits. Older than those, a line reads as written by the oldest.
+  it('takes no commit from days after the day the ledger gives', () => {
+    const at = (wrote: string) => factsOnMain({ fetch: true, run: git({ [LEDGER]: TWO }, true, { '-S"pr": 501,': wrote, '-S"pr": 502,': wrote }).run }).rollbacks!.map((r) => r.at);
+    expect(at('2026-12-24T10:00:00+00:00')).toEqual(['2026-12-20T23:59:59Z', '2026-12-24T10:00:00+00:00']);
+    // The evening of the 20th in Chicago.
+    expect(at('2026-12-21T04:10:00+00:00')[0]).toBe('2026-12-21T04:10:00+00:00');
   });
 
   // A dispatcher runs for days, and its copy of main is as old as its last fetch. "Not read"

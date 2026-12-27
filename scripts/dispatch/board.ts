@@ -148,33 +148,54 @@ export function asksFor(plan: Plan, go?: BoardGo): string[] {
 }
 
 // What a session that has stopped waits for the PM to do. A database change is applied, and its PR
-// merged, by a word typed in the dispatcher's chat: the session that wrote it may do neither. One
-// that asks something is answered in its own words, whatever they are about: "should the migration
-// drop the old column?" is no migration ready to apply. A merge the page holds names what holds it,
-// unless that is only the word the line already asks for.
-export const isQuestion = (why: string) => /\?|\b(?:should|whether|or|choose|decide|pick)\b|(?<!,\s*)\bwhich\b/i.test(why);
+// merged, by a word typed in the dispatcher's chat: the session that wrote it may do neither. That
+// word is asked for only where all the session says is that it is ready for it. Any other reason is
+// printed as it stands: "the migration can lose rows", and "do not apply yet", are no migration to
+// apply. A merge the page holds names what holds it, unless that is only the word the line asks for.
+const READY = new RegExp(
+  [
+    '', // nothing said: its pull request is green and its session is done with it
+    String.raw`(?:(?:is |still )?(?:waiting|waits?|held) (?:on|for)|ready (?:for|to)|needs?) (?:(?:(?:the )?(?:PM|you)(?:['’]s| to type| to|:)?|your) )?["“'\x60]?(?:merge|apply)(?: (?:migration )?\d{3})?["”'\x60]?(?:,? (?:then|and) (?:(?:the )?(?:PM(?:['’]s)? )?)?merge)?`,
+    String.raw`(?:(?:reply with|type|say) )?["“'\x60]?apply (?:migration )?\d{3}["”'\x60]?(?:,? (?:then|and) (?:(?:the )?(?:PM(?:['’]s)? )?)?merge)?`,
+    String.raw`(?:reply with|type|say) ["“'\x60]?merge["”'\x60]?`,
+    String.raw`(?:the )?migration(?: \d{3})? (?:is )?ready(?: (?:to|for) (?:be applied|apply))?`,
+  ].map((x) => `^${x}\\.?$`).join('|'),
+  'i',
+);
+export const isReady = (why: string) => READY.test(why);
 const ONLY_THE_APPLY = /^merge gate: (?:the PM(?:['’]s| types) )?`?apply [^\s`;]+`?$/i;
-const FOR_A_MERGE = /^(?:waiting on (?:the )?PM(?:['’]s)? merge\.?)?$|\b(?:apply|applied|migration)\b/i;
+const gatesOf = (v?: Verdict) => v?.flags.filter((f) => f.startsWith('merge gate') && !ONLY_THE_APPLY.test(f)) ?? [];
 export function moveLine(m: PrMove, v?: Verdict): string {
   const why = (m.reason ?? '').trim();
-  if (!FOR_A_MERGE.test(why) || isQuestion(why)) return `${m.row} waits for you (#${m.pr}: ${cell(why)})`;
-  const gate = v?.flags.filter((f) => f.startsWith('merge gate') && !ONLY_THE_APPLY.test(f)).map((f) => `, ${f}`).join('') ?? '';
+  const gate = gatesOf(v).map((f) => `, ${f}`).join('');
+  if (!isReady(why) && !(gate && /^merge gate\b/i.test(why))) return `${m.row} waits for you (#${m.pr}: ${cell(why)})`;
   if (v?.applies?.length) return `${m.row} (#${m.pr}${gate}): type ${v.applies.map((n) => `"apply ${n}"`).join(', then ')} in the dispatcher's chat`;
   return gate ? `${m.row} (#${m.pr}${v!.state.kind === 'parked' ? ', parked' : ''}${gate})` : `${m.row} waits for your merge (#${m.pr})`;
 }
 // Every open pull request that waits for the PM, a row's or one started beside the page: the one
-// list the Board and the progress update both print. One whose session's word nobody has is the PM's.
+// list the Board and the progress update both print. One whose session's word nobody has is the PM's,
+// and nothing says it is ready for them. `gated`: what a release or a date holds, and no word of
+// theirs, so it is named after what they can answer now.
 const prOf = (v: Verdict) => (v.state.kind === 'open' || v.state.kind === 'parked' ? v.state.pr : undefined);
-const goingPr = (v: Verdict, moves: PrMove[] = []) => v.state.kind === 'open' && moves.some((m) => m.going && m.pr === prOf(v));
-export function movesForPm(plan: Plan, moves: PrMove[] = []): string[] {
+const goingPr = (v: Verdict, moves: PrMove[] = []) => moves.some((m) => m.going && m.pr === prOf(v));
+export function movesForPm(plan: Plan, moves: PrMove[] = []): { now: string[]; gated: string[] } {
   const told = moves.filter((m) => !m.going);
-  const rest = plan.verdicts.flatMap((v) => {
+  const out: { now: string[]; gated: string[] } = { now: [], gated: [] };
+  const put = (line: string, v?: Verdict) => {
+    const gates = gatesOf(v);
+    const only = gates.length > 0 && gates.every((g) => line.includes(g)) && !v?.applies?.length && !/\b(?:you|your|PM)\b/i.test(gates.join(' '));
+    out[only ? 'gated' : 'now'].push(line);
+  };
+  for (const v of plan.verdicts) {
     const pr = prOf(v);
-    if (!v.row || !pr || goingPr(v, moves) || told.some((m) => m.pr === pr)) return [];
-    const gate = v.flags.filter((f) => f.startsWith('merge gate')).map((f) => `, ${f}`).join('');
-    return [v.applies?.length ? moveLine({ row: `PR-${v.row}`, pr, going: false }, v) : `PR-${v.row} (#${pr}${v.state.kind === 'parked' ? ', parked' : ''}${gate})`];
-  });
-  return [...rest, ...told.map((m) => moveLine(m, plan.verdicts.find((v) => prOf(v) === m.pr)))];
+    if (!pr || goingPr(v, moves) || told.some((m) => m.pr === pr)) continue;
+    put(`PR-${v.row} (#${pr}${v.state.kind === 'parked' ? ', parked' : ''}${v.applies?.length ? `, adds migration ${v.applies.join(', ')}` : ''}${gatesOf(v).map((f) => `, ${f}`).join('')})`, v);
+  }
+  for (const m of told) {
+    const v = plan.verdicts.find((x) => prOf(x) === m.pr);
+    put(moveLine(m, v), v);
+  }
+  return out;
 }
 
 function startOf(r: RowId, go?: BoardGo): string {
@@ -191,8 +212,8 @@ function heads(plan: Plan, go?: BoardGo) {
     // A frozen one is named by the stop it causes, above.
     return s.kind === 'running' && s.onYou && !go?.stopped?.includes(`PR-${v.row} — `) ? [`PR-${v.row} (an answer in its session, since ${md(s.since)})`] : [];
   });
-  waiting.push(...movesForPm(plan, go?.moves));
-  for (const d of plan.doubled) waiting.push(`PR-${d.row} (two sessions build it, close one: ${d.sessions.join(', ')})`);
+  const { now, gated } = movesForPm(plan, go?.moves);
+  waiting.push(...now, ...plan.doubled.map((d) => `PR-${d.row} (two sessions build it, close one: ${d.sessions.join(', ')})`), ...gated);
   const orClosed = (r: RowId, says: string) => {
     const closed = plan.verdicts.find((v) => v.row === r)?.closed;
     return `PR-${r} (${closed ? `dispatch settles this first: ${closed}, with nothing merged` : says})`;

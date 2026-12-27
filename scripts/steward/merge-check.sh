@@ -698,9 +698,9 @@ if [ -n "${slug:-}" ] && gh api "repos/$slug/actions/workflows/$sim_workflow/run
     | ([$runs[] | select(.status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped")][0]
        | select(. != null and .conclusion != "success")
        | "note: the simulator run on main says \(.conclusion) (\(.html_url)). It holds nothing; read it, and file what it found if nobody has"),
-      # The newest cannot have been replaced by a later one, so cancelled there means no Mac came.
+      # The newest cannot have been replaced by a later one, so cancelled there is no Mac, or its time.
       ($runs[0] | select(. != null and .status == "completed" and .conclusion == "cancelled")
-       | "note: the newest simulator run on main never got a Mac (\(.html_url)), so nothing has run the app since. Ask for it again: gh api -X POST repos/\($slug)/actions/runs/\(.id)/rerun-failed-jobs")' \
+       | "note: the newest simulator run on main was cancelled (\(.html_url)): no Mac was free, or it ran out of time, so nothing has run the app since. Ask for it again: gh api -X POST repos/\($slug)/actions/runs/\(.id)/rerun-failed-jobs")' \
     "$tmp/sim-runs.json" 2>/dev/null
 fi
 
@@ -847,6 +847,11 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
     # Held: its reasons. Open: the lifted hits its reviews opened (A12, CUL-2994).
     printf '%s\n' "$sm_out" | tail -n +2 | { if [ "$max_list" -gt 0 ]; then head -n "$max_list"; else cat; fi; }
     if [ "$sm_rc" -eq 1 ]; then
+      # A PR that lands something other than what was checked: the session puts that right first,
+      # and the run after it says what, if anything, is left for the PM's word.
+      if printf '%s\n' "$sm_out" | grep -q '^  held .*; no typed merge clears it$'; then
+        production_next="next: do what that held line says, then run this again; it says then what is the PM's"
+      fi
       production=1
     elif [ -n "$deploy_fns" ]; then
       echo "  deploys   $deploys_text; every path it touches is open or reviewed, so it merges itself (CUL-2874, CUL-2994)"

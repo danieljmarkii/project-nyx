@@ -8,7 +8,7 @@
 // that can see it is the dispatcher, through `get_session`. Every run, wake and check-in
 // passes each child's `needs_action` here, and what this returns goes under *Needs you*.
 
-import { isQuestion } from './board.ts';
+import { isReady } from './board.ts';
 import type { Launch, SessionBucket } from './plan.ts';
 import { rowLabel, type Wake } from './stall.ts';
 
@@ -76,11 +76,11 @@ export function unread(input: Pick<PromptInput, 'alias' | 'launches' | 'sessions
 }
 
 // A database change is applied by a word typed in the dispatcher's chat. The session that wrote it
-// may not apply it, so the PM is never sent there with that word. A question about it is answered
-// there all the same, and only that session can take the answer.
+// may not apply it, so the PM is never sent there with that word. Anything else it says of it is
+// answered there all the same, and only that session can take the answer.
 export function promptLine(p: Prompt): string {
   const words = p.applies?.map((n) => `"apply ${n}"`).join(', then ');
-  if (words && !isQuestion(p.needsAction)) return `${p.row} — waits for ${words}, typed here and not in its own session: "${p.needsAction}" in "${p.title}" (${p.session})`;
+  if (words && isReady(p.needsAction)) return `${p.row} — waits for ${words}, typed here and not in its own session: "${p.needsAction}" in "${p.title}" (${p.session})`;
   const what = p.kind === 'permission' ? 'a permission prompt' : 'blocked';
   return `${p.row} — ${what}: "${p.needsAction}" in "${p.title}" (${p.session}); open that session and answer it${words ? `. ${words} itself is typed here, never there` : ''}`;
 }

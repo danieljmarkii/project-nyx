@@ -47,24 +47,32 @@ describe('Never at the same time', () => {
     `**Never at the same time (files):**\n\n* ${RULE}`,
     `*Never at the same time:* ${RULE}`,
     `> **Never at the same time:** ${RULE}`,
+    `_Never at the same time_\n\n* ${RULE}`,
+    `**_Never at the same time_**\n\n* ${RULE}`,
   ])('the section is found under any dress of its title: %j', (section) => {
     expect(rulesOf(section)).toEqual(['one at a time: 05 06']);
   });
 
   const HEAD = '### Never at the same time\n\n* PR-01 and PR-02.';
   const BOLD = '**Never at the same time:** PR-01 and PR-02.';
+  it('a longer word is no such title', () => {
+    expect(rulesOf(`### Never at the same timeline\n\n* ${RULE}`)).toEqual([]);
+  });
+
   it('a bracket after the title that names rows is said, never dropped with it', () => {
     for (const title of ['### Never at the same time (PR-05 and PR-06)', '**Never at the same time (PR-05 and PR-06)**']) expect(rulesOf(title)).toEqual(['not read: (PR-05 and PR-06)']);
   });
 
   // A rule under it was once dropped in silence, and both rows started.
-  it('it goes on below a line across the page, and past a table of its own, whose lines that name two rows nobody can read', () => {
+  it('it goes on below a line across the page, and past a table of its own, whose lines that name a row nobody can read', () => {
     const AFTER_A_LINE = ['one at a time: 01 02', 'one at a time: 05 06'];
     for (const title of [HEAD, BOLD]) {
       for (const line of ['---', '***', '___', '_ _ _', '- - -']) expect([line, rulesOf(`${title}\n\n${line}\n\n* PR-05 and PR-06.`)]).toEqual([line, AFTER_A_LINE]);
-      const table = '| Rows | Why |\n| -- | -- |\n| PR-05 and PR-06 | both edit the reader |\n| PR-05 | one screen |\n| 2026-12-05 | v1.06 of it |\n| 2026-12-05 | 2026-12-06 |\n| CUL-900 | one screen |\n| `pr-05` | `pr-06` |\n| v1.05 | v1.06 |\n| 5.1 | 6.2 |\n| #12 | #13 |\n| 05% | 06% |';
-      expect(rulesOf(`${title}\n\n${table}\n\n* PR-05 and PR-06.`)).toEqual(['one at a time: 01 02', 'not read: | PR-05 and PR-06 | both edit the reader |', 'one at a time: 05 06']);
+      const table = '| Rows | Why |\n| -- | -- |\n| PR-05 and PR-06 | both edit the reader |\n| PR-05 | one screen |\n| 2026-12-05 | v1.06 of it |\n| 2026-12-05 | 2026-12-06 |\n| CUL-900 | one screen |\n| `pr-05` | `pr-06` |\n| v1.05 | v1.06 |\n| 5.1 | 6.2 |\n| 10.5 h | 12.5 h |\n| #12 | #13 |\n| 05% | 06% |';
+      expect(rulesOf(`${title}\n\n${table}\n\n* PR-05 and PR-06.`)).toEqual(['one at a time: 01 02', 'not read: | PR-05 and PR-06 | both edit the reader |', 'not read: | PR-05 | one screen |', 'not read: | CUL-900 | one screen |', 'one at a time: 05 06']);
       for (const line of ['| 05 | 06 |', '| PR 5 | PR 6 |', '| PR5 | PR6 |', '| CUL-900 and CUL-901 |', '| 05-06 | one reader |', '| PR-05/06 | one reader |']) expect(rulesOf(`${title}\n\n${line}`)).toEqual(['one at a time: 01 02', `not read: ${line}`]);
+      // Opened as the page's own table is, with columns of its own.
+      expect(rulesOf(`${title}\n\n| PR | Issue | Waits for |\n|---|---|---|\n| PR-05 | CUL-5 | PR-06 |`)).toEqual(['one at a time: 01 02', 'not read: | PR-05 | CUL-5 | PR-06 |']);
     }
   });
 
@@ -74,6 +82,7 @@ describe('Never at the same time', () => {
     ['another field of the page', 'Ship bar: PR-05 and PR-06 are merged.\n* PR-05 and PR-06.'],
     ['another field in bold', '**Done means (rows):** 05, 06\n* PR-05 and PR-06.'],
     ["the page's own table", '| PR | Issue(s) | What it is | After | Lane |\n* PR-05 and PR-06.'],
+    ['one headed as a page once did', '| PR | Issue | What it is | After | Lane |\n* PR-05 and PR-06.'],
     ['the forecast', '**Forecast:** 8 rows\n* PR-05 and PR-06.'],
     ['the short name', 'Alias: Reader\n* PR-05 and PR-06.'],
     ['the critical path', '**Critical path to it:** PR-05 → PR-06\n* PR-05 and PR-06.'],
@@ -194,6 +203,10 @@ describe('Never at the same time', () => {
     'PR-01 and PR-02, one at a time: both edit the reader, but PR-02 goes ahead',
     'PR-01 and PR-02 (PR-03 may start at once)',
     'PR-05 and PR-06 (the reader PR-01 prints)',
+    // A look, a pause or a week between two rows is no reason for their order.
+    ...['your look between them', 'you pick which', 'the PM checks the phone', '02 is parked', '02 is paused', 'on hold', 'one lane for now', 'a week between them'].flatMap((why) => [`PR-01 → PR-02 (two migrations; ${why})`, `PR-01 and PR-02, one at a time: ${why}`]),
+    // And a reason that gives an order makes one of a rule that only keeps them apart.
+    ...['strict order', 'number order', 'row order', 'page order', '01 leads', '01 to lead', '01 ahead', 'in turn', 'in sequence'].map((why) => `PR-01 and PR-02 (migrations, ${why})`),
     'PR-05 and PR-06, one at a time on the phone',
     'PR-05 and PR-06, one at a time (the reader) on the phone',
     'Lifted 2026-12-01: PR-01 and PR-02, one at a time',
@@ -257,10 +270,18 @@ describe('Never at the same time', () => {
     ['something else of a row that runs beside anything', 'PR-05 runs beside everything and goes to the reviewer.'],
     ['something else of a row that runs beside a project', 'PR-05 runs beside every other row of Record and goes to the reviewer.'],
     ['nothing of its rows but an issue and a name', 'PR-05, CUL-900.'],
+    // An exception behind "every other row of", which was read as the project's name.
+    ...['but', 'bar', 'save', 'minus', 'less', 'without', 'excluding'].flatMap((word) => ['CUL-900', 'the cut'].map((what): [string, string] => [`which row it may not run beside, by "${word} ${what}"`, `PR-05 runs beside every other row of Record ${word} ${what}.`])),
+    ...['PR-03', 'CUL-900', '03'].map((what): [string, string] => [`"${what}" behind a project's name`, `PR-05 runs beside every other row of Record ${what}.`]),
+    ['a ban on everything', 'PR-05 and PR-06 run together. Nothing starts before noon.'],
+    ['what a row owns, and another it stands behind, by its bare number', 'PR-05 and PR-06 run together, PR-03 owns the reader 05 prints.'],
     ['what a row owns, and another page\'s work', 'PR-05 and PR-06 run together, PR-03 owns the reader CUL-900 prints.'],
     ['something else of a row, in brackets', 'PR-05 and PR-06 run together (PR-03 is another matter).'],
     ['who does it', 'PR-05 and PR-06 run together: you start them.'],
     ['that the PM does', 'PR-05 and PR-06 run together, on the PM.'],
+    ['whose call it is', 'PR-05 and PR-06 run together: the reader is your call.'],
+    ['what a row owns, by a file name with a dot in it, and where that goes', 'PR-05 and PR-06 run together. PR-03 owns theme.ts and goes to the reviewer.'],
+    ['something else of a row, in few words, after a project it runs beside', 'PR-05 runs beside every other row of Record and stays put.'],
     ...['later', 'for now', 'on hold', 'held', 'parked', 'paused'].map((word): [string, string] => [`"${word}"`, `PR-05 and PR-06 run together: the reader is ${word}.`]),
   ])('a line of leave that also says %s is not read', (_, says) => {
     const line = `Allowed, and named: ${says}`;
@@ -269,10 +290,12 @@ describe('Never at the same time', () => {
 
   // Each of these is leave but for the few words that hold a row back.
   it.each([
+    'pending the ruling', 'provided it is ruled', 'till the cut', 'subject to the ruling', 'blocked by the cut', 'with nothing else', 'with nobody else', 'with no one else', 'behind the cut',
     'once the cut is in', '→ PR-02', 'until the cut', 'unless the cut moves', 'if the cut is in', 'when the cut is in', 'while the cut is open', 'as soon as the cut is in', 'only this week', 'except on Friday', 'and never on Friday', 'and avoid the cut', 'with no more than two sessions', 'with no other row', 'alone', 'one at a time',
-    'and wait for the cut', 'and need PR-02', 'the reader first', 'the reader last', 'before the cut', 'after the cut', 'then the cut', 'and follow the cut', 'in sequential waves', 'and PR-06 goes second', 'and PR-06 goes third', 'in order', 'in this order', 'in that order',
+    'and wait for the cut', 'and need PR-02', 'the reader first', 'the reader last', 'before the cut', 'after the cut', 'then the cut', 'and follow the cut', 'in sequential waves', 'and PR-06 goes second', 'and PR-06 goes third', 'the reader goes second', 'the reader goes third', 'the table → the reader', 'in order', 'in this order', 'in that order',
   ])('leave for two rows "%s" is not read', (words) => {
-    expect(rulesOf(`### Never at the same time\n\n**Allowed, and named:** PR-05 and PR-06 run together ${words}.`)).toEqual([`not read: Allowed, and named: PR-05 and PR-06 run together ${words}.`]);
+    // Behind a colon too, where a reason stands and only the word itself says it is none.
+    for (const says of [`PR-05 and PR-06 run together ${words}.`, `PR-05 and PR-06 run together: ${words}.`]) expect(rulesOf(`### Never at the same time\n\n**Allowed, and named:** ${says}`)).toEqual([`not read: Allowed, and named: ${says}`]);
   });
 
   it.each(['run together', 'can go side by side', 'run alongside each other', 'may start at once', 'may start at the same time', 'run in parallel', 'may launch together', 'build together', 'are open at once', 'may be open together', 'both run together', 'may each start at once', 'together'])('leave may say that two rows "%s"', (words) => {
@@ -295,7 +318,7 @@ describe('Never at the same time', () => {
   });
 
   it('a line that opens "Allowed, and named" and goes on is leave; the bare label is not', () => {
-    expect(rulesOf('### Never at the same time\n\n**Allowed, and named:** PR-02 beside PR-06.')).toEqual(['leave']);
+    for (const label of ['**Allowed, and named:**', '**Allowed, and named**']) expect(rulesOf(`### Never at the same time\n\n${label} PR-02 beside PR-06.`)).toEqual(['leave']);
     expect(rulesOf('### Never at the same time\n\n**Allowed, and named:**\n\n* PR-02 and PR-06.')[0]).toBe('not read: Allowed, and named:');
     expect(rulesOf('### Never at the same time\n\n#### Allowed\n\n* PR-02 and PR-06.')[0]).toBe('not read: Allowed');
   });
@@ -469,13 +492,19 @@ describe('Merge gate', () => {
     ['Merge gate: none; its reviewer approves it.', 'none; its reviewer approves it'],
     ['Merge gate: none, see the round.', 'none, see the round'],
     ['Merge gate: none; your look, and the reaction gates PR-06.', 'none; your look, and the reaction gates PR-06'],
+    // The other row's gate, behind what somebody does with this one.
+    ['Merge gate: none; the PM merges it and gates PR-06.', 'none; the PM merges it and gates PR-06'],
+    ['Merge gate: none; the PM approves the words and that gates PR-06.', 'none; the PM approves the words and that gates PR-06'],
+    ['Merge gate: none; the PM approves these words which gates PR-06.', 'none; the PM approves these words which gates PR-06'],
+    ['Merge gate: none; the PM merges and gates PR-06.', 'none; the PM merges and gates PR-06'],
+    ['Merge gate: none; the change the PM signs by hand gates PR-06.', 'none; the change the PM signs by hand gates PR-06'],
     ["Merge gate: none; the PM's reaction gates PR-06, and your look this one.", "none; the PM's reaction gates PR-06, and your look this one"],
   ])('"%s" is the gate "%s"', (words, says) => {
     expect(gate(words)).toBe(says);
   });
 
   it.each([
-    ...['once', 'until', 'unless', 'except', 'but', 'before', 'after', 'when', 'if', 'only', 'or', 'not'].map((w) => `${w} the cut tag is pushed`),
+    ...['once', 'until', 'unless', 'except', 'but', 'before', 'after', 'when', 'if', 'only', 'or', 'not'].flatMap((w) => [`${w} the cut tag is pushed`, `${w} the PM's reaction gates PR-06`]),
     'as soon as the cut is in', 'while the cut is open', 'following the cut', 'must be pushed', 'Dr Chen signs', 'the reviewer has it',
     'you read it', 'your call', 'the PM merges it', 'read first', 'on a look', 'approved by hand', 'approval on the page', 'reviewed by hand', 'it waits', 'it holds',
   ])('"none; %s" is a gate', (words) => {

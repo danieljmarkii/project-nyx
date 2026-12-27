@@ -67,7 +67,7 @@ const ROLLBACKS = 'scripts/steward/rollbacks.json';
 const GATE = 'scripts/steward/selfMerge.ts';
 const GO = 'scripts/dispatch/go.ts';
 export type Git = (args: string[]) => string;
-export type OnMain = { rollbacks?: { pr: number; why?: string }[]; publicBuild?: boolean; renewed?: { on: string; issue: string } };
+export type OnMain = { rollbacks?: { pr: number; why?: string; at?: string }[]; publicBuild?: boolean; renewed?: { on: string; issue: string } };
 const git: Git = (args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 });
 export function factsOnMain(o: { fetch: boolean; run?: Git }): OnMain {
   const run = o.run ?? git;
@@ -81,8 +81,16 @@ export function factsOnMain(o: { fetch: boolean; run?: Git }): OnMain {
   if (o.fetch && tried(() => run(['fetch', '--quiet', 'origin', 'main'])) === undefined) return {};
   const read = <T>(file: string, of: (text: string) => T): T | undefined =>
     tried(() => of(run(['show', `origin/main:${file}`]))) ?? (o.fetch ? undefined : tried(() => of(fs.readFileSync(path.join(ROOT, file), 'utf8'))));
+  // The ledger holds the day, and the commit that wrote its line the time: a row asked for again that
+  // same day was asked for before the undo or after it. With no such commit here, the day's end: a
+  // checkout that holds only the newest history gives the oldest commit it has, which is days later.
+  const undoneAt = (r: { pr: number; date?: string }) => {
+    const wrote = tried(() => run(['log', '-1', '--format=%cI', `-S"pr": ${r.pr},`, 'origin/main', '--', ROLLBACKS]).trim());
+    const ends = r.date && `${r.date}T23:59:59Z`;
+    return wrote && !(Date.parse(wrote) - Date.parse(ends ?? '') > 24 * 3_600_000) ? wrote : ends;
+  };
   return {
-    rollbacks: read(ROLLBACKS, (text) => (JSON.parse(text) as { rollbacks: { pr: number; why?: string }[] }).rollbacks.map((r) => ({ pr: r.pr, why: r.why }))),
+    rollbacks: read(ROLLBACKS, (text) => (JSON.parse(text) as { rollbacks: { pr: number; why?: string; date?: string }[] }).rollbacks.map((r) => ({ pr: r.pr, why: r.why, at: undoneAt(r) }))),
     publicBuild: read(GATE, (text) => {
       const says = /^export const PUBLIC_BUILD_SHIPPED = (true|false);/m.exec(text)?.[1];
       return says === undefined ? undefined : says === 'true';

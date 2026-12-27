@@ -11,7 +11,9 @@
 // PM can type. `heard` can start rows, take them out, pause, or say `nothing`. It can turn a
 // message into the project's go only when the message holds those words, and start a row only when
 // it says go, start or launch and names no other. Of a message the script read by itself it can
-// only take more out: "pause" stays a pause, whatever `heard` makes of it.
+// only take more out: "pause" stays a pause, whatever `heard` makes of it. Where that reading fits
+// nothing here (a row the page has not got, a plain "go" away from its list), `heard` says what it
+// starts, and its stops stand all the same.
 //
 // ONE CHAT CAN RUN TWO PROJECTS, and `go 06` is a row of each. From the moment a second one is
 // opened there, a row's number counts for the project whose list or brief it stands right under;
@@ -42,6 +44,7 @@ export type Events = {
   takeOver?: Dated;
   outs: Map<string, string>; // a row of the page, or a `CUL-NNN` no row carries → when
   picks: Map<string, Dated>;
+  starts: Map<string, string>; // the newest start typed for a row here, taken in by an update or not → when
   unread: Unsettled[];
   took: string[]; // what `heard` said, for the PM to see
   newest?: Dated; // the last message a person typed here
@@ -72,6 +75,11 @@ const partsOf = (text: string): { verb: string; rest: string } | undefined => {
   const m = /^\s*\/([\w:-]+)(?:\s+([^]*))?$/.exec(tagged);
   return m ? { verb: m[1].toLowerCase(), rest: (m[2] ?? '').replace(/["'“”‘’`*]/g, '').replace(/\s+/g, ' ').trim().toLowerCase() } : undefined;
 };
+/** Whether these typed words ask for a project's list: any `/dispatch` but a wake's, or a pause. */
+export const asksForList = (text: string) => {
+  const c = partsOf(text);
+  return c?.verb === 'dispatch' && !/^(?:wake|pause)\b/.test(c.rest);
+};
 const NO_PROJECT = /^(?:wake|note|progress|fresh|pause)\b/;
 const bareOf = (rest: string) => rest.replace(/--dry-run\b|--row\s+cul-\d+/g, '').trim();
 // `weight food` names "Weight: food and amounts": it opens as the name does, and each word of it
@@ -83,11 +91,18 @@ const isMine = (words: string, mine: string[], others: string[]) => {
   const whole = (of: string[]) => of.some((n) => wordsOf(n).join(' ') === wordsOf(words).join(' '));
   return whole(mine) || (names(words, mine) && !whole(others));
 };
-// A command that opens another project in this chat.
-const opensOther = (text: string, project: Pick<ProjectRef, 'name' | 'alias'>, known: Known): boolean => {
+// A command that opens a project in this chat, this one or another. What stood above it is no
+// longer what a bare number answers.
+const opens = (text: string, project: Pick<ProjectRef, 'name' | 'alias'>, known: Known): 'this' | 'other' | undefined => {
   const c = partsOf(text);
-  if (!c || (c.verb === 'sweep' && !known.sweep)) return !!c;
-  return c.verb === 'dispatch' && !NO_PROJECT.test(c.rest) && !!bareOf(c.rest) && !isMine(bareOf(c.rest), [project.name, project.alias], known.others);
+  if (c?.verb === 'sweep') return known.sweep ? 'this' : 'other';
+  if (c?.verb !== 'dispatch' || NO_PROJECT.test(c.rest) || !bareOf(c.rest)) return undefined;
+  return isMine(bareOf(c.rest), [project.name, project.alias], known.others) ? 'this' : 'other';
+};
+// `/dispatch pause weight`: whose it is stands in it, whatever else is open here (`command` reads it).
+const pausesByName = (text: string): boolean => {
+  const c = partsOf(text);
+  return c?.verb === 'dispatch' && /^pause\s+\S/.test(c.rest);
 };
 function command(text: string, project: Pick<ProjectRef, 'name' | 'alias'>, known: Known): Read | undefined {
   const c = partsOf(text);
@@ -107,16 +122,17 @@ function command(text: string, project: Pick<ProjectRef, 'name' | 'alias'>, know
   return !bare || names(bare, mine) || names(bare, known.others) ? NOTHING : { why: 'the command says more than a project' };
 }
 
-// The project a brief or a digest is about, by the line that heads it (`/dispatch · Weight · 9:30 AM`).
-const briefOf = (text: string) => /^\W*\/dispatch · ([^·\n]+?) ·/m.exec(text)?.[1];
+// The projects a brief or a digest is about, by the line that heads each (`/dispatch · Weight · 9:30 AM`).
+const briefsIn = (text: string) => [...text.matchAll(/^\W*\/dispatch · ([^·\n]+?) ·/gm)].map((m) => m[1]);
 
 // A number that names a row and is no count ("all 4", "3 more"), PR (#1786), version or time.
 const NUMBER = /(?<![\w.#:/-])(?:pr-?\s?)?0?(\d{1,2}[a-z]?)(?![\w:/%]|\.\d)(?!\s+(?:more|new|sessions?|slots?|rows?|prs?|pieces?|rounds?|days?|hours?|minutes?|weeks?|of)\b)/gi;
 const STARTS = /\b(?:go|start|launch|dispatch|kick|run)\b/i;
+const TAKES = /\brecommend(?:ed|ations?)\b/i; // "All four recommended", in reply to the list that recommends them
 // Why `heard` cannot start these rows from this message, or nothing.
-function whyNotStarted(text: string, starts: RowId[], rows: PageRows): string | undefined {
+function whyNotStarted(text: string, starts: RowId[], rows: PageRows, inReply: boolean): string | undefined {
   if (!starts.length) return undefined;
-  if (!STARTS.test(text)) return 'the message says neither go, start nor launch';
+  if (!STARTS.test(text) && !(inReply && TAKES.test(text))) return 'the message says neither go, start nor launch';
   const said = [...text.replace(/\ball\s+\d+/gi, 'all').matchAll(NUMBER)].map((m) => m[1].toLowerCase());
   const named = rows.filter((r) => r.id.split(' + ').some((p) => said.includes(p.replace(/^0/, ''))) || r.issues.some((i) => new RegExp(`(?<!\\d)${i.slice(4)}(?!\\d)`).test(text))).map((r) => r.id);
   const other = named.length ? starts.find((r) => !named.includes(r)) : undefined;
@@ -150,32 +166,40 @@ export type HearInput = {
   late?: ReadonlySet<string>; // lists the platform dates after the go that follows them here
   readTo?: { id?: string; at?: string }; // the last message an update took in
   platform?: (id: string) => string | undefined; // when the platform says a message was typed
+  dropped?: (id: string) => boolean; // its start cannot be dated, and `heard` drops it (go.ts)
 };
+type Head = { turn: Turn; ours?: boolean; alias: string };
 
 export function hear(i: HearInput): Events {
-  const ev: Events = { gos: [], outs: new Map(), picks: new Map(), unread: [], took: [] };
+  const ev: Events = { gos: [], outs: new Map(), picks: new Map(), starts: new Map(), unread: [], took: [] };
   const key = projectKey(i.project.url);
   let list: { turn: Turn; offer: Offer } | undefined; // the nearest list above, any project's
-  // The nearest list or brief above, and whether it is this project's: undefined when it names one
-  // the facts do not.
-  let head: { turn: Turn; alias: string; ours?: boolean } | undefined;
-  let said: Turn | undefined; // the last thing the session said
+  // Each list or brief so far, and whether it is this project's: undefined when it names one the
+  // facts do not, or two of them, and where a command opened a project after it.
+  const heads: Head[] = [];
+  const said: Turn[] = []; // what the session said
   let two = false; // a second project has been opened in this chat
   const last = i.turns.findIndex((t) => t.who === 'person' && t.uuid === i.readTo?.id);
   for (const [n, t] of i.turns.entries()) {
     if (t.who === 'session') {
-      said = t;
+      said.push(t);
       const offer = i.late?.has(t.uuid) ? undefined : readOffer(t.text);
       if (offer) list = { turn: t, offer };
-      const about = offer?.alias ?? briefOf(t.text);
-      if (about !== undefined) {
-        const ours = offer ? offer.project === key : isMine(about, [i.project.name, i.project.alias], i.known.others) || (names(about, i.known.others) ? false : undefined);
-        head = { turn: t, alias: about, ours };
-        two ||= !ours;
+      const about = offer ? [offer.alias] : briefsIn(t.text);
+      if (about.length) {
+        const is = (x: string) => (offer ? offer.project === key : isMine(x, [i.project.name, i.project.alias], i.known.others) || (names(x, i.known.others) ? false : undefined));
+        const ours = [...new Set(about.map(is))];
+        heads.push({ turn: t, alias: about[0], ours: ours.length === 1 ? ours[0] : undefined });
+        two ||= ours.length > 1 || !ours[0];
       }
       continue;
     }
-    two ||= opensOther(t.text, i.project, i.known);
+    const opened = opens(t.text, i.project, i.known);
+    if (opened) heads.push({ turn: t, alias: i.project.alias });
+    two ||= opened === 'other';
+    // The nearest above it, by the time it was typed: one that was still being written answers nothing.
+    const above = <T>(xs: T[], at: (x: T) => string) => xs.filter((x) => !(ms(at(x)) > ms(t.stamp))).at(-1);
+    const head = above(heads, (x) => x.turn.at);
     // A new machine is handed the last message again and stamps it anew: the update that took it
     // in, or the platform, says when it was typed. `placed` is its place in this record.
     const was = n === last ? i.readTo?.at : undefined;
@@ -195,44 +219,65 @@ export function hear(i: HearInput): Events {
     const under = list && ours === (list.offer.project === key) ? list : undefined; // the list it can answer
     const means = i.heard?.[t.uuid];
     const ctx = { alias: named.alias, name: named.name, rows: under?.offer.rows.length, asks: under?.offer.asks };
-    const near = head?.ours !== undefined && said === head.turn;
-    const sure = ours && (!two || near);
-    const got = readTyped(t.text, means, ctx, { ...i.known, here: i.project }, sure);
+    const before = above(said, (x) => x.at); // the last thing said before it
+    const near = head?.ours !== undefined && before === head.turn;
+    const known = { ...i.known, here: i.project };
+    // `heard` is written for this project's plan, so its rows are this project's.
+    const mine = (names: string[]) => (ours || means !== undefined ? names : names.filter((x) => i.rows.some((r) => r.issues.includes(x))));
+    const isRow = (x: string) => !!rowsNamed(i.rows, x) || !!under?.offer.rows.some((r) => rowsNamed([{ id: r.row, issues: [] }], x));
+    // What in it fits nothing here, as somebody has to settle it.
+    const unfit = (x: Said): string | undefined => {
+      const [start, out] = [mine(x.start), mine(x.out)];
+      const lost = start.find((r) => !rowsNamed(i.rows, r)) ?? out.find((r) => !isRow(r));
+      if (lost) return `the page has no PR-${lost}`;
+      const shared = start.find((r) => (rowsNamed(i.rows, r)?.length ?? 0) > 1);
+      if (shared) return `${shared} is on ${rowsNamed(i.rows, shared)!.map((r) => `PR-${r}`).join(' and ')}, so it names no one row`;
+      // `go 3, skip 4` over the row `03 + 04`: one session builds both, so it cannot do the one alone.
+      const both = start.flatMap((r) => rowsNamed(i.rows, r) ?? []).find((r) => out.some((o) => rowsNamed(i.rows, o)?.includes(r)));
+      return both && `it starts PR-${both} and leaves it out`;
+    };
+    const plain = (x: Said) => x.go === 'plain' && !(under && before === under.turn && under.offer.last);
+    const itself = means === undefined ? undefined : readTyped(t.text, undefined, ctx, known);
+    const alone = itself && 'said' in itself ? itself.said : undefined; // what the script reads in it by itself
+    const owned = (ours && (!two || near)) || pausesByName(t.text);
+    const sure = owned && !(alone && (unfit(alone) || plain(alone)));
+    const got = readTyped(t.text, means, ctx, known, sure);
     if ('why' in got) {
       unread(got.why);
       continue;
     }
     const s = got.said;
-    // `heard` is written for this project's plan, so its rows are this project's.
-    const mine = (names: string[]) => (ours || means !== undefined ? names : names.filter((x) => i.rows.some((r) => r.issues.includes(x))));
+    if (owned && alone && !sure) {
+      s.out = [...new Set([...s.out, ...alone.out.filter(isRow)])];
+      s.start = s.start.filter((x) => !s.out.includes(x));
+      if (alone.pause) s.pause = true;
+    }
+    if (i.dropped?.(t.uuid)) Object.assign(s, { start: [], takeOver: undefined });
     const [start, out] = [mine(s.start), mine(s.out)];
     if (two && means === undefined && !near && (s.go || [...s.start, ...s.out].some((x) => !x.startsWith('CUL-')))) {
       unread('two projects have been open in this chat, and it stands under neither one\'s list or brief');
       continue;
     }
-    const itself = means === undefined ? undefined : readTyped(t.text, undefined, ctx, { ...i.known, here: i.project });
-    const guessed = !!itself && (!sure || 'why' in itself || isNothing(itself.said)); // only `heard` says what it moves here
-    const bad = guessed ? whyNotStarted(t.text, start.flatMap((x) => rowsNamed(i.rows, x) ?? [x]), i.rows) : undefined;
+    const guessed = !!itself && (!sure || !alone || isNothing(alone)); // only `heard` says what it moves here
+    const bad = guessed ? whyNotStarted(t.text, start.flatMap((x) => rowsNamed(i.rows, x) ?? [x]), i.rows, ours && near) : undefined;
     if (bad) {
       unread(`\`heard\` says "${means}" for it, and ${bad}. Ask for "go ${start.join(' ')}"`);
       continue;
     }
-    const lost = [...start, ...out].find((x) => !rowsNamed(i.rows, x) && !(out.includes(x) && under?.offer.rows.some((r) => rowsNamed([{ id: r.row, issues: [] }], x))));
-    const shared = start.find((x) => (rowsNamed(i.rows, x)?.length ?? 0) > 1);
-    // `go 3, skip 4` over the row `03 + 04`: one session builds both, so it cannot do the one alone.
-    const both = start.flatMap((x) => rowsNamed(i.rows, x) ?? []).find((r) => out.some((x) => rowsNamed(i.rows, x)?.includes(r)));
-    if (lost || shared || both) {
-      unread(lost ? `the page has no PR-${lost}` : shared ? `${shared} is on ${rowsNamed(i.rows, shared)!.map((r) => `PR-${r}`).join(' and ')}, so it names no one row` : `it starts PR-${both} and leaves it out`);
+    const misfit = unfit(s);
+    if (misfit) {
+      unread(misfit);
       continue;
     }
     for (const x of out) for (const r of rowsNamed(i.rows, x) ?? []) ev.outs.set(r, later(ev.outs.get(r), at));
     if (s.pause) ev.pause = later(ev.pause, at);
+    for (const x of start) for (const r of rowsNamed(i.rows, x)!) ev.starts.set(r, later(ev.starts.get(r), at));
     if (posted) continue;
     for (const x of start) for (const r of rowsNamed(i.rows, x)!) if (!(ms(ev.picks.get(r)?.at) > ms(at))) ev.picks.set(r, { id: t.uuid, at });
     if (s.takeOver && !(ms(ev.takeOver?.at) > ms(at))) ev.takeOver = { id: t.uuid, at };
     if (means !== undefined) ev.took.push(`${quote} as ${inWords(s)}${s.go && !ours ? `, for ${named.alias}: it starts nothing here` : ''}`);
     if (!s.go || !ours) continue;
-    if (s.go === 'plain' && !(under && said === under.turn && under.offer.last)) unread(`${under ? 'something was said after the list' : 'no list was printed above it'}, so a plain "go" could answer that. Say which rows it starts`);
+    if (plain(s)) unread(`${under ? 'something was said after the list' : 'no list was printed above it'}, so a plain "go" could answer that. Say which rows it starts`);
     else if (!under) unread("no list of this project's rows was printed above it", true);
     else ev.gos.push({ offer: under.turn.uuid, go: t.uuid, at });
   }

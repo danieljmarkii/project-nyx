@@ -63,16 +63,74 @@ describe('a wait nothing else reads', () => {
     expect(gaps(`${WHOLE} ${words}`)).toEqual([]);
   });
 
+  // Where it does not open the sentence: behind a bracket, a symbol, the mode or a comma.
+  it.each<[string, string]>([
+    [`(On hold until the round is ruled.) ${WHOLE}`, 'On hold until the round is ruled'],
+    [`${WHOLE} (CUL-900, parked until spring)`, 'parked until spring)'],
+    [`${WHOLE} (CUL-900, waits for the look)`, 'waits for the look)'],
+    [`${WHOLE} ([CUL-900], waits for the look)`, 'waits for the look)'],
+    [`${WHOLE} _On hold_ until the look.`, 'On hold until the look'],
+    [`${WHOLE} Waits on the reader_state_ row.`, 'Waits on the reader_state row'],
+    [`${WHOLE} ⏸ Parked until spring.`, 'Parked until spring'],
+    [`${WHOLE} → waits for the look.`, 'waits for the look'],
+    ['Mode: BUILD, on hold until the round is ruled. Done when: it prints. Verify with: the suite.', 'on hold until the round is ruled'],
+    [`${WHOLE} Edits the reader, parked for now.`, 'parked for now'],
+    [`${WHOLE} Edits the reader, paused.`, 'paused'],
+    [`${WHOLE} After **CUL-900** merges.`, 'After **CUL-900** merges'],
+    [`${WHOLE} After 02, because both edit the reader.`, 'After 02, because both edit the reader'],
+    ...['Once 02 merges', 'After 02 ships', 'After 02 is in', 'Once 02 has merged', 'Once 02 closes', 'After 02 or 03', 'Once 02 and 03 are in', 'After 02 lands', 'After 02 because both edit the reader', 'After 02 so the reader is there', 'After 02 since both edit the reader', 'After 02, if they have merged', 'After PR 02 merges'].map((w): [string, string] => [`${WHOLE} ${w}.`, w]),
+    ...['_02_', '__02__'].map((n): [string, string] => [`${WHOLE} After ${n} merges.`, 'After 02 merges']),
+    [`${WHOLE} Needs 02.`, 'Needs 02'],
+  ])('%j says it too', (note, wait) => {
+    expect(gaps(note)).toEqual([said(wait)]);
+  });
+
+  it('behind a mode it cannot be sure of too', () => {
+    for (const mode of ['Mode: DISCOVERY', '**Mode: DISCOVERY**', '**BUILD**']) expect(gaps(`${mode}, waits for the look. Done when: it prints. Verify with: the suite.`)).toContain(said('waits for the look'));
+  });
+
+  it.each([
+    'After 24 hours it prints again.', 'After 10 PM it prints a dash.', 'Once 80% are in, it prints.', 'After 10:30 it prints a dash.', 'After 1.5 hours it prints.', 'After 10.5 hours it prints.', 'Waits one second and prints.', 'Needs 12 columns.',
+    'The reader prints a dash (after PR-02 it printed nothing).', 'The reader prints it (once CUL-900 merged it).', 'It prints rows, paused rows too.', 'It prints a row - not a table.', 'The on hold mark, parked rows and all.',
+  ])('and %j holds nothing', (words) => {
+    expect(gaps(`${WHOLE} ${words}`)).toEqual([]);
+  });
+
+  // The brackets of the note's own marker hold the issue, and are dropped when that is all.
+  it("one in the brackets of the note's own marker is said, and an issue there is not", () => {
+    expect(gapsOf(`**PR-01** (CUL-900, on hold until the round is ruled): ${WHOLE}`)).toEqual([said('on hold until the round is ruled)')]);
+    expect(gapsOf(`**PR-01 (on hold until the round is ruled):** ${WHOLE}`)).toEqual([said('on hold until the round is ruled): Mode: BUILD')]);
+    for (const label of ['(CUL-900)', '(CUL-900, was PR-02)', '(absorbs CUL-900 (see CUL-901))']) expect([label, gapsOf(`**PR-01** ${label}: ${WHOLE}`)]).toEqual([label, []]);
+  });
+
+  // One that only repeats After once hid the next.
+  it.each<[string, string]>([
+    ['Runs after PR-02 (both edit the reader). Parked until the words are ruled.', 'Parked until the words are ruled'],
+    ['After PR-02, because both edit the reader. Not before the PM has read the words.', 'Not before the PM has read the words'],
+    ['Starts after PR-02 (both edit the reader), and only once the PM has read the words.', 'Starts after PR-02 (both edit the reader), and only once the PM has read the words'],
+    ['After PR-02, because the PM reads the words first.', 'After PR-02, because the PM reads the words first'],
+    ['After PR-02 (it needs your look).', 'After PR-02 (it needs your look)'],
+    ['After PR-02, since it prints the reader, and then the cut.', 'After PR-02, since it prints the reader, and then the cut'],
+  ])('"%s", with After PR-02, still says what After does not', (words, wait) => {
+    expect(gapsOf(`**PR-01:** ${WHOLE} ${words}`, undefined, { after: 'PR-02' })).toEqual([said(wait.slice(0, 80))]);
+  });
+
   // Its After holds the row on the same thing, and the note only says why.
   it.each<[string, string, boolean]>([
     ['After PR-02, because both edit the reader', 'PR-02', true],
     ['Runs after PR-02 (both edit the reader)', 'PR-02', true],
     ['Starts after PR-02 and CUL-900, since both edit the reader', 'PR-02, CUL-900 merged', true],
     ['After PR-02', 'PR-02', true],
+    ['After 02, because both edit the reader', 'PR-02', true],
+    ['After **PR-02**, because both edit the reader', 'PR-02', true],
+    ['After PR 02, because both edit the reader', 'PR-02', true],
+    ['After _02_, because both edit the reader', 'PR-02', true],
+    ['After 03, because both edit the reader', 'PR-02', false],
     ['After PR-02, CUL-900', 'PR-02, CUL-900 merged', true],
     ['Comes after PR-02, so the reader is there', 'PR-02', true],
     ...['all three edit it', 'they share a file', 'it prints the reader'].map((why): [string, string, boolean] => [`After PR-02 (${why})`, 'PR-02', true]),
     ['After PR-02 (and the cut tag)', 'PR-02', false],
+    ['After PR-02 (both edit the reader) and the cut tag', 'PR-02', false],
     ['Runs after CUL-900, because both edit the reader', '—', false],
     ['After PR-02, because both edit the reader', '—', false],
     ['After PR-02 and CUL-900', 'PR-02', false],
@@ -96,27 +154,35 @@ it.each([
   'The printer (on hold)', '~~The printer~~', 'The printer (parked until spring)', 'The printer (held)', 'The printer (Paused)', 'The printer (dropped)', 'The printer (cut from this round)', 'The printer (canceled)', 'The printer (cancelled)',
   'The printer (not now)', 'The printer (later)', 'The printer (after the cut tag)', 'The printer (until the round is ruled)', 'The printer (skipped)', 'The printer (removed)', 'The printer (superseded by 03)', 'The printer (merged as #1900)', 'The printer (done)', 'The printer. **Moved to Record**', 'The printer. **Folded into 01**',
   'The printer [on hold]', 'The printer (**on hold**)', 'The printer (*on hold*)', 'The printer (_on hold_)', 'The printer (__held__)', '(On hold) The printer', 'The printer (blocked)', 'The printer (deferred)', 'The printer (postponed)', 'The printer (waiting on the look)',
+  'The printer (hold)', 'The printer. **Hold.**', 'The printer (not yet)', 'The printer (do not start yet)', 'The printer (not needed any more)', 'The printer (no longer wanted)', 'The printer (next week)', 'The printer (only with 02)', 'The printer (only when 02 lands)', 'The printer (only after the look)', 'The printer (only once it is ruled)',
+  'The printer (when PR-02 lands)', 'The printer (when CUL-900 lands)', 'The printer (when [CUL-900] lands)', 'The printer (stop)', 'The printer (stopped)', 'The printer (out of scope)', 'The printer (killed)', 'The printer (closed)', 'The printer (obsolete)', 'The printer (pending the look)', 'The printer (TBD)', 'The printer (replaced by 02)', 'The printer (rolled into 02)', 'The printer (merges into 02)', 'The printer (merge with 02)', 'The printer (shipped)',
 ])('a title that says the row is held or dropped holds it: %s', (what) => {
   expect(gaps(WHOLE, what)).toEqual(['its title says it is held or dropped: say in After what it waits for, or take it off Done means']);
 });
 
 // A page sets rows aside under a heading or a wave's title, and the row's own line says nothing.
 describe('a row that stands with the ones set aside', () => {
-  const aside = (title: string) => `it stands under "${title}", which reads as set aside: say in After what it waits for, or take it off Done means`;
+  const aside = (title: string) => `it stands under "${title}", which reads as set aside: say in After what it waits for, take it off Done means, or reword the title`;
   const NOTE = `**PR-01:** ${WHOLE}`;
-  it.each(['Later', 'Not now', 'Parked', 'On hold', 'Cut from this round', 'Deferred to spring', 'After your device look', 'Wave 3: after the PM rules', 'Waits for the ruling', 'Waits on the key', 'Paused', 'Dropped', 'Off the run order'])('"%s" over it holds it, as a heading or a wave', (title) => {
+  it.each(['Later', '_Later_', '_Parked_ until spring', 'Not now', 'Parked', 'On hold', 'Cut from this round', 'Deferred to spring', 'After your device look', 'Wave 3: after the PM rules', 'Waits for the ruling', 'Waits on the key', 'Paused', 'Dropped', 'Off the run order',
+    'Waiting on the PM', 'Waiting for the look', 'Held for the PM', 'Blocked', 'Postponed', 'Canceled', 'Cancelled', 'Wave 3 · Later', 'Wave 3: later, two weeks in', 'Wave 3 (later)', 'Kept for later', 'Cut for now', 'Cut', 'Removed from this round', 'Not yet', 'Someday', 'Backlog', 'Skipped', 'Out of scope', 'Needs the PM', 'Needs your look', 'On your yes'])('"%s" over it holds it, as a heading or a wave', (title) => {
     expect(gapsOf(NOTE, undefined, { over: `### ${title}\n\n` })).toEqual([aside(title)]);
     expect(gapsOf(NOTE, undefined, { wave: `| **${title}** | | | | |\n` })).toEqual([aside(title)]);
     // Off the Done means path no go reaches it, and the PM's own word starts it.
     expect(gapsOf(NOTE, undefined, { over: `### ${title}\n\n`, onPath: false })).toEqual([]);
   });
 
-  it.each(['Run order', 'Wave 2: the reader', 'What we build', 'After the reader lands'])('"%s" over it does not', (title) => {
+  // The house's words for other things too.
+  it.each(['Run order', 'Wave 2: the reader', 'What we build', 'After the reader lands', 'Run order (re-cut 2026-12-26)', 'Wave 1 · Before the 1.2.0 cut', 'Now and later', 'Wave 4: the later-stage rows', 'Later-stage rows', 'What the reader needs', 'Based on your brief'])('"%s" over it does not', (title) => {
     expect(gapsOf(NOTE, undefined, { over: `### ${title}\n\n`, wave: `| **${title}** | | | | |\n` })).toEqual([]);
   });
 
   it('a heading counts for the rows of each wave under it', () => {
     expect(gapsOf(NOTE, undefined, { over: '### Later\n\n', wave: '| **Wave 2: the reader** | | | | |\n' })).toEqual([aside('Later')]);
+  });
+
+  it('each heading over the table counts, and not only the nearest', () => {
+    expect(gapsOf(NOTE, undefined, { over: '## Later\n\n### The reader\n\n' })).toEqual([aside('Later')]);
   });
 
   it('a long title is cut, and the row under the next heading is free of it', () => {
@@ -126,7 +192,7 @@ describe('a row that stands with the ones set aside', () => {
   });
 });
 
-it.each(['A held note prints its reason', 'The cut tag, after the build', 'The printer (a paper hold)'])('a title that only uses such a word does not: %s', (what) => {
+it.each(['The banner (when offline)', 'The stopwatch', 'A held note prints its reason', 'The cut tag, after the build', 'The printer (a paper hold)'])('a title that only uses such a word does not: %s', (what) => {
   expect(gaps(WHOLE, what)).toEqual([]);
 });
 

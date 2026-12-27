@@ -44,7 +44,7 @@ export type PageRow = {
   cell: string; // the PR cell, plain
   rawLine: string;
   wave: string;
-  under?: string; // the heading its table stands under, or a bold line straight above it
+  under?: string[]; // every heading its table stands under, the last line all in bold, and the bold words that open the line straight above it
   auto: boolean;
   bundle: boolean;
   shippedTitle?: string; // `✓ <pull-request>title</pull-request>`
@@ -160,6 +160,7 @@ const indentOf = (line: string) => [.../^\s*/.exec(line)![0]].reduce((w, c) => w
 // passes, CUL-2915). `span` is where the label ends: a `**PR-NN:**` inside it is the
 // label's prose, never a marker of its own.
 const LEAD_PR = new RegExp(`${LINE_LEAD}(\\*\\*PR-(\\d{2}[a-z]?)\\*\\*\\s*)\\(`);
+const MAY_WAIT = /\b(?:until|unless|hold|held|parked|paused|blocked|wait(?:s|ing)?|before|after|once|when|not)\b/i;
 type LeadMarker = { index: number; len: number; from: string; span: number; label?: string };
 function leadMarkerOf(line: string): LeadMarker | undefined {
   const m = LEAD_PR.exec(line);
@@ -171,7 +172,9 @@ function leadMarkerOf(line: string): LeadMarker | undefined {
     if (line[j] === '(') level++;
     else if (line[j] === ')') level--;
     if (level === 0) {
-      if (line[j + 1] === ':') return { index, len: j + 2 - index, from: m[2], span: j + 2 };
+      // A clean label is the issue and dropped, unless it may say what the row waits for (ready.ts).
+      const said = line.slice(open, j + 1);
+      if (line[j + 1] === ':') return { index, len: j + 2 - index, from: m[2], span: j + 2, ...(MAY_WAIT.test(said) ? { label: said } : {}) };
       break;
     }
   }
@@ -404,19 +407,23 @@ export function parsePage(raw: string): Page {
   const rows: PageRow[] = [];
   let inTable = false;
   let wave = '';
-  let under = ''; // the heading the table stands under, or a bold line straight above it
-  let heading = '';
+  let under: string[] = []; // what the table stands under, as PageRow says it
+  let headings: { level: number; text: string }[] = [];
+  let title = ''; // a line all in bold, over whatever stands between it and the next table
   let bold = '';
   for (const rawLine of withoutBoard(rawLines)) {
     const line = stripTags(rawLine).trim();
-    const above = bold;
-    heading = /^#{1,6}\s+(.+)$/.exec(line)?.[1].trim() ?? heading;
-    if (line) bold = /^\*\*([^*]+)\*\*:?$/.exec(line)?.[1].trim() ?? '';
+    const above = [title, bold].filter((x, i, all) => x && all.indexOf(x) === i);
+    const h = /^(#{1,6})\s+(.+)$/.exec(line);
+    if (h) headings = [...headings.filter((x) => x.level < h[1].length), { level: h[1].length, text: h[2].trim() }];
+    if (line) bold = /^\*\*([^*]+)\*\*/.exec(line)?.[1].trim() ?? '';
+    title = h || line.startsWith('|') ? '' : (/^\*\*([^*]+)\*\*[\s:.]*$/.exec(line)?.[1].trim() ?? title);
     const c = cells(rawLine).map((x) => x);
     const p = c.map((x) => stripTags(x).trim());
     if (p.length >= 5 && p[0] === 'PR' && /^Issue/.test(p[1]) && p[2] === 'What it is' && p[3] === 'After' && p[4] === 'Lane') {
       inTable = true;
-      under = above || heading;
+      wave = '';
+      under = [...headings.map((x) => x.text), ...above];
       continue;
     }
     if (!inTable) continue;
@@ -425,8 +432,10 @@ export function parsePage(raw: string): Page {
       continue;
     }
     if (/^\|\s*-/.test(rawLine.trim())) continue;
-    // A bold cell is a wave's title, unless it holds a row's number or the line names an issue.
-    if (/^\*\*.*\*\*$/.test(p[0]) && !/\bCUL-\d/.test(p[1] ?? '') && !PR_CELL.test(p[0].replace(/\*\*/g, '').trim())) {
+    // A bold cell is a wave's title, unless it holds a row's number or the line names an issue; so is
+    // one with nothing beside it, bold in part (`**Not now** (PM, …)`) or not at all.
+    const alone = !!p[0] && p.slice(1).every((x) => /^[\s—–-]*$/.test(x));
+    if ((alone || (/^\*\*.*\*\*$/.test(p[0]) && !/\bCUL-\d/.test(p[1] ?? ''))) && !PR_CELL.test(p[0].replace(/\*\*/g, '').trim())) {
       wave = p[0].replace(/\*\*/g, '');
       continue;
     }
@@ -512,10 +521,13 @@ export function parsePage(raw: string): Page {
 // The first line that opens with `Forecast` and counts rows, or the last `New forecast` on such a
 // line or one of its own; what it says of the next stop ("At 11 the plan returns") is no forecast.
 // A new one in words nobody can count is asked for, never passed over for the old one.
-const FORECAST = String.raw`forecast\b\W*(?:about\s+)?(\d+)\s+(?:[a-z]+\s+)?rows?\b`;
+const DATED = String.raw`(?:\s*\([^()\n]*\)(?=[*_]*:))?`; // `New forecast (PM, 2027-01-02): 22 rows`
+const FORECAST = String.raw`forecast\b${DATED}\W*(?:about\s+)?(\d+)\s+(?:[a-z]+\s+)?rows?\b`;
+// A line that opens with `New forecast` is one however it goes on; elsewhere its colon or its number says so.
+const NEWER = new RegExp(String.raw`(?:^\W*new forecast\b|\bnew forecast\b(?=${DATED}(?:[*_]*:|\W*(?:about\s+)?\d))).*?(?=\bnew forecast\b|$)`, 'gi');
 export function parseForecast(plain: string): Pick<Page, 'forecast' | 'forecastUnread'> {
   const lines = plain.split('\n').filter((l) => /^\W*(?:new )?forecast\b/i.test(l));
-  const newer = lines.flatMap((l) => [...l.matchAll(/\bnew forecast\b(?=[*_]*:|\W*(?:about\s+)?\d).*?(?=\bnew forecast\b|$)/gi)].map((m) => m[0])).at(-1);
+  const newer = lines.flatMap((l) => [...l.matchAll(NEWER)].map((m) => m[0])).at(-1);
   const line = newer ?? lines.find((l) => new RegExp(`^\\W*${FORECAST}`, 'i').test(l)) ?? lines.find((l) => /^\W*Forecast\b\W*[^\s\W]/i.test(l));
   if (!line) return {};
   const rows = new RegExp(`^\\W*(?:new )?${FORECAST}`, 'i').exec(line)?.[1];

@@ -166,7 +166,7 @@ describe('the checks that report and never hold (CUL-3367)', () => {
     const wf = load('.github/workflows/sim-smoke.yml');
     const on = wf.on as { pull_request: { paths: string[] }; push: { branches: string[]; paths: string[] } };
     expect(on.push.branches).toEqual(['main']);
-    expect(on.push.paths).toEqual(expect.arrayContaining([...on.pull_request.paths, 'app/**', 'components/**', 'lib/**', 'store/**', 'hooks/**', 'constants/**']));
+    expect(on.push.paths).toEqual(expect.arrayContaining([...on.pull_request.paths, 'app/**', 'components/**', 'lib/**', 'store/**', 'hooks/**', 'constants/**', 'index.ts', 'babel.config.js', 'metro.config.js', 'tsconfig.json']));
     expect(wf.concurrency).toEqual({ group: 'sim-smoke-${{ github.ref }}', 'cancel-in-progress': "${{ github.event_name == 'pull_request' }}" });
   });
 });

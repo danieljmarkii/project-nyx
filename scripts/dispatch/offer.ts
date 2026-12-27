@@ -75,7 +75,7 @@ export function offerBlock(o: OfferInput): string[] {
     ...(o.behind ?? []).map((x) => (x.closed ? `${label(x.row)} waits for ${label(x.on)}, and ${x.closed} with nothing merged, so dispatch puts its line on the page right first.` : `${label(x.row)} waits for ${label(x.on)}, which this does not start. "go ${x.on.split(' + ')[0]}" does${x.once ? `, once ${x.once}` : ''}.`)),
     ...(o.undone ?? []).map((x) => `${label(x.row)} was undone after it merged (${inLine(x.why)}), so this does not start it. "go ${x.row.split(' + ')[0]}" does.`),
     ...(o.leftOut?.length ? [`${o.leftOut.map(label).join(', ')} ${o.leftOut.length === 1 ? 'stays' : 'stay'} out, as you asked. "go ${o.leftOut[0].split(' + ')[0]}" starts ${o.leftOut.length === 1 ? 'it' : 'one'}.`] : []),
-    ...(o.finished ?? []).map((x) => `${label(x.row)} is not on this list: ${x.why}, so dispatch puts its line on the page right first.`),
+    ...(o.finished ?? []).map((x) => `${label(x.row)}: ${x.why} with nothing merged, so dispatch puts its line on the page right first. That needs nothing from you.`),
     ...(o.forecast ? [`The page's forecast is ${o.forecast.said} row${o.forecast.said === 1 ? '' : 's'}, and it holds ${o.forecast.now} now. "go project" is your yes to that.`] : []),
     ...(o.queueOver ? [o.queueOver] : []),
   ].flatMap((l) => l.split('\n'));

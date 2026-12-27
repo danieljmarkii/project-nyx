@@ -50,6 +50,8 @@ export const STATUS: Mutant[] = [
   { check: 'a row taken out goes on', file: F, from: 'for (const x of left.items) out.out.push(', to: 'for (const x of [] as Item[]) out.out.push(' },
   { check: 'and one taken out in words of its own', file: F, from: 'for (const x of left.odd.flatMap(', to: 'for (const x of ([] as string[]).flatMap(' },
   { check: 'and an issue among those words', file: F, from: 'new RegExp(`CUL-\\\\d+|PR-${ROW}`, \'g\')', to: "new RegExp(`PR-${ROW}`, 'g')" },
+  { check: 'each says when the update that has it was posted', file: F, from: 'out.out.push({ name: x.name, at: dated(p, x.at), posted: p.at });', to: 'out.out.push({ name: x.name, at: dated(p, x.at), posted: dated(p, x.at) });' },
+  { check: 'and one in words of its own does', file: F, from: 'at: p.at, posted: p.at });\n    // One', to: 'at: p.at });\n    // One' },
   { check: "a session's newest update says what it read", file: F, from: 'if (by && !out.readTo.has(by)) out.readTo.set(', to: 'if (by) out.readTo.set(' },
   { check: 'one from before the line took in all that was typed until then', file: F, from: '{ at: p.at, posted: p.at } :', to: '{ posted: p.at } :' },
   { check: 'a run that had read nothing says so', file: F, from: '...(at && { id, at: utc(at) }), posted', to: 'id, at: at ? utc(at) : p.at, posted' },
@@ -140,6 +142,7 @@ export const STATUS: Mutant[] = [
   { check: 'a launch says how it started', file: F, from: "· ${l.how ?? 'picked'}`", to: '· picked`' },
   { check: 'the new session is started on this project', file: F, from: 'prompt \\`/dispatch ${project}\\`', to: 'prompt \\`/dispatch\\`' },
   { check: "and this session's own routine is deleted", file: F, from: '/dispatch progress · ${alias}', to: '/dispatch progress' },
+  { check: 'the PM is told where to type from then on', file: F, from: 'that a go, a skip, a pause, an apply and a merge are typed there from now on, and to leave', to: 'and to leave' },
   // Whose words an update has read, and who runs the project after it (status.test.ts, go.test.ts).
   { check: "an update that names nobody read nobody's words", file: F, from: "const by = sessionIn(who ?? closingLine(p.body, 'Dispatcher'));", to: "const by = sessionIn(who) ?? sessionIn(closingLine(p.body, 'Dispatcher'));" },
   { check: 'one from before the line speaks for its dispatcher', file: F, from: "const by = sessionIn(who ?? closingLine(p.body, 'Dispatcher'));", to: 'const by = sessionIn(who);' },

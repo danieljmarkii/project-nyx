@@ -138,7 +138,7 @@ describe('the closing lines', () => {
     expect({ ...read, readTo: [...read.readTo] }).toEqual({
       go: [GO],
       pauses: [PAUSE],
-      out: FULL.out,
+      out: FULL.out.map((x) => ({ ...x, posted: POSTED })),
       queued: FULL.queued,
       readTo: [[OLD, { id: FULL.readTo!.id, at: FULL.readTo!.at, posted: POSTED }]],
       notes: [],
@@ -223,7 +223,7 @@ describe('what the posted updates remember', () => {
   it('a newer "none" takes back no go, no pause and no row left out', () => {
     const older = run(`Dispatcher: ${OLD}`, ...closingLines(FULL).slice(3));
     const { go, pauses, out } = carriedIn([post(run(...closingLines(EMPTY))), post(older, EARLIER)]);
-    expect({ go, pauses, out }).toEqual({ go: [GO], pauses: [EARLIER], out: FULL.out.map((x) => ({ ...x, at: EARLIER })) });
+    expect({ go, pauses, out }).toEqual({ go: [GO], pauses: [EARLIER], out: FULL.out.map((x) => ({ ...x, at: EARLIER, posted: EARLIER })) });
   });
 
   it.each<[string, string, { name: string; at: string }[]]>([
@@ -231,7 +231,7 @@ describe('what the posted updates remember', () => {
     ['with none, as they were once written', 'Left out: PR-07, PR-05 + 06', [{ name: '07', at: POSTED }, { name: '05 + 06', at: POSTED }]],
     ['with words beside it', 'Left out: PR-07 until the tag is cut, CUL-9012 (since lunch)', [{ name: '07', at: POSTED }, { name: 'CUL-9012', at: POSTED }]],
   ])('a row left out stays out: %s', (_what, line, want) => {
-    expect(carriedIn([post(run(line))]).out).toEqual(want);
+    expect(carriedIn([post(run(line))]).out).toEqual(want.map((x) => ({ ...x, posted: POSTED })));
   });
 
   it('a queued row is on the newest run or on none, and waits since the run that first carried it', () => {
@@ -527,7 +527,7 @@ describe('the hand over', () => {
     expect(lines.slice(3, 12).map((l) => l.trim())).toEqual(closingLines({ ...FULL, successor: '<the new session id>' }));
     expect(lines.slice(12)).toEqual([
       "  3. Delete this session's `/dispatch progress · Fixture go` trigger; the successor arms its own.",
-      '  4. Tell the PM in one line that Fixture go carries on in the new session, and to leave this chat open until the rows it started have landed: they report here. Then stop. Step 0 forwards every later wake.',
+      '  4. Tell the PM in one line that Fixture go carries on in the new session, that a go, a skip, a pause, an apply and a merge are typed there from now on, and to leave this chat open until the rows it started have landed: they report here. Then stop. Step 0 forwards every later wake.',
     ]);
   });
 

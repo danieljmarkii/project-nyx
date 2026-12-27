@@ -74,12 +74,44 @@ describe("planRead: a path whose name holds a left-alone word", () => {
 
 // CUL-3367: #1862 waited for the PM over its second plan's title, "**Plan, revised after review**".
 describe('planRead: a title that says when the plan was written', () => {
-  it.each(['**Plan, revised after review** (CUL-3380, branch `claude/x`). It replaces the plan above.', '## Plan (updated after both reviews)', '**Revised plan, amended after the review**', '**Second plan, revised after its review.**'])('asks for no review: %s', (title) => {
+  it.each([
+    '**Plan, revised after review** (CUL-3380, branch `claude/x`). It replaces the plan above.',
+    '## Plan (updated after both reviews)',
+    '**Revised plan, amended after the review**',
+    '**Plan (revised after review round 1)**',
+    '**Amended plan after review**',
+    '**Second plan, revised after its review.**',
+    '## Plan updated after review',
+    '**Plan, revised after review (one PR)**',
+  ])('asks for no review: %s', (title) => {
     expect(unplacedReviews(`${title}\n**Files.** \`lib/weight.ts\``)).toEqual([]);
   });
 
-  // The rest of the title is read, and so is every other line.
-  it.each(['**Plan: merge after the review**', '**Plan, revised after review; the clinical audit signs off**', '**Files.** Step 3 is updated after review.', 'The plan is revised after review.'])('still holds: %s', (line) => {
+  // The rest of the title is read, and so is every other line. A plan written on one line says
+  // what it asks for on the line its title opens, and a test or rollback plan is a part of one.
+  it.each([
+    '**Plan: merge after the review**',
+    '**Plan, revised after review; the clinical audit signs off**',
+    '**Plan: revised after review by the vet, before the merge**',
+    '**Plan.** The copy is updated after the review.',
+    '**Plan** (one PR, branch `claude/x`). Files: `lib/weight.ts`. The words of the warning are revised after review by the vet, before the merge.',
+    '**Plan, revised after review.** The words are updated after review too.',
+    '**Files.** Step 3 is updated after review.',
+    '**Test plan, revised after review**',
+    '**Rollback plan: updated after review**',
+    'The plan is revised after review.',
+  ])('still holds: %s', (line) => {
+    expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toHaveLength(1);
+  });
+});
+
+// CUL-3367: 5 of 76 real plans held on the address of a link, which asks for nothing.
+describe('planRead: the word review inside a file name or an address', () => {
+  it.each(['**Files.** `docs/app-review-notes.md`, `lib/weight.ts`', 'It follows [the pull request](https://example.invalid/app/review/12).', 'It follows https://example.invalid/app/review/12'])('asks for no review: %s', (line) => {
+    expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toEqual([]);
+  });
+
+  it.each(['It waits for [the clinical review](https://example.invalid/app/12).', 'It waits for [the clinical review](docs/app-notes.md).', 'Needs a [review](../app-notes.md) first.', 'The review of `docs/app-notes.md` comes first.', 'See https://example.invalid/app/12 and wait for the review.'])('still holds on the words around it: %s', (line) => {
     expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toHaveLength(1);
   });
 });

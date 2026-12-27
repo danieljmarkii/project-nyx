@@ -68,7 +68,7 @@ import { allowlistKeysFromCode, factsOnMain, productionLibFromCode } from './cod
 import { checkFacts, createdHere, everyLaunch, nameKey, rowOf, type Checked, type Facts } from './facts.ts';
 import { findingsLine, heldRows, unreadSurfaces } from './findingsCap.ts';
 import { goState, isFresh, isHeldByPause, isPaused, LOOK_AGAIN_MIN, lookAhead, morningOf, nextAt, notLanded, pausesOf, startsNow, type GoState, type Look, type Pauses, type Starts } from './go.ts';
-import { projectKey, type ProjectRef } from './offer.ts';
+import { offerBlock, projectKey, readOffer, type ProjectRef } from './offer.ts';
 import { aliasOf, parsePage, slugOf } from './page.ts';
 import { findPrompts, promptLine, unread } from './permission.ts';
 import { launchesOf, planDispatch, type Plan, type PlanInput, type ProjectInput } from './plan.ts';
@@ -76,8 +76,9 @@ import { kickoff, readout, renderKickoff, whyNoOffer, type Kickoff } from './pre
 import { cyclesFrom, holdsFromPlan, localTime, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
 import { ownSession, readOwnRecord, utc, type SessionRecord } from './record.ts';
 import { LIVE_HARM } from './sort.ts';
-import { CI_WAIT_CHECK_IN_MIN, checksOf, findStalls, movesOf, type Stall } from './stall.ts';
+import { checksOf, CI_WAIT_CHECK_IN_MIN, findStalls, movesOf, type Stall, type StallInput } from './stall.ts';
 import { checkInFrom, closingLine, closingLines, due, handoffLines, memoryCheck, parseLaunchLines, prSafe, runPosts, titleOf, validateStatusUpdate, type Closing, type Post } from './status.ts';
+import { asksForList } from './typed.ts';
 import { PUBLIC_BUILD_SHIPPED } from '../steward/selfMerge.ts';
 import { PROJECT as LOOSE_ENDS } from '../sweep/prompt.ts';
 
@@ -224,7 +225,7 @@ function goSection(f: Loaded, p: Plan): Section {
   if (!s.owner.mine) {
     const { session, at } = s.owner;
     lines.unshift(
-      `Moved: ${session ?? 'another session'} runs this project now${at ? ` (its update of ${at})` : ''}. Start nothing here and write no Board. Pass on what woke you. A go or a pause typed here counts: post the update printed below when one is due. "take over" typed here brings the project back.`,
+      `Moved: ${session ?? 'another session'} runs this project now${at ? ` (its update of ${at})` : ''}. Start nothing here and write no Board. Pass on what woke you. A go or a pause typed here counts: post the update printed below when one is due. An "apply" or a "merge" typed here does nothing: tell the PM at once to type it in ${session ?? 'that session'}. "take over" typed here brings the project back.`,
       ...(s.owner.unread ? [` Not read: ${s.owner.unread}`] : []),
     );
     return { lines, pauses, starts: { now: [], held: p.launch, night: [] } };
@@ -274,20 +275,18 @@ function noStallFacts(f: Loaded): string | undefined {
 }
 // CUL-1623: a child idle on a green, mergeable PR never wakes on its own. Its checks are read here
 // from the raw runs, never judged by hand (one passed run is not a green PR).
-const stallsOf = (f: Loaded, p: Plan): Stall[] | undefined =>
-  !f.checkRuns || !f.wakes || noStallFacts(f)
-    ? undefined
-    : findStalls({
-        now: f.now,
-        alias: p.alias,
-        launches: f.launches,
-        prs: f.prs.map((pr) => ({ ...pr, headSha: f.headShas?.[pr.number], checks: f.checkRuns?.[pr.number] ? checksOf(f.checkRuns[pr.number], pr.files) : undefined })),
-        sessions: f.sessions,
-        parked: p.parked.map((x) => x.pr),
-        wakes: f.wakes,
-        notes: f.notes ?? [],
-        overCap: heldRows(p.findingsByRow),
-      });
+const childFacts = (f: Loaded, p: Plan): StallInput => ({
+  now: f.now,
+  alias: p.alias,
+  launches: f.launches,
+  prs: f.prs.map((pr) => ({ ...pr, headSha: f.headShas?.[pr.number], checks: f.checkRuns?.[pr.number] ? checksOf(f.checkRuns[pr.number], pr.files) : undefined })),
+  sessions: f.sessions,
+  parked: p.parked.map((x) => x.pr),
+  wakes: f.wakes ?? [],
+  notes: f.notes ?? [],
+  overCap: heldRows(p.findingsByRow),
+});
+const stallsOf = (f: Loaded, p: Plan): Stall[] | undefined => (!f.checkRuns || !f.wakes || noStallFacts(f) ? undefined : findStalls(childFacts(f, p)));
 
 // The next time somebody must look, since what ends outside this project wakes nobody (go.ts).
 // `starts`: the update's own, which starts nothing itself.
@@ -296,16 +295,20 @@ function lookOf(f: Loaded, p: Plan, section: Section, starts?: { at: string; why
   const own = f.launches.filter((l) => l.project === p.alias);
   const isOwn = (session: string) => own.some((l) => l.session === session);
   const heard = [...own, ...(f.wakes ?? []).filter((w) => isOwn(w.session))].map((x) => x.at).sort((a, b) => ms(b) - ms(a))[0];
+  const stalls = stallsOf(f, p) ?? [];
   const waits = (name: string) => (rowNamed(p, name) ? rowNamed(p, name)!.state.kind === 'none' : !!f.issues[name] && !isClosed(f.issues[name].state));
   return lookAhead({
     now: f.clock,
     minute: morningOf(p.alias, f.launches.map((l) => l.project)),
     starts: starts ?? (section.starts.now.length ? { at: after(f.clock, LOOK_AGAIN_MIN), why: 'in case a session started now says nothing' } : undefined),
     quiet: Object.entries(f.sessions).some(([id, b]) => b === 'working' && isOwn(id)) ? heard : undefined,
-    checks: stallsOf(f, p)?.some((x) => x.kind === 'ci-wait'),
+    checks: stalls.some((x) => x.kind === 'ci-wait'),
+    // One sent its note now is looked at once more: it says nothing here when all that is left is the PM's.
+    note: stalls.flatMap((x) => (x.kind === 'soon' ? x.at! : x.note ? after(f.clock, CI_WAIT_CHECK_IN_MIN) : [])).sort((a, b) => ms(a) - ms(b))[0],
     // Main going green starts only what main alone holds: not what a pause does, or a stop on the PM.
     brokeAt: section.pauses.passes && section.starts.held.some((r) => !isHeldByPause(s, s.picks.get(r))) ? section.pauses.brokeAt : undefined,
-    left: (s.kind === 'live' && !isPaused(s) && s.go!.rows.some((r) => rowNamed(p, r.row) && waits(r.row) && !s.outs.has(r.row))) || [...s.picks].some(([name, at]) => waits(name) && !isHeldByPause(s, at)),
+    // A row an earlier go covers is ready, and no row of the newest one.
+    left: [...section.starts.night, ...section.starts.held].some((r) => !isHeldByPause(s, s.picks.get(r))) || (s.kind === 'live' && !isPaused(s) && s.go!.rows.some((r) => rowNamed(p, r.row) && waits(r.row) && !s.outs.has(r.row))) || [...s.picks].some(([name, at]) => waits(name) && !isHeldByPause(s, at)),
     night: section.starts.night.length > 0,
     booked: f.triggers && checkInFrom(f.triggers, p.alias, f.clock, f.self),
     update: f.triggers && checkInFrom(f.triggers, p.alias, f.clock, f.self, 'progress'),
@@ -328,7 +331,15 @@ function kickoffOf(f: Loaded, p: Plan, { pauses, starts }: Section, adhoc = fals
   const k = !adhoc && s.owner.mine && (s.kind === 'none' || (s.kind === 'live' && (paused || pauses.offer)))
     ? kickoff(p, f.ref, { started: p.verdicts.some((v) => v.state.kind === 'merged') || f.launches.some((l) => l.project === p.alias), productionLib: f.productionLib, out: s.outs.keys() })
     : undefined;
-  return { k, open, go: { live: s.kind === 'live', paused: paused ? s.pausedAt : undefined, stopped: pauses.stop.join('; '), offered: !!k && !whyNoOffer(k, p, open), settling: open.length > 0 || s.kind === 'unread', starts, noGo: noGo(f), moves: f.wakes && movesOf({ alias: p.alias, launches: f.launches, prs: f.prs, wakes: f.wakes, sessions: f.sessions }) } };
+  return { k, open, go: { live: s.kind === 'live', paused: paused ? s.pausedAt : undefined, stopped: pauses.stop.join('; '), offered: !!k && !whyNoOffer(k, p, open), settling: open.length > 0 || s.kind === 'unread', starts, noGo: noGo(f), moves: f.wakes && movesOf(childFacts(f, p)) } };
+}
+
+// A paused project's list goes out once, not on every wake: this chat's last one is the same, word
+// for word, and the PM has not asked for it since.
+function shownLast(f: Loaded, k: Kickoff): boolean {
+  const turns = f.record?.turns ?? [];
+  const at = turns.findLastIndex((t) => t.who === 'session' && readOffer(t.text)?.project === projectKey(f.ref.url));
+  return at >= 0 && turns[at].text.includes(offerBlock(k.offer).join('\n')) && !turns.slice(at).some((t) => t.who === 'person' && asksForList(t.text));
 }
 
 function rowLines(p: Plan, r: string): string[] {
@@ -395,7 +406,9 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
   say();
   say(`Proposed, each needing a pick (rank order): ${prs(p.proposal) || 'none'}`);
   // Where the offer below is the one ask, a second recommendation beside it would compete.
-  if (go.offered) say('Recommended: the offer at the end, and nothing beside it');
+  const same = go.offered && f.state.kind === 'live' && shownLast(f, k!);
+  if (same) say('Recommended: nothing while it is paused');
+  else if (go.offered) say('Recommended: the offer at the end, and nothing beside it');
   else say(`Recommended (on the path): ${prs(p.recommended) || (p.page.doneMeans ? 'none' : 'none: the page has no Done means (rows): line (Unblock kind g)')}`);
   if (p.page.doneMeansUnread) say(`Done means: "${p.page.doneMeansUnread}" names no row this can read, so whatever it means is off the path (Unblock kind g)`);
   if (!p.page.shipBar) say('Ship bar: the page has no Ship bar: line, so hardening has no stated end (Unblock kind g)');
@@ -435,7 +448,10 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
     say();
     say(`Idle children: ${stalls.length ? '' : 'none'}`);
     for (const s of stalls) {
-      if (s.kind === 'ci-wait') say(` ${s.row} #${s.pr} — idle while its checks run: keep a check-in ~${CI_WAIT_CHECK_IN_MIN} min out`);
+      if (s.kind === 'ci-wait') say(` ${s.row} #${s.pr} — idle while its checks run`);
+      else if (s.kind === 'stuck') say(` ${s.row} #${s.pr} — idle: ${s.why}. Read them on GitHub: nothing here waits for them any more`);
+      else if (s.kind === 'soon') say(` ${s.row} #${s.pr} — idle: ${s.why ?? 'its checks are over'}. It gets its note at ${utc(s.at!)}, unless its own wake comes first`);
+      else if (s.kind === 'unread') say(` ${s.row} #${s.pr} — idle, and ${s.why}: add it to the facts and run plan again`);
       else if (s.heldBy) say(` ${s.row} #${s.pr} — stalled; the note is held: ${s.heldBy}`);
       else if (s.notedAt) say(` ${s.row} #${s.pr} — stalled; this head was noted at ${s.notedAt}, so nothing is sent again`);
       else {
@@ -468,7 +484,7 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
   say(`Board (${shape}; ${errs.length ? `REFUSED: ${errs.join('; ')}` : 'parses'}):`);
   say(board);
   if (k) {
-    say(renderKickoff(k, p, open));
+    say(same ? 'Its list is the one this chat showed last, so print no list: one line, that it is paused and what starts it again.' : renderKickoff(k, p, open));
     say();
   }
   for (const l of handoffLines(f.record?.tokens, f.project.name, p.alias, closingOf(f, p))) say(l);
@@ -482,7 +498,7 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
 // in a file.
 type ProgressFacts = Loaded & { progressSince?: string; projectIssues?: ProjectIssue[] };
 
-// `next`: the look this update books, printed after it and in no update. It starts nothing itself.
+// `next`: what is still to read and the look this update books, printed after it and in no update.
 function progress(f: ProgressFacts): { alias: string; text: string; next: string[] } {
   const p = planDispatch(f);
   const own = f.launches.filter((l) => l.project === p.alias);
@@ -511,11 +527,34 @@ function progress(f: ProgressFacts): { alias: string; text: string; next: string
       ? scopeFromPlan(p, Object.fromEntries(Object.entries(f.issues).map(([k, i]) => [k, i.createdAt])), f.now)
       : scopeFromIssues(f.projectIssues ?? [], f.now),
   });
-  // Every project's update runs at 07:45, so what can start does at a minute of the project's own.
+  if (!f.state.owner.mine) return { alias: p.alias, text, next: [] };
+  const { reads, unread, why } = leftToDo(f, p, section);
+  // Every project's update runs at 07:45, so what it leaves is done at a minute of the project's own.
   const own8 = nextAt(morningOf(p.alias, f.launches.map((l) => l.project), true), f.clock);
-  const { now: ready } = section.starts;
-  const starts = ready.length ? { at: ms(own8) - ms(f.clock) <= 60 * 60_000 ? own8 : after(f.clock, 5), why: `${prs(ready)} can start, and this update starts nothing` } : undefined;
-  return { alias: p.alias, text, next: f.state.owner.mine ? lookLines(f, p, lookOf(f, p, section, starts)) : [] };
+  const starts = why ? { at: ms(own8) - ms(f.clock) <= 60 * 60_000 ? own8 : after(f.clock, 5), why } : undefined;
+  return { alias: p.alias, text, next: [...reads, ...unread, ...lookLines(f, p, lookOf(f, p, section, starts))] };
+}
+
+// The update starts nothing, writes nothing on the page and sends no session a note. What any of
+// that would move now gets a look the same morning: the next update would only find it again.
+function leftToDo(f: Loaded, p: Plan, { pauses, starts }: Section): { reads: string[]; unread: string[]; why?: string } {
+  const s = f.state;
+  const asked = (s.kind === 'live' && !isPaused(s)) || [...s.picks.values()].some((at) => !isHeldByPause(s, at));
+  const missing = asked ? pauses.read : [];
+  const stalls = stallsOf(f, p) ?? [];
+  const idle = stalls.filter((x) => x.note).map((x) => x.row);
+  const mend = asked && (p.settle.length > 0 || p.goHeld.some((h) => h.by === 'dispatch'));
+  return {
+    reads: s.kind === 'unread' ? ['A go is found and not checked yet. Make these reads, then run progress again:', ...s.reads.map((r) => ` ${r}`)] : [],
+    unread: [...missing.map((x) => `Not read, so nothing starts yet: ${x}`), ...stalls.flatMap((x) => (x.kind === 'unread' ? `Not read, so nobody knows what it waits for: ${x.row} #${x.pr} sits idle, and ${x.why}` : []))],
+    why:
+      s.kind === 'unread' ? 'a go is found and not checked yet'
+      : missing.length ? 'nothing starts before the lines above are read'
+      : starts.now.length ? `${prs(starts.now)} can start, and this update starts nothing`
+      : idle.length ? `${idle.join(', ')} sits idle and gets its note`
+      : mend ? 'dispatch has lines to put right'
+      : undefined,
+  };
 }
 
 const [cmd, a, b, ...rest] = process.argv.slice(2);

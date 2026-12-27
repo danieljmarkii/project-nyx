@@ -86,7 +86,12 @@ export function nativeBuild(run: CheckRun | undefined, steps: readonly Step[]): 
  */
 export function checksOf(runs: readonly CheckRun[], files: readonly string[] = [], required: readonly string[] = REQUIRED_CHECKS): Checks {
   const holding = runs.filter((r) => holdsMerge(r.name));
-  if (holding.some((r) => finished(r) && !passed(r))) return { state: 'failure' };
+  const at = (t: number) => new Date(t).toISOString().replace('.000Z', 'Z');
+  const red = holding.filter((r) => finished(r) && !passed(r));
+  if (red.length) {
+    const ended = red.map(endOf).filter((t) => !Number.isNaN(t));
+    return { state: 'failure', ...(ended.length ? { doneAt: at(Math.max(...ended)) } : {}) };
+  }
   const names = new Set(holding.map((r) => r.name));
   if (required.some((n) => !names.has(n))) return { state: 'pending' };
   // Green is dated by the LAST completion, parsed, never lexical (C-40). A run with no
@@ -94,7 +99,6 @@ export function checksOf(runs: readonly CheckRun[], files: readonly string[] = [
   // done, and a grace could not be measured from it.
   const times = holding.map(endOf);
   if (times.some((t) => Number.isNaN(t))) return { state: 'pending' };
-  const at = (t: number) => new Date(t).toISOString().replace('.000Z', 'Z');
   const sim = nativeFiles(files).length ? runs.filter((r) => r.name === SIM_CHECK) : undefined;
   if (sim && !sim.some((r) => r.conclusion === 'success')) {
     const ended = sim.length && sim.every(finished) ? Math.max(...sim.map(endOf), ...times) : NaN;
@@ -145,7 +149,7 @@ export function verdict(h: HeadReading, required: readonly string[] = REQUIRED_C
     const next =
       tries < MACHINE_TRIES
         ? `ask again (try ${tries} of ${MACHINE_TRIES}): ${again}`
-        : `no Mac was free in ${MACHINE_TRIES} tries: it is the PM's, whose \`merge\` typed after this line lands this head`;
+        : `${MACHINE_TRIES} tries ended without a build, the last because no Mac was free: it is the PM's, whose \`merge\` typed after this line lands this head`;
     return out(waiting.length ? 'WAITING' : 'NO MACHINE', [...waiting, `native code changed (${changed}) and nothing has compiled it; ${next}`]);
   }
   if (build === 'waiting') waiting.push(`native code changed (${changed}), so this waits for the app to compile (${SIM_CHECK})`);
