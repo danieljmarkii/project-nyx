@@ -73,6 +73,8 @@ export interface PetPhoto {
   /** Key the <Image> on this, so a new link is a fresh fetch. */
   attempt: string;
   onError: () => void;
+  /** No photo is coming on this attempt: there is none, it could not be signed, or it failed. */
+  missing: boolean;
 }
 
 // The one way a pet photo reaches the screen (CUL-1856): a signed link from
@@ -127,13 +129,17 @@ export function usePetPhotoUri(photoPath: string | null): PetPhoto {
     setFailedAttempt(attempt);
   };
 
-  return { uri: failedAttempt === attempt ? null : uri, attempt, onError };
+  const failed = failedAttempt === attempt;
+  const missing = !photoPath || failed || (signed?.attempt === attempt && signed.url === null);
+  return { uri: failed ? null : uri, attempt, onError, missing };
 }
 
 interface PetAvatarProps {
   name: string;
   photoPath: string | null;
   size: number;
+  /** The disc is as it will stay: the photo is drawn, or none is coming. May repeat. */
+  onSettled?: () => void;
 }
 
 // One avatar for every pet-identity surface (home header, switcher sheet, tab
@@ -158,7 +164,7 @@ interface PetAvatarProps {
 // cannot act on "the CDN 404'd" from chrome either, so a broken-photo mark here
 // would erode trust in the app rather than in the photo. That question is
 // answerable on the Pet profile's hero, where "Change photo" sits underneath it.
-export function PetAvatar({ name, photoPath, size }: PetAvatarProps) {
+export function PetAvatar({ name, photoPath, size, onSettled }: PetAvatarProps) {
   const round = { width: size, height: size, borderRadius: theme.radiusFull };
 
   // The failure is remembered against the ATTEMPT it belongs to, not as a bare
@@ -167,7 +173,10 @@ export function PetAvatar({ name, photoPath, size }: PetAvatarProps) {
   // reconnect or a re-signed link changes the key, which clears the failure on
   // the very same render. Keying the <Image> on it is what makes RN actually
   // re-fetch rather than hold its own failed state.
-  const { uri: photoUri, attempt, onError } = usePetPhotoUri(photoPath);
+  const { uri: photoUri, attempt, onError, missing } = usePetPhotoUri(photoPath);
+  useEffect(() => {
+    if (missing) onSettled?.();
+  }, [missing, onSettled]);
 
   return (
     <View
@@ -208,6 +217,7 @@ export function PetAvatar({ name, photoPath, size }: PetAvatarProps) {
           style={[StyleSheet.absoluteFill, { borderRadius: theme.radiusFull }]}
           resizeMode="cover"
           onError={onError}
+          onLoad={onSettled}
         />
       )}
     </View>

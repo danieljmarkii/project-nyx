@@ -25,6 +25,7 @@
 //     the logo, and gravity alone would cross 190pt sideways in under a tenth of a second.
 
 import { Easing } from 'react-native';
+import { MARK_GEOMETRY } from '../brand/CulpritMark';
 import { TAB_GESTURE } from './tabMotion';
 
 export interface Point {
@@ -46,6 +47,23 @@ export interface OpeningSeats {
 }
 
 export type OpeningKind = 'long' | 'short' | 'reduced';
+
+/** The welcome screen's own mark as it was laid out: its box, a square, in window points. */
+export interface MarkBox {
+  x: number;
+  y: number;
+  size: number;
+}
+
+/**
+ * Where a film ends (CUL-3360). All three are one film up to `hold`, the finished logo, so
+ * a launch that learns late where it is going joins there and nothing jumps.
+ *   · home: the night folds into the + and the dot falls into its place.
+ *   · welcome: the logo glides up to where the welcome screen draws it. `late` when the
+ *     film already stands on the finished logo; otherwise it leaves on the mock's beat.
+ *   · fade: a screen with no + to fold into. The night closes over the logo, then lifts.
+ */
+export type OpeningEnd = { to: 'home' } | { to: 'fade' } | { to: 'welcome'; mark: MarkBox; late: boolean };
 
 /** Icon units to points: the icon's moon is 330 units, drawn at 57pt. */
 export const MOON_R = 57;
@@ -131,6 +149,12 @@ const SHORT: Timing = {
 /** Reduce Motion: the first picture goes into the night, the night goes off Home. */
 const REDUCED = { dur: 1150, veilIn: 280, veilUp: 520, swap: 540, veilOut: 1080, hold: 270 } as const;
 
+/** Signed out (the mock's `foldIn`, 2300ms from the first picture): when the logo leaves,
+ *  then every other beat counted from that moment. */
+const WELCOME = {
+  rise: 980, up: 720, ease: Easing.bezier(0.4, 0, 0.12, 1), ground: 420, word: [420, 720], way: [720, 1070], dur: 1320,
+} as const;
+
 export interface Pose {
   x: number;
   y: number;
@@ -145,14 +169,19 @@ export const LAYERS = [
 ] as const;
 export type LayerName = (typeof LAYERS)[number];
 
-/** How far the app's own pieces have come, 0 hidden to 1 as the app draws them. `house` is
- *  the squash's progress, null where the film plays none. */
+/** How far the app's own pieces have come, 0 hidden to 1 as the app draws them, null where
+ *  this film does not play that piece. `house` is the squash's progress. The last three are
+ *  the welcome screen's: its mark, its name, and its words and buttons. */
 export interface Handover {
-  plus: number;
-  dot: number;
-  tabInk: number;
+  plus: number | null;
+  dot: number | null;
+  tabInk: number | null;
   house: number | null;
+  mark: number | null;
+  word: number | null;
+  way: number | null;
 }
+const NO_WELCOME = { mark: null, word: null, way: null } as const;
 
 export interface OpeningFilm {
   kind: OpeningKind;
@@ -329,41 +358,113 @@ function foldFilm(kind: OpeningKind, T: Timing, seats: OpeningSeats): OpeningFil
       dot: t >= downAt + OVERLAP ? 1 : 0,
       tabInk: seg(t, downAt - 10, downAt + 110),
       house: T.house === null ? null : seg(t, downAt, downAt + T.house),
+      ...NO_WELCOME,
     }),
   };
 }
 
-function stillFilm(seats: OpeningSeats): OpeningFilm {
+/** The night closes over `under` from `start`, and lifts off whatever screen is there. */
+function fadeFilm(kind: OpeningKind, base: OpeningFilm, start: number, under: (t: number) => Record<LayerName, Pose>): OpeningFilm {
   const R = REDUCED;
-  const long = foldFilm('long', LONG, seats);
-  const first = long.pose(0);
+  const shift = start - R.hold;
   return {
-    kind: 'reduced',
-    dur: R.dur,
-    hold: R.hold,
-    nightR: long.nightR,
-    clockAt: (R.swap + R.veilOut) / 2,
-    downAt: R.swap,
-    pose: (t) => {
-      const under = t < R.swap ? 1 : 0;
-      const out = { ...first };
+    kind,
+    dur: R.dur + shift,
+    hold: start,
+    nightR: base.nightR,
+    clockAt: (R.swap + R.veilOut) / 2 + shift,
+    downAt: R.swap + shift,
+    pose: (time) => {
+      const t = time - shift;
+      const drawn = under(time);
+      const on = t < R.swap ? 1 : 0;
+      const out = { ...drawn };
       LAYERS.forEach((k) => {
-        out[k] = { ...first[k], o: first[k].o * under };
+        out[k] = { ...drawn[k], o: drawn[k].o * on };
       });
       out.veil = at(0, 0, t < R.swap ? seg(t, R.veilIn, R.veilUp, sine) : 1 - seg(t, R.swap, R.veilOut, sine));
       return out;
     },
     // Behind the full veil, before it lifts.
-    handover: (t) => {
-      const on = t >= R.veilUp + SAMPLE ? 1 : 0;
-      return { plus: on, dot: on, tabInk: on, house: null };
+    handover: (time) => {
+      const on = time - shift >= R.veilUp + SAMPLE ? 1 : 0;
+      return { plus: on, dot: on, tabInk: on, house: null, mark: on, word: on, way: on };
     },
   };
 }
 
-export function openingFilm(kind: OpeningKind, seats: OpeningSeats): OpeningFilm {
-  if (kind === 'reduced') return stillFilm(seats);
-  return foldFilm(kind, kind === 'long' ? LONG : SHORT, seats);
+/** The finished logo, held: the film's own pose at `hold`, without the two discs that drew
+ *  the filling moon (they are only true on a flat night). */
+function heldPose(base: OpeningFilm, t: number): Record<LayerName, Pose> {
+  const pose = base.pose(Math.min(t, base.hold));
+  if (t <= base.hold + OVERLAP / 2) return pose;
+  return { ...pose, full: { ...pose.full, o: 0 }, bite: { ...pose.bite, o: 0 } };
+}
+
+function welcomeFilm(base: OpeningFilm, seats: OpeningSeats, mark: MarkBox, late: boolean): OpeningFilm {
+  const W = WELCOME;
+  const rise = late ? base.hold : W.rise;
+  const dur = rise + W.dur;
+  const from = { x: seats.width / 2 + MARK_SHIFT, y: seats.height / 2 };
+  const { viewBox, moon } = MARK_GEOMETRY;
+  const to = { x: mark.x + (moon.cx / viewBox) * mark.size, y: mark.y + (moon.cy / viewBox) * mark.size };
+  const grown = ((moon.r / viewBox) * mark.size) / MOON_R;
+  return {
+    ...base,
+    dur,
+    hold: Math.min(base.hold, rise),
+    // The screen it ends on is night too, so the clock stays light.
+    clockAt: dur,
+    downAt: dur,
+    pose: (t) => {
+      const p = heldPose(base, t);
+      const k = seg(t, rise, rise + W.up, W.ease);
+      const s = mix(1, grown, k);
+      const on = t < dur ? 1 : 0;
+      const ride = (l: Pose): Pose => ({
+        x: mix(from.x, to.x, k) + (l.x - from.x) * s,
+        y: mix(from.y, to.y, k) + (l.y - from.y) * s,
+        sx: l.sx * s,
+        sy: l.sy * s,
+        o: l.o * on,
+      });
+      // The film's night gives way to the welcome screen's own, which is under it.
+      const ground = 1 - seg(t, rise, rise + W.ground, sine);
+      const thin = (l: Pose): Pose => ({ ...l, o: l.o * ground });
+      return {
+        ...p,
+        light: { ...p.light, o: 0 },
+        night: thin(p.night),
+        sky: thin(p.sky),
+        stars: thin(p.stars),
+        full: ride(p.full),
+        bite: ride(p.bite),
+        moon: ride(p.moon),
+        teal: ride(p.teal),
+      };
+    },
+    handover: (t) => ({
+      plus: null,
+      dot: null,
+      tabInk: null,
+      house: null,
+      mark: t >= dur - 2 * OVERLAP ? 1 : 0,
+      word: seg(t, rise + W.word[0], rise + W.word[1], sine),
+      way: seg(t, rise + W.way[0], rise + W.way[1], sine),
+    }),
+  };
+}
+
+export function openingFilm(kind: OpeningKind, seats: OpeningSeats, end: OpeningEnd = { to: 'home' }): OpeningFilm {
+  if (kind === 'reduced') {
+    const long = foldFilm('long', LONG, seats);
+    const first = long.pose(0);
+    return fadeFilm(kind, long, REDUCED.hold, () => first);
+  }
+  const base = foldFilm(kind, kind === 'long' ? LONG : SHORT, seats);
+  if (end.to === 'home') return base;
+  if (end.to === 'fade') return fadeFilm(kind, base, base.hold, (t) => heldPose(base, t));
+  return welcomeFilm(base, seats, end.mark, end.late);
 }
 
 // ─── Curves to tables ───────────────────────────────────────────────────────────────────

@@ -78,9 +78,9 @@ describe('CulpritMark — the carve rule', () => {
     const { toJSON } = render(<CulpritMark size={20} ground="night" />);
     const circles = findByType(toJSON(), 'RNSVGCircle');
     const moon = circles.find((c) => c.props.mask);
-    // The carve circle lives INSIDE the mask (r=29 at cx61/cy43 per spec §3),
+    // The carve circle lives INSIDE the mask (r=27 at cx74.9/cy50 per spec §3),
     // never as a second sibling fill matching the moon's own colour.
-    const carveInMask = circles.find((c) => c.props.r === 29 && c.props.cx === 61);
+    const carveInMask = circles.find((c) => c.props.r === 27 && c.props.cx === 74.9);
     expect(moon).toBeTruthy();
     expect(carveInMask).toBeTruthy();
     expect(carveInMask.props.fill?.payload).not.toBe(moon.props.fill?.payload);
@@ -206,12 +206,12 @@ describe('CulpritMark — the pulse contract', () => {
     // The soft glow halo was REMOVED after on-device QA (B-325) — no low-opacity accent
     // circle behind the dot; the teal is the logo's dot, not a decorative haze.
     const glow = circles.filter(
-      (c) => c.props.cx === 66 && c.props.cy === 53 && c.props.r === 10.5 + 1.5 && c.props.opacity === 0.3,
+      (c) => c.props.cx === 70 && c.props.cy === 50 && c.props.r === 8.2 + 1.5 && c.props.opacity === 0.3,
     );
     expect(glow.length).toBe(0);
     // The resting dot itself is still drawn (full opacity), in the base SVG.
     const restingDot = circles.filter(
-      (c) => c.props.cx === 66 && c.props.cy === 53 && c.props.r === 10.5 && c.props.stroke == null,
+      (c) => c.props.cx === 70 && c.props.cy === 50 && c.props.r === 8.2 && c.props.stroke == null,
     );
     expect(restingDot.length).toBe(1);
   });
@@ -221,9 +221,9 @@ describe('CulpritMark — the pulse contract', () => {
     const circles = findByType(render(<CulpritMark size={16} ground="night" live />).toJSON(), 'RNSVGCircle');
     // No animated ring while paused, and no glow halo — a clean resting dot stands in.
     expect(circles.filter((c) => c.props.stroke != null).length).toBe(0);
-    expect(circles.filter((c) => c.props.cx === 66 && c.props.r === 10.5 + 1.5 && c.props.opacity === 0.3).length).toBe(0);
+    expect(circles.filter((c) => c.props.cx === 70 && c.props.r === 8.2 + 1.5 && c.props.opacity === 0.3).length).toBe(0);
     expect(
-      circles.filter((c) => c.props.cx === 66 && c.props.cy === 53 && c.props.r === 10.5 && c.props.stroke == null).length,
+      circles.filter((c) => c.props.cx === 70 && c.props.cy === 50 && c.props.r === 8.2 && c.props.stroke == null).length,
     ).toBe(1);
   });
 

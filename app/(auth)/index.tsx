@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Animated, type ViewInstance, View, Text, TouchableOpacity, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { theme, colorRoles } from '../../constants/theme';
 import { useAuthStore } from '../../store/authStore';
+import { noteWelcomeMark, useOpeningStore } from '../../store/openingStore';
+import { openingHandover } from '../../components/motion/openingHandover';
 import { purgeStaleClipHold } from '../../lib/phoneClips';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
 import { CulpritMark } from '../../components/brand/CulpritMark';
@@ -53,6 +56,12 @@ import { STACK_FONT_SCALE } from '../../components/ui/IdentityRow';
 // flash — before the redirect fires. A genuinely signed-out cold start decides in
 // milliseconds (a keychain read, no network), so the CTAs appear effectively
 // immediately for the owner who actually needs them.
+//
+// UNDER THE OPENING (CUL-3360) this screen is bare night until it is known to be where the
+// launch ends, so a signed-in owner's launch never paints it; the guard above runs either
+// way. When it is the end, it draws itself whole under the film, says where its mark stands
+// (`noteWelcomeMark`), and its mark, name and buttons come up through `openingHandover`,
+// which rests at 1: with no film they are as they always were.
 //
 // The moon renders `ground="night"`, no `live` — CulpritMark owns the carve (the
 // mask cutout, so the ground + stars show through the crescent) and renders its
@@ -108,8 +117,21 @@ export default function LandingScreen() {
   // an owner who is already signed in.
   const showAuthActions = !isLoading && !session;
 
+  const covered = useOpeningStore((s) => s.stage === 'covering' && !s.onWelcome);
+  // With the opening on, the clock is light here as it is all through the film.
+  const openingOn = useOpeningStore((s) => s.enabled);
+  const markRef = useRef<ViewInstance>(null);
+  const onMarkLayout = useCallback(() => {
+    markRef.current?.measureInWindow((x, y, size) => {
+      if (size > 0) noteWelcomeMark({ x, y, size });
+    });
+  }, []);
+
+  if (covered) return <View style={styles.root} testID="landing-covered" />;
+
   return (
     <View style={styles.root}>
+      {openingOn && focused && <StatusBar style="light" />}
       <NightHeroGround />
       <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
         <LandingBody scrolls={scrolls}>
@@ -118,29 +140,37 @@ export default function LandingScreen() {
                 the brand once (the moon stays a silent child via accessible={false},
                 exactly as it does inside AuthBrandMark). */}
             <View style={styles.lockup} accessible accessibilityRole="image" accessibilityLabel="Culprit">
-              <CulpritMark size={moonSize} ground="night" accessible={false} />
-              <Text style={styles.wordmark} maxFontSizeMultiplier={WORDMARK_MAX_SCALE}>
-                Culprit
-              </Text>
+              <Animated.View ref={markRef} onLayout={onMarkLayout} style={{ opacity: openingHandover.mark }}>
+                <CulpritMark size={moonSize} ground="night" accessible={false} />
+              </Animated.View>
+              <Animated.View style={{ opacity: openingHandover.word }}>
+                <Text style={styles.wordmark} maxFontSizeMultiplier={WORDMARK_MAX_SCALE}>
+                  Culprit
+                </Text>
+              </Animated.View>
             </View>
             {showAuthActions && (
               <>
-                <ThemedText style={styles.sub}>
-                  Track symptoms, find triggers. Walk into your next vet visit with answers, not guesses.
-                </ThemedText>
+                <Animated.View style={wayIn}>
+                  <ThemedText style={styles.sub}>
+                    Track symptoms, find triggers. Walk into your next vet visit with answers, not guesses.
+                  </ThemedText>
+                </Animated.View>
                 {/* Tertiary affordance, deliberately NOT a filled button — keeps "Create
                     account" the single obvious action while the value previews stay one
                     tap away. */}
-                <TouchableOpacity
-                  onPress={() => router.push('/(auth)/how-it-works')}
-                  style={styles.learnMore}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel="See how it works"
-                  testID="landing-how-it-works"
-                >
-                  <ThemedText style={styles.learnMoreText}>See how it works ›</ThemedText>
-                </TouchableOpacity>
+                <Animated.View style={wayIn}>
+                  <TouchableOpacity
+                    onPress={() => router.push('/(auth)/how-it-works')}
+                    style={styles.learnMore}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityLabel="See how it works"
+                    testID="landing-how-it-works"
+                  >
+                    <ThemedText style={styles.learnMoreText}>See how it works ›</ThemedText>
+                  </TouchableOpacity>
+                </Animated.View>
               </>
             )}
           </View>
@@ -148,7 +178,7 @@ export default function LandingScreen() {
           {/* Pinned + persistent once the session decision lands (spec §4); at the
               accessibility sizes it scrolls with the hero, below the fold. */}
           {showAuthActions && (
-            <View style={styles.cta}>
+            <Animated.View style={[styles.cta, wayIn]}>
               <PrimaryButton
                 label="Create account"
                 onPress={() => router.push('/(auth)/signup')}
@@ -167,13 +197,19 @@ export default function LandingScreen() {
               >
                 <ThemedText style={styles.loginText}>Log in</ThemedText>
               </TouchableOpacity>
-            </View>
+            </Animated.View>
           )}
         </LandingBody>
       </SafeAreaView>
     </View>
   );
 }
+
+/** The words and the buttons rise their last few points as they come up (the mock's 10). */
+const wayIn = {
+  opacity: openingHandover.way,
+  transform: [{ translateY: openingHandover.way.interpolate({ inputRange: [0, 1], outputRange: [10, 0] }) }],
+};
 
 // The Landing's column: a scroll whose content grows to fill at the accessibility sizes,
 // the plain fixed column at every other size (see `scrolls` above). Crossing the threshold

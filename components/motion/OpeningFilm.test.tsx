@@ -2,7 +2,7 @@ import { act, render } from '@testing-library/react-native';
 import { Animated, Image, StyleSheet, View } from 'react-native';
 import { OpeningFilm, openingSeatsFor } from './OpeningFilm';
 import { endHandover, openingHandover } from './openingHandover';
-import { LAYERS, openingFilm, type OpeningKind } from './openingMotion';
+import { LAYERS, openingFilm, type OpeningEnd, type OpeningKind } from './openingMotion';
 
 jest.mock('../../lib/storage', () => ({}));
 let mockActive = true;
@@ -160,5 +160,40 @@ describe('OpeningFilm', () => {
     view.rerender(<OpeningFilm kind="long" seats={SEATS} onClockDark={jest.fn()} onDone={onDone} />);
     expect(onDone).toHaveBeenCalledTimes(1);
     expect(app()).toEqual([1, 1, 1]);
+  });
+
+  it('told late where it ends, it waits on the finished logo and goes on from there', () => {
+    const onHold = jest.fn();
+    const film = (end: OpeningEnd | null) => <OpeningFilm kind="long" seats={SEATS} end={end} onHold={onHold} onDone={jest.fn()} />;
+    const view = render(film(null));
+    wait(0);
+    expect(played.map((p) => p.toValue)).toEqual([1500]);
+    finishStretch();
+    expect(onHold).toHaveBeenCalledTimes(1);
+    wait(60_000);
+    expect(played).toHaveLength(1);
+    view.rerender(film({ to: 'home' }));
+    expect(played[1]).toMatchObject({ toValue: 3300, duration: 1800 });
+    view.rerender(film({ to: 'home' }));
+    expect(played.filter((p) => p.toValue === 3300)).toHaveLength(1);
+  });
+
+  it('told mid way, it still changes only at the finished logo', () => {
+    const film = (end: OpeningEnd | null) => <OpeningFilm kind="short" seats={SEATS} end={end} onDone={jest.fn()} />;
+    const view = render(film(null));
+    wait(100);
+    view.rerender(film({ to: 'fade' }));
+    expect(played.map((p) => p.toValue)).toEqual([240]);
+    finishStretch();
+    expect(played[1].toValue).toBe(openingFilm('short', SEATS, { to: 'fade' }).dur);
+  });
+
+  it('ending on the welcome screen it plays that screen\'s pieces and not the tab bar\'s', () => {
+    const end: OpeningEnd = { to: 'welcome', mark: { x: 110, y: 180, size: 173 }, late: false };
+    render(<OpeningFilm kind="long" seats={SEATS} end={end} onDone={jest.fn()} />);
+    wait(0);
+    const { mark, word, way } = openingHandover;
+    expect(played.slice(1).map((p) => p.value)).toEqual([mark, word, way]);
+    expect(played.every((p) => p.toValue === 1 || p.toValue === 2300)).toBe(true);
   });
 });

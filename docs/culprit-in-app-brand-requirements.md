@@ -50,7 +50,7 @@ Existing tokens consumed, unchanged: `colorBrandNight #13112E`, `colorBrandNight
 
 The one brand-mark component. Replaces the lucide `Moon` in `AuthBrandMark` and the text-only header wordmark.
 
-**Geometry.** SVG, viewBox 100×100: moon disc `cx45 cy50 r33`, carve circle `cx61 cy43 r29` applied as a **mask** (rule §1.1), Signal dot `cx66 cy53 r9`. Dot nudges to `r10.5` at rendered sizes ≤24px (the icon kit's small-size rule). Crescent fill: `colorMoonlight` on night grounds, `#211E4E` (deep indigo) on light grounds; dot always `colorAccent`.
+**Geometry.** SVG, viewBox 100×100, the app icon's own upright shape (2026-12-23, the opening's mock round 2, CUL-3360): moon disc `cx56 cy50 r33`, carve circle `cx74.9 cy50 r27` applied as a **mask** (rule §1.1), Signal dot `cx70 cy50 r7`. Dot nudges to `r8.2` at rendered sizes ≤24px (the icon kit's small-size rule). Crescent fill: `colorMoonlight` on night grounds, `#211E4E` (deep indigo) on light grounds; dot always `colorAccent`.
 
 **Props.** `size` (px), `ground: 'light' | 'night'`, `withWordmark?: boolean` (adds "Culprit" in `fontDisplay`, `trackingTight`). **⚠ GA (2026-10-05, CUL-1071):** the `live: boolean` prop is struck from the contract with the Home `live` state below. It still exists in `components/brand/CulpritMark.tsx` with no caller passing it, and its own comment says to delete it when this edit lands; that is a code follow-up, not done here.
 

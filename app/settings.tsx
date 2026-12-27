@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Alert, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Linking, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { ChevronRight } from 'lucide-react-native';
@@ -35,6 +35,7 @@ import {
 import { releaseClipHoldsBeforeSignOut } from '../lib/phoneClips';
 import { usePetStore } from '../store/petStore';
 import { useAuthStore } from '../store/authStore';
+import { setOpeningWanted, useOpeningStore } from '../store/openingStore';
 import { useBetaShelf } from '../hooks/useBetaShelf';
 import { useAiConsentStore, loadAiConsent } from '../store/aiConsentStore';
 import { useKeepLossStore } from '../store/keepLossStore';
@@ -64,6 +65,8 @@ import {
 // of truth for what "version" means (§4.5: a missing build degrades to
 // "Culprit v1.0.0", never blank).
 
+const OPENING_ROW_LABEL = 'Opening animation';
+
 export default function SettingsScreen() {
   const layoutReadout = useLayoutReadout();
   const email = useAuthStore((s) => s.user?.email);
@@ -80,6 +83,8 @@ export default function SettingsScreen() {
   // this account, so it isn't "on".
   const { eligible: eligibleBetas, activeCount: activeBetaCount } = useBetaShelf();
   const betaEligible = eligibleBetas.length > 0;
+  const openingOn = useOpeningStore((s) => s.enabled);
+  const openingWanted = useOpeningStore((s) => s.wanted);
   const [deleteVisible, setDeleteVisible] = useState(false);
   // CUL-1834 (frame I): the AI reading row's value, from the consent cache for THIS
   // account. Re-read on every focus so it is right after a change on another phone or
@@ -307,6 +312,23 @@ export default function SettingsScreen() {
             accessibilityLabel={aiReadingValue ? `${SETTINGS_ROW_LABEL}, ${aiReadingValue}` : undefined}
             accessibilityHint="Opens your AI reading setting"
           />
+          {/* The opening (CUL-3360): here only where the opening is. About this phone, so it
+              stays through a sign out and is read before the next launch's first frame. */}
+          {openingOn && (
+            <SettingsRow
+              label={OPENING_ROW_LABEL}
+              sublabel="Plays when you open Culprit"
+              trailing={
+                <Switch
+                  value={openingWanted}
+                  onValueChange={setOpeningWanted}
+                  trackColor={{ true: colorRoles.action.onLight, false: theme.colorBorderStrong }}
+                  ios_backgroundColor={theme.colorBorderStrong}
+                  accessibilityLabel={OPENING_ROW_LABEL}
+                />
+              }
+            />
+          )}
           {/* Early access (B-712) — rendered ONLY for an eligible account (Gate 1).
               Points at the self-serve opt-in shelf. The "N on" count (OPEN-2,
               resolved PR 4) is a quiet trailing note shown only when ≥1 beta is

@@ -59,6 +59,8 @@ import { Snackbar } from '../components/ui/Snackbar';
 import { ColdStartOverlay } from '../components/ColdStartOverlay';
 import { LayoutColumn, heldScreenLayout } from '../components/ui/LayoutColumn';
 import { FlightHost } from '../components/motion/FlightHost';
+import { Opening } from '../components/motion/Opening';
+import { noteSessionRetained, startOpeningRead, useOpeningStore } from '../store/openingStore';
 import { startReducedMotionRead, useReducedMotionStore } from '../store/reducedMotionStore';
 import { useReducedMotion } from '../hooks/useReducedMotion';
 import { recordRouteOptions } from '../lib/recordRoute';
@@ -78,6 +80,10 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 // `useReducedMotion()` in the tree then reads the real value on its first render.
 startReducedMotionRead();
 
+// CUL-3360: what the phone remembers of the opening (its switch, its setting, the day the
+// long one last played), in flight at the same moment and waited for by the same gate.
+startOpeningRead();
+
 // CUL-1841: a fatal global error and an unhandled promise rejection land on the one
 // designed crash screen, installed at module load so a failure during the first render
 // is already covered. Nothing about the error leaves the phone.
@@ -88,6 +94,8 @@ installCrashHandlers();
 // load, so it runs before any route (a deep link to the room included) can mount and read it. A
 // copy never outlives the next launch. Never throws.
 clearExamCopy();
+
+const STANDS_STILL = { animation: 'none' } as const;
 
 // The boundary sits above everything this file renders, so a render error in the root
 // layout itself lands on the same screen as one in any route below it.
@@ -342,6 +350,8 @@ function RootLayoutTree() {
         // the autoRefresh ticker; setSession(null) here would clobber it and tear
         // down sync. Force an immediate refresh retry instead (B-609 known limit: an
         // offline cold start waits on the Landing).
+        // Noted before the gate opens, so the opening never reads "no session" as signed out.
+        noteSessionRetained();
         supabase.auth.startAutoRefresh().catch(() => {});
       }
       // Release the initial-load gate only after the session decision above, so a
@@ -486,7 +496,10 @@ function RootLayoutTree() {
   // started at module load and answers long before the fonts, so this costs nothing in
   // practice; it is bounded (`REDUCED_MOTION_GATE_MS`), so it can never hold the splash.
   const motionGateOpen = useReducedMotionStore((s) => s.gateOpen);
-  const gateReleased = fontGateReleased && motionGateOpen;
+  // CUL-3360: and for the opening's memory, bounded the same way (`OPENING_READ_MS`).
+  const openingRead = useOpeningStore((s) => s.read);
+  const gateReleased = fontGateReleased && motionGateOpen && openingRead;
+  const opening = useOpeningStore((s) => s.stage === 'covering');
   // The record screen opens with the platform's own push, and with none under Reduce
   // Motion (History v2 §3.10 / §4 "Open a record", HV-10 / CUL-1167): the native push slides
   // whatever the setting, so the route says it, as the Signal route does. Every door into a
@@ -494,7 +507,8 @@ function RootLayoutTree() {
   const reducedMotion = useReducedMotion();
 
   useEffect(() => {
-    if (gateReleased) {
+    // Under an opening the picture is the film's first frame, and `Opening` lets it go.
+    if (gateReleased && useOpeningStore.getState().stage !== 'covering') {
       SplashScreen.hideAsync().catch(() => {});
     }
   }, [gateReleased]);
@@ -518,8 +532,9 @@ function RootLayoutTree() {
           those. */}
       <Stack screenOptions={{ headerShown: false }} screenLayout={heldScreenLayout}>
         <Stack.Screen name="(auth)" />
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="onboarding" />
+        {/* Under the opening the app is already where it is going: nothing slides in. */}
+        <Stack.Screen name="(tabs)" options={opening ? STANDS_STILL : undefined} />
+        <Stack.Screen name="onboarding" options={opening ? STANDS_STILL : undefined} />
         <Stack.Screen name="log" options={{ presentation: 'modal' }} />
         <Stack.Screen name="food-capture" options={{ presentation: 'modal' }} />
         <Stack.Screen name="medication-capture" options={{ presentation: 'modal' }} />
@@ -592,6 +607,9 @@ function RootLayoutTree() {
       {/* Above the flight, as before the column; it insets itself by the gutter. */}
       <Snackbar />
       <ColdStartOverlay />
+      {/* CUL-3360: the opening, over all of it and inside the crash boundary. A layer, never
+          a route: Home reads its record only while it is the screen in front. */}
+      <Opening />
     </>
   );
 }
