@@ -4,7 +4,7 @@ import { ThemedText } from '../ui/ThemedText';
 import { ChevronRight } from 'lucide-react-native';
 import { theme } from '../../constants/theme';
 import { usePetStore } from '../../store/petStore';
-import { notePhotoSettled } from '../../store/openingStore';
+import { noteSignalAnswered } from '../../store/openingStore';
 import { useCrossPetSafetyBanner } from '../../hooks/useSignal';
 import { PetAvatar } from '../pet/PetAvatar';
 
@@ -19,11 +19,12 @@ import { PetAvatar } from '../pet/PetAvatar';
 export function CrossPetSafetyBanner() {
   const banner = useCrossPetSafetyBanner();
   const selectPet = usePetStore((s) => s.selectPet);
-  // The opening never keeps this waiting for the active pet's photo (CUL-3360).
+  // The opening never keeps this waiting on the active pet, whose Signal or photo may be slow
+  // to answer while this warning is ready (CUL-3360, CUL-3389).
   const activePetId = usePetStore((s) => s.activePet?.id ?? null);
   const warns = banner !== null;
   useEffect(() => {
-    if (warns && activePetId) notePhotoSettled(activePetId);
+    if (warns && activePetId) noteSignalAnswered(activePetId, true);
   }, [warns, activePetId]);
   if (!banner) return null;
 

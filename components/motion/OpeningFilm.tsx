@@ -4,6 +4,7 @@ import Svg, { Path } from 'react-native-svg';
 import { colorRoles, theme } from '../../constants/theme';
 import { useAppActive } from '../../hooks/useAppActive';
 import { useColumn, useSafeBottom, useTabRail, useWindowFrame, type ColumnGeometry, type TabRailGeometry } from '../../hooks/useLayoutClass';
+import { STALL_MS } from '../../lib/opening';
 import { FAB_DISC, fabSeatFor } from '../../lib/fanBudget';
 import { homeDotSeatFor } from '../nav/NyxTabBar';
 import { beginHandover, endHandover, openingHandover } from './openingHandover';
@@ -90,9 +91,6 @@ const disc = (r: number, backgroundColor: string) => ({
 });
 
 const HOME: OpeningEnd = { to: 'home' };
-
-/** How long past its length a stretch may run before the film stops waiting to hear it ended. */
-export const STALL_MS = 1000;
 
 interface Life {
   over: boolean;

@@ -1,6 +1,7 @@
 import { act, render } from '@testing-library/react-native';
 import { Animated, Image, StyleSheet, View } from 'react-native';
-import { OpeningFilm, STALL_MS, openingSeatsFor, type OpeningFilmProps } from './OpeningFilm';
+import { STALL_MS } from '../../lib/opening';
+import { OpeningFilm, openingSeatsFor, type OpeningFilmProps } from './OpeningFilm';
 import { endHandover, openingHandover } from './openingHandover';
 import { LAYERS, openingFilm, type OpeningEnd, type OpeningKind } from './openingMotion';
 
