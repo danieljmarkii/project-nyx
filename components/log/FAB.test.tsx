@@ -2379,3 +2379,41 @@ describe('FAB — the disc’s seat follows the bar', () => {
     expect(fabSeatFor({ rail: null, gutterRight: 54.5, safeBottom: 20 }).fanOffset).toBe(0);
   });
 });
+
+describe('the opening holds the + back (CUL-3345)', () => {
+  const { beginHandover, endHandover } = require('../motion/openingHandover');
+  const { FAB_DISC } = require('../../lib/fanBudget');
+  const discOpacity = (view: ReturnType<typeof render>) => {
+    const discs = view.UNSAFE_root.findAll(
+      (n: TreeNode) => typeof n.type === 'string' && StyleSheet.flatten(n.props.style)?.backgroundColor === theme.colorBrandNightElevated
+        && StyleSheet.flatten(n.props.style)?.width === FAB_DISC,
+    );
+    expect(discs).toHaveLength(1);
+    return StyleSheet.flatten(discs[0].props.style).opacity;
+  };
+  afterEach(() => act(() => endHandover()));
+
+  // The film draws its own copy of this +, so a change to one without the other would jump.
+  it('is the + the film draws: two bars of its length and weight', () => {
+    const { PLUS_LENGTH, PLUS_WEIGHT } = require('../motion/openingMotion');
+    const view = render(<FAB />);
+    const bars = view.UNSAFE_root
+      .findAll((n: TreeNode) => typeof n.type === 'string' && StyleSheet.flatten(n.props.style)?.borderRadius === PLUS_WEIGHT / 2)
+      .map((n: TreeNode) => StyleSheet.flatten(n.props.style))
+      .map((st: { width: number; height: number }) => [st.width, st.height]);
+    // Under Reduce Motion the × is stacked over the + as two more of the same bars.
+    expect(bars.slice(0, 2)).toEqual([[PLUS_LENGTH, PLUS_WEIGHT], [PLUS_WEIGHT, PLUS_LENGTH]]);
+  });
+
+  it('is in full with no film, hidden while one plays, and in full again after', () => {
+    const view = render(<FAB />);
+    const before = JSON.stringify(view.toJSON());
+    expect(discOpacity(view)).toBe(1);
+    act(() => beginHandover());
+    view.rerender(<FAB />);
+    expect(discOpacity(view)).toBe(0);
+    act(() => endHandover());
+    view.rerender(<FAB />);
+    expect(JSON.stringify(view.toJSON())).toBe(before);
+  });
+});

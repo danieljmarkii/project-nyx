@@ -428,6 +428,8 @@ describe('colour roles: every role is pinned on its ground (CUL-2145)', () => {
     // each dark ground it is drawn on (the Landing's night, the paywall's near black).
     ['action.labelOnNightFill', 'action.onNight', TEXT],
     ['action.onNight', 'colorSurfaceDark', NON_TEXT],
+    // The logo's dot on the night it is drawn on (CUL-3345); exempt, and clear of the floor.
+    ['brand.markDot', 'colorBrandNight', NON_TEXT],
     ['positive.glyphOnLight', 'colorSurface', NON_TEXT],
     ['positive.textOnLight', 'colorSurface', TEXT],
     ['positive.textOnLight', 'positive.wash', TEXT],

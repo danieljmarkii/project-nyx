@@ -15,6 +15,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { openingHandover } from '../motion/openingHandover';
 import { useColumn, useTabRail, useWindowFrame } from '../../hooks/useLayoutClass';
 import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -1761,7 +1762,11 @@ export function FAB() {
               accessibilityLabel={open ? 'Close menu' : 'Log event'}
               accessibilityState={{ expanded: open }}
             >
-              <Animated.View pointerEvents="none" style={[styles.fab, { transform: [{ scale: pressScale }] }]}>
+              {/* The opacity is the opening's seam (CUL-3345), 1 whenever no film plays. */}
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.fab, { opacity: openingHandover.plus, transform: [{ scale: pressScale }] }]}
+              >
                 {reducedMotion ? (
                   <>
                     <Animated.View
