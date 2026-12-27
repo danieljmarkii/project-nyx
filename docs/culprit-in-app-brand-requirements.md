@@ -1,10 +1,11 @@
 # Culprit In-App Brand Alignment — Requirements (B-284)
 
-**Version:** 1.5 (build-ready) · **Date:** 2026-07-10 (last amended 2026-10-25) · **Owner:** Sr. Product Designer, ratified by PM through four review rounds
+**Version:** 1.6 (build-ready) · **Date:** 2026-07-10 (last amended 2026-12-27) · **Owner:** Sr. Product Designer, ratified by PM through four review rounds
 **Amendment (2026-08-08, B-721 SD-7 / §10):** §7.5 records D8 closed light (night variant unbuilt, `SIGNAL_NIGHT_GROUND` never created); N4 (§7) + N7 (§8.2) are absorbed by `docs/nyx-signal-home-requirements.md`, the now-canonical Signal/Home spec.
 **Amendment (2026-10-05, Design v2 GA, CUL-1071; PM-approved, ruling 2a):** §3 records the mark's placements without Home (the `live` state and its trigger retired with the Home header's mark, app-polish D4, CUL-600); §5 (N3) and §6 (the night moment) record that the Whorl and the night moment have left the working app's redesigned waits for Design v2's silhouettes and the breathing tick, and where they still render. Each change carries an inline **⚠ GA (2026-10-05, CUL-1071)** note.
 **Amendment (2026-10-06, CUL-1626; a doc edit that matches shipped code, so a team call the PM can reverse, CUL-1366):** §1 rule 3 records the FAB's white glyph, the PM's device reaction and the first piece of CUL-1279's G4 = C split.
 **Amendment (2026-10-25, CUL-1279 B1; PM-approved):** §1 rule 3 is rewritten for G4 C: indigo is the action colour on light grounds, moonlight on night, teal a good fact and never a control. The two FAB amendments it replaces are folded into the new text.
+**Amendment (2026-12-27, CUL-3360; PM-approved with the opening's mock round 2, 2026-12-23):** §3's geometry is the app icon's: the moon upright, a smaller dot, everything on one horizontal line.
 **Provenance:** `docs/brand/culprit-direction.html` (the brand system) → `docs/brand/culprit-in-app-direction.html` (r1) → `-r2.html` (r2) → `-r3.html` (r3) → the PM's iteration-3 reactions (2026-07-10). All four are durable records in `docs/brand/` (see its README).
 **Build plan:** §10 — PRs N1–N7. Zero new dependencies (`react-native-svg 15.12.1` + `expo-linear-gradient` already shipped).
 

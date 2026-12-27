@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import RootLayout from './_layout';
-import { HOLD_CEILING_MS } from '../lib/opening';
+import { HOLD_CEILING_MS, MEASURE_WITHIN_MS } from '../lib/opening';
 import { CRASH_COPY } from '../components/CrashScreen';
 import { openingHandover } from '../components/motion/openingHandover';
 import { useAuthStore } from '../store/authStore';
@@ -460,7 +460,9 @@ describe('signed out', () => {
   it('with no place for the logo, or the largest text, it is the fade', async () => {
     await launch();
     await sessionReads(null);
-    await wait(300);
+    await wait(MEASURE_WITHIN_MS - 100);
+    expect(film()).toBeNull();
+    await wait(100);
     expect(film()).toBeTruthy();
     await wait(1150 + 48 + 100);
     expect(cover()).toBeNull();

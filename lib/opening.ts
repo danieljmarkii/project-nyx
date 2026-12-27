@@ -17,8 +17,10 @@ export const HOLD_CEILING_MS = 4000;
 /** How long the launch picture waits for the session decision, so the first picture already
  *  knows where it is going. The picture does not change while it waits. */
 export const DECIDE_WITHIN_MS = 300;
-/** How long the welcome screen has to say where its logo is, before the fade stands in. */
-export const MEASURE_WITHIN_MS = 300;
+/** How long the welcome screen has to say where its logo is, before the fade stands in. Long
+ *  on purpose: it answers as soon as it is laid out, and a busy launch can hold that answer
+ *  back past a third of a second while the picture, which does not move, is all there is. */
+export const MEASURE_WITHIN_MS = 1000;
 /** The launch picture stands this long once the film is under it. */
 export const FIRST_PICTURE_MS = 48;
 /** The launch picture's own fade, when no film plays. */
