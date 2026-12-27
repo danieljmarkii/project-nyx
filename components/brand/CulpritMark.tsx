@@ -24,18 +24,22 @@ import { useAppActive } from '../../hooks/useAppActive';
 // the View around its own centre pivots the pulse from the dot's cx/cy — not the
 // canvas corner — reproducing what the old `<G originX/originY>` intended.
 const VIEW_BOX = 100;
-const MOON_CX = 45;
+// The app icon's own shape (CUL-3360, ratified with the opening's mock round 2): moon 330,
+// bite 270 at +189, dot 70 at +140, on one horizontal line, a tenth of an icon unit to one
+// here. The moon stands at 56 so the moon and its dot are centred as one mark, which is
+// where the launch picture and the opening put them.
+const MOON_CX = 56;
 const MOON_CY = 50;
 const MOON_R = 33;
-const CARVE_CX = 61;
-const CARVE_CY = 43;
-const CARVE_R = 29;
-const DOT_CX = 66;
-const DOT_CY = 53;
-const DOT_R = 9;
+const CARVE_CX = MOON_CX + 18.9;
+const CARVE_CY = MOON_CY;
+const CARVE_R = 27;
+const DOT_CX = MOON_CX + 14;
+const DOT_CY = MOON_CY;
+const DOT_R = 7;
 // The icon kit's small-size rule (§3): the dot reads too faint below ~24px
 // unless it nudges up.
-const DOT_R_SMALL = 10.5;
+const DOT_R_SMALL = 8.2;
 const SMALL_SIZE_THRESHOLD = 24;
 const RING_STROKE = 2;
 // The ring/dot are drawn at REST size inside this box, then the whole Animated.View

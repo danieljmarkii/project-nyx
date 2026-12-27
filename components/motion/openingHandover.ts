@@ -1,6 +1,7 @@
 // The opening's seam with the app (CUL-3345). While the film plays, the real +, the real
 // tab dot and the Home tab's ink are held back, and each shows only as the film's own copy
-// gives way to it. `FAB.tsx` and `NyxTabBar.tsx` read these; the film alone writes them.
+// gives way to it. `FAB.tsx`, `NyxTabBar.tsx` and the welcome screen read these; the film
+// alone writes them.
 //
 // AT REST EVERYTHING IS AS THE APP DRAWS IT: opacity 1, no squash, no grey twin. That is
 // the state with no film, the state a release build never leaves, and the state
@@ -21,6 +22,10 @@ export const openingHandover = {
   tabInk: new Animated.Value(1),
   /** The Home icon's squash, from the landing (0) to rest (1). Both ends are no squash. */
   house: new Animated.Value(0),
+  /** The welcome screen's mark, its name, and its words and buttons (CUL-3360). */
+  mark: new Animated.Value(1),
+  word: new Animated.Value(1),
+  way: new Animated.Value(1),
 } as const;
 
 /** The tab bar's own beats as one curve of progress, so a clock can play them. */
@@ -56,6 +61,9 @@ export function beginHandover(): void {
   openingHandover.dot.setValue(0);
   openingHandover.tabInk.setValue(0);
   openingHandover.house.setValue(0);
+  openingHandover.mark.setValue(0);
+  openingHandover.word.setValue(0);
+  openingHandover.way.setValue(0);
   setPlaying(true);
 }
 
@@ -79,6 +87,9 @@ export function endHandover(): void {
   rest(openingHandover.dot, 1);
   rest(openingHandover.tabInk, 1);
   rest(openingHandover.house, 0);
+  rest(openingHandover.mark, 1);
+  rest(openingHandover.word, 1);
+  rest(openingHandover.way, 1);
   setPlaying(false);
 }
 

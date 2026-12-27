@@ -49,7 +49,7 @@ describe('the opening handover', () => {
       pieces.forEach((v) => reports.push(() => v.__onAnimatedValueUpdateReceived(0.4)));
       endHandover();
       reports.forEach((deliver) => deliver());
-      expect(pieces.map(read)).toEqual([1, 1, 1, 0]);
+      expect(pieces.map(read)).toEqual([1, 1, 1, 0, 1, 1, 1]);
     } finally {
       timing.mockRestore();
     }

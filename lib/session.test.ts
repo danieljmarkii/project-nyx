@@ -228,6 +228,7 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
         engines_v3_en3: undefined,
         engines_v3_en4: undefined,
         engines_v3_en5: undefined,
+        opening_film: undefined,
         report_composer_v2: undefined,
         report_document_v2: undefined,
         vet_contacts_enabled: undefined,
@@ -1048,6 +1049,9 @@ describe('every store is classified against the sign-out wipe (CUL-1255)', () =>
       'and dropped unsaid when another account is signed in. Holds no report, pet or time',
     keepMissNoticeStore: 'one boolean, whether the keep-miss notice is up (CUL-3281); holds nothing ' +
       'of the account, and its host closes the notice when the session goes (CUL-2576)',
+    openingStore: 'the opening\'s switch, its setting and one local date (CUL-3360): about this phone, ' +
+      'none names a pet or an account; the next account writes its own switch. The two pet ids Home ' +
+      'reports are held only while the cover is up and never written',
     recordChangeStore: 'a version counter a removal raises so screens re-read; holds no rows (CUL-1665)',
     reducedMotionStore: 'the OS Reduce Motion setting, a device fact (C-43)',
   };

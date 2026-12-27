@@ -91,8 +91,8 @@ exports[`CulpritMark — the carve rule matches a snapshot on both grounds (carv
               y={0}
             />
             <RNSVGCircle
-              cx={61}
-              cy={43}
+              cx={74.9}
+              cy={50}
               fill={
                 {
                   "payload": 4278190080,
@@ -104,12 +104,12 @@ exports[`CulpritMark — the carve rule matches a snapshot on both grounds (carv
                   "fill",
                 ]
               }
-              r={29}
+              r={27}
             />
           </RNSVGMask>
         </RNSVGDefs>
         <RNSVGCircle
-          cx={45}
+          cx={56}
           cy={50}
           fill={
             {
@@ -126,8 +126,8 @@ exports[`CulpritMark — the carve rule matches a snapshot on both grounds (carv
           r={33}
         />
         <RNSVGCircle
-          cx={66}
-          cy={53}
+          cx={70}
+          cy={50}
           fill={
             {
               "payload": 4278239912,
@@ -139,7 +139,7 @@ exports[`CulpritMark — the carve rule matches a snapshot on both grounds (carv
               "fill",
             ]
           }
-          r={10.5}
+          r={8.2}
         />
       </RNSVGGroup>
     </RNSVGSvgView>
@@ -238,8 +238,8 @@ exports[`CulpritMark — the carve rule matches a snapshot on both grounds (carv
               y={0}
             />
             <RNSVGCircle
-              cx={61}
-              cy={43}
+              cx={74.9}
+              cy={50}
               fill={
                 {
                   "payload": 4278190080,
@@ -251,12 +251,12 @@ exports[`CulpritMark — the carve rule matches a snapshot on both grounds (carv
                   "fill",
                 ]
               }
-              r={29}
+              r={27}
             />
           </RNSVGMask>
         </RNSVGDefs>
         <RNSVGCircle
-          cx={45}
+          cx={56}
           cy={50}
           fill={
             {
@@ -273,8 +273,8 @@ exports[`CulpritMark — the carve rule matches a snapshot on both grounds (carv
           r={33}
         />
         <RNSVGCircle
-          cx={66}
-          cy={53}
+          cx={70}
+          cy={50}
           fill={
             {
               "payload": 4278239912,
@@ -286,7 +286,7 @@ exports[`CulpritMark — the carve rule matches a snapshot on both grounds (carv
               "fill",
             ]
           }
-          r={10.5}
+          r={8.2}
         />
       </RNSVGGroup>
     </RNSVGSvgView>

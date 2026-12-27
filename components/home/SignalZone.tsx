@@ -21,6 +21,7 @@ import type { TrialCardTrial } from '../../lib/dietTrialCard';
 import { hasSignalTitleRule } from '../../lib/signalTitle';
 import { useGapWarning } from '../../hooks/useGapWarning';
 import { usePetStore } from '../../store/petStore';
+import { noteSignalAnswered } from '../../store/openingStore';
 import { useSyncStore } from '../../store/syncStore';
 import { useFloorOn } from '../../hooks/useFloorOn';
 import { lookSpeciesOf } from '../../constants/lookWords';
@@ -700,6 +701,12 @@ export function SignalZone({
     const t = setTimeout(() => setLoadTimedOut(true), SIGNAL_LOAD_SKELETON_MS);
     return () => clearTimeout(t);
   }, [loading]);
+  // The opening waits for the first answer, found or not, and for nothing more once that
+  // answer is a safety finding (CUL-3360).
+  const holdsSafety = rendered.some((f) => f.finding.priorityClass === 'safety');
+  useEffect(() => {
+    if (petId && !loading) noteSignalAnswered(petId, holdsSafety);
+  }, [petId, loading, holdsSafety]);
   const showSkeleton = loading && !loadTimedOut;
   const state: DisplayState = loading ? 'building' : displayState;
 

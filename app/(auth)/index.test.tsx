@@ -2,6 +2,7 @@ import { render, fireEvent, act } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import LandingScreen from './index';
 import { useAuthStore } from '../../store/authStore';
+import { __resetOpeningForTest, showWelcome, useOpeningStore } from '../../store/openingStore';
 import { theme } from '../../constants/theme';
 import type { Session } from '@supabase/supabase-js';
 
@@ -27,7 +28,7 @@ jest.mock('expo-router', () => ({
 // so the screen renders headless.
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
-  return { SafeAreaView: View };
+  return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) };
 });
 
 // CUL-3231 instance 5: the Landing is where a no-session launch asks for a stale clip hold's
@@ -221,5 +222,55 @@ describe('LandingScreen', () => {
     expect(queryByTestId('landing-log-in')).toBeNull();
     expect(queryByTestId('landing-how-it-works')).toBeNull();
     expect(mockedReplace).not.toHaveBeenCalled();
+  });
+
+  // CUL-3360: under the opening this screen is bare night until it is where the launch ends.
+  describe('under the opening', () => {
+    beforeEach(() => __resetOpeningForTest({ read: true, enabled: true, stage: 'covering' }));
+    afterEach(() => __resetOpeningForTest());
+
+    it('draws nothing of itself while covered, and still sends a session Home', () => {
+      const { getByTestId, queryByText } = render(<LandingScreen />);
+      expect(getByTestId('landing-covered')).toBeTruthy();
+      expect(queryByText('Culprit')).toBeNull();
+      act(() => useAuthStore.setState({ session: liveSession }));
+      expect(mockedReplace.mock.calls).toEqual([['/(tabs)']]);
+    });
+
+    it('still asks for the stale clip hold check on a signed out launch', () => {
+      render(<LandingScreen />);
+      expect(mockPurgeStaleClipHold).toHaveBeenCalledTimes(1);
+    });
+
+    it('once it is the end it draws itself whole and says where its mark stands', () => {
+      const RN = require('react-native') as typeof import('react-native');
+      const view = render(<LandingScreen />);
+      act(() => showWelcome());
+      expect(view.getByTestId('landing-log-in')).toBeTruthy();
+      // The test renderer has no native layout, so the measured node answers as the phone would.
+      const host = view.UNSAFE_getAllByType(RN.Animated.View)[0].findByType(RN.View).instance as {
+        measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) => void;
+      };
+      let y = 180;
+      host.measureInWindow = (cb) => cb(110, y, 173, 173);
+      // The hero reports, not the mark: a page that shifts moves the mark without its hearing.
+      const heroes = view.UNSAFE_getAllByType(RN.View).filter((v) => typeof v.props.onLayout === 'function');
+      expect(heroes).toHaveLength(1);
+      act(() => heroes[0].props.onLayout({ nativeEvent: {} }));
+      expect(useOpeningStore.getState().mark).toEqual({ x: 110, y: 180, size: 173 });
+      y = 192;
+      act(() => heroes[0].props.onLayout({ nativeEvent: {} }));
+      expect(useOpeningStore.getState().mark?.y).toBe(192);
+    });
+
+    it('stands inside the insets from its first render, so the mark is measured where it stays', () => {
+      const RN = require('react-native') as typeof import('react-native');
+      act(() => showWelcome());
+      const view = render(<LandingScreen />);
+      const padded = view.UNSAFE_getAllByType(RN.View)
+        .map((v) => RN.StyleSheet.flatten(v.props.style) as { paddingTop?: number; paddingBottom?: number } | undefined)
+        .filter((s) => s?.paddingTop === 59 && s.paddingBottom === 34);
+      expect(padded).toHaveLength(1);
+    });
   });
 });

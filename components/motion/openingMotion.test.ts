@@ -3,7 +3,7 @@ import { fabSeatFor } from '../../lib/fanBudget';
 import { openingSeatsFor } from './OpeningFilm';
 import {
   DOT_R, LAYERS, MOON_R, PLUS_R, TAB_DOT_R, nightRadiusFor, openingFilm, openingTables, reduceCurve, toleranceFor,
-  type LayerName, type OpeningKind, type OpeningSeats, type Pose, type Table,
+  type LayerName, type MarkBox, type OpeningEnd, type OpeningKind, type OpeningSeats, type Pose, type Table,
 } from './openingMotion';
 
 // The seats come from the tab bar's file, whose avatar reads signed photo links.
@@ -103,8 +103,8 @@ describe.each(FRAMES)('on %s', (...frame) => {
   it.each(KINDS)('%s: it ends with nothing of its own on screen and the app put back', (kind) => {
     const film = openingFilm(kind, seats);
     expect(seen(film.pose(film.dur))).toEqual({});
-    const { house, ...app } = film.handover(film.dur);
-    expect(app).toEqual({ plus: 1, dot: 1, tabInk: 1 });
+    const { house, plus, dot, tabInk } = film.handover(film.dur);
+    expect([plus, dot, tabInk]).toEqual([1, 1, 1]);
     expect(house).toBe(kind === 'long' ? 1 : null);
     expect(film.downAt).toBeLessThan(film.dur);
   });
@@ -115,8 +115,8 @@ describe.each(FRAMES)('on %s', (...frame) => {
       const p = film.pose(t);
       const app = film.handover(t);
       // Before the + exists the night stands there; the button's disc is the thing that hands over.
-      expect(Math.max(p.night.o, p.veil.o, app.plus)).toBe(1);
-      expect(Math.max(p.teal.o, p.veil.o, app.dot)).toBe(1);
+      expect(Math.max(p.night.o, p.veil.o, app.plus ?? 0)).toBe(1);
+      expect(Math.max(p.teal.o, p.veil.o, app.dot ?? 0)).toBe(1);
     }
   });
 
@@ -148,7 +148,7 @@ describe('the story', () => {
     expect(seen(reduced.pose(0))).toEqual(first);
     // And that picture is the thin moon and its dot, with the app's pieces held back.
     expect(Object.keys(first).sort()).toEqual(['bite', 'full', 'light', 'night', 'teal']);
-    expect(long.handover(0)).toEqual({ plus: 0, dot: 0, tabInk: 0, house: 0 });
+    expect(long.handover(0)).toMatchObject({ plus: 0, dot: 0, tabInk: 0, house: 0 });
   });
 
   it('is exactly the app icon by 910: the moon, and a bite at the icon\'s place and size', () => {
@@ -207,5 +207,82 @@ describe('reduceCurve', () => {
     expect(reduceCurve([0, 1, 2, 3], [0, 1, 2, 3], 0.1)).toEqual({ inputRange: [0, 3], outputRange: [0, 3] });
     expect(reduceCurve([0, 1, 2, 3], [0, 0, 1, 1], 0.1)).toEqual({ inputRange: [0, 1, 2, 3], outputRange: [0, 0, 1, 1] });
     expect(reduceCurve([0, 1, 2], [5, 5, 5], 0.1)).toBe(5);
+  });
+});
+
+// The two other endings (CUL-3360): the welcome screen, and the fade for a screen with no +.
+describe.each(FRAMES.slice(1, 4))('the other endings on %s', (...frame) => {
+  const seats = seatsOn(frame);
+  const size = Math.round(seats.width * 0.44);
+  const mark: MarkBox = { x: (seats.width - size) / 2, y: 180, size };
+  const welcome = (late: boolean): OpeningEnd => ({ to: 'welcome', mark, late });
+  const LATE: [string, 'long' | 'short', OpeningEnd][] = [
+    ['welcome, long', 'long', welcome(true)],
+    ['welcome, short', 'short', welcome(true)],
+    ['fade, long', 'long', { to: 'fade' }],
+    ['fade, short', 'short', { to: 'fade' }],
+  ];
+
+  it.each(LATE)('%s: it is the same film up to the finished logo, so a late answer never jumps', (_name, kind, end) => {
+    const base = openingFilm(kind, seats);
+    const film = openingFilm(kind, seats, end);
+    expect(film.hold).toBe(base.hold);
+    // The first light stands behind the night, which covers the window here.
+    for (const t of every(base.hold, 10)) {
+      const { light: _a, ...got } = film.pose(t);
+      const { light: _b, ...want } = base.pose(t);
+      expect(got).toEqual(want);
+    }
+  });
+
+  it.each([[false, 2300], [true, 1500 + 1320]])('welcome (late: %s): the logo ends exactly on the welcome screen\'s own', (late, dur) => {
+    const film = openingFilm('long', seats, welcome(late));
+    expect(film.dur).toBe(dur);
+    const last = film.pose(film.dur - 1);
+    const unit = size / 100;
+    expect(last.moon).toMatchObject({ x: expect.closeTo(mark.x + 56 * unit, 3), y: expect.closeTo(mark.y + 50 * unit, 3), o: 1 });
+    expect(last.moon.sx * MOON_R).toBeCloseTo(33 * unit, 1);
+    expect(last.teal).toMatchObject({ x: expect.closeTo(mark.x + 70 * unit, 1), y: expect.closeTo(mark.y + 50 * unit, 3), o: 1 });
+    expect(last.teal.sx * DOT_R).toBeCloseTo(7 * unit, 1);
+    // Nothing else of the film is left over the screen, and the last frame leaves nothing.
+    expect(Object.keys(seen(last)).sort()).toEqual(['moon', 'teal']);
+    expect(seen(film.pose(film.dur))).toEqual({});
+    expect(film.handover(film.dur)).toEqual({ plus: null, dot: null, tabInk: null, house: null, mark: 1, word: 1, way: 1 });
+  });
+
+  it('welcome: the name comes up from 1400 and the buttons from 1700, and the mark is never in neither place', () => {
+    const film = openingFilm('long', seats, welcome(false));
+    expect(film.handover(1400)).toMatchObject({ word: 0, way: 0, mark: 0 });
+    expect(film.handover(1700)).toMatchObject({ word: 1, way: 0 });
+    expect(film.handover(2050).way).toBe(1);
+    expect(film.pose(980).moon.y).toBeCloseTo(seats.height / 2, 3);
+    for (const t of every(film.dur, 1)) {
+      const p = film.pose(t);
+      expect(Math.max(p.moon.o, p.full.o, film.handover(t).mark ?? 0)).toBe(1);
+    }
+  });
+
+  it.each(['long', 'short'] as const)('fade, %s: the screen shows only from behind the night', (kind) => {
+    const film = openingFilm(kind, seats, { to: 'fade' });
+    for (const t of every(film.dur, 1)) {
+      const p = film.pose(t);
+      const app = film.handover(t);
+      if (app.plus !== 1) expect(Math.max(p.night.o, p.veil.o)).toBe(1);
+      if (p.night.o === 0) expect([app.plus, app.dot, app.mark, app.word, app.way]).toEqual([1, 1, 1, 1, 1]);
+    }
+    expect(seen(film.pose(film.dur))).toEqual({});
+  });
+
+  it.each(LATE)('%s: the tables stay inside the tolerance', (_name, kind, end) => {
+    const film = openingFilm(kind, seats, end);
+    const tables = openingTables(film);
+    for (const t of every(film.dur - 1, 4)) {
+      const p = film.pose(t);
+      for (const layer of ['moon', 'teal', 'night', 'veil'] as const) {
+        for (const key of ['x', 'y', 'sx', 'o'] as const) {
+          expect(Math.abs(read(tables[layer][key], t) - p[layer][key])).toBeLessThanOrEqual(toleranceFor(layer, key, film.nightR) + 1e-9);
+        }
+      }
+    }
   });
 });

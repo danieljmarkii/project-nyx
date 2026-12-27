@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { colorRoles, theme } from '../../constants/theme';
@@ -9,7 +9,7 @@ import { homeDotSeatFor } from '../nav/NyxTabBar';
 import { beginHandover, endHandover, openingHandover } from './openingHandover';
 import {
   BITE_R, DOT_R, MOON_R, PLUS_LENGTH, PLUS_WEIGHT, openingFilm, openingTables,
-  type Handover, type LayerTables, type OpeningFilm as Film, type OpeningKind, type OpeningSeats, type Table,
+  type Handover, type LayerTables, type OpeningEnd, type OpeningFilm as Film, type OpeningKind, type OpeningSeats, type Table,
 } from './openingMotion';
 
 // Draws the opening (CUL-3345): `openingMotion.ts` says where every layer is, this binds
@@ -89,6 +89,19 @@ const disc = (r: number, backgroundColor: string) => ({
   left: -r, top: -r, width: 2 * r, height: 2 * r, borderRadius: r, backgroundColor,
 });
 
+const HOME: OpeningEnd = { to: 'home' };
+
+interface Life {
+  over: boolean;
+  running: Animated.CompositeAnimation | null;
+  later: (ms: number, run: () => void) => void;
+  stop: () => void;
+  /** Plays from `from` to the end. */
+  last: (film: Film, from: number) => void;
+}
+
+const PIECES: readonly (keyof Handover)[] = ['plus', 'dot', 'tabInk', 'house', 'mark', 'word', 'way'];
+
 /** One stretch of the film, from `from` to `to`, with the app's own pieces beside it. */
 function stretch(t: Clock, film: Film, from: number, to: number, withApp: boolean): Animated.CompositeAnimation {
   const duration = to - from;
@@ -97,10 +110,9 @@ function stretch(t: Clock, film: Film, from: number, to: number, withApp: boolea
   const clock = run(t, to, Easing.linear);
   if (!withApp) return clock;
   // The app's pieces rest at 0 until this stretch, so their progress IS the easing.
-  const piece = (key: keyof Handover) =>
-    run(openingHandover[key], 1, (x) => film.handover(from + x * duration)[key] ?? 0);
-  const pieces = [piece('plus'), piece('dot'), piece('tabInk')];
-  if (film.handover(film.dur).house !== null) pieces.push(piece('house'));
+  const landed = film.handover(film.dur);
+  const pieces = PIECES.filter((key) => landed[key] !== null).map((key) =>
+    run(openingHandover[key], 1, (x) => film.handover(from + x * duration)[key] ?? 0));
   return Animated.parallel([clock, ...pieces]);
 }
 
@@ -111,24 +123,35 @@ export interface OpeningFilmProps {
   leadIn?: number;
   /** A phone still getting Home ready: the finished logo holds this long. */
   holdFor?: number;
+  /** Where it ends. Null while the launch does not know yet: the finished logo stands still
+   *  until it does. Read once; a film never changes its mind. */
+  end?: OpeningEnd | null;
+  /** It stands on the finished logo, waiting for `end`. */
+  onHold?: () => void;
   /** The night's edge has passed the clock. */
   onClockDark?: () => void;
   onDone: () => void;
 }
 
 export const OpeningFilm = memo(function OpeningFilm({
-  kind, seats, leadIn = 0, holdFor = 0, onClockDark, onDone,
+  kind, seats, leadIn = 0, holdFor = 0, end = HOME, onHold, onClockDark, onDone,
 }: OpeningFilmProps) {
+  // The ending in play. One that arrives after the start is taken up only at the finished
+  // logo, where every ending is the same picture and the clock has stopped: tables swapped
+  // under a running native clock would draw a frame from the clock's stale JavaScript copy.
+  const [ending, setEnding] = useState(end);
+  // One object for Home whoever asks, so being told "Home" at the logo costs no new tables.
+  const playedEnd = ending === null || ending.to === 'home' ? HOME : ending;
   // Fixed at mount: a film plays the window it opened on. A caller remounts it (by key) to
   // play again.
   const { film, tables } = useMemo(() => {
-    const f = openingFilm(kind, seats);
+    const f = openingFilm(kind, seats, playedEnd);
     return { film: f, tables: openingTables(f) };
-  }, [kind, seats]);
+  }, [kind, seats, playedEnd]);
   const t = useRef(new Animated.Value(0)).current;
   const appActive = useAppActive();
-  const calls = useRef({ onClockDark, onDone });
-  calls.current = { onClockDark, onDone };
+  const calls = useRef({ onHold, onClockDark, onDone });
+  calls.current = { onHold, onClockDark, onDone };
   const finish = useRef<() => void>(() => {});
 
   // Before the first paint, so no frame shows the film's pieces and the app's together.
@@ -137,48 +160,70 @@ export const OpeningFilm = memo(function OpeningFilm({
     return endHandover;
   }, []);
 
+  // One film's life. The first effect plays it, all the way when it knows where it ends and
+  // to the finished logo when it does not; the second plays the rest once it is told.
+  const life = useRef<Life | null>(null);
+  const [atHold, setAtHold] = useState(false);
+  const opened = useRef({ film, known: ending !== null });
+
   useEffect(() => {
-    let over = false;
-    let running: Animated.CompositeAnimation | null = null;
+    const { film: first, known } = opened.current;
     const timers: ReturnType<typeof setTimeout>[] = [];
-    const later = (ms: number, run: () => void) => {
-      timers.push(setTimeout(run, ms));
+    const me: Life = {
+      over: false,
+      running: null,
+      later: (ms, run) => {
+        timers.push(setTimeout(run, ms));
+      },
+      stop: () => {
+        me.over = true;
+        timers.forEach(clearTimeout);
+        const anim = me.running;
+        me.running = null;
+        anim?.stop();
+      },
+      last: (played, from) => {
+        me.later(Math.max(0, played.clockAt - from), () => calls.current.onClockDark?.());
+        me.running = stretch(t, played, from, played.dur, true);
+        me.running.start(({ finished }) => {
+          if (finished) finish.current();
+        });
+      },
     };
-    const stop = () => {
-      over = true;
-      timers.forEach(clearTimeout);
-      const anim = running;
-      running = null;
-      anim?.stop();
-    };
-    const end = () => {
-      if (over) return;
-      stop();
+    life.current = me;
+    finish.current = () => {
+      if (me.over) return;
+      me.stop();
       calls.current.onClockDark?.();
       endHandover();
       calls.current.onDone();
     };
-    finish.current = end;
-    const last = (from: number) => {
-      later(Math.max(0, film.clockAt - from), () => calls.current.onClockDark?.());
-      running = stretch(t, film, from, film.dur, true);
-      running.start(({ finished }) => {
-        if (finished) end();
-      });
-    };
     t.setValue(0);
-    later(leadIn, () => {
-      if (holdFor <= 0) {
-        last(0);
+    me.later(leadIn, () => {
+      if (known && holdFor <= 0) {
+        me.last(first, 0);
         return;
       }
-      running = stretch(t, film, 0, film.hold, false);
-      running.start(({ finished }) => {
-        if (finished) later(holdFor, () => last(film.hold));
+      me.running = stretch(t, first, 0, first.hold, false);
+      me.running.start(({ finished }) => {
+        if (!finished || me.over) return;
+        if (known) me.later(holdFor, () => me.last(first, first.hold));
+        else {
+          setAtHold(true);
+          calls.current.onHold?.();
+        }
       });
     });
-    return stop;
-  }, [film, t, leadIn, holdFor]);
+    return me.stop;
+  }, [t, leadIn, holdFor]);
+
+  useEffect(() => {
+    if (atHold && end && ending === null) setEnding(end);
+  }, [atHold, end, ending]);
+  // Once the ending's own tables are on the layers.
+  useEffect(() => {
+    if (atHold && ending !== null && life.current && !life.current.over) life.current.last(film, film.hold);
+  }, [atHold, ending, film]);
 
   // The app left mid film: it is over, never paused (the fold's rule).
   useEffect(() => {

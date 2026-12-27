@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -6,6 +6,7 @@ import { ChevronDown } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { usePetStore } from '../../store/petStore';
 import { useAuthStore } from '../../store/authStore';
+import { notePhotoSettled } from '../../store/openingStore';
 import { ThemedText } from '../ui/ThemedText';
 import { PetAvatar } from '../pet/PetAvatar';
 import { OwnerAvatar } from '../settings/OwnerAvatar';
@@ -114,6 +115,12 @@ export function HomeHeader() {
 
   const [switcherVisible, setSwitcherVisible] = useState(false);
 
+  // The opening waits for this photo, or to hear there is none (CUL-3360).
+  const petId = activePet?.id ?? null;
+  const onPhotoSettled = useCallback(() => {
+    if (petId) notePhotoSettled(petId);
+  }, [petId]);
+
   // Home only renders behind a created pet (usePet redirects to onboarding
   // otherwise), but guard anyway so a transient null never throws.
   if (!activePet) return null;
@@ -141,6 +148,7 @@ export function HomeHeader() {
             name={activePet.name}
             photoPath={activePet.photo_path}
             size={HEADER_AVATAR_SIZE}
+            onSettled={onPhotoSettled}
           />
           <ThemedText
             style={[styles.name, { fontSize: name.fontSize }]}

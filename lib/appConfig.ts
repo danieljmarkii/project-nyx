@@ -119,6 +119,10 @@ export const ALLOWLIST_FLAG_KEYS = [
   'engines_v3_en3',
   'engines_v3_en4',
   'engines_v3_en5',
+  // CUL-3360 The opening. Client only and never a card on the shelf: the owner's own switch is
+  // the Settings row. Read off the phone's memory at launch (lib/opening.ts), since this
+  // answer comes back after the first frame. No row yet, so it is off for every account.
+  'opening_film',
   'report_composer_v2',
   'report_document_v2',
   // CUL-2765 Vet contacts — a call, text or email that was not an exam. Seeded off with an
@@ -148,6 +152,7 @@ export const ALLOWLIST_FLAGS_UNSET: AllowlistFlagValues = {
   engines_v3_en3: undefined,
   engines_v3_en4: undefined,
   engines_v3_en5: undefined,
+  opening_film: undefined,
   report_composer_v2: undefined,
   report_document_v2: undefined,
   vet_contacts_enabled: undefined,

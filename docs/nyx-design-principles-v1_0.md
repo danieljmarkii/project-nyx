@@ -1,5 +1,5 @@
 # Project Nyx — Design Principles
-**Version:** 2.4 | **Status:** Stable | **Last Updated:** 2026-11-08
+**Version:** 2.5 | **Status:** Stable | **Last Updated:** 2026-12-27
 
 ---
 
@@ -172,6 +172,8 @@ One physics for the whole app: the rail is the continuous thread, the line leads
 
 **A tap may answer once (2026-10-28, CUL-2251).** A tab answers the tap that chose it with one gesture drawn from its own glyph's meaning. It plays once, only when the tab changes, lands with the house's one settle, and is silent. It never loops, never plays on its own, and is still under Reduce Motion. A generic bounce is chrome. The gestures, as ruled: `docs/culprit-tab-bar-motion-mockups.html` round 2.
 
+**One exception: the app may open.** Once per fresh start, it never loops, a tap ends it, and its last frame is the screen it opens.
+
 Never as a reward for a symptom. Touch is the same vocabulary felt: every commit reaches the hand, a symptom is acknowledged and never congratulated, and safety is silent. A motion or a haptic is verified on a phone, never in a test.
 
 **Reduce Motion.** Turn motion off: can you still tell what changed? The three-way rule: a still frame for content already on screen; a crossfade for content entering in place; instant for a viewport move beyond one screen.
@@ -318,6 +320,7 @@ These are intentionally deferred — answers belong in a future design sprint in
 
 | Version | Date | Summary |
 |---------|------|---------|
+| v2.5 | 2026-12-27 | Principle 9 gains one line, *the app may open* (CUL-3360). |
 | v2.4 | 2026-11-08 | Copy Principles gain *The Owner Decides*: the data and a nudge, the owner decides, except a short floor that keeps direct words (CUL-2666, PM-approved; rulings in `docs/clinical-voice-inventory-2026-11.md` §R). |
 | v2.3 | 2026-10-31 | Principle 6 rewritten: "Clinical grade, drawn in the house language: the patient leads, the maker signs" (CUL-2275 R-1, PM 2026-10-30). Adds: the report is paper, nothing on it moves; every absence rule prints on paper; one artifact, two layouts. Drops "severity averages" (contradicted spec rule 5). |
 | v2.2 | 2026-10-30 | Principle 9 gains *A tap may answer once*: a tab answers the tap that chose it with one gesture from its own glyph, never a loop, never on its own, still under Reduce Motion (CUL-2251; PM ruled option 3 on 2026-10-28, wording approved 2026-10-30). The tick stays the only loop. |
