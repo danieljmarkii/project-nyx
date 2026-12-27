@@ -190,7 +190,7 @@ function homeDraws(): void {
 /** What the film says once its night has left the clock. The film's own timing of it is pinned
  *  in `OpeningFilm.test.tsx`; here one frame would pass it by. */
 function clockOutOfTheNight(): void {
-  const [film] = screen.UNSAFE_root.findAll((n) => typeof n.props.onClockDark === 'function');
+  const [film] = screen.UNSAFE_root.findAll((n: { props: Record<string, unknown> }) => typeof n.props.onClockDark === 'function');
   act(() => { film.props.onClockDark(); });
 }
 /** The welcome screen has drawn itself under the cover, and its logo reports its place. The
