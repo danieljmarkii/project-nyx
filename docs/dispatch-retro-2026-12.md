@@ -567,7 +567,7 @@ Before merging, the PM asked whether dispatch should hand over at all, "either a
 
 **Left as it is.** A merge typed right after a shortening, before `plan` has run, rests on the file's first lines alone. The merge check runs either way.
 
-**Run again on the final code:** 3,965 tests in dispatch's 24 suites, 3,770 deliberate breakages with a test catching every one, the four simulated weeks and the 120 random histories, all with the results of § 11.4.
+**Run again on the final code:** 3,966 tests in dispatch's 24 suites, 3,770 deliberate breakages with a test catching every one, the four simulated weeks and the 120 random histories, all with the results of § 11.4.
 
 **Proof in use (R2).** Record runs from start to finish in one chat, and after its first shortening dispatch reads the rest of its rules before it acts.
 

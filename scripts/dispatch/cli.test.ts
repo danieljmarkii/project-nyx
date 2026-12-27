@@ -1291,6 +1291,7 @@ describe('the progress update', () => {
     ['held for the night', { now: '2026-12-25T05:00:00Z' }, WITH_GO, 'on 7 AM: PR-01, PR-07', 'nothing', arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', 'rows wait for the morning')],
     // Every project's update is posted in this minute, and each one's rows start at one of its own.
     ['ready at 07:45', { now: '2026-12-25T13:45:00Z', mainRuns: [mainRun('success', '2026-12-25T13:00:00Z')], others: [other('Early')], launches: [started('01', 'w1', { project: 'Early', issue: 'CUL-8001', branch: 'claude/early-pr01-12241606' })], sessions: { w1: 'working' } }, WITH_GO, 'ready now: PR-01, PR-07', 'nothing', arm('2026-12-25T14:01:00Z', 'Dec 25 08:01', 'PR-01, PR-07 can start, and this update starts nothing')],
+    ['short of a read', { mainRuns: undefined }, WITH_GO, 'on dispatch settling it first: PR-01, PR-07', 'nothing', ["Not read, so nothing starts yet: main's newest finished CI run (the `mainRuns` fact)", ...arm('2026-12-24T18:05:00Z', 'Dec 24 12:05', 'nothing starts before the lines above are read')]],
     ['with no go yet', {}, [HELLO], 'ready now: PR-01, PR-07', '"go project", to start its rows', []],
   ])('of a project that is %s says what the run and the Board say', (_, over, record, ready, ask, look) => {
     const p = progress(facts({ index: 'CUL-9900', ...over }), record);
