@@ -67,11 +67,11 @@ off-food-first                    5 | 100% day 110 100% day 110 |           0%  
 new-food-run                      5 |    80% day 2    80% day 2 |           0%           0% |    80% day 2 |    0%    0%    0% |    0%
 drug-makes-it-worse               5 |   100% day 4    80% day 5 |           0%           0% |    80% day 5 |   40%   40%    0% |   60%
 drug-stops-working                5 |   100% day 4  100% day 10 |           0%           0% |  100% day 10 |   80%   60%   40% |   40%
-stops-logging-meals               5 |  100% day 13  100% day 13 |           0%           0% |  100% day 13 |    0%    0%    0% |   20%
+stops-logging-meals               5 |  100% day 12  100% day 13 |           0%           0% |  100% day 13 |    0%    0%    0% |   20%
 new-food-and-new-pill             5 |  100% day 93  100% day 93 |           0%  100% day 71 |  100% day 93 |   20%    0%    0% |  100%
 better-by-itself                  5 |  100% day 26  100% day 26 |   80% day 35           0% |  100% day 25 |    0%    0%    0% |   20%
 dog-sick-then-off-food            5 |    20% day 1    20% day 1 |           0%           0% |    20% day 1 |    0%    0%    0% |    0%
-less-goes-in                      5 |   60% day 54   60% day 56 |           0%           0% |   60% day 56 |   20%   20%   80% |   40%
+less-goes-in                      5 |   60% day 54   60% day 56 |   100% day 2           0% |   100% day 2 |   20%   20%   80% |   40%
 bowl-nobody-mentioned             5 |           0%           0% |           0%   40% day 35 |           0% |    0%    0%    0% |    0%
 sick-cat-adds-meals-after         5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   40%
 well-dog                          5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |    0%
@@ -91,11 +91,11 @@ steroid-works                     5 |  100% day 34  100% day 38 |           0%  
 something-new-all-the-time        5 |   100% day 2   100% day 2 |           0%           0% |   100% day 2 |    0%    0%    0% |   40%
 loose-stool-on-one-of-two         5 |    80% day 4    80% day 4 |           0%           0% |    80% day 4 |   80%   80%    0% |   20%
 daily-drug-works                  5 |   60% day 98   60% day 98 |           0%           0% |   60% day 98 |   40%   40%   40% |   60%
-turns-food-down                   5 |   100% day 2   100% day 9 |           0%           0% |   100% day 9 |    0%    0%    0% |   40%
+turns-food-down                   5 |   100% day 2   100% day 9 |   100% day 1           0% |   100% day 1 |    0%    0%    0% |   40%
 dry-food-and-a-harmless-pill      5 |  100% day 97  100% day 97 |           0%  100% day 72 |  100% day 97 |   20%   20%    0% |    0%
 chew-and-scraps                   5 |  40% day 202  40% day 202 |           0%   20% day 55 |  40% day 202 |    0%    0%    0% |    0%
 helps-and-upsets                  5 |   100% day 1   100% day 1 |           0%           0% |   100% day 1 |    0%    0%    0% |   60%
 wednesdays                        5 |           0%           0% |           0%           0% |           0% |    0%    0%    0% |   60%
 dry-food-an-hour-later            5 |  40% day 195   20% day 67 |           0%   20% day 83 |   20% day 67 |    0%    0%    0% |    0%
-SOMETHING TO FIND               290 |   81% day 22   80% day 24 |   12% day 90   23% day 52 |   81% day 25 |   32%   31%    7% |   32%
+SOMETHING TO FIND               290 |   81% day 22   80% day 24 |   15% day 43   23% day 52 |   82% day 21 |   32%   31%    7% |   32%
 NOTHING TO FIND                 190 |           0%           0% |           0%    8% day 35 |           0% |   11%   11%   12% |   28%

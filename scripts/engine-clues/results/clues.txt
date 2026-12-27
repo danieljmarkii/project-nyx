@@ -10,18 +10,18 @@ sick-cat-logs-both-at-once       40      -           -    0%     0%     0%     0
 sick-cat-forgets-dry             40      -           -    0%     5%     0%     1%     3%    40%    0%         day_before 5%
 drifting-cat-many-foods          40      -           -    0%     5%     0%     0%     0%    33%    0%         cannot_see_eating 3%, what_was_new 3%
 well-dog                         40      -           -    0%     0%     0%     0%     0%     0%    0%
-itchy-dog-no-link                40      -           -    0%    10%     0%     2%     3%     0%    0%         what_was_new 3%, day_before 8%
-useless-drug-at-the-worst        40    53%    16   11%    0%    33%    13%     5%     0%    35%    5%    34   is_it_working 25%, cannot_see_eating 5%, day_before 8%
-two-useless-drugs                40   100%    12   66%    0%    75%    18%    15%     3%     0%   38%    56   is_it_working 68%, day_before 13%, what_was_new 10%
+itchy-dog-no-link                40      -           -    0%    13%     0%     2%     3%     0%    0%         what_was_new 3%, day_before 8%, cannot_see_eating 3%
+useless-drug-at-the-worst        40    53%    16   11%    0%    33%    15%     6%     0%    35%    5%    34   is_it_working 25%, cannot_see_eating 5%, day_before 8%
+two-useless-drugs                40   100%    12   65%    0%    75%    18%    17%     3%     0%   38%    56   is_it_working 68%, day_before 13%, what_was_new 10%
 new-foods-no-link                40      -           -    0%    10%     0%     2%     3%    33%    0%         what_was_new 5%, day_before 5%
 given-because-she-sneezes        40      -           -    0%    30%    65%     7%     3%    23%   43%    82   is_it_working 23%, day_before 8%, what_was_new 5%, right_after 3%
 ear-drops                        40      -           -    0%     5%     0%     1%     0%    30%    0%         day_before 5%
-useless-after-a-good-one         40    83%    18   39%    0%    55%    20%     5%     0%    98%   38%    32   is_it_working 38%, what_was_new 18%, cannot_see_eating 5%, day_before 5%
-useless-beside-a-good-one        40      -           -    0%   100%     0%    16%     3%   100%   13%     8   is_it_working 98%, cannot_see_eating 3%, what_was_new 5%, day_before 5%
+useless-after-a-good-one         40    83%    18   39%    0%    55%    20%     7%     0%    98%   38%    32   is_it_working 38%, what_was_new 18%, cannot_see_eating 5%, day_before 5%
+useless-beside-a-good-one        40      -           -    0%   100%     0%    17%     3%   100%   13%     8   is_it_working 98%, cannot_see_eating 3%, what_was_new 5%, day_before 5%
 new-food-and-drug-together       40      -           -    0%    28%    65%     3%     0%   100%    5%    32   is_it_working 25%, cannot_see_eating 5%, day_before 3%
-logs-less-on-the-drug            40   100%    10   33%    0%    98%     0%    18%     0%     0%   13%    50   is_it_working 95%, day_before 5%, what_was_new 8%
+logs-less-on-the-drug            40   100%    10   33%    0%    98%     0%    20%     0%     0%   13%    50   is_it_working 95%, day_before 5%, what_was_new 8%
 logs-more-on-the-drug            40    98%    10   44%    0%    40%    35%     8%    10%    30%   30%    40   cannot_see_eating 10%, what_was_new 13%, right_after 5%, is_it_working 10%, day_before 10%
-eats-less-on-the-drug            40   100%     8   60%    0%    78%    10%    11%     3%   100%   15%    54   is_it_working 78%, day_before 5%
+eats-less-on-the-drug            40   100%     8   61%    0%    83%     8%    13%     3%   100%   18%    54   is_it_working 83%, day_before 5%
 gets-over-it-alone               40      -           -    0%    33%    28%     5%     0%    30%    0%         is_it_working 33%, day_before 3%
 pill-the-same-day                40      -           -    0%     8%    93%     2%     3%    18%   20%   104   is_it_working 3%, day_before 5%
 plain-food-because-he-is-sick    40      -           -    0%     3%     0%     1%     0%     3%    0%         day_before 3%
@@ -30,9 +30,9 @@ stops-logging-breakfast          40   100%    24   97%    0%    10%     0%     1
 twice-a-day-nights-unseen        40    88%    10   35%    0%    48%    18%    12%     8%    43%   20%    34   is_it_working 23%, right_after 5%, cannot_see_eating 3%, what_was_new 5%, day_before 13%
 pill-after-each-one              40      -           -    0%     3%    95%     1%     0%    48%   15%   116   day_before 3%
 sitter-fortnight                 40    45%     6   11%    0%    55%     8%     9%     0%   100%    8%     6   is_it_working 53%, what_was_new 3%
-logs-in-bursts                   40    58%    44   21%    0%    35%    15%     5%     0%    13%   13%    36   is_it_working 30%, what_was_new 8%
+logs-in-bursts                   40    58%    44   21%    0%    35%    15%     6%     0%    13%   13%    36   is_it_working 30%, what_was_new 8%
 two-problems                     40    75%    10   28%    0%    55%    15%     9%     3%    90%   20%    16   is_it_working 35%, day_before 10%, what_was_new 15%, cannot_see_eating 5%, new_kind 3%
-two-useless-overlapping          40    98%    12   43%    0%    78%    20%    13%     0%    35%   55%    36   is_it_working 75%, what_was_new 5%, cannot_see_eating 5%, day_before 5%
+two-useless-overlapping          40    98%    12   41%    0%    78%    20%    16%     0%    35%   55%    36   is_it_working 75%, what_was_new 5%, cannot_see_eating 5%, day_before 5%
 other-cat-is-sick                40      -           -    0%    58%    18%    11%     0%    20%   58%    18   is_it_working 55%, cannot_see_eating 3%, what_was_new 3%
 logs-food-only-on-bad-days       40      -           -    0%     3%     0%     1%     0%    88%    0%         right_after 3%
 two-bigger-meals                 40      -           -    0%     0%     0%     0%     0%   100%    0%
@@ -51,8 +51,8 @@ raids-the-bin                    40      -           -    0%     3%     0%     0
 sitter-weeks-from-memory         40      -           -    0%     8%     0%     0%     0%   100%    0%         what_was_new 5%, cannot_see_eating 3%
 sitter-weekends                  40      -           -    0%    18%     0%     1%     0%    10%    0%         what_was_new 18%
 dry-food-careful                 40   100%    60   76%  100%    18%     0%     3%     5%    43%    0%         new_kind 8%, day_before 13%
-dry-food-ordinary                40    90%    94   52%   45%    15%     0%     1%     0%    60%    0%         new_kind 8%, cannot_see_eating 3%, day_before 5%
-dry-food-careless                40    55%   116   22%    0%    20%     0%     1%     0%   100%    0%         cannot_see_eating 15%, what_was_new 5%
+dry-food-ordinary                40    90%    94   52%   45%    15%     0%     2%     0%    60%    0%         new_kind 8%, cannot_see_eating 3%, day_before 5%
+dry-food-careless                40    55%   116   22%    0%    23%     0%     1%     0%   100%    0%         cannot_see_eating 18%, what_was_new 5%
 dry-food-after-a-diet-change     40    75%    52   41%   23%    20%     0%     4%     3%    73%    0%         day_before 10%, new_kind 8%, cannot_see_eating 3%
 any-meal                         40    98%    46   73%    0%    38%     0%     6%     0%    38%    0%         cannot_see_eating 3%, right_after 30%, new_kind 8%
 any-meal-forgets-dry             40   100%    46   77%    0%    35%     0%     7%     5%    35%    0%         right_after 20%, new_kind 8%, cannot_see_eating 3%, day_before 5%, what_was_new 3%
@@ -61,23 +61,23 @@ one-treat                        40    80%   122   36%   75%    13%     0%     0
 scraps-next-day                  40    70%   132   28%   58%    13%     0%     0%     0%     8%    0%         what_was_new 10%, cannot_see_eating 3%
 missed-pill                      40    85%    94   42%   73%    10%     0%     0%     0%     3%    0%         cannot_see_eating 10%
 off-food-first                   40    85%    86   44%   68%     0%     0%     0%     0%    15%    0%
-steroid-works                    40    95%    38   49%   25%    50%    13%     5%     3%    48%   23%    64   is_it_working 45%, what_was_new 3%, day_before 5%
+steroid-works                    40    95%    38   55%   18%    50%    13%     6%     3%    48%   23%    64   is_it_working 45%, what_was_new 3%, day_before 5%
 itch-pill-does-nothing           40    93%    28   40%    0%    33%    15%     5%     3%     0%   18%    34   is_it_working 20%, day_before 5%, cannot_see_eating 8%
 antibiotic-loose-stool           40    88%     6   21%    0%    18%     0%     3%     3%     0%   75%     6   is_it_working 15%, cannot_see_eating 3%, day_before 3%, what_was_new 3%
 new-food-run                     40    78%     3    4%    0%    10%     0%     0%     0%     0%    0%         cannot_see_eating 10%
 something-new-all-the-time       40    93%     2    6%    0%     3%     0%     1%     3%    15%    0%         day_before 3%
-eating-less                      40   100%    12   52%    0%     5%     0%     0%     0%    43%    0%         what_was_new 5%
+eating-less                      40   100%    12   54%    0%     5%     0%     0%     0%    43%    0%         what_was_new 5%
 ratings-stop                     40   100%     0   26%    0%     8%     0%     3%     3%    20%    0%         day_before 8%
 drug-makes-it-worse              40    98%     6   31%    0%    25%     0%     6%     3%    35%   68%    12   day_before 5%, is_it_working 23%
 loose-stool-on-one-of-two        40    93%     8   25%    0%    85%     5%    23%     8%    33%   65%     6   is_it_working 80%, day_before 15%, what_was_new 10%, right_after 3%
 worse-on-the-drug                40    98%     3   32%    0%    20%     3%     5%     0%    65%   85%    11   is_it_working 18%, cannot_see_eating 3%
-one-works-nobody-said            40    90%    40   24%    3%    85%     3%    16%     5%    68%   45%    66   is_it_working 83%, day_before 15%, what_was_new 8%, cannot_see_eating 3%
-drug-stops-working               40    98%     8   63%    0%    75%     0%     7%     0%    73%   98%     8   is_it_working 70%, new_kind 3%, what_was_new 3%, right_after 3%, cannot_see_eating 3%
-daily-drug-works                 40    58%    56   23%    0%    53%    13%     7%     3%    30%   15%    70   is_it_working 45%, cannot_see_eating 5%, what_was_new 5%, day_before 8%
+one-works-nobody-said            40    90%    40   31%    0%    85%     3%    19%     5%    65%   45%    66   is_it_working 83%, day_before 15%, what_was_new 8%, cannot_see_eating 3%
+drug-stops-working               40    98%     8   71%    0%    75%     0%     7%     0%    73%   98%     8   is_it_working 70%, new_kind 3%, what_was_new 3%, right_after 3%, cannot_see_eating 3%
+daily-drug-works                 40    58%    56   23%    0%    55%    10%     8%     3%    30%   18%    70   is_it_working 48%, cannot_see_eating 5%, what_was_new 5%, day_before 8%
 new-treat-run                    40    48%     3    3%    0%     3%     0%     0%     0%    28%    0%         new_kind 3%
 ratings-thin-out                 40   100%    14   18%    0%     8%     0%     1%     0%    28%    0%         right_after 3%, day_before 5%
-stops-logging-meals              40   100%    14   82%    0%     5%     0%     1%     0%    88%    0%         day_before 5%
-turns-food-down                  40    98%     3   19%    0%     5%     0%     1%     0%   100%    0%         what_was_new 3%, day_before 3%
+stops-logging-meals              40   100%    14   82%    0%     5%     0%     1%     0%    85%    0%         day_before 5%
+turns-food-down                  40    98%     3   20%    0%     5%     0%     1%     0%   100%    0%         what_was_new 3%, day_before 3%
 second-kind                      40    90%    16   13%    0%     5%     0%     1%     0%   100%    0%         day_before 5%
 pill-with-meals                  40    98%    46   63%    0%    20%     5%     3%     3%    85%   93%    22   right_after 13%, cannot_see_eating 5%, day_before 3%, is_it_working 3%
 new-food-and-new-pill            40    95%    56   52%    0%    13%    10%     2%     5%    80%   80%    22   right_after 10%, is_it_working 5%
@@ -92,7 +92,7 @@ dog-sick-then-off-food           40    13%     2    0%    0%     0%     0%     0
 helps-and-upsets                 40   100%     1   55%    0%     8%     0%     0%     0%    45%  100%     1   is_it_working 5%, day_before 3%
 evening-cough-on-a-pill          40   100%     2   55%    0%     0%     0%     0%     0%     5%  100%     2
 sick-all-day-on-the-drug         40   100%     0   35%    0%    25%     0%     7%     0%    35%   70%     2   is_it_working 23%, cannot_see_eating 3%, day_before 3%
-less-goes-in                     40    80%    35   27%    0%    35%    35%     3%     0%    35%   83%    35   is_it_working 35%, day_before 3%
+less-goes-in                     40    80%    35   27%    0%    35%    35%     4%     0%    35%   83%    35   is_it_working 35%, day_before 3%
 wednesdays                       40      -           -    0%     5%     0%     1%     0%    45%    0%         day_before 5%
 plain-food-then-worse            40      -           -    0%     0%     0%     0%     0%     8%    0%
 bowl-always-down                 40      -           -    0%     5%     0%     1%     3%     0%    0%         day_before 5%
@@ -103,16 +103,16 @@ by idea
 idea                 found in  pets  days   shown  right  open  wrong   wrong ever, pets with nothing to find (38 kinds) | wrong or leaning
 comes right after         86%   680    56    1225    51%   43%     5%   1% | 1%
 the day before            58%   280   120     467    35%   28%    37%   3% | 3%
-is it working             85%   880    10    4569    21%   66%    13%   6% | 18%
+is it working             85%   880    10    4564    21%   66%    13%   6% | 18%
 what was new              53%   400     2     373    75%    1%    24%   2% | 2%
 a new kind                90%    40    16      59    61%    0%    39%   0% | 0%
-cannot see eating         75%   440    10    1680    23%   73%     4%   1% | 1%
+cannot see eating         75%   440    10    1681    23%   73%     4%   1% | 1%
 no weight                   -     0          3368     0%  100%     0%   0% | 0%
-all of them               82%  2320    22   11741    21%   71%     9%   11% | 23%
+all of them               82%  2320    22   11737    21%   70%     9%   11% | 23%
 
 "tell your vet about this now" about a medicine: pets who were ever told, and by when
 the medicine          pets  2 weeks  4 weeks  8 weeks   ever   told it is back since the medicine ended
 upsets the pet         360      63%      75%      79%    83%      7%
-works                  120      14%      20%      23%    28%     66%
+works                  120      15%      20%      23%    28%     66%
 does nothing           400       8%      12%      23%    24%     46%
 nothing to find       1520       3%       4%       4%     5%      4%

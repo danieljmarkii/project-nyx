@@ -13,8 +13,8 @@ finds-it-at-mealtimes            40   100%    52   75%    0%    20%     0%     4
 two-day-bug                      40      -           -    0%     5%     0%     1%     0%     8%    0%         right_after 5%
 grazer                           40      -           -    0%     8%     0%     2%     0%    60%    0%         right_after 5%, cannot_see_eating 3%
 dry-food-careful                 40   100%    60   76%  100%    18%     0%     3%     5%    43%    0%         new_kind 8%, day_before 13%
-dry-food-ordinary                40    90%    94   52%   45%    15%     0%     1%     0%    60%    0%         cannot_see_eating 3%, day_before 5%, new
-dry-food-careless                40    55%   116   22%    0%    20%     0%     1%     0%   100%    0%         cannot_see_eating 15%, what_was_new 5%
+dry-food-ordinary                40    90%    94   52%   45%    15%     0%     2%     0%    60%    0%         cannot_see_eating 3%, day_before 5%, new
+dry-food-careless                40    55%   116   22%    0%    23%     0%     1%     0%   100%    0%         cannot_see_eating 18%, what_was_new 5%
 dry-food-after-a-diet-change     40    75%    52   41%   23%    20%     0%     4%     3%    73%    0%         day_before 10%, new_kind 8%, cannot_see_
 any-meal                         40    98%    46   73%    0%    38%     0%     6%     0%    38%    0%         cannot_see_eating 3%, new_kind 8%, right
 breakfast-hour                   40      -           -    0%     0%     0%     0%     0%    75%    0%
@@ -31,9 +31,9 @@ the day before            10%    40   202      47     9%    0%    91%   3% | 3%
 is it working               -     0            85     0%   99%     1%   0% | 0%
 what was new                -     0             6     0%    0%   100%   0% | 0%
 a new kind                  -     0            15     0%    0%   100%   0% | 0%
-cannot see eating           -     0           370     0%   94%     6%   0% | 0%
+cannot see eating           -     0           371     0%   94%     6%   0% | 0%
 no weight                   -     0           939     0%  100%     0%   0% | 0%
-all of them               81%   480    66    2136    20%   75%     6%   6% | 6%
+all of them               81%   480    66    2137    20%   75%     6%   6% | 6%
 nothing to find        480       0%       0%       0%     0%      0%
 == up to 60 minutes
 pet                               n  right  days  eves  firm  wrong  leans nights  firmW   fair  tell  days  what was wrong
@@ -49,7 +49,7 @@ two-day-bug                      40      -           -    0%     0%     0%     0
 grazer                           40      -           -    0%     8%     0%     2%     0%    60%    0%         right_after 5%, cannot_see_eating 3%
 dry-food-careful                 40   100%    70   62%   98%    10%     0%     3%     5%    35%    0%         day_before 10%
 dry-food-ordinary                40    70%   110   33%   48%     8%     0%     1%     0%    43%    0%         cannot_see_eating 3%, day_before 5%
-dry-food-careless                40    45%   160   11%    0%    18%     0%     2%     0%    90%    0%         cannot_see_eating 10%, what_was_new 5%,
+dry-food-careless                40    45%   160   11%    0%    20%     0%     2%     0%    90%    0%         cannot_see_eating 13%, what_was_new 5%,
 dry-food-after-a-diet-change     40    65%    56   33%   28%    10%     0%     3%     3%    35%    0%         day_before 8%, cannot_see_eating 3%
 any-meal                         40    90%    84   42%    0%    18%     0%     2%     0%    33%    0%         cannot_see_eating 3%, new_kind 5%, right
 breakfast-hour                   40      -           -    0%     0%     0%     0%     0%    50%    0%
@@ -66,9 +66,9 @@ the day before            10%    40   206      44     9%    0%    91%   3% | 3%
 is it working               -     0            86     0%   98%     2%   0% | 0%
 what was new                -     0             6     0%    0%   100%   0% | 0%
 a new kind                  -     0             6     0%    0%   100%   0% | 0%
-cannot see eating           -     0           360     0%   95%     5%   0% | 0%
+cannot see eating           -     0           361     0%   94%     6%   0% | 0%
 no weight                   -     0           939     0%  100%     0%   0% | 0%
-all of them               70%   480    74    1950    19%   76%     5%   5% | 5%
+all of them               70%   480    74    1951    19%   76%     5%   5% | 5%
 nothing to find        480       0%       0%       0%     0%      0%
 == up to 120 minutes
 pet                               n  right  days  eves  firm  wrong  leans nights  firmW   fair  tell  days  what was wrong
@@ -84,7 +84,7 @@ two-day-bug                      40      -           -    0%     0%     0%     0
 grazer                           40      -           -    0%     8%     0%     2%     0%    60%    0%         right_after 5%, cannot_see_eating 3%
 dry-food-careful                 40    90%   138   32%   88%    10%     0%     3%     5%    33%    0%         day_before 10%
 dry-food-ordinary                40    23%   186    4%   20%    10%     0%     1%     0%    30%    0%         cannot_see_eating 3%, day_before 5%, new
-dry-food-careless                40     5%   204    1%    0%    18%     0%     0%     0%    50%    0%         cannot_see_eating 13%, what_was_new 5%
+dry-food-careless                40     5%   204    1%    0%    20%     0%     0%     0%    50%    0%         cannot_see_eating 15%, what_was_new 5%
 dry-food-after-a-diet-change     40    28%    44   12%   23%    10%     0%     2%     5%    18%    0%         day_before 8%, cannot_see_eating 3%
 any-meal                         40    13%   100    2%    0%     8%     0%     2%     0%    33%    0%         cannot_see_eating 3%, right_after 5%
 breakfast-hour                   40      -           -    0%     0%     0%     0%     0%    30%    0%
@@ -101,7 +101,7 @@ the day before            13%    40   206      44    11%    0%    89%   3% | 3%
 is it working               -     0            86     0%   98%     2%   0% | 0%
 what was new                -     0             6     0%    0%   100%   0% | 0%
 a new kind                  -     0             4     0%    0%   100%   0% | 0%
-cannot see eating           -     0           362     0%   94%     6%   0% | 0%
+cannot see eating           -     0           363     0%   94%     6%   0% | 0%
 no weight                   -     0           941     0%  100%     0%   0% | 0%
-all of them               37%   480   100    1679    11%   84%     5%   5% | 5%
+all of them               37%   480   100    1680    11%   84%     5%   5% | 5%
 nothing to find        480       0%       0%       0%     0%      0%

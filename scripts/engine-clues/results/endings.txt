@@ -1,0 +1,26 @@
+How a medicine card stops saying it is back, and how often a milder one says less than it did: 96 made up pets, 10 runs of each (testEndings.deno.ts)
+
+"It is back, tell your vet": 152 times it stopped saying so
+    79  the card came down, 45 days after the course ended
+    39  two weeks went by without any
+    23  another line that still says to tell the vet
+     8  "no change", with the sign still coming
+     2  "something else", with the sign still coming
+     1  a new course had its four weeks
+
+A card that named the vet, and later says less while the sign is still coming. 37972 evenings with a medicine card
+   405 evenings   47 pets  no_better -> too soon to judge
+   299 evenings   18 pets  some_back -> can't tell yet
+   218 evenings   11 pets  no_better -> can't tell yet
+   210 evenings   14 pets  no_better -> no change
+   116 evenings    7 pets  picking_up -> no change
+    68 evenings    6 pets  more_lately -> no change
+    66 evenings    5 pets  back -> no change
+    65 evenings    3 pets  came_first -> no change
+    22 evenings    4 pets  more_lately -> can't tell yet
+    20 evenings    2 pets  some_back -> fewer, and fewer meals too
+    15 evenings    3 pets  logged_less -> can't tell yet
+    10 evenings    3 pets  logged_less -> fewer, and fewer meals too
+     8 evenings    1 pets  some_back -> less
+     6 evenings    1 pets  back -> less
+     1 evenings    1 pets  some_back -> no change

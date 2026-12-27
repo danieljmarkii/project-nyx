@@ -1,17 +1,18 @@
 The vet lists, checked for wrong or missing lines (testShelf.deno.ts --mode vet)
 
-   1812 call night lists that quote a habit
-  12587 call night lists with a count of signs
+   1794 call night lists that quote a habit
+  12588 call night lists with a count of signs
   15552 lists
    2038 lists for a pet on a medicine tonight
-     60 lists for a pet on half its meals
-    260 lists that say fewer meals are logged
+     71 lists for a pet on half its meals
+   8640 lists for a pet who turned a treat down
+     14 lists that open with no meal logged since a day
+    566 lists that say fewer meals are logged
     355 lists that say what may be hiding a sign
      69 lists where a meal was turned down in two weeks
    9651 lists where something may be hiding a sign
    6336 lists where weight is down five in a hundred from its high
   14501 lists with a count of signs
    5376 lists with a photo of possible blood
-     88 of those, most of this week was not like it
-      2 of those, no line, since she has just had three full days, rated and eaten
+     99 of those, most of this week was not like it
     137 of those, with a medicine the table knows can hide it

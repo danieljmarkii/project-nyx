@@ -27,7 +27,7 @@ Work for [CUL-3382](https://linear.app/projectnyx/issue/CUL-3382). Discovery onl
 | `testCorpusFoods` | The three pets in the repo's own set with a meal or a food behind the vomiting. They are hard, and both engines miss most. |
 | `testShelf` | Both engines side by side, every evening, as an owner would have them. And the faults that could do harm. |
 | `testReview` | The nine faults that failed the second review, and the three from its last read, one line each: held or broke. |
-| `testEaten`, `testFairTest`, `halfAndDouble` | The narrower questions. See below. |
+| `testEaten`, `testEndings`, `testFairTest`, `halfAndDouble` | The narrower questions. See below. |
 | `signalAlone`, `proveNoWarningChanged` | The proof that no warning changes. Two programs on purpose: the first never loads the clues. |
 | `replaySignal`, `replayClues` | One real pet, evening by evening, from a private dump. |
 | `clockByLuck` | How often today's "around this time of day" card comes up when the hours are random. |
@@ -73,6 +73,9 @@ $D/testShelf.deno.ts --mode vet --seeds 3 --from 30001 --show
 
 # "Has she eaten since she was sick?" How often it asks for nothing, and how soon when she really has stopped.
 $D/testEaten.deno.ts --seeds 40 --from 20001 --part 1/4 --out e1.json  # ... then --sum
+
+# How does a medicine card stop saying "it is back, tell your vet"? Eight times in 152 it does so too early: fix that first.
+$D/testEndings.deno.ts --seeds 10 --from 30001 --part 1/4 --out n1.json  # ... then --sum
 
 # Does the food test a clue suggests give the right answer? --delay is how many minutes the food takes.
 $D/testFairTest.deno.ts --seeds 40 --from 20001 --delay 25

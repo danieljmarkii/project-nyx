@@ -1,12 +1,15 @@
-The second reviewer's nine faults, on the finished engine (testReview.deno.ts)
+The second reviewer's nine faults and the three from their last read, on the finished engine (testReview.deno.ts)
 
 HELD  1a  relapse after a course that helped, 90 pets: 0 evenings of "Less" with not a word that it is back (0 of them on Home with no live card naming the vet, in 0 pets); "tell your vet now" taken back in 0 pets
 HELD  1b  it triples part way in, 200 pets: 0 of 639 "No change" evenings had at least twice her usual in the last fortnight and didn't say so
 HELD  2   "it has not come back since the last dose": shown on 0 evenings, false on 0
-HELD  3   a harmful medicine, 60 pets, "tell your vet now" on days 108, 110, 112, 114, 118: one course 43, 44, 54, 55, 55; two courses 57, 56, 56, 57, 57
+HELD  3   a harmful medicine, 60 pets, "tell your vet now" on days 108, 110, 112, 114, 118: one course 43, 44, 54, 55, 55; two courses 57, 56, 57, 57, 57
 HELD  4   sick four times as often from the first dose, 80 pets: "tell your vet now" in 72 when daily, 72 when weekly; evenings of "Too soon to judge" at twice her usual or more: 70 when daily, 70 when weekly
 HELD  5   "N more this week… call then", 40 pets: 0 evenings, 0 of them under a live card that names the vet
 HELD  6   evenings with nothing said, days 40 to 50 (she still logs a cough every other day): no meal logged again: none; one meal refused that evening: none; one meal picked at that evening: none; a meal refused every evening: none
 HELD  7   600 lists: 0 zeros, 0 over days when a medicine for that sign was being given (0 of them drops)
 HELD  8   call night true; a line about meals on the list: Eating: Meals on the log are down to about 1 a day, from about 3. That is eating less or logging less, and the log can't say which.
 HELD  9   two weeks after the drop and on, 47 evenings: on Home 47, found at all 47
+HELD  10  relapse after a course that helped, 90 pets: "tell your vet now" taken back in 0, on 0 evenings
+HELD  11  60 pets on half their meals: 588 evenings with no meal logged, after an evening it was asking; gone on 0, for 0 pets
+HELD  12  40 pets with two signs: 711 times a sign on the card had come three times or more since its count stopped; not said 0 times

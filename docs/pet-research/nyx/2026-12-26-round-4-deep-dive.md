@@ -1,6 +1,6 @@
 # Nyx, round 4: what is likely going on, and what to do next
 
-**Date:** 2026-12-26. The record was read to the evening of December 25, with one more look at 3:37 pm on December 26. Issue: [CUL-3382](https://linear.app/projectnyx/issue/CUL-3382).
+**Date:** 2026-12-26. The record was read to the evening of December 25, with one more look at 3:37 pm on December 26. Every time here is Chicago time. Issue: [CUL-3382](https://linear.app/projectnyx/issue/CUL-3382).
 **For:** the PM, as Nyx's owner, then her vet.
 **Goes with:** [one page for the vet](./2026-12-26-round-4-vet-summary.md) · [what this round taught the engine](../../research/2026-12-engine-clues-from-nyx-round-4.md) · [every source, with the line relied on](../../research/2026-12-nyx-round-4-sources.md).
 **How it was made:** a fresh audit of the record before any past round was opened. Five specialists who could not see each other. Predictions locked on November 11 and scored on the six weeks after. About 360 sources opened, with the lines that carry weight checked by a second reader. Every past claim rerun. Then a reviewer whose only job was to break this page. The first draft failed that review, so this is a rewrite.
@@ -81,6 +81,8 @@ These are chances from the AI specialists, who worked apart. Three of the five p
 | **Weight:** mostly eating fewer calories | 40 to 65% | See below |
 
 **Whose scale?** The log calls all three weights "home scale". September's is the clinic's own number from that day's visit. November's was typed in 42 minutes before that visit was saved, so it is probably theirs too. June's was typed in in October, dated June 15. You told an earlier round it was a real weigh in. But her profile already had that number [on June 8](../../research/2026-06-opus-signal-engine-poc.md), so she was weighed before the date on the log. Nothing says when, or on which scale. So the 16% compares an unknown scale with the clinic's, which is why the first thing to ask for is the clinic's own list.
+
+**Which clock?** The log keeps its times in UTC. You said Chicago time throughout, so every time and every day here is Chicago's. Your profile says New York, as you told me. The app is meant to copy the phone's own zone every time you open it, so that is odd, and it is posted on the open issue. For her it changes nothing. On New York time today's engine shows the same cards on all 220 evenings, and one card in June puts its hours an hour late.
 
 **The weight, worked through.** Losing 0.67 kg between June 8 and September 16 is a shortfall of about 50 calories a day, or about 43 if she was already 4.40 kg in mid May, when the log starts. Taking away an all day bowl of dry food and her treats, both on July 26, is enough to do that. If the loss only began then, it was closer to 100 calories a day and 2% a week, the fast end of what vets allow in fat cats on a diet. In [38 colony cats weighed every month for four years](https://pmc.ncbi.nlm.nih.gov/articles/PMC3997493/) a drop this size over one summer happened about 5 times in 152 summers, by my own count from their figures. 16 of the 38 had one like it at some point. So it is not common, it has an innocent explanation, and nobody has checked the explanation.
 
@@ -186,5 +188,7 @@ Where the two disagree I mostly believe this round. It had 44 more days, and it 
 - **What the clinic wrote down in June,** and whether the ten found vomits were hers or her sister's.
 
 **What the record cannot say:** how much she eats, what her stool has been like since June, what she weighed between June and September, whether anything was ever given for worms, and what happened at the November visit.
+
+**What may not have reached me:** the last Signal the app stored, at noon on December 25, opens with "Part of Nyx's record didn't load for this update." The app says that when a read comes back short, and also when an entry is still sitting on the phone. If Home says some logs haven't synced or couldn't be saved, I have not seen those.
 
 *To rerun any of this:* the scripts are in [`scripts/engine-clues/record-read/`](../../../scripts/engine-clues/record-read/). They need an export of the record, which is not in this repo.
