@@ -156,6 +156,11 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
 }));
 
 const HIDDEN = { includeHiddenElements: true } as const;
+
+/** React Native's own door to the native animations. It ships no types. */
+const NATIVE = (jest.requireActual('react-native/src/private/animated/NativeAnimatedHelper') as {
+  default: { API: { startAnimatingNode: (...args: unknown[]) => void } };
+}).default.API;
 const SESSION = { user: { id: 'owner-1' } };
 const hide = SplashScreen.hideAsync as jest.Mock;
 const options = SplashScreen.setOptions as jest.Mock;
@@ -225,6 +230,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  jest.restoreAllMocks();
   jest.useRealTimers();
 });
 
@@ -404,6 +410,27 @@ describe('signed in', () => {
     await sessionReads(SESSION);
     expect(useOpeningStore.getState().enabled).toBe(false);
   });
+});
+
+it('no signal, then the session lands as the night lifts off the welcome screen: the film still ends, on Home (CUL-3389)', async () => {
+  // Every native animation runs its real length here, so the session can land inside one.
+  jest.spyOn(NATIVE, 'startAnimatingNode').mockImplementation((...[, , config, done]: unknown[]) => {
+    setTimeout(() => (done as (r: { finished: boolean }) => void)({ finished: true }), ((config as { frames: number[] }).frames.length * 1000) / 60);
+  });
+  mockFontScale = 2;
+  await launch({ lastLongDay: '2027-03-14' });
+  await sessionReads(null, { message: 'offline' });
+  await wait(300);
+  await firstFrame();
+  await wait(HOLD_CEILING_MS + 500);
+  expect(screen.getByTestId('landing-log-in', HIDDEN)).toBeTruthy();
+  expect(film()).toBeTruthy();
+  // The welcome screen, its words and its buttons go, and Home is under the film.
+  await act(async () => { await mockOnAuth('TOKEN_REFRESHED', SESSION); });
+  expect(mockMoves).toEqual([{ to: '/(tabs)', slides: false }]);
+  await wait(3000);
+  expect(cover()).toBeNull();
+  expect(plus()).toBe(1);
 });
 
 describe('nothing plays', () => {
