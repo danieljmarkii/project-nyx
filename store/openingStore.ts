@@ -78,10 +78,14 @@ const whileCovering = (next: Partial<OpeningState>) => {
   if (useOpeningStore.getState().stage === 'covering') useOpeningStore.setState(next);
 };
 
-export const noteSessionRetained = () => whileCovering({ retained: true });
+/** Whatever the stage: the session read does not wait for the phone's memory. */
+export const noteSessionRetained = () => useOpeningStore.setState({ retained: true });
 export const noteWelcomeMark = (mark: MarkBox) => whileCovering({ mark });
 export const notePhotoSettled = (petId: string) => whileCovering({ photoFor: petId });
-export const noteSignalAnswered = (petId: string) => whileCovering({ signalFor: petId });
+/** `urgent`: a safety finding is on the card. It never waits behind the opening for a photo,
+ *  so that wait is over too. */
+export const noteSignalAnswered = (petId: string, urgent = false) =>
+  whileCovering(urgent ? { signalFor: petId, photoFor: petId } : { signalFor: petId });
 export const showWelcome = () => whileCovering({ onWelcome: true });
 
 /** A long one started: today's is spent, however it ends. */

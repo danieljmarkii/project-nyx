@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { OPENING_KEYS, OPENING_READ_MS } from '../lib/opening';
 import { useCrashStore } from './crashStore';
 import {
-  __resetOpeningForTest, endOpening, noteLongPlayed, notePhotoSettled, noteSignalAnswered,
+  __resetOpeningForTest, endOpening, noteLongPlayed, notePhotoSettled, noteSessionRetained, noteSignalAnswered,
   rememberSwitch, setOpeningWanted, startOpeningRead, useOpeningStore,
 } from './openingStore';
 
@@ -85,4 +85,13 @@ it('a crash ends it, even one before the cover was drawn', () => {
   useCrashStore.setState({ crashed: true });
   expect(useOpeningStore.getState().stage).toBe('over');
   useCrashStore.setState({ crashed: false });
+});
+
+it('an offline session noted before the phone\'s memory answers is not forgotten', async () => {
+  await AsyncStorage.multiSet([[OPENING_KEYS.enabled, '1']]);
+  __resetOpeningForTest();
+  startOpeningRead();
+  noteSessionRetained();
+  await settle();
+  expect(useOpeningStore.getState()).toMatchObject({ stage: 'covering', retained: true });
 });

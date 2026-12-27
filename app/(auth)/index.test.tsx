@@ -28,7 +28,7 @@ jest.mock('expo-router', () => ({
 // so the screen renders headless.
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
-  return { SafeAreaView: View };
+  return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) };
 });
 
 // CUL-3231 instance 5: the Landing is where a no-session launch asks for a stale clip hold's
@@ -247,13 +247,30 @@ describe('LandingScreen', () => {
       const view = render(<LandingScreen />);
       act(() => showWelcome());
       expect(view.getByTestId('landing-log-in')).toBeTruthy();
-      const marks = view.UNSAFE_getAllByType(RN.Animated.View).filter((v) => typeof v.props.onLayout === 'function');
-      expect(marks).toHaveLength(1);
       // The test renderer has no native layout, so the measured node answers as the phone would.
-      const host = marks[0].findByType(RN.View).instance as { measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) => void };
-      host.measureInWindow = (cb) => cb(110, 180, 173, 173);
-      act(() => marks[0].props.onLayout({ nativeEvent: {} }));
+      const host = view.UNSAFE_getAllByType(RN.Animated.View)[0].findByType(RN.View).instance as {
+        measureInWindow: (cb: (x: number, y: number, w: number, h: number) => void) => void;
+      };
+      let y = 180;
+      host.measureInWindow = (cb) => cb(110, y, 173, 173);
+      // The hero reports, not the mark: a page that shifts moves the mark without its hearing.
+      const heroes = view.UNSAFE_getAllByType(RN.View).filter((v) => typeof v.props.onLayout === 'function');
+      expect(heroes).toHaveLength(1);
+      act(() => heroes[0].props.onLayout({ nativeEvent: {} }));
       expect(useOpeningStore.getState().mark).toEqual({ x: 110, y: 180, size: 173 });
+      y = 192;
+      act(() => heroes[0].props.onLayout({ nativeEvent: {} }));
+      expect(useOpeningStore.getState().mark?.y).toBe(192);
+    });
+
+    it('stands inside the insets from its first render, so the mark is measured where it stays', () => {
+      const RN = require('react-native') as typeof import('react-native');
+      act(() => showWelcome());
+      const view = render(<LandingScreen />);
+      const padded = view.UNSAFE_getAllByType(RN.View)
+        .map((v) => RN.StyleSheet.flatten(v.props.style) as { paddingTop?: number; paddingBottom?: number } | undefined)
+        .filter((s) => s?.paddingTop === 59 && s.paddingBottom === 34);
+      expect(padded).toHaveLength(1);
     });
   });
 });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Animated, type ViewInstance, View, Text, TouchableOpacity, ScrollView, StyleSheet, useWindowDimensions } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { theme, colorRoles } from '../../constants/theme';
@@ -120,6 +120,9 @@ export default function LandingScreen() {
   const covered = useOpeningStore((s) => s.stage === 'covering' && !s.onWelcome);
   // With the opening on, the clock is light here as it is all through the film.
   const openingOn = useOpeningStore((s) => s.enabled);
+  // Padded from the hook, whose insets are there on the first render. The native SafeAreaView
+  // learns its own a pass later, which would move the mark after the film had aimed at it.
+  const { top, bottom } = useSafeAreaInsets();
   const markRef = useRef<ViewInstance>(null);
   const onMarkLayout = useCallback(() => {
     markRef.current?.measureInWindow((x, y, size) => {
@@ -133,14 +136,15 @@ export default function LandingScreen() {
     <View style={styles.root}>
       {openingOn && focused && <StatusBar style="light" />}
       <NightHeroGround />
-      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <View style={[styles.safe, { paddingTop: top, paddingBottom: bottom }]}>
         <LandingBody scrolls={scrolls}>
-          <View style={[styles.hero, scrolls ? styles.heroScrolling : styles.heroFixed]}>
+          {/* The mark never moves inside its lockup, so only the hero hears of a shift. */}
+          <View style={[styles.hero, scrolls ? styles.heroScrolling : styles.heroFixed]} onLayout={onMarkLayout}>
             {/* Moon + wordmark are one "Culprit" a11y image so a screen reader hears
                 the brand once (the moon stays a silent child via accessible={false},
                 exactly as it does inside AuthBrandMark). */}
             <View style={styles.lockup} accessible accessibilityRole="image" accessibilityLabel="Culprit">
-              <Animated.View ref={markRef} onLayout={onMarkLayout} style={{ opacity: openingHandover.mark }}>
+              <Animated.View ref={markRef} style={{ opacity: openingHandover.mark }}>
                 <CulpritMark size={moonSize} ground="night" accessible={false} />
               </Animated.View>
               <Animated.View style={{ opacity: openingHandover.word }}>
@@ -200,7 +204,7 @@ export default function LandingScreen() {
             </Animated.View>
           )}
         </LandingBody>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

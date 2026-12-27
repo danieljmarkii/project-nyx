@@ -15,8 +15,8 @@ import { resetCrashHandlersForTest } from '../lib/crashHandlers';
 
 // Every launch route, driven through the real root layout, the real welcome screen and the
 // real cold start (CUL-3360). Only the router, the session's storage and the layout's other
-// hosts stand in. Two things are read at EVERY commit, not at the end: what the welcome
-// screen drew, and whether the launch picture was still up. The test renderer's native clock
+// hosts stand in. Whether the welcome screen drew itself is counted at
+// every render of it, never sampled at the end. The test renderer's native clock
 // plays any stretch of film in one frame, so lengths are `OpeningFilm.test.tsx`'s to hold.
 
 // ─── The router: one route at a time, `replace` moves it ────────────────────────────────
@@ -145,6 +145,12 @@ jest.mock('react-native-safe-area-context', () => {
   return { SafeAreaView: V, useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }) };
 });
 let mockFontScale = 1;
+/** Every render of the welcome screen's own drawing, counted at the render: its ground is the
+ *  first thing it draws whenever it draws itself. */
+let mockWelcomeDrawn = 0;
+jest.mock('../components/onboarding/NightHeroGround', () => ({ NightHeroGround: () => { mockWelcomeDrawn += 1; return null; } }));
+const mockBar = jest.fn();
+jest.mock('expo-status-bar', () => ({ StatusBar: ({ style }: { style: string }) => { mockBar(style); return null; }, useVerticalBarEdgeIOS: () => null }));
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
   __esModule: true, default: () => ({ width: 393, height: 852, scale: 3, fontScale: mockFontScale }),
 }));
@@ -161,20 +167,15 @@ async function wait(ms: number): Promise<void> {
   for (let left = ms; left > 0; left -= 20) await act(async () => { await jest.advanceTimersByTimeAsync(Math.min(20, left)); });
 }
 
-/** Commits at which the welcome screen had drawn its logo, with nothing said of who saw it. */
-let welcomeDrawn = 0;
-const watch = () => { if (screen.queryByText('Culprit', HIDDEN)) welcomeDrawn += 1; };
 
 async function launch(memory: Partial<ReturnType<typeof useOpeningStore.getState>> = {}): Promise<void> {
   const on = { read: true, enabled: true, wanted: true, lastLongDay: null, stage: 'covering' as const, ...memory };
   __resetOpeningForTest(on.enabled ? on : { ...on, stage: 'over' });
   render(<RootLayout />);
   await act(async () => {});
-  watch();
 }
 async function sessionReads(session: unknown, error: unknown = null): Promise<void> {
   await act(async () => { mockAnswer({ data: { session }, error }); });
-  watch();
 }
 /** The first frame is laid out, so the launch picture may go. */
 async function firstFrame(): Promise<void> {
@@ -185,6 +186,12 @@ function homeDraws(): void {
   usePetStore.setState({ activePet: { id: 'p1', name: 'Nyx' } as never, isOnboarded: true, petsLoaded: true });
   notePhotoSettled('p1');
   noteSignalAnswered('p1');
+}
+/** What the film says once its night has left the clock. The film's own timing of it is pinned
+ *  in `OpeningFilm.test.tsx`; here one frame would pass it by. */
+function clockOutOfTheNight(): void {
+  const [film] = screen.UNSAFE_root.findAll((n) => typeof n.props.onClockDark === 'function');
+  act(() => { film.props.onClockDark(); });
 }
 /** The welcome screen has drawn itself under the cover, and its logo reports its place. The
  *  test renderer lays nothing out, so the report is made here; `(auth)/index.test.tsx` holds
@@ -207,7 +214,7 @@ beforeEach(() => {
   mockActive = true;
   mockFontScale = 1;
   mockRaw = {};
-  welcomeDrawn = 0;
+  mockWelcomeDrawn = 0;
   resetCrashHandlersForTest();
   useCrashStore.setState({ crashed: false, retriedAt: null });
   useReducedMotionStore.setState({ reduceMotion: false, gateOpen: true });
@@ -235,11 +242,11 @@ describe('signed in', () => {
     expect(hide).toHaveBeenCalledTimes(1);
     expect(plus()).toBe(0);
     act(homeDraws);
-    for (let i = 0; i < 80; i += 1) { await wait(50); watch(); }
+    for (let i = 0; i < 80; i += 1) { await wait(50); }
     expect(film()).toBeNull();
     expect(cover()).toBeNull();
     expect(plus()).toBe(1);
-    expect(welcomeDrawn).toBe(0);
+    expect(mockWelcomeDrawn).toBe(0);
     expect(useOpeningStore.getState().lastLongDay).toBe('2027-03-14');
   });
 
@@ -251,13 +258,12 @@ describe('signed in', () => {
     expect(film()).toBeTruthy();
     await firstFrame();
     await wait(2500);
-    watch();
     await sessionReads(SESSION);
     act(homeDraws);
-    for (let i = 0; i < 60; i += 1) { await wait(50); watch(); }
+    for (let i = 0; i < 60; i += 1) { await wait(50); }
     expect(cover()).toBeNull();
     expect(mockMoves).toEqual([{ to: '/(tabs)', slides: false }]);
-    expect(welcomeDrawn).toBe(0);
+    expect(mockWelcomeDrawn).toBe(0);
   });
 
   it('waits on the finished logo for Home, and no longer than the ceiling', async () => {
@@ -299,17 +305,48 @@ describe('signed in', () => {
     expect(useOpeningStore.getState().lastLongDay).toBe('2027-03-14');
   });
 
-  it('a tap before there is a Home waits behind plain night, never on the welcome screen', async () => {
+  it('a tap before there is a Home keeps the logo up, then goes at once, never on the welcome screen', async () => {
     await launch();
     await wait(300);
     await firstFrame();
     act(() => { fireEvent(screen.getByTestId('opening-skip', HIDDEN), 'pressIn'); });
-    watch();
+    await wait(1000);
+    expect(film()).toBeTruthy();
+    await sessionReads(SESSION);
+    expect(cover()).toBeNull();
+    expect(mockWelcomeDrawn).toBe(0);
+  });
+
+  it('the clock turns dark over Home when the film says so', async () => {
+    await launch();
+    await sessionReads(SESSION);
+    await firstFrame();
+    clockOutOfTheNight();
+    expect(mockBar).toHaveBeenLastCalledWith('dark');
+  });
+
+  it('a safety finding never waits behind the opening for a photo', async () => {
+    await launch({ lastLongDay: '2027-03-14' });
+    await sessionReads(SESSION);
+    await firstFrame();
+    act(() => {
+      usePetStore.setState({ activePet: { id: 'p1', name: 'Nyx' } as never });
+      noteSignalAnswered('p1', true);
+    });
+    await wait(300);
+    expect(cover()).toBeNull();
+  });
+
+  it('leaving the app before there is a Home waits behind plain night', async () => {
+    await launch();
+    await wait(300);
+    await firstFrame();
+    act(() => { mockActive = false; mockActiveListeners.forEach((l) => l()); });
     expect(film()).toBeNull();
     expect(cover()).toBeTruthy();
     await sessionReads(SESSION);
     expect(cover()).toBeNull();
-    expect(welcomeDrawn).toBe(0);
+    expect(mockWelcomeDrawn).toBe(0);
   });
 
   it('leaving the app ends it, and coming back plays nothing', async () => {
@@ -343,7 +380,7 @@ describe('signed in', () => {
     expect(mockMoves[1]).toEqual({ to: '/onboarding/disclaimer', slides: false });
     await wait(1500 + 48 + 900 + 150);
     expect(cover()).toBeNull();
-    expect(welcomeDrawn).toBe(0);
+    expect(mockWelcomeDrawn).toBe(0);
   });
 
   it('Reduce Motion: the still one, and today\'s long one is not spent', async () => {
@@ -385,12 +422,11 @@ describe('nothing plays', () => {
     expect(hide).not.toHaveBeenCalled();
     await sessionReads(SESSION);
     await wait(50);
-    watch();
     expect(film()).toBeNull();
     expect(options).toHaveBeenLastCalledWith(expect.objectContaining({ fade: true }));
     expect(hide).toHaveBeenCalledTimes(1);
     expect(mockMoves).toEqual([{ to: '/(tabs)', slides: false }]);
-    expect(welcomeDrawn).toBe(0);
+    expect(mockWelcomeDrawn).toBe(0);
   });
 
   it('from a password reset link: the handler owns it, and the reset screen is up at once', async () => {
@@ -474,6 +510,33 @@ describe('signed out', () => {
     expect(film()).toBeTruthy();
   });
 
+  it.each([['Reduce Motion', true], ['no place for the logo', false]])('%s: the clock stays light, since that screen is night too', async (_why, reduceMotion) => {
+    useReducedMotionStore.setState({ reduceMotion });
+    await launch();
+    await sessionReads(null);
+    await wait(reduceMotion ? 20 : MEASURE_WITHIN_MS);
+    expect(film()).toBeTruthy();
+    mockBar.mockClear();
+    // The moment the film says the clock has come out of the night.
+    clockOutOfTheNight();
+    expect(cover()).toBeTruthy();
+    expect(mockBar).toHaveBeenLastCalledWith('light');
+    await wait(1300);
+    expect(cover()).toBeNull();
+  });
+
+  it('a session read still out at the ceiling fades to that screen, whose buttons are yet to move its logo', async () => {
+    await launch({ lastLongDay: '2027-03-14' });
+    await wait(300);
+    await firstFrame();
+    // It never asks where the logo is: nothing has answered, and it does not wait to hear.
+    await wait(HOLD_CEILING_MS + 200);
+    expect(cover()).toBeNull();
+    expect(useAuthStore.getState().isLoading).toBe(true);
+    await sessionReads(null);
+    expect(screen.getByTestId('landing-log-in')).toBeTruthy();
+  });
+
   it('a sign out that lands mid launch adopts nothing, and the film gives way to where it routed', async () => {
     await launch();
     await wait(300);
@@ -493,8 +556,7 @@ describe('signed out', () => {
     await wait(300);
     await firstFrame();
     await wait(HOLD_CEILING_MS - 200);
-    watch();
-    expect(welcomeDrawn).toBe(0);
+    expect(mockWelcomeDrawn).toBe(0);
     expect(film()).toBeTruthy();
     await wait(500);
     await logoLaidOut();
@@ -545,7 +607,7 @@ it('VoiceOver never lands on the film: everything it draws is hidden, the tap la
 });
 
 // The harness's own floor: the text it reads for is the welcome screen's.
-it('the watch sees the welcome screen when it is there', async () => {
+it('the count sees the welcome screen when it is there', async () => {
   await launch({ enabled: false });
-  expect(welcomeDrawn).toBe(1);
+  expect(mockWelcomeDrawn).toBeGreaterThan(0);
 });

@@ -123,6 +123,7 @@ interface Run {
 
 function Cover() {
   const launch = useLaunch();
+  const isLoading = useAuthStore((s) => s.isLoading);
   const place = usePlace();
   const canDraw = useHomeCanDraw();
   const active = useAppActive();
@@ -134,12 +135,14 @@ function Cover() {
   const [version, setVersion] = useState<Version | null>(null);
   const [run, setRun] = useState<Run | null>(null);
   const [holding, setHolding] = useState(false);
-  /** The film is over (a tap, or the app left) and there may be no screen to show yet. */
+  /** The film is over (the app left) and there is no screen to show yet. */
   const [cut, setCut] = useState(false);
+  /** A tap came before there was a screen: the logo stays, and goes the moment there is one. */
+  const [skipped, setSkipped] = useState(false);
   const [clockDark, setClockDark] = useState(false);
 
   const decideNow = useAfter(DECIDE_WITHIN_MS, active);
-  const ceiling = useAfter(HOLD_CEILING_MS, holding || cut || version === 'none');
+  const ceiling = useAfter(HOLD_CEILING_MS, holding || cut || skipped || version === 'none');
   const unmeasured = useAfter(MEASURE_WITHIN_MS, onWelcome && mark === null);
 
   // However it goes (played out, cut, a crash), it never comes back, and the launch picture
@@ -185,11 +188,12 @@ function Cover() {
     if (place === 'elsewhere') return FADE;
     if (place === 'home') return canDraw || ceiling ? HOME : null;
     if (endsOnWelcome) {
-      if (largeText || unmeasured) return FADE;
+      // Still loading at the ceiling: its buttons are not drawn, and would move the logo.
+      if (version === 'still' || largeText || unmeasured || isLoading) return FADE;
       return mark ? { to: 'welcome', mark, late: run !== null } : null;
     }
     return ceiling ? FADE : null;
-  }, [place, canDraw, ceiling, endsOnWelcome, largeText, unmeasured, mark, run]);
+  }, [version, place, canDraw, ceiling, endsOnWelcome, largeText, unmeasured, isLoading, mark, run]);
 
   // 3. The film. Signed out has one length of its own, and nothing starts before the logo's
   // place on the welcome screen is known.
@@ -209,7 +213,7 @@ function Cover() {
 
   // 4. No film, or one cut short: the cover stays until a screen may be seen.
   const screenIsUp = place !== 'welcome' || endsOnWelcome || launch === 'resetting' || ceiling;
-  const plain = version === 'none' || cut;
+  const plain = version === 'none' || cut || skipped;
   useEffect(() => {
     if (plain && screenIsUp) endOpening();
   }, [plain, screenIsUp]);
@@ -219,6 +223,10 @@ function Cover() {
   const finish = useCallback(() => {
     if (screenIsUpNow.current) endOpening();
     else setCut(true);
+  }, []);
+  const skip = useCallback(() => {
+    if (screenIsUpNow.current) endOpening();
+    else setSkipped(true);
   }, []);
 
   // The film is aimed at one window and one ending. A fold, a turn, a session that arrives as
@@ -252,7 +260,8 @@ function Cover() {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      <StatusBar style={clockDark && !cut ? 'dark' : 'light'} />
+      {/* The welcome screen is night too, whichever ending leads to it. */}
+      <StatusBar style={clockDark && !cut && !onWelcome ? 'dark' : 'light'} />
       {cut ? (
         <View style={[StyleSheet.absoluteFill, styles.night]} />
       ) : (
@@ -267,7 +276,7 @@ function Cover() {
         />
       )}
       {/* A tap ends it, on the way down: the owner is already on their way somewhere. */}
-      <Pressable testID="opening-skip" style={StyleSheet.absoluteFill} accessible={false} onPressIn={finish} />
+      <Pressable testID="opening-skip" style={StyleSheet.absoluteFill} accessible={false} onPressIn={skip} />
     </View>
   );
 }
