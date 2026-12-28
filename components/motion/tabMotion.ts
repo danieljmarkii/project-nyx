@@ -159,13 +159,16 @@ export function useTabDot({ index, stepPt, appActive }: Params): TabDot {
 // ─── Each glyph answers the tap (CUL-2254, PR-2 of the tab bar motion) ──────────────────
 //
 // Design authority: the same mock, §03 rows three to six ("What the build types in").
-// Four gestures, one per tab, each playing once on the tab you tapped:
+// One gesture per tab, each playing once on the tab you tapped:
 //
 //   Home     the house settles: a squash and a recoil about its base (y 20 of 24).
 //   History  the clock runs back an hour: the minute hand alone turns −360° on a spring
 //            about the centre; the face and the hour hand hold.
 //   Foods    the bowl is set down: it lifts 3 units and lands, and the mat spreads as it
 //            lands, about the mat's own line (y 17.5 of 24).
+//   Record   (CUL-3329, History's tab where the `record` switch is on; the Record mock's
+//            `gesture('thread')`) the thread draws down from its top (y 5 of 24), and the
+//            three entries drop 4 units onto it, one after the next, on the dot's own spring.
 //   Pet      the ring draws in from twelve o'clock (an SVG stroke, so the JS driver), and
 //            the avatar nods up from 0.88 on the dot's own spring.
 //
@@ -182,8 +185,8 @@ export function useTabDot({ index, stepPt, appActive }: Params): TabDot {
 // 97 / 132 / 114 / 97 ms are 440 × those fractions. The springs are the fold's damping
 // ratio at the mock's frequencies, derived like the dot's.
 
-/** The four gestures, one per tab. */
-export type TabGesture = 'home' | 'history' | 'foods' | 'pet';
+/** The gestures, one per tab (History's tab plays `record` where it is Record). */
+export type TabGesture = 'home' | 'history' | 'record' | 'foods' | 'pet';
 
 /** One segment of a timed gesture: where it ends (a fraction of the total), the value
  *  it ends on, and the curve that takes it there (the mock's per-keyframe easing). */
@@ -226,6 +229,17 @@ export const TAB_GESTURE = {
   /** The minute hand's frequency (rad/s): about 16° past, then home, in ≈620ms. */
   minuteOmegaN: 14,
 
+  /** Record: the thread draws down over this, on the mock's curve. */
+  threadMs: 300,
+  threadEasing: Easing.bezier(0.2, 0.7, 0.2, 1),
+  /** The thread draws from its own top: y 5 of the 24 box. */
+  threadOrigin: `50% ${pct(5)}`,
+  /** Each entry starts this far above its place, in viewBox units, unseen. */
+  entryFromUnits: -4,
+  /** The first entry's wait, and each next one's behind it. */
+  entryDelayMs: 60,
+  entryStaggerMs: 90,
+
   /** Foods: the bowl and the mat share one clock, from the tap to rest. */
   setDownMs: 460,
   /** The bowl's translateY, in viewBox units: up, land a touch low, settle. */
@@ -265,6 +279,13 @@ export interface TabGestureValues {
   houseY: Animated.Value;
   /** The minute hand's rotation, in degrees. */
   minuteDeg: Animated.Value;
+  /** How much of Record's thread is drawn, from its top: its scaleY. */
+  threadY: Animated.Value;
+  /** Each of Record's entries on its way to its place, newest first: 0 above it and
+   *  unseen, 1 in place. The spring runs a touch past 1. */
+  entry1: Animated.Value;
+  entry2: Animated.Value;
+  entry3: Animated.Value;
   /** The bowl's translateY, in viewBox units (the glyph scales it to points). */
   bowlUnits: Animated.Value;
   matX: Animated.Value;
@@ -278,6 +299,10 @@ const REST: Record<keyof TabGestureValues, number> = {
   houseX: 1,
   houseY: 1,
   minuteDeg: 0,
+  threadY: 1,
+  entry1: 1,
+  entry2: 1,
+  entry3: 1,
   bowlUnits: 0,
   matX: 1,
   ringUndrawn: 0,
@@ -323,6 +348,10 @@ export function useTabGestures({ index, appActive }: GestureParams): TabGestures
       houseX: new Animated.Value(REST.houseX),
       houseY: new Animated.Value(REST.houseY),
       minuteDeg: new Animated.Value(REST.minuteDeg),
+      threadY: new Animated.Value(REST.threadY),
+      entry1: new Animated.Value(REST.entry1),
+      entry2: new Animated.Value(REST.entry2),
+      entry3: new Animated.Value(REST.entry3),
       bowlUnits: new Animated.Value(REST.bowlUnits),
       matX: new Animated.Value(REST.matX),
       ringUndrawn: new Animated.Value(REST.ringUndrawn),
@@ -368,6 +397,28 @@ export function useTabGestures({ index, appActive }: GestureParams): TabGestures
             useNativeDriver: true,
           });
           break;
+        case 'record': {
+          const entries = [values.entry1, values.entry2, values.entry3];
+          values.threadY.setValue(0);
+          entries.forEach((entry) => entry.setValue(0));
+          anim = Animated.parallel([
+            Animated.timing(values.threadY, {
+              toValue: 1,
+              duration: TAB_GESTURE.threadMs,
+              easing: TAB_GESTURE.threadEasing,
+              useNativeDriver: true,
+            }),
+            ...entries.map((entry, i) =>
+              Animated.spring(entry, {
+                ...TAB_SPRING,
+                toValue: 1,
+                delay: TAB_GESTURE.entryDelayMs + i * TAB_GESTURE.entryStaggerMs,
+                useNativeDriver: true,
+              }),
+            ),
+          ]);
+          break;
+        }
         case 'foods':
           anim = Animated.parallel([
             beatSequence(values.bowlUnits, TAB_GESTURE.bowl, TAB_GESTURE.setDownMs),

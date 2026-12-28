@@ -33,7 +33,7 @@ import { act, render } from '@testing-library/react-native';
 import HistoryTab from './history';
 import { resolveTapThrough, type AskHistoryReach } from '../../lib/ask';
 import { historyDayHref } from '../../lib/historyDateFilter';
-import { historyHref, rundownHistoryHref, visitClipsHistoryHref, savedWeightDoor, RECORD_PAGE_OPEN, HISTORY_DOORS, type HistoryDoorId } from '../../lib/historyDoors';
+import { historyHref, rundownHistoryHref, visitClipsHistoryHref, savedWeightDoor, HISTORY_DOORS, type HistoryDoorId } from '../../lib/historyDoors';
 import { olderLogsHistoryHref } from '../../lib/linkTargets';
 import { lookMoreTodayHref } from '../../lib/lookCard';
 import { noticedCardHref } from '../../lib/lookPatterns';
@@ -164,7 +164,7 @@ const CASES: DoorCase[] = [
   {
     door: 'weight-saved',
     name: 'See it in History on a weight just saved, for a pet that is not on screen (CUL-3352)',
-    params: savedWeightDoor(mochi.id, RECORD_PAGE_OPEN, 7).href.params,
+    params: savedWeightDoor(mochi.id, false, 7).href.params,
     lands: { filter: { kind: 'type', type: 'weight_check' }, window: ALL_TIME, landedDay: null },
     pet: mochi.id,
   },

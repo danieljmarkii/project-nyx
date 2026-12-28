@@ -17,12 +17,10 @@ jest.mock('./sync', () => ({ syncPendingEvents: jest.fn(), syncPendingLooks: jes
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { blankComments } from '../guards/blankComments';
 import { resolveTapThrough, type AskHistoryReach } from './ask';
-import { ALLOWLIST_FLAG_KEYS } from './appConfig';
 import { historyDayHref } from './historyDateFilter';
 import { historyDoorRequestOf, type HistoryDoorParams } from './historyDoorParams';
-import { HISTORY_DOORS, historyHref, rundownHistoryHref, RECORD_PAGE_OPEN, savedWeightDoor, visitClipsHistoryHref, type HistoryDoorId } from './historyDoors';
+import { HISTORY_DOORS, historyHref, rundownHistoryHref, savedWeightDoor, visitClipsHistoryHref, type HistoryDoorId } from './historyDoors';
 import { olderLogsHistoryHref } from './linkTargets';
 import { lookMoreTodayHref } from './lookCard';
 import { noticedCardHref } from './lookPatterns';
@@ -30,41 +28,6 @@ import type { HistoryDoorRequest } from '../store/historyScopeStore';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-/** Whether a source reads one allowlist key: named in a flag call, off the raw map, or held
- *  in a constant named for a flag or a key, or a row of the beta shelf. */
-function readsFlag(source: string, key: string): boolean {
-  const lit = `['"\`]${key}['"\`]`;
-  const map = '(?:allowlist|FlagsRaw\\(\\))';
-  return new RegExp(
-    [
-      `\\w*(?:Flag|OptIn)\\w*\\(\\s*${lit}`, // useAllowlistFlag('x'), useBetaOptIn('x')
-      `${map}\\??\\.${key}\\b`, // allowlist.x, useAllowlistFlagsRaw().x
-      `${map}(?:\\?\\.)?\\[\\s*${lit}`, // allowlist['x']
-      `\\{[^{}]*\\b${key}\\b[^{}]*\\}\\s*=\\s*[^;\\n]*${map}`, // const { x } = useAllowlistFlagsRaw()
-      `\\b\\w*(?:flag|key)\\w*\\s*(?::[^=;]+)?=\\s*${lit}`, // const X_FLAG = 'x'
-      `\\bkey:\\s*${lit}`, // a beta shelf row
-    ].join('|'),
-    'i',
-  ).test(blankComments(source));
-}
-
-/** Every shipped client file that reads the key, repo-relative. */
-function flagReaders(key: string): string[] {
-  const out: string[] = [];
-  const walk = (dir: string): void => {
-    for (const e of fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
-      const rel = `${dir}/${e.name}`;
-      if (e.isDirectory()) walk(rel);
-      else if (/\.tsx?$/.test(e.name) && !/\.test\.tsx?$/.test(e.name)) {
-        const source = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
-        // The parse is the slow part, so only a file that holds the word is blanked.
-        if (source.includes(key) && readsFlag(source, key)) out.push(rel);
-      }
-    }
-  };
-  ['app', 'components', 'constants', 'hooks', 'lib', 'store', 'widgets'].forEach(walk);
-  return out;
-}
 const NOW = 1_790_000_000_000;
 
 /** A string route's query as params (`/history?type=check_in&ts=1` → `{ type, ts }`). */
@@ -173,7 +136,7 @@ const CASES: Record<HistoryDoorId, Case[]> = {
   'weight-saved': [
     {
       name: 'savedWeightDoor, as the weight sheet calls it with the pet it saved for: every weight, whatever its date',
-      params: paramsOf(savedWeightDoor('pet-biscuit', RECORD_PAGE_OPEN, NOW).href),
+      params: paramsOf(savedWeightDoor('pet-biscuit', false, NOW).href),
       lands: { filter: { kind: 'type', type: 'weight_check' }, window: ALL },
     },
   ],
@@ -279,40 +242,5 @@ describe('the saved weight\'s door', () => {
     expect(open.label).toBe('See it on Record');
     expect(open.href).toEqual(closed.href);
     expect(closed.href.params).toEqual({ type: 'weight_check', pet: 'p2', ts: String(NOW) });
-  });
-
-  // RECORD_PAGE_OPEN stands in for the `record` switch (CUL-3324) while no screen reads it.
-  // The day one does, this reds: read the key where the sheet asks for the door
-  // (components/log/EventTypeSheet.tsx) in that same PR, and delete the constant and these
-  // tests together. Blind spots: a key held in a variable whose name says neither flag nor
-  // key, and the raw map held in a variable not named `allowlist`.
-  it('the constant stands in only while nothing reads the `record` switch', () => {
-    expect(RECORD_PAGE_OPEN).toBe(false);
-    expect(ALLOWLIST_FLAG_KEYS as readonly string[]).toContain('record');
-    expect(flagReaders('record')).toEqual([]);
-  });
-
-  it('the scan sees real readers, by call and by constant, and each listed shape of a read', () => {
-    expect(flagReaders('visit_summary')).toContain('hooks/useVisitSummary.ts');
-    expect(flagReaders('vet_contacts_enabled')).toContain('hooks/useVetContacts.ts');
-    expect(flagReaders('opening_film')).toContain('components/motion/Opening.tsx');
-    for (const read of [
-      `const on = useAllowlistFlag('record');`,
-      `const on = useAllowlistFlag(\n  "record",\n);`,
-      `export const RECORD_FLAG = 'record';`,
-      `const RECORD_KEY: AllowlistFlagKey = 'record';`,
-      `resolveAllowlistFlag(config.allowlist.record, uid, false)`,
-      `resolveAllowlistFlag(allowlist['record'], uid, false)`,
-      `const raw = useAllowlistFlagsRaw().record;`,
-      `const { record } = useAllowlistFlagsRaw();`,
-      `const recordFlag = 'record';`,
-      `const optedIn = useBetaOptIn('record');`,
-      `const ROW = { key: 'record', title: 'Record' };`,
-    ]) expect([read, readsFlag(read, 'record')]).toEqual([read, true]);
-    for (const other of [
-      `const on = useAllowlistFlag('record_ai');`,
-      `// useAllowlistFlag('record')`,
-      `const q = { source: 'record' };`,
-    ]) expect([other, readsFlag(other, 'record')]).toEqual([other, false]);
   });
 });

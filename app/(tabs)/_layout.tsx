@@ -5,6 +5,7 @@ import { FAB, HiddenUnderFabMenu } from '../../components/log/FAB';
 import { SyncBanner } from '../../components/ui';
 import { NyxTabBar } from '../../components/nav/NyxTabBar';
 import { useAuthStore } from '../../store/authStore';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { useAiConsentPreload } from '../../hooks/useAiConsentPreload';
 import { useSceneGutters, useTabRail } from '../../hooks/useLayoutClass';
 import { theme } from '../../constants/theme';
@@ -18,6 +19,8 @@ export default function TabsLayout() {
   // router's built-in deep linking. Inert whenever no reset is in progress, so it is
   // a no-op unless `PASSWORD_RECOVERY_ENABLED` is on and a reset is live.
   const recoveryInProgress = useAuthStore((s) => s.recoveryInProgress);
+  // Record (CUL-3329): the History tab's title, glyph and gesture. The route is the same.
+  const recordOpen = useAllowlistFlag('record');
   usePet();
   // The AI consent answer the rows draw by (CUL-1174), read once per account.
   useAiConsentPreload();
@@ -49,7 +52,7 @@ export default function TabsLayout() {
             // owned a hand-rolled bar in the first place. CUL-599 moved the bar itself
             // out to its own component so the Pet tab's fallback ladder can be tested;
             // the layout is back to being a router.
-            tabBar={(props) => <NyxTabBar {...props} />}
+            tabBar={(props) => <NyxTabBar {...props} recordOpen={recordOpen} />}
             // The bar's side is the system's, not a device's: one tree in every pose, so a
             // fold moves the bar between the bottom and the rail without remounting a tab.
             // A plain phone passes nothing, and is exactly what it was.
@@ -64,7 +67,7 @@ export default function TabsLayout() {
             }
           >
             <Tabs.Screen name="index" options={{ title: 'Home' }} />
-            <Tabs.Screen name="history" options={{ title: 'History' }} />
+            <Tabs.Screen name="history" options={{ title: recordOpen ? 'Record' : 'History' }} />
             <Tabs.Screen name="foods" options={{ title: 'Foods' }} />
             {/* The title is the pre-pet fallback only — the bar renders the active
                 pet's name here once the store has one (spec §1 D1/D2). */}

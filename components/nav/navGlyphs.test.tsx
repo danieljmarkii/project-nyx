@@ -1,5 +1,5 @@
 import { render } from '@testing-library/react-native';
-import { HomeGlyph, HistoryGlyph, FoodsGlyph } from './navGlyphs';
+import { HomeGlyph, HistoryGlyph, RecordGlyph, FoodsGlyph } from './navGlyphs';
 import { VomitGlyph } from '../event/eventGlyphs';
 import { theme } from '../../constants/theme';
 import { Animated, StyleSheet } from 'react-native';
@@ -24,6 +24,7 @@ import { useTabGestures } from '../motion/tabMotion';
 const NAV_GLYPHS = [
   ['Home', HomeGlyph],
   ['History', HistoryGlyph],
+  ['Record', RecordGlyph],
   ['Foods', FoodsGlyph],
 ] as const;
 
@@ -81,7 +82,7 @@ describe('the nav glyphs are drawn on the house line', () => {
   });
 });
 
-describe('the three glyphs are three different marks', () => {
+describe('the glyphs are different marks', () => {
   it('gives each tab its own geometry — no glyph masquerades as another', () => {
     const drawings = NAV_GLYPHS.map(([, Glyph]) => drawingOf(<Glyph />).join('|'));
     expect(new Set(drawings).size).toBe(NAV_GLYPHS.length);
@@ -182,5 +183,37 @@ describe('at rest, a moving glyph is the drawing it was (CUL-2254)', () => {
     const [turning] = tree.findAll((n: { type: unknown }) => n.type === Animated.View);
     const inside = turning.findAll((n: { type: unknown }) => displayNameOf(n) === 'Path' || displayNameOf(n) === 'Circle');
     expect(inside.map((n: { props: { d?: string } }) => n.props.d)).toEqual(['M12 8v4']);
+  });
+
+  it('Record is the mock’s thread icon, its beads filled in the tab’s tint (CUL-3329)', () => {
+    const marks = nodesOf(<RecordGlyph size={22} color={theme.colorAccent} />, ['Path', 'Circle']).map(({ props }) =>
+      props.d ?? [props.cx, props.cy, props.r, props.fill, props.stroke].join(' '),
+    );
+    const bead = (y: number) => `6.5 ${y} 1.9 ${theme.colorAccent} none`;
+    expect(marks).toEqual(['M6.5 5v14', bead(6), 'M11.5 6H19', bead(12), 'M11.5 12h5', bead(18), 'M11.5 18H19']);
+  });
+
+  it('Record’s gesture starts with nothing drawn: no thread, each entry 4 units up and unseen, and the drop never over-inks', () => {
+    const values = restValues();
+    type Layer = { opacity?: unknown; transformOrigin?: string; transform: Record<string, unknown>[] };
+    const layers = (): Layer[] =>
+      render(<RecordGlyph size={24} motion={values} />)
+        .UNSAFE_root.findAll((n: { type: unknown }) => n.type === Animated.View)
+        .map((n: { props: { style: unknown } }) => StyleSheet.flatten(n.props.style as never) as Layer);
+    values.threadY.setValue(0);
+    [values.entry1, values.entry2, values.entry3].forEach((v) => v.setValue(0));
+    const [thread, ...entries] = layers();
+    expect(valueOf(thread.transform[0].scaleY)).toBe(0);
+    expect(parseFloat(String(thread.transformOrigin).split(' ')[1])).toBeCloseTo((5 / 24) * 100, 6);
+    expect(entries).toHaveLength(3);
+    entries.forEach((e) => {
+      expect(valueOf(e.transform[0].translateY)).toBe(-4);
+      expect(valueOf(e.opacity)).toBe(0);
+    });
+    // The spring's one overshoot: the entry runs past its place, its ink stops at full.
+    values.entry2.setValue(1.05);
+    const second = layers()[2];
+    expect(valueOf(second.transform[0].translateY)).toBeCloseTo(0.2, 6);
+    expect(valueOf(second.opacity)).toBe(1);
   });
 });
