@@ -23,10 +23,11 @@ import { PetSwitcherPanel } from '../pet/PetSwitcherSheet';
 import { PetAvatar } from '../pet/PetAvatar';
 import { discardGuardCopy, type ConfirmDraft } from '../../lib/discardGuard';
 import { noPetToLogForCopy } from '../../lib/logCopy';
-import { RECORD_PAGE_OPEN, savedWeightDoor } from '../../lib/historyDoors';
+import { savedWeightDoor } from '../../lib/historyDoors';
 import type { SavedWeight } from '../../lib/weightLog';
 import type { LogSheetConfirmType } from '../../store/uiStore';
 import { useSheetMotion, type SheetVeil } from '../motion/sheetMotion';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { useAppActive } from '../../hooks/useAppActive';
 import type { FloorAnnouncement } from '../../lib/incidentFloorPreview';
 import { useAuthStore } from '../../store/authStore';
@@ -214,6 +215,8 @@ export function EventTypeSheet({
   const [landOnEventId, setLandOnEventId] = useState<string | null>(null);
   // CUL-3352 — the saved weight's door, once tapped: where the beat hands the owner on.
   const [landOnDoor, setLandOnDoor] = useState<ReturnType<typeof savedWeightDoor>['href'] | null>(null);
+  // The door says Record where the tab does (the `record` switch, CUL-3329).
+  const recordOpen = useAllowlistFlag('record');
   // CUL-612 — what the confirm currently holds, reported up by SimpleEventConfirm.
   // It lives HERE because the gestures that destroy it are this component's: a
   // backdrop tap and the Android back button both unmount the confirm, so the
@@ -438,7 +441,7 @@ export function EventTypeSheet({
   // floor line's does: the beat is dismissed, the sheet closes, and only then the push.
   function handleOpenSavedWeight() {
     if (!confirm) return;
-    setLandOnDoor(savedWeightDoor(confirm.petId, RECORD_PAGE_OPEN).href);
+    setLandOnDoor(savedWeightDoor(confirm.petId, recordOpen).href);
     useMomentStore.getState().hide();
   }
 
@@ -492,7 +495,7 @@ export function EventTypeSheet({
       petName={confirm.petName}
       onDone={handleBeatDone}
       door={confirm.type === 'weight_check'
-        ? { label: savedWeightDoor(confirm.petId, RECORD_PAGE_OPEN).label, onOpen: handleOpenSavedWeight }
+        ? { label: savedWeightDoor(confirm.petId, recordOpen).label, onOpen: handleOpenSavedWeight }
         : undefined}
     />
   ) : null;

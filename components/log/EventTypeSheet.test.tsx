@@ -1402,6 +1402,25 @@ describe('EventTypeSheet — a weight', () => {
     });
   });
 
+  // The door names the place the tab names (CUL-3329): both read the `record` switch.
+  it('with the `record` switch on for this account the door says Record, on the same route', () => {
+    const { __resetAppConfigForTest } = require('../../hooks/useAppConfig');
+    const { APP_CONFIG_DEFAULTS, ALLOWLIST_FLAGS_UNSET } = require('../../lib/appConfig');
+    __resetAppConfigForTest({ values: APP_CONFIG_DEFAULTS, allowlist: { ...ALLOWLIST_FLAGS_UNSET, record: { enabled: true, allowlist: [] } } });
+    try {
+      const { getByText, queryByText } = render(<EventTypeSheet visible initialType="weight_check" onClose={jest.fn()} />);
+      fireEvent.press(getByText('stub-weight-saved'));
+      expect(queryByText('door:See it in History')).toBeNull();
+      fireEvent.press(getByText('door:See it on Record'));
+      fireEvent.press(getByText('stub-done'));
+      expect(router.push).toHaveBeenLastCalledWith({
+        pathname: '/(tabs)/history', params: { type: 'weight_check', pet: 'p1', ts: expect.any(String) },
+      });
+    } finally {
+      __resetAppConfigForTest();
+    }
+  });
+
   it('an undone weight lands nowhere, and a symptom’s beat has no door', () => {
     const { getByText, unmount } = render(<EventTypeSheet visible initialType="weight_check" onClose={jest.fn()} />);
     fireEvent.press(getByText('stub-weight-saved'));

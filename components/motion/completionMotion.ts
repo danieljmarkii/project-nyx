@@ -52,7 +52,7 @@ export const COMPLETION_MOTION = {
   /** The vessel's fill grows from here: the draw-in's bar, nearly nothing but never 0
    *  (a zero scale cannot be divided by, and the check is counter-scaled by it). */
   vesselFromScale: DRAW_IN_MOTION.barFromScale,
-  discFillMs: 150,
+  discFillMs: theme.durationFast,
   /** The disc (0.6 → 1 over `groundInMs`, out cubic) reaches 0.97 at 86.7ms; rounded up
    *  to the next 10ms. Not a frame boundary. `completionMotion.test.ts` asserts the
    *  continuous crossing is at or before this. */
@@ -68,8 +68,8 @@ export const COMPLETION_MOTION = {
   labelBeatMs: 120,
   labelFadeMs: 180,
   haloDelayMs: 250,
-  haloFadeMs: 150,
-  haloLeaveMs: 150,
+  haloFadeMs: theme.durationFast,
+  haloLeaveMs: theme.durationFast,
   unwriteMs: FOLD_MOTION.leaveMs,
   exitMs: SHEET_MOTION.exitMs,
   exitDriftPt: FOLD_MOTION.driftPt,

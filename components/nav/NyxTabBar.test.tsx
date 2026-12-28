@@ -842,3 +842,88 @@ describe('the opening (CUL-3345)', () => {
     expect(read(openingHandover.house)).toBe(0);
   });
 });
+
+// CUL-3329 — History's tab is Record where the `record` switch is on. The title is the
+// layout's (`app/(tabs)/_layout.test.tsx`); the glyph and the gesture are the bar's. Every
+// suite above renders the bar with the switch off and is unchanged by it.
+describe('the tab is Record where the switch is on (CUL-3329)', () => {
+  const { Animated } = require('react-native');
+  const { useReducedMotionStore } = require('../../store/reducedMotionStore');
+  const navGlyphs = require('./navGlyphs');
+  const THREAD_PATH = 'M6.5 5v14';
+  let timing: jest.SpyInstance;
+  let spring: jest.SpyInstance;
+  const fake = () => ({ start: jest.fn(), stop: jest.fn() });
+  beforeEach(() => {
+    useReducedMotionStore.setState({ reduceMotion: false });
+    timing = jest.spyOn(Animated, 'timing').mockImplementation(fake);
+    spring = jest.spyOn(Animated, 'spring').mockImplementation(fake);
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    useReducedMotionStore.setState({ reduceMotion: null });
+  });
+
+  const recordProps = (focused = 0) => {
+    const props = makeProps(focused);
+    props.descriptors['history-1'].options.title = 'Record';
+    return { ...props, recordOpen: true };
+  };
+
+  it('draws the thread for the clock, says Record to the eye and to VoiceOver, and goes to the same route', () => {
+    const props = recordProps();
+    const view = render(<NyxTabBar {...props} />);
+    const tab = view.getByLabelText('Record');
+    expect(view.getByText('Record')).toBeTruthy();
+    expect(view.queryByText('History')).toBeNull();
+    expect(pathData(tab)).toContain(THREAD_PATH);
+    expect(pathData(view.toJSON())).not.toContain(MINUTE_HAND_PATH);
+    fireEvent.press(tab);
+    expect(props.navigateToTab).toHaveBeenCalledWith('history-1');
+  });
+
+  it('changes no other tab', () => {
+    const on = render(<NyxTabBar {...recordProps()} />);
+    const off = render(<NyxTabBar {...makeProps()} />);
+    for (const label of ['Home', 'Foods', 'Biscuit — pet profile']) {
+      const drawn = pathData(on.getByLabelText(label));
+      expect(drawn).toEqual(pathData(off.getByLabelText(label)));
+    }
+  });
+
+  it('a tap draws the thread and drops three entries, all on the native driver', () => {
+    const { getByLabelText } = render(<NyxTabBar {...recordProps()} />);
+    fireEvent.press(getByLabelText('Record'));
+    expect(timing).toHaveBeenCalledTimes(1);
+    // The dot, and one spring per entry; never the clock's hand.
+    expect(spring).toHaveBeenCalledTimes(4);
+    expect(spring.mock.calls.some((c) => c[1].toValue === -360)).toBe(false);
+    [...timing.mock.calls, ...spring.mock.calls].forEach((c) => expect(c[1].useNativeDriver).toBe(true));
+  });
+
+  it('Reduce Motion: a tap plays nothing and the icon stays whole', () => {
+    useReducedMotionStore.setState({ reduceMotion: true });
+    const view = render(<NyxTabBar {...recordProps()} />);
+    // The icon's own drawing and pose; the dot, outside the tab, jumps (rule 7).
+    const icon = () => JSON.stringify(collect(view.toJSON(), 'View').find((n) => n.props?.accessibilityLabel === 'Record')?.children[0]);
+    const before = icon();
+    expect(before).toContain(THREAD_PATH);
+    fireEvent.press(view.getByLabelText('Record'));
+    expect(timing).not.toHaveBeenCalled();
+    expect(spring).not.toHaveBeenCalled();
+    view.rerender(<NyxTabBar {...recordProps()} />);
+    expect(icon()).toBe(before);
+  });
+
+  // The differential is against the glyph's ABSENCE (C-36), never on against off.
+  it('switch off: the bar is the bar with no Record glyph to draw', () => {
+    const treeOf = (props: TabBarProps) => JSON.stringify(render(<NyxTabBar {...props} />).toJSON());
+    const [offAbsent, off, on] = [makeProps(1), { ...makeProps(1), recordOpen: false }, recordProps(1)].map(treeOf);
+    expect(off).toContain(MINUTE_HAND_PATH); // non-vacuity: the bar did draw
+    jest.spyOn(navGlyphs, 'RecordGlyph').mockImplementation(() => null);
+    expect(treeOf(makeProps(1))).toBe(off);
+    expect(offAbsent).toBe(off);
+    // The stub reaches the bar: with the switch on, it takes the icon away.
+    expect(treeOf(recordProps(1))).not.toBe(on);
+  });
+});
