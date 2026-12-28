@@ -35,10 +35,13 @@ function renderEditor(initial: VomitEditableFields = INITIAL) {
 
 describe('VomitFieldsEditor', () => {
   it('says What was it? may be printed, only while the box is there (CUL-3421)', () => {
-    const { getByLabelText, getByText, queryByText } = renderEditor();
+    const { getByLabelText, getByText, getByPlaceholderText, queryByText } = renderEditor();
     expect(queryByText(FOREIGN_MATERIAL_CUE)).toBeNull();
     fireEvent.press(within(getByLabelText('Foreign material')).getByRole('radio', { name: 'Yes' }));
     expect(getByText('What was it?')).toBeTruthy();
+    expect(getByText(FOREIGN_MATERIAL_CUE)).toBeTruthy();
+    // Still there once she has typed.
+    fireEvent.changeText(getByPlaceholderText('e.g. a strand of thread'), 'string from a toy');
     expect(getByText(FOREIGN_MATERIAL_CUE)).toBeTruthy();
   });
 

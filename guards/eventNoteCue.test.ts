@@ -168,6 +168,20 @@ describe('every note box says where the note goes', () => {
     const boxes = findNoteBoxes(fs.readFileSync(path.join(ROOT, file), 'utf8'), cue, value);
     expect(boxes.map((b) => b.hasOwnCue)).toEqual([true]);
   });
+
+  it('no other screen has a box for a column these cues speak for', () => {
+    // A trial's `indication` is a chip row, not a text field, so it is not found here.
+    const printed = /\bvalue=\{[^}\n]*(?:indication|doseAmount|dose_amount|scheduleNotes|schedule_notes|foreign_material_note)\b/;
+    const found = sources(ROOT).flatMap((rel) =>
+      findNoteBoxes(fs.readFileSync(path.join(ROOT, rel), 'utf8'), undefined, printed).map(() => rel));
+    expect(found).toEqual([
+      'components/event/StoolFieldsEditor.tsx', // no line: never printed, pinned below
+      'components/event/VomitFieldsEditor.tsx',
+      'components/profile/AddMedicationModal.tsx',
+      'components/profile/AddMedicationModal.tsx',
+      'components/profile/AddMedicationModal.tsx',
+    ]);
+  });
 });
 
 /** Files in the scanned tree whose event write carries a typed note (`notes`, not `notes: null`). */
@@ -336,6 +350,7 @@ describe('a medicine’s other boxes, and a vomit’s What was it?', () => {
       'const present = unionPresentFlags(e.memberEventIds, analysisByEvent)', // vomit incidents only
     ]);
     expect(report).toMatch(/const a = type === 'vomit' \? pickIncidentAnalysis/);
+    expect(lines(report, /\bconst vomitIncidents\b/)).toEqual(["const vomitIncidents = windowEvents.filter((e) => e.type === 'vomit')"]);
     expect(report).toMatch(/for \(const e of vomitIncidents\) \{\s*const present = unionPresentFlags/);
     expect(lines(source('render.ts'), /\bforeignMaterialNote\b/)).toEqual([]);
   });
