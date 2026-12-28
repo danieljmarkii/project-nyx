@@ -130,6 +130,12 @@ describe('planRead: a review written against a file name, or beside one the gate
     '**Reviews.** `code-reviewer`, with a second look by Dr. Chen.',
     '**Reviews.** The code review, a review by the vet and the `code-reviewer`.',
     'After the cold read, an audit of the words.',
+    '**Reviews.** `code-reviewer`, and a clinical review before the merge.',
+    '**Reviews.** `code-reviewer` and `clinical-reviewer`.',
+    '**Reviews.** `code-reviewer`, security-reviewer.',
+    '**Reviews.** `code-reviewer`; the vet reviews the wording.',
+    '**Reviews.** `code-reviewer`, and a second look at the copy.',
+    '**Reviews.** `code-reviewer`, then reviewed by the vet and the `code-reviewer`.',
   ])('one known review does not hide another: %s', (line) => {
     expect(plan(line)).toHaveLength(1);
   });
@@ -143,6 +149,13 @@ describe('planRead: a review written against a file name, or beside one the gate
     '**Reviews.** The `rls-privacy-reviewer` audits the Storage path.',
     '**Reviews.** `code-reviewer` on `scripts/audit/cli.ts` and `docs/red-team-notes.md`.',
     '**Reviews.** An audit by the **rls-privacy-reviewer**.',
+    'Reviewed by: `code-reviewer`.',
+    '**Reviewed by:** `code-reviewer`, `rls-privacy-reviewer`.',
+    '**Reviews.** Reviewed by an isolated, un-anchored `code-reviewer`.',
+    "**Reviews.** Reviewed by the team's `code-reviewer` before the merge.",
+    '**Reviews.** `rls-privacy-reviewer` (an access-control red-team), `code-reviewer`.',
+    '**Reviews.** `code-reviewer`; the audit trail stays as it is.',
+    '**Reviews.** `code-reviewer`, since the find came from the codebase audit.',
   ])('and one that is its own is no other: %s', (line) => {
     expect(plan(line)).toEqual([]);
   });

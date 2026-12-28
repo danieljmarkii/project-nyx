@@ -15,8 +15,9 @@ const SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9001122334';
 let dir: string;
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'checks-cli-'));
-  // Answers `gh api <path>` with the file named after the path; no file is GitHub's 404.
-  fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh\nf="${dir}/$(printf '%s' "$2" | tr '/?&=' '____').json"\nif [ -f "$f" ]; then cat "$f"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi\n`, { mode: 0o755 });
+  // Answers `gh api <path>` with the file named after the path; no file is GitHub's 404. A file
+  // beside it is what the next ask gets, and every one after that.
+  fs.writeFileSync(path.join(dir, 'gh'), `#!/bin/sh\nf="${dir}/$(printf '%s' "$2" | tr '/?&=' '____').json"\nif [ -f "$f" ]; then cat "$f"; if [ -f "$f.then" ]; then mv "$f.then" "$f"; fi; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi\n`, { mode: 0o755 });
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -59,19 +60,28 @@ describe('checks-cli.ts', () => {
 
   // GitHub starts no check on a head it cannot merge, so the wait it asked for had no end.
   it('a conflict with main is no wait for a check', () => {
-    const conflict = (runs: unknown[], mergeable: boolean | null) => {
+    const conflict = (runs: unknown[], ...asked: (boolean | null)[]) => {
       github(runs);
-      answer(`repos/${REPO}/pulls/7`, { number: 7, state: 'open', title: 't', body: 'b', head: { sha: SHA, ref: 'x' }, base: { ref: 'main' }, mergeable });
+      const at = path.join(dir, `repos_${REPO.replace('/', '_')}_pulls_7.json`);
+      asked.forEach((mergeable, i) => fs.writeFileSync(`${at}${'.then'.repeat(i)}`, JSON.stringify({ number: 7, state: 'open', title: 't', body: 'b', head: { sha: SHA, ref: 'x' }, base: { ref: 'main' }, mergeable })));
       return seven();
     };
     const why = '  GitHub reports it in conflict with main, and starts no check before that is settled: bring main in (the steward skill §3)';
     expect(conflict([], false)).toMatchObject({ code: 1, out: [`checks: FAILED at a1b2c3d · ${REPO}#7`, why, ...REQUIRED_CHECKS.map((n) => `  ${n} has not reported`)] });
     // Checks that all passed say what they say: the merge check beside this one names the conflict.
     expect(conflict(GREEN, false)).toMatchObject({ code: 0 });
-    // A red one is still the first thing to fix, and "not worked out yet" is no conflict.
+    // One stacked on another branch is brought level with that one.
+    github([]);
+    answer(`repos/${REPO}/pulls/7`, { number: 7, state: 'open', title: 't', body: 'b', head: { sha: SHA, ref: 'x' }, base: { ref: 'claude/base' }, mergeable: false });
+    expect(seven().out[1]).toBe(why.replaceAll('main', 'claude/base'));
+    // A red one is still the first thing to fix.
     expect(conflict([check(REQUIRED_CHECKS[0], 'failure')], false).out[1]).toBe(`  ${REQUIRED_CHECKS[0]}: failure`);
-    expect(conflict([], null).out).toEqual([`checks: WAITING at a1b2c3d · ${REPO}#7`, ...REQUIRED_CHECKS.map((n) => `  ${n} has not reported`)]);
-    expect(conflict([], true).out[0]).toBe(`checks: WAITING at a1b2c3d · ${REPO}#7`);
+    expect(conflict([], true, false).out[0]).toBe(`checks: WAITING at a1b2c3d · ${REPO}#7`); // known, so not asked again
+    // It works that out only once it is asked, so its first answer after a push is often "not yet".
+    expect(conflict([], null, false).out.slice(0, 2)).toEqual([`checks: FAILED at a1b2c3d · ${REPO}#7`, why]);
+    expect(conflict([], null, true).out).toEqual([`checks: WAITING at a1b2c3d · ${REPO}#7`, ...REQUIRED_CHECKS.map((n) => `  ${n} has not reported`)]);
+    // Still not known is no conflict, and is said: the wait may be one that has no end.
+    expect(conflict([], null).out).toEqual([`checks: WAITING at a1b2c3d · ${REPO}#7`, ...REQUIRED_CHECKS.map((n) => `  ${n} has not reported`), '  GitHub has not worked out yet whether it merges into main, and starts no check on one that does not: run this again in a minute']);
   });
 
   it('a red check on the second page is read', () => {

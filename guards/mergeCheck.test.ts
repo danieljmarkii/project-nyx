@@ -1226,11 +1226,11 @@ describe('scripts/steward/merge-check.sh', () => {
       const s = session(fx, 'claude/gate', { 'scripts/steward/checks.ts': 'export const mine = 1;\n' });
       const held = "self-merge: held\n  held      scripts/steward/checks.ts: ";
       const gone = check(s, ['--pr', '900'], { FAKE_GH_PULLS: path.join(root, 'no-such-folder') }).out;
-      expect(gone).toContain(held);
+      expect(gone).toContain(held.replace('self-merge: held\n', ''));
       expect(gone).not.toContain('more; --all lists them');
-      expect(gone).toMatch(/\n {2}note {6}#900 could not be read \(.+\), so nothing here was compared with it: name the head's sha in the merge call\n/);
+      expect(gone).toMatch(/\n {2}note {6}#900 could not be read \(.+\), so nothing here was compared with it: name the head's sha in the merge call\n {2}held {6}/);
       const shut = reviewed(s, [], 'no plan', { state: 'closed' });
-      expect(check(s, shut.args, shut.env).out).toMatch(/\n {2}held {6}scripts\/steward\/checks\.ts: .+\n {2}note {6}#900 is closed, not open\n/);
+      expect(check(s, shut.args, shut.env).out).toMatch(/self-merge: held\n {2}note {6}#900 is closed, not open\n {2}held {6}scripts\/steward\/checks\.ts: /);
       // Said once: beside the line it explains, or as the note.
       const clinical = session(fx, 'claude/clinical-unread', { 'lib/signalCopy.ts': "export const tier = 'Call your vet today';\n" });
       const c = check(clinical, ['--pr', '900'], { FAKE_GH_PULLS: path.join(root, 'no-such-folder') }).out;

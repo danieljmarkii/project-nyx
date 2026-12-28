@@ -1176,7 +1176,7 @@ describe('the rows the go starts', () => {
   // Whoever closes the last part closes the whole (CLAUDE.md), and a find filed as a part can be it.
   it.each(['Done', 'Canceled', 'Duplicate'])('a row whose issue is %s with only a part of the row merged is dispatch\'s to look at, and its tick settles it', (state) => {
     const at = (cell: string) => run(page([row(cell, '—', 'CUL-1'), row('02', 'PR-01'), row('03')]), { go: all, issues: issues(PART, issue('CUL-1', { state })), prs: [aLamp()] });
-    expect([at('01').launch, of(at('01'), '02').reasons, at('01').goHeld]).toEqual([['03'], ['after PR-01, not merged'], [{ row: '01', by: 'dispatch', why: `CUL-1 is ${state} with only a part of the row merged (#507)` }]]);
+    expect([at('01').launch, of(at('01'), '02').reasons, at('01').goHeld]).toEqual([['03'], ['after PR-01, not merged'], [{ row: '01', by: 'dispatch', why: `CUL-1 is ${state} with only a part of the row merged (#507). If that was all of it, write "✓ #507" beside its number; if not, open its issue again` }]]);
     expect([at('01 ✓ #507').launch, of(at('01 ✓ #507'), '01').state]).toEqual([['02', '03'], { kind: 'merged', pr: 507 }]);
   });
 

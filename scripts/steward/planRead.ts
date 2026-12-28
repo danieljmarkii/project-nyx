@@ -76,8 +76,11 @@ const unlinked = (s: string) => s.replace(/\]\([^)\s]*\)|https?:\/\/[^\s)>]+/g, 
 // Beside a review the gate knows (`@@` from here on), one it does not: what is left once the known
 // one's own doing is out ("reviewed by the code-reviewer", "the rls-privacy-reviewer audits").
 const KNOWN = new RegExp([...GATE_NAMES, ...REVIEW_NAMES].map(([, re]) => `(?:${re.source})\\w*(?:[- ]review(?:ers?|s)?\\b)?`).join('|'), 'gi');
-const ITS_OWN = /\b(?:audit\w*|red[- ]team\w*|review(?:s|ed)?|second look) by [`*]*(?:[\w-]+ ){0,2}[`*]*@@|@@[`*]* (?:audits?|red[- ]teams?)\b/gi;
-const ANOTHER = /(?<![/.])\baudit|\bred[- ]team|\b(?:review(?:s|ed)?|second look) by\b/i;
+const ITS_OWN = /\b(?:audit\w*|red[- ]team\w*|review(?:s|ed)?|second look) by:?[\s`*]*(?:(?:the|an?|one|fresh|isolated|un-anchored|[\w-]+['’]s),?\s+){0,4}[`*]*@@|@@[`*]* (?:audits?|red[- ]teams?)\b|@@[`*]* \((?:an? )?(?:[\w-]+ )?red[- ]team\)/gi;
+// What an audit wrote or found ("the audit trail", "the codebase audit's finding") is no review to come.
+const AUDIT = String.raw`(?<![/.]|\bcodebase )\baudit(?! (?:trail|log|table|finding)s?\b)`;
+const KIND = String.raw`\b(?:clinical|security|medical|legal|vet|design|copy|voice|accessibility|statistical|data)[- ]review(?:er)?s?\b`;
+const ANOTHER = new RegExp(String.raw`${AUDIT}|\bred[- ]team|\b(?:review(?:s|ed)?|second look) by\b|${KIND}|\bsecond look at\b`, 'i');
 export function unplacedReviews(plan: string): string[] {
   return sentences(untitled(plan)).filter((s) => {
     const rest = s.replace(KNOWN, '@@');

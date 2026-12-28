@@ -3,7 +3,7 @@
 **Date:** 2026-12-27
 **One thing:** P2 L1 — Reversibility: one go covers the work that can be undone, and stops for the work that can't · check: pending
 
-**Outcome:** shipped via #1852 for [CUL-3367](https://linear.app/projectnyx/issue/CUL-3367), with [CUL-2945](https://linear.app/projectnyx/issue/CUL-2945), and the fixes of the read after it via #@@PR. Two rounds in one session, and one question before the merge. The PM reads [one page](https://claude.ai/artifact/W7e6PQZPHzaw8HSG9UPvBA). The record is `docs/dispatch-retro-2026-12.md`: § 11 is round 2, § 11.6 is the question, § 11.7 is the dry run after it, and § 11.8 is the read.
+**Outcome:** shipped via #1852 for [CUL-3367](https://linear.app/projectnyx/issue/CUL-3367), with [CUL-2945](https://linear.app/projectnyx/issue/CUL-2945), and the fixes of the read after it via [#1869](https://github.com/danieljmarkii/project-nyx/pull/1869). Two rounds in one session, and one question before the merge. The PM reads [one page](https://claude.ai/artifact/W7e6PQZPHzaw8HSG9UPvBA). The record is `docs/dispatch-retro-2026-12.md`: § 11 is round 2, § 11.6 is the question, § 11.7 is the dry run after it, and § 11.8 is the read.
 
 ## What the PM asked
 
@@ -49,6 +49,8 @@ The closing line of #1852 said that no reviewer had read its last fixes. The PM'
 
 **The rest were mostly rare and mostly quiet:** a row starting because its page said "wait" in words the script did not know, or an update that said "nothing on you" without having looked. All are fixed, or named in § 11.8 with what each costs.
 
+**Taking the hand over out had left a hole of its own.** Each new chat used to start from a fresh copy of the repository, so a fix to dispatch reached a running project with the next hand over. One chat now runs a project to its end on the version it began with, and nothing said so. It now looks for a newer one on `main` at each run and takes it in first.
+
 While this was built, the PM started Workflow v3 in another chat. Its first row ran on `go project`, and dispatch held the two rows that edit these same files until this merges.
 
 ## What broke on the way
@@ -70,6 +72,7 @@ While this was built, the PM started Workflow v3 in another chat. Its first row 
 - **Take each rule out and see if a test notices.** Writing the missing tests turned up about 35 small faults no reader had seen.
 - **A session's size meter cannot be trusted.** It reads zero through the first turn and is out of date after a shortening. Count from the session's record.
 - **When the PM doubts a rule, measure the rule.** This one was set in October for a real need, the platform took the need away in December, and the rule went on costing words. It had been retuned twice, once by this build, before anyone asked whether it should exist.
+- **Ask what else a thing did before you take it out.** The hand over was there to keep a chat small. It also kept a running project on the newest dispatch, and nobody had written that down.
 - **A stop that never fires looks like good news.** Test each stop on a real page, in the form the page really has.
 - **A ruling is not in force until something checks it.** The simulator check and one go per project were both ruled in November, and neither took hold.
 

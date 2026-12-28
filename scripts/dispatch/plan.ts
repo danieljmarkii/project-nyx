@@ -1193,7 +1193,8 @@ export function planDispatch(given: PlanInput): Plan {
     for (const i of row.issues) {
       const f = input.issues[i];
       if (!f?.labels || !f.blockedBy) return { row: v.row, why: f ? `${i}'s labels and what blocks it were not read (its \`labels\` and \`blockedBy\`, an empty list for none)` : `${i} was not read`, by: 'dispatch' };
-      if (CLOSED.test(f.state)) return { row: v.row, why: v.closed!, by: 'dispatch' };
+      // The session that got what was left can find that nothing was, and closes the issue (step 5's prompt).
+      if (CLOSED.test(f.state)) return { row: v.row, why: `${v.closed}${parts.has(row.id) ? `. If that was all of it, write "✓ #${parts.get(row.id)![0]}" beside its number; if not, open its issue again` : ''}`, by: 'dispatch' };
       if (f.labels?.includes(WAITING_ON_PM) && !pick) return { row: v.row, why: `${i} waits for your answer`, by: 'you' };
     }
     const gaps = noteGaps(row, v.gate, v.onPath);

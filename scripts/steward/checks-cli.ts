@@ -83,9 +83,18 @@ const job = simRun && read<Job>(`repos/${repo}/actions/jobs/${simRun.id}`);
 
 const head = { sha, runs, files, sim: job && { runId: job.run_id, attempt: job.run_attempt ?? 1, steps: job.steps ?? [] } };
 let v = verdict(head, requiredFor(repo));
-// GitHub starts no check on a head that conflicts, so a wait for one would have no end.
-if (v.state === 'WAITING' && pull.mergeable === false) {
-  v = { ...v, state: 'FAILED', why: ['GitHub reports it in conflict with main, and starts no check before that is settled: bring main in (the steward skill §3)', ...v.why] };
+// GitHub starts no check on a head that conflicts, so a wait for one would have no end. It works
+// that out only once it is asked, so its first answer after a push is often that it does not know.
+const onto = pull.base?.ref ?? 'main';
+let merges = pull.mergeable;
+for (let i = 0; v.state === 'WAITING' && merges === null && i < 3; i++) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+  const again = readPull(repo, pr);
+  if (typeof again !== 'string') merges = again.mergeable;
+}
+if (v.state === 'WAITING' && merges === null) v = { ...v, why: [...v.why, `GitHub has not worked out yet whether it merges into ${onto}, and starts no check on one that does not: run this again in a minute`] };
+if (v.state === 'WAITING' && merges === false) {
+  v = { ...v, state: 'FAILED', why: [`GitHub reports it in conflict with ${onto}, and starts no check before that is settled: bring ${onto} in (the steward skill §3)`, ...v.why] };
 }
 // The first line names the PR it read: run without `--repo`, a website PR's number is some app PR's.
 renderVerdict(head, v).forEach((line, i) => console.log(i ? line.replace('{owner}/{repo}', repo) : `${line} · ${repo}#${pr}`));

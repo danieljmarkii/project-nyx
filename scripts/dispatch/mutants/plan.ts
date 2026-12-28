@@ -85,6 +85,7 @@ export const PLAN: Mutant[] = [
   { check: "parts: nor is one the row's cell names", file: F, from: 'r.issues.includes(i) || r.named.includes(i)) && ids.some(', to: 'r.issues.includes(i)) && ids.some(' },
   { check: 'parts: nor one that names nothing of the row', file: F, from: ' && ids.some((i) => rowsOf(i, rows).includes(r));', to: ';' },
   { check: 'parts: the row says one has merged', file: F, from: 'if (parts.has(row.id)) v.flags.push(', to: 'if (false) v.flags.push(' },
+  { check: 'parts: and what to write once somebody has looked', file: F, from: 'parts.has(row.id) ? `. If that was all of it', to: 'false ? `. If that was all of it' },
   { check: 'parts: closed with only a part of it built, the row says that', file: F, from: "parts.has(row.id) ? `only a part of the row merged (${partsOfRow(row.id)})` : 'nothing merged'", to: "'nothing merged'" },
   { check: 'parts: its session at work on the rest keeps its slot', file: F, from: ' && !built?.includes(p.number)', to: '' },
   { check: 'parts: every one of them', file: F, from: '[...new Set([...(parts.get(row) ?? []), pr.number])]', to: '[pr.number]' },
