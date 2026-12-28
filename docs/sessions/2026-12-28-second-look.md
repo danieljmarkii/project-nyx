@@ -4,7 +4,7 @@
 
 **One thing:** P4 L1 — An early sign and a late one: what would tell us the second look works before an owner finds out · check: pending
 
-**Outcome:** shipped via #PRNUM ([CUL-3385](https://linear.app/projectnyx/issue/CUL-3385)). When a change's last allowed review fails, one fresh reviewer reads the fix. A pass with nothing left on the harm list merges on the ordinary gate. A fail, or anything left, comes to the PM with the reviewer's one sentence.
+**Outcome:** shipped via #1870 ([CUL-3385](https://linear.app/projectnyx/issue/CUL-3385)). When a change's last allowed review fails, one fresh reviewer reads the fix. A pass with nothing left on the harm list merges on the ordinary gate. A fail, or anything left, comes to the PM with the reviewer's one sentence.
 
 ## The rule as built
 
