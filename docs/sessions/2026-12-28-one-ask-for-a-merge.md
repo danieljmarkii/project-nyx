@@ -4,7 +4,7 @@
 
 **One thing:** G1 L1 — A commit has a name made from what is in it, so a yes can be tied to exactly one · check: pending
 
-**Outcome:** shipped via #PRNUM ([CUL-3230](https://linear.app/projectnyx/issue/CUL-3230)). When a change is held, the session asks once, while its checks still run: one message with every reason, ending on one question that names each change by number. The PM's word stands until the commit or a reason moves. Before it merges, the session writes one line in the pull request saying who said the word, and the weekly numbers read that line. The rules and the blind spots are at the top of `scripts/steward/mergeAsk.ts`.
+**Outcome:** shipped via #1874 ([CUL-3230](https://linear.app/projectnyx/issue/CUL-3230)). When a change is held, the session asks once, while its checks still run: one message with every reason, ending on one question that names each change by number. The PM's word stands until the commit or a reason moves. Before it merges, the session writes one line in the pull request saying who said the word, and the weekly numbers read that line. The rules and the blind spots are at the top of `scripts/steward/mergeAsk.ts`.
 
 ## Choices made on the way
 
