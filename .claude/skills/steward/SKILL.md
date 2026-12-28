@@ -5,8 +5,6 @@ description: Use when a Nyx branch needs `main` brought in, a PR shows a merge c
 
 # Steward: branches, conflicts and merges
 
-Why resolving is a procedure with a check: `docs/engineering-lessons.md` §P-15.
-
 ## 1. The model
 
 - **Each part branches off `main` and merges back on its own**, one PR per session. No project branch: unfinished work ships dark behind its flag, Edge Functions deploy on merge, and migrations apply live, so `main` has to stay the truth.
@@ -25,7 +23,7 @@ To know, run `scripts/steward/merge-check.sh`; it only fetches and reads.
 git fetch origin main && git merge origin/main
 ```
 
-A merge commit, never a rebase of a pushed branch (the stack in §1 is the one exception). The merge commit's message names what conflicted and how each file was resolved.
+A merge commit, never a rebase of a pushed branch (but §1's stack). The merge commit's message names what conflicted and how each file was resolved.
 
 ## 4. Resolving, by kind
 
@@ -60,8 +58,8 @@ Run `scripts/steward/merge-check.sh` again after resolving, and before any merge
   - `production:` (landing deploys an Edge Function, or edits the production gate, the deploy path or this check; CUL-1654): **never cleared in writing.** Only the PM's typed `merge` clears it (§7). The lines under it name the functions and why each deploys (`shipping code changed`, `new function`, `hold released`, or `could not tell`, which counts as deploying) and the gate files.
   - `main's CI: RED`: do not land on it. Wait for the fix, or be it: a branch that contains the red commit, touches a file changed since `main` was last green, and has its own CI passed on that head reads as the fix and stays `CLEAN`. A fix the check cannot see (a date-pinned test, nothing changed) is cleared in writing. `could not read` is never green: read `main`'s latest CI run with `actions_list` and say what it was.
 
-  Clear a `REVIEW` in writing (every kind but `production:`): the merge commit message or the PR body says which lines were rewritten or moved on purpose, one line each or one per group. Doubt a `deleted` line first.
-- **Exit 3 is never a pass.** It means the check could not run: a shallow clone (`git fetch --unshallow origin`), a file name it refuses, an unknown ref. Fix the cause and run it again.
+  Clear a `REVIEW` in writing (every kind but `production:`): the merge commit message or the PR body says which lines were rewritten or moved on purpose. Doubt a `deleted` line first.
+- **Exit 3 is never a pass.** It means the check could not run: a shallow clone (`git fetch --unshallow origin`), a file name it refuses, an unknown ref.
 
 ## 6. Proving it before the push
 
@@ -81,7 +79,7 @@ Run `scripts/steward/merge-check.sh` again after resolving, and before any merge
 - nothing in its issue or build note says another thing comes first, or that someone else merges it;
 - no device check the issue's QA names is pending, and the PM has not said hold.
 
-**A held self merge waits for the PM's typed `merge` (CUL-2874; A12, CUL-2994).** When the check prints `self-merge: held` (`scripts/steward/selfMerge.ts`: a gate file, migration, guarding doc or deploy past 1.2.0, a review short of PASS with no second look passed, a product file the plan did not name), do what any line ending `no typed merge clears it` says and check again; then show the PM its lines and merge only on a `merge` typed AFTER seeing them, in the session that merges (`merge #<n>` in the dispatcher). An earlier word, a pick or the project's go never covers it; a push changing the head or the list needs it again.
+**A held self merge waits for the PM's typed `merge`, asked for once (CUL-2874; CUL-3230).** When the check prints `self-merge: held`, save what it printed and run `scripts/steward/mergeAsk-cli.ts ask <n>=<file>` (several at once in the dispatcher), CI still running or not. Do what it says comes first, then show the PM its message whole. Their word under it, "when it's green" included, stands while the `ask` code is the same and is needed again when it moves, in the session that merges (`merge #<n>` in the dispatcher). An earlier word, a pick or the project's go never covers it.
 
 A migration is applied only as CLAUDE.md's migration rule says (after the PM types `apply <NNN>` in the applying session). Once `list_migrations` shows it, the check with `--applied <NNN>` opens a PR that is that migration alone, and it merges on that `apply` with no second word. A dispatched child never applies or merges one.
 
@@ -97,8 +95,8 @@ Its PR body line: `Second look: <agent> · PASS|FAIL · fix <from>..<to> · harm
 
 1. Everything that rides in the PR is committed and pushed, the session record included with its learning line (`/wrap` writes both before the merge).
 2. At the first push, run the check with the head branches of the other open PRs updated in the last 7 days (`list_pull_requests`); when your PR adds a migration, pass every open PR's head branch, since a parked PR still holds its number. `CONFLICT` sends you through §3 to §6 and back here.
-3. Mark the PR ready, then wait for the checks: in a cloud session, subscribe to the PR's activity and end the turn; elsewhere, a Monitor until-loop on the check runs. A wake can be one suite finishing, never the whole PR (CUL-1623), so on each wake run `scripts/steward/checks-cli.ts <n>` and do what its first line says (CUL-3367): `READY` goes on to step 4; `WAITING` ends the turn again; `UNREAD`, run it again; `FAILED` is yours: fix it, or run the command it prints; `NO MACHINE` means the PR changes native iPhone code and GitHub had no Mac free to compile it, so run the command it prints, three tries, then the PM's typed `merge`, for that head alone. Never wait on a check it lists under `never holds`. The website's PR takes `--repo danieljmarkii/culprit-web`. GitHub wakes you when every check is over, and can say nothing when no Mac comes: a `/dispatch` child's missed wake is the dispatcher's note (`dispatch.md` step 9.9), and any other session with a native change arms one check-in, 60 minutes out. Never a bare sleep or auto merge (it skips step 4).
-4. **Immediately before the merge, run the check again with `--verify`**: when `main` moved since CI ran, it type checks the simulated landing (`tsc`, and CI's `deno check` steps at CI's pinned Deno), the conflict git cannot see. A broken landing is `CONFLICT` (§3); exit 3 is never a pass. Then the fresh read, the gate, the squash merge of that commit (name its sha in the call, so GitHub refuses a head that moved), title unchanged.
+3. Mark the PR ready, run the check with `--pr`, `--plan`, `--labels` and `--all`, ask if it is held, then wait for the checks: in a cloud session, subscribe to the PR's activity and end the turn; elsewhere, a Monitor until-loop on the check runs. A wake can be one suite finishing, never the whole PR (CUL-1623), so on each wake run `scripts/steward/checks-cli.ts <n>` and do what its first line says (CUL-3367): `READY` goes on to step 4; `WAITING` ends the turn again; `UNREAD`, run it again; `FAILED` is yours: fix it, or run the command it prints; `NO MACHINE` means the PR changes native iPhone code and GitHub had no Mac free to compile it, so run the command it prints, three tries, then the PM's typed `merge`, for that head alone. Never wait on a check it lists under `never holds`. The website's PR takes `--repo danieljmarkii/culprit-web`. GitHub wakes you when every check is over, and can say nothing when no Mac comes: a `/dispatch` child's missed wake is the dispatcher's note (`dispatch.md` step 9.9), and any other session with a native change arms one check-in, 60 minutes out. Never a bare sleep or auto merge (it skips step 4).
+4. **Immediately before the merge, run the check again with `--verify`**: when `main` moved since CI ran, it type checks the simulated landing (`tsc`, and CI's `deno check` steps at CI's pinned Deno), the conflict git cannot see. A broken landing is `CONFLICT` (§3); exit 3 is never a pass. Then the fresh read, the gate, the record (`mergeAsk-cli.ts record`: who said the word, written in the PR's description, or `REFUSED`), the squash merge of that commit (name its sha in the call, so GitHub refuses a head that moved), title unchanged.
 5. **Report.** Run the check again with `--head origin/main` and the same branch list, and give the PM one line naming each open PR that now conflicts with `main`. Its own session resolves it at its own wrap.
 6. `/wrap` step 4's read-back of every issue the PR named.
 

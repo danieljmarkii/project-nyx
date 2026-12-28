@@ -45,20 +45,24 @@ export function readCheck(out: string): Checked | string {
 
 // What a session puts right before anybody is asked. Each is a thing it can do without the PM;
 // a reason this does not know is the PM's, as today.
+const NO_PLAN = /^held: rule 10: no plan was passed/;
 const FIRST: [RegExp, string][] = [
   [/; no typed merge clears it$/, 'do what it says'],
   [/^held: rule 10: review \S+ is named in the plan and the body has no `Review:` line/, 'run that review'],
   [/^held: rule 10: a `Review:` line the gate cannot read/, 'write it in the form the steward skill §7 reads'],
-  [/^held: rule 10: no plan was passed/, 'pass the plan comment with --plan'],
+  [NO_PLAN, 'pass the plan comment with --plan, or say with --no-plan that its issue has none'],
   [/^held: rule 10: the PR body was not read/, 'pass the PR with --pr, its head pushed'],
 ];
 
-/** What the session does before it asks, one line each; none when the ask can go out. */
-export function beforeAsking(c: Checked): string[] {
+/**
+ * What the session does before it asks, one line each; none when the ask can go out. `noPlan`: no
+ * plan was ever posted on its issue, so there is none to pass, and that hold is the PM's.
+ */
+export function beforeAsking(c: Checked, noPlan = false): string[] {
   const out = c.verdict === 'CONFLICT' ? ['it conflicts with its base: bring that in (the steward skill §3)'] : [];
   for (const w of c.why) {
     const first = FIRST.find(([is]) => is.test(w));
-    if (first) out.push(`${first[1]}: ${w.replace(/^held: /, '')}`);
+    if (first && !(noPlan && first[0] === NO_PLAN)) out.push(`${first[1]}: ${w.replace(/^held: /, '')}`);
   }
   return out;
 }

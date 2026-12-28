@@ -64,6 +64,13 @@ describe('what is put right before anybody is asked', () => {
     expect(first.join('\n')).toContain(says);
   });
 
+  // Eleven of December's merges came from sessions that posted none (the replay in the PR).
+  it('with no plan on its issue there is none to pass, and every other step still comes first', () => {
+    const c = check(gate({ plan: null }));
+    expect(beforeAsking(c, true)).toEqual([]);
+    expect(beforeAsking(check(gate({ plan: null, body: null })), true)).toEqual([expect.stringContaining('--pr')]);
+  });
+
   it('a conflict, and a hold no typed merge clears', () => {
     expect(beforeAsking(check([GUARD], { verdict: 'CONFLICT' }))).toEqual([expect.stringContaining('conflicts')]);
     expect(beforeAsking(check(["#7's head on GitHub is b1b2c3d, not the head checked (a1b2c3d): push yours; no typed merge clears it"]))).toHaveLength(1);
@@ -252,6 +259,18 @@ process.stdout.write(fs.readFileSync(f));
     expect(r.err).toContain("#8 is not the PM's yet:\n  run that review");
     expect(r.err).toContain('#10 needs no word');
     expect(cli('ask', pr(7, [GUARD], { runs: [run(REQUIRED_CHECKS[0], 'failure')] }))).toMatchObject({ code: 1, out: '', err: expect.stringContaining('its checks are failed') });
+  });
+
+  it('--no-plan names the ones with none, in the ask and in the record', () => {
+    const none = 'rule 10: no plan was passed (--plan), so the reviews and files the row names are unread';
+    const held = pr(7, [none]);
+    expect(cli('ask', held).code).toBe(1);
+    expect(cli('ask', held, '--no-plan', '8').code).toBe(1);
+    const asked = cli('ask', held, pr(8, [GUARD]), '--no-plan', '7');
+    expect(asked).toMatchObject({ code: 0, out: expect.stringContaining('Merge #7 and #8?') });
+    const word = ['--typed', 'merge', ...PM, '--ask', codeIn(asked.out)];
+    expect(cli('record', held, ...word).code).toBe(1);
+    expect(cli('record', held, ...word, '--no-plan', '7').code).toBe(0);
   });
 
   it('the gate alone records an open one, and never a held one', () => {
