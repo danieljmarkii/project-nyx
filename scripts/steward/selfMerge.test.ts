@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { namedReviews } from './planRead.ts';
-import { alongTheWay, DEPLOY_SELF_MERGE_RECONFIRMED, fileHold, reviewLines, FUNCTIONS, OPEN_FUNCTIONS, OPEN_PRODUCT, PUBLIC_BUILD_SHIPPED, RELEASE, selfMerge, type SelfMergeInput } from './selfMerge.ts';
+import { alongTheWay, lookLines, DEPLOY_SELF_MERGE_RECONFIRMED, fileHold, reviewLines, FUNCTIONS, OPEN_FUNCTIONS, OPEN_PRODUCT, PUBLIC_BUILD_SHIPPED, RELEASE, selfMerge, type SelfMergeInput } from './selfMerge.ts';
 
 const OPEN_RELEASE = { shipped: false, reconfirmed: null };
 const SHIPPED = { shipped: true, reconfirmed: null };
@@ -475,6 +475,10 @@ describe('A12: product paths open on their reviews and plan', () => {
     ])('a line that does not parse holds, beside a good one: %s', (line) => {
       held({ body: body(PASS2, line) }, /a `Review:` line the gate cannot read/);
     });
+    it('a verdict told in another form is a line the gate cannot read (CUL-3385)', () => {
+      for (const l of ['**Review**: rls-privacy-reviewer FAIL', 'Review (rls-privacy-reviewer): FAIL', '| Review | FAIL |']) held({ body: body(PASS2, l) }, /line the gate cannot read/);
+      expect(reviewLines('Review the PASS rate.\nReviewers read it.\nThe review found one FAIL.').bad).toEqual(['Review the PASS rate.']);
+    });
     it('the parse reads each part of the line', () => {
       expect(reviewLines(`x\n${PASS2}\r\nReview: code-reviewer · BROKEN · at ${'f'.repeat(40)} · pass 1 of 1`)).toEqual({
         lines: [
@@ -489,6 +493,119 @@ describe('A12: product paths open on their reviews and plan', () => {
       held({ afterReview: { abc1234: 'is not a commit on this branch' } }, /commit abc1234 is not a commit on this branch/);
       held({ afterReview: { abc1234: ['lib/visitBooking.test.ts', 'lib/visitBooking.ts'] } }, /read abc1234, and lib\/visitBooking\.ts changed after it/);
       expect(selfMerge(reviewed({ afterReview: { abc1234: ['lib/visitBooking.test.ts', 'components/vet/BookSheet.test.tsx'] } })).verdict).toBe('open');
+    });
+  });
+
+  // CUL-3385: one fresh read of the fix in place of the PM's word on a failed last pass.
+  describe('rule 10: the second look at a fix', () => {
+    const PASS1 = 'Review: adversarial-reviewer · FAIL · at 0dd1234 · pass 1 of 2';
+    const FAIL2 = 'Review: adversarial-reviewer · FAIL · at abc1234 · pass 2 of 2';
+    const LOOK = 'Second look: adversarial-reviewer · PASS · fix abc1234..def5678 · harm left: none';
+    const fixed = (lines: string[], over: Partial<SelfMergeInput> = {}) =>
+      selfMerge(reviewed({ body: body(...lines), afterReview: { '0dd1234': files, abc1234: files, def5678: [] }, fixes: { 'abc1234..def5678': [files[0]] }, ...over }));
+    const holds = (lines: string[], why: RegExp, over: Partial<SelfMergeInput> = {}) => {
+      const r = fixed(lines, over);
+      expect(r.verdict).toBe('held');
+      expect(r.reasons).toContainEqual(expect.stringMatching(why));
+    };
+
+    it('a failed last pass merges itself once the fix is passed, and never without that', () => {
+      expect(fixed([PASS1, FAIL2, LOOK])).toEqual(expect.objectContaining({ verdict: 'open', reasons: [] }));
+      expect(fixed([FAIL2, LOOK]).verdict).toBe('open');
+      expect(fixed([FAIL2.replace('FAIL', 'BROKEN'), LOOK]).verdict).toBe('open');
+      holds([PASS1, FAIL2], /^rule 10: review adversarial-reviewer ended FAIL \(pass 2 of 2\)$/);
+      // Either sha may be the longer spelling of the one commit.
+      expect(fixed([FAIL2.replace('abc1234', 'abc12345'), LOOK], { afterReview: { abc12345: files, def5678: [] } }).verdict).toBe('open');
+      expect(fixed([FAIL2, LOOK.replace('abc1234', 'abc12345')], { fixes: { 'abc12345..def5678': files } }).verdict).toBe('open');
+    });
+    it('a look that fails, or leaves anything on the harm list, comes to the PM', () => {
+      holds([FAIL2, LOOK.replace('PASS', 'FAIL')], /the second look at adversarial-reviewer's fix ended FAIL/);
+      holds([FAIL2, LOOK.replace('none', '1')], /left 1 on the harm list/);
+      // And answers nothing: the FAIL it read still says so in its own words.
+      for (const l of [LOOK.replace('PASS', 'FAIL'), LOOK.replace('none', '1')]) holds([FAIL2, l], /^rule 10: review adversarial-reviewer ended FAIL \(pass 2 of 2\)$/);
+      // Also where a later full pass, or a change nobody failed, would open it alone.
+      const PASSED = ['Review: adversarial-reviewer · PASS · at def5678 · pass 2 of 2'];
+      expect(fixed(PASSED).verdict).toBe('open');
+      expect(fixed([...PASSED, LOOK]).verdict).toBe('open');
+      holds([...PASSED, LOOK.replace('PASS', 'FAIL')], /ended FAIL/);
+      holds([...PASSED, LOOK.replace('none', '2')], /left 2 on the harm list/);
+      holds([...PASSED, LOOK, LOOK], /2 second looks/);
+      holds([...PASSED, 'Second look: PASS'], /a `Second look:` line the gate cannot read/);
+    });
+    it('a change gets one look', () => {
+      holds([FAIL2, LOOK, LOOK], /2 second looks, and a change gets one/);
+      holds([FAIL2, LOOK.replace('PASS', 'FAIL').replace('def5678', 'ddd5678'), LOOK], /2 second looks/);
+    });
+    it('it stands in for a last pass only: a full pass left comes first', () => {
+      holds([PASS1.replace('0dd1234', 'abc1234'), LOOK], /has a full pass left \(pass 1 of 2\)/);
+      holds([FAIL2.replace('2 of 2', '1 of 1'), LOOK], /has a full pass left \(pass 1 of 1\)/);
+      holds([FAIL2.replace('2 of 2', '2 of 3').replace(/adversarial/, 'code'), LOOK.replace('adversarial', 'code')], /has a full pass left \(pass 2 of 3\)/);
+    });
+    it('it is never a third pass, and opens none', () => {
+      holds([FAIL2, 'Review: adversarial-reviewer · FAIL · at abc1234 · pass 3 of 3', LOOK], /past the two pass cap/);
+      holds([FAIL2.replace('2 of 2', '3 of 3'), LOOK], /past the two pass cap/);
+    });
+    it('the fix it read starts where the failed pass stopped', () => {
+      holds([FAIL2, LOOK.replace('abc1234', 'bbb1234')], /its fix starts at bbb1234, and the failed pass read abc1234/, { fixes: { 'bbb1234..def5678': files } });
+      holds([FAIL2, FAIL2.replace('abc1234', 'aaa1234'), LOOK], /has two lines for pass 2/);
+    });
+    it('a fix not read, not placed or empty is none', () => {
+      holds([FAIL2, LOOK], /its fix was not read/, { fixes: undefined });
+      holds([FAIL2, LOOK], /its fix runs backwards/, { fixes: { 'abc1234..def5678': 'runs backwards' } });
+      // Nor one that changed no product file: the FAIL was about the product (adversarial pass 1).
+      for (const f of [[], ['lib/visitBooking.test.ts'], ['docs/sessions/x.md'], ['docs/sessions/x.md', 'lib/visitBooking.test.ts']]) {
+        holds([FAIL2, LOOK], /changes no file of this PR but tests and session records/, { fixes: { 'abc1234..def5678': f } });
+      }
+      expect(fixed([FAIL2, LOOK], { fixes: { 'abc1234..def5678': ['lib/visitBooking.test.ts', files[0]] } }).verdict).toBe('open');
+      holds([FAIL2, LOOK], /the failed pass's commit abc1234 was not read/, { afterReview: { def5678: [] } });
+      holds([FAIL2, LOOK], /the failed pass's commit abc1234 is not a commit/, { afterReview: { abc1234: 'is not a commit this clone holds', def5678: [] } });
+    });
+    it('a look that failed is the PM\'s on a landing no rule sends to its reviews too', () => {
+      const open = (...lines: string[]) => selfMerge(input({ files: ['docs/git-first-aid.md', 'lib/fabFootprint.ts'], body: body(...lines) }));
+      const placed = (after: string[], ...lines: string[]) => selfMerge(input({ files: ['docs/git-first-aid.md'], body: body(...lines), afterReview: { abc1234: ['docs/git-first-aid.md'], def5678: after }, fixes: { 'abc1234..def5678': ['docs/git-first-aid.md'] } }));
+      expect(placed([], FAIL2, LOOK)).toEqual(expect.objectContaining({ verdict: 'open', lifted: [] }));
+      // Pushed after the look, or a look with nothing to answer (adversarial pass 2).
+      expect(placed(['docs/git-first-aid.md'], FAIL2, LOOK).reasons).toEqual([expect.stringMatching(/docs\/git-first-aid\.md changed after it/)]);
+      expect(placed([], LOOK).reasons).toEqual([expect.stringMatching(/no `Review:` line of adversarial-reviewer/)]);
+      expect(placed([], FAIL2.replace('FAIL', 'PASS'), LOOK).verdict).toBe('open');
+      expect(open().verdict).toBe('open');
+      const hidden = FAIL2.replace(/adversarial/, 'code').replace('· pass 2 of 2', '· pass 2 of 2 (one break)');
+      expect(placed(['docs/git-first-aid.md'], 'Review: code-reviewer · PASS · at abc1234 · pass 1 of 2', hidden, LOOK.replace('adversarial', 'code')).reasons).toEqual([expect.stringMatching(/a `Review:` line the gate cannot read/)]);
+      for (const l of [LOOK.replace('PASS', 'FAIL'), LOOK.replace('none', '2'), 'Second look: PASS']) expect(open(l).verdict).toBe('held');
+      expect(open(LOOK, LOOK).reasons).toEqual([expect.stringMatching(/2 second looks/)]);
+    });
+    it('nothing but tests moved after it', () => {
+      const at = (after?: string[] | string) => ({ afterReview: { abc1234: files, ...(after === undefined ? {} : { def5678: after }) } });
+      expect(fixed([FAIL2, LOOK], at(['lib/visitBooking.test.ts'])).verdict).toBe('open');
+      holds([FAIL2, LOOK], /lib\/visitBooking\.ts changed after it/, at(['lib/visitBooking.ts']));
+      holds([FAIL2, LOOK], /last commit def5678 was not read/, at());
+      holds([FAIL2, LOOK], /last commit def5678 is not on this branch/, at('is not on this branch'));
+    });
+    it('it answers for the one agent it names, and no other', () => {
+      const both = { plan: `${plan} \`rls-privacy-reviewer\` too.` };
+      const RLS = 'Review: rls-privacy-reviewer · FAIL · at abc1234 · pass 2 of 2';
+      holds([FAIL2, RLS, LOOK], /^rule 10: review rls-privacy-reviewer ended FAIL \(pass 2 of 2\)$/, both);
+      holds([FAIL2, RLS.replace('FAIL', 'PASS'), LOOK], /rls-privacy-reviewer read abc1234, and .* changed after it/, both);
+      expect(fixed([FAIL2, RLS.replace('FAIL', 'PASS').replace('abc1234', 'def5678'), LOOK], both).verdict).toBe('open');
+      holds([FAIL2, LOOK.replace('adversarial-reviewer', 'code-reviewer')], /^rule 10: review adversarial-reviewer ended FAIL \(pass 2 of 2\)$/);
+      holds([LOOK], /has no `Review:` line/);
+    });
+    it('it opens nothing the reviews never did', () => {
+      for (const f of ['scripts/steward/selfMerge.ts', 'supabase/migrations/150_x.sql', 'CLAUDE.md']) {
+        expect(fixed([FAIL2, LOOK], { files: [...files, f], plan: `${plan}\nAlso \`${f}\`.` }).reasons).toHaveLength(1);
+      }
+      holds([FAIL2, LOOK], /^rule 11: outside the plan's files: lib\/other\.ts/, { files: [...files, 'lib/other.ts'] });
+      holds([FAIL2, LOOK], /1\.2\.0 checkpoint/, { deploys: ['generate-signal'], release: SHIPPED });
+    });
+    it.each([
+      `- ${LOOK}`, `**Second look:** adversarial-reviewer · PASS`, `**Second look**: FAIL`, '_Second look_ : FAIL', 'second-look: FAIL', `Third pass. ${LOOK}`, `${LOOK} (bar one)`,
+      'Second look (adversarial-reviewer): FAIL', 'Second look at the fix: FAIL · harm left: 1', 'Second look 1: fail', 'Second look by adversarial-reviewer: FAIL', 'Second look — FAIL · harm left: 2', '2nd look: FAIL', '| Second look | FAIL |', '## Second look\nFAIL', '| Review | Second look |\n| x | FAIL |', '**Second** look: FAIL', '`2nd` `look` FAIL',
+      '**Second look**\n\nFAIL · harm left: 2', '- Second look\n  - FAIL', '> ## Second look\n> FAIL', 'Second look\n---\nFAIL', '<h2>Second look</h2>\nFAIL', 'Review | Second look\n--- | ---\nx | FAIL', '<b>Second</b> look: FAIL', '~~Second~~ look: FAIL', 'Second&nbsp;look: FAIL', 'The second look found 2 things left', 'A second look at the fix found nothing.', 'The second look FAILED', 'second look, harm left 2',
+      LOOK.replace(' · harm left: none', ''), LOOK.replace('none', '0'), LOOK.replace('PASS', 'BROKEN'), LOOK.replace('..', '...'), LOOK.replace('fix abc1234..', 'at '), LOOK.replace('adversarial-reviewer', 'the vet'), LOOK.replace('Second look', 'SECOND LOOK'),
+    ])('%s does not parse, so it holds', (l) => holds([FAIL2, l], /a `Second look:` line the gate cannot read/));
+    it('a file named for it is no look, and trailing space or a CR is none of its business', () => {
+      expect(lookLines('The record is `docs/sessions/2026-12-28-second-look.md`. We looked at the second one. In seconds, look.')).toEqual({ lines: [], bad: [] });
+      expect(lookLines(`${LOOK} \r\n`)).toEqual({ lines: [{ review: 'adversarial-reviewer', verdict: 'PASS', from: 'abc1234', to: 'def5678', harm: 0 }], bad: [] });
     });
   });
 

@@ -711,11 +711,12 @@ fi
 # GATE_PATHS: the production gate (.claude/hooks/, .claude/settings*.json), the deploy
 # path (the workflow, the planner, the upload script; the manifest's holds are judged by
 # function below), the self merge deny list and the kept list it reads (CUL-2874), and
-# this check with its helpers (checks.ts says which CI checks hold a merge, CUL-3367) and
+# this check with every .ts beside it (by folder, not by name: a rollback skips the self
+# merge verdict, so a helper split into a new file would leave its only stop, CUL-3385) and
 # the three files that say who may merge (the steward skill, dispatch.md, wrap.md), so a
 # branch cannot quietly edit the rule it is judged by. A branch that edits this script still
 # runs its own copy; the line below is what an honest copy says about it.
-GATE_PATHS='^\.claude/hooks/|^\.claude/settings[^/]*\.json$|^\.github/workflows/edge-deploy\.yml$|^scripts/deploy-edge\.sh$|^scripts/edge-deploy/|^scripts/steward/(merge-check\.sh|deploys(-cli)?\.ts|rollback(-cli)?\.ts|selfMerge(-cli)?\.ts|checks(-cli)?\.ts|landing\.ts)$|^scripts/kept/kept\.ts$|^\.claude/skills/steward/SKILL\.md$|^\.claude/commands/(dispatch|wrap)\.md$'
+GATE_PATHS='^\.claude/hooks/|^\.claude/settings[^/]*\.json$|^\.github/workflows/edge-deploy\.yml$|^scripts/deploy-edge\.sh$|^scripts/edge-deploy/|^scripts/steward/(merge-check\.sh|[^/]+\.ts)$|^scripts/kept/kept\.ts$|^\.claude/skills/steward/SKILL\.md$|^\.claude/commands/(dispatch|wrap)\.md$'
 production=0
 production_next="next: a production line or a held self merge is never cleared in writing; only the PM's typed merge in the session that merges clears it, or for a migration PR alone the PM's \`apply <NNN>\` passed as --applied (the steward skill §7)"
 redo_next="next: do what that held line says, then run this again; it says then what is the PM's"
