@@ -179,8 +179,8 @@ describe('what main says now', () => {
   // One chat runs a project to its end, so a fix to dispatch that merged since would never reach it.
   describe('a newer dispatch than the one this checkout runs', () => {
     const newer = (changed: string | null) => factsOnMain({ fetch: true, run: git({}, true, {}, changed).run }).newer;
-    it('is each file main has changed since, but for what only proves it', () => {
-      const proofs = ['scripts/dispatch/plan.test.ts', 'scripts/dispatch/mutants.ts', 'scripts/dispatch/mutants/plan.ts', 'scripts/dispatch/fixtures/page.ts', 'scripts/steward/checks-mutants.ts'];
+    it('is each file main has changed since, but for what only proves it and what is read from main anyway', () => {
+      const proofs = ['scripts/dispatch/plan.test.ts', 'scripts/dispatch/mutants.ts', 'scripts/dispatch/mutants/plan.ts', 'scripts/dispatch/fixtures/page.ts', 'scripts/steward/checks-mutants.ts', LEDGER];
       const runs = ['.claude/commands/dispatch.md', 'scripts/dispatch/plan.ts', 'scripts/steward/merge-check.sh'];
       expect(newer([...runs, ...proofs, ''].join('\n'))).toEqual(runs);
       expect(newer(`${proofs.join('\n')}\n`)).toEqual([]);

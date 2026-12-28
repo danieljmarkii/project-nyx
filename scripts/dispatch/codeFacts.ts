@@ -67,9 +67,10 @@ export function productionLibFromCode(): string[] | undefined {
 const ROLLBACKS = 'scripts/steward/rollbacks.json';
 const GATE = 'scripts/steward/selfMerge.ts';
 const GO = 'scripts/dispatch/go.ts';
-// What a dispatcher runs and reads of its own, but for what only proves it.
+// What a dispatcher runs and reads of its own, but for what only proves it. The list of merges that
+// were undone is read from main above.
 const OWN = ['scripts/dispatch', 'scripts/steward', 'scripts/kept', 'scripts/linear', '.claude/commands/dispatch.md', '.claude/skills/steward'];
-const PROVES = /\.test\.ts$|mutants|\/fixtures\//;
+const APART = /\.test\.ts$|mutants|\/fixtures\/|rollbacks\.json$/;
 export type Git = (args: string[]) => string;
 export type OnMain = { rollbacks?: { pr: number; why?: string; at?: string }[]; publicBuild?: boolean; renewed?: { on: string; issue: string }; newer?: string[] };
 const git: Git = (args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 });
@@ -104,6 +105,6 @@ export function factsOnMain(o: { fetch: boolean; run?: Git }): OnMain {
       return on && issue ? { on, issue } : undefined;
     }),
     // One chat runs a project to its end (CUL-3367), so what merged since it began never reaches it.
-    newer: o.fetch ? tried(() => run(['diff', '--name-only', 'HEAD...origin/main', '--', ...OWN]).split('\n').filter((f) => f && !PROVES.test(f))) : undefined,
+    newer: o.fetch ? tried(() => run(['diff', '--name-only', 'HEAD...origin/main', '--', ...OWN]).split('\n').filter((f) => f && !APART.test(f))) : undefined,
   };
 }

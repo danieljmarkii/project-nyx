@@ -612,6 +612,8 @@ Tests and a replay had checked the last fixes to [#1852](https://github.com/dani
 - The three parts of Links PR-06b were all done on December 18. What is left of it is the PM's own step, sending the version to Apple. Holding PR-06c until then is still right.
 - Nothing told a session which part had merged. Now its prompt does.
 
+**What having no hand over had left open.** Every new chat used to start from a fresh copy of the repository, so a fix to dispatch reached a running project with the next hand over. One chat now runs a project to its end, on dispatch as it was when that chat began, and nothing said so. What a dispatch chat runs has changed on 15 days since November 21, and Workflow v3 is a project about dispatch itself. So the script now asks `main` for a newer dispatch too, and starts nothing until the chat has taken it in. A chat that began before this lands has no such check, and has to be told once.
+
 **Left as they are.** The first two happen without a word, and we have seen neither. The rest stop and say so, at the cost of a message or a day.
 
 - After a page is renumbered, `skip 08` stays on the number, so it holds the new PR-08. The row the PM took out asks for its own go under its new number, and that line now gives its title then and now.
