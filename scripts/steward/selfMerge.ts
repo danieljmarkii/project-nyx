@@ -50,13 +50,14 @@
 //       nothing but tests moved after <to>; and nothing on the harm list is left. It answers for one
 //       agent: a second failed review, or another agent's PASS the fix moved past, still
 //       holds, and that agent may read again. A look that FAILS, leaves harm, repeats or
-//       does not parse holds every landing, whatever the `Review:` lines say or the paths are. It opens nothing on the KEPT
-//       list. The 34 fixes it was ruled on: dispatch-retro-2026-12 § 11.3.
+//       does not parse holds every landing whose body was read, whatever the `Review:` lines
+//       say or the paths are, and so does one that passed and no longer answers its FAIL. It
+//       opens nothing on the KEPT list. The 34 fixes it was ruled on: dispatch-retro-2026-12 § 11.3.
 //   11. Held when the diff touches a product file, or any file a lifted rule placed, that
 //       the plan does not name. A file under the
 //       body's `## Along the way`, or a test beside a named file in its folder, counts as
 //       named only when rule 10 found nothing (every named review PASS at the head, or
-//       tests only after it).
+//       tests only after it, or its FAIL answered by a second look).
 
 // THE 1.2.0 CHECKPOINT (the amendment's fix 1). The check after a self merged deploy
 // (CUL-2885) catches a function that stops answering, not one that answers wrongly, and
@@ -80,7 +81,8 @@
 //     names; a plan naming the wrong reviewer passes (PR-38's fork question is the stop).
 //     A test changed after the review can loosen a pin; A20 counts it as reviewed.
 //   - A `Second look:` line is the session's text too: that a fresh reviewer wrote it, what
-//     it was handed, and that an earlier look was not deleted from the body are unread.
+//     it was handed, and that an earlier look was not deleted from the body are unread. On
+//     open paths a body GitHub would not give is not held (selfMerge-cli.ts), a look included.
 //   - The plan is the file the session passes (--plan), its copy of the plan comment on the
 //     issue; the check cannot read Linear. A bare file name in a plan names the one changed
 //     file carrying it, wherever it sits.
@@ -312,11 +314,12 @@ export type LookLine = { review: Review; verdict: 'PASS' | 'FAIL'; from: string;
 const LOOK_LINE = new RegExp(`^Second look: (${AGENTS}) · (PASS|FAIL) · fix ([0-9a-f]{7,40})\\.\\.([0-9a-f]{7,40}) · harm left: (none|[1-9]\\d*)$`);
 export const lookKey = (l: { from: string; to: string }) => `${l.from}..${l.to}`;
 
-// A look told in any other form (`Second look (code-reviewer): FAIL`, a table row, `2nd look`)
-// would hide a first look that failed beside a second that passed, so it is `bad` too. Plain
+// A look told in another form (`Second look (code-reviewer): FAIL`, `2nd look`, one word bold)
+// would hide a first look that failed beside a second that passed, so it is `bad` too. So is a
+// heading or a table row that holds the words, since its verdict sits on a line below. Plain
 // prose ("a second look at the fix found nothing") is neither.
-const LOOK_WORDS = /(?<![a-z])(?:second|2nd)[\s_-]+look(?![a-z])/i;
-const LOOK_TOLD = /look(?![a-z])[^.:]*:|\b(?:PASS|FAIL|BROKEN)(?:ED|S)?\b|harm left/i;
+const LOOK_WORDS = /(?<![a-z])(?:second|2nd)[\s*_`-]+look(?![a-z])/i;
+const LOOK_TOLD = /^\s*[#|]|look(?![a-z])[^.:]*:|\b(?:PASS|FAIL|BROKEN)(?:ED|S)?\b|harm left/i;
 
 /** Every `Second look:` line in a body: anywhere on the line, in any case, bold or not, and
  *  one that does not parse is `bad`. */
@@ -495,7 +498,18 @@ export function selfMerge(input: SelfMergeInput): SelfMerge {
   // A12: a lifted hit holds no longer by itself; it sends the landing to its reviews and plan.
   // First, since a long list is cut at its end.
   if (lifted.length) reasons.unshift(...reviewHolds(input, files));
-  else reasons.unshift(...lookHolds(input.body ?? ''));
+  else if (input.body) {
+    const wrong = lookHolds(input.body);
+    const [look] = lookLines(input.body).lines;
+    // A look that passed still has to answer its FAIL here: a push after it is unread (pass 2).
+    if (look && !wrong.length) {
+      const { lines } = reviewLines(input.body);
+      const last = decisive(lines).get(look.review);
+      const gap = !last ? `no \`Review:\` line of ${look.review} for it to answer` : last.verdict === 'PASS' ? null : lookGap(look, last, lines, input);
+      if (gap !== null) wrong.push(`rule 10: the second look at ${look.review}'s fix does not answer it: ${gap}`);
+    }
+    reasons.unshift(...wrong);
+  }
   const unique = [...new Set(reasons)];
   return { verdict: unique.length ? 'held' : 'open', reasons: unique, lifted: [...new Set(lifted)], deploys };
 }

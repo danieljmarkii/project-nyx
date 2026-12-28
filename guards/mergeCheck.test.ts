@@ -1027,6 +1027,9 @@ describe('scripts/steward/merge-check.sh', () => {
       ['scripts/steward/deploys.ts'],
       ['scripts/steward/rollback.ts'],
       ['scripts/steward/rollback-cli.ts'],
+      ['scripts/steward/reviewEvidence.ts'],
+      ['scripts/steward/planRead.ts'],
+      ['scripts/steward/a-new-helper.ts'],
       ['.claude/skills/steward/SKILL.md'],
       ['.claude/commands/dispatch.md'],
       ['.claude/commands/wrap.md'],
@@ -1364,6 +1367,12 @@ describe('scripts/steward/merge-check.sh', () => {
         const r = reviewed(s, [`Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`, `Second look: adversarial-reviewer · PASS · fix ${from}..${at(s)} · harm left: none`], '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.');
         return check(s, r.args, r.env).out;
       };
+      // A line moved, its words unchanged, is a fix: the order can be what was wrong.
+      git(s, ['checkout', '--quiet', '-b', 'moved']);
+      write(s, 'lib/signalCopy.ts', "export const b = 'b';\nexport const a = 'Worth a look';\nexport const c = 'c';\nexport const d = 'd';\nexport const e = 'e';\n");
+      commitAll(s, 'the order');
+      expect(run()).toContain('self-merge: open');
+      git(s, ['checkout', '--quiet', 'claude/look-main']);
       landOnMain(fx, { 'lib/signalCopy.ts': lines('a', 'from main') }, 'another PR');
       expect(mergeMain(s)).toBe(0);
       expect(git(s, ['diff', '--name-only', from, 'HEAD'])).toContain('lib/signalCopy.ts');

@@ -560,7 +560,13 @@ describe('A12: product paths open on their reviews and plan', () => {
     });
     it('a look that failed is the PM\'s on a landing no rule sends to its reviews too', () => {
       const open = (...lines: string[]) => selfMerge(input({ files: ['docs/git-first-aid.md', 'lib/fabFootprint.ts'], body: body(...lines) }));
-      expect(open(FAIL2, LOOK)).toEqual(expect.objectContaining({ verdict: 'open', lifted: [] }));
+      const placed = (after: string[], ...lines: string[]) => selfMerge(input({ files: ['docs/git-first-aid.md'], body: body(...lines), afterReview: { abc1234: ['docs/git-first-aid.md'], def5678: after }, fixes: { 'abc1234..def5678': ['docs/git-first-aid.md'] } }));
+      expect(placed([], FAIL2, LOOK)).toEqual(expect.objectContaining({ verdict: 'open', lifted: [] }));
+      // Pushed after the look, or a look with nothing to answer (adversarial pass 2).
+      expect(placed(['docs/git-first-aid.md'], FAIL2, LOOK).reasons).toEqual([expect.stringMatching(/docs\/git-first-aid\.md changed after it/)]);
+      expect(placed([], LOOK).reasons).toEqual([expect.stringMatching(/no `Review:` line of adversarial-reviewer/)]);
+      expect(placed([], FAIL2.replace('FAIL', 'PASS'), LOOK).verdict).toBe('open');
+      expect(open().verdict).toBe('open');
       for (const l of [LOOK.replace('PASS', 'FAIL'), LOOK.replace('none', '2'), 'Second look: PASS']) expect(open(l).verdict).toBe('held');
       expect(open(LOOK, LOOK).reasons).toEqual([expect.stringMatching(/2 second looks/)]);
     });
@@ -589,11 +595,11 @@ describe('A12: product paths open on their reviews and plan', () => {
     });
     it.each([
       `- ${LOOK}`, `**Second look:** adversarial-reviewer · PASS`, `**Second look**: FAIL`, '_Second look_ : FAIL', 'second-look: FAIL', `Third pass. ${LOOK}`, `${LOOK} (bar one)`,
-      'Second look (adversarial-reviewer): FAIL', 'Second look at the fix: FAIL · harm left: 1', 'Second look 1: fail', 'Second look by adversarial-reviewer: FAIL', 'Second look — FAIL · harm left: 2', '2nd look: FAIL', '| Second look | FAIL |', 'The second look FAILED', 'second look, harm left 2',
+      'Second look (adversarial-reviewer): FAIL', 'Second look at the fix: FAIL · harm left: 1', 'Second look 1: fail', 'Second look by adversarial-reviewer: FAIL', 'Second look — FAIL · harm left: 2', '2nd look: FAIL', '| Second look | FAIL |', '## Second look\nFAIL', '| Review | Second look |\n| x | FAIL |', '**Second** look: FAIL', '`2nd` `look` FAIL', 'The second look FAILED', 'second look, harm left 2',
       LOOK.replace(' · harm left: none', ''), LOOK.replace('none', '0'), LOOK.replace('PASS', 'BROKEN'), LOOK.replace('..', '...'), LOOK.replace('fix abc1234..', 'at '), LOOK.replace('adversarial-reviewer', 'the vet'), LOOK.replace('Second look', 'SECOND LOOK'),
     ])('%s does not parse, so it holds', (l) => holds([FAIL2, l], /a `Second look:` line the gate cannot read/));
     it('prose about a look is no line, and trailing space or a CR is none of its business', () => {
-      expect(lookLines('## Second look\nA second look at the fix found nothing.')).toEqual({ lines: [], bad: [] });
+      expect(lookLines('A second look at the fix found nothing.')).toEqual({ lines: [], bad: [] });
       expect(lookLines(`${LOOK} \r\n`)).toEqual({ lines: [{ review: 'adversarial-reviewer', verdict: 'PASS', from: 'abc1234', to: 'def5678', harm: 0 }], bad: [] });
     });
   });

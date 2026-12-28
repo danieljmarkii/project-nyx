@@ -49,7 +49,11 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
     if (typeof from === 'string') fixes[lookKey(l)] = `starts at ${l.from}, which ${from}`;
     else if (typeof to === 'string') fixes[lookKey(l)] = `ends at ${l.to}, which ${to}`;
     else if (!ok(['merge-base', '--is-ancestor', from.c, to.c])) fixes[lookKey(l)] = 'runs backwards: its end does not come after its start';
-    else fixes[lookKey(l)] = moved(from.c, to.c).filter((f) => own(from.c, f) !== own(to.c, f));
+    else {
+      // With no merge between the two, every change is the branch's own, a moved line included.
+      const merged = git(['rev-list', '--merges', '--first-parent', `${from.c}..${to.c}`]) !== '';
+      fixes[lookKey(l)] = moved(from.c, to.c).filter((f) => !merged || own(from.c, f) !== own(to.c, f));
+    }
   }
   return { afterReview, fixes };
 }
