@@ -396,6 +396,19 @@ describe('what holds a start, with a go or with none', () => {
     expect(p.lines.at(-1)).toBe(NOT_YET);
   });
 
+  // CUL-3228: no row holds it any more, so the Board said "Needs you: nothing".
+  it('a session that asks after its row merged is on the Board, and holds nothing', () => {
+    const f = { prs: [merged('01')], launches: [started('01', 's1')], sessions: { s1: 'review_ready' }, titles: { s1: 'The first printer' } };
+    const p = plan(facts({ ...f, needsAction: { s1: 'Needs your ruling: A or B?' } }), WITH_GO);
+    expect(p.text).toContain('\nAsked after its row merged (Needs you):\n PR-01 — "Needs your ruling: A or B?" in "The first printer" (s1)\n');
+    expect(board(p.text, 'Needs you')).toMatch(/^PR-01 merged, and its session asks: "Needs your ruling: A or B\?" \("The first printer"\)/);
+    const quiet = plan(facts({ ...f, needsAction: { s1: null } }), WITH_GO);
+    expect(quiet.text).not.toContain('Asked after its row merged');
+    const starts = (t: string) => t.split('\n').filter((l) => l.startsWith('Start now'));
+    expect(starts(p.text)).toEqual(starts(quiet.text));
+    expect(progress(facts({ ...f, needsAction: { s1: 'Needs your ruling: A or B?' } }), WITH_GO)).toContain('PR-01 merged, and its session asks');
+  });
+
   it('every stop is printed, a frozen session by the name of its chat, beside words nobody can place', () => {
     const p = plan(facts({
       mainRuns: { workflow_runs: [mainRun('failure', LATER, 'abcdef1234')] }, // as GitHub gives them

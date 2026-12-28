@@ -21,6 +21,8 @@
 //   turns    what looks typed and what this session said, in order. They FIND the go and
 //            the offer it answers. They never prove either.
 //   created  the sessions this one started, which no update may carry yet.
+//   sent     what it sent other sessions, less what was refused: a pointer to an answer goes once
+//            (answer.ts).
 //   meters   the newest weekly usage reading `list_events` returned.
 //
 // STATED BLIND SPOTS (C-38):
@@ -81,6 +83,7 @@ export type SessionRecord = {
   listed: Map<string, Listing>;
   turns: Turn[]; // in order, each later than the one before it
   created: Created[];
+  sent: { session: string; message: string }[];
   meters: Meter[];
   metersAt?: string;
 };
@@ -106,9 +109,10 @@ type Line = {
   message?: { content?: unknown };
   attachment?: { type?: string; prompt?: unknown; source_uuid?: string; commandMode?: string; origin?: { kind?: string }; skills?: { content?: string }[] };
 };
-type Block = { type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; content?: unknown };
+type Block = { type?: string; id?: string; name?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean; content?: unknown };
 
 const READS = /^mcp__claude-code-remote__(get_event|list_events|create_session)$/;
+const SENDS = 'mcp__claude-code-remote__send_message';
 const typed = (o?: { kind?: string }) => !o || o.kind === undefined || o.kind === 'human';
 
 // The JSON inside a read's answer. Another session's events come wrapped in a tag that says
@@ -176,8 +180,9 @@ export function unreadFrom(shown: string, file: string): number | undefined {
 }
 
 export function parseRecord(lines: Iterable<string>): SessionRecord {
-  const rec: SessionRecord = { whole: false, events: new Map(), missing: new Set(), listed: new Map(), turns: [], created: [], meters: [] };
+  const rec: SessionRecord = { whole: false, events: new Map(), missing: new Set(), listed: new Map(), turns: [], created: [], sent: [], meters: [] };
   const calls = new Map<string, { session?: string; event?: string; before?: string; limit?: number; users: boolean; create?: Record<string, unknown> }>();
+  const sends = new Map<string, { session: string; message: string }>();
   let begun = false;
   let last = -1;
   let since: string[] | undefined; // the lines after the last shortening that may hold what it was shown
@@ -196,7 +201,7 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
     // Most of a record is tool output. Only the lines this module reads are parsed.
     const reply = raw.includes('"tool_result"');
     if (reply || raw.includes('"invoked_skills"') || raw.includes('"isMeta":true')) since?.push(raw);
-    if (reply ? !raw.includes('ccr') && !raw.includes(' not found') && !raw.includes('exceeds maximum allowed') : !/"type":"(assistant|user|attachment|system)"/.test(raw)) continue;
+    if (reply ? !raw.includes('ccr') && !raw.includes(' not found') && !raw.includes('exceeds maximum allowed') && !raw.includes('"is_error":true') : !/"type":"(assistant|user|attachment|system)"/.test(raw)) continue;
     let l: Line;
     try {
       l = JSON.parse(raw) as Line;
@@ -219,6 +224,7 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
     }
     if (l.type === 'assistant') {
       for (const b of (Array.isArray(l.message?.content) ? l.message!.content : []) as Block[]) {
+        if (b.type === 'tool_use' && b.id && b.name === SENDS) sends.set(b.id, { session: String(b.input?.session_id ?? ''), message: String(b.input?.message ?? '') });
         if (b.type !== 'tool_use' || !b.id || !READS.test(b.name ?? '')) continue;
         const kinds = b.input?.kinds;
         calls.set(b.id, { ...(b.name!.endsWith('create_session') ? { create: b.input ?? {} } : {}), session: b.input?.session_id as string | undefined, event: b.input?.event_uuid as string | undefined, before: b.input?.before_id as string | undefined, limit: b.input?.limit as number | undefined, users: !Array.isArray(kinds) || kinds.includes('user') });
@@ -246,6 +252,7 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
       continue;
     }
     for (const r of results) {
+      if (r.is_error) sends.delete(r.tool_use_id ?? '');
       const call = calls.get(r.tool_use_id ?? '');
       const page = answer(r.content);
       if (call?.create && page?.id) rec.created.push({ session: page.id, at: utc(page.created_at) ?? at, ...createdFrom(call.create) });
@@ -272,6 +279,7 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
       }
     }
   }
+  rec.sent = [...sends.values()];
   if (since) rec.shown = since.flatMap(shownIn).join('\n');
   return rec;
 }

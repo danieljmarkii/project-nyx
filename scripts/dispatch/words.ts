@@ -19,6 +19,7 @@
 //   merge 1819 [when green], apply 150, fix U1, add CUL-NNN and the brief's other orders, and
 //   `Q-3 a` for a question the list printed: known, and nothing to do with what starts
 //   wake                        look again, which changes nothing
+//   answer 4812 go              an ask's answer, alone on its line: the asking session's (answer.ts)
 //   nothing                     `heard` only: it says nothing about what starts
 //
 // A question mark, a quoted line, a link, a bracket, a condition, a word outside the forms, or
@@ -275,4 +276,32 @@ export function inWords(s: Said): string {
     ...(s.takeOver ? ['take over'] : []),
   ];
   return parts.join(' · ') || 'nothing';
+}
+
+// ---- an answer to an ask (answer.ts) -----------------------------------------------------------
+
+// `answer 4812 go`, one a line and nothing else in the message. Undefined when it opens no such line:
+// it is about something else. A line that is not one makes the whole message not read, as a form above
+// does, and so does what somebody else would have to act on: a question, a merge, a database change, or
+// a word about what starts, which would be lost in the words of an answer.
+export type Answers = { answers: { code: string; words: string }[] } | { why: string };
+const ANSWER = /^\s*answer\s+#?(\d{4})\b[\s:,.·–—-]*(.*?)\s*$/i;
+const ABOUT_STARTS = /\b(?:pause|take over|go project|(?:go|start|launch|skip|hold|park)\s+(?:(?:pr|cul|row)s?[-\s]?)?\d)/i;
+export function answersIn(text: string): Answers | undefined {
+  const lines = flat(text).split(/\r\n?|\n/).filter((l) => l.trim());
+  if (!lines.some((l) => /^\s*answer\s+#?\d/i.test(l))) return undefined;
+  const answers: { code: string; words: string }[] = [];
+  for (const l of lines) {
+    const [, code, words] = ANSWER.exec(l) ?? [];
+    const line = l.trim().slice(0, 80);
+    if (!code) return { why: `"${line}" is no answer to a number. Each goes on a line of its own, with nothing else in the message` };
+    if (!/[\p{L}\p{N}]/u.test(words)) return { why: `"${line}" says no answer` };
+    if (words.includes('?')) return { why: `"${line}" asks something` };
+    const where = /\b(?:merge|apply)\b/i.exec(words)?.[0];
+    if (where) return { why: `it says "${where}", and a merge or a database change is typed where it runs` };
+    if (ABOUT_STARTS.test(words)) return { why: `"${line}" also says something about what starts. That goes in a message of its own` };
+    if (answers.some((a) => a.code === code)) return { why: `it answers ${code} twice` };
+    answers.push({ code, words });
+  }
+  return { answers };
 }

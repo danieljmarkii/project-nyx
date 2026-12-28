@@ -20,6 +20,7 @@ import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { ANSWER } from './mutants/answer.ts';
 import { BOARD } from './mutants/board.ts';
 import { CLI } from './mutants/cli.ts';
 import { CODE_FACTS } from './mutants/codeFacts.ts';
@@ -297,6 +298,7 @@ export const MUTANTS: Mutant[] = [
   { check: "only the script's Start now rows launch", file: '../../.claude/commands/dispatch.md', from: "7. **Launch the script's `Start now` rows, and nothing else.**", to: '7. **Launch what was picked.**' },
   { check: 'a message nobody can place is a pause', file: '../../.claude/commands/dispatch.md', from: 'in doubt, it is a pause', to: 'in doubt, it is nothing' },
   ...WAVE,
+  ...ANSWER,
   ...WORDS,
   ...TYPED,
   ...OFFER,

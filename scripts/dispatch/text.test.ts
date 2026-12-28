@@ -8,9 +8,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { makeAsk } from './answer.ts';
 import { parsePage } from './page.ts';
 import { closingLines } from './status.ts';
-import { readHeard } from './words.ts';
+import { answersIn, readHeard } from './words.ts';
 
 const read = (p: string) => fs.readFileSync(path.resolve(__dirname, '../..', p), 'utf8');
 const MD = read('.claude/commands/dispatch.md');
@@ -30,7 +31,7 @@ describe('the lines dispatch.md sends the dispatcher to are lines the script pri
   const CLI = read('scripts/dispatch/cli.ts');
   const code = CLI.slice(CLI.indexOf("import * as fs"));
 
-  it.each(['Read again:', 'Start now', 'Not settled', 'Moved:', 'Paused:', 'Yours to put right', 'Slots:', 'Holding rows on you', 'Idle children', 'Permission prompts', 'Memory against GitHub'])('%s', (label) => {
+  it.each(['Read again:', 'Start now', 'Not settled', 'Moved:', 'Paused:', 'Yours to put right', 'Slots:', 'Holding rows on you', 'Idle children', 'Permission prompts', 'Asked after its row merged', 'Memory against GitHub'])('%s', (label) => {
     expect(MD).toContain(label);
     expect(code).toContain(label);
   });
@@ -138,5 +139,37 @@ describe('the sentences a run rests on', () => {
     const bullet = part("- **The page's meaning is the PM's; its wording is dispatch's.**", '\n');
     expect(bullet).toContain('meaning the same');
     expect(bullet).toContain("A line that could mean two things, and a scope question the issue leaves open, is the PM's.");
+  });
+});
+
+// CUL-3228. A child's prompt and the dispatcher's rule are the two halves of one exchange.
+describe('an answer typed in dispatch', () => {
+  const child = flat(part('A plan go or a ruling can also be typed in dispatch', 'Report to the dispatcher with send_message'));
+  const here = part('- **An answer typed here counts', '\n- **');
+
+  it('each command the text gives is one the script takes, and it can be run as written', () => {
+    const cli = read('scripts/dispatch/answerCli.ts');
+    for (const [said, command] of [[child, 'ask'], [child, 'check'], [here, 'show']]) {
+      expect(said).toMatch(new RegExp(`(?:answerCli\\.ts |\`)${command}\\b`));
+      expect(cli).toContain(`command === '${command}'`);
+    }
+    expect(child).toContain('`COUNTS`');
+    expect(cli).toContain('`COUNTS: ');
+    expect(cli).toMatch(/^#!\/usr\/bin\/env -S node --experimental-strip-types --no-warnings\n/);
+    expect(fs.statSync(path.resolve(__dirname, 'answerCli.ts')).mode & 0o100).toBeTruthy();
+  });
+
+  it('the form it gives the PM is the form the reader takes, and the block says', () => {
+    expect(here).toContain('`answer <number> <words>`');
+    expect(answersIn('answer 4812 b, but keep it')).toEqual({ answers: [{ code: '4812', words: 'b, but keep it' }] });
+    const made = makeAsk({ kind: 'plan', alias: 'Fixture go', row: 'PR-07', body: 'x' });
+    const typed = /"(answer \d{4} go)"/.exec('block' in made ? made.block : '')![1];
+    expect(answersIn(typed)).toHaveProperty('answers');
+  });
+
+  it('a merge and a database change stay typed where they run, in both halves', () => {
+    expect(child).toContain('Never ask for a merge or an `apply` this way.');
+    expect(here).toContain('a plan or a ruling, never a merge or an `apply`');
+    expect(here).toContain('never write it for them');
   });
 });

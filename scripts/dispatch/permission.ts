@@ -84,3 +84,22 @@ export function promptLine(p: Prompt): string {
   const what = p.kind === 'permission' ? 'a permission prompt' : 'blocked';
   return `${p.row} — ${what}: "${p.needsAction}" in "${p.title}" (${p.session}); open that session and answer it${words ? `. ${words} itself is typed here, never there` : ''}`;
 }
+
+// A session that asks something after its row has merged (CUL-3228). Its row is done, so no other line
+// holds it, and the Board said "Needs you: nothing" over it. `launches`: the ones that landed. Its own
+// words say it, or the title it gives itself while it waits; one that only says its merge or its
+// migration is ready speaks of what is done.
+export const WAITS_TITLE = /^\s*Needs you\b/;
+export type Later = { row: string; session: string; title: string; asks: string };
+export function askedAfter(input: Pick<PromptInput, 'launches' | 'sessions' | 'needsAction' | 'titles'>): Later[] {
+  const seen = new Set<string>();
+  return input.launches.flatMap((l) => {
+    const session = l.session;
+    if (!session || seen.has(session) || !input.sessions[session] || !mayWait(input.sessions[session])) return [];
+    seen.add(session);
+    const asks = (input.needsAction[session] ?? '').trim();
+    const title = input.titles?.[session] ?? '';
+    if (asks ? isReady(asks) && !WAITS_TITLE.test(title) : !WAITS_TITLE.test(title)) return [];
+    return [{ row: rowLabel(l), session, title: title || session, asks: asks || 'it does not say what' }];
+  });
+}

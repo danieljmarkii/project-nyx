@@ -1,0 +1,47 @@
+// An answer typed in dispatch (CUL-3228): what it takes to count, and what is passed on (answer.test.ts).
+import type { Mutant } from '../mutants.ts';
+
+const F = 'answer.ts';
+const W = 'words.ts';
+export const ANSWER: Mutant[] = [
+  { check: 'an answer nobody typed does not count', file: F, from: '  if (untyped) return { why: `the answer ${untyped}` };\n', to: '' },
+  { check: 'nor one under an ask no session said', file: F, from: "said.message?.role !== 'assistant' || said.parent_tool_use_id) return { why: 'what it points at", to: "said.message?.role !== 'assistant') return { why: 'what it points at" },
+  { check: 'the ask shown is this session\'s, whole', file: F, from: '.some((x) => same(x, ask))) return', to: '.length) return' },
+  { check: 'letter for letter', file: F, from: ' && a.body === b.body;', to: ';' },
+  { check: 'an ask whose number does not fit its text is none', file: F, from: 'codeOf(a) === code && ', to: '' },
+  { check: 'nor is one closed with other words', file: F, from: ' && l === closeOf(code, a.kind)) out', to: ') out' },
+  { check: 'the number is made from the text', file: F, from: '[a.alias, a.row, a.kind, a.body]', to: '[a.alias, a.row, a.kind]' },
+  { check: 'and from the project', file: F, from: '[a.alias, a.row, a.kind, a.body]', to: '[a.row, a.kind, a.body]' },
+  { check: 'and from the row', file: F, from: '[a.alias, a.row, a.kind, a.body]', to: '[a.alias, a.kind, a.body]' },
+  { check: 'an answer to another number is not one', file: F, from: 'got.answers.find((a) => a.code === ask.code)?.words;', to: 'got.answers[0].words;' },
+  { check: 'only the last ask is open', file: F, from: 'for (const t of [...turns].reverse()) {', to: 'for (const t of turns) {' },
+  { check: 'one the PM pasted is not this session\'s', file: F, from: "const ask = t.who === 'session' ? readAsks", to: 'const ask = true ? readAsks' },
+  { check: 'shown before it was asked is another ask\'s', file: F, from: 'if (!(asked <= showed))', to: 'if (false)' },
+  { check: 'typed before it was shown is no answer', file: F, from: 'if (!(showed <= at))', to: 'if (false)' },
+  { check: 'nor one from the future', file: F, from: 'if (!(at <= ms(now)))', to: 'if (false)' },
+  { check: 'a word typed in the session since wins', file: F, from: '  if (since) return { why:', to: '  if (false) return { why:' },
+  { check: 'no ask for a merge or a database change', file: F, from: '  if (no) return { why:', to: '  if (false) return { why:' },
+  { check: 'no ask inside an ask', file: F, from: '  if (lines.some((l) => HEAD.test(l) || CLOSE.test(l)))', to: '  if (false)' },
+  { check: 'dispatch never shows its own', file: F, from: 'if (session === self || !said', to: 'if (!said' },
+  { check: 'the newest ask of a session is shown', file: F, from: '!(ms(newest.get(session)?.at) > ms(ev.created_at))', to: '!newest.has(session)' },
+  { check: 'two that share a number are both left', file: F, from: "if (asked.some((y) => y !== x && y.ask.code === x.ask.code))", to: 'if (false)' },
+  { check: 'an answer is one typed after it was shown', file: F, from: "t.who === 'person' && time(t) >= time(shows[0]) && wordsFor", to: "t.who === 'person' && wordsFor" },
+  { check: 'the newest answer goes out', file: F, from: 'rec.turns.findLast((t) => t.who', to: 'rec.turns.find((t) => t.who' },
+  { check: 'pointing at the block it stands under', file: F, from: 'shows.findLast((t) => time(t) <= time(answer))!', to: 'shows[0]' },
+  { check: 'dispatch reads the platform\'s copy first', file: F, from: '    if (!copy) return', to: '    if (false) return' },
+  { check: 'and passes on none nobody typed', file: F, from: "    if (untyped) return { ...x, state: 'lost'", to: "    if (false) return { ...x, state: 'lost'" },
+  { check: 'a note goes out once', file: F, from: "s.message.trim() === note) ? 'sent'", to: "false) ? 'sent'" },
+  { check: 'what was typed after it is said', file: F, from: "t.who === 'person' && time(t) > time(answer))", to: 'false)' },
+  // The form the PM types (words.test.ts, typed.test.ts).
+  { check: 'every line is an answer', file: W, from: "    if (!code) return { why: `\"${line}\" is no answer", to: "    if (!code) continue;\n    if (false) return { why: `\"${line}\" is no answer" },
+  { check: 'a question is no answer', file: W, from: "    if (words.includes('?'))", to: '    if (false)' },
+  { check: 'nor is a merge or an apply', file: W, from: '    if (where) return', to: '    if (false) return' },
+  { check: 'a word about what starts is not lost in one', file: W, from: '    if (ABOUT_STARTS.test(words))', to: '    if (false)' },
+  { check: 'nor two to one number', file: W, from: '    if (answers.some((a) => a.code === code))', to: '    if (false)' },
+  { check: 'an answer starts nothing here', file: 'typed.ts', from: "  if (answer && 'answers' in answer) return NOTHING;\n", to: '' },
+  { check: 'whatever `heard` makes of one that does not read', file: 'typed.ts', from: '  if (answer && (r.said.go ||', to: '  if (false && (r.said.go ||' },
+  { check: 'a send that was refused did not go', file: 'record.ts', from: "      if (r.is_error) sends.delete(r.tool_use_id ?? '');\n", to: '' },
+  { check: 'a merged row\'s question is named', file: 'cli.ts', from: ', later: laterOf(f, p) } };', to: ' } };' },
+  { check: 'not one of a session at work', file: 'permission.ts', from: '|| !mayWait(input.sessions[session])) return [];\n    seen', to: ') return [];\n    seen' },
+  { check: 'nor what its merge already answered', file: 'permission.ts', from: 'asks ? isReady(asks) && !WAITS_TITLE.test(title)', to: 'asks ? false' },
+];

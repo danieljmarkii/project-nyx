@@ -538,3 +538,19 @@ describe('when a message was typed', () => {
     expect(heard([cc(LIST)]).newest).toBeUndefined();
   });
 });
+
+// CUL-3228. The "go" in it is the asking session's, and starts nothing here.
+describe('an answer to an ask', () => {
+  it.each(['answer 4812 go', 'answer 4812 b, and keep it\nanswer 1000 go'])('%j moves nothing, right under the list', (text) => {
+    expect(told(heard([cc(LIST), pm(text)]))).toEqual([]);
+    for (const means of ['go 07', 'go project', 'take over', 'nothing']) expect(told(heard([cc(LIST), pm(text)], { heard: { m2: means } }))).toEqual([]);
+  });
+
+  it('one that does not read is asked about, can be a stop, and is never a start', () => {
+    const text = 'answer 4812 go, and pause the rest';
+    const why = '"answer 4812 go, and pause the rest" also says something about what starts. That goes in a message of its own';
+    expect(told(heard([cc(LIST), pm(text)]))).toEqual([notRead(text, 1, why)]);
+    expect(told(heard([cc(LIST), pm(text)], { heard: { m2: 'pause' } }))).toEqual(['paused 15:01']);
+    for (const means of ['go 07', 'take over']) expect(told(heard([cc(LIST), pm(text)], { heard: { m2: means } }))).toEqual([notRead(text, 1, '`heard` starts something from an answer to an ask, which starts nothing here')]);
+  });
+});

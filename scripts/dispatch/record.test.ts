@@ -308,3 +308,9 @@ it('reads text from a string or from blocks, and from nothing else', () => {
   expect(textOf({ text: 'a' })).toBe('');
   expect(textOf(undefined)).toBe('');
 });
+
+it('keeps what was sent to another session, less what was refused (CUL-3228)', () => {
+  const send = (n: number, message: string) => JSON.stringify({ type: 'assistant', uuid: id(n), timestamp: AT, message: { role: 'assistant', content: [{ type: 'tool_use', id: `t${n}`, name: 'mcp__claude-code-remote__send_message', input: { session_id: OLD, message } }] } });
+  const back = (n: number, over: object) => JSON.stringify({ type: 'user', uuid: id(n + 50), timestamp: AT, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${n}`, content: 'x', ...over }] } });
+  expect(parseRecord([send(1, 'one'), back(1, {}), send(2, 'two'), back(2, { is_error: true }), send(3, 'three')]).sent).toEqual([{ session: OLD, message: 'one' }, { session: OLD, message: 'three' }]);
+});

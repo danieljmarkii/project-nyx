@@ -26,7 +26,7 @@
 import { normRow, type RowId } from './page.ts';
 import { projectKey, readOffer, type Offer, type ProjectRef } from './offer.ts';
 import type { Turn } from './record.ts';
-import { inWords, read, readHeard, saysGoProject, type Context, type Read, type Said } from './words.ts';
+import { answersIn, inWords, read, readHeard, saysGoProject, type Context, type Read, type Said } from './words.ts';
 
 const ms = (iso?: string) => new Date(iso ?? NaN).getTime();
 
@@ -146,10 +146,15 @@ function whyNotStarted(text: string, starts: RowId[], rows: PageRows, inReply: b
 // The one reader, for a message in this record and for the platform's copy of a go. `sure`: what
 // the script reads in it is this project's, so `heard` cannot undo it.
 export function readTyped(text: string, means: string | undefined, ctx: Context, known: Known, sure = true): Read {
-  const own = command(text, known.here ?? ctx, known) ?? read(text, ctx);
+  // An answer to an ask is for the session that asked, and moves nothing here, whatever `heard` says:
+  // the "go" in "answer 4812 go" is that session's. One that does not read can still be a stop.
+  const answer = answersIn(text);
+  if (answer && 'answers' in answer) return NOTHING;
+  const own = answer ?? command(text, known.here ?? ctx, known) ?? read(text, ctx);
   if (means === undefined) return own;
   const r = readHeard(means, ctx);
   if ('why' in r) return { why: `\`heard\` says "${means}" for it: ${r.why}` };
+  if (answer && (r.said.go || r.said.start.length || r.said.takeOver)) return { why: '`heard` starts something from an answer to an ask, which starts nothing here' };
   if (r.said.go === 'plain') return { why: '`heard` says a plain "go" for it. Write the rows it starts' };
   if (r.said.go && !saysGoProject(text) && !('said' in own && own.said.go === 'project')) return { why: '`heard` calls it the go, and the PM never typed "go project" in it. Print the offer and ask for those words' };
   // Read by itself, a message keeps all it says, and `heard` can only take more out of it.
