@@ -233,12 +233,12 @@ describe('the platform reads', () => {
       ['a list of other kinds is not one', list({ kinds: ['rate_limit_event'] }, page([10])), undefined],
       ['nor is one event', notFoundLines(SELF, 3), undefined],
       ['a page with more behind it', list(users, page([12], true)), { at: at(30), from: at(12), next: id(9) }],
-      ['then the page before it, which carries the list on', [...list(users, page([12], true)), ...list(before, page([7], true, 5), at(31))], { at: at(30), from: at(7), next: id(5) }],
-      ['then the last one, with nothing new in it', [...list(users, page([12], true)), ...list(before, page([]), at(31))], { at: at(30), from: at(12) }],
+      ['then the page before it, which carries the list on', [...list(users, page([12], true)), ...list(before, page([7], true, 5), at(31))], { at: at(30), pages: 2, from: at(7), next: id(5) }],
+      ['then the last one, with nothing new in it', [...list(users, page([12], true)), ...list(before, page([]), at(31))], { at: at(30), pages: 2, from: at(12) }],
       ['asked for again, it starts over', [...list(users, page([12], true)), ...list(users, page([20], true, 15), at(31))], { at: at(31), from: at(20), next: id(15) }],
       ['a page too large to keep', list({ ...users, limit: 40 }, TOO_LARGE), { at: at(30), unread: 40 }],
       ['one asked for with no limit, which is the tool\'s twenty', list(users, TOO_LARGE), { at: at(30), unread: 20 }],
-      ['one too large behind a page that was read', [...list(users, page([12], true)), ...list({ ...before, limit: 40 }, TOO_LARGE, at(31))], { at: at(30), from: at(12), unread: 40, next: id(9) }],
+      ['one too large behind a page that was read', [...list(users, page([12], true)), ...list({ ...before, limit: 40 }, TOO_LARGE, at(31))], { at: at(30), pages: 2, from: at(12), unread: 40, next: id(9) }],
       ['then a smaller one, which was read', [...list({ ...users, limit: 40 }, TOO_LARGE), ...list({ ...users, limit: 10 }, page([12]), at(31))], { at: at(31), from: at(12) }],
     ])('%s', (_k, lines, want) => {
       expect(parseRecord(lines).listed.get(SELF)).toEqual(want);

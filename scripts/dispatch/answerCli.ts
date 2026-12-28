@@ -22,9 +22,11 @@ import { eventKey, ownSession, readOwnRecord, type Listing, type SessionRecord }
 
 // The page of a session's own words to read before its ask is known, or nothing. What it asks now,
 // never what it asked when somebody last looked: the list is made for this run, and it goes back to the
-// ask known here, so none printed since is passed over. With none known, a day back is far enough.
+// ask known here, so none printed since is passed over. With none known, a day back is far enough, and
+// so are eight pages: more would outlive the list's own two minutes, and start over for ever.
 const FRESH_MS = 2 * 60_000;
 const DAY_MS = 24 * 3600_000;
+const PAGES = 8;
 function nextPage(l: Listing | undefined, known?: string): { limit: number; before?: string } | 'too large' | undefined {
   const ago = (iso?: string) => Date.parse(now) - Date.parse(iso ?? '');
   if (!l || !(ago(l.at) < FRESH_MS)) return { limit: 10 };
@@ -32,6 +34,7 @@ function nextPage(l: Listing | undefined, known?: string): { limit: number; befo
   if (l.unread === 1) return 'too large';
   if (l.unread !== undefined) return { limit: Math.max(1, Math.floor(l.unread / 3)), before: l.next };
   if (known ? ago(l.from) >= ago(known) : ago(l.from) > DAY_MS) return undefined;
+  if (l.next && (l.pages ?? 1) >= PAGES) return 'too large';
   return l.next ? { limit: 10, before: l.next } : undefined;
 }
 
@@ -70,11 +73,11 @@ if (command === 'show' && args.length) {
       lines.push(`${session}: list_events · session_id ${session} · kinds ["assistant"] · limit ${page.limit}${page.before ? ` · before_id ${page.before}` : ''}, then run this again at once`);
     } else if (!x) lines.push(`${session}: it prints no ask, so what it asks is answered in that session`);
     else if (x.state === 'shared') lines.push(`${session}: its ask shares the number ${x.ask.code} with another session's, so neither is answered here. Tell the PM to answer both in their own sessions`);
-    else if (x.state === 'unclear') lines.push(`${session}: the PM's last word on ask ${x.ask.code} does not read as an answer ("${x.why}"), so nothing goes out. Give them the form again`);
+    else if (x.state === 'unclear') lines.push(`${session}: the PM's last word on ask ${x.ask.code} does not read as an answer to it ("${x.why}"), ${x.out ? 'and an earlier answer went out already. Tell the PM at once to say this one in that session' : 'so nothing goes out. Give them the form and the number again'}`);
     else if (x.state === 'show') lines.push(...(x.again ? [`${session}: it asks again. Tell the PM that an answer to the one shown before does not count`] : []), `${session}: show the PM this, whole and unchanged:`, '', blockOf(x.ask), '');
     else if (x.state === 'waits') lines.push(`${session}: ask ${x.ask.code} is shown and waits for the PM`);
     else if (x.state === 'read') (reads++, lines.push(`${session}: ask ${x.ask.code} is answered. get_event · session_id ${self} · event_uuid ${x.answer}, then run this again`));
-    else if (x.state === 'lost') lines.push(`${session}: the answer to ${x.ask.code} cannot be passed on (${x.why}). Tell the PM to answer it in that session`);
+    else if (x.state === 'lost') lines.push(`${session}: the answer to ${x.ask.code} cannot be passed on (${x.why})${rec.missing.has(eventKey(self, x.answer!)) && !rec.listed.has(self) ? `. list_events · session_id ${self} · kinds ["user"] · limit 40, then run this again; if it says so still, tell` : '. Tell'} the PM to answer it in that session`);
     else if (x.state === 'sent') lines.push(`${session}: ask ${x.ask.code} was answered, and the note went out${x.since?.length ? `. Typed since: ${x.since.map((s) => `"${s}"`).join(', ')}. If any of it changes that answer, tell the PM to say so in that session` : ''}`);
     else {
       if (x.since?.length) lines.push(`${session}: typed after the answer to ${x.ask.code}: ${x.since.map((s) => `"${s}"`).join(', ')}. If any of it could change that answer, send nothing and ask the PM`);

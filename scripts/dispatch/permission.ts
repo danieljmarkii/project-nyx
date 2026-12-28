@@ -100,7 +100,7 @@ export function askedAfter(input: Pick<PromptInput, 'launches' | 'sessions' | 'n
     const asks = (input.needsAction[session] ?? '').trim();
     const title = input.titles?.[session] ?? '';
     if (asks || WAITS_TITLE.test(title)) asked.push({ row: rowLabel(input.launches.find((l) => l.session === session)!), session, title: title || session, asks: asks || 'it does not say what' });
-    else if (!bucket || !(session in input.needsAction)) unread.push(session);
+    else if (!bucket || !(session in input.needsAction) || !title) unread.push(session);
   }
   return { asked, unread };
 }

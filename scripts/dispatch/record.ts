@@ -68,8 +68,8 @@ export type Meter = { name: string; used: number; resetsAt: number; status?: str
 
 // How far back one session's messages were listed here: `from` is the oldest one returned,
 // `next` the cursor of the page before it (none when that was the last), `unread` the limit of
-// a page whose answer never reached the record (it was too large to keep).
-export type Listing = { at: string; from?: string; next?: string; unread?: number };
+// a page whose answer never reached the record (it was too large to keep), `pages` how many it took.
+export type Listing = { at: string; from?: string; next?: string; unread?: number; pages?: number };
 
 // A session this one started: the row or issue its prompt names, and the project its tag does.
 export type Created = { session: string; at: string; slug?: string; branch?: string; row?: string; issue?: string };
@@ -263,7 +263,7 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
         // A page asked for with `before_id` carries the list on; any other starts it again.
         const prior = call.before ? map.get(call.session) : undefined;
         const oldest = [...(prior?.from ? [prior.from] : []), ...((data ?? []) as RawEvent[]).map((e) => e.created_at ?? '').filter(Boolean)].sort((x, y) => new Date(x).getTime() - new Date(y).getTime())[0];
-        map.set(call.session, { at: prior?.at ?? at, ...(oldest ? { from: oldest } : {}), ...(data ? (page!.has_more && page!.first_id ? { next: page!.first_id } : {}) : { unread: call.limit ?? 20, ...(call.before ? { next: call.before } : {}) }) });
+        map.set(call.session, { at: prior?.at ?? at, ...(prior ? { pages: (prior.pages ?? 1) + 1 } : {}), ...(oldest ? { from: oldest } : {}), ...(data ? (page!.has_more && page!.first_id ? { next: page!.first_id } : {}) : { unread: call.limit ?? 20, ...(call.before ? { next: call.before } : {}) }) });
       }
       if (!data) {
         if (call.event && /(?:event|session) not found/i.test(textOf(r.content))) rec.missing.add(eventKey(call.session, call.event));

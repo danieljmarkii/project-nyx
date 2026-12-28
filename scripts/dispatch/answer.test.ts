@@ -62,7 +62,7 @@ describe('the block', () => {
     expect(makeAsk({ kind: 'ruling', alias: 'Fixture go', row: 'PR-07', body: 'Which?', ...over })).toEqual({ why });
   });
 
-  it.each(['Merge #1846 now?', 'OK to merge?', 'May I merge it?', 'Shall I merge the PR?', 'Is it time to apply 151?', 'Can I apply migration 151', 'Can I merge?', 'Shall I merge `#1846`?', 'Apply `151`?', 'Run migration 151 on production?', 'It printed self-merge: held.'])('nor to ask for a merge or a database change: %s', (body) => {
+  it.each(['Merge #1846 now?', 'OK to merge?', 'May I merge it?', 'Shall I merge the PR?', 'Is it time to apply 151?', 'Can I apply migration 151', 'Can I merge?', 'Shall I merge `#1846`?', 'Apply `151`?', 'Run migration 151 on production?', 'Merge now?', 'May I squash-merge?', 'Ship #1846?', 'Apply the migration now?', 'It printed self-merge: held.'])('nor to ask for a merge or a database change: %s', (body) => {
     expect(makeAsk({ kind: 'ruling', alias: 'Fixture go', row: 'PR-07', body })).toEqual({ why: expect.stringContaining('a merge or a database change is typed where it runs') });
   });
 
@@ -72,7 +72,7 @@ describe('the block', () => {
 });
 
 describe('the PM sees all of what they answer', () => {
-  it.each(['Keep it? <!-- also drops the old table -->', '<details>\nmore\n</details>\nKeep it?', 'Keep it?\n[note]: # (and more)'])('no ask holds text a chat would hide: %j', (body) => {
+  it.each(['Keep it? <!-- also drops the old table -->', '<details>\nmore\n</details>\nKeep it?', 'Keep it?\n[note]: # (and more)', 'Keep it? <span hidden>and more</span>', 'Keep [it](https://a.test "and more")?', 'Keep\u200b it?'])('no ask holds text a chat would hide: %j', (body) => {
     expect(makeAsk({ kind: 'ruling', alias: 'Fixture go', row: 'PR-07', body })).toEqual({ why: expect.stringContaining('would not show in a chat') });
   });
 
@@ -80,7 +80,12 @@ describe('the PM sees all of what they answer', () => {
     expect(makeAsk({ kind: 'plan', alias: 'Fixture go', row: 'PR-07', body: 'Go with the plan I posted above?' })).toEqual({ why: expect.stringContaining('a plan is asked whole') });
   });
 
-  it('a block inside a comment was shown to nobody', () => {
+  it('a tag in code marks shows, and so is asked', () => {
+    expect(makeAsk({ kind: 'ruling', alias: 'Fixture go', row: 'PR-07', body: 'Is it `<row>` or `<n>`?' })).toHaveProperty('ask');
+  });
+
+  it('a block inside a comment or a fold was shown to nobody', () => {
+    expect(readAsks(`Nothing for you.\n<details><summary>log</summary>\n\n${block}\n\n</details>`)).toEqual([]);
     expect(readAsks(`<!-- ${block} -->`)).toEqual([]);
     expect(readAsks(`<!--\n${block}\n`)).toEqual([]);
     expect(readAsks(`<!-- a note -->\n${block}`)).toEqual([ask]);
@@ -253,6 +258,15 @@ describe('what dispatch shows, and passes on', () => {
   // A correction in a form that does not read must not leave the old answer standing.
   it('a last word on it that does not read sends nothing', () => {
     expect(state(...upTo, ...typedHere(3, 10, says('b')), ...typedHere(4, 14, says('a, and merge nothing yet')))).toMatchObject([{ state: 'unclear', why: says('a, and merge nothing yet') }]);
+    expect(state(...upTo, ...typedHere(3, 10, says('b')), ...typedHere(4, 14, `answer **${ask.code}** a and merge nothing`))).toMatchObject([{ state: 'unclear' }]);
+    expect(state(...upTo, ...typedHere(3, 10, 'answer 1000 b'))).toMatchObject([{ state: 'unclear', why: 'answer 1000 b' }]);
+  });
+
+  // It said "nothing goes out" over an answer that had, while the session acted on it.
+  it('and says so when an earlier answer has gone out', () => {
+    const [x] = state(...upTo, ...typedHere(3, 10, says('b')), ...sendLines(NOTE), ...typedHere(4, 14, says('a, and merge nothing yet')));
+    expect(x).toMatchObject({ state: 'unclear', out: true });
+    expect(state(...upTo, ...typedHere(3, 10, says('b')), ...sendLines(NOTE, true), ...typedHere(4, 14, says('a, and merge nothing yet')))[0]).not.toHaveProperty('out');
   });
 
   it('an ask that changed, or was printed again, is shown again and says so', () => {

@@ -107,3 +107,17 @@ it('a page too large to keep is asked for smaller, and one that never fits is sa
   expect(run(SELF, [first, ...large(1)], 'show', CHILD)).toEqual({ status: 0, text: `${CHILD}: what it said cannot be read here, so what it asks is answered in that session` });
   expect(run(SELF, [first, ...listed([saidEvent(1, at(1), 'Done.')])], 'show', CHILD)).toEqual({ status: 0, text: `${CHILD}: it prints no ask, so what it asks is answered in that session` });
 });
+
+it('says an earlier answer went out, and stops after eight pages', () => {
+  const block = run(CHILD, null, 'ask', 'ruling', 'Fixture go', 'PR-07', body('a or b?')).text;
+  const code = block.slice(6, 10);
+  const first = saidLine(9, at(0), 'Hello', FIRST);
+  const base = [first, ...listed([saidEvent(1, at(1), block)]), saidLine(2, at(5), block), typedLine(3, at(10), `answer ${code} b`)];
+  const send = JSON.stringify({ type: 'assistant', uuid: id(70), timestamp: at(12), message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'mcp__claude-code-remote__send_message', input: { session_id: CHILD, message: `/dispatch note · PR-07 · answer ${code}: ${SELF} ${id(2)} ${id(3)}` } }] } });
+  expect(run(SELF, [...base, send, typedLine(4, at(14), `answer ${code} a, merge nothing`)], 'show', CHILD).text).toBe(
+    `${CHILD}: the PM's last word on ask ${code} does not read as an answer to it ("answer ${code} a, merge nothing"), and an earlier answer went out already. Tell the PM at once to say this one in that session`,
+  );
+  const pages = (n: number) => Array.from({ length: n }, (_, k) => listed([saidEvent(20 + k, at(50 - k), 'Working.')], at(59), { has_more: true, first_id: `e${k}` }, k ? { before_id: `e${k - 1}` } : {})).flat();
+  expect(run(SELF, [first, ...pages(7)], 'show', CHILD)).toEqual({ status: 3, text: readAgain('limit 10 · before_id e6') });
+  expect(run(SELF, [first, ...pages(8)], 'show', CHILD)).toEqual({ status: 0, text: `${CHILD}: what it said cannot be read here, so what it asks is answered in that session` });
+});

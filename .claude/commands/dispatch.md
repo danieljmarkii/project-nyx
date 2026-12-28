@@ -274,7 +274,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
 
    A plan go or a ruling can also be typed in dispatch, and one check decides if it counts.
    Write the whole plan or question to a file, options lettered, nothing by reference, and
-   print whole what
+   print whole, one at a time, what
    `scripts/dispatch/answerCli.ts ask <plan|ruling> "<project short>" PR-<NN> <file>` prints,
    before you send your stop. On a `/dispatch note` that says `answer`, run its `check` on the three ids:
    `COUNTS` is the PM's word as if typed here, for that ask alone; on anything else do what

@@ -163,6 +163,7 @@ describe('a question asked after its row merged', () => {
 
   it('one nobody read is said, never taken for one that asks nothing', () => {
     expect(asked({ needsAction: {} })).toEqual({ asked: [], unread: [S] });
+    expect(asked({ needsAction: { [S]: null }, titles: undefined })).toEqual({ asked: [], unread: [S] });
     expect(asked({ sessions: {}, needsAction: {} })).toEqual({ asked: [], unread: [S] });
     expect(asked({ sessions: {}, titles: { [S]: 'Needs you · ruling' } }).asked).toHaveLength(1);
   });

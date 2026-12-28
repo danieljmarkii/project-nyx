@@ -151,7 +151,7 @@ export function readTyped(text: string, means: string | undefined, ctx: Context,
   // words no list holds, so it goes to its session and is asked about here.
   const answer = answersIn(text);
   if (answer && 'answers' in answer && answer.answers.every((a) => isPlainAnswer(a.words))) return NOTHING;
-  const more: Read | undefined = answer && ('why' in answer ? answer : { why: 'it answers an ask in more than a go or a letter. Its session gets it all the same: say here only whether it also stops something ("nothing" if not)' });
+  const more: Read | undefined = answer && ('why' in answer ? answer : { why: 'it answers an ask in more than a go or a letter. Its session gets it all the same. Say here whether it also stops something ("nothing" if not), and have anything else it asks of dispatch typed again by itself' });
   const own = more ?? command(text, known.here ?? ctx, known) ?? read(text, ctx);
   if (means === undefined) return own;
   const r = readHeard(means, ctx);

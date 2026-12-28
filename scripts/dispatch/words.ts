@@ -302,7 +302,7 @@ export function answersIn(text: string): Answers | undefined {
     if (!code) return { why: `"${line}" is no answer to a number. Each goes on a line of its own, with nothing else in the message` };
     if (!/[\p{L}\p{N}]/u.test(words)) return { why: `"${line}" says no answer` };
     if (words.includes('?')) return { why: `"${line}" asks something` };
-    const where = /\b(?:merge|apply|deploy|ship it|run (?:the |that )?migrations?)\b/i.exec(words)?.[0];
+    const where = /\b(?:merge|merging|squash\w*|apply|deploy|ship it|run (?:the |that )?migrations?)\b/i.exec(words)?.[0];
     if (where) return { why: `it says "${where}", and a merge or a database change is typed where it runs` };
     if (ABOUT_STARTS.test(words)) return { why: `"${line}" also says something about what starts. That goes in a message of its own` };
     if (answers.some((a) => a.code === code)) return { why: `it answers ${code} twice` };
