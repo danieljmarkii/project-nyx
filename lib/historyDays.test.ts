@@ -778,7 +778,7 @@ describe('AC 3 — the count line, form by form (§3.2)', () => {
     expect(lineFor(WINDOWS.all, { kind: 'all' }, { search: '  rabbit ' })).toEqual({
       kind: 'search',
       line1: { lead: 'Searching for ', strong: '“rabbit”', tail: ' · All time' },
-      line2: 'No count here, because search reads names, not ingredients.',
+      line2: 'No count here, because search reads names and notes, not ingredients.',
     });
   });
 

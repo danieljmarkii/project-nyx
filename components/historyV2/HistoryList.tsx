@@ -172,7 +172,7 @@ export const HISTORY_ERROR_TITLE = "Couldn't load history";
 export const historyErrorBody = (pet: string) => `Something went wrong loading ${pet}'s history.`;
 export const HISTORY_RETRY = 'Try again';
 export const historyNoSearchMatchTitle = (word: string) => `Nothing matches “${word}”`;
-/** Where search looks (§3.12): the notes clause only once notes are searched (CUL-848). */
+/** Where search looks (§3.12): the notes clause while notes are searched. */
 export const HISTORY_SEARCH_LOOKS = SEARCH_READS_NOTES
   ? 'Search looks in food and medicine names and in your notes.'
   : 'Search looks in food and medicine names.';

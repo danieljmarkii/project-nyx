@@ -588,7 +588,7 @@ describe('AC 7 — under search: the date only, and the search form of the line'
     setScope({ searchOpen: true, searchText: 'rabbit' });
     await renderList();
     expect(text('history-count-line-1')).toBe('Searching for “rabbit” · All time');
-    expect(text('history-count-line')).toContain('No count here, because search reads names, not ingredients.');
+    expect(text('history-count-line')).toContain('No count here, because search reads names and notes, not ingredients.');
     expect(screen.queryByTestId(`history-day-counts-${dayAgo(1)}`)).toBeNull();
     // The matched day only; its visit is not a row the search found.
     expect(screen.getByTestId(`history-day-header-${dayAgo(1)}`)).toBeTruthy();
@@ -603,7 +603,7 @@ describe('AC 7 — under search: the date only, and the search form of the line'
     setScope({ searchOpen: true, searchText: 'insulin' });
     await renderList();
     expect(text('history-no-search-match')).toContain('Nothing matches “insulin”');
-    expect(text('history-no-search-match')).toContain('Search looks in food and medicine names.');
+    expect(text('history-no-search-match')).toContain('Search looks in food and medicine names and in your notes.');
   });
 
   it('a search inside a filter names the filter, says it is on, and offers the rest (CUL-1532, call 4a)', async () => {
@@ -1290,27 +1290,21 @@ describe('the reads a row can carry', () => {
     }
   });
 
-  it('a note never renders on a row until CUL-848\'s gate flips (AC 39, the row\'s half)', async () => {
+  it('a noted entry shows and says its note on its own row, under every filter (AC 39, the row\'s half)', async () => {
     seedWeek();
-    insertEvent('noted-vomit', at(1, 15), 'vomit', { notes: 'NOTE-TEXT-ON-A-VOMIT' });
+    insertEvent('noted-vomit', at(1, 15), 'vomit', { notes: 'NOTE-TEXT V' });
     insertFood('rc2', 'Acana', 'Singles Duck');
-    insertEvent('noted-meal', at(1, 17), 'meal', { notes: 'NOTE-TEXT-ON-A-MEAL' });
+    insertEvent('noted-meal', at(1, 17), 'meal', { notes: 'NOTE-TEXT M' });
     mockRaw
       .prepare(`INSERT INTO meals (id, event_id, pet_id, food_item_id, intake_rating) VALUES ('meal-noted', 'noted-meal', ?, 'rc2', 'some')`)
       .run(PET_A.id);
     for (const filter of [{ kind: 'all' as const }, { kind: 'noted' as const }]) {
       setScope({ filter });
       const view = await renderList();
-      // Not vacuous: the noted rows are on screen, and the note is not.
-      expect(screen.getByTestId('spine-node-noted-vomit')).toBeTruthy();
-      expect(screen.getByTestId('spine-node-noted-meal')).toBeTruthy();
-      // Neither drawn nor spoken.
-      expect(screen.queryAllByText(/NOTE-TEXT/)).toHaveLength(0);
-      const spoken = view.UNSAFE_root.findAll(
-        (n: { props: { accessibilityLabel?: unknown } }) =>
-          typeof n.props.accessibilityLabel === 'string' && /NOTE-TEXT/.test(n.props.accessibilityLabel),
-      );
-      expect(spoken).toHaveLength(0);
+      expect(text('spine-note-noted-vomit')).toBe('“NOTE-TEXT V”');
+      expect(text('spine-note-noted-meal')).toBe('“NOTE-TEXT M”');
+      expect(screen.getAllByText(/NOTE-TEXT/)).toHaveLength(2);
+      expect(screen.getByTestId('spine-node-noted-vomit').props.accessibilityLabel).toContain('. Your note: NOTE-TEXT V. Opens details');
       view.unmount();
     }
   });

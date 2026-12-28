@@ -908,10 +908,9 @@ export function possibleRepeatsText(n: number): string {
 }
 
 /** Under search, the count line's second line: why there is no number (R-2). Search reads
- *  names (§3.7), so a count would miss a food whose ingredient matches and name does not. */
-export const SEARCH_COUNTS_NOTHING = 'No count here, because search reads names, not ingredients.';
-// When search reads notes (HV-16, CUL-1172, `SEARCH_READS_NOTES`), "reads names" stops being
-// the whole story: that session rewords this line with the placeholder it flips.
+ *  names and notes (§3.7), so a count would miss a food whose ingredient matches and name
+ *  does not. */
+export const SEARCH_COUNTS_NOTHING = 'No count here, because search reads names and notes, not ingredients.';
 
 // ── The count line (§3.2) ────────────────────────────────────────────────────────
 

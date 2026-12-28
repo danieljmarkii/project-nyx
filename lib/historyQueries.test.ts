@@ -707,7 +707,7 @@ describe('historyFactsFor — a window sliced from the record is the window read
 
 // ── Search (§3.7) ───────────────────────────────────────────────────────────────
 
-describe('search — named fields, wildcards escaped, never a note (AC 39)', () => {
+describe('search — named fields, wildcards escaped, the entry\'s note read, a look\'s never (AC 39)', () => {
   const found = async (term: string, filter: HistoryFilter = ALL) =>
     idsOf(await allPages(scopeOf(RANGE, filter, term))).sort();
 
@@ -745,12 +745,12 @@ describe('search — named fields, wildcards escaped, never a note (AC 39)', () 
     expect(await found('pro plan', { kind: 'type', type: 'vomit' })).toEqual([]);
   });
 
-  it('never reads a note: a row whose only mention is its note is not found (AC 39)', async () => {
+  it('finds an entry by its note beside one by its name, and never a look by its note (AC 39)', async () => {
     seedRich();
-    // v1's note says "rabbit came back up", m2's "ate half"; a look's note says "rabbit".
-    expect(await found('rabbit')).toEqual(['m2']);
-    expect(await found('came back up')).toEqual([]);
-    expect(await found('walk')).toEqual([]);
+    // v1's note says "rabbit came back up", m2's food is rabbit; a look's note says "rabbit".
+    expect(await found('rabbit')).toEqual(['m2', 'v1']);
+    expect(await found('came back up')).toEqual(['v1']);
+    expect(await found('walk')).toEqual(['w1']);
     expect(await found('rabbit', { kind: 'noticed' })).toEqual([]);
   });
 
@@ -765,10 +765,33 @@ describe('search — named fields, wildcards escaped, never a note (AC 39)', () 
     expect(await found('gabapentin')).toEqual([]);
   });
 
-  it('SEARCH_READS_NOTES is false and no searched field is a note, until CUL-848 (HV-16 flips both)', () => {
-    expect(SEARCH_READS_NOTES).toBe(false);
-    expect(SEARCHED_FIELDS.some((f) => /note/i.test(f))).toBe(false);
-    expect(searchCondition('x')!.sql).not.toMatch(/note/i);
+  it('finds a word inside an entry\'s note, any kind, any case, across a line break (CUL-1172)', async () => {
+    seedRich();
+    insertEvent('n-itch', localAt(12, 9).toISOString(), 'itch', { notes: 'Front paws,\nLICKING after the stairs 100%' });
+    insertEvent('n-meal', localAt(12, 10).toISOString(), 'meal', { notes: 'upstairs, off halfway' });
+    expect(await found('licking')).toEqual(['n-itch']);
+    expect(await found('paws, licking')).toEqual(['n-itch']);
+    expect(await found('stairs')).toEqual(['n-itch', 'n-meal']);
+    expect(await found('stairs', { kind: 'type', type: 'itch' })).toEqual(['n-itch']);
+    expect(await found('stairs 100%')).toEqual(['n-itch']);
+    expect(await found('stairs 10_%')).toEqual([]);
+  });
+
+  it('never finds another pet\'s note, a deleted entry\'s, or a look\'s', async () => {
+    seedRich();
+    insertEvent('n-theirs', localAt(12, 9).toISOString(), 'itch', { pet: OTHER_PET, notes: 'zebra' });
+    insertEvent('n-gone', localAt(12, 9).toISOString(), 'itch', { deleted: true, notes: 'zebra' });
+    insertLook('n-look', localAt(12, 9).toISOString(), '2026-09-12', 'zebra');
+    expect(await found('zebra')).toEqual([]);
+    expect(await found('zebra', { kind: 'noticed' })).toEqual([]);
+    // Not vacuous: the same word on this pet's own entry is found.
+    insertEvent('n-ours', localAt(12, 9).toISOString(), 'itch', { notes: 'zebra' });
+    expect(await found('zebra')).toEqual(['n-ours']);
+  });
+
+  it('one searched field is a note, and it is the entry\'s', () => {
+    expect(SEARCH_READS_NOTES).toBe(true);
+    expect(SEARCHED_FIELDS.filter((f) => /note/i.test(f))).toEqual(["replace(e.notes, char(10), ' ')"]);
   });
 
   it('an empty or blank search is no condition at all', () => {

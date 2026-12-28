@@ -875,3 +875,23 @@ describe('EN-3: the node speaks the tier through the one map', () => {
     expect(nodeReadOf(logged, false)).toEqual({ state: 'calm' });
   });
 });
+
+describe('the entry\'s note on its node (rule G, CUL-1172)', () => {
+  const noteOf = (r: SpineEventInput) => eventsOf(buildSpine(input({ rows: [r] })))[0].note;
+
+  it('carries the whole note on one line, on any kind of row, uncut', () => {
+    const long = `Threw up the kibble.\n${'and again '.repeat(25)}`;
+    expect(noteOf(row('v', 'vomit', 9, 0, { notes: long }))).toBe(long.replace(/\s+/g, ' ').trim());
+    expect(noteOf(row('m', 'meal', 9, 0, { ...PR, notes: 'Left half' }))).toBe('Left half');
+    expect(noteOf(row('d', 'medication', 9, 0, { notes: 'Spat it out' }))).toBe('Spat it out');
+  });
+
+  it('is null with no note or a blank one', () => {
+    for (const notes of [undefined, null, '', ' \n ']) expect(noteOf(row('v', 'vomit', 9, 0, { notes }))).toBeNull();
+  });
+
+  it('a look is not a node, so its note reaches no node', () => {
+    const look = { ...row('lk', 'check_in', 9, 0), look_note: 'LOOK-NOTE' } as SpineEventInput;
+    expect(JSON.stringify(buildSpine(input({ rows: [...SEP_17, look] })).nodes)).not.toContain('LOOK-NOTE');
+  });
+});

@@ -36,9 +36,10 @@
 // ── SEARCH (§3.7, R-2) ───────────────────────────────────────────────────────────
 // One extra condition on the page's own pet-scoped query, over named fields only: the
 // food's brand and product, the medicine's name (the item's, else the regimen's), the
-// type's label. `LIKE` with `%`, `_` and the escape character escaped. It counts nothing,
-// builds no index, saves nothing. The note is NOT searched until CUL-848's cue is live
-// (`SEARCH_READS_NOTES`, pinned false by the suite; HV-16 flips it). STATED BLIND SPOT:
+// type's label, and the entry's note (CUL-1172, once CUL-848's cue was at every note box). A
+// look's note is another field (`looks.notes`) and is not searched. `LIKE` with `%`, `_` and
+// the escape character escaped. It runs on the phone's own database, counts nothing, builds
+// no index, saves nothing. STATED BLIND SPOT:
 // SQLite's LIKE folds case for ASCII only, so 'É' does not find 'é'.
 
 import { EVENT_TYPES, SYMPTOM_TYPES, type EventTypeKey } from '../constants/eventTypes';
@@ -388,18 +389,20 @@ export async function readHistoryCourses(petId: string): Promise<HistoryCourse[]
 // ── Search ───────────────────────────────────────────────────────────────────────
 
 /**
- * Whether search reads the owner's note. FALSE until CUL-848's cue is live at every place a
- * note is written (spec §6, AC 39): a note is the owner's own words, and nothing new may read
- * it until the product says where notes go. Flipping this is HV-16's (CUL-1172), with the
- * cue; `historyQueries.test.ts` pins it false and pins that no searched field is a note.
+ * Whether search reads the entry's note. On since CUL-848's cue went to every note box
+ * (CUL-3334; AC 39). The words that say what search reads follow this one constant.
  */
-export const SEARCH_READS_NOTES: boolean = false;
+export const SEARCH_READS_NOTES: boolean = true;
+
+/** The entry's note, its line breaks read as spaces: the row draws it on one line
+ *  (`noteOnOneLine`), so words the owner reads side by side are found side by side. */
+const NOTE_FIELD = "replace(e.notes, char(10), ' ')";
 
 /** The named fields a search reads (§3.7): the food's brand and product, the medicine's
  *  generic and brand names, and the regimen's own name for a dose with no library item
  *  (the pet's own regimen only: the join is pet-scoped, as `getTimeline`'s is). */
 const NAME_FIELDS = ['f.brand', 'f.product_name', 'mi.generic_name', 'mi.brand_name', 'rg.drug_name'] as const;
-export const SEARCHED_FIELDS: readonly string[] = SEARCH_READS_NOTES ? [...NAME_FIELDS, 'e.notes'] : NAME_FIELDS;
+export const SEARCHED_FIELDS: readonly string[] = SEARCH_READS_NOTES ? [...NAME_FIELDS, NOTE_FIELD] : NAME_FIELDS;
 
 /** Escape LIKE's wildcards and its escape character, so a search for "50%" or "pro_plan"
  *  finds exactly those characters. Pairs with `ESCAPE '\'`. */

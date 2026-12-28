@@ -26,7 +26,9 @@
 //     whether the dose went down (`isComboDoseInDoubt`, B-156).
 //   • A vomit: "5 min after eating" when the lane timed it, the camera glyph, the read.
 //   • A weight: its value in pounds, the unit the app speaks everywhere.
-//   • Every row: FOUND or ESTIMATED under a time the owner did not witness (B-010).
+//   • Every row: FOUND or ESTIMATED under a time the owner did not witness (B-010), and the
+//     entry's note, the owner's own words (rule G, CUL-1172). A look's note is another field
+//     and never lands here: looks are not nodes.
 //
 // ── WHERE EACH FACT COMES FROM ───────────────────────────────────────────────────
 //   • The words: `describeDayEvent` (the drill-in's mapper) and the naming rules beside it
@@ -77,6 +79,7 @@ import { NO_READ_WORDS, TIER_WORDS } from './incidentTierWords';
 import { isComboDoseInDoubt, vehicleLabel } from './medications';
 import { bowlRowLabel, type BowlRowLabel } from './mealBowlLabel';
 import { readVerdictOf, type ReadCopyRow } from './readState';
+import { noteOnOneLine } from './noteQuote';
 import { intakeChipTone, type RowChipTone } from './rowChips';
 import {
   DEFAULT_MEAL_TIMING_CONFIG,
@@ -258,6 +261,9 @@ export interface SpineEventNode {
   /** "3 min after eating", or null when the lane cannot time it. Vomit only. */
   timing: string | null;
   read: NodeRead;
+  /** The entry's whole note on one line, uncut: the row cuts it to the width it has. Null
+   *  or absent when there is none. */
+  note?: string | null;
 }
 
 export interface SpineCompactNode {
@@ -617,6 +623,7 @@ function eventNode(row: SpineEventInput, input: SpineInput, ctx: DayContext): Sp
     ...(input.linked ? { link: input.linked.has(row.id) } : {}),
     timing: ctx.timing.get(row.id)?.text ?? null,
     read,
+    note: noteOnOneLine(row.notes),
   };
 }
 
