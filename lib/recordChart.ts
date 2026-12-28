@@ -11,10 +11,13 @@
 // EACH MARK BELONGS TO A CHAPTER, by its day (a lane's dot by its first entry, a bar by its
 // week's middle), because the component lights one chapter at a time by moving one value.
 //
-// NOTHING IS LEFT OUT IN SILENCE. Noticed and Medicine draw at most four rows, and All gives a
-// lane only to a symptom that has an icon. Whatever that leaves off is named in `also`, and a
-// lane label moves above its lane when it would cover an entry.
+// NOTHING IS LEFT OUT IN SILENCE. Noticed and Medicine draw at most four rows, and All draws
+// only what has an icon, so a week of anything else would stand blank and unhatched, like a
+// quiet one. Whatever is left off is named in `also`, a look outside the record's days (before
+// its first entry, or a day ahead after a flight west) included. A lane label moves above its
+// lane when it would cover an entry, and a dot is never narrower than the marker's line.
 
+import { EVENT_TYPES, SYMPTOM_TYPES, type EventTypeKey } from '../constants/eventTypes';
 import { dayCountFor, dayFactsOn, dayOfInstant, shiftDay } from './historyDays';
 import type { HistoryFacts } from './historyDays';
 import type { RecordFacts } from './historyQueries';
@@ -23,7 +26,8 @@ import { resolveWord, type LookPetContext } from './lookDisplay';
 import { lookWordKind } from '../constants/lookWords';
 import type { RecordChapter } from './recordChapters';
 import { recordDay, recordDayIndex } from './recordDates';
-import { symptomViewsIn, viewFiltersOf, type RecordView } from './recordViews';
+import { symptomOccurrenceLabel } from './metricDetail';
+import { viewFiltersOf, type RecordView } from './recordViews';
 import { CHART_WEEKS, captionOf, type RecordWeek } from './recordWeeks';
 import type { WeightReading } from './weight';
 import { kgToLbs, kgToLbsNum } from './weightUnits';
@@ -43,6 +47,12 @@ const FOOD_H = 20;
 const ROW_PITCH = 20;
 /** A lane with its label above it. */
 const TALL_LANE = 22;
+/** The marker's line, and the least a dot's radius may be: always wider than the line. */
+export const MARKER_LINE = 1.5;
+const MIN_DOT = 1.6;
+/** What a build that does not know a stored kind says for it (§8 of the history spec). */
+const UNKNOWN_KIND = 'something this version of the app can’t show yet';
+const UNKNOWN_WORD = 'a word this version of the app can’t show yet';
 /** Estimates of a character's width at textXS and at textSM semibold: they only decide which
  *  side a label takes. */
 const XS_CHAR = 6;
@@ -62,7 +72,8 @@ export interface RecordChartInput {
   looks: readonly LookDayRow[];
   /** The pet's species and sex, for a look word's own label. */
   lookPet: LookPetContext;
-  /** `medicationItemId` to the medicine's name. */
+  /** A medicine's name by its `medicationItemId`, or by its regimen's id (`medicationId`) where
+   *  the regimen names it in free text and no library item exists. */
   medicineNames: ReadonlyMap<string, string>;
   today: string;
 }
@@ -185,6 +196,7 @@ function noticedRows(input: RecordChartInput, inRecord: (day: string) => boolean
   for (const look of input.looks) {
     if (!inRecord(look.localDay)) continue;
     if (look.outcome === 'nothing_unusual') nothing.add(look.localDay);
+    else if (look.words.length === 0) unnamed = true;
     for (const key of look.words) {
       if (resolveWord(key, input.lookPet) === null) unnamed = true;
       else if (!marked.get(key)?.includes(look.localDay)) addTo(marked, key, look.localDay);
@@ -201,27 +213,64 @@ function noticedRows(input: RecordChartInput, inRecord: (day: string) => boolean
   const kept = rows.slice(0, MAX_ROWS);
   if (noted.length > 0) kept.push({ text: 'Your notes', days: noted, shape: 'note' });
   const also = rows.slice(MAX_ROWS).map((r) => r.text);
-  if (unnamed) also.push('a word this version of the app can’t show yet');
+  if (unnamed) also.push(UNKNOWN_WORD);
   return { rows: kept, also };
 }
 
-/** One row per medicine, oldest first. The four given last are drawn, so the one she is on now
- *  is never the one left off. */
+/** Words marked on a day the chart has no place for. The record starts at its first entry and a
+ *  look is not one, so a worry marked before it would otherwise be nowhere. */
+function wordsOutside(input: RecordChartInput, inRecord: (day: string) => boolean): string[] {
+  const out = new Set<string>();
+  for (const look of input.looks) {
+    if (inRecord(look.localDay)) continue;
+    if (look.outcome === 'nothing_unusual') out.add('Nothing unusual');
+    for (const key of look.words) out.add(resolveWord(key, input.lookPet)?.head ?? UNKNOWN_WORD);
+  }
+  return [...out];
+}
+
+/** Everything logged that no icon holds, so All cannot draw it: a symptom too rare for one, a
+ *  kind that never has one, a kind this build does not know. */
+function kindsWithoutIcon(input: RecordChartInput, inRecord: (day: string) => boolean): string[] {
+  const held = new Set<string>(input.views.flatMap((v) => v.types));
+  const kinds = new Set<string>();
+  let unknown = false;
+  for (const f of input.facts.days.values()) {
+    if (!inRecord(f.day)) continue;
+    let known = 0;
+    for (const [type, n] of Object.entries(f.byType)) {
+      known += n;
+      if (n > 0 && !held.has(type)) kinds.add(type);
+    }
+    if (f.total > known) unknown = true;
+  }
+  const names = (Object.keys(EVENT_TYPES) as EventTypeKey[])
+    .filter((type) => kinds.has(type))
+    .map((type) => (SYMPTOM_TYPES.has(type) ? symptomOccurrenceLabel(type) : EVENT_TYPES[type].label));
+  return unknown ? [...names, UNKNOWN_KIND] : names;
+}
+
+/** One row per medicine, oldest first. The four given last are drawn; when more than four share
+ *  a last day, the ones started last are the ones named below instead. */
 function medicineRows(input: RecordChartInput, inRecord: (day: string) => boolean): Rows {
-  const byName = new Map<string, string[]>();
+  const { medicineNames: names } = input;
+  const byMedicine = new Map<string, { text: string; days: string[] }>();
   for (const p of input.facts.population) {
     const day = p.eventType === 'medication' ? dayOfInstant(p.occurredAt) : null;
     if (day === null || !inRecord(day)) continue;
-    addTo(byName, (p.medicationItemId && input.medicineNames.get(p.medicationItemId)) || 'Medicine', day);
+    const name = (p.medicationItemId && names.get(p.medicationItemId)) || (p.medicationId && names.get(p.medicationId)) || null;
+    // One name is one line; two medicines nobody named stay two.
+    const key = name ?? `id:${p.medicationItemId ?? p.medicationId ?? ''}`;
+    const row = byMedicine.get(key);
+    if (row) row.days.push(day);
+    else byMedicine.set(key, { text: name ?? 'Medicine', days: [day] });
   }
-  const rows = [...byName].map(([text, days]): Row => ({ text, days: days.sort(), shape: 'dose' }));
+  const rows = [...byMedicine.values()].map(({ text, days }): Row => ({ text, days: days.sort(), shape: 'dose' }));
   const last = (r: Row) => r.days[r.days.length - 1];
-  const recent = [...rows].sort((a, b) => (last(a) < last(b) ? 1 : last(a) > last(b) ? -1 : 0)).slice(0, MAX_ROWS);
   const byFirst = (a: Row, b: Row) => (a.days[0] < b.days[0] ? -1 : a.days[0] > b.days[0] ? 1 : 0);
-  return {
-    rows: rows.filter((r) => recent.includes(r)).sort(byFirst),
-    also: rows.filter((r) => !recent.includes(r)).sort(byFirst).map((r) => r.text),
-  };
+  rows.sort(byFirst);
+  const recent = [...rows].sort((a, b) => (last(a) < last(b) ? 1 : last(a) > last(b) ? -1 : 0)).slice(0, MAX_ROWS);
+  return { rows: rows.filter((r) => recent.includes(r)), also: rows.filter((r) => !recent.includes(r)).map((r) => r.text) };
 }
 
 // ── The layout ───────────────────────────────────────────────────────────────────
@@ -291,14 +340,14 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   const pinnedLabels: ChartLabel[] = [];
   const labels: ChartLabel[] = [];
   let weight: RecordChartLayout['weight'] = null;
-  let also: string | null = null;
+  const also: string[] = [];
 
   /** One dot per entry, stacked up from `floor`. */
   const stack = (v: RecordView, floor: number): void => {
     const entries = entriesOf(v);
     const step = Math.min(weekW, 11, floor / Math.max(6, ...entries.map((e) => e.length)));
     entries.forEach((days, i) =>
-      days.forEach((day, j) => layerOn(day).symptom.push({ x: mid(weeks[i]), y: floor - (j + 0.5) * step, r: step * 0.41 })),
+      days.forEach((day, j) => layerOn(day).symptom.push({ x: mid(weeks[i]), y: floor - (j + 0.5) * step, r: Math.max(MIN_DOT, step * 0.41) })),
     );
   };
   /** Meals then treats by week, up from `y` or down from it. */
@@ -335,7 +384,7 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
         if (row.shape === 'word') layer.words.push({ x, y, r: 3.4 });
         else if (row.shape === 'hollow') layer.wordsHollow.push({ x, y, r: 3.4 });
         else if (row.shape === 'note') layer.notes.push({ x: x - 1, y: y - 4, w: 2, h: 8 });
-        else layer.doses.push({ x: x - 0.75, y: y - 4, w: 1.5, h: 8 });
+        else layer.doses.push({ x: x - 1, y: y - 4, w: 2, h: 8 });
       });
       // Beside its first mark while that fits; above the row at the edge when it does not, or
       // when the strip slides and the first mark can leave the window.
@@ -344,7 +393,7 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
       if (fits) labels.push({ text: row.text, x: beside, y, align: 'right' });
       else pinnedLabels.push({ text: row.text, x: 0, y: y - 11, align: 'left' });
     });
-    if (left.length > 0) also = `Also ${verb}: ${left.join(', ')}`;
+    if (left.length > 0) also.push(`Also ${verb}: ${left.join(', ')}`);
   };
 
   switch (view.kind) {
@@ -364,14 +413,8 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
         pinnedLabels.push({ text: v.label, x: 0, y: tall ? top + 4 : y, align: 'left' });
       });
       bars(foodTop, FOOD_H, false);
-      const rare = symptomViewsIn(views)
-        .filter((v) => !symptoms.includes(v) && weeks.some((w) => {
-          let n = 0;
-          eachDay(w, (day) => { n += countOn(v, day); });
-          return n > 0;
-        }))
-        .map((v) => v.label);
-      if (rare.length > 0) also = `Also logged: ${rare.join(', ')}`;
+      const rest = kindsWithoutIcon(input, inRecord);
+      if (rest.length > 0) also.push(`Also logged: ${rest.join(', ')}`);
       break;
     }
     case 'symptom':
@@ -380,9 +423,12 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
     case 'eating':
       bars(plotH, plotH - 8, true);
       break;
-    case 'noticed':
+    case 'noticed': {
       rowsAt(noticed, 'marked');
+      const outside = wordsOutside(input, inRecord);
+      if (outside.length > 0) also.push(`Marked outside these weeks: ${outside.join(', ')}`);
       break;
+    }
     case 'medicine':
       rowsAt(medicine, 'logged');
       break;
@@ -401,7 +447,8 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   }
 
   return {
-    width, plotH, weekW, contentW, firstDay, chapters, pinnedLabels, labels, weight, also, months,
+    width, plotH, weekW, contentW, firstDay, chapters, pinnedLabels, labels, weight, months,
+    also: also.length > 0 ? also.join('. ') : null,
     maxPan: Math.max(0, contentW - width),
     minOffset: at(recordStart),
     maxOffset: at(today),
@@ -475,6 +522,8 @@ export function chartSpokenOf(input: RecordChartInput, day: string): string {
   if (view.kind === 'noticed' || view.kind === 'medicine') {
     const words = view.kind === 'noticed' ? noticedRows(input, inWeek) : medicineRows(input, inWeek);
     drawn.push(...words.rows.map((r) => r.text), ...words.also);
+    // The caption prints nothing under Noticed, and the hatch is only ever seen.
+    if (view.kind === 'noticed' && week.hatched) drawn.push(drawn.length > 0 ? 'nothing else logged' : 'nothing logged');
   }
   if (view.kind === 'weight') {
     drawn.push(...weighInsOf(input, inWeek).map((w) => `${w.text} on ${recordDay(w.day, today)}`));

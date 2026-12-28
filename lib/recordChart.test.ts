@@ -8,7 +8,7 @@ import { shiftDay, type HistoryFacts, type PopulationRow } from './historyDays';
 import type { RecordFacts } from './historyQueries';
 import type { LookDayRow } from './lookDayCounts';
 import {
-  chartSpokenOf, dayAtOffset, offsetAtX, offsetOf, panFor, recordChartLayoutOf, weekEndFrom, xOfOffset,
+  MARKER_LINE, chartSpokenOf, dayAtOffset, offsetAtX, offsetOf, panFor, recordChartLayoutOf, weekEndFrom, xOfOffset,
   type RecordChartInput, type RecordChartLayout,
 } from './recordChart';
 import { recordChaptersOf, type ChapterInput } from './recordChapters';
@@ -105,6 +105,48 @@ describe('every entry is a mark', () => {
       const over = dots.filter((d) => d.x < name.text.length * 6 && Math.abs(d.y - name.y) < 6);
       expect(over).toEqual([]);
     }
+  });
+});
+
+describe('what the first review found missing', () => {
+  it('a worry marked before the first entry, or a day ahead, is named', () => {
+    const facts = factsOf([row('m', 'meal', at('2027-01-10', 8))], TODAY, ['2027-01-15']);
+    const marked = [look('2027-01-04', ['hiding']), look('2027-01-15', ['played']), look('2027-01-21', ['stiff'])];
+    const l = layoutOf(inputOf(facts, 'noticed', { looks: marked }));
+    expect(all(l, (c) => c.words)).toHaveLength(1);
+    expect(l.also).toBe('Marked outside these weeks: Hiding, Stiff');
+  });
+
+  it('a week of kinds with no icon is named under All, never left to look quiet', () => {
+    const facts = factsOf([
+      ...['2026-12-01', '2026-12-02', '2026-12-03'].map((d) => row(`v-${d}`, 'vomit', at(d, 9))),
+      row('o', 'other', at('2026-12-22', 9)), row('s', 'stool_normal', at('2026-12-23', 9)), row('x', 'seizure_from_a_newer_app', at('2026-12-29', 9)),
+    ], TODAY);
+    expect(layoutOf(inputOf(facts, 'all')).also).toBe('Also logged: Stool, Other, something this version of the app can’t show yet');
+  });
+
+  it('one very bad week leaves every other dot wider than the marker’s line', () => {
+    const july = Array.from({ length: 30 }, (_, i) => row(`j${i}`, 'vomit', at('2026-07-15', 1, i)));
+    const facts = factsOf([...july, row('now', 'vomit', at(TODAY, 9)), ...mealDays('2026-06-01', TODAY)], TODAY);
+    for (const width of WIDTHS) {
+      const dots = all(layoutOf(inputOf(facts, 'all'), width), (c) => c.symptom);
+      expect(dots).toHaveLength(31);
+      dots.forEach((d) => expect(d.r * 2).toBeGreaterThan(MARKER_LINE));
+    }
+  });
+
+  it('a medicine named only by its regimen keeps its own line, and two nobody named stay two', () => {
+    const dose = (reg: string, day: string) => row(`${reg}-${day}`, 'medication', at(day, 8), { isDose: true, medicationId: reg });
+    const facts = factsOf([dose('pred', '2026-12-10'), dose('gaba', '2027-01-10'), dose('x', '2027-01-11'), dose('y', '2027-01-12')], TODAY);
+    const l = layoutOf(inputOf(facts, 'medicine', { medicineNames: new Map([['pred', 'Prednisolone'], ['gaba', 'Gabapentin']]) }));
+    expect([...l.labels, ...l.pinnedLabels].sort((a, b) => a.y - b.y).map((x) => x.text)).toEqual(['Prednisolone', 'Gabapentin', 'Medicine', 'Medicine']);
+  });
+
+  it('VoiceOver hears an empty week under Noticed, which prints nothing', () => {
+    const say = (day: string) => chartSpokenOf(inputOf(fixture, 'noticed', { looks }), day);
+    expect(say(UNLOGGED[1].fromDay)).toMatch(/, nothing logged$/);
+    expect(say(LOOK_DAYS[0])).toMatch(/Hiding, Played, nothing else logged$/);
+    expect(say(START)).not.toContain('nothing');
   });
 });
 

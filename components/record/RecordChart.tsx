@@ -4,6 +4,7 @@ import Svg, { Circle as SvgCircle, Defs, Line, Path, Pattern, Rect } from 'react
 import { colorRoles, shadows, theme } from '../../constants/theme';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import {
+  MARKER_LINE,
   PLOT_FOOT,
   PLOT_TOP,
   chartSpokenOf,
@@ -32,8 +33,9 @@ import { ThemedText } from '../ui/ThemedText';
 // A DRAG RENDERS NOTHING. The finger writes three native Animated values: the marker's place on
 // the strip, its week, and how far the strip has slid. The chapter under the marker is lit by
 // interpolating its place, so no mark is drawn twice. The day goes out through `onDay` while the
-// finger moves and through `onSettle` once it lifts, and the page must keep whatever it does with
-// `onDay` out of this component's props. The finger is read on the JS thread (the app has no
+// finger moves and through `onSettle` once it lifts. The chart is memoised, so a page that keeps
+// the day in its own state draws only its caption, as long as `input` and the callbacks it hands
+// over are the same objects from one render to the next. The finger is read on the JS thread (the app has no
 // native gesture package); the moving is native.
 //
 // THE COUNT IS READ AT THE MARKER, not printed on every dot (R-4, R-5; the exception is recorded
@@ -43,6 +45,9 @@ import { ThemedText } from '../ui/ThemedText';
 // A FADED MARK IS NEVER A LOST ONE. Every chapter but the marker's draws at 40 %, under the 3:1 a
 // mark needs, and moving the marker into it brings it to full (constants/theme.contrast.test.ts
 // records both). The hatch and the visits never fade.
+//
+// THE LINE RUNS UNDER THE MARKS. It is as wide as a dose, so drawn on top it would hide the one
+// given on the day it stands on. A tick also clears a gap in the line, since a note's is its colour.
 //
 // No haptic: a drag crosses weeks of vomits, and a tick per week would count them.
 
@@ -75,20 +80,21 @@ interface Props {
   onDay?: (day: string) => void;
   /** Where a drag, a tap or a swipe landed: the list goes here. */
   onSettle?: (day: string) => void;
-  /** Written with the marker's place across the chart, for the page's thread to the list. */
+  /** Written with the marker's place across the chart, for the page's thread to the list. The
+   *  chart hands it to the native side, so it can drive a transform or an opacity only. */
   markerX?: Animated.Value;
   ref?: Ref<RecordChartHandle>;
 }
 
-export function RecordChart(props: Props) {
+export const RecordChart = memo(function RecordChart(props: Props) {
   const layout = useMemo(() => recordChartLayoutOf(props.input, props.width), [props.input, props.width]);
   // Nothing logged: the page's empty state stands here instead (§7).
   return layout === null ? null : <Chart {...props} layout={layout} />;
-}
+});
 
 function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Props & { layout: RecordChartLayout }) {
   const reducedMotion = useReducedMotion();
-  const [spokenDay, setSpokenDay] = useState(initialDay ?? input.today);
+  const [spokenDay, setSpokenDay] = useState(() => dayAtOffset(layout, clampOffset(layout, offsetOf(layout, initialDay ?? input.today))));
 
   const [values] = useState(() => {
     const offset = clampOffset(layout, offsetOf(layout, initialDay ?? input.today));
@@ -134,11 +140,20 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
     Object.assign(now.current, { onDay, onSettle, markerX, reducedMotion });
   }, [onDay, onSettle, markerX, reducedMotion]);
 
-  // A new view keeps the day; a new width or a longer record keeps it in the right place.
+  // A new view keeps the day and the window. A new width or an earlier first entry keeps the same
+  // weeks on screen, and under a finger the strip never jumps. A day the record no longer holds
+  // moves to one it does, and the page and VoiceOver are told.
   useLayoutEffect(() => {
+    const { layout: was, day, pan } = now.current;
     now.current.layout = layout;
-    now.current.pan = Math.min(now.current.pan, layout.maxPan);
-    moves.goTo(clampOffset(layout, offsetOf(layout, now.current.day)));
+    const same = ((pan / was.weekW) + offsetOf(layout, was.firstDay) / 7) * layout.weekW;
+    moves.slideTo(Math.max(0, Math.min(layout.maxPan, same)));
+    const offset = clampOffset(layout, offsetOf(layout, day));
+    if (dragging.current) moves.place(offset);
+    else moves.goTo(offset);
+    if (now.current.day === day) return;
+    setSpokenDay(now.current.day);
+    now.current.onDay?.(now.current.day);
   }, [layout, moves]);
 
   // Hand the values to the native side before the first touch: a value the JS side still owns
@@ -149,9 +164,10 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
       ([[x, xOfOffset(now.current.layout, offsetOf(now.current.layout, now.current.day))],
         [weekX, Math.floor(offsetOf(now.current.layout, now.current.day) / 7) * now.current.layout.weekW],
         [pan, now.current.pan],
-        [grip, 1]] as const).map(([value, toValue]) => Animated.timing(value, { toValue, duration: 0, useNativeDriver: true })),
+        [grip, 1],
+        ...(markerX ? [[markerX, xOfOffset(now.current.layout, offsetOf(now.current.layout, now.current.day)) - now.current.pan] as const] : [])] as const).map(([value, toValue]) => Animated.timing(value, { toValue, duration: 0, useNativeDriver: true })),
     ).start();
-  }, [values]);
+  }, [values, markerX]);
 
   const [gesture] = useState(() => {
     let finger = 0;
@@ -227,7 +243,6 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
         finger = startX;
         moved = false;
         dragging.current = true;
-        if (rest.current !== null) clearTimeout(rest.current);
       },
       onPanResponderMove: (_, g) => {
         if (!moved) {
@@ -241,6 +256,7 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
       },
       // Until the finger has gone sideways a scroll around the chart may have it.
       onPanResponderTerminationRequest: () => !moved,
+      onShouldBlockNativeResponder: () => moved,
       onPanResponderRelease: (_, g) => {
         const { layout: l, pan, day } = now.current;
         const tapped = !moved && Math.abs(g.dy) <= TAP_SLOP;
@@ -273,8 +289,14 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
       const l = now.current.layout;
       moves.goTo(clampOffset(l, offsetOf(l, day)));
       // The spoken value follows once the list rests: a value per scroll event would render.
-      if (rest.current !== null) clearTimeout(rest.current);
-      rest.current = setTimeout(() => setSpokenDay(now.current.day), REST_MS);
+      const restSoon = (): void => {
+        if (rest.current !== null) clearTimeout(rest.current);
+        rest.current = setTimeout(() => {
+          if (dragging.current) restSoon();
+          else setSpokenDay(now.current.day);
+        }, REST_MS);
+      };
+      restSoon();
     },
   }), [moves]);
 
@@ -315,9 +337,11 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
           style={[styles.week, { width: layout.weekW, height: layout.plotH, transform: [{ translateX: across.week }] }]}
           testID="record-chart-week"
         />
+        <Animated.View pointerEvents="none" style={[styles.marker, { transform: [{ translateX: across.marker }] }]} testID="record-chart-line">
+          <View style={styles.markerLine} />
+        </Animated.View>
         <Drawing layout={layout} marker={values.x} strip={across.strip} />
         <Animated.View pointerEvents="none" style={[styles.marker, { transform: [{ translateX: across.marker }] }]} testID="record-chart-marker">
-          <View style={styles.markerLine} />
           <Animated.View style={[styles.knob, { top: PLOT_TOP + layout.plotH - 2, transform: [{ scale: values.grip }] }]} />
         </Animated.View>
       </View>
@@ -412,6 +436,7 @@ function Chapter({ chapter, layout, marker }: { chapter: ChapterLayer; layout: R
     <>
       <Animated.View style={[styles.layer, { left, top: PLOT_TOP, opacity: lit(CHAPTER_REST) }]} testID="record-chart-chapter">
         <Svg width={right - left} height={plotH} viewBox={box}>
+          <Marks bars={[...chapter.notes, ...chapter.doses].map(cleared)} fill={theme.colorNeutralLight} testID="record-chart-tick-gaps" />
           <Marks bars={chapter.meals} fill={colorRoles.positive.glyphOnLight} testID="record-chart-meals" />
           <Marks bars={chapter.treats} fill={theme.colorAccentSoft} testID="record-chart-treats" />
           <Marks circles={chapter.symptom} fill={theme.colorEventSymptom} testID="record-chart-symptom" />
@@ -428,6 +453,8 @@ function Chapter({ chapter, layout, marker }: { chapter: ChapterLayer; layout: R
     </>
   );
 }
+/** The gap a tick opens in the marker's line. */
+const cleared = (b: Bar): Bar => ({ x: b.x - 1, y: b.y - 1.5, w: b.w + 2, h: b.h + 3 });
 /** The band's own rest: a line of ink, so it can go fainter than a mark. */
 const BAND_REST = 0.16;
 
@@ -466,7 +493,7 @@ function Weight({ weight, layout }: { weight: NonNullable<RecordChartLayout['wei
           />
         )}
       </Svg>
-      {points.map((p) => p.label && <Name key={p.x} label={p.label} style={styles.value} />)}
+      {points.map((p, i) => p.label && <Name key={i} label={p.label} style={styles.value} />)}
       {ring !== null && <Name label={{ text: 'Your first goes here', x: ring.x - 16, y: ring.y, align: 'right' }} style={styles.invite} />}
     </>
   );
@@ -515,10 +542,10 @@ const styles = StyleSheet.create({
   marker: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 0 },
   markerLine: {
     position: 'absolute',
-    left: -0.75,
+    left: -MARKER_LINE / 2,
     top: PLOT_TOP,
     bottom: 0,
-    width: 1.5,
+    width: MARKER_LINE,
     backgroundColor: colorRoles.action.onLight,
   },
   knob: {

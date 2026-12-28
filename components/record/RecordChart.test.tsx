@@ -1,4 +1,4 @@
-import { createRef, Profiler } from 'react';
+import { createRef, Profiler, useCallback, useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Animated, StyleSheet } from 'react-native';
 import { at, CHAPTER_INPUT, factsOf, fixtureFacts, LOOK_DAYS, mealDays, TODAY } from '../../lib/__fixtures__/recordPage';
@@ -10,7 +10,9 @@ import type { RecordChartInput } from '../../lib/recordChart';
 import { CHAPTER_REST, RecordChart, type RecordChartHandle } from './RecordChart';
 
 let mockReduced = false;
-jest.mock('../../hooks/useReducedMotion', () => ({ useReducedMotion: () => mockReduced }));
+/** Read once per render of the chart, so it counts them. */
+const mockRenders = jest.fn();
+jest.mock('../../hooks/useReducedMotion', () => ({ useReducedMotion: () => { mockRenders(); return mockReduced; } }));
 
 const facts = fixtureFacts();
 const long = factsOf(mealDays('2025-01-20', TODAY), TODAY);
@@ -116,6 +118,37 @@ describe('the drag', () => {
     expect(onSettle.mock.calls).toEqual([[days[days.length - 1]]]);
     expect(lit()[0]).toBe(1);
     expect(lit().slice(1).every((o) => o === CHAPTER_REST)).toBe(true);
+  });
+
+  it('a page that keeps the day in its own state does not draw the chart again', () => {
+    const input = inputFor('vomit');
+    const days: string[] = [];
+    function Page() {
+      const [day, setDay] = useState(TODAY);
+      const onDay = useCallback((d: string) => setDay(d), []);
+      days.push(day);
+      return <RecordChart input={input} width={358} onDay={onDay} />;
+    }
+    render(<Page />);
+    down(300);
+    mockRenders.mockClear();
+    for (let x = 290; x >= 200; x -= 10) move(300, x);
+    expect(new Set(days).size).toBeGreaterThan(8);
+    expect(mockRenders).not.toHaveBeenCalled();
+    up(300, 200);
+    expect(mockRenders).toHaveBeenCalled();
+  });
+
+  it('a new row landing mid slide leaves the strip and the finger where they are', () => {
+    const input = inputFor('eating', long);
+    const view = render(<RecordChart input={input} width={358} />);
+    down(200);
+    move(200, 5);
+    act(() => { jest.advanceTimersByTime(500); });
+    const [strip, marker] = [translateOf('record-chart-strip'), translateOf('record-chart-marker')];
+    view.rerender(<RecordChart input={{ ...input }} width={358} />);
+    expect(translateOf('record-chart-strip')).toBeCloseTo(strip);
+    expect(translateOf('record-chart-marker')).toBeCloseTo(marker);
   });
 
   it('a tap goes to its week’s last day', () => {
@@ -226,4 +259,29 @@ it('a view switch keeps the day', () => {
   const x = translateOf('record-chart-marker');
   view.rerender(<RecordChart input={inputFor('eating')} width={358} initialDay="2026-08-04" />);
   expect(translateOf('record-chart-marker')).toBeCloseTo(x);
+});
+
+it('a day the record no longer holds moves to one it does, and the page and VoiceOver are told', () => {
+  const onDay = jest.fn();
+  const view = render(<RecordChart input={inputFor('eating')} width={358} initialDay="2026-08-04" onDay={onDay} />);
+  view.rerender(<RecordChart input={inputFor('eating', factsOf(mealDays('2027-01-10', TODAY), TODAY))} width={358} onDay={onDay} />);
+  expect(onDay.mock.calls).toEqual([['2027-01-10']]);
+  expect(chart().props.accessibilityValue.text).toContain('Jan 10 to 16');
+});
+
+it('the line runs under the marks, and a tick clears a gap in it', () => {
+  render(<RecordChart input={inputFor('medicine')} width={358} />);
+  const order = screen.root.findAll((n: { type: unknown; props: { testID?: unknown } }) => typeof n.type === 'string' && /^record-chart-(line|strip|marker)$/.test(String(n.props.testID))).map((n: { props: { testID?: unknown } }) => n.props.testID);
+  expect(order).toEqual(['record-chart-line', 'record-chart-strip', 'record-chart-marker']);
+  expect(marks('record-chart-tick-gaps').length).toBeGreaterThan(0);
+});
+
+it('two weigh ins on one day are two values, with no key clash', () => {
+  const warn = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const input = inputFor('weight');
+  const twice = ['08', '18'].map((h, i) => ({ occurredAt: at('2026-11-14', Number(h)).toISOString(), weightKg: lbsToKg(20 - i * 9) }));
+  render(<RecordChart input={{ ...input, weighIns: twice }} width={358} />);
+  expect(screen.getAllByText(/lb$/, { includeHiddenElements: true })).toHaveLength(2);
+  expect(warn).not.toHaveBeenCalled();
+  warn.mockRestore();
 });
