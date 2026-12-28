@@ -82,7 +82,8 @@
 //     A test changed after the review can loosen a pin; A20 counts it as reviewed.
 //   - A `Second look:` line is the session's text too: that a fresh reviewer wrote it, what
 //     it was handed, and that an earlier look was not deleted from the body are unread. On
-//     open paths a body GitHub would not give is not held (selfMerge-cli.ts), a look included.
+//     open paths a body that was not read (no --pr, or GitHub would not give it) is not held
+//     (selfMerge-cli.ts), a failed look in it included.
 //   - The plan is the file the session passes (--plan), its copy of the plan comment on the
 //     issue; the check cannot read Linear. A bare file name in a plan names the one changed
 //     file carrying it, wherever it sits.
@@ -314,21 +315,20 @@ export type LookLine = { review: Review; verdict: 'PASS' | 'FAIL'; from: string;
 const LOOK_LINE = new RegExp(`^Second look: (${AGENTS}) · (PASS|FAIL) · fix ([0-9a-f]{7,40})\\.\\.([0-9a-f]{7,40}) · harm left: (none|[1-9]\\d*)$`);
 export const lookKey = (l: { from: string; to: string }) => `${l.from}..${l.to}`;
 
-// A look told in another form (`Second look (code-reviewer): FAIL`, `2nd look`, one word bold)
-// would hide a first look that failed beside a second that passed, so it is `bad` too. So is a
-// heading or a table row that holds the words, since its verdict sits on a line below. Plain
-// prose ("a second look at the fix found nothing") is neither.
-const LOOK_WORDS = /(?<![a-z])(?:second|2nd)[\s*_`-]+look(?![a-z])/i;
-const LOOK_TOLD = /^\s*[#|]|look(?![a-z])[^.:]*:|\b(?:PASS|FAIL|BROKEN)(?:ED|S)?\b|harm left/i;
+// Any other line that names a second look is `bad`, prose included. Two reviews listed the
+// forms a failed look can hide in beside one that passed (a bold line or a list item over its
+// verdict, a table, a tag round one word) and each list missed some, so no form is listed:
+// §7 says a look is told on its one line and nowhere else in the body. A file's name is no look.
+const LOOK_WORDS = /(?<![a-z])(?:second|2nd)[\s-]+look(?![a-z])/i;
+const unmarked = (l: string) => l.replace(/[\w./-]+\.(?:md|ts|html)\b/g, ' ').replace(/<[^>]*>|&nbsp;/g, ' ').replace(/[*_~`]+/g, ' ');
 
-/** Every `Second look:` line in a body: anywhere on the line, in any case, bold or not, and
- *  one that does not parse is `bad`. */
+/** Every line of a body that names a second look: the exact ones, and the rest as `bad`. */
 export function lookLines(body: string): { lines: LookLine[]; bad: string[] } {
   const lines: LookLine[] = [];
   const bad: string[] = [];
   for (const raw of body.split('\n')) {
     const l = raw.replace(/\r$/, '').trimEnd();
-    if (!LOOK_WORDS.test(l) || !LOOK_TOLD.test(l)) continue;
+    if (!LOOK_WORDS.test(unmarked(l))) continue;
     const m = LOOK_LINE.exec(l);
     if (!m) bad.push(l.trim());
     else lines.push({ review: m[1] as Review, verdict: m[2] as LookLine['verdict'], from: m[3], to: m[4], harm: m[5] === 'none' ? 0 : Number(m[5]) });
@@ -503,7 +503,9 @@ export function selfMerge(input: SelfMergeInput): SelfMerge {
     const [look] = lookLines(input.body).lines;
     // A look that passed still has to answer its FAIL here: a push after it is unread (pass 2).
     if (look && !wrong.length) {
-      const { lines } = reviewLines(input.body);
+      const { lines, bad } = reviewLines(input.body);
+      // A FAIL it cannot read would leave an earlier PASS deciding.
+      for (const b of bad) wrong.push(`rule 10: a \`Review:\` line the gate cannot read: "${b.slice(0, 120)}"`);
       const last = decisive(lines).get(look.review);
       const gap = !last ? `no \`Review:\` line of ${look.review} for it to answer` : last.verdict === 'PASS' ? null : lookGap(look, last, lines, input);
       if (gap !== null) wrong.push(`rule 10: the second look at ${look.review}'s fix does not answer it: ${gap}`);

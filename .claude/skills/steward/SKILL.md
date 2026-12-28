@@ -60,7 +60,7 @@ Run `scripts/steward/merge-check.sh` again after resolving, and before any merge
   - `production:` (landing deploys an Edge Function, or edits the production gate, the deploy path or this check; CUL-1654): **never cleared in writing.** Only the PM's typed `merge` clears it (§7). The lines under it name the functions and why each deploys (`shipping code changed`, `new function`, `hold released`, or `could not tell`, which counts as deploying) and the gate files.
   - `main's CI: RED`: do not land on it. Wait for the fix, or be it: a branch that contains the red commit, touches a file changed since `main` was last green, and has its own CI passed on that head reads as the fix and stays `CLEAN`. A fix the check cannot see (a date-pinned test, nothing changed) is cleared in writing. `could not read` is never green: read `main`'s latest CI run with `actions_list` and say what it was.
 
-  Clear a `REVIEW` in writing (every kind but `production:`): the merge commit message or the PR body says which lines were rewritten or moved on purpose, one line each or one per group. 
+  Clear a `REVIEW` in writing (every kind but `production:`): the merge commit message or the PR body says which lines were rewritten or moved on purpose, one line each or one per group. Doubt a `deleted` line first.
 - **Exit 3 is never a pass.** It means the check could not run: a shallow clone (`git fetch --unshallow origin`), a file name it refuses, an unknown ref. Fix the cause and run it again.
 
 ## 6. Proving it before the push
@@ -87,11 +87,11 @@ A migration is applied only as CLAUDE.md's migration rule says (after the PM typ
 
 Anything short of that: do not merge, and say which condition failed as the first line of the summary.
 
-**The second look (CUL-3385): a fresh reviewer for the fix of a failed last review.** When an agent ends FAIL or BROKEN on its last pass (the second or later; with one left, run it), fix what it broke, have each other agent the plan names read the head again if a file but a test moved after its PASS (a pass of its own: raise the `of` on its earlier lines; an adversarial third is the PM's), then launch the failed agent fresh, last before the merge. Give it only the fix (`git diff <the sha it failed at>..<head>`), every case that broke it, and this:
+**The second look (CUL-3385): a fresh reviewer for the fix of a failed last review.** When an agent ends FAIL or BROKEN on its last pass (the second or later; with one left, run it), fix what it broke, have each other agent the plan names read the head again if more than a test moved after its PASS (a pass of its own: raise the `of` on its earlier lines; an adversarial third is the PM's), then launch the failed agent fresh, last before the merge. Give it only the fix (`git diff <the sha it failed at>..<head>`), every case that broke it, and this:
 
-> A second look at a fix, not a pass: no pass cap applies. Does each case now hold, and what does the fix itself break? End with PASS or FAIL and one sentence why, then `harm left: none` or a count of what you know is still true on this list, whoever caused it, filed or not: it hides, weakens or delays a warning; loses or corrupts data; puts a wrong fact in front of an owner or a vet; shows data to the wrong person.
+> A second look at a fix, not a pass: no pass cap applies. Does each case now hold, and what does the fix itself break? End with PASS or FAIL, one sentence why, then `harm left: none` or a count of what you know is still true on this list, whoever caused it, filed or not: it hides, weakens or delays a warning; loses or corrupts data; puts a wrong fact in front of an owner or a vet; shows data to the wrong person.
 
-Its line in the PR body: `Second look: <agent> · PASS|FAIL · fix <from>..<to> · harm left: none|<n>`. A PASS with `none` merges on this gate. To the reviewer's count add every find on that list an earlier review of this change left open, one on main or filed included. Anything else, or a push after it that is not tests alone, is the PM's `merge`: give them the reviewer's sentence. One look a change: never run a second, never take a line out of the body, and tell a look nowhere else in it.
+Its PR body line: `Second look: <agent> · PASS|FAIL · fix <from>..<to> · harm left: none|<n>`. A PASS with `none` merges on this gate. To the reviewer's count add every find on that list an earlier review of this change left open, one on main or filed included. Anything else, or a later push of more than tests, is the PM's `merge`, with the reviewer's sentence. One look a change: never run a second, never take a line out of the body, and tell a look nowhere else in it.
 
 **The sequence:**
 
