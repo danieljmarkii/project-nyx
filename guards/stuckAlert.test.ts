@@ -90,6 +90,11 @@ const RULES: Rule[] = [
     want: [silent(0), waiting(1), silent(20), waiting(30), silent(50)],
   },
   {
+    rule: 'an overdue prompt keeps its reminder until that has fired',
+    steps: [[0, bash('PermissionRequest', 'a')], [1, bash('PermissionRequest', 'b')], [60, bash('PostToolUse', 'a')], [60.5, bash('PostToolUse', 'c')]],
+    want: [waiting(0), { ...waiting(60), dueIn: 1 }],
+  },
+  {
     rule: 'one finish answers one of two identical prompts',
     steps: [[0, bash('PermissionRequest', 'a')], [1, bash('PermissionRequest', 'a')], [2, bash('PostToolUse', 'a')]],
     want: [waiting(0), { ...waiting(2), dueIn: 7 }],
@@ -137,8 +142,9 @@ describe('when the PM is told (CUL-3229)', () => {
     { from: 'return agent === \'\' ? s : { ...s, waits: s.waits.filter((w) => w.agent !== agent) };', to: 'return s;' },
     { from: "    case 'StopFailure':\n", to: '' },
     { from: 'before.waits.filter((w) => !toldAndPast(before, w, now))', to: 'before.waits' },
-    { from: 's.sent?.mark === markOf(w) && w.at', to: 'w.at' },
-    { from: ' && w.at + WAITING_MS <= now;', to: ';' },
+    { from: 's.sent?.mark === markOf(w) && s.sent.due <= now', to: 'w.at + WAITING_MS <= now' },
+    { from: 's.sent.due <= now;', to: 'w.at + WAITING_MS <= now;' },
+    { from: ' && s.sent.due <= now;', to: ';' },
     { from: '(_, i) => i !== done)', to: '(w) => w.key !== waitKey(p))' },
     { from: "    case 'Stop':\n", to: "    case 'Stop':\n    case 'SessionEnd':\n" },
     { from: 'due: Math.max(wait.at + WAITING_MS, now + MIN_LEAD_MS)', to: 'due: wait.at + WAITING_MS' },
@@ -219,11 +225,26 @@ describe('the shell', () => {
     expect(new Set(asked().map((a) => a.id)).size).toBe(1);
   });
 
-  it('repeats a request whose answer was lost, on the same issue', () => {
+  it('repeats a request whose answer was lost, on the same issue: once at once, then at the next event', () => {
     hook(at(ev('UserPromptSubmit')), 'exit 28');
-    hook(at(bash('PostToolUse', 'a')), YES);
     expect(did()).toEqual(['issueUnarchive 45', 'issueUnarchive 45']);
+    hook(at(bash('PostToolUse', 'a')), YES);
+    expect(did()).toHaveLength(3);
     expect(new Set(asked().map((a) => a.id)).size).toBe(1);
+  });
+
+  it('brings the alert back when the call that trashed it lost its answer', () => {
+    hook(at(ev('UserPromptSubmit')), YES);
+    hook(at(ev('Stop')), 'exit 28');
+    hook(at(ev('UserPromptSubmit')), YES);
+    expect(did()).toEqual(['issueUnarchive 45', 'issueDelete', 'issueDelete', 'issueUnarchive 45']);
+  });
+
+  it('is content when the issue it would trash was never made', () => {
+    hook(at(ev('UserPromptSubmit')), 'exit 7');
+    hook(at(ev('Stop')), `echo '{"errors":[{"message":"Entity not found: Issue"}],"data":null}'`);
+    hook(at(ev('Stop')), YES);
+    expect(did().filter((d) => d === 'issueDelete')).toHaveLength(1);
   });
 
   it('costs the session nothing when Linear is down, and says so where the session reads it', () => {

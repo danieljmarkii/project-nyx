@@ -77,9 +77,7 @@ function linkOf(): string | null {
 }
 
 // One request, and safe to repeat (measured 2026-12-28): bringing back an issue that is not in
-// the trash, and trashing one that is, both succeed. So a lost answer costs a repeat and never
-// leaves the state here and the state there disagreeing, and an alert the PM trashed by hand
-// comes back at the next change.
+// the trash, and trashing one that is, both succeed. So a lost answer costs only a repeat.
 const ARM = `mutation($id: String!, $at: DateTime!, $title: String!) {
   back: issueUnarchive(id: $id) { success }
   name: issueUpdate(id: $id, input: { title: $title }) { success }
@@ -95,17 +93,13 @@ const TEAM_ID = '7d624e99-9819-4232-b53e-6f7306837df0';
 const CANCELED_ID = '0edb7179-75a8-4f45-ad98-89e636539530';
 
 async function send(id: string, alert: Alert | null, name: string): Promise<void> {
-  if (!alert) {
-    await gql(TRASH, { id });
-    return;
-  }
-  const title = titleOf(name, alert);
-  const at = new Date(alert.due).toISOString();
+  const title = alert && titleOf(name, alert);
+  const at = alert && new Date(alert.due).toISOString();
   try {
-    await gql(ARM, { id, at, title });
+    await (alert ? gql(ARM, { id, at, title }) : gql(TRASH, { id }));
   } catch (e) {
     if (!/not found/i.test(String(e))) throw e;
-    await gql(CREATE, { id, at, input: { id, teamId: TEAM_ID, stateId: CANCELED_ID, title, description: bodyOf(linkOf()) } });
+    if (alert) await gql(CREATE, { id, at, input: { id, teamId: TEAM_ID, stateId: CANCELED_ID, title, description: bodyOf(linkOf()) } });
   }
 }
 
@@ -159,11 +153,21 @@ async function main(): Promise<void> {
     await locked(`${file}.send.lock`, async () => {
       // Read again after each send, so an event that landed meanwhile does not depend on its
       // own hook still waiting. Another hook may equally have sent this one's already.
-      while (Date.now() - now < LAST_SEND_MS) {
+      for (let failed = 0; ; ) {
         const s = readState(file);
         const alert = due(s);
         if (alert === undefined || !s.issueId) return;
-        await send(s.issueId, alert, name);
+        if (Date.now() - now > LAST_SEND_MS) throw new Error('no time left to send');
+        // Until Linear answers, what it holds is unknown. Saying so first means a lost answer
+        // or a killed hook is sent again at the next event, never taken as an alert in place.
+        await change((latest) => ({ ...latest, sent: { mark: 'unknown', due: 0 } }));
+        try {
+          await send(s.issueId, alert, name);
+        } catch (e) {
+          failed += 1;
+          if (failed > 1) throw e; // a frozen session has no next event, so one more try now
+          continue;
+        }
         await change((latest) => ({ ...latest, sent: alert && { mark: alert.mark, due: alert.due } }));
         log(`${event} ${String(p.tool_name ?? '')} → ${alert ? `${alert.headline.slice(0, 40)} due ${new Date(alert.due).toISOString()}` : 'cleared'}`);
       }

@@ -25,8 +25,12 @@
 // Quiet, no notice:
 //   - A session that ended its turn is not watched: idle is not stuck. That includes work a
 //     background subagent does after it, though a prompt that subagent opens is still told.
-//   - If Linear cannot be reached as a prompt opens, the 45 minute reminder is all there is.
-//     The next prompt the session is given says so (`run-stuck-alert.ts`).
+//   - A send gets two tries of 5 seconds. If Linear answers neither as a prompt opens or an
+//     error lands, what was set before stands: the 45 minute reminder, or none if this was
+//     the first. The next prompt the session is given says so (`run-stuck-alert.ts`). A hook
+//     killed while sending blocks the next sends for up to 35 seconds, with the same cost.
+//   - An alert the PM trashes by hand comes back at its next change or push, not before.
+// Loud again: a machine that restarts forgets its alert issue, so the old one still fires.
 
 import { createHash } from 'node:crypto';
 
@@ -98,10 +102,10 @@ export function whatOf(p: Payload): string {
 const markOf = (w: Wait): string => `wait|${w.at}|${w.key}`;
 
 /**
- * A wait the PM has been told about, in a session that then did something else, is over or
- * was denied. Kept, it would hold the one alert slot and mute everything after it.
+ * A wait whose reminder has fired, in a session that then did something else, is over or was
+ * denied. Kept, it would hold the one alert slot and mute everything after it.
  */
-const toldAndPast = (s: State, w: Wait, now: number): boolean => s.sent?.mark === markOf(w) && w.at + WAITING_MS <= now;
+const toldAndPast = (s: State, w: Wait, now: number): boolean => s.sent?.mark === markOf(w) && s.sent.due <= now;
 
 /** The state after one hook event. An event it does not know changes nothing. */
 export function next(before: State, p: Payload, now: number): State {
