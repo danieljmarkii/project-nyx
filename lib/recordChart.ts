@@ -12,8 +12,8 @@
 // week's middle), because the component lights one chapter at a time by moving one value.
 //
 // NOTHING IS LEFT OUT IN SILENCE. Noticed and Medicine draw at most four rows, and All draws
-// only what has an icon, so a week of anything else would stand blank and unhatched, like a
-// quiet one. Whatever is left off is named in `also`, a look outside the record's days (before
+// only the symptoms with an icon and the meals, so a week of anything else (a dose, a weigh-in,
+// a rare symptom) would stand blank and unhatched, like a quiet one. Whatever is left off is named in `also`, a look outside the record's days (before
 // its first entry, or a day ahead after a flight west) included. A lane label moves above its
 // lane when it would cover an entry, and a dot is never narrower than the marker's line.
 
@@ -219,20 +219,22 @@ function noticedRows(input: RecordChartInput, inRecord: (day: string) => boolean
 
 /** Words marked on a day the chart has no place for. The record starts at its first entry and a
  *  look is not one, so a worry marked before it would otherwise be nowhere. */
-function wordsOutside(input: RecordChartInput, inRecord: (day: string) => boolean): string[] {
+function wordsOn(input: RecordChartInput, outside: (day: string) => boolean): string[] {
   const out = new Set<string>();
   for (const look of input.looks) {
-    if (inRecord(look.localDay)) continue;
+    if (!outside(look.localDay)) continue;
     if (look.outcome === 'nothing_unusual') out.add('Nothing unusual');
+    else if (look.words.length === 0) out.add(UNKNOWN_WORD);
     for (const key of look.words) out.add(resolveWord(key, input.lookPet)?.head ?? UNKNOWN_WORD);
   }
   return [...out];
 }
 
-/** Everything logged that no icon holds, so All cannot draw it: a symptom too rare for one, a
- *  kind that never has one, a kind this build does not know. */
-function kindsWithoutIcon(input: RecordChartInput, inRecord: (day: string) => boolean): string[] {
-  const held = new Set<string>(input.views.flatMap((v) => v.types));
+/** Everything logged that All does not draw: a symptom too rare for an icon, doses and weigh-ins
+ *  (their own views draw them), a kind with no icon, a kind this build does not know. */
+function kindsNotUnderAll(input: RecordChartInput, inRecord: (day: string) => boolean): string[] {
+  const drawn = new Set<string>(input.views.filter((v) => v.kind === 'symptom' || v.kind === 'eating').flatMap((v) => v.types));
+  const iconOf = (type: string) => input.views.find((v) => (v.types as readonly string[]).includes(type))?.label;
   const kinds = new Set<string>();
   let unknown = false;
   for (const f of input.facts.days.values()) {
@@ -240,13 +242,13 @@ function kindsWithoutIcon(input: RecordChartInput, inRecord: (day: string) => bo
     let known = 0;
     for (const [type, n] of Object.entries(f.byType)) {
       known += n;
-      if (n > 0 && !held.has(type)) kinds.add(type);
+      if (n > 0 && !drawn.has(type)) kinds.add(type);
     }
     if (f.total > known) unknown = true;
   }
   const names = (Object.keys(EVENT_TYPES) as EventTypeKey[])
     .filter((type) => kinds.has(type))
-    .map((type) => (SYMPTOM_TYPES.has(type) ? symptomOccurrenceLabel(type) : EVENT_TYPES[type].label));
+    .map((type) => iconOf(type) ?? (SYMPTOM_TYPES.has(type) ? symptomOccurrenceLabel(type) : EVENT_TYPES[type].label));
   return unknown ? [...names, UNKNOWN_KIND] : names;
 }
 
@@ -345,10 +347,13 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   /** One dot per entry, stacked up from `floor`. */
   const stack = (v: RecordView, floor: number): void => {
     const entries = entriesOf(v);
-    const step = Math.min(weekW, 11, floor / Math.max(6, ...entries.map((e) => e.length)));
-    entries.forEach((days, i) =>
-      days.forEach((day, j) => layerOn(day).symptom.push({ x: mid(weeks[i]), y: floor - (j + 0.5) * step, r: Math.max(MIN_DOT, step * 0.41) })),
-    );
+    const most = Math.max(6, ...entries.map((e) => e.length));
+    const even = Math.min(weekW, 11, floor / most);
+    const radius = Math.max(MIN_DOT, even * 0.41);
+    // In a very full week dots at their least size overlap, and still all stand inside the plot.
+    const step = radius * 2 > even ? (floor - radius * 2) / (most - 1) : even;
+    const foot = floor - Math.max(radius, step / 2);
+    entries.forEach((days, i) => days.forEach((day, j) => layerOn(day).symptom.push({ x: mid(weeks[i]), y: foot - j * step, r: radius })));
   };
   /** Meals then treats by week, up from `y` or down from it. */
   const bars = (y: number, height: number, up: boolean): void => {
@@ -366,8 +371,10 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
       if (all === 0) return;
       const x = weekX(weeks[i]) + 1.4;
       const w = weekW - 2.8;
-      const mealH = (all - treats) * unit;
-      const treatH = treats * unit;
+      // A thin week still shows: a bar is never thinner than the marker's line.
+      const tallOf = (n: number) => (n === 0 ? 0 : Math.max(MARKER_LINE, n * unit));
+      const mealH = tallOf(all - treats);
+      const treatH = tallOf(treats);
       const middle = shiftDay(weeks[i].startDay, 3);
       const layer = layerOn(middle < recordStart ? recordStart : middle);
       if (mealH > 0) layer.meals.push({ x, y: up ? y - mealH : y, w, h: mealH });
@@ -413,7 +420,7 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
         pinnedLabels.push({ text: v.label, x: 0, y: tall ? top + 4 : y, align: 'left' });
       });
       bars(foodTop, FOOD_H, false);
-      const rest = kindsWithoutIcon(input, inRecord);
+      const rest = kindsNotUnderAll(input, inRecord);
       if (rest.length > 0) also.push(`Also logged: ${rest.join(', ')}`);
       break;
     }
@@ -425,8 +432,10 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
       break;
     case 'noticed': {
       rowsAt(noticed, 'marked');
-      const outside = wordsOutside(input, inRecord);
-      if (outside.length > 0) also.push(`Marked outside these weeks: ${outside.join(', ')}`);
+      const before = wordsOn(input, (day) => day < recordStart);
+      const after = wordsOn(input, (day) => day > today);
+      if (before.length > 0) also.push(`Marked before the first entry: ${before.join(', ')}`);
+      if (after.length > 0) also.push(`Marked after today: ${after.join(', ')}`);
       break;
     }
     case 'medicine':

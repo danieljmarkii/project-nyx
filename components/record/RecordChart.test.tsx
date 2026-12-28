@@ -273,7 +273,10 @@ it('the line runs under the marks, and a tick clears a gap in it', () => {
   render(<RecordChart input={inputFor('medicine')} width={358} />);
   const order = screen.root.findAll((n: { type: unknown; props: { testID?: unknown } }) => typeof n.type === 'string' && /^record-chart-(line|strip|marker)$/.test(String(n.props.testID))).map((n: { props: { testID?: unknown } }) => n.props.testID);
   expect(order).toEqual(['record-chart-line', 'record-chart-strip', 'record-chart-marker']);
-  expect(marks('record-chart-tick-gaps').length).toBeGreaterThan(0);
+  // One layer of gaps, drawn before every chapter: a gap never covers a neighbour's tick.
+  const drawn = screen.root.findAll((n: { type: unknown; props: { testID?: unknown } }) => typeof n.type === 'string' && /tick-gaps|chart-doses/.test(String(n.props.testID)));
+  expect(drawn[0].props.testID).toBe('record-chart-tick-gaps');
+  expect(new Set(drawn.slice(1).map((n: { props: { testID?: unknown } }) => n.props.testID))).toEqual(new Set(['record-chart-doses']));
 });
 
 it('two weigh ins on one day are two values, with no key clash', () => {

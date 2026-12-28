@@ -34,8 +34,8 @@ import { ThemedText } from '../ui/ThemedText';
 // the strip, its week, and how far the strip has slid. The chapter under the marker is lit by
 // interpolating its place, so no mark is drawn twice. The day goes out through `onDay` while the
 // finger moves and through `onSettle` once it lifts. The chart is memoised, so a page that keeps
-// the day in its own state draws only its caption, as long as `input` and the callbacks it hands
-// over are the same objects from one render to the next. The finger is read on the JS thread (the app has no
+// the day in its own state draws only its caption, as long as every prop it hands over (`input`, the
+// callbacks, `ref`, `initialDay`) is the same from one render to the next. The finger is read on the JS thread (the app has no
 // native gesture package); the moving is native.
 //
 // THE COUNT IS READ AT THE MARKER, not printed on every dot (R-4, R-5; the exception is recorded
@@ -256,7 +256,8 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
       },
       // Until the finger has gone sideways a scroll around the chart may have it.
       onPanResponderTerminationRequest: () => !moved,
-      onShouldBlockNativeResponder: () => moved,
+      // The same for Android, where this is read once, at the touch.
+      onShouldBlockNativeResponder: () => false,
       onPanResponderRelease: (_, g) => {
         const { layout: l, pan, day } = now.current;
         const tapped = !moved && Math.abs(g.dy) <= TAP_SLOP;
@@ -367,6 +368,7 @@ const Drawing = memo(function Drawing({ layout, marker, strip }: { layout: Recor
     <View pointerEvents="none" style={StyleSheet.absoluteFill}>
       <View style={[styles.clip, { width, height }]}>
         <Animated.View style={{ width: contentW, height, transform: [{ translateX: strip }] }} testID="record-chart-strip">
+          <TickGaps layout={layout} />
           <Ground layout={layout} />
           {layout.chapters.map((chapter, i) => (
             <Chapter key={i} chapter={chapter} layout={layout} marker={marker} />
@@ -384,6 +386,20 @@ const Drawing = memo(function Drawing({ layout, marker, strip }: { layout: Recor
     </View>
   );
 });
+
+/** The gap every tick opens in the marker's line. One layer under all the marks: a gap drawn
+ *  with its own chapter would cover the last tick of the chapter before. */
+function TickGaps({ layout }: { layout: RecordChartLayout }) {
+  const gaps = layout.chapters
+    .flatMap((c) => [...c.notes, ...c.doses])
+    .map((b): Bar => ({ x: b.x - 1, y: b.y - 1.5, w: b.w + 2, h: b.h + 3 }));
+  if (gaps.length === 0) return null;
+  return (
+    <Svg width={layout.contentW} height={layout.plotH} style={[styles.layer, { top: PLOT_TOP }]}>
+      <Marks bars={gaps} fill={theme.colorNeutralLight} testID="record-chart-tick-gaps" />
+    </Svg>
+  );
+}
 
 /** The weeks with nothing logged, and the visits: the same whichever chapter is lit. */
 function Ground({ layout }: { layout: RecordChartLayout }) {
@@ -436,7 +452,6 @@ function Chapter({ chapter, layout, marker }: { chapter: ChapterLayer; layout: R
     <>
       <Animated.View style={[styles.layer, { left, top: PLOT_TOP, opacity: lit(CHAPTER_REST) }]} testID="record-chart-chapter">
         <Svg width={right - left} height={plotH} viewBox={box}>
-          <Marks bars={[...chapter.notes, ...chapter.doses].map(cleared)} fill={theme.colorNeutralLight} testID="record-chart-tick-gaps" />
           <Marks bars={chapter.meals} fill={colorRoles.positive.glyphOnLight} testID="record-chart-meals" />
           <Marks bars={chapter.treats} fill={theme.colorAccentSoft} testID="record-chart-treats" />
           <Marks circles={chapter.symptom} fill={theme.colorEventSymptom} testID="record-chart-symptom" />
@@ -453,8 +468,6 @@ function Chapter({ chapter, layout, marker }: { chapter: ChapterLayer; layout: R
     </>
   );
 }
-/** The gap a tick opens in the marker's line. */
-const cleared = (b: Bar): Bar => ({ x: b.x - 1, y: b.y - 1.5, w: b.w + 2, h: b.h + 3 });
 /** The band's own rest: a line of ink, so it can go fainter than a mark. */
 const BAND_REST = 0.16;
 

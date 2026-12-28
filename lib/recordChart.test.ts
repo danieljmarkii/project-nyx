@@ -82,7 +82,7 @@ describe('every entry is a mark', () => {
   });
 
   it('a symptom too rare for a lane is named under All', () => {
-    expect(layoutOf(inputOf(fixture, 'all')).also).toBe('Also logged: Itching');
+    expect(layoutOf(inputOf(fixture, 'all')).also).toBe('Also logged: Itching, Medicine, Weight');
     expect(layoutOf(inputOf(fixture, 'vomit')).also).toBeNull();
   });
 
@@ -111,10 +111,10 @@ describe('every entry is a mark', () => {
 describe('what the first review found missing', () => {
   it('a worry marked before the first entry, or a day ahead, is named', () => {
     const facts = factsOf([row('m', 'meal', at('2027-01-10', 8))], TODAY, ['2027-01-15']);
-    const marked = [look('2027-01-04', ['hiding']), look('2027-01-15', ['played']), look('2027-01-21', ['stiff'])];
+    const marked = [look('2027-01-03', []), look('2027-01-04', ['hiding']), look('2027-01-15', ['played']), look('2027-01-21', ['stiff'])];
     const l = layoutOf(inputOf(facts, 'noticed', { looks: marked }));
     expect(all(l, (c) => c.words)).toHaveLength(1);
-    expect(l.also).toBe('Marked outside these weeks: Hiding, Stiff');
+    expect(l.also).toBe('Marked before the first entry: a word this version of the app can’t show yet, Hiding. Marked after today: Stiff');
   });
 
   it('a week of kinds with no icon is named under All, never left to look quiet', () => {
@@ -125,13 +125,24 @@ describe('what the first review found missing', () => {
     expect(layoutOf(inputOf(facts, 'all')).also).toBe('Also logged: Stool, Other, something this version of the app can’t show yet');
   });
 
+  it('a week of only doses or only a weigh in is named under All', () => {
+    const facts = factsOf([
+      ...['2026-12-01', '2026-12-02', '2026-12-03'].map((d) => row(`v-${d}`, 'vomit', at(d, 9))),
+      row('d', 'medication', at('2026-12-22', 9), { isDose: true }), row('w', 'weight_check', at('2026-12-29', 9)),
+    ], TODAY);
+    expect(layoutOf(inputOf(facts, 'all')).also).toBe('Also logged: Medicine, Weight');
+  });
+
   it('one very bad week leaves every other dot wider than the marker’s line', () => {
     const july = Array.from({ length: 30 }, (_, i) => row(`j${i}`, 'vomit', at('2026-07-15', 1, i)));
     const facts = factsOf([...july, row('now', 'vomit', at(TODAY, 9)), ...mealDays('2026-06-01', TODAY)], TODAY);
     for (const width of WIDTHS) {
       const dots = all(layoutOf(inputOf(facts, 'all'), width), (c) => c.symptom);
       expect(dots).toHaveLength(31);
-      dots.forEach((d) => expect(d.r * 2).toBeGreaterThan(MARKER_LINE));
+      dots.forEach((d) => {
+        expect(d.r * 2).toBeGreaterThan(MARKER_LINE);
+        expect(d.y - d.r).toBeGreaterThanOrEqual(-0.001);
+      });
     }
   });
 
