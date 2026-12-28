@@ -15,7 +15,7 @@ description: Groom the Linear board (team Culprit) and leave it healthier. Use w
 
 | Door | What belongs | Where it goes |
 |---|---|---|
-| **Before we ship** | An owner would meet it, now and then or more, on the main thing the project ships. A project that already shipped has none. Live harm keeps its own door (`/dispatch` § The sort). | Stays in the project, `Todo`, in its **Before we ship** milestone. `/dispatch` offers it as a row, and the project ships when it is closed. |
+| **Before we ship** | An owner would meet it, now and then or more, on the main thing the project ships. A project that already shipped has none. Live harm keeps its own door (`/dispatch` § The sort). | Stays in the project, `Todo`, in its **Before we ship** milestone. It goes in `/dispatch`'s wave once the core lands, and the project ships when it is closed. |
 | **Fix pack** | Real, and an owner, a vet or most work sessions would notice. It does not hold the project. | Leaves the project. Label `Fix pack`. Built in batches by `/sweep`. A wait over 60 days brings it back to the PM's report. |
 | **Not now** | It needs a coincidence, or nobody would notice. | The `Not now` status: out of every count, still searchable, one click to reopen. |
 

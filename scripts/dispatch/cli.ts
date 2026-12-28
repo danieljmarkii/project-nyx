@@ -12,8 +12,8 @@
 //   node --experimental-strip-types scripts/dispatch/cli.ts readout <facts.json>
 //
 // facts.json: PlanInput (plan.ts) with each project's `description` given inline or as
-// `descriptionFile` (a path) and its `url`, plus `updates` (every `**/dispatch run**` and
-// `**/dispatch pause**` update as `{ body, createdAt }`; this project's launch lines are
+// `descriptionFile` (a path) and its `url`, plus `updates` (every `**/dispatch run**`,
+// `**/dispatch core**` and `**/dispatch pause**` update as `{ body, createdAt }`; this project's launch lines are
 // read from them too) with `updatesSince` (how far back they were read, or `all`), `branches` (remote branch
 // names), `triggers` (list_triggers' answer), `unblock` (U lines), `index` (the ruling index id),
 // `teach`, `mainRuns` (main's workflow runs, raw), `issues` with every row's sub-issues among them
@@ -46,9 +46,11 @@
 // `appConfig` (production `select key, value from app_config`, read-only through the
 // production-read hook, as `{ key: value }`; `null` when the read failed; the keys read
 // through the allowlist resolver come from the code, never the facts file, below),
-// `goLives` (key → its go-live issue), `roots` (each issue with a `Forecast:` line: id,
+// `ownAccounts` (the PM's own account ids, from production: a key on for these alone reaches nobody
+// else), `goLives` (key → its go-live issue), `roots` (each issue with a `Forecast:` line: id,
 // description and what its output sits behind), `rowOutputs` (a row's issue → the same),
-// `lastRun`, and each issue's `createdAt` (the scope line, the follow-up alarm). The script decides every door; the
+// each finding's `priority` (Linear's number; the wave takes the most serious first), `skippedAt`
+// (when its newest `**Skipped for the run order**` was posted) and `unusual` (wave.ts), `lastRun`, and each issue's `createdAt` (the scope line, the follow-up alarm). The script decides every door; the
 // dispatcher makes the writes it prints, with the reasons it prints.
 //
 // The findings cap and the class stop (CUL-2992, findingsCap.ts): per finding, `surface`
@@ -78,6 +80,7 @@ import { kickoff, readout, renderKickoff, whyNoOffer, type Kickoff } from './pre
 import { cyclesFrom, holdsFromPlan, localTime, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
 import { ownSession, readOwnRecord, unreadFrom, utc, type SessionRecord } from './record.ts';
 import { LIVE_HARM } from './sort.ts';
+import { waveLines } from './wave.ts';
 import { checksOf, CI_WAIT_CHECK_IN_MIN, findStalls, movesOf, type Stall, type StallInput } from './stall.ts';
 import { checkInFrom, closingLine, closingLines, due, memoryCheck, parseLaunchLines, prSafe, runPosts, titleOf, validateStatusUpdate, type Closing, type Post } from './status.ts';
 import { asksForList } from './typed.ts';
@@ -87,7 +90,7 @@ import { PROJECT as LOOSE_ENDS } from '../sweep/prompt.ts';
 // What `load` adds to the facts: this session's record, the machine's clock, and where the
 // project stands by every word the PM typed (go.ts).
 type Loaded = Omit<Checked, 'project' | 'others'> &
-  Pick<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'out' | 'rollbacks' | 'allowlistKeys' | 'productionLib'> & {
+  Pick<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'tried' | 'triedFirst' | 'out' | 'rollbacks' | 'allowlistKeys' | 'productionLib'> & {
     clock: string;
     ref: ProjectRef;
     slugs: string[];
@@ -156,8 +159,10 @@ function load(file: string, fetch = false): Loaded {
   if (from && facts.updatesSince !== 'all' && !(ms(facts.updatesSince) <= ms(from))) unread.push(`the project's run updates back to ${from}, where ${state.go ? 'this go' : 'the oldest pick'} begins (in \`updatesSince\`, the time they were read back to, or "all")`);
   // With neither, that update is all there is to say what was asked for in a chat that is gone.
   if (!from && !runs.length && facts.updatesSince !== 'all') unread.push('the project\'s newest run update, which carries what the PM took out or paused before now (in `updates`, with how far back they were read in `updatesSince`, "all" where it has none)');
+  // The pass over the finished core is in an update of its own, dated by Linear (wave.ts).
+  const tries = facts.posts.filter((p) => /^\*\*\/dispatch core\*\*/.test(p.body.trim())).map((p) => p.at); // newest first
   return {
-    ...facts, project, others, ref, slugs, clock, record, self, runs, state, said, rollbacks: main.rollbacks,
+    ...facts, tried: tries[0], triedFirst: tries.at(-1), project, others, ref, slugs, clock, record, self, runs, state, said, rollbacks: main.rollbacks,
     allowlistKeys: allowlistKeysFromCode() ?? fail('could not read ALLOWLIST_FLAG_KEYS and ENGINE_KEYS from the code'),
     productionLib: productionLibFromCode() ?? fail('could not read supabase/functions, so nothing says which lib/ files production runs'),
     launches: all.launches,
@@ -227,7 +232,8 @@ function readAgain(f: Loaded): string[] {
 }
 
 // The go, first in the output: what it covers, what stops it, and what starts now.
-type Section = { lines: string[]; pauses: Pauses; starts: Starts };
+// `wave`: the same of the fixes with no row that follow the core (wave.ts).
+type Section = { lines: string[]; pauses: Pauses; starts: Starts; wave: Starts };
 function goSection(f: Loaded, p: Plan): Section {
   const s = f.state;
   const lines: string[] = [];
@@ -252,13 +258,16 @@ function goSection(f: Loaded, p: Plan): Section {
       `Moved: ${session ?? 'another session'} runs this project now${at ? ` (its update of ${at})` : ''}. Start nothing here and write no Board. Pass on what woke you. A go or a pause typed here counts: post the update printed below when one is due. An "apply" or a "merge" typed here does nothing: tell the PM at once to type it in ${session ?? 'that session'}. "take over" typed here brings the project back.`,
       ...(s.owner.unread ? [` Not read: ${s.owner.unread}`] : []),
     );
-    return { lines, pauses, starts: { now: [], held: [], night: [] } };
+    return { lines, pauses, starts: { now: [], held: [], night: [] }, wave: { now: [], held: [], night: [] } };
   }
   if (pauses.paused) say(` Paused: ${pauses.paused}`);
   say(...pauses.stop.map((x) => ` Paused: ${x}`), ...pauses.read.filter((x) => !s.open.includes(x)).map((x) => ` Not read, so nothing starts yet: ${x}`), ...pauses.note.map((x) => ` Note: ${x}`), ...s.notes.map((x) => ` Note: ${x}`));
   if (f.said.length) say(` Not given, and it holds nothing: ${f.said.map((k) => `\`${k}\``).join(', ')}`);
 
   const starts = startsNow({ launch: p.launch, state: s, pauses, now: f.clock });
+  // The go covers the wave (PM, 2026-12-28), so its fixes start as its rows do, and with none they are only named.
+  const wave = startsNow({ launch: f.go ? p.waveStart : [], state: s, pauses, now: f.clock });
+  if (p.wave) say(...waveLines(p.wave, p.alias, { start: wave.now, noGo: !f.go, later: wave.held.length ? 'the lines above to clear' : wave.night.length ? 'the morning (10 PM to 7 AM)' : undefined }));
   const named = (xs: string[]) => xs.map((r) => `PR-${r}${s.picks.has(r) ? ' (picked)' : ''}`).join(', ');
   if (starts.now.length) {
     say(`Start now, no word needed: ${named(starts.now)}`);
@@ -283,7 +292,7 @@ function goSection(f: Loaded, p: Plan): Section {
   if (out.length) say(`Left out: ${prs(out)} ("go ${out[0].split(' + ')[0]}" starts one)`);
   const going = [...s.outs.keys()].filter((r) => /^(?:running|open|parked)$/.test(rowNamed(p, r)?.state.kind ?? ''));
   if (going.length) say(`Left out after they had started, so they go on unless the PM stops them there, and start no second time: ${prs(going)}`);
-  return { lines, pauses, starts };
+  return { lines, pauses, starts, wave };
 }
 
 // The rows a go or a pick would start if a slot were free.
@@ -325,18 +334,18 @@ function lookOf(f: Loaded, p: Plan, section: Section, starts?: { at: string; why
   return lookAhead({
     now: f.clock,
     minute: morningOf(p.alias, f.launches.map((l) => l.project)),
-    starts: starts ?? (section.starts.now.length ? { at: after(f.clock, LOOK_AGAIN_MIN), why: 'in case a session started now says nothing' } : undefined),
+    starts: starts ?? (section.starts.now.length + section.wave.now.length ? { at: after(f.clock, LOOK_AGAIN_MIN), why: 'in case a session started now says nothing' } : undefined),
     quiet: atWork ? heard : undefined,
     checks: stalls.some((x) => x.kind === 'ci-wait'),
     // One sent its note is looked at once more: it says nothing here when all that is left is the PM's.
     // With no list of those sent, each look would print the note again, and book the next.
     note: stalls.flatMap((x) => x.at ?? (x.note && f.notes ? after(f.clock, CI_WAIT_CHECK_IN_MIN) : [])).sort((a, b) => ms(a) - ms(b))[0],
     // Main going green starts only what main alone holds: not what a pause does, or a stop on the PM.
-    brokeAt: section.pauses.passes && section.starts.held.some((r) => !isHeldByPause(s, s.picks.get(r))) ? section.pauses.brokeAt : undefined,
+    brokeAt: section.pauses.passes && [...section.starts.held, ...section.wave.held].some((r) => !isHeldByPause(s, s.picks.get(r))) ? section.pauses.brokeAt : undefined,
     // A row an earlier go covers is ready, and no row of the newest one. One at work may end with
     // nothing on a day no update runs, and only a look starts it again.
-    left: [...section.starts.night, ...section.starts.held].some((r) => !isHeldByPause(s, s.picks.get(r))) || (s.kind === 'live' && !isPaused(s) && (atWork || s.go!.rows.some((r) => rowNamed(p, r.row) && waits(r.row) && !s.outs.has(r.row)))) || [...s.picks].some(([name, at]) => waits(name) && !isHeldByPause(s, at)),
-    night: section.starts.night.length > 0,
+    left: [...section.starts.night, ...section.starts.held, ...section.wave.night, ...section.wave.held].some((r) => !isHeldByPause(s, s.picks.get(r))) || (s.kind === 'live' && !isPaused(s) && (atWork || s.go!.rows.some((r) => rowNamed(p, r.row) && waits(r.row) && !s.outs.has(r.row)))) || [...s.picks].some(([name, at]) => waits(name) && !isHeldByPause(s, at)),
+    night: section.starts.night.length + section.wave.night.length > 0,
     booked: f.triggers && checkInFrom(f.triggers, p.alias, f.clock, f.self),
     update: f.triggers && checkInFrom(f.triggers, p.alias, f.clock, f.self, 'progress'),
   });

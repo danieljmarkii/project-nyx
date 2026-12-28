@@ -50,6 +50,7 @@ export type OfferInput = {
   undone?: { row: RowId; why: string }[]; // rows whose merge was rolled back, which only `go <row>` starts
   leftOut?: RowId[]; // rows the PM took out, which stay out until they type `go <row>`
   finished?: { row: RowId; why: string }[]; // rows whose issue is closed with nothing merged, or with a part of it
+  wave?: number; // how many fixes follow the core before dispatch asks (wave.ts)
   forecast?: { said: number; now: number }; // the page's own number of rows, once its path has passed it
   queueOver?: string; // the 30 question limit, when it is passed and the project has not started
 };
@@ -67,6 +68,7 @@ export function offerBlock(o: OfferInput): string[] {
   const n = o.rows.length;
   const say = [
     `Each starts by itself once what it waits on has merged, 7 AM to 10 PM. A merge the rules hold still comes to you. "pause" here, or "/dispatch pause ${o.project.alias}" in any other chat, stops new ones.`,
+    ...(o.wave ? [`When the core has merged, dispatch says so, tries once to break it, then fixes up to ${o.wave} of the things an owner would run into, with no word from you. Past ${o.wave} it asks you once. A fix for something harmful always goes in.`] : []),
     ...(o.comesBack.length ? [['Some start, then come back to you:', ...o.comesBack.map((x) => `* ${inLine(x.what)}: ${x.rows.map(label).join(', ')}`)].join('\n')] : []),
     ...(o.waitsOn.length ? [[ASKS, ...o.waitsOn.map((x) => `* ${inLine(x.what)}: ${x.rows.map(label).join(', ')}`)].join('\n')] : []),
     ...(o.outside?.length ? [['These also wait for something that is not on this list:', ...o.outside.map((x) => `* ${inLine(x.what)}: ${x.rows.map(label).join(', ')}`)].join('\n')] : []),

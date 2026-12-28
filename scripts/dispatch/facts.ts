@@ -24,7 +24,7 @@ type PageInput = ProjectInput & { descriptionFile?: string };
 
 // facts.json, as the dispatcher writes it (cli.ts's header says what each one is).
 // What cli.ts reads for itself, from the code, main or the PM's words, is no fact.
-export type Facts = Omit<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'out' | 'rollbacks' | 'allowlistKeys' | 'productionLib'> & {
+export type Facts = Omit<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'tried' | 'triedFirst' | 'out' | 'rollbacks' | 'allowlistKeys' | 'productionLib'> & {
   project: PageInput;
   others?: PageInput[];
   updates?: RawPost[];

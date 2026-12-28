@@ -328,6 +328,7 @@ describe('the rows the go starts', () => {
       ...rows.map(idOf).flatMap((id) => [`**PR-${id}:** \`scripts/x${id}.ts\`. ${notes[id] ?? NOTE}`, '']),
       extra,
       `Done means (rows): ${done}`,
+      'Ships at (row): none', // wave.ts: with no such line, a row that may ship it waits while a find is open
       '',
     ].join('\n'),
   });

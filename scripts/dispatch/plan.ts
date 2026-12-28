@@ -31,7 +31,8 @@ import { classStops, findingsPerRow, hasSafetyLabel, type RowFindings } from './
 import { endOf, goFor, ROLLED_BACK, whyNotAgain, whyNotCovered, type Go } from './go.ts';
 import { aliasOf, normRow, parsePage, slugOf, type AfterItem, type Page, type PageRow, type RowId } from './page.ts';
 import { noteGaps } from './ready.ts';
-import { isFinding, LIVE_HARM, WAITING_ON_PM, liveReasons, sortFindings, type Candidate, type LiveFacts, type SortResult } from './sort.ts';
+import { coreOf, shipHold, waveOf, type Core, type Wave } from './wave.ts';
+import { isFinding, LIVE_HARM, reachesOwners, WAITING_ON_PM, liveReasons, sortFindings, type Candidate, type LiveFacts, type SortResult } from './sort.ts';
 import type { Wake } from './stall.ts';
 import { unlinked } from './rules.ts';
 import { keptOf, pathsIn, type Kept } from '../kept/kept.ts';
@@ -120,6 +121,9 @@ export type PlanInput = {
   findings?: Candidate[]; // step 1's population reads, every candidate (sort.ts decides)
   appConfig?: Record<string, unknown> | null; // production `select key, value from app_config`; null = the read failed
   allowlistKeys?: string[]; // keys the code reads through the allowlist resolver (the object shape counts only for these)
+  ownAccounts?: string[]; // the PM's own account ids in production: a key on for these alone reaches nobody else
+  tried?: string; // when the one pass at breaking the core was posted (`**/dispatch core**`); the CLI's to set
+  triedFirst?: string; // the first of them
   goLives?: Record<string, string>; // app_config key → its go-live issue
   roots?: Root[]; // issues carrying a `Forecast:` line the page or a build note names
   rowOutputs?: Record<string, LiveFacts>; // a row's issue → what its output sits behind
@@ -258,6 +262,9 @@ export type Plan = {
   unread: string[]; // facts every start depends on and nobody read, each with the read that settles it
   doubled: { row: RowId; sessions: string[] }[]; // a row two live sessions are building
   sort?: SortResult;
+  core: Core;
+  wave?: Wave; // undefined when the facts carry no findings
+  waveStart: string[]; // its fixes the slots allow now, most serious first
   alarms: Alarm[];
   alarmHeld: Record<string, string>; // a door-3 candidate the alarms hold → why
   findingsByRow: RowFindings[]; // CUL-2992: the per-row findings cap
@@ -1148,6 +1155,23 @@ export function planDispatch(given: PlanInput): Plan {
     mainMigrations: input.mainMigrations,
     unmergedMigrations,
     allowlistKeys: input.allowlistKeys,
+    ownAccounts: input.ownAccounts,
+  };
+  // The core, and how far it has come (wave.ts, CUL-3386).
+  const core = coreOf(me.page, (r) => {
+    const on = waitsFor(me.page, r, input.issues);
+    return [...on.rows, ...me.page.rows.filter((o) => o.id && o.issues.some((x) => on.issues.includes(x))).flatMap((o) => partsOf(o.id))];
+  }, Object.values(input.goLives ?? {}));
+  const coreLeft = core.rows.filter((r) => !mergedRow(r));
+  // The rows one waits for, straight or through another, on the path or off it.
+  const reached = (id: RowId) => {
+    const seen = new Set<RowId>();
+    const todo = me.page.rows.filter((r) => r.id === id);
+    for (let n = 0; n < todo.length; n++) {
+      const on = waitsFor(me.page, todo[n], input.issues);
+      for (const o of me.page.rows) if (o.id && o.id !== id && !seen.has(o.id) && (partsOf(o.id).some((x) => on.rows.includes(x)) || o.issues.some((x) => on.issues.includes(x)))) todo.push((seen.add(o.id), o));
+    }
+    return seen;
   };
   const sort = input.findings
     ? sortFindings({
@@ -1155,6 +1179,7 @@ export function planDispatch(given: PlanInput): Plan {
         page: me.page,
         candidates: input.findings,
         ...darkCtx,
+        core: { open: coreLeft.length > 0, last: coreLeft.at(-1), ship: core.ship },
         goLives: input.goLives,
         issueStates: Object.fromEntries(Object.entries(input.issues).map(([k, f]) => [k, f.state])),
         rowIssues,
@@ -1205,7 +1230,8 @@ export function planDispatch(given: PlanInput): Plan {
       page: me.page,
       findings: input.findings ?? [],
       classRulings: input.classRulings,
-      door3,
+      // A third issue of one class waits for its design brief in the wave too.
+      door3: [...door3, ...(sort?.sorted ?? []).filter((x) => x.door === 'wave').map((x) => ({ id: x.id, blocks: coreLeft.at(-1) ?? core.rows.at(-1) ?? '' }))],
       rowState: alarmRowState,
       liveHarm,
     }),
@@ -1220,6 +1246,71 @@ export function planDispatch(given: PlanInput): Plan {
     for (const r of a.holdsRows) verdicts.find((v) => v.row === r)?.reasons.push(a.reason);
     for (const c of a.holdsCandidates) alarmHeld[c] = a.reason;
   }
+
+  // ---- the wave (CUL-3386) ---------------------------------------------------------------
+  const byIssue = new Map((input.findings ?? []).map((c) => [c.id, c]));
+  const noRowOf = (l: Launch) => l.project === me.alias && !me.page.rows.some((r) => names(l, r) || r.issues.includes(l.issue));
+  const ownFixes = input.launches.filter((l) => l.issue && noRowOf(l));
+  const openPrOf = (id: string) => input.prs.find((p) => p.state === 'open' && (new RegExp(`\\b${id}\\b`).test(p.title) || ownFixes.some((l) => l.issue === id && l.branch === p.headRef)));
+  const heldFix = (c: Candidate): { why: string } | undefined => {
+    const f = input.issues[c.id];
+    if (!f?.labels || !f.blockedBy) return { why: `${f ? 'its labels and what blocks it were' : 'its issue was'} not read (add it to \`issues\`, with \`labels\` and \`blockedBy\`)` };
+    const on = f.blockedBy.filter((b) => b.open).map((b) => b.id);
+    const loop = me.page.rows.find((r) => core.ship.includes(r.id) && r.issues.some((x) => on.includes(x)));
+    if (loop) return { why: `it waits for ${on.join(', ')}, and PR-${loop.id}, which that is, waits for the wave: take that relation off, or ask the PM to leave it out` };
+    if (on.length) return { why: `it waits for ${on.join(', ')}` };
+    if (f.waits) return { why: `its issue says it waits: "${f.waits}"` };
+    if (alarmHeld[c.id]) return { why: alarmHeld[c.id] };
+    const file = pathsIn(`${c.title} ${c.description}`).find((x) => fileHolders.has(x));
+    return file ? { why: `${file} is held by ${fileHolders.get(file)!.join(', ')}` } : undefined;
+  };
+  const landed = coreLeft.length ? [] : core.rows.map((r) => states.get(r)).flatMap((x) => (x?.kind === 'merged' ? input.prs.filter((p) => p.number === x.pr).map(mergedAt) : []));
+  // Every issue a core row waits for, straight or through another: the row cannot start before it is fixed.
+  const heldBy = new Map<string, RowId[]>();
+  for (const id of coreLeft) {
+    const r = me.page.rows.find((x) => x.id === id)!;
+    const todo = [r, ...me.page.rows.filter((x) => reached(id).has(x.id) && !mergedRow(x.id))].flatMap((x) => [...x.issues, ...waitsFor(me.page, x, input.issues).issues]);
+    for (let n = 0; n < todo.length; n++)
+      for (const x of [...(input.issues[todo[n]]?.blockedBy ?? []).filter((b) => b.open).map((b) => b.id), ...(input.findings ?? []).filter((c) => c.open && c.blocks?.includes(todo[n])).map((c) => c.id)]) if (!todo.includes(x)) todo.push(x);
+    for (const x of todo) heldBy.set(x, [...(heldBy.get(x) ?? []), id]);
+  }
+  // The fix of a find, taken back since: by its number, or by the branch it was launched on.
+  const undoneFix = (id: string): { pr: number; at: string } | undefined => {
+    const n = issueUndone(id) ?? given.prs.filter((p) => undone.has(p.number) && ownFixes.some((l) => l.issue === id && l.branch === p.headRef)).map((p) => p.number).sort((a, b) => b - a)[0];
+    const pr = given.prs.find((p) => p.number === n);
+    return pr && { pr: pr.number, at: new Date(undoneAt(pr)).toISOString() };
+  };
+  // One of this project's that says neither which row nor which issue it was: nobody could name what came back.
+  const stray = given.prs.filter((p) => undone.has(p.number) && !rowOfPr.has(p.number) && !/\bCUL-\d+\b|\bPR-\d/.test(p.title) && (opensWith(p.title, me.alias) || p.headRef.startsWith(`claude/${me.slug}-`)) && !ownFixes.some((l) => l.branch === p.headRef));
+  const wave = input.findings
+    ? waveOf({
+        page: me.page, core, merged: mergedRow, landedAt: landed.length ? new Date(Math.max(...landed)).toISOString() : undefined, tried: input.tried, triedFirst: input.triedFirst,
+        candidates: input.findings, sorted: sort!.sorted, launches: ownFixes,
+        going: (id) => claimByIssue.has(id) || !!openPrOf(id) || ownFixes.some((l) => l.issue === id && isAlive(input.sessions[l.session ?? ''])),
+        held: heldFix, ahead: (c) => reachesOwners(c, darkCtx), holdsCore: (id) => heldBy.get(id) ?? [], undone: undoneFix, isGoLive: (id) => Object.values(input.goLives ?? {}).includes(id),
+        before: (id) => [...reached(id)], answers: (id) => !!input.issues[id]?.labels?.includes(WAITING_ON_PM),
+      })
+    : undefined;
+  // The project does not ship past its wave. Somebody has to have read the finds to say it is over.
+  const shipWait = wave ? shipHold(wave) : 'the wave: what is left to fix was not read (`findings`)';
+  // Their yes to ship with a find open answers the relation that ties it to the go-live.
+  for (const v of verdicts) if (wave?.agreed.length && core.ship.includes(v.row)) {
+    const isAgreed = (id: string) => wave.agreed.includes(id);
+    v.reasons = v.reasons.filter((r) => !isAgreed(/^its issue waits: \S+ is blocked by (CUL-\d+)$/.exec(r)?.[1] ?? ''));
+    v.holds = v.holds.filter((h) => !isAgreed(h.key));
+  }
+  if (input.findings && !core.sure) {
+    settle.push({ what: `nothing certain says which row ships the project${core.ship.length ? ` (${core.ship.map((r) => `PR-${r}`).join(', ')} read${core.ship.length === 1 ? 's' : ''} like it)` : ''}: write \`Ships at (row): <NN>\` on the page, the first row that puts it in front of owners, or \`Ships at (row): none\` where no row does` });
+    // Any row may be it, so none goes past an open find on a guess: every title list has missed one.
+    if (wave!.pending) for (const v of verdicts) if (v.row && v.state.kind === 'none') v.reasons.push('a "Ships at (row):" line on the page: finds are open, and this may be the row that ships it');
+  }
+  if (stray.length && input.findings) {
+    settle.push({ what: `${stray.map((p) => `#${p.number}`).join(', ')} was rolled back and names no issue: put its CUL number in the pull request's title, so what it fixed is a find again` });
+    for (const v of verdicts) if (core.ship.includes(v.row) && v.state.kind === 'none') v.reasons.push(`the wave: ${stray.map((p) => `#${p.number}`).join(', ')} was rolled back, and what it fixed is not known`);
+  }
+  if (core.clash) settle.push({ what: `the page's Ships at (row): line leaves out ${core.clash.map((r) => `PR-${r}`).join(', ')}, which is a go-live by its issue or its own words, so it counts as the ship step all the same: put the line right` });
+  if (shipWait) for (const v of verdicts) if (v.row && core.ship.includes(v.row) && v.state.kind === 'none') v.reasons.push(shipWait);
+  if (me.page.shipsAtUnread || (me.page.shipsAt?.length && !core.from?.startsWith('page') && !core.clash)) settle.push({ what: `the page's Ships at (row): line ("${me.page.shipsAtUnread ?? me.page.shipsAt?.join(', ')}") names no row on the page, so nothing certain says which one ships it` });
 
   // Sub-limits hold an otherwise ready row; a row that will wait on the PM, write
   // production or add a migration is checked against what is already in flight plus the
@@ -1333,6 +1424,24 @@ export function planDispatch(given: PlanInput): Plan {
     else take(v, proposal);
   }
 
+  // The wave takes the slots its rows left: nothing in it goes ahead of a row that can start.
+  const waveStart: string[] = [];
+  for (const x of wave?.ready ?? []) {
+    if (launch.length + waveStart.length >= slots) break;
+    const c = byIssue.get(x.id)!;
+    const g = gateOf({ what: c.title, note: c.description, migration: /supabase\/migrations\//.test(c.description) }, { labels: c.labels });
+    const asks = g.planGated.length > 0 || g.mode === 'DISCOVERY';
+    const production = noteWritesProduction({ what: c.title, note: c.description, migration: g.migration } as PageRow, lib);
+    if ((asks && used.waitingOnPm >= SUB_LIMITS.waitingOnPm) || (production && used.writesProduction >= SUB_LIMITS.writesProduction) || (g.migration && used.migrations >= SUB_LIMITS.migrations)) continue;
+    // Two that name one file go one after the other.
+    const files = pathsIn(`${c.title} ${c.description}`);
+    if (waveStart.some((id) => pathsIn(`${byIssue.get(id)!.title} ${byIssue.get(id)!.description}`).some((f) => files.includes(f))) || launch.some((id) => pageRow(id).hotspots.some((h) => files.some((f) => sameFile(f, h))))) continue;
+    waveStart.push(x.id);
+    if (asks) used.waitingOnPm++;
+    if (production) used.writesProduction++;
+    if (g.migration) used.migrations++;
+  }
+
   // ---- holds on the PM (step 3) ------------------------------------------------------
   type Tally = { key: string; text: string; rowsHeld: RowId[]; freesOutright: RowId[] };
   const pmMap = new Map<string, Tally>();
@@ -1392,6 +1501,9 @@ export function planDispatch(given: PlanInput): Plan {
     unread,
     doubled,
     sort,
+    core,
+    wave,
+    waveStart,
     alarms,
     alarmHeld,
     findingsByRow,
