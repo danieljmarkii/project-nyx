@@ -256,10 +256,10 @@ export function visitClipsHistoryHref(petId: string, nowMs: number = Date.now())
 }
 
 /**
- * Whether Record is open for this account. Off for everyone, and a constant because the
- * `record` switch does not exist yet: Record's own first row (CUL-3324) adds it.
- * `lib/historyDoors.test.ts` fails the day the key arrives while this still stands in for
- * it, so the real read cannot be forgotten.
+ * Whether Record is open for this account. Off for everyone, and a constant because there
+ * is no Record page to name yet. The `record` switch exists (CUL-3324) and nothing reads it.
+ * `lib/historyDoors.test.ts` fails the day the first screen reads it while this still stands
+ * in for it, so the real read cannot be forgotten.
  */
 export const RECORD_PAGE_OPEN: boolean = false;
 

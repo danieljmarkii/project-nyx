@@ -10,6 +10,9 @@ jest.mock('./supabase', () => ({
   supabase: { from: jest.fn(() => ({ select: (...args: unknown[]) => mockSelect(...args) })) },
 }));
 
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
 import {
   APP_CONFIG_DEFAULTS,
   coerceAppConfig,
@@ -261,6 +264,43 @@ describe('coerceAllowlistFlags — cache decode, legacy-tolerant', () => {
     expect(coerceAllowlistFlags({ ai_food_extraction_enabled: true })).toEqual(ALLOWLIST_FLAGS_UNSET);
     expect(coerceAllowlistFlags(undefined)).toEqual(ALLOWLIST_FLAGS_UNSET);
     expect(coerceAllowlistFlags(null)).toEqual(ALLOWLIST_FLAGS_UNSET);
+  });
+});
+
+// ── record / record_ai — SEEDED OFF, both halves of the ship-dark rule (CUL-3324) ──
+describe('Record\'s two switches resolve off for every account', () => {
+  const KEYS = ['record', 'record_ai'] as const;
+  // The value the migration writes, read off the file rather than restated here (C-34).
+  const sql = readFileSync(join(__dirname, '..', 'supabase', 'migrations', '136_record_flags.sql'), 'utf8')
+    .replace(/--.*$/gm, '');
+  const seeded = [...sql.matchAll(/\('(\w+)',\s*'([^']+)'::jsonb\)/g)]
+    .map((m) => ({ key: m[1], value: JSON.parse(m[2]) as unknown }));
+
+  it('the migration seeds exactly these two, off with nobody listed, and never over a live row', () => {
+    expect(seeded).toEqual(KEYS.map((key) => ({ key, value: { enabled: false, allowlist: [] } })));
+    expect(sql).toMatch(/ON CONFLICT \(key\) DO NOTHING/);
+  });
+
+  it.each(KEYS)('%s: off with the seeded row, with no row, and with no config at all', (key) => {
+    for (const flags of [
+      extractAllowlistFlags(seeded),
+      extractAllowlistFlags([]),
+      extractAllowlistFlags(null),
+      coerceAllowlistFlags({ ask_enabled: true }),
+    ]) {
+      expect(resolveAllowlistFlag(flags[key], 'u-1', false)).toBe(false);
+      expect(resolveAllowlistFlag(flags[key], null, false)).toBe(false);
+    }
+  });
+
+  it.each(KEYS)('%s: a listed account reaches the resolver, alone', (key) => {
+    // Non-vacuity: a key missing from ALLOWLIST_FLAG_KEYS is dropped and reads off for ever.
+    const flags = extractAllowlistFlags([{ key, value: { enabled: false, allowlist: ['pm-uid'] } }]);
+    expect(resolveAllowlistFlag(flags[key], 'pm-uid', false)).toBe(true);
+    expect(resolveAllowlistFlag(flags[key], 'u-1', false)).toBe(false);
+    const other = key === 'record' ? 'record_ai' : 'record';
+    expect(resolveAllowlistFlag(flags[other], 'pm-uid', false)).toBe(false);
+    expect(ALLOWLIST_FLAGS_UNSET).toHaveProperty(key, undefined);
   });
 });
 
