@@ -404,6 +404,9 @@ describe('what holds a start, with a go or with none', () => {
     expect(board(p.text, 'Needs you')).toMatch(/^PR-01 merged, and its session asks: "Needs your ruling: A or B\?" \("The first printer"\)/);
     const quiet = plan(facts({ ...f, needsAction: { s1: null } }), WITH_GO);
     expect(quiet.text).not.toContain('Asked after its row merged');
+    expect(quiet.text).not.toMatch(/nobody (?:knows|has read) whether/);
+    // One nobody read is said on the Board too, never left as "nothing".
+    expect(board(plan(facts({ ...f, needsAction: {} }), WITH_GO).text, 'Needs you')).toContain('perhaps an answer: nobody has read whether s1 asks something after its row merged');
     const starts = (t: string) => t.split('\n').filter((l) => l.startsWith('Start now'));
     expect(starts(p.text)).toEqual(starts(quiet.text));
     expect(progress(facts({ ...f, needsAction: { s1: 'Needs your ruling: A or B?' } }), WITH_GO)).toContain('PR-01 merged, and its session asks');

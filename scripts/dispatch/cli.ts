@@ -373,7 +373,7 @@ function kickoffOf(f: Loaded, p: Plan, { pauses, starts }: Section, adhoc = fals
   const k = !adhoc && s.owner.mine && (s.kind === 'none' || (s.kind === 'live' && (paused || pauses.offer)))
     ? kickoff(p, f.ref, { started: p.verdicts.some((v) => v.state.kind === 'merged') || f.launches.some((l) => l.project === p.alias), productionLib: f.productionLib, out: s.outs.keys() })
     : undefined;
-  return { k, open, go: { live: s.kind === 'live', paused: paused ? s.pausedAt : undefined, stopped: pauses.stop.join('; '), offered: !!k && !whyNoOffer(k, p, open), settling: open.length > 0 || s.kind === 'unread', starts, noGo: noGo(f), moves: f.wakes && movesOf(childFacts(f, p)), later: laterOf(f, p).asked } };
+  return { k, open, go: { live: s.kind === 'live', paused: paused ? s.pausedAt : undefined, stopped: pauses.stop.join('; '), offered: !!k && !whyNoOffer(k, p, open), settling: open.length > 0 || s.kind === 'unread', starts, noGo: noGo(f), moves: f.wakes && movesOf(childFacts(f, p)), later: laterOf(f, p).asked, laterUnread: laterOf(f, p).unread } };
 }
 
 // A paused project's list goes out once, not on every wake: this chat's last one is the same, word

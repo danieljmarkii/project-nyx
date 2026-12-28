@@ -25,8 +25,8 @@ export type BoardShape = 'table' | 'digest';
 // message or the go itself is still to be read, so it asks for no go and no pick yet. `starts`:
 // which ready rows this run starts, leaves to the morning or holds. `noGo`: no go can count here,
 // so nobody is told to type one. `moves`: whose move each open pull request is; without it (no wake
-// was read) each is the PM's. `later`: what sessions ask after their row merged. Absent, the Board asks for picks and says nothing of it.
-export type BoardGo = { live: boolean; paused?: string; stopped?: string; offered?: boolean; settling?: boolean; starts?: Starts; noGo?: boolean; moves?: PrMove[]; later?: { row: string; title: string; asks: string }[] };
+// was read) each is the PM's. `later`: what sessions ask after their row merged, and `laterUnread` the ones nobody read. Absent, the Board asks for picks and says nothing of it.
+export type BoardGo = { live: boolean; paused?: string; stopped?: string; offered?: boolean; settling?: boolean; starts?: Starts; noGo?: boolean; moves?: PrMove[]; later?: { row: string; title: string; asks: string }[]; laterUnread?: string[] };
 
 export type BoardInput = {
   plan: Plan;
@@ -148,6 +148,7 @@ export function asksFor(plan: Plan, go?: BoardGo): string[] {
   const aside = plan.wave?.finished ? plan.wave.aside : [];
   return [
     ...(go?.later ?? []).map((x) => `${x.row} merged, and its session asks: "${cell(x.asks)}" ("${cell(x.title)}")`),
+    ...(go?.laterUnread?.length ? [`perhaps an answer: nobody has read whether ${go.laterUnread.join(', ')} asks something after its row merged`] : []),
     ...(aside.length ? [`a yes to ship with ${aside.join(', ')} open ("skip ${aside[0]}")`] : []),
     ...(past.length ? [`which of ${past.length} more fix${past.length === 1 ? '' : 'es'} go out, past the ${plan.wave!.size} the wave holds: ${past.map((x) => x.id).join(', ')} ("go ${past[0].id}" starts one)`] : []),
     ...(go?.paused ? [`${go.noGo ? '"go" and its number starts a row' : '"go project" starts it again'} (you paused it ${md(go.paused)})`] : []),

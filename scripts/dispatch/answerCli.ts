@@ -67,13 +67,16 @@ if (command === 'show' && args.length) {
   for (const session of args) {
     const x = all.find((a) => a.session === session);
     const page = nextPage(rec.listedSaid.get(session), x?.at);
+    // An answer the PM has typed to the ask known here is told all the same.
     if (page === 'too large') lines.push(`${session}: what it said cannot be read here, so what it asks is answered in that session`);
-    else if (page) {
+    if (page === 'too large' && (!x || x.state === 'show' || x.state === 'waits' || x.state === 'shared')) continue;
+    if (page && page !== 'too large') {
       reads++;
       lines.push(`${session}: list_events · session_id ${session} · kinds ["assistant"] · limit ${page.limit}${page.before ? ` · before_id ${page.before}` : ''}, then run this again at once`);
     } else if (!x) lines.push(`${session}: it prints no ask, so what it asks is answered in that session`);
     else if (x.state === 'shared') lines.push(`${session}: its ask shares the number ${x.ask.code} with another session's, so neither is answered here. Tell the PM to answer both in their own sessions`);
-    else if (x.state === 'unclear') lines.push(`${session}: the PM's last word on ask ${x.ask.code} does not read as an answer to it ("${x.why}"), ${x.out ? 'and an earlier answer went out already. Tell the PM at once to say this one in that session' : 'so nothing goes out. Give them the form and the number again'}`);
+    else if (x.slip) lines.push(`${session}: ask ${x.ask.code} waits, and the PM answered a number no ask here has ("${x.why}"). Give them the number`);
+    else if (x.state === 'unclear') lines.push(`${session}: the PM's last word on ask ${x.ask.code} does not read as an answer to it ("${x.why}"), ${x.out ? `and an earlier answer ${x.out === 'yes' ? 'went out already' : 'may have gone out before this record begins'}. Tell the PM at once to say this one in that session` : 'so nothing goes out. Give them the form and the number again'}`);
     else if (x.state === 'show') lines.push(...(x.again ? [`${session}: it asks again. Tell the PM that an answer to the one shown before does not count`] : []), `${session}: show the PM this, whole and unchanged:`, '', blockOf(x.ask), '');
     else if (x.state === 'waits') lines.push(`${session}: ask ${x.ask.code} is shown and waits for the PM`);
     else if (x.state === 'read') (reads++, lines.push(`${session}: ask ${x.ask.code} is answered. get_event · session_id ${self} · event_uuid ${x.answer}, then run this again`));

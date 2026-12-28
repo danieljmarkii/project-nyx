@@ -60,9 +60,22 @@ export function codeOf(a: Omit<Ask, 'code'>): string {
 }
 
 // A question about a merge or a database change, which no answer here can give.
-const NOT_HERE = /\bsquash|\bmerge now\b|\bship #?\d|\bapply (?:the )?migrations?\b|\b(?:can|may|shall|should|could) (?:I|we) (?:now )?(?:merge|apply|deploy|ship)\b|\bapply migration\b|\brun (?:the )?migration\b|\bapply\s+(?:migration\s+)?\d{3}\b|\bmerge\s+(?:#?\d|it\b|this\b|(?:the |my |this )?(?:PR|pull request)\b)|\bto merge\s*(?:[?.!)]|$)|\bself-merge: held\b/im;
+const NOT_HERE = /\bsquash[- ]?merge|\bmerge now\b|\bship #?\d|\bapply (?:the )?migrations?\b|\b(?:can|may|shall|should|could) (?:I|we) (?:now )?(?:merge|apply|deploy|ship)\b|\bapply migration\b|\brun (?:the )?migration\b|\bapply\s+(?:migration\s+)?\d{3}\b|\bmerge\s+(?:#?\d|it\b|this\b|(?:the |my |this )?(?:PR|pull request)\b)|\bto merge\s*(?:[?.!)]|$)|\bself-merge: held\b/im;
 
 export const blockOf = (a: Ask) => [`**Ask ${a.code} · ${a.alias} · ${a.row} · ${a.kind}**`, '', a.body, '', closeOf(a.code, a.kind)].join('\n');
+
+// What a chat may not draw: a tag, a comment, a picture, a link's title or note, words behind a code
+// fence, an invisible character. The PM answers what they saw, so anything that could be one is refused
+// and nothing is read past. In code marks a tag is drawn as it stands.
+const TAG = /<[a-z!/?]/i;
+const outsideCode = (s: string) => s.replace(/\\[^]/g, ' ').replace(/```[^]*?```|`[^`\n]*`/g, ' ');
+function hides(body: string): string | undefined {
+  const drawn = outsideCode(body);
+  if (TAG.test(drawn)) return 'a tag or a comment';
+  if (/!\[|\]\([^)]*[\s(]|^[\s>*+\-\d.)]*\[[^\]]+\]:/m.test(drawn)) return "a picture, or a link's title or note";
+  if (/^[\s>*+\-\d.)]*(?:```|~~~)[^\n`]*\S[ \t]+\S/m.test(body)) return 'words after a code fence';
+  return /\p{Cf}/u.test(body.replace(/(?<=[\p{Extended_Pictographic}\ufe0f])\u200d/gu, '')) ? 'an invisible character' : undefined;
+}
 
 export function makeAsk(i: { alias: string; row: string; kind: string; body: string }): { ask: Ask; block: string } | { why: string } {
   const kind = KINDS.find((k) => k === i.kind);
@@ -71,9 +84,8 @@ export function makeAsk(i: { alias: string; row: string; kind: string; body: str
   if (!a.body) return { why: 'it asks nothing' };
   const lines = a.body.split('\n');
   if (lines.some((l) => HEAD.test(l) || CLOSE.test(l))) return { why: 'its text holds another ask' };
-  // Whoever reads the chat would not see it, and the PM answers what they saw. In code marks a tag shows.
-  const drawn = a.body.replace(/```[^]*?```|`[^`\n]*`/g, '');
-  if (/<!--|<\/?[a-z][^>]*>|^\s*\[[^\]]+\]:|\]\([^)\s]*\s+["'(]/im.test(drawn) || /\p{Cf}/u.test(a.body)) return { why: 'part of its text would not show in a chat (a tag, a comment, a link note or an invisible character). Put a tag in code marks' };
+  const unseen = hides(a.body);
+  if (unseen) return { why: `part of its text would not show in a chat (${unseen}). Put a tag in code marks, and write a link plainly` };
   if (kind === 'plan' && !/^\s*\*\*Files\.?\*\*/m.test(a.body)) return { why: 'a plan is asked whole, with its **Files.** in it, never by pointing at where it was posted' };
   const no = NOT_HERE.exec(a.body.replace(/`/g, ''));
   if (no) return { why: `it says "${no[0].trim()}", and a merge or a database change is typed where it runs. Take that out of the ask, and ask for it by the rule it has` };
@@ -91,8 +103,7 @@ export const same = (a: Ask, b: Ask) => a.code === b.code && a.alias === b.alias
 export function readAsks(text: string): Ask[] {
   const out: Ask[] = [];
   let open: { head: RegExpExecArray; from: number } | undefined;
-  // One inside a comment or a fold was shown to nobody.
-  const lines = text.replace(/\r\n?/g, '\n').replace(/<!--[^]*?(?:-->|$)|<details\b[^]*?(?:<\/details>|$)/gi, '').split('\n').map((l) => l.trimEnd());
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trimEnd());
   lines.forEach((l, n) => {
     const head = HEAD.exec(l);
     if (head) open = { head, from: n + 1 };
@@ -105,6 +116,10 @@ export function readAsks(text: string): Ask[] {
   });
   return out;
 }
+
+// Those the PM could see: under a tag that a chat may fold or hide, none is.
+export const asksShown = (text: string): Ask[] =>
+  readAsks(text).filter((a) => !TAG.test(outsideCode(text.replace(/\r\n?/g, '\n').split(blockOf(a).split('\n')[0])[0])));
 
 // ---- the proof, made by the session that asked --------------------------------------------------
 
@@ -137,7 +152,7 @@ export function prove(p: Pointer, own: Own, read: Reader, now: string): Proof {
   if (untyped) return { why: `the answer ${untyped}` };
   const said = s.assistant?.internal_anthropic_catchall;
   if (!said || said.message?.role !== 'assistant' || said.parent_tool_use_id) return { why: 'what it points at as shown is nothing that session said' };
-  if (!readAsks(textOf(said.message.content)).some((x) => same(x, ask))) return { why: `ask ${ask.code} was not shown there as it stands here, whole and unchanged` };
+  if (!asksShown(textOf(said.message.content)).some((x) => same(x, ask))) return { why: `ask ${ask.code} was not shown there as it stands here, whole and unchanged` };
 
   const text = textOf(t.user!.internal_anthropic_catchall!.message!.content);
   const got = answersIn(text);
@@ -178,7 +193,7 @@ export function asksRead(rec: Pick<SessionRecord, 'events'>, self: string): Aske
 
 export const noteOf = (row: string, code: string, p?: Pointer) => `/dispatch note · ${row} · answer ${code}: ${p ? `${p.session} ${p.shown} ${p.answer}` : ''}`;
 
-export type ToPass = Asked & { state: 'shared' | 'show' | 'waits' | 'unclear' | 'read' | 'lost' | 'send' | 'sent'; answer?: string; why?: string; words?: string; note?: string; since?: string[]; again?: true; out?: true };
+export type ToPass = Asked & { state: 'shared' | 'show' | 'waits' | 'unclear' | 'read' | 'lost' | 'send' | 'sent'; answer?: string; why?: string; words?: string; note?: string; since?: string[]; again?: true; out?: 'yes' | 'maybe'; slip?: true };
 
 // Where each ask stands here: to be shown, waiting for the PM, or answered and to be passed on.
 export function toPass(rec: SessionRecord, self: string): ToPass[] {
@@ -187,7 +202,7 @@ export function toPass(rec: SessionRecord, self: string): ToPass[] {
     if (asked.some((y) => y !== x && y.ask.code === x.ask.code)) return { ...x, state: 'shared' };
     const time = (t: Turn) => ms(t.stamp ?? t.at);
     // The one the answer stands under, or the last one here.
-    const shows = rec.turns.filter((t) => t.who === 'session' && time(t) >= ms(x.at) && readAsks(t.text).some((a) => same(a, x.ask)));
+    const shows = rec.turns.filter((t) => t.who === 'session' && time(t) >= ms(x.at) && asksShown(t.text).some((a) => same(a, x.ask)));
     // Another ask of this row was shown before, or this one was, so what was typed under it is over.
     const again = rec.turns.some((t) => t.who === 'session' && readAsks(t.text).some((a) => a.alias === x.ask.alias && a.row === x.ask.row));
     if (!shows.length) return { ...x, state: 'show', ...(again ? { again } : {}) };
@@ -195,9 +210,10 @@ export function toPass(rec: SessionRecord, self: string): ToPass[] {
     const answer = rec.turns.findLast((t) => t.who === 'person' && time(t) >= time(shows[0]) && new RegExp(`\\banswer\\s+#?${x.ask.code}\\b`, 'i').test(t.text.replace(/[*`]/g, '')));
     // One to a number nobody asks under is a slip, and the PM thinks it is answered.
     const slip = rec.turns.findLast((t) => t.who === 'person' && time(t) >= time(shows[0]) && /^\s*answer\s+#?\d/im.test(t.text) && !asked.some((y) => t.text.includes(y.ask.code)));
-    if (!answer) return slip ? { ...x, state: 'unclear', why: clip(slip.text) } : { ...x, state: 'waits' };
+    if (!answer) return slip ? { ...x, state: 'unclear', why: clip(slip.text), slip: true } : { ...x, state: 'waits' };
     const words = wordsFor(answer.text, x.ask.code);
-    const out = rec.sent.some((s) => s.session === x.session && s.message.startsWith(noteOf(x.ask.row, x.ask.code)));
+    // A record that begins in the middle has lost what was sent before that.
+    const out = rec.sent.some((s) => s.session === x.session && s.message.startsWith(noteOf(x.ask.row, x.ask.code))) ? 'yes' : rec.whole ? undefined : 'maybe';
     if (!words) return { ...x, state: 'unclear', why: clip(answer.text), ...(out ? { out } : {}) };
     // The session will read the platform's copy, so it is read here first: one the platform keeps under
     // another id, or says nobody typed, would go out and count for nothing with nobody told here.

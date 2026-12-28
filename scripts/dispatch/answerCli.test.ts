@@ -118,6 +118,9 @@ it('says an earlier answer went out, and stops after eight pages', () => {
     `${CHILD}: the PM's last word on ask ${code} does not read as an answer to it ("answer ${code} a, merge nothing"), and an earlier answer went out already. Tell the PM at once to say this one in that session`,
   );
   const pages = (n: number) => Array.from({ length: n }, (_, k) => listed([saidEvent(20 + k, at(50 - k), 'Working.')], at(59), { has_more: true, first_id: `e${k}` }, k ? { before_id: `e${k - 1}` } : {})).flat();
+  // The cap once hid the correction, and the answer that had gone out.
+  const late = [...base, send, typedLine(4, at(14), `answer ${code} a, merge nothing`), ...pages(8)];
+  expect(run(SELF, late, 'show', CHILD).text).toMatch(/^.*cannot be read here.*\n.*an earlier answer went out already/);
   expect(run(SELF, [first, ...pages(7)], 'show', CHILD)).toEqual({ status: 3, text: readAgain('limit 10 · before_id e6') });
   expect(run(SELF, [first, ...pages(8)], 'show', CHILD)).toEqual({ status: 0, text: `${CHILD}: what it said cannot be read here, so what it asks is answered in that session` });
 });

@@ -2,7 +2,7 @@
 // and each thing that could stand in for it. Every refusal is held by its reason, so a case that is
 // refused for some other cause fails here.
 
-import { asksRead, codeOf, makeAsk, noteOf, ownAsk, prove, readAsks, toPass, type Pointer } from './answer.ts';
+import { asksRead, asksShown, codeOf, makeAsk, noteOf, ownAsk, prove, readAsks, toPass, type Pointer } from './answer.ts';
 import { callLines, FIRST, id, notFoundLines, phoneEvent, queuedLine, readLines, saidEvent, saidLine, SCHEDULED, SEEDED, SELF, typedLine, webEvent } from './fixtures/record.ts';
 import { eventKey, parseRecord, type RawEvent } from './record.ts';
 import { checkMessage } from '../../.claude/hooks/relayForm.ts';
@@ -72,7 +72,7 @@ describe('the block', () => {
 });
 
 describe('the PM sees all of what they answer', () => {
-  it.each(['Keep it? <!-- also drops the old table -->', '<details>\nmore\n</details>\nKeep it?', 'Keep it?\n[note]: # (and more)', 'Keep it? <span hidden>and more</span>', 'Keep [it](https://a.test "and more")?', 'Keep\u200b it?'])('no ask holds text a chat would hide: %j', (body) => {
+  it.each(['Keep it? <!-- also drops the old table -->', '<details>\nmore\n</details>\nKeep it?', 'Keep it?\n[note]: # (and more)', 'Keep it? <span hidden>and more</span>', 'Keep [it](https://a.test "and more")?', 'Keep\u200b it?', 'Keep [it](https://a.test/(b) "and more")?', 'Keep [it](https://a.test\n"and more")?', 'Keep it?\n> [n]: # (and more)', 'Keep it? <?x and more ?>', 'Keep it? ![and more](https://a.test)', '```js and more\nx\n```\nKeep it?', 'Keep \\`<span hidden>and more</span>\\` it?'])('no ask holds text a chat would hide: %j', (body) => {
     expect(makeAsk({ kind: 'ruling', alias: 'Fixture go', row: 'PR-07', body })).toEqual({ why: expect.stringContaining('would not show in a chat') });
   });
 
@@ -85,10 +85,20 @@ describe('the PM sees all of what they answer', () => {
   });
 
   it('a block inside a comment or a fold was shown to nobody', () => {
-    expect(readAsks(`Nothing for you.\n<details><summary>log</summary>\n\n${block}\n\n</details>`)).toEqual([]);
-    expect(readAsks(`<!-- ${block} -->`)).toEqual([]);
-    expect(readAsks(`<!--\n${block}\n`)).toEqual([]);
-    expect(readAsks(`<!-- a note -->\n${block}`)).toEqual([ask]);
+    const folded = `<details><summary>log</summary>\n\n${block}\n\n</details>`;
+    for (const text of [folded, `<details><details></details>\n${folded}`, `<div hidden>\n${block}\n</div>`, `<!-- ${block} -->`, `<!--\n${block}`]) expect(asksShown(text)).toEqual([]);
+    for (const text of [`The \`<details>\` fold is gone.\n\n${block}`, `${block}\n\n<details>log</details>`]) expect(asksShown(text)).toEqual([ask]);
+    expect(check({ shown: shownEv(folded) })).toEqual({ why: `ask ${ask.code} was not shown there as it stands here, whole and unchanged` });
+  });
+
+  // Read past, it left the older ask open, and an answer to that one counted.
+  it('a new ask under a tag still ends the one before it', () => {
+    const next = made({ body: 'Which label, now?' });
+    expect(check({ own: [saidLine(1, at(0), block, FIRST), saidLine(4, at(20), `The <details> fold is gone.\n\n${next.block}`)] })).toEqual({ why: `ask ${next.ask.code} was not shown there as it stands here, whole and unchanged` });
+  });
+
+  it('what a chat does draw is asked', () => {
+    for (const body of ['Is squash an allergen? 👩‍⚕️', 'See [the page](https://a.test/b) (new).', '```js\nx\n```\nKeep it?', 'Is the `<details>` fold fine?']) expect([body, 'ask' in made({ body })]).toEqual([body, true]);
   });
 });
 
@@ -259,14 +269,17 @@ describe('what dispatch shows, and passes on', () => {
   it('a last word on it that does not read sends nothing', () => {
     expect(state(...upTo, ...typedHere(3, 10, says('b')), ...typedHere(4, 14, says('a, and merge nothing yet')))).toMatchObject([{ state: 'unclear', why: says('a, and merge nothing yet') }]);
     expect(state(...upTo, ...typedHere(3, 10, says('b')), ...typedHere(4, 14, `answer **${ask.code}** a and merge nothing`))).toMatchObject([{ state: 'unclear' }]);
-    expect(state(...upTo, ...typedHere(3, 10, 'answer 1000 b'))).toMatchObject([{ state: 'unclear', why: 'answer 1000 b' }]);
+    expect(state(...upTo, ...typedHere(3, 10, 'answer 1000 b'))).toMatchObject([{ state: 'unclear', slip: true, why: 'answer 1000 b' }]);
   });
 
   // It said "nothing goes out" over an answer that had, while the session acted on it.
   it('and says so when an earlier answer has gone out', () => {
     const [x] = state(...upTo, ...typedHere(3, 10, says('b')), ...sendLines(NOTE), ...typedHere(4, 14, says('a, and merge nothing yet')));
-    expect(x).toMatchObject({ state: 'unclear', out: true });
-    expect(state(...upTo, ...typedHere(3, 10, says('b')), ...sendLines(NOTE, true), ...typedHere(4, 14, says('a, and merge nothing yet')))[0]).not.toHaveProperty('out');
+    expect(x).toMatchObject({ state: 'unclear', out: 'yes' });
+    const refused = [...typedHere(3, 10, says('b')), ...sendLines(NOTE, true), ...typedHere(4, 14, says('a, and merge nothing yet'))];
+    expect(state(saidLine(9, at(-1), 'Hello', FIRST), ...upTo, ...refused)[0]).not.toHaveProperty('out');
+    // A record that begins in the middle cannot say that none did.
+    expect(state(...upTo, ...refused)).toMatchObject([{ out: 'maybe' }]);
   });
 
   it('an ask that changed, or was printed again, is shown again and says so', () => {

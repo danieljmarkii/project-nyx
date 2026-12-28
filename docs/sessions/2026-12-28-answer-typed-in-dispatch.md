@@ -18,6 +18,10 @@
 | A merge or an apply is refused inside an answer, and an ask for one is not made | Reading `answer 4812 merge` as the typed merge |
 | A plan go for a database change row can be answered in dispatch, and its `apply` cannot | Holding both. The plan writes a file and runs nothing |
 
+## What the readers broke
+
+Three reads, and none found anything but the PM's typed message that could count. Each found ways the PM's own words could be lost around it: a stop typed inside an answer, a question that changed after it was shown, a correction typed after the note went out, a question nobody could see whole. All are fixed. **The last read failed the fix it was given**, and the repair of that has been read by no reviewer: its own counterexamples were replayed on it, each came out right, and each new check has a mutant that dies.
+
 ## What to watch
 
 The done line needs one plan and one question answered this way for real, and no session was started with the new rules before this merged. The next plan or ruling that stops a dispatched session is the test.
