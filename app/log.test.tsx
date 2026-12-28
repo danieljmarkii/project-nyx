@@ -1084,7 +1084,7 @@ describe('/log — Log it now: the held link goes on the new log (CUL-3247)', ()
 describe('/log — the note box says where the note goes (CUL-3334)', () => {
   it.each([
     ['vomit', 'Printed on the vet report.'],
-    ['stool_normal', "Printed on the vet report if there's a photo."],
+    ['stool_normal', 'May be printed on the vet report, with a photo.'],
     ['other', 'Not printed on the vet report.'],
     ['weight_check', 'Not printed on the vet report.'],
   ])('%s', (type, cue) => {

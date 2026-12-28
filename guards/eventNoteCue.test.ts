@@ -1,16 +1,17 @@
 // Every note box says where the note goes (CUL-3334; ruled 2026-11-29).
 //
 // Two halves. The SCAN finds every text field in `app/` and `components/` that takes a note,
-// and fails on one with no cue under it. The PIN holds the cue's words to what the vet report
-// does with `events.notes`, so neither can change without the other.
+// and fails on one with no cue under it. The PIN holds the cue's words to every line of
+// `generate-report/report.ts` that touches an event's note, and to the lists those lines filter
+// by. The renderers are not pinned: they can print only what that file puts on the snapshot.
 //
 // WHAT COUNTS AS A NOTE BOX: a `<TextInput>` or `<TextField>` whose `value`, `placeholder`,
-// `label`, `accessibilityLabel` or `onChangeText` names a note. WHAT COUNTS AS A CUE: a call
-// or constant in CUES within CUE_WINDOW characters after the field closes.
+// `label`, `accessibilityLabel` or `onChangeText` says "note" or "notice". WHAT COUNTS AS A
+// CUE: `eventNoteCue(` within CUE_WINDOW characters after the field closes, or a look's own cue
+// in the one file that also edits looks. A screen that WRITES an event's typed note and is not
+// one of the three is caught by the write, whatever its box says.
 //
-// WHAT IT DOES NOT CLAIM. It is syntactic: a note box whose props never say "note", or one
-// built on another input component, is not found; the box count below catches the three this
-// guard was written for going missing. That the right TYPE reaches the cue is the screens'
+// WHAT IT DOES NOT CLAIM. It is syntactic. That the right TYPE reaches the cue is the screens'
 // own suites (`app/log.test.tsx`, `SimpleEventConfirm.test.tsx`,
 // `editEvent.leafContract.test.tsx`).
 
@@ -24,7 +25,7 @@ import {
   NOTE_MAY_PRINT_BY_FOOD,
   NOTE_NOT_PRINTED,
   NOTE_PRINTED,
-  NOTE_PRINTED_WITH_PHOTO,
+  NOTE_MAY_PRINT_WITH_PHOTO,
   eventNoteCue,
 } from '../constants/eventNoteCue';
 import { blankComments } from './blankComments';
@@ -32,7 +33,10 @@ import { createFixtureRoot, removeFixtureRoot, writeFixture } from './fixtureRoo
 
 const ROOT = path.resolve(__dirname, '..');
 const SCAN_DIRS = ['app', 'components'];
-const CUES = /\beventNoteCue\(|\bLOOK_NOTE_CUE\b|\blookNoteCue\(/;
+const EVENT_CUE = /\beventNoteCue\(/;
+/** Edits a look's note beside the event's own, so its look box carries the look's cue. */
+const LOOK_CUE_FILES = ['app/edit-event.tsx'];
+const LOOK_CUE = /\bLOOK_NOTE_CUE\b/;
 const CUE_WINDOW = 200;
 
 /** The boxes that write `events.notes`. Each must be found AND carry `eventNoteCue`. */
@@ -50,8 +54,8 @@ const OTHER_NOTES: Record<string, { boxes: number; writes: string }> = {
   'components/event/StoolFieldsEditor.tsx': { boxes: 1, writes: 'event_ai_analysis.foreign_material_note' },
   'components/event/VomitFieldsEditor.tsx': { boxes: 1, writes: 'event_ai_analysis.foreign_material_note' },
   'components/historyV2/SearchField.tsx': { boxes: 1, writes: 'nothing: it searches notes' },
-  'components/profile/AddMedicationModal.tsx': { boxes: 1, writes: 'medications.schedule_notes' },
-  'components/profile/TrialCompletionSheet.tsx': { boxes: 2, writes: 'diet_trials.outcome_notes' },
+  'components/profile/AddMedicationModal.tsx': { boxes: 1, writes: 'medications.schedule_notes (prints on the vet report)' },
+  'components/profile/TrialCompletionSheet.tsx': { boxes: 2, writes: 'diet_trials.outcome_notes (prints on the vet report; the sheet says so)' },
   'components/reportV2/SendSheet.tsx': { boxes: 1, writes: 'the email the owner is sending the vet' },
   'components/vetfiles/VetDocumentMetaSheets.tsx': { boxes: 1, writes: 'a vet document’s notes' },
   'components/vetvisits/AfterVisitBody.tsx': { boxes: 1, writes: 'vet_visits.notes' },
@@ -60,7 +64,7 @@ const OTHER_NOTES: Record<string, { boxes: number; writes: string }> = {
   'components/vetvisits/VisitSheet.tsx': { boxes: 1, writes: 'vet_visits.notes' },
 };
 
-export interface NoteBox { line: number; hasCue: boolean; hasEventCue: boolean }
+export interface NoteBox { line: number; hasEventCue: boolean; hasLookCue: boolean }
 
 /** Index just past the JSX tag opening at `start`: the first `>` outside braces and quotes. */
 function tagEnd(src: string, start: number): number {
@@ -80,7 +84,7 @@ function tagEnd(src: string, start: number): number {
   return src.length;
 }
 
-const NOTE_PROP = /\b(?:value|placeholder|label|accessibilityLabel|onChangeText)=(?:"[^"]*note|\{[^\n]*note)/i;
+const NOTE_PROP = /\b(?:value|placeholder|label|accessibilityLabel|onChangeText)=(?:"[^"]*(?:note|notic)|\{[^\n]*(?:note|notic))/i;
 
 export function findNoteBoxes(rawSource: string): NoteBox[] {
   const src = blankComments(rawSource);
@@ -95,8 +99,8 @@ export function findNoteBoxes(rawSource: string): NoteBox[] {
     const after = src.slice(end, end + (next === -1 ? CUE_WINDOW : Math.min(CUE_WINDOW, next)));
     out.push({
       line: src.slice(0, m.index).split('\n').length,
-      hasCue: CUES.test(after),
-      hasEventCue: /\beventNoteCue\(/.test(after),
+      hasEventCue: EVENT_CUE.test(after),
+      hasLookCue: LOOK_CUE.test(after),
     });
   }
   return out;
@@ -119,7 +123,7 @@ function sources(root: string): string[] {
 export function noteBoxProblems(root: string, others: typeof OTHER_NOTES): string[] {
   const problems: string[] = [];
   for (const rel of sources(root)) {
-    const bare = findNoteBoxes(fs.readFileSync(path.join(root, rel), 'utf8')).filter((b) => !b.hasCue);
+    const bare = findNoteBoxes(fs.readFileSync(path.join(root, rel), 'utf8')).filter((b) => !b.hasEventCue && !(b.hasLookCue && LOOK_CUE_FILES.includes(rel)));
     const allowed = others[rel]?.boxes ?? 0;
     if (bare.length === allowed) continue;
     problems.push(
@@ -144,7 +148,28 @@ describe('every note box says where the note goes', () => {
   it.each(EVENT_NOTE_BOXES)('%s has a box for the event’s own note, with the event’s cue', (rel) => {
     const boxes = findNoteBoxes(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
     expect(boxes.filter((b) => b.hasEventCue)).toHaveLength(1);
-    expect(boxes.every((b) => b.hasCue)).toBe(true);
+  });
+});
+
+/** Files in the scanned tree whose event write carries a typed note (`notes`, not `notes: null`). */
+export function noteWriters(root: string): string[] {
+  return sources(root).filter((rel) => {
+    const src = blankComments(fs.readFileSync(path.join(root, rel), 'utf8'));
+    const re = /\b(?:insertSimpleEvent|insertMeal|insertMedicationDose|insertWeightCheck|saveWeight|updateEvent)\(/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(src)) !== null) {
+      let depth = 0;
+      let i = m.index + m[0].length - 1;
+      do { if (src[i] === '(') depth += 1; else if (src[i] === ')') depth -= 1; i += 1; } while (depth > 0 && i < src.length);
+      if (/\bnotes\b(?!\s*:\s*null\b)/.test(src.slice(m.index, i))) return true;
+    }
+    return false;
+  });
+}
+
+describe('no other screen writes an event’s note', () => {
+  it('the three boxes are every writer', () => {
+    expect(noteWriters(ROOT)).toEqual(EVENT_NOTE_BOXES);
   });
 });
 
@@ -165,7 +190,7 @@ describe('the cue is true for each type, by the report’s own source', () => {
       sneeze: NOTE_PRINTED,
       lethargy: NOTE_PRINTED,
       itch: NOTE_PRINTED,
-      stool_normal: NOTE_PRINTED_WITH_PHOTO,
+      stool_normal: NOTE_MAY_PRINT_WITH_PHOTO,
       meal: NOTE_MAY_PRINT_BY_FOOD,
       medication: NOTE_NOT_PRINTED,
       weight_check: NOTE_NOT_PRINTED,
@@ -188,11 +213,23 @@ describe('the cue is true for each type, by the report’s own source', () => {
   });
 
   it('the report puts an event’s note on the page in exactly the places the cue speaks for', () => {
-    // The symptom log, the off-diet row, the off-diet mixed bowl and the photo caption. A
-    // fifth (the regular meal's note, once built) makes a line above untrue: change it there.
-    expect(report.match(/\bnotes?: e\.notes\b/g)).toHaveLength(4);
-    // The merge of a doubled log's notes (`dedupeEvents`) is the only other read off an event.
-    expect(report.match(/\be\.notes\b/g)).toHaveLength(5);
+    // Every line of the file that says `notes`. A new or moved one (the regular meal's note,
+    // once built) can make a cue untrue: check the line for that type, then update this list.
+    expect(report.split('\n').filter((l) => /\bnotes\b/.test(l)).map((l) => l.trim())).toEqual([
+      'notes: string | null',
+      // `dedupeEvents`: a doubled log keeps either twin's note.
+      'const note = rep.notes ?? cluster.find((e) => e.notes != null)?.notes ?? null',
+      'survivors.push({ ...rep, severity, notes: note, meal, dupCount: cluster.length, memberEventIds })',
+      'notes: string | null',
+      'notes: string | null',
+      'notes: e.notes,', // the symptom log
+      'note: e.notes,', // an off-diet meal
+      'note: e.notes,', // an off-diet mixed bowl
+      'notes: e.notes,', // a photo's caption
+    ]);
+    expect(report).toMatch(/const REPORT_SYMPTOM_SET = new Set<string>\(REPORT_SYMPTOM_TYPES\)/);
+    // A photo card needs a photo.
+    expect(report).toMatch(/if \(atts\.length === 0\) continue/);
     expect(report).toMatch(/const symptomLog: SymptomLogEntry\[\] = windowEvents\s*\.filter\(\(e\) => REPORT_SYMPTOM_SET\.has\(e\.type\)\)/);
     expect(report).toMatch(/for \(const e of windowEvents\) \{\s*if \(!DEDUP_OBSERVATION_TYPES\.has\(e\.type\)\) continue\s*const atts/);
     expect(report).toMatch(/DEDUP_OBSERVATION_TYPES = new Set<string>\(\[\.\.\.REPORT_SYMPTOM_TYPES, STOOL_NORMAL_TYPE\]\)/);
@@ -214,17 +251,18 @@ describe('the detector itself', () => {
   const cue = '<ThemedText>{eventNoteCue(type)}</ThemedText>';
 
   it('finds a box with no cue, and passes the same box with one', () => {
-    expect(findNoteBoxes(box)).toEqual([{ line: 1, hasCue: false, hasEventCue: false }]);
-    expect(findNoteBoxes(`${box}\n${cue}`)[0].hasCue).toBe(true);
+    expect(findNoteBoxes(box)).toEqual([{ line: 1, hasEventCue: false, hasLookCue: false }]);
+    expect(findNoteBoxes(`${box}\n${cue}`)[0].hasEventCue).toBe(true);
   });
 
   it('a cue in a comment, or under the next box, is not this box’s cue', () => {
-    expect(findNoteBoxes(`${box}\n{/* ${cue} */}`)[0].hasCue).toBe(false);
-    expect(findNoteBoxes(`${box}\n${box}\n${cue}`).map((b) => b.hasCue)).toEqual([false, true]);
+    expect(findNoteBoxes(`${box}\n{/* ${cue} */}`)[0].hasEventCue).toBe(false);
+    expect(findNoteBoxes(`${box}\n${box}\n${cue}`).map((b) => b.hasEventCue)).toEqual([false, true]);
   });
 
   it('finds a box by its value alone, and ignores a field that is not a note', () => {
     expect(findNoteBoxes('<TextInput value={notes} />')).toHaveLength(1);
+    expect(findNoteBoxes('<TextInput value={draft} label="What did you notice?" />')).toHaveLength(1);
     expect(findNoteBoxes('<TextInput value={name} placeholder="Name" />')).toHaveLength(0);
   });
 
@@ -234,11 +272,15 @@ describe('the detector itself', () => {
       writeFixture(root, 'app/bare.tsx', box);
       writeFixture(root, 'components/listed.tsx', `${box}\n${box}`);
       writeFixture(root, 'components/fine.tsx', `${box}\n${cue}`);
+      writeFixture(root, 'app/borrows.tsx', `${box}\n<T>{LOOK_NOTE_CUE}</T>`);
+      writeFixture(root, 'app/writes.tsx', 'updateEvent(id, { at: f(x), notes });');
+      writeFixture(root, 'app/writesNone.tsx', 'updateEvent(id, { notes: null });');
       const problems = noteBoxProblems(root, {
         'components/listed.tsx': { boxes: 1, writes: 'x' },
         'components/gone.tsx': { boxes: 1, writes: 'x' },
       });
-      expect(problems.map((p) => p.split(/[: ]/)[0])).toEqual(['app/bare.tsx', 'components/listed.tsx', 'components/gone.tsx']);
+      expect(problems.map((p) => p.split(/[: ]/)[0])).toEqual(['app/bare.tsx', 'app/borrows.tsx', 'components/listed.tsx', 'components/gone.tsx']);
+      expect(noteWriters(root)).toEqual(['app/writes.tsx']);
     } finally {
       removeFixtureRoot(root);
     }
