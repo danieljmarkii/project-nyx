@@ -1,0 +1,270 @@
+// The chart's geometry against the record it draws (CUL-3326). Counts are checked against the
+// entries themselves, so the drawing and the counter cannot be wrong together.
+
+import {
+  at, CHAPTER_INPUT, factsOf, fixtureDayOf, fixtureEntries, fixtureFacts, LOOK_DAYS, mealDays, row, START, TODAY, UNLOGGED,
+} from './__fixtures__/recordPage';
+import { shiftDay, type HistoryFacts, type PopulationRow } from './historyDays';
+import type { RecordFacts } from './historyQueries';
+import type { LookDayRow } from './lookDayCounts';
+import {
+  chartSpokenOf, dayAtOffset, offsetAtX, offsetOf, panFor, recordChartLayoutOf, weekEndFrom, xOfOffset,
+  type RecordChartInput, type RecordChartLayout,
+} from './recordChart';
+import { recordChaptersOf, type ChapterInput } from './recordChapters';
+import { recordViewsOf, type RecordView } from './recordViews';
+import { captionOf, recordWeeksOf } from './recordWeeks';
+import { lbsToKg } from './weightUnits';
+
+const WIDTHS = [288, 358]; // 320 and 390, less the page's 16pt each side
+const NO_CHAPTERS: ChapterInput = { examDays: [], trials: [] };
+
+const look = (day: string, words: string[], outcome: LookDayRow['outcome'] = 'observed'): LookDayRow => ({
+  eventId: `look-${day}-${words.join()}`, localDay: day, createdAt: `${day}T12:00:00.000Z`, outcome, words, vocabVersion: 1,
+});
+
+function inputOf(
+  facts: RecordFacts & HistoryFacts,
+  key: string,
+  more: Partial<RecordChartInput> = {},
+  today = TODAY,
+  chapterInput: ChapterInput = NO_CHAPTERS,
+): RecordChartInput {
+  const views = recordViewsOf(facts, today);
+  const view = views.find((v) => v.key === key);
+  if (!view) throw new Error(`no ${key} view: ${views.map((v) => v.key).join()}`);
+  return {
+    facts, views, view, today, weeks: recordWeeksOf(facts, today), chapters: recordChaptersOf(facts, chapterInput, today),
+    visitDays: chapterInput.examDays, weighIns: [], looks: [], lookPet: { species: 'cat' }, medicineNames: new Map(), ...more,
+  };
+}
+
+const layoutOf = (input: RecordChartInput, width = 358): RecordChartLayout => {
+  const l = recordChartLayoutOf(input, width);
+  if (l === null) throw new Error('no layout');
+  return l;
+};
+const all = <T,>(l: RecordChartLayout, pick: (c: RecordChartLayout['chapters'][number]) => T[]): T[] => l.chapters.flatMap(pick);
+
+const fixture = fixtureFacts();
+const entries = fixtureEntries().map((e) => ({ type: e.type, day: fixtureDayOf(e), foodType: e.foodType })).filter((e) => e.day <= TODAY);
+const looks = LOOK_DAYS.map((d) => look(d, ['hiding', 'played']));
+
+describe('every entry is a mark', () => {
+  it.each(WIDTHS)('a symptom view draws one dot per entry at %i, in the chapter of its day', (width) => {
+    const input = inputOf(fixture, 'vomit', {}, TODAY, CHAPTER_INPUT);
+    const l = layoutOf(input, width);
+    const vomits = entries.filter((e) => e.type === 'vomit');
+    expect(vomits.length).toBeGreaterThan(40);
+    expect(all(l, (c) => c.symptom)).toHaveLength(vomits.length);
+    input.chapters.forEach((c, i) => {
+      const n = vomits.filter((e) => e.day >= c.range.fromDay && e.day <= c.range.toDay).length;
+      expect(l.chapters[i].symptom).toHaveLength(n);
+    });
+    // Inside the plot, and no two on one spot.
+    const dots = all(l, (c) => c.symptom);
+    dots.forEach((d) => {
+      expect(d.y - d.r).toBeGreaterThanOrEqual(0);
+      expect(d.y + d.r).toBeLessThanOrEqual(l.plotH);
+    });
+    expect(new Set(dots.map((d) => `${d.x.toFixed(2)},${d.y.toFixed(2)}`)).size).toBe(dots.length);
+  });
+
+  it('All stacks the first symptom and gives each further one a lane with a dot a week', () => {
+    const input = inputOf(fixture, 'all');
+    const l = layoutOf(input);
+    const symptoms = input.views.filter((v) => v.kind === 'symptom');
+    const weeksWith = (v: RecordView) =>
+      input.weeks.filter((w) => entries.some((e) => (v.types as readonly string[]).includes(e.type) && e.day >= w.range.fromDay && e.day <= w.range.toDay)).length;
+    const lanes = symptoms.slice(1).reduce((n, v) => n + weeksWith(v), 0);
+    expect(all(l, (c) => c.symptom)).toHaveLength(entries.filter((e) => e.type === 'vomit').length + lanes);
+    expect(l.pinnedLabels.map((p) => p.text)).toEqual(symptoms.slice(1).map((v) => v.label));
+  });
+
+  it('a symptom too rare for a lane is named under All', () => {
+    expect(layoutOf(inputOf(fixture, 'all')).also).toBe('Also logged: Itching');
+    expect(layoutOf(inputOf(fixture, 'vomit')).also).toBeNull();
+  });
+
+  it('Eating stacks treats on meals, to one scale', () => {
+    const input = inputOf(fixture, 'eating');
+    const l = layoutOf(input);
+    const meals = all(l, (c) => c.meals);
+    const treats = all(l, (c) => c.treats);
+    const total = (bars: { h: number }[]) => bars.reduce((n, b) => n + b.h, 0);
+    const [m, t] = ['meal', 'treat'].map((f) => entries.filter((e) => e.type === 'meal' && e.foodType === f).length);
+    expect(total(meals) / total(treats)).toBeCloseTo(m / t, 5);
+    [...meals, ...treats].forEach((b) => expect(b.y).toBeGreaterThanOrEqual(0));
+  });
+
+  it('a lane name never covers a dot: it moves above its lane', () => {
+    const l = layoutOf(inputOf(fixture, 'all'), 288);
+    // The fixture coughs from its first week, under where the name would sit.
+    const dots = all(l, (c) => c.symptom);
+    for (const name of l.pinnedLabels) {
+      const over = dots.filter((d) => d.x < name.text.length * 6 && Math.abs(d.y - name.y) < 6);
+      expect(over).toEqual([]);
+    }
+  });
+});
+
+describe('quiet weeks', () => {
+  it.each(['all', 'vomit', 'noticed', 'weight', 'eating', 'medicine'])('a week with nothing logged is hatched under %s', (key) => {
+    const input = inputOf(fixture, key, { looks });
+    const l = layoutOf(input);
+    expect(l.hatches).toHaveLength(input.weeks.filter((w) => w.hatched).length);
+    expect(l.hatches.length).toBeGreaterThanOrEqual(UNLOGGED.length);
+    expect(l.hatches.every((h) => h.h === l.plotH)).toBe(true);
+  });
+
+  it('the days before the record are blank, never hatched', () => {
+    const facts = factsOf(mealDays('2027-01-15', TODAY), TODAY);
+    const l = layoutOf(inputOf(facts, 'all'));
+    expect(l.weekW).toBeCloseTo(358 / 9);
+    expect(l.hatches).toEqual([]);
+    expect(l.chapters[0].from).toBeGreaterThan(l.width * 0.7);
+  });
+
+  it('nothing logged at all draws nothing', () => {
+    expect(recordChartLayoutOf(inputOf(factsOf([], TODAY), 'weight'), 358)).toBeNull();
+  });
+});
+
+describe('Noticed', () => {
+  const noted = (day: string, note: boolean): PopulationRow => row(`m-${day}`, 'meal', at(day, 8), { hasNote: note });
+  const facts = factsOf([noted('2027-01-01', false), noted('2027-01-05', true), noted('2027-01-08', true)], TODAY, ['2027-01-02']);
+
+  it('worries lead, nothing unusual is hollow, notes are ticks, and no number is printed', () => {
+    const l = layoutOf(inputOf(facts, 'noticed', {
+      looks: [look('2027-01-02', ['played']), look('2027-01-03', ['played', 'hiding']), look('2027-01-04', [], 'nothing_unusual')],
+    }));
+    expect([...l.labels, ...l.pinnedLabels].sort((a, b) => a.y - b.y).map((x) => x.text)).toEqual(['Hiding', 'Nothing unusual', 'Played', 'Your notes']);
+    expect(all(l, (c) => c.words)).toHaveLength(3);
+    expect(all(l, (c) => c.wordsHollow)).toHaveLength(1);
+    expect(all(l, (c) => c.notes)).toHaveLength(2);
+    expect(JSON.stringify([l.labels, l.pinnedLabels].flat().map((x) => x.text))).not.toMatch(/\d/);
+  });
+
+  it('a word marked twice in a day is one dot, and words past the fourth row are named', () => {
+    const l = layoutOf(inputOf(facts, 'noticed', {
+      looks: [
+        look('2027-01-02', ['hiding', 'stiff', 'limping', 'drooling', 'played', 'from_a_newer_version']),
+        look('2027-01-02', ['hiding']),
+      ],
+    }));
+    expect(all(l, (c) => c.words)).toHaveLength(4);
+    expect(l.also).toBe('Also marked: Played, a word this version of the app can’t show yet');
+  });
+});
+
+describe('Medicine', () => {
+  const dose = (item: string, day: string, h = 8) => row(`${item}-${day}-${h}`, 'medication', at(day, h), { isDose: true, medicationItemId: item });
+  const names = new Map(['a', 'b', 'c', 'd', 'e'].map((k) => [k, `Med ${k.toUpperCase()}`]));
+
+  it('one row a medicine, one tick a dose, and the one left off is the one stopped longest ago', () => {
+    const facts = factsOf([
+      dose('b', '2026-12-01'), dose('b', '2026-12-02'), dose('a', '2026-12-05'), dose('a', '2027-01-19'), dose('a', '2027-01-19', 20),
+      dose('c', '2027-01-02'), dose('d', '2027-01-03'), dose('e', '2027-01-04'),
+    ], TODAY);
+    const l = layoutOf(inputOf(facts, 'medicine', { medicineNames: names }));
+    expect(all(l, (c) => c.doses)).toHaveLength(6);
+    expect([...l.labels, ...l.pinnedLabels].sort((x, y) => x.y - y.y).map((x) => x.text)).toEqual(['Med A', 'Med C', 'Med D', 'Med E']);
+    expect(l.also).toBe('Also logged: Med B');
+  });
+
+  it('a medicine with no name on file still has its row', () => {
+    const l = layoutOf(inputOf(factsOf([dose('zz', '2027-01-02')], TODAY), 'medicine'));
+    expect([...l.labels, ...l.pinnedLabels].map((x) => x.text)).toEqual(['Medicine']);
+  });
+});
+
+describe('Weight', () => {
+  const weigh = (day: string, lbs: number) => ({ occurredAt: at(day, 12).toISOString(), weightKg: lbsToKg(lbs) });
+  const facts = factsOf([...mealDays(START, TODAY), row('w', 'weight_check', at('2026-06-15', 12))], TODAY);
+  const weightAt = (weighIns: RecordChartInput['weighIns'], width = 358) => layoutOf(inputOf(facts, 'weight', { weighIns }), width).weight!;
+
+  it.each(WIDTHS)('each value sits beside its dot at %i, never across it', (width) => {
+    const { points, ring } = weightAt([weigh('2026-11-14', 8.1), weigh('2026-06-15', 9.7), weigh('2026-09-16', 8.2)], width);
+    expect(ring).toBeNull();
+    expect(points.map((p) => p.label?.text)).toEqual(['9.7 lb', '8.2 lb', '8.1 lb']);
+    points.forEach((p) => expect(Math.abs(p.label!.x - p.x)).toBeGreaterThan(p.r));
+    expect(points[0].y).toBeLessThan(points[1].y);
+  });
+
+  it('none is a ring at today and no dot; one is a dot', () => {
+    expect(weightAt([])).toEqual({ points: [], ring: expect.any(Object) });
+    expect(weightAt([weigh('2026-11-14', 8.1)]).points).toHaveLength(1);
+  });
+
+  it('weekly weigh-ins keep every dot, print the newest, and overlap no two values', () => {
+    const weekly = Array.from({ length: 30 }, (_, i) => weigh(shiftDay('2026-06-20', i * 7), 60 + (i % 3)));
+    const { points } = weightAt(weekly);
+    expect(points).toHaveLength(30);
+    expect(points[29].label).not.toBeNull();
+    const boxes = points.flatMap((p) => {
+      if (!p.label) return [];
+      const w = p.label.text.length * 7.5;
+      const l = p.label.align === 'right' ? p.label.x - w : p.label.x;
+      return [{ l, r: l + w, y: p.label.y }];
+    });
+    expect(boxes.length).toBeGreaterThan(2);
+    boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => expect(a.l < b.r && b.l < a.r && Math.abs(a.y - b.y) < 16).toBe(false)));
+  });
+});
+
+describe('the marker and the strip', () => {
+  const long = factsOf(mealDays('2025-01-20', TODAY), TODAY);
+
+  it('a day and its place agree both ways, and the record bounds it', () => {
+    const l = layoutOf(inputOf(fixture, 'vomit'));
+    for (let day = START; day <= TODAY; day = shiftDay(day, 1)) {
+      expect(dayAtOffset(l, offsetAtX(l, xOfOffset(l, offsetOf(l, day))))).toBe(day);
+    }
+    expect(dayAtOffset(l, offsetAtX(l, -50))).toBe(START);
+    expect(dayAtOffset(l, offsetAtX(l, 9999))).toBe(TODAY);
+    expect(l.maxPan).toBe(0);
+  });
+
+  it('a week ends on its Saturday, or today, and stops at each end', () => {
+    const l = layoutOf(inputOf(fixture, 'vomit'));
+    const from = (day: string, by: number) => dayAtOffset(l, weekEndFrom(l, offsetOf(l, day), by));
+    expect(from('2026-10-20', 0)).toBe('2026-10-24');
+    expect(from('2026-10-20', -1)).toBe('2026-10-17');
+    expect(from(TODAY, 1)).toBe(TODAY);
+    expect(from(START, -1)).toBe(START);
+  });
+
+  it('two years slide under a 40 week window and every day can be reached', () => {
+    const l = layoutOf(inputOf(long, 'eating'));
+    expect(l.contentW / l.weekW).toBeGreaterThan(100);
+    expect(l.width / l.weekW).toBeCloseTo(40);
+    let pan = l.maxPan;
+    for (let o = l.maxOffset; o >= l.minOffset; o--) {
+      const x = xOfOffset(l, o);
+      pan = panFor(l, x, pan);
+      expect(x - pan).toBeGreaterThanOrEqual(0);
+      expect(x - pan).toBeLessThanOrEqual(l.width);
+    }
+    expect(pan).toBe(0);
+  });
+
+  it('the chapters cover the record with no gap, and visits and months sit on it', () => {
+    const l = layoutOf(inputOf(fixture, 'all', {}, TODAY, CHAPTER_INPUT));
+    l.chapters.slice(1).forEach((c, i) => expect(c.from).toBeCloseTo(l.chapters[i].to));
+    expect(l.visits).toHaveLength(2);
+    expect(l.months.map((m) => m.text)).toContain('2027');
+    expect(l.months.map((m) => m.text).slice(0, 3)).toEqual(['Jun', 'Jul', 'Aug']);
+  });
+});
+
+describe('what it says aloud', () => {
+  it('opens with the caption, and names what a week drew without a count', () => {
+    const day = '2026-11-14';
+    const vomit = inputOf(fixture, 'vomit', {}, TODAY, CHAPTER_INPUT);
+    const caption = captionOf({ ...vomit, day })!;
+    expect(chartSpokenOf(vomit, day)).toBe(`${caption.count}, ${caption.dates}, ${caption.title}, vet visit Nov 14, 2026`);
+    expect(chartSpokenOf(inputOf(fixture, 'noticed', { looks }), LOOK_DAYS[1])).toMatch(/Hiding, Played$/);
+    const weighIns = [{ occurredAt: at(day, 12).toISOString(), weightKg: lbsToKg(8.1) }];
+    expect(chartSpokenOf(inputOf(fixture, 'weight', { weighIns }), day)).toMatch(/8\.1 lb on Nov 14, 2026$/);
+  });
+});
