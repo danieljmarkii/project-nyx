@@ -67,6 +67,9 @@ import { IntakeQuestion } from '../../components/event/IntakeQuestion';
 import { destructiveConfirm } from '../../lib/haptics';
 import { Badge, EmptyState, Header, PhotoViewer, SectionLabel } from '../../components/ui';
 import { ThemedText } from '../../components/ui/ThemedText';
+import { AroundIt } from '../../components/record/AroundIt';
+import { EntryPager } from '../../components/record/EntryPager';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { LinksSlot } from '../../components/links/LinksSection';
 import { visitClipLogName } from '../../lib/visitClips';
 import { showsLinksSection } from '../../lib/linkCards';
@@ -190,7 +193,9 @@ const REVEAL_SETTLE_MS = 400;
 const HEADER_ACTION_MAX_SCALE = 1.5;
 
 export default function EventDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, view } = useLocalSearchParams<{ id: string; view?: string | string[] }>();
+  // Record (CUL-3332): Earlier / Later and Around it. Off, neither is mounted and neither reads.
+  const recordOn = useAllowlistFlag('record');
   const { removeFromToday } = useEventStore();
   const { pets } = usePetStore();
   // The hero keeps the phone's crop at regular (CUL-2238); exactly HERO_HEIGHT on a phone.
@@ -1441,6 +1446,18 @@ export default function EventDetailScreen() {
             </View>
           ) : null}
 
+          {/* What else was logged within four hours, the same day: times, never a cause. */}
+          {recordOn ? (
+            <AroundIt
+              eventId={event.id}
+              petId={event.pet_id}
+              eventType={event.event_type}
+              occurredAt={event.occurred_at}
+              species={lookPet?.species}
+              sex={lookPet?.sex}
+            />
+          ) : null}
+
           {/* P1: Remove is the record's last row, one confirm away and furthest from the
               thumb, which suits a destructive action. The box carries the 44pt floor. */}
           <TouchableOpacity
@@ -1455,6 +1472,17 @@ export default function EventDetailScreen() {
         </View>
       </ScrollView>
       </View>
+
+      {/* Along the view this entry was opened from (`view`), or its own type. */}
+      {recordOn ? (
+        <EntryPager
+          eventId={event.id}
+          petId={event.pet_id}
+          eventType={event.event_type}
+          occurredAt={event.occurred_at}
+          view={typeof view === 'string' ? view : null}
+        />
+      ) : null}
 
       {/* Fullscreen photo viewer */}
       <PhotoViewer
