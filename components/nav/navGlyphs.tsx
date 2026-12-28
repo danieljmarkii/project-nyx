@@ -5,13 +5,14 @@ import { GlyphSvg, type GlyphProps } from '../glyphs/GlyphSvg';
 import { theme } from '../../constants/theme';
 import { GLYPH_UNITS, TAB_GESTURE, type TabGestureValues } from '../motion/tabMotion';
 
-// The tab-bar glyph family (CUL-599 / spec §1 DP-1). Three marks, drawn on the same
+// The tab-bar glyph family (CUL-599 / spec §1 DP-1), drawn on the same
 // house line as the event family (components/event/eventGlyphs.tsx) through the
 // shared GlyphSvg wrapper — the bar joins the icon language the event glyphs are
 // moving to rather than starting a second one.
 //
 // The paths are VERBATIM from the design authority: app-polish mock round 1 §01
-// option B, unchanged through round 2 §01's converged frame. Do not redraw them
+// option B, unchanged through round 2 §01's converged frame (Record's are its own mock's,
+// CUL-3329, named at the glyph). Do not redraw them
 // here — a change to the drawing is a mock round, not an edit.
 //
 // There is no Pet glyph: D1 ruled the Pet tab IS the pet (PetAvatar + the pet's
