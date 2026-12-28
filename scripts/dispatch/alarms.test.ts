@@ -43,6 +43,12 @@ describe('forecast + 1 (D3)', () => {
     expect(p.verdicts.find((v) => v.row === '23')!.reasons).toEqual([]);
   });
 
+  it('counts the same rows on a page that writes its ids as links, as every page does', () => {
+    const project = input().project;
+    const linked = { ...project, description: project.description.replace(/\bCUL-\d+\b/g, (i) => `[${i}](https://linear.app/x/issue/${i})`) };
+    expect(plan({ project: linked, roots: [ROOT], findings: [CUL_1668] }).alarms).toEqual(plan({ roots: [ROOT], findings: [CUL_1668] }).alarms);
+  });
+
   it('a launched row is not held, and a merged one still counts', () => {
     const prs = [
       { number: 901, title: 'Engines v3 PR-27e: read', state: 'merged' as const, headRef: 'claude/engines-v3-pr27e-1', createdAt: '2026-10-09T00:00:00Z', mergedAt: '2026-10-09T01:00:00Z' },

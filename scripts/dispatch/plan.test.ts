@@ -1093,6 +1093,8 @@ describe('the rows the go starts', () => {
     // Or where its cell says which part it is, since the issue stays open for the other rows' parts.
     ['The reader, first half (CUL-90)', 'claude/x-1', true, { issues: issues(issue('CUL-90', { parentId: 'CUL-1' })), project: page([row('01', '—', 'CUL-1 (CUL-90)'), row('02', 'PR-01'), row('03')]) }],
     ['The reader, first half (CUL-90)', 'claude/x-1', false, { issues: issues(issue('CUL-90', { parentId: 'CUL-1' })), project: page([row('01', '—', 'CUL-1 (CUL-91)'), row('02', 'PR-01'), row('03')]) }],
+    // What it takes in besides is not the row: the rest of it is still to build.
+    ['The reader, first half (CUL-90)', 'claude/x-1', false, { issues: issues(issue('CUL-90', { parentId: 'CUL-1' })), project: page([row('01', '—', 'CUL-1 (+ CUL-90)'), row('02', 'PR-01'), row('03')]) }],
     // Nothing in the pull request says it, and the page does: by its number, then by its title.
     ['A new lamp', 'claude/x-1', true, {}, '01 ✓ #700'],
     ['The reader', 'claude/x-1', true, {}, '01 ✓ The reader'],

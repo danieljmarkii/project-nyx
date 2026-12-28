@@ -127,12 +127,19 @@ function parsePrCell(rawCell: string): Pick<PageRow, 'id' | 'auto' | 'bundle' | 
 }
 
 function parseIssues(cell: string): Pick<PageRow, 'issues' | 'parents' | 'named'> {
-  const parents = [...cell.matchAll(/\(of (CUL-\d+)\)/g)].map((m) => m[1]);
-  // `CUL-1133 (+ CUL-819, CUL-531)` and `CUL-1217 (CUL-1568)`: a parenthetical that is
-  // not `(of …)` annotates the row and is not its issue. It can say which part of it the row is.
-  const named = [...cell.matchAll(/\((?!of )[^)]*\)/g)].flatMap((m) => m[0].match(/CUL-\d+/g) ?? []);
-  const own = cell.replace(/\([^)]*\)/g, ' ');
-  return { issues: [...own.matchAll(/CUL-\d+/g)].map((m) => m[0]), parents, named };
+  // Every id on a page is a link, so its address goes first: it holds the id again, in brackets of
+  // its own, and it kept `(of [CUL-1217](…))` from being read as a parent.
+  const text = cell.replace(/\]\([^)]*\)/g, ']');
+  const ids = (t: string) => t.match(/CUL-\d+/g) ?? [];
+  const said = [...text.matchAll(/\(([^)]*)\)/g)].map((m) => m[1].trim());
+  return {
+    // What an issue cell says in brackets annotates the row and is not its issue. `CUL-1569 (of
+    // CUL-1217)`: what it is part of. `CUL-1217 (CUL-1568)`: which part of it the row is.
+    // `CUL-1133 (+ CUL-819, CUL-531)`: what it takes in besides, so none of those is the row.
+    issues: ids(text.replace(/\([^)]*\)/g, ' ')),
+    parents: said.filter((t) => /^of\b/.test(t)).flatMap(ids),
+    named: said.filter((t) => !/^(?:of\b|\+)/.test(t)).flatMap(ids),
+  };
 }
 
 // Build notes: `**PR-NN:**`, `**PR-NN to PR-MM:**` or `**PR-NN** (CUL-NNN …):` markers,

@@ -49,7 +49,20 @@ describe('rows', () => {
     expect(row(oob, '27')).toMatchObject({ issues: ['CUL-1217'], parents: [], named: ['CUL-1568'] });
     expect(row(ev3, '21')).toMatchObject({ issues: ['CUL-1415', 'CUL-1416'], parents: ['CUL-1139', 'CUL-1144'] });
     // `CUL-1133 (+ CUL-819, CUL-531)` annotates; the row's issue is CUL-1133.
-    expect(row(ev3, '27').issues).toEqual(['CUL-1133']);
+    expect(row(ev3, '27')).toMatchObject({ issues: ['CUL-1133'], parents: [], named: [] });
+  });
+
+  // Every page writes its ids as links, with the id again in the address (50 of 52 parents went unread).
+  it.each([
+    ['@9 (of @8)', { issues: ['CUL-9'], parents: ['CUL-8'], named: [] }],
+    ['@9 (@7)', { issues: ['CUL-9'], parents: [], named: ['CUL-7'] }],
+    ['@9 (+ @7, @6)', { issues: ['CUL-9'], parents: [], named: [] }],
+    ['@9, @5 (of @8, @7)', { issues: ['CUL-9', 'CUL-5'], parents: ['CUL-8', 'CUL-7'], named: [] }],
+    ['(of @8)', { issues: [], parents: ['CUL-8'], named: [] }],
+  ])('reads an issue cell the same with its ids bare or linked: %s', (cell, is) => {
+    const linked = (at: string) => cell.replace(/@(\d)/g, `[CUL-$1](${at})`);
+    for (const c of [cell.replace(/@/g, 'CUL-'), linked('https://linear.app/x/issue/CUL-$1'), linked('<https://linear.app/x/issue/CUL-$1/the-title>')])
+      expect(parsePage(`${HEAD}| 01 | ${c} | x | — | AI |\n`).rows[0]).toMatchObject(is);
   });
 
   it.each([
