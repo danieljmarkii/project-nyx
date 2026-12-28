@@ -118,7 +118,7 @@ export const ONE_GO_AFTER_PUBLIC: { on: string; issue: string } | null = null;
 // with the same words in the same two minutes.
 const NEAR = 2 * 60_000;
 const sentAt = (t: Turn) => ms(t.stamp ?? t.at); // not where it stands, behind an answer it landed in
-function platformId(rec: SessionRecord, self: string, t: Turn): string | undefined {
+export function platformId(rec: SessionRecord, self: string, t: Turn): string | undefined {
   for (const [key, ev] of rec.events) {
     const said = ev.user;
     if (!said?.uuid || key !== eventKey(self, said.uuid) || whyNotTyped(ev, self)) continue;

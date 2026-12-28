@@ -373,7 +373,7 @@ function kickoffOf(f: Loaded, p: Plan, { pauses, starts }: Section, adhoc = fals
   const k = !adhoc && s.owner.mine && (s.kind === 'none' || (s.kind === 'live' && (paused || pauses.offer)))
     ? kickoff(p, f.ref, { started: p.verdicts.some((v) => v.state.kind === 'merged') || f.launches.some((l) => l.project === p.alias), productionLib: f.productionLib, out: s.outs.keys() })
     : undefined;
-  return { k, open, go: { live: s.kind === 'live', paused: paused ? s.pausedAt : undefined, stopped: pauses.stop.join('; '), offered: !!k && !whyNoOffer(k, p, open), settling: open.length > 0 || s.kind === 'unread', starts, noGo: noGo(f), moves: f.wakes && movesOf(childFacts(f, p)), later: laterOf(f, p) } };
+  return { k, open, go: { live: s.kind === 'live', paused: paused ? s.pausedAt : undefined, stopped: pauses.stop.join('; '), offered: !!k && !whyNoOffer(k, p, open), settling: open.length > 0 || s.kind === 'unread', starts, noGo: noGo(f), moves: f.wakes && movesOf(childFacts(f, p)), later: laterOf(f, p).asked } };
 }
 
 // A paused project's list goes out once, not on every wake: this chat's last one is the same, word
@@ -513,8 +513,9 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
     for (const x of prompts) say(` ${promptLine(x)}`);
     if (missing.length) say(` not read for ${missing.join(', ')}: add each to needsAction from get_session`);
     const later = laterOf(f, p);
-    if (later.length) say('Asked after its row merged (Needs you):');
-    for (const x of later) say(` ${x.row} — "${x.asks}" in "${x.title}" (${x.session})`);
+    if (later.asked.length) say('Asked after its row merged (Needs you):');
+    if (later.unread.length) say(`Not read, so nobody knows whether they ask something after their row merged: ${later.unread.join(', ')} (get_session, into \`sessions\`, \`needsAction\` and \`titles\`)`);
+    for (const x of later.asked) say(` ${x.row} — "${x.asks}" in "${x.title}" (${x.session})`);
   }
   say();
   if (!f.branches) say('Memory against GitHub: not compared (no `branches` in the facts)');

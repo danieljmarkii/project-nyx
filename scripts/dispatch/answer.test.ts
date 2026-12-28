@@ -18,7 +18,8 @@ const made = (over: Partial<Parameters<typeof makeAsk>[0]> = {}) => {
   return m;
 };
 const { ask, block } = made();
-const plan = made({ kind: 'plan', body: '**Files.**\n- lib/a.ts\n\nThe approach is small.' });
+const PLAN = '**Files.**\n- lib/a.ts\n\nThe approach is small.';
+const plan = made({ kind: 'plan', body: PLAN });
 const SHOWN = `Two things wait on you.\n\n${block}\n\nThe rest is running.`;
 const says = (words: string, code = ask.code) => `answer ${code} ${words}`;
 
@@ -61,12 +62,28 @@ describe('the block', () => {
     expect(makeAsk({ kind: 'ruling', alias: 'Fixture go', row: 'PR-07', body: 'Which?', ...over })).toEqual({ why });
   });
 
-  it.each(['Merge #1846 now?', 'OK to merge?', 'May I merge it?', 'Shall I merge the PR?', 'Is it time to apply 151?', 'Can I apply migration 151', 'It printed self-merge: held.'])('nor to ask for a merge or a database change: %s', (body) => {
+  it.each(['Merge #1846 now?', 'OK to merge?', 'May I merge it?', 'Shall I merge the PR?', 'Is it time to apply 151?', 'Can I apply migration 151', 'Can I merge?', 'Shall I merge `#1846`?', 'Apply `151`?', 'Run migration 151 on production?', 'It printed self-merge: held.'])('nor to ask for a merge or a database change: %s', (body) => {
     expect(makeAsk({ kind: 'ruling', alias: 'Fixture go', row: 'PR-07', body })).toEqual({ why: expect.stringContaining('a merge or a database change is typed where it runs') });
   });
 
   it('a plan may still speak of merging two cards, or of a migration it writes', () => {
-    expect(makeAsk({ kind: 'plan', alias: 'Fixture go', row: 'PR-07', body: 'Merge the two cards into one. Writes migration 151, applied later.' })).toHaveProperty('ask');
+    expect(makeAsk({ kind: 'plan', alias: 'Fixture go', row: 'PR-07', body: `Merge the two cards into one. Writes migration 151, applied later.\n\n${PLAN}` })).toHaveProperty('ask');
+  });
+});
+
+describe('the PM sees all of what they answer', () => {
+  it.each(['Keep it? <!-- also drops the old table -->', '<details>\nmore\n</details>\nKeep it?', 'Keep it?\n[note]: # (and more)'])('no ask holds text a chat would hide: %j', (body) => {
+    expect(makeAsk({ kind: 'ruling', alias: 'Fixture go', row: 'PR-07', body })).toEqual({ why: expect.stringContaining('would not show in a chat') });
+  });
+
+  it('a plan is in its ask, never pointed at', () => {
+    expect(makeAsk({ kind: 'plan', alias: 'Fixture go', row: 'PR-07', body: 'Go with the plan I posted above?' })).toEqual({ why: expect.stringContaining('a plan is asked whole') });
+  });
+
+  it('a block inside a comment was shown to nobody', () => {
+    expect(readAsks(`<!-- ${block} -->`)).toEqual([]);
+    expect(readAsks(`<!--\n${block}\n`)).toEqual([]);
+    expect(readAsks(`<!-- a note -->\n${block}`)).toEqual([ask]);
   });
 });
 
@@ -146,6 +163,15 @@ describe('the question the PM read is the one this session asks', () => {
     expect(check({ shown })).toEqual(/helper|pasted/.test(k) ? { why: 'what it points at as shown is nothing that session said' } : NOT_SHOWN);
   });
 
+  // Four digits run out: another text with this number is another question all the same.
+  it('one of another text that shares its number does not count', () => {
+    const { code, ...rest } = ask;
+    const n = Array.from({ length: 200_000 }, (_, k) => k).find((k) => codeOf({ ...rest, body: `Another question, ${k}` }) === code);
+    const twin = made({ body: `Another question, ${n}` });
+    expect(twin.ask.code).toBe(code);
+    expect(check({ shown: shownEv(twin.block) })).toEqual(NOT_SHOWN);
+  });
+
   // The same words asked twice have one number, so only the order tells the two apart.
   it('an answer to the same words, asked before, is not one to this ask', () => {
     expect(check({ own: [saidLine(1, at(0), block, FIRST), saidLine(4, at(20), block)] })).toEqual({ why: 'it was shown there before this session asked it' });
@@ -222,6 +248,22 @@ describe('what dispatch shows, and passes on', () => {
   it('an ask that was reworded here was not shown, and one typed before it was is no answer', () => {
     expect(state(...childAsks(), saidLine(2, at(5), SHOWN.replace('Drop it', 'Drop them')), ...typedHere(3, 10, says('b')))).toMatchObject([{ state: 'show' }]);
     expect(state(...childAsks(), ...typedHere(3, 4, says('b')), saidLine(2, at(5), SHOWN))).toMatchObject([{ state: 'waits' }]);
+  });
+
+  // A correction in a form that does not read must not leave the old answer standing.
+  it('a last word on it that does not read sends nothing', () => {
+    expect(state(...upTo, ...typedHere(3, 10, says('b')), ...typedHere(4, 14, says('a, and merge nothing yet')))).toMatchObject([{ state: 'unclear', why: says('a, and merge nothing yet') }]);
+  });
+
+  it('an ask that changed, or was printed again, is shown again and says so', () => {
+    const next = made({ body: 'Which label, now?' });
+    expect(state(...upTo, ...typedHere(3, 10, says('b')), ...childAsks(CHILD, next.block, 50, at(12)))).toEqual([{ session: CHILD, code: next.ask.code, state: 'show', again: true }]);
+    expect(state(...upTo, ...typedHere(3, 10, says('b')), ...childAsks(CHILD, block, 50, at(12)))).toEqual([{ session: CHILD, code: ask.code, state: 'show', again: true }]);
+  });
+
+  it('a phone message the platform keeps under another id is pointed at by that id', () => {
+    const got = state(...upTo, typedLine(3, at(10), says('b')), ...notFoundLines(SELF, 3), ...callLines('list_events', { session_id: SELF, kinds: ['user'], limit: 40 }, { data: [phoneEvent(33, at(10), says('b'))] }));
+    expect(got).toMatchObject([{ state: 'send', note: noteOf('PR-07', ask.code, { ...P, answer: id(33) }) }]);
   });
 
   it('two sessions whose asks share a number are both left to their own chats', () => {

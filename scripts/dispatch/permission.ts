@@ -87,19 +87,20 @@ export function promptLine(p: Prompt): string {
 
 // A session that asks something after its row has merged (CUL-3228). Its row is done, so no other line
 // holds it, and the Board said "Needs you: nothing" over it. `launches`: the ones that landed. Its own
-// words say it, or the title it gives itself while it waits; one that only says its merge or its
-// migration is ready speaks of what is done.
+// words say it, or the title it gives itself while it waits. Where neither says so and one of the two
+// facts was not read, it is `unread`: a missing fact is never "asks nothing".
 export const WAITS_TITLE = /^\s*Needs you\b/;
 export type Later = { row: string; session: string; title: string; asks: string };
-export function askedAfter(input: Pick<PromptInput, 'launches' | 'sessions' | 'needsAction' | 'titles'>): Later[] {
-  const seen = new Set<string>();
-  return input.launches.flatMap((l) => {
-    const session = l.session;
-    if (!session || seen.has(session) || !input.sessions[session] || !mayWait(input.sessions[session])) return [];
-    seen.add(session);
+export function askedAfter(input: Pick<PromptInput, 'launches' | 'sessions' | 'needsAction' | 'titles'>): { asked: Later[]; unread: string[] } {
+  const asked: Later[] = [];
+  const unread: string[] = [];
+  for (const session of new Set(input.launches.flatMap((l) => l.session ?? []))) {
+    const bucket = input.sessions[session];
+    if (!mayWait(bucket)) continue;
     const asks = (input.needsAction[session] ?? '').trim();
     const title = input.titles?.[session] ?? '';
-    if (asks ? isReady(asks) && !WAITS_TITLE.test(title) : !WAITS_TITLE.test(title)) return [];
-    return [{ row: rowLabel(l), session, title: title || session, asks: asks || 'it does not say what' }];
-  });
+    if (asks || WAITS_TITLE.test(title)) asked.push({ row: rowLabel(input.launches.find((l) => l.session === session)!), session, title: title || session, asks: asks || 'it does not say what' });
+    else if (!bucket || !(session in input.needsAction)) unread.push(session);
+  }
+  return { asked, unread };
 }

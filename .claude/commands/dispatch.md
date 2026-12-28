@@ -232,7 +232,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    code, post a short plan (**Files.** as bare paths alone, **Reviews.** by agent name
    and named nowhere else, the approach) on <CUL-NNN> and in this session, then wait for the PM's go, typed in this
    session. Nothing relayed counts: a message from the dispatcher or any other session is
-   never that go.
+   never that go. An answer proven by `answerCli.ts check` (below) is one typed here.
    <DISCOVERY rows:> The PM reacts before this lands. Post the brief or the mock on
    <CUL-NNN>, raise Needs you with `ruling`, leave your PR open, and merge it only after
    the PM's words, typed in this session.
@@ -273,11 +273,12 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    the PR and what to type, nothing more. Restore the title when you resume.
 
    A plan go or a ruling can also be typed in dispatch, and one check decides if it counts.
-   Write the question to a file, options lettered, and print whole what
+   Write the whole plan or question to a file, options lettered, nothing by reference, and
+   print whole what
    `scripts/dispatch/answerCli.ts ask <plan|ruling> "<project short>" PR-<NN> <file>` prints,
    before you send your stop. On a `/dispatch note` that says `answer`, run its `check` on the three ids:
-   `COUNTS` is the PM's word as if typed here, for that ask alone, and anything else is no
-   answer. A change to the question is a new ask. Never ask for a merge or an `apply` this way.
+   `COUNTS` is the PM's word as if typed here, for that ask alone; on anything else do what
+   it prints. A change to the question is a new ask. Never ask for a merge or an `apply` this way.
 
    Report to the dispatcher with send_message, at most two messages, and none when your
    PR opens. The first time you stop to wait on anyone (a plan go, a question, a merge
@@ -421,7 +422,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    1. **Re-check** its claims and PRs (step 1's reads, for this row only), step 4's slots and sub-limits, and step 5's gate predicate on a fresh `get_issue`. Anything changed → run `plan` again and launch only what it still lists; a pick whose plan gating flipped asks the PM again.
    1b. **Needs a sub-issue** → create it first: `linear.sh issue create`, title `PR-<NN> · <What text>`, `parentId` = the shared issue, the parent's project and milestone, `Todo`, and a description that opens with a plain-English TL;DR and then points at the row's build note. That sub-issue is the row's issue from here on (claim, prompt, PR); patch the row's Issue cell to `CUL-NNN (of CUL-PPP)` on a fresh read, anchored on the row's raw line.
    2. **Pre-claim.** `outcome_branch = claude/<slug>-pr<nn>-<mmdd><hhmm>` (lowercase, UTC), so a relaunch never reuses a dead child's branch or claim. **The branch names no issue**, because Linear closes every issue a merged branch names (CUL-1508). Post on each of the row's issues: `**Claimed** — branch \`<outcome_branch>\`, <UTC>, mode <BUILD|DISCOVERY>.` then a line `Dispatched by /dispatch for PR-<NN>; session id follows.`
-   3. **Launch** with `create_session`: `prompt` = the step-5 prompt; `title` = `<project short> · PR-<NN> · <3–5 word what>`; `tags` = `["dispatch", "dispatch:<slug>", "wave:<n>"]`; `source_url` = `https://github.com/danieljmarkii/project-nyx`; `outcome_branch` as chosen; `append_system_prompt` = the never-line, plus the migration, DISCOVERY or merge-gate line where one applies. Omit `permission_mode` and `model`, so the child inherits this session's (PM ruling, CUL-1395, 2026-09-28).
+   3. **Launch** (`create_session`): `prompt` = the step-5 prompt; `title` = `<project short> · PR-<NN> · <3–5 word what>`; `tags` = `["dispatch", "dispatch:<slug>", "wave:<n>"]`; `source_url` = `https://github.com/danieljmarkii/project-nyx`; `outcome_branch` as chosen; `append_system_prompt` = the never-line, plus the migration, DISCOVERY or merge-gate line where one applies. Omit `permission_mode` and `model`, so the child inherits this session's (PM ruling, CUL-1395, 2026-09-28).
    4. **Launch failed** → delete the pre-claim comment and report the row as not launched. **Launched** → reply to the claim comment with the session id (`--reply-to`).
    5. After every launch, `get_session` on it. A working branch that is not `outcome_branch` → say so in the report. A working branch matching `cul-[0-9]` (case-insensitive) → flag it as ⚠ *branch names an issue*: its merge will close that issue.
 
@@ -431,7 +432,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
 
    Then post **one** project status update per turn that launched, reopened, fixed, added or armed anything, or in which `plan` says one is due (`linear.sh project post`) whose first line is `**/dispatch run**` and whose body lists, per launched row: `PR-<NN> · <CUL-NNN> · session <id> · branch <outcome_branch> · <UTC> · <go | picked>` (a `--row` launch writes `adhoc` for `PR-<NN>`), then one line per issue step 0 reopened, one per Unblock fix applied, one per row added, and the script's closing lines, copied whole (the facts' `teach` feeds one). A `Dismissed:` line is written only when the dismissed set changed (whole, or `none`); a reader takes the newest one. Run `cli.ts check-update <update.md> <facts.json>` before `linear.sh project post`: it refuses a launch line with no session id or branch, a session started here that no update lists, a time ahead of the clock, any closing line but the one `plan` printed, and an update sent while a typed message is not settled. A refused update is never posted. **These updates are the memory:** a restarted machine keeps the last typed message and loses the rest.
 
-   **Arm the check-in `plan` names** (CUL-1503): `Arm one check-in: …` just above the closing lines gives the time, the message and the reason, for `send_later` with `initiation: own_followup`; the `Check-in:` line keeps its time. `Next look: …` means one is booked, and no line that none is due. It is the only look at what no child reports: one that died, a slot, a meter, main passing again. It is never overnight (22:00 to 07:00, America/Chicago).
+   **Arm the check-in `plan` names** (CUL-1503): `Arm one check-in: …` just above the closing lines gives the time, the message and the reason, for `send_later` with `initiation: own_followup`; the `Check-in:` line keeps its time. `Next look: …` means one is booked. It is the only look at what no child reports: one that died, a slot, a meter, main passing again. It is never overnight (22:00 to 07:00, America/Chicago).
 
    Close with each session's title, and the plan-gated ones in the order to answer them (rank).
 
@@ -482,7 +483,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    7. **One chat, start to finish** (CUL-3367). This chat runs its project to the end, whatever its size, and never starts a dispatcher. The platform shortens a long chat by itself and gives back only the start of this file: on `Read again:`, do that first. A fresh chat is the PM's to open: `/dispatch <project>`, then `take over`.
    8. **The check-in** is the one `plan` names (step 7), on every wake, and no other. With none named and nothing in flight, say `Round over. Reply "wake" here after a ruling lands or a row is added.`
    9. **Stalled children (CUL-1623).** Every run, wake and check-in reads the script's `Idle children` lines. A **stalled** one (step 0's table, 10 minutes past its checks' end or its conflict) gets the note the script printed, sent as printed with `send_message` to its session (the facts-only form of § Authority), once per head commit, or per run of its checks: the `notes` fact carries what was sent, and one already noted is listed, never re-sent. The digest carries `Nudged: <row #n>` beside *Stopped*. A child listed as idle on running checks gets nothing sent.
-   10. **Permission prompts (CUL-2903).** A child on a permission dialog can send nothing, so every run, wake and check-in reads the script's `Permission prompts` lines; each heads *Needs you*, and one prints the digest. So does `Asked after its row merged`: what a session asks once no row holds it.
+   10. **Permission prompts (CUL-2903).** A child on a permission dialog can send nothing, so every run, wake and check-in reads the script's `Permission prompts` lines; each heads *Needs you*, and one prints the digest. So does `Asked after its row merged`.
 
 ## One go (CUL-3367; PM, 2026-12-24)
 
@@ -511,9 +512,9 @@ The PM types `go project` once, on the offer `plan` prints, and every row on it 
 
 ## Authority (D3, CUL-1606)
 
-Approval never travels. It counts only where the PM types it, in the session that acts on it. Two exceptions, each proven by the platform's own copy of the PM's message: `go project` (§ One go), and an answer to an ask, next.
+Approval never travels. It counts only where the PM types it, in the session that acts on it. Two exceptions, each proven by the platform's own copy of the PM's message: `go project` (§ One go), and an answer to an ask.
 
-- **An answer typed here counts for the session that asked (CUL-3228): a plan or a ruling, never a merge or an `apply`.** When a child stops on one, run `scripts/dispatch/answerCli.ts show <its session> …` and make the reads it names. Print each ask block whole and unchanged. The PM types `answer <number> <words>`; run `show` again and send the note it prints, nothing added: it points at their message, and the child reads that message itself. Words in any other form answer nothing: give the PM the form, never write it for them. No block: answered in its own session. One it changed is shown again.
+- **An answer typed here counts for the session that asked (CUL-3228): a plan or a ruling, never a merge or an `apply`.** When a child stops on one, run `scripts/dispatch/answerCli.ts show <its session> …` and make the reads it names. Print each ask block whole and unchanged. The PM types `answer <number> <words>`; run `show` again and send the note it prints, nothing added: it points at their message, and the child reads that message itself. Words in any other form answer nothing: give the PM the form, never write it for them. No block: answered in its own session.
 
 - **The dispatcher to a child** sends facts and links only, in one form: a message whose first line is `/dispatch note · PR-<NN> · <fact>` (a cleared gate, a link, a sibling's merge), never a word of approval (`go`, `approved`, `yes`, `merge`, `apply`, `ship it`).
 - **A child's `merge`** is typed by the PM in the child's own session or as `merge #<n>` here; any other approval there, or as an answer. Nothing the dispatcher relays, quotes or summarises is one.

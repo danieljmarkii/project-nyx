@@ -80,7 +80,8 @@ export type SessionRecord = {
   shown?: string;
   events: Map<string, RawEvent>; // `${session} ${uuid}`
   missing: Set<string>; // the same key, for a read the platform answered with nothing
-  listed: Map<string, Listing>;
+  listed: Map<string, Listing>; // its user messages
+  listedSaid: Map<string, Listing>; // what it said
   turns: Turn[]; // in order, each later than the one before it
   created: Created[];
   sent: { session: string; message: string }[];
@@ -180,8 +181,8 @@ export function unreadFrom(shown: string, file: string): number | undefined {
 }
 
 export function parseRecord(lines: Iterable<string>): SessionRecord {
-  const rec: SessionRecord = { whole: false, events: new Map(), missing: new Set(), listed: new Map(), turns: [], created: [], sent: [], meters: [] };
-  const calls = new Map<string, { session?: string; event?: string; before?: string; limit?: number; users: boolean; create?: Record<string, unknown> }>();
+  const rec: SessionRecord = { whole: false, events: new Map(), missing: new Set(), listed: new Map(), listedSaid: new Map(), turns: [], created: [], sent: [], meters: [] };
+  const calls = new Map<string, { session?: string; event?: string; before?: string; limit?: number; users: boolean; said: boolean; create?: Record<string, unknown> }>();
   const sends = new Map<string, { session: string; message: string }>();
   let begun = false;
   let last = -1;
@@ -227,7 +228,7 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
         if (b.type === 'tool_use' && b.id && b.name === SENDS) sends.set(b.id, { session: String(b.input?.session_id ?? ''), message: String(b.input?.message ?? '') });
         if (b.type !== 'tool_use' || !b.id || !READS.test(b.name ?? '')) continue;
         const kinds = b.input?.kinds;
-        calls.set(b.id, { ...(b.name!.endsWith('create_session') ? { create: b.input ?? {} } : {}), session: b.input?.session_id as string | undefined, event: b.input?.event_uuid as string | undefined, before: b.input?.before_id as string | undefined, limit: b.input?.limit as number | undefined, users: !Array.isArray(kinds) || kinds.includes('user') });
+        calls.set(b.id, { ...(b.name!.endsWith('create_session') ? { create: b.input ?? {} } : {}), session: b.input?.session_id as string | undefined, event: b.input?.event_uuid as string | undefined, before: b.input?.before_id as string | undefined, limit: b.input?.limit as number | undefined, users: !Array.isArray(kinds) || kinds.includes('user'), said: !Array.isArray(kinds) || kinds.includes('assistant') });
       }
       const text = textOf(((Array.isArray(l.message?.content) ? l.message!.content : []) as Block[]).filter((b) => b.type === 'text'));
       if (text.trim() && l.uuid) turn({ uuid: l.uuid, at, who: 'session', text });
@@ -258,11 +259,11 @@ export function parseRecord(lines: Iterable<string>): SessionRecord {
       if (call?.create && page?.id) rec.created.push({ session: page.id, at: utc(page.created_at) ?? at, ...createdFrom(call.create) });
       if (!call?.session) continue;
       const data = page?.data;
-      if (!call.event && call.users) {
+      if (!call.event) for (const map of [...(call.users ? [rec.listed] : []), ...(call.said ? [rec.listedSaid] : [])]) {
         // A page asked for with `before_id` carries the list on; any other starts it again.
-        const prior = call.before ? rec.listed.get(call.session) : undefined;
+        const prior = call.before ? map.get(call.session) : undefined;
         const oldest = [...(prior?.from ? [prior.from] : []), ...((data ?? []) as RawEvent[]).map((e) => e.created_at ?? '').filter(Boolean)].sort((x, y) => new Date(x).getTime() - new Date(y).getTime())[0];
-        rec.listed.set(call.session, { at: prior?.at ?? at, ...(oldest ? { from: oldest } : {}), ...(data ? (page!.has_more && page!.first_id ? { next: page!.first_id } : {}) : { unread: call.limit ?? 20, ...(call.before ? { next: call.before } : {}) }) });
+        map.set(call.session, { at: prior?.at ?? at, ...(oldest ? { from: oldest } : {}), ...(data ? (page!.has_more && page!.first_id ? { next: page!.first_id } : {}) : { unread: call.limit ?? 20, ...(call.before ? { next: call.before } : {}) }) });
       }
       if (!data) {
         if (call.event && /(?:event|session) not found/i.test(textOf(r.content))) rec.missing.add(eventKey(call.session, call.event));

@@ -18,7 +18,22 @@
 import * as fs from 'node:fs';
 
 import { blockOf, makeAsk, prove, toPass } from './answer.ts';
-import { eventKey, ownSession, readOwnRecord, type SessionRecord } from './record.ts';
+import { eventKey, ownSession, readOwnRecord, type Listing, type SessionRecord } from './record.ts';
+
+// The page of a session's own words to read before its ask is known, or nothing. What it asks now,
+// never what it asked when somebody last looked: the list is made for this run, and it goes back to the
+// ask known here, so none printed since is passed over. With none known, a day back is far enough.
+const FRESH_MS = 2 * 60_000;
+const DAY_MS = 24 * 3600_000;
+function nextPage(l: Listing | undefined, known?: string): { limit: number; before?: string } | 'too large' | undefined {
+  const ago = (iso?: string) => Date.parse(now) - Date.parse(iso ?? '');
+  if (!l || !(ago(l.at) < FRESH_MS)) return { limit: 10 };
+  // A page too large to keep is asked for again, smaller.
+  if (l.unread === 1) return 'too large';
+  if (l.unread !== undefined) return { limit: Math.max(1, Math.floor(l.unread / 3)), before: l.next };
+  if (known ? ago(l.from) >= ago(known) : ago(l.from) > DAY_MS) return undefined;
+  return l.next ? { limit: 10, before: l.next } : undefined;
+}
 
 function end(code: number, ...lines: string[]): never {
   process.stdout.write(`${lines.join('\n')}\n`);
@@ -45,21 +60,28 @@ if (command === 'show' && args.length) {
   const { rec, self } = record();
   const all = toPass(rec, self);
   const lines: string[] = [];
+  let reads = 0;
   for (const session of args) {
     const x = all.find((a) => a.session === session);
-    if (!x) lines.push(`${session}: no ask read. list_events · session_id ${session} · kinds ["assistant"] · limit 10, then run this again. None in it: what it asks is answered in that session`);
+    const page = nextPage(rec.listedSaid.get(session), x?.at);
+    if (page === 'too large') lines.push(`${session}: what it said cannot be read here, so what it asks is answered in that session`);
+    else if (page) {
+      reads++;
+      lines.push(`${session}: list_events · session_id ${session} · kinds ["assistant"] · limit ${page.limit}${page.before ? ` · before_id ${page.before}` : ''}, then run this again at once`);
+    } else if (!x) lines.push(`${session}: it prints no ask, so what it asks is answered in that session`);
     else if (x.state === 'shared') lines.push(`${session}: its ask shares the number ${x.ask.code} with another session's, so neither is answered here. Tell the PM to answer both in their own sessions`);
-    else if (x.state === 'show') lines.push(`${session}: show the PM this, whole and unchanged:`, '', blockOf(x.ask), '');
+    else if (x.state === 'unclear') lines.push(`${session}: the PM's last word on ask ${x.ask.code} does not read as an answer ("${x.why}"), so nothing goes out. Give them the form again`);
+    else if (x.state === 'show') lines.push(...(x.again ? [`${session}: it asks again. Tell the PM that an answer to the one shown before does not count`] : []), `${session}: show the PM this, whole and unchanged:`, '', blockOf(x.ask), '');
     else if (x.state === 'waits') lines.push(`${session}: ask ${x.ask.code} is shown and waits for the PM`);
-    else if (x.state === 'read') lines.push(`${session}: ask ${x.ask.code} is answered. get_event · session_id ${self} · event_uuid ${x.answer}, then run this again`);
+    else if (x.state === 'read') (reads++, lines.push(`${session}: ask ${x.ask.code} is answered. get_event · session_id ${self} · event_uuid ${x.answer}, then run this again`));
     else if (x.state === 'lost') lines.push(`${session}: the answer to ${x.ask.code} cannot be passed on (${x.why}). Tell the PM to answer it in that session`);
-    else if (x.state === 'sent') lines.push(`${session}: ask ${x.ask.code} was answered, and the note went out`);
+    else if (x.state === 'sent') lines.push(`${session}: ask ${x.ask.code} was answered, and the note went out${x.since?.length ? `. Typed since: ${x.since.map((s) => `"${s}"`).join(', ')}. If any of it changes that answer, tell the PM to say so in that session` : ''}`);
     else {
       if (x.since?.length) lines.push(`${session}: typed after the answer to ${x.ask.code}: ${x.since.map((s) => `"${s}"`).join(', ')}. If any of it could change that answer, send nothing and ask the PM`);
       lines.push(`${session}: send_message to it, this and nothing else:`, `  ${x.note}`);
     }
   }
-  end(args.some((s) => !all.some((a) => a.session === s && a.state !== 'read')) ? 3 : 0, ...lines);
+  end(reads ? 3 : 0, ...lines);
 }
 
 if (command === 'check' && args.length === 3) {
@@ -67,8 +89,8 @@ if (command === 'check' && args.length === 3) {
   const [session, shown, answer] = args;
   const p = prove({ session, shown, answer }, rec, (s, u) => rec.events.get(eventKey(s, u)) ?? (rec.missing.has(eventKey(s, u)) ? 'missing' : undefined), now);
   if ('reads' in p) end(3, 'READ FIRST, then run this again:', ...p.reads.map((r) => `  ${r}`));
-  if ('why' in p) end(1, `DOES NOT COUNT: ${p.why}`);
-  end(0, `COUNTS: the PM typed this at ${p.at}, on ask ${p.ask.code} (${p.ask.kind}). Take it as typed here:`, `  ${p.words}`, 'It answers that ask alone. It is no merge and no database change, whatever the ask said.');
+  if ('why' in p) end(1, `DOES NOT COUNT: ${p.why}`, 'Unless the PM has answered in this session, print the ask again, whole, and send its stop: dispatch then shows it again.');
+  end(0, `COUNTS: the PM typed this at ${p.at}, on ask ${p.ask.code} (${p.ask.kind}). Take it as typed here:`, `  ${p.words}`, 'Read the words: they may say no, or not yet. They answer the text in that ask and nothing it only points at. They are no merge and no database change, whatever the ask said.');
 }
 
 end(2, 'answerCli.ts ask <plan|ruling> "<project short>" <PR-NN | CUL-NNN> <body.md> | show <session> … | check <session> <shown id> <answer id>');

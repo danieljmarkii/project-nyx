@@ -286,6 +286,11 @@ export function inWords(s: Said): string {
 // a word about what starts, which would be lost in the words of an answer.
 export type Answers = { answers: { code: string; words: string }[] } | { why: string };
 const ANSWER = /^\s*answer\s+#?(\d{4})\b[\s:,.·–—-]*(.*?)\s*$/i;
+// A `go` or a letter, and thanks: all an answer needs to say, and no word in it can be for dispatch.
+// Any other answer still goes to its session, and dispatch reads it too (typed.ts): "go, and stop
+// everything else" is a go there and a stop here.
+const PLAIN_ANSWER = /^(?:go|(?:option )?\(?[a-h]\)?)(?:[\s,.!]+(?:please|thanks|thank you))?[\s.!]*$/i;
+export const isPlainAnswer = (words: string) => PLAIN_ANSWER.test(words);
 const ABOUT_STARTS = /\b(?:pause|take over|go project|(?:go|start|launch|skip|hold|park)\s+(?:(?:pr|cul|row)s?[-\s]?)?\d)/i;
 export function answersIn(text: string): Answers | undefined {
   const lines = flat(text).split(/\r\n?|\n/).filter((l) => l.trim());
@@ -297,7 +302,7 @@ export function answersIn(text: string): Answers | undefined {
     if (!code) return { why: `"${line}" is no answer to a number. Each goes on a line of its own, with nothing else in the message` };
     if (!/[\p{L}\p{N}]/u.test(words)) return { why: `"${line}" says no answer` };
     if (words.includes('?')) return { why: `"${line}" asks something` };
-    const where = /\b(?:merge|apply)\b/i.exec(words)?.[0];
+    const where = /\b(?:merge|apply|deploy|ship it|run (?:the |that )?migrations?)\b/i.exec(words)?.[0];
     if (where) return { why: `it says "${where}", and a merge or a database change is typed where it runs` };
     if (ABOUT_STARTS.test(words)) return { why: `"${line}" also says something about what starts. That goes in a message of its own` };
     if (answers.some((a) => a.code === code)) return { why: `it answers ${code} twice` };

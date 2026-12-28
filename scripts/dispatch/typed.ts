@@ -26,7 +26,7 @@
 import { normRow, type RowId } from './page.ts';
 import { projectKey, readOffer, type Offer, type ProjectRef } from './offer.ts';
 import type { Turn } from './record.ts';
-import { answersIn, inWords, read, readHeard, saysGoProject, type Context, type Read, type Said } from './words.ts';
+import { answersIn, inWords, isPlainAnswer, read, readHeard, saysGoProject, type Context, type Read, type Said } from './words.ts';
 
 const ms = (iso?: string) => new Date(iso ?? NaN).getTime();
 
@@ -147,10 +147,12 @@ function whyNotStarted(text: string, starts: RowId[], rows: PageRows, inReply: b
 // the script reads in it is this project's, so `heard` cannot undo it.
 export function readTyped(text: string, means: string | undefined, ctx: Context, known: Known, sure = true): Read {
   // An answer to an ask is for the session that asked, and moves nothing here, whatever `heard` says:
-  // the "go" in "answer 4812 go" is that session's. One that does not read can still be a stop.
+  // the "go" in "answer 4812 go" is that session's. One that says more can be a stop here as well, in
+  // words no list holds, so it goes to its session and is asked about here.
   const answer = answersIn(text);
-  if (answer && 'answers' in answer) return NOTHING;
-  const own = answer ?? command(text, known.here ?? ctx, known) ?? read(text, ctx);
+  if (answer && 'answers' in answer && answer.answers.every((a) => isPlainAnswer(a.words))) return NOTHING;
+  const more: Read | undefined = answer && ('why' in answer ? answer : { why: 'it answers an ask in more than a go or a letter. Its session gets it all the same: say here only whether it also stops something ("nothing" if not)' });
+  const own = more ?? command(text, known.here ?? ctx, known) ?? read(text, ctx);
   if (means === undefined) return own;
   const r = readHeard(means, ctx);
   if ('why' in r) return { why: `\`heard\` says "${means}" for it: ${r.why}` };

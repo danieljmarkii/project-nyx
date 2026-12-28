@@ -148,15 +148,22 @@ describe('a question asked after its row merged', () => {
   const asked = (over: Partial<Parameters<typeof askedAfter>[0]> = {}) => askedAfter({ launches: [LAUNCH], sessions: { [S]: 'review_ready' }, needsAction: { [S]: 'Needs your ruling: A or B?' }, titles: { [S]: 'The label' }, ...over });
 
   it('is named, by its own words or by the title it waits under', () => {
-    expect(asked()).toEqual([{ row: 'PR-15', session: S, title: 'The label', asks: 'Needs your ruling: A or B?' }]);
-    expect(asked({ needsAction: {}, titles: { [S]: 'Needs you · ruling · Fixture PR-15' } })).toMatchObject([{ asks: 'it does not say what' }]);
-    expect(asked({ sessions: { [S]: 'completed' }, titles: undefined })).toMatchObject([{ title: S }]);
-    expect(asked({ launches: [LAUNCH, LAUNCH] })).toHaveLength(1);
+    expect(asked()).toEqual({ asked: [{ row: 'PR-15', session: S, title: 'The label', asks: 'Needs your ruling: A or B?' }], unread: [] });
+    expect(asked({ needsAction: {}, titles: { [S]: 'Needs you · ruling · Fixture PR-15' } }).asked).toMatchObject([{ asks: 'it does not say what' }]);
+    expect(asked({ sessions: { [S]: 'completed' }, titles: undefined }).asked).toMatchObject([{ title: S }]);
+    expect(asked({ launches: [LAUNCH, LAUNCH] }).asked).toHaveLength(1);
+    // Its own row has merged, so a merge it waits for is another one.
+    expect(asked({ needsAction: { [S]: 'waiting for your merge' } }).asked).toHaveLength(1);
   });
 
   it('one that asks nothing, is at work or is gone is not', () => {
-    for (const none of [null, undefined, ' ', 'ready to merge']) expect(asked({ needsAction: { [S]: none } })).toEqual([]);
-    for (const b of ['working', 'gone'] as const) expect(asked({ sessions: { [S]: b } })).toEqual([]);
-    expect(asked({ sessions: {} })).toEqual([]);
+    for (const none of [null, undefined, ' ']) expect(asked({ needsAction: { [S]: none } })).toEqual({ asked: [], unread: [] });
+    for (const b of ['working', 'gone'] as const) expect(asked({ sessions: { [S]: b } })).toEqual({ asked: [], unread: [] });
+  });
+
+  it('one nobody read is said, never taken for one that asks nothing', () => {
+    expect(asked({ needsAction: {} })).toEqual({ asked: [], unread: [S] });
+    expect(asked({ sessions: {}, needsAction: {} })).toEqual({ asked: [], unread: [S] });
+    expect(asked({ sessions: {}, titles: { [S]: 'Needs you · ruling' } }).asked).toHaveLength(1);
   });
 });

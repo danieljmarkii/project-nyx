@@ -541,9 +541,20 @@ describe('when a message was typed', () => {
 
 // CUL-3228. The "go" in it is the asking session's, and starts nothing here.
 describe('an answer to an ask', () => {
-  it.each(['answer 4812 go', 'answer 4812 b, and keep it\nanswer 1000 go'])('%j moves nothing, right under the list', (text) => {
+  it.each(['answer 4812 go', 'Answer 4812: (B), thanks.', 'answer 4812 b\nanswer 1000 go'])('%j moves nothing, right under the list', (text) => {
     expect(told(heard([cc(LIST), pm(text)]))).toEqual([]);
     for (const means of ['go 07', 'go project', 'take over', 'nothing']) expect(told(heard([cc(LIST), pm(text)], { heard: { m2: means } }))).toEqual([]);
+  });
+
+  // It reached its session as a clean "go", and the stop in it was gone.
+  it.each(['stop everything else', 'hold off on 07', 'leave 07 out', 'nothing else tonight', "don't start anything new"])('one that says more is asked about here as well: go, and %s', (more) => {
+    const text = `answer 4812 go, and ${more}`;
+    const [line, ...rest] = told(heard([cc(LIST), pm(text)]));
+    expect(rest).toEqual([]);
+    expect(line).toContain('it answers an ask in more than a go or a letter');
+    expect(told(heard([cc(LIST), pm(text)], { heard: { m2: 'nothing' } }))).toEqual([]);
+    expect(told(heard([cc(LIST), pm(text)], { heard: { m2: 'pause' } }))).toEqual(['paused 15:01']);
+    expect(told(heard([cc(LIST), pm(text)], { heard: { m2: 'go 07' } }))).toEqual([expect.stringContaining('`heard` starts something from an answer')]);
   });
 
   it('one that does not read is asked about, can be a stop, and is never a start', () => {

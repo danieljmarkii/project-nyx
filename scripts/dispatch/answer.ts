@@ -17,14 +17,17 @@
 // refused by it. The number ties the PM's own words to the exact text, and the text dispatch
 // showed is compared with the session's own, letter for letter.
 //
-// A merge and a database change are not answered this way: both stay typed where they run. An
-// answer that speaks of either is refused, an ask that asks for either is not made, and nothing
-// this proves is the `merge` or the `apply <NNN>` those rules wait for.
+// A merge and a database change are not answered this way: both stay typed where they run. Nothing
+// this proves is the `merge` or the `apply <NNN>` those rules wait for, and that is the rule. The
+// words refused in an ask and in an answer are a tripwire before it, and no list of words is whole.
 //
 // STATED BLIND SPOTS (C-38):
 //   - A second thought typed in dispatch after the answer ("wait, not yet") is not in the two
-//     messages read. `toPass` prints what was typed since beside the pointer, and the dispatcher
-//     holds the pointer when it could change the answer.
+//     messages read. What was typed since is printed beside the pointer, before it goes out and
+//     after, and the dispatcher holds it or sends the PM to that session.
+//   - An ask can speak of text it does not hold ("the plan I posted above"), and that text can change
+//     under the same number. A plan has to hold its files, so a bare reference is refused; a ruling's
+//     words are the asker's, told to put the whole question in.
 //   - What dispatch says around the block is not checked. It could describe the question badly;
 //     the question itself is there whole.
 //   - The number has four digits, so two asks can share one, once in nine thousand pairs. The
@@ -33,7 +36,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { whyNotTyped } from './go.ts';
+import { platformId, whyNotTyped } from './go.ts';
 import { eventKey, textOf, type RawEvent, type SessionRecord, type Turn } from './record.ts';
 import { answersIn } from './words.ts';
 
@@ -57,7 +60,7 @@ export function codeOf(a: Omit<Ask, 'code'>): string {
 }
 
 // A question about a merge or a database change, which no answer here can give.
-const NOT_HERE = /\bapply\s+(?:migration\s+)?\d{3}\b|\bmerge\s+(?:#?\d|it\b|this\b|(?:the |my |this )?(?:PR|pull request)\b)|\bto merge\s*(?:[?.!)]|$)|\bself-merge: held\b/im;
+const NOT_HERE = /\b(?:can|may|shall|should|could) (?:I|we) (?:now )?(?:merge|apply|deploy|ship)\b|\bapply migration\b|\brun (?:the )?migration\b|\bapply\s+(?:migration\s+)?\d{3}\b|\bmerge\s+(?:#?\d|it\b|this\b|(?:the |my |this )?(?:PR|pull request)\b)|\bto merge\s*(?:[?.!)]|$)|\bself-merge: held\b/im;
 
 export const blockOf = (a: Ask) => [`**Ask ${a.code} · ${a.alias} · ${a.row} · ${a.kind}**`, '', a.body, '', closeOf(a.code, a.kind)].join('\n');
 
@@ -68,7 +71,10 @@ export function makeAsk(i: { alias: string; row: string; kind: string; body: str
   if (!a.body) return { why: 'it asks nothing' };
   const lines = a.body.split('\n');
   if (lines.some((l) => HEAD.test(l) || CLOSE.test(l))) return { why: 'its text holds another ask' };
-  const no = NOT_HERE.exec(a.body);
+  // Whoever reads the chat would not see it, and the PM answers what they saw.
+  if (/<!--|<\/?(?:details|summary)\b|^\s*\[[^\]]+\]:/im.test(a.body)) return { why: 'part of its text would not show in a chat (a comment, a fold or a link note)' };
+  if (kind === 'plan' && !/^\s*\*\*Files\.?\*\*/m.test(a.body)) return { why: 'a plan is asked whole, with its **Files.** in it, never by pointing at where it was posted' };
+  const no = NOT_HERE.exec(a.body.replace(/`/g, ''));
   if (no) return { why: `it says "${no[0].trim()}", and a merge or a database change is typed where it runs. Take that out of the ask, and ask for it by the rule it has` };
   const ask = { code: codeOf(a), ...a };
   const block = blockOf(ask);
@@ -84,7 +90,8 @@ export const same = (a: Ask, b: Ask) => a.code === b.code && a.alias === b.alias
 export function readAsks(text: string): Ask[] {
   const out: Ask[] = [];
   let open: { head: RegExpExecArray; from: number } | undefined;
-  const lines = text.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trimEnd());
+  // One inside a comment was shown to nobody.
+  const lines = text.replace(/\r\n?/g, '\n').replace(/<!--[^]*?(?:-->|$)/g, '').split('\n').map((l) => l.trimEnd());
   lines.forEach((l, n) => {
     const head = HEAD.exec(l);
     if (head) open = { head, from: n + 1 };
@@ -170,27 +177,34 @@ export function asksRead(rec: Pick<SessionRecord, 'events'>, self: string): Aske
 
 export const noteOf = (row: string, code: string, p: Pointer) => `/dispatch note · ${row} · answer ${code}: ${p.session} ${p.shown} ${p.answer}`;
 
-export type ToPass = Asked & { state: 'shared' | 'show' | 'waits' | 'read' | 'lost' | 'send' | 'sent'; answer?: string; why?: string; words?: string; note?: string; since?: string[] };
+export type ToPass = Asked & { state: 'shared' | 'show' | 'waits' | 'unclear' | 'read' | 'lost' | 'send' | 'sent'; answer?: string; why?: string; words?: string; note?: string; since?: string[]; again?: true };
 
 // Where each ask stands here: to be shown, waiting for the PM, or answered and to be passed on.
-export function toPass(rec: Pick<SessionRecord, 'events' | 'missing' | 'turns' | 'sent'>, self: string): ToPass[] {
+export function toPass(rec: SessionRecord, self: string): ToPass[] {
   const asked = asksRead(rec, self);
   return asked.map((x): ToPass => {
     if (asked.some((y) => y !== x && y.ask.code === x.ask.code)) return { ...x, state: 'shared' };
     const time = (t: Turn) => ms(t.stamp ?? t.at);
     // The one the answer stands under, or the last one here.
     const shows = rec.turns.filter((t) => t.who === 'session' && time(t) >= ms(x.at) && readAsks(t.text).some((a) => same(a, x.ask)));
-    if (!shows.length) return { ...x, state: 'show' };
+    // Another ask of this row was shown before, or this one was, so what was typed under it is over.
+    const again = rec.turns.some((t) => t.who === 'session' && readAsks(t.text).some((a) => a.alias === x.ask.alias && a.row === x.ask.row));
+    if (!shows.length) return { ...x, state: 'show', ...(again ? { again } : {}) };
+    // The last try at it, read or not: a correction that does not read must not leave the old answer standing.
+    const tried = rec.turns.findLast((t) => t.who === 'person' && time(t) >= time(shows[0]) && new RegExp(`\\banswer\\s+#?${x.ask.code}\\b`, 'i').test(t.text));
+    if (tried && !wordsFor(tried.text, x.ask.code)) return { ...x, state: 'unclear', why: clip(tried.text) };
     const answer = rec.turns.findLast((t) => t.who === 'person' && time(t) >= time(shows[0]) && wordsFor(t.text, x.ask.code));
     if (!answer) return { ...x, state: 'waits' };
     // The session will read the platform's copy, so it is read here first: one the platform keeps under
     // another id, or says nobody typed, would go out and count for nothing with nobody told here.
-    const copy = rec.events.get(eventKey(self, answer.uuid));
+    // A phone's message may be kept there under another id (go.ts).
+    const uuid = rec.missing.has(eventKey(self, answer.uuid)) ? platformId(rec, self, answer) : answer.uuid;
+    const copy = uuid && rec.events.get(eventKey(self, uuid));
     if (!copy) return { ...x, state: rec.missing.has(eventKey(self, answer.uuid)) ? 'lost' : 'read', answer: answer.uuid, why: 'the platform has no message under that id' };
     const untyped = whyNotTyped(copy, self);
     if (untyped) return { ...x, state: 'lost', answer: answer.uuid, why: `it ${untyped}` };
     const shown = shows.findLast((t) => time(t) <= time(answer))!;
-    const note = noteOf(x.ask.row, x.ask.code, { session: self, shown: shown.uuid, answer: answer.uuid });
+    const note = noteOf(x.ask.row, x.ask.code, { session: self, shown: shown.uuid, answer: uuid });
     const since = rec.turns.filter((t) => t.who === 'person' && time(t) > time(answer)).map((t) => clip(t.text));
     return { ...x, state: rec.sent.some((s) => s.session === x.session && s.message.trim() === note) ? 'sent' : 'send', words: wordsFor(answer.text, x.ask.code), note, since };
   });

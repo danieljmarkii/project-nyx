@@ -153,6 +153,9 @@ describe('an answer typed in dispatch', () => {
       expect(said).toMatch(new RegExp(`(?:answerCli\\.ts |\`)${command}\\b`));
       expect(cli).toContain(`command === '${command}'`);
     }
+    expect(child).toContain('nothing by reference');
+    // The gate's own paragraph is stricter, and a careful child follows the stricter line.
+    expect(flat(part('<plan-gated rows:>', '<DISCOVERY rows:>'))).toContain('An answer proven by `answerCli.ts check` (below) is one typed here.');
     expect(child).toContain('`COUNTS`');
     expect(cli).toContain('`COUNTS: ');
     expect(cli).toMatch(/^#!\/usr\/bin\/env -S node --experimental-strip-types --no-warnings\n/);
@@ -162,7 +165,7 @@ describe('an answer typed in dispatch', () => {
   it('the form it gives the PM is the form the reader takes, and the block says', () => {
     expect(here).toContain('`answer <number> <words>`');
     expect(answersIn('answer 4812 b, but keep it')).toEqual({ answers: [{ code: '4812', words: 'b, but keep it' }] });
-    const made = makeAsk({ kind: 'plan', alias: 'Fixture go', row: 'PR-07', body: 'x' });
+    const made = makeAsk({ kind: 'plan', alias: 'Fixture go', row: 'PR-07', body: '**Files.** x' });
     const typed = /"(answer \d{4} go)"/.exec('block' in made ? made.block : '')![1];
     expect(answersIn(typed)).toHaveProperty('answers');
   });
