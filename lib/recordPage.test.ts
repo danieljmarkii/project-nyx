@@ -89,7 +89,7 @@ async function listOf(view: RecordView): Promise<Map<string, number>> {
 const inSpan = (list: Map<string, number>, from: string, to: string) => [...list].reduce((n, [day, k]) => n + (day >= from && day <= to ? k : 0), 0);
 /** The numbers a phrase counts entries with, without the lengths and subsets said beside them. */
 const counted = (text: string) =>
-  sum((text.replace(/ in (the )?\d+ days?.*$/, '').replace(/,? ?\d+ (days? with nothing logged|meals? (refused|not finished)|not given in full|unconfirmed)/g, '').match(/\d+/g) ?? []).map(Number));
+  sum((text.replace(/ in (the )?\d+ days?.*$/, '').replace(/,? ?\d+ (days? with nothing logged|meals? (refused|not finished)|(doses? )?(not given in full|unconfirmed))/g, '').match(/\d+/g) ?? []).map(Number));
 const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 
 it('the hand built facts the other suites use are the facts the reads return', () => {
@@ -136,7 +136,7 @@ it('chart, caption, count line, day headers, chapters, months and list agree for
       const said = captionOf({ facts, weeks, chapters, view, views, day: w.range.toDay, today: TODAY })!.count!;
       const n = inSpan(countedList, w.range.fromDay, w.range.toDay);
       expect(counted(said)).toBe(n);
-      if (n === 0) expect(said).toMatch(/^(no .+ logged(, \d days? with nothing logged)?|nothing logged)$/);
+      if (n === 0) expect(said).toMatch(/^(no .+ logged(, \d.*)?|nothing logged)$/);
     }
 
     // Day headers: the filtered count each one prints is the rows under it.

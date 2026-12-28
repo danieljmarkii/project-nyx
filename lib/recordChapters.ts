@@ -241,34 +241,43 @@ export function jumpListOf(
   const trial = trialDaysOf(input.trials).filter((t) => t.first <= today && (t.last === null || t.last >= span.fromDay)).pop();
   if (trial) {
     const day = trial.first < span.fromDay ? span.fromDay : trial.first;
-    const ended = trial.last !== null && trial.last < today ? trial.last : null;
+    // A trial nobody closed is counted through today: stopping where the app stops believing
+    // in it would say "no vomits logged" over days the row never named.
+    const lapsed = trial.last !== null && trial.last < today && !trial.closed;
+    const ended = trial.closed && trial.last !== null && trial.last < today ? trial.last : null;
     const range = { fromDay: day, toDay: ended ?? today };
-    // A trial nobody closed has no end to print: the day belief stops is the app's, not theirs.
-    const detail =
-      ended === null ? `since ${dates.day(trial.first)}`
-      : trial.closed ? spanDatesText({ fromDay: trial.first, toDay: ended }, today)
-      : `from ${dates.day(trial.first)}, no end recorded`;
+    const detail = lapsed
+      ? `from ${dates.day(trial.first)}, no end recorded`
+      : ended === null
+        ? `since ${dates.day(trial.first)}`
+        : spanDatesText({ fromDay: trial.first, toDay: ended }, today);
+    const length = ` in ${daysText(daysInRange(range))}${trial.first < span.fromDay ? ' on record' : ''}`;
     rows.push({
       kind: 'trial',
       label: capital(trial.name),
       detail,
       day,
-      count: countOver(range, ` in ${daysText(daysInRange(range))}`),
+      count: countOver(range, length),
     });
   }
 
   for (let toDay = today; toDay >= span.fromDay; ) {
     const month = toDay.slice(0, 7);
     const first = `${month}-01`;
-    const partial = first < span.fromDay;
-    rows.push({
-      kind: 'month',
-      label: recordMonth(month, today) ?? month,
-      detail: partial ? `from ${dates.day(span.fromDay)}` : null,
-      day: toDay,
-      count: countOver({ fromDay: partial ? span.fromDay : first, toDay }),
-    });
+    const range = { fromDay: first < span.fromDay ? span.fromDay : first, toDay };
+    rows.push({ kind: 'month', label: recordMonth(month, today) ?? month, detail: monthDetail(range, today), day: toDay, count: countOver(range) });
     toDay = shiftDay(first, -1);
   }
   return rows;
+}
+
+/** The days a month's count covers, when they are not the whole month: the record starts inside
+ *  it, or it is not over. A bare "April · 1 vomit" over a full March reads as a fall. */
+function monthDetail(range: DayRange, today: string): string | null {
+  const dates = historyDateFormatFor(today);
+  const startsLate = !range.fromDay.endsWith('-01');
+  const notOver = range.toDay.slice(0, 7) === shiftDay(range.toDay, 1).slice(0, 7);
+  if (startsLate && notOver) return spanDatesText(range, today);
+  if (startsLate) return `from ${dates.day(range.fromDay)}`;
+  return notOver ? `to ${dates.day(range.toDay)}` : null;
 }

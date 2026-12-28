@@ -5,12 +5,15 @@
 // ── A FALLING COUNT IS A NUMBER AND ITS WINDOW (T-9) ─────────────────────────────
 // The line compares two equal windows either side of the last visit. Two vomits after twelve
 // reads as recovery, and it reads that way hardest when the owner simply logged less. So when
-// either window holds a day with nothing logged, both say how many days have entries, and the
-// record's own total says "in all": one sentence mixing a 38 day window and a whole record must
-// name which span each number covers (C-37), or an old gap reads as belonging to the window
-// before the visit. Everywhere else a span is counted (a week, a chapter, a jump row), its days
-// with nothing logged are said beside the count, and so are its refused meals and the doses
-// not given in full. Nothing here says better, worse or improving.
+// either window holds a day with nothing logged, both say how many days have entries and the
+// record's total says "in all"; when every such day is older than both windows, it says "before
+// that". One sentence mixing a 38 day window and a whole record must name which span each number
+// covers (C-37), or an old gap reads as belonging to the window before the visit. A today with
+// nothing in it yet is a day of the window nobody has answered, so it is said too.
+//
+// Everywhere else a span is counted (a week, a chapter, a jump row), its days with nothing
+// logged are said beside the count, and so are its refused meals and the doses not given in
+// full. Nothing here says better, worse or improving.
 //
 // ── ONE VISIT BOUND ──────────────────────────────────────────────────────────────
 // The comparison takes a `SinceVisitDay`, which only `lib/visitWindow.ts` mints: the latest
@@ -37,6 +40,7 @@ import {
   type DayFacts,
   type DayRange,
   type HistoryFacts,
+  type HistoryFilter,
 } from './historyDays';
 import { historyDateFormatFor } from './historyDateFormat';
 import { RECORD_RANGE_DASH } from './recordDates';
@@ -89,7 +93,8 @@ export interface ViewTally {
   /** Meals refused, and the rest left unfinished: the day header's own two counts (H-2). */
   refused: number;
   notFinished: number;
-  /** The view's doses not given in full, and those recorded with no chip (CUL-1193, CUL-1209). */
+  /** Under Medicine and All: doses not given in full, and those recorded with no chip
+   *  (CUL-1193, CUL-1209). */
   notInFull: number;
   unconfirmed: number;
   /** Everything logged over the span, whatever the view. */
@@ -97,6 +102,8 @@ export interface ViewTally {
   /** A look was answered on some day of the span. Never counted. */
   looked: boolean;
 }
+
+const DOSES: HistoryFilter = { kind: 'type', type: 'medication' };
 
 export function viewTallyOf(days: ReadonlyMap<string, DayFacts>, range: DayRange, view: RecordView): ViewTally {
   const filters = viewFiltersOf(view);
@@ -110,9 +117,11 @@ export function viewTallyOf(days: ReadonlyMap<string, DayFacts>, range: DayRange
       const n = dayCountFor(f, filter) ?? 0;
       parts[k] += n;
       onDay += n;
-      out.notInFull += doseSubsetOf([f], filter, 'notInFull') ?? 0;
-      out.unconfirmed += doseSubsetOf([f], filter, 'unconfirmed') ?? 0;
     });
+    if (view.kind === 'all' || view.kind === 'medicine') {
+      out.notInFull += doseSubsetOf([f], DOSES, 'notInFull') ?? 0;
+      out.unconfirmed += doseSubsetOf([f], DOSES, 'unconfirmed') ?? 0;
+    }
     const unfinished = unfinishedMealSplit(f);
     out.refused += unfinished.refused;
     out.notFinished += unfinished.notFinished;
@@ -151,12 +160,14 @@ function countWords(view: RecordView, tally: ViewTally): string {
  *  meals, nor a refused pill as one given. The day header's words. */
 function subsetsOf(view: RecordView, tally: ViewTally): string[] {
   const meals = view.kind === 'eating' || view.kind === 'all';
-  const { refused, notFinished } = tally;
+  const { refused, notFinished, notInFull, unconfirmed } = tally;
+  // Under Medicine the count beside them is of doses; under All the noun has to say so.
+  const doses = (n: number, text: string | null) => (text !== null && view.kind === 'all' ? text.replace(' ', n === 1 ? ' dose ' : ' doses ') : text);
   return [
     meals && refused > 0 ? refusedMealsText(refused) : null,
     meals && notFinished > 0 ? `${formatCount(notFinished)} ${notFinished === 1 ? 'meal' : 'meals'} not finished` : null,
-    notGivenInFullText(tally.notInFull),
-    unconfirmedText(tally.unconfirmed),
+    doses(notInFull, notGivenInFullText(notInFull)),
+    doses(unconfirmed, unconfirmedText(unconfirmed)),
   ].filter((part) => part !== null);
 }
 
@@ -168,7 +179,7 @@ function subsetsOf(view: RecordView, tally: ViewTally): string[] {
  *
  * Under All it names every symptom the span holds, the first symptom's absence when it holds
  * none, or everything logged for a pet with no symptom; then the meals refused or left, as the
- * day header does. Null under Noticed.
+ * day header does, and the doses not given. Null under Noticed.
  */
 export function spanCountText(
   facts: RecordCountFacts,
@@ -197,7 +208,15 @@ export function spanCountText(
   parts.push(...subsetsOf(view, tally));
   const unlogged = unloggedIn(facts, range, today);
   if (unlogged > 0) parts.push(unloggedDaysText(unlogged));
+  if (todayIsEmpty(facts, range, today)) parts.push(NOTHING_YET_TODAY);
   return parts.length > 0 ? parts.join(', ') : null;
+}
+
+const NOTHING_YET_TODAY = 'nothing logged yet today';
+
+/** The span ends today and today holds nothing: counted in its length, never as unlogged. */
+function todayIsEmpty(facts: RecordCountFacts, range: DayRange, today: string): boolean {
+  return range.toDay === today && dayFactsOn(facts.days, today).total === 0;
 }
 
 /** '38 days'. */
@@ -317,7 +336,11 @@ export function recordCountLineOf(input: {
   // All's line is History's ruled one: everything logged, with no subset (§3.2 there).
   if (view.kind !== 'all') second.push(...subsetsOf(view, tally));
   const unlogged = unloggedIn(facts, span, today);
-  if (unlogged > 0) second.push(`${unloggedDaysText(unlogged)}${comparison && comparisonHasGaps(comparison) ? ' in all' : ''}`);
+  if (unlogged > 0) {
+    const where = comparison === null ? '' : comparisonHasGaps(comparison) ? ' in all' : ' before that';
+    second.push(`${unloggedDaysText(unlogged)}${where}`);
+  }
+  if (comparison !== null && todayIsEmpty(facts, span, today)) second.push(NOTHING_YET_TODAY);
   const repeats = viewFiltersOf(view).reduce((n, filter) => n + (duplicatesFor(facts.duplicates, filter) ?? 0), 0);
   if (repeats > 0) second.push(possibleRepeatsText(repeats));
 

@@ -1,6 +1,6 @@
 jest.mock('./supabase', () => ({ supabase: {} }));
 
-import { CHAPTER_INPUT, factsOf, fixtureFacts, mealDays, RABBIT, START, TODAY } from './__fixtures__/recordPage';
+import { at, CHAPTER_INPUT, factsOf, fixtureFacts, mealDays, RABBIT, row, START, TODAY } from './__fixtures__/recordPage';
 import { TRIAL_OVERRUN_GRACE_DAYS } from './dietTrial';
 import { shiftDay } from './historyDays';
 import { chapterBreaksOf, chapterCountsText, chapterOn, examDaysOf, jumpListOf, recordChaptersOf, type ChapterInput } from './recordChapters';
@@ -54,12 +54,12 @@ describe('the fixture', () => {
       { kind: 'visit', label: 'The last visit', detail: 'Nov 14, 2026', day: '2026-11-14', count: '14 vomits in the 68 days since, 7 days with nothing logged' },
       { kind: 'visit', label: 'The visit before', detail: 'Sep 16, 2026', day: '2026-09-16', count: '12 vomits in the 59 days until the next' },
       { kind: 'trial', label: 'The rabbit trial', detail: 'Jul 26 to Oct 20, 2026', day: '2026-07-26', count: '14 vomits in 87 days, 14 days with nothing logged' },
-      { kind: 'month', label: 'January', detail: null, day: TODAY, count: '2 vomits, 7 days with nothing logged' },
+      { kind: 'month', label: 'January', detail: 'to Jan 20', day: TODAY, count: '2 vomits, 7 days with nothing logged' },
     ]);
     const months = rows.filter((r) => r.kind === 'month');
     expect(months.map((r) => r.day)).toEqual([TODAY, '2026-12-31', '2026-11-30', '2026-10-31', '2026-09-30', '2026-08-31', '2026-07-31', '2026-06-30', '2026-05-31']);
     expect(months[1].label).toBe('December 2026');
-    expect(months.map((r) => r.detail).filter(Boolean)).toEqual(['from May 14, 2026']);
+    expect(months.map((r) => r.detail).filter(Boolean)).toEqual(['to Jan 20', 'from May 14, 2026']);
     expect(jumpListOf(facts, CHAPTER_INPUT, view('noticed'), views, TODAY).every((r) => r.count === null)).toBe(true);
   });
 });
@@ -111,7 +111,22 @@ describe('the merge, the cap and the edges', () => {
     const running = jumpListOf(f, { examDays: [], trials: [trial(20, null)] }, v[0], v, day(50));
     expect(running[1]).toEqual({ kind: 'trial', label: 'The duck trial', detail: 'since Jan 21', day: day(20), count: '31 logged in 31 days' });
     // Closed by nobody: no end is printed for it.
-    const lapsed = factsOf(mealDays(day(0), day(200)), day(200));
-    expect(jumpListOf(lapsed, { examDays: [], trials: [trial(20, null, 28)] }, v[0], v, day(200))[1].detail).toBe('from Jan 21, no end recorded');
+    const late = Array.from({ length: 12 }, (_, i) => row(`v${i}`, 'vomit', at(day(185 + i), 9)));
+    const lapsed = factsOf([...mealDays(day(0), day(200)), ...late], day(200));
+    const lv = recordViewsOf(lapsed, day(200));
+    const jump = (t: ReturnType<typeof trial>) => jumpListOf(lapsed, { examDays: [], trials: [t] }, lv[1], lv, day(200))[1];
+    expect(jump(trial(20, null, 28))).toMatchObject({ detail: 'from Jan 21, no end recorded', count: '12 vomits in 181 days' });
+    expect(jump(trial(-9, 9))).toMatchObject({ detail: 'Dec 23, 2025 to Jan 10', count: 'no vomits logged in 10 days on record' });
+  });
+
+  it('a month that is not whole says which days it covers', () => {
+    const months = (from: number, to: number) => {
+      const f = factsOf(mealDays(day(from), day(to)), day(to));
+      const v = recordViewsOf(f, day(to));
+      return jumpListOf(f, { examDays: [], trials: [] }, v[0], v, day(to)).filter((r) => r.kind === 'month').map((r) => r.detail);
+    };
+    expect(months(0, 92)).toEqual(['to Apr 3', null, null, null]);
+    expect(months(0, 89)).toEqual([null, null, null]); // Mar 31: over but for today
+    expect(months(4, 9)).toEqual(['Jan 5 to 10']);
   });
 });
