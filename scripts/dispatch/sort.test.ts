@@ -311,9 +311,11 @@ describe('Before we ship: the finds a project does before it ships (CUL-3355)', 
   const ship = (id: string, over: Partial<Candidate> = {}) => finding(id, { description: tagged('neither'), blocks: [], milestone: 'Before we ship', ...over });
   it('waits for the core, whatever its tag, and is offered as no row (CUL-3386)', () => {
     const r = run([ship('CUL-1850'), ship('CUL-1851', { description: tagged('LOUD') }), ship('CUL-1852', { description: UNTAGGED, relatedTo: [] })]);
-    expect(r.sorted.map((s) => s.door)).toEqual(['wave', 'wave', 'wave']);
+    // Untagged it is QUIET there as anywhere, so with no reading it is harm, which waits for nothing.
+    expect(r.sorted.map((s) => s.door)).toEqual(['wave', 'wave', 1]);
     expect(r.noRow).toEqual([]);
-    expect(r.digest).toContain('2 for the wave'); // the third is asked-for work, which the digest never counts
+    expect(r.digest).toContain('2 for the wave');
+    expect(door([ship('CUL-1853', { description: UNTAGGED, relatedTo: [], reading: { kind: 'other', quote: 'a finding with no tag' } })], 'CUL-1853')).toBe('wave');
   });
   it('one that reaches an owner today goes ahead of the core, with what says so', () => {
     const reach = (over: Partial<Candidate>) => run([ship('CUL-1856', over)]).noRow.map((n) => n.blocks);
@@ -321,7 +323,8 @@ describe('Before we ship: the finds a project does before it ships (CUL-3355)', 
     expect(reach({ arm: 'off' })).toEqual(['27g']);
     expect(reach({ keys: ['engines_v3_all'] })).toEqual(['27g']);
     expect(reach({ labels: ['Regression'] })).toEqual(['27g']);
-    expect(reach({ description: UNTAGGED, relatedTo: [], liveSurfaces: ['x'] })).toEqual(['27g']);
+    expect(reach({ description: `${tagged('neither')}\nOrigin: PR-01, a regression` })).toEqual(['27g']);
+    expect(reach({ description: `${tagged('neither')}\nOrigin: diff. Not a regression` })).toEqual([]);
     // Dark, read as nothing, or on for the PM alone, it waits.
     expect(reach({})).toEqual([]);
     expect(reach({ keys: [], arm: undefined })).toEqual([]);

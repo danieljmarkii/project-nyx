@@ -89,6 +89,7 @@ export type Candidate = {
   blocks?: string[]; // open `blocks` relations, by issue id
   relatedTo?: string[];
   skipped?: boolean; // a `**Skipped for the run order**` comment
+  skippedAt?: string; // when the newest one was posted: the PM's yes to ship with harm set aside is one from after the core's try
   // The live-or-dark reading of its code (the dispatcher's, from the code it names).
   keys?: string[]; // app_config keys the code sits behind
   migrations?: string[]; // migrations, triggers or policies it names or its code depends on
@@ -282,7 +283,9 @@ export function isFinding(c: Candidate): boolean {
     hasLabel(c.labels, LIVE_HARM) ||
     hasGate(c.labels) ||
     !!c.relatedTo?.length ||
-    (!!c.milestone && FINDINGS_MILESTONE.test(c.milestone))
+    c.harm !== undefined ||
+    // Moving a find into Before we ship never makes it less of one: untagged there, it is QUIET too.
+    (!!c.milestone && (FINDINGS_MILESTONE.test(c.milestone) || BEFORE_SHIP_MILESTONE.test(c.milestone)))
   );
 }
 
@@ -365,7 +368,8 @@ export function reachesOwners(c: Candidate, ctx: DarkContext): string[] {
     const listed = !!ctx.allowlistKeys?.includes(k);
     if (v !== undefined && !keyDark(v, listed) && !ownOnly(v, listed, ctx.ownAccounts)) why.push(`${k} is on for somebody else`);
   }
-  if (c.labels.some((l) => /regress/i.test(l))) why.push('labelled a regression');
+  // What worked before and broke. `Origin: diff` alone is not that: every find on new code carries it.
+  if (c.labels.some((l) => /regress/i.test(l)) || /(?<!\b(?:not|no|never)(?: a)? )\b(?:a regression|regressed)\b/i.test(`${c.title}\n${c.description}`)) why.push('it says it is a regression');
   return why;
 }
 
@@ -506,15 +510,12 @@ export function sortFindings(input: SortInput): SortResult {
     }
 
     // (c) Asked-for work: offered only when it blocks an on-path row and nothing covers it.
-    const row = coreRow(c) ?? (isShip(c) ? undefined : holds(c)[0]);
-    const reaches = !row && isShip(c) ? early(c) : [];
-    if (c.inProject && (row || reaches.length)) {
-      s.blocksRow = row ?? input.core!.last;
+    // One in Before we ship is a finding by where it is (isFinding), so none comes here.
+    const row = coreRow(c) ?? holds(c)[0];
+    if (c.inProject && row) {
+      s.blocksRow = row;
       s.door = offerSuppressed(c) ? 'covered' : 3;
-      s.why.push(row ? `asked-for work; blocks on-path PR-${row}` : `Before we ship, and it goes ahead of the core: ${reaches.join('; ')}`);
-    } else if (isShip(c)) {
-      s.door = 'wave';
-      s.why.push('Before we ship: it waits for the core, then goes in the wave');
+      s.why.push(`asked-for work; blocks on-path PR-${row}`);
     }
   }
 

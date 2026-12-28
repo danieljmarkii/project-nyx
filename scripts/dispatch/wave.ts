@@ -8,8 +8,8 @@
 // THE CORE is what comes before the SHIP STEP: the device pass, going live, deleting the flag. A
 // project whose go-live counted as core would open its wave after it had shipped. The page's
 // `Ships at (row):` line says which row that is, and then the core is what that row waits for.
-// Without the line it is read from the rows' own titles and lanes, and every other row on the path
-// counts as core, so a wrong guess can only make the wave wait longer, never open early.
+// Without the line it is a row that carries a go-live issue, or whose title or lane says it ships,
+// and every other row on the path counts as core. Where none does, dispatch is told to write the line.
 //
 // NOTHING LEAVES IN SILENCE. Every open Before we ship find, and every harm find of this project,
 // is in exactly one place: starting, at work, asked about, or named with why it is not in the wave.
@@ -22,7 +22,8 @@
 //     its quote is the find's own, that nobody but the PM can meet it today, and that they are asked.
 //   - A find that says a fix caused it is believed (`saysCaused`), and one that does not say so is late.
 //   - A launch the project's updates do not hold is not counted in the wave's size.
-//   - A ship row whose title and lane say nothing of shipping counts as core. The page's line fixes it.
+//   - A ship row whose title, lane and issue say nothing of shipping counts as core and is held for
+//     nothing. It is only asked about, and only where no other row reads as one.
 
 import { normRow, type Page, type PageRow, type RowId } from './page.ts';
 import { BEFORE_SHIP_MILESTONE, FINDINGS_MILESTONE, hasLabel, isHarm, saysCaused, V12_START, WAITING_ON_PM, type Candidate, type Sorted } from './sort.ts';
@@ -37,14 +38,22 @@ export type Core = {
   rows: RowId[]; // what the ship step waits for
   ship: RowId[]; // the ship step, and what waits for it in turn
   later: RowId[]; // on the path, and neither: it holds no wave. Only a `Ships at` line can say so
-  from?: 'page' | 'titles';
+  from?: 'page' | 'titles'; // absent: nothing says which row ships it
 };
 
-const SHIP_LANE = /^(?:device|store|release|go[- ]?live|GA)$/i;
-const SHIP_WHAT = /\bdevice pass\b|\bgo(?:es)?[- ](?:live|wide)\b|\bon for everyone\b|\bfor every account\b|\bdelete the\b.*\bflag\b/i;
+const SHIP_LANE = /^(?:store|release|go[- ]?live|GA)$/i;
+const SHIP_WHAT = new RegExp(
+  [
+    String.raw`\bdevice pass\b|\byour check on the phone\b|\bgo(?:es)?[- ](?:live|wide)\b|\bdelete the\b.*\bflag\b`,
+    String.raw`\b(?:on|out|live|release|released) (?:for|to) (?:everyone|everybody|(?:every|all) (?:the )?(?:owners?|users?|accounts?))\b`,
+    String.raw`\b(?:turn|switch|flip)(?:s|ed)? \S+ on\b|\bflip \S+(?: \S+)? on\b|\bsubmit(?:s|ted)? (?:it|to)\b|\bGA(?:$|:| flip\b)|^\S+ GA\b|^launch(?:es)?\b(?! the)`,
+  ].join('|'),
+  'i',
+);
 
 // `before`: the numbers a row waits for, by its After, its chains and its issues' blockers.
-export function coreOf(page: Pick<Page, 'rows' | 'doneMeans' | 'shipsAt'>, before: (row: PageRow) => RowId[]): Core {
+// `goLives`: the issues production's switches name as their go-live, which say more than a title does.
+export function coreOf(page: Pick<Page, 'rows' | 'doneMeans' | 'shipsAt'>, before: (row: PageRow) => RowId[], goLives: string[] = []): Core {
   const rows = page.rows.filter((r) => r.id);
   const path = rows.filter((r) => partsOf(r.id).some((x) => page.doneMeans?.includes(x)));
   const direct = new Map(rows.map((r) => [r, rows.filter((o) => o !== r && partsOf(o.id).some((x) => before(r).includes(x)))]));
@@ -53,22 +62,26 @@ export function coreOf(page: Pick<Page, 'rows' | 'doneMeans' | 'shipsAt'>, befor
     return seen;
   };
   const ids = (xs: PageRow[]) => xs.map((r) => r.id);
+  const live = (r: PageRow) => r.issues.some((x) => goLives.includes(x));
+  // One left off the path starts only on the PM's pick, and waits for the wave all the same.
+  const off = ids(rows.filter((r) => !path.includes(r) && live(r) && path.every((o) => !behind(o).has(r))));
   const said = path.filter((r) => partsOf(r.id).some((x) => page.shipsAt?.includes(x)));
   if (said.length) {
     const ahead = new Set(said.flatMap((r) => [...behind(r)]));
     const core = path.filter((r) => ahead.has(r) && !said.includes(r));
     const ship = path.filter((r) => said.includes(r) || (!core.includes(r) && said.some((x) => behind(r).has(x))));
     // A ship row that waits for nothing would leave no core, and the wave would open at once.
-    if (core.length) return { rows: ids(core), ship: ids(ship), later: ids(path.filter((r) => !core.includes(r) && !ship.includes(r))), from: 'page' };
+    if (core.length) return { rows: ids(core), ship: [...ids(ship), ...off], later: ids(path.filter((r) => !core.includes(r) && !ship.includes(r))), from: 'page' };
   }
-  let ship = said.length ? said : path.filter((r) => SHIP_LANE.test(r.lane.trim()) || SHIP_WHAT.test(r.what));
+  let ship = said.length ? said : path.filter((r) => !(page.shipsAt && !page.shipsAt.length) && (live(r) || SHIP_LANE.test(r.lane.trim()) || SHIP_WHAT.test(r.what)));
   // One that other work waits for is a step on the way, not the end.
   for (let n = -1; n !== ship.length && !said.length; ) {
     n = ship.length;
     ship = ship.filter((r) => path.every((o) => ship.includes(o) || !behind(o).has(r)));
   }
   if (ship.length === path.length) ship = [];
-  return { rows: ids(path.filter((r) => !ship.includes(r))), ship: ids(ship), later: [], ...(ship.length ? { from: said.length ? ('page' as const) : ('titles' as const) } : {}) };
+  const from = said.length || page.shipsAt?.length === 0 ? ('page' as const) : ship.length || off.length ? ('titles' as const) : undefined;
+  return { rows: ids(path.filter((r) => !ship.includes(r))), ship: [...ids(ship), ...off], later: [], ...(from ? { from } : {}) };
 }
 
 // Two thirds of the core, rounded up, and never fewer than three (PM, 2026-12-28: "B"; the rounding
@@ -88,7 +101,7 @@ export type Wave = {
   tried?: string; // when the one pass at breaking it was posted
   size: number;
   taken: string[]; // what has gone out since the core landed
-  first: Named[]; // harm that holds a core row: the core cannot finish without it
+  first: Named[]; // what cannot wait for the core: a row of it waits for the fix, or nobody has read who can meet the harm
   waiting: Named[]; // while the core is open
   ready: Fix[]; // goes in, most serious first; plan.ts starts what the slots allow
   going: Fix[];
@@ -108,11 +121,14 @@ export type WaveInput = {
   merged: (row: RowId) => boolean;
   landedAt?: string;
   tried?: string;
+  triedFirst?: string; // the first such pass, where the core was opened again since
   candidates: Candidate[];
   sorted: Sorted[];
   launches: { issue: string; at: string }[]; // this project's launches of an issue with no row
   going: (id: string) => boolean; // a live claim, an open pull request or a session at work
   held: (c: Candidate) => { why: string } | undefined; // what plan.ts reads against it: a blocker, a file, an alarm, a fact nobody read
+  ahead: (c: Candidate) => string[]; // what says it reaches an owner today, or is a regression (sort.ts)
+  holdsCore: (id: string) => RowId[]; // the core rows not merged that wait for it, straight or through another issue
   answers?: (id: string) => boolean; // its issue carries Waiting on PM
 };
 
@@ -128,18 +144,23 @@ export function waveOf(i: WaveInput): Wave {
   const open = own.filter((c) => c.open);
   // One an owner can meet today (door 1) is never set aside by a reading.
   const flat = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
-  const unusual = (c: Candidate) => isHarm(c) && doors.get(c.id)?.door === 2 && flat(c.unusual?.quote ?? '').length >= QUOTE_MIN && flat(`${c.title}\n${c.description}`).includes(flat(c.unusual!.quote));
+  // A tag is no answer to it, so a quote of one is none.
+  const unusual = (c: Candidate) => isHarm(c) && !/^\W*(?:Direction|Trigger|Gate|Origin|Harm)\b/i.test(c.unusual?.quote ?? '') && doors.get(c.id)?.door === 2 && flat(c.unusual?.quote ?? '').length >= QUOTE_MIN && flat(`${c.title}\n${c.description}`).includes(flat(c.unusual!.quote));
   const set = open.filter((c) => (doors.get(c.id)?.park === 'rare' || unusual(c)) && !rowOf(c.id) && !i.going(c.id));
-  const agreed = set.filter((c) => c.skipped).map((c) => c.id);
+  // The PM's yes is typed once they are asked. An older skip only took it off a list of rows.
+  const agreed = set.filter((c) => c.skipped && !!tried && ms(c.skippedAt) >= ms(tried)).map((c) => c.id);
   const aside = set.map((c) => c.id);
   const harmful = (c: Candidate) => isHarm(c) && !aside.includes(c.id);
   // Harm before the sort's own window is in its population only by a label, so it is read here too.
-  const members = open.filter((c) => !aside.includes(c.id) && (isShip(c) || harmful(c) || doors.get(c.id)?.door === 'wave')).sort((a, b) => num(a.id) - num(b.id));
+  const members = open.filter((c) => !aside.includes(c.id) && !i.core.ship.includes(rowOf(c.id)?.id ?? '') && (isShip(c) || harmful(c) || doors.get(c.id)?.door === 'wave')).sort((a, b) => num(a.id) - num(b.id));
 
-  const since = done ? i.launches.filter((l) => !(ms(l.at) < ms(i.landedAt))) : [];
+  // From the first time the core was done: one that is undone and lands again opens no second wave.
+  const from = i.triedFirst && ms(i.triedFirst) < ms(i.landedAt) ? i.triedFirst : i.landedAt;
+  const since = done ? i.launches.filter((l) => !(ms(l.at) < ms(from))) : [];
   const taken = [...new Set(since.map((l) => l.issue))];
-  const openedAt = since.map((l) => l.at).sort((a, b) => ms(a) - ms(b))[0];
-  const late = (c: Candidate) => !!openedAt && ms(c.createdAt) > ms(openedAt);
+  // It opens on the try, so what the try itself found is never late, whatever went out before it.
+  const openedAt = tried && since.map((l) => l.at).filter((at) => ms(at) >= ms(tried)).sort((a, b) => ms(a) - ms(b))[0];
+  const late = (c: Candidate) => !!openedAt && ms(c.createdAt) > ms(openedAt) && !saysCaused(`${c.title}\n${c.description}`) && !i.ahead(c).length;
 
   const base: Omit<Wave, 'finished' | 'notDone'> = { core: i.core, left, landedAt: done ? i.landedAt : undefined, tried, size, taken, first: [], waiting: [], ready: [], going: [], ask: [], named: [], unsorted: [], aside: aside.filter((x) => !agreed.includes(x)), agreed, harm: 0 };
   const fix = (c: Candidate): Fix => ({ id: c.id, title: c.title.split('\n')[0].slice(0, 90), harm: harmful(c) });
@@ -154,11 +175,11 @@ export function waveOf(i: WaveInput): Wave {
     const started = i.launches.filter((l) => l.issue === c.id).sort((a, b) => ms(b.at) - ms(a.at))[0];
     if (started) return name(c, `started ${started.at}, and that session ended with it open ("go ${c.id}" starts it again)`);
     if (c.skipped) return name(c, harmful(c) ? 'you left it out, and it is harm, so the ship step still waits for it' : 'you left it out', harmful(c));
-    if (hasLabel(c.labels, WAITING_ON_PM) || i.answers?.(c.id)) return name(c, 'it waits for your answer');
+    if (hasLabel(c.labels, WAITING_ON_PM) || i.answers?.(c.id)) return name(c, `it waits for your answer ("go ${c.id}" starts it)`);
     if (!harmful(c)) {
       if (new RegExp(`\\b${c.id}\\b`).test(i.page.plain)) return name(c, 'the page names it, in no row: dispatch reads that line first');
       if (ms(c.createdAt) < ms(V12_START)) return name(c, 'it was filed before October 3, so the sort does not read it');
-      if (late(c) && !saysCaused(`${c.title}\n${c.description}`)) return name(c, 'it was found while the wave was being fixed, and no fix caused it', false);
+      if (late(c)) return name(c, 'it was found while the wave was being fixed, and no fix caused it', false);
     }
     const h = i.held(c);
     return h && name(c, h.why);
@@ -171,7 +192,8 @@ export function waveOf(i: WaveInput): Wave {
       .flatMap((c) => {
         const s = rowOf(c.id)?.id ? stands(c) : i.going(c.id) ? 'going' : undefined;
         if (s === 'going') return (base.going.push(fix(c)), []);
-        const on = s ? [] : left.filter((r) => i.page.rows.find((x) => x.id === r)!.issues.some((x) => c.blocks?.includes(x)));
+        const on = s ? [] : i.holdsCore(c.id);
+        if (!s && harmful(c) && !doors.has(c.id)) return (base.first.push(name(c, 'it was filed before October 3, so nobody has read whether an owner can meet it today')), []);
         if (on.length) return (base.first.push(name(c, `${on.map((r) => `PR-${r}`).join(', ')} ${on.length === 1 ? 'waits' : 'wait'} for it`)), []);
         return [s ?? name(c, i.core.rows.length ? 'it waits for the core' : 'the page has no Done means (rows): line, so nothing says what the core is')];
       });
@@ -220,6 +242,9 @@ const rows = (xs: RowId[]) => xs.map((r) => `PR-${r}`).join(', ');
 const each = (x: Fix) => ` ${x.id}${x.harm ? ' (harm)' : ''} — ${x.title}`;
 const why = (x: Named) => `${each(x)}: ${x.why}`;
 
+const asideLine = (w: Wave) =>
+  `Harm that ordinary use does not meet, set aside with its label: ${w.aside.join(', ')}. ${w.finished ? 'Ask the PM once, now, what each could do and when: "skip CUL-NNN" is their yes to ship with it, "go CUL-NNN" fixes it first.' : 'The PM is asked about these once, when the wave is over.'}`;
+
 // `start`: what goes out now, `later`: ready and held by the night, a pause or a slot.
 export function waveLines(w: Wave, alias: string, i: { start: string[]; later?: string; noGo?: boolean }): string[] {
   const { core } = w;
@@ -227,7 +252,7 @@ export function waveLines(w: Wave, alias: string, i: { start: string[]; later?: 
   const out: string[] = [];
   const list = (head: string, xs: string[]) => void (xs.length && out.push(head, ...xs));
   const guess = core.from === 'titles' ? ` (read from ${core.ship.length === 1 ? 'its title' : 'their titles'}; a "Ships at (row): ${core.ship[0].split(' + ')[0]}" line on the page says it for certain)` : '';
-  const step = core.ship.length ? `, then ${rows(core.ship)} ship${core.ship.length === 1 ? 's' : ''} it${guess}` : '';
+  const step = `${core.ship.length ? `, then ${rows(core.ship)} ship${core.ship.length === 1 ? 's' : ''} it${guess}` : core.from ? '' : ', and no row reads as the one that ships it'}${core.later.length ? `. ${rows(core.later)} land${core.later.length === 1 ? 's' : ''} after, and no part of this waits for ${core.later.length === 1 ? 'it' : 'them'}` : ''}`;
   if (!n) {
     list('The core: the page has no Done means (rows): line, so nothing says when it is done. These wait:', w.waiting.map(why));
     return out;
@@ -235,8 +260,9 @@ export function waveLines(w: Wave, alias: string, i: { start: string[]; later?: 
   if (w.left.length) {
     out.push(`The core: ${n - w.left.length} of ${n} rows merged${step}`);
     list('At work beside it:', w.going.map(each));
-    list('Cannot wait, since it holds a core row (propose each now: "go CUL-NNN"):', w.first.map(why));
+    list('Cannot wait for the core (propose each now: "go CUL-NNN"):', w.first.map(why));
     list(`Waiting for the core, then the wave (up to ${w.size}):`, w.waiting.map(why));
+    if (w.aside.length) out.push(asideLine(w));
     return out;
   }
   out.push(`The core is done: all ${n} rows merged, the last ${w.landedAt}${step}. Say so to the PM first, with the phone build and a short script to try.`);
@@ -258,6 +284,7 @@ export function waveLines(w: Wave, alias: string, i: { start: string[]; later?: 
     list('Waiting:', w.waiting.map(why));
   }
   if (w.tried || w.named.length) list('Before we ship or harm, and not in the wave:', w.named.map(why));
-  if (w.aside.length) out.push(`Harm that ordinary use does not meet, set aside with its label: ${w.aside.join(', ')}. ${w.finished ? 'Ask the PM once, now, what each could do and when: "skip CUL-NNN" is their yes to ship with it, "go CUL-NNN" fixes it first.' : 'The PM is asked about these once, when the wave is over.'}`);
+  if (w.aside.length) out.push(asideLine(w));
+  if (w.agreed.length) out.push(`The PM said yes to ship with these open: ${w.agreed.join(', ')}`);
   return out;
 }

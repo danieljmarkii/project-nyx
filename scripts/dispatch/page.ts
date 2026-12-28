@@ -558,6 +558,7 @@ export function parseForecast(plain: string): Pick<Page, 'forecast' | 'forecastU
 export function parseShipsAt(plain: string, order: readonly RowId[] = []): Pick<Page, 'shipsAt' | 'shipsAtUnread'> {
   const said = plain.split('\n').filter((l) => /^\W*Ships at \(rows?\)/i.test(l)).map((l) => l.replace(/[*_]/g, '').replace(/^\W*Ships at \(rows?\):?/i, 'Done means (rows):'));
   if (!said.length) return {};
+  if (said.every((l) => /^Done means \(rows\):\s*none\W*$/i.test(l))) return { shipsAt: [] }; // no step of its own: its last row ends it
   const { doneMeans, doneMeansUnread } = parseDoneMeans(said.join('\n'), order);
   return { ...(doneMeans?.length ? { shipsAt: doneMeans } : {}), ...(doneMeansUnread ? { shipsAtUnread: doneMeansUnread } : {}) };
 }

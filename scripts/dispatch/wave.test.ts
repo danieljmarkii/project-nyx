@@ -182,7 +182,8 @@ const GO_LIVE = '| 90 | CUL-900 | Go live | — | release |';
 function project(core: number, findings: Candidate[], over: Partial<PlanInput> = {}, extra = GO_LIVE): Plan {
   const description = small(core, extra);
   const page = parsePage(description);
-  const fact = (id: string, state = 'Todo') => [id, { id, state, labels: [] as string[], blockedBy: [] as { id: string; open: boolean }[] }] as const;
+  // Linear shows a relation from both ends, so the go-live is blocked by each open find that names it.
+  const fact = (id: string, state = 'Todo') => [id, { id, state, labels: [] as string[], blockedBy: findings.filter((f) => f.open && f.blocks?.includes(id)).map((f) => ({ id: f.id, open: true })) }] as const;
   return planDispatch({
     now: NOW, project: { name: 'Small', description, url: URL },
     prs: page.rows.filter((r) => r.id !== '90').map((r, k) => ({ number: 800 + k, title: `Small PR-${r.id}: it`, state: 'merged' as const, headRef: `claude/small-pr${r.id}-1`, createdAt: AT, mergedAt: AT })),
@@ -252,7 +253,7 @@ describe('what the wave takes, asks about and leaves out by name', () => {
     expect(base.wave!.named.map((x) => x.id)).toEqual(['CUL-5001', 'CUL-5002', 'CUL-5005', 'CUL-5008']);
     expect(p.wave!.ready).toEqual([]);
     expect(why(p)).toEqual({
-      'CUL-5001': 'it waits for your answer',
+      'CUL-5001': 'it waits for your answer ("go CUL-5001" starts it)',
       'CUL-5002': 'you left it out',
       'CUL-5003': 'it waits for CUL-77',
       'CUL-5004': 'started 2026-12-19T19:00:00Z, and that session ended with it open ("go CUL-5004" starts it again)',
@@ -297,11 +298,20 @@ describe('the ship step', () => {
     const p = project(3, [find(1), harm(2), find(3, { milestone: 'Found along the way' })]);
     expect([p.waveStart, ids(p.wave!.waiting), p.wave!.unsorted]).toEqual([['CUL-5002'], ['CUL-5001'], ['CUL-5003']]);
   });
-  it('waits for the PM’s yes to harm set aside, once, and their skip is that yes', () => {
+  const holdsWave = (p: Plan) => row(p).reasons.filter((x) => !/^its issue waits/.test(x));
+  it('waits for the PM’s yes to harm set aside, once, and their skip is that yes, relation and all', () => {
     const aside = harm(1, { unusual: { quote: 'a warning can hide' } });
-    expect(row(project(3, [aside])).reasons).toEqual(['your yes to ship with CUL-5001 open']);
+    expect(holdsWave(project(3, [aside]))).toEqual(['your yes to ship with CUL-5001 open']);
     expect(said(project(3, [aside]))).toContain('"skip CUL-NNN" is their yes');
-    expect(row(project(3, [{ ...aside, skipped: true }])).reasons).toEqual([]);
+    const yes = project(3, [{ ...aside, skipped: true, skippedAt: '2026-12-19T20:00:00Z' }]);
+    expect([row(yes).reasons, row(yes).holds]).toEqual([[], []]);
+    expect(said(yes)).toContain('The PM said yes to ship with these open: CUL-5001');
+    // Another find that blocks it still does.
+    expect(row(project(3, [{ ...aside, skipped: true, skippedAt: '2026-12-19T20:00:00Z' }, harm(2)])).reasons).toEqual(['its issue waits: CUL-900 is blocked by CUL-5002', 'the wave: CUL-5002 not done']);
+  });
+  it('a skip from before they were asked, or with no time, is no yes', () => {
+    const rare = harm(1, { description: 'TL;DR.\n\nDirection: QUIET\nTrigger: rare (timing)', keys: [], blocks: [], skipped: true });
+    for (const c of [rare, { ...rare, skippedAt: '2026-12-19T17:00:00Z' }]) expect(row(project(3, [c])).reasons).toEqual(['your yes to ship with CUL-5001 open']);
   });
   it('a core row whose merge was undone opens the core again', () => {
     const p = project(3, [find(1)], { rollbacks: [{ pr: 800, at: NOW }] });
@@ -322,6 +332,76 @@ it('the Board asks for the two things only the PM can say, and names the hold in
   expect(['the wave: CUL-1 not done', 'the core: PR-01, PR-02 not merged', 'your yes to ship with CUL-1 open'].map(shortReason)).toEqual(['the wave of fixes', 'the core (PR-01, PR-02)', 'your yes on CUL-1']);
 });
 
+describe('what let a find go by, in review (each released the go-live)', () => {
+  const row = (p: Plan) => p.verdicts.find((v) => v.row === '90')!;
+  const at = (h: string) => `2026-12-19T${h}:00:00Z`; // the core landed at 12, the try was posted at 18
+  it('a fix that went out before the try does not open the wave, so what the try found is in it', () => {
+    const p = project(3, [find(1, { open: false }), find(2, { createdAt: at('15') }), find(3, { createdAt: at('15'), milestone: 'Found along the way' })], { launches: [launched('CUL-5001', at('13'))] });
+    expect([ids(p.wave!.waiting), p.wave!.unsorted, p.wave!.taken]).toEqual([['CUL-5002'], ['CUL-5003'], ['CUL-5001']]);
+    expect(row(p).reasons).toEqual(['the wave: CUL-5002 not done']);
+  });
+  it('harm with no tag is harm in Before we ship too', () => {
+    const lost = { description: 'TL;DR. A saved weight is lost.', relatedTo: [], blocks: ['CUL-900'] };
+    for (const over of [{ ...lost, harm: 'loss' as const }, lost]) {
+      const p = project(3, [find(1, { ...over, skipped: true })]);
+      expect(p.wave!.named).toEqual([expect.objectContaining({ harm: true, holds: true })]);
+      expect(row(p).ready).toBe(false);
+    }
+  });
+  it('a late find that a fix caused, or that reaches an owner, holds it, sorted or not', () => {
+    const late = (over: Partial<Candidate>) => project(6, [find(1, { open: false }), find(2, { createdAt: at('22'), ...over })], { launches: [launched('CUL-5001')] });
+    expect(late({ milestone: 'Found along the way', description: 'TL;DR.\n\nDirection: neither\nOrigin: diff' }).wave!.unsorted).toEqual(['CUL-5002']);
+    expect(ids(late({ labels: ['Regression'] }).wave!.ready)).toEqual(['CUL-5002']);
+    expect(ids(late({ liveSurfaces: ['the report'] }).wave!.ready)).toEqual(['CUL-5002']);
+    expect(late({}).wave!.finished).toBe(true);
+  });
+  it('a go-live is one by its issue, whatever its title says; and by many titles', () => {
+    const p = project(3, [find(1)], {}, '| 90 | CUL-900 | Say hello | — | ops |');
+    expect([p.core.ship, row(p).reasons]).toEqual([['90'], ['the wave: CUL-5001 not done']]);
+    const HEAD = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n| 01 | CUL-1 | A | — | a |\n';
+    const ship = (what: string) => coreOf(parsePage(`${HEAD}| 02 | CUL-2 | ${what} | PR-01 | ops |\n\nDone means (rows): 01, 02`), () => []).ship.length;
+    for (const x of ['Turn it on for every owner', 'Switch on for all owners', 'Release to everyone', 'Submit to the App Store', 'Launch', 'GA: flip links on', 'Roll out to all users', 'Cut 1.4.0 and submit it', 'Your check on the phone', 'Noticed GA flip']) expect([x, ship(x)]).toEqual([x, 1]);
+    for (const x of ['The export works for every account size', 'Launch the picker from the sheet', 'The accessibility floor before GA lands', 'Go through the list']) expect([x, ship(x)]).toEqual([x, 0]);
+  });
+  it('one left off the path is held as well', () => {
+    const p = project(3, [find(1)], { project: { name: 'Small', description: small(3, GO_LIVE).replace(', 90', ''), url: URL } });
+    expect([p.core.ship, row(p).reasons]).toEqual([['90'], ['the wave: CUL-5001 not done']]);
+  });
+  it('with no row that ships it, dispatch is told to say which does, or that none does', () => {
+    const none = (line = '') => project(3, [find(1)], { goLives: {}, project: { name: 'Small', description: `${small(3)}\n${line}`, url: URL } });
+    expect(none().settle.map((x) => x.what).join()).toContain('write `Ships at (row): <NN>`');
+    expect(said(none())).toContain('no row reads as the one that ships it');
+    expect(none('Ships at (row): none').settle).toEqual([]);
+    expect(none('Ships at (row): none').core).toEqual({ rows: ['01', '02', '03'], ship: [], later: [], from: 'page' });
+  });
+  it('a row that waits for a fix through another issue is never told to wait for each other', () => {
+    const open = (over: Partial<PlanInput>, extra: Candidate[] = [], after = '—') => project(3, [find(1), ...extra], { rollbacks: [{ pr: 800, at: NOW }], project: { name: 'Small', description: small(3, GO_LIVE).replace('| Piece 1 | — |', `| Piece 1 | ${after} |`), url: URL }, ...over });
+    const issue = (id: string, on: string[] = []) => ({ [id]: { id, state: 'Todo', labels: [], blockedBy: on.map((x) => ({ id: x, open: true })) } });
+    expect(ids(open({}, [], 'CUL-5001 merged').wave!.first)).toEqual(['CUL-5001']);
+    expect(ids(open({ issues: { ...issue('CUL-100', ['CUL-5001']), ...issue('CUL-5001') } }).wave!.first)).toEqual(['CUL-5001']);
+    expect(ids(open({ issues: { ...issue('CUL-100', ['CUL-77']), ...issue('CUL-77', ['CUL-5001']), ...issue('CUL-5001') } }).wave!.first)).toEqual(['CUL-5001']);
+    expect(ids(open({}).wave!.waiting)).toEqual(['CUL-5001']);
+  });
+  it('the go-live’s own issue is no fix it waits for, and a fix that waits for it is named as the loop it is', () => {
+    expect(project(3, [harm(1, { id: 'CUL-900', labels: ['Gate: clinical'], blocks: [] })]).wave!.named).toEqual([]);
+    const issue = (id: string, on: string[] = []) => ({ [id]: { id, state: 'Todo', labels: [], blockedBy: on.map((x) => ({ id: x, open: true })) } });
+    expect(project(3, [find(1)], { issues: { ...issue('CUL-900'), ...issue('CUL-5001', ['CUL-900']) } }).wave!.named[0].why).toContain('PR-90, which that is, waits for the wave');
+  });
+  it('a core that is undone and lands again opens no second wave', () => {
+    const out = [1, 2, 3].map((n) => find(n, { open: false }));
+    const p = project(3, [...out, find(4)], { launches: [1, 2, 3].map((n) => launched(`CUL-${5000 + n}`)), prs: ['01', '02', '03'].map((r, k) => ({ number: 800 + k, title: `Small PR-${r}: it`, state: 'merged' as const, headRef: `claude/small-pr${r}-1`, createdAt: AT, mergedAt: r === '01' ? at('21') : AT })), tried: at('22'), triedFirst: at('18') });
+    expect([p.wave!.taken.length, p.wave!.ready, p.wave!.ask.map((x) => x.id)]).toEqual([3, [], ['CUL-5004']]);
+  });
+  it('while the core is open, harm set aside is named, and old harm nobody read goes first', () => {
+    const p = project(3, [harm(1, { unusual: { quote: 'a warning can hide' } }), harm(2, { createdAt: '2026-10-01T00:00:00Z', liveSurfaces: ['the report'] })], { rollbacks: [{ pr: 800, at: NOW }] });
+    expect(said(p)).toContain('set aside with its label: CUL-5001');
+    expect(ids(p.wave!.first)).toEqual(['CUL-5002']);
+  });
+  it('a tag is no reader’s answer', () => {
+    expect(project(3, [harm(1, { unusual: { quote: 'Direction: QUIET' } })]).wave!.aside).toEqual([]);
+  });
+});
+
 describe('what the core is', () => {
   const HEAD = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n';
   const core = (rows: string, means: string, more = '') => {
@@ -332,7 +412,7 @@ describe('what the core is', () => {
   it('read from titles, every other row is core, so a guess never opens the wave early', () => {
     expect(core(RECORD, '01, 13, 16')).toEqual({ rows: ['01', '16'], ship: ['13'], later: [], from: 'titles' });
     // A ship word on a row other work waits for is a step on the way.
-    expect(core(RECORD, '01, 13, 16, 19')).toEqual({ rows: ['01', '13', '16', '19'], ship: [], later: [] });
+    expect(core(RECORD, '01, 13, 16, 19')).toEqual({ rows: ['01', '13', '16', '19'], ship: [], later: [] }); // and dispatch is told to write the line
   });
   it('from the page’s own line, it is what that row waits for', () => {
     const c = core(RECORD, '01, 13, 16, 19', 'Ships at (row): 13');

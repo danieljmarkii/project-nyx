@@ -32,7 +32,7 @@ import { endOf, goFor, ROLLED_BACK, whyNotAgain, whyNotCovered, type Go } from '
 import { aliasOf, normRow, parsePage, slugOf, type AfterItem, type Page, type PageRow, type RowId } from './page.ts';
 import { noteGaps } from './ready.ts';
 import { coreOf, shipHold, waveOf, type Core, type Wave } from './wave.ts';
-import { isFinding, LIVE_HARM, WAITING_ON_PM, liveReasons, sortFindings, type Candidate, type LiveFacts, type SortResult } from './sort.ts';
+import { isFinding, LIVE_HARM, reachesOwners, WAITING_ON_PM, liveReasons, sortFindings, type Candidate, type LiveFacts, type SortResult } from './sort.ts';
 import type { Wake } from './stall.ts';
 import { unlinked } from './rules.ts';
 import { keptOf, pathsIn, type Kept } from '../kept/kept.ts';
@@ -123,6 +123,7 @@ export type PlanInput = {
   allowlistKeys?: string[]; // keys the code reads through the allowlist resolver (the object shape counts only for these)
   ownAccounts?: string[]; // the PM's own account ids in production: a key on for these alone reaches nobody else
   tried?: string; // when the one pass at breaking the core was posted (`**/dispatch core**`); the CLI's to set
+  triedFirst?: string; // the first of them
   goLives?: Record<string, string>; // app_config key → its go-live issue
   roots?: Root[]; // issues carrying a `Forecast:` line the page or a build note names
   rowOutputs?: Record<string, LiveFacts>; // a row's issue → what its output sits behind
@@ -1160,7 +1161,7 @@ export function planDispatch(given: PlanInput): Plan {
   const core = coreOf(me.page, (r) => {
     const on = waitsFor(me.page, r, input.issues);
     return [...on.rows, ...me.page.rows.filter((o) => o.id && o.issues.some((x) => on.issues.includes(x))).flatMap((o) => partsOf(o.id))];
-  });
+  }, Object.values(input.goLives ?? {}));
   const coreLeft = core.rows.filter((r) => !mergedRow(r));
   const sort = input.findings
     ? sortFindings({
@@ -1245,6 +1246,8 @@ export function planDispatch(given: PlanInput): Plan {
     const f = input.issues[c.id];
     if (!f?.labels || !f.blockedBy) return { why: `${f ? 'its labels and what blocks it were' : 'its issue was'} not read (add it to \`issues\`, with \`labels\` and \`blockedBy\`)` };
     const on = f.blockedBy.filter((b) => b.open).map((b) => b.id);
+    const loop = me.page.rows.find((r) => core.ship.includes(r.id) && r.issues.some((x) => on.includes(x)));
+    if (loop) return { why: `it waits for ${on.join(', ')}, and PR-${loop.id}, which that is, waits for the wave: take that relation off, or ask the PM to leave it out` };
     if (on.length) return { why: `it waits for ${on.join(', ')}` };
     if (f.waits) return { why: `its issue says it waits: "${f.waits}"` };
     if (alarmHeld[c.id]) return { why: alarmHeld[c.id] };
@@ -1252,18 +1255,34 @@ export function planDispatch(given: PlanInput): Plan {
     return file ? { why: `${file} is held by ${fileHolders.get(file)!.join(', ')}` } : undefined;
   };
   const landed = coreLeft.length ? [] : core.rows.map((r) => states.get(r)).flatMap((x) => (x?.kind === 'merged' ? input.prs.filter((p) => p.number === x.pr).map(mergedAt) : []));
+  // Every issue a core row waits for, straight or through another: the row cannot start before it is fixed.
+  const heldBy = new Map<string, RowId[]>();
+  for (const id of coreLeft) {
+    const r = me.page.rows.find((x) => x.id === id)!;
+    const todo = [...r.issues, ...waitsFor(me.page, r, input.issues).issues];
+    for (let n = 0; n < todo.length; n++)
+      for (const x of [...(input.issues[todo[n]]?.blockedBy ?? []).filter((b) => b.open).map((b) => b.id), ...(input.findings ?? []).filter((c) => c.open && c.blocks?.includes(todo[n])).map((c) => c.id)]) if (!todo.includes(x)) todo.push(x);
+    for (const x of todo) heldBy.set(x, [...(heldBy.get(x) ?? []), id]);
+  }
   const wave = input.findings
     ? waveOf({
-        page: me.page, core, merged: mergedRow, landedAt: landed.length ? new Date(Math.max(...landed)).toISOString() : undefined, tried: input.tried,
+        page: me.page, core, merged: mergedRow, landedAt: landed.length ? new Date(Math.max(...landed)).toISOString() : undefined, tried: input.tried, triedFirst: input.triedFirst,
         candidates: input.findings, sorted: sort!.sorted, launches: ownFixes,
         going: (id) => claimByIssue.has(id) || !!openPrOf(id) || ownFixes.some((l) => l.issue === id && isAlive(input.sessions[l.session ?? ''])),
-        held: heldFix, answers: (id) => !!input.issues[id]?.labels?.includes(WAITING_ON_PM),
+        held: heldFix, ahead: (c) => reachesOwners(c, darkCtx), holdsCore: (id) => heldBy.get(id) ?? [], answers: (id) => !!input.issues[id]?.labels?.includes(WAITING_ON_PM),
       })
     : undefined;
   // The project does not ship past its wave. Somebody has to have read the finds to say it is over.
   const shipWait = wave ? shipHold(wave) : 'the wave: what is left to fix was not read (`findings`)';
+  // Their yes to ship with a find open answers the relation that ties it to the go-live.
+  for (const v of verdicts) if (wave?.agreed.length && core.ship.includes(v.row)) {
+    const isAgreed = (id: string) => wave.agreed.includes(id);
+    v.reasons = v.reasons.filter((r) => !isAgreed(/^its issue waits: \S+ is blocked by (CUL-\d+)$/.exec(r)?.[1] ?? ''));
+    v.holds = v.holds.filter((h) => !isAgreed(h.key));
+  }
+  if (input.findings && core.rows.length && !core.from) settle.push({ what: 'no row on the Done means path reads as the one that ships the project, so none waits for the fixes: write `Ships at (row): <NN>` on the page, or `Ships at (row): none` where its last row ends it' });
   if (shipWait) for (const v of verdicts) if (v.row && core.ship.includes(v.row) && v.state.kind === 'none') v.reasons.push(shipWait);
-  if (me.page.shipsAtUnread || (me.page.shipsAt && core.from !== 'page')) settle.push({ what: `the page's Ships at (row): line ("${me.page.shipsAtUnread ?? me.page.shipsAt!.join(', ')}") names no row on the Done means path that others come before, so every row but the ones that read as shipping counts as core` });
+  if (me.page.shipsAtUnread || (me.page.shipsAt?.length && core.from !== 'page')) settle.push({ what: `the page's Ships at (row): line ("${me.page.shipsAtUnread ?? me.page.shipsAt?.join(', ')}") names no row on the Done means path that others come before, so every row but the ones that read as shipping counts as core` });
 
   // Sub-limits hold an otherwise ready row; a row that will wait on the PM, write
   // production or add a migration is checked against what is already in flight plus the

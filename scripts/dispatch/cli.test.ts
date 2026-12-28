@@ -1265,7 +1265,7 @@ describe('the core first, then one wave (CUL-3386)', () => {
   const tried = { createdAt: LATER, body: '**/dispatch core** · Fixture go\n\nNothing broke.' };
   it('names what waits while the core is open, and starts the wave on the go once it is done and tried', () => {
     const open = plan(all(['01'], { updates: [tried] }), WITH_GO).text;
-    expect(open).toContain('\nThe core: 1 of 6 rows merged\nWaiting for the core, then the wave (up to 4):\n CUL-9301 — Finding 9301: it waits for the core\n');
+    expect(open).toContain('\nThe core: 1 of 6 rows merged, and no row reads as the one that ships it\nWaiting for the core, then the wave (up to 4):\n CUL-9301 — Finding 9301: it waits for the core\n');
     expect(open).not.toContain('step 7b, one session each');
     const done = plan(all(core), WITH_GO).text;
     expect(done).toContain('\nThe core is done: all 6 rows merged, the last 2026-12-24T17:00:00.000Z. Say so to the PM first');

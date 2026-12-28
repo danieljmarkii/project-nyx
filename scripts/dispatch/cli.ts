@@ -49,7 +49,8 @@
 // `ownAccounts` (the PM's own account ids, from production: a key on for these alone reaches nobody
 // else), `goLives` (key → its go-live issue), `roots` (each issue with a `Forecast:` line: id,
 // description and what its output sits behind), `rowOutputs` (a row's issue → the same),
-// each finding's `priority` (Linear's number; the wave takes the most serious first), `lastRun`, and each issue's `createdAt` (the scope line, the follow-up alarm). The script decides every door; the
+// each finding's `priority` (Linear's number; the wave takes the most serious first), `skippedAt`
+// (when its newest `**Skipped for the run order**` was posted) and `unusual` (wave.ts), `lastRun`, and each issue's `createdAt` (the scope line, the follow-up alarm). The script decides every door; the
 // dispatcher makes the writes it prints, with the reasons it prints.
 //
 // The findings cap and the class stop (CUL-2992, findingsCap.ts): per finding, `surface`
@@ -89,7 +90,7 @@ import { PROJECT as LOOSE_ENDS } from '../sweep/prompt.ts';
 // What `load` adds to the facts: this session's record, the machine's clock, and where the
 // project stands by every word the PM typed (go.ts).
 type Loaded = Omit<Checked, 'project' | 'others'> &
-  Pick<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'tried' | 'out' | 'rollbacks' | 'allowlistKeys' | 'productionLib'> & {
+  Pick<PlanInput, 'project' | 'others' | 'go' | 'picks' | 'tried' | 'triedFirst' | 'out' | 'rollbacks' | 'allowlistKeys' | 'productionLib'> & {
     clock: string;
     ref: ProjectRef;
     slugs: string[];
@@ -159,9 +160,9 @@ function load(file: string, fetch = false): Loaded {
   // With neither, that update is all there is to say what was asked for in a chat that is gone.
   if (!from && !runs.length && facts.updatesSince !== 'all') unread.push('the project\'s newest run update, which carries what the PM took out or paused before now (in `updates`, with how far back they were read in `updatesSince`, "all" where it has none)');
   // The pass over the finished core is in an update of its own, dated by Linear (wave.ts).
-  const tried = facts.posts.find((p) => /^\*\*\/dispatch core\*\*/.test(p.body.trim()))?.at;
+  const tries = facts.posts.filter((p) => /^\*\*\/dispatch core\*\*/.test(p.body.trim())).map((p) => p.at); // newest first
   return {
-    ...facts, tried, project, others, ref, slugs, clock, record, self, runs, state, said, rollbacks: main.rollbacks,
+    ...facts, tried: tries[0], triedFirst: tries.at(-1), project, others, ref, slugs, clock, record, self, runs, state, said, rollbacks: main.rollbacks,
     allowlistKeys: allowlistKeysFromCode() ?? fail('could not read ALLOWLIST_FLAG_KEYS and ENGINE_KEYS from the code'),
     productionLib: productionLibFromCode() ?? fail('could not read supabase/functions, so nothing says which lib/ files production runs'),
     launches: all.launches,
