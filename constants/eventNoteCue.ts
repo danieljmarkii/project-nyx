@@ -29,8 +29,8 @@ export const NOTE_AI_READS = 'AI can read it too.';
 /**
  * The line under a medicine's schedule notes (`medications.schedule_notes`, CUL-3417). "May",
  * because what the report does turns on facts the form cannot know when she types: a supplement
- * given inside the report's dates always prints it, a prescribed course only beside days with no
- * dose, and a course outside those dates may print nothing.
+ * whose course overlaps the report's dates always prints it, any other medicine only beside days
+ * with no dose, and a course outside those dates prints nothing.
  */
 export const SCHEDULE_NOTE_CUE = NOTE_MAY_PRINT;
 

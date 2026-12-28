@@ -254,20 +254,39 @@ describe('the cue is true for each type, by the report’s own source', () => {
 });
 
 describe('a medicine’s schedule notes', () => {
-  const read = (file: string) =>
-    blankComments(fs.readFileSync(path.join(ROOT, 'supabase/functions/generate-report', file), 'utf8'));
+  const FUNCTIONS = path.join(ROOT, 'supabase/functions');
+  const naming = (dir: string): string[] =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((ent) => {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) return ent.name === 'node_modules' ? [] : naming(full);
+      if (!/\.tsx?$/.test(ent.name) || ent.name.includes('.test.')) return [];
+      return /\b(?:scheduleNotes|schedule_notes)\b/.test(blankComments(fs.readFileSync(full, 'utf8')))
+        ? [path.relative(FUNCTIONS, full)]
+        : [];
+    });
 
   it('the report prints them in exactly the places "may be printed" speaks for', () => {
     expect(SCHEDULE_NOTE_CUE).toBe(NOTE_MAY_PRINT);
     // Unlike an event's note, these reach the renderer whole, so the pin is on `render.ts`. A new
     // or moved line can make the cue untrue: check it, then update this list.
-    expect(read('render.ts').split('\n').filter((l) => /\bscheduleNotes\b/.test(l)).map((l) => l.trim())).toEqual([
+    const render = blankComments(fs.readFileSync(path.join(FUNCTIONS, 'generate-report/render.ts'), 'utf8'));
+    expect(render.split('\n').filter((l) => /\bscheduleNotes\b/.test(l)).map((l) => l.trim())).toEqual([
       // A supplement's line on page 1: always.
       "`${h(m.drugName)}${m.scheduleNotes ? ` &middot; ${h(m.scheduleNotes)}` : ''} &middot; started ${h(",
       // An ended course's dosing span: only with undosed days inside it.
       'const notes = m.scheduleNotes?.trim()',
       // The appendix's adherence cell: only with days nothing was logged.
       ")}.${m.scheduleNotes?.trim() && m.courseDays.nothingLogged > 0 ? ` ${scheduleNoteBit(m.scheduleNotes.trim())}` : ''}`",
+    ]);
+    expect(render).toContain("const schedule = notes ? ` ${scheduleNoteBit(notes)}` : ''");
+    expect(render).toMatch(/if \(days >= span\) return [^\n]*\n(?:\s*\n)*\s*const schedule = notes/);
+  });
+
+  it('no other server file reads them: a v2 layout, Ask or an AI prompt would need the line rechecked', () => {
+    expect(naming(FUNCTIONS).sort()).toEqual([
+      'generate-report/index.ts', // the pull
+      'generate-report/render.ts', // the three places above
+      'generate-report/report.ts', // carried onto the snapshot
     ]);
   });
 });
