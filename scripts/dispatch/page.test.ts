@@ -96,6 +96,12 @@ describe('rows', () => {
     expect(parsePage(table(line, '| 01 | CUL-1 | x | — | A |')).rows).toMatchObject([{ id: '01', wave }]);
   });
 
+  it('a note for two rows ends the order rules, as one for a single row does', () => {
+    const under = (notes: string) => parsePage(`${table('| 01 | CUL-1 | x | — | A |', '| 02 | CUL-2 | y | — | A |')}\n### Never at the same time\n\n* PR-01 → PR-02.\n\n${notes}`).order.map((r) => r.kind);
+    for (const notes of ['**PR-01:** prints.\n\n**PR-01 and PR-02:** both edit the reader.\nDone when: they print.', '* **PR-01:** prints.\n\n* **PR-01 and PR-02:** both edit the reader.']) expect([notes, under(notes)]).toEqual([notes, ['chain']]);
+    expect(under('**PR-01:** runs last.\n\n* PR-01 and PR-02, one at a time.')).toEqual(['chain', 'unread', 'one-at-a-time']);
+  });
+
   // The line keeps its complaint, and the rows under it still stand with the ones set aside.
   it.each(['| **Not now** (PM, 2026-12-20) | | they asked to park it | | |', '| Not now | — | parked by the PM | | |', '| Later | | | — | A |'])("a title with words beside it is said, and is the wave's too: %s", (line) => {
     const [title, row] = parsePage(table(line, '| 01 | CUL-1 | x | — | A |')).rows;
@@ -450,7 +456,7 @@ describe('a build note on more than one line', () => {
 
   it('drops a clean label, unless it may say what the row waits for', () => {
     expect(note('**PR-01** (CUL-1, was PR-04): x.')).toBe('x.');
-    for (const label of ['(CUL-1, on hold until the round is ruled)', '(CUL-1, parked)', '(waits for the look)', '(not now)', '(CUL-1, pending the look)', '(CUL-1, awaiting the look)', '(CUL-1, needs your ruling)', '(CUL-1, runs last)']) expect(note(`**PR-01** ${label}: x.`)).toBe(`x. ${label}`);
+    for (const label of ['(CUL-1, on hold until the round is ruled)', '(CUL-1, parked)', '(waits for the look)', '(not now)', '(CUL-1, pending the look)', '(CUL-1, awaiting the look)', '(CUL-1, needs your ruling)', '(CUL-1, runs last)', ...['until', 'unless', 'hold', 'waiting', 'before', 'after', 'once', 'when', 'never', 'needs', 'depends', 'start', 'starts', 'second', 'third', 'alone', 'by itself', 'skip', 'held', 'paused', 'blocked'].map((word) => `(CUL-1, ${word} the look)`)]) expect(note(`**PR-01** ${label}: x.`)).toBe(`x. ${label}`);
   });
 
   // Adversarial pass 2: a note outside a list, a label closed early, a marker in a label.

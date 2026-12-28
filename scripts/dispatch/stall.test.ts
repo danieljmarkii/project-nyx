@@ -163,7 +163,8 @@ describe('what the pull request of an idle session shows', () => {
     expect(shown('19:27', [{ ...waiting, lastCommitAt: undefined }])[0].kind).toBe('stuck');
     // One run again on that commit is waited for from then, and one that began before it is not.
     const since = (began: string) => pr({}, { state: 'pending', since: `2026-10-06T${began}:00Z` });
-    expect([shown('19:35', [since('19:30')])[0].kind, shown('21:29', [since('19:30')])[0].kind, shown('21:30', [since('19:30')])[0].kind, shown('19:28', [since('17:00')])[0].kind]).toEqual(['ci-wait', 'ci-wait', 'stuck', 'stuck']);
+    expect([shown('19:35', [since('19:30')])[0].kind, shown('21:29', [since('19:30')])[0].kind, shown('21:30', [since('19:30')])[0].kind]).toEqual(['ci-wait', 'ci-wait', 'stuck']);
+    expect([shown('19:27', [since('17:00')])[0].kind, shown('19:28', [since('17:00')])[0].kind]).toEqual(['ci-wait', 'stuck']);
   });
 
   // GitHub forgets whether a pull request merges each time main moves.

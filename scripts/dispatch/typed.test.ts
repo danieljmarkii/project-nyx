@@ -336,8 +336,9 @@ describe('a chat where a second project was opened', () => {
     for (const words of ['pause', 'skip 7', 'go CUL-3307']) expect([words, at2(words)]).toEqual([words, []]);
     expect(at2('pause', { heard: { m4: 'pause' } })).toEqual(['paused 15:03']);
     expect(at2('/dispatch pause Links')).toEqual(['paused 15:03']);
-    // Right under this one's list there was nothing to settle.
+    // Right under this one's list there was nothing to settle, nor in a chat with one project.
     expect(told(heard([cc(OTHER), cc(LIST), pm('pause'), cc('Paused.')], { readTo: { id: 'm3', at: at(2) } }))).toEqual(['paused 15:02']);
+    expect(told(heard([cc(LIST), cc('Reading.'), pm('pause'), cc('Paused.')], { readTo: { id: 'm3', at: at(2) } }))).toEqual(['paused 15:02']);
   });
 
   it('a pause by this project\'s name is its own, whatever else is open and whatever `heard` makes of it', () => {
@@ -448,6 +449,9 @@ describe('a command', () => {
     ['/dispatch Links --row CUL-88', []],
     ['/dispatch Meals', []],
     ['/dispatch Links but skip 7', more('/dispatch Links but skip 7')],
+    // Its link stands for its name, and what is behind the link is read no more than what is behind the name.
+    ...[`/dispatch ${LINKS.url}`, `/dispatch ${LINKS.url}/overview`, `/dispatch ${MEALS.url}`].map((text): [string, string[]] => [text, []]),
+    ...[`/dispatch ${LINKS.url} go 7`, `/dispatch ${LINKS.url}/overview and skip 7`].map((text): [string, string[]] => [text, [notRead(text.slice(0, 80), 0, 'the command says more than a project')]]),
     ['/dispatch go project', more('/dispatch go project')],
     ['/dispatch wake · Links · PR-07 merged', []],
     ['/dispatch note · PR-07 · 1819 is green', []],

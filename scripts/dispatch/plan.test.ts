@@ -695,6 +695,7 @@ describe('the rows the go starts', () => {
     const at = (item: string, over: Facts = {}) => run(page([row('01'), row('03 ✓', '—', 'CUL-3'), row('04', item)], {}, chain, '01, 04'), { go: go(['01', '04']), issues: shut('CUL-3'), ...over });
     expect(at(after).settle).toContainEqual({ row: '03', what: expect.stringMatching(/, or, if it ended with none, take it out of what PR-04 waits for$/), beforeOffer: true });
     expect(at(after, { prs: [pr('04', 'merged')] }).settle.filter((x) => x.row === '03')).toEqual([]);
+    if (/^CUL/.test(after)) expect(at(`${after} ✓`).settle.filter((x) => x.row === '03')).toEqual([]); // that wait is over
   });
 
   it('a row that names no issue never starts', () => {
@@ -815,7 +816,9 @@ describe('the rows the go starts', () => {
     it.each<[string, string, Facts, boolean]>([
       ['has not merged', '01', {}, false],
       ['has merged', '01', { prs: [pr('08', 'merged', { title: 'Lantern PR-01: the lamp', headRef: 'claude/lantern-pr01-10052000' })] }, true],
+      ['has a pull request open', '01', { prs: [pr('08', 'open', { title: 'Lantern PR-01: the lamp', headRef: 'claude/lantern-pr01-10052000' })] }, false],
       ['is ticked with its pull request', '01 ✓ #300', {}, true],
+      ['is ticked with its title', '01 ✓ The lamp', {}, true],
       ['has a line with no number', 'PM', {}, true],
     ])('nor may it start while its row, on another page that was read, %s', (_k, cell, over, starts) => {
       const others = [{ ...page([row(cell, '—', 'CUL-70')]), name: 'Lantern' }];
@@ -1156,6 +1159,7 @@ describe('the rows the go starts', () => {
     ['one that merged', [aLamp()], ['a part of it has merged: #507'], 'none'],
     ['two of them', [aLamp(), pr('08', 'merged', { title: 'A shade (CUL-90)', headRef: 'claude/x-2' })], ['a part of it has merged: #507, #508'], 'none'],
     ['one still open', [aLamp({ state: 'open' })], [], 'open'],
+    ['one still open under its number', [pr('01', 'open', { title: 'Tiny PR-01: the first half (CUL-90)' })], [], 'open'],
   ])("the row says what became of a part of its issue: %s", (_k, prs, flags, state) => {
     const p = run(three, { go: all, issues: issues(PART), prs });
     expect([of(p, '01').flags, of(p, '01').state.kind, p.launch]).toEqual([flags, state, state === 'open' ? ['03'] : ['01', '03']]);
@@ -1179,7 +1183,7 @@ describe('the rows the go starts', () => {
   // One sub-issue for each pull request (CLAUDE.md), so its own session can land a row in two.
   it.each<[string, Facts, string, RowId[], string]>([
     ['its first half', {}, 'none', ['03'], '6 − nothing in flight = 6'],
-    ['its first half, and its session builds on', { launches: [launched('01')], sessions: { s0: 'working' } }, 'running', ['03'], '6 − PR-01 (running) = 5'],
+    ['its first half, and its session builds on', { launches: [launched('01', { branch: 'claude/tiny-pr01-10052000' })], sessions: { s0: 'working' } }, 'running', ['03'], '6 − PR-01 (running) = 5'],
     ['both, with its issue closed', { issues: issues(PART, issue('CUL-1', { state: 'Done' })) }, 'merged', ['02', '03'], '6 − nothing in flight = 6'],
   ])('a merge under the number of the row that names only a part: %s', (_k, facts, state, launch, slots) => {
     const p = run(three, { go: all, issues: issues(PART), prs: [pr('01', 'merged', { title: 'Tiny PR-01: the first half (CUL-90)' })], ...facts });
@@ -1189,10 +1193,12 @@ describe('the rows the go starts', () => {
   });
 
   it.each([
-    ['its number is a row whose issue another shares', row('03', '—', 'CUL-1')],
-    ['the rest of its issue is a row of its own', row('03', '—', 'CUL-91 (of CUL-1)')],
-  ])('a merge that names only a part is the whole row where %s', (_k, other) => {
-    const p = run(page([row('01'), row('02', 'PR-01'), other]), { go: all, issues: issues(PART, issue('CUL-91', { parentId: 'CUL-1' })), prs: [pr('01', 'merged', { title: 'Tiny PR-01: the first half (CUL-90)' })] });
+    ['its number is a row whose issue another shares', row('01'), row('03', '—', 'CUL-1')],
+    ['the rest of its issue is a row of its own', row('01'), row('03', '—', 'CUL-91 (of CUL-1)')],
+    ['its own cell names that part, whatever else its title mentions', row('01', '—', 'CUL-1 (CUL-90)'), row('03')],
+  ])('a merge that names only a part is the whole row where %s', (_k, first, other) => {
+    const title = `Tiny PR-01: the first half${_k.includes('mentions') ? ' of what CUL-3 shows' : ''} (CUL-90)`;
+    const p = run(page([first, row('02', 'PR-01'), other]), { go: all, issues: issues(PART, issue('CUL-91', { parentId: 'CUL-1' })), prs: [pr('01', 'merged', { title })] });
     expect([of(p, '01').state.kind, of(p, '01').flags, p.launch.includes('02')]).toEqual(['merged', [], true]);
   });
 
@@ -1402,7 +1408,10 @@ describe('the rows the go starts', () => {
     // A follow-up that landed before the merge was taken back does not bring its code back.
     it.each<[string, PrFact[], boolean]>([
       ['a follow-up merged before it was taken back', [pr('01', 'merged', { number: 550, mergedAt: '2026-10-05T18:00:00Z' })], false],
+      ['a follow-up opened before it was taken back, with no time for its merge', [pr('01', 'merged', { number: 550, createdAt: '2026-10-05T18:00:00Z' })], false],
       ['a part of it merged before it was taken back', [aLamp({ mergedAt: '2026-10-05T18:00:00Z' })], false],
+      // The newest merge is the last word, in whatever order the two were opened.
+      ...['2026-10-05T17:30:00Z', '2026-10-05T17:50:00Z'].map((createdAt): [string, PrFact[], boolean] => [`one merged before it was taken back and one since, that one opened at ${createdAt}`, [pr('01', 'merged', { number: 550, createdAt, mergedAt: '2026-10-05T20:00:00Z' }), pr('01', 'merged', { number: 560, createdAt: '2026-10-05T17:40:00Z', mergedAt: '2026-10-05T18:00:00Z' })], true]),
       ['it was landed again since', [pr('01', 'merged', { number: 550, mergedAt: '2026-10-05T20:00:00Z' })], true],
     ])('%s', (_k, more, back) => {
       const facts: Facts = { prs: [pr('01', 'merged', { mergedAt: '2026-10-05T17:00:00Z' }), ...more], rollbacks: [{ pr: 501, at: '2026-10-05T19:00:00Z' }] };

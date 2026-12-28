@@ -160,12 +160,14 @@ function linesOf(plain: string, opensNote: (line: string) => boolean, isRule: (l
   const out: string[] = [];
   let level = 0; // the section's heading level, 7 under its bold line, 0 outside it
   let afterBlank = false;
-  const lines = plain.split('\n').map(unbold);
+  const raws = plain.split('\n');
+  const lines = raws.map(unbold);
+  // One that leads with a row in bold is a note for two rows, however it reads.
   const ruleFollows = (n: number) => {
-    const next = lines.findIndex((l, i) => i > n && HEADING.test(l));
-    return lines.slice(n + 1, next < 0 ? undefined : next).some(isRule);
+    const next = lines.findIndex((l, i) => i > n && (HEADING.test(l) || ENDS.test(l)));
+    return lines.some((l, i) => i > n && (next < 0 || i < next) && !/^\W*\*\*PR-/.test(raws[i]) && isRule(l));
   };
-  for (const [n, raw] of plain.split('\n').entries()) {
+  for (const [n, raw] of raws.entries()) {
     const line = lines[n];
     const head = HEADING.exec(line);
     const opens = SECTION.exec(head ? head[2].replace(/^\D*?(?=\bnever\b)/i, '') : line);
@@ -191,7 +193,7 @@ export function parseOrder(plain: string, rows: Rows, opensNote: (line: string) 
     const unread = rules.filter((r) => r.kind === 'unread').map((r) => r.text);
     return [...rules.filter((r) => r.kind !== 'unread'), ...(unread.length ? [{ kind: 'unread' as const, text: unread.join('. ') }] : [])];
   };
-  return linesOf(plain, opensNote, (line) => BULLET.test(line) && read(line).some((r) => r.kind !== 'unread')).flatMap(read);
+  return linesOf(plain, opensNote, (line) => read(line).some((r) => r.kind !== 'unread')).flatMap(read);
 }
 
 export const tokens = (text: string): RowId[] => [...text.matchAll(new RegExp(`\\bPR-(${ROW})\\b`, 'g'))].map((m) => normRow(m[1]));

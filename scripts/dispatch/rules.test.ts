@@ -101,9 +101,9 @@ describe('Never at the same time', () => {
   it.each(['**PR-05:** runs last and alone.', '**PR-05 · runs last and alone.**'])('a line that looks like a build note ends it only when no rule follows: %j', (line) => {
     const read = (section: string) => parseOrder(section, ROWS, (l) => /^(?:\* )?\*\*PR-/.test(l)).map(said);
     const unread = `not read: ${line.replace(/\*\*/g, '').replace(/\.$/, '')}`;
-    for (const rule of ['* PR-01 → PR-02.', '* PR-01 -> PR-02.', '- PR-01 → PR-02.', '1. PR-01 → PR-02.', '* **Migrations:** PR-01 → PR-02.']) expect([rule, read(`### Never at the same time\n\n${line}\n\n${rule}`)]).toEqual([rule, [unread, 'in order: 01 02']]);
+    for (const rule of ['* PR-01 → PR-02.', '* PR-01 -> PR-02.', '- PR-01 → PR-02.', '1. PR-01 → PR-02.', '* **Migrations:** PR-01 → PR-02.', 'PR-01 → PR-02.']) expect([rule, read(`### Never at the same time\n\n${line}\n\n${rule}`)]).toEqual([rule, [unread, 'in order: 01 02']]);
     expect(read(`### Never at the same time\n\n${line}\n\n* PR-01 and PR-02, one at a time.`)).toEqual([unread, 'one at a time: 01 02']);
-    expect(read(`${HEAD}\n\n${line}\n\nIt prints a → b.\n\n* **PR-06:** goes a → b.\n\n### The rest\n\n* PR-05 → PR-06.`)).toEqual(['one at a time: 01 02']);
+    for (const rest of ['It prints a → b.\n\n* **PR-06:** goes a → b.', '**PR-05 and PR-06:** both edit the reader.', '**Critical path:** PR-05 → PR-06.', 'Lanes: PR-05, PR-06.\n\n* PR-05 → PR-06.', '### The rest\n\n* PR-05 → PR-06.']) expect([rest, read(`${HEAD}\n\n${line}\n\n${rest}`)]).toEqual([rest, ['one at a time: 01 02']]);
   });
 
   it("only the page's own table ends it, and not one whose fourth column is another", () => {
@@ -224,7 +224,7 @@ describe('Never at the same time', () => {
     // A look, a pause or a week between two rows is no reason for their order.
     ...['your look between them', 'you pick which', 'the PM checks the phone', '02 is parked', '02 is paused', 'on hold', 'one lane for now', 'a week between them'].flatMap((why) => [`PR-01 → PR-02 (two migrations; ${why})`, `PR-01 and PR-02, one at a time: ${why}`]),
     // Nor is a stop on one of them, however it is said: it was dropped with the reason, and the row started.
-    ...['02 held for the ruling', '02 blocked on the ruling', '02 pending the ruling', '02 awaits the ruling', '02 awaiting the ruling', '02 gated on the ruling', 'hold 02 for the phone check', 'hold PR-02 for the phone check', '02 holds for the ruling', '02 later', 'PR-02 later', '02 needs the words ruled'].flatMap((why) => [`PR-01 → PR-02 (two migrations; ${why})`, `PR-01 and PR-02, one at a time: ${why}`]),
+    ...['02 held for the ruling', '02 blocked on the ruling', '02 pending the ruling', '02 awaits the ruling', '02 awaiting the ruling', '02 gated on the ruling', 'hold 02 for the phone check', 'hold PR-02 for the phone check', '02 holds for the ruling', '02 later', 'PR-02 later', '02 needs the words ruled', 'both need the words ruled'].flatMap((why) => [`PR-01 → PR-02 (two migrations; ${why})`, `PR-01 and PR-02, one at a time: ${why}`]),
     // And a reason that gives an order makes one of a rule that only keeps them apart.
     ...['strictly ordered', 'in the order listed', '02 builds on 01', '02 depends on 01', '02 needs 01', '02 needs PR-01'].map((why) => `PR-01, PR-02 (migrations, ${why})`),
     ...['strict order', 'number order', 'row order', 'page order', '01 leads', '01 to lead', '01 ahead', 'in turn', 'in sequence'].map((why) => `PR-01 and PR-02 (migrations, ${why})`),
@@ -523,6 +523,7 @@ describe('Merge gate', () => {
     ['Merge gate: none; the PM approves these words which gates PR-06.', 'none; the PM approves these words which gates PR-06'],
     ['Merge gate: none; the PM merges and gates PR-06.', 'none; the PM merges and gates PR-06'],
     ['Merge gate: none; the change the PM signs by hand gates PR-06.', 'none; the change the PM signs by hand gates PR-06'],
+    ['Merge gate: none; a look at the change the PM signs by hand gates PR-06.', 'none; a look at the change the PM signs by hand gates PR-06'],
     ["Merge gate: none; the PM's reaction gates PR-06, and your look this one.", "none; the PM's reaction gates PR-06, and your look this one"],
   ])('"%s" is the gate "%s"', (words, says) => {
     expect(gate(words)).toBe(says);

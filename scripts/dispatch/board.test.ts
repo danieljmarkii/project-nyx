@@ -256,7 +256,9 @@ describe('whose move an open pull request is', () => {
     const says = (reason: string) => movesForPm(planOf(open, page), [stopped('PR-03', 700, reason), stopped('PR-04', 650, reason)]).now;
     for (const reason of ['merge gate: rls-privacy-reviewer FAIL, B1 open', 'Merge gate not clear, do not apply yet', 'merge gate: rls-privacy-reviewer passed']) expect(says(reason)).toEqual([`PR-03 waits for you (#700: ${reason})`, `PR-04 waits for you (#650: ${reason})`]);
     // The gate and no more, as the page has it: nothing new of the one, and no word to type for the other.
-    for (const reason of ['merge gate', 'Merge gate: `rls-privacy-reviewer` pass (deletion).', 'merge gate: rls-privacy-reviewer pass']) expect(says(reason)).toEqual(['PR-03 (#700, merge gate: `rls-privacy-reviewer` pass (deletion))', `PR-04 waits for you (#650: ${reason})`]);
+    for (const reason of ['merge gate', 'Merge gate: `rls-privacy-reviewer` pass (deletion).', 'merge gate: RLS-privacy-reviewer pass']) expect(says(reason)).toEqual(['PR-03 (#700, merge gate: `rls-privacy-reviewer` pass (deletion))', `PR-04 waits for you (#650: ${reason})`]);
+    // One the page knows nothing of is news, whatever it is.
+    expect(movesForPm(planOf(open), [stopped('PR-03', 700, 'merge gate')]).now).toContain('PR-03 waits for you (#700: merge gate)');
   });
 
   // The morning note has room for three: a merge that waits for the PM was the one it left out.

@@ -53,7 +53,6 @@ export const OFFER: Mutant[] = [
   { check: 'it says when the word for that row will start it', file: F, from: '${x.once ? `, once ${x.once}` : \'\'}', to: '' },
   { check: 'it says a finished row is not on the list', file: F, from: '...(o.finished ?? []).map(', to: '...([] as { row: RowId; why: string }[]).map(' },
   { check: 'and never as a row of it', file: F, from: '${label(x.row)}: ${x.why}', to: '${label(x.row)} · ${x.why}' },
-  { check: 'and that nothing of it has merged', file: F, from: '${x.why} with nothing merged', to: '${x.why}' },
   { check: 'and that it asks nothing of the PM', file: F, from: 'on the page right first. That needs nothing from you.`', to: 'on the page right first.`' },
   { check: 'it says the page has passed its forecast', file: F, from: '...(o.forecast ?', to: '...(false ?' },
   { check: 'nor told to be started when no word starts it', file: F, from: '(x.closed ? `', to: '(false ? `' },

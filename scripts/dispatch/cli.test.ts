@@ -469,7 +469,9 @@ describe('what holds a start, with a go or with none', () => {
   it('updates not read back to where the go or the oldest pick begins', () => {
     const asked = (from: string, what: string) => `\n Not read, so nothing starts yet: the project's run updates back to ${from}, where ${what} begins (in \`updatesSince\`, the time they were read back to, or "all")\n`;
     expect(plan(facts({ updatesSince: '2026-12-24T16:02:00Z' }), WITH_GO).text).toContain(asked(OFFERED, 'this go')); // between its list and its go
-    expect(plan(facts({ updatesSince: undefined }), QUEUED).text).toContain(asked(EARLY, 'the oldest pick'));
+    const pick = plan(facts({ updatesSince: undefined }), QUEUED).text;
+    expect(pick).toContain(asked(EARLY, 'the oldest pick'));
+    expect(pick).not.toContain('newest run update'); // back to there, the newest is among them
     expect(plan(facts({ updatesSince: OFFERED }), WITH_GO).text).toContain(STARTS_BOTH);
   });
 
@@ -1394,8 +1396,11 @@ describe('the progress update', () => {
     ['a pull request here, with no checks read at all', { ...idle07, checkRuns: undefined, headShas: undefined, wakes: undefined }, WITH_GO, ['Not read, so nobody knows whose move it is: `checkRuns`, `headShas` and `wakes`, for #907', ...again('the lines above were not read')]],
     ['the same, with the commit they ran on left out', { ...idle07, headShas: undefined }, WITH_GO, ['Not read, so nobody knows whose move it is: `headShas`, for #907', ...again('the lines above were not read')]],
     ['the same, with the wakes left out', { ...idle07, wakes: undefined }, WITH_GO, [/^Not read, so nobody knows whose move it is: `wakes`, for #907$/, ...again('the lines above were not read')]],
+    ['the same, with that left out of another one\'s', { ...idle07, checkRuns: { ...idle07.checkRuns as object, 950: due } }, WITH_GO, [/^Not read, so nobody knows whose move it is: `headShas`, for #907$/, ...again('the lines above were not read')]],
     ['checks not read, where no pull request here is open', { ...idle07, prs: [merged('07')], checkRuns: undefined }, WITH_GO, arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS)],
+    ['checks not read, where the open one is another project\'s', { others: [other('Weight')], prs: [pull('01', { title: 'Weight PR-01: x', headRef: WEIGHTS.branch })], launches: [started('01', 's1'), started('07', 's7'), started('01', 'w1', WEIGHTS)], sessions: { ...inState('working', ['s1', 's7']), w1: 'completed' }, checkRuns: undefined }, WITH_GO, arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS)],
     ['a note that is due, with the ones it sent left out', { ...idle07, notes: undefined }, WITH_GO, ['Not read, so a note may go out twice: the ones already sent (`notes`)', ...again('the lines above were not read')]],
+    ['the ones it sent left out, where none is due', { ...idle07, prs: [], sessions: inState('working', ['s1', 's7']), notes: undefined }, WITH_GO, arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS)],
     ['a line of the page that is dispatch\'s to put right', { ...idle07, prs: [], sessions: { s1: 'working', s7: 'working' }, project: settling }, WITH_GO, again('dispatch has lines to put right')],
     ['the same, while the PM has paused it', { project: settling, claims: undefined }, [...WITH_GO, typedLine(8, LATER, 'pause')], []],
     ['the same, with no go and nothing picked', { project: settling, claims: undefined }, [HELLO], []],

@@ -75,6 +75,8 @@ describe('the finder\'s reading', () => {
     const first = at('App (typecheck + jest)', '2026-12-24T18:00:00Z');
     expect(since([...without('App (typecheck + jest)'), first])).toBe('2026-12-24T18:00:00Z');
     expect(since([...without('App (typecheck + jest)'), first, at('A check added tomorrow', '2026-12-24T18:04:00Z'), at('Another', '2026-12-24T17:00:00Z')])).toBe('2026-12-24T18:04:00Z');
+    // The same while a required one has not reported at all.
+    expect(since([at('Edge Functions (deno test)', '2026-12-24T18:00:00Z')])).toBe('2026-12-24T18:00:00Z');
     // One that ended, or never holds a merge, is none of them; a native change waits for the simulator too.
     for (const r of [run('A check added tomorrow'), at(SIM_CHECK, '2026-12-24T19:00:00Z')]) expect(since([...without('App (typecheck + jest)'), first, { ...r, started_at: '2026-12-24T19:00:00Z' }])).toBe('2026-12-24T18:00:00Z');
     expect(since([...GREEN, at(SIM_CHECK, '2026-12-24T19:00:00Z')], NATIVE)).toBe('2026-12-24T19:00:00Z');

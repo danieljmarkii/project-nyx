@@ -509,6 +509,14 @@ describe('what the updates carry', () => {
     const posts = [runPost(at(15, 46), { 'Left out': `PR-07 (${at(15, 40)})`, 'Read to': `${SELF} · ${id(2 + read)} · ${at(15, 35 + 5 * read)}` })];
     expect(state(lines, { posts }).outs.size).toBe(left);
   });
+  it('one typed since an update had the row left out brings it back, whatever was posted after it', () => {
+    const lines = [typedLine(3, at(15, 40), 'skip 7', FIRST), typedLine(4, at(15, 45), 'go 7')];
+    const posts = [
+      runPost(at(15, 50), { 'Read to': `${SELF} · ${id(4)} · ${at(15, 45)}` }),
+      runPost(at(15, 42), { 'Left out': `PR-07 (${at(15, 40)})`, 'Read to': `${SELF} · ${id(3)} · ${at(15, 40)}` }),
+    ];
+    for (const read of [posts, posts.slice(1)]) expect(state(lines, { posts: read }).outs.size).toBe(0);
+  });
 
   it('so does one another chat queued, before the word that took it out or after it', () => {
     const queued = (when: string, posted: string) => runPost(posted, { Go: GO, Queued: `PR-07 (${when})` });

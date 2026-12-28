@@ -2,6 +2,9 @@
 import type { Mutant } from '../mutants.ts';
 
 const F = 'page.ts';
+// An entry for each word of a list: without it, that word is passed over.
+const each = (rule: string, list: string[], before = '(?:', after = ')'): Mutant[] =>
+  list.map((word, n, all) => ({ check: `${rule}: ${word}`, file: F, from: `${before}${all.join('|')}${after}`, to: `${before}${all.filter((_, k) => k !== n).join('|')}${after}` }));
 export const PAGE: Mutant[] = [
   { check: 'the Board is never read back as plan', file: F, from: 'const plain = stripTags(withoutBoard(rawLines).join', to: 'const plain = stripTags(rawLines.join' },
   { check: 'nor its table as rows', file: F, from: 'for (const rawLine of withoutBoard(rawLines)) {', to: 'for (const rawLine of rawLines) {' },
@@ -12,18 +15,21 @@ export const PAGE: Mutant[] = [
   { check: 'a cell that is a dash is a row with no number', file: F, from: "if (/^(—|-|PM|parked|)$/i.test(plain)) return { ...base, id: '' };", to: '' },
   { check: 'an old auto mark is read past', file: F, from: '((?: auto)?)', to: '()' },
   { check: 'a bundle mark is no part of the number', file: F, from: '((?: ⧉)?)', to: '()' },
-  { check: 'what an issue cell names in brackets is kept', file: F, from: "named: said.filter((t) => !/^(?:of\\b|\\+)/.test(t)).flatMap(ids)", to: 'named: []' },
-  { check: 'and a parent is not part of it', file: F, from: '!/^(?:of\\b|\\+)/', to: '!/^\\+/' },
-  { check: 'nor is what the row takes in besides', file: F, from: '!/^(?:of\\b|\\+)/', to: '!/^of\\b/' },
+  { check: 'what an issue cell names in brackets is kept', file: F, from: 'named: said.filter((t) => /^CUL-\\d+$/.test(t)),', to: 'named: [],' },
+  { check: 'and nothing that says more of it', file: F, from: '/^CUL-\\d+$/', to: '/^CUL-\\d+/' },
+  { check: 'nor what the row takes in besides', file: F, from: '/^CUL-\\d+$/', to: '/CUL-\\d+$/' },
   { check: "an issue in brackets is not the row's own", file: F, from: "issues: ids(text.replace(/\\([^)]*\\)/g, ' '))", to: 'issues: ids(text)' },
   { check: 'nor is the one it sits under, which is kept', file: F, from: 'parents: said.filter((t) => /^of\\b/.test(t)).flatMap(ids)', to: 'parents: []' },
-  { check: 'an id is read through its link', file: F, from: "cell.replace(/\\]\\([^)]*\\)/g, ']')", to: 'cell' },
+  { check: 'an id is read through its link', file: F, from: 'const text = unlinked(cell);', to: 'const text = cell;' },
   { check: 'a bold number is a row', file: F, from: ' && !PR_CELL.test(p[0].replace(/\\*\\*/g, \'\').trim()))', to: ')' },
   { check: 'a bold cell beside an issue is a row, read or not', file: F, from: " && !/\\bCUL-\\d/.test(p[1] ?? '')", to: '' },
   { check: "a bold line is a wave's title", file: F, from: '(alone || (/^\\*\\*.*\\*\\*$/.test(p[0]) && ', to: '(alone || (false && ' },
   { check: 'so is one with nothing beside it', file: F, from: 'if ((alone || ', to: 'if ((false || ' },
   { check: 'a dash beside it is nothing', file: F, from: '/^[\\s—–-]*$/.test(x));', to: '/^\\s*$/.test(x));' },
   { check: 'a blank line of the table ends no wave', file: F, from: 'const alone = !!p[0] && ', to: 'const alone = ' },
+  { check: "a title with words in another cell is the wave's too", file: F, from: 'if (pr.unreadable && /^', to: 'if (false && /^' },
+  { check: 'one that opens with a word, that is', file: F, from: ' && /^\\W*[a-z]/i.test(p[0]) && !/\\w/', to: ' && !/\\w/' },
+  { check: 'and stands beside no issue', file: F, from: "test(p[0]) && !/\\w/.test(p[1] ?? '')) wave", to: 'test(p[0])) wave' },
   { check: 'a wave ends with its table', file: F, from: "inTable = true;\n      wave = '';", to: 'inTable = true;' },
   { check: 'a number given twice is said', file: F, from: '    if (twice) Object.assign(r, {', to: '    if (false) Object.assign(r, {' },
   { check: 'a joined row gives both its numbers', file: F, from: 'rows.filter((o) => partsOf(o).includes(x)).length > 1', to: 'rows.filter((o) => o.id === x).length > 1' },
@@ -85,7 +91,7 @@ export const PAGE: Mutant[] = [
   { check: 'a label closed early keeps its words', file: F, from: '      if (h.label) add(targets, h.label);\n', to: '' },
   { check: 'a clean label that may say a wait is kept', file: F, from: ', ...(MAY_WAIT.test(said) ? { label: said } : {})', to: '' },
   { check: 'any other clean label is dropped', file: F, from: '...(MAY_WAIT.test(said) ? { label: said } : {})', to: 'label: said' },
-  { check: 'a label that may say a wait: parked', file: F, from: 'hold|held|parked|paused|blocked', to: 'hold|held|paused|blocked' },
+  ...each('a label that may say a wait', ['until', 'unless', 'hold', 'wait(?:s|ing)?', 'before', 'after', 'once', 'when', 'not', 'never', 'needs', 'depends', 'starts?', 'last', 'second', 'third', 'alone', 'by itself', 'skip', '${STOPPED}']),
   { check: 'a marker inside a lead label is prose', file: F, from: 'if (!lead || h.index! >= lead.span) hits.push', to: 'hits.push' },
   { check: 'a build note stops at a quote mark or fence', file: F, from: '|\\||>|```|~~~|', to: '|\\||' },
   { check: "the list under a note is the note's", file: F, from: 'const listItem = listOf.length > 0 && ', to: 'const listItem = false && ' },
