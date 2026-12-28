@@ -405,6 +405,14 @@ afterAll(() => {
 });
 
 describe('scripts/steward/merge-check.sh', () => {
+  // Under pipefail, `printf … | grep -q` answers no when grep leaves while printf still writes. A good
+  // verdict read that way was held once in thousands of runs, and a hold could lose its own warning.
+  it('asks no question through a pipe that can close early', () => {
+    const script = fs.readFileSync(SCRIPT, 'utf8');
+    expect(script).toContain('set -uo pipefail');
+    expect(script.split('\n').filter((l) => !/^\s*#/.test(l) && /\bprintf\b.*\|.*\bgrep -\w*q/.test(l))).toEqual([]);
+  });
+
   it('a branch that adds a file and deletes a line it saw lands CLEAN while main moves elsewhere, and touches nothing', () => {
     const fx = fixture();
     const s = session(fx, 'claude/feature', { 'feature.txt': 'new\n' });

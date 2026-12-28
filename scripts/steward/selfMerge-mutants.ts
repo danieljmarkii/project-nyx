@@ -63,8 +63,8 @@ const MUTANTS: Mutant[] = [
   { check: '`apply` covers its own number only', file: S, from: '&& rest.length === 0 && numbers.has(applied);', to: '&& rest.length === 0;' },
   { check: 'nothing read never opens', file: S, from: "if (!files.length) reasons.push(", to: 'if (false) reasons.push(' },
   { check: 'merge-check: a held verdict moves the verdict', file: MC, from: '      fi\n      production=1\n    elif', to: '      fi\n      true\n    elif' },
-  { check: 'merge-check: no typed merge is asked for a PR that lands something else', file: MC, from: "if printf '%s\\n' \"$sm_out\" | grep -q '^  held .*; no typed merge clears it$'; then", to: 'if false; then' },
-  { check: 'merge-check: every other held verdict still asks for it', file: MC, from: "if printf '%s\\n' \"$sm_out\" | grep -q '^  held .*; no typed merge clears it$'; then", to: 'if true; then' },
+  { check: 'merge-check: no typed merge is asked for a PR that lands something else', file: MC, from: "if grep -q '^  held .*; no typed merge clears it$' <<<\"$sm_out\"; then", to: 'if false; then' },
+  { check: 'merge-check: every other held verdict still asks for it', file: MC, from: "if grep -q '^  held .*; no typed merge clears it$' <<<\"$sm_out\"; then", to: 'if true; then' },
   { check: 'merge-check: a verdict it cannot read holds', file: MC, from: '      sm_rc=1\n    fi', to: '      sm_rc=0\n    fi' },
   { check: 'an empty label list is no label list (`none` is the word for none)', file: CLI, from: "labelsRaw === undefined || labelsRaw.trim() === '' ? null", to: 'labelsRaw === undefined ? null' },
   // The ruled list (CUL-2911): nothing joins it unruled.

@@ -297,8 +297,11 @@ changed_paths() {
   git diff --name-only --no-renames --no-ext-diff "$1" "$2" | sort -u
 }
 
+# A question is asked of a here-string, never of `printf … | grep -q`: grep leaves at the first
+# match, a printf still writing is killed, and under pipefail the answer flips. That misread
+# this script's own verdict 6 times in 16,000 (measured 2026-12-28).
 refuse_quoted() {
-  if printf '%s\n' "$1" | grep -q '^"'; then
+  if grep -q '^"' <<<"$1"; then
     die "a changed path has a character git quotes (a tab, a quote or a backslash); check it by hand: $(printf '%s\n' "$1" | grep '^"' | head -n 1)"
   fi
 }
@@ -813,7 +816,7 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
     [ -n "$plan_file" ] && sm_args+=(--plan "$plan_file")
     sm_out=$(node --experimental-strip-types --no-warnings "$script_dir/selfMerge-cli.ts" "${sm_args[@]}" 2>"$tmp/selfmerge.err")
     sm_rc=$?
-    if [ "$sm_rc" -gt 1 ] || ! printf '%s\n' "$sm_out" | head -1 | grep -qE '^self-merge: (open|held)$'; then
+    if [ "$sm_rc" -gt 1 ] || ! head -1 <<<"$sm_out" | grep -qE '^self-merge: (open|held)$'; then
       sm_why=$(head -c 200 "$tmp/selfmerge.err" | tr '\n' ' ')
       sm_out=$(printf 'self-merge: held\n  held      the verdict could not be read (%s), so it holds' "${sm_why:-the helper exited $sm_rc with no message}")
       sm_rc=1
@@ -851,7 +854,7 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
     if [ "$sm_rc" -eq 1 ]; then
       # A PR that lands something other than what was checked: the session puts that right first,
       # and the run after it says what, if anything, is left for the PM's word.
-      if printf '%s\n' "$sm_out" | grep -q '^  held .*; no typed merge clears it$'; then
+      if grep -q '^  held .*; no typed merge clears it$' <<<"$sm_out"; then
         production_next="next: do what that held line says, then run this again; it says then what is the PM's"
       fi
       production=1
@@ -909,7 +912,7 @@ if [ "$verify" -eq 1 ]; then
         "deno check "*) ;;
         *) die "--verify: ci.yml's \"$step\" step runs something other than deno check: $cmd" ;;
       esac
-      if printf '%s' "$cmd" | grep -q '[;&|$`<>(){}\\]'; then
+      if grep -q '[;&|$`<>(){}\\]' <<<"$cmd"; then
         die "--verify: ci.yml's \"$step\" run: line has shell syntax; refusing to run it: $cmd"
       fi
       deno_cmds+=("${cmd#deno check }")
