@@ -42,7 +42,7 @@ const FOOD_H = 20;
 /** One row of words or medicines. */
 const ROW_PITCH = 20;
 /** A lane with its label above it. */
-const TALL_LANE = 20;
+const TALL_LANE = 22;
 /** Estimates of a character's width at textXS and at textSM semibold: they only decide which
  *  side a label takes. */
 const XS_CHAR = 6;
@@ -354,7 +354,7 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
       if (symptoms.length > 0) stack(symptoms[0], lanesTop);
       lanes.forEach(({ v, entries }, i) => {
         const top = lanesTop + 4 + i * laneH;
-        const y = top + (tall ? 15 : laneH / 2);
+        const y = top + (tall ? 16 : laneH / 2);
         const dotH = tall ? 11 : laneH;
         const most = Math.max(3, ...entries.map((e) => e.length));
         entries.forEach((days, w) => {
@@ -448,8 +448,10 @@ function weightOf(
     const { x, y } = dots[i];
     const w = read[i].text.length * SM_CHAR;
     const left = x > w + 10;
-    // Off the line it joins: level with the first, else on the far side of the one before.
-    const labelY = i === 0 ? y : y > dots[i - 1].y ? y + 12 : y - 13;
+    // Off the line it joins: on the far side from the dot before or, set to the right, the dot
+    // after. Level with the dot only where no line leaves on that side.
+    const near = left ? dots[i - 1] : dots[i + 1];
+    const labelY = near === undefined ? y : y > near.y ? y + 12 : y - 13;
     const box: Box = { l: left ? x - 10 - w : x + 10, r: left ? x - 10 : x + 10 + w, t: labelY - 8, b: labelY + 8 };
     const onDot = dots.some((d, k) => k !== i && hit(box, { l: d.x - d.r, r: d.x + d.r, t: d.y - d.r, b: d.y + d.r }));
     if (onDot || taken.some((t) => hit(box, t))) continue;

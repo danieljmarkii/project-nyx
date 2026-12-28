@@ -1,6 +1,6 @@
 # Nyx chart standard
 
-🌱 **Living.** **Version:** 1.4 · **Last Updated:** 2026-11-05 · **Issue:** CUL-1899
+🌱 **Living.** **Version:** 1.5 · **Last Updated:** 2026-12-28 · **Issue:** CUL-1899
 
 Every chart Nyx ships, in the app or in the vet report, is evidence a reader can check without a legend (Principle 8). This page is the table a chart joins **before it ships**, and the table every shipped chart is held to. It replaces the Design v2 round 4 §05 table (`docs/culprit-design-v4-mockups.html`, frozen 2026-09-19), which stopped being edited before `WeekStrip` shipped.
 
@@ -47,6 +47,7 @@ Checked against `main` at `a5988ca` (2026-10-23). Paths are as of that commit; `
 | **The compare** (`CompareBars`) | The Signal's screen | yes: one bar per window | yes: the number beside each bar; a masked zero prints blank (exception, CUL-1440 D1) | yes: the window's days as a strip under its bar | yes: hollow days on the strip; "logged N of M days" | yes: each bar labelled with its window |
 | **Day marks** (`DayMark` over `DayMarkFace`) | Patterns, the month | yes: a day per square, the date kept on it | yes: the count in the corner, on days that have one | yes: the coverage line (broken for a meal left unfinished) | yes: grey square = nothing logged; a layer switched off keeps date and line | yes: the month, with arrows |
 | **Weight dots** (`WeightDots`) | Patterns, the weight card | yes: a dot per reading, by date | **partial:** only the first, last and clipped values are printed; an interior reading carries no number. [CUL-2153](https://linear.app/projectnyx/issue/CUL-2153) | yes: the band, edges labelled with its width (±10, 20 or 30 %) | yes: a reading past ±30 % drawn hollow at the edge with its value | yes: first and last dates under their dots |
+| **Record's chart** (`components/record/RecordChart.tsx` over `lib/recordChart.ts`; one chart in every view, behind `record`) | Record | yes under a symptom, *Weight* and *Noticed*: a dot per entry, weigh in, and word a day. **By week** under *Eating* and in *All*'s further lanes and its food bars: a bar or one dot a week, larger for more. *Medicine* is a tick per dose; two in one day share a place | **exception, R-4 and R-5** (Record spec §0.1, PM 2026-12-21 and 2026-12-22): counts are read at the marker, in the caption above, and spoken a week at a swipe; none is printed on a mark. *Weight* prints each value beside its dot, except one that would cover another, which the list below prints. *Noticed* prints no number by rule (§2.2) | yes: a week with nothing logged at all is hatched in every view, so it can't pass for a quiet one; the caption adds the week's empty days | yes: a symptom too rare for a lane, a fifth word and a fifth medicine are named under the chart (*Also logged: …*); days before the record are blank and off the chapter band; a dose not given in full and a refused meal draw like any other and are counted apart in the caption | yes: months along the foot, the year at January, chapters as a band, visits capped; the caption dates the week under the marker. Chapters away from the marker rest at 40 %, under 3:1, and the marker brings each to full (`constants/theme.contrast.test.ts`) |
 | **Masking span** (`MaskHatch`) | On the bars and lanes | n/a: a region on another chart, not a chart; its span is spoken in the host chart's label | | | | |
 
 ### 4.2 The app: charts outside the family
@@ -88,6 +89,7 @@ The rows above marked **no** or **exception** that had no issue are filed as one
 
 | Version | Date | Change |
 |---|---|---|
+| 1.5 | 2026-12-28 | CUL-3326: Record's chart joins §4.1 before it ships. Its counts are read at the marker, the exception R-4 and R-5 draw. |
 | 1.4 | 2026-11-05 | CUL-2360, CUL-2514 (PR-29): v2 sheet 1's lead chart row gains its new marks: spans on their days, the dotted open course, off-diet ticks, the outlined so-far week and the burden bracket. Every mark stays named in the twin. |
 | 1.3 | 2026-11-01 | CUL-2290: v2 sheet 1's lead chart joins §4.3 before it ships, built from spec v2 §5.4's mark lexicon. |
 | 1.2 | 2026-10-26 | CUL-2160: §2 names the line colour for a light ground (the glyph teal, 3.27:1 on white); Ask's sparkline and the onboarding preview line move onto it. |

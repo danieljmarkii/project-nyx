@@ -28,6 +28,7 @@ import { DAY_ROW_ICON_GROUND, DAY_ROW_TINT } from '../components/surfaces/patter
 import { NODE_TINT_DAY, NODE_TINT_DAY_GROUND, NODE_TINT_NIGHT, NODE_TINT_NIGHT_GROUND } from '../components/recap/nodeTints';
 import { DELTA_TONE_COLOR } from '../components/dashboard/cardTokens';
 import { SEGMENT_COLOR, SEGMENT_GROUND } from '../components/dashboard/CompositionCard';
+import { CHAPTER_REST } from '../components/record/RecordChart';
 import { SIGNAL_RAIL, SIGNAL_RAIL_GROUND } from '../components/surfaces/signal/railTint';
 
 /** WCAG 2.1 relative luminance of an #rrggbb colour (sRGB, linearized). */
@@ -668,5 +669,45 @@ describe('CUL-1666 — the walked sites that keep a map or a dark ground', () =>
     // What each replaced.
     expect(contrastRatio(theme.colorAccent, colorRoles.positive.wash)).toBeCloseTo(2.08, 2);
     expect(contrastRatio(theme.colorAccent, theme.colorSurface)).toBeCloseTo(2.26, 2);
+  });
+});
+
+describe("CUL-3326 — Record's chart, on the page's ground", () => {
+  const GROUND = theme.colorNeutralLight;
+  /** What a mark at an opacity comes out as on an opaque ground. */
+  const over = (hex: string, alpha: number): string =>
+    `#${[1, 3, 5]
+      .map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * alpha + parseInt(GROUND.slice(i, i + 2), 16) * (1 - alpha)))
+      .map((v) => v.toString(16).padStart(2, '0'))
+      .join('')}`;
+  const MARKS: [string, string][] = [
+    ['a symptom', theme.colorEventSymptom],
+    ['a meal', colorRoles.positive.glyphOnLight],
+    ['a dose', theme.colorEventMedication],
+    ['a word', theme.colorTextSecondary],
+    ['a weigh-in', theme.colorTextPrimary],
+    ['a note, the marker and the ring', colorRoles.action.onLight],
+  ];
+
+  it.each(MARKS)('%s clears 3:1 in the chapter under the marker', (_, color) => {
+    expect(contrastRatio(color, GROUND)).toBeGreaterThanOrEqual(3);
+  });
+
+  it('its words clear text AA', () => {
+    for (const ink of [theme.colorTextTertiary, theme.colorTextPrimary, colorRoles.action.onLight]) {
+      expect(contrastRatio(ink, GROUND)).toBeGreaterThanOrEqual(AA_NORMAL_TEXT);
+    }
+  });
+
+  // The two halves that do NOT clear it, recorded so neither can sink further unseen. Both are
+  // the ratified drawing (R-5): the marker brings a chapter to full, and a treat is told from a
+  // meal by its place in the bar and by the caption's own count.
+  it('records the chapters at rest and the treats, which do not', () => {
+    const rest = MARKS.slice(0, 3).map(([, color]) => contrastRatio(over(color, CHAPTER_REST), GROUND));
+    rest.forEach((ratio) => {
+      expect(ratio).toBeGreaterThanOrEqual(1.4);
+      expect(ratio).toBeLessThan(3);
+    });
+    expect(contrastRatio(theme.colorAccentSoft, GROUND)).toBeCloseTo(1.57, 1);
   });
 });
