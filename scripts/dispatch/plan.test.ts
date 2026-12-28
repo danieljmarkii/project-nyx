@@ -1087,7 +1087,12 @@ describe('the rows the go starts', () => {
     ['The reader', 'claude/tiny-pr01-10052000', true],
     ['The reader', 'claude/tiny-a-test-page-pr01-1', true],
     ['The reader (CUL-1)', 'claude/x-1', true],
-    ['The reader, first half (CUL-90)', 'claude/x-1', true, { issues: issues(issue('CUL-90', { parentId: 'CUL-1' })) }],
+    // A part of its issue is the row's once that issue is closed; until then the row is what is left of it.
+    ['The reader, second half (CUL-90)', 'claude/x-1', true, { issues: issues(issue('CUL-1', { state: 'Done' }), issue('CUL-90', { parentId: 'CUL-1' })) }],
+    ['The reader, first half (CUL-90)', 'claude/x-1', false, { issues: issues(issue('CUL-90', { parentId: 'CUL-1' })) }],
+    // Or where its cell says which part it is, since the issue stays open for the other rows' parts.
+    ['The reader, first half (CUL-90)', 'claude/x-1', true, { issues: issues(issue('CUL-90', { parentId: 'CUL-1' })), project: page([row('01', '—', 'CUL-1 (CUL-90)'), row('02', 'PR-01'), row('03')]) }],
+    ['The reader, first half (CUL-90)', 'claude/x-1', false, { issues: issues(issue('CUL-90', { parentId: 'CUL-1' })), project: page([row('01', '—', 'CUL-1 (CUL-91)'), row('02', 'PR-01'), row('03')]) }],
     // Nothing in the pull request says it, and the page does: by its number, then by its title.
     ['A new lamp', 'claude/x-1', true, {}, '01 ✓ #700'],
     ['The reader', 'claude/x-1', true, {}, '01 ✓ The reader'],
@@ -1100,6 +1105,22 @@ describe('the rows the go starts', () => {
     const p = run(page([row(cell, '—', 'CUL-1'), row('02', 'PR-01'), row('03')]), { go: all, prs: [pr('01', 'merged', { number: 700, title, headRef })], ...facts });
     expect(of(p, '01').state.kind).toBe(its ? 'merged' : 'none');
     expect(p.launch).toEqual(its ? ['02', '03'] : ['01', '03']);
+  });
+
+  // A fix that was filed as a part of the row's issue and merged by itself (CUL-3229, 2026-12-28).
+  it.each<[string, Facts['prs'], string[], string]>([
+    ['one that merged', [pr('07', 'merged', { title: 'A lamp (CUL-90)', headRef: 'claude/x-1' })], ['a part of it has merged: #507'], 'none'],
+    ['two of them', [pr('07', 'merged', { title: 'A lamp (CUL-90)', headRef: 'claude/x-1' }), pr('08', 'merged', { title: 'A shade (CUL-90)', headRef: 'claude/x-2' })], ['a part of it has merged: #507, #508'], 'none'],
+    ['one that was closed', [pr('07', 'closed', { title: 'A lamp (CUL-90)', headRef: 'claude/x-1' })], [], 'none'],
+    ['one still open', [pr('07', 'open', { title: 'A lamp (CUL-90)', headRef: 'claude/x-1' })], [], 'open'],
+  ])("the row says what became of a part of its issue: %s", (_k, prs, flags, state) => {
+    const p = run(three, { go: all, issues: issues(issue('CUL-90', { parentId: 'CUL-1' })), prs });
+    expect([of(p, '01').flags, of(p, '01').state.kind, p.launch]).toEqual([flags, state, state === 'open' ? ['03'] : ['01', '03']]);
+  });
+
+  it("a part that is a row of its own is that row's, whatever it is a part of", () => {
+    const p = run(page([row('01'), row('02', 'PR-01'), row('03', '—', 'CUL-90'), row('04', 'PR-03')]), { go: go(['01', '02', '03', '04']), issues: issues(issue('CUL-90', { parentId: 'CUL-1' })), prs: [pr('07', 'merged', { title: 'A lamp (CUL-90)', headRef: 'claude/x-1' })] });
+    expect([of(p, '01').state.kind, of(p, '03').state.kind, p.launch]).toEqual(['none', 'merged', ['01', '04']]);
   });
 
   it('an open pull request for an issue two rows share does not put the merged one back in work', () => {
@@ -1129,7 +1150,7 @@ describe('the rows the go starts', () => {
   it("a merged one that names two rows' issues settles neither, and dispatch is told", () => {
     const done = issues(issue('CUL-1', { state: 'Done' }), issue('CUL-3', { state: 'Done' }));
     const p = run(three, { go: all, issues: done, prs: [pr('01', 'merged', { title: 'Both readers (CUL-1, CUL-3)', headRef: 'claude/x-1' })] });
-    expect([p.launch, of(p, '02').reasons]).toEqual([[], ['after PR-01, not merged']]);
+    expect([p.launch, of(p, '02').reasons, of(p, '01').flags, of(p, '03').flags]).toEqual([[], ['after PR-01, not merged'], [], []]);
     expect(p.goHeld).toEqual(['1', '3'].map((n) => ({ row: `0${n}`, by: 'dispatch', why: `CUL-${n} is Done and no PR of this row has merged` })));
   });
 
@@ -1148,9 +1169,11 @@ describe('the rows the go starts', () => {
   ])('a merge titled PR-01 that names %s', (_k, names, facts, misfiled, project = three) => {
     const p = run(project, { go: all, prs: [pr('01', 'merged', { title: `Tiny PR-01: the reader (${names})` })], ...facts });
     if (!misfiled) return void expect([of(p, '01').state.kind, p.launch, p.settle]).toEqual(['merged', ['02', '03'], []]);
-    expect([p.launch, of(p, '01').reasons, of(p, '02').reasons]).toEqual([[], [`#501 is filed under its number and names ${names}, not CUL-1`], ['after PR-01, not merged']]);
+    // Row 03 is what the merge says it is: finished by its own issue, and not by a part of it.
+    const whole = names === 'CUL-3';
+    expect([p.launch, of(p, '01').reasons, of(p, '02').reasons]).toEqual([whole ? [] : ['03'], [`#501 is filed under its number and names ${names}, not CUL-1`], ['after PR-01, not merged']]);
     expect(p.settle).toEqual([{ row: '01', what: `#501 is filed under PR-01 (CUL-1, still open) and names ${names}: put the tick or the number right on the page` }]);
-    expect(of(p, '03').state.kind).toBe('merged'); // its own issue says so
+    expect(of(p, '03').state.kind).toBe(whole ? 'merged' : 'none');
   });
 
   it('nor does a tick one line off free what waits for the row it stands on', () => {

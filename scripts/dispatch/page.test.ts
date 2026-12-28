@@ -45,7 +45,8 @@ describe('rows', () => {
 
   // No page is written with ` auto` any more (CUL-3367 R6); one that still has it reads the same.
   it('reads past an old auto mark, and reads sub-issues and parents', () => {
-    expect(row(oob, '27b')).toMatchObject({ auto: true, issues: ['CUL-1569'], parents: ['CUL-1217'] });
+    expect(row(oob, '27b')).toMatchObject({ auto: true, issues: ['CUL-1569'], parents: ['CUL-1217'], named: [] });
+    expect(row(oob, '27')).toMatchObject({ issues: ['CUL-1217'], parents: [], named: ['CUL-1568'] });
     expect(row(ev3, '21')).toMatchObject({ issues: ['CUL-1415', 'CUL-1416'], parents: ['CUL-1139', 'CUL-1144'] });
     // `CUL-1133 (+ CUL-819, CUL-531)` annotates; the row's issue is CUL-1133.
     expect(row(ev3, '27').issues).toEqual(['CUL-1133']);

@@ -463,9 +463,10 @@ const lifted = (ids: string[], issues: Record<string, IssueFact>) => ids.flatMap
 // is right is for a reader. The other row may be one whose own number nobody can read: "07 (first
 // try)", once 07 is new work.
 type Misfiled = { pr: PrFact; names: string };
-function matchPrs(ctx: ProjectCtx, prs: PrFact[], issues: Record<string, IssueFact>, rivals: string[]): { of: Map<RowId, PrFact[]>; misfiled: Map<RowId, Misfiled> } {
+function matchPrs(ctx: ProjectCtx, prs: PrFact[], issues: Record<string, IssueFact>, rivals: string[]): { of: Map<RowId, PrFact[]>; misfiled: Map<RowId, Misfiled>; parts: Map<RowId, number[]> } {
   const out = new Map<RowId, PrFact[]>();
   const misfiled = new Map<RowId, Misfiled>();
+  const parts = new Map<RowId, number[]>();
   const rows = ctx.page.rows.filter((r) => r.id);
   const matched = new Set<number>();
   const owner = new Map<RowId, RowId>(); // '03' → '03 + 04'
@@ -514,13 +515,19 @@ function matchPrs(ctx: ProjectCtx, prs: PrFact[], issues: Record<string, IssueFa
   for (const pr of prs) {
     // GitHub's Revert quotes the title it takes back, issue id and all: once merged, it built no row.
     if (matched.has(pr.number) || (pr.state !== 'open' && REVERT.test(pr.title))) continue;
-    const says = lifted(idsIn(pr.title), issues);
-    const hit = rows.filter((r) => r.issues.some((i) => says.includes(i) && share.get(i) === 1));
+    const ids = idsIn(pr.title);
+    // Merged, a part stands for the whole once the whole is closed, or where the row's own cell names
+    // that part. Else the row is what is left: of the six real rows with a part that merged by itself,
+    // four were closed and finished, two were open with their main work to do (measured 2026-12-28).
+    const stands = (r: PageRow, i: string) => pr.state === 'open' || ids.includes(i) || CLOSED.test(issues[i]?.state ?? '') || r.named.some((x) => ids.includes(x));
+    const its = lifted(ids, issues);
+    const hit = rows.filter((r) => r.issues.some((i) => its.includes(i) && stands(r, i) && share.get(i) === 1));
     // Open, it holds every row it names; merged, it is a row's only when it names one.
     if (hit.length === 1 || pr.state === 'open') for (const r of hit) add(r.id, pr);
+    if (pr.state === 'merged') for (const r of rows) if (r.issues.some((i) => its.includes(i) && !stands(r, i))) parts.set(r.id, [...(parts.get(r.id) ?? []), pr.number]);
   }
   for (const l of out.values()) l.sort((a, b) => ms(b.createdAt) - ms(a.createdAt));
-  return { of: out, misfiled };
+  return { of: out, misfiled, parts };
 }
 
 // A day old and nobody on it, a claim is stale; one whose session still works, or whose branch
@@ -878,7 +885,7 @@ export function planDispatch(given: PlanInput): Plan {
 
   const verdicts: Verdict[] = [];
   const settle: Settle[] = [];
-  const { misfiled } = matches.get(me.alias)!;
+  const { misfiled, parts } = matches.get(me.alias)!;
   const issueRows = new Map<string, RowId[]>();
   for (const r of me.page.rows.filter((r) => r.id && states.get(r.id)?.kind !== 'merged'))
     for (const i of r.issues) issueRows.set(i, [...(issueRows.get(i) ?? []), r.id]);
@@ -949,6 +956,8 @@ export function planDispatch(given: PlanInput): Plan {
     const shut = state.kind === 'none' ? (myPrs.get(row.id) ?? []).find((p) => p.state === 'closed' && !undone.has(p.number)) : undefined;
     if (shut) v.before ??= `#${shut.number}`;
     const back = (myPrs.get(row.id) ?? []).find((p) => undone.has(p.number));
+    // Its session looks at that first, in case it was the whole after all.
+    if (parts.has(row.id)) v.flags.push(`a part of it has merged: ${parts.get(row.id)!.map((n) => `#${n}`).join(', ')}`);
     if (state.kind === 'none' && back) v.flags.push(`#${back.number} was rolled back${undone.get(back.number)?.why ? ` (${undone.get(back.number)!.why})` : ''}`);
     const shipped = row.shippedTitle ? `"${row.shippedTitle}") and no merged PR has that title` : row.shippedNumber && `#${row.shippedNumber}) and no merged PR has that number`;
     // One filed under its number is in the facts, and is said above as what it is.

@@ -3,7 +3,7 @@
 **Date:** 2026-12-27
 **One thing:** P2 L1 — Reversibility: one go covers the work that can be undone, and stops for the work that can't · check: pending
 
-**Outcome:** shipped via #1852 for [CUL-3367](https://linear.app/projectnyx/issue/CUL-3367), with [CUL-2945](https://linear.app/projectnyx/issue/CUL-2945). Two rounds in one session, and one question before the merge. The PM reads [one page](https://claude.ai/artifact/W7e6PQZPHzaw8HSG9UPvBA). The record is `docs/dispatch-retro-2026-12.md`: § 11 is round 2 and § 11.6 is the question.
+**Outcome:** shipped via #1852 for [CUL-3367](https://linear.app/projectnyx/issue/CUL-3367), with [CUL-2945](https://linear.app/projectnyx/issue/CUL-2945). Two rounds in one session, and one question before the merge. The PM reads [one page](https://claude.ai/artifact/W7e6PQZPHzaw8HSG9UPvBA). The record is `docs/dispatch-retro-2026-12.md`: § 11 is round 2, § 11.6 is the question, and § 11.7 is the dry run after it.
 
 ## What the PM asked
 
@@ -36,6 +36,10 @@ The PM read the ask and questioned one part of it: should dispatch hand over at 
 **No, so the hand over is out of the build.** Readers who were not told how full a chat was marked 62 slips over 2,416 turns, no more often in a full chat than in a fresh one. The platform shortened these chats 19 times and nothing was lost. Of 16 hand overs, eight cost the PM something and none shows the new chat doing better. What a shortening does lose is the last third of `dispatch.md`, and dispatch had not opened the file again after 16 of the 19. Now `plan` asks for that first, from the line where the copy was cut. Two readers attacked the change, and their 11 findings are handled: the reminder had been too easy to satisfy, and two days of silence could have left two chats each sure it ran the project. § 11.6 has the numbers and where they are weak.
 
 **The page is now the refresher:** the problem, what changes, what still comes back to the PM, this question, and what the merge says yes to. How big the wave gets left it, because it belongs to the next piece ([CUL-3386](https://linear.app/projectnyx/issue/CUL-3386)).
+
+## Tried on its own project, December 28
+
+The PM asked whether `go project` can run Workflow v3. A dry run on its page said yes and dropped one row of seven without a word: a fix filed as a part of that row had merged by itself, and dispatch took it for the whole. The next round of Links had the same hole, where it would have freed the row that deletes the feature's flag before anything was built. A merged part now counts as the whole once the whole is closed, or where the page names it as that row's part (§ 11.7).
 
 ## What broke on the way
 

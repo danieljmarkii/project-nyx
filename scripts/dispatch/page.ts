@@ -53,6 +53,7 @@ export type PageRow = {
   twice?: true; // another row has its number, so a merge under it could be either's
   issues: string[]; // the row's own issue(s), never a parent
   parents: string[];
+  named: string[]; // what its Issue cell names in brackets beside them
   what: string;
   after: AfterItem[];
   afterText: string;
@@ -125,12 +126,13 @@ function parsePrCell(rawCell: string): Pick<PageRow, 'id' | 'auto' | 'bundle' | 
   return out;
 }
 
-function parseIssues(cell: string): { issues: string[]; parents: string[] } {
+function parseIssues(cell: string): Pick<PageRow, 'issues' | 'parents' | 'named'> {
   const parents = [...cell.matchAll(/\(of (CUL-\d+)\)/g)].map((m) => m[1]);
   // `CUL-1133 (+ CUL-819, CUL-531)` and `CUL-1217 (CUL-1568)`: a parenthetical that is
-  // not `(of …)` annotates the row and is not its issue.
+  // not `(of …)` annotates the row and is not its issue. It can say which part of it the row is.
+  const named = [...cell.matchAll(/\((?!of )[^)]*\)/g)].flatMap((m) => m[0].match(/CUL-\d+/g) ?? []);
   const own = cell.replace(/\([^)]*\)/g, ' ');
-  return { issues: [...own.matchAll(/CUL-\d+/g)].map((m) => m[0]), parents };
+  return { issues: [...own.matchAll(/CUL-\d+/g)].map((m) => m[0]), parents, named };
 }
 
 // Build notes: `**PR-NN:**`, `**PR-NN to PR-MM:**` or `**PR-NN** (CUL-NNN …):` markers,
@@ -440,7 +442,7 @@ export function parsePage(raw: string): Page {
       continue;
     }
     const pr = parsePrCell(c[0]);
-    const { issues, parents } = parseIssues(p[1] ?? '');
+    const { issues, parents, named } = parseIssues(p[1] ?? '');
     rows.push({
       ...pr,
       cell: p[0],
@@ -449,6 +451,7 @@ export function parsePage(raw: string): Page {
       under,
       issues,
       parents,
+      named,
       what: p[2] ?? '',
       after: [],
       afterText: p[3] ?? '',

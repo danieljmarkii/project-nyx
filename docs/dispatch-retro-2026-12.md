@@ -567,8 +567,24 @@ Before merging, the PM asked whether dispatch should hand over at all, "either a
 
 **Left as it is.** A merge typed right after a shortening, before `plan` has run, rests on the file's first lines alone. The merge check runs either way.
 
-**Run again on the final code:** 3,966 tests in dispatch's 24 suites, 3,770 deliberate breakages with a test catching every one, the four simulated weeks and the 120 random histories, all with the results of § 11.4.
+**Run again on that day's code:** 3,966 tests in dispatch's 24 suites, 3,770 deliberate breakages with a test catching every one, the four simulated weeks and the 120 random histories, all with the results of § 11.4.
 
 **Proof in use (R2).** Record runs from start to finish in one chat, and after its first shortening dispatch reads the rest of its rules before it acts.
 
 **What would reverse it.** A chat past its third shortening that starts or merges the wrong thing, or drops something it had promised.
+
+### 11.7 December 28: tried on this project's own page
+
+The PM asked whether `go project` can run Workflow v3, the project this review left behind. A dry run on its page, with GitHub's and Linear's own facts and nothing written, said yes and listed six of its seven rows. PR-03 was missing, and nothing said so.
+
+**Why.** The looser guard of December 26 ([CUL-3388](https://linear.app/projectnyx/issue/CUL-3388)) was filed as a sub-issue of PR-03's issue and merged by itself. Dispatch took any merge that names a sub-issue as the row's own. The rule is from October 6 ([CUL-1615](https://linear.app/projectnyx/issue/CUL-1615)), when the PM still picked each row by hand. Under one go the rows after it start on that answer.
+
+**What it would have done.** Of 480 rows on 34 run orders, six have a part that merged by itself. Four are finished and their own issue is closed. The other two are open with their main work to do: PR-03 here, and PR-06b on the next round of Links, the go live. On Links that also left PR-06c free to start first, the row that deletes the `links` flag from production. Its database change would still have waited for the PM's typed number.
+
+**The rule now.** A part that has merged stands for the whole once the whole is closed, or where the row's own Issue cell names that part, as `CUL-1217 (CUL-1568)` did on Out of beta in October. That page is one of the tests, and it caught the first version of this fix, which would have built that row twice. Otherwise the row is what is left, and it says which parts have merged so that its session looks there first. Replayed on all 480 rows, four change: those two, and the two that wait on them.
+
+**The go, simulated on this page.** `go project` covers all seven rows. PR-01 and PR-03 start at once, PR-02 waits for the PM's answer on the size of the wave, and the rest follow what they name.
+
+**What can still go wrong.** A row finished through a part, with its own issue left open and nothing in its cell, starts a session on finished work. That is seen at once, and costs one session.
+
+**Run again on the final code:** 3,974 tests in the 24 suites, and twelve new deliberate breakages, each caught by one of them.
