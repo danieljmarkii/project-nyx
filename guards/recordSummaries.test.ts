@@ -12,9 +12,9 @@ import { stripSqlComments } from './sqlComments';
 // two-session races and a mutation set), which CI does not run. This is CI's half:
 //   1. 137's statements are exactly the ones the replay proved, by hash. A migration does not
 //      change once applied; a change before then re-runs the replay and then moves the hash.
-//   2. no LATER migration drops, disables or redefines its triggers or functions, touches a
-//      policy or RLS on the table, or hands a client a verb beyond SELECT.
-// A deliberate later change is a migration that updates this file.
+//   2. no LATER migration names the table, its triggers or its functions at all, or reaches
+//      them by a blanket statement (every trigger, every table).
+// A deliberate later change is a migration that updates this file, with its own pin.
 //
 // STATED BLIND SPOTS (C-38): text, not a database; dynamic SQL is not read; a change made by
 // hand in the dashboard is not read; a grant through a role the clients are members of is not.
@@ -39,38 +39,23 @@ const NAMES = [
   'clear_record_summary_on_withdrawal',
   'record_summaries_on_event_change',
 ];
-const PUB = String.raw`(?:"?public"?\s*\.\s*)?`;
-const TABLE = String.raw`${PUB}"?record_summaries"?(?![\w"])`;
-/** The tables 137 hangs a trigger on: a blanket DISABLE on any of them switches it off. */
-const HOSTS = String.raw`${PUB}"?(?:record_summaries|ai_consent|events)"?(?![\w"])`;
-const CLIENT = /(?:^|[\s,"])(authenticated|anon|public)(?=$|[\s,";])/i;
+/** The tables 137 hangs a trigger on: a blanket DISABLE on either switches it off. */
+const HOSTS = String.raw`(?:"?public"?\s*\.\s*)?"?(?:ai_consent|events)"?(?![\w"])`;
 
-/** Everything a later migration does to undo 137. Empty when nothing does. */
+/** Everything a later migration does that could undo 137. Naming the table, a trigger or a
+ *  function at all is one: a view, a function, a copy or a grant has more spellings than a
+ *  pattern has (rls-privacy-reviewer pass 2, N3). Empty when nothing does. */
 export function laterProblems(sql: string): string[] {
   const out: string[] = [];
-  for (const name of NAMES) {
-    const n = String.raw`${PUB}"?${name}"?(?![\w"])`;
-    if (new RegExp(String.raw`\b(?:DROP|ALTER|CREATE(?:\s+OR\s+REPLACE)?)\s+(?:FUNCTION|TRIGGER)\s+(?:IF\s+EXISTS\s+)?${n}`, 'i').test(sql)) {
-      out.push(`redefines, alters or drops ${name}`);
-    }
-    if (new RegExp(String.raw`\bGRANT\b[^;]*\bON\s+FUNCTION\s+${n}`, 'i').test(sql)) out.push(`grants ${name}`);
-    if (new RegExp(String.raw`\b(?:DISABLE|ENABLE\s+REPLICA)\s+TRIGGER\s+"?${name}"?`, 'i').test(sql)) out.push(`disables ${name}`);
+  if (/record_summar(?:y|ies)/i.test(sql)) out.push('names the record summary, or its triggers or functions');
+  if (new RegExp(String.raw`\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${HOSTS}[^;]*\bDISABLE\s+TRIGGER\s+(?:ALL|USER)`, 'i').test(sql)) {
+    out.push('disables every trigger on a table 137 depends on');
   }
-  if (new RegExp(String.raw`\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${HOSTS}[^;]*\bDISABLE\s+(?:TRIGGER\s+(?:ALL|USER)|ROW\s+LEVEL)`, 'i').test(sql)) {
-    out.push('disables every trigger, or RLS, on a table 137 depends on');
+  for (const m of sql.matchAll(/\bGRANT\s+([^;]*?)\s+ON\s+ALL\s+TABLES\s+IN\s+SCHEMA\s+([^;]*?)\s+TO\s+([^;]*)/gi)) {
+    const ownerRead = /^SELECT$/i.test(m[1].trim()) && !/\b(?:anon|public)\b/i.test(m[3]);
+    if (/\b(?:authenticated|anon|public)\b/i.test(m[3]) && !ownerRead) out.push('grants a client more than the owner read');
   }
-  if (new RegExp(String.raw`\b(?:CREATE|ALTER|DROP)\s+POLICY[^;]*\bON\s+${TABLE}`, 'i').test(sql)) out.push('changes a policy');
-  if (new RegExp(String.raw`\bDROP\s+TABLE[^;]*\b${TABLE}`, 'i').test(sql)) out.push('drops the table');
-  for (const m of sql.matchAll(/\bGRANT\s+([^;]*?)\s+ON\s+([^;]*?)\s+TO\s+([^;]*);/gi)) {
-    const named = new RegExp(TABLE, 'i').test(m[2]) || /\bALL\s+TABLES\s+IN\s+SCHEMA\b/i.test(m[2]);
-    const readOnly = /^SELECT$/i.test(m[1].trim()) && !/\banon\b|\bpublic\b/i.test(m[3]);
-    if (named && CLIENT.test(m[3]) && !readOnly) out.push('grants a client more than the owner read');
-  }
-  // A view runs as its owner, and a DEFINER function too: either would read past the RLS.
-  for (const m of sql.matchAll(/\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:MATERIALIZED\s+|RECURSIVE\s+|TEMP(?:ORARY)?\s+)?VIEW|FUNCTION|PROCEDURE)\b(?:[^;$]|\$(?!\w*\$)|\$(\w*)\$[\s\S]*?\$\1\$)*;/gi)) {
-    if (/\brecord_summaries\b/i.test(m[0])) out.push('reads the table from a view or function, past its RLS');
-  }
-  if (/\bALTER\s+PUBLICATION\b[^;]*\brecord_summaries\b/i.test(sql)) out.push('publishes the table to Realtime');
+  if (/\bPUBLICATION\b[^;]*\b(?:TABLES\s+IN\s+SCHEMA|ALL\s+TABLES)\b/i.test(sql)) out.push('publishes every table to Realtime');
   return out;
 }
 
@@ -115,15 +100,16 @@ describe('migration 137: the record summary, private and gone with its yes', () 
     'CREATE VIEW public.v AS SELECT * FROM public.record_summaries;',
     'CREATE FUNCTION public.f() RETURNS jsonb LANGUAGE sql SECURITY DEFINER AS $$ SELECT 1; SELECT answer FROM public.record_summaries $$;',
     'ALTER PUBLICATION supabase_realtime ADD TABLE public.record_summaries;',
+    'ALTER PUBLICATION supabase_realtime ADD TABLES IN SCHEMA public;',
+    'CREATE TABLE public.copy AS SELECT * FROM "record_summaries"',
   ])('reds on: %s', (sql) => {
     expect(laterProblems(sql)).not.toEqual([]);
   });
 
   it('stays quiet on unrelated later work', () => {
-    expect(laterProblems('CREATE FUNCTION public.g() RETURNS int LANGUAGE sql AS $f$ SELECT 1; $f$; GRANT SELECT ON public.record_summaries TO authenticated;')).toEqual([]);
     expect(
       laterProblems(
-        'ALTER TABLE public.events ADD COLUMN x text; GRANT SELECT ON public.record_summaries TO authenticated; GRANT INSERT ON public.looks TO authenticated; CREATE TRIGGER trg_other AFTER UPDATE ON public.events FOR EACH ROW EXECUTE FUNCTION public.other();',
+        'ALTER TABLE public.events ADD COLUMN x text; GRANT INSERT ON public.looks TO authenticated; GRANT SELECT ON ALL TABLES IN SCHEMA public TO authenticated; ALTER TABLE public.events DISABLE TRIGGER trg_other; CREATE TRIGGER trg_other AFTER UPDATE ON public.events FOR EACH ROW EXECUTE FUNCTION public.other();',
       ),
     ).toEqual([]);
   });
