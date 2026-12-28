@@ -31,11 +31,20 @@ import type { HistoryDoorRequest } from '../store/historyScopeStore';
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 /** Whether a source reads one allowlist key: named in a flag call, off the raw map, or held
- *  in a FLAG / KEY constant. */
+ *  in a constant named for a flag or a key, or a row of the beta shelf. */
 function readsFlag(source: string, key: string): boolean {
   const lit = `['"\`]${key}['"\`]`;
+  const map = '(?:allowlist|FlagsRaw\\(\\))';
   return new RegExp(
-    `\\w*Flag\\w*\\(\\s*${lit}|(?:allowlist|FlagsRaw\\(\\))\\??\\.${key}\\b|(?:allowlist|FlagsRaw\\(\\))(?:\\?\\.)?\\[\\s*${lit}|\\b\\w*(?:FLAG|KEY)\\w*\\s*(?::[^=;]+)?=\\s*${lit}`,
+    [
+      `\\w*(?:Flag|OptIn)\\w*\\(\\s*${lit}`, // useAllowlistFlag('x'), useBetaOptIn('x')
+      `${map}\\??\\.${key}\\b`, // allowlist.x, useAllowlistFlagsRaw().x
+      `${map}(?:\\?\\.)?\\[\\s*${lit}`, // allowlist['x']
+      `\\{[^{}]*\\b${key}\\b[^{}]*\\}\\s*=\\s*[^;\\n]*${map}`, // const { x } = useAllowlistFlagsRaw()
+      `\\b\\w*(?:flag|key)\\w*\\s*(?::[^=;]+)?=\\s*${lit}`, // const X_FLAG = 'x'
+      `\\bkey:\\s*${lit}`, // a beta shelf row
+    ].join('|'),
+    'i',
   ).test(blankComments(source));
 }
 
@@ -53,7 +62,7 @@ function flagReaders(key: string): string[] {
       }
     }
   };
-  ['app', 'components', 'hooks', 'lib', 'store', 'widgets'].forEach(walk);
+  ['app', 'components', 'constants', 'hooks', 'lib', 'store', 'widgets'].forEach(walk);
   return out;
 }
 const NOW = 1_790_000_000_000;
@@ -275,15 +284,15 @@ describe('the saved weight\'s door', () => {
   // RECORD_PAGE_OPEN stands in for the `record` switch (CUL-3324) while no screen reads it.
   // The day one does, this reds: read the key where the sheet asks for the door
   // (components/log/EventTypeSheet.tsx) in that same PR, and delete the constant and these
-  // tests together. Blind spots: a key held in a variable whose name says neither FLAG nor
-  // KEY, and the raw map held in a variable not named `allowlist`.
+  // tests together. Blind spots: a key held in a variable whose name says neither flag nor
+  // key, and the raw map held in a variable not named `allowlist`.
   it('the constant stands in only while nothing reads the `record` switch', () => {
     expect(RECORD_PAGE_OPEN).toBe(false);
     expect(ALLOWLIST_FLAG_KEYS as readonly string[]).toContain('record');
     expect(flagReaders('record')).toEqual([]);
   });
 
-  it('the scan sees real readers, by call and by constant, and each way `record` could be read', () => {
+  it('the scan sees real readers, by call and by constant, and each listed shape of a read', () => {
     expect(flagReaders('visit_summary')).toContain('hooks/useVisitSummary.ts');
     expect(flagReaders('vet_contacts_enabled')).toContain('hooks/useVetContacts.ts');
     expect(flagReaders('opening_film')).toContain('components/motion/Opening.tsx');
@@ -295,6 +304,10 @@ describe('the saved weight\'s door', () => {
       `resolveAllowlistFlag(config.allowlist.record, uid, false)`,
       `resolveAllowlistFlag(allowlist['record'], uid, false)`,
       `const raw = useAllowlistFlagsRaw().record;`,
+      `const { record } = useAllowlistFlagsRaw();`,
+      `const recordFlag = 'record';`,
+      `const optedIn = useBetaOptIn('record');`,
+      `const ROW = { key: 'record', title: 'Record' };`,
     ]) expect([read, readsFlag(read, 'record')]).toEqual([read, true]);
     for (const other of [
       `const on = useAllowlistFlag('record_ai');`,
