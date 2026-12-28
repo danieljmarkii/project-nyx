@@ -91,7 +91,9 @@ describe('what is put right before anybody is asked', () => {
     const after = (agent: string, moved: string[]) => gate({ plan: `**Files.** \`lib/a.ts\`\n\n**Reviews.** \`${agent}\``, body: `Review: ${agent} · PASS · at abc1234 · pass 1 of 1`, afterReview: { abc1234: moved } });
     const record = after('code-reviewer', ['docs/sessions/x.md']);
     const capped = after('adversarial-reviewer', ['lib/a.ts']);
-    for (const why of [failed, outside, record, capped, [GUARD]]) {
+    const third = ['rule 10: review adversarial-reviewer ended FAIL (pass 2 of 3)', 'rule 10: adversarial-reviewer ran past the two pass cap'];
+    expect(beforeAsking(check(['rule 10: review adversarial-reviewer ended BROKEN (pass 1 of 2)']))).toHaveLength(1);
+    for (const why of [failed, outside, record, capped, third, [GUARD]]) {
       expect(why.length).toBeGreaterThan(0);
       expect(beforeAsking(check(why))).toEqual([]);
     }
