@@ -966,7 +966,7 @@ describe('scripts/steward/merge-check.sh', () => {
       const fx = withFunctions();
       const s = session(fx, 'claude/feature', { 'docs/notes.md': 'notes\n', 'feature.txt': 'x\n' });
       const r = check(s);
-      expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file');
+      expect(r.out).toContain('production: landing deploys no Edge Function and edits nothing of the production gate');
       expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
       expect(r.code).toBe(0);
     });
@@ -1043,7 +1043,7 @@ describe('scripts/steward/merge-check.sh', () => {
       const fx = fixture();
       const s = session(fx, 'claude/not-gate', { [rel]: 'changed\n' });
       const r = check(s);
-      expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file');
+      expect(r.out).toContain('production: landing deploys no Edge Function and edits nothing of the production gate');
       expect(r.out).toContain('self-merge: open\n');
       expect(r.code).toBe(0);
     });
@@ -1055,7 +1055,7 @@ describe('scripts/steward/merge-check.sh', () => {
       const fx = fixture();
       const s = session(fx, 'claude/not-gate', { [rel]: 'changed\n' });
       const r = check(s);
-      expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file');
+      expect(r.out).toContain('production: landing deploys no Edge Function and edits nothing of the production gate');
       expect(r.out).toContain(`self-merge: held\n  held      ${rel}: a rule, reviewer or skill that clinical or privacy work is held to\n`);
     });
 
@@ -1065,7 +1065,7 @@ describe('scripts/steward/merge-check.sh', () => {
       const fx = fixture();
       const s = session(fx, 'claude/not-gate', { [rel]: 'changed\n' });
       const r = check(s);
-      expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file');
+      expect(r.out).toContain('production: landing deploys no Edge Function and edits nothing of the production gate');
       expect(r.out).toContain(`self-merge: held\n  held      ${rel}: the gate's own files\n`);
       expect(r.code).toBe(2);
     });
@@ -1107,7 +1107,7 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(unread.code).toBe(2);
 
       const pushed = check(s);
-      expect(pushed.out).toContain('production: landing deploys no Edge Function and edits no gate file');
+      expect(pushed.out).toContain('production: landing deploys no Edge Function and edits nothing of the production gate');
       expect(pushed.code).toBe(0);
     });
 
@@ -1173,7 +1173,7 @@ describe('scripts/steward/merge-check.sh', () => {
       const fx = withFns();
       const s = session(fx, 'claude/fonts', { 'docs/notes.md': 'notes\n', 'docs/sessions/2026-11-26-x.md': 'record\n' });
       const r = check(s);
-      expect(r.out).toContain('production: landing deploys no Edge Function and edits no gate file\nself-merge: open\n');
+      expect(r.out).toContain('production: landing deploys no Edge Function and edits nothing of the production gate\nself-merge: open\n');
       expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
       expect(r.code).toBe(0);
     });

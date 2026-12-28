@@ -259,6 +259,9 @@ describe('a protected rollback reopens its issues (CUL-2910)', () => {
         '~~reopens 1 issue~~',
         '~~struck\nreopens 1 issue~~',
         '[^1]: reopens 1 issue',
+        // An image by its name alone, and a stray `<` no tag closes.
+        '![reopens 1 issue]\n\n[reopens 1 issue]: x.png',
+        'a < b · reopens 1 issue',
       ];
       for (const body of held) {
         expect([body, reopensProblem(1, 1, body)]).toEqual([body, expect.stringMatching(/no "reopens 1 issue" line in its prose/)]);

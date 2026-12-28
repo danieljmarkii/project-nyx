@@ -839,7 +839,7 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
     sm_rc=1
   fi
   if [ -z "$gate_files" ] && [ -z "$deploy_fns" ] && [ -z "$deploy_unknown" ] && [ -z "$deploy_state" ]; then
-    [ -n "$rollback_of" ] || echo "production: landing deploys no Edge Function and edits no gate file"
+    [ -n "$rollback_of" ] || echo "production: landing deploys no Edge Function and edits nothing of the production gate"
   elif [ "$sm_rc" -eq 1 ] || [ -n "$gate_files" ]; then
     production=1
     echo "production: landing it is a production write; a self-merge waits for the PM's typed merge"
