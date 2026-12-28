@@ -11,11 +11,11 @@ Why resolving is a procedure with a check: `docs/engineering-lessons.md` §P-15.
 
 - **Each part branches off `main` and merges back on its own**, one PR per session. No project branch: unfinished work ships dark behind its flag (the flag-off guards make that safe), Edge Functions deploy on merge, and migrations apply live, so `main` has to stay the truth.
 - **Squash merge**, so a branch's own history needs no tidying.
-- **Don't stack** (part 2 cut from part 1's branch). Waiting for part 1 is cheaper; if part 2 truly cannot wait, ask the PM first. A stack is the one place this repo rebases: once part 1 squash merges, `git rebase --onto origin/main <part 1's last commit> <your branch>` and `git push --force-with-lease`, only on your own branch, and say so: anyone holding a checkout of it (the PM's phone included) must reset, not pull.
+- **Don't stack** (part 2 cut from part 1's branch). Waiting for part 1 is cheaper; if part 2 cannot, ask the PM first. A stack is the one place this repo rebases: once part 1 squash merges, `git rebase --onto origin/main <part 1's last commit> <your branch>` and `git push --force-with-lease`, only on your own branch, and say so: anyone holding a checkout of it (the PM's phone included) must reset, not pull.
 
 ## 2. When to update a branch
 
-**Only when it conflicts with `main`, or when it needs code that landed there.** Behind is fine: such an update only costs a CI run.
+**Only when it conflicts with `main`, or when it needs code that landed there.** Behind is fine; updating only costs a CI run.
 
 To know, run `scripts/steward/merge-check.sh` (anywhere in the repo). It fetches and reads; it touches no tree, index or branch.
 

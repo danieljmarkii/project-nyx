@@ -1332,6 +1332,10 @@ describe('scripts/steward/merge-check.sh', () => {
         return check(s, r.args, r.env).out;
       };
       expect(run(FAIL, look(from, from))).toContain("does not answer it: its fix changes none of this PR's files");
+      // A test pushed after an empty fix does not make it one.
+      write(s, 'lib/signalCopy.test.ts', 'it("x", () => {});\n');
+      commitAll(s, 'a test, no fix');
+      expect(run(FAIL, look(from, from))).toContain("does not answer it: its fix changes none of this PR's files");
       write(s, 'lib/signalCopy.ts', "export const tier = 'Call your vet today';\n");
       commitAll(s, 'the fix');
       const to = at(s);
