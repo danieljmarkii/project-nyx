@@ -14,6 +14,8 @@
 // the readout then says how many rows a number stands on (`n=`), so an untraced row can
 // never pass for a row that needed no word.
 
+import { whoMerged } from '../steward/mergeAsk.ts';
+
 export const TYPED_KINDS = ['pick', 'go', 'apply', 'merge', 'ruling'] as const;
 export type TypedKind = (typeof TYPED_KINDS)[number];
 
@@ -34,9 +36,14 @@ export type MergedPr = {
   mergedAt: string;
   greenAt?: string; // the last required check's completion on the merged head (stall.ts checksOf)
   mergedBy?: 'self' | 'pm'; // who said merge: the session under its gate, or the PM's typed word
+  body?: string | null; // its description and its last commit, as GitHub holds them: where the
+  head?: string; //         session that merged it wrote who said the word (CUL-3230)
   costUsd?: number; // the child's reported cost, where the session reports one
   typed?: { kind: TypedKind; at: string }[]; // undefined: not traced; []: traced, none typed
 };
+
+// The record the merging session wrote, over what the dispatcher traced; neither is "not recorded".
+export const mergedByOf = (p: MergedPr): 'self' | 'pm' | undefined => whoMerged(p.body, p.head) ?? p.mergedBy;
 
 export type QueueSpan = { id: string; arrivedAt: string; leftAt?: string | null };
 
@@ -133,8 +140,8 @@ export function computeNumbers(f: NumbersInput): Numbers {
 
   const greens = merged.filter((p) => p.greenAt).map((p) => Math.max(0, t(p.mergedAt) - t(p.greenAt as string)) / 60_000);
 
-  const known = merged.filter((p) => p.mergedBy);
-  const pm = known.filter((p) => p.mergedBy === 'pm').length;
+  const known = merged.filter((p) => mergedByOf(p));
+  const pm = known.filter((p) => mergedByOf(p) === 'pm').length;
 
   const filed = f.filed.filter((i) => inWin(i.createdAt)).length;
   const costs = merged.filter((p) => typeof p.costUsd === 'number').map((p) => p.costUsd as number);
@@ -205,6 +212,7 @@ export function rowLine(label: string, p: MergedPr): string {
   const green = p.greenAt ? `${Math.round(Math.max(0, t(p.mergedAt) - t(p.greenAt)) / 60_000)} min green to merged` : `green ${NR}`;
   const typed = p.typed === undefined ? `typed ${NR}` : `${p.typed.length} typed`;
   const cost = typeof p.costUsd === 'number' ? `$${p.costUsd.toFixed(2)}` : `cost ${NR}`;
-  const by = p.mergedBy === 'self' ? 'self merged' : p.mergedBy === 'pm' ? 'PM merged' : `merge word ${NR}`;
+  const who = mergedByOf(p);
+  const by = who === 'self' ? 'self merged' : who === 'pm' ? 'PM merged' : `merge word ${NR}`;
   return `${label} · #${p.number} · ${typed} · ${green} · ${by} · ${cost}`;
 }

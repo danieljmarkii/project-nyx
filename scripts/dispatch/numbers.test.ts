@@ -1,7 +1,8 @@
 // The numbers (CUL-2862): each count, its window edges, and the rule that an unread fact
 // is "not recorded", never zero.
 
-import { computeNumbers, median, queueFromSnapshots, renderReadout, rowLine, type NumbersInput } from './numbers.ts';
+import { recordLine } from '../steward/mergeAsk.ts';
+import { computeNumbers, median, mergedByOf, queueFromSnapshots, renderReadout, rowLine, type NumbersInput } from './numbers.ts';
 
 const base = (over: Partial<NumbersInput> = {}): NumbersInput => ({
   from: '2026-11-14T00:00:00Z',
@@ -180,5 +181,31 @@ describe('the queue between readouts', () => {
     const out = renderReadout(base({ queue: first.spans, queueBasis: first.basis }));
     expect(out).toMatch(/Queue: at least 1 arrived, departures not recorded until a second read, 3 open at the end/);
     expect(out).toMatch(/Median age of an open ruling: at most 22 days/);
+  });
+});
+
+// The session that merges writes who said the word into the description (CUL-3230).
+describe('who said merge', () => {
+  const head = 'a1b2c3d4e5f60718293a4b5c6d7e8f9001122334';
+  const at = { mergedAt: '2026-11-15T00:00:00Z', head };
+  const pm = recordLine({ by: 'pm', session: 'session_1' }, head);
+  const self = recordLine({ by: 'self' }, head);
+
+  it('is read from the description, for the commit that merged', () => {
+    const merged = [
+      { number: 1, ...at, body: pm },
+      { number: 2, ...at, body: `Why.\n\n${self}\n` },
+      { number: 3, ...at, body: self, head: head.replace('a', 'b') },
+      { number: 4, ...at, body: 'Why.' },
+      { number: 5, ...at, body: null },
+    ];
+    expect(computeNumbers(base({ merged })).merges).toEqual({ known: 2, pm: 1, self: 1, pmShare: 0.5 });
+    expect(renderReadout(base({ merged }))).toContain('Merges that needed a typed word: 50% (1 PM, 1 self merged) (n=2 of 5 merged)');
+    expect(merged.map((p) => rowLine('r', p).split(' · ')[4])).toEqual(['PM merged', 'self merged', 'merge word not recorded', 'merge word not recorded', 'merge word not recorded']);
+  });
+
+  it('stands over what the dispatcher traced, which counts where there is no record', () => {
+    expect(mergedByOf({ number: 1, ...at, body: pm, mergedBy: 'self' })).toBe('pm');
+    expect(mergedByOf({ number: 1, ...at, body: 'Why.', mergedBy: 'self' })).toBe('self');
   });
 });
