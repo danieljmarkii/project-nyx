@@ -86,6 +86,29 @@ export function askCode(c: Pick<Change, 'pr' | 'sha'> & { check: Pick<Checked, '
 const linked = (s: string) => s.replace(/(?<![\w[/-])CUL-\d+(?![\w\]])/g, (id) => `[${id}](https://linear.app/projectnyx/issue/${id})`);
 const named = (ns: number[]) => ns.map((n) => `#${n}`).join(ns.length > 2 ? ', ' : ' and ').replace(/, (#\d+)$/, ' and $1');
 
+/**
+ * The reasons as the PM reads them: files held for one reason are one line, since #1852 alone was
+ * held over 79. The code is made from every one of them all the same.
+ */
+export function shortReasons(why: string[]): string[] {
+  const files = new Map<string, string[]>();
+  const out: (string | { reason: string })[] = [];
+  for (const w of why) {
+    const m = /^held: ([^\s:]+\.\w+): (.+)$/.exec(w);
+    if (!m) out.push(w);
+    else if (files.has(m[2])) files.get(m[2])!.push(m[1]);
+    else {
+      files.set(m[2], [m[1]]);
+      out.push({ reason: m[2] });
+    }
+  }
+  return out.map((x) => {
+    if (typeof x === 'string') return x;
+    const of = files.get(x.reason)!;
+    return `held: ${x.reason}: ${of.slice(0, 3).join(', ')}${of.length > 3 ? `, and ${of.length - 3} more` : ''}`;
+  });
+}
+
 /** The one message: why each is held, and one question, last, that names them all. */
 export function renderAsk(changes: Change[]): string {
   const ns = changes.map((c) => c.pr);
@@ -94,7 +117,7 @@ export function renderAsk(changes: Change[]): string {
   return [
     ...changes.flatMap((c) => [
       `**#${c.pr} · ${linked(c.title)}**`,
-      ...c.check.why.map((w) => `- ${linked(w.replace(/^./, (x) => x.toUpperCase()))}`),
+      ...shortReasons(c.check.why).map((w) => `- ${linked(w.replace(/^./, (x) => x.toUpperCase()))}`),
       `- Checks: ${c.checks}`,
       `- Asked at ${c.sha.slice(0, 7)}, ask ${askCode(c)}`,
       '',

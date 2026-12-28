@@ -2,8 +2,9 @@
 // proven by mutation, not by reading the test). Each mutant replaces ONE exact string, runs the
 // suites, expects them RED, and restores the file whatever happens.
 //
-//   node --experimental-strip-types scripts/steward/mergeAsk-mutants.ts
+//   node --experimental-strip-types scripts/steward/mergeAsk-mutants.ts [<part>/<parts>]
 //
+// A part runs every nth mutant, so parts can share the work, each in a worktree of its own.
 // Exit 0 when every mutant is killed; 1 when one survives or an anchor no longer matches exactly
 // once (fix the mutant, never skip it).
 
@@ -36,6 +37,9 @@ const MUTANTS: Mutant[] = [
   { check: 'the order of the reasons is not one', file: S, from: '[...c.check.why].sort()', to: 'c.check.why' },
   { check: 'no Mac is a reason', file: S, from: 'held: true, why: [...c.why, `held: ${line}`]', to: 'held: true, why: c.why' },
   { check: 'and holds an open one', file: S, from: '({ ...c, held: true, why', to: '({ ...c, why' },
+  { check: 'a file the message leaves out still counts', file: S, from: '[...c.check.why].sort()', to: '[...shortReasons(c.check.why)].sort()' },
+  { check: 'files held for one reason are one line', file: S, from: 'else if (files.has(m[2]))', to: 'else if (false)' },
+  { check: 'and the rest are counted', file: S, from: "${of.length > 3 ? `, and ${of.length - 3} more` : ''}", to: '' },
   // The words.
   { check: 'a condition of their own is asked about', file: S, from: 'else return `"${clause}" does not say which', to: 'else if (!asked.length) return `"${clause}" does not say which' },
   { check: 'any other clause is asked about', file: S, from: 'if (!m) return `', to: 'if (!m) continue; if (!m) return `' },
@@ -69,8 +73,12 @@ const MUTANTS: Mutant[] = [
   { check: 'over what was traced', file: N, from: 'whoMerged(p.body, p.head) ?? p.mergedBy', to: 'p.mergedBy ?? whoMerged(p.body, p.head)' },
 ];
 
+const [part, parts] = (process.argv[2] ?? '1/1').split('/').map(Number);
+const mine = MUTANTS.filter((_, i) => i % parts === part - 1);
+if (!mine.length) throw new Error('usage: mergeAsk-mutants.ts [<part>/<parts>]');
+
 let survived = 0;
-for (const m of MUTANTS) {
+for (const m of mine) {
   const abs = path.join(ROOT, m.file);
   const original = fs.readFileSync(abs, 'utf8');
   if (original.split(m.from).length !== 2) {
@@ -88,5 +96,5 @@ for (const m of MUTANTS) {
     fs.writeFileSync(abs, original);
   }
 }
-console.log(survived ? `${survived} of ${MUTANTS.length} survived` : `all ${MUTANTS.length} killed`);
+console.log(survived ? `${survived} of ${mine.length} survived` : `all ${mine.length} killed`);
 process.exit(survived ? 1 : 0);

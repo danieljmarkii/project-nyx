@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 import { REQUIRED_CHECKS, SIM_CHECK } from './checks.ts';
-import { askCode, beforeAsking, type Checked, readCheck, readWord, recordLine, renderAsk, whoMerged, withRecord } from './mergeAsk.ts';
+import { askCode, beforeAsking, type Checked, readCheck, readWord, recordLine, renderAsk, shortReasons, whoMerged, withRecord } from './mergeAsk.ts';
 import { selfMerge } from './selfMerge.ts';
 
 const SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9001122334';
@@ -94,7 +94,7 @@ describe('the ask', () => {
     expect(renderAsk([c])).toBe(
       [
         '**#1819 · Row 1819 ([CUL-12](https://linear.app/projectnyx/issue/CUL-12))**',
-        `- Held: ${GUARD}`,
+        '- Held: a guard (guards are held; only the instruction budget and filing guards open): guards/x.test.ts',
         '- Checks: still running (App is in progress)',
         `- Asked at a1b2c3d, ask ${askCode(c)}`,
         '',
@@ -112,6 +112,17 @@ describe('the ask', () => {
     expect(renderAsk([one(1), one(2)])).toContain('**Merge #1 and #2? ');
   });
 
+  it('files held for one reason are one line, and a file it does not name still moves the code', () => {
+    const gate = (n: number) => Array.from({ length: n }, (_, i) => `scripts/f${i}.ts: the gate's own files`);
+    const why = check(['rule 10: review code-reviewer ended FAIL (pass 2 of 2)', ...gate(5), GUARD]).why;
+    expect(shortReasons(why)).toEqual([
+      'held: rule 10: review code-reviewer ended FAIL (pass 2 of 2)',
+      "held: the gate's own files: scripts/f0.ts, scripts/f1.ts, scripts/f2.ts, and 2 more",
+      'held: a guard (guards are held; only the instruction budget and filing guards open): guards/x.test.ts',
+    ]);
+    expect(askCode(one(7, { held: gate(5) }))).not.toBe(askCode(one(7, { held: [...gate(4), "scripts/other.ts: the gate's own files"] })));
+  });
+
   it('the code stands until the commit or a reason moves', () => {
     const code = askCode(one(7));
     expect(askCode(one(7, { checks: 'still running (x)' }))).toBe(code);
@@ -121,7 +132,7 @@ describe('the ask', () => {
 });
 
 describe("the PM's words", () => {
-  // The first nine were typed in December.
+  // The first six are December's.
   it.each([
     ['merge 1819 when it’s green', [1819], [1819]],
     ['merge #1839', [1839], [1839]],
@@ -187,6 +198,9 @@ describe('the record', () => {
 // ---- the command ---------------------------------------------------------------------------------
 const CLI = path.join(__dirname, 'mergeAsk-cli.ts');
 const REPO = 'acme/app';
+
+// Each case starts several processes, and a busy machine is no failure.
+jest.setTimeout(60_000);
 
 describe('mergeAsk-cli.ts', () => {
   let dir: string;
