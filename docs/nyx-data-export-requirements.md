@@ -1,5 +1,5 @@
 # Data export: the record, for you and for your AI — Requirements & PR Plan
-**Version:** 1.0 | **Last Updated:** 2026-12-11 | **Status:** 🌱 Ruled, ready to build. Every ruling is in §0. v1.0 adopts the product team's critique (`docs/data-export-critique-2026-12.md`): its three rules are §2 principles 9 to 11, and every finding it raised is answered in the section it names (the critique's IDs are cited inline, BRK / GAP / WBC). The build-ready mock round is row A-3 (§12) and blocks both UI rows.
+**Version:** 1.0 | **Last Updated:** 2026-12-28 | **Status:** 🌱 Ruled, ready to build. Every ruling is in §0. v1.0 adopts the product team's critique (`docs/data-export-critique-2026-12.md`): its three rules are §2 principles 9 to 11, and every finding it raised is answered in the section it names (the critique's IDs are cited inline, BRK / GAP / WBC). The build-ready mock round is row A-3 (§12) and blocks both UI rows.
 **Issue:** [CUL-232](https://linear.app/projectnyx/issue/CUL-232) (folds in [CUL-85](https://linear.app/projectnyx/issue/CUL-85), [CUL-2435](https://linear.app/projectnyx/issue/CUL-2435), [CUL-2452](https://linear.app/projectnyx/issue/CUL-2452)) | **Mock:** `docs/culprit-data-export-mockups.html`, published at https://claude.ai/artifact/JRqzRW1QnTsnAke38n1eH9 (round 4, exploratory; round 3 is in git; rounds 1 and 2 are §2 and §3 of `docs/culprit-ask-or-mcp-mockups.html`) | **Critique:** `docs/data-export-critique-2026-12.md` | **Evidence:** `docs/research/2026-12-data-export-for-ai.md`, `docs/research/2026-10-ask-or-mcp-landscape.md`, `docs/research/2026-10-vet-report-machine-readers.md`
 
 ---
@@ -229,6 +229,7 @@ Schema as of migration 131. **AI** = the AI file; **All** = Everything only; **S
 | `vet_calls`, `vet_call_follow_ups` | pet | calls and follow-ups; note ✎ | AI · All | own row |
 | `vet_visits`, `vet_appointments` | pet | visits and appointments; reason, questions, notes ✎ | AI (names withheld) · All | own row |
 | `vet_visit_summaries` | pet | a summary's validated lines ⚙ | AI: kept lines · All | own row |
+| `record_summaries` | pet | Record's stored summary ⚙, the facts it cites, the notes it quotes ✎ | All | own row |
 | `vet_documents` | pet | uploaded paperwork pages | AI: opt-in files · All | own row |
 | `vet_reports`, `vet_report_departures` | pet | kept reports (as stored, AI lead ⚙) and where each was sent | All (kept only; through `openCopy`) | own row |
 | `ai_consent`, `ai_consent_events`, `legal_acceptances`, `notification_preferences` | account | consent state and history, acceptances, reminders | All | — |

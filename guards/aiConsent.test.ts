@@ -29,9 +29,10 @@
 //      ALTER TABLE of either (bar re-enabling RLS) is pinned as a list, literals intact: today
 //      that list is 112's scope swap (CUL-2304: 'report_summary' joins 'ai_boundary' on
 //      both tables, the same set on each, or the history logger would refuse the state's
-//      write) and 129's (CUL-3023: 'visit_summary' joins them, the same way). That holds the
-//      scope set (D10's 'ai_boundary', PM 2026-10-11, plus 112's 'report_summary' and 129's
-//      'visit_summary'), `granted` with no DEFAULT (a
+//      write), 129's (CUL-3023: 'visit_summary' joins them, the same way) and 137's
+//      (CUL-3337: 'record_reading', the same way again). That holds the
+//      scope set (D10's 'ai_boundary', PM 2026-10-11, plus 112's 'report_summary', 129's
+//      'visit_summary' and 137's 'record_reading'), `granted` with no DEFAULT (a
 //      default would let an insert that forgot the answer record one; absence never reads as
 //      yes) and `decided_at` with no client path, in one rule. A new scope or column is an
 //      explicit migration that updates this file, which is the point.
@@ -99,6 +100,7 @@ const TABLES: readonly TableSpec[] = [
     alters: [
       "ALTER TABLE public.ai_consent DROP CONSTRAINT ai_consent_scope_check, ADD CONSTRAINT ai_consent_scope_check CHECK (scope IN ('ai_boundary', 'report_summary'))",
       "ALTER TABLE public.ai_consent DROP CONSTRAINT ai_consent_scope_check, ADD CONSTRAINT ai_consent_scope_check CHECK (scope IN ('ai_boundary', 'report_summary', 'visit_summary'))",
+      "ALTER TABLE public.ai_consent DROP CONSTRAINT ai_consent_scope_check, ADD CONSTRAINT ai_consent_scope_check CHECK (scope IN ('ai_boundary', 'report_summary', 'visit_summary', 'record_reading'))",
     ],
     create: squash(`
       CREATE TABLE public.ai_consent (
@@ -127,6 +129,7 @@ const TABLES: readonly TableSpec[] = [
     alters: [
       "ALTER TABLE public.ai_consent_events DROP CONSTRAINT ai_consent_events_scope_check, ADD CONSTRAINT ai_consent_events_scope_check CHECK (scope IN ('ai_boundary', 'report_summary'))",
       "ALTER TABLE public.ai_consent_events DROP CONSTRAINT ai_consent_events_scope_check, ADD CONSTRAINT ai_consent_events_scope_check CHECK (scope IN ('ai_boundary', 'report_summary', 'visit_summary'))",
+      "ALTER TABLE public.ai_consent_events DROP CONSTRAINT ai_consent_events_scope_check, ADD CONSTRAINT ai_consent_events_scope_check CHECK (scope IN ('ai_boundary', 'report_summary', 'visit_summary', 'record_reading'))",
     ],
     create: squash(`
       CREATE TABLE public.ai_consent_events (
@@ -427,7 +430,7 @@ describe("ai_consent + ai_consent_events — the owner's answer and its history 
   it('rule 4: the two scope sets are the same set (the history never refuses what the state took)', () => {
     const values = (spec: TableSpec) =>
       /CHECK \(scope IN \(([^)]*)\)\)/.exec(spec.alters[spec.alters.length - 1])?.[1] ?? 'none';
-    expect(values(TABLES[0])).toBe("'ai_boundary', 'report_summary', 'visit_summary'");
+    expect(values(TABLES[0])).toBe("'ai_boundary', 'report_summary', 'visit_summary', 'record_reading'");
     expect(values(TABLES[1])).toBe(values(TABLES[0]));
   });
 });

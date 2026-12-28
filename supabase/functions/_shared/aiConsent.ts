@@ -4,9 +4,9 @@
 //
 // Every Anthropic call the server makes asks this first: the per-incident photo reads
 // (and Ask's A8 reads, which ride them), the Signal's phrasing, Ask, and the two photo
-// extractors. D10 (PM, 2026-10-11) is the whole boundary, so there is ONE scope,
-// 'ai_boundary', and this file reads exactly that one (migration 100's header: never test
-// "any row is granted").
+// extractors. D10 (PM, 2026-10-11) is the whole boundary, so its scope is 'ai_boundary', and
+// every reader here names the exact scopes it needs (migration 100's header: never test
+// "any row is granted"). Reading the record needs a second yes on top: see below.
 //
 // FAILS CLOSED. Only a row that says `granted = true` is a yes. A missing row is "never
 // asked" (migration 100 records a decline as a row; absence is never a yes), and a read
@@ -57,6 +57,52 @@ export async function readAiBoundaryConsent(
     return allowed
   } catch (err) {
     console.warn('ai_consent read threw; treating as declined:', err instanceof Error ? err.message : String(err))
+    return false
+  }
+}
+
+// ── Reading the record (CUL-3337, migration 137) ────────────────────────────────────────
+// Record's summary sends more than the boundary's words named (counts, dates, foods,
+// medicines and the notes on entries), so it needs its own yes, 'record_reading', on top of
+// 'ai_boundary'. A no, a missing row or a failed read under either is a no. The database
+// asks again at the write (record_summaries_write_guard); this is the check BEFORE anything
+// is sent.
+
+export const RECORD_READING_SCOPE = 'record_reading'
+
+// The pure decision. `copyVersion` is the wording the ask shows today: a yes given to an
+// older one is not a yes to this, so the caller cannot leave it out.
+export function recordReadingAllows(
+  result: { data: unknown; error: unknown } | null | undefined,
+  copyVersion: string,
+): boolean {
+  if (!result || result.error || !Array.isArray(result.data) || !copyVersion) return false
+  const rows = result.data as Array<{ scope?: unknown; granted?: unknown; copy_version?: unknown } | null>
+  const only = (scope: string) => {
+    const mine = rows.filter((r) => r?.scope === scope)
+    return mine.length === 1 && mine[0]?.granted === true ? mine[0] : null
+  }
+  return only(AI_CONSENT_SCOPE) !== null && only(RECORD_READING_SCOPE)?.copy_version === copyVersion
+}
+
+// One read of both answers. Same terms as readAiBoundaryConsent: a service-role client, the
+// verified caller id, never throws.
+export async function readRecordReadingConsent(
+  adminClient: SupabaseClient,
+  uid: string,
+  copyVersion: string,
+): Promise<boolean> {
+  if (typeof uid !== 'string' || uid.length === 0) return false
+  try {
+    const result = await adminClient
+      .from('ai_consent')
+      .select('scope, granted, copy_version')
+      .eq('user_id', uid)
+      .in('scope', [AI_CONSENT_SCOPE, RECORD_READING_SCOPE])
+    if (result.error) console.warn('record_reading consent read failed; treating as declined:', result.error.message)
+    return recordReadingAllows(result, copyVersion)
+  } catch (err) {
+    console.warn('record_reading consent read threw; treating as declined:', err instanceof Error ? err.message : String(err))
     return false
   }
 }
