@@ -66,6 +66,14 @@
           }
         ]
       }
-    ]
+    ],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "timeout": 30, "command": "node --experimental-strip-types --no-warnings \"$CLAUDE_PROJECT_DIR/.claude/hooks/run-stuck-alert.ts\" || true" }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "timeout": 30, "command": "node --experimental-strip-types --no-warnings \"$CLAUDE_PROJECT_DIR/.claude/hooks/run-stuck-alert.ts\" || true" }] }],
+    "PermissionDenied": [{ "hooks": [{ "type": "command", "timeout": 30, "command": "node --experimental-strip-types --no-warnings \"$CLAUDE_PROJECT_DIR/.claude/hooks/run-stuck-alert.ts\" || true" }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "timeout": 30, "command": "node --experimental-strip-types --no-warnings \"$CLAUDE_PROJECT_DIR/.claude/hooks/run-stuck-alert.ts\" || true" }] }],
+    "PostToolUseFailure": [{ "hooks": [{ "type": "command", "timeout": 30, "command": "node --experimental-strip-types --no-warnings \"$CLAUDE_PROJECT_DIR/.claude/hooks/run-stuck-alert.ts\" || true" }] }],
+    "SubagentStop": [{ "hooks": [{ "type": "command", "timeout": 30, "command": "node --experimental-strip-types --no-warnings \"$CLAUDE_PROJECT_DIR/.claude/hooks/run-stuck-alert.ts\" || true" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "timeout": 30, "command": "node --experimental-strip-types --no-warnings \"$CLAUDE_PROJECT_DIR/.claude/hooks/run-stuck-alert.ts\" || true" }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "timeout": 30, "command": "node --experimental-strip-types --no-warnings \"$CLAUDE_PROJECT_DIR/.claude/hooks/run-stuck-alert.ts\" || true" }] }]
   }
 }
