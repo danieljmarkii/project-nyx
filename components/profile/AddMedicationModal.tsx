@@ -50,7 +50,7 @@ import {
   visitFormQuoteLabel,
   visitFormTitle,
 } from '../../constants/visitSummaryCopy';
-import { SCHEDULE_NOTE_CUE } from '../../constants/eventNoteCue';
+import { DOSE_CUE, INDICATION_CUE, SCHEDULE_NOTE_CUE } from '../../constants/eventNoteCue';
 import { MedicationNameChips } from '../medication/MedicationNameChips';
 import { ChipGroup } from '../ui/ChipGroup';
 import { ThemedText } from '../ui/ThemedText';
@@ -505,6 +505,7 @@ export function AddMedicationModal({
               autoCapitalize="none"
               returnKeyType="done"
             />
+            <ThemedText style={styles.noteCue}>{DOSE_CUE}</ThemedText>
 
             <ThemedText style={styles.label}>Frequency</ThemedText>
             {/* allowDeselect off: every regimen has a frequency, and "no frequency" is
@@ -701,6 +702,7 @@ export function AddMedicationModal({
               autoCapitalize="sentences"
               returnKeyType="done"
             />
+            <ThemedText style={styles.noteCue}>{INDICATION_CUE}</ThemedText>
 
             <ThemedText style={styles.label}>Prescribed by (optional)</ThemedText>
             <TextInput

@@ -6,6 +6,7 @@
 import { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
+import { FOREIGN_MATERIAL_CUE } from '../../constants/eventNoteCue';
 import { ChipGroup } from '../ui/ChipGroup';
 import { MultiChipGroup } from '../ui/MultiChipGroup';
 import type { VomitEditableFields } from '../../lib/analysis';
@@ -98,13 +99,16 @@ export function VomitFieldsEditor({ initial, redFlagFloor, saving, onSave, onCan
 
       {/* The note is only meaningful when foreign material is present. */}
       {draft.foreign_material_present === 'yes' ? (
-        <TextField
-          label="What was it?"
-          placeholder="e.g. a strand of thread"
-          value={draft.foreign_material_note ?? ''}
-          onChangeText={(t) => set('foreign_material_note', t)}
-          maxLength={140}
-        />
+        <View style={styles.field}>
+          <TextField
+            label="What was it?"
+            placeholder="e.g. a strand of thread"
+            value={draft.foreign_material_note ?? ''}
+            onChangeText={(t) => set('foreign_material_note', t)}
+            maxLength={140}
+          />
+          <ThemedText style={styles.noteCue}>{FOREIGN_MATERIAL_CUE}</ThemedText>
+        </View>
       ) : null}
 
       <TextField
@@ -172,6 +176,11 @@ const styles = StyleSheet.create({
   },
   field: {
     gap: theme.space0_75,
+  },
+  noteCue: {
+    fontSize: theme.textXS,
+    color: theme.colorTextTertiary,
+    lineHeight: theme.lineHeightXS,
   },
   fieldLabel: {
     fontSize: theme.textSM,
