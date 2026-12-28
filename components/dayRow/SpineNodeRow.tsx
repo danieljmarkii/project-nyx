@@ -17,6 +17,8 @@
 //     say yet* (its record's words, CUL-1234), the breathing tick, and
 //     NOTHING for a calm read (a calm verdict is never a word on a list; n=1 never
 //     reassures).
+//   • Rule G: the entry's note is one quoted line, last on the row, so the read stays next to
+//     the entry it is about. Cut at a word, the ellipsis inside the quotes (`NoteLine`).
 //   • Open in place: every member of an opened run is a full row with every fact and the
 //     44pt floor (GAP-8), in the member form (CUL-1733): the meal word, format and chip on
 //     line 1, the brand and product on line 2, a 9pt bead on the run's line. Where the host asks for it
@@ -53,13 +55,14 @@
 // ── ONE SENTENCE PER ROW (VoiceOver, C-8) ─────────────────────────────────────
 // A row is one accessible element whose label is the whole row in reading order: the
 // type, the food or drug, the vehicle and its intake, the format, the timing,
-// "photographed", the chip, the dose it carried, the time and its tag, then the read.
+// "photographed", the chip, the dose it carried, the time and its tag, then the read, then
+// the owner's note.
 // The drawn name may cut at two lines; the label never does. A run carries
 // `accessibilityState.expanded` and its members announce individually once opened. The
 // rose's arrival is announced politely, never assertively: a verdict is not an alert.
 
-import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { type ViewInstance, Animated, LayoutAnimation, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { type ViewInstance, Animated, LayoutAnimation, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Line } from 'react-native-svg';
 import { router } from 'expo-router';
 import { Camera, ChevronDown, ChevronUp, Link } from 'lucide-react-native';
@@ -82,6 +85,7 @@ import { ADHERENCE_OPTIONS } from '../log/AdherenceChipRow';
 import { INTAKE_OPTIONS } from '../log/IntakeChipRow';
 import { adherenceChipTone, intakeChipTone, type RowChipTone } from '../../lib/rowChips';
 import { DOSE_IN_DOUBT_TAG } from '../../lib/medications';
+import { quoteNote } from '../../lib/noteQuote';
 import type { NodeRead, SpineCompactNode, SpineEventNode } from '../../lib/spineNode';
 
 /** The waiting tick — the fold's own resting rail, 3pt × 16pt. */
@@ -232,6 +236,12 @@ function readSpoken(read: NodeRead): string {
  *  read "·" aloud (the HV-6 PM pass). */
 const spokenPart = (part: string): string => part.replace(/\s·\s/g, ', ');
 
+/** The note, whole, however short the drawn line is cut (C-8). Its own closing stop is
+ *  dropped, since the label adds one. */
+function noteSpoken(note: string | null | undefined): string {
+  return !note ? '' : `. Your note: ${note.replace(/\.+$/, '')}`;
+}
+
 /** The row's accessible label: the whole row in reading order (C-8). Exported so a test
  *  reads the sentence without re-typing its order. */
 export function eventRowLabel(node: SpineEventNode): string {
@@ -249,7 +259,7 @@ export function eventRowLabel(node: SpineEventNode): string {
     node.time,
     node.timeTag ? TIME_TAG_LABEL[node.timeTag] : null,
   ].filter((p): p is string => !!p);
-  return `${parts.map(spokenPart).join(', ')}${readSpoken(node.read)}. Opens details`;
+  return `${parts.map(spokenPart).join(', ')}${readSpoken(node.read)}${noteSpoken(node.note)}. Opens details`;
 }
 
 // ── The event node ───────────────────────────────────────────────────────────────
@@ -365,6 +375,7 @@ export function SpineEventRow({
           ) : read.state === 'unread' ? (
             <UnreadMark nodeId={node.id} label={read.label} />
           ) : null}
+          {node.note ? <NoteLine nodeId={node.id} note={node.note} /> : null}
         </SpineRowFrame>
       )}
     </Pressable>
@@ -386,6 +397,25 @@ export function SpineEventRow({
       ) : null}
       {row}
     </Animated.View>
+  );
+}
+
+/** The note's width before the row has measured it: about what a 390pt phone leaves beside the
+ *  time and the thread. */
+const NOTE_WIDTH_UNMEASURED = 230;
+
+/** The owner's note, one quoted line (rule G). It is one line at every width, so measuring it
+ *  changes only where the words stop, never the row's height. `numberOfLines` is the backstop
+ *  for a script the width estimate under-charges. */
+function NoteLine({ nodeId, note }: { nodeId: string; note: string }) {
+  const { fontScale } = useWindowDimensions();
+  const [width, setWidth] = useState(NOTE_WIDTH_UNMEASURED);
+  return (
+    <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      <ThemedText style={styles.line2} numberOfLines={1} testID={`spine-note-${nodeId}`}>
+        {quoteNote(note, width, theme.textXS * fontScale)}
+      </ThemedText>
+    </View>
   );
 }
 

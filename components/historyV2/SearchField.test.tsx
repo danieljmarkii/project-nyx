@@ -34,12 +34,11 @@ afterEach(() => jest.useRealTimers());
 const field = () => render(<SearchField petId="p1" petName="Nyx" focusTick={0} />);
 
 describe('SearchField', () => {
-  it('names only what search reads: no notes until search reads them (AC 39)', () => {
+  it('names only what search reads: the owner\'s notes, since search reads them (AC 39)', () => {
     const view = field();
     const input = view.getByLabelText('Search Nyx\'s record');
     expect(input.props.placeholder).toBe(searchPlaceholderOf(SEARCH_READS_NOTES));
-    expect(SEARCH_READS_NOTES).toBe(false);
-    expect(input.props.placeholder).not.toMatch(/note/i);
+    expect(input.props.placeholder).toBe('Foods, medicines, your notes');
   });
 
   it('spells its font family, since a TextInput has no ThemedText to derive one (geistRollout)', () => {

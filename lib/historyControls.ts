@@ -109,7 +109,7 @@ export function searchLabelOf(petName: string): string {
 
 /**
  * The field's placeholder names only what search reads: food and medicine names, and the
- * owner's notes only once search reads them (`SEARCH_READS_NOTES`, CUL-848; AC 39). A
+ * owner's notes while search reads them (`SEARCH_READS_NOTES`; AC 39). A
  * placeholder promising notes would send an owner looking for a word search cannot find.
  */
 export function searchPlaceholderOf(readsNotes: boolean): string {

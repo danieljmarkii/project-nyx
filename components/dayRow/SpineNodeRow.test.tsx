@@ -21,7 +21,7 @@ const mockUseAppActive = jest.fn(() => true);
 jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => mockUseAppActive() }));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 
-import { act, fireEvent, render, within } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { AccessibilityInfo, Animated, LayoutAnimation, Platform, StyleSheet } from 'react-native';
 import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
@@ -1251,5 +1251,54 @@ describe('a mixed bowl row', () => {
     const screen = render(<SpineEventRow node={meal('pl', '7:40 AM')} isFirst isLast onOpen={() => {}} />);
     expect(screen.queryByTestId('spine-mix-pl', { includeHiddenElements: true })).toBeNull();
     expect(screen.queryByTestId('spine-dot-mixed')).toBeNull();
+  });
+});
+
+describe('the entry\'s note: one quoted line, last on the row (rule G, CUL-1172)', () => {
+  const NOTE = 'Her left ear again, scratching at it after dinner and shaking her head.';
+  const drawn = () => screen.getByTestId('spine-note-v2').props.children as string;
+  const layOut = (width: number) =>
+    act(() => {
+      // The line's own box reports its width.
+      fireEvent(screen.getByTestId('spine-note-v2').parent!.parent!, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width, height: 16 } } });
+    });
+
+  it('draws a short note whole, and one line of a long one cut at a word inside its quotes', () => {
+    render(<SpineEventRow node={vomit(ROSE, { note: 'Paws again' })} isFirst isLast />);
+    expect(drawn()).toBe('“Paws again”');
+    screen.rerender(<SpineEventRow node={vomit(ROSE, { note: NOTE })} isFirst isLast />);
+    expect(drawn()).toMatch(/^“Her left ear.*[a-z]…”$/);
+    expect(NOTE.startsWith(drawn().slice(1, -2))).toBe(true);
+    expect(screen.getByTestId('spine-note-v2').props.numberOfLines).toBe(1);
+  });
+
+  it('cuts to the width the row measured: a wide column shows more, a narrow one less', () => {
+    render(<SpineEventRow node={vomit(ROSE, { note: NOTE })} isFirst isLast />);
+    const before = drawn();
+    layOut(120);
+    expect(drawn().length).toBeLessThan(before.length);
+    layOut(2000);
+    expect(drawn()).toBe(`“${NOTE}”`);
+  });
+
+  it('comes after the read, drawn and spoken, so the call stays beside its entry', () => {
+    render(<SpineEventRow node={vomit(ROSE, { note: 'Paws again' })} isFirst isLast />);
+    const order = JSON.stringify(screen.toJSON());
+    expect(order.indexOf('Worth a call')).toBeGreaterThan(-1);
+    expect(order.lastIndexOf('spine-note-v2')).toBeGreaterThan(order.lastIndexOf('spine-verdict-v2'));
+    expect(eventRowLabel(vomit(ROSE, { note: 'Paws again' }))).toMatch(/\. Worth a call\. Your note: Paws again\. Opens details$/);
+  });
+
+  it('VoiceOver hears the whole note, with one stop after it', () => {
+    expect(eventRowLabel(vomit({ state: 'none' }, { note: NOTE }))).toMatch(
+      /5:11 PM\. Your note: Her left ear again, scratching at it after dinner and shaking her head\. Opens details$/,
+    );
+  });
+
+  it('draws and says nothing with no note', () => {
+    render(<SpineEventRow node={vomit(ROSE, { note: null })} isFirst isLast />);
+    expect(screen.queryByTestId('spine-note-v2')).toBeNull();
+    expect(eventRowLabel(vomit(ROSE, { note: null }))).toBe(eventRowLabel(vomit(ROSE)));
+    expect(eventRowLabel(vomit(ROSE))).not.toContain('Your note');
   });
 });

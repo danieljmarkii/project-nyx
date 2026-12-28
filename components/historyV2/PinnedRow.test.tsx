@@ -424,7 +424,7 @@ describe('search (§3.7, AC 7)', () => {
 
     fireEvent.press(view.getByLabelText('Search Nyx\'s record'));
     expect(store().searchOpen).toBe(true);
-    const field = view.getByPlaceholderText('Foods, medicines');
+    const field = view.getByPlaceholderText('Foods, medicines, your notes');
     fireEvent.changeText(field, 'rabbit');
     // Typing rests before the store hears it.
     expect(store().searchText).toBe('');
@@ -445,14 +445,14 @@ describe('search (§3.7, AC 7)', () => {
 
     fireEvent.press(view.getByText('Cancel'));
     expect(store()).toMatchObject({ searchOpen: false, searchText: '' });
-    expect(view.queryByPlaceholderText('Foods, medicines')).toBeNull();
+    expect(view.queryByPlaceholderText('Foods, medicines, your notes')).toBeNull();
   });
 
   it('the search key hands the words over at once', async () => {
     const view = render(<PinnedRow />);
     await act(async () => {});
     fireEvent.press(view.getByLabelText('Search Nyx\'s record'));
-    const field = view.getByPlaceholderText('Foods, medicines');
+    const field = view.getByPlaceholderText('Foods, medicines, your notes');
     fireEvent.changeText(field, 'motozol');
     fireEvent(field, 'submitEditing');
     expect(store().searchText).toBe('motozol');
@@ -462,13 +462,13 @@ describe('search (§3.7, AC 7)', () => {
     const view = render(<PinnedRow />);
     await act(async () => {});
     fireEvent.press(view.getByLabelText('Search Nyx\'s record'));
-    fireEvent.changeText(view.getByPlaceholderText('Foods, medicines'), 'rabbit');
+    fireEvent.changeText(view.getByPlaceholderText('Foods, medicines, your notes'), 'rabbit');
     act(() => usePetStore.setState({ activePet: REX }));
     await act(async () => {
       jest.advanceTimersByTime(SEARCH_WRITE_DELAY_MS * 2);
     });
     expect(store()).toMatchObject({ petId: 'p2', searchOpen: false, searchText: '' });
-    expect(view.queryByPlaceholderText('Foods, medicines')).toBeNull();
+    expect(view.queryByPlaceholderText('Foods, medicines, your notes')).toBeNull();
   });
 });
 

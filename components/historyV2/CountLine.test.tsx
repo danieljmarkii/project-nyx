@@ -99,11 +99,11 @@ describe('CountLine', () => {
   it('search: the word, the window, and that it never counts (R-2)', () => {
     render(
       <CountLine
-        line={{ kind: 'search', line1: { lead: 'Searching for ', strong: '“rabbit”', tail: ' · All time' }, line2: 'No count here, because search reads names, not ingredients.' }}
+        line={{ kind: 'search', line1: { lead: 'Searching for ', strong: '“rabbit”', tail: ' · All time' }, line2: 'No count here, because search reads names and notes, not ingredients.' }}
         filter={ALL}
       />,
     );
-    expect(text('history-count-line')).toBe('Searching for “rabbit” · All timeNo count here, because search reads names, not ingredients.');
+    expect(text('history-count-line')).toBe('Searching for “rabbit” · All timeNo count here, because search reads names and notes, not ingredients.');
   });
 
   it('none draws nothing; pending draws the silhouette, never a number (C-12)', () => {
