@@ -133,6 +133,28 @@ describe('what the first review found missing', () => {
     expect(layoutOf(inputOf(facts, 'all')).also).toBe('Also logged: Medicine, Weight');
   });
 
+  it('a worry marked in Noticed is named under All, with no count', () => {
+    const facts = factsOf([
+      ...['2026-12-01', '2026-12-02', '2026-12-03'].map((d) => row(`v-${d}`, 'vomit', at(d, 9))), ...mealDays('2026-12-01', TODAY),
+    ], TODAY, ['2027-01-12']);
+    expect(layoutOf(inputOf(facts, 'all', { looks: [look('2027-01-12', ['hiding']), look('2027-01-13', ['hiding'])] })).also).toBe('Also logged: Noticed');
+  });
+
+  it('a thin week’s food and a lone treat both show, inside the plot', () => {
+    const many = Array.from({ length: 99 }, (_, i) => row(`m${i}`, 'meal', at('2026-12-15', 1, i % 60)));
+    const facts = factsOf([...many, row('t', 'meal', at('2026-12-15', 9), { foodType: 'treat' }), row('one', 'meal', at('2027-01-05', 9))], TODAY);
+    for (const key of ['all', 'eating']) {
+      const l = layoutOf(inputOf(facts, key));
+      const bars = [...all(l, (c) => c.meals), ...all(l, (c) => c.treats)];
+      expect(bars).toHaveLength(3);
+      bars.forEach((b) => {
+        expect(b.h).toBeGreaterThanOrEqual(MARKER_LINE);
+        expect(b.y).toBeGreaterThanOrEqual(-0.001);
+        expect(b.y + b.h).toBeLessThanOrEqual(l.plotH + 0.001);
+      });
+    }
+  });
+
   it('one very bad week leaves every other dot wider than the marker’s line', () => {
     const july = Array.from({ length: 30 }, (_, i) => row(`j${i}`, 'vomit', at('2026-07-15', 1, i)));
     const facts = factsOf([...july, row('now', 'vomit', at(TODAY, 9)), ...mealDays('2026-06-01', TODAY)], TODAY);

@@ -24,15 +24,16 @@ The tests were green each time. Every break was something an owner logged that t
 | 30 vomits in one July week, one today | Shrank today's dot until the marker hid it | A dot is always wider than the marker's line |
 | A dose today | The marker's line covered it | The line runs under the marks and breaks at a tick |
 | A note the day before a visit and one the day of | The break for the second erased the first | All the breaks sit under all the ticks |
+| *Hiding*, in a week of meals, seen under *All* | Drew nothing and said nothing | *Noticed* is named under the chart |
 | Two medicines with no library entry | Drew one line for both | One line each |
 | Nothing, for a week, under *Noticed* | VoiceOver said only the dates | It says *nothing logged* |
 
-Two of those eight were opened by the first round's own fixes.
+Two of those nine were opened or missed by the first round's own fixes, and the *Hiding* row came from the last look.
 
 ## Calls the team made
 
 - **No new package for the drag.** The app has no native gesture or animation library, and adding one needs a new build. The finger is read by the app's own code; the marks are moved by the phone.
-- **Four rows at most under *Noticed* and *Medicine*,** as drawn. Anything past the fourth is named in one line.
+- **At most four words under *Noticed* and four lines under *Medicine*,** as drawn. Anything past the fourth is named in one line.
 - **That line is new to the drawing.** Under *All* most pets will see it: *Also logged: Medicine, Weight*.
 - **A symptom's name moves above its lane when it would cover a dot.** The mock's record left room for it. Most won't.
 - **The marker's line runs under the marks.** The mock draws it on top.

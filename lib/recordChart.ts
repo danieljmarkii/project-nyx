@@ -11,7 +11,7 @@
 // EACH MARK BELONGS TO A CHAPTER, by its day (a lane's dot by its first entry, a bar by its
 // week's middle), because the component lights one chapter at a time by moving one value.
 //
-// NOTHING IS LEFT OUT IN SILENCE. Noticed and Medicine draw at most four rows, and All draws
+// NOTHING IS LEFT OUT IN SILENCE. Noticed draws at most four words and Medicine four lines, and All draws
 // only the symptoms with an icon and the meals, so a week of anything else (a dose, a weigh-in,
 // a rare symptom) would stand blank and unhatched, like a quiet one. Whatever is left off is named in `also`, a look outside the record's days (before
 // its first entry, or a day ahead after a flight west) included. A lane label moves above its
@@ -34,7 +34,7 @@ import { kgToLbs, kgToLbsNum } from './weightUnits';
 
 /** A record shorter than this still draws this many weeks, so a dot keeps its size (day five). */
 export const MIN_WEEKS = 9;
-/** The most rows Noticed or Medicine draws. */
+/** The most words Noticed draws, beside the row of notes, and the most lines Medicine draws. */
 export const MAX_ROWS = 4;
 
 /** Room above the plot for a visit's cap. */
@@ -231,7 +231,7 @@ function wordsOn(input: RecordChartInput, outside: (day: string) => boolean): st
 }
 
 /** Everything logged that All does not draw: a symptom too rare for an icon, doses and weigh-ins
- *  (their own views draw them), a kind with no icon, a kind this build does not know. */
+ *  and looks (their own views draw them; no look is counted), a kind with no icon, a kind this build does not know. */
 function kindsNotUnderAll(input: RecordChartInput, inRecord: (day: string) => boolean): string[] {
   const drawn = new Set<string>(input.views.filter((v) => v.kind === 'symptom' || v.kind === 'eating').flatMap((v) => v.types));
   const iconOf = (type: string) => input.views.find((v) => (v.types as readonly string[]).includes(type))?.label;
@@ -249,6 +249,7 @@ function kindsNotUnderAll(input: RecordChartInput, inRecord: (day: string) => bo
   const names = (Object.keys(EVENT_TYPES) as EventTypeKey[])
     .filter((type) => kinds.has(type))
     .map((type) => iconOf(type) ?? (SYMPTOM_TYPES.has(type) ? symptomOccurrenceLabel(type) : EVENT_TYPES[type].label));
+  if (input.looks.length > 0) names.push('Noticed');
   return unknown ? [...names, UNKNOWN_KIND] : names;
 }
 
@@ -373,8 +374,8 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
       const w = weekW - 2.8;
       // A thin week still shows: a bar is never thinner than the marker's line.
       const tallOf = (n: number) => (n === 0 ? 0 : Math.max(MARKER_LINE, n * unit));
-      const mealH = tallOf(all - treats);
       const treatH = tallOf(treats);
+      const mealH = Math.min(tallOf(all - treats), height - treatH);
       const middle = shiftDay(weeks[i].startDay, 3);
       const layer = layerOn(middle < recordStart ? recordStart : middle);
       if (mealH > 0) layer.meals.push({ x, y: up ? y - mealH : y, w, h: mealH });
