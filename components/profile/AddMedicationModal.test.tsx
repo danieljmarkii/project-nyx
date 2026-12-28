@@ -121,7 +121,7 @@ beforeEach(() => {
 
 describe('schedule notes say where they go (CUL-3417)', () => {
   const visit = { visitId: 'visit-sep16', visitDay: '2026-09-16', name: 'Motozol', quote: 'Motozol. Once a day.', petName: 'Nyx' };
-  it.each([['adding', {}], ['editing', { existingRegimen: EXISTING }], ['a visit’s medicine', { visit }]])('%s shows the line once, under the box', (_n, props) => {
+  it.each([['adding', {}], ['editing', { existingRegimen: { ...EXISTING, schedule_notes: '8am and 8pm' } }], ['a visit’s medicine', { visit }]])('%s shows the line once, under the box', (_n, props) => {
     renderModal(props);
     expect(screen.getAllByText(SCHEDULE_NOTE_CUE)).toHaveLength(1);
   });

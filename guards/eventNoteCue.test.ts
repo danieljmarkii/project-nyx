@@ -11,7 +11,8 @@
 // cue from OWN_CUES (a look's note, a medicine's schedule notes). A screen that WRITES an event's typed note and is not
 // one of the three is caught by the write, whatever its box says.
 //
-// WHAT IT DOES NOT CLAIM. It is syntactic. That the right TYPE reaches the cue is the screens'
+// WHAT IT DOES NOT CLAIM. It is syntactic. The schedule-notes pin matches the column's name, so
+// a copy under another name, or a `select('*')`, passes it. That the right TYPE reaches the cue is the screens'
 // own suites (`app/log.test.tsx`, `SimpleEventConfirm.test.tsx`,
 // `editEvent.leafContract.test.tsx`).
 
