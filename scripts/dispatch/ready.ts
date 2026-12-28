@@ -72,6 +72,9 @@ const SET_ASIDE = new RegExp(
 // `_Later_` is that word, and `event_ai_analysis` one name.
 const plain = (s: string) => s.replace(/(?<!\w)_+|_+(?!\w)/g, '');
 
+// The title over a row, a heading's or a wave's. page.ts takes one from a line nobody can read otherwise.
+export const isSetAside = (title: string): boolean => SET_ASIDE.test(plain(title));
+
 type Note = Pick<PageRow, 'id' | 'note' | 'noteUnread' | 'noteTangled'> & Partial<Pick<PageRow, 'what' | 'wave' | 'under' | 'after'>>;
 
 export function noteGaps(row: Note, gate: Pick<Gate, 'modeGuessed' | 'modeWhy'>, onPath = true): string[] {
@@ -88,7 +91,7 @@ export function noteGaps(row: Note, gate: Pick<Gate, 'modeGuessed' | 'modeWhy'>,
   const wait = waits.find((w) => !again(w));
   if (wait) why.push(`its build note says "${wait.slice(0, 80)}", and only After holds a row: name there what ends it, or reword it`);
   if (HELD.test(row.what ?? '')) why.push('its title says it is held or dropped: say in After what it waits for, or take it off Done means');
-  const aside = onPath ? [row.wave, ...(row.under ?? [])].find((x) => !!x && SET_ASIDE.test(plain(x))) : undefined;
+  const aside = onPath ? [row.wave, ...(row.under ?? [])].find((x) => !!x && isSetAside(x)) : undefined;
   if (aside) why.push(`it stands under "${aside.slice(0, 60)}", which reads as set aside: say in After what it waits for, take it off Done means, or reword the title`);
   if (gate.modeGuessed) why.push(`its mode is a guess (${gate.modeWhy}): write \`Mode: BUILD\` or \`Mode: DISCOVERY\``);
   return why;

@@ -46,9 +46,10 @@ export type OfferInput = {
   rules?: number; // lines about order nobody can read yet, which hold every row
   behind?: { row: RowId; on: RowId; once?: string; closed?: string }[]; // rows that wait for one this go does not start, and what that one waits for, or that its issue is closed
   again?: RowId[]; // rows an earlier session started and ended without landing
+  partly?: { row: RowId; by: string }[]; // rows with a part merged already, and the pull requests that did it
   undone?: { row: RowId; why: string }[]; // rows whose merge was rolled back, which only `go <row>` starts
   leftOut?: RowId[]; // rows the PM took out, which stay out until they type `go <row>`
-  finished?: { row: RowId; why: string }[]; // rows whose issue is closed with nothing merged, or only a part of it
+  finished?: { row: RowId; why: string }[]; // rows whose issue is closed with nothing merged, or with a part of it
   forecast?: { said: number; now: number }; // the page's own number of rows, once its path has passed it
   queueOver?: string; // the 30 question limit, when it is passed and the project has not started
 };
@@ -72,6 +73,7 @@ export function offerBlock(o: OfferInput): string[] {
     ...(o.rules ? [`Dispatch first rewords ${o.rules === 1 ? 'one line' : `${o.rules} lines`} of the page about order, with the same meaning, so it can follow ${o.rules === 1 ? 'it' : 'them'}. That needs nothing from you.`] : []),
     ...(o.notYet.length ? [`Dispatch finishes the page's notes for ${o.notYet.length === n && n > 1 ? `all ${n}` : o.notYet.map(label).join(', ')} first. That needs nothing from you.`] : []),
     ...(o.again?.length ? [`${o.again.map(label).join(', ')} started before and ended with nothing merged. This starts ${o.again.length === 1 ? 'it' : 'them'} again.`] : []),
+    ...(o.partly ?? []).map((x) => `A part of ${label(x.row)} has merged already (${x.by}). This builds the rest.`),
     ...(o.behind ?? []).map((x) => (x.closed ? `${label(x.row)} waits for ${label(x.on)}, and ${x.closed}, so dispatch puts its line on the page right first.` : `${label(x.row)} waits for ${label(x.on)}, which this does not start. "go ${x.on.split(' + ')[0]}" does${x.once ? `, once ${x.once}` : ''}.`)),
     ...(o.undone ?? []).map((x) => `${label(x.row)} was undone after it merged (${inLine(x.why)}), so this does not start it. "go ${x.row.split(' + ')[0]}" does.`),
     ...(o.leftOut?.length ? [`${o.leftOut.map(label).join(', ')} ${o.leftOut.length === 1 ? 'stays' : 'stay'} out, as you asked. "go ${o.leftOut[0].split(' + ')[0]}" starts ${o.leftOut.length === 1 ? 'it' : 'one'}.`] : []),

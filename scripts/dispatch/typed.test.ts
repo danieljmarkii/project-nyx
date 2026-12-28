@@ -336,6 +336,12 @@ describe('a chat where a second project was opened', () => {
     for (const words of ['pause', 'skip 7', 'go CUL-3307']) expect([words, at2(words)]).toEqual([words, []]);
     expect(at2('pause', { heard: { m4: 'pause' } })).toEqual(['paused 15:03']);
     expect(at2('/dispatch pause Links')).toEqual(['paused 15:03']);
+    // Nor does one right under the other's brief, which was settled as meant for that one.
+    const under = (words: string, over: Partial<HearInput> = {}) => told(heard([cc(LIST), cc(BRIEF), pm(words), cc('Settled.')], { readTo: { id: 'm3', at: at(2) }, ...over }));
+    for (const words of ['pause', 'skip CUL-3307']) expect([words, under(words)]).toEqual([words, []]);
+    expect(under('pause', { heard: { m3: 'pause' } })).toEqual(['paused 15:02']);
+    expect(under('/dispatch pause Links')).toEqual(['paused 15:02']);
+    expect(told(heard([cc(LIST), cc(BRIEF), pm('pause')]))).toEqual(['paused 15:02']); // and stands until one has
     // Right under this one's list there was nothing to settle, nor in a chat with one project.
     expect(told(heard([cc(OTHER), cc(LIST), pm('pause'), cc('Paused.')], { readTo: { id: 'm3', at: at(2) } }))).toEqual(['paused 15:02']);
     expect(told(heard([cc(LIST), cc('Reading.'), pm('pause'), cc('Paused.')], { readTo: { id: 'm3', at: at(2) } }))).toEqual(['paused 15:02']);
@@ -354,6 +360,13 @@ describe('a chat where a second project was opened', () => {
     expect(told(heard(lost, { heard: { m4: 'go 07' } }))).toEqual(['07 starts 15:03']);
     expect(told(heard(lost, { heard: { m4: 'nothing' } }))).toEqual([]);
     expect(told(heard(lost, { heard: { m4: 'go 01' } }))).toEqual([notRead('go 7', 3, '`heard` says "go 01" for it, and the message names PR-07, and not PR-01. Ask for "go 01"')]);
+  });
+
+  // Once `heard` is gone such a word would be the other one's, or nobody's, so an update keeps what it was.
+  it('what `heard` says of a word that may be another\'s is for an update to keep, and of no other', () => {
+    const lost = (words: string) => [cc(LIST), pm('/dispatch Meals'), cc('Reading.'), pm(words)];
+    const kept = (turns: Line[], said?: string) => !!heard(turns, said ? { heard: { m4: said } } : {}).carry;
+    expect([kept(lost('go 7'), 'go 07'), kept(lost('pause'), 'nothing'), kept(lost('pause')), kept([cc('Reading.'), cc(LIST), cc('Ready.'), pm('leave 7 alone for now ok')], 'skip 07')]).toEqual([true, true, false, false]);
   });
 });
 

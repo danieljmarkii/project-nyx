@@ -374,6 +374,22 @@ describe('what the offer says beside its rows', () => {
     expect(k.offered.includes('02')).toBe(offered);
   });
 
+  // The go then held it, too: the PM's word covers what the list says is left of it.
+  it.each<[string, Partial<PlanInput>]>([
+    ['by hand', {}],
+    ['in a session of its own that is done', { launches: [launched('02', 's2')], sessions: { s2: 'completed' } }],
+  ])('a row with a part of it merged %s is on the list, and beside it what is left', (_how, facts) => {
+    const part = { ...merged(902, '02'), title: `${merged(902, '02').title} (CUL-9102)` };
+    const k = kicked({ ...filed({ 'CUL-9102': { state: 'Done', parentId: 'CUL-9002' }, 'CUL-9103': { state: 'Todo', parentId: 'CUL-9002' } }), prs: [part], ...facts });
+    expect(k.offered).toEqual(['01', '02', '03', '04', '05', '07']);
+    expect(k.text).toContain('\nA part of PR-02 has merged already (#902). This builds the rest.\n');
+    expect(k.text).not.toContain('started before');
+    // Closed, whether anything is left to build is what its own line asks.
+    const closed = kicked({ ...filed({ 'CUL-9102': { state: 'Done', parentId: 'CUL-9002' }, 'CUL-9002': { state: 'Done' } }), prs: [{ ...part, title: 'The first half (CUL-9102)', headRef: 'claude/x-1' }] });
+    expect([closed.offer.partly, closed.offer.finished]).toEqual([[], [{ row: '02', why: 'CUL-9002 is Done with a part of the row merged (#902)' }]]);
+    expect(closed.text).not.toContain('This builds the rest');
+  });
+
   // It was offered as one that "ended with nothing merged", and the go then held it.
   it('a row whose merge was undone is named beside the list, with the word that starts it', () => {
     const k = kicked({ prs: [merged(902, '02')], rollbacks: [{ pr: 902, why: 'it broke main' }], launches: [launched('02', 's2')], sessions: { s2: 'completed' } });

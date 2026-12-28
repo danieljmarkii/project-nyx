@@ -157,6 +157,7 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
     rules: plan.page.order.filter((o) => o.kind === 'unread').length + (plan.page.doneMeansUnread ? 1 : 0),
     behind,
     again: rows.map((r) => r.id).filter((r) => verdictOf(r).before),
+    partly: toStart.flatMap((r) => (verdictOf(r.id).partly ? [{ row: r.id, by: verdictOf(r.id).partly! }] : [])),
     undone,
     leftOut: left.map((r) => r.id),
     finished,

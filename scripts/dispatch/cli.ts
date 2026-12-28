@@ -17,14 +17,14 @@
 // read from them too) with `updatesSince` (how far back they were read, or `all`), `branches` (remote branch
 // names), `triggers` (list_triggers' answer), `unblock` (U lines), `index` (the ruling index id),
 // `teach`, `mainRuns` (main's workflow runs, raw), `issues` with every row's sub-issues among them
-// and each one's `parentId` (how a part of a row is told from the row), and for the stalled-child check
-// (CUL-1623) `checkRuns` (PR number → its head's `get_check_runs` answer), `headShas` (PR
-// number → head sha), `wakes` (the children's `/dispatch wake` messages this session
-// received) and `notes` (the `/dispatch note`s it sent). CUL-2903: `needsAction` (session →
-// get_session's post_turn_summary.needs_action) and `titles` (session → its title): a child on a
-// permission prompt goes under Needs you. facts.ts checks every one of these, and nothing starts
-// over one it cannot read. `sessions` also holds the session the newest update names as the
-// dispatcher, and every launched child.
+// and each one's `parentId` and `createdAt` (how a part of a row is told from the row, and from a
+// find filed as one since), and for the stalled-child check (CUL-1623) `checkRuns` (PR number → its
+// head's `get_check_runs` answer), `headShas` (PR number → head sha), `wakes` (the children's
+// `/dispatch wake` messages this session received) and `notes` (the `/dispatch note`s it sent).
+// CUL-2903: `needsAction` (session → get_session's post_turn_summary.needs_action) and `titles`
+// (session → its title): a child on a permission prompt goes under Needs you. facts.ts checks every
+// one of these, and nothing starts over one it cannot read. `sessions` also holds the session the
+// newest update names as the dispatcher, and every launched child.
 //
 // What the PM typed is never a fact (CUL-3367 R6, go.ts): this reads it from the session's own
 // record and the updates' closing lines, prints the `get_event` reads that prove the go, and
@@ -394,7 +394,7 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
   section.lines.forEach((l) => say(l));
   const closing = () => {
     const c = closingOf(f, p);
-    const changed = due(f.runs[0], c);
+    const changed = [...due(f.runs[0], c), ...(f.state.carry ? ['Read to'] : [])];
     say();
     if (f.state.owner.mine) for (const l of lookLines(f, p, lookOf(f, p, section))) say(l);
     say(`Closing lines for an update (${changed.length ? `one is due now, whatever else this run did: ${changed.join(', ')} changed` : 'none is due for these alone'}):`);
@@ -539,7 +539,7 @@ function progress(f: ProgressFacts): { alias: string; text: string; next: string
   const table = p.verdicts.some((v) => v.row);
   const queued = [...f.state.picks.keys()];
   const section = goSection(f, p);
-  const { go } = kickoffOf(f, p, section);
+  const { k, open, go } = kickoffOf(f, p, section);
   const units = table ? unitsFromPlan(p, f.prs) : unitsFromIssues(f.projectIssues ?? [], own, f.prs, queued);
   const flying = units.filter((u) => u.state === 'running' || u.state === 'open').length;
   const text = renderProgress({
@@ -561,7 +561,9 @@ function progress(f: ProgressFacts): { alias: string; text: string; next: string
       ? scopeFromPlan(p, Object.fromEntries(Object.entries(f.issues).map(([k, i]) => [k, i.createdAt])), f.now)
       : scopeFromIssues(f.projectIssues ?? [], f.now),
   });
-  const { reads, unread, why } = leftToDo(f, p, section);
+  // With no go the PM is asked for one, unless something holds its list back, which is dispatch's to do.
+  const holds = k && !isPaused(f.state) && !whyNoOffer(k, p) ? [...new Set(open)] : [];
+  const { reads, unread, why } = leftToDo(f, p, section, holds);
   // Every project's update runs at 07:45, so what it leaves is done at a minute of the project's own.
   const own8 = nextAt(morningOf(p.alias, f.launches.map((l) => l.project), true), f.clock);
   const starts = why ? { at: ms(own8) - ms(f.clock) <= 60 * 60_000 ? own8 : after(f.clock, 5), why } : undefined;
@@ -570,22 +572,25 @@ function progress(f: ProgressFacts): { alias: string; text: string; next: string
 
 // The update starts nothing, writes nothing on the page and sends no session a note. What any of
 // that would move now gets a look the same morning: the next update would only find it again.
-function leftToDo(f: Loaded, p: Plan, { pauses, starts }: Section): { reads: string[]; unread: string[]; why?: string } {
+function leftToDo(f: Loaded, p: Plan, { pauses, starts }: Section, holds: string[]): { reads: string[]; unread: string[]; why?: string } {
   const s = f.state;
   const asked = (s.kind === 'live' && !isPaused(s)) || [...s.picks.values()].some((at) => !isHeldByPause(s, at));
-  const missing = asked ? pauses.read : [];
+  const toMend = new Set(p.settle.map((x) => x.what));
+  const missing = asked ? pauses.read : holds.filter((x) => !toMend.has(x));
   const read = stallsOf(f, p);
   const stalls = read ?? [];
   const idle = stalls.filter((x) => x.note).map((x) => x.row);
   // Of a pull request of this project's own, what nobody read says whose move it is, the PM's included.
   const mine = f.prs.filter((x) => x.state === 'open' && f.launches.some((l) => l.project === p.alias && l.branch === x.headRef)).map((x) => x.number);
-  const lacks = [f.checkRuns ? '' : '`checkRuns`', [...mine, ...Object.keys(f.checkRuns ?? {})].every((n) => f.headShas?.[n]) ? '' : '`headShas`', f.wakes ? '' : '`wakes`'].filter(Boolean);
+  const noHead = [...new Set([...mine, ...Object.keys(f.checkRuns ?? {}).map(Number)])].filter((n) => !f.headShas?.[n]);
+  const named = (ns: number[]) => ns.map((n) => `#${n}`).join(', ');
+  const lacks = [f.checkRuns ? '' : '`checkRuns`', noHead.length ? `\`headShas\` of ${named(noHead)}` : '', f.wakes ? '' : '`wakes`'].filter(Boolean);
   const idles = [
-    ...(mine.length && !read ? [`Not read, so nobody knows whose move it is: ${lacks.join(', ').replace(/, ([^,]*)$/, ' and $1')}, for #${mine.join(', #')}`] : []),
+    ...(mine.length && !read ? [`Not read, so nobody knows whose move ${named(mine)} is: ${lacks.join('; ')}`] : []),
     ...stalls.flatMap((x) => (x.kind === 'unread' ? `Not read, so nobody knows what it waits for: ${x.row} #${x.pr} sits idle, and ${x.why}` : [])),
     ...(idle.length && !f.notes ? ['Not read, so a note may go out twice: the ones already sent (`notes`)'] : []),
   ];
-  const mend = asked && (p.settle.length > 0 || p.goHeld.some((h) => h.by === 'dispatch'));
+  const mend = asked ? p.settle.length > 0 || p.goHeld.some((h) => h.by === 'dispatch') : holds.length > 0;
   return {
     reads: s.kind === 'unread' ? ['A go is found and not checked yet. Make these reads, then run progress again:', ...s.reads.map((r) => ` ${r}`)] : [],
     unread: [...missing.map((x) => `Not read, so nothing starts yet: ${x}`), ...idles],

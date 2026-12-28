@@ -57,7 +57,7 @@ export function shortReason(reason: string): string {
     [/^after (PR-\S+), which is no row of this page/, (m) => `${m[1]}, which is no row here`],
     [/^after (CUL-\d+), whose state was not read/, (m) => `${m[1]} (not read)`],
     [/^(#\d+) is filed under its number/, (m) => `${m[1]}, filed under its number`],
-    [/^after PR-(\S+), not merged/, (m) => `PR-${m[1]}`],
+    [/^after (.*\bPR-\S+), not merged/, (m) => m[1]],
     [/^after (PR-[\w]+)[^"]* in "/, (m) => `${m[1]} (in order)`],
     [/^one at a time with ((?:PR|CUL)-\w+)/, (m) => `${m[1]} (one at a time)`],
     [/^no more than (\d+) of this project's rows/, (m) => `a free place (${m[1]} at once)`],
@@ -170,12 +170,14 @@ const gatesOf = (v?: Verdict) => v?.flags.filter((f) => f.startsWith('merge gate
 export function moveLine(m: PrMove, v?: Verdict): string {
   const why = (m.reason ?? '').trim();
   const gate = gatesOf(v).map((f) => `, ${f}`).join('');
+  const pr = `#${m.pr}${m.conflict ? ', in conflict with main' : ''}`;
   // The page's gate said again is no news, but where a database change waits behind it, no word to type is asked for.
   const said = /^merge gate\b:?\s*(.*?)\.?$/i.exec(why);
   const known = !!said && !!gate && !v?.applies?.length && plainText(gate).toLowerCase().includes(plainText(said[1]).toLowerCase());
-  if (!isReady(why) && !known) return `${m.row} waits for you (#${m.pr}: ${cell(why)})`;
-  if (v?.applies?.length) return `${m.row} (#${m.pr}${gate}): ${gate ? 'not before that is met, ' : ''}type ${v.applies.map((n) => `"apply ${n}"`).join(', then ')} in the dispatcher's chat`;
-  return gate ? `${m.row} (#${m.pr}${v!.state.kind === 'parked' ? ', parked' : ''}${gate})` : `${m.row} waits for your merge (#${m.pr})`;
+  // One started beside the page has no row that says what it applies: its own words are all there is.
+  if ((!isReady(why) && !known) || (!v && /\b(?:migration|apply)\b/i.test(why))) return `${m.row} waits for you (${pr}: ${cell(why)})`;
+  if (v?.applies?.length) return `${m.row} (${pr}${gate}): ${gate ? 'not before that is met, ' : ''}type ${v.applies.map((n) => `"apply ${n}"`).join(', then ')} in the dispatcher's chat`;
+  return gate ? `${m.row} (${pr}${v!.state.kind === 'parked' ? ', parked' : ''}${gate})` : `${m.row} waits for your merge (${pr})`;
 }
 // Every open pull request that waits for the PM, a row's or one started beside the page: the one
 // list the Board and the progress update both print. One whose session's word nobody has is the PM's,

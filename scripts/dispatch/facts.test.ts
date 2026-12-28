@@ -389,8 +389,9 @@ describe('every fact the dispatcher writes down', () => {
 
   it("the project's updates come newest first, and one that is none of dispatch's needs no time", () => {
     const post = (n: number, createdAt?: string) => ({ body: `**/dispatch run** · Tiny ${n}`, createdAt });
-    const { facts, unread } = checkFacts({ ...BASE, updates: [post(1, '2026-10-04T09:00:00Z'), post(2, AT), post(3, '2026-10-05T01:00:00Z'), { body: 'We moved the launch a week.' }] } as unknown as Facts, NOW);
-    expect([facts.posts.map((p) => p.body.slice(-1)), unread]).toEqual([['2', '3', '1'], []]);
+    const { facts, unread } = checkFacts({ ...BASE, updates: [post(1, '2026-10-04T09:00:00Z'), post(2, AT), post(3, '2026-10-05T01:00:00Z'), post(4, '2026-10-05T01:00:00.456Z'), { body: 'We moved the launch a week.' }] } as unknown as Facts, NOW);
+    // By the instant: as text, the third is after the fourth.
+    expect([facts.posts.map((p) => p.body.slice(-1)), unread]).toEqual([['2', '4', '3', '1'], []]);
   });
 
   it('what nobody read, and nothing waits for, is said', () => {

@@ -943,8 +943,10 @@ describe('what it covers', () => {
     ['one added later', { id: '09', what: 'The share sheet takes a link' }, YOU],
     ['one bundled with a row added later', { id: '02 + 09', what: 'The share sheet takes a link' }, YOU],
     ['one that became something else', { id: '02', what: 'Delete every link' }, changed('Delete every link')],
-    ['one with words put in front', { id: '02', what: 'Delete: the share sheet takes a link' }, changed('Delete the share sheet takes a')],
+    ['one with words put in front', { id: '02', what: 'Delete: the share sheet takes a link' }, changed('Delete: the share sheet takes a link')],
     ['one that changed further along', { id: '02', what: 'The share sheet is deleted' }, changed('The share sheet is deleted')],
+    // Six words of it, which are often the ones that did not change, told the two apart no more.
+    ['one that changed past its sixth word, as the list prints a title', { id: '02', what: `The share sheet takes a card, and ${'every one of '.repeat(8)}them` }, changed('The share sheet takes a card, and every one of every one of every one of every…')],
   ])('%s', (_k, row, why) => {
     expect(whyNotCovered({ ...LIVE, rows: ROWS.map((r) => (r.row === '07' ? { ...r, what: 'Copy a link once it is held' } : r)) }, row)).toEqual(why);
   });

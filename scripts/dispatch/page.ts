@@ -34,6 +34,7 @@
 //   - Order rules, After items, the finish line and merge gates are read by rules.ts, in
 //     closed forms; what is not in one of them is unread, and holds.
 
+import { isSetAside } from './ready.ts';
 import { mergeGateOf, normRow, parseAfter, parseDoneMeans, parseOrder, STOPPED, tokens, unlinked, type AfterItem, type OrderRule, type RowId } from './rules.ts';
 
 export { normRow, parseDoneMeans } from './rules.ts';
@@ -47,8 +48,8 @@ export type PageRow = {
   under?: string[]; // every heading its table stands under, the last line all in bold, and the bold words that open the line straight above it
   auto: boolean;
   bundle: boolean;
-  shippedTitle?: string; // `✓ <pull-request>title</pull-request>`
-  shippedNumber?: number; // `✓ #<n>`
+  shippedTitle?: string; // `✓ <pull-request>title</pull-request>`, or a link with it
+  shippedNumber?: number; // `✓ #<n>`, linked or not
   unreadable?: string; // why the PR cell cannot be trusted; it holds the row
   twice?: true; // another row has its number, so a merge under it could be either's
   issues: string[]; // the row's own issue(s), never a parent
@@ -108,10 +109,11 @@ function cells(line: string): string[] {
     .map((c) => c.trim());
 }
 
-const PR_CELL = new RegExp(`^(${ROW_ID.source}(?: \\+ ${ROW_ID.source})?)((?: ⧉)?)((?: auto)?)(?: ✓(?: #(\\d+))?(.*))?$`);
+// Behind a tick, a number may have its repository before it: `✓ owner/repo#7`, as Linear links one.
+const PR_CELL = new RegExp(`^(${ROW_ID.source}(?: \\+ ${ROW_ID.source})?)((?: ⧉)?)((?: auto)?)(?: ✓(?: (?:[\\w.-]+/[\\w.-]+)?#(\\d+))?(.*))?$`);
 function parsePrCell(rawCell: string): Pick<PageRow, 'id' | 'auto' | 'bundle' | 'shippedTitle' | 'shippedNumber' | 'unreadable'> {
   const tagTitle = /<pull-request\b[^>]*>([\s\S]*?)<\/pull-request>/.exec(rawCell)?.[1];
-  const plain = stripTags(rawCell).replace(/\*\*/g, '').trim();
+  const plain = unlinked(stripTags(rawCell)).replace(/\*\*/g, '').trim();
   const base = { auto: false, bundle: false };
   if (/^(—|-|PM|parked|)$/i.test(plain)) return { ...base, id: '' };
   const m = PR_CELL.exec(plain);
@@ -120,7 +122,7 @@ function parsePrCell(rawCell: string): Pick<PageRow, 'id' | 'auto' | 'bundle' | 
   if (m[4]) out.shippedNumber = Number(m[4]);
   else if (plain.includes('✓')) {
     if (tagTitle) out.shippedTitle = unescapeMd(stripTags(tagTitle).trim());
-    else if (m[5]?.trim()) out.shippedTitle = m[5].trim();
+    else if (m[5]?.trim()) out.shippedTitle = unescapeMd(m[5].trim());
     else out.unreadable = `PR cell has ✓ with no evidence: "${plain}"`;
   }
   return out;
@@ -449,8 +451,9 @@ export function parsePage(raw: string): Page {
       continue;
     }
     const pr = parsePrCell(c[0]);
-    // A title with words in another cell keeps its complaint, and the rows under it still stand there.
-    if (pr.unreadable && /^\W*[a-z]/i.test(p[0]) && !/\w/.test(p[1] ?? '')) wave = p[0].replace(/\*\*/g, '');
+    // A title with words in another cell keeps its complaint, and the rows it sets aside still stand under
+    // it. Any other such line is a row with no number yet, and ends no title above it.
+    if (pr.unreadable && /^\W*[a-z]/i.test(p[0]) && !/\w/.test(p[1] ?? '') && isSetAside(p[0])) wave = p[0].replace(/\*\*/g, '');
     const { issues, parents, named } = parseIssues(p[1] ?? '');
     rows.push({
       ...pr,

@@ -143,7 +143,9 @@ export function findStalls(input: StallInput): Stall[] {
     // No head sha read → no once-per-head record, so nothing is sent (it would re-send every run).
     const shown = shows(pr, input);
     const parked = input.parked.includes(pr.number);
-    if (parked && shown.kind !== 'ci-wait' && shown.kind !== 'soon') continue;
+    // What a parked one waits for is known, but a database change's word is asked for only once GitHub says it can merge.
+    const asks = shown.kind === 'unread' && !!pr.checks && !!pr.files?.some((f) => /^supabase\/migrations\/\d/.test(f));
+    if (parked && shown.kind !== 'ci-wait' && shown.kind !== 'soon' && !asks) continue;
     const read: Shows = shown.kind === 'stalled' && !pr.headSha ? { kind: 'unread', why: 'its head commit was not read (`headShas`)' } : shown;
     const is = { row: rowLabel(l), session, pr: pr.number };
     if (read.kind !== 'stalled') {
@@ -169,9 +171,9 @@ export function findStalls(input: StallInput): Stall[] {
 // `going`: it is at work, or waits for its checks or a note (above), or nobody read its checks. Else
 // it is the PM's: the session stopped for them, ended leaving the merge to them, waits for an answer,
 // is gone, or sits idle where nothing here moves it (a parked one gets no note). One the branch has
-// moved past is over. `reason`: none when it is green and only its merge is left. A parked one nobody
-// could read is left out, and is listed as what it is.
-export type PrMove = { row: string; pr: number; going: boolean; reason?: string };
+// moved past is over. `reason`: none when it is green and only its merge is left. `conflict`: main moved
+// since the session said so. A parked one nobody could read is left out, and is listed as what it is.
+export type PrMove = { row: string; pr: number; going: boolean; reason?: string; conflict?: true };
 export function movesOf(i: StallInput): PrMove[] {
   const noted = new Set(findStalls(i).flatMap((s) => (s.notedAt && !s.at ? s.pr : [])));
   const own = i.launches.filter((l) => l.project === i.alias && l.session && l.branch).sort((a, b) => ms(b.at) - ms(a.at));
@@ -179,7 +181,8 @@ export function movesOf(i: StallInput): PrMove[] {
     const l = own.find((x) => x.branch === pr.headRef);
     if (!l) return [];
     const is = { row: rowLabel(l), pr: pr.number };
-    const theirs = (reason?: string): PrMove[] => [{ ...is, going: false, ...(reason ? { reason } : {}) }];
+    const conflict = (said = '') => (pr.mergeable === false && !/\bconflicts?\b/i.test(said) ? { conflict: true as const } : {});
+    const theirs = (reason?: string): PrMove[] => [{ ...is, going: false, ...(reason ? { reason } : {}), ...conflict(reason) }];
     const last = i.wakes.filter((w) => w.session === l.session).sort((a, b) => ms(b.at) - ms(a.at))[0];
     if (last && heldByWake(l.session!, pr, i.wakes)) return theirs(last.reason);
     const bucket = i.sessions[l.session!] ?? 'gone';

@@ -20,6 +20,7 @@ export const OFFER: Mutant[] = [
   { check: 'it says what waits on something else', file: F, from: '...(o.outside?.length ?', to: '...(false ?' },
   { check: 'it says how many lines about order dispatch rewords', file: F, from: '...(o.rules ?', to: '...(false ?' },
   { check: 'it says whose notes dispatch finishes', file: F, from: '...(o.notYet.length ?', to: '...(false ?' },
+  { check: 'it says what merged of a row already', file: F, from: '...(o.partly ?? []).map(', to: '...([] as { row: RowId; by: string }[]).map(' },
   { check: 'it says a row started before', file: F, from: '...(o.again?.length ?', to: '...(false ?' },
   { check: 'it names a row that waits for one it does not start', file: F, from: '...(o.behind ?? []).map(', to: '...([] as { row: RowId; on: RowId }[]).map(' },
   { check: 'it says a rolled back row does not start', file: F, from: '...(o.undone ?? []).map(', to: '...([] as { row: RowId; why: string }[]).map(' },

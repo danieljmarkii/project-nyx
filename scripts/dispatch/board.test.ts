@@ -249,6 +249,23 @@ describe('whose move an open pull request is', () => {
     expect(movesForPm(planOf({ go, prs: open.prs.slice(0, 1) }), [stopped('PR-03', 700, reason)])).toEqual({ now: [line], gated: [] });
   });
 
+  // It has no row here that its migration could be read from, so its number is in its own words alone.
+  it('a database change that a session beside the page wrote keeps the words that say so', () => {
+    const says = (reason: string) => movesForPm(planOf({ go, prs: [] }), [stopped('CUL-950', 720, reason)]).now;
+    for (const reason of ['migration 150 in #720 waits on the PM', 'PR green and ready, migration 150 waits on PM', 'waiting on PM apply 150']) expect(says(reason)).toEqual([`CUL-950 waits for you (#720: ${reason})`]);
+    expect(says('waiting on PM merge')).toEqual(['CUL-950 waits for your merge (#720)']);
+  });
+
+  // Its session said it was ready, and a merge on main came after that.
+  it('one in conflict with main says so wherever it is named, and still which word it waits for', () => {
+    const clash = (row: string, n: number, reason?: string): PrMove => ({ ...stopped(row, n, reason), conflict: true });
+    expect(movesForPm(planOf(open), [clash('PR-03', 700, 'waiting on PM merge'), clash('PR-04', 650), clash('CUL-950', 720, 'plan go')])).toEqual({
+      now: ['PR-03 waits for your merge (#700, in conflict with main)', APPLY.replace('#650', '#650, in conflict with main'), 'CUL-950 waits for you (#720, in conflict with main: plan go)'],
+      gated: [],
+    });
+    expect(movesForPm(planOf(open, noted('03', 'Merge gate: 1.2.0 is live.')), [clash('PR-03', 700)]).gated).toEqual(['PR-03 (#700, in conflict with main, merge gate: 1.2.0 is live)']);
+  });
+
   // "merge gate: rls-privacy-reviewer FAIL, B1 open" was dropped, and the PM was asked for `apply 151`.
   it('a session that says what became of the gate is heard, and a database change is asked for on no gate', () => {
     const REVIEW = 'Merge gate: `rls-privacy-reviewer` pass (deletion).';
@@ -363,6 +380,7 @@ describe("a row held by anything but another row's merge is named, with what hol
     ['a title the page says it shipped as, on no pull request', { page: TINY.replace('| 02 |', '| 02 ✓ The second row |'), board: 'PR-02 waits on an unmatched shipped title', update: 'on an unmatched shipped title: PR-02', kickoff: 'Also held for now: PR-02 waits on an unmatched shipped title' }],
     // Before a go nothing asks for the issue's own state, so the kickoff has none to tell.
     ['its issue, which nobody read', { over: { issues: without('CUL-2') }, board: 'PR-02 (dispatch settles this first: CUL-2 was not read)', update: 'on dispatch settling it first: PR-02' }],
+    ['its issue, Done with only a part of it merged, without what dispatch is to write', { over: { issues: { ...issues({ 'CUL-2': { state: 'Done' } }), 'CUL-90': { id: 'CUL-90', state: 'Done', labels: [], blockedBy: [], parentId: 'CUL-2' } }, prs: [pr(700, 'A lamp (CUL-90)', { state: 'merged', headRef: 'claude/lamp-1' })] }, board: 'PR-02 (dispatch settles this first: CUL-2 is Done with a part of the row merged (#700))', update: 'on dispatch settling it first: PR-02' }],
     ['its issue, Done with nothing merged', { over: { issues: issues({ 'CUL-2': { state: 'Done' } }) }, board: 'PR-02 (dispatch settles this first: CUL-2 is Done with nothing merged)', update: 'on dispatch settling it first: PR-02' }],
   ])('%s', (_what, { over, page, board: onBoard, update, kickoff: before }) => {
     const says = { live: true };
@@ -391,6 +409,8 @@ describe("a row held by anything but another row's merge is named, with what hol
     ['a PM action: "your yes on [the wording](https://example.com/a) of **the** first card today"', 'you: your yes on the wording of the first…'],
     ['a partial or conditional After: "one two three four five six seven eight"', '"one two three four five six seven eight"'],
     ['its issue says it waits: "one two three four five six seven eight nine"', 'its issue ("one two three four five six seven eight…")'],
+    ['after PR-04 or PR-05, not merged', 'PR-04 or PR-05'],
+    ['after Lantern PR-01, not merged', 'Lantern PR-01'],
     // A hold no form here has yet still says what it is.
     ['a blackout until the store has read the build', 'a blackout until the store'],
   ])('%s, in a few words', (reason, few) => {

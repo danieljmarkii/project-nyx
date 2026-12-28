@@ -270,6 +270,7 @@ export const GO: Mutant[] = [
   { check: 'and is asked about', file: F, from: '...carried.queued.filter(isOther).map(', to: '...carried.queued.filter(() => false).map(' },
   { check: 'one with no title is the row it names', file: F, from: 'return !!q.what && now !== undefined', to: 'return now !== undefined' },
   { check: 'one the page no longer has is not other work', file: F, from: 'now !== undefined && !`', to: '!`' },
+  { check: 'a title that changed is told as the list would clip it', file: F, from: 'and reads "${clipWhat(row.what)}" now', to: 'and reads "${titleOf(row.what)}" now' },
   { check: 'its last word is a whole one', file: F, from: '!`${titleOf(now)} `.startsWith(`${q.what} `)', to: '!titleOf(now).startsWith(q.what)' },
   { check: "marks in the page's title change nothing", file: F, from: '!`${titleOf(now)} `.startsWith(', to: '!`${now} `.startsWith(' },
   // Which launches answer an older word that took a row out.

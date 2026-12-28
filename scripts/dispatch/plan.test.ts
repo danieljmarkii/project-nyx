@@ -7,9 +7,10 @@ import * as path from 'node:path';
 import { pausesOf, startsNow, type Go } from './go.ts';
 import { parsePage } from './page.ts';
 import * as F from './fixtures/facts-2026-10-05.ts';
-import { PARKED_UNTIL_TRACK, asksOf, gateOf, pathsIn, planDispatch, planVerdict, plainText, questionIn, queueCount, type ClaimFact, type IssueFact, type Launch, type Plan, type PlanInput, type PrFact, type QueueItem, type SessionBucket } from './plan.ts';
+import { finding } from './fixtures/sort-retro4.ts';
+import { PARKED_UNTIL_TRACK, asksOf, gateOf, pathsIn, planDispatch, planVerdict, plainText, questionIn, queueCount, type ClaimFact, type IssueFact, type Launch, type Plan, type PlanInput, type PrFact, type QueueItem, type RowState, type SessionBucket } from './plan.ts';
 import type { RowId } from './rules.ts';
-import { WAITING_ON_PM } from './sort.ts';
+import { WAITING_ON_PM, type Candidate } from './sort.ts';
 
 const AT_2110 = '2026-10-05T21:10:19Z';
 
@@ -421,6 +422,10 @@ describe('the rows the go starts', () => {
     // One naming the second row's issue is said once, as the number it is.
     const named = run(page([row('01'), row('01', '—', 'CUL-2'), row('03')]), { prs: [pr('01', 'merged', { title: 'Tiny PR-01: x (CUL-2)' })] });
     expect(named.settle).toEqual(['CUL-1', 'CUL-2'].map((i) => ({ row: '01', what: `the page's row "01" (${i}): the page gives PR-01 to more than one row. Give it a number of its own, with nothing else in the cell`, beforeOffer: true })));
+    // With one of the two over, what waits for that number waits for the other, which gets a number of its own.
+    const over = (...done: string[]) => run(page([row('01'), row('01', '—', 'CUL-2'), row('03', 'PR-01')]), { go: go(['01', '03']), issues: issues(...done.map((i) => issue(i, { state: 'Done' }))) });
+    expect(over('CUL-1').settle).toEqual([{ row: '01', what: expect.stringMatching(/^the page's row "01" \(CUL-2\): .* Give it a number of its own, with nothing else in the cell$/), beforeOffer: true }]);
+    expect(over('CUL-1', 'CUL-2').settle).toEqual(['CUL-1', 'CUL-2'].map((i) => ({ row: '01', what: expect.stringMatching(new RegExp(`^the page's row "01" \\(${i}\\): .*, or, if it ended with none, take it out of what PR-03 waits for$`)), beforeOffer: true })));
   });
 
   it('a joined row is on the path by either of its numbers', () => {
@@ -1021,6 +1026,35 @@ describe('the rows the go starts', () => {
     expect([p.launch, of(p, '03').reasons]).toEqual([['01', '02', '04'], ['one at a time with CUL-70, which is in flight']]);
   });
 
+  // Its row ended without a pull request, or with one from before this project began, and no fact says so.
+  describe("a wait for another page's row whose issue is Done", () => {
+    const at = (after: string, blockedBy: IssueFact['blockedBy'], facts: Facts = {}) =>
+      run(page([row('01', after), row('03')]), { go: both, others: [lantern()], issues: issues(issue('CUL-70', { state: 'Done' }), issue('CUL-1', { blockedBy })), ...facts });
+    const LOOK = { row: '01', what: 'it waits for CUL-70, which is Done, and no merged pull request of Lantern PR-08 was read. Read what closed it: a pull request that built it goes into `prs`, a wait for what needed none is ticked or its `blocked by` taken off, and one closed too early is opened again' };
+    const ways: [string, string, IssueFact['blockedBy'], string[]][] = [
+      ['named in After', 'CUL-70 merged', [], []],
+      ['named there alone', 'CUL-70', [], []],
+      ['as what blocks its issue', '—', [{ id: 'CUL-70', open: false }], []],
+      ['both, asked once', 'CUL-70 merged', [{ id: 'CUL-70', open: false }], []],
+      // The PM's look begins at that merge, so it is asked for then and not before.
+      ['as what the PM looks at once it is in', 'your device check (CUL-70)', [], ['a PM action: "your device check (CUL-70)"']],
+    ];
+    it.each(ways)('is dispatch\'s to look at, %s', (_k, after, blockedBy, then) => {
+      const p = at(after, blockedBy);
+      expect([p.launch, of(p, '01').reasons, p.settle]).toEqual([['03'], ['after Lantern PR-08, not merged'], [LOOK]]);
+      const built = at(after, blockedBy, { prs: [pr('08', 'merged', { title: 'Lantern PR-08: x', headRef: 'claude/lantern-pr08-1' })] });
+      expect([built.launch, of(built, '01').reasons, built.settle]).toEqual([then.length ? ['03'] : ['01', '03'], then, []]);
+    });
+    it('is asked about once for each row that waits, and not for one that has started, whose merge was taken back, or that is on this page', () => {
+      expect(run(page([row('01', 'CUL-70'), row('03', 'CUL-70')]), { go: both, others: [lantern()], issues: issues(issue('CUL-70', { state: 'Done' })) }).settle.map((s) => s.row)).toEqual(['01', '03']);
+      expect(at('CUL-70 merged', [], { prs: [pr('01', 'open')] }).settle).toEqual([]);
+      const back = at('—', [{ id: 'CUL-70', open: false }], { prs: [pr('08', 'merged', { title: 'Lantern PR-08: x (CUL-70)', headRef: 'claude/lantern-pr08-1' })], rollbacks: [{ pr: 508 }] });
+      expect([of(back, '01').reasons, back.settle]).toEqual([['after Lantern PR-08, not merged'], []]);
+      const own = run(page([row('01', 'CUL-3 merged'), row('03')]), { go: both, issues: issues(issue('CUL-3', { state: 'Done' })) });
+      expect([own.settle, own.goHeld]).toEqual([[], [{ row: '03', by: 'dispatch', why: 'CUL-3 is Done with nothing merged' }]]);
+    });
+  });
+
   const TWO = "No more than two of this project's rows run at once.";
   it.each<[string, string, Facts, string[], string[], string]>([
     ['the rows that start in one run count', TWO, {}, ['01', '02'], ['03', '04'], 'PR-01, PR-02'],
@@ -1173,10 +1207,27 @@ describe('the rows the go starts', () => {
     expect([p.launch, p.goHeld]).toEqual([['03'], [{ row: '01', by: 'you', why }]]);
   });
 
+  it('one closed with more than one of them merged names each', () => {
+    const p = run(three, { go: all, issues: issues(PART, issue('CUL-91', { parentId: 'CUL-1', state: 'Done' }), issue('CUL-1', { state: 'Done' })), prs: [aLamp(), aLamp({ number: 508, title: 'A shade (CUL-91)' })] });
+    expect([of(p, '01').closed, p.goHeld]).toEqual(['CUL-1 is Done with parts of the row merged (#507, #508)', [{ row: '01', by: 'dispatch', why: 'CUL-1 is Done with parts of the row merged (#507, #508); if that was all of it, write "✓ #507" beside its number, and if not, open its issue again' }]]);
+  });
+
+  // A row split in three in a week held its own rest for a third follow-up (`alarms.test.ts`).
+  it('the parts of a row are no follow-ups of it, a find filed as one is, and so is one that only blocks it', () => {
+    const ids = ['CUL-91', 'CUL-92', 'CUL-93'];
+    const at = (found: Partial<Candidate> | undefined, read = ids) =>
+      run(three, {
+        go: all,
+        issues: issues(...read.map((id) => issue(id, { parentId: 'CUL-1', createdAt: AT_2030 }))),
+        findings: found && ids.map((id) => finding(id, { description: 'The next of three.', relatedTo: [], parentId: 'CUL-1', createdAt: AT_2030, ...found })),
+      }).alarms.length;
+    expect([at(undefined), at({}), at({}, []), at({ relatedTo: ['CUL-1'] }), at({ parentId: undefined, blocks: ['CUL-1'] }, [])]).toEqual([0, 0, 0, 1, 1]);
+  });
+
   // Whoever closes the last part closes the whole (CLAUDE.md), and a find filed as a part can be it.
   it.each(['Done', 'Canceled', 'Duplicate'])('a row whose issue is %s with only a part of the row merged is dispatch\'s to look at, and its tick settles it', (state) => {
     const at = (cell: string) => run(page([row(cell, '—', 'CUL-1'), row('02', 'PR-01'), row('03')]), { go: all, issues: issues(PART, issue('CUL-1', { state })), prs: [aLamp()] });
-    expect([at('01').launch, of(at('01'), '02').reasons, at('01').goHeld]).toEqual([['03'], ['after PR-01, not merged'], [{ row: '01', by: 'dispatch', why: `CUL-1 is ${state} with only a part of the row merged (#507). If that was all of it, write "✓ #507" beside its number; if not, open its issue again` }]]);
+    expect([at('01').launch, of(at('01'), '02').reasons, at('01').goHeld]).toEqual([['03'], ['after PR-01, not merged'], [{ row: '01', by: 'dispatch', why: `CUL-1 is ${state} with a part of the row merged (#507); if that was all of it, write "✓ #507" beside its number, and if not, open its issue again` }]]);
     expect([at('01 ✓ #507').launch, of(at('01 ✓ #507'), '01').state]).toEqual([['02', '03'], { kind: 'merged', pr: 507 }]);
   });
 
@@ -1213,6 +1264,87 @@ describe('the rows the go starts', () => {
     if (!its) expect(of(p, '01').flags).toEqual(['a part of it has merged: #507']);
   });
 
+  it.each<[string, string, IssueFact['state'], boolean]>([
+    ['one of them', 'CUL-90', 'Todo', false],
+    ['one of them, the other closed before', 'CUL-90', 'Done', true],
+    ['both', 'CUL-90, CUL-91', 'Todo', true],
+    ['neither', 'CUL-60', 'Done', false],
+  ])('a row whose cell names two parts is built by a merge that names %s', (_k, names, other, its) => {
+    const p = run(page([row('01', '—', 'CUL-1 (CUL-90), CUL-4 (CUL-91)'), row('02', 'PR-01'), row('03')]), { go: all, issues: issues(PART, issue('CUL-91', { parentId: 'CUL-4', state: other })), prs: [aLamp({ title: `A lamp (${names})` })] });
+    expect([of(p, '01').state.kind, p.launch.includes('02')]).toEqual([its ? 'merged' : 'none', its]);
+  });
+
+  // A find filed as a part of a row that had merged, and built later by somebody else, put the finished
+  // row back in work. A first half that named the whole of a row had closed its issue just the same,
+  // and what was left of that one is on no main while its pull request is open.
+  describe('an open pull request for a part of a row whose issue is Done', () => {
+    const first = pr('01', 'merged', { mergedAt: '2026-10-05T20:20:00Z' });
+    const second = pr('01', 'merged', { number: 505, mergedAt: '2026-10-05T20:50:00Z' });
+    const open = pr('08', 'open', { title: 'The label (CUL-90)', headRef: 'claude/x-1' });
+    const at = (part: Partial<IssueFact>, prs: PrFact[], row: Partial<IssueFact> = {}) =>
+      run(three, { go: all, issues: issues(issue('CUL-90', { parentId: 'CUL-1', createdAt: '2026-10-05T20:40:00Z', ...part }), issue('CUL-91', { parentId: 'CUL-1', createdAt: '2026-10-05T10:00:00Z' }), issue('CUL-1', { state: 'Done', createdAt: '2026-10-01T00:00:00Z', ...row })), prs });
+    // By its number or its issue, and in whatever order the two were read.
+    const named = { ...first, title: 'The reader (CUL-1)', headRef: 'claude/x-2' };
+    it.each([[[first, open]], [[open, named]]])('says nothing of the row where that part was filed after it merged', (prs) => {
+      const p = at({}, prs);
+      expect([of(p, '01').state, p.launch, p.goHeld]).toEqual([{ kind: 'merged', pr: 501 }, ['02', '03'], []]);
+    });
+    const EARLIER = '2026-10-05T10:00:00Z';
+    it.each<[string, Partial<IssueFact>, PrFact[], Partial<IssueFact>]>([
+      ['the part was there before', { createdAt: EARLIER }, [first, open], {}],
+      ['or before the last of its merges', {}, [second, first, open], {}],
+      ['or one of the two that it names was', {}, [first, { ...open, title: 'The label (CUL-90, CUL-91)' }], {}],
+      ['nobody read when the part was filed', { createdAt: undefined }, [first, open], {}],
+      ['nor when the row merged', {}, [{ ...first, mergedAt: undefined }, open], {}],
+      ['nothing of the row has merged', {}, [open], {}],
+      ["the row's issue is open again", {}, [first, open], { state: 'In Progress' }],
+      ['it names the row too, whose issue was filed after its merge', {}, [first, { ...open, title: 'The label (CUL-1, CUL-90)' }], { createdAt: '2026-10-05T20:30:00Z' }],
+      ['it has the number of the row', {}, [first, { ...open, title: 'Tiny PR-01: the label (CUL-90)' }], {}],
+    ])('has the row in work where %s', (_k, part, prs, row) => {
+      const p = at(part, prs, row);
+      expect([of(p, '01').state, p.launch]).toEqual([{ kind: 'open', pr: 508 }, ['03']]);
+    });
+  });
+
+  // One sub-issue for each pull request, and the session that landed one of them is done.
+  it.each<[string, PrFact[], IssueFact['state'], 'you' | 'dispatch', string]>([
+    ['one part still open', [], 'Todo', 'you', 'only a part of it has merged (#501), and the session that built it is done'],
+    ['no part left open', [pr('01', 'merged', { number: 508, title: 'Tiny PR-01: the second half (CUL-91)', headRef: 'claude/x-2' })], 'Done', 'dispatch', 'nothing that was read is left of it (#501, #508 merged), and CUL-1 is still open; if that was all of it, close CUL-1 and write "✓ #501" beside its number, and if not, file what is left as a part of it'],
+  ])('a row whose own session landed a part of it, with %s, says so and starts on the PM\'s word', (_k, more, state, by, why) => {
+    const facts: Facts = { issues: issues(PART, issue('CUL-91', { parentId: 'CUL-1', state })), launches: [launched('01', { branch: 'claude/tiny-pr01-10052000' })], sessions: { s0: 'completed' }, prs: [pr('01', 'merged', { title: 'Tiny PR-01: the first half (CUL-90)' }), ...more] };
+    const p = run(three, { go: all, ...facts });
+    expect([p.launch, p.goHeld, of(p, '01').partly]).toEqual([['03'], [{ row: '01', by, why }], ['#501', ...more.map((x) => `#${x.number}`)].join(', ')]);
+    expect(run(three, { go: all, picks: { '01': { at: AT_2110, fresh: true } }, ...facts }).launch).toEqual(['01', '03']);
+    // A go typed since was typed on a list that says so, and covers what is left of it.
+    const since = run(three, { go: { ...all, listedAt: AT_2110 }, ...facts });
+    expect([since.launch, since.goHeld]).toEqual(by === 'you' ? [['01', '03'], []] : [['03'], [{ row: '01', by, why }]]);
+  });
+
+  // Its own session merged nothing of it, so it may be started once more, as any row may.
+  it('a row with a part of it merged, whose own session failed, starts again as any other does', () => {
+    const at = (n: number) => run(three, {
+      go: all, issues: issues(PART), prs: [aLamp()],
+      launches: Array.from({ length: n }, (_, i) => launched('01', { session: `s${i}`, branch: `claude/tiny-pr01-1005203${i}`, at: `2026-10-05T20:3${i}:00Z` })),
+      sessions: { s0: 'failed', s1: 'failed' },
+    });
+    expect([at(1).launch, at(2).launch, at(2).goHeld]).toEqual([['01', '03'], ['03'], [{ row: '01', by: 'you', why: 'started 2 times under this go, and neither session finished' }]]);
+  });
+
+  it('what is left of such a row is its own, and no part of another or of one with a row of its own', () => {
+    const at = (left: IssueFact, ...more: string[]) => run(page([row('01'), row('03'), ...more]), { go: go(['01', '03']), issues: issues(PART, left), launches: [launched('01', { branch: 'claude/tiny-pr01-10052000' })], sessions: { s0: 'completed' }, prs: [pr('01', 'merged', { title: 'Tiny PR-01: the first half (CUL-90)' })] }).goHeld.map((h) => h.by);
+    const of1 = issue('CUL-91', { parentId: 'CUL-1' });
+    expect([at(of1), at({ ...of1, parentId: 'CUL-3' }), at(of1, row('04', 'PR-01', 'CUL-91'))]).toEqual([['you'], ['dispatch'], ['dispatch']]);
+  });
+
+  // The offer says "ended with nothing merged" of a row that has this.
+  it.each<[string, Facts]>([
+    ['whose session is done', { launches: [launched('01', { branch: 'claude/tiny-pr01-10052000' })], sessions: { s0: 'completed' } }],
+    ['with another of its pull requests closed', { prs: [pr('01', 'closed', { number: 520, title: 'Tiny PR-01: the second half (CUL-91)', headRef: 'claude/x-2' })] }],
+  ])('a row with a part of it merged is not one that ended with nothing: one %s', (_k, { prs = [], ...facts }) => {
+    const v = of(run(three, { go: all, issues: issues(PART, issue('CUL-91', { parentId: 'CUL-1' })), ...facts, prs: [pr('01', 'merged', { title: 'Tiny PR-01: the first half (CUL-90)' }), ...prs] }), '01');
+    expect([v.before, v.partly]).toEqual([undefined, '#501']);
+  });
+
   it.each(['Todo', 'Done'])("a part that is a row of its own is that row's, whatever it is a part of: the whole %s", (state) => {
     const p = run(page([row('01'), row('02', 'PR-01'), row('03', '—', 'CUL-90'), row('04', 'PR-03')]), { go: go(['01', '02', '03', '04']), issues: issues(PART, issue('CUL-1', { state })), prs: [aLamp()] });
     expect([of(p, '01').state.kind, of(p, '01').flags, of(p, '03').state.kind, p.launch]).toEqual(['none', [], 'merged', state === 'Todo' ? ['01', '04'] : ['04']]);
@@ -1244,6 +1376,19 @@ describe('the rows the go starts', () => {
   it("a merged one that names a part of one row and another row's issue settles neither", () => {
     const p = run(page([row('01'), row('02', 'PR-01'), row('03'), row('04', 'PR-03')]), { go: go(['01', '02', '03', '04']), issues: issues(PART), prs: [aLamp({ title: 'The lamp CUL-3 will show (CUL-90)' })] });
     expect([p.launch, of(p, '04').reasons, of(p, '01').flags, of(p, '03').flags]).toEqual([['01', '03'], ['after PR-03, not merged'], ['a part of it has merged: #507'], []]);
+  });
+  // The bracket that ends a title names what the merge finished (CLAUDE.md), and the one below was built twice.
+  it.each<[string, string, string[]]>([
+    ["and a part of another row's", 'The chart (CUL-3, CUL-90)', ['a part of it has merged: #507']],
+    ['written another way', 'The chart ([CUL-3] and CUL-90)', ['a part of it has merged: #507']],
+    ['beside another issue its title mentions', 'The chart CUL-1 asked for (CUL-3)', []],
+  ])("a merged one is the row's whose issue ends its title, %s", (_k, title, flags) => {
+    const p = run(page([row('01'), row('02', 'PR-01'), row('03'), row('04', 'PR-03')]), { go: go(['01', '02', '03', '04']), issues: issues(PART), prs: [aLamp({ title })] });
+    expect([of(p, '03').state, of(p, '01').state.kind, of(p, '01').flags, p.launch]).toEqual([{ kind: 'merged', pr: 507 }, 'none', flags, ['01', '04']]);
+  });
+  it.each(['The lamp CUL-90 needs (after CUL-3)', 'The chart (CUL-3) and the lamp CUL-90', 'What CUL-1 and CUL-3 both show (CUL-90)'])('and of no row where that bracket says more, stands elsewhere, or names only a part: %s', (title) => {
+    const p = run(page([row('01'), row('03'), row('04', 'PR-03')]), { go: go(['01', '03', '04']), issues: issues(PART), prs: [aLamp({ title })] });
+    expect([of(p, '03').state.kind, p.launch]).toEqual(['none', ['01', '03']]);
   });
   it("a closed one that names a part of one row and another row's issue says nothing of either", () => {
     const p = run(three, { go: all, issues: issues(PART), prs: [aLamp({ title: 'The lamp CUL-3 will show (CUL-90)', state: 'closed' })] });
@@ -1344,6 +1489,7 @@ describe('the rows the go starts', () => {
     expect(applies({}, { ...working, sessions: { s0: 'gone' } })).toEqual(['parked', ['200', '201']]);
     expect(applies({}, { ...working, appliedMigrations: ['day'] })).toEqual(['open', ['201']]);
     expect(applies({}, { ...working, appliedMigrations: ['day', 'night'] })).toEqual(['open', undefined]);
+    expect(applies({}, { ...working, sessions: { s0: 'gone' }, appliedMigrations: ['day', 'night'] })).toEqual(['open', undefined]); // no word of the PM's is left to wait for
     expect(applies({ state: 'merged' })).toEqual(['merged', undefined]);
   });
 
@@ -1419,6 +1565,21 @@ describe('the rows the go starts', () => {
       expect([p.launch, p.goHeld.map((h) => h.why)]).toEqual(back ? [['02', '03'], []] : [['03'], ['#501 was rolled back']]);
       const waits = run(page([row('04', 'CUL-1 merged')]), { go: go(['04']), issues: issues(issue('CUL-1', { state: 'Done' })), prs: facts.prs!.map((x) => ({ ...x, title: 'The reader (CUL-1)', headRef: 'claude/x-1' })), rollbacks: facts.rollbacks });
       expect(waits.launch).toEqual(back ? ['04'] : []);
+    });
+    // Whether what was taken back matters to what stands is a reader's to say, and the tick is that word.
+    it.each<[string, string, RowId[], RowState, unknown[]]>([
+      ['nobody has said so', '01', ['03'], { kind: 'none' }, [{ row: '01', by: 'dispatch', why: 'CUL-1 is Done with #490 rolled back since #501 merged; if #501 was all of it, write "✓ #501" beside its number, and if not, open its issue again' }]],
+      ['the page ticks the one that stands', '01 ✓ #501', ['02', '03'], { kind: 'merged', pr: 501 }, []],
+      ['the page ticks the one that was taken back', '01 ✓ #490', ['03'], { kind: 'none' }, [{ row: '01', by: 'dispatch', why: expect.stringMatching(/^CUL-1 is Done with #490 rolled back since #501 merged; /) }]],
+    ])('a row with one of its pull requests taken back since the last one merged, where %s', (_k, cell, launch, state, held) => {
+      const p = run(page([row(cell, '—', 'CUL-1'), row('02', 'PR-01'), row('03')]), { go: all, issues: issues(issue('CUL-1', { state: 'Done' })), prs: [pr('01', 'merged', { number: 490, mergedAt: '2026-10-05T17:00:00Z' }), pr('01', 'merged', { mergedAt: '2026-10-05T18:00:00Z' })], rollbacks: [{ pr: 490, at: '2026-10-05T19:00:00Z' }] });
+      expect([p.launch, of(p, '01').state, p.goHeld]).toEqual([launch, state, held]);
+    });
+    // Of a number the page gives twice nobody can say which of the two rows a merge was.
+    it('and of a number two rows have, neither is said to stand', () => {
+      const prs = [pr('01', 'merged', { number: 490, mergedAt: '2026-10-05T17:00:00Z' }), pr('01', 'merged', { mergedAt: '2026-10-05T18:00:00Z' })];
+      const p = run(page([row('01'), row('01', '—', 'CUL-4'), row('03')]), { go: all, issues: issues(issue('CUL-1', { state: 'Done' })), prs, rollbacks: [{ pr: 490, at: '2026-10-05T19:00:00Z' }] });
+      expect(p.verdicts.map((v) => v.closed)).toEqual(['CUL-1 is Done with nothing merged', undefined, undefined]);
     });
     // GitHub's Revert button writes no line in the ledger, and quotes the title it takes back.
     it.each(['Tiny PR-01: the reader', 'The reader (CUL-1)'])('is one GitHub\'s own Revert took back too: "%s"', (title) => {

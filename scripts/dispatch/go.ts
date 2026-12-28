@@ -43,7 +43,7 @@
 //     (`lost`): the answer in `heard` is the dispatcher's.
 
 import type { Launch, Plan, PrFact, RowState, SessionBucket } from './plan.ts';
-import { addedTo, projectKey, readOffer, stillReads, type OfferRow, type ProjectRef } from './offer.ts';
+import { addedTo, clipWhat, projectKey, readOffer, stillReads, type OfferRow, type ProjectRef } from './offer.ts';
 import { normRow, type RowId } from './page.ts';
 import { findPrompts, promptLine, unread } from './permission.ts';
 import { eventKey, textOf, utc, type Meter, type RawEvent, type SessionRecord, type Turn } from './record.ts';
@@ -148,6 +148,7 @@ export type GoState = {
   holds: string[]; // typed or lost, and not understood: nothing starts over these
   open: string[]; // every one of them, which the offer and the next update wait for
   took: string[];
+  carry?: true; // one of them reads as something else once `heard` is gone, so an update has to keep it
   notes: string[];
   readTo?: { session: string; id?: string; at?: string }; // this session, and the last message typed here
 };
@@ -308,6 +309,7 @@ export function goState(i: StateInput): GoState {
     holds: [],
     open: [...undated, ...(owner.mine && owner.unread ? [owner.unread] : []), ...unsettled],
     took: [...ev.took, ...told],
+    ...(ev.carry ? { carry: true as const } : {}),
     notes: [
       ...carried.notes,
       ...strays.map((k) => `\`heard\` has an entry for ${k}, which is no message or session here. Check the id`),
@@ -365,7 +367,7 @@ const CHANGED = /\b(?:not now|not yet|not needed|no longer|later|next week|after
 export function whyNotCovered(go: Go, row: { id: RowId; what: string }): { why: string; by: 'you' } | undefined {
   const o = go.rows.find((r) => r.row === row.id);
   if (!o) return { why: 'it was not on the list your go answered', by: 'you' };
-  if (!stillReads(o.what, row.what)) return { why: `its title changed since your go (it read "${o.what}", and reads "${titleOf(row.what)}" now)`, by: 'you' };
+  if (!stillReads(o.what, row.what)) return { why: `its title changed since your go (it read "${o.what}", and reads "${clipWhat(row.what)}" now)`, by: 'you' };
   const added = addedTo(o.what, row.what);
   if (CHANGED.test(added)) return { why: `its title says "${added}", added since your go`, by: 'you' };
   return undefined;

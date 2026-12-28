@@ -47,6 +47,7 @@ export type Events = {
   starts: Map<string, string>; // the newest start typed for a row here, taken in by an update or not → when
   unread: Unsettled[];
   took: string[]; // what `heard` said, for the PM to see
+  carry?: true; // one of them only an update can keep: it stands where another project's words may
   newest?: Dated; // the last message a person typed here
 };
 
@@ -261,8 +262,8 @@ export function hear(i: HearInput): Events {
       unread('two projects have been open in this chat, and it stands under neither one\'s list or brief');
       continue;
     }
-    // And once an update has taken such a word in, what it was settled as is what that update carries.
-    if (posted && two && !near && means === undefined && !pausesByName(t.text)) continue;
+    // And once an update has taken in a word that may be another's, that update carries what it was settled as.
+    if (posted && !owned && means === undefined) continue;
     const guessed = !!itself && (!sure || !alone || isNothing(alone)); // only `heard` says what it moves here
     const bad = guessed ? whyNotStarted(t.text, start.flatMap((x) => rowsNamed(i.rows, x) ?? [x]), i.rows, ours && near) : undefined;
     if (bad) {
@@ -280,6 +281,7 @@ export function hear(i: HearInput): Events {
     if (posted) continue;
     for (const x of start) for (const r of rowsNamed(i.rows, x)!) if (!(ms(ev.picks.get(r)?.at) > ms(at))) ev.picks.set(r, { id: t.uuid, at });
     if (s.takeOver && !(ms(ev.takeOver?.at) > ms(at))) ev.takeOver = { id: t.uuid, at };
+    if (means !== undefined && !owned) ev.carry = true;
     if (means !== undefined) ev.took.push(`${quote} as ${inWords(s)}${s.go && !ours ? `, for ${named.alias}: it starts nothing here` : ''}`);
     if (!s.go || !ours) continue;
     if (plain(s)) unread(`${under ? 'something was said after the list' : 'no list was printed above it'}, so a plain "go" could answer that. Say which rows it starts`);

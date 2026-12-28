@@ -22,7 +22,7 @@ export const PERMISSION: Mutant[] = [
   { check: 'one that waits for an apply is answered here', file: F, from: '(?:apply|migration|merge)', to: '(?:migration|merge)' },
   { check: 'one that names its migration too', file: F, from: '(?:apply|migration|merge)', to: '(?:apply|merge)' },
   { check: 'and one that asks for its merge', file: F, from: '(?:apply|migration|merge)', to: '(?:apply|migration)' },
-  { check: 'one that asks something else is not', file: F, from: '/\\b(?:apply|migration|merge)\\b/i.test(text) ? ', to: '' },
+  { check: 'one that asks something else is not', file: F, from: '/\\b(?:apply|migration|merge)\\b/i.test(text) ? ', to: 'true ? ' },
   { check: 'by its own row', file: F, from: 'input.applies?.[base.row]', to: 'Object.values(input.applies ?? {})[0]' },
   { check: 'with nothing left to apply it is as any other', file: F, from: 'applies?.length ? { applies } : {}', to: 'applies ? { applies } : {}' },
   { check: 'the number to type is given', file: F, from: 'if (words && isReady(p.needsAction)) return', to: 'if (false && isReady(p.needsAction)) return' },

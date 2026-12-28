@@ -107,7 +107,7 @@ describe('planRead: a title that says when the plan was written', () => {
 
 // CUL-3367: 5 of 76 real plans held on the address of a link, which asks for nothing.
 describe('planRead: the word review inside a file name or an address', () => {
-  it.each(['**Files.** `docs/app-review-notes.md`, `lib/weight.ts`', 'It follows [the pull request](https://example.invalid/app/review/12).', 'It follows https://example.invalid/app/review/12'])('asks for no review: %s', (line) => {
+  it.each(['**Files.** `docs/app-review-notes.md`, `lib/weight.ts`', 'It follows [the pull request](https://example.invalid/app/review/12).', 'It follows [the pull request](/app/review/12).', 'It follows https://example.invalid/app/review/12'])('asks for no review: %s', (line) => {
     expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toEqual([]);
   });
 

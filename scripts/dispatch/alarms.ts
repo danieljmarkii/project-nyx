@@ -25,9 +25,10 @@
 //   - A row under a forecast is never follow-up counted: its forecast counts it instead, so
 //     with a generous forecast, three follow-ups under one of its rows raise nothing until
 //     the root's count passes the forecast.
-//   - A follow-up is an issue created in the window whose parent is one of the row's issues
+//   - A follow-up is a finding created in the window whose parent is one of the row's issues
 //     (or a parent only that row names), or that `blocks` or is `relatedTo` one of them. One
-//     that names the row only in prose is unseen.
+//     that names the row only in prose is unseen. So is one read only as a row's own issue or a
+//     sub-issue of it (`part`): the house gives every pull request of a split task its own.
 //   - A `Forecast:` line the parser cannot read is treated as a forecast of zero, so it
 //     alarms at once and asks the PM to restate it: loud, never silent.
 
@@ -39,7 +40,7 @@ export const FOLLOW_UP_WINDOW_DAYS = 7;
 const DAY = 24 * 3600 * 1000;
 
 export type Root = { id: string; description: string } & LiveFacts;
-export type FollowUpFact = { id: string; createdAt: string; parentId?: string | null; blocks?: string[]; relatedTo?: string[] };
+export type FollowUpFact = { id: string; createdAt: string; parentId?: string | null; blocks?: string[]; relatedTo?: string[]; part?: boolean };
 export type Door3 = { id: string; blocks: RowId };
 
 export type Alarm = {
@@ -152,7 +153,7 @@ export function findAlarms(input: AlarmInput): Alarm[] {
     const own = new Set([...r.issues, ...r.parents.filter((p) => parentCount.get(p) === 1)]);
     const touches = (ids?: string[] | null) => (ids ?? []).some((i) => own.has(i));
     const ups = input.followUps.filter(
-      (f) => !own.has(f.id) && now - ms(f.createdAt) <= window && ms(f.createdAt) <= now && (touches(f.parentId ? [f.parentId] : []) || touches(f.blocks) || touches(f.relatedTo)),
+      (f) => !f.part && !own.has(f.id) && now - ms(f.createdAt) <= window && ms(f.createdAt) <= now && (touches(f.parentId ? [f.parentId] : []) || touches(f.blocks) || touches(f.relatedTo)),
     );
     if (ups.length < FOLLOW_UP_LIMIT) continue;
     const upIds = new Set(ups.map((u) => u.id));

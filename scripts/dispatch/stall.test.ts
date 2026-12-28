@@ -213,7 +213,17 @@ describe('what is not a stall', () => {
     expect(at({})).toEqual([]);
     expect(at({ prs: [F.pr1084({ state: 'pending' })] })).toEqual([{ ...is, kind: 'ci-wait' }]);
     expect(at({ now: '2026-10-06T17:40:00Z' })).toEqual([{ ...is, kind: 'soon', at: '2026-10-06T17:47:37.000Z' }]);
-    for (const over of [{ now: '2026-10-06T19:30:00Z', prs: [F.pr1084({ state: 'pending' })] }, { prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), checks: undefined }] }]) expect(at(over)).toEqual([]);
+    // Checks that nobody read are asked for by themselves, of a database change as well.
+    const unread = { ...F.pr1084(checksOf(F.RUNS_FINAL)), checks: undefined };
+    for (const over of [{ now: '2026-10-06T19:30:00Z', prs: [F.pr1084({ state: 'pending' })] }, { prs: [unread] }, { prs: [{ ...unread, files: ['supabase/migrations/150_fixture_col.sql'] }] }]) expect(at(over)).toEqual([]);
+    // GitHub forgets at every merge on main whether it can merge, and until that is read again nobody asks for "apply 150".
+    for (const [mergeable, why] of [[null, 'GitHub had not worked out'], [undefined, 'whether it can merge was not read']] as const) {
+      const green = { ...F.pr1084(checksOf(F.RUNS_FINAL)), mergeable };
+      const files = [...(green.files ?? []), 'supabase/migrations/150_fixture_col.sql'];
+      expect(at({ now: '2026-10-06T20:30:00Z', prs: [{ ...green, files }] })).toEqual([{ ...is, kind: 'unread', why: expect.stringContaining(why) }]);
+      // One that adds no database change waits for its page's gate, which is known: the same read tells nobody more.
+      for (const none of [green.files, ['supabase/migrations/README.md'], undefined]) expect(at({ now: '2026-10-06T20:30:00Z', prs: [{ ...green, files: none }] })).toEqual([]);
+    }
   });
 
   it('another project\'s launch', () => {
@@ -248,6 +258,7 @@ describe('whose move an open pull request is', () => {
   const yours = (reason?: string) => ({ row: 'CUL-1621', pr: 1084, going: false, reason });
   const EARLY = '2026-10-06T17:00:00Z';
   const NOTED = [{ session: F.SESSION, sha: F.HEAD, at: '2026-10-06T18:00:00Z' }];
+  const CLASH = { ...F.pr1084(checksOf(F.RUNS_FINAL)), mergeable: false };
 
   it.each<[string, Partial<StallInput>, object]>([
     ['at work', { sessions: { [F.SESSION]: 'working' } }, going],
@@ -286,6 +297,10 @@ describe('whose move an open pull request is', () => {
     ['stopped for its checks', { wakes: [said('stopped', 'waiting on CI')] }, going],
     ['done, the merge left to the PM', { wakes: [said('done', 'PR left for the PM')] }, yours('PR left for the PM')],
     ['done, and pushed to since', { wakes: [said('done', 'PR left for the PM', EARLY)] }, yours('PR left for the PM')],
+    // Main moved after it said so, and the PM was asked for a word with nothing of that beside it.
+    ['done, and in conflict with main since', { wakes: [said('done', 'PR left for the PM')], prs: [CLASH] }, { ...yours('PR left for the PM'), conflict: true }],
+    ['stopped with no word why, on one', { wakes: [said('stopped')], prs: [CLASH] }, { ...yours(), conflict: true }],
+    ['which its session told of', { wakes: [said('stopped', 'it conflicts with #1100: keep which?')], prs: [CLASH] }, yours('it conflicts with #1100: keep which?')],
     // What merged was an earlier one: this one is open.
     ['after a merge its session told of', { wakes: [said('merged')] }, going],
     ['by the last thing its session said', { wakes: [said('stopped', 'plan go'), said('stopped', 'waiting on PM merge', '2026-10-06T17:50:00Z')] }, yours('waiting on PM merge')],

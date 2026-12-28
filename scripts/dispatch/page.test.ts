@@ -68,6 +68,11 @@ describe('rows', () => {
 
   it.each([
     ['01 ✓ #7', { id: '01', shippedNumber: 7 }],
+    // The house links every pull request, and Linear puts the repository before a number it links itself.
+    ['01 ✓ [#7](https://github.com/o/r/pull/7)', { id: '01', shippedNumber: 7 }],
+    ['01 ✓ [o/my-r.x#7](https://linear.app/x/review/the-reader-0a1b)', { id: '01', shippedNumber: 7 }],
+    ['01 ✓ [The reader (CUL-1)](https://linear.app/x/review/the-reader-0a1b)', { id: '01', shippedTitle: 'The reader (CUL-1)' }],
+    ['01 ✓ The reader, `analyze-\\*` too ([CUL-1](https://linear.app/x/issue/CUL-1))', { id: '01', shippedTitle: 'The reader, `analyze-*` too (CUL-1)' }],
     ['**01**', { id: '01' }],
     ['01 + 02', { id: '01 + 02' }],
     ['—', { id: '' }],
@@ -108,8 +113,9 @@ describe('rows', () => {
     expect([title.unreadable !== undefined, row.id, row.wave]).toEqual([true, '01', line.split('|')[1].replace(/\*\*/g, '').trim()]);
   });
 
-  it("a cell nobody can read that opens with a number, or stands beside an issue, is no wave's title", () => {
-    for (const line of ['| 2 rows | | the reader | — | A |', '| the reader | CUL-2 | y | — | A |']) expect(parsePage(table('| **Wave 1** | | | | |', line, '| 01 | CUL-1 | x | — | A |')).rows.map((r) => r.wave)).toEqual(['Wave 1', 'Wave 1']);
+  // "TBD" became the title, and the row the PM had parked under "Not now" started.
+  it("a cell nobody can read that opens with a number, stands beside an issue, or sets nothing aside is no wave's title", () => {
+    for (const line of ['| 2 rows | | the reader | — | A |', '| the reader | CUL-2 | y | — | A |', '| Later | CUL-2 | y | — | A |', '| TBD | — | y | — | A |', '| PR-04 | | y | — | A |', '| U1 | — | y | — | — |']) expect(parsePage(table('| **Wave 1** | | | | |', line, '| 01 | CUL-1 | x | — | A |')).rows.map((r) => r.wave)).toEqual(['Wave 1', 'Wave 1']);
   });
 
   it('a row with nothing beside its number is a row, and a wave ends with its table', () => {

@@ -51,7 +51,7 @@ export const READY: Mutant[] = [
   { check: 'a wait on work: in bold', file: F, from: 'String.raw`[*_]*\\[?(?:PR[- ]', to: 'String.raw`\\[?(?:PR[- ]' },
   { check: 'or in italics', file: F, from: 'plain(row.note.replace(/\\]\\([^)]*\\)/g, \']\'))', to: 'row.note.replace(/\\]\\([^)]*\\)/g, \']\')' },
   { check: 'and a name with a line in it is one name', file: F, from: 's.replace(/(?<!\\w)_+|_+(?!\\w)/g, \'\')', to: 's.replace(/_+/g, \'\')' },
-  { check: 'a title in italics is read as its words', file: F, from: 'SET_ASIDE.test(plain(x))', to: 'SET_ASIDE.test(x)' },
+  { check: 'a title in italics is read as its words', file: F, from: 'SET_ASIDE.test(plain(title))', to: 'SET_ASIDE.test(title)' },
   { check: 'and its reason is read past the bold', file: F, from: '\\]?[*_]*`;', to: '\\]?`;' },
   { check: 'two of them joined by "and"', file: F, from: '(?:,? and |, )', to: '(?:, )' },
   { check: 'or by a comma', file: F, from: '(?:,? and |, )', to: '(?:,? and )' },
