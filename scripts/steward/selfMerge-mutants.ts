@@ -131,7 +131,7 @@ const MUTANTS: Mutant[] = [
   { check: "a file's name is no look", file: S, from: ".replace(/[\\w./-]+\\.(?:md|ts|html)\\b/g, ' ')", to: '' },
   { check: 'a FAIL no one can read holds where only a look is read', file: S, from: 'for (const b of bad) wrong.push(', to: 'for (const b of [] as string[]) wrong.push(' },
   { check: 'a test is no fix', file: S, from: "fix.every((f) => isTest(f) || ", to: 'fix.every((f) => ' },
-  { check: "main's edit merged in is no fix", file: EV, from: '.filter((f) => own(from.c, f) !== own(to.c, f))', to: '' },
+  { check: "main's edit merged in is no fix", file: EV, from: '!merged || own(from.c, f) !== own(to.c, f)', to: 'Boolean(f)' },
   { check: 'a verdict on a line that opens with Review is read', file: S, from: ' && !(/^\\W*review\\b/i.test(l) && /\\b(PASS|FAIL|BROKEN)\\b/.test(l))', to: '' },
   { check: 'one look a change', file: S, from: 'if (lines.length > 1) out.push(', to: 'if (false) out.push(' },
   { check: 'a failed look holds', file: S, from: '    if (l.verdict !== \'PASS\') out.push(', to: '    if (false) out.push(' },
