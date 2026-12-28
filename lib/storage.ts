@@ -308,32 +308,6 @@ export async function getSignedUrl(
   return data.signedUrl;
 }
 
-/**
- * Whether Storage holds an object, in three answers. `getSignedUrl`'s null is not one of them:
- * it is the same null for "no such object" and for a phone that is offline, and a queue that
- * reads the second as the first spends a row's attempts on the network (CUL-3372).
- *
- * Storage looks the object up before it signs, so a URL means it is there. The URL is dropped
- * unread. Only its own not-found (`statusCode` '404', sent inside an HTTP 400) is `absent`;
- * everything else, an expired session or a server error included, says nothing about the object.
- * One case it cannot tell apart: Storage answers not-found for an object the caller may not see,
- * so a request sent with no session at all reads as `absent`.
- */
-export async function storageObjectState(
-  bucket: string,
-  storagePath: string,
-): Promise<'present' | 'absent' | 'unknown'> {
-  try {
-    const { data, error } = await supabase.storage.from(bucket).createSignedUrl(storagePath, 60);
-    if (data?.signedUrl) return 'present';
-    const { status, statusCode } = (error ?? {}) as { status?: number; statusCode?: string };
-    return status === 404 || String(statusCode) === '404' ? 'absent' : 'unknown';
-  } catch (e) {
-    console.warn('[storage] could not ask for an object:', bucket, e instanceof Error ? e.message : e);
-    return 'unknown';
-  }
-}
-
 // Batch-sign many storage paths in ONE request — the right primitive for a LIST
 // surface (the Foods-tab thumbnails, B-004 PR 6). Signing each path with its own
 // getSignedUrl would fire N network round-trips per focus — the many-request

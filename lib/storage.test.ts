@@ -86,7 +86,7 @@ jest.mock('expo-image-manipulator', () => ({
 const mockManipulateAsync = require('expo-image-manipulator').manipulateAsync as jest.Mock;
 
 import {
-  persistCapture, persistRemoteObject, stageForShare, getSignedUrl, getSignedUrls, storageObjectState, buildMedicationPhotoPath,
+  persistCapture, persistRemoteObject, stageForShare, getSignedUrl, getSignedUrls, buildMedicationPhotoPath,
   compressForUpload, MAX_EDGE_PX,
   getPetPhotoUrl, peekPetPhotoUrl, evictPetPhotoUrl, markPetPhotoChanged, clearPetPhotoLinks,
   petPhotoVersion, PET_PHOTO_LINK_TTL_SEC, PET_PHOTO_LINK_MIN_REMAINING_MS,
@@ -373,41 +373,6 @@ describe('persistCapture (B-104)', () => {
       expect(await persistRemoteObject('https://signed/doc.pdf', 'doc-3.pdf'))
         .toBe('file:///document/attachments/doc-3.pdf');
     });
-  });
-});
-
-// CUL-3372: a queue acts on this answer, so "could not ask" is never read as "not there".
-describe('storageObjectState', () => {
-  const ask = () => storageObjectState('nyx-vet-documents', 'pet-1/d1.jpg');
-  const refused = (status: number | undefined, statusCode?: string) =>
-    mockStorageControl.createSignedUrl.mockResolvedValue({ data: null, error: { message: 'x', status, statusCode } });
-  beforeEach(() => mockStorageControl.createSignedUrl.mockReset());
-
-  it('a URL means it is there', async () => {
-    mockStorageControl.createSignedUrl.mockResolvedValue({ data: { signedUrl: 'https://signed/d1' }, error: null });
-    expect(await ask()).toBe('present');
-  });
-
-  it("Storage's not-found (a 400 that carries '404') means it is not", async () => {
-    refused(400, '404');
-    expect(await ask()).toBe('absent');
-    refused(404, '404');
-    expect(await ask()).toBe('absent');
-  });
-
-  it.each([
-    ['offline', undefined, undefined], ['an expired session', 400, '403'], ['a refused one', 401, '401'],
-    ['a rate limit', 429, '429'], ['a server error', 500, '500'], ['a bad request', 400, '400'],
-  ])('%s is unknown', async (_n, status, code) => {
-    refused(status, code);
-    expect(await ask()).toBe('unknown');
-  });
-
-  it('a throw is unknown', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    mockStorageControl.createSignedUrl.mockRejectedValue(new Error('network'));
-    expect(await ask()).toBe('unknown');
-    warn.mockRestore();
   });
 });
 

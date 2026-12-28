@@ -81,6 +81,8 @@ it('a paper an earlier build recorded without its file is fetched and saved agai
   expect(stale.localUri).toBe('');
   await cacheVetDocumentPage(stale, 'https://signed/p1');
   expect((await page()).localUri).toBe(HERE);
+  // The file is really there, which is also what lets a later rename or delete be pushed: the
+  // document queue uploads the row's own path before it sends the row.
   expect(mockFiles.has(HERE)).toBe(true);
 });
 
