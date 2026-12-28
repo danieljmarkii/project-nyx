@@ -127,7 +127,7 @@ const MUTANTS: Mutant[] = [
   { check: 'a hard space between the words is one', file: S, from: '|&nbsp;/g', to: '/g' },
   { check: 'one word bold', file: S, from: 'replace(/[*_~`]+/g, \' \')', to: 'trim()' },
   { check: 'a moved line is a fix', file: EV, from: '!merged || own(', to: 'own(' },
-  { check: 'a rollback stops at every steward script', file: MC, from: '^scripts/steward/[^/]+\\.(sh|ts)$', to: '^scripts/steward/(merge-check|rollback|rollback-cli|deploys|selfMerge|selfMerge-cli)\\.(sh|ts)$' },
+  { check: 'a rollback stops at every steward script', file: MC, from: '(merge-check\\.sh|[^/]+\\.ts)$', to: '(merge-check\\.sh|(rollback|deploys|selfMerge)(-cli)?\\.ts)$' },
   { check: "a file's name is no look", file: S, from: ".replace(/[\\w./-]+\\.(?:md|ts|html)\\b/g, ' ')", to: '' },
   { check: 'a FAIL no one can read holds where only a look is read', file: S, from: 'for (const b of bad) wrong.push(', to: 'for (const b of [] as string[]) wrong.push(' },
   { check: 'a test is no fix', file: S, from: "fix.every((f) => isTest(f) || ", to: 'fix.every((f) => ' },
