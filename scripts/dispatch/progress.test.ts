@@ -16,7 +16,6 @@ import {
   localTime,
   nextFromPlan,
   nextFromQueued,
-  progressEmail,
   quantile,
   renderProgress,
   sinceOf,
@@ -24,6 +23,7 @@ import {
   unitsFromPlan,
   validateProgress,
   type ProgressInput,
+  type ProjectIssue,
   type Unit,
 } from './progress.ts';
 
@@ -48,12 +48,12 @@ function auditInput(over: Partial<ProgressInput> = {}): ProgressInput {
 }
 
 const AUDIT_2356 = [
-  'Progress: 25 of 38 merged (66%) ▓▓▓▓▓▓░░░░ · W-A 3/3 · W-B 1/2 · W-C 0/1 · W-D 0/1 · W-E 0/2 · no milestone 21/29 · 3 in flight',
+  'Progress: 25 of 40 merged (63%) ▓▓▓▓▓▓░░░░ · W-A 3/3 · W-B 1/2 · W-C 0/1 · W-D 0/1 · W-E 0/2 · no milestone 21/31 · 3 in flight',
   'Scope: not read',
   'Moved since Oct 5 18:56 CT: merged CUL-1613 (#1080), CUL-1522 (#1081), CUL-1617 (#1079), CUL-1614 (#1082), CUL-1615 (#1083), CUL-1621 (#1084), CUL-1622 (#1084) · stopped CUL-1616 (Auto mode blocks hook edits) · launched CUL-1522, CUL-1613, CUL-1616, CUL-1617, CUL-1614, CUL-1615, CUL-1621, CUL-1622, CUL-1623, CUL-1624, CUL-1517',
   'Next: on CUL-1623 merging (its merge gate): CUL-1624 · on CUL-1623 + CUL-1624 merging (its merge gate): CUL-1517',
   'On you: CUL-1616 (Waiting on PM); CUL-955 (Waiting on PM)',
-  "Estimate: 3 rows to run ≈ 1 round of 4 slots ≈ 36–61 min of running time, not a date (basis: 6 merged launches here, launch to merge p25 36 min · median 52 · p75 61); not counted: 2 waiting on you or a gate, 8 not on dispatch's run (no row, or worked by hand)",
+  "Estimate: 3 rows to run ≈ 1 round of 4 slots ≈ 36–61 min of running time, not a date (basis: 6 merged launches here, launch to merge p25 36 min · median 52 · p75 61); not counted: 2 waiting on you or a gate, 10 not on dispatch's run (no row, or worked by hand)",
 ].join('\n');
 
 describe('The workflow audit at 23:56Z on 10/6 (the dry run)', () => {
@@ -77,10 +77,16 @@ describe('The workflow audit at 23:56Z on 10/6 (the dry run)', () => {
     expect(cyclesFrom([{ ...F.LAUNCHES[0], at: F.NOW }], F.PRS)).toEqual([]);
   });
 
-  it('counts children, never their parent; drops canceled and duplicate issues', () => {
+  // CUL-3387: a project read 100% merged with its main issue open, once the one part filed under it had merged.
+  it('counts an open parent as work left beside its parts, and a closed one by its parts alone', () => {
+    const ids = (over: Partial<ProjectIssue>) => unitsFromIssues([{ id: 'CUL-1', stateType: 'unstarted', ...over }, { id: 'CUL-2', stateType: 'completed', parentId: 'CUL-1' }], [], []).map((u) => [u.id, u.state]);
+    expect(ids({})).toEqual([['CUL-1', 'unscheduled'], ['CUL-2', 'merged']]);
+    expect(ids({ stateType: 'completed' })).toEqual([['CUL-2', 'merged']]);
+    expect(auditInput().units.map((u) => u.id)).toEqual(expect.arrayContaining(['CUL-1612', 'CUL-1366']));
+  });
+
+  it('drops canceled and duplicate issues', () => {
     const ids = auditInput().units.map((u) => u.id);
-    expect(ids).not.toContain('CUL-1612');
-    expect(ids).not.toContain('CUL-1366');
     expect(ids).not.toContain('CUL-923');
     expect(ids).not.toContain('CUL-1453');
     expect(ids).toContain('CUL-1466');
@@ -376,29 +382,5 @@ describe('the lines', () => {
     expect(validateProgress(AUDIT_2356 + '\nPR body: …')).toContain('7 lines, not 6');
     expect(validateProgress(AUDIT_2356.split('\n').reverse().join('\n'))).toContain('line 1 does not start "Progress:"');
     expect(validateProgress(AUDIT_2356.replace('CUL-1616', '<issue id="x">CUL-1616</issue>'))).toContain('a link tag; write plain ids');
-  });
-});
-
-describe('the email (dispatcher only, self only, the six lines only)', () => {
-  const OWNER = 'pm@example.test';
-
-  it('one recipient, the owner given; the body is the update, unchanged', () => {
-    const e = progressEmail(AUDIT_2356, F.ALIAS, F.NOW, OWNER);
-    expect(e).toEqual({ to: OWNER, subject: '/dispatch progress · The workflow audit · Oct 6 18:56 CT', body: AUDIT_2356 });
-  });
-
-  it('no address in the session context: skipped, and it says why', () => {
-    expect(progressEmail(AUDIT_2356, F.ALIAS, F.NOW)).toEqual({ skipped: 'no owner address in the session context' });
-    expect(progressEmail(AUDIT_2356, F.ALIAS, F.NOW, '  ')).toEqual({ skipped: 'no owner address in the session context' });
-  });
-
-  it('never a list of recipients', () => {
-    expect(progressEmail(AUDIT_2356, F.ALIAS, F.NOW, `${OWNER}, other@example.test`)).toHaveProperty('skipped');
-    expect(progressEmail(AUDIT_2356, F.ALIAS, F.NOW, `${OWNER};other@example.test`)).toHaveProperty('skipped');
-  });
-
-  it('anything beyond the six lines is not sent', () => {
-    const e = progressEmail(`${AUDIT_2356}\nFrom the children: …`, F.ALIAS, F.NOW, OWNER);
-    expect(e).toEqual({ skipped: 'not the six-line update (7 lines, not 6)' });
   });
 });

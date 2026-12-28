@@ -8,7 +8,7 @@
 //   node --experimental-strip-types scripts/dispatch/cli.ts plan <facts.json> [--row] [--board digest|table] [--for-pr [CUL-NNN …]]
 //   node --experimental-strip-types scripts/dispatch/cli.ts check-update <update.md> <facts.json>
 //   node --experimental-strip-types scripts/dispatch/cli.ts check-board <board.md> <facts.json>
-//   node --experimental-strip-types scripts/dispatch/cli.ts progress <facts.json> [--for-pr [CUL-NNN …]] [--email <owner>]
+//   node --experimental-strip-types scripts/dispatch/cli.ts progress <facts.json> [--for-pr [CUL-NNN …]]
 //   node --experimental-strip-types scripts/dispatch/cli.ts readout <facts.json>
 //
 // facts.json: PlanInput (plan.ts) with each project's `description` given inline or as
@@ -77,7 +77,7 @@ import { aliasOf, parsePage, slugOf } from './page.ts';
 import { askedAfter, findPrompts, promptLine, unread } from './permission.ts';
 import { launchesOf, planDispatch, type Plan, type PlanInput, type ProjectInput } from './plan.ts';
 import { kickoff, readout, renderKickoff, whyNoOffer, type Kickoff } from './preflight.ts';
-import { cyclesFrom, holdsFromPlan, localTime, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
+import { cyclesFrom, holdsFromPlan, localTime, nextFromPlan, nextFromQueued, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
 import { ownSession, readOwnRecord, unreadFrom, utc, type SessionRecord } from './record.ts';
 import { LIVE_HARM } from './sort.ts';
 import { waveLines } from './wave.ts';
@@ -538,20 +538,19 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
 }
 
 // The progress update (CUL-1624). It reads `wakes` (above) and two more facts:
-// `progressSince` (the newest `**/dispatch progress**` update's time) and, for a project with
+// `progressSince` (when the block was last shown) and, for a project with
 // no run-order table, `projectIssues` (every issue: id, state type, milestone, labels,
-// parent). The owner's address is an argument read from the session context, never a fact
-// in a file.
+// parent).
 type ProgressFacts = Loaded & { progressSince?: string; projectIssues?: ProjectIssue[] };
 
 // `next`: what is still to read and the look this update books, printed after it and in no update.
 function progress(f: ProgressFacts): { alias: string; text: string; next: string[] } {
   const p = planDispatch(f);
   const { owner } = f.state;
-  // This chat's morning routine outlives the project's move to another one, which posts its own.
+  // This chat's old morning routine outlives the project's move to another one.
   if (!owner.mine) {
     const who = owner.session ?? 'another session';
-    const text = [`Moved: ${who} runs this project now. Post and mail nothing here.`, owner.unread ? `Not read: ${owner.unread}. Make that read, then run progress again.` : `Turn this chat's "/dispatch progress · ${p.alias}" routine off: ${who} sends its own.`];
+    const text = [`Moved: ${who} runs this project now. Post nothing here.`, owner.unread ? `Not read: ${owner.unread}. Make that read, then run progress again.` : `This chat's "/dispatch progress · ${p.alias}" routine is retired: name it to the PM, whose word turns it off.`];
     return { alias: p.alias, text: text.join('\n'), next: [] };
   }
   const own = f.launches.filter((l) => l.project === p.alias);
@@ -652,15 +651,12 @@ if (cmd === 'plan' && a) {
   process.exit(errs.length ? 1 : 0);
 } else if (cmd === 'progress' && a) {
   const f = load(a, true) as ProgressFacts;
-  const { alias, text, next } = progress(f);
-  if (flags.includes('--email')) console.log(JSON.stringify(progressEmail(text, alias, f.now, flags[flags.indexOf('--email') + 1]), null, 2));
-  else {
-    const keep = flags.includes('--for-pr') ? flags.slice(flags.indexOf('--for-pr') + 1).filter((x) => /^CUL-\d+$/.test(x)) : [];
-    console.log(flags.includes('--for-pr') ? prSafe(text, keep) : [text, ...(next.length ? ['', ...next] : [])].join('\n'));
-  }
+  const { text, next } = progress(f);
+  const keep = flags.includes('--for-pr') ? flags.slice(flags.indexOf('--for-pr') + 1).filter((x) => /^CUL-\d+$/.test(x)) : [];
+  console.log(flags.includes('--for-pr') ? prSafe(text, keep) : [text, ...(next.length ? ['', ...next] : [])].join('\n'));
 } else if (cmd === 'readout' && a) {
   const f = load(a);
   console.log(readout(planDispatch(f), f.run ?? fail('readout needs `run` in the facts file')));
 } else {
-  fail('usage: cli.ts plan <facts.json> [--row] [--board digest|table] [--for-pr] | check-update <update.md> <facts.json> | check-board <board.md> <facts.json> | progress <facts.json> [--for-pr] [--email <owner>] | readout <facts.json>');
+  fail('usage: cli.ts plan <facts.json> [--row] [--board digest|table] [--for-pr] | check-update <update.md> <facts.json> | check-board <board.md> <facts.json> | progress <facts.json> [--for-pr] | readout <facts.json>');
 }
