@@ -30,8 +30,12 @@ const check = (...a: Parameters<typeof printed>) => readCheck(printed(...a)) as 
 describe('what the merge check printed', () => {
   it('is its commit, its reasons and what it deploys', () => {
     const lines = ["production: landing it is a production write; a self-merge waits for the PM's typed merge", '  deploys   generate-report (shipping code changed)', '  edits     scripts/steward/pull.ts'];
-    expect(check([GUARD], { lines })).toEqual({ head: 'a1b2c3d', held: true, verdict: 'REVIEW', why: ['deploys: generate-report (shipping code changed)', 'edits: scripts/steward/pull.ts', `held: ${GUARD}`] });
-    expect(check([])).toEqual({ head: 'a1b2c3d', held: false, verdict: 'CLEAN', why: [] });
+    expect(check([GUARD], { lines })).toEqual({ head: 'a1b2c3d', held: true, open: false, verdict: 'REVIEW', why: ['deploys: generate-report (shipping code changed)', 'edits: scripts/steward/pull.ts', `held: ${GUARD}`] });
+    expect(check([])).toEqual({ head: 'a1b2c3d', held: false, open: true, verdict: 'CLEAN', why: [] });
+    // A conflict prints no self merge line, and a rollback says it another way.
+    const none = printed([]).replace('self-merge: open\n', '');
+    expect(readCheck(none)).toMatchObject({ held: false, open: false });
+    expect(readCheck(none.replace('main: clean', 'production: a rollback of #7 (abc1234) restores code main held; its deploy needs no typed word (CUL-2885)\nmain: clean'))).toMatchObject({ open: true });
   });
 
   it('a rollback that edits the gate prints no self merge line, and is held', () => {
@@ -57,6 +61,8 @@ describe('what is put right before anybody is asked', () => {
   it.each([
     ['a review nobody ran', { body: 'b' }, 'run that review'],
     ['a verdict line in another form', { body: 'Review: code-reviewer PASS' }, 'write it in the form'],
+    ['a review of an earlier commit', { body: 'Review: code-reviewer · PASS · at abc1234 · pass 1 of 1', afterReview: { abc1234: ['lib/a.ts', 'docs/sessions/x.md'] } }, 'have it read this commit'],
+    ['a review at a commit nobody here holds', { body: 'Review: code-reviewer · PASS · at abc1234 · pass 1 of 1', afterReview: { abc1234: 'is not a commit this clone holds, or is ambiguous' } }, 'fetch the branch'],
     ['no plan passed', { plan: null }, '--plan'],
     ['no body read', { body: null }, '--pr'],
   ])('%s', (_n, o, says) => {
@@ -79,7 +85,10 @@ describe('what is put right before anybody is asked', () => {
   it('a review that failed, and a file the plan left out, are the PM\'s', () => {
     const failed = gate({ body: 'Review: code-reviewer · FAIL · at abc1234 · pass 2 of 2' });
     const outside = gate({ files: ['lib/a.ts', 'lib/b.ts'], body: 'Review: code-reviewer · PASS · at abc1234 · pass 1 of 1' });
-    for (const why of [failed, outside, [GUARD]]) {
+    const after = (agent: string, moved: string[]) => gate({ plan: `**Files.** \`lib/a.ts\`\n\n**Reviews.** \`${agent}\``, body: `Review: ${agent} · PASS · at abc1234 · pass 1 of 1`, afterReview: { abc1234: moved } });
+    const record = after('code-reviewer', ['docs/sessions/x.md']);
+    const capped = after('adversarial-reviewer', ['lib/a.ts']);
+    for (const why of [failed, outside, record, capped, [GUARD]]) {
       expect(why.length).toBeGreaterThan(0);
       expect(beforeAsking(check(why))).toEqual([]);
     }
@@ -157,10 +166,22 @@ describe("the PM's words", () => {
     ['merge 1819 when 1820 is green', [1819, 1820]],
     ['merge 1819, not 1820', [1819, 1820]],
     ['merge both, skip 1820', [1819, 1820]],
+    ['merge, skip the second one', [1819, 1820]],
+    ['merge all and skip the first', [1819, 1820]],
+    ['merge both, skip PR-02', [1819, 1820]],
+    ['merge both, skip eighteen twenty', [1819, 1820]],
+    ['merge, go ahead with the second only', [1819, 1820]],
+    ['merge, go with 2', [1819, 1820]],
+    ['merge, go 2', [1819, 1820]],
+    ['merge 1819, skip it', [1819]],
+    ['merge 1819, skip for now', [1819]],
+    ['merge, go slow', [1819]],
+    ['merge. go back', [1819]],
     ["don't merge 1819", [1819]],
     ['merge 1821', [1819]],
     ['merge it', [1819, 1820]],
     ['merge 1819 tomorrow', [1819]],
+    ['merge 1819, merge 1820 tomorrow', [1819, 1820]],
     ['yes', [1819]],
     ['go', [1819]],
     ['', [1819]],
@@ -178,7 +199,7 @@ describe('the record', () => {
     expect(self).toBe(`Merged by: session gate (self-merge: open) · at ${SHA}`);
     expect(whoMerged(`b\r\n\r\n${pm}\r\n`, SHA)).toBe('pm');
     expect(whoMerged(self, SHA)).toBe('self');
-    for (const [b, h] of [[self, NEXT], [self, undefined], [null, SHA], ['b', SHA], [`${self}\n${pm}`, SHA], [`- ${self}`, SHA], [`${self} or so`, SHA], ['Merged by: me', SHA]] as const) expect(whoMerged(b, h)).toBeUndefined();
+    for (const [b, h] of [[self, NEXT], [self, undefined], [null, SHA], ['b', SHA], [`${self}\n${pm}`, SHA], [`- ${self}`, SHA], [`${self} or so`, SHA], [`Merged by: me`, SHA]] as const) expect(whoMerged(b, h)).toBeUndefined();
   });
 
   it('takes the place of an older one, and stays above the signature', () => {
@@ -186,6 +207,9 @@ describe('the record', () => {
     const once = withRecord(signed, self);
     expect(once).toBe(`## What\n\nWhy.\n\n${self}\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n\nhttps://claude.ai/code/session_1`);
     expect(withRecord(once, pm)).toBe(once.replace(self, pm));
+    expect(withRecord(once.replace(self, `${self}\r`), pm)).toBe(once.replace(self, pm));
+    expect(withRecord('Merged by: hand, last time.', self)).toBe(`Merged by: hand, last time.\n\n${self}\n`); // their own words stay
+    expect(whoMerged(`Merged by: hand, last time.\n\n${self}\n`, SHA)).toBe('self');
     expect(withRecord('b', self)).toBe(`b\n\n${self}\n`);
     expect(withRecord('', self).trim()).toBe(self);
   });
@@ -294,11 +318,40 @@ process.stdout.write(fs.readFileSync(f));
     expect(bodyOf(7)).toBe('Why.');
   });
 
+  it('records nothing for one that conflicts, breaks its types, or was never said to be open', () => {
+    const arg = pr(7, []);
+    const file = path.join(dir, '7.txt');
+    const clean = fs.readFileSync(file, 'utf8');
+    for (const out of [clean.replace('MERGE CHECK: CLEAN', 'landing types: BROKEN\nMERGE CHECK: CONFLICT'), clean.replace('self-merge: open\n', '').replace('CLEAN', 'REVIEW')]) {
+      fs.writeFileSync(file, out);
+      expect(cli('record', arg, '--gate').code).toBe(1);
+      expect(cli('record', arg, '--typed', 'apply 88', ...PM).code).toBe(1);
+    }
+    fs.writeFileSync(file, clean.replace('CLEAN', 'CONFLICT'));
+    expect(cli('record', arg, '--typed', 'merge', ...PM).code).toBe(1);
+    expect(bodyOf(7)).toBe('Why.');
+  });
+
+  it('says what to run once they answer, and one answer merges every one it names', () => {
+    const args = [pr(7, [GUARD]), pr(8, [GUARD], { sha: NEXT })];
+    const asked = cli('ask', ...args);
+    const lines = asked.err.split('\n').filter((l) => l.startsWith('when they answer'));
+    expect(lines).toHaveLength(2);
+    args.forEach((arg, i) => {
+      const flags = /--ask (\w+) --asked ([\d,]+)$/.exec(lines[i])!;
+      const typed = ['record', arg, '--typed', 'merge 7 8', ...PM, '--ask', flags[1]];
+      expect(cli(...typed)).toMatchObject({ code: 1, out: expect.stringContaining('--asked') });
+      expect(cli(...typed, '--asked', flags[2]).code).toBe(0);
+    });
+    expect([whoMerged(bodyOf(7), SHA), whoMerged(bodyOf(8), NEXT)]).toEqual(['pm', 'pm']);
+  });
+
   it('refuses words that do not cover it, and a held one with no ask', () => {
     const held = pr(7, [GUARD]);
     const code = codeIn(cli('ask', held).out);
     const say = (text: string, ...more: string[]) => cli('record', held, '--typed', text, ...PM, ...more).code;
     expect(say('merge whatever you like', '--ask', code)).toBe(1);
+    expect(say('merge 7 tomorrow', '--ask', code)).toBe(1);
     expect(say('merge 8', '--asked', '7,8', '--ask', code)).toBe(1);
     expect(say('apply 88', '--ask', code)).toBe(1);
     expect(say('merge 7')).toBe(3);

@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 export type Checked = {
   head: string; // the commit it read, as short as it printed it
   held: boolean;
+  open: boolean; // it said, in its own words, that the gate alone merges it: silence is not that
   why: string[]; // why it is held, and what landing it deploys or edits
   verdict: 'CLEAN' | 'CONFLICT' | 'REVIEW';
 };
@@ -40,7 +41,8 @@ export function readCheck(out: string): Checked | string {
   const held = lines.includes('self-merge: held') || lines.some((l) => /^production: .*waits for the PM's typed merge$/.test(l));
   const why = lines.flatMap((l) => /^ {2}(?:held|deploys|edits) {2,}(.+)$/.exec(l)?.[0].trim().replace(/ {2,}/, ': ') ?? []);
   if (held && !why.length) return 'it is held and gives no reason';
-  return { head, held, why, verdict: verdict as Checked['verdict'] };
+  const open = !held && lines.some((l) => l === 'self-merge: open' || l.startsWith('production: a rollback of '));
+  return { head, held, open, why, verdict: verdict as Checked['verdict'] };
 }
 
 // What a session puts right before anybody is asked. Each is a thing it can do without the PM;
@@ -49,6 +51,10 @@ const NO_PLAN = /^held: rule 10: no plan was passed/;
 const FIRST: [RegExp, string][] = [
   [/; no typed merge clears it$/, 'do what it says'],
   [/^held: rule 10: review \S+ is named in the plan and the body has no `Review:` line/, 'run that review'],
+  // Read before the last change, a review of this commit is missing too. An adversarial one may have
+  // no pass left, and one that only a session record came after is not worth another.
+  [/^held: rule 10: review (?!adversarial-reviewer )\S+ read \S+, and (?!docs\/sessions\/[^\s,]+ changed after it$).* changed after it$/, 'have it read this commit'],
+  [/^held: rule 10: review \S+'s commit \S+ is not a commit this clone holds/, 'fetch the branch, or name the commit it read'],
   [/^held: rule 10: a `Review:` line the gate cannot read/, 'write it in the form the steward skill §7 reads'],
   [NO_PLAN, 'pass the plan comment with --plan, or say with --no-plan that its issue has none'],
   [/^held: rule 10: the PR body was not read/, 'pass the PR with --pr, its head pushed'],
@@ -76,7 +82,7 @@ export type Change = { pr: number; title: string; sha: string; checks: string; c
  * A native change GitHub had no Mac for, three tries over, is the PM's word too, and a word typed
  * before that was known does not cover it: so it is one of the reasons, and moves the code.
  */
-export const withNoMac = (c: Checked, line: string): Checked => ({ ...c, held: true, why: [...c.why, `held: ${line}`] });
+export const withNoMac = (c: Checked, line: string): Checked => ({ ...c, held: true, open: false, why: [...c.why, `held: ${line}`] });
 
 /** What the PM's word rests on: this commit of this PR, held for these reasons. */
 export function askCode(c: Pick<Change, 'pr' | 'sha'> & { check: Pick<Checked, 'why'> }): string {
@@ -131,7 +137,9 @@ export function renderAsk(changes: Change[]): string {
 // ---- the PM's words ---------------------------------------------------------------------------
 
 const GREEN = /\s+(?:when|once|as soon as|after|if)\s+(?:it|its|it's|they|they're|their|the|all|both|ci|checks?)?(?:\s*(?:is|are|ci|checks?|goes|go|turns?|all|both|have|has))*\s*(?:green|pass(?:es|ed)?)$/;
-const OTHER = /^(?:(?:go|start|launch|skip)\s+[\w\s#-]+|please|thanks|thank you|yes|ok|okay)$/;
+// What may stand beside a merge: a row started by its number, or thanks. Never `skip`: "skip the last
+// one" and "skip PR-02" can each leave out a change this asked about.
+const OTHER = /^(?:(?:go|start|launch)(?:\s+(?:and\s+)?(?:pr-\d+[a-z]?|cul-\d+|\d\d[a-z]?))+|please|thanks|thank you|yes|ok|okay)$/;
 const LIST = /^#?\d+(?:(?:\s*(?:and|&|\+)\s*|\s+)#?\d+)*$/;
 
 /**
@@ -143,10 +151,9 @@ export function readWord(text: string, asked: number[]): number[] | string {
   const said = text.toLowerCase().replace(/[’‘]/g, "'").replace(/[`*"“”]/g, '').trim();
   const got = new Set<number>();
   // `merge 18, 19 and 20`: a comma between two numbers is no new clause.
-  for (const raw of said.replace(/(\d)\s*,\s*(?:and\s+)?(?=#?\d)/g, '$1 ').split(/[,.;!\n]+|\s+(?:and|then)\s+(?=(?:go|start|launch|skip)\b)/)) {
+  for (const raw of said.replace(/(\d)\s*,\s*(?:and\s+)?(?=#?\d)/g, '$1 ').split(/[,.;!\n]+|\s+(?:and|then)\s+(?=(?:go|start|launch)\b)/)) {
     const clause = raw.trim();
-    // `skip 1820` beside "merge both" is about the merge, whatever row it was meant for.
-    if (!clause || (OTHER.test(clause) && !asked.some((n) => new RegExp(`\\b${n}\\b`).test(clause)))) continue;
+    if (!clause || OTHER.test(clause)) continue;
     const m = /^(?:please\s+|yes\s+|ok(?:ay)?\s+)?merge(?=\s|$)\s*(.*)$/.exec(clause);
     if (!m) return `"${clause}" is not a merge, and may change what one covers`;
     const what = ` ${m[1]}`.replace(GREEN, '').trim().replace(/^(?:prs?|pull requests?)\s+(?=#?\d)/, '').replace(/\s+(?:please|now)$/, '');
@@ -164,14 +171,13 @@ export function readWord(text: string, asked: number[]): number[] | string {
 
 export type By = { by: 'self' } | { by: 'pm'; session: string };
 const RECORD = /^Merged by: (?:(session gate \(self-merge: open\))|PM word, typed in ([\w-]+)) · at ([0-9a-f]{40})$/;
-const ANY_RECORD = /^Merged by:/;
 
 export const recordLine = (who: By, sha: string): string =>
   `Merged by: ${who.by === 'self' ? 'session gate (self-merge: open)' : `PM word, typed in ${who.session}`} · at ${sha}`;
 
 /** The body with this record in it, in place of any before it. */
 export function withRecord(body: string, line: string): string {
-  const kept = body.split('\n').filter((l) => !ANY_RECORD.test(l));
+  const kept = body.split('\n').filter((l) => !RECORD.test(l.trimEnd()));
   // Above the line that signs a session's body, which stays the last thing in it.
   const sign = kept.findIndex((l) => /^🤖 Generated with /u.test(l));
   if (sign < 0) return `${kept.join('\n').trimEnd()}\n\n${line}\n`;
@@ -180,7 +186,7 @@ export function withRecord(body: string, line: string): string {
 
 /** Who said merge, by the one record that names the commit that merged; nothing when none does. */
 export function whoMerged(body: string | null | undefined, head: string | undefined): 'self' | 'pm' | undefined {
-  const lines = (body ?? '').split('\n').map((l) => l.trimEnd()).filter((l) => ANY_RECORD.test(l));
+  const lines = (body ?? '').split('\n').map((l) => l.trimEnd()).filter((l) => RECORD.test(l));
   const m = lines.length === 1 ? RECORD.exec(lines[0]) : null;
   if (!m || !head || m[3] !== head) return undefined;
   return m[1] ? 'self' : 'pm';

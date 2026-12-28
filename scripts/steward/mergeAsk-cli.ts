@@ -4,7 +4,7 @@
 //
 //   scripts/steward/mergeAsk-cli.ts ask <pr>=<file> [<pr>=<file> ...]
 //       Prints the one message for the PM. Show it whole. On stderr, what to put right first in
-//       each it left out. `--no-plan <pr,pr>`, here and below: no plan was ever posted on that
+//       each it left out, and the `record` line for each it asked about. `--no-plan <pr,pr>`, here and below: no plan was ever posted on that
 //       one's issue, so there is none to pass and the hold is the PM's. Exit 0 when it asks about every one, 1 when any was left out.
 //
 //   scripts/steward/mergeAsk-cli.ts record <pr>=<file> --gate
@@ -102,6 +102,9 @@ if (verb === 'ask') {
     else ask.push(c);
   }
   if (ask.length) console.log(renderAsk(ask));
+  // For the session, not for the PM: what to run once they have typed it.
+  const ns = ask.map((c) => c.pr).join(',');
+  for (const c of ask) console.error(`when they answer, right before its merge: mergeAsk-cli.ts record ${c.pr}=<its last check> --typed "<their words>" --in <this session> --ask ${askCode(c)} --asked ${ns}`);
   process.exit(ask.length === all.length ? 0 : 1);
 }
 
@@ -110,21 +113,23 @@ if (verb === 'record') {
   const change = withChecks(bare);
   const { pr, sha, check } = change;
   if (change.checks !== 'green') refuse(`#${pr}'s checks are ${change.checks}: nothing merges yet`);
+  if (check.verdict === 'CONFLICT') refuse(`#${pr} conflicts with its base, or breaks its types: nothing merges yet`);
   const typed = opt('--typed');
   if (rest.includes('--gate') === (typed !== undefined)) fail('say who: --gate, or --typed "<the words>" --in <session id>');
   let who: By = { by: 'self' };
   if (typed === undefined) {
     if (check.held) refuse(`#${pr} is held, so the gate alone does not merge it`);
+    if (!check.open) refuse(`the check never said #${pr} is open`);
   } else {
     const session = opt('--in') ?? '';
     if (!/^session_\w+$/.test(session)) fail('--in names the session the PM typed it in (session_…)');
     who = { by: 'pm', session };
     // An open one the PM merges all the same: an applied migration, or a hold of their own.
-    const applied = !check.held && /^\s*`?apply\s+\d+`?\s*$/i.test(typed);
+    const applied = check.open && /^\s*`?apply\s+\d+`?\s*$/i.test(typed);
     if (!applied) {
       const asked = numbers(opt('--asked') ?? String(pr));
       const got = readWord(typed, asked);
-      if (typeof got === 'string') refuse(`${got}. Ask again`);
+      if (typeof got === 'string') refuse(`${got}. Ask again${opt('--asked') ? '' : ', or name every PR of the ask they answered with --asked'}`);
       if (!got.includes(pr)) refuse(`those words leave #${pr} out`);
     }
     if (check.held) {
