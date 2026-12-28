@@ -12,12 +12,13 @@ jest.mock('../../lib/recordNeighbours', () => ({ AROUND_HOURS: 4, readAroundIt: 
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { AroundIt } from './AroundIt';
 
-const props = { eventId: 'v', petId: 'p1', eventType: 'vomit', occurredAt: '2026-06-10T12:00:00.000Z', species: 'cat', sex: 'female' as const };
+const props = { eventId: 'v', petId: 'p1', eventType: 'vomit', occurredAt: '2026-06-10T12:00:00.000Z', species: 'cat', sex: 'female' as const, revision: 0 };
 const AROUND = {
   before: [{ id: 'm', category: 'meal', title: 'Meal', detail: 'Acme · Rabbit · refused', when: '40 min before' }],
   self: { category: 'symptom', title: 'This vomit', when: null },
   after: [{ id: 'k', category: 'look', title: 'Noticed', detail: 'off', when: '1 h after' }],
   orderMayDiffer: false,
+  eveningBeforeLeftOut: false,
 };
 
 beforeEach(() => mockRead.mockReset().mockResolvedValue(AROUND));
@@ -39,10 +40,25 @@ it('draws morning to night with the entry in its place, each row one sentence', 
   );
 });
 
-it('says the order may differ once a found time is on the list', async () => {
+it('says the order may differ once an inexact time is on the list', async () => {
   mockRead.mockResolvedValue({ ...AROUND, orderMayDiffer: true });
   const { findByText } = render(<AroundIt {...props} />);
-  await findByText(/when it was seen, not when it happened, so the order may differ/);
+  await findByText('A found or estimated time isn’t exact, so the order may differ.');
+});
+
+it('says the evening before is not shown when the reach passes midnight', async () => {
+  mockRead.mockResolvedValue({ ...AROUND, eveningBeforeLeftOut: true });
+  const { findByText } = render(<AroundIt {...props} />);
+  await findByText('Logged up to 4 hours before or after, the same day. The evening before isn’t shown.');
+});
+
+it('reads again when a rating is saved on this screen, and when the entry is moved in time', async () => {
+  const { findByTestId, rerender } = render(<AroundIt {...props} />);
+  await findByTestId('around-it');
+  rerender(<AroundIt {...props} revision={1} />);
+  await waitFor(() => expect(mockRead).toHaveBeenCalledTimes(2));
+  rerender(<AroundIt {...props} revision={1} occurredAt="2026-06-10T13:00:00.000Z" />);
+  await waitFor(() => expect(mockRead).toHaveBeenCalledTimes(3));
 });
 
 it('is absent while reading and when nothing else was that close', async () => {

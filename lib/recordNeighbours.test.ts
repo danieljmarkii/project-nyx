@@ -266,6 +266,8 @@ describe('Around it (criterion 10)', () => {
     const a = (await around('i', 'itch', t))!;
     expect(a.after.map((r) => r.when)).toEqual([expect.stringMatching(/^between /), expect.stringMatching(/^~/)]);
     expect(a.orderMayDiffer).toBe(true);
+    mockRaw.prepare(`UPDATE events SET deleted_at = 'x' WHERE id = 'v'`).run();
+    expect((await around('i', 'itch', t))!).toMatchObject({ after: [{ id: 's' }], orderMayDiffer: true });
   });
 
   it('a found window reaches from its start: a refused breakfast inside it is listed', async () => {
@@ -285,6 +287,25 @@ describe('Around it (criterion 10)', () => {
     expect(a.before.map((r) => r.id)).toEqual(['v']);
     expect(a.after).toEqual([]);
     expect(a.self.title).toBe('What you noticed');
+  });
+
+  it('a row with no stored confidence prints its clock time, never a gap (C-10)', async () => {
+    const t = at(DAY, 12);
+    event('v', 'vomit', t);
+    meal('legacy', at(DAY, 11), null, { confidence: null });
+    expect((await around('v', 'vomit', t))!.before[0].when).toMatch(/^11:00/);
+  });
+
+  it('says the evening before is left out when four hours, or a found window, reach past midnight', async () => {
+    const left = async (id: string, h: number, o: Opts = {}) => {
+      const t = at(DAY, h);
+      event(id, 'itch', t, o);
+      event(`${id}-near`, 'sneeze', at(DAY, h, 5));
+      return (await around(id, 'itch', t))!.eveningBeforeLeftOut;
+    };
+    expect(await left('three', 3)).toBe(true);
+    expect(await left('four', 4)).toBe(false);
+    expect(await left('found', 7, { confidence: 'window', earliest: at('2026-06-09', 22), latest: at(DAY, 7) })).toBe(true);
   });
 
   it('nothing else that close is null, not an empty list', async () => {

@@ -196,6 +196,11 @@ export default function EventDetailScreen() {
   const { id, view } = useLocalSearchParams<{ id: string; view?: string | string[] }>();
   // Record (CUL-3332): Earlier / Later and Around it. Off, neither is mounted and neither reads.
   const recordOn = useAllowlistFlag('record');
+  // A rating or a dose's state saved here: Around it reads again.
+  const [saves, setSaves] = useState(0);
+  // The pager's bar, under the scroll frame. The Snackbar's band is measured from the window's
+  // foot, so the part of it over the bar is not over the frame. 0 without the bar.
+  const [pagerHeight, setPagerHeight] = useState(0);
   const { removeFromToday } = useEventStore();
   const { pets } = usePetStore();
   // The hero keeps the phone's crop at regular (CUL-2238); exactly HERO_HEIGHT on a phone.
@@ -332,7 +337,7 @@ export default function EventDetailScreen() {
   // under its last row. The room stays until the record is left: taking it away as the
   // message fades would drop the content under the owner's thumb (team call on CUL-3243).
   const snackSeat = useTransientSeat(false);
-  const bandInset = snackbarBandInset({ seat: snackSeat, tabHeight: TAB_HEIGHT, fontScale: PixelRatio.getFontScale() });
+  const bandInset = Math.max(0, snackbarBandInset({ seat: snackSeat, tabHeight: TAB_HEIGHT, fontScale: PixelRatio.getFontScale() }) - pagerHeight);
   const [footRoom, setFootRoom] = useState(0);
   const footRoomRef = useRef(0);
   const gainFootRoom = useCallback(async () => {
@@ -566,6 +571,7 @@ export default function EventDetailScreen() {
     try {
       // The shared write path, which also refreshes the Signal (CUL-1087).
       await rateMealIntake(event.id, next);
+      setSaves((n) => n + 1);
     } catch (e) {
       console.error('[event-detail] failed to update intake rating:', e);
       setIntakeRating(prev);
@@ -585,6 +591,7 @@ export default function EventDetailScreen() {
     setAdherence(next);
     try {
       await rateDoseAdherence(event.id, next);
+      setSaves((n) => n + 1);
     } catch (e) {
       console.error('[event-detail] failed to update adherence:', e);
       setAdherence(prev);
@@ -613,6 +620,7 @@ export default function EventDetailScreen() {
     setHowGiven(next);
     try {
       await recordDoseHowGiven(event.id, next);
+      setSaves((n) => n + 1);
     } catch (e) {
       console.error('[event-detail] failed to update vehicle:', e);
       setHowGiven(prev);
@@ -1453,6 +1461,7 @@ export default function EventDetailScreen() {
               petId={event.pet_id}
               eventType={event.event_type}
               occurredAt={event.occurred_at}
+              revision={saves}
               species={lookPet?.species}
               sex={lookPet?.sex}
             />
@@ -1481,6 +1490,7 @@ export default function EventDetailScreen() {
           eventType={event.event_type}
           occurredAt={event.occurred_at}
           view={typeof view === 'string' ? view : null}
+          onHeight={setPagerHeight}
         />
       ) : null}
 

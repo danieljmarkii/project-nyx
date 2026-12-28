@@ -8,12 +8,13 @@
 // Mounted only with `record` on; the screen holds the gate, and off it nothing here is read.
 
 import { useCallback, useState } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { colorRoles, theme } from '../../constants/theme';
 import type { EventTintCategory } from '../../lib/dayEvents';
 import { AROUND_HOURS, readAroundIt, type AroundIt as Around } from '../../lib/recordNeighbours';
 import { NODE_DOT_RING, NODE_DOT_SIZE, NODE_TINT_DAY, nodeDotColors } from '../recap/nodeTints';
+import { STACK_FONT_SCALE } from '../ui/IdentityRow';
 import { SectionLabel } from '../ui/SectionLabel';
 import { ThemedText } from '../ui/ThemedText';
 
@@ -22,6 +23,9 @@ interface Props {
   petId: string;
   eventType: string;
   occurredAt: string;
+  /** Moves when a rating or a dose's state was saved on this screen, so the list never keeps
+   *  the old words beside the new ones. */
+  revision: number;
   /** The record's pet, for a look's own words. */
   species?: string;
   sex?: 'male' | 'female' | 'unknown';
@@ -29,7 +33,7 @@ interface Props {
 
 type Answer = { state: 'reading' } | { state: 'failed' } | { state: 'read'; around: Around | null };
 
-export function AroundIt({ eventId, petId, eventType, occurredAt, species, sex }: Props) {
+export function AroundIt({ eventId, petId, eventType, occurredAt, revision, species, sex }: Props) {
   const [answer, setAnswer] = useState<Answer>({ state: 'reading' });
   const [attempt, setAttempt] = useState(0);
 
@@ -47,9 +51,9 @@ export function AroundIt({ eventId, petId, eventType, occurredAt, species, sex }
       return () => {
         stale = true;
       };
-      // `attempt` is the owner's Try again.
+      // `revision` is a save on this screen; `attempt` is the owner's Try again.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [eventId, petId, eventType, occurredAt, species, sex, attempt]),
+    }, [eventId, petId, eventType, occurredAt, species, sex, revision, attempt]),
   );
 
   if (answer.state === 'reading' || (answer.state === 'read' && answer.around === null)) return null;
@@ -82,7 +86,7 @@ function List({ around }: { around: Around }) {
   return (
     <>
       <ThemedText style={styles.caption}>
-        {`Logged up to ${AROUND_HOURS} hours before or after, the same day.`}
+        {`Logged up to ${AROUND_HOURS} hours before or after, the same day.${around.eveningBeforeLeftOut ? ' The evening before isn’t shown.' : ''}`}
       </ThemedText>
       <View style={styles.list}>
         {before.map((r, i) => (
@@ -95,7 +99,7 @@ function List({ around }: { around: Around }) {
       </View>
       {around.orderMayDiffer ? (
         <ThemedText style={styles.caption}>
-          A found time is when it was seen, not when it happened, so the order may differ.
+          A found or estimated time isn’t exact, so the order may differ.
         </ThemedText>
       ) : null}
     </>
@@ -119,6 +123,9 @@ function Row({
   last: boolean;
   self?: boolean;
 }) {
+  // At the largest text a time beside the words would leave them no room, so it goes under.
+  const stacked = useWindowDimensions().fontScale >= STACK_FONT_SCALE;
+  const time = when ? <ThemedText style={[styles.when, stacked && styles.whenUnder]}>{when}</ThemedText> : null;
   const dot = nodeDotColors(category, NODE_TINT_DAY, theme.colorNeutralLight);
   return (
     // One sentence to a screen reader; the row is a fact, not a door.
@@ -136,8 +143,9 @@ function Row({
       <View style={styles.words}>
         <ThemedText style={[styles.title, self && styles.titleSelf]}>{title}</ThemedText>
         {detail ? <ThemedText style={styles.detail}>{detail}</ThemedText> : null}
+        {stacked ? time : null}
       </View>
-      {when ? <ThemedText style={styles.when}>{when}</ThemedText> : null}
+      {stacked ? null : time}
     </View>
   );
 }
@@ -201,14 +209,19 @@ const styles = StyleSheet.create({
     lineHeight: theme.lineHeightBody,
     color: theme.colorTextSecondary,
   },
-  // Shrinks, so a long found window wraps rather than pushing the words off a narrow phone.
+  // Capped, so a long found window wraps rather than squeezing the words on a narrow phone.
   when: {
-    flexShrink: 1,
+    maxWidth: '40%',
     paddingVertical: theme.space0_75,
     fontSize: theme.textSM,
     lineHeight: theme.lineHeightBody,
     color: theme.colorTextSecondary,
     textAlign: 'right',
+  },
+  whenUnder: {
+    maxWidth: '100%',
+    paddingVertical: 0,
+    textAlign: 'left',
   },
   retry: {
     alignSelf: 'flex-start',

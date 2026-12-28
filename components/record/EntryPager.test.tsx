@@ -100,6 +100,25 @@ it('a slow answer for the entry before never lands on this one', async () => {
   expect(queryByText('9 of 9')).toBeNull();
 });
 
+it('reads its place again when the entry is moved in time', async () => {
+  const { rerender, findByText } = render(<EntryPager {...props} />);
+  await findByText('4 of 70');
+  mockRead.mockResolvedValue({ ...MIDDLE, position: { at: 5, of: 70 } });
+  rerender(<EntryPager {...props} occurredAt="2026-06-04T12:00:00.000Z" />);
+  await findByText('5 of 70');
+});
+
+it('tells the record how tall it is, and 0 once there is no bar', async () => {
+  const onHeight = jest.fn();
+  const { findByTestId, rerender, queryByTestId } = render(<EntryPager {...props} onHeight={onHeight} />);
+  fireEvent(await findByTestId('entry-pager'), 'layout', { nativeEvent: { layout: { height: 82 } } });
+  expect(onHeight).toHaveBeenLastCalledWith(82);
+  mockRead.mockResolvedValue(null);
+  rerender(<EntryPager {...props} eventId="e9" onHeight={onHeight} />);
+  await waitFor(() => expect(queryByTestId('entry-pager')).toBeNull());
+  expect(onHeight).toHaveBeenLastCalledWith(0);
+});
+
 it('both steps are at least 44pt, and the bar clears the home indicator', async () => {
   const { findByTestId, getByTestId } = render(<EntryPager {...props} />);
   for (const id of ['entry-earlier', 'entry-later']) {

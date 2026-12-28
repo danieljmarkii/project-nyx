@@ -11,6 +11,8 @@ let mockRecordOn = false;
 let mockAbsent = false;
 const mockWalk = jest.fn();
 const mockAround = jest.fn();
+const mockRate = jest.fn();
+jest.mock('../../lib/meals', () => ({ rateMealIntake: (...a: unknown[]) => mockRate(...a) }));
 jest.mock('../../lib/recordNeighbours', () => ({
   AROUND_HOURS: 4,
   readEntryWalk: (...a: unknown[]) => mockWalk(...a),
@@ -95,7 +97,8 @@ jest.mock('../../store/petStore', () => {
   };
 });
 
-import { act, render } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import EventDetailScreen from './[id]';
 
 const baseRow = {
@@ -128,6 +131,7 @@ beforeEach(() => {
     self: { category: 'symptom', title: 'This vomit', when: null },
     after: [],
     orderMayDiffer: false,
+    eveningBeforeLeftOut: false,
   });
 });
 
@@ -160,6 +164,27 @@ describe.each(['vomit', 'meal', 'medication', 'weight_check', 'check_in'])('%s',
     expect(on).toContain('entry-pager');
     expect(on).toContain('around-it');
   });
+});
+
+it('on, a rating saved on this screen is read again only once it is saved, and a failed save is not', async () => {
+  mockRecordOn = true;
+  mockGetEventById.mockResolvedValue({ ...baseRow, event_type: 'meal' });
+  jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+  const { findByText } = render(<EventDetailScreen />);
+  await waitFor(() => expect(mockAround).toHaveBeenCalledTimes(1));
+  let save!: () => void;
+  mockRate.mockReturnValueOnce(new Promise<void>((r) => { save = r; }));
+  fireEvent.press(await findByText('Refused'));
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(mockAround).toHaveBeenCalledTimes(1);
+  await act(async () => save());
+  await waitFor(() => expect(mockAround).toHaveBeenCalledTimes(2));
+  mockRate.mockRejectedValueOnce(new Error('disk'));
+  fireEvent.press(await findByText('Some'));
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(mockAround).toHaveBeenCalledTimes(2);
+  error.mockRestore();
 });
 
 it('off, a `view` on the route changes nothing', async () => {

@@ -7,8 +7,8 @@
 //
 // Mounted only with `record` on; the screen holds the gate, and off it nothing here is read.
 
-import { useCallback, useState } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,6 +17,7 @@ import type { WalkEntry } from '../../lib/historyQueries';
 import { recordDay } from '../../lib/recordDates';
 import { readEntryWalk, type EntryWalk } from '../../lib/recordNeighbours';
 import { toLocalDayKey } from '../../lib/utils';
+import { STACK_FONT_SCALE } from '../ui/IdentityRow';
 import { ThemedText } from '../ui/ThemedText';
 
 /** A bar pinned over the record grows with the text only this far, like the header's Edit. */
@@ -31,9 +32,12 @@ interface Props {
   occurredAt: string;
   /** The Record view it was opened from (`RecordView.key`), or null. */
   view: string | null;
+  /** The bar's height as laid out, 0 when it is not drawn: the record's scroll frame ends this
+   *  far above the window's foot. */
+  onHeight?: (height: number) => void;
 }
 
-export function EntryPager({ eventId, petId, eventType, occurredAt, view }: Props) {
+export function EntryPager({ eventId, petId, eventType, occurredAt, view, onHeight }: Props) {
   // undefined: not answered yet, so the bar keeps its place and the record does not jump.
   const [walk, setWalk] = useState<EntryWalk | null | undefined>(undefined);
   const today = toLocalDayKey(new Date());
@@ -59,8 +63,13 @@ export function EntryPager({ eventId, petId, eventType, occurredAt, view }: Prop
   );
 
   const insets = useSafeAreaInsets();
-  if (walk === null) return null;
-  if (walk && !walk.earlier && !walk.later && !walk.position) return null;
+  const stacked = useWindowDimensions().fontScale >= STACK_FONT_SCALE;
+  // Nowhere to step and no number to give: a lone look, or an entry no walk holds.
+  const absent = walk === null || (walk !== undefined && !walk.earlier && !walk.later && !walk.position);
+  useEffect(() => {
+    if (absent) onHeight?.(0);
+  }, [absent, onHeight]);
+  if (absent) return null;
 
   const step = (to: WalkEntry) =>
     router.replace({
@@ -68,22 +77,32 @@ export function EntryPager({ eventId, petId, eventType, occurredAt, view }: Prop
       params: walk?.view ? { id: to.id, view: walk.view } : { id: to.id },
     });
 
+  const position = walk?.position ? (
+    <ThemedText style={styles.position} maxFontSizeMultiplier={BAR_MAX_SCALE}>
+      {`${walk.position.at} of ${walk.position.of}`}
+    </ThemedText>
+  ) : null;
+
   return (
-    <View style={[styles.bar, { paddingBottom: insets.bottom }]} testID="entry-pager">
-      <View style={styles.side}>
-        {walk?.earlier ? (
-          <Step word="Earlier" date={recordDay(walk.earlier.day, today)} onPress={() => step(walk.earlier!)} />
-        ) : null}
-      </View>
-      {walk?.position ? (
-        <ThemedText style={styles.position} maxFontSizeMultiplier={BAR_MAX_SCALE}>
-          {`${walk.position.at} of ${walk.position.of}`}
-        </ThemedText>
-      ) : null}
-      <View style={[styles.side, styles.sideLater]}>
-        {walk?.later ? (
-          <Step word="Later" date={recordDay(walk.later.day, today)} onPress={() => step(walk.later!)} />
-        ) : null}
+    <View
+      style={[styles.bar, { paddingBottom: insets.bottom }]}
+      onLayout={(e) => onHeight?.(e.nativeEvent.layout.height)}
+      testID="entry-pager"
+    >
+      {/* At the largest text the number takes its own line, so the two dates keep theirs. */}
+      {stacked ? position : null}
+      <View style={styles.steps}>
+        <View style={styles.side}>
+          {walk?.earlier ? (
+            <Step word="Earlier" date={recordDay(walk.earlier.day, today)} onPress={() => step(walk.earlier!)} />
+          ) : null}
+        </View>
+        {stacked ? null : position}
+        <View style={[styles.side, styles.sideLater]}>
+          {walk?.later ? (
+            <Step word="Later" date={recordDay(walk.later.day, today)} onPress={() => step(walk.later!)} />
+          ) : null}
+        </View>
       </View>
     </View>
   );
@@ -119,15 +138,20 @@ function Step({ word, date, onPress }: { word: 'Earlier' | 'Later'; date: string
 
 const styles = StyleSheet.create({
   bar: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: theme.space1,
-    minHeight: theme.space6,
     paddingHorizontal: theme.space2,
     paddingTop: theme.space0_5,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.colorBorder,
     backgroundColor: theme.colorSurface,
+  },
+  // Its own floor, so the bar is as tall while it reads as once it has.
+  steps: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.space1,
+    alignSelf: 'stretch',
+    minHeight: theme.hitTarget,
   },
   // Equal sides, so the count stays centred when one end has no step.
   side: {

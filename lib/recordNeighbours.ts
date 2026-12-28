@@ -13,10 +13,14 @@
 // makes a meal sound eaten or a time sound exact:
 //   • The words are the shared day row's (`buildDayNodes`), a refusal and an unconfirmed dose
 //     included.
-//   • "40 min before" is printed only between two times the owner gave exactly. A found or
-//     estimated time is printed as itself (B-010).
-//   • A found entry reaches from the start of its window to the end, and once one is on the
-//     list the screen says the order may differ (`orderMayDiffer`).
+//   • "40 min before" is printed only between two times the record holds as seen happening. A
+//     found or estimated time is printed as itself (B-010), and a row with no stored
+//     confidence prints its clock time and claims nothing more (C-10).
+//   • A found entry reaches from the start of its window to the end, and once a found or
+//     estimated time is on the list the screen says the order may differ (`orderMayDiffer`).
+//   • The list stops at midnight (spec §3). When the four hours, or a found window, reach into
+//     the evening before, the screen says that evening is not shown (`eveningBeforeLeftOut`):
+//     a dinner refused at 11 PM must not go missing in silence from a 7 AM find.
 
 import { EVENT_TYPES, SYMPTOM_TYPES, type EventTypeKey } from '../constants/eventTypes';
 import { buildDayNodes, type DayEventNode } from './dayNodes';
@@ -98,6 +102,7 @@ export async function readEntryWalk(
 /** How far either side of the entry the list reaches. */
 export const AROUND_HOURS = 4;
 const AROUND_MINUTES = AROUND_HOURS * 60;
+const MS_PER_MINUTE = 60_000;
 
 export interface AroundRow {
   id: string;
@@ -113,8 +118,10 @@ export interface AroundIt {
   before: AroundRow[];
   self: { category: EventTintCategory; title: string; when: string | null };
   after: AroundRow[];
-  /** A found time is on the list, so what came first is not certain. */
+  /** A found or estimated time is on the list, so what came first is not certain. */
   orderMayDiffer: boolean;
+  /** The reach goes back past midnight, where the list stops. */
+  eveningBeforeLeftOut: boolean;
 }
 
 function timeOf(row: HistoryRow) {
@@ -125,6 +132,9 @@ function timeOf(row: HistoryRow) {
     latest: row.occurred_at_latest,
   });
 }
+
+/** Seen happening, the only time a gap in minutes may be measured from. */
+const seen = (row: HistoryRow): boolean => row.occurred_at_confidence === 'witnessed';
 
 /** The instants an entry could have happened at: its point, widened by a found window. */
 function reachOf(row: HistoryRow): { from: number; to: number } {
@@ -197,12 +207,11 @@ export function aroundItOf(rows: readonly HistoryRow[], entryId: string, pet: Lo
   const rowOf = (row: HistoryRow, side: 'before' | 'after'): AroundRow => {
     const time = timeOf(row);
     const minutes = minutesApart(row, self);
-    const exact = time.isExact && selfTime.isExact;
     return {
       id: row.id,
       category: eventTintCategory(row.event_type),
       ...wordsOf(row, nodes.get(row.id), pet),
-      when: !exact ? time.primary : minutes === 0 ? 'same time' : `${gapWords(minutes)} ${side}`,
+      when: !(seen(row) && seen(self)) ? time.primary : minutes === 0 ? 'same time' : `${gapWords(minutes)} ${side}`,
     };
   };
   const earlier = new Set(day.slice(0, at).map((r) => r.id));
@@ -211,10 +220,12 @@ export function aroundItOf(rows: readonly HistoryRow[], entryId: string, pet: Lo
     self: {
       category: eventTintCategory(self.event_type),
       title: selfTitleOf(self, wordsOf(self, nodes.get(self.id), pet).title),
-      when: selfTime.isExact ? null : selfTime.primary,
+      when: seen(self) ? null : selfTime.primary,
     },
     after: near.filter((r) => !earlier.has(r.id)).map((r) => rowOf(r, 'after')),
-    orderMayDiffer: [self, ...near].some((r) => r.occurred_at_confidence === 'window'),
+    orderMayDiffer: [self, ...near].some((r) => timeOf(r).tag !== null),
+    eveningBeforeLeftOut:
+      dayOfInstant(new Date(reachOf(self).from - AROUND_MINUTES * MS_PER_MINUTE).toISOString()) !== dayOfInstant(self.occurred_at),
   };
 }
 
