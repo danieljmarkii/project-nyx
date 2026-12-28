@@ -684,6 +684,15 @@ describe('scripts/steward/merge-check.sh', () => {
     expect(noFork.out).not.toContain('MERGE CHECK: CLEAN');
   });
 
+  // Git quotes such a name, and a quoted path matches nothing on the deny list.
+  it('exits 3 on a changed path git quotes, so a kept file never lands under an odd name', () => {
+    const s = session(fixture(), 'claude/odd', { 'supabase/migrations/099_a"b.sql': 'select 1;\n' });
+    const r = check(s, ['--no-fetch']);
+    expect(r.code).toBe(3);
+    expect(r.out).toContain('a changed path has a character git quotes');
+    expect(r.out).not.toContain('MERGE CHECK: CLEAN');
+  });
+
   it('exits 3 outside a repository, on an unknown option, and on a ref that does not exist', () => {
     const outside = path.join(root, 'not-a-repo');
     fs.mkdirSync(outside, { recursive: true });
@@ -1303,16 +1312,19 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(m.code).toBe(2);
     });
 
-    it('a verdict the helper cannot give holds', () => {
+    it('a verdict the helper cannot give holds, whatever it exits with', () => {
       const fx = withFns();
       const s = session(fx, 'claude/copy', { 'docs/notes.md': 'Try again.\n' });
-      const bin = path.join(root, `half-node-${(seq += 1)}`);
-      fs.mkdirSync(bin, { recursive: true });
-      // A node that answers the deploy helper and dies on the verdict.
-      fs.writeFileSync(path.join(bin, 'node'), `#!/usr/bin/env bash\ncase "$*" in *selfMerge-cli*) exit 137 ;; esac\nexec ${process.execPath} "$@"\n`, { encoding: 'utf8', mode: 0o755 });
-      const r = check(s, [], { PATH: `${bin}:${ghBin}:${process.env.PATH ?? ''}` });
-      expect(r.out).toContain('self-merge: held\n  held      the verdict could not be read (the helper exited 137 with no message), so it holds');
-      expect(r.code).toBe(2);
+      // Killed; crashed (1 is also its word for held); silent (0 is its word for open).
+      for (const code of [137, 1, 0]) {
+        const bin = path.join(root, `half-node-${(seq += 1)}`);
+        fs.mkdirSync(bin, { recursive: true });
+        // A node that answers the deploy helper and dies on the verdict.
+        fs.writeFileSync(path.join(bin, 'node'), `#!/usr/bin/env bash\ncase "$*" in *selfMerge-cli*) exit ${code} ;; esac\nexec ${process.execPath} "$@"\n`, { encoding: 'utf8', mode: 0o755 });
+        const r = check(s, [], { PATH: `${bin}:${ghBin}:${process.env.PATH ?? ''}` });
+        expect(r.out).toContain(`self-merge: held\n  held      the verdict could not be read (the helper exited ${code} with no message), so it holds`);
+        expect(r.code).toBe(2);
+      }
     });
   });
 

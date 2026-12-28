@@ -15,7 +15,7 @@ export const PAGE: Mutant[] = [
   { check: 'what an issue cell names in brackets is kept', file: F, from: 'm[0].match(/CUL-\\d+/g) ?? []', to: '[]' },
   { check: 'and a parent is not part of it', file: F, from: '/\\((?!of )[^)]*\\)/g)].flatMap', to: '/\\([^)]*\\)/g)].flatMap' },
   { check: "an issue in brackets is not the row's own", file: F, from: 'const own = cell.replace(/\\([^)]*\\)/g, \' \');', to: 'const own = cell;' },
-  { check: 'nor is the one it sits under, which is kept', file: F, from: 'map((m) => m[0]), parents };', to: 'map((m) => m[0]), parents: [] };' },
+  { check: 'nor is the one it sits under, which is kept', file: F, from: 'map((m) => m[0]), parents, named };', to: 'map((m) => m[0]), parents: [], named };' },
   { check: 'a bold number is a row', file: F, from: ' && !PR_CELL.test(p[0].replace(/\\*\\*/g, \'\').trim()))', to: ')' },
   { check: 'a bold cell beside an issue is a row, read or not', file: F, from: " && !/\\bCUL-\\d/.test(p[1] ?? '')", to: '' },
   { check: "a bold line is a wave's title", file: F, from: '(alone || (/^\\*\\*.*\\*\\*$/.test(p[0]) && ', to: '(alone || (false && ' },

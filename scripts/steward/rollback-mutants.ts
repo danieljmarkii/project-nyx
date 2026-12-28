@@ -35,7 +35,7 @@ const MUTANTS: Mutant[] = [
   { check: 'apply writes the ledger line', file: CLI, from: '(raw as { rollbacks: LedgerEntry[] }).rollbacks.push(entry);', to: '' },
   // A protected rollback reopens its issues (CUL-2910).
   { check: 'every rollback owes writes (CUL-2918)', file: R, from: '  const reasons = r.reasons.length ? r.reasons : [EVERY_ROLLBACK];\n', to: '  if (!r.reasons.length) return [];\n  const reasons = r.reasons;\n' },
-  { check: 'protection is the deny list verdict', file: R, from: 'return selfMerge({ files: c.files, deploys: [], changedLines, labels }).reasons;', to: 'return [];' },
+  { check: 'protection is the deny list verdict', file: R, from: 'return [...r.reasons.filter((x) => !/^rule 1[01]: /.test(x)), ...r.lifted];', to: 'return [];' },
   { check: 'protection reads the labels', file: R, from: 'deploys: [], changedLines, labels })', to: 'deploys: [], changedLines, labels: [] })' },
   { check: 'every named issue is reopened', file: R, from: "const issues = r.issues.length ? r.issues : [null];", to: "const issues = r.issues.slice(0, 1);" },
   { check: 'no named issue files a new one', file: R, from: 'r.issues.length ? r.issues : [null]', to: 'r.issues' },
@@ -77,7 +77,7 @@ const MUTANTS: Mutant[] = [
   { check: 'pass 2: the rollback PR is open', file: CLI, from: "else if (own.state !== 'open') unread", to: 'else if (false) unread' },
   { check: 'pass 2: the rollback PR merges into the base checked', file: CLI, from: "else if (!baseBranch || own.base?.ref !== baseBranch) unread", to: 'else if (false) unread' },
   { check: "pass 2: the rollback PR's head is in this repo", file: CLI, from: 'else if (own.head.repo?.full_name?.toLowerCase() !== repo.toLowerCase()) unread', to: 'else if (false) unread' },
-  { check: 'pass 2: merge-check passes the base branch', file: MC, from: ' --base-branch "$(branch_on_origin "$base_ref")")', to: ')' },
+  { check: 'pass 2: merge-check passes the base branch', file: MC, from: '"$landed_tree" --repo "$(repo_slug)" --base-branch "$(branch_on_origin "$base_ref")")', to: '"$landed_tree" --repo "$(repo_slug)")' },
   { check: 'pass 2: an HTML block or reference definition is dropped', file: R, from: 'if (/^>|^<|^\\[[^\\]]*\\]:/.test(lead)) skip = true;', to: 'if (/^>/.test(lead)) skip = true;' },
   { check: 'a quote is not prose', file: R, from: 'if (/^>|^<|', to: 'if (/^<|' },
   { check: 'pass 2: a quote in a list item is a quote', file: R, from: "const lead = line.replace(/^[ \\t]*(?:(?:[-*+]|\\d+[.)])[ \\t]+)*/, '');", to: "const lead = line.replace(/^[ \\t]*/, '');" },

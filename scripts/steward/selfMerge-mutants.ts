@@ -65,6 +65,9 @@ const MUTANTS: Mutant[] = [
   { check: 'merge-check: a held verdict moves the verdict', file: MC, from: '      fi\n      production=1\n    elif', to: '      fi\n      true\n    elif' },
   { check: 'merge-check: no typed merge is asked for a PR that lands something else', file: MC, from: "if grep -q '^  held .*; no typed merge clears it$' <<<\"$sm_out\"; then", to: 'if false; then' },
   { check: 'merge-check: every other held verdict still asks for it', file: MC, from: "if grep -q '^  held .*; no typed merge clears it$' <<<\"$sm_out\"; then", to: 'if true; then' },
+  { check: 'merge-check: no answer is read through a pipe that can close early', file: MC, from: `|| ! head -1 <<<"$sm_out" | grep -qE`, to: `|| ! printf '%s\\n' "$sm_out" | head -1 | grep -qE` },
+  { check: 'merge-check: an exit code alone is no verdict', file: MC, from: `|| ! head -1 <<<"$sm_out" | grep -qE '^self-merge: (open|held)$'; then`, to: '; then' },
+  { check: 'merge-check: a path git quotes stops it', file: MC, from: `if grep -q '^"' <<<"$1"; then`, to: 'if false; then' },
   { check: 'merge-check: a verdict it cannot read holds', file: MC, from: '      sm_rc=1\n    fi', to: '      sm_rc=0\n    fi' },
   { check: 'an empty label list is no label list (`none` is the word for none)', file: CLI, from: "labelsRaw === undefined || labelsRaw.trim() === '' ? null", to: 'labelsRaw === undefined ? null' },
   // The ruled list (CUL-2911): nothing joins it unruled.
@@ -182,7 +185,7 @@ for (const m of MUTANTS) {
   try {
     // The pure suite first (seconds); the end to end cases only when it stays green.
     const unit = run(['scripts/steward/selfMerge.test.ts', 'scripts/steward/dodFormat.test.ts', 'scripts/steward/planRead.test.ts']);
-    const killed = unit.status !== 0 || run(['guards/mergeCheck.test.ts', '-t', 'self merge \\(CUL-2874\\)|production writes|duplicate migration|migration number another']).status !== 0;
+    const killed = unit.status !== 0 || run(['guards/mergeCheck.test.ts', '-t', 'self merge \\(CUL-2874\\)|production writes|duplicate migration|migration number another|a pipe that can close early|a changed path git quotes']).status !== 0;
     if (killed) console.log(`✓ killed   ${m.check}`);
     else {
       console.log(`✗ SURVIVED ${m.check}`);
