@@ -579,12 +579,40 @@ The PM asked whether `go project` can run Workflow v3, the project this review l
 
 **Why.** The looser guard of December 26 ([CUL-3388](https://linear.app/projectnyx/issue/CUL-3388)) was filed as a sub-issue of PR-03's issue and merged by itself. Dispatch took any merge that names a sub-issue as the row's own. The rule is from October 6 ([CUL-1615](https://linear.app/projectnyx/issue/CUL-1615)), when the PM still picked each row by hand. Under one go the rows after it start on that answer.
 
-**What it would have done.** Of 480 rows on 34 run orders, six have a part that merged by itself. Four are finished and their own issue is closed. The other two are open with their main work to do: PR-03 here, and PR-06b on the next round of Links, the go live. On Links that also left PR-06c free to start first, the row that deletes the `links` flag from production. Its database change would still have waited for the PM's typed number.
+**What it would have done.** Of 480 rows on 34 run orders, six have a part that merged by itself. Four are finished and their own issue is closed. The other two are open with their main work to do: PR-03 here, and PR-06b on the next round of Links, the go live. ⚠ (§ 11.8) On Links that also left PR-06c free to start first, the row that deletes the `links` flag from production. Its database change would still have waited for the PM's typed number.
 
-**The rule now.** A part that has merged stands for the whole once the whole is closed, or where the row's own Issue cell names that part, as `CUL-1217 (CUL-1568)` did on Out of beta in October. That page is one of the tests, and it caught the first version of this fix, which would have built that row twice. Otherwise the row is what is left, and it says which parts have merged so that its session looks there first. Replayed on all 480 rows, four change: those two, and the two that wait on them.
+**The rule now.** A part that has merged stands for the whole once the whole is closed, or where the row's own Issue cell names that part, as `CUL-1217 (CUL-1568)` did on Out of beta in October. That page is one of the tests, and it caught the first version of this fix, which would have built that row twice. Otherwise the row is what is left, and it says which parts have merged so that its session looks there first. ⚠ (§ 11.8) Replayed on all 480 rows, four change: those two, and the two that wait on them.
 
 **The go, simulated on this page.** `go project` covers all seven rows. PR-01 and PR-03 start at once, PR-02 waits for the PM's answer on the size of the wave, and the rest follow what they name.
 
 **What can still go wrong.** A row finished through a part, with its own issue left open and nothing in its cell, starts a session on finished work. That is seen at once, and costs one session.
 
 **Run again on the final code:** 3,974 tests in the 24 suites, and twelve new deliberate breakages, each caught by one of them.
+
+### 11.8 December 28: the last fixes, read by others
+
+Tests and a replay had checked the last fixes to [#1852](https://github.com/danieljmarkii/project-nyx/pull/1852), and nobody but their author had read them. The PM asked for that read. Eleven fresh readers took them in small parts, and five more tried to disprove what came back.
+
+**What came back.** 85 findings: 67 held, 17 held in part, one fell. The checkers added eight. The fixes had made 36 of them, had left 34 open, and 15 were there before. Most need a page or a minute that is rare. None changes what `go project` does on Workflow v3 or Record as those pages stand.
+
+| What was wrong | What it could do |
+|---|---|
+| The parent of a row was read only when typed bare, and every page writes it as a link: 50 of 52 rows lost theirs | The stop that brings a project past its forecast back to the PM counted none of them |
+| A part that merged could still stand for the whole: once the whole was closed for any reason, when the page said the part was out, or where one row holds two issues | A row nobody built read as finished, and the next one started |
+| § 11.7 had dropped two stops: a part's pull request closed unmerged, and a part's merge taken back | The row started again, and nothing said why |
+| Eleven ways a page says in its own words that a row waits were read as nothing | The row started |
+| In a chat that holds two projects, a number could count for the wrong one, and a word already set aside could count a run later | A row started, or stopped, on words meant for another |
+| Nothing asked for the reads that say whose move a pull request is | The weekday update could say "On you: nothing" over a merge that waited for the PM |
+| The list the PM reads before typing `merge` stopped at 20 lines and did not say so | A failed review, printed last, dropped off it |
+| The simulator's note asked for an old run again while a newer one was already going | Every session that merged was told to do it |
+
+**Two sentences of § 11.7 were wrong.** The three parts of Links PR-06b were all done on December 18, so what is left of it is the PM's own step, sending the version to Apple. Holding PR-06c until then is still right. And nothing told a session which part had merged; now its prompt does.
+
+**Left as they are.** The first two happen without a word, and we have seen neither. The rest stop and say so, at the cost of a message or a day.
+
+- After a page is renumbered, `skip 08` stays on the number, so it holds the new PR-08. The row the PM took out asks for its own go under its new number, and that line now gives its title then and now.
+- Under two bold lines in a row, only the last one says what the table is. A table under **Not now** and then a second title is live.
+- A `skip` the PM took back in words the script cannot read comes back once the row has started. `go 03` clears it.
+- "Lead", a ruling's date, "not yet" or "paused" in a page's own words can hold a row or a rule that needs no hold. Dispatch rewords it. Letting a ruling's date pass, tried, lost a real stop.
+- `main` still broken at the look 90 minutes on: the next look is the morning's, unless a merge wakes dispatch sooner.
+- A plan that says it changes no RLS is still held for the privacy review. Loosening that one needs a safety review and the PM's yes.
