@@ -4,6 +4,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { asksFor, shortReason } from './board.ts';
 import { CORE, FINDS, SHIP } from './fixtures/links-wave.ts';
 import { offerBlock } from './offer.ts';
 import { parsePage, type Page } from './page.ts';
@@ -110,6 +111,13 @@ describe('Links, replayed (Done when)', () => {
       }
     expect(waited).toBeGreaterThan(50);
     expect(first).toBeGreaterThan(5);
+  });
+
+  it('harm that holds a core row is never told to wait for the core', () => {
+    const p = links('2026-12-16T18:00:00Z');
+    expect(ids(p.wave!.first)).toEqual(['CUL-3236', 'CUL-3239']);
+    expect(said(p)).toContain('PR-04 waits for it');
+    expect(ids(p.wave!.waiting)).not.toContain('CUL-3236');
   });
 
   it('says the core is done without being asked, and asks for the one try', () => {
@@ -281,6 +289,14 @@ describe('the ship step', () => {
     expect(row(project(3, [find(1, { milestone: 'Found along the way' })])).reasons).toEqual(['the wave: 1 find not sorted']);
     expect(row(project(3, [], { findings: undefined })).reasons).toEqual(['the wave: what is left to fix was not read (`findings`)']);
   });
+  it('waits while a find is left out for a reason somebody can clear, and not for one the PM left out', () => {
+    expect(row(project(3, [find(1, { labels: ['Waiting on PM'] })])).reasons).toEqual(['the wave: CUL-5001 not done']);
+    expect(row(project(3, [find(1, { skipped: true })])).reasons).toEqual([]);
+  });
+  it('a find nobody has sorted holds back the rest, never the harm', () => {
+    const p = project(3, [find(1), harm(2), find(3, { milestone: 'Found along the way' })]);
+    expect([p.waveStart, ids(p.wave!.waiting), p.wave!.unsorted]).toEqual([['CUL-5002'], ['CUL-5001'], ['CUL-5003']]);
+  });
   it('waits for the PM’s yes to harm set aside, once, and their skip is that yes', () => {
     const aside = harm(1, { unusual: { quote: 'a warning can hide' } });
     expect(row(project(3, [aside])).reasons).toEqual(['your yes to ship with CUL-5001 open']);
@@ -296,6 +312,14 @@ describe('the ship step', () => {
     const same = (n: number) => find(n, { description: 'TL;DR in `lib/a.ts`.\n\nDirection: neither' });
     expect(project(6, [same(1), same(2), find(3)]).waveStart).toEqual(['CUL-5001', 'CUL-5003']);
   });
+});
+
+it('the Board asks for the two things only the PM can say, and names the hold in a few words', () => {
+  const past = project(3, [1, 2, 3, 4].map((n) => find(n)));
+  expect(asksFor(past, { live: true })[0]).toBe('which of 1 more fix go out, past the 3 the wave holds: CUL-5004 ("go CUL-5004" starts one)');
+  const aside = project(3, [harm(1, { unusual: { quote: 'a warning can hide' } })]);
+  expect(asksFor(aside, { live: true })[0]).toBe('a yes to ship with CUL-5001 open ("skip CUL-5001")');
+  expect(['the wave: CUL-1 not done', 'the core: PR-01, PR-02 not merged', 'your yes to ship with CUL-1 open'].map(shortReason)).toEqual(['the wave of fixes', 'the core (PR-01, PR-02)', 'your yes on CUL-1']);
 });
 
 describe('what the core is', () => {

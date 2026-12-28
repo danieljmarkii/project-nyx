@@ -383,7 +383,7 @@ So the size was worked out again from the last 17 projects that built a core: 82
 
 **1. One question decides who gets in.** Would an ordinary owner or vet run into this, weekly or now and then, on what this project ships? It is the same question for a harm find and for any other. For a hidden warning, lost data or a leak, it asks whether the thing would *happen* in ordinary use, not whether anyone would notice.
 
-**2. The size is half the core, rounded up, and never fewer than three.** Six pieces make a wave of three; ten make five; fifteen make eight; twenty four make twelve. So a project never costs more than about one and a half times its plan before it ships.
+**2. The size is two thirds of the core, rounded up, and never fewer than three** (PM, December 28: "B"; the rounding and the minimum are dispatch's reading of it). Six pieces make a wave of four; ten make seven; fifteen make ten; twenty four make sixteen. So a project never costs more than about one and two thirds times its plan before it ships, plus any harm past the size.
 
 **3. It is a line, not a cut.** Under it, everything that passes goes in and nobody is asked. Past it, dispatch starts the most serious ones and asks once about the rest. Harm that passes the question always goes in. If harm alone passes the line, the core is not done, and dispatch says that instead of calling it a wave.
 
@@ -418,7 +418,7 @@ So the size was worked out again from the last 17 projects that built a core: 82
 | The FAB, round 2 | 19 | 10 | 0 | 0 |
 | Vet report v2 | 24 | 12 | **97 to 119** | 70 to 91 |
 
-- **Eleven or twelve of the 17 would never have asked.** Bold is where dispatch would have asked once. A flat five would have fitted 9 to 12, and it fails on the bigger projects, which is what the PM said.
+- **Eleven or twelve of the 17 would never have asked at half; at two thirds, as ruled, twelve to fourteen.** Bold is where dispatch would have asked once at half. A flat five would have fitted 9 to 12, and it fails on the bigger projects, which is what the PM said.
 - **Harm is what pushes a project over.** Counting only the finds that are not harm, half the core is enough on 14 or 15 of the 17.
 - **Links, in plain terms.** 48 finds were filed while its core was being built, and 40 of them shipped. Five pass: a clip of something not logged yet can land on the latest log; a message can sit over the "call your vet" line for a few seconds; removing a log does not say its videos and links go too; the log screen does not mention the link it is carrying; and Home can fold away a meal that has a video on it.
 
@@ -426,7 +426,7 @@ So the size was worked out again from the last 17 projects that built a core: 82
 
 **Limits.** Fix sessions were running in the middle of those cores, and fixes make finds, so a real wave should be smaller early and may be larger at the end. The two readers agreed on 91 to 98% of their answers. 126 serious finds that nobody would notice were read a second time for how often they really happen; that changed one project, Vet report v2. "Half" is our judgment. It fits the past; it is not proven to be best.
 
-**The one decision left open:**
+**Ruled December 28, option (b)** ([CUL-3386](https://linear.app/projectnyx/issue/CUL-3386)). The brief as it was asked:
 
 **2 · How big the wave gets**
 - **Deciding:** how many fixes go out between a finished core and shipping before dispatch stops and asks.
@@ -641,3 +641,14 @@ Ten are fixed, and so is what the checkers added. One is left, last in the list 
 - One merge that names two pieces' whole issues counts for neither. None of 103 real ones does it, and dispatch is told.
 - On a checkout with only the newest 50 commits, a merge that was taken back can be dated up to a day late, and holds its piece that much longer.
 - A plan that says "the review" outside its Reviews part waits for the PM's `merge`. In twelve days of December that cost three typed merges at most. Letting it by would also let "merge only when the vet has done the review" by. Workflow v3's PR-05 reworks that ask.
+
+### 11.9 December 28: the core first, then one wave (PR-02)
+
+R8 and R9 are built (`scripts/dispatch/wave.ts`). Four things came out of trying it on the real Links board, page and dates.
+
+- **Going live is not part of the core.** Links' path ends with the device pass, going live and removing the switch. Counted as core, the wave would have opened after the project had shipped. So the core is what comes before that step, 14 rows on Links. Dispatch reads the step from the rows' titles, and a line on the page, `Ships at (row): 13`, says it for certain. A wrong guess can only make the wave wait longer.
+- **Some finds cannot wait.** Five of the finds on Links each held a core row back, and three of those five were harm. "Harm waits for the core" would have left the row and the fix waiting on each other. Those go first.
+- **Live no longer counts the PM's own account**, for a project's own finds, when production shows that account alone and the find holds its go-live. Anything not read still counts as live.
+- **Harm that ordinary use does not meet is set aside only on a reader's quote** from the find itself, keeps its label, and the project does not ship until the PM has said yes to it by number.
+
+On Links, at every one of the moments something moved, no fix that could wait started or was offered while a core row was left. The wave then opened with the five finds § 11.2 names. Which finds pass was the two readers' answer, handed in as a grooming run would: the replay proves the order and the size, not the judgment. Over the 17 projects, dispatch asks on three to five, and only Vet report v2 is told its core is not done.

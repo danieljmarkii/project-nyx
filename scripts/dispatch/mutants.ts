@@ -36,6 +36,7 @@ import { RECORD } from './mutants/record.ts';
 import { RULES } from './mutants/rules.ts';
 import { STATUS } from './mutants/status.ts';
 import { TYPED } from './mutants/typed.ts';
+import { WAVE } from './mutants/wave.ts';
 import { WORDS } from './mutants/words.ts';
 
 const DIR = path.dirname(new URL(import.meta.url).pathname);
@@ -254,8 +255,6 @@ export const MUTANTS: Mutant[] = [
   { check: "step 5's block keeps the clinical ruling", file: '../../.claude/commands/dispatch.md', from: 'clinical one still needs its ruling', to: 'clinical one is fixed' },
   { check: 'the page template carries the Ship bar', file: '../../.claude/commands/dispatch.md', from: '- **`Ship bar:`** one line under Done means', to: '- **Ship bar** under Done means' },
   { check: '/wrap names the gate', file: '../../.claude/commands/wrap.md', from: 'the likelihood gate (§ The sort, 1b)', to: 'the gate' },
-  { check: 'CUL-3355: Before we ship offers a row', file: 'sort.ts', from: "BEFORE_SHIP_MILESTONE.test(c.milestone ?? '') && c.inProject ? lastPathRow", to: 'false ? lastPathRow' },
-  { check: 'CUL-3355: only this project’s Before we ship', file: 'sort.ts', from: "BEFORE_SHIP_MILESTONE.test(c.milestone ?? '') && c.inProject ?", to: "BEFORE_SHIP_MILESTONE.test(c.milestone ?? '') ?" },
   { check: 'the groomer does not re-sort a rare park', file: '../../.claude/skills/backlog-groomer/SKILL.md', from: 'unless its every `Trigger:` line is rare', to: 'unless rare' },
   // The filing precheck (PR-15, CUL-2876): the shield is checked first and every reason holds.
   { check: 'an untagged, null or unreadable direction is shielded', file: 'precheck.ts', from: "if (!SAFE_DIRECTION.has(d)) why.push", to: "if (d === 'quiet') why.push" },
@@ -297,6 +296,7 @@ export const MUTANTS: Mutant[] = [
   { check: 'a page rule is taught in the form the script reads', file: '../../.claude/commands/dispatch.md', from: '`A, B, C, one at a time: <why>`', to: '`A, B and C never together`' },
   { check: "only the script's Start now rows launch", file: '../../.claude/commands/dispatch.md', from: "7. **Launch the script's `Start now` rows, and nothing else.**", to: '7. **Launch what was picked.**' },
   { check: 'a message nobody can place is a pause', file: '../../.claude/commands/dispatch.md', from: 'in doubt, it is a pause', to: 'in doubt, it is nothing' },
+  ...WAVE,
   ...WORDS,
   ...TYPED,
   ...OFFER,

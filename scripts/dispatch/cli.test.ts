@@ -1255,6 +1255,34 @@ describe('what was found since the last run', () => {
   });
 });
 
+describe('the core first, then one wave (CUL-3386)', () => {
+  const core = ['01', '02', '03', '04', '05', '07'];
+  const ship = [9301, 9302].map((n) => finding(n, 'neither', { milestone: 'Before we ship', priority: n - 9299 }));
+  const all = (landed: string[], over: Facts = {}) => facts({
+    prs: landed.map((r) => merged(r)), findings: ship, ...SORTED, issues: { ...issues, ...Object.fromEntries(ship.map((c) => [c.id, { id: c.id, state: 'Todo', labels: [], blockedBy: [] }])) },
+    mainMigrations: ['supabase/migrations/149_before.sql'], ...over,
+  });
+  const tried = { createdAt: LATER, body: '**/dispatch core** · Fixture go\n\nNothing broke.' };
+  it('names what waits while the core is open, and starts the wave on the go once it is done and tried', () => {
+    const open = plan(all(['01'], { updates: [tried] }), WITH_GO).text;
+    expect(open).toContain('\nThe core: 1 of 6 rows merged\nWaiting for the core, then the wave (up to 4):\n CUL-9301 — Finding 9301: it waits for the core\n');
+    expect(open).not.toContain('step 7b, one session each');
+    const done = plan(all(core), WITH_GO).text;
+    expect(done).toContain('\nThe core is done: all 6 rows merged, the last 2026-12-24T17:00:00.000Z. Say so to the PM first');
+    expect(done).toContain('**/dispatch core** · Fixture go');
+    const wave = plan(all(core, { updates: [tried] }), WITH_GO).text;
+    expect(wave).toContain('\nStart now, no word needed (step 7b, one session each):\n CUL-9301 — Finding 9301\n CUL-9302 — Finding 9302\n');
+    expect(wave).toMatch(/Arm one check-in: .* in case a session started now says nothing/);
+  });
+  it('with no go, or a pause, nothing in it starts', () => {
+    const none = plan(all(core, { updates: [tried] }), []).text;
+    expect(none).toContain('In it, each needing the PM\'s "go CUL-NNN", since no go is live:\n CUL-9301');
+    const paused = plan(all(core, { updates: [tried, pausePost('2026-12-24T17:40:00Z')] }), WITH_GO).text;
+    expect(paused).toContain('In it, and waiting for the lines above to clear:\n CUL-9301');
+    expect(paused).not.toContain('step 7b, one session each');
+  });
+});
+
 // The command reads these from the repository it runs in, so each case gets a root of its own.
 describe('what it reads from the repository, never from the facts', () => {
   const UNDONE = JSON.stringify({ rollbacks: [{ pr: 901, why: 'it broke the build' }, { pr: 850, why: 'another row' }, { pr: 907, why: 'the wrong printer' }] });
