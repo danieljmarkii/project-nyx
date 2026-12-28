@@ -1274,12 +1274,20 @@ export function planDispatch(given: PlanInput): Plan {
       for (const x of [...(input.issues[todo[n]]?.blockedBy ?? []).filter((b) => b.open).map((b) => b.id), ...(input.findings ?? []).filter((c) => c.open && c.blocks?.includes(todo[n])).map((c) => c.id)]) if (!todo.includes(x)) todo.push(x);
     for (const x of todo) heldBy.set(x, [...(heldBy.get(x) ?? []), id]);
   }
+  // The fix of a find, taken back since: by its number, or by the branch it was launched on.
+  const undoneFix = (id: string): { pr: number; at: string } | undefined => {
+    const n = issueUndone(id) ?? given.prs.filter((p) => undone.has(p.number) && ownFixes.some((l) => l.issue === id && l.branch === p.headRef)).map((p) => p.number).sort((a, b) => b - a)[0];
+    const pr = given.prs.find((p) => p.number === n);
+    return pr && { pr: pr.number, at: new Date(undoneAt(pr)).toISOString() };
+  };
+  // One of this project's that says neither which row nor which issue it was: nobody could name what came back.
+  const stray = given.prs.filter((p) => undone.has(p.number) && !rowOfPr.has(p.number) && !/\bCUL-\d+\b|\bPR-\d/.test(p.title) && (opensWith(p.title, me.alias) || p.headRef.startsWith(`claude/${me.slug}-`)) && !ownFixes.some((l) => l.branch === p.headRef));
   const wave = input.findings
     ? waveOf({
         page: me.page, core, merged: mergedRow, landedAt: landed.length ? new Date(Math.max(...landed)).toISOString() : undefined, tried: input.tried, triedFirst: input.triedFirst,
         candidates: input.findings, sorted: sort!.sorted, launches: ownFixes,
         going: (id) => claimByIssue.has(id) || !!openPrOf(id) || ownFixes.some((l) => l.issue === id && isAlive(input.sessions[l.session ?? ''])),
-        held: heldFix, ahead: (c) => reachesOwners(c, darkCtx), holdsCore: (id) => heldBy.get(id) ?? [], undone: issueUndone, isGoLive: (id) => Object.values(input.goLives ?? {}).includes(id),
+        held: heldFix, ahead: (c) => reachesOwners(c, darkCtx), holdsCore: (id) => heldBy.get(id) ?? [], undone: undoneFix, isGoLive: (id) => Object.values(input.goLives ?? {}).includes(id),
         before: (id) => [...reached(id)], answers: (id) => !!input.issues[id]?.labels?.includes(WAITING_ON_PM),
       })
     : undefined;
@@ -1291,14 +1299,18 @@ export function planDispatch(given: PlanInput): Plan {
     v.reasons = v.reasons.filter((r) => !isAgreed(/^its issue waits: \S+ is blocked by (CUL-\d+)$/.exec(r)?.[1] ?? ''));
     v.holds = v.holds.filter((h) => !isAgreed(h.key));
   }
-  if (input.findings && core.rows.length && !core.sure && states.size) {
+  if (input.findings && !core.sure) {
     settle.push({ what: `nothing certain says which row ships the project${core.ship.length ? ` (${core.ship.map((r) => `PR-${r}`).join(', ')} read${core.ship.length === 1 ? 's' : ''} like it)` : ''}: write \`Ships at (row): <NN>\` on the page, the first row that puts it in front of owners, or \`Ships at (row): none\` where no row does` });
-    // One of the rows nothing waits for may be it, so none goes past an open find on a guess.
-    if (wave!.pending) for (const v of verdicts) if (core.ends.includes(v.row) && v.state.kind === 'none') v.reasons.push('a "Ships at (row):" line on the page: finds are open, and this may be the row that ships it');
+    // Any row may be it, so none goes past an open find on a guess: every title list has missed one.
+    if (wave!.pending) for (const v of verdicts) if (v.row && v.state.kind === 'none') v.reasons.push('a "Ships at (row):" line on the page: finds are open, and this may be the row that ships it');
   }
-  if (core.clash) settle.push({ what: `the page's Ships at (row): line leaves out ${core.clash.map((r) => `PR-${r}`).join(', ')}, whose issue is a go-live, so it counts as the ship step all the same: put the line right` });
+  if (stray.length && input.findings) {
+    settle.push({ what: `${stray.map((p) => `#${p.number}`).join(', ')} was rolled back and names no issue: put its CUL number in the pull request's title, so what it fixed is a find again` });
+    for (const v of verdicts) if (core.ship.includes(v.row) && v.state.kind === 'none') v.reasons.push(`the wave: ${stray.map((p) => `#${p.number}`).join(', ')} was rolled back, and what it fixed is not known`);
+  }
+  if (core.clash) settle.push({ what: `the page's Ships at (row): line leaves out ${core.clash.map((r) => `PR-${r}`).join(', ')}, which is a go-live by its issue or its own words, so it counts as the ship step all the same: put the line right` });
   if (shipWait) for (const v of verdicts) if (v.row && core.ship.includes(v.row) && v.state.kind === 'none') v.reasons.push(shipWait);
-  if (me.page.shipsAtUnread || (me.page.shipsAt?.length && !core.from?.startsWith('page') && !core.clash)) settle.push({ what: `the page's Ships at (row): line ("${me.page.shipsAtUnread ?? me.page.shipsAt?.join(', ')}") names no row on the Done means path, so nothing certain says which one ships it` });
+  if (me.page.shipsAtUnread || (me.page.shipsAt?.length && !core.from?.startsWith('page') && !core.clash)) settle.push({ what: `the page's Ships at (row): line ("${me.page.shipsAtUnread ?? me.page.shipsAt?.join(', ')}") names no row on the page, so nothing certain says which one ships it` });
 
   // Sub-limits hold an otherwise ready row; a row that will wait on the PM, write
   // production or add a migration is checked against what is already in flight plus the

@@ -17,7 +17,7 @@
 
 ## What to watch
 
-**Record** is the first project it runs on. Its PR-13 ships the page while the AI trial can land after, so its page needs one line first: `Ships at (row): 13`. Without it, the page waits for the trial too.
+**Record** is the first project it runs on. Its PR-13 ships the page while the AI trial can land after, so its page needs one line first: `Ships at (row): 13`. Without it, nothing on that page starts while a find is open. **Every project still running needs its line once**, written by dispatch where the page's own words settle it.
 
 ## Teach
 

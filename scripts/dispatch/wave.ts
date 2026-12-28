@@ -10,7 +10,7 @@
 // `Ships at (row):` line says which row that is, and then the core is what that row waits for.
 // A row that carries a go-live issue is one whatever else is said. With neither, a title or a lane is
 // only a guess: every other row on the path counts as core, dispatch is told to write the line, and
-// until it has, the rows nothing waits for do not start while a find is open, since one may ship it.
+// until it has, no row of the page starts while a find is open, since any of them may ship it.
 //
 // NOTHING LEAVES IN SILENCE. Every open Before we ship find, and every harm find of this project,
 // is in exactly one place: starting, at work, asked about, or named with why it is not in the wave.
@@ -23,8 +23,8 @@
 //     its quote is the find's own, that nobody but the PM can meet it today, and that they are asked.
 //   - A find that says a fix caused it is believed (`saysCaused`), and one that does not say so is late.
 //   - A launch the project's updates do not hold is not counted in the wave's size.
-//   - The page's line is believed: one that names a row after the go-live, whose issue no switch
-//     names, lets the go-live start as core.
+//   - The page's line is believed over every title but one that says "go live": under any other name,
+//     and with no switch naming its issue, a go-live the line leaves out starts as core.
 //   - A skip typed after the try, on a find set aside only later, reads as the PM's yes. It is printed.
 
 import { normRow, type Page, type PageRow, type RowId } from './page.ts';
@@ -40,7 +40,6 @@ export type Core = {
   rows: RowId[]; // what the ship step waits for
   ship: RowId[]; // the ship step, and what waits for it in turn
   later: RowId[]; // on the path, and neither: it holds no wave. Only a `Ships at` line can say so
-  ends: RowId[]; // core rows no other waits for: where nothing certain says which row ships, one of them may
   sure: boolean; // the page's line or a go-live issue says it, not a title
   from?: 'page' | 'issue' | 'titles'; // absent: nothing says which row ships it
   clash?: RowId[]; // go-live rows the page's own line leaves out
@@ -68,9 +67,11 @@ export function coreOf(page: Pick<Page, 'rows' | 'doneMeans' | 'shipsAt'>, befor
     return seen;
   };
   const ids = (xs: PageRow[]) => xs.map((r) => r.id);
-  const isLive = (r: PageRow) => r.issues.some((x) => goLives.includes(x));
+  // A row that says "go live" in so many words is one too where the page's line names another.
+  const isLive = (r: PageRow) => r.issues.some((x) => goLives.includes(x)) || (!!page.shipsAt && (/^(?:go[- ]?live|GA)$/i.test(r.lane.trim()) || /\bgo(?:es)?[- ]live\b/i.test(r.what)));
+  const isSaid = (r: PageRow) => partsOf(r.id).some((x) => page.shipsAt?.includes(x));
   // One left off the path starts only on the PM's pick, and waits for the wave all the same.
-  const off = ids(rows.filter((r) => !path.includes(r) && isLive(r)));
+  const off = ids(rows.filter((r) => !path.includes(r) && (isLive(r) || isSaid(r))));
   const from = (xs: PageRow[]) => path.filter((r) => xs.includes(r) || xs.some((x) => behind(r).has(x)));
   // One that other work waits for is a step on the way, not the end.
   const ending = (xs: PageRow[], end: PageRow[] = []) => {
@@ -82,21 +83,22 @@ export function coreOf(page: Pick<Page, 'rows' | 'doneMeans' | 'shipsAt'>, befor
   };
   const built = (ship: PageRow[], later: PageRow[] = []): Core => {
     const core = path.filter((r) => !ship.includes(r) && !later.includes(r));
-    return { rows: ids(core), ship: [...ids(ship), ...off], later: ids(later), ends: ids(core.filter((r) => core.every((o) => o === r || !behind(o).has(r)))), sure: false };
+    return { rows: ids(core), ship: [...ids(ship), ...off], later: ids(later), sure: false };
   };
-  const said = path.filter((r) => partsOf(r.id).some((x) => page.shipsAt?.includes(x)));
+  const said = path.filter(isSaid);
   // A go-live by its issue is one whatever the page's line, a title or the rows around it say.
   const live = path.filter(isLive);
   const named = from([...said, ...live]);
+  const clash = page.shipsAt ? live.filter((r) => !from(said).includes(r)) : [];
   if (said.length) {
-    const ahead = new Set(said.flatMap((r) => [...behind(r)]));
+    const ahead = new Set(path.filter((r) => said.includes(r) || live.includes(r)).flatMap((r) => [...behind(r)]));
     const later = path.filter((r) => !named.includes(r) && !ahead.has(r));
-    const clash = live.filter((r) => !from(said).includes(r));
     // A ship row that waits for nothing would leave no core, and the wave would open at once.
     return { ...built(named, later.length + named.length < path.length ? later : []), from: 'page', sure: true, ...(clash.length ? { clash: ids(clash) } : {}) };
   }
-  if (live.length) return { ...built(from([...live, ...ending(path.filter((r) => SHIP_STEP.test(r.what)), named)])), from: 'issue', sure: true, ...(page.shipsAt ? { clash: ids(live) } : {}) };
-  if (page.shipsAt) return { ...built([]), from: 'page', sure: true };
+  if (live.length) return { ...built(from([...live, ...ending(path.filter((r) => SHIP_STEP.test(r.what)), named)])), from: 'issue', sure: true, ...(clash.length ? { clash: ids(clash) } : {}) };
+  // `none`, or a row off the path. A line that names no row here says nothing, and is read as absent.
+  if (page.shipsAt && (!page.shipsAt.length || rows.some(isSaid))) return { ...built([]), from: 'page', sure: true };
   const read = ending(path.filter((r) => SHIP_LANE.test(r.lane.trim()) || SHIP_WHAT.test(r.what)));
   return read.length && read.length < path.length ? { ...built(read), from: 'titles' } : built([]);
 }
@@ -148,7 +150,7 @@ export type WaveInput = {
   ahead: (c: Candidate) => string[]; // what says it reaches an owner today, or is a regression (sort.ts)
   before: (row: RowId) => RowId[]; // the rows it waits for, straight or through another
   holdsCore: (id: string) => RowId[]; // the core rows not merged that wait for it, straight or through another issue
-  undone: (id: string) => number | undefined; // the pull request that fixed it and was rolled back since
+  undone: (id: string) => { pr: number; at: string } | undefined; // the pull request that fixed it and was rolled back since
   isGoLive: (id: string) => boolean;
   answers?: (id: string) => boolean; // its issue carries Waiting on PM
 };
@@ -193,13 +195,13 @@ export function waveOf(i: WaveInput): Wave {
   const stands = (c: Candidate): Named | 'going' | undefined => {
     const row = rowOf(c.id);
     if (row?.id && i.core.ship.includes(row.id) && !i.merged(row.id)) {
-      const last = i.core.ship.every((x) => x === row.id || !i.before(row.id).includes(x));
-      return last ? name(c, `PR-${row.id}, a ship row itself, builds it`, false) : name(c, `PR-${row.id} builds it, after the ship step: move that row before it, or ask the PM`);
+      const last = i.core.ship.every((x) => x === row.id || i.merged(x) || i.before(x).includes(row.id));
+      return last ? name(c, `PR-${row.id}, a ship row itself, builds it`, false) : name(c, `PR-${row.id} builds it, after the ship step or beside it: move that row before it, or ask the PM`);
     }
     if (row?.id) return name(c, i.merged(row.id) ? `PR-${row.id} merged and it is still open` : `PR-${row.id} builds it`);
     if (i.going(c.id)) return 'going';
     const back = i.undone(c.id);
-    if (back) return name(c, `its fix, #${back}, was rolled back ("go ${c.id}" starts it again)`);
+    if (back) return c.skipped && ms(c.skippedAt) > ms(back.at) ? name(c, `its fix, #${back.pr}, was rolled back, and you left it out since`, false) : name(c, `its fix, #${back.pr}, was rolled back ("go ${c.id}" starts it again)`);
     const started = i.launches.filter((l) => l.issue === c.id).sort((a, b) => ms(b.at) - ms(a.at))[0];
     if (started) return name(c, `started ${started.at}, and that session ended with it open ("go ${c.id}" starts it again)`);
     if (c.skipped) return name(c, harmful(c) ? 'you left it out, and it is harm, so the ship step still waits for it' : 'you left it out', harmful(c));
