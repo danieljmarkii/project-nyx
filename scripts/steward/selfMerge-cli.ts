@@ -13,7 +13,8 @@
 // Rule 10 (CUL-2994) reads the PR body GitHub holds for `--pr`, never a saved file: the PR
 // must be open, from this repository, into `--base-branch`, at `--head`. Each `Review:`
 // line's sha is placed with git: a commit on this branch, not on the base, and the files
-// this PR changes that moved between it and the head. `--plan` is the session's copy of the
+// this PR changes that moved between it and the head. A `Second look:` line (CUL-3385) has both
+// ends of its fix placed the same way (reviewEvidence.ts). `--plan` is the session's copy of the
 // plan comment on its issue (the check cannot read Linear).
 //
 // The verdict is for one commit into one branch, and the merge lands what GitHub holds, so a PR
@@ -22,12 +23,13 @@
 // read is not held (a failed read would hold every ordinary merge, and the merge itself names the
 // commit), and the verdict says so.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 
 import { readLanding } from './landing.ts';
 import { readPull } from './pull.ts';
-import { reviewLines, selfMerge } from './selfMerge.ts';
+import { reviewEvidence } from './reviewEvidence.ts';
+import { selfMerge } from './selfMerge.ts';
 
 function fail(msg: string): never {
   console.error(`selfMerge: ${msg}`);
@@ -45,8 +47,6 @@ const opt = (name: string): string | undefined => {
   return v;
 };
 const list = (v: string | undefined) => (v ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-const git = (a: string[]) => execFileSync('git', ['-c', 'core.quotePath=false', ...a], { encoding: 'utf8', maxBuffer: 1 << 28 }).trim();
-const ok = (a: string[]) => spawnSync('git', a, { stdio: 'ignore' }).status === 0;
 
 let files: string[] = [];
 let changedLines: { file: string; line: string }[] = [];
@@ -84,24 +84,7 @@ if (pr !== undefined) {
   else body = own.body ?? '';
 }
 
-const afterReview: Record<string, string[] | string> = {};
-if (body !== null && head) {
-  const headSha = git(['rev-parse', `${head}^{commit}`]);
-  for (const sha of new Set(reviewLines(body).lines.map((l) => l.sha))) {
-    const c = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`], { encoding: 'utf8' }).stdout.trim();
-    if (!c) afterReview[sha] = 'is not a commit this clone holds, or is ambiguous';
-    else if (!ok(['merge-base', '--is-ancestor', c, headSha])) afterReview[sha] = 'is not on this branch (not an ancestor of the head)';
-    else if (ok(['merge-base', '--is-ancestor', c, base])) afterReview[sha] = 'is already on the base, so the review read the base, not this branch';
-    else {
-      // The PR's files: what the landing changes, and what the branch had changed when the
-      // review read it (a hunk taken out after the review is a change too). A file only main
-      // brought in by a merge is neither, so a merge of main moves nothing the review read.
-      const fork = git(['merge-base', base, c]);
-      const mine = new Set([...files, ...git(['diff', '--name-only', '--no-renames', fork, c]).split('\n').filter(Boolean)]);
-      afterReview[sha] = git(['diff', '--name-only', '--no-renames', c, headSha]).split('\n').filter((f) => f && mine.has(f));
-    }
-  }
-}
+const { afterReview, fixes } = body !== null && head ? reviewEvidence(body, base, head, files) : { afterReview: {}, fixes: {} };
 
 const planPath = opt('--plan');
 let plan: string | null = null;
@@ -126,6 +109,7 @@ const r = selfMerge({
   plan,
   body,
   afterReview,
+  fixes,
 });
 const verdict = elsewhere ? 'held' : r.verdict;
 console.log(`self-merge: ${verdict}`);

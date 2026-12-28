@@ -1319,6 +1319,34 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(check(s, off.args, off.env).out).toContain(`commit ${side} is not on this branch`);
     });
 
+    // CUL-3385, on real commits: the fix is placed on the branch, from the commit that failed.
+    it('a failed last review merges itself on one passing look at its fix, and only on that fix', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/look', { 'lib/signalCopy.ts': "export const tier = 'Worth a look';\n" });
+      const plan = '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.';
+      const from = at(s);
+      const FAIL = `Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`;
+      const look = (a: string, b: string) => `Second look: adversarial-reviewer · PASS · fix ${a}..${b} · harm left: none`;
+      const run = (...lines: string[]) => {
+        const r = reviewed(s, lines, plan);
+        return check(s, r.args, r.env).out;
+      };
+      expect(run(FAIL, look(from, from))).toContain("does not answer it: its fix changes none of this PR's files");
+      write(s, 'lib/signalCopy.ts', "export const tier = 'Call your vet today';\n");
+      commitAll(s, 'the fix');
+      const to = at(s);
+      expect(run(FAIL)).toContain('  held      rule 10: review adversarial-reviewer ended FAIL (pass 2 of 2)\n');
+      expect(run(FAIL, look(from, to))).toContain('self-merge: open');
+      expect(run(FAIL, look(from, to).replace('PASS', 'FAIL'))).toContain("  held      rule 10: the second look at adversarial-reviewer's fix ended FAIL");
+      expect(run(FAIL, look(from, 'abcdef12'))).toContain('its fix ends at abcdef12, which is not a commit this clone holds');
+      const main = head(fx.mainClone).slice(0, 9);
+      expect(run(FAIL.replace(from, main), look(main, to))).toContain(`its fix starts at ${main}, which is already on the base`);
+      expect(run(FAIL.replace(from, to), look(to, from))).toContain('its fix runs backwards');
+      write(s, 'lib/signalCopy.ts', "export const tier = 'Monitor';\n");
+      commitAll(s, 'another change after the look');
+      expect(run(FAIL, look(from, to))).toContain('does not answer it: lib/signalCopy.ts changed after it');
+    });
+
     it('a change the review read, taken back out after it, holds', () => {
       const fx = withFns();
       const s = session(fx, 'claude/undo', { 'lib/signalCopy.ts': "export const tier = 'Call your vet today';\n", 'lib/utils.ts': "export const say = 'Call now.';\n" });

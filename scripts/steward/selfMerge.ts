@@ -38,6 +38,19 @@
 //       a sha that is not a commit on this branch; a file the PR changes that moved after
 //       the sha and is not a test. A residual that can drop, soften or delay a warning is
 //       never PASS (CLAUDE.md's two pass rule), so it is written FAIL.
+//       THE SECOND LOOK (CUL-3385, 2026-12-24): one narrow exception to that FAIL, to the two
+//       pass rule (2026-10-10) and to the "Keep" on the typed merge (2026-12-16). One fresh
+//       reviewer reads only the fix and the cases that broke it, once per change, on a line
+//       of its own, so it is never taken for a third full review:
+//         Second look: <agent> · PASS|FAIL · fix <from>..<to> · harm left: none|<n>
+//       A PASS stands in for that agent's failed last line only when it is the one such line
+//       in the body; the agent's passes are used up (the last of them, the second or later);
+//       <from> is the commit the failed pass read; the fix changed something; nothing but
+//       tests moved after <to>; and nothing on the harm list is left. It answers for one
+//       agent: a second failed review, or another agent's PASS the fix moved past, still
+//       holds, and that agent may read again. A look that FAILS, leaves harm, repeats or
+//       does not parse holds whatever the `Review:` lines say. It opens nothing on the KEPT
+//       list. The 34 fixes it was ruled on: dispatch-retro-2026-12 § 11.3.
 //   11. Held when the diff touches a product file, or any file a lifted rule placed, that
 //       the plan does not name. A file under the
 //       body's `## Along the way`, or a test beside a named file in its folder, counts as
@@ -65,6 +78,8 @@
 //     after it, never that a reviewer wrote it. Which reviews a row needs is what its plan
 //     names; a plan naming the wrong reviewer passes (PR-38's fork question is the stop).
 //     A test changed after the review can loosen a pin; A20 counts it as reviewed.
+//   - A `Second look:` line is the session's text too: that a fresh reviewer wrote it, what
+//     it was handed, and that an earlier look was not deleted from the body are unread.
 //   - The plan is the file the session passes (--plan), its copy of the plan comment on the
 //     issue; the check cannot read Linear. A bare file name in a plan names the one changed
 //     file carrying it, wherever it sits.
@@ -99,7 +114,10 @@ export type SelfMergeInput = {
   body?: string | null; // the PR body as GitHub holds it (--pr); null or absent when not read
   // Per sha a `Review:` line names: the files this PR changes that moved after that commit,
   // or why the commit could not be placed on this branch. selfMerge-cli.ts reads it from git.
+  // The commit a `Second look:` ends at is placed the same way.
   afterReview?: Record<string, string[] | string>;
+  // Per look (lookKey): the files its fix changed, or why the fix could not be placed.
+  fixes?: Record<string, string[] | string>;
 };
 
 // `reasons` hold. `lifted` are the A12-lifted hits that sent the landing to rules 10 and 11.
@@ -286,6 +304,44 @@ export function decisive(lines: ReviewLine[]): Map<Review, ReviewLine> {
   return out;
 }
 
+// ---- 10b. the second look at a fix (CUL-3385) --------------------------------------------------
+export type LookLine = { review: Review; verdict: 'PASS' | 'FAIL'; from: string; to: string; harm: number };
+const LOOK_LINE = new RegExp(`^Second look: (${AGENTS}) · (PASS|FAIL) · fix ([0-9a-f]{7,40})\\.\\.([0-9a-f]{7,40}) · harm left: (none|[1-9]\\d*)$`);
+export const lookKey = (l: { from: string; to: string }) => `${l.from}..${l.to}`;
+
+/** Every `Second look:` line in a body, read as loudly as `Review:`: anywhere on the line, in
+ *  any case, bold or not, and one that does not parse is `bad`. */
+export function lookLines(body: string): { lines: LookLine[]; bad: string[] } {
+  const lines: LookLine[] = [];
+  const bad: string[] = [];
+  for (const raw of body.split('\n')) {
+    const l = raw.replace(/\r$/, '').trimEnd();
+    if (!/second[\s_-]+look[\s*_`]*:/i.test(l)) continue;
+    const m = LOOK_LINE.exec(l);
+    if (!m) bad.push(l.trim());
+    else lines.push({ review: m[1] as Review, verdict: m[2] as LookLine['verdict'], from: m[3], to: m[4], harm: m[5] === 'none' ? 0 : Number(m[5]) });
+  }
+  return { lines, bad };
+}
+
+/** Why a passing look does not stand in for this failed last line, or null when it does. */
+function lookGap(look: LookLine, failed: ReviewLine, lines: ReviewLine[], input: SelfMergeInput): string | null {
+  const own = lines.filter((x) => x.review === failed.review);
+  if (own.filter((x) => x.pass === failed.pass).length > 1) return `${failed.review} has two lines for pass ${failed.pass}`;
+  if (failed.pass < 2 || failed.pass !== failed.of) return `${failed.review} has a full pass left (pass ${failed.pass} of ${failed.of}), so that comes first`;
+  // Either may be the shorter spelling of one commit.
+  if (!look.from.startsWith(failed.sha) && !failed.sha.startsWith(look.from)) return `its fix starts at ${look.from}, and the failed pass read ${failed.sha}`;
+  const fix = input.fixes?.[lookKey(look)];
+  if (fix === undefined) return 'its fix was not read';
+  if (typeof fix === 'string') return `its fix ${fix}`;
+  if (!fix.length) return "its fix changes none of this PR's files";
+  const after = input.afterReview?.[look.to];
+  if (after === undefined) return `its last commit ${look.to} was not read`;
+  if (typeof after === 'string') return `its last commit ${look.to} ${after}`;
+  const moved = after.filter((f) => !isTest(f));
+  return moved.length ? `${moved.slice(0, 4).join(', ')}${moved.length > 4 ? `, and ${moved.length - 4} more` : ''} changed after it` : null;
+}
+
 /** The body's `## Along the way` section, or '' when it has none. */
 export function alongTheWay(body: string): string {
   const out: string[] = [];
@@ -310,6 +366,15 @@ function reviewHolds(input: SelfMergeInput, files: string[]): string[] {
   const { lines, bad } = body === null ? { lines: [], bad: [] } : reviewLines(body);
   for (const b of bad) out.push(`rule 10: a \`Review:\` line the gate cannot read: "${b.slice(0, 120)}"`);
   const last = decisive(lines);
+  // The second look. What it holds on, it holds on whatever the reviews say.
+  const looks = body === null ? { lines: [], bad: [] } : lookLines(body);
+  for (const b of looks.bad) out.push(`rule 10: a \`Second look:\` line the gate cannot read: "${b.slice(0, 120)}"`);
+  if (looks.lines.length > 1) out.push(`rule 10: ${looks.lines.length} second looks, and a change gets one`);
+  for (const l of looks.lines) {
+    if (l.verdict !== 'PASS') out.push(`rule 10: the second look at ${l.review}'s fix ended ${l.verdict}`);
+    if (l.harm) out.push(`rule 10: the second look at ${l.review}'s fix left ${l.harm} on the harm list`);
+  }
+  const look = looks.lines.length === 1 && !looks.bad.length && looks.lines[0].verdict === 'PASS' && !looks.lines[0].harm ? looks.lines[0] : null;
   // A review's lines agree on how many passes there were, and adversarial review stops at
   // two (CLAUDE.md): a third pass's PASS over a second's FAIL is past the cap (pass 1).
   for (const r of last.keys()) {
@@ -324,7 +389,9 @@ function reviewHolds(input: SelfMergeInput, files: string[]): string[] {
       continue;
     }
     if (l.verdict !== 'PASS') {
-      out.push(`rule 10: review ${r} ended ${l.verdict} (pass ${l.pass} of ${l.of})`);
+      const gap = look?.review === r ? lookGap(look, l, lines, input) : '';
+      // null alone clears it: '' is no look at this review.
+      if (gap !== null) out.push(`rule 10: review ${r} ended ${l.verdict} (pass ${l.pass} of ${l.of})${gap ? `; the second look does not answer it: ${gap}` : ''}`);
       continue;
     }
     const after = input.afterReview?.[l.sha];

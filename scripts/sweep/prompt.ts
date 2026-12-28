@@ -118,7 +118,8 @@ these holds on a fresh read taken immediately before the merge:
   \`--pr <n>\` and \`--plan <file>\` (the issue's plan comment as posted), or whose \`REVIEW\`
   was cleared in writing (the steward skill §5), which \`self-merge: held\` never is;
 - a product path has each review its plan names as a \`Review:\` line in the PR body, PASS
-  at the head or with only tests after;
+  at the head or with only tests after, or its last FAIL answered by one \`Second look:\`
+  PASS (steward §7);
 - the issue's Definition of Done passes, adversarial review included where the issue
   requires it;
 - the PR holds no migration that is unapplied and needs none;

@@ -10,6 +10,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
+import { lookLines } from '../scripts/steward/selfMerge';
 import { SHARED } from '../scripts/sweep/prompt';
 
 const ROOT = path.resolve(__dirname, '..');
@@ -60,5 +61,14 @@ describe('the merge gate: the steward skill §7 and the /dispatch child template
     for (const flag of ['--verify', '--labels', '--pr <n>', '--plan <file>']) {
       expect(TEMPLATE.join(' ')).toContain(flag);
     }
+  });
+
+  // CUL-3385. The form a session copies is the form the check reads, or every look would hold.
+  it('the second look is in the list, and the line §7 prescribes is one the check parses', () => {
+    expect(STEWARD.join(' ')).toContain('its last FAIL answered by one `Second look:` PASS');
+    const form = /`(Second look: <agent>[^`]*)`/.exec(read('.claude/skills/steward/SKILL.md'))?.[1] ?? '';
+    const fill = (verdict: string, harm: string) =>
+      form.replace('<agent>', 'adversarial-reviewer').replace('PASS|FAIL', verdict).replace('<from>', 'abc1234').replace('<to>', 'def5678').replace('none|<n>', harm);
+    for (const l of [fill('PASS', 'none'), fill('FAIL', '2')]) expect(lookLines(l)).toEqual({ lines: [expect.objectContaining({ from: 'abc1234', to: 'def5678' })], bad: [] });
   });
 });
