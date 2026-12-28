@@ -106,6 +106,10 @@ function fail(msg: string): never {
   process.exit(2);
 }
 
+const RULES = '.claude/commands/dispatch.md';
+const takeIn = (newer: string[]) =>
+  `dispatch as it is on main now, newer than this chat's copy (${newer[0]}${newer.length > 1 ? ` and ${newer.length - 1} more` : ''}). Take it in: \`git merge --no-edit origin/main\`${newer.includes(RULES) ? `, then read what that changed in these rules: \`git diff ORIG_HEAD HEAD -- ${RULES}\`` : ''}. Then run this again`;
+
 // `fetch`: `plan` and `progress` ask main what it says now; the checks that follow in the same turn
 // read what that fetch brought.
 function load(file: string, fetch = false): Loaded {
@@ -130,9 +134,12 @@ function load(file: string, fetch = false): Loaded {
   const self = ownSession(process.env) ?? facts.dispatcher;
   const runs = runPosts(facts.posts);
   const all = everyLaunch({ given: facts.launches, posts: runs, created: record?.created ?? [], project: { ...ref, slugs }, names, issues: rows.flatMap((r) => r.issues), claims: facts.claims, prs: facts.prs, now: clock });
-  const main = factsOnMain({ fetch: fetch && !testing });
+  const asks = fetch && !testing;
+  const main = factsOnMain({ fetch: asks });
   if (!main.rollbacks) unread.push('which merges were undone on main (`git fetch origin main` failed here, or scripts/steward/rollbacks.json is not on it)');
   if (main.publicBuild === undefined) unread.push('whether the first public build has shipped, which ends every go (`PUBLIC_BUILD_SHIPPED`, in scripts/steward/selfMerge.ts on main)');
+  if (asks && !main.newer) unread.push('whether main has a newer dispatch than this chat\'s copy (`git diff HEAD...origin/main` failed here)');
+  if (main.newer?.length) unread.push(takeIn(main.newer));
 
   const lastLaunch = (name: string) => {
     const row = rows.find((r) => r.id === name);

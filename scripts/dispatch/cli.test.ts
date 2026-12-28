@@ -1267,9 +1267,39 @@ describe('what it reads from the repository, never from the facts', () => {
     expect(cli((_, file) => [command, file], { ...f, now: new Date().toISOString() }, WITH_GO, { cwd, clock: null }).text).toContain(says);
   });
 
+  // One chat runs a project to its end, so what merged since it began is on main and not in it.
+  describe('a dispatch newer than this chat\'s copy', () => {
+    const NEWER = ' Not read, so nothing starts yet: dispatch as it is on main now, newer than this chat\'s copy';
+    // The chat's copy is main as it was; main has changed these files since.
+    const since = (...files: string[]) => {
+      const cwd = checkout({ main: NOTHING, tree: NOTHING, ahead: NOTHING });
+      const origin = git(cwd, ['remote', 'get-url', 'origin']);
+      git(cwd, ['fetch', '--quiet', 'origin', 'main']);
+      git(cwd, ['update-ref', 'HEAD', 'FETCH_HEAD']);
+      for (const rel of files) git(origin, ['update-index', '--add', '--cacheinfo', `100644,${git(origin, ['hash-object', '-w', '--stdin'], 'newer')},${rel}`]);
+      git(origin, ['update-ref', 'refs/heads/main', git(origin, ['commit-tree', git(origin, ['write-tree']), '-p', 'refs/heads/main', '-m', 'a fix'])]);
+      return cwd;
+    };
+    const asks = (cwd: string) => plan({ ...f, now: new Date().toISOString() }, WITH_GO, { cwd, clock: null }).lines.filter((l) => l.startsWith(NEWER));
+
+    it('is taken in before anything starts, and what it changed in these rules is read', () => {
+      const cwd = since('.claude/commands/dispatch.md', 'scripts/dispatch/plan.ts', 'scripts/steward/checks.ts');
+      expect(asks(cwd)).toEqual([`${NEWER} (.claude/commands/dispatch.md and 2 more). Take it in: \`git merge --no-edit origin/main\`, then read what that changed in these rules: \`git diff ORIG_HEAD HEAD -- .claude/commands/dispatch.md\`. Then run this again`]);
+      git(cwd, ['reset', '--quiet', '--hard']);
+      git(cwd, ['merge', '--quiet', '--no-edit', 'origin/main']);
+      expect(git(cwd, ['diff', '--name-only', 'ORIG_HEAD', 'HEAD', '--', '.claude/commands/dispatch.md'])).toBe('.claude/commands/dispatch.md');
+      expect(asks(cwd)).toEqual([]);
+    });
+    it('is said for one file alone, and not for the app\'s, or for a test', () => {
+      expect(asks(since('scripts/dispatch/plan.ts'))).toEqual([`${NEWER} (scripts/dispatch/plan.ts). Take it in: \`git merge --no-edit origin/main\`. Then run this again`]);
+      expect(asks(since('app/index.tsx', 'scripts/dispatch/plan.test.ts'))).toEqual([]);
+    });
+  });
+
   it('where main cannot be asked, or the facts are old by this machine\'s clock, nothing starts', () => {
     const p = plan(f, WITH_GO, { cwd: checkout({ main: NOTHING, tree: NOTHING }), clock: null }).text;
     expect(p).toContain('\n Not read, so nothing starts yet: which merges were undone on main (`git fetch origin main` failed here, or scripts/steward/rollbacks.json is not on it)\n');
+    expect(p).toContain('\n Not read, so nothing starts yet: whether main has a newer dispatch than this chat\'s copy (`git diff HEAD...origin/main` failed here)\n');
     expect(p).toMatch(/\n Not read, so nothing starts yet: (?:anything after 2026-12-24T18:00:00Z, \d+ minutes ago by this machine's clock|the facts' time, 2026-12-24T18:00:00Z, is ahead of this machine's \()/);
     expect(p).not.toContain('Start now, no word needed');
   });

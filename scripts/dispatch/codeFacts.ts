@@ -58,16 +58,20 @@ export function productionLibFromCode(): string[] | undefined {
 }
 
 // What main says now: the merges that were undone there (CUL-2885), whether the first public build
-// has shipped, which ends every go, and the PM's yes to going on after it (CUL-3367). GitHub calls
-// an undone PR merged for ever, so the rows waiting on it would start over code that is not there.
+// has shipped, which ends every go, the PM's yes to going on after it (CUL-3367), and whether it has
+// a newer dispatch than this checkout runs. GitHub calls an undone PR merged for ever, so the rows
+// waiting on it would start over code that is not there.
 // A dispatcher's checkout is as old as its session, so main is fetched first, as rollback-cli.ts
 // does, and a fetch that fails is not read. With no fetch (the tests, and `run` stands in for git
 // in them), main's last known copy, then this checkout's. Each is undefined when it cannot be read.
 const ROLLBACKS = 'scripts/steward/rollbacks.json';
 const GATE = 'scripts/steward/selfMerge.ts';
 const GO = 'scripts/dispatch/go.ts';
+// What a dispatcher runs and reads of its own, but for what only proves it.
+const OWN = ['scripts/dispatch', 'scripts/steward', 'scripts/kept', 'scripts/linear', '.claude/commands/dispatch.md', '.claude/skills/steward'];
+const PROVES = /\.test\.ts$|mutants|\/fixtures\//;
 export type Git = (args: string[]) => string;
-export type OnMain = { rollbacks?: { pr: number; why?: string; at?: string }[]; publicBuild?: boolean; renewed?: { on: string; issue: string } };
+export type OnMain = { rollbacks?: { pr: number; why?: string; at?: string }[]; publicBuild?: boolean; renewed?: { on: string; issue: string }; newer?: string[] };
 const git: Git = (args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 });
 export function factsOnMain(o: { fetch: boolean; run?: Git }): OnMain {
   const run = o.run ?? git;
@@ -99,5 +103,7 @@ export function factsOnMain(o: { fetch: boolean; run?: Git }): OnMain {
       const [, on, issue] = /^export const ONE_GO_AFTER_PUBLIC\b[^=]*= \{ on: '([^']+)', issue: '([^']+)' \};/m.exec(text) ?? [];
       return on && issue ? { on, issue } : undefined;
     }),
+    // One chat runs a project to its end (CUL-3367), so what merged since it began never reaches it.
+    newer: o.fetch ? tried(() => run(['diff', '--name-only', 'HEAD...origin/main', '--', ...OWN]).split('\n').filter((f) => f && !PROVES.test(f))) : undefined,
   };
 }

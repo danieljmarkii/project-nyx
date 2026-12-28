@@ -43,5 +43,15 @@ export const CODE_FACTS: Mutant[] = [
   { check: 'nor is something to work out', file: F, from: '= (true|false);/m', to: '= (\\w+)/m' },
   { check: "the PM's later yes is read from main", file: F, from: 'read(GO, (text) => {\n', to: "tried(() => {\n      const text = fs.readFileSync(path.join(ROOT, GO), 'utf8');\n" },
   { check: 'it is the line that says so, not a comment', file: F, from: '/^export const ONE_GO_AFTER_PUBLIC', to: '/export const ONE_GO_AFTER_PUBLIC' },
+  // A chat that runs for days takes in what merged since it began.
+  { check: 'a newer dispatch on main is looked for', file: F, from: "newer: o.fetch ? tried(", to: 'newer: !o ? tried(' },
+  { check: 'and only when main was asked', file: F, from: "newer: o.fetch ? tried(", to: 'newer: o ? tried(' },
+  { check: 'from where this checkout left main', file: F, from: "'HEAD...origin/main'", to: "'HEAD..origin/main'" },
+  { check: 'a file that only proves it is none it runs', file: F, from: 'f && !PROVES.test(f)', to: 'f' },
+  { check: 'an empty answer names no file', file: F, from: 'f && !PROVES.test(f)', to: '!PROVES.test(f)' },
+  { check: 'a test is such a file', file: F, from: '/\\.test\\.ts$|mutants', to: '/mutants' },
+  { check: 'so is a list of breakages', file: F, from: '$|mutants|', to: '$|' },
+  { check: 'and a fixture', file: F, from: 'mutants|\\/fixtures\\//', to: 'mutants/' },
+  { check: 'its rules are its own', file: F, from: ", '.claude/commands/dispatch.md', '.claude/skills/steward'];", to: '];' },
   { check: 'and no yes is none', file: F, from: 'return on && issue ? { on, issue } : undefined;', to: "return { on: on ?? '', issue: issue ?? '' };" },
 ];

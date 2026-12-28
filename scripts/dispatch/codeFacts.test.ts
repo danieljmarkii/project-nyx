@@ -105,11 +105,11 @@ describe('what main says now', () => {
   const SHIPPED = { [GATE]: 'const A = 1;\nexport const PUBLIC_BUILD_SHIPPED = true; // the first one\n' };
   // A stand-in for git: what main holds, whether it can be fetched, and when each line of the ledger
   // was written. It keeps what was asked.
-  const git = (main: Record<string, string>, fetches = true, written: Record<string, string> = {}) => {
+  const git = (main: Record<string, string>, fetches = true, written: Record<string, string> = {}, changed: string | null = '') => {
     const asked: string[] = [];
     const run: Git = (args) => {
       asked.push(args.join(' '));
-      const text = args[0] === 'fetch' ? (fetches ? '' : undefined) : args[0] === 'log' ? written[args[3]] : main[args[1].replace('origin/main:', '')];
+      const text = args[0] === 'fetch' ? (fetches ? '' : undefined) : args[0] === 'log' ? written[args[3]] : args[0] === 'diff' ? changed ?? undefined : main[args[1].replace('origin/main:', '')];
       if (text === undefined) throw new Error(`fatal: ${args[0]}`);
       return text;
     };
@@ -118,8 +118,8 @@ describe('what main says now', () => {
 
   it('is read from main as it is now: fetched first, then its three files, every line of the ledger', () => {
     const { run, asked } = git({ [LEDGER]: TWO, ...SHIPPED });
-    expect(factsOnMain({ fetch: true, run })).toStrictEqual({ rollbacks: undone, publicBuild: true, renewed: undefined });
-    expect(asked.filter((x) => !x.startsWith('log '))).toEqual(['fetch --quiet origin main', ...[LEDGER, GATE, GO].map((f) => `show origin/main:${f}`)]);
+    expect(factsOnMain({ fetch: true, run })).toStrictEqual({ rollbacks: undone, publicBuild: true, renewed: undefined, newer: [] });
+    expect(asked.filter((x) => !/^(?:log|diff) /.test(x))).toEqual(['fetch --quiet origin main', ...[LEDGER, GATE, GO].map((f) => `show origin/main:${f}`)]);
     expect(factsOnMain({ fetch: true, run: git({ [LEDGER]: ledger() }).run }).rollbacks).toEqual([]);
   });
 
@@ -152,7 +152,7 @@ describe('what main says now', () => {
     ['the file has another shape', { [LEDGER]: '[]' }],
     ['the file is empty', { [LEDGER]: '' }],
   ])('leaves the merges undone there not read when %s, and reads the rest', (_k, main) => {
-    expect(factsOnMain({ fetch: true, run: git({ ...main, ...SHIPPED }).run })).toEqual({ publicBuild: true });
+    expect(factsOnMain({ fetch: true, run: git({ ...main, ...SHIPPED }).run })).toEqual({ publicBuild: true, newer: [] });
   });
 
   // A go ends with the first public build, and the constant that says so is on main, not in the
@@ -176,6 +176,25 @@ describe('what main says now', () => {
     expect(read(line.replace(/= .*$/, "= { on: '', issue: 'CUL-1' };"))).toBeUndefined();
   });
 
+  // One chat runs a project to its end, so a fix to dispatch that merged since would never reach it.
+  describe('a newer dispatch than the one this checkout runs', () => {
+    const newer = (changed: string | null) => factsOnMain({ fetch: true, run: git({}, true, {}, changed).run }).newer;
+    it('is each file main has changed since, but for what only proves it', () => {
+      const proofs = ['scripts/dispatch/plan.test.ts', 'scripts/dispatch/mutants.ts', 'scripts/dispatch/mutants/plan.ts', 'scripts/dispatch/fixtures/page.ts', 'scripts/steward/checks-mutants.ts'];
+      const runs = ['.claude/commands/dispatch.md', 'scripts/dispatch/plan.ts', 'scripts/steward/merge-check.sh'];
+      expect(newer([...runs, ...proofs, ''].join('\n'))).toEqual(runs);
+      expect(newer(`${proofs.join('\n')}\n`)).toEqual([]);
+    });
+    it('is asked for by its own files alone, from where this checkout left main', () => {
+      const { run, asked } = git({});
+      factsOnMain({ fetch: true, run });
+      expect(asked.filter((x) => x.startsWith('diff '))).toEqual(['diff --name-only HEAD...origin/main -- scripts/dispatch scripts/steward scripts/kept scripts/linear .claude/commands/dispatch.md .claude/skills/steward']);
+    });
+    it('is not known where git cannot say', () => {
+      expect(newer(null)).toBeUndefined();
+    });
+  });
+
   describe('with no fetch, as the tests run it', () => {
     it("is main's last known copy, before this checkout's own", () => {
       const { run, asked } = git({ [LEDGER]: TWO, ...SHIPPED });
@@ -184,7 +203,7 @@ describe('what main says now', () => {
     });
     it("is this checkout's when there is no copy of main, and not read when it has none either", () => {
       const read = (m: Module) => m.factsOnMain({ fetch: false, run: git({}).run });
-      expect(from({ [LEDGER]: TWO, ...SHIPPED }, read)).toStrictEqual({ rollbacks: undone, publicBuild: true, renewed: undefined });
+      expect(from({ [LEDGER]: TWO, ...SHIPPED }, read)).toStrictEqual({ rollbacks: undone, publicBuild: true, renewed: undefined, newer: undefined });
       expect(from({}, read)).toEqual({});
       // The two constants as they stand in the code, so a line written another way is not lost.
       expect(factsOnMain({ fetch: false, run: git({}).run })).toMatchObject({ publicBuild: PUBLIC_BUILD_SHIPPED, renewed: ONE_GO_AFTER_PUBLIC ?? undefined });
