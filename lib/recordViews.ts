@@ -121,10 +121,15 @@ export function viewFiltersOf(view: RecordView): HistoryFilter[] {
 }
 
 /**
- * The view a week is counted in when `view` is on screen. Under All that is the first
- * symptom, the one the chart stacks (§2.2), or All itself for a pet with none.
+ * What All counts a span in: every symptom, the earned ones first in the row's order, then any
+ * logged too rarely to have an icon. Under All a span names each one it holds, so "no vomits
+ * logged" never stands over a week of loose stools.
  */
-export function countedViewOf(view: RecordView, views: readonly RecordView[]): RecordView {
-  if (view.kind !== 'all') return view;
-  return views.find((v) => v.kind === 'symptom') ?? view;
+export function symptomViewsIn(views: readonly RecordView[]): RecordView[] {
+  const earned = views.filter((v) => v.kind === 'symptom');
+  const rest = symptomGroups()
+    .flatMap((g) => g.types)
+    .filter((type) => !earned.some((v) => v.types.includes(type)))
+    .map((type): RecordView => ({ key: type, kind: 'symptom', types: [type], label: symptomViewLabel([type]), hasEntry: true }));
+  return [...earned, ...rest];
 }

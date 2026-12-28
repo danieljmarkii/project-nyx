@@ -24,8 +24,8 @@ import { historyFactsFor, readDayPage, readRecordFacts, type RecordFacts } from 
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
 import { chapterCountsText, jumpListOf, recordChaptersOf } from './recordChapters';
-import { recordCountLineOf, tallyText, viewTallyOf } from './recordCounts';
-import { countedViewOf, recordViewsOf, viewFiltersOf, type RecordView } from './recordViews';
+import { recordCountLineOf, viewTallyOf } from './recordCounts';
+import { recordViewsOf, symptomViewsIn, viewFiltersOf, type RecordView } from './recordViews';
 import { captionOf, recordWeeksOf, weekTalliesOf } from './recordWeeks';
 import { latestVisitBefore } from './visitWindow';
 
@@ -87,6 +87,9 @@ async function listOf(view: RecordView): Promise<Map<string, number>> {
 }
 
 const inSpan = (list: Map<string, number>, from: string, to: string) => [...list].reduce((n, [day, k]) => n + (day >= from && day <= to ? k : 0), 0);
+/** The numbers a phrase counts entries with, without the lengths and subsets said beside them. */
+const counted = (text: string) =>
+  sum((text.replace(/ in (the )?\d+ days?.*$/, '').replace(/,? ?\d+ (days? with nothing logged|meals? (refused|not finished)|not given in full|unconfirmed)/g, '').match(/\d+/g) ?? []).map(Number));
 const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 
 it('the hand built facts the other suites use are the facts the reads return', () => {
@@ -126,13 +129,14 @@ it('chart, caption, count line, day headers, chapters, months and list agree for
 
     // The chart, week by week, against the list's own rows; the caption says the week's number.
     tallies.forEach((t, i) => expect(t.count).toBe(inSpan(list, weeks[i].range.fromDay, weeks[i].range.toDay)));
-    const counted = countedViewOf(view, views);
-    const countedList = await listOf(counted);
+    const named = view.kind === 'all' ? symptomViewsIn(views) : [view];
+    const countedList = new Map<string, number>();
+    for (const v of named) for (const [day, n] of await listOf(v)) countedList.set(day, (countedList.get(day) ?? 0) + n);
     for (const w of weeks) {
-      const said = captionOf({ days: facts.days, weeks, chapters, view, views, day: w.range.toDay, today: TODAY })!.count!;
+      const said = captionOf({ facts, weeks, chapters, view, views, day: w.range.toDay, today: TODAY })!.count!;
       const n = inSpan(countedList, w.range.fromDay, w.range.toDay);
-      expect(sum((said.match(/\d+/g) ?? []).map(Number))).toBe(n);
-      if (n === 0) expect(said).toMatch(/^(no .+ logged|nothing logged)$/);
+      expect(counted(said)).toBe(n);
+      if (n === 0) expect(said).toMatch(/^(no .+ logged(, \d days? with nothing logged)?|nothing logged)$/);
     }
 
     // Day headers: the filtered count each one prints is the rows under it.
@@ -157,12 +161,9 @@ it('chart, caption, count line, day headers, chapters, months and list agree for
     // Chapters and months each partition the record, so each adds up to the count line.
     expect(sum(chapters.map((c) => viewTallyOf(facts.days, c.range, view).count ?? 0))).toBe(total);
     const months = jumpListOf(facts, CHAPTER_INPUT, view, views, TODAY).filter((r) => r.kind === 'month');
-    const monthTotal = sum(months.flatMap((r) => (r.count!.match(/\d+/g) ?? []).map(Number)));
+    const monthTotal = sum(months.map((r) => counted(r.count!)));
     expect(monthTotal).toBe(sum([...countedList.values()]));
-    for (const c of chapters) {
-      const own = tallyText(view, viewTallyOf(facts.days, c.range, view), TODAY)!;
-      if (view.kind !== 'all') expect(chapterCountsText(facts, c, view, views, TODAY)!.startsWith(own)).toBe(true);
-    }
+    for (const c of chapters) expect(counted(chapterCountsText(facts, c, view, views, TODAY)!)).toBe(inSpan(countedList, c.range.fromDay, c.range.toDay));
   }
 });
 

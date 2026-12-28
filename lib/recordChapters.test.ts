@@ -34,7 +34,7 @@ describe('the fixture', () => {
 
   it('says a chapter\'s counts with its unlogged days', () => {
     const say = (i: number, key: string) => chapterCountsText(facts, chapters[i], view(key), views, TODAY);
-    expect(say(1, 'all')).toBe('7 vomits in 52 days, 14 days with nothing logged');
+    expect(say(1, 'all')).toBe('7 vomits, 4 coughs and 2 sneezes in 52 days, 14 days with nothing logged');
     expect(say(3, 'lethargy')).toBe('no lethargy entries logged in 24 days');
     expect(say(1, 'noticed')).toBeNull();
   });
@@ -51,14 +51,15 @@ describe('the fixture', () => {
     const rows = jumpListOf(facts, CHAPTER_INPUT, view('vomit'), views, TODAY);
     expect(rows.slice(0, 5)).toEqual([
       { kind: 'today', label: 'Today', detail: null, day: TODAY, count: null },
-      { kind: 'visit', label: 'The last visit', detail: 'Nov 14, 2026', day: '2026-11-14', count: '14 vomits since' },
-      { kind: 'visit', label: 'The visit before', detail: 'Sep 16, 2026', day: '2026-09-16', count: '12 vomits until the next' },
-      { kind: 'trial', label: 'The rabbit trial', detail: 'Jul 26 to Oct 20, 2026', day: '2026-07-26', count: '14 vomits' },
-      { kind: 'month', label: 'January', detail: null, day: TODAY, count: '2 vomits' },
+      { kind: 'visit', label: 'The last visit', detail: 'Nov 14, 2026', day: '2026-11-14', count: '14 vomits in the 68 days since, 7 days with nothing logged' },
+      { kind: 'visit', label: 'The visit before', detail: 'Sep 16, 2026', day: '2026-09-16', count: '12 vomits in the 59 days until the next' },
+      { kind: 'trial', label: 'The rabbit trial', detail: 'Jul 26 to Oct 20, 2026', day: '2026-07-26', count: '14 vomits in 87 days, 14 days with nothing logged' },
+      { kind: 'month', label: 'January', detail: null, day: TODAY, count: '2 vomits, 7 days with nothing logged' },
     ]);
     const months = rows.filter((r) => r.kind === 'month');
     expect(months.map((r) => r.day)).toEqual([TODAY, '2026-12-31', '2026-11-30', '2026-10-31', '2026-09-30', '2026-08-31', '2026-07-31', '2026-06-30', '2026-05-31']);
     expect(months[1].label).toBe('December 2026');
+    expect(months.map((r) => r.detail).filter(Boolean)).toEqual(['from May 14, 2026']);
     expect(jumpListOf(facts, CHAPTER_INPUT, view('noticed'), views, TODAY).every((r) => r.count === null)).toBe(true);
   });
 });
@@ -108,6 +109,9 @@ describe('the merge, the cap and the edges', () => {
     const rows = jumpListOf(f, { examDays: [day(-5), day(50), day(60)], trials: [trial(-90, -40), { ...RABBIT, startedAt: day(60), endedAt: null }] }, v[0], v, day(50));
     expect(rows.map((r) => r.kind)).toEqual(['today', 'month', 'month']);
     const running = jumpListOf(f, { examDays: [], trials: [trial(20, null)] }, v[0], v, day(50));
-    expect(running[1]).toEqual({ kind: 'trial', label: 'The duck trial', detail: 'since Jan 21', day: day(20), count: '31 logged' });
+    expect(running[1]).toEqual({ kind: 'trial', label: 'The duck trial', detail: 'since Jan 21', day: day(20), count: '31 logged in 31 days' });
+    // Closed by nobody: no end is printed for it.
+    const lapsed = factsOf(mealDays(day(0), day(200)), day(200));
+    expect(jumpListOf(lapsed, { examDays: [], trials: [trial(20, null, 28)] }, v[0], v, day(200))[1].detail).toBe('from Jan 21, no end recorded');
   });
 });

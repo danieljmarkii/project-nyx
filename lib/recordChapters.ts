@@ -20,11 +20,11 @@
 // alone.
 
 import { trialEffectiveEndDayIndex } from './dietTrial';
-import { shiftDay, unloggedDaysText, type DayRange } from './historyDays';
+import { shiftDay, type DayRange } from './historyDays';
 import { historyDateFormatFor } from './historyDateFormat';
-import { daysInRange, recordSpanOf, spanDatesText, tallyText, unloggedIn, viewTallyOf, type RecordCountFacts } from './recordCounts';
+import { daysInRange, daysText, recordSpanOf, spanCountText, spanDatesText, type RecordCountFacts } from './recordCounts';
 import { recordMonth } from './recordDates';
-import { countedViewOf, type RecordView } from './recordViews';
+import type { RecordView } from './recordViews';
 import { dayKeyFromIndex, localDayIndexOf } from './utils';
 import type { HistoryVisitRow } from './vetVisits';
 import { latestVisitBefore } from './visitWindow';
@@ -64,6 +64,8 @@ interface TrialDays {
   first: string;
   /** Its last day, or null when nothing bounds it. */
   last: string | null;
+  /** The owner recorded that last day; false when it is only where belief stops. */
+  closed: boolean;
   /** 'the rabbit trial'. */
   name: string;
 }
@@ -80,6 +82,7 @@ function trialDaysOf(trials: readonly ChapterTrial[]): TrialDays[] {
     out.push({
       first: dayKeyFromIndex(first),
       last: last === null ? null : dayKeyFromIndex(last),
+      closed: Boolean(t.endedAt),
       name: `the ${t.label.charAt(0).toLowerCase()}${t.label.slice(1)}`,
     });
   }
@@ -182,25 +185,10 @@ export function chapterBreaksOf(chapters: readonly RecordChapter[], view: Record
   return chapters.slice(1).map((newer, i) => ({ belowDay: newer.range.fromDay, chapter: chapters[i] })).reverse();
 }
 
-/**
- * A chapter's counts: *16 vomits, 3 itches in 38 days, 2 days with nothing logged*. Under All,
- * its first two symptoms; otherwise the view's own. The unlogged days are said beside the
- * count, because a chapter with fewer entries may only be one with fewer days logged. Null
- * under Noticed.
- */
+/** A chapter's counts: *16 vomits, 3 itches in 38 days, 2 days with nothing logged*. A chapter
+ *  with fewer entries may only be one with fewer days logged. Null under Noticed. */
 export function chapterCountsText(facts: RecordCountFacts, chapter: RecordChapter, view: RecordView, views: readonly RecordView[], today: string): string | null {
-  if (view.kind === 'noticed') return null;
-  const symptoms = views.filter((v) => v.kind === 'symptom').slice(0, 2);
-  const shown = view.kind === 'all' && symptoms.length > 0 ? symptoms : [view];
-  const tallies = shown.map((v) => ({ v, tally: viewTallyOf(facts.days, chapter.range, v) }));
-  const some = tallies.filter(({ tally }) => (tally.count ?? 0) > 0);
-  const said = (some.length > 0 ? some : tallies.slice(0, 1)).map(({ v, tally }) => tallyText(v, tally, today)).filter((t) => t !== null);
-  if (said.length === 0) return null;
-  const days = daysInRange(chapter.range);
-  const unlogged = unloggedIn(facts, chapter.range, today);
-  // "nothing logged in 5 days" has already said it.
-  const saidNothing = tallies[0].tally.logged === 0 && !tallies[0].tally.looked;
-  return `${said.join(', ')} in ${days} ${days === 1 ? 'day' : 'days'}${unlogged > 0 && !saidNothing ? `, ${unloggedDaysText(unlogged)}` : ''}`;
+  return spanCountText(facts, chapter.range, view, views, today, ` in ${daysText(daysInRange(chapter.range))}`);
 }
 
 // ── Go to a date (§2.3) ──────────────────────────────────────────────────────────
@@ -212,7 +200,8 @@ export interface JumpRow {
   detail: string | null;
   /** Where the tap lands. */
   day: string;
-  /** This view's own count over the row's span; null under Noticed and on Today. */
+  /** This view's own count over the row's span, with its length where the row does not show
+   *  one; null under Noticed and on Today. */
   count: string | null;
 }
 
@@ -231,19 +220,21 @@ export function jumpListOf(
   const span = recordSpanOf(facts, today);
   if (span === null) return [];
   const dates = historyDateFormatFor(today);
-  const counted = countedViewOf(view, views);
-  const countOver = (range: DayRange): string | null => tallyText(counted, viewTallyOf(facts.days, range, counted), today);
+  const countOver = (range: DayRange, length = ''): string | null => spanCountText(facts, range, view, views, today, length);
   const rows: JumpRow[] = [{ kind: 'today', label: 'Today', detail: null, day: today, count: null }];
 
   const exams = pastExams(input.examDays, today).filter((day) => day >= span.fromDay).reverse().slice(0, 2);
   exams.forEach((day, i) => {
-    const count = countOver({ fromDay: day, toDay: i === 0 ? today : shiftDay(exams[0], -1) });
+    // Two visits are rarely the same distance apart, so a bare count would compare two
+    // different lengths of time (T-9).
+    const range = { fromDay: day, toDay: i === 0 ? today : shiftDay(exams[0], -1) };
+    const length = ` in the ${daysText(daysInRange(range))} ${i === 0 ? 'since' : 'until the next'}`;
     rows.push({
       kind: 'visit',
       label: i === 0 ? 'The last visit' : 'The visit before',
       detail: dates.day(day),
       day,
-      count: count === null ? null : `${count} ${i === 0 ? 'since' : 'until the next'}`,
+      count: countOver(range, length),
     });
   });
 
@@ -251,24 +242,31 @@ export function jumpListOf(
   if (trial) {
     const day = trial.first < span.fromDay ? span.fromDay : trial.first;
     const ended = trial.last !== null && trial.last < today ? trial.last : null;
+    const range = { fromDay: day, toDay: ended ?? today };
+    // A trial nobody closed has no end to print: the day belief stops is the app's, not theirs.
+    const detail =
+      ended === null ? `since ${dates.day(trial.first)}`
+      : trial.closed ? spanDatesText({ fromDay: trial.first, toDay: ended }, today)
+      : `from ${dates.day(trial.first)}, no end recorded`;
     rows.push({
       kind: 'trial',
       label: capital(trial.name),
-      detail: ended === null ? `since ${dates.day(trial.first)}` : spanDatesText({ fromDay: trial.first, toDay: ended }, today),
+      detail,
       day,
-      count: countOver({ fromDay: day, toDay: ended ?? today }),
+      count: countOver(range, ` in ${daysText(daysInRange(range))}`),
     });
   }
 
   for (let toDay = today; toDay >= span.fromDay; ) {
     const month = toDay.slice(0, 7);
     const first = `${month}-01`;
+    const partial = first < span.fromDay;
     rows.push({
       kind: 'month',
       label: recordMonth(month, today) ?? month,
-      detail: null,
+      detail: partial ? `from ${dates.day(span.fromDay)}` : null,
       day: toDay,
-      count: countOver({ fromDay: first < span.fromDay ? span.fromDay : first, toDay }),
+      count: countOver({ fromDay: partial ? span.fromDay : first, toDay }),
     });
     toDay = shiftDay(first, -1);
   }

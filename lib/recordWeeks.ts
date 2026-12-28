@@ -7,15 +7,14 @@
 // THE HATCH. A week is hatched when nothing in the population was logged in it, whatever view
 // is on screen. An answered look does not lift the hatch: looks are outside the population
 // (R-1), the count line calls those days unlogged, and a blank unhatched week in a symptom's
-// view would pass for a quiet one. `looked` rides along so the caption never says "nothing
-// logged" over a look (CUL-1244).
+// view would pass for a quiet one.
 
 import type { DayFacts, DayRange } from './historyDays';
 import { shiftDay } from './historyDays';
 import { weekStartOf } from './historyWindows';
 import { chapterOn, type RecordChapter } from './recordChapters';
-import { recordSpanOf, spanDatesText, tallyText, unloggedIn, viewTallyOf, type RecordCountFacts, type ViewTally } from './recordCounts';
-import { countedViewOf, type RecordView } from './recordViews';
+import { recordSpanOf, spanCountText, spanDatesText, unloggedIn, viewTallyOf, type RecordCountFacts, type ViewTally } from './recordCounts';
+import type { RecordView } from './recordViews';
 
 /** How many weeks the chart shows at once, ending today (§2.2). A longer record slides. */
 export const CHART_WEEKS = 40;
@@ -63,16 +62,17 @@ export function weekTalliesOf(days: ReadonlyMap<string, DayFacts>, weeks: readon
 export interface RecordCaption {
   /** The chapter under the marker. */
   title: string;
-  /** '6 vomits', 'no vomits logged', 'nothing logged'; null where no number is said. */
+  /** '6 vomits', 'no vomits logged, 5 days with nothing logged', 'nothing logged'; null under
+   *  Noticed. */
   count: string | null;
   /** 'Oct 18 to 24'. */
   dates: string;
 }
 
 /** The two lines above the chart for the day under the marker, or null for a day outside the
- *  record. Under All the week is counted in the first symptom, as the chart stacks it. */
+ *  record. */
 export function captionOf(input: {
-  days: ReadonlyMap<string, DayFacts>;
+  facts: RecordCountFacts;
   weeks: readonly RecordWeek[];
   chapters: readonly RecordChapter[];
   view: RecordView;
@@ -80,14 +80,13 @@ export function captionOf(input: {
   day: string;
   today: string;
 }): RecordCaption | null {
-  const { days, weeks, chapters, view, views, day, today } = input;
+  const { facts, weeks, chapters, view, views, day, today } = input;
   const week = weeks.find((w) => day >= w.range.fromDay && day <= w.range.toDay);
   const chapter = chapterOn(chapters, day);
   if (!week || !chapter) return null;
-  const counted = countedViewOf(view, views);
   return {
     title: chapter.name,
-    count: tallyText(counted, viewTallyOf(days, week.range, counted), today),
+    count: spanCountText(facts, week.range, view, views, today),
     dates: spanDatesText(week.range, today),
   };
 }

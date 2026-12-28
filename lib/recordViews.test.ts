@@ -3,7 +3,7 @@ jest.mock('./supabase', () => ({ supabase: {} }));
 import { SYMPTOM_TYPES } from '../constants/eventTypes';
 import { at, factsOf, fixtureFacts, row, TODAY } from './__fixtures__/recordPage';
 import { shiftDay } from './historyDays';
-import { countedViewOf, recordViewsOf, viewFiltersOf } from './recordViews';
+import { symptomViewsIn, recordViewsOf, viewFiltersOf } from './recordViews';
 
 const keys = (rows: Parameters<typeof factsOf>[0], looks: string[] = []) => recordViewsOf(factsOf(rows, TODAY, looks), TODAY).map((v) => v.key);
 const n = (type: string, count: number, day: string) => Array.from({ length: count }, (_, i) => row(`${type}-${day}-${i}`, type, at(day, 8 + i)));
@@ -74,13 +74,13 @@ describe('§9 criterion 2 — the icon row', () => {
   });
 });
 
-it('filters, and the view All counts a week in', () => {
+it('filters, and the symptoms All names', () => {
   const views = recordViewsOf(fixtureFacts(), TODAY);
   const by = (key: string) => views.find((v) => v.key === key)!;
   expect(viewFiltersOf(by('all'))).toEqual([{ kind: 'all' }]);
   expect(viewFiltersOf(by('noticed'))).toEqual([{ kind: 'noticed' }]);
   expect(viewFiltersOf(by('cough_sneeze'))).toEqual([{ kind: 'type', type: 'cough' }, { kind: 'type', type: 'sneeze' }]);
-  expect(countedViewOf(by('all'), views).key).toBe('vomit');
-  expect(countedViewOf(by('eating'), views).key).toBe('eating');
-  expect(countedViewOf(views[0], [views[0]]).key).toBe('all');
+  // Earned first, in the row's order, then the itch no icon was earned for; sneeze and cough once.
+  expect(symptomViewsIn(views).map((v) => v.key)).toEqual(['vomit', 'diarrhea', 'cough_sneeze', 'lethargy', 'itch']);
+  expect(symptomViewsIn([views[0]]).flatMap((v) => v.types).sort()).toEqual([...SYMPTOM_TYPES].sort());
 });

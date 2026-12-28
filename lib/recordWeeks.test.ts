@@ -10,7 +10,7 @@ const facts = fixtureFacts();
 const views = recordViewsOf(facts, TODAY);
 const weeks = recordWeeksOf(facts, TODAY);
 const chapters = recordChaptersOf(facts, CHAPTER_INPUT, TODAY);
-const caption = (key: string, day: string) => captionOf({ days: facts.days, weeks, chapters, view: views.find((v) => v.key === key)!, views, day, today: TODAY });
+const caption = (key: string, day: string) => captionOf({ facts, weeks, chapters, view: views.find((v) => v.key === key)!, views, day, today: TODAY });
 
 it('weeks are Sunday to Saturday, clipped to the record and today, and partition its days', () => {
   expect(weeks[0]).toMatchObject({ startDay: '2026-05-10', range: { fromDay: START, toDay: '2026-05-16' } });
@@ -51,13 +51,24 @@ describe('the caption', () => {
     ['all', '2026-10-20', 'The rabbit trial, after a visit', '1 vomit', 'Oct 18 to 24, 2026'],
     ['vomit', '2026-12-31', 'Since the last visit', '1 vomit', 'Dec 27, 2026 to Jan 2'],
     ['vomit', '2026-08-10', 'The rabbit trial', 'nothing logged', 'Aug 9 to 15, 2026'],
-    ['vomit', '2026-08-18', 'The rabbit trial', 'no vomits logged', 'Aug 16 to 22, 2026'],
+    ['vomit', '2026-08-18', 'The rabbit trial', 'no vomits logged, 7 days with nothing logged', 'Aug 16 to 22, 2026'],
     ['lethargy', '2026-12-31', 'Since the last visit', 'no lethargy entries logged', 'Dec 27, 2026 to Jan 2'],
     ['noticed', '2026-12-01', 'Since the last visit', null, 'Nov 29 to Dec 5, 2026'],
     ['weight', '2026-11-14', 'Since the last visit', '1 weigh-in', 'Nov 8 to 14, 2026'],
-    ['medicine', '2026-09-21', 'The rabbit trial, after a visit', '6 logged', 'Sep 20 to 26, 2026'],
+    ['medicine', '2026-09-21', 'The rabbit trial, after a visit', '6 logged, 1 not given in full, 1 unconfirmed', 'Sep 20 to 26, 2026'],
   ])('%s on %s', (key, day, title, count, dates) => {
     expect(caption(key, day)).toEqual({ title, count, dates });
+  });
+
+  it('a partly logged week says its empty days, whether or not it holds the kind (B4)', () => {
+    const gappy = (d: string) => d >= '2026-06-09' && d <= '2026-06-13';
+    const rows = [...mealDays('2026-06-01', '2026-06-20', gappy), ...['2026-06-02', '2026-06-03', '2026-06-08'].map((d) => row(`v${d}`, 'vomit', at(d, 9)))];
+    const say = () => {
+      const f = factsOf(rows, '2026-06-20');
+      const v = recordViewsOf(f, '2026-06-20');
+      return captionOf({ facts: f, weeks: recordWeeksOf(f, '2026-06-20'), chapters: recordChaptersOf(f, { examDays: [], trials: [] }, '2026-06-20'), view: v[1], views: v, day: '2026-06-10', today: '2026-06-20' })?.count;
+    };
+    expect(say()).toBe('1 vomit, 5 days with nothing logged');
   });
 
   it('says nothing for a day outside the record', () => {
@@ -69,7 +80,7 @@ describe('the caption', () => {
     const f = factsOf(mealDays('2026-06-07', '2026-06-13'), '2026-06-14');
     const v = recordViewsOf(f, '2026-06-14');
     const w = recordWeeksOf(f, '2026-06-14');
-    const say = (day: string) => captionOf({ days: f.days, weeks: w, chapters: recordChaptersOf(f, { examDays: [], trials: [] }, '2026-06-14'), view: v[0], views: v, day, today: '2026-06-14' })?.count;
+    const say = (day: string) => captionOf({ facts: f, weeks: w, chapters: recordChaptersOf(f, { examDays: [], trials: [] }, '2026-06-14'), view: v[0], views: v, day, today: '2026-06-14' })?.count;
     expect(say('2026-06-10')).toBe('7 logged');
     expect(say('2026-06-14')).toBe('nothing logged yet');
   });

@@ -3,7 +3,7 @@ jest.mock('./supabase', () => ({ supabase: {} }));
 import { at, factsOf, fixtureFacts, mealDays, row, START, TODAY } from './__fixtures__/recordPage';
 import { countLineOf, shiftDay, type PopulationRow } from './historyDays';
 import { historyDateFormatFor } from './historyDateFormat';
-import { ONE_WEIGH_IN, recordCountLineOf, recordSpanOf, visitComparisonOf } from './recordCounts';
+import { ONE_WEIGH_IN, recordCountLineOf, recordSpanOf, spanCountText, visitComparisonOf } from './recordCounts';
 import { recordViewsOf, viewFiltersOf } from './recordViews';
 import { latestVisitBefore } from './visitWindow';
 
@@ -24,8 +24,8 @@ describe('§9 criterion 5 — the two windows', () => {
     const facts = factsOf([...mealDays(start, today), ...vomits(['2026-11-01', '2026-11-23', visit, today])], today);
     const view = recordViewsOf(facts, today)[1];
     const c = visitComparisonOf(facts, view, latestVisitBefore([visit], today), today)!;
-    expect(c.since).toEqual({ range: { fromDay: visit, toDay: today }, days: 28, count: 2, unlogged: 0 });
-    expect(c.before).toEqual({ range: { fromDay: beforeFrom, toDay: '2026-11-23' }, days: 28, count: 2, unlogged: 0 });
+    expect(c.since).toEqual({ range: { fromDay: visit, toDay: today }, days: 28, count: 2, logged: 28, unlogged: 0 });
+    expect(c.before).toEqual({ range: { fromDay: beforeFrom, toDay: '2026-11-23' }, days: 28, count: 2, logged: 28, unlogged: 0 });
   });
 
   it('the second is there when the record starts on its first day, and absent one day short', () => {
@@ -68,20 +68,65 @@ describe('fewer entries never stands alone (T-9)', () => {
     const rows = [...mealDays(beforeFrom, today, (d) => d >= visit && !logged.has(d)), ...vomits([...twelve, visit, shiftDay(visit, 9)])];
     const l = lineFor(rows, 'vomit', today, [visit]);
     expect([l.comparison?.before, l.comparison?.since].map((w) => [w?.count, w!.days - w!.unlogged])).toEqual([[12, 28], [2, 9]]);
-    expect(l.second).toBe('2 logged in the 28 days since the last visit, 12 in the 28 before, 19 days with nothing logged, all since the visit');
-  });
-
-  it('gaps on both sides: says how many are since the visit', () => {
-    const rows = [...mealDays(start, today, (d) => (d > visit && d < '2026-12-01') || d === '2026-10-05'), ...vomits([...twelve, visit])];
-    expect(lineFor(rows, 'vomit', today, [visit]).second).toBe(
-      '1 logged in the 28 days since the last visit, 12 in the 28 before, 7 days with nothing logged, 6 of them since the visit',
+    expect(l.second).toBe(
+      '2 logged in the 28 days since the last visit (entries on 9 days), 12 in the 28 before (entries on 28 days), 19 days with nothing logged in all',
     );
   });
 
-  it('gaps only before the visit, and one gap since it', () => {
+  it('an old gap never reads as the window before the visit (B1)', () => {
+    const old = '2026-09-01';
+    const sparse = (d: string) => (d > old && d <= '2026-09-26') || (d > visit && d < '2026-12-15') || d === '2026-10-30' || d === '2026-11-01';
+    const rows = [...mealDays(old, today, sparse), ...vomits([...twelve.slice(0, 1), ...twelve.slice(4), visit])];
+    expect(lineFor(rows, 'vomit', today, [visit]).second).toBe(
+      '1 logged in the 28 days since the last visit (entries on 8 days), 9 in the 28 before (entries on 26 days), 47 days with nothing logged in all',
+    );
+  });
+
+  it('a gap outside both windows leaves the drawn line as it is; one inside either names both', () => {
     const gap = (d: string) => lineFor([...mealDays(start, today, (x) => x === d), ...vomits([visit, today])], 'vomit', today, [visit]).second;
     expect(gap('2026-10-05')).toBe('2 logged in the 28 days since the last visit, none in the 28 before, 1 day with nothing logged');
-    expect(gap('2026-12-05')).toBe('2 logged in the 28 days since the last visit, none in the 28 before, 1 day with nothing logged, since the visit');
+    expect(gap('2026-12-05')).toBe('2 logged in the 28 days since the last visit (entries on 27 days), none in the 28 before (entries on 28 days), 1 day with nothing logged in all');
+    expect(gap('2026-11-05')).toBe('2 logged in the 28 days since the last visit (entries on 28 days), none in the 28 before (entries on 27 days), 1 day with nothing logged in all');
+  });
+});
+
+describe('a span never says less than it holds', () => {
+  const span = { fromDay: visit, toDay: today };
+  const say = (rows: PopulationRow[], key: string, looks: string[] = []) => {
+    const facts = factsOf(rows, today, looks);
+    const views = recordViewsOf(facts, today);
+    return spanCountText(facts, span, views.find((v) => v.key === key)!, views, today, ' in 28 days');
+  };
+  const n = (type: string, days: string[]) => days.map((d, i) => row(`${type}${i}-${d}`, type, at(d, 10)));
+  const early = [0, 1, 2].map((i) => shiftDay(start, i));
+
+  it('All names every symptom in it, icon or not, and an absence only when it holds none (B3)', () => {
+    const base = [...mealDays(start, today), ...n('itch', early), ...n('cough', early)];
+    expect(say(base, 'all')).toBe('no itches logged in 28 days');
+    expect(say([...base, ...vomits([visit, today])], 'all')).toBe('2 vomits in 28 days');
+    expect(say([...base, ...n('diarrhea', [visit, shiftDay(visit, 1)])], 'all')).toBe('2 loose stools in 28 days');
+    expect(say(mealDays(start, today), 'all')).toBe('28 logged in 28 days');
+  });
+
+  it('a lone look never turns nobody logged into none (B4)', () => {
+    const rows = [...mealDays(start, shiftDay(visit, -1)), ...vomits(early)];
+    expect(say(rows, 'vomit')).toBe('nothing logged in 28 days');
+    expect(say(rows, 'vomit', [visit])).toBe('no vomits logged in 28 days, 27 days with nothing logged');
+    expect(say(mealDays(start, shiftDay(visit, -1)), 'all', [visit])).toBe('27 days with nothing logged');
+  });
+
+  it('refused and unfinished meals, and doses not given, travel with every count of them (B5)', () => {
+    const meals = mealDays(start, today).map((r, i) => ({ ...r, foodType: 'meal', intakeRating: i % 30 < 3 ? 'refused' : i % 30 < 5 ? 'some' : 'all' }));
+    const inSpan = meals.filter((r) => r.id.slice(5) >= visit);
+    const refused = inSpan.filter((r) => r.intakeRating === 'refused').length;
+    const some = inSpan.filter((r) => r.intakeRating === 'some').length;
+    expect([refused, some]).toEqual([3, 2]);
+    expect(say(meals, 'eating')).toBe('28 meals in 28 days, 3 meals refused, 2 meals not finished');
+    expect(say(meals, 'all')).toBe('28 logged in 28 days, 3 meals refused, 2 meals not finished');
+    expect(say([...meals, ...vomits(early)], 'all')).toBe('no vomits logged in 28 days, 3 meals refused, 2 meals not finished');
+    expect(lineFor(meals, 'eating', today).second).toBe('9 meals refused, 6 meals not finished');
+    const doses = [visit, today].map((d, i) => row(`d${i}`, 'medication', at(d, 9), { isDose: true, adherence: i === 0 ? 'refused' : null }));
+    expect(say([...mealDays(start, today), ...doses], 'medicine')).toBe('2 logged in 28 days, 1 not given in full, 1 unconfirmed');
   });
 });
 
@@ -101,7 +146,7 @@ describe('every view\'s line', () => {
       const ours = line(v.key)!;
       expect([ours.strong, ours.tail]).toEqual([theirs.line1.strong, theirs.line1.tail]);
       const added = v.kind === 'symptom' ? 2 : 0;
-      expect(ours.second!.split(', ').slice(added).filter((p) => !p.includes('since the visit'))).toEqual(theirs.line2!.split(' · '));
+      expect(ours.second!.replace(' in all', '').split(', ').slice(added)).toEqual(theirs.line2!.split(' · '));
       checked += 1;
     }
     expect(checked).toBe(7);
