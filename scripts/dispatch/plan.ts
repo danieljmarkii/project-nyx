@@ -33,6 +33,7 @@ import { aliasOf, normRow, parsePage, slugOf, type AfterItem, type Page, type Pa
 import { noteGaps } from './ready.ts';
 import { isFinding, LIVE_HARM, WAITING_ON_PM, liveReasons, sortFindings, type Candidate, type LiveFacts, type SortResult } from './sort.ts';
 import type { Wake } from './stall.ts';
+import { unlinked } from './rules.ts';
 import { keptOf, pathsIn, type Kept } from '../kept/kept.ts';
 
 export { pathsIn };
@@ -843,9 +844,13 @@ export function planDispatch(given: PlanInput): Plan {
   // The pull request a page ticks for its row, which stands whatever was taken back beside it: whether
   // that mattered is a reader's to say, and the tick is that word. While the row's issue or a part of
   // it is open, as whoever takes a merge back leaves it, the tick may be from before and says nothing.
+  // Nor does it of one that merged later, unless the page says that beside it: `✓ #903 (#904 undone)`.
+  const goneSince = (row: PageRow, prs: PrFact[], stood: PrFact) =>
+    prs.filter((p) => undone.has(p.number) && mergedAt(p) > mergedAt(stood) && !unlinked(row.cell).includes(`#${p.number} undone`));
   const tickedBy = (row: PageRow, prs: PrFact[]): PrFact | undefined => {
     const left = partOpen(row) || row.issues.some((i) => !CLOSED.test(input.issues[i]?.state ?? ''));
-    return left ? undefined : prs.find((p) => p.state === 'merged' && p.number === row.shippedNumber);
+    const tick = left ? undefined : prs.find((p) => p.state === 'merged' && p.number === row.shippedNumber);
+    return tick && !goneSince(row, prs, tick).length ? tick : undefined;
   };
   const stateOf = (row: PageRow): RowState => {
     const prs = myPrs.get(row.id) ?? [];
@@ -875,17 +880,13 @@ export function planDispatch(given: PlanInput): Plan {
   };
 
   // Linear calls an issue Done for ever, and the merge that closed it may have been undone. The tick of
-  // a row that carries it settles that for what merged before the one it names. One that merged later may
-  // be the other half, which the tick never heard of.
+  // the row that carries it settles that, for the pull requests of that row.
   const issueUndone = (i: string) => {
-    const settled = (p: PrFact) =>
-      all.some((c) =>
-        c.page.rows.some((r) => {
-          const its = prsOf.get(c.alias)!.get(r.id) ?? [];
-          const tick = r.issues.includes(i) && its.includes(p) ? tickedBy(r, its) : undefined;
-          return !!tick && mergedAt(tick) > mergedAt(p);
-        }),
-      );
+    const carry = all.flatMap((c) => c.page.rows.filter((r) => r.issues.includes(i)).map((r) => ({ r, its: prsOf.get(c.alias)!.get(r.id) ?? [] })));
+    const settled = (p: PrFact) => {
+      const of = carry.filter((x) => undone.has(p.number) && x.its.includes(p));
+      return of.length > 0 && of.every((x) => tickedBy(x.r, x.its));
+    };
     return lastWord(input.prs.filter((p) => !REVERT.test(p.title) && (new RegExp(`\\b${i}\\b`).test(p.title) || rowOfPr.get(p.number)?.row.issues.includes(i)) && !settled(p))).back?.number;
   };
   // An issue a row carries is that row's work, on this page or on another one that was read. It is
@@ -1261,8 +1262,10 @@ export function planDispatch(given: PlanInput): Plan {
       // The session that got what was left can find that nothing was, and closes the issue (step 5's prompt).
       // One that was canceled was the PM's to cancel, so nobody is told to open it again, nor one that
       // is done beside another issue of the row that is not.
-      const only = row.issues.every((x) => input.issues[x]?.state === 'Done') ? parts.get(row.id)?.[0] ?? (myPrs.get(v.row) ?? []).find((p) => p.state === 'merged')?.number : undefined;
-      const settled = only === row.shippedNumber ? 'close or unlink the part of it that is open' : `write "✓ #${only}" beside its number`;
+      const its = myPrs.get(v.row) ?? [];
+      const only = row.issues.every((x) => input.issues[x]?.state === 'Done') ? parts.get(row.id)?.[0] ?? its.find((p) => p.state === 'merged')?.number : undefined;
+      const gone = input.prs.filter((p) => p.number === only).flatMap((p) => goneSince(row, its, p)).map((p) => `#${p.number} undone`);
+      const settled = only === row.shippedNumber && !gone.length ? 'close or unlink the part of it that is open' : `write "✓ #${only}${gone.length ? ` (${gone.join(', ')})` : ''}" beside its number`;
       if (CLOSED.test(f.state)) return { row: v.row, why: `${v.closed}${only ? `; if ${v.partly ? 'that' : `#${only}`} was all of it, ${settled}, and if a merge closed it too early, open its issue again` : ''}`, by: 'dispatch' };
       if (f.labels?.includes(WAITING_ON_PM) && !pick) return { row: v.row, why: `${i} waits for your answer`, by: 'you' };
     }
