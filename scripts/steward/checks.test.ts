@@ -7,6 +7,7 @@ import {
   checksOf,
   COLD_BUILD,
   type HeadReading,
+  type MainRun,
   holdsMerge,
   isWebsite,
   MACHINE_TRIES,
@@ -16,6 +17,7 @@ import {
   REQUIRED_CHECKS,
   requiredFor,
   SIM_CHECK,
+  simNotes,
   type Step,
   verdict,
   WARM_BUILD,
@@ -64,6 +66,21 @@ describe('the finder\'s reading', () => {
   it('a check nobody knows holds: red is red, running is pending', () => {
     expect(checksOf([...GREEN, run('A check added tomorrow', 'failure')]).state).toBe('failure');
     expect(checksOf([...GREEN, run('A check added tomorrow', null)]).state).toBe('pending');
+  });
+
+  // #1901's was run again three hours after its last push: called late in its first five minutes.
+  it('while it is pending it says when the newest check still to finish began, of those it waits for', () => {
+    const at = (name: string, started_at?: string | null, over: Partial<CheckRun> = {}): CheckRun => ({ ...run(name, null), started_at, ...over });
+    const since = (runs: CheckRun[], files: string[] = []) => checksOf(runs, files).since;
+    const first = at('App (typecheck + jest)', '2026-12-24T18:00:00Z');
+    expect(since([...without('App (typecheck + jest)'), first])).toBe('2026-12-24T18:00:00Z');
+    expect(since([...without('App (typecheck + jest)'), first, at('A check added tomorrow', '2026-12-24T18:04:00Z'), at('Another', '2026-12-24T17:00:00Z')])).toBe('2026-12-24T18:04:00Z');
+    // The same while a required one has not reported at all.
+    expect(since([at('Edge Functions (deno test)', '2026-12-24T18:00:00Z')])).toBe('2026-12-24T18:00:00Z');
+    // One that ended, or never holds a merge, is none of them; a native change waits for the simulator too.
+    for (const r of [run('A check added tomorrow'), at(SIM_CHECK, '2026-12-24T19:00:00Z')]) expect(since([...without('App (typecheck + jest)'), first, { ...r, started_at: '2026-12-24T19:00:00Z' }])).toBe('2026-12-24T18:00:00Z');
+    expect(since([...GREEN, at(SIM_CHECK, '2026-12-24T19:00:00Z')], NATIVE)).toBe('2026-12-24T19:00:00Z');
+    for (const bad of [undefined, null, 'soon']) expect(checksOf([...GREEN, at('A check added tomorrow', bad)])).toEqual({ state: 'pending' });
   });
 
   it.each([...REQUIRED_CHECKS])('with %s not reported it is pending, whatever else passed', (n) => {
@@ -222,5 +239,38 @@ describe('what a session reads before it merges', () => {
     const v = verdict(head({ files: NATIVE, runs: [...GREEN, run(SIM_CHECK, 'cancelled'), run('Vet report extraction', null)], sim: { runId: 1, attempt: 1, steps: [] } }));
     expect(v.state).toBe('WAITING');
     expect(v.why).toHaveLength(2);
+  });
+});
+
+// Two minutes after a merge a newer run is there, and the line asked for the older one again: in
+// last month's merges 43 of the 70 times it was printed. GitHub then drops the newer one.
+describe('what the simulator\'s runs on main say', () => {
+  const run = (id: number, conclusion: string | null, over: Partial<MainRun> = {}): MainRun => ({ id, status: conclusion ? 'completed' : 'queued', conclusion, head_sha: 'b'.repeat(40), html_url: `https://ci.example/${id}`, ...over });
+  const RED = (id: number, says = 'failure') => `the simulator run on main says ${says} at bbbbbbbbb (https://ci.example/${id}). It holds nothing. `;
+  const READ = 'If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free';
+  const AGAIN = (id: number | string) => ` and nothing has run the app since, so ask for it again: gh api -X POST repos/acme/app/actions/runs/${id}/rerun-failed-jobs`;
+  const CUT = (id: number | string) => `the newest simulator run on main was cancelled (https://ci.example/${id}): it ran out of time or was stopped,${AGAIN(id)}`;
+  const BEFORE = (links: string) => `the simulator runs on main before it failed too (${links}), and none has passed since: read each whose steps ran, and file what it found if nobody has`;
+
+  it.each<[string, MainRun[], string[]]>([
+    ['none', [], []],
+    ['the newest passed', [run(9, 'success'), run(8, 'failure')], []],
+    ['one still to end, after one that passed', [run(9, null), run(8, 'success'), run(7, 'failure')], []],
+    ['the newest is red', [run(9, 'failure'), run(8, 'success')], [`${RED(9)}${READ}${AGAIN(9)}`]],
+    ['one that is waiting stands before the red one', [run(9, null), run(8, 'failure'), run(7, 'success')], [`${RED(8)}${READ}, and a newer run is on its way (https://ci.example/9)`]],
+    ['and so does one that is running', [run(9, null, { status: 'in_progress' }), run(8, 'failure')], [`${RED(8)}${READ}, and a newer run is on its way (https://ci.example/9)`]],
+    ['the newest was cut off', [run(9, 'cancelled'), run(8, 'success')], [CUT(9)]],
+    ['it was, after a red one: only the newest is asked for again', [run(9, 'cancelled'), run(8, 'failure')], [`${RED(8)}${READ}`, CUT(9)]],
+    ['one cut off made way for a newer one', [run(9, 'success'), run(8, 'cancelled')], []],
+    ['the workflow could not start: no Mac was asked for', [run(9, 'startup_failure')], [`${RED(9, 'startup_failure')}Read it, and file what is wrong with it if nobody has`]],
+    // The next one got no Mac, and what the flow had found was named nowhere.
+    ['a red one behind a red one', [run(9, 'failure'), run(8, 'failure'), run(7, 'success'), run(6, 'failure')], [`${RED(9)}${READ}${AGAIN(9)}`, BEFORE('https://ci.example/8')]],
+    ['more of them than a line should hold', [run(9, 'failure'), run(8, 'failure'), run(7, 'skipped'), run(6, 'timed_out'), run(5, 'failure')], [`${RED(9)}${READ}${AGAIN(9)}`, BEFORE('https://ci.example/8, https://ci.example/6 and older ones')]],
+    ['tried three times already', [run(9, 'failure', { run_attempt: 3 })], [`${RED(9)}${READ} and nothing has run the app since. It was tried 3 times: leave it to the next merge that starts one`]],
+    ['tried twice', [run(9, 'failure', { run_attempt: 2 })], [`${RED(9)}${READ}${AGAIN(9)}`]],
+    ['cut off three times', [run(9, 'cancelled', { run_attempt: 3 })], ['the newest simulator run on main was cancelled (https://ci.example/9): it ran out of time or was stopped, and nothing has run the app since. It was tried 3 times: leave it to the next merge that starts one']],
+    ['no number and no link', [run(9, 'failure', { id: undefined, html_url: undefined })], [`the simulator run on main says failure at bbbbbbbbb. It holds nothing. ${READ}${AGAIN('<run id>')}`]],
+  ])('%s', (_, runs, want) => {
+    expect(simNotes(runs, 'acme/app')).toEqual(want);
   });
 });

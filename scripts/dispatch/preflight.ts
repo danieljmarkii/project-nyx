@@ -72,7 +72,7 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
   const live = plan.page.rows.filter((r) => r.id && verdictOf(r.id).state.kind !== 'merged');
   // The offer lists every row on the path that has not started: one that waits on a ruling or
   // on dispatch is held, not left off, so clearing it needs no second word. One whose issue is closed
-  // with nothing merged is on it too: whether it is over is for dispatch to find, and one that is
+  // before it merged is on it too: whether it is over is for dispatch to find, and one that is
   // not starts like the rest. Two kinds are named beside it instead: one the PM took out and one
   // whose merge was undone, since only a typed `go <row>` starts them.
   const open = live.filter((r) => verdictOf(r.id).onPath && verdictOf(r.id).state.kind === 'none');
@@ -157,6 +157,7 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
     rules: plan.page.order.filter((o) => o.kind === 'unread').length + (plan.page.doneMeansUnread ? 1 : 0),
     behind,
     again: rows.map((r) => r.id).filter((r) => verdictOf(r).before),
+    partly: toStart.flatMap((r) => (verdictOf(r.id).partly ? [{ row: r.id, by: verdictOf(r.id).partly! }] : [])),
     undone,
     leftOut: left.map((r) => r.id),
     finished,
@@ -181,7 +182,7 @@ export function whyNoOffer(k: Kickoff, plan: Plan, open: string[] = []): string 
   if (!projectKey(k.offer.project.url)) return 'the facts carry no `project.url` (get_project returns it), so a go could not be tied to this project';
   if (k.offer.rows.length) return undefined;
   const { finished = [] } = k.offer;
-  if (finished.length) return `what is left on the Done means path is closed with nothing merged (${finished.map((x) => `PR-${x.row}: ${x.why}`).join(', ')}), so put ${finished.length === 1 ? 'its line' : 'those lines'} on the page right first`;
+  if (finished.length) return `what is left on the Done means path is closed (${finished.map((x) => `PR-${x.row}: ${x.why}`).join(', ')}), so put ${finished.length === 1 ? 'its line' : 'those lines'} on the page right first`;
   const alone = [...(k.offer.leftOut ?? []), ...(k.offer.undone ?? []).map((u) => u.row)];
   return alone.length
     ? `every row left on the Done means path needs its own word (${alone.map((r) => `"go ${r.split(' + ')[0]}"`).join(', ')}): the PM took it out, or its merge was undone`

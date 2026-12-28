@@ -469,8 +469,27 @@ describe('what holds a start, with a go or with none', () => {
   it('updates not read back to where the go or the oldest pick begins', () => {
     const asked = (from: string, what: string) => `\n Not read, so nothing starts yet: the project's run updates back to ${from}, where ${what} begins (in \`updatesSince\`, the time they were read back to, or "all")\n`;
     expect(plan(facts({ updatesSince: '2026-12-24T16:02:00Z' }), WITH_GO).text).toContain(asked(OFFERED, 'this go')); // between its list and its go
-    expect(plan(facts({ updatesSince: undefined }), QUEUED).text).toContain(asked(EARLY, 'the oldest pick'));
+    const pick = plan(facts({ updatesSince: undefined }), QUEUED).text;
+    expect(pick).toContain(asked(EARLY, 'the oldest pick'));
+    expect(pick).not.toContain('newest run update'); // back to there, the newest is among them
     expect(plan(facts({ updatesSince: OFFERED }), WITH_GO).text).toContain(STARTS_BOTH);
+  });
+
+  // "skip 02", typed in a chat that is gone, stands in its last update and nowhere else.
+  it('the newest update, where nothing here says what the PM asked for before', () => {
+    const NEWEST = "\n Not read, so nothing starts yet: the project's newest run update, which carries what the PM took out or paused before now (in `updates`, with how far back they were read in `updatesSince`, \"all\" where it has none)\n";
+    for (const since of [undefined, OFFERED]) {
+      const p = plan(facts({ updatesSince: since }), [HELLO]).text;
+      expect(p).toContain(NEWEST);
+      expect(p).not.toContain('--- offer ---');
+    }
+    for (const read of [{}, { updatesSince: undefined, updates: [bare(OFFERED)] }]) {
+      const p = plan(facts(read), [HELLO]).text;
+      expect(p).not.toContain('newest run update');
+      expect(p).toContain('--- offer ---');
+    }
+    // A progress post carries none of it.
+    expect(plan(facts({ updatesSince: undefined, updates: [{ createdAt: OFFERED, body: '**/dispatch progress**\n\nProgress: 0 of 7 merged' }] }), [HELLO]).text).toContain(NEWEST);
   });
 
   it('whether the first public build has shipped, where main cannot say', () => {
@@ -503,6 +522,18 @@ describe('a pause', () => {
     // The next update says so, and has nothing else to say but how far this session was read.
     expect(closing(p)).toContain(`Paused: ${at}`);
     expect(p).toMatch(/\(one is due now, whatever else this run did: Paused(?:, Read to)? changed\):\n/);
+  });
+
+  // Meant for the other project, it paused this one a run later, when nothing told it so any more.
+  it('meant for the other project in this chat, is kept so by an update, and one is due at once', () => {
+    const record = [...WITH_GO, saidLine(7, '2026-12-24T17:20:00Z', theirs), typedLine(8, LATER, 'pause'), saidLine(9, '2026-12-24T17:40:00Z', 'Weight is paused.')];
+    const both = { others: [other('Weight')] };
+    const settled = plan(facts({ ...both, heard: { [id(8)]: 'nothing' }, updates: [POSTED] }), record).text;
+    expect(settled).toContain('\nClosing lines for an update (one is due now, whatever else this run did: Read to changed):\n');
+    const kept = update('2026-12-24T17:45:00Z', Object.fromEntries(closing(settled).map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)])));
+    const later = plan(facts({ ...both, updates: [kept, POSTED] }), record).text;
+    expect(later).toContain('\nClosing lines for an update (none is due for these alone):\n');
+    for (const p of [settled, later]) expect(p).not.toContain('Paused: 2026');
   });
 
   // Nobody has answered it, so it is still the one thing asked.
@@ -734,6 +765,28 @@ describe('the next look, one line before the closing ones', () => {
   });
 });
 
+// It was at work on a Friday afternoon, crashed at five, and nobody looked before Monday.
+describe('the last row of a go, at work', () => {
+  const FRIDAY = '2026-12-25T21:37:00Z';
+  const last: Facts = {
+    now: FRIDAY, mainRuns: [mainRun('success', '2026-12-25T21:00:00Z')], prs: ['01', '02', '03', '04', '05'].map((r) => merged(r)),
+    launches: [started('07', 's07', { at: '2026-12-25T19:00:00Z' })], sessions: { s07: 'working' },
+  };
+  const looksOf = (over: Facts = {}, record: string[] = []) => looks(plan(facts({ ...last, ...over }), [...WITH_GO, ...record]).text);
+
+  it('gets a look each morning, and none once it is over, idle or paused', () => {
+    expect(looksOf()).toEqual(arm('2026-12-26T13:30:00Z', 'Dec 26 07:30', WAITS));
+    expect(looksOf({ prs: ['01', '02', '03', '04', '05', '07'].map((r) => merged(r)), sessions: { s07: 'completed' } })).toEqual([]);
+    expect(looksOf({ sessions: { s07: 'review_ready', another: 'working' } })).toEqual([]);
+    expect(looksOf({}, [typedLine(8, '2026-12-25T21:30:00Z', 'pause')])).toEqual([]);
+  });
+
+  it('and where it died, that look starts it again', () => {
+    const p = plan(facts({ ...last, now: '2026-12-26T13:30:00Z', mainRuns: [mainRun('success', '2026-12-26T13:00:00Z')], sessions: { s07: 'failed' }, needsAction: { s07: null } }), WITH_GO).text;
+    expect(p).toContain('\nStart now, no word needed: PR-07\n');
+  });
+});
+
 // The PM pauses, and answers a newer list that leaves out what was at work when it was made.
 it('a row that only an earlier go covers gets its look too, in the morning or while a stop holds it', () => {
   const run = { launches: ['01', '07'].map((r) => started(r, `s${r}`)), sessions: inState('working', ['s01', 's07']), updates: [update('2026-12-24T16:07:00Z', AFTER_GO)] };
@@ -919,6 +972,9 @@ describe('a row taken back stays out until the PM names it', () => {
     expect(told).toContain(`\nTaken from what the PM typed (say so to them):\n "can we wait with the last one" (${LATER}) as skip 07\n`);
     expect(told).toContain(STARTS_01);
     expect(closing(told)).toContain(`Left out: PR-07 (${LATER})`);
+    // Asked again without `heard`, it holds everything again, so no update is due to keep it.
+    const talk = plan(facts({ heard: { [id(8)]: 'nothing' }, updates: [update('2026-12-24T17:10:00Z', AFTER_GO)] }), record).text;
+    expect(talk).toContain('\nClosing lines for an update (none is due for these alone):\n');
   });
 });
 
@@ -1123,7 +1179,7 @@ describe('launched rows whose checks are over', () => {
       'Idle children: ',
       ' PR-01 #901 — idle: GitHub has not said yet whether it can merge. It gets its note at 2026-12-24T18:10:00Z, unless its own wake comes first',
       ' PR-03 #903 — idle, and whether it can merge was not read (`mergeable`): add it to the facts and run plan again',
-      ' PR-06 #906 — idle: its checks have not finished, 2 hours after its last commit. Read them on GitHub: nothing here waits for them any more',
+      ' PR-06 #906 — idle: its checks have not finished in 2 hours. Read them on GitHub: nothing here waits for them any more',
       ' PR-07 #907 — idle: its checks are over. It gets its note at 2026-12-24T18:06:00Z, unless its own wake comes first',
     ].join('\n'));
     expect(looks(p)).toEqual(arm('2026-12-24T18:06:00Z', 'Dec 24 12:06', 'a session may sit idle on checks that have ended'));
@@ -1135,7 +1191,29 @@ describe('launched rows whose checks are over', () => {
     expect(looks(p)).toEqual(arm('2026-12-24T18:20:00Z', 'Dec 24 12:20', 'a session may sit idle on checks that have ended'));
   });
 
-  it('with the notes it sent left out, it says that it cannot know whether one went out', () => {
+  // The update of the next morning puts it on the PM once the note has had its twenty minutes.
+  it('one that got its note a while ago is looked at when its twenty minutes are over, and never again', () => {
+    const at = (when: string) => plan({ ...f, prs: [idle('01')], launches: [started('01', 's01')], checkRuns: { 901: green }, findings: undefined, notes: [{ session: 's01', sha: 'aaa', at: when }] }, WITH_GO).text;
+    expect(at('2026-12-24T17:45:00Z')).toContain('\n PR-01 #901 — stalled; this head was noted at 2026-12-24T17:45:00Z, so nothing is sent again');
+    expect(looks(at('2026-12-24T17:45:00Z'))).toEqual(arm('2026-12-24T18:05:00Z', 'Dec 24 12:05', 'a session may sit idle on checks that have ended'));
+    expect(looks(at('2026-12-24T17:40:00Z'))).toEqual(arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS));
+  });
+
+  // Its merge is the PM's once its checks are over, so somebody looks then, and no note goes out.
+  it('one parked on the PM is looked at while its checks run, and put to them when they are over', () => {
+    const parked = (over: object, checks = green) => plan({ ...f, prs: [{ ...idle('04', 'supabase/migrations/150_fixture_col.sql'), ...over }], launches: [started('04', 's04')], checkRuns: { 904: checks }, findings: undefined }, WITH_GO).text;
+    const running = parked({}, [...green.slice(1), check(REQUIRED_CHECKS[0], null)]);
+    expect(running).toContain('\n PR-04 #904 — idle while its checks run\n');
+    expect(looks(running)).toEqual(arm('2026-12-24T18:20:00Z', 'Dec 24 12:20', 'a session waits for its checks'));
+    const over = parked({}, green.map((c) => ({ ...c, completed_at: '2026-12-24T17:55:00Z' })));
+    expect(over).toContain('\n PR-04 #904 — idle: its checks are over. It is put to the PM at 2026-12-24T18:05:00Z, unless its own wake comes first\n');
+    expect(looks(over)).toEqual(arm('2026-12-24T18:05:00Z', 'Dec 24 12:05', 'a session may sit idle on checks that have ended'));
+    expect(parked({})).toContain('\nIdle children: none\n');
+  });
+
+  // Without them each look would print the same note, and book the next look, all day.
+  it('with the notes it sent left out, it says that it cannot know whether one went out, and books no look for it', () => {
+    expect(looks(plan({ ...f, prs: [idle('07')], launches: [started('07', 's07')], checkRuns: { 907: green }, findings: undefined, notes: undefined }, WITH_GO).text)).toEqual(arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS));
     expect(plan({ ...f, notes: undefined }, WITH_GO).text).toContain('\n PR-01 #901 — stalled: send_message to s01 (no `notes` in the facts: only if none went out for this head):\n    /dispatch note · PR-01 · #901 at aaa: every check that counts passed ');
   });
 
@@ -1204,9 +1282,39 @@ describe('what it reads from the repository, never from the facts', () => {
     expect(cli((_, file) => [command, file], { ...f, now: new Date().toISOString() }, WITH_GO, { cwd, clock: null }).text).toContain(says);
   });
 
+  // One chat runs a project to its end, so what merged since it began is on main and not in it.
+  describe('a dispatch newer than this chat\'s copy', () => {
+    const NEWER = ' Not read, so nothing starts yet: dispatch as it is on main now, newer than this chat\'s copy';
+    // The chat's copy is main as it was; main has changed these files since.
+    const since = (...files: string[]) => {
+      const cwd = checkout({ main: NOTHING, tree: NOTHING, ahead: NOTHING });
+      const origin = git(cwd, ['remote', 'get-url', 'origin']);
+      git(cwd, ['fetch', '--quiet', 'origin', 'main']);
+      git(cwd, ['update-ref', 'HEAD', 'FETCH_HEAD']);
+      for (const rel of files) git(origin, ['update-index', '--add', '--cacheinfo', `100644,${git(origin, ['hash-object', '-w', '--stdin'], 'newer')},${rel}`]);
+      git(origin, ['update-ref', 'refs/heads/main', git(origin, ['commit-tree', git(origin, ['write-tree']), '-p', 'refs/heads/main', '-m', 'a fix'])]);
+      return cwd;
+    };
+    const asks = (cwd: string) => plan({ ...f, now: new Date().toISOString() }, WITH_GO, { cwd, clock: null }).lines.filter((l) => l.startsWith(NEWER));
+
+    it('is taken in before anything starts, and what it changed in these rules is read', () => {
+      const cwd = since('.claude/commands/dispatch.md', 'scripts/dispatch/plan.ts', 'scripts/steward/checks.ts');
+      expect(asks(cwd)).toEqual([`${NEWER} (.claude/commands/dispatch.md and 2 more). Take it in: \`git merge --no-edit origin/main\`, then read what that changed in these rules: \`git diff ORIG_HEAD HEAD -- .claude/commands/dispatch.md\`. Then run this again`]);
+      git(cwd, ['reset', '--quiet', '--hard']);
+      git(cwd, ['merge', '--quiet', '--no-edit', 'origin/main']);
+      expect(git(cwd, ['diff', '--name-only', 'ORIG_HEAD', 'HEAD', '--', '.claude/commands/dispatch.md'])).toBe('.claude/commands/dispatch.md');
+      expect(asks(cwd)).toEqual([]);
+    });
+    it('is said for one file alone, and not for the app\'s, or for a test', () => {
+      expect(asks(since('scripts/dispatch/plan.ts'))).toEqual([`${NEWER} (scripts/dispatch/plan.ts). Take it in: \`git merge --no-edit origin/main\`. Then run this again`]);
+      expect(asks(since('app/index.tsx', 'scripts/dispatch/plan.test.ts'))).toEqual([]);
+    });
+  });
+
   it('where main cannot be asked, or the facts are old by this machine\'s clock, nothing starts', () => {
     const p = plan(f, WITH_GO, { cwd: checkout({ main: NOTHING, tree: NOTHING }), clock: null }).text;
     expect(p).toContain('\n Not read, so nothing starts yet: which merges were undone on main (`git fetch origin main` failed here, or scripts/steward/rollbacks.json is not on it)\n');
+    expect(p).toContain('\n Not read, so nothing starts yet: whether main has a newer dispatch than this chat\'s copy (`git diff HEAD...origin/main` failed here)\n');
     expect(p).toMatch(/\n Not read, so nothing starts yet: (?:anything after 2026-12-24T18:00:00Z, \d+ minutes ago by this machine's clock|the facts' time, 2026-12-24T18:00:00Z, is ahead of this machine's \()/);
     expect(p).not.toContain('Start now, no word needed');
   });
@@ -1326,10 +1434,31 @@ describe('the progress update', () => {
     ['a go nobody has checked yet', {}, UNPROVEN, ['A go is found and not checked yet. Make these reads, then run progress again:', /^ get_event/, /^ get_event/, ...again('a go is found and not checked yet')]],
     ['a fact that was not read', { claims: undefined }, WITH_GO, [/^Not read, so nothing starts yet: .*`claims`/, ...again('nothing starts before the lines above are read')]],
     ['a session that sits idle on checks that passed', idle07, WITH_GO, again('PR-07 sits idle and gets its note')],
-    ['one whose checks nobody read', { ...idle07, checkRuns: {} }, WITH_GO, ['Not read, so nobody knows what it waits for: PR-07 #907 sits idle, and its checks were not read (`checkRuns`)', ...arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS)]],
+    ['one whose checks nobody read', { ...idle07, checkRuns: {} }, WITH_GO, ['Not read, so nobody knows what it waits for: PR-07 #907 sits idle, and its checks were not read (`checkRuns`)', ...again('the lines above were not read')]],
+    // GitHub works it out when somebody asks, and this morning's read is the first to.
+    ['one GitHub had not worked out by morning', { ...idle07, prs: [pull('07', { mergeable: null, lastCommitAt: '2026-12-24T12:40:00Z' })], checkRuns: { 907: due.map((c) => ({ ...c, completed_at: '2026-12-24T13:00:00Z' })) } }, WITH_GO, ['Not read, so nobody knows what it waits for: PR-07 #907 sits idle, and GitHub had not worked out whether it can merge when it was asked, and has by the next read (`mergeable`)', ...again('the lines above were not read')]],
+    // It said "On you: nothing" of a merge that was the PM's, and named no read.
+    ['a pull request here, with no checks read at all', { ...idle07, checkRuns: undefined, headShas: undefined, wakes: undefined }, WITH_GO, ['Not read, so nobody knows whose move #907 is: `checkRuns`; `headShas` of #907; `wakes`', ...again('the lines above were not read')]],
+    ['the same, with the commit they ran on left out', { ...idle07, headShas: undefined }, WITH_GO, ['Not read, so nobody knows whose move #907 is: `headShas` of #907', ...again('the lines above were not read')]],
+    ['the same, with the wakes left out', { ...idle07, wakes: undefined }, WITH_GO, ['Not read, so nobody knows whose move #907 is: `wakes`', ...again('the lines above were not read')]],
+    ['the same, with that left out of another one\'s', { ...idle07, checkRuns: { ...idle07.checkRuns as object, 950: due } }, WITH_GO, ['Not read, so nobody knows whose move #907 is: `headShas` of #950', ...again('the lines above were not read')]],
+    ['checks not read, where no pull request here is open', { ...idle07, prs: [merged('07')], checkRuns: undefined }, WITH_GO, arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS)],
+    ['checks not read, where the open one is another project\'s', { others: [other('Weight')], prs: [pull('01', { title: 'Weight PR-01: x', headRef: WEIGHTS.branch })], launches: [started('01', 's1'), started('07', 's7'), started('01', 'w1', WEIGHTS)], sessions: { ...inState('working', ['s1', 's7']), w1: 'completed' }, checkRuns: undefined }, WITH_GO, arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS)],
+    ['a note that is due, with the ones it sent left out', { ...idle07, notes: undefined }, WITH_GO, ['Not read, so a note may go out twice: the ones already sent (`notes`)', ...again('the lines above were not read')]],
+    ['the ones it sent left out, where none is due', { ...idle07, prs: [], sessions: inState('working', ['s1', 's7']), notes: undefined }, WITH_GO, arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', WAITS)],
     ['a line of the page that is dispatch\'s to put right', { ...idle07, prs: [], sessions: { s1: 'working', s7: 'working' }, project: settling }, WITH_GO, again('dispatch has lines to put right')],
     ['the same, while the PM has paused it', { project: settling, claims: undefined }, [...WITH_GO, typedLine(8, LATER, 'pause')], []],
-    ['the same, with no go and nothing picked', { project: settling, claims: undefined }, [HELLO], []],
+    // With no go the list is what it asks the PM for, and that goes out only once these are done: "On you: nothing" was all it said.
+    ['a line of the page that holds the list back, with no go and nothing picked', { project: page(['| The third printer | PR-02 |', '| The third printer | PR-02 |\n| 8th | CUL-9008 | The eighth printer | — | A |']) }, [HELLO], again('dispatch has lines to put right')],
+    ['one that holds no list back, with no go and nothing picked', { project: settling }, [HELLO], []],
+    ['a fact that was not read, with no go and nothing picked', { claims: undefined }, [HELLO], [/^Not read, so nothing starts yet: .*`claims`/, ...again('nothing starts before the lines above are read')]],
+    // No go can be offered there, so it asks for a row's number: the morning after main changed dispatch, it asked for nothing.
+    ['the same, on a page with no Done means line', { claims: undefined, project: { ...PROJECT, description: PAGE.replace(/^Done means.*$/m, '') } }, [HELLO], [/^Not read, so nothing starts yet: .*`claims`/, ...again('nothing starts before the lines above are read')]],
+    ['the same, where no row can start before those in work have merged', { claims: undefined, prs: [pull('01'), pull('07')] }, [HELLO], [/^Not read, so nothing starts yet: .*`claims`/, ...again('nothing starts before the lines above are read')]],
+    ['the same, on a project with no go that has nothing left to start', { claims: undefined, prs: ['01', '02', '03', '04', '05', '07'].map((r) => merged(r)) }, [HELLO], []],
+    ['words nobody has placed, with no go', {}, [HELLO, typedLine(8, LATER, 'can we wait with the last one')], [/^Not read, so nothing starts yet: "can we wait with the last one"/, ...again('nothing starts before the lines above are read')]],
+    ['a fact that was not read, with no go, while the PM has paused it', { claims: undefined, updates: [pausePost(LATER)] }, [HELLO], []],
+    ['nothing, where the list for a go stands ready', {}, [HELLO], []],
     ['the same, with one row picked', { project: settling, claims: undefined }, QUEUED, [/^Not read, so nothing starts yet: .*`claims`/, ...again('nothing starts before the lines above are read')]],
     ['the same, with that row paused', { project: settling, claims: undefined }, [...QUEUED, typedLine(8, LATER, 'pause')], []],
     ['words nobody has placed', {}, [...WITH_GO, typedLine(8, LATER, 'can we wait with the last one')], [/^Not read, so nothing starts yet: "can we wait with the last one"/, ...again('nothing starts before the lines above are read')]],

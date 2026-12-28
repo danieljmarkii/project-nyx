@@ -43,7 +43,7 @@
 //     (`lost`): the answer in `heard` is the dispatcher's.
 
 import type { Launch, Plan, PrFact, RowState, SessionBucket } from './plan.ts';
-import { addedTo, projectKey, readOffer, stillReads, type OfferRow, type ProjectRef } from './offer.ts';
+import { addedTo, clipWhat, projectKey, readOffer, stillReads, type OfferRow, type ProjectRef } from './offer.ts';
 import { normRow, type RowId } from './page.ts';
 import { findPrompts, promptLine, unread } from './permission.ts';
 import { eventKey, textOf, utc, type Meter, type RawEvent, type SessionRecord, type Turn } from './record.ts';
@@ -51,6 +51,7 @@ import { CI_WAIT_CHECK_IN_MIN, type Wake } from './stall.ts';
 import { carriedIn, closingLine, runPosts, titleOf, whoRuns, type Owner, type Post } from './status.ts';
 import { hear, readTyped, rowsNamed, type Dated, type Events, type Heard, type Known, type PageRows } from './typed.ts';
 import { readHeard } from './words.ts';
+import { simNotes } from '../steward/checks.ts';
 
 const ms = (iso?: string) => new Date(iso ?? NaN).getTime();
 const HOUR = 3600_000;
@@ -147,6 +148,7 @@ export type GoState = {
   holds: string[]; // typed or lost, and not understood: nothing starts over these
   open: string[]; // every one of them, which the offer and the next update wait for
   took: string[];
+  carry?: true; // one of them reads as something else once `heard` is gone, so an update has to keep it
   notes: string[];
   readTo?: { session: string; id?: string; at?: string }; // this session, and the last message typed here
 };
@@ -279,12 +281,14 @@ export function goState(i: StateInput): GoState {
   // took a row out stands until a newer one starts it. Where no start of the row can be seen, one
   // launched since by its number was asked for since; one the go was making as they typed it was
   // not, one nobody has said the reason for may be that, and one an update still had as left out
-  // afterwards came of a word from before the PM took it out.
+  // afterwards came of a word from before the PM took it out. A start such an update had read, and
+  // still left the row out, was set aside.
   const answered = (k: string) => {
     const l = i.lastLaunch(k);
     return l && /^(?:picked|queued|adhoc)$/.test(l.how ?? '') && !(ms(listed.get(k)) > ms(l.at)) ? l.at : undefined;
   };
-  const left = new Map([...outs].filter(([k, at]) => !(ms(ev.starts.get(k) ?? picks.get(k)?.at ?? answered(k)) > ms(at)) && !(ms(picks.get(k)?.at) > ms(at))));
+  const begun = (k: string) => (ms(listed.get(k)) > ms(ev.starts.get(k)) ? undefined : ev.starts.get(k));
+  const left = new Map([...outs].filter(([k, at]) => !(ms(begun(k) ?? picks.get(k)?.at ?? answered(k)) > ms(at)) && !(ms(picks.get(k)?.at) > ms(at))));
   const standing = [...picks].filter(([k, p]) => !(ms(i.lastLaunch(k)?.at) + 60_000 > ms(p.at)) && !left.has(k));
   // A row off the Done means path is never queued (D1 rule 4): a pick of one is for now.
   const over = (k: string, p: Dated) => !!i.rows.find((r) => r.id === k)?.offPath && !isFresh(p.at, i.now);
@@ -305,6 +309,7 @@ export function goState(i: StateInput): GoState {
     holds: [],
     open: [...undated, ...(owner.mine && owner.unread ? [owner.unread] : []), ...unsettled],
     took: [...ev.took, ...told],
+    ...(ev.carry ? { carry: true as const } : {}),
     notes: [
       ...carried.notes,
       ...strays.map((k) => `\`heard\` has an entry for ${k}, which is no message or session here. Check the id`),
@@ -362,7 +367,7 @@ const CHANGED = /\b(?:not now|not yet|not needed|no longer|later|next week|after
 export function whyNotCovered(go: Go, row: { id: RowId; what: string }): { why: string; by: 'you' } | undefined {
   const o = go.rows.find((r) => r.row === row.id);
   if (!o) return { why: 'it was not on the list your go answered', by: 'you' };
-  if (!stillReads(o.what, row.what)) return { why: `its title changed since your go (it read "${o.what}")`, by: 'you' };
+  if (!stillReads(o.what, row.what)) return { why: `its title changed since your go (it read "${o.what}", and reads "${clipWhat(row.what)}" now)`, by: 'you' };
   const added = addedTo(o.what, row.what);
   if (CHANGED.test(added)) return { why: `its title says "${added}", added since your go`, by: 'you' };
   return undefined;
@@ -493,13 +498,7 @@ export function pausesOf(f: PauseInput): Pauses {
   const rerun = ci.find((r) => r.status !== 'completed' && (r.run_attempt ?? 1) > 1);
   const failing = rerun && !(ms(done?.created_at) > ms(rerun.created_at)) ? rerun : done && done.conclusion !== 'success' ? done : undefined;
   const broken = failing && (failing === rerun ? `main may be broken: its newest CI run failed and is being run again${link(failing)}` : `main is broken: its newest finished CI run says ${says(failing)}`);
-  // The simulator run holds nothing, so nobody sees it red, or never run, unless this says so.
-  // GitHub ends a run no Mac took as a failure with no step run (6 of 6), so a red one names both.
-  const sims = runsOf('sim-smoke.yml');
-  const sim = finished(sims);
-  const askFor = (r: MainRun) => `ask for it again: gh api -X POST repos/danieljmarkii/project-nyx/actions/runs/${r.id ?? '<run id>'}/rerun-failed-jobs`;
-  if (sim && sim.conclusion !== 'success') out.note.push(`the simulator run on main says ${says(sim)}. It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free and nothing has run the app since, so ${askFor(sim)}`);
-  if (sims[0]?.status === 'completed' && sims[0].conclusion === 'cancelled') out.note.push(`the newest simulator run on main was cancelled${link(sims[0])}: it ran out of time or was stopped, and nothing has run the app since, so ${askFor(sims[0])}`);
+  out.note.push(...simNotes(runsOf('sim-smoke.yml'), 'danieljmarkii/project-nyx'));
   if (f.plan.page?.forecastUnread) out.note.push(`the page's Forecast line gives no number of rows ("${f.plan.page.forecastUnread}"), so nothing says when it is passed. Write it as \`Forecast: 8 rows\``);
   // Nothing starts by itself, so nothing here could stop it. The one thing a go would run into at
   // once is said beside the offer.

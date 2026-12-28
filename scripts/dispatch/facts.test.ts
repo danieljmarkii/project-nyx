@@ -330,8 +330,8 @@ const TABLE: Record<keyof Facts, Entry[] | string> = {
   branches: [],
   triggers: [],
   checkRuns: [],
+  notes: [],
   headShas: 'the check for stalled sessions',
-  notes: 'the check for stalled sessions',
 };
 
 const entries = (Object.entries(TABLE) as [keyof Facts, Entry[] | string][]).flatMap(([fact, ways]) => (typeof ways === 'string' ? [] : ways.map((e) => ({ fact, ...e }))));
@@ -389,8 +389,9 @@ describe('every fact the dispatcher writes down', () => {
 
   it("the project's updates come newest first, and one that is none of dispatch's needs no time", () => {
     const post = (n: number, createdAt?: string) => ({ body: `**/dispatch run** · Tiny ${n}`, createdAt });
-    const { facts, unread } = checkFacts({ ...BASE, updates: [post(1, '2026-10-04T09:00:00Z'), post(2, AT), post(3, '2026-10-05T01:00:00Z'), { body: 'We moved the launch a week.' }] } as unknown as Facts, NOW);
-    expect([facts.posts.map((p) => p.body.slice(-1)), unread]).toEqual([['2', '3', '1'], []]);
+    const { facts, unread } = checkFacts({ ...BASE, updates: [post(1, '2026-10-04T09:00:00Z'), post(2, AT), post(3, '2026-10-05T01:00:00Z'), post(4, '2026-10-05T01:00:00.456Z'), { body: 'We moved the launch a week.' }] } as unknown as Facts, NOW);
+    // By the instant: as text, the third is after the fourth.
+    expect([facts.posts.map((p) => p.body.slice(-1)), unread]).toEqual([['2', '4', '3', '1'], []]);
   });
 
   it('what nobody read, and nothing waits for, is said', () => {
@@ -467,6 +468,41 @@ describe('every fact the dispatcher writes down', () => {
     expect([facts.checkRuns, said]).toStrictEqual([{ 501: [run], 502: [run] }, ['checkRuns of #503', 'checkRuns of #504']]);
     // With no number, nothing says whose they are.
     expect(checkFacts({ ...BASE, branches: [], triggers: [], notes: [], checkRuns: [run] } as unknown as Facts, NOW)).toMatchObject({ facts: { checkRuns: undefined }, said: ['checkRuns'] });
+  });
+
+  // A gatherer copies GitHub's word for it, or `gh`'s, and any of them read as "not said yet": no
+  // note went out for a green one or a conflict, and after two hours it was put on the PM.
+  it.each<[string, object, unknown, string[]]>([
+    ['true', { mergeable: true }, true, []],
+    ...['MERGEABLE', 'clean', 'UNSTABLE', 'blocked', 'behind', 'has_hooks', 'draft', 'true'].map((x): [string, object, unknown, string[]] => [x, { mergeable: x }, true, []]),
+    ['false', { mergeable: false }, false, []],
+    ...['CONFLICTING', 'dirty', 'false'].map((x): [string, object, unknown, string[]] => [x, { mergeable: x }, false, []]),
+    ['null', { mergeable: null }, null, []],
+    ['UNKNOWN', { mergeable: 'UNKNOWN' }, null, []],
+    ["GitHub's other name for it", { mergeable_state: 'dirty' }, false, []],
+    ['both, and the first counts', { mergeable: true, mergeable_state: 'unknown' }, true, []],
+    ['left out', {}, undefined, []],
+    ['a word nobody knows', { mergeable: 'maybe' }, undefined, ['mergeable of #501']],
+  ])('whether it can merge, written %s', (_, over, read, unknown) => {
+    const { facts, unread, said } = checkFacts({ ...BASE, branches: [], triggers: [], notes: [], checkRuns: {}, prs: pr(over) } as unknown as Facts, NOW);
+    expect([facts.prs[0].mergeable, unread, said]).toEqual([read, [], unknown]);
+  });
+
+  it('a note is kept by its session under either name for it', () => {
+    const note = { session: S, sha: 'abc1234', at: AT };
+    expect(checkFacts({ ...BASE, notes: [{ ...note, session: cse }] } as unknown as Facts, NOW).facts.notes).toEqual([note]);
+    expect(checkFacts({ ...BASE, notes: [null, note] } as unknown as Facts, NOW).facts.notes).toEqual([note]);
+    for (const notes of [undefined, null, { anything: true }, 'none']) expect(checkFacts({ ...BASE, notes } as unknown as Facts, NOW)).toMatchObject({ facts: { notes: undefined }, said: expect.arrayContaining(['notes']) });
+  });
+
+  // The fact beside it is `headShas`, so that is the other name a note's commit gets. A note with none
+  // counts for no commit: it goes out again at every run, and nobody hears that the merge waits.
+  it('and by its commit under either name for that, where one with none is said', () => {
+    const note = { session: S, sha: 'abc1234', at: AT };
+    const read = (n: object) => { const { facts, said } = checkFacts({ ...BASE, branches: [], triggers: [], checkRuns: {}, notes: [n] } as unknown as Facts, NOW); return [facts.notes, said]; };
+    expect(read(note)).toEqual([[note], []]);
+    expect(read({ session: S, headSha: 'abc1234', at: AT })).toEqual([[note], []]);
+    expect(read({ session: S, at: AT })).toEqual([[{ ...note, sha: '' }], [`the head sha of the note to ${S}`]]);
   });
 
   it('a branch is read by its own name, whatever stands before it', () => {

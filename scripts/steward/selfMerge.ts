@@ -407,7 +407,8 @@ export function selfMerge(input: SelfMergeInput): SelfMerge {
   }
 
   // A12: a lifted hit holds no longer by itself; it sends the landing to its reviews and plan.
-  if (lifted.length) reasons.push(...reviewHolds(input, files));
+  // First, since a long list is cut at its end.
+  if (lifted.length) reasons.unshift(...reviewHolds(input, files));
   const unique = [...new Set(reasons)];
   return { verdict: unique.length ? 'held' : 'open', reasons: unique, lifted: [...new Set(lifted)], deploys };
 }

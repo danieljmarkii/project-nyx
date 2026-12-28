@@ -283,6 +283,16 @@ describe('a chat where a second project was opened', () => {
     ['one with briefs of two others is no word to this one', [cc(LIST), cc(`${BRIEF}\n\n${BRIEF.replace('Meals', 'Nights')}`), pm('go 7')], []],
     ['one with two of the same is', [cc(LIST), cc(BRIEF), cc(`${OURS}\n\n${OURS}`), pm('go 7')], ['07 starts 15:03']],
     ['a sweep does', [cc(LIST), pm('/sweep'), cc('Reading.'), pm('go 7')], [notRead('go 7', 3, NEITHER)]],
+    // Each project so far was opened with a sentence and its link, and not with the command.
+    ...[`/dispatch ${MEALS.url}`, `/dispatch ${MEALS.url}/overview`].map((text): [string, Line[], string[]] => [text, [cc(LIST), pm(text), cc('Reading.'), pm('go 7')], [notRead('go 7', 3, NEITHER)]]),
+    ...[`Dispatch -- [Meals](${MEALS.url}/overview)`, `I'd like to dispatch this project -- ${MEALS.url}`].map((text): [string, Line[], string[]] => [text, [cc(LIST), pm(text), cc('Reading.'), pm('go 7')], [notRead(text.slice(0, 80), 1, 'it holds a link'), notRead('go 7', 3, NEITHER)]]),
+    [`/dispatch ${LINKS.url}/overview`, [cc(LIST), pm(`/dispatch ${LINKS.url}/overview`), cc('Reading.'), pm('go 7')], ['07 starts 15:03']],
+    ...[`Dispatch -- [Links](${LINKS.url}/overview)`, `This one waits for ${MEALS.url}`].map((text): [string, Line[], string[]] => [`and this opens none: ${text}`, [cc(LIST), pm(text), cc('Reading.'), pm('go 7')], ['07 starts 15:03', notRead(text.slice(0, 80), 1, 'it holds a link')]]),
+    // Both typed while the session was at work, and both filed after its next line.
+    ...['go 7', 'skip 7', 'go project'].map((text): [string, Line[], string[]] => [`"${text}" right behind the other's command, in the same wait`, [cc(LIST), cc('PR-01 merged.'), pm('/dispatch Meals', { stamp: at(0) }), pm(text, { stamp: at(0) })], [notRead(text, 0, NEITHER)]]),
+    ["one message with this one's list and a brief of the other", [cc(`${LIST}\n\n${BRIEF}`), pm('go 7')], [notRead('go 7', 1, NEITHER)]],
+    ['whichever is first', [cc(`${BRIEF}\n\n${LIST}`), pm('skip 7')], [notRead('skip 7', 1, NEITHER)]],
+    ["and one with this one's list and brief is this one's", [cc(LIST), cc(BRIEF), cc(`${OURS}\n\n${LIST}`), pm('go 7')], ['07 starts 15:03']],
     // Where a brief starts.
     ['a brief in bold under a line of talk is one', [cc(LIST), cc(`Here is where it stands.\n\n${BRIEF.replace(/^.*$/m, '**$&**')}`), pm('go 7')], []],
     ['one only spoken of is none', [cc(LIST), cc('As in the /dispatch · Meals · 9:30 AM brief.'), pm('go 7')], ['07 starts 15:02']],
@@ -320,6 +330,23 @@ describe('a chat where a second project was opened', () => {
     expect(heardAsNothing([cc(LIST), cc(OTHER), pm('go 7')])).toEqual([]);
   });
 
+  // The update says what it settled it as, so without `heard` it is not read a second time.
+  it("a word under neither one's list or brief counts no more once an update has taken it in", () => {
+    const at2 = (words: string, over: Partial<HearInput> = {}) => told(heard([cc(LIST), pm('/dispatch Meals'), cc('Reading.'), pm(words), cc('Settled.')], { readTo: { id: 'm4', at: at(3) }, ...over }));
+    for (const words of ['pause', 'skip 7', 'go CUL-3307']) expect([words, at2(words)]).toEqual([words, []]);
+    expect(at2('pause', { heard: { m4: 'pause' } })).toEqual(['paused 15:03']);
+    expect(at2('/dispatch pause Links')).toEqual(['paused 15:03']);
+    // Nor does one right under the other's brief, which was settled as meant for that one.
+    const under = (words: string, over: Partial<HearInput> = {}) => told(heard([cc(LIST), cc(BRIEF), pm(words), cc('Settled.')], { readTo: { id: 'm3', at: at(2) }, ...over }));
+    for (const words of ['pause', 'skip CUL-3307']) expect([words, under(words)]).toEqual([words, []]);
+    expect(under('pause', { heard: { m3: 'pause' } })).toEqual(['paused 15:02']);
+    expect(under('/dispatch pause Links')).toEqual(['paused 15:02']);
+    expect(told(heard([cc(LIST), cc(BRIEF), pm('pause')]))).toEqual(['paused 15:02']); // and stands until one has
+    // Right under this one's list there was nothing to settle, nor in a chat with one project.
+    expect(told(heard([cc(OTHER), cc(LIST), pm('pause'), cc('Paused.')], { readTo: { id: 'm3', at: at(2) } }))).toEqual(['paused 15:02']);
+    expect(told(heard([cc(LIST), cc('Reading.'), pm('pause'), cc('Paused.')], { readTo: { id: 'm3', at: at(2) } }))).toEqual(['paused 15:02']);
+  });
+
   it('a pause by this project\'s name is its own, whatever else is open and whatever `heard` makes of it', () => {
     const typed = (words: string) => told(heard([cc(LIST), cc(BRIEF), pm(words)], { heard: { m3: 'nothing' } }));
     expect(typed('/dispatch pause Links')).toEqual(['paused 15:02']);
@@ -333,6 +360,13 @@ describe('a chat where a second project was opened', () => {
     expect(told(heard(lost, { heard: { m4: 'go 07' } }))).toEqual(['07 starts 15:03']);
     expect(told(heard(lost, { heard: { m4: 'nothing' } }))).toEqual([]);
     expect(told(heard(lost, { heard: { m4: 'go 01' } }))).toEqual([notRead('go 7', 3, '`heard` says "go 01" for it, and the message names PR-07, and not PR-01. Ask for "go 01"')]);
+  });
+
+  // Once `heard` is gone such a word would be the other one's, or nobody's, so an update keeps what it was.
+  it('what `heard` says of a word that may be another\'s is for an update to keep, and of no other', () => {
+    const lost = (words: string) => [cc(LIST), pm('/dispatch Meals'), cc('Reading.'), pm(words)];
+    const kept = (turns: Line[], said?: string) => !!heard(turns, said ? { heard: { m4: said } } : {}).carry;
+    expect([kept(lost('go 7'), 'go 07'), kept(lost('pause'), 'nothing'), kept(lost('pause')), kept([cc('Reading.'), cc(LIST), cc('Ready.'), pm('leave 7 alone for now ok')], 'skip 07')]).toEqual([true, true, false, false]);
   });
 });
 
@@ -428,6 +462,9 @@ describe('a command', () => {
     ['/dispatch Links --row CUL-88', []],
     ['/dispatch Meals', []],
     ['/dispatch Links but skip 7', more('/dispatch Links but skip 7')],
+    // Its link stands for its name, and what is behind the link is read no more than what is behind the name.
+    ...[`/dispatch ${LINKS.url}`, `/dispatch ${LINKS.url}/overview`, `/dispatch ${MEALS.url}`].map((text): [string, string[]] => [text, []]),
+    ...[`/dispatch ${LINKS.url} go 7`, `/dispatch ${LINKS.url}/overview and skip 7`].map((text): [string, string[]] => [text, [notRead(text.slice(0, 80), 0, 'the command says more than a project')]]),
     ['/dispatch go project', more('/dispatch go project')],
     ['/dispatch wake · Links · PR-07 merged', []],
     ['/dispatch note · PR-07 · 1819 is green', []],

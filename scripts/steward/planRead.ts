@@ -71,9 +71,23 @@ const WRITTEN_AFTER = /^(\s*(?:\*\*|#{1,6} ))(?:(?:revised|updated|amended) plan
 const untitled = (plan: string) => plan.replace(WRITTEN_AFTER, '$1plan');
 // A file's name (`docs/app-review-notes.md`) and a link's address ask for nothing. A link's own words
 // do, so its address goes before the file names, which would take `review](docs/a.md` as one.
-const unlinked = (s: string) => around(s.replace(/\]\([^)\s]*\)|https?:\/\/[^\s)>]+/g, ' '));
+// `clinical-reviewer.md` on its own is somebody's name.
+const unlinked = (s: string) => s.replace(/\]\([^)\s]*\)|https?:\/\/[^\s)>]+/g, ' ').replace(A_FILE, (m) => (/^[\w-]*reviewer\.md$/i.test(m) ? m : ' '));
+// Beside a review the gate knows (`@@` from here on), one it does not: what is left once the known
+// one's own doing is out ("reviewed by the code-reviewer", "the rls-privacy-reviewer audits").
+const KNOWN = new RegExp([...GATE_NAMES, ...REVIEW_NAMES].map(([, re]) => `(?:${re.source})\\w*(?:[- ]review(?:ers?|s)?\\b)?`).join('|'), 'gi');
+const ITS_OWN = /\b(?:audit\w*|red[- ]team\w*|review(?:s|ed)?|second look) by:?[\s`*]*(?:(?:the|an?|one|fresh|isolated|un-anchored|[\w-]+['’]s),?\s+){0,4}[`*]*@@|@@[`*]* (?:audits?|red[- ]teams?)\b|@@[`*]* \((?:an? )?(?:[\w-]+ )?red[- ]team\)/gi;
+// What an audit wrote or found ("the audit trail", "the codebase audit's finding") is no review to come.
+const AUDIT = String.raw`(?<![/.]|\bcodebase )\baudit(?! (?:trail|log|table|finding)s?\b)`;
+const KIND = String.raw`\b(?:clinical|security|medical|legal|vet|design|copy|voice|accessibility|statistical|data)[- ]review(?:er)?s?\b`;
+// One named by its kind and then its name, "clinical review (`adversarial-reviewer`)", is one review.
+const SAID_TWICE = new RegExp(String.raw`${KIND}(?: is (?:mandatory|required))? \([*\x60]*@@[*\x60]*\)(?! by\b)`, 'gi');
+const ANOTHER = new RegExp(String.raw`${AUDIT}|\bred[- ]team|\breview(?:s|ed)? by\b|${KIND}|\bsecond look\b|\bvet(?:['’]s)? read\b`, 'i');
 export function unplacedReviews(plan: string): string[] {
-  return sentences(untitled(plan)).filter((s) => REVIEW_WORD.test(unlinked(s)) && !GATE_NAMES.some(([, re]) => re.test(s)) && !REVIEW_NAMES.some(([, re]) => re.test(s)));
+  return sentences(untitled(plan)).filter((s) => {
+    const rest = s.replace(KNOWN, '@@');
+    return rest === s ? REVIEW_WORD.test(unlinked(s)) : ANOTHER.test(unlinked(rest).replace(ITS_OWN, ' ').replace(SAID_TWICE, ' '));
+  });
 }
 
 export function namedReviews(plan: string | null): Review[] {
@@ -84,6 +98,8 @@ export function namedReviews(plan: string | null): Review[] {
 
 // ---- the files a plan names ------------------------------------------------------------
 const FILE_TOKEN = /[\w@.[\]()$+-]*(?:\/[\w@.[\]()$+-]+)*\.(?:tsx?|jsx?|mjs|json|md|sql|sh|ya?ml|html|txt|toml|patch|swift|podspec|m|h|kt|gradle|plist)\b/g;
+// The same, never opening on a bracket: `review(docs/a.md)` is a word, then a file.
+const A_FILE = new RegExp(FILE_TOKEN.source.replace('[\\w@.[\\]()$+-]*', '[\\w@.$+-]*'), 'g');
 // A native module or config plugin lives under modules/ or plugins/ (CUL-3284): a path there
 // is from the root, so it names that file alone and never a same-named file elsewhere.
 const ROOTS = /^(app|components|constants|hooks|lib|store|supabase|widgets|scripts|guards|docs|modules|plugins|\.claude|\.github|patches|e2e)\//;

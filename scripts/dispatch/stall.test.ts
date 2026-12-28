@@ -67,7 +67,15 @@ describe('#1084, replayed', () => {
 
   it('a head already noted is not noted twice; a new head is', () => {
     const notes = [{ session: F.SESSION, sha: F.HEAD, at: '2026-10-06T18:53:00Z' }];
-    expect(findStalls(base({ notes }))).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'stalled', notedAt: '2026-10-06T18:53:00Z' }]);
+    const is = { row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'stalled', notedAt: '2026-10-06T18:53:00Z' };
+    expect(findStalls(base({ notes }))).toEqual([{ ...is, at: '2026-10-06T19:13:00.000Z' }]);
+    expect(findStalls(base({ notes, now: '2026-10-06T19:13:00Z' }))).toEqual([is]);
+    // One whose time nobody can read went out some time ago: as just sent, it would stay so for ever.
+    expect(findStalls(base({ notes: [{ ...notes[0], at: 'this morning' }] }))).toEqual([{ ...is, notedAt: 'this morning' }]);
+    // Kept with no time at all, as the manual page asked for one, it printed "send_message: undefined".
+    for (const at of [undefined, '']) expect(findStalls(base({ notes: [{ ...notes[0], at: at as string }] }))).toEqual([{ ...is, notedAt: 'an unknown time' }]);
+    // The note itself prints seven letters of the commit, so one is often written down that way.
+    for (const sha of [F.HEAD.slice(0, 7), F.HEAD.slice(0, 12)]) expect(findStalls(base({ notes: [{ ...notes[0], sha }] }))[0].note).toBeUndefined();
     const moved = { ...F.pr1084(checksOf(F.RUNS_FINAL)), headSha: 'abc1234' };
     expect(findStalls(base({ notes, prs: [moved] }))[0].note).toBeDefined();
   });
@@ -92,9 +100,14 @@ describe('a native change whose simulator run ended without a pass', () => {
     expect(at('2026-10-06T18:30:00Z', noted('2026-10-06T17:50:00Z'))[0].note).toBeDefined();
   });
 
-  it('a green head is still noted once, however late its last check ended', () => {
-    const notes = [{ session: F.SESSION, sha: F.HEAD, at: '2026-10-06T17:00:00Z' }];
-    expect(findStalls(base({ notes }))[0].note).toBeUndefined();
+  // Its one note was spent on the failure, and when the check was run again and passed the PM was
+  // asked for a merge that the session makes itself.
+  it('so does a head that turned green after its last note, and one that failed again does not', () => {
+    const noted = (when: string) => [{ session: F.SESSION, sha: F.HEAD, at: when }];
+    expect(findStalls(base({ notes: noted('2026-10-06T17:30:00Z') }))[0].note).toMatch(/every check that counts passed/);
+    expect(findStalls(base({ notes: noted('2026-10-06T17:40:00Z') }))[0].note).toBeUndefined();
+    const failed = F.pr1084({ state: 'failure', doneAt: ENDED });
+    expect(findStalls(base({ prs: [failed], notes: noted('2026-10-06T17:30:00Z') }))[0].note).toBeUndefined();
   });
 });
 
@@ -147,9 +160,13 @@ describe('what the pull request of an idle session shows', () => {
   it('checks that have not finished two hours after the last push are waited for no longer', () => {
     const waiting = pr({}, { state: 'pending' });
     expect(shown('19:27', [waiting])).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'ci-wait' }]);
-    expect(shown('19:28', [waiting])).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'stuck', why: 'its checks have not finished, 2 hours after its last commit' }]);
+    expect(shown('19:28', [waiting])).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'stuck', why: 'its checks have not finished in 2 hours' }]);
     // With no push read, from when it was opened.
     expect(shown('19:27', [{ ...waiting, lastCommitAt: undefined }])[0].kind).toBe('stuck');
+    // One run again on that commit is waited for from then, and one that began before it is not.
+    const since = (began: string) => pr({}, { state: 'pending', since: `2026-10-06T${began}:00Z` });
+    expect([shown('19:35', [since('19:30')])[0].kind, shown('21:29', [since('19:30')])[0].kind, shown('21:30', [since('19:30')])[0].kind]).toEqual(['ci-wait', 'ci-wait', 'stuck']);
+    expect([shown('19:27', [since('17:00')])[0].kind, shown('19:28', [since('17:00')])[0].kind]).toEqual(['ci-wait', 'stuck']);
   });
 
   // GitHub forgets whether a pull request merges each time main moves.
@@ -157,7 +174,8 @@ describe('what the pull request of an idle session shows', () => {
     const unknown = pr({ mergeable: null });
     expect(shown('18:53', [unknown])).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'soon', at: '2026-10-06T19:03:00.000Z', why: 'GitHub has not said yet whether it can merge' }]);
     expect(shown('19:37', [unknown])[0].kind).toBe('soon');
-    expect(shown('19:38', [unknown])).toMatchObject([{ kind: 'stuck', why: 'GitHub never said whether it can merge' }]);
+    // The first read of a morning is what makes GitHub work it out: it is read again, and not put on the PM.
+    expect(shown('19:38', [unknown])).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'unread', why: 'GitHub had not worked out whether it can merge when it was asked, and has by the next read (`mergeable`)' }]);
   });
 
   it('what nobody read is said, and nothing is sent', () => {
@@ -189,8 +207,25 @@ describe('what is not a stall', () => {
     expect(findStalls(base({ sessions: { [F.SESSION]: 'failed' } }))).toEqual([]);
   });
 
-  it('a parked PR (merge gate or migration) gets its own note, not this one', () => {
-    expect(findStalls(base({ parked: [1084] }))).toEqual([]);
+  // Its merge or its number is asked for once its checks are over, so somebody looks then: "apply 150"
+  // waited until the next morning.
+  it('a parked PR (merge gate or migration) gets its own note, not this one, and a look while its checks run', () => {
+    const at = (over: Partial<StallInput>) => findStalls(base({ parked: [1084], ...over }));
+    const is = { row: 'CUL-1621', session: F.SESSION, pr: 1084, parked: true };
+    expect(at({})).toEqual([]);
+    expect(at({ prs: [F.pr1084({ state: 'pending' })] })).toEqual([{ ...is, kind: 'ci-wait' }]);
+    expect(at({ now: '2026-10-06T17:40:00Z' })).toEqual([{ ...is, kind: 'soon', at: '2026-10-06T17:47:37.000Z' }]);
+    // Checks that nobody read are asked for by themselves, of a database change as well.
+    const unread = { ...F.pr1084(checksOf(F.RUNS_FINAL)), checks: undefined };
+    for (const over of [{ now: '2026-10-06T19:30:00Z', prs: [F.pr1084({ state: 'pending' })] }, { prs: [unread] }, { prs: [{ ...unread, files: ['supabase/migrations/150_fixture_col.sql'] }] }]) expect(at(over)).toEqual([]);
+    // GitHub forgets at every merge on main whether it can merge, and until that is read again nobody asks for "apply 150".
+    for (const [mergeable, why] of [[null, 'GitHub had not worked out'], [undefined, 'whether it can merge was not read']] as const) {
+      const green = { ...F.pr1084(checksOf(F.RUNS_FINAL)), mergeable };
+      const files = [...(green.files ?? []), 'supabase/migrations/150_fixture_col.sql'];
+      expect(at({ now: '2026-10-06T20:30:00Z', prs: [{ ...green, files }] })).toEqual([{ ...is, kind: 'unread', why: expect.stringContaining(why) }]);
+      // One that adds no database change waits for its page's gate, which is known: the same read tells nobody more.
+      for (const none of [green.files, ['supabase/migrations/README.md'], undefined]) expect(at({ now: '2026-10-06T20:30:00Z', prs: [{ ...green, files: none }] })).toEqual([]);
+    }
   });
 
   it('another project\'s launch', () => {
@@ -225,6 +260,7 @@ describe('whose move an open pull request is', () => {
   const yours = (reason?: string) => ({ row: 'CUL-1621', pr: 1084, going: false, reason });
   const EARLY = '2026-10-06T17:00:00Z';
   const NOTED = [{ session: F.SESSION, sha: F.HEAD, at: '2026-10-06T18:00:00Z' }];
+  const CLASH = { ...F.pr1084(checksOf(F.RUNS_FINAL)), mergeable: false };
 
   it.each<[string, Partial<StallInput>, object]>([
     ['at work', { sessions: { [F.SESSION]: 'working' } }, going],
@@ -236,11 +272,18 @@ describe('whose move an open pull request is', () => {
     // The note went out and nothing came of it, or nothing here can send one.
     ['idle on green, and noted', { notes: NOTED }, yours()],
     ['noted for an older head', { notes: [{ ...NOTED[0], sha: 'abc1234' }] }, going],
+    // Sent this minute, the note wakes its session, which was just told to do what the PM was asked for.
+    ['noted, and nineteen minutes on', { notes: NOTED, now: '2026-10-06T18:19:00Z' }, going],
+    ['noted, and twenty minutes on', { notes: NOTED, now: '2026-10-06T18:20:00Z' }, yours()],
+    ['noted, at a time nobody can read', { notes: [{ ...NOTED[0], at: 'this morning' }] }, yours()],
+    ['noted, with no time kept', { notes: [{ session: F.SESSION, sha: F.HEAD } as StallInput['notes'][number]] }, yours()],
+    ['idle on a failed check, and noted this minute', { notes: NOTED, now: '2026-10-06T18:01:00Z', prs: [F.pr1084({ state: 'failure', doneAt: '2026-10-06T17:40:00Z' })] }, going],
+    ['idle on a green one GitHub has not worked out in two hours', { now: '2026-10-06T19:40:00Z', prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), mergeable: null }] }, going],
     ['a draft, and noted', { notes: NOTED, prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), draft: true }] }, yours('it is still a draft, and its session is idle')],
     ['idle on a failed check, and noted', { notes: NOTED, prs: [{ ...F.pr1084({ state: 'failure', doneAt: '2026-10-06T18:00:00Z' }), draft: true }] }, yours('its checks failed, and its session is idle')],
     ['idle on a conflict, and noted', { notes: NOTED, prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), mergeable: false }] }, yours('it conflicts with main, and its session is idle')],
     ['idle on a simulator run that ended without a pass, and noted', { notes: NOTED, prs: [F.pr1084({ state: 'unsure', doneAt: '2026-10-06T17:50:00Z' })] }, yours('the simulator run its native change waits for ended without a pass, and its session is idle')],
-    ['idle on checks that never finish', { now: '2026-10-06T19:30:00Z', prs: [F.pr1084({ state: 'pending' })] }, yours('its checks have not finished, 2 hours after its last commit, and its session is idle')],
+    ['idle on checks that never finish', { now: '2026-10-06T19:30:00Z', prs: [F.pr1084({ state: 'pending' })] }, yours('its checks have not finished in 2 hours, and its session is idle')],
     // A parked one gets no note, so its session is waited for as long as a note would take.
     ['parked, and green a while', { parked: [1084] }, yours()],
     ['parked, on checks just over', { parked: [1084], now: '2026-10-06T17:40:00Z' }, going],
@@ -257,6 +300,10 @@ describe('whose move an open pull request is', () => {
     ['stopped for its checks', { wakes: [said('stopped', 'waiting on CI')] }, going],
     ['done, the merge left to the PM', { wakes: [said('done', 'PR left for the PM')] }, yours('PR left for the PM')],
     ['done, and pushed to since', { wakes: [said('done', 'PR left for the PM', EARLY)] }, yours('PR left for the PM')],
+    // Main moved after it said so, and the PM was asked for a word with nothing of that beside it.
+    ['done, and in conflict with main since', { wakes: [said('done', 'PR left for the PM')], prs: [CLASH] }, { ...yours('PR left for the PM'), conflict: true }],
+    ['stopped with no word why, on one', { wakes: [said('stopped')], prs: [CLASH] }, { ...yours(), conflict: true }],
+    ['which its session told of', { wakes: [said('stopped', 'it conflicts with #1100: keep which?')], prs: [CLASH] }, yours('it conflicts with #1100: keep which?')],
     // What merged was an earlier one: this one is open.
     ['after a merge its session told of', { wakes: [said('merged')] }, going],
     ['by the last thing its session said', { wakes: [said('stopped', 'plan go'), said('stopped', 'waiting on PM merge', '2026-10-06T17:50:00Z')] }, yours('waiting on PM merge')],

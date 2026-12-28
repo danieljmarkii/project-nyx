@@ -29,9 +29,12 @@ export const REPORTED = '(reported, not gating)';
 // was true of the list and false of the PR (CUL-1623).
 export const REQUIRED_CHECKS = ['App (typecheck + jest)', 'Edge Functions (deno test)', 'App (jest, non-UTC timezones)'] as const;
 
-export type CheckRun = { name: string; status: string; conclusion?: string | null; completed_at?: string | null };
-/** `unsure`: all but the native build passed, and the simulator run that builds it ended without a pass. */
-export type Checks = { state: 'pending' | 'success' | 'failure' | 'unsure'; doneAt?: string };
+export type CheckRun = { name: string; status: string; conclusion?: string | null; started_at?: string | null; completed_at?: string | null };
+/**
+ * `unsure`: all but the native build passed, and the simulator run that builds it ended without a pass.
+ * `since`: when the newest of those still to finish began, for one run again long after the push.
+ */
+export type Checks = { state: 'pending' | 'success' | 'failure' | 'unsure'; doneAt?: string; since?: string };
 
 /**
  * The website, by name: its branches run no checks, so it has none to wait for and no native
@@ -93,23 +96,57 @@ export function checksOf(runs: readonly CheckRun[], files: readonly string[] = [
     const ended = red.map(endOf).filter((t) => !Number.isNaN(t));
     return { state: 'failure', ...(ended.length ? { doneAt: at(Math.max(...ended)) } : {}) };
   }
+  const sim = nativeFiles(files).length ? runs.filter((r) => r.name === SIM_CHECK) : undefined;
+  const begun = [...holding, ...(sim ?? [])].filter((r) => !finished(r)).map((r) => new Date(r.started_at ?? '').getTime()).filter((t) => !Number.isNaN(t));
+  const pending: Checks = { state: 'pending', ...(begun.length ? { since: at(Math.max(...begun)) } : {}) };
   const names = new Set(holding.map((r) => r.name));
-  if (required.some((n) => !names.has(n))) return { state: 'pending' };
+  if (required.some((n) => !names.has(n))) return pending;
   // Green is dated by the LAST completion, parsed, never lexical (C-40). A run with no
   // readable completion time (queued, running, or a bad stamp) is pending: the PR is not
   // done, and a grace could not be measured from it.
   const times = holding.map(endOf);
-  if (times.some((t) => Number.isNaN(t))) return { state: 'pending' };
-  const sim = nativeFiles(files).length ? runs.filter((r) => r.name === SIM_CHECK) : undefined;
+  if (times.some((t) => Number.isNaN(t))) return pending;
   if (sim && !sim.some((r) => r.conclusion === 'success')) {
     const ended = sim.length && sim.every(finished) ? Math.max(...sim.map(endOf), ...times) : NaN;
-    return Number.isNaN(ended) ? { state: 'pending' } : { state: 'unsure', doneAt: at(ended) };
+    return Number.isNaN(ended) ? pending : { state: 'unsure', doneAt: at(ended) };
   }
   return { state: 'success', doneAt: at(Math.max(...times)) };
 }
 
 /** How often a session asks GitHub for a Mac before the change goes to the PM: about 45 minutes. */
 export const MACHINE_TRIES = 3;
+
+// ---- the simulator's own runs on main -----------------------------------------------------
+
+export type MainRun = { id?: number; status?: string; conclusion?: string | null; head_sha?: string; html_url?: string; run_attempt?: number };
+/**
+ * What they say, newest first. They hold nothing, so nobody sees one red, or never run, unless
+ * this says so: `merge-check.sh` to whoever merges next, `/dispatch` at each wake. GitHub ends a
+ * run no Mac took as a failure with no step run, so a red one names both. Only the newest is asked
+ * for again: an older one would take the place of the run that waits behind it.
+ */
+export function simNotes(runs: readonly MainRun[], repo: string): string[] {
+  const [newest] = runs;
+  const ended = (r?: MainRun) => (r?.status === 'completed' ? r.conclusion : undefined);
+  const link = (r: MainRun) => (r.html_url ? ` (${r.html_url})` : '');
+  const again = (r: MainRun) => ` and nothing has run the app since${(r.run_attempt ?? 1) < MACHINE_TRIES
+    ? `, so ask for it again: gh api -X POST repos/${repo}/actions/runs/${r.id ?? '<run id>'}/rerun-failed-jobs`
+    : `. It was tried ${r.run_attempt} times: leave it to the next merge that starts one`}`;
+  const passed = runs.findIndex((r) => ended(r) === 'success');
+  const [red, ...before] = runs.slice(0, passed < 0 ? runs.length : passed).filter((r) => ended(r) && !/^(cancelled|skipped)$/.test(ended(r)!));
+  const out: string[] = [];
+  if (red) {
+    const next = red === newest ? again(red) : newest.status === 'completed' ? '' : `, and a newer run is on its way${link(newest)}`;
+    const what = red.conclusion === 'startup_failure' ? 'Read it, and file what is wrong with it if nobody has' : `If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free${next}`;
+    out.push(`the simulator run on main says ${red.conclusion} at ${(red.head_sha ?? '').slice(0, 9)}${link(red)}. It holds nothing. ${what}`);
+  }
+  if (before.length) out.push(`the simulator runs on main before it failed too (${before.slice(0, 2).map((r) => r.html_url ?? r.id).join(', ')}${before.length > 2 ? ' and older ones' : ''}), and none has passed since: read each whose steps ran, and file what it found if nobody has`);
+  // An older one that was cancelled made way for a newer.
+  if (newest && ended(newest) === 'cancelled') out.push(`the newest simulator run on main was cancelled${link(newest)}: it ran out of time or was stopped,${again(newest)}`);
+  return out;
+}
+
+// ---- what holds one head commit -----------------------------------------------------------
 
 export type HeadReading = {
   sha: string;

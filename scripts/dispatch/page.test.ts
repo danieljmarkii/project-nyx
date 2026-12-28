@@ -49,11 +49,30 @@ describe('rows', () => {
     expect(row(oob, '27')).toMatchObject({ issues: ['CUL-1217'], parents: [], named: ['CUL-1568'] });
     expect(row(ev3, '21')).toMatchObject({ issues: ['CUL-1415', 'CUL-1416'], parents: ['CUL-1139', 'CUL-1144'] });
     // `CUL-1133 (+ CUL-819, CUL-531)` annotates; the row's issue is CUL-1133.
-    expect(row(ev3, '27').issues).toEqual(['CUL-1133']);
+    expect(row(ev3, '27')).toMatchObject({ issues: ['CUL-1133'], parents: [], named: [] });
+  });
+
+  // Every page writes its ids as links, with the id again in the address (50 of 52 parents went unread).
+  it.each([
+    ['@9 (of @8)', { issues: ['CUL-9'], parents: ['CUL-8'], named: [] }],
+    ['@9 (@7)', { issues: ['CUL-9'], parents: [], named: ['CUL-7'] }],
+    // A note about an id is not the row's: only an id that stands alone says which part the row is.
+    ...['+ @7, @6', '+ @7', 'less @7, merged', '@7 shipped on its own', 'not @7', '@7, @6'].map((note): [string, object] => [`@9 (${note})`, { issues: ['CUL-9'], parents: [], named: [] }]),
+    ['@9, @5 (of @8, @7)', { issues: ['CUL-9', 'CUL-5'], parents: ['CUL-8', 'CUL-7'], named: [] }],
+    ['(of @8)', { issues: [], parents: ['CUL-8'], named: [] }],
+  ])('reads an issue cell the same with its ids bare or linked: %s', (cell, is) => {
+    const linked = (at: string) => cell.replace(/@(\d)/g, `[CUL-$1](${at})`);
+    for (const c of [cell.replace(/@/g, 'CUL-'), linked('https://linear.app/x/issue/CUL-$1'), linked('<https://linear.app/x/issue/CUL-$1/the-title>')])
+      expect(parsePage(`${HEAD}| 01 | ${c} | x | — | AI |\n`).rows[0]).toMatchObject(is);
   });
 
   it.each([
     ['01 ✓ #7', { id: '01', shippedNumber: 7 }],
+    // The house links every pull request, and Linear puts the repository before a number it links itself.
+    ['01 ✓ [#7](https://github.com/o/r/pull/7)', { id: '01', shippedNumber: 7 }],
+    ['01 ✓ [o/my-r.x#7](https://linear.app/x/review/the-reader-0a1b)', { id: '01', shippedNumber: 7 }],
+    ['01 ✓ [The reader (CUL-1)](https://linear.app/x/review/the-reader-0a1b)', { id: '01', shippedTitle: 'The reader (CUL-1)' }],
+    ['01 ✓ The reader, `analyze-\\*` too ([CUL-1](https://linear.app/x/issue/CUL-1))', { id: '01', shippedTitle: 'The reader, `analyze-*` too (CUL-1)' }],
     ['**01**', { id: '01' }],
     ['01 + 02', { id: '01 + 02' }],
     ['—', { id: '' }],
@@ -80,6 +99,23 @@ describe('rows', () => {
     ['in no bold at all, with dashes beside it', '| Later | — | – | - | |', 'Later'],
   ])("a line %s is a wave's title, for the rows under it", (_what, line, wave) => {
     expect(parsePage(table(line, '| 01 | CUL-1 | x | — | A |')).rows).toMatchObject([{ id: '01', wave }]);
+  });
+
+  it('a note for two rows ends the order rules, as one for a single row does', () => {
+    const under = (notes: string) => parsePage(`${table('| 01 | CUL-1 | x | — | A |', '| 02 | CUL-2 | y | — | A |')}\n### Never at the same time\n\n* PR-01 → PR-02.\n\n${notes}`).order.map((r) => r.kind);
+    for (const notes of ['**PR-01:** prints.\n\n**PR-01 and PR-02:** both edit the reader.\nDone when: they print.', '* **PR-01:** prints.\n\n* **PR-01 and PR-02:** both edit the reader.']) expect([notes, under(notes)]).toEqual([notes, ['chain']]);
+    expect(under('**PR-01:** runs last.\n\n* PR-01 and PR-02, one at a time.')).toEqual(['chain', 'unread', 'one-at-a-time']);
+  });
+
+  // The line keeps its complaint, and the rows under it still stand with the ones set aside.
+  it.each(['| **Not now** (PM, 2026-12-20) | | they asked to park it | | |', '| Not now | — | parked by the PM | | |', '| Later | | | — | A |'])("a title with words beside it is said, and is the wave's too: %s", (line) => {
+    const [title, row] = parsePage(table(line, '| 01 | CUL-1 | x | — | A |')).rows;
+    expect([title.unreadable !== undefined, row.id, row.wave]).toEqual([true, '01', line.split('|')[1].replace(/\*\*/g, '').trim()]);
+  });
+
+  // "TBD" became the title, and the row the PM had parked under "Not now" started.
+  it("a cell nobody can read that opens with a number, stands beside an issue, or sets nothing aside is no wave's title", () => {
+    for (const line of ['| 2 rows | | the reader | — | A |', '| 08 (later) | | the lamp | — | A |', '| the reader | CUL-2 | y | — | A |', '| Later | CUL-2 | y | — | A |', '| TBD | — | y | — | A |', '| PR-04 | | y | — | A |', '| U1 | — | y | — | — |']) expect(parsePage(table('| **Wave 1** | | | | |', line, '| 01 | CUL-1 | x | — | A |')).rows.map((r) => r.wave)).toEqual(['Wave 1', 'Wave 1']);
   });
 
   it('a row with nothing beside its number is a row, and a wave ends with its table', () => {
@@ -426,7 +462,7 @@ describe('a build note on more than one line', () => {
 
   it('drops a clean label, unless it may say what the row waits for', () => {
     expect(note('**PR-01** (CUL-1, was PR-04): x.')).toBe('x.');
-    for (const label of ['(CUL-1, on hold until the round is ruled)', '(CUL-1, parked)', '(waits for the look)', '(not now)']) expect(note(`**PR-01** ${label}: x.`)).toBe(`x. ${label}`);
+    for (const label of ['(CUL-1, on hold until the round is ruled)', '(CUL-1, parked)', '(waits for the look)', '(not now)', '(CUL-1, pending the look)', '(CUL-1, awaiting the look)', '(CUL-1, needs your ruling)', '(CUL-1, runs last)', ...['until', 'unless', 'hold', 'waiting', 'before', 'after', 'once', 'when', 'never', 'needs', 'depends', 'start', 'starts', 'second', 'third', 'alone', 'by itself', 'skip', 'held', 'paused', 'blocked'].map((word) => `(CUL-1, ${word} the look)`)]) expect(note(`**PR-01** ${label}: x.`)).toBe(`x. ${label}`);
   });
 
   // Adversarial pass 2: a note outside a list, a label closed early, a marker in a label.

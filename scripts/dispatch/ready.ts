@@ -20,6 +20,7 @@
 //     one and holds the other until it lands.
 
 import type { PageRow, RowId } from './page.ts';
+import { STOPPED } from './rules.ts';
 import type { Gate } from './plan.ts';
 
 export type Unready = { row: RowId; why: string[] };
@@ -44,24 +45,35 @@ const WAITS = new RegExp(
       String.raw`(?:must )?waits? (?:on|for|until)|starts? (?:only )?(?:when|once|after)|(?:runs|comes|only) after|(?:after|once) ${NAMED}`,
       String.raw`(?:runs|goes|comes|lands) (?:last|second|third|alone|by itself)`,
       String.raw`not (?:before|until)|never (?:before|until|beside|with|alongside)|not yet|(?:do not|don['’]t|can(?:not|['’]t)) start`,
-      String.raw`(?:also )?blocked by|depends on|needs (?:${NAMED}|(?:the|a|your) ruling|your)`,
-      String.raw`on hold|hold (?:until|for)|paused|parked|skip for now`,
+      String.raw`(?:also )?blocked (?:by|on|until|till|for)|depends on|needs (?:${NAMED}|(?:the|a|your) ruling|your)`,
+      String.raw`on hold|h[eo]ld (?:until|for)|paused|parked|skip for now`,
     ].join('|') +
     String.raw`)\b[^.;\n]*)`,
   'gi',
 );
 // The same wait as After's with a reason, and nothing more: `after PR-08, because both edit it`. A
 // reason that brings in the PM, or another time, is a second wait.
-const MORE = String.raw`(?!.*(?:\b(?:PM|you|your|once|only|until|till|when|before|also|unless|if|not|needs?|waits?|hold|ruled|ruling)\b|, (?:and|then|plus)\b))`;
+const MORE = String.raw`(?!.*(?:\b(?:PM|you|your|once|only|until|till|when|before|after|also|unless|if|not|needs?|wait(?:s|ing)?|hold|ruled|ruling|${STOPPED})\b|, (?:and|then|plus)\b))`;
 const REPEATS = new RegExp(String.raw`^(?:(?:runs|comes|starts?) )?after (${NAMED}(?:(?:,? and |, )${NAMED})*)(?:$|,? (?:because|so|since)\b${MORE}| \((?:both|all|they|it)\b${MORE}[^()]*\)\W*$)`, 'i');
 const EMPTY = /\b(?:done when|verify(?: with)?):[*_\s]*not yet\b[^.;\n]*/gi;
-const HELD = /~~|(?:[(\[][\s*_]*|\*\*\s*)(?:not now|not yet|not needed|no longer|do not|later|next week|after|until|only (?:with|when|after|once)|when \[?(?:PR|CUL)|on hold|hold|parked|held|paused|stop(?:ped)?|dropped|cut|out of scope|cancell?ed|killed|closed|obsolete|blocked|deferred|postponed|pending|tbd|waiting|skipped|removed|replaced|superseded|moved|folded|rolled into|merge[ds]?|shipped|done)(?![a-z0-9])/i;
-// `Later` and `cut` are the house's words for other things too ("Before the 1.2.0 cut", "re-cut"), so
-// they count where a title opens with them.
-const SET_ASIDE = /\b(?:not now|not yet|someday|backlog|parked|on hold|held|paused|blocked|dropped|skipped|deferred|postponed|cancell?ed|out of scope|off the run order|wait(?:s|ing)? (?:for|on)|needs? (?:you|your|the PM)|after (?:your|the PM)|on your (?:yes|word|go|call)|(?:for|until|till) later|(?:cut|removed) (?:from|for now))\b|(?:^\W*|[·:(]\s*)(?:later|cut)(?![a-z0-9-])/i;
+// Whose word a row or a wave waits for, in its title.
+const ASKS = String.raw`needs? (?:you|your|the PM|(?:the|a) ruling)|on your (?:yes|word|go|call)`;
+const HELD = new RegExp(
+  String.raw`~~|(?:[(\[][\s*_]*(?:(?:the )?PM,? \d{4}-\d{2}-\d{2}[:,;]?\s+)?|\*\*\s*)(?:not now|not yet|not needed|no longer|do not|later|next week|after|until|only (?:with|when|after|once)|when \[?(?:PR|CUL)|hold|stop(?:ped)?|dropped|cut|out of scope|cancell?ed|killed|closed|obsolete|deferred|postponed|tbd|wait(?:s|ing)?|skipped|removed|replaced|superseded|moved|folded|rolled into|merge[ds]?|shipped|done|${ASKS}|${STOPPED})(?![a-z0-9])`,
+  'i',
+);
+// `Later` and `cut` count too, but for the house's other uses of them ("Now and later", "Before the
+// 1.2.0 cut", "re-cut").
+const SET_ASIDE = new RegExp(
+  String.raw`\b(?:not now|not yet|someday|backlog|dropped|skipped|deferred|postponed|cancell?ed|out of scope|off the run order|wait(?:s|ing)? (?:for|on)|after (?:your|the PM)|removed (?:from|for now)|${ASKS}|${STOPPED})\b|(?<![\w-])(?:(?<!\band )later|(?<!\bthe (?:[\w.]+ )?)cut)(?![a-z0-9-])`,
+  'i',
+);
 
 // `_Later_` is that word, and `event_ai_analysis` one name.
 const plain = (s: string) => s.replace(/(?<!\w)_+|_+(?!\w)/g, '');
+
+// The title over a row, a heading's or a wave's. page.ts takes one from a line nobody can read otherwise.
+export const isSetAside = (title: string): boolean => SET_ASIDE.test(plain(title));
 
 type Note = Pick<PageRow, 'id' | 'note' | 'noteUnread' | 'noteTangled'> & Partial<Pick<PageRow, 'what' | 'wave' | 'under' | 'after'>>;
 
@@ -79,7 +91,7 @@ export function noteGaps(row: Note, gate: Pick<Gate, 'modeGuessed' | 'modeWhy'>,
   const wait = waits.find((w) => !again(w));
   if (wait) why.push(`its build note says "${wait.slice(0, 80)}", and only After holds a row: name there what ends it, or reword it`);
   if (HELD.test(row.what ?? '')) why.push('its title says it is held or dropped: say in After what it waits for, or take it off Done means');
-  const aside = onPath ? [row.wave, ...(row.under ?? [])].find((x) => !!x && SET_ASIDE.test(plain(x))) : undefined;
+  const aside = onPath ? [row.wave, ...(row.under ?? [])].find((x) => !!x && isSetAside(x)) : undefined;
   if (aside) why.push(`it stands under "${aside.slice(0, 60)}", which reads as set aside: say in After what it waits for, take it off Done means, or reword the title`);
   if (gate.modeGuessed) why.push(`its mode is a guess (${gate.modeWhy}): write \`Mode: BUILD\` or \`Mode: DISCOVERY\``);
   return why;

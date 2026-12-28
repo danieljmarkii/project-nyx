@@ -94,9 +94,10 @@ const SECTION = /^(?:[^\w|]|_|\d+[.)]\s)*Never (?:\w+ ){0,3}at the same time(?![
 const ALLOWED = /^\s*(?:(?:[*+-]|\d+[.)])\s+)?Allowed, and named\b\W*\w/i;
 const BULLET = /^\s*(?:[*+-]|\d+[.)])\s+/;
 // What ends the section besides a heading: the page's own table and fields, and a build note after
-// a blank line. Anything else under it is a rule, read or unread: also below a line across the page,
-// and in a table of its own, where a line that names a row is one nobody can read.
-const ENDS = /^\s*(?:\|\s*PR\s*\|\s*Issue(?:\(s\))?\s*\|\s*What it is\b|(?:Done means|Ship bar|Forecast|Alias|Critical path|Lanes|Reading the table|Written)\b)/i;
+// a blank line, unless a rule follows it. Anything else under it is a rule, read or unread: also below
+// a line across the page, and in a table of its own, where a line that names a row is one nobody can
+// read.
+const ENDS = /^\s*(?:\|\s*PR\s*\|\s*Issue(?:\(s\))?\s*\|\s*What it is\s*\|\s*After\b|(?:Done means|Ship bar|Forecast|Alias|Critical path|Lanes|Reading the table|Written)\b)/i;
 const ACROSS = /^\s*(?:[-*_]\s*){3,}$/;
 const DATE = /\b\d{4}-\d{2}-\d{2}\b/g;
 const WORK_NAMED = new RegExp(`\\bPR[- ]?\\d{1,2}[a-z]?\\b|\\bCUL-\\d+\\b|(?<![\\w.#])${ROW}(?![\\w.%])`, 'gi');
@@ -104,18 +105,26 @@ const WORK_NAMED = new RegExp(`\\bPR[- ]?\\d{1,2}[a-z]?\\b|\\bCUL-\\d+\\b|(?<![\
 const ARROW = /\s*(?:→|->)\s*/;
 const COUNTS = ['one', 'two', 'three', 'four', 'five'];
 const AT_MOST = /^no more than (one|two|three|four|five|\d+) of (?:(this project['’]s rows|these rows|the rows)|(.+?))(?: (?:run|may run|are open|open))? at once/i;
+// The words for a stop, in the one list that every reader here, in page.ts and in ready.ts builds on:
+// each kept its own, and each lacked some of them.
+export const STOPPED = String.raw`on hold|held|parked|paused|blocked|pending|await(?:s|ing)?`;
 // A reason is words about why, a label words about what. One that says who else must keep off, or
-// when the rule counts, is a rule of its own; so is an order, where the rule only keeps apart.
-const RESTRICTS = /^[(:]?\s*(?:after|before|from|till)\s|\b(?:never|not|no (?:other|longer)|only|except|but|unless|until|or|if|once|when|alone|any other|nothing else|wait(?:s|ing)?|allowed|lifted|you|your|PM|parked|paused|on hold|for now|between)\b/i;
-const ORDERS = /\b(?:(?:strict|number|row|page) order|leads?|ahead|in (?:turn|sequence)|first|last|before|after|then|follows?|sequential(?:ly)?|goes (?:second|third)|in (?:this |that )?order(?! to\b))\b(?!-)/i;
+// when the rule counts, is a rule of its own; so is an order, where the rule only keeps apart, and a
+// stop on one of its rows (`both hold the file` and `lands later` are none).
+const STOPS_ONE = String.raw`gated|needs? the|holds? for|${STOPPED}`;
+const RESTRICTS = new RegExp(
+  String.raw`^[(:]?\s*(?:after|before|from|till)\s|\b(?:never|not|no (?:other|longer)|only|except|but|unless|until|or|if|once|when|alone|any other|nothing else|wait(?:s|ing)?|allowed|lifted|you|your|PM|for now|between|${STOPS_ONE})\b|\bhold (?:PR-)?\d|\b\d{2}[a-z]? later\b`,
+  'i',
+);
+const ORDERS = /\b(?:(?:strict|number|row|page) order|ordered|leads?|ahead|in (?:turn|sequence)|first|last|before|after|then|follows?|builds on|depends on|needs (?:PR-)?\d{2}[a-z]?|sequential(?:ly)?|goes (?:second|third)|in (?:the |this |that )?order(?! to\b))\b(?!-)/i;
 // Inside a line of leave: an order, a wait, a ban. `At once` is no wait, `not a file` no ban.
 const WAITS_TOO = new RegExp(
   [
     ARROW.source,
     ORDERS.source,
     String.raw`(?<!\bat )\bonce\b`,
-    String.raw`\b(?:until|unless|if|when|while|as soon as|only|except|never|avoid|pending|provided|till|subject to|blocked|nothing|nobody|no one|behind|no more|no other|alone|one at a time|wait(?:s|ing)?|needs? PR-)\b`,
-    String.raw`\b(?:you|your|PM|later|for now|on hold|held|parked|paused)\b`,
+    String.raw`\b(?:until|unless|if|when|while|as soon as|only|except|never|avoid|provided|till|subject to|nothing|nobody|no one|behind|no more|no other|alone|(?:one|two) at a time|apart from|wait(?:s|ing)?|needs? PR-)\b`,
+    String.raw`\b(?:you|your|PM|later|for now|${STOPS_ONE})\b`,
     String.raw`(?:\b(?:can)?not|n['’]t)\b(?! (?:a|the|share|touch|edit)\b)`,
   ].join('|'),
   'i',
@@ -147,12 +156,19 @@ function isLeave(text: string): boolean {
   });
 }
 
-function linesOf(plain: string, opensNote: (line: string) => boolean): string[] {
+function linesOf(plain: string, opensNote: (line: string) => boolean, isRule: (line: string) => boolean): string[] {
   const out: string[] = [];
   let level = 0; // the section's heading level, 7 under its bold line, 0 outside it
   let afterBlank = false;
-  for (const raw of plain.split('\n')) {
-    const line = unbold(raw);
+  const raws = plain.split('\n');
+  const lines = raws.map(unbold);
+  // One that leads with a row in bold is a note for two rows, however it reads.
+  const ruleFollows = (n: number) => {
+    const next = lines.findIndex((l, i) => i > n && (HEADING.test(l) || ENDS.test(l)));
+    return lines.some((l, i) => i > n && (next < 0 || i < next) && !/^\W*\*\*PR-/.test(raws[i]) && isRule(l));
+  };
+  for (const [n, raw] of raws.entries()) {
+    const line = lines[n];
     const head = HEADING.exec(line);
     const opens = SECTION.exec(head ? head[2].replace(/^\D*?(?=\bnever\b)/i, '') : line);
     if (opens) {
@@ -162,7 +178,7 @@ function linesOf(plain: string, opensNote: (line: string) => boolean): string[] 
       // A heading inside the section labels what is under it.
       if (head[1].length <= level) level = 0;
       else if (level && /\d|^\W*Allowed\b/i.test(head[2])) out.push(head[2]);
-    } else if (level && (ENDS.test(line) || (afterBlank && opensNote(raw)))) level = 0;
+    } else if (level && (ENDS.test(line) || (afterBlank && opensNote(raw) && !ruleFollows(n)))) level = 0;
     else if (level && line.trim() && !ACROSS.test(raw) && (!/^\s*\|/.test(line) || (uncoded(line).replace(DATE, '').match(WORK_NAMED) ?? []).length > 0)) out.push(line);
     afterBlank = !line.trim();
   }
@@ -170,13 +186,14 @@ function linesOf(plain: string, opensNote: (line: string) => boolean): string[] 
 }
 
 export function parseOrder(plain: string, rows: Rows, opensNote: (line: string) => boolean = () => false): OrderRule[] {
-  return linesOf(plain, opensNote).flatMap((line): OrderRule[] => {
+  const read = (line: string): OrderRule[] => {
     const text = line.replace(BULLET, '').trim();
     if (ALLOWED.test(line)) return isLeave(text) ? [{ kind: 'allowed', rows: tokens(text), text }] : [{ kind: 'unread', text }];
     const rules = splitTop(text, /;|\.(?=\s|$)/g).map((x) => readRule(x, rows));
     const unread = rules.filter((r) => r.kind === 'unread').map((r) => r.text);
     return [...rules.filter((r) => r.kind !== 'unread'), ...(unread.length ? [{ kind: 'unread' as const, text: unread.join('. ') }] : [])];
-  });
+  };
+  return linesOf(plain, opensNote, (line) => read(line).some((r) => r.kind !== 'unread')).flatMap(read);
 }
 
 export const tokens = (text: string): RowId[] => [...text.matchAll(new RegExp(`\\bPR-(${ROW})\\b`, 'g'))].map((m) => normRow(m[1]));
@@ -339,9 +356,9 @@ export function parseDoneMeans(plain: string, order: readonly RowId[] = []): { d
 // may say who, or when, however it is put ("none, PM looks first", "none; following the cut"), so it
 // states one, and a gate in other words ("merge gated on the PM's look") is kept as one.
 const NONE = /^[*_`]*(?:none|n\/a|[-—])[*_`]*\s*(?:$|[;(](.*)$)/i;
-// The other row's gate has a short subject of its own (`the PM's reaction`): one that also says
-// what somebody does here (`the PM merges it and gates PR-11`) is a gate on this row.
-const GATES_ANOTHER = new RegExp(`(?<=^|[;,(])\\s*(?:(?!and\\b)[\\w'’-]+\\s+){1,4}gates PR-${ROW}(?: to PR-${ROW})?`, 'gi');
+// The other row's gate has a short subject of its own (`the PM's reaction`, `… to the round`): one that
+// also says what somebody does here (`the PM merges it and gates PR-11`) is a gate on this row.
+const GATES_ANOTHER = new RegExp(`(?<=^|[;,(])\\s*(?:(?!and\\b)[\\w'’-]+\\s+){1,4}(?:(?:to|on|of|at) the (?:[\\w'’-]+\\s+){1,2})?gates PR-${ROW}(?: to PR-${ROW})?`, 'gi');
 const TURNS_IT = /\b(?:once|until|unless|except|but|before|after|when|if|only|or|not)\b/i;
 const PLAIN = /^(?:(?:a|the|it|and|no|see|round|routine|small|docs|tests|tooling|copy|code|change|migration|merges|itself)\b|[\s,;)])*$/i;
 const isNoGate = (gate: string) => {

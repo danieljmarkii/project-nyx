@@ -64,6 +64,8 @@ export const PREFLIGHT: Mutant[] = [
   { check: 'and the lines it rewords', file: F, from: "plan.page.order.filter((o) => o.kind === 'unread').length + ", to: '0 + ' },
   { check: 'a finish line with a word in it among them', file: F, from: '(plan.page.doneMeansUnread ? 1 : 0)', to: '0' },
   { check: 'a row started before says so', file: F, from: 'again: rows.map((r) => r.id).filter((r) => verdictOf(r).before),', to: 'again: [],' },
+  { check: 'and one with a part of it merged', file: F, from: 'verdictOf(r.id).partly ? [{', to: 'false ? [{' },
+  { check: 'which is said of a closed row on its own line alone', file: F, from: 'partly: toStart.flatMap(', to: 'partly: rows.flatMap(' },
   { check: 'the queue limit is said for a project not started', file: F, from: '...(plan.queue?.over && !opts.started ?', to: '...(false ?' },
   { check: 'and never for one that is', file: F, from: '...(plan.queue?.over && !opts.started ?', to: '...(plan.queue?.over ?' },
   { check: 'the forecast knows which files write production', file: F, from: 'productionLib: opts.productionLib }).n', to: 'productionLib: undefined }).n' },

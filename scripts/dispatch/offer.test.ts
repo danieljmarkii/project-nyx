@@ -30,10 +30,11 @@ const FULL = offerOf({
   notYet: ['07'],
   rules: 2,
   again: ['02'],
-  behind: [{ row: '07', on: '05 + 06' }, { row: '02', on: '10', once: 'PR-06 has merged' }, { row: '01', on: '14', closed: 'CUL-3314 is Done' }],
+  partly: [{ row: '07', by: '#1880, #1884' }],
+  behind: [{ row: '07', on: '05 + 06' }, { row: '02', on: '10', once: 'PR-06 has merged' }, { row: '01', on: '14', closed: 'CUL-3314 is Done with nothing merged' }],
   undone: [{ row: '11 + 12', why: '#1812 was rolled back' }],
   leftOut: ['08', '09'],
-  finished: [{ row: '13', why: 'CUL-3313 is Done' }],
+  finished: [{ row: '13', why: 'CUL-3313 is Done with a part of the row merged (#1901)' }],
   forecast: { said: 8, now: 11 },
   queueOver: 'Your queue holds 31 questions, one over its limit. "go project" still starts it.',
 });
@@ -70,6 +71,8 @@ describe('what it prints', () => {
       '',
       'PR-02 started before and ended with nothing merged. This starts it again.',
       '',
+      'A part of PR-07 has merged already (#1880, #1884). This builds the rest.',
+      '',
       'PR-07 waits for PR-05 + 06, which this does not start. "go 05" does.',
       '',
       'PR-02 waits for PR-10, which this does not start. "go 10" does, once PR-06 has merged.',
@@ -80,7 +83,7 @@ describe('what it prints', () => {
       '',
       'PR-08, PR-09 stay out, as you asked. "go 08" starts one.',
       '',
-      'PR-13: CUL-3313 is Done with nothing merged, so dispatch puts its line on the page right first. That needs nothing from you.',
+      'PR-13: CUL-3313 is Done with a part of the row merged (#1901), so dispatch puts its line on the page right first. That needs nothing from you.',
       '',
       'The page\'s forecast is 8 rows, and it holds 11 now. "go project" is your yes to that.',
       '',
@@ -171,7 +174,7 @@ describe('what is printed is read back', () => {
       const over: Partial<OfferInput> = {
         rows,
         waitsOn: asked.map(([what]) => ({ what, rows: [d.one(rows).row] })),
-        ...(d.roll(2) ? {} : { comesBack: FULL.comesBack, outside: [{ what: 'CUL-3400 merged', rows: ['02'] }], notYet: ['05'], rules: 1, again: ['12'], behind: FULL.behind }),
+        ...(d.roll(2) ? {} : { comesBack: FULL.comesBack, outside: [{ what: 'CUL-3400 merged', rows: ['02'] }], notYet: ['05'], rules: 1, again: ['12'], partly: [{ row: '07', by: '#1880' }], behind: FULL.behind }),
         ...(d.roll(2) ? {} : { undone: FULL.undone, leftOut: FULL.leftOut, finished: FULL.finished, forecast: FULL.forecast, queueOver: FULL.queueOver }),
       };
       const read = readOffer(print(over))!;

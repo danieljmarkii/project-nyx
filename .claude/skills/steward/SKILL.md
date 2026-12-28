@@ -83,7 +83,7 @@ Run `scripts/steward/merge-check.sh` again after resolving, and before any merge
 - nothing in its issue or build note says another thing comes first, or that someone else merges it;
 - no device check the issue's QA names is pending, and the PM has not said hold.
 
-**A held self merge waits for the PM's typed `merge` (CUL-2874; A12, CUL-2994).** When the check prints `self-merge: held` (`scripts/steward/selfMerge.ts`: a gate file, migration, guarding doc or deploy past 1.2.0, a review short of PASS, a product file the plan did not name), show the PM its lines and merge only on a `merge` typed AFTER seeing them, in the session that merges (`merge #<n>` in the dispatcher). An earlier word, a pick or the project's go never covers it; a push changing the head or the list needs it again.
+**A held self merge waits for the PM's typed `merge` (CUL-2874; A12, CUL-2994).** When the check prints `self-merge: held` (`scripts/steward/selfMerge.ts`: a gate file, migration, guarding doc or deploy past 1.2.0, a review short of PASS, a product file the plan did not name), do what any line ending `no typed merge clears it` says and check again; then show the PM its lines and merge only on a `merge` typed AFTER seeing them, in the session that merges (`merge #<n>` in the dispatcher). An earlier word, a pick or the project's go never covers it; a push changing the head or the list needs it again.
 
 A migration is applied only as CLAUDE.md's migration rule says (after the PM types `apply <NNN>` in the applying session). Once `list_migrations` shows it, the check with `--applied <NNN>` opens a PR that is that migration alone, and it merges on that `apply` with no second word. A dispatched child never applies or merges one.
 

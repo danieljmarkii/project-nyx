@@ -107,11 +107,64 @@ describe('planRead: a title that says when the plan was written', () => {
 
 // CUL-3367: 5 of 76 real plans held on the address of a link, which asks for nothing.
 describe('planRead: the word review inside a file name or an address', () => {
-  it.each(['**Files.** `docs/app-review-notes.md`, `lib/weight.ts`', 'It follows [the pull request](https://example.invalid/app/review/12).', 'It follows https://example.invalid/app/review/12'])('asks for no review: %s', (line) => {
+  it.each(['**Files.** `docs/app-review-notes.md`, `lib/weight.ts`', 'It follows [the pull request](https://example.invalid/app/review/12).', 'It follows [the pull request](/app/review/12).', 'It follows https://example.invalid/app/review/12'])('asks for no review: %s', (line) => {
     expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toEqual([]);
   });
 
   it.each(['It waits for [the clinical review](https://example.invalid/app/12).', 'It waits for [the clinical review](docs/app-notes.md).', 'Needs a [review](../app-notes.md) first.', 'The review of `docs/app-notes.md` comes first.', 'See https://example.invalid/app/12 and wait for the review.'])('still holds on the words around it: %s', (line) => {
     expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toHaveLength(1);
+  });
+});
+
+describe('planRead: a review written against a file name, or beside one the gate knows', () => {
+  const plan = (line: string) => unplacedReviews(`**Plan** (CUL-3380)\n**Files.** \`lib/weight.ts\`\n${line}`);
+  // The word went with the file's name, so the gate opened on a review it never saw.
+  it.each(['The words wait for the clinical review(docs/clinical-notes.md) first.', '- clinical-reviewer.md, before the merge', 'Needs the vet-reviewer.md first.'])('is one it cannot place: %s', (line) => {
+    expect(plan(line)).toHaveLength(1);
+  });
+
+  it.each([
+    '**Reviews.** `code-reviewer`, and a clinical audit by the vet before the merge.',
+    '**Reviews.** `code-reviewer`, then reviewed by the vet.',
+    '**Reviews.** The `adversarial-reviewer`, and a red-team by the clinic.',
+    '**Reviews.** `code-reviewer`, with a second look by Dr. Chen.',
+    '**Reviews.** The code review, a review by the vet and the `code-reviewer`.',
+    'After the cold read, an audit of the words.',
+    '**Reviews.** `code-reviewer`, and a clinical review before the merge.',
+    '**Reviews.** `code-reviewer` and `clinical-reviewer`.',
+    '**Reviews.** `code-reviewer`, security-reviewer.',
+    '**Reviews.** `code-reviewer`; the vet reviews the wording.',
+    '**Reviews.** `code-reviewer`, and a second look at the copy.',
+    '**Reviews.** `code-reviewer`, and a second look before the merge.',
+    '**Reviews.** `code-reviewer`, an adversarial review and a vet read before it ships.',
+    '**Reviews.** `code-reviewer`; a clinical review by the vet (`adversarial-reviewer`).',
+    '**Reviews.** `code-reviewer`; a clinical review (`adversarial-reviewer` first).',
+    '**Reviews.** The clinical review (`adversarial-reviewer`) by the vet.',
+    '**Reviews.** `code-reviewer`, then reviewed by the vet and the `code-reviewer`.',
+  ])('one known review does not hide another: %s', (line) => {
+    expect(plan(line)).toHaveLength(1);
+  });
+
+  it.each([
+    '**Reviews.** The diff is reviewed by the `code-reviewer`, once.',
+    '**Reviews.** Reviewed by a fresh `code-reviewer` and by the `adversarial-reviewer`.',
+    '**Reviews.** The RLS review by the `rls-privacy-reviewer`, at the head.',
+    '**Reviews.** A PM feature review by `pm-feature-review`.',
+    '**Reviews.** `adversarial-reviewer`, and a second look by the `adversarial-reviewer` if it finds one.',
+    '**Reviews.** The `rls-privacy-reviewer` audits the Storage path.',
+    '**Reviews.** `code-reviewer` on `scripts/audit/cli.ts` and `docs/red-team-notes.md`.',
+    '**Reviews.** An audit by the **rls-privacy-reviewer**.',
+    'Reviewed by: `code-reviewer`.',
+    '**Reviewed by:** `code-reviewer`, `rls-privacy-reviewer`.',
+    '**Reviews.** Reviewed by an isolated, un-anchored `code-reviewer`.',
+    "**Reviews.** Reviewed by the team's `code-reviewer` before the merge.",
+    '**Reviews.** `rls-privacy-reviewer` (an access-control red-team), `code-reviewer`.',
+    '**Reviews.** `code-reviewer`. Clinical review is mandatory (`adversarial-reviewer`).',
+    '**Reviews.** Clinical review (`adversarial-reviewer`), two passes; `code-reviewer`.',
+    '**Reviews.** `code-reviewer`, on the words a vet reads first.',
+    '**Reviews.** `code-reviewer`; the audit trail stays as it is.',
+    '**Reviews.** `code-reviewer`, since the find came from the codebase audit.',
+  ])('and one that is its own is no other: %s', (line) => {
+    expect(plan(line)).toEqual([]);
   });
 });

@@ -34,7 +34,8 @@
 //   - Order rules, After items, the finish line and merge gates are read by rules.ts, in
 //     closed forms; what is not in one of them is unread, and holds.
 
-import { mergeGateOf, normRow, parseAfter, parseDoneMeans, parseOrder, tokens, type AfterItem, type OrderRule, type RowId } from './rules.ts';
+import { isSetAside } from './ready.ts';
+import { mergeGateOf, normRow, parseAfter, parseDoneMeans, parseOrder, STOPPED, tokens, unlinked, type AfterItem, type OrderRule, type RowId } from './rules.ts';
 
 export { normRow, parseDoneMeans } from './rules.ts';
 export type { AfterItem, OrderRule, RowId } from './rules.ts';
@@ -47,8 +48,8 @@ export type PageRow = {
   under?: string[]; // every heading its table stands under, the last line all in bold, and the bold words that open the line straight above it
   auto: boolean;
   bundle: boolean;
-  shippedTitle?: string; // `✓ <pull-request>title</pull-request>`
-  shippedNumber?: number; // `✓ #<n>`
+  shippedTitle?: string; // `✓ <pull-request>title</pull-request>`, or a link with it
+  shippedNumber?: number; // `✓ #<n>`, linked or not
   unreadable?: string; // why the PR cell cannot be trusted; it holds the row
   twice?: true; // another row has its number, so a merge under it could be either's
   issues: string[]; // the row's own issue(s), never a parent
@@ -108,10 +109,11 @@ function cells(line: string): string[] {
     .map((c) => c.trim());
 }
 
-const PR_CELL = new RegExp(`^(${ROW_ID.source}(?: \\+ ${ROW_ID.source})?)((?: ⧉)?)((?: auto)?)(?: ✓(?: #(\\d+))?(.*))?$`);
+// Behind a tick, a number may have its repository before it: `✓ owner/repo#7`, as Linear links one.
+const PR_CELL = new RegExp(`^(${ROW_ID.source}(?: \\+ ${ROW_ID.source})?)((?: ⧉)?)((?: auto)?)(?: ✓(?: (?:[\\w.-]+/[\\w.-]+)?#(\\d+))?(.*))?$`);
 function parsePrCell(rawCell: string): Pick<PageRow, 'id' | 'auto' | 'bundle' | 'shippedTitle' | 'shippedNumber' | 'unreadable'> {
   const tagTitle = /<pull-request\b[^>]*>([\s\S]*?)<\/pull-request>/.exec(rawCell)?.[1];
-  const plain = stripTags(rawCell).replace(/\*\*/g, '').trim();
+  const plain = unlinked(stripTags(rawCell)).replace(/\*\*/g, '').trim();
   const base = { auto: false, bundle: false };
   if (/^(—|-|PM|parked|)$/i.test(plain)) return { ...base, id: '' };
   const m = PR_CELL.exec(plain);
@@ -120,19 +122,26 @@ function parsePrCell(rawCell: string): Pick<PageRow, 'id' | 'auto' | 'bundle' | 
   if (m[4]) out.shippedNumber = Number(m[4]);
   else if (plain.includes('✓')) {
     if (tagTitle) out.shippedTitle = unescapeMd(stripTags(tagTitle).trim());
-    else if (m[5]?.trim()) out.shippedTitle = m[5].trim();
+    else if (m[5]?.trim()) out.shippedTitle = unescapeMd(m[5].trim());
     else out.unreadable = `PR cell has ✓ with no evidence: "${plain}"`;
   }
   return out;
 }
 
 function parseIssues(cell: string): Pick<PageRow, 'issues' | 'parents' | 'named'> {
-  const parents = [...cell.matchAll(/\(of (CUL-\d+)\)/g)].map((m) => m[1]);
-  // `CUL-1133 (+ CUL-819, CUL-531)` and `CUL-1217 (CUL-1568)`: a parenthetical that is
-  // not `(of …)` annotates the row and is not its issue. It can say which part of it the row is.
-  const named = [...cell.matchAll(/\((?!of )[^)]*\)/g)].flatMap((m) => m[0].match(/CUL-\d+/g) ?? []);
-  const own = cell.replace(/\([^)]*\)/g, ' ');
-  return { issues: [...own.matchAll(/CUL-\d+/g)].map((m) => m[0]), parents, named };
+  // Every id on a page is a link, and its address holds the id again, in brackets of its own: that
+  // kept `(of [CUL-1217](…))` from being read as a parent.
+  const text = unlinked(cell);
+  const ids = (t: string) => t.match(/CUL-\d+/g) ?? [];
+  const said = [...text.matchAll(/\(([^)]*)\)/g)].map((m) => m[1].trim());
+  return {
+    // What an issue cell says in brackets annotates the row and is not its issue. `CUL-1569 (of
+    // CUL-1217)`: what it is part of. `CUL-1217 (CUL-1568)`: which part of it the row is, and only
+    // when that id stands alone: `(+ CUL-819)`, `(less CUL-819)` and `(CUL-819 shipped)` are notes.
+    issues: ids(text.replace(/\([^)]*\)/g, ' ')),
+    parents: said.filter((t) => /^of\b/.test(t)).flatMap(ids),
+    named: said.filter((t) => /^CUL-\d+$/.test(t)),
+  };
 }
 
 // Build notes: `**PR-NN:**`, `**PR-NN to PR-MM:**` or `**PR-NN** (CUL-NNN …):` markers,
@@ -162,7 +171,7 @@ const indentOf = (line: string) => [.../^\s*/.exec(line)![0]].reduce((w, c) => w
 // passes, CUL-2915). `span` is where the label ends: a `**PR-NN:**` inside it is the
 // label's prose, never a marker of its own.
 const LEAD_PR = new RegExp(`${LINE_LEAD}(\\*\\*PR-(\\d{2}[a-z]?)\\*\\*\\s*)\\(`);
-const MAY_WAIT = /\b(?:until|unless|hold|held|parked|paused|blocked|wait(?:s|ing)?|before|after|once|when|not)\b/i;
+const MAY_WAIT = new RegExp(String.raw`\b(?:until|unless|hold|wait(?:s|ing)?|before|after|once|when|not|never|needs|depends|starts?|last|second|third|alone|by itself|skip|${STOPPED})\b`, 'i');
 type LeadMarker = { index: number; len: number; from: string; span: number; label?: string };
 function leadMarkerOf(line: string): LeadMarker | undefined {
   const m = LEAD_PR.exec(line);
@@ -442,6 +451,9 @@ export function parsePage(raw: string): Page {
       continue;
     }
     const pr = parsePrCell(c[0]);
+    // A title with words in another cell keeps its complaint, and the rows it sets aside still stand under
+    // it. Any other such line is a row with no number yet, and ends no title above it.
+    if (pr.unreadable && /^\W*[a-z]/i.test(p[0]) && !/\w/.test(p[1] ?? '') && isSetAside(p[0])) wave = p[0].replace(/\*\*/g, '');
     const { issues, parents, named } = parseIssues(p[1] ?? '');
     rows.push({
       ...pr,

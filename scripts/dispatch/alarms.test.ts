@@ -43,6 +43,12 @@ describe('forecast + 1 (D3)', () => {
     expect(p.verdicts.find((v) => v.row === '23')!.reasons).toEqual([]);
   });
 
+  it('counts the same rows on a page that writes its ids as links, as every page does', () => {
+    const project = input().project;
+    const linked = { ...project, description: project.description.replace(/\bCUL-\d+\b/g, (i) => `[${i}](https://linear.app/x/issue/${i})`) };
+    expect(plan({ project: linked, roots: [ROOT], findings: [CUL_1668] }).alarms).toEqual(plan({ roots: [ROOT], findings: [CUL_1668] }).alarms);
+  });
+
   it('a launched row is not held, and a merged one still counts', () => {
     const prs = [
       { number: 901, title: 'Engines v3 PR-27e: read', state: 'merged' as const, headRef: 'claude/engines-v3-pr27e-1', createdAt: '2026-10-09T00:00:00Z', mergedAt: '2026-10-09T01:00:00Z' },
@@ -105,6 +111,21 @@ describe('the third follow-up in seven days (work with no forecast)', () => {
     ];
     const p = plan({ findings: fs });
     expect(p.alarms[0]).toMatchObject({ count: 3, holdsCandidates: ['CUL-1705'] });
+  });
+
+  // One sub-issue for each pull request (CLAUDE.md): a row split in three in a week held its own rest.
+  it('the parts a row was split into do not count, and a find filed as one does', () => {
+    const part = (id: string) => ({ id, state: 'Todo', parentId: 'CUL-1300', createdAt: '2026-10-10T00:00:00Z' });
+    const ids = ['CUL-1701', 'CUL-1702', 'CUL-1703'];
+    const at = (found: string[]) => {
+      const i = input({ findings: found.map((id) => finding(id, { description: tagged('LOUD'), relatedTo: [], parentId: 'CUL-1300', createdAt: '2026-10-10T00:00:00Z' })) });
+      return planDispatch({ ...i, issues: { ...i.issues, ...Object.fromEntries(ids.map((id) => [id, part(id)])) } }).alarms.map((a) => [a.rootRow, a.count]);
+    };
+    expect([at([]), at(ids.slice(0, 2)), at(ids)]).toEqual([[], [], [['23', 3]]]);
+    // The project's open issues are read whole, so the parts still to build come in among the finds.
+    const planned = ids.map((id) => finding(id, { description: 'The next of three.', relatedTo: [], parentId: 'CUL-1300', createdAt: '2026-10-10T00:00:00Z' }));
+    expect(plan({ findings: planned }).alarms).toEqual([]);
+    expect(plan({ findings: planned.map((f) => ({ ...f, relatedTo: ['CUL-1300'] })) }).alarms.map((a) => [a.rootRow, a.count])).toEqual([['23', 3]]);
   });
 
   it("follow-ups on a row's second issue count", () => {

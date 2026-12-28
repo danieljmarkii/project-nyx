@@ -51,13 +51,15 @@ export type Stall = {
   row: string; // `PR-23a`, or the issue id for a `--row` launch
   session: string;
   pr: number;
-  // stalled → send the note; ci-wait → idle while its checks run, so a look is near; soon → a note
-  // is due `at`, unless its own wake comes first; stuck → nothing dispatch does ends it; unread →
-  // the facts lack what says which of these it is
+  // stalled → send the note, or where one just went out its session has until `at` to act on it;
+  // ci-wait → idle while its checks run, so a look is near; soon → a note is due `at`, unless its
+  // own wake comes first; stuck → nothing dispatch does ends it; unread → the facts lack what says
+  // which of these it is
   kind: 'stalled' | 'ci-wait' | 'soon' | 'stuck' | 'unread';
   note?: string; // the facts-only text, absent when this head was already noted
   notedAt?: string;
   heldBy?: string; // the note is held, and why
+  parked?: true; // no note goes out for it: once its checks are over it is the PM's
   at?: string;
   why?: string; // what is wrong with it or was not read, where no note says it
 };
@@ -107,16 +109,18 @@ function shows(pr: ChildPr, i: Pick<StallInput, 'now' | 'prs'>): Shows {
   const overdue = (t: string) => ms(i.now) - ms(t) >= CHECKS_DUE_HOURS * 3_600_000;
   const graceFrom = (t: string) => new Date(ms(t) + STALL_GRACE_MIN * 60_000).toISOString();
   const pushed = pr.lastCommitAt ?? pr.createdAt;
+  // One run again on the same commit counts from its own start.
+  const began = ms(pr.checks?.since ?? pushed) > ms(pushed) ? pr.checks!.since! : pushed;
   // In conflict with main it has no check to wait for: GitHub starts none before that is settled.
   const conflict = pr.mergeable === false;
   const checks = pr.checks?.state;
   if (!conflict) {
     if (!checks) return { kind: 'unread', why: 'its checks were not read (`checkRuns`)' };
-    if (checks === 'pending') return overdue(pushed) ? { kind: 'stuck', why: `its checks have not finished, ${CHECKS_DUE_HOURS} hours after its last commit` } : { kind: 'ci-wait' };
+    if (checks === 'pending') return overdue(began) ? { kind: 'stuck', why: `its checks have not finished in ${CHECKS_DUE_HOURS} hours` } : { kind: 'ci-wait' };
     if (checks === 'success' && pr.mergeable === undefined) return { kind: 'unread', why: 'whether it can merge was not read (`mergeable`)' };
     // GitHub forgets this at every merge on main and works it out when somebody asks, so the next
-    // read has it.
-    if (checks === 'success' && pr.mergeable !== true) return overdue(pr.checks!.doneAt ?? pushed) ? { kind: 'stuck', why: 'GitHub never said whether it can merge' } : { kind: 'soon', at: graceFrom(i.now), why: 'GitHub has not said yet whether it can merge' };
+    // read has it: hours on, that first ask is this read, made again now and never the PM's to answer.
+    if (checks === 'success' && pr.mergeable !== true) return overdue(pr.checks!.doneAt ?? pushed) ? { kind: 'unread', why: 'GitHub had not worked out whether it can merge when it was asked, and has by the next read (`mergeable`)' } : { kind: 'soon', at: graceFrom(i.now), why: 'GitHub has not said yet whether it can merge' };
   }
   // A conflict comes with a push here or a merge on main, whichever was last.
   const at = conflict ? [pushed, ...i.prs.flatMap((p) => (p.state === 'merged' ? p.mergedAt ?? [] : []))].sort((a, b) => ms(b) - ms(a))[0] : pr.checks!.doneAt ?? pushed;
@@ -133,25 +137,32 @@ export function findStalls(input: StallInput): Stall[] {
     if (seen.has(session)) continue;
     seen.add(session);
     const pr = input.prs.find((p) => p.state === 'open' && p.headRef === l.branch);
-    if (!pr || input.parked.includes(pr.number)) continue;
+    if (!pr) continue;
     if (!IDLE.includes(input.sessions[session] ?? 'gone')) continue;
     if (heldByWake(session, pr, input.wakes)) continue;
     // No head sha read → no once-per-head record, so nothing is sent (it would re-send every run).
     const shown = shows(pr, input);
+    const parked = input.parked.includes(pr.number);
+    // What a parked one waits for is known, but a database change's word is asked for only once GitHub says it can merge.
+    const asks = shown.kind === 'unread' && !!pr.checks && !!pr.files?.some((f) => /^supabase\/migrations\/\d/.test(f));
+    if (parked && shown.kind !== 'ci-wait' && shown.kind !== 'soon' && !asks) continue;
     const read: Shows = shown.kind === 'stalled' && !pr.headSha ? { kind: 'unread', why: 'its head commit was not read (`headShas`)' } : shown;
     const is = { row: rowLabel(l), session, pr: pr.number };
     if (read.kind !== 'stalled') {
-      out.push({ ...is, ...read });
+      out.push({ ...is, ...read, ...(parked ? { parked } : {}) });
       continue;
     }
     if (input.overCap?.includes(is.row)) {
       out.push({ ...is, kind: 'stalled', heldBy: 'over the findings cap: fold its findings into one class issue first' });
       continue;
     }
-    // A Mac is asked for three times on one head, so each run that ends gets its own note.
-    const again = pr.mergeable !== false && pr.checks?.state === 'unsure';
-    const noted = input.notes.find((n) => n.session === session && n.sha === pr.headSha && !(again && ms(read.at!) > ms(n.at)));
-    out.push({ ...is, kind: 'stalled', ...(noted ? { notedAt: noted.at } : { note: noteText(is.row, pr) }) });
+    // Checks are run again on one head, and a Mac is asked for three times, so each time they end
+    // short of a failure gets its own note. A note prints seven letters of its commit, and may be
+    // written down by those.
+    const again = pr.mergeable !== false && pr.checks?.state !== 'failure';
+    const noted = input.notes.find((n) => n.session === session && `${n.sha}`.slice(0, 7) === pr.headSha!.slice(0, 7) && !(again && ms(read.at!) > ms(n.at)));
+    const until = ms(noted?.at ?? '') + CI_WAIT_CHECK_IN_MIN * 60_000;
+    out.push({ ...is, kind: 'stalled', ...(noted ? { notedAt: noted.at || 'an unknown time', ...(until > ms(input.now) ? { at: new Date(until).toISOString() } : {}) } : { note: noteText(is.row, pr) }) });
   }
   return out;
 }
@@ -160,17 +171,18 @@ export function findStalls(input: StallInput): Stall[] {
 // `going`: it is at work, or waits for its checks or a note (above), or nobody read its checks. Else
 // it is the PM's: the session stopped for them, ended leaving the merge to them, waits for an answer,
 // is gone, or sits idle where nothing here moves it (a parked one gets no note). One the branch has
-// moved past is over. `reason`: none when it is green and only its merge is left. A parked one nobody
-// could read is left out, and is listed as what it is.
-export type PrMove = { row: string; pr: number; going: boolean; reason?: string };
+// moved past is over. `reason`: none when it is green and only its merge is left. `conflict`: main moved
+// since the session said so. A parked one nobody could read is left out, and is listed as what it is.
+export type PrMove = { row: string; pr: number; going: boolean; reason?: string; conflict?: true };
 export function movesOf(i: StallInput): PrMove[] {
-  const noted = new Set(findStalls(i).flatMap((s) => (s.notedAt ? s.pr : [])));
+  const noted = new Set(findStalls(i).flatMap((s) => (s.notedAt && !s.at ? s.pr : [])));
   const own = i.launches.filter((l) => l.project === i.alias && l.session && l.branch).sort((a, b) => ms(b.at) - ms(a.at));
   return i.prs.filter((p) => p.state === 'open').flatMap((pr): PrMove[] => {
     const l = own.find((x) => x.branch === pr.headRef);
     if (!l) return [];
     const is = { row: rowLabel(l), pr: pr.number };
-    const theirs = (reason?: string): PrMove[] => [{ ...is, going: false, ...(reason ? { reason } : {}) }];
+    const conflict = (said = '') => (pr.mergeable === false && !/\bconflicts?\b/i.test(said) ? { conflict: true as const } : {});
+    const theirs = (reason?: string): PrMove[] => [{ ...is, going: false, ...(reason ? { reason } : {}), ...conflict(reason) }];
     const last = i.wakes.filter((w) => w.session === l.session).sort((a, b) => ms(b.at) - ms(a.at))[0];
     if (last && heldByWake(l.session!, pr, i.wakes)) return theirs(last.reason);
     const bucket = i.sessions[l.session!] ?? 'gone';

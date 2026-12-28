@@ -499,12 +499,33 @@ describe('what the updates carry', () => {
     expect(state(lines, { posts: [read], lastLaunch }).outs.size).toBe(left);
   });
 
+  // Handed again to a new machine, "go 7" could not be dated: it was answered "nothing", and the PM was
+  // asked for it again. The update's "Left out" is what stands.
+  it.each<[string, number, number]>([
+    ['and still says it is left out: it stays out', 2, 1],
+    ['and had not read it yet: it starts', 1, 0],
+  ])('a start typed after a word that took the row out, before an update that came after both %s', (_k, read, left) => {
+    const lines = [typedLine(3, at(15, 40), 'skip 7', FIRST), typedLine(4, at(15, 45), 'go 7')];
+    const posts = [runPost(at(15, 46), { 'Left out': `PR-07 (${at(15, 40)})`, 'Read to': `${SELF} · ${id(2 + read)} · ${at(15, 35 + 5 * read)}` })];
+    expect(state(lines, { posts }).outs.size).toBe(left);
+  });
+  it('one typed since an update had the row left out brings it back, whatever was posted after it', () => {
+    const lines = [typedLine(3, at(15, 40), 'skip 7', FIRST), typedLine(4, at(15, 45), 'go 7')];
+    const posts = [
+      runPost(at(15, 50), { 'Read to': `${SELF} · ${id(4)} · ${at(15, 45)}` }),
+      runPost(at(15, 42), { 'Left out': `PR-07 (${at(15, 40)})`, 'Read to': `${SELF} · ${id(3)} · ${at(15, 40)}` }),
+    ];
+    for (const read of [posts, posts.slice(1)]) expect(state(lines, { posts: read }).outs.size).toBe(0);
+  });
+
   it('so does one another chat queued, before the word that took it out or after it', () => {
     const queued = (when: string, posted: string) => runPost(posted, { Go: GO, Queued: `PR-07 (${when})` });
     const lastLaunch = (r: string) => (r === '07' ? ran(at(15, 50), 'picked') : undefined);
     expect(state(later(typedLine(3, at(15, 45), 'skip 7')), { posts: [queued(at(15, 40), at(15, 42))], lastLaunch }).outs.size).toBe(1);
     const out = runPost(at(15, 46), { Go: GO, 'Left out': `PR-07 (${at(15, 45)})` });
     expect(state(later(typedLine(3, at(15, 40), 'go 7')), { posts: [queued(at(15, 48), at(15, 49)), out] }).outs.size).toBe(0);
+    const both = [typedLine(3, at(15, 40), 'go 7', FIRST), typedLine(4, at(15, 45), 'skip 7')];
+    expect([[], [queued(at(15, 48), at(15, 49))]].map((posts) => state(both, { posts }).outs.size)).toEqual([1, 0]);
   });
 
   it('a row off the Done means path is never queued: a pick of one runs out after two hours, and says so', () => {
@@ -912,7 +933,7 @@ describe('what a new machine does to a project', () => {
 
 describe('what it covers', () => {
   const YOU = { by: 'you', why: 'it was not on the list your go answered' };
-  const changed = { by: 'you', why: 'its title changed since your go (it read "The share sheet takes a link")' };
+  const changed = (now: string) => ({ by: 'you', why: `its title changed since your go (it read "The share sheet takes a link", and reads "${now}" now)` });
   it.each<[string, { id: string; what: string }, object | undefined]>([
     ['a row on the list', { id: '02', what: 'The share sheet takes a link' }, undefined],
     ['one whose title gained words at the end', { id: '02', what: 'The share sheet takes a **link**, video links too' }, undefined],
@@ -923,9 +944,11 @@ describe('what it covers', () => {
     ['one that is over by it', { id: '02', what: 'The share sheet takes a link. **Folded into 03**' }, { by: 'you', why: 'its title says "Folded into 03", added since your go' }],
     ['one added later', { id: '09', what: 'The share sheet takes a link' }, YOU],
     ['one bundled with a row added later', { id: '02 + 09', what: 'The share sheet takes a link' }, YOU],
-    ['one that became something else', { id: '02', what: 'Delete every link' }, changed],
-    ['one with words put in front', { id: '02', what: 'Delete: the share sheet takes a link' }, changed],
-    ['one that changed further along', { id: '02', what: 'The share sheet is deleted' }, changed],
+    ['one that became something else', { id: '02', what: 'Delete every link' }, changed('Delete every link')],
+    ['one with words put in front', { id: '02', what: 'Delete: the share sheet takes a link' }, changed('Delete: the share sheet takes a link')],
+    ['one that changed further along', { id: '02', what: 'The share sheet is deleted' }, changed('The share sheet is deleted')],
+    // Six words of it, which are often the ones that did not change, told the two apart no more.
+    ['one that changed past its sixth word, as the list prints a title', { id: '02', what: `The share sheet takes a card, and ${'every one of '.repeat(8)}them` }, changed('The share sheet takes a card, and every one of every one of every one of every…')],
   ])('%s', (_k, row, why) => {
     expect(whyNotCovered({ ...LIVE, rows: ROWS.map((r) => (r.row === '07' ? { ...r, what: 'Copy a link once it is held' } : r)) }, row)).toEqual(why);
   });
@@ -1133,15 +1156,16 @@ describe('what pauses it', () => {
     const SIM = { path: '.github/workflows/sim-smoke.yml', html_url: 'https://github.com/x/y/actions/runs/9' };
     const ask = (run: string) => `nothing has run the app since, so ask for it again: gh api -X POST repos/danieljmarkii/project-nyx/actions/runs/${run}/rerun-failed-jobs`;
     // GitHub ends a run no Mac took as a failure, so a red one says how to tell the two apart.
-    const NOTE = (run = '<run id>') => `the simulator run on main says failure at bbbbbbbbb (https://github.com/x/y/actions/runs/9). It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free and ${ask(run)}`;
+    const NOTE = (run = '<run id>', then = ` and ${ask(run)}`) => `the simulator run on main says failure at bbbbbbbbb (https://github.com/x/y/actions/runs/9). It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free${then}`;
     const CUT = (run = '<run id>') => `the newest simulator run on main was cancelled (https://github.com/x/y/actions/runs/9): it ran out of time or was stopped, and ${ask(run)}`;
     it.each<[string, MainRun[], object]>([
       ['a red simulator run holds nothing, and is said', [mainRun('success', at(14), CI), mainRun('failure', at(15), { ...SIM, id: 7 })], { ...none, note: [NOTE('7')] }],
       ['a green one says nothing', [mainRun('success', at(14), CI), mainRun('failure', at(13), SIM), mainRun('success', at(15), SIM), mainRun(null, at(16), { ...SIM, status: 'in_progress' })], none],
       // Nothing on main cancels a simulator run but its own time limit, or a person.
       ['one that was cut off is said, with how to ask again', [mainRun('success', at(14), CI), mainRun('success', at(15), SIM), mainRun('cancelled', at(16), { ...SIM, id: 9 })], { ...none, note: [CUT('9')] }],
-      ['and so is one before it that was red, each by its own number', [mainRun('success', at(14), CI), mainRun('failure', at(15), { ...SIM, id: 7 }), mainRun('cancelled', at(16), { ...SIM, id: 9 })], { ...none, note: [NOTE('7'), CUT('9')] }],
-      ['with no number, the line says one is to be found', [mainRun('success', at(14), CI), mainRun('failure', at(15), SIM), mainRun('cancelled', at(16), SIM)], { ...none, note: [NOTE(), CUT()] }],
+      ['and so is one before it that was red, which is not asked for again', [mainRun('success', at(14), CI), mainRun('failure', at(15), { ...SIM, id: 7 }), mainRun('cancelled', at(16), { ...SIM, id: 9 })], { ...none, note: [NOTE('7', ''), CUT('9')] }],
+      ['a red one with a newer one on its way is not asked for again', [mainRun('success', at(14), CI), mainRun(null, at(16), { ...SIM, status: 'queued' }), mainRun('failure', at(15), { ...SIM, id: 7 })], { ...none, note: [NOTE('7', ', and a newer run is on its way (https://github.com/x/y/actions/runs/9)')] }],
+      ['with no number, the line says one is to be found', [mainRun('success', at(14), CI), mainRun('failure', at(15), SIM)], { ...none, note: [NOTE()] }],
       ['one that has a newer run is not', [mainRun('success', at(14), CI), mainRun('cancelled', at(15), SIM), mainRun('success', at(16), SIM)], none],
       ['another workflow says nothing', [mainRun('success', at(14), CI), mainRun('failure', at(15), { path: '.github/workflows/clock-skew.yml' })], none],
       ['a green simulator run is not CI', [mainRun('success', at(15), SIM)], { ...none, read: ["main's newest finished CI run (the `mainRuns` fact)"] }],
@@ -1153,7 +1177,7 @@ describe('what pauses it', () => {
     it('what the simulator run says is said with nothing to start, and so is a forecast nobody can count', () => {
       const mainRuns = [mainRun('success', at(14), CI), mainRun('failure', at(15), SIM), mainRun('cancelled', at(16), { ...SIM, id: 9 })];
       const { note } = pausesOf(calm({ mainRuns, state: { holds: [] }, plan: { ...plan, page: { forecastUnread: 'a handful' } } }));
-      expect(note).toEqual([NOTE(), CUT('9'), expect.stringMatching(/^the page's Forecast line gives no number of rows/)]);
+      expect(note).toEqual([NOTE('', ''), CUT('9'), expect.stringMatching(/^the page's Forecast line gives no number of rows/)]);
     });
   });
 
