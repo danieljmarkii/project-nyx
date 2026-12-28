@@ -105,6 +105,16 @@ describe('the second pass', () => {
     expect(spanCountText(facts, { fromDay: yesterday, toDay: today }, views[1], views, today)).toBe('no vomits logged, nothing logged yet today');
   });
 
+  it('a look answered today is never told nothing was logged (CUL-1244)', () => {
+    const rows = [...mealDays(start, shiftDay(today, -1)), ...vomits([shiftDay(today, -4), shiftDay(today, -3), shiftDay(today, -2)])];
+    const facts = factsOf(rows, today, [today]);
+    const views = recordViewsOf(facts, today);
+    const lastVisit = latestVisitBefore([shiftDay(today, -1)], today);
+    const line = recordCountLineOf({ facts, view: views[1], lastVisit, today })!;
+    expect(line.second).toBe('none logged in the 2 days since the last visit, 2 in the 2 before, nothing else logged yet today');
+    expect(spanCountText(facts, { fromDay: today, toDay: today }, views[1], views, today)).toBe('no vomits logged, nothing else logged yet today');
+  });
+
   it('doses not given are named under All, with their noun', () => {
     const doses = Array.from({ length: 3 }, (_, i) => row(`d${i}`, 'medication', at(shiftDay(today, -i), 9), { isDose: true, adherence: i < 2 ? 'refused' : null }));
     const say = (rows: PopulationRow[]) => {

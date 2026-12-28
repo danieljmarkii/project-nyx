@@ -10,7 +10,7 @@
 
 Every number is a sum of the day counts History already keeps, so the chart, the caption, the count line, the day headers and the list agree by construction. One test proves it through the real database reads, for every view, on a record with a trial, two visits, three unlogged weeks and a new year in it. It runs in four time zones.
 
-## What the two passes broke
+## What the reviews broke
 
 All five criteria tests were green both times. Every break was in what a sentence let an owner conclude.
 
@@ -27,7 +27,7 @@ All five criteria tests were green both times. Every break was in what a sentenc
 | April, 1 vomit, over March, 16 | April was three days old | An unfinished month says where it stops |
 | None logged in the 2 days since the visit | Today was still empty | It says *nothing logged yet today* |
 
-The unclosed trial's row was opened by the first round's own fix.
+The unclosed trial's row was opened by the first round's own fix. The second round's fix opened one more: *nothing logged yet today* on a day the owner had answered a look. It says *nothing else logged yet today* there.
 
 ## Calls the team made
 
@@ -45,7 +45,7 @@ A count is always a count over some stretch of days. When one sentence holds two
 
 **Like:** a bank text that says "you spent $200 this week, $900 last week, 3 purchases not shown". If the three are from last year, you will still take them off last week.
 
-**In today's work:** `lib/recordCounts.ts:340`
+**In today's work:** `lib/recordCounts.ts:343`
 
 ```ts
 const where = comparison === null ? '' : comparisonHasGaps(comparison) ? ' in all' : ' before that';

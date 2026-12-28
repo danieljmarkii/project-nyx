@@ -208,15 +208,18 @@ export function spanCountText(
   parts.push(...subsetsOf(view, tally));
   const unlogged = unloggedIn(facts, range, today);
   if (unlogged > 0) parts.push(unloggedDaysText(unlogged));
-  if (todayIsEmpty(facts, range, today)) parts.push(NOTHING_YET_TODAY);
+  const emptyToday = emptyTodayText(facts, range, today);
+  if (emptyToday !== null) parts.push(emptyToday);
   return parts.length > 0 ? parts.join(', ') : null;
 }
 
-const NOTHING_YET_TODAY = 'nothing logged yet today';
-
-/** The span ends today and today holds nothing: counted in its length, never as unlogged. */
-function todayIsEmpty(facts: RecordCountFacts, range: DayRange, today: string): boolean {
-  return range.toDay === today && dayFactsOn(facts.days, today).total === 0;
+/** What a span ending today says while today holds no entry: the day is counted in its length
+ *  and never as unlogged. After an answered look the day is not "nothing" (CUL-1244), so it
+ *  says "nothing else". Null once anything is logged. */
+function emptyTodayText(facts: RecordCountFacts, range: DayRange, today: string): string | null {
+  const f = dayFactsOn(facts.days, today);
+  if (range.toDay !== today || f.total > 0) return null;
+  return f.looked ? 'nothing else logged yet today' : 'nothing logged yet today';
 }
 
 /** '38 days'. */
@@ -340,7 +343,8 @@ export function recordCountLineOf(input: {
     const where = comparison === null ? '' : comparisonHasGaps(comparison) ? ' in all' : ' before that';
     second.push(`${unloggedDaysText(unlogged)}${where}`);
   }
-  if (comparison !== null && todayIsEmpty(facts, span, today)) second.push(NOTHING_YET_TODAY);
+  const emptyToday = comparison === null ? null : emptyTodayText(facts, span, today);
+  if (emptyToday !== null) second.push(emptyToday);
   const repeats = viewFiltersOf(view).reduce((n, filter) => n + (duplicatesFor(facts.duplicates, filter) ?? 0), 0);
   if (repeats > 0) second.push(possibleRepeatsText(repeats));
 
