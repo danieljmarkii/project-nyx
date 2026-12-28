@@ -1670,14 +1670,19 @@ describe('file-bearing writers charge a thrown upload failure (B-586)', () => {
     const PARKED = 'upload: no such file (unsent after 25 attempts)';
     const upsert = jest.fn();
     let db: SqliteDb;
-    const doc = () => db.prepare('SELECT synced, sync_attempts, sync_error FROM vet_documents WHERE id = ?').get('d1');
-    const park = (error: string) => {
-      const row = { ...VET_DOC, deleted_at: T2, updated_at: T2, sync_attempts: 25, sync_error: error };
+    // One id a test: a lost object is remembered for the launch, which here is the whole suite.
+    let id = '';
+    let n = 0;
+    const doc = () => db.prepare('SELECT synced, sync_attempts, sync_error FROM vet_documents WHERE id = ?').get(id);
+    const park = (error: string, over: Partial<Record<keyof typeof VET_DOC, unknown>> = {}) => {
+      const row = { ...VET_DOC, id, deleted_at: T2, updated_at: T2, sync_attempts: 25, sync_error: error, ...over };
       const cols = Object.keys(row);
       db.prepare(`INSERT INTO vet_documents (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
         .run(...Object.values(row));
     };
     beforeEach(() => {
+      n += 1;
+      id = `parked-${n}`;
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { DatabaseSync } = require('node:sqlite');
       db = new DatabaseSync(':memory:') as SqliteDb;
@@ -1688,7 +1693,7 @@ describe('file-bearing writers charge a thrown upload failure (B-586)', () => {
       }
       mockGetAllAsync.mockImplementation(async (sql: string, args: unknown[] = []) => db.prepare(sql).all(...args));
       mockRunAsync.mockImplementation(async (sql: string, args: unknown[] = []) => db.prepare(sql).run(...args));
-      upsert.mockReset().mockReturnValue({ select: jest.fn().mockResolvedValue({ data: [{ id: 'd1' }], error: null }) });
+      upsert.mockReset().mockReturnValue({ select: jest.fn().mockResolvedValue({ data: [{ id }], error: null }) });
       mockFrom.mockReturnValue({ upsert });
       mockLocalFileExists.mockReturnValue(false);
       mockUploadPhoto.mockRejectedValue(new Error('no such file'));
@@ -1699,7 +1704,7 @@ describe('file-bearing writers charge a thrown upload failure (B-586)', () => {
       park(PARKED);
       mockObjectState.mockResolvedValue('present');
       await syncPendingVetDocuments();
-      expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'd1', deleted_at: T2 }), { onConflict: 'id' });
+      expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ id, deleted_at: T2 }), { onConflict: 'id' });
       expect(doc()).toEqual({ synced: 1, sync_attempts: 0, sync_error: null });
     });
 
@@ -1715,6 +1720,37 @@ describe('file-bearing writers charge a thrown upload failure (B-586)', () => {
       await syncPendingVetDocuments();
       expect(upsert).not.toHaveBeenCalled();
       expect(doc()).toEqual({ synced: 0, sync_attempts: 25, sync_error: error });
+    });
+
+    it('a parked RENAME is never released: it would undo a deletion made since on another phone', async () => {
+      park(PARKED, { deleted_at: null, title: 'Bloodwork' });
+      mockObjectState.mockResolvedValue('present');
+      await syncPendingVetDocuments();
+      expect(upsert).not.toHaveBeenCalled();
+      expect(doc()).toEqual({ synced: 0, sync_attempts: 25, sync_error: PARKED });
+    });
+
+    it('is reached however many lost ones are ahead of it, and each of those is asked about once', async () => {
+      for (let i = 0; i < 25; i += 1) {
+        park(PARKED, { id: `lost-${i}`, storage_path: `p1/lost-${i}.jpg`, created_at: '2026-01-01T00:00:00.000Z' });
+      }
+      park(PARKED);
+      mockObjectState.mockImplementation(async (_b: string, path: string) => (path.includes('lost') ? 'absent' : 'present'));
+      await syncPendingVetDocuments();
+      expect(doc()).toMatchObject({ synced: 1 });
+      mockObjectState.mockClear();
+      await syncPendingVetDocuments();
+      expect(mockObjectState).not.toHaveBeenCalled();
+    });
+
+    it('a Restore while Storage is being asked keeps its own state', async () => {
+      park(PARKED);
+      mockObjectState.mockImplementation(async () => {
+        db.prepare('UPDATE vet_documents SET deleted_at = NULL, updated_at = ?').run('2026-08-30T11:00:00.000Z');
+        return 'present';
+      });
+      await syncPendingVetDocuments();
+      expect(doc()).toEqual({ synced: 0, sync_attempts: 25, sync_error: PARKED });
     });
 
     it('a deletion made while offline is never parked, however many passes go by', async () => {

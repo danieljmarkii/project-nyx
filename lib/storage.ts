@@ -315,7 +315,9 @@ export async function getSignedUrl(
  *
  * Storage looks the object up before it signs, so a URL means it is there. The URL is dropped
  * unread. Only its own not-found (`statusCode` '404', sent inside an HTTP 400) is `absent`;
- * everything else, a refused session or a server error included, says nothing about the object.
+ * everything else, an expired session or a server error included, says nothing about the object.
+ * One case it cannot tell apart: Storage answers not-found for an object the caller may not see,
+ * so a request sent with no session at all reads as `absent`.
  */
 export async function storageObjectState(
   bucket: string,

@@ -2515,23 +2515,37 @@ function vetFileMissing(doc: { local_uri: string }): boolean {
   return needsObjectUpload(doc.local_uri) && !localFileExists(doc.local_uri);
 }
 
+/** Parked deletions whose object Storage said is not there. Asked once a launch, not every cycle. */
+const askedAndAbsent = new Set<string>();
+
 /**
- * Lets go of a document the missing-file failure already parked (CUL-3372). A paper opened on a
- * second phone recorded a path to a file that never landed, so every later rename or delete of
- * it tried to upload that file, failed, and after 25 tries left the queue: a deletion the owner
- * was shown, that the account never got and that cannot be asked for again.
+ * Lets go of a DELETION the missing-file failure already parked (CUL-3372). A paper opened on a
+ * second phone recorded a path to a file that never landed, so deleting it there tried to upload
+ * that file, failed, and after 25 tries left the queue: a deletion the owner was shown, that the
+ * account never got and that cannot be asked for again.
  *
- * Only a row whose object Storage CONFIRMS is released, so its next push needs no file and
- * lands; anything else stays parked, and no row can be released into the same failure.
+ * Deletions only, never a parked rename. A parked row is old, hydration does not touch it
+ * (`synced = 0`), and the push sends the whole row, so releasing a live one would write
+ * `deleted_at: null` over a deletion made since on another phone. A parked rename stays counted
+ * and the owner's next edit re-arms it.
+ *
+ * Only once Storage CONFIRMS the object, so the next push needs no file and the row cannot be
+ * released into the same failure. No LIMIT: rows that never qualify must not hide one that does.
  */
-async function releaseVetDocumentsParkedOnMissingFile(db: Db): Promise<void> {
+async function releaseVetDeletionsParkedOnMissingFile(db: Db): Promise<void> {
   const parked = await db.getAllAsync<Pick<LocalVetDocument, 'id' | 'local_uri' | 'storage_path' | 'updated_at'>>(
     `SELECT id, local_uri, storage_path, updated_at FROM vet_documents
-      WHERE synced = 0 AND sync_error LIKE 'upload:%' ORDER BY created_at LIMIT 20`,
+      WHERE synced = 0 AND deleted_at IS NOT NULL AND sync_error LIKE 'upload:%' ORDER BY created_at`,
   );
   for (const doc of parked) {
-    if (!vetFileMissing(doc)) continue;
-    if ((await storageObjectState(VET_DOCUMENTS_BUCKET, doc.storage_path)) !== 'present') continue;
+    if (askedAndAbsent.has(doc.id) || !vetFileMissing(doc)) continue;
+    const state = await storageObjectState(VET_DOCUMENTS_BUCKET, doc.storage_path);
+    if (state === 'unknown') return; // offline or refused: the rest would say the same
+    if (state === 'absent') {
+      askedAndAbsent.add(doc.id);
+      continue;
+    }
+    // Version guarded: a Restore inside the question above keeps its own state.
     await db.runAsync(
       `UPDATE vet_documents SET sync_attempts = 0, sync_error = NULL
         WHERE id = ? AND synced = 0 AND updated_at IS ?`,
@@ -2544,9 +2558,9 @@ async function drainVetDocumentsQueue(): Promise<void> {
   const db = getDb();
 
   try {
-    await releaseVetDocumentsParkedOnMissingFile(db);
+    await releaseVetDeletionsParkedOnMissingFile(db);
   } catch (e) {
-    console.warn('[sync] parked vet documents not re-read:', e);
+    console.warn('[sync] parked vet deletions not re-read:', e);
   }
 
   const mark = landingMark();
@@ -2561,7 +2575,7 @@ async function drainVetDocumentsQueue(): Promise<void> {
     try {
       // Storage is asked, never assumed. `present`: the row alone goes up. `absent`: the capture
       // is lost, and it takes the upload path below, which throws and spends an attempt as it
-      // always has. `unknown` (offline, a refused session, a server error) says nothing about
+      // always has. `unknown` (offline, an expired session, a server error) says nothing about
       // the row, so it costs nothing: 25 offline passes must not park a deletion.
       const inStorage = vetFileMissing(doc)
         ? await storageObjectState(VET_DOCUMENTS_BUCKET, doc.storage_path)

@@ -9,17 +9,15 @@
 // WHAT IT CHECKS. In every app file that imports expo-file-system, a call to one of the
 // library's promise-returning methods must be awaited or returned, by itself or through
 // `Promise.all` and its siblings. The method names come from the library's OWN type files, so
-// the next method it
-// turns into a promise is covered on the day of the bump, with no edit here. The fix is `await`
-// where the function is async, else the `*Sync` twin.
+// the next method it turns into a promise is covered on the day of the bump, with no edit here.
+// The fix is `await` where the function is async, else the `*Sync` twin.
 //
 // EXEMPTION: `// file-wait-ok: <reason>` on the call's line or within three lines above it.
 //
 // BLIND SPOTS, stated: it matches by method NAME, so a file handed a `File` by another module
 // without importing the library is not scanned; and an arrow's returned promise counts as
-// waited for, so a `forEach` that drops it is not seen. Neither
-// is a call by a computed name (`f['copy'](b)`), nor a `return f.move(b)` inside a `try`, whose
-// failure skips the `catch`.
+// waited for, so a `forEach` that drops it is not seen. Neither is a call by a computed name
+// (`f['copy'](b)`), nor a `return f.move(b)` inside a `try`, whose failure skips the `catch`.
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -28,7 +26,9 @@ import * as ts from 'typescript';
 const ROOT = path.resolve(__dirname, '..');
 const APP_DIRS = ['app', 'components', 'constants', 'hooks', 'lib', 'modules', 'store', 'targets', 'widgets'];
 const TYPES_DIR = path.join(ROOT, 'node_modules', 'expo-file-system', 'build');
-const TYPE_FILES = ['File.d.ts', 'Directory.d.ts', 'File.types.d.ts', 'internal/NativeFileSystem.types.d.ts', 'NetworkTasks.d.ts'];
+// Every type file the library builds, bar its `legacy` entry, which is another import.
+const TYPE_FILES = ['', 'internal'].flatMap((dir) => fs.readdirSync(path.join(TYPES_DIR, dir))
+  .filter((f) => f.endsWith('.d.ts')).map((f) => path.join(dir, f)));
 const EXEMPT = /file-wait-ok:[^\S\n]*\S/;
 
 /** Every method or static the library types as returning a promise. */
