@@ -8,7 +8,7 @@
 // NOT COVERED: whether the harness fires these events in a cloud session, and whether the
 // phone buzzes. Both were tried by hand on a session frozen on purpose (the PR body).
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as ts from 'typescript';
@@ -66,10 +66,9 @@ const RULES: Rule[] = [
   { rule: 'an answered prompt goes back to the long reminder', steps: [[0, ev('UserPromptSubmit')], [2, bash('PermissionRequest', 'a')], [3, bash('PostToolUse', 'a')]], want: [silent(0), waiting(2), silent(3)] },
   {
     rule: 'work beside an open prompt never moves its reminder',
-    steps: [[2, bash('PermissionRequest', 'a')], [4, bash('PostToolUse', 'b')], [6, bash('PostToolUse', 'a', { agent_id: 'x' })], [30, bash('PostToolUse', 'c')]],
+    steps: [[2, bash('PermissionRequest', 'a')], [4, bash('PostToolUse', 'b')], [6, bash('PostToolUse', 'a', { agent_id: 'x' })], [9, bash('PostToolUse', 'c')]],
     want: [waiting(2)],
   },
-  { rule: 'the same prompt seen twice is one wait', steps: [[0, bash('PermissionRequest', 'a')], [5, bash('PermissionRequest', 'a')]], want: [waiting(0)] },
   {
     rule: 'a second prompt still open keeps its own clock',
     steps: [[0, bash('PermissionRequest', 'a')], [1, bash('PermissionRequest', 'b')], [2, bash('PostToolUse', 'a')]],
@@ -85,6 +84,16 @@ const RULES: Rule[] = [
     steps: [[0, ask('PermissionRequest', { questions: [{ question: 'Ship it?' }] })], [1, ask('PostToolUse', { questions: [{ question: 'Ship it?' }], answers: { a: 'b' } })]],
     want: [waiting(0, 'a question, Ship it?'), silent(1)],
   },
+  {
+    rule: 'a denied prompt does not mute the next one, or a death after it',
+    steps: [[0, ev('UserPromptSubmit')], [1, bash('PermissionRequest', 'a')], [20, bash('PostToolUse', 'b')], [30, bash('PermissionRequest', 'c')], [50, bash('PostToolUse', 'b')]],
+    want: [silent(0), waiting(1), silent(20), waiting(30), silent(50)],
+  },
+  {
+    rule: 'one finish answers one of two identical prompts',
+    steps: [[0, bash('PermissionRequest', 'a')], [1, bash('PermissionRequest', 'a')], [2, bash('PostToolUse', 'a')]],
+    want: [waiting(0), { ...waiting(2), dueIn: 7 }],
+  },
   { rule: 'key order in the input does not lose the match', steps: [[0, { ...bash('PermissionRequest', 'a'), tool_input: { a: 1, b: 2 } }], [1, { ...bash('PostToolUse', 'a'), tool_input: { b: 2, a: 1 } }]], want: [waiting(0, 'Bash'), silent(1)] },
   { rule: 'a refusal by auto mode is not a wait', steps: [[0, bash('PermissionRequest', 'a')], [1, bash('PermissionDenied', 'a')]], want: [waiting(0), silent(1)] },
   {
@@ -94,6 +103,11 @@ const RULES: Rule[] = [
   },
   { rule: "a subagent's tool after the turn ended starts no clock", steps: [[0, ev('UserPromptSubmit')], [1, ev('Stop')], [2, bash('PostToolUse', 'a', { agent_id: 'x' })]], want: [silent(0), cleared(1)] },
   { rule: 'a turn that dies on an API error is told in 8 minutes', steps: [[0, ev('UserPromptSubmit')], [1, ev('StopFailure', { error: 'rate_limit' })]], want: [silent(0), { at: 1, headline: 'Stopped on an error: rate_limit', dueIn: 8 }] },
+  {
+    rule: 'a failure is told once, whatever a background subagent goes on doing',
+    steps: [[0, ev('StopFailure', { error: 'overloaded' })], [30, bash('PostToolUse', 'a', { agent_id: 'x' })]],
+    want: [{ at: 0, headline: 'Stopped on an error: overloaded', dueIn: 8 }],
+  },
   { rule: 'a failed turn that starts again is a running one', steps: [[0, ev('StopFailure', { error: 'overloaded' })], [1, ev('UserPromptSubmit')]], want: [{ at: 0, headline: 'Stopped on an error: overloaded', dueIn: 8 }, silent(1)] },
   { rule: 'the session ending mid turn does not call the alert off', steps: [[0, ev('UserPromptSubmit')], [1, ev('SessionEnd', { reason: 'other' })]], want: [silent(0)] },
 ];
@@ -116,15 +130,19 @@ describe('when the PM is told (CUL-3229)', () => {
     { from: "['AskUserQuestion', 'ExitPlanMode']", to: '[]' },
     { from: '.sort().map((k)', to: '.map((k)' },
     { from: "    case 'PermissionDenied': {", to: '    case "x": {' },
-    { from: 'const waits = s.waits.filter((w) => w.key !== waitKey(p));', to: 'const waits = s.waits.filter((w) => w.key.split("|")[1] !== str(p.tool_name));' },
-    { from: 'const waits = s.waits.filter((w) => w.key !== waitKey(p));', to: 'const waits: Wait[] = [];' },
+    { from: 'findIndex((w) => w.key === waitKey(p))', to: 'findIndex((w) => w.key.split("|")[1] === str(p.tool_name))' },
+    { from: 'const waits = s.waits.filter((_, i) => i !== done);', to: 'const waits: Wait[] = [];' },
     { from: "agent === '' ? { ...s, waits, running: true, failed: null } : { ...s, waits }", to: '{ ...s, waits, running: true, failed: null }' },
     { from: "return { ...s, running: false, failed: null, waits: s.waits.filter((w) => w.agent !== '') };", to: 'return { ...s, running: false, failed: null, waits: [] };' },
     { from: 'return agent === \'\' ? s : { ...s, waits: s.waits.filter((w) => w.agent !== agent) };', to: 'return s;' },
     { from: "    case 'StopFailure':\n", to: '' },
+    { from: 'before.waits.filter((w) => !toldAndPast(before, w, now))', to: 'before.waits' },
+    { from: 's.sent?.mark === markOf(w) && w.at', to: 'w.at' },
+    { from: ' && w.at + WAITING_MS <= now;', to: ';' },
+    { from: '(_, i) => i !== done)', to: '(w) => w.key !== waitKey(p))' },
     { from: "    case 'Stop':\n", to: "    case 'Stop':\n    case 'SessionEnd':\n" },
     { from: 'due: Math.max(wait.at + WAITING_MS, now + MIN_LEAD_MS)', to: 'due: wait.at + WAITING_MS' },
-    { from: '`wait|${wait.at}|${wait.key}`', to: "'wait'" },
+    { from: '`wait|${w.at}|${w.key}`', to: "'wait'" },
     { from: 'if (!alert) return s.sent !== null;', to: 'if (!alert) return false;' },
   ];
   test.each(MUTANTS)('the rules die without: $from', ({ from, to }) => {
@@ -147,6 +165,7 @@ describe('what the phone shows', () => {
     const p = { tool_name: 'Bash', tool_input: { command: 'curl -H "key: hunter2"' } };
     expect(m.whatOf(p)).toBe('Bash');
     expect(m.waitKey(p)).not.toContain('hunter2');
+    expect(m.whatOf({ tool_name: 'mcp__Calendar__create_event', tool_input: { description: 'the text being sent' } })).toBe('create_event');
   });
 });
 
@@ -157,32 +176,54 @@ describe('the shell', () => {
   });
   afterEach(() => removeFixtureRoot(root));
 
-  /** One hook run, as the settings file runs it, with Linear played by `answer`. */
+  /** One hook run, as the settings file runs it, with Linear played by `answer`, a line of bash. */
   function hook(payload: string, answer: string, env: Record<string, string> = {}) {
     const bin = path.join(root, 'bin');
     fs.mkdirSync(bin, { recursive: true });
-    fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash\ncat >> "${root}/asked.txt"\necho >> "${root}/asked.txt"\n${answer}\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash\nREQ=$(cat)\necho "$REQ" >> "${root}/asked.txt"\n${answer}\n`, { mode: 0o755 });
     return spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', path.join(HOOKS, 'run-stuck-alert.ts')], {
       input: payload,
       encoding: 'utf8',
       env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: root, CLAUDE_CODE_REMOTE: 'true', CLAUDE_PROJECT_DIR: ROOT, ...env },
     });
   }
-  const asked = (): string => (fs.existsSync(path.join(root, 'asked.txt')) ? fs.readFileSync(path.join(root, 'asked.txt'), 'utf8') : '');
-  const YES = `echo '{"data":{"teams":{"nodes":[{"id":"t","states":{"nodes":[{"id":"c"}]}}]},"issueCreate":{"issue":{"id":"i1"}}}}'`;
+  /** Every request in order: what it did, to which issue, and how far out it set the reminder. */
+  const asked = () => {
+    const file = path.join(root, 'asked.txt');
+    const lines = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.startsWith('data-binary')) : [];
+    return lines.map((l) => {
+      const { query, variables: v } = JSON.parse(JSON.parse(l.slice('data-binary = '.length)) as string) as { query: string; variables: { id: string; at?: string } };
+      const did = ['issueCreate', 'issueUnarchive', 'issueDelete'].filter((m) => query.includes(m)).join('+');
+      return { did, id: v.id, minutes: v.at ? Math.round((Date.parse(v.at) - Date.now()) / MIN) : null };
+    });
+  };
+  const did = () => asked().map((a) => `${a.did} ${a.minutes ?? ''}`.trim());
+  const YES = `echo '{"data":{"ok":true}}'`;
+  const NONE_YET = `if [[ $REQ == *issueUnarchive* ]]; then echo '{"errors":[{"message":"Entity not found: Issue"}],"data":null}'; else ${YES}; fi`;
   const at = (p: Payload): string => JSON.stringify({ session_id: 's', ...p });
 
-  it('sets, retitles and calls off one issue across a turn', () => {
-    for (const p of [ev('UserPromptSubmit'), bash('PermissionRequest', 'a'), bash('PostToolUse', 'a'), ev('Stop')]) {
-      const r = hook(at(p), YES);
+  it('keeps one issue across two turns, brought back from the trash each time', () => {
+    const steps: [Payload, string][] = [
+      [ev('UserPromptSubmit'), NONE_YET],
+      [bash('PermissionRequest', 'a'), YES],
+      [bash('PostToolUse', 'a'), YES],
+      [bash('PostToolUse', 'b'), YES],
+      [ev('Stop'), YES],
+      [ev('UserPromptSubmit'), YES],
+    ];
+    for (const [p, answer] of steps) {
+      const r = hook(at(p), answer);
       expect([r.status, r.stdout, r.stderr]).toEqual([0, '', '']);
     }
-    expect(asked().match(/issueCreate|issueUpdate|issueReminder|issueDelete|issueUnarchive/g)).toEqual([
-      'issueCreate', 'issueReminder',
-      'issueUpdate', 'issueReminder',
-      'issueUpdate', 'issueReminder',
-      'issueDelete',
-    ]);
+    expect(did()).toEqual(['issueUnarchive 45', 'issueCreate 45', 'issueUnarchive 8', 'issueUnarchive 45', 'issueDelete', 'issueUnarchive 45']);
+    expect(new Set(asked().map((a) => a.id)).size).toBe(1);
+  });
+
+  it('repeats a request whose answer was lost, on the same issue', () => {
+    hook(at(ev('UserPromptSubmit')), 'exit 28');
+    hook(at(bash('PostToolUse', 'a')), YES);
+    expect(did()).toEqual(['issueUnarchive 45', 'issueUnarchive 45']);
+    expect(new Set(asked().map((a) => a.id)).size).toBe(1);
   });
 
   it('costs the session nothing when Linear is down, and says so where the session reads it', () => {
@@ -191,19 +232,40 @@ describe('the shell', () => {
     const turn = hook(at(ev('UserPromptSubmit')), 'exit 7');
     expect(turn.status).toBe(0);
     expect(turn.stdout).toContain('could not be set');
-    // Nothing was accepted, so the next event tries again.
-    hook(at(bash('PostToolUse', 'z')), YES);
-    expect(asked()).toContain('issueReminder');
+  });
+
+  it('sends a prompt that opens while another send is slow', async () => {
+    const slow = new Promise((done) => {
+      const bin = path.join(root, 'slow');
+      fs.mkdirSync(bin, { recursive: true });
+      fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash\ncat >> "${root}/asked.txt"\necho >> "${root}/asked.txt"\nsleep 2\n${YES}\n`, { mode: 0o755 });
+      const child = spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', path.join(HOOKS, 'run-stuck-alert.ts')], {
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: root, CLAUDE_CODE_REMOTE: 'true', CLAUDE_PROJECT_DIR: ROOT },
+      });
+      child.stdin.end(at(ev('UserPromptSubmit')));
+      child.on('close', done);
+    });
+    while (did().length === 0) await new Promise((go) => setTimeout(go, 50));
+    expect(hook(at(bash('PermissionRequest', 'a')), YES).status).toBe(0);
+    await slow;
+    expect(did()).toEqual(['issueUnarchive 45', 'issueUnarchive 8']);
+  }, 20_000);
+
+  it('starts again from a state file that was cut short', () => {
+    fs.mkdirSync(path.join(root, 'stuck-alert'));
+    fs.writeFileSync(path.join(root, 'stuck-alert', 's.json'), '{"running":tr');
+    hook(at(bash('PermissionRequest', 'a')), YES);
+    expect(did()).toEqual(['issueUnarchive 8']);
   });
 
   it('answers a payload it cannot read with nothing', () => {
     const r = hook('not json', YES);
-    expect([r.status, r.stdout, asked()]).toEqual([0, '', '']);
+    expect([r.status, r.stdout, did()]).toEqual([0, '', []]);
   });
 
   it("does nothing at the PM's own terminal", () => {
     hook(at(ev('UserPromptSubmit')), YES, { CLAUDE_CODE_REMOTE: '' });
-    expect(asked()).toBe('');
+    expect(did()).toEqual([]);
   });
 });
 

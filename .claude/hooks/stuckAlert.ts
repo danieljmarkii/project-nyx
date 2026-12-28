@@ -17,14 +17,16 @@
 // It never decides a permission and prints no decision. Pure: no I/O, no clock;
 // run-stuck-alert.ts is the shell.
 //
-// STATED BLIND SPOTS. All but the last two err loud (an extra notice):
-//   - A tool call the PM denies has no event of its own, so its wait is dropped only when
-//     the turn (or that subagent) ends.
-//   - A turn the PM interrupts fires no Stop, so it reads as silent after 45 minutes.
-//   - One tool call that runs past 45 minutes with nothing else finishing reads as silent.
-//   - A session that ended its turn is not watched: idle is not stuck.
-//   - If Linear cannot be reached when a prompt opens, no notice is set for it. The next
-//     prompt the session is given says so (`run-stuck-alert.ts`).
+// STATED BLIND SPOTS. Loud, an extra notice:
+//   - Neither a tap to allow nor one to deny has an event of its own. A command that runs
+//     past 8 minutes after it was allowed, and a denied one, still read as waiting.
+//   - A turn the PM interrupts fires no Stop, so it reads as silent after 45 minutes, and
+//     so does one tool call that runs that long with nothing else finishing.
+// Quiet, no notice:
+//   - A session that ended its turn is not watched: idle is not stuck. That includes work a
+//     background subagent does after it, though a prompt that subagent opens is still told.
+//   - If Linear cannot be reached as a prompt opens, the 45 minute reminder is all there is.
+//     The next prompt the session is given says so (`run-stuck-alert.ts`).
 
 import { createHash } from 'node:crypto';
 
@@ -41,6 +43,7 @@ export type State = {
   waits: Wait[];
   /** What Linear last accepted: the alert's mark and when it is due. Null when none is set. */
   sent: { mark: string; due: number } | null;
+  /** Chosen and saved before the first request, so a lost answer cannot leave a second issue. */
   issueId: string | null;
 };
 export type Alert = { mark: string; headline: string; due: number };
@@ -75,22 +78,34 @@ export function waitKey(p: Payload): string {
   return `${str(p.agent_id)}|${tool}|${input}`;
 }
 
-/** What it waits on, for a phone. Never the command itself: a command line can hold a key. */
+/**
+ * What it waits on, for a phone. Never the command itself: a command line can hold a key.
+ * A connector's tool shows its name alone, since its `description` is the text being sent.
+ */
 export function whatOf(p: Payload): string {
-  const tool = str(p.tool_name).replace(/^mcp__.*__/, '');
+  const tool = str(p.tool_name);
   const input = obj(p.tool_input);
+  if (tool.startsWith('mcp__')) return short(tool.replace(/^mcp__.*__/, ''), 90);
   if (tool === 'AskUserQuestion') {
     const first = Array.isArray(input.questions) ? obj(input.questions[0]) : {};
     return short(`a question, ${str(first.question) || 'unread'}`, 90);
   }
   if (tool === 'ExitPlanMode') return 'a plan';
-  const file = str(input.file_path).split('/').pop() ?? '';
-  const detail = str(input.description) || file;
+  const detail = str(input.description) || (str(input.file_path).split('/').pop() ?? '');
   return short(detail ? `${tool}, ${detail}` : tool || 'a tool', 90);
 }
 
+const markOf = (w: Wait): string => `wait|${w.at}|${w.key}`;
+
+/**
+ * A wait the PM has been told about, in a session that then did something else, is over or
+ * was denied. Kept, it would hold the one alert slot and mute everything after it.
+ */
+const toldAndPast = (s: State, w: Wait, now: number): boolean => s.sent?.mark === markOf(w) && w.at + WAITING_MS <= now;
+
 /** The state after one hook event. An event it does not know changes nothing. */
-export function next(s: State, p: Payload, now: number): State {
+export function next(before: State, p: Payload, now: number): State {
+  const s = { ...before, waits: before.waits.filter((w) => !toldAndPast(before, w, now)) };
   const agent = str(p.agent_id);
   switch (str(p.hook_event_name)) {
     case 'UserPromptSubmit':
@@ -101,7 +116,9 @@ export function next(s: State, p: Payload, now: number): State {
     case 'PostToolUse':
     case 'PostToolUseFailure':
     case 'PermissionDenied': {
-      const waits = s.waits.filter((w) => w.key !== waitKey(p));
+      // One finish answers one wait: the same command can be asked for twice at once.
+      const done = s.waits.findIndex((w) => w.key === waitKey(p));
+      const waits = s.waits.filter((_, i) => i !== done);
       // A background subagent's tool can finish after the main turn ended; no Stop follows
       // it, so it must not start the silence clock.
       return agent === '' ? { ...s, waits, running: true, failed: null } : { ...s, waits };
@@ -128,7 +145,7 @@ export function next(s: State, p: Payload, now: number): State {
 export function alertFor(s: State, now: number): Alert | null {
   const wait = s.waits[0];
   if (wait) {
-    return { mark: `wait|${wait.at}|${wait.key}`, headline: `Waiting on you: ${wait.what}`, due: Math.max(wait.at + WAITING_MS, now + MIN_LEAD_MS) };
+    return { mark: markOf(wait), headline: `Waiting on you: ${wait.what}`, due: Math.max(wait.at + WAITING_MS, now + MIN_LEAD_MS) };
   }
   if (s.failed) {
     return { mark: `failed|${s.failed.at}`, headline: `Stopped on an error: ${s.failed.what}`, due: Math.max(s.failed.at + WAITING_MS, now + MIN_LEAD_MS) };

@@ -6,33 +6,44 @@
 // the PM's own terminal the prompt is already in front of them.
 
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { gql } from '../../scripts/linear/transport.ts';
+import { gqlWithin } from '../../scripts/linear/transport.ts';
 import { EMPTY, alertFor, bodyOf, mustSend, next, sessionName, titleOf, type Alert, type Payload, type State } from './stuckAlert.ts';
 
-const LOCK_WAIT_MS = 8_000;
-const LOCK_STALE_MS = 40_000; // past the hook's own timeout, so only a killed holder is robbed
+// The settings file gives a hook 30 seconds, and a killed hook logs nothing, so the longest
+// road ends inside that: a wait for another send, then two requests.
+const REQUEST_S = 5;
+const LOCK_WAIT_MS = 12_000;
+const LAST_SEND_MS = 15_000; // no new send starts later than this into the run
+const LOCK_STALE_MS = 35_000; // past the 30 seconds, so only a killed holder is robbed
+const gql = gqlWithin(REQUEST_S);
 
 const sleep = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** Two tools can finish at once, and each would write over the other's state. */
-function lock(dir: string): void {
+const codeOf = (e: unknown): string => String((e as NodeJS.ErrnoException).code);
+
+/** Two tools can finish at once, and each would write over the other's work. */
+async function locked<T>(dir: string, work: () => T | Promise<T>): Promise<T> {
   const until = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
       fs.mkdirSync(dir);
-      return;
-    } catch {
-      try {
-        if (Date.now() - fs.statSync(dir).mtimeMs > LOCK_STALE_MS) fs.rmSync(dir, { recursive: true, force: true });
-      } catch {
-        continue; // released between the two calls
-      }
-      if (Date.now() > until) throw new Error('the state stayed locked');
-      sleep(50);
+      break;
+    } catch (e) {
+      if (codeOf(e) !== 'EEXIST') throw e;
     }
+    const since = fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
+    if (since !== undefined && Date.now() - since > LOCK_STALE_MS) fs.rmSync(dir, { recursive: true, force: true });
+    if (Date.now() > until) throw new Error(`${path.basename(dir)} stayed locked`);
+    sleep(50);
+  }
+  try {
+    return await work();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -65,61 +76,98 @@ function linkOf(): string | null {
   return id ? `https://claude.ai/code/${id.replace(/^cse_/, 'session_')}` : null;
 }
 
-async function createIssue(title: string): Promise<string> {
-  const found = await gql('{ teams(filter: { key: { eq: "CUL" } }) { nodes { id states(filter: { name: { eq: "Canceled" } }) { nodes { id } } } } }', {});
-  const team = (found as { teams: { nodes: { id: string; states: { nodes: { id: string }[] } }[] } }).teams.nodes[0];
-  const stateId = team?.states.nodes[0]?.id;
-  if (!team || !stateId) throw new Error('no team CUL with a Canceled state');
-  const made = await gql('mutation($input: IssueCreateInput!) { issueCreate(input: $input) { issue { id } } }', {
-    input: { teamId: team.id, stateId, title, description: bodyOf(linkOf()) },
-  });
-  return (made as { issueCreate: { issue: { id: string } } }).issueCreate.issue.id;
-}
+// One request, and safe to repeat (measured 2026-12-28): bringing back an issue that is not in
+// the trash, and trashing one that is, both succeed. So a lost answer costs a repeat and never
+// leaves the state here and the state there disagreeing, and an alert the PM trashed by hand
+// comes back at the next change.
+const ARM = `mutation($id: String!, $at: DateTime!, $title: String!) {
+  back: issueUnarchive(id: $id) { success }
+  name: issueUpdate(id: $id, input: { title: $title }) { success }
+  at: issueReminder(id: $id, reminderAt: $at) { success }
+}`;
+const CREATE = `mutation($input: IssueCreateInput!, $id: String!, $at: DateTime!) {
+  made: issueCreate(input: $input) { issue { id } }
+  at: issueReminder(id: $id, reminderAt: $at) { success }
+}`;
+const TRASH = 'mutation($id: String!) { issueDelete(id: $id) { success } }';
+// Team Culprit and its Canceled state. Written down so that a prompt costs one request.
+const TEAM_ID = '7d624e99-9819-4232-b53e-6f7306837df0';
+const CANCELED_ID = '0edb7179-75a8-4f45-ad98-89e636539530';
 
-/** Makes Linear hold exactly `alert`, and returns the state that says so. */
-async function send(s: State, alert: Alert | null, name: string, save: (s: State) => void): Promise<State> {
+async function send(id: string, alert: Alert | null, name: string): Promise<void> {
   if (!alert) {
-    if (s.issueId) await gql('mutation($id: String!) { issueDelete(id: $id) { success } }', { id: s.issueId });
-    return { ...s, sent: null };
+    await gql(TRASH, { id });
+    return;
   }
   const title = titleOf(name, alert);
-  let issueId = s.issueId;
-  if (!issueId) {
-    issueId = await createIssue(title);
-    save({ ...s, issueId }); // before the reminder, so a failure there cannot make a second issue
-  } else {
-    if (!s.sent) await gql('mutation($id: String!) { issueUnarchive(id: $id) { success } }', { id: issueId });
-    if (s.sent?.mark !== alert.mark) await gql('mutation($id: String!, $title: String!) { issueUpdate(id: $id, input: { title: $title }) { success } }', { id: issueId, title });
+  const at = new Date(alert.due).toISOString();
+  try {
+    await gql(ARM, { id, at, title });
+  } catch (e) {
+    if (!/not found/i.test(String(e))) throw e;
+    await gql(CREATE, { id, at, input: { id, teamId: TEAM_ID, stateId: CANCELED_ID, title, description: bodyOf(linkOf()) } });
   }
-  await gql('mutation($id: String!, $at: DateTime!) { issueReminder(id: $id, reminderAt: $at) { success } }', { id: issueId, at: new Date(alert.due).toISOString() });
-  return { ...s, issueId, sent: { mark: alert.mark, due: alert.due } };
+}
+
+function readState(file: string): State {
+  try {
+    return { ...EMPTY, ...(JSON.parse(fs.readFileSync(file, 'utf8')) as State) };
+  } catch {
+    return EMPTY; // the first event, or a file cut short: start watching again
+  }
+}
+
+function writeState(file: string, s: State): void {
+  const part = `${file}.${process.pid}`;
+  fs.writeFileSync(part, JSON.stringify(s));
+  fs.renameSync(part, file);
 }
 
 async function main(): Promise<void> {
   if (process.env.CLAUDE_CODE_REMOTE !== 'true') return;
   const dir = path.join(os.tmpdir(), 'stuck-alert');
-  fs.mkdirSync(dir, { recursive: true });
-  const log = (line: string): void => fs.appendFileSync(path.join(dir, 'log.txt'), `${new Date().toISOString()} ${line}\n`);
+  const log = (line: string): void => {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.appendFileSync(path.join(dir, 'log.txt'), `${new Date().toISOString()} ${line}\n`);
+    } catch {
+      // A full disk must not become the session's problem.
+    }
+  };
   let event = 'unread';
   try {
     const p = JSON.parse(fs.readFileSync(0, 'utf8')) as Payload;
     event = String(p.hook_event_name);
+    fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${String(p.session_id).replace(/[^\w-]/g, '')}.json`);
-    const save = (s: State): void => fs.writeFileSync(file, JSON.stringify(s));
-    lock(`${file}.lock`);
-    try {
-      const before: State = fs.existsSync(file) ? { ...EMPTY, ...(JSON.parse(fs.readFileSync(file, 'utf8')) as State) } : EMPTY;
-      const now = Date.now();
-      const s = next(before, p, now);
-      save(s);
-      const alert = alertFor(s, now);
-      if (mustSend(s, alert)) {
-        save(await send(s, alert, nameOf(p), save));
+    const change = (f: (s: State) => State): Promise<State> =>
+      locked(`${file}.lock`, () => {
+        const s = f(readState(file));
+        writeState(file, s);
+        return s;
+      });
+    const due = (s: State): Alert | null | undefined => {
+      const alert = alertFor(s, Date.now());
+      return mustSend(s, alert) ? alert : undefined;
+    };
+
+    // The event is on record before anything waits on the network, so a slow Linear can delay
+    // an alert and never lose one: whoever sends next reads the state fresh.
+    const now = Date.now();
+    if (due(await change((s) => ({ ...next(s, p, now), issueId: s.issueId ?? randomUUID() }))) === undefined) return;
+    const name = nameOf(p);
+    await locked(`${file}.send.lock`, async () => {
+      // Read again after each send, so an event that landed meanwhile does not depend on its
+      // own hook still waiting. Another hook may equally have sent this one's already.
+      while (Date.now() - now < LAST_SEND_MS) {
+        const s = readState(file);
+        const alert = due(s);
+        if (alert === undefined || !s.issueId) return;
+        await send(s.issueId, alert, name);
+        await change((latest) => ({ ...latest, sent: alert && { mark: alert.mark, due: alert.due } }));
         log(`${event} ${String(p.tool_name ?? '')} → ${alert ? `${alert.headline.slice(0, 40)} due ${new Date(alert.due).toISOString()}` : 'cleared'}`);
       }
-    } finally {
-      fs.rmSync(`${file}.lock`, { recursive: true, force: true });
-    }
+    });
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
     log(`${event} FAILED ${why}`);
