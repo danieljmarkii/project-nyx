@@ -115,7 +115,7 @@ describe('rows', () => {
 
   // "TBD" became the title, and the row the PM had parked under "Not now" started.
   it("a cell nobody can read that opens with a number, stands beside an issue, or sets nothing aside is no wave's title", () => {
-    for (const line of ['| 2 rows | | the reader | — | A |', '| the reader | CUL-2 | y | — | A |', '| Later | CUL-2 | y | — | A |', '| TBD | — | y | — | A |', '| PR-04 | | y | — | A |', '| U1 | — | y | — | — |']) expect(parsePage(table('| **Wave 1** | | | | |', line, '| 01 | CUL-1 | x | — | A |')).rows.map((r) => r.wave)).toEqual(['Wave 1', 'Wave 1']);
+    for (const line of ['| 2 rows | | the reader | — | A |', '| 08 (later) | | the lamp | — | A |', '| the reader | CUL-2 | y | — | A |', '| Later | CUL-2 | y | — | A |', '| TBD | — | y | — | A |', '| PR-04 | | y | — | A |', '| U1 | — | y | — | — |']) expect(parsePage(table('| **Wave 1** | | | | |', line, '| 01 | CUL-1 | x | — | A |')).rows.map((r) => r.wave)).toEqual(['Wave 1', 'Wave 1']);
   });
 
   it('a row with nothing beside its number is a row, and a wave ends with its table', () => {

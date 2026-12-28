@@ -635,8 +635,8 @@ export function planDispatch(given: PlanInput): Plan {
   // The last word on a row's or an issue's pull requests: its newest merge, or the one that was
   // undone since. A follow-up that landed in between does not bring back what was taken out.
   const undoneAt = (p: PrFact) => ms(undone.get(p.number)!.at ?? p.createdAt);
+  const mergedAt = (p: PrFact) => ms(p.mergedAt ?? p.createdAt);
   const lastWord = (prs: PrFact[]): { merged?: PrFact; back?: PrFact } => {
-    const mergedAt = (p: PrFact) => ms(p.mergedAt ?? p.createdAt);
     const merged = prs.filter((p) => p.state === 'merged').sort((a, b) => mergedAt(b) - mergedAt(a))[0];
     const back = prs.filter((p) => undone.has(p.number)).sort((a, b) => undoneAt(b) - undoneAt(a))[0];
     return merged && !(back && undoneAt(back) >= mergedAt(merged)) ? { merged } : { back };
@@ -874,12 +874,19 @@ export function planDispatch(given: PlanInput): Plan {
     return s === 'open' || s === 'running' || s === 'parked' || !!me.page.rows.find((r) => r.id === id)?.issues.some((i) => claimByIssue.has(i));
   };
 
-  // Linear calls an issue Done for ever, and the merge that closed it may have been undone. Where the
-  // page ticks every row that carries it, those rows stand, and so does their issue.
+  // Linear calls an issue Done for ever, and the merge that closed it may have been undone. The tick of
+  // a row that carries it settles that for what merged before the one it names. One that merged later may
+  // be the other half, which the tick never heard of.
   const issueUndone = (i: string) => {
-    const ticks = all.flatMap((c) => c.page.rows.filter((r) => r.issues.includes(i)).map((r) => tickedBy(r, prsOf.get(c.alias)!.get(r.id) ?? [])));
-    if (ticks.length && ticks.every(Boolean)) return undefined;
-    return lastWord(input.prs.filter((p) => !REVERT.test(p.title) && (new RegExp(`\\b${i}\\b`).test(p.title) || rowOfPr.get(p.number)?.row.issues.includes(i)))).back?.number;
+    const settled = (p: PrFact) =>
+      all.some((c) =>
+        c.page.rows.some((r) => {
+          const its = prsOf.get(c.alias)!.get(r.id) ?? [];
+          const tick = r.issues.includes(i) && its.includes(p) ? tickedBy(r, its) : undefined;
+          return !!tick && mergedAt(tick) > mergedAt(p);
+        }),
+      );
+    return lastWord(input.prs.filter((p) => !REVERT.test(p.title) && (new RegExp(`\\b${i}\\b`).test(p.title) || rowOfPr.get(p.number)?.row.issues.includes(i)) && !settled(p))).back?.number;
   };
   // An issue a row carries is that row's work, on this page or on another one that was read. It is
   // over when the row has merged: a pull request that only names it closes it early, and nothing
@@ -897,6 +904,9 @@ export function planDispatch(given: PlanInput): Plan {
     const look = `it waits for ${i}, which is Done, and no merged pull request of ${names} was read. Read what closed it: a pull request that built it goes into \`prs\`, a wait for what needed none is ticked or its \`blocked by\` taken off, and one closed too early is opened again`;
     return { why: `after ${names}, not merged`, ...(on.some((x) => x.away) ? { look } : {}) };
   };
+  // A row that has not merged says itself what became of it. Where none does, whoever waits asks.
+  const undoneLook = (i: string, pr: number, row: PageRow) =>
+    unbuilt(i, row) ? undefined : `it waits for ${i}, which is Done, and #${pr}, which closed it, was undone on main. If what stands is all of it, tick that wait or take its \`blocked by\` off, and if not, open ${i} again`;
   // Work of another page, by its issue: in flight, claimed, or in an open PR, parked or not.
   const issueBusy = (i: string) =>
     inFlight.some((f) => f.issues.includes(i)) ||
@@ -1059,7 +1069,7 @@ export function planDispatch(given: PlanInput): Plan {
     // One filed under its number is in the facts, and is said above as what it is.
     if (shipped && !other && !(myPrs.get(row.id) ?? []).some((p) => p.state === 'open' || undone.has(p.number))) v.reasons.push(`unmatched: the page says shipped (${shipped}`);
 
-    for (const a of row.after) holdFor(a, v, { merged: mergedRow, isRow: (x) => !!rowOfPart(x), issues: input.issues, undone: issueUndone, unbuilt: (i) => unbuilt(i, row), isRowWork: (i) => carriedBy(i, row).length > 0, settle: (what) => ask(row, what) });
+    for (const a of row.after) holdFor(a, v, { merged: mergedRow, isRow: (x) => !!rowOfPart(x), issues: input.issues, undone: issueUndone, undoneLook: (i, pr) => undoneLook(i, pr, row), unbuilt: (i) => unbuilt(i, row), isRowWork: (i) => carriedBy(i, row).length > 0, settle: (what) => ask(row, what) });
 
     for (const rule of me.page.order) {
       if (rule.kind === 'unread') continue; // held whole, above
@@ -1094,7 +1104,8 @@ export function planDispatch(given: PlanInput): Plan {
           const on = unbuilt(b.id, row);
           const says = on?.why ?? (back ? undoneOn(b.id, back) : undefined);
           if (says && !v.reasons.includes(says)) v.reasons.push(says);
-          if (on?.look && !back) ask(row, on.look);
+          const look = back ? undoneLook(b.id, back, row) : on?.look;
+          if (look) ask(row, look);
         }
       }
       if (f?.waits) {
@@ -1252,7 +1263,7 @@ export function planDispatch(given: PlanInput): Plan {
       // is done beside another issue of the row that is not.
       const only = row.issues.every((x) => input.issues[x]?.state === 'Done') ? parts.get(row.id)?.[0] ?? (myPrs.get(v.row) ?? []).find((p) => p.state === 'merged')?.number : undefined;
       const settled = only === row.shippedNumber ? 'close or unlink the part of it that is open' : `write "✓ #${only}" beside its number`;
-      if (CLOSED.test(f.state)) return { row: v.row, why: `${v.closed}${only ? `; if ${v.partly ? 'that' : `#${only}`} was all of it, ${settled}, and if not, open its issue again` : ''}`, by: 'dispatch' };
+      if (CLOSED.test(f.state)) return { row: v.row, why: `${v.closed}${only ? `; if ${v.partly ? 'that' : `#${only}`} was all of it, ${settled}, and if a merge closed it too early, open its issue again` : ''}`, by: 'dispatch' };
       if (f.labels?.includes(WAITING_ON_PM) && !pick) return { row: v.row, why: `${i} waits for your answer`, by: 'you' };
     }
     const gaps = noteGaps(row, v.gate, v.onPath);
@@ -1410,6 +1421,7 @@ type HoldFacts = {
   isRow: (id: RowId) => boolean;
   issues: Record<string, IssueFact>;
   undone: (issue: string) => number | undefined;
+  undoneLook: (issue: string, pr: number) => string | undefined; // what to put right, where no row says it
   unbuilt: (issue: string) => { why: string; look?: string } | undefined; // the rows whose work it is, none of them merged
   isRowWork: (issue: string) => boolean;
   settle: (what: string) => void; // dispatch's to put right, with no word from the PM
@@ -1425,7 +1437,7 @@ function holdFor(a: AfterItem, v: Verdict, f: HoldFacts) {
   };
   const landed = (id: string) => {
     const back = f.undone(id);
-    waitsFor(back ? { why: undoneOn(id, back) } : f.unbuilt(id));
+    waitsFor(back ? { why: undoneOn(id, back), look: f.undoneLook(id, back) } : f.unbuilt(id));
   };
   switch (a.kind) {
     case 'pr':

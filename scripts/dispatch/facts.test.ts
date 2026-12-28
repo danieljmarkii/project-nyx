@@ -495,6 +495,16 @@ describe('every fact the dispatcher writes down', () => {
     for (const notes of [undefined, null, { anything: true }, 'none']) expect(checkFacts({ ...BASE, notes } as unknown as Facts, NOW)).toMatchObject({ facts: { notes: undefined }, said: expect.arrayContaining(['notes']) });
   });
 
+  // The fact beside it is `headShas`, so that is the other name a note's commit gets. A note with none
+  // counts for no commit: it goes out again at every run, and nobody hears that the merge waits.
+  it('and by its commit under either name for that, where one with none is said', () => {
+    const note = { session: S, sha: 'abc1234', at: AT };
+    const read = (n: object) => { const { facts, said } = checkFacts({ ...BASE, branches: [], triggers: [], checkRuns: {}, notes: [n] } as unknown as Facts, NOW); return [facts.notes, said]; };
+    expect(read(note)).toEqual([[note], []]);
+    expect(read({ session: S, headSha: 'abc1234', at: AT })).toEqual([[note], []]);
+    expect(read({ session: S, at: AT })).toEqual([[{ ...note, sha: '' }], [`the head sha of the note to ${S}`]]);
+  });
+
   it('a branch is read by its own name, whatever stands before it', () => {
     expect(checkFacts({ ...BASE, branches: ['refs/heads/claude/a-1', 'origin/claude/b-1', 'claude/c-1'] } as unknown as Facts, NOW).facts.branches).toEqual(['claude/a-1', 'claude/b-1', 'claude/c-1']);
     expect(checkFacts({ ...BASE, branches: [{ name: 'claude/a-1' }] } as unknown as Facts, NOW)).toMatchObject({ facts: { branches: undefined }, said: expect.arrayContaining(['branches']) });

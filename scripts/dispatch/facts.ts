@@ -208,9 +208,10 @@ export function checkFacts(given: Facts, clock: string): { facts: Checked; unrea
   const asked = isObject(given.needsAction) && Object.values(given.needsAction).every((x) => !x || typeof x === 'string') ? given.needsAction : undefined;
   if (given.needsAction && !asked) unread.push("what each session asks for (the `needsAction` fact: a session to get_session's own words, or to nothing)");
   const branches = strings(given.branches) ? given.branches.map((b) => b.replace(/^(?:refs\/heads\/|origin\/)/, '')) : undefined;
-  const notes = Array.isArray(given.notes) ? given.notes.filter(isObject).map((n): Note => ({ ...(n as Note), session: sessionOf((n as Note).session) })) : undefined;
+  const notes = Array.isArray(given.notes) ? given.notes.filter(isObject).map((n: Note & { headSha?: string }): Note => ({ session: sessionOf(n.session), sha: textIn(n.sha, n.headSha) ?? '', at: n.at })) : undefined;
   for (const [key, x] of Object.entries({ branches, triggers, notes, checkRuns })) if (!x) said.push(key);
   for (const [n, x] of checks ?? []) if (!x) said.push(`checkRuns of #${n}`);
+  for (const n of notes ?? []) if (!n.sha) said.push(`the head sha of the note to ${n.session}`);
   if (isObject(given.triggers) && given.triggers.has_more === true) said.push('the rest of `triggers` (its answer says there is more)');
   // One whose time nobody can read is no booking: a look is booked beside it, and nothing waits on it.
   for (const t of triggers ?? []) if (t.enabled !== false && !t.nextRunAt && /^\/dispatch wake ·/.test(t.prompt ?? '')) said.push(`when the routine "${t.prompt!.slice(0, 60)}" runs`);

@@ -167,8 +167,10 @@ export const FACTS: Mutant[] = [
   { check: 'and the short one first', file: F, from: 'p.mergeable === undefined ? p.mergeable_state : p.mergeable;', to: 'p.mergeable_state ?? p.mergeable;' },
   { check: 'a word for it nobody knows is named', file: F, from: '    if (merges !== undefined && mergeable === undefined) said.push(`mergeable of #${p.number}`);\n', to: '' },
   { check: 'one nobody gave is not such a word', file: F, from: 'if (merges !== undefined && mergeable === undefined) said', to: 'if (mergeable === undefined) said' },
-  { check: "a note is kept by its session's one name", file: F, from: 'session: sessionOf((n as Note).session) })) : undefined;', to: 'session: (n as Note).session })) : undefined;' },
-  { check: 'an empty entry among the notes is none', file: F, from: 'given.notes.filter(isObject).map((n): Note', to: 'given.notes.map((n): Note' },
+  { check: "a note is kept by its session's one name", file: F, from: 'session: sessionOf(n.session), sha', to: 'session: n.session, sha' },
+  { check: 'an empty entry among the notes is none', file: F, from: 'given.notes.filter(isObject).map((n: Note', to: 'given.notes.map((n: Note' },
+  { check: "a note's commit is read under the other name for it too", file: F, from: 'textIn(n.sha, n.headSha)', to: 'textIn(n.sha)' },
+  { check: 'and one with none is said', file: F, from: 'if (!n.sha) said.push(', to: 'if (false) said.push(' },
   { check: 'notes that are no list were not read', file: F, from: 'Array.isArray(given.notes) ? given.notes.filter(isObject)', to: 'given.notes ? ([] as unknown[]).concat(given.notes).filter(isObject)' },
   { check: 'and that is said', file: F, from: '{ branches, triggers, notes, checkRuns }', to: '{ branches, triggers, checkRuns }' },
 ];
