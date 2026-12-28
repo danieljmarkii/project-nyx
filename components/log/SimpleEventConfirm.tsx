@@ -11,6 +11,7 @@ import { colorRoles, theme } from '../../constants/theme';
 import { ThemedText } from '../ui/ThemedText';
 import { EventIcon } from '../event/EventIcon';
 import { EVENT_TYPES, EventTypeKey, SYMPTOM_TYPES, hasPerIncidentRead } from '../../constants/eventTypes';
+import { eventNoteCue } from '../../constants/eventNoteCue';
 import {
   buildTimeFields, resolveTimeModeChange, resolveFoundModeChange,
   sourceAfterPointEdit, refreshedNowPoint, DEFAULT_WINDOW_SPAN_MS,
@@ -832,6 +833,7 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
             maxLength={300}
           />
         </View>
+        <ThemedText style={styles.noteCue}>{eventNoteCue(type)}</ThemedText>
 
         </View>
 
@@ -1217,6 +1219,13 @@ const styles = StyleSheet.create({
     paddingVertical: theme.space0_5,
     minHeight: 30,
     maxHeight: 80,
+  },
+  // Where the note goes, under the row it describes and on that row's inner edge.
+  noteCue: {
+    fontSize: theme.textXS,
+    color: theme.colorTextTertiary,
+    lineHeight: theme.lineHeightXS,
+    paddingHorizontal: theme.space1,
   },
 
   committedHidden: {

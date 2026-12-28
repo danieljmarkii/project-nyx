@@ -1080,3 +1080,16 @@ describe('/log — Log it now: the held link goes on the new log (CUL-3247)', ()
     }
   });
 });
+
+describe('/log — the note box says where the note goes (CUL-3334)', () => {
+  it.each([
+    ['vomit', 'Printed on the vet report.'],
+    ['stool_normal', "Printed on the vet report if there's a photo."],
+    ['other', 'Not printed on the vet report.'],
+    ['weight_check', 'Not printed on the vet report.'],
+  ])('%s', (type, cue) => {
+    mockTypeParam = type;
+    const { getAllByText } = render(<LogScreen />);
+    expect(getAllByText(/printed on the vet report/i).map((n) => n.props.children)).toEqual([cue]);
+  });
+});
