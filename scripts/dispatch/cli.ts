@@ -146,6 +146,8 @@ function load(file: string, fetch = false): Loaded {
   // A launch only an older update holds is one the row would be started beside.
   const from = state.since && (state.go?.listedAt ?? state.since);
   if (from && facts.updatesSince !== 'all' && !(ms(facts.updatesSince) <= ms(from))) unread.push(`the project's run updates back to ${from}, where ${state.go ? 'this go' : 'the oldest pick'} begins (in \`updatesSince\`, the time they were read back to, or "all")`);
+  // With neither, that update is all there is to say what was asked for in a chat that is gone.
+  if (!from && !runs.length && facts.updatesSince !== 'all') unread.push('the project\'s newest run update, which carries what the PM took out or paused before now (in `updates`, with how far back they were read in `updatesSince`, "all" where it has none)');
   return {
     ...facts, project, others, ref, slugs, clock, record, self, runs, state, said, rollbacks: main.rollbacks,
     allowlistKeys: allowlistKeysFromCode() ?? fail('could not read ALLOWLIST_FLAG_KEYS and ENGINE_KEYS from the code'),
@@ -309,20 +311,23 @@ function lookOf(f: Loaded, p: Plan, section: Section, starts?: { at: string; why
   const own = f.launches.filter((l) => l.project === p.alias);
   const isOwn = (session: string) => own.some((l) => l.session === session);
   const heard = [...own, ...(f.wakes ?? []).filter((w) => isOwn(w.session))].map((x) => x.at).sort((a, b) => ms(b) - ms(a))[0];
+  const atWork = Object.entries(f.sessions).some(([id, b]) => b === 'working' && isOwn(id));
   const stalls = stallsOf(f, p) ?? [];
   const waits = (name: string) => (rowNamed(p, name) ? rowNamed(p, name)!.state.kind === 'none' : !!f.issues[name] && !isClosed(f.issues[name].state));
   return lookAhead({
     now: f.clock,
     minute: morningOf(p.alias, f.launches.map((l) => l.project)),
     starts: starts ?? (section.starts.now.length ? { at: after(f.clock, LOOK_AGAIN_MIN), why: 'in case a session started now says nothing' } : undefined),
-    quiet: Object.entries(f.sessions).some(([id, b]) => b === 'working' && isOwn(id)) ? heard : undefined,
+    quiet: atWork ? heard : undefined,
     checks: stalls.some((x) => x.kind === 'ci-wait'),
-    // One sent its note now is looked at once more: it says nothing here when all that is left is the PM's.
-    note: stalls.flatMap((x) => (x.kind === 'soon' ? x.at! : x.note ? after(f.clock, CI_WAIT_CHECK_IN_MIN) : [])).sort((a, b) => ms(a) - ms(b))[0],
+    // One sent its note is looked at once more: it says nothing here when all that is left is the PM's.
+    // With no list of those sent, each look would print the note again, and book the next.
+    note: stalls.flatMap((x) => x.at ?? (x.note && f.notes ? after(f.clock, CI_WAIT_CHECK_IN_MIN) : [])).sort((a, b) => ms(a) - ms(b))[0],
     // Main going green starts only what main alone holds: not what a pause does, or a stop on the PM.
     brokeAt: section.pauses.passes && section.starts.held.some((r) => !isHeldByPause(s, s.picks.get(r))) ? section.pauses.brokeAt : undefined,
-    // A row an earlier go covers is ready, and no row of the newest one.
-    left: [...section.starts.night, ...section.starts.held].some((r) => !isHeldByPause(s, s.picks.get(r))) || (s.kind === 'live' && !isPaused(s) && s.go!.rows.some((r) => rowNamed(p, r.row) && waits(r.row) && !s.outs.has(r.row))) || [...s.picks].some(([name, at]) => waits(name) && !isHeldByPause(s, at)),
+    // A row an earlier go covers is ready, and no row of the newest one. One at work may end with
+    // nothing on a day no update runs, and only a look starts it again.
+    left: [...section.starts.night, ...section.starts.held].some((r) => !isHeldByPause(s, s.picks.get(r))) || (s.kind === 'live' && !isPaused(s) && (atWork || s.go!.rows.some((r) => rowNamed(p, r.row) && waits(r.row) && !s.outs.has(r.row)))) || [...s.picks].some(([name, at]) => waits(name) && !isHeldByPause(s, at)),
     night: section.starts.night.length > 0,
     booked: f.triggers && checkInFrom(f.triggers, p.alias, f.clock, f.self),
     update: f.triggers && checkInFrom(f.triggers, p.alias, f.clock, f.self, 'progress'),
@@ -465,7 +470,7 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
     for (const s of stalls) {
       if (s.kind === 'ci-wait') say(` ${s.row} #${s.pr} — idle while its checks run`);
       else if (s.kind === 'stuck') say(` ${s.row} #${s.pr} — idle: ${s.why}. Read them on GitHub: nothing here waits for them any more`);
-      else if (s.kind === 'soon') say(` ${s.row} #${s.pr} — idle: ${s.why ?? 'its checks are over'}. It gets its note at ${utc(s.at!)}, unless its own wake comes first`);
+      else if (s.kind === 'soon') say(` ${s.row} #${s.pr} — idle: ${s.why ?? 'its checks are over'}. It ${s.parked ? 'is put to the PM' : 'gets its note'} at ${utc(s.at!)}, unless its own wake comes first`);
       else if (s.kind === 'unread') say(` ${s.row} #${s.pr} — idle, and ${s.why}: add it to the facts and run plan again`);
       else if (s.heldBy) say(` ${s.row} #${s.pr} — stalled; the note is held: ${s.heldBy}`);
       else if (s.notedAt) say(` ${s.row} #${s.pr} — stalled; this head was noted at ${s.notedAt}, so nothing is sent again`);
@@ -561,15 +566,25 @@ function leftToDo(f: Loaded, p: Plan, { pauses, starts }: Section): { reads: str
   const s = f.state;
   const asked = (s.kind === 'live' && !isPaused(s)) || [...s.picks.values()].some((at) => !isHeldByPause(s, at));
   const missing = asked ? pauses.read : [];
-  const stalls = stallsOf(f, p) ?? [];
+  const read = stallsOf(f, p);
+  const stalls = read ?? [];
   const idle = stalls.filter((x) => x.note).map((x) => x.row);
+  // Of a pull request of this project's own, what nobody read says whose move it is, the PM's included.
+  const mine = f.prs.filter((x) => x.state === 'open' && f.launches.some((l) => l.project === p.alias && l.branch === x.headRef)).map((x) => x.number);
+  const lacks = [f.checkRuns ? '' : '`checkRuns`', [...mine, ...Object.keys(f.checkRuns ?? {})].every((n) => f.headShas?.[n]) ? '' : '`headShas`', f.wakes ? '' : '`wakes`'].filter(Boolean);
+  const idles = [
+    ...(mine.length && !read ? [`Not read, so nobody knows whose move it is: ${lacks.join(', ').replace(/, ([^,]*)$/, ' and $1')}, for #${mine.join(', #')}`] : []),
+    ...stalls.flatMap((x) => (x.kind === 'unread' ? `Not read, so nobody knows what it waits for: ${x.row} #${x.pr} sits idle, and ${x.why}` : [])),
+    ...(idle.length && !f.notes ? ['Not read, so a note may go out twice: the ones already sent (`notes`)'] : []),
+  ];
   const mend = asked && (p.settle.length > 0 || p.goHeld.some((h) => h.by === 'dispatch'));
   return {
     reads: s.kind === 'unread' ? ['A go is found and not checked yet. Make these reads, then run progress again:', ...s.reads.map((r) => ` ${r}`)] : [],
-    unread: [...missing.map((x) => `Not read, so nothing starts yet: ${x}`), ...stalls.flatMap((x) => (x.kind === 'unread' ? `Not read, so nobody knows what it waits for: ${x.row} #${x.pr} sits idle, and ${x.why}` : []))],
+    unread: [...missing.map((x) => `Not read, so nothing starts yet: ${x}`), ...idles],
     why:
       s.kind === 'unread' ? 'a go is found and not checked yet'
       : missing.length ? 'nothing starts before the lines above are read'
+      : idles.length ? 'the lines above were not read'
       : starts.now.length ? `${prs(starts.now)} can start, and this update starts nothing`
       : idle.length ? `${idle.join(', ')} sits idle and gets its note`
       : mend ? 'dispatch has lines to put right'

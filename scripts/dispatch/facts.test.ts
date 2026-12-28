@@ -330,8 +330,8 @@ const TABLE: Record<keyof Facts, Entry[] | string> = {
   branches: [],
   triggers: [],
   checkRuns: [],
+  notes: [],
   headShas: 'the check for stalled sessions',
-  notes: 'the check for stalled sessions',
 };
 
 const entries = (Object.entries(TABLE) as [keyof Facts, Entry[] | string][]).flatMap(([fact, ways]) => (typeof ways === 'string' ? [] : ways.map((e) => ({ fact, ...e }))));
@@ -467,6 +467,31 @@ describe('every fact the dispatcher writes down', () => {
     expect([facts.checkRuns, said]).toStrictEqual([{ 501: [run], 502: [run] }, ['checkRuns of #503', 'checkRuns of #504']]);
     // With no number, nothing says whose they are.
     expect(checkFacts({ ...BASE, branches: [], triggers: [], notes: [], checkRuns: [run] } as unknown as Facts, NOW)).toMatchObject({ facts: { checkRuns: undefined }, said: ['checkRuns'] });
+  });
+
+  // A gatherer copies GitHub's word for it, or `gh`'s, and any of them read as "not said yet": no
+  // note went out for a green one or a conflict, and after two hours it was put on the PM.
+  it.each<[string, object, unknown, string[]]>([
+    ['true', { mergeable: true }, true, []],
+    ...['MERGEABLE', 'clean', 'UNSTABLE', 'blocked', 'behind', 'has_hooks', 'draft', 'true'].map((x): [string, object, unknown, string[]] => [x, { mergeable: x }, true, []]),
+    ['false', { mergeable: false }, false, []],
+    ...['CONFLICTING', 'dirty', 'false'].map((x): [string, object, unknown, string[]] => [x, { mergeable: x }, false, []]),
+    ['null', { mergeable: null }, null, []],
+    ['UNKNOWN', { mergeable: 'UNKNOWN' }, null, []],
+    ["GitHub's other name for it", { mergeable_state: 'dirty' }, false, []],
+    ['both, and the first counts', { mergeable: true, mergeable_state: 'unknown' }, true, []],
+    ['left out', {}, undefined, []],
+    ['a word nobody knows', { mergeable: 'maybe' }, undefined, ['mergeable of #501']],
+  ])('whether it can merge, written %s', (_, over, read, unknown) => {
+    const { facts, unread, said } = checkFacts({ ...BASE, branches: [], triggers: [], notes: [], checkRuns: {}, prs: pr(over) } as unknown as Facts, NOW);
+    expect([facts.prs[0].mergeable, unread, said]).toEqual([read, [], unknown]);
+  });
+
+  it('a note is kept by its session under either name for it', () => {
+    const note = { session: S, sha: 'abc1234', at: AT };
+    expect(checkFacts({ ...BASE, notes: [{ ...note, session: cse }] } as unknown as Facts, NOW).facts.notes).toEqual([note]);
+    expect(checkFacts({ ...BASE, notes: [null, note] } as unknown as Facts, NOW).facts.notes).toEqual([note]);
+    for (const notes of [undefined, null, { anything: true }, 'none']) expect(checkFacts({ ...BASE, notes } as unknown as Facts, NOW)).toMatchObject({ facts: { notes: undefined }, said: expect.arrayContaining(['notes']) });
   });
 
   it('a branch is read by its own name, whatever stands before it', () => {

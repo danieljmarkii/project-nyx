@@ -67,7 +67,11 @@ describe('#1084, replayed', () => {
 
   it('a head already noted is not noted twice; a new head is', () => {
     const notes = [{ session: F.SESSION, sha: F.HEAD, at: '2026-10-06T18:53:00Z' }];
-    expect(findStalls(base({ notes }))).toEqual([{ row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'stalled', notedAt: '2026-10-06T18:53:00Z' }]);
+    const is = { row: 'CUL-1621', session: F.SESSION, pr: 1084, kind: 'stalled', notedAt: '2026-10-06T18:53:00Z' };
+    expect(findStalls(base({ notes }))).toEqual([{ ...is, at: '2026-10-06T19:13:00.000Z' }]);
+    expect(findStalls(base({ notes, now: '2026-10-06T19:13:00Z' }))).toEqual([is]);
+    // One whose time nobody can read went out some time ago: as just sent, it would stay so for ever.
+    expect(findStalls(base({ notes: [{ ...notes[0], at: 'this morning' }] }))).toEqual([{ ...is, notedAt: 'this morning' }]);
     // The note itself prints seven letters of the commit, so one is often written down that way.
     for (const sha of [F.HEAD.slice(0, 7), F.HEAD.slice(0, 12)]) expect(findStalls(base({ notes: [{ ...notes[0], sha }] }))[0].note).toBeUndefined();
     const moved = { ...F.pr1084(checksOf(F.RUNS_FINAL)), headSha: 'abc1234' };
@@ -257,6 +261,7 @@ describe('whose move an open pull request is', () => {
     // Sent this minute, the note wakes its session, which was just told to do what the PM was asked for.
     ['noted, and nineteen minutes on', { notes: NOTED, now: '2026-10-06T18:19:00Z' }, going],
     ['noted, and twenty minutes on', { notes: NOTED, now: '2026-10-06T18:20:00Z' }, yours()],
+    ['noted, at a time nobody can read', { notes: [{ ...NOTED[0], at: 'this morning' }] }, yours()],
     ['idle on a failed check, and noted this minute', { notes: NOTED, now: '2026-10-06T18:01:00Z', prs: [F.pr1084({ state: 'failure', doneAt: '2026-10-06T17:40:00Z' })] }, going],
     ['idle on a green one GitHub has not worked out in two hours', { now: '2026-10-06T19:40:00Z', prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), mergeable: null }] }, going],
     ['a draft, and noted', { notes: NOTED, prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), draft: true }] }, yours('it is still a draft, and its session is idle')],

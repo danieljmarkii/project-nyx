@@ -51,9 +51,10 @@ export type Stall = {
   row: string; // `PR-23a`, or the issue id for a `--row` launch
   session: string;
   pr: number;
-  // stalled → send the note; ci-wait → idle while its checks run, so a look is near; soon → a note
-  // is due `at`, unless its own wake comes first; stuck → nothing dispatch does ends it; unread →
-  // the facts lack what says which of these it is
+  // stalled → send the note, or where one just went out its session has until `at` to act on it;
+  // ci-wait → idle while its checks run, so a look is near; soon → a note is due `at`, unless its
+  // own wake comes first; stuck → nothing dispatch does ends it; unread → the facts lack what says
+  // which of these it is
   kind: 'stalled' | 'ci-wait' | 'soon' | 'stuck' | 'unread';
   note?: string; // the facts-only text, absent when this head was already noted
   notedAt?: string;
@@ -158,7 +159,8 @@ export function findStalls(input: StallInput): Stall[] {
     // written down by those.
     const again = pr.mergeable !== false && pr.checks?.state !== 'failure';
     const noted = input.notes.find((n) => n.session === session && `${n.sha}`.slice(0, 7) === pr.headSha!.slice(0, 7) && !(again && ms(read.at!) > ms(n.at)));
-    out.push({ ...is, kind: 'stalled', ...(noted ? { notedAt: noted.at } : { note: noteText(is.row, pr) }) });
+    const until = ms(noted?.at ?? '') + CI_WAIT_CHECK_IN_MIN * 60_000;
+    out.push({ ...is, kind: 'stalled', ...(noted ? { notedAt: noted.at, ...(until > ms(input.now) ? { at: new Date(until).toISOString() } : {}) } : { note: noteText(is.row, pr) }) });
   }
   return out;
 }
@@ -171,8 +173,7 @@ export function findStalls(input: StallInput): Stall[] {
 // could read is left out, and is listed as what it is.
 export type PrMove = { row: string; pr: number; going: boolean; reason?: string };
 export function movesOf(i: StallInput): PrMove[] {
-  // A note just sent wakes its session, so the PM is asked once it has had time to do what it says.
-  const noted = new Set(findStalls(i).flatMap((s) => (s.notedAt && ms(i.now) - ms(s.notedAt) >= CI_WAIT_CHECK_IN_MIN * 60_000 ? s.pr : [])));
+  const noted = new Set(findStalls(i).flatMap((s) => (s.notedAt && !s.at ? s.pr : [])));
   const own = i.launches.filter((l) => l.project === i.alias && l.session && l.branch).sort((a, b) => ms(b.at) - ms(a.at));
   return i.prs.filter((p) => p.state === 'open').flatMap((pr): PrMove[] => {
     const l = own.find((x) => x.branch === pr.headRef);

@@ -58,6 +58,12 @@ const STATES: Record<string, string> = {
   triage: 'Triage', backlog: 'Backlog', todo: 'Todo', unstarted: 'Todo', 'in progress': 'In Progress', started: 'In Progress', 'in review': 'In Review',
   done: 'Done', completed: 'Done', canceled: 'Canceled', cancelled: 'Canceled', duplicate: 'Duplicate',
 };
+// Whether a pull request can merge: GitHub's own answer, its longer one, and `gh`'s. Of the longer
+// ones only `dirty` is a conflict. What a `blocked` one lacks is in its checks, read by themselves.
+const MERGES: Record<string, boolean | null> = {
+  true: true, mergeable: true, clean: true, unstable: true, blocked: true, behind: true, 'has hooks': true, draft: true,
+  false: false, conflicting: false, dirty: false, null: null, unknown: null,
+};
 export const nameKey = (x: unknown) => String(x ?? '').trim().toLowerCase().replace(/[\s_-]+/g, ' ');
 const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const strings = (x: unknown): x is string[] => Array.isArray(x) && x.every((s) => typeof s === 'string');
@@ -67,7 +73,7 @@ const issueOf = (x: unknown) => (typeof x === 'string' && /^cul-\d+$/i.test(x.tr
 const sessionOf = <T>(x: T) => (typeof x === 'string' ? x.trim().replace(/^cse_/, 'session_') : x);
 const bySession = <T>(x: Record<string, T>) => Object.fromEntries(Object.entries(x).map(([s, v]) => [sessionOf(s), v]));
 // GitHub's own names for what a dispatcher may copy as they stand.
-type AsGitHub = { merged?: boolean; merged_at?: string | null; closed_at?: string | null; created_at?: string; updated_at?: string };
+type AsGitHub = { merged?: boolean; mergeable_state?: string; merged_at?: string | null; closed_at?: string | null; created_at?: string; updated_at?: string };
 // A list, or the whole answer that holds it under `key`.
 const listIn = (x: unknown, key: string): Record<string, unknown>[] | undefined => {
   const xs = isObject(x) ? x[key] : x;
@@ -117,7 +123,10 @@ export function checkFacts(given: Facts, clock: string): { facts: Checked; unrea
     // A moved file is read under both its names: it may have left a folder that holds native code.
     const files = Array.isArray(p.files) ? (p.files as unknown[]).flatMap((f) => (isObject(f) ? [f.filename, ...(f.previous_filename ? [f.previous_filename] : [])] : [f])) : undefined;
     const when = (k: 'updatedAt' | 'mergedAt' | 'closedAt' | 'lastCommitAt') => (p[k] ? { [k]: time(p[k], `#${p.number}'s ${k}`) } : {});
-    return [{ ...p, state, draft: yes(p.draft), createdAt: time(p.createdAt, `when #${p.number} was opened`), updatedAt: undefined, mergedAt: undefined, closedAt: undefined, lastCommitAt: undefined, ...when('updatedAt'), ...when('mergedAt'), ...when('closedAt'), ...when('lastCommitAt'), files: strings(files) ? files : undefined }];
+    const merges = p.mergeable === undefined ? p.mergeable_state : p.mergeable;
+    const mergeable = merges === undefined ? undefined : MERGES[nameKey(`${merges}`)];
+    if (merges !== undefined && mergeable === undefined) said.push(`mergeable of #${p.number}`);
+    return [{ ...p, state, mergeable, draft: yes(p.draft), createdAt: time(p.createdAt, `when #${p.number} was opened`), updatedAt: undefined, mergedAt: undefined, closedAt: undefined, lastCommitAt: undefined, ...when('updatedAt'), ...when('mergedAt'), ...when('closedAt'), ...when('lastCommitAt'), files: strings(files) ? files : undefined }];
   });
 
   // An issue read in part is held by its own row (plan.ts), so what is wrong is taken away here.
@@ -199,7 +208,8 @@ export function checkFacts(given: Facts, clock: string): { facts: Checked; unrea
   const asked = isObject(given.needsAction) && Object.values(given.needsAction).every((x) => !x || typeof x === 'string') ? given.needsAction : undefined;
   if (given.needsAction && !asked) unread.push("what each session asks for (the `needsAction` fact: a session to get_session's own words, or to nothing)");
   const branches = strings(given.branches) ? given.branches.map((b) => b.replace(/^(?:refs\/heads\/|origin\/)/, '')) : undefined;
-  for (const [key, x] of Object.entries({ branches, triggers, notes: given.notes, checkRuns })) if (!x) said.push(key);
+  const notes = Array.isArray(given.notes) ? given.notes.filter(isObject).map((n): Note => ({ ...(n as Note), session: sessionOf((n as Note).session) })) : undefined;
+  for (const [key, x] of Object.entries({ branches, triggers, notes, checkRuns })) if (!x) said.push(key);
   for (const [n, x] of checks ?? []) if (!x) said.push(`checkRuns of #${n}`);
   if (isObject(given.triggers) && given.triggers.has_more === true) said.push('the rest of `triggers` (its answer says there is more)');
   // One whose time nobody can read is no booking: a look is booked beside it, and nothing waits on it.
@@ -207,7 +217,7 @@ export function checkFacts(given: Facts, clock: string): { facts: Checked; unrea
 
   return {
     facts: {
-      ...given, now: now ?? clock, prs, issues, sessions, claims, launches, posts, updatesSince, mainMigrations, picked, wakes, heard,
+      ...given, now: now ?? clock, prs, issues, sessions, claims, launches, posts, updatesSince, mainMigrations, picked, wakes, notes, heard,
       needsAction: asked && bySession(asked), titles: isObject(given.titles) ? bySession(given.titles) : undefined,
       cap: whole ? Number(cap) : undefined, appliedMigrations: applied, mainRuns: runs, branches, triggers, checkRuns,
     },
