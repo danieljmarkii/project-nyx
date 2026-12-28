@@ -43,17 +43,26 @@
 -- A plain FOR SHARE could deadlock a rewrite against §3 / §4 (118 §1b measured
 -- it). The cost: a write landing during any write of those rows by the owner
 -- is refused, and the server writes one another time.
+-- The pet's row is locked first, the same way. Without that, the foreign key
+-- took it last, in the opposite order to a pet or account deletion, and the two
+-- could deadlock with the deletion as the victim (rls-privacy-reviewer R1).
 --
 -- §3 AND §4 NEVER REFUSE THE OWNER'S WRITE
 -- ------------------------------------------------------------
--- Each delete runs in its own subtransaction with lock_timeout = 2s. A failure
--- is a WARNING and the owner's write commits: losing a "no" is worse than
--- losing the clear. No client can cause one: clients hold no verb that locks a
--- row here, so only the server's own single-statement write can hold it.
+-- Each delete runs in its own subtransaction with a lock_timeout (2s on a "no",
+-- 250ms on an entry, since a batch save fires it once per quoted entry). A
+-- failure is a WARNING and the owner's write commits: losing a "no" is worse
+-- than losing the clear. No client can cause one: clients hold no verb that
+-- locks a row here, so only the server's own single-statement write can hold
+-- it. The one exception: WHEN OTHERS does not catch a statement timeout, so a
+-- row held for many seconds (an admin session) could still cancel a save of
+-- dozens of quoted entries, which the app then retries (R2).
 --
 -- C-31 / C-38
 -- ------------------------------------------------------------
--- Every message is a constant and names no value. The guard fires on every
+-- Every message is a constant and names no value. The guard tests the columns'
+-- shape itself, ahead of the table's CHECKs, because a failed CHECK puts the
+-- whole row, summary and quotes included, in its DETAIL (R3). It fires on every
 -- write because every write is a fresh summary from the server; it never fires
 -- on an owner's write, so it can brick nothing an owner holds.
 --
@@ -163,10 +172,16 @@ BEGIN
       USING ERRCODE = 'check_violation';
   END IF;
 
-  -- (a) The quotes' shape. Tested before anything reads into them, and every
-  -- cast sits behind a type test, so no refusal quotes a value.
-  IF jsonb_typeof(NEW.note_quotes) IS DISTINCT FROM 'array' THEN
-    RAISE EXCEPTION 'record_summaries: a quote is malformed'
+  -- (a) The shape, tested before anything reads into it. IS NOT TRUE, so a NULL
+  -- is refused here too. Every cast below sits behind a type test, so no
+  -- refusal quotes a value.
+  IF (NEW.facts_hash ~ '^[0-9a-f]{64}$'
+      AND jsonb_typeof(NEW.answer) = 'object' AND length(NEW.answer::text) <= 65536
+      AND jsonb_typeof(NEW.facts) = 'array' AND length(NEW.facts::text) <= 262144
+      AND length(btrim(NEW.model)) > 0 AND length(NEW.model) <= 64
+      AND length(btrim(NEW.copy_version)) > 0 AND length(NEW.copy_version) <= 64
+      AND jsonb_typeof(NEW.note_quotes) = 'array') IS NOT TRUE THEN
+    RAISE EXCEPTION 'record_summaries: a value is malformed'
       USING ERRCODE = 'check_violation';
   END IF;
   IF jsonb_array_length(NEW.note_quotes) > 64 OR EXISTS (
@@ -186,6 +201,14 @@ BEGIN
   END IF;
   NEW.quoted_event_ids := ARRAY(
     SELECT DISTINCT (q ->> 'event_id')::uuid FROM jsonb_array_elements(NEW.note_quotes) q);
+
+  -- The pet first (header, RACES). KEY SHARE is the foreign key's own lock, so
+  -- an ordinary edit of the pet never collides; a pet being deleted is skipped.
+  PERFORM 1 FROM public.pets p WHERE p.id = NEW.pet_id FOR KEY SHARE SKIP LOCKED;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'record_summaries: source_gone'
+      USING ERRCODE = 'check_violation';
+  END IF;
 
   -- (b) The owner's two yeses, now. SKIP LOCKED: a row being written is not a
   -- yes (header, RACES).
@@ -229,7 +252,7 @@ REVOKE ALL ON FUNCTION public.record_summaries_write_guard() FROM anon;
 REVOKE ALL ON FUNCTION public.record_summaries_write_guard() FROM authenticated;
 
 COMMENT ON FUNCTION public.record_summaries_write_guard() IS
-  'CUL-3337: on every summary write, fixes the pet, checks note_quotes and derives quoted_event_ids, and refuses unless the pet''s owner holds a yes to ai_boundary and to record_reading under the row''s copy_version (no_consent), and every quoted entry is live, of this pet and still says the quote (source_gone). FOR SHARE SKIP LOCKED: never waits on an owner''s write. Stamps written_at. INVOKER; constant messages (C-31).';
+  'CUL-3337: on every summary write, fixes the pet, checks note_quotes and derives quoted_event_ids, and refuses unless the pet''s owner holds a yes to ai_boundary and to record_reading under the row''s copy_version (no_consent), and the pet and every quoted entry are live, the entries of this pet and still saying the quote (source_gone). FOR SHARE SKIP LOCKED: never waits on an owner''s write. Stamps written_at. INVOKER; constant messages (C-31).';
 
 CREATE TRIGGER trg_record_summaries_write_guard
   BEFORE INSERT OR UPDATE ON public.record_summaries
@@ -289,7 +312,7 @@ RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = ''
-SET lock_timeout = '2s'
+SET lock_timeout = '250ms'
 AS $$
 BEGIN
   BEGIN

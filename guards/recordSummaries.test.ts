@@ -21,7 +21,7 @@ import { stripSqlComments } from './sqlComments';
 
 const DIR = join(__dirname, '..', 'supabase', 'migrations');
 const NUMBER = 137;
-const PROVEN = 'c91c0374b19a8699cddeb965a1057f85fb421576196ed0a19fbaa9939c21dd7b';
+const PROVEN = 'f5faa9342eff488d1f7674bfb44e7c203882bbaf0b5e08ee3eac3b9a7dea6666';
 
 const squash = (s: string): string => s.replace(/\s+/g, ' ').trim();
 const hashOf = (sql: string): string => createHash('sha256').update(squash(sql)).digest('hex');
@@ -66,6 +66,11 @@ export function laterProblems(sql: string): string[] {
     const readOnly = /^SELECT$/i.test(m[1].trim()) && !/\banon\b|\bpublic\b/i.test(m[3]);
     if (named && CLIENT.test(m[3]) && !readOnly) out.push('grants a client more than the owner read');
   }
+  // A view runs as its owner, and a DEFINER function too: either would read past the RLS.
+  for (const m of sql.matchAll(/\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:MATERIALIZED\s+|RECURSIVE\s+|TEMP(?:ORARY)?\s+)?VIEW|FUNCTION|PROCEDURE)\b(?:[^;$]|\$(?!\w*\$)|\$(\w*)\$[\s\S]*?\$\1\$)*;/gi)) {
+    if (/\brecord_summaries\b/i.test(m[0])) out.push('reads the table from a view or function, past its RLS');
+  }
+  if (/\bALTER\s+PUBLICATION\b[^;]*\brecord_summaries\b/i.test(sql)) out.push('publishes the table to Realtime');
   return out;
 }
 
@@ -107,11 +112,15 @@ describe('migration 137: the record summary, private and gone with its yes', () 
     'GRANT SELECT, DELETE ON public.record_summaries TO authenticated;',
     'GRANT SELECT ON public.record_summaries TO anon;',
     'GRANT ALL ON ALL TABLES IN SCHEMA public TO authenticated;',
+    'CREATE VIEW public.v AS SELECT * FROM public.record_summaries;',
+    'CREATE FUNCTION public.f() RETURNS jsonb LANGUAGE sql SECURITY DEFINER AS $$ SELECT 1; SELECT answer FROM public.record_summaries $$;',
+    'ALTER PUBLICATION supabase_realtime ADD TABLE public.record_summaries;',
   ])('reds on: %s', (sql) => {
     expect(laterProblems(sql)).not.toEqual([]);
   });
 
   it('stays quiet on unrelated later work', () => {
+    expect(laterProblems('CREATE FUNCTION public.g() RETURNS int LANGUAGE sql AS $f$ SELECT 1; $f$; GRANT SELECT ON public.record_summaries TO authenticated;')).toEqual([]);
     expect(
       laterProblems(
         'ALTER TABLE public.events ADD COLUMN x text; GRANT SELECT ON public.record_summaries TO authenticated; GRANT INSERT ON public.looks TO authenticated; CREATE TRIGGER trg_other AFTER UPDATE ON public.events FOR EACH ROW EXECUTE FUNCTION public.other();',

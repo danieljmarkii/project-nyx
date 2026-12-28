@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Two-session races for 137 (CUL-3337): race.sh <db> <0-4 the change | 5 the stuck clear>,
+# Two-session races for 137 (CUL-3337): race.sh <db> <0-4 the change | 5 the stuck clear |
+# 6 the pet, 7 the account deleted during a first write>,
 # called by run.sh, one database copy each.
 # For each owner change, both orders:
 #   write-first  the server's write sleeps holding its locks; the owner's change
@@ -60,6 +61,21 @@ if [ "$which" -lt 5 ]; then
     else echo "FAIL: $kind, $name: $n row(s); write said: $out"; bad=1; fi
   done
   exit $bad
+fi
+if [ "$which" -gt 5 ]; then
+  # The gap between the guard and the foreign key's lock, widened so a deletion
+  # can land inside it (rls-privacy-reviewer R1's deadlock).
+  q "CREATE FUNCTION public.probe_pause() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(1); RETURN NULL; END';
+     CREATE TRIGGER \"AAA_pause\" AFTER INSERT ON public.record_summaries FOR EACH ROW EXECUTE FUNCTION public.probe_pause();"
+  del="DELETE FROM public.pets WHERE id = '$P';"; [ "$which" = 7 ] && del="DELETE FROM auth.users WHERE id = '$A';"
+  reset
+  bg "BEGIN; $write_sql COMMIT;"; w=$!
+  sleep 0.4
+  bg "BEGIN; SET LOCAL ROLE service_role; $del COMMIT;"; o=$!
+  ok=1; wait $w || ok=0; wait $o || ok=0
+  n="$(left_on)"
+  if [ $ok = 1 ] && [ "$n" = 0 ]; then echo "pass: deletion during a first write: $del both landed, no row left"; else echo "FAIL: deletion during a first write: $del ok=$ok, $n row(s)"; exit 1; fi
+  exit 0
 fi
 # The clear is stuck past its timeout: the owner's "no" and save still land.
 reset; q "BEGIN; $write_sql COMMIT;"

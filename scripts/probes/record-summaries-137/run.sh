@@ -47,10 +47,10 @@ run "$db" "$here/cases.sql"
 # Each race on its own copy, side by side.
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 pids=()
-for i in 0 1 2 3 4 5; do
+for i in 0 1 2 3 4 5 6 7; do
   sql "CREATE DATABASE ${db}_r$i TEMPLATE $db"
 done
-for i in 0 1 2 3 4 5; do
+for i in 0 1 2 3 4 5 6 7; do
   "$here/race.sh" "${db}_r$i" "$i" >"$tmp/$i" 2>&1 & pids+=($!)
 done
 bad=0

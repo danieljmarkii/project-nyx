@@ -149,6 +149,8 @@ SELECT probe('W14 an answer that is not an object', 'service_role', NULL,
   $s$INSERT INTO public.record_summaries (pet_id, facts_hash, answer, facts, note_quotes, model, copy_version) VALUES ('aaaaaaaa-0000-4000-8000-0000000000a1', public.h(), '[]', '[]', '[]', 'm', 'v1') ON CONFLICT (pet_id) DO UPDATE SET facts_hash = EXCLUDED.facts_hash, answer = EXCLUDED.answer, facts = EXCLUDED.facts, note_quotes = EXCLUDED.note_quotes, model = EXCLUDED.model, copy_version = EXCLUDED.copy_version$s$, $c$SELECT left_all()$c$, '23514');
 SELECT probe('W15 facts that are not a list', 'service_role', NULL,
   $s$INSERT INTO public.record_summaries (pet_id, facts_hash, answer, facts, note_quotes, model, copy_version) VALUES ('aaaaaaaa-0000-4000-8000-0000000000a1', public.h(), '{"s":"new"}', '{}', '[]', 'm', 'v1') ON CONFLICT (pet_id) DO UPDATE SET facts_hash = EXCLUDED.facts_hash, answer = EXCLUDED.answer, facts = EXCLUDED.facts, note_quotes = EXCLUDED.note_quotes, model = EXCLUDED.model, copy_version = EXCLUDED.copy_version$s$, $c$SELECT left_all()$c$, '23514');
+SELECT probe('W15b a missing answer', 'service_role', NULL,
+  $s$UPDATE public.record_summaries SET answer = NULL WHERE pet_id = 'aaaaaaaa-0000-4000-8000-0000000000a1'$s$, $c$SELECT left_all()$c$, '23514');
 SELECT probe('W16 a pet that does not exist', 'service_role', NULL,
   $s$INSERT INTO public.record_summaries (pet_id, facts_hash, answer, facts, note_quotes, model, copy_version) VALUES ('dddddddd-0000-4000-8000-0000000000d1', public.h(), '{"s":"new"}', '[]', '[]', 'm', 'v1') ON CONFLICT (pet_id) DO UPDATE SET facts_hash = EXCLUDED.facts_hash, answer = EXCLUDED.answer, facts = EXCLUDED.facts, note_quotes = EXCLUDED.note_quotes, model = EXCLUDED.model, copy_version = EXCLUDED.copy_version$s$, $c$SELECT left_all()$c$, '23514');
 SELECT probe('W17 after a no to record_reading', 'service_role', NULL,
@@ -225,18 +227,19 @@ SELECT probe('S1 a scope outside the set is refused', 'authenticated', 'aaaaaaaa
 
 -- ── C-31: no refusal names a value ─────────────────────────────────────────
 INSERT INTO probe_results (label, who, want, got, msg)
-SELECT 'the refusals are 137''s constants or a table CHECK', 'catalog', '0', count(*)::text, string_agg(DISTINCT msg, ' | ')
+SELECT 'the refusals are 137''s constants, never a table CHECK', 'catalog', '0', count(*)::text, string_agg(DISTINCT msg, ' | ')
   FROM probe_results
  WHERE got = '23514' AND label ~ '^W'
    AND msg NOT IN ('record_summaries: no_consent', 'record_summaries: source_gone',
-                   'record_summaries: a quote is malformed', 'record_summaries: a summary''s pet never changes')
-   AND msg !~ '^new row for relation "record_summaries" violates check constraint "record_summaries_\w+"$';
+                   'record_summaries: a quote is malformed', 'record_summaries: a value is malformed',
+                   'record_summaries: a summary''s pet never changes');
 INSERT INTO probe_results (label, who, want, got, msg)
 SELECT 'each refusal is for its own reason', 'catalog', '0', count(*)::text, string_agg(label || ': ' || msg, ' | ')
   FROM probe_results
- WHERE (label ~ '^W(5|6|7|8|9|10) ' AND msg <> 'record_summaries: source_gone')
-    OR (label ~ '^W(12|16|17|18|19) ' AND msg <> 'record_summaries: no_consent')
-    OR (label ~ '^W11' AND msg <> 'record_summaries: a quote is malformed');
+ WHERE (label ~ '^W(5|6|7|8|9|10|16) ' AND msg <> 'record_summaries: source_gone')
+    OR (label ~ '^W(12|17|18|19) ' AND msg <> 'record_summaries: no_consent')
+    OR (label ~ '^W4 ' AND msg <> 'record_summaries: a summary''s pet never changes')
+    OR (label ~ '^W1(1|3|4|5)' AND msg NOT IN ('record_summaries: a value is malformed', 'record_summaries: a quote is malformed'));
 
 SELECT n, CASE WHEN want = got THEN 'pass' ELSE 'FAIL' END AS verdict, who, label, want, got, msg
   FROM probe_results ORDER BY n;
