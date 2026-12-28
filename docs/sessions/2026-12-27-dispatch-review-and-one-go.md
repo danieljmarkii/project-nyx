@@ -51,6 +51,8 @@ The closing line of #1852 said that no reviewer had read its last fixes. The PM'
 
 **Taking the hand over out had left a hole of its own.** Each new chat used to start from a fresh copy of the repository, so a fix to dispatch reached a running project with the next hand over. One chat now runs a project to its end on the version it began with, and nothing said so. It now looks for a newer one on `main` at each run and takes it in first.
 
+**Then others read the corrections, twice.** The first look found 19 things in this round's own fixes, one of them unsafe: a piece whose second half was still open would have read as finished. The second found 11 in what that had changed. The one that mattered: with a newer dispatch waiting on `main`, the morning update could say "nothing" to a PM it was waiting for. A checker caught one more unsafe fix there too. It stops at that. Two looks a pull request is the rule, so the last fixes have tests and deliberate breakages behind them, and no reader.
+
 While this was built, the PM started Workflow v3 in another chat. Its first row ran on `go project`, and dispatch held the two rows that edit these same files until this merges.
 
 ## What broke on the way
@@ -74,6 +76,7 @@ While this was built, the PM started Workflow v3 in another chat. Its first row 
 - **When the PM doubts a rule, measure the rule.** This one was set in October for a real need, the platform took the need away in December, and the rule went on costing words. It had been retuned twice, once by this build, before anyone asked whether it should exist.
 - **Ask what else a thing did before you take it out.** The hand over was there to keep a chat small. It also kept a running project on the newest dispatch, and nobody had written that down.
 - **A stop that never fires looks like good news.** Test each stop on a real page, in the form the page really has.
+- **Somebody else checks the correction too.** Twice a checker tried a correction on the case next door, and showed it letting work start on a piece that was only half there.
 - **A ruling is not in force until something checks it.** The simulator check and one go per project were both ruled in November, and neither took hold.
 
 ## Left alone on purpose
