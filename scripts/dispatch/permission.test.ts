@@ -2,7 +2,7 @@
 // 2026-11-22 shape: `blocked`, `needs_action: "Approve or deny Bash"`, no wake sent.
 
 import type { Launch } from './plan.ts';
-import { findPrompts, promptLine, unread, type PromptInput } from './permission.ts';
+import { askedAfter, findPrompts, promptLine, unread, type PromptInput } from './permission.ts';
 
 const S = 'session_01PR15';
 const LAUNCH: Launch = { project: 'Workflow v2', row: '15', issue: 'CUL-2880', session: S, branch: 'claude/workflow-v2-pr15-11221500', at: '2026-11-22T15:00:00Z' };
@@ -140,5 +140,31 @@ describe('a child on a permission prompt', () => {
 
   it('with no title read, the session id stands in', () => {
     expect(findPrompts(base({ titles: undefined }))[0]?.title).toBe(S);
+  });
+});
+
+// CUL-3228: PR-01 merged, its session stopped on a question, and the Board said "Needs you: nothing".
+describe('a question asked after its row merged', () => {
+  const asked = (over: Partial<Parameters<typeof askedAfter>[0]> = {}) => askedAfter({ launches: [LAUNCH], sessions: { [S]: 'review_ready' }, needsAction: { [S]: 'Needs your ruling: A or B?' }, titles: { [S]: 'The label' }, ...over });
+
+  it('is named, by its own words or by the title it waits under', () => {
+    expect(asked()).toEqual({ asked: [{ row: 'PR-15', session: S, title: 'The label', asks: 'Needs your ruling: A or B?' }], unread: [] });
+    expect(asked({ needsAction: {}, titles: { [S]: 'Needs you · ruling · Fixture PR-15' } }).asked).toMatchObject([{ asks: 'it does not say what' }]);
+    expect(asked({ sessions: { [S]: 'completed' }, titles: undefined }).asked).toMatchObject([{ title: S }]);
+    expect(asked({ launches: [LAUNCH, LAUNCH] }).asked).toHaveLength(1);
+    // Its own row has merged, so a merge it waits for is another one.
+    expect(asked({ needsAction: { [S]: 'waiting for your merge' } }).asked).toHaveLength(1);
+  });
+
+  it('one that asks nothing, is at work or is gone is not', () => {
+    for (const none of [null, undefined, ' ']) expect(asked({ needsAction: { [S]: none } })).toEqual({ asked: [], unread: [] });
+    for (const b of ['working', 'gone'] as const) expect(asked({ sessions: { [S]: b } })).toEqual({ asked: [], unread: [] });
+  });
+
+  it('one nobody read is said, never taken for one that asks nothing', () => {
+    expect(asked({ needsAction: {} })).toEqual({ asked: [], unread: [S] });
+    expect(asked({ needsAction: { [S]: null }, titles: undefined })).toEqual({ asked: [], unread: [S] });
+    expect(asked({ sessions: {}, needsAction: {} })).toEqual({ asked: [], unread: [S] });
+    expect(asked({ sessions: {}, titles: { [S]: 'Needs you · ruling' } }).asked).toHaveLength(1);
   });
 });

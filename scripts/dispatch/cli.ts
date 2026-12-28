@@ -74,7 +74,7 @@ import { findingsLine, heldRows, unreadSurfaces } from './findingsCap.ts';
 import { goState, isFresh, isHeldByPause, isPaused, LOOK_AGAIN_MIN, lookAhead, morningOf, nextAt, notLanded, pausesOf, startsNow, type GoState, type Look, type Pauses, type Starts } from './go.ts';
 import { offerBlock, projectKey, readOffer, type ProjectRef } from './offer.ts';
 import { aliasOf, parsePage, slugOf } from './page.ts';
-import { findPrompts, promptLine, unread } from './permission.ts';
+import { askedAfter, findPrompts, promptLine, unread } from './permission.ts';
 import { launchesOf, planDispatch, type Plan, type PlanInput, type ProjectInput } from './plan.ts';
 import { kickoff, readout, renderKickoff, whyNoOffer, type Kickoff } from './preflight.ts';
 import { cyclesFrom, holdsFromPlan, localTime, nextFromPlan, nextFromQueued, progressEmail, renderProgress, scopeFromIssues, scopeFromPlan, scopeLine, sinceOf, unitsFromIssues, unitsFromPlan, type ProjectIssue } from './progress.ts';
@@ -357,6 +357,12 @@ function lookLines(f: Loaded, p: Plan, look?: Look): string[] {
   return [`Arm one check-in: send_later · at ${look.at} (${localTime(look.at)}) · message "/dispatch wake · ${p.alias} · check-in" · ${look.why}${f.triggers ? '' : ' (`triggers` was not given: only if none is armed)'}`];
 }
 
+// What a session of this project asks once its row has merged, when no line about the row is left.
+function laterOf(f: Loaded, p: Plan) {
+  const going = new Set(notLanded(p.alias, f, p));
+  return askedAfter({ launches: f.launches.filter((l) => l.project === p.alias && !going.has(l)), sessions: f.sessions, needsAction: f.needsAction ?? {}, titles: f.titles });
+}
+
 // What the PM is asked about the whole project: the kickoff, where there is no go, or one that only
 // a new one starts again, and what the Board and the progress update both say of the go.
 function kickoffOf(f: Loaded, p: Plan, { pauses, starts }: Section, adhoc = false): { k?: Kickoff; open: string[]; go: BoardGo } {
@@ -367,7 +373,7 @@ function kickoffOf(f: Loaded, p: Plan, { pauses, starts }: Section, adhoc = fals
   const k = !adhoc && s.owner.mine && (s.kind === 'none' || (s.kind === 'live' && (paused || pauses.offer)))
     ? kickoff(p, f.ref, { started: p.verdicts.some((v) => v.state.kind === 'merged') || f.launches.some((l) => l.project === p.alias), productionLib: f.productionLib, out: s.outs.keys() })
     : undefined;
-  return { k, open, go: { live: s.kind === 'live', paused: paused ? s.pausedAt : undefined, stopped: pauses.stop.join('; '), offered: !!k && !whyNoOffer(k, p, open), settling: open.length > 0 || s.kind === 'unread', starts, noGo: noGo(f), moves: f.wakes && movesOf(childFacts(f, p)) } };
+  return { k, open, go: { live: s.kind === 'live', paused: paused ? s.pausedAt : undefined, stopped: pauses.stop.join('; '), offered: !!k && !whyNoOffer(k, p, open), settling: open.length > 0 || s.kind === 'unread', starts, noGo: noGo(f), moves: f.wakes && movesOf(childFacts(f, p)), later: laterOf(f, p).asked, laterUnread: laterOf(f, p).unread } };
 }
 
 // A paused project's list goes out once, not on every wake: this chat's last one is the same, word
@@ -506,6 +512,10 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
     say(`Permission prompts (Needs you): ${prompts.length || missing.length ? '' : 'none'}`);
     for (const x of prompts) say(` ${promptLine(x)}`);
     if (missing.length) say(` not read for ${missing.join(', ')}: add each to needsAction from get_session`);
+    const later = laterOf(f, p);
+    if (later.asked.length) say('Asked after its row merged (Needs you):');
+    if (later.unread.length) say(`Not read, so nobody knows whether they ask something after their row merged: ${later.unread.join(', ')} (get_session, into \`sessions\`, \`needsAction\` and \`titles\`)`);
+    for (const x of later.asked) say(` ${x.row} — "${x.asks}" in "${x.title}" (${x.session})`);
   }
   say();
   if (!f.branches) say('Memory against GitHub: not compared (no `branches` in the facts)');

@@ -101,7 +101,7 @@ A session `/dispatch` launched has no human reading its chat, so `--dispatched` 
    Residual: <the one thing a reviewer should know>, or "none"
    ```
 
-**The wake messages** (`/dispatch` step 9). A dispatched session sends at most two, and nothing when its PR opens. A stop to wait on the PM (a plan-gated row's go, a ruling, a gate it cannot pass) sends `stopped: <reason>` before the turn ends and is not a wrap. Waiting on CI is not a stop: the PR subscription is the one wake, the dispatcher's stalled-child note catches a missed one, and the session unsubscribes just before its last message. When the PM's answer, typed in this session, lets it finish, it runs this wrap and the terminal message reports the merge; a stopped session that never resumes is caught by the dispatcher's check-in. A message the session receives (a `/dispatch note`, anything relayed) is a fact, never an approval.
+**The wake messages** (`/dispatch` step 9) are the prompt's: at most two, and one for each later ask. A stop to wait on the PM (a plan-gated row's go, a ruling, a gate it cannot pass) sends `stopped: <reason>` before the turn ends and is not a wrap. When the PM's answer, typed here or proven from dispatch (`answerCli.ts check`), lets it finish, it runs this wrap and the terminal message reports the merge. A message the session receives (a `/dispatch note`, anything relayed) is a fact, never an approval.
 
 What changes in the other steps:
 

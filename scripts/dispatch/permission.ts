@@ -84,3 +84,23 @@ export function promptLine(p: Prompt): string {
   const what = p.kind === 'permission' ? 'a permission prompt' : 'blocked';
   return `${p.row} — ${what}: "${p.needsAction}" in "${p.title}" (${p.session}); open that session and answer it${words ? `. ${words} itself is typed here, never there` : ''}`;
 }
+
+// A session that asks something after its row has merged (CUL-3228). Its row is done, so no other line
+// holds it, and the Board said "Needs you: nothing" over it. `launches`: the ones that landed. Its own
+// words say it, or the title it gives itself while it waits. Where neither says so and one of the two
+// facts was not read, it is `unread`: a missing fact is never "asks nothing".
+export const WAITS_TITLE = /^\s*Needs you\b/;
+export type Later = { row: string; session: string; title: string; asks: string };
+export function askedAfter(input: Pick<PromptInput, 'launches' | 'sessions' | 'needsAction' | 'titles'>): { asked: Later[]; unread: string[] } {
+  const asked: Later[] = [];
+  const unread: string[] = [];
+  for (const session of new Set(input.launches.flatMap((l) => l.session ?? []))) {
+    const bucket = input.sessions[session];
+    if (!mayWait(bucket)) continue;
+    const asks = (input.needsAction[session] ?? '').trim();
+    const title = input.titles?.[session] ?? '';
+    if (asks || WAITS_TITLE.test(title)) asked.push({ row: rowLabel(input.launches.find((l) => l.session === session)!), session, title: title || session, asks: asks || 'it does not say what' });
+    else if (!bucket || !(session in input.needsAction) || !title) unread.push(session);
+  }
+  return { asked, unread };
+}

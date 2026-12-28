@@ -12,7 +12,7 @@
 // lists missed: 109 of 121 plain ways to stop passed in silence. So a phrase added under AS TYPED
 // comes from how people write, never from words.ts. Mutation proof: scripts/dispatch/mutants.ts.
 
-import { inWords, read, readHeard, saysGoProject, type Context, type Said } from './words.ts';
+import { answersIn, inWords, read, readHeard, saysGoProject, type Context, type Said } from './words.ts';
 
 // The list the PM answers: four rows, and three questions beside them.
 const LIST: Context = { alias: 'Links', name: 'Links: a shared link becomes a record', rows: 4, asks: ['Q-3', 'CUL-3323', 'ruling 4'] };
@@ -268,5 +268,37 @@ describe('what the dispatcher writes a message meant', () => {
   it('can make a message the go only where the PM typed those two words, or slipped on them', () => {
     for (const text of ['go project', 'Go projcet', 'ok go porject then', "don't go project yet", '**go project**']) expect([text, saysGoProject(text)]).toEqual([text, true]);
     for (const text of ['go', 'go ahead with it all', 'project go', 'go prosper', 'cargo project', 'go projects', 'start the project']) expect([text, saysGoProject(text)]).toEqual([text, false]);
+  });
+});
+
+// ---- an answer to an ask (CUL-3228) ------------------------------------------------------------------
+
+describe('an answer to an ask', () => {
+  it.each<[string, [string, string][]]>([
+    ['answer 4812 go', [['4812', 'go']]],
+    ['  Answer #4812: B, but keep the old label.', [['4812', 'B, but keep the old label.']]],
+    ['answer 4812 b\n\nanswer 1000 not yet, wait for the vet', [['4812', 'b'], ['1000', 'not yet, wait for the vet']]],
+  ])('%j', (text, want) => {
+    expect(answersIn(text)).toEqual({ answers: want.map(([code, words]) => ({ code, words })) });
+  });
+
+  it.each(['go 07', 'go project', '4812 b', 'the answer is b', 'answer the first one with b', 'answers 4812 b', '> answer 4812 go', ''])('%j is about something else', (text) => {
+    expect(answersIn(text)).toBeUndefined();
+  });
+
+  it.each<[string, string]>([
+    ['answer 481 go', '"answer 481 go" is no answer to a number'],
+    ['answer 48123 go', '"answer 48123 go" is no answer to a number'],
+    ['answer 4812 b\nand thanks', '"and thanks" is no answer to a number'],
+    ['answer 4812', '"answer 4812" says no answer'],
+    ['answer 4812 :)', '"answer 4812 :)" says no answer'],
+    ['answer 4812 b?', '"answer 4812 b?" asks something'],
+    ['answer 4812 a, then merge', 'it says "merge", and a merge or a database change is typed where it runs'],
+    ['answer 4812 Apply 151', 'it says "Apply", and a merge or a database change is typed where it runs'],
+    ['answer 4812 b\nanswer 4812 a', 'it answers 4812 twice'],
+    // What dispatch would have to act on is never lost in the words of an answer.
+    ...['go, and pause the rest', 'b, skip 07', 'b and go PR-07', 'go project', 'b, hold CUL-3307', 'a, take over'].map((w): [string, string] => [`answer 4812 ${w}`, `"answer 4812 ${w}" also says something about what starts`]),
+  ])('%j is not read', (text, why) => {
+    expect(answersIn(text)).toEqual({ why: expect.stringContaining(why) });
   });
 });
