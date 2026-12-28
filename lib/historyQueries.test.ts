@@ -60,6 +60,7 @@ import {
   type DayPageScope,
   type HistoryRow,
 } from './historyQueries';
+import { noteOnOneLine } from './noteQuote';
 import { toLocalDayKey } from './utils';
 
 const PET = 'pet-1';
@@ -777,6 +778,16 @@ describe('search — named fields, wildcards escaped, the entry\'s note read, a 
     expect(await found('stairs 10_%')).toEqual([]);
   });
 
+  it('finds words across any gap the row draws as one space, however it was typed', async () => {
+    const gaps = ['\n', '\n\n', ' \n', '\r\n', '\t', '  ', '     ', '\n \n\t \n'];
+    gaps.forEach((gap, i) => insertEvent(`gap-${i}`, localAt(12, 9, i).toISOString(), 'vomit', { notes: `Vomited${gap}blood in it` }));
+    const all = gaps.map((_, i) => `gap-${i}`);
+    for (const gap of gaps) expect(noteOnOneLine(`Vomited${gap}blood in it`)).toBe('Vomited blood in it');
+    expect(await found('vomited blood')).toEqual(all);
+    expect(await found('vomited   blood')).toEqual(all);
+    expect(await found('vomitedblood')).toEqual([]);
+  });
+
   it('never finds another pet\'s note, a deleted entry\'s, or a look\'s', async () => {
     seedRich();
     insertEvent('n-theirs', localAt(12, 9).toISOString(), 'itch', { pet: OTHER_PET, notes: 'zebra' });
@@ -791,7 +802,9 @@ describe('search — named fields, wildcards escaped, the entry\'s note read, a 
 
   it('one searched field is a note, and it is the entry\'s', () => {
     expect(SEARCH_READS_NOTES).toBe(true);
-    expect(SEARCHED_FIELDS.filter((f) => /note/i.test(f))).toEqual(["replace(e.notes, char(10), ' ')"]);
+    const notes = SEARCHED_FIELDS.filter((f) => /note/i.test(f));
+    expect(notes).toHaveLength(1);
+    expect(notes[0].match(/\w+\.notes/g)).toEqual(['e.notes']);
   });
 
   it('an empty or blank search is no condition at all', () => {

@@ -394,9 +394,15 @@ export async function readHistoryCourses(petId: string): Promise<HistoryCourse[]
  */
 export const SEARCH_READS_NOTES: boolean = true;
 
-/** The entry's note, its line breaks read as spaces: the row draws it on one line
- *  (`noteOnOneLine`), so words the owner reads side by side are found side by side. */
-const NOTE_FIELD = "replace(e.notes, char(10), ' ')";
+/** The entry's note as the row draws it (`noteOnOneLine`): tabs, line breaks and runs of
+ *  spaces read as one space, so words the owner reads side by side are found side by side. A
+ *  run collapses by writing each space as a pair of control characters no note holds,
+ *  dropping every pair turned inside out, and writing what is left back as a space. */
+const NOTE_FIELD = (() => {
+  const spaced = "replace(replace(replace(e.notes, char(13), ' '), char(10), ' '), char(9), ' ')";
+  const pair = 'char(1) || char(2)';
+  return `replace(replace(replace(${spaced}, ' ', ${pair}), char(2) || char(1), ''), ${pair}, ' ')`;
+})();
 
 /** The named fields a search reads (§3.7): the food's brand and product, the medicine's
  *  generic and brand names, and the regimen's own name for a dose with no library item
@@ -422,7 +428,9 @@ export function searchCondition(term: string | null | undefined): { sql: string;
   if (t.length === 0) return null;
   const pattern = `%${escapeLike(t)}%`;
   const parts: string[] = SEARCHED_FIELDS.map((field) => `${field} LIKE ? ESCAPE '\\'`);
-  const params: string[] = SEARCHED_FIELDS.map(() => pattern);
+  // The note is matched with its spaces collapsed, so the typed words are too.
+  const notePattern = `%${escapeLike(t.replace(/\s+/g, ' '))}%`;
+  const params: string[] = SEARCHED_FIELDS.map((field) => (field === NOTE_FIELD ? notePattern : pattern));
   const labelled = typesWhoseLabelContains(t);
   if (labelled.length > 0) {
     parts.push(`e.event_type IN (${labelled.map(() => '?').join(', ')})`);
