@@ -1207,3 +1207,14 @@ describe('A saved log never reads as a failed save (CUL-3177)', () => {
     expect(onLogged).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('the note box says where the note goes (CUL-3334)', () => {
+  it.each([
+    ['cough', 'Printed on the vet report.'],
+    ['stool_normal', 'May be printed on the vet report, with a photo.'],
+    ['other', 'Not printed on the vet report.'],
+  ])('%s', (type, cue) => {
+    const { getAllByText } = renderConfirm(type);
+    expect(getAllByText(/printed on the vet report/i).map((n) => n.props.children)).toEqual([cue]);
+  });
+});

@@ -1,0 +1,52 @@
+import { SYMPTOM_TYPES, type EventTypeKey } from './eventTypes';
+
+// What happens to a note typed on an entry (`events.notes`), said under the box it is typed
+// in (CUL-3334, the ruling of 2026-11-29). The app never said that a note leaves on the vet
+// report, so a sentence about a person could reach a clinic without a cue.
+//
+// THE LINE DIFFERS BY TYPE because the report does (`generate-report/report.ts`): a symptom's
+// note always prints, a normal stool's only as a photo's caption, a meal's only when the
+// food is a treat, human food or off the trial diet, and a dose, a weigh-in or an Other never.
+// `guards/eventNoteCue.test.ts` pins these lines to that source, so a build that prints more
+// notes has to change the line with it.
+//
+// Where the answer is not certain the line errs toward "may be printed", never toward "not":
+// an extra warning costs a sentence, a missing one carries her words to a clinic unannounced.
+// So a meal does not name its rule (which treats print also depends on the trial a report
+// covers); a stool does not promise "if there's a photo" (the report merges two logged within
+// a minute, so this entry's note can print under the OTHER one's photo); and a type this
+// build does not know gets the same warning.
+//
+// A look's note is a different column with its own cue (`lib/lookCard.ts`).
+
+export const NOTE_PRINTED = 'Printed on the vet report.';
+export const NOTE_MAY_PRINT_WITH_PHOTO = 'May be printed on the vet report, with a photo.';
+export const NOTE_MAY_PRINT_BY_FOOD = 'May be printed on the vet report, depending on the food.';
+export const NOTE_NOT_PRINTED = 'Not printed on the vet report.';
+export const NOTE_MAY_PRINT = 'May be printed on the vet report.';
+export const NOTE_AI_READS = 'AI can read it too.';
+
+function printCue(type: string | null): string {
+  if (SYMPTOM_TYPES.has(type as EventTypeKey)) return NOTE_PRINTED;
+  switch (type) {
+    case 'stool_normal':
+      return NOTE_MAY_PRINT_WITH_PHOTO;
+    case 'meal':
+      return NOTE_MAY_PRINT_BY_FOOD;
+    case 'medication':
+    case 'weight_check':
+    case 'other':
+      return NOTE_NOT_PRINTED;
+    default:
+      return NOTE_MAY_PRINT;
+  }
+}
+
+/**
+ * The line under an entry's note box. `aiReads` is true only while AI reading is on AND the
+ * owner has said yes to it; no caller passes it until that yes exists, so the half that names
+ * AI is dark.
+ */
+export function eventNoteCue(type: string | null, aiReads = false): string {
+  return aiReads ? `${printCue(type)} ${NOTE_AI_READS}` : printCue(type);
+}

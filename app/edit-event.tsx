@@ -11,6 +11,7 @@ import { ThemedText } from '../components/ui/ThemedText';
 import { Header } from '../components/ui/Header';
 import { HeaderAction } from '../components/ui/HeaderAction';
 import { EVENT_TYPES, EventTypeKey, hasPerIncidentRead } from '../constants/eventTypes';
+import { eventNoteCue } from '../constants/eventNoteCue';
 import { BowlEditor, type BowlPickerFood, type StagedBowlFood } from '../components/log/BowlEditor';
 import { loadMealBowls, type AppBowl } from '../lib/mealBowls';
 import { componentRowName } from '../lib/mealBowlLabel';
@@ -1350,6 +1351,7 @@ export default function EditEventModal() {
           onChangeText={setNotes}
           maxLength={300}
         />
+        <ThemedText style={styles.noteCue}>{eventNoteCue(eventType)}</ThemedText>
       </EditBlock>
     </EditCard>
   );
@@ -1365,7 +1367,7 @@ export default function EditEventModal() {
         maxLength={LOOK_NOTE_MAX}
         accessibilityLabel="Note"
       />
-      <ThemedText style={styles.lookNoteCue}>{LOOK_NOTE_CUE}</ThemedText>
+      <ThemedText style={styles.noteCue}>{LOOK_NOTE_CUE}</ThemedText>
     </EditBlock>
   ) : null;
 
@@ -1622,7 +1624,7 @@ const styles = StyleSheet.create({
     marginBottom: theme.space0_5,
   },
   // The note's destination cue, under the field it describes.
-  lookNoteCue: {
+  noteCue: {
     fontSize: theme.textXS,
     color: theme.colorTextTertiary,
     lineHeight: theme.lineHeightXS,

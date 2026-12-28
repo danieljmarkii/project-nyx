@@ -454,3 +454,16 @@ describe('a sync that lands between the save\'s check and its write (CUL-2772)',
     failed.mockRestore();
   });
 });
+
+describe('the note box says where the note goes (CUL-3334)', () => {
+  it.each([
+    ['itch', 'Printed on the vet report.'],
+    ['meal', 'May be printed on the vet report, depending on the food.'],
+    ['medication', 'Not printed on the vet report.'],
+    // A row from a build that knows more types than this one.
+    ['skin_reaction', 'May be printed on the vet report.'],
+  ])('%s', async (type, cue) => {
+    const { getAllByText } = await open(type);
+    expect(getAllByText(/printed on the vet report/i).map((n) => n.props.children)).toEqual([cue]);
+  });
+});

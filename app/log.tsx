@@ -27,6 +27,7 @@ import { TextField } from '../components/ui/TextField';
 import { NumberField } from '../components/ui/NumberField';
 import { TimeEditSheet } from '../components/ui/TimeEditSheet';
 import { EVENT_TYPES, EventTypeKey, hasPerIncidentRead } from '../constants/eventTypes';
+import { eventNoteCue } from '../constants/eventNoteCue';
 import { commitToneOf } from '../lib/commitTone';
 import { usePetStore, resolveRecordPetName } from '../store/petStore';
 import { useWidgetPetLink } from '../hooks/useWidgetPetLink';
@@ -1278,15 +1279,18 @@ export default function LogModal() {
   // `label` set: the note leads the step and asks its question (P10, Other only).
   function renderNotesInput(label?: string) {
     return (
-      <TextField
-        multiline
-        label={label}
-        placeholder={label ? 'A sentence is plenty' : 'Add a note (optional)'}
-        accessibilityLabel={label ?? 'Note'}
-        value={notes}
-        onChangeText={setNotes}
-        maxLength={300}
-      />
+      <View style={styles.noteBlock}>
+        <TextField
+          multiline
+          label={label}
+          placeholder={label ? 'A sentence is plenty' : 'Add a note (optional)'}
+          accessibilityLabel={label ?? 'Note'}
+          value={notes}
+          onChangeText={setNotes}
+          maxLength={300}
+        />
+        <ThemedText style={styles.noteCue}>{eventNoteCue(selectedType)}</ThemedText>
+      </View>
     );
   }
 
@@ -1577,6 +1581,13 @@ const styles = StyleSheet.create({
   simpleScroll: {
     padding: theme.space3,
     gap: theme.space2,
+  },
+  noteBlock: { gap: theme.space0_5 },
+  // Where the note goes, under the field it describes.
+  noteCue: {
+    fontSize: theme.textXS,
+    color: theme.colorTextTertiary,
+    lineHeight: theme.lineHeightXS,
   },
 
   // ── Bottom action bar ──
