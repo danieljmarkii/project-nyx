@@ -46,6 +46,8 @@ const MUTANTS: Mutant[] = [
   { check: '"when it\'s green" is no condition', file: S, from: ".replace(GREEN, '')", to: '' },
   { check: '`skip` is never let by', file: S, from: '(?:go|start|launch)(?:\\s+(?:and', to: '(?:go|start|launch|skip)(?:\\s+(?:and' },
   { check: 'nor is a go that names no row', file: S, from: '|\\d\\d[a-z]?))+|please', to: '|\\d\\d[a-z]?|[\\w\\s]+))+|please' },
+  { check: 'a failed review with a pass left takes it', file: S, from: '(?:1 of \\d+|(\\d+) of (?!\\1\\))\\d+)', to: '(?:never)' },
+  { check: 'one with none left is the PM\'s', file: S, from: '(?!\\1\\))', to: '' },
   { check: 'a review of an earlier commit is run again', file: S, from: "changed after it$/, 'have it", to: "never said$/, 'have it" },
   { check: 'an adversarial one may have no pass left', file: S, from: '(?!adversarial-reviewer )', to: '' },
   { check: 'a session record alone is not worth another', file: S, from: '(?!docs\\/sessions\\/[^\\s,]+ changed after it$)', to: '' },

@@ -61,6 +61,9 @@ describe('what is put right before anybody is asked', () => {
   it.each([
     ['a review nobody ran', { body: 'b' }, 'run that review'],
     ['a verdict line in another form', { body: 'Review: code-reviewer PASS' }, 'write it in the form'],
+    ['a failed review with a pass left', { body: 'Review: code-reviewer · FAIL · at abc1234 · pass 1 of 2' }, 'run the pass it has left'],
+    ['one that planned a single pass', { body: 'Review: code-reviewer · BROKEN · at abc1234 · pass 1 of 1' }, 'run the pass it has left'],
+    ['one of three', { body: 'Review: code-reviewer · FAIL · at abc1234 · pass 2 of 3' }, 'run the pass it has left'],
     ['a review of an earlier commit', { body: 'Review: code-reviewer · PASS · at abc1234 · pass 1 of 1', afterReview: { abc1234: ['lib/a.ts', 'docs/sessions/x.md'] } }, 'have it read this commit'],
     ['a review at a commit nobody here holds', { body: 'Review: code-reviewer · PASS · at abc1234 · pass 1 of 1', afterReview: { abc1234: 'is not a commit this clone holds, or is ambiguous' } }, 'fetch the branch'],
     ['no plan passed', { plan: null }, '--plan'],

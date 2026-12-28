@@ -51,6 +51,8 @@ const NO_PLAN = /^held: rule 10: no plan was passed/;
 const FIRST: [RegExp, string][] = [
   [/; no typed merge clears it$/, 'do what it says'],
   [/^held: rule 10: review \S+ is named in the plan and the body has no `Review:` line/, 'run that review'],
+  // One that failed gets its second pass before anybody is asked (§7).
+  [/^held: rule 10: review \S+ ended (?:FAIL|BROKEN) \(pass (?:1 of \d+|(\d+) of (?!\1\))\d+)\)/, 'fix what it found and run the pass it has left'],
   // Read before the last change, a review of this commit is missing too. An adversarial one may have
   // no pass left, and one that only a session record came after is not worth another.
   [/^held: rule 10: review (?!adversarial-reviewer )\S+ read \S+, and (?!docs\/sessions\/[^\s,]+ changed after it$).* changed after it$/, 'have it read this commit'],

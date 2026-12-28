@@ -18,7 +18,7 @@
 
 ## What December showed
 
-195 merges from December 7 to 28 were read again at the commit each one merged. Under today's rule 159 are held. 115 of those are one message with one question. In the other 44 the session had something of its own to put right first: a review nobody had run (20), a review of an earlier commit (21), a verdict line in the wrong form (14), some with more than one.
+195 merges from December 7 to 28 were read again at the commit each one merged. Under today's rule 159 are held. 109 of those are one message with one question. In the other 50 the session had something of its own to put right first: a review nobody had run (20), a review of an earlier commit (21), a verdict line in the wrong form (14), a failed review with a pass left, some with more than one.
 
 The replay changed the script twice. Eleven of the held ones came from sessions that never posted a plan, and the first version would have sent them to fetch one for ever. And one change was held over 79 files of one kind, a line each; files held for one reason are now one line.
 
@@ -26,7 +26,7 @@ The PM's own words from ten of those merges were read back, and all ten counted.
 
 ## What the reader broke
 
-The first code review failed it. "Merge all, skip the last one" was read as a yes to all, and a change that no longer fits with `main` could still be recorded as merged by the gate. Now a word that leaves something out is always asked about, and nothing is recorded for a change the check did not clear.
+The first code review failed it. "Merge all, skip the last one" was read as a yes to all, and a change that no longer fits with `main` could still be recorded as merged by the gate. Now a word that leaves something out is always asked about, and nothing is recorded for a change the check did not clear. The second read failed it too: dispatch's own manual still described the old way of asking, and a failed review with a pass left still went to the PM.
 
 ## What to watch
 
