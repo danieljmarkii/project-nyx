@@ -369,7 +369,7 @@ export function reachesOwners(c: Candidate, ctx: DarkContext): string[] {
     if (v !== undefined && !keyDark(v, listed) && !ownOnly(v, listed, ctx.ownAccounts)) why.push(`${k} is on for somebody else`);
   }
   // What worked before and broke. `Origin: diff` alone is not that: every find on new code carries it.
-  if (c.labels.some((l) => /regress/i.test(l)) || /(?<!\b(?:not|no|never)(?: a)? )\b(?:a regression|regressed)\b/i.test(`${c.title}\n${c.description}`)) why.push('it says it is a regression');
+  if (c.labels.some((l) => /regress/i.test(l)) || /(?<!\b(?:not|no|never)(?: a)? )\b(?:regression(?! (?:tests?|suites?|guards?))|regressed)\b/i.test(`${c.title}\n${c.description}`)) why.push('it says it is a regression');
   return why;
 }
 

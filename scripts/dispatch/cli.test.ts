@@ -1260,15 +1260,15 @@ describe('the core first, then one wave (CUL-3386)', () => {
   const ship = [9301, 9302].map((n) => finding(n, 'neither', { milestone: 'Before we ship', priority: n - 9299 }));
   const all = (landed: string[], over: Facts = {}) => facts({
     prs: landed.map((r) => merged(r)), findings: ship, ...SORTED, issues: { ...issues, ...Object.fromEntries(ship.map((c) => [c.id, { id: c.id, state: 'Todo', labels: [], blockedBy: [] }])) },
-    mainMigrations: ['supabase/migrations/149_before.sql'], ...over,
+    mainMigrations: ['supabase/migrations/149_before.sql'], project: page(['Done means (rows):', 'Ships at (row): none\n\nDone means (rows):']), ...over,
   });
   const tried = { createdAt: LATER, body: '**/dispatch core** · Fixture go\n\nNothing broke.' };
   it('names what waits while the core is open, and starts the wave on the go once it is done and tried', () => {
     const open = plan(all(['01'], { updates: [tried] }), WITH_GO).text;
-    expect(open).toContain('\nThe core: 1 of 6 rows merged, and no row reads as the one that ships it\nWaiting for the core, then the wave (up to 4):\n CUL-9301 — Finding 9301: it waits for the core\n');
+    expect(open).toContain('\nThe core: 1 of 6 rows merged\nWaiting for the core, then the wave (up to 4):\n CUL-9301 — Finding 9301: it waits for the core\n');
     expect(open).not.toContain('step 7b, one session each');
     const done = plan(all(core), WITH_GO).text;
-    expect(done).toContain('\nThe core is done: all 6 rows merged, the last 2026-12-24T17:00:00.000Z, and no row reads as the one that ships it. Say so to the PM first');
+    expect(done).toContain('\nThe core is done: all 6 rows merged, the last 2026-12-24T17:00:00.000Z. Say so to the PM first');
     expect(done).toContain('**/dispatch core** · Fixture go');
     const wave = plan(all(core, { updates: [tried] }), WITH_GO).text;
     expect(wave).toContain('\nStart now, no word needed (step 7b, one session each):\n CUL-9301 — Finding 9301\n CUL-9302 — Finding 9302\n');

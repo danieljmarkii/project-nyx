@@ -84,7 +84,7 @@ const said = (p: Plan, start = p.waveStart) => waveLines(p.wave!, 'Links', { sta
 describe('Links, replayed (Done when)', () => {
   it('its core is the 14 rows before the device pass, and the last three ship it', () => {
     const p = links(LANDED);
-    expect(p.core).toEqual({ rows: CORE.map((c) => c.row), ship: ['06', '06b', '06c'], later: [], from: 'titles' });
+    expect(p.core).toMatchObject({ rows: CORE.map((c) => c.row), ship: ['06', '06b', '06c'], later: [], from: 'issue', sure: true });
     expect(p.wave!.size).toBe(10);
   });
 
@@ -116,7 +116,7 @@ describe('Links, replayed (Done when)', () => {
   it('harm that holds a core row is never told to wait for the core', () => {
     const p = links('2026-12-16T18:00:00Z');
     expect(ids(p.wave!.first)).toEqual(['CUL-3236', 'CUL-3239']);
-    expect(said(p)).toContain('PR-04 waits for it');
+    expect(said(p)).toMatch(/CUL-3236 .*: PR-04, .* wait for it\n CUL-3239 .*: PR-08 waits for it/);
     expect(ids(p.wave!.waiting)).not.toContain('CUL-3236');
   });
 
@@ -372,7 +372,7 @@ describe('what let a find go by, in review (each released the go-live)', () => {
     expect(none().settle.map((x) => x.what).join()).toContain('write `Ships at (row): <NN>`');
     expect(said(none())).toContain('no row reads as the one that ships it');
     expect(none('Ships at (row): none').settle).toEqual([]);
-    expect(none('Ships at (row): none').core).toEqual({ rows: ['01', '02', '03'], ship: [], later: [], from: 'page' });
+    expect(none('Ships at (row): none').core).toMatchObject({ rows: ['01', '02', '03'], ship: [], later: [], from: 'page', sure: true });
   });
   it('a row that waits for a fix through another issue is never told to wait for each other', () => {
     const open = (over: Partial<PlanInput>, extra: Candidate[] = [], after = '—') => project(3, [find(1), ...extra], { rollbacks: [{ pr: 800, at: NOW }], project: { name: 'Small', description: small(3, GO_LIVE).replace('| Piece 1 | — |', `| Piece 1 | ${after} |`), url: URL }, ...over });
@@ -402,11 +402,70 @@ describe('what let a find go by, in review (each released the go-live)', () => {
   });
 });
 
+describe('what the second review let by', () => {
+  const at = (h: string) => `2026-12-19T${h}:00:00Z`;
+  const of = (p: Plan, id: string) => p.verdicts.find((v) => v.row === id)!;
+  const paged = (extra: string, means: string, line: string, finds: Candidate[], over: Partial<PlanInput> = {}) => {
+    const description = small(3, extra).replace(/, 90$/m, means) + `\n\n${line}`;
+    const p = parsePage(description);
+    return project(3, finds, { project: { name: 'Small', description, url: URL }, issues: Object.fromEntries([...p.rows.flatMap((r) => r.issues), ...finds.map((f) => f.id)].map((id) => [id, { id, state: Number(id.slice(4)) < 200 ? 'Done' : 'Todo', labels: [], blockedBy: [] }])), ...over });
+  };
+  it('a find that a row after the go-live builds is named, and holds it', () => {
+    for (const over of [{}, { liveSurfaces: ['x'] }, { description: 'TL;DR.\n\nDirection: QUIET\nTrigger: rare (timing)', keys: [], blocks: [] }, { description: 'TL;DR.\n\nDirection: neither', milestone: 'Before we ship', blocks: [] }]) {
+      const p = paged(`${GO_LIVE}\n| 91 | CUL-5001 | The warning shows again | PR-90 | A |`, ', 90, 91', 'Ships at (row): 90', [harm(1, over)]);
+      expect(p.wave!.named).toEqual([expect.objectContaining({ id: 'CUL-5001', holds: true, why: expect.stringContaining('PR-91 builds it, after the ship step') })]);
+      expect(of(p, '90').reasons).toContain('the wave: CUL-5001 not done');
+    }
+    // One in the go-live's own row holds nothing: it is that row.
+    const own = paged('| 90 | CUL-900, CUL-5001 | Go live | — | release |', ', 90', '', [harm(1)]);
+    expect(own.wave!.named).toEqual([expect.objectContaining({ id: 'CUL-5001', holds: false })]);
+  });
+  it('on a guess, no row that may ship it goes past an open find, whatever its title', () => {
+    const guess = (extra: string, means: string, finds = [find(1)], line = '') => paged(extra, means, line, finds, { goLives: {} });
+    const p = guess('| 90 | CUL-900 | Enable links for all owners | — | ops |', ', 90');
+    expect(of(p, '90').reasons).toEqual([expect.stringContaining('a "Ships at (row):" line on the page')]);
+    expect(p.settle.map((x) => x.what).join()).toContain('nothing certain says which row ships the project');
+    // Nor where another row reads as the one.
+    const masked = guess('| 90 | CUL-900 | Enable links for all owners | — | ops |\n| 91 | CUL-901 | Delete the links flag | PR-90 | ops |', ', 90, 91');
+    expect([masked.core.ship, masked.launch, of(masked, '90').reasons.length]).toEqual([['91'], [], 1]);
+    expect(said(masked)).not.toContain('Ships at (row): 91');
+    // The line settles it, and so does having no find.
+    expect(of(guess('| 90 | CUL-900 | Enable links for all owners | — | ops |', ', 90', [find(1)], 'Ships at (row): 90'), '90').reasons).toEqual(['the wave: CUL-5001 not done']);
+    expect(of(guess('| 90 | CUL-900 | Enable links for all owners | — | ops |', ', 90', []), '90').reasons).toEqual([]);
+  });
+  it('a go-live by its issue is the ship step whatever comes after it, or the line says', () => {
+    const after = paged(`${GO_LIVE}\n| 92 | CUL-902 | Read how owners use it | PR-90 | A |\n| 91 | CUL-901 | Delete the links flag | PR-92 | A |`, ', 90, 92, 91', '', [harm(1)]);
+    expect([after.core.ship, of(after, '90').reasons]).toEqual([['90', '92', '91'], ['the wave: CUL-5001 not done']]);
+    const none = paged(GO_LIVE, ', 90', 'Ships at (row): none', [harm(1)]);
+    expect([none.core.ship, none.settle.map((x) => x.what).join()]).toEqual([['90'], expect.stringContaining('leaves out PR-90')]);
+    const other = paged(`${GO_LIVE}\n| 91 | CUL-901 | The device pass | PR-01, PR-02, PR-03 | A |`, ', 90, 91', 'Ships at (row): 91', [harm(1)]);
+    expect([other.core.ship.sort(), other.core.rows, other.core.later, other.settle.length]).toEqual([['90', '91'], ['01', '02', '03'], [], 1]);
+  });
+  it('a fix that was rolled back is a find again, though its issue still says Done', () => {
+    const pr = (n: number, title: string, mergedAt: string) => ({ number: n, title, state: 'merged' as const, headRef: `claude/x-${n}`, createdAt: AT, mergedAt });
+    const p = project(3, [harm(1, { open: false })], { launches: [launched('CUL-5001')], prs: [...['01', '02', '03'].map((r, k) => pr(800 + k, `Small PR-${r}: it`, AT)), pr(850, 'Small: the warning (CUL-5001)', at('20'))], rollbacks: [{ pr: 850, at: at('22') }] });
+    expect(p.wave!.named).toEqual([expect.objectContaining({ id: 'CUL-5001', holds: true, why: expect.stringContaining('its fix, #850, was rolled back') })]);
+    expect(of(p, '90').reasons).toEqual(['the wave: CUL-5001 not done']);
+  });
+  it('a core row that waits through a row off the path, or for harm set aside, says so', () => {
+    const undone = { rollbacks: [{ pr: 800, at: NOW }] };
+    const through = project(3, [find(1, { blocks: ['CUL-970'] })], { ...undone, project: { name: 'Small', description: small(3, `${GO_LIVE}\n| 70 | CUL-970 | A tool | — | B |`).replace('| Piece 1 | — |', '| Piece 1 | PR-70 |'), url: URL } });
+    expect(ids(through.wave!.first)).toEqual(['CUL-5001']);
+    const aside = project(3, [harm(1, { blocks: ['CUL-900', 'CUL-100'], unusual: { quote: 'a warning can hide' } })], undone);
+    expect([ids(aside.wave!.first), aside.wave!.aside]).toEqual([['CUL-5001'], []]);
+  });
+  it('a page with no Done means line says what holds its go-live', () => {
+    const p = project(3, [find(1)], { project: { name: 'Small', description: small(3, GO_LIVE).replace(/Done means.*/, ''), url: URL } });
+    expect(of(p, '90').reasons).toEqual(["the core: the page's Done means (rows): line names no row that comes before it"]);
+  });
+});
+
 describe('what the core is', () => {
   const HEAD = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n';
   const core = (rows: string, means: string, more = '') => {
     const page: Page = parsePage(`${HEAD}${rows}\n\nDone means (rows): ${means}\n${more}`);
-    return coreOf(page, (r) => waitsFor(page, r, {}).rows);
+    const { ends: _ends, sure: _sure, ...rest } = coreOf(page, (r) => waitsFor(page, r, {}).rows);
+    return rest;
   };
   const RECORD = '| 01 | CUL-1 | The page | — | page |\n| 13 | CUL-2 | Your check on the phone, then the page replaces both old screens | PR-01 | release |\n| 16 | CUL-3 | The AI trial | — | page |\n| 19 | CUL-4 | Look back | PR-13 | decision |';
   it('read from titles, every other row is core, so a guess never opens the wave early', () => {
@@ -420,7 +479,7 @@ describe('what the core is', () => {
     expect(core(RECORD, '01, 13, 16, 19', '**Ships at (row):** PR-13')).toEqual(c);
   });
   it('a line that names a row nothing comes before leaves every other row core', () => {
-    expect(core(RECORD, '01, 13, 16', 'Ships at (row): 01')).toEqual({ rows: ['13', '16'], ship: ['01'], later: [], from: 'page' });
+    expect(core(RECORD, '01, 13, 16', 'Ships at (row): 01')).toEqual({ rows: ['16'], ship: ['01', '13'], later: [], from: 'page' });
     expect(parsePage(`${HEAD}${RECORD}\n\nShips at (row): when it is ready`).shipsAtUnread).toBe('when it is ready');
   });
   it('a page with no path has no core, and says so', () => {

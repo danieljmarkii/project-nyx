@@ -1163,6 +1163,16 @@ export function planDispatch(given: PlanInput): Plan {
     return [...on.rows, ...me.page.rows.filter((o) => o.id && o.issues.some((x) => on.issues.includes(x))).flatMap((o) => partsOf(o.id))];
   }, Object.values(input.goLives ?? {}));
   const coreLeft = core.rows.filter((r) => !mergedRow(r));
+  // The rows one waits for, straight or through another, on the path or off it.
+  const reached = (id: RowId) => {
+    const seen = new Set<RowId>();
+    const todo = me.page.rows.filter((r) => r.id === id);
+    for (let n = 0; n < todo.length; n++) {
+      const on = waitsFor(me.page, todo[n], input.issues);
+      for (const o of me.page.rows) if (o.id && o.id !== id && !seen.has(o.id) && (partsOf(o.id).some((x) => on.rows.includes(x)) || o.issues.some((x) => on.issues.includes(x)))) todo.push((seen.add(o.id), o));
+    }
+    return seen;
+  };
   const sort = input.findings
     ? sortFindings({
         now: input.now,
@@ -1259,7 +1269,7 @@ export function planDispatch(given: PlanInput): Plan {
   const heldBy = new Map<string, RowId[]>();
   for (const id of coreLeft) {
     const r = me.page.rows.find((x) => x.id === id)!;
-    const todo = [...r.issues, ...waitsFor(me.page, r, input.issues).issues];
+    const todo = [r, ...me.page.rows.filter((x) => reached(id).has(x.id) && !mergedRow(x.id))].flatMap((x) => [...x.issues, ...waitsFor(me.page, x, input.issues).issues]);
     for (let n = 0; n < todo.length; n++)
       for (const x of [...(input.issues[todo[n]]?.blockedBy ?? []).filter((b) => b.open).map((b) => b.id), ...(input.findings ?? []).filter((c) => c.open && c.blocks?.includes(todo[n])).map((c) => c.id)]) if (!todo.includes(x)) todo.push(x);
     for (const x of todo) heldBy.set(x, [...(heldBy.get(x) ?? []), id]);
@@ -1269,7 +1279,8 @@ export function planDispatch(given: PlanInput): Plan {
         page: me.page, core, merged: mergedRow, landedAt: landed.length ? new Date(Math.max(...landed)).toISOString() : undefined, tried: input.tried, triedFirst: input.triedFirst,
         candidates: input.findings, sorted: sort!.sorted, launches: ownFixes,
         going: (id) => claimByIssue.has(id) || !!openPrOf(id) || ownFixes.some((l) => l.issue === id && isAlive(input.sessions[l.session ?? ''])),
-        held: heldFix, ahead: (c) => reachesOwners(c, darkCtx), holdsCore: (id) => heldBy.get(id) ?? [], answers: (id) => !!input.issues[id]?.labels?.includes(WAITING_ON_PM),
+        held: heldFix, ahead: (c) => reachesOwners(c, darkCtx), holdsCore: (id) => heldBy.get(id) ?? [], undone: issueUndone, isGoLive: (id) => Object.values(input.goLives ?? {}).includes(id),
+        before: (id) => [...reached(id)], answers: (id) => !!input.issues[id]?.labels?.includes(WAITING_ON_PM),
       })
     : undefined;
   // The project does not ship past its wave. Somebody has to have read the finds to say it is over.
@@ -1280,9 +1291,14 @@ export function planDispatch(given: PlanInput): Plan {
     v.reasons = v.reasons.filter((r) => !isAgreed(/^its issue waits: \S+ is blocked by (CUL-\d+)$/.exec(r)?.[1] ?? ''));
     v.holds = v.holds.filter((h) => !isAgreed(h.key));
   }
-  if (input.findings && core.rows.length && !core.from) settle.push({ what: 'no row on the Done means path reads as the one that ships the project, so none waits for the fixes: write `Ships at (row): <NN>` on the page, or `Ships at (row): none` where its last row ends it' });
+  if (input.findings && core.rows.length && !core.sure && states.size) {
+    settle.push({ what: `nothing certain says which row ships the project${core.ship.length ? ` (${core.ship.map((r) => `PR-${r}`).join(', ')} read${core.ship.length === 1 ? 's' : ''} like it)` : ''}: write \`Ships at (row): <NN>\` on the page, the first row that puts it in front of owners, or \`Ships at (row): none\` where no row does` });
+    // One of the rows nothing waits for may be it, so none goes past an open find on a guess.
+    if (wave!.pending) for (const v of verdicts) if (core.ends.includes(v.row) && v.state.kind === 'none') v.reasons.push('a "Ships at (row):" line on the page: finds are open, and this may be the row that ships it');
+  }
+  if (core.clash) settle.push({ what: `the page's Ships at (row): line leaves out ${core.clash.map((r) => `PR-${r}`).join(', ')}, whose issue is a go-live, so it counts as the ship step all the same: put the line right` });
   if (shipWait) for (const v of verdicts) if (v.row && core.ship.includes(v.row) && v.state.kind === 'none') v.reasons.push(shipWait);
-  if (me.page.shipsAtUnread || (me.page.shipsAt?.length && core.from !== 'page')) settle.push({ what: `the page's Ships at (row): line ("${me.page.shipsAtUnread ?? me.page.shipsAt?.join(', ')}") names no row on the Done means path that others come before, so every row but the ones that read as shipping counts as core` });
+  if (me.page.shipsAtUnread || (me.page.shipsAt?.length && !core.from?.startsWith('page') && !core.clash)) settle.push({ what: `the page's Ships at (row): line ("${me.page.shipsAtUnread ?? me.page.shipsAt?.join(', ')}") names no row on the Done means path, so nothing certain says which one ships it` });
 
   // Sub-limits hold an otherwise ready row; a row that will wait on the PM, write
   // production or add a migration is checked against what is already in flight plus the

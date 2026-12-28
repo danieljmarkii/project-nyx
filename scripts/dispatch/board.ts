@@ -77,6 +77,7 @@ export function shortReason(reason: string): string {
     [/^its issue waits: \S+ is blocked by (CUL-\d+)/, (m) => m[1]],
     [/^its issue says it waits: "(.*)"/, (m) => `its issue ("${clip(m[1], 8)}")`],
     [/^the core: (.*) not merged$/, (m) => `the core (${clip(m[1], 4)})`],
+    [/^a "Ships at \(row\):" line/, () => 'a "Ships at" line on the page'],
     [/^the wave: /, () => 'the wave of fixes'],
     [/^your yes to ship with (.*) open$/, (m) => `your yes on ${m[1]}`],
     [/^waiting on the PM: /, () => 'the PM queue (full)'],
