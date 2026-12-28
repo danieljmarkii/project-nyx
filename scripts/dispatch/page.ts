@@ -34,7 +34,7 @@
 //   - Order rules, After items, the finish line and merge gates are read by rules.ts, in
 //     closed forms; what is not in one of them is unread, and holds.
 
-import { mergeGateOf, normRow, parseAfter, parseDoneMeans, parseOrder, tokens, unlinked, type AfterItem, type OrderRule, type RowId } from './rules.ts';
+import { mergeGateOf, normRow, parseAfter, parseDoneMeans, parseOrder, STOPPED, tokens, unlinked, type AfterItem, type OrderRule, type RowId } from './rules.ts';
 
 export { normRow, parseDoneMeans } from './rules.ts';
 export type { AfterItem, OrderRule, RowId } from './rules.ts';
@@ -169,7 +169,7 @@ const indentOf = (line: string) => [.../^\s*/.exec(line)![0]].reduce((w, c) => w
 // passes, CUL-2915). `span` is where the label ends: a `**PR-NN:**` inside it is the
 // label's prose, never a marker of its own.
 const LEAD_PR = new RegExp(`${LINE_LEAD}(\\*\\*PR-(\\d{2}[a-z]?)\\*\\*\\s*)\\(`);
-const MAY_WAIT = /\b(?:until|unless|hold|held|parked|paused|blocked|wait(?:s|ing)?|before|after|once|when|not)\b/i;
+const MAY_WAIT = new RegExp(String.raw`\b(?:until|unless|hold|wait(?:s|ing)?|before|after|once|when|not|never|needs|depends|starts?|last|second|third|alone|by itself|skip|${STOPPED})\b`, 'i');
 type LeadMarker = { index: number; len: number; from: string; span: number; label?: string };
 function leadMarkerOf(line: string): LeadMarker | undefined {
   const m = LEAD_PR.exec(line);
@@ -449,6 +449,8 @@ export function parsePage(raw: string): Page {
       continue;
     }
     const pr = parsePrCell(c[0]);
+    // A title with words in another cell keeps its complaint, and the rows under it still stand there.
+    if (pr.unreadable && /^\W*[a-z]/i.test(p[0]) && !/\w/.test(p[1] ?? '')) wave = p[0].replace(/\*\*/g, '');
     const { issues, parents, named } = parseIssues(p[1] ?? '');
     rows.push({
       ...pr,

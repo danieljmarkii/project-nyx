@@ -96,6 +96,16 @@ describe('rows', () => {
     expect(parsePage(table(line, '| 01 | CUL-1 | x | — | A |')).rows).toMatchObject([{ id: '01', wave }]);
   });
 
+  // The line keeps its complaint, and the rows under it still stand with the ones set aside.
+  it.each(['| **Not now** (PM, 2026-12-20) | | they asked to park it | | |', '| Not now | — | parked by the PM | | |', '| Later | | | — | A |'])("a title with words beside it is said, and is the wave's too: %s", (line) => {
+    const [title, row] = parsePage(table(line, '| 01 | CUL-1 | x | — | A |')).rows;
+    expect([title.unreadable !== undefined, row.id, row.wave]).toEqual([true, '01', line.split('|')[1].replace(/\*\*/g, '').trim()]);
+  });
+
+  it("a cell nobody can read that opens with a number, or stands beside an issue, is no wave's title", () => {
+    for (const line of ['| 2 rows | | the reader | — | A |', '| the reader | CUL-2 | y | — | A |']) expect(parsePage(table('| **Wave 1** | | | | |', line, '| 01 | CUL-1 | x | — | A |')).rows.map((r) => r.wave)).toEqual(['Wave 1', 'Wave 1']);
+  });
+
   it('a row with nothing beside its number is a row, and a wave ends with its table', () => {
     expect(parsePage(table('| 04 | | | | |')).rows).toMatchObject([{ id: '04', wave: '' }]);
     const two = table('| **Later** | | | | |', '| 01 | CUL-1 | x | — | A |') + table('| 02 | CUL-2 | y | — | A |');
@@ -440,7 +450,7 @@ describe('a build note on more than one line', () => {
 
   it('drops a clean label, unless it may say what the row waits for', () => {
     expect(note('**PR-01** (CUL-1, was PR-04): x.')).toBe('x.');
-    for (const label of ['(CUL-1, on hold until the round is ruled)', '(CUL-1, parked)', '(waits for the look)', '(not now)']) expect(note(`**PR-01** ${label}: x.`)).toBe(`x. ${label}`);
+    for (const label of ['(CUL-1, on hold until the round is ruled)', '(CUL-1, parked)', '(waits for the look)', '(not now)', '(CUL-1, pending the look)', '(CUL-1, awaiting the look)', '(CUL-1, needs your ruling)', '(CUL-1, runs last)']) expect(note(`**PR-01** ${label}: x.`)).toBe(`x. ${label}`);
   });
 
   // Adversarial pass 2: a note outside a list, a label closed early, a marker in a label.

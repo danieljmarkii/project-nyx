@@ -52,7 +52,7 @@ describe('a wait nothing else reads', () => {
     'Starts when PR-02 merges', 'Starts only after the cut', 'Start once the key is in', 'Not before 2027-01-05', 'Not until the look', 'Parked until spring',
     'Must wait for PR-02', 'Runs after the cut', 'Comes after the look', 'Only after PR-02', 'After PR-02, because the printer reads it', 'Once PR-02 merges', 'After CUL-900 merges', 'Once CUL-900 merges', 'Once [CUL-900] merges', 'Runs last', 'Goes second', 'Lands alone', 'Comes third', 'Runs by itself',
     'Never beside PR-02', 'Never before the cut', 'Never alongside another row of this lane', 'Not yet', 'Do not start this one', "Can't start before the key", 'Cannot start this week',
-    'Blocked by CUL-900', 'Also blocked by [CUL-900]', 'Depends on the brief', 'Needs PR-02', 'Needs CUL-900 first', 'Needs your ruling', 'Needs the ruling on CUL-900', 'Needs a ruling', 'Needs your look', 'Hold for the look', 'Hold until the look', 'Never with PR-02', 'Never until the look', 'Don’t start this one yet', 'Can’t start before the key', 'Paused', 'Skip for now',
+    'Blocked by CUL-900', 'Also blocked by [CUL-900]', 'Blocked on the ruling', 'Blocked until the round is ruled', 'Blocked till the cut', 'Blocked for the look', 'Held for the look', 'Held until the look', 'Depends on the brief', 'Needs PR-02', 'Needs CUL-900 first', 'Needs your ruling', 'Needs the ruling on CUL-900', 'Needs a ruling', 'Needs your look', 'Hold for the look', 'Hold until the look', 'Never with PR-02', 'Never until the look', 'Don’t start this one yet', 'Can’t start before the key', 'Paused', 'Skip for now',
   ])('"%s" is said wherever a sentence of the note opens with it', (wait) => {
     for (const note of [`${wait}. ${WHOLE}`, `${WHOLE} ${wait}.`, `${WHOLE}\n\n* **${wait}.**`, `${WHOLE} _${wait}_.`, `${WHOLE}\n\n* The files; ${wait}.`]) expect(gaps(note)).toEqual([said(wait)]);
     // A bullet inside the note's own list item.
@@ -74,6 +74,8 @@ describe('a wait nothing else reads', () => {
     [`${WHOLE} ⏸ Parked until spring.`, 'Parked until spring'],
     [`${WHOLE} → waits for the look.`, 'waits for the look'],
     ['Mode: BUILD, on hold until the round is ruled. Done when: it prints. Verify with: the suite.', 'on hold until the round is ruled'],
+    ['Mode: BUILD, blocked on the ruling. Done when: it prints. Verify with: the suite.', 'blocked on the ruling'],
+    [`${WHOLE} Edits the reader, blocked until the round is ruled.`, 'blocked until the round is ruled'],
     [`${WHOLE} Edits the reader, parked for now.`, 'parked for now'],
     [`${WHOLE} Edits the reader, paused.`, 'paused'],
     [`${WHOLE} After **CUL-900** merges.`, 'After **CUL-900** merges'],
@@ -100,6 +102,7 @@ describe('a wait nothing else reads', () => {
   it("one in the brackets of the note's own marker is said, and an issue there is not", () => {
     expect(gapsOf(`**PR-01** (CUL-900, on hold until the round is ruled): ${WHOLE}`)).toEqual([said('on hold until the round is ruled)')]);
     expect(gapsOf(`**PR-01 (on hold until the round is ruled):** ${WHOLE}`)).toEqual([said('on hold until the round is ruled): Mode: BUILD')]);
+    for (const wait of ['needs your ruling', 'depends on the ruling', 'runs last', 'runs second', 'runs third', 'runs alone', 'skip for now', 'never before the cut', 'starts when it is ruled', "don't start this one"]) expect([wait, gapsOf(`**PR-01** (CUL-900, ${wait}): ${WHOLE}`)]).toEqual([wait, [said(`${wait})`)]]);
     for (const label of ['(CUL-900)', '(CUL-900, was PR-02)', '(absorbs CUL-900 (see CUL-901))']) expect([label, gapsOf(`**PR-01** ${label}: ${WHOLE}`)]).toEqual([label, []]);
   });
 
@@ -111,6 +114,7 @@ describe('a wait nothing else reads', () => {
     ['After PR-02, because the PM reads the words first.', 'After PR-02, because the PM reads the words first'],
     ['After PR-02 (it needs your look).', 'After PR-02 (it needs your look)'],
     ['After PR-02, since it prints the reader, and then the cut.', 'After PR-02, since it prints the reader, and then the cut'],
+    ...['on hold', 'held', 'parked', 'paused', 'blocked', 'pending', 'awaiting', 'waiting', 'after'].flatMap((word): [string, string][] => [`After PR-02, because both edit the reader, ${word} for the words`, `Runs after PR-02 (both edit the reader, ${word} on the words)`].map((w) => [`${w}.`, w])),
   ])('"%s", with After PR-02, still says what After does not', (words, wait) => {
     expect(gapsOf(`**PR-01:** ${WHOLE} ${words}`, undefined, { after: 'PR-02' })).toEqual([said(wait.slice(0, 80))]);
   });
@@ -154,6 +158,8 @@ it.each([
   'The printer (on hold)', '~~The printer~~', 'The printer (parked until spring)', 'The printer (held)', 'The printer (Paused)', 'The printer (dropped)', 'The printer (cut from this round)', 'The printer (canceled)', 'The printer (cancelled)',
   'The printer (not now)', 'The printer (later)', 'The printer (after the cut tag)', 'The printer (until the round is ruled)', 'The printer (skipped)', 'The printer (removed)', 'The printer (superseded by 03)', 'The printer (merged as #1900)', 'The printer (done)', 'The printer. **Moved to Record**', 'The printer. **Folded into 01**',
   'The printer [on hold]', 'The printer (**on hold**)', 'The printer (*on hold*)', 'The printer (_on hold_)', 'The printer (__held__)', '(On hold) The printer', 'The printer (blocked)', 'The printer (deferred)', 'The printer (postponed)', 'The printer (waiting on the look)',
+  'The printer (waits for the look)', 'The printer. **Waits for the look**', 'The printer (wait for the look)', 'The printer (awaiting the look)', 'The printer (needs you)', 'The printer (needs your ruling)', 'The printer (needs the PM)', 'The printer (needs the ruling on CUL-900)', 'The printer (needs a ruling)', 'The printer (on your yes)',
+  'The printer (PM, 2026-12-20: not now)', 'The printer (PM 2026-12-20, parked)', 'The printer (the PM, 2026-12-20: held)', 'The printer (after your look)',
   'The printer (hold)', 'The printer. **Hold.**', 'The printer (not yet)', 'The printer (do not start yet)', 'The printer (not needed any more)', 'The printer (no longer wanted)', 'The printer (next week)', 'The printer (only with 02)', 'The printer (only when 02 lands)', 'The printer (only after the look)', 'The printer (only once it is ruled)',
   'The printer (when PR-02 lands)', 'The printer (when CUL-900 lands)', 'The printer (when [CUL-900] lands)', 'The printer (stop)', 'The printer (stopped)', 'The printer (out of scope)', 'The printer (killed)', 'The printer (closed)', 'The printer (obsolete)', 'The printer (pending the look)', 'The printer (TBD)', 'The printer (replaced by 02)', 'The printer (rolled into 02)', 'The printer (merges into 02)', 'The printer (merge with 02)', 'The printer (shipped)',
 ])('a title that says the row is held or dropped holds it: %s', (what) => {
@@ -165,7 +171,7 @@ describe('a row that stands with the ones set aside', () => {
   const aside = (title: string) => `it stands under "${title}", which reads as set aside: say in After what it waits for, take it off Done means, or reword the title`;
   const NOTE = `**PR-01:** ${WHOLE}`;
   it.each(['Later', '_Later_', '_Parked_ until spring', 'Not now', 'Parked', 'On hold', 'Cut from this round', 'Deferred to spring', 'After your device look', 'Wave 3: after the PM rules', 'Waits for the ruling', 'Waits on the key', 'Paused', 'Dropped', 'Off the run order',
-    'Waiting on the PM', 'Waiting for the look', 'Held for the PM', 'Blocked', 'Postponed', 'Canceled', 'Cancelled', 'Wave 3 · Later', 'Wave 3: later, two weeks in', 'Wave 3 (later)', 'Kept for later', 'Cut for now', 'Cut', 'Removed from this round', 'Not yet', 'Someday', 'Backlog', 'Skipped', 'Out of scope', 'Needs the PM', 'Needs your look', 'On your yes'])('"%s" over it holds it, as a heading or a wave', (title) => {
+    'Waiting on the PM', 'Waiting for the look', 'Held for the PM', 'Blocked', 'Postponed', 'Canceled', 'Cancelled', 'Wave 3 · Later', 'Wave 3: later, two weeks in', 'Wave 3 (later)', 'Wave 3 — later', 'Wave 3, later', 'Wave 3 — cut', 'Wave 3 - Cut (the PM, 2027-01-05)', 'Rows cut 2027-01-05', 'Maybe later', 'Pending the ruling', 'Awaiting the look', 'Needs the ruling on CUL-900', 'Kept for later', 'Cut for now', 'Cut', 'Removed from this round', 'Not yet', 'Someday', 'Backlog', 'Skipped', 'Out of scope', 'Needs the PM', 'Needs your look', 'On your yes'])('"%s" over it holds it, as a heading or a wave', (title) => {
     expect(gapsOf(NOTE, undefined, { over: `### ${title}\n\n` })).toEqual([aside(title)]);
     expect(gapsOf(NOTE, undefined, { wave: `| **${title}** | | | | |\n` })).toEqual([aside(title)]);
     // Off the Done means path no go reaches it, and the PM's own word starts it.
@@ -173,7 +179,7 @@ describe('a row that stands with the ones set aside', () => {
   });
 
   // The house's words for other things too.
-  it.each(['Run order', 'Wave 2: the reader', 'What we build', 'After the reader lands', 'Run order (re-cut 2026-12-26)', 'Wave 1 · Before the 1.2.0 cut', 'Now and later', 'Wave 4: the later-stage rows', 'Later-stage rows', 'What the reader needs', 'Based on your brief'])('"%s" over it does not', (title) => {
+  it.each(['Run order', 'Wave 2: the reader', 'What we build', 'After the reader lands', 'Run order (re-cut 2026-12-26)', 'Wave 1 · Before the 1.2.0 cut', 'What follows the cut', 'Now and later', 'Wave 4: the later-stage rows', 'Later-stage rows', 'What the reader needs', 'Based on your brief'])('"%s" over it does not', (title) => {
     expect(gapsOf(NOTE, undefined, { over: `### ${title}\n\n`, wave: `| **${title}** | | | | |\n` })).toEqual([]);
   });
 
@@ -192,7 +198,7 @@ describe('a row that stands with the ones set aside', () => {
   });
 });
 
-it.each(['The banner (when offline)', 'The stopwatch', 'A held note prints its reason', 'The cut tag, after the build', 'The printer (a paper hold)'])('a title that only uses such a word does not: %s', (what) => {
+it.each(['The banner (when offline)', 'The stopwatch', 'A held note prints its reason', 'The cut tag, after the build', 'The printer (a paper hold)', 'The reminder (on your phone)', 'The table (needs 12 columns)', 'The printer (PM, 2026-12-20: the small one)', 'The waiting room (PM, 2026-12-20)'])('a title that only uses such a word does not: %s', (what) => {
   expect(gaps(WHOLE, what)).toEqual([]);
 });
 
