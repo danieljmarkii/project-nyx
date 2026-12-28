@@ -146,7 +146,10 @@ export function persistCapture(sourceUri: string, fileName: string): string {
     // copy() throws if the destination already exists — clear a stale file from
     // a prior failed attempt at the same uuid (vanishingly rare, but cheap).
     if (dest.exists) dest.delete();
-    new File(sourceUri).copy(dest);
+    // `copySync`, never `copy` (CUL-3372): since expo-file-system 56 `copy` returns a promise, so
+    // this returned a path to a file still being written, and `persistRemoteObject`'s `finally`
+    // deleted the source under it.
+    new File(sourceUri).copySync(dest);
     return dest.uri;
   } catch (e) {
     console.warn('[storage] persistCapture failed, using source uri:', e);
@@ -236,7 +239,7 @@ export function stageForShare(localUri: string, fileName: string): string {
     dir.create({ intermediates: true, idempotent: true });
     const dest = new File(dir, safeFileName(fileName));
     if (dest.exists) dest.delete();
-    new File(localUri).copy(dest);
+    new File(localUri).copySync(dest);
     return dest.uri;
   } catch (e) {
     console.warn('[storage] stageForShare failed, sharing the raw file:', e);

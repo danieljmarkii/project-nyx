@@ -720,7 +720,7 @@ export async function ingestCaptureInbox(
         const next = unusableDaysWith(days, today);
         if (!at || next.length !== days.length) {
           try {
-            new File(inbox, `${d.name}${INBOX_DEFERRAL_STAMP_SUFFIX}`).write(
+            new File(inbox, `${d.name}${INBOX_DEFERRAL_STAMP_SUFFIX}`).writeSync(
               formatInboxDeferral(at ?? stampAt, next),
             );
           } catch (e) {

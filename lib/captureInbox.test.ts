@@ -24,7 +24,7 @@ jest.mock('expo-file-system', () => ({
     constructor(_dir: unknown, name: string) {
       this.name = name;
     }
-    write(text: string) {
+    writeSync(text: string) {
       mockStampWrites.push({ name: this.name, text });
     }
   },

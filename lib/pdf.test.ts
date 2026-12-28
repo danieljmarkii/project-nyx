@@ -53,6 +53,8 @@ jest.mock('expo-sharing', () => ({ isAvailableAsync: jest.fn(), shareAsync: jest
 // uri" fallback (mock-prefixed so jest can hoist the factory over it).
 const mockFs = { files: new Map<string, string>(), dirs: new Set<string>(), copyThrows: false };
 jest.mock('expo-file-system', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { late } = require('./lateFile.testutil') as typeof import('./lateFile.testutil');
   const join = (parts: unknown[]) =>
     parts.map((p) => (typeof p === 'string' ? p : (p as { uri: string }).uri)).join('/');
   class Directory {
@@ -82,12 +84,13 @@ jest.mock('expo-file-system', () => {
     get exists() { return mockFs.files.has(this.uri); }
     get name() { return this.uri.slice(this.uri.lastIndexOf('/') + 1); }
     delete() { mockFs.files.delete(this.uri); }
-    copy(dest: { uri: string }) {
+    copySync(dest: { uri: string }) {
       if (mockFs.copyThrows) throw new Error('copy failed');
       const body = mockFs.files.get(this.uri);
       if (body === undefined) throw new Error(`no such file: ${this.uri}`);
       mockFs.files.set(dest.uri, body);
     }
+    copy(dest: { uri: string }) { return late(() => this.copySync(dest)); }
   }
   return { Paths: { cache: { uri: 'file:///cache' } }, Directory, File };
 });

@@ -17,3 +17,17 @@ export function localFileExists(uri: string): boolean {
     return false;
   }
 }
+
+/**
+ * A row's recorded path as this phone can use it: '' (the hydrated row's "bytes live only in
+ * Storage") when it names a `file://` file that is not here, else the path unchanged.
+ *
+ * Since expo-file-system 56, opening a vet paper this phone did not capture recorded a path to a
+ * file that never landed (CUL-3372), and a recorded path always wins over the signed URL, so the
+ * page never opened again. Read this way, such a page is fetched and saved again. Only
+ * `file://` is judged: another scheme (Android's `content://`) is not this check's to refuse.
+ */
+export function onPhoneUri(uri: string | null | undefined): string {
+  if (!uri) return '';
+  return uri.startsWith('file://') && !localFileExists(uri) ? '' : uri;
+}

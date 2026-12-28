@@ -40,6 +40,10 @@ const mockFs = {
   stuck: new Set<string>(),
   /** A move whose destination matches throws (a full disk, a sandbox error). */
   failMove: null as RegExp | null,
+  /** Runs while a waited-for copy is under way, just before its bytes land (CUL-3372). */
+  duringCopy: null as (() => void) | null,
+  /** Holds a waited-for copy's answer back once its bytes have landed. */
+  afterCopy: null as (() => Promise<void>) | null,
   /** Listing a directory throws (a sandbox error). */
   failList: false,
   /** Modification times (ms) by uri, for files and folders; stamped from `now()` on each change. */
@@ -58,6 +62,8 @@ function mockTouch(uri: string): void {
 }
 
 jest.mock('expo-file-system', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { late } = require('./lateFile.testutil') as typeof import('./lateFile.testutil');
   const join = (parts: unknown[]) =>
     parts.map((p) => (typeof p === 'string' ? p : (p as { uri: string }).uri))
       .join('/').replace(/([^:/])\/\/+/g, '$1/');
@@ -97,20 +103,23 @@ jest.mock('expo-file-system', () => {
       if (mockFs.failDates) throw new Error('no date');
       return mockFs.files.has(this.uri) ? mockFs.mtimes.get(this.uri) ?? null : null;
     }
-    copy(dest: File) {
+    copySync(dest: File) {
       if (!mockFs.files.has(this.uri)) throw new Error('no source');
       mockFs.files.set(dest.uri, mockFs.files.get(this.uri)!);
       mockFs.unreadable.delete(dest.uri); // a file written over reads again
       mockTouch(dest.uri);
     }
-    move(dest: File) {
+    moveSync(dest: File) {
       if (mockFs.failMove?.test(dest.uri)) throw new Error('move refused');
-      this.copy(dest);
+      this.copySync(dest);
       mockFs.files.delete(this.uri);
       mockTouch(this.uri);
       this.uri = dest.uri;
     }
-    write(content: string) { mockFs.files.set(this.uri, content); mockFs.unreadable.delete(this.uri); mockTouch(this.uri); }
+    writeSync(content: string) { mockFs.files.set(this.uri, content); mockFs.unreadable.delete(this.uri); mockTouch(this.uri); }
+    copy(dest: File) { return late(() => { mockFs.duringCopy?.(); this.copySync(dest); }).then(() => mockFs.afterCopy?.()); }
+    move(dest: File) { return late(() => this.moveSync(dest)); }
+    write(content: string) { return late(() => this.writeSync(content)); }
     textSync() {
       if (!mockFs.files.has(this.uri)) throw new Error('missing');
       if (mockFs.unreadable.has(this.uri)) throw new Error('I/O error');
@@ -296,7 +305,7 @@ import {
   CLIP_HOLD_MAX_MS, CLIP_RELEASE_TIMEOUT_MS, existingHolderIdFor, purgeStaleClipHold,
   releaseClipHolds, releaseClipHoldsBeforeSignOut,
   CLIP_HOLDER_KEY, PhoneClipError, applyClipWipe, clipHolderIdFor, countPhoneClipsKept,
-  discardRemovedPhoneClip, pickPhoneClip, removePhoneClip, restoreRemovedPhoneClip,
+  discardRemovedPhoneClip, pickPhoneClip, purgePhoneClipFiles, removePhoneClip, restoreRemovedPhoneClip,
   savePhoneClip, settlePhoneClips, clipSpaceIsLow, __resetPhoneClipMemoryForTests,
 } from './phoneClips';
 
@@ -339,6 +348,8 @@ beforeEach(async () => {
   mockFs.dirs.clear();
   mockFs.stuck.clear();
   mockFs.failMove = null;
+  mockFs.duringCopy = null;
+  mockFs.afterCopy = null;
   mockFs.failList = false;
   mockFs.mtimes.clear();
   mockFs.now = () => Date.now();
@@ -465,6 +476,20 @@ describe('saving a clip: copied in, with a thumbnail, never uploaded', () => {
     expect(err).toBeInstanceOf(PhoneClipError);
     expect((err as PhoneClipError).reason).toBe('copy_failed');
     expect(clipFiles().filter((f) => /\.(mp4|jpg|part)/.test(f))).toEqual([]);
+    expect(mockLocal.db!.prepare('SELECT COUNT(*) AS n FROM event_links').get()).toEqual({ n: 0 });
+  });
+
+  it('a sign-out while the video copies stops the save before a frame is drawn: nothing of it stays (CUL-3372)', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { notifySignedOut } = require('./signOutEpoch') as { notifySignedOut: () => void };
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const thumbnail = (require('expo-video-thumbnails') as { getThumbnailAsync: jest.Mock }).getThumbnailAsync;
+    thumbnail.mockClear();
+    // The sign-out and its purge both go by while the copy runs, so the bytes land after them.
+    mockFs.duringCopy = () => { notifySignedOut(); void purgePhoneClipFiles(); };
+    await expect(save()).rejects.toMatchObject({ reason: 'signed_out' });
+    expect(thumbnail).not.toHaveBeenCalled();
+    expect(clipFiles()).toEqual([]);
     expect(mockLocal.db!.prepare('SELECT COUNT(*) AS n FROM event_links').get()).toEqual({ n: 0 });
   });
 
@@ -1909,23 +1934,16 @@ describe('a save in flight is never caught by a settle\'s purge, and a sign-out\
     it('a save is tagged with the epoch it began in: a sign-out before its copy starts still leaves it unexempt', async () => {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { notifySignedOut } = require('./signOutEpoch') as { notifySignedOut: () => void };
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const thumbnail = (require('expo-video-thumbnails') as { getThumbnailAsync: jest.Mock }).getThumbnailAsync;
       let release!: () => void;
       const gate = new Promise<void>((r) => { release = r; });
       let reached!: () => void;
-      const atThumbnail = new Promise<void>((r) => { reached = r; });
-      // The save stops at its thumbnail, its video copied in and its id being copied.
-      thumbnail.mockImplementationOnce(async () => {
-        reached();
-        await gate;
-        mockFs.files.set('file:///cache/VideoThumbnails/gated.jpg', 'jpeg');
-        return { uri: 'file:///cache/VideoThumbnails/gated.jpg', width: 320, height: 180 };
-      });
+      const atCopy = new Promise<void>((r) => { reached = r; });
+      // The save stops at its copy, the video's bytes in the folder and its id being copied.
+      mockFs.afterCopy = () => { reached(); return gate; };
       const saveA = save('user-a').then(() => 'saved', (e: unknown) => (e as PhoneClipError).reason);
       notifySignedOut(); // lands while the save reads its log, before the copy is tagged
-      await atThumbnail;
-      expect(clipFiles().some((f) => f.endsWith('.mp4'))).toBe(true);
+      await atCopy;
+      expect(clipFiles().some((f) => f.endsWith('.mp4.part'))).toBe(true);
       await clearLocalData();
       await applyClipWipe({ kind: 'hold', userId: 'user-a' });
       await settlePhoneClips('user-b', false);

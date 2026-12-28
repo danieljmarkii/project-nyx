@@ -9,10 +9,10 @@
 
 jest.mock('expo-file-system', () => ({
   Directory: class {},
-  // `write` so the publish path below can complete a pet: the snapshot is only
+  // `writeSync` so the publish path below can complete a pet: the snapshot is only
   // returned once its file has been written.
   File: class {
-    write(): void {}
+    writeSync(): void {}
   },
   Paths: { appleSharedContainers: {} },
 }));
