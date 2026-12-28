@@ -16,16 +16,23 @@
 //   - A PR matches a row by `PR-NN` in a title that starts with the project's alias or
 //     name, by a branch `claude/<slug>-pr<nn>-…`, by a `✓` title on the page, or by the
 //     row's own issue id in its title when no other row shares that issue. Anything else
-//     is unmatched, never guessed.
+//     is unmatched, never guessed. A PR closed without merging holds its row only when it was
+//     closed after the go's list was printed, or after the pick was typed.
 //   - Files are what the caller passes: a PR's files list (GitHub caps it), a row's
 //     Hotspot line. A row that edits a shared file its note never names is invisible here.
 //   - Other projects' rows count only through their launches and their open PRs; their
-//     pages are read only to find a parked PR's gate.
+//     pages are read only to find a parked PR's gate and a running row's Hotspot files.
+//   - A fact nobody read is never "nothing there" (CUL-3367): facts.ts and `unread` here name
+//     it and nothing starts, or it holds its row. A page rule in no form rules.ts reads is one
+//     of them. A fact read WRONG (a session called `gone` that works) is believed.
 
 import { findAlarms, type Alarm, type FollowUpFact, type Root } from './alarms.ts';
 import { classStops, findingsPerRow, hasSafetyLabel, type RowFindings } from './findingsCap.ts';
+import { goFor, ROLLED_BACK, whyNotAgain, whyNotCovered, type Go } from './go.ts';
 import { aliasOf, normRow, parsePage, slugOf, type AfterItem, type Page, type PageRow, type RowId } from './page.ts';
+import { noteGaps } from './ready.ts';
 import { LIVE_HARM, WAITING_ON_PM, liveReasons, sortFindings, type Candidate, type LiveFacts, type SortResult } from './sort.ts';
+import type { Wake } from './stall.ts';
 import { keptOf, pathsIn, type Kept } from '../kept/kept.ts';
 
 export { pathsIn };
@@ -49,6 +56,7 @@ export type PrFact = {
   createdAt: string;
   updatedAt?: string;
   mergedAt?: string;
+  closedAt?: string;
   lastCommitAt?: string;
   files?: string[];
   mergeable?: boolean | null;
@@ -66,9 +74,7 @@ export type IssueFact = {
   createdAt?: string; // for the scope line's "added this week" and the follow-up alarm
 };
 
-// `id`: the claim comment's id, which `claimWinner` (fresh.ts) arbitrates on; two runs can
-// mint the same minute-resolution branch.
-export type ClaimFact = { issue: string; branch: string; at: string; released?: boolean; session?: string; id?: string };
+export type ClaimFact = { issue: string; branch: string; at: string; released?: boolean; session?: string };
 
 export type Launch = {
   project: string; // alias
@@ -77,10 +83,11 @@ export type Launch = {
   session?: string;
   branch?: string;
   at: string;
-  how?: 'picked' | 'queued' | 'auto' | 'adhoc';
+  how?: 'picked' | 'queued' | 'auto' | 'adhoc' | 'go'; // `auto` only in updates from before CUL-3367
 };
 
-export type ProjectInput = { name: string; description: string; firstDispatch?: boolean };
+// `url`: the project's Linear link, which ties a go to it (go.ts).
+export type ProjectInput = { name: string; description: string; url?: string; firstDispatch?: boolean };
 
 export type PlanInput = {
   now: string;
@@ -89,12 +96,18 @@ export type PlanInput = {
   prs: PrFact[]; // every open PR in the repo, plus PRs merged since the project started
   issues: Record<string, IssueFact>;
   claims: ClaimFact[]; // the newest `**Claimed**`/`**Released**` per issue
-  sessions: Record<string, SessionBucket>;
+  branches?: string[]; // the remote's branch names: one dispatch made with nothing beside it may be a start nobody recorded
+  sessions: Record<string, SessionBucket>; // `gone` when get_session finds none; absent = not read
   launches: Launch[]; // every `/dispatch run` launch line, every project, last 14 days
+  rollbacks?: { pr: number; why?: string; at?: string }[]; // merges undone on main (scripts/steward/rollbacks.json), and when
   mainMigrations: string[]; // file names under supabase/migrations/ on main
   appliedMigrations?: string[]; // names applied to production (list_migrations)
   productionLib?: string[]; // the lib/ closure Edge Functions import (CLAUDE.md C-26)
-  previousAuto?: string[]; // the newest status update's `Auto:` rows
+  go?: Go; // the PM's one go, proven by go.ts; set by the CLI, never read from the facts file
+  // The rows the PM picked by number and no launch has used up yet (go.ts), set by the CLI too.
+  picks?: Record<RowId, { at: string; fresh: boolean; paused?: boolean }>;
+  out?: RowId[]; // rows the PM took out, and has not named since (go.ts): the CLI's to set as well
+  wakes?: Wake[]; // the children's wakes: tells a session that crashed from one that stopped
   cap?: number;
   // Every open `Waiting on PM` issue (list_issues on the label), with its labels and whether
   // its project has started (`false` only for a project in a planned or backlog state; no
@@ -131,32 +144,25 @@ export function queueCount(items: QueueItem[], cap = PM_QUEUE_CAP): QueueCount {
   return { actionable, parked: parked.size, cap, over: actionable > cap };
 }
 
-// What a row brings the PM to decide, beyond its pick (the queue-over-cap hold, D4): a plan
-// gate, a DISCOVERY deliverable (a recommendation is a ruling to make), a row issue already
-// on the label, or a build note that names a ruling.
-export function bringsDecision(row: Pick<PageRow, 'what' | 'note'>, gate: Gate, asks: Asks): string[] {
-  const out: string[] = [];
-  if (gate.line === 'plan') out.push('a plan gate');
-  if (gate.mode === 'DISCOVERY') out.push('a discovery deliverable');
-  if (asks.parts.includes('the pending ruling')) out.push('a pending ruling');
-  if (/(?<!\b(?:no|without|needs no) )\brulings?\b/i.test(`${row.what} ${row.note}`)) out.push('a ruling its note names');
-  return out;
-}
-
 export type Gate = {
   mode: 'BUILD' | 'DISCOVERY';
   // Where the mode came from (CUL-3041): `declared` (the note's `Mode:` line), or the word
   // and sentence the inference read, so a misread is one line to see and one line to fix.
   modeWhy?: string;
+  // Not declared, and read off one word in the note or the lane while the What names no such
+  // work. 54 of 552 real rows read as research only because their note cites a spec (measured
+  // 2026-12-24), so a guess is a gap in the note (ready.ts) and starts nothing by itself.
+  modeGuessed: boolean;
   planGated: string[]; // why the row waits for a plan go: a migration, a fork its note names
   // Which gate line the prompt carries. `plan` waits for a typed go: a migration row (its go,
-  // then its `apply`, CUL-2912) or a note that names a fork in advance (`Fork: …`).
+  // then its `apply`, CUL-2912), what NEEDS_A_GO reads (a server secret, sharing, a production
+  // write, a step nothing can undo), or a note that names a fork in advance (`Fork: …`).
   // `routine` posts its plan and builds unless the plan holds a fork (A12, CUL-2995): a kept
   // file no longer gates; the session judges the decision, and planVerdict applies it.
   line: 'routine' | 'plan';
   kept: Kept; // the kept list's answer (scripts/kept/kept.ts), CUL-2886
   keptReasons: string[];
-  privileged: string[]; // the sentences that name a privileged verb
+  privileged: string[]; // the verbs it names that reach past the repo, printed beside the row
   migration: boolean;
 };
 
@@ -164,7 +170,8 @@ export type RowState =
   | { kind: 'merged'; pr: number }
   | { kind: 'open'; pr: number }
   | { kind: 'parked'; pr: number }
-  | { kind: 'running'; since: string; branch?: string }
+  // `onYou`: its session (named here) waits for an answer and has no PR yet.
+  | { kind: 'running'; since: string; branch?: string; onYou?: string }
   | { kind: 'none' };
 
 export type Verdict = {
@@ -181,6 +188,10 @@ export type Verdict = {
   waitsOnPmIfLaunched: boolean;
   writesProduction: boolean;
   onPath: boolean; // on the page's `Done means (rows):` line (§ The sort rule 6)
+  onPm: string[]; // its own issues that carry the Waiting on PM label
+  applies?: string[]; // the numbers of the migrations its open PR adds that production has not run
+  before?: string; // an earlier session of an unstarted row, which ended with nothing merged
+  closed?: string; // `CUL-9 is Done`, with no PR of the row merged: nothing to start before somebody looks
   asks: Asks;
 };
 
@@ -188,7 +199,10 @@ export type Verdict = {
 // gate predicate. A forecast, printed so the PM sees the price before the pick.
 export type Asks = { n: number; parts: string[] };
 
-export type Hold = { key: string; kind: 'ruling' | 'pm' | 'waits' | 'release' | 'ga'; text: string };
+// `work` is another piece of work (`CUL-NNN merged`): it holds the row and asks the PM nothing.
+export type Hold = { key: string; kind: 'ruling' | 'pm' | 'waits' | 'release' | 'ga' | 'work'; text: string };
+// The issue a hold's key names: `CUL-3323 Q-3` is one of the questions on CUL-3323.
+const issueOfKey = (key: string) => /^CUL-\d+/.exec(key)?.[0];
 
 export type InFlight = {
   label: string;
@@ -200,8 +214,19 @@ export type InFlight = {
   migration: boolean;
 };
 
+// A row of the page (none for one whose number nobody can read), and what stands in its way.
+// `beforeOffer`: the list the PM answers names rows by it, so none is printed before it is right.
+export type Settle = { row?: RowId; what: string; beforeOffer?: true };
+export type Needed = { row: RowId; by: RowId[] };
+
 export type Reservation = { file: string; holders: string[] };
 export type MigrationClash = { number: string; keeps: string; renumbers: string[] };
+
+// `you`: a typed pick starts it. `dispatch`: the dispatcher fixes a note or reads a fact, and
+// it starts with no word. `out`: the PM left it out of the go, so it is not offered again.
+export type GoHeld = { row: RowId; why: string; by: 'you' | 'dispatch' | 'out' };
+// One path starts both kinds of row (CUL-3367): what only the PM can settle is settled by their
+// pick, and what dispatch must put right first holds a picked row exactly as a covered one.
 
 export type Plan = {
   alias: string;
@@ -218,14 +243,18 @@ export type Plan = {
   migrationNumbers: Record<string, string[]>; // number → holders (PRs and main)
   clashes: MigrationClash[];
   nextMigration: string;
-  proposal: RowId[];
+  launch: RowId[]; // ready rows the PM picked, then those their go covers, up to the slots there are
+  goHeld: GoHeld[]; // ready rows neither starts yet, and who can change that
+  settle: Settle[]; // what dispatch puts right with no word from the PM; each still holds what it names
+  needed: Needed[]; // rows off the path that a row on it waits for, which only the PM's pick starts
+  proposal: RowId[]; // ready rows that need a typed pick
   overCap: RowId[];
   queue?: QueueCount; // undefined when the facts carry no pmQueue
-  queueHeld: { row: RowId; brings: string[] }[]; // ready, held while the queue is over its cap
   pmHolds: { key: string; text: string; rowsHeld: RowId[]; freesOutright: RowId[] }[];
   gateHolds: { key: string; text: string; rowsHeld: RowId[] }[];
-  autoRows: RowId[]; // confirmed auto rows that have not merged
   recommended: RowId[]; // the proposal, on-path rows only (D1 rule 4)
+  unread: string[]; // facts every start depends on and nobody read, each with the read that settles it
+  doubled: { row: RowId; sessions: string[] }[]; // a row two live sessions are building
   sort?: SortResult;
   alarms: Alarm[];
   alarmHeld: Record<string, string>; // a door-3 candidate the alarms hold → why
@@ -236,9 +265,29 @@ export type Plan = {
 // The gate predicate (dispatch.md step 5, D2 and F7). One reading, used at proposal
 // and again at launch.
 
-const PRIVILEGED = /\b(apply_migration|execute_sql|db push|SQL editor|run\w* (?:the |a |this )?(?:\S+ )?SQL|releas\w* to (?:prod|production)|(?:re)?deploy\w*|merg(?:e|es|ed|ing)|create_session|send\w*|share\w*|secret\w*|token\w*)\b/i;
-// The verb scan reads every word (CUL-3041, adversarial pass 2): `One shared helper` holds
-// its row like any "share", and the page's fix is the word, not an exemption here.
+// The verb scan (CUL-1508). It held `auto` rows from September to December 2026, when a word on
+// a page was the only thing between it and production. Hooks and the merge gate hold those
+// actions now, and over 552 real rows the scan was all that held 87, on words like "token" and
+// "merge" (measured 2026-12-24), so it only prints what it read. What must stop is below, and
+// held 11 of those rows beside the 61 database changes.
+const PRIVILEGED = /\b(apply_migration|execute_sql|db push|SQL editor|run\w* (?:the |a |this )?(?:\S+ )?SQL|releas\w* to (?:prod|production)|(?:re)?deploy\w*|merg(?:e|es|ed|ing)|create_session|send\w*|share\w*|secret\w*|token\w*)\b/gi;
+// What the PM's go does not cover without a word (R6), each read narrowly, in the
+// words the pages use. They gate the plan, so a hit costs one look and a miss is caught by the
+// child's own reading of its plan, its reviews and the merge gate.
+const NEEDS_A_GO: [string, RegExp][] = [
+  ['a server secret', /(?<!\b(?:no|any|new|without) )\bsecrets?\b|\bAPI keys?\b/i],
+  [
+    'sharing',
+    /\bshare[- ]?(?:links?|tokens?|pages?|sheets?)\b|\bsend[- ]sheet\b|\b(?:visit|report|public|guest)[- ]links?\b|\bsigned URLs?\b|\bshar(?:e|es|ing) (?:this|the|an?|your|their|its) (?:\w+ )?(?:visits?|reports?|records?|documents?|summar(?:y|ies)|histor(?:y|ies)|photos?|pets?|links?)\b/i,
+  ],
+  ['you in the session', /\binteractive(?:ly)? with the PM\b|\bnever auto\b/i],
+  ['a production write', /\bproduction writes?\b|\b(?:writ|releas)(?:e|es|ing) to prod(?:uction)?\b|\bapply_migration\b|\bexecute_sql\b|\bdb push\b|\bSQL editor\b/i],
+  [
+    'a step nothing can undo',
+    /\birreversible\b|\b(?:cannot|can['’]t|can not) be undone\b|\bpurg(?:e|es|ing)\b|\bhard[- ]delet(?:e|es|ing)\b|\bbackfill(?:s|ing)? (?:the|every|all|old|existing|production)\b|\brotat(?:e|es|ing) (?:the |a )?(?:\w+ )?(?:keys?|secrets?|tokens?)\b/i,
+  ],
+];
+const linkless = (s: string) => s.replace(/\]\([^)\s]*\)/g, ']').replace(/https?:\/\/\S+/g, '');
 // Mode (CUL-3041). A note may declare it: a sentence that is exactly `Mode: BUILD` or
 // `Mode: DISCOVERY` (case as written; bold or code marks allowed), so prose ("dark mode:
 // build the toggle") or a `Done when` clause never declares, and page.ts takes the field
@@ -293,7 +342,7 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lan
   const declared = declares.size === 1 ? ([...declares][0] as Gate['mode']) : undefined;
   const read = sentences(forMode).find((x) => !MODE_DECLARED.test(x.trim()) && MODE_WORD.test(x));
   const named = MODE_WORD.exec(`${row.what} ${row.lane ?? ''}`);
-  const mode: Gate['mode'] = declared === 'DISCOVERY' || declares.size > 1 || (declared === 'BUILD' && named) ? 'DISCOVERY' : declared ?? (read ? 'DISCOVERY' : 'BUILD');
+  const mode: Gate['mode'] = declared === 'DISCOVERY' || declares.size > 1 || (declared === 'BUILD' && named) ? 'DISCOVERY' : declared ?? (read || named ? 'DISCOVERY' : 'BUILD');
   const modeWhy =
     declares.size > 1
       ? 'its note declares both modes'
@@ -303,15 +352,17 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lan
           ? 'declared'
           : read
             ? `"${MODE_WORD.exec(read)![1]}" in "${read.trim().slice(0, 80)}"`
-            : undefined;
+            : named
+              ? `"${named[1]}" in its lane`
+              : undefined;
+  // The What is read with the note, so a What that names the work sets both; one alone is a guess.
+  const modeGuessed = declares.size > 1 || (!declared && !!read !== !!named);
   const k = keptOf({ labels: issue?.labels ?? [], files: pathsIn(text), text, migration: row.migration });
   // The kept reasons no longer plan-gate (A12, CUL-2995): in Correct the visit they gated
-  // every row by file name, and 28 plan gos asked the PM nothing. Since CUL-2997 they no
-  // longer keep a row from `auto` either; `kept` is reported, and a plan's fork is judged on it.
-  // What `kept` used to catch for `auto` and the gate must now catch itself (CUL-2997, two
-  // adversarial passes): schema work the page's migration test misses (no migrations path, no
-  // "Migration", no schema lane) is a migration, so it keeps its plan go and never launches
-  // `auto`; a deploy, release or irreversible reason is privileged. Both err loud.
+  // every row by file name, and 28 plan gos asked the PM nothing. `kept` is reported, and a
+  // plan's fork is judged on it. What it used to catch the gate now catches itself (CUL-2997,
+  // two adversarial passes): schema work the page's migration test misses (no migrations path,
+  // no "Migration", no schema lane) is a migration, so it keeps its plan go. That errs loud.
   const scan = text.replace(/\brls-privacy-reviewer\b/gi, '');
   const migration =
     row.migration ||
@@ -320,16 +371,13 @@ export function gateOf(row: Pick<PageRow, 'what' | 'note' | 'migration'> & { lan
     /\b(?:schema|db|database|rls|sql|supabase)\b/i.test(row.lane ?? '');
   const planGated: string[] = [];
   if (migration) planGated.push('migration');
+  // The label `Gate: deploy` says a production write in one word, whatever the note says.
+  const deploys = k.reasons.some((r) => r.startsWith('stakes: a production write'));
+  for (const [why, words] of NEEDS_A_GO) if (words.test(linkless(text)) || (deploys && why === 'a production write')) planGated.push(why);
   for (const m of row.note.matchAll(FORK)) if (!NO_FORK.test(m[1])) planGated.push(`fork: ${m[1].trim()}`);
   const line = planGated.length ? 'plan' : 'routine';
-  const privileged = [
-    ...text
-      .split(/(?<=[.;])\s+/)
-      .filter((s) => PRIVILEGED.test(s))
-      .map((s) => s.trim()),
-    ...k.reasons.filter((r) => /^stakes: (?:irreversible(?! \(SQL)|a deploy or release path|a production write)/.test(r)).map((r) => `kept: ${r}`),
-  ];
-  return { mode, modeWhy, planGated, line, kept: k.kept, keptReasons: k.reasons, privileged, migration };
+  const privileged = [...new Set([...linkless(text).matchAll(PRIVILEGED)].map((m) => m[1].toLowerCase()))];
+  return { mode, modeWhy, modeGuessed, planGated, line, kept: k.kept, keptReasons: k.reasons, privileged, migration };
 }
 
 // What a child does once its plan is posted (A12, CUL-2995). `forks` is the session's own
@@ -341,30 +389,26 @@ export function planVerdict(gate: Gate, forks: PlanFork[]): string {
   return why.length ? `stops (${why.join('; ')})` : 'proceeds';
 }
 
-// A row may carry `auto` only when this holds (dispatch.md step 5). A kept row is eligible
-// (A12, CUL-2997): its real fork stops the child at its plan, its merge holds on its reviews.
-// A migration is not: it keeps its plan go and its typed `apply`.
-export function autoEligible(g: Gate): boolean {
-  return g.mode === 'BUILD' && !g.privileged.length && !g.migration;
-}
-
 // A merge the check will print `production:` for: a landing that deploys an Edge Function
 // or edits the gate's files (CUL-1654). The check on the head decides; this forecasts it.
 const PRODUCTION_MERGE = /supabase\/functions\/|\bEdge Functions?\b|\bredeploys?\b|\.claude\/hooks\/|\.claude\/settings|edge-deploy|deploy-edge|merge-check/i;
 
 export function asksOf(
-  row: Pick<PageRow, 'what' | 'note' | 'migration'>,
+  row: Pick<PageRow, 'what' | 'note' | 'migration' | 'mergeGate'>,
   gate: Gate,
-  opts: { autoConfirmed: boolean; rulings: number; productionLib?: string[] },
+  opts: { covered: boolean; rulings: number; productionLib?: string[] },
 ): Asks {
   const parts: string[] = [];
-  if (!opts.autoConfirmed) parts.push('the pick');
+  if (!opts.covered) parts.push('the pick');
   if (gate.line === 'plan') parts.push(`its plan, then a go typed in its session (plan-gated: ${gate.planGated.join(', ')})`);
+  if (gate.mode === 'DISCOVERY' && !gate.modeGuessed) parts.push('your answer to what it brings back');
   // One `apply` per migration file the note names (at least one when the row is a migration).
   const files = new Set([...`${row.what} ${row.note}`.matchAll(/supabase\/migrations\/(\d+[a-z]?)_/g)].map((m) => m[1]));
   if (gate.migration) for (let i = 0; i < Math.max(1, files.size); i++) parts.push('apply <NNN>');
   const t = `${row.what} ${row.note}`;
-  if (PRODUCTION_MERGE.test(t) || (opts.productionLib ?? []).some((f) => t.includes(f))) parts.push('merge');
+  // A gate the note states is one typed merge, unless the `apply` counted above is that gate.
+  const gated = !!row.mergeGate && !(gate.migration && /\bapply\b/.test(row.mergeGate));
+  if (gated || PRODUCTION_MERGE.test(t) || (opts.productionLib ?? []).some((f) => t.includes(f))) parts.push('merge');
   for (let i = 0; i < opts.rulings; i++) parts.push('the pending ruling');
   return { n: parts.length, parts };
 }
@@ -399,41 +443,69 @@ function ctxOf(p: ProjectInput): ProjectCtx {
   return { alias, name: p.name, slug: slugOf(alias), nameSlug: slugOf(p.name), page };
 }
 
-// Step 1's match, row → PRs (newest first).
-function matchPrs(ctx: ProjectCtx, prs: PrFact[], issues: Record<string, IssueFact>): Map<RowId, PrFact[]> {
+// A title that opens with this name, whole: `Engines v3.1 PR-02` is not `Engines v3`'s.
+const opensWith = (title: string, name: string) => title.toLowerCase().startsWith(name.toLowerCase()) && !/^[.-]?\w/.test(title.slice(name.length));
+
+// Two names for one file: a folder holds what is under it, and a page may write a short path.
+export const sameFile = (a: string, b: string) => a === b || (a.endsWith('/') && b.startsWith(a)) || (b.endsWith('/') && a.startsWith(b)) || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
+
+const REVERT = /^Revert "(.+)"/; // the title GitHub's own Revert button writes
+const CLOSED = /^(done|canceled|cancelled|duplicate)$/i;
+
+const idsIn = (text: string) => [...new Set([...text.matchAll(/\bCUL-\d+\b/g)].map((m) => m[0]))];
+// An issue with the one it is part of, when that was read.
+const lifted = (ids: string[], issues: Record<string, IssueFact>) => ids.flatMap((i) => [i, issues[i]?.parentId ?? undefined]).filter((x): x is string => !!x);
+
+// Step 1's match, row → PRs (newest first). `rivals`: the other projects' names, since the
+// longest one a title opens with is whose PR it is. `misfiled`: merges a number or a tick gives to
+// a row whose own issue is still open while they name another row, by its issue or its number. A
+// tick one line off, or a number used twice, would free what waits for that row; which of the two
+// is right is for a reader. The other row may be one whose own number nobody can read: "07 (first
+// try)", once 07 is new work.
+type Misfiled = { pr: PrFact; names: string };
+function matchPrs(ctx: ProjectCtx, prs: PrFact[], issues: Record<string, IssueFact>, rivals: string[]): { of: Map<RowId, PrFact[]>; misfiled: Map<RowId, Misfiled>; parts: Map<RowId, number[]> } {
   const out = new Map<RowId, PrFact[]>();
+  const misfiled = new Map<RowId, Misfiled>();
+  const parts = new Map<RowId, number[]>();
+  const rows = ctx.page.rows.filter((r) => r.id);
+  const matched = new Set<number>();
+  const owner = new Map<RowId, RowId>(); // '03' → '03 + 04'
+  for (const r of rows) for (const part of r.id.split(' + ')) owner.set(normRow(part), r.id);
+  // The rows of this page one of its own pull requests names, by the number in its title or its branch.
+  const named = (pr: PrFact): RowId[] => {
+    const name = [ctx.alias, ctx.name].filter((x) => opensWith(pr.title, x)).sort((a, b) => b.length - a.length)[0];
+    const ours =
+      (!!name && !rivals.some((r) => r.length > name.length && opensWith(pr.title, r))) ||
+      pr.headRef.startsWith(`claude/${ctx.slug}-pr`) ||
+      pr.headRef.startsWith(`claude/${ctx.nameSlug}-pr`);
+    if (!ours) return [];
+    // `PR-03 + 04: …` is both rows'. A row named later in the title is a mention.
+    const title = /\bPR-\d{2}[a-z]?\b(?:\s*\+\s*(?:PR-)?\d{2}[a-z]?\b|\s*(?:&|,|and)\s*PR-\d{2}[a-z]?\b)*/.exec(pr.title)?.[0].match(/\d{2}[a-z]?/g);
+    const branch = new RegExp(`^claude/(?:${ctx.slug}|${ctx.nameSlug})-pr(\\d{2}[a-z]?)-`).exec(pr.headRef)?.[1];
+    return (title ?? (branch ? [branch] : [])).flatMap((x) => owner.get(normRow(x)) ?? []);
+  };
   const add = (row: RowId, pr: PrFact) => {
+    const own = rows.find((r) => r.id === row)!.issues;
+    const says = lifted(idsIn(pr.title), issues);
+    const byIssue = ctx.page.rows.some((r) => r.id !== row && r.issues.some((i) => says.includes(i)));
+    const numbers = named(pr);
+    const byNumber = numbers.length > 0 && !numbers.includes(row);
+    if (pr.state === 'merged' && (byIssue || byNumber) && own.length && !own.some((i) => says.includes(i)) && own.every((i) => issues[i] && !CLOSED.test(issues[i].state)))
+      return void misfiled.set(row, { pr, names: [...idsIn(pr.title), ...(byNumber ? numbers.map((r) => `PR-${r}`) : [])].join(', ') });
     const l = out.get(row) ?? [];
     if (!l.includes(pr)) l.push(pr);
     out.set(row, l);
+    matched.add(pr.number);
   };
-  const rows = ctx.page.rows.filter((r) => r.id);
-  const ids = new Set(rows.flatMap((r) => r.id.split(' + ').map(normRow)));
-  const owner = new Map<RowId, RowId>(); // '03' → '03 + 04'
-  for (const r of rows) for (const part of r.id.split(' + ')) owner.set(normRow(part), r.id);
-  const matched = new Set<number>();
-  for (const pr of prs) {
-    const t = pr.title.toLowerCase();
-    const ours =
-      t.startsWith(ctx.alias.toLowerCase()) ||
-      t.startsWith(ctx.name.toLowerCase()) ||
-      pr.headRef.startsWith(`claude/${ctx.slug}-pr`) ||
-      pr.headRef.startsWith(`claude/${ctx.nameSlug}-pr`);
-    if (!ours) continue;
-    const m = /\bPR-(\d{2}[a-z]?)\b/.exec(pr.title) ?? new RegExp(`^claude/(?:${ctx.slug}|${ctx.nameSlug})-pr(\\d{2}[a-z]?)-`).exec(pr.headRef);
-    if (m && ids.has(normRow(m[1]))) {
-      add(owner.get(normRow(m[1]))!, pr);
-      matched.add(pr.number);
-    }
-  }
+  for (const pr of prs) for (const row of named(pr)) add(row, pr);
   for (const r of rows) {
     if (r.shippedNumber) {
       const pr = prs.find((p) => p.number === r.shippedNumber);
-      if (pr) add(r.id, pr), matched.add(pr.number);
+      if (pr) add(r.id, pr);
     }
     if (r.shippedTitle) {
       const pr = prs.find((p) => p.title.trim() === r.shippedTitle);
-      if (pr) add(r.id, pr), matched.add(pr.number);
+      if (pr) add(r.id, pr);
     }
   }
   // The issue id in a title: the row's own issue, or a sub-issue of it, when no other row
@@ -441,27 +513,86 @@ function matchPrs(ctx: ProjectCtx, prs: PrFact[], issues: Record<string, IssueFa
   const share = new Map<string, number>();
   for (const r of rows) for (const i of r.issues) share.set(i, (share.get(i) ?? 0) + 1);
   for (const pr of prs) {
-    if (matched.has(pr.number)) continue;
-    const named = [...pr.title.matchAll(/CUL-\d+/g)].map((m) => m[0]);
-    const lifted = named.map((i) => [i, issues[i]?.parentId ?? undefined]).flat().filter((x): x is string => !!x);
-    const hit = rows.filter((r) => r.issues.some((i) => lifted.includes(i) && share.get(i) === 1));
-    if (hit.length === 1) add(hit[0].id, pr), matched.add(pr.number);
+    // GitHub's Revert quotes the title it takes back, issue id and all: once merged, it built no row.
+    if (matched.has(pr.number) || (pr.state !== 'open' && REVERT.test(pr.title))) continue;
+    const ids = idsIn(pr.title);
+    // Merged, a part stands for the whole once the whole is closed, or where the row's own cell names
+    // that part. Else the row is what is left: of the six real rows with a part that merged by itself,
+    // four were closed and finished, two were open with their main work to do (measured 2026-12-28).
+    const stands = (r: PageRow, i: string) => pr.state === 'open' || ids.includes(i) || CLOSED.test(issues[i]?.state ?? '') || r.named.some((x) => ids.includes(x));
+    const its = lifted(ids, issues);
+    const hit = rows.filter((r) => r.issues.some((i) => its.includes(i) && stands(r, i) && share.get(i) === 1));
+    // Open, it holds every row it names; merged, it is a row's only when it names one.
+    if (hit.length === 1 || pr.state === 'open') for (const r of hit) add(r.id, pr);
+    if (pr.state === 'merged') for (const r of rows) if (r.issues.some((i) => its.includes(i) && !stands(r, i))) parts.set(r.id, [...(parts.get(r.id) ?? []), pr.number]);
   }
   for (const l of out.values()) l.sort((a, b) => ms(b.createdAt) - ms(a.createdAt));
-  return out;
+  return { of: out, misfiled, parts };
 }
 
-function liveClaim(c: ClaimFact, now: number, prs: PrFact[]): boolean {
+// A day old and nobody on it, a claim is stale; one whose session still works, or whose branch
+// has an open PR, never is. `unread`: only its session can say, and nobody read that one.
+function liveClaim(c: ClaimFact, now: number, prs: PrFact[], sessions: Record<string, SessionBucket>): boolean | 'unread' {
   if (c.released) return false;
   const merged = prs.some((p) => p.state === 'merged' && p.headRef === c.branch && p.title.includes(c.issue));
   if (merged) return false;
   const open = prs.some((p) => p.state === 'open' && p.headRef === c.branch);
-  return now - ms(c.at) < DAY || open;
+  return now - ms(c.at) < DAY || open || (!!c.session && (sessions[c.session] ? isAlive(sessions[c.session]) : 'unread'));
 }
 
+const askWhatOf = (sessions: string[]) => `what these sessions are doing: ${[...new Set(sessions)].join(', ')} (get_session each, into \`sessions\`; "gone" when there is none)`;
 const isWaiting = (b?: SessionBucket) => b === 'blocked' || b === 'review_ready';
+const isAlive = (b?: SessionBucket) => b === 'working' || isWaiting(b);
 
-export function planDispatch(input: PlanInput): Plan {
+const partsOf = (id: RowId) => id.split(' + ').map(normRow);
+const names = (l: Launch, row: Pick<PageRow, 'id'>) => partsOf(l.row).some((x) => partsOf(row.id).includes(x));
+
+// The launches of one row, newest first: by its number, or by its own issue when no other row
+// shares it, so a row started with `--row CUL-NNN`, or under a number the page has changed since,
+// is not started again.
+export function launchesOf(launches: Launch[], alias: string, row: Pick<PageRow, 'id' | 'issues'>, page: Pick<Page, 'rows'>): Launch[] {
+  const own = new Set(row.issues.filter((i) => page.rows.filter((r) => r.issues.includes(i)).length === 1));
+  return launches.filter((l) => l.project === alias && (names(l, row) || (own.has(l.issue) && !page.rows.some((r) => names(l, r))))).sort((a, b) => ms(b.at) - ms(a.at));
+}
+
+// What a row waits for: the numbers in its After and before it in a chain, and the issues.
+export function waitsFor(page: Pick<Page, 'order'>, row: PageRow, issues: Record<string, IssueFact>): { rows: RowId[]; issues: string[] } {
+  const chained = page.order.flatMap((o) => (o.kind === 'chain' ? o.rows.slice(0, Math.max(0, o.rows.findIndex((x) => partsOf(row.id).includes(x)))) : []));
+  return {
+    rows: [...new Set([...row.after.flatMap((a) => (a.kind === 'pr' ? [a.row] : [])), ...chained])],
+    issues: [...row.after.flatMap((a) => (a.kind === 'issue-merged' ? [a.issue] : [])), ...row.issues.flatMap((i) => (issues[i]?.blockedBy ?? []).filter((b) => b.open).map((b) => b.id))],
+  };
+}
+
+// The rows off the Done means path that a row on it waits for, straight or through another. No go
+// starts one, so the project stands still until the PM names it.
+export function neededOffPath(page: Page, issues: Record<string, IssueFact>, landed: (row: RowId) => boolean = () => false): Needed[] {
+  const rows = page.rows.filter((r) => r.id && !landed(r.id));
+  const onPath = (r: PageRow) => partsOf(r.id).some((x) => page.doneMeans?.includes(x));
+  const by = new Map<RowId, RowId[]>();
+  const ask = rows.filter(onPath);
+  for (const r of ask) {
+    const on = waitsFor(page, r, issues);
+    for (const x of rows.filter((o) => !onPath(o) && o !== r && (partsOf(o.id).some((part) => on.rows.includes(part)) || o.issues.some((i) => on.issues.includes(i))))) {
+      if (!by.has(x.id)) ask.push(x);
+      by.set(x.id, [...(by.get(x.id) ?? []), r.id]);
+    }
+  }
+  return [...by].map(([row, of]) => ({ row, by: of }));
+}
+
+export function planDispatch(given: PlanInput): Plan {
+  // A merge that was undone on main has not merged, for the row or for what waits on it. GitHub's
+  // own Revert button writes no ledger line, so a merged `Revert "…"` undoes the title it quotes.
+  // `at`: when it was undone, or where nothing says, when it had merged.
+  const undone = new Map<number, { why?: string; at?: string }>((given.rollbacks ?? []).map((r) => [r.pr, { why: r.why, at: r.at ?? given.prs.find((p) => p.number === r.pr)?.mergedAt }]));
+  // Newest first, since a revert that was itself reverted undoes nothing.
+  for (const r of [...given.prs].sort((a, b) => b.number - a.number)) {
+    const title = r.state === 'merged' && !undone.has(r.number) ? REVERT.exec(r.title)?.[1] : undefined;
+    const of = title && given.prs.filter((p) => p.state === 'merged' && p.title.trim() === title.trim() && p.number < r.number).sort((a, b) => b.number - a.number)[0];
+    if (of && !undone.has(of.number)) undone.set(of.number, { why: `reverted by #${r.number}`, at: r.mergedAt ?? r.createdAt });
+  }
+  const input = { ...given, prs: given.prs.map((p) => (p.state === 'merged' && undone.has(p.number) ? { ...p, state: 'closed' as const } : p)) };
   const now = ms(input.now);
   const cap = input.cap ?? CAP;
   const lib = input.productionLib ?? [];
@@ -469,18 +600,43 @@ export function planDispatch(input: PlanInput): Plan {
   const me = ctxOf(input.project);
   const others = (input.others ?? []).map(ctxOf);
   const all = [me, ...others];
-  const prsOf = new Map(all.map((c) => [c.alias, matchPrs(c, input.prs, input.issues)]));
+  const matches = new Map(all.map((c) => [c.alias, matchPrs(c, input.prs, input.issues, all.filter((x) => x !== c).flatMap((x) => [x.alias, x.name]))]));
+  const prsOf = new Map([...matches].map(([alias, m]) => [alias, m.of]));
   const rowOfPr = new Map<number, { ctx: ProjectCtx; row: PageRow }>();
   for (const c of all)
     for (const [rid, prs] of prsOf.get(c.alias)!)
       for (const pr of prs) rowOfPr.set(pr.number, { ctx: c, row: c.page.rows.find((r) => r.id === rid)! });
 
-  const claims = input.claims.filter((c) => liveClaim(c, now, input.prs));
+  const claims = input.claims.filter((c) => liveClaim(c, now, input.prs, input.sessions) === true);
   const claimByIssue = new Map(claims.map((c) => [c.issue, c]));
-  const launchFor = (alias: string, row: RowId) =>
-    input.launches.filter((l) => l.project === alias && normRow(l.row) === row).sort((a, b) => ms(b.at) - ms(a.at))[0];
+  // A claim on a sub-issue holds the row whose issue is its parent, unless a launch says which
+  // row that sub-issue is.
+  for (const c of claims) {
+    const up = input.issues[c.issue]?.parentId;
+    if (up && !claimByIssue.has(up) && !input.launches.some((l) => l.issue === c.issue && /^\d/.test(l.row))) claimByIssue.set(up, c);
+  }
+  // The launch that speaks for a row: one whose session is still there, one that stopped to ask,
+  // else the newest. A session filed by an issue two rows share is both rows'.
+  const aliveIn = (l: Launch) => !!l.session && isAlive(input.sessions[l.session]);
+  const launchesFor = (ctx: ProjectCtx, row: PageRow): Launch[] => [
+    ...launchesOf(input.launches, ctx.alias, row, ctx.page),
+    ...input.launches.filter((l) => l.project === ctx.alias && row.issues.includes(l.issue) && !ctx.page.rows.some((r) => names(l, r))),
+  ];
+  const launchFor = (ctx: ProjectCtx, row: PageRow): Launch | undefined => {
+    const its = launchesFor(ctx, row);
+    return its.find(aliveIn) ?? its.find(asksPm) ?? launchesOf(input.launches, ctx.alias, row, ctx.page)[0];
+  };
+  // An idle session the PM owes an answer: its list entry says so, or its newest wake says it
+  // stopped (one that posts its plan and ends its turn can read `completed`).
+  const asksPm = (l?: Launch): boolean => {
+    const bucket = l?.session ? input.sessions[l.session] : undefined;
+    if (isWaiting(bucket)) return true;
+    if (bucket !== 'completed' && bucket !== 'failed') return false;
+    return (input.wakes ?? []).filter((w) => w.session === l!.session).sort((a, b) => ms(b.at) - ms(a.at))[0]?.kind === 'stopped';
+  };
 
   // ---- parked PRs (step 0 / step 1) --------------------------------------------------
+  const noSession: string[] = []; // launches whose session nobody read, and which only it can answer for
   const parkedPrs = new Map<number, { pr: PrFact; label: string }>();
   for (const pr of input.prs.filter((p) => p.state === 'open')) {
     const hit = rowOfPr.get(pr.number);
@@ -488,8 +644,13 @@ export function planDispatch(input: PlanInput): Plan {
     const migs = migrationsIn(pr.files);
     const gated = !!hit.row.mergeGate || migs.some((m) => !applied.has(m.name));
     if (!gated) continue;
-    const launch = launchFor(hit.ctx.alias, hit.row.id);
-    const bucket = launch?.session ? input.sessions[launch.session] ?? 'gone' : undefined;
+    const launch = launchFor(hit.ctx, hit.row);
+    const bucket = launch?.session ? input.sessions[launch.session] : undefined;
+    // Its session may be building still: parking it would free its slot, so it keeps the slot.
+    if (launch?.session && !bucket) {
+      noSession.push(`${launch.session} (${hit.ctx.alias} PR-${hit.row.id})`);
+      continue;
+    }
     const idle = bucket
       ? bucket !== 'working'
       : now - ms(pr.lastCommitAt ?? pr.createdAt) >= DAY && !hit.row.issues.some((i) => claimByIssue.has(i));
@@ -500,10 +661,13 @@ export function planDispatch(input: PlanInput): Plan {
   const inFlight: InFlight[] = [];
   const seenIssue = new Set<string>();
   const seenBranch = new Set<string>();
+  const seenSession = new Set<string>();
   // Dedup keys are each item's OWN issue and its branch, never a parent or a row's shared
   // issue: two sub-issues of one parent are two sessions (one sub-issue per PR, CUL-1397).
-  const push = (f: InFlight) => {
-    if (f.issues.some((i) => seenIssue.has(i)) || (f.branch && seenBranch.has(f.branch))) return;
+  // A live session takes a slot of its own, whatever else is on its issue.
+  const push = (f: InFlight, live?: string) => {
+    if (live ? seenSession.has(live) : f.issues.some((i) => seenIssue.has(i)) || (f.branch && seenBranch.has(f.branch))) return;
+    if (live) seenSession.add(live);
     f.issues.forEach((i) => seenIssue.add(i));
     if (f.branch) seenBranch.add(f.branch);
     inFlight.push(f);
@@ -514,18 +678,24 @@ export function planDispatch(input: PlanInput): Plan {
   });
 
   // (a) launched rows, every project, that are running or waiting on you
+  const noPage: string[] = []; // live rows of a project whose page is not in the facts
+  const noRow: string[] = []; // live sessions under a number this page does not have
   for (const l of [...input.launches].sort((a, b) => ms(a.at) - ms(b.at))) {
     const ctx = all.find((c) => c.alias === l.project);
-    const row = ctx?.page.rows.find((r) => r.id === normRow(l.row));
+    const its = ctx?.page.rows.filter((r) => r.id && launchesOf([l], ctx.alias, r, ctx.page).length) ?? [];
+    const row = its.find((r) => !prsOf.get(ctx!.alias)!.get(r.id)?.some((p) => p.state === 'merged')) ?? its[0];
     const prs = (row && ctx ? prsOf.get(ctx.alias)!.get(row.id) : undefined) ?? input.prs.filter((p) => p.headRef === l.branch);
     const pr = prs.find((p) => p.state === 'open') ?? prs.find((p) => p.state === 'merged');
     if (pr?.state === 'merged') continue;
     if (pr && parkedPrs.has(pr.number)) continue;
-    const bucket = l.session ? input.sessions[l.session] ?? 'gone' : 'gone';
-    const waiting = !!pr || isWaiting(bucket);
+    const bucket = l.session ? input.sessions[l.session] : 'gone';
+    if (!pr && !bucket) noSession.push(`${l.session} (${l.project} ${/^\d/.test(l.row) ? `PR-${normRow(l.row)}` : l.issue})`);
+    const waiting = !!pr || asksPm(l);
     const running = bucket === 'working';
     if (!waiting && !running) continue; // died
-    const label = `${ctx ? labelRow(ctx, me, normRow(l.row)) : `${l.project} ${l.row}`}${pr ? ` (#${pr.number})` : running ? ' (running)' : ''}`;
+    if (!ctx) noPage.push(`${l.project} ${/^\d/.test(l.row) ? `PR-${normRow(l.row)}` : l.issue}`);
+    if (ctx === me && !pr && /^\d/.test(l.row) && !me.page.rows.some((r) => names(l, r) || r.issues.includes(l.issue))) noRow.push(`${l.session} (PR-${normRow(l.row)})`);
+    const label = `${ctx && /^\d/.test(l.row) ? labelRow(ctx, me, normRow(l.row)) : `${ctx === me ? '' : `${l.project} `}${l.row}`}${pr ? ` (#${pr.number})` : running ? ' (running)' : ''}`;
     const pf = prFacts(pr);
     push({
       label,
@@ -535,7 +705,7 @@ export function planDispatch(input: PlanInput): Plan {
       waitsOnPm: waiting && !running,
       writesProduction: pf.writesProduction || (!!row && noteWritesProduction(row, lib)),
       migration: pf.migration || !!row?.migration,
-    });
+    }, aliveIn(l) ? l.session : undefined);
   }
   // (b) open PRs from claude/* branches with a commit in the last 24 hours, not parked
   for (const pr of input.prs.filter((p) => p.state === 'open' && p.headRef.startsWith('claude/'))) {
@@ -549,8 +719,9 @@ export function planDispatch(input: PlanInput): Plan {
       why: 'open-pr',
       issues: named,
       branch: pr.headRef,
-      waitsOnPm: true,
-      ...pf,
+      waitsOnPm: !pr.draft, // a draft asks the PM for nothing yet
+      writesProduction: pf.writesProduction,
+      migration: pf.migration || !!hit?.row.migration, // its file may not be pushed yet
     });
   }
   // (c) live claims, this project's or any other
@@ -570,12 +741,19 @@ export function planDispatch(input: PlanInput): Plan {
 
   // ---- reservations (step 3) ---------------------------------------------------------
   const reserving = input.prs.filter(
-    (p) => p.state === 'open' && (parkedPrs.has(p.number) || now - ms(p.updatedAt ?? p.lastCommitAt ?? p.createdAt) < FORTNIGHT),
+    (p) => p.state === 'open' && (parkedPrs.has(p.number) || now - ms(p.updatedAt ?? p.lastCommitAt ?? input.now) < FORTNIGHT), // touched when nobody says: now
   );
   const holderOf = (pr: PrFact) => {
     const hit = rowOfPr.get(pr.number);
     return `#${pr.number}${hit ? ` (${labelRow(hit.ctx, me, hit.row.id)}${parkedPrs.has(pr.number) ? ', parked' : ''})` : ''}`;
   };
+  const noFiles = reserving.filter((p) => !p.files).map((p) => `#${p.number}`);
+  const unread = [
+    ...(noSession.length ? [askWhatOf(noSession)] : []),
+    ...(noFiles.length ? [`the changed files of ${noFiles.join(', ')} (into each open PR's \`files\`), which other rows must stay out of`] : []),
+    ...(noPage.length ? [`the page of each project with work in flight here: ${[...new Set(noPage)].join(', ')} (add it to \`others\`)`] : []),
+    ...(noRow.length ? [`which row these sessions build, since the page has no such number: ${[...new Set(noRow)].join(', ')} (its row or its issue now, in \`launches\`)`] : []),
+  ];
   const fileHolders = new Map<string, string[]>();
   for (const pr of reserving) for (const f of pr.files ?? []) fileHolders.set(f, [...(fileHolders.get(f) ?? []), holderOf(pr)]);
   const migrationNumbers: Record<string, string[]> = {};
@@ -601,10 +779,10 @@ export function planDispatch(input: PlanInput): Plan {
     writesProduction: inFlight.filter((f) => f.writesProduction).length + parked.filter((p) => writesProduction(p.files, lib)).length,
     migrations: inFlight.filter((f) => f.migration).length,
   };
-  const firstDispatch = !!input.project.firstDispatch;
+  const firstDispatch = !!input.project.firstDispatch && !input.go; // a go lifts it (R6)
   const rawSlots = cap - inFlight.length;
   const slots = Math.max(0, firstDispatch ? Math.min(1, rawSlots) : rawSlots);
-  const arithmetic = `${cap}${inFlight.length ? inFlight.map((f) => ` − ${f.label}`).join('') : ' − nothing in flight'} = ${rawSlots}${firstDispatch ? ' (first dispatch: 1 slot at most)' : ''}`;
+  const arithmetic = `${cap}${inFlight.length ? inFlight.map((f) => ` − ${f.label}`).join('') : ' − nothing in flight'} = ${Math.max(0, rawSlots)}${firstDispatch ? ' (first dispatch: 1 slot at most)' : ''}`;
 
   // ---- verdicts (step 3) -------------------------------------------------------------
   const myPrs = prsOf.get(me.alias)!;
@@ -612,15 +790,19 @@ export function planDispatch(input: PlanInput): Plan {
     const prs = myPrs.get(row.id) ?? [];
     const open = prs.find((p) => p.state === 'open');
     if (open) return parkedPrs.has(open.number) ? { kind: 'parked', pr: open.number } : { kind: 'open', pr: open.number };
-    const merged = prs.find((p) => p.state === 'merged');
-    if (merged) return { kind: 'merged', pr: merged.number };
-    const l = launchFor(me.alias, row.id);
-    if (l?.session && input.sessions[l.session] === 'working') return { kind: 'running', since: l.at, branch: l.branch };
+    // The newest merge speaks for the row: with a later one undone, the earlier is not the row.
+    const merged = prs.filter((p) => p.state === 'merged' || undone.has(p.number)).sort((a, b) => ms(b.mergedAt ?? b.createdAt) - ms(a.mergedAt ?? a.createdAt))[0];
+    if (merged && !undone.has(merged.number) && !row.twice) return { kind: 'merged', pr: merged.number };
+    const l = launchFor(me, row);
+    const bucket = l?.session ? input.sessions[l.session] : undefined;
+    if (l && bucket === 'working') return { kind: 'running', since: l.at, branch: l.branch };
+    // Idle on a question, it is still this row's session however old its claim is: a day on,
+    // the row read as free, was proposed again and its files were anyone's (2026-12-24).
+    if (l && asksPm(l)) return { kind: 'running', since: l.at, branch: l.branch, onYou: l.session };
     return { kind: 'none' };
   };
   const states = new Map(me.page.rows.filter((r) => r.id).map((r) => [r.id, stateOf(r)]));
   // `03 + 04` ships as one row: an order rule or a path names its parts.
-  const partsOf = (id: RowId) => id.split(' + ').map(normRow);
   const rowOfPart = (part: RowId) => [...states.keys()].find((k) => k === part || partsOf(k).includes(part));
   const mergedRow = (id: RowId) => {
     const own = [...states.entries()].find(([k]) => k === id || k.split(' + ').map(normRow).includes(id));
@@ -632,17 +814,43 @@ export function planDispatch(input: PlanInput): Plan {
     return s === 'open' || s === 'running' || s === 'parked' || !!me.page.rows.find((r) => r.id === id)?.issues.some((i) => claimByIssue.has(i));
   };
 
+  // Linear calls an issue Done for ever, and the merge that closed it may have been undone. The
+  // newest merge that names it speaks for it, as for a row.
+  const issueUndone = (i: string) => {
+    const its = input.prs.filter((p) => (p.state === 'merged' || undone.has(p.number)) && !REVERT.test(p.title) && (new RegExp(`\\b${i}\\b`).test(p.title) || rowOfPr.get(p.number)?.row.issues.includes(i)));
+    const last = its.sort((a, b) => ms(b.mergedAt ?? b.createdAt) - ms(a.mergedAt ?? a.createdAt))[0];
+    return last && undone.has(last.number) ? last.number : undefined;
+  };
+  // Work of another page, by its issue: in flight, claimed, or in an open PR, parked or not.
+  const issueBusy = (i: string) =>
+    inFlight.some((f) => f.issues.includes(i)) ||
+    claimByIssue.has(i) ||
+    input.prs.some((p) => p.state === 'open' && (new RegExp(`\\b${i}\\b`).test(p.title) || rowOfPr.get(p.number)?.row.issues.includes(i)));
+  // `No more than two of this project's rows run at once`: what already uses it up, beside `id`.
+  const atMost = (id: RowId, starting: RowId[] = []): string | undefined => {
+    for (const rule of me.page.order) {
+      if (rule.kind !== 'at-most') continue;
+      const under = (x: RowId) => !rule.rows.length || partsOf(x).some((part) => rule.rows.includes(part));
+      const live = [...new Set([...[...states.keys()].filter((x) => partsOf(x).some(busy)), ...starting])].filter((x) => x !== id && under(x));
+      if (under(id) && live.length >= rule.most) return `no more than ${rule.most} of this project's rows at once, and ${live.map((b) => `PR-${b}`).join(', ')} ${live.length === 1 ? 'comes' : 'come'} first`;
+    }
+    return undefined;
+  };
+
   // Files held by in-flight rows (not yet a PR): their Hotspot names.
   const rowHotspotHolders = new Map<string, string[]>();
   for (const c of all)
     for (const r of c.page.rows) {
       if (!r.id) continue;
-      const l = launchFor(c.alias, r.id);
-      const working = l?.session && input.sessions[l.session] === 'working';
+      const l = launchFor(c, r);
+      const bucket = l?.session ? input.sessions[l.session] : undefined;
       const claimed = r.issues.some((i) => claimByIssue.has(i));
-      const hasOpen = (prsOf.get(c.alias)!.get(r.id) ?? []).some((p) => p.state === 'open');
-      if ((working || claimed) && !hasOpen)
-        for (const h of r.hotspots) rowHotspotHolders.set(h, [...(rowHotspotHolders.get(h) ?? []), labelRow(c, me, r.id)]);
+      const prs = prsOf.get(c.alias)!.get(r.id) ?? [];
+      const alive = bucket === 'working' || (asksPm(l) && !prs.some((p) => p.state === 'merged'));
+      // Its PR may not have touched every file its note names yet, so those stay its own.
+      const open = prs.find((p) => reserving.includes(p));
+      if (alive || claimed || open)
+        for (const h of r.hotspots) if (!open?.files?.some((f) => sameFile(f, h))) rowHotspotHolders.set(h, [...(rowHotspotHolders.get(h) ?? []), labelRow(c, me, r.id)]);
     }
 
   const rankOf = (id: RowId) => {
@@ -656,13 +864,37 @@ export function planDispatch(input: PlanInput): Plan {
     return best;
   };
 
+  // Words the page's own rules put in no form (rules.ts) could be about any row, so they hold
+  // every one, a picked one too. With nothing left to start they hold nothing worth saying.
+  if ([...states.values()].some((x) => x.kind === 'none')) {
+    const rewrite = 'dispatch rewrites it in its closed form, with the same meaning';
+    for (const r of me.page.order) if (r.kind === 'unread') unread.push(`an order rule on the page: "${plainText(r.text).slice(0, 160)}" (${rewrite})`);
+    if (me.page.doneMeansUnread) unread.push(`the page's Done means (rows): line, at "${plainText(me.page.doneMeansUnread).slice(0, 90)}" (${rewrite})`);
+    const free = new Set(me.page.rows.filter((r) => r.id && states.get(r.id)?.kind === 'none').flatMap((r) => r.issues));
+    for (const r of me.page.order) if (r.kind === 'one-at-a-time') r.issues.forEach((i) => free.add(i));
+    const old = input.claims.filter((c) => liveClaim(c, now, input.prs, input.sessions) === 'unread' && [c.issue, input.issues[c.issue]?.parentId].some((i) => !!i && free.has(i)));
+    if (old.length) unread.push(askWhatOf(old.map((c) => `${c.session} (its claim on ${c.issue})`)));
+    // A session that ended before it reported anything looks the same as one that stopped with a
+    // question, unless its wakes are in the facts.
+    const mute = me.page.rows.flatMap((r) => {
+      const its = r.id && states.get(r.id)?.kind === 'none' ? launchesFor(me, r) : [];
+      return [...new Set(its.filter((l) => l.session && /^(?:completed|failed)$/.test(input.sessions[l.session] ?? '')).map((l) => `${l.session} (PR-${r.id})`))];
+    });
+    if (!input.wakes && mute.length) unread.push(`whether these sessions stopped with a question before they ended: ${mute.join(', ')} (the \`wakes\` fact, an empty list if none sent one)`);
+  }
+
   const verdicts: Verdict[] = [];
+  const settle: Settle[] = [];
+  const { misfiled, parts } = matches.get(me.alias)!;
   const issueRows = new Map<string, RowId[]>();
   for (const r of me.page.rows.filter((r) => r.id && states.get(r.id)?.kind !== 'merged'))
     for (const i of r.issues) issueRows.set(i, [...(issueRows.get(i) ?? []), r.id]);
 
   const onPathSet = new Set(me.page.doneMeans ?? []);
-  const confirmedAuto = new Set((input.previousAuto ?? []).map(normRow));
+  const ownLaunches = (row: PageRow) => launchesOf(input.launches, me.alias, row, me.page);
+  const goOf = (row: PageRow) => goFor(input.go!, row, ownLaunches(row));
+  const uncovered = (row: PageRow, onPath: boolean): Omit<GoHeld, 'row'> | undefined =>
+    input.picks?.[row.id] ? undefined : input.out?.includes(row.id) ? { why: 'you left it out', by: 'out' } : !input.go ? { why: 'no go', by: 'you' } : onPath ? whyNotCovered(goOf(row), row) : { why: 'it is off the Done means path', by: 'you' };
   for (const row of me.page.rows) {
     const issue = row.issues[0];
     // Every issue on the row is read (adversarial pass 1, B3).
@@ -670,6 +902,7 @@ export function planDispatch(input: PlanInput): Plan {
     const gate = gateOf(row, { labels: [...new Set(facts.flatMap((f) => f?.labels ?? []))] });
     const state = row.id ? states.get(row.id)! : ({ kind: 'none' } as RowState);
     const onPath = !!row.id && partsOf(row.id).some((p) => onPathSet.has(p));
+    const onPm = row.issues.filter((i) => input.issues[i]?.labels?.includes(WAITING_ON_PM));
     const v: Verdict = {
       row: row.id,
       issue,
@@ -683,29 +916,57 @@ export function planDispatch(input: PlanInput): Plan {
       rank: row.id ? rankOf(row.id) : Infinity,
       // A kept row that stops on a fork its plan finds is not forecast here (CUL-2995): only
       // the gate's own plan go, a merge gate or a migration is known before launch.
-      waitsOnPmIfLaunched: gate.planGated.length > 0 || !!row.mergeGate || gate.migration,
+      // A session that researches or designs brings its work to the PM before it merges (step 5).
+      waitsOnPmIfLaunched: gate.planGated.length > 0 || !!row.mergeGate || gate.migration || gate.mode === 'DISCOVERY',
       writesProduction: noteWritesProduction(row, lib),
       onPath,
-      // An off-path row never launches `auto` (D1 rule 4), so its pick is always typed.
+      onPm,
+      // An off-path row is never on a go (D1 rule 4), so it costs a pick until it has one.
       asks: asksOf(row, gate, {
-        autoConfirmed: onPath && row.auto && confirmedAuto.has(normRow(row.id)) && autoEligible(gate),
-        rulings: row.issues.filter((i) => input.issues[i]?.labels?.includes(WAITING_ON_PM)).length,
+        covered: !!row.id && !uncovered(row, onPath),
+        rulings: onPm.length,
         productionLib: lib,
       }),
     };
     verdicts.push(v);
+    // Its own number is what a go, a merge and every After name it by, so the list waits for it.
+    if (row.unreadable && state.kind !== 'merged' && !(facts.length && facts.every((f) => f && CLOSED.test(f.state)))) settle.push({ ...(row.id ? { row: row.id } : {}), what: `the page's row "${row.cell}"${issue ? ` (${issue})` : ''}: ${row.unreadable}. ${cellAdvice(row)}`, beforeOffer: true });
     if (!row.id) {
       v.reasons.push(row.unreadable ?? `no PR number (${row.cell || '—'})`);
       continue;
     }
     if (state.kind === 'merged') continue;
+    const over = state.kind === 'none' ? row.issues.find((i) => CLOSED.test(input.issues[i]?.state ?? '')) : undefined;
+    if (over) v.closed = `${over} is ${input.issues[over].state}`;
+    if (row.unreadable) v.reasons.push(row.unreadable);
+    const other = state.kind === 'none' ? misfiled.get(row.id) : undefined;
+    if (other) {
+      v.reasons.push(`#${other.pr.number} is filed under its number and names ${other.names}, not ${row.issues.join(', ')}`);
+      settle.push({ row: row.id, what: `#${other.pr.number} is filed under PR-${row.id} (${row.issues.join(', ')}, still open) and names ${other.names}: put the tick or the number right on the page` });
+    }
+    if (state.kind === 'open' || state.kind === 'parked') {
+      const adds = migrationsIn(input.prs.find((p) => p.number === state.pr)?.files).filter((m) => !applied.has(m.name)).map((m) => m.number);
+      if (adds.length) v.applies = adds;
+    }
     if (state.kind === 'open' || state.kind === 'parked') v.reasons.push(`an open PR: #${state.pr}${state.kind === 'parked' ? ' (parked)' : ''}`);
-    if (state.kind === 'running') v.reasons.push(`running since ${state.since}`);
-    if (row.shippedTitle && !(myPrs.get(row.id) ?? []).length) v.reasons.push(`unmatched: the page says shipped ("${row.shippedTitle}") and no PR has that title`);
+    if (state.kind === 'running') v.reasons.push(state.onYou ? `waiting for your answer in its session (${state.onYou}, since ${state.since})` : `running since ${state.since}`);
+    const started = state.kind === 'none' ? launchFor(me, row) : undefined;
+    if (started?.session && !input.sessions[started.session]) v.reasons.push(`started ${started.at} in ${started.session}, and what that session is doing was not read`);
+    else if (started) v.before = started.session ?? 'a session its update does not name';
+    const shut = state.kind === 'none' ? (myPrs.get(row.id) ?? []).find((p) => p.state === 'closed' && !undone.has(p.number)) : undefined;
+    if (shut) v.before ??= `#${shut.number}`;
+    const back = (myPrs.get(row.id) ?? []).find((p) => undone.has(p.number));
+    // Its session looks at that first, in case it was the whole after all.
+    if (parts.has(row.id)) v.flags.push(`a part of it has merged: ${parts.get(row.id)!.map((n) => `#${n}`).join(', ')}`);
+    if (state.kind === 'none' && back) v.flags.push(`#${back.number} was rolled back${undone.get(back.number)?.why ? ` (${undone.get(back.number)!.why})` : ''}`);
+    const shipped = row.shippedTitle ? `"${row.shippedTitle}") and no merged PR has that title` : row.shippedNumber && `#${row.shippedNumber}) and no merged PR has that number`;
+    // One filed under its number is in the facts, and is said above as what it is.
+    if (shipped && !other && !(myPrs.get(row.id) ?? []).some((p) => p.state === 'open' || undone.has(p.number))) v.reasons.push(`unmatched: the page says shipped (${shipped}`);
 
-    for (const a of row.after) holdFor(a, v, mergedRow, input.issues);
+    for (const a of row.after) holdFor(a, v, { merged: mergedRow, isRow: (x) => !!rowOfPart(x), issues: input.issues, undone: issueUndone, rowsWith: (i) => me.page.rows.filter((r) => r.id && r.id !== row.id && r.issues.includes(i)).map((r) => r.id), settle: (what) => void (state.kind === 'none' && settle.push({ row: row.id, what })) });
 
     for (const rule of me.page.order) {
+      if (rule.kind === 'unread') continue; // held whole, above
       const mine = partsOf(row.id).filter((x) => rule.rows.includes(x));
       if (!mine.length) continue;
       if (rule.kind === 'chain') {
@@ -713,10 +974,12 @@ export function planDispatch(input: PlanInput): Plan {
         const before = rule.rows.slice(0, first).filter((x) => !mergedRow(x));
         if (before.length) v.reasons.push(`after ${before.map((b) => `PR-${b}`).join(', ')} in "${firstWords(rule.text)}" (strictly in order)`);
       } else if (rule.kind === 'one-at-a-time') {
-        const live = rule.rows.filter((x) => !mine.includes(x) && busy(x));
-        if (live.length) v.reasons.push(`one at a time with ${live.map((b) => `PR-${b}`).join(', ')}, which is in flight`);
+        const live = [...rule.rows.filter((x) => !mine.includes(x) && busy(x)).map((b) => `PR-${b}`), ...rule.issues.filter(issueBusy)];
+        if (live.length) v.reasons.push(`one at a time with ${live.join(', ')}, which is in flight`);
       }
     }
+    const capped = state.kind === 'none' ? atMost(row.id) : undefined;
+    if (capped) v.reasons.push(capped);
 
     for (const i of row.issues) {
       const c = claimByIssue.get(i);
@@ -724,20 +987,32 @@ export function planDispatch(input: PlanInput): Plan {
       const f = input.issues[i];
       // A blocker After already names is the same gate written twice (CUL-1621 asks for
       // both); counting it again makes ruling it "free 0" rows (CUL-2249).
-      for (const b of f?.blockedBy ?? [])
-        if (b.open && !v.holds.some((h) => h.key === b.id)) {
+      for (const b of f?.blockedBy ?? []) {
+        if (v.holds.some((h) => issueOfKey(h.key) === b.id)) continue;
+        const on = me.page.rows.filter((r) => r.id && r.id !== row.id && r.issues.includes(b.id)).map((r) => r.id);
+        if (b.open) {
           v.reasons.push(`its issue waits: ${i} is blocked by ${b.id}`);
-          if (b.waitingOnPm) v.holds.push({ key: b.id, kind: 'waits', text: `${b.id} (blocks ${i})` });
+          v.holds.push({ key: b.id, kind: b.waitingOnPm ? 'waits' : 'work', text: `${b.id} (blocks ${i})` });
+        } else if (input.issues[b.id]?.state === 'Done') {
+          // Its row has not landed, or the merge that closed it was undone (holdFor).
+          const back = issueUndone(b.id);
+          const says = on.length && !on.some(mergedRow) ? `after ${on.map((r) => `PR-${r}`).join(' or ')}, not merged` : back ? undoneOn(b.id, back) : undefined;
+          if (says && !v.reasons.includes(says)) v.reasons.push(says);
         }
-      if (f?.waits) v.reasons.push(`its issue says it waits: "${f.waits}"`);
+      }
+      if (f?.waits) {
+        v.reasons.push(`its issue says it waits: "${f.waits}"`);
+        v.holds.push({ key: `${i} waits`, kind: 'work', text: `${i} says "${f.waits}"` });
+        const over = [...new Set(f.waits.match(/#\d+\b|\bCUL-\d+\b/g))].filter((x) => x !== i && (x.startsWith('#') ? input.prs.some((p) => p.state === 'merged' && p.number === Number(x.slice(1))) : input.issues[x]?.state === 'Done' && !issueUndone(x)));
+        if (over.length && state.kind === 'none') settle.push({ row: row.id, what: `${i} says "${f.waits}", and ${over.join(' and ')} ${over.length === 1 ? 'has' : 'have'} landed: if that was the wait, take \`waits\` off; if not, say in it what is left` });
+      }
     }
 
     // Hotspots and migration numbers, repo-wide.
     const ownPrs = new Set((myPrs.get(row.id) ?? []).map((p) => `#${p.number}`));
     for (const h of row.hotspots) {
       const holders = [
-        ...[...fileHolders.entries()].filter(([f]) => f === h || (h.endsWith('/') && f.startsWith(h))).flatMap(([, hs]) => hs),
-        ...(rowHotspotHolders.get(h) ?? []).filter((x) => x !== labelRow(me, me, row.id)),
+        ...[...fileHolders, ...rowHotspotHolders].filter(([f]) => sameFile(f, h)).flatMap(([, hs]) => hs).filter((x) => x !== labelRow(me, me, row.id)),
       ].filter((x) => !ownPrs.has(x.split(' ')[0]));
       if (holders.length) v.reasons.push(`hotspot ${h} is held by ${[...new Set(holders)].join(', ')}`);
     }
@@ -751,7 +1026,7 @@ export function planDispatch(input: PlanInput): Plan {
     if (row.issues.some((i) => (issueRows.get(i) ?? []).some((x) => x !== row.id))) v.flags.push('needs a sub-issue');
     if (gate.migration) v.flags.push('migration');
     if (row.mergeGate) v.flags.push(`merge gate: ${row.mergeGate}`);
-    if (gate.privileged.length) v.flags.push(...gate.privileged.map((s) => `privileged verb in excerpt ("${s}")`));
+    if (gate.privileged.length) v.flags.push(`its note says ${gate.privileged.join(', ')}`);
   }
 
   // ---- the sort and the two alarms (CUL-1872) ------------------------------------------
@@ -844,34 +1119,99 @@ export function planDispatch(input: PlanInput): Plan {
 
   // Sub-limits hold an otherwise ready row; a row that will wait on the PM, write
   // production or add a migration is checked against what is already in flight plus the
-  // rows proposed ahead of it.
-  const candidates = verdicts.filter((v) => v.row && v.state.kind !== 'merged' && !v.reasons.length).sort((a, b) => a.rank - b.rank || order(me, a.row) - order(me, b.row));
+  // rows starting ahead of it. Rows the PM picked take the slots first, then those their go covers;
+  // one they paused since takes none from a row that can start.
+  const turn = (v: Verdict) => {
+    const pick = input.picks?.[v.row];
+    return !pick || pick.paused ? 2 : pick.fresh ? 0 : 1;
+  };
+  const candidates = verdicts.filter((v) => v.row && v.state.kind !== 'merged' && !v.reasons.length).sort((a, b) => turn(a) - turn(b) || a.rank - b.rank || order(me, a.row) - order(me, b.row));
   const used = { ...subLimits };
+  const launch: RowId[] = [];
+  const goHeld: GoHeld[] = [];
   const proposal: RowId[] = [];
   const overCap: RowId[] = [];
-  const queue = input.pmQueue ? queueCount(input.pmQueue) : undefined;
-  const queueHeld: Plan['queueHeld'] = [];
-  for (const v of candidates) {
-    const row = me.page.rows.find((r) => r.id === v.row)!;
+  const pageRow = (id: RowId) => me.page.rows.find((r) => r.id === id)!;
+  const ended = { sessions: input.sessions, prs: input.prs, wakes: input.wakes };
+  // The branch step 7 makes, `claude/<slug>-pr07-12261430`: its minute is UTC, and carries no year.
+  const madeBranch = new RegExp(`^claude/(?:${me.slug}|${me.nameSlug})-pr(\\d{2}[a-z]?)-(\\d{2})(\\d{2})(\\d{2})(\\d{2})`);
+  const madeAt = ([, , mo, d, h, mi]: RegExpExecArray) => {
+    const at = ms(`${input.now.slice(0, 4)}-${mo}-${d}T${h}:${mi}:00Z`);
+    return at > now + DAY ? at - 365 * DAY : at;
+  };
+  // Why a ready row that the go covers, or the PM picked, still does not start, and whose move it
+  // is. A pick newer than everything about the row settles what only the PM can.
+  const heldUnder = (v: Verdict): GoHeld | undefined => {
+    const row = pageRow(v.row);
+    const pick = input.picks?.[v.row];
+    const not = uncovered(row, v.onPath);
+    // Its issue is closed with nothing merged, so no word of the PM's could start it (below).
+    if (not && !(v.closed && not.by === 'you')) return { row: v.row, ...not };
+    if (!row.issues.length) return { row: v.row, why: 'it names no issue', by: 'dispatch' };
+    for (const i of row.issues) {
+      const f = input.issues[i];
+      if (!f?.labels || !f.blockedBy) return { row: v.row, why: f ? `${i}'s labels and what blocks it were not read (its \`labels\` and \`blockedBy\`, an empty list for none)` : `${i} was not read`, by: 'dispatch' };
+      if (CLOSED.test(f.state)) return { row: v.row, why: `${i} is ${f.state} and no PR of this row has merged`, by: 'dispatch' };
+      if (f.labels?.includes(WAITING_ON_PM) && !pick) return { row: v.row, why: `${i} waits for your answer`, by: 'you' };
+    }
+    const gaps = noteGaps(row, v.gate, v.onPath);
+    if (gaps.length) return { row: v.row, why: gaps.join('; '), by: 'dispatch' };
+    // A merge that was undone, or a PR that was closed, since the PM's word is news to them.
+    const back = (myPrs.get(v.row) ?? []).find((p) => undone.has(p.number));
+    if (back && !(pick && !(ms(undone.get(back.number)!.at ?? back.createdAt) > ms(pick.at)))) return { row: v.row, why: v.flags.find((x) => ROLLED_BACK.test(x))!, by: 'you' };
+    const since = pick?.at ?? goOf(row).listedAt;
+    const shut = (myPrs.get(v.row) ?? []).find((p) => p.state === 'closed' && !undone.has(p.number) && ms(p.closedAt ?? p.updatedAt ?? p.createdAt) > ms(since));
+    if (shut) return { row: v.row, why: `its PR #${shut.number} was closed without merging`, by: 'you' };
+    const lone = (input.branches ?? []).find((b) => {
+      const m = madeBranch.exec(b);
+      return !!m && partsOf(v.row).includes(normRow(m[1])) && madeAt(m) > ms(since) && !input.launches.some((l) => l.branch === b) && !input.claims.some((c) => c.branch === b) && !input.prs.some((x) => x.headRef === b);
+    });
+    if (lone) return { row: v.row, why: `${lone} is on the remote with no launch, claim or PR beside it, so somebody may have started it (find its session, and add it to \`launches\`)`, by: 'dispatch' };
+    if (pick) return undefined;
+    const again = whyNotAgain(goOf(row), ownLaunches(row), ended);
+    return again ? { row: v.row, ...again } : undefined;
+  };
+  // Two rows starting in one run have no claim or PR yet for the holds above to read.
+  const besideStarting = (v: Verdict): string | undefined => {
+    const row = pageRow(v.row);
+    for (const id of launch) {
+      const file = row.hotspots.find((h) => pageRow(id).hotspots.some((o) => sameFile(o, h)));
+      if (file) return `hotspot ${file} goes to PR-${id}, which starts first`;
+      if (me.page.order.some((r) => r.kind === 'one-at-a-time' && partsOf(id).some((x) => r.rows.includes(x)) && partsOf(v.row).some((x) => r.rows.includes(x)))) return `one at a time with PR-${id}, which starts first`;
+    }
+    return atMost(v.row, launch);
+  };
+  const take = (v: Verdict, into: RowId[]) => {
+    const beside = besideStarting(v);
+    if (beside) v.reasons.push(beside);
     if (v.waitsOnPmIfLaunched && used.waitingOnPm >= SUB_LIMITS.waitingOnPm) v.reasons.push(`waiting on the PM: ${used.waitingOnPm} of ${SUB_LIMITS.waitingOnPm}`);
     if (v.writesProduction && used.writesProduction >= SUB_LIMITS.writesProduction) v.reasons.push(`writes production: ${used.writesProduction} of ${SUB_LIMITS.writesProduction}`);
     if (v.gate.migration && used.migrations >= SUB_LIMITS.migrations) v.reasons.push(`migrations: ${used.migrations} of ${SUB_LIMITS.migrations}`);
-    if (v.reasons.length) continue;
+    if (v.reasons.length) return;
     v.ready = true;
-    // Stop starting (D4): over the cap, a row that brings a new decision takes no slot. It
-    // stays ready, so the PM's typed `go <row>` still launches it; it is never proposed,
-    // recommended, queued or launched auto while the queue is over.
-    const brings = queue?.over ? bringsDecision(row, v.gate, v.asks) : [];
-    if (brings.length) {
-      queueHeld.push({ row: v.row, brings });
-      continue;
+    if (launch.length + proposal.length >= slots) {
+      overCap.push(v.row);
+      return;
     }
-    if (proposal.length < slots) {
-      proposal.push(v.row);
-      if (v.waitsOnPmIfLaunched) used.waitingOnPm++;
-      if (v.writesProduction) used.writesProduction++;
-      if (v.gate.migration) used.migrations++;
-    } else overCap.push(v.row);
+    into.push(v.row);
+    if (v.waitsOnPmIfLaunched) used.waitingOnPm++;
+    if (v.writesProduction) used.writesProduction++;
+    if (v.gate.migration) used.migrations++;
+  };
+  const rest: Verdict[] = [];
+  for (const v of candidates) {
+    const asked = !!input.go || !!input.picks?.[v.row] || !!input.out?.includes(v.row);
+    const held = asked ? heldUnder(v) : undefined;
+    if (held) goHeld.push(held);
+    if (asked && !held) take(v, launch);
+    else rest.push(v);
+  }
+  for (const v of rest) {
+    const held = goHeld.find((h) => h.row === v.row);
+    // A row dispatch must finish first, or one the PM left out, is ready for a typed pick and
+    // is not offered as one.
+    if (held && held.by !== 'you') v.ready = true;
+    else take(v, proposal);
   }
 
   // ---- holds on the PM (step 3) ------------------------------------------------------
@@ -880,6 +1220,7 @@ export function planDispatch(input: PlanInput): Plan {
   const gateMap = new Map<string, Tally>();
   for (const v of verdicts.filter((x) => x.row && !x.ready && x.state.kind !== 'merged')) {
     for (const h of v.holds) {
+      if (h.kind === 'work') continue;
       const target = h.kind === 'release' || h.kind === 'ga' ? gateMap : pmMap;
       const e = target.get(h.key) ?? { key: h.key, text: h.text, rowsHeld: [], freesOutright: [] };
       e.rowsHeld.push(v.row);
@@ -888,12 +1229,21 @@ export function planDispatch(input: PlanInput): Plan {
       target.set(h.key, e);
     }
   }
+  const doubled = me.page.rows.flatMap((r) => {
+    if (!r.id || states.get(r.id)?.kind === 'merged') return [];
+    const live = [...new Set(launchesOf(input.launches, me.alias, r, me.page).filter((l) => l.session && isAlive(input.sessions[l.session])).map((l) => l.session!))];
+    return live.length > 1 ? [{ row: r.id, sessions: live }] : [];
+  });
+  // One off the path whose issue is closed is nobody's to start: "go 09" would start nothing.
+  const needed = neededOffPath(me.page, input.issues, mergedRow);
+  for (const n of needed) {
+    const closed = verdicts.find((v) => v.row === n.row)?.closed;
+    if (closed && !goHeld.some((h) => h.row === n.row && h.by === 'dispatch')) settle.push({ row: n.row, what: `${closed} with nothing merged, and ${n.by.map((r) => `PR-${r}`).join(', ')} ${n.by.length === 1 ? 'waits' : 'wait'} for it: put its line on the page right` });
+  }
   const bestRank = (rows: RowId[]) => Math.min(...rows.map((r) => verdicts.find((v) => v.row === r)!.rank));
   const pmHolds = [...pmMap.values()].sort(
     (a, b) => b.freesOutright.length - a.freesOutright.length || b.rowsHeld.length - a.rowsHeld.length || bestRank(a.rowsHeld) - bestRank(b.rowsHeld),
   );
-
-  const autoRows = (input.previousAuto ?? []).map(normRow).filter((r) => !mergedRow(r));
 
   return {
     alias: me.alias,
@@ -910,14 +1260,18 @@ export function planDispatch(input: PlanInput): Plan {
     migrationNumbers,
     clashes,
     nextMigration,
+    launch,
+    goHeld,
+    settle,
+    needed,
     proposal,
     overCap,
-    queue,
-    queueHeld,
+    queue: input.pmQueue ? queueCount(input.pmQueue) : undefined,
     pmHolds,
     gateHolds: [...gateMap.values()].map(({ key, text, rowsHeld }) => ({ key, text, rowsHeld })),
-    autoRows,
     recommended: proposal.filter((r) => verdicts.find((v) => v.row === r)!.onPath),
+    unread,
+    doubled,
     sort,
     alarms,
     alarmHeld,
@@ -925,18 +1279,60 @@ export function planDispatch(input: PlanInput): Plan {
   };
 }
 
-function holdFor(a: AfterItem, v: Verdict, merged: (id: RowId) => boolean, issues: Record<string, IssueFact>) {
+// What puts a number cell right, by what is wrong with it.
+const cellAdvice = (row: PageRow): string =>
+  /~~/.test(row.cell) ? 'It is struck out: take the row out of the table, and off Done means'
+  : row.id && !row.twice ? 'Write the pull request that shipped it beside the tick (`✓ #1234`), or take the tick off'
+  : 'Give it a number of its own, with nothing else in the cell';
+
+// An action its issue's Done settles whole: `CUL-9`, `CUL-9 Q2`, `your yes on CUL-9`, `CUL-9 (your
+// device check)`. Beside anything more ("your device check in two weeks") the rest still waits, and a
+// tick ends it.
+const ONE_WORD = '(?:device |phone )?(?:check|look|yes|pick|ruling|answer|call|word|go|choice|approval|reaction|review)';
+const ONE_PM_THING = new RegExp(`^(?:your ${ONE_WORD} on )?CUL-\\d+(?: Q-?\\d+)?(?: \\((?:your|the|the PM['’]s) ${ONE_WORD}\\))?$`, 'i');
+
+// The page's words for a question, less a `ruled` that says what has not happened yet.
+export const questionIn = (text: string) => plainText(text).replace(/^(?:a |the )?ruling on /i, '').replace(/\s*\bruled\b/i, '').trim();
+
+type HoldFacts = {
+  merged: (id: RowId) => boolean;
+  isRow: (id: RowId) => boolean;
+  issues: Record<string, IssueFact>;
+  undone: (issue: string) => number | undefined;
+  rowsWith: (issue: string) => RowId[]; // the other rows of this page that carry it
+  settle: (what: string) => void; // dispatch's to put right, with no word from the PM
+};
+
+const undoneOn = (issue: string, pr: number) => `after ${issue}, and #${pr}, which closed it, was undone on main`;
+
+function holdFor(a: AfterItem, v: Verdict, f: HoldFacts) {
+  const unreadIssue = (id: string) => f.settle(`its After waits for ${id}, whose state was not read: add it to \`issues\``);
+  // An issue another row here carries is that row's work, and is over when the row has merged: a
+  // pull request that only names it closes it early, and nothing reopens it when its merge is undone.
+  const unbuilt = (id: string) => {
+    const on = f.rowsWith(id);
+    if (on.length && !on.some(f.merged)) v.reasons.push(`after ${on.map((r) => `PR-${r}`).join(' or ')}, not merged`);
+  };
+  const landed = (id: string) => {
+    const back = f.undone(id);
+    if (back) v.reasons.push(undoneOn(id, back));
+    else unbuilt(id);
+  };
   switch (a.kind) {
     case 'pr':
-      if (!merged(a.row)) v.reasons.push(`after PR-${a.row}, not merged`);
+      if (f.merged(a.row)) return;
+      if (f.isRow(a.row)) return void v.reasons.push(`after PR-${a.row}, not merged`);
+      v.reasons.push(`after PR-${a.row}, which is no row of this page`);
+      f.settle(`its After names PR-${a.row}, which is no row of this page: name the row, or the \`CUL-NNN merged\`, that ends it`);
       return;
     case 'satisfied':
       return;
     case 'issue-merged':
-      if (issues[a.issue]?.state !== 'Done') {
-        v.reasons.push(`after ${a.issue}, not done`);
-        v.holds.push({ key: a.issue, kind: 'pm', text: a.text });
-      }
+      if (f.issues[a.issue]?.state !== 'Done') {
+        v.reasons.push(`after ${a.issue}, ${f.issues[a.issue] ? 'not done' : 'whose state was not read'}`);
+        v.holds.push({ key: a.issue, kind: 'work', text: a.text });
+        if (!f.issues[a.issue]) unreadIssue(a.issue);
+      } else landed(a.issue);
       return;
     case 'release':
       v.reasons.push(`a release gate in After: "${a.text}" (move it to a Merge gate)`);
@@ -946,24 +1342,39 @@ function holdFor(a: AfterItem, v: Verdict, merged: (id: RowId) => boolean, issue
       v.reasons.push(`a GA gate in After: "${a.text}" (move it to the build note)`);
       v.holds.push({ key: a.text, kind: 'ga', text: a.text });
       return;
-    case 'ruling':
+    case 'ruling': {
+      // Its issue is Done once every question on it is answered. An answer can change what the row
+      // is, so somebody reads it and ticks the page: dispatch, and never the PM a second time.
+      // `D3 ruled (CUL-7)`: the question has a name of its own, and the issue beside it holds it.
+      const id = issueOfKey(a.key) ?? /\bCUL-\d+\b/.exec(plainText(a.text))?.[0];
+      const done = !!id && f.issues[id]?.state === 'Done';
       v.reasons.push(`a ruling: "${a.text}"`);
-      v.holds.push({ key: a.key, kind: 'ruling', text: a.text });
-      return;
-    case 'pm': {
-      if (/^CUL-\d+$/.test(a.key) && issues[a.key]?.state === 'Done') return;
-      v.reasons.push(`a PM action: "${a.text}"`);
-      v.holds.push({ key: a.key, kind: 'pm', text: a.text });
+      v.holds.push({ key: a.key, kind: done ? 'work' : 'ruling', text: `your answer to ${questionIn(a.text)}` });
+      if (done) f.settle(`${id} is Done, and its After still waits for ${questionIn(a.text)}: read the answer there, and tick it (\`${plainText(a.text)} ✓\`)`);
+      else if (id && !f.issues[id]) unreadIssue(id);
       return;
     }
-    case 'partial':
-      v.reasons.push(`a partial or conditional After: "${a.text}"`);
+    case 'pm': {
+      const text = plainText(a.text);
+      const id = issueOfKey(a.key) ?? /(?:\bon |\()(CUL-\d+)\b/.exec(text)?.[1];
+      const done = !!id && f.issues[id]?.state === 'Done';
+      // The issue alone is a wait for its work. A word of the PM's on it stands, whatever became of that.
+      if (done && ONE_PM_THING.test(text)) return void (text === id ? landed(id) : unbuilt(id));
+      v.reasons.push(`a PM action: "${a.text}"`);
+      // Asked on an issue that is Done (`U1 (CUL-7)`), so what the PM had to say is there, for
+      // dispatch to read. `your check once CUL-7 ships` is not asked there: it is theirs from now on.
+      const said = done && !/\b(?:once|after|when|until|before)\b/i.test(text);
+      v.holds.push({ key: a.key, kind: said ? 'work' : 'pm', text: said ? `your answer to ${text}` : text });
+      if (said) f.settle(`${id} is Done, and its After still says "${text}": read the answer there, and once all of it holds, tick it (\`${text} ✓\`)`);
+      else if (id && !f.issues[id]) unreadIssue(id);
       return;
-    case 'group':
-      v.reasons.push(`a lane or group, not a PR: "${a.text}"`);
-      return;
-    case 'unknown':
-      v.reasons.push(`could not read After item "${a.text}"`);
+    }
+    default: {
+      // A wait nothing here can see end: the PM's when it names them, else dispatch's to name.
+      v.reasons.push(a.kind === 'partial' ? `a partial or conditional After: "${a.text}"` : a.kind === 'group' ? `a lane or group, not a PR: "${a.text}"` : `could not read After item "${a.text}"`);
+      if (/\bPM\b/.test(a.text)) v.holds.push({ key: a.text, kind: 'pm', text: plainText(a.text) });
+      else f.settle(`its After says "${plainText(a.text)}", which nothing here can see end: name the \`PR-NN\` or \`CUL-NNN merged\` that ends it`);
+    }
   }
 }
 
@@ -975,6 +1386,7 @@ function order(ctx: ProjectCtx, row: RowId): number {
   return ctx.page.rows.findIndex((r) => r.id === row);
 }
 
+export const plainText = (text: string) => text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[`*]/g, '').trim();
 function firstWords(text: string): string {
   return text.replace(/[`*]/g, '').split(/[.:(]/)[0].trim().slice(0, 40);
 }

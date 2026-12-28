@@ -2,7 +2,7 @@
 // merge gate makes (selfMerge.ts rule 11: `outsidePlan(files, plan, 'gate', true)`), so a case
 // here is the gate's own reading. Proven by mutation in selfMerge-mutants.ts.
 
-import { outsidePlan, planFiles } from './planRead.ts';
+import { outsidePlan, planFiles, unplacedReviews } from './planRead.ts';
 
 // #1819's plan as posted on CUL-3215 (2026-12-19): its Files line word for word, its Approach cut
 // to the first paragraph.
@@ -53,5 +53,65 @@ describe('planRead: native module files (CUL-3284)', () => {
   it("counts a test beside a named modules/ file as that file's co-located test", () => {
     expect(gate(['modules/switch-control/index.ts', 'modules/switch-control/index.test.ts'], PLAN_1819)).toEqual([]);
     expect(gate(['modules/switch-control/ios/index.test.ts'], PLAN_1819)).toEqual(['modules/switch-control/ios/index.test.ts']);
+  });
+});
+
+// CUL-3367: the gate leaves out a sentence that says a file is read or left alone. A path's own
+// name says neither, and #1857's plan listed `scripts/report-preview/reads.ts` among its files.
+describe("planRead: a path whose name holds a left-alone word", () => {
+  it('is named like any other, and never hides the files beside it', () => {
+    const list = '**Files.**\n* `lib/weight.ts`\n* `scripts/report-preview/reads.ts`';
+    expect(gate(['lib/weight.ts', 'scripts/report-preview/reads.ts'], list)).toEqual([]);
+    const line = '**Files.** `lib/weight.ts`, `scripts/report-preview/reads.ts`, `app/settings/ai-reading.tsx`';
+    expect(gate(['lib/weight.ts', 'scripts/report-preview/reads.ts', 'app/settings/ai-reading.tsx'], line)).toEqual([]);
+  });
+
+  it('is still left out by the words around it', () => {
+    for (const s of ['`scripts/report-preview/reads.ts` is not touched.', 'Nothing changes in `lib/weight.ts`, which reads `scripts/report-preview/reads.ts`.', 'Leaves `scripts/report-preview/reads.ts` alone.', 'No edit: scripts/report-preview/reads.ts(unchanged)'])
+      expect(gate(['scripts/report-preview/reads.ts'], s)).toEqual(['scripts/report-preview/reads.ts']);
+  });
+});
+
+// CUL-3367: #1862 waited for the PM over its second plan's title, "**Plan, revised after review**".
+describe('planRead: a title that says when the plan was written', () => {
+  it.each([
+    '**Plan, revised after review** (CUL-3380, branch `claude/x`). It replaces the plan above.',
+    '## Plan (updated after both reviews)',
+    '**Revised plan, amended after the review**',
+    '**Plan (revised after review round 1)**',
+    '**Amended plan after review**',
+    '**Second plan, revised after its review.**',
+    '## Plan updated after review',
+    '**Plan, revised after review (one PR)**',
+  ])('asks for no review: %s', (title) => {
+    expect(unplacedReviews(`${title}\n**Files.** \`lib/weight.ts\``)).toEqual([]);
+  });
+
+  // The rest of the title is read, and so is every other line. A plan written on one line says
+  // what it asks for on the line its title opens, and a test or rollback plan is a part of one.
+  it.each([
+    '**Plan: merge after the review**',
+    '**Plan, revised after review; the clinical audit signs off**',
+    '**Plan: revised after review by the vet, before the merge**',
+    '**Plan.** The copy is updated after the review.',
+    '**Plan** (one PR, branch `claude/x`). Files: `lib/weight.ts`. The words of the warning are revised after review by the vet, before the merge.',
+    '**Plan, revised after review.** The words are updated after review too.',
+    '**Files.** Step 3 is updated after review.',
+    '**Test plan, revised after review**',
+    '**Rollback plan: updated after review**',
+    'The plan is revised after review.',
+  ])('still holds: %s', (line) => {
+    expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toHaveLength(1);
+  });
+});
+
+// CUL-3367: 5 of 76 real plans held on the address of a link, which asks for nothing.
+describe('planRead: the word review inside a file name or an address', () => {
+  it.each(['**Files.** `docs/app-review-notes.md`, `lib/weight.ts`', 'It follows [the pull request](https://example.invalid/app/review/12).', 'It follows https://example.invalid/app/review/12'])('asks for no review: %s', (line) => {
+    expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toEqual([]);
+  });
+
+  it.each(['It waits for [the clinical review](https://example.invalid/app/12).', 'It waits for [the clinical review](docs/app-notes.md).', 'Needs a [review](../app-notes.md) first.', 'The review of `docs/app-notes.md` comes first.', 'See https://example.invalid/app/12 and wait for the review.'])('still holds on the words around it: %s', (line) => {
+    expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toHaveLength(1);
   });
 });

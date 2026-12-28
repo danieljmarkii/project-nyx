@@ -62,7 +62,12 @@ const MUTANTS: Mutant[] = [
   { check: '`apply` covers a migration PR alone', file: S, from: 'rest.length === 0 && numbers.has(applied)', to: 'numbers.has(applied)' },
   { check: '`apply` covers its own number only', file: S, from: '&& rest.length === 0 && numbers.has(applied);', to: '&& rest.length === 0;' },
   { check: 'nothing read never opens', file: S, from: "if (!files.length) reasons.push(", to: 'if (false) reasons.push(' },
-  { check: 'merge-check: a held verdict moves the verdict', file: MC, from: 'if [ "$sm_rc" -eq 1 ]; then\n      production=1', to: 'if [ "$sm_rc" -eq 1 ]; then\n      true' },
+  { check: 'merge-check: a held verdict moves the verdict', file: MC, from: '      fi\n      production=1\n    elif', to: '      fi\n      true\n    elif' },
+  { check: 'merge-check: no typed merge is asked for a PR that lands something else', file: MC, from: "if grep -q '^  held .*; no typed merge clears it$' <<<\"$sm_out\"; then", to: 'if false; then' },
+  { check: 'merge-check: every other held verdict still asks for it', file: MC, from: "if grep -q '^  held .*; no typed merge clears it$' <<<\"$sm_out\"; then", to: 'if true; then' },
+  { check: 'merge-check: no answer is read through a pipe that can close early', file: MC, from: `|| ! head -1 <<<"$sm_out" | grep -qE`, to: `|| ! printf '%s\\n' "$sm_out" | head -1 | grep -qE` },
+  { check: 'merge-check: an exit code alone is no verdict', file: MC, from: `|| ! head -1 <<<"$sm_out" | grep -qE '^self-merge: (open|held)$'; then`, to: '; then' },
+  { check: 'merge-check: a path git quotes stops it', file: MC, from: `if grep -q '^"' <<<"$1"; then`, to: 'if false; then' },
   { check: 'merge-check: a verdict it cannot read holds', file: MC, from: '      sm_rc=1\n    fi', to: '      sm_rc=0\n    fi' },
   { check: 'an empty label list is no label list (`none` is the word for none)', file: CLI, from: "labelsRaw === undefined || labelsRaw.trim() === '' ? null", to: 'labelsRaw === undefined ? null' },
   // The ruled list (CUL-2911): nothing joins it unruled.
@@ -108,7 +113,14 @@ const MUTANTS: Mutant[] = [
   { check: 'Along the way is read under its own heading only', file: S, from: 'on = /^#{1,6}\\s*Along the way\\b/i.test(l)', to: 'on = true' },
   { check: 'a co-located test sits in its named file\'s folder', file: 'scripts/steward/planRead.ts', from: 'ROOTS.test(n) && dir(n) === dir(f)', to: 'ROOTS.test(n)' },
   // The CLI and merge-check: the evidence reaches the rule.
-  { check: 'the body is pinned to the head checked', file: CLI, from: 'else if (own.head.sha !== at) bodyUnread', to: 'else if (false) bodyUnread' },
+  { check: 'the body is pinned to the head checked', file: CLI, from: 'else if (own.head.sha !== at) {', to: 'else if (false) {' },
+  { check: 'a PR GitHub holds at another commit is held, open paths too', file: CLI, from: "const verdict = elsewhere ? 'held' : r.verdict;", to: 'const verdict = r.verdict;' },
+  { check: 'and the line says which commit', file: CLI, from: 'if (elsewhere) console.log(', to: 'if (false) console.log(' },
+  { check: 'and how to put it right', file: CLI, from: ': push yours, or fetch the one on GitHub, then run this again`', to: '`' },
+  { check: 'and that no typed merge clears it', file: CLI, from: '${elsewhere}; no typed merge clears it`', to: '${elsewhere}`' },
+  { check: 'a PR that merges into another branch is held the same way', file: CLI, from: 'if (baseBranch && own.base?.ref) elsewhere = ', to: 'if (false) elsewhere = ' },
+  { check: 'an open verdict says when the PR was not read', file: CLI, from: "if (verdict === 'open' && bodyUnread) console.log(", to: 'if (false) console.log(' },
+  { check: 'and tells nobody to pin a head it did compare', file: CLI, from: '${unpinned ? ', to: '${true ? ' },
   { check: 'a review of the base holds', file: CLI, from: "else if (ok(['merge-base', '--is-ancestor', c, base]))", to: 'else if (false)' },
   { check: 'a review of a commit off this branch holds', file: CLI, from: "else if (!ok(['merge-base', '--is-ancestor', c, headSha]))", to: 'else if (false)' },
   { check: 'a sha this clone cannot place holds', file: CLI, from: "if (!c) afterReview[sha] = 'is not", to: "if (false) afterReview[sha] = 'is not" },
@@ -121,19 +133,33 @@ const MUTANTS: Mutant[] = [
   { check: 'the gate reads reviews named in plain words', file: 'scripts/steward/planRead.ts', from: 'GATE_NAMES.filter(([r, re]) => re.test(plan) || namedReviews(plan).includes(r))', to: 'GATE_NAMES.filter(([r]) => namedReviews(plan).includes(r))' },
   { check: 'the gate reads its own review names', file: S, from: 'const named = plan === null ? [] : gateReviews(plan);', to: 'const named = plan === null ? [] : gateReviews(plan).filter((r) => r === "code-reviewer");' },
   { check: 'a file named to be left alone is not named', file: S, from: "atHead ? 'gate' : 'none', true);", to: "atHead ? 'gate' : 'none', false);" },
-  { check: 'the left-alone words are read', file: 'scripts/steward/planRead.ts', from: '!(strict && NOT_WRITTEN_WORDS.test(x))', to: '!(strict && false)' },
+  { check: 'the left-alone words are read', file: 'scripts/steward/planRead.ts', from: '!(strict && NOT_WRITTEN_WORDS.test(around(x)))', to: '!(strict && false)' },
+  // CUL-3367: a path whose own name holds one of those words (#1857's reads.ts).
+  { check: 'a path\'s own name is no word about it', file: 'scripts/steward/planRead.ts', from: "s.replace(FILE_TOKEN, ' ')", to: 's' },
   { check: 'a line carrying `Review:` anywhere is read', file: S, from: 'if (!/review\\s*:/i.test(l)) continue;', to: 'if (!/^\\W*review\\s*:/i.test(l)) continue;' },
   { check: 'a path nothing places needs its reviews', file: S, from: "return { why: 'a path the list does not place (it may ship in the app)', kept: false };", to: 'return null;' },
   { check: 'a review the gate cannot place holds', file: S, from: 'for (const u of plan === null ? [] : unplacedReviews(plan)) out.push(', to: 'for (const u of [] as string[]) out.push(' },
   { check: 'a change after the review is read', file: CLI, from: '.filter((f) => f && mine.has(f))', to: '.filter((f) => f && false)' },
   { check: 'merge-check: --pr reaches the verdict', file: MC, from: '[ -n "$pr_number" ] && sm_args+=(--pr', to: 'false && sm_args+=(--pr' },
   { check: 'merge-check: --plan reaches the verdict', file: MC, from: '[ -n "$plan_file" ] && sm_args+=(--plan', to: 'false && sm_args+=(--plan' },
+  { check: 'a title that says when the plan was written asks for no review', file: 'scripts/steward/planRead.ts', from: "plan.replace(WRITTEN_AFTER, '$1plan')", to: 'plan' },
+  { check: 'at the start of its line alone', file: 'scripts/steward/planRead.ts', from: '/^(\\s*(?:\\*\\*|#{1,6} ))(?:(?:revised', to: '/^(.*?)(?:(?:revised' },
+  { check: 'and those words alone', file: 'scripts/steward/planRead.ts', from: 'round \\d|$))/gim;', to: 'round \\d|$)).*/gim;' },
+  { check: 'a title that goes on to say whose review asks for it', file: 'scripts/steward/planRead.ts', from: '(?=\\s*(?:\\*\\*|[.()]|round \\d|$))/gim;', to: '\\b/gim;' },
+  { check: 'right behind the word plan, never further along a plan on one line', file: 'scripts/steward/planRead.ts', from: 'plan[,(: ]+(?:revised', to: 'plan\\b.*?(?:revised' },
+  { check: 'a test or rollback plan is no title', file: 'scripts/steward/planRead.ts', from: '(?:(?:revised|updated|amended|new|second|third) )?plan[', to: '(?:[\\w-]+ )?plan[' },
+  { check: 'a title that opens on how the plan was written asks for none either', file: 'scripts/steward/planRead.ts', from: '(?:revised|updated|amended) plan,?|', to: '' },
+  { check: "a file's name asks for no review", file: 'scripts/steward/planRead.ts', from: "around(s.replace(/\\]\\([^)\\s]*\\)|https?:\\/\\/[^\\s)>]+/g, ' '))", to: "s.replace(/\\]\\([^)\\s]*\\)|https?:\\/\\/[^\\s)>]+/g, ' ')" },
+  { check: "a link's address asks for no review", file: 'scripts/steward/planRead.ts', from: '\\]\\([^)\\s]*\\)|https?:', to: 'https?:' },
+  { check: 'nor does a bare one', file: 'scripts/steward/planRead.ts', from: '\\)|https?:\\/\\/[^\\s)>]+/g', to: '\\)/g' },
+  { check: "a link's text still does", file: 'scripts/steward/planRead.ts', from: '/\\]\\([^)\\s]*\\)|', to: '/\\[[^\\]]*\\]\\([^)]*\\)|' },
   // CUL-3284: the native files a plan names (planRead.test.ts).
   { check: 'a plan names a native or plugin file (#1819\'s podspec and Swift module)', file: 'scripts/steward/planRead.ts', from: '|patch|swift|podspec|m|h|kt|gradle|plist)\\b/g;', to: '|patch)\\b/g;' },
   { check: 'a .swift file the plan does not name is still outside it', file: 'scripts/steward/planRead.ts', from: 'if (named(f)) return false;', to: "if (named(f) || f.endsWith('.swift')) return false;" },
   { check: 'a modules/ path is from the root', file: 'scripts/steward/planRead.ts', from: '|docs|modules|plugins|', to: '|docs|plugins|' },
   { check: 'a plugins/ path is from the root', file: 'scripts/steward/planRead.ts', from: '|modules|plugins|', to: '|modules|' },
   // Holds what must open.
+  { check: 'a PR that could not be read holds no ordinary merge', file: CLI, from: "const verdict = elsewhere ? 'held'", to: "const verdict = bodyUnread ? 'held'" },
   { check: 'a deploying copy change for an opened function qualifies', file: S, from: 'if (input.deployUnread) reasons.push(', to: 'if (deploys) reasons.push(' },
   { check: 'an opened function is read from the table', file: S, from: 'const open = input.openFunctions ?? OPEN_FUNCTIONS;', to: 'const open = OPEN_FUNCTIONS;' },
   { check: 'the opened lib/fabFootprint.ts opens', file: S, from: "  'lib/fabFootprint.ts': ", to: "  'x/lib/fabFootprint.ts': " },
@@ -159,7 +185,7 @@ for (const m of MUTANTS) {
   try {
     // The pure suite first (seconds); the end to end cases only when it stays green.
     const unit = run(['scripts/steward/selfMerge.test.ts', 'scripts/steward/dodFormat.test.ts', 'scripts/steward/planRead.test.ts']);
-    const killed = unit.status !== 0 || run(['guards/mergeCheck.test.ts', '-t', 'self merge \\(CUL-2874\\)|production writes|duplicate migration|migration number another']).status !== 0;
+    const killed = unit.status !== 0 || run(['guards/mergeCheck.test.ts', '-t', 'self merge \\(CUL-2874\\)|production writes|duplicate migration|migration number another|a pipe that can close early|a changed path git quotes']).status !== 0;
     if (killed) console.log(`✓ killed   ${m.check}`);
     else {
       console.log(`✗ SURVIVED ${m.check}`);

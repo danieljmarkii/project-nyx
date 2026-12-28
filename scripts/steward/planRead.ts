@@ -63,8 +63,17 @@ export function gateReviews(plan: string): Review[] {
 /** Each plan sentence that speaks of a review none of GATE_NAMES places ("the clinical
  *  audit", "a red-team"): the gate cannot tell which review it requires, so it holds. */
 const REVIEW_WORD = /\breview(s|ed|er|ers|ing)?\b|\baudit|\bred[- ]team|falsif|\bsecond look\b/i;
+// A plan's own title may say when it was written ("**Plan, revised after review**", #1862), and
+// asks for no review there: those words alone, right behind "plan" and nowhere else on the line,
+// since a plan on one line says what it asks for on the line it opens (CUL-3367). "Revised after
+// review by the vet" goes on to say whose, so it may be one still to come.
+const WRITTEN_AFTER = /^(\s*(?:\*\*|#{1,6} ))(?:(?:revised|updated|amended) plan,?|(?:(?:revised|updated|amended|new|second|third) )?plan[,(: ]+(?:revised|updated|amended)) after (?:the |its |both )?reviews?(?=\s*(?:\*\*|[.()]|round \d|$))/gim;
+const untitled = (plan: string) => plan.replace(WRITTEN_AFTER, '$1plan');
+// A file's name (`docs/app-review-notes.md`) and a link's address ask for nothing. A link's own words
+// do, so its address goes before the file names, which would take `review](docs/a.md` as one.
+const unlinked = (s: string) => around(s.replace(/\]\([^)\s]*\)|https?:\/\/[^\s)>]+/g, ' '));
 export function unplacedReviews(plan: string): string[] {
-  return sentences(plan).filter((s) => REVIEW_WORD.test(s) && !GATE_NAMES.some(([, re]) => re.test(s)) && !REVIEW_NAMES.some(([, re]) => re.test(s)));
+  return sentences(untitled(plan)).filter((s) => REVIEW_WORD.test(unlinked(s)) && !GATE_NAMES.some(([, re]) => re.test(s)) && !REVIEW_NAMES.some(([, re]) => re.test(s)));
 }
 
 export function namedReviews(plan: string | null): Review[] {
@@ -101,11 +110,14 @@ function withoutParts(plan: string): string {
  *  the parts and sentences that name what it read or left alone. Folders are prose. */
 // The gate's reading (adversarial pass 2): any negation or read word in the sentence ("does
 // not touch", "must not change", "which reads") and the files in it are not named as written.
+// The words AROUND a path, never the path's own: `report-preview/reads.ts` in a plan's list of
+// files hid that whole line, and #1857 waited for the PM over it (CUL-3367).
 const NOT_WRITTEN_WORDS = /\b(not|no|never|none|nor|without|n't|cannot|read|reads|reading|untouched|unchanged|leave|leaves|left|keep|keeps|skip|skips)\b|n't\b/i;
+const around = (s: string) => s.replace(FILE_TOKEN, ' ');
 export function planFiles(plan: string, strict = false): string[] {
   const text = withoutParts(plan);
   const files = new Set<string>();
-  for (const s of sentences(text).filter((x) => !UNTOUCHED.test(x) && !(strict && NOT_WRITTEN_WORDS.test(x)))) for (const m of s.matchAll(FILE_TOKEN)) files.add(m[0].replace(/^[./]+(?=\w)/, ''));
+  for (const s of sentences(text).filter((x) => !UNTOUCHED.test(x) && !(strict && NOT_WRITTEN_WORDS.test(around(x))))) for (const m of s.matchAll(FILE_TOKEN)) files.add(m[0].replace(/^[./]+(?=\w)/, ''));
   return [...files].filter((f) => /\w/.test(stem(f) || base(f)));
 }
 

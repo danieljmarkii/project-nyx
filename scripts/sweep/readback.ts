@@ -34,7 +34,7 @@ export type PrRead = {
   merged: boolean;
   mergedAt?: string;
   files: string[];
-  checksGreen?: boolean; // every check run on the head completed and passed
+  checksGreen?: boolean; // checks-cli.ts said READY: every check that holds a merge passed
   production?: boolean; // merge-check printed `production:` (it deploys or edits the gate)
 };
 

@@ -2,9 +2,12 @@
 // the prose-written one carried, and the parse that refuses the one it actually wrote.
 
 import * as F from './fixtures/facts-2026-10-05.ts';
-import { markPath, renderBoard, shortReason, validateBoard } from './board.ts';
+import { asksFor, markPath, movesForPm, renderBoard, shortReason, validateBoard, type BoardInput, type BoardShape } from './board.ts';
 import { stripTags } from './page.ts';
-import { planDispatch } from './plan.ts';
+import { planDispatch, type Plan, type PlanInput, type PrFact } from './plan.ts';
+import { kickoff, renderKickoff } from './preflight.ts';
+import { holdsFromPlan, nextFromPlan, renderProgress, unitsFromPlan } from './progress.ts';
+import type { PrMove } from './stall.ts';
 
 const NOW = '2026-10-05T12:35:00Z';
 const plan = planDispatch({
@@ -40,6 +43,11 @@ describe('the Out of beta Board, 2026-10-05T12:35Z', () => {
     expect(board).toContain('to GA: PR-50 ✓ → PR-51 ✓ → PR-52 ✓ → PR-53 ✓ → PR-61');
   });
 
+  it('heads each wave with how far it is', () => {
+    expect(board).toContain('\n| **Wave 1 · Noticed** | | ✓ shipped |\n');
+    expect(board).toContain('\n| **Wave 2 · the sitting and GA** | | in progress: 4 of 6 merged |\n');
+  });
+
   it('parses clean', () => {
     expect(validateBoard(board, facts)).toEqual([]);
   });
@@ -69,37 +77,386 @@ describe('the digest shape (D4: the PM reads the digests)', () => {
   });
 });
 
-describe('validation', () => {
-  it('refuses a stamp ahead of the clock', () => {
-    const ahead = board.replace(NOW, '2026-10-05T13:35:00Z');
-    expect(validateBoard(ahead, facts)).toEqual(['the stamp 2026-10-05T13:35:00Z is ahead of the clock (2026-10-05T12:35:00Z)']);
+// A page small enough to hold one row in every way there is. PR-05 waits for PR-01, and PR-09 is
+// off the path. The notes are whole and the issues read, which a row needs before a go starts it.
+const ROWS = ['01', '02', '03', '04', '05', '09'];
+const DONE = 'Done means (rows): 01, 02, 03, 04, 05';
+const TINY = [
+  '| PR | Issue(s) | What it is | After | Lane |', '| -- | -- | -- | -- | -- |',
+  ...ROWS.map((r) => `| ${r} | CUL-${Number(r)} | Row ${r} | ${r === '05' ? 'PR-01' : '—'} | A |`), '', DONE, '',
+  ...ROWS.map((r) => `**PR-${r} · Row ${r}.** Hotspot: \`lib/f${r}.ts\`. Mode: BUILD. Verify with: jest. Done when it is.`),
+].join('\n');
+const after = (row: string, cell: string, page = TINY) => page.replace(new RegExp(`(\\| Row ${row} \\|)[^|]*`), `$1 ${cell} `);
+const noted = (row: string, words: string, page = TINY) => page.replace(new RegExp(`(\\*\\*PR-${row} .*)$`, 'm'), `$1 ${words}`);
+const ruled = (rule: string) => `${TINY}\n\n## Never at the same time\n\n* ${rule}\n`;
+// CUL-90 holds the questions, and CUL-99 is another project's.
+const issues = (over: Record<string, object> = {}) => Object.fromEntries([...ROWS.map((r) => `CUL-${Number(r)}`), 'CUL-90', 'CUL-99'].map((id) => [id, { id, state: 'Todo', labels: [], blockedBy: [], ...over[id] }]));
+const without = (id: string) => Object.fromEntries(Object.entries(issues()).filter(([x]) => x !== id));
+const go = { session: 'session_01Me', offer: 'o1', go: 'g1', at: '2026-10-05T10:00:00Z', listedAt: '2026-10-05T09:55:00Z', rows: ROWS.slice(0, 5).map((row) => ({ row, what: `Row ${row}` })) };
+const launch = (row: string, session: string, at = '2026-10-05T11:00:00Z') => ({ project: 'Tiny', row, issue: `CUL-${Number(row)}`, session, branch: `claude/tiny-pr${row}-${session.slice(-3)}`, at });
+const pr = (number: number, title: string, over: Partial<PrFact> = {}): PrFact => ({ number, title, state: 'open', headRef: `claude/x-${number}`, createdAt: '2026-10-05T11:00:00Z', ...over });
+const planOf = (over: Partial<PlanInput> = {}, page = TINY) =>
+  planDispatch({ now: NOW, project: { name: 'Tiny: a test page', description: page }, prs: [], claims: [], sessions: {}, launches: [], mainMigrations: [], issues: issues(), ...over });
+// Every Board drawn here also has to pass the check a Board passes before it is written.
+const render = (shape: BoardShape, p: Plan, says?: BoardInput['go'], more: Partial<BoardInput> = {}) => {
+  const text = renderBoard({ now: NOW, shape, go: says, plan: p, ...more });
+  const done = new Set(p.verdicts.filter((v) => v.state.kind === 'merged').map((v) => v.row));
+  expect(validateBoard(text, { now: NOW, merged: done, rows: new Set(ROWS) })).toEqual([]);
+  return text;
+};
+const linesOf = (text: string): Record<string, string> => Object.fromEntries([...text.matchAll(/^\* \*\*(.+?):\*\* (.*)$/gm)].map((m) => [m[1], m[2]]));
+const boardOf = (over: Partial<PlanInput>, says?: BoardInput['go'], page = TINY, more: Partial<BoardInput> = {}) => linesOf(render('digest', planOf(over, page), says, more));
+
+// CUL-3367: one ask about the go, in the same words wherever the PM reads it. Under a pause it
+// was asked for twice in one line, and the table said nothing waited.
+describe('what the PM is asked for about the go', () => {
+  const PAUSED = '2026-10-05T12:00:00Z';
+  const each = (how: string) => ['01', '02', '03', '04'].map((r) => `PR-${r} (${how})`).join('; ');
+  const START = '"go project" starts it again (you paused it 10/5)';
+  it.each<[string, Partial<PlanInput>, BoardInput['go'], string, string]>([
+    ['no go, and nothing to offer', {}, { live: false }, 'a pick: PR-01, PR-02, PR-03, PR-04', `${each('proposed')}; PR-09 (proposed); PR-05 after PR-01`],
+    ['no go, and an offer', {}, { live: false, offered: true }, '"go project", to start its rows', `${each('ready')}; PR-09 (proposed); PR-05 after PR-01`],
+    // The offer in the same message says PR-02 is not one it starts.
+    ['an offer without PR-02, whose merge was undone', { prs: [pr(702, 'Tiny PR-02: x', { state: 'merged', mergedAt: '2026-10-05T09:00:00Z' })], rollbacks: [{ pr: 702 }] }, { live: false, offered: true }, '"go project", to start its rows', `${each('ready').replace('PR-02 (ready)', 'PR-02 (proposed)')}; PR-09 (proposed); PR-05 after PR-01`],
+    ['something still to be read or settled', {}, { live: false, settling: true }, 'nothing', `${each('proposed')}; PR-09 (proposed); PR-05 after PR-01`],
+    ['a go', { go }, { live: true }, 'nothing', `${each('starts by itself')}; PR-09 (proposed); PR-05 after PR-01`],
+    ['a go the PM paused, with its offer', { go }, { live: true, paused: PAUSED, offered: true }, START, `${each('ready, and paused')}; PR-09 (proposed); PR-05 after PR-01`],
+    ['a pause before any go', {}, { live: false, paused: PAUSED, offered: true }, START, `${each('ready')}; PR-09 (proposed); PR-05 after PR-01`],
+    ['a go two crashes stopped', { go }, { live: true, stopped: 'two sessions in a row ended with nothing' }, 'paused: two sessions in a row ended with nothing', `${each('ready, and held')}; PR-09 (proposed); PR-05 after PR-01`],
+    // Its work may be on main already, so nobody is asked to pick it.
+    ['a row whose issue is Done, with nothing merged', { issues: issues({ 'CUL-2': { state: 'Done' } }) }, { live: false }, 'a pick: PR-01, PR-03, PR-04', `${each('proposed').replace('PR-02 (proposed)', 'PR-02 (dispatch settles this first: CUL-2 is Done, with nothing merged)')}; PR-09 (proposed); PR-05 after PR-01`],
+    ['every row taken out', { out: ROWS.slice(0, 5) }, { live: false }, 'nothing', `PR-09 (proposed); ${['01', '02', '03', '04'].map((r) => `PR-${r} (you left it out, "go ${r}" starts it)`).join('; ')}; PR-05 after PR-01`],
+  ])('%s, in both shapes', (_what, over, says, needs, next) => {
+    expect(boardOf(over, says)).toMatchObject({ 'Needs you': needs, Next: next });
+    const table = linesOf(render('table', planOf(over), says));
+    expect([table['Waiting on you'], `${table.Ready}; ${table.Then}`]).toEqual([needs, next]);
   });
 
-  it('refuses a malformed row and a ✓ with no number', () => {
-    expect(validateBoard(board.replace('| 12 | CUL-909 | ✓ #1022 |', '| 12 | CUL-909 | ✓ a title |'), facts)).toEqual([
-      'row 12\'s ✓ carries no PR number: "✓ a title"',
+  it('a pick is asked for on the path only, and for every row when the page names no path', () => {
+    const noPath = TINY.replace(DONE, '');
+    expect(boardOf({}, undefined, noPath)['Needs you']).toBe('a pick: PR-01, PR-02, PR-03, PR-04, PR-09');
+    const waits = { go, issues: issues({ 'CUL-2': { labels: ['Waiting on PM'] }, 'CUL-9': { labels: ['Waiting on PM'] } }) };
+    expect(boardOf(waits, { live: true })['Needs you']).toBe('PR-02: CUL-2 waits for your answer ("go 02" starts it)');
+    // A page that lost the line under a go starts nothing, so each row it stopped is asked for.
+    expect(boardOf({ go }, { live: true }, noPath)['Needs you'].match(/"go \d\d" starts it/g)).toEqual(['01', '02', '03', '04', '09'].map((r) => `"go ${r}" starts it`));
+  });
+
+  // No go starts PR-09, so the rows that wait for it stand still until the PM names it.
+  it.each<[string, Partial<PlanInput>, BoardInput['go'], string]>([
+    ['under a go', { go }, { live: true }, 'PR-09: PR-04 waits for it ("go 09" starts it)'],
+    ['beside the pick, with no go', {}, { live: false }, 'a pick: PR-01, PR-02, PR-03; PR-09: PR-04 waits for it ("go 09" starts it)'],
+    ['but not beside the offer, which names it', {}, { live: false, offered: true }, '"go project", to start its rows'],
+    ['nor while something is still to be read', {}, { live: false, settling: true }, 'nothing'],
+    ['nor once they picked it', { go, picks: { '09': { at: NOW, fresh: true } } }, { live: true }, 'nothing'],
+    ["nor once its issue is closed, when that word would start nothing", { go, issues: issues({ 'CUL-9': { state: 'Done' } }) }, { live: true }, 'nothing'],
+    ['nor while something else holds it', { go, prs: [pr(701, 'Another project (CUL-70)', { files: ['lib/f09.ts'] })] }, { live: true }, 'nothing'],
+  ])('a row off the path that one on it waits for is asked for %s', (_what, over, says, needs) => {
+    expect(boardOf(over, says, after('04', 'PR-09'))['Needs you']).toBe(needs);
+  });
+
+  it('once, with every row that waits for it', () => {
+    expect(boardOf({ go }, { live: true }, after('03', 'PR-09', after('04', 'PR-09')))['Needs you']).toBe('PR-09: PR-03, PR-04 wait for it ("go 09" starts it)');
+  });
+
+  it('comes first, before what waits in a session or a pull request', () => {
+    // PR-01 waits for an answer, two sessions build PR-02, and PR-03 and PR-04 are in review.
+    const busy: Partial<PlanInput> = {
+      launches: [launch('01', 'session_01a'), launch('02', 'session_02a'), launch('02', 'session_02b', '2026-10-05T11:30:00Z')],
+      sessions: { session_01a: 'blocked', session_02a: 'working', session_02b: 'working' },
+      prs: [pr(700, 'Tiny PR-03: x'), pr(650, 'Tiny PR-04: x', { createdAt: '2026-09-29T11:00:00Z' })],
+    };
+    const b = boardOf({ ...busy, go }, { live: true, paused: PAUSED, offered: true }, noted('03', 'Merge gate: after the cut tag.', noted('04', 'Merge gate: 1.2.0 is live.')));
+    expect(b['Needs you'].split('; ')).toEqual([
+      START,
+      'PR-01 (an answer in its session, since 10/5)',
+      'PR-02 (two sessions build it, close one: session_02b, session_02a)',
+      'PR-03 (#700, merge gate: after the cut tag)',
+      'PR-04 (#650, parked, merge gate: 1.2.0 is live)',
     ]);
-    expect(validateBoard(board.replace('| 12 | CUL-909 | ✓ #1022 |', '| 12 | ✓ #1022 |'), facts)[0]).toMatch(/^a malformed table line/);
+    expect(b.Running).toBe('PR-02 (CUL-2, since 10/5)');
+    expect(b.Next).toBe('PR-09 (proposed); PR-05 after PR-01');
   });
 });
 
-it('markPath marks merged rows, unmarks unmerged ones', () => {
-  expect(markPath('PR-50 ✓ → PR-61 ✓', (r) => r === '50')).toBe('PR-50 ✓ → PR-61');
+// A pull request that merges itself was put in front of the PM beside the ones that wait for them.
+describe('whose move an open pull request is', () => {
+  // PR-03 is under review, and PR-04 is an old one with two database changes behind a merge gate.
+  const files = ['supabase/migrations/151_y.sql', 'supabase/migrations/152_z.sql'];
+  const open = { go, prs: [pr(700, 'Tiny PR-03: x'), pr(650, 'Tiny PR-04: x', { createdAt: '2026-09-29T11:00:00Z', files })] };
+  const stopped = (row: string, n: number, reason?: string) => ({ row, pr: n, going: false, reason });
+  const going = (row: string, n: number) => ({ row, pr: n, going: true });
+  const board = (moves: PrMove[] | undefined, over: Partial<PlanInput> = open, page = TINY) => boardOf(over, { live: true, moves }, page);
+  const APPLY = 'PR-04 (#650): type "apply 151", then "apply 152" in the dispatcher\'s chat';
+
+  it('one its session still works on is under Running, and asks the PM for nothing', () => {
+    expect(board([going('PR-03', 700)], { go, prs: open.prs.slice(0, 1) })).toMatchObject({ 'Needs you': 'nothing', Running: 'PR-03 (#700, in review)' });
+    // And says nothing of another, which was opened by hand.
+    expect(board([going('PR-03', 700)], { go, prs: [pr(700, 'Tiny PR-03: x'), pr(701, 'Tiny PR-04: x')] })).toMatchObject({ 'Needs you': 'PR-04 (#701)', Running: 'PR-03 (#700, in review)' });
+  });
+
+  it('one that waits for the PM is under Needs you, once, after what the go asks', () => {
+    const b = board([stopped('PR-03', 700, 'waiting on PM merge'), stopped('PR-04', 650), stopped('CUL-950', 720, 'plan go')], open, after('02', 'PR-09'));
+    expect(b['Needs you'].split('; ')).toEqual(['PR-09: PR-02 waits for it ("go 09" starts it)', 'PR-03 waits for your merge (#700)', APPLY, 'CUL-950 waits for you (#720: plan go)']);
+    expect(b.Running).toBe('nothing');
+  });
+
+  // Nobody can say it is going, or that it is ready: no wake was read, or no launch line names its
+  // branch. Asked for by the word that applies it, a draft with a failed check would have gone live.
+  it('one nobody can place is the PM\'s, by its number and what it adds, and no word to type for it', () => {
+    for (const moves of [undefined, []]) expect(board(moves)).toMatchObject({ 'Needs you': 'PR-03 (#700); PR-04 (#650, parked, adds migration 151, 152)', Running: 'nothing' });
+  });
+
+  it('a parked one is in review while its session works on it, and waits for its gate after that', () => {
+    const prs = [pr(650, 'Tiny PR-04: x', { createdAt: '2026-09-29T11:00:00Z' })];
+    const page = noted('04', 'Merge gate: 1.2.0 is live.');
+    expect(board([going('PR-04', 650)], { go, prs }, page)).toMatchObject({ 'Needs you': 'nothing', Running: 'PR-04 (#650, in review)' });
+    for (const moves of [undefined, [stopped('PR-04', 650)]]) expect(board(moves, { go, prs }, page)).toMatchObject({ 'Needs you': 'PR-04 (#650, parked, merge gate: 1.2.0 is live)', Running: 'nothing' });
+  });
+
+  it.each<[string | undefined, string]>([
+    [undefined, 'PR-03 waits for your merge (#700)'],
+    ['waiting on PM merge', 'PR-03 waits for your merge (#700)'],
+    ['Waiting on the PM\'s merge.', 'PR-03 waits for your merge (#700)'],
+    ['waiting on the PM’s merge', 'PR-03 waits for your merge (#700)'],
+    ...[
+      'waiting on your merge', 'waits for the PM to merge', 'waiting for you to merge', 'held for merge', 'ready to merge', 'Ready for merge.', 'needs the PM\'s merge', 'still waiting on "merge"', '  waiting on PM merge  ', 'waiting on PM: merge', 'Reply with merge', 'type "merge"', 'Say merge.',
+      'waiting on apply 151', 'needs the PM to type "apply 151"', 'waiting on PM apply 151, then merge', 'held for the PM’s apply 151 and the merge', 'waiting on your `apply 151`', 'waiting on apply migration 151 then the PM\'s merge',
+      'apply 151', 'Apply migration 151.', 'waiting on PM: apply 151', 'Reply with apply 151', 'Type "apply 151", then merge', 'say apply 151', 'apply 151, then merge', '“apply 151” and the merge',
+      'the migration is ready', 'migration 151 ready', 'migration 151 is ready to be applied', 'the migration is ready for apply',
+    ].map((said): [string, string] => [said, 'PR-03 waits for your merge (#700)']),
+    // Anything else is an answer it waits for, and merging is not that. Read as ready, a database
+    // change whose review had failed was asked for by the word that applies it.
+    ...[
+      'applied, and ready', 'its migration is ready', 'not ready to merge', 'do not apply yet, privacy review short of PASS', 'second red CI round: migration-numbers', 'waiting on apply 151 and a review', 'the migration is ready but for the review',
+      'waiting on apply 15', 'waiting on the merge of #12', 'ready to merge?', 'type merge when the phone looks right', 'reply with the merge order', 'say apply', 'needs a merge of main', 'waiting on PM merge or apply',
+    ].map((said): [string, string] => [said, `PR-03 waits for you (#700: ${said})`]),
+    ['waiting on PM merge of #12', 'PR-03 waits for you (#700: waiting on PM merge of #12)'],
+    ['waiting on PM', 'PR-03 waits for you (#700: waiting on PM)'],
+    ['keep A | drop B', 'PR-03 waits for you (#700: keep A / drop B)'],
+    // And so is a question, whatever it is about. Read as ready, it asked for a merge or a number.
+    ['should the migration drop the old column?', 'PR-03 waits for you (#700: should the migration drop the old column?)'],
+    ['migration 151: keep the old column?', 'PR-03 waits for you (#700: migration 151: keep the old column?)'],
+    ['which migration goes first', 'PR-03 waits for you (#700: which migration goes first)'],
+    ['whether to apply it before the cut', 'PR-03 waits for you (#700: whether to apply it before the cut)'],
+    ['should it apply before the cut', 'PR-03 waits for you (#700: should it apply before the cut)'],
+    ['apply it now or after the cut', 'PR-03 waits for you (#700: apply it now or after the cut)'],
+    ...['choose', 'decide', 'pick'].map((ask): [string, string] => [`${ask} the migration's default`, `PR-03 waits for you (#700: ${ask} the migration's default)`]),
+    ['apply 151, which adds the table', 'PR-03 waits for you (#700: apply 151, which adds the table)'],
+  ])('a session that stopped with %j', (reason, line) => {
+    expect(movesForPm(planOf({ go, prs: open.prs.slice(0, 1) }), [stopped('PR-03', 700, reason)])).toEqual({ now: [line], gated: [] });
+  });
+
+  // "PR-03 waits for your merge", and its page said not before 1.2.0 is live.
+  it('a merge the page holds says what holds it, whatever its session asks for', () => {
+    const held = noted('03', 'Merge gate: 1.2.0 is live.', noted('04', 'Merge gate: the cut tag.'));
+    const asked = (page: string, moves = [stopped('PR-03', 700, 'waiting on PM merge'), stopped('PR-04', 650)]) => movesForPm(planOf(open, page), moves);
+    expect(asked(held)).toEqual({ now: ['PR-04 (#650, merge gate: the cut tag): type "apply 151", then "apply 152" in the dispatcher\'s chat'], gated: ['PR-03 (#700, merge gate: 1.2.0 is live)'] });
+    // The gate in the session's own words is no question.
+    expect(asked(held, [stopped('PR-03', 700, 'merge gate: 1.2.0 is live')]).gated).toEqual(['PR-03 (#700, merge gate: 1.2.0 is live)']);
+    // A question is asked first, and merging is not its answer.
+    expect(asked(held, [stopped('PR-03', 700, 'one card or two?')]).now).toContain('PR-03 waits for you (#700: one card or two?)');
+    // With no gate on the page, one its session names is told as it said it.
+    expect(asked(TINY, [stopped('PR-03', 700, 'merge gate: 1.2.0 is live')]).now).toContain('PR-03 waits for you (#700: merge gate: 1.2.0 is live)');
+    const parked = planOf({ go, prs: [pr(650, 'Tiny PR-04: x', { createdAt: '2026-09-29T11:00:00Z' })] }, held);
+    expect(movesForPm(parked, [stopped('PR-04', 650, 'waiting on PM merge')])).toEqual({ now: [], gated: ['PR-04 (#650, parked, merge gate: the cut tag)'] });
+    // The line asks for that word already.
+    for (const gate of ['`apply <NNN>`', 'the PM types `apply <NNN>`', "the PM's `apply 151`"]) expect([gate, asked(noted('04', `Merge gate: ${gate}.`))]).toEqual([gate, { now: ['PR-03 waits for your merge (#700)', APPLY], gated: [] }]);
+    expect(asked(noted('04', 'Merge gate: a review; applied only on the PM\'s `apply <NNN>`.')).now[1]).toContain('merge gate: a review; applied only on');
+    // One with more in it than that word is said whole.
+    expect(asked(noted('04', 'Merge gate: the PM types `apply 151` and the cut is tagged.')).now[1]).toContain('merge gate: the PM types `apply 151` and the cut is tagged)');
+  });
+
+  // Three merges that waited for a release filled the update's three places, and the question a
+  // session waited on was "1 more".
+  it('one that only a release or a date frees comes after all they can answer now', () => {
+    const page = (gate: string) => noted('03', `Merge gate: ${gate}.`);
+    const of = (gate: string, moves = [stopped('PR-03', 700)]) => { const { now, gated } = movesForPm(planOf({ go, prs: open.prs.slice(0, 1) }, page(gate)), moves); return now.length ? 'now' : gated.length ? 'gated' : 'nowhere'; };
+    expect(['1.2.0 is live', 'the cut tag', 'two weeks in use'].map((g) => of(g))).toEqual(['gated', 'gated', 'gated']);
+    expect(['the PM approves the words', 'your look on the phone', 'you have read it', 'the PM and the cut tag'].map((g) => of(g))).toEqual(['now', 'now', 'now', 'now']);
+    // Its session stopped with something else, or nobody has its word: the first is asked, and the second waits for the gate all the same.
+    expect(of('1.2.0 is live', [stopped('PR-03', 700, 'which words?')])).toBe('now');
+    expect(of('1.2.0 is live', [])).toBe('gated');
+    const both = boardOf({ go, prs: [pr(700, 'Tiny PR-03: x'), pr(701, 'Tiny PR-02: x')] }, { live: true, moves: [stopped('PR-03', 700), stopped('PR-02', 701, 'one card or two?')] }, page('1.2.0 is live'));
+    expect(both['Needs you']).toBe('PR-02 waits for you (#701: one card or two?); PR-03 (#700, merge gate: 1.2.0 is live)');
+  });
+
+  // The update said "On you: nothing" while the Board asked for the word that applies its change.
+  it('the progress update asks for every one the Board does, in the same words', () => {
+    const says = [undefined, [], [stopped('PR-03', 700, 'plan go')], [going('PR-03', 700)], [stopped('PR-04', 650), stopped('CUL-950', 720)]];
+    for (const moves of says) {
+      const p = planOf(open);
+      expect(holdsFromPlan(p, asksFor(p, { live: true, moves }), moves).map((h) => h.text)).toEqual(board(moves)['Needs you'].split('; '));
+    }
+  });
 });
 
-it.each([
-  ['after PR-31, not merged', 'PR-31'],
-  ['hotspot CLAUDE.md is held by #1064 (PR-60, parked)', '#1064 (CLAUDE.md)'],
-  ['a ruling: "ruling sheet drug and age items"', 'ruling: ruling sheet drug'],
-])('shortReason(%s)', (r, s) => expect(shortReason(r)).toBe(s));
+// A row nobody names is one the PM thinks is coming. Each surface is read whole, as the PM reads
+// it: the Board and the progress update under the go, the kickoff before it.
+describe("a row held by anything but another row's merge is named, with what holds it", () => {
+  const running = { launches: [launch('03', 'session_03a')], sessions: { session_03a: 'working' as const } };
+  const theirs = (n: number) => pr(800 + n, `Another project (CUL-7${n})`);
+  type Case = { over?: Partial<PlanInput>; page?: string; board: string; update: string; kickoff?: string };
+  it.each<[string, Case]>([
+    ['a claim', { over: { claims: [{ issue: 'CUL-2', branch: 'claude/by-hand', at: '2026-10-05T11:00:00Z' }] }, board: 'PR-02 waits on a claim on CUL-2', update: 'on a claim on CUL-2: PR-02', kickoff: 'Also held for now: PR-02 waits on a claim on CUL-2' }],
+    ['a file another pull request holds', { over: { prs: [pr(701, 'Another project (CUL-70)', { files: ['lib/f02.ts'] })] }, board: 'PR-02 waits on #701 (f02.ts)', update: 'on #701 (f02.ts): PR-02', kickoff: 'Also held for now: PR-02 waits on #701 (f02.ts)' }],
+    ['a row it takes turns with', { over: running, page: ruled('PR-02, PR-03'), board: 'PR-02 waits on PR-03 (one at a time)', update: 'on PR-03 (one at a time): PR-02', kickoff: 'PR-02 waits on PR-03 (one at a time)' }],
+    ['a row that starts first and edits its file', { page: TINY.replace('lib/f02.ts', 'lib/f01.ts'), board: 'PR-02 waits on PR-01 (starts first)', update: 'on PR-01 (starts first): PR-02' }],
+    ['a row under way that edits two of its files', { over: running, page: TINY.replace(/`lib\/f0[23]\.ts`/g, '`lib/f03.ts`, `lib/g03.ts`'), board: 'PR-02 waits on PR-03', update: 'on PR-03: PR-02', kickoff: 'Also held for now: PR-02 waits on PR-03' }],
+    // Named by its After cell and by the order rule: one wait, said once.
+    ['a row it waits for twice over', { page: after('02', 'PR-03', ruled('PR-03 → PR-02')), board: 'PR-02 waits on PR-03', update: 'on PR-03: PR-02' }],
+    ["the project's own limit", { over: running, page: ruled("No more than one of this project's rows run at once"), board: 'PR-02 waits on a free place (1 at once)', update: 'on a free place (1 at once): PR-01, PR-02, PR-04, PR-09', kickoff: 'PR-02 waits on a free place (1 at once)' }],
+    ['an open question', { page: after('02', 'Q-1 ruled (CUL-90)'), board: 'PR-02 waits on your answer to Q-1', update: 'on your ruling: CUL-90 Q-1: PR-02', kickoff: ' Q-1 (CUL-90) · holds PR-02' }],
+    ['a question and a merge', { page: after('02', 'PR-01, Q-1 ruled (CUL-90)'), board: 'PR-02 waits on PR-01, your answer to Q-1', update: 'on PR-01, your answer to Q-1: PR-02', kickoff: ' Q-1 (CUL-90) · holds PR-02' }],
+    ['something only the PM can do', { page: after('02', 'your yes on the wording'), board: 'PR-02 waits on you: your yes on the wording', update: 'on your ruling: your yes on the wording: PR-02', kickoff: ' your yes on the wording · holds PR-02' }],
+    ["another project's issue", { page: after('02', 'CUL-99 merged'), board: 'PR-02 waits on CUL-99', update: 'on CUL-99 merging: PR-02', kickoff: '* CUL-99 merged: PR-02' }],
+    ['an issue that blocks its own', { over: { issues: issues({ 'CUL-2': { blockedBy: [{ id: 'CUL-99', open: true }] } }) }, board: 'PR-02 waits on CUL-99', update: 'on CUL-99: PR-02', kickoff: '* CUL-99 (blocks CUL-2): PR-02' }],
+    ['an issue whose merge was undone', { over: { issues: { ...issues(), 'CUL-99': { id: 'CUL-99', state: 'Done', labels: [], blockedBy: [] } }, prs: [pr(703, 'Another project (CUL-99)', { state: 'merged', mergedAt: '2026-10-05T09:00:00Z' })], rollbacks: [{ pr: 703 }] }, page: after('02', 'CUL-99 merged'), board: 'PR-02 waits on CUL-99 (#703 was undone)', update: 'on CUL-99 (#703 was undone): PR-02', kickoff: 'Also held for now: PR-02 waits on CUL-99 (#703 was undone)' }],
+    ['a comment that it waits', { over: { issues: issues({ 'CUL-2': { waits: 'after the cut tag' } }) }, board: 'PR-02 waits on its issue ("after the cut tag")', update: 'on its issue ("after the cut tag"): PR-02', kickoff: '* CUL-2 says "after the cut tag": PR-02' }],
+    ['a GA gate', { page: after('02', 'before GA'), board: 'PR-02 waits on a GA gate', update: 'on a GA gate: PR-02', kickoff: '* before GA: PR-02' }],
+    ['a release', { page: after('02', 'rides the first build after 1.2.0'), board: 'PR-02 waits on the release gate', update: 'on the release gate: PR-02', kickoff: '* rides the first build after 1.2.0: PR-02' }],
+    ['a condition', { page: after('02', "PR-03's flag live"), board: `PR-02 waits on "PR-03's flag live" (dispatch puts this right first)`, update: 'on dispatch settling it first: PR-02', kickoff: "\nDispatch finishes the page's notes for PR-02 first. That needs nothing from you.\n" }],
+    ['a group of work', { page: after('02', 'Lane B'), board: 'PR-02 waits on "Lane B" (dispatch puts this right first)', update: 'on dispatch settling it first: PR-02', kickoff: "\nDispatch finishes the page's notes for PR-02 first. That needs nothing from you.\n" }],
+    ['words nobody can read', { page: after('02', 'the data export project'), board: 'PR-02 waits on "the data export project" (dispatch puts this right first)', update: 'on dispatch settling it first: PR-02', kickoff: "\nDispatch finishes the page's notes for PR-02 first. That needs nothing from you.\n" }],
+    ['its own issue, which waits for the PM', { over: { issues: issues({ 'CUL-2': { labels: ['Waiting on PM'] } }) }, board: 'PR-02: CUL-2 waits for your answer ("go 02" starts it)', update: 'On you: PR-02: CUL-2 waits for your answer ("go 02" starts it)', kickoff: ' your answer on CUL-2 · holds PR-02' }],
+    ['a merge that was undone', { over: { prs: [pr(702, 'Tiny PR-02: x', { state: 'merged', mergedAt: '2026-10-05T09:00:00Z' })], rollbacks: [{ pr: 702, why: 'it broke main' }] }, board: 'PR-02: #702 was rolled back (it broke main) ("go 02" starts it)', update: 'On you: PR-02: #702 was rolled back (it broke main) ("go 02" starts it)', kickoff: 'PR-02 was undone after it merged' }],
+    ['the PM, who took it out', { over: { out: ['02'] }, board: 'PR-02 (you left it out, "go 02" starts it)', update: 'on your "go 02": PR-02', kickoff: 'PR-02 stays out, as you asked.' }],
+    ['a note that is not finished', { page: TINY.replace(/(\*\*PR-02 .*) Verify with: jest\./, '$1'), board: 'PR-02 (dispatch settles this first: no verify line in its build note)', update: 'on dispatch settling it first: PR-02', kickoff: ' PR-02 — no verify line in its build note' }],
+    ['a session nobody looked at', { over: { launches: [launch('02', 'session_02a')] }, board: 'PR-02 waits on a look at session_02a', update: 'on a look at session_02a: PR-02', kickoff: 'PR-02 waits on a look at session_02a' }],
+    ['three others that wait for the PM', { over: { prs: [1, 2, 3].map(theirs) }, page: noted('02', 'Fork: one table or two?'), board: 'PR-02 waits on the PM queue (full)', update: 'on the PM queue (full): PR-02', kickoff: 'PR-02 waits on the PM queue (full)' }],
+    ['three others that write production', { over: { prs: [1, 2, 3].map((n) => ({ ...theirs(n), files: [`supabase/functions/read-${n}/index.ts`] })) }, page: noted('02', 'Redeploys `read-2`.'), board: 'PR-02 waits on production writes (full)', update: 'on production writes (full): PR-02', kickoff: 'PR-02 waits on production writes (full)' }],
+    ['another database change', { over: { prs: [pr(704, 'Another project (CUL-74)', { files: ['supabase/migrations/150_x.sql'] })] }, page: noted('02', 'Migration `supabase/migrations/151_y.sql`.'), board: 'PR-02 waits on the migration slot', update: 'on the migration slot: PR-02', kickoff: 'Also held for now: PR-02 waits on the migration slot' }],
+    ['a number the page gives twice', { page: TINY.replace('| 09 |', '| 02 |'), board: 'PR-02 waits on its number, given twice (dispatch puts this right first)', update: 'on dispatch settling it first: PR-02', kickoff: "\nDispatch finishes the page's notes for PR-02 first. That needs nothing from you.\n" }],
+    // A wait only dispatch can end, in the words that say what it is.
+    ['a question whose issue nobody read', { over: { issues: without('CUL-90') }, page: after('02', 'Q-1 ruled (CUL-90)'), board: 'PR-02 waits on your answer to Q-1 (dispatch puts this right first)', update: 'on dispatch settling it first: PR-02', kickoff: ' Q-1 (CUL-90) · holds PR-02' }],
+    ['a question whose issue is Done', { over: { issues: issues({ 'CUL-90': { state: 'Done' } }) }, page: after('02', 'Q-1 ruled (CUL-90)'), board: 'PR-02 waits on your answer to Q-1 (dispatch puts this right first)', update: 'on dispatch settling it first: PR-02', kickoff: "\nDispatch finishes the page's notes for PR-02 first. That needs nothing from you.\n" }],
+    ["another project's issue, which nobody read", { over: { issues: without('CUL-99') }, page: after('02', 'CUL-99 merged'), board: 'PR-02 waits on CUL-99 (not read) (dispatch puts this right first)', update: 'on dispatch settling it first: PR-02', kickoff: '* CUL-99 merged: PR-02' }],
+    ['a number the page does not have', { page: after('02', 'PR-08'), board: 'PR-02 waits on PR-08, which is no row here (dispatch puts this right first)', update: 'on dispatch settling it first: PR-02', kickoff: "\nDispatch finishes the page's notes for PR-02 first. That needs nothing from you.\n" }],
+    ['words that name the PM', { page: after('02', "two weeks of the PM's use"), board: 'PR-02 waits on you: "two weeks of the PM\'s use"', update: "on your ruling: two weeks of the PM's use: PR-02", kickoff: " two weeks of the PM's use · holds PR-02" }],
+    ['a tick with no pull request', { page: TINY.replace('| 02 |', '| 02 ✓ |'), board: 'PR-02 waits on its tick, which names no PR (dispatch puts this right first)', update: 'on dispatch settling it first: PR-02', kickoff: "\nDispatch finishes the page's notes for PR-02 first. That needs nothing from you.\n" }],
+    ["a merge under its number that names another row's issue", { over: { prs: [pr(706, 'Tiny PR-02: the reader (CUL-3)', { state: 'merged', mergedAt: '2026-10-05T09:00:00Z' })] }, board: 'PR-02 waits on #706, filed under its number (dispatch puts this right first)', update: 'on dispatch settling it first: PR-02', kickoff: "\nDispatch finishes the page's notes for PR-02 first. That needs nothing from you.\n" }],
+    ['a title the page says it shipped as, on no pull request', { page: TINY.replace('| 02 |', '| 02 ✓ The second row |'), board: 'PR-02 waits on an unmatched shipped title', update: 'on an unmatched shipped title: PR-02', kickoff: 'Also held for now: PR-02 waits on an unmatched shipped title' }],
+    // Before a go nothing asks for the issue's own state, so the kickoff has none to tell.
+    ['its issue, which nobody read', { over: { issues: without('CUL-2') }, board: 'PR-02 (dispatch settles this first: CUL-2 was not read)', update: 'on dispatch settling it first: PR-02' }],
+    ['its issue, Done with nothing merged', { over: { issues: issues({ 'CUL-2': { state: 'Done' } }) }, board: 'PR-02 (dispatch settles this first: CUL-2 is Done and no PR of this row has merged)', update: 'on dispatch settling it first: PR-02' }],
+  ])('%s', (_what, { over, page, board: onBoard, update, kickoff: before }) => {
+    const says = { live: true };
+    const p = planOf({ ...over, go }, page);
+    // A clause at a time, so that one hold said twice is no match.
+    expect(Object.values(linesOf(render('digest', p, says))).flatMap((l) => l.split('; '))).toContain(onBoard);
+    const own = { units: unitsFromPlan(p, []), launches: [], cycles: [], next: nextFromPlan(p), holds: holdsFromPlan(p, asksFor(p, says)), slots: 6 };
+    expect(renderProgress({ alias: 'Tiny', now: NOW, since: NOW, ...own }).split('\n').flatMap((l) => [l, ...l.replace('Next: ', '').split(' · ')])).toContain(update);
+    const q = planOf(over, page);
+    const k = renderKickoff(kickoff(q, { name: 'Tiny: a test page', alias: 'Tiny', url: 'https://linear.app/example/project/tiny-0a1b2c3d4e5f' }, { out: over?.out }), q);
+    if (before?.startsWith('Also held')) expect(k.split('\n')).toContain(before);
+    else if (before) expect(k).toContain(before);
+  });
 
-it('a row with no readable PR number still renders a Board that parses (found by review)', () => {
+  it('once, where the page gives its number to two rows', () => {
+    expect(boardOf({ go }, { live: true }, TINY.replace('| 09 |', '| 02 |')).Next.match(/PR-02/g)).toHaveLength(1);
+  });
+
+  it.each([
+    ['a ruling: "CUL-90 Q-3 ruled"', 'your answer to CUL-90 Q-3'],
+    ['a ruling: "CUL-90 ruling 2"', 'your answer to CUL-90 ruling 2'],
+    ['a ruling: "PMD-14b ruled"', 'your answer to PMD-14b'],
+    // One with no name of its own is told by its words.
+    ['a ruling: "a ruling on the export format for old photos"', 'your answer to the export format for old photos'],
+    ['a ruling: "whether the export keeps old photos at all"', 'your answer to whether the export keeps old photos…'],
+    ['a PM action: "your yes on [the wording](https://example.com/a) of **the** first card today"', 'you: your yes on the wording of the first…'],
+    ['a partial or conditional After: "one two three four five six seven eight"', '"one two three four five six seven eight"'],
+    ['its issue says it waits: "one two three four five six seven eight nine"', 'its issue ("one two three four five six seven eight…")'],
+    // A hold no form here has yet still says what it is.
+    ['a blackout until the store has read the build', 'a blackout until the store'],
+  ])('%s, in a few words', (reason, few) => {
+    expect(shortReason(reason)).toBe(few);
+  });
+
+  it('one whose issue is closed is not said to wait for a slot', () => {
+    expect(boardOf({ cap: 1, issues: issues({ 'CUL-4': { state: 'Done' } }) }, { live: false }).Next).toBe('PR-01 (proposed); PR-02 (over the cap); PR-03 (over the cap); PR-04 (dispatch settles this first: CUL-4 is Done, with nothing merged); PR-09 (over the cap); PR-05 after PR-01');
+  });
+
+  it('by no free slot too, and by the order the page sets', () => {
+    expect(boardOf({ go, cap: 2 }, { live: true }).Next).toBe('PR-01 (starts by itself); PR-02 (starts by itself); PR-03 (over the cap); PR-04 (over the cap); PR-09 (over the cap); PR-05 after PR-01');
+    expect(boardOf({ go }, { live: true }, ruled('PR-03 → PR-02, strictly in order')).Next).toContain('PR-02 waits on PR-03 (in order)');
+  });
+
+  // Read through the plan, whose sentences these are.
+  it("in the table, in the row's own cell", () => {
+    const cells = (over: Partial<PlanInput>, page: string) => Object.fromEntries([...render('table', planOf(over, page)).matchAll(/^\| (\d\d) \| CUL-\d+ \| (.*) \|$/gm)].map((m) => [m[1], m[2]]));
+    const rules = ruled('PR-03, PR-04\n* PR-09, CUL-700');
+    const over = { launches: [launch('01', 'session_01a'), launch('03', 'session_03a')], sessions: { session_01a: 'blocked' as const, session_03a: 'working' as const }, prs: [pr(701, 'Another project (CUL-700)')] };
+    expect(cells(over, after('02', 'Q-1 ruled (CUL-90)', rules))).toEqual({
+      '01': 'waiting on you in its session (since 10/5)',
+      '02': 'waiting on your answer to Q-1',
+      '03': 'running (since 10/5)',
+      '04': 'waiting on PR-03 (one at a time)',
+      '05': 'waiting on PR-01',
+      '09': 'waiting on CUL-700 (one at a time)',
+    });
+    const prs = [pr(701, 'Tiny PR-01: x', { state: 'merged', mergedAt: NOW }), pr(700, 'Tiny PR-03: x'), pr(650, 'Tiny PR-04: x', { createdAt: '2026-09-29T11:00:00Z' })];
+    expect(cells({ prs }, noted('04', 'Merge gate: 1.2.0 is live.'))).toMatchObject({ '01': '✓ #701', '02': 'ready', '03': 'in review #700', '04': 'parked #650', '05': 'ready' });
+  });
+});
+
+describe('what the PM can answer, and the page fixes that wait', () => {
+  const FIVE = ['01', '02', '03', '04'].reduce((p, r) => after(r, `Q-${Number(r)} ruled (CUL-90)`, p), after('09', 'Q-1 ruled (CUL-90), Q-5 ruled (CUL-90)'));
+
+  // Two real pages had 19 and 5 open questions, and three were all a reader ever saw.
+  it('three questions and how many more, each with the rows it frees, and where to answer', () => {
+    expect(boardOf({}, undefined, FIVE, { index: 'CUL-91' })['For you']).toBe('your answer to Q-1 (CUL-90) (frees 1); your answer to Q-2 (CUL-90) (frees 1); your answer to Q-3 (CUL-90) (frees 1); and 2 more → CUL-91');
+    expect(boardOf({}, undefined, after('02', 'Q-2 ruled (CUL-90)'))['For you']).toBe('your answer to Q-2 (CUL-90) (frees 1)');
+    expect(boardOf({})['For you']).toBe('nothing');
+  });
+
+  it("this run's page fixes, which only the PM's word applies", () => {
+    expect(boardOf({}, undefined, TINY, { unblock: ['U1: PR-05 needs only | its table', 'U2: name <issue id="9">CUL-9</issue>'] }).Unblock).toBe('U1: PR-05 needs only / its table; U2: name CUL-9');
+    expect(boardOf({}).Unblock).toBe('nothing');
+  });
+});
+
+describe('a Board is refused', () => {
+  const digest = renderBoard({ plan, now: NOW, shape: 'digest' });
+  const cut = (text: string, key: string) => text.split('\n').filter((l) => !l.startsWith(`* **${key}:**`)).join('\n');
+  const row12 = (cells: string) => board.replace('| 12 | CUL-909 | ✓ #1022 |', cells);
+  it.each<[string, string, string | RegExp]>([
+    ['with another heading', board.replace('## Board', '## The Board'), 'the first line is not "## Board"'],
+    ['with a time ahead of the clock', board.replace(NOW, '2026-10-05T13:35:00Z'), 'the stamp 2026-10-05T13:35:00Z is ahead of the clock (2026-10-05T12:35:00Z)'],
+    // An old Board with no time on it looks like today's.
+    ['with no time', board.replace(NOW, 'noon'), 'no generated stamp with a UTC time'],
+    ['with no "Needs you"', cut(digest, 'Needs you'), /^the bullets are \[Running, Next, Unblock, For you, Waves done\], not /],
+    ['with no "Next"', cut(digest, 'Next'), /^the bullets are \[Needs you, Running, Unblock, For you, Waves done\], not /],
+    ['with no "Waiting on you" in its table shape', cut(board, 'Waiting on you'), /^the bullets are \[Running, Ready, Then, Unblock, For you\], not /],
+    ['with a cell missing', row12('| 12 | ✓ #1022 |'), 'a malformed table line: "| 12 | ✓ #1022 |"'],
+    ['with a ✓ and no number', row12('| 12 | CUL-909 | ✓ a title |'), 'row 12\'s ✓ carries no PR number: "✓ a title"'],
+    ['with a row it cannot name', row12('| twelve | CUL-909 | ready |'), 'a row cell that is not a row id: "twelve"'],
+    ['with words for an issue', row12('| 12 | the reader | ready |'), 'an issue cell that is not plain ids: "the reader"'],
+    ['with a merged row not marked on the path', board.replace('PR-53 ✓', 'PR-53'), 'PR-53 has merged and carries no ✓ on the critical path'],
+    ['with a ✓ on one that has not merged', board.replace('→ PR-61', '→ PR-61 ✓'), 'PR-61 carries a ✓ and has not merged'],
+  ])('%s', (_what, text, error) => {
+    const errors = validateBoard(text, facts);
+    expect(errors).toHaveLength(1);
+    if (typeof error === 'string') expect(errors[0]).toBe(error);
+    else expect(errors[0]).toMatch(error);
+  });
+
+  it('never as it was drawn, by a clock a minute behind', () => {
+    for (const text of [board, digest]) expect(validateBoard(text, { ...facts, now: '2026-10-05T12:34:10Z' })).toEqual([]);
+  });
+});
+
+it('a path marks its merged rows, unmarks the others, and drops the words on when it shipped', () => {
+  expect(markPath('PR-50 ✓ → PR-61 ✓', (r) => r === '50')).toBe('PR-50 ✓ → PR-61');
+  expect(markPath('PR-11b → PR-09 → PR-13a. Shipped 9/29.', (r) => r !== '13a')).toBe('PR-11b ✓ → PR-09 ✓ → PR-13a');
+});
+
+it('a row with no readable PR number, or no issue, still renders a Board that parses (found by review)', () => {
   const p = planDispatch({
     now: NOW,
-    project: { name: 'Tiny', description: '| PR | Issue(s) | What it is | After | Lane |\n| -- | -- | -- | -- | -- |\n| ? | CUL-10 | one | — | A |\n| 01 | CUL-11 | two | — | A |\n\n## End\n' },
+    project: { name: 'Tiny', description: '| PR | Issue(s) | What it is | After | Lane |\n| -- | -- | -- | -- | -- |\n| ? | CUL-10 | one | — | A |\n| 01 | CUL-11 | two | — | A |\n| 02 | — | three | — | A |\n\n## End\n' },
     prs: [], issues: {}, claims: [], sessions: {}, launches: [], mainMigrations: [],
   });
   const b = renderBoard({ plan: p, now: NOW, shape: 'table' });
   expect(b).toContain('| — | CUL-10 | not a row |');
-  expect(validateBoard(b, { now: NOW, merged: new Set(), rows: new Set(['01']) })).toEqual([]);
+  expect(b).toContain('| 02 | — | ready |');
+  expect(validateBoard(b, { now: NOW, merged: new Set(), rows: new Set(['01', '02']) })).toEqual([]);
 });

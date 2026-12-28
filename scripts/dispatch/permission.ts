@@ -8,12 +8,15 @@
 // that can see it is the dispatcher, through `get_session`. Every run, wake and check-in
 // passes each child's `needs_action` here, and what this returns goes under *Needs you*.
 
+import { isReady } from './board.ts';
 import type { Launch, SessionBucket } from './plan.ts';
 import { rowLabel, type Wake } from './stall.ts';
 
-// The wording of a permission dialog's summary. Loose on purpose: a false match puts one
-// extra line in front of the PM; a miss leaves a child frozen until the next check-in.
-export const PERMISSION = /\b(approve|deny|allow|permission)\b/i;
+// A permission dialog's summary always opens so (`Approve or deny Bash`, every one measured).
+// It was any of four words until this stopped a whole project (CUL-3367): a session asking "Do
+// you approve the one-line edit to the spec?" is a question, and no dialog. A dialog in words
+// this does not know still shows as `blocked`, beside a stop that goes on.
+export const PERMISSION = /^\s*approve or deny\b/i;
 
 export type PromptInput = {
   alias: string;
@@ -21,6 +24,7 @@ export type PromptInput = {
   sessions: Record<string, SessionBucket>;
   needsAction: Record<string, string | null | undefined>; // session → post_turn_summary.needs_action, raw
   titles?: Record<string, string>; // session → its title, so the PM can find it
+  applies?: Record<string, string[]>; // `PR-07` → the numbers of the migrations its open PR adds, not applied yet
   wakes: Wake[]; // kept for the caller's shape; a wake never hides a prompt (a stop predates the dialog)
 };
 
@@ -31,7 +35,11 @@ export type Prompt = {
   needsAction: string;
   // permission → the dialog's own words; blocked → blocked on wording (or none) this does not know
   kind: 'permission' | 'blocked';
+  applies?: string[];
 };
+
+// A working child has answered (or never had) the dialog; a gone one cannot be answered.
+const mayWait = (bucket?: SessionBucket) => bucket !== 'working' && bucket !== 'gone';
 
 export function findPrompts(input: PromptInput): Prompt[] {
   const out: Prompt[] = [];
@@ -43,28 +51,36 @@ export function findPrompts(input: PromptInput): Prompt[] {
     const session = l.session!;
     if (seen.has(session)) continue;
     seen.add(session);
-    const bucket = input.sessions[session] ?? 'gone';
-    // A working child has answered (or never had) the dialog; a gone one cannot be answered.
-    if (bucket === 'working' || bucket === 'gone') continue;
+    const bucket = input.sessions[session]; // nobody read it: plan.ts asks for it, and it may wait
+    if (!mayWait(bucket)) continue;
     const text = (input.needsAction[session] ?? '').trim();
     const base = { row: rowLabel(l), session, title: input.titles?.[session] ?? session, needsAction: text || '(none read)' };
     if (text && PERMISSION.test(text)) out.push({ ...base, kind: 'permission' });
     // Blocked on a wording this does not know, or on none: the child may be on a dialog the
     // regex misses, and a stop it sent earlier says nothing about one opened since, so it is
     // listed whatever its wakes. A child also waiting on its own stop shows twice; that errs loud.
-    else if (bucket === 'blocked') out.push({ ...base, kind: 'blocked' });
+    else if (bucket === 'blocked') {
+      const applies = /\b(?:apply|migration|merge)\b/i.test(text) ? input.applies?.[base.row] : undefined;
+      out.push({ ...base, kind: 'blocked', ...(applies?.length ? { applies } : {}) });
+    }
   }
   return out;
 }
 
 // Launched children this project's dispatcher must read, and did not: a missing key reads
-// as "no prompt", the quiet answer, so the caller says so instead.
+// as "no prompt", the quiet answer, so the caller says so instead. It asks only for the ones
+// whose answer `findPrompts` would use.
 export function unread(input: Pick<PromptInput, 'alias' | 'launches' | 'sessions' | 'needsAction'>): string[] {
-  const live = input.launches.filter((l) => l.project === input.alias && l.session && (input.sessions[l.session] ?? 'gone') !== 'gone');
+  const live = input.launches.filter((l) => l.project === input.alias && l.session && mayWait(input.sessions[l.session]));
   return [...new Set(live.map((l) => l.session!))].filter((s) => !(s in input.needsAction));
 }
 
+// A database change is applied by a word typed in the dispatcher's chat. The session that wrote it
+// may not apply it, so the PM is never sent there with that word. Anything else it says of it is
+// answered there all the same, and only that session can take the answer.
 export function promptLine(p: Prompt): string {
+  const words = p.applies?.map((n) => `"apply ${n}"`).join(', then ');
+  if (words && isReady(p.needsAction)) return `${p.row} — waits for ${words}, typed here and not in its own session: "${p.needsAction}" in "${p.title}" (${p.session})`;
   const what = p.kind === 'permission' ? 'a permission prompt' : 'blocked';
-  return `${p.row} — ${what}: "${p.needsAction}" in "${p.title}" (${p.session}); open that session and answer it`;
+  return `${p.row} — ${what}: "${p.needsAction}" in "${p.title}" (${p.session}); open that session and answer it${words ? `. ${words} itself is typed here, never there` : ''}`;
 }

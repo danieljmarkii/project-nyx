@@ -81,6 +81,9 @@ describe('a rendered prompt', () => {
 
   it('never ends a turn mid-CI, since no stalled-child note will come', () => {
     expect(render(pick())).toMatch(/wait with a background `sleep`/);
+    // On what holds a merge, never on every run: the layout pictures can take an hour more.
+    expect(render(pick())).toMatch(/run `scripts\/steward\/checks-cli\.ts <n>`\. While it prints `checks: WAITING` or `UNREAD`, wait/);
+    expect(render(pick())).not.toMatch(/any run is queued or running/);
   });
 
   it('routine, plan-gated and shaping rows each get their own gate', () => {
@@ -98,9 +101,10 @@ describe('a rendered prompt', () => {
   // Mutation proof: scripts/kept/mutants.ts.
   it('a routine row posts its plan and builds; a plan-gated one still waits', () => {
     const routine = norm(render(pick()));
-    expect(routine).toContain('Post a short plan (files touched + approach) on CUL-1917 and in this session. A fork in it');
+    expect(routine).toContain('Post a short plan (**Files.** as bare paths alone, **Reviews.** by agent name and named nowhere else, the approach) on CUL-1917 and in this session. A fork in it');
     expect(routine).not.toContain("wait for the PM's go");
-    expect(norm(render(pick({ kind: 'plan', size: 'L' })))).toContain("then wait for the PM's go, typed in this session");
+    const gated = norm(render(pick({ kind: 'plan', size: 'L' })));
+    expect(gated).toContain("**Reviews.** by agent name and named nowhere else, the approach) on CUL-1917 and in this session, then wait for the PM's go, typed in this session");
   });
 
   it('dispatch carries two gate lines, and no migration row skips its plan go', () => {

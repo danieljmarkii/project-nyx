@@ -121,7 +121,7 @@
 //
 // HOW MAIN'S CI IS FAKED. The script reads it with `gh api`, and every case runs with a
 // stub `gh` first on PATH (written under the fixture root) that serves a JSON file named
-// by FAKE_GH_MAIN for main's runs and FAKE_GH_OWN for this branch's, and one PR from
+// by FAKE_GH_MAIN for main's runs, FAKE_GH_SIM for the simulator's on main and FAKE_GH_OWN for this branch's, and one PR from
 // FAKE_GH_PULLS/<n>.json (CUL-2925), and fails like a 404 when the variable or file is unset. The default is one green run, so the cases written
 // before CUL-1522 read main as green. The stub never touches the network.
 //
@@ -219,6 +219,9 @@ function runsFile(name: string, runs: CiRun[]): string {
   fs.writeFileSync(file, JSON.stringify({ total_count: runs.length, workflow_runs }), 'utf8');
   return file;
 }
+
+/** The repository as merge-check's `repo_slug` reads it off origin. */
+const slugOf = (s: string): string => git(s, ['remote', 'get-url', 'origin']).trim().replace(/\.git\/?$/, '').replace(/\/+$/, '').replace(/^.*[:/]([^/:]+\/[^/:]+)$/, '$1');
 
 // Every case passes the named issues' labels as none unless it says otherwise: left out,
 // the self merge verdict holds (CUL-2874), which `NO_LABELS` asks for by name.
@@ -343,6 +346,7 @@ beforeAll(() => {
       'for a in "$@"; do case "$a" in repos/*) endpoint=$a ;; esac; done',
       'case "${endpoint:-}" in',
       '  *edge-deploy.yml*) src=${FAKE_GH_DEPLOY:-} ;;',
+      '  *sim-smoke.yml*) src=${FAKE_GH_SIM:-} ;;',
       // One PR (CUL-2925): FAKE_GH_PULLS/<n>.json, else a 404.
       '  */pulls/*) src=${FAKE_GH_PULLS:+$FAKE_GH_PULLS/${endpoint##*/}.json}; [ -f "${src:-/nonexistent}" ] || src= ;;',
       // GitHub answers head_sha with status= by an empty page (measured 2026-11-22), so the stub does too.
@@ -401,6 +405,14 @@ afterAll(() => {
 });
 
 describe('scripts/steward/merge-check.sh', () => {
+  // Under pipefail, `printf … | grep -q` answers no when grep leaves while printf still writes. A good
+  // verdict read that way was held once in thousands of runs, and a hold could lose its own warning.
+  it('asks no question through a pipe that can close early', () => {
+    const script = fs.readFileSync(SCRIPT, 'utf8');
+    expect(script).toContain('set -uo pipefail');
+    expect(script.split('\n').filter((l) => !/^\s*#/.test(l) && /\bprintf\b.*\|.*\bgrep -\w*q/.test(l))).toEqual([]);
+  });
+
   it('a branch that adds a file and deletes a line it saw lands CLEAN while main moves elsewhere, and touches nothing', () => {
     const fx = fixture();
     const s = session(fx, 'claude/feature', { 'feature.txt': 'new\n' });
@@ -672,6 +684,15 @@ describe('scripts/steward/merge-check.sh', () => {
     expect(noFork.out).not.toContain('MERGE CHECK: CLEAN');
   });
 
+  // Git quotes such a name, and a quoted path matches nothing on the deny list.
+  it('exits 3 on a changed path git quotes, so a kept file never lands under an odd name', () => {
+    const s = session(fixture(), 'claude/odd', { 'supabase/migrations/099_a"b.sql': 'select 1;\n' });
+    const r = check(s, ['--no-fetch']);
+    expect(r.code).toBe(3);
+    expect(r.out).toContain('a changed path has a character git quotes');
+    expect(r.out).not.toContain('MERGE CHECK: CLEAN');
+  });
+
   it('exits 3 outside a repository, on an unknown option, and on a ref that does not exist', () => {
     const outside = path.join(root, 'not-a-repo');
     fs.mkdirSync(outside, { recursive: true });
@@ -858,6 +879,31 @@ describe('scripts/steward/merge-check.sh', () => {
       { id: 65, conclusion: 'success', sha: 'e'.repeat(40) },
     ]);
     expect(check(s, [], { FAKE_GH_MAIN: rerunRed }).out).toContain("main's CI: RED");
+  });
+
+  // The simulator's run on main holds nothing (CUL-2854, D6), so it moves no verdict. It is said
+  // to whoever merges next, since nothing may wake dispatch after the run ends (CUL-3367).
+  it('a red simulator run on main, or a cancelled one, is a note beside a CLEAN verdict; a green or unread one is silent', () => {
+    const fx = fixture();
+    const s = session(fx, 'claude/feature', { 'feature.txt': 'new\n' });
+    const sim = (...runs: CiRun[]) => {
+      const r = check(s, [], { FAKE_GH_SIM: runsFile('sim', runs) });
+      expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
+      return r.out.split('\n').filter((l) => /simulator/.test(l));
+    };
+    const run = (id: number, conclusion: string, status = 'completed'): CiRun => ({ id, conclusion, status, sha: 'd'.repeat(40) });
+    const ask = (id: number) => `nothing has run the app since, so ask for it again: gh api -X POST repos/${slugOf(s)}/actions/runs/${id}/rerun-failed-jobs`;
+    // GitHub ends a run no Mac took as a failure, so a red one says how to tell the two apart.
+    const red = `note: the simulator run on main says failure (https://ci.example.invalid/runs/71). It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free and ${ask(71)}`;
+    expect(sim(run(71, 'failure'), run(70, 'success'))).toEqual([red]);
+    // Read past a run still going and one a newer merge replaced, to the newest that ended.
+    expect(sim(run(73, '', 'in_progress'), run(72, 'cancelled'), run(71, 'failure'))).toEqual([red]);
+    const cut = `note: the newest simulator run on main was cancelled (https://ci.example.invalid/runs/74): it ran out of time or was stopped, and ${ask(74)}`;
+    expect(sim(run(74, 'cancelled'), run(70, 'success'))).toEqual([cut]);
+    expect(sim(run(74, 'cancelled'), run(71, 'failure'))).toEqual([red, cut]);
+    expect(sim(run(71, 'success'), run(70, 'failure'))).toEqual([]);
+    expect(sim()).toEqual([]);
+    expect(check(s).out).not.toMatch(/simulator/);
   });
 
   // Never read silence as green: a failed read, and a page with no run that passed or
@@ -1077,12 +1123,12 @@ describe('scripts/steward/merge-check.sh', () => {
      * A12 (CUL-2994): this branch's PR #900 as GitHub holds it, its body carrying `lines`, and
      * the plan comment saved to a file. Returns the args and env merge-check needs.
      */
-    function reviewed(s: string, lines: string[], plan: string, own: { sha?: string } = {}): { args: string[]; env: Record<string, string> } {
+    function reviewed(s: string, lines: string[], plan: string, own: { sha?: string; base?: string; state?: string } = {}): { args: string[]; env: Record<string, string> } {
       const dir = path.join(root, `reviewed-${(seq += 1)}`);
       fs.mkdirSync(dir, { recursive: true });
-      const slug = git(s, ['remote', 'get-url', 'origin']).trim().replace(/\.git\/?$/, '').replace(/\/+$/, '').replace(/^.*[:/]([^/:]+\/[^/:]+)$/, '$1');
+      const slug = slugOf(s);
       const body = `## What changed\n\nWhy.\n\n## Definition of Done\n\n${lines.join('\n')}\n`;
-      fs.writeFileSync(path.join(dir, '900.json'), JSON.stringify({ number: 900, title: 'Work', body, state: 'open', base: { ref: 'main' }, head: { sha: own.sha ?? head(s), ref: 'claude/work', repo: { full_name: slug } }, merge_commit_sha: null }));
+      fs.writeFileSync(path.join(dir, '900.json'), JSON.stringify({ number: 900, title: 'Work', body, state: own.state ?? 'open', base: { ref: own.base ?? 'main' }, head: { sha: own.sha ?? head(s), ref: 'claude/work', repo: { full_name: slug } }, merge_commit_sha: null }));
       const planFile = path.join(dir, 'plan.md');
       fs.writeFileSync(planFile, plan);
       return { args: ['--pr', '900', '--plan', planFile], env: { FAKE_GH_PULLS: dir } };
@@ -1116,13 +1162,49 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(r.code).toBe(0);
     });
 
+    // The verdict is for one commit into one branch, and the merge lands what GitHub holds. The
+    // session puts either right itself, so the PM is asked for no word.
+    const REDO = "next: do what that held line says, then run this again; it says then what is the PM's\nMERGE CHECK: REVIEW";
+    it('open paths are held while GitHub holds another commit of the PR, or another base, and no typed merge is asked for', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/notes', { 'docs/notes.md': 'notes\n' });
+      const at900 = reviewed(s, [], 'no plan');
+      const right = check(s, at900.args, at900.env);
+      expect(right.out).toContain('self-merge: open\n');
+      expect(right.out).not.toMatch(/ {2}note {6}/);
+      expect(lastLine(right.out)).toBe('MERGE CHECK: CLEAN');
+      const ahead = reviewed(s, [], 'no plan', { sha: 'e'.repeat(40) });
+      const r = check(s, ahead.args, ahead.env);
+      expect(r.out).toContain(`self-merge: held\n  held      #900's head on GitHub is eeeeeee, not the head checked (${head(s).slice(0, 7)}): push yours, or fetch the one on GitHub, then run this again; no typed merge clears it\n`);
+      expect(r.out.trimEnd().endsWith(REDO)).toBe(true);
+      expect(r.out).not.toContain("only the PM's typed merge");
+      expect(r.code).toBe(2);
+      const elsewhere = reviewed(s, [], 'no plan', { base: 'claude/other' });
+      const b = check(s, elsewhere.args, elsewhere.env);
+      expect(b.out).toContain('self-merge: held\n  held      #900 merges into claude/other, not main: point it at main, or check it against the branch it lands on; no typed merge clears it\n');
+      expect(b.out.trimEnd().endsWith(REDO)).toBe(true);
+      expect(b.code).toBe(2);
+      // Closed, at the commit checked: compared, so there is no head left to name.
+      const shut = reviewed(s, [], 'no plan', { state: 'closed' });
+      expect(check(s, shut.args, shut.env).out).toContain('self-merge: open\n  note      #900 is closed, not open\n');
+    });
+
+    it('a PR that could not be read holds nothing on open paths, and the verdict says so', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/notes', { 'docs/notes.md': 'notes\n' });
+      const r = check(s, ['--pr', '900'], { FAKE_GH_PULLS: path.join(root, 'no-such-folder') });
+      expect(r.out).toMatch(/self-merge: open\n {2}note {6}#900 could not be read \(.+\), so nothing here was compared with it: name the head's sha in the merge call\n/);
+      expect(lastLine(r.out)).toBe('MERGE CHECK: CLEAN');
+      expect(r.code).toBe(0);
+    });
+
     it('a clinical path merges on its reviews and its plan, and holds on anything short of them', () => {
       const fx = withFns();
       const s = session(fx, 'claude/clinical', { 'lib/signalCopy.ts': "export const tier = 'Call your vet today';\n" });
       const plan = '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.';
       const r = check(s);
       expect(r.out).toContain("production: landing it is a production write; a self-merge waits for the PM's typed merge");
-      expect(r.out).toContain('never cleared in writing');
+      expect(r.out).toContain("next: a production line or a held self merge is never cleared in writing; only the PM's typed merge");
       expect(lastLine(r.out)).toBe('MERGE CHECK: REVIEW');
       expect(r.code).toBe(2);
 
@@ -1141,7 +1223,10 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(check(s, outside.args, outside.env).out).toContain("  held      rule 11: outside the plan's files: lib/signalCopy.ts");
       // A body GitHub holds at another head is not this PR's body.
       const stale = reviewed(s, [`Review: adversarial-reviewer · PASS · at ${at(s)} · pass 1 of 1`], plan, { sha: 'e'.repeat(40) });
-      expect(check(s, stale.args, stale.env).out).toMatch(/rule 10: the PR body was not read \(--pr\), so no `Review:` line is \(#900's head on GitHub is eeeeeee/);
+      const st = check(s, stale.args, stale.env).out;
+      expect(st).toMatch(/rule 10: the PR body was not read \(--pr\), so no `Review:` line is \(#900's head on GitHub is eeeeeee/);
+      // The push comes first: the run after it says whether the PM's word is still needed.
+      expect(st.trimEnd().endsWith(REDO)).toBe(true);
     });
 
     it('a review that read an earlier commit holds unless only tests changed after it', () => {
@@ -1227,16 +1312,19 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(m.code).toBe(2);
     });
 
-    it('a verdict the helper cannot give holds', () => {
+    it('a verdict the helper cannot give holds, whatever it exits with', () => {
       const fx = withFns();
       const s = session(fx, 'claude/copy', { 'docs/notes.md': 'Try again.\n' });
-      const bin = path.join(root, `half-node-${(seq += 1)}`);
-      fs.mkdirSync(bin, { recursive: true });
-      // A node that answers the deploy helper and dies on the verdict.
-      fs.writeFileSync(path.join(bin, 'node'), `#!/usr/bin/env bash\ncase "$*" in *selfMerge-cli*) exit 137 ;; esac\nexec ${process.execPath} "$@"\n`, { encoding: 'utf8', mode: 0o755 });
-      const r = check(s, [], { PATH: `${bin}:${ghBin}:${process.env.PATH ?? ''}` });
-      expect(r.out).toContain('self-merge: held\n  held      the verdict could not be read (the helper exited 137 with no message), so it holds');
-      expect(r.code).toBe(2);
+      // Killed; crashed (1 is also its word for held); silent (0 is its word for open).
+      for (const code of [137, 1, 0]) {
+        const bin = path.join(root, `half-node-${(seq += 1)}`);
+        fs.mkdirSync(bin, { recursive: true });
+        // A node that answers the deploy helper and dies on the verdict.
+        fs.writeFileSync(path.join(bin, 'node'), `#!/usr/bin/env bash\ncase "$*" in *selfMerge-cli*) exit ${code} ;; esac\nexec ${process.execPath} "$@"\n`, { encoding: 'utf8', mode: 0o755 });
+        const r = check(s, [], { PATH: `${bin}:${ghBin}:${process.env.PATH ?? ''}` });
+        expect(r.out).toContain(`self-merge: held\n  held      the verdict could not be read (the helper exited ${code} with no message), so it holds`);
+        expect(r.code).toBe(2);
+      }
     });
   });
 

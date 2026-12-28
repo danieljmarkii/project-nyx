@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dispatch review</title>
+<meta name="claude:search" content="A one page refresher on a change to how coding sessions get launched, waiting for a merge. Shows where 37 hours of one project went, what changes before and after, the offer and the one reply that starts everything, and why one chat now runs a project from start to finish. Dark night themed page with a time bar and a small bar chart. Also called the dispatch retro or orchestrator review.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Newsreader:opsz,wght@6..72,500&display=swap">
+<link rel="stylesheet" href="mockups/theme.css">
+<style>
+/* Culprit night: brand ground with the aurora, moonlight headlines, text on night.
+   Blue is the simulator check, orange is a person, violet is a session working, grey is the rest. */
+:root{color-scheme:dark;--bg:var(--colorBrandNight,#13112E);--panel:rgba(37,31,87,.62);--ink:var(--colorTextOnNight,#ECEAF6);--soft:#BBB7DD;--head:var(--colorMoonlight,#F2EEE4);--line:var(--colorBorderOnNight,rgba(196,190,255,.16));--work:#9887ef;--you:#e76624;--old:#338ced;--rest:#6f6a9c;--dark:#13112E}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:radial-gradient(1100px 620px at 12% -8%,var(--colorAuroraViolet,#221C56),transparent 62%),radial-gradient(900px 560px at 96% 4%,var(--colorAuroraIndigo,#191449),transparent 60%),radial-gradient(1200px 800px at 50% 104%,var(--colorAuroraIndigo,#191449),transparent 70%),var(--bg);color:var(--ink);font:16px/1.55 Geist,system-ui,sans-serif;overflow-x:clip}
+.band{max-width:1120px;margin:0 auto;padding:clamp(30px,4vw,54px) max(5vw,18px)}
+main .band,footer{border-top:1px solid var(--line)}
+h1,h2,h3{font-family:Newsreader,Georgia,serif;font-weight:500;text-wrap:balance;margin:0;color:var(--head)}
+h1{font-size:clamp(34px,5.2vw,54px);line-height:1.04}
+h2{font-size:clamp(25px,3vw,33px);line-height:1.14}
+h3{font-size:20px;line-height:1.25}
+p{margin:0;max-width:66ch}
+ul,ol{list-style:none;margin:0;padding:0}
+a{color:#CFC6FF;text-underline-offset:3px}
+a:focus-visible,[tabindex]:focus-visible{outline:2px solid #CFC6FF;outline-offset:3px;border-radius:4px}
+code{font:500 .94em/1.4 ui-monospace,"SF Mono",Menlo,monospace;color:var(--ink);background:rgba(196,190,255,.12);padding:2px 6px;border-radius:6px}
+b{font-weight:600;color:var(--ink)}
+.top{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:18px clamp(24px,5vw,72px);align-items:end}
+.lede{font-size:clamp(17px,1.7vw,19px)}
+.lede2{margin-top:10px;color:var(--soft)}
+.cap{font-size:14px;color:var(--soft)}
+.meta{font-size:14px;color:var(--soft);margin-top:12px}
+.sec{display:grid;gap:24px}
+.sec>p{color:var(--soft)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:clamp(18px,2.6vw,30px)}
+.split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px clamp(26px,5vw,64px);align-items:start}
+/* where 37 hours went: one block, each part labelled inside it */
+.hours{margin-top:clamp(24px,3.4vw,38px)}
+.bar{display:flex;gap:2px;height:clamp(118px,13vw,150px);margin:20px 0 16px}
+.bar li{flex:var(--h) 1 0;padding:14px 14px 12px;color:var(--dark);font-size:14px;line-height:1.35;display:flex;flex-direction:column;justify-content:space-between;gap:6px}
+.bar li:first-child{border-radius:10px 0 0 10px}.bar li:last-child{border-radius:0 10px 10px 0}
+.bar b{flex:none;font:500 clamp(24px,2.7vw,32px)/1 Newsreader,Georgia,serif;color:inherit;white-space:nowrap}
+.sim{background:var(--old)}.you{background:var(--you)}.work{background:var(--work)}.rest{background:var(--rest);color:#fff!important}
+/* before and after */
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:16px 24px 16px 0;border-top:1px solid var(--line);vertical-align:top;width:38%}
+th:first-child{width:24%;font-weight:500;color:var(--head);font-family:Newsreader,Georgia,serif;font-size:19px;line-height:1.3}
+thead th,thead th:first-child{border-top:0;padding-top:0;font:500 14px/1.4 Geist,system-ui,sans-serif;color:var(--soft)}
+td:nth-child(2){color:var(--soft)}
+/* the offer, as it prints */
+.chat{display:grid;gap:14px}
+.said{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px 22px;font-size:15px;display:grid;gap:12px}
+.said ul{display:grid;gap:5px;color:var(--soft)}
+.said p{color:var(--soft)}
+.me{justify-self:end;background:#4A3FA8;color:#fff;border-radius:18px 18px 6px 18px;padding:12px 18px;font-size:17px}
+.list{display:grid;gap:12px;margin-top:14px}
+.list li{color:var(--soft);max-width:64ch}
+.list.two{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px clamp(26px,5vw,64px);margin-top:0}
+.list.two b{display:block}
+.side{display:grid;gap:26px}
+/* the slips */
+.slips{display:grid;gap:10px;margin:18px 0 16px}
+.slips li{display:grid;grid-template-columns:108px minmax(0,1fr) 88px;gap:12px;align-items:center;font-size:14px;color:var(--soft)}
+.slips span{white-space:nowrap}
+.slips u{display:block;flex:none;height:14px;border-radius:0 4px 4px 0;background:var(--work)}
+.slips .n{text-align:right;font-variant-numeric:tabular-nums}
+.slips .t{display:flex;align-items:center;gap:9px}
+.slips b{font-size:16px;font-variant-numeric:tabular-nums}
+.figs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 28px}
+.figs li{color:var(--soft);font-size:15px}
+.figs b{display:block;font:500 40px/1.05 Newsreader,Georgia,serif;color:var(--head);margin-bottom:4px}
+.why{display:grid;gap:14px}
+.why p{color:var(--soft)}
+.do{display:grid;gap:12px;counter-reset:s}
+.do li{color:var(--soft);display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px}
+.do li::before{counter-increment:s;content:counter(s) ".";color:var(--head);font:500 20px/1.25 Newsreader,Georgia,serif}
+footer p{font-size:14px;color:var(--soft);max-width:90ch}
+footer code{font-size:13px}
+[id]{scroll-margin-top:12px}
+@media(max-width:820px){.top,.split,.list.two{grid-template-columns:minmax(0,1fr)}}
+/* narrow: the bar stands up, each part as tall as its hours */
+@media(max-width:720px){.bar{flex-direction:column;height:330px}.bar li{flex-direction:row-reverse;align-items:flex-start;justify-content:space-between;padding:4px 14px}.bar li:first-child{border-radius:10px 10px 0 0;padding-top:12px}.bar li:last-child{border-radius:0 0 10px 10px}.bar b{font-size:22px}
+.figs{grid-template-columns:minmax(0,1fr);gap:14px}.figs li{display:grid;grid-template-columns:62px minmax(0,1fr);align-items:center;gap:12px}.figs b{margin:0}
+thead{display:none}tr{display:block;border-top:1px solid var(--line);padding:16px 0}th,td,th:first-child{display:block;width:auto;border:0;padding:0}td{margin-top:8px}td::before{content:attr(data-l);display:block;font-size:14px;color:var(--soft)}td:nth-child(3)::before{color:#CFC6FF}}
+@media(max-width:480px){.slips li{grid-template-columns:96px minmax(0,1fr) 74px;gap:8px}}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="top">
+    <h1>Type go once, and the project builds itself</h1>
+    <div>
+      <p class="lede">That&rsquo;s what you&rsquo;d be merging. Today you type a go for each piece and a merge for many of them, and the work waits for you in between.</p>
+      <p class="lede2">And your question: no, dispatch shouldn&rsquo;t hand over. I took it out. <a href="#one-chat">Here&rsquo;s why.</a></p>
+      <p class="meta">Dispatch review, round 3. December 27, 2026.</p>
+    </div>
+  </div>
+  <section class="panel hours" aria-labelledby="hours">
+    <h2 id="hours">The problem: Links took 37 hours, and about three were building</h2>
+    <ul class="bar">
+      <li class="sim" style="--h:17.2"><b>17 h</b>Held by the simulator check, and what that set off. You ruled in November that it should hold nothing.</li>
+      <li class="you" style="--h:8"><b>8 h</b>Finished, waiting for you to type merge</li>
+      <li class="work" style="--h:3.4"><b>3 h</b>Building</li>
+      <li class="rest" style="--h:8.6"><b>9 h</b>Your rulings, waiting to start, other checks</li>
+    </ul>
+    <p class="cap">The longest chain of work in the first version of Links, December 16 and 17. In the two weeks around it you typed 185 messages to dispatch. Seven in ten were a go or a merge. Thirteen needed your judgment.</p>
+  </section>
+</header>
+
+<main>
+<section class="band sec">
+  <h2>What changes when you merge</h2>
+  <table>
+    <thead><tr><th scope="col"></th><th scope="col">Today</th><th scope="col">After</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Starting work</th><td data-l="Today">You type a go for each piece. If you&rsquo;re away, it waits.</td><td data-l="After">You type <code>go project</code> once. Each piece starts when the one it waits on lands, 7 AM to 10 PM.</td></tr>
+      <tr><th scope="row">The simulator check</th><td data-l="Today">Runs before a merge, so every merge waits for it.</td><td data-l="After">Runs after the merge. If it fails, dispatch tells you.</td></tr>
+      <tr><th scope="row">A long chat</th><td data-l="Today">Dispatch refuses your go, opens another dispatcher and stops.</td><td data-l="After">One chat runs the project from start to finish.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="band sec">
+  <h2>What you&rsquo;ll see</h2>
+  <div class="split">
+    <div class="chat"><div class="said"><p><b>Go project · Record</b></p>
+<ul><li>PR-01 · record and record_ai flag rows</li><li>PR-02 · Views, weeks, chapters, count line and jump list, as pure functions</li><li>PR-03 · The chart itself: dots, lanes, bars, ticks, chapters, visits, the drag</li><li>PR-04 · Header, icons, chart and list on one page, moving together</li><li>and 18 more</li></ul>
+<p>Each starts by itself once what it waits on has merged, 7 AM to 10 PM. A merge the rules hold still comes to you.</p>
+<p>These wait for you first: three open questions, and two weeks of your own use before the last piece.</p>
+<p><b>Type &ldquo;go project&rdquo; to start all 22, or &ldquo;go project except 19&rdquo; to leave one out.</b></p></div>
+<p class="me">go project</p><p class="cap">The real offer for Record, shortened here.</p></div>
+    <div class="side">
+      <div><h3>It still comes back to you for</h3><ul class="list"><li><b>A yes before anything that can&rsquo;t be undone:</b> database changes, server secrets, sharing. That&rsquo;s 72 of the 552 pieces planned so far.</li><li><b>Something to react to:</b> research and design. 93 more.</li><li><b>A merge</b> the safety rules hold.</li><li><b>A question</b> only you can answer.</li></ul></div>
+      <div><h3>It pauses by itself when</h3><ul class="list"><li><b>The shared code breaks,</b> or two sessions in a row end with nothing.</li><li><b>A session freezes</b> on a permission prompt.</li><li><b>The project passes its forecast,</b> or your week is about to run out.</li><li><b>You type something it can&rsquo;t place.</b> It says what it took you to mean first.</li></ul></div>
+      <p class="cap">To stop it, type <code>pause</code> there, or <code>/dispatch pause Record</code> in any other chat.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band sec" id="one-chat">
+  <h2>Should dispatch hand over? No, so it doesn&rsquo;t any more</h2>
+  <div class="split">
+    <section class="panel" aria-labelledby="slips">
+      <h3 id="slips">A full chat slips no more than a fresh one</h3>
+      <ul class="slips">
+        <li><span>Under 150K</span><span class="t"><u style="width:45%"></u><b>2.0</b></span><span class="n">3 in 148</span></li>
+        <li><span>150K to 200K</span><span class="t"><u style="width:60%"></u><b>2.7</b></span><span class="n">11 in 415</span></li>
+        <li><span>200K to 250K</span><span class="t"><u style="width:58%"></u><b>2.6</b></span><span class="n">15 in 584</span></li>
+        <li><span>250K to 300K</span><span class="t"><u style="width:65%"></u><b>2.9</b></span><span class="n">15 in 512</span></li>
+        <li><span>Over 300K</span><span class="t"><u style="width:54%"></u><b>2.4</b></span><span class="n">18 in 757</span></li>
+      </ul>
+      <p class="cap">Slips per 100 turns, by how full the chat was. A slip is anything it forgot, got wrong or made you repeat. Readers marked four December chats without knowing how full each one was. 52 of the 62 slips cost nothing, and none started or merged the wrong thing.</p>
+    </section>
+    <div class="side">
+      <ul class="figs"><li><b>19</b>times the app shortened a long chat by itself. Nothing was lost.</li><li><b>16</b>hand overs. Eight cost you a step, a delay or a refused go.</li><li><b>0</b>showed the new chat doing better.</li></ul>
+      <div class="why">
+        <p><b>Why we had it.</b> In the fall chats grew as big as 845K, and you asked for a fresh one eight times. Since December the app shortens a long chat and carries on, so the rule was fixing something already fixed. On Opening, three pieces got three dispatchers, and two of them turned your &ldquo;go 02&rdquo; away.</p>
+        <p><b>What replaces it.</b> When the app shortens a chat, only the start of dispatch&rsquo;s rules comes back, and 16 times out of 19 it never read the rest again. Now it&rsquo;s told which lines are missing and reads them first.</p>
+        <p><b>If you ever want a fresh chat,</b> type <code>/dispatch Record</code> in a new one, then <code>take over</code>. Keep the old one open until the pieces it started have landed.</p>
+      </div>
+    </div>
+  </div>
+  <p class="cap">Where this is weaker: it&rsquo;s four chats, and I could read the new chat&rsquo;s own work for only seven of the 16 hand overs. Older chats, at 400K to 850K, slipped a little more, about 3.6 in 100. The app no longer lets a chat you open get that big.</p>
+</section>
+
+<section class="band sec">
+  <h2>What your merge says yes to</h2>
+  <ul class="list two">
+    <li><b>One chat per project.</b> It replaces the 150K limit from October 8 and the 400K one before it. While that chat is alive, only <code>take over</code> moves its project. Two quiet days used to do it.</li>
+    <li><b>The simulator check runs after a merge.</b> The checks that count take nine minutes, and this one added half an hour. A change to native iPhone code still waits for it.</li>
+    <li><b>The limit of 30 open questions holds nothing.</b> It&rsquo;s one line on a new project&rsquo;s offer.</li>
+    <li><b>Research and design wait for your word before they merge.</b> Today they merge once finished.</li>
+    <li><b>Dispatch may tidy a project page.</b> It fills a gap in a piece&rsquo;s notes from its own issue, and rewords a rule it can&rsquo;t read. The meaning stays yours.</li>
+    <li><b>Dispatch looks in at least once a day while a go is live.</b> A quiet day costs about $2.40.</li>
+    <li><b>A session stuck on failed checks gets one note.</b> Today it can sit there unseen.</li>
+    <li><b>Nights stay closed for now.</b> They open once a frozen session can reach your phone.</li>
+  </ul>
+</section>
+
+<section class="band">
+  <div class="split">
+    <div><h2>If you say merge</h2>
+      <ol class="do" style="margin-top:18px"><li><span>I merge it, and check nothing else broke.</span></li><li><span>You open a new chat and type <code>/dispatch Record</code>.</span></li><li><span>It prints the offer above. You type <code>go project</code>.</span></li></ol>
+      <p class="cap" style="margin-top:18px"><b>To undo it,</b> ask me to revert it. It&rsquo;s one change, and it touches no data and nothing in the app.</p></div>
+    <div><h2>What it doesn&rsquo;t do yet</h2>
+      <ul class="list" style="margin-top:18px"><li><b>It hasn&rsquo;t run a real project.</b> I ran it on your 185 real messages, 33 real project pages and a simulated week on Record. There, one go landed 21 of 24 pieces and you typed six messages. Record is the real test.</li><li><b>Core first, then a wave of fixes, is the next piece,</b> and so is how big a wave gets. I&rsquo;ll ask you then. Nothing here depends on it.</li><li><b>The rest is a project of its own,</b> <a href="https://linear.app/projectnyx/project/workflow-v3-one-go-per-project-41ebd70c883b">Workflow v3</a>: seven pieces, which can run on one go too.</li><li><b>Separately, nine older fixes failed a fresh read.</b> One reaches owners today: mark blood on a photo the AI read as calm, and that screen still says &ldquo;Keep an eye out.&rdquo; It&rsquo;s filed as <a href="https://linear.app/projectnyx/issue/CUL-3319">CUL-3319</a>, where <code>/sweep</code> takes harm first.</li></ul></div>
+  </div>
+</section>
+</main>
+
+<footer class="band"><p>The change is <a href="https://github.com/danieljmarkii/project-nyx/pull/1852">#1852</a>, tracked on <a href="https://linear.app/projectnyx/issue/CUL-3367">CUL-3367</a>. The evidence, every ruling and the corrections are in <code>docs/dispatch-retro-2026-12.md</code>. This replaces the page that asked how big the wave should be; its numbers are in § 11.2 there.</p></footer>
+</body>
+</html>

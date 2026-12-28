@@ -115,7 +115,7 @@ Do not drift from them. The general rules sit here; every surface rule lives in 
 - **State:** Zustand for global state. Local `useState` for component-only state. No prop drilling beyond two levels.
 - **Error handling:** Every async function has explicit error handling. No silent failures in sync or API calls.
 - **Comments:** Comment the why, not the what. Schema decisions and architectural rationale warrant comments. Obvious code does not.
-- **Testing:** Unit tests for all store logic and Edge Functions. `jest` + `@testing-library/react-native` for component tests. Test files co-located as `ComponentName.test.tsx`. E2E: simulator smoke flows only, reporting and never blocking (PM, 2026-11-21, CUL-2854 D6).
+- **Testing:** Unit tests for all store logic and Edge Functions. `jest` + `@testing-library/react-native` for component tests. Test files co-located as `ComponentName.test.tsx`. E2E: simulator smoke flows only, on `main` after a merge, reporting and never blocking (PM, 2026-11-21, CUL-2854 D6).
 - **Verify:** `npx tsc --noEmit` · `npm test` · `deno test --lock=deno.lock --cached-only --allow-read=supabase/functions supabase/functions/` · `scripts/steward/merge-check.sh`
 
 | Rule file | Loads for | Covers |
@@ -175,7 +175,7 @@ Never hardcode a key or token in source; client variables use the `EXPO_PUBLIC_`
 
 - **Arm at most one, ~90 minutes out, only while siblings are landing on `main`.** Nothing in flight, nothing to catch.
 - **Stop after one that finds nothing.** A chain that re-arms can only end on merge.
-- **Never arm one at `/wrap`**, nor overnight (one exception: `/dispatch`'s 07:30 launch of rows held for daylight, PM 2026-10-03): a merge conflict wakes the PR's own subscription, so a timer adds nothing. **Nor to wait on CI:** the subscription wakes the merge, and if the main suite has not reported 20 minutes after ready, read the check runs (steward §7).
+- **Never arm one at `/wrap`**, nor overnight (one exception: `/dispatch`'s 07:30 launch of rows held for daylight, PM 2026-10-03): a merge conflict wakes the PR's own subscription, so a timer adds nothing. **Nor to wait on CI:** the subscription wakes the merge (one exception, native code: steward §7).
 - **Never poll more often than ~90 minutes:** a wake past the cache TTL re-sends the whole context.
 
 **Merge → Linear status — reference `CUL-NNN` in every PR (instituted 2026-08-16).** Linear (team Culprit) owns issue status, and the native GitHub↔Linear integration moves an issue Todo/Backlog → In Progress → Done automatically **when a PR references it**. So:
@@ -222,7 +222,7 @@ Most sessions now begin by pasting an issue from Linear (team Culprit) via its *
 1. **Orient** as `/kickoff` does, but scoped to *this* issue — skim `STATUS.md` for the routing, then read the docs for the surface it touches (§ Read These and `.claude/rules/specs.md`); don't switch to a different task. The issue's **description and its comments** are the spec; newest comment wins on conflict. **A `/dispatch` child skips the every-session reads** (`STATUS.md`, `docs/personas.md`, the tech spec): its build note is its plan, so it reads the issue, the excerpt and the docs the note names (retro 4 D5).
 2. **Name the mode** once step 0's claim is yours (a contested claim is a stop): infer it; a `Feature`/`Fix` or `Research`/`Spec` label is a hint, rarely present:
    - **BUILD** (feature / fix / migration / tooling) → deliver **code + a draft PR**. For anything non-trivial, **post a short plan (files touched + approach) on the issue, then build**; only kept work waits for a go; a migration waits for its go, then `apply <NNN>`. RLS, Storage, deletion or export also runs the `rls-privacy-reviewer`. A `/dispatch` child's gate is in its prompt.
-   - **DISCOVERY** (research, investigation, spec, mock, decision) → deliver a **recommendation or brief, posted to the issue** — not merged code; never build the thing you were asked to evaluate. Open a PR only if the deliverable is a committed file (a doc or mock); it merges once finished, never parked as a draft.
+   - **DISCOVERY** (research, investigation, spec, mock, decision) → deliver a **recommendation or brief, posted to the issue** — not merged code; never build the thing you were asked to evaluate. Open a PR only if the deliverable is a committed file (a doc or mock); it merges once finished, a `/dispatch` row's on the PM's word.
 3. **Close out** — BUILD with `/wrap`; DISCOVERY with an outcome comment on the issue (+ a `docs/sessions/` record if substantial). Either way the PR **must reference `CUL-NNN`** — the agent's `claude/<slug>` branch won't (§ Git Workflow → "Merge → Linear status") — it's one PR per session, and a find along the way follows **the filing rule** (§ Backlog Protocol).
 
 ### Presenting decisions to the PM — decision briefs (instituted 2026-08-07, PM directive)
@@ -334,7 +334,7 @@ Claude Code cannot edit this directly. Flag when it needs updating in the sessio
 
 **The PM queue is the `Waiting on PM` label (CUL-1366).** Before adding to it:
 - **One issue per review round**, never one per finding; **device checks file per TestFlight cut**, never per PR.
-- **WIP cap 30, counted on what you can act on (D4):** a round labelled `Parked until its track starts`, or in an unstarted project, is off the count. Over it, `/dispatch` proposes only rows that bring no new decision; `go <row>` still launches one. A kept call files whatever the count (A7).
+- **WIP cap 30, counted on what you can act on (D4):** a round labelled `Parked until its track starts`, or in an unstarted project, is off the count. Over it, `/dispatch` says so on a new project's offer and holds no row (CUL-3367). A kept call files whatever the count (A7).
 - **A ruling travels with its work (D2, CUL-1858).** A finding gets the label only when it is `Live harm` touching safety or privacy (or unclaimed 24h), or when pulled into a run order; a dark gate is ruled at its go-live. Stakes findings never expire.
 - `backlog-groomer` drains it weekly.
 

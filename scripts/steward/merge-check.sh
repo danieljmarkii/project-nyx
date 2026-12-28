@@ -12,6 +12,7 @@
 #      cause, and does any of them add a migration with the same number as this branch?
 #   4. Is main's own CI red right now? Landing on a red main buries the failure under
 #      one more merge (2026-10-03: an hour red while children kept merging, CUL-1522).
+#      A red simulator run on main is a note beside it, and moves nothing (CUL-2854, D6).
 #   5. May it merge itself (CUL-2874, A12 in CUL-2994)? scripts/steward/selfMerge.ts holds
 #      the gate's own files, a migration, the guarding docs and a deploy under the 1.2.0
 #      checkpoint; product, clinical and privacy paths open on the reviews the plan names
@@ -159,6 +160,7 @@ base_ref="origin/main"
 # PATH, and production uses whatever `gh` the session has.
 ci_workflow="ci.yml"
 deploy_workflow="edge-deploy.yml"
+sim_workflow="sim-smoke.yml"
 head_ref="HEAD"
 fetch=1
 max_list=20
@@ -295,8 +297,11 @@ changed_paths() {
   git diff --name-only --no-renames --no-ext-diff "$1" "$2" | sort -u
 }
 
+# A question is asked of a here-string, never of `printf … | grep -q`: grep leaves at the first
+# match, a printf still writing is killed, and under pipefail the answer flips. That misread
+# this script's own verdict 6 times in 16,000 (measured 2026-12-28).
 refuse_quoted() {
-  if printf '%s\n' "$1" | grep -q '^"'; then
+  if grep -q '^"' <<<"$1"; then
     die "a changed path has a character git quotes (a tab, a quote or a backslash); check it by hand: $(printf '%s\n' "$1" | grep '^"' | head -n 1)"
   fi
 }
@@ -688,6 +693,22 @@ else
 fi
 echo "$ci_line"
 
+# The simulator run on main holds nothing, so these are notes and never the verdict. They are
+# printed here because `/dispatch` names a red one only when something wakes it after the run
+# ends, and whoever merges next reads this. A read that fails says nothing.
+if [ -n "${slug:-}" ] && gh api "repos/$slug/actions/workflows/$sim_workflow/runs?branch=$main_branch&event=push&per_page=10" >"$tmp/sim-runs.json" 2>/dev/null; then
+  # GitHub ends a run no Mac took as a failure with no step run; cancelled is its time, or a person.
+  jq -r --arg slug "$slug" 'def again: "ask for it again: gh api -X POST repos/\($slug)/actions/runs/\(.id)/rerun-failed-jobs";
+    [.workflow_runs[]?] as $runs
+    | ([$runs[] | select(.status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped")][0]
+       | select(. != null and .conclusion != "success")
+       | "note: the simulator run on main says \(.conclusion) (\(.html_url)). It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free and nothing has run the app since, so \(again)"),
+      # Only the newest: an older one that was cancelled made way for it.
+      ($runs[0] | select(. != null and .status == "completed" and .conclusion == "cancelled")
+       | "note: the newest simulator run on main was cancelled (\(.html_url)): it ran out of time or was stopped, and nothing has run the app since, so \(again)")' \
+    "$tmp/sim-runs.json" 2>/dev/null
+fi
+
 # ---- 5. Is landing it a production write? ------------------------------------------------
 
 # Merging to main runs the deploy workflow (CUL-1147), and the gate's own files decide
@@ -698,11 +719,11 @@ echo "$ci_line"
 # GATE_PATHS: the production gate (.claude/hooks/, .claude/settings*.json), the deploy
 # path (the workflow, the planner, the upload script; the manifest's holds are judged by
 # function below), the self merge deny list and the kept list it reads (CUL-2874), and
-# this check with its helper and the three files that say who may
-# merge (the steward skill, dispatch.md, wrap.md), so a branch cannot quietly edit the
-# rule it is judged by. A branch that edits this script still runs its own copy; the line
-# below is what an honest copy says about it.
-GATE_PATHS='^\.claude/hooks/|^\.claude/settings[^/]*\.json$|^\.github/workflows/edge-deploy\.yml$|^scripts/deploy-edge\.sh$|^scripts/edge-deploy/|^scripts/steward/(merge-check\.sh|deploys(-cli)?\.ts|rollback(-cli)?\.ts|selfMerge(-cli)?\.ts|landing\.ts)$|^scripts/kept/kept\.ts$|^\.claude/skills/steward/SKILL\.md$|^\.claude/commands/(dispatch|wrap)\.md$'
+# this check with its helpers (checks.ts says which CI checks hold a merge, CUL-3367) and
+# the three files that say who may merge (the steward skill, dispatch.md, wrap.md), so a
+# branch cannot quietly edit the rule it is judged by. A branch that edits this script still
+# runs its own copy; the line below is what an honest copy says about it.
+GATE_PATHS='^\.claude/hooks/|^\.claude/settings[^/]*\.json$|^\.github/workflows/edge-deploy\.yml$|^scripts/deploy-edge\.sh$|^scripts/edge-deploy/|^scripts/steward/(merge-check\.sh|deploys(-cli)?\.ts|rollback(-cli)?\.ts|selfMerge(-cli)?\.ts|checks(-cli)?\.ts|landing\.ts)$|^scripts/kept/kept\.ts$|^\.claude/skills/steward/SKILL\.md$|^\.claude/commands/(dispatch|wrap)\.md$'
 production=0
 production_next="next: a production line or a held self merge is never cleared in writing; only the PM's typed merge in the session that merges clears it, or for a migration PR alone the PM's \`apply <NNN>\` passed as --applied (the steward skill §7)"
 if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
@@ -795,7 +816,7 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
     [ -n "$plan_file" ] && sm_args+=(--plan "$plan_file")
     sm_out=$(node --experimental-strip-types --no-warnings "$script_dir/selfMerge-cli.ts" "${sm_args[@]}" 2>"$tmp/selfmerge.err")
     sm_rc=$?
-    if [ "$sm_rc" -gt 1 ] || ! printf '%s\n' "$sm_out" | head -1 | grep -qE '^self-merge: (open|held)$'; then
+    if [ "$sm_rc" -gt 1 ] || ! head -1 <<<"$sm_out" | grep -qE '^self-merge: (open|held)$'; then
       sm_why=$(head -c 200 "$tmp/selfmerge.err" | tr '\n' ' ')
       sm_out=$(printf 'self-merge: held\n  held      the verdict could not be read (%s), so it holds' "${sm_why:-the helper exited $sm_rc with no message}")
       sm_rc=1
@@ -831,6 +852,11 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
     # Held: its reasons. Open: the lifted hits its reviews opened (A12, CUL-2994).
     printf '%s\n' "$sm_out" | tail -n +2 | { if [ "$max_list" -gt 0 ]; then head -n "$max_list"; else cat; fi; }
     if [ "$sm_rc" -eq 1 ]; then
+      # A PR that lands something other than what was checked: the session puts that right first,
+      # and the run after it says what, if anything, is left for the PM's word.
+      if grep -q '^  held .*; no typed merge clears it$' <<<"$sm_out"; then
+        production_next="next: do what that held line says, then run this again; it says then what is the PM's"
+      fi
       production=1
     elif [ -n "$deploy_fns" ]; then
       echo "  deploys   $deploys_text; every path it touches is open or reviewed, so it merges itself (CUL-2874, CUL-2994)"
@@ -886,7 +912,7 @@ if [ "$verify" -eq 1 ]; then
         "deno check "*) ;;
         *) die "--verify: ci.yml's \"$step\" step runs something other than deno check: $cmd" ;;
       esac
-      if printf '%s' "$cmd" | grep -q '[;&|$`<>(){}\\]'; then
+      if grep -q '[;&|$`<>(){}\\]' <<<"$cmd"; then
         die "--verify: ci.yml's \"$step\" run: line has shell syntax; refusing to run it: $cmd"
       fi
       deno_cmds+=("${cmd#deno check }")

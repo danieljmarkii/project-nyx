@@ -42,9 +42,9 @@ const TEMPLATE = bullets(
 describe('the merge gate: the steward skill §7 and the /dispatch child template', () => {
   // Exact, not a floor: one bullet dropped from both copies would pass a floor. A new
   // condition is added to both lists and to this number in the same PR.
-  it('both lists were found, all eight conditions in each', () => {
-    expect(STEWARD).toHaveLength(8);
-    expect(TEMPLATE).toHaveLength(8);
+  it('both lists were found, all nine conditions in each', () => {
+    expect(STEWARD).toHaveLength(9);
+    expect(TEMPLATE).toHaveLength(9);
   });
 
   it('are identical, item for item', () => {

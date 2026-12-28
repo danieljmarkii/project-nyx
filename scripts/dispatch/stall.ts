@@ -8,13 +8,11 @@
 // it. A subscription is one wake path, not a guarantee; this module is the other one: the
 // dispatcher reads the facts and sends the stalled child a facts-only note.
 
+import type { Checks } from '../steward/checks.ts';
 import type { Launch, PrFact, SessionBucket } from './plan.ts';
 
-// The checks the `main` ruleset requires (CLAUDE.md § Git Workflow → Rules). A required
-// check that has not REPORTED is pending, never green: at 17:28:11Z #1084's check runs held
-// only migration-numbers, all of it passed, and "every check passed" was true of the list
-// and false of the PR.
-export const REQUIRED_CHECKS = ['App (typecheck + jest)', 'Edge Functions (deno test)'] as const;
+// Which checks hold a merge is one rule, shared with the merge step (CUL-3367, R1).
+export { checksOf, REQUIRED_CHECKS, type CheckRun, type Checks } from '../steward/checks.ts';
 
 // Minutes a green PR waits before it counts as stalled, so a subscription wake already on
 // its way is not raced by a note.
@@ -24,24 +22,9 @@ export const STALL_GRACE_MIN = 10;
 // child no longer stops for CI, CUL-2869: its PR subscription wakes it): the repo's CI takes about ten minutes, so 90 would leave
 // a green PR waiting the whole gap #1084 waited.
 export const CI_WAIT_CHECK_IN_MIN = 20;
-
-export type CheckRun = { name: string; status: string; conclusion?: string | null; completed_at?: string | null };
-export type Checks = { state: 'pending' | 'success' | 'failure'; doneAt?: string };
-
-const PASS = new Set(['success', 'neutral', 'skipped']);
-
-// One reading of a head commit's check runs (`pull_request_read` → `get_check_runs`).
-export function checksOf(runs: CheckRun[], required: readonly string[] = REQUIRED_CHECKS): Checks {
-  if (runs.some((r) => r.status === 'completed' && r.conclusion && !PASS.has(r.conclusion))) return { state: 'failure' };
-  const names = new Set(runs.map((r) => r.name));
-  if (required.some((n) => !names.has(n))) return { state: 'pending' };
-  // Green is dated by the LAST completion, parsed, never lexical (C-40). A run with no
-  // readable completion time (queued, running, or a bad stamp) is pending: the PR is not
-  // done, and the grace below could not be measured from it.
-  const times = runs.map((r) => (r.completed_at ? new Date(r.completed_at).getTime() : NaN));
-  if (times.some((t) => Number.isNaN(t))) return { state: 'pending' };
-  return { state: 'success', doneAt: new Date(Math.max(...times)).toISOString().replace('.000Z', 'Z') };
-}
+// Past this long after the last commit, checks that have not finished are not on their way: GitHub
+// can leave one queued for ever, or never start it.
+export const CHECKS_DUE_HOURS = 2;
 
 // What a child sent the dispatcher, read from the dispatcher's own transcript.
 export type Wake = { session: string; kind: 'stopped' | 'merged' | 'done'; reason?: string; at: string };
@@ -68,10 +51,15 @@ export type Stall = {
   row: string; // `PR-23a`, or the issue id for a `--row` launch
   session: string;
   pr: number;
-  kind: 'stalled' | 'ci-wait'; // stalled → send the note; ci-wait → idle while checks run, keep a check-in near
+  // stalled → send the note; ci-wait → idle while its checks run, so a look is near; soon → a note
+  // is due `at`, unless its own wake comes first; stuck → nothing dispatch does ends it; unread →
+  // the facts lack what says which of these it is
+  kind: 'stalled' | 'ci-wait' | 'soon' | 'stuck' | 'unread';
   note?: string; // the facts-only text, absent when this head was already noted
   notedAt?: string;
   heldBy?: string; // the note is held, and why
+  at?: string;
+  why?: string; // what is wrong with it or was not read, where no note says it
 };
 
 const IDLE: SessionBucket[] = ['review_ready', 'blocked', 'completed'];
@@ -81,12 +69,13 @@ const ms = (t: string) => new Date(t).getTime();
 
 // The child's own word decides whether the dispatcher may touch it: a terminal wake ends it;
 // a stop holds it unless the stop is a CI wait, or the branch moved after the stop (the PM
-// answered and the child built on, so the stop it already spent is over).
+// answered and the child built on, so the stop it already spent is over). A merge it told of was
+// another pull request's: this one is open.
 function heldByWake(session: string, pr: ChildPr, wakes: Wake[]): boolean {
   const own = wakes.filter((w) => w.session === session).sort((a, b) => ms(b.at) - ms(a.at));
   const last = own[0];
-  if (!last) return false;
-  if (last.kind !== 'stopped') return true;
+  if (!last || last.kind === 'merged') return false;
+  if (last.kind === 'done') return true;
   if (CI_WAIT.test((last.reason ?? '').trim())) return false;
   return !(pr.lastCommitAt && ms(pr.lastCommitAt) > ms(last.at));
 }
@@ -96,16 +85,46 @@ export function rowLabel(l: Pick<Launch, 'row'>): string {
 }
 
 // Facts only (§ Authority): what GitHub and the session list say, never a word of approval.
-export function noteText(alias: string, row: string, pr: ChildPr): string {
+// One line, the row second: the relay rule refuses any other shape, and it refused this one
+// from the day it shipped (CUL-1616, 2026-10-07) until CUL-3367, which drives this text
+// through it (guards/productionGate.test.ts).
+export function noteText(row: string, pr: ChildPr): string {
   const sha = pr.headSha ? ` at ${pr.headSha.slice(0, 7)}` : '';
-  return [
-    `/dispatch note · ${alias} · ${row} · #${pr.number}${sha}: every check passed (the last at ${pr.checks?.doneAt ?? 'unknown'}), GitHub reports it mergeable, and this session is idle.`,
-    'This note is a fact, not an approval; your prompt\'s conditions still decide what you do next.',
-  ].join('\n');
+  const ended = pr.checks?.doneAt ?? 'an unknown time';
+  const state =
+    pr.mergeable === false ? 'GitHub reports it in conflict with main'
+    : pr.checks?.state === 'failure' ? `a check that counts failed at ${ended}`
+    // GitHub gives up on a Mac without a word to anyone, so this is the only way the session hears.
+    : pr.checks?.state === 'unsure' ? `the simulator run its native change waits for ended without a pass at ${ended}, the other checks that count passed`
+    : `every check that counts passed (the last at ${ended}), GitHub reports it mergeable`;
+  return `/dispatch note · ${row} · #${pr.number}${sha}: ${state}, and this session is idle.`;
+}
+
+// What the pull request of an idle session shows: what ended, when, and what is wrong with it. What
+// nobody read is said too: left out, it reads as a session that waits for nothing.
+type Shows = Pick<Stall, 'kind' | 'at' | 'why'>;
+function shows(pr: ChildPr, i: Pick<StallInput, 'now' | 'prs'>): Shows {
+  const overdue = (t: string) => ms(i.now) - ms(t) >= CHECKS_DUE_HOURS * 3_600_000;
+  const graceFrom = (t: string) => new Date(ms(t) + STALL_GRACE_MIN * 60_000).toISOString();
+  const pushed = pr.lastCommitAt ?? pr.createdAt;
+  // In conflict with main it has no check to wait for: GitHub starts none before that is settled.
+  const conflict = pr.mergeable === false;
+  const checks = pr.checks?.state;
+  if (!conflict) {
+    if (!checks) return { kind: 'unread', why: 'its checks were not read (`checkRuns`)' };
+    if (checks === 'pending') return overdue(pushed) ? { kind: 'stuck', why: `its checks have not finished, ${CHECKS_DUE_HOURS} hours after its last commit` } : { kind: 'ci-wait' };
+    if (checks === 'success' && pr.mergeable === undefined) return { kind: 'unread', why: 'whether it can merge was not read (`mergeable`)' };
+    // GitHub forgets this at every merge on main and works it out when somebody asks, so the next
+    // read has it.
+    if (checks === 'success' && pr.mergeable !== true) return overdue(pr.checks!.doneAt ?? pushed) ? { kind: 'stuck', why: 'GitHub never said whether it can merge' } : { kind: 'soon', at: graceFrom(i.now), why: 'GitHub has not said yet whether it can merge' };
+  }
+  // A conflict comes with a push here or a merge on main, whichever was last.
+  const at = conflict ? [pushed, ...i.prs.flatMap((p) => (p.state === 'merged' ? p.mergedAt ?? [] : []))].sort((a, b) => ms(b) - ms(a))[0] : pr.checks!.doneAt ?? pushed;
+  const why = conflict ? 'it conflicts with main' : checks === 'failure' ? 'its checks failed' : checks === 'unsure' ? 'the simulator run its native change waits for ended without a pass' : undefined;
+  return { ...(ms(graceFrom(at)) > ms(i.now) ? { kind: 'soon', at: graceFrom(at) } : { kind: 'stalled', at }), ...(why ? { why } : {}) };
 }
 
 export function findStalls(input: StallInput): Stall[] {
-  const now = ms(input.now);
   const out: Stall[] = [];
   const seen = new Set<string>();
   const launches = input.launches.filter((l) => l.project === input.alias && l.session && l.branch).sort((a, b) => ms(b.at) - ms(a.at));
@@ -117,20 +136,52 @@ export function findStalls(input: StallInput): Stall[] {
     if (!pr || input.parked.includes(pr.number)) continue;
     if (!IDLE.includes(input.sessions[session] ?? 'gone')) continue;
     if (heldByWake(session, pr, input.wakes)) continue;
-    const row = rowLabel(l);
-    if (pr.checks?.state === 'pending') {
-      out.push({ row, session, pr: pr.number, kind: 'ci-wait' });
-      continue;
-    }
     // No head sha read → no once-per-head record, so nothing is sent (it would re-send every run).
-    if (pr.checks?.state !== 'success' || pr.mergeable !== true || !pr.checks.doneAt || !pr.headSha) continue;
-    if (now - ms(pr.checks.doneAt) < STALL_GRACE_MIN * 60_000) continue;
-    if (input.overCap?.includes(row)) {
-      out.push({ row, session, pr: pr.number, kind: 'stalled', heldBy: 'over the findings cap: fold its findings into one class issue first' });
+    const shown = shows(pr, input);
+    const read: Shows = shown.kind === 'stalled' && !pr.headSha ? { kind: 'unread', why: 'its head commit was not read (`headShas`)' } : shown;
+    const is = { row: rowLabel(l), session, pr: pr.number };
+    if (read.kind !== 'stalled') {
+      out.push({ ...is, ...read });
       continue;
     }
-    const noted = input.notes.find((n) => n.session === session && n.sha === pr.headSha);
-    out.push({ row, session, pr: pr.number, kind: 'stalled', ...(noted ? { notedAt: noted.at } : { note: noteText(input.alias, row, pr) }) });
+    if (input.overCap?.includes(is.row)) {
+      out.push({ ...is, kind: 'stalled', heldBy: 'over the findings cap: fold its findings into one class issue first' });
+      continue;
+    }
+    // A Mac is asked for three times on one head, so each run that ends gets its own note.
+    const again = pr.mergeable !== false && pr.checks?.state === 'unsure';
+    const noted = input.notes.find((n) => n.session === session && n.sha === pr.headSha && !(again && ms(read.at!) > ms(n.at)));
+    out.push({ ...is, kind: 'stalled', ...(noted ? { notedAt: noted.at } : { note: noteText(is.row, pr) }) });
   }
   return out;
+}
+
+// Whose move each open pull request of this project's own sessions is, by that session's last word.
+// `going`: it is at work, or waits for its checks or a note (above), or nobody read its checks. Else
+// it is the PM's: the session stopped for them, ended leaving the merge to them, waits for an answer,
+// is gone, or sits idle where nothing here moves it (a parked one gets no note). One the branch has
+// moved past is over. `reason`: none when it is green and only its merge is left. A parked one nobody
+// could read is left out, and is listed as what it is.
+export type PrMove = { row: string; pr: number; going: boolean; reason?: string };
+export function movesOf(i: StallInput): PrMove[] {
+  const noted = new Set(findStalls(i).flatMap((s) => (s.notedAt ? s.pr : [])));
+  const own = i.launches.filter((l) => l.project === i.alias && l.session && l.branch).sort((a, b) => ms(b.at) - ms(a.at));
+  return i.prs.filter((p) => p.state === 'open').flatMap((pr): PrMove[] => {
+    const l = own.find((x) => x.branch === pr.headRef);
+    if (!l) return [];
+    const is = { row: rowLabel(l), pr: pr.number };
+    const theirs = (reason?: string): PrMove[] => [{ ...is, going: false, ...(reason ? { reason } : {}) }];
+    const last = i.wakes.filter((w) => w.session === l.session).sort((a, b) => ms(b.at) - ms(a.at))[0];
+    if (last && heldByWake(l.session!, pr, i.wakes)) return theirs(last.reason);
+    const bucket = i.sessions[l.session!] ?? 'gone';
+    if (bucket === 'gone' || bucket === 'failed') return theirs('its session has ended');
+    if (bucket === 'blocked') return theirs('its session waits for an answer');
+    if (bucket === 'working') return [{ ...is, going: true }];
+    const parked = i.parked.includes(pr.number);
+    const read = shows(pr, i);
+    if (parked && read.kind === 'unread') return [];
+    if (read.kind !== 'stuck' && !(read.kind === 'stalled' && (parked || noted.has(pr.number)))) return [{ ...is, going: true }];
+    const why = read.why ?? (pr.draft ? 'it is still a draft' : undefined);
+    return theirs(why && `${why}, and its session is idle`);
+  });
 }
