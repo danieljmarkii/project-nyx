@@ -5,7 +5,7 @@
 
 import { spawnSync } from 'node:child_process';
 
-export type Pull = { title: string; body: string | null; state?: string; base?: { ref?: string }; head: { sha: string; ref: string; repo?: { full_name?: string } | null }; merge_commit_sha: string | null };
+export type Pull = { title: string; body: string | null; state?: string; mergeable?: boolean | null; base?: { ref?: string }; head: { sha: string; ref: string; repo?: { full_name?: string } | null }; merge_commit_sha: string | null };
 
 /** One PR as GitHub holds it, through the `gh api` merge-check already uses; a string says why not. */
 export function readPull(repo: string, n: number): Pull | string {

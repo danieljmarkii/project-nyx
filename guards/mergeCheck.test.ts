@@ -407,10 +407,25 @@ afterAll(() => {
 describe('scripts/steward/merge-check.sh', () => {
   // Under pipefail, `printf … | grep -q` answers no when grep leaves while printf still writes. A good
   // verdict read that way was held once in thousands of runs, and a hold could lose its own warning.
+  // Whatever feeds it and however the answer is asked for: eight other spellings failed the same way.
+  const early = (script: string) =>
+    script
+      .split('\n')
+      .filter((l) => !/^\s*#/.test(l))
+      .join('\n')
+      .replace(/([|\\])\n\s*/g, '$1 ')
+      .split('\n')
+      .filter((l) => /[^|]\|\s*(?:\\\s*)?grep\b[^|]*\s(?:-[A-Za-z]*[qm]|--(?:quiet|silent|max-count))/.test(l));
   it('asks no question through a pipe that can close early', () => {
     const script = fs.readFileSync(SCRIPT, 'utf8');
     expect(script).toContain('set -uo pipefail');
-    expect(script.split('\n').filter((l) => !/^\s*#/.test(l) && /\bprintf\b.*\|.*\bgrep -\w*q/.test(l))).toEqual([]);
+    expect(early(script)).toEqual([]);
+  });
+  it.each(['printf "%s\\n" "$1" | grep -q x', 'echo "$1" | grep -q x', 'echo "$1" | grep -E -q x', 'cat "$f" | grep -Eq x', 'echo "$1" | grep --quiet x', 'echo "$1" | grep -m1 x', 'echo "$1" | grep -e x -q', 'echo "$1" |\n    grep -q x', 'echo "$1" \\\n    | grep -q x'])('and knows one when it sees it: %j', (line) => {
+    expect(early(`if ${line}; then\n  :\nfi`)).toHaveLength(1);
+  });
+  it.each(['grep -q x <<<"$1"', 'a || grep -q x "$f"', 'printf "%s\\n" "$1" | grep -c x', '# echo "$1" | grep -q x', 'echo "$1" | grep x | sort -m'])('and no other for one: %j', (line) => {
+    expect(early(`${line}\n`)).toEqual([]);
   });
 
   it('a branch that adds a file and deletes a line it saw lands CLEAN while main moves elsewhere, and touches nothing', () => {
@@ -894,13 +909,14 @@ describe('scripts/steward/merge-check.sh', () => {
     const run = (id: number, conclusion: string, status = 'completed'): CiRun => ({ id, conclusion, status, sha: 'd'.repeat(40) });
     const ask = (id: number) => `nothing has run the app since, so ask for it again: gh api -X POST repos/${slugOf(s)}/actions/runs/${id}/rerun-failed-jobs`;
     // GitHub ends a run no Mac took as a failure, so a red one says how to tell the two apart.
-    const red = `note: the simulator run on main says failure (https://ci.example.invalid/runs/71). It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free and ${ask(71)}`;
-    expect(sim(run(71, 'failure'), run(70, 'success'))).toEqual([red]);
+    // Its words, and every other way it can end, are `simNotes`' own (scripts/steward/checks.test.ts).
+    const red = (then: string) => `note: the simulator run on main says failure at ddddddddd (https://ci.example.invalid/runs/71). It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free${then}`;
+    expect(sim(run(71, 'failure'), run(70, 'success'))).toEqual([red(` and ${ask(71)}`)]);
     // Read past a run still going and one a newer merge replaced, to the newest that ended.
-    expect(sim(run(73, '', 'in_progress'), run(72, 'cancelled'), run(71, 'failure'))).toEqual([red]);
+    expect(sim(run(73, '', 'in_progress'), run(72, 'cancelled'), run(71, 'failure'))).toEqual([red(', and a newer run is on its way (https://ci.example.invalid/runs/73)')]);
     const cut = `note: the newest simulator run on main was cancelled (https://ci.example.invalid/runs/74): it ran out of time or was stopped, and ${ask(74)}`;
     expect(sim(run(74, 'cancelled'), run(70, 'success'))).toEqual([cut]);
-    expect(sim(run(74, 'cancelled'), run(71, 'failure'))).toEqual([red, cut]);
+    expect(sim(run(74, 'cancelled'), run(71, 'failure'))).toEqual([red(''), cut]);
     expect(sim(run(71, 'success'), run(70, 'failure'))).toEqual([]);
     expect(sim()).toEqual([]);
     expect(check(s).out).not.toMatch(/simulator/);
@@ -1187,6 +1203,51 @@ describe('scripts/steward/merge-check.sh', () => {
       // Closed, at the commit checked: compared, so there is no head left to name.
       const shut = reviewed(s, [], 'no plan', { state: 'closed' });
       expect(check(s, shut.args, shut.env).out).toContain('self-merge: open\n  note      #900 is closed, not open\n');
+    });
+
+    // The PM types a word on these lines. The first line cut was the review that ended FAIL.
+    it('a held list that is cut says so, and the reviews come first', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/wide', { 'lib/signalCopy.ts': "export const tier = 'Call your vet today';\n", ...Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`scripts/dispatch/f${i}.ts`, `export const x = ${i};\n`])) });
+      const own = reviewed(s, [`Review: adversarial-reviewer · FAIL · at ${at(s)} · pass 2 of 2`], '**Plan** Edit `lib/signalCopy.ts` and `scripts/dispatch/`. **Reviews.** `adversarial-reviewer`.');
+      const lines = (...args: string[]) => check(s, [...own.args, ...args], own.env).out.split('\n').filter((l) => /^ {2}(held|\(\+\d+ more; --all)/.test(l));
+      const all = lines('--all');
+      const cut = lines();
+      expect(all.length).toBeGreaterThan(21);
+      expect(all.at(-1)).toMatch(/^ {2}held/);
+      expect(cut[0]).toContain('rule 10: review adversarial-reviewer ended FAIL (pass 2 of 2)');
+      expect(cut).toEqual([...all.slice(0, 20), `  (+${all.length - 20} more; --all lists them)`]);
+    });
+
+    // The PM is asked for a word there, so the PM is told what nobody compared.
+    it('a held verdict says the PR was not read, or is closed, just as an open one does', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/gate', { 'scripts/steward/checks.ts': 'export const mine = 1;\n' });
+      const held = "self-merge: held\n  held      scripts/steward/checks.ts: ";
+      const gone = check(s, ['--pr', '900'], { FAKE_GH_PULLS: path.join(root, 'no-such-folder') }).out;
+      expect(gone).toContain(held);
+      expect(gone).toMatch(/\n {2}note {6}#900 could not be read \(.+\), so nothing here was compared with it: name the head's sha in the merge call\n/);
+      const shut = reviewed(s, [], 'no plan', { state: 'closed' });
+      expect(check(s, shut.args, shut.env).out).toMatch(/\n {2}held {6}scripts\/steward\/checks\.ts: .+\n {2}note {6}#900 is closed, not open\n/);
+      // Said once: beside the line it explains, or as the note.
+      const clinical = session(fx, 'claude/clinical-unread', { 'lib/signalCopy.ts': "export const tier = 'Call your vet today';\n" });
+      const c = check(clinical, ['--pr', '900'], { FAKE_GH_PULLS: path.join(root, 'no-such-folder') }).out;
+      expect(c.match(/#900 could not be read/g)).toHaveLength(1);
+      expect(check(s).out).not.toMatch(/ {2}note {6}/);
+    });
+
+    // Run from a checkout of main with the branch left out, it said CLEAN for a PR it never saw.
+    it('a PR whose head is not the one checked, that one being inside main already, is never CLEAN', () => {
+      const fx = withFns();
+      const s = session(fx, 'claude/migration', { 'supabase/migrations/151_x.sql': 'select 1;\n' });
+      const own = reviewed(s, [], 'no plan');
+      git(s, ['checkout', '--quiet', '--detach', 'origin/main']);
+      const r = check(s, ['--pr', '900'], own.env);
+      expect(r.out).toContain(`self-merge: held\n  held      the head checked (${head(s).slice(0, 7)}) is already inside origin/main, so nothing of #900 was: name its branch with --head; no typed merge clears it\n`);
+      expect(r.out.trimEnd().endsWith(REDO)).toBe(true);
+      expect(r.code).toBe(2);
+      // The run after a merge names no PR, and asks about main alone.
+      expect(lastLine(check(s, ['--head', 'origin/main']).out)).toBe('MERGE CHECK: CLEAN');
     });
 
     it('a PR that could not be read holds nothing on open paths, and the verdict says so', () => {

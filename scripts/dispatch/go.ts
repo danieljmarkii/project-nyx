@@ -51,6 +51,7 @@ import { CI_WAIT_CHECK_IN_MIN, type Wake } from './stall.ts';
 import { carriedIn, closingLine, runPosts, titleOf, whoRuns, type Owner, type Post } from './status.ts';
 import { hear, readTyped, rowsNamed, type Dated, type Events, type Heard, type Known, type PageRows } from './typed.ts';
 import { readHeard } from './words.ts';
+import { simNotes } from '../steward/checks.ts';
 
 const ms = (iso?: string) => new Date(iso ?? NaN).getTime();
 const HOUR = 3600_000;
@@ -495,13 +496,7 @@ export function pausesOf(f: PauseInput): Pauses {
   const rerun = ci.find((r) => r.status !== 'completed' && (r.run_attempt ?? 1) > 1);
   const failing = rerun && !(ms(done?.created_at) > ms(rerun.created_at)) ? rerun : done && done.conclusion !== 'success' ? done : undefined;
   const broken = failing && (failing === rerun ? `main may be broken: its newest CI run failed and is being run again${link(failing)}` : `main is broken: its newest finished CI run says ${says(failing)}`);
-  // The simulator run holds nothing, so nobody sees it red, or never run, unless this says so.
-  // GitHub ends a run no Mac took as a failure with no step run (6 of 6), so a red one names both.
-  const sims = runsOf('sim-smoke.yml');
-  const sim = finished(sims);
-  const askFor = (r: MainRun) => `ask for it again: gh api -X POST repos/danieljmarkii/project-nyx/actions/runs/${r.id ?? '<run id>'}/rerun-failed-jobs`;
-  if (sim && sim.conclusion !== 'success') out.note.push(`the simulator run on main says ${says(sim)}. It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free and nothing has run the app since, so ${askFor(sim)}`);
-  if (sims[0]?.status === 'completed' && sims[0].conclusion === 'cancelled') out.note.push(`the newest simulator run on main was cancelled${link(sims[0])}: it ran out of time or was stopped, and nothing has run the app since, so ${askFor(sims[0])}`);
+  out.note.push(...simNotes(runsOf('sim-smoke.yml'), 'danieljmarkii/project-nyx'));
   if (f.plan.page?.forecastUnread) out.note.push(`the page's Forecast line gives no number of rows ("${f.plan.page.forecastUnread}"), so nothing says when it is passed. Write it as \`Forecast: 8 rows\``);
   // Nothing starts by itself, so nothing here could stop it. The one thing a go would run into at
   // once is said beside the offer.

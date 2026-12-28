@@ -16,7 +16,8 @@
 // `**/dispatch pause**` update as `{ body, createdAt }`; this project's launch lines are
 // read from them too) with `updatesSince` (how far back they were read, or `all`), `branches` (remote branch
 // names), `triggers` (list_triggers' answer), `unblock` (U lines), `index` (the ruling index id),
-// `teach`, `mainRuns` (main's workflow runs, raw), and for the stalled-child check
+// `teach`, `mainRuns` (main's workflow runs, raw), `issues` with every row's sub-issues among them
+// and each one's `parentId` (how a part of a row is told from the row), and for the stalled-child check
 // (CUL-1623) `checkRuns` (PR number → its head's `get_check_runs` answer), `headShas` (PR
 // number → head sha), `wakes` (the children's `/dispatch wake` messages this session
 // received) and `notes` (the `/dispatch note`s it sent). CUL-2903: `needsAction` (session →

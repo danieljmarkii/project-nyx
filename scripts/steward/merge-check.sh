@@ -74,7 +74,8 @@
 #                              duplicate migration numbers (with main or another open PR),
 #                              the conflict markers, or main's red or unread CI first;
 #                              or `self-merge: held`, which only the PM's typed merge
-#                              clears (the steward skill §7)
+#                              clears (the steward skill §7), but for a line that ends
+#                              `no typed merge clears it`: the session puts that right
 #   (exit 3)                   could not check (usage, environment, a shallow clone, a file
 #                              name it cannot read), on stderr. Never a pass.
 #
@@ -456,7 +457,7 @@ if [ -n "$landed_tree" ]; then
     # sit between the markers) and lands clean; only the markers say what happened.
     awk '/^@@/ { inhunk = 1; next } inhunk && /^\+(<<<<<<<|>>>>>>>)( |$)/ { n++ } END { print n + 0 }' \
       "$tmp/diff" >>"$tmp/markers"
-  done <<<"$landed_files"
+  done <<<"$landed_files" || die "the list of changed files could not be read, so nothing after it was checked"
   markers=$(awk '{ s += $1 } END { print s + 0 }' "$tmp/markers")
 
   lost_total=$(count_lines "$(cat "$tmp/lost")")
@@ -697,16 +698,7 @@ echo "$ci_line"
 # printed here because `/dispatch` names a red one only when something wakes it after the run
 # ends, and whoever merges next reads this. A read that fails says nothing.
 if [ -n "${slug:-}" ] && gh api "repos/$slug/actions/workflows/$sim_workflow/runs?branch=$main_branch&event=push&per_page=10" >"$tmp/sim-runs.json" 2>/dev/null; then
-  # GitHub ends a run no Mac took as a failure with no step run; cancelled is its time, or a person.
-  jq -r --arg slug "$slug" 'def again: "ask for it again: gh api -X POST repos/\($slug)/actions/runs/\(.id)/rerun-failed-jobs";
-    [.workflow_runs[]?] as $runs
-    | ([$runs[] | select(.status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped")][0]
-       | select(. != null and .conclusion != "success")
-       | "note: the simulator run on main says \(.conclusion) (\(.html_url)). It holds nothing. If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free and nothing has run the app since, so \(again)"),
-      # Only the newest: an older one that was cancelled made way for it.
-      ($runs[0] | select(. != null and .status == "completed" and .conclusion == "cancelled")
-       | "note: the newest simulator run on main was cancelled (\(.html_url)): it ran out of time or was stopped, and nothing has run the app since, so \(again)")' \
-    "$tmp/sim-runs.json" 2>/dev/null
+  node --experimental-strip-types --no-warnings "$script_dir/checks-cli.ts" --main "$slug" <"$tmp/sim-runs.json" 2>/dev/null
 fi
 
 # ---- 5. Is landing it a production write? ------------------------------------------------
@@ -726,6 +718,14 @@ fi
 GATE_PATHS='^\.claude/hooks/|^\.claude/settings[^/]*\.json$|^\.github/workflows/edge-deploy\.yml$|^scripts/deploy-edge\.sh$|^scripts/edge-deploy/|^scripts/steward/(merge-check\.sh|deploys(-cli)?\.ts|rollback(-cli)?\.ts|selfMerge(-cli)?\.ts|checks(-cli)?\.ts|landing\.ts)$|^scripts/kept/kept\.ts$|^\.claude/skills/steward/SKILL\.md$|^\.claude/commands/(dispatch|wrap)\.md$'
 production=0
 production_next="next: a production line or a held self merge is never cleared in writing; only the PM's typed merge in the session that merges clears it, or for a migration PR alone the PM's \`apply <NNN>\` passed as --applied (the steward skill §7)"
+redo_next="next: do what that held line says, then run this again; it says then what is the PM's"
+if [ "$merged" -eq 1 ] && [ -n "$pr_number" ]; then
+  # Run from a checkout of main with the branch left out, it would say CLEAN for a PR it never saw.
+  production=1
+  echo "self-merge: held"
+  echo "  held      the head checked (${head:0:7}) is already inside $base_ref, so nothing of #$pr_number was: name its branch with --head; no typed merge clears it"
+  production_next="$redo_next"
+fi
 if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
   gate_files=$(printf '%s\n' "$landed_files" | grep -E "$GATE_PATHS" || true)
   deploy_err="$tmp/deploys.err"
@@ -816,7 +816,8 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
     [ -n "$plan_file" ] && sm_args+=(--plan "$plan_file")
     sm_out=$(node --experimental-strip-types --no-warnings "$script_dir/selfMerge-cli.ts" "${sm_args[@]}" 2>"$tmp/selfmerge.err")
     sm_rc=$?
-    if [ "$sm_rc" -gt 1 ] || ! head -1 <<<"$sm_out" | grep -qE '^self-merge: (open|held)$'; then
+    sm_says=${sm_out%%$'\n'*}
+    if [ "$sm_rc" -gt 1 ] || { [ "$sm_says" != "self-merge: open" ] && [ "$sm_says" != "self-merge: held" ]; }; then
       sm_why=$(head -c 200 "$tmp/selfmerge.err" | tr '\n' ' ')
       sm_out=$(printf 'self-merge: held\n  held      the verdict could not be read (%s), so it holds' "${sm_why:-the helper exited $sm_rc with no message}")
       sm_rc=1
@@ -850,12 +851,19 @@ if [ -n "$landed_tree" ] && [ "$merged" -eq 0 ]; then
   if [ -n "$sm_out" ]; then
     printf '%s\n' "$sm_out" | head -1
     # Held: its reasons. Open: the lifted hits its reviews opened (A12, CUL-2994).
-    printf '%s\n' "$sm_out" | tail -n +2 | { if [ "$max_list" -gt 0 ]; then head -n "$max_list"; else cat; fi; }
+    sm_lines=$(printf '%s\n' "$sm_out" | tail -n +2)
+    sm_total=$(count_lines "$sm_lines")
+    if [ "$max_list" -gt 0 ] && [ "$sm_total" -gt "$max_list" ]; then
+      printf '%s\n' "$sm_lines" | head -n "$max_list"
+      echo "  (+$((sm_total - max_list)) more; --all lists them)"
+    elif [ -n "$sm_lines" ]; then
+      printf '%s\n' "$sm_lines"
+    fi
     if [ "$sm_rc" -eq 1 ]; then
       # A PR that lands something other than what was checked: the session puts that right first,
       # and the run after it says what, if anything, is left for the PM's word.
       if grep -q '^  held .*; no typed merge clears it$' <<<"$sm_out"; then
-        production_next="next: do what that held line says, then run this again; it says then what is the PM's"
+        production_next="$redo_next"
       fi
       production=1
     elif [ -n "$deploy_fns" ]; then

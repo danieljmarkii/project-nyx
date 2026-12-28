@@ -116,6 +116,38 @@ export function checksOf(runs: readonly CheckRun[], files: readonly string[] = [
 /** How often a session asks GitHub for a Mac before the change goes to the PM: about 45 minutes. */
 export const MACHINE_TRIES = 3;
 
+// ---- the simulator's own runs on main -----------------------------------------------------
+
+export type MainRun = { id?: number; status?: string; conclusion?: string | null; head_sha?: string; html_url?: string; run_attempt?: number };
+/**
+ * What they say, newest first. They hold nothing, so nobody sees one red, or never run, unless
+ * this says so: `merge-check.sh` to whoever merges next, `/dispatch` at each wake. GitHub ends a
+ * run no Mac took as a failure with no step run, so a red one names both. Only the newest is asked
+ * for again: an older one would take the place of the run that waits behind it.
+ */
+export function simNotes(runs: readonly MainRun[], repo: string): string[] {
+  const [newest] = runs;
+  const ended = (r?: MainRun) => (r?.status === 'completed' ? r.conclusion : undefined);
+  const link = (r: MainRun) => (r.html_url ? ` (${r.html_url})` : '');
+  const again = (r: MainRun) => ` and nothing has run the app since${(r.run_attempt ?? 1) < MACHINE_TRIES
+    ? `, so ask for it again: gh api -X POST repos/${repo}/actions/runs/${r.id ?? '<run id>'}/rerun-failed-jobs`
+    : `. It was tried ${r.run_attempt} times: leave it to the next merge that starts one`}`;
+  const passed = runs.findIndex((r) => ended(r) === 'success');
+  const [red, ...before] = runs.slice(0, passed < 0 ? runs.length : passed).filter((r) => ended(r) && !/^(cancelled|skipped)$/.test(ended(r)!));
+  const out: string[] = [];
+  if (red) {
+    const next = red === newest ? again(red) : newest.status === 'completed' ? '' : `, and a newer run is on its way${link(newest)}`;
+    const what = red.conclusion === 'startup_failure' ? 'Read it, and file what is wrong with it if nobody has' : `If steps of it ran, read it, and file what it found if nobody has. If none did, no Mac was free${next}`;
+    out.push(`the simulator run on main says ${red.conclusion} at ${(red.head_sha ?? '').slice(0, 9)}${link(red)}. It holds nothing. ${what}`);
+  }
+  if (before.length) out.push(`the simulator runs on main before it failed too (${before.slice(0, 2).map((r) => r.html_url ?? r.id).join(', ')}${before.length > 2 ? ' and older ones' : ''}), and none has passed since: read each whose steps ran, and file what it found if nobody has`);
+  // An older one that was cancelled made way for a newer.
+  if (newest && ended(newest) === 'cancelled') out.push(`the newest simulator run on main was cancelled${link(newest)}: it ran out of time or was stopped,${again(newest)}`);
+  return out;
+}
+
+// ---- what holds one head commit -----------------------------------------------------------
+
 export type HeadReading = {
   sha: string;
   runs: CheckRun[];

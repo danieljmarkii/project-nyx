@@ -132,6 +132,7 @@ console.log(`self-merge: ${verdict}`);
 // merge-check.sh reads the end of this line, and asks for no typed merge while it stands.
 if (elsewhere) console.log(`  held      ${elsewhere}; no typed merge clears it`);
 for (const why of r.reasons) console.log(`  held      ${why}${bodyUnread && /PR body was not read/.test(why) ? ` (${bodyUnread})` : ''}`);
-if (verdict === 'open' && bodyUnread) console.log(`  note      ${bodyUnread}${unpinned ? ", so nothing here was compared with it: name the head's sha in the merge call" : ''}`);
+// Said for a held one too, where the PM is asked for a word, unless a line above already says it.
+if (bodyUnread && !elsewhere && !r.reasons.some((why) => /PR body was not read/.test(why))) console.log(`  note      ${bodyUnread}${unpinned ? ", so nothing here was compared with it: name the head's sha in the merge call" : ''}`);
 if (verdict === 'open') for (const why of r.lifted) console.log(`  reviewed  ${why}`);
 process.exit(verdict === 'open' ? 0 : 1);

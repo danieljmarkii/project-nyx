@@ -57,6 +57,23 @@ describe('checks-cli.ts', () => {
     expect(seven()).toEqual({ code: 1, out: [`checks: WAITING at a1b2c3d · ${REPO}#7`, '  Vet report extraction is in progress'] });
   });
 
+  // GitHub starts no check on a head it cannot merge, so the wait it asked for had no end.
+  it('a conflict with main is no wait for a check', () => {
+    const conflict = (runs: unknown[], mergeable: boolean | null) => {
+      github(runs);
+      answer(`repos/${REPO}/pulls/7`, { number: 7, state: 'open', title: 't', body: 'b', head: { sha: SHA, ref: 'x' }, base: { ref: 'main' }, mergeable });
+      return seven();
+    };
+    const why = '  GitHub reports it in conflict with main, and starts no check before that is settled: bring main in (the steward skill §3)';
+    expect(conflict([], false)).toMatchObject({ code: 1, out: [`checks: FAILED at a1b2c3d · ${REPO}#7`, why, ...REQUIRED_CHECKS.map((n) => `  ${n} has not reported`)] });
+    // Checks that all passed say what they say: the merge check beside this one names the conflict.
+    expect(conflict(GREEN, false)).toMatchObject({ code: 0 });
+    // A red one is still the first thing to fix, and "not worked out yet" is no conflict.
+    expect(conflict([check(REQUIRED_CHECKS[0], 'failure')], false).out[1]).toBe(`  ${REQUIRED_CHECKS[0]}: failure`);
+    expect(conflict([], null).out).toEqual([`checks: WAITING at a1b2c3d · ${REPO}#7`, ...REQUIRED_CHECKS.map((n) => `  ${n} has not reported`)]);
+    expect(conflict([], true).out[0]).toBe(`checks: WAITING at a1b2c3d · ${REPO}#7`);
+  });
+
   it('a red check on the second page is read', () => {
     github([...GREEN, ...Array.from({ length: 97 }, (_, i) => check(`shard ${i}`)), check('the last one', 'failure')]);
     expect(seven()).toMatchObject({ code: 1, out: [`checks: FAILED at a1b2c3d · ${REPO}#7`, '  the last one: failure'] });

@@ -115,3 +115,35 @@ describe('planRead: the word review inside a file name or an address', () => {
     expect(unplacedReviews(`**Plan** (CUL-3380)\n${line}`)).toHaveLength(1);
   });
 });
+
+describe('planRead: a review written against a file name, or beside one the gate knows', () => {
+  const plan = (line: string) => unplacedReviews(`**Plan** (CUL-3380)\n**Files.** \`lib/weight.ts\`\n${line}`);
+  // The word went with the file's name, so the gate opened on a review it never saw.
+  it.each(['The words wait for the clinical review(docs/clinical-notes.md) first.', '- clinical-reviewer.md, before the merge', 'Needs the vet-reviewer.md first.'])('is one it cannot place: %s', (line) => {
+    expect(plan(line)).toHaveLength(1);
+  });
+
+  it.each([
+    '**Reviews.** `code-reviewer`, and a clinical audit by the vet before the merge.',
+    '**Reviews.** `code-reviewer`, then reviewed by the vet.',
+    '**Reviews.** The `adversarial-reviewer`, and a red-team by the clinic.',
+    '**Reviews.** `code-reviewer`, with a second look by Dr. Chen.',
+    '**Reviews.** The code review, a review by the vet and the `code-reviewer`.',
+    'After the cold read, an audit of the words.',
+  ])('one known review does not hide another: %s', (line) => {
+    expect(plan(line)).toHaveLength(1);
+  });
+
+  it.each([
+    '**Reviews.** The diff is reviewed by the `code-reviewer`, once.',
+    '**Reviews.** Reviewed by a fresh `code-reviewer` and by the `adversarial-reviewer`.',
+    '**Reviews.** The RLS review by the `rls-privacy-reviewer`, at the head.',
+    '**Reviews.** A PM feature review by `pm-feature-review`.',
+    '**Reviews.** `adversarial-reviewer`, and a second look by the `adversarial-reviewer` if it finds one.',
+    '**Reviews.** The `rls-privacy-reviewer` audits the Storage path.',
+    '**Reviews.** `code-reviewer` on `scripts/audit/cli.ts` and `docs/red-team-notes.md`.',
+    '**Reviews.** An audit by the **rls-privacy-reviewer**.',
+  ])('and one that is its own is no other: %s', (line) => {
+    expect(plan(line)).toEqual([]);
+  });
+});
