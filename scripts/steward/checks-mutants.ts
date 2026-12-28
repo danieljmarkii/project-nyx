@@ -120,8 +120,8 @@ const MUTANTS: Mutant[] = [
   { check: "TypeScript's settings start the simulator on main", file: SIM, from: "      - 'tsconfig.json'\n", to: '' },
   // What a child session is told of the checks and of its plan.
   { check: 'a session waits on a read that failed too', file: PROMPT, from: ' or \\`UNREAD\\`, wait', to: ', wait' },
-  { check: 'a routine plan names a review in its Reviews part alone', file: PROMPT, from: 'name and named nowhere else, the approach) on <CUL-NNN> and in this session. A fork', to: 'name, the approach) on <CUL-NNN> and in this session. A fork' },
-  { check: 'and so does a gated one', file: PROMPT, from: '\nand named nowhere else, the approach) on <CUL-NNN> and in this session, then', to: ', the approach) on <CUL-NNN> and in this session, then' },
+  { check: 'a routine plan names a review in its Reviews part alone', file: PROMPT, from: 'name and no "review" in any other line, the approach) on <CUL-NNN> and in this session. A fork', to: 'name, the approach) on <CUL-NNN> and in this session. A fork' },
+  { check: 'and so does a gated one', file: PROMPT, from: '\nand no "review" in any other line, the approach) on <CUL-NNN> and in this session, then', to: ', the approach) on <CUL-NNN> and in this session, then' },
   // The simulator on main holds nothing, so whoever merges next is told of a red one.
   { check: 'a red simulator run on main is said', file: S, from: '  if (red) {\n', to: '  if (false) {\n' },
   { check: 'a run still going is read past', file: S, from: '.filter((r) => ended(r) && !/^(cancelled|skipped)$/.test(ended(r)!));', to: '.filter((r) => !/^(cancelled|skipped)$/.test(ended(r)!));' },

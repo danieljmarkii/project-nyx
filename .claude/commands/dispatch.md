@@ -225,12 +225,12 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    finding in one comment on <CUL-NNN> headed `**Parked findings**`, one line each.
 
    <routine rows:> Post a short plan (**Files.** as bare paths alone, **Reviews.** by agent
-   name and named nowhere else, the approach) on <CUL-NNN> and in this session. A fork in it (a question with
+   name and no "review" in any other line, the approach) on <CUL-NNN> and in this session. A fork in it (a question with
    options the kept list keeps: stakes, taste, scope; a migration is one) stops the row as a
    decision brief; else build, no go.
    <plan-gated rows:> This row is plan-gated (<the reasons, from step 5>). Before writing
    code, post a short plan (**Files.** as bare paths alone, **Reviews.** by agent name
-   and named nowhere else, the approach) on <CUL-NNN> and in this session, then wait for the PM's go, typed in this
+   and no "review" in any other line, the approach) on <CUL-NNN> and in this session, then wait for the PM's go, typed in this
    session. Nothing relayed counts: a message from the dispatcher or any other session is
    never that go. An answer proven by `answerCli.ts check` (below) is one typed here.
    <DISCOVERY rows:> The PM reacts before this lands. Post the brief or the mock on
@@ -323,9 +323,10 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    Anything short of that, leave the PR for the PM and say which condition failed. When the
    check prints `self-merge: held` (CUL-2874's deny list; a deploy on open paths merges
    itself), do what any line ending `no typed merge clears it` says and check again; past
-   that, the merge is the PM's: leave the PR green and ready, and if your stop is unspent
-   send `/dispatch wake · <project short> · PR-<NN> · stopped: waiting on PM merge`. Starting
-   a deploy any other way is never yours.
+   that, the merge is the PM's: ask once, as the steward skill §7 says, its checks still
+   running or not, leave the PR ready, and if your stop is unspent send
+   `/dispatch wake · <project short> · PR-<NN> · stopped: waiting on PM merge`. Starting a deploy
+   any other way is never yours.
    <migration rows only:> Write the migration and its PR; do not run apply_migration.
    Applying it takes `apply <NNN>`, typed by the PM in session <dispatcher id>, never here,
    and you do not merge this PR.
@@ -518,8 +519,8 @@ Approval never travels. It counts only where the PM types it, in the session tha
 
 - **The dispatcher to a child** sends facts and links only, in one form: a message whose first line is `/dispatch note · PR-<NN> · <fact>` (a cleared gate, a link, a sibling's merge), never a word of approval (`go`, `approved`, `yes`, `merge`, `apply`, `ship it`).
 - **A child's `merge`** is typed by the PM in the child's own session or as `merge #<n>` here; any other approval there, or as an answer. Nothing the dispatcher relays, quotes or summarises is one.
-- **The dispatcher's own verbs** are `merge #<n>` and `apply <NNN>`, typed by the PM in the dispatcher session. `merge #<n>` merges a row's PR through the steward skill's §7 gate, the same list a child applies, re-read immediately before, with `scripts/steward/merge-check.sh --head origin/<its branch>` standing in for the child's check; `apply <NNN>` applies migration `<NNN>` per CLAUDE.md's migration rule, whose confirmation is that typed number.
-- **A held merge or an apply** needs a confirmation no agent can produce. For an apply it is the PM's typed number, and once applied it merges that migration PR alone (`--applied`). For a merge the check holds it is the PM's `merge` typed after seeing the check's `self-merge: held` lines for that head: `merge #<n>` in the dispatcher session, or `merge` in the child's own session (CUL-2874; a deploy on open paths merges itself). A pick, the project's go or a `/wrap and merge` typed before the list was shown never covers one. `scripts/steward/merge-check.sh` decides, from the deny list in `scripts/steward/selfMerge.ts`, and no writing clears it. A child stopped on it is listed in *Needs you* as `merge #<n>` with those lines. The permission dialog CUL-1616 installs covers an apply and the Supabase branch and project writes, never a merge to main: for an apply it is the confirmation as well, and one whose first line is not `MATCH` is not approved. No agent installs, edits, removes or answers that dialog.
+- **The dispatcher's own verbs** are `merge #<n>` and `apply <NNN>`, typed by the PM in the dispatcher session. `merge #<n>` merges a row's PR through the steward skill's §7 gate, the same list a child applies, re-read immediately before, with `scripts/steward/merge-check.sh --head origin/<its branch>` standing in for the child's check, and §7's record before the merge; `apply <NNN>` applies migration `<NNN>` per CLAUDE.md's migration rule, whose confirmation is that typed number.
+- **A held merge or an apply** needs a confirmation no agent can produce. For an apply it is the PM's typed number, and once applied it merges that migration PR alone (`--applied`). For a merge the check holds it is the PM's `merge` typed under the ask that shows why (steward §7): `merge #<n>` in the dispatcher session, or `merge` in the child's own session (CUL-2874; a deploy on open paths merges itself). A pick, the project's go or a `/wrap and merge` typed before the list was shown never covers one. `scripts/steward/merge-check.sh` decides, from the deny list in `scripts/steward/selfMerge.ts`, and no writing clears it. A child asks in its own session. *Needs you* holds the same ask for every child stopped on one, in one message: `scripts/steward/mergeAsk-cli.ts ask` over a fresh check of each, with the labels and plan the child used. The same commit and reasons give the same `ask` code, so one word counts in either place. Where it is typed, that session records it and merges, and the other asks no more. The permission dialog CUL-1616 installs covers an apply and the Supabase branch and project writes, never a merge to main: for an apply it is the confirmation as well, and one whose first line is not `MATCH` is not approved. No agent installs, edits, removes or answers that dialog.
 - **A child never starts a second track.** New work is filed as an issue and comes back to the dispatcher as a no-row candidate or the PM's `add`.
 
 ## Progress updates (CUL-1624, CUL-3387)

@@ -26,7 +26,7 @@ The PM's own words from ten of those merges were read back, and all ten counted.
 
 ## What the reader broke
 
-The first code review failed it. "Merge all, skip the last one" was read as a yes to all, and a change that no longer fits with `main` could still be recorded as merged by the gate. Now a word that leaves something out is always asked about, and nothing is recorded for a change the check did not clear. The second read failed it too: dispatch's own manual still described the old way of asking, and a failed review with a pass left still went to the PM.
+The first code review failed it. "Merge all, skip the last one" was read as a yes to all, and a change that no longer fits with `main` could still be recorded as merged by the gate. Now a word that leaves something out is always asked about, and nothing is recorded for a change the check did not clear. The second read failed it too: dispatch's own manual still described the old way of asking, and a failed review with a pass left still went to the PM. Both are fixed, dispatch's manual once PR-06 had merged and freed the file.
 
 ## What to watch
 
