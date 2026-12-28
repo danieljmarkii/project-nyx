@@ -26,6 +26,7 @@ import { CLI } from './mutants/cli.ts';
 import { CODE_FACTS } from './mutants/codeFacts.ts';
 import { FACTS } from './mutants/facts.ts';
 import { GO } from './mutants/go.ts';
+import { NOTE } from './mutants/note.ts';
 import { OFFER } from './mutants/offer.ts';
 import { PAGE } from './mutants/page.ts';
 import { PERMISSION } from './mutants/permission.ts';
@@ -314,6 +315,7 @@ export const MUTANTS: Mutant[] = [
   ...PREFLIGHT,
   ...BOARD,
   ...PROGRESS,
+  ...NOTE,
   ...STATUS,
   ...CLI,
 ];

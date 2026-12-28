@@ -1,5 +1,5 @@
-// /dispatch's progress update (CUL-1624; the scope line CUL-1872): six lines a PM reads cold, at the top of every
-// round digest and once each weekday at 07:45 CT. How far along, how much the scope grew, what moved, what is next,
+// /dispatch's progress block (CUL-1624; the scope line CUL-1872): six lines a PM reads cold, at the top of every
+// round digest. The one note a day across every project is note.ts (CUL-3387). How far along, how much the scope grew, what moved, what is next,
 // what waits on the PM, and roughly how much running time is left.
 //
 // WHY. The digests say what just happened; nothing said how far along a project is or how
@@ -18,8 +18,8 @@
 //     launch whose branch the child superseded, is not a measured cycle.
 //   - Rounds assume each round fills every usable slot; a strict chain on the page runs one
 //     row per round, so a chained remainder finishes later than the range says.
-//   - On a project with no run-order table, an issue's state is Linear's, and a parent whose
-//     children are in the project is not counted (its children are).
+//   - On a project with no run-order table, an issue's state is Linear's. A closed parent is
+//     counted by its parts; an open one is work left, beside them (CUL-3387).
 
 import { movesForPm, shortReasons, undone, type BoardGo } from './board.ts';
 import type { Launch, Plan, PrFact } from './plan.ts';
@@ -207,7 +207,7 @@ export function unitsFromIssues(issues: ProjectIssue[], launches: Launch[], prs:
   const parents = new Set(issues.map((i) => i.parentId).filter(Boolean));
   const out: Unit[] = [];
   for (const i of issues) {
-    if (i.stateType === 'canceled' || i.stateType === 'duplicate' || parents.has(i.id)) continue;
+    if (i.stateType === 'canceled' || i.stateType === 'duplicate' || (i.stateType === 'completed' && parents.has(i.id))) continue;
     const wave = i.milestone ?? 'no milestone';
     const branches = launches.filter((l) => l.issue === i.id || l.row === i.id).map((l) => l.branch);
     const mine = prs.filter((p) => branches.includes(p.headRef));
@@ -333,15 +333,4 @@ export function validateProgress(text: string): string[] {
   });
   if (/<\/?(issue|pull-request)\b/.test(text)) errors.push('a link tag; write plain ids');
   return errors;
-}
-
-// The email exception (CUL-1624, § Authority): one recipient, the PM's own address read
-// from the dispatcher's session context; the body is the six lines and nothing else.
-export type ProgressEmail = { to: string; subject: string; body: string };
-const ADDRESS = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
-export function progressEmail(text: string, alias: string, now: string, owner?: string): ProgressEmail | { skipped: string } {
-  if (!owner || !ADDRESS.test(owner.trim())) return { skipped: 'no owner address in the session context' };
-  const errors = validateProgress(text);
-  if (errors.length) return { skipped: `not the six-line update (${errors.join('; ')})` };
-  return { to: owner.trim(), subject: `/dispatch progress · ${alias} · ${localTime(now)}`, body: text };
 }
