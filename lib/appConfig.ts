@@ -123,6 +123,13 @@ export const ALLOWLIST_FLAG_KEYS = [
   // the Settings row. Read off the phone's memory at launch (lib/opening.ts), since this
   // answer comes back after the first frame. No row yet, so it is off for every account.
   'opening_film',
+  // CUL-3324 Record: History and Patterns as one page (`record`) and the AI trial on it
+  // (`record_ai`), two switches so the page never waits on the AI (Record spec T-1). Both
+  // seeded off by migration 136, neither a card on the shelf. Nothing reads either yet; the
+  // first reader of `record` also retires RECORD_PAGE_OPEN (lib/historyDoors.ts). The server
+  // resolves `record_ai` again before any model call.
+  'record',
+  'record_ai',
   'report_composer_v2',
   'report_document_v2',
   // CUL-2765 Vet contacts — a call, text or email that was not an exam. Seeded off with an
@@ -153,6 +160,8 @@ export const ALLOWLIST_FLAGS_UNSET: AllowlistFlagValues = {
   engines_v3_en4: undefined,
   engines_v3_en5: undefined,
   opening_film: undefined,
+  record: undefined,
+  record_ai: undefined,
   report_composer_v2: undefined,
   report_document_v2: undefined,
   vet_contacts_enabled: undefined,

@@ -59,3 +59,13 @@ Deno.test('resolveAllowlistFlagFromRows — resolve a single key straight off a 
   assertStrictEquals(resolveAllowlistFlagFromRows(rows, 'ask_general_enabled', 'pm-uid', false), false)
   assertStrictEquals(resolveAllowlistFlagFromRows(null, 'ask_enabled', 'pm-uid', false), false)
 })
+
+Deno.test('record_ai (CUL-3324) — off with the seeded row and with no row, for any caller', () => {
+  // The value migration 136 writes. CI's Deno run cannot read supabase/migrations, so the file
+  // itself is pinned to this value by lib/appConfig.test.ts.
+  const value = { enabled: false, allowlist: [] }
+  for (const rows of [[{ key: 'record_ai', value }], [], null]) {
+    assertStrictEquals(resolveAllowlistFlagFromRows(rows, 'record_ai', 'u-1', false), false)
+    assertStrictEquals(resolveAllowlistFlagFromRows(rows, 'record_ai', null, false), false)
+  }
+})
