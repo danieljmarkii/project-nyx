@@ -1459,7 +1459,7 @@ describe('the progress update', () => {
     const updates = [update('2026-12-24T17:00:00Z', { ...AFTER_GO, Dispatcher: NEXT })];
     const theirs = facts({ updates, sessions: { [NEXT]: 'working' } });
     const MOVED = `Moved: ${NEXT} runs this project now. Post nothing here.\n`;
-    expect(progress(theirs, WITH_GO)).toBe(`${MOVED}Turn this chat's "/dispatch progress · ${ALIAS}" routine off, if it still has one.\n`);
+    expect(progress(theirs, WITH_GO)).toBe(`${MOVED}This chat's "/dispatch progress · ${ALIAS}" routine is retired: name it to the PM, whose word turns it off.\n`);
     expect(progress(facts({ updates }), WITH_GO)).toBe(`${MOVED}Not read: whether ${NEXT} still runs this project (get_session, into \`sessions\`; "gone" when there is none or it is archived). Make that read, then run progress again.\n`);
   });
 

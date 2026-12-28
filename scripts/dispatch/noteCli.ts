@@ -50,14 +50,14 @@ function repoName(): string {
 
 // A pull request from a fork is anyone's, and is not put in front of the PM as ready.
 function ready(repo: string): Ready[] {
-  type Raw = { number: number; title: string; draft: boolean; created_at: string; head: { repo: { full_name: string } | null } };
+  type Raw = { number: number; title: string; draft: boolean; updated_at: string; head: { repo: { full_name: string } | null } };
   const out: Raw[] = [];
   for (let page = 1; ; page += 1) {
     const got = JSON.parse(run('gh', ['api', `repos/${repo}/pulls?state=open&per_page=100&page=${page}`])) as Raw[];
     out.push(...got);
     if (got.length < 100) break;
   }
-  return out.filter((p) => !p.draft && p.head.repo?.full_name === repo).map((p) => ({ pr: p.number, title: p.title, openedAt: p.created_at }));
+  return out.filter((p) => !p.draft && p.head.repo?.full_name === repo).map((p) => ({ pr: p.number, title: p.title, movedAt: p.updated_at }));
 }
 
 const ASKS = `query($after: String) { issues(first: 100, after: $after, filter: { team: { key: { eq: "CUL" } }, labels: { name: { eq: "Waiting on PM" } }, state: { type: { nin: ["completed", "canceled", "duplicate"] } } }) {

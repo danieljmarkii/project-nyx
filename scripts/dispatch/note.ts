@@ -25,7 +25,7 @@ export const NOTE_HEAD = '**Daily note**';
 export const NOTE_ISSUE = 'CUL-3410'; // the standing issue every note is a comment on
 export const DEVICE_ISSUE = 'CUL-2895'; // the phone checks, and the newest build's line
 export const PHONE_MAX = 200; // what a phone shows of a notice
-export const READY_DAYS = 14; // a ready pull request older than this is counted, not listed
+export const READY_DAYS = 14; // a ready pull request untouched for longer is counted, not listed
 const SHOWN = { merged: 6, needs: 3 };
 const ZONE = 'America/Chicago';
 const DAY = 24 * 3600_000;
@@ -33,13 +33,16 @@ const DAY = 24 * 3600_000;
 export type Unread = { unread: string };
 export type Merge = { pr?: number; title: string; at: string; app: boolean };
 export type Ask = QueueItem & { title: string; createdAt: string; priority: number };
-export type Ready = { pr: number; title: string; openedAt: string };
+export type Ready = { pr: number; title: string; movedAt: string }; // GitHub's updated_at: a draft made ready today moved today
 export type Build = { name: string; day: string }; // `day`: the last day of code it holds, YYYY-MM-DD
 export type Device = { build?: Build; checks: number };
 
+// The last note: when it went up, and how far each part had been read by then.
+export type Last = { at: string; merged?: string; asked?: string };
+
 export type NoteFacts = {
   now: string;
-  last?: string; // when the last note was posted
+  last?: Last;
   repo: string; // owner/name
   merges: Merge[] | Unread;
   asks: Ask[] | Unread;
@@ -55,21 +58,28 @@ export function dayOf(iso: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
 }
 
-export const postedToday = (f: Pick<NoteFacts, 'now' | 'last'>): boolean => !!f.last && dayOf(f.last) === dayOf(f.now);
+export const postedToday = (f: Pick<NoteFacts, 'now' | 'last'>): boolean => !!f.last && dayOf(f.last.at) === dayOf(f.now);
 
-// Each note starts where the last one ended, so a morning with no note loses nothing.
-export const sinceOfNote = (f: Pick<NoteFacts, 'now' | 'last'>): string => f.last ?? new Date(ms(f.now) - DAY).toISOString();
+// Each part starts where the last note that read it ended, so neither a morning with no note nor
+// one that could not read a part loses anything. The note's own last line carries the two times: the
+// comment's own time is later than the read, and a merge between them would be in no note.
+const since = (f: Pick<NoteFacts, 'now' | 'last'>, part: 'merged' | 'asked'): string => f.last?.[part] ?? new Date(ms(f.now) - DAY).toISOString();
+
+const readTo = (f: NoteFacts) => `Read to: merges ${unread(f.merges) ? since(f, 'merged') : f.now}, questions ${unread(f.asks) ? since(f, 'asked') : f.now}`;
+const READ_TO = /^Read to: merges (\d{4}-\d\d-\d\dT[\d:.]+Z), questions (\d{4}-\d\d-\d\dT[\d:.]+Z)$/m;
 
 // The newest note among the standing issue's comments, whatever order they came in.
-export function lastNote(comments: { body: string; createdAt: string }[]): string | undefined {
-  return comments.filter((c) => c.body.trimStart().startsWith(NOTE_HEAD)).sort((a, b) => ms(b.createdAt) - ms(a.createdAt))[0]?.createdAt;
+export function lastNote(comments: { body: string; createdAt: string }[]): Last | undefined {
+  const note = comments.filter((c) => c.body.trimStart().startsWith(NOTE_HEAD)).sort((a, b) => ms(b.createdAt) - ms(a.createdAt))[0];
+  const to = note && READ_TO.exec(note.body);
+  return note && { at: note.createdAt, merged: to?.[1] ?? note.createdAt, asked: to?.[2] ?? note.createdAt };
 }
 
 // ---------------------------------------------------------------------------------
 // Reading what the CLI hands over.
 
-// What ships in the app. A test beside it does not.
-const APP = /^(app|components|hooks|store|lib|constants|widgets|assets|modules|plugins)\//;
+// What ships in the app, a change to the build's own files included. A test beside it does not.
+const APP = /^(?:(?:app|components|hooks|store|lib|constants|widgets|assets|modules|plugins|patches)\/|(?:app\.json|package\.json|index\.ts)$)/;
 const isApp = (file: string) => APP.test(file) && !/\.test\.tsx?$/.test(file);
 
 // `git log --first-parent --format=%x1e%cI%x1f%s --name-only`: a record per commit on main.
@@ -108,7 +118,7 @@ const more = (n: number) => (n > 0 ? [`- and ${n} more`] : []);
 
 function mergedSince(f: NoteFacts): Merge[] | Unread {
   if (unread(f.merges)) return f.merges;
-  const from = ms(sinceOfNote(f));
+  const from = ms(since(f, 'merged'));
   return f.merges.filter((m) => ms(m.at) > from && ms(m.at) <= ms(f.now)).sort((a, b) => ms(b.at) - ms(a.at));
 }
 
@@ -116,7 +126,7 @@ function mergedSince(f: NoteFacts): Merge[] | Unread {
 // someone, then by priority (Linear's 0 is "none", so it goes last), then what has waited longest.
 function asksOf(f: NoteFacts): { open: Ask[]; fresh: number; parked: number } | Unread {
   if (unread(f.asks)) return f.asks;
-  const from = ms(sinceOfNote(f));
+  const from = ms(since(f, 'asked'));
   const isNew = (a: Ask) => ms(a.createdAt) > from;
   const rank = (a: Ask) => [isNew(a) ? 0 : 1, a.labels.includes('Live harm') ? 0 : 1, a.priority || 5, ms(a.createdAt)];
   const open = f.asks.filter((a) => queueCount([a]).actionable === 1).sort((a, b) => {
@@ -129,7 +139,7 @@ function asksOf(f: NoteFacts): { open: Ask[]; fresh: number; parked: number } | 
 
 function readyOf(f: NoteFacts): { now: Ready[]; old: number } | Unread {
   if (unread(f.ready)) return f.ready;
-  const now = f.ready.filter((r) => ms(f.now) - ms(r.openedAt) <= READY_DAYS * DAY);
+  const now = f.ready.filter((r) => ms(f.now) - ms(r.movedAt) <= READY_DAYS * DAY);
   return { now, old: f.ready.length - now.length };
 }
 
@@ -147,28 +157,29 @@ export function renderNote(f: NoteFacts): string {
   const asks = asksOf(f);
   const ready = readyOf(f);
   const phone = notOnPhone(f);
-  const out = [`${NOTE_HEAD} · ${localTime(f.now)} · since ${localTime(sinceOfNote(f))}`, ''];
+  const out = [`${NOTE_HEAD} · ${localTime(f.now)}`, ''];
 
   if (unread(merged)) out.push(`**Merged:** not read (${merged.unread})`);
-  else out.push(`**Merged:** ${merged.length || 'nothing'}`, ...merged.slice(0, SHOWN.merged).map((m) => `- ${m.pr ? `${prLink(f.repo, m.pr)} ` : ''}${m.title}`), ...more(merged.length - SHOWN.merged));
+  else out.push(`**Merged since ${localTime(since(f, 'merged'))}:** ${merged.length || 'nothing'}`, ...merged.slice(0, SHOWN.merged).map((m) => `- ${m.pr ? `${prLink(f.repo, m.pr)} ` : ''}${m.title}`), ...more(merged.length - SHOWN.merged));
 
   out.push('');
   if (unread(asks)) out.push(`**Needs you:** not read (${asks.unread})`);
   else {
     const parked = asks.parked ? `; ${asks.parked} more wait for their project to start` : '';
-    out.push(`**Needs you:** ${asks.open.length ? `${many(asks.open.length, 'item')}, ${asks.fresh} new` : 'nothing'}${parked}`);
+    out.push(`**Needs you:** ${asks.open.length ? `${many(asks.open.length, 'item')}, ${asks.fresh} new` : 'no items'}${parked}`);
     out.push(...asks.open.slice(0, SHOWN.needs).map((a) => `- ${issueLink(a.id)} ${plain(a.title)}`), ...more(asks.open.length - SHOWN.needs));
   }
   if (unread(ready)) out.push(`- Pull requests not read (${ready.unread})`);
   else {
     out.push(...ready.now.map((r) => `- Ready, not merged: ${prLink(f.repo, r.pr)} ${plain(r.title)}`));
-    if (ready.old) out.push(`- ${many(ready.old, 'pull request')} ready for over ${READY_DAYS} days`);
+    if (ready.old) out.push(`- ${many(ready.old, 'more ready pull request')} untouched for over ${READY_DAYS} days`);
   }
 
   out.push('');
   if (unread(phone)) out.push(`**Not in a phone build:** not read (${phone.unread})`);
   else out.push(`**Not in a phone build:** ${many(phone.count, 'app change')} since ${phone.build.name} (code to ${phone.build.day})`);
   if (!unread(f.device)) out.push(`- ${many(f.device.checks, 'phone check')} not ticked on ${issueLink(DEVICE_ISSUE)}`);
+  out.push('', readTo(f));
   return out.join('\n');
 }
 
@@ -179,7 +190,7 @@ export function phoneLine(f: NoteFacts): string {
   const phone = notOnPhone(f);
   const needs = [
     unread(asks) ? 'questions not read' : asks.open.length ? `${many(asks.open.length, 'item')} (${asks.fresh} new)` : '',
-    unread(ready) ? 'pull requests not read' : ready.now.length ? `${many(ready.now.length, 'pull request')} ready` : '',
+    unread(ready) ? 'pull requests not read' : ready.now.length + ready.old ? `${many(ready.now.length + ready.old, 'pull request')} ready` : '',
   ].filter(Boolean);
   return [
     `Merged: ${unread(merged) ? 'not read' : merged.length || 'nothing'}.`,

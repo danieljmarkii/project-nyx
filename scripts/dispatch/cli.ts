@@ -550,7 +550,7 @@ function progress(f: ProgressFacts): { alias: string; text: string; next: string
   // This chat's old morning routine outlives the project's move to another one.
   if (!owner.mine) {
     const who = owner.session ?? 'another session';
-    const text = [`Moved: ${who} runs this project now. Post nothing here.`, owner.unread ? `Not read: ${owner.unread}. Make that read, then run progress again.` : `Turn this chat's "/dispatch progress · ${p.alias}" routine off, if it still has one.`];
+    const text = [`Moved: ${who} runs this project now. Post nothing here.`, owner.unread ? `Not read: ${owner.unread}. Make that read, then run progress again.` : `This chat's "/dispatch progress · ${p.alias}" routine is retired: name it to the PM, whose word turns it off.`];
     return { alias: p.alias, text: text.join('\n'), next: [] };
   }
   const own = f.launches.filter((l) => l.project === p.alias);
