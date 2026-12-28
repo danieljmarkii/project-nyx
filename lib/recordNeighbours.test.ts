@@ -242,7 +242,9 @@ describe('Around it (criterion 10)', () => {
     const t = at(DAY, 12);
     event('v', 'vomit', t);
     for (const h of [9, 10, 11]) meal(`m${h}`, at(DAY, h), 'all');
-    expect((await around('v', 'vomit', t))!.before.map((r) => r.id)).toEqual(['m9', 'm10', 'm11']);
+    expect((await around('v', 'vomit', t))!.before.map((r) => [r.id, r.detail])).toEqual(
+      ['m9', 'm10', 'm11'].map((id) => [id, 'Acme · Rabbit · dry · all eaten']),
+    );
   });
 
   it('a found entry prints its own time, no gap, and says the order may differ', async () => {
