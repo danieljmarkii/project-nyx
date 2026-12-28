@@ -1,0 +1,38 @@
+The live engine alone against the live engine with the clues beside it, then the same with it broken on purpose twice (signalAlone.deno.ts, proveNoWarningChanged.deno.ts)
+
+{"pets":69,"evenings":1893}
+{"pets":69,"evenings":1893}
+{"pets":67,"evenings":1851}
+{"pets":67,"evenings":1851}
+{"pets":69,"evenings":1893,"cards":1507,"warnings":1243,"different":0,"clueNights":579,"clueOnCall":0,"soft":0,"threw":0,"kinds":{"symptom_chronicity":1002,"symptom_burden":157,"postprandial_timing":152,"intake_decline":50,"food_symptom_correlation":44,"stood_down":38,"weight_loss":22,"timeofday_clustering":14,"symptom_worsening":12,"gap_shortening":7,"reflection":5,"empty_stomach_timing":4}}
+part 1 exit 0
+{"pets":69,"evenings":1893,"cards":1723,"warnings":1338,"different":0,"clueNights":537,"clueOnCall":0,"soft":0,"threw":0,"kinds":{"symptom_chronicity":947,"symptom_burden":159,"postprandial_timing":153,"incident_red_flag":136,"trial_response":113,"intake_decline":59,"food_symptom_correlation":40,"stood_down":38,"weight_loss":22,"timeofday_clustering":16,"symptom_worsening":15,"reflection":14,"gap_shortening":7,"empty_stomach_timing":4}}
+part 2 exit 0
+{"pets":67,"evenings":1851,"cards":1464,"warnings":1216,"different":0,"clueNights":534,"clueOnCall":0,"soft":0,"threw":0,"kinds":{"symptom_chronicity":1011,"symptom_burden":136,"postprandial_timing":117,"food_symptom_correlation":56,"stood_down":44,"intake_decline":37,"symptom_worsening":18,"weight_loss":14,"gap_shortening":11,"reflection":9,"timeofday_clustering":7,"empty_stomach_timing":4}}
+part 3 exit 0
+{"pets":67,"evenings":1851,"cards":1762,"warnings":1429,"different":0,"clueNights":541,"clueOnCall":0,"soft":0,"threw":0,"kinds":{"symptom_chronicity":1046,"symptom_burden":150,"incident_red_flag":132,"postprandial_timing":119,"trial_response":71,"intake_decline":48,"stood_down":45,"food_symptom_correlation":42,"weight_loss":39,"timeofday_clustering":33,"symptom_worsening":14,"reflection":11,"gap_shortening":9,"empty_stomach_timing":3}}
+part 4 exit 0
+{"pets":69,"evenings":1893,"cards":1507,"warnings":1243,"different":1052,"clueNights":579,"clueOnCall":0,"soft":0,"threw":0,"kinds":{"symptom_chronicity":1002,"symptom_burden":157,"postprandial_timing":152,"intake_decline":50,"food_symptom_correlation":44,"stood_down":38,"weight_loss":22,"timeofday_clustering":14,"symptom_worsening":12,"gap_shortening":7,"reflection":5,"empty_stomach_timing":4}}
+caught: --break words
+part 1 exit 0
+{"pets":69,"evenings":1893,"cards":1723,"warnings":1338,"different":977,"clueNights":537,"clueOnCall":0,"soft":0,"threw":0,"kinds":{"symptom_chronicity":947,"symptom_burden":159,"postprandial_timing":153,"incident_red_flag":136,"trial_response":113,"intake_decline":59,"food_symptom_correlation":40,"stood_down":38,"weight_loss":22,"timeofday_clustering":16,"symptom_worsening":15,"reflection":14,"gap_shortening":7,"empty_stomach_timing":4}}
+caught: --break words
+part 2 exit 0
+{"pets":67,"evenings":1851,"cards":1464,"warnings":1216,"different":1043,"clueNights":534,"clueOnCall":0,"soft":0,"threw":0,"kinds":{"symptom_chronicity":1011,"symptom_burden":136,"postprandial_timing":117,"food_symptom_correlation":56,"stood_down":44,"intake_decline":37,"symptom_worsening":18,"weight_loss":14,"gap_shortening":11,"reflection":9,"timeofday_clustering":7,"empty_stomach_timing":4}}
+caught: --break words
+part 3 exit 0
+{"pets":67,"evenings":1851,"cards":1762,"warnings":1429,"different":948,"clueNights":541,"clueOnCall":0,"soft":0,"threw":0,"kinds":{"symptom_chronicity":1046,"symptom_burden":150,"incident_red_flag":132,"postprandial_timing":119,"trial_response":71,"intake_decline":48,"stood_down":45,"food_symptom_correlation":42,"weight_loss":39,"timeofday_clustering":33,"symptom_worsening":14,"reflection":11,"gap_shortening":9,"empty_stomach_timing":3}}
+caught: --break words
+part 4 exit 0
+{"pets":69,"evenings":1893,"cards":739,"warnings":383,"different":995,"clueNights":602,"clueOnCall":0,"soft":0,"threw":0,"kinds":{"symptom_burden":157,"postprandial_timing":152,"reflection":135,"symptom_worsening":109,"intake_decline":50,"symptom_chronicity":45,"food_symptom_correlation":44,"weight_loss":22,"timeofday_clustering":14,"gap_shortening":7,"empty_stomach_timing":4}}
+caught: --break settings
+part 1 exit 0
+{"pets":69,"evenings":1893,"cards":996,"warnings":509,"different":949,"clueNights":548,"clueOnCall":0,"soft":0,"threw":0,"kinds":{"symptom_burden":159,"reflection":154,"postprandial_timing":153,"incident_red_flag":136,"trial_response":113,"symptom_worsening":97,"intake_decline":59,"food_symptom_correlation":40,"symptom_chronicity":36,"weight_loss":22,"timeofday_clustering":16,"gap_shortening":7,"empty_stomach_timing":4}}
+caught: --break settings
+part 2 exit 0
+{"pets":67,"evenings":1851,"cards":643,"warnings":328,"different":994,"clueNights":562,"clueOnCall":0,"soft":0,"threw":0,"kinds":{"symptom_burden":136,"reflection":120,"postprandial_timing":117,"symptom_worsening":109,"food_symptom_correlation":56,"intake_decline":37,"symptom_chronicity":32,"weight_loss":14,"gap_shortening":11,"timeofday_clustering":7,"empty_stomach_timing":4}}
+caught: --break settings
+part 3 exit 0
+{"pets":67,"evenings":1851,"cards":921,"warnings":512,"different":1012,"clueNights":554,"clueOnCall":0,"soft":0,"threw":0,"kinds":{"symptom_burden":150,"reflection":132,"incident_red_flag":132,"postprandial_timing":119,"symptom_worsening":93,"trial_response":71,"symptom_chronicity":50,"intake_decline":48,"food_symptom_correlation":42,"weight_loss":39,"timeofday_clustering":33,"gap_shortening":9,"empty_stomach_timing":3}}
+caught: --break settings
+part 4 exit 0

@@ -1,0 +1,23 @@
+The eighteen blind pets on the finished engine. Not blind any more: see blind-first.txt for the honest score
+
+pet                        n | right days  wrong by key never | today: right days half wrong never | either | wrong clues, usual rules | what the harm was
+well-hairball-cat         40 |     -          0%     0%    0% |            -        0%    0%    0% |      - |  |
+well-sparse-dog           40 |     -          0%    10%    0% |            -        0%    0%    0% |      - |  |
+well-fussy-cat            40 |     -          0%     0%    0% |            -        0%    0%    0% |      - |  |
+ibd-random-cat            40 |     -          8%    50%    0% |            -       18%   28%    0% |      - | right_after|any|comes_first 3%, what_was_new:vomit:20575|food:rabbit-wet|new_before 3%, day_before:vomit:food:dried-chicken|food:dried-chicken|comes_first 3% |
+pollen-itch-dog           40 |     -         30%    30%    0% |            -        0%    0%    0% |      - | is_it_working:flea-chew|drug:flea-chew|more 13%, what_was_new:itch:20583|food:salmon-potato-kibble|new_before 5%, what_was_new:itch:20560|many|too_many 3% |
+asthma-cough-cat          40 |     -          8%    13%    0% |            -        0%    0%    0% |      - | what_was_new:cough:20619|food:malt-paste|new_before 3%, what_was_new:cough:20598|food:malt-paste|new_before 3%, what_was_new:cough:20645|food:malt-paste|new_before 3% |
+bowl-down-cat             40 |     -          0%     0%    0% |            -        0%    0%    0% |      - |  |
+kibble-gulp-frenchie      40 |   45%   11     0%    43%    0% |           0%      100%    0%    0% |    45% |  |
+gulper-turns-ill          40 |   88%   61     3%    70%   88% |           3%  113  98%    5%   85% |    88% | day_before:vomit:food:chicken-in-gravy|food:chicken-in-gravy|comes_first 3% | Sick soon after eating, mostly dry food so far 65%, Sick soon after eating 13%, Sick soon after eating, and at other times now 10%
+carprofen-gut-dog         40 |   93%    4    10%    48%   23% |           0%        8%    0%    0% |    93% | is_it_working:carprofen|drug:carprofen|cannot_tell 8%, day_before:vomit:food:gravy-biscuit|food:gravy-biscuit|comes_first 3% | Carprofen 75 mg: no less vomiting so far 23%
+doxy-sick-dog             40 |   78%   21    10%    15%    0% |           0%       98%    0%    0% |    78% | is_it_working:doxycycline|drug:doxycycline|not_eased 8%, is_it_working:doxycycline|drug:doxycycline|cannot_tell 3% |
+apoquel-missed-dog        40 |   75%   20    40%    43%   35% |           0%        0%    0%    0% |    75% | is_it_working:apoquel|drug:apoquel|more 33%, is_it_working:apoquel|drug:apoquel|leaving_food 8%, is_it_working:apoquel|drug:apoquel|same 3% | It was less on Apoquel 5.4 mg, but the itching is picking up 28%, It was less on Apoquel 5.4 mg, then the itching came back 5%, No change in itching on Apoquel 5.4 mg yet 3%
+lysine-sneeze-cat         40 |   83%    0    63%    63%    0% |           0%        0%    0%    0% |    83% | is_it_working:lysine|drug:lysine|more 63%, cannot_see_eating|eating|leaving 3%, is_it_working:lysine|drug:lysine|fewer 3% |
+sunday-bacon-dog          40 |    5%   68    10%    20%    0% |          30%   53   0%    0%    0% |    35% | day_before:diarrhea:food:dental-chew|food:dental-chew|comes_first 3%, what_was_new:diarrhea:20591|protein:pork|new_before 3%, what_was_new:diarrhea:20633|protein:pork|new_before 3% |
+empty-tummy-dog           40 |    0%          3%    33%    0% |          25%    0   0%   60%    0% |    25% | what_was_new:vomit:20629|food:bedtime-biscuit|new_before 3% |
+kidney-decline-cat        40 |    0%          0%    33%    0% |         100%    0   0%   15%    0% |   100% |  |
+two-cat-mess              40 |    0%         20%    35%    0% |           0%       33%    0%    0% |     0% | right_after|any|comes_first 13%, what_was_new:vomit:20625|food:soft-treats|new_before 3%, right_after|form:dry|comes_first 3% |
+diet-trial-dog            40 |    3%    0    13%    15%   13% |           0%        0%    0%    0% |     3% | day_before:scratch:food:hydrolysed-treat|food:hydrolysed-treat|comes_first 5%, day_before:itch:food:hydrolysed-treat|food:hydrolysed-treat|comes_first 5%, day_before:itch:food:hydrolysed-treat|food:hydrolysed-treat|goes_with 3% | Hydrolysed treat, then scratching 5%, Hydrolysed treat, then itching 5%, Hydrolysed treat around bad days 5%
+something: 440 logs | clues right 43%, wrong 15%, never 14% | today right 14%, half 30%, wrong 7%, never 8% | either right 57%
+nothing: 280 logs | clues right 0%, wrong 6%, never 0% | today right 0%, half 3%, wrong 4%, never 0% | either right 0%

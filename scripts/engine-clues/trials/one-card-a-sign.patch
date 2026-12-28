@@ -1,0 +1,17 @@
+--- a/scripts/engine-clues/clueTier.ts
++++ b/scripts/engine-clues/clueTier.ts
+@@ -141,7 +141,13 @@
+   const tired = (c: Clue): boolean => old(c) && !fewerMeals(c)
+   const aside = (c: Clue): boolean => (old(c) && !fewerMeals(c) && (c.points.way === 'unseen' || c.points.way === 'unweighed' || (c.points.way === 'cannot_tell' && (!c.facts.why || c.facts.why === 'came_first')))) || (above.warning && goodNews(c))
+   const shown = clues.filter((c) => !(above.warning && asksToWait(c))).sort((a, b) => rank(a) + (tired(a) ? 10 : 0) - rank(b) - (tired(b) ? 10 : 0))
+-  const home = shown.filter((c) => !aside(c)).slice(0, SHELF_CAP)
++  // Trial: one medicine card for each sign on Home. The next one about the same sign is one tap away.
++  const home: ShelfClue[] = []
++  for (const c of shown.filter((x) => !aside(x))) {
++    if (home.length === SHELF_CAP) break
++    if (c.kind === 'is_it_working' && home.some((h) => h.kind === 'is_it_working' && h.points.sign === c.points.sign)) continue
++    home.push(c)
++  }
+   const called = above.calledFor ?? null
+   const stands = called !== null && k.now - called <= CALL_STANDS_DAYS * DAY && !k.visits.some((v) => k.day(v.at) >= k.day(called))
+   const any = shown.length > 0 || dropped.length > 0

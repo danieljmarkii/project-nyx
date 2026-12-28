@@ -1,0 +1,80 @@
+The fair food test, taken by made up owners: food that acts in 25 minutes, then in 60 (testFairTest.deno.ts)
+
+pet                             offered  day  weeks  names  points at the food | no answer | points elsewhere ; back with the food ; points at the food if she counts every vomit
+new-food-and-drug-together          90%   62      3     18  100% | 0% | 0% ; 67% ; counting all: 56%   named: form:dry 18
+eats-less-on-the-drug               10%  110      5      2  50% | 0% | 50% ; 50% ; counting all: 0%   named: form:dry 2
+stops-logging-breakfast             25%   30      3      5  0% | 0% | 100% ; 0% ; counting all: 0%   named: form:dry 2, form:wet 3
+two-problems                        75%  138      6     15  93% | 7% | 0% ; 87% ; counting all: 13%   named: form:dry 15
+out-at-work                          5%  208      8      1  0% | 100% | 0% ; 0% ; counting all: 0%   named: food:salmon-wet 1
+grazer                               5%   36      4      1  100% | 0% | 0% ; 0% ; counting all: 0%   named: food:beef-wet 1
+dry-food-careful                   100%   78      5     20  70% | 25% | 5% ; 65% ; counting all: 5%   named: form:dry 20
+dry-food-ordinary                   85%  134      6     17  94% | 6% | 0% ; 82% ; counting all: 6%   named: form:dry 17
+dry-food-careless                   20%  184      6      4  100% | 0% | 0% ; 100% ; counting all: 0%   named: form:dry 4
+dry-food-after-a-diet-change        55%  130      5     11  82% | 18% | 0% ; 64% ; counting all: 18%   named: form:dry 11
+any-meal                             5%  170      8      1  0% | 0% | 100% ; 0% ; counting all: 0%   named: form:wet 1
+breakfast-hour                      40%  146      6      8  13% | 25% | 63% ; 13% ; counting all: 0%   named: form:dry 8
+one-treat                           65%  106      7     13  100% | 0% | 0% ; 92% ; counting all: 38%   named: food:chew 13
+second-kind                         95%   52      5     19  89% | 0% | 11% ; 84% ; counting all: 84%   named: form:dry 19
+dry-food-and-a-harmless-pill        70%  122      6     14  93% | 7% | 0% ; 79% ; counting all: 21%   named: form:dry 14
+dry-food-then-a-blockage           100%   62      5     20  90% | 5% | 5% ; 90% ; counting all: 40%   named: form:dry 20
+two-cats-one-log                    25%  142      6      5  60% | 40% | 0% ; 40% ; counting all: 0%   named: form:dry 5
+chew-and-scraps                     85%  102      7     17  100% | 0% | 0% ; 100% ; counting all: 35%   named: food:chew 17
+dry-food-an-hour-later              15%   88      4      3  67% | 33% | 0% ; 0% ; counting all: 0%   named: form:dry 3
+pet                             offered  day  weeks  names  points at the food | no answer | points elsewhere ; back with the food ; points at the food if she counts every vomit
+new-food-and-drug-together          90%   48      3     18  100% | 0% | 0% ; 61% ; counting all: 28%   named: form:dry 18
+eats-less-on-the-drug               20%  184      6      4  0% | 25% | 75% ; 0% ; counting all: 0%   named: form:dry 3, form:wet 1
+stops-logging-breakfast             15%   24      3      3  0% | 0% | 100% ; 0% ; counting all: 0%   named: form:dry 1, form:wet 2
+two-problems                        65%   84      5     13  85% | 15% | 0% ; 69% ; counting all: 15%   named: form:dry 13
+finds-it-and-mostly-says-so          5%   82      3      1  0% | 100% | 0% ; 0% ; counting all: 0%   named: form:dry 1
+dry-food-careful                   100%   84      5     20  80% | 20% | 0% ; 75% ; counting all: 20%   named: form:dry 20
+dry-food-ordinary                   80%  112      6     16  100% | 0% | 0% ; 94% ; counting all: 25%   named: form:dry 16
+dry-food-careless                   30%  154      8      6  100% | 0% | 0% ; 100% ; counting all: 0%   named: form:dry 6
+dry-food-after-a-diet-change        45%  126      4      9  100% | 0% | 0% ; 67% ; counting all: 33%   named: form:dry 9
+any-meal                            15%  140      8      3  0% | 0% | 100% ; 0% ; counting all: 0%   named: form:dry 1, form:wet 2
+any-meal-forgets-dry                20%  132      5      4  0% | 0% | 100% ; 0% ; counting all: 0%   named: form:dry 3, form:wet 1
+breakfast-hour                      45%   86      8      9  11% | 44% | 44% ; 11% ; counting all: 0%   named: form:dry 9
+one-treat                           85%  136      8     17  100% | 0% | 0% ; 76% ; counting all: 41%   named: food:chew 17
+second-kind                        100%   48      5     20  95% | 5% | 0% ; 95% ; counting all: 95%   named: form:dry 20
+dry-food-and-a-harmless-pill        75%  120      6     15  73% | 27% | 0% ; 73% ; counting all: 13%   named: form:dry 15
+dry-food-then-a-blockage           100%   56      5     20  80% | 15% | 5% ; 80% ; counting all: 35%   named: form:dry 20
+two-cats-one-log                    40%  166      6      8  88% | 0% | 13% ; 63% ; counting all: 0%   named: form:dry 8
+chew-and-scraps                     80%  102      7     16  100% | 0% | 0% ; 69% ; counting all: 31%   named: food:chew 16
+dry-food-an-hour-later              35%  148      4      7  86% | 14% | 0% ; 29% ; counting all: 43%   named: form:dry 7
+pet                             offered  day  weeks  names  points at the food | no answer | points elsewhere ; back with the food ; points at the food if she counts every vomit
+new-food-and-drug-together          70%   54      3     14  100% | 0% | 0% ; 50% ; counting all: 64%   named: form:dry 14
+eats-less-on-the-drug                5%  110      5      1  100% | 0% | 0% ; 100% ; counting all: 0%   named: form:dry 1
+stops-logging-breakfast             25%   34      3      5  0% | 20% | 80% ; 0% ; counting all: 0%   named: form:dry 2, form:wet 3
+two-problems                        45%  124      5      9  89% | 11% | 0% ; 44% ; counting all: 11%   named: form:dry 9
+out-at-work                          5%  208      8      1  0% | 100% | 0% ; 0% ; counting all: 0%   named: food:salmon-wet 1
+grazer                               5%   36      4      1  100% | 0% | 0% ; 0% ; counting all: 0%   named: food:beef-wet 1
+dry-food-careful                    90%   98      5     18  83% | 11% | 6% ; 72% ; counting all: 22%   named: form:dry 18
+dry-food-ordinary                   55%  136      4     11  82% | 18% | 0% ; 82% ; counting all: 27%   named: form:dry 11
+dry-food-careless                   15%  156      5      3  100% | 0% | 0% ; 67% ; counting all: 33%   named: form:dry 3
+dry-food-after-a-diet-change        45%  134      5      9  89% | 11% | 0% ; 56% ; counting all: 33%   named: form:dry 8, form:treat 1
+any-meal-forgets-dry                 5%  128      8      1  0% | 0% | 100% ; 0% ; counting all: 0%   named: food:salmon-wet 1
+breakfast-hour                      25%  180      6      5  40% | 60% | 0% ; 20% ; counting all: 0%   named: form:dry 5
+one-treat                           55%  106      7     11  100% | 0% | 0% ; 73% ; counting all: 36%   named: food:chew 11
+second-kind                         90%   56      5     18  83% | 0% | 17% ; 67% ; counting all: 83%   named: form:dry 18
+dry-food-and-a-harmless-pill        35%  126      4      7  86% | 14% | 0% ; 57% ; counting all: 14%   named: form:dry 7
+dry-food-then-a-blockage            95%   66      5     19  79% | 5% | 16% ; 68% ; counting all: 42%   named: form:dry 19
+chew-and-scraps                     75%  114      6     15  100% | 0% | 0% ; 73% ; counting all: 47%   named: food:chew 15
+dry-food-an-hour-later              15%   88      4      3  67% | 33% | 0% ; 0% ; counting all: 0%   named: form:dry 3
+pet                             offered  day  weeks  names  points at the food | no answer | points elsewhere ; back with the food ; points at the food if she counts every vomit
+new-food-and-drug-together          70%   72      3     14  93% | 7% | 0% ; 43% ; counting all: 64%   named: form:dry 14
+eats-less-on-the-drug               10%   64      6      2  0% | 0% | 100% ; 0% ; counting all: 0%   named: form:wet 1, form:dry 1
+stops-logging-breakfast             15%   28      3      3  33% | 0% | 67% ; 0% ; counting all: 0%   named: form:dry 1, form:wet 2
+two-problems                        60%   84      5     12  75% | 25% | 0% ; 25% ; counting all: 8%   named: form:dry 12
+finds-it-and-mostly-says-so          5%   82      3      1  0% | 100% | 0% ; 0% ; counting all: 0%   named: form:dry 1
+dry-food-careful                   100%  118      5     20  90% | 10% | 0% ; 55% ; counting all: 25%   named: form:dry 20
+dry-food-ordinary                   45%  112      5      9  100% | 0% | 0% ; 78% ; counting all: 22%   named: form:dry 9
+dry-food-careless                   10%  204      6      2  100% | 0% | 0% ; 50% ; counting all: 50%   named: form:dry 2
+dry-food-after-a-diet-change        35%  138      4      7  100% | 0% | 0% ; 43% ; counting all: 29%   named: form:dry 7
+any-meal-forgets-dry                25%   98      5      5  40% | 0% | 60% ; 0% ; counting all: 0%   named: food:salmon-wet 1, form:wet 2, form:dry 2
+breakfast-hour                      30%  108      6      6  50% | 33% | 17% ; 33% ; counting all: 0%   named: form:dry 6
+one-treat                           65%  144      7     13  85% | 15% | 0% ; 38% ; counting all: 31%   named: food:chew 13
+second-kind                        100%   48      5     20  95% | 5% | 0% ; 60% ; counting all: 95%   named: form:dry 20
+dry-food-and-a-harmless-pill        50%  132      5     10  90% | 10% | 0% ; 60% ; counting all: 30%   named: form:dry 10
+dry-food-then-a-blockage           100%   58      5     20  85% | 10% | 5% ; 75% ; counting all: 40%   named: form:dry 20
+two-cats-one-log                    10%  200      5      2  100% | 0% | 0% ; 0% ; counting all: 0%   named: form:dry 2
+chew-and-scraps                     70%  108      6     14  100% | 0% | 0% ; 57% ; counting all: 36%   named: food:chew 13, form:treat 1
+dry-food-an-hour-later              35%  148      4      7  86% | 14% | 0% ; 29% ; counting all: 43%   named: form:dry 7

@@ -1,0 +1,44 @@
+Both engines on the repo's own made up pets, read once a week, 40 runs of each (testCorpus.deno.ts)
+
+pet                                   n   clue nights  today nights   which clues | which of today's pattern cards
+null-staple-1pm                      40     0%     0%     0%     0%   no_weight:unweighed 8, cannot_see_eating:unseen 5 |
+null-staple-3pm-bursty               40     8%     2%     0%     0%   no_weight:unweighed 85, day_before:comes_first 5, what_was_new:new_before 3, cannot_see_eating:unseen 3 |
+null-rotating-1pm                    40     0%     0%     0%     0%   cannot_see_eating:unseen 3, cannot_see_eating:not_since 3 |
+null-rotating-3pm-bursty             40     3%     0%    10%     1%   no_weight:unweighed 78, cannot_see_eating:not_since 5, right_after:comes_first 3 | timeofday_clustering 8, postprandial_timing 5
+null-grazer                          40     0%     0%     0%     0%   no_weight:unweighed 33, cannot_see_eating:not_since 5 |
+null-wandering-365                   40     8%     1%    13%     1%   no_weight:unweighed 80, day_before:comes_first 8, day_before:goes_with 5, cannot_see_eating:not_since 5 | timeofday_clustering 10, food_symptom_correlation 3
+null-attrition-365                   40     0%     0%     0%     0%   cannot_see_eating:unseen 28, no_weight:unweighed 15, cannot_see_eating:not_since 13 |
+null-found-piles                     40     5%     2%     0%     0%   no_weight:unweighed 40, day_before:comes_first 5, cannot_see_eating:unseen 3 |
+null-two-cat-home a                  40     0%     0%     0%     0%   no_weight:unweighed 45, cannot_see_eating:not_since 8 |
+null-two-cat-home b                  40     3%     0%     0%     0%   no_weight:unweighed 15, day_before:comes_first 3 |
+null-dog-indiscretion                40    20%     6%    10%     1%   no_weight:unweighed 73, day_before:comes_first 20 | timeofday_clustering 10
+null-species-other                   40     0%     0%     0%     0%   no_weight:unweighed 18 |
+null-trial-at-peak                   40     0%     0%     5%     0%   no_weight:unweighed 100, cannot_see_eating:unseen 3, cannot_see_eating:not_since 3 | timeofday_clustering 3, empty_stomach_timing 3
+null-event-dependent-feeding         40     5%     3%     3%     0%   no_weight:unweighed 85, day_before:comes_first 5 | timeofday_clustering 3
+inj-enteropathy-onset                40     5%     0%    45%     3%   no_weight:unweighed 100, cannot_see_eating:not_since 13, what_was_new:new_before 3, day_before:comes_first 3 | timeofday_clustering 28, empty_stomach_timing 15, food_symptom_correlation 3, postprandial_timing 3
+inj-protein-reaction-rr3             40     8%     2%     5%     0%   no_weight:unweighed 83, day_before:comes_first 8, cannot_see_eating:unseen 3, day_before:goes_with 3, cannot_see_eating:not_since 3 | empty_stomach_timing 3, timeofday_clustering 3
+inj-protein-reaction-hidden          40     5%     0%    20%     5%   no_weight:unweighed 88, day_before:comes_first 5, cannot_see_eating:not_since 5 | food_symptom_correlation 13, timeofday_clustering 8
+inj-postprandial                     40    23%     9%    53%     9%   no_weight:unweighed 95, right_after:comes_first 18, cannot_see_eating:not_since 8, day_before:comes_first 5, what_was_new:new_before 3 | timeofday_clustering 50, postprandial_timing 13
+inj-early-morning-bilious            40     0%     0%     5%     0%   no_weight:unweighed 83, cannot_see_eating:not_since 5, cannot_see_eating:unseen 3 | timeofday_clustering 5
+inj-rate-doubling                    40     5%     1%    18%     1%   no_weight:unweighed 100, cannot_see_eating:not_since 3, right_after:comes_first 3, day_before:comes_first 3 | timeofday_clustering 15, empty_stomach_timing 3
+inj-red-flag                         40     3%     1%     0%     0%   no_weight:unweighed 8, right_after:comes_first 3 |
+inj-trial-responder                  40     0%     0%    13%     2%   no_weight:unweighed 100 | timeofday_clustering 13, empty_stomach_timing 3, postprandial_timing 3
+inj-trial-non-responder              40     0%     0%    30%     3%   no_weight:unweighed 100, cannot_see_eating:not_since 20 | timeofday_clustering 20, empty_stomach_timing 10
+inj-cough-and-vomit                  40    20%     7%    48%     5%   no_weight:unweighed 100, day_before:comes_first 18, cannot_see_eating:not_since 10, what_was_new:new_before 3 | timeofday_clustering 33, food_symptom_correlation 10, empty_stomach_timing 8, postprandial_timing 5
+inj-kennel-cough-gag                 40     3%     1%    10%     1%   no_weight:unweighed 63, cannot_see_eating:not_since 3, right_after:comes_first 3 | timeofday_clustering 8, empty_stomach_timing 3
+wt-null-sparse-home                  40     0%     0%     0%     0%    |
+wt-null-sparse-noisy                 40     5%     1%     0%     0%   day_before:comes_first 5, no_weight:unweighed 3, cannot_see_eating:not_since 3 |
+wt-loss-weekly                       40     3%     0%     0%     0%   cannot_see_eating:not_since 8, day_before:comes_first 3, cannot_see_eating:unseen 3 |
+wt-loss-sparse                       40     0%     0%     0%     0%   no_weight:unweighed 3 |
+wt-clinic-only-loss                  40     0%     0%     0%     0%   no_weight:unweighed 8, cannot_see_eating:not_since 5, cannot_see_eating:unseen 5 |
+wt-legacy-profile-true-loss          40     3%     1%     0%     0%   no_weight:unweighed 5, cannot_see_eating:unseen 3, day_before:comes_first 3 |
+wt-legacy-profile-guess              40     0%     0%     0%     0%   cannot_see_eating:unseen 8, no_weight:unweighed 3 |
+own-answers-vet-knows                40     5%     1%    53%     7%   no_weight:unweighed 100, cannot_see_eating:not_since 13, day_before:comes_first 5, day_before:goes_with 3, cannot_see_eating:unseen 3 | timeofday_clustering 40, empty_stomach_timing 13, postprandial_timing 8, food_symptom_correlation 3
+own-visit-with-recheck               40     5%     1%    43%     6%   cannot_see_eating:unseen 5, cannot_see_eating:not_since 3, what_was_new:new_before 3, day_before:comes_first 3 | timeofday_clustering 33, food_symptom_correlation 8, postprandial_timing 5, empty_stomach_timing 3
+own-vaccine-visit                    40     0%     0%    28%     4%   no_weight:unweighed 100, cannot_see_eating:not_since 8 | timeofday_clustering 18, postprandial_timing 5, empty_stomach_timing 3, food_symptom_correlation 3
+own-lapse-flat                       40     3%     1%    30%     3%   no_weight:unweighed 100, cannot_see_eating:not_since 15, right_after:comes_first 3 | timeofday_clustering 23, postprandial_timing 5, food_symptom_correlation 3, empty_stomach_timing 3
+own-lapse-doubling                   40     3%     1%    38%     3%   no_weight:unweighed 100, cannot_see_eating:not_since 10, day_before:comes_first 3, cannot_see_eating:unseen 3 | timeofday_clustering 28, empty_stomach_timing 13, food_symptom_correlation 3
+own-visit-then-doubling              40     5%     0%    55%     7%   no_weight:unweighed 100, cannot_see_eating:not_since 10, what_was_new:new_before 3, cannot_see_eating:unseen 3, day_before:comes_first 3 | timeofday_clustering 33, food_symptom_correlation 18, postprandial_timing 5, empty_stomach_timing 5
+own-visit-doubling-fixed             40    13%     2%    40%     5%   no_weight:unweighed 100, cannot_see_eating:not_since 15, day_before:comes_first 8, what_was_new:new_before 5, cannot_see_eating:unseen 5 | timeofday_clustering 23, food_symptom_correlation 15, empty_stomach_timing 13
+own-vet-knows-improves               40     3%     0%    30%     3%   no_weight:unweighed 100, cannot_see_eating:not_since 3, what_was_new:new_before 3, cannot_see_eating:unseen 3 | timeofday_clustering 23, empty_stomach_timing 5, food_symptom_correlation 3, postprandial_timing 3
+ALL NULL PETS                       560     4%     1%     3%     0%   no_weight:unweighed 48, day_before:comes_first 3, cannot_see_eating:unseen 3, cannot_see_eating:not_since 3, day_before:goes_with 0, right_after:comes_first 0, what_was_new:new_before 0 | timeofday_clustering 2, postprandial_timing 0, food_symptom_correlation 0, empty_stomach_timing 0

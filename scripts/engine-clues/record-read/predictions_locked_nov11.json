@@ -1,0 +1,217 @@
+{
+ "what": "Predictions two separate readers wrote down after seeing the record only up to the end of November 11, 2026. Written before anything after that date was tested. Neither reader could see the later weeks, each other's work, or any earlier round.",
+ "tests_run_before_predicting": {
+  "biostatistician": 125,
+  "pattern_hunter": 190
+ },
+ "window": "2026-11-12 to 2026-12-25",
+ "predictions": [
+  {
+   "id": "B1",
+   "reader": "biostatistician",
+   "claim": "Vomiting carries on at a middling rate: lower than the October 9 to November 11 pace, but it does not stop.",
+   "exact_test": "vomits.csv, drop rows with exact_duplicate_of_previous True. Date each bout by its earliest row. Count distinct bout values dated 2026-11-12 to 2026-12-25 (44 days).",
+   "predicted_value": "14 bouts (range 9 to 21)",
+   "wrong_if": "The count is below 9 or above 21.",
+   "confidence_percent": 76
+  },
+  {
+   "id": "B2",
+   "reader": "biostatistician",
+   "claim": "Known-time vomits still mostly come within 30 minutes of dry kibble.",
+   "exact_test": "Bouts dated Nov 12 to Dec 25, first row, how not equal to 'found'. For each, take the latest meals.csv row with time <= vomit time (at a tie, count it as dry if any tied row is dry_kibble). Numerator: that row has format dry_kibble and the vomit is 30 minutes or less later. Denominator: all such bouts. Void if fewer than 6 bouts or if dry_kibble rows average under 1 a day.",
+   "predicted_value": "65% (range 45% to 85%)",
+   "wrong_if": "The share is below 45%.",
+   "confidence_percent": 76
+  },
+  {
+   "id": "B3",
+   "reader": "biostatistician",
+   "claim": "Wet food is almost never the last feed before a quick vomit.",
+   "exact_test": "Same bouts and last-feed rule as P2. Numerator: bouts whose last feed has format wet_canned and is 30 minutes or less before. Denominator: all meals.csv rows with format wet_canned dated Nov 12 to Dec 25. Also compute the same rate for dry_kibble. Void if there are fewer than 40 wet rows.",
+   "predicted_value": "0.7% of wet feeds (range 0% to 2%), and lower than the dry rate",
+   "wrong_if": "The wet rate is above 2%, or is equal to or above the dry rate.",
+   "confidence_percent": 77
+  },
+  {
+   "id": "B4",
+   "reader": "biostatistician",
+   "claim": "The risk per dry feed stays above its level of July 26 to October 8 (3.7%).",
+   "exact_test": "Numerator: bouts counted as dry in P2. Denominator: meals.csv rows with format dry_kibble dated Nov 12 to Dec 25. Void if there are fewer than 44 dry rows.",
+   "predicted_value": "6.5% (range 3.7% to 11%)",
+   "wrong_if": "The rate is 3.7% or lower, or above 11%.",
+   "confidence_percent": 64
+  },
+  {
+   "id": "B5",
+   "reader": "biostatistician",
+   "claim": "A vomiting day does not raise the chance of vomiting the next day.",
+   "exact_test": "days.csv, Nov 12 to Dec 25, 43 pairs of consecutive days. A = share of days with bouts > 0 among days whose previous day had bouts > 0. B = the same share among days whose previous day had bouts = 0. Statistic: A divided by B. Void if B is 0 or if there are fewer than 6 vomiting days.",
+   "predicted_value": "Ratio 1.0 (range 0.3 to 1.7)",
+   "wrong_if": "The ratio is above 1.7.",
+   "confidence_percent": 72
+  },
+  {
+   "id": "B6",
+   "reader": "biostatistician",
+   "claim": "Some coughs are logged, but fewer than the pace of July 26 to September 20, which would give 17 in 44 days.",
+   "exact_test": "other_events.csv, count rows with type = 'cough' dated Nov 12 to Dec 25.",
+   "predicted_value": "8 coughs (range 3 to 16)",
+   "wrong_if": "The count is below 3 or above 16.",
+   "confidence_percent": 75
+  },
+  {
+   "id": "B7",
+   "reader": "biostatistician",
+   "claim": "If a steroid course is given, coughs per day are lower on the course than off it.",
+   "exact_test": "Only if doses.csv has prednisolone (or another steroid) on 5 or more dates from Nov 12 to Dec 25. On = first dose date to last dose date plus 2 days. Off = all other days in the window. Compare coughs per day from other_events.csv. Void if off days number fewer than 7 or if there are no coughs in the whole window.",
+   "predicted_value": "On to off rate ratio 0.5 (range 0 to 1.0)",
+   "wrong_if": "The on rate is equal to or higher than the off rate.",
+   "confidence_percent": 62
+  },
+  {
+   "id": "B8",
+   "reader": "biostatistician",
+   "claim": "If a new steroid course is given, vomiting does not stop in its first days: at least one bout comes in the first 7 days.",
+   "exact_test": "Only if doses.csv has prednisolone (or another steroid) on 5 or more dates in the window and no steroid dose in the 14 days before the first one. Count distinct bouts dated from the first dose date to that date plus 6 days. Void if the first dose is after December 19.",
+   "predicted_value": "2 bouts (range 1 to 4)",
+   "wrong_if": "There are 0 bouts in those 7 days.",
+   "confidence_percent": 80
+  },
+  {
+   "id": "B9",
+   "reader": "biostatistician",
+   "claim": "Bile stays uncommon in vomit photos.",
+   "exact_test": "Bouts dated Nov 12 to Dec 25 with any row where photo_bile is 'yes' or 'no'. Share of those bouts with any 'yes'. Void if there are fewer than 5 such bouts.",
+   "predicted_value": "12% (range 0% to 25%)",
+   "wrong_if": "The share is above 25%.",
+   "confidence_percent": 68
+  },
+  {
+   "id": "B10",
+   "reader": "biostatistician",
+   "claim": "Most vomits are still seen as they happen rather than found later.",
+   "exact_test": "Bouts dated Nov 12 to Dec 25, first row of each. Share with how = 'found'. Void if there are fewer than 6 bouts.",
+   "predicted_value": "13% (range 0% to 25%)",
+   "wrong_if": "The share is above 25%.",
+   "confidence_percent": 70
+  },
+  {
+   "id": "B11",
+   "reader": "biostatistician",
+   "claim": "There is at least one vomit-free run of 7 whole days or more, and it means little.",
+   "exact_test": "days.csv, Nov 12 to Dec 25. Longest run of consecutive dates with bouts = 0.",
+   "predicted_value": "8 days (range 7 to 14)",
+   "wrong_if": "The longest run is 6 days or fewer, or 15 or more.",
+   "confidence_percent": 63
+  },
+  {
+   "id": "B12",
+   "reader": "biostatistician",
+   "claim": "Sneezing is still logged more often on cetirizine days than on other days, because the sneeze prompts the pill.",
+   "exact_test": "days.csv, Nov 12 to Dec 25. Share of days with sneeze > 0 among days with cet > 0, divided by the same share among days with cet = 0. Void if there are fewer than 4 cet days, more than 35 cet days, or fewer than 3 sneeze days.",
+   "predicted_value": "Ratio 2.5 (range 1.3 to 8)",
+   "wrong_if": "The ratio is 1.3 or lower. A zero share on days without cetirizine counts as right.",
+   "confidence_percent": 66
+  },
+  {
+   "id": "H1",
+   "reader": "pattern_hunter",
+   "claim": "Quick vomits stay a kibble thing: dry feeds are followed by a vomit within 15 minutes at least 4 times as often as all other feeds.",
+   "exact_test": "meals.csv with time from 2026-11-12 00:00 to before 2026-12-26. vomits.csv: drop exact_duplicate_of_previous = True, keep the first row of each bout, drop how = found. A feed is a hit if a bout time is from 0 to 15 minutes after the feed time. Rate A = hits / feeds with format dry_kibble. Rate B = hits / all other feeds, counting blank or mixed formats as other. Statistic = A / B; if B is 0 use 0.5 hits in its place.",
+   "predicted_value": "Dry 7% (range 3 to 13%); other 0.4% (range 0 to 1.5%); ratio at least 4",
+   "wrong_if": "The ratio is below 4, or dry feeds have no hits",
+   "confidence_percent": 88
+  },
+  {
+   "id": "H2",
+   "reader": "pattern_hunter",
+   "claim": "Evening kibble stays oddly safe.",
+   "exact_test": "Same feeds, bouts and hit rule as P1, dry_kibble only. Evening = feed hour 18 to 23. Statistic = hits / feeds in the evening, and the same for hours 0 to 17.",
+   "predicted_value": "Evening 2% (range 0 to 4%); other hours 9% (range 4 to 16%)",
+   "wrong_if": "The evening rate is 4% or more, or it is not lower than the rate for other hours",
+   "confidence_percent": 72
+  },
+  {
+   "id": "H3",
+   "reader": "pattern_hunter",
+   "claim": "The risk per kibble feed stays at its higher autumn level and does not fall back to the summer level of about 3%.",
+   "exact_test": "Same hit rule as P1. All feeds with format dry_kibble from 2026-11-12 to before 2026-12-26. Statistic = hits / feeds.",
+   "predicted_value": "7% (range 4 to 13%)",
+   "wrong_if": "The rate is below 5%",
+   "confidence_percent": 62
+  },
+  {
+   "id": "H4",
+   "reader": "pattern_hunter",
+   "claim": "Vomiting carries on at a middling pace: it neither stops nor holds the pace of the last 17 days (10 bouts).",
+   "exact_test": "vomits.csv: drop exact_duplicate_of_previous = True, take the first time in each bout, count bouts from 2026-11-12 to before 2026-12-26 (44 days).",
+   "predicted_value": "15 bouts (range 9 to 22)",
+   "wrong_if": "Fewer than 9 or more than 22 bouts",
+   "confidence_percent": 74
+  },
+  {
+   "id": "H5",
+   "reader": "pattern_hunter",
+   "claim": "SURPRISE: although the longest break since October 26 was 3.5 days, there will be at least one full week with no logged vomit.",
+   "exact_test": "Bout start times as in P4, with 2026-11-12 00:00 and 2026-12-26 00:00 added as end points. Statistic = longest gap in days between neighbouring times.",
+   "predicted_value": "8.5 days (range 7 to 14)",
+   "wrong_if": "The longest gap is under 7.0 days",
+   "confidence_percent": 66
+  },
+  {
+   "id": "H6",
+   "reader": "pattern_hunter",
+   "claim": "Bile stays rare in the photo reads.",
+   "exact_test": "vomits.csv rows from 2026-11-12 to before 2026-12-26, not exact duplicates, with photo_bile equal to yes or no. Statistic = yes / (yes + no). Void if fewer than 5 readable photos.",
+   "predicted_value": "10% (range 0 to 20%)",
+   "wrong_if": "More than 20% are yes",
+   "confidence_percent": 64
+  },
+  {
+   "id": "H7",
+   "reader": "pattern_hunter",
+   "claim": "The November cough and sneeze flare is front loaded: busier in the first two weeks than afterwards.",
+   "exact_test": "other_events.csv, type cough or sneeze. Rate 1 = count from 2026-11-12 to before 2026-11-26, divided by 14. Rate 2 = count from 2026-11-26 to before 2026-12-26, divided by 30. Compare.",
+   "predicted_value": "About 8 events in the first 14 days (range 4 to 16); rate 1 about twice rate 2",
+   "wrong_if": "Rate 1 is equal to or lower than rate 2",
+   "confidence_percent": 66
+  },
+  {
+   "id": "H8",
+   "reader": "pattern_hunter",
+   "claim": "SURPRISE: at least one vomiting bout has a cough or sneeze logged in the hour before it.",
+   "exact_test": "Bout start times as in P4. other_events.csv, type cough or sneeze. Count bouts with such an event from 60 minutes before to 0 minutes before the bout time.",
+   "predicted_value": "1 bout (range 1 to 3)",
+   "wrong_if": "The count is 0",
+   "confidence_percent": 56
+  },
+  {
+   "id": "H9",
+   "reader": "pattern_hunter",
+   "claim": "SURPRISE: a vomit that comes well after food marks the start of a bad patch, so another bout follows within 72 hours most of the time.",
+   "exact_test": "Bouts as in P4 with how not equal to found. Late bout = more than 20 minutes since the most recent meals.csv row at or before the bout. Use late bouts from 2026-11-12 to before 2026-12-23. Statistic = share followed by another bout of any kind more than 0 and up to 72 hours later. Void if fewer than 3 late bouts.",
+   "predicted_value": "65% (range 60 to 85%)",
+   "wrong_if": "The share is below 60%",
+   "confidence_percent": 50
+  },
+  {
+   "id": "H10",
+   "reader": "pattern_hunter",
+   "claim": "SURPRISE, long shot: vomits still come after rabbit jerky treats more than time alone would give.",
+   "exact_test": "Treats = meals.csv rows whose food contains RAYNE. For bouts as in P4, share with a treat in the previous 24 hours. Compare with the share of all 10 minute steps from 2026-11-12 to before 2026-12-26 that have a treat in the previous 24 hours. Void if fewer than 8 treats.",
+   "predicted_value": "Bout share minus time share of 15 points or more (range 15 to 35)",
+   "wrong_if": "The difference is under 15 percentage points",
+   "confidence_percent": 35
+  },
+  {
+   "id": "H11",
+   "reader": "pattern_hunter",
+   "claim": "CONDITIONAL: if a new prednisolone course starts, vomiting slows from day 5.",
+   "exact_test": "doses.csv: S = date of the first Prednisolone dose on or after 2026-11-12 that begins a run of at least 7 doses within 14 days. Bouts per day in S+5 to S+20 (cut at December 25, at least 8 days needed) against bouts per day in the 17 days before S, using days before November 12 if needed. Void if there is no such course.",
+   "predicted_value": "Rate ratio 0.5 (range 0.1 to 0.8)",
+   "wrong_if": "The ratio is above 0.8",
+   "confidence_percent": 62
+  }
+ ]
+}

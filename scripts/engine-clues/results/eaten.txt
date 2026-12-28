@@ -1,0 +1,25 @@
+Has she eaten since she was sick (testEaten.deno.ts)
+
+Days with a vomit on a pet who ate after it: how often the question comes up that day or the next
+  careful                              4.5% of 16026
+  careless, logs both at once          4.9% of 1317
+  ordinary                             6.5% of 55849
+  tires of logging                     5.2% of 1642
+  sleeps through it                      6% of 1854
+  marks most of them as found          7.7% of 1475
+  logs in bursts                       0.3% of 2644
+  forgets the dry food                 6.5% of 2814
+  starts a diary                       4.4% of 1600
+  careless                             5.2% of 2379
+  away for a fortnight                 5.4% of 1708
+  out at work                          5.9% of 2792
+  logs treats when worried             6.5% of 1087
+  sitter weeks                          15% of 1422
+  leaves before breakfast                6% of 2082
+  logs only bad days                   3.9% of 1307
+  finds it at mealtimes                6.6% of 1616
+  grazer                               7.5% of 1958
+  all                                    6% of 101572; pets ever asked in about six months 66.3%
+Pets who did not eat, looked at every three hours: asked within 12 hours, 24, 36, ever
+  sick-then-off-food                   2.5%   52.5%   77.5%   77.5%   of 40
+  dog-sick-then-off-food                 0%    2.5%     40%     75%   of 40
