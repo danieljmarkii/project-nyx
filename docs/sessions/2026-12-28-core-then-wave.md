@@ -4,7 +4,7 @@
 
 **One thing:** P3 L1 — Sequencing: what a small fix keeps from starting · check: pending
 
-**Outcome:** shipped via #PRNUM ([CUL-3386](https://linear.app/projectnyx/issue/CUL-3386)). Dispatch builds a project's core first, says when it is done, tries once to break it, runs one wave of fixes sized at two thirds of the core, then lets it ship. The account of what was built and what the review broke is `docs/dispatch-retro-2026-12.md` § 11.9.
+**Outcome:** shipped via #1871 ([CUL-3386](https://linear.app/projectnyx/issue/CUL-3386)). Dispatch builds a project's core first, says when it is done, tries once to break it, runs one wave of fixes sized at two thirds of the core, then lets it ship. The account of what was built and what the review broke is `docs/dispatch-retro-2026-12.md` § 11.9.
 
 ## Choices made on the way
 
