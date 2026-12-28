@@ -1346,6 +1346,8 @@ describe('scripts/steward/merge-check.sh', () => {
       const to = at(s);
       expect(run(FAIL)).toContain('  held      rule 10: review adversarial-reviewer ended FAIL (pass 2 of 2)\n');
       expect(run(FAIL, look(from, to))).toContain('self-merge: open');
+      // The fix is what lies between the look's own ends, never what came after it.
+      expect(run(FAIL, look(from, from))).toContain(NO_FIX);
       expect(run(FAIL, look(from, to).replace('PASS', 'FAIL'))).toContain("  held      rule 10: the second look at adversarial-reviewer's fix ended FAIL");
       expect(run(FAIL, look(from, 'abcdef12'))).toContain('its fix ends at abcdef12, which is not a commit this clone holds');
       const main = head(fx.mainClone).slice(0, 9);

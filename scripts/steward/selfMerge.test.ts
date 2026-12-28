@@ -521,6 +521,8 @@ describe('A12: product paths open on their reviews and plan', () => {
     it('a look that fails, or leaves anything on the harm list, comes to the PM', () => {
       holds([FAIL2, LOOK.replace('PASS', 'FAIL')], /the second look at adversarial-reviewer's fix ended FAIL/);
       holds([FAIL2, LOOK.replace('none', '1')], /left 1 on the harm list/);
+      // And answers nothing: the FAIL it read still says so in its own words.
+      for (const l of [LOOK.replace('PASS', 'FAIL'), LOOK.replace('none', '1')]) holds([FAIL2, l], /^rule 10: review adversarial-reviewer ended FAIL \(pass 2 of 2\)$/);
       // Also where a later full pass, or a change nobody failed, would open it alone.
       const PASSED = ['Review: adversarial-reviewer · PASS · at def5678 · pass 2 of 2'];
       expect(fixed(PASSED).verdict).toBe('open');
