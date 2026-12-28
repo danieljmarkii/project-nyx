@@ -105,10 +105,10 @@ describe('a rendered prompt', () => {
   // Mutation proof: scripts/kept/mutants.ts.
   it('a routine row posts its plan and builds; a plan-gated one still waits', () => {
     const routine = norm(render(pick()));
-    expect(routine).toContain('Post a short plan (**Files.** as bare paths alone, **Reviews.** by agent name and named nowhere else, the approach) on CUL-1917 and in this session. A fork in it');
+    expect(routine).toContain('Post a short plan (**Files.** as bare paths alone, **Reviews.** by agent name and no "review" in any other line, the approach) on CUL-1917 and in this session. A fork in it');
     expect(routine).not.toContain("wait for the PM's go");
     const gated = norm(render(pick({ kind: 'plan', size: 'L' })));
-    expect(gated).toContain("**Reviews.** by agent name and named nowhere else, the approach) on CUL-1917 and in this session, then wait for the PM's go, typed in this session");
+    expect(gated).toContain(`**Reviews.** by agent name and no "review" in any other line, the approach) on CUL-1917 and in this session, then wait for the PM's go, typed in this session`);
   });
 
   it('dispatch carries two gate lines, and no migration row skips its plan go', () => {

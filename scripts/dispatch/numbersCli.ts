@@ -6,7 +6,8 @@
 // facts.json: NumbersInput (numbers.ts), except the queue may be given as `queueNow` (this
 // read of the `Waiting on PM` label: id and createdAt) with `queueAt` (the read's time) and
 // `queuePrev` (the snapshot the last readout printed); the readout then ends with this
-// read's snapshot, for the next one to diff. `--for-pr` breaks every issue id, so the output
+// read's snapshot, for the next one to diff. Give each merged PR its `body` and `head` (the
+// last commit's full sha), and who said merge is read from them. `--for-pr` breaks every issue id, so the output
 // can be pasted into a PR body without its merge closing them (status.ts, prSafe).
 
 import * as fs from 'node:fs';
