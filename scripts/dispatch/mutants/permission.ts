@@ -12,7 +12,7 @@ export const PERMISSION: Mutant[] = [
   { check: "a prompt is this project's", file: F, from: '.filter((l) => l.project === input.alias && l.session)', to: '.filter((l) => l.session)' },
   { check: 'a relaunch reads its session once', file: F, from: '    if (seen.has(session)) continue;\n', to: '' },
   { check: 'one listed twice hides no older one', file: F, from: 'if (seen.has(session)) continue;', to: 'if (seen.has(session)) break;' },
-  { check: 'nor does one at work', file: F, from: 'if (!mayWait(bucket)) continue;', to: 'if (!mayWait(bucket)) break;' },
+  { check: 'nor does one at work', file: F, from: 'if (!mayWait(bucket)) continue;\n    const text', to: 'if (!mayWait(bucket)) break;\n    const text' },
   { check: 'its newest launch names the row', file: F, from: 'new Date(b.at).getTime() - new Date(a.at).getTime());', to: 'new Date(a.at).getTime() - new Date(b.at).getTime());' },
   { check: 'a working or gone session is not read for a prompt', file: F, from: "const mayWait = (bucket?: SessionBucket) => bucket !== 'working' && bucket !== 'gone';", to: 'const mayWait = (_bucket?: SessionBucket) => true;' },
   { check: 'a gone child is not listed', file: F, from: " && bucket !== 'gone';", to: ';' },

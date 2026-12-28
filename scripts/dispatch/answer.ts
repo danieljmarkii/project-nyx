@@ -191,10 +191,10 @@ export function toPass(rec: SessionRecord, self: string): ToPass[] {
     const again = rec.turns.some((t) => t.who === 'session' && readAsks(t.text).some((a) => a.alias === x.ask.alias && a.row === x.ask.row));
     if (!shows.length) return { ...x, state: 'show', ...(again ? { again } : {}) };
     // The last try at it, read or not: a correction that does not read must not leave the old answer standing.
-    const tried = rec.turns.findLast((t) => t.who === 'person' && time(t) >= time(shows[0]) && new RegExp(`\\banswer\\s+#?${x.ask.code}\\b`, 'i').test(t.text));
-    if (tried && !wordsFor(tried.text, x.ask.code)) return { ...x, state: 'unclear', why: clip(tried.text) };
-    const answer = rec.turns.findLast((t) => t.who === 'person' && time(t) >= time(shows[0]) && wordsFor(t.text, x.ask.code));
+    const answer = rec.turns.findLast((t) => t.who === 'person' && time(t) >= time(shows[0]) && new RegExp(`\\banswer\\s+#?${x.ask.code}\\b`, 'i').test(t.text));
     if (!answer) return { ...x, state: 'waits' };
+    const words = wordsFor(answer.text, x.ask.code);
+    if (!words) return { ...x, state: 'unclear', why: clip(answer.text) };
     // The session will read the platform's copy, so it is read here first: one the platform keeps under
     // another id, or says nobody typed, would go out and count for nothing with nobody told here.
     // A phone's message may be kept there under another id (go.ts).
@@ -206,7 +206,7 @@ export function toPass(rec: SessionRecord, self: string): ToPass[] {
     const shown = shows.findLast((t) => time(t) <= time(answer))!;
     const note = noteOf(x.ask.row, x.ask.code, { session: self, shown: shown.uuid, answer: uuid });
     const since = rec.turns.filter((t) => t.who === 'person' && time(t) > time(answer)).map((t) => clip(t.text));
-    return { ...x, state: rec.sent.some((s) => s.session === x.session && s.message.trim() === note) ? 'sent' : 'send', words: wordsFor(answer.text, x.ask.code), note, since };
+    return { ...x, state: rec.sent.some((s) => s.session === x.session && s.message.trim() === note) ? 'sent' : 'send', words, note, since };
   });
 }
 function wordsFor(text: string, code: string): string | undefined {
