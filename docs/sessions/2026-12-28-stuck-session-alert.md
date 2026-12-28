@@ -1,5 +1,7 @@
 # 2026-12-28 · A stuck session reaches the phone (Workflow v3 PR-03)
 
+**Date:** 2026-12-28
+
 **Outcome:** shipped via #1868 ([CUL-3229](https://linear.app/projectnyx/issue/CUL-3229)). A cloud session that waits on a tap or a question, stops on an error, or goes silent mid turn sets off a Linear reminder on the PM's phone. The dispatcher half of the test is still to do.
 
 ## What was unknown, and what it turned out to be
