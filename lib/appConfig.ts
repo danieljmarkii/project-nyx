@@ -125,9 +125,9 @@ export const ALLOWLIST_FLAG_KEYS = [
   'opening_film',
   // CUL-3324 Record: History and Patterns as one page (`record`) and the AI trial on it
   // (`record_ai`), two switches so the page never waits on the AI (Record spec T-1). Both
-  // seeded off by migration 136, neither a card on the shelf. Nothing reads either yet; the
-  // first reader of `record` also retires RECORD_PAGE_OPEN (lib/historyDoors.ts). The server
-  // resolves `record_ai` again before any model call.
+  // seeded off by migration 136, neither a card on the shelf. `record` names
+  // the tab (app/(tabs)/_layout.tsx) and the saved weight's door. The server resolves
+  // `record_ai` again before any model call.
   'record',
   'record_ai',
   'report_composer_v2',

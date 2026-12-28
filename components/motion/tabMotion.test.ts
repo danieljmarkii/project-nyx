@@ -297,12 +297,16 @@ describe('useTabGestures — CUL-2254', () => {
     houseX: valueOf(v.houseX),
     houseY: valueOf(v.houseY),
     minuteDeg: valueOf(v.minuteDeg),
+    threadY: valueOf(v.threadY),
+    entry1: valueOf(v.entry1),
+    entry2: valueOf(v.entry2),
+    entry3: valueOf(v.entry3),
     bowlUnits: valueOf(v.bowlUnits),
     matX: valueOf(v.matX),
     ringUndrawn: valueOf(v.ringUndrawn),
     avatarScale: valueOf(v.avatarScale),
   });
-  const REST = { houseX: 1, houseY: 1, minuteDeg: 0, bowlUnits: 0, matX: 1, ringUndrawn: 0, avatarScale: 1 };
+  const REST = { houseX: 1, houseY: 1, minuteDeg: 0, threadY: 1, entry1: 1, entry2: 1, entry3: 1, bowlUnits: 0, matX: 1, ringUndrawn: 0, avatarScale: 1 };
 
   describe('the beats are the mock’s, derived from its totals and offsets', () => {
     const seqMs = (beats: readonly Beat[], total: number) =>
@@ -387,6 +391,49 @@ describe('useTabGestures — CUL-2254', () => {
     expect(anim?.kind).toBe('spring');
     expect(anim?.value).toBe(result.current.values.minuteDeg);
     expect(anim?.config).toMatchObject({ ...MINUTE_SPRING, toValue: -360, useNativeDriver: true });
+  });
+
+  // CUL-3329, the Record mock's `gesture('thread')`.
+  it('a tap on Record draws the thread down in 300ms, then drops the entries 60, 150 and 240ms after the tap', () => {
+    const { result } = mountG({ index: 0 });
+    act(() => result.current.play(1, 'record'));
+    const { threadY, entry1, entry2, entry3, minuteDeg } = result.current.values;
+    const [thread, ...entries] = started()?.children ?? [];
+    expect(thread.value).toBe(threadY);
+    expect(thread.config).toMatchObject({ toValue: 1, duration: 300, useNativeDriver: true });
+    const mock = Easing.bezier(0.2, 0.7, 0.2, 1);
+    [0.1, 0.3, 0.5, 0.8].forEach((t) => expect(TAB_GESTURE.threadEasing(t)).toBeCloseTo(mock(t), 6));
+    expect(entries.map((e) => e.value)).toEqual([entry1, entry2, entry3]);
+    expect(entries.map((e) => e.config?.delay)).toEqual([60, 150, 240]);
+    entries.forEach((e) => expect(e.config).toMatchObject({ ...TAB_SPRING, toValue: 1, useNativeDriver: true }));
+    // Nothing is drawn until its part starts, and the clock's hand holds.
+    [threadY, entry1, entry2, entry3].forEach((v) => expect(valueOf(v)).toBe(0));
+    expect(valueOf(minuteDeg)).toBe(0);
+  });
+
+  it('Record, left mid-gesture by a tap, a blur or a finish, is the whole icon', () => {
+    const ends: ((m: ReturnType<typeof mountG>) => void)[] = [
+      (m) => m.result.current.play(2, 'foods'),
+      (m) => m.rerender({ index: 1, appActive: false }),
+      () => started()?.cb?.({ finished: true }),
+    ];
+    for (const end of ends) {
+      made = [];
+      const m = mountG({ index: 0 });
+      act(() => m.result.current.play(1, 'record'));
+      m.rerender({ index: 1 });
+      act(() => end(m));
+      expect(atRest(m.result.current.values)).toEqual(REST);
+      m.unmount();
+    }
+  });
+
+  it('Record under Reduce Motion: nothing starts and the icon stays whole', () => {
+    const { result } = mountG({ index: 0 });
+    useReducedMotionStore.setState({ reduceMotion: true });
+    act(() => result.current.play(1, 'record'));
+    expect(made).toHaveLength(0);
+    expect(atRest(result.current.values)).toEqual(REST);
   });
 
   it('a tap on Foods sets the bowl down and spreads the mat, on the native driver', () => {

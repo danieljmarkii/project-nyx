@@ -12,7 +12,7 @@ import { usePetStore } from '../../store/petStore';
 import { useAppActive } from '../../hooks/useAppActive';
 import { useTabDot, useTabGestures, type TabGesture } from '../motion/tabMotion';
 import { openingHandover, openingHouse, openingTabGrey, useOpeningPlaying } from '../motion/openingHandover';
-import { HomeGlyph, HistoryGlyph, FoodsGlyph, type NavGlyph } from './navGlyphs';
+import { HomeGlyph, HistoryGlyph, RecordGlyph, FoodsGlyph, type NavGlyph } from './navGlyphs';
 import {
   petTabAccessibilityLabel,
   resolvePetTabLabel,
@@ -62,6 +62,9 @@ export interface TabBarProps {
     };
   };
   navigateToTab: (routeKey: string) => void;
+  /** Whether History's tab is Record (the `record` switch, CUL-3329). The layout reads the
+   *  switch once and sets the title by it too, so the word and the icon agree. */
+  recordOpen?: boolean;
 }
 
 /**
@@ -78,6 +81,9 @@ const ROUTE_GLYPHS: Record<string, NavGlyph> = {
 
 /** The route whose label is the pet's name (spec §1: "Pet tab = PetAvatar mini"). */
 export const PET_ROUTE_NAME = 'profile';
+
+/** The tab that is Record where the `record` switch is on: same route (Record spec T-2). */
+const HISTORY_ROUTE_NAME = 'history';
 
 /** Home, the tab the opening lands on. */
 const HOME_ROUTE_NAME = 'index';
@@ -196,7 +202,7 @@ export function homeDotSeatFor(args: {
   };
 }
 
-export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBarProps) {
+export function NyxTabBar({ state, descriptors, emitter, navigateToTab, recordOpen = false }: TabBarProps) {
   // Subscribed, not read once: switching pets must re-title the tab, and the
   // selector keeps that to the two fields the bar actually draws.
   const petName = usePetStore((s) => s.activePet?.name ?? null);
@@ -248,7 +254,9 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
         const { options } = descriptors[route.key];
         const isFocused = state.index === index;
         const isPetTab = route.name === PET_ROUTE_NAME;
-        const Icon = ROUTE_GLYPHS[route.name];
+        const isRecordTab = recordOpen && route.name === HISTORY_ROUTE_NAME;
+        const Icon = isRecordTab ? RecordGlyph : ROUTE_GLYPHS[route.name];
+        const gesture = isRecordTab ? 'record' : ROUTE_GESTURES[route.name];
         const inOpening = openingPlaying && isFocused && route.name === HOME_ROUTE_NAME;
         const tint = isFocused ? theme.colorNeutralDark : theme.colorTextTertiary;
 
@@ -278,7 +286,7 @@ export function NyxTabBar({ state, descriptors, emitter, navigateToTab }: TabBar
               if (!isFocused && !event.defaultPrevented) {
                 // The tap is the trigger, never the index change (mock §03 rule 1).
                 dot.travel(index);
-                gestures.play(index, ROUTE_GESTURES[route.name]);
+                gestures.play(index, gesture);
                 navigateToTab(route.key);
               }
             }}

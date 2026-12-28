@@ -256,17 +256,10 @@ export function visitClipsHistoryHref(petId: string, nowMs: number = Date.now())
 }
 
 /**
- * Whether Record is open for this account. Off for everyone, and a constant because there
- * is no Record page to name yet. The `record` switch exists (CUL-3324) and nothing reads it.
- * `lib/historyDoors.test.ts` fails the day the first screen reads it while this still stands
- * in for it, so the real read cannot be forgotten.
- */
-export const RECORD_PAGE_OPEN: boolean = false;
-
-/**
  * The saved weight's door: History on weights, on the pet it was saved for, or Record's
  * Weight view once Record is open. One route for both, because Record keeps `/history`
- * (Record spec T-2); only the words change.
+ * (Record spec T-2); only the words change. `recordOpen` is the `record` switch, the one the
+ * tab's own name reads.
  */
 export function savedWeightDoor(
   petId: string,
