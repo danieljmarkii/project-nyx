@@ -50,6 +50,7 @@ import {
   visitFormQuoteLabel,
   visitFormTitle,
 } from '../../constants/visitSummaryCopy';
+import { SCHEDULE_NOTE_CUE } from '../../constants/eventNoteCue';
 import { MedicationNameChips } from '../medication/MedicationNameChips';
 import { ChipGroup } from '../ui/ChipGroup';
 import { ThemedText } from '../ui/ThemedText';
@@ -688,6 +689,7 @@ export function AddMedicationModal({
               autoCapitalize="sentences"
               returnKeyType="done"
             />
+            <ThemedText style={styles.noteCue}>{SCHEDULE_NOTE_CUE}</ThemedText>
 
             <ThemedText style={styles.label}>What it's for (optional)</ThemedText>
             <TextInput
@@ -840,6 +842,11 @@ const styles = StyleSheet.create({
   pickHint: {
     fontSize: theme.textXS,
     color: theme.colorTextSecondary,
+  },
+  noteCue: {
+    fontSize: theme.textXS,
+    color: theme.colorTextTertiary,
+    lineHeight: theme.lineHeightXS,
   },
   visitFoot: {
     fontSize: theme.textXS,

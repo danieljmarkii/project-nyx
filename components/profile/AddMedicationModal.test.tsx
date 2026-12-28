@@ -48,6 +48,7 @@ jest.mock('@react-native-community/datetimepicker', () => 'DateTimePicker');
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 import { AddMedicationModal, visitAnswered, type Regimen } from './AddMedicationModal';
+import { SCHEDULE_NOTE_CUE } from '../../constants/eventNoteCue';
 import { usePetStore } from '../../store/petStore';
 
 const PET = 'pet-1';
@@ -115,6 +116,13 @@ beforeEach(() => {
   usePetStore.setState({
     pets: [{ id: PET, name: 'Mochi', species: 'dog' } as never],
     activePet: { id: PET, name: 'Mochi', species: 'dog' } as never,
+  });
+});
+
+describe('schedule notes say where they go (CUL-3417)', () => {
+  it.each([['adding', {}], ['editing', { existingRegimen: EXISTING }]])('%s shows the line once, under the box', (_n, props) => {
+    renderModal(props);
+    expect(screen.getAllByText(SCHEDULE_NOTE_CUE)).toHaveLength(1);
   });
 });
 

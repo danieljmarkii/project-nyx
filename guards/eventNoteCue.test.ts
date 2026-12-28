@@ -7,8 +7,8 @@
 //
 // WHAT COUNTS AS A NOTE BOX: a `<TextInput>` or `<TextField>` whose `value`, `placeholder`,
 // `label`, `accessibilityLabel` or `onChangeText` says "note" or "notice". WHAT COUNTS AS A
-// CUE: `eventNoteCue(` within CUE_WINDOW characters after the field closes, or a look's own cue
-// in the one file that also edits looks. A screen that WRITES an event's typed note and is not
+// CUE: `eventNoteCue(` within CUE_WINDOW characters after the field closes, or the file's own
+// cue from OWN_CUES (a look's note, a medicine's schedule notes). A screen that WRITES an event's typed note and is not
 // one of the three is caught by the write, whatever its box says.
 //
 // WHAT IT DOES NOT CLAIM. It is syntactic. That the right TYPE reaches the cue is the screens'
@@ -26,6 +26,7 @@ import {
   NOTE_NOT_PRINTED,
   NOTE_PRINTED,
   NOTE_MAY_PRINT_WITH_PHOTO,
+  SCHEDULE_NOTE_CUE,
   eventNoteCue,
 } from '../constants/eventNoteCue';
 import { blankComments } from './blankComments';
@@ -34,9 +35,11 @@ import { createFixtureRoot, removeFixtureRoot, writeFixture } from './fixtureRoo
 const ROOT = path.resolve(__dirname, '..');
 const SCAN_DIRS = ['app', 'components'];
 const EVENT_CUE = /\beventNoteCue\(/;
-/** Edits a look's note beside the event's own, so its look box carries the look's cue. */
-const LOOK_CUE_FILES = ['app/edit-event.tsx'];
-const LOOK_CUE = /\bLOOK_NOTE_CUE\b/;
+/** Boxes that write another column and carry that column's own cue. One such box per file. */
+const OWN_CUES: Record<string, RegExp> = {
+  'app/edit-event.tsx': /\bLOOK_NOTE_CUE\b/, // looks.notes, beside the event's own
+  'components/profile/AddMedicationModal.tsx': /\bSCHEDULE_NOTE_CUE\b/, // medications.schedule_notes
+};
 const CUE_WINDOW = 200;
 
 /** The boxes that write `events.notes`. Each must be found AND carry `eventNoteCue`. */
@@ -54,7 +57,6 @@ const OTHER_NOTES: Record<string, { boxes: number; writes: string }> = {
   'components/event/StoolFieldsEditor.tsx': { boxes: 1, writes: 'event_ai_analysis.foreign_material_note' },
   'components/event/VomitFieldsEditor.tsx': { boxes: 1, writes: 'event_ai_analysis.foreign_material_note' },
   'components/historyV2/SearchField.tsx': { boxes: 1, writes: 'nothing: it searches notes' },
-  'components/profile/AddMedicationModal.tsx': { boxes: 1, writes: 'medications.schedule_notes (prints on the vet report)' },
   'components/profile/TrialCompletionSheet.tsx': { boxes: 2, writes: 'diet_trials.outcome_notes (prints on the vet report; the sheet says so)' },
   'components/reportV2/SendSheet.tsx': { boxes: 1, writes: 'the email the owner is sending the vet' },
   'components/vetfiles/VetDocumentMetaSheets.tsx': { boxes: 1, writes: 'a vet document’s notes' },
@@ -64,7 +66,7 @@ const OTHER_NOTES: Record<string, { boxes: number; writes: string }> = {
   'components/vetvisits/VisitSheet.tsx': { boxes: 1, writes: 'vet_visits.notes' },
 };
 
-export interface NoteBox { line: number; hasEventCue: boolean; hasLookCue: boolean }
+export interface NoteBox { line: number; hasEventCue: boolean; hasOwnCue: boolean }
 
 /** Index just past the JSX tag opening at `start`: the first `>` outside braces and quotes. */
 function tagEnd(src: string, start: number): number {
@@ -86,7 +88,7 @@ function tagEnd(src: string, start: number): number {
 
 const NOTE_PROP = /\b(?:value|placeholder|label|accessibilityLabel|onChangeText)=(?:"[^"]*(?:note|notic)|\{[^\n]*(?:note|notic))/i;
 
-export function findNoteBoxes(rawSource: string): NoteBox[] {
+export function findNoteBoxes(rawSource: string, ownCue?: RegExp): NoteBox[] {
   const src = blankComments(rawSource);
   const out: NoteBox[] = [];
   const re = /<(?:TextInput|TextField)\b/g;
@@ -100,7 +102,7 @@ export function findNoteBoxes(rawSource: string): NoteBox[] {
     out.push({
       line: src.slice(0, m.index).split('\n').length,
       hasEventCue: EVENT_CUE.test(after),
-      hasLookCue: LOOK_CUE.test(after),
+      hasOwnCue: ownCue?.test(after) ?? false,
     });
   }
   return out;
@@ -123,7 +125,7 @@ function sources(root: string): string[] {
 export function noteBoxProblems(root: string, others: typeof OTHER_NOTES): string[] {
   const problems: string[] = [];
   for (const rel of sources(root)) {
-    const bare = findNoteBoxes(fs.readFileSync(path.join(root, rel), 'utf8')).filter((b) => !b.hasEventCue && !(b.hasLookCue && LOOK_CUE_FILES.includes(rel)));
+    const bare = findNoteBoxes(fs.readFileSync(path.join(root, rel), 'utf8'), OWN_CUES[rel]).filter((b) => !b.hasEventCue && !b.hasOwnCue);
     const allowed = others[rel]?.boxes ?? 0;
     if (bare.length === allowed) continue;
     problems.push(
@@ -148,6 +150,11 @@ describe('every note box says where the note goes', () => {
   it.each(EVENT_NOTE_BOXES)('%s has a box for the event’s own note, with the event’s cue', (rel) => {
     const boxes = findNoteBoxes(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
     expect(boxes.filter((b) => b.hasEventCue)).toHaveLength(1);
+  });
+
+  it.each(Object.entries(OWN_CUES))('%s has one box carrying its own column’s cue', (rel, cue) => {
+    const boxes = findNoteBoxes(fs.readFileSync(path.join(ROOT, rel), 'utf8'), cue);
+    expect(boxes.filter((b) => b.hasOwnCue)).toHaveLength(1);
   });
 });
 
@@ -246,12 +253,31 @@ describe('the cue is true for each type, by the report’s own source', () => {
   });
 });
 
+describe('a medicine’s schedule notes', () => {
+  const read = (file: string) =>
+    blankComments(fs.readFileSync(path.join(ROOT, 'supabase/functions/generate-report', file), 'utf8'));
+
+  it('the report prints them in exactly the places "may be printed" speaks for', () => {
+    expect(SCHEDULE_NOTE_CUE).toBe(NOTE_MAY_PRINT);
+    // Unlike an event's note, these reach the renderer whole, so the pin is on `render.ts`. A new
+    // or moved line can make the cue untrue: check it, then update this list.
+    expect(read('render.ts').split('\n').filter((l) => /\bscheduleNotes\b/.test(l)).map((l) => l.trim())).toEqual([
+      // A supplement's line on page 1: always.
+      "`${h(m.drugName)}${m.scheduleNotes ? ` &middot; ${h(m.scheduleNotes)}` : ''} &middot; started ${h(",
+      // An ended course's dosing span: only with undosed days inside it.
+      'const notes = m.scheduleNotes?.trim()',
+      // The appendix's adherence cell: only with days nothing was logged.
+      ")}.${m.scheduleNotes?.trim() && m.courseDays.nothingLogged > 0 ? ` ${scheduleNoteBit(m.scheduleNotes.trim())}` : ''}`",
+    ]);
+  });
+});
+
 describe('the detector itself', () => {
   const box = '<TextField\n  placeholder="Add a note (optional)"\n  onChangeText={(t) => set(t > "" ? t : "")}\n/>';
   const cue = '<ThemedText>{eventNoteCue(type)}</ThemedText>';
 
   it('finds a box with no cue, and passes the same box with one', () => {
-    expect(findNoteBoxes(box)).toEqual([{ line: 1, hasEventCue: false, hasLookCue: false }]);
+    expect(findNoteBoxes(box)).toEqual([{ line: 1, hasEventCue: false, hasOwnCue: false }]);
     expect(findNoteBoxes(`${box}\n${cue}`)[0].hasEventCue).toBe(true);
   });
 
