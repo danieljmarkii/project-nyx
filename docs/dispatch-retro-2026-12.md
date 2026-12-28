@@ -581,7 +581,7 @@ The PM asked whether `go project` can run Workflow v3, the project this review l
 
 **What it would have done.** Of 480 rows on 34 run orders, six have a part that merged by itself. Four are finished and their own issue is closed. The other two are open with their main work to do: PR-03 here, and PR-06b on the next round of Links, the go live. ⚠ (§ 11.8) On Links that also left PR-06c free to start first, the row that deletes the `links` flag from production. Its database change would still have waited for the PM's typed number.
 
-**The rule now.** A part that has merged stands for the whole once the whole is closed, or where the row's own Issue cell names that part, as `CUL-1217 (CUL-1568)` did on Out of beta in October. That page is one of the tests, and it caught the first version of this fix, which would have built that row twice. Otherwise the row is what is left, and it says which parts have merged so that its session looks there first. ⚠ (§ 11.8) Replayed on all 480 rows, four change: those two, and the two that wait on them.
+**The rule now.** A part that has merged stands for the whole once the whole is closed ⚠ (§ 11.8), or where the row's own Issue cell names that part, as `CUL-1217 (CUL-1568)` did on Out of beta in October. That page is one of the tests, and it caught the first version of this fix, which would have built that row twice. Otherwise the row is what is left, and it says which parts have merged so that its session looks there first. ⚠ (§ 11.8) Replayed on all 480 rows, four change: those two, and the two that wait on them.
 
 **The go, simulated on this page.** `go project` covers all seven rows. PR-01 and PR-03 start at once, PR-02 waits for the PM's answer on the size of the wave, and the rest follow what they name.
 
@@ -606,7 +606,11 @@ Tests and a replay had checked the last fixes to [#1852](https://github.com/dani
 | The list the PM reads before typing `merge` stopped at 20 lines and did not say so | A failed review, printed last, dropped off it |
 | The simulator's note asked for an old run again while a newer one was already going | Every session that merged was told to do it |
 
-**Two sentences of § 11.7 were wrong.** The three parts of Links PR-06b were all done on December 18, so what is left of it is the PM's own step, sending the version to Apple. Holding PR-06c until then is still right. And nothing told a session which part had merged; now its prompt does.
+**What § 11.7 got wrong.**
+
+- Half of its rule is gone. A part that merged stands for the whole only where the row's own Issue cell names that part. A whole that is closed with only a part merged is no longer taken as built: dispatch says so and puts its line on the page right, and what waits for it stays held until then.
+- The three parts of Links PR-06b were all done on December 18. What is left of it is the PM's own step, sending the version to Apple. Holding PR-06c until then is still right.
+- Nothing told a session which part had merged. Now its prompt does.
 
 **Left as they are.** The first two happen without a word, and we have seen neither. The rest stop and say so, at the cost of a message or a day.
 

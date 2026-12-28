@@ -1192,6 +1192,7 @@ describe('scripts/steward/merge-check.sh', () => {
       const ahead = reviewed(s, [], 'no plan', { sha: 'e'.repeat(40) });
       const r = check(s, ahead.args, ahead.env);
       expect(r.out).toContain(`self-merge: held\n  held      #900's head on GitHub is eeeeeee, not the head checked (${head(s).slice(0, 7)}): push yours, or fetch the one on GitHub, then run this again; no typed merge clears it\n`);
+      expect(r.out.match(/#900's head on GitHub/g)).toHaveLength(1); // and no note says it again
       expect(r.out.trimEnd().endsWith(REDO)).toBe(true);
       expect(r.out).not.toContain("only the PM's typed merge");
       expect(r.code).toBe(2);
@@ -1226,6 +1227,7 @@ describe('scripts/steward/merge-check.sh', () => {
       const held = "self-merge: held\n  held      scripts/steward/checks.ts: ";
       const gone = check(s, ['--pr', '900'], { FAKE_GH_PULLS: path.join(root, 'no-such-folder') }).out;
       expect(gone).toContain(held);
+      expect(gone).not.toContain('more; --all lists them');
       expect(gone).toMatch(/\n {2}note {6}#900 could not be read \(.+\), so nothing here was compared with it: name the head's sha in the merge call\n/);
       const shut = reviewed(s, [], 'no plan', { state: 'closed' });
       expect(check(s, shut.args, shut.env).out).toMatch(/\n {2}held {6}scripts\/steward\/checks\.ts: .+\n {2}note {6}#900 is closed, not open\n/);
