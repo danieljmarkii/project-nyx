@@ -1415,7 +1415,7 @@ describe('the size of the session never stops a launch', () => {
 describe('the progress update', () => {
   const says = (text: string, label: string) => text.split('\n').find((l) => l.startsWith(`${label}: `));
 
-  it('says what moved, what is ready and how long the rest takes at the pace so far, and goes to the owner\'s own address', () => {
+  it('says what moved, what is ready and how long the rest takes at the pace so far', () => {
     // Nothing of this project has merged yet, so the pace is the other project's.
     const theirs = ['01', '02', '03'].map((r) => ({ row: r, branch: `claude/weight-pr${r}-12241606` }));
     const f = facts({
@@ -1424,9 +1424,7 @@ describe('the progress update', () => {
       prs: theirs.map((x) => merged(x.row, { number: Number(x.row), title: `Weight PR-${x.row}: x`, headRef: x.branch, mergedAt: '2026-12-24T17:36:00Z' })),
       wakes: [{ session: 's1', kind: 'stopped', reason: 'your word on its plan', at: '2026-12-24T17:10:00Z' }],
     });
-    const mail = JSON.parse(progress(f, WITH_GO, '--email', 'owner@example.test')) as { to: string; subject: string; body: string };
-    expect(mail).toMatchObject({ to: 'owner@example.test', subject: '/dispatch progress · Fixture go · Dec 24 12:00 CT' });
-    expect(absent({ lines: mail.body.split('\n') }, [
+    expect(absent({ lines: progress(f, WITH_GO).split('\n') }, [
       /^Progress: 0 of 7 merged .* · 1 in flight$/,
       'Scope: 6 planned · 7 now (+1 added this week)',
       'Moved since Dec 23 12:00 CT: stopped PR-01 (your word on its plan) · launched PR-01',
@@ -1434,14 +1432,13 @@ describe('the progress update', () => {
       'On you: nothing',
       /^Estimate: 6 rows to run ≈ 1 round of 6 slots .*\(basis: 3 merged launches repo-wide \(only 0 here\).*; not counted: 1 waiting on you/,
     ])).toEqual([]);
-    expect(looks(mail.body)).toEqual([]); // what dispatch must do is in no mail
   });
 
   it.each<[string, Facts, string[], string, string, string[]]>([
     ['paused, with one row named since', {}, [...WITH_GO, typedLine(8, LATER, 'pause'), typedLine(9, '2026-12-24T17:45:00Z', 'go 07')], 'ready now: PR-07 · on your "go project" (it is paused): PR-01', ASKS_AGAIN, arm('2026-12-24T18:05:00Z', 'Dec 24 12:05', 'PR-07 can start, and this update starts nothing')],
     ['stopped by a broken main', { mainRuns: [mainRun('failure', LATER, 'abcdef1234')] }, WITH_GO, 'on what stopped the go: PR-01, PR-07', `paused: ${RED_ENDS}`, arm('2026-12-24T19:00:00Z', 'Dec 24 13:00', 'main may be green again')],
     ['held for the night', { now: '2026-12-25T05:00:00Z' }, WITH_GO, 'on 7 AM: PR-01, PR-07', 'nothing', arm('2026-12-25T13:30:00Z', 'Dec 25 07:30', 'rows wait for the morning')],
-    // Every project's update is posted in this minute, and each one's rows start at one of its own.
+    // Each project's rows start at a minute of its own.
     ['ready at 07:45', { now: '2026-12-25T13:45:00Z', mainRuns: [mainRun('success', '2026-12-25T13:00:00Z')], others: [other('Early')], launches: [started('01', 'w1', { project: 'Early', issue: 'CUL-8001', branch: 'claude/early-pr01-12241606' })], sessions: { w1: 'working' } }, WITH_GO, 'ready now: PR-01, PR-07', 'nothing', arm('2026-12-25T14:01:00Z', 'Dec 25 08:01', 'PR-01, PR-07 can start, and this update starts nothing')],
     ['short of a read', { mainRuns: undefined }, WITH_GO, 'on dispatch settling it first: PR-01, PR-07', 'nothing', ["Not read, so nothing starts yet: main's newest finished CI run (the `mainRuns` fact)", ...arm('2026-12-24T18:05:00Z', 'Dec 24 12:05', 'nothing starts before the lines above are read')]],
     ['with no go yet', {}, [HELLO], 'ready now: PR-01, PR-07', '"go project", to start its rows', []],
@@ -1452,7 +1449,6 @@ describe('the progress update', () => {
     expect(p.split('\n').slice(6)).toEqual([...(look.length ? ['', ...look] : []), '']); // under its six lines, and none of them
   });
 
-  // Its mail and its post are two of the rules a shortening leaves out.
   it('of a chat just shortened asks for the rest of its rules under it', () => {
     const p = progress(facts(), [...WITH_GO, ...SHORTENED]).split('\n').slice(6);
     expect(p.slice(0, 2)).toEqual(['', readAgain(`.claude/commands/dispatch.md from line ${CUT} to its end`)]);
@@ -1462,9 +1458,8 @@ describe('the progress update', () => {
   it('of a project another chat runs now is that chat\'s to send, and this one\'s routine ends', () => {
     const updates = [update('2026-12-24T17:00:00Z', { ...AFTER_GO, Dispatcher: NEXT })];
     const theirs = facts({ updates, sessions: { [NEXT]: 'working' } });
-    const MOVED = `Moved: ${NEXT} runs this project now. Post and mail nothing here.\n`;
-    expect(progress(theirs, WITH_GO)).toBe(`${MOVED}Turn this chat's "/dispatch progress · ${ALIAS}" routine off: ${NEXT} sends its own.\n`);
-    expect(JSON.parse(progress(theirs, WITH_GO, '--email', 'owner@example.test'))).toEqual({ skipped: expect.any(String) });
+    const MOVED = `Moved: ${NEXT} runs this project now. Post nothing here.\n`;
+    expect(progress(theirs, WITH_GO)).toBe(`${MOVED}Turn this chat's "/dispatch progress · ${ALIAS}" routine off, if it still has one.\n`);
     expect(progress(facts({ updates }), WITH_GO)).toBe(`${MOVED}Not read: whether ${NEXT} still runs this project (get_session, into \`sessions\`; "gone" when there is none or it is archived). Make that read, then run progress again.\n`);
   });
 
