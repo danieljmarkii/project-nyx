@@ -1,0 +1,332 @@
+// The core first, then one wave (CUL-3386). Links is replayed whole through the planner, from its
+// real page, dates and finds; the other projects of § 11.2 through the size rule, from its table.
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+import { CORE, FINDS, SHIP } from './fixtures/links-wave.ts';
+import { offerBlock } from './offer.ts';
+import { parsePage, type Page } from './page.ts';
+import { planDispatch, waitsFor, type Plan, type PlanInput } from './plan.ts';
+import { kickoff } from './preflight.ts';
+import type { Candidate } from './sort.ts';
+import { coreOf, shipHold, waveLines, waveSize, type Wave } from './wave.ts';
+
+const ME = '27452d8f-0000-0000-0000-000000000000';
+const LINKS = fs.readFileSync(path.join(__dirname, 'fixtures/links.2026-12-18.page.md'), 'utf8');
+const URL = 'https://linear.app/projectnyx/project/links-0123456789ab';
+const PASS = ['CUL-3243', 'CUL-3244', 'CUL-3246', 'CUL-3247', 'CUL-3251']; // § 11.2, "Links, in plain terms"
+// The readers' no to the rest of the harm, in each find's own words.
+const UNUSUAL: Record<string, string> = {
+  'CUL-3231': 'None of this is built yet',
+  'CUL-3240': 'then backs out of the screen',
+  'CUL-3241': 'the trigger is unlikely',
+  'CUL-3250': 'Until you rule, the build ships the louder version',
+  'CUL-3252': "if the phone's local database ever stalled on that write",
+  'CUL-3260': 'If the log is removed in that gap',
+  'CUL-3261': 'If an owner logs something while such a message is still up',
+};
+const ms = (x: string) => Date.parse(x);
+const LANDED = CORE.map((c) => c.merged).sort().at(-1)!;
+const plus = (at: string, h: number) => new Date(ms(at) + h * 3600_000).toISOString();
+
+const candidate = (f: (typeof FINDS)[number], sorted: boolean, at: string): Candidate => {
+  const holds = CORE.filter((c) => f.blocks.includes(c.issue));
+  const untagged = !/Direction/.test(f.description);
+  // Door 1 holds a harm find with no `blocks` to its go-live until dispatch writes one, the same run.
+  const quiet = /Direction[^]*quiet|quiet[^]*Direction/i.test(f.description);
+  return {
+    ...f,
+    open: !(holds.length > 0 && holds.every((c) => ms(c.started) <= ms(at))),
+    inProject: true,
+    relatedTo: ['CUL-3178'],
+    keys: ['links'],
+    arm: 'on',
+    blocks: [...new Set([...f.blocks, ...(quiet ? ['CUL-3225'] : [])])],
+    ...(untagged ? { reading: { kind: 'other' as const, quote: f.title } } : {}),
+    milestone: sorted && PASS.includes(f.id) ? 'Before we ship' : 'Found along the way',
+    labels: [...f.labels, ...(sorted && !PASS.includes(f.id) ? ['Fix pack'] : [])],
+    ...(sorted && UNUSUAL[f.id] ? { unusual: { quote: UNUSUAL[f.id] } } : {}),
+  };
+};
+// Home's fold was filed outside the project; a grooming run puts it in the project it is about.
+const FOLD = { id: 'CUL-3246', title: "Home's day row can still fold a meal that carries a video or link into a run", createdAt: '2026-12-17T00:28:02.075Z', labels: [], priority: 4, blocks: [], description: 'TL;DR — plain English: a meal with a video can be folded away.\n\nDirection: neither' };
+const ALL = [...FINDS, FOLD];
+
+function links(at: string, over: Partial<PlanInput> = {}, sorted = false): Plan {
+  const done = CORE.filter((c) => ms(c.merged) <= ms(at));
+  const running = CORE.filter((c) => ms(c.started) <= ms(at) && ms(c.merged) > ms(at));
+  const findings = ALL.filter((f) => ms(f.createdAt) <= ms(at)).map((f) => candidate(f, sorted, at));
+  const page = parsePage(LINKS);
+  const go = { session: 's', offer: 'o', go: 'g', at: '2026-12-16T14:00:00Z', listedAt: '2026-12-16T13:55:00Z', rows: page.rows.map((r) => ({ row: r.id, what: r.what })) };
+  const issue = (id: string, state = 'Todo', blockedBy: { id: string; open: boolean }[] = []) => [id, { id, state, labels: [] as string[], blockedBy }] as const;
+  return planDispatch({
+    now: at,
+    project: { name: "Links: attach what Culprit can't hold", description: LINKS, url: URL },
+    prs: done.map((c) => ({ number: c.pr, title: `Links PR-${c.row}: ${c.issue}`, state: 'merged' as const, headRef: `claude/links-pr${c.row}-1`, createdAt: c.started, mergedAt: c.merged })),
+    issues: Object.fromEntries([
+      ...CORE.map((c) => issue(c.issue, done.includes(c) ? 'Done' : 'Todo', findings.filter((f) => f.blocks!.includes(c.issue)).map((f) => ({ id: f.id, open: f.open })))),
+      ...Object.values(SHIP).map((i) => issue(i)),
+      ...findings.map((f) => issue(f.id)),
+    ]),
+    claims: running.map((c) => ({ issue: c.issue, branch: `claude/links-pr${c.row}-1`, at: c.started, session: `s-${c.row}` })),
+    sessions: Object.fromEntries(running.map((c) => [`s-${c.row}`, 'working' as const])),
+    launches: running.map((c) => ({ project: 'Links', row: c.row, issue: c.issue, session: `s-${c.row}`, branch: `claude/links-pr${c.row}-1`, at: c.started, how: 'go' as const })),
+    mainMigrations: [], appliedMigrations: [], wakes: [], go,
+    findings, appConfig: { links: { enabled: false, allowlist: [ME] } }, allowlistKeys: ['links'], ownAccounts: [ME], goLives: { links: 'CUL-3225' },
+    ...over,
+  });
+}
+const ids = (xs: { id: string }[]) => xs.map((x) => x.id).sort();
+const said = (p: Plan, start = p.waveStart) => waveLines(p.wave!, 'Links', { start }).join('\n');
+
+describe('Links, replayed (Done when)', () => {
+  it('its core is the 14 rows before the device pass, and the last three ship it', () => {
+    const p = links(LANDED);
+    expect(p.core).toEqual({ rows: CORE.map((c) => c.row), ship: ['06', '06b', '06c'], later: [], from: 'titles' });
+    expect(p.wave!.size).toBe(10);
+  });
+
+  // Every moment something moved: a find filed, a row started, a row merged.
+  const moments = [...ALL.map((f) => f.createdAt), ...CORE.flatMap((c) => [c.started, c.merged])].filter((t) => ms(t) < ms(LANDED)).sort();
+  it('no fix that could wait is started or offered while a core row is left, and each one is named', () => {
+    expect(moments.length).toBeGreaterThan(50);
+    let waited = 0;
+    let first = 0;
+    for (const sorted of [false, true])
+      for (const at of moments) {
+        const p = links(at, { tried: '2026-12-16T00:00:00Z' }, sorted);
+        expect(p.wave!.left.length).toBeGreaterThan(0);
+        expect([at, p.waveStart, ids(p.wave!.ready), ids(p.wave!.ask)]).toEqual([at, [], [], []]);
+        // What is offered, and what goes first, holds a row of the core.
+        const offered = [...p.sort!.noRow.map((n) => n.id), ...p.wave!.first.map((x) => x.id), ...p.sort!.liveFixes.map((x) => x.id)];
+        for (const id of offered) expect([id, CORE.some((c) => ALL.find((f) => f.id === id)!.blocks.includes(c.issue))]).toEqual([id, true]);
+        first += offered.length;
+        waited += p.wave!.waiting.length;
+        const open = ALL.filter((f) => ms(f.createdAt) <= ms(at) && (sorted ? PASS.includes(f.id) : ['CUL-3243', 'CUL-3247'].includes(f.id)));
+        for (const f of open) expect([at, f.id, ids(p.wave!.waiting).includes(f.id)]).toEqual([at, f.id, true]);
+        // The core itself never waits for a fix, but one that holds it.
+        for (const v of p.verdicts.filter((x) => p.core.rows.includes(x.row))) expect(v.reasons.filter((r) => /the wave|the core/.test(r))).toEqual([]);
+      }
+    expect(waited).toBeGreaterThan(50);
+    expect(first).toBeGreaterThan(5);
+  });
+
+  it('says the core is done without being asked, and asks for the one try', () => {
+    const p = links(LANDED);
+    expect(said(p)).toContain(`The core is done: all 14 rows merged, the last ${LANDED}, then PR-06, PR-06b, PR-06c ship it`);
+    expect(said(p)).toContain('Now the one pass at breaking it');
+    expect(p.waveStart).toEqual([]);
+    expect(p.verdicts.find((v) => v.row === '06')!.reasons).toContain('the wave: the one pass at breaking the core comes first');
+  });
+
+  it('a try from before the last row merged is not one', () => {
+    expect(links(LANDED, { tried: plus(LANDED, -1) }).wave!.tried).toBeUndefined();
+  });
+
+  it('until the day’s finds are sorted only harm goes out', () => {
+    const w = links(plus(LANDED, 5), { tried: plus(LANDED, 4) }).wave!;
+    expect(w.unsorted).toContain('CUL-3244');
+    expect(w.ready.every((x) => x.harm)).toBe(true);
+    expect(w.finished).toBe(false);
+  });
+
+  it('opens with the five finds § 11.2 names, harm first, and nothing else', () => {
+    const p = links(plus(LANDED, 5), { tried: plus(LANDED, 4) }, true);
+    expect(ids(p.wave!.ready)).toEqual(PASS);
+    expect(p.wave!.ready.map((x) => x.harm)).toEqual([true, true, true, false, false]);
+    expect(p.waveStart).toEqual(p.wave!.ready.map((x) => x.id));
+    expect(p.wave).toMatchObject({ ask: [], named: [], unsorted: [], notDone: false, harm: 3 }); // CUL-3251 asks for "one quiet line", and the sort reads that word as harm
+    
+    expect(said(p)).toContain('Start now, no word needed');
+    // The rest of the harm is set aside by name, and the go-live waits for the wave.
+    expect(p.wave!.aside.sort()).toEqual(Object.keys(UNUSUAL).sort());
+    expect(p.verdicts.find((v) => v.row === '06')!.reasons[0]).toMatch(/^the wave: CUL-3243, .* not done$/);
+  });
+
+  it('without the readers’ no, that harm is in the wave too: nothing is set aside by silence', () => {
+    const p = links(plus(LANDED, 5), { tried: plus(LANDED, 4), findings: ALL.map((f) => ({ ...candidate(f, true, LANDED), unusual: undefined })) }, true);
+    expect(ids(p.wave!.ready)).toEqual(expect.arrayContaining(Object.keys(UNUSUAL)));
+  });
+});
+
+// ---- the 17 projects ---------------------------------------------------------------------------
+
+// § 11.2's table: core pieces, then the finds that pass and the harm among them, as the two readers
+// differed. Weight is the eighteenth, counted after.
+const TABLE: [string, number, [number, number], [number, number]][] = [
+  ['Out of beta', 3, [0, 1], [0, 1]], ['Completion card', 4, [0, 0], [0, 0]], ['Colour fills and links', 5, [2, 2], [0, 0]],
+  ['Mixed meals', 6, [8, 9], [2, 2]], ['Vet visits: after the visit', 6, [1, 2], [1, 2]], ['Clinical voice', 7, [5, 7], [4, 5]],
+  ['Delight', 7, [0, 0], [0, 0]], ['Vet contacts', 8, [6, 6], [5, 5]], ['Every iPhone', 10, [5, 8], [0, 0]],
+  ['Engines v3', 12, [6, 6], [5, 5]], ['Vet visits: corrected', 12, [5, 6], [4, 5]], ['Visit summary', 13, [11, 12], [8, 9]],
+  ['App Store 1.2.0', 14, [4, 4], [2, 2]], ['Design system', 15, [2, 5], [1, 1]], ['Links', 15, [5, 5], [2, 3]],
+  ['The FAB, round 2', 19, [0, 0], [0, 0]], ['Vet report v2', 24, [97, 119], [70, 91]],
+];
+const NOW = '2026-12-20T12:00:00Z';
+const AT = '2026-12-19T12:00:00Z';
+const small = (n: number, extra = '') => ['Alias: Small', '', '| PR | Issue(s) | What it is | After | Lane |', '|---|---|---|---|---|', ...Array.from({ length: n }, (_, k) => `| ${String(k + 1).padStart(2, '0')} | CUL-${100 + k} | Piece ${k + 1} | — | A |`), extra, '', `Done means (rows): ${Array.from({ length: n }, (_, k) => String(k + 1).padStart(2, '0')).join(', ')}${extra ? ', 90' : ''}`, '', 'Ship bar: all of it.'].join('\n');
+const find = (n: number, over: Partial<Candidate> = {}): Candidate => ({
+  id: `CUL-${5000 + n}`, title: `Find ${n}`, description: 'TL;DR — plain English: a find.\n\nDirection: neither', inProject: true, createdAt: '2026-12-18T00:00:00Z', open: true, labels: [],
+  milestone: 'Before we ship', priority: 3, relatedTo: ['CUL-100'], keys: ['small'], arm: 'on', ...over,
+});
+const harm = (n: number, over: Partial<Candidate> = {}) => find(n, { description: 'TL;DR — plain English: a warning can hide.\n\nDirection: QUIET', milestone: 'Found along the way', blocks: ['CUL-900'], ...over });
+const GO_LIVE = '| 90 | CUL-900 | Go live | — | release |';
+function project(core: number, findings: Candidate[], over: Partial<PlanInput> = {}, extra = GO_LIVE): Plan {
+  const description = small(core, extra);
+  const page = parsePage(description);
+  const fact = (id: string, state = 'Todo') => [id, { id, state, labels: [] as string[], blockedBy: [] as { id: string; open: boolean }[] }] as const;
+  return planDispatch({
+    now: NOW, project: { name: 'Small', description, url: URL },
+    prs: page.rows.filter((r) => r.id !== '90').map((r, k) => ({ number: 800 + k, title: `Small PR-${r.id}: it`, state: 'merged' as const, headRef: `claude/small-pr${r.id}-1`, createdAt: AT, mergedAt: AT })),
+    issues: Object.fromEntries([...page.rows.map((r) => fact(r.issues[0], r.id === '90' ? 'Todo' : 'Done')), ...findings.map((f) => fact(f.id))]),
+    claims: [], sessions: {}, launches: [], mainMigrations: [], appliedMigrations: [], wakes: [], cap: 6,
+    go: { session: 's', offer: 'o', go: 'g', at: AT, listedAt: AT, rows: page.rows.map((r) => ({ row: r.id, what: r.what })) },
+    findings, appConfig: { small: false }, goLives: { small: 'CUL-900' }, tried: '2026-12-19T18:00:00Z',
+    ...over,
+  });
+}
+const launched = (id: string, at = '2026-12-19T19:00:00Z', session = 's1') => ({ project: 'Small', row: id, issue: id, session, branch: `claude/small-adhoc-${session}`, at, how: 'adhoc' as const });
+
+describe('the 17 projects of § 11.2, through the size as ruled', () => {
+  const asks = (k: 0 | 1) => TABLE.filter(([, core, pass, h]) => {
+    const w = project(core, [...Array.from({ length: h[k] }, (_, n) => harm(n)), ...Array.from({ length: pass[k] - h[k] }, (_, n) => find(200 + n))]).wave!;
+    // Nothing is lost: all that passes is in it or asked about, and every harm is in it.
+    expect(w.ready.length + w.ask.length).toBe(pass[k]);
+    expect(w.ready.filter((x) => x.harm).length).toBe(h[k]);
+    expect(w.notDone).toBe(h[k] > waveSize(core));
+    return w.ask.length > 0 || w.notDone;
+  }).map(([name]) => name);
+  it('asks on three to four of them, as § 11.2 counted for two thirds, and Vet report v2 alone is not done', () => {
+    expect(asks(0)).toEqual(['Mixed meals', 'Visit summary', 'Vet report v2']);
+    expect(asks(1)).toEqual(['Mixed meals', 'Clinical voice', 'Every iPhone', 'Visit summary', 'Vet report v2']);
+    expect(TABLE.filter(([, core, , h]) => h[1] > waveSize(core)).map(([n]) => n)).toEqual(['Vet report v2']);
+  });
+  it('Weight: two pieces, three of its five pass, which is the room it gets', () => {
+    const w = project(2, [harm(1), harm(2), harm(3), harm(4, { description: 'TL;DR.\n\nDirection: QUIET\nTrigger: rare (timing)' }), harm(5, { description: 'TL;DR.\n\nDirection: QUIET\nTrigger: rare (timing)' })]).wave!;
+    expect([w.size, w.ready.length, w.aside, w.notDone]).toEqual([3, 3, ['CUL-5004', 'CUL-5005'], false]);
+  });
+  it('two thirds, rounded up, never under three', () => {
+    expect([1, 2, 4, 5, 6, 7, 14, 15, 24].map(waveSize)).toEqual([3, 3, 3, 4, 4, 5, 10, 10, 16]);
+  });
+});
+
+describe('what the wave takes, asks about and leaves out by name', () => {
+  const why = (p: Plan) => Object.fromEntries(p.wave!.named.map((x) => [x.id, x.why]));
+  it('past the size the most serious go, and the rest are asked about once', () => {
+    const p = project(3, [find(1, { priority: 4 }), find(2, { priority: 0 }), find(3, { priority: 2 }), find(4, { priority: 1 }), find(5, { priority: 3 })]);
+    expect(p.wave!.ready.map((x) => x.id)).toEqual(['CUL-5004', 'CUL-5003', 'CUL-5005']);
+    expect(p.wave!.ask.map((x) => x.id)).toEqual(['CUL-5001', 'CUL-5002']);
+    expect(shipHold(p.wave!)).toContain('CUL-5001');
+  });
+  it('what went out already counts, so the wave never refills', () => {
+    const out = [1, 2, 3].map((n) => find(n, { open: false }));
+    const p = project(3, [...out, find(4)], { launches: [1, 2, 3].map((n) => launched(`CUL-${5000 + n}`)) });
+    expect([p.wave!.ready, p.wave!.ask.map((x) => x.id)]).toEqual([[], ['CUL-5004']]);
+    // One picked while the core was being built is no part of it.
+    expect(project(3, [...out, find(4)], { launches: [launched('CUL-5001', '2026-12-18T01:00:00Z')] }).wave!.taken).toEqual([]);
+  });
+  it('harm alone past the size is not called a wave, and all of it goes out', () => {
+    const p = project(3, [1, 2, 3, 4].map((n) => harm(n)));
+    expect(p.wave).toMatchObject({ notDone: true, harm: 4 });
+    expect(p.wave!.ready.length).toBe(4);
+    expect(said(p)).toContain('the core is not done. Tell the PM that');
+  });
+  it('every Before we ship find is in it or named with why not', () => {
+    const page = small(3, GO_LIVE) + '\n\nCUL-5006 is a thing we know.';
+    const all = [find(1, { labels: ['Waiting on PM'] }), find(2, { skipped: true }), find(3), find(4), find(5, { createdAt: '2026-10-01T00:00:00Z' }), find(6), find(7), harm(8, { skipped: true })];
+    const base = project(3, all);
+    const issues = { ...Object.fromEntries(all.map((c) => [c.id, { id: c.id, state: 'Todo', labels: [] as string[], blockedBy: [] as { id: string; open: boolean }[] }])) };
+    const p = project(3, all, {
+      project: { name: 'Small', description: page, url: URL },
+      issues: { 'CUL-900': { id: 'CUL-900', state: 'Todo', labels: [], blockedBy: [] }, ...issues, 'CUL-5003': { ...issues['CUL-5003'], blockedBy: [{ id: 'CUL-77', open: true }] }, 'CUL-5007': { id: 'CUL-5007', state: 'Todo' } },
+      launches: [launched('CUL-5004')], sessions: { s1: 'completed' },
+    });
+    expect(base.wave!.named.map((x) => x.id)).toEqual(['CUL-5001', 'CUL-5002', 'CUL-5005', 'CUL-5008']);
+    expect(p.wave!.ready).toEqual([]);
+    expect(why(p)).toEqual({
+      'CUL-5001': 'it waits for your answer',
+      'CUL-5002': 'you left it out',
+      'CUL-5003': 'it waits for CUL-77',
+      'CUL-5004': 'started 2026-12-19T19:00:00Z, and that session ended with it open ("go CUL-5004" starts it again)',
+      'CUL-5005': 'it was filed before October 3, so the sort does not read it',
+      'CUL-5006': 'the page names it, in no row: dispatch reads that line first',
+      'CUL-5007': 'its labels and what blocks it were not read (add it to `issues`, with `labels` and `blockedBy`)',
+      'CUL-5008': 'you left it out, and it is harm, so the ship step still waits for it',
+    });
+    for (const id of Object.keys(why(p))) expect(said(p)).toContain(id);
+    expect(p.wave!.named.filter((x) => !x.holds).map((x) => x.id)).toEqual(['CUL-5002']);
+  });
+  it('a find from while the wave ran waits, unless a fix caused it or it is harm', () => {
+    const late = '2026-12-19T22:00:00Z';
+    const p = project(6, [find(1, { open: false }), find(2, { createdAt: late }), find(3, { createdAt: late, description: 'TL;DR.\n\nDirection: neither\nOrigin: diff' }), harm(4, { createdAt: late })], { launches: [launched('CUL-5001')] });
+    expect(ids(p.wave!.ready)).toEqual(['CUL-5003', 'CUL-5004']);
+    expect(p.wave!.named).toEqual([expect.objectContaining({ id: 'CUL-5002', holds: false })]);
+  });
+  it('one an owner can meet today is in it too, and no reading sets that aside', () => {
+    const live = harm(1, { liveSurfaces: ['the report'], unusual: { quote: 'a warning can hide' } });
+    expect(project(3, [live]).wave).toMatchObject({ aside: [], ready: [expect.objectContaining({ id: 'CUL-5001' })] });
+    expect(project(3, [harm(1, { unusual: { quote: 'a warning can hide' } })]).wave!.aside).toEqual(['CUL-5001']);
+    expect(project(3, [harm(1, { unusual: { quote: 'words that are not in it' } })]).wave!.aside).toEqual([]);
+    expect(project(3, [harm(1, { unusual: { quote: 'a' } })]).wave!.aside).toEqual([]);
+  });
+});
+
+describe('the ship step', () => {
+  const row = (p: Plan) => p.verdicts.find((v) => v.row === '90')!;
+  it('goes when the wave is over, and not before', () => {
+    expect(row(project(3, [])).reasons).toEqual([]);
+    expect(row(project(3, [])).ready || project(3, []).goHeld.some((h) => h.row === '90')).toBe(true); // what is left is its own note
+    expect(row(project(3, [find(1)])).reasons).toEqual(['the wave: CUL-5001 not done']);
+    expect(row(project(3, [], { tried: undefined })).reasons).toEqual(['the wave: the one pass at breaking the core comes first']);
+    expect(row(project(3, [find(1, { milestone: 'Found along the way' })])).reasons).toEqual(['the wave: 1 find not sorted']);
+    expect(row(project(3, [], { findings: undefined })).reasons).toEqual(['the wave: what is left to fix was not read (`findings`)']);
+  });
+  it('waits for the PM’s yes to harm set aside, once, and their skip is that yes', () => {
+    const aside = harm(1, { unusual: { quote: 'a warning can hide' } });
+    expect(row(project(3, [aside])).reasons).toEqual(['your yes to ship with CUL-5001 open']);
+    expect(said(project(3, [aside]))).toContain('"skip CUL-NNN" is their yes');
+    expect(row(project(3, [{ ...aside, skipped: true }])).reasons).toEqual([]);
+  });
+  it('a core row whose merge was undone opens the core again', () => {
+    const p = project(3, [find(1)], { rollbacks: [{ pr: 800, at: NOW }] });
+    expect([p.wave!.left, p.waveStart]).toEqual([['01'], []]);
+  });
+  it('the wave takes only the slots its rows leave, and one file at a time', () => {
+    expect(project(6, [1, 2, 3, 4].map((n) => find(n)), { cap: 2 }).waveStart).toEqual(['CUL-5001', 'CUL-5002']);
+    const same = (n: number) => find(n, { description: 'TL;DR in `lib/a.ts`.\n\nDirection: neither' });
+    expect(project(6, [same(1), same(2), find(3)]).waveStart).toEqual(['CUL-5001', 'CUL-5003']);
+  });
+});
+
+describe('what the core is', () => {
+  const HEAD = '| PR | Issue(s) | What it is | After | Lane |\n|---|---|---|---|---|\n';
+  const core = (rows: string, means: string, more = '') => {
+    const page: Page = parsePage(`${HEAD}${rows}\n\nDone means (rows): ${means}\n${more}`);
+    return coreOf(page, (r) => waitsFor(page, r, {}).rows);
+  };
+  const RECORD = '| 01 | CUL-1 | The page | — | page |\n| 13 | CUL-2 | Your check on the phone, then the page replaces both old screens | PR-01 | release |\n| 16 | CUL-3 | The AI trial | — | page |\n| 19 | CUL-4 | Look back | PR-13 | decision |';
+  it('read from titles, every other row is core, so a guess never opens the wave early', () => {
+    expect(core(RECORD, '01, 13, 16')).toEqual({ rows: ['01', '16'], ship: ['13'], later: [], from: 'titles' });
+    // A ship word on a row other work waits for is a step on the way.
+    expect(core(RECORD, '01, 13, 16, 19')).toEqual({ rows: ['01', '13', '16', '19'], ship: [], later: [] });
+  });
+  it('from the page’s own line, it is what that row waits for', () => {
+    const c = core(RECORD, '01, 13, 16, 19', 'Ships at (row): 13');
+    expect(c).toEqual({ rows: ['01'], ship: ['13', '19'], later: ['16'], from: 'page' });
+    expect(core(RECORD, '01, 13, 16, 19', '**Ships at (row):** PR-13')).toEqual(c);
+  });
+  it('a line that names a row nothing comes before leaves every other row core', () => {
+    expect(core(RECORD, '01, 13, 16', 'Ships at (row): 01')).toEqual({ rows: ['13', '16'], ship: ['01'], later: [], from: 'page' });
+    expect(parsePage(`${HEAD}${RECORD}\n\nShips at (row): when it is ready`).shipsAtUnread).toBe('when it is ready');
+  });
+  it('a page with no path has no core, and says so', () => {
+    const p = project(3, [find(1)], { project: { name: 'Small', description: small(3).replace(/Done means.*/, ''), url: URL } });
+    expect(waveLines(p.wave as Wave, 'Small', { start: [] }).join('\n')).toContain('no Done means (rows): line');
+  });
+});
+
+it('the offer says what the go covers after the core, and how many', () => {
+  const p = links('2026-12-16T14:50:00Z', { go: undefined, prs: [], claims: [], launches: [], sessions: {} });
+  const text = offerBlock(kickoff(p, { name: 'Links', alias: 'Links', url: URL }).offer).join('\n');
+  expect(text).toContain('then fixes up to 10 of the things an owner would run into, with no word from you. Past 10 it asks you once.');
+});

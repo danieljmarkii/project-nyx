@@ -85,6 +85,10 @@ export type Page = {
   doneMeansUnread?: string; // the part of that line no row could be read from
   // The `Ship bar:` line (§ The sort 1b and rule 6): when hardening ends. Absent → Unblock kind g.
   shipBar?: string;
+  // The `Ships at (row): 13` line (CUL-3386): the row that ships the project, so the core is what
+  // comes before it. Absent, wave.ts reads it from the rows' own titles.
+  shipsAt?: RowId[];
+  shipsAtUnread?: string;
   // The `Forecast: 8 rows` line: how many rows the PM said yes to (D3, CUL-1858).
   forecast?: number;
   forecastUnread?: string; // a line that opens with the word and gives no number of rows
@@ -528,6 +532,7 @@ export function parsePage(raw: string): Page {
     alias: /^Alias:\s*(.+)$/m.exec(plain)?.[1]?.trim(),
     ...parseDoneMeans(plain, order),
     shipBar: parseShipBar(plain),
+    ...parseShipsAt(plain, order),
     ...parseForecast(plain),
     plain,
   };
@@ -547,6 +552,14 @@ export function parseForecast(plain: string): Pick<Page, 'forecast' | 'forecastU
   if (!line) return {};
   const rows = new RegExp(`^\\W*(?:new )?${FORECAST}`, 'i').exec(line)?.[1];
   return rows ? { forecast: Number(rows) } : { forecastUnread: line.trim().slice(0, 80) };
+}
+
+// Read as `Done means (rows):` is, by the same reader: numbers and ranges, and anything else unread.
+export function parseShipsAt(plain: string, order: readonly RowId[] = []): Pick<Page, 'shipsAt' | 'shipsAtUnread'> {
+  const said = plain.split('\n').filter((l) => /^\W*Ships at \(rows?\)/i.test(l)).map((l) => l.replace(/[*_]/g, '').replace(/^\W*Ships at \(rows?\):?/i, 'Done means (rows):'));
+  if (!said.length) return {};
+  const { doneMeans, doneMeansUnread } = parseDoneMeans(said.join('\n'), order);
+  return { ...(doneMeans?.length ? { shipsAt: doneMeans } : {}), ...(doneMeansUnread ? { shipsAtUnread: doneMeansUnread } : {}) };
 }
 
 // `Ship bar: <text>`. A placeholder (`TBD`, `none`, a dash) states no bar: the gate stays off.

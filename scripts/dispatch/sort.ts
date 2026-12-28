@@ -52,6 +52,11 @@
 //     "class" in it, and a correction made only in a comment, which the sort never reads.
 //     A lone instance that writes "instance 2 of" passes as a class.
 
+//   - Whether a find in *Before we ship* reaches an owner today is read only from what the
+//     dispatcher names (a live surface, the flag's off arm, a key on for somebody else). With
+//     nothing named it waits for the core, by name (wave.ts), and is never harm.
+//   - `ownAccounts` is the dispatcher's read of which accounts are the PM's.
+
 import { normRow, type Page, type RowId } from './page.ts';
 
 export const V12_START = '2026-10-03T00:00:00Z'; // the project window; it never moves
@@ -60,7 +65,7 @@ export const LIVE_HARM = 'Live harm';
 export const WAITING_ON_PM = 'Waiting on PM';
 export const FINDINGS_MILESTONE = /found along the way/i;
 // The finds a project does before it ships (PM, 2026-12-23, CUL-3355). A grooming run puts one
-// here after reading it, so it needs no `blocks` relation to be offered as a row.
+// here after reading it, so it needs no `blocks` relation to be in the wave (CUL-3386).
 export const BEFORE_SHIP_MILESTONE = /^\s*before we ship\s*$/i;
 export const HARM_GATES = ['Gate: clinical', 'Gate: privacy'];
 const DAY = 24 * 3600 * 1000;
@@ -78,6 +83,7 @@ export type Candidate = {
   createdAt: string;
   open: boolean;
   labels: string[];
+  priority?: number; // Linear's own: 1 urgent to 4 low, 0 none
   parentId?: string | null;
   milestone?: string | null;
   blocks?: string[]; // open `blocks` relations, by issue id
@@ -92,6 +98,9 @@ export type Candidate = {
   // that can expose, lose or corrupt data is door 1 or 2 (§ The sort, door 1's first cell).
   harm?: HarmKind;
   reading?: { kind: 'loud' | 'polish' | 'other'; quote: string }; // untagged only, quoted
+  // § 11.2's question, put to a harm find by the day's readers: does it happen in ordinary use? Only
+  // a no is written, in the find's own words. It sets the find aside, label kept (wave.ts).
+  unusual?: { quote: string };
   kind?: 'polish' | 'other'; // a `neither` finding's parked kind
   // The class stop (findingsCap.ts, CUL-2992): the write path, surface or screen it is one
   // instance of, read by the dispatcher like `keys`; and whether a class-stop design brief
@@ -101,13 +110,15 @@ export type Candidate = {
 };
 
 export type Door = 1 | 2 | 3 | 4;
+// How far the core has come (wave.ts, CUL-3386): what a Before we ship find waits for.
+export type CoreRead = { open: boolean; last?: RowId; ship: RowId[] };
 
 export type Sorted = {
   id: string;
   finding: boolean; // false: asked-for work
   direction: Direction | 'untagged';
   harm: boolean;
-  door: Door | 'covered' | 'asked';
+  door: Door | 'covered' | 'asked' | 'wave'; // 'wave': after the core (wave.ts names each one)
   why: string[]; // the read, in words
   park?: ParkKind;
   blocksRow?: RowId; // door 3: the on-path row it blocks
@@ -129,6 +140,8 @@ export type SortInput = {
   mainMigrations: string[];
   unmergedMigrations?: string[]; // migration files only in open PRs
   allowlistKeys?: string[]; // keys the code reads through the allowlist resolver
+  ownAccounts?: string[]; // the PM's own account ids, read from production
+  core?: CoreRead;
   goLives?: Record<string, string>; // key → its go-live issue
   issueStates?: Record<string, string>; // Linear state names, for go-lives
   rowIssues: Map<string, RowId>; // issue id → unmerged row, this project
@@ -151,7 +164,7 @@ const ms = (iso: string) => new Date(iso).getTime(); // parsed, never lexical (C
 // Labels compare case- and space-insensitively: `gate: clinical`, `Gate:clinical` and
 // `live harm` are the same label to a reader, so they are to the sort.
 const labelKey = (l: string) => l.toLowerCase().replace(/\s+/g, '');
-const hasLabel = (labels: string[], want: string) => labels.some((l) => labelKey(l) === labelKey(want));
+export const hasLabel = (labels: string[], want: string) => labels.some((l) => labelKey(l) === labelKey(want));
 const hasGate = (labels: string[]) => HARM_GATES.some((g) => hasLabel(labels, g));
 
 // Step 1's population: the project's issues since 10-03, every open team-wide issue
@@ -239,6 +252,7 @@ function tagContradicts(cause: string, text: string): boolean {
 }
 // The text is read raw, Linear's tags included: a link's slug (a "regression" or "class"
 // title) passes, and a tag on the rare line keeps it dirty (CUL-3001 pass 2).
+export const saysCaused = (text: string) => /regress/i.test(text) || originNotMain(text) || REGRESSION_WORDS.test(text);
 export function rareTrigger(text: string): string | undefined {
   if (/regress/i.test(text) || originNotMain(text) || REGRESSION_WORDS.test(text) || NORMAL_WEEK.test(text) || CLASS.test(text)) return undefined;
   let fenced = false;
@@ -254,6 +268,13 @@ export function rareTrigger(text: string): string | undefined {
 
 // A parked finding holds nothing: its parent and `blocks` targets are offered for unlink.
 const unlinkOf = (c: Candidate) => [...(c.parentId ? [c.parentId] : []), ...(c.blocks ?? [])];
+
+const hasHarmLabel = (c: Candidate) => hasLabel(c.labels, LIVE_HARM) || hasGate(c.labels);
+// The harm read, alone: what nothing covers, skips or parks but the likelihood gate.
+export function isHarm(c: Candidate): boolean {
+  const tag = directionOf(c.description);
+  return isFinding(c) && (hasHarmLabel(c) || tag === 'QUIET' || (!tag && !c.reading?.quote.trim()) || c.harm !== undefined);
+}
 
 export function isFinding(c: Candidate): boolean {
   return (
@@ -278,6 +299,15 @@ export function keyDark(value: unknown, allowlistRead = false): boolean {
   return o.enabled === false && Array.isArray(o.allowlist) && o.allowlist.length === 0;
 }
 
+// On for the PM's own accounts and nobody else (R8, ruled 2026-12-24): switched off for everyone,
+// an allowlist the code honours, and every name on it theirs. Anything else reaches somebody.
+export function ownOnly(value: unknown, allowlistRead: boolean, own?: string[]): boolean {
+  if (!allowlistRead || !value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const o = value as Record<string, unknown>;
+  const mine = new Set((Array.isArray(own) ? own : []).filter((x) => typeof x === 'string').map((x) => x.trim().toLowerCase()));
+  return o.enabled === false && Array.isArray(o.allowlist) && o.allowlist.length > 0 && o.allowlist.every((x) => typeof x === 'string' && mine.has(x.trim().toLowerCase()));
+}
+
 const migrationKey = (m: string) =>
   m.replace(/^.*\//, '').replace(/\.sql$/, '').replace(/^\d+[a-z]?_/, '').replace(/-/g, '_').toLowerCase();
 
@@ -288,6 +318,7 @@ export type DarkContext = {
   mainMigrations: string[];
   unmergedMigrations?: string[];
   allowlistKeys?: string[];
+  ownAccounts?: string[];
 };
 
 // Why the code is live, or [] when the production read proves it dark. Every branch that
@@ -304,7 +335,7 @@ export function liveReasons(c: LiveFacts, ctx: DarkContext): string[] {
   else
     for (const k of keys) {
       if (!Object.prototype.hasOwnProperty.call(ctx.appConfig, k)) why.push(`${k} is missing from production app_config`);
-      else if (!keyDark(ctx.appConfig[k], allowlist.has(k)))
+      else if (!keyDark(ctx.appConfig[k], allowlist.has(k)) && !ownOnly(ctx.appConfig[k], allowlist.has(k), ctx.ownAccounts))
         why.push(`${k} is ${JSON.stringify(ctx.appConfig[k])} in production${allowlist.has(k) ? '' : ' (not read through the allowlist resolver, so only false is dark)'}`);
     }
   // A named migration is dark only when it matches a migration file that is still only in
@@ -324,6 +355,20 @@ export function liveReasons(c: LiveFacts, ctx: DarkContext): string[] {
   return why;
 }
 
+// What says a find that is no harm reaches an owner today, so it goes ahead of the core. Only what
+// was read counts: unlike harm, one nobody has read waits, and is named as waiting.
+export function reachesOwners(c: Candidate, ctx: DarkContext): string[] {
+  const why = (c.liveSurfaces ?? []).map((s) => `live surface: ${s}`);
+  if (c.arm === 'off' || c.arm === 'both') why.push("it is in the flag's off arm, which owners run");
+  for (const k of c.keys ?? []) {
+    const v = ctx.appConfig?.[k];
+    const listed = !!ctx.allowlistKeys?.includes(k);
+    if (v !== undefined && !keyDark(v, listed) && !ownOnly(v, listed, ctx.ownAccounts)) why.push(`${k} is on for somebody else`);
+  }
+  if (c.labels.some((l) => /regress/i.test(l))) why.push('labelled a regression');
+  return why;
+}
+
 export function sortFindings(input: SortInput): SortResult {
   const now = ms(input.now);
   const pop = input.candidates.filter(inPopulation);
@@ -333,9 +378,12 @@ export function sortFindings(input: SortInput): SortResult {
     if (!row || input.rowState(row) === 'merged') return undefined;
     return row.split(' + ').map(normRow).some((p) => onPath.has(p)) ? row : undefined;
   };
-  // The last on-path row still open: what a Before we ship find holds. None open, no offer.
-  const lastPathRow = [...input.rowIssues.entries()].map(([issue]) => pathRowOf(issue)).filter((r): r is RowId => !!r).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).pop();
-  const shipRowOf = (c: Candidate) => (BEFORE_SHIP_MILESTONE.test(c.milestone ?? '') && c.inProject ? lastPathRow : undefined);
+  // A Before we ship find waits for the core and becomes the wave (CUL-3386), unless it reaches an
+  // owner today. So does one that holds only a ship row, since that row waits for the wave.
+  const isShip = (c: Candidate) => BEFORE_SHIP_MILESTONE.test(c.milestone ?? '') && c.inProject;
+  const early = (c: Candidate) => (input.core?.open && input.core.last ? reachesOwners(c, input) : []);
+  const holds = (c: Candidate) => (c.blocks ?? []).map(pathRowOf).filter((x): x is RowId => !!x);
+  const coreRow = (c: Candidate) => holds(c).find((x) => !input.core?.ship.includes(x));
   // (c) Covered and skipped suppress only a door-3 offer, never the harm read above it.
   const offerSuppressed = (c: Candidate) =>
     new RegExp(`\\b${c.id}\\b`).test(input.page.plain) || !!c.skipped || hasLabel(c.labels, WAITING_ON_PM) || c.id === input.index;
@@ -351,10 +399,10 @@ export function sortFindings(input: SortInput): SortResult {
 
     if (finding) {
       // (a) The harm read, first, on every finding: nothing below can cover, skip or park it.
-      const labelled = hasLabel(c.labels, LIVE_HARM) || hasGate(c.labels);
+      const labelled = hasHarmLabel(c);
       // A reading applies only to an untagged finding: an explicit QUIET is harm above it.
       const readAway = !!c.reading && c.reading.quote.trim().length > 0;
-      s.harm = labelled || tag === 'QUIET' || (!tag && !readAway) || c.harm !== undefined;
+      s.harm = isHarm(c);
       if (labelled) s.why.push(`labelled ${c.labels.filter((l) => labelKey(l) === labelKey(LIVE_HARM) || HARM_GATES.some((g) => labelKey(g) === labelKey(l))).join(', ')}`);
       if (tag === 'QUIET') s.why.push('tagged QUIET');
       if (c.harm !== undefined) s.why.push(`it can ${c.harm === 'quiet' ? 'quiet a warning' : c.harm === 'corruption' ? 'corrupt what a live reader shows' : c.harm === 'exposure' ? 'expose data' : 'lose data'}`);
@@ -401,7 +449,7 @@ export function sortFindings(input: SortInput): SortResult {
           if (rareUnlink.length) s.unlink = rareUnlink;
           continue;
         }
-        const live = liveReasons(c, input);
+        const live = liveReasons(c, c.inProject ? input : { ...input, ownAccounts: undefined });
         if (live.length) {
           s.door = 1;
           s.why.push(...live);
@@ -429,12 +477,24 @@ export function sortFindings(input: SortInput): SortResult {
       }
 
       // (b) Not harm. Only a `neither` finding can block the goal; LOUD-only always parks.
-      const row = tag === 'neither' ? (c.blocks ?? []).map(pathRowOf).find(Boolean) : undefined;
-      const shipRow = shipRowOf(c); // read and placed by a grooming run, so its tag no longer decides
-      if (row || shipRow) {
-        s.blocksRow = row ?? shipRow;
+      const row = tag === 'neither' ? coreRow(c) : undefined;
+      const waits = isShip(c) || (tag === 'neither' && c.inProject && holds(c).length > 0); // placed by a grooming run, so its tag no longer decides
+      const reaches = !row && waits ? early(c) : [];
+      if (row || reaches.length) {
+        s.blocksRow = row ?? input.core!.last;
         s.door = offerSuppressed(c) ? 'covered' : 3;
-        s.why.push(row ? `tagged neither; blocks on-path PR-${row}` : 'in Before we ship: an owner would meet it on the main path');
+        s.why.push(row ? `tagged neither; blocks on-path PR-${row}` : `Before we ship, and it goes ahead of the core: ${reaches.join('; ')}`);
+        continue;
+      }
+      if (waits) {
+        s.door = 'wave';
+        s.why.push('Before we ship: it waits for the core, then goes in the wave');
+        continue;
+      }
+      if (tag === 'neither' && holds(c).length) {
+        s.blocksRow = holds(c)[0]; // another project's, which is no part of this wave
+        s.door = offerSuppressed(c) ? 'covered' : 3;
+        s.why.push(`tagged neither; blocks on-path PR-${s.blocksRow}`);
         continue;
       }
       s.door = 4;
@@ -446,11 +506,15 @@ export function sortFindings(input: SortInput): SortResult {
     }
 
     // (c) Asked-for work: offered only when it blocks an on-path row and nothing covers it.
-    const row = (c.blocks ?? []).map(pathRowOf).find(Boolean) ?? shipRowOf(c);
-    if (row && c.inProject) {
-      s.blocksRow = row;
+    const row = coreRow(c) ?? (isShip(c) ? undefined : holds(c)[0]);
+    const reaches = !row && isShip(c) ? early(c) : [];
+    if (c.inProject && (row || reaches.length)) {
+      s.blocksRow = row ?? input.core!.last;
       s.door = offerSuppressed(c) ? 'covered' : 3;
-      s.why.push(BEFORE_SHIP_MILESTONE.test(c.milestone ?? '') ? 'in Before we ship: an owner would meet it on the main path' : `asked-for work; blocks on-path PR-${row}`);
+      s.why.push(row ? `asked-for work; blocks on-path PR-${row}` : `Before we ship, and it goes ahead of the core: ${reaches.join('; ')}`);
+    } else if (isShip(c)) {
+      s.door = 'wave';
+      s.why.push('Before we ship: it waits for the core, then goes in the wave');
     }
   }
 
@@ -533,6 +597,7 @@ function digestLine(sorted: Sorted[], input: SortInput): string {
   const live = fresh.filter((s) => s.door === 1);
   const door3 = fresh.filter((s) => s.door === 3);
   const gates = fresh.filter((s) => s.door === 2);
+  const later = fresh.filter((s) => s.door === 'wave');
   const parked = fresh.filter((s) => s.door === 4);
   const title = (id: string) => (input.candidates.find((c) => c.id === id)?.title ?? '').split('\n')[0].slice(0, 40);
   const parts = [`${fresh.length}`];
@@ -540,6 +605,7 @@ function digestLine(sorted: Sorted[], input: SortInput): string {
   const byRow = new Map<RowId, number>();
   for (const s of door3) byRow.set(s.blocksRow!, (byRow.get(s.blocksRow!) ?? 0) + 1);
   for (const [row, n] of byRow) parts.push(`${n} blocks PR-${row} (proposed below)`);
+  if (later.length) parts.push(`${later.length} for the wave`);
   const byGate = new Map<string, number>();
   for (const s of gates) for (const g of s.goLives ?? []) byGate.set(g, (byGate.get(g) ?? 0) + 1);
   for (const [g, n] of byGate) parts.push(`${n} gate on ${g}`);

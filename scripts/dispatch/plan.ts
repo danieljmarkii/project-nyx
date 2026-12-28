@@ -31,6 +31,7 @@ import { classStops, findingsPerRow, hasSafetyLabel, type RowFindings } from './
 import { endOf, goFor, ROLLED_BACK, whyNotAgain, whyNotCovered, type Go } from './go.ts';
 import { aliasOf, normRow, parsePage, slugOf, type AfterItem, type Page, type PageRow, type RowId } from './page.ts';
 import { noteGaps } from './ready.ts';
+import { coreOf, shipHold, waveOf, type Core, type Wave } from './wave.ts';
 import { isFinding, LIVE_HARM, WAITING_ON_PM, liveReasons, sortFindings, type Candidate, type LiveFacts, type SortResult } from './sort.ts';
 import type { Wake } from './stall.ts';
 import { unlinked } from './rules.ts';
@@ -120,6 +121,8 @@ export type PlanInput = {
   findings?: Candidate[]; // step 1's population reads, every candidate (sort.ts decides)
   appConfig?: Record<string, unknown> | null; // production `select key, value from app_config`; null = the read failed
   allowlistKeys?: string[]; // keys the code reads through the allowlist resolver (the object shape counts only for these)
+  ownAccounts?: string[]; // the PM's own account ids in production: a key on for these alone reaches nobody else
+  tried?: string; // when the one pass at breaking the core was posted (`**/dispatch core**`); the CLI's to set
   goLives?: Record<string, string>; // app_config key → its go-live issue
   roots?: Root[]; // issues carrying a `Forecast:` line the page or a build note names
   rowOutputs?: Record<string, LiveFacts>; // a row's issue → what its output sits behind
@@ -258,6 +261,9 @@ export type Plan = {
   unread: string[]; // facts every start depends on and nobody read, each with the read that settles it
   doubled: { row: RowId; sessions: string[] }[]; // a row two live sessions are building
   sort?: SortResult;
+  core: Core;
+  wave?: Wave; // undefined when the facts carry no findings
+  waveStart: string[]; // its fixes the slots allow now, most serious first
   alarms: Alarm[];
   alarmHeld: Record<string, string>; // a door-3 candidate the alarms hold → why
   findingsByRow: RowFindings[]; // CUL-2992: the per-row findings cap
@@ -1148,13 +1154,21 @@ export function planDispatch(given: PlanInput): Plan {
     mainMigrations: input.mainMigrations,
     unmergedMigrations,
     allowlistKeys: input.allowlistKeys,
+    ownAccounts: input.ownAccounts,
   };
+  // The core, and how far it has come (wave.ts, CUL-3386).
+  const core = coreOf(me.page, (r) => {
+    const on = waitsFor(me.page, r, input.issues);
+    return [...on.rows, ...me.page.rows.filter((o) => o.id && o.issues.some((x) => on.issues.includes(x))).flatMap((o) => partsOf(o.id))];
+  });
+  const coreLeft = core.rows.filter((r) => !mergedRow(r));
   const sort = input.findings
     ? sortFindings({
         now: input.now,
         page: me.page,
         candidates: input.findings,
         ...darkCtx,
+        core: { open: coreLeft.length > 0, last: coreLeft.at(-1), ship: core.ship },
         goLives: input.goLives,
         issueStates: Object.fromEntries(Object.entries(input.issues).map(([k, f]) => [k, f.state])),
         rowIssues,
@@ -1205,7 +1219,8 @@ export function planDispatch(given: PlanInput): Plan {
       page: me.page,
       findings: input.findings ?? [],
       classRulings: input.classRulings,
-      door3,
+      // A third issue of one class waits for its design brief in the wave too.
+      door3: [...door3, ...(sort?.sorted ?? []).filter((x) => x.door === 'wave').map((x) => ({ id: x.id, blocks: coreLeft.at(-1) ?? core.rows.at(-1) ?? '' }))],
       rowState: alarmRowState,
       liveHarm,
     }),
@@ -1220,6 +1235,35 @@ export function planDispatch(given: PlanInput): Plan {
     for (const r of a.holdsRows) verdicts.find((v) => v.row === r)?.reasons.push(a.reason);
     for (const c of a.holdsCandidates) alarmHeld[c] = a.reason;
   }
+
+  // ---- the wave (CUL-3386) ---------------------------------------------------------------
+  const byIssue = new Map((input.findings ?? []).map((c) => [c.id, c]));
+  const noRowOf = (l: Launch) => l.project === me.alias && !me.page.rows.some((r) => names(l, r) || r.issues.includes(l.issue));
+  const ownFixes = input.launches.filter((l) => l.issue && noRowOf(l));
+  const openPrOf = (id: string) => input.prs.find((p) => p.state === 'open' && (new RegExp(`\\b${id}\\b`).test(p.title) || ownFixes.some((l) => l.issue === id && l.branch === p.headRef)));
+  const heldFix = (c: Candidate): { why: string } | undefined => {
+    const f = input.issues[c.id];
+    if (!f?.labels || !f.blockedBy) return { why: `${f ? 'its labels and what blocks it were' : 'its issue was'} not read (add it to \`issues\`, with \`labels\` and \`blockedBy\`)` };
+    const on = f.blockedBy.filter((b) => b.open).map((b) => b.id);
+    if (on.length) return { why: `it waits for ${on.join(', ')}` };
+    if (f.waits) return { why: `its issue says it waits: "${f.waits}"` };
+    if (alarmHeld[c.id]) return { why: alarmHeld[c.id] };
+    const file = pathsIn(`${c.title} ${c.description}`).find((x) => fileHolders.has(x));
+    return file ? { why: `${file} is held by ${fileHolders.get(file)!.join(', ')}` } : undefined;
+  };
+  const landed = coreLeft.length ? [] : core.rows.map((r) => states.get(r)).flatMap((x) => (x?.kind === 'merged' ? input.prs.filter((p) => p.number === x.pr).map(mergedAt) : []));
+  const wave = input.findings
+    ? waveOf({
+        page: me.page, core, merged: mergedRow, landedAt: landed.length ? new Date(Math.max(...landed)).toISOString() : undefined, tried: input.tried,
+        candidates: input.findings, sorted: sort!.sorted, launches: ownFixes,
+        going: (id) => claimByIssue.has(id) || !!openPrOf(id) || ownFixes.some((l) => l.issue === id && isAlive(input.sessions[l.session ?? ''])),
+        held: heldFix, answers: (id) => !!input.issues[id]?.labels?.includes(WAITING_ON_PM),
+      })
+    : undefined;
+  // The project does not ship past its wave. Somebody has to have read the finds to say it is over.
+  const shipWait = wave ? shipHold(wave) : 'the wave: what is left to fix was not read (`findings`)';
+  if (shipWait) for (const v of verdicts) if (v.row && core.ship.includes(v.row) && v.state.kind === 'none') v.reasons.push(shipWait);
+  if (me.page.shipsAtUnread || (me.page.shipsAt && core.from !== 'page')) settle.push({ what: `the page's Ships at (row): line ("${me.page.shipsAtUnread ?? me.page.shipsAt!.join(', ')}") names no row on the Done means path that others come before, so every row but the ones that read as shipping counts as core` });
 
   // Sub-limits hold an otherwise ready row; a row that will wait on the PM, write
   // production or add a migration is checked against what is already in flight plus the
@@ -1333,6 +1377,24 @@ export function planDispatch(given: PlanInput): Plan {
     else take(v, proposal);
   }
 
+  // The wave takes the slots its rows left: nothing in it goes ahead of a row that can start.
+  const waveStart: string[] = [];
+  for (const x of wave?.ready ?? []) {
+    if (launch.length + waveStart.length >= slots) break;
+    const c = byIssue.get(x.id)!;
+    const g = gateOf({ what: c.title, note: c.description, migration: /supabase\/migrations\//.test(c.description) }, { labels: c.labels });
+    const asks = g.planGated.length > 0 || g.mode === 'DISCOVERY';
+    const production = noteWritesProduction({ what: c.title, note: c.description, migration: g.migration } as PageRow, lib);
+    if ((asks && used.waitingOnPm >= SUB_LIMITS.waitingOnPm) || (production && used.writesProduction >= SUB_LIMITS.writesProduction) || (g.migration && used.migrations >= SUB_LIMITS.migrations)) continue;
+    // Two that name one file go one after the other.
+    const files = pathsIn(`${c.title} ${c.description}`);
+    if (waveStart.some((id) => pathsIn(`${byIssue.get(id)!.title} ${byIssue.get(id)!.description}`).some((f) => files.includes(f))) || launch.some((id) => pageRow(id).hotspots.some((h) => files.some((f) => sameFile(f, h))))) continue;
+    waveStart.push(x.id);
+    if (asks) used.waitingOnPm++;
+    if (production) used.writesProduction++;
+    if (g.migration) used.migrations++;
+  }
+
   // ---- holds on the PM (step 3) ------------------------------------------------------
   type Tally = { key: string; text: string; rowsHeld: RowId[]; freesOutright: RowId[] };
   const pmMap = new Map<string, Tally>();
@@ -1392,6 +1454,9 @@ export function planDispatch(given: PlanInput): Plan {
     unread,
     doubled,
     sort,
+    core,
+    wave,
+    waveStart,
     alarms,
     alarmHeld,
     findingsByRow,

@@ -315,6 +315,7 @@ const TABLE: Record<keyof Facts, Entry[] | string> = {
   findings: 'the sort, which says when it did not run',
   appConfig: 'the sort',
   goLives: 'the sort',
+  ownAccounts: 'the sort, where one nobody can read leaves the code live',
   roots: 'the sort',
   rowOutputs: 'the sort',
   classRulings: 'the sort',

@@ -24,6 +24,7 @@ import { shortReasons } from './board.ts';
 import { offerBlock, projectKey, type OfferInput, type ProjectRef } from './offer.ts';
 import { asksOf, questionIn, type Plan, type Verdict } from './plan.ts';
 import { normRow, type PageRow, type RowId } from './page.ts';
+import { waveSize } from './wave.ts';
 import { noteGaps, type Unready } from './ready.ts';
 
 // What only the PM can settle before a row starts: a question, an action of theirs, or something
@@ -161,6 +162,7 @@ export function kickoff(plan: Plan, project: ProjectRef, opts: { started?: boole
     undone,
     leftOut: left.map((r) => r.id),
     finished,
+    ...(plan.core.rows.length ? { wave: waveSize(plan.core.rows.length) } : {}),
     ...(passed ? { forecast: passed } : {}),
     // The 30 question limit speaks here and nowhere else (R6): the PM reads it beside the offer,
     // and their `go project` is the answer to it. It holds no row.

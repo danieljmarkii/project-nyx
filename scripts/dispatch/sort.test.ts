@@ -172,7 +172,8 @@ describe("CUL-1741's parent-link shape: LOUD-only, a sub-issue of a row's issue"
     expect(p.sort!.sorted[0]).toMatchObject({ door: 4, park: 'err loud', unlink: ['CUL-1432'] });
     expect(p.sort!.unlink).toEqual([{ id: 'CUL-1741', targets: ['CUL-1432'] }]);
     expect(p.sort!.noRow).toEqual([]);
-    expect(p.verdicts.find((v) => v.row === '41')!.reasons).toEqual([]);
+    // The go-live waits for the core like any other, and for nothing the parked finding does.
+    expect(p.verdicts.find((v) => v.row === '41')!.reasons).toEqual(['the core: PR-23, PR-27e, PR-27f, PR-27g not merged']);
   });
 
   it('untagged, the same text is QUIET (no tag counts as QUIET) unless a quoted reading says otherwise', () => {
@@ -250,10 +251,10 @@ describe('the tag and the dark read', () => {
 
 describe('door 3 (only neither, only an unmerged on-path row)', () => {
   it('a neither finding blocking an on-path row is a proposed row, numbered off its source', () => {
-    const f = finding('CUL-1825', { description: tagged('neither'), parentId: 'CUL-1432', blocks: ['CUL-1432'] });
+    const f = finding('CUL-1825', { description: tagged('neither'), parentId: 'CUL-1432', blocks: ['CUL-1300'] });
     const r = run([f]);
-    expect(r.sorted[0]).toMatchObject({ door: 3, blocksRow: '41' });
-    expect(r.noRow).toEqual([expect.objectContaining({ id: 'CUL-1825', pr: '41a', after: 'PR-41', blocks: '41', outside: false })]);
+    expect(r.sorted[0]).toMatchObject({ door: 3, blocksRow: '23' });
+    expect(r.noRow).toEqual([expect.objectContaining({ id: 'CUL-1825', pr: '41a', after: 'PR-41', blocks: '23', outside: false })]);
   });
   it('a neither finding blocking an off-path or a merged row parks', () => {
     expect(door([finding('CUL-1826', { description: tagged('neither'), blocks: ['CUL-1400'] })], 'CUL-1826')).toBe(4);
@@ -265,8 +266,8 @@ describe('door 3 (only neither, only an unmerged on-path row)', () => {
   });
   it('covered, skipped or Waiting on PM suppresses only the offer', () => {
     const r = run([
-      finding('CUL-1777', { description: tagged('neither'), blocks: ['CUL-1432'] }),
-      finding('CUL-1829', { description: tagged('neither'), blocks: ['CUL-1432'], labels: ['Waiting on PM'] }),
+      finding('CUL-1777', { description: tagged('neither'), blocks: ['CUL-1300'] }),
+      finding('CUL-1829', { description: tagged('neither'), blocks: ['CUL-1300'], labels: ['Waiting on PM'] }),
     ]);
     expect(r.sorted.map((s) => s.door)).toEqual(['covered', 'covered']);
     expect(r.noRow).toEqual([]);
@@ -279,12 +280,57 @@ describe('door 3 (only neither, only an unmerged on-path row)', () => {
   });
 });
 
+describe("on for the PM's own account alone (CUL-3386, R8)", () => {
+  const f = (over: Partial<Candidate> = {}) => finding('CUL-1870', { keys: ['engines_v3_en3'], blocks: ['CUL-1502'], ...over });
+  const at = (over: Partial<PlanInput>, c = f()) => door([c], 'CUL-1870', over);
+  it('is proven dark once production shows that account and no other, and it holds its go-live', () => {
+    expect(at({ ownAccounts: [PM_UUID] })).toBe(2);
+    expect(at({ ownAccounts: [PM_UUID.toUpperCase()] })).toBe(2);
+    expect(at({ ownAccounts: [PM_UUID] }, f({ blocks: [] }))).toBe(1);
+  });
+  it('is live where the account was not read, is somebody else, or is not alone', () => {
+    const key = (v: unknown) => ({ ownAccounts: [PM_UUID], appConfig: { ...APP_CONFIG, engines_v3_en3: v } });
+    expect(at({})).toBe(1);
+    expect(at({ ownAccounts: ['someone-else'] })).toBe(1);
+    expect(at({ ownAccounts: PM_UUID as unknown as string[] })).toBe(1);
+    expect(at(key({ enabled: false, allowlist: [PM_UUID, 'a-tester'] }))).toBe(1);
+    expect(at(key({ enabled: true, allowlist: [PM_UUID] }))).toBe(1);
+    expect(at({ ...key({ enabled: false, allowlist: [PM_UUID] }), allowlistKeys: [] })).toBe(1);
+  });
+  it('and a trigger, a deployed function or the off arm behind it is live all the same', () => {
+    expect(at({ ownAccounts: [PM_UUID] }, f({ migrations: ['101_engines_v3_en3_seed'] }))).toBe(1);
+    expect(at({ ownAccounts: [PM_UUID] }, f({ liveSurfaces: ['generate-signal'] }))).toBe(1);
+    expect(at({ ownAccounts: [PM_UUID] }, f({ arm: 'both' }))).toBe(1);
+  });
+  it("another project's find stays live: the ruling is about this project's core", () => {
+    expect(at({ ownAccounts: [PM_UUID] }, f({ inProject: false }))).toBe(1);
+  });
+});
+
 describe('Before we ship: the finds a project does before it ships (CUL-3355)', () => {
   const ship = (id: string, over: Partial<Candidate> = {}) => finding(id, { description: tagged('neither'), blocks: [], milestone: 'Before we ship', ...over });
-  it('is offered as a row with no blocks relation, held to the last on-path row still open', () => {
+  it('waits for the core, whatever its tag, and is offered as no row (CUL-3386)', () => {
     const r = run([ship('CUL-1850'), ship('CUL-1851', { description: tagged('LOUD') }), ship('CUL-1852', { description: UNTAGGED, relatedTo: [] })]);
-    expect(r.sorted.map((s) => [s.door, s.blocksRow])).toEqual([[3, '41'], [3, '41'], [3, '41']]);
-    expect(r.noRow.map((n) => n.id)).toEqual(['CUL-1850', 'CUL-1851', 'CUL-1852']);
+    expect(r.sorted.map((s) => s.door)).toEqual(['wave', 'wave', 'wave']);
+    expect(r.noRow).toEqual([]);
+    expect(r.digest).toContain('2 for the wave'); // the third is asked-for work, which the digest never counts
+  });
+  it('one that reaches an owner today goes ahead of the core, with what says so', () => {
+    const reach = (over: Partial<Candidate>) => run([ship('CUL-1856', over)]).noRow.map((n) => n.blocks);
+    expect(reach({ liveSurfaces: ['the vet report (deployed)'] })).toEqual(['27g']);
+    expect(reach({ arm: 'off' })).toEqual(['27g']);
+    expect(reach({ keys: ['engines_v3_all'] })).toEqual(['27g']);
+    expect(reach({ labels: ['Regression'] })).toEqual(['27g']);
+    expect(reach({ description: UNTAGGED, relatedTo: [], liveSurfaces: ['x'] })).toEqual(['27g']);
+    // Dark, read as nothing, or on for the PM alone, it waits.
+    expect(reach({})).toEqual([]);
+    expect(reach({ keys: [], arm: undefined })).toEqual([]);
+    expect(planDispatch(input({ findings: [ship('CUL-1857', { keys: ['engines_v3_en3'] })], ownAccounts: [PM_UUID] })).sort!.noRow).toEqual([]);
+  });
+  it('one that holds only the go-live waits with it; one that holds a core row cannot', () => {
+    expect(door([finding('CUL-1858', { description: tagged('neither'), blocks: ['CUL-1432'] })], 'CUL-1858')).toBe('wave');
+    expect(door([ship('CUL-1859', { blocks: ['CUL-1300'] })], 'CUL-1859')).toBe(3);
+    expect(door([finding('CUL-1860', { description: tagged('neither'), blocks: ['CUL-1432'], inProject: false })], 'CUL-1860')).toBe(3);
   });
   it('never takes harm out of its door, and another project’s is not offered here', () => {
     expect(door([ship('CUL-1853', { description: tagged('QUIET'), keys: [] })], 'CUL-1853')).toBe(1);
@@ -298,7 +344,7 @@ describe('the digest line', () => {
     const r = run(
       [
         finding('CUL-1832', { keys: [], title: 'main red' }),
-        finding('CUL-1833', { description: tagged('neither'), blocks: ['CUL-1432'] }),
+        finding('CUL-1833', { description: tagged('neither'), blocks: ['CUL-1300'] }),
         finding('CUL-1834', { blocks: ['CUL-1500'] }),
         finding('CUL-1835', { description: tagged('LOUD') }),
         finding('CUL-1836', { description: tagged('neither'), kind: 'polish' }),
@@ -306,7 +352,7 @@ describe('the digest line', () => {
       ],
       { lastRun: '2026-10-11T00:00:00Z' },
     );
-    expect(r.digest).toBe('Found since last run: 5 · 1 live fix (CUL-1832, main red) · 1 blocks PR-41 (proposed below) · 1 gate on CUL-1500 · 2 parked (1 err loud, 1 polish, 0 other)');
+    expect(r.digest).toBe('Found since last run: 5 · 1 live fix (CUL-1832, main red) · 1 blocks PR-23 (proposed below) · 1 gate on CUL-1500 · 2 parked (1 err loud, 1 polish, 0 other)');
   });
 });
 

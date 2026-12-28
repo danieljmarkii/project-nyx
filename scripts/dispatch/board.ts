@@ -76,6 +76,9 @@ export function shortReason(reason: string): string {
     [/^PR cell has ✓ with no evidence/, () => 'its tick, which names no PR'],
     [/^its issue waits: \S+ is blocked by (CUL-\d+)/, (m) => m[1]],
     [/^its issue says it waits: "(.*)"/, (m) => `its issue ("${clip(m[1], 8)}")`],
+    [/^the core: (.*) not merged$/, (m) => `the core (${clip(m[1], 4)})`],
+    [/^the wave: /, () => 'the wave of fixes'],
+    [/^your yes to ship with (.*) open$/, (m) => `your yes on ${m[1]}`],
     [/^waiting on the PM: /, () => 'the PM queue (full)'],
     [/^writes production: /, () => 'production writes (full)'],
     [/^migrations: /, () => 'the migration slot'],
@@ -140,7 +143,11 @@ export function asksFor(plan: Plan, go?: BoardGo): string[] {
     .filter((n) => of(n.row)?.ready && !of(n.row)?.closed && !plan.launch.includes(n.row))
     .map((n) => `PR-${n.row}: ${n.by.map((r) => `PR-${r}`).join(', ')} ${n.by.length === 1 ? 'waits' : 'wait'} for it (${typed(n.row)} starts it)`);
   const picks = (plan.page.doneMeans ? plan.recommended : plan.proposal).filter((r) => !of(r)?.closed);
+  const past = plan.wave?.ask ?? [];
+  const aside = plan.wave?.finished ? plan.wave.aside : [];
   return [
+    ...(aside.length ? [`a yes to ship with ${aside.join(', ')} open ("skip ${aside[0]}")`] : []),
+    ...(past.length ? [`which of ${past.length} more fix${past.length === 1 ? '' : 'es'} go out, past the ${plan.wave!.size} the wave holds: ${past.map((x) => x.id).join(', ')} ("go ${past[0].id}" starts one)`] : []),
     ...(go?.paused ? [`${go.noGo ? '"go" and its number starts a row' : '"go project" starts it again'} (you paused it ${md(go.paused)})`] : []),
     ...(go?.stopped ? [`paused: ${cell(go.stopped)}`] : []),
     ...(go?.live ? [...own, ...needed] : go?.offered ? (go.paused ? [] : ['"go project", to start its rows']) : go?.settling ? [] : [...(picks.length ? [`a pick: ${picks.map((r) => `PR-${r}`).join(', ')}`] : []), ...needed]),
