@@ -1331,11 +1331,13 @@ describe('scripts/steward/merge-check.sh', () => {
         const r = reviewed(s, lines, plan);
         return check(s, r.args, r.env).out;
       };
-      expect(run(FAIL, look(from, from))).toContain("does not answer it: its fix changes none of this PR's files");
-      // A test pushed after an empty fix does not make it one.
+      const NO_FIX = 'does not answer it: its fix changes no file of this PR but tests and session records';
+      expect(run(FAIL, look(from, from))).toContain(NO_FIX);
+      // Nor does a test make one.
       write(s, 'lib/signalCopy.test.ts', 'it("x", () => {});\n');
       commitAll(s, 'a test, no fix');
-      expect(run(FAIL, look(from, from))).toContain("does not answer it: its fix changes none of this PR's files");
+      expect(run(FAIL, look(from, from))).toContain(NO_FIX);
+      expect(run(FAIL, look(from, at(s)))).toContain(NO_FIX);
       write(s, 'lib/signalCopy.ts', "export const tier = 'Call your vet today';\n");
       commitAll(s, 'the fix');
       const to = at(s);
@@ -1344,11 +1346,31 @@ describe('scripts/steward/merge-check.sh', () => {
       expect(run(FAIL, look(from, to).replace('PASS', 'FAIL'))).toContain("  held      rule 10: the second look at adversarial-reviewer's fix ended FAIL");
       expect(run(FAIL, look(from, 'abcdef12'))).toContain('its fix ends at abcdef12, which is not a commit this clone holds');
       const main = head(fx.mainClone).slice(0, 9);
-      expect(run(FAIL.replace(from, main), look(main, to))).toContain(`its fix starts at ${main}, which is already on the base`);
+      expect(run(FAIL.replace(from, main), look(main, to))).toContain(`the failed pass's commit ${main} is already on the base`);
+      expect(run(FAIL, look(`${from}ffff`, to))).toContain(`its fix starts at ${from}ffff, which is not a commit this clone holds`);
       expect(run(FAIL.replace(from, to), look(to, from))).toContain('its fix runs backwards');
       write(s, 'lib/signalCopy.ts', "export const tier = 'Monitor';\n");
       commitAll(s, 'another change after the look');
       expect(run(FAIL, look(from, to))).toContain('does not answer it: lib/signalCopy.ts changed after it');
+    });
+
+    it("main's own edit to the PR's file, merged in, is no fix; a fix merged over it is", () => {
+      const fx = withFns();
+      const lines = (first: string, last: string) => `export const a = '${first}';\nexport const b = 'b';\nexport const c = 'c';\nexport const d = 'd';\nexport const e = '${last}';\n`;
+      landOnMain(fx, { 'lib/signalCopy.ts': lines('a', 'e') }, 'five lines');
+      const s = session(fx, 'claude/look-main', { 'lib/signalCopy.ts': lines('Worth a look', 'e') });
+      const from = at(s);
+      const run = () => {
+        const r = reviewed(s, [`Review: adversarial-reviewer · FAIL · at ${from} · pass 2 of 2`, `Second look: adversarial-reviewer · PASS · fix ${from}..${at(s)} · harm left: none`], '**Plan** Edit `lib/signalCopy.ts`. **Reviews.** `adversarial-reviewer`.');
+        return check(s, r.args, r.env).out;
+      };
+      landOnMain(fx, { 'lib/signalCopy.ts': lines('a', 'from main') }, 'another PR');
+      expect(mergeMain(s)).toBe(0);
+      expect(git(s, ['diff', '--name-only', from, 'HEAD'])).toContain('lib/signalCopy.ts');
+      expect(run()).toContain('its fix changes no file of this PR but tests and session records');
+      write(s, 'lib/signalCopy.ts', lines('Call your vet today', 'from main'));
+      commitAll(s, 'the fix');
+      expect(run()).toContain('self-merge: open');
     });
 
     it('a change the review read, taken back out after it, holds', () => {

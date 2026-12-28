@@ -45,11 +45,12 @@
 //         Second look: <agent> · PASS|FAIL · fix <from>..<to> · harm left: none|<n>
 //       A PASS stands in for that agent's failed last line only when it is the one such line
 //       in the body; the agent's passes are used up (the last of them, the second or later);
-//       <from> is the commit the failed pass read; the fix changed something; nothing but
-//       tests moved after <to>; and nothing on the harm list is left. It answers for one
+//       <from> is the commit the failed pass read; between them the branch itself changed a
+//       file that is no test and no session record (main's own edits, merged in, are no fix);
+//       nothing but tests moved after <to>; and nothing on the harm list is left. It answers for one
 //       agent: a second failed review, or another agent's PASS the fix moved past, still
 //       holds, and that agent may read again. A look that FAILS, leaves harm, repeats or
-//       does not parse holds whatever the `Review:` lines say. It opens nothing on the KEPT
+//       does not parse holds every landing, whatever the `Review:` lines say or the paths are. It opens nothing on the KEPT
 //       list. The 34 fixes it was ruled on: dispatch-retro-2026-12 § 11.3.
 //   11. Held when the diff touches a product file, or any file a lifted rule placed, that
 //       the plan does not name. A file under the
@@ -286,7 +287,9 @@ export function reviewLines(body: string): { lines: ReviewLine[]; bad: string[] 
   for (const raw of body.split('\n')) {
     const l = raw.replace(/\r$/, '').trimEnd();
     // Anywhere on the line: `1. Review:`, `_Review:_`, `Pass 2 Review:` (adversarial pass 2).
-    if (!/review\s*:/i.test(l)) continue;
+    // A verdict on a line that opens with the word counts too: `**Review**: FAIL`,
+    // `Review (rls-privacy-reviewer): FAIL` (CUL-3385).
+    if (!/review\s*:/i.test(l) && !(/^\W*review\b/i.test(l) && /\b(PASS|FAIL|BROKEN)\b/.test(l))) continue;
     const m = REVIEW_LINE.exec(l);
     if (!m || Number(m[4]) > Number(m[5])) bad.push(l.trim());
     else lines.push({ review: m[1] as Review, verdict: m[2] as ReviewLine['verdict'], sha: m[3], pass: Number(m[4]), of: Number(m[5]) });
@@ -309,14 +312,20 @@ export type LookLine = { review: Review; verdict: 'PASS' | 'FAIL'; from: string;
 const LOOK_LINE = new RegExp(`^Second look: (${AGENTS}) · (PASS|FAIL) · fix ([0-9a-f]{7,40})\\.\\.([0-9a-f]{7,40}) · harm left: (none|[1-9]\\d*)$`);
 export const lookKey = (l: { from: string; to: string }) => `${l.from}..${l.to}`;
 
-/** Every `Second look:` line in a body, read as loudly as `Review:`: anywhere on the line, in
- *  any case, bold or not, and one that does not parse is `bad`. */
+// A look told in any other form (`Second look (code-reviewer): FAIL`, a table row, `2nd look`)
+// would hide a first look that failed beside a second that passed, so it is `bad` too. Plain
+// prose ("a second look at the fix found nothing") is neither.
+const LOOK_WORDS = /(?<![a-z])(?:second|2nd)[\s_-]+look(?![a-z])/i;
+const LOOK_TOLD = /look(?![a-z])[^.:]*:|\b(?:PASS|FAIL|BROKEN)(?:ED|S)?\b|harm left/i;
+
+/** Every `Second look:` line in a body: anywhere on the line, in any case, bold or not, and
+ *  one that does not parse is `bad`. */
 export function lookLines(body: string): { lines: LookLine[]; bad: string[] } {
   const lines: LookLine[] = [];
   const bad: string[] = [];
   for (const raw of body.split('\n')) {
     const l = raw.replace(/\r$/, '').trimEnd();
-    if (!/second[\s_-]+look[\s*_`]*:/i.test(l)) continue;
+    if (!LOOK_WORDS.test(l) || !LOOK_TOLD.test(l)) continue;
     const m = LOOK_LINE.exec(l);
     if (!m) bad.push(l.trim());
     else lines.push({ review: m[1] as Review, verdict: m[2] as LookLine['verdict'], from: m[3], to: m[4], harm: m[5] === 'none' ? 0 : Number(m[5]) });
@@ -331,10 +340,12 @@ function lookGap(look: LookLine, failed: ReviewLine, lines: ReviewLine[], input:
   if (failed.pass < 2 || failed.pass !== failed.of) return `${failed.review} has a full pass left (pass ${failed.pass} of ${failed.of}), so that comes first`;
   // Either may be the shorter spelling of one commit.
   if (!look.from.startsWith(failed.sha) && !failed.sha.startsWith(look.from)) return `its fix starts at ${look.from}, and the failed pass read ${failed.sha}`;
+  const read = input.afterReview?.[failed.sha];
+  if (!Array.isArray(read)) return `the failed pass's commit ${failed.sha} ${read ?? 'was not read'}`;
   const fix = input.fixes?.[lookKey(look)];
   if (fix === undefined) return 'its fix was not read';
   if (typeof fix === 'string') return `its fix ${fix}`;
-  if (!fix.length) return "its fix changes none of this PR's files";
+  if (fix.every((f) => isTest(f) || f.startsWith('docs/sessions/'))) return 'its fix changes no file of this PR but tests and session records';
   const after = input.afterReview?.[look.to];
   if (after === undefined) return `its last commit ${look.to} was not read`;
   if (typeof after === 'string') return `its last commit ${look.to} ${after}`;
@@ -353,6 +364,19 @@ export function alongTheWay(body: string): string {
   return out.join('\n');
 }
 
+/** What a second look holds on, for every landing: a look that failed is the PM's even where
+ *  the paths alone would open. */
+function lookHolds(body: string): string[] {
+  const { lines, bad } = lookLines(body);
+  const out = bad.map((b) => `rule 10: a \`Second look:\` line the gate cannot read: "${b.slice(0, 120)}"`);
+  if (lines.length > 1) out.push(`rule 10: ${lines.length} second looks, and a change gets one`);
+  for (const l of lines) {
+    if (l.verdict !== 'PASS') out.push(`rule 10: the second look at ${l.review}'s fix ended ${l.verdict}`);
+    if (l.harm) out.push(`rule 10: the second look at ${l.review}'s fix left ${l.harm} on the harm list`);
+  }
+  return out;
+}
+
 /** Rules 10 and 11, for a landing a lifted rule sent here. */
 function reviewHolds(input: SelfMergeInput, files: string[]): string[] {
   const plan = input.plan ?? null;
@@ -366,15 +390,10 @@ function reviewHolds(input: SelfMergeInput, files: string[]): string[] {
   const { lines, bad } = body === null ? { lines: [], bad: [] } : reviewLines(body);
   for (const b of bad) out.push(`rule 10: a \`Review:\` line the gate cannot read: "${b.slice(0, 120)}"`);
   const last = decisive(lines);
-  // The second look. What it holds on, it holds on whatever the reviews say.
-  const looks = body === null ? { lines: [], bad: [] } : lookLines(body);
-  for (const b of looks.bad) out.push(`rule 10: a \`Second look:\` line the gate cannot read: "${b.slice(0, 120)}"`);
-  if (looks.lines.length > 1) out.push(`rule 10: ${looks.lines.length} second looks, and a change gets one`);
-  for (const l of looks.lines) {
-    if (l.verdict !== 'PASS') out.push(`rule 10: the second look at ${l.review}'s fix ended ${l.verdict}`);
-    if (l.harm) out.push(`rule 10: the second look at ${l.review}'s fix left ${l.harm} on the harm list`);
-  }
-  const look = looks.lines.length === 1 && !looks.bad.length && looks.lines[0].verdict === 'PASS' && !looks.lines[0].harm ? looks.lines[0] : null;
+  // The second look answers a failed review only when nothing about it holds.
+  const wrong = body === null ? [] : lookHolds(body);
+  out.push(...wrong);
+  const look = body === null || wrong.length ? null : (lookLines(body).lines[0] ?? null);
   // A review's lines agree on how many passes there were, and adversarial review stops at
   // two (CLAUDE.md): a third pass's PASS over a second's FAIL is past the cap (pass 1).
   for (const r of last.keys()) {
@@ -476,6 +495,7 @@ export function selfMerge(input: SelfMergeInput): SelfMerge {
   // A12: a lifted hit holds no longer by itself; it sends the landing to its reviews and plan.
   // First, since a long list is cut at its end.
   if (lifted.length) reasons.unshift(...reviewHolds(input, files));
+  else reasons.unshift(...lookHolds(input.body ?? ''));
   const unique = [...new Set(reasons)];
   return { verdict: unique.length ? 'held' : 'open', reasons: unique, lifted: [...new Set(lifted)], deploys };
 }

@@ -1,6 +1,5 @@
 // Where each review's commit sits on the branch (CUL-2994), and what the fix a second look
-// read changed (CUL-3385): the git half of rule 10. Its own file, so a replay over merged PRs
-// reads them exactly as the gate reads a live one.
+// read changed (CUL-3385): the git half of rule 10, for selfMerge-cli.ts.
 
 import { execFileSync, spawnSync } from 'node:child_process';
 
@@ -25,6 +24,9 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
     const mine = new Set([...files, ...git(['diff', '--name-only', '--no-renames', fork, c]).split('\n').filter(Boolean)]);
     return git(['diff', '--name-only', '--no-renames', c, to]).split('\n').filter((f) => f && mine.has(f));
   };
+  // What the branch itself says in a file at a commit: its lines against the main it holds
+  // there. A merge of main edits a PR's file and leaves these alone, so it is no fix.
+  const own = (c: string, f: string) => git(['diff', '-U0', '--no-renames', '--no-color', '--full-index', '--binary', git(['merge-base', base, c]), c, '--', f]).split('\n').filter((l) => !/^(@@|index |diff )/.test(l)).join('\n');
   const place = (sha: string): { c: string } | string => {
     const c = commit(sha);
     if (!c) return 'is not a commit this clone holds, or is ambiguous';
@@ -47,7 +49,7 @@ export function reviewEvidence(body: string, base: string, head: string, files: 
     if (typeof from === 'string') fixes[lookKey(l)] = `starts at ${l.from}, which ${from}`;
     else if (typeof to === 'string') fixes[lookKey(l)] = `ends at ${l.to}, which ${to}`;
     else if (!ok(['merge-base', '--is-ancestor', from.c, to.c])) fixes[lookKey(l)] = 'runs backwards: its end does not come after its start';
-    else fixes[lookKey(l)] = moved(from.c, to.c);
+    else fixes[lookKey(l)] = moved(from.c, to.c).filter((f) => own(from.c, f) !== own(to.c, f));
   }
   return { afterReview, fixes };
 }
