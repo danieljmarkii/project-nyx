@@ -1571,14 +1571,11 @@ describe('the rows the go starts', () => {
     it('holds a row that waits on its issue too, though Linear still says Done', () => {
       const at = (rollbacks: PlanInput['rollbacks']) => run(page([row('01'), row('04', 'CUL-1 merged')]), { go: go(['01', '04']), prs: [pr('01', 'merged')], rollbacks, issues: issues(issue('CUL-1', { state: 'Done' })) });
       expect(at([]).launch).toEqual(['04']);
-      const p = at([{ pr: 501 }]);
-      // Its own row is held and says so, so the one that waits for it asks nothing.
-      expect([p.launch, of(p, '04').reasons, p.goHeld.map((h) => h.row), p.settle]).toEqual([[], ['after CUL-1, and #501, which closed it, was undone on main'], ['01'], []]);
+      expect([at([{ pr: 501 }]).launch, of(at([{ pr: 501 }]), '04').reasons]).toEqual([[], ['after CUL-1, and #501, which closed it, was undone on main']]);
     });
     it('holds it for a pull request no row claims, by the issue in its title', () => {
-      const at = (rollbacks: PlanInput['rollbacks']) => run(page([row('01'), row('04', 'CUL-7 merged')]), { go: go(['01', '04']), prs: [pr('08', 'merged', { title: 'The lamp (CUL-7)', headRef: 'claude/x-1' })], rollbacks, ...answered });
-      expect([at([]).launch, at([{ pr: 508 }]).launch]).toEqual([['01', '04'], ['01']]);
-      expect([at([]).settle, at([{ pr: 508 }]).settle]).toEqual([[], [{ row: '04', what: expect.stringMatching(/^it waits for CUL-7, which is Done, and #508, which closed it, was undone on main\. /) }]]);
+      const at = (rollbacks: PlanInput['rollbacks']) => run(page([row('01'), row('04', 'CUL-7 merged')]), { go: go(['01', '04']), prs: [pr('08', 'merged', { title: 'The lamp (CUL-7)', headRef: 'claude/x-1' })], rollbacks, ...answered }).launch;
+      expect([at([]), at([{ pr: 508 }])]).toEqual([['01', '04'], ['01']]);
     });
     // Whichever way the row waits for it. What the PM said on that issue stands, whatever became of its merge.
     it.each<[string, string, IssueFact['blockedBy'], string[]]>([

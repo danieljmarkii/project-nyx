@@ -905,9 +905,6 @@ export function planDispatch(given: PlanInput): Plan {
     const look = `it waits for ${i}, which is Done, and no merged pull request of ${names} was read. Read what closed it: a pull request that built it goes into \`prs\`, a wait for what needed none is ticked or its \`blocked by\` taken off, and one closed too early is opened again`;
     return { why: `after ${names}, not merged`, ...(on.some((x) => x.away) ? { look } : {}) };
   };
-  // A row that has not merged says itself what became of it. Where none does, whoever waits asks.
-  const undoneLook = (i: string, pr: number, row: PageRow) =>
-    unbuilt(i, row) ? undefined : `it waits for ${i}, which is Done, and #${pr}, which closed it, was undone on main. If what stands is all of it, tick that wait or take its \`blocked by\` off, and if not, open ${i} again`;
   // Work of another page, by its issue: in flight, claimed, or in an open PR, parked or not.
   const issueBusy = (i: string) =>
     inFlight.some((f) => f.issues.includes(i)) ||
@@ -1070,7 +1067,7 @@ export function planDispatch(given: PlanInput): Plan {
     // One filed under its number is in the facts, and is said above as what it is.
     if (shipped && !other && !(myPrs.get(row.id) ?? []).some((p) => p.state === 'open' || undone.has(p.number))) v.reasons.push(`unmatched: the page says shipped (${shipped}`);
 
-    for (const a of row.after) holdFor(a, v, { merged: mergedRow, isRow: (x) => !!rowOfPart(x), issues: input.issues, undone: issueUndone, undoneLook: (i, pr) => undoneLook(i, pr, row), unbuilt: (i) => unbuilt(i, row), isRowWork: (i) => carriedBy(i, row).length > 0, settle: (what) => ask(row, what) });
+    for (const a of row.after) holdFor(a, v, { merged: mergedRow, isRow: (x) => !!rowOfPart(x), issues: input.issues, undone: issueUndone, unbuilt: (i) => unbuilt(i, row), isRowWork: (i) => carriedBy(i, row).length > 0, settle: (what) => ask(row, what) });
 
     for (const rule of me.page.order) {
       if (rule.kind === 'unread') continue; // held whole, above
@@ -1105,8 +1102,7 @@ export function planDispatch(given: PlanInput): Plan {
           const on = unbuilt(b.id, row);
           const says = on?.why ?? (back ? undoneOn(b.id, back) : undefined);
           if (says && !v.reasons.includes(says)) v.reasons.push(says);
-          const look = back ? undoneLook(b.id, back, row) : on?.look;
-          if (look) ask(row, look);
+          if (on?.look && !back) ask(row, on.look);
         }
       }
       if (f?.waits) {
@@ -1424,7 +1420,6 @@ type HoldFacts = {
   isRow: (id: RowId) => boolean;
   issues: Record<string, IssueFact>;
   undone: (issue: string) => number | undefined;
-  undoneLook: (issue: string, pr: number) => string | undefined; // what to put right, where no row says it
   unbuilt: (issue: string) => { why: string; look?: string } | undefined; // the rows whose work it is, none of them merged
   isRowWork: (issue: string) => boolean;
   settle: (what: string) => void; // dispatch's to put right, with no word from the PM
@@ -1440,7 +1435,7 @@ function holdFor(a: AfterItem, v: Verdict, f: HoldFacts) {
   };
   const landed = (id: string) => {
     const back = f.undone(id);
-    waitsFor(back ? { why: undoneOn(id, back), look: f.undoneLook(id, back) } : f.unbuilt(id));
+    waitsFor(back ? { why: undoneOn(id, back) } : f.unbuilt(id));
   };
   switch (a.kind) {
     case 'pr':
