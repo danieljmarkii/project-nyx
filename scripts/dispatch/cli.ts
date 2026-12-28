@@ -561,8 +561,9 @@ function progress(f: ProgressFacts): { alias: string; text: string; next: string
       ? scopeFromPlan(p, Object.fromEntries(Object.entries(f.issues).map(([k, i]) => [k, i.createdAt])), f.now)
       : scopeFromIssues(f.projectIssues ?? [], f.now),
   });
-  // With no go the PM is asked for one, unless something holds its list back, which is dispatch's to do.
-  const holds = k && !isPaused(f.state) && !whyNoOffer(k, p) ? [...new Set(open)] : [];
+  // With no go the PM is asked for one, or for a pick, unless something holds that back, which is dispatch's to do.
+  const held = asksFor(p, { ...go, settling: false, offered: !!k && !whyNoOffer(k, p) }).length > 0;
+  const holds = held && !isPaused(f.state) ? [...new Set(open)] : [];
   const { reads, unread, why } = leftToDo(f, p, section, holds);
   // Every project's update runs at 07:45, so what it leaves is done at a minute of the project's own.
   const own8 = nextAt(morningOf(p.alias, f.launches.map((l) => l.project), true), f.clock);

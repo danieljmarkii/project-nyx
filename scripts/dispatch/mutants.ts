@@ -88,6 +88,7 @@ export const MUTANTS: Mutant[] = [
   { check: 'or by more of them', file: 'stall.ts', from: '`${n.sha}`.slice(0, 7) === pr.headSha!.slice(0, 7)', to: 'n.sha === pr.headSha!.slice(0, 7)' },
   { check: 'a session that just got its note has twenty minutes', file: 'stall.ts', from: '...(until > ms(input.now) ? { at: new Date(until).toISOString() } : {})', to: '' },
   { check: 'and no more', file: 'stall.ts', from: '...(until > ms(input.now) ? { at: new Date(until).toISOString() } : {})', to: 'at: new Date(until).toISOString()' },
+  { check: 'one kept with no time counts as sent', file: 'stall.ts', from: "noted.at || 'an unknown time'", to: 'noted.at' },
   { check: 'no head sha, no note, and it is said', file: 'stall.ts', from: "shown.kind === 'stalled' && !pr.headSha ?", to: 'false ?' },
   { check: 'each simulator run that ends gets its own note', file: 'stall.ts', from: ' && !(again && ms(read.at!) > ms(n.at)));', to: ');' },
   { check: 'a head that failed is noted once', file: 'stall.ts', from: "const again = pr.mergeable !== false && pr.checks?.state !== 'failure';", to: 'const again = pr.mergeable !== false;' },

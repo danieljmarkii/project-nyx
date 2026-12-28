@@ -524,6 +524,8 @@ describe('what the updates carry', () => {
     expect(state(later(typedLine(3, at(15, 45), 'skip 7')), { posts: [queued(at(15, 40), at(15, 42))], lastLaunch }).outs.size).toBe(1);
     const out = runPost(at(15, 46), { Go: GO, 'Left out': `PR-07 (${at(15, 45)})` });
     expect(state(later(typedLine(3, at(15, 40), 'go 7')), { posts: [queued(at(15, 48), at(15, 49)), out] }).outs.size).toBe(0);
+    const both = [typedLine(3, at(15, 40), 'go 7', FIRST), typedLine(4, at(15, 45), 'skip 7')];
+    expect([[], [queued(at(15, 48), at(15, 49))]].map((posts) => state(both, { posts }).outs.size)).toEqual([1, 0]);
   });
 
   it('a row off the Done means path is never queued: a pick of one runs out after two hours, and says so', () => {

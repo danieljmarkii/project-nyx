@@ -162,7 +162,7 @@ export function findStalls(input: StallInput): Stall[] {
     const again = pr.mergeable !== false && pr.checks?.state !== 'failure';
     const noted = input.notes.find((n) => n.session === session && `${n.sha}`.slice(0, 7) === pr.headSha!.slice(0, 7) && !(again && ms(read.at!) > ms(n.at)));
     const until = ms(noted?.at ?? '') + CI_WAIT_CHECK_IN_MIN * 60_000;
-    out.push({ ...is, kind: 'stalled', ...(noted ? { notedAt: noted.at, ...(until > ms(input.now) ? { at: new Date(until).toISOString() } : {}) } : { note: noteText(is.row, pr) }) });
+    out.push({ ...is, kind: 'stalled', ...(noted ? { notedAt: noted.at || 'an unknown time', ...(until > ms(input.now) ? { at: new Date(until).toISOString() } : {}) } : { note: noteText(is.row, pr) }) });
   }
   return out;
 }

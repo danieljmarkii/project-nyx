@@ -1452,6 +1452,9 @@ describe('the progress update', () => {
     ['a line of the page that holds the list back, with no go and nothing picked', { project: page(['| The third printer | PR-02 |', '| The third printer | PR-02 |\n| 8th | CUL-9008 | The eighth printer | — | A |']) }, [HELLO], again('dispatch has lines to put right')],
     ['one that holds no list back, with no go and nothing picked', { project: settling }, [HELLO], []],
     ['a fact that was not read, with no go and nothing picked', { claims: undefined }, [HELLO], [/^Not read, so nothing starts yet: .*`claims`/, ...again('nothing starts before the lines above are read')]],
+    // No go can be offered there, so it asks for a row's number: the morning after main changed dispatch, it asked for nothing.
+    ['the same, on a page with no Done means line', { claims: undefined, project: { ...PROJECT, description: PAGE.replace(/^Done means.*$/m, '') } }, [HELLO], [/^Not read, so nothing starts yet: .*`claims`/, ...again('nothing starts before the lines above are read')]],
+    ['the same, where no row can start before those in work have merged', { claims: undefined, prs: [pull('01'), pull('07')] }, [HELLO], [/^Not read, so nothing starts yet: .*`claims`/, ...again('nothing starts before the lines above are read')]],
     ['the same, on a project with no go that has nothing left to start', { claims: undefined, prs: ['01', '02', '03', '04', '05', '07'].map((r) => merged(r)) }, [HELLO], []],
     ['words nobody has placed, with no go', {}, [HELLO, typedLine(8, LATER, 'can we wait with the last one')], [/^Not read, so nothing starts yet: "can we wait with the last one"/, ...again('nothing starts before the lines above are read')]],
     ['a fact that was not read, with no go, while the PM has paused it', { claims: undefined, updates: [pausePost(LATER)] }, [HELLO], []],

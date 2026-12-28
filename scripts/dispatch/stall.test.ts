@@ -72,6 +72,8 @@ describe('#1084, replayed', () => {
     expect(findStalls(base({ notes, now: '2026-10-06T19:13:00Z' }))).toEqual([is]);
     // One whose time nobody can read went out some time ago: as just sent, it would stay so for ever.
     expect(findStalls(base({ notes: [{ ...notes[0], at: 'this morning' }] }))).toEqual([{ ...is, notedAt: 'this morning' }]);
+    // Kept with no time at all, as the manual page asked for one, it printed "send_message: undefined".
+    for (const at of [undefined, '']) expect(findStalls(base({ notes: [{ ...notes[0], at: at as string }] }))).toEqual([{ ...is, notedAt: 'an unknown time' }]);
     // The note itself prints seven letters of the commit, so one is often written down that way.
     for (const sha of [F.HEAD.slice(0, 7), F.HEAD.slice(0, 12)]) expect(findStalls(base({ notes: [{ ...notes[0], sha }] }))[0].note).toBeUndefined();
     const moved = { ...F.pr1084(checksOf(F.RUNS_FINAL)), headSha: 'abc1234' };
@@ -274,6 +276,7 @@ describe('whose move an open pull request is', () => {
     ['noted, and nineteen minutes on', { notes: NOTED, now: '2026-10-06T18:19:00Z' }, going],
     ['noted, and twenty minutes on', { notes: NOTED, now: '2026-10-06T18:20:00Z' }, yours()],
     ['noted, at a time nobody can read', { notes: [{ ...NOTED[0], at: 'this morning' }] }, yours()],
+    ['noted, with no time kept', { notes: [{ session: F.SESSION, sha: F.HEAD } as StallInput['notes'][number]] }, yours()],
     ['idle on a failed check, and noted this minute', { notes: NOTED, now: '2026-10-06T18:01:00Z', prs: [F.pr1084({ state: 'failure', doneAt: '2026-10-06T17:40:00Z' })] }, going],
     ['idle on a green one GitHub has not worked out in two hours', { now: '2026-10-06T19:40:00Z', prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), mergeable: null }] }, going],
     ['a draft, and noted', { notes: NOTED, prs: [{ ...F.pr1084(checksOf(F.RUNS_FINAL)), draft: true }] }, yours('it is still a draft, and its session is idle')],
