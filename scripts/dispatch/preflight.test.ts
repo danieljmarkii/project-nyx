@@ -116,8 +116,8 @@ describe('the kickoff on the fixture project', () => {
     // It said no row was waiting to start, which was not so.
     ['a project whose rows the PM took out', alone(PATH), {}, PAGE, { out: PATH }],
     ['a project whose last merge was undone', alone(['07']), { prs: ALL, rollbacks: [{ pr: 915 }] }, PAGE],
-    ['a project whose last row is closed with nothing merged', 'what is left on the Done means path is closed with nothing merged (PR-07: CUL-9007 is Done), so put its line on the page right first.', { prs: ALL.slice(0, 5), ...filed({ 'CUL-9007': { state: 'Done' } }) }, PAGE],
-    ['one with two such, beside one the PM took out', 'what is left on the Done means path is closed with nothing merged (PR-05: CUL-9005 is Done, PR-07: CUL-9007 is Done), so put those lines on the page right first.', { prs: ALL.slice(0, 3), ...filed({ 'CUL-9005': { state: 'Done' }, 'CUL-9007': { state: 'Done' } }) }, PAGE, { out: ['04'] }],
+    ['a project whose last row is closed with nothing merged', 'what is left on the Done means path is closed (PR-07: CUL-9007 is Done with nothing merged), so put its line on the page right first.', { prs: ALL.slice(0, 5), ...filed({ 'CUL-9007': { state: 'Done' } }) }, PAGE],
+    ['one with two such, beside one the PM took out', 'what is left on the Done means path is closed (PR-05: CUL-9005 is Done with nothing merged, PR-07: CUL-9007 is Done with nothing merged), so put those lines on the page right first.', { prs: ALL.slice(0, 3), ...filed({ 'CUL-9005': { state: 'Done' }, 'CUL-9007': { state: 'Done' } }) }, PAGE, { out: ['04'] }],
   ])('%s has no offer, and says why', (_what, why, over, page, opts = {}) => {
     const { text, offered } = kicked(over, page, opts);
     expect(text.split('\n').at(-1)).toBe(`No offer: ${why}`);
@@ -330,7 +330,7 @@ describe('what the offer says beside its rows', () => {
     ['one whose merge was undone', PAGE, { prs: [merged(902, '02')], rollbacks: [{ pr: 902 }] }, {}, [{ row: '05', on: '02', once: 'PR-01 has merged' }]],
     ['not one a row left out waits for', withAfter({ '07': 'PR-06' }), {}, { out: ['07'] }, []],
     ['nor what that one waits for in its turn', withAfter({ '07': 'PR-06', '06': 'PR-08' }, EIGHT), filed({ 'CUL-9008': {} }), { out: ['07'] }, []],
-    ['one there whose issue is closed, which no word starts', withAfter({ '02': 'PR-01, PR-06' }), filed({ 'CUL-9006': { state: 'Done' } }), {}, [{ row: '02', on: '06', closed: 'CUL-9006 is Done' }]],
+    ['one there whose issue is closed, which no word starts', withAfter({ '02': 'PR-01, PR-06' }), filed({ 'CUL-9006': { state: 'Done' } }), {}, [{ row: '02', on: '06', closed: 'CUL-9006 is Done with nothing merged' }]],
     ['not one whose issue is closed, which is said by itself', PAGE, filed({ 'CUL-9002': { state: 'Done' } }), {}, []],
     ['not one a closed row waits for', PAGE, filed({ 'CUL-9005': { state: 'Done' } }), { out: ['02'] }, []],
     ['nor one off the path that it does', withAfter({ '02': 'PR-01, PR-06' }), filed({ 'CUL-9002': { state: 'Done' } }), {}, []],
@@ -389,7 +389,7 @@ describe('what the offer says beside its rows', () => {
   it.each(['Done', 'Canceled'])('a row whose issue is %s with nothing merged is on the list, and what becomes of it is said beside it', (state) => {
     const closed = filed({ 'CUL-9002': { state } });
     const k = kicked(closed);
-    expect([k.offered, k.offer.finished]).toEqual([['01', '02', '03', '04', '05', '07'], [{ row: '02', why: `CUL-9002 is ${state}` }]]);
+    expect([k.offered, k.offer.finished]).toEqual([['01', '02', '03', '04', '05', '07'], [{ row: '02', why: `CUL-9002 is ${state} with nothing merged` }]]);
     expect(k.text).toContain(`\nPR-02: CUL-9002 is ${state} with nothing merged, so dispatch puts its line on the page right first. That needs nothing from you.\n`);
     expect(readOffer(offerBlock(k.offer).join('\n'))!.rows).toEqual(k.offer.rows);
     // Its merge closed the issue, or the PM took the row out: said once, as that.

@@ -437,7 +437,7 @@ function plan(f: Loaded, shape: BoardShape, adhoc = false): string {
   });
   for (const n of p.needed) {
     const v = rowNamed(p, n.row)!;
-    if (v.state.kind === 'none' && !f.state.picks.has(n.row)) say(`Off the path, and ${prs(n.by)} ${n.by.length === 1 ? 'waits' : 'wait'} for it: PR-${n.row} (${v.closed ? `${v.closed} with nothing merged, which is dispatch's to put right` : v.ready ? `"go ${n.row.split(' + ')[0]}" starts it` : `not ready: ${v.reasons.join('; ')}`})`);
+    if (v.state.kind === 'none' && !f.state.picks.has(n.row)) say(`Off the path, and ${prs(n.by)} ${n.by.length === 1 ? 'waits' : 'wait'} for it: PR-${n.row} (${v.closed ? `${v.closed}, which is dispatch's to put right` : v.ready ? `"go ${n.row.split(' + ')[0]}" starts it` : `not ready: ${v.reasons.join('; ')}`})`);
   }
   if (p.doubled.length) say('Two sessions on one row (Needs you: which one goes on; close the other):');
   for (const d of p.doubled) say(` PR-${d.row} — ${d.sessions.join(' and ')}`);

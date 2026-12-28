@@ -34,7 +34,7 @@
 //   - Order rules, After items, the finish line and merge gates are read by rules.ts, in
 //     closed forms; what is not in one of them is unread, and holds.
 
-import { mergeGateOf, normRow, parseAfter, parseDoneMeans, parseOrder, tokens, type AfterItem, type OrderRule, type RowId } from './rules.ts';
+import { mergeGateOf, normRow, parseAfter, parseDoneMeans, parseOrder, tokens, unlinked, type AfterItem, type OrderRule, type RowId } from './rules.ts';
 
 export { normRow, parseDoneMeans } from './rules.ts';
 export type { AfterItem, OrderRule, RowId } from './rules.ts';
@@ -127,18 +127,18 @@ function parsePrCell(rawCell: string): Pick<PageRow, 'id' | 'auto' | 'bundle' | 
 }
 
 function parseIssues(cell: string): Pick<PageRow, 'issues' | 'parents' | 'named'> {
-  // Every id on a page is a link, so its address goes first: it holds the id again, in brackets of
-  // its own, and it kept `(of [CUL-1217](…))` from being read as a parent.
-  const text = cell.replace(/\]\([^)]*\)/g, ']');
+  // Every id on a page is a link, and its address holds the id again, in brackets of its own: that
+  // kept `(of [CUL-1217](…))` from being read as a parent.
+  const text = unlinked(cell);
   const ids = (t: string) => t.match(/CUL-\d+/g) ?? [];
   const said = [...text.matchAll(/\(([^)]*)\)/g)].map((m) => m[1].trim());
   return {
     // What an issue cell says in brackets annotates the row and is not its issue. `CUL-1569 (of
-    // CUL-1217)`: what it is part of. `CUL-1217 (CUL-1568)`: which part of it the row is.
-    // `CUL-1133 (+ CUL-819, CUL-531)`: what it takes in besides, so none of those is the row.
+    // CUL-1217)`: what it is part of. `CUL-1217 (CUL-1568)`: which part of it the row is, and only
+    // when that id stands alone: `(+ CUL-819)`, `(less CUL-819)` and `(CUL-819 shipped)` are notes.
     issues: ids(text.replace(/\([^)]*\)/g, ' ')),
     parents: said.filter((t) => /^of\b/.test(t)).flatMap(ids),
-    named: said.filter((t) => !/^(?:of\b|\+)/.test(t)).flatMap(ids),
+    named: said.filter((t) => /^CUL-\d+$/.test(t)),
   };
 }
 

@@ -143,7 +143,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
 
 3. **Select, conservatively** (`planDispatch`, `scripts/dispatch/plan.ts`). A row is **ready** only when it has a PR number and no PR; every `PR-NN` in After has merged (a ✓ or `ruled (x) <date>` item is met); every row before it in an arrow chain of *Never at the same time* has merged; no one-at-a-time sibling is in flight; no live claim; no hotspot it names is held by an open PR (parked ones included) or an in-flight row anywhere; and its issue has no open `blockedBy` and no comment hold. Everything else is **held**, and the script names the reason in words. A row whose issue another unmerged row shares is ready with ⚠ *needs a sub-issue* (step 7.1b creates it, CUL-1397). **Judgment may only hold**: read each candidate's newest comments (`get_issue` with relations) and record a wait you find in the facts file, quoting it.
 
-   **The two alarms (D3, § The sort rule 5) hold** (`findAlarms`, `scripts/dispatch/alarms.ts`: the facts carry `roots`, each issue whose brief has a `Forecast:` line, with what its output sits behind; `rowOutputs`; each issue's `createdAt`. A `Forecast:` line the script cannot read alarms at once and asks the PM to restate it). The root of a row or candidate is the decision issue whose brief carried its `Forecast:` line (named on the page's decisions table or in the row's build note), else the row whose issue it `blocks`. Every unlaunched row and candidate under an alarmed root is held with the reason `forecast <n>, now <m>: back to the PM` (or `third follow-up in 7 days`), and the ruling index (step 8) gains the re-posed fork with its real cost.
+   **The two alarms (D3, § The sort rule 5) hold** (`findAlarms`, `scripts/dispatch/alarms.ts`: the facts carry `roots`, each issue whose brief has a `Forecast:` line, with what its output sits behind; `rowOutputs`; each issue's `createdAt`. A `Forecast:` line the script cannot read alarms at once and asks the PM to restate it). The root of a row or candidate is the one its row (its parent included) or its build note names, else the row whose issue it `blocks`. Every unlaunched row and candidate under an alarmed root is held with the reason `forecast <n>, now <m>: back to the PM` (or `third follow-up in 7 days`), and the ruling index (step 8) gains the re-posed fork with its real cost.
 
    A `Merge gate:` in the build note does **not** hold a row: it starts, builds and opens its PR, and the prompt forbids merging until the gate clears (step 5). A `GA gate:` is not dispatch's concern at all; the code ships dark.
 
@@ -172,6 +172,9 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    the /dispatch claim is superseded. A branch name closes every issue it names on merge:
    if your working branch names an issue (`cul-` and a number), stop and say so before
    committing. Never rename your branch.
+
+   <a part of it has merged:> Part of <CUL-NNN> merged by itself: #<n>. Read that first. If
+   it was all of this row, close <CUL-NNN> and report `done: already built`.
 
    Every issue your PR's title or body names goes Done when it merges. Name <CUL-NNN>, and
    any other issue this PR finishes outright, and nothing else<; never write <CUL-PPP>>. An
@@ -383,7 +386,7 @@ While a fork is re-posed, the feature's **quieter output is replaced by its stop
    Deciding: which of the rest start now. Recommended: <row numbers>, <one-line why>.
     PR-<NN>  <what>  · <build|discovery>
        Ready: <why>. <on the path | off the path>. Asks you ≈ <N>: <nothing unless it stops | its plan, then a go typed in its session (plan-gated: <reasons>) | a PR to review | a mock reaction | apply <NNN> | merge | the pending ruling>.
-       <⚠ flags: needs a sub-issue (step 7 creates it) · migration · merge gate · its note says <verbs> · waits for your merge (deploys <functions>, or edits the gate's files)>
+       <⚠ flags: needs a sub-issue (step 7 creates it) · a part of it has merged (its prompt says so) · migration · merge gate · its note says <verbs> · waits for your merge (deploys <functions>, or edits the gate's files)>
     PR-<NN>  …
    Ready but over the cap: <rows; "go <row>" queues one for its next free slot>
    Held: <row — reason>, one per line

@@ -279,12 +279,14 @@ export function goState(i: StateInput): GoState {
   // took a row out stands until a newer one starts it. Where no start of the row can be seen, one
   // launched since by its number was asked for since; one the go was making as they typed it was
   // not, one nobody has said the reason for may be that, and one an update still had as left out
-  // afterwards came of a word from before the PM took it out.
+  // afterwards came of a word from before the PM took it out. A start such an update had read, and
+  // still left the row out, was set aside.
   const answered = (k: string) => {
     const l = i.lastLaunch(k);
     return l && /^(?:picked|queued|adhoc)$/.test(l.how ?? '') && !(ms(listed.get(k)) > ms(l.at)) ? l.at : undefined;
   };
-  const left = new Map([...outs].filter(([k, at]) => !(ms(ev.starts.get(k) ?? picks.get(k)?.at ?? answered(k)) > ms(at)) && !(ms(picks.get(k)?.at) > ms(at))));
+  const begun = (k: string) => (ms(listed.get(k)) > ms(ev.starts.get(k)) ? undefined : ev.starts.get(k));
+  const left = new Map([...outs].filter(([k, at]) => !(ms(begun(k) ?? picks.get(k)?.at ?? answered(k)) > ms(at)) && !(ms(picks.get(k)?.at) > ms(at))));
   const standing = [...picks].filter(([k, p]) => !(ms(i.lastLaunch(k)?.at) + 60_000 > ms(p.at)) && !left.has(k));
   // A row off the Done means path is never queued (D1 rule 4): a pick of one is for now.
   const over = (k: string, p: Dated) => !!i.rows.find((r) => r.id === k)?.offPath && !isFresh(p.at, i.now);
@@ -362,7 +364,7 @@ const CHANGED = /\b(?:not now|not yet|not needed|no longer|later|next week|after
 export function whyNotCovered(go: Go, row: { id: RowId; what: string }): { why: string; by: 'you' } | undefined {
   const o = go.rows.find((r) => r.row === row.id);
   if (!o) return { why: 'it was not on the list your go answered', by: 'you' };
-  if (!stillReads(o.what, row.what)) return { why: `its title changed since your go (it read "${o.what}")`, by: 'you' };
+  if (!stillReads(o.what, row.what)) return { why: `its title changed since your go (it read "${o.what}", and reads "${titleOf(row.what)}" now)`, by: 'you' };
   const added = addedTo(o.what, row.what);
   if (CHANGED.test(added)) return { why: `its title says "${added}", added since your go`, by: 'you' };
   return undefined;

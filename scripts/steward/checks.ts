@@ -29,9 +29,12 @@ export const REPORTED = '(reported, not gating)';
 // was true of the list and false of the PR (CUL-1623).
 export const REQUIRED_CHECKS = ['App (typecheck + jest)', 'Edge Functions (deno test)', 'App (jest, non-UTC timezones)'] as const;
 
-export type CheckRun = { name: string; status: string; conclusion?: string | null; completed_at?: string | null };
-/** `unsure`: all but the native build passed, and the simulator run that builds it ended without a pass. */
-export type Checks = { state: 'pending' | 'success' | 'failure' | 'unsure'; doneAt?: string };
+export type CheckRun = { name: string; status: string; conclusion?: string | null; started_at?: string | null; completed_at?: string | null };
+/**
+ * `unsure`: all but the native build passed, and the simulator run that builds it ended without a pass.
+ * `since`: when the newest of those still to finish began, for one run again long after the push.
+ */
+export type Checks = { state: 'pending' | 'success' | 'failure' | 'unsure'; doneAt?: string; since?: string };
 
 /**
  * The website, by name: its branches run no checks, so it has none to wait for and no native
@@ -93,17 +96,19 @@ export function checksOf(runs: readonly CheckRun[], files: readonly string[] = [
     const ended = red.map(endOf).filter((t) => !Number.isNaN(t));
     return { state: 'failure', ...(ended.length ? { doneAt: at(Math.max(...ended)) } : {}) };
   }
+  const sim = nativeFiles(files).length ? runs.filter((r) => r.name === SIM_CHECK) : undefined;
+  const begun = [...holding, ...(sim ?? [])].filter((r) => !finished(r)).map((r) => new Date(r.started_at ?? '').getTime()).filter((t) => !Number.isNaN(t));
+  const pending: Checks = { state: 'pending', ...(begun.length ? { since: at(Math.max(...begun)) } : {}) };
   const names = new Set(holding.map((r) => r.name));
-  if (required.some((n) => !names.has(n))) return { state: 'pending' };
+  if (required.some((n) => !names.has(n))) return pending;
   // Green is dated by the LAST completion, parsed, never lexical (C-40). A run with no
   // readable completion time (queued, running, or a bad stamp) is pending: the PR is not
   // done, and a grace could not be measured from it.
   const times = holding.map(endOf);
-  if (times.some((t) => Number.isNaN(t))) return { state: 'pending' };
-  const sim = nativeFiles(files).length ? runs.filter((r) => r.name === SIM_CHECK) : undefined;
+  if (times.some((t) => Number.isNaN(t))) return pending;
   if (sim && !sim.some((r) => r.conclusion === 'success')) {
     const ended = sim.length && sim.every(finished) ? Math.max(...sim.map(endOf), ...times) : NaN;
-    return Number.isNaN(ended) ? { state: 'pending' } : { state: 'unsure', doneAt: at(ended) };
+    return Number.isNaN(ended) ? pending : { state: 'unsure', doneAt: at(ended) };
   }
   return { state: 'success', doneAt: at(Math.max(...times)) };
 }

@@ -66,6 +66,19 @@ describe('the finder\'s reading', () => {
     expect(checksOf([...GREEN, run('A check added tomorrow', null)]).state).toBe('pending');
   });
 
+  // #1901's was run again three hours after its last push: called late in its first five minutes.
+  it('while it is pending it says when the newest check still to finish began, of those it waits for', () => {
+    const at = (name: string, started_at?: string | null, over: Partial<CheckRun> = {}): CheckRun => ({ ...run(name, null), started_at, ...over });
+    const since = (runs: CheckRun[], files: string[] = []) => checksOf(runs, files).since;
+    const first = at('App (typecheck + jest)', '2026-12-24T18:00:00Z');
+    expect(since([...without('App (typecheck + jest)'), first])).toBe('2026-12-24T18:00:00Z');
+    expect(since([...without('App (typecheck + jest)'), first, at('A check added tomorrow', '2026-12-24T18:04:00Z'), at('Another', '2026-12-24T17:00:00Z')])).toBe('2026-12-24T18:04:00Z');
+    // One that ended, or never holds a merge, is none of them; a native change waits for the simulator too.
+    for (const r of [run('A check added tomorrow'), at(SIM_CHECK, '2026-12-24T19:00:00Z')]) expect(since([...without('App (typecheck + jest)'), first, { ...r, started_at: '2026-12-24T19:00:00Z' }])).toBe('2026-12-24T18:00:00Z');
+    expect(since([...GREEN, at(SIM_CHECK, '2026-12-24T19:00:00Z')], NATIVE)).toBe('2026-12-24T19:00:00Z');
+    for (const bad of [undefined, null, 'soon']) expect(checksOf([...GREEN, at('A check added tomorrow', bad)])).toEqual({ state: 'pending' });
+  });
+
   it.each([...REQUIRED_CHECKS])('with %s not reported it is pending, whatever else passed', (n) => {
     expect(checksOf(without(n)).state).toBe('pending');
   });

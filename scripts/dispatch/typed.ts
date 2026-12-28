@@ -81,6 +81,7 @@ export const asksForList = (text: string) => {
   return c?.verb === 'dispatch' && !/^(?:wake|pause)\b/.test(c.rest);
 };
 const NO_PROJECT = /^(?:wake|note|progress|fresh|pause)\b/;
+const PROJECT_LINK = /https:\/\/linear\.app\/[\w-]+\/project\/[\w/-]+/i;
 const bareOf = (rest: string) => rest.replace(/--dry-run\b|--row\s+cul-\d+/g, '').trim();
 // `weight food` names "Weight: food and amounts": it opens as the name does, and each word of it
 // is one of the name's. "it", or "hold", is a word of some project's name too, and names none.
@@ -91,13 +92,15 @@ const isMine = (words: string, mine: string[], others: string[]) => {
   const whole = (of: string[]) => of.some((n) => wordsOf(n).join(' ') === wordsOf(words).join(' '));
   return whole(mine) || (names(words, mine) && !whole(others));
 };
-// A command that opens a project in this chat, this one or another. What stood above it is no
-// longer what a bare number answers.
-const opens = (text: string, project: Pick<ProjectRef, 'name' | 'alias'>, known: Known): 'this' | 'other' | undefined => {
+// What opens a project in this chat, this one or another: a command, or a sentence that asks for it
+// by its link (`Dispatch -- [Weight](…)`). What stood above it is no longer what a bare number answers.
+const opens = (text: string, project: ProjectRef, known: Known): 'this' | 'other' | undefined => {
   const c = partsOf(text);
   if (c?.verb === 'sweep') return known.sweep ? 'this' : 'other';
-  if (c?.verb !== 'dispatch' || NO_PROJECT.test(c.rest) || !bareOf(c.rest)) return undefined;
-  return isMine(bareOf(c.rest), [project.name, project.alias], known.others) ? 'this' : 'other';
+  if (c && (c.verb !== 'dispatch' || NO_PROJECT.test(c.rest) || !bareOf(c.rest))) return undefined;
+  const link = /\bdispatch\b/i.test(text) ? PROJECT_LINK.exec(text)?.[0] : undefined;
+  if (link) return projectKey(link) === projectKey(project.url) ? 'this' : 'other';
+  return c && (isMine(bareOf(c.rest), [project.name, project.alias], known.others) ? 'this' : 'other');
 };
 // `/dispatch pause weight`: whose it is stands in it, whatever else is open here (`command` reads it).
 const pausesByName = (text: string): boolean => {
@@ -119,7 +122,7 @@ function command(text: string, project: Pick<ProjectRef, 'name' | 'alias'>, know
     return names(pause[1], known.others) ? NOTHING : { why: `it pauses "${pause[1]}", which is no project the facts name` };
   }
   const bare = bareOf(rest);
-  return !bare || names(bare, mine) || names(bare, known.others) ? NOTHING : { why: 'the command says more than a project' };
+  return !bare || PROJECT_LINK.exec(bare)?.[0] === bare || names(bare, mine) || names(bare, known.others) ? NOTHING : { why: 'the command says more than a project' };
 }
 
 // The projects a brief or a digest is about, by the line that heads each (`/dispatch · Weight · 9:30 AM`).
@@ -185,9 +188,9 @@ export function hear(i: HearInput): Events {
       said.push(t);
       const offer = i.late?.has(t.uuid) ? undefined : readOffer(t.text);
       if (offer) list = { turn: t, offer };
-      const about = offer ? [offer.alias] : briefsIn(t.text);
+      const about = [...new Set([...(offer ? [offer.alias] : []), ...briefsIn(t.text)])];
       if (about.length) {
-        const is = (x: string) => (offer ? offer.project === key : isMine(x, [i.project.name, i.project.alias], i.known.others) || (names(x, i.known.others) ? false : undefined));
+        const is = (x: string) => (x === offer?.alias ? offer.project === key : isMine(x, [i.project.name, i.project.alias], i.known.others) || (names(x, i.known.others) ? false : undefined));
         const ours = [...new Set(about.map(is))];
         heads.push({ turn: t, alias: about[0], ours: ours.length === 1 ? ours[0] : undefined });
         two ||= ours.length > 1 || !ours[0];
@@ -199,7 +202,7 @@ export function hear(i: HearInput): Events {
     two ||= opened === 'other';
     // The nearest above it, by the time it was typed: one that was still being written answers nothing.
     const above = <T>(xs: T[], at: (x: T) => string) => xs.filter((x) => !(ms(at(x)) > ms(t.stamp))).at(-1);
-    const head = above(heads, (x) => x.turn.at);
+    const head = above(heads, (x) => x.turn.stamp ?? x.turn.at); // a command stands where it was typed
     // A new machine is handed the last message again and stamps it anew: the update that took it
     // in, or the platform, says when it was typed. `placed` is its place in this record.
     const was = n === last ? i.readTo?.at : undefined;
@@ -258,6 +261,8 @@ export function hear(i: HearInput): Events {
       unread('two projects have been open in this chat, and it stands under neither one\'s list or brief');
       continue;
     }
+    // And once an update has taken such a word in, what it was settled as is what that update carries.
+    if (posted && two && !near && means === undefined && !pausesByName(t.text)) continue;
     const guessed = !!itself && (!sure || !alone || isNothing(alone)); // only `heard` says what it moves here
     const bad = guessed ? whyNotStarted(t.text, start.flatMap((x) => rowsNamed(i.rows, x) ?? [x]), i.rows, ours && near) : undefined;
     if (bad) {

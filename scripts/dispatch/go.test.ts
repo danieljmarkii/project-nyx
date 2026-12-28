@@ -499,6 +499,17 @@ describe('what the updates carry', () => {
     expect(state(lines, { posts: [read], lastLaunch }).outs.size).toBe(left);
   });
 
+  // Handed again to a new machine, "go 7" could not be dated: it was answered "nothing", and the PM was
+  // asked for it again. The update's "Left out" is what stands.
+  it.each<[string, number, number]>([
+    ['and still says it is left out: it stays out', 2, 1],
+    ['and had not read it yet: it starts', 1, 0],
+  ])('a start typed after a word that took the row out, before an update that came after both %s', (_k, read, left) => {
+    const lines = [typedLine(3, at(15, 40), 'skip 7', FIRST), typedLine(4, at(15, 45), 'go 7')];
+    const posts = [runPost(at(15, 46), { 'Left out': `PR-07 (${at(15, 40)})`, 'Read to': `${SELF} · ${id(2 + read)} · ${at(15, 35 + 5 * read)}` })];
+    expect(state(lines, { posts }).outs.size).toBe(left);
+  });
+
   it('so does one another chat queued, before the word that took it out or after it', () => {
     const queued = (when: string, posted: string) => runPost(posted, { Go: GO, Queued: `PR-07 (${when})` });
     const lastLaunch = (r: string) => (r === '07' ? ran(at(15, 50), 'picked') : undefined);
@@ -912,7 +923,7 @@ describe('what a new machine does to a project', () => {
 
 describe('what it covers', () => {
   const YOU = { by: 'you', why: 'it was not on the list your go answered' };
-  const changed = { by: 'you', why: 'its title changed since your go (it read "The share sheet takes a link")' };
+  const changed = (now: string) => ({ by: 'you', why: `its title changed since your go (it read "The share sheet takes a link", and reads "${now}" now)` });
   it.each<[string, { id: string; what: string }, object | undefined]>([
     ['a row on the list', { id: '02', what: 'The share sheet takes a link' }, undefined],
     ['one whose title gained words at the end', { id: '02', what: 'The share sheet takes a **link**, video links too' }, undefined],
@@ -923,9 +934,9 @@ describe('what it covers', () => {
     ['one that is over by it', { id: '02', what: 'The share sheet takes a link. **Folded into 03**' }, { by: 'you', why: 'its title says "Folded into 03", added since your go' }],
     ['one added later', { id: '09', what: 'The share sheet takes a link' }, YOU],
     ['one bundled with a row added later', { id: '02 + 09', what: 'The share sheet takes a link' }, YOU],
-    ['one that became something else', { id: '02', what: 'Delete every link' }, changed],
-    ['one with words put in front', { id: '02', what: 'Delete: the share sheet takes a link' }, changed],
-    ['one that changed further along', { id: '02', what: 'The share sheet is deleted' }, changed],
+    ['one that became something else', { id: '02', what: 'Delete every link' }, changed('Delete every link')],
+    ['one with words put in front', { id: '02', what: 'Delete: the share sheet takes a link' }, changed('Delete the share sheet takes a')],
+    ['one that changed further along', { id: '02', what: 'The share sheet is deleted' }, changed('The share sheet is deleted')],
   ])('%s', (_k, row, why) => {
     expect(whyNotCovered({ ...LIVE, rows: ROWS.map((r) => (r.row === '07' ? { ...r, what: 'Copy a link once it is held' } : r)) }, row)).toEqual(why);
   });

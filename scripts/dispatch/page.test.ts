@@ -56,7 +56,8 @@ describe('rows', () => {
   it.each([
     ['@9 (of @8)', { issues: ['CUL-9'], parents: ['CUL-8'], named: [] }],
     ['@9 (@7)', { issues: ['CUL-9'], parents: [], named: ['CUL-7'] }],
-    ['@9 (+ @7, @6)', { issues: ['CUL-9'], parents: [], named: [] }],
+    // A note about an id is not the row's: only an id that stands alone says which part the row is.
+    ...['+ @7, @6', '+ @7', 'less @7, merged', '@7 shipped on its own', 'not @7', '@7, @6'].map((note): [string, object] => [`@9 (${note})`, { issues: ['CUL-9'], parents: [], named: [] }]),
     ['@9, @5 (of @8, @7)', { issues: ['CUL-9', 'CUL-5'], parents: ['CUL-8', 'CUL-7'], named: [] }],
     ['(of @8)', { issues: [], parents: ['CUL-8'], named: [] }],
   ])('reads an issue cell the same with its ids bare or linked: %s', (cell, is) => {
