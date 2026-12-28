@@ -22,6 +22,7 @@
 //      rather than as an empty list.
 
 import { getDb } from './db';
+import { onPhoneUri } from './localFile';
 import { persistRemoteObject } from './storage';
 import {
   VET_DOCUMENT_KINDS,
@@ -188,7 +189,8 @@ export async function readVetDocumentDetail(
 ): Promise<VetDocumentDetail | null> {
   const db = getDb();
   const rows = await db.getAllAsync<VetDocumentPageRow>(DETAIL_VET_DOCUMENT_QUERY, [groupId]);
-  return buildVetDocumentDetail(rows, now);
+  // A path whose file is gone reads as not on this phone, so the page is fetched again (CUL-3372).
+  return buildVetDocumentDetail(rows.map((r) => ({ ...r, local_uri: onPhoneUri(r.local_uri) })), now);
 }
 
 // ── The files in an entry (CUL-3075) ─────────────────────────────────────────

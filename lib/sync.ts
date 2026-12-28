@@ -7,7 +7,8 @@ import { VISIT_FIELD, VISIT_FIELDS_ALL, VISIT_FIELD_COLUMNS, type VisitFieldColu
 import { beginVisitPush, markSignalUnseen, markSignalUnseenIfAbsent } from './signalUnseen';
 import { markRecordHydrated } from './coldStart';
 import { isUploadInFlight, markAttachmentSyncedIfLive, purgeRemovedAttachment } from './attachments';
-import { uploadPhoto, compressForUpload, MEDICATION_PHOTOS_BUCKET, FOOD_PHOTOS_BUCKET } from './storage';
+import { localFileExists } from './localFile';
+import { storageObjectState, uploadPhoto, compressForUpload, MEDICATION_PHOTOS_BUCKET, FOOD_PHOTOS_BUCKET } from './storage';
 import { foodSlotFilled, foodPathsWith } from './captureUploads';
 import {
   reconcileBatch,
@@ -2509,8 +2510,44 @@ export function syncPendingVetDocuments(): Promise<void> {
   return serializeQueuePush('vet_documents', drainVetDocumentsQueue);
 }
 
+/** A document whose recorded file is not on this phone: the third shape (CUL-3372). */
+function vetFileMissing(doc: { local_uri: string }): boolean {
+  return needsObjectUpload(doc.local_uri) && !localFileExists(doc.local_uri);
+}
+
+/**
+ * Lets go of a document the missing-file failure already parked (CUL-3372). A paper opened on a
+ * second phone recorded a path to a file that never landed, so every later rename or delete of
+ * it tried to upload that file, failed, and after 25 tries left the queue: a deletion the owner
+ * was shown, that the account never got and that cannot be asked for again.
+ *
+ * Only a row whose object Storage CONFIRMS is released, so its next push needs no file and
+ * lands; anything else stays parked, and no row can be released into the same failure.
+ */
+async function releaseVetDocumentsParkedOnMissingFile(db: Db): Promise<void> {
+  const parked = await db.getAllAsync<Pick<LocalVetDocument, 'id' | 'local_uri' | 'storage_path' | 'updated_at'>>(
+    `SELECT id, local_uri, storage_path, updated_at FROM vet_documents
+      WHERE synced = 0 AND sync_error LIKE 'upload:%' ORDER BY created_at LIMIT 20`,
+  );
+  for (const doc of parked) {
+    if (!vetFileMissing(doc)) continue;
+    if ((await storageObjectState(VET_DOCUMENTS_BUCKET, doc.storage_path)) !== 'present') continue;
+    await db.runAsync(
+      `UPDATE vet_documents SET sync_attempts = 0, sync_error = NULL
+        WHERE id = ? AND synced = 0 AND updated_at IS ?`,
+      [doc.id, doc.updated_at],
+    );
+  }
+}
+
 async function drainVetDocumentsQueue(): Promise<void> {
   const db = getDb();
+
+  try {
+    await releaseVetDocumentsParkedOnMissingFile(db);
+  } catch (e) {
+    console.warn('[sync] parked vet documents not re-read:', e);
+  }
 
   const mark = landingMark();
   const unsynced = await db.getAllAsync<LocalVetDocument>(
@@ -2522,7 +2559,15 @@ async function drainVetDocumentsQueue(): Promise<void> {
   const childCtx = await childPushContext(db, 'vet_documents', unsynced, mark);
   for (const doc of unsynced) {
     try {
-      if (needsObjectUpload(doc.local_uri)) {
+      // Storage is asked, never assumed. `present`: the row alone goes up. `absent`: the capture
+      // is lost, and it takes the upload path below, which throws and spends an attempt as it
+      // always has. `unknown` (offline, a refused session, a server error) says nothing about
+      // the row, so it costs nothing: 25 offline passes must not park a deletion.
+      const inStorage = vetFileMissing(doc)
+        ? await storageObjectState(VET_DOCUMENTS_BUCKET, doc.storage_path)
+        : null;
+      if (inStorage === 'unknown') continue;
+      if (needsObjectUpload(doc.local_uri) && inStorage !== 'present') {
         // Validate rather than cast. `vet_documents.mime_type` accepts four values
         // server-side (the CHECK mirrors the bucket's allowed_mime_types), but only
         // two of them can describe an object this app actually wrote — every image

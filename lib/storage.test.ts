@@ -23,6 +23,8 @@ const mockFsControl = {
 };
 
 jest.mock('expo-file-system', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { late } = require('./lateFile.testutil') as typeof import('./lateFile.testutil');
   const join = (parts: unknown[]) =>
     parts
       .map((p) => (typeof p === 'string' ? p : (p as { uri: string }).uri))
@@ -39,7 +41,8 @@ jest.mock('expo-file-system', () => {
       constructor(...parts: unknown[]) { this.uri = join(parts); }
       get exists() { return mockFsControl.destExists; }
       delete() { mockFsControl.del(this.uri); }
-      copy(dest: { uri: string }) { mockFsControl.copy(this.uri, dest.uri); }
+      copySync(dest: { uri: string }) { mockFsControl.copy(this.uri, dest.uri); }
+      copy(dest: { uri: string }) { return late(() => this.copySync(dest)); }
       get size() { return 1024; }
       // CUL-2956: persistRemoteObject's download; `mockFsControl.download` decides what happens.
       static downloadFileAsync(url: string, dest: { uri: string }) {
@@ -83,7 +86,7 @@ jest.mock('expo-image-manipulator', () => ({
 const mockManipulateAsync = require('expo-image-manipulator').manipulateAsync as jest.Mock;
 
 import {
-  persistCapture, persistRemoteObject, stageForShare, getSignedUrl, getSignedUrls, buildMedicationPhotoPath,
+  persistCapture, persistRemoteObject, stageForShare, getSignedUrl, getSignedUrls, storageObjectState, buildMedicationPhotoPath,
   compressForUpload, MAX_EDGE_PX,
   getPetPhotoUrl, peekPetPhotoUrl, evictPetPhotoUrl, markPetPhotoChanged, clearPetPhotoLinks,
   petPhotoVersion, PET_PHOTO_LINK_TTL_SEC, PET_PHOTO_LINK_MIN_REMAINING_MS,
@@ -331,6 +334,24 @@ describe('persistCapture (B-104)', () => {
       }));
     });
 
+    it('the page is copied before its download is deleted, never after (CUL-3372)', async () => {
+      const steps: string[] = [];
+      mockFsControl.destExists = true;
+      mockFsControl.copy.mockImplementation((from: string) => { steps.push(`copy ${from}`); });
+      mockFsControl.del.mockImplementation((uri: string) => { steps.push(`delete ${uri}`); });
+      try {
+        const durable = await persistRemoteObject('https://signed/doc.pdf', 'doc-0.pdf');
+        expect(durable).toBe('file:///document/attachments/doc-0.pdf');
+      } finally {
+        mockFsControl.destExists = false;
+        mockFsControl.copy.mockReset();
+        mockFsControl.del.mockReset();
+      }
+      const copied = steps.findIndex((s) => s.startsWith('copy '));
+      expect(copied).toBeGreaterThan(-1);
+      expect(steps.lastIndexOf(steps[copied].replace('copy ', 'delete '))).toBeGreaterThan(copied);
+    });
+
     it('downloads nothing while a sign-out is under way', async () => {
       raiseSignOutWriteFence();
       try {
@@ -352,6 +373,41 @@ describe('persistCapture (B-104)', () => {
       expect(await persistRemoteObject('https://signed/doc.pdf', 'doc-3.pdf'))
         .toBe('file:///document/attachments/doc-3.pdf');
     });
+  });
+});
+
+// CUL-3372: a queue acts on this answer, so "could not ask" is never read as "not there".
+describe('storageObjectState', () => {
+  const ask = () => storageObjectState('nyx-vet-documents', 'pet-1/d1.jpg');
+  const refused = (status: number | undefined, statusCode?: string) =>
+    mockStorageControl.createSignedUrl.mockResolvedValue({ data: null, error: { message: 'x', status, statusCode } });
+  beforeEach(() => mockStorageControl.createSignedUrl.mockReset());
+
+  it('a URL means it is there', async () => {
+    mockStorageControl.createSignedUrl.mockResolvedValue({ data: { signedUrl: 'https://signed/d1' }, error: null });
+    expect(await ask()).toBe('present');
+  });
+
+  it("Storage's not-found (a 400 that carries '404') means it is not", async () => {
+    refused(400, '404');
+    expect(await ask()).toBe('absent');
+    refused(404, '404');
+    expect(await ask()).toBe('absent');
+  });
+
+  it.each([
+    ['offline', undefined, undefined], ['an expired session', 400, '403'], ['a refused one', 401, '401'],
+    ['a rate limit', 429, '429'], ['a server error', 500, '500'], ['a bad request', 400, '400'],
+  ])('%s is unknown', async (_n, status, code) => {
+    refused(status, code);
+    expect(await ask()).toBe('unknown');
+  });
+
+  it('a throw is unknown', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockStorageControl.createSignedUrl.mockRejectedValue(new Error('network'));
+    expect(await ask()).toBe('unknown');
+    warn.mockRestore();
   });
 });
 

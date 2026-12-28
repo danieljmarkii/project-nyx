@@ -744,9 +744,9 @@ export async function publishWidgetSnapshots(
         dayKey,
         ...inputs,
       });
-      // new File(...).write creates or overwrites; createFile would throw on an
+      // new File(...).writeSync creates or overwrites; createFile would throw on an
       // existing snapshot (re-publish is the common case).
-      new File(dir, `${pet.id}.json`).write(JSON.stringify(snapshot));
+      new File(dir, `${pet.id}.json`).writeSync(JSON.stringify(snapshot));
       published.push(snapshot);
     } catch (e) {
       console.warn(`[widgetSnapshot] publish failed for pet ${pet.id}:`, e);
@@ -766,7 +766,7 @@ export async function publishWidgetSnapshots(
   try {
     const previous = readPreviousSlotIndex(dir);
     index = assignPetSlots(previous, pets);
-    new File(dir, PET_SLOT_INDEX_FILENAME).write(JSON.stringify(index));
+    new File(dir, PET_SLOT_INDEX_FILENAME).writeSync(JSON.stringify(index));
   } catch (e) {
     console.warn('[widgetSnapshot] pet-slot index publish failed:', e);
   }

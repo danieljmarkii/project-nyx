@@ -198,12 +198,12 @@ export function ensureShareBinding(userId: string, nowMs: number = Date.now()): 
     const token = Crypto.randomUUID();
     // The sandbox first: a token in the App Group that the sandbox does not name is one the
     // app would refuse, which errs toward saving nothing.
-    sandboxBindingFile().write(JSON.stringify({ v: SHARED_LINK_VERSION, token, userId }));
+    sandboxBindingFile().writeSync(JSON.stringify({ v: SHARED_LINK_VERSION, token, userId }));
     dir.create({ intermediates: true, idempotent: true });
     // A share waiting under the old token can never be taken now; it goes.
     const waiting = new File(dir, SHARE_LINK_FILE);
     if (waiting.exists) waiting.delete();
-    groupFile.write(JSON.stringify({ v: SHARED_LINK_VERSION, token }));
+    groupFile.writeSync(JSON.stringify({ v: SHARED_LINK_VERSION, token }));
     // Neither the token nor a waiting address belongs in a backup (as the clips folder, C3).
     // Best effort: an absent module (Android, an older binary) leaves them in.
     excludeFromBackup(dir.uri);
@@ -271,7 +271,7 @@ export function takeSharedLink(userId: string | null, nowMs: number = Date.now()
  */
 function blankGroupToken(dir: Directory): void {
   const groupFile = new File(dir, SHARE_BINDING_FILE);
-  if (groupFile.exists) groupFile.write(JSON.stringify({ v: SHARED_LINK_VERSION, token: '' }));
+  if (groupFile.exists) groupFile.writeSync(JSON.stringify({ v: SHARED_LINK_VERSION, token: '' }));
 }
 
 /**

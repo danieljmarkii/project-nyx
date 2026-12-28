@@ -474,7 +474,8 @@ export async function renderReportPdf(report: VetReport): Promise<{ uri: string;
     dir.create({ intermediates: true, idempotent: true });
     const dest = new File(dir, reportPdfFilenameFor(report));
     if (dest.exists) dest.delete();
-    new File(uri).copy(dest);
+    // Sync: a copy waited for here would open a gap a sign-out could land in, after the check above.
+    new File(uri).copySync(dest);
     named = dest.uri;
   } catch {
     named = uri;

@@ -19,6 +19,8 @@ function mockPathOf(parts: unknown[]): string {
 }
 
 jest.mock('expo-file-system', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { late } = require('./lateFile.testutil') as typeof import('./lateFile.testutil');
   class Directory {
     uri: string;
     constructor(...parts: unknown[]) { this.uri = mockPathOf(parts); }
@@ -46,7 +48,8 @@ jest.mock('expo-file-system', () => {
       if (t === undefined) throw new Error('missing');
       return t;
     }
-    write(text: string): void {
+    write(text: string): Promise<void> { return late(() => this.writeSync(text)); }
+    writeSync(text: string): void {
       if (mockDeletedDirs.has(this.uri.slice(0, this.uri.lastIndexOf('/')))) throw new Error('ENOENT');
       if (this.uri.endsWith('/share/binding.json') && mockTokenWriteFailures > 0) {
         mockTokenWriteFailures -= 1;

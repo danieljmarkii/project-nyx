@@ -171,7 +171,7 @@ function defaultWriteInboxFile(name: string, contents: string): void {
   if (!inbox) throw new Error('capture inbox unavailable (no App Group container)');
   // Overwrite-safe: the file is named by the record's own id, so a retry of
   // the same tap rewrites its own record, never duplicates it.
-  new File(inbox, name).write(contents);
+  new File(inbox, name).writeSync(contents);
 }
 
 function defaultDeps(): CaptureDeps {

@@ -19,6 +19,8 @@
 // above imports, so the control fn the factory closes over is mock-prefixed.
 
 const mockCompress = jest.fn();
+const mockObjectState = jest.fn();
+const mockLocalFileExists = jest.fn((_uri: string) => true);
 const mockUploadPhoto = jest.fn();
 const mockGetSession = jest.fn();
 const mockFrom = jest.fn();
@@ -29,7 +31,10 @@ const mockGetFirstAsync = jest.fn();
 jest.mock('./storage', () => ({
   uploadPhoto: (...args: unknown[]) => mockUploadPhoto(...args),
   compressForUpload: (...args: unknown[]) => mockCompress(...args),
+  storageObjectState: (...args: unknown[]) => mockObjectState(...args),
 }));
+// CUL-3372: whether a document's recorded file is on this phone. It is, unless a test says not.
+jest.mock('./localFile', () => ({ localFileExists: (uri: string) => mockLocalFileExists(uri) }));
 jest.mock('./supabase', () => ({
   supabase: {
     auth: { getSession: (...args: unknown[]) => mockGetSession(...args) },
@@ -65,6 +70,7 @@ jest.mock('./medications', () => ({
   administrationRowToRemote: jest.fn(),
 }));
 
+import { BASE_SCHEMA_SQL } from './localSchema';
 import { MAX_SYNC_ATTEMPTS, SYNC_QUEUES, pushGuardColumn } from './syncQueue';
 import {
   INSERT_ONLY_QUEUE_TABLES,
@@ -102,8 +108,8 @@ type SqliteDb = {
   exec(sql: string): void;
   prepare(sql: string): {
     run(...params: unknown[]): void;
-    all(): unknown[];
-    get(): unknown;
+    all(...params: unknown[]): unknown[];
+    get(...params: unknown[]): unknown;
   };
   close(): void;
 };
@@ -1463,6 +1469,8 @@ describe('file-bearing writers charge a thrown upload failure (B-586)', () => {
     mockGetAllAsync.mockReset();
     mockCompress.mockReset();
     mockCompress.mockResolvedValue('file:///compressed.jpg');
+    mockLocalFileExists.mockReset().mockReturnValue(true);
+    mockObjectState.mockReset();
     mockUploadPhoto.mockReset();
     mockUploadPhoto.mockResolvedValue(undefined);
     jest.spyOn(console, 'warn').mockImplementation(() => {});
@@ -1609,6 +1617,116 @@ describe('file-bearing writers charge a thrown upload failure (B-586)', () => {
     replay(db, emitted);
     expect((db.prepare('SELECT synced FROM vet_documents').get() as { synced: number }).synced).toBe(1);
     db.close();
+  });
+
+  describe('vet document whose recorded file is not on this phone (CUL-3372)', () => {
+    const renamed = { ...VET_DOC, title: 'Bloodwork' };
+    const upsert = jest.fn();
+    beforeEach(() => {
+      upsert.mockReset().mockReturnValue({ select: jest.fn().mockResolvedValue({ data: [{ id: 'd1' }], error: null }) });
+      mockGetAllAsync.mockResolvedValue([renamed]);
+      mockFrom.mockReturnValue({ upsert });
+      mockLocalFileExists.mockReturnValue(false);
+      mockUploadPhoto.mockRejectedValue(new Error('no such file'));
+    });
+
+    it('with its object in Storage: the rename goes up, and no upload is tried', async () => {
+      mockObjectState.mockResolvedValue('present');
+      await syncPendingVetDocuments();
+      expect(mockObjectState).toHaveBeenCalledWith('nyx-vet-documents', 'p1/d1.jpg');
+      expect(mockUploadPhoto).not.toHaveBeenCalled();
+      expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'd1', title: 'Bloodwork' }), { onConflict: 'id' });
+      expect(marks()).toHaveLength(1);
+    });
+
+    it('with no object in Storage: no row goes up naming it, and the lost capture spends an attempt', async () => {
+      mockObjectState.mockResolvedValue('absent');
+      await syncPendingVetDocuments();
+      expect(upsert).not.toHaveBeenCalled();
+      expect(marks()).toHaveLength(0);
+      expect(bumps()).toHaveLength(1);
+    });
+
+    it('when Storage cannot be asked: it waits, and spends nothing', async () => {
+      mockObjectState.mockResolvedValue('unknown');
+      await syncPendingVetDocuments();
+      expect(mockUploadPhoto).not.toHaveBeenCalled();
+      expect(upsert).not.toHaveBeenCalled();
+      expect(mockRunAsync).not.toHaveBeenCalled();
+    });
+
+    it('a file that is here uploads as always, and Storage is not asked', async () => {
+      mockLocalFileExists.mockReturnValue(true);
+      mockUploadPhoto.mockResolvedValue(undefined);
+      await syncPendingVetDocuments();
+      expect(mockObjectState).not.toHaveBeenCalled();
+      expect(mockUploadPhoto).toHaveBeenCalledTimes(1);
+      expect(upsert).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('a deletion the missing-file failure already parked (CUL-3372)', () => {
+    // Real SQLite, because the release and the drain meet only in the rows.
+    const PARKED = 'upload: no such file (unsent after 25 attempts)';
+    const upsert = jest.fn();
+    let db: SqliteDb;
+    const doc = () => db.prepare('SELECT synced, sync_attempts, sync_error FROM vet_documents WHERE id = ?').get('d1');
+    const park = (error: string) => {
+      const row = { ...VET_DOC, deleted_at: T2, updated_at: T2, sync_attempts: 25, sync_error: error };
+      const cols = Object.keys(row);
+      db.prepare(`INSERT INTO vet_documents (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+        .run(...Object.values(row));
+    };
+    beforeEach(() => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { DatabaseSync } = require('node:sqlite');
+      db = new DatabaseSync(':memory:') as SqliteDb;
+      db.exec(BASE_SCHEMA_SQL);
+      const have = new Set((db.prepare('PRAGMA table_info(vet_documents)').all() as { name: string }[]).map((c) => c.name));
+      for (const [name, type] of [['sync_attempts', 'INTEGER NOT NULL DEFAULT 0'], ['sync_error', 'TEXT']]) {
+        if (!have.has(name)) db.exec(`ALTER TABLE vet_documents ADD COLUMN ${name} ${type}`);
+      }
+      mockGetAllAsync.mockImplementation(async (sql: string, args: unknown[] = []) => db.prepare(sql).all(...args));
+      mockRunAsync.mockImplementation(async (sql: string, args: unknown[] = []) => db.prepare(sql).run(...args));
+      upsert.mockReset().mockReturnValue({ select: jest.fn().mockResolvedValue({ data: [{ id: 'd1' }], error: null }) });
+      mockFrom.mockReturnValue({ upsert });
+      mockLocalFileExists.mockReturnValue(false);
+      mockUploadPhoto.mockRejectedValue(new Error('no such file'));
+    });
+    afterEach(() => db.close());
+
+    it('reaches the account once Storage confirms the object', async () => {
+      park(PARKED);
+      mockObjectState.mockResolvedValue('present');
+      await syncPendingVetDocuments();
+      expect(upsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'd1', deleted_at: T2 }), { onConflict: 'id' });
+      expect(doc()).toEqual({ synced: 1, sync_attempts: 0, sync_error: null });
+    });
+
+    it.each([
+      ['the object is not there', PARKED, 'absent', false],
+      ['Storage cannot be asked', PARKED, 'unknown', false],
+      ['its file is here, so the failure was another', PARKED, 'present', true],
+      ['the server refused the file', 'upload-413: too large', 'present', false],
+    ])('stays parked when %s', async (_n, error, state, fileHere) => {
+      park(error);
+      mockObjectState.mockResolvedValue(state);
+      mockLocalFileExists.mockReturnValue(fileHere);
+      await syncPendingVetDocuments();
+      expect(upsert).not.toHaveBeenCalled();
+      expect(doc()).toEqual({ synced: 0, sync_attempts: 25, sync_error: error });
+    });
+
+    it('a deletion made while offline is never parked, however many passes go by', async () => {
+      park(PARKED);
+      db.prepare('UPDATE vet_documents SET sync_attempts = 0, sync_error = NULL').run();
+      mockObjectState.mockResolvedValue('unknown');
+      for (let i = 0; i < 30; i += 1) await syncPendingVetDocuments();
+      expect(doc()).toEqual({ synced: 0, sync_attempts: 0, sync_error: null });
+      mockObjectState.mockResolvedValue('present');
+      await syncPendingVetDocuments();
+      expect(doc()).toMatchObject({ synced: 1 });
+    });
   });
 
   it('vet document: an undecodable image spends the budget (rejected), not an immediate park', async () => {

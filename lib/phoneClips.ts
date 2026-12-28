@@ -244,8 +244,8 @@ function firstSeenMs(now: Date): number | null {
   try {
     const dir = clipsDirectory();
     const tmp = new File(dir, `${FIRST_SEEN_FILE}${PART_SUFFIX}`);
-    tmp.write(JSON.stringify({ at: new Date(seed).toISOString() }));
-    tmp.move(new File(dir, FIRST_SEEN_FILE), { overwrite: true });
+    tmp.writeSync(JSON.stringify({ at: new Date(seed).toISOString() }));
+    tmp.moveSync(new File(dir, FIRST_SEEN_FILE), { overwrite: true });
     return seed;
   } catch (e) {
     console.warn('[clips] could not record the first-seen time:', e instanceof Error ? e.message : e);
@@ -273,8 +273,8 @@ function writeSettledOwner(userId: string): void {
 function writeOwner(record: OwnerRecord): void {
   const dir = ensureClipsDirectory();
   const tmp = new File(dir, `${OWNER_FILE}${PART_SUFFIX}`);
-  tmp.write(JSON.stringify(record));
-  tmp.move(new File(dir, OWNER_FILE), { overwrite: true });
+  tmp.writeSync(JSON.stringify(record));
+  tmp.moveSync(new File(dir, OWNER_FILE), { overwrite: true });
 }
 
 /**
@@ -634,16 +634,22 @@ export async function savePhoneClip(input: SavePhoneClip): Promise<string> {
   copying.set(id, epoch);
   try {
     try {
-      new File(clip.uri).copy(part);
+      // Waited for (CUL-3372): `copy` runs off the JS thread, which is what lets the copying card
+      // draw, and until it lands the file is not there. Everything after it is sync.
+      await new File(clip.uri).copy(part);
+      // A sign-out can land while the copy runs. Its purge has already gone by, so stop here,
+      // before a frame of the clip is drawn, and let the catch below remove what just landed.
+      if (currentSignOutEpoch() !== epoch || isSignOutWriteFenceUp()) throw new PhoneClipError('signed_out');
       if (!part.exists || (part.size ?? 0) <= 0) throw new Error('empty copy');
-      part.move(video);
+      part.moveSync(video);
       // Half a second in, or the middle of a shorter clip: the first frame is often black.
       const at = Math.max(0, Math.min(500, Math.floor(clip.durationMs / 2)));
       const made = await VideoThumbnails.getThumbnailAsync(video.uri, { time: at, quality: 0.7 });
       madeThumbUri = made.uri;
-      new File(made.uri).move(thumb);
+      new File(made.uri).moveSync(thumb);
       madeThumbUri = null;
     } catch (e) {
+      if (e instanceof PhoneClipError) throw e;
       console.warn('[clips] copy failed:', e instanceof Error ? e.message : e);
       throw new PhoneClipError('copy_failed');
     }
@@ -656,7 +662,7 @@ export async function savePhoneClip(input: SavePhoneClip): Promise<string> {
       id, event_id: input.eventId, pet_id: log.pet_id, duration_s: durationS,
       device_kind: deviceKind(), holder_id: holderId, created_at: at,
     };
-    sidecar.write(JSON.stringify(facts));
+    sidecar.writeSync(JSON.stringify(facts));
     // The log is checked again in the same statement that writes the row (CUL-3260): the
     // copy and thumbnail above take seconds, and a log removed in them must not get a clip.
     // No live log, no row, and the catch below removes every file this save made.
@@ -743,7 +749,7 @@ export async function restoreRemovedPhoneClip(id: string, held: HeldEventLink, n
       side = readSidecar(id);
       if (side) {
         const { video_file: _v, thumb_file: _t, ...facts } = side;
-        sidecarFile(newId).write(JSON.stringify({
+        sidecarFile(newId).writeSync(JSON.stringify({
           ...facts, id: newId,
           video_file: hasVideo ? oldVideo.name : undefined, thumb_file: hasThumb ? oldThumb.name : undefined,
         }));
@@ -756,11 +762,11 @@ export async function restoreRemovedPhoneClip(id: string, held: HeldEventLink, n
     try {
       const video = clipFile(newId);
       const thumb = clipThumbFile(newId);
-      if (hasVideo) oldVideo.move(video);
-      if (hasThumb) oldThumb.move(thumb);
+      if (hasVideo) oldVideo.moveSync(video);
+      if (hasThumb) oldThumb.moveSync(thumb);
       if (side) {
         const { video_file: _v, thumb_file: _t, ...facts } = side;
-        sidecarFile(newId).write(JSON.stringify({ ...facts, id: newId }));
+        sidecarFile(newId).writeSync(JSON.stringify({ ...facts, id: newId }));
       }
       await getDb().runAsync(
         'UPDATE event_links SET local_uri = ?, thumb_local_uri = ? WHERE id = ?',

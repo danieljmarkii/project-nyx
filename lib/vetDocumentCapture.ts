@@ -19,6 +19,7 @@
 //      this path may become a question.
 
 import { getDb } from './db';
+import { onPhoneUri } from './localFile';
 import { persistCapture } from './storage';
 import { uuid, exifDateToISO } from './utils';
 import {
@@ -612,7 +613,10 @@ export const LOCAL_VET_DOCUMENT_GROUP_QUERY =
 
 export async function readLocalVetDocumentGroup(groupId: string): Promise<LocalVetDocument[]> {
   const db = getDb();
-  return db.getAllAsync<LocalVetDocument>(LOCAL_VET_DOCUMENT_GROUP_QUERY, [groupId]);
+  const rows = await db.getAllAsync<LocalVetDocument>(LOCAL_VET_DOCUMENT_GROUP_QUERY, [groupId]);
+  // The caller refuses a page with no bytes here. A path whose file is gone is one (CUL-3372):
+  // copied as it stands, it files a page under the other pet that no phone can ever open.
+  return rows.map((r) => ({ ...r, local_uri: onPhoneUri(r.local_uri) }));
 }
 
 // B-548 — is the Files/PDF capture path usable in THIS binary, at all?

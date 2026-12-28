@@ -16,6 +16,7 @@
 // affordance forever).
 
 import { getDb } from './db';
+import { onPhoneUri } from './localFile';
 import { visitIsForPet } from './vetVisitLink';
 import { dayKeyFromIndex, localDayIndex, localDayIndexOf } from './utils';
 import {
@@ -421,7 +422,7 @@ export function buildVetFilesCardModel(
 export async function readVetLibrary(petId: string, now: Date = new Date()): Promise<VetLibraryRow[]> {
   const db = getDb();
   const rows = await db.getAllAsync<VetDocumentGroupRow>(LIBRARY_VET_DOCUMENTS_QUERY, [petId]);
-  return rows.map((r) => buildVetLibraryRow(r, now));
+  return rows.map((r) => buildVetLibraryRow({ ...r, local_uri: onPhoneUri(r.local_uri) }, now));
 }
 
 export async function readRecentlyDeletedVetDocuments(
@@ -433,7 +434,7 @@ export async function readRecentlyDeletedVetDocuments(
     RECENTLY_DELETED_VET_DOCUMENTS_QUERY,
     [petId, restoreWindowStart(now)],
   );
-  return rows.map((r) => buildDeletedVetDocumentRow(r, now));
+  return rows.map((r) => buildDeletedVetDocumentRow({ ...r, local_uri: onPhoneUri(r.local_uri) }, now));
 }
 
 // Every editable field is a per-ROW column but a per-DOCUMENT fact, so every write
