@@ -86,7 +86,7 @@ let v = verdict(head, requiredFor(repo));
 // GitHub starts no check on a head that conflicts, so a wait for one would have no end. It works
 // that out only once it is asked, so its first answer after a push is often that it does not know.
 const onto = pull.base?.ref ?? 'main';
-let merges = pull.mergeable;
+let merges = pull.state === 'closed' ? undefined : pull.mergeable;
 for (let i = 0; v.state === 'WAITING' && merges === null && i < 3; i++) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
   const again = readPull(repo, pr);

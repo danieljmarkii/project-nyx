@@ -80,11 +80,13 @@ const ITS_OWN = /\b(?:audit\w*|red[- ]team\w*|review(?:s|ed)?|second look) by:?[
 // What an audit wrote or found ("the audit trail", "the codebase audit's finding") is no review to come.
 const AUDIT = String.raw`(?<![/.]|\bcodebase )\baudit(?! (?:trail|log|table|finding)s?\b)`;
 const KIND = String.raw`\b(?:clinical|security|medical|legal|vet|design|copy|voice|accessibility|statistical|data)[- ]review(?:er)?s?\b`;
-const ANOTHER = new RegExp(String.raw`${AUDIT}|\bred[- ]team|\b(?:review(?:s|ed)?|second look) by\b|${KIND}|\bsecond look at\b`, 'i');
+// One named by its kind and then its name, "clinical review (`adversarial-reviewer`)", is one review.
+const SAID_TWICE = new RegExp(String.raw`${KIND}(?: is (?:mandatory|required))? \([*\x60]*@@[*\x60]*\)(?! by\b)`, 'gi');
+const ANOTHER = new RegExp(String.raw`${AUDIT}|\bred[- ]team|\breview(?:s|ed)? by\b|${KIND}|\bsecond look\b|\bvet(?:['’]s)? read\b`, 'i');
 export function unplacedReviews(plan: string): string[] {
   return sentences(untitled(plan)).filter((s) => {
     const rest = s.replace(KNOWN, '@@');
-    return rest === s ? REVIEW_WORD.test(unlinked(s)) : ANOTHER.test(unlinked(rest).replace(ITS_OWN, ' '));
+    return rest === s ? REVIEW_WORD.test(unlinked(s)) : ANOTHER.test(unlinked(rest).replace(ITS_OWN, ' ').replace(SAID_TWICE, ' '));
   });
 }
 

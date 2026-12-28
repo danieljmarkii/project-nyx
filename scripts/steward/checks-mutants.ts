@@ -111,6 +111,7 @@ const MUTANTS: Mutant[] = [
   { check: 'only while it is not known', file: CLI, from: "v.state === 'WAITING' && merges === null && i < 3", to: "v.state === 'WAITING' && i < 3" },
   { check: 'one stacked on another branch is told of that one', file: CLI, from: "pull.base?.ref ?? 'main'", to: "'main'" },
   { check: 'still not known is said', file: CLI, from: "if (v.state === 'WAITING' && merges === null) v = ", to: 'if (false) v = ' },
+  { check: 'a merged one is asked about no more', file: CLI, from: "pull.state === 'closed' ? undefined : pull.mergeable", to: 'pull.mergeable' },
   { check: 'the checks it lacks are still named', file: CLI, from: ', ...v.why] };', to: '] };' },
   // What builds and opens every screen starts a run on main: no other check bundles the app.
   { check: "the app's entry file starts the simulator on main", file: SIM, from: "      - 'index.ts'\n", to: '' },

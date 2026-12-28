@@ -77,6 +77,12 @@ describe('checks-cli.ts', () => {
     // A red one is still the first thing to fix.
     expect(conflict([check(REQUIRED_CHECKS[0], 'failure')], false).out[1]).toBe(`  ${REQUIRED_CHECKS[0]}: failure`);
     expect(conflict([], true, false).out[0]).toBe(`checks: WAITING at a1b2c3d · ${REPO}#7`); // known, so not asked again
+    // It works that out for an open one alone, so a merged one would be asked for again for ever.
+    github([...GREEN, check('Vet report extraction', null)]);
+    for (const mergeable of [null, false]) {
+      answer(`repos/${REPO}/pulls/7`, { number: 7, state: 'closed', title: 't', body: 'b', head: { sha: SHA, ref: 'x' }, base: { ref: 'main' }, mergeable });
+      expect(seven().out).toEqual([`checks: WAITING at a1b2c3d · ${REPO}#7`, '  Vet report extraction is in progress']);
+    }
     // It works that out only once it is asked, so its first answer after a push is often "not yet".
     expect(conflict([], null, false).out.slice(0, 2)).toEqual([`checks: FAILED at a1b2c3d · ${REPO}#7`, why]);
     expect(conflict([], null, true).out).toEqual([`checks: WAITING at a1b2c3d · ${REPO}#7`, ...REQUIRED_CHECKS.map((n) => `  ${n} has not reported`)]);
