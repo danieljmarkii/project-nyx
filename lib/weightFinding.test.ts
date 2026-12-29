@@ -19,8 +19,8 @@ const NYX: WeightLossFinding = {
 it('Nyx’s row, word for word', () => {
   expect(signalHomeLine(NYX)).toEqual({
     eyebrow: 'Weight',
-    headline: 'Weighed 8.1 lb on Nov 14, down from 9.7 lb on Jun 15',
-    count: 'Both on a home scale. The earlier one was a single reading, typed in on Oct 9',
+    headline: 'Weighed 8.1 lb on Nov 14, 2026, down from 9.7 lb on Jun 15, 2026',
+    count: 'Both on a home scale. The earlier one was a single reading, typed in on Oct 9, 2026',
     ask: 'worth booking a vet visit',
   });
 });
@@ -41,19 +41,16 @@ it('firm books, soft raises, and a tier that cannot be read asks at the louder',
 it('one latest reading asks for another weigh-in, beside the vet ask and never in place of it', () => {
   for (const tier of ['soft', 'firm'] as const) {
     const l = signalHomeLine({ ...NYX, tier, latest: { kg: 3.69, source: 'home_scale', confirmed: false } });
-    expect(l?.count).toContain('One reading so far, so weigh again this week');
+    expect(l?.count).toContain('Weigh again this week too');
+    expect(l?.count).not.toMatch(/so far/);
     expect(l?.ask).toMatch(/vet/);
   }
-  expect(weightDetail(NYX)).not.toMatch(/weigh again/);
+  expect(weightDetail(NYX)).not.toMatch(/weigh again/i);
 });
 
 it('two places are each named with their day', () => {
   expect(weightDetail({ ...NYX, latest: { kg: 3.69, source: 'clinic', confirmed: true }, highBefore: { kg: 4.4, source: 'home_scale', confirmed: true }, highBeforeEnteredDay: undefined }))
     .toBe('The latest at the vet, the earlier one on a home scale');
-});
-
-it('days in two years carry their years', () => {
-  expect(weightHeadline({ ...NYX, latestDay: '2027-01-04' })).toBe('Weighed 8.1 lb on Jan 4, 2027, down from 9.7 lb on Jun 15, 2026');
 });
 
 describe('a finding with a part missing still warns (acceptance 6)', () => {

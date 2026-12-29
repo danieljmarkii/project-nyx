@@ -17,15 +17,12 @@ export const WEIGHT_DROP_UNREAD = 'A drop in weight between two weigh-ins';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const SOURCE_WORDS: Record<string, string> = { clinic: 'at the vet', home_scale: 'on a home scale' };
 
-interface Day {
-  year: string;
-  text: string;
-}
-
-function dayOf(key: unknown): Day | null {
+/** "Nov 14, 2026". The year always: the row can stand for a year, and it has no clock to tell
+ *  this November from last (C-19). The server's sentence prints it too. */
+function dayWords(key: unknown): string | null {
   const m = typeof key === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(key) : null;
   const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
-  return m && month ? { year: m[1], text: `${month} ${Number(m[3])}` } : null;
+  return m && month ? `${month} ${Number(m[3])}, ${m[1]}` : null;
 }
 
 function poundsOf(p: WeightReadingPoint | null | undefined): string | null {
@@ -38,27 +35,14 @@ function sourceOf(p: WeightReadingPoint | null | undefined): string | null {
   return typeof s === 'string' && Object.prototype.hasOwnProperty.call(SOURCE_WORDS, s) ? SOURCE_WORDS[s] : null;
 }
 
-/** A day as the row prints it: with its year only where the days it stands beside differ in theirs. */
-function dayWords(finding: WeightLossFinding): (key: unknown) => string | null {
-  const days = [finding.latestDay, finding.highBeforeDay, finding.latestEnteredDay, finding.highBeforeEnteredDay]
-    .map(dayOf)
-    .filter((d): d is Day => d !== null);
-  const years = new Set(days.map((d) => d.year)).size > 1;
-  return (key) => {
-    const d = dayOf(key);
-    return d === null ? null : years ? `${d.text}, ${d.year}` : d.text;
-  };
-}
-
-/** "Weighed 8.1 lb on Nov 14, down from 9.7 lb on Jun 15". */
+/** "Weighed 8.1 lb on Nov 14, 2026, down from 9.7 lb on Jun 15, 2026". */
 export function weightHeadline(finding: WeightLossFinding): string {
   const latest = poundsOf(finding.latest);
   const high = poundsOf(finding.highBefore);
   // Two values that print the same, or the wrong way round, would deny the drop the engine found.
   if (latest === null || high === null || Number(high) <= Number(latest)) return WEIGHT_DROP_UNREAD;
-  const day = dayWords(finding);
   const on = (key: unknown) => {
-    const d = day(key);
+    const d = dayWords(key);
     return d === null ? '' : ` on ${d}`;
   };
   return `Weighed ${latest} lb${on(finding.latestDay)}, down from ${high} lb${on(finding.highBeforeDay)}`;
@@ -66,12 +50,11 @@ export function weightHeadline(finding: WeightLossFinding): string {
 
 /**
  * Where each reading was taken, which one is a single reading, when one was typed in long after
- * its date, and, while the latest stands alone, the request for another weigh-in. That request
- * sits beside the vet ask and never makes it wait: it says nothing about checking first. The
+ * its date, and, while no other reading backs the latest, the request for another weigh-in. That
+ * request sits beside the vet ask and never makes it wait: it says nothing about checking first. The
  * readings are "the latest" and "the earlier one": the headline already printed their days.
  */
 export function weightDetail(finding: WeightLossFinding): string | null {
-  const day = dayWords(finding);
   const latestSource = sourceOf(finding.latest);
   const highSource = sourceOf(finding.highBefore);
   const out: string[] = [];
@@ -88,13 +71,15 @@ export function weightDetail(finding: WeightLossFinding): string | null {
 
   const highNotes = [
     finding.highBefore?.confirmed === false ? 'a single reading' : null,
-    enteredWords(day(finding.highBeforeEnteredDay)),
+    enteredWords(finding.highBeforeEnteredDay),
   ].filter((s): s is string => s !== null);
   if (highNotes.length > 0) out.push(`The earlier one was ${highNotes.join(', ')}`);
 
-  const latestEntered = enteredWords(day(finding.latestEnteredDay));
+  const latestEntered = enteredWords(finding.latestEnteredDay);
   if (latestEntered !== null) out.push(`The latest was ${latestEntered}`);
-  if (finding.latest?.confirmed === false) out.push('One reading so far, so weigh again this week');
+  // Never "one reading so far": the flag also reads false over a steady fall, where every weigh-in
+  // is lower than the last, and there the count would be untrue and would play the loss down.
+  if (finding.latest?.confirmed === false) out.push('Weigh again this week too');
   if (finding.planned === true) out.push('Faster or further than the weight plan allows');
   return out.length > 0 ? out.join('. ') : null;
 }
@@ -104,7 +89,8 @@ export function weightAsk(finding: WeightLossFinding): string {
   return finding.tier === 'soft' ? 'worth raising with your vet' : 'worth booking a vet visit';
 }
 
-function enteredWords(day: string | null): string | null {
+function enteredWords(key: unknown): string | null {
+  const day = dayWords(key);
   return day === null ? null : `typed in on ${day}`;
 }
 

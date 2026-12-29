@@ -71,9 +71,9 @@ import { howDidItGoHref } from '../../../lib/visitPageDoors';
 /** A Signal door's hint (the rows and the lead card), told apart from the shipped card's
  *  "Shows the evidence…". */
 export const DOOR_A11Y_HINT = 'Opens this signal';
-/** CUL-2652: in a booked visit's week the row opens "How did it go?" instead, and says so. */
 /** A weight warning's row opens the list of readings (CUL-1414). */
 export const WEIGHT_DOOR_A11Y_HINT = 'Opens the weight readings';
+/** CUL-2652: in a booked visit's week the row opens "How did it go?" instead, and says so. */
 export const HOW_DID_IT_GO_A11Y_HINT = 'Opens how the visit went';
 
 /** The row's floor: every door clears 44pt on its own box, with no slop to share. */

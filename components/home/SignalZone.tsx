@@ -736,7 +736,11 @@ export function SignalZone({
   // set this build cannot title (an untitled safety finding, which holds `live` above). Keyed
   // on what is DRAWN, not on the state: adversarial pass 2 found the state-keyed door dropped
   // "Call your vet today ›" for exactly that set, the most worrying one.
-  const quiet = state !== 'live' || drawn.length === 0;
+  // A stack of nothing but the weight warning keeps it too, and says it only as the imperative
+  // (CUL-1414): that card had this door before its row had words, and a softer ask about weight
+  // must not take "Call your vet today ›" off a cat that is not eating.
+  const onlyWeight = drawn.length > 0 && drawn.every((f) => f.finding.type === 'weight_loss');
+  const quiet = state !== 'live' || drawn.length === 0 || onlyWeight;
 
   // The once-ever arrival is not for a warning (CUL-1937): a pet whose first warning is the
   // gap row has spent its moment, as a safety-led pet has (§4: no celebration over a
@@ -950,7 +954,12 @@ export function SignalZone({
       {/* The zone's foot. Live: "not a diagnosis", said once, beside the door to Patterns
           (CUL-1270). Quiet: the vet's call signs and the vet report (round 7, CUL-1838). */}
       {state === 'live' && drawn.length > 0 ? (
-        <SignalZoneFoot mode="live" petName={petName} />
+        <>
+          {onlyWeight && vetDoor !== null && vetDoor.label !== SIGNAL_DOOR_LABEL ? (
+            <SignalZoneFoot mode="quiet" petName={petName} vetDoor={vetDoor} onReport={null} />
+          ) : null}
+          <SignalZoneFoot mode="live" petName={petName} />
+        </>
       ) : showSkeleton ? null : (
         <SignalZoneFoot mode="quiet" petName={petName} vetDoor={vetDoor} onReport={onReport} />
       )}

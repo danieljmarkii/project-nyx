@@ -747,7 +747,7 @@ describe('SignalZone — the weight warning (CUL-1414)', () => {
       latest: { kg: 3.69, source: 'home_scale', confirmed: true }, highBefore: { kg: 4.4, source: 'home_scale', confirmed: false }, ...over,
     },
   }) as unknown as CachedFinding;
-  const HEAD = 'Weighed 8.1 lb on Nov 14, down from 9.7 lb on Jun 15';
+  const HEAD = 'Weighed 8.1 lb on Nov 14, 2026, down from 9.7 lb on Jun 15, 2026';
 
   it('draws alone, with its ask, and opens the readings of the pet it belongs to', () => {
     mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [weight(0)] }));
@@ -770,6 +770,19 @@ describe('SignalZone — the weight warning (CUL-1414)', () => {
     expect(view.getAllByTestId('signal-row')).toHaveLength(2);
     expect(view.getByText(HEAD)).toBeTruthy();
     expect(view.getByText('Vomiting on 3 days in a row')).toBeTruthy();
+  });
+
+  it('alone, keeps “Call your vet today” on a record that meets it, and no resting door on one that does not', async () => {
+    mockLoadEmergencyRead.mockResolvedValue({ status: 'ready', facts: { refusedRecently: true, vomitCount24h: 0, lethargyRecently: false } });
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [weight(0, { tier: 'soft' })] }));
+    const view = render(<SignalZone />);
+    expect(await view.findByText(SIGNAL_DOOR_CALL_TODAY)).toBeTruthy();
+    expect(view.getByText(HEAD)).toBeTruthy();
+    view.unmount();
+    mockLoadEmergencyRead.mockResolvedValue({ status: 'ready', facts: { refusedRecently: false, vomitCount24h: 0, lethargyRecently: false } });
+    const calm = render(<SignalZone />);
+    await act(async () => {});
+    expect(calm.queryByTestId('signal-zone-vet-door')).toBeNull();
   });
 
   it('one with nothing but its type still draws a warning', () => {

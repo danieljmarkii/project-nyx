@@ -207,3 +207,18 @@ Deno.test('the latest reading typed in late says so too, on the owner’s own da
   assert.equal(f.latestEnteredDay, '2026-10-01')
   assert.match(templateWeightLoss(f, 'Nyx'), /typed in on October 1, 2026, down from/)
 })
+
+Deno.test('the same weight on two days is not called a single reading, and one weight alone still is', () => {
+  const find = (readings: WeightReading[]) => detectWeightLoss(input({ weight: { readings, dateOfBirth: '2020-01-01' } }))[0]
+  const twice = find([home(5, '2026-03-01'), home(4.2, '2026-05-01'), home(4.2, '2026-05-08')])
+  assert.equal(twice.tier, 'firm')
+  assert.equal(twice.latest.confirmed, true)
+  assert.equal(twice.highBefore.confirmed, false)
+  assert.equal(find([home(5, '2026-03-01'), home(4.2, '2026-05-08')]).latest.confirmed, false)
+})
+
+Deno.test('a weight typed on its day and copied months later is not called typed in late', () => {
+  const readings = [{ ...NYX[0], createdAt: NYX[0].occurredAt }, { ...NYX[0], createdAt: '2026-10-02T09:00:00Z' }, NYX[1]]
+  const [f] = detectWeightLoss(input({ weight: { readings, dateOfBirth: '2023-09-01' } }))
+  assert.equal('highBeforeEnteredDay' in f, false)
+})

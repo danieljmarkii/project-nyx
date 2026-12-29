@@ -259,7 +259,7 @@ describe('signalTitle — names the finding’s claim (D2, CUL-1270)', () => {
   it('a weight drop says both weights and both days, and is the one title that says “down” (CUL-1414)', () => {
     const f = { type: 'weight_loss', priorityClass: 'safety', tier: 'firm', latest: { kg: 3.69 }, highBefore: { kg: 4.4 }, latestDay: '2026-11-14', highBeforeDay: '2026-06-15' } as const;
     expect(hasSignalTitleRule(f)).toBe(true);
-    expect(signalTitle(f, trial())).toBe('Weighed 8.1 lb on Nov 14, down from 9.7 lb on Jun 15');
+    expect(signalTitle(f, trial())).toBe('Weighed 8.1 lb on Nov 14, 2026, down from 9.7 lb on Jun 15, 2026');
   });
 
   it('intake keeps its shipped name — a fact about the record', () => {

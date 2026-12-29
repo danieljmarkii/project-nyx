@@ -313,14 +313,14 @@ export const MATERIAL_FIELDS: Record<InsightType, MaterialSpec> = {
     anyChange: ['pooledTrialCount', 'pooledBaselineCount', 'comparisonDirection', 'rapid.trial', 'mid.trial', 'long.trial'],
     reason: () => 'trial_counts',
   },
-  // CUL-1414: a new latest reading, or another ask, re-opens.
+  // CUL-1414: another ask re-opens.
   weight_loss: {
     increaseOnly: [],
     decreaseOnly: [],
     arrivesWithPair: [],
     promoteOnly: [],
     laterInstant: [],
-    anyChange: ['tier', 'latest.kg', 'latestDay'],
+    anyChange: ['tier'],
     reason: () => 'ask_changed',
   },
   intake_decline: {
