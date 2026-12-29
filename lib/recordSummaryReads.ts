@@ -1,0 +1,97 @@
+// The phone's own entries, in the shape the written summary was counted from (CUL-3339;
+// docs/nyx-record-requirements.md §9 criterion 20): the twin of the server's
+// `summarize-record/sources.ts` `entryOf`, over this phone's tables.
+//
+// A DIFFERENCE HERE COSTS THE SUMMARY, NEVER A FACT. Where the two read a row differently the
+// counts differ, and the page is then the plain one (`lib/recordSummary.ts`).
+//
+// Looks are never read (T-8): their parent entry is excluded in the query, as on the server.
+// Rejects on a failed read: an unread record is not an empty one (C-12).
+
+import { getDb } from './db';
+import { isFreeFedIntakeMeal, parseFreeFedIntakeSpans } from './freeFedIntake';
+import { bowlFoodType, loadMealBowls } from './mealBowls';
+import { drugKeyOf, type Entry } from './recordSummaryEntries';
+import { LOOK_EVENT_TYPE } from './monthReads';
+
+/** An entry, and when this phone holds it was logged: a late one can sit before an answer. */
+export interface SummaryEntry extends Entry {
+  loggedMs: number;
+}
+
+interface Row {
+  id: string;
+  event_type: string;
+  occurred_at: string;
+  created_at: string | null;
+  notes: string | null;
+  food_item_id: string | null;
+  food_type: string | null;
+  intake_rating: string | null;
+  medication_id: string | null;
+  medication_item_id: string | null;
+  adherence: string | null;
+  drug_name: string | null;
+  generic_name: string | null;
+  weight_kg: number | null;
+}
+
+/** Parameters: pet, the look's parent type. */
+export const SUMMARY_ENTRIES_SQL = `
+  SELECT e.id, e.event_type, e.occurred_at, e.created_at, e.notes,
+         m.food_item_id, f.food_type, m.intake_rating,
+         ma.medication_id, ma.medication_item_id, ma.adherence,
+         c.drug_name, i.generic_name, w.weight_kg
+    FROM events e
+    LEFT JOIN meals m ON m.event_id = e.id
+    LEFT JOIN food_items_cache f ON f.id = m.food_item_id
+    LEFT JOIN medication_administrations ma ON ma.event_id = e.id
+    LEFT JOIN medications c ON c.id = ma.medication_id
+    LEFT JOIN medication_items_cache i ON i.id = ma.medication_item_id
+    LEFT JOIN weight_checks w ON w.event_id = e.id
+   WHERE e.pet_id = ? AND e.deleted_at IS NULL AND e.event_type <> ?`;
+
+const BOWLS_SQL = `
+  SELECT food_item_id, active_from, active_until, created_at, ended_at
+    FROM feeding_arrangements
+   WHERE pet_id = ? AND method = 'free_choice' AND deleted_at IS NULL`;
+
+export async function readSummaryEntries(petId: string): Promise<SummaryEntry[]> {
+  const db = getDb();
+  const [rows, out] = await Promise.all([
+    db.getAllAsync<Row>(SUMMARY_ENTRIES_SQL, [petId, LOOK_EVENT_TYPE]),
+    db.getAllAsync<{ food_item_id: string | null; active_from: string | null; active_until: string | null; created_at: string | null; ended_at: string | null }>(BOWLS_SQL, [petId]),
+  ]);
+  const spans = parseFreeFedIntakeSpans(
+    out.map((b) => ({ foodItemId: b.food_item_id, activeFrom: b.active_from, activeUntil: b.active_until, createdAt: b.created_at, endedAt: b.ended_at })),
+  );
+  const bowls = await loadMealBowls(rows.filter((r) => r.event_type === 'meal').map((r) => r.id), db);
+  return rows.map((r): SummaryEntry => {
+    const ms = Date.parse(r.occurred_at);
+    if (!Number.isFinite(ms)) throw new Error('an entry has no readable time');
+    const e: SummaryEntry = { id: r.id, type: r.event_type, ms, note: r.notes, loggedMs: r.created_at === null ? ms : Date.parse(r.created_at) };
+    if (r.event_type === 'meal') {
+      const bowl = bowls.get(r.id);
+      e.meal = bowl
+        ? {
+            foods: bowl.components.map((c) => ({ key: c.foodItemId ?? c.foodKey, name: null })),
+            treat: bowlFoodType(bowl.components.map((c) => c.food?.foodType)) === 'treat',
+            rating: r.intake_rating,
+            freeFed: false,
+          }
+        : {
+            foods: r.food_item_id ? [{ key: r.food_item_id, name: null }] : [],
+            treat: r.food_type === 'treat',
+            rating: r.intake_rating,
+            freeFed: isFreeFedIntakeMeal(r.food_item_id, ms, spans),
+          };
+    } else if (r.event_type === 'medication') {
+      const drug = r.drug_name ?? r.generic_name ?? null;
+      e.dose = { drugKey: drugKeyOf(drug, r.medication_id ?? r.medication_item_id ?? r.id), drug, adherence: r.adherence };
+    } else if (r.event_type === 'weight_check') {
+      const kg = Number(r.weight_kg);
+      if (Number.isFinite(kg) && kg > 0) e.kg = kg;
+    }
+    return e;
+  });
+}

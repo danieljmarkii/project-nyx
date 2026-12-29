@@ -230,7 +230,8 @@ function typeSheetCountFor(counts: ReturnType<typeof typeSheetCountsOf>, filter:
     case 'photographed': return counts.photographed;
     case 'noted': return counts.noted;
     case 'linked': return counts.linked;
-    case 'noticed': throw new Error('Noticed counts nothing');
+    case 'noticed':
+    case 'entries': throw new Error(`${filter.kind} is not on the sheet`);
   }
 }
 

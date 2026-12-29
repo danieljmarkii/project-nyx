@@ -79,6 +79,8 @@ export interface RecordChartInput {
    *  the regimen names it in free text and no library item exists. */
   medicineNames: ReadonlyMap<string, string>;
   today: string;
+  /** The Sundays of the weeks that hold a note written by AI. */
+  pins?: readonly string[];
 }
 
 export interface Circle { x: number; y: number; r: number }
@@ -140,6 +142,25 @@ export interface RecordChartLayout {
   matches: (Bar & { shade: number })[];
   /** What this view logged and does not draw, or null. */
   also: string | null;
+  /** The weeks that hold a note, by their middle. */
+  pins: { week: string; x: number }[];
+}
+
+/** Where a note's mark sits above the plot, how big it is, and how far a tap may miss it: 44pt
+ *  across, from the top of the chart down. */
+export const PIN_Y = 10;
+export const PIN_R = 5.2;
+export const PIN_REACH = 22;
+
+/** The noted week a tap up there means: the nearest within reach, or null. */
+export function pinAt(layout: Pick<RecordChartLayout, 'pins'>, x: number, y: number): string | null {
+  if (y > PIN_REACH * 2) return null;
+  let best: { week: string; far: number } | null = null;
+  for (const pin of layout.pins) {
+    const far = Math.abs(pin.x - x);
+    if (far <= PIN_REACH && (best === null || far < best.far)) best = { week: pin.week, far };
+  }
+  return best?.week ?? null;
 }
 
 // ── Days and x ───────────────────────────────────────────────────────────────────
@@ -473,6 +494,7 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   return {
     width, plotH, weekW, contentW, firstDay, chapters, pinnedLabels, labels, weight, matches, months,
     also: also.length > 0 ? also.join('. ') : null,
+    pins: weeks.filter((w) => input.pins?.includes(w.startDay)).map((w) => ({ week: w.startDay, x: mid(w) })),
     maxPan: Math.max(0, contentW - width),
     minOffset: at(view.found ? view.found.range.fromDay : recordStart),
     maxOffset: at(view.found ? view.found.range.toDay : today),
@@ -578,5 +600,6 @@ export function chartSpokenOf(input: RecordChartInput, day: string): string {
   for (const visit of [...new Set(input.visitDays)].filter((d) => inWeek(d) && d <= today).sort()) {
     drawn.push(`vet visit ${recordDay(visit, today)}`);
   }
-  return [caption.count, caption.dates, caption.title, ...drawn].filter(Boolean).join(', ');
+  if (input.pins?.includes(week.startDay)) drawn.push('has a note written by AI');
+  return [caption.count, caption.dates, caption.title, caption.aside, ...drawn].filter(Boolean).join(', ');
 }

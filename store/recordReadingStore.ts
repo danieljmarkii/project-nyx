@@ -1,0 +1,55 @@
+import { create } from 'zustand';
+import type { AiConsentSource } from '../lib/aiConsent';
+import type { AiConsentRow } from '../lib/aiConsentTypes';
+import { fetchRecordReading, writeRecordReading } from '../lib/recordReading';
+import { useAuthStore } from './authStore';
+import { useRecordSummaryStore } from './recordSummaryStore';
+
+// The phone's copy of the owner's answer to AI reading the record (CUL-3339). Keyed by the
+// account it was read for, and wiped at sign out, as `aiConsentState.ts` is and for its reasons.
+// The server row is the truth, and the only one the server reads.
+
+interface RecordReadingState {
+  userId: string | null;
+  /** undefined: not read yet. null: read, and no answer on file. 'unread': the read failed. */
+  row: AiConsentRow | null | undefined | 'unread';
+  set: (userId: string, row: AiConsentRow | null | 'unread') => void;
+  reset: () => void;
+}
+
+export const useRecordReadingStore = create<RecordReadingState>((set) => ({
+  userId: null,
+  row: undefined,
+  set: (userId, row) => set({ userId, row }),
+  reset: () => set({ userId: null, row: undefined }),
+}));
+
+/** A read that began before a write landed carries the older answer, so it is dropped. */
+let writes = 0;
+const isCurrent = (userId: string): boolean => useAuthStore.getState().user?.id === userId;
+
+export async function loadRecordReading(userId: string): Promise<void> {
+  const began = writes;
+  const read = await fetchRecordReading(userId);
+  if (!isCurrent(userId) || writes !== began) return;
+  const { set, userId: held, row } = useRecordReadingStore.getState();
+  if (read.status === 'ok') {
+    set(userId, read.row);
+    if (read.row?.granted !== true) useRecordSummaryStore.getState().clear();
+  } else if (held !== userId || row === undefined) {
+    // An answer already in hand stands: a row is never deleted, only changed.
+    set(userId, 'unread');
+  }
+}
+
+/** True when it landed. A no takes the summary off this phone at once; the database deletes the
+ *  stored one (137 §3). */
+export async function saveRecordReading(userId: string, granted: boolean, source: AiConsentSource): Promise<boolean> {
+  const row = await writeRecordReading(userId, granted, source);
+  if (row === null) return false;
+  writes += 1;
+  if (!isCurrent(userId)) return true;
+  useRecordReadingStore.getState().set(userId, row);
+  if (!row.granted) useRecordSummaryStore.getState().clear();
+  return true;
+}

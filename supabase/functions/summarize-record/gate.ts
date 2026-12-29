@@ -20,10 +20,10 @@ import type { Sex } from './words.ts'
 export const RECORD_AI_FLAG = 'record_ai'
 export const USAGE_KEY = 'record_summary'
 
-// The wording of the ask a yes must have been given to. The client constant ships with the ask
-// (PR-17) and the two change in one commit. A client can write a yes to any wording it likes, so
-// until the ask exists it is the flag that keeps this closed.
-export const RECORD_READING_COPY_VERSION = '2026-12-29'
+// The wording of the ask a yes must have been given to. The same constant is in
+// `constants/aiConsentCopy.ts`, beside the words themselves, and `lib/recordReading.test.ts` holds
+// the two equal: they change in one commit. Ask reads under the same yes (`ask/index.ts`).
+export const RECORD_READING_COPY_VERSION = '2026-12-30'
 
 export interface Caps { daily: number; monthly: number }
 // Per pet. A new one is due at most once a day (index.ts), so three leaves room for a draft that

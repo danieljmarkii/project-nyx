@@ -568,6 +568,9 @@ function filterCondition(filter: HistoryFilter): { sql: string; params: string[]
       return { sql: `${base.sql} AND ${NOTED_SQL}`, params: base.params };
     case 'linked':
       return { sql: `${base.sql} AND ${LINKED_SQL}`, params: base.params };
+    // One parameter however many ids: a year of meals is over SQLite's limit on them.
+    case 'entries':
+      return { sql: `${base.sql} AND e.id IN (SELECT value FROM json_each(?))`, params: [...base.params, JSON.stringify(filter.ids)] };
   }
 }
 

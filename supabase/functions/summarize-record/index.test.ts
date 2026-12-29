@@ -74,7 +74,7 @@ class Query {
   }
 }
 
-const signal = (findings: unknown[], hours = 5): Row => ({ pet_id: PET, findings, expires_at: new Date(NOW + hours * 3_600_000).toISOString() })
+const signal = (findings: unknown[], hours = 5): Row => ({ pet_id: PET, findings, generated_at: new Date(NOW - 3_600_000).toISOString(), expires_at: new Date(NOW + hours * 3_600_000).toISOString() })
 const WEIGHT = { rank: 0, text: '8.1 lb on Nov 14, down from 9.7 lb on Jun 15. Worth booking a vet visit.', finding: { type: 'weight_loss', priorityClass: 'safety' } }
 
 const DRAFT = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: ['You wrote {note_1}.', "{pet}'s record also lists {food_1}."], notes: [], chapters: [] }
@@ -144,6 +144,8 @@ Deno.test('writes a checked answer, and read returns it without a model call', a
   s.sent = []
   const r = await ask(s, 'read')
   assertEquals(r.body.ok, true)
+  // Pass 3, B7: the phone counts again in the zone these were counted in.
+  assertEquals(r.body.timezone, TZ)
   assertEquals(s.sent, [])
   assert(JSON.stringify(r.body.answer).includes('Yellow with foam'))
 })
@@ -250,7 +252,7 @@ Deno.test('the exact columns read, so a new one is argued here', async () => {
   ])
   assertEquals(['medications', 'feeding_arrangements', 'vet_visits', 'diet_trials', 'ai_signals', 'pets'].map(cols), [
     ['id, medication_item_id, drug_name'], ['id, food_item_id, active_from, active_until, created_at, ended_at'], ['id, visited_at'],
-    ['id, started_at, ended_at, completed_at, target_duration_days, target_protein'], ['findings, expires_at'], ['id, user_id, name, sex'],
+    ['id, started_at, ended_at, completed_at, target_duration_days, target_protein'], ['findings, expires_at, generated_at'], ['id, user_id, name, sex'],
   ])
 })
 
@@ -553,4 +555,16 @@ Deno.test('no log line and no refusal holds a word of the ownerâ€™s, the modelâ€
   try { logEvent({ event: 'done', reason: 'Juniper', pet: PET, note: 'PLANTED' }) } finally { console.log = real.log }
   assertEquals(kept, [JSON.stringify({ fn: 'summarize-record', event: 'done', reason: '[x]', pet: PET })])
   for (const l of [...lines, ...said]) for (const word of ['PLANTED', 'Yellow', 'Juniper', 'Whitefish', 'vomits', UID]) assert(!l.includes(word), l)
+})
+
+Deno.test('pass 3, B2: a Signal built from a record it could not finish reading is not "no warnings"', async () => {
+  for (const [life, reason] of [[3_600_000, 'warning_unread'], [3_600_000 - 60_000, 'warning_unread'], [NaN, 'warning_unread']] as const) {
+    const s = await written()
+    const row = signal([])
+    row.generated_at = Number.isNaN(life) ? null : new Date(Date.parse(String(row.expires_at)) - life).toISOString()
+    s.tables.ai_signals = [row]
+    assertEquals((await ask(s, 'read')).body.reason, reason)
+    assertEquals((await ask(s, 'write')).body.reason, reason)
+    assert(stored(s), 'an unknown warning only hides it')
+  }
 })

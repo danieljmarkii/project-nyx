@@ -44,6 +44,9 @@ export interface ChapterTrial {
 export interface RecordChapter {
   range: DayRange;
   name: string;
+  /** Said wherever the name is, when AI wrote it: who named it, and that a food, a medicine or a
+   *  trial in it isn't shown to be a cause (CUL-3339). Absent on the page's own names. */
+  aside?: string;
 }
 
 export interface ChapterInput {
