@@ -63,7 +63,24 @@ jest.mock('../lib/signal', () => ({
   readSignalsAndRefresh: jest.fn(),
   landedReadRebuildKey: jest.fn(),
   regenerateForLandedRead: jest.fn(),
+  lastAnsweredSignal: (petId: string) => mockKept.get(petId),
+  onSignalAnswered: (heard: () => void) => {
+    mockHeard.add(heard);
+    return () => mockHeard.delete(heard);
+  },
 }));
+
+// The rows every screen shares, as `lib/signal.ts` keeps them: the banner draws from these, so a
+// refresh here lands its rows in them. The real map's rules run in useSignal.sharedRow.test.ts.
+const mockKept = new Map<string, { findings: CachedFinding[] }>();
+const mockHeard = new Set<() => void>();
+function refreshLands(findingsOf: (petId: string) => CachedFinding[]) {
+  mockedRefresh.mockImplementation(async (ids: string[]) => {
+    for (const id of ids) mockKept.set(id, { findings: findingsOf(id) });
+    mockHeard.forEach((heard) => heard());
+    return new Map(ids.map((id) => [id, findingsOf(id)]));
+  });
+}
 
 const mockedReadCache = readSignalCache as jest.Mock;
 const mockedReadOrLast = readSignalCacheOrLast as jest.Mock;
@@ -95,6 +112,7 @@ const PET_B = { id: 'pet-b', name: 'Mochi' } as any;
 beforeEach(() => {
   jest.clearAllMocks();
   mockLocalRowsByPet = {};
+  mockKept.clear();
   mockedReadOrLast.mockImplementation(async (petId: string) => ({ row: await mockedReadCache(petId), fromLast: false }));
   mockedIsStale.mockReturnValue(false);
   mockedRegenerate.mockResolvedValue({ error: null });
@@ -216,11 +234,7 @@ describe('useCrossPetSafetyBanner — switch-settle self-banner (B-151)', () => 
 
   it("clears the banner when you tap it to switch to that pet — its finding belongs in its own Signal, never a self-banner", async () => {
     // Active pet A; only pet B has a safety finding → A's Home shows a banner ABOUT B.
-    mockedRefresh.mockImplementation(async (ids: string[]) => {
-      const m = new Map<string, CachedFinding[]>();
-      for (const id of ids) m.set(id, id === PET_B.id ? [finding] : []);
-      return m;
-    });
+    refreshLands((id) => (id === PET_B.id ? [finding] : []));
 
     const { result } = renderHook(() => useCrossPetSafetyBanner());
     await waitFor(() => expect(result.current?.petId).toBe(PET_B.id));
@@ -238,11 +252,7 @@ describe('useCrossPetSafetyBanner — switch-settle self-banner (B-151)', () => 
     // finding stays in A's Signal). Switch to B → the effect must re-run and re-select
     // A, not merely blank out B. This is the "on-focused-dep behavior" gap (a) names:
     // if the effect did NOT re-run on the switch, the banner would stay stuck on B.
-    mockedRefresh.mockImplementation(async (ids: string[]) => {
-      const m = new Map<string, CachedFinding[]>();
-      for (const id of ids) m.set(id, [finding]);
-      return m;
-    });
+    refreshLands(() => [finding]);
 
     const { result } = renderHook(() => useCrossPetSafetyBanner());
     await waitFor(() => expect(result.current?.petId).toBe(PET_B.id));
@@ -271,9 +281,7 @@ describe("useCrossPetSafetyBanner — the screen reads the template, never the o
   beforeEach(() => {
     mockedRefresh.mockReset();
     usePetStore.setState({ pets: [PET_A, TRIGGER], activePet: PET_A });
-    mockedRefresh.mockImplementation(
-      async (ids: string[]) => new Map(ids.map((id) => [id, id === TRIGGER.id ? [refused] : []])),
-    );
+    refreshLands((id) => (id === TRIGGER.id ? [refused] : []));
   });
 
   afterEach(() => jest.restoreAllMocks());

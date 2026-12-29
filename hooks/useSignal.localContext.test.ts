@@ -30,6 +30,8 @@ jest.mock('../lib/signal', () => ({
   isSignalCacheStale: jest.fn(() => false),
   regenerateSignal: jest.fn(),
   readSignalsAndRefresh: jest.fn(),
+  lastAnsweredSignal: jest.fn(),
+  onSignalAnswered: jest.fn(() => () => {}),
 }));
 
 import { BASE_SCHEMA_SQL } from '../lib/localSchema';
