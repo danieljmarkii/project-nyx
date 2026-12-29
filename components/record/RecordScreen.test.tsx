@@ -689,6 +689,23 @@ describe('two reads at once', () => {
       expect(screen.getByTestId('spine-verdict-p2')).toBeTruthy();
     });
 
+    it('one that lands after the opening view has looked, and before it draws, is not missed', async () => {
+      const chain = photo('p1', 8);
+      await open();
+      const handOver = holdVerdicts();
+      fireEvent.press(screen.getByTestId('record-view-vomit'));
+      await aMoment();
+      await act(async () => { await new Promise((r) => setTimeout(r, 5)); }); // it has looked: nothing yet
+      verdict('p1');
+      chain.settle(true);
+      await aMoment();
+      handOver();
+      mockSlowVerdicts = null;
+      await settle();
+      await settle();
+      expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+    });
+
     it('one that lands while another view, or another day, is opening is on its row there', async () => {
       const chain = photo('p1', 8);
       await open();
