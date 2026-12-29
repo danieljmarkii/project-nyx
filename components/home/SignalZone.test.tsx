@@ -651,6 +651,17 @@ describe('SignalZone — every sign whose gaps are getting shorter is said (CUL-
       }
     }
 
+    it('a warning that goes and comes back is said again', async () => {
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale' }));
+      const view = render(zone());
+      await settle();
+      for (const findings of [[stool], [], [stool]]) {
+        mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings }));
+        await act(async () => { view.rerender(zone()); });
+      }
+      expect(gapsSpoken()).toEqual([STOOL, STOOL]);
+    });
+
     it('a quick switch away and back: a warning drawn before the read answers is never swapped for the quiet line', async () => {
       mockUseSignal.mockReturnValue(signalState({ displayState: 'stale' }));
       const view = render(zone());
