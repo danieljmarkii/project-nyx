@@ -66,7 +66,6 @@ import {
   dispatchTool,
   planPhotoRead,
   buildPhotoReadResult,
-  buildReadLine,
   redactReadForModel,
   featuredNonEscalatingRead,
   mentionsPhotoAppearance,
@@ -101,6 +100,9 @@ import {
   WORDS_UNREAD_HEADLINE,
   priorTurnContent,
   withWarningsInHand,
+  withStoredWarning,
+  holdsWarning,
+  photoLineFor,
   dropWordsDenials,
   asksAboutWords,
   screenedClarifier,
@@ -376,7 +378,9 @@ export async function runAskLoop(
         const declined = buildDeflection(normalizeDeclineReason(reason), petName, clarifier)
         // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
         const inItsWords = !wordsAllowed && declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
-        return done(inItsWords ? { ...declined, detail: `${declined.detail} ${WORDS_UNREAD_LINE}` } : declined)
+        const said = inItsWords ? { ...declined, detail: `${declined.detail} ${WORDS_UNREAD_LINE}` } : declined
+        // A decline is the app's fixed words, so every warning in hand is said beside it (CUL-2209).
+        return done(withWarningsInHand(said, captured, ctx, !wordsAllowed && !inItsWords))
       }
       // provide_answer — validate → maybe re-phrase → maybe template fallback.
       return done(finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults))
@@ -410,7 +414,8 @@ export async function runAskLoop(
           // HARD-gate against the per-question recall budget too (rls-privacy A8 residual):
           // a read surfaces one scoped event's read across the boundary, so a cached relay is
           // NOT free of the scoped-data cap — else a crafted "read every photo" question could
-          // page many cached reads in one turn. budget_exhausted → no invoke, no relay.
+          // page many cached reads in one turn. budget_exhausted → no invoke, no relay to the model.
+          // A warning the record holds still reaches the owner, from code (photoLineFor).
           result = { kind: 'read_photo', eventId: String((b.input?.event_id as string) ?? '') || null, eventType: null, incidentType: null, status: 'budget_exhausted', ranLiveRead: false, read: null } as PhotoReadResult
         } else {
           const eventId = String((b.input?.event_id as string) ?? '')
@@ -421,6 +426,8 @@ export async function runAskLoop(
           } else {
             result = buildPhotoReadResult(plan)
           }
+          // A call or a flag already on the record survives an attempt that brought nothing back.
+          result = withStoredWarning(result as PhotoReadResult, ctx)
           // A relayed read surfaces one scoped event's data — count it toward the per-question
           // recall budget too (defense-in-depth on scoped-data volume; §6.1 / AC-11).
           if ((result as PhotoReadResult).read) recalledEvents += 1
@@ -505,13 +512,15 @@ function finalizeAnswer(
   // Done BEFORE validation so the scrubbed text is what's gated. The redaction already denies the
   // model the absence signal; this closes the sibling channel (headline/detail) — incl. the
   // round-3 residuals (present-tense "looks", and capped/unavailable turns). A present-flag read
-  // is exempt so the model can still name the concern (escalate).
+  // is exempt so the model can still name the concern (escalate). With several photos, one quiet or
+  // unread one is enough (CUL-2209); what is cut may be a warning, so the code says it instead, below.
   let headlineOut = headline
   let detailOut = detail
-  if (featuredNonEscalatingRead(captured)) {
-    if (mentionsPhotoAppearance(headline)) headlineOut = SCRUBBED_READ_HEADLINE
-    if (mentionsPhotoAppearance(detail)) detailOut = ''
-  }
+  const barred = featuredNonEscalatingRead(captured)
+  const headlineCut = barred && mentionsPhotoAppearance(headline)
+  const detailCut = barred && mentionsPhotoAppearance(detail)
+  if (headlineCut) headlineOut = SCRUBBED_READ_HEADLINE
+  if (detailCut) detailOut = ''
   // CUL-3340: with the owner's words unread, a bare "there is no note" goes, in every mode.
   const wordsUnread = ctx.wordsAllowed !== true
   if (wordsUnread) {
@@ -548,14 +557,20 @@ function finalizeAnswer(
   // numbers, so the denominator/window is present by construction — AC-8).
   const featured = pickFeatured(featureName, captured)
   // CUL-1429: the server-built count beside the answer obeys the same zero rule as its text.
-  const provenance = screenProvenanceZero(featured ? buildProvenance(featured) : null, combined, care)
+  const ownProvenance = screenProvenanceZero(featured ? buildProvenance(featured) : null, combined, care)
   const component: ComponentDescriptor | null = featured ? buildComponent(featured) : null
 
   // The photo read's owner-facing content is DETERMINISTIC (never the model's prose — the
-  // §7.7 structural fix). Build it from the most-recent read_photo result this turn (the
-  // full, un-redacted captured one), regardless of which tool the model featured.
-  const photoRead = [...captured].reverse().find((c) => c.name === 'read_photo')?.result
-  const photoLine = photoRead ? buildReadLine(photoRead as PhotoReadResult, ctx.petName) : null
+  // §7.7 structural fix), built from every photo this question asked to read, the full un-redacted
+  // results, regardless of which tool the model featured. No call and no flag among them is left out.
+  const photo = photoLineFor(captured, ctx, headlineCut || detailCut || visitResults.length > 0)
+  const photoLine = photo.line
+  // A cut headline may have been the warning: the loudest one takes its place.
+  if (headlineCut && photo.warnings.length > 0) headlineOut = photo.warnings[0].lead
+  // A photo answer opens the entry its warning is about, not the quiet one read after it.
+  const provenance = photo.tapThrough && (featured as { kind?: unknown } | null)?.kind === 'read_photo'
+    ? { window: null, denominator: null, tapThrough: photo.tapThrough }
+    : ownProvenance
   // The fixed line goes last, after every screen, so none can remove it. It joins the photo's line
   // when there is one: "no blood flagged" is where an unread note matters most, and that line also
   // survives beside a visit.
@@ -731,10 +746,13 @@ function photoReadOutcome(
  * wide read cap), escalation floor, and never-clobber write-back, then persists to
  * event_ai_analysis. We re-read that row (RLS-scoped by the same JWT) and project it exactly
  * as the cached-read path does — so a read Ask triggers is immediately a free-surface fact
- * and can never disagree with the detail screen. The row's STATUS is the machinery's own
- * truth (robust regardless of the invoke response body): completed/uncertain → a real read
- * to relay; capped → the daily read cap was hit (no read, never "fine"); anything else
- * (read_disabled / failed / pending / none) → unavailable.
+ * and can never disagree with the detail screen.
+ *
+ * The row alone cannot say whether THIS run read the photo (CUL-2209): a failed run leaves a finished
+ * row finished, and a run the daily limit or a flag stopped writes a finished row for a call the
+ * record raised, or leaves a held call's row as it was. So the response decides that first (an error,
+ * or `gated`), and the row's status only after. Whatever happened, a call or a flag the row holds
+ * comes back beside the outcome; a quiet read comes back only from a run that finished.
  */
 async function runLivePhotoRead(
   client: SupabaseClient,
@@ -745,27 +763,32 @@ async function runLivePhotoRead(
   wordsAllowed: boolean,
 ): Promise<PhotoReadResult> {
   const fn = incidentType === 'vomit' ? 'analyze-vomit' : 'analyze-stool'
+  let failed = false
+  let gated: unknown = null
   try {
-    const { error } = await client.functions.invoke(fn, { body: { event_id: eventId, transform_only: true } })
+    const { data: answer, error } = await client.functions.invoke(fn, { body: { event_id: eventId, transform_only: true } })
+    gated = (answer as { gated?: unknown } | null)?.gated ?? null
     if (error) {
-      // A non-2xx from the machinery (incl. a cap-gated 200 that supabase-js may surface).
-      // Don't bail — re-read the row below; the machinery may have persisted a capped/failed
-      // STATE we should relay honestly rather than a bare "unavailable".
+      // A non-2xx from the machinery. Don't bail — re-read the row below; the machinery may have
+      // persisted a STATE or a warning we should relay honestly rather than a bare "unavailable".
+      failed = true
       console.warn(`ask: live ${fn} read for ${eventId} returned an error:`, error.message)
     }
   } catch (e) {
+    failed = true
     console.warn(`ask: live ${fn} invoke threw for ${eventId}:`, e instanceof Error ? e.message : String(e))
-    return photoReadOutcome(eventId, eventType, incidentType, 'unavailable')
   }
 
-  const { data } = await client.from('event_ai_analysis').select(readCols(wordsAllowed)).eq('event_id', eventId).maybeSingle()
+  const { data, error: rowError } = await client.from('event_ai_analysis').select(readCols(wordsAllowed)).eq('event_id', eventId).maybeSingle()
+  // Unread is not empty: the caller falls back to the row it read before the attempt.
+  if (rowError) console.warn(`ask: the read row for ${eventId} could not be read back:`, rowError.message)
   if (!data) return photoReadOutcome(eventId, eventType, incidentType, 'unavailable')
   const row = data as unknown as ReadRowDb
-  if (row.status === 'completed' || row.status === 'uncertain') {
-    return photoReadOutcome(eventId, eventType, incidentType, 'ran', projectCachedRead(mapReadRow(row, words)))
-  }
-  if (row.status === 'capped') return photoReadOutcome(eventId, eventType, incidentType, 'capped')
-  return photoReadOutcome(eventId, eventType, incidentType, 'unavailable')
+  const read = projectCachedRead(mapReadRow(row, words))
+  const finished = !failed && gated === null && (row.status === 'completed' || row.status === 'uncertain')
+  if (finished) return photoReadOutcome(eventId, eventType, incidentType, 'ran', read)
+  const status = gated === 'cap_reached' || row.status === 'capped' ? 'capped' : 'unavailable'
+  return photoReadOutcome(eventId, eventType, incidentType, status, holdsWarning(read) ? read : null)
 }
 
 // ai_signals.findings is CachedFinding[] = { rank, text, finding{ type, priorityClass, ... } }.

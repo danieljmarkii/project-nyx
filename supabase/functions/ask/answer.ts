@@ -688,7 +688,8 @@ export interface PhotoReadResult {
   incidentType: PhotoReadIncident | null
   /**
    *  - `cached`   — a usable read already existed; relayed, no run, no cap burn.
-   *  - `ran`      — a fresh read ran through the machinery and is relayed + persisted.
+   *  - `ran`      — a fresh read FINISHED and is relayed + persisted. Never a failed or gated run
+   *                 that came back over a row already finished (CUL-2209).
    *  - `capped`   — the daily photo-read limit is reached; no read this time (not "fine").
    *  - `unavailable` — the read couldn't run (flag off / failed / unreadable photo).
    *  - `no_photo` — the event has no photo to look at.
@@ -701,9 +702,14 @@ export interface PhotoReadResult {
    *  look" framing and separates a run from a relay for cost accounting. */
   ranLiveRead: boolean
   /** The relayable, override-aware read (present-only flags), or null when there's nothing
-   *  to relay (no run / no photo / capped / etc.). Never carries an "all clear" affordance. */
+   *  to relay. On any status but `ran` / `cached` it is the stored read, there only because it holds
+   *  a call or a flag (`withStoredWarning`): the attempt brought nothing back, the warning stands.
+   *  Never carries an "all clear" affordance. */
   read: ProjectedRead | null
 }
+
+/** Did this attempt bring a read back? Else `read` is only a warning the record already held. */
+const readCameBack = (r: PhotoReadResult): boolean => r.status === 'ran' || r.status === 'cached'
 
 /** The pure plan for a read_photo call, decided over the already-fetched context. `run`
  *  is the only outcome that needs I/O (index.ts invokes the machinery); every other
@@ -772,12 +778,15 @@ export function planPhotoRead(
  *  one" as a recount; being deterministic it can never drift to a wellness verdict). */
 function recountReadFacts(read: ProjectedRead): string {
   const f = read.fields
+  // Beside a call, what was not found is never said: a finished row can hold a call over a photo
+  // nothing read (a run the daily limit stopped writes one), and it would soften the call anyway.
+  const callStands = callWordsOf(read.tierWords) !== null
   const parts: string[] = []
   if (read.incidentType === 'stool_normal' || read.incidentType === 'diarrhea') {
     if (f.stoolConsistency) parts.push(`${f.stoolConsistency.replace(/_/g, ' ')} stool`)
     if (read.flags.includes('stool_blood')) parts.push('with blood present')
     if (f.stoolMucusPresent === 'yes') parts.push('with mucus present')
-    if (!read.flags.includes('stool_blood')) parts.push('with no blood flagged')
+    if (!callStands && !read.flags.includes('stool_blood')) parts.push('with no blood flagged')
   } else {
     const desc: string[] = []
     if (f.colour) desc.push(f.colour.replace(/_/g, ' '))
@@ -785,7 +794,7 @@ function recountReadFacts(read: ProjectedRead): string {
     if (desc.length) parts.push(desc.join(' '))
     if (read.flags.includes('blood')) parts.push('with what looks like blood')
     if (read.flags.includes('foreign_material')) parts.push(read.fields.foreignMaterialNote ? `with ${read.fields.foreignMaterialNote}` : "with something that doesn't look like food")
-    if (!read.flags.includes('blood') && !read.flags.includes('foreign_material')) parts.push('with no blood or foreign material flagged')
+    if (!callStands && !read.flags.includes('blood') && !read.flags.includes('foreign_material')) parts.push('with no blood or foreign material flagged')
   }
   return parts.length ? `Logged as ${parts.join(', ')}.` : ''
 }
@@ -803,6 +812,8 @@ export function buildReadLine(result: PhotoReadResult, petName: string): string 
       const read = result.read
       if (!read) return null
       const facts = recountReadFacts(read)
+      // The call leads, in the record's own words: the model's sentence may not carry it (CUL-2209).
+      const call = callWordsOf(read.tierWords)
       // read_text is the deterministic analyze-vomit text (monitor template on the no-flag
       // path — safe by construction). Hidden when dismissed → fall back to a safe generic.
       // CUL-1406: a stored read's dated correction is already inside readText, after the words
@@ -810,7 +821,7 @@ export function buildReadLine(result: PhotoReadResult, petName: string): string 
       const tail = read.readText
         ? read.readText
         : `A single photo on its own can't say how ${p} is doing. If you're worried, your vet is the best call.`
-      return [facts, tail].filter(Boolean).join(' ')
+      return [call && `${call}.`, facts, tail].filter(Boolean).join(' ')
     }
     case 'no_photo':
       return `There's no photo on that one to look at.`
@@ -850,22 +861,24 @@ export function callWordsOf(words: string | null): string | null {
  *  carries the actual read to the owner; the model's job is the recall framing only. */
 export function redactReadForModel(result: PhotoReadResult): Record<string, unknown> {
   const redFlags = result.read?.flags ?? []
-  const hasRead = result.status === 'ran' || result.status === 'cached'
+  const hasRead = readCameBack(result)
   const base = { kind: 'read_photo', eventId: result.eventId, eventType: result.eventType, status: result.status, ranLiveRead: result.ranLiveRead }
   // CUL-1512: a read whose words are a CALL hands the model those words, so it quotes the
   // record's "Call your vet now" rather than a phrase of its own. Escalate-only: a quiet
   // read's words ("Keep an eye out") are withheld here like every other no-flag detail. A
   // call can stand with no photo flag (a floor row the record alone raised), so this is its
   // own trigger, not a refinement of the flag branch.
-  const callWords = hasRead ? callWordsOf(result.read?.tierWords ?? null) : null
-  if (hasRead && (redFlags.length > 0 || callWords !== null)) {
+  // CUL-2209: the same for a warning the record held before an attempt that brought nothing back.
+  const callWords = callWordsOf(result.read?.tierWords ?? null)
+  if (redFlags.length > 0 || callWords !== null) {
     // Escalation — the model IS told the present flag (and the call) so it can lead with it.
     const escalation: Record<string, unknown> = { ...base }
     if (redFlags.length > 0) escalation.red_flags = redFlags
     if (callWords !== null) escalation.read_words = callWords
-    escalation.guidance = callWords !== null
+    const attempt = hasRead ? '' : 'This attempt brought no new read back, but the record already holds a warning for this one, and it still stands. '
+    escalation.guidance = attempt + (callWords !== null
       ? `This read says "${callWords}". Quote those words exactly, lead with them${redFlags.length > 0 ? ', name the red flag plainly' : ''}, and route to the vet. The factual read summary is shown to the owner directly; do not add a wellness verdict.`
-      : 'A red flag is present in this photo — lead by naming that concern plainly and route to the vet. The factual read summary is shown to the owner directly; do not add a wellness verdict.'
+      : 'A red flag is present in this photo — lead by naming that concern plainly and route to the vet. The factual read summary is shown to the owner directly; do not add a wellness verdict.')
     return escalation
   }
   if (hasRead) {
@@ -905,24 +918,34 @@ export function mentionsPhotoAppearance(text: string): boolean {
   return PHOTO_REFERENCE_RE.test(text ?? '')
 }
 
-/** True when the most-recent read_photo captured this turn is anything OTHER than a real
- *  present-flag escalation — i.e. the reassurance-on-absence risk cases that trigger the
- *  reference bar: a no-flag ran/cached read, OR a capped/unavailable/no_photo/budget/
- *  not_found/unsupported read (where there is no read at all, so a model "it looked clear"
- *  is a pure fabrication — round-3 residual 2). ONLY a real present-flag read, or a read whose
- *  words are a call, is exempt (the model SHOULD name the concern — escalate). */
-export function featuredNonEscalatingRead(captured: { name: string; result: unknown }[]): boolean {
-  for (let i = captured.length - 1; i >= 0; i--) {
-    if (captured[i].name !== 'read_photo') continue
-    const r = captured[i].result as PhotoReadResult
-    // A read whose words are a CALL is an escalation too (CUL-1512): a call the record raised
-    // with no photo flag hands the model its words to lead with, and scrubbing that headline
-    // would soften the call the record shows. Same test as redactReadForModel's, one helper.
-    const isEscalation = (r.status === 'ran' || r.status === 'cached') && !!r.read &&
-      (r.read.flags.length > 0 || callWordsOf(r.read.tierWords) !== null)
-    return !isEscalation
+/** Each photo this question asked to read, by entry, with its latest attempt. */
+function photosAsked(captured: readonly { name: string; result: unknown }[]): Map<string | null, PhotoReadResult> {
+  const photos = new Map<string | null, PhotoReadResult>()
+  for (const c of captured) {
+    if (c.name !== 'read_photo') continue
+    const r = c.result as PhotoReadResult
+    photos.delete(r.eventId) // re-inserted, so the last one asked is last
+    photos.set(r.eventId, r)
   }
-  return false
+  return photos
+}
+
+/** Does this read hold a call or a present flag? */
+export function holdsWarning(read: ProjectedRead | null): read is ProjectedRead {
+  // A read whose words are a CALL is an escalation too (CUL-1512): a call the record raised with no
+  // photo flag. Same test as redactReadForModel's, one helper.
+  return !!read && (read.flags.length > 0 || callWordsOf(read.tierWords) !== null)
+}
+
+/** True when ANY photo this question asked to read came back as something other than a real
+ *  escalation: the reassurance-on-absence risk cases that trigger the reference bar. That is a
+ *  no-flag ran/cached read, OR an attempt with no read (capped/unavailable/no_photo/budget/
+ *  not_found/unsupported), where a model "it looked clear" is a pure fabrication (round-3 residual
+ *  2), a warning the record already held included. Any of them, never only the last (CUL-2209): the
+ *  model could otherwise describe a quiet photo asked for before a loud one. A sentence this cuts
+ *  may have been a warning, so finalizeAnswer puts the code-drawn one in its place. */
+export function featuredNonEscalatingRead(captured: { name: string; result: unknown }[]): boolean {
+  return [...photosAsked(captured).values()].some((r) => !(readCameBack(r) && holdsWarning(r.read)))
 }
 
 /** How loud each call is, loudest first; a flag with no call comes after them all. */
@@ -933,18 +956,26 @@ const FLAG_WORDS: Readonly<Record<DerivedFlag, string>> = {
   stool_blood: 'blood in the stool',
 }
 
-/** A question that ended without the model's words (a stop, a failed request, a refused draft)
- *  still says every warning Ask has in hand: it never goes missing with the sentence that would have
- *  carried it (CUL-3456). One dated statement per entry, loudest first, then newest; all of them, so
- *  a softer call never stands in for a louder one. PRESENCE ONLY: never what was not found, since an
- *  entry can hold a call over a photo nothing read. With no warning in hand, nothing is added. A
- *  fresh photo read that failed falls back to the read already stored. Sends nothing to the model. */
-export function withWarningsInHand(
-  body: AskAnswerBody,
+export interface WarningInHand {
+  id: string
+  /** The entry's day and the warning's first words: a headline on its own. */
+  lead: string
+  /** The whole warning, dated. */
+  text: string
+  /** The read's own words, when it holds a call. */
+  readText: string | null
+}
+
+/** Every warning Ask has in hand, one dated statement per entry, loudest first, then newest; all of
+ *  them, so a softer call never stands in for a louder one. PRESENCE ONLY: never what was not found,
+ *  since an entry can hold a call over a photo nothing read. A photo attempt that brought nothing back
+ *  falls back to the read already stored. `from` picks the entries: every one the question opened, or
+ *  only those whose photo it asked to read. */
+function warningsInHand(
   captured: readonly { name: string; result: unknown }[],
   ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone'>,
-  wordsUnread: boolean,
-): AskAnswerBody {
+  from: 'opened' | 'photos',
+): WarningInHand[] {
   // Every entry this question opened, with the freshest read of it.
   const reads = new Map<string, ProjectedRead | null>()
   for (const c of captured) {
@@ -955,24 +986,85 @@ export function withWarningsInHand(
       for (const e of [...(r.events ?? []), r.event]) if (e) reads.set(e.id, reads.get(e.id) ?? e.cachedRead)
     }
   }
-  const warnings = [...reads].flatMap(([id, inHand]) => {
-    const stored = ctx.reads.find((r) => r.eventId === id)
-    const read = inHand ?? (stored ? projectCachedRead(stored) : null)
-    const call = callWordsOf(read?.tierWords ?? null)
-    const flags = read?.flags ?? []
-    if (call === null && flags.length === 0) return []
+  const photos = photosAsked(captured)
+  return [...reads].filter(([id]) => from === 'opened' || photos.has(id)).flatMap(([id, inHand]) => {
+    const read = inHand ?? storedRead(ctx, id)
+    if (!holdsWarning(read)) return []
+    const call = callWordsOf(read.tierWords)
     const event = ctx.events.find((e) => e.id === id)
     // A call word this list does not rank is still a call: it goes first, never last.
     const loudness = call === null ? CALL_LOUDNESS.length : CALL_LOUDNESS.indexOf(call)
-    const found = flags.length > 0 ? `Logged with ${flags.map((f) => FLAG_WORDS[f]).join(' and ')}.` : null
-    return [{ id, loudness, at: event?.occurredAt ?? '', text: `${entryDay(event, ctx.timezone)}: ${[call && `${call}.`, found].filter(Boolean).join(' ')}` }]
+    const found = read.flags.length > 0 ? `Logged with ${read.flags.map((f) => FLAG_WORDS[f]).join(' and ')}.` : null
+    const day = entryDay(event, ctx.timezone)
+    return [{
+      id, loudness, at: event?.occurredAt ?? '',
+      lead: `${day}: ${call ? `${call}.` : found}`,
+      text: `${day}: ${[call && `${call}.`, found].filter(Boolean).join(' ')}`,
+      readText: call ? read.readText : null,
+    }]
   }).sort((a, b) => a.loudness - b.loudness || b.at.localeCompare(a.at))
+}
+
+/** The read the record holds for a live entry. A read outlives its deleted entry, so the entry is
+ *  asked for too. */
+function storedRead(ctx: Pick<AskDataContext, 'events' | 'reads'>, id: string): ProjectedRead | null {
+  const stored = ctx.events.some((e) => e.id === id && e.deletedAt == null) ? ctx.reads.find((r) => r.eventId === id) : undefined
+  return stored ? projectCachedRead(stored) : null
+}
+
+/** A photo attempt that brought nothing back, with the warning the record already holds for that entry
+ *  beside its outcome (CUL-2209). A quiet stored read is not attached: it says nothing that is owed. */
+export function withStoredWarning(result: PhotoReadResult, ctx: Pick<AskDataContext, 'events' | 'reads'>): PhotoReadResult {
+  if (result.read || readCameBack(result) || !result.eventId) return result
+  const held = storedRead(ctx, result.eventId)
+  return holdsWarning(held) ? { ...result, read: held } : result
+}
+
+const tapToWarnings = (warnings: readonly WarningInHand[]): AnswerProvenance['tapThrough'] => ({ kind: 'events', eventIds: warnings.map((w) => w.id) })
+
+/** A question that ended without the model's words (a decline, a stop, a failed request, a refused
+ *  draft) still says every warning Ask has in hand: it never goes missing with the sentence that would
+ *  have carried it (CUL-3456, CUL-2209). With no warning in hand, nothing is added. Sends nothing to
+ *  the model. */
+export function withWarningsInHand(
+  body: AskAnswerBody,
+  captured: readonly { name: string; result: unknown }[],
+  ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone'>,
+  wordsUnread: boolean,
+): AskAnswerBody {
+  const warnings = warningsInHand(captured, ctx, 'opened')
   if (warnings.length === 0) return body
   return {
     ...body,
     readLine: [...warnings.map((w) => w.text), ...(wordsUnread ? [WORDS_UNREAD_LINE] : [])].join(' '),
-    provenance: { window: null, denominator: null, tapThrough: { kind: 'events', eventIds: warnings.map((w) => w.id) } },
+    provenance: { window: null, denominator: null, tapThrough: tapToWarnings(warnings) },
   }
+}
+
+/** A finished answer's photo line, and the warnings it carries (CUL-2209). `wordsCut`: some or all of
+ *  the model's words were dropped (a visit, or a sentence the bar cut), so nothing else says a warning
+ *  from an entry it only recalled, and those are listed too. While the model's words stand they carry
+ *  their own recalled entries (rule 11), and this lists only the photos asked for. */
+export function photoLineFor(
+  captured: readonly { name: string; result: unknown }[],
+  ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone' | 'petName'>,
+  wordsCut: boolean,
+): { line: string | null; warnings: WarningInHand[]; tapThrough: AnswerProvenance['tapThrough'] } {
+  const photos = photosAsked(captured)
+  const last = [...photos.values()].at(-1) ?? null
+  const warnings = warningsInHand(captured, ctx, wordsCut ? 'opened' : 'photos')
+  const tapThrough = warnings.length > 0 ? tapToWarnings(warnings) : null
+  const lastLine = last ? buildReadLine(last, ctx.petName) : null
+  // With several photos a line about one of them names its day, or it reads as the answer to them all.
+  const day = last && photos.size > 1 ? `${entryDay(ctx.events.find((e) => e.id === last.eventId), ctx.timezone)}: ` : ''
+  if (warnings.length === 0) return { line: lastLine && `${day}${lastLine}`, warnings, tapThrough }
+  const onlyThisOne = last !== null && photos.size === 1 && warnings.length === 1 && warnings[0].id === last.eventId
+  if (onlyThisOne && readCameBack(last)) return { line: lastLine, warnings, tapThrough }
+  // The warnings alone: a quiet photo beside them goes unsaid. An attempt that brought nothing back is
+  // said last, so the warning is never taken for what a new read found.
+  const said = warnings.map((w) => [w.text, photos.has(w.id) ? w.readText : null].filter(Boolean).join(' '))
+  const outcome = last && !readCameBack(last) && lastLine ? `${day}${lastLine}` : null
+  return { line: [...said, outcome].filter(Boolean).join(' '), warnings, tapThrough }
 }
 
 /** The entry's day where the pet lives, or no day at all when it can't be placed on one. */

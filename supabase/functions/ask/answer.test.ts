@@ -1316,8 +1316,13 @@ Deno.test('redactReadForModel — a call with no photo flag still reaches the mo
     assert.equal('red_flags' in quiet, false)
     assert.equal(JSON.stringify(quiet).includes('Keep an eye out'), false)
   }
-  // No read, no words, whatever the projection holds.
-  assert.equal('read_words' in redactReadForModel(photoResult('capped', projected({ tierWords: 'Call your vet now' }))), false)
+  // CUL-2209: an attempt that brought nothing back hands over the call the record already held, and says
+  // no new read came; with none held it carries neither words nor a flag.
+  const held = redactReadForModel(photoResult('capped', projected({ tierWords: 'Call your vet now' })))
+  assert.equal(held.read_words, 'Call your vet now')
+  assert.match(String(held.guidance), /^This attempt brought no new read back/)
+  const none = redactReadForModel(photoResult('capped'))
+  assert.equal('read_words' in none || 'red_flags' in none, false)
 })
 
 Deno.test('featuredNonEscalatingRead — a call the record raised with no photo flag is an escalation, so its headline is never scrubbed (CUL-1512)', () => {
