@@ -58,10 +58,11 @@ import { reducedMotionNow } from '../store/reducedMotionStore';
 // turns to the `ask` Edge Function and renders the typed answer it returns. Every number
 // shown was built server-side from a deterministic tool result (§5.4).
 
-// Verbatim §6.5 disclosure — T&S's sign-off on the D2 boundary was conditional on THIS
-// exact line shipping with A5. Do not paraphrase.
+// The §6.5 disclosure, as the PM ruled it on 2026-12-29 (CUL-3340, ask 9303 A). Verbatim: do not
+// paraphrase. Ask reads notes only on the owner's `record_reading` yes, so the line is worded to be
+// true before and after they answer.
 const POLICY_LINE =
-  'Answers use your logged data — including your notes, and photos when your question needs them.';
+  "Answers use what you've logged, and photos when your question needs them. Notes you type on entries are read only if you've said yes.";
 
 export default function AskScreen() {
   const activePet = usePetStore((s) => s.activePet);

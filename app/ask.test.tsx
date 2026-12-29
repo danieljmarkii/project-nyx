@@ -125,6 +125,14 @@ describe('Ask — a log saved from the empty record’s door', () => {
     expect(screen.getByText('When did Nyx last vomit?')).toBeTruthy();
   });
 
+  // The PM's words (CUL-3340, 2026-12-29). Ask reads notes only on a yes, so a line that says
+  // answers include them would be untrue for everyone who has not given one.
+  it('says notes are read only on a yes, under the box on a fresh conversation', () => {
+    mockedSuggestions.mockImplementation(() => ({ total: 1, chips: ['When did Nyx last vomit?'], hasLooks: false }));
+    render(<AskScreen />);
+    expect(screen.getByText("Answers use what you've logged, and photos when your question needs them. Notes you type on entries are read only if you've said yes.")).toBeTruthy();
+  });
+
   // The re-read rides its own focus callback, apart from the conversation's re-scope,
   // because re-running `focusPet` ends a conversation that has gone idle. A log saved
   // anywhere (another device's, landing on a sync) is not a visit to this screen, so it
