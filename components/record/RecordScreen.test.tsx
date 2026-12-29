@@ -6,7 +6,19 @@
 // know where its days are feeds each mounted cell its layout, as the phone would.
 
 jest.mock('expo-file-system', () => ({ File: class {} }));
-jest.mock('../../lib/supabase', () => ({ supabase: {} }));
+/** What the server says of this pet's weigh-ins: some, none, or it cannot be reached. */
+let mockServerWeighIns: { data: { id: string }[] | null; error: unknown } = { data: [], error: null };
+let mockSession: object | null = {};
+const mockFilters: unknown[][] = [];
+jest.mock('../../lib/supabase', () => {
+  const query: Record<string, unknown> = {};
+  for (const k of ['select', 'eq', 'lte', 'limit']) query[k] = (...args: unknown[]) => {
+    mockFilters.push([k, ...args]);
+    return query;
+  };
+  query.abortSignal = async () => mockServerWeighIns;
+  return { supabase: { auth: { getSession: async () => ({ data: { session: mockSession } }) }, from: () => query } };
+});
 jest.mock('react-native-safe-area-context', () => ({
   ...jest.requireActual('react-native-safe-area-context'),
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -115,8 +127,10 @@ import { toLocalDayKey } from '../../lib/utils';
 import { useEventStore } from '../../store/eventStore';
 import { useHistoryListStore } from '../../store/historyListStore';
 import { defaultHistoryScope, useHistoryScopeStore } from '../../store/historyScopeStore';
+import { useAuthStore } from '../../store/authStore';
 import { usePetStore, type Pet } from '../../store/petStore';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
+import { useSyncStore } from '../../store/syncStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { RecordScreen } from './RecordScreen';
 
@@ -163,6 +177,8 @@ async function seed(): Promise<void> {
     }
   });
   mockRaw.exec('BEGIN');
+  // This phone has read the account's entries.
+  run(`INSERT INTO sync_watermarks (table_name, watermark) VALUES ('events', '2027-01-01T00:00:00Z')`);
   for (const type of ['meal', 'treat']) {
     run(`INSERT INTO food_items_cache (id, brand, product_name, format, food_type) VALUES (?, 'Brand', ?, 'dry_kibble', ?)`, `food-${type}`, type, type);
   }
@@ -286,6 +302,9 @@ function touchChart(from: number, to: number): () => void {
 
 beforeEach(async () => {
   await seed();
+  mockServerWeighIns = { data: [], error: null };
+  mockSession = {};
+  mockFilters.length = 0;
   mockFail = null;
   mockGate = null;
   mockSlowVerdicts = null;
@@ -1240,5 +1259,209 @@ describe('a read that fails, and a record with nothing in it', () => {
     expect(screen.queryByTestId('record-chart')).toBeNull();
     await pick('weight');
     expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+  });
+});
+
+// docs/nyx-weight-log-requirements.md §7 criteria 12, 13, 14 and 16.
+describe('the Weight view', () => {
+  // Days in a row: a gap between them is a line of its own, and jest mounts only the first few.
+  const lbs = (n: number) => Math.round((n / 2.20462) * 100) / 100;
+  const weigh = (id: string, day: string, n: number, h = 12) => {
+    event(id, 'weight_check', at(day, h).toISOString(), MOCHI.id);
+    run('INSERT INTO weight_checks (id, event_id, pet_id, weight_kg) VALUES (?, ?, ?, ?)', `w-${id}`, id, MOCHI.id, lbs(n));
+  };
+  const openWeight = async (weight_kg: number | null = null) => {
+    const pet = { ...MOCHI, weight_kg };
+    usePetStore.setState({ activePet: pet, pets: [NYX, pet] });
+    await open();
+    await pick('weight');
+  };
+  const mark = (id: string) => screen.queryByTestId(`record-chart-weight-${id}`, { includeHiddenElements: true });
+  /** A dot is one subpath, so its moves count the dots. */
+  const dots = () => (String(mark('dots')?.props.d ?? '').match(/M/g) ?? []).length;
+  const row = (id: string) => textOf(screen.getByTestId(`spine-node-${id}`) as unknown as RenderedNode);
+
+  it('no weigh-ins: the words and Log a weight, beside entries of other kinds too', async () => {
+    meal('mm', at('2027-01-05', 9).toISOString(), null, 'food-meal', MOCHI.id);
+    await openWeight();
+    expect(text('record-no-weigh-ins')).toContain('No weigh-ins yet');
+    expect(screen.getByRole('button', { name: 'Log a weight' })).toBeTruthy();
+    expect([dots(), mark('line')]).toEqual([0, null]);
+  });
+
+  it('a setup weight only: the number and what it is, no dot, no row', async () => {
+    meal('mm', at('2027-01-05', 9).toISOString(), null, 'food-meal', MOCHI.id);
+    await openWeight(lbs(12.5));
+    expect(text('record-setup-weight')).toMatch(/From Mochi’s profile.*12\.5 lb.*It isn’t a weigh-in/);
+    expect([dots(), mark('line')]).toEqual([0, null]);
+    expect(screen.queryAllByTestId(/^spine-node-/)).toEqual([]);
+  });
+
+  it('a phone that has not read the entries yet claims nothing about the profile\'s number, until it has', async () => {
+    run('DELETE FROM sync_watermarks');
+    await openWeight(lbs(8.1));
+    expect(text('record-weigh-ins-unread')).toMatch(/^From Mochi’s profile8\.1 lbAny weigh-ins already logged/);
+    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in|No weigh-ins/);
+    weigh('w1', '2026-12-19', 9.7);
+    weigh('w2', '2026-12-20', 8.1);
+    run(`INSERT INTO sync_watermarks (table_name, watermark) VALUES ('events', '2027-01-01T00:00:00Z')`);
+    act(() => useSyncStore.getState().bumpHydrationTick());
+    await settle();
+    expect(row('w2')).toContain('1.6 lb less than on Dec 19, 2026');
+  });
+
+  it.each([
+    ['the server holds a weigh-in this phone has not pulled', () => { mockServerWeighIns = { data: [{ id: 'x' }], error: null }; }],
+    ['the server cannot be reached', () => { mockServerWeighIns = { data: null, error: new Error('offline') }; }],
+    ['nobody is signed in, so the server says none', () => { mockSession = null; }],
+  ])('a phone that has synced before: %s, so the number is not called typed', async (_why, given) => {
+    given();
+    await openWeight(lbs(8.1));
+    expect(text('record-weigh-ins-unread')).toMatch(/^From Mochi’s profile8\.1 lbAny weigh-ins already logged/);
+    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in|No weigh-ins/);
+  });
+
+  it('a new owner, whose read of the server found nothing: the marker for this account is enough, another\'s is not', async () => {
+    run('DELETE FROM sync_watermarks');
+    run(`INSERT INTO sync_watermarks (table_name, watermark) VALUES ('cold_start:record_read', 'someone-else')`);
+    act(() => useAuthStore.setState({ user: { id: 'me' } } as never));
+    await openWeight(lbs(12.5));
+    expect(screen.getByTestId('record-weigh-ins-unread')).toBeTruthy();
+    run(`UPDATE sync_watermarks SET watermark = 'me'`);
+    act(() => useSyncStore.getState().bumpHydrationTick());
+    await settle();
+    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
+    act(() => useAuthStore.setState({ user: null }));
+  });
+
+  it('the server is asked each time, for this pet\'s weigh-ins, and an old answer is never kept', async () => {
+    await openWeight(lbs(8.1));
+    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
+    expect(mockFilters).toEqual(expect.arrayContaining([['eq', 'pet_id', MOCHI.id], ['eq', 'event_type', 'weight_check']]));
+    // Another phone has since weighed the pet, back at the number that was typed.
+    mockServerWeighIns = { data: [{ id: 'x' }], error: null };
+    await pick('all');
+    await pick('weight');
+    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in/);
+  });
+
+  it('with no number on the profile the server is asked too; with no signal, what this phone has read stands', async () => {
+    mockServerWeighIns = { data: [{ id: 'x' }], error: null };
+    await openWeight();
+    expect(text('record-weigh-ins-unread')).toContain('Weigh-ins haven’t loaded yet');
+    mockServerWeighIns = { data: null, error: new Error('offline') };
+    await pick('all');
+    await pick('weight');
+    expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+  });
+
+  it('one removed here, and others logged on another phone since: never "No weigh-ins yet"', async () => {
+    weigh('w1', '2026-12-20', 8.1);
+    run(`UPDATE events SET deleted_at = '2026-12-21T00:00:00Z' WHERE id = 'w1'`);
+    mockServerWeighIns = { data: [{ id: 'w1' }, { id: 'x' }], error: null };
+    await openWeight(lbs(8.1));
+    expect(screen.queryByTestId('record-no-weigh-ins')).toBeNull();
+    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in/);
+  });
+
+  it('the first weigh-in, saved from here: the new number is never called one typed at setup while the page re-reads', async () => {
+    await openWeight();
+    expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+    weigh('w1', '2027-01-20', 8.8, 9);
+    const pet = { ...MOCHI, weight_kg: lbs(8.8) };
+    act(() => usePetStore.setState({ activePet: pet, pets: [NYX, pet] }));
+    // The page has not been told to read again.
+    for (let i = 0; i < 2; i++) {
+      expect(screen.queryByTestId('record-setup-weight')).toBeNull();
+      expect(screen.queryByTestId('record-no-weigh-ins')).toBeNull();
+      expect(screen.getByTestId('record-entries-waiting', { includeHiddenElements: true })).toBeTruthy();
+      await settle();
+    }
+  });
+
+  it('a removed weigh-in\'s number left on the profile is not called one typed at setup', async () => {
+    weigh('w1', '2026-12-20', 8.1);
+    run(`UPDATE events SET deleted_at = '2026-12-21T00:00:00Z' WHERE id = 'w1'`);
+    await openWeight(lbs(8.1));
+    expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+  });
+
+  it('a first weigh-in undone, its removal not sent yet: the setup weight is back', async () => {
+    weigh('w1', '2027-01-20', 8.8, 9);
+    run(`UPDATE events SET deleted_at = '2027-01-20T12:00:00Z' WHERE id = 'w1'`);
+    mockServerWeighIns = { data: [{ id: 'w1' }], error: null };
+    await openWeight(lbs(12.5));
+    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
+  });
+
+  it('one weigh-in: one dot, no line, no difference, and the setup weight and the button are gone', async () => {
+    weigh('w1', '2026-12-20', 8.1);
+    await openWeight(lbs(12.5));
+    expect([dots(), mark('line')]).toEqual([1, null]);
+    expect(row('w1')).toContain('8.1 lb');
+    expect(row('w1')).not.toMatch(/than|Same/);
+    for (const gone of ['record-setup-weight', 'record-no-weigh-ins', 'record-log-weight']) expect(screen.queryByTestId(gone)).toBeNull();
+  });
+
+  it('each row says how far it is from the one before, as part of the one button; under All it does not', async () => {
+    weigh('w1', '2026-12-18', 9.7);
+    weigh('w2', '2026-12-19', 8.2);
+    weigh('w3', '2026-12-20', 8.1);
+    await openWeight();
+    expect([dots(), mark('line') !== null]).toEqual([3, true]);
+    expect(row('w1')).not.toMatch(/than/);
+    expect(row('w2')).toContain('1.5 lb less than on Dec 18, 2026');
+    expect(row('w3')).toContain('0.1 lb less than on Dec 19, 2026');
+    expect(screen.getByTestId('spine-node-w3').props.accessibilityLabel).toMatch(/^Weight, 8\.1 lb, 0\.1 lb less than on Dec 19, 2026, /);
+    await pick('all');
+    expect(row('w3')).toContain('8.1 lb');
+    expect(row('w3')).not.toMatch(/lbs|than/);
+  });
+
+  it('a Weight filter over a month follows this view: its first weigh-in is measured from the one before the month, by date', async () => {
+    // Corrected a second later, with both numbers on this phone and neither day in the month.
+    const at0 = at('2026-12-31', 12);
+    weigh('wrong', '2026-12-31', 97);
+    run('UPDATE events SET occurred_at = ?, created_at = ? WHERE id = ?', new Date(at0.getTime() - 1000).toISOString(), new Date(at0.getTime() - 1000).toISOString(), 'wrong');
+    weigh('w1', '2026-12-31', 9.7);
+    weigh('w2', '2027-01-01', 8.2);
+    await openWeight();
+    act(() => {
+      useHistoryScopeStore.getState().setFilter(MOCHI.id, { kind: 'type', type: 'weight_check' });
+      useHistoryScopeStore.getState().setWindow(MOCHI.id, { kind: 'month', month: '2027-01' });
+      useHistoryScopeStore.setState({ searchOpen: true });
+    });
+    await settle();
+    expect(screen.queryByTestId('spine-node-w1')).toBeNull();
+    expect(row('w2')).toContain('1.5 lb less than on Dec 31, 2026');
+  });
+
+  it('a correction whose number has not arrived, before the month: nothing is measured from what it may replace', async () => {
+    weigh('w1', '2026-12-31', 8.2);
+    event('late', 'weight_check', new Date(at('2026-12-31', 12).getTime() + 1000).toISOString(), MOCHI.id);
+    weigh('w2', '2027-01-01', 8.2);
+    await openWeight();
+    act(() => {
+      useHistoryScopeStore.getState().setFilter(MOCHI.id, { kind: 'type', type: 'weight_check' });
+      useHistoryScopeStore.getState().setWindow(MOCHI.id, { kind: 'month', month: '2027-01' });
+      useHistoryScopeStore.setState({ searchOpen: true });
+    });
+    await settle();
+    expect(row('w2')).toContain('8.2 lb');
+    expect(row('w2')).not.toMatch(/Same|than/);
+  });
+
+  it('a big loss, a big gain and no change wear one style', async () => {
+    weigh('w1', '2026-12-17', 20);
+    weigh('w2', '2026-12-18', 10);
+    weigh('w3', '2026-12-19', 30);
+    weigh('w4', '2026-12-20', 30);
+    await openWeight();
+    const styles = ['w2', 'w3', 'w4'].map((id) => StyleSheet.flatten(screen.getByTestId(`spine-carries-${id}`).props.style));
+    expect(['w2', 'w3', 'w4'].map((id) => text(`spine-carries-${id}`))).toEqual([
+      '10.0 lb less than on Dec 17, 2026', '20.0 lb more than on Dec 18, 2026', 'Same as on Dec 19, 2026',
+    ]);
+    expect(styles[1]).toEqual(styles[0]);
+    expect(styles[2]).toEqual(styles[0]);
   });
 });

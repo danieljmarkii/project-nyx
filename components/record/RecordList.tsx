@@ -46,6 +46,7 @@ import { recordDay } from '../../lib/recordDates';
 import { gapTextOf, sectionIndexOn, sectionKeyOf, sectionRangeOf, type RecordSection } from '../../lib/recordList';
 import type { RecordPageData } from '../../lib/recordPageReads';
 import { actsAs, type RecordView } from '../../lib/recordViews';
+import { withWeighInWords } from '../../lib/recordWeight';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
 import { SpineSettingContext } from '../recap/DaySpine';
 import { RunRevealContext, useRunRevealHost } from '../motion/runRevealMotion';
@@ -55,6 +56,7 @@ import { BeforeRecord, ChapterRow, DayBody, DayHeader, GapRow, RecordStart } fro
 import { EntriesWaiting, FailedLine, NothingInView, RecordFailed } from './RecordStates';
 import { FoundHead, FoundNothing } from './RecordFound';
 import { ViewCards } from './ViewCards';
+import { WeightView } from './WeightView';
 
 export interface RecordListHandle {
   /** Put a day at the top of the entries; null is today, from the very top. */
@@ -66,6 +68,8 @@ interface Props {
   data: RecordPageData;
   view: RecordView;
   petName: string;
+  /** The profile's weight: what the Weight view shows before the first weigh-in. */
+  setupKg: number | null;
   /** The day at the top, as the owner scrolls. */
   onLead: (day: string) => void;
   ref?: Ref<RecordListHandle>;
@@ -94,9 +98,9 @@ const INITIAL_CELLS = 5 * 3;
 const LANDED_MS = theme.durationSlow;
 const MORE_ROW = theme.hitTarget;
 
-export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
+export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: Props) {
   const { list, open, older, newer, retry, refresh, refreshing, working, listFailed, growFailed } = page;
-  const { today, facts, items } = data;
+  const { today, facts, items, weighIns, weighInsUnread } = data;
   // A date range on its own shows everything logged in it, as All does.
   const kind = actsAs(view);
   const listRef = useRef<SectionList<RecordSection, ListSection>>(null);
@@ -114,13 +118,14 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
     // This stretch's days only: a jump leaves days read earlier in hand, far from these.
     const days = new Map<string, readonly HistoryRow[]>();
     for (const s of sections) if (s.model.kind === 'day') days.set(s.model.day, rows.days.get(s.model.day) ?? NO_ROWS);
-    return historyNodesByDay({
+    const nodes = historyNodesByDay({
       days,
       reads: { analysis: rows.analysis, answered: rows.answered, working, readingOff },
       timing: rows.timing,
       looks: kind === 'all' ? rows.looks : undefined,
     });
-  }, [rows, sections, kind, working, readingOff]);
+    return withWeighInWords({ nodes, rows: days, weighIns, unread: weighInsUnread, differences: kind === 'weight', today });
+  }, [rows, sections, kind, working, readingOff, weighIns, weighInsUnread, today]);
 
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(NO_RUNS);
   const toggleRun = useCallback((id: string) => {
@@ -380,7 +385,15 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
               <MoreFailed onRetry={newer} />
             ) : undefined
           }
-          ListEmptyComponent={view.found !== undefined ? <FoundNothing data={data} found={view.found} /> : <NothingInView view={view} petName={petName} />}
+          ListEmptyComponent={
+            view.found !== undefined ? (
+              <FoundNothing data={data} found={view.found} />
+            ) : view.kind === 'weight' ? (
+              <WeightView petId={data.petId} petName={petName} setupKg={setupKg} />
+            ) : (
+              <NothingInView view={view} petName={petName} />
+            )
+          }
           ListFooterComponent={
             sections.length === 0 ? undefined : !list.atOldest ? (
               growFailed === 'older' ? (

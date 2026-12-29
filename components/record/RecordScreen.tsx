@@ -250,7 +250,7 @@ function Page({ pet }: { pet: Pet }) {
       {nothing && view.kind === 'all' ? (
         data.preRecord.length > 0 ? <OnlyBefore petName={petName} days={data.preRecord} today={data.today} /> : <NothingLogged petName={petName} />
       ) : (
-        <RecordList ref={list} page={page} data={data} view={view} petName={petName} onLead={onLead} />
+        <RecordList ref={list} page={page} data={data} view={view} petName={petName} setupKg={pet.weight_kg} onLead={onLead} />
       )}
     </>
   );
