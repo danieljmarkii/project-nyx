@@ -18,7 +18,8 @@ import { filterNoun, type HistoryTypeKey } from './historyDays';
 import { getDeviceTimezone } from './profile';
 import type { RecordChapter } from './recordChapters';
 import { spanDatesText } from './recordCounts';
-import { matching, MAX_AGE_MS, MIN_DAYS, MIN_ENTRIES, takesDown, type Src } from './recordSummaryEntries';
+import { recordDay } from './recordDates';
+import { isMeal, lastMealOwed, matching, MAX_AGE_MS, MIN_DAYS, MIN_ENTRIES, takesDown, type Src } from './recordSummaryEntries';
 import type { SummaryEntry } from './recordSummaryReads';
 import type { RecordView } from './recordViews';
 import { supabase } from './supabase';
@@ -177,6 +178,8 @@ export interface Drawn {
   more: DrawnSeg[][];
   chapters: AiChapter[];
   notes: { week: string; title: string; body: DrawnSeg[]; caveat: string | null; signs: readonly string[] }[];
+  /** When the last meal was, if these words don't say it and would have to once it is owed. */
+  unsaidMealMs: number | null;
 }
 
 const isSign = (type: string): boolean => SYMPTOM_TYPES.has(type as EventTypeKey);
@@ -239,15 +242,48 @@ export const vouchedOf = (entries: readonly SummaryEntry[]): ReadonlySet<string>
 export const stillVouched = (then: ReadonlySet<string>, entries: readonly SummaryEntry[]): boolean =>
   [...vouchedOf(entries)].every((k) => then.has(k));
 
+/** The line the server's `last_meal` fact opens with, wherever it stands in a sentence. */
+const LAST_MEAL = 'the last meal logged on ';
+
+/** What the answer says of the last meal: that line, or null. It is owed in the first part, so it is
+ *  looked for there. Read off the answer, never worked out from the entries: one deleted or added
+ *  since would have the phone believe in a line that was never written. */
+function lastMealLine(answer: Answer): string | null {
+  const said = answer.summary.flat().find((s) => s.src === undefined && s.t.toLowerCase().startsWith(LAST_MEAL));
+  return said === undefined ? null : said.t.slice(LAST_MEAL.length);
+}
+
+/** Has the clock alone made these words untrue? Asked at every render (`useWrittenByAi`), so it needs
+ *  no read, no sync and no connection. */
+export function ranOut(s: { asOfMs: number; tz: string; drawn: Pick<Drawn, 'unsaidMealMs'> }, nowMs: number): boolean {
+  const { unsaidMealMs } = s.drawn;
+  return nowMs - s.asOfMs > MAX_AGE_MS || (unsaidMealMs !== null && lastMealOwed(unsaidMealMs, nowMs, s.tz));
+}
+
+/** Is a live warning about eating itself? Then the server owes no last meal (`facts.ts` `domainsOf`,
+ *  its `own`), and the warning stands above the words. Anything not plainly that one is a no. */
+export const eatingWarned = (findings: readonly { finding?: unknown }[]): boolean =>
+  findings.some((f) => isObject(f?.finding) && f.finding.type === 'intake_decline' && f.finding.priorityClass === 'safety');
+
 /**
  * The answer as this phone may draw it, or null for the plain page. Counted over the entries that
  * had happened by the answer's own moment, in the zone it was counted in (`tz`), which is what its
  * numbers say: in another zone a late entry is another day's.
  */
-export function drawnOf(answer: Answer, asOfMs: number, entries: readonly SummaryEntry[], at: { nowMs: number; tz: string; today: string }): Drawn | null {
-  if (at.nowMs - asOfMs > MAX_AGE_MS) return null;
+export function drawnOf(answer: Answer, asOfMs: number, entries: readonly SummaryEntry[], at: { nowMs: number; tz: string; today: string; eatingWarned: boolean }): Drawn | null {
   // Something it would now hide: after it was written, or logged or changed since and dated earlier.
   if (entries.some((e) => e.ms <= at.nowMs && (e.ms > asOfMs || e.touchedMs > asOfMs) && takesDown(e, isSign))) return null;
+  const asOfDay = dayKeyFromIndex(localDayIndex(asOfMs, at.tz));
+  const meals = entries.filter((e) => isMeal(e) && e.ms <= at.nowMs).map((e) => e.ms);
+  const lastMealMs = meals.length > 0 ? Math.max(...meals) : null;
+  const said = lastMealLine(answer);
+  if (said !== null) {
+    // It names a day, and is drawn only while that is still the last meal's.
+    const day = lastMealMs === null ? null : recordDay(dayKeyFromIndex(localDayIndex(lastMealMs, at.tz)), asOfDay);
+    if (day === null || (said !== day && !said.startsWith(`${day}, which was refused`))) return null;
+  }
+  const unsaidMealMs = said === null && !at.eatingWarned ? lastMealMs : null;
+  if (ranOut({ asOfMs, tz: at.tz, drawn: { unsaidMealMs } }, at.nowMs)) return null;
   const then = entries.filter((e) => e.ms <= asOfMs);
   let holds = true;
   const line = (segs: readonly Seg[]): DrawnSeg[] =>
@@ -258,7 +294,8 @@ export function drawnOf(answer: Answer, asOfMs: number, entries: readonly Summar
       return { t: seg.t, opens: { ids: found.map((e) => e.id), label: sourceLabel(seg.src, found, at.today) } };
     });
   const drawn: Drawn = {
-    asOfDay: dayKeyFromIndex(localDayIndex(asOfMs, at.tz)),
+    asOfDay,
+    unsaidMealMs,
     summary: answer.summary.map(line),
     more: answer.more.map(line),
     chapters: answer.chapters,

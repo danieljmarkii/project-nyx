@@ -3,7 +3,7 @@ import { useFocusEffect, useNavigation } from 'expo-router';
 import { readRecordGaps } from '../lib/ask';
 import { getDeviceTimezone } from '../lib/profile';
 import type { RecordChapter } from '../lib/recordChapters';
-import { drawnOf, enoughToWrite, namedChapters, NO_WRITE_AFTER, readSummary, stillVouched, vouchedOf, writeSummary, type Drawn } from '../lib/recordSummary';
+import { drawnOf, eatingWarned, enoughToWrite, namedChapters, NO_WRITE_AFTER, ranOut, readSummary, stillVouched, vouchedOf, writeSummary, type Drawn } from '../lib/recordSummary';
 import { agedOut } from '../lib/recordSummaryEntries';
 import { readSummaryEntries } from '../lib/recordSummaryReads';
 import { lastAnsweredSignal, onSignalAnswered } from '../lib/signal';
@@ -15,6 +15,7 @@ import { useRecordSummaryStore, type SummarySlot } from '../store/recordSummaryS
 import { useRecordWarningStore } from '../store/recordWarningStore';
 import { useSyncStore } from '../store/syncStore';
 import { useAllowlistFlag } from './useAppConfig';
+import { useAppActive } from './useAppActive';
 import { useMinuteNow } from './useIncidentFloorFacts';
 import { useHeldReading } from './useRecordReading';
 
@@ -45,11 +46,24 @@ const signalKeyAt = (row: SignalRow, ms: number): string =>
   [row.generatedAt, ...row.findings.map((f) => agedOut((f?.finding ?? {}) as unknown as Record<string, unknown>, ms))].join('|');
 const builtMsOf = (signalAt: string): number => Date.parse(signalAt.split('|')[0]);
 
+/** The time now, at every render: each minute, and on the return to the app, when a minute timer has
+ *  been asleep. Read here rather than kept, so no render draws by an old one. */
+function useNow(): number {
+  useMinuteNow();
+  useAppActive();
+  return Date.now();
+}
+
+/** What a re-check is judged by: this moment, and the warnings this phone last read. */
+const judgedBy = (petId: string, tz: string, nowMs: number) =>
+  ({ nowMs, tz, today: toLocalDayKey(new Date(nowMs)), eatingWarned: eatingWarned(lastAnsweredSignal(petId)?.findings ?? []) });
+
 /**
  * What AI wrote about this pet, or null for the plain page. The one gate the summary, the
  * chapters' names and the chart's notes all pass, asked again at every render: the flag, the yes,
- * warnings that are known (§9 criterion 15), and the very Signal it was read beside. A new
- * warning therefore takes the words down before anything is asked of the server.
+ * warnings that are known (§9 criterion 15), the very Signal it was read beside, and the clock. A
+ * new warning, or a last meal now owed (CUL-3489), therefore takes the words down before anything
+ * is asked of the server.
  */
 export function useWrittenByAi(petId: string): Drawn | null {
   const on = useAllowlistFlag('record_ai');
@@ -58,7 +72,9 @@ export function useWrittenByAi(petId: string): Drawn | null {
   const known = useRecordWarningStore((s) => s.knownFor === petId);
   const signalAt = useSignalAt(petId);
   const slot = useRecordSummaryStore((s) => (s.slot?.petId === petId ? s.slot : null));
-  return state === 'granted' && known && slot !== null && slot.signalAt === signalAt ? slot.drawn : null;
+  const nowMs = useNow();
+  if (state !== 'granted' || !known || slot === null || slot.signalAt !== signalAt) return null;
+  return slot.drawn !== null && !ranOut({ ...slot, drawn: slot.drawn }, nowMs) ? slot.drawn : null;
 }
 
 /** The page's chapters, under AI's names where it gave them. */
@@ -73,8 +89,9 @@ const DAY_MS = 86_400_000;
 
 /**
  * Keeps the store's summary true while the page is open. Mounted only with the flag on and beside
- * known warnings. Reads again when the page is opened, when this phone's entries change and when
- * the Signal is rebuilt, and each time checks what it holds against this phone's record first.
+ * known warnings. Reads again when the page is opened, when this phone's entries change, when the
+ * Signal is rebuilt and when the clock takes the words down, and each time checks what it holds
+ * against this phone's record first.
  *
  * Returns whether the record holds enough to write about: the ask waits for that too.
  */
@@ -98,6 +115,14 @@ export function useKeepSummary(petId: string, granted: boolean): boolean {
       };
     }, []),
   );
+
+  // The words are already off the page (`useWrittenByAi`): this empties the store and lets a new
+  // summary be asked for. True once for each summary, since what it starts leaves nothing drawn.
+  const nowMs = useNow();
+  const over = useRecordSummaryStore((s) => s.slot?.petId === petId && s.slot.drawn !== null && ranOut({ ...s.slot, drawn: s.slot.drawn }, nowMs));
+  useEffect(() => {
+    if (over) setAgain((n) => n + 1);
+  }, [over]);
 
   const seq = useRef(0);
   useEffect(() => {
@@ -130,7 +155,7 @@ export async function recheckSummary(petId: string): Promise<void> {
   try {
     const entries = await readSummaryEntries(petId);
     const nowMs = Date.now();
-    stands = stillVouched(held.vouched, entries) && drawnOf(held.answer, held.asOfMs, entries, { nowMs, tz: held.tz, today: toLocalDayKey(new Date(nowMs)) }) !== null;
+    stands = stillVouched(held.vouched, entries) && drawnOf(held.answer, held.asOfMs, entries, judgedBy(petId, held.tz, nowMs)) !== null;
   } catch (e) {
     console.error('[record] the summary could not be checked:', e);
   }
@@ -159,7 +184,7 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
   if (!granted || signalAt === null) return;
 
   const drawFrom = (s: Omit<SummarySlot, 'drawn'>): Drawn | null =>
-    drawnOf(s.answer, s.asOfMs, entries, { nowMs, tz: s.tz, today: toLocalDayKey(new Date(nowMs)) });
+    drawnOf(s.answer, s.asOfMs, entries, judgedBy(petId, s.tz, nowMs));
   const held = store.slot;
   if (held !== null && held.petId === petId) {
     // An edit can change a fact the answer never cited (a meal marked refused in a record that had

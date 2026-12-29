@@ -61,6 +61,22 @@ export function takesDown(e: Entry, isSign: (type: string) => boolean): boolean 
   return isSign(e.type) || e.type === 'weight_check' || isLeft(e);
 }
 
+/** A meal, whatever was eaten of it. Treats alone are not one. */
+export const isMeal = (e: Entry): boolean => !!e.meal && !e.meal.treat;
+
+/** A whole day with no meal in it. One is enough: a cat's limit is 48 hours, and with a visit in
+ *  between, no other phrase on the server's sheet names a meal. */
+const FED_GAP_DAYS = 2;
+/** Or this long, whatever the calendar says: a meal just after midnight has only one day behind it
+ *  at 47 hours, and an hour more on the night the clocks go back (CUL-3475). */
+const FED_GAP_MS = 47 * 3_600_000;
+
+/** Must a summary say when the last meal was? Time alone brings it on, so the phone asks this too,
+ *  as its clock moves: an answer written before then never says it (CUL-3489). */
+export function lastMealOwed(lastMealMs: number, nowMs: number, tz: string): boolean {
+  return nowMs - lastMealMs >= FED_GAP_MS || localDayIndex(nowMs, tz) - localDayIndex(lastMealMs, tz) >= FED_GAP_DAYS;
+}
+
 /** The phone raises an eating warning to "call today" by the clock alone, with no new finding
  *  (`lib/signalCopy.ts`): so the day having passed is part of the warning's state, on the server
  *  that judges an answer beside it and on the phone that draws one. */
