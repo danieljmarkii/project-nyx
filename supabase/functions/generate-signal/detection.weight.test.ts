@@ -12,6 +12,7 @@ import {
   SAFETY_TYPE_ORDER,
   detectSignals,
   detectWeightLoss,
+  detectWeightRecheck,
   rankFindings,
   type DetectionInput,
   type Finding,
@@ -26,8 +27,10 @@ import {
   templateCarried,
   templateForFinding,
   templateWeightLoss,
+  templateWeightRecheck,
   validatePhrasing,
 } from './phrasing.ts'
+import { curateFindings } from './phrasing.ts'
 import type { WeightReading } from '../../../lib/weightStory.ts'
 
 const NOW = '2026-10-03T12:00:00.000Z'
@@ -237,4 +240,45 @@ Deno.test('an equal weight that is not the weigh-in beside it confirms nothing',
   // Taken before the owner stood the last finding down.
   const stood = find([home(4.2, '2026-04-20'), home(5, '2026-04-28'), home(4.2, '2026-05-08')], ['2026-04-24T00:00:00Z'])
   assert.equal(stood === undefined || stood.latest.confirmed === false, true)
+})
+
+// ── CUL-3463 (W5): one weigh-in past the line asks for a second ──
+
+const ONCE = [home(4.0, '2026-08-01'), home(3.98, '2026-08-20'), home(3.75, '2026-09-20')]
+const weightIn = (readings: WeightReading[]) => input({ weight: { readings, dateOfBirth: '2020-01-01' } })
+
+Deno.test('one low weigh-in is a request, never a weight_loss, and it goes when a second decides it', () => {
+  assert.deepEqual(detectWeightLoss(weightIn(ONCE)), [])
+  const [f] = detectWeightRecheck(weightIn(ONCE))
+  assert.equal(f.type, 'weight_recheck')
+  assert.equal(f.priorityClass, 'insight')
+  assert.equal('tier' in f, false)
+  assert.equal(templateForFinding(f, 'Miso'), 'Miso weighed 8.3 lb on September 20, 2026 on a home scale, down from 8.8 lb on August 1, 2026 on a home scale. One reading so far. Weigh again this week to check.')
+  assert.doesNotMatch(templateWeightRecheck({ ...f, loneLow: false }, 'Miso'), /so far/)
+  assert.doesNotMatch(templateWeightRecheck(f, 'Miso'), /vet\b|%|fine|normal/i)
+  assert.equal(validatePhrasing(templateWeightRecheck(f, 'Miso'), f), false)
+  const [kitten] = detectWeightRecheck(weightIn([home(0.36, '2026-08-01'), home(0.36, '2026-08-20'), home(0.341, '2026-09-20')]))
+  assert.equal(templateWeightRecheck(kitten, 'Miso'), 'Miso weighed less on September 20, 2026 than on August 1, 2026. Weigh again this week to check.')
+  // The exact same number again is the second weigh-in it asked for.
+  const again = weightIn([...ONCE, home(3.75, '2026-09-27')])
+  assert.deepEqual(detectWeightRecheck(again), [])
+  assert.equal(detectWeightLoss(again)[0].tier, 'soft')
+  assert.deepEqual(detectWeightRecheck(input()), [])
+})
+
+Deno.test('the request sits under every warning, over the rest, and the layout cap never drops it', () => {
+  const [f] = detectWeightRecheck(weightIn(ONCE))
+  const chronic = { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit' } as SymptomChronicityFinding
+  const rest = ['trial_response', 'food_symptom_correlation', 'postprandial_timing', 'gap_shortening']
+    .map((type) => ({ type, priorityClass: 'insight', symptomType: 'vomit' }) as unknown as Finding)
+  const ranked = curateFindings(rankFindings([...rest, f, chronic], { name: 'Miso', species: 'cat', dietTrialActive: true }))
+  assert.deepEqual(ranked.slice(0, 2).map((r) => r.finding.type), ['symptom_chronicity', 'weight_recheck'])
+  assert.equal(ranked.length, 6)
+  assert.equal(ranked[5].finding.type, 'gap_shortening')
+})
+
+Deno.test('index.ts never sends the request to the model', async () => {
+  const src = await Deno.readTextFile(new URL('./index.ts', import.meta.url))
+  const list = src.slice(src.indexOf("finding.type === 'reflection' ||"))
+  assert.ok(list.slice(0, list.indexOf('return fallback')).includes("finding.type === 'weight_recheck'"))
 })

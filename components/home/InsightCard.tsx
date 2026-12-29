@@ -535,6 +535,8 @@ const INSIGHT_RENDERERS: Record<InsightType, (p: InsightBodyProps) => ReactEleme
   symptom_burden: SentenceBody,
   // A drop between two weigh-ins (EN-8): a calm sentence on the SAFETY rail.
   weight_loss: SentenceBody,
+  // The request for a second weigh-in (CUL-3463): the same calm sentence, never on the safety rail.
+  weight_recheck: SentenceBody,
   // Symptom chronicity / persistence (⑦, B-182) — a calm sentence on the SAFETY rail: the
   // "this has been going on for weeks and isn't resolving" statement. No confidence tag (a
   // deterministic count shows its sample size); leads the surface below intake-decline.

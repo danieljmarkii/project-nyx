@@ -35,6 +35,11 @@ describe('which leads', () => {
     expect(lead(unknown)).toEqual({ lead: null, unsaid: true });
     expect(lead(unknown, chronic)).toEqual({ lead: chronic, unsaid: true });
   });
+  it('a request for a second weigh-in is no warning, so it never leads and never holds the summary back (CUL-3463)', () => {
+    const recheck = { type: 'weight_recheck', priorityClass: 'insight', latestDay: '2026-11-14' };
+    expect(lead(recheck)).toEqual({ lead: null, unsaid: false });
+    expect(lead(recheck, chronic)).toEqual({ lead: chronic, unsaid: false });
+  });
   it('a weight warning is said, with every other field missing too (CUL-1414)', () => {
     expect(lead(weight)).toEqual({ lead: weight, unsaid: false });
     expect(lead({ type: 'weight_loss', priorityClass: 'safety' }).unsaid).toBe(false);

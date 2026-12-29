@@ -14,6 +14,7 @@ import { loadSignalRowScreen, loadSignalRowTrial, type SignalRowScreen } from '.
 import { useSyncStore } from '../../../store/syncStore';
 import { useMinuteNow } from '../../../hooks/useIncidentFloorFacts';
 import { signalTrialWindowFor } from '../../../lib/signalTrialAnchor';
+import { isWeightFinding } from '../../../lib/weightFinding';
 import type { SignalTrialWindow } from '../../../lib/signalWindows';
 import { StackedCompare } from '../../home/SignalReceipts';
 import { DoorMark } from '../home/DoorMark';
@@ -71,7 +72,7 @@ import { howDidItGoHref } from '../../../lib/visitPageDoors';
 /** A Signal door's hint (the rows and the lead card), told apart from the shipped card's
  *  "Shows the evidence…". */
 export const DOOR_A11Y_HINT = 'Opens this signal';
-/** A weight warning's row opens the list of readings (CUL-1414). */
+/** A weight row opens the list of readings (CUL-1414). */
 export const WEIGHT_DOOR_A11Y_HINT = 'Opens the weight readings';
 /** CUL-2652: in a booked visit's week the row opens "How did it go?" instead, and says so. */
 export const HOW_DID_IT_GO_A11Y_HINT = 'Opens how the visit went';
@@ -197,6 +198,8 @@ export function SignalRow({ cached, petId, onOpen, isLead = false, generatedAt, 
     : () => onOpen(finding);
 
   const safety = finding.priorityClass === 'safety';
+  // W5's plain row draws no rail (weight mock F6); the box stays, so its words keep the column.
+  const plain = finding.type === 'weight_recheck';
   // A frequency row whose pair renders prints its counts in the pair, not twice (S10).
   const pair = finding.type === 'reflection' && !quietInsight && !setAside ? rowPairOf(finding, ready) : null;
   // A timing row's compare prints its two counts, so the line under it carries the
@@ -211,11 +214,11 @@ export function SignalRow({ cached, petId, onOpen, isLead = false, generatedAt, 
       onPress={open}
       accessibilityRole="button"
       accessibilityLabel={[backLine, signalHomeLabel(spoken), booked?.text, contactLine].filter((x): x is string => !!x).join(' ')}
-      accessibilityHint={howDidItGo !== null ? HOW_DID_IT_GO_A11Y_HINT : finding.type === 'weight_loss' ? WEIGHT_DOOR_A11Y_HINT : DOOR_A11Y_HINT}
+      accessibilityHint={howDidItGo !== null ? HOW_DID_IT_GO_A11Y_HINT : isWeightFinding(finding) ? WEIGHT_DOOR_A11Y_HINT : DOOR_A11Y_HINT}
       style={styles.row}
       testID="signal-row"
     >
-      <View style={[styles.rail, quiet ? styles.railWatched : signalRailStyle(finding.priorityClass)]} testID="signal-row-rail" />
+      <View style={[styles.rail, plain ? styles.railPlain : quiet ? styles.railWatched : signalRailStyle(finding.priorityClass)]} testID="signal-row-rail" />
       <View style={styles.body}>
         {backLine ? (
           <ThemedText style={styles.backLine} testID="signal-row-back">
@@ -426,6 +429,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colorEventSymptom,
     opacity: 0.35,
   },
+  railPlain: { backgroundColor: 'transparent' },
   careTag: {
     fontSize: theme.textXS,
     lineHeight: theme.lineHeightXS,

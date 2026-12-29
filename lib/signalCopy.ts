@@ -41,7 +41,7 @@ import type {
   TimingStoryFinding,
   TrialResponseFinding,
 } from './signal';
-import { weightDetail } from './weightFinding';
+import { isWeightFinding, weightDetail, weightRecheckDetail } from './weightFinding';
 import { dateTimeFormat, localDayIndex, localDayIndexOf } from './utils';
 import type { BackBecauseReason } from './signalFold';
 import { formatTimingBandLabel } from './timingBandLabels';
@@ -690,6 +690,7 @@ export function sampleLine(finding: SignalFinding): string {
   }
   // The row's own line about the two readings (CUL-1414): their sources and which one stands alone.
   if (finding.type === 'weight_loss') return weightDetail(finding) ?? 'From two weigh-ins';
+  if (finding.type === 'weight_recheck') return weightRecheckDetail(finding);
   if (finding.trigger === 'refused_normal_food') {
     return finding.ratedMealsConsidered > 0
       ? `Compared with ${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}`
@@ -1201,7 +1202,7 @@ export function evidenceText(
     // line exists to refuse. Kept only so evidenceText stays total over the union.
     return '';
   }
-  if (finding.type === 'weight_loss') {
+  if (isWeightFinding(finding)) {
     return `This compares ${petName}'s latest weigh-in with the highest one before it. It's a read of your logs, not a diagnosis.`;
   }
   // I5 (PR-30s): on the two other intake cards the refused-then-vomited facts follow the card's own
@@ -3221,6 +3222,8 @@ export function stripNameLine(finding: SignalFinding): string | null {
         : `${capitalize(symptomWord(finding.symptomType))} this week`;
     case 'weight_loss':
       return 'A drop in weight';
+    case 'weight_recheck':
+      return 'One lower weigh-in';
     case 'symptom_chronicity':
       return `Recurring ${symptomWord(finding.symptomType)}`;
     case 'symptom_worsening':
@@ -3323,6 +3326,8 @@ function stripCount(finding: SignalFinding, ctx: StripContext, spoken: boolean):
   switch (finding.type) {
     case 'weight_loss':
       return weightDetail(finding) ?? 'From two weigh-ins';
+    case 'weight_recheck':
+      return weightRecheckDetail(finding);
     case 'symptom_burden':
       // The run only when it is the arm that fired: a count-only card's run can be 1.
       return finding.persistenceArm

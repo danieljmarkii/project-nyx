@@ -313,6 +313,12 @@ describe('a row is a QUOTE, never a new claim', () => {
     expect(rows[0].sourceLabel).toBe('from the Signal');
   });
 
+  it('leaves out a request to weigh again: it asks the owner, not the vet (CUL-3463)', () => {
+    const recheck = { rank: 0, text: 'Weigh again', finding: { type: 'weight_recheck', priorityClass: 'insight' } } as unknown as CachedFinding;
+    const { rows } = buildWorthRaising(input({ findings: [recheck, finding({ text: 'kept', rank: 1 })] }));
+    expect(rows.map((r) => r.text)).toEqual(['kept']);
+  });
+
   it("quotes the trial strip's own header and line, not a re-phrasing", () => {
     const strip: TrialStripModel = {
       header: 'Diet trial · day 23 of 56',

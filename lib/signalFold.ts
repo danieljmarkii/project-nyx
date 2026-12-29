@@ -323,6 +323,16 @@ export const MATERIAL_FIELDS: Record<InsightType, MaterialSpec> = {
     anyChange: ['tier'],
     reason: () => 'ask_changed',
   },
+  // CUL-3463: a newer weigh-in is a new request.
+  weight_recheck: {
+    increaseOnly: [],
+    decreaseOnly: [],
+    arrivesWithPair: [],
+    promoteOnly: [],
+    laterInstant: [],
+    anyChange: ['latestDay'],
+    reason: () => 'ask_changed',
+  },
   intake_decline: {
     // The spec's premise was that this field climbs daily; under the shipped detector it is a
     // constant per species (see INTAKE_DECLINE_FOLDS above), so the row is correct but inert

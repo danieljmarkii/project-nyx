@@ -58,6 +58,7 @@ import { SIGNAL_RAIL } from '../../components/surfaces/signal/railTint';
 import { leadTakesChartCard } from '../../lib/signalWindows';
 import { SignalZoneFoot, type SignalVetDoor } from '../../components/surfaces/signal/SignalZoneFoot';
 import { signalScreenHref } from '../../lib/signalRoute';
+import { isWeightFinding } from '../../lib/weightFinding';
 import { foldIdentity, sharedFoldIdentities } from '../../lib/signalFold';
 import { Skeleton } from '../ui/Skeleton';
 import { ThemedText } from '../ui/ThemedText';
@@ -659,9 +660,9 @@ export function SignalZone({
   const openSignal = useCallback(
     (finding: SignalFinding) => {
       if (!petId) return;
-      // A weight warning's evidence is the readings, and the list of them is the screen that
+      // A weight row's evidence is the readings, and the list of them is the screen that
       // exists for it today (CUL-1414).
-      if (finding.type === 'weight_loss') {
+      if (isWeightFinding(finding)) {
         router.push({ pathname: '/weight-history', params: { petId } });
         return;
       }
@@ -736,10 +737,10 @@ export function SignalZone({
   // set this build cannot title (an untitled safety finding, which holds `live` above). Keyed
   // on what is DRAWN, not on the state: adversarial pass 2 found the state-keyed door dropped
   // "Call your vet today ›" for exactly that set, the most worrying one.
-  // A stack of nothing but the weight warning keeps it too, whatever it says (CUL-1414): that card
+  // A stack of nothing but weight rows keeps it too, whatever it says (CUL-1414): that card
   // had this door before its row had words, a softer ask about weight must not take "Call your vet
   // today ›" off a cat that is not eating, and a read that failed says only its resting words.
-  const onlyWeight = drawn.length > 0 && drawn.every((f) => f.finding.type === 'weight_loss');
+  const onlyWeight = drawn.length > 0 && drawn.every((f) => isWeightFinding(f.finding));
   const quiet = state !== 'live' || drawn.length === 0 || onlyWeight;
 
   // The once-ever arrival is not for a warning (CUL-1937): a pet whose first warning is the
@@ -782,6 +783,8 @@ export function SignalZone({
     findings.some((f) => f.finding.priorityClass === 'safety') ||
     serverGap !== null ||
     gapSentence !== null ||
+    // A request to weigh again is a possible loss, not a first pattern (CUL-3463).
+    drawn.some((f) => f.finding.type === 'weight_recheck') ||
     // A gap check that did not run is an unknown, and withholding is the direction a
     // severity rule may err (CUL-1943, adversarial B1).
     gapUnread;

@@ -42,6 +42,8 @@ export type InsightType =
   | 'incident_red_flag'
   // EN-8 (CUL-1414): a drop between two weigh-ins, behind the server's engines_v3_en8.
   | 'weight_loss'
+  // CUL-3463: a drop on one weigh-in, a plain request for a second. Never a warning.
+  | 'weight_recheck'
   // Signals v2 (B-755) — the decomposed timing lanes. `empty_stomach_timing` is L1's lone
   // card (CUL-7); `timing_story` is the merged ⑤+L1 A2 card (CUL-12); `trial_response` is the
   // event-driven trial card (L2, CUL-8/CUL-13). GA'd (CUL-548): the client renders these
@@ -720,8 +722,26 @@ export interface WeightLossFinding {
   planned?: boolean;
 }
 
+/**
+ * CUL-3463 (W5): one weigh-in past the line, so the row asks for a second and nothing else. Its own
+ * type, so nothing that reads a weight warning reads this. Optional fields, as above: it is a cache.
+ */
+export interface WeightRecheckFinding {
+  type: 'weight_recheck';
+  priorityClass: 'insight';
+  latest?: WeightReadingPoint;
+  highBefore?: WeightReadingPoint;
+  latestDay?: string;
+  highBeforeDay?: string;
+  latestEnteredDay?: string;
+  highBeforeEnteredDay?: string;
+  /** True only when no earlier weigh-in had come down, so "one reading so far" is true. */
+  loneLow?: boolean;
+}
+
 export type SignalFinding =
   | WeightLossFinding
+  | WeightRecheckFinding
   | CorrelationFinding
   | IncidentRedFlagFinding
   | IntakeDeclineFinding

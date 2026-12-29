@@ -237,6 +237,7 @@ const BASE: Record<InsightType, SignalFinding> = {
   trial_response: trial,
   intake_decline: intake,
   incident_red_flag: redFlag,
+  weight_recheck: { type: 'weight_recheck', priorityClass: 'insight', latestDay: '2026-11-14', highBeforeDay: '2026-06-15', loneLow: true },
   weight_loss: {
     type: 'weight_loss',
     priorityClass: 'safety',

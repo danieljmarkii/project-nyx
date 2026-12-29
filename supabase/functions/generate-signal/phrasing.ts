@@ -25,6 +25,7 @@ import type {
   SymptomWorseningFinding,
   SymptomBurdenFinding,
   WeightLossFinding,
+  WeightRecheckFinding,
   SymptomChronicityFinding,
   PostprandialTimingFinding,
   EmptyStomachTimingFinding,
@@ -307,6 +308,21 @@ export function templateWeightLoss(f: WeightLossFinding, petName: string): strin
   const ask = f.tier === 'firm' ? 'worth booking a vet visit' : 'worth raising with your vet'
   const plan = f.planned ? ', faster or further than the weight plan allows' : ''
   return `${petName} weighed ${latest}, down from ${high}${plan} — ${ask}.`
+}
+
+/**
+ * CUL-3463 (W5's words, docs/clinical-ruling-sheet-2026-10-b.md Q4): the plain request for a second
+ * weigh-in. No vet ask, no percentage, no verdict. "One reading so far" only where it is true.
+ */
+export function templateWeightRecheck(f: WeightRecheckFinding, petName: string): string {
+  const latest = weightReadingPhrase(f.latest, f.latestDay, false, f.latestEnteredDay)
+  const high = weightReadingPhrase(f.highBefore, f.highBeforeDay, !f.highBefore.confirmed, f.highBeforeEnteredDay)
+  // Two weights that print the same would deny the drop (a small kitten), as on Home's row.
+  if (kgToLbsNum(f.latest.kg).toFixed(1) === kgToLbsNum(f.highBefore.kg).toFixed(1)) {
+    return `${petName} weighed less on ${weightDay(f.latestDay)} than on ${weightDay(f.highBeforeDay)}. Weigh again this week to check.`
+  }
+  const lead = f.loneLow ? 'One reading so far. Weigh' : 'Weigh'
+  return `${petName} weighed ${latest}, down from ${high}. ${lead} again this week to check.`
 }
 
 export function templateWorsening(f: SymptomWorseningFinding, petName: string): string {
@@ -850,6 +866,8 @@ export function templateForFinding(finding: Finding, petName: string): string {
       return templateBurden(finding, petName)
     case 'weight_loss':
       return templateWeightLoss(finding, petName)
+    case 'weight_recheck':
+      return templateWeightRecheck(finding, petName)
     case 'symptom_chronicity':
       return templateChronicity(finding, petName)
     case 'postprandial_timing':
@@ -991,6 +1009,8 @@ export function validatePhrasing(text: string, finding: Finding): boolean {
     const name = /^An earlier read of (.+)'s record, /.exec(t)?.[1]
     return name !== undefined && t === templateCarried(finding, name, finding.carriedFrom)
   }
+  // CUL-3463: template-only, for the weight card's reason. It is never carried.
+  if (finding.type === 'weight_recheck') return false
   if (finding.type === 'symptom_burden') {
     // Engines v3 PR-14d (CUL-1410): NO MODEL SENTENCE IS EVER ACCEPTED. The card's load is its ask
     // ("a call to your vet today" vs "a vet visit soon") and its numbers, and no screen over a free
@@ -1121,6 +1141,10 @@ export function curateFindings(ranked: RankedFinding[], cap = VISIBLE_CARD_CAP):
   for (const r of ranked) {
     if (r.finding.priorityClass === 'safety') {
       kept.push(r.finding) // never dropped — high-priority override
+    } else if (r.finding.type === 'weight_recheck') {
+      // CUL-3463: kept without taking a slot, so asking for a weigh-in never pushes out another
+      // card (the gap warning ranks last and was the one to go).
+      kept.push(r.finding)
     } else if (insightCount < cap) {
       kept.push(r.finding)
       insightCount++
@@ -1313,6 +1337,16 @@ export function phrasingPayload(finding: Finding, petName: string): Record<strin
       tier: finding.tier,
       relationship: 'descriptive_readings',
       severity: 'calm_safety_flag',
+    }
+  }
+  if (finding.type === 'weight_recheck') {
+    // Template-only: never sent. Kept for shape-parity and to narrow the union.
+    return {
+      insight_type: 'weight_recheck',
+      pet_name: petName,
+      latest_lb: kgToLbsNum(finding.latest.kg),
+      earlier_lb: kgToLbsNum(finding.highBefore.kg),
+      relationship: 'descriptive_readings',
     }
   }
   if (finding.type === 'incident_red_flag') {
