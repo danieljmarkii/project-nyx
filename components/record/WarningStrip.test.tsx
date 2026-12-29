@@ -392,6 +392,47 @@ describe('two screens, one answer', () => {
     expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
   });
 
+  it('a stalled read that brings the NEWER row last is kept, though it was asked first', async () => {
+    let answer: (v: { data: unknown; error: unknown }) => void = () => {};
+    mockServer = () => new Promise((r) => (answer = r));
+    const home = await mount(<SignalZone />);
+    signal([], { generated_at: new Date(Date.now() - HOUR).toISOString() });
+    const rec = await mount(record());
+    expect(label(rec.view, RECORD)).toBeNull();
+    await act(async () => answer({ data: { findings: [cached({ ...eatingLess, allRefused: true })], coverage: [], generated_at: new Date().toISOString(), expires_at: new Date(Date.now() + HOUR).toISOString() }, error: null }));
+    await settle();
+    expect(label(rec.view, RECORD)).toContain('Call your vet today');
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
+    offline();
+    await rec.reopen();
+    await home.reopen();
+    expect(label(rec.view, RECORD)).toContain('Call your vet today');
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
+  });
+
+  it('Home’s own slow read, landing late, draws what superseded it', async () => {
+    let answer: (v: { data: unknown; error: unknown }) => void = () => {};
+    mockServer = () => new Promise((r) => (answer = r));
+    const home = await mount(<SignalZone />);
+    signal([cached({ ...eatingLess, allRefused: true })]);
+    const rec = await mount(record());
+    await act(async () => answer({ data: { findings: [], coverage: [], generated_at: '2026-12-01T00:00:00Z', expires_at: '2999-01-01T00:00:00Z' }, error: null }));
+    await settle();
+    expect(label(home.view, HOME)).toContain('Call your vet today');
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
+  });
+
+  it('a read between the server’s delete and its next row takes the warning from neither', async () => {
+    signal([cached(redFlag)]);
+    const home = await mount(<SignalZone />);
+    const rec = await mount(record());
+    noRow();
+    await rec.reopen();
+    await home.reopen();
+    expect(label(rec.view, RECORD)).toBeTruthy();
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
+  });
+
   it('and Home opened offline says what Record read', async () => {
     signal([]);
     const home = await mount(<SignalZone />);

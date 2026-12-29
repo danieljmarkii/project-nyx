@@ -5,7 +5,6 @@ import type { EventTypeKey } from '../constants/eventTypes';
 import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 import {
-  readSignalCache,
   readSignalCacheOrLast,
   isSignalCacheStale,
   readSignalsAndRefresh,
@@ -210,7 +209,7 @@ export function useSignal(): SignalState {
         try {
           // CUL-3333: a read that cannot reach the server answers with the last row any surface
           // read for this pet, so Home and Record, each with its own hook, never hold two answers.
-          const { row, fromLast } = await readSignalCacheOrLast(petId);
+          const { row, fromLast, serverEmpty } = await readSignalCacheOrLast(petId);
           if (cancelled) return;
           setFindings(row?.findings ?? []);
           setCoverage(row?.coverage ?? []);
@@ -223,14 +222,14 @@ export function useSignal(): SignalState {
           // key (`landedReadRebuildKey`). Epoch-checked after the await, like the banner.
           // CUL-2842 pass 2 (B1): asked on an expired row too, so a visit corrected to a call
           // rebuilds as a log, which the cap never turns away, not as the expiry's refresh.
-          const expired = isSignalCacheStale(row);
+          const expired = serverEmpty === true || isSignalCacheStale(row);
           const landedKey = await landedReadRebuildKey(petId, row);
           if (cancelled || currentSignOutEpoch() !== epoch) return;
           if (expired || landedKey) {
             // Daily-expiry regen — off the render path; re-read when it lands.
             (landedKey ? regenerateForLandedRead(petId, landedKey) : regenerateSignal(petId))
-              .then(() => readSignalCache(petId))
-              .then((fresh) => {
+              .then(() => readSignalCacheOrLast(petId))
+              .then(({ row: fresh }) => {
                 if (cancelled || !fresh) return;
                 setFindings(fresh.findings);
                 setCoverage(fresh.coverage);

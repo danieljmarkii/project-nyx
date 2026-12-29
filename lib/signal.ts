@@ -840,15 +840,25 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
 // `cancelPendingSignalRegens` (called from `wipeLocalSession`). Memory only, on purpose:
 // a copy on disk would be a new place health data rests, which is a Trust & Safety call.
 const lastAnsweredRows = new Map<string, SignalCacheRow | null>();
-/** Which read each kept row came from, in the order the reads were ASKED. Two reads of one pet can
- *  answer out of order, and a slow one from before a rebuild must not put its older row back over
- *  the warning the later one brought (CUL-3333). */
+/** Which read each kept row came from, in the order the reads were asked: the tie-break below. */
 const keptFrom = new Map<string, number>();
 let readsAsked = 0;
 const answerListeners = new Set<() => void>();
 
+/**
+ * Two reads of one pet can answer out of order, so the row the server BUILT last is kept, never the
+ * one that landed last: a slow read must not put an older row back over the warning a newer one
+ * brought (CUL-3333). Rows of one age, or undated, go by which read was asked later. "No row" never
+ * replaces a row: the server deletes a pet's row and then writes its next one, so a read between the
+ * two finds nothing while the warning still stands. A kept row still runs out on its own expiry.
+ */
 function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
-  if (asked < (keptFrom.get(petId) ?? 0)) return;
+  const kept = lastAnsweredRows.get(petId);
+  if (kept) {
+    if (row === null) return;
+    const age = Date.parse(row.generatedAt ?? '') - Date.parse(kept.generatedAt ?? '');
+    if (age < 0 || (!(age > 0) && asked < (keptFrom.get(petId) ?? 0))) return;
+  }
   keptFrom.set(petId, asked);
   lastAnsweredRows.set(petId, row);
   answerListeners.forEach((heard) => heard());
@@ -866,13 +876,18 @@ export interface SignalCacheRead {
   row: SignalCacheRow | null;
   /** True when the network read threw and `row` is the last one this process answered. */
   fromLast: boolean;
+  /** The server answered "no row" and `row` is the one kept from before: a rebuild is due. */
+  serverEmpty?: true;
 }
 
 /** `readSignalCache`, falling back to the last answered row when the read throws. Throws
  *  only when the read fails and nothing has ever answered for this pet. */
 export async function readSignalCacheOrLast(petId: string): Promise<SignalCacheRead> {
   try {
-    return { row: await readSignalCache(petId), fromLast: false };
+    const row = await readSignalCache(petId);
+    // A slow read answers with the row that superseded it, so every caller holds the kept one.
+    const kept = lastAnsweredRows.get(petId) ?? row;
+    return { row: kept, fromLast: false, ...(row === null && kept !== null ? { serverEmpty: true as const } : {}) };
   } catch (e) {
     if (!lastAnsweredRows.has(petId)) throw e;
     return { row: lastAnsweredRows.get(petId) ?? null, fromLast: true };
