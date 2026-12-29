@@ -29,7 +29,7 @@ it('claims once a session starts, however it started, and stops once settled', a
   renderHook(() => useClaimSignUpName());
   expect(mockClaim).not.toHaveBeenCalled();
   await act(async () => signIn('u1'));
-  expect(mockClaim).toHaveBeenCalledWith('u1', ADA);
+  expect(mockClaim).toHaveBeenCalledWith('u1', expect.objectContaining({ user_metadata: ADA }));
   await foreground();
   expect(mockClaim).toHaveBeenCalledTimes(1);
 });
@@ -52,7 +52,20 @@ it('waits out a password reset, and claims for the next account', async () => {
   await act(async () => signIn('u1'));
   expect(mockClaim).not.toHaveBeenCalled();
   await act(async () => useAuthStore.setState({ recoveryInProgress: false }));
-  expect(mockClaim).toHaveBeenLastCalledWith('u1', ADA);
+  expect(mockClaim).toHaveBeenLastCalledWith('u1', expect.anything());
   await act(async () => signIn('u2'));
-  expect(mockClaim).toHaveBeenLastCalledWith('u2', ADA);
+  expect(mockClaim).toHaveBeenLastCalledWith('u2', expect.anything());
+});
+
+it('tries again by itself while the app stays open, and not after sign out', async () => {
+  jest.useFakeTimers();
+  mockClaim.mockResolvedValue({ status: 'error' });
+  renderHook(() => useClaimSignUpName());
+  await act(async () => signIn('u1'));
+  await act(async () => { await jest.advanceTimersByTimeAsync(10_000); });
+  expect(mockClaim).toHaveBeenCalledTimes(2);
+  await act(async () => useAuthStore.setState({ user: null }));
+  await act(async () => { await jest.advanceTimersByTimeAsync(60_000); });
+  expect(mockClaim).toHaveBeenCalledTimes(2);
+  jest.useRealTimers();
 });

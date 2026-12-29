@@ -3,8 +3,9 @@
 // Profile tab have a small, testable seam to call.
 
 import { supabase } from './supabase';
-import { nameAwaitsClaim, ownerNameFromMetadata } from './emailConfirm';
-import { clearTypedName, readTypedName } from './typedName';
+import type { User } from '@supabase/supabase-js';
+import { ownerNameFromMetadata } from './emailConfirm';
+import { dropTypedName, readTypedName } from './typedName';
 
 // A row of user_profiles as the app consumes it. Replaces the ad-hoc inlined
 // shapes at each call site (the report reads display_name, the engine reads
@@ -191,16 +192,16 @@ async function readParkedUser(userId: string) {
 }
 
 // Null removes a metadata key (GoTrue merges `data` into what it holds).
-async function removeParkedName(userId: string): Promise<boolean> {
-  if (!(await stillSignedIn(userId))) return false;
-  const { error } = await supabase.auth.updateUser({
-    data: { first_name: null, last_name: null, name_to_claim: null },
-  });
-  if (error) {
-    console.warn('[profile] sign up name removal failed:', error.message);
-    return false;
+async function removeSignUpCopies(user: User): Promise<boolean> {
+  if (ownerNameFromMetadata(user.user_metadata)) {
+    if (!(await stillSignedIn(user.id))) return false;
+    const { error } = await supabase.auth.updateUser({ data: { first_name: null, last_name: null } });
+    if (error) {
+      console.warn('[profile] sign up name removal failed:', error.message);
+      return false;
+    }
   }
-  await clearTypedName();
+  await dropTypedName(user.email);
   return true;
 }
 
@@ -218,7 +219,7 @@ function oneAtATime<T>(job: () => Promise<T>): Promise<T> {
 // falls back to the account email). The one field is stored whole in `first_name`: splitting
 // it would guess at a surname ("van der Berg"), and v2 joins the two parts anyway.
 //
-// A CLEAR removes the parked copy first and stops if it cannot, so a clear she was told about
+// A CLEAR removes the sign up copies first and stops if it cannot, so a clear she was told about
 // is one no sign in can undo. Upsert, not update, for the same reason as syncUserTimezone: a
 // pre-trigger account has no row. RLS (auth.uid() = id) scopes the write to her own row.
 export function saveOwnerName(userId: string, name: string): Promise<DisplayNameWriteResult> {
@@ -235,9 +236,7 @@ async function saveName(userId: string, name: string): Promise<DisplayNameWriteR
   const displayName = name.trim() || null;
   if (!displayName) {
     const user = await readParkedUser(userId);
-    if (!user) return { status: 'error' };
-    const parked = nameAwaitsClaim(user.user_metadata) || ownerNameFromMetadata(user.user_metadata);
-    if (parked && !(await removeParkedName(userId))) return { status: 'error' };
+    if (!user || !(await removeSignUpCopies(user))) return { status: 'error' };
   }
   const { error } = await supabase
     .from('user_profiles')
@@ -256,40 +255,49 @@ async function saveName(userId: string, name: string): Promise<DisplayNameWriteR
 export type ClaimNameResult =
   // The parked name is now her profile's name.
   | { status: 'written' }
-  // Nothing was waiting, or her profile already has a name.
+  // Nothing was waiting, or her profile already answers.
   | { status: 'settled' }
   // Try again later. The parked copy may still be there.
   | { status: 'error' };
 
 // Moves the name typed at sign up into the profile, once, whichever way she signed in
-// (hooks/useClaimSignUpName.ts runs it; no screen does). `sessionMetadata` is the stored
-// session's copy: `name_to_claim` is set at sign up and only ever removed, so none here means
-// none on the server, and an ordinary launch costs no request.
+// (hooks/useClaimSignUpName.ts runs it; no screen does). `sessionUser` is the stored session's
+// copy: a name is parked at sign up and only ever removed, so with none here and none held on
+// this phone an ordinary launch costs no request.
 //
-// ONLY A MARKED COPY IS CLAIMED. Accounts from builds before CUL-3440 hold a copy with no mark,
-// and nothing stored can say whether an empty profile was never filled or was cleared in
-// Settings on that build. Printing a name she removed is the worse mistake, so theirs is left
-// alone: the report shows her email, as Settings says, until she types a name.
-export function claimSignUpName(userId: string, sessionMetadata: unknown): Promise<ClaimNameResult> {
-  if (!nameAwaitsClaim(sessionMetadata)) return Promise.resolve({ status: 'settled' });
-  return oneAtATime(() => claimName(userId)).catch(failed);
+// ONLY BEFORE ONBOARDING IS DONE. An empty profile looks the same whether her name never
+// arrived or she cleared it in Settings, on this build or an older one. Settings opens only
+// after onboarding, so until `onboarding_completed_at` is set an empty profile is one that was
+// never filled; from then on it is left alone and the report shows her email, as Settings says.
+export async function claimSignUpName(
+  userId: string,
+  sessionUser: Pick<User, 'email' | 'user_metadata'> | null,
+): Promise<ClaimNameResult> {
+  try {
+    if (!ownerNameFromMetadata(sessionUser?.user_metadata) && !(await readTypedName(sessionUser?.email))) {
+      return { status: 'settled' };
+    }
+    return await oneAtATime(() => claimName(userId));
+  } catch (e) {
+    return failed(e);
+  }
 }
 
 async function claimName(userId: string): Promise<ClaimNameResult> {
   const user = await readParkedUser(userId);
   if (!user) return { status: 'error' };
-  if (!nameAwaitsClaim(user.user_metadata)) return { status: 'settled' };
 
-  const name = (await readTypedName(userId)) ?? ownerNameFromMetadata(user.user_metadata);
+  const name = (await readTypedName(user.email)) ?? ownerNameFromMetadata(user.user_metadata);
   const displayName = name && deriveDisplayName(name.firstName, name.lastName);
   let written = false;
   if (name && displayName) {
-    // Fills an empty profile and nothing else, in one statement, so a name another phone saved
-    // a moment ago is never overwritten. The row is there: the sign up trigger made it.
+    // One statement checks and fills, so a name saved, or cleared, on another phone a moment
+    // ago is never undone.
     const { data, error } = await supabase
       .from('user_profiles')
       .update({ first_name: name.firstName || null, last_name: name.lastName || null, display_name: displayName })
       .eq('id', userId)
+      .is('onboarding_completed_at', null)
       .is('display_name', null)
       .is('first_name', null)
       .is('last_name', null)
@@ -299,8 +307,18 @@ async function claimName(userId: string): Promise<ClaimNameResult> {
       return { status: 'error' };
     }
     written = (data ?? []).length > 0;
+    // No row filled must mean her profile already answers, not that it could not be seen (a
+    // request sent without her session matches nothing and reports no error).
+    if (!written) {
+      const { data: row, error: readError } = await supabase
+        .from('user_profiles').select('id').eq('id', userId).maybeSingle();
+      if (readError || !row) {
+        console.warn('[profile] owner name not written:', readError?.message ?? 'no profile row seen');
+        return { status: 'error' };
+      }
+    }
   }
-  if (!(await removeParkedName(userId))) return { status: 'error' };
+  if (!(await removeSignUpCopies(user))) return { status: 'error' };
   return { status: written ? 'written' : 'settled' };
 }
 
@@ -332,9 +350,13 @@ export type OnboardingCompleteResult =
 // completion write fails is never re-onboarded — they just fall through the legacy
 // path on the next cold start. We still surface the error (no silent failure) so
 // the miss is visible, rather than pretending the durable flag was set.
-export async function markOnboardingComplete(
-  userId: string,
-): Promise<OnboardingCompleteResult> {
+//
+// Waits for a sign up name still being claimed: this flag is what ends the claim.
+export function markOnboardingComplete(userId: string): Promise<OnboardingCompleteResult> {
+  return oneAtATime(() => writeOnboardingComplete(userId));
+}
+
+async function writeOnboardingComplete(userId: string): Promise<OnboardingCompleteResult> {
   const completedAt = new Date().toISOString();
   const { error } = await supabase
     .from('user_profiles')

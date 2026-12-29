@@ -24,8 +24,8 @@ import { AuthBrandMark } from '../../components/onboarding/AuthBrandMark';
 import { Divider } from '../../components/ui/Divider';
 import { emailError, passwordError } from '../../lib/authValidation';
 import { authErrorCopy } from '../../lib/authErrors';
-import { confirmRedirectUrl, ownerNameFromMetadata } from '../../lib/emailConfirm';
-import { holdTypedName } from '../../lib/typedName';
+import { confirmRedirectUrl } from '../../lib/emailConfirm';
+import { dropTypedName, holdTypedName } from '../../lib/typedName';
 import { ThemedText } from '../../components/ui/ThemedText';
 
 // Account creation — the first screen that captures OWNER identity (B-251 PR 6,
@@ -73,6 +73,8 @@ export default function SignupScreen() {
 
     const cleanEmail = email.trim();
     setLoading(true);
+    // Before the request: on a second try the server keeps the first name, or only errors.
+    await holdTypedName(cleanEmail, { firstName, lastName });
     const { data, error } = await supabase.auth.signUp({
       email: cleanEmail,
       password,
@@ -88,7 +90,7 @@ export default function SignupScreen() {
         // session to write her profile with, and the app may be killed before the link
         // is tapped, so metadata is the only place the name survives the gap. The root
         // hook (hooks/useClaimSignUpName.ts) claims it when a session starts.
-        data: { first_name: firstName.trim(), last_name: lastName.trim(), name_to_claim: true },
+        data: { first_name: firstName.trim(), last_name: lastName.trim() },
       },
     });
     setLoading(false);
@@ -112,6 +114,7 @@ export default function SignupScreen() {
       // probe which emails have accounts).
       const alreadyRegistered = !!data.user && (data.user.identities?.length ?? 0) === 0;
       if (alreadyRegistered) {
+        await dropTypedName(cleanEmail).catch((e) => console.warn('[signup] typed name not dropped:', e));
         Alert.alert(
           'You already have an account',
           'That email is already set up. Try logging in instead.',
@@ -120,10 +123,6 @@ export default function SignupScreen() {
         return;
       }
       // A genuine new account awaiting confirmation → the soft verify state.
-      // A second try with a corrected name: the server kept the first one.
-      if (data.user) {
-        await holdTypedName(data.user.id, { firstName, lastName }, ownerNameFromMetadata(data.user.user_metadata));
-      }
       setVerifyEmail(cleanEmail);
       return;
     }

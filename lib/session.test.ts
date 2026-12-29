@@ -215,10 +215,12 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     expect(await hasFlaggedFoodInTrial('t1', 'chicken-treat')).toBe(false);
   });
 
-  it('wipes a name corrected at sign up and never claimed (CUL-3440)', async () => {
-    await holdTypedName('u1', { firstName: 'Ada', lastName: 'Okafor' }, null);
-    await wipeLocalSession({ clips: { kind: 'purge' } });
-    expect(await readTypedName('u1')).toBeNull();
+  it('wipes names typed at sign up on a sign out, and keeps them through a reset link (CUL-3440)', async () => {
+    await holdTypedName('ada@email.com', { firstName: 'Ada', lastName: 'Okafor' });
+    await wipeLocalSession({ clips: { kind: 'hold', userId: null } });
+    expect(await readTypedName('ada@email.com')).not.toBeNull();
+    await wipeLocalSession({ clips: { kind: 'hold', userId: 'u1' } });
+    expect(await readTypedName('ada@email.com')).toBeNull();
   });
 
   // B-402. The app_config bundle is cached in AsyncStorage, outside the SQLite

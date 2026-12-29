@@ -47,7 +47,7 @@ import { clearRemovalNotices } from './removalNotice';
 import { cancelAllAnalysisWatches } from './analysis';
 import { abortFlight } from '../components/motion/flightMotion';
 import { AUTH_STORAGE_KEY, supabase } from './supabase';
-import { clearTypedName } from './typedName';
+import { clearTypedNames } from './typedName';
 import { ChunkedSecureStoreAdapter, hasItem } from './secureStore';
 import { cancelAllScheduledNotifications, clearNotificationInteractions } from './notifications';
 import { fenceFollowUpNotifications, setFollowUpNotificationsOn } from './followUpNotifications';
@@ -308,6 +308,13 @@ export function clipWipeForSignOut(state: {
   return state.justDeletedAccount || (state.deliberateSignOut && state.clipLossConfirmed)
     ? { kind: 'purge' }
     : { kind: 'hold', userId: state.userId };
+}
+
+// Not when no account was signed in to lose them: a reset link wipes before its owner's first
+// session, and that session is where her sign up name is claimed (CUL-3440).
+async function wipeTypedNames(clips: ClipWipe): Promise<void> {
+  if (clips.kind === 'hold' && clips.userId === null) return;
+  await clearTypedNames();
 }
 
 export async function wipeLocalSession(options: WipeOptions): Promise<void> {
@@ -616,8 +623,8 @@ export async function wipeLocalSession(options: WipeOptions): Promise<void> {
   // …and the in-room ticks on Home's concerns (`lib/careVisitConcerns.ts`), keyed by the
   // previous owner's appointment ids.
   await wipeStepAsync('clearing the visit concern ticks', () => clearCareVisitTicks());
-  // CUL-3440: a name corrected at sign up and not yet claimed (lib/typedName.ts).
-  await wipeStepAsync('clearing the typed sign up name', () => clearTypedName());
+  // CUL-3440: names typed at sign up and not yet claimed (lib/typedName.ts).
+  await wipeStepAsync('clearing the typed sign up names', () => wipeTypedNames(options.clips));
   // CUL-2956: LAST. Every step above is wrapped and cannot throw past here, so this always runs.
   wipeStep('lowering the write fence', () => lowerSignOutWriteFence());
 }

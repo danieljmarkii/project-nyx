@@ -142,7 +142,7 @@ describe('SignupScreen — session present (email confirmation off)', () => {
     fireEvent.press(utils.getByTestId('signup-submit'));
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/onboarding/disclaimer'));
-    expect(mockSignUp.mock.calls[0][0].options.data).toEqual({ first_name: 'Sam', last_name: '', name_to_claim: true });
+    expect(mockSignUp.mock.calls[0][0].options.data).toEqual({ first_name: 'Sam', last_name: '' });
   });
 
   it('signs up with the trimmed email, parks the owner name, and routes to onboarding', async () => {
@@ -164,7 +164,7 @@ describe('SignupScreen — session present (email confirmation off)', () => {
         emailRedirectTo: 'nyx:///confirm',
         // Parked on the auth user because with confirmation ON there is no session
         // to write user_profiles with — claimSignUpName (lib/profile) moves it once there is.
-        data: { first_name: 'Jordan', last_name: 'Rivera', name_to_claim: true },
+        data: { first_name: 'Jordan', last_name: 'Rivera' },
       },
     });
   });
@@ -187,28 +187,20 @@ describe('SignupScreen — no session (email confirmation on)', () => {
     expect(utils.getByTestId('verify-continue')).toBeTruthy();
   });
 
-  it('a corrected name on a second try is held for the claim: the server keeps the first', async () => {
-    mockSignUp.mockResolvedValue({
-      data: { session: null, user: { id: 'u1', identities: [{}], user_metadata: { first_name: 'Jordan', last_name: 'Rivera' } } },
-      error: null,
-    });
+  it('a name corrected on a second try is held, even when the server only answers with an error', async () => {
+    mockSignUp.mockResolvedValueOnce({ data: { session: null, user: { id: 'u1', identities: [{}] } }, error: null });
     const utils = render(<SignupScreen />);
     fillValidForm(utils);
     fireEvent.press(utils.getByTestId('signup-submit'));
     await waitFor(() => expect(utils.getByTestId('verify-back')).toBeTruthy());
-    expect(await readTypedName('u1')).toBeNull();
     fireEvent.press(utils.getByTestId('verify-back'));
     fireEvent.changeText(utils.getByTestId('signup-last-name'), 'Riviera ');
+    // Inside the resend limit GoTrue refuses the second try, and the first email still works.
+    mockSignUp.mockResolvedValueOnce({ data: { session: null, user: null }, error: { code: 'over_email_send_rate_limit', message: 'wait' } });
     fireEvent.press(utils.getByTestId('signup-submit'));
-    await waitFor(() => expect(utils.getByTestId('verify-back')).toBeTruthy());
-    expect(await readTypedName('u1')).toEqual({ firstName: 'Jordan', lastName: 'Riviera' });
-    expect(await readTypedName('someone-else')).toBeNull();
-    // Back to the first spelling: nothing is held.
-    fireEvent.press(utils.getByTestId('verify-back'));
-    fireEvent.changeText(utils.getByTestId('signup-last-name'), 'Rivera');
-    fireEvent.press(utils.getByTestId('signup-submit'));
-    await waitFor(() => expect(utils.getByTestId('verify-back')).toBeTruthy());
-    expect(await readTypedName('u1')).toBeNull();
+    await waitFor(() => expect(mockSignUp).toHaveBeenCalledTimes(2));
+    expect(await readTypedName('Jordan@Email.com')).toEqual({ firstName: 'Jordan', lastName: 'Riviera' });
+    expect(await readTypedName('someone.else@email.com')).toBeNull();
   });
 
   // B-401: the tertiary action used to read "Verify later · continue for now"
