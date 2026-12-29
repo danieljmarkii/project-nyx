@@ -1,4 +1,4 @@
-import { isStoodDown, isTrialResponse, stoodDownExpired, warningUrgency } from './signalCopy';
+import { isStoodDown, isTrialResponse, stoodDownExpired, compareWarnings } from './signalCopy';
 import type { CachedFinding, SignalFinding } from './signal';
 import { isOtherTrialReassurance, type SignalTrialAnchor } from './signalTrialAnchor';
 
@@ -85,18 +85,14 @@ export function visibleFindings(
 }
 
 /**
- * The warnings with the most urgent ask first, the order they came in inside each class (PM ruling
- * A, CUL-3491). Sorted here at draw time as well as on the server, because an ask can become a call
+ * The warnings with the most urgent ask first, then by kind, then in the order they came in (PM
+ * ruling A, CUL-3491). Sorted here at draw time as well as on the server, because an ask can become a call
  * while the saved Signal stands. Warnings trade places only with warnings: every other entry keeps
  * its index, so nothing this moves can put a benign card above one.
  */
 export function urgentFirst(findings: readonly CachedFinding[], nowMs: number): CachedFinding[] {
   const isWarning = (f: CachedFinding) => f.finding.priorityClass === 'safety';
-  const warnings = findings
-    .filter(isWarning)
-    .map((f) => ({ f, urgency: warningUrgency(f.finding, nowMs) }))
-    .sort((a, b) => a.urgency - b.urgency)
-    .map((w) => w.f);
+  const warnings = findings.filter(isWarning).sort((a, b) => compareWarnings(a.finding, b.finding, nowMs));
   let next = 0;
   return findings.map((f) => (isWarning(f) ? warnings[next++] : f));
 }

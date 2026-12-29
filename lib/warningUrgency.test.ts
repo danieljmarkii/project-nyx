@@ -142,6 +142,36 @@ describe('a cat’s 24 hours run out under a saved Signal', () => {
   });
 });
 
+describe('a cat’s 24 hours run out beside a burden card that already calls (adversarial pass 1, B1)', () => {
+  // The run put burden first, since she only asked for an eye on her. Once she calls too, two calls
+  // go by kind, as a fresh run would put them.
+  const today = CARDS['burden, today'];
+  it.each(['cat, eating less', 'cat, turned a food down'])('%s leads it again, on every surface', (name) => {
+    const cat = CARDS[name];
+    expect(home([today, cat])).toEqual([today, cat]);
+    const later = NOW + 20 * HOUR;
+    expect(home([today, cat], later)).toEqual([cat, today]);
+    expect(liveWarnings(cached([today, cat]), later).said.map((f) => f.finding)).toEqual([cat, today]);
+    expect(banner([today, cat], later)).toBe(cat);
+  });
+  it('the phone’s order at any hour is the one a fresh run would write, over every pair', () => {
+    for (const hours of [0, 20, 60]) {
+      const nowMs = NOW + hours * HOUR;
+      // What the run would stamp by then: a non-dog's day without a good meal.
+      const fresh = (name: string) => {
+        const f = CARDS[name] as { type: string; species?: string };
+        return (f.type === 'intake_decline' && f.species !== 'dog' && hours >= 20 ? { ...f, noGoodMeal24h: true } : f) as unknown as Finding;
+      };
+      for (const [a, b] of PAIRS) {
+        if (compareSafetyFindings(fresh(a), fresh(b)) >= 0) continue;
+        const lanes = [client(a), client(b)].map((f) => f.type);
+        if (lanes[0] === lanes[1]) continue; // one lane keeps the stored order
+        expect([hours, ...home([CARDS[b], CARDS[a]], nowMs).map(nameOf)]).toEqual([hours, a, b]);
+      }
+    }
+  });
+});
+
 describe('what moves for an account without the refused then vomited card', () => {
   it('one pair: a burden card that calls today, over a not eating card that does not', () => {
     const moved = PAIRS.filter(([a, b]) => !EN5.includes(a) && !EN5.includes(b))

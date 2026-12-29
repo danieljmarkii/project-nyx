@@ -23,7 +23,7 @@ const live = (...findings: object[]) => {
 
 describe('which are said, and in what order', () => {
   it('every safety finding, in Home’s order, and nothing that is not one (CUL-3473)', () => {
-    expect(live(fall, refusal, chronic, weight)).toEqual({ said: [refusal, chronic, weight], unsaid: false });
+    expect(live(fall, refusal, weight, chronic)).toEqual({ said: [refusal, weight, chronic], unsaid: false });
     expect(live(fall)).toEqual({ said: [], unsaid: false });
     expect(live()).toEqual({ said: [], unsaid: false });
   });
@@ -44,12 +44,12 @@ describe('which are said, and in what order', () => {
   });
   it('one with no words is reported, and the others said', () => {
     expect(live(unknown)).toEqual({ said: [], unsaid: true });
-    expect(live(unknown, chronic, weight)).toEqual({ said: [chronic, weight], unsaid: true });
+    expect(live(unknown, weight, chronic)).toEqual({ said: [weight, chronic], unsaid: true });
   });
   it('a request for a second weigh-in is no warning: not said, and holding nothing back (CUL-3463)', () => {
     const recheck = { type: 'weight_recheck', priorityClass: 'insight', latestDay: '2026-11-14' };
     expect(live(recheck)).toEqual({ said: [], unsaid: false });
-    expect(live(recheck, chronic, weight)).toEqual({ said: [chronic, weight], unsaid: false });
+    expect(live(recheck, weight, chronic)).toEqual({ said: [weight, chronic], unsaid: false });
   });
   it('a weight warning is said, with every other field missing too (CUL-1414)', () => {
     expect(live(weight)).toEqual({ said: [weight], unsaid: false });

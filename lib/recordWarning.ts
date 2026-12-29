@@ -24,7 +24,7 @@ import {
 import { dayOfInstant, filterNoun } from './historyDays';
 import { ALL_TIME } from './historyWindows';
 import type { CachedFinding, SignalFinding, SignalSymptomType } from './signal';
-import { isCallOnlyFinding, symptomWord, warningUrgency, watchingGapRowFromHours } from './signalCopy';
+import { compareWarnings, isCallOnlyFinding, symptomWord, watchingGapRowFromHours } from './signalCopy';
 import { foldIdentity } from './signalFold';
 import { askStandalone, signalHomeLabel, signalHomeLine, signalHomeLineFromScreen } from './signalHomeLine';
 import type { SignalRowScreen } from './signalLead';
@@ -49,7 +49,7 @@ const SAFETY_TYPES: Record<Extract<SignalFinding, { priorityClass: 'safety' }>['
   weight_loss: true,
 };
 
-type Read = 'not a warning' | 'unsaid' | { urgency: number };
+type Read = 'not a warning' | 'unsaid' | 'said';
 
 /** One stored entry. The column is a cache a client can write, so its shape is not assumed. */
 function readOf(entry: CachedFinding | null | undefined, nowMs: number): Read {
@@ -62,7 +62,7 @@ function readOf(entry: CachedFinding | null | undefined, nowMs: number): Read {
   try {
     foldIdentity(finding);
     if (warningWords(finding, null, nowMs) === null) return 'unsaid';
-    return { urgency: warningUrgency(finding, nowMs) };
+    return 'said';
   } catch (e) {
     console.warn('[record-warning] a safety finding could not be read:', e);
     return 'unsaid';
@@ -72,14 +72,13 @@ function readOf(entry: CachedFinding | null | undefined, nowMs: number): Read {
 /**
  * The findings the strip shows, most urgent first (R-10): those that say to call now or today, then
  * those that ask for less, then those the vet already knows about (`warningUrgency`, the rule Home and
- * the banner sort by). The server's order inside each.
+ * the banner sort by). By kind inside each, as Home does (`compareWarnings`), then the server's rank.
  */
 export function liveWarnings(findings: readonly CachedFinding[], nowMs: number): LiveWarnings {
   const reads = findings.map((f) => ({ f, read: readOf(f, nowMs) }));
   const said = reads
-    .flatMap(({ f, read }) => (typeof read === 'object' ? [{ f, urgency: read.urgency }] : []))
-    .sort((a, b) => a.urgency - b.urgency || a.f.rank - b.f.rank)
-    .map((s) => s.f);
+    .flatMap(({ f, read }) => (read === 'said' ? [f] : []))
+    .sort((a, b) => compareWarnings(a.finding, b.finding, nowMs) || a.rank - b.rank);
   return { said, unsaid: reads.some((r) => r.read === 'unsaid') };
 }
 

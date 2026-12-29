@@ -2844,7 +2844,7 @@ function bannerRankOf(f: BannerSafetyFinding, nowMs: number | undefined): number
     // a call today said before the call now leaves the dated card at 0.5, by design (ruling (a)).
     return laterCallTodayIsoOf(f) !== null || callTodaySaidSinceCallNow(f) ? BANNER_SAFETY_PRIORITY.incident_red_flag : 0.5;
   }
-  if (f.type === 'intake_decline' && f.trigger === 'refused_then_vomited') return 2.5;
+  if (f.type === 'intake_decline' && f.trigger === 'refused_then_vomited') return warningKind(f);
   // CUL-2604: inside a lane the louder ask leads, so a pet earlier in the list never takes the
   // banner with "if it carries on" from a pet whose same-lane card asks for a call today. A tenth
   // per level: never across a lane (the deepest is worsening's firm, 3.8, still under chronicity
@@ -2865,7 +2865,24 @@ function leadsBanner(a: BannerSafetyFinding, b: BannerSafetyFinding, nowMs: numb
  *  burden card, over I5's). A type this build does not know goes last, as it does there. */
 export function safetyLeadOrder(f: SignalFinding, nowMs: number | undefined): number {
   if (isBannerSafetyFinding(f)) return bannerRankOf(f, nowMs);
-  return f.type === 'weight_loss' ? 2.4 : 9;
+  return warningKind(f);
+}
+
+/** A safety card's KIND, lowest first, with no ask in it: the engine's `safetyRankOf` order. */
+export function warningKind(f: SignalFinding): number {
+  if (f.type === 'intake_decline' && f.trigger === 'refused_then_vomited') return 2.5;
+  if (f.type === 'weight_loss') return 2.4;
+  return isBannerSafetyFinding(f) ? BANNER_SAFETY_PRIORITY[f.type] : 9;
+}
+
+/**
+ * The order of one pet's warnings (PM ruling A): the most urgent ask, then the kind. A tie is the
+ * caller's to break by the server's rank. The kind is compared here and never left to that rank:
+ * the rank was set by the ask each card had at the run, so when a cat's 24 hours run out her card
+ * joins the calls from below a burden card its own kind leads (adversarial pass 1, B1).
+ */
+export function compareWarnings(a: SignalFinding, b: SignalFinding, nowMs?: number): number {
+  return warningUrgency(a, nowMs) - warningUrgency(b, nowMs) || warningKind(a) - warningKind(b);
 }
 
 export type BannerSafetyFinding =
