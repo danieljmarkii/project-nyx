@@ -204,6 +204,15 @@ const WARNINGS = [
   'Biscuit did not finish the meals noted.',
   "Blood was noted, so don't wait. Get to an animal hospital.",
   'There is no note on that entry, but there was blood.',
+  // CUL-3468: one step away from each wording the filter learned.
+  "There isn't a note on that entry, but there was blood.",
+  'No note was left on that entry, and he has not eaten since.',
+  "There is no note on yesterday's vomit, which had blood in it.",
+  "Yesterday's vomit had blood in it.",
+  "There isn't a meal he finished yesterday.",
+  'No food was left on that entry.',
+  'No blood was noted on that entry.',
+  'The note is blank, but the photo shows what looks like blood.',
 ]
 Deno.test('CUL-3340 — no warning, sign or refused meal is ever cut', opts, async () => {
   for (const s of WARNINGS) {
@@ -215,7 +224,9 @@ Deno.test('CUL-3340 — no warning, sign or refused meal is ever cut', opts, asy
 })
 
 Deno.test('CUL-3340 — dropWordsDenials: only a sentence that is nothing but a denial goes', () => {
-  for (const s of ['There is no note on that entry.', "There's no note.", 'That entry has no notes.', "You didn't write anything about it."]) assert.equal(dropWordsDenials(s), '', s)
+  for (const s of ['There is no note on that entry.', "There's no note.", 'That entry has no notes.', "You didn't write anything about it.",
+    // CUL-3468
+    "There isn't a note on that entry.", 'There isn’t a note on that entry.', 'No note was left on that entry.', "There is no note on yesterday's vomit.", 'The note is blank.']) assert.equal(dropWordsDenials(s), '', s)
   for (const s of ['No vomiting is logged this week.', 'There is no note, so ask your vet.', 'Blood was noted on that one.']) assert.equal(dropWordsDenials(s), s)
   assert.equal(dropWordsDenials('It was logged on Dec 3. There is no note.'), 'It was logged on Dec 3.')
 })
@@ -240,6 +251,19 @@ Deno.test('CUL-3340 — a clarifying question and a general answer carry the fix
   }
   // The designed question is ours and says nothing about notes.
   assert.equal(COUNT_LINE((await loop(false, { name: 'decline', input: { reason: 'ambiguous' } }, false)) as unknown as Row), 0)
+})
+
+Deno.test('CUL-3468 — a clarifying question loses its denial, and one with nothing left is the app’s own', opts, async () => {
+  const ask = async (allowed: boolean, clarifier: string) => (await loop(allowed, { name: 'decline', input: { reason: 'ambiguous', clarifier } }, false)).detail
+  const both = 'There is no note on that entry. Which day did you mean?'
+  assert.equal(await ask(false, both), `Which day did you mean? ${WORDS_UNREAD_LINE}`)
+  assert.equal(await ask(false, 'The note is blank.'), buildDeflection('ambiguous', 'Biscuit').detail)
+  // The screen every clarifying question passes still reads what is left.
+  assert.equal(await ask(false, "There is no note on that entry. She's fine otherwise."), buildDeflection('ambiguous', 'Biscuit').detail)
+  const warning = 'There is no note on that entry, but there was blood. Which day did you mean?'
+  assert.equal(await ask(false, warning), `${warning} ${WORDS_UNREAD_LINE}`)
+  // Under a yes the note was read, so the words are the model's to say.
+  assert.equal(await ask(true, both), both)
 })
 
 Deno.test('CUL-3340 — without a yes no tool promises a note', () => {

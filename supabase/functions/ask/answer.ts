@@ -543,9 +543,9 @@ export function priorTurnContent(turn: AskTurn, wordsAllowed: boolean): string {
 // notes: "Blood was noted, and he hasn't eaten since" is a warning (rls-privacy pass 2 lost it to a
 // wider pattern). A denial this misses still has the fixed line under it, so widening buys little
 // and can cost a warning. "noted" and "described" are never triggers: they report signs.
-const WHERE = String.raw`(?: (?:on|for|with|about) (?:(?:that|this|the|it)(?: (?:one|entry|event|vomit|stool))?))?`
+const WHERE = String.raw`(?: (?:on|for|with|about) (?:(?:(?:that|this|the|it)(?: (?:one|entry|event|vomit|stool))?)|(?:today|yesterday)['’]s (?:one|entry|event|vomit|stool)))?`
 const BARE_DENIAL_RE = new RegExp(
-  String.raw`^(?:(?:there(?:['’]s| is| was| are| were)|(?:that|this|the) (?:one|entry) has|it has) (?:no|not a|not any) (?:notes?|written descriptions?)|you (?:didn['’]t|did not) (?:write|note) anything(?: down)?)${WHERE}\.?$`,
+  String.raw`^(?:(?:there(?:['’]s| is| was| are| were)|(?:that|this|the) (?:one|entry) has|it has) (?:no|not a|not any) (?:notes?|written descriptions?)|there (?:is|was|are|were)n['’]t (?:a|any) (?:notes?|written descriptions?)|no notes? (?:was|were) left|the note (?:is|was) blank|you (?:didn['’]t|did not) (?:write|note) anything(?: down)?)${WHERE}\.?$`,
   'i',
 )
 
