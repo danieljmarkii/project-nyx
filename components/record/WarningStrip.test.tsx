@@ -6,17 +6,35 @@
 
 jest.mock('expo-router', () => ({
   router: { push: jest.fn() },
-  useFocusEffect: (cb: () => void | (() => void)) => require('react').useEffect(cb, [cb]),
+  // Focus, and a tab opened again: `mockOpened` re-runs every screen's focus effects.
+  useFocusEffect: (cb: () => void | (() => void)) => {
+    const React = require('react');
+    const [n, again] = React.useState(0);
+    React.useEffect(() => {
+      const f = () => again((k: number) => k + 1);
+      mockOpened.add(f);
+      return () => mockOpened.delete(f);
+    }, []);
+    React.useEffect(cb, [cb, n]);
+  },
 }));
-const mockSupabaseFrom = jest.fn();
+const mockOpened = new Set<() => void>();
+/** What the server's `ai_signals` read answers. */
+let mockServer: () => Promise<{ data: unknown; error: unknown }>;
 jest.mock('../../lib/supabase', () => ({
-  supabase: { from: (...a: unknown[]) => mockSupabaseFrom(...a), functions: { invoke: jest.fn(async () => ({ data: null, error: new Error('offline') })) } },
+  supabase: { from: (table: string) => {
+    if (table !== 'ai_signals') throw new Error(`unexpected read of ${table}`);
+    const q: Record<string, unknown> = { maybeSingle: () => mockServer() };
+    for (const k of ['select', 'eq', 'order', 'limit']) q[k] = () => q;
+    return q;
+  }, functions: { invoke: jest.fn(async () => ({ data: null, error: new Error('offline') })) } },
 }));
 jest.mock('../../lib/db', () => ({ getDb: () => ({ getAllSync: () => [] }), countRecordGaps: async () => ({ unsent: 0, refused: 0 }) }));
 jest.mock('../../lib/sync', () => ({ syncPendingEvents: jest.fn(async () => {}), syncPendingMeals: jest.fn(async () => {}) }));
 jest.mock('../../lib/emergencyDoorRead', () => ({ loadEmergencyRead: () => new Promise<never>(() => {}) }));
 jest.mock('../../hooks/useFloorOn', () => ({ useFloorOn: () => false }));
-jest.mock('../../hooks/useGapWarning', () => ({ useGapWarning: () => ({ text: null, answered: true, failed: false, retry: () => {}, reading: false }) }));
+let mockGap: { text: string | null; answered: boolean; failed: boolean };
+jest.mock('../../hooks/useGapWarning', () => ({ useGapWarning: () => ({ ...mockGap, retry: () => {}, reading: false }) }));
 jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => true }));
 const mockHaptic = jest.fn();
 jest.mock('expo-haptics', () => new Proxy({}, { get: (_t, k) => (k === '__esModule' ? true : /Async$/.test(String(k)) ? mockHaptic : {}) }));
@@ -27,14 +45,14 @@ jest.mock('../../lib/signalLead', () => ({
   loadSignalRowTrial: async () => null,
   loadSignalRowScreen: (...a: unknown[]) => mockScreen(...a),
 }));
-const mockUseSignal = jest.fn();
-jest.mock('../../hooks/useSignal', () => ({ ...jest.requireActual('../../hooks/useSignal'), useSignal: () => mockUseSignal() }));
+// Reads the phone's own reads, which no test here has.
+jest.mock('../../lib/readCopy', () => ({ readNearBuild: async () => null }));
+jest.mock('../../lib/vetVisits', () => ({ visitMovedNearBuild: async () => null }));
 
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
-import type { SignalState } from '../../hooks/useSignal';
-import type { CachedFinding, SignalFinding } from '../../lib/signal';
+import { cancelPendingSignalRegens, type CachedFinding, type SignalFinding } from '../../lib/signal';
 import type { SignalCounts } from '../../lib/signalCounts';
 import { useHistoryScopeStore } from '../../store/historyScopeStore';
 import { usePetStore, type Pet } from '../../store/petStore';
@@ -93,13 +111,18 @@ const CASES: [string, object][] = [
 ];
 
 const cached = (finding: object, rank = 0): CachedFinding => ({ rank, text: POISON, finding: finding as SignalFinding });
-function signal(findings: CachedFinding[], over: Partial<SignalState> = {}): void {
-  mockUseSignal.mockReturnValue({
-    petId: PET, findings, coverage: [], signalText: POISON, petName: 'Nyx', isLoading: false, eventCount: 11, lastLoggedAt: null,
-    lookSinceLastLogged: false, hasRecentActivity: true, hasSubstantialHistory: true, acknowledging: false, generatedAt: new Date().toISOString(), answered: true, ...over,
-  });
+const HOUR = 3_600_000;
+/** The server's row for this pet. */
+function signal(findings: unknown, over: object = {}): void {
+  const row = { signal_text: POISON, is_building: false, findings, coverage: [], generated_at: new Date().toISOString(), expires_at: new Date(Date.now() + HOUR).toISOString(), engine_flags: null, ...over };
+  mockServer = async () => ({ data: row, error: null });
 }
-const settle = () => act(async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); });
+const noRow = () => void (mockServer = async () => ({ data: null, error: null }));
+const offline = () => void (mockServer = async () => { throw new Error('offline'); });
+const hangs = () => void (mockServer = () => new Promise(() => {}));
+/** Every mounted screen is opened again, as a tab is. */
+const reopen = () => act(async () => { [...mockOpened].forEach((f) => f()); for (let i = 0; i < 25; i++) await Promise.resolve(); });
+const settle = () => act(async () => { for (let i = 0; i < 25; i++) await Promise.resolve(); });
 async function said(node: React.ReactElement, id: string): Promise<string | null> {
   const view = render(node);
   await settle();
@@ -112,6 +135,8 @@ const textOf = (n: Drawn | string): string => (typeof n === 'string' ? n : n.chi
 
 beforeEach(() => {
   jest.clearAllMocks();
+  cancelPendingSignalRegens(); // forgets every row read, as sign-out does
+  mockGap = { text: null, answered: true, failed: false };
   mockScreen.mockImplementation(async () => ({ kind: 'unanswered' }));
   usePetStore.setState({ pets: [NYX], activePet: NYX });
   useRecordWarningStore.setState({ knownFor: null });
@@ -155,22 +180,23 @@ describe('Home and Record say one thing (criterion 14)', () => {
     expect(await said(<WarningStrip petId={PET} />, 'record-warning')).toBe(`Warning. ${home}`);
   });
 
-  it('the ask is there before the screen answers', () => {
+  it('the ask is there before the screen answers', async () => {
     mockScreen.mockImplementation(() => new Promise(() => {}));
     signal([cached(chronic)]);
     render(<WarningStrip petId={PET} />);
+    await settle();
     expect(textOf(screen.getByTestId('record-warning-text') as unknown as Drawn)).toContain('Worth booking a vet visit.');
   });
 
   it('a new finding is never said with the last one’s count', async () => {
     mockScreen.mockImplementationOnce(async () => ({ kind: 'ready', title: 'Vomiting in 6 of the last 8 weeks', composed: null, trialLineShown: null }));
     signal([cached(chronic)]);
-    const view = render(<WarningStrip petId={PET} />);
+    render(<WarningStrip petId={PET} />);
     await settle();
     expect(screen.getByTestId('record-warning').props.accessibilityLabel).toContain('6 of the last 8');
     mockScreen.mockImplementation(() => new Promise(() => {}));
     signal([cached(worsening)]);
-    view.rerender(<WarningStrip petId={PET} />);
+    await reopen();
     expect(screen.getByTestId('record-warning').props.accessibilityLabel).toMatch(/^Warning\. Coughing on 5 of/);
   });
 
@@ -192,9 +218,10 @@ describe('Home and Record say one thing (criterion 14)', () => {
     expect(record).toBe(`Warning. ${rows.find((r) => r.startsWith('Photo'))}`);
   });
 
-  it('a finding that is not a safety one is not a warning', () => {
+  it('a finding that is not a safety one is not a warning', async () => {
     signal([cached({ type: 'stood_down', priorityClass: 'insight', symptomType: 'vomit', recencyDays: 14, tier: 'firm', lastEpisodeIso: PHOTO_DAY, stoodDownAt: new Date().toISOString(), formerRank: 0 })]);
     render(<WarningStrip petId={PET} />);
+    await settle();
     expect(screen.queryByTestId('record-warning')).toBeNull();
   });
 });
@@ -208,55 +235,139 @@ describe('the summary’s slot (criterion 15)', () => {
   );
   const shows = () => ({ strip: screen.queryByTestId('record-warning') !== null, summary: screen.queryByText('the summary') !== null });
 
+  const open = async (node = page()) => {
+    const view = render(node);
+    await settle();
+    return view;
+  };
+
   it('a Signal that was read: the summary may show, with a warning or without', async () => {
     signal([cached(chronic)]);
-    const view = render(page());
-    await settle();
+    await open();
     expect(shows()).toEqual({ strip: true, summary: true });
     signal([]);
-    view.rerender(page());
+    await reopen();
     expect(shows()).toEqual({ strip: false, summary: true });
   });
 
-  it.each<[string, Partial<SignalState>]>([
-    ['not answered yet', { answered: false, generatedAt: null }],
-    ['answered, and no Signal was ever built', { answered: true, generatedAt: null }],
-    ['answered for another pet', { petId: 'pet-2' }],
-  ])('%s: neither shows', (_name, over) => {
-    signal(over.petId ? [cached(chronic)] : [], over);
-    render(page());
+  it.each<[string, () => void]>([
+    ['not answered yet', hangs],
+    ['the server cannot be reached', offline],
+    ['no Signal was ever built', noRow],
+    ['a row that was never dated', () => signal([], { generated_at: null })],
+    ['findings that are not a list', () => signal('nope')],
+  ])('%s: neither shows', async (_name, given) => {
+    given();
+    await open();
     expect(shows()).toEqual({ strip: false, summary: false });
+  });
+
+  it('a switch to a pet whose read is out shows nothing of the last one', async () => {
+    signal([cached(chronic)]);
+    const view = await open();
+    hangs();
+    await act(async () => usePetStore.setState({ activePet: { ...NYX, id: 'pet-2' } }));
+    view.rerender(page('pet-2'));
+    await settle();
+    expect(shows()).toEqual({ strip: false, summary: false });
+  });
+
+  // An expired row may be hiding a call that has since fallen due (the engine ends one early for
+  // a cat not eating); the warning already in hand stays, as on Home.
+  it('a Signal that has run out keeps its warning and keeps the summary away', async () => {
+    signal([cached(chronic)], { expires_at: new Date(Date.now() - HOUR).toISOString() });
+    await open();
+    expect(shows()).toEqual({ strip: true, summary: false });
   });
 
   // `weight_loss` until CUL-1414: Home has no words for it, so neither has the strip.
   const weight = { type: 'weight_loss', priorityClass: 'safety', tier: 'firm' };
-  it('a warning this build cannot say keeps the summary away, alone or beside one it can', async () => {
-    signal([cached(weight)]);
-    const view = render(page());
-    expect(shows()).toEqual({ strip: false, summary: false });
-    signal([cached(weight, 0), cached(chronic, 1)]);
-    view.rerender(page());
-    await settle();
-    expect(shows()).toEqual({ strip: true, summary: false });
+  it.each<[string, unknown, boolean]>([
+    ['a safety finding with no words', [cached(weight)], false],
+    ['the same beside one with words', [cached(weight, 0), cached(chronic, 1)], true],
+    ['the server’s vomiting-gap warning', [cached({ type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit' })], false],
+    ['a safety type stored without its class', [cached({ ...chronic, priorityClass: undefined })], false],
+    ['an entry that is nothing', [null], false],
+    ['an entry with no finding', [{ rank: 0, text: 'x' }, cached(chronic, 1)], true],
+    ['a photo finding with no flags', [cached({ ...redFlag, flags: undefined })], false],
+  ])('%s keeps the summary away, and never takes the page down', async (_name, findings, strip) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    signal(findings);
+    await open();
+    expect(shows()).toEqual({ strip, summary: false });
   });
 
-  it('the strip leaving takes the yes with it', () => {
+  it.each([
+    ['is standing', { text: 'The gaps are getting shorter.', answered: true, failed: false }],
+    ['could not be read', { text: null, answered: true, failed: true }],
+    ['has not answered', { text: null, answered: false, failed: false }],
+  ])('Home’s vomiting-gap warning %s: no summary', async (_name, gap) => {
+    mockGap = gap;
     signal([]);
-    const view = render(page());
+    await open();
+    expect(shows()).toEqual({ strip: false, summary: false });
+  });
+
+  it('the strip leaving takes the yes with it', async () => {
+    signal([]);
+    const view = await open();
     expect(shows().summary).toBe(true);
     view.rerender(<BesideWarning petId={PET}><ThemedText>the summary</ThemedText></BesideWarning>);
     expect(shows().summary).toBe(false);
   });
+});
 
-  it('with Home’s real hook and a server that cannot be reached, neither shows', async () => {
-    mockUseSignal.mockImplementation(jest.requireActual<typeof import('../../hooks/useSignal')>('../../hooks/useSignal').useSignal);
-    mockSupabaseFrom.mockImplementation(() => {
-      throw new Error('offline');
-    });
-    render(page());
+// Both tabs stay mounted, each with its own copy of the hook, and only the open one reads.
+describe('two screens, one answer', () => {
+  const HOME = 'signal-row';
+  const RECORD = 'record-warning';
+  const label = (view: ReturnType<typeof render>, id: string) => (view.queryAllByTestId(id)[0]?.props.accessibilityLabel as string | undefined)?.replace(/^Warning\. /, '') ?? null;
+
+  /** Opens one screen alone: only its focus effects run. */
+  async function mount(node: React.ReactElement) {
+    const before = new Set(mockOpened);
+    const view = render(node);
     await settle();
-    expect(mockSupabaseFrom).toHaveBeenCalledWith('ai_signals');
-    expect(shows()).toEqual({ strip: false, summary: false });
+    const mine = [...mockOpened].filter((f) => !before.has(f));
+    return { view, reopen: () => act(async () => { mine.forEach((f) => f()); for (let i = 0; i < 25; i++) await Promise.resolve(); }) };
+  }
+  const record = () => (
+    <>
+      <WarningStrip petId={PET} />
+      <BesideWarning petId={PET}><ThemedText testID="summary">the summary</ThemedText></BesideWarning>
+    </>
+  );
+
+  it.each([['offline', offline], ['with the read still out', hangs]])('Record held an empty Signal, Home read a refusal, Record is opened %s', async (_name, then) => {
+    signal([]);
+    const rec = await mount(record());
+    expect(label(rec.view, RECORD)).toBeNull();
+    signal([cached({ ...eatingLess, allRefused: true })]);
+    const home = await mount(<SignalZone />);
+    then();
+    await rec.reopen();
+    expect(label(home.view, HOME)).toContain('Call your vet today');
+    expect(label(rec.view, RECORD)).toBe(label(home.view, HOME));
+  });
+
+  it('Record opened for the first time offline says what Home read', async () => {
+    signal([cached(redFlag)]);
+    const home = await mount(<SignalZone />);
+    offline();
+    const rec = await mount(record());
+    expect(label(rec.view, RECORD)).toBe(label(home.view, HOME));
+    expect(label(rec.view, RECORD)).toBeTruthy();
+  });
+
+  it('and Home opened offline says what Record read', async () => {
+    signal([]);
+    const home = await mount(<SignalZone />);
+    signal([cached(redFlag)]);
+    const rec = await mount(record());
+    offline();
+    await home.reopen();
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
+    expect(label(home.view, HOME)).toBeTruthy();
   });
 });
 
@@ -281,6 +392,9 @@ describe('the door', () => {
   });
   it('a refusal opens the meals', async () => {
     expect(await press(eatingLess)).toEqual({ filter: { kind: 'type', type: 'meal' }, day: null, hint: 'Opens the meals' });
+  });
+  it('meals refused and then vomiting opens everything: it is about both', async () => {
+    expect(await press({ ...eatingLess, trigger: 'refused_then_vomited', refusedThenVomited: { episodeCount: 2, dayCount: 2, firstIso: PHOTO_DAY, firstLocalDay: '2026-09-22', windowMinutes: 30 } })).toEqual({ filter: { kind: 'all' }, day: null, hint: 'Opens the entries' });
   });
   it('a photo opens the day of its entry', async () => {
     expect(await press(redFlag)).toEqual({ filter: { kind: 'all' }, day: '2026-09-22', hint: 'Opens that day' });

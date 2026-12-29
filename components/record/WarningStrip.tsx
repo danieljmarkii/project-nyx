@@ -4,19 +4,28 @@
 // Mounted outside the record's own read, so a record that cannot be read never hides it, and
 // above the views and the search, so nothing the owner does on the page does either.
 //
-// ONE READING WITH HOME: `useSignal` is Home's hook, and the words are Home's row's
-// (`lib/recordWarning.ts`). While the Signal has not answered the strip is silent, and
-// `BesideWarning` keeps the written summary off the page.
+// ONE ANSWER WITH HOME. `useSignal` is Home's hook and does the reading, but each screen's copy
+// of it holds its own state, and tabs stay mounted: Record could hold yesterday's empty Signal
+// under a warning Home had just read. So the strip draws from the last row ANY surface read for
+// the pet (`lastAnsweredSignal`), looked up again each time the tab is opened. The words are
+// Home's row's (`lib/recordWarning.ts`).
+//
+// WHAT "KNOWN" TAKES. The written summary shows only beside warnings that are known: a Signal
+// that was read, was built, has not run out (an expired one may be hiding a call that has since
+// fallen due), and holds nothing the strip does not say, Home's vomiting-gap warning included.
+// A warning already in hand is drawn whatever its age, as Home draws it.
 //
 // No haptic, and no motion: it is there or it is not.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { ChevronRight } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
+import { useGapWarning } from '../../hooks/useGapWarning';
 import { useMinuteNow } from '../../hooks/useIncidentFloorFacts';
 import { useSignal } from '../../hooks/useSignal';
 import { leadingWarning, warningDoor, warningWords } from '../../lib/recordWarning';
-import type { SignalFinding } from '../../lib/signal';
+import { isSignalCacheStale, lastAnsweredSignal, type SignalFinding } from '../../lib/signal';
 import { foldIdentity } from '../../lib/signalFold';
 import { rowReadsScreen } from '../../lib/signalHomeLine';
 import { loadSignalRowScreen, type SignalRowScreen } from '../../lib/signalLead';
@@ -26,12 +35,16 @@ import { useSyncStore } from '../../store/syncStore';
 import { ThemedText } from '../ui/ThemedText';
 
 export function WarningStrip({ petId }: { petId: string }) {
-  const signal = useSignal();
+  // Its reads land in `lastAnsweredSignal`, and each re-renders this.
+  useSignal();
+  const [, setOpened] = useState(0);
+  useFocusEffect(useCallback(() => setOpened((n) => n + 1), []));
   const nowMs = useMinuteNow();
-  const mine = signal.petId === petId;
-  const { lead, unsaid } = leadingWarning(mine ? signal.findings : [], nowMs);
-  // No row was ever written (`generatedAt` null): nothing has looked, which is not "no warning".
-  const known = mine && signal.answered && signal.generatedAt !== null && !unsaid;
+  const row = lastAnsweredSignal(petId) ?? null;
+  const { lead, unsaid } = leadingWarning(row?.findings ?? [], nowMs);
+  const gap = useGapWarning(true);
+  const gapClear = gap.answered && !gap.failed && gap.text === null;
+  const known = row !== null && row.generatedAt !== null && !row.findingsUnreadable && !isSignalCacheStale(row, nowMs) && !unsaid && gapClear;
 
   const setKnown = useRecordWarningStore((s) => s.setKnown);
   useEffect(() => {
@@ -40,7 +53,7 @@ export function WarningStrip({ petId }: { petId: string }) {
   }, [petId, known, setKnown]);
 
   if (lead === null) return null;
-  return <Warning finding={lead.finding} petId={petId} generatedAt={signal.generatedAt} nowMs={nowMs} />;
+  return <Warning finding={lead.finding} petId={petId} generatedAt={row?.generatedAt ?? null} nowMs={nowMs} />;
 }
 
 function Warning({ finding, petId, generatedAt, nowMs }: { finding: SignalFinding; petId: string; generatedAt: string | null; nowMs: number }) {

@@ -4,6 +4,7 @@ import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 import {
   readSignalCache,
+  readSignalCacheOrLast,
   isSignalCacheStale,
   regenerateSignal,
   readSignalsAndRefresh,
@@ -56,6 +57,7 @@ jest.mock('../lib/db', () => ({
 
 jest.mock('../lib/signal', () => ({
   readSignalCache: jest.fn(),
+  readSignalCacheOrLast: jest.fn(),
   isSignalCacheStale: jest.fn(),
   regenerateSignal: jest.fn(),
   readSignalsAndRefresh: jest.fn(),
@@ -64,6 +66,7 @@ jest.mock('../lib/signal', () => ({
 }));
 
 const mockedReadCache = readSignalCache as jest.Mock;
+const mockedReadOrLast = readSignalCacheOrLast as jest.Mock;
 const mockedIsStale = isSignalCacheStale as jest.Mock;
 const mockedRegenerate = regenerateSignal as jest.Mock;
 const mockedRefresh = readSignalsAndRefresh as jest.Mock;
@@ -92,6 +95,7 @@ const PET_B = { id: 'pet-b', name: 'Mochi' } as any;
 beforeEach(() => {
   jest.clearAllMocks();
   mockLocalRowsByPet = {};
+  mockedReadOrLast.mockImplementation(async (petId: string) => ({ row: await mockedReadCache(petId), fromLast: false }));
   mockedIsStale.mockReturnValue(false);
   mockedRegenerate.mockResolvedValue({ error: null });
   mockedRebuildKey.mockResolvedValue(null);

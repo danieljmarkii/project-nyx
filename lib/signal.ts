@@ -791,6 +791,8 @@ export interface SignalCacheRow {
    *  lines (`lib/screenMasking.ts`, CUL-1440). Absent on a row built without it, which reads as
    *  "not written under EN-10", the flag-off screen. */
   engineFlags?: unknown;
+  /** `findings` was not a list, so the empty one here is not "no findings" (CUL-3333). */
+  findingsUnreadable?: true;
 }
 
 // ── Cache read (RLS-scoped to the owner via the caller's session) ─────────────
@@ -821,6 +823,7 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
     expiresAt: data.expires_at as string,
     engineFlags: (data as { engine_flags?: unknown }).engine_flags ?? null,
   };
+  if (!Array.isArray(data.findings)) row.findingsUnreadable = true;
   if (epoch === keptEpoch) lastAnsweredRows.set(petId, row);
   return row;
 }
@@ -854,6 +857,13 @@ export async function readSignalCacheOrLast(petId: string): Promise<SignalCacheR
     if (!lastAnsweredRows.has(petId)) throw e;
     return { row: lastAnsweredRows.get(petId) ?? null, fromLast: true };
   }
+}
+
+/** The last row ANY surface read for this pet in this process, now and with no read: null when
+ *  the read answered "no row", undefined when none has answered. Record's warning strip draws
+ *  from it (CUL-3333), so what Home has read is never missing one tab over. */
+export function lastAnsweredSignal(petId: string): SignalCacheRow | null | undefined {
+  return lastAnsweredRows.get(petId);
 }
 
 // No cached row, or the row is past its 24h TTL → a fresh regen is due.

@@ -6,6 +6,7 @@ import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 import {
   readSignalCache,
+  readSignalCacheOrLast,
   isSignalCacheStale,
   readSignalsAndRefresh,
   regenerateSignal,
@@ -207,13 +208,16 @@ export function useSignal(): SignalState {
       (async () => {
         if (!cancelled) setLocalCtx(getLocalSignalContext(petId));
         try {
-          const row = await readSignalCache(petId);
+          // CUL-3333: a read that cannot reach the server answers with the last row any surface
+          // read for this pet, so Home and Record, each with its own hook, never hold two answers.
+          const { row, fromLast } = await readSignalCacheOrLast(petId);
           if (cancelled) return;
           setFindings(row?.findings ?? []);
           setCoverage(row?.coverage ?? []);
           setSignalText(row?.signalText ?? null);
           setGeneratedAt(row?.generatedAt ?? null);
           setAnswered(true);
+          if (fromLast) return; // no server to rebuild on
 
           // CUL-1105: a read this row may never have seen rebuilds it, as a log, once per
           // key (`landedReadRebuildKey`). Epoch-checked after the await, like the banner.
@@ -236,7 +240,7 @@ export function useSignal(): SignalState {
               .catch(() => {});
           }
         } catch {
-          // Cache unreadable (offline / function never deployed) — keep the last
+          // Cache unreadable and nothing ever answered for this pet — keep the last
           // state. The derived building/stale state stays honest, never all-clear.
           // `answered` is deliberately NOT touched here: it stays whatever the last
           // resolved read left it (false on a cold pet), so a consumer never treats

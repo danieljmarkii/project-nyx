@@ -1,6 +1,6 @@
 // The warning at the top of Record (CUL-3333; docs/nyx-record-requirements.md §4, §9 criteria
 // 14 and 15): which of the Signal's safety findings leads, what it says, and what it opens.
-// Pure. The reading is `useSignal`, Home's own hook, in `components/record/WarningStrip.tsx`.
+// Pure. The reading is `components/record/WarningStrip.tsx`.
 //
 // THE WORDS ARE HOME'S. Each comes from the module Home's row (`SignalRow`) takes it from, over
 // the finding's fields. The stored sentence (`CachedFinding.text`) is never read: the server may
@@ -9,7 +9,7 @@
 // not made here fails there.
 //
 // A finding Home has no words for (`weight_loss` until CUL-1414) has none here either, and is
-// reported as `unsaid`: the page then holds a warning it cannot show, and the written summary
+// reported as `unsaid`: the page then holds a warning it does not show, and the written summary
 // stays away (§4).
 
 import {
@@ -25,15 +25,44 @@ import { dayOfInstant, filterNoun } from './historyDays';
 import { ALL_TIME } from './historyWindows';
 import type { CachedFinding, SignalFinding } from './signal';
 import { isCallOnlyFinding, symptomWord } from './signalCopy';
+import { foldIdentity } from './signalFold';
 import { askStandalone, signalHomeLabel, signalHomeLine, signalHomeLineFromScreen } from './signalHomeLine';
 import type { SignalRowScreen } from './signalLead';
-import { visibleFindings } from './signalVisible';
 import { ALL_TYPES, filterFromTypeParam, type HistoryDoorRequest } from '../store/historyScopeStore';
 
 export interface LeadingWarning {
   lead: CachedFinding | null;
-  /** The Signal holds a safety finding this build has no words for. */
+  /** The Signal holds a warning this strip does not say, so the page's warnings are not all
+   *  known: a safety finding with no words here, one that cannot be read, or the vomiting-gap
+   *  warning, which Home draws and §4's strip (a safety finding) does not. */
   unsaid: boolean;
+}
+
+/** Every safety type the client knows. One stored without its class is unreadable, not calm. */
+const SAFETY_TYPES: Record<Extract<SignalFinding, { priorityClass: 'safety' }>['type'], true> = {
+  incident_red_flag: true,
+  intake_decline: true,
+  symptom_burden: true,
+  symptom_chronicity: true,
+  symptom_worsening: true,
+};
+
+type Read = 'not a warning' | 'unsaid' | { asks: boolean };
+
+/** One stored entry. The column is a cache a client can write, so its shape is not assumed. */
+function readOf(entry: CachedFinding | null | undefined, nowMs: number): Read {
+  const finding = entry?.finding as SignalFinding | null | undefined;
+  const type: unknown = finding?.type;
+  if (!finding || typeof type !== 'string' || type === 'gap_shortening') return 'unsaid';
+  if (finding.priorityClass !== 'safety') return type in SAFETY_TYPES ? 'unsaid' : 'not a warning';
+  try {
+    foldIdentity(finding);
+    if (warningWords(finding, null, nowMs) === null) return 'unsaid';
+    return { asks: signalHomeLine(finding, null, nowMs)?.ask != null };
+  } catch (e) {
+    console.warn('[record-warning] a safety finding could not be read:', e);
+    return 'unsaid';
+  }
 }
 
 /**
@@ -41,14 +70,12 @@ export interface LeadingWarning {
  * ahead of one the vet already knows about. The server ranks them that way too; choosing it here
  * means a row that says "your vet knows" can never stand in for one that says to call.
  */
-export function leadingWarning(findings: CachedFinding[], nowMs: number): LeadingWarning {
-  // `true` drops falling vomit pairs, which are never safety findings: it cannot drop one here.
-  const safety = visibleFindings(findings, true, nowMs).filter((f) => f.finding.priorityClass === 'safety');
-  const said = safety.flatMap((f) => {
-    const line = signalHomeLine(f.finding, null, nowMs);
-    return line === null ? [] : [{ f, asks: line.ask !== null }];
-  });
-  return { lead: (said.find((s) => s.asks) ?? said[0])?.f ?? null, unsaid: said.length < safety.length };
+export function leadingWarning(findings: readonly CachedFinding[], nowMs: number): LeadingWarning {
+  const reads = findings.map((f) => ({ f, read: readOf(f, nowMs) }));
+  const said = reads
+    .flatMap(({ f, read }) => (typeof read === 'object' ? [{ f, asks: read.asks }] : []))
+    .sort((a, b) => a.f.rank - b.f.rank);
+  return { lead: (said.find((s) => s.asks) ?? said[0])?.f ?? null, unsaid: reads.some((r) => r.read === 'unsaid') };
 }
 
 export interface WarningWords {
@@ -111,7 +138,8 @@ export interface WarningDoor {
 
 /**
  * A photo's finding opens the day of the entry it names; every other finding opens its view:
- * the symptom, or the meals when it is about eating.
+ * the symptom, or the meals when it is about eating. A call that came from a later read than the
+ * photo still opens the photo's day: the claim in bold is the photo's.
  */
 export function warningDoor(finding: SignalFinding): WarningDoor {
   if (finding.type === 'incident_red_flag') {
@@ -119,7 +147,9 @@ export function warningDoor(finding: SignalFinding): WarningDoor {
     const day = dayOfInstant(isCallOnlyFinding(finding) ? (finding.tierIso ?? finding.mostRecentFlaggedIso) : finding.mostRecentFlaggedIso);
     if (day !== null) return { request: { filter: ALL_TYPES, window: ALL_TIME, landOn: day }, hint: 'Opens that day' };
   }
-  const type = finding.type === 'intake_decline' ? 'meal' : 'symptomType' in finding ? finding.symptomType : null;
+  // Meals refused and then vomiting is about both, so it opens everything.
+  const eating = finding.type === 'intake_decline' ? (finding.trigger === 'refused_then_vomited' ? null : 'meal') : undefined;
+  const type = eating !== undefined ? eating : 'symptomType' in finding ? finding.symptomType : null;
   const filter = filterFromTypeParam(type);
   return { request: { filter, window: ALL_TIME }, hint: `Opens the ${filterNoun(filter, 2)}` };
 }
