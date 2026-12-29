@@ -15,8 +15,11 @@ const refusal = { type: 'intake_decline', priorityClass: 'safety', trigger: 'con
 const chronic = { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', tier: 'soft' };
 const firm = { ...chronic, tier: 'firm' };
 const watched = { ...firm, careState: { state: 'with_vet' } };
-const photo = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'] };
+const photo = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], flaggedIncidentCount: 1, mostRecentFlaggedIso: iso(-9) };
 const callNow = { ...photo, tier: 'call_now', tierReadIso: iso(-1) };
+const burden = { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', tier: 'soon', count: 4 };
+const worse = { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'itch', tier: 'soft', currentCount: 5 };
+const floor = { ...refusal, trigger: 'sustained_refusal' };
 const weight = { type: 'weight_loss', priorityClass: 'safety' };
 const correlation = { type: 'food_symptom_correlation', priorityClass: 'insight', symptomType: 'itch', protein: 'chicken' };
 const rise = { type: 'trial_response', priorityClass: 'insight', comparisonDirection: 'more_during_trial' };
@@ -59,27 +62,85 @@ describe('withWarningsOf', () => {
     ['a firmer tier', chronic, firm],
     ['one that asks, over one the vet knows about', watched, chronic],
     ['a call now, over a photo with no call', photo, callNow],
-    ['a call now in its first day, over a dated one', { ...callNow, tierReadIso: iso(-72) }, callNow],
-    ['a call today, over a dated call now', { ...callNow, tierReadIso: iso(-72) }, { ...photo, tier: 'call_today', tierReadIso: iso(-2) }],
-    ['a dated call now a later read followed with a call today', { ...callNow, tierReadIso: iso(-72) }, { ...callNow, tierReadIso: iso(-72), laterCallTodayIso: iso(-2) }],
     ['a call now that stays in its first day longer', { ...callNow, tierReadIso: iso(-20) }, callNow],
-    ['every flag the photos showed', { ...photo, flags: ['foreign_material'] }, { ...photo, flags: ['blood', 'foreign_material'] }],
-    ['more flagged photos', { ...photo, flaggedIncidentCount: 1 }, { ...photo, flaggedIncidentCount: 3 }],
     ['every meal refused, over eating less', refusal, { ...refusal, allRefused: true }],
     ['a cat longer without a good meal', { ...refusal, species: 'cat' }, { ...refusal, species: 'cat', lastGoodMealIso: iso(-23) }],
     ['more episodes', { ...chronic, episodeCount: 5 }, { ...chronic, episodeCount: 6 }],
-    ['a higher week', { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'itch', tier: 'soft', currentCount: 3 }, { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'itch', tier: 'soft', currentCount: 5 }],
-    ['a longer run', { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', tier: 'soon', count: 4, runDays: 2 }, { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', tier: 'soon', count: 4, runDays: 3 }],
+    ['a higher week', { ...worse, currentCount: 3 }, worse],
+    ['a longer run', { ...burden, runDays: 2 }, { ...burden, runDays: 3 }],
+    ['more meals refused outright', { ...floor, sustainedRefusal: { meals: 6, refused: 2 } }, { ...floor, sustainedRefusal: { meals: 6, refused: 6 } }],
+    ['every meal refused, over more refusals among more meals', { ...floor, sustainedRefusal: { meals: 8, refused: 5 } }, { ...floor, sustainedRefusal: { meals: 4, refused: 4 } }],
+    ['a week that began from none', { ...worse, priorCount: 4 }, { ...worse, priorCount: 0 }],
+    ['the bigger drop in weight', { ...weight, latest: { kg: 5.5 }, highBefore: { kg: 6 } }, { ...weight, latest: { kg: 4.6 }, highBefore: { kg: 6 } }],
+    ['more vomiting in the trial', { ...rise, pooledTrialCount: 4 }, { ...rise, pooledTrialCount: 7 }],
+    ['a shorter gap', { type: 'gap_shortening', priorityClass: 'insight', latestGapHours: 40 }, { type: 'gap_shortening', priorityClass: 'insight', latestGapHours: 20 }],
   ])('one warning in two forms is said once, in the louder: %s', (_name, quiet, loud) => {
     expect(both([quiet], [loud]).findings.map((f) => f.finding)).toEqual([loud]);
     const base = row([entry(loud)]);
     expect(withWarningsOf(base, row([entry(quiet)]), NOW)).toBe(base);
   });
 
-  it('two forms as loud as each other: the other row’s is said, since the server may hold it', () => {
-    const blood = { ...photo, flags: ['blood'] };
-    const foreign = { ...photo, flags: ['foreign_material'] };
-    expect(both([foreign], [blood]).findings.map((f) => f.finding)).toEqual([blood]);
+  it('two forms as loud as each other: the later built row’s stands', () => {
+    const base = row([entry({ ...chronic, firstOnsetIso: iso(-900) })]);
+    expect(withWarningsOf(base, row([entry({ ...chronic, firstOnsetIso: iso(-800) })]), NOW)).toBe(base);
+  });
+
+  describe('two red-flag cards are read as the engine reads two reads, whichever row is the base', () => {
+    const dated = { ...callNow, tierIso: iso(-31), tierReadIso: iso(-30), flaggedIncidentCount: 1, mostRecentFlaggedIso: iso(-31) };
+    const today = (hours: number) => ({ ...photo, tier: 'call_today', tierIso: iso(hours), tierReadIso: iso(hours), flaggedIncidentCount: 2, mostRecentFlaggedIso: iso(hours) });
+    it.each([
+      ['a dated call now, and a call today since: both are said', dated, today(-2), { tier: 'call_now', tierReadIso: iso(-30), laterCallTodayIso: iso(-2), callTodaySaidIso: iso(-2), mostRecentFlaggedIso: iso(-2), flaggedIncidentCount: 2 }],
+      ['a dated call now, and a call today from before it: only the call now is', dated, today(-200), { tier: 'call_now', laterCallTodayIso: undefined, callTodaySaidIso: iso(-200) }],
+      ['a call today on a later event, though it was written first', { ...dated, tierReadIso: iso(-30) }, { ...today(-29), tierReadIso: undefined, tierIso: iso(-29) }, { laterCallTodayIso: iso(-29) }],
+      ['the call today’s fresher stamp, which lifts the banner', dated, { ...dated, callTodaySaidIso: iso(-1) }, { tier: 'call_now', callTodaySaidIso: iso(-1) }],
+      ['a call now in its first day, over an older one', dated, callNow, { tierReadIso: iso(-1) }],
+      ['a photo that says no call', { ...photo, mostRecentFlaggedIso: iso(-1) }, dated, { tier: 'call_now', mostRecentFlaggedIso: iso(-1) }],
+      ['a call with no photo flag, beside a flagged photo', { ...dated, flags: [], callOnly: true, flaggedIncidentCount: 5 }, { ...photo, flaggedIncidentCount: 1, mostRecentFlaggedIso: iso(-3) }, { tier: 'call_now', callOnly: undefined, flags: ['blood'], flaggedIncidentCount: 1, mostRecentFlaggedIso: iso(-3) }],
+    ])('%s', (_name, a, b, said) => {
+      for (const [x, y] of [[a, b], [b, a]]) {
+        const { findings } = both([x], [y]);
+        expect(findings).toHaveLength(1);
+        expect(findings[0].finding).toMatchObject(said);
+      }
+    });
+
+    it('a call today from before the newer call now is no longer a later one', () => {
+      const older = { ...dated, laterCallTodayIso: iso(-20) };
+      const newer = { ...callNow, tierIso: iso(-1) };
+      for (const [x, y] of [[older, newer], [newer, older]]) {
+        expect((both([x], [y]).findings[0].finding as { laterCallTodayIso?: string }).laterCallTodayIso).toBeUndefined();
+      }
+    });
+
+    it('names every flag either card saw, and its sentence is the leading card’s', () => {
+      const mixed = withWarningsOf(row([{ ...entry({ ...photo, flags: ['foreign_material'] }), text: 'foreign' }]), row([{ ...entry(callNow), text: 'call now' }]), NOW);
+      expect(mixed.findings[0]).toMatchObject({ text: 'call now', finding: { flags: ['foreign_material', 'blood'], tier: 'call_now' } });
+    });
+  });
+
+  it('a cat’s eating card keeps the longer wait and the vomiting, whichever row held each', () => {
+    const vomited = { ...refusal, species: 'cat', refusedThenVomited: { vomits: 1 } };
+    const waiting = { ...refusal, species: 'cat', lastGoodMealIso: iso(-23) };
+    for (const [x, y] of [[vomited, waiting], [waiting, vomited]]) {
+      expect(both([x], [y]).findings[0].finding).toMatchObject({ lastGoodMealIso: iso(-23), refusedThenVomited: { vomits: 1 } });
+    }
+  });
+
+  it('no good meal in a day, said by either row, stands', () => {
+    const none = { ...refusal, species: 'cat', noGoodMeal24h: true };
+    const vomited = { ...refusal, species: 'cat', noGoodMeal24h: false, lastGoodMealIso: iso(-3), allRefused: true };
+    for (const [x, y] of [[none, vomited], [vomited, none]]) expect(both([x], [y]).findings[0].finding).toMatchObject({ noGoodMeal24h: true, allRefused: true });
+  });
+
+  it('joined once, neither row read again changes it', () => {
+    const cards = [photo, { ...photo, flags: ['foreign_material'] }, callNow, { ...callNow, tierIso: iso(-80), tierReadIso: iso(-72) }, { ...photo, tier: 'call_today', tierIso: iso(-5), tierReadIso: iso(-2) },
+      { ...callNow, flags: [], callOnly: true }, refusal, { ...refusal, allRefused: true }, { ...refusal, species: 'cat', lastGoodMealIso: iso(-23) }, { ...refusal, lastGoodMealIso: null, refusedThenVomited: {} }, chronic, firm, watched];
+    for (const a of cards) for (const b of cards) {
+      const [ra, rb] = [row([entry(a)]), row([entry(b)])];
+      const once = withWarningsOf(ra, rb, NOW);
+      expect(withWarningsOf(once, rb, NOW)).toBe(once);
+      expect(withWarningsOf(once, ra, NOW)).toBe(once);
+    }
   });
 
   it('a warning the vet knows about goes under one that asks', () => {
