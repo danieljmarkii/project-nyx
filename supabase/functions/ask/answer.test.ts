@@ -1008,6 +1008,10 @@ Deno.test('CUL-3519: "no good meal in 24 hours" is relayed as the clock reads it
   assert.equal(dog.text, SOFT_LOW)
   assert.equal('noGoodMeal24h' in dog, false)
   assert.equal(fact({ species: 'dog', noGoodMeal24h: true }, NOW).noGoodMeal24h, true)
+  // An all-refused card calls whatever the hour, and never claims a day without food it did not see.
+  const refused = { allRefused: true, text: `Luna refused every meal you rated today — ${FLOOR_ASK.inline}.` }
+  assert.equal('noGoodMeal24h' in fact(refused, NOW), false)
+  assert.equal(fact(refused, NOW + 4 * HOURS).noGoodMeal24h, true)
   // Everything else on the card is as saved.
   const { text: _t, noGoodMeal24h: _n, ...rest } = fact({}, NOW + 5 * HOURS)
   const { text: _st, noGoodMeal24h: _sn, ...saved } = unfed(20).payload
@@ -1030,6 +1034,8 @@ Deno.test('CUL-3519: the relay leads with the card the owner reads first, and ke
   const now = safetyCard('incident_red_flag', "The read of Luna's stool says to call your vet now.", { tier: 'call_now' })
   const today = safetyCard('incident_red_flag', "The read of Luna's vomit says to call your vet today.", { tier: 'call_today' })
   assert.equal(relayAt([today, now], NOW).findings[0].payload.text, leadingSafetyText([today, now], 'Luna', NOW))
+  // A safety type saved with no class reaches the model as the safety card the owner reads.
+  assert.equal(relayAt([insight, { ...unfed(25), priorityClass: undefined }], NOW).findings[0].priorityClass, 'safety')
   // Silence stays silence, never an all clear.
   for (const none of [null, [], [raw[0]]]) assert.deepEqual([relayAt(none, NOW).findings, relayAt(none, NOW).hasFindings], [[], false])
 })

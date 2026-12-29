@@ -1736,7 +1736,8 @@ export interface EngineFindingsResult {
 /** Relay the findings it is handed, safety-first, keeping their order inside each class. Pure shape
  *  pass-through — it does not and must not re-derive any finding (G5 / §7.2: one engine, one truth).
  *  The clock is read before this, in `findingsAt` (answer.ts), never here: that is the rule the
- *  safety line uses, and it changes a warning's words and order, never whether there is one. */
+ *  safety line uses. It can change a warning's words, order and `noGoodMeal24h`, and count a safety
+ *  type saved with no class as safety; it never changes whether there is a finding. */
 export function engineFindings(
   findings: { type?: unknown; priorityClass?: unknown; payload?: unknown }[] | null | undefined,
 ): EngineFindingsResult {

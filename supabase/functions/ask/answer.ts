@@ -1614,16 +1614,17 @@ function sentenceOf(card: Pick<SafetyCardAt, 'text' | 'said'>, owes: string | nu
  *  told to repeat a warning verbatim, so handed the saved line it said "a word with your vet if it
  *  carries on" under a safety line that said to call today.
  *
- *  `noGoodMeal24h` is the one other field a passing hour turns false: it is true once the clock says
- *  so, and a saved `false` is left out for every species, since the dated `lastGoodMealIso` beside
- *  it cannot go stale. */
+ *  `noGoodMeal24h` is the one other field read again, because a stale `false` contradicts the
+ *  sentence: it is true once the clock says so, and a saved `false` is left out for every species,
+ *  with the dated `lastGoodMealIso` beside it. The engine's other counts stay as of its run. */
 export function findingsAt(raw: AskDataContext['engineFindingsRaw'] | undefined, petName: string, nowMs: number): RawFinding[] {
   const cards = safetyCardsAt(raw, petName, nowMs)
   const read = new Set(cards.map((c) => c.raw))
   const relayed = cards.map((c): RawFinding => {
     const saved = (typeof c.raw?.payload === 'object' && c.raw.payload !== null ? c.raw.payload : {}) as Record<string, unknown>
     const { noGoodMeal24h, ...fields } = saved
-    const unfed = noGoodMeal24h === true || intakeMeetsCatFloor(c, nowMs)
+    // The meal's own age, never the all-refused card's call, which a meal eaten hours ago can stand beside.
+    const unfed = noGoodMeal24h === true || intakeMeetsCatFloor({ ...c, allRefused: false }, nowMs)
     return {
       type: c.type,
       priorityClass: 'safety',
