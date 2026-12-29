@@ -33,8 +33,9 @@ import { ALL_TYPES, filterFromTypeParam, type HistoryDoorRequest } from '../stor
 export interface LeadingWarning {
   lead: CachedFinding | null;
   /** The Signal holds a warning this strip does not say, so the page's warnings are not all
-   *  known: a safety finding with no words here, one that cannot be read, or the vomiting-gap
-   *  warning, which Home draws and §4's strip (a safety finding) does not. */
+   *  known: a second one behind the one that leads (CUL-3473), a safety finding with no words
+   *  here, one that cannot be read, or the vomiting-gap warning, which Home draws and §4's strip
+   *  (a safety finding) does not. */
   unsaid: boolean;
 }
 
@@ -78,7 +79,7 @@ export function leadingWarning(findings: readonly CachedFinding[], nowMs: number
   const said = reads
     .flatMap(({ f, read }) => (typeof read === 'object' ? [{ f, asks: read.asks }] : []))
     .sort((a, b) => a.f.rank - b.f.rank);
-  return { lead: (said.find((s) => s.asks) ?? said[0])?.f ?? null, unsaid: reads.some((r) => r.read === 'unsaid') };
+  return { lead: (said.find((s) => s.asks) ?? said[0])?.f ?? null, unsaid: said.length > 1 || reads.some((r) => r.read === 'unsaid') };
 }
 
 export interface WarningWords {

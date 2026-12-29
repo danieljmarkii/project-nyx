@@ -292,6 +292,33 @@ describe('the summary’s slot (criterion 15)', () => {
     expect(shows()).toEqual({ strip: true, summary: false });
   });
 
+  // The server leaves every live warning's subject out of the summary, so a second one the strip
+  // does not name would be missing from the whole page (CUL-3473).
+  it.each<[string, object[]]>([
+    ['a vomit photo and a cat refusing every meal', [redFlag, { ...eatingLess, allRefused: true }]],
+    ['vomiting and weight loss', [chronic, weightLoss]],
+    ['not eating and weight loss', [eatingLess, weightLoss]],
+    ['one the vet knows about and another', [{ ...chronic, ...care('with_vet', { text: 'Your vet knows.' }) }, eatingLess]],
+  ])('%s: no summary beside a warning the strip does not name', async (_name, findings) => {
+    signal(findings.map((f, i) => cached(f, i)));
+    await open();
+    expect(shows()).toEqual({ strip: true, summary: false });
+    signal([cached(findings[0])]);
+    await reopen();
+    expect(shows()).toEqual({ strip: true, summary: true });
+  });
+
+  it('a request for a second weigh-in is no warning: it holds no summary back and hides no warning (CUL-3463)', async () => {
+    const recheck = { type: 'weight_recheck', priorityClass: 'insight', latestDay: '2026-11-14' };
+    signal([cached(recheck, 0), cached(chronic, 1)]);
+    await open();
+    expect(shows()).toEqual({ strip: true, summary: true });
+    expect(screen.getByTestId('record-warning').props.accessibilityLabel).toMatch(/vomit/i);
+    signal([cached(recheck, 0), cached(chronic, 1), cached(weightLoss, 2)]);
+    await reopen();
+    expect(shows()).toEqual({ strip: true, summary: false });
+  });
+
   // A type a later server sends: Home has no words for it, so neither has the strip.
   const unknown = { type: 'someday_loss', priorityClass: 'safety', tier: 'firm' };
   it.each<[string, unknown, boolean]>([

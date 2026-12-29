@@ -23,7 +23,8 @@ const lead = (...findings: object[]) => {
 
 describe('which leads', () => {
   it('the first safety finding, whatever is ranked above it', () => {
-    expect(lead(fall, refusal, chronic)).toEqual({ lead: refusal, unsaid: false });
+    expect(lead(fall, refusal, chronic).lead).toBe(refusal);
+    expect(lead(fall, refusal)).toEqual({ lead: refusal, unsaid: false });
     expect(lead(fall)).toEqual({ lead: null, unsaid: false });
     expect(lead()).toEqual({ lead: null, unsaid: false });
   });
@@ -34,6 +35,11 @@ describe('which leads', () => {
   it('one with no words is reported, and the next one said', () => {
     expect(lead(unknown)).toEqual({ lead: null, unsaid: true });
     expect(lead(unknown, chronic)).toEqual({ lead: chronic, unsaid: true });
+  });
+  it('a second warning is reported, whichever leads and whether or not the vet knows (CUL-3473)', () => {
+    expect(lead(chronic, weight)).toEqual({ lead: chronic, unsaid: true });
+    expect(lead(refusal, weight)).toEqual({ lead: refusal, unsaid: true });
+    expect(lead(watched, refusal)).toEqual({ lead: refusal, unsaid: true });
   });
   it('a request for a second weigh-in is no warning, so it never leads and never holds the summary back (CUL-3463)', () => {
     const recheck = { type: 'weight_recheck', priorityClass: 'insight', latestDay: '2026-11-14' };
