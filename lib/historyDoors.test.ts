@@ -20,7 +20,7 @@ import * as path from 'path';
 import { resolveTapThrough, type AskHistoryReach } from './ask';
 import { historyDayHref } from './historyDateFilter';
 import { historyDoorRequestOf, type HistoryDoorParams } from './historyDoorParams';
-import { HISTORY_DOORS, historyHref, rundownHistoryHref, savedWeightDoor, visitClipsHistoryHref, type HistoryDoorId } from './historyDoors';
+import { HISTORY_DOORS, PATTERNS_DOORS, patternsHref, historyHref, rundownHistoryHref, savedWeightDoor, visitClipsHistoryHref, type HistoryDoorId } from './historyDoors';
 import { olderLogsHistoryHref } from './linkTargets';
 import { lookMoreTodayHref } from './lookCard';
 import { noticedCardHref } from './lookPatterns';
@@ -40,7 +40,7 @@ function paramsOf(route: string | { params: Record<string, string> }): HistoryDo
   return typeof route === 'string' ? paramsOfString(route) : route.params;
 }
 
-const V2: AskHistoryReach = { trialWindowOffered: true };
+const V2: AskHistoryReach = { trialWindowOffered: true, recordOpen: false };
 
 /** Ask's link as the screen pushes it: the resolver's params, plus the nonce `app/ask.tsx`
  *  adds at the tap (text-pinned below). */
@@ -187,7 +187,7 @@ describe('the registry (lib/historyDoors.ts)', () => {
   });
 
   it('every row names files that exist, and a builder its file exports', () => {
-    for (const door of HISTORY_DOORS) {
+    for (const door of [...HISTORY_DOORS, ...PATTERNS_DOORS]) {
       for (const f of door.senders) expect({ door: door.id, f, exists: fs.existsSync(path.join(REPO_ROOT, f)) }).toMatchObject({ exists: true });
       if (door.builder) {
         const src = fs.readFileSync(path.join(REPO_ROOT, door.builder.file), 'utf8');
@@ -221,6 +221,28 @@ describe('the inline senders still send what their case says (text pins; the com
   });
   it('the medication screen sends Medication and the course it was drawn for', () => {
     expect(src('app/medication/[id].tsx')).toMatch(/historyHref\(\{ type: 'medication', course: courseKey \}\)/);
+  });
+});
+
+describe('patternsHref (CUL-3335)', () => {
+  it('is Patterns with Record closed, whatever view the door names', () => {
+    expect(patternsHref(false)).toBe('/insights');
+    expect(patternsHref(false, 'meal')).toBe('/insights');
+  });
+  it('is Record with it open: everything, or the view named, asked for and never left as it was', () => {
+    const everything = patternsHref(true, undefined, NOW) as { params: Record<string, string> };
+    expect(everything).toEqual({ pathname: '/(tabs)/history', params: { type: 'all', ts: String(NOW) } });
+    expect(historyDoorRequestOf(everything.params)).toEqual({ filter: { kind: 'all' }, window: { kind: 'all' } });
+    const eating = patternsHref(true, 'meal', NOW) as { params: Record<string, string> };
+    expect(historyDoorRequestOf(eating.params)).toEqual({ filter: { kind: 'type', type: 'meal' }, window: { kind: 'all' } });
+  });
+});
+
+describe('the rundown\'s weight door, for CUL-3354', () => {
+  it('is every weigh-in, and the bare route for another pet\'s rundown', () => {
+    const href = rundownHistoryHref({ scope: 'weight' }, true, NOW) as { params: Record<string, string> };
+    expect(historyDoorRequestOf(href.params)).toEqual({ filter: { kind: 'type', type: 'weight_check' }, window: { kind: 'all' } });
+    expect(rundownHistoryHref({ scope: 'weight' }, false, NOW)).toBe('/(tabs)/history');
   });
 });
 

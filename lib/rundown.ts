@@ -58,11 +58,12 @@ import { medStripKeyForRegimen } from './medStrip';
 export type RundownHistoryDoor =
   | { scope: 'since-visit' } //                  the since-visit tile, nothing new logged
   | { scope: 'symptoms-30d' } //                 *None logged in 30 days*
-  | { scope: 'course'; courseKey: string }; //   a past course with no regimen screen
+  | { scope: 'course'; courseKey: string } //    a past course with no regimen screen
+  | { scope: 'weight' }; //                      every weigh-in: Record's Weight view (CUL-3354's tile)
 
 export type RundownTap =
   | { kind: 'symptom'; symptomType: string } // → /insights/[metric]
-  | { kind: 'patterns' } //                     → /insights
+  | { kind: 'patterns' } //                     → /insights, or Record's Eating (`patternsHref`)
   | { kind: 'weight' } //                       → /(tabs)/profile?focus=weight (CUL-753)
   // The drug library's item screen (`/medication/[id]` reads `medication_items`), so the id is
   // ALWAYS a library-item id, never a course's `medications.id` (CUL-1350: a course id there

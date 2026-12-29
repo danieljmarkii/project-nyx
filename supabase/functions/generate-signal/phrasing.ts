@@ -291,17 +291,19 @@ function weightDay(isoDay: string): string {
   return `${MONTH_NAMES[m - 1]} ${d}, ${y}`
 }
 
-function weightReadingPhrase(p: WeightLossFinding['low'], isoDay: string, single: boolean): string {
+function weightReadingPhrase(p: WeightLossFinding['low'], isoDay: string, single: boolean, enteredDay: string | undefined): string {
   const one = single ? ', a single reading' : ''
-  return `${kgToLbsNum(p.kg).toFixed(1)} lb on ${weightDay(isoDay)} ${WEIGHT_SOURCE_WORDS[p.source]}${one}`
+  const typed = enteredDay ? `, typed in on ${weightDay(enteredDay)}` : ''
+  return `${kgToLbsNum(p.kg).toFixed(1)} lb on ${weightDay(isoDay)} ${WEIGHT_SOURCE_WORDS[p.source]}${one}${typed}`
 }
 
 export function templateWeightLoss(f: WeightLossFinding, petName: string): string {
   // The sentence's two readings (spec §5.2), never the decision's levels: the owner reads the
   // latest weigh-in they logged, and the highest before it, as on every other weight surface.
-  // Either end that rests on one reading says so (§5.2).
-  const latest = weightReadingPhrase(f.latest, f.latestDay, !f.latest.confirmed)
-  const high = weightReadingPhrase(f.highBefore, f.highBeforeDay, !f.highBefore.confirmed)
+  // Either end that rests on one reading says so (§5.2), and one typed in long after its date
+  // says when (CUL-1414).
+  const latest = weightReadingPhrase(f.latest, f.latestDay, !f.latest.confirmed, f.latestEnteredDay)
+  const high = weightReadingPhrase(f.highBefore, f.highBeforeDay, !f.highBefore.confirmed, f.highBeforeEnteredDay)
   const ask = f.tier === 'firm' ? 'worth booking a vet visit' : 'worth raising with your vet'
   const plan = f.planned ? ', faster or further than the weight plan allows' : ''
   return `${petName} weighed ${latest}, down from ${high}${plan} — ${ask}.`

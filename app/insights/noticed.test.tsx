@@ -6,6 +6,7 @@
 // The card's own model is `lib/lookPatterns.test.ts`'s and its render is
 // `components/dashboard/WhatYouNoticedCard.test.tsx`'s; nothing is re-asserted here.
 
+jest.mock('../../hooks/useAppConfig', () => ({ useAllowlistFlag: () => false }));
 jest.mock('react-native-gifted-charts', () => ({ LineChart: () => null }));
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');

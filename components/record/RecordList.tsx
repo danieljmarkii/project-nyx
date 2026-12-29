@@ -17,9 +17,17 @@
 // for as long as that list lives: dropping the prop in the commit that adds the last of them
 // would let that one jump. Asked for on a drag, never on mount, so a landing holds still.
 //
+// ── AT THE LARGEST TEXT ──────────────────────────────────────────────────────────
+// The icons and the chart come in as `top` and scroll away with the entries. One list then lives
+// as long as the page does: a new one for each jump or view would build the chart again and take
+// VoiceOver's place in it. So a jump puts the new days under the same chart, a drag on the chart
+// leaves the page where it is, and the list never grows upward, which would push days in between
+// the chart and the one it is on. Newer days are the chart's, or *Go to a date*'s. The caption
+// up there grows and shrinks as the marker moves, so the place is held there too.
+//
 // ── A RUN THAT OPENS OUT OF SIGHT moves the list just far enough to show its first meal, by
 // the host History uses (`useRunRevealHost`).
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import {
   Dimensions,
   RefreshControl,
@@ -46,7 +54,7 @@ import { chapterCountsText } from '../../lib/recordChapters';
 import { recordDay } from '../../lib/recordDates';
 import { gapTextOf, sectionIndexOn, sectionKeyOf, sectionRangeOf, type RecordSection } from '../../lib/recordList';
 import type { RecordPageData } from '../../lib/recordPageReads';
-import { actsAs, type RecordView } from '../../lib/recordViews';
+import { actsAs, newestFoundDay, type RecordView } from '../../lib/recordViews';
 import { withWeighInWords } from '../../lib/recordWeight';
 import { useRecordSummaryStore } from '../../store/recordSummaryStore';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
@@ -55,15 +63,16 @@ import { RunRevealContext, useRunRevealHost } from '../motion/runRevealMotion';
 import { Skeleton } from '../ui/Skeleton';
 import { RecordCountLine } from './RecordCountLine';
 import { BeforeRecord, ChapterRow, DayBody, DayHeader, GapRow, RecordStart } from './RecordDay';
-import { EntriesWaiting, FailedLine, NothingInView, RecordFailed } from './RecordStates';
+import { EntriesFailed, EntriesWaiting, FailedLine, NewerAbove, NothingInView, StateScroll } from './RecordStates';
 import { FoundHead, FoundNothing } from './RecordFound';
 import { ViewCards } from './ViewCards';
 import { WeightView } from './WeightView';
 import { SummaryBelow } from './WrittenSummary';
 
 export interface RecordListHandle {
-  /** Put a day at the top of the entries; null is today, from the very top. */
-  goTo: (day: string | null) => void;
+  /** Put a day at the top of the entries; null is today, from the very top. `by` the chart, a
+   *  page that scrolls as one stays where it is: the finger is on the chart. */
+  goTo: (day: string | null, by?: 'chart') => void;
 }
 
 interface Props {
@@ -75,6 +84,11 @@ interface Props {
   setupKg: number | null;
   /** The day at the top, as the owner scrolls. */
   onLead: (day: string) => void;
+  /** A search, a filter or a date range is on, whether or not it has been read: the whole
+   *  record's count never stands under its pills. */
+  asking: boolean;
+  /** What stands above the entries on a page that scrolls as one; null when it is pinned. */
+  top: ReactNode;
   ref?: Ref<RecordListHandle>;
 }
 
@@ -99,13 +113,16 @@ const HOLD_PLACE = { minIndexForVisible: 0 };
 const INITIAL_CELLS = 5 * 3;
 /** How long a jump inside the list may take to show its day at the top. */
 const LANDED_MS = theme.durationSlow;
+/** No section's key: a jump has been asked for and its days are not in yet. */
+const OPENING = 'opening';
 const MORE_ROW = theme.hitTarget;
 /** Scrolled this far, the written summary is out of the way. It comes back at the very top. */
 const TUCK_AT = 30;
 
-export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: Props) {
+export function RecordList({ page, data, view, petName, setupKg, onLead, asking, top, ref }: Props) {
   const { list, open, older, newer, retry, refresh, refreshing, working, listFailed, growFailed } = page;
   const { today, facts, items, weighIns, weighInsUnread } = data;
+  const onePage = top !== null;
   // A date range on its own shows everything logged in it, as All does.
   const kind = actsAs(view);
   const listRef = useRef<SectionList<RecordSection, ListSection>>(null);
@@ -116,7 +133,12 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
   const atNewest = list?.atNewest ?? true;
   // What the summary has to fit beside.
   const onRoom = useCallback((height: number) => useRecordSummaryStore.getState().roomFor(height), []);
-  useEffect(() => setTucked(!atNewest || scrollY.current > TUCK_AT), [atNewest, list?.gen, setTucked]);
+  useEffect(() => setTucked(!onePage && (!atNewest || scrollY.current > TUCK_AT)), [atNewest, list?.gen, setTucked, onePage]);
+  // A page that scrolls as one has no room to keep: a height measured before a change of text size
+  // would still move the summary below the chart.
+  useEffect(() => {
+    if (onePage) useRecordSummaryStore.setState({ room: null, below: null });
+  }, [onePage]);
 
   const sections = useMemo<ListSection[]>(
     () => (list?.sections ?? []).map((model) => ({ key: sectionKeyOf(model), model, data: [model] })),
@@ -191,25 +213,49 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
       animated: scrollAnimates({ reducedMotion: reducedMotionNow(), distance: scrollY.current, viewport: viewport.current }),
     });
   }, []);
+  /** A jump has been asked for and its days are not in. A tap meanwhile asks again, even for a
+   *  day already here, or the older jump would land after it. */
+  const opening = useRef(false);
+  const openOn = useCallback(
+    (day: string | null) => {
+      opening.current = true;
+      open(day);
+    },
+    [open],
+  );
   const endLanding = useCallback(() => {
     if (landed.current !== null) clearTimeout(landed.current);
     landed.current = null;
   }, []);
   const goTo = useCallback(
-    (day: string | null) => {
+    (day: string | null, by?: 'chart') => {
       endLanding();
       const shown = list?.sections ?? [];
       const target = day === null || day >= today ? null : day;
+      if (onePage) {
+        const here = target === null && list !== null && list.atNewest && !opening.current;
+        if (here) {
+          const first = shown.length > 0 ? sectionKeyOf(shown[0]) : null;
+          quiet.current = first === atTop.current ? null : first;
+          if (by !== 'chart') toTop();
+          return;
+        }
+        // Nothing leads until the days asked for are in.
+        quiet.current = OPENING;
+        if (by !== 'chart') listRef.current?.getScrollResponder()?.scrollTo({ y: 0, animated: false });
+        openOn(target);
+        return;
+      }
       if (list === null || shown.length === 0) {
-        open(target);
+        openOn(target);
         return;
       }
       const oldest = sectionRangeOf(shown[shown.length - 1]).fromDay;
       const newest = sectionRangeOf(shown[0]).toDay;
-      const within = target === null ? list.atNewest : target <= newest && (target >= oldest || list.atOldest);
+      const within = !opening.current && (target === null ? list.atNewest : target <= newest && (target >= oldest || list.atOldest));
       if (!within) {
         quiet.current = null;
-        open(target);
+        openOn(target);
         return;
       }
       const at = target === null ? 0 : sectionIndexOn(shown, target);
@@ -227,31 +273,57 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
       missed.current = false;
       listRef.current?.scrollToLocation({ sectionIndex: at, itemIndex: LANDING_ITEM_INDEX, viewOffset: 0, animated: false });
       // Not drawn yet, so its place is not known: open the list there instead.
-      if (missed.current) open(target);
+      if (missed.current) openOn(target);
     },
-    [list, today, open, toTop, endLanding],
+    [list, today, openOn, toTop, endLanding, onePage],
   );
   useEffect(() => endLanding, [endLanding]);
   useImperativeHandle(ref, () => ({ goTo }), [goTo]);
+  // Of what was found, the newest is its own newest day: on today the caption would say
+  // "nothing found" over it.
+  const found = view.found;
+  const toNewest = useCallback(() => {
+    lead.current(found === undefined ? today : newestFoundDay(found));
+    goTo(null);
+  }, [found, today, goTo]);
+
+  // Another view, or another search, is read from its top, as a new list is.
+  const shownAs = useRef({ key: view.key, ask: view.found?.ask });
+  useEffect(() => {
+    const was = shownAs.current;
+    shownAs.current = { key: view.key, ask: view.found?.ask };
+    if (!onePage || (was.key === view.key && was.ask === view.found?.ask)) return;
+    listRef.current?.getScrollResponder()?.scrollTo({ y: 0, animated: false });
+  }, [onePage, view.key, view.found?.ask]);
 
   // A list that opens somewhere else starts at its own top: quiet until that day is seen.
   const openedGen = useRef<number | null>(null);
+  if (list === null) opening.current = false;
   if (list !== null && openedGen.current !== list.gen) {
     openedGen.current = list.gen;
+    opening.current = false;
     endLanding();
-    atTop.current = null;
-    quiet.current = sections.length > 0 ? sections[0].key : null;
-    scrollY.current = 0;
+    const first = sections.length > 0 ? sections[0].key : null;
+    if (onePage) {
+      // The same list, holding other days: its first may be under the chart, out of sight, and
+      // is where the marker already is.
+      atTop.current = first;
+      quiet.current = null;
+    } else {
+      atTop.current = null;
+      quiet.current = first;
+      scrollY.current = 0;
+    }
   }
 
   // ── Scrolling ──
-  const mayGrowUp = list !== null && list.anchored && !list.atNewest;
+  const mayGrowUp = !onePage && list !== null && list.anchored && !list.atNewest;
   const nearTop = useCallback(() => {
     if (mayGrowUp && scrollY.current < NEAR_TOP) newer();
   }, [mayGrowUp, newer]);
   const stickyH = useRef(0);
   const reveal = useRunRevealHost({
-    topInset: () => stickyH.current,
+    topInset: () => (onePage ? 0 : stickyH.current),
     measureViewport: (done) => listRef.current?.getScrollResponder()?.getNativeScrollRef()?.measureInWindow((_x, y, _w, h) => done(y, y + h)),
     scrollBy: (dy) => listRef.current?.getScrollResponder()?.scrollTo({ y: scrollY.current + dy, animated: !reducedMotionNow() }),
     windowHeight: () => Dimensions.get('window').height,
@@ -265,11 +337,12 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
   const onScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       scrollY.current = e.nativeEvent.contentOffset.y;
-      if (scrollY.current > TUCK_AT) setTucked(true);
+      // On one page the summary scrolls away by itself; folding it would move the page.
+      if (scrollY.current > TUCK_AT && !onePage) setTucked(true);
       else if (scrollY.current <= 0 && atNewest) setTucked(false);
       if (quiet.current === null) nearTop();
     },
-    [nearTop, setTucked, atNewest],
+    [nearTop, setTucked, atNewest, onePage],
   );
   // A pull that fails is said where any failed re-read is (`RecordBehind`).
   const onRefresh = useCallback(() => void refresh(), [refresh]);
@@ -282,7 +355,9 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
   const [tail, setTail] = useState({ key: '', header: 0, body: 0, footer: 0 });
   const last = sections.length > 0 ? sections[sections.length - 1].key : null;
   // Of this list: another view's can end on the same day, with something else under it.
-  const lastKey = `${list?.gen ?? 0}:${last ?? ''}`;
+  // A list that lives on measures a line again only when its height changes, so there the line
+  // is its own key.
+  const lastKey = `${onePage ? '' : (list?.gen ?? 0)}:${last ?? ''}`;
   const measureTail = useCallback(
     (part: 'header' | 'body' | 'footer', key: string) => (e: LayoutChangeEvent) => {
       const { height } = e.nativeEvent.layout;
@@ -295,7 +370,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
   );
   const foot =
     list?.atOldest && tail.key === lastKey && tail.body > 0
-      ? Math.max(HISTORY_V2_SCROLL_INSET, screenH - tail.header - tail.body - tail.footer)
+      ? Math.max(HISTORY_V2_SCROLL_INSET, screenH - tail.header - tail.body - (view.kind === 'all' ? tail.footer : 0))
       : HISTORY_V2_SCROLL_INSET;
 
   // ── Drawing ──
@@ -354,15 +429,16 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
   );
 
   // A list that is waiting, or failed, keeps its place on the page: only the entries wait.
-  if (list === null) {
-    return <View style={styles.list}>{listFailed ? <RecordFailed onRetry={retry} /> : <EntriesWaiting />}</View>;
+  const waiting = listFailed ? <EntriesFailed onRetry={retry} /> : <EntriesWaiting />;
+  if (list === null && !onePage) {
+    return listFailed ? <StateScroll>{waiting}</StateScroll> : <View style={styles.list}>{waiting}</View>;
   }
   const start = facts.firsts.record;
   return (
-    <SpineSettingContext.Provider value="open">
+    <SpineSettingContext.Provider value={onePage ? 'stacked' : 'open'}>
       <RunRevealContext.Provider value={reveal.request}>
         <SectionList<RecordSection, ListSection>
-          key={list.gen}
+          key={onePage || list === null ? 'one-page' : list.gen}
           ref={listRef}
           style={styles.list}
           contentContainerStyle={{ paddingBottom: foot }}
@@ -370,10 +446,10 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
           keyExtractor={(m) => `body:${sectionKeyOf(m)}`}
           renderSectionHeader={renderHeader}
           renderItem={renderItem}
-          stickySectionHeadersEnabled
+          stickySectionHeadersEnabled={!onePage}
           initialNumToRender={INITIAL_CELLS}
           keyboardDismissMode="on-drag"
-          maintainVisibleContentPosition={list.anchored ? HOLD_PLACE : undefined}
+          maintainVisibleContentPosition={onePage || list?.anchored ? HOLD_PLACE : undefined}
           onViewableItemsChanged={onViewable}
           viewabilityConfig={VIEWABLE}
           onScrollBeginDrag={onDragBegin}
@@ -382,33 +458,44 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
           onLayout={(e) => {
             viewport.current = e.nativeEvent.layout.height;
             setScreenH(e.nativeEvent.layout.height);
-            onRoom(e.nativeEvent.layout.height);
+            if (!onePage) onRoom(e.nativeEvent.layout.height);
           }}
           onContentSizeChange={reveal.onContentSizeChange}
           onScrollToIndexFailed={() => {
             missed.current = true;
           }}
-          onEndReached={list.atOldest || growFailed === 'older' ? undefined : older}
+          onEndReached={list === null || list.atOldest || growFailed === 'older' ? undefined : older}
           onEndReachedThreshold={1}
           refreshControl={
             // Pulling a list whose newer days are still to come asks for those days.
             mayGrowUp ? undefined : <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colorTextSecondary} />
           }
           ListHeaderComponent={
-            list.atNewest && view.found !== undefined ? (
-              <FoundHead data={data} found={view.found} />
-            ) : list.atNewest ? (
+            onePage || list?.atNewest ? (
               <>
-                {view.kind === 'all' ? <SummaryBelow petId={data.petId} /> : null}
-                <RecordCountLine data={data} view={view} />
-                <ViewCards data={data} view={view} />
+                {top}
+                {asking && view.found === undefined ? null : view.found === undefined ? (
+                  <>
+                    {view.kind === 'all' && !onePage ? <SummaryBelow petId={data.petId} /> : null}
+                    <RecordCountLine data={data} view={view} />
+                    <ViewCards data={data} view={view} />
+                  </>
+                ) : list !== null ? (
+                  // Until the next ask is read, what the last one found is never said.
+                  <FoundHead data={data} found={view.found} />
+                ) : null}
+                {onePage && list !== null && !list.atNewest && sections.length > 0 ? (
+                  <NewerAbove day={recordDay(sectionRangeOf(sections[0].model).toDay, today) ?? ''} label={view.found === undefined ? 'Go to today' : 'Go to the newest entry'} onPress={toNewest} />
+                ) : null}
               </>
             ) : growFailed === 'newer' ? (
               <MoreFailed onRetry={newer} />
             ) : undefined
           }
           ListEmptyComponent={
-            view.found !== undefined ? (
+            list === null ? (
+              waiting
+            ) : view.found !== undefined ? (
               <FoundNothing data={data} found={view.found} />
             ) : view.kind === 'weight' ? (
               <WeightView petId={data.petId} petName={petName} setupKg={setupKg} />
@@ -417,7 +504,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
             )
           }
           ListFooterComponent={
-            sections.length === 0 ? undefined : !list.atOldest ? (
+            list === null || sections.length === 0 ? undefined : !list.atOldest ? (
               growFailed === 'older' ? (
                 <MoreFailed onRetry={older} />
               ) : (

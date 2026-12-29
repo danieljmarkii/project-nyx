@@ -149,6 +149,12 @@ export function recordViewsOf(facts: Pick<RecordFacts, 'population' | 'range' | 
   return out;
 }
 
+/** The day the newest match is on: where what was found opens. The date range's last day when
+ *  nothing matched. */
+export function newestFoundDay(found: FoundEntries): string {
+  return [...found.days.keys()].sort().pop() ?? found.range.toDay;
+}
+
 /** What was found, emptied while the next ask is read: old bars and "nothing found" under new
  *  words would be an answer nobody read (C-12). */
 export function pendingView(view: RecordView): RecordView {

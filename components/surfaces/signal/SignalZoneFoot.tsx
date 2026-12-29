@@ -1,6 +1,8 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { colorRoles, theme } from '../../../constants/theme';
+import { useAllowlistFlag } from '../../../hooks/useAppConfig';
+import { patternsHref } from '../../../lib/historyDoors';
 import { ThemedText } from '../../ui/ThemedText';
 
 // SignalZoneFoot — the Signal zone's last line under Design v2 (CUL-1270 · D1 = B; the
@@ -54,6 +56,7 @@ export function SignalZoneFoot(
     | { mode: 'live'; petName: string }
     | { mode: 'quiet'; petName: string; vetDoor: SignalVetDoor | null; onReport: (() => void) | null },
 ) {
+  const recordOpen = useAllowlistFlag('record');
   if (props.mode === 'quiet') {
     const { vetDoor, onReport, petName } = props;
     if (!vetDoor && !onReport) return null;
@@ -96,7 +99,7 @@ export function SignalZoneFoot(
         {notADiagnosisLine(petName)}
       </ThemedText>
       <Pressable
-        onPress={() => router.push('/insights')}
+        onPress={() => router.push(patternsHref(recordOpen))}
         hitSlop={FOOT_LINK_HITSLOP}
         accessibilityRole="button"
         accessibilityLabel={`All of ${petName}'s patterns`}

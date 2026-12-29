@@ -30,6 +30,9 @@ jest.mock('../../../store/eventStore', () => ({
   useEventStore: (sel: (s: { todayEvents: unknown[] }) => unknown) => sel({ todayEvents: [] }),
 }));
 
+let mockRecordOn = false;
+jest.mock('../../../hooks/useAppConfig', () => ({ useAllowlistFlag: (key: string) => key === 'record' && mockRecordOn }));
+
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { StyleSheet } from 'react-native';
 import { router } from 'expo-router';
@@ -43,6 +46,7 @@ function local(day: number, hour: number, eventType = 'meal'): { occurredAt: str
 const OLD_RECORD = new Date(2020, 0, 1, 9).toISOString();
 
 beforeEach(() => {
+  mockRecordOn = false;
   mockReadMonth.mockReset();
   mockReadRecordStart.mockReset();
   mockReadRecordStart.mockResolvedValue(OLD_RECORD);
@@ -55,6 +59,15 @@ const today = new Date().getDate();
 const finished = today - 1; // days in the window over an old record
 
 describe('CoverageDoor', () => {
+  it('opens Record on everything where Record is open for the account (CUL-3335)', async () => {
+    mockRecordOn = true;
+    mockReadMonth.mockResolvedValue([local(today, 8)]);
+    const t = render(<CoverageDoor />);
+    await waitFor(() => expect(t.getByTestId('coverage-door-row')).toBeTruthy());
+    fireEvent.press(t.getByTestId('coverage-door'));
+    expect((router.push as jest.Mock).mock.calls).toEqual([[{ pathname: '/(tabs)/history', params: { type: 'all', ts: expect.stringMatching(/^\d+$/) } }]]);
+  });
+
   it('speaks the month’s coverage through YESTERDAY once the record has answered, and opens Patterns', async () => {
     // Two rows on the 1st and one today: today is in neither number (CUL-1221).
     mockReadMonth.mockResolvedValue([local(1, 9), local(1, 21), local(today, 8)]);

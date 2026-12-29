@@ -62,7 +62,8 @@ jest.mock('../../hooks/useGapWarning', () => ({ useGapWarning: () => ({ ...mockG
 jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => true }));
 let mockFlags: Record<string, boolean>;
 jest.mock('../../hooks/useAppConfig', () => ({ ...jest.requireActual('../../hooks/useAppConfig'), useAllowlistFlag: (k: string) => mockFlags[k] === true, allowlistFlagNow: (k: string) => mockFlags[k] === true }));
-jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({ __esModule: true, default: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }) }));
+let mockScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({ __esModule: true, default: () => ({ width: 390, height: 844, scale: 3, fontScale: mockScale }) }));
 let mockAbsent = false;
 jest.mock('./WrittenSummary', () => {
   const actual = jest.requireActual('./WrittenSummary');
@@ -213,6 +214,7 @@ const anyAi = () => /AI/.test(tree());
 beforeEach(async () => {
   await seed();
   mockFlags = { record_ai: true };
+  mockScale = 1;
   mockFocused = true;
   mockAbsent = false;
   mockConsent = { ai_boundary: YES(), record_reading: YES() };
@@ -241,7 +243,8 @@ afterEach(() => {
 });
 
 describe('criterion 21: off, there is no trace of it', () => {
-  it('the page equals the page without this code, and nothing is asked', async () => {
+  it.each([['as it is', 1], ['at the largest text, as one page', 3]])('the page equals the page without this code, and nothing is asked: %s', async (_name, scale) => {
+    mockScale = scale;
     mockFlags = {};
     const off = await open();
     const withIt = tree();
@@ -268,7 +271,7 @@ describe('criterion 15: beside warnings that are known, or not at all', () => {
   it.each<[string, () => void]>([
     ['the Signal has no row', () => { mockSignal = null; }],
     ['the Signal has run out', () => { mockSignal = { ...signal(), expires_at: new Date(NOW.getTime() - 1000).toISOString() }; }],
-    ['it holds a warning the page has no words for', () => { mockSignal = signal([{ rank: 0, text: 'x', finding: { type: 'weight_loss', priorityClass: 'safety' } }]); }],
+    ['it holds a warning the page has no words for', () => { mockSignal = signal([{ rank: 0, text: 'x', finding: { type: 'something_new', priorityClass: 'safety' } }]); }],
     ['the vomiting-gap warning stands', () => { mockGap = { text: 'A gap', answered: true, failed: false }; }],
     ['the vomiting-gap warning could not be read', () => { mockGap = { text: null, answered: false, failed: true }; }],
   ])('%s', async (_name, break_) => {
@@ -479,6 +482,39 @@ describe('what is on the page', () => {
     expect(useRecordSummaryStore.getState().noted).toBe(false);
   });
 
+  // Past the size where the whole page scrolls as one, the chart is one of the list's own rows.
+  it('at the largest text the summary scrolls with the page, and a note stands under the chart, whole', async () => {
+    mockScale = 3;
+    mockRead = served({ ...ANSWER(), notes: [{ ...ANSWER().notes[0], caveat: 'It doesn’t show the food was the cause.' }] });
+    await open();
+    expect(within(screen.getByTestId('record-list')).getAllByTestId('record-summary')).toHaveLength(1);
+    lay('record-list', 300);
+    measured(600);
+    expect([has('record-summary-tuck'), has('record-summary-below')]).toEqual([true, false]);
+    fireEvent.scroll(screen.getByTestId('record-list'), { nativeEvent: { contentOffset: { x: 0, y: 200 }, contentSize: { width: 390, height: 3000 }, layoutMeasurement: { width: 390, height: 300 } } });
+    expect(useRecordSummaryStore.getState().tucked).toBe(false);
+    for (let i = 0; i < 9 && !has('record-chart-note'); i++) {
+      act(() => { fireEvent(screen.getByTestId('record-chart'), 'accessibilityAction', { nativeEvent: { actionName: 'decrement' } }); });
+      await settle();
+    }
+    lay('record-chart-note', 400);
+    const style = StyleSheet.flatten(screen.getByTestId('record-chart-note').props.style);
+    expect([style.position, style.maxHeight, style.transform, style.opacity]).toEqual([undefined, undefined, undefined, undefined]);
+    expect(shown('record-chart-note')).toContain('It doesn’t show the food was the cause.');
+    expect(useRecordSummaryStore.getState().noted).toBe(false);
+  });
+
+  it('a page that starts to scroll as one forgets the room it measured', async () => {
+    const view = await open();
+    lay('record-list', 100);
+    act(() => useRecordSummaryStore.getState().setBelow('x'));
+    mockScale = 3;
+    view.rerender(<RecordScreen />);
+    act(() => { useSyncStore.getState().bumpHydrationTick(); });
+    await settle();
+    expect([useRecordSummaryStore.getState().room, useRecordSummaryStore.getState().below]).toEqual([null, null]);
+  });
+
   it('steps aside off All, and once the entries are scrolled', async () => {
     await open();
     fireEvent.press(screen.getByTestId('record-view-vomit'));
@@ -514,6 +550,8 @@ describe('what is on the page', () => {
     expect(said.mock.calls.flat().join()).toContain('The most in any week. Nyx had 4 vomits.');
     // Over the chapter AI named, the caption says so too.
     expect(shown('record-caption')).toContain('Named by AI.');
+    // The caption is one button now, so its spoken words are given whole.
+    expect(screen.getByTestId('record-caption').props.accessibilityLabel).toContain('It doesn’t show the food was the cause.');
     fireEvent.press(screen.getByTestId('record-chart-note-close'));
     expect(has('record-chart-note')).toBe(false);
     said.mockRestore();

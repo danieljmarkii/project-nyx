@@ -69,7 +69,7 @@ describe('fewer entries never stands alone (T-9)', () => {
     const l = lineFor(rows, 'vomit', today, [visit]);
     expect([l.comparison?.before, l.comparison?.since].map((w) => [w?.count, w!.days - w!.unlogged])).toEqual([[12, 28], [2, 9]]);
     expect(l.second).toBe(
-      '2 logged in the 28 days since the last visit (entries on 9 days), 12 in the 28 before (entries on 28 days), 19 days with nothing logged in all',
+      '2 logged in the 28 days since the last visit (entries on 9 days), 12 in the 28 before (entries on 28 days). In all, 19 days with nothing logged',
     );
   });
 
@@ -78,22 +78,23 @@ describe('fewer entries never stands alone (T-9)', () => {
     const sparse = (d: string) => (d > old && d <= '2026-09-26') || (d > visit && d < '2026-12-15') || d === '2026-10-30' || d === '2026-11-01';
     const rows = [...mealDays(old, today, sparse), ...vomits([...twelve.slice(0, 1), ...twelve.slice(4), visit])];
     expect(lineFor(rows, 'vomit', today, [visit]).second).toBe(
-      '1 logged in the 28 days since the last visit (entries on 8 days), 9 in the 28 before (entries on 26 days), 47 days with nothing logged in all',
+      '1 logged in the 28 days since the last visit (entries on 8 days), 9 in the 28 before (entries on 26 days). In all, 47 days with nothing logged',
     );
   });
 
   it('a gap older than both windows says so; one inside either names both', () => {
-    const gap = (d: string) => lineFor([...mealDays(start, today, (x) => x === d), ...vomits([visit, today])], 'vomit', today, [visit]).second;
-    expect(gap('2026-10-05')).toBe('2 logged in the 28 days since the last visit, none in the 28 before, 1 day with nothing logged before that');
-    expect(gap('2026-12-05')).toBe('2 logged in the 28 days since the last visit (entries on 27 days), none in the 28 before (entries on 28 days), 1 day with nothing logged in all');
-    expect(gap('2026-11-05')).toBe('2 logged in the 28 days since the last visit (entries on 28 days), none in the 28 before (entries on 27 days), 1 day with nothing logged in all');
+    const gap = (d: string, openToday = false) => lineFor([...mealDays(start, today, (x) => x === d || (openToday && x === today)), ...vomits([visit, openToday ? '2026-12-20' : today])], 'vomit', today, [visit]).second;
+    expect(gap('2026-10-05')).toBe('2 logged in the 28 days since the last visit, none in the 28 before. Before that, 1 day with nothing logged');
+    expect(gap('2026-10-05', true)).toBe('2 logged in the 28 days since the last visit, none in the 28 before. Before that, 1 day with nothing logged. Nothing logged yet today');
+    expect(gap('2026-12-05')).toBe('2 logged in the 28 days since the last visit (entries on 27 days), none in the 28 before (entries on 28 days). In all, 1 day with nothing logged');
+    expect(gap('2026-11-05')).toBe('2 logged in the 28 days since the last visit (entries on 28 days), none in the 28 before (entries on 27 days). In all, 1 day with nothing logged');
   });
 });
 
 describe('the second pass', () => {
   it('a rise is never explained away by an old gap', () => {
     const rows = [...mealDays('2026-09-01', today, (d) => d > '2026-09-01' && d <= '2026-09-26'), ...vomits([beforeFrom, ...Array.from({ length: 12 }, (_, i) => shiftDay(visit, i))])];
-    expect(lineFor(rows, 'vomit', today, [visit]).second).toBe('12 logged in the 28 days since the last visit, 1 in the 28 before, 25 days with nothing logged before that');
+    expect(lineFor(rows, 'vomit', today, [visit]).second).toBe('12 logged in the 28 days since the last visit, 1 in the 28 before. Before that, 25 days with nothing logged');
   });
 
   it('the morning after a visit, an empty today is said', () => {
@@ -183,7 +184,8 @@ describe('every view\'s line', () => {
       const ours = line(v.key)!;
       expect([ours.strong, ours.tail]).toEqual([theirs.line1.strong, theirs.line1.tail]);
       const added = v.kind === 'symptom' ? 2 : 0;
-      expect(ours.second!.replace(/ (in all|before that)/, '').split(', ').slice(added)).toEqual(theirs.line2!.split(' · '));
+      // The same facts: beside the visit's windows, the record's own total is its own sentence.
+      expect(ours.second!.replace(/\. (In all|Before that), /, ', ').split(/, |\. /).slice(added).sort()).toEqual(theirs.line2!.split(' · ').sort());
       checked += 1;
     }
     expect(checked).toBe(7);

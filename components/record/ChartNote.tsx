@@ -22,23 +22,26 @@ interface Props {
   /** The day it was written. */
   asOfDay: string;
   today: string;
+  /** Laid over the entries under a pinned chart. False on a page that scrolls as one: there it
+   *  stands under the chart, since the list's own rows would be drawn over it. */
+  over: boolean;
   onClose: () => void;
 }
 
-export function ChartNote({ petId, note, asOfDay, today, onClose }: Props) {
+export function ChartNote({ petId, note, asOfDay, today, over, onClose }: Props) {
   const spoken = [note.title, textOf(note.body), note.caveat].filter(Boolean).join('. ');
   // It opens away from the chart, where VoiceOver's focus stays.
   useEffect(() => announceAfterFloor(spoken), [spoken]);
-  const room = useRecordSummaryStore((s) => (s.room === null ? null : s.room - FOOT));
+  const room = useRecordSummaryStore((s) => (s.room === null || !over ? null : s.room - FOOT));
   const sentence = useRef<ScrollViewInstance>(null);
   const [chart, setChart] = useState<number | null>(null);
   const [tall, setTall] = useState<number | null>(null);
   const rise = room === null || tall === null ? 0 : Math.max(0, tall - room);
   const most = room === null || chart === null ? undefined : room + chart;
   return (
-    <View style={styles.place} pointerEvents="box-none" onLayout={(e) => setChart(e.nativeEvent.layout.height)} testID="record-chart-note-place">
+    <View style={over ? styles.place : styles.under} pointerEvents="box-none" onLayout={(e) => setChart(e.nativeEvent.layout.height)} testID="record-chart-note-place">
       <View
-        style={[styles.card, { maxHeight: most, transform: [{ translateY: -rise }] }, tall === null && styles.unmeasured]}
+        style={over ? [styles.card, styles.hung, { maxHeight: most, transform: [{ translateY: -rise }] }, tall === null && styles.unmeasured] : styles.card}
         onLayout={(e) => setTall(e.nativeEvent.layout.height)}
         testID="record-chart-note"
       >
@@ -63,7 +66,9 @@ const styles = StyleSheet.create({
   // Over the chart, so its height is the most the note can rise.
   place: { position: 'absolute', left: theme.space1_5, right: theme.space1_5, top: 0, bottom: 0, zIndex: 1 },
   // It lies over the entries, which do not move.
-  card: { position: 'absolute', left: 0, right: 0, top: '100%', ...shadows.lg, paddingTop: theme.space1_5, paddingHorizontal: theme.space2, paddingBottom: theme.space1_5, borderRadius: theme.radiusMedium, backgroundColor: theme.colorSurface },
+  hung: { position: 'absolute', left: 0, right: 0, top: '100%' },
+  under: { marginHorizontal: theme.space1_5, marginBottom: theme.space1 },
+  card: { ...shadows.lg, paddingTop: theme.space1_5, paddingHorizontal: theme.space2, paddingBottom: theme.space1_5, borderRadius: theme.radiusMedium, backgroundColor: theme.colorSurface },
   unmeasured: { opacity: 0 },
   sentence: { flexGrow: 0, flexShrink: 1 },
   title: { marginRight: theme.hitTarget, marginBottom: theme.space0_5, fontFamily: theme.fontDisplay, fontSize: theme.textLG, lineHeight: theme.lineHeightLG, color: theme.colorTextPrimary },

@@ -15,9 +15,9 @@
 // A warning already in hand is drawn whatever its age, as Home draws it.
 //
 // No haptic, and no motion: it is there or it is not.
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import { ChevronRight } from 'lucide-react-native';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
+import { ChevronDown, ChevronRight } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { useGapWarning } from '../../hooks/useGapWarning';
 import { useMinuteNow } from '../../hooks/useIncidentFloorFacts';
@@ -30,9 +30,59 @@ import { loadSignalRowScreen, type SignalRowScreen } from '../../lib/signalLead'
 import { useHistoryScopeStore } from '../../store/historyScopeStore';
 import { useRecordWarningStore } from '../../store/recordWarningStore';
 import { useSyncStore } from '../../store/syncStore';
+import { STACK_FONT_SCALE } from '../ui/IdentityRow';
 import { ThemedText } from '../ui/ThemedText';
 
-export function WarningStrip({ petId }: { petId: string }) {
+/**
+ * The strip where the page pins it: over everything, always on screen (§4).
+ *
+ * At the largest text a long one is taller than the phone. There it keeps to half the page and
+ * scrolls inside that, so its last words, which can be the ask to call, are reached and the page
+ * under it still works. Other words, or another pet's, are read from their first (`onWords`), and
+ * an arrow stays under the box until its end has been seen: a cut that falls between two lines
+ * would otherwise read as the whole warning.
+ */
+export function PinnedWarning({ petId }: { petId: string }) {
+  const large = useWindowDimensions().fontScale >= STACK_FONT_SCALE;
+  const box = useRef<ScrollViewInstance>(null);
+  const seen = useRef({ y: 0, view: 0, content: 0 });
+  const [more, setMore] = useState(false);
+  const measure = (now: Partial<{ y: number; view: number; content: number }>) => {
+    Object.assign(seen.current, now);
+    const { y, view, content } = seen.current;
+    setMore(view > 0 && content - view - y > 1);
+  };
+  const onWords = useCallback(() => {
+    seen.current.y = 0;
+    box.current?.scrollTo({ y: 0, animated: false });
+    box.current?.flashScrollIndicators();
+  }, []);
+  if (!large) return <WarningStrip petId={petId} />;
+  return (
+    <View style={styles.pinned}>
+      <ScrollView
+        ref={box}
+        style={styles.box}
+        alwaysBounceVertical={false}
+        persistentScrollbar
+        scrollEventThrottle={16}
+        onLayout={(e) => measure({ view: e.nativeEvent.layout.height })}
+        onContentSizeChange={(_w, content) => measure({ content })}
+        onScroll={(e) => measure({ y: e.nativeEvent.contentOffset.y })}
+        testID="record-warning-box"
+      >
+        <WarningStrip petId={petId} onWords={onWords} />
+      </ScrollView>
+      {more ? (
+        <View style={styles.more} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" testID="record-warning-more">
+          <ChevronDown size={24} color={colorRoles.concern.textOnLight} strokeWidth={2} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+export function WarningStrip({ petId, onWords }: { petId: string; onWords?: () => void }) {
   // This tab's own reads and rebuilds; what they answer lands in the row below, as Home's do.
   useSignal();
   const nowMs = useMinuteNow();
@@ -49,10 +99,10 @@ export function WarningStrip({ petId }: { petId: string }) {
   }, [petId, known, setKnown]);
 
   if (lead === null) return null;
-  return <Warning finding={lead.finding} petId={petId} generatedAt={row?.generatedAt ?? null} nowMs={nowMs} />;
+  return <Warning finding={lead.finding} petId={petId} generatedAt={row?.generatedAt ?? null} nowMs={nowMs} onWords={onWords} />;
 }
 
-function Warning({ finding, petId, generatedAt, nowMs }: { finding: SignalFinding; petId: string; generatedAt: string | null; nowMs: number }) {
+function Warning({ finding, petId, generatedAt, nowMs, onWords }: { finding: SignalFinding; petId: string; generatedAt: string | null; nowMs: number; onWords?: () => void }) {
   // The finding's own screen, on Home's row's terms: re-read on a log, a sync or a rebuild, and
   // keyed to the finding it answers, so one finding's count is never said of another.
   const [answer, setAnswer] = useState<{ key: string; screen: SignalRowScreen } | null>(null);
@@ -75,6 +125,10 @@ function Warning({ finding, petId, generatedAt, nowMs }: { finding: SignalFindin
   }, [reads, key, hydrationTick, signalTick]);
 
   const words = warningWords(finding, answer?.key === key ? answer.screen : null, nowMs);
+  const spoken = words?.spoken ?? null;
+  useEffect(() => {
+    if (spoken !== null) onWords?.();
+  }, [petId, spoken, onWords]);
   if (words === null) return null;
   const door = warningDoor(finding);
   return (
@@ -106,6 +160,9 @@ export function BesideWarning({ petId, children }: { petId: string; children: Re
 }
 
 const styles = StyleSheet.create({
+  pinned: { flexShrink: 0, maxHeight: '50%' },
+  box: { flexGrow: 0, flexShrink: 1 },
+  more: { alignItems: 'center', flexShrink: 0 },
   strip: {
     flexDirection: 'row',
     alignItems: 'center',

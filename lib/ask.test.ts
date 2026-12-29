@@ -263,8 +263,8 @@ describe('askQuestion — the network call', () => {
 
 // What History offers for Ask's link: the trial window, or not (HV-11; the rollout flag
 // retired at GA, HV-14 / CUL-1175).
-const NO_TRIAL: AskHistoryReach = { trialWindowOffered: false };
-const TRIAL: AskHistoryReach = { trialWindowOffered: true };
+const NO_TRIAL: AskHistoryReach = { trialWindowOffered: false, recordOpen: false };
+const TRIAL: AskHistoryReach = { trialWindowOffered: true, recordOpen: false };
 
 describe('resolveTapThrough — provenance navigation (real routes only)', () => {
   it('opens a single event detail', () => {
@@ -589,5 +589,21 @@ describe('isRundownRequest — routes the rundown CTAs to /rundown, not the mode
     expect(isRundownRequest('give me a rundown of her vomiting this month')).toBe(false);
     expect(isRundownRequest('How many times has she vomited?')).toBe(false);
     expect(isRundownRequest('')).toBe(false);
+  });
+});
+
+describe('with Record open, a link that would open Patterns opens Record (CUL-3335)', () => {
+  const OPEN: AskHistoryReach = { trialWindowOffered: false, recordOpen: true };
+  it('an answer about meals finished, the only kind that names no symptom, opens Eating; an unknown kind opens everything', () => {
+    expect(resolveTapThrough({ kind: 'filter', window: '7d' }, OPEN)).toEqual({ pathname: '/(tabs)/history', params: { type: 'meal' } });
+    expect(resolveTapThrough({ kind: 'filter', symptomType: 'a_later_kind' }, OPEN)).toEqual({ pathname: '/(tabs)/history', params: { type: 'all' } });
+  });
+  it.each<NonNullable<Parameters<typeof resolveTapThrough>[0]>>([
+    { kind: 'filter', symptomType: 'vomit', window: '30d' },
+    { kind: 'filter', symptomType: 'vomit', window: 'since_trial_start' },
+    { kind: 'filter', symptomType: 'scratch', window: '7d' },
+    { kind: 'events', eventIds: ['e1'] },
+  ])('%j goes where it went: a count keeps its own days, and a deep screen is not Patterns', (tp) => {
+    expect(resolveTapThrough(tp, OPEN)).toEqual(resolveTapThrough(tp, NO_TRIAL));
   });
 });

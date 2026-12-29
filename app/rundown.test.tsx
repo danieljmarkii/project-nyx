@@ -33,6 +33,8 @@ jest.mock('../components/brand/WhorlSpinner', () => ({ WhorlSpinner: () => null 
 // The env boundary. `lib/supabase` throws at IMPORT when the anon key is unset; a bare
 // stub is enough, since the plain rundown reads the local record only.
 jest.mock('../lib/supabase', () => ({ supabase: {} }));
+let mockRecordOn = false;
+jest.mock('../hooks/useAppConfig', () => ({ useAllowlistFlag: (key: string) => key === 'record' && mockRecordOn }));
 jest.mock('../store/petStore', () => {
   const state = { activePet: { id: 'p1', name: 'Mochi' } };
   return {
@@ -62,6 +64,7 @@ const tile = (key: RundownTile['key'], label: string, tap: RundownTap): RundownT
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRecordOn = false;
   (buildRundown as jest.Mock).mockResolvedValue({
     petName: 'Mochi',
     generatedAtMs: 0,
@@ -164,6 +167,24 @@ describe('the History doors (HV-11 / CUL-1168: registered in lib/historyDoors.ts
       [history({ type: 'symptoms', window: '30d' })],
       [history({ course: 'item:zyr' })],
     ]);
+  });
+});
+
+describe('the appetite tile, a door to Patterns (CUL-3335)', () => {
+  const eating = { pathname: '/(tabs)/history', params: { type: 'meal', ts: expect.any(String) } };
+  it.each([
+    [false, '/insights'],
+    [true, eating],
+  ])('record open: %s', async (open, href) => {
+    mockRecordOn = open;
+    (buildRundown as jest.Mock).mockResolvedValue({
+      petName: 'Mochi', generatedAtMs: 0, pastMedications: [],
+      facts: { courses: [], medItemNames: new Map(), lastVisitAt: null, weighIns: [] },
+      tiles: [tile('appetite', 'Appetite', { kind: 'patterns' })],
+    });
+    const { findByLabelText } = render(<RundownScreen />);
+    fireEvent.press(await findByLabelText(/^Appetite:/));
+    expect((router.push as jest.Mock).mock.calls).toEqual([[href]]);
   });
 });
 

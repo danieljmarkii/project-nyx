@@ -280,7 +280,7 @@ export function trialPhenotypeUntimedLine(p: TrialPhenotypeFacts): string | null
  *  is timed from the last meal eaten, so a cat refusing the trial diet and vomiting minutes later
  *  reads "6h or more after eating" without it. Present-only (null at zero — never "none followed a
  *  refused meal", which would reassure over bowls rated only by exception). */
-export function trialPhenotypeRefusalLine(p: TrialPhenotypeFacts, config: MealTimingConfig): string | null {
+export function trialPhenotypeRefusalLine(p: Pick<TrialPhenotypeFacts, 'bandRows' | 'longAfterRefusalCount'>, config: MealTimingConfig): string | null {
   const long = p.bandRows.find((r) => r.band === 'long')?.count ?? 0;
   const k = Math.min(p.longAfterRefusalCount, long);
   if (k < 1) return null;

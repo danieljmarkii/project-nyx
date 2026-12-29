@@ -4,6 +4,11 @@
 // compares what each says: Home and Record never disagree on the same fixture. The stored
 // sentence is poisoned throughout, since a model may have phrased it and no model writes here.
 
+let mockScale = 1;
+jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
+  __esModule: true,
+  default: () => ({ width: 320, height: 844, scale: 3, fontScale: mockScale }),
+}));
 jest.mock('expo-router', () => ({
   router: { push: jest.fn() },
   // Focus, and a tab opened again: `mockOpened` re-runs every screen's focus effects.
@@ -50,7 +55,7 @@ jest.mock('../../lib/readCopy', () => ({ readNearBuild: async () => null }));
 jest.mock('../../lib/vetVisits', () => ({ visitMovedNearBuild: async () => null }));
 
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
 import { cancelPendingSignalRegens, type CachedFinding, type SignalFinding } from '../../lib/signal';
 import type { SignalCounts } from '../../lib/signalCounts';
@@ -60,7 +65,7 @@ import { useRecordWarningStore } from '../../store/recordWarningStore';
 import { useSyncStore } from '../../store/syncStore';
 import { SignalZone } from '../home/SignalZone';
 import { ThemedText } from '../ui/ThemedText';
-import { BesideWarning, WarningStrip } from './WarningStrip';
+import { BesideWarning, PinnedWarning, WarningStrip } from './WarningStrip';
 
 const POISON = 'MODEL WORDS: she seems better, nothing to worry about.';
 const PET = 'pet-1';
@@ -78,6 +83,10 @@ const worsening = { type: 'symptom_worsening', priorityClass: 'safety', symptomT
 const burden = { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 5, days: 4, runDays: 3, daysSinceRunEnd: 0, countArm: true, persistenceArm: true, tier: 'today', windowDays: 7 } as const;
 const eatingLess = { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 3, refusedFoodLabel: null, ratedMealsConsidered: 9 } as const;
 const redFlag = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['foreign_material'], mostRecentFlaggedIso: PHOTO_DAY, flaggedIncidentCount: 1, windowDays: 14 } as const;
+const weightLoss = {
+  type: 'weight_loss', priorityClass: 'safety', tier: 'firm', latestDay: '2026-11-14', highBeforeDay: '2026-06-15', highBeforeEnteredDay: '2026-10-09',
+  latest: { kg: 3.69, source: 'home_scale', confirmed: true }, highBefore: { kg: 4.4, source: 'home_scale', confirmed: false },
+} as const;
 const upcoming = { on: '2026-11-14', appointmentId: 'appt-1', passed: false };
 const passed = { ...upcoming, passed: true };
 const care = (state: string, more: object = {}) => ({ careState: { state, text: null, ...more } });
@@ -96,6 +105,9 @@ const CASES: [string, object][] = [
   ['refused every bowl', { ...eatingLess, allRefused: true }],
   ['sustained refusal', { ...eatingLess, trigger: 'sustained_refusal', sustainedRefusal: { meals: 4, refused: 4, picked: 0, days: 2, windowHours: 48, firstIso: PHOTO_DAY } }],
   ['a refusal this build has no name for', { ...eatingLess, trigger: 'someday' }],
+  ['weight, firm', weightLoss],
+  ['weight, soft', { ...weightLoss, tier: 'soft' }],
+  ['weight, nothing but its type', { type: 'weight_loss' }],
   ['red flag', redFlag],
   ['red flag, call now', { ...redFlag, tier: 'call_now', tierIso: PHOTO_DAY, tierReadIso: new Date().toISOString() }],
   ['red flag, an old call now', { ...redFlag, tier: 'call_now', tierIso: PHOTO_DAY, tierReadIso: PHOTO_DAY }],
@@ -280,14 +292,14 @@ describe('the summary’s slot (criterion 15)', () => {
     expect(shows()).toEqual({ strip: true, summary: false });
   });
 
-  // `weight_loss` until CUL-1414: Home has no words for it, so neither has the strip.
-  const weight = { type: 'weight_loss', priorityClass: 'safety', tier: 'firm' };
+  // A type a later server sends: Home has no words for it, so neither has the strip.
+  const unknown = { type: 'someday_loss', priorityClass: 'safety', tier: 'firm' };
   it.each<[string, unknown, boolean]>([
-    ['a safety finding with no words', [cached(weight)], false],
-    ['the same beside one with words', [cached(weight, 0), cached(chronic, 1)], true],
+    ['a safety finding with no words', [cached(unknown)], false],
+    ['the same beside one with words', [cached(unknown, 0), cached(chronic, 1)], true],
     ['the server’s vomiting-gap warning', [cached({ type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit' })], false],
     ['a safety type stored without its class', [cached({ ...chronic, priorityClass: undefined })], false],
-    ['a type and a class this build does not know', [cached({ type: 'weight_loss', tier: 'firm' })], false],
+    ['a type and a class this build does not know', [cached({ type: 'someday_loss', tier: 'firm' })], false],
     ['an entry that is nothing', [null], false],
     ['an entry with no finding', [{ rank: 0, text: 'x' }, cached(chronic, 1)], true],
     ['a photo finding with no flags', [cached({ ...redFlag, flags: undefined })], false],
@@ -472,5 +484,66 @@ describe('the door', () => {
   });
   it('a photo opens the day of its entry', async () => {
     expect(await press(redFlag)).toEqual({ filter: { kind: 'all' }, day: '2026-09-22', hint: 'Opens that day' });
+  });
+});
+
+describe('at the largest text (CUL-3328)', () => {
+  beforeEach(() => { mockScale = 3.571; });
+  afterEach(() => { mockScale = 1; });
+  const box = () => screen.getByTestId('record-warning-box');
+  const layOut = (view: number, content: number) => {
+    fireEvent(box(), 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 320, height: view } } });
+    fireEvent(box(), 'contentSizeChange', 320, content);
+  };
+  const scroll = (y: number) => fireEvent.scroll(box(), { nativeEvent: { contentOffset: { x: 0, y } } });
+  const more = () => screen.queryByTestId('record-warning-more', { includeHiddenElements: true }) !== null;
+  /** What the box itself was sent to. */
+  const moves = () => {
+    const instance = screen.UNSAFE_getByProps({ testID: 'record-warning-box', persistentScrollbar: true }).instance as { scrollTo: () => void } | null;
+    return jest.spyOn(instance ?? (ScrollView.prototype as unknown as { scrollTo: () => void }), 'scrollTo').mockImplementation(() => undefined);
+  };
+
+  it('a long warning keeps to half the page, and says there is more until its end is reached', async () => {
+    signal([cached(chronic)]);
+    render(<PinnedWarning petId={PET} />);
+    await settle();
+    layOut(400, 700);
+    expect(more()).toBe(true);
+    scroll(150);
+    expect(more()).toBe(true);
+    scroll(300);
+    expect(more()).toBe(false);
+    layOut(400, 380);
+    scroll(0);
+    expect(more()).toBe(false);
+  });
+
+  it('another warning, and another pet\'s, is read from its first word', async () => {
+    signal([cached(chronic)]);
+    const view = render(<PinnedWarning petId={PET} />);
+    await settle();
+    const to = moves();
+    layOut(400, 700);
+    scroll(300);
+    signal([cached(worsening)]);
+    await reopen();
+    expect(screen.getByTestId('record-warning').props.accessibilityLabel).toMatch(/cough/i);
+    expect(to).toHaveBeenCalledWith({ y: 0, animated: false });
+    to.mockClear();
+    const MOCHI: Pet = { ...NYX, id: 'pet-2', name: 'Mochi' };
+    usePetStore.setState({ pets: [NYX, MOCHI], activePet: MOCHI });
+    view.rerender(<PinnedWarning petId="pet-2" />);
+    await reopen();
+    expect(screen.getByTestId('record-warning')).toBeTruthy();
+    expect(to).toHaveBeenCalledWith({ y: 0, animated: false });
+  });
+
+  it('at ordinary text there is no box', async () => {
+    mockScale = 1;
+    signal([cached(chronic)]);
+    render(<PinnedWarning petId={PET} />);
+    await settle();
+    expect(screen.getByTestId('record-warning')).toBeTruthy();
+    expect(screen.queryByTestId('record-warning-box')).toBeNull();
   });
 });

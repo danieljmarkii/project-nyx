@@ -26,6 +26,7 @@ import type { SignalFinding } from './signal';
 import { chronicityWeeks, incidentFlagPhrase, isCallOnlyFinding, localHourBand, stripNameLine, symptomWord } from './signalCopy';
 import type { SignalTrialWindow } from './signalWindows';
 import { signalWindowDays } from './signalWindows';
+import { weightHeadline } from './weightFinding';
 
 /**
  * The words a title may never carry — the Change Contract's residual vetoes (spec §3.5)
@@ -118,6 +119,7 @@ const TITLED: Record<SignalFinding['type'], true> = {
   trial_response: true,
   incident_red_flag: true,
   intake_decline: true,
+  weight_loss: true,
 };
 const TITLED_TYPES: ReadonlySet<string> = new Set(Object.keys(TITLED));
 
@@ -201,6 +203,10 @@ export function signalTitle(finding: SignalFinding, trial: SignalTrialWindow | n
     case 'intake_decline':
       // The shipped name, a fact about the record.
       return stripNameLine(finding) ?? 'Signal';
+    case 'weight_loss':
+      // The one title that says "down": the drop is this finding's whole claim, in the words the
+      // spec gives it (docs/nyx-weight-lane-requirements.md §6.1), between two dated readings.
+      return weightHeadline(finding);
     default:
       return 'Signal';
   }

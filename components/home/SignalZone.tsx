@@ -659,6 +659,12 @@ export function SignalZone({
   const openSignal = useCallback(
     (finding: SignalFinding) => {
       if (!petId) return;
+      // A weight warning's evidence is the readings, and the list of them is the screen that
+      // exists for it today (CUL-1414).
+      if (finding.type === 'weight_loss') {
+        router.push({ pathname: '/weight-history', params: { petId } });
+        return;
+      }
       router.push(signalScreenHref(petId, foldIdentity(finding)));
     },
     [petId],
@@ -680,8 +686,7 @@ export function SignalZone({
   const rendered = visibleFindings(findings, withholdFallingVomit, Date.now(), trialAnchor);
   const drawn = rendered.filter((f) => hasSignalTitleRule(f.finding));
   // A SAFETY finding is never routed to the quiet line, titled or not (adversarial pass, PR-21):
-  // the server can carry a safety type this build has no row for (`weight_loss`, dark behind
-  // engines_v3_en8), and "No pattern right now" over it would assert the opposite of what the
+  // the server can carry a safety type this build has no row for, and "No pattern right now" over it would assert the opposite of what the
   // record holds. It keeps `live` — the shipped behaviour for an untitled set — never the quiet line.
   const holdsLive = drawn.length + rendered.filter((f) => f.finding.priorityClass === 'safety' && !hasSignalTitleRule(f.finding)).length;
   const displayState = deriveDisplayState(holdsLive, eventCount, hasRecentActivity, hasSubstantialHistory);
@@ -731,7 +736,11 @@ export function SignalZone({
   // set this build cannot title (an untitled safety finding, which holds `live` above). Keyed
   // on what is DRAWN, not on the state: adversarial pass 2 found the state-keyed door dropped
   // "Call your vet today ›" for exactly that set, the most worrying one.
-  const quiet = state !== 'live' || drawn.length === 0;
+  // A stack of nothing but the weight warning keeps it too, whatever it says (CUL-1414): that card
+  // had this door before its row had words, a softer ask about weight must not take "Call your vet
+  // today ›" off a cat that is not eating, and a read that failed says only its resting words.
+  const onlyWeight = drawn.length > 0 && drawn.every((f) => f.finding.type === 'weight_loss');
+  const quiet = state !== 'live' || drawn.length === 0 || onlyWeight;
 
   // The once-ever arrival is not for a warning (CUL-1937): a pet whose first warning is the
   // gap row has spent its moment, as a safety-led pet has (§4: no celebration over a
@@ -945,7 +954,12 @@ export function SignalZone({
       {/* The zone's foot. Live: "not a diagnosis", said once, beside the door to Patterns
           (CUL-1270). Quiet: the vet's call signs and the vet report (round 7, CUL-1838). */}
       {state === 'live' && drawn.length > 0 ? (
-        <SignalZoneFoot mode="live" petName={petName} />
+        <>
+          {onlyWeight ? (
+            <SignalZoneFoot mode="quiet" petName={petName} vetDoor={vetDoor} onReport={onReport} />
+          ) : null}
+          <SignalZoneFoot mode="live" petName={petName} />
+        </>
       ) : showSkeleton ? null : (
         <SignalZoneFoot mode="quiet" petName={petName} vetDoor={vetDoor} onReport={onReport} />
       )}
