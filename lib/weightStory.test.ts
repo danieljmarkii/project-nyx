@@ -43,7 +43,8 @@ describe('the request for a second weigh-in (CUL-3463, W5)', () => {
   });
 
   it('a steady fall, or a return to a low already seen, is never called one reading so far', () => {
-    for (const kgs of [[4.5, 4.23, 3.98], [4.0, 3.98, 3.81, 3.75], [4.0, 3.98, 3.75, 4.0, 3.75], [4.0, 3.98, 3.75, 3.75, 4.01, 3.75]]) {
+    for (const kgs of [[4.5, 4.23, 3.98], [4.0, 3.98, 3.81, 3.75], [4.0, 3.98, 3.75, 4.0, 3.75], [4.0, 3.98, 3.75, 3.75, 4.01, 3.75],
+      [4.4, 4.4, 4.1, 4.1, 4.42, 3.95], [4.0, 3.98, 3.75, 3.75, 4.01, 3.6]]) {
       const s = story(kgs.map((kg, i) => home(kg, `2026-0${i + 4}-01`)));
       expect([kgs, s.state, s.unconfirmed?.loneLow]).toEqual([kgs, 'drop_unconfirmed', false]);
     }

@@ -216,9 +216,9 @@ export interface UnconfirmedDrop {
   /** As `WeightRow.says`: never a reading the decision has stopped anchoring on. */
   says: { latest: WeightPoint; highBefore: WeightPoint }
   /**
-   * "One reading so far" is true: no reading since the high had already come down past half the
-   * band, and none anywhere in the window sits near or below this one. Saying it over a fall under
-   * way, or a low already read twice, would play the loss down.
+   * "One reading so far" is true: every earlier reading in the window is still near the high
+   * (within half the band). Said over a fall under way, or after a loss the app already raised, it
+   * would play the loss down. A pet that grew into its high loses the words too, the safe side.
    */
   loneLow: boolean
 }
@@ -659,12 +659,10 @@ export function weightStory(input: WeightStoryInput): WeightStory {
 
   // A row names the readings the decision may use: the latest, and the highest after the floor.
   let shb: Indexed | null = boundary.anchor
-  let shbAt = -1
   let shbSupported = true // the anchor is a level, never one reading
   for (let k = 0; k < set.length - 1; k++) {
     if (shb === null || set[k].r.kg > shb.r.kg) {
       shb = set[k]
-      shbAt = k
       shbSupported = supported(set[k], set)
     }
   }
@@ -688,7 +686,6 @@ export function weightStory(input: WeightStoryInput): WeightStory {
         const l = lines(h.kg, h.reading.r.source !== last.r.source, juvenile, planPlan)
         if (clearsSoft(h.kg - last.r.kg, l)) {
           const high = shb ?? h.reading
-          const nearLow = last.r.kg + WEIGHT_RULES.agreeBandShare * noiseBandKg(last.r.kg) + EPS
           const nearHigh = high.r.kg - WEIGHT_RULES.agreeBandShare * noiseBandKg(high.r.kg) - EPS
           return {
             state: 'drop_unconfirmed',
@@ -697,9 +694,7 @@ export function weightStory(input: WeightStoryInput): WeightStory {
             row: null,
             unconfirmed: {
               says: { latest, highBefore: point(high, shbSupported) },
-              loneLow:
-                counted.slice(0, -1).every((x) => x.r.kg > nearLow) &&
-                set.slice(shbAt + 1, lastK).every((x) => x.r.kg >= nearHigh),
+              loneLow: counted.slice(0, -1).every((x) => x.r.kg >= nearHigh),
             },
             notCounted,
           }
