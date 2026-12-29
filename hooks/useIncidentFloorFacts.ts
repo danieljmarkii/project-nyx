@@ -31,14 +31,18 @@ export function useIncidentFloorFacts(
   return facts;
 }
 
+/** The one minute clock: calls `tick` each minute until the returned stop. For a surface that must
+ *  do nothing when the minute changed nothing; one that just draws takes `useMinuteNow`. */
+export function onMinute(tick: () => void): () => void {
+  const id = setInterval(tick, 60_000);
+  return () => clearInterval(id);
+}
+
 /** The clock the floor's words resolve against, ticked once a minute while the screen is
  *  up, so a "by 9 PM" clause leaves the list when 9 PM passes rather than when the row
  *  next moves. */
 export function useMinuteNow(): number {
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 60_000);
-    return () => clearInterval(id);
-  }, []);
+  useEffect(() => onMinute(() => setNow(Date.now())), []);
   return now;
 }

@@ -163,9 +163,9 @@ Deno.test("CUL-2593: a cat's plain dip beside a turned-down usual food keeps the
 })
 
 Deno.test("CUL-2593: Ask's safety line relays the call on a cat refusing her usual food", () => {
-  // Ask leads with the first live safety card in the cached order, which is the ranker's.
-  const raw = usualFoodLead('cat', 1).map((f) => ({ type: f.type, priorityClass: f.priorityClass, payload: { text: templateIntakeDecline(f, 'Miso') } }))
-  assert.equal(leadingSafetyText(raw, 'Miso'), `Miso refused every meal you rated today — ${CALL}.`)
+  // Ask leads with the most urgent ask, then the kind; these two tie, so the ranker's order decides.
+  const raw = usualFoodLead('cat', 1).map((f) => ({ type: f.type, priorityClass: f.priorityClass, payload: { text: templateIntakeDecline(f, 'Miso'), ...f } }))
+  assert.equal(leadingSafetyText(raw, 'Miso', Date.now()), `Miso refused every meal you rated today — ${CALL}.`)
 })
 
 Deno.test('CUL-2394: as shipped, the same cat a day past her last good meal gets the floor, which leads and asks the same call', () => {

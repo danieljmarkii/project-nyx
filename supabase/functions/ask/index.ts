@@ -184,7 +184,7 @@ async function cachedSafetyLead(client: SupabaseClient, petId: string, petName: 
       console.warn('ask: ai_signals read failed, no engine findings relayed:', error.message)
       return null
     }
-    return leadingSafetyText(mapEngineFindings(data), petName)
+    return leadingSafetyText(mapEngineFindings(data), petName, Date.now())
   } catch (err) {
     console.warn('ask: ai_signals read threw, no engine findings relayed:', err instanceof Error ? err.message : String(err))
     return null
@@ -653,7 +653,7 @@ function finalizeAnswer(
 
 /** 6b's composition, exported so the visit fixture runs the handler's own step (CUL-3032). */
 export function withSafetyLead(body: AskAnswerBody, ctx: Pick<AskDataContext, 'engineFindingsRaw' | 'petName'>): AskAnswerBody {
-  return { ...body, safetyLead: leadingSafetyText(ctx.engineFindingsRaw, ctx.petName) }
+  return { ...body, safetyLead: leadingSafetyText(ctx.engineFindingsRaw, ctx.petName, Date.now()) }
 }
 
 function isVisitResult(r: unknown): r is VisitRecallResult {
@@ -835,13 +835,14 @@ async function runLivePhotoRead(
 // reads nothing but this (CUL-552 PR 2).
 export function mapEngineFindings(rows: unknown): NonNullable<AskDataContext['engineFindingsRaw']> {
   const signalRow = first((Array.isArray(rows) ? rows : []) as { findings: unknown }[])
-  const rawFindings = Array.isArray(signalRow?.findings) ? (signalRow!.findings as { text?: unknown; finding?: Record<string, unknown> }[]) : []
+  const rawFindings = Array.isArray(signalRow?.findings) ? (signalRow!.findings as ({ text?: unknown; finding?: Record<string, unknown> | null } | null)[]) : []
   return rawFindings
     .map((f) => {
-      const finding = f.finding ?? {}
-      return { type: finding.type, priorityClass: finding.priorityClass, payload: { text: f.text, ...finding } }
+      const finding = f?.finding ?? {}
+      return { type: finding.type, priorityClass: finding.priorityClass, payload: { text: f?.text, ...finding } }
     })
-    .filter((f) => typeof f.type === 'string')
+    // A safety card whose type cannot be read still leads (CUL-3505); `engineFindings` drops it for the model.
+    .filter((f) => typeof f.type === 'string' || f.priorityClass === 'safety')
 }
 
 async function fetchContext(
@@ -1310,7 +1311,7 @@ export const handler = async (req: Request): Promise<Response> => {
         : buildDeflection('llm_unavailable', ctx.petName)
       return answerResponse({
         ...withheld,
-        safetyLead: leadingSafetyText(ctx.engineFindingsRaw, ctx.petName),
+        safetyLead: leadingSafetyText(ctx.engineFindingsRaw, ctx.petName, Date.now()),
         conversationCredited: alreadyCredited,
       })
     }

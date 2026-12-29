@@ -16,6 +16,9 @@
 //   - the §9 cap gates (per-conversation, monthly conversation credit, message backstop);
 //   - injection-via-note (AC-14): a note is data — the validator still gates the output.
 
+import type { IncidentRedFlagFinding, IntakeDeclineFinding, SymptomBurdenFinding } from '../generate-signal/detection.ts'
+import { templateBurden, templateIncidentRedFlag, templateIntakeDecline } from '../generate-signal/phrasing.ts'
+import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import { strict as assert } from 'node:assert'
 import {
   ASK_CAPS,
@@ -28,6 +31,7 @@ import {
   conversationAlreadyCredited,
   dispatchTool,
   isSubstantiveOutcome,
+  GENERIC_SAFETY_LEAD,
   leadingSafetyText,
   priorAssistantTurns,
   resolveAskCaps,
@@ -785,13 +789,13 @@ Deno.test('sanitizeFollowups: caps at max and handles non-arrays', () => {
 })
 
 Deno.test('leadingSafetyText: returns the first live safety finding verbatim, else null (A4 #6)', () => {
-  assert.equal(leadingSafetyText([]), null)
-  assert.equal(leadingSafetyText([{ type: 'reflection', priorityClass: 'insight', payload: { text: 'noted' } }]), null)
+  assert.equal(leadingSafetyText([], 'Biscuit', NOW), null)
+  assert.equal(leadingSafetyText([{ type: 'reflection', priorityClass: 'insight', payload: { text: 'noted' } }], 'Biscuit', NOW), null)
   assert.equal(
     leadingSafetyText([
       { type: 'reflection', priorityClass: 'insight', payload: { text: 'insight text' } },
       { type: 'symptom_worsening', priorityClass: 'safety', payload: { text: 'Biscuit has had loose stool on 5 of the last 7 days — worth a word with your vet.' } },
-    ]),
+    ], 'Biscuit', NOW),
     'Biscuit has had loose stool on 5 of the last 7 days — worth a word with your vet.',
   )
 })
@@ -804,13 +808,13 @@ Deno.test('EN-9 AC 7: a watched concern leads only when nothing raised is live, 
   const raised = { type: 'symptom_chronicity', priorityClass: 'safety', payload: { text: 'Coughing for Nyx … worth a word with your vet.', careState: { state: 'raised' } } }
   const back = { type: 'symptom_chronicity', priorityClass: 'safety', payload: { text: 'Back because the vomiting is coming more often. … worth booking a vet visit.', careState: { state: 'raised_again' } } }
   // Even where a stale or edited cache put the watched one first.
-  assert.equal(leadingSafetyText([watched, raised]), raised.payload.text)
-  assert.equal(leadingSafetyText([watched, back]), back.payload.text)
+  assert.equal(leadingSafetyText([watched, raised], 'Nyx', NOW), raised.payload.text)
+  assert.equal(leadingSafetyText([watched, back], 'Nyx', NOW), back.payload.text)
   // D1: a care state planted on an escalation never demotes it.
-  const intake = { type: 'intake_decline', priorityClass: 'safety', payload: { text: 'Intake …', careState: { state: 'with_vet' } } }
-  assert.equal(leadingSafetyText([intake, watched]), intake.payload.text)
+  const intake = { type: 'intake_decline', priorityClass: 'safety', payload: { text: 'Intake …', species: 'dog', trigger: 'consecutive_low', careState: { state: 'with_vet' } } }
+  assert.equal(leadingSafetyText([intake, watched], 'Nyx', NOW), intake.payload.text)
   // Alone, it still leads: a watched concern is never dropped from the safety lead.
-  assert.equal(leadingSafetyText([watched]), watched.payload.text)
+  assert.equal(leadingSafetyText([watched], 'Nyx', NOW), watched.payload.text)
   // The verdicts a model could hang on "with your vet" are rejected (BRK-13).
   const allowed = new Set(['16', '14', '3'])
   for (const bad of [
@@ -826,10 +830,139 @@ Deno.test('EN-9 AC 7: a watched concern leads only when nothing raised is live, 
 })
 
 Deno.test('leadingSafetyText: a safety-class finding with no text still surfaces (keys on class, not prose)', () => {
-  const lead = leadingSafetyText([{ type: 'symptom_worsening', priorityClass: 'safety', payload: {} }], 'Biscuit')
+  const lead = leadingSafetyText([{ type: 'symptom_worsening', priorityClass: 'safety', payload: {} }], 'Biscuit', NOW)
   assert.ok(lead && lead.includes('safety flag') && lead.includes('Biscuit'))
   // No safety class present ⇒ still null (silence ≠ wellness, never a manufactured lead).
-  assert.equal(leadingSafetyText([{ type: 'reflection', priorityClass: 'insight', payload: {} }], 'Biscuit'), null)
+  assert.equal(leadingSafetyText([{ type: 'reflection', priorityClass: 'insight', payload: {} }], 'Biscuit', NOW), null)
+})
+
+// ── CUL-3505: the saved safety cards read against the clock ──────────────────────────
+const HOURS = 3_600_000
+const SOFT_LOW = 'Luna has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.'
+/** Luna's saved "eating less" card, written when her last good meal was `hours` before NOW. */
+const unfed = (hours: number, over: Record<string, unknown> = {}) => ({
+  type: 'intake_decline', priorityClass: 'safety',
+  payload: {
+    text: SOFT_LOW, type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat',
+    daysBelowBaseline: 1, refusedFoodLabel: null, noGoodMeal24h: false, lastGoodMealIso: new Date(NOW - hours * HOURS).toISOString(), ...over,
+  } as Record<string, unknown>,
+})
+const safetyCard = (type: string, text: string, over: Record<string, unknown> = {}) => ({ type, priorityClass: 'safety', payload: { text, type, priorityClass: 'safety', ...over } })
+const FIRMED = `Luna has eaten less than usual today, and hasn't eaten most of any meal you rated in the last 24 hours — ${FLOOR_ASK.inline}.`
+
+Deno.test('CUL-3505: a cat saved at 20 hours is quoted as saved until the 24 hours run out, and says the call from then', () => {
+  const saved = [unfed(20)]
+  assert.equal(leadingSafetyText(saved, 'Luna', NOW), SOFT_LOW)
+  assert.equal(leadingSafetyText(saved, 'Luna', NOW + 4 * HOURS - 1), SOFT_LOW)
+  assert.equal(leadingSafetyText(saved, 'Luna', NOW + 4 * HOURS), FIRMED)
+  // A dog's card has no 24 hour floor: its saved words stand at any hour.
+  assert.equal(leadingSafetyText([unfed(20, { species: 'dog' })], 'Luna', NOW + 40 * HOURS), SOFT_LOW)
+})
+
+Deno.test('CUL-3505: every partial card says the call past 24 hours, in the words Home says', () => {
+  const said = (over: Record<string, unknown>) => leadingSafetyText([unfed(25, over)], 'Luna', NOW)
+  assert.equal(said({ daysBelowBaseline: 3 }), FIRMED.replace('today,', 'for 3 days,'))
+  assert.equal(said({ trigger: 'refused_normal_food', refusedFoodLabel: 'tuna pâté' }), `Luna just turned down tuna pâté, which Luna normally eats, and hasn't eaten most of any meal you rated in the last 24 hours — ${FLOOR_ASK.inline}.`)
+  assert.equal(said({ trigger: 'refused_then_vomited', text: 'Luna vomited soon after turning down a meal.' }), `Luna vomited soon after turning down a meal. Luna hasn't eaten most of any meal you rated in the last 24 hours, so ${FLOOR_ASK.inline}.`)
+})
+
+Deno.test('CUL-3505: a card that asks for less never leads her once the call is due, and the saved order breaks a tie', () => {
+  const burdenSoon = safetyCard('symptom_burden', 'Luna has vomited 4 times in the last 7 days — worth booking a vet visit soon.', { tier: 'soon' })
+  const chronic = safetyCard('symptom_chronicity', 'Since August … worth booking a vet visit.', { tier: 'firm' })
+  const watched = safetyCard('symptom_chronicity', 'Your vet knows.', { tier: 'firm', careState: { state: 'with_vet' } })
+  const flag = safetyCard('incident_red_flag', "The read of Luna's vomit says to call your vet now.", { tier: 'call_now' })
+  // The refused-then-vomited card is saved UNDER the burden card, whose kind leads its own.
+  const vomitedAfter = unfed(20, { trigger: 'refused_then_vomited', text: 'Luna vomited soon after turning down a meal.' })
+  assert.equal(leadingSafetyText([burdenSoon, vomitedAfter, chronic], 'Luna', NOW), burdenSoon.payload.text)
+  assert.match(String(leadingSafetyText([burdenSoon, vomitedAfter, chronic], 'Luna', NOW + 5 * HOURS)), /call your vet today/)
+  assert.equal(leadingSafetyText([watched, chronic, unfed(25)], 'Luna', NOW), FIRMED)
+  // A red flag still leads her: the calls keep the order of their kinds.
+  assert.equal(leadingSafetyText([unfed(25), flag], 'Luna', NOW), flag.payload.text)
+  const stool = safetyCard('incident_red_flag', "The read of Luna's stool says to call your vet today.", { tier: 'call_today' })
+  assert.equal(leadingSafetyText([flag, stool], 'Luna', NOW), flag.payload.text)
+})
+
+Deno.test('CUL-3505: a field that is missing or cannot be read counts as met, and never prints a broken count', () => {
+  for (const over of [
+    { lastGoodMealIso: undefined }, { lastGoodMealIso: null }, { lastGoodMealIso: 'yesterday' }, { lastGoodMealIso: NOW }, { lastGoodMealIso: {} },
+    { species: undefined, lastGoodMealIso: undefined }, { trigger: undefined, lastGoodMealIso: undefined },
+    { daysBelowBaseline: undefined, lastGoodMealIso: undefined }, { daysBelowBaseline: 'two', lastGoodMealIso: undefined },
+    { trigger: 'refused_normal_food', refusedFoodLabel: { a: 1 }, lastGoodMealIso: undefined },
+    { text: undefined, trigger: undefined, lastGoodMealIso: undefined }, { text: 7, lastGoodMealIso: undefined },
+  ]) {
+    const said = String(leadingSafetyText([unfed(1, over)], 'Luna', NOW))
+    assert.match(said, /^Luna .*call your vet today\.$/, JSON.stringify(over))
+    assert.doesNotMatch(said, /undefined|NaN|object|null/, JSON.stringify(over))
+  }
+  // Nothing under the class at all still surfaces.
+  for (const payload of [undefined, null, 'x']) assert.ok(leadingSafetyText([{ type: 'intake_decline', priorityClass: 'safety', payload }], 'Luna', NOW))
+  assert.equal(leadingSafetyText([unfed(1)], 'Luna', NaN), FIRMED) // a clock that cannot be read
+})
+
+Deno.test('CUL-3505: a card that cannot be read never lets a softer one lead', () => {
+  const soft = safetyCard('symptom_chronicity', 'Since August … worth a word with your vet.', { tier: 'standard' })
+  // No tier, and its own words say to call.
+  const burden = safetyCard('symptom_burden', `Luna has vomited on 3 days in a row — ${DEFERENTIAL_ASK.inline}.`)
+  assert.equal(leadingSafetyText([burden, unfed(1, { species: 'dog' })], 'Luna', NOW), burden.payload.text)
+  // No words: the generic line, never the softer card's. A card as urgent that has words says it better.
+  for (const wordless of [unfed(1, { allRefused: true, text: '' }), unfed(1, { trigger: 'sustained_refusal', text: undefined }), safetyCard('incident_red_flag', ''), safetyCard('symptom_burden', '', { tier: 'today' })]) {
+    assert.equal(leadingSafetyText([soft, wordless], 'Luna', NOW), `${GENERIC_SAFETY_LEAD.replace('{pet}', 'Luna')} ${FLOOR_ASK.imperative}`)
+    assert.equal(leadingSafetyText([soft, wordless, unfed(25)], 'Luna', NOW), FIRMED)
+  }
+  assert.equal(leadingSafetyText([safetyCard('symptom_worsening', '', { tier: 'soft' }), soft], 'Luna', NOW), soft.payload.text)
+  // No class on a type that is only ever a safety card.
+  assert.equal(leadingSafetyText([soft, { ...unfed(25), priorityClass: undefined }], 'Luna', NOW), FIRMED)
+})
+
+Deno.test('CUL-3505: a card that leads as a call always says to call, and a sentence that says so is never touched', () => {
+  const burden = safetyCard('symptom_burden', `Luna has vomited on 3 days in a row — ${DEFERENTIAL_ASK.inline}.`, { tier: 'today' })
+  // Adversarial pass 2: each of these ranks over the burden card on its fields, with soft saved words.
+  for (const over of [
+    { trigger: undefined }, { trigger: undefined, species: 'dog' }, { allRefused: true }, { allRefused: true, species: undefined },
+    { trigger: 'sustained_refusal' }, { trigger: 'sustained_refusal', species: 'dog' },
+  ]) {
+    for (const hours of [5, 30]) {
+      for (const saved of [[burden, unfed(hours, over)], [unfed(hours, over), burden], [unfed(hours, over)]]) {
+        assert.match(String(leadingSafetyText(saved, 'Luna', NOW)), /call (your vet|to your vet) today/i, `${JSON.stringify(over)} ${hours}`)
+      }
+    }
+  }
+  // A call now is never said as today: not wordless, not in soft words, not by a worded card beside it.
+  for (const text of ['', 'Luna: worth a look.', `Luna: ${FLOOR_ASK.inline}.`]) {
+    assert.match(String(leadingSafetyText([safetyCard('incident_red_flag', text, { tier: 'call_now' }), burden], 'Luna', NOW)), / Call your vet now\.$/)
+  }
+  const now = safetyCard('incident_red_flag', "The read of Luna's stool says to call your vet now.", { tier: 'call_now' })
+  for (const text of ['', `Luna: ${FLOOR_ASK.inline}.`]) {
+    assert.equal(leadingSafetyText([safetyCard('incident_red_flag', text, { tier: 'call_today' }), now], 'Luna', NOW), now.payload.text)
+  }
+  // Every call the engine words is quoted to the letter.
+  const at = new Date(NOW - 4 * HOURS).toISOString()
+  const flag = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], mostRecentFlaggedIso: at, flaggedIncidentCount: 1, windowDays: 14 }
+  const low = { ...unfed(30).payload, noGoodMeal24h: true, ratedMealsConsidered: 9 }
+  const facts = { meals: 5, refused: 5, picked: 0, days: 2, windowHours: 48, firstIso: at, firstLocalDay: '2026-07-17' }
+  const burdenFacts = { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 5, days: 4, runDays: 3, daysSinceRunEnd: 0, countArm: true, persistenceArm: true, windowDays: 7, tier: 'today' }
+  const words: [Record<string, unknown>, string][] = [
+    ...[{}, { tier: 'call_today', tierIso: at }, { tier: 'call_now', tierIso: at }, { tier: 'call_now', tierIso: at, laterCallTodayIso: at }, { tier: 'call_now', tierIso: at, callOnly: true, flags: [] }]
+      .map((o) => ({ ...flag, ...o })).map((f): [Record<string, unknown>, string] => [f, templateIncidentRedFlag(f as unknown as IncidentRedFlagFinding, 'Luna')]),
+    ...[{}, { allRefused: true }, { trigger: 'refused_normal_food' }, { trigger: 'sustained_refusal', sustainedRefusal: facts }, { trigger: 'sustained_refusal', sustainedRefusal: facts, species: 'dog' }]
+      .map((o): Record<string, unknown> => ({ ...low, ...o })).map((f): [Record<string, unknown>, string] => [f, templateIntakeDecline(f as unknown as IntakeDeclineFinding, 'Luna')]),
+    ...[{}, { persistenceArm: false }].map((o) => ({ ...burdenFacts, ...o })).map((f): [Record<string, unknown>, string] => [f, templateBurden(f as unknown as SymptomBurdenFinding, 'Luna')]),
+  ]
+  for (const [f, text] of words) assert.equal(leadingSafetyText([{ type: f.type, priorityClass: 'safety', payload: { ...f, text } }], 'Luna', NOW), text)
+})
+
+Deno.test("CUL-3505: Ask's own reply checks pass every firmed line, so none can be dropped as unsafe", () => {
+  for (const over of [
+    {}, { daysBelowBaseline: 3 }, { trigger: 'refused_normal_food', refusedFoodLabel: 'tuna pâté' }, { trigger: 'refused_normal_food' },
+    { trigger: 'refused_then_vomited', text: "Luna vomited within 30 minutes of turning down a meal on 2 days since December 27. That's worth mentioning to your vet." },
+    { trigger: undefined, text: '' },
+  ]) {
+    const said = String(leadingSafetyText([unfed(25, over)], 'Luna', NOW))
+    assert.match(said, /call your vet today/)
+    for (const mode of ['data', 'general'] as const) {
+      assert.deepEqual(validateAnswer({ text: said, allowedNumerals: collectNumerals(said), mode }), { ok: true }, said)
+    }
+  }
 })
 
 Deno.test('buildDeflection: carries a null safetyLead (the handler sets it structurally)', () => {

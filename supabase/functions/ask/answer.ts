@@ -95,6 +95,7 @@ import { localDayIndex } from '../../../lib/utils.ts'
 import type { VisitBlock } from './visits.ts'
 import { TIER_WORDS, type TierDisplay } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
+import { compareAsks, intakeSentenceAt, UNKNOWN_KIND, urgencyOf, WARNING_URGENCY, warningKind, type WarningFields } from '../../../lib/warningClock.ts'
 
 // ── Model & loop bounds ─────────────────────────────────────────────────────────
 
@@ -209,8 +210,8 @@ export interface AskAnswerBody {
   detail: string
   component: ComponentDescriptor | null
   provenance: AnswerProvenance | null
-  /** A live engine SAFETY finding, relayed VERBATIM, that leads the answer (§7.2 — safety
-   *  insights always lead and are never dropped; Principle 3). Set STRUCTURALLY by the I/O
+  /** A live engine SAFETY finding, in the engine's words as the clock reads them now, that leads
+   *  the answer (§7.2 — safety insights always lead and are never dropped; Principle 3). Set STRUCTURALLY by the I/O
    *  layer from the engine's cached findings — NOT model-discretionary — so a symptom
    *  question can never return a bare count without the live safety finding beside it (the
    *  A4 adversarial #6 fix). Null when the engine is silent (silence ≠ wellness). */
@@ -1533,32 +1534,66 @@ export function sanitizeFollowups(followups: unknown, max = 3): string[] {
 export const GENERIC_SAFETY_LEAD =
   "The Signal has a safety flag up for {pet} right now — open Home to see it, and your vet is the best call if you're worried."
 
-/** The verbatim text of the leading live SAFETY finding in the engine's cached findings, or
- *  null. Operates on the ctx.engineFindingsRaw shape ([{ type, priorityClass, payload:{text} }])
- *  so the I/O layer can attach it STRUCTURALLY to every model-path answer (the A4 adversarial
- *  #6 fix — a live safety finding is never model-discretionary). Keys on the safety CLASS:
- *  the engine's own text (produced + validated by generate-signal) when present, else the
- *  generic lead — so a safety finding with empty prose still surfaces, never vanishes. */
+/** The text of the live SAFETY finding that asks for the most at `nowMs`, or null. Operates on the
+ *  ctx.engineFindingsRaw shape ([{ type, priorityClass, payload:{text} }]) so the I/O layer can
+ *  attach it STRUCTURALLY to every model-path answer (the A4 adversarial #6 fix — a live safety
+ *  finding is never model-discretionary). Keys on the safety CLASS: the engine's own text (produced
+ *  + validated by generate-signal) when present, else the generic lead — so a safety finding with
+ *  empty prose still surfaces, never vanishes.
+ *
+ *  Read against the clock (CUL-3505): the text and the order were saved at the engine's run, and a
+ *  cat's 24 hours without a good meal can run out after it. So the pick and the words are Home's own
+ *  (`lib/warningClock.ts`), at the time of the answer. `nowMs` is required so no caller forgets it.
+ *  Every other sentence the engine writes is quoted verbatim.
+ *
+ *  The cache is owner-writable, so a card that cannot be read is taken as the louder one: one whose
+ *  own words say to call is a call whatever its fields say, a safety type with no class is still a
+ *  safety card, and a wordless card more urgent than every worded one leads with the generic line.
+ *  Ask shows the sentence alone, where Home draws its own ask beside it, so a card that leads as a
+ *  call and does not say so gets the call after it, "now" on a call now. Every call the engine words
+ *  says so.
+ *
+ *  A concern the vet knows about (EN-9, CUL-1417; care-state spec §3.3, AC 7) still leads when it is
+ *  the only one, and never ahead of a raised one, whatever order the cache holds. */
 export function leadingSafetyText(
   raw: { type?: unknown; priorityClass?: unknown; payload?: unknown }[] | null | undefined,
-  petName = 'your pet',
+  petName: string,
+  nowMs: number,
 ): string | null {
-  let hasSafetyClass = false
-  // EN-9 (Engines v3 PR-23, CUL-1417; care-state spec §3.3, AC 7): a concern the owner said the
-  // vet knows about ("with your vet") is still a safety finding and still leads when it is the
-  // only one, but never ahead of a raised one. The engine already ranks it there; this does not
-  // trust the cache's order alone, because the cache is owner-writable.
-  const watched: string[] = []
-  for (const f of raw ?? []) {
-    if (f?.priorityClass !== 'safety') continue
-    hasSafetyClass = true
-    const text = (f.payload as { text?: unknown } | null)?.text
-    if (typeof text !== 'string' || !text.trim()) continue
-    if (isWatchedPayload(f.type, f.payload)) watched.push(text.trim())
-    else return text.trim()
-  }
-  if (watched.length > 0) return watched[0]
-  return hasSafetyClass ? GENERIC_SAFETY_LEAD.replace('{pet}', petName) : null
+  const cards = (raw ?? []).flatMap((f) => {
+    const payload = (typeof f?.payload === 'object' && f.payload !== null ? f.payload : {}) as WarningFields & { text?: unknown }
+    const finding = { ...payload, type: f?.type }
+    if (f?.priorityClass !== 'safety' && warningKind(finding) === UNKNOWN_KIND) return []
+    const text = intakeSentenceAt(finding, petName, typeof payload.text === 'string' ? payload.text : '', nowMs).trim()
+    const says = (ask: string) => text.toLowerCase().includes(ask)
+    const saysCall = CALL_ASKS.some(says)
+    const watched = isWatchedPayload(finding.type, finding)
+    const urgency = !watched && saysCall ? WARNING_URGENCY.call : urgencyOf(finding, watched, nowMs)
+    // The call this card owes the owner, and whether its own words already make it.
+    const callsNow = finding.type === 'incident_red_flag' && finding.tier === 'call_now'
+    const owes = urgency !== WARNING_URGENCY.call ? null : callsNow ? CALL_NOW : FLOOR_ASK.imperative
+    return [{ ...finding, text, urgency, owes, said: callsNow ? says(CALL_ASKS[0]) : saysCall }]
+  })
+  if (cards.length === 0) return null
+  // The sort is stable: a tie keeps the engine's order.
+  cards.sort((a, b) => compareAsks(a, b, (f) => f.urgency))
+  // A call now sets the call for the whole class, wherever the saved order put it.
+  const top = cards.filter((f) => f.urgency === cards[0].urgency)
+  const owes = top.some((f) => f.owes === CALL_NOW) ? CALL_NOW : cards[0].owes
+  const worded = top.find((f) => f.owes === owes && f.text !== '')
+  const lead = worded?.text ?? GENERIC_SAFETY_LEAD.replace('{pet}', petName)
+  return owes !== null && worded?.said !== true ? `${lead} ${owes}` : lead
+}
+
+const CALL_NOW = `${TIER_WORDS.call_now.label}.`
+/** The asks that say to call, now first then today, as every engine sentence spells them. */
+const CALL_ASKS: readonly string[] = [TIER_WORDS.call_now.label.toLowerCase(), FLOOR_ASK.inline, DEFERENTIAL_ASK.inline]
+
+/** A calendar day that exists: "2026-02-30" is refused, never rolled into March. */
+function isRealDay(v: unknown): boolean {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
+  const ms = Date.parse(`${v}T00:00:00Z`)
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === v
 }
 
 /** A cached CONCERN whose care state carries no ask: `with_vet`, `recheck_booked`, or
@@ -1567,9 +1602,15 @@ export function leadingSafetyText(
  *  escalation is never quieted (AC 3). */
 export function isWatchedPayload(type: unknown, payload: unknown): boolean {
   if (type !== 'symptom_chronicity' && type !== 'symptom_worsening') return false
-  const state = ((payload as { careState?: unknown } | null)?.careState as { state?: unknown } | undefined)?.state
+  const care = (payload as { careState?: unknown } | null)?.careState as { state?: unknown; bookedVisit?: unknown } | null | undefined
+  const state = care?.state
   // CUL-2652: the engine quiets chronicity only; on a worsening card it is a tampered cache.
-  if (state === 'visit_booked') return type === 'symptom_chronicity'
+  // A booking that cannot be read keeps the ask, as Home does (`careStateQuietsAsk`, lib/careState.ts).
+  if (state === 'visit_booked') {
+    const visit = (care?.bookedVisit ?? {}) as { on?: unknown; appointmentId?: unknown; passed?: unknown }
+    return type === 'symptom_chronicity' && isRealDay(visit.on) &&
+      typeof visit.appointmentId === 'string' && visit.appointmentId !== '' && typeof visit.passed === 'boolean'
+  }
   return state === 'with_vet' || state === 'recheck_booked'
 }
 

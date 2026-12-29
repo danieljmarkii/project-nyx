@@ -20,6 +20,7 @@ import {
 import { bannerCopy, selectCrossPetSafetyFinding, validateBannerPhrasing } from '../lib/signalCopy';
 import { holdsWarning, raises } from '../lib/signalKept';
 import { QUIET_STRETCH_MS } from '../lib/signalWatching';
+import { onMinute } from './useIncidentFloorFacts';
 import { currentSignOutEpoch } from '../lib/signOutEpoch';
 
 export interface SignalState {
@@ -345,6 +346,11 @@ export interface CrossPetBanner {
   rest: string;
 }
 
+function sameBanner(a: CrossPetBanner | null, b: CrossPetBanner | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.petId === b.petId && a.petName === b.petName && a.photoPath === b.photoPath && a.text === b.text && a.rest === b.rest;
+}
+
 // Cross-pet safety banner (multi-pet §4, mock A3). On the active pet's home,
 // surfaces ONE calm banner when ANOTHER (non-active, non-archived) pet has a
 // safety-class finding cached. CACHE-ONLY read, like the Signal itself (no live
@@ -357,6 +363,10 @@ export interface CrossPetBanner {
 // read that is slow, fails, or lands between the server's delete and its next insert says nothing
 // about a warning this phone has already read. When one comes down is `keepAnswer`'s rule alone
 // (`lib/signal.ts`), so this banner, Home and Record never disagree about a pet.
+//
+// And on the minute (CUL-3505): a cat's 24 hours without a good meal can run out while Home sits
+// open, which changes both the words and which pet leads. That redraw reads only the rows in hand,
+// and one that would say the same thing changes nothing.
 export function useCrossPetSafetyBanner(): CrossPetBanner | null {
   const { pets, activePet } = usePetStore();
   // Re-read when a regen completes for ANY pet (signalTick), not only on focus /
@@ -365,6 +375,8 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
   // instead of lingering until the next Home re-focus (B-150).
   const signalTick = useSyncStore((s) => s.signalTick);
   const [banner, setBanner] = useState<CrossPetBanner | null>(null);
+  // What `banner` holds, so a minute that would say the same thing sets no state at all.
+  const shown = useRef<CrossPetBanner | null>(null);
   const activePetId = activePet?.id ?? null;
   // Stable effect dep: the set of NON-active pet ids. Re-runs when the household
   // changes (add / archive / un-archive / switch), not on every unrelated store
@@ -377,11 +389,16 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
 
   useFocusEffect(
     useCallback(() => {
+      const show = (next: CrossPetBanner | null) => {
+        if (sameBanner(shown.current, next)) return;
+        shown.current = next;
+        setBanner(next);
+      };
       const others = usePetStore.getState().pets.filter((p) => p.id !== activePetId);
       // Single-pet households (and the no-active-pet onboarding moment) never see a
       // banner — zero reads, zero chrome (spec §0 / QA case 8).
       if (others.length === 0) {
-        setBanner(null);
+        show(null);
         return;
       }
 
@@ -393,7 +410,7 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
           const nowMs = Date.now();
           const selected = selectCrossPetSafetyFinding(candidates, nowMs);
           if (!selected) {
-            setBanner(null);
+            show(null);
             return;
           }
           const copy = bannerCopy(selected.finding, selected.pet.name, nowMs);
@@ -402,10 +419,10 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
           // TEMPLATE (`screened`), never the owner's words: a food called "Healthy
           // Weight" or a dog called Trigger once silenced a real safety finding here.
           if (!validateBannerPhrasing(copy.screened)) {
-            setBanner(null);
+            show(null);
             return;
           }
-          setBanner({
+          show({
             petId: selected.pet.id,
             petName: selected.pet.name,
             photoPath: selected.pet.photo_path,
@@ -416,10 +433,11 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
           // Runs inside the shared row's callback, so a throw here would reach whichever screen
           // read it. No banner rather than a broken one (silence never reassures).
           console.warn('[useSignal] cross-pet banner failed:', e);
-          setBanner(null);
+          show(null);
         }
       };
       const unfollow = onSignalAnswered(draw);
+      const stopClock = onMinute(draw);
       draw();
       // Reads each other pet's row and kicks a stale regen (§4). One call a pet: the reads inside a
       // call are in turn, so one that hangs would keep every later pet's warning from being asked for.
@@ -429,7 +447,10 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
           console.warn('[useSignal] cross-pet read failed:', e);
         });
       }
-      return unfollow;
+      return () => {
+        stopClock();
+        unfollow();
+      };
     }, [activePetId, otherPetsKey, signalTick]),
   );
 
