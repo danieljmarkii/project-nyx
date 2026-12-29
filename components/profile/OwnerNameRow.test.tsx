@@ -24,11 +24,11 @@ jest.mock('../../lib/supabase', () => ({
 
 jest.mock('../../lib/profile', () => ({
   fetchDisplayName: jest.fn(() => Promise.resolve({ status: 'ok', displayName: 'Dan' })),
-  updateDisplayName: jest.fn(),
+  saveOwnerName: jest.fn(),
 }));
 
-import { render, waitFor } from '@testing-library/react-native';
-import { fetchDisplayName } from '../../lib/profile';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { fetchDisplayName, saveOwnerName } from '../../lib/profile';
 import { supabase } from '../../lib/supabase';
 import { OwnerNameRow } from './OwnerNameRow';
 
@@ -69,4 +69,19 @@ describe('OwnerNameRow', () => {
       ).toBeTruthy();
     },
   );
+
+  it('Return on an untouched field saves nothing, so a failed load cannot clear her name', async () => {
+    (fetchDisplayName as jest.Mock).mockResolvedValueOnce({ status: 'error' });
+    const { findByPlaceholderText } = render(<OwnerNameRow />);
+    fireEvent(await findByPlaceholderText('Add your name'), 'submitEditing');
+    expect(saveOwnerName).not.toHaveBeenCalled();
+  });
+
+  it('clearing the field saves the empty name', async () => {
+    (saveOwnerName as jest.Mock).mockResolvedValueOnce({ status: 'written', displayName: null });
+    const { findByDisplayValue, findByText } = render(<OwnerNameRow />);
+    fireEvent.changeText(await findByDisplayValue('Dan'), '');
+    fireEvent.press(await findByText('Save'));
+    await waitFor(() => expect(saveOwnerName).toHaveBeenCalledWith('u1', ''));
+  });
 });

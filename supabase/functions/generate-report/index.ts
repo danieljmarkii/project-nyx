@@ -89,7 +89,7 @@ import {
   validWindow,
   type ComposerPart,
 } from './composer.ts'
-import { buildDocumentV2, type DocumentV2 } from './documentV2.ts'
+import { buildDocumentV2, type DocumentV2, ownerNameOf } from './documentV2.ts'
 import { draftLeadIO, leadSourceOf, parseAiLeadRequest, runAiLeadForDraft, settleLeadForKeep } from './aiLead/run.ts'
 import { isUuid, keepCopy, openCopy, parseKeepRequest, parseOpenRequest, reapStaleDrafts, saveDraft, savedCopyIO, type DraftInput, type Rendered, type KeepRequest, type SaveResult, type SharedVia } from './savedCopy.ts'
 import { renderPrintV2 } from './renderPrintV2.ts'
@@ -2360,16 +2360,21 @@ export async function openForPet(
 
 /**
  * CUL-2290 — the v2 colophon's owner, read only on the v2 path (a v1 request never reads these
- * columns). The surname comes ONLY from `last_name` (spec §5.7), never the email fallback v1's
- * owner line takes. RLS scopes the row to the caller. A failed read prints "Kept by the owner":
- * the name is omitted, never guessed, and the report still renders.
+ * columns). `display_name` is the name she last gave (CUL-3436): the parts count only while they
+ * still spell it, since a build older than that fix saved Settings to `display_name` alone and
+ * left the sign up parts behind. Changed, it prints whole; cleared, "Kept by the owner". The
+ * surname comes ONLY from `last_name` (spec §5.7), never the email fallback v1's owner line takes.
+ * RLS scopes the row to the caller. A failed read prints "Kept by the owner": the name is
+ * omitted, never guessed, and the report still renders.
  */
 async function readOwnerNames(supabase: SupabaseClient): Promise<{ firstName: string | null; lastName: string | null } | null> {
   try {
-    const { data, error } = await supabase.from('user_profiles').select('first_name, last_name').maybeSingle()
+    const { data, error } = await supabase.from('user_profiles').select('display_name, first_name, last_name').maybeSingle()
     if (error || !data) return null
-    const row = data as { first_name: string | null; last_name: string | null }
-    return { firstName: row.first_name ?? null, lastName: row.last_name ?? null }
+    const row = data as { display_name: string | null; first_name: string | null; last_name: string | null }
+    const shown = row.display_name?.trim() || null
+    const parts = { firstName: row.first_name?.trim() || null, lastName: row.last_name?.trim() || null }
+    return shown === ownerNameOf(parts) ? parts : { firstName: shown, lastName: null }
   } catch {
     return null
   }
