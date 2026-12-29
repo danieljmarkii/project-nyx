@@ -1,0 +1,162 @@
+// CUL-3340: with no yes on file, no note text and neither free-text read field reaches the model.
+// Run with: deno test --allow-read=supabase/functions supabase/functions/ask/words.test.ts
+//
+// Proven on the request body. The REAL handler runs, with the real supabase client, over a stubbed
+// network. The stub answers a table read the way PostgREST does: only the columns the query asked
+// for. Marked text sits in every field the rule names and in an earlier answer; each request to the
+// model is then searched for it. The yes case proves the marks would be found if they were sent.
+
+import * as assert from 'node:assert/strict'
+import { handler } from './index.ts'
+import { WORDS_UNREAD_RULE } from './answer.ts'
+import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
+
+type Row = Record<string, unknown>
+const UID = '11111111-1111-4111-8111-111111111111'
+const OTHER = '22222222-2222-4222-8222-222222222222'
+const PET = '33333333-3333-4333-8333-333333333333'
+const EVENT = '44444444-4444-4444-8444-444444444444'
+const FRESH = '55555555-5555-4555-8555-555555555555'
+const FIELDS = ['PLANTED-NOTE', 'PLANTED-DESCRIPTION', 'PLANTED-FOREIGN-NOTE']
+const EARLIER = 'PLANTED-EARLIER-ANSWER'
+
+const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString()
+const yes = (scope: string, over: Row = {}): Row => ({ user_id: UID, scope, granted: true, copy_version: RECORD_READING_COPY_VERSION, ...over })
+const read = (event_id: string): Row => ({
+  event_id, pet_id: PET, incident_type: 'vomit', status: 'completed', dismissed_at: null, edited_at: ago(1),
+  description: 'PLANTED-DESCRIPTION', colour: 'yellow', contents: ['foam'], consistency: null, blood_present: 'fresh_red', bile_present: null,
+  foreign_material_present: 'yes', foreign_material_note: 'PLANTED-FOREIGN-NOTE', stool_consistency: null, stool_blood_present: null, stool_mucus_present: null,
+  recommendation: 'worth_a_call', tier: null, engine_flags: null, contextual_flags: null, visual_flags: null, read_text: 'There is blood in this one.',
+  intake_correction_at: null, intake_correction_meals: null, intake_correction_unrated: null, intake_correction_most_or_all: null,
+})
+const event = (id: string, h: number): Row => ({
+  id, pet_id: PET, event_type: 'vomit', occurred_at: ago(h), occurred_at_confidence: 'witnessed', occurred_at_earliest: null, occurred_at_latest: null,
+  notes: 'PLANTED-NOTE', event_attachments: [{ id: 'a' }], deleted_at: null,
+})
+
+/** Top-level columns of a PostgREST select, embeds kept whole. */
+function columns(select: string): string[] {
+  const out: string[] = []
+  let depth = 0
+  let cur = ''
+  for (const ch of select) {
+    if (ch === '(') depth++
+    if (ch === ')') depth--
+    if (ch === ',' && depth === 0) { out.push(cur); cur = '' } else cur += ch
+  }
+  return [...out, cur].map((c) => c.trim().split(/[!(:]/)[0]).filter(Boolean)
+}
+
+interface Run { sent: string[]; selects: string[]; body: Row }
+
+async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFails = false): Promise<Run> {
+  const sent: string[] = []
+  const selects: string[] = []
+  let live = false // the photo read Ask runs itself has written its row
+  const tool = (name: string, input: Row) => ({ type: 'tool_use', id: `t-${name}-${sent.length}`, name, input })
+  // Every tool that can carry an entry's words, then an answer.
+  const script = [
+    [tool('recent_events', { window: '30d' }), tool('last_symptom', { symptom_type: 'vomit' })],
+    [tool('recall_event', { event_id: EVENT }), tool('read_photo', { event_id: EVENT }), tool('read_photo', { event_id: FRESH })],
+    [tool('provide_answer', { headline: 'Biscuit vomited, and it is in the record.', detail: '', feature_tool: 'recent_events' })],
+  ]
+  const tables: Record<string, () => Row[]> = {
+    pets: () => [{ id: PET, user_id: UID, name: 'Biscuit', species: 'dog' }],
+    app_config: () => [{ key: 'ask_enabled', value: { enabled: false, allowlist: [UID] } }],
+    events: () => [event(EVENT, 30), event(FRESH, 5)],
+    event_ai_analysis: () => live ? [read(EVENT), read(FRESH)] : [read(EVENT)],
+  }
+  const net = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    if (url.hostname === 'api.anthropic.com') {
+      sent.push(String(init?.body))
+      return Response.json({ content: script[sent.length - 1], stop_reason: 'tool_use' })
+    }
+    if (url.pathname.startsWith('/auth/')) return Response.json({ id: UID, aud: 'authenticated', role: 'authenticated' })
+    if (url.pathname.startsWith('/functions/')) { live = true; return Response.json({ success: true }) }
+    if (url.pathname.includes('/rpc/')) return Response.json([{ day_count: 1, month_count: 1 }])
+    const table = url.pathname.split('/').pop()!
+    if (table === 'ai_consent' && (consent === 'fails' || (readingFails && (url.searchParams.get('select') ?? '').includes('scope')))) return Response.json({ message: 'unreachable' }, { status: 500 })
+    const select = url.searchParams.get('select') ?? '*'
+    selects.push(`${table}: ${select}`)
+    let rows = table === 'ai_consent' ? (consent as Row[]) : (tables[table]?.() ?? [])
+    for (const [k, v] of url.searchParams) {
+      if (v.startsWith('eq.')) rows = rows.filter((r) => !(k in r) || String(r[k]) === v.slice(3))
+      if (v.startsWith('in.(')) { const list = v.slice(4, -1).split(',').map((x) => x.replace(/"/g, '')); rows = rows.filter((r) => list.includes(String(r[k]))) }
+    }
+    const cols = columns(select)
+    const out = cols.includes('*') ? rows : rows.map((r) => Object.fromEntries(cols.map((c) => [c, r[c] ?? null])))
+    const accept = new Headers(init?.headers).get('Accept') ?? ''
+    if (accept.includes('vnd.pgrst.object')) {
+      return out.length ? Response.json(out[0]) : Response.json({ code: 'PGRST116', details: 'The result contains 0 rows', message: 'none' }, { status: 406 })
+    }
+    return Response.json(out, { headers: { 'content-range': out.length ? `0-${out.length - 1}/${out.length}` : '*/0' } })
+  }) as typeof fetch
+
+  const real = { fetch: globalThis.fetch, env: Deno.env.get, warn: console.warn }
+  const env: Record<string, string> = { SUPABASE_URL: 'http://db.test', SUPABASE_ANON_KEY: 'anon', SUPABASE_SERVICE_ROLE_KEY: 'service', ANTHROPIC_API_KEY: 'key' }
+  globalThis.fetch = net
+  Deno.env.get = (k: string) => env[k]
+  console.warn = () => {}
+  try {
+    const res = await handler(new Request('http://localhost/ask', {
+      method: 'POST', headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pet_id: PET, question: 'What happened last time?', conversation, timezone: 'America/New_York' }),
+    }))
+    return { sent, selects, body: await res.json() }
+  } finally {
+    globalThis.fetch = real.fetch
+    Deno.env.get = real.env
+    console.warn = real.warn
+  }
+}
+
+const BEFORE = [{ role: 'user', content: 'When did Biscuit last vomit?' }, { role: 'assistant', content: `You wrote: ${EARLIER}`, substantive: true }]
+const opts = { sanitizeOps: false, sanitizeResources: false } // the supabase client keeps a timer
+
+Deno.test('CUL-3340 — with both yeses the words are sent, so the search below can find them', opts, async () => {
+  const { sent, body } = await ask([yes('ai_boundary'), yes('record_reading')], BEFORE)
+  assert.equal(body.outcome, 'answer')
+  assert.equal(sent.length, 3)
+  for (const mark of [...FIELDS, EARLIER]) assert.ok(sent.some((b) => b.includes(mark)), `${mark} was not sent under a yes`)
+  assert.ok(sent.every((b) => !b.includes('WORDS YOU CANNOT SEE')))
+})
+
+const NO: [string, Row[], boolean?][] = [
+  ['never asked', [yes('ai_boundary')]],
+  ['a no', [yes('ai_boundary'), yes('record_reading', { granted: false })]],
+  ['a yes to older words', [yes('ai_boundary'), yes('record_reading', { copy_version: '2026-01-01' })]],
+  ['somebody else’s yes', [yes('ai_boundary'), yes('record_reading', { user_id: OTHER })]],
+  ['a word for yes', [yes('ai_boundary'), yes('record_reading', { granted: 'true' })]],
+  ['the second read fails', [yes('ai_boundary'), yes('record_reading')], true],
+]
+for (const [name, consent, readingFails] of NO) {
+  Deno.test(`CUL-3340 — ${name}: Ask answers, and none of the words is fetched or sent`, opts, async () => {
+    const { sent, selects, body } = await ask(consent, BEFORE, readingFails)
+    assert.equal(body.outcome, 'answer')
+    assert.equal(sent.length, 3)
+    for (const b of sent) {
+      for (const mark of [...FIELDS, EARLIER]) assert.ok(!b.includes(mark), `${mark} reached the model`)
+      const { system, messages } = JSON.parse(b) as { system: string; messages: Row[] }
+      assert.ok(system.endsWith(WORDS_UNREAD_RULE))
+      // The owner's own earlier question still goes; a field that was not read is absent, never null.
+      assert.ok(JSON.stringify(messages).includes('When did Biscuit last vomit?'))
+      assert.doesNotMatch(JSON.stringify(messages), /\\"(note|description|foreignMaterialNote)\\"/)
+    }
+    // The photo read Ask ran itself was re-read too, so both reads of that table are covered.
+    assert.equal(selects.filter((s) => s.startsWith('event_ai_analysis:')).length, 2)
+    for (const s of selects) assert.doesNotMatch(s, /\bnotes\b|\bdescription\b|foreign_material_note/)
+    // The signs stay: blood and the foreign object still reach the model, and the owner's line says so.
+    assert.match(sent[1], /\\"flags\\":\[\\"blood\\",\\"foreign_material\\"\]/)
+    assert.match(String(body.readLine), /what looks like blood/)
+    assert.ok(!FIELDS.some((m) => JSON.stringify(body).includes(m)))
+  })
+}
+
+Deno.test('CUL-3340 — no yes to AI at all, or a consent read that fails: nothing is sent', opts, async () => {
+  for (const consent of [[yes('record_reading')], [], 'fails'] as (Row[] | 'fails')[]) {
+    const { sent, selects } = await ask(consent)
+    assert.deepEqual(sent, [])
+    assert.ok(!selects.some((s) => s.startsWith('events:')))
+  }
+})

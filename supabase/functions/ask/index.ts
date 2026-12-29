@@ -34,7 +34,7 @@
 
 import { createClient, SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { resolveAllowlistFlagFromRows } from '../_shared/flags.ts'
-import { readAiBoundaryConsent } from '../_shared/aiConsent.ts'
+import { readAiBoundaryConsent, readRecordReadingConsent } from '../_shared/aiConsent.ts'
 // Abort each Claude tool-loop call after a bounded timeout (CUL-258). Per-call, so a
 // single hung iteration can't hold the function open; the loop stays bounded by
 // MAX_TOOL_ITERATIONS.
@@ -96,6 +96,7 @@ import {
   type PhotoReadIncident,
   modelTools,
   VISIT_RULE,
+  WORDS_UNREAD_RULE,
 } from './answer.ts'
 // CUL-3032 (§6.6): the visit summary, read by visits.ts with this caller's own client. This file
 // names no vet table (guards/visitReaders.test.ts MUST_STAY_CLEAN).
@@ -109,6 +110,7 @@ import {
   type VisitRecallResult,
 } from './visits.ts'
 import { readConsent as readVisitSummaryConsent, VISIT_SUMMARY_FLAG } from '../summarize-visit/gate.ts'
+import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -286,7 +288,13 @@ export async function runAskLoop(
   // Prior turns (last ~6, S2) as plain text — the server holds no transcript; the client
   // passes the in-memory context (D8). Each turn is DELIMITED data, never an instruction
   // (§5.4 / §6.3 — the question AND any quoted note are untrusted input).
+  //
+  // CUL-3340: an earlier answer can quote a note Ask read under a yes the owner has since taken
+  // back, and the phone sends that answer again with the next question. So without a standing yes
+  // only the owner's own turns go; a follow-up still has the questions it follows.
+  const wordsAllowed = ctx.wordsAllowed === true
   const priorMessages: ClaudeMessage[] = conversation
+    .filter((t) => wordsAllowed || t.role === 'user')
     .slice(-MAX_CONTEXT_TURNS)
     .map((t) => ({ role: t.role, content: t.content }))
 
@@ -318,7 +326,7 @@ export async function runAskLoop(
         body: JSON.stringify({
           model,
           max_tokens: VISION_MAX_TOKENS,
-          system: (generalEnabled ? GENERAL_SYSTEM_PROMPT : SYSTEM_PROMPT) + (visitRecall ? VISIT_RULE : ''),
+          system: (generalEnabled ? GENERAL_SYSTEM_PROMPT : SYSTEM_PROMPT) + (visitRecall ? VISIT_RULE : '') + (wordsAllowed ? '' : WORDS_UNREAD_RULE),
           tools: modelTools(visitRecall),
           tool_choice: { type: 'any' }, // force a tool call each turn — never free prose
           messages,
@@ -386,7 +394,7 @@ export async function runAskLoop(
           const plan = planPhotoRead(ctx, eventId, liveReadsUsed)
           if (plan.action === 'run') {
             liveReadsUsed++ // count the invoke BEFORE it runs — bounds the loop even on failure
-            result = await runLivePhotoRead(client, plan.eventId, plan.eventType, plan.incidentType, { petName: ctx.petName, timezone: ctx.timezone, species: ctx.species })
+            result = await runLivePhotoRead(client, plan.eventId, plan.eventType, plan.incidentType, { petName: ctx.petName, timezone: ctx.timezone, species: ctx.species }, ctx.wordsAllowed === true)
           } else {
             result = buildPhotoReadResult(plan)
           }
@@ -625,7 +633,15 @@ function first<T>(v: T | T[] | null | undefined): T | null {
 // fetchContext (the cached-read snapshot) and
 // runLivePhotoRead (the post-run re-read), so both project from the identical column set.
 const READ_COLS =
-  'event_id, incident_type, status, dismissed_at, edited_at, description, colour, contents, consistency, blood_present, bile_present, foreign_material_present, foreign_material_note, stool_consistency, stool_blood_present, stool_mucus_present, recommendation, tier, engine_flags, contextual_flags, visual_flags, read_text, intake_correction_at, intake_correction_meals, intake_correction_unrated, intake_correction_most_or_all'
+  'event_id, incident_type, status, dismissed_at, edited_at, colour, contents, consistency, blood_present, bile_present, foreign_material_present, stool_consistency, stool_blood_present, stool_mucus_present, recommendation, tier, engine_flags, contextual_flags, visual_flags, read_text, intake_correction_at, intake_correction_meals, intake_correction_unrated, intake_correction_most_or_all'
+
+// The two read columns an owner can type into. Selected only with the owner's yes to reading the
+// record (CUL-3340), like `events.notes`. Without it they are never fetched, so nothing downstream
+// has to remember to hide them. Every sign column above stays, so no flag or call depends on this.
+const readCols = (wordsAllowed: boolean): string => wordsAllowed ? `${READ_COLS}, description, foreign_material_note` : READ_COLS
+
+const EVENT_COLS = 'id, event_type, occurred_at, occurred_at_confidence, occurred_at_earliest, occurred_at_latest, event_attachments(id)'
+const eventCols = (wordsAllowed: boolean): string => wordsAllowed ? `${EVENT_COLS}, notes` : EVENT_COLS
 
 type ReadRowDb = Record<string, unknown> & { event_id: string; incident_type: string; status: string }
 
@@ -640,14 +656,15 @@ function mapReadRow(r: ReadRowDb, words: { petName: string; timezone: string | n
     status: r.status,
     dismissedAt: (r.dismissed_at as string) ?? null,
     editedAt: (r.edited_at as string) ?? null,
-    description: (r.description as string) ?? null,
+    // Undefined when the column was not selected: unread, which is not the same as empty.
+    description: r.description as string | null | undefined,
     colour: (r.colour as string) ?? null,
     contents: (r.contents as string[]) ?? null,
     consistency: (r.consistency as string) ?? null,
     bloodPresent: (r.blood_present as string) ?? null,
     bilePresent: (r.bile_present as string) ?? null,
     foreignMaterialPresent: (r.foreign_material_present as string) ?? null,
-    foreignMaterialNote: (r.foreign_material_note as string) ?? null,
+    foreignMaterialNote: r.foreign_material_note as string | null | undefined,
     stoolConsistency: (r.stool_consistency as string) ?? null,
     stoolBloodPresent: (r.stool_blood_present as string) ?? null,
     stoolMucusPresent: (r.stool_mucus_present as string) ?? null,
@@ -690,6 +707,7 @@ async function runLivePhotoRead(
   eventType: string,
   incidentType: PhotoReadIncident,
   words: { petName: string; timezone: string | null; species: string | null },
+  wordsAllowed: boolean,
 ): Promise<PhotoReadResult> {
   const fn = incidentType === 'vomit' ? 'analyze-vomit' : 'analyze-stool'
   try {
@@ -705,9 +723,9 @@ async function runLivePhotoRead(
     return photoReadOutcome(eventId, eventType, incidentType, 'unavailable')
   }
 
-  const { data } = await client.from('event_ai_analysis').select(READ_COLS).eq('event_id', eventId).maybeSingle()
+  const { data } = await client.from('event_ai_analysis').select(readCols(wordsAllowed)).eq('event_id', eventId).maybeSingle()
   if (!data) return photoReadOutcome(eventId, eventType, incidentType, 'unavailable')
-  const row = data as ReadRowDb
+  const row = data as unknown as ReadRowDb
   if (row.status === 'completed' || row.status === 'uncertain') {
     return photoReadOutcome(eventId, eventType, incidentType, 'ran', projectCachedRead(mapReadRow(row, words)))
   }
@@ -736,6 +754,7 @@ async function fetchContext(
   pet: { name: string; species: string },
   nowMs: number,
   requestTimezone: string | null,
+  wordsAllowed: boolean,
 ): Promise<AskDataContext & { recordIncomplete: string[] }> {
   const lookbackIso = new Date(nowMs - LOOKBACK_DAYS * MS_PER_DAY).toISOString()
 
@@ -763,7 +782,7 @@ async function fetchContext(
     fetchAll<EventRowDb>('events', (r) => r.id, (from, to) =>
       client
       .from('events')
-      .select('id, event_type, occurred_at, occurred_at_confidence, occurred_at_earliest, occurred_at_latest, notes, event_attachments(id)', { count: 'exact' })
+      .select(eventCols(wordsAllowed), { count: 'exact' })
       .eq('pet_id', petId)
       .is('deleted_at', null)
       .gte('occurred_at', lookbackIso)
@@ -836,7 +855,7 @@ async function fetchContext(
     fetchAll<ReadRowDb>('event_ai_analysis', (r) => r.event_id, (from, to) =>
       client
       .from('event_ai_analysis')
-      .select(READ_COLS, { count: 'exact' })
+      .select(readCols(wordsAllowed), { count: 'exact' })
       .eq('pet_id', petId)
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
@@ -876,7 +895,8 @@ async function fetchContext(
     occurred_at_confidence: string | null
     occurred_at_earliest: string | null
     occurred_at_latest: string | null
-    notes: string | null
+    /** Absent when the owner has not said yes to reading the record (CUL-3340). */
+    notes?: string | null
     event_attachments: { id: string }[] | null
   }
   const events: AskEventRow[] = eventsPull.rows.map((r) => ({
@@ -1018,6 +1038,7 @@ async function fetchContext(
     reads,
     freeFedFoodIds,
     engineFindingsRaw,
+    wordsAllowed,
     recordIncomplete,
   }
 }
@@ -1036,7 +1057,7 @@ export function withUnsentRows(pulls: readonly string[], unsentRows: unknown): s
 
 // ── Handler ─────────────────────────────────────────────────────────────────────
 
-const handler = async (req: Request): Promise<Response> => {
+export const handler = async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_HEADERS })
 
   const authHeader = req.headers.get('Authorization')
@@ -1149,8 +1170,14 @@ const handler = async (req: Request): Promise<Response> => {
     }
     const model = Deno.env.get('ASK_MODEL') || ASK_MODEL // S3 — model id via env override
 
+    // 5b. CUL-3340 (PM, 2026-12-28, "Q-2 A"): the words an owner typed on an entry need their own
+    //     yes, `record_reading`, the one Record asks for, under the wording shown today. Anything
+    //     else is a no: Ask still answers from the counts, dates and signs, and never fetches the
+    //     notes, the read's description or the foreign material note.
+    const wordsAllowed = await readRecordReadingConsent(serviceClient(), user.id, RECORD_READING_COPY_VERSION)
+
     // 6. Fetch the working set (RLS-scoped) and run the bounded plan-loop.
-    const fetched = await fetchContext(client, petId, pet as { name: string; species: string }, nowMs, requestTimezone)
+    const fetched = await fetchContext(client, petId, pet as { name: string; species: string }, nowMs, requestTimezone, wordsAllowed)
     const ctx = { ...fetched, recordIncomplete: withUnsentRows(fetched.recordIncomplete, unsentRows) }
 
     // 6a. CUL-989 — a pull that did not read to the end answers NOTHING. Ask speaks counts, dates

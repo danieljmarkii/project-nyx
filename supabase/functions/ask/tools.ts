@@ -453,14 +453,16 @@ export interface AskCachedReadRow {
   /** Non-null = the owner edited a structured field (drives the calm "Edited" marker). */
   editedAt: string | null
   // ── owner-editable structured fields (authoritative) ──
-  description: string | null
+  /** The two free-text columns: absent when the owner has not said yes to reading the record
+   *  (CUL-3340), which means unread, never empty. */
+  description?: string | null
   colour: string | null
   contents: string[] | null
   consistency: string | null
   bloodPresent: string | null // vomit_blood
   bilePresent: string | null // vomit_tristate
   foreignMaterialPresent: string | null // vomit_tristate
-  foreignMaterialNote: string | null
+  foreignMaterialNote?: string | null
   // ── stool structured fields (migration 034) ──
   stoolConsistency: string | null
   stoolBloodPresent: string | null
@@ -730,8 +732,9 @@ export interface RecalledEvent {
   id: string
   type: string
   when: AskWhen
-  /** The event's own free-text note (D2), or null. Scoped to this event only. */
-  note: string | null
+  /** The event's own free-text note (D2), or null for none. Scoped to this event only.
+   *  ABSENT when the owner has not said yes to reading the record (CUL-3340): unread, not empty. */
+  note?: string | null
   hasPhoto: boolean
   /** The override-aware cached AI read for this event, or null when no read row exists. A
    *  DISMISSED read still projects (its structured facts / present-only flags remain a
@@ -845,7 +848,7 @@ function toRecalledEvent(row: AskEventRow, reads: AskCachedReadRow[]): RecalledE
     id: row.id,
     type: row.type,
     when: toWhen(row),
-    note: row.note ?? null,
+    note: row.note,
     hasPhoto: row.hasPhoto ?? false,
     cachedRead: read ? projectCachedRead(read) : null,
   }
@@ -871,8 +874,8 @@ export interface ProjectedRead {
   incidentType: string
   status: string
   edited: boolean
-  /** Owner-facing plain-language description (editable), or null. */
-  description: string | null
+  /** Owner-facing plain-language description (editable), or null. Absent = unread (CUL-3340). */
+  description?: string | null
   /** Present-only red flags derived from the structured fields (never visual_flags). */
   flags: DerivedFlag[]
   /** The dismissible n=1 read text, or null when dismissed / absent. Relayed verbatim; the
@@ -893,7 +896,8 @@ export interface ProjectedRead {
     bloodPresent: string | null
     bilePresent: string | null
     foreignMaterialPresent: string | null
-    foreignMaterialNote: string | null
+    /** Absent = unread (CUL-3340); the flag beside it always travels. */
+    foreignMaterialNote?: string | null
     stoolConsistency: string | null
     stoolBloodPresent: string | null
     stoolMucusPresent: string | null
