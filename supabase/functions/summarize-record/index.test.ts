@@ -579,6 +579,29 @@ Deno.test('the answer that replaces it holds the line, stands, and is not writte
   }
 })
 
+Deno.test('a plain last meal after the vet opener is asked for again, told why, and the summary still comes (CUL-3457)', async () => {
+  // Doses every day and three meals in two months: the last meal is the only sign on the sheet.
+  const rare = () => { const p = new Pet().meal(40).meal(20).meal(5); for (let a = 60; a >= 0; a--) p.dose(a); return p }
+  const draft = (line: string) => ({ summary: [line], more: ['The record also lists {medicine_1}.'], notes: [], chapters: [] })
+  const opened = draft('Worth telling your vet about is {last_meal}.'), bare = draft('The record shows {last_meal}.')
+  const s = scene(rare())
+  s.during = () => { s.draft = s.sent.length === 1 ? opened : bare }
+  assertEquals((await ask(s, 'write')).body.ok, true)
+  assertEquals(s.sent.map((x) => x.model), [WRITER_MODEL, WRITER_MODEL, SECOND_LOOK_MODEL])
+  const asked = s.sent.map((x) => (JSON.parse(x.body) as { messages: { content: string }[] }).messages[0].content)
+  assertEquals(asked[0].match(/"required": true,\s*"plain": true/g)?.length, 1, 'the writer was not told first')
+  assert(asked[1].includes('{last_meal} is plain'), 'nor told why')
+  const r = await ask(s, 'read')
+  assertEquals(r.body.ok, true)
+  assert(JSON.stringify(r.body.answer).includes('the last meal logged on Dec 16') && !JSON.stringify(r.body.answer).includes('telling your vet'))
+  // An owner who logs meals keeps the opener, first time.
+  const p = rare()
+  for (let a = 40; a >= 5; a--) p.meal(a)
+  const usualOwner = scene(p, { draft: { ...opened, more: [] } })
+  assertEquals((await ask(usualOwner, 'write')).body.ok, true)
+  assertEquals(usualOwner.sent.map((x) => x.model), [WRITER_MODEL, SECOND_LOOK_MODEL])
+})
+
 Deno.test('a meal just after midnight is owed at 47 hours too, and so is its rewrite (CUL-3475)', async () => {
   const p = new Pet().meals(90, 1).meal(0, undefined, { hour: 0.5 }).signs('vomit', [70, 60, 50, 45]).sign('vomit', 20, 'Yellow with foam').exam('2026-11-14')
   const s = await written(p)

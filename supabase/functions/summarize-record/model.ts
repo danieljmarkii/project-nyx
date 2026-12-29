@@ -41,7 +41,7 @@ export const WRITER_SYSTEM = [
   '3. Facts marked "sign" never share a sentence with facts marked "food", "medicine" or "trial". Give each its own sentence.',
   '4. A sentence may open with "Worth telling your vet about is" (or "are") straight before a slot. A sentence made only of note slots opens with "You wrote". Those words appear nowhere else.',
   '5. Every fact marked "required" is in "summary".',
-  '6. Use each slot once in a sentence, and read the sentence with the slot\'s text in place: it must be good English. Put a long slot last, and say "worth telling your vet about" before it: "Worth telling your vet about is {new_food_1}." Say that only about a sign, a food or medicine first logged, or a trial, never about a count of ordinary meals.',
+  '6. Use each slot once in a sentence, and read the sentence with the slot\'s text in place: it must be good English. Put a long slot last, and say "worth telling your vet about" before it: "Worth telling your vet about is {new_food_1}." Say that only about a sign, a food or medicine first logged, or a trial, never about a count of ordinary meals, and never in a sentence with a fact marked "plain": "The record shows {last_meal}." is a good sentence for that one.',
   '7. No two notes sit on the same week.',
   'What to write.',
   '"summary": two to four sentences an owner reads first. Lead with what is happening lately. "{pet} had {vomit_visit}." is a good sentence.',
@@ -92,7 +92,7 @@ export function writerInput(sheet: Sheet): string {
     pet: { slot: '{pet}', name: sheet.petName, pronouns: pronounsFor(sheet.sex) },
     facts: sheet.facts.map((f) => ({
       slot: `{${f.id}}`, text: textOf(f), ...(f.classes.length > 0 ? { marked: f.classes } : {}),
-      ...(f.required ? { required: true } : {}), ...(f.week ? { week: f.week } : {}),
+      ...(f.required ? { required: true } : {}), ...(f.plain ? { plain: true } : {}), ...(f.week ? { week: f.week } : {}),
     })),
     facts_a_chart_note_may_use: sheet.facts.filter((f) => f.week).map((f) => f.id),
     chapters: sheet.chapters.filter((c) => c.names.length > 0).map((c) => ({ id: c.id, from: c.from, to: c.to, slots: c.names.map((n) => ({ slot: `{${n.id}}`, text: textOf(n) })) })),

@@ -17,7 +17,8 @@
 //   mixed      a sign never shares a sentence with a food, a medicine or a trial (rule 3): what
 //              joins them would read as a cause whatever the word.
 //   openers    "Worth telling your vet about is" and "You wrote" stand only whole, only first, and
-//              the second only before the owner's own notes.
+//              the second only before the owner's own notes. The first never shares a sentence with
+//              a `plain` fact: a last meal, from an owner who rarely logs one (CUL-3457).
 //   required   refused meals and every sign of the last two weeks are in the FIRST part, not under "Read the
 //              rest" (rule 4, and rule 2's other face: an omission can comfort too).
 //   length     bounds on every list.
@@ -110,6 +111,7 @@ function readSentence(raw: unknown, where: string, sheet: Sheet, byId: ReadonlyM
   const pronouns = pronounsFor(sheet.sex)
   const opener = Object.values(OPENERS).map((re) => text.match(re)?.[0]).find((x) => x !== undefined) ?? ''
   if (OPENERS.wrote.test(text) && facts.some((f) => !f.quote)) fail('"You wrote" stands only before notes')
+  if (OPENERS.vet.test(text)) for (const f of facts) if (f.plain) fail(`{${f.id}} is plain, so "Worth telling your vet about" can't be in its sentence. Give it its own, such as "The record shows {${f.id}}."`)
   const words = bare.slice(opener.length).toLowerCase().replace(/’/g, "'").match(/[^\s,;.]+/g) ?? []
   for (const w of new Set(words)) {
     // A possessive on the pet's slot leaves a bare "'s".
