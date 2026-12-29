@@ -298,6 +298,17 @@ Deno.test('CUL-3468 — the stand-in never costs a long reply its warning', opts
     const { body } = await ask(NEVER, [], false, { headline: long(n), detail: '', photo: false }, QUIET)
     for (const said of [asked.detail, general.headline, String(body.headline)]) assert.ok(said.includes(warning), said)
   }
+  // Exactly 600 characters of the model's own, however many denials were cut from among them.
+  const own = `He had a walk. ${'The walk was long. '.repeat(40).slice(0, 600 - 15 - warning.length - 2)}. ${warning}`
+  assert.equal(own.length, 600)
+  for (const cut of ['There is no note. ', 'There is no note. He slept. '.repeat(3)]) {
+    const kept = cut.replaceAll('There is no note. ', '')
+    const reply = cut + own.replace('The walk was long. '.repeat(4).slice(0, kept.length), '')
+    for (const input of [{ headline: reply, detail: '' }, { headline: 'There is no note.', detail: reply.slice('There is no note. '.length) }]) {
+      const { headline, detail } = await loop(false, { name: 'provide_answer', input }, true)
+      assert.ok(`${headline} ${detail}`.includes(warning), headline)
+    }
+  }
   // The model's own words keep their limit.
   assert.equal((await loop(false, { name: 'provide_answer', input: { headline: long(660), detail: '' } }, true)).headline.includes(warning), false)
 })

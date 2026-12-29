@@ -1422,8 +1422,8 @@ export type ValidateResult = { ok: true } | { ok: false; reason: string }
 export function validateAnswer(params: ValidateAnswerParams): ValidateResult {
   const t = (params.text ?? '').trim()
   if (t.length < 4) return { ok: false, reason: 'empty' }
-  // Less the app's own stand-in: put in after the model wrote, it must not cost a warning (CUL-3468).
-  if (t.replaceAll(WORDS_UNREAD_HEADLINE, '').length > 600) return { ok: false, reason: 'too_long' }
+  // Less the app's own stand-in and its space: put in after the model wrote, it must not cost a warning (CUL-3468).
+  if (t.replaceAll(`${WORDS_UNREAD_HEADLINE} `, '').length > 600) return { ok: false, reason: 'too_long' }
   if (t.includes('!')) return { ok: false, reason: 'exclamation' } // nyx-voice Pattern 4
   // Never reassure (G2) — unconditional. A recall/count is a factual recount, never a
   // wellness verdict; absence of a red flag is never "she's fine".
