@@ -1583,7 +1583,6 @@ describe('the largest text: the page scrolls as one', () => {
     await settle();
     expect(strip()).toBe('record-warning-box');
     expect(inList('record-warning-box')).toBe(false);
-    expect(flat(screen.getByTestId('record-warning-box'))).toMatchObject({ maxHeight: '50%', flexGrow: 0 });
   });
   it('nor when the record cannot be read', async () => {
     mockFail = () => true;

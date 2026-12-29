@@ -10,7 +10,7 @@
 // THE PAGE IS KEYED BY THE PET. A switch starts it from nothing, on All and on today (§2.1), and
 // no read for one pet has another's page to land in.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, TouchableOpacity, View, useWindowDimensions, type ScrollViewInstance } from 'react-native';
+import { StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from 'expo-router';
 import { ChevronDown } from 'lucide-react-native';
@@ -34,7 +34,7 @@ import { RecordList, type RecordListHandle } from './RecordList';
 import { RecordSearch, SearchPills } from './RecordSearch';
 import { NothingLogged, OnlyBefore, RecordBehind, RecordFailed, RecordWaiting, StateScroll } from './RecordStates';
 import { ViewShelf } from './ViewShelf';
-import { WarningStrip } from './WarningStrip';
+import { PinnedWarning } from './WarningStrip';
 import { WrittenSummary } from './WrittenSummary';
 
 export function RecordScreen() {
@@ -46,35 +46,13 @@ export function RecordScreen() {
       {pet ? (
         <>
           <PetHeader pet={pet} />
-          <Warning petId={pet.id} />
+          <PinnedWarning petId={pet.id} />
           <Page key={pet.id} pet={pet} />
         </>
       ) : (
         <StateScroll><NothingLogged petName="your pet" /></StateScroll>
       )}
     </SafeAreaView>
-  );
-}
-
-/** The warning, over everything and always on screen (§4). At the largest text a long one is
- *  taller than the phone: it keeps to half the page and scrolls inside that, so its last words,
- *  which can be the ask to call, are reached and the page under it still works. */
-function Warning({ petId }: { petId: string }) {
-  const large = useWindowDimensions().fontScale >= STACK_FONT_SCALE;
-  const box = useRef<ScrollViewInstance>(null);
-  if (!large) return <WarningStrip petId={petId} />;
-  return (
-    <ScrollView
-      ref={box}
-      style={styles.warning}
-      alwaysBounceVertical={false}
-      persistentScrollbar
-      // The bar shows for a moment when a warning lands, so the rest of it reads as there.
-      onContentSizeChange={() => box.current?.flashScrollIndicators()}
-      testID="record-warning-box"
-    >
-      <WarningStrip petId={petId} />
-    </ScrollView>
   );
 }
 
@@ -311,7 +289,6 @@ function Page({ pet }: { pet: Pet }) {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: theme.colorNeutralLight },
-  warning: { flexGrow: 0, flexShrink: 0, maxHeight: '50%' },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: theme.hitTarget, paddingHorizontal: theme.space2 },
   petDoor: { flexDirection: 'row', alignItems: 'center', minHeight: theme.hitTarget, flexShrink: 1, minWidth: 0 },
   petName: { flexShrink: 1, minWidth: 0, fontSize: theme.textXL, fontWeight: theme.weightMedium, color: theme.colorTextPrimary },
