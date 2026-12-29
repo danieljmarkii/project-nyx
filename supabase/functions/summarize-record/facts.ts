@@ -366,10 +366,10 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     if (last && lastMealOwed(last.ms, asOfMs, tz)) {
       // Two bowls at one moment: the refused one is said, whichever id sorts last.
       const refused = fed.some((e) => e.ms === last.ms && e.meal!.rating === 'refused')
-      const eaten = fed.filter((e) => dayOf(e) === dayOf(last)).every((e) => [null, 'most', 'all'].includes(e.meal!.rating))
-      const older = dayOf(last) - RARE_DAYS
-      const told = startIx <= older - RARE_DAYS + 1 && loggedIn(older - RARE_DAYS + 1, older) > 0
-      const rarely = eaten && told && rarelyLogged([...new Set(fed.map(dayOf))], todayIx)
+      // Any food left in those four weeks or since, a treat too: a log of what went wrong is about the
+      // pet, and a bowl nobody marked after it does not show she ate (adversarial pass 2).
+      const eaten = entries.filter((e) => e.meal && dayOf(e) > dayOf(last) - 2 * RARE_DAYS).every((e) => [null, 'most', 'all'].includes(e.meal!.rating))
+      const rarely = eaten && rarelyLogged([...new Set(fed.map(dayOf))], todayIx, loggedIn)
       // The phone reads these words to know the line is there (`lib/recordSummary.ts` `LAST_MEAL`).
       facts.push({ id: 'last_meal', classes: ['sign'], required: true, ...(rarely ? { plain: true as const } : {}), parts: [{ t: `the last meal logged on ${say(dayOf(last))}${refused ? ', which was refused' : ''}` }] })
     }
@@ -495,17 +495,19 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
 
 /** Is "the last meal logged on Dec 3" about the owner's habit and not the pet (CUL-3457)? `days` are
  *  the days with a meal, oldest first. Dropping the opener softens the line, so each of these keeps it
- *  (adversarial pass 1):
+ *  (adversarial passes 1 and 2):
+ *  the first meal on record less than four weeks before that one: too little to tell;
  *  any fortnight on record with a meal on more than RARE_MAX days: they were logging, and it thinned out,
  *    as it does when a pet eats less;
  *  two of the last three days up to that meal, or three of the last seven: tracking had just begun;
- *  a silence longer than any gap they left in the four weeks up to that meal. */
-function rarelyLogged(days: readonly number[], todayIx: number): boolean {
+ *  a silence longer than any gap they left in the four weeks up to that meal, or than four weeks. A gap
+ *    counts only its days with some entry: a week away says nothing about how often they log meals (pass 2). */
+function rarelyLogged(days: readonly number[], todayIx: number, loggedIn: (from: number, to: number) => number): boolean {
   const last = days[days.length - 1]
   const within = (end: number, n: number): number => days.filter((d) => d > end - n && d <= end).length
-  const gaps = days.slice(1).map((d, i) => d - days[i]).filter((_, i) => days[i] > last - 2 * RARE_DAYS)
-  return days.every((d) => within(d, RARE_DAYS) <= RARE_MAX) && within(last, 3) === 1 && within(last, 7) <= 2 &&
-    todayIx - last <= (gaps.length > 0 ? Math.max(...gaps) : 2 * RARE_DAYS)
+  const gaps = days.slice(1).flatMap((d, i) => (d > last - 2 * RARE_DAYS ? [1 + loggedIn(days[i] + 1, d - 1)] : []))
+  return last - days[0] >= 2 * RARE_DAYS && days.every((d) => within(d, RARE_DAYS) <= RARE_MAX) && within(last, 3) === 1 && within(last, 7) <= 2 &&
+    todayIx - last <= Math.min(2 * RARE_DAYS, Math.max(...gaps))
 }
 
 interface TrialDays { first: number; last: number | null; closed: boolean; name: string }

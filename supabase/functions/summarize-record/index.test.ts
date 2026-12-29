@@ -581,7 +581,7 @@ Deno.test('the answer that replaces it holds the line, stands, and is not writte
 
 Deno.test('a plain last meal after the vet opener is asked for again, told why, and the summary still comes (CUL-3457)', async () => {
   // Doses every day and two meals in two months: the last meal is the only sign on the sheet.
-  const rare = () => { const p = new Pet().meal(30).meal(5); for (let a = 60; a >= 0; a--) p.dose(a); return p }
+  const rare = () => { const p = new Pet().meal(40).meal(5); for (let a = 60; a >= 0; a--) p.dose(a); return p }
   const draft = (line: string) => ({ summary: [line], more: ['The record also lists {medicine_1}.'], notes: [], chapters: [] })
   const opened = draft('Worth telling your vet about is {last_meal}.'), bare = draft('The record shows {last_meal}.')
   const s = scene(rare())
