@@ -287,6 +287,7 @@ describe('the summary’s slot (criterion 15)', () => {
     ['the same beside one with words', [cached(weight, 0), cached(chronic, 1)], true],
     ['the server’s vomiting-gap warning', [cached({ type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit' })], false],
     ['a safety type stored without its class', [cached({ ...chronic, priorityClass: undefined })], false],
+    ['a type and a class this build does not know', [cached({ type: 'weight_loss', tier: 'firm' })], false],
     ['an entry that is nothing', [null], false],
     ['an entry with no finding', [{ rank: 0, text: 'x' }, cached(chronic, 1)], true],
     ['a photo finding with no flags', [cached({ ...redFlag, flags: undefined })], false],
@@ -306,6 +307,14 @@ describe('the summary’s slot (criterion 15)', () => {
     signal([]);
     await open();
     expect(shows()).toEqual({ strip: false, summary: false });
+  });
+
+  it('sign-out’s wipe takes both, on the spot', async () => {
+    signal([cached(chronic)]);
+    await open();
+    act(() => cancelPendingSignalRegens());
+    expect(shows()).toEqual({ strip: false, summary: false });
+    expect(useRecordWarningStore.getState().knownFor).toBeNull();
   });
 
   it('the strip leaving takes the yes with it', async () => {
@@ -357,6 +366,30 @@ describe('two screens, one answer', () => {
     const rec = await mount(record());
     expect(label(rec.view, RECORD)).toBe(label(home.view, HOME));
     expect(label(rec.view, RECORD)).toBeTruthy();
+  });
+
+  it('a warning Home reads reaches a mounted Record at once', async () => {
+    signal([]);
+    const rec = await mount(record());
+    signal([cached(redFlag)]);
+    await mount(<SignalZone />);
+    expect(label(rec.view, RECORD)).toBeTruthy();
+  });
+
+  it.each([['an empty Signal', { data: { findings: [], coverage: [], generated_at: '2026-12-01T00:00:00Z', expires_at: '2999-01-01T00:00:00Z' }, error: null }], ['no row', { data: null, error: null }]])('a slow read from before the warning, answering %s last, takes it from neither', async (_name, old) => {
+    let answer: (v: { data: unknown; error: unknown }) => void = () => {};
+    mockServer = () => new Promise((r) => (answer = r));
+    const home = await mount(<SignalZone />);
+    signal([cached({ ...eatingLess, allRefused: true })]);
+    const rec = await mount(record());
+    await home.reopen();
+    await act(async () => answer(old));
+    await settle();
+    offline();
+    await rec.reopen();
+    await home.reopen();
+    expect(label(rec.view, RECORD)).toContain('Call your vet today');
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
   });
 
   it('and Home opened offline says what Record read', async () => {

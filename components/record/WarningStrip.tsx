@@ -7,8 +7,7 @@
 // ONE ANSWER WITH HOME. `useSignal` is Home's hook and does the reading, but each screen's copy
 // of it holds its own state, and tabs stay mounted: Record could hold yesterday's empty Signal
 // under a warning Home had just read. So the strip draws from the last row ANY surface read for
-// the pet (`lastAnsweredSignal`), looked up again each time the tab is opened. The words are
-// Home's row's (`lib/recordWarning.ts`).
+// the pet (`lastAnsweredSignal`), the moment it is read. The words are Home's row's (`lib/recordWarning.ts`).
 //
 // WHAT "KNOWN" TAKES. The written summary shows only beside warnings that are known: a Signal
 // that was read, was built, has not run out (an expired one may be hiding a call that has since
@@ -16,16 +15,15 @@
 // A warning already in hand is drawn whatever its age, as Home draws it.
 //
 // No haptic, and no motion: it is there or it is not.
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
 import { ChevronRight } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { useGapWarning } from '../../hooks/useGapWarning';
 import { useMinuteNow } from '../../hooks/useIncidentFloorFacts';
 import { useSignal } from '../../hooks/useSignal';
 import { leadingWarning, warningDoor, warningWords } from '../../lib/recordWarning';
-import { isSignalCacheStale, lastAnsweredSignal, type SignalFinding } from '../../lib/signal';
+import { isSignalCacheStale, lastAnsweredSignal, onSignalAnswered, type SignalFinding } from '../../lib/signal';
 import { foldIdentity } from '../../lib/signalFold';
 import { rowReadsScreen } from '../../lib/signalHomeLine';
 import { loadSignalRowScreen, type SignalRowScreen } from '../../lib/signalLead';
@@ -35,12 +33,10 @@ import { useSyncStore } from '../../store/syncStore';
 import { ThemedText } from '../ui/ThemedText';
 
 export function WarningStrip({ petId }: { petId: string }) {
-  // Its reads land in `lastAnsweredSignal`, and each re-renders this.
+  // This tab's own reads and rebuilds; what they answer lands in the row below, as Home's do.
   useSignal();
-  const [, setOpened] = useState(0);
-  useFocusEffect(useCallback(() => setOpened((n) => n + 1), []));
   const nowMs = useMinuteNow();
-  const row = lastAnsweredSignal(petId) ?? null;
+  const row = useSyncExternalStore(onSignalAnswered, () => lastAnsweredSignal(petId)) ?? null;
   const { lead, unsaid } = leadingWarning(row?.findings ?? [], nowMs);
   const gap = useGapWarning(true);
   const gapClear = gap.answered && !gap.failed && gap.text === null;

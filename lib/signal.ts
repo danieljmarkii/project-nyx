@@ -802,6 +802,7 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
   // A read already in flight at sign-out must not write the outgoing account's row back
   // into the kept map after the wipe cleared it (rls-privacy-reviewer, CUL-1219).
   const epoch = keptEpoch;
+  const asked = ++readsAsked;
   const { data, error } = await supabase
     .from('ai_signals')
     .select('signal_text, is_building, findings, coverage, generated_at, expires_at, engine_flags')
@@ -811,7 +812,7 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
     .maybeSingle();
   if (error) throw error;
   if (!data) {
-    if (epoch === keptEpoch) lastAnsweredRows.set(petId, null);
+    if (epoch === keptEpoch) keepAnswer(petId, null, asked);
     return null;
   }
   const row: SignalCacheRow = {
@@ -824,7 +825,7 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
     engineFlags: (data as { engine_flags?: unknown }).engine_flags ?? null,
   };
   if (!Array.isArray(data.findings)) row.findingsUnreadable = true;
-  if (epoch === keptEpoch) lastAnsweredRows.set(petId, row);
+  if (epoch === keptEpoch) keepAnswer(petId, row, asked);
   return row;
 }
 
@@ -839,6 +840,25 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
 // `cancelPendingSignalRegens` (called from `wipeLocalSession`). Memory only, on purpose:
 // a copy on disk would be a new place health data rests, which is a Trust & Safety call.
 const lastAnsweredRows = new Map<string, SignalCacheRow | null>();
+/** Which read each kept row came from, in the order the reads were ASKED. Two reads of one pet can
+ *  answer out of order, and a slow one from before a rebuild must not put its older row back over
+ *  the warning the later one brought (CUL-3333). */
+const keptFrom = new Map<string, number>();
+let readsAsked = 0;
+const answerListeners = new Set<() => void>();
+
+function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
+  if (asked < (keptFrom.get(petId) ?? 0)) return;
+  keptFrom.set(petId, asked);
+  lastAnsweredRows.set(petId, row);
+  answerListeners.forEach((heard) => heard());
+}
+
+/** Calls back whenever any pet's kept row changes, sign-out's wipe included. Returns the undo. */
+export function onSignalAnswered(heard: () => void): () => void {
+  answerListeners.add(heard);
+  return () => answerListeners.delete(heard);
+}
 /** Bumped by every wipe: a read that started under an earlier epoch keeps nothing. */
 let keptEpoch = 0;
 
@@ -1233,6 +1253,8 @@ export function cancelPendingSignalRegens(): void {
   regenTrailingForLog.clear();
   // The kept rows are the signing-out account's findings (CUL-1219).
   lastAnsweredRows.clear();
+  keptFrom.clear();
+  answerListeners.forEach((heard) => heard());
   readRebuiltRows.clear();
   keptEpoch += 1;
   useSyncStore.setState({ signalAcknowledging: {} });

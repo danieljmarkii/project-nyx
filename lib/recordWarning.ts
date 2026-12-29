@@ -38,7 +38,7 @@ export interface LeadingWarning {
   unsaid: boolean;
 }
 
-/** Every safety type the client knows. One stored without its class is unreadable, not calm. */
+/** Every safety type the client knows. One stored as an insight is unreadable, not calm. */
 const SAFETY_TYPES: Record<Extract<SignalFinding, { priorityClass: 'safety' }>['type'], true> = {
   incident_red_flag: true,
   intake_decline: true,
@@ -54,7 +54,9 @@ function readOf(entry: CachedFinding | null | undefined, nowMs: number): Read {
   const finding = entry?.finding as SignalFinding | null | undefined;
   const type: unknown = finding?.type;
   if (!finding || typeof type !== 'string' || type === 'gap_shortening') return 'unsaid';
-  if (finding.priorityClass !== 'safety') return type in SAFETY_TYPES ? 'unsaid' : 'not a warning';
+  // A class that is neither of the two is unreadable, whatever the type: this build may not know it.
+  if (finding.priorityClass === 'insight') return type in SAFETY_TYPES ? 'unsaid' : 'not a warning';
+  if (finding.priorityClass !== 'safety') return 'unsaid';
   try {
     foldIdentity(finding);
     if (warningWords(finding, null, nowMs) === null) return 'unsaid';
