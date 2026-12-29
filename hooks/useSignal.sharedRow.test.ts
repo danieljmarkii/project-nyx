@@ -33,6 +33,7 @@ jest.mock('../lib/db', () => ({
 const HOUR = 3_600_000;
 const PET_A = { id: 'pet-a', name: 'Nyx' } as any;
 const PET_B = { id: 'pet-b', name: 'Mochi' } as any;
+const PET_C = { id: 'pet-c', name: 'Pip' } as any;
 const warning = {
   rank: 0,
   text: 'placeholder',
@@ -48,6 +49,10 @@ const built = (hoursAgo: number, findings: unknown[]) => ({
   generated_at: new Date(Date.now() - hoursAgo * HOUR).toISOString(),
   expires_at: new Date(Date.now() + HOUR).toISOString(),
 });
+/** Not safety class, and still a rise. */
+const rising = { rank: 0, text: 'placeholder', finding: { type: 'trial_response', priorityClass: 'insight', comparisonDirection: 'more_during_trial' } };
+const falling = { ...rising, finding: { ...rising.finding, comparisonDirection: 'fewer_during_trial' } };
+const steady = { rank: 1, text: 'placeholder', finding: { type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', direction: 'flat' } };
 const CALM = built(5, []);
 const WARNED = built(1, [warning]);
 
@@ -130,10 +135,29 @@ describe('useSignal follows the row every screen shares', () => {
     expect(result.current.findings).toEqual([]);
   });
 
-  it('an old calm row never stands in for the first read of a pet Home has not drawn', async () => {
-    await anotherScreenReads(PET_A.id, CALM);
+  it('a rise that is not safety class is drawn for a pet Home has not drawn', async () => {
+    await anotherScreenReads(PET_A.id, built(1, [rising, steady]));
+    const { result } = await mount(useSignal);
+    expect(result.current.findings).toEqual([rising, steady]);
+  });
+
+  it.each([
+    ['empty', []],
+    ['falling', [falling, steady]],
+  ])('an old %s row never stands in for the first read of a pet Home has not drawn', async (_calm, findings) => {
+    await anotherScreenReads(PET_A.id, built(5, findings));
     const { result } = await mount(useSignal);
     expect(result.current).toMatchObject({ answered: false, isLoading: true });
+  });
+
+  it('nor for a pet just switched to, after another has been drawn', async () => {
+    await anotherScreenReads(PET_B.id, CALM);
+    server[PET_A.id] = says(WARNED);
+    const { result } = await mount(useSignal);
+    expect(result.current.answered).toBe(true);
+    act(() => usePetStore.setState({ activePet: PET_B }));
+    await settle();
+    expect(result.current).toMatchObject({ petId: PET_B.id, answered: false, isLoading: true });
   });
 
   it('a switched pet’s own warning is drawn, and never the other pet’s', async () => {
@@ -178,6 +202,49 @@ describe('the banner about another pet follows it too', () => {
     const { result } = await mount(useCrossPetSafetyBanner);
     expect(result.current?.petId).toBe(PET_B.id);
     await anotherScreenReads(PET_B.id, built(0, []));
+    expect(result.current).toBeNull();
+  });
+
+  it('one pet’s hanging read never keeps the next pet’s warning from being read', async () => {
+    usePetStore.setState({ pets: [PET_A, PET_B, PET_C], activePet: PET_A });
+    server[PET_B.id] = hang;
+    server[PET_C.id] = says(WARNED);
+    const { result } = await mount(useCrossPetSafetyBanner);
+    expect(result.current?.petId).toBe(PET_C.id);
+  });
+
+  it('says the warning the server answers with, though a later stamped calm row was read first', async () => {
+    await anotherScreenReads(PET_B.id, built(0, []), says(WARNED));
+    const { result } = await mount(useCrossPetSafetyBanner);
+    expect(result.current?.petId).toBe(PET_B.id);
+    await anotherScreenReads(PET_B.id, built(-0.01, []));
+    expect(result.current).toBeNull();
+  });
+
+  it('a read still out at sign-out draws nothing of the account that left', async () => {
+    let answer: (r: Reply) => void = () => {};
+    server[PET_B.id] = () => new Promise((r) => { answer = r; });
+    const { result } = await mount(useCrossPetSafetyBanner);
+    act(() => cancelPendingSignalRegens());
+    await act(async () => answer({ data: WARNED, error: null }));
+    await settle();
+    expect(result.current).toBeNull();
+  });
+
+  it('hears nothing from the background', async () => {
+    const { result, focus } = await mount(useCrossPetSafetyBanner);
+    await focus(false);
+    await anotherScreenReads(PET_B.id, WARNED);
+    expect(result.current).toBeNull();
+  });
+
+  it('after a switch, a read of the pet now in front never brings back a banner about it', async () => {
+    server[PET_B.id] = says(WARNED);
+    const { result } = await mount(useCrossPetSafetyBanner);
+    expect(result.current?.petId).toBe(PET_B.id);
+    act(() => usePetStore.setState({ activePet: PET_B }));
+    await settle();
+    await anotherScreenReads(PET_B.id, WARNED);
     expect(result.current).toBeNull();
   });
 
