@@ -36,7 +36,7 @@ The tests found one the photograph never would. A list opened at the first day u
 
 ## What the reviews broke
 
-Two code reviews and a product review, each with every test green.
+Two code reviews, two product reviews and a second look, each with every test green.
 
 | What happened | What an owner would have seen | Now |
 |---|---|---|
@@ -47,7 +47,11 @@ Two code reviews and a product review, each with every test green.
 | A drag to the oldest screenful | The wrong day at the top | The oldest day can reach the top |
 | A read that failed after a log | Nothing said | A line says the newest entries may be missing, with *Try again* |
 
-The third row was opened by the first round's own fix. Ordering the answers one case at a time kept leaving another case, so the rule became one: every look takes a number, and a lower number never replaces a higher one.
+| A call that landed while a read was out, whose own look at the photos then failed | "Worth a call" gone, and nothing said | An answer is laid over what is on screen when it is drawn |
+
+The third row was opened by the first round's own fix, and the last by the second's. Ordering the answers one case at a time kept leaving another case, so there are now two rules: every look takes a number and a lower one never replaces a higher one, and an answer is laid over the screen as it is, never over a copy taken earlier.
+
+The second look failed on that last row. Its fix came after it, with three tests, and no reviewer has read it.
 
 ## Teach
 
