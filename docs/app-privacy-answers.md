@@ -153,6 +153,8 @@ Apple's **Health** data type is *human* health/medical data (HealthKit, Clinical
 ### 5.3 Location = **No**, deliberately, despite photos
 Photographing a food package reads the photo's **timestamp** (EXIF *date-taken*) to date the entry — **not** its location. Every upload is re-encoded, which strips GPS and other embedded metadata *before it leaves the device* (`lib/storage.ts`; policy §1 + §3). No location API is called anywhere. So neither Precise nor Coarse Location is collected. Policy §1: *"We do not collect your device's location, and we do not use photo location metadata."*
 
+The account's **time zone** (`user_profiles.timezone`, stamped from the phone's setting) is not Location by Apple's definition: it is a setting, not a position. It is named in policy §1 since 2026-12-29 and sits with **Other User Content**.
+
 ### 5.4 Support/feedback + app-version/OS → **not collected** (customer-service carve-out)
 "Contact support" and "Share feedback" build a **`mailto:`** and hand off to the user's own mail app (`app/settings/feedback.tsx`, `lib/support.ts`); the app version + OS string (`lib/appInfo.ts`) rides *inside that email*, which the user sends themselves. Nothing is transmitted to our backend, and it is optional customer-service content → Apple does not require disclosing it. Hence **Customer Support = No** and **Diagnostics = No**. (No crash/telemetry SDK exists; the policy commits to updating the label *before* adding one.)
 
@@ -207,10 +209,10 @@ Never in it: a photo, a Noticed answer (`check_in` is excluded in the query), a 
 | `intake_summary`, `intake_trend`, `top_foods`, `top_proteins`, `free_fed` | "meals: food names, types and proteins ..." |
 | `medications`: name, dose amount, active, counts, last given | "medicines: their names, the dose amount you typed ..." |
 | `weight_summary`, `diet_trial_status` | "weights and their dates, and how far along a current diet trial is" |
-| `engine_findings`: type, payload, the care state word | "Culprit's own pattern findings and warnings ... whether you told the app your vet knows" |
+| `engine_findings`: type, the whole cached payload, the care state word. The payload can hold a visit's or a booking's date (`careContext`, `careState` text), the owner's answer about their vet, and the time zone (`timeofday_clustering.timezone`) | "Culprit's own pattern findings and warnings ... the dates of past and booked vet visits, your time zone, and what you told the app about your vet" |
 | `id`, `eventIds`, `foodItemId`, `medicationId` | "the internal codes our database uses" |
 | **Only with `record_reading`:** `note`, `description`, `foreignMaterialNote`, and earlier answers in full | "Ask, reading what you've written" |
-| `visit_summary` (its own flag and its own yes): the date and lines from the notes and questions | "If visit summaries are also available on your account ..." |
+| `visit_summary` (its own flag and its own yes): the date, lines from the notes and questions, other visits' dates, whether the paperwork holds a call instruction | "If visit summaries are also available on your account ..." |
 
 ---
 
