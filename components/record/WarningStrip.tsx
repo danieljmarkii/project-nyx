@@ -10,7 +10,7 @@
 // the pet (`lastAnsweredSignal`), the moment it is read. The words are Home's row's (`lib/recordWarning.ts`).
 //
 // EVERY LIVE WARNING, most urgent first (PM, 2026-12-29, CUL-3473): each is its own box with its own
-// door, and Home's vomiting-gap warning is last. One hidden behind another was on no part of the page.
+// door, and Home's gap warnings are last. One hidden behind another was on no part of the page.
 //
 // WHAT "KNOWN" TAKES. The written summary shows only beside warnings that are known: a Signal
 // that was read, was built, has not run out (an expired one may be hiding a call that has since
@@ -26,7 +26,7 @@ import { colorRoles, theme } from '../../constants/theme';
 import { useGapWarning } from '../../hooks/useGapWarning';
 import { useMinuteNow } from '../../hooks/useIncidentFloorFacts';
 import { useSignal } from '../../hooks/useSignal';
-import { gapWarning, liveWarnings, warningDoor, warningWords, type WarningDoor, type WarningWords } from '../../lib/recordWarning';
+import { gapWarnings, liveWarnings, warningDoor, warningWords, type WarningDoor, type WarningWords } from '../../lib/recordWarning';
 import { isSignalCacheStale, lastAnsweredSignal, onSignalAnswered, type SignalFinding } from '../../lib/signal';
 import { foldIdentity } from '../../lib/signalFold';
 import { rowReadsScreen } from '../../lib/signalHomeLine';
@@ -43,9 +43,10 @@ import { ThemedText } from '../ui/ThemedText';
  * There it keeps to half the page and scrolls inside that, so its last words, which can be the ask
  * to call, are reached and the page under it still works. Other words, or another pet's, are read
  * from their first (`onWords`), and an arrow stays under the box until its end has been seen: a cut
- * that falls between two lines would otherwise read as everything there is.
+ * that falls between two lines would otherwise read as everything there is. `onHeight` is told how
+ * tall it all is, so the page can give the entries room under it.
  */
-export function PinnedWarning({ petId }: { petId: string }) {
+export function PinnedWarning({ petId, onHeight }: { petId: string; onHeight?: (height: number) => void }) {
   const box = useRef<ScrollViewInstance>(null);
   const seen = useRef({ y: 0, view: 0, content: 0 });
   const [more, setMore] = useState(false);
@@ -68,7 +69,10 @@ export function PinnedWarning({ petId }: { petId: string }) {
         persistentScrollbar
         scrollEventThrottle={16}
         onLayout={(e) => measure({ view: e.nativeEvent.layout.height })}
-        onContentSizeChange={(_w, content) => measure({ content })}
+        onContentSizeChange={(_w, content) => {
+          measure({ content });
+          onHeight?.(content);
+        }}
         onScroll={(e) => measure({ y: e.nativeEvent.contentOffset.y })}
         testID="record-warning-box"
       >
@@ -100,7 +104,6 @@ export function WarningStrip({ petId, onWords }: { petId: string; onWords?: () =
   }, [petId, known, setKnown]);
 
   const generatedAt = row?.generatedAt ?? null;
-  const gapRow = gapWarning(gap.text, row?.findings ?? []);
   return (
     <>
       {said.map(({ finding, rank }, i) => {
@@ -109,7 +112,9 @@ export function WarningStrip({ petId, onWords }: { petId: string; onWords?: () =
         const key = said.findIndex((s) => foldIdentity(s.finding) === id) === i ? id : `${id}#${rank}#${i}`;
         return <Warning key={key} finding={finding} petId={petId} generatedAt={generatedAt} nowMs={nowMs} onWords={onWords} />;
       })}
-      {gapRow !== null ? <WarningRow words={gapRow.words} door={gapRow.door} petId={petId} onWords={onWords} /> : null}
+      {gapWarnings(gap.text, row?.findings ?? []).map(({ sign, words, door }) => (
+        <WarningRow key={`gap ${sign}`} words={words} door={door} petId={petId} onWords={onWords} />
+      ))}
     </>
   );
 }

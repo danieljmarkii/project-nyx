@@ -35,7 +35,7 @@ export interface LiveWarnings {
   said: CachedFinding[];
   /** The Signal holds a warning these words do not say, so the page's warnings are not all known:
    *  a safety finding with no words here, one that cannot be read, or the server's own gap finding
-   *  (said by `gapWarning`, and no safety finding: the summary has never been read against it). */
+   *  (said by `gapWarnings`, and no safety finding: the summary has never been read against it). */
   unsaid: boolean;
 }
 
@@ -49,7 +49,14 @@ const SAFETY_TYPES: Record<Extract<SignalFinding, { priorityClass: 'safety' }>['
   weight_loss: true,
 };
 
-type Read = 'not a warning' | 'unsaid' | { asks: boolean };
+/** How soon a warning's own ask is, most urgent first. */
+const URGENCY = { call: 0, asks: 1, vetKnows: 2 } as const;
+type Read = 'not a warning' | 'unsaid' | { urgency: number };
+
+function urgencyOf(ask: string | null | undefined): number {
+  if (ask == null) return URGENCY.vetKnows;
+  return /\bcall\b.*\b(now|today)\b/i.test(ask) ? URGENCY.call : URGENCY.asks;
+}
 
 /** One stored entry. The column is a cache a client can write, so its shape is not assumed. */
 function readOf(entry: CachedFinding | null | undefined, nowMs: number): Read {
@@ -62,7 +69,7 @@ function readOf(entry: CachedFinding | null | undefined, nowMs: number): Read {
   try {
     foldIdentity(finding);
     if (warningWords(finding, null, nowMs) === null) return 'unsaid';
-    return { asks: signalHomeLine(finding, null, nowMs)?.ask != null };
+    return { urgency: urgencyOf(signalHomeLine(finding, null, nowMs)?.ask) };
   } catch (e) {
     console.warn('[record-warning] a safety finding could not be read:', e);
     return 'unsaid';
@@ -70,15 +77,16 @@ function readOf(entry: CachedFinding | null | undefined, nowMs: number): Read {
 }
 
 /**
- * The findings the strip shows: every live one in Home's order, those that still ask ahead of those
- * the vet already knows about. The server ranks them that way too; ordering them here means a row
- * that says "your vet knows" can never stand above one that says to call.
+ * The findings the strip shows, most urgent first (R-10): those that say to call now or today, then
+ * those that ask for less, then those the vet already knows about. Home's order inside each. The
+ * server's rank is by kind of finding, and one kind, meals refused and then vomiting, can say "call
+ * your vet today" from below a card that says "worth booking a vet visit".
  */
 export function liveWarnings(findings: readonly CachedFinding[], nowMs: number): LiveWarnings {
   const reads = findings.map((f) => ({ f, read: readOf(f, nowMs) }));
   const said = reads
-    .flatMap(({ f, read }) => (typeof read === 'object' ? [{ f, asks: read.asks }] : []))
-    .sort((a, b) => Number(b.asks) - Number(a.asks) || a.f.rank - b.f.rank)
+    .flatMap(({ f, read }) => (typeof read === 'object' ? [{ f, urgency: read.urgency }] : []))
+    .sort((a, b) => a.urgency - b.urgency || a.f.rank - b.f.rank)
     .map((s) => s.f);
   return { said, unsaid: reads.some((r) => r.read === 'unsaid') };
 }
@@ -164,20 +172,24 @@ function viewDoor(type: string | null): WarningDoor {
 }
 
 /**
- * Home's warning that the gaps between episodes are getting shorter: this phone's own sentence
- * (`useGapWarning`), or, as on Home, the server's finding when the phone has none, which happens
- * while another phone's vomits have not arrived. The server's is said from its hours, in the same
- * words, since its stored sentence is never read here. It carries no ask on Home either.
+ * Home's warnings that the gaps between episodes are getting shorter. The phone reads vomiting's
+ * (`useGapWarning`); the server's finding can be about another sign, and then both are said, or
+ * about vomits another phone logged that have not arrived here. The server's is said from its hours
+ * in the words Home uses for the phone's, not Home's copy of the server's sentence: stored text is
+ * never read here. When the hours cannot be read it is said with no numbers. Neither carries an ask, on Home either.
  */
-export function gapWarning(phoneText: string | null, findings: readonly CachedFinding[]): { words: WarningWords; door: WarningDoor } | null {
-  const said = (text: string, type: string) => ({ words: { above: [], headline: text, rest: [], below: [], spoken: `Warning. ${text}` }, door: viewDoor(type) });
-  if (phoneText !== null) return said(phoneText, 'vomit');
+export function gapWarnings(phoneText: string | null, findings: readonly CachedFinding[]): { sign: string; words: WarningWords; door: WarningDoor }[] {
+  const said = (sign: string, text: string) => ({ sign, words: { above: [], headline: text, rest: [], below: [], spoken: `Warning. ${text}` }, door: viewDoor(sign) });
+  const out = phoneText === null ? [] : [said('vomit', phoneText)];
   for (const f of findings) {
     const gap = f?.finding as { type?: unknown; symptomType?: unknown; recentGapsHours?: unknown } | null | undefined;
-    if (gap?.type !== 'gap_shortening' || typeof gap.symptomType !== 'string') continue;
+    if (gap?.type !== 'gap_shortening') continue;
+    const sign = typeof gap.symptomType === 'string' ? gap.symptomType : 'vomit';
+    if (out.some((o) => o.sign === sign)) continue;
+    const word = symptomWord(sign as SignalSymptomType);
     const hours = gap.recentGapsHours;
-    if (!Array.isArray(hours) || hours.length < 2 || !hours.every((h) => typeof h === 'number' && Number.isFinite(h) && h > 0)) continue;
-    return said(watchingGapRowFromHours(symptomWord(gap.symptomType as SignalSymptomType), hours), gap.symptomType);
+    const readable = Array.isArray(hours) && hours.length > 1 && hours.every((h) => typeof h === 'number' && Number.isFinite(h) && h > 0);
+    out.push(said(sign, readable ? watchingGapRowFromHours(word, hours) : `Gaps between ${word} episodes are getting shorter.`));
   }
-  return null;
+  return out;
 }

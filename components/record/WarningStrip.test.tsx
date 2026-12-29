@@ -243,6 +243,15 @@ describe('Home and Record say one thing (criterion 14)', () => {
     expect(allSaid()).toEqual(home);
   });
 
+  it('two about one thing are never drawn under one key', async () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    signal([cached(worsening, 0), cached({ ...worsening, currentDays: 6 }, 1)]);
+    render(<WarningStrip petId={PET} />);
+    await settle();
+    expect(errors.mock.calls.filter((c) => String(c[0]).includes('same key'))).toEqual([]);
+    errors.mockRestore();
+  });
+
   it('one the vet knows about stands below one that still asks', async () => {
     signal([cached({ ...chronic, ...care('with_vet', { text: 'Your vet knows.' }) }, 0), cached(eatingLess, 1)]);
     render(<WarningStrip petId={PET} />);
@@ -357,7 +366,7 @@ describe('the summary’s slot (criterion 15)', () => {
   it.each<[string, unknown, boolean]>([
     ['a safety finding with no words', [cached(unknown)], false],
     ['the same beside one with words', [cached(unknown, 0), cached(chronic, 1)], true],
-    ['the server’s vomiting-gap warning', [cached({ type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit' })], false],
+    ['the server’s vomiting-gap warning', [cached({ type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit' })], true],
     ['a safety type stored without its class', [cached({ ...chronic, priorityClass: undefined })], false],
     ['a type and a class this build does not know', [cached({ type: 'someday_loss', tier: 'firm' })], false],
     ['an entry that is nothing', [null], false],

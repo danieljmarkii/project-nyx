@@ -1590,6 +1590,33 @@ describe('the largest text: the page scrolls as one', () => {
     expect(screen.getByTestId('record-failed')).toBeTruthy();
     expect(strip()).toBe('record-warning-box');
   });
+  it('where the warnings would leave the entries no room, the page scrolls as one; one warning does not (CUL-3473)', async () => {
+    mockScale = 1;
+    await open();
+    const tall = (page: number, warnings: number) => {
+      fireEvent(screen.getByTestId('record-screen'), 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 390, height: page } } });
+      fireEvent(screen.getByTestId('record-warning-box'), 'contentSizeChange', 390, warnings);
+    };
+    tall(618, 90);
+    await settle();
+    expect(inList('record-chart')).toBe(false);
+    await press('record-caption');
+    await press('record-date-visit-2026-09-16');
+    tall(618, 190);
+    await settle();
+    expect(inList('record-chart')).toBe(true);
+    // The owner's place is kept when a warning arrives.
+    expect(text('record-caption')).toContain('Sep 13 to 19');
+    expect(daysShown()[0]).toBe('2026-09-16');
+    expect(strip()).toBe('record-warning-box');
+    expect(inList('record-warning-box')).toBe(false);
+    tall(760, 190);
+    await settle();
+    expect(inList('record-chart')).toBe(false);
+    tall(618, 0);
+    await settle();
+    expect(inList('record-chart')).toBe(false);
+  });
   it('at ordinary text too: several warnings can be tall on a short phone (CUL-3473)', async () => {
     mockScale = 1;
     await open();

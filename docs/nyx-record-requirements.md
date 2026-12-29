@@ -23,7 +23,7 @@
 | **R-7** | **The written summary comes back, as a trial that can be killed.** | 2026-12-22. "attempt to bring it back and see if it's valuable. If we build it and it's not valuable then we can kill it". |
 | **R-8** | **Weight always has an icon,** even before the first weigh in. | 2026-12-23. "I think we always show it". |
 | **R-9** | **Weight lives here and leaves the profile** on the day Record opens for that account. | 2026-12-23. "let's go w/ your recommendation". |
-| **R-10** | **The strip names every live warning,** most urgent first, not only the leading one. | 2026-12-29. "A, show every warning". |
+| **R-10** | **The strip names every live warning,** most urgent first, not only the leading one. | 2026-12-29. "A, show every warning". Drawn at commit `202e5cf8e`, `docs/drawings/record-two-warnings.png`. |
 
 ### 0.2 What these unseat
 
@@ -151,11 +151,11 @@ A card with nothing to show is absent. Each card opens the deep screen that exis
 
 ## 4. The warning strip
 
-- It shows **every live warning, most urgent first** (R-10), each in its own box and in **the app's own fixed words**, and each opens the entries behind it. That is every safety finding the Signal holds, those that still ask above those the vet knows about, then Home's vomiting-gap warning. It follows the same care state as Home, so the two never disagree.
-- With several, or at the largest text, it keeps to half the page and scrolls inside that; an arrow under it shows there is more.
+- It shows **every live warning, most urgent first** (R-10), each in its own box and in **the app's own fixed words**, never a stored sentence, and each opens the entries behind it. That is every safety finding the Signal holds, those that say to call now or today first, then those that ask for less, then those the vet knows about, and last Home's warning that the gaps between episodes are getting shorter. It follows the same care state as Home, so the two never disagree.
+- With several, or at the largest text, it keeps to half the page and scrolls inside that; an arrow under it shows there is more. Where that would leave the entries no room, the icons and the chart scroll away with them, as they do at the largest text.
 - It sits above everything, in every view, and never tucks away.
 - **No model writes, moves or rewords it.**
-- If the Signal could not be read, the strip says nothing and the written summary does not show either: AI never appears on a page whose warnings are unknown. Nor does it show beside a warning the strip has no words for, or while the vomiting-gap warning stands: the phone reads that one, so the server writes without knowing of it.
+- If the Signal could not be read, the strip says nothing and the written summary does not show either: AI never appears on a page whose warnings are unknown. Nor does it show beside a warning the strip has no words for, or while a gap warning stands: no summary has been written with one in mind.
 - It fires no haptic.
 
 ---
