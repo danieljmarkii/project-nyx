@@ -397,7 +397,9 @@ export async function runAskLoop(
       }
       if (terminal.name === 'decline') {
         const reason = String((terminal.input?.reason as string) ?? 'unsupported')
-        const clarifier = typeof terminal.input?.clarifier === 'string' ? (terminal.input.clarifier as string) : null
+        const asked = typeof terminal.input?.clarifier === 'string' ? (terminal.input.clarifier as string) : null
+        // CUL-3468: the same cut an answer gets. Nothing left means the app's own question is asked.
+        const clarifier = asked !== null && !wordsAllowed ? dropWordsDenials(asked) : asked
         const declined = buildDeflection(normalizeDeclineReason(reason), petName, clarifier)
         // A clarifying question is the model's own words, so it carries the fixed line (CUL-3340).
         const inItsWords = !wordsAllowed && declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
@@ -552,8 +554,8 @@ function finalizeAnswer(
   // CUL-3340: with the owner's words unread, a bare "there is no note" goes, in every mode.
   const wordsUnread = ctx.wordsAllowed !== true
   if (wordsUnread) {
-    headlineOut = dropWordsDenials(headlineOut)
     detailOut = dropWordsDenials(detailOut)
+    headlineOut = dropWordsDenials(headlineOut, detailOut !== '')
     if (!headlineOut && !detailOut) headlineOut = WORDS_UNREAD_HEADLINE
   }
   const combined = `${headlineOut} ${detailOut}`.trim()

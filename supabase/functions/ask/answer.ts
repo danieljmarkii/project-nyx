@@ -522,7 +522,7 @@ export const WORDS_UNREAD_RULE =
 
 /** The fixed line an owner reads whenever an answer was built without their notes. */
 export const WORDS_UNREAD_LINE = "Notes you typed on entries aren't part of this answer. Open an entry to read them."
-/** The headline when all the model wrote was about words it never saw. */
+/** Stands where a denial was: the headline when that was all the model wrote, or before what it said next. */
 export const WORDS_UNREAD_HEADLINE = "I can't see notes on entries."
 /** Stands where an earlier answer was, so the owner's questions keep their order. */
 export const EARLIER_ANSWER_WITHHELD = '(Earlier answer not shown.)'
@@ -543,15 +543,20 @@ export function priorTurnContent(turn: AskTurn, wordsAllowed: boolean): string {
 // notes: "Blood was noted, and he hasn't eaten since" is a warning (rls-privacy pass 2 lost it to a
 // wider pattern). A denial this misses still has the fixed line under it, so widening buys little
 // and can cost a warning. "noted" and "described" are never triggers: they report signs.
-const WHERE = String.raw`(?: (?:on|for|with|about) (?:(?:that|this|the|it)(?: (?:one|entry|event|vomit|stool))?))?`
+const WHERE = String.raw`(?: (?:on|for|with|about) (?:(?:(?:that|this|the|it)(?: (?:one|entry|event|vomit|stool))?)|(?:today|yesterday)['’]s (?:one|entry|event|vomit|stool)))?`
 const BARE_DENIAL_RE = new RegExp(
-  String.raw`^(?:(?:there(?:['’]s| is| was| are| were)|(?:that|this|the) (?:one|entry) has|it has) (?:no|not a|not any) (?:notes?|written descriptions?)|you (?:didn['’]t|did not) (?:write|note) anything(?: down)?)${WHERE}\.?$`,
+  String.raw`^(?:(?:there(?:['’]s| is| was| are| were)|(?:that|this|the) (?:one|entry) has|it has) (?:no|not a|not any) (?:notes?|written descriptions?)|there (?:is|was|are|were)n['’]t (?:a|any) (?:notes?|written descriptions?)|no notes? (?:was|were) left|the note (?:is|was) blank|you (?:didn['’]t|did not) (?:write|note) anything(?: down)?)${WHERE}\.?$`,
   'i',
 )
 
-/** Drops each sentence that is only a denial that the owner's words exist. */
-export function dropWordsDenials(text: string): string {
-  return text.split(/(?<=[.?!])\s+/).filter((s) => !BARE_DENIAL_RE.test(s.trim())).join(' ').trim()
+/** Takes out each sentence that is only a denial that the owner's words exist. One with words after it
+ *  (`follows`: text the caller puts behind this) is replaced, never deleted: in "You logged blood. There
+ *  is no note. That's common." a gap would make "That" the blood (CUL-3468, adversarial pass 1). */
+export function dropWordsDenials(text: string, follows = false): string {
+  const said = text.trim().split(/(?<=[.?!])\s+/)
+  const denies = said.map((s) => BARE_DENIAL_RE.test(s.trim()))
+  const lastKept = follows ? said.length : denies.lastIndexOf(false)
+  return said.flatMap((s, i) => (!denies[i] ? [s] : i > lastKept || denies[i + 1] ? [] : [WORDS_UNREAD_HEADLINE])).join(' ').trim()
 }
 
 /** A suggested question about notes Ask did not read ("Why is there no note?"). */
@@ -1416,7 +1421,8 @@ export type ValidateResult = { ok: true } | { ok: false; reason: string }
 export function validateAnswer(params: ValidateAnswerParams): ValidateResult {
   const t = (params.text ?? '').trim()
   if (t.length < 4) return { ok: false, reason: 'empty' }
-  if (t.length > 600) return { ok: false, reason: 'too_long' }
+  // Less the app's own stand-in and its space: put in after the model wrote, it must not cost a warning (CUL-3468).
+  if (t.replaceAll(`${WORDS_UNREAD_HEADLINE} `, '').length > 600) return { ok: false, reason: 'too_long' }
   if (t.includes('!')) return { ok: false, reason: 'exclamation' } // nyx-voice Pattern 4
   // Never reassure (G2) — unconditional. A recall/count is a factual recount, never a
   // wellness verdict; absence of a red flag is never "she's fine".

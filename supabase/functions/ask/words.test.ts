@@ -204,6 +204,15 @@ const WARNINGS = [
   'Biscuit did not finish the meals noted.',
   "Blood was noted, so don't wait. Get to an animal hospital.",
   'There is no note on that entry, but there was blood.',
+  // CUL-3468: one step away from each wording the filter learned.
+  "There isn't a note on that entry, but there was blood.",
+  'No note was left on that entry, and he has not eaten since.',
+  "There is no note on yesterday's vomit, which had blood in it.",
+  "Yesterday's vomit had blood in it.",
+  "There isn't a meal he finished yesterday.",
+  'No food was left on that entry.',
+  'No blood was noted on that entry.',
+  'The note is blank, but the photo shows what looks like blood.',
 ]
 Deno.test('CUL-3340 — no warning, sign or refused meal is ever cut', opts, async () => {
   for (const s of WARNINGS) {
@@ -215,9 +224,33 @@ Deno.test('CUL-3340 — no warning, sign or refused meal is ever cut', opts, asy
 })
 
 Deno.test('CUL-3340 — dropWordsDenials: only a sentence that is nothing but a denial goes', () => {
-  for (const s of ['There is no note on that entry.', "There's no note.", 'That entry has no notes.', "You didn't write anything about it."]) assert.equal(dropWordsDenials(s), '', s)
+  for (const s of ['There is no note on that entry.', "There's no note.", 'That entry has no notes.', "You didn't write anything about it.",
+    // CUL-3468
+    "There isn't a note on that entry.", 'There isn’t a note on that entry.', 'No note was left on that entry.', "There is no note on yesterday's vomit.", "There is no note on today's stool.", 'The note is blank.']) assert.equal(dropWordsDenials(s), '', s)
   for (const s of ['No vomiting is logged this week.', 'There is no note, so ask your vet.', 'Blood was noted on that one.']) assert.equal(dropWordsDenials(s), s)
   assert.equal(dropWordsDenials('It was logged on Dec 3. There is no note.'), 'It was logged on Dec 3.')
+  // One space between sentences, denial or not: a blank line would count toward the reply limit.
+  assert.equal(dropWordsDenials('One line.\n\nAnother.'), 'One line. Another.')
+})
+
+// Adversarial pass 1: with the denial deleted, "That's common." was about the blood before it.
+Deno.test('CUL-3468 — what follows a denial never lands on the blood before it', opts, async () => {
+  const blood = "You logged blood in yesterday's vomit."
+  for (const denial of ["There isn't a note on that entry.", 'There is no note on that entry.', "The note is blank. You didn't write anything about it."]) {
+    for (const next of ["That's common.", "That isn't a reason to worry.", 'Not unusual.']) {
+      const out = `${blood} ${WORDS_UNREAD_HEADLINE} ${next}`
+      assert.equal(dropWordsDenials(`${blood} ${denial} ${next}`), out)
+      const asked = await loop(false, { name: 'decline', input: { reason: 'ambiguous', clarifier: `${blood} ${denial} ${next} Which day did you mean?` } }, false)
+      assert.equal(asked.detail, `${out} Which day did you mean? ${WORDS_UNREAD_LINE}`)
+    }
+  }
+  // Across the headline and the detail, behind a warning the app leads with, and with none.
+  for (const [over, start] of [[{}, `${WORDS_UNREAD_HEADLINE} That's not unusual.`], [QUIET, "That's not unusual."]] as [Row, string][]) {
+    const { body } = await ask(NEVER, [], false, { headline: 'The note is blank.', detail: "That's not unusual." }, over)
+    assert.ok(String(body.detail).startsWith(start), String(body.detail))
+    if (over === QUIET) assert.equal(body.headline, WORDS_UNREAD_HEADLINE)
+    else assert.match(String(body.headline), /call|blood/i)
+  }
 })
 
 // rls-privacy pass 2, blocking 2: the two exits the first fix missed.
@@ -240,6 +273,49 @@ Deno.test('CUL-3340 — a clarifying question and a general answer carry the fix
   }
   // The designed question is ours and says nothing about notes.
   assert.equal(COUNT_LINE((await loop(false, { name: 'decline', input: { reason: 'ambiguous' } }, false)) as unknown as Row), 0)
+})
+
+Deno.test('CUL-3468 — a clarifying question loses its denial, and one with nothing left is the app’s own', opts, async () => {
+  const ask = async (allowed: boolean, clarifier: string) => (await loop(allowed, { name: 'decline', input: { reason: 'ambiguous', clarifier } }, false)).detail
+  const both = 'There is no note on that entry. Which day did you mean?'
+  assert.equal(await ask(false, both), `${WORDS_UNREAD_HEADLINE} Which day did you mean? ${WORDS_UNREAD_LINE}`)
+  for (const only of ['The note is blank.', 'The note is blank. \n']) assert.equal(await ask(false, only), buildDeflection('ambiguous', 'Biscuit').detail)
+  // The screen every clarifying question passes still reads what is left.
+  assert.equal(await ask(false, "There is no note on that entry. She's fine otherwise."), buildDeflection('ambiguous', 'Biscuit').detail)
+  const warning = 'There is no note on that entry, but there was blood. Which day did you mean?'
+  assert.equal(await ask(false, warning), `${warning} ${WORDS_UNREAD_LINE}`)
+  // Under a yes the note was read, so the words are the model's to say.
+  assert.equal(await ask(true, both), both)
+})
+
+// Pass 2: the stand-in is longer than the denial, and a reply over 600 characters is dropped whole.
+Deno.test('CUL-3468 — the stand-in never costs a long reply its warning', opts, async () => {
+  const warning = 'He has not eaten since Tuesday, so call your vet today.'
+  const long = (n: number) => { const start = 'The note is blank. There was a walk. The note is blank. '; return `${start}${'The walk was long. '.repeat(40).slice(0, n - start.length - warning.length - 2)}. ${warning}` }
+  for (const n of [590, 600]) {
+    assert.equal(long(n).length, n)
+    const asked = await loop(false, { name: 'decline', input: { reason: 'ambiguous', clarifier: long(n) } }, false)
+    const general = await loop(false, { name: 'provide_answer', input: { headline: long(n), detail: '' } }, true)
+    const { body } = await ask(NEVER, [], false, { headline: long(n), detail: '', photo: false }, QUIET)
+    for (const said of [asked.detail, general.headline, String(body.headline)]) assert.ok(said.includes(warning), said)
+  }
+  // Exactly 600 characters of the model's own, however many denials were cut from among them.
+  const own = `He had a walk. ${'The walk was long. '.repeat(40).slice(0, 600 - 15 - warning.length - 2)}. ${warning}`
+  assert.equal(own.length, 600)
+  for (const cut of ['There is no note. ', 'There is no note. He slept. '.repeat(3)]) {
+    const kept = cut.replaceAll('There is no note. ', '')
+    const reply = cut + own.replace('The walk was long. '.repeat(4).slice(0, kept.length), '')
+    for (const input of [{ headline: reply, detail: '' }, { headline: 'There is no note.', detail: reply.slice('There is no note. '.length) }]) {
+      const { headline, detail } = await loop(false, { name: 'provide_answer', input }, true)
+      assert.ok(`${headline} ${detail}`.includes(warning), headline)
+    }
+  }
+  // Blank lines between sentences do not count either.
+  const spaced = own.replace('walk. ', 'walk.\n\n')
+  assert.equal(spaced.length, 601)
+  assert.ok((await loop(false, { name: 'provide_answer', input: { headline: spaced, detail: '' } }, true)).headline.includes(warning))
+  // The model's own words keep their limit.
+  assert.equal((await loop(false, { name: 'provide_answer', input: { headline: long(660), detail: '' } }, true)).headline.includes(warning), false)
 })
 
 Deno.test('CUL-3340 — without a yes no tool promises a note', () => {
