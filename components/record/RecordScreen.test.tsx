@@ -1962,15 +1962,30 @@ describe('the Weight view', () => {
     act(() => useAuthStore.setState({ user: null }));
   });
 
-  it('with no number on the profile the server is asked each time; with no signal, what this phone has read stands', async () => {
-    mockServerWeighIns = { data: [{ id: 'x' }], error: null };
-    await openWeight();
-    expect(text('record-weigh-ins-unread')).toContain('Weigh-ins haven’t loaded yet');
-    expect(mockFilters).toEqual(expect.arrayContaining([['eq', 'pet_id', MOCHI.id], ['eq', 'event_type', 'weight_check']]));
-    mockServerWeighIns = { data: null, error: new Error('offline') };
-    await pick('all');
-    await pick('weight');
+  // A stored 0 is no number (CUL-765).
+  it.each([null, 0])('with no number on the profile (%s) the server is asked each time, up to now, and only its "none" is "No weigh-ins yet"', async (kg) => {
+    await openWeight(kg);
     expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+    expect(mockFilters).toEqual(expect.arrayContaining([['eq', 'pet_id', MOCHI.id], ['eq', 'event_type', 'weight_check'], ['lte', 'occurred_at', expect.any(String)]]));
+    const answers: [typeof mockServerWeighIns, object | null][] = [
+      [{ data: [{ id: 'x' }], error: null }, {}],
+      [{ data: null, error: new Error('offline') }, {}],
+      [{ data: [], error: null }, null],
+    ];
+    for (const [weighIns, session] of answers) {
+      mockServerWeighIns = weighIns;
+      mockSession = session;
+      await pick('all');
+      await pick('weight');
+      expect(text('record-weigh-ins-unread')).toContain('Weigh-ins haven’t loaded yet');
+      expect(screen.getByRole('button', { name: 'Log a weight' })).toBeTruthy();
+    }
+  });
+
+  it('a weigh-in dated ahead is in no view, so nothing waits for it', async () => {
+    weigh('ahead', '2099-01-01', 8.1);
+    await openWeight(lbs(8.1));
+    expect(text('record-setup-weight')).toMatch(/^8\.1 lbFrom Mochi’s profile\./);
   });
 
   it('one removed here, and others logged on another phone since: never "No weigh-ins yet", with a number or without', async () => {

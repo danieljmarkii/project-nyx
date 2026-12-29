@@ -8,7 +8,7 @@
 //
 // WHAT IT WAITS FOR. Nothing is said until `readWeighInsHere` has answered for the number on screen
 // (C-12). A weigh-in the page has not read yet keeps the entries' placeholder, and weigh-ins that
-// may still be on their way are never said to be missing.
+// may still be on their way are never said to be missing when there is no number to show.
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { theme } from '../../constants/theme';

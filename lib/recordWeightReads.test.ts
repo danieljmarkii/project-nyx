@@ -14,17 +14,17 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-it('a session that never answers is given up on once the clock runs out', async () => {
+it('a session that never answers is "not known" once the clock runs out', async () => {
   jest.useFakeTimers();
   mockGetSession.mockReturnValue(new Promise(() => {}));
   const is = readWeighInsHere('p', null, 'u');
   await jest.advanceTimersByTimeAsync(ASK_TIMEOUT_MS);
-  await expect(is).resolves.toBe('none');
+  await expect(is).resolves.toBe('unread');
 });
 
-it('a session that throws leaves what this phone has read', async () => {
+it('a session that throws is "not known"', async () => {
   mockGetSession.mockRejectedValue(new Error('no signal'));
-  await expect(readWeighInsHere('p', null, 'u')).resolves.toBe('none');
+  await expect(readWeighInsHere('p', null, 'u')).resolves.toBe('unread');
 });
 
 it('with a weight on the profile the server is not asked at all', async () => {
