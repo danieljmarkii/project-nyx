@@ -109,6 +109,25 @@ Deno.test('nobody but the app speaks for the vet or the owner (adversarial pass 
   for (const ok of ['Worth telling your vet about is {itch_total}.', 'Worth telling your vet about are {itch_total}, and {vomit_total}.', 'You also wrote {note_1}.', 'The record holds {note_1}.']) assertEquals(reasons(withSummary(ok)), [], ok)
 })
 
+Deno.test('a plain last meal never follows the vet opener, and is said without it (CUL-3457)', () => {
+  const p = new Pet().meal(30).meal(5).sign('itch', 20)
+  for (let a = 60; a >= 0; a--) p.dose(a)
+  const built = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
+  assert(built.ok)
+  const said = (sheet: Sheet, d: Record<string, unknown>) => { const r = checkDraft(sheet, { summary: ['The record shows {last_meal}, and also {itch_total}.'], more: [], notes: [], chapters: [], ...d }); return r.ok ? [] : r.reasons }
+  const usual: Sheet = { ...built.sheet, facts: built.sheet.facts.map((f) => ({ ...f, plain: undefined })) }
+  assertEquals(built.sheet.facts.filter((f) => f.plain).map((f) => f.id), ['last_meal'])
+  for (const s of ['Worth telling your vet about is {last_meal}.', 'worth telling your vet about are {last_meal}, and {itch_total}.', 'Worth telling your vet about are {itch_total}, and {last_meal}.', 'Worth telling your vet about is {itch_total}, and the record shows {last_meal}.']) {
+    for (const d of [{ summary: [s] }, { more: [s] }]) {
+      const r = said(built.sheet, d)
+      assert(/\{last_meal\} is plain/.test(r[0]) && r.slice(1).every((x) => /must include/.test(x)), JSON.stringify(r))
+      assertEquals(said(usual, d), [], 'an owner who logs meals lost the opener')
+    }
+  }
+  // The sentence the reason offers passes, and so does the opener on another fact.
+  for (const s of ['The record shows {last_meal}.', 'Worth telling your vet about is {itch_total}.']) assertEquals(said(built.sheet, { more: [s] }), [], s)
+})
+
 Deno.test('under a warning a food or medicine carries the cause line with no sign named (finding 1)', () => {
   const warned = { ...S, warned: true }
   const r = checkDraft(warned, { ...GOOD, more: [], summary: [...GOOD.summary] })

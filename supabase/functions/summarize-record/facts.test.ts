@@ -587,6 +587,55 @@ Deno.test('the look after pass 4: two days with no meal are said across a visit,
   assertEquals(say(build(few), 'last_meal'), 'the last meal logged on Nov 14')
 })
 
+// The last meal is 5 days ago, so the two fortnights up to it are days 5 to 18 and 19 to 32.
+const rareLogger = (o: { on?: readonly number[]; from?: number; rating?: string | null; doses?: (ago: number) => boolean } = {}): Pet => {
+  const p = new Pet()
+  for (const a of o.on ?? [30, 26, 22, 16, 11]) p.meal(a)
+  for (let a = o.from ?? 60; a >= 0; a--) if (o.doses?.(a) ?? true) p.dose(a)
+  return p.meal(5, undefined, { rating: o.rating ?? null })
+}
+const plain = (p: Pet, w: readonly Warning[] = []): boolean => {
+  const f = fact(build(p, w), 'last_meal')!
+  assertEquals([textOf(f).startsWith('the last meal logged on Dec 16'), f.required], [true, true], 'the line itself moved')
+  return f.plain === true
+}
+
+Deno.test('the last meal is plain only for an owner whose own log shows they rarely log one (CUL-3457)', () => {
+  assertEquals(plain(rareLogger()), true, 'three days in each fortnight')
+  assertEquals(plain(rareLogger({ on: [] })), true, 'the only meal on record')
+  assertEquals(plain(rareLogger(), [WARNINGS.weight]), true)
+  // One more day in either fortnight, and it is not plain that they rarely do.
+  assertEquals(plain(rareLogger({ on: [30, 26, 22, 16, 13, 11] })), false, 'four in the last fortnight')
+  assertEquals(plain(rareLogger({ on: [30, 28, 26, 22, 16, 11] })), false, 'four in the one before')
+  // Days, not meals, and never a treat.
+  assertEquals(plain(rareLogger({ on: [30, 30, 26, 26, 22, 22, 16, 16, 11, 11] })), true)
+  const treats = rareLogger()
+  for (let a = 40; a >= 0; a--) treats.meal(a, 'Little Bites', { treat: true })
+  assertEquals(plain(treats), true)
+})
+
+Deno.test('meals that were being logged and stopped are never plain, nor is a doubt (CUL-3457)', () => {
+  assertEquals(plain(new Pet().meals(60, 5)), false, 'every day, then none')
+  assertEquals(plain(new Pet().meals(60, 5, undefined, { skip: (a) => a % 3 === 0 && a !== 5 })), false, 'most days, then none')
+  // Eating less is logged less: its last fortnight alone looks like a rare logger's.
+  assertEquals(plain(rareLogger({ on: [...Array.from({ length: 42 }, (_, i) => 60 - i), 16, 11] })), false, 'a slow stop')
+  // Sent home to track meals, and three days in the pet stops eating.
+  assertEquals(plain(rareLogger({ on: [7, 6] })), false, 'a run that had just begun')
+  assertEquals([plain(rareLogger({ on: [7] })), plain(rareLogger({ on: [6] })), plain(rareLogger({ on: [8] }))], [false, false, true])
+  // Too little to tell: a record a day short of the two fortnights, or nothing at all logged in the older.
+  assertEquals([plain(rareLogger({ on: [], from: 32 })), plain(rareLogger({ on: [], from: 31 }))], [true, false])
+  assertEquals(plain(rareLogger({ on: [50, 49, 48], doses: (a) => a < 19 || a > 32 })), false, 'three weeks away')
+  assertEquals(plain(rareLogger({ on: [50, 49, 48], doses: (a) => a < 19 || a > 32 || a === 25 })), true)
+})
+
+Deno.test('a last meal left in any part is never plain, whatever the logging was (CUL-3457)', () => {
+  for (const r of ['refused', 'picked', 'some', 'a rating nobody knows']) assertEquals(plain(rareLogger({ rating: r })), false, r)
+  for (const r of [null, 'most', 'all']) assertEquals(plain(rareLogger({ rating: r })), true, String(r))
+  // Two bowls at one moment, either id first.
+  assertEquals([plain(rareLogger({ rating: 'refused' }).meal(5, undefined, { rating: 'all' })), plain(rareLogger({ rating: 'all' }).meal(5, undefined, { rating: 'refused' }))], [false, false])
+  assertEquals(plain(rareLogger().meal(5, undefined, { rating: 'refused', freeFed: true })), false, 'a bowl left out')
+})
+
 Deno.test('pass 4: the days and the last one belong to the meals, not the treats after them', () => {
   const p = new Pet().meals(27, 10)
   for (let a = 9; a >= 0; a--) p.meal(a, 'Little Bites', { treat: true })

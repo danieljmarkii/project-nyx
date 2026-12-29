@@ -111,6 +111,8 @@ export interface Fact {
   classes: readonly FactClass[]
   /** Must be in the summary's first paragraph, or the answer is rejected. */
   required?: true
+  /** Never said as worth telling the vet: `check.ts` refuses that opener in a sentence with it. */
+  plain?: true
   /** The Sunday of the week a chart note about it sits on, and the note's fixed title. */
   week?: string
   title?: string
@@ -141,6 +143,13 @@ const BURST_MIN = 2
  *  no answer rather than one that leaves it out. */
 const UNNAMED_SIGNS: ReadonlySet<string> = new Set(['scratch', 'skin_reaction'])
 const EARNED = 3
+/** When is "the last meal logged on Dec 3" about the owner's habit and not the pet (CUL-3457)? Only
+ *  when each of the two fortnights up to that meal holds one on this many days or fewer. Two, because
+ *  a pet that eats less is logged less: its own last fortnight can look like an owner who rarely logs. */
+const RARE_DAYS = 14
+const RARE_MAX = 3
+/** Nor when the days just before it were being logged: tracking may have only just begun. */
+const RUN_DAYS = 3
 const MAX_NOTES = 8
 const MERGE_WITHIN_DAYS = 14
 const MAX_CHAPTERS = 6
@@ -361,8 +370,16 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     if (last && lastMealOwed(last.ms, asOfMs, tz)) {
       // Two bowls at one moment: the refused one is said, whichever id sorts last.
       const refused = fed.some((e) => e.ms === last.ms && e.meal!.rating === 'refused')
+      // Dropping the opener softens the line, so every doubt keeps it: a record too short to tell, a
+      // fortnight with nothing logged at all, or a last meal that was not eaten in full.
+      const lastIx = dayOf(last), older = lastIx - RARE_DAYS
+      const mealDaysIn = (a: number, b: number): number => new Set(fed.map(dayOf).filter((d) => d >= a && d <= b)).size
+      const eaten = fed.filter((e) => e.ms === last.ms).every((e) => [null, 'most', 'all'].includes(e.meal!.rating))
+      const rarely = eaten && startIx <= older - RARE_DAYS + 1 && loggedIn(older - RARE_DAYS + 1, older) > 0 &&
+        mealDaysIn(older - RARE_DAYS + 1, older) <= RARE_MAX && mealDaysIn(older + 1, lastIx) <= RARE_MAX &&
+        mealDaysIn(lastIx - RUN_DAYS + 1, lastIx) === 1
       // The phone reads these words to know the line is there (`lib/recordSummary.ts` `LAST_MEAL`).
-      facts.push({ id: 'last_meal', classes: ['sign'], required: true, parts: [{ t: `the last meal logged on ${say(dayOf(last))}${refused ? ', which was refused' : ''}` }] })
+      facts.push({ id: 'last_meal', classes: ['sign'], required: true, ...(rarely ? { plain: true as const } : {}), parts: [{ t: `the last meal logged on ${say(dayOf(last))}${refused ? ', which was refused' : ''}` }] })
     }
   }
   if (!held.has('eating')) {
