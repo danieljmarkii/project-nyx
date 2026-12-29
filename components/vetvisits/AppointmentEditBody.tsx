@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Platform, StyleSheet, TouchableOpacity, View } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { colorRoles, theme } from '../../constants/theme';
+import { VISIT_REASON_CUE, VISIT_WHERE_CUE } from '../../constants/eventNoteCue';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { SectionLabel } from '../ui/SectionLabel';
 import { TextField } from '../ui/TextField';
@@ -206,6 +207,7 @@ export function AppointmentEditBody({
         accessibilityLabel="Vet"
         containerStyle={styles.field}
       />
+      <ThemedText style={styles.noteCue}>{VISIT_WHERE_CUE}</ThemedText>
 
       <SectionLabel label="Reason" style={styles.label} />
       <TextField
@@ -215,6 +217,7 @@ export function AppointmentEditBody({
         accessibilityLabel="What the visit is for"
         containerStyle={styles.field}
       />
+      <ThemedText style={styles.noteCue}>{VISIT_REASON_CUE}</ThemedText>
 
       {/* ABOVE Save, not between Save and Remove. Below, it sat one divider from
           *Remove this appointment*, and scanning the foot of the screen gave
@@ -277,6 +280,12 @@ const styles = StyleSheet.create({
     marginBottom: theme.space1,
   },
   field: {
+    marginBottom: theme.space1,
+  },
+  noteCue: {
+    fontSize: theme.textXS,
+    lineHeight: theme.lineHeightXS,
+    color: theme.colorTextTertiary,
     marginBottom: theme.space1,
   },
   value: {

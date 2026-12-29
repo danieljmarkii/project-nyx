@@ -15,6 +15,7 @@ import { ThemedText } from '../ui/ThemedText';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { colorRoles, theme } from '../../constants/theme';
+import { CONDITION_NAME_CUE } from '../../constants/eventNoteCue';
 import { supabase } from '../../lib/supabase';
 import { dayKeyToLocalDate, toLocalDayKey } from '../../lib/utils';
 import { useIsOnline } from '../../hooks/useIsOnline';
@@ -207,15 +208,18 @@ export function AddConditionModal({
               </QuietBand>
             ) : null}
 
-            <TextField
-              label="Condition name"
-              value={conditionName}
-              onChangeText={setConditionName}
-              placeholder="e.g. Food sensitivity, IBD, atopy"
-              autoCapitalize="sentences"
-              returnKeyType="done"
-              autoFocus={!isEditing}
-            />
+            <View>
+              <TextField
+                label="Condition name"
+                value={conditionName}
+                onChangeText={setConditionName}
+                placeholder="e.g. Food sensitivity, IBD, atopy"
+                autoCapitalize="sentences"
+                returnKeyType="done"
+                autoFocus={!isEditing}
+              />
+              <ThemedText style={styles.noteCue}>{CONDITION_NAME_CUE}</ThemedText>
+            </View>
 
             <View>
               <FieldLabel label="Status" />
@@ -290,6 +294,12 @@ const styles = StyleSheet.create({
     padding: theme.space3,
     paddingBottom: theme.space6,
     gap: theme.space2,
+  },
+  noteCue: {
+    fontSize: theme.textXS,
+    lineHeight: theme.lineHeightXS,
+    color: theme.colorTextTertiary,
+    marginTop: theme.space0_75,
   },
   caption: {
     color: theme.colorTextSecondary,

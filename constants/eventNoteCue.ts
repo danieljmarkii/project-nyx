@@ -49,6 +49,24 @@ export const INDICATION_CUE = NOTE_MAY_PRINT;
 export const DOSE_CUE = NOTE_MAY_PRINT;
 export const FOREIGN_MATERIAL_CUE = NOTE_MAY_PRINT;
 
+/**
+ * The rest of the boxes that needed a line (CUL-3432). A condition's name always prints: the
+ * report's diet history lists every one, whatever its status or date.
+ *
+ * A visit's reason, clinic and vet print in the report's list of vet contacts, which an account
+ * gets only with `vet_contacts_enabled` on. The line does not read that switch: words typed while
+ * it is off print once it is on, so hiding the line would leave exactly those unannounced. "May"
+ * is true either way. The clinic and vet boxes always sit together and share one line. They get
+ * one, where a food's or a medicine's name does not, because a name there can show one clinic
+ * that she went to another; a trial's vet (`diet_trials.vet_name`) is the same.
+ *
+ * `guards/eventNoteCue.test.ts` lists every text box in the app with where its words go.
+ */
+export const CONDITION_NAME_CUE = NOTE_PRINTED;
+export const VISIT_REASON_CUE = NOTE_MAY_PRINT;
+export const VISIT_WHERE_CUE = 'The clinic and vet may be printed on the vet report.';
+export const TRIAL_VET_CUE = NOTE_MAY_PRINT;
+
 function printCue(type: string | null): string {
   if (SYMPTOM_TYPES.has(type as EventTypeKey)) return NOTE_PRINTED;
   switch (type) {

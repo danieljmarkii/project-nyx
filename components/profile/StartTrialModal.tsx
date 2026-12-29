@@ -36,6 +36,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { ChevronDown, ChevronRight, ChevronUp } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
+import { TRIAL_VET_CUE } from '../../constants/eventNoteCue';
 import { Divider } from '../ui/Divider';
 import { ChipGroup } from '../ui/ChipGroup';
 import { PrimaryButton } from '../ui/PrimaryButton';
@@ -800,6 +801,7 @@ export function StartTrialModal({
                     autoCapitalize="words"
                     returnKeyType="done"
                   />
+                  <ThemedText style={styles.help}>{TRIAL_VET_CUE}</ThemedText>
                 </>
               )}
 

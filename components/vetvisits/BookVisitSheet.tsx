@@ -12,6 +12,7 @@ import {
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colorRoles, theme } from '../../constants/theme';
+import { VISIT_REASON_CUE, VISIT_WHERE_CUE } from '../../constants/eventNoteCue';
 import { ChipGroup } from '../ui/ChipGroup';
 import { MultiChipGroup } from '../ui/MultiChipGroup';
 import { PrimaryButton } from '../ui/PrimaryButton';
@@ -402,6 +403,7 @@ export function BookVisitSheet({
         accessibilityLabel="Vet"
         containerStyle={styles.stackedField}
       />
+      <ThemedText style={styles.hint}>{VISIT_WHERE_CUE}</ThemedText>
       {prefill.clinicName || prefill.vetName ? (
         <ThemedText style={styles.hint}>From the last visit — change it if it moved.</ThemedText>
       ) : null}
@@ -417,6 +419,7 @@ export function BookVisitSheet({
         placeholder="Optional"
         accessibilityLabel="What it was about"
       />
+      <ThemedText style={styles.hint}>{VISIT_REASON_CUE}</ThemedText>
     </>
   );
 
@@ -696,6 +699,7 @@ export function BookVisitSheet({
           accessibilityLabel="Vet"
           containerStyle={styles.stackedField}
         />
+        <ThemedText style={styles.hint}>{VISIT_WHERE_CUE}</ThemedText>
         {prefill.clinicName || prefill.vetName ? (
           <ThemedText style={styles.hint}>From the last visit — change it if it moved.</ThemedText>
         ) : null}
@@ -707,6 +711,7 @@ export function BookVisitSheet({
           placeholder="Recheck, vaccines, something new…"
           accessibilityLabel="Reason"
         />
+        <ThemedText style={styles.hint}>{VISIT_REASON_CUE}</ThemedText>
 
         {/* Sam's ask (§0.2): two cats, one car journey, one appointment slot.
             Renders only in a multi-pet account — a toggle that can only ever
