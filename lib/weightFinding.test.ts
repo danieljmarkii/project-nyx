@@ -41,7 +41,7 @@ it('firm books, soft raises, and a tier that cannot be read asks at the louder',
 it('one latest reading asks for another weigh-in, beside the vet ask and never in place of it', () => {
   for (const tier of ['soft', 'firm'] as const) {
     const l = signalHomeLine({ ...NYX, tier, latest: { kg: 3.69, source: 'home_scale', confirmed: false } });
-    expect(l?.count).toContain('Weigh again this week too');
+    expect(l?.count).toContain('Weigh again this week');
     expect(l?.count).not.toMatch(/so far/);
     expect(l?.ask).toMatch(/vet/);
   }

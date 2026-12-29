@@ -956,7 +956,7 @@ export function SignalZone({
       {state === 'live' && drawn.length > 0 ? (
         <>
           {onlyWeight ? (
-            <SignalZoneFoot mode="quiet" petName={petName} vetDoor={vetDoor} onReport={null} />
+            <SignalZoneFoot mode="quiet" petName={petName} vetDoor={vetDoor} onReport={onReport} />
           ) : null}
           <SignalZoneFoot mode="live" petName={petName} />
         </>

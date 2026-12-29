@@ -79,7 +79,7 @@ export function weightDetail(finding: WeightLossFinding): string | null {
   if (latestEntered !== null) out.push(`The latest was ${latestEntered}`);
   // Never "one reading so far": the flag also reads false over a steady fall, where every weigh-in
   // is lower than the last, and there the count would be untrue and would play the loss down.
-  if (finding.latest?.confirmed === false) out.push('Weigh again this week too');
+  if (finding.latest?.confirmed === false) out.push('Weigh again this week');
   if (finding.planned === true) out.push('Faster or further than the weight plan allows');
   return out.length > 0 ? out.join('. ') : null;
 }

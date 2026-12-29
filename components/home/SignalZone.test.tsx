@@ -783,6 +783,7 @@ describe('SignalZone — the weight warning (CUL-1414)', () => {
     await act(async () => {});
     expect(view.getByTestId('signal-zone-vet-door')).toBeTruthy();
     expect(view.getByText(label)).toBeTruthy();
+    expect(view.getByTestId('signal-zone-report')).toBeTruthy();
     expect(view.getByText(HEAD)).toBeTruthy();
   });
 
