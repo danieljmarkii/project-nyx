@@ -94,6 +94,8 @@ export interface ViewTally {
   /** Meals refused, and the rest left unfinished: the day header's own two counts (H-2). */
   refused: number;
   notFinished: number;
+  /** The treats and the bowls left out all day that those two leave out (`DayFacts.leftApart`). */
+  leftApart: DayFacts['leftApart'];
   /** Under Medicine and All: doses not given in full, and those recorded with no chip
    *  (CUL-1193, CUL-1209). */
   notInFull: number;
@@ -111,7 +113,8 @@ export function viewTallyOf(days: ReadonlyMap<string, DayFacts>, range: DayRange
   const parts = filters.map(() => 0);
   // A course counts its own doses, never another's.
   const doses = actsAs(view) === 'all' ? DOSES : filters.find(countsDoses);
-  const out = { days: 0, treats: 0, refused: 0, notFinished: 0, notInFull: 0, unconfirmed: 0, logged: 0, looked: false };
+  const leftApart = { treatsRefused: 0, treatsNotFinished: 0, bowlsRefused: 0, bowlsNotFinished: 0 };
+  const out = { leftApart, days: 0, treats: 0, refused: 0, notFinished: 0, notInFull: 0, unconfirmed: 0, logged: 0, looked: false };
   const from = localDayIndexOf(range.fromDay) ?? 0;
   for (let i = 0; i < daysInRange(range); i++) {
     const f = dayFactsOn(days, dayKeyFromIndex(from + i));
@@ -128,6 +131,7 @@ export function viewTallyOf(days: ReadonlyMap<string, DayFacts>, range: DayRange
     const unfinished = unfinishedMealSplit(f);
     out.refused += unfinished.refused;
     out.notFinished += unfinished.notFinished;
+    for (const key of Object.keys(leftApart) as (keyof typeof leftApart)[]) leftApart[key] += f.leftApart[key];
     if (onDay > 0) out.days += 1;
     out.treats += f.treats;
     out.logged += f.total;
@@ -160,6 +164,18 @@ function countWords(view: RecordView, tally: ViewTally): string {
     .join(' and ');
 }
 
+/** Food refused or left that the intake rate leaves out, in words that keep it apart from the
+ *  meals counted there: '1 treat refused', '7 meals refused from a bowl left out'. */
+function leftApartTexts(n: DayFacts['leftApart']): string[] {
+  const treats = (k: number) => `${formatCount(k)} ${k === 1 ? 'treat' : 'treats'}`;
+  return [
+    n.bowlsRefused > 0 ? `${refusedMealsText(n.bowlsRefused)} from a bowl left out` : null,
+    n.treatsRefused > 0 ? `${treats(n.treatsRefused)} refused` : null,
+    n.bowlsNotFinished > 0 ? `${formatCount(n.bowlsNotFinished)} ${n.bowlsNotFinished === 1 ? 'meal' : 'meals'} not finished from a bowl left out` : null,
+    n.treatsNotFinished > 0 ? `${treats(n.treatsNotFinished)} not finished` : null,
+  ].filter((part) => part !== null);
+}
+
 /** What a count of meals or doses must carry: a pet refusing every bowl never reads as steady
  *  meals, nor a refused pill as one given. The day header's words. `dosesLogged` is All's count
  *  of doses, said before the ones that went wrong, as Medicine says it. */
@@ -172,6 +188,7 @@ function subsetsOf(view: RecordView, tally: ViewTally, dosesLogged: string | nul
   return [
     meals && refused > 0 ? refusedMealsText(refused) : null,
     meals && notFinished > 0 ? `${formatCount(notFinished)} ${notFinished === 1 ? 'meal' : 'meals'} not finished` : null,
+    ...(meals ? leftApartTexts(tally.leftApart) : []),
     dosesLogged,
     doses(notInFull, notGivenInFullText(notInFull)),
     doses(unconfirmed, unconfirmedText(unconfirmed)),
@@ -179,24 +196,27 @@ function subsetsOf(view: RecordView, tally: ViewTally, dosesLogged: string | nul
 }
 
 /** Said under All for an answered look, which prints no number (§2.2). */
-const LOOKED = 'answered in Noticed';
+const LOOKED = 'Noticed answered';
 
 /**
  * What a span holds that no symptom and no meal names: '7 doses logged', '1 weigh-in', '1 other
  * entry', and a kind this build does not know. Without them a week whose only entry was an
  * *Other* read "no vomits logged" and nothing else (CUL-3428). Doses all named as not given in
- * full or unconfirmed are not said twice. Meals are left to the chart's own bars, and to the
- * refused and unfinished counts beside these.
+ * full or unconfirmed are not said twice. Meals are not named here: the chart draws them,
+ * and the ones refused or left are said beside these.
  */
 function othersIn(facts: RecordCountFacts, tally: ViewTally): { doses: string | null; rest: string[] } {
   const rest: string[] = [];
   let doses: string | null = null;
+  const counts: DayFacts['byType'] = {};
+  for (let day = tally.range.fromDay; day <= tally.range.toDay; day = shiftDay(day, 1)) {
+    for (const [type, n] of Object.entries(facts.days.get(day)?.byType ?? {}) as [EventTypeKey, number][]) counts[type] = (counts[type] ?? 0) + n;
+  }
   let known = 0;
   for (const type of Object.keys(EVENT_TYPES) as EventTypeKey[]) {
     if (type === 'check_in') continue; // a look is never counted; this narrows the type
     const filter: HistoryFilter = { kind: 'type', type };
-    let n = 0;
-    for (let day = tally.range.fromDay; day <= tally.range.toDay; day = shiftDay(day, 1)) n += dayCountFor(dayFactsOn(facts.days, day), filter) ?? 0;
+    const n = counts[type] ?? 0;
     known += n;
     if (n === 0 || type === 'meal' || SYMPTOM_TYPES.has(type)) continue;
     if (type !== 'medication') rest.push(`${formatCount(n)} ${filterNoun(filter, n)}`);
@@ -217,7 +237,7 @@ function othersIn(facts: RecordCountFacts, tally: ViewTally): { doses: string | 
  * Under All it names every symptom the span holds, the first symptom's absence when it holds
  * none, or everything logged for a pet with no symptom; then the meals refused or left, as the
  * day header does, the doses not given, whatever else was logged and that a look was answered:
- * what the owner logged is never left out of the words. Null under Noticed.
+ * of what the owner logged, only ordinary meals go unsaid. Null under Noticed.
  */
 export function spanCountText(
   facts: RecordCountFacts,

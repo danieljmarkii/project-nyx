@@ -140,13 +140,13 @@ it('chart, caption, count line, day headers, chapters, months and list agree for
       const said = captionOf({ facts, weeks, chapters, view, views, day: w.range.toDay, today: TODAY })!.count!;
       const n = inSpan(countedList, w.range.fromDay, w.range.toDay);
       expect(counted(said, view)).toBe(n);
-      if (n === 0) expect(said).toMatch(/^(no .+ logged(, \d.*)?(, answered in Noticed)?(, \d.*)?|nothing logged)$/);
+      if (n === 0) expect(said).toMatch(/^(no .+ logged(, \d.*)?(, Noticed answered)?(, \d.*)?|nothing logged)$/);
       // All says the rest too, against the entries themselves (CUL-3428). No week here holds only
       // doses that went wrong, which are said once.
       const within = (day: string) => day >= w.range.fromDay && day <= w.range.toDay;
       const rest = entries.filter((e) => within(e.day) && (e.type === 'medication' || e.type === 'weight_check')).length;
       if (view.kind === 'all') expect(othersSaid(said)).toBe(rest);
-      expect(said.includes('answered in Noticed')).toBe(view.kind === 'all' && LOOK_DAYS.some(within));
+      expect(said.includes('Noticed answered')).toBe(view.kind === 'all' && LOOK_DAYS.some(within));
     }
 
     // Day headers: the filtered count each one prints is the rows under it.

@@ -138,8 +138,8 @@ export function recordViewsOf(facts: Pick<RecordFacts, 'population' | 'range' | 
   symptoms.sort((a, b) => a.firstMs - b.firstMs);
 
   const out: RecordView[] = [ALL_VIEW, ...symptoms.map((s) => s.view)];
-  // The first look's own day, not the days read: a look never starts the record, so one can sit
-  // before all of them, and it would have no view to be seen in (CUL-3428).
+  // The first look's own day, so the icon does not depend on how far back the days were read: a
+  // look never starts the record, and one can come before all of it (CUL-3428).
   const { look } = facts.firsts;
   if (look !== null && look <= today) {
     out.push({ key: 'noticed', kind: 'noticed', types: [], label: 'Noticed', hasEntry: true });
