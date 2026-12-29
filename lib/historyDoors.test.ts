@@ -238,7 +238,7 @@ describe('patternsHref (CUL-3335)', () => {
   });
 });
 
-describe('the rundown\'s weight door, for CUL-3354', () => {
+describe('the rundown\'s weight door (CUL-3354)', () => {
   it('is every weigh-in, and the bare route for another pet\'s rundown', () => {
     const href = rundownHistoryHref({ scope: 'weight' }, true, NOW) as { params: Record<string, string> };
     expect(historyDoorRequestOf(href.params)).toEqual({ filter: { kind: 'type', type: 'weight_check' }, window: { kind: 'all' } });

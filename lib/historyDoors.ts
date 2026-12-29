@@ -156,7 +156,7 @@ export const HISTORY_DOORS: readonly HistoryDoor[] = [
     id: 'rundown',
     senders: ['app/rundown.tsx'],
     builder: { file: 'lib/historyDoors.ts', fn: 'rundownHistoryHref' },
-    sends: 'per tile: `window=visit` · `type=symptoms&window=30d` · `course` · `type=weight_check` (no tile until CUL-3354), with `ts`; nothing for another pet\'s appointment',
+    sends: 'per tile: `window=visit` · `type=symptoms&window=30d` · `course` · `type=weight_check` (the weight tile, only with `record` open; closed, it opens the Pet tab\'s card), with `ts`; nothing for another pet\'s appointment',
     lands:
       'since the last visit → Since the last vet visit; *None logged in 30 days* → All symptoms, Last 30 days; a past course ' +
       'with no regimen → that course, All time; weight → every weigh-in, All time. Only when the rundown is about the pet on screen; for another pet\'s ' +
@@ -330,8 +330,8 @@ export function historyHref(params: HistoryLinkParams, nowMs: number = Date.now(
  *                                   sit in one and not the other
  *   • a past course, no regimen ... that course, All time: a course may end before the last
  *                                   visit, and a visit window would hide every dose of it
- *   • weight ...................... every weigh-in, which with Record open is its Weight
- *                                   view. No tile asks for it until CUL-3354
+ *   • weight ...................... every weigh-in: Record's Weight view. Asked for only with
+ *                                   Record open (CUL-3354); closed, the tile opens the Pet tab
  */
 export function rundownHistoryHref(
   door: RundownHistoryDoor,

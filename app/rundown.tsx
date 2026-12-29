@@ -46,11 +46,14 @@ type Status = 'loading' | 'ready' | 'error' | 'gone';
 // would be confidently wrong (C-9; the pet itself is CUL-1252). For another pet, the bare
 // route.
 //
-// The weight and meds tiles are DOORS onto the Pet tab and go through
-// `profileFocusHref` — the CUL-170 vocabulary — never the bare tab route, which
+// The meds tiles, and the weight tile while Record is closed, are DOORS onto the Pet tab and
+// go through `profileFocusHref` — the CUL-170 vocabulary — never the bare tab route, which
 // lands at the top of the profile and leaves the owner scrolling for the card in
 // the consult room (CUL-753). An active course's tile carries its med key and lands on
 // that course's row (CUL-1350); *None active* names none and takes the section.
+//
+// With Record open the Pet tab has no weight card, so the weight tile is a registered History
+// door like the ones above: Record's Weight view (CUL-3354).
 //
 // The appetite tile's door to Patterns is registered there too: with Record open it is Record's
 // Eating view, under the same rule for another pet's rundown (All, on the pet on screen).
@@ -63,7 +66,11 @@ function navigateTo(tap: RundownTap, historyScoped: boolean, recordOpen: boolean
       router.push(patternsHref(recordOpen, historyScoped ? 'meal' : 'all'));
       return;
     case 'weight':
-      router.push(profileFocusHref({ focus: 'weight', nowMs: Date.now() }));
+      router.push(
+        recordOpen
+          ? rundownHistoryHref({ scope: 'weight' }, historyScoped)
+          : profileFocusHref({ focus: 'weight', nowMs: Date.now() }),
+      );
       return;
     case 'meds':
       router.push(profileFocusHref({ focus: 'medications', medKey: tap.medKey, nowMs: Date.now() }));

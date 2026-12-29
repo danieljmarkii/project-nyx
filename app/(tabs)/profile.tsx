@@ -74,6 +74,7 @@ import {
   type DoseCourseProgress, type DoseEmbedRow, type PlannedEndState,
 } from '../../lib/medications';
 import { deriveMedicationCourses, type MedicationHistoryRegimen } from '../../lib/medicationHistory';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import {
   focusScrollY, medFocusScrollY, profileFocusFromParams, profileStartTrialFromParams,
@@ -343,6 +344,8 @@ export default function ProfileScreen() {
   useWidgetPetLink(params.pet, params.ts);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const focusReducedMotion = useReducedMotion();
+  // Record open: weight is on Record and its card leaves this tab (CUL-3354).
+  const recordOpen = useAllowlistFlag('record');
 
   // Measured tops. The med rows hold their offset WITHIN the medications card (RN
   // reports a child's y in its parent's box); `medFocusScrollY` composes the two,
@@ -1226,7 +1229,7 @@ export default function ProfileScreen() {
         {/* ── The pet's identity (round P1, P2) — a row on the page's own ground: the
             photo, which is itself the button that changes it, then the name and one
             fact line. Age and sex join that line; weight is said once, with its date,
-            in the Weight card below. ── */}
+            in the Weight card below, or on Record once it is open for the account. ── */}
         <IdentityRow
           leadingSize={PHOTO_SLOT_SIZE}
           gutter={theme.space3}
@@ -1316,12 +1319,16 @@ export default function ProfileScreen() {
           />
         ) : null}
 
-        <WeightTrendCard
-          petId={activePet.id}
-          petName={activePet.name}
-          snapshotKg={activePet.weight_kg}
-          onLayout={handleWeightAnchorLayout}
-        />
+        {/* With `record` open for the account weight lives on Record: no card, and no line in
+            its place (R-9, LW-4). */}
+        {recordOpen ? null : (
+          <WeightTrendCard
+            petId={activePet.id}
+            petName={activePet.name}
+            snapshotKg={activePet.weight_kg}
+            onLayout={handleWeightAnchorLayout}
+          />
+        )}
 
         {/* ── Conditions ── */}
         <Card style={styles.sectionGap}>
