@@ -53,10 +53,14 @@ describe('OwnerNameRow', () => {
     expect(fetchDisplayName).not.toHaveBeenCalled();
   });
 
-  it.each([['Dan'], [null]])(
-    'says the vet report shows the account email without a name (saved name: %s)',
-    async (displayName) => {
-      (fetchDisplayName as jest.Mock).mockResolvedValueOnce({ status: 'ok', displayName });
+  it.each([
+    ['a saved name', { status: 'ok', displayName: 'Dan' }],
+    ['no name', { status: 'ok', displayName: null }],
+    ['a failed read', { status: 'error' }],
+  ])(
+    'says the vet report shows the account email without a name (%s)',
+    async (_case, read) => {
+      (fetchDisplayName as jest.Mock).mockResolvedValueOnce(read);
       const { findByText } = render(<OwnerNameRow />);
       expect(
         await findByText(
