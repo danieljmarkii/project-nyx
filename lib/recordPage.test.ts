@@ -87,9 +87,12 @@ async function listOf(view: RecordView): Promise<Map<string, number>> {
 }
 
 const inSpan = (list: Map<string, number>, from: string, to: string) => [...list].reduce((n, [day, k]) => n + (day >= from && day <= to ? k : 0), 0);
+/** What a span under All names beside the symptoms: '7 doses logged', '1 weigh-in'. */
+const OTHERS = /,? ?(\d+) (doses? logged|weigh-ins?|formed stools?|other entr(y|ies))/g;
+const othersSaid = (text: string) => sum([...text.matchAll(OTHERS)].map((m) => Number(m[1])));
 /** The numbers a phrase counts entries with, without the lengths and subsets said beside them. */
-const counted = (text: string) =>
-  sum((text.replace(/ in (the )?\d+ days?.*$/, '').replace(/,? ?\d+ (days? with nothing logged|meals? (refused|not finished)|(doses? )?(not given in full|unconfirmed))/g, '').match(/\d+/g) ?? []).map(Number));
+const counted = (text: string, view: RecordView) =>
+  sum((text.replace(view.kind === 'all' ? OTHERS : /$^/, '').replace(/ in (the )?\d+ days?.*$/, '').replace(/,? ?\d+ (days? with nothing logged|meals? (refused|not finished)|(doses? )?(not given in full|unconfirmed))/g, '').match(/\d+/g) ?? []).map(Number));
 const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 
 it('the hand built facts the other suites use are the facts the reads return', () => {
@@ -136,8 +139,14 @@ it('chart, caption, count line, day headers, chapters, months and list agree for
     for (const w of weeks) {
       const said = captionOf({ facts, weeks, chapters, view, views, day: w.range.toDay, today: TODAY })!.count!;
       const n = inSpan(countedList, w.range.fromDay, w.range.toDay);
-      expect(counted(said)).toBe(n);
-      if (n === 0) expect(said).toMatch(/^(no .+ logged(, \d.*)?|nothing logged)$/);
+      expect(counted(said, view)).toBe(n);
+      if (n === 0) expect(said).toMatch(/^(no .+ logged(, \d.*)?(, answered in Noticed)?(, \d.*)?|nothing logged)$/);
+      // All says the rest too, against the entries themselves (CUL-3428). No week here holds only
+      // doses that went wrong, which are said once.
+      const within = (day: string) => day >= w.range.fromDay && day <= w.range.toDay;
+      const rest = entries.filter((e) => within(e.day) && (e.type === 'medication' || e.type === 'weight_check')).length;
+      if (view.kind === 'all') expect(othersSaid(said)).toBe(rest);
+      expect(said.includes('answered in Noticed')).toBe(view.kind === 'all' && LOOK_DAYS.some(within));
     }
 
     // Day headers: the filtered count each one prints is the rows under it.
@@ -162,9 +171,9 @@ it('chart, caption, count line, day headers, chapters, months and list agree for
     // Chapters and months each partition the record, so each adds up to the count line.
     expect(sum(chapters.map((c) => viewTallyOf(facts.days, c.range, view).count ?? 0))).toBe(total);
     const months = jumpListOf(facts, CHAPTER_INPUT, view, views, TODAY).filter((r) => r.kind === 'month');
-    const monthTotal = sum(months.map((r) => counted(r.count!)));
+    const monthTotal = sum(months.map((r) => counted(r.count!, view)));
     expect(monthTotal).toBe(sum([...countedList.values()]));
-    for (const c of chapters) expect(counted(chapterCountsText(facts, c, view, views, TODAY)!)).toBe(inSpan(countedList, c.range.fromDay, c.range.toDay));
+    for (const c of chapters) expect(counted(chapterCountsText(facts, c, view, views, TODAY)!, view)).toBe(inSpan(countedList, c.range.fromDay, c.range.toDay));
   }
 });
 

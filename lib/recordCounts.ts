@@ -19,6 +19,7 @@
 // The comparison takes a `SinceVisitDay`, which only `lib/visitWindow.ts` mints: the latest
 // exam strictly before today. A call, a text or a visit saved today never moves it.
 
+import { EVENT_TYPES, SYMPTOM_TYPES, type EventTypeKey } from '../constants/eventTypes';
 import {
   absenceText,
   countsDoses,
@@ -160,8 +161,9 @@ function countWords(view: RecordView, tally: ViewTally): string {
 }
 
 /** What a count of meals or doses must carry: a pet refusing every bowl never reads as steady
- *  meals, nor a refused pill as one given. The day header's words. */
-function subsetsOf(view: RecordView, tally: ViewTally): string[] {
+ *  meals, nor a refused pill as one given. The day header's words. `dosesLogged` is All's count
+ *  of doses, said before the ones that went wrong, as Medicine says it. */
+function subsetsOf(view: RecordView, tally: ViewTally, dosesLogged: string | null = null): string[] {
   const all = actsAs(view) === 'all';
   const meals = all || actsAs(view) === 'eating';
   const { refused, notFinished, notInFull, unconfirmed } = tally;
@@ -170,9 +172,40 @@ function subsetsOf(view: RecordView, tally: ViewTally): string[] {
   return [
     meals && refused > 0 ? refusedMealsText(refused) : null,
     meals && notFinished > 0 ? `${formatCount(notFinished)} ${notFinished === 1 ? 'meal' : 'meals'} not finished` : null,
+    dosesLogged,
     doses(notInFull, notGivenInFullText(notInFull)),
     doses(unconfirmed, unconfirmedText(unconfirmed)),
   ].filter((part) => part !== null);
+}
+
+/** Said under All for an answered look, which prints no number (§2.2). */
+const LOOKED = 'answered in Noticed';
+
+/**
+ * What a span holds that no symptom and no meal names: '7 doses logged', '1 weigh-in', '1 other
+ * entry', and a kind this build does not know. Without them a week whose only entry was an
+ * *Other* read "no vomits logged" and nothing else (CUL-3428). Doses all named as not given in
+ * full or unconfirmed are not said twice. Meals are left to the chart's own bars, and to the
+ * refused and unfinished counts beside these.
+ */
+function othersIn(facts: RecordCountFacts, tally: ViewTally): { doses: string | null; rest: string[] } {
+  const rest: string[] = [];
+  let doses: string | null = null;
+  let known = 0;
+  for (const type of Object.keys(EVENT_TYPES) as EventTypeKey[]) {
+    if (type === 'check_in') continue; // a look is never counted; this narrows the type
+    const filter: HistoryFilter = { kind: 'type', type };
+    let n = 0;
+    for (let day = tally.range.fromDay; day <= tally.range.toDay; day = shiftDay(day, 1)) n += dayCountFor(dayFactsOn(facts.days, day), filter) ?? 0;
+    known += n;
+    if (n === 0 || type === 'meal' || SYMPTOM_TYPES.has(type)) continue;
+    if (type !== 'medication') rest.push(`${formatCount(n)} ${filterNoun(filter, n)}`);
+    // "logged": a bare count of doses reads as doses given (CUL-1193).
+    else if (n > tally.notInFull + tally.unconfirmed) doses = `${formatCount(n)} ${filterNoun(filter, n)} logged`;
+  }
+  const unknown = tally.logged - known;
+  if (unknown > 0) rest.push(`${formatCount(unknown)} ${unknown === 1 ? 'entry' : 'entries'} this version of the app can’t show yet`);
+  return { doses, rest };
 }
 
 /**
@@ -183,7 +216,8 @@ function subsetsOf(view: RecordView, tally: ViewTally): string[] {
  *
  * Under All it names every symptom the span holds, the first symptom's absence when it holds
  * none, or everything logged for a pet with no symptom; then the meals refused or left, as the
- * day header does, and the doses not given. Null under Noticed.
+ * day header does, the doses not given, whatever else was logged and that a look was answered:
+ * what the owner logged is never left out of the words. Null under Noticed.
  */
 export function spanCountText(
   facts: RecordCountFacts,
@@ -199,7 +233,10 @@ export function spanCountText(
     return range.fromDay === today ? 'nothing logged yet' : `nothing logged${length}`;
   }
   const parts: string[] = [];
-  if (actsAs(view) === 'all') {
+  const all = actsAs(view) === 'all';
+  // "28 logged" has counted them all.
+  let counted = !all;
+  if (all) {
     const named = symptomViewsIn(views)
       .map((v) => ({ v, t: viewTallyOf(facts.days, range, v) }))
       .filter(({ t }) => (t.count ?? 0) > 0)
@@ -207,9 +244,14 @@ export function spanCountText(
     const first = views.find((v) => v.kind === 'symptom');
     if (named.length > 0) parts.push(named.join(', ') + length);
     else if (first) parts.push(noneLoggedText(first) + length);
-    else if (tally.logged > 0) parts.push(countWords(view, tally) + length);
+    else if (tally.logged > 0) {
+      parts.push(countWords(view, tally) + length);
+      counted = true;
+    }
   } else parts.push(countWords(view, tally) + length);
-  parts.push(...subsetsOf(view, tally));
+  const others = counted ? null : othersIn(facts, tally);
+  parts.push(...subsetsOf(view, tally, others?.doses), ...(others?.rest ?? []));
+  if (all && tally.looked) parts.push(LOOKED);
   const unlogged = unloggedIn(facts, range, today);
   if (unlogged > 0) parts.push(unloggedDaysText(unlogged));
   const emptyToday = emptyTodayText(facts, range, today);

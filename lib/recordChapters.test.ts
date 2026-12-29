@@ -34,7 +34,7 @@ describe('the fixture', () => {
 
   it('says a chapter\'s counts with its unlogged days', () => {
     const say = (i: number, key: string) => chapterCountsText(facts, chapters[i], view(key), views, TODAY);
-    expect(say(1, 'all')).toBe('7 vomits, 4 coughs and 2 sneezes in 52 days, 14 days with nothing logged');
+    expect(say(1, 'all')).toBe('7 vomits, 4 coughs and 2 sneezes in 52 days, answered in Noticed, 14 days with nothing logged');
     expect(say(3, 'lethargy')).toBe('no lethargy entries logged in 24 days');
     expect(say(1, 'noticed')).toBeNull();
   });

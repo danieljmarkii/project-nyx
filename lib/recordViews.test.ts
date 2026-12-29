@@ -61,6 +61,12 @@ describe('§9 criterion 2 — the icon row', () => {
     expect(keys(n('medication', 1, '2026-06-01'))).toEqual(['all', 'weight', 'medicine']);
   });
 
+  it('Noticed is there when every look came before the first entry, and not for one ahead (CUL-3428)', () => {
+    expect(keys(n('meal', 1, '2026-06-01'), ['2026-05-20'])).toEqual(['all', 'noticed', 'weight', 'eating']);
+    expect(keys([], ['2026-05-20'])).toEqual(['all', 'noticed', 'weight']);
+    expect(keys(n('meal', 1, '2026-06-01'), [shiftDay(TODAY, 1)])).toEqual(['all', 'weight', 'eating']);
+  });
+
   it('coughs and sneezes share a view and earn it together; one kind alone is named alone', () => {
     const both = [...n('cough', 1, '2026-06-01'), ...n('sneeze', 2, '2026-06-02')];
     expect(recordViewsOf(factsOf(both, TODAY), TODAY)[1]).toMatchObject({ key: 'cough_sneeze', types: ['cough', 'sneeze'], label: 'Coughs and sneezes' });
