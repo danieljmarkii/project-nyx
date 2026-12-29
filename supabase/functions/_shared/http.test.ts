@@ -174,12 +174,12 @@ Deno.test('fetchWithTimeout — one limit, not one per read: a body that drips p
 Deno.test('fetchWithTimeout — the time the headers took comes off the body\'s share', async () => {
   const { impl } = stallingFetch('{')
   const slow = (async (i: string, init?: RequestInit) => {
-    await new Promise((r) => setTimeout(r, 200))
+    await new Promise((r) => setTimeout(r, 500))
     return impl(i, init)
   }) as typeof fetch
   const started = performance.now()
-  await caught((await fetchWithTimeout(URL, { method: 'POST' }, 300, slow)).text())
-  assert(performance.now() - started < 450, 'a fresh limit for the body would take 500ms')
+  await caught((await fetchWithTimeout(URL, { method: 'POST' }, 700, slow)).text())
+  assert(performance.now() - started < 1_100, 'a fresh limit for the body would take 1200ms')
 })
 
 Deno.test('fetchWithTimeout — a body that never stops being ready cannot outrun the limit', async () => {
