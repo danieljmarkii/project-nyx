@@ -101,17 +101,20 @@ const OTHER_NOTES: Record<string, { boxes: number; writes: string }> = {
  * EVERY text box in the app, in the order each file draws them, by the value it binds, with where
  * its words go. To add a box: find what `generate-report` does with the column it writes, then
  *   line     it prints, and a line under it says so (held by the tests above, or OWN_CUES)
- *   says     it prints, and the screen says so in its own words (`copy` is looked for in the file)
+ *   says     it prints, and the screen says so in its own words (`copy`, found in `from`, else in
+ *            the screen's own file)
  *   plain    it prints with no line: it asks for a name or a label fact the report exists to
  *            carry, so it is plainly for the vet (team call on CUL-3432). NEVER for a box that
  *            invites a sentence, or that names another clinic or vet: those take a line
  *   toVet    she is writing to the vet, on the sheet that sends it
  *   unread   the report never prints it (`column`; held below)
- *   number   a number. `search`, `account` and `part` hold no record's words
+ *   part     a shared field other files draw. Under `components/`, every use of it by its file's
+ *            name is then a box of its own, so a new wrapper's uses have to be listed too
+ *   number   a number. `search` and `account` hold no record's words
  */
 type Fate =
   | { is: 'line' | 'plain' | 'toVet' | 'number' | 'search' | 'account' | 'part' }
-  | { is: 'says'; copy: string }
+  | { is: 'says'; copy: string; from?: string }
   | { is: 'unread'; column: string };
 const LINE: Fate = { is: 'line' };
 const PLAIN: Fate = { is: 'plain' };
@@ -120,7 +123,7 @@ const SEARCH: Fate = { is: 'search' };
 const ACCOUNT: Fate = { is: 'account' };
 const PART: Fate = { is: 'part' };
 const TO_VET: Fate = { is: 'toVet' };
-const says = (copy: string): Fate => ({ is: 'says', copy });
+const says = (copy: string, from?: string): Fate => ({ is: 'says', copy, from });
 const unread = (column: string): Fate => ({ is: 'unread', column });
 
 const TEXT_BOXES: Record<string, [value: string, fate: Fate][]> = {
@@ -154,7 +157,7 @@ const TEXT_BOXES: Record<string, [value: string, fate: Fate][]> = {
   'app/settings/feedback.tsx': [['note', unread('an email to us')]],
   'app/settings/password.tsx': [['currentPassword', ACCOUNT], ['newPassword', ACCOUNT]],
   'app/vet-call/[id].tsx': [['note', unread('vet_calls.note')]],
-  'components/event/LookRecordSection.tsx': [['draft', says('LOOK_NOTE_CUE')]],
+  'components/event/LookRecordSection.tsx': [['draft', says('{LOOK_NOTE_CUE}')]],
   'components/event/StoolFieldsEditor.tsx': [
     ["draft.foreign_material_note ?? ''", unread('event_ai_analysis.foreign_material_note, for a stool')],
     ["draft.description ?? ''", unread('event_ai_analysis.description')],
@@ -189,7 +192,10 @@ const TEXT_BOXES: Record<string, [value: string, fate: Fate][]> = {
   'components/profile/EditPetModal.tsx': [['name', PLAIN], ['breed', PLAIN], ['weightStr', NUMBER]],
   'components/profile/OwnerNameRow.tsx': [['draft', says('Shown as the owner on the vet report.')]],
   'components/profile/StartTrialModal.tsx': [['duration', NUMBER], ['vetName', LINE]],
-  'components/profile/TrialCompletionSheet.tsx': [['notes', says('vet')], ['notes', says('vet')]],
+  'components/profile/TrialCompletionSheet.tsx': [
+    ['notes', says("OUTCOME_NOTES_PLACEHOLDER = 'Anything you want your vet to know (optional)'", 'lib/dietTrialCompletion.ts')],
+    ['notes', says('placeholder="Anything you want your vet to know (optional)"')],
+  ],
   'components/profile/TrialWindowPanel.tsx': [['customDays', NUMBER]],
   'components/reportV2/SendSheet.tsx': [['note', TO_VET], ['q', TO_VET]],
   'components/ui/NumberField.tsx': [['value', PART]],
@@ -220,6 +226,13 @@ const TEXT_BOXES: Record<string, [value: string, fate: Fate][]> = {
     ['clinic', LINE], ['vet', LINE], ['reason', LINE], ['notes', unread('vet_visits.notes')],
   ],
 };
+/** The tags that draw a text box: the bare input, and each shared field by its file's name. */
+const boxTags = (listed: typeof TEXT_BOXES): string[] => [
+  'TextInput',
+  ...new Set(Object.entries(listed)
+    .filter(([rel, boxes]) => rel.startsWith('components/') && boxes.some(([, fate]) => fate.is === 'part'))
+    .map(([rel]) => path.basename(rel, '.tsx'))),
+];
 /** A visit's clinic box: its line is the one under the vet box, which must be the very next field. */
 const WHERE_BOXES = /^(?:fields\.)?clinic(?:Name)?$/;
 
@@ -268,10 +281,9 @@ export function findNoteBoxes(rawSource: string, ownCue?: RegExp, isBox: RegExp 
 export interface TextBox { value: string; tag: string; after: string }
 
 /** Every text field a file draws, by the value it binds (`''` when it passes none). */
-export function textBoxes(rawSource: string): TextBox[] {
+export function textBoxes(rawSource: string, tags = boxTags(TEXT_BOXES)): TextBox[] {
   const src = blankComments(rawSource);
-  // The kit's three fields, a bare TextInput, and any other `<…TextInput>` / `<…Field>` wrapper.
-  const found = [...src.matchAll(/<(?:\w+\.)*\w*(?:TextInput|TextField|SearchField|NumberField)\b(?=[\s/>])/g)];
+  const found = [...src.matchAll(new RegExp(`<(?:\\w+\\.)*(?:\\w*TextInput|${tags.join('|')})(?=[\\s/>])`, 'g'))];
   return found.map((m, i) => {
     const end = tagEnd(src, m.index);
     const tag = src.slice(m.index, end);
@@ -294,7 +306,7 @@ export function registerProblems(root: string, listed: typeof TEXT_BOXES): strin
   const problems: string[] = [];
   const seen = new Set<string>();
   for (const rel of sources(root)) {
-    const drawn = textBoxes(fs.readFileSync(path.join(root, rel), 'utf8')).map((b) => b.value);
+    const drawn = textBoxes(fs.readFileSync(path.join(root, rel), 'utf8'), boxTags(listed)).map((b) => b.value);
     if (drawn.length === 0) continue;
     seen.add(rel);
     const known = (listed[rel] ?? []).map(([value]) => value);
@@ -393,7 +405,8 @@ describe('every text box says where its words go, or is listed with why not (CUL
   });
 
   it.each(listed.filter((b) => b.fate.is === 'says'))('$file: $value is spoken for by the screen', ({ file, fate }) => {
-    expect(blankComments(read(file))).toContain(fate.is === 'says' ? fate.copy : '');
+    if (fate.is !== 'says') throw new Error('not a says entry');
+    expect(blankComments(read(fate.from ?? file))).toContain(fate.copy);
   });
 });
 
@@ -616,7 +629,7 @@ describe('a condition, a visit and a trial’s vet (CUL-3432)', () => {
     expect(selects('vet_documents')).toEqual(["'id, vet_visit_id'"]);
     // Nothing is taken wholesale, so a column cannot arrive unnamed.
     expect(naming(/\.select\(\s*(?:['"`]\s*\*|\))/)).toEqual([]);
-    expect(naming(/\bupc_barcode\b|\bbarcode\b/)).toEqual([]);
+    expect(naming(/\bupc_barcode\b|\bbarcode\b|\blink_(?:url|title)\b/)).toEqual([]);
     expect(code['index.ts']).not.toMatch(/\bdescription\b/);
   });
 
@@ -664,6 +677,18 @@ describe('the detector itself', () => {
     expect(boxes[1].value).toBe('c');
     expect(boxes[0].after).toContain('X_CUE');
     expect(textBoxes('<TextInput defaultValue={x} />').map((b) => b.value)).toEqual(['']);
+  });
+
+  it('a new shared field, once listed as a part, has each of its uses listed too', () => {
+    const root = createFixtureRoot('text-box-parts', SCAN_DIRS);
+    try {
+      writeFixture(root, 'components/ui/NoteField.tsx', '<TextInput value={value} />');
+      writeFixture(root, 'app/uses.tsx', '<NoteField value={reason} />');
+      const problems = registerProblems(root, { 'components/ui/NoteField.tsx': [['value', PART]] });
+      expect(problems.map((p) => p.split(' ')[0])).toEqual(['app/uses.tsx']);
+    } finally {
+      removeFixtureRoot(root);
+    }
   });
 
   it('reds a new box, a swapped one, a missing one and a stale file', () => {
