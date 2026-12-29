@@ -43,6 +43,7 @@ import { PendingReportKeepsHost } from '../components/reportV2/PendingReportKeep
 import { currentKeepUser, noteSignedOutKeepLoss, pendingKeepCount } from '../lib/reportKeep';
 import { useKeepLossStore } from '../store/keepLossStore';
 import { useSyncTimezone } from '../hooks/useSyncTimezone';
+import { useClaimSignUpName } from '../hooks/useClaimSignUpName';
 import { useWidgetSnapshots } from '../hooks/useWidgetSnapshots';
 import { useNotificationScheduling } from '../hooks/useNotificationScheduling';
 import { useFollowUpNotificationSync } from '../hooks/useFollowUps';
@@ -123,6 +124,8 @@ function RootLayoutTree() {
   // B-085: keep user_profiles.timezone populated with the device zone so the
   // detection engine's detector ⑥ can run (engine input only — never surfaced).
   useSyncTimezone();
+  // CUL-3440: the name typed at sign up reaches the profile on every way of signing in.
+  useClaimSignUpName();
   // B-661 PR 4: reconcile the 9pm daily-summary schedule against the owner's
   // preference on each foreground, and route a notification tap to /day-summary
   // (behind the auth gate). Inert until PR 3 ships the toggle — nothing is enabled,

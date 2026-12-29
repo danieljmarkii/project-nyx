@@ -377,6 +377,7 @@ const Drawing = memo(function Drawing({ layout, marker, strip }: { layout: Recor
           {layout.chapters.map((chapter, i) => (
             <Chapter key={i} chapter={chapter} layout={layout} marker={marker} />
           ))}
+          {layout.matches.length > 0 && <Matches layout={layout} />}
           {layout.weight !== null && <Weight weight={layout.weight} layout={layout} />}
           {layout.labels.map((label) => <Name key={`${label.text}-${label.y}`} label={label} />)}
           {layout.months.map((m) => (
@@ -479,6 +480,17 @@ const BAND_REST = 0.16;
 function Marks({ circles = [], bars = [], fill, stroke, testID }: { circles?: Circle[]; bars?: Bar[]; fill: string; stroke?: string; testID: string }) {
   if (circles.length + bars.length === 0) return null;
   return <Path d={circlesPath(circles) + barsPath(bars)} fill={fill} stroke={stroke} strokeWidth={stroke ? 1.3 : undefined} testID={testID} />;
+}
+
+/** The weeks a search or a filter found something in. */
+function Matches({ layout }: { layout: RecordChartLayout }) {
+  return (
+    <Svg width={layout.contentW} height={layout.plotH} style={[styles.layer, { top: PLOT_TOP }]}>
+      {layout.matches.map((m) => (
+        <Rect key={m.x} x={m.x} y={m.y} width={m.w} height={m.h} rx={2} fill={colorRoles.action.onLight} opacity={m.shade} testID="record-chart-match" />
+      ))}
+    </Svg>
+  );
 }
 
 function Weight({ weight, layout }: { weight: NonNullable<RecordChartLayout['weight']>; layout: RecordChartLayout }) {

@@ -28,7 +28,7 @@ import {
 } from '../store/historyListStore';
 import { getDb } from './db';
 import { getActiveArrangementsForPet, getBoundaryMarkers, type ActiveArrangementView } from './feedingArrangements';
-import { dateOnlyItemsOf, preRecordItemsOf, type DateOnlyItem, type PreRecordDay } from './historyDays';
+import { dateOnlyItemsOf, preRecordItemsOf, type DateOnlyItem, type HistoryCourse, type PreRecordDay } from './historyDays';
 import { windowTrialOf } from './historyWindows';
 import { readHistoryCourses, readLookRows, readRecordFacts, readRecordStartDay, readWholeDays, type HistoryRow, type RecordFacts } from './historyQueries';
 import { loadLookDays } from './looks';
@@ -36,7 +36,7 @@ import type { LookDayRow } from './lookDayCounts';
 import { drugDisplayName } from './medications';
 import { examDaysOf, recordChaptersOf, type ChapterInput, type ChapterTrial, type RecordChapter } from './recordChapters';
 import { dayKeysOf, type RecordSection } from './recordList';
-import { recordViewsOf, type RecordView } from './recordViews';
+import { actsAs, recordViewsOf, type RecordView } from './recordViews';
 import { recordWeeksOf, type RecordWeek } from './recordWeeks';
 import type { SpineAnalysisRow } from './spineNode';
 import { trialTargetProtein } from './trialProtein';
@@ -57,6 +57,8 @@ export interface RecordPageData {
   chapterInput: ChapterInput;
   /** Weigh-ins only, oldest first: a weight typed at setup is not one. */
   weighIns: readonly WeightReading[];
+  /** When each weigh-in whose number has not reached this phone was taken. */
+  weighInsUnread: readonly string[];
   looks: readonly LookDayRow[];
   medicineNames: ReadonlyMap<string, string>;
   /** Visits, course starts and bowl changes by day. */
@@ -67,6 +69,7 @@ export interface RecordPageData {
   /** A diet trial is running today, by the shared rule (`windowTrialOf`): the door to the foods
    *  outside its diet shows. */
   trialRunning: boolean;
+  courses: readonly HistoryCourse[];
 }
 
 /** Every weigh-in, never the trend card's window of twelve. */
@@ -138,6 +141,16 @@ async function readMedicineNames(petId: string): Promise<Map<string, string>> {
   return out;
 }
 
+/** A weigh-in's entry arrives before its number does, and until then it is in no reading. */
+async function readWeighInsUnread(petId: string): Promise<string[]> {
+  const rows = await getDb().getAllAsync<{ occurred_at: string }>(
+    `SELECT e.occurred_at FROM events e LEFT JOIN weight_checks wc ON wc.event_id = e.id
+      WHERE e.pet_id = ? AND e.event_type = 'weight_check' AND e.deleted_at IS NULL AND wc.weight_kg IS NULL`,
+    [petId],
+  );
+  return rows.map((r) => r.occurred_at);
+}
+
 const earliest = (...days: (string | null)[]): string => days.filter((d): d is string => d !== null).sort()[0];
 
 /** Everything the page draws but the rows, for one pet on one local day. */
@@ -146,7 +159,7 @@ export async function readRecordPage(petId: string, today: string): Promise<Reco
   // From the first look when it came before the first entry: Noticed reaches back to it.
   const firstLook = looks.reduce<string | null>((first, l) => (first === null || l.localDay < first ? l.localDay : first), null);
   const range = { fromDay: earliest(recordStart, firstLook, today), toDay: today };
-  const [facts, visits, bowls, arrangements, courses, calls, trials, weighIns, medicineNames] = await Promise.all([
+  const [facts, visits, bowls, arrangements, courses, calls, trials, weighIns, weighInsUnread, medicineNames] = await Promise.all([
     readRecordFacts(petId, range),
     readVisitsForHistory(petId),
     getBoundaryMarkers(petId),
@@ -155,6 +168,7 @@ export async function readRecordPage(petId: string, today: string): Promise<Reco
     allowlistFlagNow('engines_v3_en14') ? readCallsForHistory(petId) : Promise.resolve([] as HistoryCallRow[]),
     readTrials(petId, today),
     getWeightHistory(petId, ALL_WEIGH_INS),
+    readWeighInsUnread(petId),
     readMedicineNames(petId),
   ]);
   const chapterInput: ChapterInput = { examDays: examDaysOf(visits), trials: trials.trials };
@@ -168,12 +182,14 @@ export async function readRecordPage(petId: string, today: string): Promise<Reco
     chapters: recordChaptersOf(facts, chapterInput, today),
     chapterInput,
     weighIns,
+    weighInsUnread,
     looks,
     medicineNames,
     items: dateOnlyItemsOf({ visits: shownVisits, courses, bowls, calls, range }),
     preRecord: preRecordItemsOf({ visits: shownVisits, courses, bowls, calls, recordStart: facts.firsts.record, today }),
     arrangements,
     trialRunning: trials.running,
+    courses,
   };
 }
 
@@ -214,12 +230,13 @@ export async function readRecordRows(
   const wanted = dayKeysOf(sections);
   if (wanted.length === 0) return { ...have, timing: EMPTY_TIMING };
   const span = { fromDay: wanted[wanted.length - 1], toDay: wanted[0] };
-  const withLooks = view.kind === 'all' || view.kind === 'noticed';
-  const missing = view.kind === 'noticed' ? [] : wanted.filter((day) => !have.days.has(day));
+  const noticed = actsAs(view) === 'noticed';
+  const withLooks = noticed || actsAs(view) === 'all';
+  const missing = noticed ? [] : wanted.filter((day) => !have.days.has(day));
   const [read, looks, timing] = await Promise.all([
     readWholeDays(petId, missing),
     withLooks ? readLookRows(petId, span) : Promise.resolve(have.looks),
-    view.kind === 'noticed' ? Promise.resolve(EMPTY_TIMING) : readTiming(petId, span),
+    noticed ? Promise.resolve(EMPTY_TIMING) : readTiming(petId, span),
   ]);
   const days = new Map(have.days);
   // A day that answered with no rows is answered: it is never asked for again.

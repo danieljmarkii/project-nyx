@@ -6,9 +6,25 @@
 // know where its days are feeds each mounted cell its layout, as the phone would.
 
 jest.mock('expo-file-system', () => ({ File: class {} }));
-jest.mock('../../lib/supabase', () => ({ supabase: {} }));
+/** What the server says of this pet's weigh-ins: some, none, or it cannot be reached. */
+let mockServerWeighIns: { data: { id: string }[] | null; error: unknown } = { data: [], error: null };
+let mockSession: object | null = {};
+const mockFilters: unknown[][] = [];
+jest.mock('../../lib/supabase', () => {
+  const query: Record<string, unknown> = {};
+  for (const k of ['select', 'eq', 'lte', 'limit']) query[k] = (...args: unknown[]) => {
+    mockFilters.push([k, ...args]);
+    return query;
+  };
+  query.abortSignal = async () => mockServerWeighIns;
+  return { supabase: { auth: { getSession: async () => ({ data: { session: mockSession } }) }, from: () => query } };
+});
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual('react-native-safe-area-context'),
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
 jest.mock('../../lib/sync', () => ({
-  syncNow: jest.fn(async () => undefined),
+  pullToRefresh: jest.fn(async () => true),
   syncPendingEvents: jest.fn(),
   syncPendingFeedingArrangements: jest.fn(),
   ensureEventAttachmentsSynced: jest.fn(),
@@ -99,13 +115,16 @@ jest.mock('expo-sqlite', () => ({
 }));
 const mockRowReads: string[] = [];
 
-import { AccessibilityInfo, SectionList, StyleSheet } from 'react-native';
+import { AccessibilityInfo, RefreshControl, SectionList, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { CHAPTER_INPUT, LOOK_DAYS, RABBIT, TODAY, at, fixtureEntries, spell } from '../../lib/__fixtures__/recordPage';
 import { theme } from '../../constants/theme';
 import { shiftDay } from '../../lib/historyDays';
+import { weekStartOf } from '../../lib/historyWindows';
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from '../../lib/localSchema';
+import { pullToRefresh } from '../../lib/sync';
+import { REFRESH_NOT_REACHED } from '../../constants/refreshCopy';
 import { MEDICATION_SCHEMA_SQL } from '../../lib/medications';
 import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
 import { claimAnalysisChain } from '../../lib/analysisChain';
@@ -114,8 +133,11 @@ import { toLocalDayKey } from '../../lib/utils';
 import { useEventStore } from '../../store/eventStore';
 import { useHistoryListStore } from '../../store/historyListStore';
 import { defaultHistoryScope, useHistoryScopeStore } from '../../store/historyScopeStore';
+import { useAuthStore } from '../../store/authStore';
 import { usePetStore, type Pet } from '../../store/petStore';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
+import { useSyncStore } from '../../store/syncStore';
+import { useSnackbarStore } from '../../store/snackbarStore';
 import { RecordScreen } from './RecordScreen';
 
 // The fixture's own today, at local noon. Only Date is faked: the reads and the list's timers
@@ -161,6 +183,8 @@ async function seed(): Promise<void> {
     }
   });
   mockRaw.exec('BEGIN');
+  // This phone has read the account's entries.
+  run(`INSERT INTO sync_watermarks (table_name, watermark) VALUES ('events', '2027-01-01T00:00:00Z')`);
   for (const type of ['meal', 'treat']) {
     run(`INSERT INTO food_items_cache (id, brand, product_name, format, food_type) VALUES (?, 'Brand', ?, 'dry_kibble', ?)`, `food-${type}`, type, type);
   }
@@ -254,6 +278,14 @@ const pick = async (key: string) => {
   await settle();
 };
 
+const search = async (words: string) => {
+  fireEvent.press(screen.getByTestId('record-search'));
+  await settle();
+  fireEvent.changeText(screen.getByTestId('record-search-input'), words);
+  fireEvent(screen.getByTestId('record-search-input'), 'submitEditing');
+  await settle();
+};
+
 /** A finger on the chart (RecordChart.test's own responder events). */
 function touchChart(from: number, to: number): () => void {
   let last = from;
@@ -276,6 +308,9 @@ function touchChart(from: number, to: number): () => void {
 
 beforeEach(async () => {
   await seed();
+  mockServerWeighIns = { data: [], error: null };
+  mockSession = {};
+  mockFilters.length = 0;
   mockFail = null;
   mockGate = null;
   mockSlowVerdicts = null;
@@ -806,14 +841,41 @@ describe('a link', () => {
     expect(daysShown()[0]).toBe('2027-01-19');
   });
 
-  it.each([[{ filter: { kind: 'symptoms' } }], [{ filter: { kind: 'all' }, window: { kind: 'today' } }]] as const)('%j, which no icon names: All, on today, never the view that was open', async (link) => {
+  it.each([
+    [{ filter: { kind: 'symptoms' } }, /Filter: All symptoms/, /Date range: All time/, '2027-01-19'],
+    [{ filter: { kind: 'all' }, window: { kind: 'last', days: 7 } }, /Filter: All types/, /Date range: Last 7 days/, TODAY],
+    [{ filter: { kind: 'type', type: 'vomit' }, window: { kind: 'last', days: 30 } }, /Filter: Vomit/, /Date range: Last 30 days/, '2027-01-19'],
+  ] as const)('%j, which no icon names: that filter and those days, said on the pills, and Cancel goes back', async (link, type, range, first) => {
     await open();
     await pick('weight');
     act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, link); });
     await settle();
-    expect(screen.getByTestId('record-view-all').props.accessibilityState).toEqual({ checked: true });
-    expect(text('record-caption')).toMatch(/Jan 17 to 20/);
-    expect(daysShown()[0]).toBe(TODAY);
+    expect(screen.getByLabelText(type)).toBeTruthy();
+    expect(screen.getByLabelText(range)).toBeTruthy();
+    expect(screen.queryByTestId('record-shelf')).toBeNull();
+    expect(daysShown()[0]).toBe(first);
+    fireEvent.press(screen.getByTestId('record-search-cancel'));
+    await settle();
+    expect(screen.getByTestId('record-view-weight').props.accessibilityState).toEqual({ checked: true });
+  });
+
+  it('over an open search: the words go, and a kind with an icon opens its own view', async () => {
+    await open();
+    await search('treat');
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { filter: { kind: 'type', type: 'vomit' } }); });
+    await settle();
+    expect(screen.queryByTestId('record-search-field')).toBeNull();
+    expect(screen.getByTestId('record-view-vomit').props.accessibilityState).toEqual({ checked: true });
+    expect(daysShown()[0]).toBe('2027-01-19');
+    await search('treat');
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { filter: { kind: 'type', type: 'vomit' }, window: { kind: 'last', days: 30 } }); });
+    await settle();
+    expect(screen.getByTestId('record-search-input').props.value).toBe('');
+    expect(daysShown()[0]).toBe('2027-01-19');
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { landOn: '2026-09-16' }); });
+    await settle();
+    expect(screen.queryByTestId('record-search-field')).toBeNull();
+    expect(daysShown()[0]).toBe('2026-09-16');
   });
 
   it('a symptom: its own view, coughs in the one they share', async () => {
@@ -821,6 +883,284 @@ describe('a link', () => {
     await open();
     await settle();
     expect(screen.getByTestId('record-view-cough_sneeze').props.accessibilityState).toEqual({ checked: true });
+  });
+});
+
+describe('search, filters and date ranges (CUL-3331)', () => {
+  const counts = () => screen.queryAllByTestId(/^record-day-counts-/).map((n) => textOf(n as unknown as RenderedNode));
+  const bars = () => screen.queryAllByTestId('record-chart-match').length;
+
+  it('what was typed is on the chart and in the entries, counts nothing, and Cancel gives back the view and the day', async () => {
+    await open();
+    await pick('eating');
+    for (let i = 0; i < 9; i++) step('decrement');
+    await settle();
+    const caption = text('record-caption');
+    const day = daysShown()[0];
+    await search('cough');
+    const coughs = new Set(fixtureEntries().filter((e) => e.type === 'cough').map((e) => toLocalDayKey(e.at)));
+    // The first screens of them: the rest are read as the end comes near.
+    const shown = sections().map((s) => s.key);
+    expect(shown.length).toBeGreaterThan(15);
+    expect(shown).toEqual([...coughs].sort().reverse().slice(0, shown.length).map((d) => `day:${d}`));
+    expect(bars()).toBe(new Set([...coughs].map((d) => weekStartOf(d))).size);
+    expect(text('record-caption')).toMatch(/^In your searchfound here/);
+    expect(counts().join('')).toBe('');
+    expect(screen.queryByTestId('record-shelf')).toBeNull();
+    fireEvent.press(screen.getByTestId('record-search-cancel'));
+    await settle();
+    expect(screen.getByTestId('record-view-eating').props.accessibilityState).toEqual({ checked: true });
+    expect(text('record-caption')).toBe(caption);
+    expect(daysShown()[0]).toBe(day);
+    expect(bars()).toBe(0);
+  });
+
+  it('open with nothing typed is everything, and so is a search whose words were cleared', async () => {
+    await open();
+    await pick('vomit');
+    await search('');
+    expect(daysShown()[0]).toBe(TODAY);
+    expect(bars()).toBe(0);
+    fireEvent.changeText(screen.getByTestId('record-search-input'), 'cough');
+    fireEvent(screen.getByTestId('record-search-input'), 'submitEditing');
+    await settle();
+    expect(bars()).toBeGreaterThan(5);
+    fireEvent.changeText(screen.getByTestId('record-search-input'), '');
+    fireEvent(screen.getByTestId('record-search-input'), 'submitEditing');
+    await settle();
+    expect(bars()).toBe(0);
+    expect(daysShown()[0]).toBe(TODAY);
+  });
+
+  it('typing rests before it is read, and a Cancel in the pause drops it', async () => {
+    await open();
+    await search('');
+    fireEvent.changeText(screen.getByTestId('record-search-input'), 'cough');
+    expect(useHistoryScopeStore.getState().searchText).toBe('');
+    fireEvent.press(screen.getByTestId('record-search-cancel'));
+    await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
+    expect(useHistoryScopeStore.getState()).toMatchObject({ searchOpen: false, searchText: '' });
+    expect(daysShown()[0]).toBe(TODAY);
+  });
+
+  it('a Cancel before the search has answered leaves the view that was there, never a list that waits', async () => {
+    await open();
+    let go = () => {};
+    mockHold = { when: (sql) => sql.includes('LIKE'), gate: new Promise<void>((r) => { go = r; }) };
+    await search('cough');
+    expect(screen.getByTestId('record-entries-waiting', { includeHiddenElements: true })).toBeTruthy();
+    fireEvent.press(screen.getByTestId('record-search-cancel'));
+    await settle();
+    expect(daysShown()[0]).toBe(TODAY);
+    go();
+    await settle();
+    expect(bars()).toBe(0);
+    expect(daysShown()[0]).toBe(TODAY);
+  });
+
+  it('a filter from the sheet, and a date range inside it, and words inside both', async () => {
+    await open();
+    await search('');
+    fireEvent.press(screen.getByLabelText('Filter: All types'));
+    fireEvent.press(screen.getByLabelText(/^Vomit, \d+ logged$/));
+    await settle();
+    expect(daysShown()[0]).toBe('2027-01-19');
+    expect(text('history-count-line-1')).toMatch(/vomits on \d+ days/);
+    fireEvent.press(screen.getByLabelText('Date range: All time'));
+    fireEvent.press(screen.getByLabelText(/^September, \d+ vomits?$/));
+    await settle();
+    expect(sections().every((s) => /2026-09-/.test(s.key))).toBe(true);
+    expect(text('record-caption')).toMatch(/Sep/);
+    // The marker stays in the range, however far it is moved.
+    for (let i = 0; i < 9; i++) step('decrement');
+    expect(text('record-caption')).toMatch(/Sep 1 to 5/);
+    fireEvent.changeText(screen.getByTestId('record-search-input'), 'salmon');
+    fireEvent(screen.getByTestId('record-search-input'), 'submitEditing');
+    await settle();
+    // What was not looked at is said, the date range first.
+    expect(text('record-found-nothing')).toMatch(/No vomits mention “salmon” in this date range.*filter and a date range are on.*Search all time/);
+    fireEvent.press(screen.getByLabelText('Search all time'));
+    await settle();
+    expect(text('record-found-nothing')).toMatch(/No vomits mention “salmon”The Vomit filter is on.*Search all types/);
+    fireEvent.press(screen.getByLabelText('Search all types'));
+    await settle();
+    expect(text('record-found-nothing')).toMatch(/^Nothing matches “salmon”Search looks/);
+  });
+
+  it('a drag over what was found moves the entries, and a scroll moves the marker', async () => {
+    await open();
+    await search('cough');
+    await layOut();
+    for (let i = 0; i < 12; i++) step('decrement');
+    await settle();
+    const dates = text('record-caption');
+    expect(daysShown().length).toBeGreaterThan(0);
+    await scrollTo(topOf(3) + 10);
+    expect(text('record-caption')).not.toBe(dates);
+  });
+
+  it('an entry opened from a search walks its own type', async () => {
+    await open();
+    await search('cough');
+    const id = [...fixtureEntries()].reverse().find((e) => e.type === 'cough')!.id;
+    fireEvent.press(screen.getByTestId(`record-day-${daysShown()[0]}`).parent!);
+    const row = screen.getAllByRole('button').find((n) => /^Cough/.test(n.props.accessibilityLabel ?? ''))!;
+    fireEvent.press(row);
+    expect(router.push).toHaveBeenCalledWith({ pathname: '/event/[id]', params: { id } });
+  });
+
+  it('what is logged while a search is open joins it, and a removal leaves', async () => {
+    await open();
+    await search('cough');
+    const before = bars();
+    const first = sections()[0].key;
+    event('new-cough', 'cough', at(TODAY, 8).toISOString());
+    act(() => { useEventStore.setState({ todayEvents: [{}] } as never); });
+    await settle();
+    expect(sections()[0].key).toBe(`day:${TODAY}`);
+    run(`UPDATE events SET deleted_at = '2027-01-20T12:00:00.000Z' WHERE id = 'new-cough'`);
+    act(() => { useEventStore.setState({ todayEvents: [] } as never); });
+    await settle();
+    expect(sections()[0].key).toBe(first);
+    expect(bars()).toBe(before);
+  });
+
+  it('a search that could not be read says so, and is asked again', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await open();
+    mockFail = (sql) => sql.includes('LIKE');
+    await search('cough');
+    expect(screen.getByTestId('record-failed')).toBeTruthy();
+    expect(screen.queryByTestId('record-found-nothing')).toBeNull();
+    mockFail = null;
+    fireEvent.press(screen.getByLabelText('Try again'));
+    await settle();
+    expect(bars()).toBeGreaterThan(5);
+  });
+
+  it('the sheets say when a trial or a visit could not be read, and never offer a wrong one', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await open();
+    mockFail = (sql) => sql.includes('diet_trials');
+    await search('');
+    fireEvent.press(screen.getByLabelText('Date range: All time'));
+    expect(screen.getByText(/Couldn't load Nyx's record/)).toBeTruthy();
+    mockFail = null;
+    fireEvent.press(screen.getByText('Try again'));
+    await settle();
+    expect(screen.queryByText(/Couldn't load Nyx's record/)).toBeNull();
+    expect(screen.getByLabelText(/^Since the last vet visit/)).toBeTruthy();
+  });
+
+  it('a later search that fails takes the last one\'s answer off the chart too', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await open();
+    await search('zzz');
+    expect(text('record-caption')).toMatch(/nothing found|nothing logged/);
+    let go = () => {};
+    mockHold = { when: (sql) => sql.includes('LIKE'), gate: new Promise<void>((r) => { go = r; }) };
+    fireEvent.changeText(screen.getByTestId('record-search-input'), 'cough');
+    fireEvent(screen.getByTestId('record-search-input'), 'submitEditing');
+    await settle();
+    expect(text('record-caption')).toBe('');
+    mockFail = (sql) => sql.includes('LIKE');
+    go();
+    await settle();
+    expect(screen.getByTestId('record-failed')).toBeTruthy();
+    expect(text('record-caption')).not.toMatch(/search|found/);
+    // A link out of a search that failed, and nothing brings the search back.
+    mockFail = null;
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { landOn: '2026-09-16' }); });
+    await settle();
+    expect(daysShown()[0]).toBe('2026-09-16');
+    act(() => { useEventStore.setState({ todayEvents: [{}] } as never); });
+    await settle();
+    expect(bars()).toBe(0);
+    expect(text('record-caption')).toMatch(/Sep 13 to 19/);
+  });
+
+  it('a link to a day over entries that failed opens that day when they are asked for again', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await open();
+    await pick('vomit');
+    mockFail = (sql) => sql.includes('look_outcome');
+    await pick('all');
+    expect(screen.getByTestId('record-failed')).toBeTruthy();
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { landOn: '2026-09-16' }); });
+    await settle();
+    mockFail = null;
+    fireEvent.press(screen.getByLabelText('Try again'));
+    await settle();
+    expect(daysShown()[0]).toBe('2026-09-16');
+    expect(text('record-caption')).toMatch(/Sep 13 to 19/);
+  });
+
+  it('out of a date range, the marker and the entries go to one place', async () => {
+    await open();
+    await pick('eating');
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { window: { kind: 'month', month: '2026-09' } }); });
+    await settle();
+    expect(text('record-caption')).toMatch(/Sep 27 to 30/);
+    fireEvent.press(screen.getByTestId('record-search-cancel'));
+    await settle();
+    expect(text('record-caption')).toMatch(/Jan 17 to 20/);
+    expect(daysShown()[0]).toBe(TODAY);
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { window: { kind: 'last', days: 7 } }); });
+    await settle();
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { window: { kind: 'all' }, landOn: '2026-09-16' }); });
+    await settle();
+    expect(text('record-caption')).toMatch(/Sep 13 to 19/);
+    expect(daysShown()[0]).toBe('2026-09-16');
+  });
+
+  it('words cleared, then Cancel: both back where the owner was, each time', async () => {
+    await open();
+    act(() => { useHistoryScopeStore.getState().landOn(NYX.id, '2026-09-16'); });
+    await settle();
+    await search('cough');
+    fireEvent.changeText(screen.getByTestId('record-search-input'), '');
+    fireEvent(screen.getByTestId('record-search-input'), 'submitEditing');
+    await settle();
+    expect([daysShown()[0], /Sep 13 to 19/.test(text('record-caption'))]).toEqual(['2026-09-16', true]);
+    fireEvent.press(screen.getByTestId('record-search-cancel'));
+    await settle();
+    expect([daysShown()[0], /Sep 13 to 19/.test(text('record-caption'))]).toEqual(['2026-09-16', true]);
+  });
+
+  it('Cancel back to a view whose last entry was removed meanwhile is everything', async () => {
+    await open();
+    await pick('medicine');
+    await search('cough');
+    run(`UPDATE events SET deleted_at = '2027-01-20T12:00:00.000Z' WHERE event_type = 'medication'`);
+    act(() => { useEventStore.setState({ todayEvents: [{}] } as never); });
+    await settle();
+    fireEvent.press(screen.getByTestId('record-search-cancel'));
+    await settle();
+    expect(screen.getByTestId('record-view-all').props.accessibilityState).toEqual({ checked: true });
+    expect(bars()).toBe(0);
+    expect(screen.queryByTestId('record-found-head')).toBeNull();
+  });
+
+  it('another pet: no search, no filter, no date range', async () => {
+    await open();
+    await search('cough');
+    act(() => { usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] }); });
+    await settle();
+    expect(screen.queryByTestId('record-search-field')).toBeNull();
+    expect(screen.getByTestId('record-pet')).toBeTruthy();
+    expect(screen.getByTestId('record-empty')).toBeTruthy();
+  });
+
+  it('the keyboard comes up for a tap and never for a link', async () => {
+    await open();
+    await search('');
+    expect(screen.getByTestId('record-search-input').props.autoFocus).toBe(true);
+    fireEvent.press(screen.getByTestId('record-search-cancel'));
+    await settle();
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { filter: { kind: 'photographed' } }); });
+    await settle();
+    expect(screen.getByTestId('record-search-input').props.autoFocus).toBe(false);
+    expect(text('record-found-nothing')).toMatch(/^No photo logged yet/);
   });
 });
 
@@ -863,6 +1203,30 @@ describe('a read that fails, and a record with nothing in it', () => {
     await settle();
     expect(screen.queryByTestId('record-behind')).toBeNull();
     expect(screen.getByTestId('spine-node-unseen')).toBeTruthy();
+  });
+
+  // CUL-3437: a pull with no signal answers false (it does not throw), and the phone re-reads fine.
+  it.each<[string, () => Promise<boolean>, string | null]>([
+    ['read everything', async () => true, null],
+    ['could not read the server', async () => false, REFRESH_NOT_REACHED],
+    ['threw', async () => { throw new Error('Network request failed'); }, REFRESH_NOT_REACHED],
+  ])('a pull whose sync %s', async (_name, sync, said) => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    act(() => useSnackbarStore.getState().hide());
+    try {
+      await open();
+      jest.mocked(pullToRefresh).mockImplementationOnce(sync);
+      await act(async () => {
+        await screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+      });
+      await settle();
+      const bar = useSnackbarStore.getState();
+      expect(bar.visible ? bar.payload?.message : null).toBe(said);
+      expect(screen.queryByTestId('record-behind')).toBeNull();
+    } finally {
+      act(() => useSnackbarStore.getState().hide());
+      warn.mockRestore();
+    }
   });
 
   it('a jump that cannot be read takes down the days it left, and opens where it was asked to', async () => {
@@ -1062,7 +1426,7 @@ describe('an empty record can be pulled (CUL-3443)', () => {
 
 describe('no connection', () => {
   it('the page is the page: a pull that cannot sync still reads the phone', async () => {
-    (jest.requireMock('../../lib/sync').syncNow as jest.Mock).mockRejectedValueOnce(new Error('Network request failed'));
+    jest.mocked(pullToRefresh).mockRejectedValueOnce(new Error('Network request failed'));
     await open();
     event('offline', 'vomit', at(TODAY, 9).toISOString());
     act(() => refresher('record-list').onRefresh());
@@ -1200,6 +1564,23 @@ describe('the largest text: the page scrolls as one', () => {
     expect(text('record-caption')).toContain('Sep 13 to 19');
   });
 
+  it('a search is one page too: its pills and its words go up with it, from the top, and no date sheet counts it', async () => {
+    await open();
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    const moves = scrolled();
+    await search('cough');
+    expect(moves).toHaveBeenCalledWith({ y: 0, animated: false });
+    for (const id of ['record-search-pills', 'record-chart', 'record-found-head']) expect(inList(id)).toBe(true);
+    expect(screen.queryByTestId('record-count-line')).toBeNull();
+    expect(screen.getByTestId('record-caption').props.accessibilityRole).toBeUndefined();
+    expect(text('record-caption')).not.toContain('Go to a date');
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    expect(screen.getByText('Go to the newest')).toBeTruthy();
+    expect(screen.queryByText('Go to today')).toBeNull();
+  });
+
   it('each entry stacks: its time over its words, and no line of it cut', async () => {
     event('noted', 'vomit', at(TODAY, 9).toISOString());
     run("UPDATE events SET notes = 'There was blood in it and he would not get up' WHERE id = 'noted'");
@@ -1270,7 +1651,7 @@ describe.each([['320pt', 320, 1], ['320pt at the largest text', 320, 3.571], ['3
     ['no weigh-ins', 'record-no-weigh-ins', () => { NEW(); after = async () => { act(() => pickAny('weight')); await settle(); }; }],
     ["couldn't refresh", 'record-behind', () => { after = async () => { mockFail = () => true; await comeBack(); }; }],
     ['no connection', 'record-list', () => { after = async () => {
-      (jest.requireMock('../../lib/sync').syncNow as jest.Mock).mockRejectedValueOnce(new Error('Network request failed'));
+      jest.mocked(pullToRefresh).mockRejectedValueOnce(new Error('Network request failed'));
       act(() => refresher('record-list').onRefresh());
       await settle();
     }; }],
@@ -1336,5 +1717,209 @@ describe.each([['320pt', 320, 1], ['320pt at the largest text', 320, 3.571], ['3
       expect(flat(row).flexDirection).toBe(scale > 1 ? 'column' : 'row');
     }
     if (scale > 1) expect(cut()).toEqual([]);
+  });
+});
+
+// docs/nyx-weight-log-requirements.md §7 criteria 12, 13, 14 and 16.
+describe('the Weight view', () => {
+  // Days in a row: a gap between them is a line of its own, and jest mounts only the first few.
+  const lbs = (n: number) => Math.round((n / 2.20462) * 100) / 100;
+  const weigh = (id: string, day: string, n: number, h = 12) => {
+    event(id, 'weight_check', at(day, h).toISOString(), MOCHI.id);
+    run('INSERT INTO weight_checks (id, event_id, pet_id, weight_kg) VALUES (?, ?, ?, ?)', `w-${id}`, id, MOCHI.id, lbs(n));
+  };
+  const openWeight = async (weight_kg: number | null = null) => {
+    const pet = { ...MOCHI, weight_kg };
+    usePetStore.setState({ activePet: pet, pets: [NYX, pet] });
+    await open();
+    await pick('weight');
+  };
+  const mark = (id: string) => screen.queryByTestId(`record-chart-weight-${id}`, { includeHiddenElements: true });
+  /** A dot is one subpath, so its moves count the dots. */
+  const dots = () => (String(mark('dots')?.props.d ?? '').match(/M/g) ?? []).length;
+  const row = (id: string) => textOf(screen.getByTestId(`spine-node-${id}`) as unknown as RenderedNode);
+
+  it('no weigh-ins: the words and Log a weight, beside entries of other kinds too', async () => {
+    meal('mm', at('2027-01-05', 9).toISOString(), null, 'food-meal', MOCHI.id);
+    await openWeight();
+    expect(text('record-no-weigh-ins')).toContain('No weigh-ins yet');
+    expect(screen.getByRole('button', { name: 'Log a weight' })).toBeTruthy();
+    expect([dots(), mark('line')]).toEqual([0, null]);
+  });
+
+  it('a setup weight only: the number and what it is, no dot, no row', async () => {
+    meal('mm', at('2027-01-05', 9).toISOString(), null, 'food-meal', MOCHI.id);
+    await openWeight(lbs(12.5));
+    expect(text('record-setup-weight')).toMatch(/From Mochi’s profile.*12\.5 lb.*It isn’t a weigh-in/);
+    expect([dots(), mark('line')]).toEqual([0, null]);
+    expect(screen.queryAllByTestId(/^spine-node-/)).toEqual([]);
+  });
+
+  it('a phone that has not read the entries yet claims nothing about the profile\'s number, until it has', async () => {
+    run('DELETE FROM sync_watermarks');
+    await openWeight(lbs(8.1));
+    expect(text('record-weigh-ins-unread')).toMatch(/^From Mochi’s profile8\.1 lbAny weigh-ins already logged/);
+    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in|No weigh-ins/);
+    weigh('w1', '2026-12-19', 9.7);
+    weigh('w2', '2026-12-20', 8.1);
+    run(`INSERT INTO sync_watermarks (table_name, watermark) VALUES ('events', '2027-01-01T00:00:00Z')`);
+    act(() => useSyncStore.getState().bumpHydrationTick());
+    await settle();
+    expect(row('w2')).toContain('1.6 lb less than on Dec 19, 2026');
+  });
+
+  it.each([
+    ['the server holds a weigh-in this phone has not pulled', () => { mockServerWeighIns = { data: [{ id: 'x' }], error: null }; }],
+    ['the server cannot be reached', () => { mockServerWeighIns = { data: null, error: new Error('offline') }; }],
+    ['nobody is signed in, so the server says none', () => { mockSession = null; }],
+  ])('a phone that has synced before: %s, so the number is not called typed', async (_why, given) => {
+    given();
+    await openWeight(lbs(8.1));
+    expect(text('record-weigh-ins-unread')).toMatch(/^From Mochi’s profile8\.1 lbAny weigh-ins already logged/);
+    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in|No weigh-ins/);
+  });
+
+  it('a new owner, whose read of the server found nothing: the marker for this account is enough, another\'s is not', async () => {
+    run('DELETE FROM sync_watermarks');
+    run(`INSERT INTO sync_watermarks (table_name, watermark) VALUES ('cold_start:record_read', 'someone-else')`);
+    act(() => useAuthStore.setState({ user: { id: 'me' } } as never));
+    await openWeight(lbs(12.5));
+    expect(screen.getByTestId('record-weigh-ins-unread')).toBeTruthy();
+    run(`UPDATE sync_watermarks SET watermark = 'me'`);
+    act(() => useSyncStore.getState().bumpHydrationTick());
+    await settle();
+    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
+    act(() => useAuthStore.setState({ user: null }));
+  });
+
+  it('the server is asked each time, for this pet\'s weigh-ins, and an old answer is never kept', async () => {
+    await openWeight(lbs(8.1));
+    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
+    expect(mockFilters).toEqual(expect.arrayContaining([['eq', 'pet_id', MOCHI.id], ['eq', 'event_type', 'weight_check']]));
+    // Another phone has since weighed the pet, back at the number that was typed.
+    mockServerWeighIns = { data: [{ id: 'x' }], error: null };
+    await pick('all');
+    await pick('weight');
+    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in/);
+  });
+
+  it('with no number on the profile the server is asked too; with no signal, what this phone has read stands', async () => {
+    mockServerWeighIns = { data: [{ id: 'x' }], error: null };
+    await openWeight();
+    expect(text('record-weigh-ins-unread')).toContain('Weigh-ins haven’t loaded yet');
+    mockServerWeighIns = { data: null, error: new Error('offline') };
+    await pick('all');
+    await pick('weight');
+    expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+  });
+
+  it('one removed here, and others logged on another phone since: never "No weigh-ins yet"', async () => {
+    weigh('w1', '2026-12-20', 8.1);
+    run(`UPDATE events SET deleted_at = '2026-12-21T00:00:00Z' WHERE id = 'w1'`);
+    mockServerWeighIns = { data: [{ id: 'w1' }, { id: 'x' }], error: null };
+    await openWeight(lbs(8.1));
+    expect(screen.queryByTestId('record-no-weigh-ins')).toBeNull();
+    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in/);
+  });
+
+  it('the first weigh-in, saved from here: the new number is never called one typed at setup while the page re-reads', async () => {
+    await openWeight();
+    expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+    weigh('w1', '2027-01-20', 8.8, 9);
+    const pet = { ...MOCHI, weight_kg: lbs(8.8) };
+    act(() => usePetStore.setState({ activePet: pet, pets: [NYX, pet] }));
+    // The page has not been told to read again.
+    for (let i = 0; i < 2; i++) {
+      expect(screen.queryByTestId('record-setup-weight')).toBeNull();
+      expect(screen.queryByTestId('record-no-weigh-ins')).toBeNull();
+      expect(screen.getByTestId('record-entries-waiting', { includeHiddenElements: true })).toBeTruthy();
+      await settle();
+    }
+  });
+
+  it('a removed weigh-in\'s number left on the profile is not called one typed at setup', async () => {
+    weigh('w1', '2026-12-20', 8.1);
+    run(`UPDATE events SET deleted_at = '2026-12-21T00:00:00Z' WHERE id = 'w1'`);
+    await openWeight(lbs(8.1));
+    expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+  });
+
+  it('a first weigh-in undone, its removal not sent yet: the setup weight is back', async () => {
+    weigh('w1', '2027-01-20', 8.8, 9);
+    run(`UPDATE events SET deleted_at = '2027-01-20T12:00:00Z' WHERE id = 'w1'`);
+    mockServerWeighIns = { data: [{ id: 'w1' }], error: null };
+    await openWeight(lbs(12.5));
+    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
+  });
+
+  it('one weigh-in: one dot, no line, no difference, and the setup weight and the button are gone', async () => {
+    weigh('w1', '2026-12-20', 8.1);
+    await openWeight(lbs(12.5));
+    expect([dots(), mark('line')]).toEqual([1, null]);
+    expect(row('w1')).toContain('8.1 lb');
+    expect(row('w1')).not.toMatch(/than|Same/);
+    for (const gone of ['record-setup-weight', 'record-no-weigh-ins', 'record-log-weight']) expect(screen.queryByTestId(gone)).toBeNull();
+  });
+
+  it('each row says how far it is from the one before, as part of the one button; under All it does not', async () => {
+    weigh('w1', '2026-12-18', 9.7);
+    weigh('w2', '2026-12-19', 8.2);
+    weigh('w3', '2026-12-20', 8.1);
+    await openWeight();
+    expect([dots(), mark('line') !== null]).toEqual([3, true]);
+    expect(row('w1')).not.toMatch(/than/);
+    expect(row('w2')).toContain('1.5 lb less than on Dec 18, 2026');
+    expect(row('w3')).toContain('0.1 lb less than on Dec 19, 2026');
+    expect(screen.getByTestId('spine-node-w3').props.accessibilityLabel).toMatch(/^Weight, 8\.1 lb, 0\.1 lb less than on Dec 19, 2026, /);
+    await pick('all');
+    expect(row('w3')).toContain('8.1 lb');
+    expect(row('w3')).not.toMatch(/lbs|than/);
+  });
+
+  it('a Weight filter over a month follows this view: its first weigh-in is measured from the one before the month, by date', async () => {
+    // Corrected a second later, with both numbers on this phone and neither day in the month.
+    const at0 = at('2026-12-31', 12);
+    weigh('wrong', '2026-12-31', 97);
+    run('UPDATE events SET occurred_at = ?, created_at = ? WHERE id = ?', new Date(at0.getTime() - 1000).toISOString(), new Date(at0.getTime() - 1000).toISOString(), 'wrong');
+    weigh('w1', '2026-12-31', 9.7);
+    weigh('w2', '2027-01-01', 8.2);
+    await openWeight();
+    act(() => {
+      useHistoryScopeStore.getState().setFilter(MOCHI.id, { kind: 'type', type: 'weight_check' });
+      useHistoryScopeStore.getState().setWindow(MOCHI.id, { kind: 'month', month: '2027-01' });
+      useHistoryScopeStore.setState({ searchOpen: true });
+    });
+    await settle();
+    expect(screen.queryByTestId('spine-node-w1')).toBeNull();
+    expect(row('w2')).toContain('1.5 lb less than on Dec 31, 2026');
+  });
+
+  it('a correction whose number has not arrived, before the month: nothing is measured from what it may replace', async () => {
+    weigh('w1', '2026-12-31', 8.2);
+    event('late', 'weight_check', new Date(at('2026-12-31', 12).getTime() + 1000).toISOString(), MOCHI.id);
+    weigh('w2', '2027-01-01', 8.2);
+    await openWeight();
+    act(() => {
+      useHistoryScopeStore.getState().setFilter(MOCHI.id, { kind: 'type', type: 'weight_check' });
+      useHistoryScopeStore.getState().setWindow(MOCHI.id, { kind: 'month', month: '2027-01' });
+      useHistoryScopeStore.setState({ searchOpen: true });
+    });
+    await settle();
+    expect(row('w2')).toContain('8.2 lb');
+    expect(row('w2')).not.toMatch(/Same|than/);
+  });
+
+  it('a big loss, a big gain and no change wear one style', async () => {
+    weigh('w1', '2026-12-17', 20);
+    weigh('w2', '2026-12-18', 10);
+    weigh('w3', '2026-12-19', 30);
+    weigh('w4', '2026-12-20', 30);
+    await openWeight();
+    const styles = ['w2', 'w3', 'w4'].map((id) => StyleSheet.flatten(screen.getByTestId(`spine-carries-${id}`).props.style));
+    expect(['w2', 'w3', 'w4'].map((id) => text(`spine-carries-${id}`))).toEqual([
+      '10.0 lb less than on Dec 17, 2026', '20.0 lb more than on Dec 18, 2026', 'Same as on Dec 19, 2026',
+    ]);
+    expect(styles[1]).toEqual(styles[0]);
+    expect(styles[2]).toEqual(styles[0]);
   });
 });

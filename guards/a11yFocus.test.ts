@@ -48,6 +48,7 @@ export const TAP_FOCUS_REGISTRY: Record<string, { count: number; reason: string 
   'components/food/FoodLinkSection.tsx': { count: 2, reason: 'synchronous with the owner’s Remove or Replace: the Undo row draws from local draft state' },
   'components/historyV2/HistoryList.tsx': { count: 2, reason: 'synchronous with the owner’s tab re-press (a removal landing and a jump are the app’s own moves)' },
   'components/links/LinksSection.tsx': { count: 2, reason: 'the owner’s removal, after its local write only (milliseconds): the Undo row draws from local state' },
+  'components/record/RecordSearch.tsx': { count: 2, reason: 'synchronous with the owner’s Cancel: the field it was in is gone, so it goes to the button that opened it' },
   'components/vetvisits/VisitSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap on a field: its sheet focuses its title' },
   'components/vetvisits/BookingMenuSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it: the sheet focuses its title' },
   'components/vetvisits/VetAddSheet.tsx': { count: 2, reason: 'synchronous with the owner’s tap that opens it: the sheet focuses its title' },

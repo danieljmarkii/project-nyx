@@ -6,8 +6,10 @@ import { useEvents } from '../../hooks/useEvents';
 import { useSyncStore } from '../../store/syncStore';
 import { usePetStore } from '../../store/petStore';
 import { useEventStore } from '../../store/eventStore';
+import { snackbarEpoch, useSnackbarStore } from '../../store/snackbarStore';
+import { REFRESH_NOT_REACHED } from '../../constants/refreshCopy';
 import { theme } from '../../constants/theme';
-import { syncNow } from '../../lib/sync';
+import { pullToRefresh } from '../../lib/sync';
 import { regenerateSignal } from '../../lib/signal';
 import { HomeHeader } from '../../components/home/HomeHeader';
 import { PullToRefreshSky } from '../../components/home/PullToRefreshSky';
@@ -258,8 +260,9 @@ export default function HomeScreen() {
   // Manual pull-to-refresh (B-284 §5): sync down any other-device writes AND
   // regenerate the Signal, so a pull genuinely "checks for anything new". The night
   // band (PullToRefreshSky) is the only indicator — the RefreshControl's native
-  // spinner is hidden (transparent). Failures stay quiet (no wrong state), matching
-  // the House "no silent-but-wrong" rule: a failed refresh just leaves prior data.
+  // spinner is hidden (transparent). A failed refresh leaves prior data, and a sync that
+  // could not read the server says so (CUL-3437): with no signal another phone's entries
+  // are missing and the band would otherwise close as if it had checked.
   const onRefresh = useCallback(async () => {
     // The threshold itself: RN only calls onRefresh once the pull is committed, so an
     // abandoned half-pull never buzzes.
@@ -267,14 +270,19 @@ export default function HomeScreen() {
     const started = Date.now();
     setRefreshing(true);
     const pet = usePetStore.getState().activePet;
+    const epoch = snackbarEpoch();
+    let reached = false;
     try {
-      await Promise.all([
-        syncNow().catch((e) => console.warn('[home] refresh sync failed:', e)),
+      [reached] = await Promise.all([
+        pullToRefresh().catch((e) => {
+          console.warn('[home] refresh sync failed:', e);
+          return false;
+        }),
         pet
           ? regenerateSignal(pet.id).catch((e) => console.warn('[home] refresh signal failed:', e))
           : Promise.resolve(),
       ]);
-      // syncNow() is called directly here (not via the useSync wrapper), so it never
+      // The cycle is run directly here (not via the useSync wrapper), so it never
       // bumps the hydration tick the Today card re-reads on. Bump it so a pull refreshes
       // Today too — not just the Signal, which regenerateSignal ticks itself.
       useSyncStore.getState().bumpHydrationTick();
@@ -285,6 +293,8 @@ export default function HomeScreen() {
       }
       setRefreshing(false);
     }
+    // Polite: it never takes down an Undo.
+    if (!reached) useSnackbarStore.getState().show({ message: REFRESH_NOT_REACHED }, { polite: true, epoch });
   }, []);
 
   // The feed's two halves (CUL-2239): stacked at compact, in main's order; side by side

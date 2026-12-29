@@ -783,6 +783,58 @@ export async function readWalk(petId: string, filters: readonly WalkFilter[], to
 }
 
 /**
+ * Every entry a scope shows, as ids by local day (CUL-3331): what Record's chart draws a search
+ * or a filter from, and what its list shows. The page's own condition, its own day for a row and
+ * its own course rule, over the whole window at once, so a day here is exactly a day
+ * `readDayPage` would return with those rows. Rejects on a failed read.
+ */
+export async function readMatches(petId: string, scope: DayPageScope): Promise<Map<string, string[]>> {
+  const where = scopeWhere(scope);
+  const course = scope.filter.kind === 'course' ? scope.filter.courseKey : null;
+  const [rows, regimens] = await Promise.all([
+    getDb().getAllAsync<{
+      id: string;
+      event_type: string;
+      occurred_at: string;
+      look_local_day: string | null;
+      medication_id: string | null;
+      medication_item_id: string | null;
+      adherence: string | null;
+    }>(
+      `SELECT e.id, e.event_type, e.occurred_at, lk.local_day AS look_local_day,
+              ma.medication_id, ma.medication_item_id, ma.adherence
+         FROM events e ${SCOPE_JOINS}
+         LEFT JOIN looks lk ON lk.event_id = e.id
+        WHERE e.pet_id = ? AND ${where.sql}`,
+      [petId, ...where.params],
+    ),
+    course === null ? Promise.resolve([]) : readRegimens(petId),
+  ]);
+  const keys =
+    course === null
+      ? null
+      : courseKeysOf(
+          rows.map((r) => ({
+            id: r.id,
+            medicationId: r.medication_id,
+            medicationItemId: r.medication_item_id,
+            adherence: r.adherence,
+            occurredAt: r.occurred_at,
+          })),
+          regimens,
+        );
+  const out = new Map<string, string[]>();
+  for (const r of rows) {
+    const day = localDayOfRow(r);
+    if (day === null || !inRange(day, scope.range) || (keys !== null && keys.get(r.id) !== course)) continue;
+    const ids = out.get(day);
+    if (ids) ids.push(r.id);
+    else out.set(day, [r.id]);
+  }
+  return out;
+}
+
+/**
  * One page of History's list: whole local days, newest first, until the page holds at least
  * `minRows` rows (§5.2). `cursor` is the previous page's `next`, or null for the first page.
  * Rejects on a failed read (the screen's error state, C-12).

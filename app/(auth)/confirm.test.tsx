@@ -2,13 +2,11 @@ import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import * as Linking from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../lib/supabase';
-import { updateOwnerName } from '../../lib/profile';
 import ConfirmScreen from './confirm';
 
 // The screen's WIRING (B-432 / B-483). The decisions themselves are pure and tested
 // in lib/emailConfirm.test.ts; what's locked here is what only the screen can get
-// wrong: exchanging exactly once, reading the session before deciding, writing the
-// owner name at the one moment a session exists to write it with, and never leaving
+// wrong: exchanging exactly once, reading the session before deciding, and never leaving
 // the owner on a state without a forward action.
 
 jest.mock('expo-router', () => ({
@@ -25,7 +23,6 @@ jest.mock('../../lib/supabase', () => ({
     },
   },
 }));
-jest.mock('../../lib/profile', () => ({ updateOwnerName: jest.fn() }));
 // Links PR-13: the account switch runs the same pre-sign-out count as Settings. Default:
 // nothing would be lost, so it signs out at once.
 const mockFlush = jest.fn(async () => ({ pendingCount: 0, quarantinedCount: 0, keepCount: 0, clipCount: 0 }));
@@ -56,7 +53,6 @@ const mockGetSession = supabase.auth.getSession as jest.Mock;
 const mockExchange = supabase.auth.exchangeCodeForSession as jest.Mock;
 const mockSignOut = supabase.auth.signOut as jest.Mock;
 const mockReplace = router.replace as jest.Mock;
-const mockUpdateOwnerName = updateOwnerName as jest.Mock;
 
 const USER = { id: 'user-1', user_metadata: { first_name: 'Jordan', last_name: 'Rivera' } };
 
@@ -69,7 +65,6 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockUseLinkingURL.mockReturnValue(null);
   mockUseParams.mockReturnValue({});
-  mockUpdateOwnerName.mockResolvedValue({ status: 'written' });
   mockSignOut.mockResolvedValue({ error: null });
   jest.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -89,32 +84,6 @@ describe('ConfirmScreen — the ordinary path', () => {
     await waitFor(() => expect(mockExchange).toHaveBeenCalledWith('abc'));
     // Into the app, not straight to onboarding: usePet owns the onboarding gate, so
     // routing to the disclaimer from here would re-onboard a returning owner.
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/(tabs)'));
-  });
-
-  it('writes the owner name signup parked in metadata — the confirmation-ON gap', async () => {
-    // With confirmation ON, signup's own name write never runs (no session ⇒ RLS
-    // rejects it). Without this, turning confirmation on silently reintroduces
-    // "Owner: not recorded" on every vet report.
-    noSession();
-    mockUseLinkingURL.mockReturnValue('nyx:///confirm?code=abc');
-    mockExchange.mockResolvedValue({ data: { session: { user: USER }, user: USER }, error: null });
-
-    render(<ConfirmScreen />);
-
-    await waitFor(() =>
-      expect(mockUpdateOwnerName).toHaveBeenCalledWith('user-1', 'Jordan', 'Rivera'),
-    );
-  });
-
-  it('still signs the owner in when the name write fails', async () => {
-    noSession();
-    mockUseLinkingURL.mockReturnValue('nyx:///confirm?code=abc');
-    mockExchange.mockResolvedValue({ data: { session: { user: USER }, user: USER }, error: null });
-    mockUpdateOwnerName.mockResolvedValue({ status: 'error' });
-
-    render(<ConfirmScreen />);
-
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/(tabs)'));
   });
 

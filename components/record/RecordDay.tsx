@@ -23,7 +23,7 @@ import type { RecordChapter } from '../../lib/recordChapters';
 import { spanDatesText } from '../../lib/recordCounts';
 import { recordDay, recordWeekday } from '../../lib/recordDates';
 import { headerPartsOf, shownRowsOf } from '../../lib/recordList';
-import type { RecordView } from '../../lib/recordViews';
+import { actsAs, type RecordView } from '../../lib/recordViews';
 import { recordNoun } from '../../lib/vetContacts';
 import { DayNodeRow } from '../dayRow/DayNodeRow';
 import { OPEN_THREAD, OPEN_TIME_W, RAIL_W, SPINE_THREAD, SpineSettingContext, timeColumnText } from '../recap/DaySpine';
@@ -115,8 +115,9 @@ export interface DayBodyProps {
 
 export const DayBody = memo(function DayBody({ view, items, nodes, rows, looks, open, openRuns, onToggleRun, onOpenEntry }: DayBodyProps) {
   const stacked = useStacked();
-  const visible = view.kind === 'noticed' ? [] : visibleNodesOf(nodes, new Set(shownRowsOf(rows, view).map((r) => r.id)));
-  const entries = entriesOf(visible, view.kind === 'all' || view.kind === 'noticed' ? looks : []);
+  const kind = actsAs(view);
+  const visible = kind === 'noticed' ? [] : visibleNodesOf(nodes, new Set(shownRowsOf(rows, view).map((r) => r.id)));
+  const entries = entriesOf(visible, kind === 'all' ? looks : kind !== 'noticed' ? [] : view.found ? shownRowsOf(looks, view) : looks);
   return (
     <View style={styles.body}>
       <Thread />

@@ -53,7 +53,8 @@ import { chapterCountsText } from '../../lib/recordChapters';
 import { recordDay } from '../../lib/recordDates';
 import { gapTextOf, sectionIndexOn, sectionKeyOf, sectionRangeOf, type RecordSection } from '../../lib/recordList';
 import type { RecordPageData } from '../../lib/recordPageReads';
-import type { RecordView } from '../../lib/recordViews';
+import { actsAs, type RecordView } from '../../lib/recordViews';
+import { withWeighInWords } from '../../lib/recordWeight';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
 import { SpineSettingContext } from '../recap/DaySpine';
 import { RunRevealContext, useRunRevealHost } from '../motion/runRevealMotion';
@@ -61,7 +62,9 @@ import { Skeleton } from '../ui/Skeleton';
 import { RecordCountLine } from './RecordCountLine';
 import { BeforeRecord, ChapterRow, DayBody, DayHeader, GapRow, RecordStart } from './RecordDay';
 import { EntriesFailed, EntriesWaiting, FailedLine, NewerAbove, NothingInView, StateScroll } from './RecordStates';
+import { FoundHead, FoundNothing } from './RecordFound';
 import { ViewCards } from './ViewCards';
+import { WeightView } from './WeightView';
 
 export interface RecordListHandle {
   /** Put a day at the top of the entries; null is today, from the very top. `by` the chart, a
@@ -74,6 +77,8 @@ interface Props {
   data: RecordPageData;
   view: RecordView;
   petName: string;
+  /** The profile's weight: what the Weight view shows before the first weigh-in. */
+  setupKg: number | null;
   /** The day at the top, as the owner scrolls. */
   onLead: (day: string) => void;
   /** What stands above the entries on a page that scrolls as one; null when it is pinned. */
@@ -106,10 +111,12 @@ const LANDED_MS = theme.durationSlow;
 const OPENING = 'opening';
 const MORE_ROW = theme.hitTarget;
 
-export function RecordList({ page, data, view, petName, onLead, top, ref }: Props) {
+export function RecordList({ page, data, view, petName, setupKg, onLead, top, ref }: Props) {
   const { list, open, older, newer, retry, refresh, refreshing, working, listFailed, growFailed } = page;
-  const { today, facts, items } = data;
+  const { today, facts, items, weighIns, weighInsUnread } = data;
   const onePage = top !== null;
+  // A date range on its own shows everything logged in it, as All does.
+  const kind = actsAs(view);
   const listRef = useRef<SectionList<RecordSection, ListSection>>(null);
 
   const sections = useMemo<ListSection[]>(
@@ -121,17 +128,18 @@ export function RecordList({ page, data, view, petName, onLead, top, ref }: Prop
   const readingOff = usePhotoReadingOff();
   const rows = list?.rows ?? null;
   const nodesByDay = useMemo(() => {
-    if (!rows || view.kind === 'noticed') return new Map<string, DayNode[]>();
+    if (!rows || kind === 'noticed') return new Map<string, DayNode[]>();
     // This stretch's days only: a jump leaves days read earlier in hand, far from these.
     const days = new Map<string, readonly HistoryRow[]>();
     for (const s of sections) if (s.model.kind === 'day') days.set(s.model.day, rows.days.get(s.model.day) ?? NO_ROWS);
-    return historyNodesByDay({
+    const nodes = historyNodesByDay({
       days,
       reads: { analysis: rows.analysis, answered: rows.answered, working, readingOff },
       timing: rows.timing,
-      looks: view.kind === 'all' ? rows.looks : undefined,
+      looks: kind === 'all' ? rows.looks : undefined,
     });
-  }, [rows, sections, view.kind, working, readingOff]);
+    return withWeighInWords({ nodes, rows: days, weighIns, unread: weighInsUnread, differences: kind === 'weight', today });
+  }, [rows, sections, kind, working, readingOff, weighIns, weighInsUnread, today]);
 
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(NO_RUNS);
   const toggleRun = useCallback((id: string) => {
@@ -150,9 +158,11 @@ export function RecordList({ page, data, view, petName, onLead, top, ref }: Prop
   }
 
   // The view rides on the route: Earlier and Later walk the view the entry was opened from.
+  // What a search or a filter found is not a view: an entry opened from it walks its own type.
+  const walk = view.found === undefined ? view.key : null;
   const openEntry = useCallback(
-    (id: string) => router.push({ pathname: '/event/[id]', params: { id, view: view.key } }),
-    [view.key],
+    (id: string) => router.push({ pathname: '/event/[id]', params: walk === null ? { id } : { id, view: walk } }),
+    [walk],
   );
 
   // ── Who leads ──
@@ -254,6 +264,15 @@ export function RecordList({ page, data, view, petName, onLead, top, ref }: Prop
     goTo(null);
   }, [today, goTo]);
 
+  // Another view, or another search, is read from its top, as a new list is.
+  const shownAs = useRef({ key: view.key, ask: view.found?.ask });
+  useEffect(() => {
+    const was = shownAs.current;
+    shownAs.current = { key: view.key, ask: view.found?.ask };
+    if (!onePage || (was.key === view.key && was.ask === view.found?.ask)) return;
+    listRef.current?.getScrollResponder()?.scrollTo({ y: 0, animated: false });
+  }, [onePage, view.key, view.found?.ask]);
+
   // A list that opens somewhere else starts at its own top: quiet until that day is seen.
   const openedGen = useRef<number | null>(null);
   if (list === null) opening.current = false;
@@ -338,10 +357,10 @@ export function RecordList({ page, data, view, petName, onLead, top, ref }: Prop
             if (sectionKeyOf(model) === last) measureTail('header', lastKey)(e);
           }}
         >
-          <DayHeader day={model.day} today={today} facts={dayFactsOn(facts.days, model.day)} view={view} hasItems={view.kind === 'all' && items.has(model.day)} />
+          <DayHeader day={model.day} today={today} facts={dayFactsOn(facts.days, model.day)} view={view} hasItems={kind === 'all' && items.has(model.day)} />
         </View>
       ) : null,
-    [today, facts, view, items, last, lastKey, measureTail],
+    [today, facts, view, kind, items, last, lastKey, measureTail],
   );
   const renderLine = useCallback(
     ({ item: model }: { item: RecordSection }) => {
@@ -351,11 +370,11 @@ export function RecordList({ page, data, view, petName, onLead, top, ref }: Prop
           return (
             <DayBody
               view={view}
-              items={view.kind === 'all' ? (items.get(model.day) ?? NO_ITEMS) : NO_ITEMS}
+              items={kind === 'all' ? (items.get(model.day) ?? NO_ITEMS) : NO_ITEMS}
               nodes={nodesByDay.get(model.day) ?? NO_NODES}
               rows={rows?.days.get(model.day) ?? NO_ROWS}
               looks={rows?.looks.get(model.day) ?? NO_ROWS}
-              open={view.kind === 'all' && model.day === today && dayFactsOn(facts.days, today).total === 0}
+              open={kind === 'all' && model.day === today && dayFactsOn(facts.days, today).total === 0}
               openRuns={openRuns}
               onToggleRun={toggleRun}
               onOpenEntry={openEntry}
@@ -367,7 +386,7 @@ export function RecordList({ page, data, view, petName, onLead, top, ref }: Prop
           return <GapRow text={gapTextOf(model, view, today)} testID={`record-gap-${model.toDay}`} />;
       }
     },
-    [view, items, nodesByDay, rows, facts, openRuns, toggleRun, openEntry, data.views, today],
+    [view, kind, items, nodesByDay, rows, facts, openRuns, toggleRun, openEntry, data.views, today],
   );
 
   const renderItem = useCallback(
@@ -422,17 +441,34 @@ export function RecordList({ page, data, view, petName, onLead, top, ref }: Prop
             onePage || list?.atNewest ? (
               <>
                 {top}
-                <RecordCountLine data={data} view={view} />
-                <ViewCards data={data} view={view} />
+                {view.found === undefined ? (
+                  <>
+                    <RecordCountLine data={data} view={view} />
+                    <ViewCards data={data} view={view} />
+                  </>
+                ) : list !== null ? (
+                  // Until the next ask is read, what the last one found is never said.
+                  <FoundHead data={data} found={view.found} />
+                ) : null}
                 {onePage && list !== null && !list.atNewest && sections.length > 0 ? (
-                  <NewerAbove day={recordDay(sectionRangeOf(sections[0].model).toDay, today) ?? ''} onToday={toToday} />
+                  <NewerAbove day={recordDay(sectionRangeOf(sections[0].model).toDay, today) ?? ''} label={view.found === undefined ? 'Go to today' : 'Go to the newest'} onPress={toToday} />
                 ) : null}
               </>
             ) : growFailed === 'newer' ? (
               <MoreFailed onRetry={newer} />
             ) : undefined
           }
-          ListEmptyComponent={list === null ? waiting : <NothingInView view={view} petName={petName} />}
+          ListEmptyComponent={
+            list === null ? (
+              waiting
+            ) : view.found !== undefined ? (
+              <FoundNothing data={data} found={view.found} />
+            ) : view.kind === 'weight' ? (
+              <WeightView petId={data.petId} petName={petName} setupKg={setupKg} />
+            ) : (
+              <NothingInView view={view} petName={petName} />
+            )
+          }
           ListFooterComponent={
             list === null || sections.length === 0 ? undefined : !list.atOldest ? (
               growFailed === 'older' ? (

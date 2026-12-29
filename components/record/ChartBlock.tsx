@@ -38,8 +38,10 @@ interface Props {
   /** The day under the marker, kept by the page: a change of text size builds the chart again,
    *  and it starts where it was. Null before it has moved. */
   held: RefObject<string | null>;
-  /** The caption is the door to *Go to a date* (§2.3). */
-  onDates: () => void;
+  /** The caption is the door to *Go to a date* (§2.3). Null while a search, a filter or a date
+   *  range is on: the pills hold the dates there, and a month's count would not be of what was
+   *  found. */
+  onDates: (() => void) | null;
   /** The entries start right under the chart, so the thread ties the two. */
   threaded: boolean;
   ref?: Ref<ChartBlockHandle>;
@@ -60,42 +62,54 @@ export function ChartBlock({ data, view, lookPet, width, onSettle, held: marker,
     [facts, weeks, chapters, views, view, chapterInput, weighIns, looks, lookPet, medicineNames, today],
   );
 
-  const first = weeks[0]?.range.fromDay ?? today;
+  // A date range holds the marker as the record does.
+  const first = view.found?.range.fromDay ?? weeks[0]?.range.fromDay ?? today;
+  const last = view.found?.range.toDay ?? today;
   useImperativeHandle(ref, () => ({
     moveTo: (to) => {
       // Held inside the record, as the marker is: a visit can be dated before the first entry.
-      const held = to < first ? first : to > today ? today : to;
+      const held = to < first ? first : to > last ? last : to;
       chart.current?.moveTo(held);
       show(held);
     },
     day: () => marker.current ?? today,
-  }), [first, today, show, marker]);
+  }), [first, last, today, show, marker]);
 
   if (weeks.length === 0) return null;
-  const held = day < first ? first : day > today ? today : day;
+  const held = day < first ? first : day > last ? last : day;
   const caption = captionOf({ facts, weeks, chapters, view, views, day: held, today });
+  const title = caption?.title ?? (onDates === null ? null : GO_TO_A_DATE);
+  const words = (
+    <>
+      <View style={styles.title}>
+        {title !== null ? <ThemedText style={styles.name}>{title}</ThemedText> : null}
+        {onDates !== null ? <ChevronDown size={18} color={colorRoles.action.onLight} strokeWidth={1.75} /> : null}
+      </View>
+      {caption !== null ? (
+        <ThemedText style={styles.line}>
+          {caption.count !== null ? <ThemedText style={styles.count}>{`${caption.count}  `}</ThemedText> : null}
+          {caption.dates}
+        </ThemedText>
+      ) : null}
+    </>
+  );
   return (
     <View>
       <View style={styles.inset}>
-        <TouchableOpacity
-          onPress={onDates}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-          accessibilityLabel={[caption?.title, caption?.dates, caption?.count, GO_TO_A_DATE].filter(Boolean).join(', ')}
-          style={styles.caption}
-          testID="record-caption"
-        >
-          <View style={styles.title}>
-            <ThemedText style={styles.name}>{caption?.title ?? GO_TO_A_DATE}</ThemedText>
-            <ChevronDown size={18} color={colorRoles.action.onLight} strokeWidth={1.75} />
-          </View>
-          {caption !== null ? (
-            <ThemedText style={styles.line}>
-              {caption.count !== null ? <ThemedText style={styles.count}>{`${caption.count}  `}</ThemedText> : null}
-              {caption.dates}
-            </ThemedText>
-          ) : null}
-        </TouchableOpacity>
+        {onDates === null ? (
+          <View style={styles.caption} testID="record-caption">{words}</View>
+        ) : (
+          <TouchableOpacity
+            onPress={onDates}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={[caption?.title, caption?.dates, caption?.count, GO_TO_A_DATE].filter(Boolean).join(', ')}
+            style={styles.caption}
+            testID="record-caption"
+          >
+            {words}
+          </TouchableOpacity>
+        )}
         <RecordChart ref={chart} initialDay={initialDay} input={input} width={width - theme.space2 * 2} onDay={show} onSettle={onSettle} markerX={markerX} />
       </View>
       {threaded ? <ChartThread markerX={markerX} chartX={theme.space2} spineX={RECORD_SPINE_X} /> : null}

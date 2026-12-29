@@ -51,12 +51,12 @@ export function RecordFailed({ petName, onRetry }: { petName: string; onRetry: (
 
 /** A page that scrolls as one opened on a day in the past: nothing above its entries would say
  *  that newer ones exist. */
-export function NewerAbove({ day, onToday }: { day: string; onToday: () => void }) {
+export function NewerAbove({ day, label, onPress }: { day: string; label: string; onPress: () => void }) {
   return (
     <View style={styles.failed} testID="record-newer-above">
       <ThemedText style={styles.failedText}>{`Showing ${day} and earlier.`}</ThemedText>
-      <TouchableOpacity onPress={onToday} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Go to today" style={styles.failedDoor}>
-        <ThemedText style={styles.failedDoorText}>Go to today</ThemedText>
+      <TouchableOpacity onPress={onPress} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={label} style={styles.failedDoor}>
+        <ThemedText style={styles.failedDoorText}>{label}</ThemedText>
       </TouchableOpacity>
     </View>
   );

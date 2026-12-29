@@ -83,7 +83,7 @@ describe('fewer entries never stands alone (T-9)', () => {
   });
 
   it('a gap older than both windows says so; one inside either names both', () => {
-    const gap = (d: string, openToday = false) => lineFor([...mealDays(start, today, (x) => x === d || (openToday && x === today)), ...vomits([visit, openToday ? visit : today])], 'vomit', today, [visit]).second;
+    const gap = (d: string, openToday = false) => lineFor([...mealDays(start, today, (x) => x === d || (openToday && x === today)), ...vomits([visit, openToday ? '2026-12-20' : today])], 'vomit', today, [visit]).second;
     expect(gap('2026-10-05')).toBe('2 logged in the 28 days since the last visit, none in the 28 before. Before that, 1 day with nothing logged');
     expect(gap('2026-10-05', true)).toBe('2 logged in the 28 days since the last visit, none in the 28 before. Before that, 1 day with nothing logged. Nothing logged yet today');
     expect(gap('2026-12-05')).toBe('2 logged in the 28 days since the last visit (entries on 27 days), none in the 28 before (entries on 28 days). In all, 1 day with nothing logged');
