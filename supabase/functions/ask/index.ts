@@ -196,6 +196,10 @@ export function refusedRowsClaimed(refusedRows: unknown): boolean {
   return refusedRows === true
 }
 
+// CUL-3456: the phone's mark on a suggestion that may quote a note. Only absent, null or false is no
+// mark; a value this server cannot read counts as one, so it withholds rather than sends.
+const notesMark = (v: unknown): boolean => v != null && v !== false
+
 export async function refusedRowsAnswer(
   client: SupabaseClient,
   petId: string,
@@ -277,6 +281,8 @@ export async function runAskLoop(
   apiKey: string,
   model: string,
   visit: { on: boolean; petId: string } = { on: false, petId: '' },
+  // CUL-3456: asked before each request that can carry the owner's words. No reader, no yes.
+  notesStillAllowed: () => Promise<boolean> = () => Promise.resolve(false),
 ): Promise<LoopResult> {
   const visitRecall = visit.on && visit.petId.length > 0
   const petName = ctx.petName
@@ -324,6 +330,9 @@ export async function runAskLoop(
   let liveReadsUsed = 0
 
   for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
+    // A no can land while a question is being answered, and `messages` already holds the notes, so
+    // the loop stops rather than going on without them (as summarize-record does).
+    if (wordsAllowed && !(await notesStillAllowed())) return done(buildDeflection('notes_stopped', petName))
     let res: Response
     try {
       res = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
@@ -1104,7 +1113,7 @@ export const handler = async (req: Request): Promise<Response> => {
   const conversation: AskTurn[] = Array.isArray(body.conversation)
     ? (body.conversation as unknown[])
         .filter((t): t is AskTurn => !!t && typeof t === 'object' && ((t as AskTurn).role === 'user' || (t as AskTurn).role === 'assistant') && typeof (t as AskTurn).content === 'string')
-        .map((t) => ({ role: t.role, content: t.content, substantive: t.substantive === true, mayQuoteNotes: t.mayQuoteNotes === true }))
+        .map((t) => ({ role: t.role, content: t.content, substantive: t.substantive === true, mayQuoteNotes: notesMark(t.mayQuoteNotes) }))
     : []
   if (!petId) return Response.json({ error: 'pet_id required' }, { status: 400, headers: CORS_HEADERS })
   if (!question) return Response.json({ error: 'question required' }, { status: 400, headers: CORS_HEADERS })
@@ -1195,12 +1204,13 @@ export const handler = async (req: Request): Promise<Response> => {
     //     yes, `record_reading`, the one Record asks for, under the wording shown today. Anything
     //     else is a no: Ask still answers from the counts, dates and signs, and never fetches the
     //     notes, the read's description or the foreign material note.
-    const wordsAllowed = await readRecordReadingConsent(serviceClient(), user.id, RECORD_READING_COPY_VERSION)
+    const readNotesYes = () => readRecordReadingConsent(serviceClient(), user.id, RECORD_READING_COPY_VERSION)
+    const wordsAllowed = await readNotesYes()
 
     // 5c. CUL-3456: a suggestion AI wrote while it could read notes, tapped after the yes was taken
     //     back (on another phone, say). The question may quote a note, so it is not sent. The credit
     //     stands as it was and the live safety finding still leads.
-    if (!wordsAllowed && body.question_may_quote_notes === true) {
+    if (!wordsAllowed && notesMark(body.question_may_quote_notes)) {
       const petName = pet.name || 'your pet'
       return answerResponse({
         ...buildDeflection('withheld_suggestion', petName),
@@ -1233,7 +1243,7 @@ export const handler = async (req: Request): Promise<Response> => {
       })
     }
 
-    const { body: loopBody } = await runAskLoop(client, ctx, question, conversation, generalEnabled, apiKey, model, { on: visitRecall, petId })
+    const { body: loopBody } = await runAskLoop(client, ctx, question, conversation, generalEnabled, apiKey, model, { on: visitRecall, petId }, readNotesYes)
 
     // 6b. STRUCTURALLY attach a live engine SAFETY finding as the leading card (§7.2 — safety
     //     leads, never dropped). This is NOT model-discretionary: whatever the model did (a

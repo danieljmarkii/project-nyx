@@ -1525,6 +1525,7 @@ type DeflectionReason =
   | 'unsent_rows'
   | 'refused_rows'
   | 'withheld_suggestion'
+  | 'notes_stopped'
 
 /** The four-way plan contract's non-answer outcomes, rendered as designed deflections
  *  (§7.4). Never blank, never an error toast; every one offers a next step (the rundown,
@@ -1646,7 +1647,17 @@ export function buildDeflection(reason: DeflectionReason, petName: string, clari
       return base(
         'unsupported',
         `I can't use that suggestion now.`,
-        `I wrote it when I could read your notes, so it may repeat one, and I don't have your yes to read them now. Nothing was sent. Type the question yourself and I'll answer from the rest of ${p}'s record.`,
+        `I wrote it when I could read your notes, so it may repeat one, and I can't confirm your yes to read them now. Nothing was sent. Type the question yourself and I'll answer from the rest of ${p}'s record.`,
+        [],
+      )
+    case 'notes_stopped':
+      // CUL-3456: the yes to notes could not be confirmed again partway through a question, so no
+      // further request was made. True of a no and of a failed read; "nothing more", since an
+      // earlier request may have gone.
+      return base(
+        'unsupported',
+        `I stopped partway through that.`,
+        `I can't confirm your yes to read your notes now, so I sent nothing more. Ask again and I'll answer with what you've said I can read.`,
         [],
       )
     case 'consent_off':

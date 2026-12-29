@@ -51,7 +51,7 @@ interface Run { sent: string[]; selects: string[]; body: Row; consentKeys: strin
 interface Say { headline: string; detail: string; photo?: boolean }
 const PLAIN: Say = { headline: 'Biscuit vomited, and it is in the record.', detail: '' }
 
-async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFails = false, say: Say = PLAIN, over: Row = {}, asked: Row = {}): Promise<Run> {
+async function ask(consent: Row[] | 'fails' | (() => Row[] | 'fails'), conversation: Row[] = [], readingFails = false, say: Say = PLAIN, over: Row = {}, asked: Row = {}, onSend: (n: number) => void = () => {}): Promise<Run> {
   const sent: string[] = []
   const selects: string[] = []
   const consentKeys: string[] = []
@@ -73,6 +73,7 @@ async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFa
     const url = new URL(input instanceof Request ? input.url : String(input))
     if (url.hostname === 'api.anthropic.com') {
       sent.push(String(init?.body))
+      onSend(sent.length)
       return Response.json({ content: script[sent.length - 1], stop_reason: 'tool_use' })
     }
     if (url.pathname.startsWith('/auth/')) return Response.json({ id: UID, aud: 'authenticated', role: 'authenticated' })
@@ -80,10 +81,11 @@ async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFa
     if (url.pathname.includes('/rpc/')) return Response.json([{ day_count: 1, month_count: 1 }])
     const table = url.pathname.split('/').pop()!
     if (table === 'ai_consent') consentKeys.push(new Headers(init?.headers).get('apikey') ?? '')
-    if (table === 'ai_consent' && (consent === 'fails' || (readingFails && (url.searchParams.get('select') ?? '').includes('scope')))) return Response.json({ message: 'unreachable' }, { status: 500 })
+    const onFile = typeof consent === 'function' ? consent() : consent
+    if (table === 'ai_consent' && (onFile === 'fails' || (readingFails && (url.searchParams.get('select') ?? '').includes('scope')))) return Response.json({ message: 'unreachable' }, { status: 500 })
     const select = url.searchParams.get('select') ?? '*'
     selects.push(`${table}: ${select}`)
-    let rows = table === 'ai_consent' ? (consent as Row[]) : (tables[table]?.() ?? [])
+    let rows = table === 'ai_consent' ? (onFile as Row[]) : (tables[table]?.() ?? [])
     for (const [k, v] of url.searchParams) {
       if (v.startsWith('eq.')) rows = rows.filter((r) => !(k in r) || String(r[k]) === v.slice(3))
       if (v.startsWith('in.(')) { const list = v.slice(4, -1).split(',').map((x) => x.replace(/"/g, '')); rows = rows.filter((r) => list.includes(String(r[k]))) }
@@ -220,7 +222,7 @@ async function loop(wordsAllowed: boolean, block: Row, general: boolean) {
   const ctx = { nowMs: Date.now(), petName: 'Biscuit', species: 'dog', timezone: null, trialStartMs: null, trial: null, events: [], meals: [], weights: [], regimens: [], doses: [], arrangements: [], reads: [], freeFedFoodIds: new Set<string>(), engineFindingsRaw: [], wordsAllowed }
   const real = globalThis.fetch
   globalThis.fetch = (() => Promise.resolve(Response.json({ content: [{ type: 'tool_use', id: 't', ...block }] }))) as typeof fetch
-  try { return (await runAskLoop(DB, ctx, 'What happened?', [], general, 'key', 'model')).body } finally { globalThis.fetch = real }
+  try { return (await runAskLoop(DB, ctx, 'What happened?', [], general, 'key', 'model', undefined, () => Promise.resolve(true))).body } finally { globalThis.fetch = real }
 }
 
 Deno.test('CUL-3340 — a clarifying question and a general answer carry the fixed line too', opts, async () => {
@@ -287,9 +289,9 @@ Deno.test('CUL-3456 — under a yes the suggestion goes, now and later, and the 
   assert.equal(body.notesReadable, true)
 })
 
-// An installed build sends no mark, and a mark that is not `true` is none: the words are the owner's.
+// An installed build sends no mark: the words are the owner's.
 Deno.test('CUL-3456 — a turn or a question with no mark is accepted and kept', opts, async () => {
-  for (const mark of [{}, { mayQuoteNotes: false }, { mayQuoteNotes: 'true' }]) {
+  for (const mark of [{}, { mayQuoteNotes: false }, { mayQuoteNotes: null }]) {
     const { sent, body } = await ask(NEVER, [{ role: 'user', content: 'How is her weight?', ...mark }, BEFORE[1]], false, PLAIN, {}, 'mayQuoteNotes' in mark ? { question_may_quote_notes: mark.mayQuoteNotes } : {})
     assert.equal(sent.length, 3)
     assert.equal(roles(sent[0])[0].content, 'How is her weight?')
@@ -302,4 +304,29 @@ Deno.test('CUL-3456 — the mark changes neither the credit nor the turn count',
   const marked = TAPPED as unknown as Parameters<typeof priorAssistantTurns>[0]
   assert.equal(priorAssistantTurns(marked), priorAssistantTurns(plain))
   assert.equal(conversationAlreadyCredited(marked), conversationAlreadyCredited(plain))
+})
+
+Deno.test('CUL-3456 — a mark the server cannot read is a mark', opts, async () => {
+  for (const mark of ['true', 1, {}]) {
+    const { sent } = await ask(NEVER, [{ role: 'user', content: QUOTE, mayQuoteNotes: mark }, BEFORE[1]])
+    assert.equal(sent.length, 3)
+    assert.ok(sent.every((b) => !b.includes('PLANTED-QUOTE')))
+    assert.deepEqual((await ask(NEVER, [], false, PLAIN, {}, { question: QUOTE, question_may_quote_notes: mark })).sent, [])
+  }
+})
+
+// rls-privacy pass 1, blocking 1: the yes was read once, and up to five requests went out on it.
+Deno.test('CUL-3456 — a no, or a failed read, while a question is being answered stops the next request', opts, async () => {
+  const both = [yes('ai_boundary'), yes('record_reading')]
+  for (const after of [[yes('ai_boundary'), yes('record_reading', { granted: false })], 'fails'] as (Row[] | 'fails')[]) {
+    for (const last of [1, 2]) {
+      let now: Row[] | 'fails' = both
+      const { sent, body } = await ask(() => now, TAPPED, false, PLAIN, {}, {}, (n) => { if (n === last) now = after })
+      assert.equal(sent.length, last)
+      if (last === 1) assert.ok(!FIELDS.some((m) => sent[0].includes(m)))
+      assert.equal(body.headline, 'I stopped partway through that.')
+      assert.equal(body.substantive, false)
+      assert.equal(body.conversationCredited, true)
+    }
+  }
 })

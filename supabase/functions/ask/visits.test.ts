@@ -644,7 +644,7 @@ Deno.test('gate — the tool is offered only to an app that draws the visit bloc
   const src = await Deno.readTextFile(new URL('./index.ts', import.meta.url))
   assert.match(src, /const clientDrawsVisit = body\.renders_visit === true/)
   assert.match(src, /const visitRecall = clientDrawsVisit && visitFlagsOn && \(await readVisitSummaryConsent\(serviceClient\(\), user\.id\)\)/)
-  assert.match(src, /runAskLoop\(client, ctx, question, conversation, generalEnabled, apiKey, model, \{ on: visitRecall, petId \}\)/)
+  assert.match(src, /runAskLoop\(client, ctx, question, conversation, generalEnabled, apiKey, model, \{ on: visitRecall, petId \}, readNotesYes\)/)
 })
 
 // ── CUL-3056: every visit Ask names, it can read ────────────────────────────────────────────
