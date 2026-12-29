@@ -1063,6 +1063,8 @@ describe('every store is classified against the sign-out wipe (CUL-1255)', () =>
       'none names a pet or an account; the next account writes its own switch. The two pet ids Home ' +
       'reports are held only while the cover is up and never written',
     recordChangeStore: 'a version counter a removal raises so screens re-read; holds no rows (CUL-1665)',
+    recordWarningStore: 'one pet id, whether Record\'s warnings are known (CUL-3333); holds no finding. The ' +
+      'wipe empties the kept Signal it is judged from, which sets it to unknown on the spot',
     reducedMotionStore: 'the OS Reduce Motion setting, a device fact (C-43)',
   };
 

@@ -4,6 +4,7 @@ import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 import {
   readSignalCache,
+  readSignalCacheOrLast,
   isSignalCacheStale,
   regenerateSignal,
   readSignalsAndRefresh,
@@ -56,6 +57,7 @@ jest.mock('../lib/db', () => ({
 
 jest.mock('../lib/signal', () => ({
   readSignalCache: jest.fn(),
+  readSignalCacheOrLast: jest.fn(),
   isSignalCacheStale: jest.fn(),
   regenerateSignal: jest.fn(),
   readSignalsAndRefresh: jest.fn(),
@@ -64,6 +66,7 @@ jest.mock('../lib/signal', () => ({
 }));
 
 const mockedReadCache = readSignalCache as jest.Mock;
+const mockedReadOrLast = readSignalCacheOrLast as jest.Mock;
 const mockedIsStale = isSignalCacheStale as jest.Mock;
 const mockedRegenerate = regenerateSignal as jest.Mock;
 const mockedRefresh = readSignalsAndRefresh as jest.Mock;
@@ -92,6 +95,7 @@ const PET_B = { id: 'pet-b', name: 'Mochi' } as any;
 beforeEach(() => {
   jest.clearAllMocks();
   mockLocalRowsByPet = {};
+  mockedReadOrLast.mockImplementation(async (petId: string) => ({ row: await mockedReadCache(petId), fromLast: false }));
   mockedIsStale.mockReturnValue(false);
   mockedRegenerate.mockResolvedValue({ error: null });
   mockedRebuildKey.mockResolvedValue(null);
@@ -344,6 +348,24 @@ describe('useSignal — `answered` (CUL-784, C-12)', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     expect(result.current.findings).toEqual([finding]);
     expect(result.current.answered).toBe(true);
+  });
+
+  it('a server with no row keeps the last one on screen AND still asks for a rebuild (CUL-3333)', async () => {
+    const row = { signalText: null, isBuilding: false, findings: [finding], coverage: [], generatedAt: '2026-09-03T12:00:00.000Z', expiresAt: '2999-01-01' };
+    mockedReadOrLast.mockResolvedValue({ row, fromLast: false, serverEmpty: true });
+    const { result } = renderHook(() => useSignal());
+    await waitFor(() => expect(result.current.findings).toEqual([finding]));
+    await waitFor(() => expect(mockedRegenerate).toHaveBeenCalledTimes(1));
+  });
+
+  it('an answer from the last row asks for no rebuild: there is no server to ask', async () => {
+    const row = { signalText: null, isBuilding: false, findings: [finding], coverage: [], generatedAt: '2026-09-03T12:00:00.000Z', expiresAt: '2000-01-01' };
+    mockedIsStale.mockReturnValue(true);
+    mockedReadOrLast.mockResolvedValue({ row, fromLast: true });
+    const { result } = renderHook(() => useSignal());
+    await waitFor(() => expect(result.current.answered).toBe(true));
+    expect(result.current.findings).toEqual([finding]);
+    expect(mockedRegenerate).not.toHaveBeenCalled();
   });
 
   it('resets to FALSE in the same render that observes a pet switch, before the new pet’s read lands', async () => {
