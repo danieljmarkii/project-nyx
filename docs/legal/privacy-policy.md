@@ -139,6 +139,8 @@ You can delete your account from inside the app: open the **You** screen by tapp
 - The links you added are deleted with the logs and foods they are on, and the videos Culprit kept on your phone are deleted from it.
 - The local copy on your device is wiped.
 
+What stays is a list of the random codes our database used for deleted accounts, pets, foods, and vet reports, with each report's short reference code, so that no code is ever used twice. It holds no name, photo, note, or health information.
+
 There is no grace period and no recovery. If deletion cannot complete (for example, you're offline), the app tells you so — it never claims success it can't verify.
 
 ## 8. Your rights
