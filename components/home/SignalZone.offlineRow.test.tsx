@@ -1,5 +1,6 @@
-// The vet door over an old quiet row, end to end (CUL-3467): the real card, the real hook and the
-// real `lib/signal.ts`, with Home's own read failing for a pet it has not drawn. The hook's cases
+// The vet door over an old quiet row, end to end (CUL-3467, CUL-3490): the real card, the real hook and the
+// real `lib/signal.ts`, with Home's own read failing, or finding
+// no row, for a pet it has not drawn. The hook's cases
 // are `hooks/useSignal.sharedRow.test.ts`; this pins what the owner sees.
 import { DatabaseSync } from 'node:sqlite';
 
@@ -84,6 +85,22 @@ it('keeps the vet door on screen, and never the old quiet line', async () => {
   await offlineOver([stoodDown]);
   render(<SignalZone />);
   expect(await screen.findByText(SIGNAL_DOOR_LABEL)).toBeTruthy();
+  expect(screen.getByText(QUIET_TOO_EARLY_HEADER)).toBeTruthy();
+  expect(screen.queryByText(/not a diagnosis/i)).toBeNull();
+});
+
+it.each([
+  ['while the rebuild runs', () => new Promise(() => {})],
+  ['after the rebuild fails', async () => ({ data: null, error: { message: 'down' } })],
+])('and when the server has no row, %s', async (_when, rebuild) => {
+  await offlineOver([stoodDown]);
+  reply = async () => ({ data: null, error: null });
+  const invoke = (supabase.functions.invoke as jest.Mock).mockReset().mockImplementation(rebuild);
+  render(<SignalZone />);
+  expect(await screen.findByText(SIGNAL_DOOR_LABEL)).toBeTruthy();
+  await waitFor(() => expect(invoke).toHaveBeenCalled());
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  expect(screen.getByText(SIGNAL_DOOR_LABEL)).toBeTruthy();
   expect(screen.getByText(QUIET_TOO_EARLY_HEADER)).toBeTruthy();
   expect(screen.queryByText(/not a diagnosis/i)).toBeNull();
 });

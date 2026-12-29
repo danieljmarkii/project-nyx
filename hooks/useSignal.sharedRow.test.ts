@@ -79,7 +79,7 @@ beforeEach(() => {
     };
     return chain;
   });
-  (supabase.functions.invoke as jest.Mock).mockImplementation(hang);
+  (supabase.functions.invoke as jest.Mock).mockReset().mockImplementation(hang);
   usePetStore.setState({ pets: [PET_A, PET_B], activePet: PET_A });
 });
 
@@ -299,6 +299,114 @@ describe('useSignal follows the row every screen shares', () => {
       await focus(false);
       await focus(true);
       expect(result.current).toMatchObject({ findings: [steady], answered: true });
+    });
+  });
+
+  // CUL-3490: the server answers, with no row: it is between its delete and its insert, or the insert
+  // was lost. The rebuild Home asks for may never come.
+  describe('the server has no row, for a pet Home has not drawn', () => {
+    const recheck = { rank: 1, text: 'placeholder', finding: { type: 'weight_recheck', priorityClass: 'insight' } };
+    const correlation = { rank: 0, text: 'placeholder', finding: { type: 'food_symptom_correlation', priorityClass: 'insight' } };
+    const invoke = supabase.functions.invoke as jest.Mock;
+    const none = says(null);
+    /** The rebuild ends this way, and the server then answers `then`. */
+    const rebuild = (result: Reply, then?: () => Promise<Reply>) =>
+      invoke.mockImplementation(async () => { if (then) server[PET_A.id] = then; return result; });
+    const failed = { data: null, error: { message: 'down' } };
+
+    const quiet: [string, unknown[]][] = [
+      ['an empty row', []],
+      ['a stood down row', [stoodDown]],
+      ['a correlation', [correlation]],
+      ['a falling pair', [falling, steady]],
+    ];
+
+    it.each(quiet)('%s is held while the rebuild runs', async (_what, findings) => {
+      await anotherScreenReads(PET_A.id, built(5, findings), none);
+      const { result } = await mount(useSignal);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(result.current).toMatchObject({ findings: [], answered: true, isLoading: false });
+    });
+
+    it.each([
+      ['fails, and the server still has no row', failed, undefined],
+      ['fails, and the read after it fails too', failed, fails],
+      ['is refused by the cap', { data: { cap_reached: true }, error: null }, undefined],
+    ])('and after it %s, on a second focus either', async (_how, result, then) => {
+      await anotherScreenReads(PET_A.id, built(5, [stoodDown]), none);
+      rebuild(result, then);
+      const view = await mount(useSignal);
+      const held = { findings: [], isLoading: false };
+      expect(view.result.current).toMatchObject(held);
+      server[PET_A.id] = none;
+      await view.focus(false);
+      await view.focus(true);
+      expect(view.result.current).toMatchObject(held);
+      expect(invoke).toHaveBeenCalledTimes(2);
+    });
+
+    it('nor for a pet just switched to, after another has been drawn', async () => {
+      await anotherScreenReads(PET_B.id, built(5, [stoodDown]), none);
+      invoke.mockImplementation(async () => failed);
+      const { result } = await mount(useSignal);
+      act(() => usePetStore.setState({ activePet: PET_B }));
+      await settle();
+      expect(result.current).toMatchObject({ petId: PET_B.id, findings: [], isLoading: false });
+    });
+
+    it.each([
+      ['succeeds', { data: {}, error: null }],
+      ['fails here, though another build wrote', failed],
+    ])('the row the server holds once the rebuild %s is drawn, a calm one included', async (_how, result) => {
+      await anotherScreenReads(PET_A.id, built(5, [stoodDown]), none);
+      rebuild(result, says(built(0, [steady])));
+      const view = await mount(useSignal);
+      expect(view.result.current).toMatchObject({ findings: [steady], answered: true, isLoading: false });
+    });
+
+    it.each([
+      ['a warning', [warning, steady]],
+      ['a rise that is not safety class', [rising, steady]],
+    ])('%s still draws, with its whole row, and stays when the rebuild fails', async (_loud, findings) => {
+      await anotherScreenReads(PET_A.id, built(5, findings), none);
+      rebuild(failed);
+      const { result } = await mount(useSignal);
+      expect(result.current).toMatchObject({ findings, answered: true, isLoading: false });
+    });
+
+    it('a request to weigh again shows, without the calm lines beside it', async () => {
+      await anotherScreenReads(PET_A.id, built(5, [stoodDown, recheck]), none);
+      rebuild(failed);
+      const { result } = await mount(useSignal);
+      expect(result.current.findings).toEqual([recheck]);
+    });
+
+    it('a slower read of the row the server deleted is not its answer; a newer build is', async () => {
+      const row = built(5, [stoodDown]);
+      await anotherScreenReads(PET_A.id, row, none);
+      const { result } = await mount(useSignal);
+      await anotherScreenReads(PET_A.id, row);
+      expect(result.current.findings).toEqual([]);
+      await anotherScreenReads(PET_A.id, built(0, [stoodDown]));
+      expect(result.current.findings).toEqual([stoodDown]);
+    });
+
+    it('a pet Home has drawn keeps what it shows', async () => {
+      server[PET_A.id] = says(built(1, [stoodDown]));
+      const { result, focus } = await mount(useSignal);
+      server[PET_A.id] = none;
+      rebuild(failed);
+      await focus(false);
+      await focus(true);
+      expect(result.current).toMatchObject({ findings: [stoodDown], answered: true });
+    });
+
+    it('a pet no screen has read a row for reads as it did: an empty answer, and one rebuild', async () => {
+      server[PET_A.id] = none;
+      rebuild(failed);
+      const { result } = await mount(useSignal);
+      expect(result.current).toMatchObject({ findings: [], answered: true, isLoading: false, generatedAt: null });
+      expect(invoke).toHaveBeenCalledTimes(1);
     });
   });
 
