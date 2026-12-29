@@ -14,7 +14,7 @@ import { shiftDay } from './historyDays';
 import { weekStartOf } from './historyWindows';
 import { chapterOn, type RecordChapter } from './recordChapters';
 import { recordSpanOf, spanCountText, spanDatesText, unloggedIn, viewTallyOf, type RecordCountFacts, type ViewTally } from './recordCounts';
-import type { RecordView } from './recordViews';
+import type { FoundEntries, RecordView } from './recordViews';
 
 /** How many weeks the chart shows at once, ending today (§2.2). A longer record slides. */
 export const CHART_WEEKS = 40;
@@ -69,6 +69,35 @@ export interface RecordCaption {
   dates: string;
 }
 
+/** The part of a week inside a date range, or null when none of it is. */
+export function weekInRange(week: RecordWeek, range: DayRange): DayRange | null {
+  const fromDay = week.range.fromDay > range.fromDay ? week.range.fromDay : range.fromDay;
+  const toDay = week.range.toDay < range.toDay ? week.range.toDay : range.toDay;
+  return fromDay <= toDay ? { fromDay, toDay } : null;
+}
+
+/** How many matching entries a stretch holds: the chart's bar, and nothing printed. */
+export function foundIn(found: FoundEntries, range: DayRange): number {
+  let n = 0;
+  for (let day = range.fromDay; day <= range.toDay; day = shiftDay(day, 1)) n += found.days.get(day)?.length ?? 0;
+  return n;
+}
+
+/** The same two lines over a search, a filter or a date range. A search says whether the week
+ *  holds a match and never how many (R-2 of History's spec): it reads names and notes, so its
+ *  number is not a count of anything. */
+function foundCaptionOf(
+  { facts, view, views, today }: { facts: RecordCountFacts; view: RecordView; views: readonly RecordView[]; today: string },
+  found: FoundEntries,
+  week: RecordWeek,
+): RecordCaption | null {
+  const range = weekInRange(week, found.range);
+  if (range === null) return null;
+  const dates = spanDatesText(range, today);
+  if (found.search === null) return { title: view.label, count: spanCountText(facts, range, view, views, today), dates };
+  return { title: 'In your search', count: foundIn(found, range) > 0 ? 'found here' : week.hatched ? 'nothing logged' : 'nothing found', dates };
+}
+
 /** The two lines above the chart for the day under the marker, or null for a day outside the
  *  record. */
 export function captionOf(input: {
@@ -82,6 +111,7 @@ export function captionOf(input: {
 }): RecordCaption | null {
   const { facts, weeks, chapters, view, views, day, today } = input;
   const week = weeks.find((w) => day >= w.range.fromDay && day <= w.range.toDay);
+  if (view.found !== undefined) return week ? foundCaptionOf(input, view.found, week) : null;
   const chapter = chapterOn(chapters, day);
   if (!week || !chapter) return null;
   return {

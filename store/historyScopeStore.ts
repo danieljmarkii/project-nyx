@@ -98,6 +98,9 @@ interface HistoryScopeState extends HistoryScope {
   pendingLanding: string | null;
   /** Counts landing requests; the list's effect depends on it. Only ever counts up. */
   landTick: number;
+  /** Counts links applied. Record closes an open search on one, so a link never lands inside
+   *  words typed before it (CUL-3331). History does not read it. Only ever counts up. */
+  doorTick: number;
 
   setFilter: (petId: string, filter: HistoryFilter) => boolean;
   setWindow: (petId: string, window: HistoryWindowKey) => boolean;
@@ -230,6 +233,7 @@ export const useHistoryScopeStore = create<HistoryScopeState>((set, get) => {
     ...defaultHistoryScope(usePetStore.getState().activePet?.id ?? null),
     pendingLanding: null,
     landTick: 0,
+    doorTick: 0,
 
     // A filter change keeps the strip's week: the same days, marked for the new filter.
     setFilter: (petId, filter) =>
@@ -275,7 +279,7 @@ export const useHistoryScopeStore = create<HistoryScopeState>((set, get) => {
     applyDoor: (petId, request) => {
       let landingRefused = false;
       const applied = forPet(petId, (s) => {
-        const next: Partial<HistoryScopeState> = {};
+        const next: Partial<HistoryScopeState> = { doorTick: s.doorTick + 1 };
         if (request.filter && !sameFilter(s.filter, request.filter)) next.filter = request.filter;
         if (request.window && !sameWindow(s.window, request.window)) {
           next.window = request.window;

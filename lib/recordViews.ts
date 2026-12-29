@@ -14,11 +14,43 @@
 // its own view the day it joins that set.
 
 import { SYMPTOM_TYPES } from '../constants/eventTypes';
-import { dayOfInstant, filterNoun, inRange, shiftDay, type HistoryFilter, type HistoryTypeKey } from './historyDays';
+import { dayOfInstant, filterNoun, inRange, shiftDay, type DayRange, type HistoryFilter, type HistoryTypeKey } from './historyDays';
 import type { RecordFacts } from './historyQueries';
+import type { HistoryWindowKey, ResolvedWindow, WindowFacts } from './historyWindows';
 import { symptomOccurrenceLabel } from './metricDetail';
 
-export type RecordViewKind = 'all' | 'symptom' | 'noticed' | 'weight' | 'eating' | 'medicine';
+export type RecordViewKind = 'all' | 'symptom' | 'noticed' | 'weight' | 'eating' | 'medicine' | 'found';
+
+/** What the owner asked for: the store's filter, date range and words. */
+export interface FindAsk {
+  filter: HistoryFilter;
+  window: HistoryWindowKey;
+  search: string | null;
+}
+
+/**
+ * What a search, a filter or a date range left (CUL-3331): the entries themselves, read once
+ * (`lib/recordFound.ts`), so the chart's bars and the list's rows are one answer.
+ */
+export interface FoundEntries {
+  /** The ask this answers, the very object: a re-read of it is the same view. */
+  ask: FindAsk;
+  /** The date range that applies, and the facts it was resolved against (the count line's). */
+  resolved: ResolvedWindow;
+  windowFacts: WindowFacts;
+  filter: HistoryFilter;
+  /** The words searched for, or null. */
+  search: string | null;
+  /** The date range's days: nothing outside them is shown, and the marker stays inside. */
+  range: DayRange;
+  /** The matching entries by local day. Under a date range alone, every entry but the looks. */
+  days: ReadonlyMap<string, readonly string[]>;
+  ids: ReadonlySet<string>;
+  /** The days an absence may be claimed on (History's rule, §3.5 there), or null for none. */
+  claim: DayRange | null;
+  /** A course's own name. */
+  courseName: string | null;
+}
 
 export interface RecordView {
   /** Stable across counts: a symptom's own type, `cough_sneeze`, or the kind. */
@@ -30,6 +62,8 @@ export interface RecordView {
   label: string;
   /** False only for Weight before the first weigh-in: the dashed ring (R-8). */
   hasEntry: boolean;
+  /** Set on a `found` view and on no other. */
+  found?: FoundEntries;
 }
 
 /** A symptom earns its icon at this many entries over the whole record (T-5)... */
@@ -113,8 +147,27 @@ export function recordViewsOf(facts: Pick<RecordFacts, 'population' | 'range' | 
   return out;
 }
 
+/**
+ * Which view's rules a view follows. A filter or a date range with no search reads as the view it
+ * most resembles, so a date range alone keeps the visits, the looks and today's open line, and
+ * meals keep their refusals beside their count. A search is only ever what it found.
+ */
+export function actsAs(view: RecordView): RecordViewKind {
+  if (view.found === undefined) return view.kind;
+  const { filter, search } = view.found;
+  if (filter.kind === 'noticed') return 'noticed';
+  if (search !== null) return 'found';
+  if (filter.kind === 'all') return 'all';
+  if (filter.kind === 'course') return 'medicine';
+  if (filter.kind !== 'type') return 'found';
+  if (filter.type === 'meal') return 'eating';
+  if (filter.type === 'medication') return 'medicine';
+  return filter.type === 'weight_check' ? 'weight' : 'symptom';
+}
+
 /** The History filters a view shows: the list pages them and every count sums them. */
 export function viewFiltersOf(view: RecordView): HistoryFilter[] {
+  if (view.found !== undefined) return [view.found.filter];
   if (view.kind === 'all') return [{ kind: 'all' }];
   if (view.kind === 'noticed') return [{ kind: 'noticed' }];
   return view.types.map((type) => ({ kind: 'type', type }));

@@ -23,6 +23,11 @@
 // are looked at once more (the effect below), which catches a read that landed while the list
 // was out.
 //
+// ── A SEARCH, A FILTER OR A DATE RANGE (CUL-3331) ─────────────────────────────────
+// `wanted` is what was asked for, until a view is picked. Every read that opens or re-reads the
+// list resolves it over the record it holds, so what was found is as fresh as the days under it.
+// Until it answers the list waits: rows from the last ask are never under the new one's words.
+//
 // ── WHOSE RECORD ─────────────────────────────────────────────────────────────────
 // The page mounts this per pet (its key), so a switch starts from nothing and a late answer
 // has no state to land in.
@@ -42,7 +47,9 @@ import {
   type RecordSection,
 } from '../lib/recordList';
 import { NO_RECORD_ROWS, layPhotoAnswer, readPhotoAnswer, readRecordPage, readRecordRows, samePhotoReads, type RecordPageData, type RecordRows } from '../lib/recordPageReads';
-import type { RecordView } from '../lib/recordViews';
+import { readFoundView } from '../lib/recordFound';
+import type { FindAsk, RecordView } from '../lib/recordViews';
+import type { Pet } from '../store/petStore';
 import { mayCarryRead } from '../lib/spineNode';
 import { readAnalysisRows } from '../lib/spineReads';
 import { syncNow } from '../lib/sync';
@@ -85,6 +92,8 @@ export interface RecordPage {
   working: ReadonlySet<string>;
   /** Show a view, keeping the place in time when `day` is given. */
   pickView: (key: string, day: string | null) => void;
+  /** Show what a search, a filter or a date range leaves, from its newest day. */
+  find: (ask: FindAsk) => void;
   /** Start the list at a day; null is today. */
   open: (day: string | null) => void;
   older: () => void;
@@ -111,7 +120,10 @@ function placeOn(data: RecordPageData, view: RecordView, all: readonly RecordSec
   return { start, end: chunkEndOf(data.facts, view, all, start, 1) };
 }
 
-export function useRecordPage(petId: string): RecordPage {
+export function useRecordPage(pet: Pet): RecordPage {
+  const petId = pet.id;
+  const whose = useRef(pet);
+  whose.current = pet;
   const [page, setPage] = useState<Page | null>(null);
   const [failed, setFailed] = useState(false);
   const [listFailed, setListFailed] = useState(false);
@@ -177,18 +189,29 @@ export function useRecordPage(petId: string): RecordPage {
   /** A re-read of the record is owed. A tap that overtakes one must not leave the record as it
    *  was before the write that asked for it. */
   const owed = useRef(false);
+  /** What was asked for, or null while a view with an icon is on screen. */
+  const wanted = useRef<FindAsk | null>(null);
+  /** The view to read rows for: the ask's, over this record, or the one given. */
+  const viewOver = useCallback(async (data: RecordPageData, given: RecordView): Promise<RecordView> => {
+    const ask = wanted.current;
+    if (ask === null) return given;
+    const same = given.found?.ask === ask && current.current?.data === data;
+    return same ? given : readFoundView(whose.current, data, ask);
+  }, []);
   const reloadRef = useRef<() => Promise<boolean>>(async () => true);
 
   const openAt = useCallback(
-    async (data: RecordPageData, view: RecordView, day: string | null, have: RecordRows): Promise<void> => {
+    async (data: RecordPageData, given: RecordView, day: string | null, have: RecordRows): Promise<void> => {
       const id = ++seq.current;
       asked.current = day;
       setListFailed(false);
       setGrowFailed(null);
-      const all = sectionsOf(data, view);
-      const { start: at, end } = placeOn(data, view, all, day);
-      const sections = all.slice(at, end);
       try {
+        const view = await viewOver(data, given);
+        if (!live(id)) return;
+        const all = sectionsOf(data, view);
+        const { start: at, end } = placeOn(data, view, all, day);
+        const sections = all.slice(at, end);
         const read = await readRecordRows(petId, view, sections, have);
         let look = await withPhotos(read);
         while (live(id) && !spend(look)) look = await withPhotos(read);
@@ -206,11 +229,11 @@ export function useRecordPage(petId: string): RecordPage {
         console.error('[record] rows failed:', e);
         if (!live(id)) return;
         // The entries that were up are not the ones asked for: they go, and the failure is said.
-        change({ data, view, list: null });
+        change({ data, view: given, list: null });
         setListFailed(true);
       }
     },
-    [petId, change, withPhotos],
+    [petId, change, viewOver, withPhotos],
   );
 
   /** Read the record again. The stretch stays, unless the list never opened. */
@@ -224,7 +247,8 @@ export function useRecordPage(petId: string): RecordPage {
       for (;;) {
         const was = current.current;
         const from = rev.current;
-        const view = data.views.find((v) => v.key === was?.view.key) ?? data.views[0];
+        const view = await viewOver(data, data.views.find((v) => v.key === was?.view.key) ?? data.views[0]);
+        if (!live(id)) return true;
         const all = sectionsOf(data, view);
         const list = was?.list ?? null;
         const jump = asked.current;
@@ -271,7 +295,7 @@ export function useRecordPage(petId: string): RecordPage {
       }
       return false;
     }
-  }, [petId, change, openAt, withPhotos]);
+  }, [petId, change, openAt, viewOver, withPhotos]);
   reloadRef.current = reload;
 
   useEffect(() => {
@@ -394,12 +418,24 @@ export function useRecordPage(petId: string): RecordPage {
     (key: string, day: string | null) => {
       const was = current.current;
       const view = was?.data.views.find((v) => v.key === key);
-      if (!was || !view || view.key === was.view.key) return;
+      // On screen already, unless a search is on its way over it.
+      if (!was || !view || (view.key === was.view.key && wanted.current === null)) return;
+      wanted.current = null;
       const have = was.list?.rows ?? NO_RECORD_ROWS;
       // The icons and the chart change on the tap. The list waits for its own rows, never
       // showing one view's under another's name.
       change({ data: was.data, view, list: null });
       void openAt(was.data, view, day, have);
+    },
+    [change, openAt],
+  );
+  const find = useCallback(
+    (ask: FindAsk) => {
+      const was = current.current;
+      if (!was || wanted.current === ask) return;
+      wanted.current = ask;
+      change({ ...was, list: null });
+      void openAt(was.data, was.view, null, was.list?.rows ?? NO_RECORD_ROWS);
     },
     [change, openAt],
   );
@@ -491,6 +527,7 @@ export function useRecordPage(petId: string): RecordPage {
     behind: failed && page !== null,
     working,
     pickView,
+    find,
     open,
     older,
     newer,

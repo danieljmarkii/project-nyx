@@ -197,6 +197,7 @@ const TEXT_BOXES: Record<string, [value: string, fate: Fate][]> = {
     ['notes', says('placeholder="Anything you want your vet to know (optional)"')],
   ],
   'components/profile/TrialWindowPanel.tsx': [['customDays', NUMBER]],
+  'components/record/RecordSearch.tsx': [['text', SEARCH]],
   'components/reportV2/SendSheet.tsx': [['note', TO_VET], ['q', TO_VET]],
   'components/ui/NumberField.tsx': [['value', PART]],
   'components/ui/SearchField.tsx': [['value', PART]],

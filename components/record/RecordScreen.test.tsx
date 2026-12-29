@@ -248,6 +248,14 @@ const pick = async (key: string) => {
   await settle();
 };
 
+const search = async (words: string) => {
+  fireEvent.press(screen.getByTestId('record-search'));
+  await settle();
+  fireEvent.changeText(screen.getByTestId('record-search-input'), words);
+  fireEvent(screen.getByTestId('record-search-input'), 'submitEditing');
+  await settle();
+};
+
 /** A finger on the chart (RecordChart.test's own responder events). */
 function touchChart(from: number, to: number): () => void {
   let last = from;
@@ -799,14 +807,41 @@ describe('a link', () => {
     expect(daysShown()[0]).toBe('2027-01-19');
   });
 
-  it.each([[{ filter: { kind: 'symptoms' } }], [{ filter: { kind: 'all' }, window: { kind: 'today' } }]] as const)('%j, which no icon names: All, on today, never the view that was open', async (link) => {
+  it.each([
+    [{ filter: { kind: 'symptoms' } }, /Filter: All symptoms/, /Date range: All time/, '2027-01-19'],
+    [{ filter: { kind: 'all' }, window: { kind: 'last', days: 7 } }, /Filter: All types/, /Date range: Last 7 days/, TODAY],
+    [{ filter: { kind: 'type', type: 'vomit' }, window: { kind: 'last', days: 30 } }, /Filter: Vomit/, /Date range: Last 30 days/, '2027-01-19'],
+  ] as const)('%j, which no icon names: that filter and those days, said on the pills, and Cancel goes back', async (link, type, range, first) => {
     await open();
     await pick('weight');
     act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, link); });
     await settle();
-    expect(screen.getByTestId('record-view-all').props.accessibilityState).toEqual({ checked: true });
-    expect(text('record-caption')).toMatch(/Jan 17 to 20/);
-    expect(daysShown()[0]).toBe(TODAY);
+    expect(screen.getByLabelText(type)).toBeTruthy();
+    expect(screen.getByLabelText(range)).toBeTruthy();
+    expect(screen.queryByTestId('record-shelf')).toBeNull();
+    expect(daysShown()[0]).toBe(first);
+    fireEvent.press(screen.getByTestId('record-search-cancel'));
+    await settle();
+    expect(screen.getByTestId('record-view-weight').props.accessibilityState).toEqual({ checked: true });
+  });
+
+  it('over an open search: the words go, and a kind with an icon opens its own view', async () => {
+    await open();
+    await search('treat');
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { filter: { kind: 'type', type: 'vomit' } }); });
+    await settle();
+    expect(screen.queryByTestId('record-search-field')).toBeNull();
+    expect(screen.getByTestId('record-view-vomit').props.accessibilityState).toEqual({ checked: true });
+    expect(daysShown()[0]).toBe('2027-01-19');
+    await search('treat');
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { filter: { kind: 'type', type: 'vomit' }, window: { kind: 'last', days: 30 } }); });
+    await settle();
+    expect(screen.getByTestId('record-search-input').props.value).toBe('');
+    expect(daysShown()[0]).toBe('2027-01-19');
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { landOn: '2026-09-16' }); });
+    await settle();
+    expect(screen.queryByTestId('record-search-field')).toBeNull();
+    expect(daysShown()[0]).toBe('2026-09-16');
   });
 
   it('a symptom: its own view, coughs in the one they share', async () => {

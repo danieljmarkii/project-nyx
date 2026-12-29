@@ -45,7 +45,7 @@ import { chapterCountsText } from '../../lib/recordChapters';
 import { recordDay } from '../../lib/recordDates';
 import { gapTextOf, sectionIndexOn, sectionKeyOf, sectionRangeOf, type RecordSection } from '../../lib/recordList';
 import type { RecordPageData } from '../../lib/recordPageReads';
-import type { RecordView } from '../../lib/recordViews';
+import { actsAs, type RecordView } from '../../lib/recordViews';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
 import { SpineSettingContext } from '../recap/DaySpine';
 import { RunRevealContext, useRunRevealHost } from '../motion/runRevealMotion';
@@ -53,6 +53,7 @@ import { Skeleton } from '../ui/Skeleton';
 import { RecordCountLine } from './RecordCountLine';
 import { BeforeRecord, ChapterRow, DayBody, DayHeader, GapRow, RecordStart } from './RecordDay';
 import { EntriesWaiting, FailedLine, NothingInView, RecordFailed } from './RecordStates';
+import { FoundHead, FoundNothing } from './RecordFound';
 import { ViewCards } from './ViewCards';
 
 export interface RecordListHandle {
@@ -96,6 +97,8 @@ const MORE_ROW = theme.hitTarget;
 export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
   const { list, open, older, newer, retry, refresh, refreshing, working, listFailed, growFailed } = page;
   const { today, facts, items } = data;
+  // A date range on its own shows everything logged in it, as All does.
+  const kind = actsAs(view);
   const listRef = useRef<SectionList<RecordSection, ListSection>>(null);
 
   const sections = useMemo<ListSection[]>(
@@ -107,7 +110,7 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
   const readingOff = usePhotoReadingOff();
   const rows = list?.rows ?? null;
   const nodesByDay = useMemo(() => {
-    if (!rows || view.kind === 'noticed') return new Map<string, DayNode[]>();
+    if (!rows || kind === 'noticed') return new Map<string, DayNode[]>();
     // This stretch's days only: a jump leaves days read earlier in hand, far from these.
     const days = new Map<string, readonly HistoryRow[]>();
     for (const s of sections) if (s.model.kind === 'day') days.set(s.model.day, rows.days.get(s.model.day) ?? NO_ROWS);
@@ -115,9 +118,9 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
       days,
       reads: { analysis: rows.analysis, answered: rows.answered, working, readingOff },
       timing: rows.timing,
-      looks: view.kind === 'all' ? rows.looks : undefined,
+      looks: kind === 'all' ? rows.looks : undefined,
     });
-  }, [rows, sections, view.kind, working, readingOff]);
+  }, [rows, sections, kind, working, readingOff]);
 
   const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(NO_RUNS);
   const toggleRun = useCallback((id: string) => {
@@ -136,9 +139,11 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
   }
 
   // The view rides on the route: Earlier and Later walk the view the entry was opened from.
+  // What a search or a filter found is not a view: an entry opened from it walks its own type.
+  const walk = view.found === undefined ? view.key : null;
   const openEntry = useCallback(
-    (id: string) => router.push({ pathname: '/event/[id]', params: { id, view: view.key } }),
-    [view.key],
+    (id: string) => router.push({ pathname: '/event/[id]', params: walk === null ? { id } : { id, view: walk } }),
+    [walk],
   );
 
   // ── Who leads ──
@@ -284,10 +289,10 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
             if (sectionKeyOf(model) === last) measureTail('header', lastKey)(e);
           }}
         >
-          <DayHeader day={model.day} today={today} facts={dayFactsOn(facts.days, model.day)} view={view} hasItems={view.kind === 'all' && items.has(model.day)} />
+          <DayHeader day={model.day} today={today} facts={dayFactsOn(facts.days, model.day)} view={view} hasItems={kind === 'all' && items.has(model.day)} />
         </View>
       ) : null,
-    [today, facts, view, items, last, lastKey, measureTail],
+    [today, facts, view, kind, items, last, lastKey, measureTail],
   );
   const renderLine = useCallback(
     ({ item: model }: { item: RecordSection }) => {
@@ -297,11 +302,11 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
           return (
             <DayBody
               view={view}
-              items={view.kind === 'all' ? (items.get(model.day) ?? NO_ITEMS) : NO_ITEMS}
+              items={kind === 'all' ? (items.get(model.day) ?? NO_ITEMS) : NO_ITEMS}
               nodes={nodesByDay.get(model.day) ?? NO_NODES}
               rows={rows?.days.get(model.day) ?? NO_ROWS}
               looks={rows?.looks.get(model.day) ?? NO_ROWS}
-              open={view.kind === 'all' && model.day === today && dayFactsOn(facts.days, today).total === 0}
+              open={kind === 'all' && model.day === today && dayFactsOn(facts.days, today).total === 0}
               openRuns={openRuns}
               onToggleRun={toggleRun}
               onOpenEntry={openEntry}
@@ -313,7 +318,7 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
           return <GapRow text={gapTextOf(model, view, today)} testID={`record-gap-${model.toDay}`} />;
       }
     },
-    [view, items, nodesByDay, rows, facts, openRuns, toggleRun, openEntry, data.views, today],
+    [view, kind, items, nodesByDay, rows, facts, openRuns, toggleRun, openEntry, data.views, today],
   );
 
   const renderItem = useCallback(
@@ -364,7 +369,9 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
             mayGrowUp ? undefined : <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colorTextSecondary} />
           }
           ListHeaderComponent={
-            list.atNewest ? (
+            list.atNewest && view.found !== undefined ? (
+              <FoundHead data={data} found={view.found} />
+            ) : list.atNewest ? (
               <>
                 <RecordCountLine data={data} view={view} />
                 <ViewCards data={data} view={view} />
@@ -373,7 +380,7 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
               <MoreFailed onRetry={newer} />
             ) : undefined
           }
-          ListEmptyComponent={<NothingInView view={view} petName={petName} />}
+          ListEmptyComponent={view.found !== undefined ? <FoundNothing data={data} found={view.found} /> : <NothingInView view={view} petName={petName} />}
           ListFooterComponent={
             sections.length === 0 ? undefined : !list.atOldest ? (
               growFailed === 'older' ? (
