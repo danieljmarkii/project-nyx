@@ -1,8 +1,8 @@
-// Which safety finding leads, and what it opens (CUL-3333). What it says is held against Home's
+// Which safety findings are said, in what order, and what each opens (CUL-3333). What it says is held against Home's
 // own row in `components/record/WarningStrip.test.tsx`.
 jest.mock('./supabase', () => ({ supabase: {} }));
 
-import { leadingWarning, warningDoor } from './recordWarning';
+import { gapWarnings, liveWarnings, warningDoor } from './recordWarning';
 import type { CachedFinding, SignalFinding } from './signal';
 
 const NOW = Date.parse('2026-12-28T18:00:00Z');
@@ -16,33 +16,44 @@ const weight = { type: 'weight_loss', priorityClass: 'safety', tier: 'firm' };
 const unknown = { type: 'someday_loss', priorityClass: 'safety', tier: 'firm' };
 const fall = { type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', currentCount: 1, priorCount: 5, direction: 'improving', windowDays: 14 };
 const set = (...findings: object[]): CachedFinding[] => findings.map((finding, rank) => ({ rank, text: 'x', finding: finding as SignalFinding }));
-const lead = (...findings: object[]) => {
-  const { lead: l, unsaid } = leadingWarning(set(...findings), NOW);
-  return { lead: l?.finding ?? null, unsaid };
+const live = (...findings: object[]) => {
+  const { said, unsaid } = liveWarnings(set(...findings), NOW);
+  return { said: said.map((s) => s.finding), unsaid };
 };
 
-describe('which leads', () => {
-  it('the first safety finding, whatever is ranked above it', () => {
-    expect(lead(fall, refusal, chronic)).toEqual({ lead: refusal, unsaid: false });
-    expect(lead(fall)).toEqual({ lead: null, unsaid: false });
-    expect(lead()).toEqual({ lead: null, unsaid: false });
+describe('which are said, and in what order', () => {
+  it('every safety finding, in Home’s order, and nothing that is not one (CUL-3473)', () => {
+    expect(live(fall, refusal, chronic, weight)).toEqual({ said: [refusal, chronic, weight], unsaid: false });
+    expect(live(fall)).toEqual({ said: [], unsaid: false });
+    expect(live()).toEqual({ said: [], unsaid: false });
   });
-  it('one that still asks is never behind one the vet knows about', () => {
-    expect(lead(watched, refusal).lead).toBe(refusal);
-    expect(lead(watched).lead).toBe(watched);
+  it('by rank, whatever order the row holds them in', () => {
+    const [first, second] = set(refusal, weight);
+    expect(liveWarnings([second, first], NOW).said).toEqual([first, second]);
   });
-  it('one with no words is reported, and the next one said', () => {
-    expect(lead(unknown)).toEqual({ lead: null, unsaid: true });
-    expect(lead(unknown, chronic)).toEqual({ lead: chronic, unsaid: true });
+  it('one that still asks is never below one the vet knows about, and both are said', () => {
+    expect(live(watched, refusal, weight).said).toEqual([refusal, weight, watched]);
+    expect(live(watched).said).toEqual([watched]);
   });
-  it('a request for a second weigh-in is no warning, so it never leads and never holds the summary back (CUL-3463)', () => {
+  it('one that says to call today is above one that says to book, whatever the server ranked first', () => {
+    const burden = { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 5, days: 4, runDays: 3, daysSinceRunEnd: 0, countArm: true, persistenceArm: false, tier: 'soon', windowDays: 7 };
+    const thenVomited = { ...refusal, trigger: 'refused_then_vomited', noGoodMeal24h: true, refusedThenVomited: { episodeCount: 2, dayCount: 2, firstIso: '2026-12-27T12:00:00Z', firstLocalDay: '2026-12-27', windowMinutes: 30 } };
+    expect(live(burden, weight, thenVomited, watched).said).toEqual([thenVomited, burden, weight, watched]);
+    // Two calls keep Home's order.
+    expect(live({ ...burden, tier: 'today', persistenceArm: true }, thenVomited).said.map((f) => f.type)).toEqual(['symptom_burden', 'intake_decline']);
+  });
+  it('one with no words is reported, and the others said', () => {
+    expect(live(unknown)).toEqual({ said: [], unsaid: true });
+    expect(live(unknown, chronic, weight)).toEqual({ said: [chronic, weight], unsaid: true });
+  });
+  it('a request for a second weigh-in is no warning: not said, and holding nothing back (CUL-3463)', () => {
     const recheck = { type: 'weight_recheck', priorityClass: 'insight', latestDay: '2026-11-14' };
-    expect(lead(recheck)).toEqual({ lead: null, unsaid: false });
-    expect(lead(recheck, chronic)).toEqual({ lead: chronic, unsaid: false });
+    expect(live(recheck)).toEqual({ said: [], unsaid: false });
+    expect(live(recheck, chronic, weight)).toEqual({ said: [chronic, weight], unsaid: false });
   });
   it('a weight warning is said, with every other field missing too (CUL-1414)', () => {
-    expect(lead(weight)).toEqual({ lead: weight, unsaid: false });
-    expect(lead({ type: 'weight_loss', priorityClass: 'safety' }).unsaid).toBe(false);
+    expect(live(weight)).toEqual({ said: [weight], unsaid: false });
+    expect(live({ type: 'weight_loss', priorityClass: 'safety' }).unsaid).toBe(false);
   });
 });
 
@@ -62,5 +73,34 @@ describe('what it opens', () => {
   it('a date or a symptom that cannot be read opens everything, never nothing', () => {
     expect(door({ ...flag, mostRecentFlaggedIso: 'x' }).request).toEqual({ filter: { kind: 'all' }, window: { kind: 'all' } });
     expect(door({ ...chronic, symptomType: 'someday' }).request.filter).toEqual({ kind: 'all' });
+  });
+});
+
+describe('the gap warnings', () => {
+  const server = { type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit', recentGapsHours: [144, 72, 48, 24] };
+  const says = (phone: string | null, ...findings: object[]) => gapWarnings(phone, set(...findings)).map((g) => g.words.headline);
+  it('this phone’s sentence for vomiting, once, and it opens the vomits', () => {
+    expect(gapWarnings('Gaps.', set(server))).toEqual([{
+      sign: 'vomit',
+      words: { above: [], headline: 'Gaps.', rest: [], below: [], spoken: 'Warning. Gaps.' },
+      door: { request: { filter: { kind: 'type', type: 'vomit' }, window: { kind: 'all' } }, hint: 'Opens the vomits' },
+    }]);
+  });
+  it('the server’s about another sign is said beside it, and opens its own', () => {
+    const both = gapWarnings('Gaps.', set({ ...server, symptomType: 'diarrhea' }));
+    expect(both.map((g) => g.sign)).toEqual(['vomit', 'diarrhea']);
+    expect(both[1].words.headline).toMatch(/^Gaps between loose stool episodes are getting shorter/);
+    expect(both[1].door.request.filter).toEqual({ kind: 'type', type: 'diarrhea' });
+  });
+  it('the server’s when the phone has none, from its hours and never its stored sentence, and it is still reported unsaid', () => {
+    expect(says(null, chronic, server)).toEqual(['Gaps between vomiting episodes are getting shorter — 6 days, then 3, then 2, then 1.']);
+    expect(live(chronic, server)).toEqual({ said: [chronic], unsaid: true });
+  });
+  it('hours that cannot be read are left out, and the warning is not', () => {
+    for (const hours of ['x', [], [null, 3], undefined]) expect(says(null, { ...server, recentGapsHours: hours })).toEqual(['Gaps between vomiting episodes are getting shorter.']);
+  });
+  it('none, or an entry that is nothing, says nothing', () => {
+    expect(says(null, chronic)).toEqual([]);
+    expect(gapWarnings(null, [null as unknown as CachedFinding])).toEqual([]);
   });
 });

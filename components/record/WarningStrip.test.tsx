@@ -221,13 +221,59 @@ describe('Home and Record say one thing (criterion 14)', () => {
     expect(mockScreen).toHaveBeenCalledTimes(2);
   });
 
-  it('of several, it is Home’s first row', async () => {
-    signal([cached(worsening, 2), cached(chronic, 1), cached({ type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', currentCount: 1, priorCount: 5, direction: 'improving', windowDays: 14 }, 0), cached(redFlag, 0.5)]);
-    const record = await said(<WarningStrip petId={PET} />, 'record-warning');
+  /** Every warning drawn, in order, as VoiceOver says it. */
+  const allSaid = () => screen.queryAllByTestId('record-warning').map((r) => (r.props.accessibilityLabel as string).replace(/^Warning\. /, ''));
+  const refusesAll = { ...eatingLess, allRefused: true };
+
+  it.each<[string, object[]]>([
+    ['a vomit photo and a cat refusing every meal', [redFlag, refusesAll]],
+    ['vomiting and weight loss', [chronic, weightLoss]],
+    ['not eating and weight loss', [eatingLess, weightLoss]],
+    ['four at once', [redFlag, refusesAll, chronic, weightLoss]],
+    ['two about one thing', [worsening, { ...worsening, currentDays: 6 }]],
+  ])('%s: every one is said, in Home’s order and words (CUL-3473)', async (_name, findings) => {
+    signal(findings.map((f, i) => cached(f, i)));
     const view = render(<SignalZone />);
     await settle();
-    const rows = view.getAllByTestId('signal-row').map((r) => r.props.accessibilityLabel as string);
-    expect(record).toBe(`Warning. ${rows.find((r) => r.startsWith('Photo'))}`);
+    const home = view.getAllByTestId('signal-row').map((r) => r.props.accessibilityLabel as string);
+    view.unmount();
+    render(<WarningStrip petId={PET} />);
+    await settle();
+    expect(home).toHaveLength(findings.length);
+    expect(allSaid()).toEqual(home);
+  });
+
+  it('two about one thing are never drawn under one key', async () => {
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => {});
+    signal([cached(worsening, 0), cached({ ...worsening, currentDays: 6 }, 1)]);
+    render(<WarningStrip petId={PET} />);
+    await settle();
+    expect(errors.mock.calls.filter((c) => String(c[0]).includes('same key'))).toEqual([]);
+    errors.mockRestore();
+  });
+
+  it('one the vet knows about stands below one that still asks', async () => {
+    signal([cached({ ...chronic, ...care('with_vet', { text: 'Your vet knows.' }) }, 0), cached(eatingLess, 1)]);
+    render(<WarningStrip petId={PET} />);
+    await settle();
+    expect(allSaid()).toHaveLength(2);
+    expect(allSaid()[1]).toContain('your vet knows');
+  });
+
+  it('Home’s vomiting-gap warning is last, in Home’s words, and is said alone too', async () => {
+    mockGap = { text: 'Gaps between vomiting episodes are getting shorter.', answered: true, failed: false };
+    signal([cached(refusesAll)]);
+    const view = render(<SignalZone />);
+    await settle();
+    const home = textOf(view.getByTestId('signal-gap-warning') as unknown as Drawn);
+    view.unmount();
+    render(<WarningStrip petId={PET} />);
+    await settle();
+    expect(allSaid()).toHaveLength(2);
+    expect(allSaid()[1]).toBe(home);
+    signal([]);
+    await reopen();
+    expect(allSaid()).toEqual([home]);
   });
 
   it('a finding that is not a safety one is not a warning', async () => {
@@ -245,7 +291,7 @@ describe('the summary’s slot (criterion 15)', () => {
       <BesideWarning petId={petId}><ThemedText>the summary</ThemedText></BesideWarning>
     </>
   );
-  const shows = () => ({ strip: screen.queryByTestId('record-warning') !== null, summary: screen.queryByText('the summary') !== null });
+  const shows = () => ({ strip: screen.queryAllByTestId('record-warning').length > 0, summary: screen.queryByText('the summary') !== null });
 
   const open = async (node = page()) => {
     const view = render(node);
@@ -292,12 +338,35 @@ describe('the summary’s slot (criterion 15)', () => {
     expect(shows()).toEqual({ strip: true, summary: false });
   });
 
+  it('two warnings, both named: the summary may show; one with no words among them: it may not (CUL-3473)', async () => {
+    signal([cached(redFlag, 0), cached({ ...eatingLess, allRefused: true }, 1)]);
+    await open();
+    expect(screen.getAllByTestId('record-warning')).toHaveLength(2);
+    expect(shows()).toEqual({ strip: true, summary: true });
+    signal([cached(redFlag, 0), cached({ type: 'someday_loss', priorityClass: 'safety' }, 1), cached(eatingLess, 2)]);
+    await reopen();
+    expect(screen.getAllByTestId('record-warning')).toHaveLength(2);
+    expect(shows()).toEqual({ strip: true, summary: false });
+  });
+
+  it('a request for a second weigh-in is no warning: it is not said, holds no summary back and hides no warning (CUL-3463)', async () => {
+    const recheck = { type: 'weight_recheck', priorityClass: 'insight', latestDay: '2026-11-14' };
+    signal([cached(recheck, 0), cached(chronic, 1)]);
+    await open();
+    expect(shows()).toEqual({ strip: true, summary: true });
+    expect(screen.getByTestId('record-warning').props.accessibilityLabel).toMatch(/vomit/i);
+    signal([cached(recheck, 0), cached(chronic, 1), cached(weightLoss, 2)]);
+    await reopen();
+    expect(screen.getAllByTestId('record-warning')).toHaveLength(2);
+    expect(shows()).toEqual({ strip: true, summary: true });
+  });
+
   // A type a later server sends: Home has no words for it, so neither has the strip.
   const unknown = { type: 'someday_loss', priorityClass: 'safety', tier: 'firm' };
   it.each<[string, unknown, boolean]>([
     ['a safety finding with no words', [cached(unknown)], false],
     ['the same beside one with words', [cached(unknown, 0), cached(chronic, 1)], true],
-    ['the server’s vomiting-gap warning', [cached({ type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit' })], false],
+    ['the server’s vomiting-gap warning', [cached({ type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit' })], true],
     ['a safety type stored without its class', [cached({ ...chronic, priorityClass: undefined })], false],
     ['a type and a class this build does not know', [cached({ type: 'someday_loss', tier: 'firm' })], false],
     ['an entry that is nothing', [null], false],
@@ -310,15 +379,17 @@ describe('the summary’s slot (criterion 15)', () => {
     expect(shows()).toEqual({ strip, summary: false });
   });
 
+  // Said or not: this phone read it, so the server wrote without knowing of it.
   it.each([
-    ['is standing', { text: 'The gaps are getting shorter.', answered: true, failed: false }],
-    ['could not be read', { text: null, answered: true, failed: true }],
-    ['has not answered', { text: null, answered: false, failed: false }],
-  ])('Home’s vomiting-gap warning %s: no summary', async (_name, gap) => {
+    ['is standing', { text: 'The gaps are getting shorter.', answered: true, failed: false }, true],
+    ['stands from an earlier read, and the last one failed', { text: 'The gaps are getting shorter.', answered: true, failed: true }, true],
+    ['could not be read', { text: null, answered: true, failed: true }, false],
+    ['has not answered', { text: null, answered: false, failed: false }, false],
+  ])('Home’s vomiting-gap warning %s: no summary', async (_name, gap, strip) => {
     mockGap = gap;
     signal([]);
     await open();
-    expect(shows()).toEqual({ strip: false, summary: false });
+    expect(shows()).toEqual({ strip, summary: false });
   });
 
   it('sign-out’s wipe takes both, on the spot', async () => {
@@ -492,6 +563,18 @@ describe('the door', () => {
   it('meals refused and then vomiting opens everything: it is about both', async () => {
     expect(await press({ ...eatingLess, trigger: 'refused_then_vomited', refusedThenVomited: { episodeCount: 2, dayCount: 2, firstIso: PHOTO_DAY, firstLocalDay: '2026-09-22', windowMinutes: 30 } })).toEqual({ filter: { kind: 'all' }, day: null, hint: 'Opens the entries' });
   });
+  it('of several, each opens its own', async () => {
+    mockGap = { text: 'Gaps.', answered: true, failed: false };
+    signal([cached(redFlag, 0), cached(eatingLess, 1), cached(weightLoss, 2)]);
+    render(<WarningStrip petId={PET} />);
+    await settle();
+    const opened = screen.getAllByTestId('record-warning').map((row) => {
+      fireEvent.press(row);
+      const { filter, landedDay } = useHistoryScopeStore.getState();
+      return filter.kind === 'type' ? filter.type : landedDay;
+    });
+    expect(opened).toEqual(['2026-09-22', 'meal', 'weight_check', 'vomit']);
+  });
   it('a photo opens the day of its entry', async () => {
     expect(await press(redFlag)).toEqual({ filter: { kind: 'all' }, day: '2026-09-22', hint: 'Opens that day' });
   });
@@ -548,12 +631,27 @@ describe('at the largest text (CUL-3328)', () => {
     expect(to).toHaveBeenCalledWith({ y: 0, animated: false });
   });
 
-  it('at ordinary text there is no box', async () => {
+  it('at ordinary text several can be taller than half a short phone, and the box says there is more', async () => {
     mockScale = 1;
+    signal([cached(redFlag, 0), cached(eatingLess, 1), cached(weightLoss, 2)]);
+    render(<PinnedWarning petId={PET} />);
+    await settle();
+    layOut(230, 310);
+    expect(more()).toBe(true);
+    scroll(80);
+    expect(more()).toBe(false);
+  });
+
+  it('a second warning that arrives while the first is being read is not left below an end already seen', async () => {
     signal([cached(chronic)]);
     render(<PinnedWarning petId={PET} />);
     await settle();
-    expect(screen.getByTestId('record-warning')).toBeTruthy();
-    expect(screen.queryByTestId('record-warning-box')).toBeNull();
+    layOut(400, 400);
+    expect(more()).toBe(false);
+    signal([cached(chronic, 0), cached(weightLoss, 1)]);
+    await reopen();
+    expect(screen.getAllByTestId('record-warning')).toHaveLength(2);
+    layOut(400, 800);
+    expect(more()).toBe(true);
   });
 });

@@ -11,7 +11,7 @@
 // no read for one pet has another's page to land in.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from 'expo-router';
 import { ChevronDown } from 'lucide-react-native';
 import { theme } from '../../constants/theme';
@@ -42,17 +42,28 @@ import { WrittenSummary } from './WrittenSummary';
  *  scope, and a link is taken once between them (CUL-3335). */
 let linkTaken = 0;
 
+/** The header, the icons and the chart, with room for about two entries: what is pinned over the
+ *  list, and what it needs, at ordinary text. */
+const PINNED_AND_LIST = 470;
+
 export function RecordScreen() {
   // Every link into History lands here (T-2: the route is the same).
   useHistoryDoor();
   const pet = usePetStore((s) => s.activePet);
+  // Under several warnings on a short phone the entries would have no room, so the page scrolls as
+  // one, as it does at the largest text. Neither height depends on that, so it cannot flip back.
+  const [pageHeight, setPageHeight] = useState(0);
+  const [warningHeight, setWarningHeight] = useState(0);
+  const room = pageHeight - useSafeAreaInsets().top;
+  const crowded = pageHeight > 0 && warningHeight > 0 && Math.min(warningHeight, room / 2) > room - PINNED_AND_LIST;
+  const onePage = useWindowDimensions().fontScale >= STACK_FONT_SCALE || crowded;
   return (
-    <SafeAreaView style={styles.page} edges={['top', 'left', 'right']} testID="record-screen">
+    <SafeAreaView onLayout={(e) => setPageHeight(e.nativeEvent.layout.height)} style={styles.page} edges={['top', 'left', 'right']} testID="record-screen">
       {pet ? (
         <>
           <PetHeader pet={pet} />
-          <PinnedWarning petId={pet.id} />
-          <Page key={pet.id} pet={pet} />
+          <PinnedWarning petId={pet.id} onHeight={setWarningHeight} />
+          <Page key={pet.id} pet={pet} onePage={onePage} />
         </>
       ) : (
         <StateScroll><NothingLogged petName="your pet" /></StateScroll>
@@ -88,7 +99,7 @@ function PetHeader({ pet }: { pet: Pet }) {
   );
 }
 
-function Page({ pet }: { pet: Pet }) {
+function Page({ pet, onePage }: { pet: Pet; onePage: boolean }) {
   const page = useRecordPage(pet);
   const { data, view, pickView, find } = page;
   const width = useColumnWidth();
@@ -98,7 +109,6 @@ function Page({ pet }: { pet: Pet }) {
   const list = useRef<RecordListHandle>(null);
   const markerDay = useRef<string | null>(null);
 
-  const onePage = useWindowDimensions().fontScale >= STACK_FONT_SCALE;
   const [dates, setDates] = useState(false);
   const openDates = useCallback(() => setDates(true), []);
   const closeDates = useCallback(() => setDates(false), []);
