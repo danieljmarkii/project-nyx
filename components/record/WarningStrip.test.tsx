@@ -218,12 +218,12 @@ describe('the summary’s slot (criterion 15)', () => {
     expect(shows()).toEqual({ strip: false, summary: true });
   });
 
-  it.each([
+  it.each<[string, Partial<SignalState>]>([
     ['not answered yet', { answered: false, generatedAt: null }],
     ['answered, and no Signal was ever built', { answered: true, generatedAt: null }],
     ['answered for another pet', { petId: 'pet-2' }],
   ])('%s: neither shows', (_name, over) => {
-    signal(over.petId ? [cached(chronic)] : [], over as Partial<SignalState>);
+    signal(over.petId ? [cached(chronic)] : [], over);
     render(page());
     expect(shows()).toEqual({ strip: false, summary: false });
   });
