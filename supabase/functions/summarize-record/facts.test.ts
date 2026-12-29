@@ -646,6 +646,7 @@ Deno.test('a silence longer than the owner’s own gaps is not plain (CUL-3457, 
   assertEquals([at(7, every(7, 7)), at(8, every(7, 8))], [true, undefined])
   // One long gap months ago is not the habit, and with no gap to go by the four weeks are the limit.
   assertEquals(at(12, [80, ...every(5, 12)]), undefined)
+  assertEquals(at(12, [80, 40, 34, 28, 23, 18]), undefined, 'a gap that ended four weeks before is outside them')
   assertEquals([at(28, [58]), at(29, [58])], [true, undefined], 'a longer gap does not raise the limit')
   // Time away is not a gap in how often they log meals (pass 2), before those weeks or inside them.
   const five = [46, 41, 36, 31, 26]
