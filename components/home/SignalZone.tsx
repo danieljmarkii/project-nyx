@@ -1021,8 +1021,9 @@ function StoodDownLine({ text }: { text: string }) {
 }
 
 // The card stack — findings are already ranked server-side (safety leads, then
-// the pet's context-lead type, then tier — §5/§8); we render in that order and
-// only add the visual rhythm. Hairline dividers between rows keep one container
+// the pet's context-lead type, then tier — §5/§8), and `visibleFindings` puts the most
+// urgent ask first among the warnings again by the phone's clock (CUL-3491); we render in
+// that order and only add the visual rhythm. Hairline dividers between rows keep one container
 // reading as a quiet list, not a wall of boxes.
 function LiveStack({
   findings,

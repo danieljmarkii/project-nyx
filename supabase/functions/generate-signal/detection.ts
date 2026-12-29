@@ -8710,7 +8710,21 @@ export const SAFETY_TYPE_ORDER: Readonly<Record<SafetyFindingType, number>> = {
 }
 
 /**
- * A safety finding's place in SAFETY_TYPE_ORDER. One exception, by finding rather than by type:
+ * Whether a safety card's ask, as this run writes it, says to call now or today: every red flag,
+ * a sustained refusal, an intake card on the cat floor, a burden card at `today`. The band is
+ * sorted by this first and by kind inside it (PM ruling A, CUL-3491): a kind's place was set by
+ * the ask it had then, and one kind's ask can change. Mirrored on the client (`warningUrgency`,
+ * lib/signalCopy.ts), which reads it again at draw time and also knows the care states this never
+ * sees (`rankWatchedLast` runs after); lib/warningUrgency.test.ts holds the two together.
+ */
+export function safetyCallsToday(f: Finding): boolean {
+  if (f.type === 'incident_red_flag') return true
+  if (f.type === 'intake_decline') return f.trigger === 'sustained_refusal' || intakeMeetsCatFloor(f)
+  return f.type === 'symptom_burden' && f.tier === 'today'
+}
+
+/**
+ * A safety finding's place in SAFETY_TYPE_ORDER, among those whose ask is as urgent. One exception, by finding rather than by type:
  * I5's `refused_then_vomited` intake card (Engines v3 PR-30s) sits BELOW the burden and weight
  * cards and above chronicity. ②'s place above burden is the 48-hour feline liver window for a cat
  * not eating; I5's card asks only "worth mentioning to your vet", and ranking it as ② let it take
@@ -8725,10 +8739,13 @@ export function safetyRankOf(f: Finding): number {
 /**
  * The order of two safety findings in the band (CUL-2605: lifted out of `rankFindings`, unchanged, so
  * the carried cards over an incomplete read take their place by the same rule as the fresh ones).
- * Intake decline leads chronicity leads worsening (SAFETY_TYPE_ORDER); within intake decline the
+ * A card that says to call now or today leads one that asks for less (`safetyCallsToday`). Inside
+ * each, intake decline leads chronicity leads worsening (SAFETY_TYPE_ORDER); within intake decline the
  * call-today card leads, then an outright refusal of a normally-eaten food. 0 when the two tie.
  */
 export function compareSafetyFindings(x: Finding, y: Finding): number {
+  const callDiff = Number(safetyCallsToday(y)) - Number(safetyCallsToday(x))
+  if (callDiff !== 0) return callDiff
   const safetyDiff = safetyRankOf(x) - safetyRankOf(y)
   if (safetyDiff !== 0) return safetyDiff
   // Two per-incident red-flag cards (a bloody vomit AND a bloody stool, B-364): both lead every
@@ -8739,8 +8756,8 @@ export function compareSafetyFindings(x: Finding, y: Finding): number {
     // "ranks first"), so a stool call now never sits under a vomit call today, and the pet's
     // own band agrees with the cross-pet banner's pick (`bannerRankOf`). Family order breaks
     // a tie, as it always has.
-    const callDiff = redFlagCallRank(y) - redFlagCallRank(x)
-    if (callDiff !== 0) return callDiff
+    const louderDiff = redFlagCallRank(y) - redFlagCallRank(x)
+    if (louderDiff !== 0) return louderDiff
     return (
       INCIDENT_CATEGORY_ORDER.indexOf(x.incidentType) -
       INCIDENT_CATEGORY_ORDER.indexOf(y.incidentType)

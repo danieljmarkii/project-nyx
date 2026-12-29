@@ -10,7 +10,7 @@
 import { careStateQuietsAsk } from './careState';
 import { findingIdentity } from './findingIdentity';
 import type { CachedFinding, IncidentRedFlagFinding, IntakeDeclineFinding, SignalCacheRow, SignalFinding } from './signal';
-import { incidentAskLevel, incidentCallOf, safetyAskLevel, safetyLeadOrder } from './signalCopy';
+import { incidentAskLevel, incidentCallOf, safetyAskLevel, safetyLeadOrder, warningUrgency } from './signalCopy';
 
 /** A finding that raises something: a warning, or one of the two rises ranked with the insights. */
 export function raises(cached: CachedFinding): boolean {
@@ -131,12 +131,12 @@ function oneFinding(ours: SignalFinding, theirs: SignalFinding): Joined {
   return { lead, finding: joined };
 }
 
-/** Warnings first, in the engine's order, one that asks ahead of one the vet knows about. */
+/** Warnings first, the most urgent ask leading, in the engine's order inside each. */
 function place(cached: CachedFinding, nowMs: number): number {
   const { finding } = cached;
   const order = safetyLeadOrder(finding, nowMs);
-  if (order === UNPLACED && finding.priorityClass === 'insight') return 200;
-  return order + (careStateQuietsAsk(finding) ? 100 : 0);
+  if (order === UNPLACED && finding.priorityClass === 'insight') return 1000;
+  return order + 100 * warningUrgency(finding, nowMs);
 }
 
 /** True when the row holds anything `withWarningsOf` would carry. */

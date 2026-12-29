@@ -457,8 +457,8 @@ export function buildWorthRaising(input: WorthRaisingInput): WorthRaising {
  * not-eating concern. Re-deriving "the leading findings" here would bring that
  * sentence back as a thing to RAISE WITH A VET, over a starving cat.
  *
- * The order inside this list is the SERVER'S RANK, unchanged — `visibleFindings`
- * returns it sorted and the filters below preserve it.
+ * The order inside this list is HOME'S — `visibleFindings` returns it sorted (the server's
+ * rank, the most urgent ask first among the warnings) and the filters below preserve it.
  *
  * Safety-first is NOT done here, and a first draft that re-sorted by
  * `isSafety` here was dead code: `buildWorthRaising` partitions this list into

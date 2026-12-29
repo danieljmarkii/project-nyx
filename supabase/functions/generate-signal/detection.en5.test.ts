@@ -18,10 +18,12 @@ import {
   EN5_SETTINGS,
   detectIntakeDecline,
   detectSignals,
+  compareSafetyFindings,
   safetyRankOf,
   SAFETY_TYPE_ORDER,
   withEn5Config,
   type DetectionInput,
+  type Finding,
   type IntakeDeclineFinding,
   type IntakeRating,
   type MealEvent,
@@ -196,6 +198,18 @@ Deno.test('I5 — an I5-only card never takes the lead from a "call your vet tod
   assert.equal(on[0].finding.type, 'symptom_burden', 'burden still leads under the key')
   assert.ok(on.some((r) => r.finding.type === 'intake_decline'), 'and the I5 card is shown below it')
   assert.equal(safetyRankOf(on.find((r) => r.finding.type === 'intake_decline')!.finding) > SAFETY_TYPE_ORDER.symptom_burden, true)
+})
+
+Deno.test('I5 — on the cat floor it calls today, so it leads every card that asks for less (CUL-3491)', () => {
+  const i5 = { type: 'intake_decline', priorityClass: 'safety', trigger: 'refused_then_vomited', species: 'cat', noGoodMeal24h: true } as unknown as Finding
+  const mention = { ...i5, noGoodMeal24h: false } as Finding
+  const burden = (tier: string) => ({ type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', tier }) as unknown as Finding
+  const loss = { type: 'weight_loss', priorityClass: 'safety', tier: 'firm' } as unknown as Finding
+  for (const less of [burden('soon'), loss]) {
+    assert.ok(compareSafetyFindings(i5, less) < 0)
+    assert.ok(compareSafetyFindings(mention, less) > 0, 'with a good meal in the day it keeps its place')
+  }
+  assert.ok(compareSafetyFindings(i5, burden('today')) > 0, 'two calls keep the order of their kinds')
 })
 
 Deno.test('I5 — template-only: no model sentence is accepted while a card carries the facts (D1)', () => {

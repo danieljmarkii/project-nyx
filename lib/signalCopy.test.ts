@@ -1793,9 +1793,12 @@ describe('selectCrossPetSafetyFinding', () => {
       const today = burden({ persistenceArm: true, tier: 'today' });
       expect(selectCrossPetSafetyFinding([candidate('soon', [soon]), candidate('today', [today])])?.pet.id).toBe('today');
     });
-    it('never across a lane: a soft intake card still leads a burden "today", and a red flag leads both', () => {
+    // CUL-3491 (PM ruling A): a call today now crosses lanes; two asks as urgent keep the lane order.
+    it('across lanes a call today leads a soft intake card, a red flag leads both, and otherwise the lane decides', () => {
       const today = burden({ persistenceArm: true, tier: 'today' });
-      expect(selectCrossPetSafetyFinding([candidate('burden', [today]), candidate('intake', [soft])])?.pet.id).toBe('intake');
+      expect(selectCrossPetSafetyFinding([candidate('intake', [soft]), candidate('burden', [today])])?.pet.id).toBe('burden');
+      expect(selectCrossPetSafetyFinding([candidate('burden', [today]), candidate('intake', [callToday])])?.pet.id).toBe('intake');
+      expect(selectCrossPetSafetyFinding([candidate('soon', [burden()]), candidate('intake', [soft])])?.pet.id).toBe('intake');
       expect(selectCrossPetSafetyFinding([candidate('call', [callToday]), candidate('flag', [incidentRedFlag()])])?.pet.id).toBe('flag');
       const firm = worsening({ tier: 'firm' });
       expect(selectCrossPetSafetyFinding([candidate('w', [firm]), candidate('c', [chronicity({ tier: 'standard' })])])?.pet.id).toBe('c');

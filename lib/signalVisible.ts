@@ -1,4 +1,4 @@
-import { isStoodDown, isTrialResponse, stoodDownExpired } from './signalCopy';
+import { isStoodDown, isTrialResponse, stoodDownExpired, warningUrgency } from './signalCopy';
 import type { CachedFinding, SignalFinding } from './signal';
 import { isOtherTrialReassurance, type SignalTrialAnchor } from './signalTrialAnchor';
 
@@ -34,7 +34,8 @@ export function signalSaysNotEating(findings: readonly CachedFinding[]): boolean
 
 /**
  * The findings that will actually RENDER, in render order — the B-789 safety
- * suppression plus the server's rank.
+ * suppression, the server's rank, and the most urgent ask first among the warnings
+ * (`urgentFirst`).
  *
  * ── WHY IT LIVES HERE (CUL-903 / VV-5) ────────────────────────────────────────
  * It was a private function inside `components/home/SignalZone.tsx`, extracted
@@ -55,8 +56,9 @@ export function signalSaysNotEating(findings: readonly CachedFinding[]): boolean
  * raise with the vet, printed over a starving cat, from a surface whose whole job
  * is deciding what to say in the room.
  *
- * `nowMs` is the one clock read, and it can only ever REMOVE a line — never
- * re-open a card (the fold spec's DF-5 forbids that direction).
+ * `nowMs` is the one clock read. It can REMOVE a line and never re-open a card (the fold spec's
+ * DF-5 forbids that direction), and it can move a warning whose ask has become a call up past
+ * warnings that ask for less (CUL-3491).
  *
  * `trialAnchor` (CUL-1360): when the cache counted, and which trial runs on this device. A
  * falling trial pair the engine counted over ANOTHER trial's days (a trial replaced or
@@ -71,7 +73,7 @@ export function visibleFindings(
   trialAnchor: SignalTrialAnchor | null = null,
 ): CachedFinding[] {
   const withhold = withholdFallingVomit || signalSaysNotEating(findings);
-  return [...findings]
+  const kept = [...findings]
     .filter((f) => !(withhold && isFallingVomitPair(f.finding)))
     .filter((f) => !(trialAnchor != null && isOtherTrialReassurance(f.finding, trialAnchor)))
     // CUL-786: a stood-down line expires seven days after it was minted, even if the cache never
@@ -79,4 +81,22 @@ export function visibleFindings(
     // is the offline bound.
     .filter((f) => !(isStoodDown(f.finding) && stoodDownExpired(f.finding, nowMs)))
     .sort((a, b) => a.rank - b.rank);
+  return urgentFirst(kept, nowMs);
+}
+
+/**
+ * The warnings with the most urgent ask first, the order they came in inside each class (PM ruling
+ * A, CUL-3491). Sorted here at draw time as well as on the server, because an ask can become a call
+ * while the saved Signal stands. Warnings trade places only with warnings: every other entry keeps
+ * its index, so nothing this moves can put a benign card above one.
+ */
+export function urgentFirst(findings: readonly CachedFinding[], nowMs: number): CachedFinding[] {
+  const isWarning = (f: CachedFinding) => f.finding.priorityClass === 'safety';
+  const warnings = findings
+    .filter(isWarning)
+    .map((f) => ({ f, urgency: warningUrgency(f.finding, nowMs) }))
+    .sort((a, b) => a.urgency - b.urgency)
+    .map((w) => w.f);
+  let next = 0;
+  return findings.map((f) => (isWarning(f) ? warnings[next++] : f));
 }

@@ -2,6 +2,7 @@ import type { CachedFinding } from './signal';
 import { careStateQuietsAsk } from './careState';
 import { foldIdentity } from './signalFold';
 import { incidentAskLevel, incidentRedFlagSentenceAt, intakeSentenceAt, safetyAskLevel } from './signalCopy';
+import { urgentFirst } from './signalVisible';
 
 // GAP-13 (CUL-1566; PMD-21 ruled (a), PM 2026-10-04): an escalation that reaches a focused
 // Home is SPOKEN once. "Safety is silent" means no sound and no haptic, never no speech: the
@@ -109,7 +110,7 @@ function namesPet(sentence: string, name: string): boolean {
 }
 
 /**
- * What is said: each arriving sentence in rank order, always carrying the pet's name and
+ * What is said: each arriving sentence in the order the card shows them (`urgentFirst`), always carrying the pet's name and
  * never adding it where a sentence already says it. Most phrased sentences open on the name
  * ("Biscuit has vomited 4 times this week — worth a call to your vet today."), so those are
  * said as they are, and a set that never names the pet is led by the name. Null when there
@@ -123,8 +124,7 @@ export function safetyArrivalSpoken(
   nowMs?: number,
 ): string | null {
   const named = petName?.trim() ? petName.trim() : null;
-  const sentences = [...arriving]
-    .sort((a, b) => a.rank - b.rank)
+  const sentences = urgentFirst([...arriving].sort((a, b) => a.rank - b.rank), nowMs ?? Date.now())
     // CUL-2680: an intake card past D3 since its run is said in the floor's form, as the card shows it.
     // (pass 2, B4: a pet with no name is still re-phrased, as "Your pet".)
     .map((f) => intakeSentenceAt(f.finding, named, named ? incidentRedFlagSentenceAt(f.finding, named, f.text, nowMs) : f.text, nowMs).trim())
