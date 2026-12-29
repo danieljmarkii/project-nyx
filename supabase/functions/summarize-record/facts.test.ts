@@ -643,7 +643,7 @@ Deno.test('a silence longer than the owner’s usual gap is not plain (CUL-3457)
     ['a trip inside a gap', plainOn([46, 41, 36, 31, 26, 9], { away: (a) => a <= 21 && a >= 14 })],
     ['a longer one', plainOn([65, 60, 55, 50, 45, 9], { away: (a) => a <= 36 && a >= 23 })],
     ['three weeks away', plainOn([50, 49, 48, 5], { away: (a) => a <= 32 && a >= 19 })],
-    ['a gap spent vomiting', plainOn([46, 41, 36, 31, 26, 9], { away: (a) => a <= 25 && a >= 10, also: (p) => { for (let a = 25; a >= 10; a--) p.sign('vomit', a) } })],
+    ['a gap spent vomiting', plainOn([46, 41, 36, 31, 26, 9], { away: (a) => a <= 25 && a >= 10, also: (p) => { for (let a = 25; a >= 13; a--) p.sign('vomit', a) } })],
     ['two trips', plainOn([58, 53, 48, 28, 23, 10], { away: (a) => (a < 48 && a > 28) || (a < 23 && a > 10) })],
     ['one gap in those weeks', plainOn([70, 25, 5])], ['a middle two: the shorter', plainOn([40, 33, 9])],
     ['longer gaps, before those weeks', plainOn([150, 125, 100, 75, 40, 32, 22, 12], { from: 160 })],
@@ -662,6 +662,7 @@ Deno.test('a last meal is never plain beside another sign that the pet may be il
   assertEquals([9, 10].map((a) => and((p) => p.dose(a, 'Motozol', 'refused'))), [false, true])
   assertEquals([[5, 4.2], [4.2, 4.2], [4.2, 5]].map(([was, now]) => and((p) => p.weigh(40, was).weigh(2, now))), [false, true, true])
   assertEquals([and((p) => p.weigh(80, 5).weigh(40, 4.2).weigh(2, 4.5)), and((p) => p.weigh(40, 5).weigh(12, 4.2))], [false, true], 'partly regained, and weighed before those days')
+  assertEquals(and((p) => p.weigh(5, 4.2).weigh(2, 5)), true, 'a gain')
 })
 
 Deno.test('food left in the weeks the habit is read from, or since, is never plain (CUL-3457)', () => {
