@@ -924,3 +924,77 @@ describe('a read that fails, and a record with nothing in it', () => {
     expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
   });
 });
+
+// docs/nyx-weight-log-requirements.md §7 criteria 12, 13, 14 and 16.
+describe('the Weight view', () => {
+  // Days in a row: a gap between them is a line of its own, and jest mounts only the first few.
+  const lbs = (n: number) => Math.round((n / 2.20462) * 100) / 100;
+  const weigh = (id: string, day: string, n: number, h = 12) => {
+    event(id, 'weight_check', at(day, h).toISOString(), MOCHI.id);
+    run('INSERT INTO weight_checks (id, event_id, pet_id, weight_kg) VALUES (?, ?, ?, ?)', `w-${id}`, id, MOCHI.id, lbs(n));
+  };
+  const openWeight = async (weight_kg: number | null = null) => {
+    const pet = { ...MOCHI, weight_kg };
+    usePetStore.setState({ activePet: pet, pets: [NYX, pet] });
+    await open();
+    await pick('weight');
+  };
+  const mark = (id: string) => screen.queryByTestId(`record-chart-weight-${id}`, { includeHiddenElements: true });
+  /** A dot is one subpath, so its moves count the dots. */
+  const dots = () => (String(mark('dots')?.props.d ?? '').match(/M/g) ?? []).length;
+  const row = (id: string) => textOf(screen.getByTestId(`spine-node-${id}`) as unknown as RenderedNode);
+
+  it('no weigh-ins: the words and Log a weight, beside entries of other kinds too', async () => {
+    meal('mm', at('2027-01-05', 9).toISOString(), null, 'food-meal', MOCHI.id);
+    await openWeight();
+    expect(text('record-no-weigh-ins')).toContain('No weigh-ins yet');
+    expect(screen.getByRole('button', { name: 'Log a weight' })).toBeTruthy();
+    expect([dots(), mark('line')]).toEqual([0, null]);
+  });
+
+  it('a setup weight only: the number and what it is, no dot, no row', async () => {
+    meal('mm', at('2027-01-05', 9).toISOString(), null, 'food-meal', MOCHI.id);
+    await openWeight(lbs(12.5));
+    expect(text('record-setup-weight')).toMatch(/From Mochi’s profile.*12\.5 lb.*It isn’t a weigh-in/);
+    expect([dots(), mark('line')]).toEqual([0, null]);
+    expect(screen.queryAllByTestId(/^spine-node-/)).toEqual([]);
+  });
+
+  it('one weigh-in: one dot, no line, no difference, and the setup weight and the button are gone', async () => {
+    weigh('w1', '2026-12-20', 8.1);
+    await openWeight(lbs(12.5));
+    expect([dots(), mark('line')]).toEqual([1, null]);
+    expect(row('w1')).toContain('8.1 lb');
+    expect(row('w1')).not.toMatch(/than|Same/);
+    for (const gone of ['record-setup-weight', 'record-no-weigh-ins', 'record-log-weight']) expect(screen.queryByTestId(gone)).toBeNull();
+  });
+
+  it('each row says how far it is from the one before, as part of the one button; under All it does not', async () => {
+    weigh('w1', '2026-12-18', 9.7);
+    weigh('w2', '2026-12-19', 8.2);
+    weigh('w3', '2026-12-20', 8.1);
+    await openWeight();
+    expect([dots(), mark('line') !== null]).toEqual([3, true]);
+    expect(row('w1')).not.toMatch(/than/);
+    expect(row('w2')).toContain('1.5 lb less than on Dec 18, 2026');
+    expect(row('w3')).toContain('0.1 lb less than on Dec 19, 2026');
+    expect(screen.getByTestId('spine-node-w3').props.accessibilityLabel).toMatch(/^Weight, 8\.1 lb, 0\.1 lb less than on Dec 19, 2026, /);
+    await pick('all');
+    expect(row('w3')).toContain('8.1 lb');
+    expect(row('w3')).not.toMatch(/lbs|than/);
+  });
+
+  it('a big loss, a big gain and no change wear one style', async () => {
+    weigh('w1', '2026-12-17', 20);
+    weigh('w2', '2026-12-18', 10);
+    weigh('w3', '2026-12-19', 30);
+    weigh('w4', '2026-12-20', 30);
+    await openWeight();
+    const styles = ['w2', 'w3', 'w4'].map((id) => StyleSheet.flatten(screen.getByTestId(`spine-carries-${id}`).props.style));
+    expect(['w2', 'w3', 'w4'].map((id) => text(`spine-carries-${id}`))).toEqual([
+      '10.0 lb less than on Dec 17, 2026', '20.0 lb more than on Dec 18, 2026', 'Same as on Dec 19, 2026',
+    ]);
+    expect(styles[1]).toEqual(styles[0]);
+    expect(styles[2]).toEqual(styles[0]);
+  });
+});
