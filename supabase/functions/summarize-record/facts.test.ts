@@ -252,6 +252,7 @@ const old = (a: number) => a >= 14
 Deno.test('CUL-3474, adversarial pass 1: under a weight warning, one or two since are never set beside refusals that eased', () => {
   assertEquals(leftUnder((a, h) => (a >= 20 ? 'refused' : a === 5 && h === 8 ? 'some' : 'all')), '62 meals refused and 1 meal not finished in all since Nov 1, the last meal not finished on Dec 16')
   assertEquals(leftUnder((a) => (a >= 20 || a === 5 ? 'refused' : 'all')), '64 meals refused in all since Nov 1, the last meal refused on Dec 16')
+  assertEquals(leftUnder((a, h) => (a >= 20 || ((a === 9 || a === 5) && h === 8) ? 'refused' : 'all')), '64 meals refused in all since Nov 1, the last meal refused on Dec 16')
   assertEquals(leftUnder((a) => (a >= 20 || a === 1 ? 'refused' : 'all')), '64 meals refused in all since Nov 1, with 2 meals refused since Dec 19')
   assertEquals(leftUnder((a) => (a >= 20 ? 'refused' : 'all')), '62 meals refused since Nov 1')
   // With no warning, or one about a sign, the line is what it was.
@@ -274,6 +275,8 @@ Deno.test('CUL-3474, adversarial pass 2: a day nobody logged is not a day she at
   assertEquals(leftUnder((a, h) => (old(a) ? (h === 8 ? 'refused' : 'all') : a % 2 ? null : a === 0 ? 'all' : 'refused')), '12 meals refused from Dec 8 to 21 (entries on 7 of 14 days), and 49 meals refused in all since Nov 1 (entries on 44 of 51 days)')
   // Treats eaten are not meals eaten: both meals of the two weeks were refused.
   assertEquals(leftUnder((a, h) => (old(a) ? (h === 8 ? 'refused' : 'all') : (a === 9 || a === 0) && h === 8 ? 'refused' : { rating: 'all', treat: true })), '2 meals refused from Dec 8 to 21, and 39 meals refused in all since Nov 1')
+  // Nor is a bowl left out all day.
+  assertEquals(leftUnder((a, h) => (old(a) ? (h === 8 ? 'refused' : 'all') : (a === 9 || a === 0) && h === 8 ? 'refused' : { rating: 'all', freeFed: true })), '2 meals refused from Dec 8 to 21, and 39 meals refused in all since Nov 1')
   // Two meals logged in two weeks, both refused.
   assertEquals(leftUnder((a, h) => (old(a) ? (h === 8 ? 'refused' : 'all') : (a === 9 || a === 0) && h === 8 ? 'refused' : null)), '2 meals refused from Dec 8 to 21 (entries on 2 of 14 days), and 39 meals refused in all since Nov 1 (entries on 39 of 51 days)')
 })
