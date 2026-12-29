@@ -10,6 +10,8 @@ jest.mock('expo-file-system', () => ({ File: class {} }));
 let mockServerWeighIns: { data: { id: string }[] | null; error: unknown } = { data: [], error: null };
 let mockSession: object | null = {};
 const mockFilters: unknown[][] = [];
+/** The server says a watched photo read moved. */
+const mockReadMoved = new Set<() => void>();
 jest.mock('../../lib/supabase', () => {
   const query: Record<string, unknown> = {};
   for (const k of ['select', 'eq', 'lte', 'limit']) query[k] = (...args: unknown[]) => {
@@ -17,7 +19,27 @@ jest.mock('../../lib/supabase', () => {
     return query;
   };
   query.abortSignal = async () => mockServerWeighIns;
-  return { supabase: { auth: { getSession: async () => ({ data: { session: mockSession } }) }, from: () => query } };
+  const channel = () => {
+    let moved: () => void = () => {};
+    const self = {
+      on: (_kind: string, _filter: object, cb: () => void) => {
+        moved = cb;
+        mockReadMoved.add(moved);
+        return self;
+      },
+      subscribe: () => self,
+      stop: () => mockReadMoved.delete(moved),
+    };
+    return self;
+  };
+  return {
+    supabase: {
+      auth: { getSession: async () => ({ data: { session: mockSession } }) },
+      from: () => query,
+      channel,
+      removeChannel: (c: { stop: () => void }) => c.stop(),
+    },
+  };
 });
 jest.mock('react-native-safe-area-context', () => ({
   ...jest.requireActual('react-native-safe-area-context'),
@@ -775,6 +797,100 @@ describe('two reads at once', () => {
       await settle();
       await settle();
       expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+    });
+
+    describe('when the phone cannot look its photos up (CUL-3439)', () => {
+      const lookupFails = (sql: string) => sql.includes('event_ai_verdicts');
+      /** The next `times` looks fail, and the ones after them answer. */
+      const failNext = (times: number) => {
+        let left = times;
+        mockFail = (sql) => lookupFails(sql) && left-- > 0;
+      };
+      const called = async (id: string) => {
+        photo(id, 8).settle(true);
+        verdict(id);
+        await open();
+        expect(screen.getByTestId(`spine-verdict-${id}`)).toBeTruthy();
+      };
+
+      it('a call already seen is still there after two fast view taps', async () => {
+        await called('p1');
+        mockFail = lookupFails;
+        fireEvent.press(screen.getByTestId('record-view-eating'));
+        fireEvent.press(screen.getByTestId('record-view-vomit'));
+        await settle();
+        await settle();
+        expect(screen.getByTestId('spine-node-p1')).toBeTruthy();
+        expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+      });
+
+      it('and after the record is read again before the view tapped has drawn', async () => {
+        await called('p1');
+        mockFail = lookupFails;
+        const letGo = hold();
+        fireEvent.press(screen.getByTestId('record-view-vomit'));
+        act(() => mockFocusCallbacks.forEach((cb) => cb()));
+        letGo();
+        await settle();
+        await settle();
+        expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+      });
+
+      it('and after a re-read on Noticed, which holds no entries', async () => {
+        await called('p1');
+        await pick('noticed');
+        await comeBack();
+        expect(screen.queryByTestId('spine-node-p1')).toBeNull();
+        mockFail = lookupFails;
+        await pick('all');
+        await settle();
+        expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+      });
+
+      it('a call that arrives is drawn though the first look for it failed', async () => {
+        const chain = photo('p1', 8);
+        await open();
+        expect(screen.getByText('Reading the photo…')).toBeTruthy();
+        verdict('p1');
+        failNext(1);
+        chain.settle(true);
+        await settle();
+        expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+        expect(screen.queryByText('Reading the photo…')).toBeNull();
+      });
+
+      it('a call that was corrected stays corrected', async () => {
+        await called('p1');
+        run(`UPDATE event_ai_verdicts SET recommendation = 'monitor' WHERE event_id = 'p1'`);
+        await comeBack();
+        expect(screen.queryByTestId('spine-verdict-p1')).toBeNull();
+        mockFail = lookupFails;
+        await comeBack();
+        await pick('vomit');
+        await settle();
+        expect(screen.getByTestId('spine-node-p1')).toBeTruthy();
+        expect(screen.queryByTestId('spine-verdict-p1')).toBeNull();
+      });
+
+      it('one the server was still reading is asked for until a look answers', async () => {
+        photo('p1', 8).settle(true);
+        run(`INSERT INTO event_ai_verdicts (event_id, status, updated_at) VALUES ('p1', 'pending', ?)`, new Date().toISOString());
+        await open();
+        expect(mockReadMoved.size).toBe(1);
+        run(`UPDATE event_ai_verdicts SET status = 'completed', recommendation = 'worth_a_call' WHERE event_id = 'p1'`);
+        // The watch sees it land, and then the page cannot look.
+        let asked = 0;
+        mockFail = (sql) => lookupFails(sql) && asked++ > 0;
+        act(() => mockReadMoved.forEach((tell) => tell()));
+        await settle();
+        expect(screen.queryByTestId('spine-verdict-p1')).toBeNull();
+        expect(mockReadMoved.size).toBe(1);
+        mockFail = null;
+        act(() => mockReadMoved.forEach((tell) => tell()));
+        await settle();
+        expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+        expect(mockReadMoved.size).toBe(0);
+      });
     });
 
     it('one that lands while another view, or another day, is opening is on its row there', async () => {

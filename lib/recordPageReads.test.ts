@@ -31,7 +31,8 @@ import { BASE_SCHEMA_SQL, applyColumnUpgrades } from './localSchema';
 import { MEDICATION_SCHEMA_SQL } from './medications';
 import { chapterBreaksOf } from './recordChapters';
 import { chunkEndOf, dayKeysOf, recordSectionsOf } from './recordList';
-import { NO_RECORD_ROWS, readRecordPage, readRecordRows, type RecordPageData } from './recordPageReads';
+import { NO_KNOWN_READS, NO_RECORD_ROWS, keepPhotoAnswer, readRecordPage, readRecordRows, withPhotoReads, type KnownReads, type RecordPageData, type RecordRows } from './recordPageReads';
+import type { SpineAnalysisRow } from './spineNode';
 import type { RecordView } from './recordViews';
 
 const PET = 'pet-1';
@@ -164,4 +165,54 @@ it('reads only the days it does not already hold, and never asks twice for an em
 it('rejects when the record cannot be read: never an empty record', async () => {
   mockRaw.exec('DROP TABLE events');
   await expect(readRecordPage(PET, TODAY)).rejects.toThrow();
+});
+
+describe('what is known of the photos (CUL-3439)', () => {
+  const row = (id: string, recommendation: string | null, status = 'completed') => ({ event_id: id, status, recommendation }) as unknown as SpineAnalysisRow;
+  const found = (...rows: SpineAnalysisRow[]) => ({ answered: new Set(rows.map((r) => r.event_id)), rows: new Map(rows.map((r) => [r.event_id, r])), failed: new Set<string>() });
+  const failed = (...ids: string[]) => ({ answered: new Set<string>(), rows: new Map(), failed: new Set(ids) });
+  const says = (k: KnownReads, id: string) => (k.answered.has(id) ? (k.analysis.get(id)?.recommendation ?? 'no read') : 'unanswered');
+
+  it('the newest question wins, entry by entry, whichever answer is last', () => {
+    let k = keepPhotoAnswer(NO_KNOWN_READS, found(row('a', 'worth_a_call')), 2);
+    // Asked first, back last: old news for a, and the only news for b.
+    k = keepPhotoAnswer(k, found(row('a', 'monitor'), row('b', 'worth_a_call')), 1);
+    expect([says(k, 'a'), says(k, 'b')]).toEqual(['worth_a_call', 'worth_a_call']);
+    k = keepPhotoAnswer(k, found(row('a', 'monitor')), 3);
+    expect([says(k, 'a'), says(k, 'b')]).toEqual(['monitor', 'worth_a_call']);
+  });
+
+  it('a failed look keeps a call and a pending read, never a calm; an older one changes nothing', () => {
+    const k = keepPhotoAnswer(NO_KNOWN_READS, found(row('call', 'worth_a_call'), row('calm', 'monitor'), row('wait', null, 'pending')), 5);
+    const after = keepPhotoAnswer(k, failed('call', 'calm', 'wait'), 6);
+    expect([says(after, 'call'), says(after, 'calm')]).toEqual(['worth_a_call', 'unanswered']);
+    expect(after.analysis.get('calm')).toBeUndefined();
+    expect(after.analysis.get('wait')?.status).toBe('pending');
+    expect(says(keepPhotoAnswer(k, failed('calm'), 4), 'calm')).toBe('monitor');
+  });
+
+  it('a calm asked for before a look that failed is not drawn after it; a call is', () => {
+    let k = keepPhotoAnswer(NO_KNOWN_READS, failed('a', 'b', 'c'), 3);
+    k = keepPhotoAnswer(k, found(row('a', 'monitor'), row('b', 'worth_a_call'), row('c', null, 'pending')), 2);
+    expect([says(k, 'a'), says(k, 'b')]).toEqual(['unanswered', 'worth_a_call']);
+    expect(k.analysis.get('c')?.status).toBe('pending');
+    // A look asked for after the failure settles it.
+    expect(says(keepPhotoAnswer(k, found(row('a', 'monitor')), 4), 'a')).toBe('monitor');
+  });
+
+  it('a look that finds the read gone takes it down', () => {
+    const k = keepPhotoAnswer(NO_KNOWN_READS, found(row('a', 'worth_a_call')), 1);
+    const gone = keepPhotoAnswer(k, { answered: new Set(['a']), rows: new Map(), failed: new Set() }, 2);
+    expect(says(gone, 'a')).toBe('no read');
+  });
+
+  it('draws only the entries the list holds, and forgets none of the others', () => {
+    const k = keepPhotoAnswer(NO_KNOWN_READS, found(row('here', 'worth_a_call'), row('elsewhere', 'worth_a_call')), 1);
+    const rows = { ...NO_RECORD_ROWS, days: new Map([[TODAY, [{ id: 'here' }]]]) } as unknown as RecordRows;
+    const drawn = withPhotoReads(rows, k);
+    expect([...drawn.analysis.keys()]).toEqual(['here']);
+    expect([...drawn.answered]).toEqual(['here']);
+    expect(withPhotoReads(NO_RECORD_ROWS, k).analysis.size).toBe(0);
+    expect(says(k, 'elsewhere')).toBe('worth_a_call');
+  });
 });
