@@ -171,6 +171,73 @@ describe('useSignal follows the row every screen shares', () => {
     expect(result.current).toMatchObject({ petId: PET_B.id, answered: false, isLoading: true });
   });
 
+  // CUL-3467: the read did not hang, it failed, so there is no answer coming to correct the row.
+  describe('its own read fails, for a pet Home has not drawn', () => {
+    const recheck = { rank: 1, text: 'placeholder', finding: { type: 'weight_recheck', priorityClass: 'insight' } };
+    const correlation = { rank: 0, text: 'placeholder', finding: { type: 'food_symptom_correlation', priorityClass: 'insight' } };
+    const unclassed = { rank: 0, text: 'placeholder', finding: { ...warning.finding, priorityClass: undefined } };
+
+    it.each([
+      ['no row', null],
+      ['an empty row', CALM],
+      ['a stood down row', built(5, [stoodDown])],
+      ['a correlation', built(5, [correlation])],
+      ['a falling pair', built(5, [falling, steady])],
+    ])('%s is never drawn as the answer, on a second focus either', async (_calm, row) => {
+      await anotherScreenReads(PET_A.id, row, fails);
+      const { result, focus } = await mount(useSignal);
+      const held = { findings: [], answered: false, isLoading: false };
+      expect(result.current).toMatchObject(held);
+      await focus(false);
+      await focus(true);
+      expect(result.current).toMatchObject(held);
+    });
+
+    it('nor for a pet just switched to, after another has been drawn', async () => {
+      await anotherScreenReads(PET_B.id, built(5, [stoodDown]), fails);
+      const { result } = await mount(useSignal);
+      expect(result.current.answered).toBe(true);
+      act(() => usePetStore.setState({ activePet: PET_B }));
+      await settle();
+      expect(result.current).toMatchObject({ petId: PET_B.id, findings: [], answered: false, isLoading: false });
+    });
+
+    it.each([
+      ['a warning', [warning, steady]],
+      ['a rise that is not safety class', [rising, steady]],
+      ['a warning stored without its class', [unclassed, steady]],
+    ])('%s still draws, with its whole row', async (_loud, findings) => {
+      await anotherScreenReads(PET_A.id, built(5, findings), fails);
+      const { result } = await mount(useSignal);
+      expect(result.current).toMatchObject({ findings, answered: true, isLoading: false });
+    });
+
+    it('a request to weigh again still shows, without the calm lines beside it', async () => {
+      const row = built(5, [stoodDown, recheck]);
+      await anotherScreenReads(PET_A.id, row, fails);
+      const { result } = await mount(useSignal);
+      expect(result.current).toMatchObject({ findings: [recheck], answered: false, generatedAt: row.generated_at });
+    });
+
+    it('the next read that answers draws what the server holds', async () => {
+      await anotherScreenReads(PET_A.id, built(5, [stoodDown]), fails);
+      const { result, focus } = await mount(useSignal);
+      server[PET_A.id] = says(built(0, [steady]));
+      await focus(false);
+      await focus(true);
+      expect(result.current).toMatchObject({ findings: [steady], answered: true });
+    });
+  });
+
+  it('a pet Home has drawn keeps what it shows when its next read fails', async () => {
+    server[PET_A.id] = says(built(1, [stoodDown]));
+    const { result, focus } = await mount(useSignal);
+    server[PET_A.id] = fails;
+    await focus(false);
+    await focus(true);
+    expect(result.current).toMatchObject({ findings: [stoodDown], answered: true });
+  });
+
   it('its own read brings an earlier stamped warning after a later calm row was read, and it is drawn (CUL-3465)', async () => {
     await anotherScreenReads(PET_A.id, built(0, []), says(WARNED));
     const { result } = await mount(useSignal);

@@ -18,7 +18,7 @@ import {
   type SignalCacheRow,
 } from '../lib/signal';
 import { bannerCopy, selectCrossPetSafetyFinding, validateBannerPhrasing } from '../lib/signalCopy';
-import { raises } from '../lib/signalKept';
+import { holdsWarning, raises } from '../lib/signalKept';
 import { QUIET_STRETCH_MS } from '../lib/signalWatching';
 import { currentSignOutEpoch } from '../lib/signOutEpoch';
 
@@ -233,6 +233,15 @@ export function useSignal(): SignalState {
         draw(kept);
         if (!cancelled) setIsLoading(false);
       };
+      // The read failed, the pet is not drawn yet, and its last row holds no warning: an old calm row
+      // is not today's answer, and drawing it hides the quiet line's vet door (CUL-3467). So nothing
+      // counts as drawn or answered. Its request to weigh again is an ask, not calm, so it still
+      // shows, alone: a card of weight rows keeps the door.
+      const holdBack = (row: SignalCacheRow | null) => {
+        if (cancelled || resetPetRef.current !== petId) return;
+        setFindings(row?.findings.filter((f) => f.finding.type === 'weight_recheck') ?? []);
+        setGeneratedAt(row?.generatedAt ?? null);
+      };
       const unfollow = onSignalAnswered(drawShared);
       drawShared();
 
@@ -244,6 +253,10 @@ export function useSignal(): SignalState {
           // read for this pet, so Home and Record, each with its own hook, never hold two answers.
           const { row, fromLast, serverEmpty } = await readSignalCacheOrLast(petId);
           if (cancelled) return;
+          if (fromLast && !drawnRef.current && !(row && holdsWarning(row))) {
+            holdBack(row);
+            return;
+          }
           draw(row);
           if (fromLast) return; // no server to rebuild on
 
