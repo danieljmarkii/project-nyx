@@ -1,16 +1,34 @@
 // Record with nothing to draw yet (CUL-3327; docs/nyx-record-requirements.md §7): waiting,
 // couldn't load, nothing logged, and a view with nothing in it. CUL-3328 fills in the rest of
 // §7's states here.
-import { ScrollView, StyleSheet, View } from 'react-native';
-import { theme } from '../../constants/theme';
+import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { colorRoles, theme } from '../../constants/theme';
 import type { PreRecordDay } from '../../lib/historyDays';
 import type { RecordView } from '../../lib/recordViews';
 import { EmptyState } from '../ui/EmptyState';
 import { Skeleton } from '../ui/Skeleton';
+import { ThemedText } from '../ui/ThemedText';
 import { BeforeRecord, RecordStart } from './RecordDay';
 
 export function RecordFailed({ onRetry }: { onRetry: () => void }) {
   return <EmptyState title="Couldn't load the record" action={{ label: 'Try again', onPress: onRetry }} testID="record-failed" />;
+}
+
+/** A line that something could not be read, and the way to ask again. */
+export function FailedLine({ text, onRetry, testID }: { text: string; onRetry: () => void; testID: string }) {
+  return (
+    <View style={styles.failed} testID={testID}>
+      <ThemedText style={styles.failedText}>{text}</ThemedText>
+      <TouchableOpacity onPress={onRetry} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Try again" style={styles.failedDoor}>
+        <ThemedText style={styles.failedDoorText}>Try again</ThemedText>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+/** The record is on screen and a later read of it failed: what was just logged may not be here. */
+export function RecordBehind({ onRetry }: { onRetry: () => void }) {
+  return <FailedLine text="Couldn't refresh the record. The newest entries may be missing." onRetry={onRetry} testID="record-behind" />;
 }
 
 export function NothingLogged({ petName }: { petName: string }) {
@@ -75,5 +93,9 @@ export function RecordWaiting() {
 }
 
 const styles = StyleSheet.create({
+  failed: { paddingHorizontal: theme.space2, paddingTop: theme.space1 },
+  failedText: { fontSize: theme.textSM, lineHeight: theme.lineHeightSM, color: theme.colorTextSecondary },
+  failedDoor: { minHeight: theme.hitTarget, justifyContent: 'center', alignSelf: 'flex-start' },
+  failedDoorText: { fontSize: theme.textSM, fontWeight: theme.weightMedium, color: colorRoles.action.onLight },
   waiting: { gap: theme.space2, paddingHorizontal: theme.space2, paddingTop: theme.space2 },
 });

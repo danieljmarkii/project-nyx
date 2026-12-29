@@ -14,8 +14,14 @@
 // A re-read and a growth can be out together, and whichever lands second was read over what the
 // first replaced: older days laid over a deleted entry would bring it back, and a re-read would
 // drop the days just added. `rev` counts what the list holds, so each sees that the other landed
-// and reads again from there. A photo read is not a change of that kind: it is laid over
-// whatever rows are on screen when it answers, and the newest answer wins.
+// and reads again from there.
+//
+// ── A PHOTO'S CALL IS NEVER TAKEN DOWN BY AN OLDER LOOK ───────────────────────────
+// Every look at the photo reads takes a ticket when it asks. An answer is used only while no
+// later ticket has been, so the newest look wins whichever comes back last; a list that finds a
+// later one was used asks again before it draws. And each time the rows on screen change they
+// are looked at once more (the effect below), which catches a read that landed while the list
+// was out.
 //
 // ── WHOSE RECORD ─────────────────────────────────────────────────────────────────
 // The page mounts this per pet (its key), so a switch starts from nothing and a late answer
@@ -35,7 +41,7 @@ import {
   type ListStretch,
   type RecordSection,
 } from '../lib/recordList';
-import { NO_RECORD_ROWS, keepNewerReads, layPhotoAnswer, readPhotoAnswer, readRecordPage, readRecordRows, type RecordPageData, type RecordRows } from '../lib/recordPageReads';
+import { NO_RECORD_ROWS, layPhotoAnswer, readPhotoAnswer, readRecordPage, readRecordRows, samePhotoReads, type RecordPageData, type RecordRows } from '../lib/recordPageReads';
 import type { RecordView } from '../lib/recordViews';
 import { mayCarryRead } from '../lib/spineNode';
 import { readAnalysisRows } from '../lib/spineReads';
@@ -73,6 +79,8 @@ export interface RecordPage {
   /** Growing the list failed at this end. */
   growFailed: 'older' | 'newer' | null;
   refreshing: boolean;
+  /** The last re-read failed, so what is on screen may be missing something. */
+  behind: boolean;
   /** Rows whose photo is being read right now. */
   working: ReadonlySet<string>;
   /** Show a view, keeping the place in time when `day` is given. */
@@ -130,7 +138,8 @@ export function useRecordPage(petId: string): RecordPage {
   const rev = useRef(0);
   const photoAsked = useRef(0);
   const photoLanded = useRef(0);
-  const growing = useRef(false);
+  /** The list that is growing now. */
+  const growing = useRef<number | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -139,6 +148,21 @@ export function useRecordPage(petId: string): RecordPage {
     };
   }, []);
   const live = (id: number): boolean => alive.current && seq.current === id;
+
+  /** These rows with what the phone holds about their photos, and the ticket that asked. */
+  const withPhotos = useCallback(async (rows: RecordRows) => {
+    const ticket = ++photoAsked.current;
+    const answer = await readPhotoAnswer(rows);
+    return { rows: layPhotoAnswer(rows, answer), ticket, answered: answer.answered.size > 0 };
+  }, []);
+  /** Spends a ticket, in the same turn its answer is drawn: false when a later one already was.
+   *  Never spent on an answer that is then dropped, or an older one still on its way to the
+   *  screen would yield to a newer nobody sees. A look that failed spends nothing. */
+  const spend = (look: { ticket: number; answered: boolean }): boolean => {
+    if (look.ticket < photoLanded.current) return false;
+    if (look.answered) photoLanded.current = look.ticket;
+    return true;
+  };
 
   /** Where the list was asked to open and has not yet: a retry, or a re-read that overtakes the
    *  jump, opens there. Undefined once it has. */
@@ -158,8 +182,11 @@ export function useRecordPage(petId: string): RecordPage {
       const { start: at, end } = placeOn(data, view, all, day);
       const sections = all.slice(at, end);
       try {
-        const rows = await readRecordRows(petId, view, sections, have);
+        const read = await readRecordRows(petId, view, sections, have);
+        let look = await withPhotos(read);
+        while (live(id) && !spend(look)) look = await withPhotos(read);
         if (!live(id)) return;
+        const { rows } = look;
         asked.current = undefined;
         gen.current += 1;
         change({
@@ -176,7 +203,7 @@ export function useRecordPage(petId: string): RecordPage {
         setListFailed(true);
       }
     },
-    [petId, change],
+    [petId, change, withPhotos],
   );
 
   /** Read the record again. The stretch stays, unless the list never opened. */
@@ -190,7 +217,6 @@ export function useRecordPage(petId: string): RecordPage {
       for (;;) {
         const was = current.current;
         const from = rev.current;
-        const photos = photoLanded.current;
         const view = data.views.find((v) => v.key === was?.view.key) ?? data.views[0];
         const all = sectionsOf(data, view);
         const list = was?.list ?? null;
@@ -200,12 +226,12 @@ export function useRecordPage(petId: string): RecordPage {
         const keep = kept !== null && kept.end > kept.start;
         const place = keep ? kept : placeOn(data, view, all, jump ?? null);
         const sections = all.slice(place.start, place.end);
-        let rows = await readRecordRows(petId, view, sections, NO_RECORD_ROWS, list?.rows ?? NO_RECORD_ROWS);
+        const read = await readRecordRows(petId, view, sections, NO_RECORD_ROWS, list?.rows ?? NO_RECORD_ROWS);
+        const look = await withPhotos(read);
         if (!live(id)) return true;
         // The list grew while these were read: read again for all it holds now.
-        if (rev.current !== from) continue;
-        const onScreen = current.current?.list?.rows;
-        if (onScreen && photoLanded.current !== photos) rows = keepNewerReads(rows, onScreen);
+        if (rev.current !== from || !spend(look)) continue;
+        const { rows } = look;
         if (!keep) gen.current += 1;
         owed.current = false;
         asked.current = undefined;
@@ -231,12 +257,14 @@ export function useRecordPage(petId: string): RecordPage {
       console.error('[record] load failed:', e);
       if (live(id)) {
         setFailed(true);
-        // A view whose own read this overtook is still waiting: say so, never wait for ever.
-        if (current.current !== null && current.current.list === null) setListFailed(true);
+        // A view or a jump this overtook is still owed: open it over the record already here, or
+        // say it cannot be. Left waiting it would wait for ever, or move the list much later.
+        const was = current.current;
+        if (was !== null && asked.current !== undefined) void openAt(was.data, was.view, asked.current, was.list?.rows ?? NO_RECORD_ROWS);
       }
       return false;
     }
-  }, [petId, change]);
+  }, [petId, change, openAt, withPhotos]);
   reloadRef.current = reload;
 
   useEffect(() => {
@@ -306,19 +334,23 @@ export function useRecordPage(petId: string): RecordPage {
   const refreshReads = useCallback(async () => {
     const was = current.current;
     if (!was?.list) return;
-    const mine = ++photoAsked.current;
+    const ticket = ++photoAsked.current;
     const answer = await readPhotoAnswer(was.list.rows);
     const now = current.current;
-    // An answer older than one already laid down yields to it; a failed look marks nothing.
-    if (!alive.current || !now?.list || mine < photoLanded.current) return;
-    if (answer.answered.size > 0) photoLanded.current = mine;
-    commit({ ...now, list: { ...now.list, rows: layPhotoAnswer(now.list.rows, answer) } });
+    if (!alive.current || !now?.list || !spend({ ticket, answered: answer.answered.size > 0 })) return;
+    // Over the rows on screen now, which may not be the ones it asked about.
+    const next = layPhotoAnswer(now.list.rows, answer);
+    if (!samePhotoReads(next, now.list.rows)) commit({ ...now, list: { ...now.list, rows: next } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `spend` reads refs only
   }, [commit]);
   const [working, setWorking] = useState<ReadonlySet<string>>(NO_IDS);
   useEffect(() => {
     const outstanding = readable ? readable.split('|').filter((id) => analysisChainOutstanding(id)) : [];
     setWorking(outstanding.length > 0 ? new Set(outstanding) : NO_IDS);
     let cancelled = false;
+    // A read can land after these rows were looked at and before this watch began: it is no
+    // longer in flight, so nothing would tell. Looked at once from here, none is missed.
+    if (readable) void refreshReads();
     for (const id of outstanding) {
       void awaitAnalysisChain(id).then(async () => {
         if (cancelled) return;
@@ -375,8 +407,8 @@ export function useRecordPage(petId: string): RecordPage {
   const grow = useCallback(
     async (step: 1 | -1) => {
       const first = current.current?.list ?? null;
-      if (first === null || growing.current || (step === 1 ? first.atOldest : first.atNewest)) return;
-      growing.current = true;
+      if (first === null || growing.current === first.gen || (step === 1 ? first.atOldest : first.atNewest)) return;
+      growing.current = first.gen;
       setGrowFailed(null);
       try {
         for (;;) {
@@ -385,16 +417,16 @@ export function useRecordPage(petId: string): RecordPage {
           if (!alive.current || !was?.list || was.list.gen !== first.gen) return;
           const { data, view, list } = was;
           const from = rev.current;
-          const photos = photoLanded.current;
           const all = sectionsOf(data, view);
           const at = stretchIn(all, list.stretch);
           const start = step === 1 ? at.start : chunkEndOf(data.facts, view, all, at.start - 1, -1) + 1;
           const end = step === 1 ? chunkEndOf(data.facts, view, all, at.end, 1) : at.end;
           const sections = all.slice(start, end);
-          const rows = await readRecordRows(petId, view, sections, list.rows);
+          const read = await readRecordRows(petId, view, sections, list.rows);
+          const look = await withPhotos(read);
           const now = current.current;
           // The record was read again meanwhile: these rows are from before it.
-          if (rev.current !== from || !now?.list) continue;
+          if (rev.current !== from || !now?.list || !spend(look)) continue;
           change({
             ...now,
             list: {
@@ -402,7 +434,7 @@ export function useRecordPage(petId: string): RecordPage {
               sections,
               atNewest: start === 0,
               atOldest: end >= all.length,
-              rows: photoLanded.current === photos ? rows : keepNewerReads(rows, now.list.rows),
+              rows: look.rows,
               stretch: stretchOf(all, start, end),
             },
           });
@@ -412,10 +444,10 @@ export function useRecordPage(petId: string): RecordPage {
         console.error('[record] more rows failed:', e);
         if (alive.current && current.current?.list?.gen === first.gen) setGrowFailed(step === 1 ? 'older' : 'newer');
       } finally {
-        growing.current = false;
+        if (growing.current === first.gen) growing.current = null;
       }
     },
-    [petId, change],
+    [petId, change, withPhotos],
   );
   const older = useCallback(() => void grow(1), [grow]);
   const newer = useCallback(() => void grow(-1), [grow]);
@@ -449,6 +481,7 @@ export function useRecordPage(petId: string): RecordPage {
     listFailed,
     growFailed,
     refreshing,
+    behind: failed && page !== null,
     working,
     pickView,
     open,

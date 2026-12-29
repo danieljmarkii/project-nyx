@@ -65,7 +65,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNod
 import { type ViewInstance, Animated, LayoutAnimation, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Line } from 'react-native-svg';
 import { router } from 'expo-router';
-import { Camera, ChevronDown, ChevronUp, Link } from 'lucide-react-native';
+import { Camera, ChevronDown, ChevronRight, ChevronUp, Link } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { OPEN_THREAD, SPINE_THREAD, SpineRowFrame, SpineSettingContext, type SpineBead } from '../recap/DaySpine';
 import { NODE_DOT_SIZE } from '../recap/nodeTints';
@@ -317,6 +317,8 @@ export function SpineEventRow({
           member={member}
           mixed={!!node.mix}
           beadScale={arriving?.bead}
+          // The page's own ground has no card to say a row opens, so the row says it.
+          trailing={open ? <ChevronRight size={15} color={theme.colorTextDisabled} strokeWidth={2} testID={`spine-door-${node.id}`} /> : undefined}
         >
           {member ? (
             <MemberLines node={node} chip={chip} />

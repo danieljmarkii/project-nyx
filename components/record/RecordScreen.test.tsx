@@ -542,6 +542,27 @@ describe('the place is kept (criterion 4)', () => {
   });
 });
 
+describe('the oldest days', () => {
+  const footOf = () => (StyleSheet.flatten(listNode().props.contentContainerStyle as object) as { paddingBottom: number }).paddingBottom;
+
+  it('the last line can always reach the top, so a drag to it lands on it and a scroll brings the marker to it', async () => {
+    await open();
+    await pick('vomit');
+    for (let i = 0; i < 40; i++) step('decrement');
+    await settle();
+    expect(listNode().props.contentContainerStyle).toBeTruthy();
+    await layOut();
+    // Every line is 250 tall here and the screen 500: the foot is the screen less the last line.
+    const inner = (screen.UNSAFE_getAllByProps({ testID: 'record-list' })[0] as unknown as AnyNode)
+      .findAll((n) => n.type === 'View' && typeof n.props.onLayout === 'function' && n.props.style === undefined);
+    act(() => inner[inner.length - 1].props.onLayout(layoutOf(0, 200)));
+    expect(footOf()).toBe(300);
+    // Not at the record's end, the foot is only what the + button needs.
+    await pick('all');
+    expect(footOf()).toBe(96);
+  });
+});
+
 describe('two reads at once', () => {
   /** Hold every read that matches until let go. */
   const hold = (): (() => void) => {
@@ -609,30 +630,97 @@ describe('two reads at once', () => {
     expect(screen.queryAllByTestId(/^spine-node-vomit/).length).toBeGreaterThan(0);
   });
 
-  it('two photo reads that land together: both calls are on their rows', async () => {
-    for (const id of ['p1', 'p2']) {
-      event(id, 'vomit', at(TODAY, id === 'p1' ? 8 : 10).toISOString());
+  describe('a photo\'s call', () => {
+    const photo = (id: string, h: number) => {
+      event(id, 'vomit', at(TODAY, h).toISOString());
       run(`INSERT INTO event_attachments (id, event_id, pet_id, local_uri, storage_path, mime_type, created_at) VALUES (?, ?, ?, '', 'x', 'image/jpeg', ?)`, `a-${id}`, id, NYX.id, at(TODAY, 8).toISOString());
-    }
-    const chains = ['p1', 'p2'].map((id) => claimAnalysisChain(id)!);
-    await open();
-    expect(screen.getAllByText('Reading the photo…')).toHaveLength(2);
-    // The first look has its answer in hand, from before the second photo landed, and is slow
-    // to hand it over; the second look sets out meanwhile.
-    let handOver: () => void = () => {};
-    mockSlowVerdicts = new Promise((r) => { handOver = r; });
-    const land = async (i: number) => {
-      run(`INSERT INTO event_ai_verdicts (event_id, status, recommendation, updated_at) VALUES (?, 'completed', 'worth_a_call', ?)`, `p${i + 1}`, new Date().toISOString());
-      chains[i].settle(true);
-      await act(async () => { for (let k = 0; k < 20; k++) await Promise.resolve(); });
+      return claimAnalysisChain(id)!;
     };
-    await land(0);
-    await land(1);
-    handOver();
-    mockSlowVerdicts = null;
+    const verdict = (id: string) =>
+      run(`INSERT INTO event_ai_verdicts (event_id, status, recommendation, updated_at) VALUES (?, 'completed', 'worth_a_call', ?)`, id, new Date().toISOString());
+    const aMoment = () => act(async () => { for (let k = 0; k < 30; k++) await Promise.resolve(); });
+    const holdVerdicts = (): (() => void) => {
+      let release: () => void = () => {};
+      mockSlowVerdicts = new Promise((r) => { release = r; });
+      return release;
+    };
+
+    it('two that land together: both are on their rows', async () => {
+      const chains = [photo('p1', 8), photo('p2', 10)];
+      await open();
+      expect(screen.getAllByText('Reading the photo…')).toHaveLength(2);
+      const handOver = holdVerdicts();
+      for (const [i, id] of ['p1', 'p2'].entries()) {
+        verdict(id);
+        chains[i].settle(true);
+        await aMoment();
+      }
+      handOver();
+      mockSlowVerdicts = null;
+      await settle();
+      expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+      expect(screen.getByTestId('spine-verdict-p2')).toBeTruthy();
+    });
+
+    it.each(['during the re-read', 'after it'])('an older look that comes back %s takes nothing down', async (when) => {
+      const [one, two] = [photo('p1', 8), photo('p2', 10)];
+      two.settle(false);
+      await open();
+      const handOver = holdVerdicts();
+      verdict('p1');
+      one.settle(true);
+      await aMoment(); // it has its answer: nothing yet for p2
+      mockSlowVerdicts = null;
+      verdict('p2'); // by sync
+      if (when === 'after it') {
+        await comeBack();
+        handOver();
+      } else {
+        const letGo = hold();
+        act(() => mockFocusCallbacks.forEach((cb) => cb()));
+        await aMoment();
+        handOver();
+        await aMoment();
+        letGo();
+      }
+      await settle();
+      await settle();
+      expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+      expect(screen.getByTestId('spine-verdict-p2')).toBeTruthy();
+    });
+
+    it('one that lands while another view, or another day, is opening is on its row there', async () => {
+      const chain = photo('p1', 8);
+      await open();
+      const letGo = hold();
+      fireEvent.press(screen.getByTestId('record-view-vomit'));
+      verdict('p1');
+      chain.settle(true);
+      await aMoment();
+      letGo();
+      await settle();
+      await settle();
+      expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+    });
+  });
+
+  it('a jump a failed re-read overtook lands when it was asked for, never the next time something is read', async () => {
+    await open();
+    const letGo = hold();
+    touchChart(350, 60)();
+    act(() => mockFocusCallbacks.forEach((cb) => cb()));
+    // The record's own read fails; the entries can be read.
+    mockFail = (sql) => sql.includes('julianday');
+    letGo();
     await settle();
-    expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
-    expect(screen.getByTestId('spine-verdict-p2')).toBeTruthy();
+    await settle();
+    const landed = daysShown()[0];
+    expect(landed < '2026-08-01').toBe(true);
+    expect(screen.getByTestId('record-behind')).toBeTruthy();
+    mockFail = null;
+    await comeBack();
+    expect(daysShown()[0]).toBe(landed);
+    expect(screen.queryByTestId('record-behind')).toBeNull();
   });
 });
 
@@ -644,6 +732,36 @@ describe('a link', () => {
     expect(daysShown()[0]).toBe('2026-09-16');
     expect(text('record-caption')).toMatch(/Sep 13 to 19/);
     expect(screen.getByTestId('record-item-visit-visit-2026-09-16')).toBeTruthy();
+  });
+
+  it('naming a kind, from last summer in another view: the kind, with the marker and the entries both on today', async () => {
+    await open();
+    await pick('eating');
+    for (let i = 0; i < 20; i++) step('decrement');
+    await settle();
+    expect(text('record-caption')).not.toMatch(/Jan 17 to 20/);
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { filter: { kind: 'type', type: 'vomit' } }); });
+    await settle();
+    expect(screen.getByTestId('record-view-vomit').props.accessibilityState).toEqual({ checked: true });
+    expect(text('record-caption')).toMatch(/Jan 17 to 20/);
+    expect(daysShown()[0]).toBe('2027-01-19');
+    // The same link again, from the past in that very view.
+    for (let i = 0; i < 20; i++) step('decrement');
+    await settle();
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { filter: { kind: 'type', type: 'vomit' } }); });
+    await settle();
+    expect(text('record-caption')).toMatch(/Jan 17 to 20/);
+    expect(daysShown()[0]).toBe('2027-01-19');
+  });
+
+  it.each([[{ filter: { kind: 'symptoms' } }], [{ filter: { kind: 'all' }, window: { kind: 'today' } }]] as const)('%j, which no icon names: All, on today, never the view that was open', async (link) => {
+    await open();
+    await pick('weight');
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, link); });
+    await settle();
+    expect(screen.getByTestId('record-view-all').props.accessibilityState).toEqual({ checked: true });
+    expect(text('record-caption')).toMatch(/Jan 17 to 20/);
+    expect(daysShown()[0]).toBe(TODAY);
   });
 
   it('a symptom: its own view, coughs in the one they share', async () => {
@@ -676,6 +794,21 @@ describe('a read that fails, and a record with nothing in it', () => {
     fireEvent.press(screen.getByText('Try again'));
     await settle();
     expect(screen.queryAllByTestId(/^spine-node-vomit/).length).toBeGreaterThan(0);
+  });
+
+  it('a re-read that fails keeps the page and says it may be behind, until one lands', async () => {
+    await open();
+    expect(screen.queryByTestId('record-behind')).toBeNull();
+    event('unseen', 'vomit', at(TODAY, 9).toISOString());
+    mockFail = () => true;
+    await comeBack();
+    expect(text('record-behind')).toContain('The newest entries may be missing.');
+    expect(daysShown()[0]).toBe(TODAY);
+    mockFail = null;
+    fireEvent.press(screen.getByText('Try again'));
+    await settle();
+    expect(screen.queryByTestId('record-behind')).toBeNull();
+    expect(screen.getByTestId('spine-node-unseen')).toBeTruthy();
   });
 
   it('a jump that cannot be read takes down the days it left, and opens where it was asked to', async () => {

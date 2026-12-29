@@ -9,6 +9,7 @@
 import { memo } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
+import { ChevronRight } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
 import { describeDayEvent } from '../../lib/dayEvents';
 import type { DayNode } from '../../lib/dayNodes';
@@ -130,6 +131,11 @@ export const DayBody = memo(function DayBody({ view, items, nodes, rows, looks, 
   );
 });
 
+/** The mark a row that opens carries, the shared row's own. */
+function Opens() {
+  return <ChevronRight size={15} color={theme.colorTextDisabled} strokeWidth={2} />;
+}
+
 /** A look: the hollow bead it wears on every spine, and its own words. */
 function LookLine({ row, onOpen }: { row: HistoryRow; onOpen: (id: string) => void }) {
   const d = describeDayEvent(row);
@@ -149,6 +155,7 @@ function LookLine({ row, onOpen }: { row: HistoryRow; onOpen: (id: string) => vo
         {d.title}
         {d.detail ? <ThemedText style={styles.detail}>{` · ${d.detail}`}</ThemedText> : null}
       </ThemedText>
+      <Opens />
     </Pressable>
   );
 }
@@ -173,6 +180,7 @@ function ItemLine({ item }: { item: DateOnlyItem }) {
         {title}
         {detail ? <ThemedText style={styles.detail}>{` · ${detail}`}</ThemedText> : null}
       </ThemedText>
+      {door ? <Opens /> : null}
     </>
   );
   const testID = `record-item-${item.kind}-${item.kind === 'course-start' ? item.courseKey : item.id}`;

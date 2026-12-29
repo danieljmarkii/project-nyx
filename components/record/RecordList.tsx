@@ -25,7 +25,6 @@ import {
   RefreshControl,
   SectionList,
   StyleSheet,
-  TouchableOpacity,
   View,
   type LayoutChangeEvent,
   type NativeScrollEvent,
@@ -33,7 +32,7 @@ import {
   type SectionListProps,
 } from 'react-native';
 import { router } from 'expo-router';
-import { colorRoles, theme } from '../../constants/theme';
+import { theme } from '../../constants/theme';
 import type { RecordPage } from '../../hooks/useRecordPage';
 import { usePhotoReadingOff } from '../../hooks/usePhotoReadingOff';
 import { HISTORY_V2_SCROLL_INSET } from '../../lib/fabFootprint';
@@ -48,14 +47,12 @@ import { gapTextOf, sectionIndexOn, sectionKeyOf, sectionRangeOf, type RecordSec
 import type { RecordPageData } from '../../lib/recordPageReads';
 import type { RecordView } from '../../lib/recordViews';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
-import { useSnackbarStore } from '../../store/snackbarStore';
 import { SpineSettingContext } from '../recap/DaySpine';
 import { RunRevealContext, useRunRevealHost } from '../motion/runRevealMotion';
 import { Skeleton } from '../ui/Skeleton';
-import { ThemedText } from '../ui/ThemedText';
 import { RecordCountLine } from './RecordCountLine';
 import { BeforeRecord, ChapterRow, DayBody, DayHeader, GapRow, RecordStart } from './RecordDay';
-import { EntriesWaiting, NothingInView, RecordFailed } from './RecordStates';
+import { EntriesWaiting, FailedLine, NothingInView, RecordFailed } from './RecordStates';
 import { ViewCards } from './ViewCards';
 
 export interface RecordListHandle {
@@ -166,17 +163,19 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
   const viewport = useRef(0);
   const missed = useRef(false);
   const landed = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (landed.current !== null) clearTimeout(landed.current);
-  }, []);
   const toTop = useCallback(() => {
     listRef.current?.getScrollResponder()?.scrollTo({
       y: 0,
       animated: scrollAnimates({ reducedMotion: reducedMotionNow(), distance: scrollY.current, viewport: viewport.current }),
     });
   }, []);
+  const endLanding = useCallback(() => {
+    if (landed.current !== null) clearTimeout(landed.current);
+    landed.current = null;
+  }, []);
   const goTo = useCallback(
     (day: string | null) => {
+      endLanding();
       const shown = list?.sections ?? [];
       const target = day === null || day >= today ? null : day;
       if (list === null || shown.length === 0) {
@@ -200,7 +199,6 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
       }
       // Near the end of the list the day cannot reach the top, and a VoiceOver scroll sends no
       // drag to end this: it ends on its own once the scroll has had time to land.
-      if (landed.current !== null) clearTimeout(landed.current);
       landed.current = setTimeout(() => {
         quiet.current = null;
       }, LANDED_MS);
@@ -209,14 +207,16 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
       // Not drawn yet, so its place is not known: open the list there instead.
       if (missed.current) open(target);
     },
-    [list, today, open, toTop],
+    [list, today, open, toTop, endLanding],
   );
+  useEffect(() => endLanding, [endLanding]);
   useImperativeHandle(ref, () => ({ goTo }), [goTo]);
 
   // A list that opens somewhere else starts at its own top: quiet until that day is seen.
   const openedGen = useRef<number | null>(null);
   if (list !== null && openedGen.current !== list.gen) {
     openedGen.current = list.gen;
+    endLanding();
     atTop.current = null;
     quiet.current = sections.length > 0 ? sections[0].key : null;
     scrollY.current = 0;
@@ -247,21 +247,49 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
     },
     [nearTop],
   );
-  const onRefresh = useCallback(async () => {
-    if (!(await refresh())) useSnackbarStore.getState().show({ message: "Couldn't refresh the record." });
-  }, [refresh]);
+  // A pull that fails is said where any failed re-read is (`RecordBehind`).
+  const onRefresh = useCallback(() => void refresh(), [refresh]);
+
+  // ── The foot ──
+  // The oldest day has to be able to reach the top, or a drag to it stops on a newer one and a
+  // scroll never brings the marker to it. So the foot is whatever the last line leaves of the
+  // screen, measured, and never less than the + button needs.
+  const [screenH, setScreenH] = useState(0);
+  const [tail, setTail] = useState({ key: '', header: 0, body: 0, footer: 0 });
+  const last = sections.length > 0 ? sections[sections.length - 1].key : null;
+  // Of this list: another view's can end on the same day, with something else under it.
+  const lastKey = `${list?.gen ?? 0}:${last ?? ''}`;
+  const measureTail = useCallback(
+    (part: 'header' | 'body' | 'footer', key: string) => (e: LayoutChangeEvent) => {
+      const { height } = e.nativeEvent.layout;
+      setTail((was) => {
+        const base = was.key === key ? was : { key, header: 0, body: 0, footer: 0 };
+        return base === was && was[part] === height ? was : { ...base, [part]: height };
+      });
+    },
+    [],
+  );
+  const foot =
+    list?.atOldest && tail.key === lastKey && tail.body > 0
+      ? Math.max(HISTORY_V2_SCROLL_INSET, screenH - tail.header - tail.body - tail.footer)
+      : HISTORY_V2_SCROLL_INSET;
 
   // ── Drawing ──
   const renderHeader = useCallback(
     ({ section: { model } }: { section: ListSection }) =>
       model.kind === 'day' || model.kind === 'today-open' ? (
-        <View onLayout={(e: LayoutChangeEvent) => { stickyH.current = e.nativeEvent.layout.height; }}>
+        <View
+          onLayout={(e: LayoutChangeEvent) => {
+            stickyH.current = e.nativeEvent.layout.height;
+            if (sectionKeyOf(model) === last) measureTail('header', lastKey)(e);
+          }}
+        >
           <DayHeader day={model.day} today={today} facts={dayFactsOn(facts.days, model.day)} view={view} hasItems={view.kind === 'all' && items.has(model.day)} />
         </View>
       ) : null,
-    [today, facts, view, items],
+    [today, facts, view, items, last, lastKey, measureTail],
   );
-  const renderItem = useCallback(
+  const renderLine = useCallback(
     ({ item: model }: { item: RecordSection }) => {
       switch (model.kind) {
         case 'day':
@@ -288,6 +316,13 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
     [view, items, nodesByDay, rows, facts, openRuns, toggleRun, openEntry, data.views, today],
   );
 
+  const renderItem = useCallback(
+    ({ item }: { item: RecordSection }) => (
+      <View onLayout={sectionKeyOf(item) === last ? measureTail('body', lastKey) : undefined}>{renderLine({ item })}</View>
+    ),
+    [renderLine, last, lastKey, measureTail],
+  );
+
   // A list that is waiting, or failed, keeps its place on the page: only the entries wait.
   if (list === null) {
     return <View style={styles.list}>{listFailed ? <RecordFailed onRetry={retry} /> : <EntriesWaiting />}</View>;
@@ -300,7 +335,7 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
           key={list.gen}
           ref={listRef}
           style={styles.list}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={{ paddingBottom: foot }}
           sections={sections}
           keyExtractor={(m) => `body:${sectionKeyOf(m)}`}
           renderSectionHeader={renderHeader}
@@ -316,6 +351,7 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
           scrollEventThrottle={16}
           onLayout={(e) => {
             viewport.current = e.nativeEvent.layout.height;
+            setScreenH(e.nativeEvent.layout.height);
           }}
           onContentSizeChange={reveal.onContentSizeChange}
           onScrollToIndexFailed={() => {
@@ -348,10 +384,10 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
                 </View>
               )
             ) : view.kind === 'all' && start !== null ? (
-              <>
+              <View onLayout={measureTail('footer', lastKey)}>
                 <RecordStart text={`${petName}'s record starts here, ${recordDay(start, today) ?? start}`} />
                 {data.preRecord.map((d) => <BeforeRecord key={d.day} day={d.day} items={d.items} today={today} />)}
-              </>
+              </View>
             ) : undefined
           }
           testID="record-list"
@@ -362,21 +398,10 @@ export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
 }
 
 function MoreFailed({ onRetry }: { onRetry: () => void }) {
-  return (
-    <View style={styles.more} testID="record-more-failed">
-      <ThemedText style={styles.moreText}>Couldn't load more of the record.</ThemedText>
-      <TouchableOpacity onPress={onRetry} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Try again" style={styles.moreDoor}>
-        <ThemedText style={styles.moreDoorText}>Try again</ThemedText>
-      </TouchableOpacity>
-    </View>
-  );
+  return <FailedLine text="Couldn't load more of the record." onRetry={onRetry} testID="record-more-failed" />;
 }
 
 const styles = StyleSheet.create({
   list: { flex: 1, backgroundColor: theme.colorNeutralLight },
-  content: { paddingBottom: HISTORY_V2_SCROLL_INSET },
   more: { paddingHorizontal: theme.space2, paddingTop: theme.space1 },
-  moreText: { fontSize: theme.textSM, lineHeight: theme.lineHeightSM, color: theme.colorTextSecondary },
-  moreDoor: { minHeight: theme.hitTarget, justifyContent: 'center', alignSelf: 'flex-start' },
-  moreDoorText: { fontSize: theme.textSM, fontWeight: theme.weightMedium, color: colorRoles.action.onLight },
 });

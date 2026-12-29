@@ -186,8 +186,9 @@ export const NO_RECORD_ROWS: RecordRows = {
 
 /**
  * The rows behind a stretch of sections. `have` is what an earlier read of the SAME record
- * holds: only the days it lacks are read. `drawn` is what is on screen, which a photo read
- * that failed to load may not take a warning from (`settleReads`).
+ * holds: only the days it lacks are read. The photo reads are `drawn`'s, what is on screen: the
+ * caller asks for them again over these rows (`readPhotoAnswer`), so one place decides which
+ * answer is the newest.
  */
 export async function readRecordRows(
   petId: string,
@@ -209,8 +210,7 @@ export async function readRecordRows(
   const days = new Map(have.days);
   // A day that answered with no rows is answered: it is never asked for again.
   for (const day of missing) days.set(day, read.get(day) ?? []);
-  const answer = await readAnalysis(read);
-  return { days, looks, timing, ...settleReads(drawn, answer, days) };
+  return { days, looks, timing, analysis: drawn.analysis, answered: drawn.answered };
 }
 
 /** What the phone holds now for the photos among these rows. */
@@ -224,7 +224,10 @@ export function layPhotoAnswer(rows: RecordRows, answer: ReadAnswer): RecordRows
   return { ...rows, ...settleReads(rows, answer, rows.days) };
 }
 
-/** Rows read while a newer photo answer landed on screen: that answer wins for what it covers. */
-export function keepNewerReads(rows: RecordRows, onScreen: RecordRows): RecordRows {
-  return layPhotoAnswer(rows, { answered: onScreen.answered, rows: onScreen.analysis, failed: new Set() });
+/** Whether two answers say the same thing, so a look that found nothing new draws nothing. */
+export function samePhotoReads(a: RecordRows, b: RecordRows): boolean {
+  if (a.answered.size !== b.answered.size || a.analysis.size !== b.analysis.size) return false;
+  for (const id of a.answered) if (!b.answered.has(id)) return false;
+  for (const [id, row] of a.analysis) if (JSON.stringify(row) !== JSON.stringify(b.analysis.get(id))) return false;
+  return true;
 }

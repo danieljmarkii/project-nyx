@@ -17,6 +17,7 @@ import { useHistoryDoor } from '../../hooks/useHistoryDoor';
 import { useColumnWidth } from '../../hooks/useLayoutClass';
 import { useRecordPage } from '../../hooks/useRecordPage';
 import { HEADER_CHEVRON_GAP, HEADER_CHEVRON_SIZE, headerSwitcherLabel } from '../../lib/headerName';
+import { ALL_TIME, sameWindow } from '../../lib/historyWindows';
 import { viewFiltersOf } from '../../lib/recordViews';
 import { ALL_TYPES, sameFilter, useHistoryScopeStore } from '../../store/historyScopeStore';
 import { usePetStore, type Pet } from '../../store/petStore';
@@ -25,7 +26,7 @@ import { ThemedText } from '../ui/ThemedText';
 import { ChartBlock, type ChartBlockHandle } from './ChartBlock';
 import { RecordList, type RecordListHandle } from './RecordList';
 import { RecordSearch } from './RecordSearch';
-import { NothingLogged, OnlyBefore, RecordFailed, RecordWaiting } from './RecordStates';
+import { NothingLogged, OnlyBefore, RecordBehind, RecordFailed, RecordWaiting } from './RecordStates';
 import { ViewShelf } from './ViewShelf';
 import { WarningStrip } from './WarningStrip';
 import { WrittenSummary } from './WrittenSummary';
@@ -115,10 +116,12 @@ function Page({ pet }: { pet: Pet }) {
 
   // ── A link ──
   // The door writes History's scope; the page takes the day it names and the kind it names, and
-  // hands both back, so the same link works twice. A kind with no icon stays on All, and a
-  // link's window waits for CUL-3331.
+  // hands both back, so the same link works twice. A link that names no day is about now: the
+  // marker and the entries both go to today, wherever they were. A kind with no icon opens All.
+  // A link's window opens All or its kind at today, and its span waits for CUL-3331.
   const landTick = useHistoryScopeStore((s) => s.landTick);
   const filter = useHistoryScopeStore((s) => s.filter);
+  const windowKey = useHistoryScopeStore((s) => s.window);
   const ready = data !== null;
   const latest = useRef({ data, view });
   latest.current = { data, view };
@@ -127,20 +130,16 @@ function Page({ pet }: { pet: Pet }) {
     const scope = useHistoryScopeStore.getState();
     if (!ready || at === null || on === null || scope.petId !== pet.id) return;
     const day = scope.takeLanding();
-    const asked = sameFilter(scope.filter, ALL_TYPES)
-      ? null
-      : at.views.find((v) => viewFiltersOf(v).some((f) => sameFilter(f, scope.filter)));
-    scope.setFilter(pet.id, ALL_TYPES);
-    if (day === null) {
-      if (asked) pickView(asked.key, null);
-      return;
-    }
-    scope.clearLanded(pet.id);
+    if (day === null && sameFilter(scope.filter, ALL_TYPES) && sameWindow(scope.window, ALL_TIME)) return;
     // A day is landed on under everything logged that day.
-    if (on.kind !== 'all') pickView('all', day);
+    const key = (day === null && at.views.find((v) => viewFiltersOf(v).some((f) => sameFilter(f, scope.filter)))?.key) || 'all';
+    scope.setFilter(pet.id, ALL_TYPES);
+    scope.setWindow(pet.id, ALL_TIME);
+    scope.clearLanded(pet.id);
+    if (on.key !== key) pickView(key, day);
     else list.current?.goTo(day);
-    chart.current?.moveTo(day);
-  }, [landTick, filter, ready, pet.id, pickView]);
+    chart.current?.moveTo(day ?? at.today);
+  }, [landTick, filter, windowKey, ready, pet.id, pickView]);
 
   if (data === null || view === null) {
     return page.status === 'failed' ? <RecordFailed onRetry={page.retry} /> : <RecordWaiting />;
@@ -151,6 +150,7 @@ function Page({ pet }: { pet: Pet }) {
       <WrittenSummary petId={pet.id} view={view} />
       <ViewShelf data={data} view={view} width={width} onPick={onPick} />
       <ChartBlock ref={chart} data={data} view={view} lookPet={lookPet} width={width} onSettle={onSettle} />
+      {page.behind && !page.listFailed ? <RecordBehind onRetry={page.retry} /> : null}
       {nothing && view.kind === 'all' ? (
         data.preRecord.length > 0 ? <OnlyBefore petName={petName} days={data.preRecord} today={data.today} /> : <NothingLogged petName={petName} />
       ) : (
