@@ -28,9 +28,9 @@ jest.mock('../../components/record/AroundIt', () => {
   return { AroundIt: (p: object) => (mockAbsent ? null : React.createElement(AroundIt, p)) };
 });
 jest.mock('../../components/record/EntryPager', () => {
-  const { EntryPager } = jest.requireActual('../../components/record/EntryPager');
+  const { EntryPager, pagerPins } = jest.requireActual('../../components/record/EntryPager');
   const React = require('react');
-  return { EntryPager: (p: object) => (mockAbsent ? null : React.createElement(EntryPager, p)) };
+  return { pagerPins, EntryPager: (p: object) => (mockAbsent ? null : React.createElement(EntryPager, p)) };
 });
 jest.mock('expo-image-picker', () => ({ launchCameraAsync: jest.fn(), launchImageLibraryAsync: jest.fn(), requestCameraPermissionsAsync: jest.fn() }));
 jest.mock('expo-file-system', () => ({ File: class { exists = true; constructor(_u: string) {} } }));
@@ -40,7 +40,7 @@ jest.mock('../../lib/storage', () => ({
   persistCapture: jest.fn(), MAX_EDGE_PX: 1600,
 }));
 jest.mock('../../lib/attachments', () => ({ detachEventAttachment: jest.fn(), detachOtherEventAttachments: jest.fn() }));
-jest.mock('../../lib/sync', () => ({ syncPendingMeals: jest.fn(), syncPendingMedicationAdministrations: jest.fn() }));
+jest.mock('../../lib/sync', () => ({ syncPendingMeals: jest.fn(() => Promise.resolve()), syncPendingMedicationAdministrations: jest.fn(() => Promise.resolve()) }));
 jest.mock('../../lib/undoLog', () => ({ reverseLoggedEvent: jest.fn() }));
 jest.mock('../../lib/analysis', () => ({
   triggerVomitAnalysis: jest.fn(), triggerStoolAnalysis: jest.fn(),
@@ -97,9 +97,11 @@ jest.mock('../../store/petStore', () => {
   };
 });
 
-import { Alert } from 'react-native';
+import { Alert, PixelRatio, ScrollView } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import EventDetailScreen from './[id]';
+import * as layout from '../../hooks/useLayoutClass';
+import { getDoseForEvent } from '../../lib/db';
 
 const baseRow = {
   id: 'evt-1', pet_id: 'pet-A', event_type: 'vomit',
@@ -131,7 +133,7 @@ beforeEach(() => {
     self: { category: 'symptom', title: 'This vomit', when: null },
     after: [],
     orderMayDiffer: false,
-    eveningBeforeLeftOut: false,
+    leftOut: { eveningBefore: false, afterMidnight: false },
   });
 });
 
@@ -185,6 +187,35 @@ it('on, a rating saved on this screen is read again only once it is saved, and a
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   expect(mockAround).toHaveBeenCalledTimes(2);
   error.mockRestore();
+});
+
+it('on a short phone the bar is the record’s last row, so it never covers the read', async () => {
+  const frame = jest.spyOn(layout, 'useWindowFrame');
+  // The test renderer's own text scale is 2, which unpins the bar by itself.
+  const scale = jest.spyOn(PixelRatio, 'getFontScale').mockReturnValue(1);
+  mockRecordOn = true;
+  mockGetEventById.mockResolvedValue(baseRow);
+  for (const [height, inScroll] of [[568, true], [844, false]] as const) {
+    frame.mockReturnValue({ width: 320, height });
+    const screen = render(<EventDetailScreen />);
+    await screen.findByTestId('entry-earlier');
+    const scroll = screen.UNSAFE_getByType(ScrollView);
+    expect([height, scroll.findAll((n: { props: { testID?: string } }) => n.props.testID === 'entry-pager').length > 0]).toEqual([height, inScroll]);
+    screen.unmount();
+  }
+  frame.mockRestore();
+  scale.mockRestore();
+});
+
+it.each([['medication', 'Missed'], ['medication', 'In food']])('on, a saved %s change (%s) is read again', async (event_type, chip) => {
+  mockRecordOn = true;
+  mockGetEventById.mockResolvedValue({ ...baseRow, event_type });
+  jest.mocked(getDoseForEvent).mockResolvedValue({ drug_generic_name: 'Prednisone', adherence: null, how_given: null, medication_item_id: null } as never);
+  const { findByText } = render(<EventDetailScreen />);
+  const before = await findByText(chip);
+  await waitFor(() => expect(mockAround).toHaveBeenCalledTimes(1));
+  fireEvent.press(before);
+  await waitFor(() => expect(mockAround).toHaveBeenCalledTimes(2));
 });
 
 it('off, a `view` on the route changes nothing', async () => {

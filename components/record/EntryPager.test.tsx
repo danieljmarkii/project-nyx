@@ -15,7 +15,7 @@ jest.mock('../../lib/recordNeighbours', () => ({ readEntryWalk: (...a: unknown[]
 
 import { StyleSheet } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
-import { EntryPager } from './EntryPager';
+import { EntryPager, pagerPins } from './EntryPager';
 import { theme } from '../../constants/theme';
 import { recordDay } from '../../lib/recordDates';
 import { toLocalDayKey } from '../../lib/utils';
@@ -127,4 +127,9 @@ it('both steps are at least 44pt, and the bar clears the home indicator', async 
     expect(box.minWidth).toBeGreaterThanOrEqual(theme.hitTarget);
   }
   expect(StyleSheet.flatten(getByTestId('entry-pager').props.style).paddingBottom).toBe(34);
+});
+
+it('is pinned on a full height phone, and never on a short one or at the largest text', () => {
+  expect([pagerPins(844, 1), pagerPins(812, 1.353)]).toEqual([true, true]);
+  expect([pagerPins(667, 1), pagerPins(568, 1), pagerPins(844, 3.571)]).toEqual([false, false, false]);
 });

@@ -24,6 +24,18 @@ import { ThemedText } from '../ui/ThemedText';
 const BAR_MAX_SCALE = 1.5;
 const CHEVRON = theme.space2;
 
+/** The shortest window the bar is pinned in. */
+const PIN_MIN_WINDOW = 700;
+
+/**
+ * Whether the bar is pinned at the foot, as the mock draws it, or is the record's last row. On a
+ * short phone, or at the largest text, a pinned bar covers "Call your vet today" under a photo
+ * (measured at 320 x 568), and a warning is never what gives way.
+ */
+export function pagerPins(windowHeight: number, fontScale: number): boolean {
+  return windowHeight >= PIN_MIN_WINDOW && fontScale < STACK_FONT_SCALE;
+}
+
 interface Props {
   eventId: string;
   petId: string;

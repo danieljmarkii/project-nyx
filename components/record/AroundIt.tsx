@@ -86,7 +86,13 @@ function List({ around }: { around: Around }) {
   return (
     <>
       <ThemedText style={styles.caption}>
-        {`Logged up to ${AROUND_HOURS} hours before or after, the same day.${around.eveningBeforeLeftOut ? ' The evening before isn’t shown.' : ''}`}
+        {[
+          `Logged up to ${AROUND_HOURS} hours before or after, the same day.`,
+          around.leftOut.eveningBefore ? 'The evening before isn’t shown.' : null,
+          around.leftOut.afterMidnight ? 'Anything after midnight isn’t shown.' : null,
+        ]
+          .filter(Boolean)
+          .join(' ')}
       </ThemedText>
       <View style={styles.list}>
         {before.map((r, i) => (

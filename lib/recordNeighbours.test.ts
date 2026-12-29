@@ -287,6 +287,8 @@ describe('Around it (criterion 10)', () => {
     expect(a.before.map((r) => r.id)).toEqual(['v']);
     expect(a.after).toEqual([]);
     expect(a.self.title).toBe('What you noticed');
+    // Its list IS that evening's, so only what came after midnight is left out.
+    expect(a.leftOut).toEqual({ eveningBefore: false, afterMidnight: true });
   });
 
   it('a row with no stored confidence prints its clock time, never a gap (C-10)', async () => {
@@ -296,16 +298,24 @@ describe('Around it (criterion 10)', () => {
     expect((await around('v', 'vomit', t))!.before[0].when).toMatch(/^11:00/);
   });
 
-  it('says the evening before is left out when four hours, or a found window, reach past midnight', async () => {
+  it('says which side of midnight is left out when four hours, or a found window, reach past it', async () => {
     const left = async (id: string, h: number, o: Opts = {}) => {
       const t = at(DAY, h);
       event(id, 'itch', t, o);
       event(`${id}-near`, 'sneeze', at(DAY, h, 5));
-      return (await around(id, 'itch', t))!.eveningBeforeLeftOut;
+      return (await around(id, 'itch', t))!.leftOut;
     };
-    expect(await left('three', 3)).toBe(true);
-    expect(await left('four', 4)).toBe(false);
-    expect(await left('found', 7, { confidence: 'window', earliest: at('2026-06-09', 22), latest: at(DAY, 7) })).toBe(true);
+    expect(await left('three', 3)).toEqual({ eveningBefore: true, afterMidnight: false });
+    expect(await left('four', 4)).toEqual({ eveningBefore: false, afterMidnight: false });
+    expect(await left('found', 7, { confidence: 'window', earliest: at('2026-06-09', 22), latest: at(DAY, 7) })).toEqual({ eveningBefore: true, afterMidnight: false });
+    expect(await left('late', 23)).toEqual({ eveningBefore: false, afterMidnight: true });
+  });
+
+  it('a found entry with no window edges still says the order may differ', async () => {
+    const t = at(DAY, 12);
+    event('v', 'vomit', t, { confidence: 'window' });
+    meal('m', at(DAY, 11));
+    expect((await around('v', 'vomit', t))!.orderMayDiffer).toBe(true);
   });
 
   it('nothing else that close is null, not an empty list', async () => {

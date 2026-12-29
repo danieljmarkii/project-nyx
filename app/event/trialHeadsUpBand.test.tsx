@@ -12,6 +12,22 @@
 
 const WINDOW_H = 667;
 const FRAME = { top: 100, bottom: WINDOW_H };
+// Where the scroll frame ends: the window's foot, or above Record's pinned bar (CUL-3332).
+let mockFrameBottom = WINDOW_H;
+let mockRecordOn = false;
+jest.mock('../../hooks/useAppConfig', () => ({
+  ...jest.requireActual('../../hooks/useAppConfig'),
+  useAllowlistFlag: (key: string) => key === 'record' && mockRecordOn,
+}));
+// Pinned whatever the window: when it pins is `EntryPager.test.tsx`'s question.
+jest.mock('../../components/record/EntryPager', () => ({
+  ...jest.requireActual('../../components/record/EntryPager'),
+  pagerPins: () => true,
+}));
+jest.mock('../../lib/recordNeighbours', () => ({
+  readEntryWalk: jest.fn().mockResolvedValue({ earlier: { id: 'e0', day: '2026-09-01' }, later: null, position: { at: 2, of: 2 }, view: null }),
+  readAroundIt: jest.fn().mockResolvedValue(null),
+}));
 const LINE_H = 80;
 // The line's height in the modelled window; CUL-3271's cases make it taller than the band leaves.
 let mockLineH = LINE_H;
@@ -28,7 +44,7 @@ const mockMeasure = jest.fn((n: { props?: { testID?: string } } | null, cb: (r: 
     cb({ x: 0, y: mockLineTopAtRest - mockScrolled, width: 390, height: mockLineH });
     return;
   }
-  cb({ x: 0, y: FRAME.top, width: 390, height: FRAME.bottom - FRAME.top });
+  cb({ x: 0, y: FRAME.top, width: 390, height: mockFrameBottom - FRAME.top });
 });
 jest.mock('../../lib/measureNode', () => ({
   measureNodeInWindow: (n: never, cb: (r: unknown) => void) => mockMeasure(n, cb),
@@ -174,7 +190,7 @@ jest.mock('../../store/petStore', () => {
 });
 
 
-import { act, render, waitFor, type RenderResult } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor, type RenderResult } from '@testing-library/react-native';
 import { AccessibilityInfo, PixelRatio, ScrollView } from 'react-native';
 import { TAB_HEIGHT } from '../../components/nav/NyxTabBar';
 import { snackbarBandInset } from '../../lib/revealInScroll';
@@ -244,6 +260,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockSpends.length = 0;
   mockScrolled = 0;
+  mockFrameBottom = WINDOW_H;
+  mockRecordOn = false;
   mockLineTopAtRest = LINE_TOP_AT_REST;
   mockLineH = LINE_H;
   mockOnScrollTo = null;
@@ -516,5 +534,53 @@ describe('the keep-miss notice over the heads-up line (CUL-3281)', () => {
     await waitFor(() => expect(mockSpends).toHaveLength(1), { timeout: 3000 });
     await act(async () => { await new Promise((r) => setTimeout(r, 1200)); });
     expect(mockSpends).toHaveLength(1);
+  });
+});
+
+// CUL-3332: Record pins a bar under the scroll frame. The band is measured from the window's
+// foot, so the bar's share of it is not over the frame; and the bar's height must go when it does.
+describe('the band over Record’s pinned bar (CUL-3332)', () => {
+  const BAR = 82;
+  /** The record open with the bar laid out, before any heads-up waits for it. */
+  async function openWithBar(): Promise<RenderResult> {
+    mockRecordOn = true;
+    mockFrameBottom = WINDOW_H - BAR;
+    const v = render(<EventDetailScreen />);
+    fireEvent(await v.findByTestId('entry-pager'), 'layout', { nativeEvent: { layout: { height: BAR } } });
+    trackScroll(v);
+    return v;
+  }
+  const warn = () => act(() => {
+    useMealScreenFlagStore.getState().put('evt-1', { flag: FLAG, food: null, origin: 'edit' });
+  });
+
+  it('a line already clear of the message is spent where it sits: the bar is not counted twice', async () => {
+    mockLineTopAtRest = BAND_TOP - theme.space2 - LINE_H;
+    useSnackbarStore.setState({ visible: true, payload: { message: 'Removed.' } as never });
+    await openWithBar();
+    warn();
+    await waitFor(() => expect(mockSpends).toHaveLength(1), { timeout: 3000 });
+    expect(mockScrolled).toBe(0);
+  });
+
+  it('a line under the message is brought clear of it before it is spent', async () => {
+    useSnackbarStore.setState({ visible: true, payload: { message: 'Removed.' } as never });
+    await openWithBar();
+    warn();
+    await waitFor(() => expect(mockSpends).toHaveLength(1), { timeout: 3000 });
+    expect(mockSpends[0].bottom).toBeLessThanOrEqual(BAND_TOP);
+  });
+
+  it('the switch turned off with the record open: the bar’s height goes with it', async () => {
+    mockLineTopAtRest = BAND_TOP + 1;
+    const v = await openWithBar();
+    mockRecordOn = false;
+    mockFrameBottom = WINDOW_H;
+    v.rerender(<EventDetailScreen />);
+    expect(v.queryByTestId('entry-pager')).toBeNull();
+    useSnackbarStore.setState({ visible: true, payload: { message: 'Removed.' } as never });
+    warn();
+    await waitFor(() => expect(mockSpends).toHaveLength(1), { timeout: 3000 });
+    expect(mockSpends[0].bottom).toBeLessThanOrEqual(BAND_TOP);
   });
 });

@@ -18,7 +18,7 @@ const AROUND = {
   self: { category: 'symptom', title: 'This vomit', when: null },
   after: [{ id: 'k', category: 'look', title: 'Noticed', detail: 'off', when: '1 h after' }],
   orderMayDiffer: false,
-  eveningBeforeLeftOut: false,
+  leftOut: { eveningBefore: false, afterMidnight: false },
 };
 
 beforeEach(() => mockRead.mockReset().mockResolvedValue(AROUND));
@@ -46,10 +46,14 @@ it('says the order may differ once an inexact time is on the list', async () => 
   await findByText('A found or estimated time isn’t exact, so the order may differ.');
 });
 
-it('says the evening before is not shown when the reach passes midnight', async () => {
-  mockRead.mockResolvedValue({ ...AROUND, eveningBeforeLeftOut: true });
-  const { findByText } = render(<AroundIt {...props} />);
-  await findByText('Logged up to 4 hours before or after, the same day. The evening before isn’t shown.');
+it('says which side of midnight is not shown when the reach passes it', async () => {
+  mockRead.mockResolvedValue({ ...AROUND, leftOut: { eveningBefore: true, afterMidnight: false } });
+  const early = render(<AroundIt {...props} />);
+  await early.findByText('Logged up to 4 hours before or after, the same day. The evening before isn’t shown.');
+  early.unmount();
+  mockRead.mockResolvedValue({ ...AROUND, leftOut: { eveningBefore: false, afterMidnight: true } });
+  const late = render(<AroundIt {...props} />);
+  await late.findByText('Logged up to 4 hours before or after, the same day. Anything after midnight isn’t shown.');
 });
 
 it('reads again when a rating is saved on this screen, and when the entry is moved in time', async () => {

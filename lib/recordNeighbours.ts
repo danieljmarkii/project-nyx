@@ -18,9 +18,10 @@
 //     confidence prints its clock time and claims nothing more (C-10).
 //   • A found entry reaches from the start of its window to the end, and once a found or
 //     estimated time is on the list the screen says the order may differ (`orderMayDiffer`).
-//   • The list stops at midnight (spec §3). When the four hours, or a found window, reach into
-//     the evening before, the screen says that evening is not shown (`eveningBeforeLeftOut`):
-//     a dinner refused at 11 PM must not go missing in silence from a 7 AM find.
+//   • The list stops at midnight (spec §3). When the four hours, or a found window, reach past
+//     one, the list says which side is not shown (`leftOut`), so a dinner refused at 11 PM is
+//     not read as absent from a 7 AM find. With nothing else that day there is no list, and
+//     nothing is said.
 
 import { EVENT_TYPES, SYMPTOM_TYPES, type EventTypeKey } from '../constants/eventTypes';
 import { buildDayNodes, type DayEventNode } from './dayNodes';
@@ -120,8 +121,8 @@ export interface AroundIt {
   after: AroundRow[];
   /** A found or estimated time is on the list, so what came first is not certain. */
   orderMayDiffer: boolean;
-  /** The reach goes back past midnight, where the list stops. */
-  eveningBeforeLeftOut: boolean;
+  /** The sides where the reach goes past midnight, where the list stops. */
+  leftOut: { eveningBefore: boolean; afterMidnight: boolean };
 }
 
 function timeOf(row: HistoryRow) {
@@ -142,6 +143,16 @@ function reachOf(row: HistoryRow): { from: number; to: number } {
   if (row.occurred_at_confidence !== 'window') return { from: at, to: at };
   const edges = [at, Date.parse(row.occurred_at_earliest ?? ''), Date.parse(row.occurred_at_latest ?? '')].filter(Number.isFinite);
   return { from: Math.min(...edges), to: Math.max(...edges) };
+}
+
+/** Against the day the list was read for: a look's own, which can differ from its instant's. */
+function leftOutOf(self: HistoryRow): AroundIt['leftOut'] {
+  const day = self.look_local_day ?? dayOfInstant(self.occurred_at);
+  const reach = reachOf(self);
+  const from = dayOfInstant(new Date(reach.from - AROUND_MINUTES * MS_PER_MINUTE).toISOString());
+  const to = dayOfInstant(new Date(reach.to + AROUND_MINUTES * MS_PER_MINUTE).toISOString());
+  if (day === null || from === null || to === null) return { eveningBefore: false, afterMidnight: false };
+  return { eveningBefore: from < day, afterMidnight: to > day };
 }
 
 /** The minutes between two entries as their clocks print them; 0 when their windows meet. */
@@ -223,9 +234,8 @@ export function aroundItOf(rows: readonly HistoryRow[], entryId: string, pet: Lo
       when: seen(self) ? null : selfTime.primary,
     },
     after: near.filter((r) => !earlier.has(r.id)).map((r) => rowOf(r, 'after')),
-    orderMayDiffer: [self, ...near].some((r) => timeOf(r).tag !== null),
-    eveningBeforeLeftOut:
-      dayOfInstant(new Date(reachOf(self).from - AROUND_MINUTES * MS_PER_MINUTE).toISOString()) !== dayOfInstant(self.occurred_at),
+    orderMayDiffer: [self, ...near].some((r) => r.occurred_at_confidence === 'window' || timeOf(r).tag !== null),
+    leftOut: leftOutOf(self),
   };
 }
 
