@@ -879,43 +879,37 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
 // `cancelPendingSignalRegens` (called from `wipeLocalSession`). Memory only, on purpose:
 // a copy on disk would be a new place health data rests, which is a Trust & Safety call.
 const lastAnsweredRows = new Map<string, SignalCacheRow | null>();
-/** Which reads each kept row came from, in the order the reads were asked: `base` brought the row,
- *  `last` is the latest whose warnings it holds. */
-const keptFrom = new Map<string, { base: number; last: number }>();
+/** How many reads had been asked when each kept row's warnings last landed: a later number was asked
+ *  after them. */
+const keptAt = new Map<string, number>();
 let readsAsked = 0;
 const answerListeners = new Set<() => void>();
 
 /**
  * Two reads of one pet can answer out of order, so the row the server BUILT last is kept, never the
  * one that landed last: a slow read must not put an older row back over the warning a newer one
- * brought (CUL-3333). Rows of one age, or undated, go by which read was asked later. "No row" never
+ * brought (CUL-3333). Rows of one age, or undated, go by which landed last. "No row" never
  * replaces a row: the server deletes a pet's row and then writes its next one, so a read between the
  * two finds nothing while the warning still stands. A kept row still runs out on its own expiry.
  *
  * A row is stamped when its build STARTED, so when two builds overlap the one stamped earlier can be
- * the server's last word (CUL-3465). The read asked LATER is the better witness of that, so the
- * warnings it brought are never lost to the stamp, whichever of the two lands first: they stay with
- * the later built row (`withWarningsOf`) until a row asked after them replaces both.
+ * the server's last word (CUL-3465), and reads in flight together can be served in either order. So
+ * the stamp picks the row and never drops a warning: ONE COMES DOWN ONLY WHEN A ROW BUILT NO EARLIER
+ * WAS ASKED FOR AFTER IT LANDED. Until then it stays with the later built row (`withWarningsOf`).
+ * The price is loud: a slow reply can bring back a warning since resolved, until the next read.
  */
 function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
   const kept = lastAnsweredRows.get(petId);
-  const from = keptFrom.get(petId) ?? { base: 0, last: 0 };
   let next = row;
-  let since = { base: asked, last: asked };
   if (kept) {
     if (row === null) return;
-    const age = Date.parse(row.generatedAt ?? '') - Date.parse(kept.generatedAt ?? '');
-    if (age < 0) {
-      if (asked < from.base || !holdsWarning(row)) return;
-      next = withWarningsOf(kept, row);
-      since = { base: from.base, last: Math.max(from.last, asked) };
-    } else if (asked < from.last) {
-      if (!(age > 0)) return;
-      next = withWarningsOf(row, kept);
-      since = { base: asked, last: from.last };
-    }
+    const older = Date.parse(row.generatedAt ?? '') < Date.parse(kept.generatedAt ?? '');
+    if (older && !holdsWarning(row)) return;
+    if (older) next = withWarningsOf(kept, row);
+    else if (asked <= (keptAt.get(petId) ?? 0)) next = withWarningsOf(row, kept);
   }
-  keptFrom.set(petId, since);
+  // A row that brings no warning does not make the ones it carries any newer.
+  if (next === row || (row !== null && holdsWarning(row))) keptAt.set(petId, readsAsked);
   if (kept && next === kept) return;
   lastAnsweredRows.set(petId, next);
   answerListeners.forEach((heard) => heard());
@@ -1325,7 +1319,7 @@ export function cancelPendingSignalRegens(): void {
   regenTrailingForLog.clear();
   // The kept rows are the signing-out account's findings (CUL-1219).
   lastAnsweredRows.clear();
-  keptFrom.clear();
+  keptAt.clear();
   answerListeners.forEach((heard) => heard());
   readRebuiltRows.clear();
   keptEpoch += 1;

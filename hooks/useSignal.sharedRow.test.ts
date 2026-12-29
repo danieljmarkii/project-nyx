@@ -5,7 +5,6 @@ import { usePetStore } from '../store/petStore';
 import { useSyncStore } from '../store/syncStore';
 import { cancelPendingSignalRegens, readSignalCache } from '../lib/signal';
 import { supabase } from '../lib/supabase';
-import { notifySignedOut } from '../lib/signOutEpoch';
 import { useCrossPetSafetyBanner, useSignal } from './useSignal';
 
 let mockFocused = true;
@@ -270,9 +269,8 @@ describe('the banner about another pet follows it too', () => {
     expect(result.current).toBeNull();
   });
 
-  // CUL-3465. The reply is asked BEFORE the calm row another screen reads, so the kept row refuses
-  // it and only the banner's own copy holds it.
-  describe('a refused warning that lands when no one is waiting for it', () => {
+  // CUL-3465: asked before the calm row another screen reads, and answered after it.
+  describe('an earlier stamped warning that lands when no one is waiting for it', () => {
     async function asked() {
       let answer: (r: Reply) => void = () => {};
       server[PET_B.id] = () => new Promise((r) => { answer = r; });
@@ -299,18 +297,9 @@ describe('the banner about another pet follows it too', () => {
       expect(result.current?.petId).toBe(PET_B.id);
     });
 
-    it('never replaces what a later read was told about the same row', async () => {
-      const { result, lands } = await asked();
-      server[PET_B.id] = says(built(0.5, [steady]));
-      act(() => useSyncStore.getState().bumpSignalTick());
-      await settle();
-      await lands();
-      expect(result.current).toBeNull();
-    });
-
     it('after a sign-out, is never said, though the pet has been read again since', async () => {
       const { result, lands } = await asked();
-      act(() => { notifySignedOut(); cancelPendingSignalRegens(); });
+      act(() => cancelPendingSignalRegens());
       await anotherScreenReads(PET_B.id, built(0, []));
       await lands();
       expect(result.current).toBeNull();

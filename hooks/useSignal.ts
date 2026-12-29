@@ -324,10 +324,8 @@ export interface CrossPetBanner {
 //
 // It draws from the shared rows (`lastAnsweredSignal`), at focus and as they change (CUL-3453): a
 // read that is slow, fails, or lands between the server's delete and its next insert says nothing
-// about a warning this phone has already read. Only a newer row takes one down. The shared row keeps
-// a warning asked for after it (`keepAnswer`); one asked for before it is refused there, and drawn
-// here beside the row it lost to until another row lands. A slow, older reply looks the same, so it
-// can bring back a warning since resolved: the loud way to be wrong.
+// about a warning this phone has already read. When one comes down is `keepAnswer`'s rule alone
+// (`lib/signal.ts`), so this banner, Home and Record never disagree about a pet.
 export function useCrossPetSafetyBanner(): CrossPetBanner | null {
   const { pets, activePet } = usePetStore();
   // Re-read when a regen completes for ANY pet (signalTick), not only on focus /
@@ -336,11 +334,6 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
   // instead of lingering until the next Home re-focus (B-150).
   const signalTick = useSyncStore((s) => s.signalTick);
   const [banner, setBanner] = useState<CrossPetBanner | null>(null);
-  // Held across focuses, so a re-read that hangs or fails never drops what the last one said.
-  const repliesRef = useRef(new Map<string, { findings: CachedFinding[]; beside: SignalCacheRow; run: number }>());
-  const runRef = useRef(0);
-  // The banner in front, if one is: a reply can outlive the focus, or the run, that asked for it.
-  const drawRef = useRef<(() => void) | null>(null);
   const activePetId = activePet?.id ?? null;
   // Stable effect dep: the set of NON-active pet ids. Re-runs when the household
   // changes (add / archive / un-archive / switch), not on every unrelated store
@@ -361,17 +354,9 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
         return;
       }
 
-      const replies = repliesRef.current;
       const draw = () => {
         try {
-          const candidates = others.map((pet) => {
-            const kept = lastAnsweredSignal(pet.id);
-            const reply = replies.get(pet.id);
-            const findings = kept?.findings ?? [];
-            if (reply?.beside === kept) return { pet, findings: [...findings, ...(reply?.findings ?? [])] };
-            replies.delete(pet.id); // another row landed, or a sign-out wiped it
-            return { pet, findings };
-          });
+          const candidates = others.map((pet) => ({ pet, findings: lastAnsweredSignal(pet.id)?.findings ?? [] }));
           // PR-30c (CUL-1739): one clock for the pick and the words, so a call now past its
           // first day is ranked and dated by the same instant.
           const nowMs = Date.now();
@@ -404,34 +389,16 @@ export function useCrossPetSafetyBanner(): CrossPetBanner | null {
         }
       };
       const unfollow = onSignalAnswered(draw);
-      drawRef.current = draw;
       draw();
       // Reads each other pet's row and kicks a stale regen (§4). One call a pet: the reads inside a
       // call are in turn, so one that hangs would keep every later pet's warning from being asked for.
-      const run = ++runRef.current;
-      const epoch = currentSignOutEpoch();
+      // What each brings is kept, and drawn from there, even when it lands after Home has blurred.
       for (const { id } of others) {
-        readSignalsAndRefresh([id])
-          .then((byPet) => {
-            const beside = lastAnsweredSignal(id);
-            const findings = byPet.get(id) ?? [];
-            // No row kept: a sign-out wiped it, or there is none. No findings: also what a failed read returns.
-            if (currentSignOutEpoch() !== epoch || !beside || findings.length === 0) return;
-            // Stored even when Home has blurred or a rebuild has restarted the read (CUL-3465): the
-            // next one may hang. Never over what a later run was told about the same row.
-            const told = replies.get(id);
-            if (told && told.beside === beside && told.run > run) return;
-            replies.set(id, { findings, beside, run });
-            drawRef.current?.();
-          })
-          .catch((e: unknown) => {
-            console.warn('[useSignal] cross-pet read failed:', e);
-          });
+        readSignalsAndRefresh([id]).catch((e: unknown) => {
+          console.warn('[useSignal] cross-pet read failed:', e);
+        });
       }
-      return () => {
-        if (drawRef.current === draw) drawRef.current = null;
-        unfollow();
-      };
+      return unfollow;
     }, [activePetId, otherPetsKey, signalTick]),
   );
 

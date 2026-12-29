@@ -60,10 +60,26 @@ describe('withWarningsOf', () => {
     ['one that asks, over one the vet knows about', watched, chronic],
     ['a call now, over a photo with no call', photo, callNow],
     ['a call now in its first day, over a dated one', { ...callNow, tierReadIso: iso(-72) }, callNow],
+    ['a call today, over a dated call now', { ...callNow, tierReadIso: iso(-72) }, { ...photo, tier: 'call_today', tierReadIso: iso(-2) }],
+    ['a dated call now a later read followed with a call today', { ...callNow, tierReadIso: iso(-72) }, { ...callNow, tierReadIso: iso(-72), laterCallTodayIso: iso(-2) }],
+    ['a call now that stays in its first day longer', { ...callNow, tierReadIso: iso(-20) }, callNow],
+    ['every flag the photos showed', { ...photo, flags: ['foreign_material'] }, { ...photo, flags: ['blood', 'foreign_material'] }],
+    ['more flagged photos', { ...photo, flaggedIncidentCount: 1 }, { ...photo, flaggedIncidentCount: 3 }],
+    ['every meal refused, over eating less', refusal, { ...refusal, allRefused: true }],
+    ['a cat longer without a good meal', { ...refusal, species: 'cat' }, { ...refusal, species: 'cat', lastGoodMealIso: iso(-23) }],
+    ['more episodes', { ...chronic, episodeCount: 5 }, { ...chronic, episodeCount: 6 }],
+    ['a higher week', { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'itch', tier: 'soft', currentCount: 3 }, { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'itch', tier: 'soft', currentCount: 5 }],
+    ['a longer run', { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', tier: 'soon', count: 4, runDays: 2 }, { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', tier: 'soon', count: 4, runDays: 3 }],
   ])('one warning in two forms is said once, in the louder: %s', (_name, quiet, loud) => {
     expect(both([quiet], [loud]).findings.map((f) => f.finding)).toEqual([loud]);
     const base = row([entry(loud)]);
     expect(withWarningsOf(base, row([entry(quiet)]), NOW)).toBe(base);
+  });
+
+  it('two forms as loud as each other: the other row’s is said, since the server may hold it', () => {
+    const blood = { ...photo, flags: ['blood'] };
+    const foreign = { ...photo, flags: ['foreign_material'] };
+    expect(both([foreign], [blood]).findings.map((f) => f.finding)).toEqual([blood]);
   });
 
   it('a warning the vet knows about goes under one that asks', () => {

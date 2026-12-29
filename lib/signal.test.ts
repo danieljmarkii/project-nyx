@@ -263,10 +263,32 @@ describe('two builds that overlapped: a warning the server holds is never lost t
     expect(held()).toHaveLength(1);
   });
 
-  it('a slow reply, asked for BEFORE the calm row, is still refused', async () => {
+  // Reads in flight together can be served in either order, so the order they were asked proves
+  // nothing. The loud cost: a slow reply can bring back a warning since resolved.
+  it('asked for first and answered last, the warning counts, until the next read', async () => {
     const slow = ask();
     await ask()(built(2, []));
-    expect((await slow(built(1, [safetyFinding()])))?.findings).toEqual([]);
+    expect((await slow(built(1, [safetyFinding()])))?.findings).toHaveLength(1);
+    await ask()(built(2, []));
+    expect(held()).toEqual([]);
+  });
+
+  it('a calm row asked for after the warning was, and before it landed, takes nothing down', async () => {
+    const warned = ask();
+    const calm = ask();
+    await warned(built(1, [safetyFinding()]));
+    await calm(built(2, []));
+    expect(held()).toHaveLength(1);
+  });
+
+  it('the calm row that carried it does not make it newer: a read asked since clears it', async () => {
+    const calm = ask();
+    await ask()(built(1, [safetyFinding()]));
+    const since = ask();
+    await calm(built(2, []));
+    expect(held()).toHaveLength(1);
+    await since(built(2, []));
+    expect(held()).toEqual([]);
   });
 
   it('a warning only the later built row holds stays beside it', async () => {
