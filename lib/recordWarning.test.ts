@@ -1,8 +1,8 @@
-// Which safety finding leads, and what it opens (CUL-3333). What it says is held against Home's
+// Which safety findings are said, in what order, and what each opens (CUL-3333). What it says is held against Home's
 // own row in `components/record/WarningStrip.test.tsx`.
 jest.mock('./supabase', () => ({ supabase: {} }));
 
-import { leadingWarning, warningDoor } from './recordWarning';
+import { gapWarning, liveWarnings, warningDoor } from './recordWarning';
 import type { CachedFinding, SignalFinding } from './signal';
 
 const NOW = Date.parse('2026-12-28T18:00:00Z');
@@ -16,39 +16,37 @@ const weight = { type: 'weight_loss', priorityClass: 'safety', tier: 'firm' };
 const unknown = { type: 'someday_loss', priorityClass: 'safety', tier: 'firm' };
 const fall = { type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', currentCount: 1, priorCount: 5, direction: 'improving', windowDays: 14 };
 const set = (...findings: object[]): CachedFinding[] => findings.map((finding, rank) => ({ rank, text: 'x', finding: finding as SignalFinding }));
-const lead = (...findings: object[]) => {
-  const { lead: l, unsaid } = leadingWarning(set(...findings), NOW);
-  return { lead: l?.finding ?? null, unsaid };
+const live = (...findings: object[]) => {
+  const { said, unsaid } = liveWarnings(set(...findings), NOW);
+  return { said: said.map((s) => s.finding), unsaid };
 };
 
-describe('which leads', () => {
-  it('the first safety finding, whatever is ranked above it', () => {
-    expect(lead(fall, refusal, chronic).lead).toBe(refusal);
-    expect(lead(fall, refusal)).toEqual({ lead: refusal, unsaid: false });
-    expect(lead(fall)).toEqual({ lead: null, unsaid: false });
-    expect(lead()).toEqual({ lead: null, unsaid: false });
+describe('which are said, and in what order', () => {
+  it('every safety finding, in Home’s order, and nothing that is not one (CUL-3473)', () => {
+    expect(live(fall, refusal, chronic, weight)).toEqual({ said: [refusal, chronic, weight], unsaid: false });
+    expect(live(fall)).toEqual({ said: [], unsaid: false });
+    expect(live()).toEqual({ said: [], unsaid: false });
   });
-  it('one that still asks is never behind one the vet knows about', () => {
-    expect(lead(watched, refusal).lead).toBe(refusal);
-    expect(lead(watched).lead).toBe(watched);
+  it('by rank, whatever order the row holds them in', () => {
+    const [first, second] = set(refusal, weight);
+    expect(liveWarnings([second, first], NOW).said).toEqual([first, second]);
   });
-  it('one with no words is reported, and the next one said', () => {
-    expect(lead(unknown)).toEqual({ lead: null, unsaid: true });
-    expect(lead(unknown, chronic)).toEqual({ lead: chronic, unsaid: true });
+  it('one that still asks is never below one the vet knows about, and both are said', () => {
+    expect(live(watched, refusal, weight).said).toEqual([refusal, weight, watched]);
+    expect(live(watched).said).toEqual([watched]);
   });
-  it('a second warning is reported, whichever leads and whether or not the vet knows (CUL-3473)', () => {
-    expect(lead(chronic, weight)).toEqual({ lead: chronic, unsaid: true });
-    expect(lead(refusal, weight)).toEqual({ lead: refusal, unsaid: true });
-    expect(lead(watched, refusal)).toEqual({ lead: refusal, unsaid: true });
+  it('one with no words is reported, and the others said', () => {
+    expect(live(unknown)).toEqual({ said: [], unsaid: true });
+    expect(live(unknown, chronic, weight)).toEqual({ said: [chronic, weight], unsaid: true });
   });
-  it('a request for a second weigh-in is no warning, so it never leads and never holds the summary back (CUL-3463)', () => {
+  it('a request for a second weigh-in is no warning: not said, and holding nothing back (CUL-3463)', () => {
     const recheck = { type: 'weight_recheck', priorityClass: 'insight', latestDay: '2026-11-14' };
-    expect(lead(recheck)).toEqual({ lead: null, unsaid: false });
-    expect(lead(recheck, chronic)).toEqual({ lead: chronic, unsaid: false });
+    expect(live(recheck)).toEqual({ said: [], unsaid: false });
+    expect(live(recheck, chronic, refusal)).toEqual({ said: [chronic, refusal], unsaid: false });
   });
   it('a weight warning is said, with every other field missing too (CUL-1414)', () => {
-    expect(lead(weight)).toEqual({ lead: weight, unsaid: false });
-    expect(lead({ type: 'weight_loss', priorityClass: 'safety' }).unsaid).toBe(false);
+    expect(live(weight)).toEqual({ said: [weight], unsaid: false });
+    expect(live({ type: 'weight_loss', priorityClass: 'safety' }).unsaid).toBe(false);
   });
 });
 
@@ -68,5 +66,25 @@ describe('what it opens', () => {
   it('a date or a symptom that cannot be read opens everything, never nothing', () => {
     expect(door({ ...flag, mostRecentFlaggedIso: 'x' }).request).toEqual({ filter: { kind: 'all' }, window: { kind: 'all' } });
     expect(door({ ...chronic, symptomType: 'someday' }).request.filter).toEqual({ kind: 'all' });
+  });
+});
+
+describe('the vomiting-gap warning', () => {
+  const server = { type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit', recentGapsHours: [144, 72, 48, 24] };
+  it('this phone’s sentence first, and it opens the vomits', () => {
+    expect(gapWarning('Gaps.', set(server))).toEqual({
+      words: { above: [], headline: 'Gaps.', rest: [], below: [], spoken: 'Warning. Gaps.' },
+      door: { request: { filter: { kind: 'type', type: 'vomit' }, window: { kind: 'all' } }, hint: 'Opens the vomits' },
+    });
+  });
+  it('the server’s when the phone has none, from its hours and never its stored sentence, and it is still reported unsaid', () => {
+    const said = gapWarning(null, set(chronic, server));
+    expect(said?.words.headline).toBe('Gaps between vomiting episodes are getting shorter — 6 days, then 3, then 2, then 1.');
+    expect(live(chronic, server)).toEqual({ said: [chronic], unsaid: true });
+  });
+  it('neither, or one that cannot be read, says nothing and never throws', () => {
+    expect(gapWarning(null, set(chronic))).toBeNull();
+    for (const bad of [{ recentGapsHours: 'x' }, { recentGapsHours: [] }, { recentGapsHours: [null, 3] }, { symptomType: undefined }]) expect(gapWarning(null, set({ ...server, ...bad }))).toBeNull();
+    expect(gapWarning(null, [null as unknown as CachedFinding])).toBeNull();
   });
 });

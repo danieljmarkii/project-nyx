@@ -1590,10 +1590,11 @@ describe('the largest text: the page scrolls as one', () => {
     expect(screen.getByTestId('record-failed')).toBeTruthy();
     expect(strip()).toBe('record-warning-box');
   });
-  it('at ordinary text it is pinned whole', async () => {
+  it('at ordinary text too: several warnings can be tall on a short phone (CUL-3473)', async () => {
     mockScale = 1;
     await open();
-    expect(strip()).toBe('the page');
+    expect(strip()).toBe('record-warning-box');
+    expect(inList('record-warning-box')).toBe(false);
   });
 
   it('a search is one page too: its pills and its words go up with it, from the top, and no date sheet counts it', async () => {

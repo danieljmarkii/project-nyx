@@ -1,5 +1,5 @@
 // The warning at the top of Record (CUL-3333; docs/nyx-record-requirements.md §4, §9 criteria
-// 14 and 15): which of the Signal's safety findings leads, what it says, and what it opens.
+// 14 and 15): the Signal's safety findings in order, what each says, and what it opens.
 // Pure. The reading is `components/record/WarningStrip.tsx`.
 //
 // THE WORDS ARE HOME'S. Each comes from the module Home's row (`SignalRow`) takes it from, over
@@ -23,19 +23,19 @@ import {
 } from './careState';
 import { dayOfInstant, filterNoun } from './historyDays';
 import { ALL_TIME } from './historyWindows';
-import type { CachedFinding, SignalFinding } from './signal';
-import { isCallOnlyFinding, symptomWord } from './signalCopy';
+import type { CachedFinding, SignalFinding, SignalSymptomType } from './signal';
+import { isCallOnlyFinding, symptomWord, watchingGapRowFromHours } from './signalCopy';
 import { foldIdentity } from './signalFold';
 import { askStandalone, signalHomeLabel, signalHomeLine, signalHomeLineFromScreen } from './signalHomeLine';
 import type { SignalRowScreen } from './signalLead';
 import { ALL_TYPES, filterFromTypeParam, type HistoryDoorRequest } from '../store/historyScopeStore';
 
-export interface LeadingWarning {
-  lead: CachedFinding | null;
-  /** The Signal holds a warning this strip does not say, so the page's warnings are not all
-   *  known: a second one behind the one that leads (CUL-3473), a safety finding with no words
-   *  here, one that cannot be read, or the vomiting-gap warning, which Home draws and §4's strip
-   *  (a safety finding) does not. */
+export interface LiveWarnings {
+  /** Every safety finding the strip says, most urgent first (PM, 2026-12-29: A, CUL-3473). */
+  said: CachedFinding[];
+  /** The Signal holds a warning these words do not say, so the page's warnings are not all known:
+   *  a safety finding with no words here, one that cannot be read, or the server's own gap finding
+   *  (said by `gapWarning`, and no safety finding: the summary has never been read against it). */
   unsaid: boolean;
 }
 
@@ -70,16 +70,17 @@ function readOf(entry: CachedFinding | null | undefined, nowMs: number): Read {
 }
 
 /**
- * The finding the strip shows: the first safety finding in Home's order, one that still asks
- * ahead of one the vet already knows about. The server ranks them that way too; choosing it here
- * means a row that says "your vet knows" can never stand in for one that says to call.
+ * The findings the strip shows: every live one in Home's order, those that still ask ahead of those
+ * the vet already knows about. The server ranks them that way too; ordering them here means a row
+ * that says "your vet knows" can never stand above one that says to call.
  */
-export function leadingWarning(findings: readonly CachedFinding[], nowMs: number): LeadingWarning {
+export function liveWarnings(findings: readonly CachedFinding[], nowMs: number): LiveWarnings {
   const reads = findings.map((f) => ({ f, read: readOf(f, nowMs) }));
   const said = reads
     .flatMap(({ f, read }) => (typeof read === 'object' ? [{ f, asks: read.asks }] : []))
-    .sort((a, b) => a.f.rank - b.f.rank);
-  return { lead: (said.find((s) => s.asks) ?? said[0])?.f ?? null, unsaid: said.length > 1 || reads.some((r) => r.read === 'unsaid') };
+    .sort((a, b) => Number(b.asks) - Number(a.asks) || a.f.rank - b.f.rank)
+    .map((s) => s.f);
+  return { said, unsaid: reads.some((r) => r.read === 'unsaid') };
 }
 
 export interface WarningWords {
@@ -154,6 +155,29 @@ export function warningDoor(finding: SignalFinding): WarningDoor {
   // Meals refused and then vomiting is about both, so it opens everything.
   const eating = finding.type === 'intake_decline' ? (finding.trigger === 'refused_then_vomited' ? null : 'meal') : undefined;
   const type = finding.type === 'weight_loss' ? 'weight_check' : eating !== undefined ? eating : 'symptomType' in finding ? finding.symptomType : null;
+  return viewDoor(type);
+}
+
+function viewDoor(type: string | null): WarningDoor {
   const filter = filterFromTypeParam(type);
   return { request: { filter, window: ALL_TIME }, hint: `Opens the ${filterNoun(filter, 2)}` };
+}
+
+/**
+ * Home's warning that the gaps between episodes are getting shorter: this phone's own sentence
+ * (`useGapWarning`), or, as on Home, the server's finding when the phone has none, which happens
+ * while another phone's vomits have not arrived. The server's is said from its hours, in the same
+ * words, since its stored sentence is never read here. It carries no ask on Home either.
+ */
+export function gapWarning(phoneText: string | null, findings: readonly CachedFinding[]): { words: WarningWords; door: WarningDoor } | null {
+  const said = (text: string, type: string) => ({ words: { above: [], headline: text, rest: [], below: [], spoken: `Warning. ${text}` }, door: viewDoor(type) });
+  if (phoneText !== null) return said(phoneText, 'vomit');
+  for (const f of findings) {
+    const gap = f?.finding as { type?: unknown; symptomType?: unknown; recentGapsHours?: unknown } | null | undefined;
+    if (gap?.type !== 'gap_shortening' || typeof gap.symptomType !== 'string') continue;
+    const hours = gap.recentGapsHours;
+    if (!Array.isArray(hours) || hours.length < 2 || !hours.every((h) => typeof h === 'number' && Number.isFinite(h) && h > 0)) continue;
+    return said(watchingGapRowFromHours(symptomWord(gap.symptomType as SignalSymptomType), hours), gap.symptomType);
+  }
+  return null;
 }
