@@ -29,6 +29,7 @@ import { NODE_TINT_DAY, NODE_TINT_DAY_GROUND, NODE_TINT_NIGHT, NODE_TINT_NIGHT_G
 import { DELTA_TONE_COLOR } from '../components/dashboard/cardTokens';
 import { SEGMENT_COLOR, SEGMENT_GROUND } from '../components/dashboard/CompositionCard';
 import { CHAPTER_REST } from '../components/record/RecordChart';
+import { MATCH_SHADE_FLOOR } from '../lib/recordChart';
 import { SIGNAL_RAIL, SIGNAL_RAIL_GROUND } from '../components/surfaces/signal/railTint';
 
 /** WCAG 2.1 relative luminance of an #rrggbb colour (sRGB, linearized). */
@@ -697,6 +698,10 @@ describe("CUL-3326 — Record's chart, on the page's ground", () => {
     for (const ink of [theme.colorTextTertiary, theme.colorTextPrimary, colorRoles.action.onLight]) {
       expect(contrastRatio(ink, GROUND)).toBeGreaterThanOrEqual(AA_NORMAL_TEXT);
     }
+  });
+
+  it('the palest week a search found something in is still a mark (CUL-3331)', () => {
+    expect(contrastRatio(over(theme.colorAction, MATCH_SHADE_FLOOR), GROUND)).toBeGreaterThanOrEqual(3);
   });
 
   // The two halves that do NOT clear it, recorded so neither can sink further unseen. Both are

@@ -1693,22 +1693,41 @@ Deno.test('CUL-2290: no reportVersion asked → v1, and the flag is not read', a
 })
 
 Deno.test('CUL-2290: v2 asked and the caller allowlisted → the v2 document, stamped v2', async () => {
-  const profile = { single: { display_name: 'Jordan', first_name: 'Jordan', last_name: 'Rivera', timezone: 'UTC' } }
+  const profile = { single: { display_name: 'Jordan Rivera', first_name: 'Jordan', last_name: 'Rivera', timezone: 'UTC' } }
   const client = withAuth(
     fakeClient({ ...PET_TABLES, user_profiles: profile, events: { list: [] }, ...DOC_FLAG({ enabled: false, allowlist: ['u1'] }) }),
     'u1',
   )
   const res = await generateReportForPet(client, 'p1', NOW_MS, null, OWNER_AUDIENCE, 'jwt', null, null, 'v2')
   assert.equal(res.body.report_version, 'v2')
-  assert.ok(String(res.body.html).includes('Kept by Jordan Rivera · '), 'the colophon reads first_name and last_name')
+  assert.ok(String(res.body.html).includes('Kept by Jordan Rivera · '), 'the colophon prints her name')
   assert.deepEqual(res.body.report_flags_read, { report_document_v2: true })
   assert.ok(isV2(res.body.html))
   // The masthead's owner never comes from the email fallback v1's owner line takes (spec §5.7).
   assert.ok(!String(res.body.html).includes('owner@example.com'))
 })
 
+Deno.test('CUL-3436: the v2 colophon prints the name she last gave, and never one she cleared', async () => {
+  const cases: Array<[string, Record<string, string | null>, string]> = [
+    ['changed by a build that saved display_name alone', { display_name: 'Ada Bello', first_name: 'Ada', last_name: 'Okafor' }, 'Kept by Ada Bello · '],
+    ['cleared by that build', { display_name: null, first_name: 'Ada', last_name: 'Okafor' }, 'Kept by the owner · '],
+    ['set in Settings only', { display_name: 'Ada Bello', first_name: null, last_name: null }, 'Kept by Ada Bello · '],
+    ['saved whole', { display_name: 'Ada van der Berg', first_name: 'Ada van der Berg', last_name: null }, 'Kept by Ada van der Berg · '],
+    ['never given', { display_name: null, first_name: null, last_name: null }, 'Kept by the owner · '],
+  ]
+  for (const [name, row, want] of cases) {
+    const client = withAuth(
+      fakeClient({ ...PET_TABLES, user_profiles: { single: { ...row, timezone: 'UTC' } }, events: { list: [] }, ...DOC_FLAG({ enabled: false, allowlist: ['u1'] }) }),
+      'u1',
+    )
+    const html = String((await generateReportForPet(client, 'p1', NOW_MS, null, OWNER_AUDIENCE, 'jwt', null, null, 'v2')).body.html)
+    assert.ok(html.includes(want), name)
+    assert.ok(!html.includes('Okafor'), name)
+  }
+})
+
 Deno.test('CUL-2297: v2 returns the phone reflow of the SAME document — same blocks, same order, same flag count', async () => {
-  const profile = { single: { display_name: 'Jordan', first_name: 'Jordan', last_name: 'Rivera', timezone: 'UTC' } }
+  const profile = { single: { display_name: 'Jordan Rivera', first_name: 'Jordan', last_name: 'Rivera', timezone: 'UTC' } }
   const client = withAuth(
     fakeClient({ ...PET_TABLES, user_profiles: profile, events: { list: [] }, ...DOC_FLAG({ enabled: false, allowlist: ['u1'] }) }),
     'u1',
@@ -1767,7 +1786,7 @@ function photoTables(flag: Record<string, unknown>) {
   })
   return {
     ...PET_TABLES,
-    user_profiles: { single: { display_name: 'Jordan', first_name: 'Jordan', last_name: 'Rivera', timezone: 'UTC' } },
+    user_profiles: { single: { display_name: 'Jordan Rivera', first_name: 'Jordan', last_name: 'Rivera', timezone: 'UTC' } },
     events: { list: [vomit('ev-a', 3), vomit('ev-b', 6)] },
     event_attachments: {
       list: [

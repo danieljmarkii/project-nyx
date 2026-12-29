@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { holdTypedName, readTypedName } from './typedName';
 import { CATALOG_FLUSH_SKIPS_KEY } from './inboxFoodRefs';
 
 // The native-heavy halves are mocked; the AsyncStorage-backed halves (the recovery
@@ -212,6 +213,13 @@ describe('wipeLocalSession — the shipped SIGNED_OUT teardown', () => {
     expect(await hasFlaggedFoodInTrial('t1', 'chicken-treat')).toBe(true);
     await wipeLocalSession({ clips: { kind: 'purge' } });
     expect(await hasFlaggedFoodInTrial('t1', 'chicken-treat')).toBe(false);
+  });
+
+  // CUL-3440: a name still held is one no session has claimed, so a sign out must not lose it.
+  it('keeps a name typed at sign up and not yet claimed', async () => {
+    await holdTypedName('ada@email.com', { firstName: 'Ada', lastName: 'Okafor' });
+    await wipeLocalSession({ clips: { kind: 'purge' } });
+    expect(await readTypedName('ada@email.com')).toEqual({ firstName: 'Ada', lastName: 'Okafor' });
   });
 
   // B-402. The app_config bundle is cached in AsyncStorage, outside the SQLite

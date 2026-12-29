@@ -14,12 +14,10 @@ import { releaseClipHoldsBeforeSignOut } from '../../lib/phoneClips';
 import { colorRoles, theme } from '../../constants/theme';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
 import { PrimaryButton } from '../../components/ui/PrimaryButton';
-import { updateOwnerName } from '../../lib/profile';
 import { coldStartDecision } from '../../lib/authRouting';
 import {
   ConfirmState,
   decideConfirm,
-  ownerNameFromMetadata,
   resolveConfirmLink,
   stateAfterFailedExchange,
 } from '../../lib/emailConfirm';
@@ -104,17 +102,8 @@ export default function ConfirmScreen() {
         return;
       }
 
-      // Signed in. Now write the owner name that signup parked in user metadata,
-      // because this is the first moment a session exists to write it with — with
-      // confirmation ON, signup's own write never runs (no session ⇒ RLS rejects
-      // it), and skipping it here would put "Owner: not recorded" back on every vet
-      // report. Best-effort: a failed write must not strand the owner on this
-      // screen, the name is re-enterable in Profile, and updateOwnerName logs its
-      // own failure.
-      const name = ownerNameFromMetadata(exchanged.user?.user_metadata);
-      if (name && exchanged.user) {
-        await updateOwnerName(exchanged.user.id, name.firstName, name.lastName);
-      }
+      // Signed in. The name she typed at sign up reaches her profile from the root hook
+      // (hooks/useClaimSignUpName.ts), as it does on every other way of signing in.
 
       // Into the app rather than straight to onboarding: usePet (in the tabs
       // layout) reads the durable onboarding gate and sends a new, petless account

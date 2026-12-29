@@ -28,14 +28,14 @@ import {
 } from '../store/historyListStore';
 import { getDb } from './db';
 import { getActiveArrangementsForPet, getBoundaryMarkers, type ActiveArrangementView } from './feedingArrangements';
-import { dateOnlyItemsOf, preRecordItemsOf, type DateOnlyItem, type PreRecordDay } from './historyDays';
+import { dateOnlyItemsOf, preRecordItemsOf, type DateOnlyItem, type HistoryCourse, type PreRecordDay } from './historyDays';
 import { readHistoryCourses, readLookRows, readRecordFacts, readRecordStartDay, readWholeDays, type HistoryRow, type RecordFacts } from './historyQueries';
 import { loadLookDays } from './looks';
 import type { LookDayRow } from './lookDayCounts';
 import { drugDisplayName } from './medications';
 import { examDaysOf, recordChaptersOf, type ChapterInput, type ChapterTrial, type RecordChapter } from './recordChapters';
 import { dayKeysOf, type RecordSection } from './recordList';
-import { recordViewsOf, type RecordView } from './recordViews';
+import { actsAs, recordViewsOf, type RecordView } from './recordViews';
 import { recordWeeksOf, type RecordWeek } from './recordWeeks';
 import type { SpineAnalysisRow } from './spineNode';
 import { trialTargetProtein } from './trialProtein';
@@ -63,6 +63,7 @@ export interface RecordPageData {
   /** The same, dated before the first entry. */
   preRecord: readonly PreRecordDay[];
   arrangements: readonly ActiveArrangementView[];
+  courses: readonly HistoryCourse[];
 }
 
 /** Every weigh-in, never the trend card's window of twelve. */
@@ -160,6 +161,7 @@ export async function readRecordPage(petId: string, today: string): Promise<Reco
     items: dateOnlyItemsOf({ visits: shownVisits, courses, bowls, calls, range }),
     preRecord: preRecordItemsOf({ visits: shownVisits, courses, bowls, calls, recordStart: facts.firsts.record, today }),
     arrangements,
+    courses,
   };
 }
 
@@ -200,12 +202,13 @@ export async function readRecordRows(
   const wanted = dayKeysOf(sections);
   if (wanted.length === 0) return { ...have, timing: EMPTY_TIMING };
   const span = { fromDay: wanted[wanted.length - 1], toDay: wanted[0] };
-  const withLooks = view.kind === 'all' || view.kind === 'noticed';
-  const missing = view.kind === 'noticed' ? [] : wanted.filter((day) => !have.days.has(day));
+  const noticed = actsAs(view) === 'noticed';
+  const withLooks = noticed || actsAs(view) === 'all';
+  const missing = noticed ? [] : wanted.filter((day) => !have.days.has(day));
   const [read, looks, timing] = await Promise.all([
     readWholeDays(petId, missing),
     withLooks ? readLookRows(petId, span) : Promise.resolve(have.looks),
-    view.kind === 'noticed' ? Promise.resolve(EMPTY_TIMING) : readTiming(petId, span),
+    noticed ? Promise.resolve(EMPTY_TIMING) : readTiming(petId, span),
   ]);
   const days = new Map(have.days);
   // A day that answered with no rows is answered: it is never asked for again.

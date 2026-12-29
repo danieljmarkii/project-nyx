@@ -50,19 +50,21 @@ export function ChartBlock({ data, view, lookPet, width, onSettle, ref }: Props)
     [facts, weeks, chapters, views, view, chapterInput, weighIns, looks, lookPet, medicineNames, today],
   );
 
-  const first = weeks[0]?.range.fromDay ?? today;
+  // A date range holds the marker as the record does.
+  const first = view.found?.range.fromDay ?? weeks[0]?.range.fromDay ?? today;
+  const last = view.found?.range.toDay ?? today;
   useImperativeHandle(ref, () => ({
     moveTo: (to) => {
       // Held inside the record, as the marker is: a visit can be dated before the first entry.
-      const held = to < first ? first : to > today ? today : to;
+      const held = to < first ? first : to > last ? last : to;
       chart.current?.moveTo(held);
       show(held);
     },
     day: () => latest.current,
-  }), [first, today, show]);
+  }), [first, last, show]);
 
   if (weeks.length === 0) return null;
-  const held = day < first ? first : day > today ? today : day;
+  const held = day < first ? first : day > last ? last : day;
   const caption = captionOf({ facts, weeks, chapters, view, views, day: held, today });
   return (
     <View>

@@ -20,6 +20,7 @@ import {
   dayHeaderOf,
   filterShowsDay,
   firstDayFor,
+  inRange,
   shiftDay,
   type DayFacts,
   type DayHeaderPart,
@@ -29,7 +30,7 @@ import {
 import type { HistoryRow } from './historyQueries';
 import type { ChapterBreak, RecordChapter } from './recordChapters';
 import { spanDatesText, type RecordCountFacts } from './recordCounts';
-import { viewFiltersOf, type RecordView } from './recordViews';
+import { actsAs, viewFiltersOf, type FoundEntries, type RecordView } from './recordViews';
 
 export type RecordSection =
   | { kind: 'day'; day: string }
@@ -73,6 +74,7 @@ export function recordSectionsOf(input: {
   today: string;
 }): RecordSection[] {
   const { facts, view, breaks, itemDays, today } = input;
+  if (view.found !== undefined) return foundSectionsOf(facts, view, view.found, itemDays, today);
   const filters = viewFiltersOf(view);
   const start = viewStartOf(facts, view);
   if (start === null || start > today) return [];
@@ -113,6 +115,36 @@ export function recordSectionsOf(input: {
   return out;
 }
 
+/**
+ * A search, a filter or a date range, newest first. The days are the ones the read found; no
+ * chapter breaks. A gap is said only where History says one: on the claim's days, before today,
+ * and never under a search or *Noticed*. With no day to show it lays out nothing, and the quiet
+ * state speaks; a date range alone still says which days hold nothing.
+ */
+function foundSectionsOf(facts: RecordCountFacts, view: RecordView, found: FoundEntries, itemDays: ReadonlySet<string>, today: string): RecordSection[] {
+  const everything = actsAs(view) === 'all';
+  const { range, claim } = found;
+  const out: RecordSection[] = [];
+  let gap: { kind: 'unlogged' | 'no-match'; fromDay: string; toDay: string } | null = null;
+  for (let day = range.toDay; day >= range.fromDay; day = shiftDay(day, -1)) {
+    const f = dayFactsOn(facts.days, day);
+    if (found.days.has(day) || (everything && (f.looked || itemDays.has(day)))) {
+      gap = null;
+      out.push({ kind: 'day', day });
+    } else if (day === today) {
+      if (everything) out.push({ kind: 'today-open', day });
+    } else if (claim !== null && inRange(day, claim)) {
+      const kind: 'unlogged' | 'no-match' = f.total === 0 ? 'unlogged' : 'no-match';
+      if (gap !== null && gap.kind === kind) gap.fromDay = day;
+      else {
+        gap = { kind, fromDay: day, toDay: day };
+        out.push(gap);
+      }
+    } else gap = null;
+  }
+  return everything || out.some((s) => s.kind === 'day') ? out : [];
+}
+
 // ── Words ────────────────────────────────────────────────────────────────────────
 
 /** 'Nov 17 to 24, no vomit logged', 'Aug 9 to 22, nothing logged'. */
@@ -122,7 +154,8 @@ export function gapTextOf(s: Extract<RecordSection, { fromDay: string }>, view: 
 }
 
 function noneOf(view: RecordView): string {
-  if (view.kind === 'weight') return 'not weighed';
+  if (actsAs(view) === 'weight') return 'not weighed';
+  if (view.found !== undefined) return absenceText(view.found.filter, view.found.courseName) ?? 'nothing logged';
   const [first, ...rest] = viewFiltersOf(view).map((filter) => absenceText(filter) ?? 'nothing logged');
   // 'no cough or sneeze logged'
   return [first, ...rest.map((text) => text.replace(/^no /, ''))].map((t) => t.replace(/ logged$/, '')).join(' or ') + ' logged';
@@ -132,7 +165,7 @@ function noneOf(view: RecordView): string {
  *  what it carries once. */
 export function headerPartsOf(f: DayFacts, view: RecordView, opts: { isToday: boolean; hasItems: boolean }): DayHeaderPart[] {
   const filters = viewFiltersOf(view);
-  if (filters.length === 1) return dayHeaderOf(f, filters[0], opts);
+  if (filters.length === 1) return dayHeaderOf(f, filters[0], { ...opts, search: view.found !== undefined && view.found.search !== null });
   const logged = filters.filter((filter) => (dayCountFor(f, filter) ?? 0) > 0);
   const parts = logged.map((filter) => dayHeaderOf(f, filter, opts));
   return [...parts.map((p) => p[0]), ...(parts[0]?.slice(1) ?? [])];
@@ -141,9 +174,12 @@ export function headerPartsOf(f: DayFacts, view: RecordView, opts: { isToday: bo
 // ── The rows ─────────────────────────────────────────────────────────────────────
 
 /** The rows a view shows of a day: the same `event_type` rule as its filters' SQL. Under
- *  Noticed the rows are the looks, which are read apart. */
+ *  Noticed the rows are the looks, which are read apart. A search or a filter shows exactly the
+ *  entries it found. */
 export function shownRowsOf(rows: readonly HistoryRow[], view: RecordView): readonly HistoryRow[] {
-  if (view.kind === 'all') return rows;
+  if (actsAs(view) === 'all') return rows;
+  const { found } = view;
+  if (found !== undefined) return rows.filter((r) => found.ids.has(r.id));
   const types: readonly string[] = view.types;
   return rows.filter((r) => types.includes(r.event_type));
 }
@@ -155,6 +191,7 @@ export const CHUNK_DAYS = 24;
 /** What a day draws, for deciding how much to read: never a count anyone sees. */
 function weightOf(facts: RecordCountFacts, view: RecordView, s: RecordSection): number {
   if (s.kind !== 'day') return 1;
+  if (view.found !== undefined) return 1 + (view.found.days.get(s.day)?.length ?? 0);
   const f = dayFactsOn(facts.days, s.day);
   const filters: HistoryFilter[] = viewFiltersOf(view);
   return 1 + filters.reduce((n, filter) => n + (dayCountFor(f, filter) ?? 1), 0);
