@@ -33,6 +33,8 @@
 //                                       sent only under the flag (v1 reads `type`).
 //   ?window=14d | trial | visit         Ask's two windows (CUL-498) and the rundown's visit
 //                                       window, sent only under the flag (v1 reads `window`).
+//   ?type=all                           everything, All time: a door to Patterns once Record is
+//                                       open (CUL-3335). Not an event type, so it reads as All.
 //
 // A course filter keeps the window the link names, All time when it names none: a course
 // can end long before any window the owner is likely to have open.

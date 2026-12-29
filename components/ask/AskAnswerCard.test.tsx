@@ -11,6 +11,11 @@
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../lib/db', () => ({ getDb: jest.fn() }));
 jest.mock('../../lib/historyWindowFacts', () => ({ readWindowFacts: jest.fn() }));
+let mockRecordOn = false;
+jest.mock('../../hooks/useAppConfig', () => {
+  const actual = jest.requireActual('../../hooks/useAppConfig');
+  return { ...actual, useAllowlistFlag: (key: string) => (key === 'record' ? mockRecordOn : actual.useAllowlistFlag(key)) };
+});
 jest.mock('./AskAnswerComponent', () => ({ AskAnswerComponent: () => null }));
 
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
@@ -71,6 +76,7 @@ function renderCard(window: string) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRecordOn = false;
   usePetStore.setState({ pets: [PET], activePet: PET });
 });
 
@@ -125,5 +131,19 @@ describe('the windows History reproduces (HV-11, CUL-498)', () => {
     await waitFor(() => expect(errors).toHaveBeenCalled());
     expect(view.getByLabelText('Open in Patterns')).toBeTruthy();
     errors.mockRestore();
+  });
+});
+
+describe('an answer that names no symptom: the door to Patterns, in both states of `record` (CUL-3335)', () => {
+  it.each([
+    [false, { pathname: '/insights' }],
+    [true, { pathname: '/(tabs)/history', params: { type: 'all' } }],
+  ])('record open: %s', (open, nav) => {
+    mockRecordOn = open;
+    const onTapThrough = jest.fn();
+    const meals = { ...body('7d'), provenance: { window: null, denominator: '12 meals', tapThrough: { kind: 'filter' as const, window: '7d' } } };
+    const view = render(<AskAnswerCard body={meals} petName="Rex" onAsk={jest.fn()} onTapThrough={onTapThrough} />);
+    fireEvent.press(view.getByLabelText('Open in Patterns'));
+    expect(onTapThrough.mock.calls).toEqual([[nav]]);
   });
 });

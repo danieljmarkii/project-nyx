@@ -33,6 +33,13 @@
 // And the registry cannot go stale: every sender still spells the route or names its row's
 // builder, and every builder file still spells it.
 //
+// ── THE DOORS TO PATTERNS (CUL-3335) ──────────────────────────────────────────────────
+//
+// With `record` open, Patterns is Record, so a door to Patterns that nobody listed would open the
+// old screen, or nothing once it is deleted. The same detectors run again over `/insights`, with
+// `PATTERNS_DOORS` as the registry. A row there is a door to History's route too, so the first
+// pass reads both lists.
+//
 // ── BLIND SPOTS, STATED (C-38: an undocumented one reads as coverage) ─────────────────
 //
 //   • A route ASSEMBLED from pieces, none of which opens with the route
@@ -53,6 +60,8 @@
 //     declaration is read as part of it, and a name inside a string counts as a mention.
 //   • A bare relative segment ('history' with no slash and no query) is not a route to this
 //     detector: the same spelling is every `kind: 'history'` in the codebase.
+//   • Patterns' deep screens (`/insights/timing`, `/insights/[metric]`) are not Patterns' page and
+//     are not read: Record's cards open them (Record spec §2.5). Pinned below.
 //   • `.js` files and anything under a `NOT_SCANNED` directory are not read.
 //   • `blankComments`'s own limit: a quote inside a regex literal or JSX text can leave a
 //     comment unblanked, which can only ADD a finding (a route quoted in that comment), never
@@ -63,7 +72,7 @@ import * as path from 'path';
 
 import { blankComments } from './blankComments';
 import { createFixtureRoot, removeFixtureRoot, writeFixture } from './fixtureRoot';
-import { HISTORY_DOORS, type HistoryDoor } from '../lib/historyDoors';
+import { HISTORY_DOORS, PATTERNS_DOORS, type HistoryDoor, type PatternsDoor } from '../lib/historyDoors';
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
@@ -79,10 +88,13 @@ const NOT_SCANNED: Readonly<Record<string, string>> = {
 };
 
 /** A string literal that opens with a route to History (detector a). */
-const ROUTE_RE = /(['"`])(?:nyx:\/\/\/?)?(?:\/(?:\(tabs\)\/)?history(?=[?#'"`$/])|history(?=[?#]))/;
+const HISTORY_RE = /(['"`])(?:nyx:\/\/\/?)?(?:\/(?:\(tabs\)\/)?history(?=[?#'"`$/])|history(?=[?#]))/;
+
+/** A string literal that is Patterns' own page: `/insights`, never a screen under it. */
+const PATTERNS_RE = /(['"`])(?:nyx:\/\/\/?)?\/?insights(?:\/index)?(?=[?#'"`])/;
 
 /** A row as the detectors read it: the fixtures below build their own. */
-type DoorRow = Pick<HistoryDoor, 'id' | 'senders' | 'builder'>;
+type DoorRow = Pick<HistoryDoor | PatternsDoor, 'id' | 'senders' | 'builder'>;
 
 function scannedDirs(root: string): string[] {
   return fs
@@ -112,11 +124,13 @@ function readSources(root: string): Map<string, string> {
   return out;
 }
 
+const nameOf = (route: RegExp) => (route === PATTERNS_RE ? 'a door to Patterns' : 'a route to History');
+
 const namesFn = (code: string, fn: string) => new RegExp(`\\b${fn}\\b`).test(code);
 
 /** Every file that spells a route to History (detector a). */
-function routeFiles(sources: Map<string, string>): string[] {
-  return [...sources].filter(([, code]) => ROUTE_RE.test(code)).map(([rel]) => rel);
+function routeFiles(sources: Map<string, string>, route: RegExp = HISTORY_RE): string[] {
+  return [...sources].filter(([, code]) => route.test(code)).map(([rel]) => rel);
 }
 
 const DECL_RE = /^(export\s+)?(?:default\s+)?(?:async\s+)?(function\*?|const|let|var|class|type|interface|enum)\s+([A-Za-z_$][\w$]*)/;
@@ -135,9 +149,9 @@ function declarations(code: string): { name: string; exported: boolean; kind: st
 
 /** The functions a file exports that spell a route to History, directly or through another
  *  top-level declaration of the same file that does (detector c). Types never navigate. */
-function routeFunctions(code: string): string[] {
+function routeFunctions(code: string, route: RegExp = HISTORY_RE): string[] {
   const decls = declarations(code).filter((d) => d.kind !== 'type' && d.kind !== 'interface');
-  const spells = new Set(decls.filter((d) => ROUTE_RE.test(d.text)).map((d) => d.name));
+  const spells = new Set(decls.filter((d) => route.test(d.text)).map((d) => d.name));
   for (let grew = true; grew; ) {
     grew = false;
     for (const d of decls) {
@@ -155,15 +169,15 @@ function routeFunctions(code: string): string[] {
 }
 
 /** Findings: a route or a builder named by a file no row accounts for. */
-function unregistered(sources: Map<string, string>, doors: readonly DoorRow[]): string[] {
+function unregistered(sources: Map<string, string>, doors: readonly DoorRow[], route: RegExp = HISTORY_RE): string[] {
   const findings: string[] = [];
   const known = new Set<string>();
   for (const d of doors) {
     d.senders.forEach((s) => known.add(s));
     if (d.builder) known.add(d.builder.file);
   }
-  for (const rel of routeFiles(sources)) {
-    if (!known.has(rel)) findings.push(`${rel}: spells a route to History and is no row's sender or builder`);
+  for (const rel of routeFiles(sources, route)) {
+    if (!known.has(rel)) findings.push(`${rel}: spells ${nameOf(route)} and is no row's sender or builder`);
   }
   const builders = new Map<string, { file: string; senders: Set<string> }>();
   for (const d of doors) {
@@ -175,23 +189,23 @@ function unregistered(sources: Map<string, string>, doors: readonly DoorRow[]): 
   for (const [fn, { file, senders }] of builders) {
     for (const [rel, code] of sources) {
       if (rel === file || rel === REGISTRY || senders.has(rel)) continue;
-      if (namesFn(code, fn)) findings.push(`${rel}: calls ${fn}, a builder of a route to History, and is not its row's sender`);
+      if (namesFn(code, fn)) findings.push(`${rel}: calls ${fn}, a builder of ${nameOf(route)}, and is not its row's sender`);
     }
   }
   const builderFiles = new Set([...builders.values()].map((b) => b.file));
   for (const file of builderFiles) {
     const code = sources.get(file);
     if (code === undefined) continue;
-    for (const fn of routeFunctions(code)) {
+    for (const fn of routeFunctions(code, route)) {
       const registered = [...builders].some(([name, b]) => name === fn && b.file === file);
-      if (!registered) findings.push(`${file}: exports ${fn}, which builds a route to History and is no row's builder`);
+      if (!registered) findings.push(`${file}: exports ${fn}, which builds ${nameOf(route)} and is no row's builder`);
     }
   }
   return findings;
 }
 
 /** Findings: a row that no longer describes the code (it would pass over nothing). */
-function staleRows(sources: Map<string, string>, doors: readonly DoorRow[]): string[] {
+function staleRows(sources: Map<string, string>, doors: readonly DoorRow[], route: RegExp = HISTORY_RE): string[] {
   const findings: string[] = [];
   for (const d of doors) {
     for (const s of d.senders) {
@@ -200,13 +214,13 @@ function staleRows(sources: Map<string, string>, doors: readonly DoorRow[]): str
         findings.push(`${d.id}: sender ${s} is not a scanned source file`);
         continue;
       }
-      if (!ROUTE_RE.test(code) && !(d.builder && namesFn(code, d.builder.fn))) {
-        findings.push(`${d.id}: sender ${s} neither spells a route to History nor calls ${d.builder?.fn ?? 'a builder'}`);
+      if (!route.test(code) && !(d.builder && namesFn(code, d.builder.fn))) {
+        findings.push(`${d.id}: sender ${s} neither spells ${nameOf(route)} nor calls ${d.builder?.fn ?? 'a builder'}`);
       }
     }
     if (d.builder) {
       const code = sources.get(d.builder.file);
-      if (code === undefined || !ROUTE_RE.test(code)) findings.push(`${d.id}: builder file ${d.builder.file} does not spell the route`);
+      if (code === undefined || !route.test(code)) findings.push(`${d.id}: builder file ${d.builder.file} does not spell the route`);
       else if (!new RegExp(`export function ${d.builder.fn}\\b`).test(code)) findings.push(`${d.id}: ${d.builder.file} exports no ${d.builder.fn}`);
     }
   }
@@ -219,11 +233,23 @@ describe('every link into History is a registered door (AC 36)', () => {
   const sources = readSources(REPO_ROOT);
 
   it('no file spells or builds a route to History without a row in lib/historyDoors.ts', () => {
-    expect(unregistered(sources, HISTORY_DOORS)).toEqual([]);
+    expect(unregistered(sources, [...HISTORY_DOORS, ...PATTERNS_DOORS])).toEqual([]);
   });
 
   it('no row is stale: each sender still links, each builder still spells the route', () => {
     expect(staleRows(sources, HISTORY_DOORS)).toEqual([]);
+  });
+
+  it('no file spells or builds a door to Patterns without a row in PATTERNS_DOORS, and no row is stale', () => {
+    expect(unregistered(sources, PATTERNS_DOORS, PATTERNS_RE)).toEqual([]);
+    expect(staleRows(sources, PATTERNS_DOORS, PATTERNS_RE)).toEqual([]);
+  });
+
+  it('the Patterns scan is not vacuous: it finds the chip, the two builders beside the registry, and Home by the hop', () => {
+    expect(routeFiles(sources, PATTERNS_RE)).toEqual(['app/ask.tsx', 'lib/ask.ts', 'lib/historyDoors.ts', 'lib/historyScreen.ts']);
+    for (const f of ['components/surfaces/signal/SignalZoneFoot.tsx', 'components/surfaces/home/CoverageDoor.tsx']) {
+      expect(sources.get(f)).toMatch(/\bpatternsHref\b/);
+    }
   });
 
   it('the scan is not vacuous: it finds routes in each directory the spec names, read off the repository', () => {
@@ -355,6 +381,34 @@ describe('the detectors, over a fixture repository', () => {
       'ask-chip: sender app/gone.tsx neither spells a route to History nor calls a builder',
       'rundown: sender app/missing.tsx is not a scanned source file',
       'rundown: lib/links.ts exports no linkIt',
+    ]);
+  });
+
+  it('finds Patterns\' own page in every shape, and none of its deep screens', () => {
+    const shapes: Record<string, string> = {
+      'app/a.tsx': "router.push('/insights');",
+      'app/b.tsx': 'router.replace({ pathname: "/insights", params: {} });',
+      'components/c.tsx': 'router.push(`/insights?ts=${n}`);',
+      'widgets/d.tsx': "Linking.openURL('nyx:///insights');",
+      'app/e.tsx': 'const x = <Link href="/insights/index">Patterns</Link>;',
+    };
+    for (const [rel, src] of Object.entries(shapes)) writeFixture(root, rel, src);
+    writeFixture(
+      root,
+      'app/deep.tsx',
+      ["router.push('/insights/timing');", "router.push({ pathname: '/insights/[metric]', params: { metric } });", 'router.push(`/insights/${metric}`);', "// router.push('/insights') in a comment"].join('\n'),
+    );
+    expect(routeFiles(readSources(root), PATTERNS_RE).sort()).toEqual(Object.keys(shapes).sort());
+    expect(unregistered(readSources(root), [row({ senders: ['app/a.tsx'] })], PATTERNS_RE)).toHaveLength(Object.keys(shapes).length - 1);
+  });
+
+  it('a new caller of the builder of a door to Patterns is a new door', () => {
+    writeFixture(root, 'lib/doors.ts', "export function toPatterns(open: boolean) { return open ? '/(tabs)/history' : '/insights'; }");
+    writeFixture(root, 'app/known.tsx', 'router.push(toPatterns(true));');
+    writeFixture(root, 'app/new.tsx', 'router.push(toPatterns(false));');
+    const doors = [row({ senders: ['app/known.tsx'], builder: { file: 'lib/doors.ts', fn: 'toPatterns' } })];
+    expect(unregistered(readSources(root), doors, PATTERNS_RE)).toEqual([
+      "app/new.tsx: calls toPatterns, a builder of a door to Patterns, and is not its row's sender",
     ]);
   });
 

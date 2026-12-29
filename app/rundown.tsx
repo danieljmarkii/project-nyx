@@ -8,10 +8,11 @@ import { WhorlSpinner } from '../components/brand/WhorlSpinner';
 import { RundownBlock } from '../components/ask/RundownBlock';
 import { resolveRecordPetName, usePetStore } from '../store/petStore';
 import { buildRundown, rundownToPlainText, type Rundown, type RundownTap } from '../lib/rundown';
-import { rundownHistoryHref } from '../lib/historyDoors';
+import { patternsHref, rundownHistoryHref } from '../lib/historyDoors';
 import { profileFocusHref } from '../lib/profileFocus';
 import { REPORT_PET_GONE, reportHref } from '../lib/reportRoute';
 import { VISIT_PAGE_ROUTE } from '../lib/visitPageDoors';
+import { useAllowlistFlag } from '../hooks/useAppConfig';
 import { useTodayKey } from '../hooks/useTodayKey';
 
 // The vet-visit rundown (Ask / B-228 PR A6, spec §3.3 + mock §7): the deterministic,
@@ -50,13 +51,16 @@ type Status = 'loading' | 'ready' | 'error' | 'gone';
 // lands at the top of the profile and leaves the owner scrolling for the card in
 // the consult room (CUL-753). An active course's tile carries its med key and lands on
 // that course's row (CUL-1350); *None active* names none and takes the section.
-function navigateTo(tap: RundownTap, historyScoped: boolean): void {
+//
+// The appetite tile's door to Patterns is registered there too: with Record open it is Record's
+// Eating view, under the same rule for another pet's rundown (All, on the pet on screen).
+function navigateTo(tap: RundownTap, historyScoped: boolean, recordOpen: boolean): void {
   switch (tap.kind) {
     case 'symptom':
       router.push({ pathname: '/insights/[metric]', params: { metric: tap.symptomType } });
       return;
     case 'patterns':
-      router.push('/insights');
+      router.push(patternsHref(recordOpen, historyScoped ? 'meal' : 'all'));
       return;
     case 'weight':
       router.push(profileFocusHref({ focus: 'weight', nowMs: Date.now() }));
@@ -110,6 +114,7 @@ export default function RundownScreen() {
 
 function PlainRundown({ subject }: { subject?: string }) {
   const activePet = usePetStore((s) => s.activePet);
+  const recordOpen = useAllowlistFlag('record');
   const insets = useSafeAreaInsets();
   const [status, setStatus] = useState<Status>('loading');
   const [rundown, setRundown] = useState<Rundown | null>(null);
@@ -245,7 +250,7 @@ function PlainRundown({ subject }: { subject?: string }) {
             <RundownBlock
               rundown={rundown}
               petName={rundown.petName}
-              onTap={(tap) => navigateTo(tap, rundownPetId !== null && rundownPetId === petId)}
+              onTap={(tap) => navigateTo(tap, rundownPetId !== null && rundownPetId === petId, recordOpen)}
             />
           </ScrollView>
 
