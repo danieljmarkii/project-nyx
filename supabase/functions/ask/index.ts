@@ -97,6 +97,10 @@ import {
   modelTools,
   VISIT_RULE,
   WORDS_UNREAD_RULE,
+  WORDS_UNREAD_LINE,
+  WORDS_UNREAD_HEADLINE,
+  EARLIER_ANSWER_WITHHELD,
+  dropWordsDenials,
 } from './answer.ts'
 // CUL-3032 (§6.6): the visit summary, read by visits.ts with this caller's own client. This file
 // names no vet table (guards/visitReaders.test.ts MUST_STAY_CLEAN).
@@ -291,12 +295,11 @@ export async function runAskLoop(
   //
   // CUL-3340: an earlier answer can quote a note Ask read under a yes the owner has since taken
   // back, and the phone sends that answer again with the next question. So without a standing yes
-  // only the owner's own turns go; a follow-up still has the questions it follows.
+  // each earlier answer is a fixed stub; a follow-up still has the questions it follows.
   const wordsAllowed = ctx.wordsAllowed === true
   const priorMessages: ClaudeMessage[] = conversation
-    .filter((t) => wordsAllowed || t.role === 'user')
     .slice(-MAX_CONTEXT_TURNS)
-    .map((t) => ({ role: t.role, content: t.content }))
+    .map((t) => ({ role: t.role, content: wordsAllowed || t.role === 'user' ? t.content : EARLIER_ANSWER_WITHHELD }))
 
   const messages: ClaudeMessage[] = [
     ...priorMessages,
@@ -327,7 +330,7 @@ export async function runAskLoop(
           model,
           max_tokens: VISION_MAX_TOKENS,
           system: (generalEnabled ? GENERAL_SYSTEM_PROMPT : SYSTEM_PROMPT) + (visitRecall ? VISIT_RULE : '') + (wordsAllowed ? '' : WORDS_UNREAD_RULE),
-          tools: modelTools(visitRecall),
+          tools: modelTools(visitRecall, wordsAllowed),
           tool_choice: { type: 'any' }, // force a tool call each turn — never free prose
           messages,
         }),
@@ -489,6 +492,13 @@ function finalizeAnswer(
     if (mentionsPhotoAppearance(headline)) headlineOut = SCRUBBED_READ_HEADLINE
     if (mentionsPhotoAppearance(detail)) detailOut = ''
   }
+  // CUL-3340: with the owner's words unread, no sentence may say there are none.
+  const wordsUnread = !isGeneral && ctx.wordsAllowed !== true
+  if (wordsUnread) {
+    headlineOut = dropWordsDenials(headlineOut)
+    detailOut = dropWordsDenials(detailOut)
+    if (!headlineOut && !detailOut) headlineOut = WORDS_UNREAD_HEADLINE
+  }
   const combined = `${headlineOut} ${detailOut}`.trim()
   const care = careNamesFrom(captured, { ...ctx, question })
   const verdict = validateAnswer({
@@ -525,7 +535,12 @@ function finalizeAnswer(
   // §7.7 structural fix). Build it from the most-recent read_photo result this turn (the
   // full, un-redacted captured one), regardless of which tool the model featured.
   const photoRead = [...captured].reverse().find((c) => c.name === 'read_photo')?.result
-  const readLine = photoRead ? buildReadLine(photoRead as PhotoReadResult, ctx.petName) : null
+  const photoLine = photoRead ? buildReadLine(photoRead as PhotoReadResult, ctx.petName) : null
+  // The fixed line goes last, after every screen, so none can remove it. It joins the photo's line
+  // when there is one: "no blood flagged" is where an unread note matters most, and that line also
+  // survives beside a visit.
+  const readLine = wordsUnread && photoLine ? `${photoLine} ${WORDS_UNREAD_LINE}` : photoLine
+  const withWordsLine = (d: string) => wordsUnread && !photoLine ? `${d} ${WORDS_UNREAD_LINE}`.trim() : d
 
   const outcome: AskOutcome = isGeneral ? 'general' : sawSafetyFinding ? 'relayed_safety' : 'answer'
   if (visitResults.length > 0) {
@@ -552,7 +567,7 @@ function finalizeAnswer(
     outcome,
     substantive: isSubstantiveOutcome(outcome),
     headline: headlineOut || detailOut,
-    detail: headlineOut ? detailOut : '',
+    detail: withWordsLine(headlineOut ? detailOut : ''),
     component,
     provenance,
     safetyLead: null, // attached structurally by the handler from the engine's live findings

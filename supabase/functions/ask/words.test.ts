@@ -8,7 +8,7 @@
 
 import * as assert from 'node:assert/strict'
 import { handler } from './index.ts'
-import { WORDS_UNREAD_RULE } from './answer.ts'
+import { dropWordsDenials, EARLIER_ANSWER_WITHHELD, modelTools, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE } from './answer.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
 type Row = Record<string, unknown>
@@ -47,24 +47,27 @@ function columns(select: string): string[] {
   return [...out, cur].map((c) => c.trim().split(/[!(:]/)[0]).filter(Boolean)
 }
 
-interface Run { sent: string[]; selects: string[]; body: Row }
+interface Run { sent: string[]; selects: string[]; body: Row; consentKeys: string[] }
+interface Say { headline: string; detail: string; photo?: boolean }
+const PLAIN: Say = { headline: 'Biscuit vomited, and it is in the record.', detail: '' }
 
-async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFails = false): Promise<Run> {
+async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFails = false, say: Say = PLAIN, over: Row = {}): Promise<Run> {
   const sent: string[] = []
   const selects: string[] = []
+  const consentKeys: string[] = []
   let live = false // the photo read Ask runs itself has written its row
   const tool = (name: string, input: Row) => ({ type: 'tool_use', id: `t-${name}-${sent.length}`, name, input })
   // Every tool that can carry an entry's words, then an answer.
   const script = [
     [tool('recent_events', { window: '30d' }), tool('last_symptom', { symptom_type: 'vomit' })],
-    [tool('recall_event', { event_id: EVENT }), tool('read_photo', { event_id: EVENT }), tool('read_photo', { event_id: FRESH })],
-    [tool('provide_answer', { headline: 'Biscuit vomited, and it is in the record.', detail: '', feature_tool: 'recent_events' })],
+    [tool('recall_event', { event_id: EVENT }), ...(say.photo === false ? [] : [tool('read_photo', { event_id: EVENT }), tool('read_photo', { event_id: FRESH })])],
+    [tool('provide_answer', { headline: say.headline, detail: say.detail, feature_tool: 'recent_events' })],
   ]
   const tables: Record<string, () => Row[]> = {
     pets: () => [{ id: PET, user_id: UID, name: 'Biscuit', species: 'dog' }],
     app_config: () => [{ key: 'ask_enabled', value: { enabled: false, allowlist: [UID] } }],
     events: () => [event(EVENT, 30), event(FRESH, 5)],
-    event_ai_analysis: () => live ? [read(EVENT), read(FRESH)] : [read(EVENT)],
+    event_ai_analysis: () => (live ? [read(EVENT), read(FRESH)] : [read(EVENT)]).map((r) => ({ ...r, ...over })),
   }
   const net = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : String(input))
@@ -76,6 +79,7 @@ async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFa
     if (url.pathname.startsWith('/functions/')) { live = true; return Response.json({ success: true }) }
     if (url.pathname.includes('/rpc/')) return Response.json([{ day_count: 1, month_count: 1 }])
     const table = url.pathname.split('/').pop()!
+    if (table === 'ai_consent') consentKeys.push(new Headers(init?.headers).get('apikey') ?? '')
     if (table === 'ai_consent' && (consent === 'fails' || (readingFails && (url.searchParams.get('select') ?? '').includes('scope')))) return Response.json({ message: 'unreachable' }, { status: 500 })
     const select = url.searchParams.get('select') ?? '*'
     selects.push(`${table}: ${select}`)
@@ -103,7 +107,7 @@ async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFa
       method: 'POST', headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json' },
       body: JSON.stringify({ pet_id: PET, question: 'What happened last time?', conversation, timezone: 'America/New_York' }),
     }))
-    return { sent, selects, body: await res.json() }
+    return { sent, selects, body: await res.json(), consentKeys }
   } finally {
     globalThis.fetch = real.fetch
     Deno.env.get = real.env
@@ -119,7 +123,8 @@ Deno.test('CUL-3340 — with both yeses the words are sent, so the search below 
   assert.equal(body.outcome, 'answer')
   assert.equal(sent.length, 3)
   for (const mark of [...FIELDS, EARLIER]) assert.ok(sent.some((b) => b.includes(mark)), `${mark} was not sent under a yes`)
-  assert.ok(sent.every((b) => !b.includes('WORDS YOU CANNOT SEE')))
+  assert.ok(sent.every((b) => !b.includes('WORDS YOU CANNOT SEE') && !b.includes(EARLIER_ANSWER_WITHHELD)))
+  assert.ok(!JSON.stringify(body).includes(WORDS_UNREAD_LINE))
 })
 
 const NO: [string, Row[], boolean?][] = [
@@ -132,7 +137,8 @@ const NO: [string, Row[], boolean?][] = [
 ]
 for (const [name, consent, readingFails] of NO) {
   Deno.test(`CUL-3340 — ${name}: Ask answers, and none of the words is fetched or sent`, opts, async () => {
-    const { sent, selects, body } = await ask(consent, BEFORE, readingFails)
+    const { sent, selects, body, consentKeys } = await ask(consent, BEFORE, readingFails)
+    assert.deepEqual(consentKeys, ['service', 'service'])
     assert.equal(body.outcome, 'answer')
     assert.equal(sent.length, 3)
     for (const b of sent) {
@@ -141,6 +147,7 @@ for (const [name, consent, readingFails] of NO) {
       assert.ok(system.endsWith(WORDS_UNREAD_RULE))
       // The owner's own earlier question still goes; a field that was not read is absent, never null.
       assert.ok(JSON.stringify(messages).includes('When did Biscuit last vomit?'))
+      assert.equal(messages[1].content, EARLIER_ANSWER_WITHHELD)
       assert.doesNotMatch(JSON.stringify(messages), /\\"(note|description|foreignMaterialNote)\\"/)
     }
     // The photo read Ask ran itself was re-read too, so both reads of that table are covered.
@@ -149,6 +156,7 @@ for (const [name, consent, readingFails] of NO) {
     // The signs stay: blood and the foreign object still reach the model, and the owner's line says so.
     assert.match(sent[1], /\\"flags\\":\[\\"blood\\",\\"foreign_material\\"\]/)
     assert.match(String(body.readLine), /what looks like blood/)
+    assert.ok(String(body.readLine).endsWith(WORDS_UNREAD_LINE))
     assert.ok(!FIELDS.some((m) => JSON.stringify(body).includes(m)))
   })
 }
@@ -159,4 +167,36 @@ Deno.test('CUL-3340 — no yes to AI at all, or a consent read that fails: nothi
     assert.deepEqual(sent, [])
     assert.ok(!selects.some((s) => s.startsWith('events:')))
   }
+})
+
+// rls-privacy pass 1, blocking 2: the server, not the prompt, keeps an unread note from sounding absent.
+const QUIET = { blood_present: 'none', foreign_material_present: 'no', recommendation: 'monitor', read_text: null }
+const NEVER = [yes('ai_boundary')]
+
+Deno.test('CUL-3340 — a model that denies the note is cut, and the fixed line always reaches the owner', opts, async () => {
+  const lie = { headline: 'No blood was logged or noted for that one.', detail: 'There is no note on that entry.' }
+  const caveat = { headline: 'It was logged yesterday.', detail: "I can't see your notes or the read's description, so a note could hold more." }
+  for (const say of [lie, caveat]) for (const photo of [true, false]) {
+    const { body } = await ask(NEVER, [], false, { ...say, photo }, QUIET)
+    const words = `${body.headline} ${body.detail} ${body.readLine ?? ''}`
+    assert.equal(body.outcome, 'answer')
+    assert.equal(words.split(WORDS_UNREAD_LINE).length - 1, 1, words)
+    assert.doesNotMatch(words, /no note|noted/i)
+    if (say === lie) assert.equal(body.headline, WORDS_UNREAD_HEADLINE)
+  }
+  // Under a yes the note was read, so the same words are the model's to say.
+  const { body } = await ask([yes('ai_boundary'), yes('record_reading')], [], false, { ...lie, photo: false }, QUIET)
+  assert.equal(body.detail, lie.detail)
+})
+
+Deno.test('CUL-3340 — dropWordsDenials: a denial goes; a count, a sign and a call to the vet stay', () => {
+  for (const s of ['There is no note on that entry.', "You didn't write anything about it.", 'Nothing was described.', 'It was logged without a note.', 'The note is blank.']) assert.equal(dropWordsDenials(s), '', s)
+  for (const s of ['3 vomiting episodes are logged this month.', 'No vomiting is logged this week.', 'Blood was noted on that one.', "Don't wait: blood was noted, so call your vet now."]) assert.equal(dropWordsDenials(s), s)
+  assert.equal(dropWordsDenials('It was logged on Dec 3. There is no note.'), 'It was logged on Dec 3.')
+})
+
+Deno.test('CUL-3340 — without a yes no tool promises a note', () => {
+  const promises = (allowed: boolean) => modelTools(false, allowed).filter((t) => /(its|date,) note\b/.test(String(t.description))).map((t) => t.name)
+  assert.deepEqual(promises(true), ['last_symptom', 'recent_events', 'recall_event'])
+  assert.deepEqual(promises(false), [])
 })
