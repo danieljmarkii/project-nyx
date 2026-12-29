@@ -22,7 +22,7 @@ import { stripSqlComments } from './sqlComments';
 
 const DIR = join(__dirname, '..', 'supabase', 'migrations');
 const NUMBER = 138;
-const PROVEN = '6fbab1e5440079d71435849e6a35238f64f5fd680a997886a1a9084de81960cd';
+const PROVEN = 'ce4691052e874488dbdae34f4a563cf393a9aaac953f762189194db663c65d15';
 
 const squash = (s: string): string => s.replace(/\s+/g, ' ').trim();
 const hashOf = (sql: string): string => createHash('sha256').update(squash(sql)).digest('hex');

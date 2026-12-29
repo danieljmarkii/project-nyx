@@ -72,6 +72,13 @@ q "CREATE FUNCTION public.probe_slow() RETURNS trigger LANGUAGE plpgsql AS 'BEGI
 q "$(as_owner "SELECT set_config('probe.slow', '1', true); SELECT 1 FROM public.ai_signals WHERE pet_id = '$P' AND signal_text = 'B' FOR UPDATE; $gone")" >/dev/null 2>&1 & w=$!
 sleep 0.3; ok=1; q "$(as_owner "$(save A)")" >/dev/null 2>&1 || ok=0; wait $w || ok=0
 say "an old delete of two rows and a save between them: no deadlock" "$ok $(rows)" "1 A"
+
+# The same delete over two LATER rows, holding the first: the save must not stand
+# down for the second, which is about to go too.
+reset "$(put B) INSERT INTO public.ai_signals (pet_id, signal_text, generated_at) VALUES ('$P', 'C', '2026-01-01 10:02Z');"
+q "$(as_owner "SELECT set_config('probe.slow', '1', true); SELECT 1 FROM public.ai_signals WHERE pet_id = '$P' AND signal_text = 'B' FOR UPDATE; $gone")" >/dev/null 2>&1 & w=$!
+sleep 0.3; ok=1; q "$(as_owner "$(save A)")" >/dev/null 2>&1 || ok=0; wait $w || ok=0
+say "an old delete of two later rows and a save before them: the save stands" "$ok $(rows)" "1 A"
 q "DROP TRIGGER zz_slow ON public.ai_signals;"
 
 # A reader during a save finds the old row, at once.

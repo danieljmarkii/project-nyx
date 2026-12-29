@@ -30,8 +30,9 @@
 -- A trigger that chose between the two was built and broken in review: choosing
 -- by count kept two mild warnings over one "call today". So that code is left
 -- exactly as it is, two rows included, until it is gone. While old and new code
--- overlap in a rollout, an old insert can still leave a second row; the next
--- save removes it.
+-- overlap in a rollout, an old insert can still leave a second row, and an old
+-- delete can still remove a newer one. The next save that started later than both
+-- rows leaves one.
 --
 -- A DATE IN THE FUTURE
 -- ------------------------------------------------------------
@@ -50,9 +51,11 @@
 -- Each statement below sees what committed while it waited (READ COMMITTED).
 -- A later row is locked before it is trusted, SKIP LOCKED. No other save can hold
 -- it (they queue on the pet), so whoever does is old code deleting it, or the
--- owner's own write: this build is then saved, which can leave a second row,
--- never none. Waiting for it instead deadlocked with an old delete of two rows,
--- which holds the later one and wants the older one this save holds.
+-- owner's own write. Then this build is saved. Waiting for it instead deadlocked
+-- with an old delete of two rows, which holds the later one and wants the older
+-- one this save holds. The cost: if that delete is rolled back, two rows stay,
+-- and Home, which reads the last to expire, may show the older. Today's code
+-- would have deleted the later one.
 --
 -- WHO
 -- ------------------------------------------------------------
@@ -78,9 +81,9 @@
 --   After:        the VERIFY block at the foot, then get_advisors.
 -- ============================================================
 
--- Returns 'saved', or 'newer_kept' when a row that started later is there and
--- this build was not written. An equal start saves. p_expires_at NULL takes the
--- column's own default life (005).
+-- Returns 'saved', or 'newer_kept' when a row that started later is there, and no
+-- other write holds one, and this build was not written. An equal start saves.
+-- p_expires_at NULL takes 24 hours, the same as the column's default (005).
 CREATE FUNCTION public.save_ai_signal(
   p_pet_id             UUID,
   p_generated_at       TIMESTAMPTZ,
@@ -100,6 +103,8 @@ SET search_path = ''
 AS $$
 DECLARE
   v_latest_real TIMESTAMPTZ;
+  v_later       INTEGER;
+  v_held        INTEGER;
 BEGIN
   PERFORM 1 FROM public.pets p WHERE p.id = p_pet_id FOR NO KEY UPDATE;
   IF NOT FOUND THEN
@@ -122,13 +127,24 @@ BEGIN
    WHERE s.pet_id = p_pet_id
      AND (s.generated_at <= p_generated_at OR s.generated_at > v_latest_real);
 
-  PERFORM 1
+  -- Stand down only if every later row could be locked. One that could not is
+  -- being deleted or rewritten, and an old delete that holds one of two will take
+  -- the other as well. One statement, so both counts read the same rows.
+  WITH held AS (
+    SELECT s.id
+      FROM public.ai_signals s
+     WHERE s.pet_id = p_pet_id
+       AND s.generated_at > p_generated_at
+       AND s.generated_at <= v_latest_real
+       FOR UPDATE SKIP LOCKED
+  )
+  SELECT count(*), (SELECT count(*) FROM held)
+    INTO v_later, v_held
     FROM public.ai_signals s
    WHERE s.pet_id = p_pet_id
      AND s.generated_at > p_generated_at
-     AND s.generated_at <= v_latest_real
-     FOR UPDATE SKIP LOCKED;
-  IF FOUND THEN
+     AND s.generated_at <= v_latest_real;
+  IF v_later > 0 AND v_held = v_later THEN
     RETURN 'newer_kept';
   END IF;
 
@@ -149,7 +165,7 @@ GRANT EXECUTE ON FUNCTION public.save_ai_signal(uuid, timestamptz, text, boolean
   TO authenticated;
 
 COMMENT ON FUNCTION public.save_ai_signal(uuid, timestamptz, text, boolean, jsonb, jsonb, jsonb, text[], text, timestamptz) IS
-  'CUL-3499: replaces a pet''s saved Signal in one transaction, unless a saved one started later (generated_at; one over 5 minutes ahead of the clock never counts). Returns saved or newer_kept. INVOKER, under ai_signals_owner; a pet that is not the caller''s and one that does not exist are refused alike (C-31).';
+  'CUL-3499: replaces a pet''s saved Signal in one transaction, unless a saved one started later (generated_at; one over 5 minutes ahead of the clock, or held by another write, never counts). Returns saved or newer_kept. INVOKER, under ai_signals_owner; a pet that is not the caller''s and one that does not exist are refused alike (C-31).';
 
 
 -- ============================================================

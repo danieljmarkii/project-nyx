@@ -75,6 +75,7 @@ SELECT probe('F4 five minutes is the line', 'authenticated', a(), $s$DO $d$ BEGI
 SELECT probe('O1 two plain inserts still leave two rows, as today', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, w(1)); PERFORM put(a1(), 'B', -4, calm()); END $d$$s$, 'SELECT shown(a1())', 'ok:A,B');
 SELECT probe('O2 a save over two rows leaves one', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, w(1)); PERFORM put(a1(), 'B', -4, calm()); PERFORM save(a1(), 'C', -3); END $d$$s$, 'SELECT shown(a1())', 'ok:C');
 SELECT probe('O3 a save between two rows leaves the later', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, w(1)); PERFORM put(a1(), 'C', -3, calm()); IF save(a1(), 'B', -4) <> 'newer_kept' THEN RAISE 'no'; END IF; END $d$$s$, 'SELECT shown(a1())', 'ok:C');
+SELECT probe('O6 two later rows, nobody holding them: the save stands down', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'B', -4, calm()); PERFORM put(a1(), 'C', -3, calm()); IF save(a1(), 'A', -5) <> 'newer_kept' THEN RAISE 'no'; END IF; END $d$$s$, 'SELECT shown(a1())', 'ok:B,C');
 SELECT probe('O4 a save touches no other pet', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put('aaaaaaaa-0000-4000-8000-0000000000a2', 'other', -9, '[]'); PERFORM save(a1(), 'B', -4); END $d$$s$, $c$SELECT shown(a1()) || ',' || shown('aaaaaaaa-0000-4000-8000-0000000000a2') || ',' || shown(b1())$c$, 'ok:B,other,B private');
 SELECT probe('O5 another pet''s later row does not stop a save', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put('aaaaaaaa-0000-4000-8000-0000000000a2', 'other', -1, '[]'); IF save(a1(), 'B', -4) <> 'saved' THEN RAISE 'no'; END IF; END $d$$s$, 'SELECT shown(a1())', 'ok:B');
 
@@ -105,5 +106,5 @@ SELECT CASE WHEN got = want THEN 'pass' ELSE 'FAIL' END AS r, label, CASE WHEN g
 DO $$ DECLARE bad int; total int; BEGIN
   SELECT count(*) FILTER (WHERE got IS DISTINCT FROM want), count(*) INTO bad, total FROM probe_results;
   IF bad > 0 THEN RAISE EXCEPTION '% of % probe cases failed', bad, total; END IF;
-  IF total <> 28 THEN RAISE EXCEPTION '% cases ran, not the number written', total; END IF;
+  IF total <> 29 THEN RAISE EXCEPTION '% cases ran, not the number written', total; END IF;
 END $$;
