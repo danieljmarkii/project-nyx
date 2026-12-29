@@ -186,6 +186,16 @@ const ALWAYS_SCANNED = [
   // CUL-1164: a `commitSymptom` import in either reds the build.
   'components/historyV2/DayCard.tsx',
   'components/historyV2/HistoryList.tsx',
+  // Record (CUL-3327): the same rows, `worth_a_call` among them, laid down by its own day and
+  // list, and the one mount of the warning strip. Its spec says the strip fires no haptic (§4),
+  // and a drag that lands on a week of vomits is where a tick would read as natural.
+  'components/record/RecordDay.tsx',
+  'components/record/RecordList.tsx',
+  'components/record/RecordScreen.tsx',
+  'components/record/ChartBlock.tsx',
+  'components/record/RecordChart.tsx',
+  'components/record/WarningStrip.tsx',
+  'hooks/useRecordPage.ts',
   // HV-10 (CUL-1167) — the first paint and a removal's fold. The thread module and its
   // renderer land every row of a day, a photographed vomit's `worth_a_call` among them, and
   // fade a removed one out: "the day drew in" and "the row is gone" are two beats a buzz

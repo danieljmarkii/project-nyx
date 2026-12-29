@@ -45,7 +45,10 @@ export function row(id: string, type: string, when: Date, more: Partial<Populati
 
 /** What `readRecordFacts` + `historyFactsFor` give over All time, from rows. */
 export function factsOf(rows: readonly PopulationRow[], today: string, lookDays: readonly string[] = []): RecordFacts & HistoryFacts {
-  const firsts = firstDaysOf(rows.map((r) => ({ eventType: r.eventType, firstMs: Date.parse(r.occurredAt), firstPhotoMs: null, firstNoteMs: null })), lookDays[0] ?? null);
+  // One line per type, as the SQL groups them: a line per row would leave each type's last day.
+  const firstMs = new Map<string, number>();
+  for (const r of rows) firstMs.set(r.eventType, Math.min(firstMs.get(r.eventType) ?? Infinity, Date.parse(r.occurredAt)));
+  const firsts = firstDaysOf([...firstMs].map(([eventType, ms]) => ({ eventType, firstMs: ms, firstPhotoMs: null, firstNoteMs: null })), lookDays[0] ?? null);
   const range = { fromDay: firsts.record !== null && firsts.record < today ? firsts.record : today, toDay: today };
   return {
     petId: 'pet-1', range, firsts, population: rows,
