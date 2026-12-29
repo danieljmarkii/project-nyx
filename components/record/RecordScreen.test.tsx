@@ -8,7 +8,7 @@
 jest.mock('expo-file-system', () => ({ File: class {} }));
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../lib/sync', () => ({
-  syncNow: jest.fn(async () => undefined),
+  pullToRefresh: jest.fn(async () => true),
   syncPendingEvents: jest.fn(),
   syncPendingFeedingArrangements: jest.fn(),
   ensureEventAttachmentsSynced: jest.fn(),
@@ -94,12 +94,14 @@ jest.mock('expo-sqlite', () => ({
 }));
 const mockRowReads: string[] = [];
 
-import { StyleSheet } from 'react-native';
+import { RefreshControl, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { CHAPTER_INPUT, LOOK_DAYS, RABBIT, TODAY, at, fixtureEntries, spell } from '../../lib/__fixtures__/recordPage';
 import { shiftDay } from '../../lib/historyDays';
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from '../../lib/localSchema';
+import { pullToRefresh } from '../../lib/sync';
+import { REFRESH_NOT_REACHED } from '../../constants/refreshCopy';
 import { MEDICATION_SCHEMA_SQL } from '../../lib/medications';
 import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
 import { claimAnalysisChain } from '../../lib/analysisChain';
@@ -110,6 +112,7 @@ import { useHistoryListStore } from '../../store/historyListStore';
 import { defaultHistoryScope, useHistoryScopeStore } from '../../store/historyScopeStore';
 import { usePetStore, type Pet } from '../../store/petStore';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
+import { useSnackbarStore } from '../../store/snackbarStore';
 import { RecordScreen } from './RecordScreen';
 
 // The fixture's own today, at local noon. Only Date is faked: the reads and the list's timers
@@ -854,6 +857,30 @@ describe('a read that fails, and a record with nothing in it', () => {
     await settle();
     expect(screen.queryByTestId('record-behind')).toBeNull();
     expect(screen.getByTestId('spine-node-unseen')).toBeTruthy();
+  });
+
+  // CUL-3437: a pull with no signal answers false (it does not throw), and the phone re-reads fine.
+  it.each<[string, () => Promise<boolean>, string | null]>([
+    ['read everything', async () => true, null],
+    ['could not read the server', async () => false, REFRESH_NOT_REACHED],
+    ['threw', async () => { throw new Error('Network request failed'); }, REFRESH_NOT_REACHED],
+  ])('a pull whose sync %s', async (_name, sync, said) => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    act(() => useSnackbarStore.getState().hide());
+    try {
+      await open();
+      jest.mocked(pullToRefresh).mockImplementationOnce(sync);
+      await act(async () => {
+        await screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+      });
+      await settle();
+      const bar = useSnackbarStore.getState();
+      expect(bar.visible ? bar.payload?.message : null).toBe(said);
+      expect(screen.queryByTestId('record-behind')).toBeNull();
+    } finally {
+      act(() => useSnackbarStore.getState().hide());
+      warn.mockRestore();
+    }
   });
 
   it('a jump that cannot be read takes down the days it left, and opens where it was asked to', async () => {
