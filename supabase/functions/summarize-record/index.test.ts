@@ -215,6 +215,26 @@ Deno.test('a child row or a food that is not this owner’s gives no name, ratin
   assert(!/refused|Motozol|Whitefish| lb /.test(sent.slice(0, sent.indexOf('</facts>'))), 'another pet’s row was counted')
 })
 
+Deno.test('a mixed bowl: a component on another pet is absent, and another account’s food has no name or label (B2)', async () => {
+  const bowl = (components: Row[]) => {
+    const s = scene()
+    // The bowl is every meal since the visit, so its foods lead the list of foods.
+    for (const e of mine(s).filter((e) => e.event_type === 'meal' && String(e.occurred_at) > '2026-11-20')) {
+      (e.meals as Row[])[0].component_count = components.length
+      e.meal_components = components.map((c, i) => ({ id: `${e.id}-${i}`, pet_id: PET, position: i, share: null, share_source: 'unknown', amount_value: null, amount_unit: null, updated_at: '2026-11-20T00:00:00Z', deleted_at: null, ...c }))
+    }
+    s.draft = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: [], notes: [], chapters: [] }
+    return s
+  }
+  const food = (id: string, name: string, owner = UID) => ({ food_item_id: id, food_label: name, food_items: { id, brand: null, product_name: name, food_type: 'meal', created_by_user_id: owner } })
+  const good = bowl([food('f1', 'Golden Hen'), food('f2', 'Fieldstone Rabbit')])
+  assertEquals((await ask(good, 'write')).body.ok, true)
+  assert(/Golden Hen, logged \d+ times/.test(good.sent[0].body) && good.sent[0].body.includes('Fieldstone Rabbit'), 'the bowl is not read: the case is vacuous')
+  const bad = bowl([food('f1', 'Golden Hen'), food('f2', 'PLANTED food', OTHER), { ...food('f3', 'PLANTED bowl'), pet_id: OTHERS_PET }])
+  assertEquals((await ask(bad, 'write')).body.ok, true)
+  assert(bad.sent[0].body.includes('Golden Hen') && !/PLANTED/.test(bad.sent.map((x) => x.body).join() + JSON.stringify(stored(bad))))
+})
+
 Deno.test('the exact columns read, so a new one is argued here', async () => {
   const s = scene()
   await ask(s, 'write')
@@ -438,6 +458,8 @@ Deno.test('a finding’s urgency is read whatever field holds it (adversarial pa
   const cat = { type: 'intake_decline', priorityClass: 'safety', trigger: 'below_baseline', species: 'cat', daysBelowBaseline: 2, lastFullMealIso: '2026-12-19T10:00:00Z', refusedFoodLabel: 'Harbor Pate', noGoodMeal24h: false }
   const same = stateOf({ ...cat, daysBelowBaseline: 3, lastFullMealIso: '2026-12-18T10:00:00Z' })
   assertEquals(stateOf(cat), same, 'a count or a date moved it')
+  assertEquals(stateOf({ ...cat, refusedFoodLabel: 'chicken' }), same, 'a food’s name was kept')
+  assertEquals(stateOf({ flags: ['blood', 'Harbor Pate'] }), 'flags[blood]')
   for (const worse of [{ noGoodMeal24h: true }, { allRefused: true }, { trigger: 'hard_stop' }, { sustainedRefusal: { days: 3 } }, { tier: 'call_now' }, { careState: { state: 'returned' } }, { flags: ['blood'] }]) assertNotEquals(stateOf({ ...cat, ...worse }), same, JSON.stringify(worse))
 })
 

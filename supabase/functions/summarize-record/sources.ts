@@ -179,10 +179,11 @@ export async function readWarnings(admin: SupabaseClient, petId: string, freshAt
 export function stateOf(f: Record<string, unknown>, deep = true): string {
   return Object.keys(f).sort().flatMap((k) => {
     const v = f[k]
+    if (/(?:label|text|name|note)s?$/i.test(k)) return [] // a food's name is the owner's words, not a state
     if (typeof v === 'boolean') return [`${k}=${v}`]
     if (typeof v === 'string' && /^[a-z][a-z_]*$/.test(v)) return [`${k}=${v}`]
     if (deep && v !== null && typeof v === 'object' && !Array.isArray(v)) return [`${k}(${stateOf(v as Record<string, unknown>, false)})`]
-    if (deep && Array.isArray(v)) return [`${k}[${v.filter((x) => typeof x === 'string').sort().join()}]`]
+    if (deep && Array.isArray(v)) return [`${k}[${v.filter((x) => typeof x === 'string' && /^[a-z][a-z_]*$/.test(x)).sort().join()}]`]
     return []
   }).join(';')
 }
