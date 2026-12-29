@@ -520,6 +520,15 @@ export function newerSign(rec: PetRecord, asOfMs: number, nowMs: number): boolea
   return rec.entries.some((e) => e.ms > asOfMs && e.ms <= nowMs && takesDown(e, (type) => type in SIGNS))
 }
 
+/** Does the record now owe a fact that an answer written from `then` was never asked for? Time alone
+ *  can do it: two days with no meal owe the last one's date, with nothing logged to say so (CUL-3475).
+ *  A sign owed under another window is the same sign, and the answer's first part already has it. */
+export function owesMore(then: Sheet, now: Sheet): boolean {
+  const owed = (s: Sheet) => new Set(s.facts.filter((f) => f.required).map((f) => f.id.replace(/_(total|visit|recent)$/, '')))
+  const had = owed(then)
+  return [...owed(now)].some((subject) => !had.has(subject))
+}
+
 /** The visit and trials an answer speaks from. "Since the last visit" is false after the next one. */
 export function contextOf(rec: PetRecord, ms: number, tz: string): string {
   const todayIx = localDayIndex(ms, tz)

@@ -525,6 +525,69 @@ Deno.test('a new one is written only when it is due', async () => {
   assertEquals((await ask(s, 'write')).body.ok, true)
 })
 
+// The last meal is at 6 pm on Dec 21 and the answer at 9 pm.
+const HOUR = 3_600_000
+const lastMeal = NOW - 3 * HOUR
+async function mealsStop(o: { doses?: boolean; findings?: unknown[]; draft?: unknown } = {}): Promise<State> {
+  const s = scene()
+  const sig = signal(o.findings ?? [], 100)
+  s.tables.ai_signals = [sig]
+  if (o.draft) s.draft = o.draft
+  assertEquals((await ask(s, 'write')).body.ok, true)
+  if (o.doses) for (const d of [1, 2, 3]) s.tables.events.push({ ...rowOf(new Pet().dose(0).entries[0], PET, UID), id: `dose-${d}`, occurred_at: new Date(NOW + d * DAY_MS - 12 * HOUR).toISOString() })
+  s.sent = []; s.calls = []; s.rpcs = 0
+  return s
+}
+const OWED = { ...DRAFT, summary: ['{pet} had {vomit_visit}, and {vomit_total}.', 'The record also has {last_meal}.'] }
+
+Deno.test('meals stop: the answer goes once the last meal is owed, with nothing logged and with doses only (CUL-3475)', async () => {
+  for (const doses of [false, true]) {
+    const s = await mealsStop({ doses })
+    s.now = lastMeal + 29 * HOUR // 11 pm on Dec 22: one day with no meal yet to end
+    assertEquals((await ask(s, 'read')).body.ok, true, 'it went before the line was owed')
+    for (const h of [30, 47, 60, 71]) {
+      s.now = lastMeal + h * HOUR
+      assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'out_of_date' }, `${h} hours, doses ${doses}`)
+      assertNotEquals(stored(s), undefined, 'the words were true when written')
+    }
+    assertEquals([s.sent.length, s.rpcs], [0, 0])
+  }
+})
+
+Deno.test('the answer that replaces it holds the line, stands, and is not written again (CUL-3475)', async () => {
+  for (const doses of [false, true]) {
+    const s = await mealsStop({ doses })
+    s.now = lastMeal + 47 * HOUR
+    // A draft without the line is never stored, so the old words are not replaced by the same ones.
+    assertEquals((await ask(s, 'write')).body, { ok: false, reason: 'rejected' })
+    assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'out_of_date' }, 'a failed rewrite brought the old words back')
+    s.draft = OWED
+    assertEquals((await ask(s, 'write')).body.ok, true, 'turned away as unchanged')
+    s.sent = []; s.rpcs = 0
+    for (const h of [48, 60, 70]) {
+      s.now = lastMeal + h * HOUR
+      const r = await ask(s, 'read')
+      assertEquals(r.body.ok, true)
+      assert(JSON.stringify(r.body.answer).includes('the last meal logged on Dec 21'))
+      assertEquals((await ask(s, 'write')).body.reason, 'fresh')
+    }
+    s.now = lastMeal + 72 * HOUR
+    assertEquals((await ask(s, 'read')).body.ok, true)
+    if (!doses) assertEquals((await ask(s, 'write')).body.reason, 'unchanged')
+    assertEquals([s.sent.length, s.rpcs], [0, 0], 'a paid call for an answer that already has the line')
+  }
+})
+
+Deno.test('under a weight warning the last meal is owed too, and under one about eating nothing is (CUL-3475)', async () => {
+  const draft = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: [], notes: [], chapters: [] }
+  const weight = await mealsStop({ findings: [WEIGHT], draft })
+  weight.now = lastMeal + 47 * HOUR
+  assertEquals((await ask(weight, 'read')).body, { ok: false, reason: 'out_of_date' })
+  const eating = await mealsStop({ findings: [{ rank: 0, text: 'x', finding: { type: 'intake_decline', priorityClass: 'safety' } }], draft })
+  eating.now = lastMeal + 47 * HOUR
+  assertEquals((await ask(eating, 'read')).body.ok, true, 'the warning itself says it')
+})
+
 Deno.test('the database’s own refusals are each no summary this time', async () => {
   for (const [message, reason] of [['record_summaries: no_consent', 'no_consent'], ['record_summaries: source_gone', 'source_gone'], ['deadlock detected', 'write_refused']]) {
     assertEquals((await ask(scene(undefined, { writeError: message }), 'write')).body, { ok: false, reason })

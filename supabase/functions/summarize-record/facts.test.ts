@@ -2,7 +2,7 @@
 //   deno test --lock=deno.lock --allow-read=supabase/functions supabase/functions/summarize-record/
 
 import { assert, assertEquals, assertNotEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
-import { buildSheet, contextOf, domainsOf, type Fact, matching, newerSign, type Sheet, textOf, type Warning } from './facts.ts'
+import { buildSheet, contextOf, domainsOf, type Fact, matching, newerSign, owesMore, type Sheet, textOf, type Warning } from './facts.ts'
 import type { Entry } from './facts.ts'
 import { dayKeyFromIndex, localDayIndex } from '../../../lib/utils.ts'
 import { at, cases, NOW, Pet, randomPet, TZ, WARNINGS } from './pets.testutil.ts'
@@ -515,4 +515,31 @@ Deno.test('pass 4: the days and the last one belong to the meals, not the treats
   const p = new Pet().meals(27, 10)
   for (let a = 9; a >= 0; a--) p.meal(a, 'Little Bites', { treat: true })
   assert(say(build(p), 'meals').startsWith('36 meals on 18 of 28 days, the last on Dec 11, and 10 treats logged from Nov 24 to Dec 21'), say(build(p), 'meals'))
+})
+
+Deno.test('time alone makes a record owe the last meal, and nothing else (CUL-3475)', () => {
+  const DAY = 86_400_000
+  const ids = (s: Sheet) => s.facts.filter((f) => f.required).map((f) => f.id).join()
+  let gaps = 0, moved = 0
+  for (let seed = 1; seed <= 150; seed++) for (const w of [[], [WARNINGS.weight], [WARNINGS.eating]]) {
+    const p = randomPet(seed)
+    const then = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, w)
+    if (!then.ok) continue
+    for (const days of [1, 2, 3, 15]) {
+      const now = build(p, w, NOW + days * DAY)
+      const gap = !fact(then.sheet, 'last_meal') && !!fact(now, 'last_meal')
+      assertEquals(owesMore(then.sheet, now), gap, `${seed}, ${days} days on: ${ids(then.sheet)} then ${ids(now)}`)
+      if (gap) gaps++
+      else if (ids(then.sheet) !== ids(now)) moved++
+    }
+  }
+  assert(gaps > 50, 'no gap opened: the test is vacuous')
+  assert(moved > 20, 'no sign changed its window: the test is vacuous')
+})
+
+Deno.test('a sign nobody had said, or a loss, is more than the answer was asked for (CUL-3475)', () => {
+  const then = build(new Pet().meals(60, 0).signs('vomit', [40, 30, 3]))
+  assertEquals(owesMore(then, build(new Pet().meals(60, 0).signs('vomit', [40, 30, 3]).sign('itch', 1))), true)
+  assertEquals(owesMore(then, build(new Pet().meals(60, 0).signs('vomit', [40, 30, 3]).weigh(20, 5).weigh(1, 4.5))), true)
+  assertEquals(owesMore(then, build(new Pet().meals(60, 0))), false, 'less owed is not more')
 })
