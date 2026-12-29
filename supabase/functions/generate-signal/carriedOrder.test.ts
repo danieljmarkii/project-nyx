@@ -96,8 +96,9 @@ Deno.test('CUL-2605: a carried call today leads a fresh "just turned down", on H
   assertStrictEquals(today.signalText, today.findings[0].text)
   assertStrictEquals(/call your vet today/.test(today.signalText), true)
   const ask = leadingSafetyText(
-    today.findings.map((f) => ({ type: f.finding.type, priorityClass: (f.finding as { priorityClass?: unknown }).priorityClass, payload: { text: f.text, finding: f.finding } })),
+    today.findings.map((f) => ({ type: f.finding.type, priorityClass: (f.finding as { priorityClass?: unknown }).priorityClass, payload: { text: f.text, ...f.finding } })),
     'Miso',
+    Date.now(),
   )
   assertStrictEquals(ask !== null && /call your vet today/.test(ask), true, `Ask led with: ${ask}`)
 })

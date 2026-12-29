@@ -473,6 +473,56 @@ describe('the banner about another pet follows it too', () => {
     expect(result.current).toBeNull();
   });
 
+  // CUL-3505: the engine's run is hours old, and a cat's 24 hours without a good meal run out since.
+  describe('on the minute, while Home stays open', () => {
+    /** `warning` with her last good meal `hours` ago, on `pet`. */
+    const unfed = (hours: number) => ({ ...warning, finding: { ...warning.finding, lastGoodMealIso: new Date(Date.now() - hours * HOUR).toISOString() } });
+    const minute = () => act(() => { jest.advanceTimersByTime(60_000); });
+    beforeEach(() => jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] }));
+    afterEach(() => jest.useRealTimers());
+
+    it('says the call when her 24 hours run out, with no new read and no focus', async () => {
+      server[PET_B.id] = says(built(1, [unfed(24 - 1 / 120)]));
+      const { result } = await mount(useCrossPetSafetyBanner);
+      expect(result.current?.text).toMatch(/worth a look\.$/);
+      const asked = () => [(supabase.from as jest.Mock).mock.calls.length, (supabase.functions.invoke as jest.Mock).mock.calls.length];
+      const before = asked();
+      minute();
+      expect(result.current?.text).toBe('Mochi has eaten less than usual for 2 days — call your vet today.');
+      expect(asked()).toEqual(before);
+    });
+
+    it('and a pet whose call is now due takes it from one who asks for less', async () => {
+      usePetStore.setState({ pets: [PET_A, PET_B, PET_C], activePet: PET_A });
+      server[PET_B.id] = says(built(1, [unfed(2)]));
+      server[PET_C.id] = says(built(1, [unfed(24 - 1 / 120)]));
+      const { result } = await mount(useCrossPetSafetyBanner);
+      expect(result.current?.petId).toBe(PET_B.id);
+      minute();
+      expect(result.current?.petId).toBe(PET_C.id);
+    });
+
+    it('a minute that changes nothing redraws nothing', async () => {
+      server[PET_B.id] = says(WARNED);
+      let renders = 0;
+      const { result } = await mount(() => { renders += 1; return useCrossPetSafetyBanner(); });
+      const [shown, before] = [result.current, renders];
+      expect(shown?.petId).toBe(PET_B.id);
+      for (let i = 0; i < 5; i += 1) minute();
+      expect(result.current).toBe(shown);
+      expect(renders).toBe(before);
+    });
+
+    it('stops while Home is not in front', async () => {
+      server[PET_B.id] = says(built(1, [unfed(24 - 1 / 120)]));
+      const { result, focus } = await mount(useCrossPetSafetyBanner);
+      await focus(false);
+      const shown = result.current;
+      minute();
+      expect(result.current).toBe(shown);
+    });
+  });
+
   it('a sign-out takes it down with the rows', async () => {
     server[PET_B.id] = says(WARNED);
     const { result } = await mount(useCrossPetSafetyBanner);

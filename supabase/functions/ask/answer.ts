@@ -95,6 +95,7 @@ import { localDayIndex } from '../../../lib/utils.ts'
 import type { VisitBlock } from './visits.ts'
 import { TIER_WORDS, type TierDisplay } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
+import { compareAsks, intakeSentenceAt, type WarningFields } from '../../../lib/warningClock.ts'
 
 // ── Model & loop bounds ─────────────────────────────────────────────────────────
 
@@ -1533,32 +1534,36 @@ export function sanitizeFollowups(followups: unknown, max = 3): string[] {
 export const GENERIC_SAFETY_LEAD =
   "The Signal has a safety flag up for {pet} right now — open Home to see it, and your vet is the best call if you're worried."
 
-/** The verbatim text of the leading live SAFETY finding in the engine's cached findings, or
- *  null. Operates on the ctx.engineFindingsRaw shape ([{ type, priorityClass, payload:{text} }])
- *  so the I/O layer can attach it STRUCTURALLY to every model-path answer (the A4 adversarial
- *  #6 fix — a live safety finding is never model-discretionary). Keys on the safety CLASS:
- *  the engine's own text (produced + validated by generate-signal) when present, else the
- *  generic lead — so a safety finding with empty prose still surfaces, never vanishes. */
+/** The text of the live SAFETY finding that asks for the most at `nowMs`, or null. Operates on the
+ *  ctx.engineFindingsRaw shape ([{ type, priorityClass, payload:{text} }]) so the I/O layer can
+ *  attach it STRUCTURALLY to every model-path answer (the A4 adversarial #6 fix — a live safety
+ *  finding is never model-discretionary). Keys on the safety CLASS: the engine's own text (produced
+ *  + validated by generate-signal) when present, else the generic lead — so a safety finding with
+ *  empty prose still surfaces, never vanishes.
+ *
+ *  Read against the clock (CUL-3505): the text and the order were saved at the engine's run, and a
+ *  cat's 24 hours without a good meal can run out after it. So the pick and the words are Home's own
+ *  (`lib/warningClock.ts`), at the time of the answer. `nowMs` is required so no caller forgets it.
+ *  Every other card is quoted verbatim.
+ *
+ *  A concern the vet knows about (EN-9, CUL-1417; care-state spec §3.3, AC 7) still leads when it is
+ *  the only one, and never ahead of a raised one, whatever order the owner-writable cache holds. */
 export function leadingSafetyText(
   raw: { type?: unknown; priorityClass?: unknown; payload?: unknown }[] | null | undefined,
-  petName = 'your pet',
+  petName: string,
+  nowMs: number,
 ): string | null {
-  let hasSafetyClass = false
-  // EN-9 (Engines v3 PR-23, CUL-1417; care-state spec §3.3, AC 7): a concern the owner said the
-  // vet knows about ("with your vet") is still a safety finding and still leads when it is the
-  // only one, but never ahead of a raised one. The engine already ranks it there; this does not
-  // trust the cache's order alone, because the cache is owner-writable.
-  const watched: string[] = []
-  for (const f of raw ?? []) {
-    if (f?.priorityClass !== 'safety') continue
-    hasSafetyClass = true
-    const text = (f.payload as { text?: unknown } | null)?.text
-    if (typeof text !== 'string' || !text.trim()) continue
-    if (isWatchedPayload(f.type, f.payload)) watched.push(text.trim())
-    else return text.trim()
-  }
-  if (watched.length > 0) return watched[0]
-  return hasSafetyClass ? GENERIC_SAFETY_LEAD.replace('{pet}', petName) : null
+  const safety = (raw ?? []).filter((f) => f?.priorityClass === 'safety')
+  const worded = safety.flatMap((f) => {
+    const payload = (typeof f.payload === 'object' && f.payload !== null ? f.payload : {}) as WarningFields & { text?: unknown }
+    const finding = { ...payload, type: f.type }
+    const text = intakeSentenceAt(finding, petName, typeof payload.text === 'string' ? payload.text : '', nowMs).trim()
+    return text === '' ? [] : [{ finding, text }]
+  })
+  // The sort is stable: a tie keeps the engine's order.
+  worded.sort((a, b) => compareAsks(a.finding, b.finding, (f) => isWatchedPayload(f.type, f), nowMs))
+  if (worded.length > 0) return worded[0].text
+  return safety.length > 0 ? GENERIC_SAFETY_LEAD.replace('{pet}', petName) : null
 }
 
 /** A cached CONCERN whose care state carries no ask: `with_vet`, `recheck_booked`, or

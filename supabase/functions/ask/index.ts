@@ -184,7 +184,7 @@ async function cachedSafetyLead(client: SupabaseClient, petId: string, petName: 
       console.warn('ask: ai_signals read failed, no engine findings relayed:', error.message)
       return null
     }
-    return leadingSafetyText(mapEngineFindings(data), petName)
+    return leadingSafetyText(mapEngineFindings(data), petName, Date.now())
   } catch (err) {
     console.warn('ask: ai_signals read threw, no engine findings relayed:', err instanceof Error ? err.message : String(err))
     return null
@@ -653,7 +653,7 @@ function finalizeAnswer(
 
 /** 6b's composition, exported so the visit fixture runs the handler's own step (CUL-3032). */
 export function withSafetyLead(body: AskAnswerBody, ctx: Pick<AskDataContext, 'engineFindingsRaw' | 'petName'>): AskAnswerBody {
-  return { ...body, safetyLead: leadingSafetyText(ctx.engineFindingsRaw, ctx.petName) }
+  return { ...body, safetyLead: leadingSafetyText(ctx.engineFindingsRaw, ctx.petName, Date.now()) }
 }
 
 function isVisitResult(r: unknown): r is VisitRecallResult {
@@ -1310,7 +1310,7 @@ export const handler = async (req: Request): Promise<Response> => {
         : buildDeflection('llm_unavailable', ctx.petName)
       return answerResponse({
         ...withheld,
-        safetyLead: leadingSafetyText(ctx.engineFindingsRaw, ctx.petName),
+        safetyLead: leadingSafetyText(ctx.engineFindingsRaw, ctx.petName, Date.now()),
         conversationCredited: alreadyCredited,
       })
     }

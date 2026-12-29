@@ -7,7 +7,7 @@
 // _shared/aiConsent.test.ts's; the deflection's copy is answer.test.ts's.
 
 import * as assert from 'node:assert/strict'
-import { consentOffAnswer, mapEngineFindings, refusedRowsAnswer, refusedRowsClaimed, UNSENT_ROWS_PULL, withUnsentRows } from './index.ts'
+import { consentOffAnswer, mapEngineFindings, refusedRowsAnswer, refusedRowsClaimed, UNSENT_ROWS_PULL, withSafetyLead, withUnsentRows } from './index.ts'
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
 const SAFETY = { rank: 1, text: 'Biscuit has had loose stool on 5 of the last 7 days — worth a word with your vet.', finding: { type: 'symptom_worsening', priorityClass: 'safety' } }
@@ -59,6 +59,20 @@ Deno.test('consentOffAnswer — no safety finding, a failed read or a throw lead
     assert.equal(body.safetyLead, null)
     assert.match(body.detail, /Nothing was sent/)
   }
+})
+
+// CUL-3505: each path that quotes the saved Signal reads it at the time of the answer.
+Deno.test('a cat whose 24 hours ran out after the Signal was saved leads with the call on every path', async () => {
+  const saved = 'Luna has eaten less than usual today — worth keeping an eye on, and a word with your vet if it carries on.'
+  const row = (hours: number) => ({ rank: 1, text: saved, finding: { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 1, noGoodMeal24h: false, lastGoodMealIso: new Date(Date.now() - hours * 3_600_000).toISOString() } })
+  const leads = async (hours: number) => {
+    const { client } = fakeSignals(() => ({ data: [{ findings: [row(hours)] }], error: null }))
+    const ctx = { engineFindingsRaw: mapEngineFindings([{ findings: [row(hours)] }]), petName: 'Luna' }
+    const body = await consentOffAnswer(client, 'pet-1', 'Luna')
+    return [body.safetyLead, (await refusedRowsAnswer(client, 'pet-1', 'Luna', false)).safetyLead, withSafetyLead(body, ctx).safetyLead]
+  }
+  assert.deepEqual(await leads(20), [saved, saved, saved])
+  for (const said of await leads(25)) assert.match(String(said), /24 hours — call your vet today\.$/)
 })
 
 Deno.test('mapEngineFindings — the relay shape, and nothing from a malformed row', () => {
@@ -116,7 +130,7 @@ Deno.test('CUL-1982 wiring — the client flag joins recordIncomplete before the
   const body = handler.slice(branch, handler.indexOf('runAskLoop('))
   // Unsent entries among the causes get their own copy; a server-side short pull alone keeps today's.
   assert.match(body, /const withheld = ctx\.recordIncomplete\.includes\(UNSENT_ROWS_PULL\)\s*\? buildDeflection\('unsent_rows', ctx\.petName\)\s*: buildDeflection\('llm_unavailable', ctx\.petName\)/)
-  assert.match(body, /safetyLead: leadingSafetyText\(ctx\.engineFindingsRaw, ctx\.petName\)/)
+  assert.match(body, /safetyLead: leadingSafetyText\(ctx\.engineFindingsRaw, ctx\.petName, Date\.now\(\)\)/)
   assert.match(body, /conversationCredited: alreadyCredited/)
   assert.doesNotMatch(body, /recordUsage\(/)
   // No second reading of the record's completeness skips the merged list.
