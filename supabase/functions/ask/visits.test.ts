@@ -169,7 +169,7 @@ async function ask(world: World, script: Turn[], on = true) {
   const { client, reads } = fakeClient(world)
   const c = ctx()
   const r = await withModel(script, async () => {
-    const { body } = await runAskLoop(client, c, 'is her weight okay?', [], false, 'key', 'model', { on, petId: PET })
+    const { body } = await runAskLoop(client, c, 'is her weight okay?', [], false, 'key', 'model', { on, petId: PET }, () => Promise.resolve(true))
     return withSafetyLead(body, c)
   })
   return { ...r, reads }
@@ -271,7 +271,7 @@ Deno.test('FIXTURE — engine silent, "is her weight okay?": no wellness line re
   const { body, sent } = await withModel([
     { name: 'visit_summary', input: {} },
     { name: 'provide_answer', input: { headline: "Here's what was written down at the Sep 16 visit.", detail: '', visit_line_ids: ['v1.L1', 'v1.L2'] } },
-  ], async () => withSafetyLead((await runAskLoop(client, c, 'is her weight okay?', [], false, 'key', 'model', { on: true, petId: PET })).body, c))
+  ], async () => withSafetyLead((await runAskLoop(client, c, 'is her weight okay?', [], false, 'key', 'model', { on: true, petId: PET }, () => Promise.resolve(true))).body, c))
   for (const req of sent) {
     assert.ok(!req.includes('holding steady'), 'wellness exam line sent')
     assert.ok(!req.includes('from her age'), 'mislabelled opinion sent')
@@ -638,13 +638,26 @@ Deno.test('modelTools — the visit tool exists only when on, before the control
   assert.equal(ASK_VISIT_FLAG, 'ask_visit_recall')
 })
 
+Deno.test('CUL-3456 — the visit yes is asked about again once a visit was read, and a stop keeps its fixed lines', async () => {
+  const { client } = fakeClient(await septemberWorld())
+  const c = ctx()
+  const asked: boolean[] = []
+  const { body, sent } = await withModel([{ name: 'visit_summary', input: {} }], async () =>
+    (await runAskLoop(client, c, 'what did the vet say?', [], false, 'key', 'model', { on: true, petId: PET }, (visitRead) => { asked.push(visitRead); return Promise.resolve(!visitRead) })).body)
+  assert.deepEqual(asked, [false, true])
+  assert.equal(sent.length, 1)
+  assert.equal(body.headline, 'I stopped partway through that.')
+  assert.ok(body.visit, 'the visit block was dropped')
+  assert.deepEqual(body.visit.quotes.map((q) => q.kind), ['call'], 'only the call line stands without the model')
+})
+
 Deno.test('gate — the tool is offered only to an app that draws the visit block (adversarial pass 2, B5)', async () => {
   // The handler builds its own clients from the environment, so the gate is pinned on the source
   // (index.test.ts's precedent): the app's own word, both flags and the permission, all required.
   const src = await Deno.readTextFile(new URL('./index.ts', import.meta.url))
   assert.match(src, /const clientDrawsVisit = body\.renders_visit === true/)
   assert.match(src, /const visitRecall = clientDrawsVisit && visitFlagsOn && \(await readVisitSummaryConsent\(serviceClient\(\), user\.id\)\)/)
-  assert.match(src, /runAskLoop\(client, ctx, question, conversation, generalEnabled, apiKey, model, \{ on: visitRecall, petId \}, readNotesYes\)/)
+  assert.match(src, /runAskLoop\(client, ctx, question, conversation, generalEnabled, apiKey, model, \{ on: visitRecall, petId \}, mayStillSend\)/)
 })
 
 // ── CUL-3056: every visit Ask names, it can read ────────────────────────────────────────────

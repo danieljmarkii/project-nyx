@@ -100,6 +100,7 @@ import {
   WORDS_UNREAD_LINE,
   WORDS_UNREAD_HEADLINE,
   priorTurnContent,
+  withReadInHand,
   dropWordsDenials,
   asksAboutWords,
   screenedClarifier,
@@ -281,8 +282,9 @@ export async function runAskLoop(
   apiKey: string,
   model: string,
   visit: { on: boolean; petId: string } = { on: false, petId: '' },
-  // CUL-3456: asked before each request that can carry the owner's words. No reader, no yes.
-  notesStillAllowed: () => Promise<boolean> = () => Promise.resolve(false),
+  // CUL-3456: asked before each request, whether every yes this question runs on still stands (the
+  // visit yes once a visit was read). No reader, no yes.
+  mayStillSend: (visitRead: boolean) => Promise<boolean> = () => Promise.resolve(false),
 ): Promise<LoopResult> {
   const visitRecall = visit.on && visit.petId.length > 0
   const petName = ctx.petName
@@ -318,6 +320,9 @@ export async function runAskLoop(
   // Every tool result captured this turn — the allowed-numeral union (D2/§5.4) + the
   // provenance/component source. Keyed by tool name (last-wins for featuring).
   const captured: { name: string; result: unknown }[] = []
+  // The question ended without the model's words: whatever a read already said still goes out.
+  const ended = (reason: 'consent_unconfirmed' | 'llm_unavailable' | 'unsupported'): LoopResult =>
+    done(withReadInHand(buildDeflection(reason, petName), captured, petName, !wordsAllowed))
   let sawSafetyFinding = false
   // Per-message scoped-recall budget (rls-privacy A4 residual a). Once the whole question has
   // surfaced this many scoped events (across all recall-family calls), further recall calls
@@ -330,9 +335,9 @@ export async function runAskLoop(
   let liveReadsUsed = 0
 
   for (let iter = 0; iter < MAX_TOOL_ITERATIONS; iter++) {
-    // A no can land while a question is being answered, and `messages` already holds the notes, so
-    // the loop stops rather than going on without them (as summarize-record does).
-    if (wordsAllowed && !(await notesStillAllowed())) return done(buildDeflection('notes_stopped', petName))
+    // A no can land while a question is being answered, and `messages` already holds what it covers,
+    // so the loop stops rather than going on without it (as summarize-record does).
+    if (!(await mayStillSend(visitResults.length > 0))) return ended('consent_unconfirmed')
     let res: Response
     try {
       res = await fetchWithTimeout('https://api.anthropic.com/v1/messages', {
@@ -349,17 +354,17 @@ export async function runAskLoop(
       })
     } catch (err) {
       console.warn('ask: Claude fetch failed:', err instanceof Error ? err.message : String(err))
-      return done(buildDeflection('llm_unavailable', petName))
+      return ended('llm_unavailable')
     }
     if (!res.ok) {
       console.warn(`ask: Claude API ${res.status}`)
-      return done(buildDeflection('llm_unavailable', petName))
+      return ended('llm_unavailable')
     }
     const data = (await res.json()) as ClaudeResponse
     const blocks = (data.content ?? []).filter((b) => b.type === 'tool_use')
     if (blocks.length === 0) {
       // The model returned no tool call (shouldn't happen with tool_choice=any) → unsupported.
-      return done(buildDeflection('unsupported', petName))
+      return ended('unsupported')
     }
 
     // Terminal tools win: if the model asked to answer or decline, handle that now.
@@ -450,7 +455,7 @@ export async function runAskLoop(
   }
 
   // Ran out of iterations without a terminal decision → honest unsupported (never a guess).
-  return done(buildDeflection('unsupported', petName))
+  return ended('unsupported')
 }
 
 // Validate the model's provide_answer against the captured tool results; on failure, fall
@@ -536,7 +541,7 @@ function finalizeAnswer(
     // a designed deflection (drives the wedge). A live safety finding does NOT vanish here: the
     // handler attaches it STRUCTURALLY as `safetyLead` on EVERY model-path response, deflections
     // included (§7.2 — safety leads, never dropped; the A4 adversarial #6 fix).
-    return buildDeflection(isGeneral ? 'general' : 'unsupported', petName)
+    return withReadInHand(buildDeflection(isGeneral ? 'general' : 'unsupported', petName), captured, petName, wordsUnread)
   }
 
   // Server-built provenance + component from the FEATURED tool result (never model-authored
@@ -1207,6 +1212,11 @@ export const handler = async (req: Request): Promise<Response> => {
     const readNotesYes = () => readRecordReadingConsent(serviceClient(), user.id, RECORD_READING_COPY_VERSION)
     const wordsAllowed = await readNotesYes()
 
+    // Each yes this question runs on, read again before every request (`record_reading` needs both).
+    const mayStillSend = async (visitRead: boolean) =>
+      (wordsAllowed ? await readNotesYes() : await readAiBoundaryConsent(serviceClient(), user.id)) &&
+      (!visitRead || (await readVisitSummaryConsent(serviceClient(), user.id)))
+
     // 5c. CUL-3456: a suggestion AI wrote while it could read notes, tapped after the yes was taken
     //     back (on another phone, say). The question may quote a note, so it is not sent. The credit
     //     stands as it was and the live safety finding still leads.
@@ -1244,7 +1254,7 @@ export const handler = async (req: Request): Promise<Response> => {
       })
     }
 
-    const { body: loopBody } = await runAskLoop(client, ctx, question, conversation, generalEnabled, apiKey, model, { on: visitRecall, petId }, readNotesYes)
+    const { body: loopBody } = await runAskLoop(client, ctx, question, conversation, generalEnabled, apiKey, model, { on: visitRecall, petId }, mayStillSend)
 
     // 6b. STRUCTURALLY attach a live engine SAFETY finding as the leading card (§7.2 — safety
     //     leads, never dropped). This is NOT model-discretionary: whatever the model did (a

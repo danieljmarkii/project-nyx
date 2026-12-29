@@ -81,6 +81,7 @@ import {
   type AskFeedingArrangementRow,
   type AskCachedReadRow,
   type ProjectedRead,
+  type RecalledEvent,
 } from './tools.ts'
 import {
   careClaimReason,
@@ -923,6 +924,39 @@ export function featuredNonEscalatingRead(captured: { name: string; result: unkn
   return false
 }
 
+/** A question that ended without the model's words (a stop, a failed request, a refused draft)
+ *  still says what a read already in hand says: a warning Ask has read never goes missing with the
+ *  sentence that would have carried it (rls-privacy pass 2, CUL-3456). A read whose words are a call
+ *  comes first, then one with a red flag, newest first; with neither, the last photo looked at. The
+ *  call's words lead, since no model sentence is left to quote them. Sends nothing to the model. */
+export function withReadInHand(
+  body: AskAnswerBody,
+  captured: readonly { name: string; result: unknown }[],
+  petName: string,
+  wordsUnread: boolean,
+): AskAnswerBody {
+  const photos = captured.filter((c) => c.name === 'read_photo').map((c) => c.result as PhotoReadResult).reverse()
+  const recalled = [...captured].reverse().flatMap((c): PhotoReadResult[] => {
+    const r = (c.result ?? {}) as { event?: RecalledEvent | null; events?: RecalledEvent[] }
+    const events = c.name === 'recent_events' ? r.events ?? [] : c.name === 'recall_event' || c.name === 'last_symptom' ? [r.event] : []
+    return events.flatMap((e) => e?.cachedRead
+      ? [{ kind: 'read_photo', eventId: e.id, eventType: e.type, incidentType: null, status: 'cached', ranLiveRead: false, read: e.cachedRead }]
+      : [])
+  })
+  const all = [...photos, ...recalled]
+  const callOf = (r: PhotoReadResult) => callWordsOf(r.read?.tierWords ?? null)
+  const pick = all.find((r) => callOf(r) !== null) ?? all.find((r) => (r.read?.flags.length ?? 0) > 0) ?? photos[0]
+  const line = pick ? buildReadLine(pick, petName) : null
+  if (!pick || line === null) return body
+  const call = callOf(pick)
+  return {
+    ...body,
+    readLine: `${call ? `${call}. ` : ''}${line}${wordsUnread ? ` ${WORDS_UNREAD_LINE}` : ''}`,
+    // Which entry it is, since no sentence names it.
+    provenance: pick.eventId ? { window: null, denominator: null, tapThrough: { kind: 'events', eventIds: [pick.eventId] } } : null,
+  }
+}
+
 /** The deterministic, guaranteed-clean headline a photo-referencing model sentence is scrubbed
  *  to on a no-flag-read turn (the recall data still rides in component/provenance, the photo in
  *  readLine). Never reassures by construction. */
@@ -1525,7 +1559,7 @@ type DeflectionReason =
   | 'unsent_rows'
   | 'refused_rows'
   | 'withheld_suggestion'
-  | 'notes_stopped'
+  | 'consent_unconfirmed'
 
 /** The four-way plan contract's non-answer outcomes, rendered as designed deflections
  *  (§7.4). Never blank, never an error toast; every one offers a next step (the rundown,
@@ -1650,14 +1684,14 @@ export function buildDeflection(reason: DeflectionReason, petName: string, clari
         `I wrote it when I could read your notes, so it may repeat one, and I can't confirm your yes to read them now. Nothing was sent. Type the question yourself and I'll answer from the rest of ${p}'s record.`,
         [],
       )
-    case 'notes_stopped':
-      // CUL-3456: the yes to notes could not be confirmed again partway through a question, so no
-      // further request was made. True of a no and of a failed read; "nothing more", since an
-      // earlier request may have gone.
+    case 'consent_unconfirmed':
+      // CUL-3456: a yes this question was running on could not be confirmed again partway through,
+      // so no further request was made. True of a no and of a failed read, and of every yes Ask
+      // runs on; "nothing more", since an earlier request may have gone.
       return base(
         'unsupported',
         `I stopped partway through that.`,
-        `I can't confirm your yes to read your notes now, so I sent nothing more. Ask again and I'll answer with what you've said I can read.`,
+        `I couldn't confirm what you've said AI can read, so I sent nothing more. Your choices are in Settings.`,
         [],
       )
     case 'consent_off':

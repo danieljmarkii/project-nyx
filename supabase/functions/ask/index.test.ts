@@ -88,7 +88,9 @@ Deno.test('CUL-552 wiring — the consent gate runs for the verified uid before 
     const at = handler.indexOf(after)
     assert.ok(at > gate, `${after} runs before the consent gate`)
   }
-  assert.equal(handler.split('readAiBoundaryConsent(').length - 1, 1, 'a second consent read in the handler')
+  // The one other read is the check before each request (CUL-3456), which can only stop a question.
+  assert.match(handler, /const mayStillSend = async \(visitRead: boolean\) =>\s*\(wordsAllowed \? await readNotesYes\(\) : await readAiBoundaryConsent\(serviceClient\(\), user\.id\)\) &&\s*\(!visitRead \|\| \(await readVisitSummaryConsent\(serviceClient\(\), user\.id\)\)\)/)
+  assert.equal(handler.split('readAiBoundaryConsent(').length - 1, 2, 'another consent read in the handler')
 })
 
 // CUL-1982: the phone's unsent rows make the server's copy incomplete, so Ask answers nothing over
