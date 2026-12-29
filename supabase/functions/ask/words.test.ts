@@ -226,9 +226,30 @@ Deno.test('CUL-3340 — no warning, sign or refused meal is ever cut', opts, asy
 Deno.test('CUL-3340 — dropWordsDenials: only a sentence that is nothing but a denial goes', () => {
   for (const s of ['There is no note on that entry.', "There's no note.", 'That entry has no notes.', "You didn't write anything about it.",
     // CUL-3468
-    "There isn't a note on that entry.", 'There isn’t a note on that entry.', 'No note was left on that entry.', "There is no note on yesterday's vomit.", 'The note is blank.']) assert.equal(dropWordsDenials(s), '', s)
+    "There isn't a note on that entry.", 'There isn’t a note on that entry.', 'No note was left on that entry.', "There is no note on yesterday's vomit.", "There is no note on today's stool.", 'The note is blank.']) assert.equal(dropWordsDenials(s), '', s)
   for (const s of ['No vomiting is logged this week.', 'There is no note, so ask your vet.', 'Blood was noted on that one.']) assert.equal(dropWordsDenials(s), s)
   assert.equal(dropWordsDenials('It was logged on Dec 3. There is no note.'), 'It was logged on Dec 3.')
+  assert.equal(dropWordsDenials('One line.\nAnother.'), 'One line.\nAnother.')
+})
+
+// Adversarial pass 1: with the denial deleted, "That's common." was about the blood before it.
+Deno.test('CUL-3468 — what follows a denial never lands on the blood before it', opts, async () => {
+  const blood = "You logged blood in yesterday's vomit."
+  for (const denial of ["There isn't a note on that entry.", 'There is no note on that entry.', "The note is blank. You didn't write anything about it."]) {
+    for (const next of ["That's common.", "That isn't a reason to worry.", 'Not unusual.']) {
+      const out = `${blood} ${WORDS_UNREAD_HEADLINE} ${next}`
+      assert.equal(dropWordsDenials(`${blood} ${denial} ${next}`), out)
+      const asked = await loop(false, { name: 'decline', input: { reason: 'ambiguous', clarifier: `${blood} ${denial} ${next} Which day did you mean?` } }, false)
+      assert.equal(asked.detail, `${out} Which day did you mean? ${WORDS_UNREAD_LINE}`)
+    }
+  }
+  // Across the headline and the detail, behind a warning the app leads with, and with none.
+  for (const [over, start] of [[{}, `${WORDS_UNREAD_HEADLINE} That's not unusual.`], [QUIET, "That's not unusual."]] as [Row, string][]) {
+    const { body } = await ask(NEVER, [], false, { headline: 'The note is blank.', detail: "That's not unusual." }, over)
+    assert.ok(String(body.detail).startsWith(start), String(body.detail))
+    if (over === QUIET) assert.equal(body.headline, WORDS_UNREAD_HEADLINE)
+    else assert.match(String(body.headline), /call|blood/i)
+  }
 })
 
 // rls-privacy pass 2, blocking 2: the two exits the first fix missed.
@@ -256,7 +277,7 @@ Deno.test('CUL-3340 — a clarifying question and a general answer carry the fix
 Deno.test('CUL-3468 — a clarifying question loses its denial, and one with nothing left is the app’s own', opts, async () => {
   const ask = async (allowed: boolean, clarifier: string) => (await loop(allowed, { name: 'decline', input: { reason: 'ambiguous', clarifier } }, false)).detail
   const both = 'There is no note on that entry. Which day did you mean?'
-  assert.equal(await ask(false, both), `Which day did you mean? ${WORDS_UNREAD_LINE}`)
+  assert.equal(await ask(false, both), `${WORDS_UNREAD_HEADLINE} Which day did you mean? ${WORDS_UNREAD_LINE}`)
   assert.equal(await ask(false, 'The note is blank.'), buildDeflection('ambiguous', 'Biscuit').detail)
   // The screen every clarifying question passes still reads what is left.
   assert.equal(await ask(false, "There is no note on that entry. She's fine otherwise."), buildDeflection('ambiguous', 'Biscuit').detail)

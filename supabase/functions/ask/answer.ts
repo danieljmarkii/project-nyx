@@ -522,7 +522,7 @@ export const WORDS_UNREAD_RULE =
 
 /** The fixed line an owner reads whenever an answer was built without their notes. */
 export const WORDS_UNREAD_LINE = "Notes you typed on entries aren't part of this answer. Open an entry to read them."
-/** The headline when all the model wrote was about words it never saw. */
+/** Stands where a denial was: the headline when that was all the model wrote, or before what it said next. */
 export const WORDS_UNREAD_HEADLINE = "I can't see notes on entries."
 /** Stands where an earlier answer was, so the owner's questions keep their order. */
 export const EARLIER_ANSWER_WITHHELD = '(Earlier answer not shown.)'
@@ -549,9 +549,15 @@ const BARE_DENIAL_RE = new RegExp(
   'i',
 )
 
-/** Drops each sentence that is only a denial that the owner's words exist. */
-export function dropWordsDenials(text: string): string {
-  return text.split(/(?<=[.?!])\s+/).filter((s) => !BARE_DENIAL_RE.test(s.trim())).join(' ').trim()
+/** Takes out each sentence that is only a denial that the owner's words exist. One with words after it
+ *  (`follows`: text the caller puts behind this) is replaced, never deleted: in "You logged blood. There
+ *  is no note. That's common." a gap would make "That" the blood (CUL-3468, adversarial pass 1). */
+export function dropWordsDenials(text: string, follows = false): string {
+  const said = text.split(/(?<=[.?!])\s+/)
+  const denies = said.map((s) => BARE_DENIAL_RE.test(s.trim()))
+  if (!denies.includes(true)) return text
+  const lastKept = follows ? said.length : denies.lastIndexOf(false)
+  return said.flatMap((s, i) => (!denies[i] ? [s] : i > lastKept || denies[i + 1] ? [] : [WORDS_UNREAD_HEADLINE])).join(' ').trim()
 }
 
 /** A suggested question about notes Ask did not read ("Why is there no note?"). */

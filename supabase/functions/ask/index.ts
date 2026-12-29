@@ -554,8 +554,8 @@ function finalizeAnswer(
   // CUL-3340: with the owner's words unread, a bare "there is no note" goes, in every mode.
   const wordsUnread = ctx.wordsAllowed !== true
   if (wordsUnread) {
-    headlineOut = dropWordsDenials(headlineOut)
     detailOut = dropWordsDenials(detailOut)
+    headlineOut = dropWordsDenials(headlineOut, detailOut !== '')
     if (!headlineOut && !detailOut) headlineOut = WORDS_UNREAD_HEADLINE
   }
   const combined = `${headlineOut} ${detailOut}`.trim()
