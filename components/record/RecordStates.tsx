@@ -1,24 +1,80 @@
-// Record with nothing to draw yet (CUL-3327; docs/nyx-record-requirements.md §7): waiting,
-// couldn't load, nothing logged, and a view with nothing in it. CUL-3328 fills in the rest of
-// §7's states here.
-import { ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
+// Record with little or nothing to draw (CUL-3327, CUL-3328; docs/nyx-record-requirements.md §7):
+// waiting, couldn't load, nothing logged, and a view with nothing in it.
+//
+// NO CONNECTION HAS NO STATE OF ITS OWN: the record is on the phone, so the page is the page.
+//
+// EVERY STATE CAN SCROLL (`StateScroll`, or the list it stands in). Under the icons and the chart
+// a small phone has little room left, and at the largest text none.
+import type { ReactNode } from 'react';
+import { RefreshControl, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { colorRoles, theme } from '../../constants/theme';
+import { useLiveRegionAnnouncement } from '../../hooks/useLiveRegionAnnouncement';
 import type { PreRecordDay } from '../../lib/historyDays';
+import { HISTORY_V2_SCROLL_INSET } from '../../lib/fabFootprint';
 import type { RecordView } from '../../lib/recordViews';
 import { EmptyState } from '../ui/EmptyState';
 import { Skeleton } from '../ui/Skeleton';
 import { ThemedText } from '../ui/ThemedText';
 import { BeforeRecord, RecordStart } from './RecordDay';
 
-export function RecordFailed({ onRetry }: { onRetry: () => void }) {
-  return <EmptyState title="Couldn't load the record" action={{ label: 'Try again', onPress: onRetry }} testID="record-failed" />;
+/** A state's own scroll. `refresh` lets a pull ask again: another phone may just have logged this
+ *  pet's first entry (CUL-3443). */
+export function StateScroll({ refresh, children }: { refresh?: { refreshing: boolean; onRefresh: () => void }; children: ReactNode }) {
+  return (
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.scrollContent}
+      alwaysBounceVertical={refresh !== undefined}
+      refreshControl={refresh ? <RefreshControl {...refresh} tintColor={theme.colorTextSecondary} /> : undefined}
+      testID="record-state-scroll"
+    >
+      {children}
+    </ScrollView>
+  );
 }
 
-/** A line that something could not be read, and the way to ask again. */
+/** The entries alone did not load: the chart over them did. */
+export function EntriesFailed({ onRetry }: { onRetry: () => void }) {
+  const title = "Couldn't load these entries";
+  useLiveRegionAnnouncement(title);
+  return (
+    <View accessibilityLiveRegion="polite">
+      <EmptyState title={title} action={{ label: 'Try again', onPress: onRetry }} testID="record-failed" />
+    </View>
+  );
+}
+
+export function RecordFailed({ petName, onRetry }: { petName: string; onRetry: () => void }) {
+  return (
+    <EmptyState
+      title="Couldn't load the record"
+      body={`Something went wrong loading ${petName}'s record.`}
+      action={{ label: 'Try again', onPress: onRetry }}
+      testID="record-failed"
+    />
+  );
+}
+
+/** A page that scrolls as one opened on a day in the past: nothing above its entries would say
+ *  that newer ones exist. */
+export function NewerAbove({ day, label, onPress }: { day: string; label: string; onPress: () => void }) {
+  return (
+    <View style={styles.failed} testID="record-newer-above">
+      <ThemedText style={styles.failedText}>{`Showing ${day} and earlier.`}</ThemedText>
+      <TouchableOpacity onPress={onPress} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={label} style={styles.failedDoor}>
+        <ThemedText style={styles.failedDoorText}>{label}</ThemedText>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+/** A line that something could not be read, and the way to ask again. It arrives on a page
+ *  already being read, so it is spoken. */
 export function FailedLine({ text, onRetry, testID }: { text: string; onRetry: () => void; testID: string }) {
+  useLiveRegionAnnouncement(text);
   return (
     <View style={styles.failed} testID={testID}>
-      <ThemedText style={styles.failedText}>{text}</ThemedText>
+      <ThemedText style={styles.failedText} accessibilityLiveRegion="polite">{text}</ThemedText>
       <TouchableOpacity onPress={onRetry} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Try again" style={styles.failedDoor}>
         <ThemedText style={styles.failedDoorText}>Try again</ThemedText>
       </TouchableOpacity>
@@ -45,10 +101,10 @@ export function NothingLogged({ petName }: { petName: string }) {
  *  "Nothing logged yet" over them (CUL-1242). */
 export function OnlyBefore({ petName, days, today }: { petName: string; days: readonly PreRecordDay[]; today: string }) {
   return (
-    <ScrollView testID="record-only-before">
+    <View testID="record-only-before">
       <RecordStart text={`${petName}'s record starts with the first log`} />
       {days.map((d) => <BeforeRecord key={d.day} day={d.day} items={d.items} today={today} />)}
-    </ScrollView>
+    </View>
   );
 }
 
@@ -93,6 +149,8 @@ export function RecordWaiting() {
 }
 
 const styles = StyleSheet.create({
+  scroll: { flex: 1 },
+  scrollContent: { paddingBottom: HISTORY_V2_SCROLL_INSET },
   failed: { paddingHorizontal: theme.space2, paddingTop: theme.space1 },
   failedText: { fontSize: theme.textSM, lineHeight: theme.lineHeightSM, color: theme.colorTextSecondary },
   failedDoor: { minHeight: theme.hitTarget, justifyContent: 'center', alignSelf: 'flex-start' },

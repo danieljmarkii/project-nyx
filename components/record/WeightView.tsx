@@ -52,7 +52,7 @@ export function WeightView({ petId, petName, setupKg }: Props) {
   if (answer.is === 'failed') {
     return (
       <View style={styles.failed}>
-        <RecordFailed onRetry={() => setTries((n) => n + 1)} />
+        <RecordFailed petName={petName} onRetry={() => setTries((n) => n + 1)} />
         {log}
       </View>
     );

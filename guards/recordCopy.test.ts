@@ -5,8 +5,11 @@
 // HOW. Each file's comments are blanked and its strings are read off the TypeScript AST, so a
 // comment explaining the rule is not a hit and a string breaking it is.
 //
-// BLIND SPOTS: a word assembled at run time, and any file not named here. The page's own guards
-// join with the page (spec §8).
+// THE PAGE (CUL-3328) is held to the verdict half, over every file in `components/record/` and
+// every `lib/record*.ts` that words it. A cause has no place there either, but its words
+// (*related*, *trigger*) are not all claims, so only the entry's parts are read for them.
+//
+// BLIND SPOTS: a word assembled at run time, and any file not named or walked here.
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -43,4 +46,20 @@ it.each(FILES)('%s names no cause and no verdict, and never shouts', (file) => {
   const strings = stringsIn(fs.readFileSync(path.join(ROOT, file), 'utf8'), file);
   expect(strings.length).toBeGreaterThan(10);
   expect(strings.filter(breaks)).toEqual([]);
+});
+
+describe('the page says no verdict, and never that a day was missed (criteria 6 and 7)', () => {
+  const walk = (dir: string, of: RegExp) =>
+    fs.readdirSync(path.join(ROOT, dir)).filter((f) => of.test(f) && !/\.test\.tsx?$/.test(f)).map((f) => `${dir}/${f}`);
+  const files = [...walk('components/record', /\.tsx$/), ...walk('lib', /^record.*\.ts$/)];
+
+  it('reads the files that word it', () => {
+    for (const file of ['components/record/RecordCountLine.tsx', 'components/record/GoToDateSheet.tsx', 'components/record/RecordStates.tsx', 'lib/recordCounts.ts', 'lib/recordChapters.ts']) {
+      expect(files).toContain(file);
+    }
+  });
+
+  it.each(files)('%s', (file) => {
+    expect(stringsIn(fs.readFileSync(path.join(ROOT, file), 'utf8'), file).filter((s) => VERDICT.test(s) || s.includes('!'))).toEqual([]);
+  });
 });

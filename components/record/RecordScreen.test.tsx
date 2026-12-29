@@ -31,10 +31,15 @@ jest.mock('../../lib/sync', () => ({
   syncPendingVetVisits: jest.fn(),
 }));
 jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => true }));
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual('react-native-safe-area-context'),
+  useSafeAreaInsets: () => ({ top: 47, bottom: 34, left: 0, right: 0 }),
+}));
 let mockScale = 1;
+let mockWidth = 390;
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({
   __esModule: true,
-  default: () => ({ width: 390, height: 844, scale: 3, fontScale: mockScale }),
+  default: () => ({ width: mockWidth, height: 844, scale: 3, fontScale: mockScale }),
 }));
 jest.mock('./RecordChart', () => {
   const actual = jest.requireActual('./RecordChart');
@@ -110,10 +115,11 @@ jest.mock('expo-sqlite', () => ({
 }));
 const mockRowReads: string[] = [];
 
-import { RefreshControl, StyleSheet } from 'react-native';
+import { AccessibilityInfo, RefreshControl, SectionList, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { CHAPTER_INPUT, LOOK_DAYS, RABBIT, TODAY, at, fixtureEntries, spell } from '../../lib/__fixtures__/recordPage';
+import { theme } from '../../constants/theme';
 import { shiftDay } from '../../lib/historyDays';
 import { weekStartOf } from '../../lib/historyWindows';
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from '../../lib/localSchema';
@@ -133,6 +139,7 @@ import { useReducedMotionStore } from '../../store/reducedMotionStore';
 import { useSyncStore } from '../../store/syncStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { RecordScreen } from './RecordScreen';
+import { WarningStrip } from './WarningStrip';
 
 // The fixture's own today, at local noon. Only Date is faked: the reads and the list's timers
 // run (HistoryList.test's reasons).
@@ -310,6 +317,7 @@ beforeEach(async () => {
   mockSlowVerdicts = null;
   mockHold = null;
   mockScale = 1;
+  mockWidth = 390;
   mockParams = {};
   mockRowReads.length = 0;
   mockChartDraws.mockClear();
@@ -1182,12 +1190,14 @@ describe('a read that fails, and a record with nothing in it', () => {
   });
 
   it('a re-read that fails keeps the page and says it may be behind, until one lands', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
     await open();
     expect(screen.queryByTestId('record-behind')).toBeNull();
     event('unseen', 'vomit', at(TODAY, 9).toISOString());
     mockFail = () => true;
     await comeBack();
     expect(text('record-behind')).toContain('The newest entries may be missing.');
+    expect(announce).toHaveBeenCalledWith("Couldn't refresh the record. The newest entries may be missing.");
     expect(daysShown()[0]).toBe(TODAY);
     mockFail = null;
     fireEvent.press(screen.getByText('Try again'));
@@ -1251,6 +1261,17 @@ describe('a read that fails, and a record with nothing in it', () => {
     expect(screen.getByTestId('record-look-ml')).toBeTruthy();
   });
 
+  it.each([1, 3.571])('a visit and a look, and no entry: the visit still shows (CUL-1242), at text size %s', async (scale) => {
+    mockScale = scale;
+    run(`INSERT INTO vet_visits (id, pet_id, visited_at, clinic_name, reason, channel) VALUES ('mv', ?, '2027-01-05', 'Riverside', 'First check', 'in_clinic')`, MOCHI.id);
+    event('ml', 'check_in', at('2027-01-06', 20).toISOString(), MOCHI.id);
+    run(`INSERT INTO looks (id, event_id, pet_id, outcome, words, local_day, created_at) VALUES ('mll', 'ml', ?, 'observed', '["hiding"]', '2027-01-06', '2027-01-06T20:00:00Z')`, MOCHI.id);
+    usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] });
+    await open();
+    expect(screen.queryByTestId('record-empty')).toBeNull();
+    expect(text('record-only-before')).toContain('Vet visit');
+  });
+
   it('nothing logged: the two icons, the first log line, and no chart', async () => {
     usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] });
     await open();
@@ -1259,6 +1280,495 @@ describe('a read that fails, and a record with nothing in it', () => {
     expect(screen.queryByTestId('record-chart')).toBeNull();
     await pick('weight');
     expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+  });
+});
+
+// ── CUL-3328: the count line, the date sheet and the states ──────────────────────
+const press = async (id: string) => {
+  fireEvent.press(screen.getByTestId(id));
+  await settle();
+};
+const flat = (node: { props: Record<string, any> }) => StyleSheet.flatten(node.props.style) as Record<string, unknown>;
+const refresher = (id: string) => screen.getByTestId(id).props.refreshControl.props as { refreshing: boolean; onRefresh: () => void };
+const trial = (status: string, startedAt: string, days = 56) =>
+  run(`INSERT INTO diet_trials (id, pet_id, started_at, target_duration_days, status, target_protein) VALUES ('t2', ?, ?, ?, ?, 'duck')`, NYX.id, startedAt, days, status);
+
+describe('the count line', () => {
+  it('stands under the chart at the top of the entries, says the two equal windows, and goes when the list is in the past', async () => {
+    await open();
+    expect(text('record-count-first')).toMatch(/^[\d,]+ logged since May 14, 2026$/);
+    expect(text('record-count-second')).toBe('21 days with nothing logged, 1 possible repeat within a minute');
+    await pick('vomit');
+    expect(text('record-count-first')).toMatch(/^\d+ vomits on \d+ days since May 14, 2026$/);
+    const windows = text('record-count-second').match(/^(?:\d+|none) logged in the (\d+) days since the last visit \(entries on \d+ days\), (?:\d+|none) in the (\d+) before/)!;
+    expect(windows[1]).toBe(windows[2]);
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    expect(screen.queryByTestId('record-count-line')).toBeNull();
+  });
+
+  it('Noticed has none, and no number anywhere on the page or in the sheet (criterion 6)', async () => {
+    await open();
+    await pick('noticed');
+    expect(screen.queryByTestId('record-count-line')).toBeNull();
+    await press('record-caption');
+    const labels = screen.getAllByTestId(/^record-date-/).map((n) => n.props.accessibilityLabel as string);
+    expect(labels.length).toBeGreaterThan(9);
+    expect(labels.filter((l) => /logged|\d+ (day|look|time)|missed/.test(l))).toEqual([]);
+  });
+
+  it('Weight with no weigh-in says so once', async () => {
+    mockRaw.exec("DELETE FROM weight_checks; DELETE FROM events WHERE event_type = 'weight_check'");
+    await open();
+    await pick('weight');
+    expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+    expect(screen.queryByTestId('record-count-line')).toBeNull();
+  });
+
+  it('a running trial opens the door to the foods outside it, and only while it runs', async () => {
+    trial('active', '2027-01-02');
+    await open();
+    await press('record-door-outside-trial-diet');
+    expect(router.push).toHaveBeenCalledWith('/trial-exposures');
+    await pick('vomit');
+    expect(screen.getByTestId('record-door-outside-trial-diet')).toBeTruthy();
+    await pick('weight');
+    expect(screen.queryByTestId('record-door-outside-trial-diet')).toBeNull();
+  });
+
+  it.each([
+    ['ended early, with no end day on file', 'abandoned', '2027-01-02'],
+    ['long past its planned end', 'active', '2026-06-01'],
+    ['not started yet', 'active', '2027-02-01'],
+  ])('a trial %s has no door', async (_name, status, startedAt) => {
+    trial(status, startedAt);
+    await open();
+    expect(screen.getByTestId('record-count-line')).toBeTruthy();
+    expect(screen.queryByTestId('record-door-outside-trial-diet')).toBeNull();
+  });
+});
+
+describe('the lines under the count', () => {
+  it('a bowl always out is named once, under All and Eating only', async () => {
+    run(`INSERT INTO feeding_arrangements (id, pet_id, food_item_id, active_from) VALUES ('bowl', ?, 'food-meal', '2026-12-01')`, NYX.id);
+    await open();
+    expect(text('record-bowl-bowl')).toBe('Always available: Brand · meal, Dry · since Dec 1, 2026');
+    await pick('eating');
+    expect(screen.getAllByTestId('record-bowl-bowl')).toHaveLength(1);
+    await pick('vomit');
+    expect(screen.queryByTestId('record-bowl-bowl')).toBeNull();
+  });
+
+  it('one weigh-in is a number', async () => {
+    mockRaw.exec("DELETE FROM weight_checks WHERE event_id LIKE '%2026-06-15%'; DELETE FROM events WHERE id LIKE 'weight_check-2026-06-15%'");
+    await open();
+    await pick('weight');
+    expect(text('record-count-note')).toBe('One weigh-in is a number. The next one draws a line.');
+  });
+});
+
+describe('a jump still loading', () => {
+  it.each([1, 3.571])('settling back on today wins over it, at text size %s', async (scale) => {
+    mockScale = scale;
+    await open();
+    let release: () => void = () => {};
+    mockHold = { when: (sql) => sql.includes('look_outcome'), gate: new Promise((r) => { release = r; }) };
+    for (let i = 0; i < 14; i++) step('decrement');
+    for (let i = 0; i < 14; i++) step('increment');
+    release();
+    mockHold = null;
+    await settle();
+    expect(text('record-caption')).toContain('Jan 17 to 20');
+    expect(daysShown()[0]).toBe(TODAY);
+  });
+});
+
+describe('go to a date', () => {
+  it('the caption opens it; a visit moves the marker and the entries there', async () => {
+    await open();
+    expect(screen.queryByTestId('record-dates')).toBeNull();
+    expect(screen.getByTestId('record-caption').props.accessibilityLabel).toMatch(/^Since the last visit, Jan 17 to 20, .*Go to a date$/);
+    await press('record-caption');
+    expect(screen.getAllByTestId(/^record-date-/).slice(0, 5).map((n) => n.props.testID)).toEqual([
+      `record-date-today-${TODAY}`, 'record-date-visit-2026-11-14', 'record-date-visit-2026-09-16', 'record-date-trial-2026-07-26', `record-date-month-${TODAY}`,
+    ]);
+    await press('record-date-visit-2026-09-16');
+    expect(daysShown()[0]).toBe('2026-09-16');
+    expect(text('record-caption')).toContain('Sep 13 to 19');
+    await press('record-caption');
+    await press(`record-date-today-${TODAY}`);
+    expect(daysShown()[0]).toBe(TODAY);
+    expect(text('record-caption')).toContain('Jan 17 to 20');
+  });
+});
+
+describe('an empty record can be pulled (CUL-3443)', () => {
+  it.each([['nothing logged', false], ['a visit and nothing else', true]])('%s: the pull brings what another phone logged', async (_name, visit) => {
+    if (visit) run(`INSERT INTO vet_visits (id, pet_id, visited_at, clinic_name, reason, channel) VALUES ('mv', ?, '2027-01-05', 'Riverside', 'First check', 'in_clinic')`, MOCHI.id);
+    usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] });
+    await open();
+    const { onRefresh } = refresher('record-state-scroll');
+    event('first', 'vomit', at(TODAY, 9).toISOString(), MOCHI.id);
+    act(() => onRefresh());
+    await settle();
+    expect(screen.queryByTestId('record-state-scroll')).toBeNull();
+    expect(screen.getByTestId('spine-node-first')).toBeTruthy();
+  });
+
+  it('a pull that fails says so', async () => {
+    usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] });
+    await open();
+    mockFail = () => true;
+    act(() => refresher('record-state-scroll').onRefresh());
+    await settle();
+    expect(screen.getByTestId('record-behind')).toBeTruthy();
+  });
+});
+
+describe('no connection', () => {
+  it('the page is the page: a pull that cannot sync still reads the phone', async () => {
+    jest.mocked(pullToRefresh).mockRejectedValueOnce(new Error('Network request failed'));
+    await open();
+    event('offline', 'vomit', at(TODAY, 9).toISOString());
+    act(() => refresher('record-list').onRefresh());
+    await settle();
+    expect(screen.getByTestId('spine-node-offline')).toBeTruthy();
+    expect(screen.queryByTestId('record-behind')).toBeNull();
+  });
+});
+
+describe('the largest text: the page scrolls as one', () => {
+  beforeEach(() => {
+    mockScale = 3.571;
+    mockWidth = 320;
+  });
+  const inList = (id: string) => listNode().findAll((n) => typeof n.type === 'string' && n.props.testID === id).length > 0;
+
+  it('the views, the chart and the caption go up with the entries; nothing sticks', async () => {
+    await open();
+    for (const id of ['record-shelf-menu', 'record-caption', 'record-chart', 'record-count-line']) expect(inList(id)).toBe(true);
+    expect(screen.queryByTestId('record-thread', { includeHiddenElements: true })).toBeNull();
+    expect(listNode().props.stickyHeaderIndices ?? []).toEqual([]);
+    expect(daysShown()[0]).toBe(TODAY);
+  });
+
+  it('a swipe on the chart puts its day under it, in the same list, without building the chart again', async () => {
+    await open();
+    const list = listNode().instance;
+    const chart = screen.getByTestId('record-chart');
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    expect(daysShown()[0] < '2026-11').toBe(true);
+    expect(listNode().instance === list).toBe(true);
+    expect(screen.getByTestId('record-chart') === chart).toBe(true);
+    expect(text('record-caption')).toContain('Oct 11 to 17');
+    // The count line is the whole record's, so it stays with the chart, and the entries say that
+    // they start in the past, with the way back.
+    expect(screen.getByTestId('record-count-line')).toBeTruthy();
+    expect(text('record-newer-above')).toMatch(/^Showing Oct 1\d, 2026 and earlier\.Go to today$/);
+    fireEvent.press(screen.getByText('Go to today'));
+    await settle();
+    expect(daysShown()[0]).toBe(TODAY);
+    expect(text('record-caption')).toContain('Jan 17 to 20');
+    expect(screen.queryByTestId('record-newer-above')).toBeNull();
+  });
+
+  it('a date from the sheet, and another view of it: the same list, on that day', async () => {
+    await open();
+    const list = listNode().instance;
+    await press('record-caption');
+    await press('record-date-visit-2026-09-16');
+    expect(daysShown()[0]).toBe('2026-09-16');
+    const { onChange } = (screen as unknown as { UNSAFE_root: AnyNode }).UNSAFE_root.findAll((n) => n.props.sheetLabel === 'What the chart and entries show')[0].props;
+    act(() => onChange('vomit'));
+    await settle();
+    expect(listNode().instance === list).toBe(true);
+    expect(text('record-caption')).toContain('Sep 13 to 19');
+  });
+
+  /** What the app itself scrolled to. */
+  const scrolled = () => {
+    const scrollTo = jest.fn();
+    jest.spyOn(SectionList.prototype, 'getScrollResponder').mockReturnValue({ scrollTo } as never);
+    return scrollTo;
+  };
+  afterEach(() => jest.restoreAllMocks());
+
+  it('a drag on the chart leaves the page where it is; a date from the sheet goes to its top', async () => {
+    await open();
+    const moves = scrolled();
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    expect(moves).not.toHaveBeenCalled();
+    await press('record-caption');
+    await press('record-date-visit-2026-09-16');
+    expect(moves).toHaveBeenCalledWith({ y: 0, animated: false });
+    moves.mockClear();
+    await press('record-caption');
+    await press(`record-date-today-${TODAY}`);
+    expect(moves).toHaveBeenCalledWith({ y: 0, animated: false });
+    moves.mockClear();
+    act(() => mockNavigation.listeners.forEach((fn) => fn()));
+    expect(moves).toHaveBeenCalledWith(expect.objectContaining({ y: 0 }));
+  });
+
+  it('never grows upward under a finger, and holds the place while the caption changes height', async () => {
+    await open();
+    expect(listNode().props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 0 });
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    const first = daysShown()[0];
+    await scrollTo(10);
+    expect(daysShown()[0]).toBe(first);
+    expect(listNode().props.maintainVisibleContentPosition).toEqual({ minIndexForVisible: 0 });
+    expect(refresher('record-list')).toBeTruthy();
+  });
+
+  it('scrolling the entries moves the marker, and the day a jump opened on does not move it', async () => {
+    await open();
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    const landed = text('record-caption');
+    await layOut();
+    await scrollTo(10);
+    expect(text('record-caption')).toBe(landed);
+    await scrollTo(topOf(9) + HEAD + 10);
+    expect(text('record-caption')).not.toBe(landed);
+  });
+
+  it('a jump into days with nothing of this view leaves the marker on its own day', async () => {
+    await open();
+    act(() => (screen as unknown as { UNSAFE_root: AnyNode }).UNSAFE_root.findAll((n) => n.props.sheetLabel === 'What the chart and entries show')[0].props.onChange('diarrhea'));
+    await settle();
+    for (let i = 0; i < 11; i++) step('decrement');
+    await settle();
+    const landed = text('record-caption');
+    // The line those days share ends in a later week than the marker's.
+    const line = screen.getAllByTestId(/^record-gap-\d/)[0].props.testID.slice('record-gap-'.length) as string;
+    expect(line > '2026-11-07').toBe(true);
+    expect(landed).toContain('Nov 1 to 7');
+    await layOut();
+    await scrollTo(10);
+    expect(text('record-caption')).toBe(landed);
+  });
+
+  it('a change of text size keeps the marker and the entries on the same day', async () => {
+    await open();
+    await press('record-caption');
+    await press('record-date-visit-2026-09-16');
+    mockScale = 1;
+    screen.rerender(<RecordScreen />);
+    act(() => usePetStore.setState({ activePet: { ...NYX } }));
+    await settle();
+    expect(inList('record-chart')).toBe(false);
+    expect(daysShown()[0]).toBe('2026-09-16');
+    expect(text('record-caption')).toContain('Sep 13 to 19');
+  });
+
+  /** What the page's one warning strip stands in. */
+  const strip = (): string => {
+    const all = (screen as unknown as { UNSAFE_root: AnyNode }).UNSAFE_root.findAll((n) => n.type === WarningStrip);
+    if (all.length !== 1) return `${all.length} strips`;
+    let up = (all[0] as unknown as { parent: AnyNode | null }).parent;
+    while (up && !['record-state-scroll', 'record-list', 'record-warning-box'].includes(up.props.testID)) up = (up as unknown as { parent: AnyNode | null }).parent;
+    return up ? (up.props.testID as string) : 'the page';
+  };
+  it('the warning never goes up with the page: it keeps to half of it, and scrolls inside that', async () => {
+    let release: () => void = () => {};
+    mockGate = new Promise((r) => { release = r; });
+    await open();
+    expect(strip()).toBe('record-warning-box');
+    release();
+    mockGate = null;
+    await settle();
+    expect(strip()).toBe('record-warning-box');
+    expect(inList('record-warning-box')).toBe(false);
+  });
+  it('nor when the record cannot be read', async () => {
+    mockFail = () => true;
+    await open();
+    expect(screen.getByTestId('record-failed')).toBeTruthy();
+    expect(strip()).toBe('record-warning-box');
+  });
+  it('at ordinary text it is pinned whole', async () => {
+    mockScale = 1;
+    await open();
+    expect(strip()).toBe('the page');
+  });
+
+  it('a search is one page too: its pills and its words go up with it, from the top, and no date sheet counts it', async () => {
+    await open();
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    const moves = scrolled();
+    await search('cough');
+    expect(moves).toHaveBeenCalledWith({ y: 0, animated: false });
+    for (const id of ['record-search-pills', 'record-chart', 'record-found-head']) expect(inList(id)).toBe(true);
+    expect(screen.queryByTestId('record-count-line')).toBeNull();
+    expect(screen.getByTestId('record-caption').props.accessibilityRole).toBeUndefined();
+    expect(text('record-caption')).not.toContain('Go to a date');
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    expect(screen.queryByText('Go to today')).toBeNull();
+    fireEvent.press(screen.getByText('Go to the newest entry'));
+    await settle();
+    expect(text('record-caption')).toMatch(/^In your searchfound here/);
+    // And so does a second tap on the tab.
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    act(() => mockNavigation.listeners.forEach((fn) => fn()));
+    await settle();
+    expect(text('record-caption')).toMatch(/^In your searchfound here/);
+  });
+
+  it('a search that cannot be read never stands over the whole record\'s count', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    await open();
+    announce.mockClear();
+    mockFail = (sql) => sql.includes('LIKE');
+    await search('cough');
+    expect(inList('record-failed')).toBe(true);
+    expect(screen.queryByTestId('record-count-line')).toBeNull();
+    expect(screen.getByTestId('record-caption').props.accessibilityRole).toBeUndefined();
+    expect(announce.mock.calls.filter(([said]) => said === "Couldn't load these entries")).toHaveLength(1);
+  });
+
+  it('each entry stacks: its time over its words, and no line of it cut', async () => {
+    event('noted', 'vomit', at(TODAY, 9).toISOString());
+    run("UPDATE events SET notes = 'There was blood in it and he would not get up' WHERE id = 'noted'");
+    await open();
+    const root = (screen as unknown as { UNSAFE_root: AnyNode }).UNSAFE_root;
+    const rows = root.findAll((n) => typeof n.type === 'string' && /^spine-node-/.test(n.props.testID ?? ''));
+    expect(rows.length).toBeGreaterThan(3);
+    expect(text('spine-note-noted')).toBe('“There was blood in it and he would not get up”');
+    for (const row of rows) {
+      expect(textOf(row as unknown as RenderedNode)).toMatch(/^\d{1,2}:\d{2}/);
+      expect(row.findAll((n) => n.type === 'Text' && n.props.numberOfLines !== undefined).map((n) => textOf(n as unknown as RenderedNode))).toEqual([]);
+    }
+  });
+
+  it('a re-read that fails is said above everything it may have missed', async () => {
+    await open();
+    mockFail = () => true;
+    await comeBack();
+    const page = textOf(screen.getByTestId('record-list') as unknown as RenderedNode);
+    expect(page.indexOf("Couldn't refresh the record")).toBe(0);
+  });
+
+  it('entries that fail to load say so under the chart', async () => {
+    await open();
+    mockFail = (sql) => sql.includes('look_outcome');
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    expect(inList('record-failed')).toBe(true);
+    expect(inList('record-chart')).toBe(true);
+  });
+
+  it('nothing logged: the views and the words in one scroll', async () => {
+    usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] });
+    await open();
+    expect(textOf(screen.getByTestId('record-state-scroll') as unknown as RenderedNode)).toMatch(/All.*Nothing logged yet/);
+  });
+});
+
+// ── Criterion 12: every state, at 320 and at the largest text ──
+// jest lays nothing out, so what is held is what cuts words or shrinks a target: a line limit, a
+// fixed height round text, and a control's pinned box. The pixels are `scripts/web-capture`'s.
+describe.each([['320pt', 320, 1], ['320pt at the largest text', 320, 3.571], ['390pt at the largest text', 390, 3.571]])('every state at %s', (_name, width, scale) => {
+  beforeEach(() => {
+    mockWidth = width;
+    mockScale = scale;
+  });
+  /** What a state needs once the page is open. */
+  let after: (() => Promise<void>) | null = null;
+  beforeEach(() => { after = null; });
+  const pickAny = (key: string) =>
+    scale > 1
+      ? (screen as unknown as { UNSAFE_root: AnyNode }).UNSAFE_root.findAll((n) => n.props.sheetLabel === 'What the chart and entries show')[0].props.onChange(key)
+      : fireEvent.press(screen.getByTestId(`record-view-${key}`));
+  const NEW = () => usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] });
+  const STATES: [string, string, () => Promise<void> | void][] = [
+    ['nothing logged', 'record-empty', NEW],
+    ['a visit and nothing else', 'record-only-before', () => {
+      run(`INSERT INTO vet_visits (id, pet_id, visited_at, clinic_name, reason, channel) VALUES ('mv', ?, '2027-01-05', 'Riverside', 'First check', 'in_clinic')`, MOCHI.id);
+      NEW();
+    }],
+    ['day five', 'record-chart', () => {
+      for (const d of ['16', '17', '18', '19', '20']) event(`d${d}`, 'vomit', at(`2027-01-${d}`, 7).toISOString(), MOCHI.id);
+      NEW();
+    }],
+    ["couldn't load", 'record-failed', () => { mockFail = () => true; }],
+    ['entries that fail', 'record-failed', () => { mockFail = null; after = async () => { mockFail = (sql) => sql.includes('look_outcome'); for (let i = 0; i < 14; i++) step('decrement'); await settle(); }; }],
+    ['a trial running, a bowl always out', 'record-door-outside-trial-diet', () => trial('active', '2027-01-02')],
+    ['no weigh-ins', 'record-no-weigh-ins', () => { NEW(); after = async () => { act(() => pickAny('weight')); await settle(); }; }],
+    ["couldn't refresh", 'record-behind', () => { after = async () => { mockFail = () => true; await comeBack(); }; }],
+    ['no connection', 'record-list', () => { after = async () => {
+      jest.mocked(pullToRefresh).mockRejectedValueOnce(new Error('Network request failed'));
+      act(() => refresher('record-list').onRefresh());
+      await settle();
+    }; }],
+    ['no symptoms', 'record-count-line', () => { meal('mm', at(TODAY, 8).toISOString(), null, 'food-meal', MOCHI.id); NEW(); }],
+    ['two pets, a long record', 'record-list', () => usePetStore.setState({ pets: [NYX, MOCHI] })],
+  ];
+
+  /** The control a node is part of has a box of 44 or its own hit slop to it. */
+  const small = () =>
+    (screen as unknown as { UNSAFE_root: AnyNode }).UNSAFE_root
+      .findAll((n) => typeof n.type === 'string' && ['button', 'link', 'radio'].includes(n.props.accessibilityRole) && /^record-|^$/.test(n.props.testID ?? ''))
+      .filter((n) => {
+        const s = StyleSheet.flatten(n.props.style) ?? {};
+        const slop = n.props.hitSlop ?? {};
+        // The menu's pill is as tall as its line and its padding.
+        const own = Number(s.minHeight ?? s.height ?? (s.paddingVertical !== undefined ? 2 * s.paddingVertical + theme.textSM * 1.3 * Math.max(1, scale) : 0));
+        return own + (slop.top ?? 0) + (slop.bottom ?? 0) < 44;
+      })
+      .map((n) => n.props.testID ?? n.props.accessibilityLabel);
+  // At ordinary text an entry is the shared day row, whose limits are Home's and History's own.
+  // The chart's names are fixed to the drawing at every text size, in a box they never fill.
+  const inRow = (n: AnyNode | null): boolean => n !== null && (/^spine-/.test(n.props.testID ?? '') || inRow((n as unknown as { parent: AnyNode | null }).parent));
+  const cut = () =>
+    (screen as unknown as { UNSAFE_root: AnyNode }).UNSAFE_root
+      .findAll((n) => n.type === 'Text' && n.props.numberOfLines !== undefined && n.props.maxFontSizeMultiplier !== 1 && !(scale === 1 && inRow(n)))
+      .map((n) => textOf(n as unknown as RenderedNode));
+
+  it.each(STATES)('%s', async (_state, id, arrange) => {
+    await arrange();
+    await open();
+    await after?.();
+    expect(screen.getByTestId(id)).toBeTruthy();
+    expect(small()).toEqual([]);
+    // A state with words of its own can always scroll.
+    if (/^record-(failed|empty|only-before)$/.test(id)) {
+      let up = screen.getByTestId(id) as unknown as { parent: any; props: Record<string, any> } | null;
+      while (up && !['record-state-scroll', 'record-list'].includes(up.props.testID)) up = up.parent;
+      expect(up !== null).toBe(true);
+    }
+    // The pet's name and the icons' one-word labels keep to a line, at ordinary text only.
+    const limited = cut().filter((t) => !['Nyx', 'Mochi', 'All', 'Vomiting', 'Loose stools', 'Coughs and sneezes', 'Lethargy', 'Noticed', 'Weight', 'Eating', 'Medicine'].includes(t));
+    expect(limited).toEqual([]);
+    if (scale > 1) expect(cut()).toEqual([]);
+  });
+
+  it('waiting: the page\'s shape, silent, and never "nothing logged"', async () => {
+    let release: () => void = () => {};
+    mockGate = new Promise((r) => { release = r; });
+    await open();
+    expect(screen.queryByTestId('record-waiting')).toBeNull();
+    expect(screen.getByTestId('record-waiting', { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.queryByText(/othing logged/)).toBeNull();
+    release();
+    mockGate = null;
+    await settle();
+  });
+
+  it('go to a date: every row whole, and 44 tall', async () => {
+    await open();
+    await press('record-caption');
+    for (const row of screen.getAllByTestId(/^record-date-/)) {
+      expect(Number(flat(row).minHeight)).toBeGreaterThanOrEqual(44);
+      expect(flat(row).flexDirection).toBe(scale > 1 ? 'column' : 'row');
+    }
+    if (scale > 1) expect(cut()).toEqual([]);
   });
 });
 

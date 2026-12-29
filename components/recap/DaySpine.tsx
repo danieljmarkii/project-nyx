@@ -130,11 +130,13 @@ export const SPINE_THREAD = {
  * How a day's rows are set. `card` is every surface's until Record (CUL-3327): 13 and 11 point
  * on a white card. `open` is Record's (docs/nyx-record-requirements.md §3, "15 and 13"): one
  * step up, with a wider time column to hold it, on the page's own ground with no card.
+ * `stacked` is Record's at the accessibility text sizes (CUL-3328, §7): no column can hold a
+ * time there, so the time goes over the words and no line is cut.
  *
  * A context, not a prop: the frame sits four components below the page, and nothing between
  * them has a use for it. The default is what every other surface already draws.
  */
-export type SpineSetting = 'card' | 'open';
+export type SpineSetting = 'card' | 'open' | 'stacked';
 export const SpineSettingContext = createContext<SpineSetting>('card');
 
 /** The open setting's time column: "11:30 AM –", its widest unbroken line, is 69.4pt at 13. */
@@ -143,6 +145,8 @@ export const OPEN_TIME_W = 70;
 export const OPEN_THREAD = {
   ...SPINE_THREAD,
   x: OPEN_TIME_W + ROW_GAP + RAIL_W / 2,
+  /** In the stacked setting: the rail is the row's first column. */
+  stackedX: RAIL_W / 2,
   dayColor: theme.colorBorderStrong,
 } as const;
 
@@ -265,7 +269,9 @@ export function SpineRowFrame({
   beadScale,
   style,
 }: SpineRowFrameProps) {
-  const open = useContext(SpineSettingContext) === 'open';
+  const setting = useContext(SpineSettingContext);
+  const open = setting !== 'card';
+  const stacked = setting === 'stacked';
   // On the page's own ground the bead's ring is that ground, so it still cuts the thread.
   const g = open ? { ...GROUND[ground], ring: theme.colorNeutralLight, thread: OPEN_THREAD.dayColor } : GROUND[ground];
   const timeColor = member ? g.detail : g.time;
@@ -299,7 +305,7 @@ export function SpineRowFrame({
           of truncating, at the default size and at the largest. The row grows from its
           44pt floor (`minHeight`, never `height`) and the thread's segments stretch with
           it. The row's spoken label carries the plain string; this is the drawn one. */}
-      {timeTag ? (
+      {stacked ? null : timeTag ? (
         // The tag rides in the time's own fixed column, under it, held to the same rules:
         // no line cap, nothing that clips, free to grow downward (AC 19).
         <View style={[styles.timeColumn, open && styles.openColumn]}>
@@ -327,7 +333,15 @@ export function SpineRowFrame({
             : bead([styles.dot, { backgroundColor: fill, borderColor: ring }])}
       </View>
 
-      <View style={styles.body}>{children}</View>
+      <View style={styles.body}>
+        {stacked ? (
+          <ThemedText style={[styles.stackedTime, { color: timeColor }]}>
+            {time}
+            {timeTag ? <ThemedText style={[styles.stackedTag, { color: g.detail }]}>{` ${timeTag}`}</ThemedText> : null}
+          </ThemedText>
+        ) : null}
+        {children}
+      </View>
 
       {trailing}
     </View>
@@ -445,6 +459,8 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
 
+  stackedTime: { fontSize: theme.textSM, fontVariant: ['tabular-nums'] },
+  stackedTag: { fontSize: theme.textXS, fontWeight: theme.weightMedium },
   openColumn: { width: OPEN_TIME_W },
   openTime: { fontSize: theme.textSM },
   openTimeTag: { fontSize: theme.textXS },
