@@ -2813,6 +2813,14 @@ function bannerRankOf(f: BannerSafetyFinding, nowMs: number | undefined): number
 
 const BANNER_ASK_STEP = 0.1;
 
+/** Where a safety finding stands among ONE pet's others, lowest first: the banner's order, with the
+ *  weight card, which the banner never draws, where the engine's `safetyRankOf` puts it (under the
+ *  burden card, over I5's). A type this build does not know goes last, as it does there. */
+export function safetyLeadOrder(f: SignalFinding, nowMs: number | undefined): number {
+  if (isBannerSafetyFinding(f)) return bannerRankOf(f, nowMs);
+  return f.type === 'weight_loss' ? 2.4 : 9;
+}
+
 export type BannerSafetyFinding =
   | IncidentRedFlagFinding
   | IntakeDeclineFinding

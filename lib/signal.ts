@@ -21,6 +21,7 @@ import { readNearBuild } from './readCopy';
 import { visitMovedNearBuild } from './vetVisits';
 import { clearSignalUnseen, markSignalUnseen, readSignalUnseenToken, visitPushInFlight } from './signalUnseen';
 import { currentSignOutEpoch } from './signOutEpoch';
+import { holdsWarning, withWarningsOf } from './signalKept';
 
 // ── Client mirror of the cached finding shape ────────────────────────────────
 // The jsonb column ai_signals.findings is the contract. These types mirror the
@@ -878,8 +879,9 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
 // `cancelPendingSignalRegens` (called from `wipeLocalSession`). Memory only, on purpose:
 // a copy on disk would be a new place health data rests, which is a Trust & Safety call.
 const lastAnsweredRows = new Map<string, SignalCacheRow | null>();
-/** Which read each kept row came from, in the order the reads were asked: the tie-break below. */
-const keptFrom = new Map<string, number>();
+/** Which reads each kept row came from, in the order the reads were asked: `base` brought the row,
+ *  `last` is the latest whose warnings it holds. */
+const keptFrom = new Map<string, { base: number; last: number }>();
 let readsAsked = 0;
 const answerListeners = new Set<() => void>();
 
@@ -889,16 +891,33 @@ const answerListeners = new Set<() => void>();
  * brought (CUL-3333). Rows of one age, or undated, go by which read was asked later. "No row" never
  * replaces a row: the server deletes a pet's row and then writes its next one, so a read between the
  * two finds nothing while the warning still stands. A kept row still runs out on its own expiry.
+ *
+ * A row is stamped when its build STARTED, so when two builds overlap the one stamped earlier can be
+ * the server's last word (CUL-3465). The read asked LATER is the better witness of that, so the
+ * warnings it brought are never lost to the stamp, whichever of the two lands first: they stay with
+ * the later built row (`withWarningsOf`) until a row asked after them replaces both.
  */
 function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
   const kept = lastAnsweredRows.get(petId);
+  const from = keptFrom.get(petId) ?? { base: 0, last: 0 };
+  let next = row;
+  let since = { base: asked, last: asked };
   if (kept) {
     if (row === null) return;
     const age = Date.parse(row.generatedAt ?? '') - Date.parse(kept.generatedAt ?? '');
-    if (age < 0 || (!(age > 0) && asked < (keptFrom.get(petId) ?? 0))) return;
+    if (age < 0) {
+      if (asked < from.base || !holdsWarning(row)) return;
+      next = withWarningsOf(kept, row);
+      since = { base: from.base, last: Math.max(from.last, asked) };
+    } else if (asked < from.last) {
+      if (!(age > 0)) return;
+      next = withWarningsOf(row, kept);
+      since = { base: asked, last: from.last };
+    }
   }
-  keptFrom.set(petId, asked);
-  lastAnsweredRows.set(petId, row);
+  keptFrom.set(petId, since);
+  if (kept && next === kept) return;
+  lastAnsweredRows.set(petId, next);
   answerListeners.forEach((heard) => heard());
 }
 
