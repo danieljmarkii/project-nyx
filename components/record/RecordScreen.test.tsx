@@ -10,6 +10,8 @@ jest.mock('expo-file-system', () => ({ File: class {} }));
 let mockServerWeighIns: { data: { id: string }[] | null; error: unknown } = { data: [], error: null };
 let mockSession: object | null = {};
 const mockFilters: unknown[][] = [];
+/** The server says a watched photo read moved. */
+const mockReadMoved = new Set<() => void>();
 jest.mock('../../lib/supabase', () => {
   const query: Record<string, unknown> = {};
   for (const k of ['select', 'eq', 'lte', 'limit']) query[k] = (...args: unknown[]) => {
@@ -17,7 +19,27 @@ jest.mock('../../lib/supabase', () => {
     return query;
   };
   query.abortSignal = async () => mockServerWeighIns;
-  return { supabase: { auth: { getSession: async () => ({ data: { session: mockSession } }) }, from: () => query } };
+  const channel = () => {
+    let moved: () => void = () => {};
+    const self = {
+      on: (_kind: string, _filter: object, cb: () => void) => {
+        moved = cb;
+        mockReadMoved.add(moved);
+        return self;
+      },
+      subscribe: () => self,
+      stop: () => mockReadMoved.delete(moved),
+    };
+    return self;
+  };
+  return {
+    supabase: {
+      auth: { getSession: async () => ({ data: { session: mockSession } }) },
+      from: () => query,
+      channel,
+      removeChannel: (c: { stop: () => void }) => c.stop(),
+    },
+  };
 });
 jest.mock('react-native-safe-area-context', () => ({
   ...jest.requireActual('react-native-safe-area-context'),
@@ -775,6 +797,100 @@ describe('two reads at once', () => {
       await settle();
       await settle();
       expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+    });
+
+    describe('when the phone cannot look its photos up (CUL-3439)', () => {
+      const lookupFails = (sql: string) => sql.includes('event_ai_verdicts');
+      /** The next `times` looks fail, and the ones after them answer. */
+      const failNext = (times: number) => {
+        let left = times;
+        mockFail = (sql) => lookupFails(sql) && left-- > 0;
+      };
+      const called = async (id: string) => {
+        photo(id, 8).settle(true);
+        verdict(id);
+        await open();
+        expect(screen.getByTestId(`spine-verdict-${id}`)).toBeTruthy();
+      };
+
+      it('a call already seen is still there after two fast view taps', async () => {
+        await called('p1');
+        mockFail = lookupFails;
+        fireEvent.press(screen.getByTestId('record-view-eating'));
+        fireEvent.press(screen.getByTestId('record-view-vomit'));
+        await settle();
+        await settle();
+        expect(screen.getByTestId('spine-node-p1')).toBeTruthy();
+        expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+      });
+
+      it('and after the record is read again before the view tapped has drawn', async () => {
+        await called('p1');
+        mockFail = lookupFails;
+        const letGo = hold();
+        fireEvent.press(screen.getByTestId('record-view-vomit'));
+        act(() => mockFocusCallbacks.forEach((cb) => cb()));
+        letGo();
+        await settle();
+        await settle();
+        expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+      });
+
+      it('and after a re-read on Noticed, which holds no entries', async () => {
+        await called('p1');
+        await pick('noticed');
+        await comeBack();
+        expect(screen.queryByTestId('spine-node-p1')).toBeNull();
+        mockFail = lookupFails;
+        await pick('all');
+        await settle();
+        expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+      });
+
+      it('a call that arrives is drawn though the first look for it failed', async () => {
+        const chain = photo('p1', 8);
+        await open();
+        expect(screen.getByText('Reading the photo…')).toBeTruthy();
+        verdict('p1');
+        failNext(1);
+        chain.settle(true);
+        await settle();
+        expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+        expect(screen.queryByText('Reading the photo…')).toBeNull();
+      });
+
+      it('a call that was corrected stays corrected', async () => {
+        await called('p1');
+        run(`UPDATE event_ai_verdicts SET recommendation = 'monitor' WHERE event_id = 'p1'`);
+        await comeBack();
+        expect(screen.queryByTestId('spine-verdict-p1')).toBeNull();
+        mockFail = lookupFails;
+        await comeBack();
+        await pick('vomit');
+        await settle();
+        expect(screen.getByTestId('spine-node-p1')).toBeTruthy();
+        expect(screen.queryByTestId('spine-verdict-p1')).toBeNull();
+      });
+
+      it('one the server was still reading is asked for until a look answers', async () => {
+        photo('p1', 8).settle(true);
+        run(`INSERT INTO event_ai_verdicts (event_id, status, updated_at) VALUES ('p1', 'pending', ?)`, new Date().toISOString());
+        await open();
+        expect(mockReadMoved.size).toBe(1);
+        run(`UPDATE event_ai_verdicts SET status = 'completed', recommendation = 'worth_a_call' WHERE event_id = 'p1'`);
+        // The watch sees it land, and then the page cannot look.
+        let asked = 0;
+        mockFail = (sql) => lookupFails(sql) && asked++ > 0;
+        act(() => mockReadMoved.forEach((tell) => tell()));
+        await settle();
+        expect(screen.queryByTestId('spine-verdict-p1')).toBeNull();
+        expect(mockReadMoved.size).toBe(1);
+        mockFail = null;
+        act(() => mockReadMoved.forEach((tell) => tell()));
+        await settle();
+        expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+        expect(mockReadMoved.size).toBe(0);
+      });
     });
 
     it('one that lands while another view, or another day, is opening is on its row there', async () => {
@@ -1827,10 +1943,10 @@ describe('the Weight view', () => {
     expect([dots(), mark('line')]).toEqual([0, null]);
   });
 
-  it('a setup weight only: the number and what it is, no dot, no row', async () => {
+  it('a profile weight only: the number and where it is from, no dot, no row', async () => {
     meal('mm', at('2027-01-05', 9).toISOString(), null, 'food-meal', MOCHI.id);
     await openWeight(lbs(12.5));
-    expect(text('record-setup-weight')).toMatch(/From Mochi’s profile.*12\.5 lb.*It isn’t a weigh-in/);
+    expect(text('record-setup-weight')).toMatch(/^12\.5 lbFrom Mochi’s profile\. Log a weigh-in and the line starts here\./);
     expect([dots(), mark('line')]).toEqual([0, null]);
     expect(screen.queryAllByTestId(/^spine-node-/)).toEqual([]);
   });
@@ -1848,15 +1964,17 @@ describe('the Weight view', () => {
     expect(row('w2')).toContain('1.6 lb less than on Dec 19, 2026');
   });
 
+  // CUL-3452: whatever the server holds, and whether or not it can be reached, one sentence is true.
   it.each([
     ['the server holds a weigh-in this phone has not pulled', () => { mockServerWeighIns = { data: [{ id: 'x' }], error: null }; }],
     ['the server cannot be reached', () => { mockServerWeighIns = { data: null, error: new Error('offline') }; }],
-    ['nobody is signed in, so the server says none', () => { mockSession = null; }],
-  ])('a phone that has synced before: %s, so the number is not called typed', async (_why, given) => {
+    ['nobody is signed in', () => { mockSession = null; }],
+  ])('a phone that has synced before: %s, and the number is the profile\'s, never "No weigh-ins yet"', async (_why, given) => {
     given();
     await openWeight(lbs(8.1));
-    expect(text('record-weigh-ins-unread')).toMatch(/^From Mochi’s profile8\.1 lbAny weigh-ins already logged/);
-    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in|No weigh-ins/);
+    expect(text('record-setup-weight')).toMatch(/^8\.1 lbFrom Mochi’s profile\./);
+    expect(text('record-setup-weight')).not.toMatch(/Typed|set Mochi up|isn’t a weigh-in|No weigh-ins/);
+    expect(mockFilters.filter(([, column]) => column === 'event_type')).toEqual([]);
   });
 
   it('a new owner, whose read of the server found nothing: the marker for this account is enough, another\'s is not', async () => {
@@ -1872,37 +1990,46 @@ describe('the Weight view', () => {
     act(() => useAuthStore.setState({ user: null }));
   });
 
-  it('the server is asked each time, for this pet\'s weigh-ins, and an old answer is never kept', async () => {
-    await openWeight(lbs(8.1));
-    expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
-    expect(mockFilters).toEqual(expect.arrayContaining([['eq', 'pet_id', MOCHI.id], ['eq', 'event_type', 'weight_check']]));
-    // Another phone has since weighed the pet, back at the number that was typed.
-    mockServerWeighIns = { data: [{ id: 'x' }], error: null };
-    await pick('all');
-    await pick('weight');
-    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in/);
-  });
-
-  it('with no number on the profile the server is asked too; with no signal, what this phone has read stands', async () => {
-    mockServerWeighIns = { data: [{ id: 'x' }], error: null };
-    await openWeight();
-    expect(text('record-weigh-ins-unread')).toContain('Weigh-ins haven’t loaded yet');
-    mockServerWeighIns = { data: null, error: new Error('offline') };
-    await pick('all');
-    await pick('weight');
+  // A stored 0 is no number (CUL-765).
+  it.each([null, 0])('with no number on the profile (%s) the server is asked each time, up to now, and only its "none" is "No weigh-ins yet"', async (kg) => {
+    await openWeight(kg);
     expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+    expect(mockFilters).toEqual(expect.arrayContaining([['eq', 'pet_id', MOCHI.id], ['eq', 'event_type', 'weight_check'], ['lte', 'occurred_at', expect.any(String)]]));
+    const answers: [typeof mockServerWeighIns, object | null][] = [
+      [{ data: [{ id: 'x' }], error: null }, {}],
+      [{ data: null, error: new Error('offline') }, {}],
+      [{ data: [], error: null }, null],
+    ];
+    for (const [weighIns, session] of answers) {
+      mockServerWeighIns = weighIns;
+      mockSession = session;
+      await pick('all');
+      await pick('weight');
+      expect(text('record-weigh-ins-unread')).toContain('Weigh-ins haven’t loaded yet');
+      expect(screen.getByRole('button', { name: 'Log a weight' })).toBeTruthy();
+    }
   });
 
-  it('one removed here, and others logged on another phone since: never "No weigh-ins yet"', async () => {
+  it('a weigh-in dated ahead is in no view, so nothing waits for it', async () => {
+    weigh('ahead', '2099-01-01', 8.1);
+    await openWeight(lbs(8.1));
+    expect(text('record-setup-weight')).toMatch(/^8\.1 lbFrom Mochi’s profile\./);
+  });
+
+  it('one removed here, and others logged on another phone since: never "No weigh-ins yet", with a number or without', async () => {
     weigh('w1', '2026-12-20', 8.1);
     run(`UPDATE events SET deleted_at = '2026-12-21T00:00:00Z' WHERE id = 'w1'`);
     mockServerWeighIns = { data: [{ id: 'w1' }, { id: 'x' }], error: null };
-    await openWeight(lbs(8.1));
+    await openWeight();
+    expect(screen.getByTestId('record-weigh-ins-unread')).toBeTruthy();
+    const pet = { ...MOCHI, weight_kg: lbs(8.1) };
+    act(() => usePetStore.setState({ activePet: pet, pets: [NYX, pet] }));
+    await settle();
     expect(screen.queryByTestId('record-no-weigh-ins')).toBeNull();
-    expect(text('record-weigh-ins-unread')).not.toMatch(/Typed|isn’t a weigh-in/);
+    expect(text('record-setup-weight')).toMatch(/^8\.1 lbFrom Mochi’s profile\./);
   });
 
-  it('the first weigh-in, saved from here: the new number is never called one typed at setup while the page re-reads', async () => {
+  it('the first weigh-in, saved from here: nothing asks for a first one while the page re-reads', async () => {
     await openWeight();
     expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
     weigh('w1', '2027-01-20', 8.8, 9);
@@ -1917,11 +2044,11 @@ describe('the Weight view', () => {
     }
   });
 
-  it('a removed weigh-in\'s number left on the profile is not called one typed at setup', async () => {
+  it('a removed weigh-in\'s number left on the profile is shown as the profile\'s', async () => {
     weigh('w1', '2026-12-20', 8.1);
     run(`UPDATE events SET deleted_at = '2026-12-21T00:00:00Z' WHERE id = 'w1'`);
     await openWeight(lbs(8.1));
-    expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+    expect(text('record-setup-weight')).toMatch(/^8\.1 lbFrom Mochi’s profile\./);
   });
 
   it('a first weigh-in undone, its removal not sent yet: the setup weight is back', async () => {
@@ -1930,6 +2057,10 @@ describe('the Weight view', () => {
     mockServerWeighIns = { data: [{ id: 'w1' }], error: null };
     await openWeight(lbs(12.5));
     expect(screen.getByTestId('record-setup-weight')).toBeTruthy();
+    // With no number to go back to, one this phone knows was removed is not one on its way.
+    act(() => usePetStore.setState({ activePet: MOCHI, pets: [NYX, MOCHI] }));
+    await settle();
+    expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
   });
 
   it('one weigh-in: one dot, no line, no difference, and the setup weight and the button are gone', async () => {

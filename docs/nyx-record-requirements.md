@@ -213,7 +213,7 @@ Drawn in the mock: nothing logged yet; day five; loading; couldn't load; no conn
 
 - **Nothing logged yet:** no chart, and the icon row holds only *All* and *Weight* (R-8). *Nothing logged yet* and what the page will do.
 - **Weight, no weigh ins yet:** *No weigh-ins yet. Log one and Juniper's line starts here. The same scale each time works best.* and a **Log a weight** button, which opens the weight sheet.
-- **Weight, only one typed at setup:** the number, *From Juniper's profile*, and *Typed when you set Juniper up. It isn't a weigh-in, so it stays off the chart. Log one and the line starts here.* with the same button. It goes at the first weigh in.
+- **Weight, only one typed at setup:** the number, and *From Juniper's profile. Log a weigh-in and the line starts here.* with the same button. It goes at the first weigh in.
 - **Under two weeks:** the chart draws at its true width, starting where the record starts.
 - **No connection:** everything but the AI and the warning comes from the phone. The last warning and the last summary read stay together, the summary stamped with its date; with no warning read, neither shows (§4).
 - **Couldn't load:** *Couldn't load the record* and *Try again*. Never an empty list.

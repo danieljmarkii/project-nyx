@@ -7,7 +7,7 @@
 let mockWindow = { width: 390, height: 844, scale: 3, fontScale: 1 };
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({ __esModule: true, default: () => mockWindow }));
 
-jest.mock('../../lib/recordWeightReads', () => ({ readProfileWeightIs: jest.fn() }));
+jest.mock('../../lib/recordWeightReads', () => ({ readWeighInsHere: jest.fn() }));
 jest.mock('../../store/authStore', () => ({ useAuthStore: (pick: (s: unknown) => unknown) => pick({ user: { id: 'u1' } }) }));
 // The placeholder's own file draws the day rows, which need a router and a database.
 jest.mock('./RecordStates', () => {
@@ -23,7 +23,7 @@ import { StyleSheet, Text } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { theme } from '../../constants/theme';
 import { lbsToKg } from '../../lib/weightUnits';
-import { readProfileWeightIs, type ProfileWeightIs } from '../../lib/recordWeightReads';
+import { readWeighInsHere, type WeighInsHere } from '../../lib/recordWeightReads';
 import { useUiStore } from '../../store/uiStore';
 import { WeightView } from './WeightView';
 
@@ -32,8 +32,8 @@ beforeEach(() => {
   useUiStore.setState({ logSheet: null });
 });
 
-const isAnswer = readProfileWeightIs as jest.MockedFunction<typeof readProfileWeightIs>;
-async function show(setupKg: number | null, is: ProfileWeightIs = 'typed', petName = 'Juniper'): Promise<void> {
+const isAnswer = readWeighInsHere as jest.MockedFunction<typeof readWeighInsHere>;
+async function show(setupKg: number | null, is: WeighInsHere = 'none', petName = 'Juniper'): Promise<void> {
   isAnswer.mockResolvedValue(is);
   render(<WeightView petId="p1" petName={petName} setupKg={setupKg} />);
   await act(async () => {});
@@ -48,11 +48,10 @@ it('never weighed: the invitation', async () => {
   expect(screen.queryByText(/lb/)).toBeNull();
 });
 
-it('a weight typed at setup: the number, whose it is, and that it is not a weigh-in', async () => {
+it('a weight on the profile: the number, and under it the ruled words and nothing else (CUL-3452)', async () => {
   await show(lbsToKg(12.5));
-  expect(screen.getByText('From Juniper’s profile')).toBeTruthy();
-  expect(screen.getByText('12.5 lb')).toBeTruthy();
-  expect(screen.getByText('Typed when you set Juniper up. It isn’t a weigh-in, so it stays off the chart. Log one and the line starts here.')).toBeTruthy();
+  const said = screen.UNSAFE_getAllByType(Text).map((t) => [t.props.children].flat().filter((c: unknown) => typeof c === 'string').join(''));
+  expect(said).toEqual(['12.5', ' lb', 'From Juniper’s profile. Log a weigh-in and the line starts here.', 'Log a weight']);
   expect(screen.queryByText('No weigh-ins yet')).toBeNull();
 });
 
@@ -67,7 +66,7 @@ it.each([null, 5])('Log a weight opens the short sheet on the weight (setup %s)'
   expect(useUiStore.getState().logSheet).toMatchObject({ initialType: 'weight_check' });
 });
 
-it.each<[number | null, ProfileWeightIs]>([[null, 'typed'], [5, 'typed'], [5, 'unread']])('at 320pt and the largest text every line wraps and the button keeps its floor (setup %s, %s)', async (setupKg, is) => {
+it.each<[number | null, WeighInsHere]>([[null, 'none'], [5, 'none'], [5, 'unread']])('at 320pt and the largest text every line wraps and the button keeps its floor (setup %s, %s)', async (setupKg, is) => {
   mockWindow = { width: 320, height: 568, scale: 2, fontScale: 3.1 };
   await show(setupKg, is, LONG);
   const lines = screen.UNSAFE_getAllByType(Text);
@@ -88,15 +87,15 @@ it('says nothing about a number until it has been asked about, and nothing false
   isAnswer.mockReturnValue(new Promise(() => {}));
   screen.rerender(<WeightView petId="p1" petName="Juniper" setupKg={4} />);
   expect(screen.getByTestId('record-entries-waiting')).toBeTruthy();
-  expect(screen.queryByText(/isn’t a weigh-in/)).toBeNull();
+  expect(screen.queryByText(/lb|profile/)).toBeNull();
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   isAnswer.mockRejectedValue(new Error('disk I/O error'));
   screen.rerender(<WeightView petId="p1" petName="Juniper" setupKg={3} />);
   await act(async () => {});
   expect(screen.getByTestId('record-failed')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Log a weight' })).toBeTruthy();
-  expect(screen.queryByText(/lb|isn’t a weigh-in|No weigh-ins/)).toBeNull();
-  isAnswer.mockResolvedValue('typed');
+  expect(screen.queryByText(/lb|profile|No weigh-ins/)).toBeNull();
+  isAnswer.mockResolvedValue('none');
   fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
   await act(async () => {});
   expect(screen.getByTestId('record-setup-weight')).toBeTruthy();

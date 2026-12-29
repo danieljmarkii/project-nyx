@@ -200,6 +200,10 @@ export interface DayFacts {
    *  own predicate). A subset, never a third count: the strip and the header name it apart
    *  so a refusal never reads as the lighter "not finished" (CUL-1559). */
   refusedMeals: number;
+  /** Rated below Most and outside both counts above, which are the intake rate's: a treat, and a
+   *  meal of a food left out all day. Never added to them, and never dropped: the owner marked
+   *  it refused (CUL-3428). Only Record says these. */
+  leftApart: { treatsRefused: number; treatsNotFinished: number; bowlsRefused: number; bowlsNotFinished: number };
   /** Meal events whose food is a treat, by the row's own word (`mealRowLabel`): a subset of
    *  `byType.meal`. Under Meal the header and the count line name meals and treats apart,
    *  so every number matches the rows beneath it (CUL-1243, PM-ruled (a)). */
@@ -221,6 +225,7 @@ export function emptyDayFacts(day: string): DayFacts {
     byType: {},
     mealsNotFinished: 0,
     refusedMeals: 0,
+    leftApart: { treatsRefused: 0, treatsNotFinished: 0, bowlsRefused: 0, bowlsNotFinished: 0 },
     treats: 0,
     doses: {},
     photographed: 0,
@@ -364,11 +369,18 @@ export function buildDayFacts(input: DayFactsInput): Map<string, DayFacts> {
   }
   // The intake lens's own qualifying set and finished predicate, so the header's "meals
   // not finished", the strip's broken line and the Meals calendar count the same meals.
-  for (const meal of qualifyingIntakeMeals(meals, freeFedSpans)) {
-    if (isFinishedMeal(meal)) continue;
+  const inRate = new Set(qualifyingIntakeMeals(meals, freeFedSpans));
+  for (const meal of meals) {
+    if (meal.intakeRating === null || isFinishedMeal(meal)) continue;
     const day = mealDay.get(meal);
     if (day === undefined) continue;
     const f = factsOf(day);
+    if (!inRate.has(meal)) {
+      const treat = mealRowLabel(meal.foodType) === 'Treat';
+      if (isRefusedMeal(meal)) f.leftApart[treat ? 'treatsRefused' : 'bowlsRefused'] += 1;
+      else f.leftApart[treat ? 'treatsNotFinished' : 'bowlsNotFinished'] += 1;
+      continue;
+    }
     f.mealsNotFinished += 1;
     if (isRefusedMeal(meal)) f.refusedMeals += 1;
   }

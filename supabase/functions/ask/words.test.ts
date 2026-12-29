@@ -8,7 +8,7 @@
 
 import * as assert from 'node:assert/strict'
 import { handler, runAskLoop } from './index.ts'
-import { dropWordsDenials, EARLIER_ANSWER_WITHHELD, modelTools, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE } from './answer.ts'
+import { buildDeflection, dropWordsDenials, EARLIER_ANSWER_WITHHELD, EARLIER_QUESTION_WITHHELD, modelTools, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE, withWarningsInHand } from './answer.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
 type Row = Record<string, unknown>
@@ -49,9 +49,11 @@ function columns(select: string): string[] {
 
 interface Run { sent: string[]; selects: string[]; body: Row; consentKeys: string[] }
 interface Say { headline: string; detail: string; photo?: boolean }
+// A live safety finding, so every reply can be checked for it.
+const SAFETY = { rank: 1, text: 'Biscuit has had loose stool on 5 of the last 7 days — worth a word with your vet.', finding: { type: 'symptom_worsening', priorityClass: 'safety' } }
 const PLAIN: Say = { headline: 'Biscuit vomited, and it is in the record.', detail: '' }
 
-async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFails = false, say: Say = PLAIN, over: Row = {}): Promise<Run> {
+async function ask(consent: Row[] | 'fails' | (() => Row[] | 'fails'), conversation: Row[] = [], readingFails = false, say: Say = PLAIN, over: Row = {}, asked: Row = {}, onSend: (n: number) => void = () => {}): Promise<Run> {
   const sent: string[] = []
   const selects: string[] = []
   const consentKeys: string[] = []
@@ -65,6 +67,7 @@ async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFa
   ]
   const tables: Record<string, () => Row[]> = {
     pets: () => [{ id: PET, user_id: UID, name: 'Biscuit', species: 'dog' }],
+    ai_signals: () => (asked.live_finding ? [{ findings: [SAFETY], generated_at: ago(1) }] : []),
     app_config: () => [{ key: 'ask_enabled', value: { enabled: false, allowlist: [UID] } }],
     events: () => [event(EVENT, 30), event(FRESH, 5)],
     event_ai_analysis: () => (live ? [read(EVENT), read(FRESH)] : [read(EVENT)]).map((r) => ({ ...r, ...over })),
@@ -73,6 +76,7 @@ async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFa
     const url = new URL(input instanceof Request ? input.url : String(input))
     if (url.hostname === 'api.anthropic.com') {
       sent.push(String(init?.body))
+      onSend(sent.length)
       return Response.json({ content: script[sent.length - 1], stop_reason: 'tool_use' })
     }
     if (url.pathname.startsWith('/auth/')) return Response.json({ id: UID, aud: 'authenticated', role: 'authenticated' })
@@ -80,10 +84,11 @@ async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFa
     if (url.pathname.includes('/rpc/')) return Response.json([{ day_count: 1, month_count: 1 }])
     const table = url.pathname.split('/').pop()!
     if (table === 'ai_consent') consentKeys.push(new Headers(init?.headers).get('apikey') ?? '')
-    if (table === 'ai_consent' && (consent === 'fails' || (readingFails && (url.searchParams.get('select') ?? '').includes('scope')))) return Response.json({ message: 'unreachable' }, { status: 500 })
+    const onFile = typeof consent !== 'function' ? consent : table === 'ai_consent' ? consent() : []
+    if (table === 'ai_consent' && (onFile === 'fails' || (readingFails && (url.searchParams.get('select') ?? '').includes('scope')))) return Response.json({ message: 'unreachable' }, { status: 500 })
     const select = url.searchParams.get('select') ?? '*'
     selects.push(`${table}: ${select}`)
-    let rows = table === 'ai_consent' ? (consent as Row[]) : (tables[table]?.() ?? [])
+    let rows = table === 'ai_consent' ? (onFile as Row[]) : (tables[table]?.() ?? [])
     for (const [k, v] of url.searchParams) {
       if (v.startsWith('eq.')) rows = rows.filter((r) => !(k in r) || String(r[k]) === v.slice(3))
       if (v.startsWith('in.(')) { const list = v.slice(4, -1).split(',').map((x) => x.replace(/"/g, '')); rows = rows.filter((r) => list.includes(String(r[k]))) }
@@ -105,7 +110,7 @@ async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFa
   try {
     const res = await handler(new Request('http://localhost/ask', {
       method: 'POST', headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pet_id: PET, question: 'What happened last time?', conversation, timezone: 'America/New_York' }),
+      body: JSON.stringify({ pet_id: PET, question: 'What happened last time?', conversation, timezone: 'America/New_York', ...asked }),
     }))
     return { sent, selects, body: await res.json(), consentKeys }
   } finally {
@@ -138,7 +143,8 @@ const NO: [string, Row[], boolean?][] = [
 for (const [name, consent, readingFails] of NO) {
   Deno.test(`CUL-3340 — ${name}: Ask answers, and none of the words is fetched or sent`, opts, async () => {
     const { sent, selects, body, consentKeys } = await ask(consent, BEFORE, readingFails)
-    assert.deepEqual(consentKeys, ['service', 'service'])
+    // The two yeses, then the standing one again before each of the three requests (CUL-3456).
+    assert.deepEqual(consentKeys, Array(5).fill('service'))
     assert.equal(body.outcome, 'answer')
     assert.equal(sent.length, 3)
     for (const b of sent) {
@@ -220,7 +226,7 @@ async function loop(wordsAllowed: boolean, block: Row, general: boolean) {
   const ctx = { nowMs: Date.now(), petName: 'Biscuit', species: 'dog', timezone: null, trialStartMs: null, trial: null, events: [], meals: [], weights: [], regimens: [], doses: [], arrangements: [], reads: [], freeFedFoodIds: new Set<string>(), engineFindingsRaw: [], wordsAllowed }
   const real = globalThis.fetch
   globalThis.fetch = (() => Promise.resolve(Response.json({ content: [{ type: 'tool_use', id: 't', ...block }] }))) as typeof fetch
-  try { return (await runAskLoop(DB, ctx, 'What happened?', [], general, 'key', 'model')).body } finally { globalThis.fetch = real }
+  try { return (await runAskLoop(DB, ctx, 'What happened?', [], general, 'key', 'model', undefined, () => Promise.resolve(true))).body } finally { globalThis.fetch = real }
 }
 
 Deno.test('CUL-3340 — a clarifying question and a general answer carry the fixed line too', opts, async () => {
@@ -240,4 +246,156 @@ Deno.test('CUL-3340 — without a yes no tool promises a note', () => {
   const promises = (allowed: boolean) => modelTools(false, allowed).filter((t) => /(its|date,) note\b/.test(String(t.description))).map((t) => t.name)
   assert.deepEqual(promises(true), ['last_symptom', 'recent_events', 'recall_event'])
   assert.deepEqual(promises(false), [])
+})
+
+// CUL-3456: a tapped suggestion is AI's sentence, sent as the owner's question. It can quote a note.
+const QUOTE = 'Was there PLANTED-QUOTE like you noted on Tuesday?'
+const TAPPED = [...BEFORE, { role: 'user', content: QUOTE, mayQuoteNotes: true }, { role: 'assistant', content: EARLIER, substantive: false }]
+const roles = (b: string) => (JSON.parse(b) as { messages: { role: string; content: unknown }[] }).messages
+
+for (const [name, consent, readingFails] of NO) {
+  Deno.test(`CUL-3456 — ${name}: a tapped suggestion in an earlier turn is not sent again`, opts, async () => {
+    const { sent, body } = await ask(consent, TAPPED, readingFails)
+    assert.equal(sent.length, 3)
+    for (const b of sent) {
+      assert.ok(!b.includes('PLANTED-QUOTE'))
+      // The turn stays, so every answer still has a question before it.
+      assert.deepEqual(roles(b).slice(0, 4).map((m) => [m.role, m.content]), [
+        ['user', 'When did Biscuit last vomit?'], ['assistant', EARLIER_ANSWER_WITHHELD],
+        ['user', EARLIER_QUESTION_WITHHELD], ['assistant', EARLIER_ANSWER_WITHHELD],
+      ])
+    }
+    assert.equal(body.conversationCredited, true)
+    assert.equal(body.notesReadable, false)
+  })
+
+  Deno.test(`CUL-3456 — ${name}: a suggestion tapped now is answered by the fixed reply, and nothing is sent`, opts, async () => {
+    for (const before of [[], BEFORE]) {
+      const { sent, body, selects } = await ask(consent, before, readingFails, PLAIN, {}, { question: QUOTE, question_may_quote_notes: true, live_finding: true })
+      assert.deepEqual(sent, [])
+      assert.ok(!selects.some((s) => s.startsWith('events:')))
+      assert.equal(body.safetyLead, SAFETY.text)
+      assert.equal(body.headline, "I can't use that suggestion now.")
+      assert.equal(body.substantive, false)
+      assert.equal(body.conversationCredited, before.length > 0)
+      assert.deepEqual(body.followups, [])
+      assert.ok(!JSON.stringify(body).includes('PLANTED-QUOTE'))
+    }
+  })
+}
+
+Deno.test('CUL-3456 — under a yes the suggestion goes, now and later, and the answer says notes were readable', opts, async () => {
+  const both = [yes('ai_boundary'), yes('record_reading')]
+  const { sent, body } = await ask(both, TAPPED, false, PLAIN, {}, { question: QUOTE, question_may_quote_notes: true })
+  assert.equal(sent.length, 3)
+  assert.equal(roles(sent[0])[2].content, QUOTE)
+  assert.ok(String(roles(sent[0])[4].content).endsWith(QUOTE))
+  assert.equal(body.notesReadable, true)
+})
+
+// An installed build sends no mark: the words are the owner's.
+Deno.test('CUL-3456 — a turn or a question with no mark is accepted and kept', opts, async () => {
+  for (const mark of [{}, { mayQuoteNotes: false }, { mayQuoteNotes: null }]) {
+    const { sent, body } = await ask(NEVER, [{ role: 'user', content: 'How is her weight?', ...mark }, BEFORE[1]], false, PLAIN, {}, 'mayQuoteNotes' in mark ? { question_may_quote_notes: mark.mayQuoteNotes } : {})
+    assert.equal(sent.length, 3)
+    assert.equal(roles(sent[0])[0].content, 'How is her weight?')
+    assert.equal(body.outcome, 'answer')
+  }
+})
+
+Deno.test('CUL-3456 — a mark the server cannot read is a mark', opts, async () => {
+  for (const mark of ['true', 1, {}]) {
+    const { sent } = await ask(NEVER, [{ role: 'user', content: QUOTE, mayQuoteNotes: mark }, BEFORE[1]])
+    assert.equal(sent.length, 3)
+    assert.ok(sent.every((b) => !b.includes('PLANTED-QUOTE')))
+    assert.deepEqual((await ask(NEVER, [], false, PLAIN, {}, { question: QUOTE, question_may_quote_notes: mark })).sent, [])
+  }
+})
+
+// rls-privacy pass 1, blocking 1: the yes was read once, and up to five requests went out on it.
+Deno.test('CUL-3456 — a no, or a failed read, while a question is being answered stops the next request', opts, async () => {
+  const both = [yes('ai_boundary'), yes('record_reading')]
+  for (const after of [[yes('ai_boundary'), yes('record_reading', { granted: false })], 'fails'] as (Row[] | 'fails')[]) {
+    for (const last of [1, 2]) {
+      let now: Row[] | 'fails' = both
+      const { sent, body } = await ask(() => now, TAPPED, false, PLAIN, {}, { live_finding: true }, (n) => { if (n === last) now = after })
+      assert.equal(sent.length, last)
+      if (last === 1) assert.ok(!FIELDS.some((m) => sent[0].includes(m)))
+      assert.equal(body.headline, 'I stopped partway through that.')
+      assert.equal(body.safetyLead, SAFETY.text)
+      assert.equal(body.substantive, false)
+      assert.equal(body.conversationCredited, true)
+    }
+  }
+})
+
+Deno.test('CUL-3456 — a no between the first read of the yes and the first request sends nothing', opts, async () => {
+  let reads = 0
+  // The handler reads the AI yes, then the notes yes; the third read is the loop's own.
+  const { sent, body } = await ask(() => (++reads > 2 ? [yes('ai_boundary')] : [yes('ai_boundary'), yes('record_reading')]))
+  assert.deepEqual(sent, [])
+  assert.equal(body.headline, 'I stopped partway through that.')
+})
+
+// rls-privacy pass 2, blocking 2: with notes off, a no to all AI reading was not asked about again.
+Deno.test('CUL-3456 — with notes off, a no to AI at all stops the next request too', opts, async () => {
+  let now = NEVER
+  const { sent, body } = await ask(() => now, [], false, PLAIN, {}, {}, () => { now = [yes('ai_boundary', { granted: false })] })
+  assert.equal(sent.length, 1)
+  assert.equal(body.headline, 'I stopped partway through that.')
+})
+
+// rls-privacy pass 2, blocking 1: the stop dropped blood that a photo read had already found.
+Deno.test('CUL-3456 — a stop still says what a read in hand says, and which entry it is', opts, async () => {
+  const both = [yes('ai_boundary'), yes('record_reading')]
+  // After request 1 only the recalled entry has been read; after request 2 the photo too.
+  for (const after of [NEVER, 'fails'] as (Row[] | 'fails')[]) for (const last of [1, 2]) {
+    let now: Row[] | 'fails' = both
+    const { sent, body } = await ask(() => now, [], false, PLAIN, {}, {}, (n) => { if (n === last) now = after })
+    assert.equal(sent.length, last)
+    assert.equal(body.safetyLead, null)
+    assert.match(String(body.readLine), /what looks like blood/)
+    assert.equal(((body.provenance as Row).tapThrough as Row).kind, 'events')
+  }
+  // With notes off the line keeps its fixed caveat.
+  let now = NEVER
+  const { body } = await ask(() => now, [], false, PLAIN, {}, {}, (n) => { if (n === 2) now = [] })
+  assert.match(String(body.readLine), /what looks like blood/)
+  assert.ok(String(body.readLine).endsWith(WORDS_UNREAD_LINE))
+})
+
+type Ctx = Parameters<typeof withWarningsInHand>[2]
+Deno.test('CUL-3456 — withWarningsInHand: every warning, dated, loudest first, and never what was not found', () => {
+  const r = (over: Row) => ({ incidentType: 'vomit', status: 'completed', edited: false, flags: [], readText: 'Nothing to see.', tierWords: null, fields: {}, ...over })
+  const photo = (id: string, over: Row | null) => ({ name: 'read_photo', result: { kind: 'read_photo', eventId: id, status: over ? 'cached' : 'unavailable', read: over && r(over) } })
+  const recent = (...e: [string, Row][]) => ({ name: 'recent_events', result: { events: e.map(([id, over]) => ({ id, cachedRead: r(over) })) } })
+  const NOW = { tierWords: 'Call your vet now' }
+  const WORTH = { tierWords: 'Worth a call' }
+  const BLOOD = { flags: ['blood'] }
+  // 03:00Z on the 2nd is the evening of the 1st where the pet lives.
+  const on = (id: string, day: string, conf = 'witnessed') => ({ id, type: 'vomit', occurredAt: `2026-12-${day}T03:00:00.000Z`, occurredAtConfidence: conf })
+  const events = [on('a', '02'), on('b', '05'), on('c', '09', 'estimated')]
+  const line = (captured: { name: string; result: unknown }[], over: Row = {}, unread = false) =>
+    withWarningsInHand(buildDeflection('llm_unavailable', 'Biscuit'), captured, { events, reads: [], timezone: 'America/New_York', ...over } as unknown as Ctx, unread)
+
+  // A softer, newer call never stands in for the louder one, whichever tool carried each.
+  const both = 'Dec 1, 2026: Call your vet now. Logged with what looks like blood. Dec 4, 2026: Worth a call.'
+  assert.equal(line([photo('a', { ...NOW, ...BLOOD }), photo('b', WORTH)]).readLine, both)
+  assert.equal(line([recent(['b', WORTH], ['a', { ...NOW, ...BLOOD }])]).readLine, both)
+  assert.equal(line([recent(['a', { ...NOW, ...BLOOD }]), photo('b', WORTH)]).readLine, both)
+  assert.deepEqual(line([photo('b', WORTH), photo('a', NOW)]).provenance?.tapThrough, { kind: 'events', eventIds: ['a', 'b'] })
+  // Blood with no call is kept beside a call.
+  assert.equal(line([photo('b', WORTH), photo('c', BLOOD)]).readLine, 'Dec 4, 2026: Worth a call. Around Dec 8, 2026: Logged with what looks like blood.')
+  // A call over a photo nothing read says the call and nothing about the photo.
+  assert.equal(line([recent(['a', { ...NOW, status: 'failed' }])]).readLine, 'Dec 1, 2026: Call your vet now.')
+  // The fresh read failed: what is stored still stands, and a recall already in hand too.
+  const stored = { eventId: 'a', incidentType: 'vomit', status: 'completed', dismissedAt: null, tierWords: 'Call your vet now', bloodPresent: 'fresh_red' }
+  assert.equal(line([photo('a', null)], { reads: [stored] }).readLine, 'Dec 1, 2026: Call your vet now. Logged with what looks like blood.')
+  assert.equal(line([recent(['a', NOW]), photo('a', null)]).readLine, 'Dec 1, 2026: Call your vet now.')
+  // Two tools on one entry say it once.
+  assert.equal(line([recent(['a', NOW]), photo('a', NOW)]).readLine, 'Dec 1, 2026: Call your vet now.')
+  assert.equal(line([photo('a', NOW)], { timezone: null }).readLine, 'One entry: Call your vet now.')
+  assert.ok(String(line([photo('a', NOW)], {}, true).readLine).endsWith(WORDS_UNREAD_LINE))
+  // No warning in hand: nothing is added, so nothing can reassure.
+  for (const quiet of [[photo('a', {})], [recent(['a', {}])], [photo('a', null)], [{ name: 'count_events', result: { count: 2 } }], []]) assert.equal(line(quiet).readLine, null)
 })

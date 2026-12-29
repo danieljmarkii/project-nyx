@@ -17,11 +17,12 @@
 // and reads again from there.
 //
 // ── A PHOTO'S CALL IS NEVER TAKEN DOWN BY AN OLDER LOOK ───────────────────────────
-// Every look at the photo reads takes a ticket when it asks. An answer is used only while no
-// later ticket has been, so the newest look wins whichever comes back last; a list that finds a
-// later one was used asks again before it draws. And each time the rows on screen change they
-// are looked at once more (the effect below), which catches a read that landed while the list
-// was out.
+// Every look at the photo reads takes a ticket when it asks, and its answer is kept the moment it
+// comes back (`known`), entry by entry: the newest question wins whichever answer is last. What
+// is drawn is always what is known, so a call outlives a list that was emptied and a view that
+// holds no entries, and a look that fails takes none down (CUL-3439). A failed look is tried once
+// more before anything is drawn over it. And each time the rows on screen change they are looked
+// at once more (the effect below), which catches a read that landed while the list was out.
 //
 // ── A SEARCH, A FILTER OR A DATE RANGE (CUL-3331) ─────────────────────────────────
 // `wanted` is what was asked for, until a view is picked. Every read that opens or re-reads the
@@ -47,7 +48,19 @@ import {
   type ListStretch,
   type RecordSection,
 } from '../lib/recordList';
-import { NO_RECORD_ROWS, layPhotoAnswer, readPhotoAnswer, readRecordPage, readRecordRows, samePhotoReads, type RecordPageData, type RecordRows } from '../lib/recordPageReads';
+import {
+  NO_KNOWN_READS,
+  NO_RECORD_ROWS,
+  keepPhotoAnswer,
+  readPhotoAnswer,
+  readRecordPage,
+  readRecordRows,
+  samePhotoReads,
+  withPhotoReads,
+  type KnownReads,
+  type RecordPageData,
+  type RecordRows,
+} from '../lib/recordPageReads';
 import { readFoundView } from '../lib/recordFound';
 import { pendingView, type FindAsk, type RecordView } from '../lib/recordViews';
 import type { Pet } from '../store/petStore';
@@ -151,7 +164,8 @@ export function useRecordPage(pet: Pet): RecordPage {
   /** Bumped by every commit that changes the record or the days the list holds. */
   const rev = useRef(0);
   const photoAsked = useRef(0);
-  const photoLanded = useRef(0);
+  /** Every photo read this page has been told. Only `lookAtPhotos` writes it. */
+  const known = useRef<KnownReads>(NO_KNOWN_READS);
   /** The list that is growing now. */
   const growing = useRef<number | null>(null);
   const alive = useRef(true);
@@ -163,27 +177,17 @@ export function useRecordPage(pet: Pet): RecordPage {
   }, []);
   const live = (id: number): boolean => alive.current && seq.current === id;
 
-  /** What the phone holds about these rows' photos, and the ticket that asked. */
-  const withPhotos = useCallback(async (rows: RecordRows) => {
-    const ticket = ++photoAsked.current;
-    const answer = await readPhotoAnswer(rows);
-    return { answer, ticket, answered: answer.answered.size > 0 };
+  /** Look at what the phone holds for these rows' photos, twice if the first look fails. False
+   *  when both did. */
+  const lookAtPhotos = useCallback(async (rows: RecordRows): Promise<boolean> => {
+    for (let tries = 0; tries < 2; tries++) {
+      const ticket = ++photoAsked.current;
+      const answer = await readPhotoAnswer(rows);
+      known.current = keepPhotoAnswer(known.current, answer, ticket);
+      if (answer.failed.size === 0) return true;
+    }
+    return false;
   }, []);
-  /** The rows to draw: that answer over the photo reads ON SCREEN NOW, not the ones these rows
-   *  set out with. A call can land while they are read, and if their own look then fails it is
-   *  the screen's copy that keeps it. */
-  const drawnWith = (rows: RecordRows, answer: Awaited<ReturnType<typeof readPhotoAnswer>>): RecordRows => {
-    const onScreen = current.current?.list?.rows ?? rows;
-    return layPhotoAnswer({ ...rows, analysis: onScreen.analysis, answered: onScreen.answered }, answer);
-  };
-  /** Spends a ticket, in the same turn its answer is drawn: false when a later one already was.
-   *  Never spent on an answer that is then dropped, or an older one still on its way to the
-   *  screen would yield to a newer nobody sees. A look that failed spends nothing. */
-  const spend = (look: { ticket: number; answered: boolean }): boolean => {
-    if (look.ticket < photoLanded.current) return false;
-    if (look.answered) photoLanded.current = look.ticket;
-    return true;
-  };
 
   /** Where the list was asked to open and has not yet: a retry, or a re-read that overtakes the
    *  jump, opens there. Undefined once it has. */
@@ -215,10 +219,9 @@ export function useRecordPage(pet: Pet): RecordPage {
         const { start: at, end } = placeOn(data, view, all, day);
         const sections = all.slice(at, end);
         const read = await readRecordRows(petId, view, sections, have);
-        let look = await withPhotos(read);
-        while (live(id) && !spend(look)) look = await withPhotos(read);
+        await lookAtPhotos(read);
         if (!live(id)) return;
-        const rows = drawnWith(read, look.answer);
+        const rows = withPhotoReads(read, known.current);
         asked.current = undefined;
         gen.current += 1;
         change({
@@ -236,7 +239,7 @@ export function useRecordPage(pet: Pet): RecordPage {
         setListFailed(true);
       }
     },
-    [petId, change, viewOver, withPhotos],
+    [petId, change, viewOver, lookAtPhotos],
   );
 
   /** Read the record again. The stretch stays, unless the list never opened. */
@@ -260,12 +263,12 @@ export function useRecordPage(pet: Pet): RecordPage {
         const keep = kept !== null && kept.end > kept.start;
         const place = keep ? kept : placeOn(data, view, all, jump ?? null);
         const sections = all.slice(place.start, place.end);
-        const read = await readRecordRows(petId, view, sections, NO_RECORD_ROWS, list?.rows ?? NO_RECORD_ROWS);
-        const look = await withPhotos(read);
+        const read = await readRecordRows(petId, view, sections, NO_RECORD_ROWS);
+        await lookAtPhotos(read);
         if (!live(id)) return true;
         // The list grew while these were read: read again for all it holds now.
-        if (rev.current !== from || !spend(look)) continue;
-        const rows = drawnWith(read, look.answer);
+        if (rev.current !== from) continue;
+        const rows = withPhotoReads(read, known.current);
         if (!keep) gen.current += 1;
         owed.current = false;
         asked.current = undefined;
@@ -298,7 +301,7 @@ export function useRecordPage(pet: Pet): RecordPage {
       }
       return false;
     }
-  }, [petId, change, openAt, viewOver, withPhotos]);
+  }, [petId, change, openAt, viewOver, lookAtPhotos]);
   reloadRef.current = reload;
 
   useEffect(() => {
@@ -365,18 +368,18 @@ export function useRecordPage(pet: Pet): RecordPage {
     () => (rows ? [...rows.analysis.values()].filter((r) => r.status === 'pending').map((r) => r.event_id).sort().join('|') : ''),
     [rows],
   );
-  const refreshReads = useCallback(async () => {
+  /** Look again at the photos on screen. False when the look failed: whoever asked still owes one. */
+  const refreshReads = useCallback(async (): Promise<boolean> => {
     const was = current.current;
-    if (!was?.list) return;
-    const ticket = ++photoAsked.current;
-    const answer = await readPhotoAnswer(was.list.rows);
+    if (!was?.list) return true;
+    const looked = await lookAtPhotos(was.list.rows);
     const now = current.current;
-    if (!alive.current || !now?.list || !spend({ ticket, answered: answer.answered.size > 0 })) return;
+    if (!alive.current || !now?.list) return looked;
     // Over the rows on screen now, which may not be the ones it asked about.
-    const next = layPhotoAnswer(now.list.rows, answer);
+    const next = withPhotoReads(now.list.rows, known.current);
     if (!samePhotoReads(next, now.list.rows)) commit({ ...now, list: { ...now.list, rows: next } });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `spend` reads refs only
-  }, [commit]);
+    return looked;
+  }, [commit, lookAtPhotos]);
   const [working, setWorking] = useState<ReadonlySet<string>>(NO_IDS);
   useEffect(() => {
     const outstanding = readable ? readable.split('|').filter((id) => analysisChainOutstanding(id)) : [];
@@ -407,8 +410,8 @@ export function useRecordPage(pet: Pet): RecordPage {
         async () => {
           const row = (await readAnalysisRows([id])).get(id);
           if (!row || row.status === 'pending') return false;
-          await refreshReads();
-          return true;
+          // Landed, but not drawn until a look answers: until then the watch goes on.
+          return refreshReads();
         },
         () => {},
       ),
@@ -474,10 +477,10 @@ export function useRecordPage(pet: Pet): RecordPage {
           const end = step === 1 ? chunkEndOf(data.facts, view, all, at.end, 1) : at.end;
           const sections = all.slice(start, end);
           const read = await readRecordRows(petId, view, sections, list.rows);
-          const look = await withPhotos(read);
+          await lookAtPhotos(read);
           const now = current.current;
           // The record was read again meanwhile: these rows are from before it.
-          if (rev.current !== from || !now?.list || !spend(look)) continue;
+          if (rev.current !== from || !now?.list) continue;
           change({
             ...now,
             list: {
@@ -485,7 +488,7 @@ export function useRecordPage(pet: Pet): RecordPage {
               sections,
               atNewest: start === 0,
               atOldest: end >= all.length,
-              rows: drawnWith(read, look.answer),
+              rows: withPhotoReads(read, known.current),
               stretch: stretchOf(all, start, end),
             },
           });
@@ -498,7 +501,7 @@ export function useRecordPage(pet: Pet): RecordPage {
         if (growing.current === first.gen) growing.current = null;
       }
     },
-    [petId, change, withPhotos],
+    [petId, change, lookAtPhotos],
   );
   const older = useCallback(() => void grow(1), [grow]);
   const newer = useCallback(() => void grow(-1), [grow]);

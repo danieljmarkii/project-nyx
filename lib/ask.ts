@@ -92,6 +92,8 @@ export interface AskAnswerBody {
   /** CUL-3033: what the server drew from a visit's stored summary (Ask spec §6.6), verbatim and
    *  dated, each quote opening its source. Absent or null when no visit was read this turn. */
   visit?: AskVisitBlock | null;
+  /** CUL-3456: notes could be read while this was written, so its suggestions may quote one. */
+  notesReadable?: boolean;
 }
 
 /** Where a visit quote came from, as the server sent it (`supabase/functions/ask/visits.ts`
@@ -160,6 +162,9 @@ export interface AskTurn {
   role: 'user' | 'assistant';
   content: string;
   substantive?: boolean;
+  /** CUL-3456: a tapped suggestion that may quote a note. The server withholds it once there is no
+   *  yes to reading notes. Absent on the owner's own words. */
+  mayQuoteNotes?: boolean;
 }
 
 // ── The network call ──────────────────────────────────────────────────────────────
@@ -172,6 +177,8 @@ export async function askQuestion(params: {
   petId: string;
   question: string;
   conversation: AskTurn[];
+  /** The question is a tapped suggestion that may quote a note (CUL-3456). */
+  mayQuoteNotes?: boolean;
 }): Promise<AskResponse> {
   try {
     // CUL-1982 / CUL-2004: whether this phone still holds entries the server lacks, pending or
@@ -194,6 +201,7 @@ export async function askQuestion(params: {
         // Said only while this phone has the summary on too: a quote opens the summary's source
         // screen, which a phone with the flag off draws as a way back and nothing else.
         renders_visit: visitSummaryOnNow(),
+        question_may_quote_notes: params.mayQuoteNotes === true,
       },
     });
     if (error) return { ok: false, error: error.message };
@@ -267,6 +275,7 @@ function coerceAnswerBody(d: Record<string, unknown>): AskAnswerBody {
     conversationCredited: d.conversationCredited === true,
     generalMode: d.generalMode === true,
     visit: coerceVisitBlock(d.visit),
+    notesReadable: d.notesReadable === true,
   };
 }
 

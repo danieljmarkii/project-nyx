@@ -22,7 +22,6 @@ import {
   historyVisitRows,
   readAnalysis,
   readTiming,
-  settleReads,
   type HistoryTiming,
   type ReadAnswer,
 } from '../store/historyListStore';
@@ -38,6 +37,7 @@ import { examDaysOf, recordChaptersOf, type ChapterInput, type ChapterTrial, typ
 import { dayKeysOf, type RecordSection } from './recordList';
 import { actsAs, recordViewsOf, type RecordView } from './recordViews';
 import { recordWeeksOf, type RecordWeek } from './recordWeeks';
+import { carryRosesAcrossFailedLook } from './readState';
 import type { SpineAnalysisRow } from './spineNode';
 import { trialTargetProtein } from './trialProtein';
 import { proteinTrialLabel } from './trialProteinPicker';
@@ -216,16 +216,15 @@ export const NO_RECORD_ROWS: RecordRows = {
 
 /**
  * The rows behind a stretch of sections. `have` is what an earlier read of the SAME record
- * holds: only the days it lacks are read. The photo reads are `drawn`'s, what is on screen: the
- * caller asks for them again over these rows (`readPhotoAnswer`), so one place decides which
- * answer is the newest.
+ * holds: only the days it lacks are read. The photo reads are not read here: the caller looks
+ * (`readPhotoAnswer`) and draws them (`withPhotoReads`), so one place decides which answer is
+ * the newest.
  */
 export async function readRecordRows(
   petId: string,
   view: RecordView,
   sections: readonly RecordSection[],
   have: RecordRows,
-  drawn: RecordRows = have,
 ): Promise<RecordRows> {
   const wanted = dayKeysOf(sections);
   if (wanted.length === 0) return { ...have, timing: EMPTY_TIMING };
@@ -241,7 +240,7 @@ export async function readRecordRows(
   const days = new Map(have.days);
   // A day that answered with no rows is answered: it is never asked for again.
   for (const day of missing) days.set(day, read.get(day) ?? []);
-  return { days, looks, timing, analysis: drawn.analysis, answered: drawn.answered };
+  return { days, looks, timing, analysis: have.analysis, answered: have.answered };
 }
 
 /** What the phone holds now for the photos among these rows. */
@@ -249,10 +248,63 @@ export function readPhotoAnswer(rows: RecordRows): Promise<ReadAnswer> {
   return readAnalysis(rows.days);
 }
 
-/** That answer laid over whatever rows are on screen when it arrives: a row it did not ask about
- *  keeps its own, and a look that failed never takes a warning down (`settleReads`). */
-export function layPhotoAnswer(rows: RecordRows, answer: ReadAnswer): RecordRows {
-  return { ...rows, ...settleReads(rows, answer, rows.days) };
+/** Every photo read the page has been told, whatever its list holds now: a call outlives a list
+ *  that was emptied, and a view with no entries in it (CUL-3439). */
+export interface KnownReads {
+  analysis: ReadonlyMap<string, SpineAnalysisRow>;
+  answered: ReadonlySet<string>;
+  /** When each entry's answer was asked for (a ticket: higher is later). */
+  askedAt: ReadonlyMap<string, number>;
+  /** When the last look that failed for it was asked. */
+  failedAt: ReadonlyMap<string, number>;
+}
+
+export const NO_KNOWN_READS: KnownReads = { analysis: new Map(), answered: new Set(), askedAt: new Map(), failedAt: new Map() };
+
+/**
+ * A look's answer, kept. Entry by entry, the newest question wins whichever answer comes back
+ * last. An entry it answered takes its answer, a missing row included ("no read on this phone").
+ * One a FAILED look asked about keeps a call or a pending read and nothing else, never a calm
+ * (`carryRosesAcrossFailedLook`, CUL-1585). An answer asked for before that failure and back after
+ * it is held to the same rule: its calm may be from before the call the failed look went for.
+ */
+export function keepPhotoAnswer(known: KnownReads, answer: ReadAnswer, ticket: number): KnownReads {
+  const notOlder = (id: string): boolean => ticket >= (known.askedAt.get(id) ?? 0);
+  const answered = new Set(known.answered);
+  const rows = new Map(known.analysis);
+  const askedAt = new Map(known.askedAt);
+  const failedAt = new Map(known.failedAt);
+  const unsure: string[] = [];
+  for (const id of answer.answered) {
+    if (!notOlder(id)) continue;
+    askedAt.set(id, ticket);
+    answered.add(id);
+    const row = answer.rows.get(id);
+    if (row) rows.set(id, row);
+    else rows.delete(id);
+    if (ticket < (failedAt.get(id) ?? 0)) unsure.push(id);
+  }
+  for (const id of answer.failed) {
+    if (!notOlder(id)) continue;
+    failedAt.set(id, Math.max(ticket, failedAt.get(id) ?? 0));
+    unsure.push(id);
+  }
+  const kept = carryRosesAcrossFailedLook({ answered, rows }, unsure);
+  return { analysis: kept.rows, answered: kept.answered, askedAt, failedAt };
+}
+
+/** These rows with what is known of their photos. */
+export function withPhotoReads(rows: RecordRows, known: KnownReads): RecordRows {
+  const analysis = new Map<string, SpineAnalysisRow>();
+  const answered = new Set<string>();
+  for (const day of rows.days.values()) {
+    for (const { id } of day) {
+      if (known.answered.has(id)) answered.add(id);
+      const row = known.analysis.get(id);
+      if (row) analysis.set(id, row);
+    }
+  }
+  return { ...rows, analysis, answered };
 }
 
 /** Whether two answers say the same thing, so a look that found nothing new draws nothing. */

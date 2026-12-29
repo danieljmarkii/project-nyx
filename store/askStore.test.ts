@@ -121,6 +121,20 @@ describe('askTurns — the wire (D8/D9)', () => {
     ]);
   });
 
+  // CUL-3456: the server withholds a marked turn once there is no yes to reading notes.
+  it('marks a tapped suggestion that may quote a note, and nothing else', () => {
+    const s = useAskStore.getState();
+    s.focusPet('petA');
+    s.pushQuestion('typed');
+    s.pushQuestion('a clean suggestion', false);
+    s.pushQuestion('Was there blood like you noted on Tuesday?', true);
+    expect(useAskStore.getState().askTurns()).toEqual([
+      { role: 'user', content: 'typed' },
+      { role: 'user', content: 'a clean suggestion' },
+      { role: 'user', content: 'Was there blood like you noted on Tuesday?', mayQuoteNotes: true },
+    ]);
+  });
+
   it('marks a deflection assistant turn NOT substantive (no credit committed, D9)', () => {
     const s = useAskStore.getState();
     s.focusPet('petA');
