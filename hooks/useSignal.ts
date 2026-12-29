@@ -69,7 +69,9 @@ export interface SignalState {
    * consumer needs when it would otherwise act on an empty `findings`: the Signal fold's
    * reconcile deletes any fold whose finding is absent from the set, so it must only ever
    * run against a set that was actually read (C-12: a read that hasn't answered is never
-   * an empty record). Reset with the rest on a pet switch. */
+   * an empty record). Also true when the read failed and the last row was held back for being
+   * calm (CUL-3467): `findings` is then not that whole row, only that it held no warning.
+   * Reset with the rest on a pet switch. */
   answered: boolean;
 }
 
@@ -214,6 +216,9 @@ export function useSignal(): SignalState {
       if (!petId) return;
       let cancelled = false;
 
+      // The row this focus's failed read held back; undefined while none has been.
+      let heldBack: SignalCacheRow | null | undefined;
+
       const draw = (row: SignalCacheRow | null) => {
         // A switch resets in render, a beat before this effect is torn down: never the old pet's row.
         if (cancelled || resetPetRef.current !== petId) return;
@@ -229,18 +234,23 @@ export function useSignal(): SignalState {
       const drawShared = () => {
         const kept = lastAnsweredSignal(petId);
         if (!kept) return;
-        if (!drawnRef.current && !kept.findings.some(raises)) return;
+        // A row that lands after a failed read is an answer the server just gave, so it draws.
+        const landed = heldBack !== undefined && kept !== heldBack;
+        if (!drawnRef.current && !landed && !kept.findings.some(raises)) return;
         draw(kept);
         if (!cancelled) setIsLoading(false);
       };
       // The read failed, the pet is not drawn yet, and its last row holds no warning: an old calm row
-      // is not today's answer, and drawing it hides the quiet line's vet door (CUL-3467). So nothing
-      // counts as drawn or answered. Its request to weigh again is an ask, not calm, so it still
-      // shows, alone: a card of weight rows keeps the door.
+      // is not today's answer, and drawing it hides the quiet line's vet door (CUL-3467). So the pet
+      // still counts as not drawn. Its request to weigh again is an ask, not calm, so it shows, alone:
+      // a card of weight rows keeps the door. `answered`, because no warning stood in the last row
+      // read, so one that lands next is an arrival and is spoken.
       const holdBack = (row: SignalCacheRow | null) => {
         if (cancelled || resetPetRef.current !== petId) return;
+        heldBack = row;
         setFindings(row?.findings.filter((f) => f.finding.type === 'weight_recheck') ?? []);
         setGeneratedAt(row?.generatedAt ?? null);
+        setAnswered(true);
       };
       const unfollow = onSignalAnswered(drawShared);
       drawShared();

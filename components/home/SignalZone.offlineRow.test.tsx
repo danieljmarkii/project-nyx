@@ -25,13 +25,16 @@ jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => true }));
 jest.mock('../../lib/signalArrival', () => ({ hasPlayedArrival: async () => true, markArrivalPlayed: async () => {} }));
 jest.mock('../../lib/haptics', () => ({ insightArrival: () => {} }));
 
-import { render, screen } from '@testing-library/react-native';
+import { act, render, screen, waitFor } from '@testing-library/react-native';
+import { AccessibilityInfo } from 'react-native';
 import { BASE_SCHEMA_SQL, applyColumnUpgrades } from '../../lib/localSchema';
 import { SIGNAL_DOOR_LABEL } from '../../lib/lookEmergency';
 import { cancelPendingSignalRegens, readSignalCache, readSignalCacheOrLast } from '../../lib/signal';
 import { QUIET_TOO_EARLY_HEADER } from '../../lib/signalCopy';
 import { supabase } from '../../lib/supabase';
 import { usePetStore } from '../../store/petStore';
+import { useSyncStore } from '../../store/syncStore';
+import { RowSpeechContext } from '../dayRow/rowSpeech';
 import { SignalZone } from './SignalZone';
 
 const DAY = 86_400_000;
@@ -98,4 +101,33 @@ it('a request to weigh again shows, and the door with it', async () => {
   render(<SignalZone />);
   expect(await screen.findByText(/Weigh again/i)).toBeTruthy();
   expect(screen.getByText(SIGNAL_DOOR_LABEL)).toBeTruthy();
+});
+
+it('a warning the connection brings back is drawn and spoken, once', async () => {
+  const said = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(() => {});
+  const text = 'Pixel has eaten less than usual for two days, worth a word with your vet.';
+  const warning = {
+    rank: 0,
+    text,
+    finding: {
+      type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 2,
+      refusedFoodLabel: null, ratedMealsConsidered: 9, lastGoodMealIso: ago(0.1),
+    },
+  };
+  const spoken = () => said.mock.calls.filter(([line]) => String(line).includes(text));
+  await offlineOver([stoodDown]);
+  render(
+    <RowSpeechContext.Provider value={{ petName: 'Pixel', mayAnnounce: () => true } as never}>
+      <SignalZone />
+    </RowSpeechContext.Provider>,
+  );
+  await screen.findByText(SIGNAL_DOOR_LABEL);
+  expect(spoken()).toHaveLength(0);
+  reply = async () => ({ data: { ...row([warning]), generated_at: ago(0) }, error: null });
+  act(() => useSyncStore.getState().bumpSignalTick());
+  await waitFor(() => expect(spoken()).toHaveLength(1));
+  act(() => useSyncStore.getState().bumpSignalTick());
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  expect(spoken()).toHaveLength(1);
+  said.mockRestore();
 });

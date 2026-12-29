@@ -186,7 +186,7 @@ describe('useSignal follows the row every screen shares', () => {
     ])('%s is never drawn as the answer, on a second focus either', async (_calm, row) => {
       await anotherScreenReads(PET_A.id, row, fails);
       const { result, focus } = await mount(useSignal);
-      const held = { findings: [], answered: false, isLoading: false };
+      const held = { findings: [], isLoading: false };
       expect(result.current).toMatchObject(held);
       await focus(false);
       await focus(true);
@@ -199,7 +199,7 @@ describe('useSignal follows the row every screen shares', () => {
       expect(result.current.answered).toBe(true);
       act(() => usePetStore.setState({ activePet: PET_B }));
       await settle();
-      expect(result.current).toMatchObject({ petId: PET_B.id, findings: [], answered: false, isLoading: false });
+      expect(result.current).toMatchObject({ petId: PET_B.id, findings: [], isLoading: false });
     });
 
     it.each([
@@ -216,7 +216,42 @@ describe('useSignal follows the row every screen shares', () => {
       const row = built(5, [stoodDown, recheck]);
       await anotherScreenReads(PET_A.id, row, fails);
       const { result } = await mount(useSignal);
-      expect(result.current).toMatchObject({ findings: [recheck], answered: false, generatedAt: row.generated_at });
+      expect(result.current).toMatchObject({ findings: [recheck], generatedAt: row.generated_at });
+    });
+
+    it('a calm row another screen read since is held too, when Home is reopened and fails again', async () => {
+      await anotherScreenReads(PET_A.id, null, fails);
+      const { result, focus } = await mount(useSignal);
+      await focus(false);
+      await anotherScreenReads(PET_A.id, built(1, [stoodDown]), fails);
+      await focus(true);
+      expect(result.current).toMatchObject({ findings: [], isLoading: false });
+    });
+
+    it.each([
+      ['a warning stored without its class', [unclassed]],
+      ['a request to weigh again', [recheck]],
+      ['a correlation', [correlation]],
+    ])('%s that lands while Home is in front is drawn at once', async (_what, findings) => {
+      await anotherScreenReads(PET_A.id, built(5, [stoodDown]), fails);
+      const { result } = await mount(useSignal);
+      await anotherScreenReads(PET_A.id, built(0, findings), fails);
+      expect(result.current.findings).toEqual(findings);
+    });
+
+    it('a newer empty row takes the held request to weigh again down', async () => {
+      await anotherScreenReads(PET_A.id, built(5, [recheck]), fails);
+      const { result } = await mount(useSignal);
+      expect(result.current.findings).toEqual([recheck]);
+      await anotherScreenReads(PET_A.id, built(0, []), fails);
+      expect(result.current.findings).toEqual([]);
+    });
+
+    it('another pet’s row landing never draws the held one', async () => {
+      await anotherScreenReads(PET_A.id, built(5, [stoodDown]), fails);
+      const { result } = await mount(useSignal);
+      await anotherScreenReads(PET_B.id, WARNED);
+      expect(result.current).toMatchObject({ petId: PET_A.id, findings: [] });
     });
 
     it('the next read that answers draws what the server holds', async () => {
