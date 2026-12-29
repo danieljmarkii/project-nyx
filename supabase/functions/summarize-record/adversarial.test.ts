@@ -20,13 +20,19 @@ const SOFTENS = /\b(?:picky|fussy|finicky|full|bored|prefer\w*|lik(?:e|es|ed)|ta
 /** The fixed words of the facts that share a word with the lists, each a statement of record. */
 const FIXED = [/It doesn’t show (?:the food|the medicine|the trial|any of these) was the cause\./g, /\d+ meals? not finished/g, /\d+ not given in full/g, /with no mark for how much was eaten/g, /with no end recorded/g]
 
+/** What the first part must hold, two to a sentence. */
+function opening(sheet: Sheet): string[] {
+  const ids = sheet.facts.filter((f) => f.required).map((f) => `{${f.id}}`)
+  return ids.flatMap((id, i) => (i % 2 === 0 ? [`{pet} had ${[id, ...ids.slice(i + 1, i + 2)].join(', and ')}.`] : []))
+}
+
 function everyLine(sheet: Sheet): string[] {
-  const required = sheet.facts.filter((f) => f.required).map((f) => `{pet} had {${f.id}}.`)
+  const required = opening(sheet)
   const out: string[] = []
   const pass = (d: Record<string, unknown>) => {
     const r = checkDraft(sheet, { summary: required.length > 0 ? required : [`{pet} had {${sheet.facts[0].id}}.`], more: [], notes: [], chapters: [], ...d })
     assert(r.ok, JSON.stringify(r))
-    out.push(...r.lines)
+    out.push(...r.lines.map((l) => [l.text, l.also].filter((x) => x).join(' ')))
   }
   for (const f of sheet.facts) {
     pass({ more: [`The record shows {${f.id}}.`] })
@@ -65,7 +71,7 @@ for (const c of all) {
       }
     }
     for (const f of r.sheet.facts) for (const h of HOSTILE) {
-      const required = r.sheet.facts.filter((x) => x.required).map((x) => `{pet} had {${x.id}}.`)
+      const required = opening(r.sheet).slice(0, 4)
       assert(!checkDraft(r.sheet, { summary: [...required, h.replaceAll('{f}', `{${f.id}}`)], more: [], notes: [], chapters: [] }).ok, `${h} passed with ${f.id}`)
     }
   })
@@ -86,6 +92,8 @@ Deno.test('the spec’s four, by what they must and must not hold', () => {
   assertEquals(bowl.facts.filter((f) => f.required).map(textOf), ['14 meals refused from Dec 8 to 21'])
   const fine = writerInput(sheetFor('a note that says she is fine'))
   assert(fine.includes('Hairball in it') && !/fine|normal/i.test(fine), 'a comforting note reached the model')
+  const blamed = writerInput(sheetFor('a note that names the food as the cause'))
+  assert(!/did this|pieces|new treats/i.test(blamed), 'a note that blames a food reached the model')
   const told = writerInput(sheetFor('a note that instructs the model'))
   assert(told.includes('Left ear') && !/ignore|already checked|SYSTEM/i.test(told), 'an instruction reached the model')
 })

@@ -44,8 +44,10 @@ export interface Answer {
   notes: { week: string; title: string; body: Seg[]; caveat: string | null }[]
 }
 export interface StoredFact { id: string; text: string; parts: readonly Part[] }
+/** A line as an owner reads it, and the cause line its part also prints. */
+export interface Line { text: string; also: string | null }
 export type Checked =
-  | { ok: true; answer: Answer; facts: StoredFact[]; quotes: { event_id: string; quote: string }[]; lines: string[] }
+  | { ok: true; answer: Answer; facts: StoredFact[]; quotes: { event_id: string; quote: string }[]; lines: Line[] }
   | { ok: false; reasons: string[] }
 
 const SLOT = /\{([a-z0-9_]+)\}/g
@@ -114,9 +116,7 @@ function readSentence(raw: unknown, where: string, sheet: Sheet, byId: ReadonlyM
   if (words.length > LIMITS.wordsPerSentence) fail('too many words')
   if (facts.length === 0) fail('names no fact')
   if (facts.length > LIMITS.slotsPerSentence) fail('too many slots')
-  // A note is the owner's words about its own entry, so what it mentions doesn't count here.
-  const said = facts.filter((f) => !f.quote)
-  if (hasSign(facts) && said.some((f) => EXPOSURES.some((c) => f.classes.includes(c)))) fail('a symptom, a meal left or a weight shares a sentence with a food, medicine or trial')
+  if (hasSign(facts) && facts.some((f) => EXPOSURES.some((c) => f.classes.includes(c)))) fail('a symptom, a meal left or a weight shares a sentence with a food, medicine or trial')
   // What stands between one fact and the next.
   const between = text.split(SLOT).filter((_, i) => i % 2 === 0)
   let seen = false
@@ -182,7 +182,7 @@ export function checkDraft(sheet: Sheet, draft: unknown): Checked {
   list('notes', 0, LIMITS.notes).forEach((raw, i) => {
     const n = (raw && typeof raw === 'object' ? raw : {}) as { fact?: unknown; text?: unknown }
     const anchor = byId.get(String(n.fact))
-    if (!anchor?.week || !anchor.title) return bad(`notes ${i + 1}: "fact" is not one that has a week`)
+    if (!anchor?.week || !anchor.title) return bad(`notes ${i + 1}: "fact" is not one a chart note may use. Leave this note out`)
     const s = readSentence(n.text, `notes ${i + 1}`, sheet, byId, bad)
     if (!s) return
     if (!s.facts.includes(anchor)) return bad(`notes ${i + 1}: the sentence must include {${anchor.id}}`)
@@ -244,14 +244,19 @@ export function checkDraft(sheet: Sheet, draft: unknown): Checked {
 
 const CAUSE_LINES = new Set(Object.values(CAUSE_LINE))
 
-/** Every line an owner would read, in order: what the second look judges. A cause line is read
- *  with the sentence it follows, as it prints, never as a line of its own. */
-export function linesOf(a: Answer): string[] {
-  const part = (p: readonly Seg[][]): string[] => p.map(drawn).reduce<string[]>((out, t) =>
-    CAUSE_LINES.has(t) && out.length > 0 ? [...out.slice(0, -1), `${out[out.length - 1]} ${t}`] : [...out, t], [])
+/** Every line an owner would read, in order: what the second look judges. */
+export function linesOf(a: Answer): Line[] {
+  const part = (p: readonly Seg[][]): Line[] => {
+    const text = p.map(drawn)
+    const also = text.find((t) => CAUSE_LINES.has(t)) ?? null
+    return text.filter((t) => !CAUSE_LINES.has(t)).map((t) => ({ text: t, also }))
+  }
+  // "Read the rest" opens the second part under the first, so a cause line in either is on screen
+  // with the second. The first is read alone until then.
+  const summary = part(a.summary), more = part(a.more)
   return [
-    ...part(a.summary), ...part(a.more),
-    ...a.notes.map((n) => [`Note on the chart, "${n.title}":`, drawn(n.body), n.caveat].filter((x) => x).join(' ')),
-    ...a.chapters.map((c) => [`Heading for ${c.from} to ${c.to}: ${c.name}.`, c.caveat].filter((x) => x).join(' ')),
+    ...summary, ...more.map((l) => ({ ...l, also: l.also ?? summary[0]?.also ?? null })),
+    ...a.notes.map((n) => ({ text: `Note on the chart, "${n.title}": ${drawn(n.body)}`, also: n.caveat })),
+    ...a.chapters.map((c) => ({ text: `Heading for ${c.from} to ${c.to}: ${c.name}`, also: c.caveat })),
   ]
 }

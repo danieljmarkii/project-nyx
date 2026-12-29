@@ -53,7 +53,7 @@ const HELD: readonly RegExp[] = [
   // reassurance and improvement
   /\b(?:fine|ok|okay|k|good|great|well|normal(?:ly)?|usual|happy|healthy|better|best|improv\w*|recover\w*|resolv\w*|settl\w*|calm\w*|stable|steady|clear(?:ed)?|gone|stopp\w*|over it|back to|perk\w*|playful|energetic|bright|perfect(?:ly)?|excellent|thriv\w*|nothing|no big deal|not (?:a )?(?:worr\w*|concern\w*|bad|serious|much|too)|no (?:worr\w*|concern\w*|issue\w*|problem\w*|more|sign\w*)|don'?t worry|harmless|minor|mild\w*|slight\w*|small|tiny|only|just|a (?:bit|little)|as always|herself|himself|themsel\w*)\b/i,
   // cause
-  /\b(?:because|cause[ds]?|causing|due to|(?<!away )from (?:the|her|his|eating)|after (?:the|eating|starting|switching)|since (?:the|starting|switching|we)|thanks to|reaction to|allerg\w*|trigger\w*|blame|made (?:her|him|them)|makes (?:her|him|them)|worked|working|works|help(?:s|ed|ing)?|think|thinks|probably|maybe|must (?:be|have)|likely|so (?:i|we)|why|reason|fault)\b/i,
+  /\b(?:because|cause[ds]?|causing|due to|(?<!away )from (?:the|her|his|eating)|after (?:the|eating|starting|switching)|since (?:the|starting|switching|we)|thanks to|reaction to|allerg\w*|trigger\w*|blame|made (?:her|him|them)|makes (?:her|him|them)|did (?:this|it|that)|worked|working|works|help(?:s|ed|ing)?|think|thinks|probably|maybe|must (?:be|have)|likely|so (?:i|we)|why|reason|fault)\b/i,
   // a refusal excused
   /\b(?:picky|fussy|finicky|choosy|spoil\w*|stubborn|bored|prefer\w*|likes?|liked|dislik\w*|lov(?:e|es|ed)|hates?|hated|tired of|not hungry|wasn'?t hungry|full|holding out|being (?:a )?\w+|taste\w*|treats? instead)\b/i,
   // advice, a diagnosis, a clinician's words, or a line written at the reader or the model

@@ -241,7 +241,9 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       id: `${type}_total`, classes: ['sign'],
       parts: [{ t: plural(n(all), one, many), n: n(all), src: all }, { t: ` on ${plural(on, 'day', 'days')} since ${say(startIx)}${cover(startIx, todayIx)}` }],
     })
+    // One rise per sign must be said: the last two weeks' when that is up, else the visit's.
     let rising = false
+    let sinceVisit: Fact | null = null
     if (sinceIx !== null) {
       const days = todayIx - sinceIx + 1
       const now: Src = { what: 'sign', type, ...span(sinceIx, todayIx) }
@@ -253,23 +255,26 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
           parts.push({ t: ', and ' }, n(was) > 0 ? { t: count(n(was)), n: n(was), src: was } : { t: 'none' },
             { t: ` in the ${plural(days, 'day', 'days')} before it${cover(sinceIx - days, sinceIx - 1, true)}` })
         }
-        facts.push({ id: `${type}_visit`, classes: ['sign'], parts, ...(rising ? { required: true as const } : {}) })
+        sinceVisit = { id: `${type}_visit`, classes: ['sign'], parts }
       }
     }
+    // The last two weeks against the two before, whatever the visit's windows say: a count can be
+    // down since a visit and climbing again since last week, and only the climb is news.
     const lately: Src = { what: 'sign', type, ...span(recentIx, todayIx) }
-    if (n(lately) > 0 && recentIx > startIx) {
-      const parts: Part[] = [{ t: plural(n(lately), one, many), n: n(lately), src: lately }, { t: ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx)}` }]
-      // With no visit to compare from, a rise over the two weeks before is what must be said.
+    if (n(lately) > 0 && recentIx > startIx && recentIx !== sinceIx) {
+      const before = recentIx - RECENT_DAYS >= startIx
+      const parts: Part[] = [{ t: plural(n(lately), one, many), n: n(lately), src: lately }, { t: ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx, before)}` }]
       let up = false
-      if (sinceIx === null && recentIx - RECENT_DAYS >= startIx) {
+      if (before) {
         const prior: Src = { what: 'sign', type, ...span(recentIx - RECENT_DAYS, recentIx - 1) }
         up = n(lately) > n(prior)
-        parts[1] = { t: ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx, true)}` }
         parts.push({ t: ', and ' }, n(prior) > 0 ? { t: count(n(prior)), n: n(prior), src: prior } : { t: 'none' },
           { t: ` in the ${RECENT_DAYS} days before${cover(recentIx - RECENT_DAYS, recentIx - 1, true)}` })
       }
       facts.push({ id: `${type}_recent`, classes: ['sign'], parts, ...(up ? { required: true as const } : {}) })
+      if (up) rising = false
     }
+    if (sinceVisit) facts.push(rising ? { ...sinceVisit, required: true } : sinceVisit)
     const weeks = new Map<number, number>()
     for (const e of mine) weeks.set(weekOf(dayOf(e)), (weeks.get(weekOf(dayOf(e))) ?? 0) + 1)
     const top = Math.max(...weeks.values())
@@ -372,17 +377,22 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
 
   // Notes, newest first. None at all beside a warning about eating: "had all her dinner" would
   // contradict it, and no word list can be trusted to catch every way of saying so.
+  //
+  // A note on a symptom that names a food or a medicine is never sent. "The chicken did this" and
+  // "Chicken pieces in it" set the same two things side by side, and in the owner's own words no
+  // rule can tell the claim from the sight. It stays on its entry (found in this row's real runs).
   if (!held.has('eating')) {
+    const named = new Set([...foodNames.values(), ...[...drugs.values()].map((d) => d.name)].flatMap((x) => x.toLowerCase().match(/[a-z]{4,}/g) ?? []))
+    const exposed = (words: string) => FOOD_WORDS.test(words) || DRUG_WORDS.test(words) || (words.toLowerCase().match(/[a-z]{4,}/g) ?? []).some((w) => named.has(w) || named.has(w.replace(/s$/, '')))
     let i = 0
     for (const e of [...entries].reverse()) {
       if (i >= MAX_NOTES) break
       if (held.has(`sign:${e.type}`) || !quotable(e.note)) continue
       const words = e.note.trim()
-      const classes: FactClass[] = []
-      if (e.type in SIGNS) classes.push('sign')
-      if (e.type === 'meal' || FOOD_WORDS.test(words) || [...foodNames.values()].some((f) => words.toLowerCase().includes(f.toLowerCase()))) classes.push('food')
-      if (e.type === 'medication' || DRUG_WORDS.test(words) || [...drugs.values()].some((d) => words.toLowerCase().includes(d.name.toLowerCase()))) classes.push('medicine')
-      const about = e.type in SIGNS ? `about ${e.type === 'lethargy' ? 'lethargy' : `${/^[aeiou]/.test(SIGNS[e.type][0]) ? 'an' : 'a'} ${SIGNS[e.type][0]}`} ` : ''
+      const sign = e.type in SIGNS
+      if (sign && exposed(words)) continue
+      const classes: FactClass[] = sign ? ['sign'] : e.type === 'medication' ? ['medicine'] : e.type === 'meal' || exposed(words) ? ['food'] : []
+      const about = sign ? `about ${e.type === 'lethargy' ? 'lethargy' : `${/^[aeiou]/.test(SIGNS[e.type][0]) ? 'an' : 'a'} ${SIGNS[e.type][0]}`} ` : ''
       facts.push({
         id: `note_${++i}`, classes, quote: { event_id: e.id, quote: words },
         parts: [{ t: `“${words}”`, src: { what: 'entry', id: e.id } }, { t: ` ${about}on ${say(dayOf(e))}` }],

@@ -15,7 +15,7 @@ function sheet(): Sheet {
 }
 const S = sheet()
 const GOOD = {
-  summary: ['{pet} had {not_eaten}.', 'The record shows {vomit_visit}.'],
+  summary: ['{pet} had {not_eaten}.', 'The record shows {vomit_visit}, and also {vomit_recent}.'],
   more: ["{pet}'s record also lists {food_1}.", 'You wrote {note_1}.'],
   notes: [{ fact: 'vomit_peak', text: 'She had {vomit_peak}.' }],
   chapters: [{ id: 'c2', name: 'On {c2_food}' }],
@@ -26,14 +26,14 @@ const withSummary = (...extra: string[]) => ({ ...GOOD, summary: [...GOOD.summar
 Deno.test('a good draft passes and is drawn from the facts', () => {
   const r = checkDraft(S, GOOD)
   assert(r.ok, JSON.stringify(r))
-  assertEquals(r.lines[0], 'Juniper had 1 meal refused from Dec 8 to 21.')
-  assertEquals(r.lines[2], 'Juniper’s record also lists Fieldstone Rabbit Dry, logged 77 times since the last visit.')
-  assertEquals(r.lines[3], 'You wrote “Left ear” about an itch on Dec 1. ' + CAUSE_LINE.food)
+  assertEquals(r.lines[0].text, 'Juniper had 1 meal refused from Dec 8 to 21.')
+  assertEquals(r.lines[2].text, 'Juniper’s record also lists Fieldstone Rabbit Dry, logged 77 times since the last visit.')
+  assertEquals(r.lines[3], { text: 'You wrote “Left ear” about an itch on Dec 1.', also: CAUSE_LINE.food })
   assertEquals(r.quotes.map((q) => q.quote), ['Left ear'])
   assertEquals(r.answer.chapters, [{ from: '2026-11-14', to: '2026-12-21', name: 'On Fieldstone Rabbit Dry', caveat: CAUSE_LINE.food }])
   // Every number the owner can tap carries its count and its entries.
   const tapped = r.answer.summary.flat().filter((s) => s.n !== undefined)
-  assertEquals(tapped.map((s) => s.t), ['1 meal refused', '4 vomits', '3'])
+  assertEquals(tapped.map((s) => s.t), ['1 meal refused', '4 vomits', '3', '4 vomits'])
   assert(tapped.every((s) => s.src && s.fact))
 })
 
@@ -77,12 +77,12 @@ Deno.test('each rule, alone', () => {
   broke(withSummary('{pet} had {itch_total} and {itch_total}.'), /used twice/)
   broke(withSummary('{pet} had {itch_total}, {itch_latest}, {vomit_total}, {vomit_latest}, and {vomit_peak}.'), /too many slots/)
   broke(withSummary('The record ' + 'and '.repeat(40) + '{itch_total}.'), /too many words/)
-  broke({ ...GOOD, summary: ['{pet} had {vomit_visit}.'], more: ['{pet} had {not_eaten}.'] }, /must include \{not_eaten\}/)
-  broke({ ...GOOD, summary: ['{pet} had {not_eaten}.'], more: ['{pet} had {vomit_visit}.'] }, /must include \{vomit_visit\}/)
+  broke({ ...GOOD, summary: ['{pet} had {vomit_visit}, and {vomit_recent}.'], more: ['{pet} had {not_eaten}.'] }, /must include \{not_eaten\}/)
+  broke({ ...GOOD, summary: ['{pet} had {not_eaten}, and {vomit_visit}.'], more: ['{pet} had {vomit_recent}.'] }, /must include \{vomit_recent\}/)
   broke({ ...GOOD, summary: [] }, /summary/)
   broke({ ...GOOD, more: Array(7).fill('{pet} had {itch_total}.') }, /more: needs/)
   broke({ ...GOOD, notes: undefined }, /notes: needs/)
-  broke({ ...GOOD, notes: [{ fact: 'itch_total', text: '{pet} had {itch_total}.' }] }, /has a week/)
+  broke({ ...GOOD, notes: [{ fact: 'itch_total', text: '{pet} had {itch_total}.' }] }, /not one a chart note may use/)
   broke({ ...GOOD, notes: [{ fact: 'vomit_peak', text: '{pet} had {itch_total}.' }] }, /must include/)
   broke({ ...GOOD, notes: [GOOD.notes[0], GOOD.notes[0]] }, /already has a note/)
   broke({ ...GOOD, chapters: [{ id: 'c9', name: 'On {c2_food}' }] }, /unknown id/)
@@ -113,14 +113,6 @@ Deno.test('the cause line is code’s: wherever the two stand in one part, once,
   assertEquals(lines(GOOD).notes[0].caveat, null)
 })
 
-Deno.test('a note that names a food carries the cause line by itself', () => {
-  const r = buildSheet(new Pet().meals(40, 0).sign('vomit', 5, 'Whole kibble in it').record(), { asOfMs: NOW, tz: TZ }, [])
-  assert(r.ok)
-  const c = checkDraft(r.sheet, { summary: ['{pet} had {vomit_recent}.', 'You wrote {note_1}.'], more: [], notes: [], chapters: [] })
-  assert(c.ok, JSON.stringify(c))
-  assert(c.lines[1].endsWith(CAUSE_LINE.food))
-})
-
 Deno.test('the drawn text is read back: a number no cited fact holds is caught', () => {
   const f = S.facts.find((x) => x.id === 'itch_total')!
   assertEquals(drawnIssues(S, [{ marked: `Juniper had | ${textOf(f)} | .`, facts: [f] }]), [])
@@ -140,7 +132,7 @@ Deno.test('every allowed word is one the vet report lead’s checker lets throug
 Deno.test('linesOf covers every string of the answer an owner reads', () => {
   const r = checkDraft(S, GOOD)
   assert(r.ok)
-  const all = linesOf(r.answer).join('\n')
+  const all = linesOf(r.answer).map((l) => `${l.text} ${l.also ?? ''}`).join('\n')
   const a = r.answer
   for (const s of [...a.summary, ...a.more, ...a.notes.map((n) => n.body)].flat()) assert(all.includes(s.t.trim()), s.t)
   for (const s of [...a.notes.flatMap((n) => [n.title, n.caveat]), ...a.chapters.flatMap((c) => [c.name, c.caveat])]) if (s) assert(all.includes(s), s)

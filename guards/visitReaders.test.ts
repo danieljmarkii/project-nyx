@@ -1151,6 +1151,8 @@ export interface VisitReadSite {
 
 /** The exam readers, by file and number of sites. A change here is a clinical decision. */
 const EXAM_SITES: Record<string, number> = {
+  // Record's written summary (CUL-3338): "since the last visit" and the chapter breaks.
+  'supabase/functions/summarize-record/sources.ts': 1,
   // The report window's visit days on the phone; Rundown's "since the last visit" reads it.
   // (Its masking sibling, CONTACT_DAYS_SQL, is anyContact: a call can start a masking drug.)
   'lib/visitWindow.ts': 1,
@@ -1654,6 +1656,10 @@ const sorted = (cols: string) => cols.split(',').map((c) => c.trim()).filter(Boo
 
 /** Each file's sanctioned column sets per table. A read must equal ONE set. */
 const PINNED_COLUMNS: Record<string, Record<string, readonly (readonly string[])[]>> = {
+  // CUL-3338: the exam days and nothing else of a visit.
+  'supabase/functions/summarize-record/sources.ts': {
+    vet_visits: [['id', 'visited_at']],
+  },
   'supabase/functions/summarize-visit/gate.ts': {
     vet_visits: [['id', 'pet_id', 'deleted_at']],
   },

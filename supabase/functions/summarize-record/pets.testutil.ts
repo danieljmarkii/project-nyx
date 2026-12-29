@@ -1,6 +1,7 @@
 // Made up pets for summarize-record's suites and its real runs (CUL-3338). No shipping file
 // imports this. Every record here is invented; none is copied from an account.
 
+// symptom-list-ok: invented records for tests; it decides no membership
 import type { Entry, PetRecord, Trial, Warning } from './facts.ts'
 import type { EntryRow } from './sources.ts'
 
@@ -104,7 +105,7 @@ export function cases(): Case[] {
   ]
 }
 
-/** An entry as PostgREST returns it for `ENTRY_COLUMNS`. */
+/** An entry as PostgREST returns it for the entry read (sources.ts). */
 export function rowOf(e: Entry, petId: string): EntryRow & Record<string, unknown> {
   return {
     id: e.id, pet_id: petId, event_type: e.type, occurred_at: new Date(e.ms).toISOString(), notes: e.note, deleted_at: null,

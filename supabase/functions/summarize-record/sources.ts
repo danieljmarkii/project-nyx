@@ -22,11 +22,6 @@ const first = <T>(v: One<T>): T | null => (Array.isArray(v) ? v[0] ?? null : v ?
 
 const LOOK_PARENT = 'check_in'
 
-export const ENTRY_COLUMNS = 'id, event_type, occurred_at, notes, ' +
-  'meals(food_item_id, intake_rating, component_count, food_items(brand, product_name, food_type)), ' +
-  'weight_checks(weight_kg), ' +
-  'medication_administrations!medication_administrations_event_id_fkey(medication_id, medication_item_id, adherence, medication_items(generic_name))'
-
 export interface EntryRow {
   id: string
   event_type: string
@@ -74,7 +69,12 @@ export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<P
   const petId = owned.petId
   try {
     const [events, courses, bowls, visits, trials] = await Promise.all([
-      fetchAll<EntryRow>('events', (r) => r.id, (from, to) => admin.from('events').select(ENTRY_COLUMNS, { count: 'exact' })
+      fetchAll<EntryRow>('events', (r) => r.id, (from, to) => admin.from('events').select(
+        'id, event_type, occurred_at, notes, ' +
+          'meals(food_item_id, intake_rating, component_count, food_items(brand, product_name, food_type)), ' +
+          'weight_checks(weight_kg), ' +
+          'medication_administrations!medication_administrations_event_id_fkey(medication_id, medication_item_id, adherence, medication_items(generic_name))',
+        { count: 'exact' })
         .eq('pet_id', petId).is('deleted_at', null).neq('event_type', LOOK_PARENT)
         .order('occurred_at', { ascending: false }).order('id', { ascending: false }).range(from, to)),
       fetchAll<CourseRow>('medications', (r) => r.id, (from, to) => admin.from('medications').select('id, medication_item_id, drug_name', { count: 'exact' })
