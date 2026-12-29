@@ -50,7 +50,8 @@ const mockUseReducedMotion = jest.fn(() => false);
 jest.mock('../../hooks/useReducedMotion', () => ({
   useReducedMotion: () => mockUseReducedMotion(),
 }));
-jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => true }));
+let mockAppActive = true;
+jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => mockAppActive }));
 
 const mockHasPlayedArrival = jest.fn(async (_petId: string) => false);
 const mockMarkArrivalPlayed = jest.fn(async (_petId: string) => {});
@@ -66,6 +67,7 @@ import { FLOOR_SPEAKING_WINDOW_MS, markFloorSpoken, resetFloorSpeechForTests } f
 import { act, fireEvent, render, within } from '@testing-library/react-native';
 import { AccessibilityInfo, Platform, StyleSheet } from 'react-native';
 import { SignalZone } from './SignalZone';
+import { Divider } from '../ui/Divider';
 import { theme } from '../../constants/theme';
 import type { SignalState } from '../../hooks/useSignal';
 import type { CachedFinding, CoverageDiagnostic, TrialResponseFinding } from '../../lib/signal';
@@ -151,6 +153,7 @@ function paddingAt(
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAppActive = true;
   // Default: no gap warning, answered.
   mockUseGapWarning.mockReturnValue({ text: null, answered: true });
   mockLoadEmergencyRead.mockResolvedValue({
@@ -425,6 +428,283 @@ describe('SignalZone — the gap warning takes the card', () => {
     await settle();
     expect(view.queryByTestId('signal-gap-warning')).toBeNull();
     expect(view.getByTestId('signal-quiet-line')).toBeTruthy();
+  });
+});
+
+// ── CUL-3492: one warning a sign ─────────────────────────────────────────────────────
+describe('SignalZone — every sign whose gaps are getting shorter is said (CUL-3492)', () => {
+  const STOOL = 'For Nyx, the gaps between loose stool episodes have been 6 days, then 3, then 2, then 1 — a pattern worth keeping an eye on.';
+  const gapOf = (symptomType: string, text: string, rank = 1): CachedFinding =>
+    ({ rank, text, finding: { type: 'gap_shortening', priorityClass: 'insight', symptomType, recentGapsHours: [144, 72, 48, 24] } }) as unknown as CachedFinding;
+  const stool = gapOf('diarrhea', STOOL);
+  const vomit = gapOf('vomit', 'The server on vomiting.');
+  const phone = (text: string | null, over: object = {}) =>
+    mockUseGapWarning.mockReturnValue({ text, answered: true, failed: false, retry: jest.fn(), ...over });
+  const said = (view: ReturnType<typeof render>) => view.queryAllByTestId('signal-gap-warning').map((n) => n.props.children);
+
+  for (const displayState of ['building', 'stale', 'no_pattern'] as const) {
+    it(`in ${displayState}: vomiting's and the other sign's are both in the card, the phone's first`, async () => {
+      phone(GAP);
+      mockUseSignal.mockReturnValue(signalState({ displayState, findings: [stool] }));
+      const view = render(<SignalZone />);
+      await settle();
+      expect(said(view)).toEqual([GAP, STOOL]);
+      expect(view.queryByTestId('signal-quiet-line')).toBeNull();
+      expect(view.getByTestId('signal-zone-vet-door')).toBeTruthy();
+    });
+  }
+
+  it('in live: each has its own row under the stack', () => {
+    phone(GAP);
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [liveFinding, stool] }));
+    const view = render(<SignalZone />);
+    expect(said(view)).toEqual([GAP, STOOL]);
+    const slots = view.getAllByTestId('signal-gap-under-stack');
+    expect(slots).toHaveLength(2);
+    expect(within(slots[0]).getByText(GAP)).toBeTruthy();
+    expect(within(slots[1]).getByText(STOOL)).toBeTruthy();
+  });
+
+  it('the same sign is never said twice: the phone\'s vomiting stands for the server\'s', async () => {
+    phone(GAP);
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [vomit, stool, gapOf('diarrhea', 'Again.', 2)] }));
+    const view = render(<SignalZone />);
+    await settle();
+    expect(said(view)).toEqual([GAP, STOOL]);
+  });
+
+  it('with no sentence from the phone, the server\'s stored one stands word for word, whichever sign', async () => {
+    phone(null);
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [stool, vomit] }));
+    const view = render(<SignalZone />);
+    await settle();
+    expect(said(view)).toEqual([STOOL, vomit.text]);
+  });
+
+  it('a finding with no stored sentence is said from its hours, never as an empty row', async () => {
+    phone(null);
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [gapOf('diarrhea', '')] }));
+    const view = render(<SignalZone />);
+    await settle();
+    expect(said(view)).toEqual(['Gaps between loose stool episodes are getting shorter — 6 days, then 3, then 2, then 1.']);
+  });
+
+  it('a failed vomiting read is still said beside another sign\'s warning, in the card and under the stack', async () => {
+    phone(null, { failed: true });
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [stool] }));
+    const view = render(<SignalZone />);
+    await settle();
+    expect(said(view)).toEqual([STOOL]);
+    expect(view.getByTestId('signal-gap-read-failed')).toBeTruthy();
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [liveFinding, stool] }));
+    view.rerender(<SignalZone />);
+    expect(said(view)).toEqual([STOOL]);
+    expect(view.getAllByTestId('signal-gap-under-stack')).toHaveLength(2);
+    // The server's own vomiting warning answers for the read, as before.
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [liveFinding, vomit] }));
+    view.rerender(<SignalZone />);
+    expect(view.queryByTestId('signal-gap-read-failed')).toBeNull();
+  });
+
+  it('an unanswered vomiting read never holds back another sign\'s warning', () => {
+    phone(null, { answered: false });
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [stool] }));
+    const view = render(<SignalZone />);
+    expect(said(view)).toEqual([STOOL]);
+    expect(view.queryByTestId('signal-loading-skeleton')).toBeNull();
+  });
+
+  it('two in the card keep the row rhythm: one hairline between, a row\'s room each side; one alone takes none', async () => {
+    phone(GAP);
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'stale' }));
+    const view = render(<SignalZone />);
+    await settle();
+    const lines = () => view.UNSAFE_queryAllByType(Divider).length;
+    const alone = lines();
+    expect(paddingAt(StyleSheet.flatten(view.getByTestId('signal-gap-in-card').props.style) ?? {}, 'Top')).toBe(0);
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [stool] }));
+    view.rerender(<SignalZone />);
+    expect(lines()).toBe(alone + 1);
+    const slots = view.getAllByTestId('signal-gap-in-card').map((n) => StyleSheet.flatten(n.props.style));
+    expect(slots).toHaveLength(2);
+    for (const slot of slots) for (const edge of ['Top', 'Bottom'] as const) expect(paddingAt(slot, edge)).toBeGreaterThan(0);
+  });
+
+  describe('spoken', () => {
+    let spoken: string[];
+    let spies: jest.SpyInstance[];
+    beforeEach(() => {
+      spoken = [];
+      const hear = (m: string) => { spoken.push(m); };
+      spies = [jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(hear)];
+      if (typeof AccessibilityInfo.announceForAccessibilityWithOptions === 'function') {
+        spies.push(jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions').mockImplementation(hear));
+      }
+    });
+    afterEach(() => spies.forEach((s) => s.mockRestore()));
+    let inFront = true;
+    beforeEach(() => { inFront = true; });
+    const speech = { petName: 'Nyx', mayAnnounce: () => inFront };
+    const zone = () => (
+      <RowSpeechContext.Provider value={speech}>
+        <SignalZone />
+      </RowSpeechContext.Provider>
+    );
+    const gapsSpoken = () => spoken.filter((m) => /gaps between/i.test(m));
+
+    it('two that arrive together are said in one breath, once, and the finished card draws both', async () => {
+      jest.useFakeTimers();
+      try {
+        mockUseSignal.mockReturnValue(signalState({ displayState: 'building' }));
+        const view = render(zone());
+        await settle();
+        phone(GAP);
+        mockUseSignal.mockReturnValue(signalState({ displayState: 'building', findings: [stool] }));
+        await act(async () => { view.rerender(zone()); });
+        expect(gapsSpoken()).toEqual([`${GAP} ${STOOL}`]);
+        // One quiet line fades, not one a warning.
+        expect(view.getAllByTestId('signal-quiet-line', { includeHiddenElements: true })).toHaveLength(1);
+        act(() => { jest.advanceTimersByTime(3000); });
+        expect(said(view)).toEqual([GAP, STOOL]);
+        expect(view.queryByTestId('signal-quiet-line', { includeHiddenElements: true })).toBeNull();
+        await act(async () => { view.rerender(zone()); });
+        expect(gapsSpoken()).toHaveLength(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('a second warning that joins one already drawn is said, alone, and both stay drawn', async () => {
+      phone(GAP);
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale' }));
+      const view = render(zone());
+      await settle();
+      expect(gapsSpoken()).toEqual([]);
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [stool] }));
+      await act(async () => { view.rerender(zone()); });
+      expect(gapsSpoken()).toEqual([STOOL]);
+      expect(said(view)).toEqual([GAP, STOOL]);
+    });
+
+    it('a warning that lands while the vomiting read has failed is said then, and stays drawn when the read recovers', async () => {
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale' }));
+      const view = render(zone());
+      await settle();
+      phone(null, { failed: true });
+      await act(async () => { view.rerender(zone()); });
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [stool] }));
+      await act(async () => { view.rerender(zone()); });
+      expect(gapsSpoken()).toEqual([STOOL]);
+      expect(said(view)).toEqual([STOOL]);
+      phone(null);
+      await act(async () => { view.rerender(zone()); });
+      // No replayed arrival: the warning is not swapped for the quiet line, not even for a beat.
+      expect(said(view)).toEqual([STOOL]);
+      expect(view.queryByTestId('signal-quiet-line', { includeHiddenElements: true })).toBeNull();
+      expect(gapsSpoken()).toHaveLength(1);
+    });
+
+    it('a warning that lands in the same beat as a failed read never fades in from the quiet line', async () => {
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale' }));
+      const view = render(zone());
+      await settle();
+      phone(null, { failed: true });
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [stool] }));
+      await act(async () => { view.rerender(zone()); });
+      expect(said(view)).toEqual([STOOL]);
+      expect(gapsSpoken()).toEqual([STOOL]);
+      expect(view.queryByTestId('signal-quiet-line', { includeHiddenElements: true })).toBeNull();
+    });
+
+    it('a warning a retry finds is said, and is drawn at once in place of the failure line', async () => {
+      phone(null, { failed: true });
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale' }));
+      const view = render(zone());
+      await settle();
+      phone(GAP);
+      await act(async () => { view.rerender(zone()); });
+      expect(said(view)).toEqual([GAP]);
+      expect(gapsSpoken()).toEqual([GAP]);
+      expect(view.queryByTestId('signal-quiet-line', { includeHiddenElements: true })).toBeNull();
+    });
+
+    for (const failed of [false, true]) {
+      for (const away of ['the app is in the background', 'another tab is in front'] as const) {
+        it(`a warning that lands while ${away} is said once, when Home is in front again (${failed ? 'failed' : 'answered'} read)`, async () => {
+          const front = (yes: boolean) => { if (away === 'another tab is in front') inFront = yes; else mockAppActive = yes; };
+          mockUseSignal.mockReturnValue(signalState({ displayState: 'stale' }));
+          const view = render(zone());
+          await settle();
+          phone(null, { failed });
+          front(false);
+          await act(async () => { view.rerender(zone()); });
+          mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [stool] }));
+          await act(async () => { view.rerender(zone()); });
+          expect(gapsSpoken()).toEqual([]);
+          front(true);
+          await act(async () => { view.rerender(zone()); });
+          expect(gapsSpoken()).toEqual([STOOL]);
+          phone(null);
+          await act(async () => { view.rerender(zone()); });
+          expect(gapsSpoken()).toHaveLength(1);
+        });
+      }
+    }
+
+    it('a warning that goes and comes back is said again', async () => {
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale' }));
+      const view = render(zone());
+      await settle();
+      for (const findings of [[stool], [], [stool]]) {
+        mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings }));
+        await act(async () => { view.rerender(zone()); });
+      }
+      expect(gapsSpoken()).toEqual([STOOL, STOOL]);
+    });
+
+    it('a quick switch away and back: a warning drawn before the read answers is never swapped for the quiet line', async () => {
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale' }));
+      const view = render(zone());
+      await settle();
+      expect(view.getByTestId('signal-quiet-line')).toBeTruthy();
+      phone(null, { answered: false });
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', petId: 'pet-2' }));
+      await act(async () => { view.rerender(zone()); });
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [stool] }));
+      await act(async () => { view.rerender(zone()); });
+      expect(said(view)).toEqual([STOOL]);
+      phone(null);
+      await act(async () => { view.rerender(zone()); });
+      expect(said(view)).toEqual([STOOL]);
+      expect(view.queryByTestId('signal-quiet-line', { includeHiddenElements: true })).toBeNull();
+      expect(gapsSpoken()).toEqual([STOOL]);
+    });
+
+    it('warnings that stand when Home opens, or when the pet changes, are drawn and not announced', async () => {
+      phone(null, { answered: false });
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [stool] }));
+      const view = render(zone());
+      phone(GAP);
+      await act(async () => { view.rerender(zone()); });
+      expect(said(view)).toEqual([GAP, STOOL]);
+      expect(gapsSpoken()).toEqual([]);
+      phone(null);
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', petId: 'pet-2', findings: [gapOf('itch', 'Gaps between itching.')] }));
+      await act(async () => { view.rerender(zone()); });
+      expect(said(view)).toEqual(['Gaps between itching.']);
+      expect(gapsSpoken()).toEqual([]);
+    });
+
+    it('vomiting passing from the phone\'s words to the server\'s is not a new warning', async () => {
+      phone(GAP);
+      mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [vomit] }));
+      const view = render(zone());
+      await settle();
+      phone(null);
+      await act(async () => { view.rerender(zone()); });
+      expect(said(view)).toEqual([vomit.text]);
+      expect(spoken).not.toContain(vomit.text);
+    });
   });
 });
 
