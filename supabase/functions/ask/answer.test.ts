@@ -16,6 +16,8 @@
 //   - the §9 cap gates (per-conversation, monthly conversation credit, message backstop);
 //   - injection-via-note (AC-14): a note is data — the validator still gates the output.
 
+import type { IncidentRedFlagFinding, IntakeDeclineFinding, SymptomBurdenFinding } from '../generate-signal/detection.ts'
+import { templateBurden, templateIncidentRedFlag, templateIntakeDecline } from '../generate-signal/phrasing.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import { strict as assert } from 'node:assert'
 import {
@@ -904,12 +906,41 @@ Deno.test('CUL-3505: a card that cannot be read never lets a softer one lead', (
   assert.equal(leadingSafetyText([burden, unfed(1, { species: 'dog' })], 'Luna', NOW), burden.payload.text)
   // No words: the generic line, never the softer card's. A card as urgent that has words says it better.
   for (const wordless of [unfed(1, { allRefused: true, text: '' }), unfed(1, { trigger: 'sustained_refusal', text: undefined }), safetyCard('incident_red_flag', ''), safetyCard('symptom_burden', '', { tier: 'today' })]) {
-    assert.equal(leadingSafetyText([soft, wordless], 'Luna', NOW), GENERIC_SAFETY_LEAD.replace('{pet}', 'Luna'))
+    assert.equal(leadingSafetyText([soft, wordless], 'Luna', NOW), `${GENERIC_SAFETY_LEAD.replace('{pet}', 'Luna')} ${FLOOR_ASK.imperative}`)
     assert.equal(leadingSafetyText([soft, wordless, unfed(25)], 'Luna', NOW), FIRMED)
   }
   assert.equal(leadingSafetyText([safetyCard('symptom_worsening', '', { tier: 'soft' }), soft], 'Luna', NOW), soft.payload.text)
   // No class on a type that is only ever a safety card.
   assert.equal(leadingSafetyText([soft, { ...unfed(25), priorityClass: undefined }], 'Luna', NOW), FIRMED)
+})
+
+Deno.test('CUL-3505: a card that leads as a call always says to call, and a sentence that says so is never touched', () => {
+  const burden = safetyCard('symptom_burden', `Luna has vomited on 3 days in a row — ${DEFERENTIAL_ASK.inline}.`, { tier: 'today' })
+  // Adversarial pass 2: each of these ranks over the burden card on its fields, with soft saved words.
+  for (const over of [
+    { trigger: undefined }, { trigger: undefined, species: 'dog' }, { allRefused: true }, { allRefused: true, species: undefined },
+    { trigger: 'sustained_refusal' }, { trigger: 'sustained_refusal', species: 'dog' },
+  ]) {
+    for (const hours of [5, 30]) {
+      for (const saved of [[burden, unfed(hours, over)], [unfed(hours, over), burden], [unfed(hours, over)]]) {
+        assert.match(String(leadingSafetyText(saved, 'Luna', NOW)), /call (your vet|to your vet) today/i, `${JSON.stringify(over)} ${hours}`)
+      }
+    }
+  }
+  // Every call the engine words is quoted to the letter.
+  const at = new Date(NOW - 4 * HOURS).toISOString()
+  const flag = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], mostRecentFlaggedIso: at, flaggedIncidentCount: 1, windowDays: 14 }
+  const low = { ...unfed(30).payload, noGoodMeal24h: true, ratedMealsConsidered: 9 }
+  const facts = { meals: 5, refused: 5, picked: 0, days: 2, windowHours: 48, firstIso: at, firstLocalDay: '2026-07-17' }
+  const burdenFacts = { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 5, days: 4, runDays: 3, daysSinceRunEnd: 0, countArm: true, persistenceArm: true, windowDays: 7, tier: 'today' }
+  const words: [Record<string, unknown>, string][] = [
+    ...[{}, { tier: 'call_today', tierIso: at }, { tier: 'call_now', tierIso: at }, { tier: 'call_now', tierIso: at, laterCallTodayIso: at }, { tier: 'call_now', tierIso: at, callOnly: true, flags: [] }]
+      .map((o) => ({ ...flag, ...o })).map((f): [Record<string, unknown>, string] => [f, templateIncidentRedFlag(f as unknown as IncidentRedFlagFinding, 'Luna')]),
+    ...[{}, { allRefused: true }, { trigger: 'refused_normal_food' }, { trigger: 'sustained_refusal', sustainedRefusal: facts }, { trigger: 'sustained_refusal', sustainedRefusal: facts, species: 'dog' }]
+      .map((o): Record<string, unknown> => ({ ...low, ...o })).map((f): [Record<string, unknown>, string] => [f, templateIntakeDecline(f as unknown as IntakeDeclineFinding, 'Luna')]),
+    ...[{}, { persistenceArm: false }].map((o) => ({ ...burdenFacts, ...o })).map((f): [Record<string, unknown>, string] => [f, templateBurden(f as unknown as SymptomBurdenFinding, 'Luna')]),
+  ]
+  for (const [f, text] of words) assert.equal(leadingSafetyText([{ type: f.type, priorityClass: 'safety', payload: { ...f, text } }], 'Luna', NOW), text)
 })
 
 Deno.test("CUL-3505: Ask's own reply checks pass every firmed line, so none can be dropped as unsafe", () => {

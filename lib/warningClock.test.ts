@@ -3,8 +3,9 @@
 // the phone's surfaces are held together by warningUrgency.test.ts.
 jest.mock('./supabase', () => ({ supabase: {} }));
 
+import { FLOOR_ASK } from './incidentAskWords';
 import type { CachedFinding, SignalFinding } from './signal';
-import { intakeSentenceAt } from './signalCopy';
+import { intakeSentenceAt, WARNING_URGENCY, warningUrgency } from './signalCopy';
 import { visibleFindings } from './signalVisible';
 
 // Required, not imported: Ask's files name their Supabase types by URL, which `tsc` cannot resolve.
@@ -33,6 +34,7 @@ const CARDS: Record<string, object> = {
   'chronic, the vet knows': { ...chronic, careState: { state: 'with_vet', text: 'Your vet knows.' } },
   'chronic, a visit booked': { ...chronic, careState: { state: 'visit_booked', text: 'Booked.', bookedVisit: { on: '2027-01-04', appointmentId: 'a', passed: false } } },
   'chronic, a booking that cannot be read': { ...chronic, careState: { state: 'visit_booked', text: 'Booked.' } },
+  'chronic, a booking on no real day': { ...chronic, careState: { state: 'visit_booked', text: 'Booked.', bookedVisit: { on: '2026-02-30', appointmentId: 'a', passed: false } } },
   'a type not known': { type: 'constructor' },
   worse: { type: 'symptom_worsening', symptomType: 'itch', tier: 'firm', trigger: 'more_episodes', currentCount: 5, priorCount: 2, currentDays: 4, priorDays: 2, windowDays: 7 },
 };
@@ -44,6 +46,9 @@ describe.each([['before her 24 hours run out', NOW], ['after', NOW + 5 * HOUR]])
     const saved: CachedFinding[] = names.map((name, rank) => ({ rank, text: `${name}.`, finding: { ...CARDS[name], priorityClass: 'safety' } as unknown as SignalFinding }));
     const home = visibleFindings(saved, false, nowMs)[0];
     const asked = saved.map(({ text, finding }) => ({ type: finding.type, priorityClass: 'safety', payload: { text, ...finding } }));
-    expect(leadingSafetyText(asked, 'Luna', nowMs)).toBe(intakeSentenceAt(home.finding, 'Luna', home.text, nowMs));
+    // The stand-in sentences name the card and ask nothing, so a call among them gets the floor's.
+    const said = intakeSentenceAt(home.finding, 'Luna', home.text, nowMs);
+    const calls = warningUrgency(home.finding, nowMs) === WARNING_URGENCY.call && !said.includes(FLOOR_ASK.inline);
+    expect(leadingSafetyText(asked, 'Luna', nowMs)).toBe(calls ? `${said} ${FLOOR_ASK.imperative}` : said);
   });
 });

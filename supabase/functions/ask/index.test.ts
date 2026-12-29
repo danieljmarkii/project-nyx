@@ -82,6 +82,9 @@ Deno.test('mapEngineFindings — the relay shape, and nothing from a malformed r
   assert.deepEqual(mapEngineFindings(null), [])
   assert.deepEqual(mapEngineFindings([{ findings: 'x' }]), [])
   assert.deepEqual(mapEngineFindings([{ findings: [{ text: 'no type' }] }]), [])
+  // One bad entry never costs the warning beside it, nor a safety card its place for want of a type.
+  assert.equal(mapEngineFindings([{ findings: [null, 7, SAFETY] }]).length, 1)
+  assert.deepEqual(mapEngineFindings([{ findings: [{ text: 'x', finding: { priorityClass: 'safety' } }] }]), [{ type: undefined, priorityClass: 'safety', payload: { text: 'x', priorityClass: 'safety' } }])
 })
 
 Deno.test('CUL-552 wiring — the consent gate runs for the verified uid before any unit, record read or model call', async () => {

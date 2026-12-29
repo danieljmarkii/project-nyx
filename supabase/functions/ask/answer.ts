@@ -210,8 +210,8 @@ export interface AskAnswerBody {
   detail: string
   component: ComponentDescriptor | null
   provenance: AnswerProvenance | null
-  /** A live engine SAFETY finding, in the engine's words as the clock reads them now, that leads the answer (§7.2 — safety
-   *  insights always lead and are never dropped; Principle 3). Set STRUCTURALLY by the I/O
+  /** A live engine SAFETY finding, in the engine's words as the clock reads them now, that leads
+   *  the answer (§7.2 — safety insights always lead and are never dropped; Principle 3). Set STRUCTURALLY by the I/O
    *  layer from the engine's cached findings — NOT model-discretionary — so a symptom
    *  question can never return a bare count without the live safety finding beside it (the
    *  A4 adversarial #6 fix). Null when the engine is silent (silence ≠ wellness). */
@@ -1549,6 +1549,8 @@ export const GENERIC_SAFETY_LEAD =
  *  The cache is owner-writable, so a card that cannot be read is taken as the louder one: one whose
  *  own words say to call is a call whatever its fields say, a safety type with no class is still a
  *  safety card, and a wordless card more urgent than every worded one leads with the generic line.
+ *  Ask shows the sentence alone, where Home draws its own ask beside it, so a card that leads as a
+ *  call and does not say so gets the floor's sentence after it. Every call the engine words says so.
  *
  *  A concern the vet knows about (EN-9, CUL-1417; care-state spec §3.3, AC 7) still leads when it is
  *  the only one, and never ahead of a raised one, whatever order the cache holds. */
@@ -1562,16 +1564,28 @@ export function leadingSafetyText(
     const finding = { ...payload, type: f?.type }
     if (f?.priorityClass !== 'safety' && warningKind(finding) === UNKNOWN_KIND) return []
     const text = intakeSentenceAt(finding, petName, typeof payload.text === 'string' ? payload.text : '', nowMs).trim()
-    const saysCall = [FLOOR_ASK.inline, DEFERENTIAL_ASK.inline].some((ask) => text.toLowerCase().includes(ask))
+    const saysCall = CALL_ASKS.some((ask) => text.toLowerCase().includes(ask))
     const watched = isWatchedPayload(finding.type, finding)
-    return [{ ...finding, text, urgency: !watched && saysCall ? WARNING_URGENCY.call : urgencyOf(finding, watched, nowMs) }]
+    const urgency = !watched && saysCall ? WARNING_URGENCY.call : urgencyOf(finding, watched, nowMs)
+    return [{ ...finding, text, saysCall, urgency }]
   })
   if (cards.length === 0) return null
   // The sort is stable: a tie keeps the engine's order.
   cards.sort((a, b) => compareAsks(a, b, (f) => f.urgency))
-  const worded = cards.find((f) => f.text !== '')
-  if (worded && worded.urgency === cards[0].urgency) return worded.text
-  return GENERIC_SAFETY_LEAD.replace('{pet}', petName)
+  const { urgency } = cards[0]
+  const worded = cards.find((f) => f.urgency === urgency && f.text !== '')
+  const lead = worded?.text ?? GENERIC_SAFETY_LEAD.replace('{pet}', petName)
+  return urgency === WARNING_URGENCY.call && worded?.saysCall !== true ? `${lead} ${FLOOR_ASK.imperative}` : lead
+}
+
+/** The asks that say to call now or today, as every engine sentence spells them. */
+const CALL_ASKS: readonly string[] = [TIER_WORDS.call_now.label.toLowerCase(), FLOOR_ASK.inline, DEFERENTIAL_ASK.inline]
+
+/** A calendar day that exists: "2026-02-30" is refused, never rolled into March. */
+function isRealDay(v: unknown): boolean {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
+  const ms = Date.parse(`${v}T00:00:00Z`)
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === v
 }
 
 /** A cached CONCERN whose care state carries no ask: `with_vet`, `recheck_booked`, or
@@ -1586,7 +1600,7 @@ export function isWatchedPayload(type: unknown, payload: unknown): boolean {
   // A booking that cannot be read keeps the ask, as Home does (`careStateQuietsAsk`, lib/careState.ts).
   if (state === 'visit_booked') {
     const visit = (care?.bookedVisit ?? {}) as { on?: unknown; appointmentId?: unknown; passed?: unknown }
-    return type === 'symptom_chronicity' && typeof visit.on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(visit.on) &&
+    return type === 'symptom_chronicity' && isRealDay(visit.on) &&
       typeof visit.appointmentId === 'string' && visit.appointmentId !== '' && typeof visit.passed === 'boolean'
   }
   return state === 'with_vet' || state === 'recheck_booked'
