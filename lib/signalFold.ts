@@ -313,6 +313,16 @@ export const MATERIAL_FIELDS: Record<InsightType, MaterialSpec> = {
     anyChange: ['pooledTrialCount', 'pooledBaselineCount', 'comparisonDirection', 'rapid.trial', 'mid.trial', 'long.trial'],
     reason: () => 'trial_counts',
   },
+  // CUL-1414: another ask re-opens.
+  weight_loss: {
+    increaseOnly: [],
+    decreaseOnly: [],
+    arrivesWithPair: [],
+    promoteOnly: [],
+    laterInstant: [],
+    anyChange: ['tier'],
+    reason: () => 'ask_changed',
+  },
   intake_decline: {
     // The spec's premise was that this field climbs daily; under the shipped detector it is a
     // constant per species (see INTAKE_DECLINE_FOLDS above), so the row is correct but inert

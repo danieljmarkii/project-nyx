@@ -26,6 +26,7 @@ import type {
   TimeOfDayClusteringFinding,
   TimingStoryFinding,
   TrialResponseFinding,
+  WeightLossFinding,
 } from './signal';
 import { signalTitle } from './signalTitle';
 import { hasTitleVerdictWord } from './signalTitle';
@@ -287,8 +288,33 @@ function burdens(): SymptomBurdenFinding[] {
   return out;
 }
 
+/** EN-8 (CUL-1414): every source pair, single or confirmed ends, late entry, plan and tier. */
+function weights(): WeightLossFinding[] {
+  const out: WeightLossFinding[] = [];
+  const sources = ['clinic', 'home_scale'] as const;
+  for (const tier of ['soft', 'firm'] as const)
+    for (const a of sources)
+      for (const b of sources)
+        for (const single of [0, 1, 2, 3])
+          for (const late of [0, 1, 2, 3])
+            for (const [latestDay, highBeforeDay] of [['2026-11-14', '2026-06-15'], ['2027-01-04', '2026-06-15']])
+              out.push({
+                type: 'weight_loss',
+                priorityClass: 'safety',
+                tier,
+                latest: { kg: 3.69, source: a, confirmed: (single & 1) === 0 },
+                highBefore: { kg: 4.4, source: b, confirmed: (single & 2) === 0 },
+                latestDay,
+                highBeforeDay,
+                ...(late & 1 ? { latestEnteredDay: '2027-02-01' } : {}),
+                ...(late & 2 ? { highBeforeEnteredDay: '2026-10-09' } : {}),
+                planned: single === 3,
+              });
+  return out;
+}
+
 function everyFinding(): SignalFinding[] {
-  const out: SignalFinding[] = [trialCard, ...intakes(), ...redFlags(), ...burdens()];
+  const out: SignalFinding[] = [trialCard, ...weights(), ...intakes(), ...redFlags(), ...burdens()];
   for (const s of SYMPTOMS) out.push(...chronicities(s), ...worsenings(s), ...reflections(s), ...timings(s), ...correlations(s));
   return out;
 }
@@ -455,7 +481,10 @@ describe('the row’s words', () => {
   it('no row line carries a direction word, a glyph or a percentage (S5; the title list)', () => {
     for (const f of everyFinding()) {
       const l = line(f);
-      for (const text of [l.eyebrow, l.headline, l.count].filter((x): x is string => x != null)) {
+      // One declared exception: a weight drop's headline says "down from", the spec's own words
+      // between its two dated weights (CUL-1414). Nothing else on that row may.
+      const headline = f.type === 'weight_loss' ? l.headline.replace(' lb on ', ' ').replace(', down from ', ' ') : l.headline;
+      for (const text of [l.eyebrow, headline, l.count].filter((x): x is string => x != null)) {
         if (hasTitleVerdictWord(text)) throw new Error(`${f.type}: ${text}`);
         expect(text).not.toMatch(/!/);
       }

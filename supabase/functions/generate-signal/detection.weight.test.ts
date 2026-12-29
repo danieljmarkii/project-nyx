@@ -180,3 +180,61 @@ Deno.test('the phrasing payload carries pounds and the tier, never kilograms or 
   assert.equal(p.earlier_lb, 9.7)
   assert.ok(!JSON.stringify(p).includes('%'))
 })
+
+// ── CUL-1414: a weight typed in long after it was taken says so ──
+
+Deno.test('a reading typed in 14 local days or more after it was taken carries the day, and the sentence says it', () => {
+  const at = (createdAt: string | undefined) => {
+    const readings = [{ ...NYX[0], createdAt }, { ...NYX[1], createdAt: '2026-09-16T09:01:00Z' }]
+    const [f] = detectWeightLoss(input({ weight: { readings, dateOfBirth: '2023-09-01' } }))
+    return f
+  }
+  const late = at('2026-10-02T18:00:00Z')
+  assert.equal(late.highBeforeEnteredDay, '2026-10-02')
+  assert.equal('latestEnteredDay' in late, false)
+  assert.match(templateWeightLoss(late, 'Nyx'), /on June 15, 2026 on a home scale, a single reading, typed in on October 2, 2026 — worth booking a vet visit\.$/)
+  assert.equal(at('2026-06-29T09:00:00Z').highBeforeEnteredDay, '2026-06-29')
+  for (const soon of ['2026-06-15T09:00:00Z', '2026-06-28T23:00:00Z', undefined, 'x']) {
+    const f = at(soon)
+    assert.equal('highBeforeEnteredDay' in f, false)
+    assert.doesNotMatch(templateWeightLoss(f, 'Nyx'), /typed in/)
+  }
+})
+
+Deno.test('the latest reading typed in late says so too, on the owner’s own day', () => {
+  const readings = [{ ...NYX[0], createdAt: NYX[0].occurredAt }, { ...NYX[1], createdAt: '2026-10-02T03:00:00Z' }]
+  const [f] = detectWeightLoss(input({ timezone: 'America/New_York', weight: { readings, dateOfBirth: '2023-09-01' } }))
+  assert.equal(f.latestEnteredDay, '2026-10-01')
+  assert.match(templateWeightLoss(f, 'Nyx'), /typed in on October 1, 2026, down from/)
+})
+
+Deno.test('the same weight on two days is not called a single reading, and one weight alone still is', () => {
+  const find = (readings: WeightReading[]) => detectWeightLoss(input({ weight: { readings, dateOfBirth: '2020-01-01' } }))[0]
+  const twice = find([home(5, '2026-03-01'), home(4.2, '2026-05-01'), home(4.2, '2026-05-08')])
+  assert.equal(twice.tier, 'firm')
+  assert.equal(twice.latest.confirmed, true)
+  assert.equal(twice.highBefore.confirmed, false)
+  assert.equal(find([home(5, '2026-03-01'), home(4.2, '2026-05-08')]).latest.confirmed, false)
+})
+
+Deno.test('a weight typed on its day and copied months later is not called typed in late', () => {
+  const readings = [{ ...NYX[0], createdAt: NYX[0].occurredAt }, { ...NYX[0], createdAt: '2026-10-02T09:00:00Z' }, NYX[1]]
+  const [f] = detectWeightLoss(input({ weight: { readings, dateOfBirth: '2023-09-01' } }))
+  assert.equal('highBeforeEnteredDay' in f, false)
+})
+
+Deno.test('an equal weight that is not the weigh-in beside it confirms nothing', () => {
+  const find = (readings: WeightReading[], standDowns: string[] = []) =>
+    detectWeightLoss(input({ weight: { readings, dateOfBirth: '2020-01-01', standDowns } }))[0]
+  // Gained, then fell back: January's 4.2 says nothing about May's.
+  assert.equal(find([home(4.2, '2026-01-01'), home(5, '2026-03-01'), home(4.2, '2026-05-08')]).latest.confirmed, false)
+  // Older than the window, and past the 60 days two readings may support each other over.
+  assert.equal(find([home(4.2, '2023-05-01'), home(5, '2026-03-01'), home(4.2, '2026-05-08')]).latest.confirmed, false)
+  assert.equal(find([home(5, '2026-01-01'), home(4.2, '2026-03-01'), home(4.2, '2026-05-08')]).latest.confirmed, false)
+  // From the other kind of scale, and an estimate between two real ones is not a neighbour.
+  assert.equal(find([home(5, '2026-03-01'), { ...home(4.2, '2026-05-01'), source: 'estimate' }, home(4.2, '2026-05-08')]).latest.confirmed, false)
+  assert.equal(find([home(5, '2026-03-01'), home(4.2, '2026-05-01'), { ...home(4.4, '2026-05-04'), source: 'estimate' }, home(4.2, '2026-05-08')]).latest.confirmed, true)
+  // Taken before the owner stood the last finding down.
+  const stood = find([home(4.2, '2026-04-20'), home(5, '2026-04-28'), home(4.2, '2026-05-08')], ['2026-04-24T00:00:00Z'])
+  assert.equal(stood === undefined || stood.latest.confirmed === false, true)
+})

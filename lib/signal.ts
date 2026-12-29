@@ -40,6 +40,8 @@ export type InsightType =
   | 'postprandial_timing'
   | 'timeofday_clustering'
   | 'incident_red_flag'
+  // EN-8 (CUL-1414): a drop between two weigh-ins, behind the server's engines_v3_en8.
+  | 'weight_loss'
   // Signals v2 (B-755) — the decomposed timing lanes. `empty_stomach_timing` is L1's lone
   // card (CUL-7); `timing_story` is the merged ⑤+L1 A2 card (CUL-12); `trial_response` is the
   // event-driven trial card (L2, CUL-8/CUL-13). GA'd (CUL-548): the client renders these
@@ -691,7 +693,35 @@ export interface TrialResponseFinding {
   medContext?: MedOnBoardContext;
 }
 
+/** One weigh-in as the stored finding names it. Mirrors lib/weightStory.ts `WeightPoint`. */
+export interface WeightReadingPoint {
+  kg?: number;
+  source?: 'clinic' | 'home_scale';
+  /** False when this end rests on one reading. */
+  confirmed?: boolean;
+}
+
+/**
+ * EN-8 (CUL-1414): a drop in weight. Every field but the type and the class is optional: the
+ * finding is a cache, and one written before a field existed must still draw its warning.
+ */
+export interface WeightLossFinding {
+  type: 'weight_loss';
+  priorityClass: 'safety';
+  tier?: 'soft' | 'firm';
+  latest?: WeightReadingPoint;
+  highBefore?: WeightReadingPoint;
+  /** The owner's local days ('YYYY-MM-DD'). */
+  latestDay?: string;
+  highBeforeDay?: string;
+  /** The day a reading was typed in, only when that was long after it was taken. */
+  latestEnteredDay?: string;
+  highBeforeEnteredDay?: string;
+  planned?: boolean;
+}
+
 export type SignalFinding =
+  | WeightLossFinding
   | CorrelationFinding
   | IncidentRedFlagFinding
   | IntakeDeclineFinding
@@ -798,6 +828,14 @@ export interface SignalCacheRow {
 // ── Cache read (RLS-scoped to the owner via the caller's session) ─────────────
 // The Edge Function does delete-then-insert per pet, so there is at most one row;
 // we still order by freshness and take one defensively.
+/** A weight warning stored without its class is still one, and the class is what draws it as one. */
+function withWeightClass(entry: CachedFinding): CachedFinding {
+  const f = entry?.finding;
+  if (f?.type !== 'weight_loss') return entry;
+  const stored: { priorityClass?: unknown } = f;
+  return stored.priorityClass === 'safety' ? entry : { ...entry, finding: { ...(f as WeightLossFinding), priorityClass: 'safety' } };
+}
+
 export async function readSignalCache(petId: string): Promise<SignalCacheRow | null> {
   // A read already in flight at sign-out must not write the outgoing account's row back
   // into the kept map after the wipe cleared it (rls-privacy-reviewer, CUL-1219).
@@ -818,7 +856,7 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
   const row: SignalCacheRow = {
     signalText: (data.signal_text as string) ?? null,
     isBuilding: (data.is_building as boolean) ?? true,
-    findings: Array.isArray(data.findings) ? (data.findings as CachedFinding[]) : [],
+    findings: Array.isArray(data.findings) ? (data.findings as CachedFinding[]).map(withWeightClass) : [],
     coverage: Array.isArray(data.coverage) ? (data.coverage as CoverageDiagnostic[]) : [],
     generatedAt: (data.generated_at as string | null) ?? null,
     expiresAt: data.expires_at as string,

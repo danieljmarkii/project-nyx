@@ -103,7 +103,7 @@ import { dateTimeFormat, localDayIndex, localDayIndexOf, trialDayCounter } from 
 import { rateContrast } from '../../../lib/rateContrast.ts'
 // Engines v3 PR-19 (EN-8, CUL-1413): the weight lane's one predicate. Every weight surface calls
 // it (WG-1), so this lane never picks its own anchor or line.
-import { weightStory, WEIGHT_RULES, type WeightReading, type WeightPlan, type WeightRow } from '../../../lib/weightStory.ts'
+import { collapseWeighIns, weightStory, WEIGHT_RULES, type WeightReading, type WeightPlan, type WeightRow } from '../../../lib/weightStory.ts'
 const WEIGHT_WINDOW_DAYS = WEIGHT_RULES.windowDays
 
 // The ONE symptom-episode collapse, shared with hooks/useTrend.ts (B-067/CUL-372).
@@ -1450,6 +1450,12 @@ export interface WeightLossFinding extends FindingBase {
   /** Each sentence reading's LOCAL calendar day ('YYYY-MM-DD', the owner's zone; UTC without one). */
   latestDay: string
   highBeforeDay: string
+  /**
+   * The LOCAL day a sentence reading was typed in, only when that is `WEIGHT_LATE_ENTRY_DAYS` or
+   * more after the day it was taken (CUL-1414): an old weight typed from memory or a bill says so.
+   */
+  latestEnteredDay?: string
+  highBeforeEnteredDay?: string
   /** What the decision COMPARED: the confirmed (or W1-fix single) high and the confirmed low. */
   high: WeightRow['high']
   low: WeightRow['low']
@@ -6029,8 +6035,8 @@ export function detectBurden(
 // A thin adapter over lib/weightStory.ts, which owns the anchor, the confirmation and the lines.
 // Dark by construction: the lane reads `input.weight` and nothing else, and the shell passes it
 // only while `engines_v3_en8` is on. Every species gets the rows (ruling sheet W8 = A). Only a
-// RAISED row emits (drop_confirmed / drop_firm); CUL-1390 W5's plain row for a single low reading
-// is a client decision still open, so `drop_unconfirmed` emits nothing here.
+// RAISED row emits (drop_confirmed / drop_firm). CUL-1390 W5's plain row for a single low reading is
+// ruled and not built: `drop_unconfirmed` still emits nothing here.
 
 /** The owner's calendar day for an instant, so the card's date matches the record's (UTC without a zone). */
 function localIsoDay(iso: string, timeZone: string | undefined): string {
@@ -6041,6 +6047,48 @@ function localIsoDay(iso: string, timeZone: string | undefined): string {
     return `${get('year')}-${get('month')}-${get('day')}`
   }
   return new Date(ms).toISOString().slice(0, 10)
+}
+
+/** A reading typed in this many local days after it was taken says when it was typed (CUL-1414). */
+export const WEIGHT_LATE_ENTRY_DAYS = 14
+
+/** The local day a named reading was typed in, when that was long after it was taken; else null. */
+function lateEntryDay(
+  p: WeightLossFinding['latest'],
+  readings: readonly WeightReading[],
+  timeZone: string | undefined,
+): string | null {
+  // Entries at one instant with one weight are the same words on the card: the first one typed
+  // counts, so a copy made later never casts doubt on a weight typed on the day.
+  const entered = readings
+    .filter((r) => r.occurredAt === p.occurredAt && r.kg === p.kg && r.source === p.source)
+    .map((r) => Date.parse(r.createdAt ?? ''))
+    .filter((ms) => Number.isFinite(ms))
+  if (entered.length === 0) return null
+  const day = localIsoDay(new Date(Math.min(...entered)).toISOString(), timeZone)
+  const taken = localIsoDay(p.occurredAt, timeZone)
+  return (Date.parse(day) - Date.parse(taken)) / 86_400_000 >= WEIGHT_LATE_ENTRY_DAYS ? day : null
+}
+
+/**
+ * An end of the sentence, saying "a single reading" only when it is one. The predicate leaves an
+ * exact repeat unconfirmed (its pre-fill rule), so an owner who weighed twice and got the same
+ * number was told it was one reading (CUL-1414). A repeat is the weigh-in right before or after,
+ * on the same kind of scale, within the predicate's own 60 days and after any stand-down: an equal
+ * weight from before the pet gained says nothing about today's. Words only: the row is decided.
+ */
+function repeatedEnd(p: WeightLossFinding['latest'], weight: WeightLaneInput, nowMs: number): WeightLossFinding['latest'] {
+  if (p.confirmed) return p
+  const floor = Math.max(-Infinity, ...(weight.standDowns ?? []).map((iso) => Date.parse(iso)).filter((ms) => ms <= nowMs))
+  const counted = collapseWeighIns(weight.readings.filter((r) => {
+    const ms = Date.parse(r.occurredAt)
+    return r.source !== 'estimate' && r.kg > 0 && ms > floor && ms <= nowMs + WEIGHT_RULES.futureSlackMs
+  }))
+  const k = counted.findIndex((r) => r.occurredAt === p.occurredAt && r.kg === p.kg && r.source === p.source)
+  const repeats = (r: WeightReading | undefined) =>
+    r !== undefined && r.source === p.source && Math.round(r.kg * 1000) === Math.round(p.kg * 1000) &&
+    Math.abs(Date.parse(r.occurredAt) - Date.parse(p.occurredAt)) <= WEIGHT_RULES.agreeMaxDays * 86_400_000
+  return k >= 0 && (repeats(counted[k - 1]) || repeats(counted[k + 1])) ? { ...p, confirmed: true } : p
 }
 
 export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
@@ -6056,16 +6104,20 @@ export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
   })
   const row = story.row
   if (row === null) return []
+  const latestEnteredDay = lateEntryDay(row.says.latest, input.weight.readings, input.timezone)
+  const highBeforeEnteredDay = lateEntryDay(row.says.highBefore, input.weight.readings, input.timezone)
   return [
     {
       type: 'weight_loss',
       priorityClass: 'safety',
       tier: row.tier,
       basis: row.basis,
-      latest: row.says.latest,
-      highBefore: row.says.highBefore,
+      latest: repeatedEnd(row.says.latest, input.weight, nowMs),
+      highBefore: repeatedEnd(row.says.highBefore, input.weight, nowMs),
       latestDay: localIsoDay(row.says.latest.occurredAt, input.timezone),
       highBeforeDay: localIsoDay(row.says.highBefore.occurredAt, input.timezone),
+      ...(latestEnteredDay !== null ? { latestEnteredDay } : {}),
+      ...(highBeforeEnteredDay !== null ? { highBeforeEnteredDay } : {}),
       high: row.high,
       low: row.low,
       mixedInstruments: row.mixedInstruments,

@@ -186,6 +186,7 @@ export function leadTakesChartCard(finding: SignalFinding): boolean {
     case 'food_symptom_correlation':
     case 'intake_decline':
     case 'incident_red_flag':
+    case 'weight_loss':
     case 'stood_down':
       return false;
     default: {

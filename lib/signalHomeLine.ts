@@ -33,9 +33,10 @@ import { localCallDay } from './callNowDated';
 import type { SignalScreenModel } from './signalScreen';
 import { hasSignalTitleRule, signalTitle } from './signalTitle';
 import type { SignalTrialWindow } from './signalWindows';
+import { weightAsk, weightDetail } from './weightFinding';
 
 export interface SignalHomeLine {
-  /** A small line above the headline — the photo read's date. Null on every other type. */
+  /** A small line above the headline — the photo read's date, or "Weight". Null on every other type. */
   eyebrow: string | null;
   /** The finding's claim — `signalTitle`, the same string the screen's title prints. */
   headline: string;
@@ -73,6 +74,7 @@ function numWord(n: number): string {
  *                its first day a call now is dated, "on Oct 3, the read said: call your vet now"
  *                (PR-30c, CUL-1739), when the caller hands the clock
  *   burden       today "worth a call to your vet today" · soon "worth booking a vet visit soon"
+ *   weight       firm "worth booking a vet visit" · soft "worth raising with your vet"
  */
 export function signalHomeAsk(finding: SignalFinding, nowMs?: number): string | null {
   switch (finding.type) {
@@ -101,6 +103,8 @@ export function signalHomeAsk(finding: SignalFinding, nowMs?: number): string | 
       return incidentRedFlagAsk(finding, nowMs);
     case 'symptom_burden':
       return finding.tier === 'today' ? DEFERENTIAL_ASK.inline : 'worth booking a vet visit soon';
+    case 'weight_loss':
+      return weightAsk(finding);
     default:
       return null;
   }
@@ -196,6 +200,8 @@ function countLine(finding: SignalFinding, nowMs: number | undefined): string | 
       // CUL-2405: an unknown trigger has no count this build can back.
       if (finding.trigger !== 'consecutive_low') return null;
       return finding.daysBelowBaseline <= 1 ? 'Today' : `The last ${numWord(finding.daysBelowBaseline)} days`;
+    case 'weight_loss':
+      return weightDetail(finding);
     case 'incident_red_flag':
       // The headline and the eyebrow carry it: the phrase, the family and the date. PR-30a: a
       // call from a different read than the flagged photo carries that read's day here, so the
@@ -225,6 +231,7 @@ function countLine(finding: SignalFinding, nowMs: number | undefined): string | 
 }
 
 function eyebrow(finding: SignalFinding): string | null {
+  if (finding.type === 'weight_loss') return 'Weight';
   if (finding.type !== 'incident_red_flag') return null;
   // The photo record's own day, the owner's local day like the sentence ("on September 22"),
   // the strip and the phone script (CUL-2232), so no surface disagrees with another by one.

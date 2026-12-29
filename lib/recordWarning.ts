@@ -8,7 +8,7 @@
 // both over one set of fixtures and compares what they say, so a change to Home's row that is
 // not made here fails there.
 //
-// A finding Home has no words for (`weight_loss` until CUL-1414) has none here either, and is
+// A finding Home has no words for has none here either, and is
 // reported as `unsaid`: the page then holds a warning it does not show, and the written summary
 // stays away (§4).
 
@@ -45,6 +45,7 @@ const SAFETY_TYPES: Record<Extract<SignalFinding, { priorityClass: 'safety' }>['
   symptom_burden: true,
   symptom_chronicity: true,
   symptom_worsening: true,
+  weight_loss: true,
 };
 
 type Read = 'not a warning' | 'unsaid' | { asks: boolean };
@@ -140,7 +141,7 @@ export interface WarningDoor {
 
 /**
  * A photo's finding opens the day of the entry it names; every other finding opens its view:
- * the symptom, or the meals when it is about eating. A call that came from a later read than the
+ * the symptom, the weigh-ins, or the meals when it is about eating. A call that came from a later read than the
  * photo still opens the photo's day: the claim in bold is the photo's.
  */
 export function warningDoor(finding: SignalFinding): WarningDoor {
@@ -151,7 +152,7 @@ export function warningDoor(finding: SignalFinding): WarningDoor {
   }
   // Meals refused and then vomiting is about both, so it opens everything.
   const eating = finding.type === 'intake_decline' ? (finding.trigger === 'refused_then_vomited' ? null : 'meal') : undefined;
-  const type = eating !== undefined ? eating : 'symptomType' in finding ? finding.symptomType : null;
+  const type = finding.type === 'weight_loss' ? 'weight_check' : eating !== undefined ? eating : 'symptomType' in finding ? finding.symptomType : null;
   const filter = filterFromTypeParam(type);
   return { request: { filter, window: ALL_TIME }, hint: `Opens the ${filterNoun(filter, 2)}` };
 }

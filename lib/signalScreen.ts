@@ -412,6 +412,7 @@ export function findingTracksPattern(finding: SignalFinding): boolean {
     case 'food_symptom_correlation':
     case 'incident_red_flag':
     case 'intake_decline':
+    case 'weight_loss':
     case 'stood_down':
       return false;
     default: {
@@ -1518,7 +1519,8 @@ export async function loadSignalScreen(petId: string, identity: string, nowMs: n
   const matches = row?.findings.filter((f) => foldIdentity(f.finding) === identity) ?? [];
   const cached = matches.length === 1 ? matches[0] : null;
   if (!cached) return { status: 'missing', petName };
-  if (!hasSignalTitleRule(cached.finding)) return { status: 'unsupported', petName };
+  // A weight warning has no screen of its own yet (CUL-1414): its row opens the readings.
+  if (!hasSignalTitleRule(cached.finding) || cached.finding.type === 'weight_loss') return { status: 'unsupported', petName };
 
   const today = toLocalDayKey(new Date(nowMs));
   const pet = pets.find((p) => p.id === petId) ?? null;

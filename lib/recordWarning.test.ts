@@ -13,6 +13,7 @@ const chronic = {
 const watched = { ...chronic, careState: { state: 'with_vet', text: 'Your vet knows.' } };
 const refusal = { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 3, refusedFoodLabel: null, ratedMealsConsidered: 9 };
 const weight = { type: 'weight_loss', priorityClass: 'safety', tier: 'firm' };
+const unknown = { type: 'someday_loss', priorityClass: 'safety', tier: 'firm' };
 const fall = { type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', currentCount: 1, priorCount: 5, direction: 'improving', windowDays: 14 };
 const set = (...findings: object[]): CachedFinding[] => findings.map((finding, rank) => ({ rank, text: 'x', finding: finding as SignalFinding }));
 const lead = (...findings: object[]) => {
@@ -31,8 +32,12 @@ describe('which leads', () => {
     expect(lead(watched).lead).toBe(watched);
   });
   it('one with no words is reported, and the next one said', () => {
-    expect(lead(weight)).toEqual({ lead: null, unsaid: true });
-    expect(lead(weight, chronic)).toEqual({ lead: chronic, unsaid: true });
+    expect(lead(unknown)).toEqual({ lead: null, unsaid: true });
+    expect(lead(unknown, chronic)).toEqual({ lead: chronic, unsaid: true });
+  });
+  it('a weight warning is said, with every other field missing too (CUL-1414)', () => {
+    expect(lead(weight)).toEqual({ lead: weight, unsaid: false });
+    expect(lead({ type: 'weight_loss', priorityClass: 'safety' }).unsaid).toBe(false);
   });
 });
 
@@ -41,6 +46,9 @@ describe('what it opens', () => {
   const flag = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'stool', flags: ['blood'], mostRecentFlaggedIso: new Date(2026, 11, 20, 23, 30).toISOString(), flaggedIncidentCount: 1, windowDays: 14 };
   it('a symptom’s own view, over all time', () => {
     expect(door({ ...chronic, symptomType: 'cough' }).request).toEqual({ filter: { kind: 'type', type: 'cough' }, window: { kind: 'all' } });
+  });
+  it('the weigh-ins for a weight warning: Record’s Weight view (CUL-1414)', () => {
+    expect(door(weight)).toEqual({ request: { filter: { kind: 'type', type: 'weight_check' }, window: { kind: 'all' } }, hint: 'Opens the weigh-ins' });
   });
   it('the owner’s own day of a photo, and of a read when the read is the whole card', () => {
     expect(door(flag).request.landOn).toBe('2026-12-20');

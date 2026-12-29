@@ -83,6 +83,10 @@ const worsening = { type: 'symptom_worsening', priorityClass: 'safety', symptomT
 const burden = { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 5, days: 4, runDays: 3, daysSinceRunEnd: 0, countArm: true, persistenceArm: true, tier: 'today', windowDays: 7 } as const;
 const eatingLess = { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 3, refusedFoodLabel: null, ratedMealsConsidered: 9 } as const;
 const redFlag = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['foreign_material'], mostRecentFlaggedIso: PHOTO_DAY, flaggedIncidentCount: 1, windowDays: 14 } as const;
+const weightLoss = {
+  type: 'weight_loss', priorityClass: 'safety', tier: 'firm', latestDay: '2026-11-14', highBeforeDay: '2026-06-15', highBeforeEnteredDay: '2026-10-09',
+  latest: { kg: 3.69, source: 'home_scale', confirmed: true }, highBefore: { kg: 4.4, source: 'home_scale', confirmed: false },
+} as const;
 const upcoming = { on: '2026-11-14', appointmentId: 'appt-1', passed: false };
 const passed = { ...upcoming, passed: true };
 const care = (state: string, more: object = {}) => ({ careState: { state, text: null, ...more } });
@@ -101,6 +105,9 @@ const CASES: [string, object][] = [
   ['refused every bowl', { ...eatingLess, allRefused: true }],
   ['sustained refusal', { ...eatingLess, trigger: 'sustained_refusal', sustainedRefusal: { meals: 4, refused: 4, picked: 0, days: 2, windowHours: 48, firstIso: PHOTO_DAY } }],
   ['a refusal this build has no name for', { ...eatingLess, trigger: 'someday' }],
+  ['weight, firm', weightLoss],
+  ['weight, soft', { ...weightLoss, tier: 'soft' }],
+  ['weight, nothing but its type', { type: 'weight_loss' }],
   ['red flag', redFlag],
   ['red flag, call now', { ...redFlag, tier: 'call_now', tierIso: PHOTO_DAY, tierReadIso: new Date().toISOString() }],
   ['red flag, an old call now', { ...redFlag, tier: 'call_now', tierIso: PHOTO_DAY, tierReadIso: PHOTO_DAY }],
@@ -285,14 +292,14 @@ describe('the summary’s slot (criterion 15)', () => {
     expect(shows()).toEqual({ strip: true, summary: false });
   });
 
-  // `weight_loss` until CUL-1414: Home has no words for it, so neither has the strip.
-  const weight = { type: 'weight_loss', priorityClass: 'safety', tier: 'firm' };
+  // A type a later server sends: Home has no words for it, so neither has the strip.
+  const unknown = { type: 'someday_loss', priorityClass: 'safety', tier: 'firm' };
   it.each<[string, unknown, boolean]>([
-    ['a safety finding with no words', [cached(weight)], false],
-    ['the same beside one with words', [cached(weight, 0), cached(chronic, 1)], true],
+    ['a safety finding with no words', [cached(unknown)], false],
+    ['the same beside one with words', [cached(unknown, 0), cached(chronic, 1)], true],
     ['the server’s vomiting-gap warning', [cached({ type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit' })], false],
     ['a safety type stored without its class', [cached({ ...chronic, priorityClass: undefined })], false],
-    ['a type and a class this build does not know', [cached({ type: 'weight_loss', tier: 'firm' })], false],
+    ['a type and a class this build does not know', [cached({ type: 'someday_loss', tier: 'firm' })], false],
     ['an entry that is nothing', [null], false],
     ['an entry with no finding', [{ rank: 0, text: 'x' }, cached(chronic, 1)], true],
     ['a photo finding with no flags', [cached({ ...redFlag, flags: undefined })], false],
