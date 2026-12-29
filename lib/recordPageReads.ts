@@ -1,0 +1,218 @@
+// What Record reads (CUL-3327; docs/nyx-record-requirements.md §8). Two reads, both from the
+// phone's own database.
+//
+// THE RECORD, once per refresh: History's facts over every day the pet has, and the few small
+// tables the chart draws beside them. It is one answer, so the icons, the chart, the caption,
+// the chapters and the list's days cannot come from two moments.
+//
+// THE ROWS, a stretch of days at a time: History's own whole-day read, for the days a view
+// shows. The timing lane and the photo reads are read for exactly those rows, by the functions
+// History's store reads them with.
+//
+// LEFT OUT ON PURPOSE. The same-minute sweep (`historyFactsFor`) is the read's dearest step on
+// a long record and only the count line needs it, so the count line asks for it.
+//
+// Both reject on a failed read: a record that could not be read is never drawn as an empty one
+// (C-12).
+
+import { allowlistFlagNow } from '../hooks/useAppConfig';
+import { vetContactsOnNow } from '../hooks/useVetContacts';
+import {
+  EMPTY_TIMING,
+  historyVisitRows,
+  readAnalysis,
+  readTiming,
+  settleReads,
+  type HistoryTiming,
+} from '../store/historyListStore';
+import { getDb } from './db';
+import { getActiveArrangementsForPet, getBoundaryMarkers, type ActiveArrangementView } from './feedingArrangements';
+import { dateOnlyItemsOf, preRecordItemsOf, type DateOnlyItem, type PreRecordDay } from './historyDays';
+import { readHistoryCourses, readLookRows, readRecordFacts, readRecordStartDay, readWholeDays, type HistoryRow, type RecordFacts } from './historyQueries';
+import { loadLookDays } from './looks';
+import type { LookDayRow } from './lookDayCounts';
+import { drugDisplayName } from './medications';
+import { examDaysOf, recordChaptersOf, type ChapterInput, type ChapterTrial, type RecordChapter } from './recordChapters';
+import { dayKeysOf, type RecordSection } from './recordList';
+import { recordViewsOf, type RecordView } from './recordViews';
+import { recordWeeksOf, type RecordWeek } from './recordWeeks';
+import type { SpineAnalysisRow } from './spineNode';
+import { trialTargetProtein } from './trialProtein';
+import { proteinTrialLabel } from './trialProteinPicker';
+import { readCallsForHistory, type HistoryCallRow } from './vetCallReads';
+import { readVisitsForHistory } from './vetVisits';
+import { getWeightHistory, type WeightReading } from './weight';
+
+export interface RecordPageData {
+  petId: string;
+  /** The local day all of it was read for. */
+  today: string;
+  facts: RecordFacts;
+  views: readonly RecordView[];
+  weeks: readonly RecordWeek[];
+  chapters: readonly RecordChapter[];
+  /** What the chapters and the date sheet are cut from. */
+  chapterInput: ChapterInput;
+  /** Weigh-ins only, oldest first: a weight typed at setup is not one. */
+  weighIns: readonly WeightReading[];
+  looks: readonly LookDayRow[];
+  medicineNames: ReadonlyMap<string, string>;
+  /** Visits, course starts and bowl changes by day. */
+  items: ReadonlyMap<string, DateOnlyItem[]>;
+  /** The same, dated before the first entry. */
+  preRecord: readonly PreRecordDay[];
+  arrangements: readonly ActiveArrangementView[];
+}
+
+/** Every weigh-in, never the trend card's window of twelve. */
+const ALL_WEIGH_INS = 100_000;
+
+const TRIALS_SQL = `
+  SELECT id, started_at, target_duration_days, target_protein,
+         CASE WHEN status = 'active' THEN NULL ELSE COALESCE(ended_at, completed_at) END AS ended_at
+    FROM diet_trials
+   WHERE pet_id = ?
+   ORDER BY started_at, id`;
+
+/** The order the trial's own card takes them in (`ALLOWED_SET_SQL`), so a trial has one name. */
+const TRIAL_FOODS_SQL = `
+  SELECT tf.diet_trial_id, f.primary_protein
+    FROM diet_trial_foods tf
+    JOIN diet_trials t ON t.id = tf.diet_trial_id
+    LEFT JOIN food_items_cache f ON f.id = tf.food_item_id
+   WHERE t.pet_id = ? AND tf.deleted_at IS NULL AND tf.role = 'primary_diet'
+   ORDER BY tf.allowed_from, tf.id`;
+
+async function readTrials(petId: string): Promise<ChapterTrial[]> {
+  const db = getDb();
+  const [trials, foods] = await Promise.all([
+    db.getAllAsync<{ id: string; started_at: string; target_duration_days: number | null; target_protein: string | null; ended_at: string | null }>(TRIALS_SQL, [petId]),
+    db.getAllAsync<{ diet_trial_id: string; primary_protein: string | null }>(TRIAL_FOODS_SQL, [petId]),
+  ]);
+  return trials.map((t) => ({
+    startedAt: t.started_at,
+    endedAt: t.ended_at,
+    targetDurationDays: t.target_duration_days,
+    label: proteinTrialLabel(
+      trialTargetProtein(
+        { target_protein: t.target_protein },
+        foods.filter((f) => f.diet_trial_id === t.id).map((f) => ({ primaryProtein: f.primary_protein })),
+      ).protein,
+    ),
+  }));
+}
+
+/** A medicine's name by its library item and by its regimen: the regimen's own words first,
+ *  then the library's (`resolveCourseName`'s order). */
+async function readMedicineNames(petId: string): Promise<Map<string, string>> {
+  const db = getDb();
+  const [items, regimens] = await Promise.all([
+    db.getAllAsync<{ id: string; generic_name: string | null; brand_name: string | null }>('SELECT id, generic_name, brand_name FROM medication_items_cache'),
+    db.getAllAsync<{ id: string; medication_item_id: string | null; drug_name: string | null }>('SELECT id, medication_item_id, drug_name FROM medications WHERE pet_id = ?', [petId]),
+  ]);
+  const out = new Map<string, string>();
+  for (const item of items) {
+    const name = drugDisplayName(item.generic_name, item.brand_name);
+    if (name) out.set(item.id, name);
+  }
+  for (const r of regimens) {
+    const name = r.drug_name?.trim();
+    if (!name) continue;
+    out.set(r.id, name);
+    if (r.medication_item_id && !out.has(r.medication_item_id)) out.set(r.medication_item_id, name);
+  }
+  return out;
+}
+
+const earliest = (...days: (string | null)[]): string => days.filter((d): d is string => d !== null).sort()[0];
+
+/** Everything the page draws but the rows, for one pet on one local day. */
+export async function readRecordPage(petId: string, today: string): Promise<RecordPageData> {
+  const [recordStart, looks] = await Promise.all([readRecordStartDay(petId), loadLookDays(petId)]);
+  // From the first look when it came before the first entry: Noticed reaches back to it.
+  const firstLook = looks.reduce<string | null>((first, l) => (first === null || l.localDay < first ? l.localDay : first), null);
+  const range = { fromDay: earliest(recordStart, firstLook, today), toDay: today };
+  const [facts, visits, bowls, arrangements, courses, calls, trials, weighIns, medicineNames] = await Promise.all([
+    readRecordFacts(petId, range),
+    readVisitsForHistory(petId),
+    getBoundaryMarkers(petId),
+    getActiveArrangementsForPet(petId),
+    readHistoryCourses(petId),
+    allowlistFlagNow('engines_v3_en14') ? readCallsForHistory(petId) : Promise.resolve([] as HistoryCallRow[]),
+    readTrials(petId),
+    getWeightHistory(petId, ALL_WEIGH_INS),
+    readMedicineNames(petId),
+  ]);
+  const chapterInput: ChapterInput = { examDays: examDaysOf(visits), trials };
+  const shownVisits = historyVisitRows(visits, vetContactsOnNow());
+  return {
+    petId,
+    today,
+    facts,
+    views: recordViewsOf(facts, today),
+    weeks: recordWeeksOf(facts, today),
+    chapters: recordChaptersOf(facts, chapterInput, today),
+    chapterInput,
+    weighIns,
+    looks,
+    medicineNames,
+    items: dateOnlyItemsOf({ visits: shownVisits, courses, bowls, calls, range }),
+    preRecord: preRecordItemsOf({ visits: shownVisits, courses, bowls, calls, recordStart: facts.firsts.record, today }),
+    arrangements,
+  };
+}
+
+// ── The rows ─────────────────────────────────────────────────────────────────────
+
+/** The rows read so far for the stretch on screen, and what each one's line needs. */
+export interface RecordRows {
+  /** Every row of each day, whatever the view: a view only hides (R-2 of History's spec). */
+  days: ReadonlyMap<string, readonly HistoryRow[]>;
+  /** Each day's answered looks. */
+  looks: ReadonlyMap<string, readonly HistoryRow[]>;
+  timing: HistoryTiming;
+  analysis: ReadonlyMap<string, SpineAnalysisRow>;
+  answered: ReadonlySet<string>;
+}
+
+export const NO_RECORD_ROWS: RecordRows = {
+  days: new Map(),
+  looks: new Map(),
+  timing: EMPTY_TIMING,
+  analysis: new Map(),
+  answered: new Set(),
+};
+
+/**
+ * The rows behind a stretch of sections. `have` is what an earlier read of the SAME record
+ * holds: only the days it lacks are read. `drawn` is what is on screen, which a photo read
+ * that failed to load may not take a warning from (`settleReads`).
+ */
+export async function readRecordRows(
+  petId: string,
+  view: RecordView,
+  sections: readonly RecordSection[],
+  have: RecordRows,
+  drawn: RecordRows = have,
+): Promise<RecordRows> {
+  const wanted = dayKeysOf(sections);
+  if (wanted.length === 0) return { ...have, timing: EMPTY_TIMING };
+  const span = { fromDay: wanted[wanted.length - 1], toDay: wanted[0] };
+  const withLooks = view.kind === 'all' || view.kind === 'noticed';
+  const missing = view.kind === 'noticed' ? [] : wanted.filter((day) => !have.days.has(day));
+  const [read, looks, timing] = await Promise.all([
+    readWholeDays(petId, missing),
+    withLooks ? readLookRows(petId, span) : Promise.resolve(have.looks),
+    view.kind === 'noticed' ? Promise.resolve(EMPTY_TIMING) : readTiming(petId, span),
+  ]);
+  const days = new Map(have.days);
+  // A day that answered with no rows is answered: it is never asked for again.
+  for (const day of missing) days.set(day, read.get(day) ?? []);
+  const answer = await readAnalysis(read);
+  return { days, looks, timing, ...settleReads(drawn, answer, days) };
+}
+
+/** The photo reads again, for the rows already on screen (one landed). */
+export async function refreshRecordReads(rows: RecordRows): Promise<Pick<RecordRows, 'analysis' | 'answered'>> {
+  return settleReads(rows, await readAnalysis(rows.days), rows.days);
+}

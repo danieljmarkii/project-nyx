@@ -1,0 +1,370 @@
+// Record's entries (CUL-3327; docs/nyx-record-requirements.md §2.3, §3): the stretch of days
+// `useRecordPage` holds, under sticky day headers, on one thread.
+//
+// ── WHO LEADS ────────────────────────────────────────────────────────────────────
+// The day at the top of the list moves the chart's marker, unless the app put it there. A jump
+// (a drag that settled, a link, the tab) goes quiet until the day it aimed at is at the top,
+// or the owner's finger takes the list back. It ends on the arrival, not on a drag alone,
+// because a VoiceOver scroll never sends one.
+//
+// ── A JUMP ───────────────────────────────────────────────────────────────────────
+// Inside what the list has measured it scrolls there, in one step. Anywhere else the list
+// opens at that day (`open`), so no drag ever waits on the weeks it crossed.
+//
+// ── GROWING UPWARD ───────────────────────────────────────────────────────────────
+// A list opened in the past gains newer days as the owner scrolls up to them. The platform
+// holds what is on screen in place while they go in above (`maintainVisibleContentPosition`),
+// for as long as that list lives: dropping the prop in the commit that adds the last of them
+// would let that one jump. Asked for on a drag, never on mount, so a landing holds still.
+//
+// ── A RUN THAT OPENS OUT OF SIGHT moves the list just far enough to show its first meal, by
+// the host History uses (`useRunRevealHost`).
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import {
+  Dimensions,
+  RefreshControl,
+  SectionList,
+  StyleSheet,
+  TouchableOpacity,
+  View,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type SectionListProps,
+} from 'react-native';
+import { router } from 'expo-router';
+import { colorRoles, theme } from '../../constants/theme';
+import type { RecordPage } from '../../hooks/useRecordPage';
+import { usePhotoReadingOff } from '../../hooks/usePhotoReadingOff';
+import { HISTORY_V2_SCROLL_INSET } from '../../lib/fabFootprint';
+import type { DayNode } from '../../lib/dayNodes';
+import { dayFactsOn, type DateOnlyItem } from '../../lib/historyDays';
+import { LANDING_ITEM_INDEX, historyNodesByDay, scrollAnimates } from '../../lib/historyScreen';
+import type { HistoryRow } from '../../lib/historyQueries';
+import { carryOpenRuns } from '../../lib/openRunCarry';
+import { chapterCountsText } from '../../lib/recordChapters';
+import { recordDay } from '../../lib/recordDates';
+import { gapTextOf, sectionIndexOn, sectionKeyOf, sectionRangeOf, type RecordSection } from '../../lib/recordList';
+import type { RecordPageData } from '../../lib/recordPageReads';
+import type { RecordView } from '../../lib/recordViews';
+import { reducedMotionNow } from '../../store/reducedMotionStore';
+import { useSnackbarStore } from '../../store/snackbarStore';
+import { SpineSettingContext } from '../recap/DaySpine';
+import { RunRevealContext, useRunRevealHost } from '../motion/runRevealMotion';
+import { Skeleton } from '../ui/Skeleton';
+import { ThemedText } from '../ui/ThemedText';
+import { RecordCountLine } from './RecordCountLine';
+import { BeforeRecord, ChapterRow, DayBody, DayHeader, GapRow, RecordStart } from './RecordDay';
+import { EntriesWaiting, NothingInView, RecordFailed } from './RecordStates';
+import { ViewCards } from './ViewCards';
+
+export interface RecordListHandle {
+  /** Put a day at the top of the entries; null is today, from the very top. */
+  goTo: (day: string | null) => void;
+}
+
+interface Props {
+  page: RecordPage;
+  data: RecordPageData;
+  view: RecordView;
+  petName: string;
+  /** The day at the top, as the owner scrolls. */
+  onLead: (day: string) => void;
+  ref?: Ref<RecordListHandle>;
+}
+
+interface ListSection {
+  key: string;
+  model: RecordSection;
+  data: readonly RecordSection[];
+}
+
+type OnViewable = NonNullable<SectionListProps<RecordSection, ListSection>['onViewableItemsChanged']>;
+
+const NO_NODES: readonly DayNode[] = [];
+const NO_ROWS: readonly HistoryRow[] = [];
+const NO_ITEMS: readonly DateOnlyItem[] = [];
+const NO_RUNS: ReadonlySet<string> = new Set();
+/** Any part of a day on screen counts: the top one is the day the thread is tied to. */
+const VIEWABLE = { itemVisiblePercentThreshold: 0, minimumViewTime: 0 };
+/** How near the top, in points, newer days are read. */
+const NEAR_TOP = 600;
+const HOLD_PLACE = { minIndexForVisible: 0 };
+/** A phone's worth of days on the first paint (a day is three cells). */
+const INITIAL_CELLS = 5 * 3;
+const MORE_ROW = 44;
+
+export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
+  const { list, open, older, newer, retry, refresh, refreshing, working, listFailed, growFailed } = page;
+  const { today, facts, items } = data;
+  const listRef = useRef<SectionList<RecordSection, ListSection>>(null);
+
+  const sections = useMemo<ListSection[]>(
+    () => (list?.sections ?? []).map((model) => ({ key: sectionKeyOf(model), model, data: [model] })),
+    [list?.sections],
+  );
+
+  // ── The rows ──
+  const readingOff = usePhotoReadingOff();
+  const rows = list?.rows ?? null;
+  const nodesByDay = useMemo(() => {
+    if (!rows || view.kind === 'noticed') return new Map<string, DayNode[]>();
+    // This stretch's days only: a jump leaves days read earlier in hand, far from these.
+    const days = new Map<string, readonly HistoryRow[]>();
+    for (const s of sections) if (s.model.kind === 'day') days.set(s.model.day, rows.days.get(s.model.day) ?? NO_ROWS);
+    return historyNodesByDay({
+      days,
+      reads: { analysis: rows.analysis, answered: rows.answered, working, readingOff },
+      timing: rows.timing,
+      looks: view.kind === 'all' ? rows.looks : undefined,
+    });
+  }, [rows, sections, view.kind, working, readingOff]);
+
+  const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(NO_RUNS);
+  const toggleRun = useCallback((id: string) => {
+    setOpenRuns((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }, []);
+  // A run re-keyed by an earlier meal stays open, in the render that brings it (CUL-1757).
+  const [carriedFrom, setCarriedFrom] = useState(nodesByDay);
+  if (carriedFrom !== nodesByDay) {
+    setCarriedFrom(nodesByDay);
+    const carried = carryOpenRuns(openRuns, [...carriedFrom.values()].flat(), [...nodesByDay.values()].flat());
+    if (carried !== openRuns) setOpenRuns(carried);
+  }
+
+  // The view rides on the route: Earlier and Later walk the view the entry was opened from.
+  const openEntry = useCallback(
+    (id: string) => router.push({ pathname: '/event/[id]', params: { id, view: view.key } }),
+    [view.key],
+  );
+
+  // ── Who leads ──
+  /** The section a jump aimed at, while the app is still putting it at the top. */
+  const quiet = useRef<string | null>(null);
+  const atTop = useRef<string | null>(null);
+  const lead = useRef(onLead);
+  lead.current = onLead;
+  const [onViewable] = useState((): OnViewable => ({ viewableItems }) => {
+    const top = viewableItems.find((t) => t.isViewable && t.section)?.section as ListSection | undefined;
+    if (!top || top.key === atTop.current) return;
+    atTop.current = top.key;
+    if (quiet.current !== null) {
+      if (quiet.current === top.key) quiet.current = null;
+      return;
+    }
+    lead.current(sectionRangeOf(top.model).toDay);
+  });
+
+  // ── A jump ──
+  const scrollY = useRef(0);
+  const viewport = useRef(0);
+  const missed = useRef(false);
+  const toTop = useCallback(() => {
+    listRef.current?.getScrollResponder()?.scrollTo({
+      y: 0,
+      animated: scrollAnimates({ reducedMotion: reducedMotionNow(), distance: scrollY.current, viewport: viewport.current }),
+    });
+  }, []);
+  const goTo = useCallback(
+    (day: string | null) => {
+      const shown = list?.sections ?? [];
+      const target = day === null || day >= today ? null : day;
+      if (list === null || shown.length === 0) {
+        open(target);
+        return;
+      }
+      const oldest = sectionRangeOf(shown[shown.length - 1]).fromDay;
+      const newest = sectionRangeOf(shown[0]).toDay;
+      const within = target === null ? list.atNewest : target <= newest && (target >= oldest || list.atOldest);
+      if (!within) {
+        quiet.current = null;
+        open(target);
+        return;
+      }
+      const at = target === null ? 0 : sectionIndexOn(shown, target);
+      const key = sectionKeyOf(shown[at]);
+      quiet.current = key === atTop.current ? null : key;
+      if (at === 0) {
+        toTop();
+        return;
+      }
+      missed.current = false;
+      listRef.current?.scrollToLocation({ sectionIndex: at, itemIndex: LANDING_ITEM_INDEX, viewOffset: 0, animated: false });
+      // Not drawn yet, so its place is not known: open the list there instead.
+      if (missed.current) open(target);
+    },
+    [list, today, open, toTop],
+  );
+  useImperativeHandle(ref, () => ({ goTo }), [goTo]);
+
+  // A list that opens somewhere else starts at its own top: quiet until that day is seen.
+  const openedGen = useRef<number | null>(null);
+  if (list !== null && openedGen.current !== list.gen) {
+    openedGen.current = list.gen;
+    atTop.current = null;
+    quiet.current = sections.length > 0 ? sections[0].key : null;
+    scrollY.current = 0;
+  }
+
+  // ── Scrolling ──
+  const mayGrowUp = list !== null && list.anchored && !list.atNewest;
+  const nearTop = useCallback(() => {
+    if (mayGrowUp && scrollY.current < NEAR_TOP) newer();
+  }, [mayGrowUp, newer]);
+  const stickyH = useRef(0);
+  const reveal = useRunRevealHost({
+    topInset: () => stickyH.current,
+    measureViewport: (done) => listRef.current?.getScrollResponder()?.getNativeScrollRef()?.measureInWindow((_x, y, _w, h) => done(y, y + h)),
+    scrollBy: (dy) => listRef.current?.getScrollResponder()?.scrollTo({ y: scrollY.current + dy, animated: !reducedMotionNow() }),
+    windowHeight: () => Dimensions.get('window').height,
+  });
+  const cancelReveal = reveal.cancel;
+  const onDragBegin = useCallback(() => {
+    cancelReveal();
+    quiet.current = null;
+    nearTop();
+  }, [cancelReveal, nearTop]);
+  const onScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      scrollY.current = e.nativeEvent.contentOffset.y;
+      if (quiet.current === null) nearTop();
+    },
+    [nearTop],
+  );
+  const onRefresh = useCallback(async () => {
+    if (!(await refresh())) useSnackbarStore.getState().show({ message: "Couldn't refresh the record." });
+  }, [refresh]);
+
+  // ── Drawing ──
+  const renderHeader = useCallback(
+    ({ section: { model } }: { section: ListSection }) =>
+      model.kind === 'day' || model.kind === 'today-open' ? (
+        <View onLayout={(e: LayoutChangeEvent) => { stickyH.current = e.nativeEvent.layout.height; }}>
+          <DayHeader day={model.day} today={today} facts={dayFactsOn(facts.days, model.day)} view={view} hasItems={view.kind === 'all' && items.has(model.day)} />
+        </View>
+      ) : null,
+    [today, facts, view, items],
+  );
+  const renderItem = useCallback(
+    ({ item: model }: { item: RecordSection }) => {
+      switch (model.kind) {
+        case 'day':
+        case 'today-open':
+          return (
+            <DayBody
+              view={view}
+              items={view.kind === 'all' ? (items.get(model.day) ?? NO_ITEMS) : NO_ITEMS}
+              nodes={nodesByDay.get(model.day) ?? NO_NODES}
+              rows={rows?.days.get(model.day) ?? NO_ROWS}
+              looks={rows?.looks.get(model.day) ?? NO_ROWS}
+              open={view.kind === 'all' && model.day === today && dayFactsOn(facts.days, today).total === 0}
+              openRuns={openRuns}
+              onToggleRun={toggleRun}
+              onOpenEntry={openEntry}
+            />
+          );
+        case 'chapter':
+          return <ChapterRow chapter={model.chapter} counts={chapterCountsText(facts, model.chapter, view, data.views, today)} today={today} />;
+        default:
+          return <GapRow text={gapTextOf(model, view, today)} testID={`record-gap-${model.toDay}`} />;
+      }
+    },
+    [view, items, nodesByDay, rows, facts, openRuns, toggleRun, openEntry, data.views, today],
+  );
+
+  // A list that is waiting, or failed, keeps its place on the page: only the entries wait.
+  if (list === null) {
+    return <View style={styles.list}>{listFailed ? <RecordFailed onRetry={retry} /> : <EntriesWaiting />}</View>;
+  }
+  const start = facts.firsts.record;
+  return (
+    <SpineSettingContext.Provider value="open">
+      <RunRevealContext.Provider value={reveal.request}>
+        <SectionList<RecordSection, ListSection>
+          key={list.gen}
+          ref={listRef}
+          style={styles.list}
+          contentContainerStyle={styles.content}
+          sections={sections}
+          keyExtractor={(m) => `body:${sectionKeyOf(m)}`}
+          renderSectionHeader={renderHeader}
+          renderItem={renderItem}
+          stickySectionHeadersEnabled
+          initialNumToRender={INITIAL_CELLS}
+          keyboardDismissMode="on-drag"
+          maintainVisibleContentPosition={list.anchored ? HOLD_PLACE : undefined}
+          onViewableItemsChanged={onViewable}
+          viewabilityConfig={VIEWABLE}
+          onScrollBeginDrag={onDragBegin}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          onLayout={(e) => {
+            viewport.current = e.nativeEvent.layout.height;
+          }}
+          onContentSizeChange={reveal.onContentSizeChange}
+          onScrollToIndexFailed={() => {
+            missed.current = true;
+          }}
+          onEndReached={list.atOldest || growFailed === 'older' ? undefined : older}
+          onEndReachedThreshold={1}
+          refreshControl={
+            // Pulling a list whose newer days are still to come asks for those days.
+            mayGrowUp ? undefined : <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.colorTextSecondary} />
+          }
+          ListHeaderComponent={
+            list.atNewest ? (
+              <>
+                <RecordCountLine data={data} view={view} />
+                <ViewCards data={data} view={view} />
+              </>
+            ) : growFailed === 'newer' ? (
+              <MoreFailed onRetry={newer} />
+            ) : undefined
+          }
+          ListEmptyComponent={<NothingInView view={view} petName={petName} />}
+          ListFooterComponent={
+            sections.length === 0 ? undefined : !list.atOldest ? (
+              growFailed === 'older' ? (
+                <MoreFailed onRetry={older} />
+              ) : (
+                <View style={styles.more} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" testID="record-more">
+                  <Skeleton height={MORE_ROW} radius={theme.radiusSmall} />
+                </View>
+              )
+            ) : view.kind === 'all' && start !== null ? (
+              <>
+                <RecordStart text={`${petName}'s record starts here, ${recordDay(start, today) ?? start}`} />
+                {data.preRecord.map((d) => <BeforeRecord key={d.day} day={d.day} items={d.items} today={today} />)}
+              </>
+            ) : undefined
+          }
+          testID="record-list"
+        />
+      </RunRevealContext.Provider>
+    </SpineSettingContext.Provider>
+  );
+}
+
+function MoreFailed({ onRetry }: { onRetry: () => void }) {
+  return (
+    <View style={styles.more} testID="record-more-failed">
+      <ThemedText style={styles.moreText}>Couldn't load more of the record.</ThemedText>
+      <TouchableOpacity onPress={onRetry} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Try again" style={styles.moreDoor}>
+        <ThemedText style={styles.moreDoorText}>Try again</ThemedText>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  list: { flex: 1, backgroundColor: theme.colorNeutralLight },
+  content: { paddingBottom: HISTORY_V2_SCROLL_INSET },
+  more: { paddingHorizontal: theme.space2, paddingTop: theme.space1 },
+  moreText: { fontSize: theme.textSM, lineHeight: theme.lineHeightSM, color: theme.colorTextSecondary },
+  moreDoor: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  moreDoorText: { fontSize: theme.textSM, fontWeight: theme.weightMedium, color: colorRoles.action.onLight },
+});

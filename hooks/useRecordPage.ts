@@ -1,0 +1,412 @@
+// Record's one state (CUL-3327; docs/nyx-record-requirements.md §2.3, §7, §8): the record it
+// read, the view on screen, and the stretch of days the list holds.
+//
+// ── ONE COMMIT FOR ONE ANSWER ────────────────────────────────────────────────────
+// The record and the rows behind it land together, so the list never draws a day the chart
+// does not have. A read that a newer one overtook is dropped. A re-read that fails keeps what
+// is on screen; a first read that fails is the failed state, never an empty record (C-12).
+//
+// ── THE STRETCH ──────────────────────────────────────────────────────────────────
+// `open` starts the list at a day and is a new list (`gen` keys it). `older` and `newer` grow it
+// at either end. A re-read keeps it, so coming back from an entry finds the same days there.
+//
+// ── WHOSE RECORD ─────────────────────────────────────────────────────────────────
+// The page mounts this per pet (its key), so a switch starts from nothing and a late answer
+// has no state to land in.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import { useFocusEffect, useNavigation } from 'expo-router';
+import { analysisChainOutstanding, awaitAnalysisChain, watchAnalysisRow } from '../lib/analysis';
+import { chapterBreaksOf } from '../lib/recordChapters';
+import {
+  chunkEndOf,
+  recordSectionsOf,
+  sectionIndexOn,
+  stretchIn,
+  stretchOf,
+  type ListStretch,
+  type RecordSection,
+} from '../lib/recordList';
+import { NO_RECORD_ROWS, readRecordPage, readRecordRows, refreshRecordReads, type RecordPageData, type RecordRows } from '../lib/recordPageReads';
+import type { RecordView } from '../lib/recordViews';
+import { mayCarryRead } from '../lib/spineNode';
+import { readAnalysisRows } from '../lib/spineReads';
+import { syncNow } from '../lib/sync';
+import { toLocalDayKey } from '../lib/utils';
+import { useEventStore } from '../store/eventStore';
+import { useSyncStore } from '../store/syncStore';
+
+export interface RecordListState {
+  /** A new list each time it opens somewhere else. */
+  gen: number;
+  /** It opened at a day in the past, so it can grow upward. */
+  anchored: boolean;
+  sections: readonly RecordSection[];
+  /** Nothing newer, or nothing older, is left to read. */
+  atNewest: boolean;
+  atOldest: boolean;
+  rows: RecordRows;
+}
+
+interface Page {
+  data: RecordPageData;
+  view: RecordView;
+  /** Null while this view's rows have not answered: the list waits, the chart does not. */
+  list: (RecordListState & { stretch: ListStretch }) | null;
+}
+
+export interface RecordPage {
+  status: 'loading' | 'failed' | 'ready';
+  data: RecordPageData | null;
+  view: RecordView | null;
+  list: RecordListState | null;
+  /** The list's rows could not be read. */
+  listFailed: boolean;
+  /** Growing the list failed at this end. */
+  growFailed: 'older' | 'newer' | null;
+  refreshing: boolean;
+  /** Rows whose photo is being read right now. */
+  working: ReadonlySet<string>;
+  /** Show a view, keeping the place in time when `day` is given. */
+  pickView: (key: string, day: string | null) => void;
+  /** Start the list at a day; null is today. */
+  open: (day: string | null) => void;
+  older: () => void;
+  newer: () => void;
+  retry: () => void;
+  refresh: () => Promise<boolean>;
+}
+
+const NO_IDS: ReadonlySet<string> = new Set();
+
+function sectionsOf(data: RecordPageData, view: RecordView): RecordSection[] {
+  return recordSectionsOf({
+    facts: data.facts,
+    view,
+    breaks: chapterBreaksOf(data.chapters, view),
+    itemDays: new Set(data.items.keys()),
+    today: data.today,
+  });
+}
+
+/** Where a list that opens on a day starts, and how much of it is read first. */
+function placeOn(data: RecordPageData, view: RecordView, all: readonly RecordSection[], day: string | null): { start: number; end: number } {
+  const start = day === null || day >= data.today ? 0 : Math.max(0, sectionIndexOn(all, day));
+  return { start, end: chunkEndOf(data.facts, view, all, start, 1) };
+}
+
+export function useRecordPage(petId: string): RecordPage {
+  const [page, setPage] = useState<Page | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [listFailed, setListFailed] = useState(false);
+  const [growFailed, setGrowFailed] = useState<'older' | 'newer' | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // What the next read starts from: the page as last committed, or as an action just set it.
+  const current = useRef<Page | null>(null);
+  const commit = useCallback((next: Page) => {
+    current.current = next;
+    setPage(next);
+  }, []);
+  /** Bumped by every read that replaces the list: an older one's answer is dropped. */
+  const seq = useRef(0);
+  const gen = useRef(0);
+  const growing = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const live = (id: number): boolean => alive.current && seq.current === id;
+
+  /** Where the list was asked to open and has not yet: a retry, or a re-read that overtakes the
+   *  jump, opens there. Undefined once it has. */
+  const asked = useRef<string | null | undefined>(undefined);
+  /** A re-read of the record is owed. A tap that overtakes one must not leave the record as it
+   *  was before the write that asked for it. */
+  const owed = useRef(false);
+  const reloadRef = useRef<() => Promise<boolean>>(async () => true);
+
+  const openAt = useCallback(
+    async (data: RecordPageData, view: RecordView, day: string | null, have: RecordRows): Promise<void> => {
+      const id = ++seq.current;
+      asked.current = day;
+      setListFailed(false);
+      setGrowFailed(null);
+      const all = sectionsOf(data, view);
+      const { start: at, end } = placeOn(data, view, all, day);
+      const sections = all.slice(at, end);
+      try {
+        const rows = await readRecordRows(petId, view, sections, have);
+        if (!live(id)) return;
+        asked.current = undefined;
+        gen.current += 1;
+        commit({
+          data,
+          view,
+          list: { gen: gen.current, anchored: at > 0, sections, atNewest: at === 0, atOldest: end >= all.length, rows, stretch: stretchOf(all, at, end) },
+        });
+        if (owed.current) void reloadRef.current();
+      } catch (e) {
+        console.error('[record] rows failed:', e);
+        if (live(id)) setListFailed(true);
+      }
+    },
+    [petId, commit],
+  );
+
+  /** Read the record again. The stretch stays, unless the list never opened. */
+  const reload = useCallback(async (): Promise<boolean> => {
+    const id = ++seq.current;
+    owed.current = true;
+    const today = toLocalDayKey(new Date());
+    try {
+      const data = await readRecordPage(petId, today);
+      if (!live(id)) return true;
+      const was = current.current;
+      const view = data.views.find((v) => v.key === was?.view.key) ?? data.views[0];
+      const all = sectionsOf(data, view);
+      const list = was?.list ?? null;
+      const jump = asked.current;
+      const kept = list !== null && jump === undefined && view.key === was?.view.key ? stretchIn(all, list.stretch) : null;
+      // A stretch the re-read emptied (its one day was removed) opens at what is there now.
+      const keep = kept !== null && kept.end > kept.start;
+      const place = keep ? kept : placeOn(data, view, all, jump ?? null);
+      const sections = all.slice(place.start, place.end);
+      const rows = await readRecordRows(petId, view, sections, NO_RECORD_ROWS, list?.rows ?? NO_RECORD_ROWS);
+      if (!live(id)) return true;
+      if (!keep) gen.current += 1;
+      owed.current = false;
+      asked.current = undefined;
+      commit({
+        data,
+        view,
+        list: {
+          gen: gen.current,
+          anchored: keep && list ? list.anchored : place.start > 0,
+          sections,
+          atNewest: place.start === 0,
+          atOldest: place.end >= all.length,
+          rows,
+          stretch: stretchOf(all, place.start, place.end),
+        },
+      });
+      setFailed(false);
+      setListFailed(false);
+      setGrowFailed(null);
+      return true;
+    } catch (e) {
+      console.error('[record] load failed:', e);
+      if (live(id)) setFailed(true);
+      return false;
+    }
+  }, [petId, commit]);
+  reloadRef.current = reload;
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  // ── What makes it read again ────────────────────────────────────────────────────
+  const navigation = useNavigation();
+  const focused = useRef<() => boolean>(() => true);
+  focused.current = () => navigation.isFocused();
+
+  const focusedOnce = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      // The mount's own read is the effect above.
+      if (focusedOnce.current) void reload();
+      focusedOnce.current = true;
+    }, [reload]),
+  );
+
+  // A log from the + button, an Undo, or another phone's rows, while the page is in view.
+  // Off screen the return's read covers them.
+  const hydrationTick = useSyncStore((s) => s.hydrationTick);
+  const todayEvents = useEventStore((s) => s.todayEvents);
+  const firstWrite = useRef(true);
+  useEffect(() => {
+    if (firstWrite.current) {
+      firstWrite.current = false;
+      return;
+    }
+    if (focused.current()) void reload();
+  }, [hydrationTick, todayEvents, reload]);
+
+  // Midnight, and coming back to the app on another day.
+  const readToday = page?.data.today ?? null;
+  useEffect(() => {
+    if (readToday === null) return undefined;
+    const ifNewDay = (): void => {
+      if (toLocalDayKey(new Date()) !== readToday) void reload();
+    };
+    const now = new Date();
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+    const timer = setTimeout(ifNewDay, midnight - now.getTime() + 1_000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') ifNewDay();
+    });
+    return () => {
+      clearTimeout(timer);
+      sub.remove();
+    };
+  }, [readToday, reload]);
+
+  // ── The photo reads in flight (C-30), as History's list watches them ────────────
+  const rows = page?.list?.rows ?? null;
+  const readable = useMemo(() => {
+    const ids: string[] = [];
+    if (rows) for (const day of rows.days.values()) for (const r of day) if (mayCarryRead(r.event_type)) ids.push(r.id);
+    return ids.sort().join('|');
+  }, [rows]);
+  const pending = useMemo(
+    () => (rows ? [...rows.analysis.values()].filter((r) => r.status === 'pending').map((r) => r.event_id).sort().join('|') : ''),
+    [rows],
+  );
+  const refreshReads = useCallback(async () => {
+    const was = current.current;
+    if (!was?.list) return;
+    const before = was.list.rows;
+    const reads = await refreshRecordReads(before);
+    const now = current.current;
+    // Only onto the rows it asked about: a list that grew or moved meanwhile read its own.
+    if (!alive.current || !now?.list || now.list.rows !== before) return;
+    commit({ ...now, list: { ...now.list, rows: { ...before, ...reads } } });
+  }, [commit]);
+  const [working, setWorking] = useState<ReadonlySet<string>>(NO_IDS);
+  useEffect(() => {
+    const outstanding = readable ? readable.split('|').filter((id) => analysisChainOutstanding(id)) : [];
+    setWorking(outstanding.length > 0 ? new Set(outstanding) : NO_IDS);
+    let cancelled = false;
+    for (const id of outstanding) {
+      void awaitAnalysisChain(id).then(async () => {
+        if (cancelled) return;
+        // The read first, then the working mark: dropped first, the row would say "No read
+        // yet" for a frame and the call would arrive unannounced (C-30).
+        await refreshReads();
+        if (cancelled) return;
+        setWorking((prev) => new Set([...prev].filter((x) => x !== id)));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [readable, hydrationTick, refreshReads]);
+  useEffect(() => {
+    if (!pending) return undefined;
+    const stops = pending.split('|').map((id) =>
+      watchAnalysisRow(
+        id,
+        async () => {
+          const row = (await readAnalysisRows([id])).get(id);
+          if (!row || row.status === 'pending') return false;
+          void refreshReads();
+          return true;
+        },
+        () => {},
+      ),
+    );
+    return () => stops.forEach((stop) => stop());
+  }, [pending, refreshReads]);
+
+  // ── What the owner does ─────────────────────────────────────────────────────────
+  const pickView = useCallback(
+    (key: string, day: string | null) => {
+      const was = current.current;
+      const view = was?.data.views.find((v) => v.key === key);
+      if (!was || !view || view.key === was.view.key) return;
+      const have = was.list?.rows ?? NO_RECORD_ROWS;
+      // The icons and the chart change on the tap. The list waits for its own rows, never
+      // showing one view's under another's name.
+      commit({ data: was.data, view, list: null });
+      void openAt(was.data, view, day, have);
+    },
+    [commit, openAt],
+  );
+  const open = useCallback(
+    (day: string | null) => {
+      const was = current.current;
+      if (was) void openAt(was.data, was.view, day, was.list?.rows ?? NO_RECORD_ROWS);
+    },
+    [openAt],
+  );
+
+  const grow = useCallback(
+    async (step: 1 | -1) => {
+      const was = current.current;
+      if (!was?.list || growing.current || (step === 1 ? was.list.atOldest : was.list.atNewest)) return;
+      growing.current = true;
+      setGrowFailed(null);
+      const id = seq.current;
+      try {
+        const { data, view, list } = was;
+        const all = sectionsOf(data, view);
+        const at = stretchIn(all, list.stretch);
+        const start = step === 1 ? at.start : chunkEndOf(data.facts, view, all, at.start - 1, -1) + 1;
+        const end = step === 1 ? chunkEndOf(data.facts, view, all, at.end, 1) : at.end;
+        const sections = all.slice(start, end);
+        const next = await readRecordRows(petId, view, sections, list.rows);
+        const now = current.current;
+        // A list that moved or was read again owns itself. A photo read landing meanwhile only
+        // replaced the rows, and this read was laid over the ones before it, so ask once more.
+        if (!live(id) || !now?.list || now.list.gen !== list.gen) return;
+        const moved = now.list.rows !== list.rows;
+        commit({
+          ...now,
+          list: { ...now.list, sections, atNewest: start === 0, atOldest: end >= all.length, rows: next, stretch: stretchOf(all, start, end) },
+        });
+        if (moved) void refreshReads();
+      } catch (e) {
+        console.error('[record] more rows failed:', e);
+        if (live(id)) setGrowFailed(step === 1 ? 'older' : 'newer');
+      } finally {
+        growing.current = false;
+      }
+    },
+    [petId, commit, refreshReads],
+  );
+  const older = useCallback(() => void grow(1), [grow]);
+  const newer = useCallback(() => void grow(-1), [grow]);
+
+  const retry = useCallback(() => {
+    const was = current.current;
+    if (was && !was.list) void openAt(was.data, was.view, asked.current ?? null, NO_RECORD_ROWS);
+    else {
+      setFailed(false);
+      void reload();
+    }
+  }, [openAt, reload]);
+
+  const refresh = useCallback(async (): Promise<boolean> => {
+    setRefreshing(true);
+    try {
+      await syncNow();
+    } catch (e) {
+      console.warn('[record] manual sync failed:', e);
+    }
+    const ok = await reload();
+    if (alive.current) setRefreshing(false);
+    return ok;
+  }, [reload]);
+
+  return {
+    status: page ? 'ready' : failed ? 'failed' : 'loading',
+    data: page?.data ?? null,
+    view: page?.view ?? null,
+    list: page?.list ?? null,
+    listFailed,
+    growFailed,
+    refreshing,
+    working,
+    pickView,
+    open,
+    older,
+    newer,
+    retry,
+    refresh,
+  };
+}

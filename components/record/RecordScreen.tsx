@@ -1,0 +1,161 @@
+// Record (CUL-3327; docs/nyx-record-requirements.md §1): the pet, the icons, the chart and the
+// entries, on one page. The composition root: it holds the two handles that let the chart and
+// the list lead each other, and mounts each later row's own file once.
+//
+// WHAT IS PINNED. The header, the icons and the chart stand still above the list, so the day
+// under the marker and the day at the top of the entries are on screen together.
+//
+// THE PAGE IS KEYED BY THE PET. A switch starts it from nothing, on All and on today (§2.1), and
+// no read for one pet has another's page to land in.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useNavigation } from 'expo-router';
+import { ChevronDown } from 'lucide-react-native';
+import { theme } from '../../constants/theme';
+import { useHistoryDoor } from '../../hooks/useHistoryDoor';
+import { useColumnWidth } from '../../hooks/useLayoutClass';
+import { useRecordPage } from '../../hooks/useRecordPage';
+import { HEADER_CHEVRON_GAP, HEADER_CHEVRON_SIZE, headerSwitcherLabel } from '../../lib/headerName';
+import { viewFiltersOf } from '../../lib/recordViews';
+import { ALL_TYPES, sameFilter, useHistoryScopeStore } from '../../store/historyScopeStore';
+import { usePetStore, type Pet } from '../../store/petStore';
+import { PetSwitcherSheet } from '../pet/PetSwitcherSheet';
+import { ThemedText } from '../ui/ThemedText';
+import { ChartBlock, type ChartBlockHandle } from './ChartBlock';
+import { RecordList, type RecordListHandle } from './RecordList';
+import { RecordSearch } from './RecordSearch';
+import { NothingLogged, RecordFailed, RecordWaiting } from './RecordStates';
+import { ViewShelf } from './ViewShelf';
+import { WarningStrip } from './WarningStrip';
+import { WrittenSummary } from './WrittenSummary';
+
+export function RecordScreen() {
+  // Every link into History lands here (T-2: the route is the same).
+  useHistoryDoor();
+  const pet = usePetStore((s) => s.activePet);
+  return (
+    <SafeAreaView style={styles.page} edges={['top', 'left', 'right']} testID="record-screen">
+      {pet ? (
+        <>
+          <PetHeader pet={pet} />
+          <WarningStrip petId={pet.id} />
+          <Page key={pet.id} pet={pet} />
+        </>
+      ) : (
+        <NothingLogged petName="your pet" />
+      )}
+    </SafeAreaView>
+  );
+}
+
+/** Whose record it is, and the door to another's: Home's own name and sheet. */
+function PetHeader({ pet }: { pet: Pet }) {
+  const several = usePetStore((s) => s.pets.length > 1);
+  const [switching, setSwitching] = useState(false);
+  return (
+    <View style={styles.header}>
+      <TouchableOpacity
+        style={styles.petDoor}
+        onPress={() => setSwitching(true)}
+        activeOpacity={0.7}
+        accessibilityRole="button"
+        accessibilityLabel={headerSwitcherLabel(pet.name, several)}
+        testID="record-pet"
+      >
+        <ThemedText numberOfLines={1} style={styles.petName}>{pet.name}</ThemedText>
+        {several ? <ChevronDown size={HEADER_CHEVRON_SIZE} color={theme.colorTextSecondary} strokeWidth={1.75} style={styles.chevron} /> : null}
+      </TouchableOpacity>
+      <RecordSearch petId={pet.id} />
+      <PetSwitcherSheet visible={switching} onClose={() => setSwitching(false)} />
+    </View>
+  );
+}
+
+function Page({ pet }: { pet: Pet }) {
+  const page = useRecordPage(pet.id);
+  const { data, view, pickView } = page;
+  const width = useColumnWidth();
+  const petName = pet.name.trim() || 'your pet';
+  const lookPet = useMemo(() => ({ species: pet.species, sex: pet.sex }), [pet.species, pet.sex]);
+  const chart = useRef<ChartBlockHandle>(null);
+  const list = useRef<RecordListHandle>(null);
+
+  const onSettle = useCallback((day: string) => list.current?.goTo(day), []);
+  const onLead = useCallback((day: string) => chart.current?.moveTo(day), []);
+  // Another view of the same place in time: the marker stays, and the entries open there.
+  const today = data?.today ?? null;
+  const onPick = useCallback(
+    (key: string) => {
+      const day = chart.current?.day() ?? null;
+      pickView(key, day === today ? null : day);
+    },
+    [pickView, today],
+  );
+
+  // A second tap on the tab: today, in the view the owner is in.
+  const navigation = useNavigation() as unknown as { isFocused: () => boolean; addListener: (event: 'tabPress', fn: () => void) => () => void };
+  useEffect(
+    () =>
+      navigation.addListener('tabPress', () => {
+        if (!navigation.isFocused() || today === null) return;
+        chart.current?.moveTo(today);
+        list.current?.goTo(null);
+      }),
+    [navigation, today],
+  );
+
+  // ── A link ──
+  // The door writes History's scope; the page takes the day it names and the kind it names, and
+  // hands both back, so the same link works twice. A kind with no icon stays on All, and a
+  // link's window waits for CUL-3331.
+  const landTick = useHistoryScopeStore((s) => s.landTick);
+  const filter = useHistoryScopeStore((s) => s.filter);
+  const ready = data !== null;
+  const latest = useRef({ data, view });
+  latest.current = { data, view };
+  useEffect(() => {
+    const { data: at, view: on } = latest.current;
+    const scope = useHistoryScopeStore.getState();
+    if (!ready || at === null || on === null || scope.petId !== pet.id) return;
+    const day = scope.takeLanding();
+    const asked = sameFilter(scope.filter, ALL_TYPES)
+      ? null
+      : at.views.find((v) => viewFiltersOf(v).some((f) => sameFilter(f, scope.filter)));
+    scope.setFilter(pet.id, ALL_TYPES);
+    if (day === null) {
+      if (asked) pickView(asked.key, null);
+      return;
+    }
+    scope.clearLanded(pet.id);
+    // A day is landed on under everything logged that day.
+    if (on.kind !== 'all') pickView('all', day);
+    else list.current?.goTo(day);
+    chart.current?.moveTo(day);
+  }, [landTick, filter, ready, pet.id, pickView]);
+
+  if (data === null || view === null) {
+    return page.status === 'failed' ? <RecordFailed onRetry={page.retry} /> : <RecordWaiting />;
+  }
+  const nothing = data.facts.firsts.record === null && data.facts.firsts.look === null;
+  return (
+    <>
+      <WrittenSummary petId={pet.id} view={view} />
+      <ViewShelf data={data} view={view} width={width} onPick={onPick} />
+      <ChartBlock ref={chart} data={data} view={view} lookPet={lookPet} width={width} onSettle={onSettle} />
+      {nothing && view.kind === 'all' ? (
+        <NothingLogged petName={petName} />
+      ) : (
+        <RecordList ref={list} page={page} data={data} view={view} petName={petName} onLead={onLead} />
+      )}
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: theme.colorNeutralLight },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, paddingHorizontal: theme.space2 },
+  petDoor: { flexDirection: 'row', alignItems: 'center', minHeight: 44, flexShrink: 1, minWidth: 0 },
+  petName: { flexShrink: 1, minWidth: 0, fontSize: theme.textXL, fontWeight: theme.weightMedium, color: theme.colorTextPrimary },
+  chevron: { marginLeft: HEADER_CHEVRON_GAP, flexShrink: 0 },
+});
