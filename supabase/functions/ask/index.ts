@@ -103,6 +103,7 @@ import {
   withStoredWarning,
   holdsWarning,
   photoLineFor,
+  deniesSign,
   dropWordsDenials,
   asksAboutWords,
   screenedClarifier,
@@ -266,6 +267,7 @@ interface ClaudeResponse {
   stop_reason?: string
 }
 
+type Captured = { name: string; result: unknown }
 interface LoopResult {
   body: AskAnswerBody
 }
@@ -321,7 +323,7 @@ export async function runAskLoop(
 
   // Every tool result captured this turn — the allowed-numeral union (D2/§5.4) + the
   // provenance/component source. Keyed by tool name (last-wins for featuring).
-  const captured: { name: string; result: unknown }[] = []
+  const captured: Captured[] = []
   // The question ended without the model's words: every warning already read still goes out.
   const ended = (reason: 'consent_unconfirmed' | 'llm_unavailable' | 'unsupported'): LoopResult =>
     done(withWarningsInHand(buildDeflection(reason, petName), captured, ctx, !wordsAllowed))
@@ -365,6 +367,7 @@ export async function runAskLoop(
     let data: ClaudeResponse
     try {
       data = (await res.json()) as ClaudeResponse
+      if (!Array.isArray(data?.content)) throw new Error('no content in the reply')
     } catch (err) {
       // A reply cut off partway is a failed request: the warnings already read still go out.
       console.warn('ask: Claude reply unreadable:', err instanceof Error ? err.message : String(err))
@@ -379,15 +382,18 @@ export async function runAskLoop(
     // Terminal tools win: if the model asked to answer or decline, handle that now.
     const terminal = blocks.find((b) => b.name === 'provide_answer' || b.name === 'decline')
     if (terminal) {
-      // A photo asked for in the same turn is never read, but what the record holds for it still counts.
-      const grounded = captured.length > 0
+      // What the model asked for in the turn that ends the question never comes back to it, so its words
+      // cannot carry it. The code looks, with no live read, and says any warning there (owner only).
+      const unheard: Captured[] = []
       for (const b of blocks) {
-        if (b.name !== 'read_photo') continue
+        const name = b.name ?? ''
+        if (RECALL_TOOLS.has(name)) unheard.push({ name, result: dispatchTool(name, b.input, ctx).result })
+        if (name !== 'read_photo') continue
         const plan = planPhotoRead(ctx, String((b.input?.event_id as string) ?? ''), liveReadsUsed)
         const result = plan.action === 'run'
           ? photoReadOutcome(plan.eventId, plan.eventType, plan.incidentType, 'unavailable')
           : buildPhotoReadResult(plan)
-        captured.push({ name: 'read_photo', result: withStoredWarning(result, ctx) })
+        unheard.push({ name, result: withStoredWarning(result, ctx) })
       }
       if (terminal.name === 'decline') {
         const reason = String((terminal.input?.reason as string) ?? 'unsupported')
@@ -397,10 +403,10 @@ export async function runAskLoop(
         const inItsWords = !wordsAllowed && declined.outcome === 'ambiguous' && screenedClarifier(clarifier) !== null
         const said = inItsWords ? { ...declined, detail: `${declined.detail} ${WORDS_UNREAD_LINE}` } : declined
         // A decline is the app's fixed words, so every warning in hand is said beside it (CUL-2209).
-        return done(withWarningsInHand(said, captured, ctx, !wordsAllowed && !inItsWords))
+        return done(withWarningsInHand(said, [...captured, ...unheard], ctx, !wordsAllowed && !inItsWords))
       }
       // provide_answer — validate → maybe re-phrase → maybe template fallback.
-      return done(finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, grounded))
+      return done(finalizeAnswer(terminal, captured, ctx, generalEnabled, sawSafetyFinding, question, visitResults, unheard))
     }
 
     // Otherwise execute the data tools and feed the results back for the next iteration.
@@ -489,14 +495,14 @@ export async function runAskLoop(
 // an UNGROUNDED answer routes to general mode when enabled, else the general deflection.
 function finalizeAnswer(
   terminal: ClaudeContentBlock,
-  captured: { name: string; result: unknown }[],
+  captured: Captured[],
   ctx: AskDataContext,
   generalEnabled: boolean,
   sawSafetyFinding: boolean,
   question: string,
   visitResults: readonly VisitRecallResult[],
-  // The model saw at least one tool result. Not `captured`, which also holds photos it never heard back on.
-  grounded: boolean,
+  // Asked for in the turn that ended the question: for the warnings and the photo line, nothing else.
+  unheard: readonly Captured[],
 ): AskAnswerBody {
   const petName = ctx.petName
   const input = terminal.input ?? {}
@@ -509,12 +515,13 @@ function finalizeAnswer(
   // An answer is "grounded" iff the model actually read ≥1 tool result this turn. An
   // ungrounded answer (no tool calls) is a general-knowledge answer — permitted only in
   // general mode (§7.5); otherwise it is the flag-off general deflection.
-  const isGeneral = !grounded
+  const isGeneral = captured.length === 0
+  const opened = [...captured, ...unheard]
 
   // An ungrounded answer is only permitted when general mode is on (§7.5); otherwise it is
   // the general deflection (the flag-off redirect, §7.4 #3) — never an unsourced opinion.
   if (isGeneral && !generalEnabled) {
-    return withWarningsInHand(buildDeflection('general', petName), captured, ctx, ctx.wordsAllowed !== true)
+    return withWarningsInHand(buildDeflection('general', petName), opened, ctx, ctx.wordsAllowed !== true)
   }
 
   const mode: 'data' | 'general' = isGeneral ? 'general' : 'data'
@@ -535,10 +542,13 @@ function finalizeAnswer(
   // unread one is enough (CUL-2209); what is cut may be a warning, so the code says it instead, below.
   let headlineOut = headline
   let detailOut = detail
-  const barred = featuredNonEscalatingRead(captured)
-  const headlineCut = barred && mentionsPhotoAppearance(headline)
+  const barred = featuredNonEscalatingRead(opened)
+  const photo = photoLineFor(opened, ctx, visitResults.length > 0 || unheard.length > 0)
+  // Beside a photo's warning the model never says what was not there, in any words.
+  const cut = (text: string) => (barred && mentionsPhotoAppearance(text)) || (photo.warnings.length > 0 && deniesSign(text))
+  const headlineCut = cut(headline)
   if (headlineCut) headlineOut = SCRUBBED_READ_HEADLINE
-  if (barred && mentionsPhotoAppearance(detail)) detailOut = ''
+  if (cut(detail)) detailOut = ''
   // CUL-3340: with the owner's words unread, a bare "there is no note" goes, in every mode.
   const wordsUnread = ctx.wordsAllowed !== true
   if (wordsUnread) {
@@ -568,7 +578,7 @@ function finalizeAnswer(
     // a designed deflection (drives the wedge). A live safety finding does NOT vanish here: the
     // handler attaches it STRUCTURALLY as `safetyLead` on EVERY model-path response, deflections
     // included (§7.2 — safety leads, never dropped; the A4 adversarial #6 fix).
-    return withWarningsInHand(buildDeflection(isGeneral ? 'general' : 'unsupported', petName), captured, ctx, wordsUnread)
+    return withWarningsInHand(buildDeflection(isGeneral ? 'general' : 'unsupported', petName), opened, ctx, wordsUnread)
   }
 
   // Server-built provenance + component from the FEATURED tool result (never model-authored
@@ -581,12 +591,11 @@ function finalizeAnswer(
   // The photo read's owner-facing content is DETERMINISTIC (never the model's prose — the
   // §7.7 structural fix), built from every photo this question asked to read, the full un-redacted
   // results, regardless of which tool the model featured. No call and no flag in hand is left out.
-  const photo = photoLineFor(captured, ctx, visitResults.length > 0)
   const photoLine = photo.line
   // A cut headline may have been the warning: the loudest one takes its place.
   if (headlineCut && photo.warnings.length > 0) headlineOut = photo.warnings[0].lead
   // A photo answer opens the entry its warning is about, not the quiet one read after it.
-  const provenance = photo.tapThrough && (featured as { kind?: unknown } | null)?.kind === 'read_photo'
+  const provenance = photo.tapThrough && (!featured || (featured as { kind?: unknown }).kind === 'read_photo')
     ? { window: null, denominator: null, tapThrough: photo.tapThrough }
     : ownProvenance
   // The fixed line goes last, after every screen, so none can remove it. It joins the photo's line
