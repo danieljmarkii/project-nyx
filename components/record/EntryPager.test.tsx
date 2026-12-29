@@ -129,7 +129,7 @@ it('both steps are at least 44pt, and the bar clears the home indicator', async 
   expect(StyleSheet.flatten(getByTestId('entry-pager').props.style).paddingBottom).toBe(34);
 });
 
-it('is pinned on a full height phone, and never on a short one or at the largest text', () => {
-  expect([pagerPins(844, 1), pagerPins(812, 1.353)]).toEqual([true, true]);
-  expect([pagerPins(667, 1), pagerPins(568, 1), pagerPins(844, 3.571)]).toEqual([false, false, false]);
+it('is pinned on a full height phone at the default text, and never on a short one or at enlarged text', () => {
+  expect([pagerPins(844, 1), pagerPins(812, 1), pagerPins(812, 0.823)]).toEqual([true, true, true]);
+  expect([pagerPins(736, 1), pagerPins(568, 1), pagerPins(812, 1.118), pagerPins(932, 1.353), pagerPins(844, 3.571)]).toEqual([false, false, false, false, false]);
 });
