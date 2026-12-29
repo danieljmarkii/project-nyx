@@ -140,6 +140,9 @@ const BURST_MIN = 2
 /** A whole day with no meal in it. One is enough: a cat's limit is 48 hours, and with a visit in
  *  between, no other phrase on the sheet names a meal. */
 const FED_GAP_DAYS = 2
+/** Or this long, whatever the calendar says: a meal just after midnight has only one day behind it
+ *  at 47 hours, and an hour more on the night the clocks go back (CUL-3475). */
+const FED_GAP_MS = 47 * 3_600_000
 /** Skin signs with no view and no noun here. Nothing logs them today; a record holding one gets
  *  no answer rather than one that leaves it out. */
 const UNNAMED_SIGNS: ReadonlySet<string> = new Set(['scratch', 'skin_reaction'])
@@ -352,7 +355,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     // "entries on all 14 days" over a pet nobody logged eating (adversarial pass 4, 3).
     const fed = entries.filter((e) => !!e.meal && !e.meal.treat)
     const last = fed[fed.length - 1]
-    if (last && todayIx - dayOf(last) >= FED_GAP_DAYS) {
+    if (last && (todayIx - dayOf(last) >= FED_GAP_DAYS || asOfMs - last.ms >= FED_GAP_MS)) {
       // Two bowls at one moment: the refused one is said, whichever id sorts last.
       const refused = fed.some((e) => e.ms === last.ms && e.meal!.rating === 'refused')
       facts.push({ id: 'last_meal', classes: ['sign'], required: true, parts: [{ t: `the last meal logged on ${say(dayOf(last))}${refused ? ', which was refused' : ''}` }] })
@@ -518,6 +521,21 @@ function chaptersOf(exams: readonly string[], trials: readonly TrialDays[], star
 /** Did something happen after `asOfMs` that an answer written then would now hide? */
 export function newerSign(rec: PetRecord, asOfMs: number, nowMs: number): boolean {
   return rec.entries.some((e) => e.ms > asOfMs && e.ms <= nowMs && takesDown(e, (type) => type in SIGNS))
+}
+
+/** Does the record now owe a fact that an answer written from `then` was never asked for? Time alone
+ *  can do it: a whole day with no meal owes the last one's date, with nothing logged to say so (CUL-3475).
+ *  A sign owed under another window is the same sign, and the answer's first part already has it. */
+export function owesMore(then: Sheet, now: Sheet): boolean {
+  const owed = (s: Sheet) => new Set(s.facts.filter((f) => f.required).map((f) => f.id.replace(/_(total|visit|recent)$/, '')))
+  const had = owed(then)
+  return [...owed(now)].some((subject) => !had.has(subject))
+}
+
+/** Did a meal come after an answer that says when the last one was? Its line is then wrong, and an
+ *  answer is written with that line far more often since `owesMore` (CUL-3475). */
+export function mealsBack(then: Sheet, rec: PetRecord, asOfMs: number, nowMs: number): boolean {
+  return then.facts.some((f) => f.id === 'last_meal') && rec.entries.some((e) => e.ms > asOfMs && e.ms <= nowMs && !!e.meal && !e.meal.treat)
 }
 
 /** The visit and trials an answer speaks from. "Since the last visit" is false after the next one. */
