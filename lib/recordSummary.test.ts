@@ -250,10 +250,10 @@ describe('the last meal, once it is owed (CUL-3489)', () => {
     const extra = (more: Partial<SummaryEntry>): SummaryEntry[] => [...phone(p), { id: 'new', type: 'meal', ms: NOW + 1000, touchedMs: NOW + 1000, note: null, meal: { foods: [{ key: 'x', name: null }], treat: false, rating: null, freeFed: false }, ...more }];
     const nowMs = at(-1, 0.5);
     expect(draw(a, extra({}), { nowMs })).not.toBeNull();
-    expect(draw(a, extra({ foodUnknown: true }), { nowMs })).toBeNull();
-    expect(draw(a, extra({ foodUnknown: true }), { nowMs: at(0, 23) })).not.toBeNull();
+    expect(draw(a, extra({ mealUnsure: true }), { nowMs })).toBeNull();
+    expect(draw(a, extra({ mealUnsure: true }), { nowMs: at(0, 23) })).not.toBeNull();
     // With no meal it is sure of, the first one stands, long past.
-    const none = phone(p).map((e): SummaryEntry => (e.meal ? { ...e, foodUnknown: true } : e));
+    const none = phone(p).map((e): SummaryEntry => (e.meal ? { ...e, mealUnsure: true } : e));
     expect(draw(a, none)).toBeNull();
   });
 

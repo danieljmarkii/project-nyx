@@ -466,6 +466,30 @@ describe('the last meal comes to be owed with nothing logged and nothing asked (
     expect(calls().slice(before)[0]).toBe('read');
   });
 
+  // Each row of an entry is pulled in its own step, and a connection can drop between any two.
+  it.each<[string, { meal?: [food: string | null, parts: number | null]; parts?: string[] }, boolean]>([
+    ['whole', { meal: ['t1', null] }, false],
+    ['without its food', { meal: ['zz', null] }, false],
+    ['without its meal', {}, false],
+    ['a bowl of two, without its foods', { meal: [null, 2], parts: ['y1', 'y2'] }, false],
+    ['a bowl of two, one a treat and one without its food', { meal: [null, 2], parts: ['t1', 'y2'] }, false],
+    ['a bowl of two, without either part', { meal: [null, 2] }, false],
+    ['a bowl of two, with one part', { meal: [null, 2], parts: ['t1'] }, false],
+    ['a real meal, whole', { meal: ['f1', null] }, true],
+  ])('another phone’s treat, pulled in part, puts nothing off: %s', async (_name, { meal, parts = [] }, stays) => {
+    run(`INSERT INTO food_items_cache (id, brand, product_name, format, food_type) VALUES ('t1', '', 'Bites', 'other', 'treat')`);
+    await open();
+    mockRead = unreached;
+    const id = event('meal', new Date(2026, 11, 21, 11, 30).toISOString());
+    if (meal) run(`INSERT INTO meals (id, event_id, pet_id, food_item_id, component_count, synced) VALUES (?, ?, ?, ?, ?, 1)`, `m-${id}`, id, NYX.id, ...meal);
+    parts.forEach((food, i) => run(`INSERT INTO meal_components (id, event_id, pet_id, position, food_item_id, food_label, share_source, updated_at) VALUES (?, ?, ?, ?, ?, 'x', 'unknown', ?)`, `${id}-${i}`, id, NYX.id, i, food, NOW.toISOString()));
+    await act(async () => { useSyncStore.setState((s) => ({ hydrationTick: s.hydrationTick + 1 })); });
+    await settle();
+    expect(words()).toEqual(up);
+    await minuteAt(MIDNIGHT + 1000);
+    expect([known(), words()]).toEqual([true, stays ? up : down]);
+  });
+
   it('under a warning about eating nothing goes: the server owes no such line there', async () => {
     mockSignal = { ...mockSignal, findings: [{ rank: 0, text: 'x', finding: EATING }] };
     await open();

@@ -4,7 +4,7 @@
 //
 // A DIFFERENCE HERE COSTS THE SUMMARY, NEVER A FACT. Where the two read a row differently the
 // counts differ, and the page is then the plain one (`lib/recordSummary.ts`). When the last meal was
-// is not a count, so a meal that may be a treat says so (`foodUnknown`, CUL-3489).
+// is not a count, so a meal that may be a treat says so (`mealUnsure`, CUL-3489).
 //
 // Looks are never read (T-8): their parent entry is excluded in the query, as on the server.
 // Rejects on a failed read: an unread record is not an empty one (C-12).
@@ -20,9 +20,9 @@ import { LOOK_EVENT_TYPE } from './monthReads';
  *  and so can an old meal marked refused today. */
 export interface SummaryEntry extends Entry {
   touchedMs: number;
-  /** It names a food this phone has not got, and nothing else in it is a meal: another phone's new
-   *  treat, say, before the foods are pulled. It reads as a meal here, and may not be one. */
-  foodUnknown?: true;
+  /** It reads as a meal here, and this phone can't show that it is one: another phone's new treat,
+   *  say, of which the entry has come and its meal, its foods or part of its bowl has not. */
+  mealUnsure?: true;
 }
 
 interface Row {
@@ -33,6 +33,7 @@ interface Row {
   updated_at: string | null;
   meal_updated_at: string | null;
   notes: string | null;
+  meal_row_id: string | null;
   food_item_id: string | null;
   food_row_id: string | null;
   food_type: string | null;
@@ -50,7 +51,7 @@ interface Row {
 /** Parameters: pet, the look's parent type. */
 export const SUMMARY_ENTRIES_SQL = `
   SELECT e.id, e.event_type, e.occurred_at, e.created_at, e.updated_at, m.updated_at AS meal_updated_at, e.notes,
-         m.food_item_id, f.id AS food_row_id, f.food_type, f.brand, f.product_name, m.intake_rating,
+         m.id AS meal_row_id, m.food_item_id, f.id AS food_row_id, f.food_type, f.brand, f.product_name, m.intake_rating,
          ma.medication_id, ma.medication_item_id, ma.adherence,
          c.drug_name, i.generic_name, w.weight_kg
     FROM events e
@@ -88,8 +89,10 @@ export async function readSummaryEntries(petId: string): Promise<SummaryEntry[]>
     const e: SummaryEntry = { id: r.id, type: r.event_type, ms, note: r.notes, touchedMs: touched(r, ms) };
     if (r.event_type === 'meal') {
       const bowl = bowls.get(r.id);
-      const foods = bowl ? bowl.components.map((c) => ({ named: c.foodItemId !== null, food: c.food })) : [{ named: r.food_item_id !== null, food: r.food_row_id === null ? null : { foodType: r.food_type } }];
-      if (foods.some((f) => f.named && f.food === null) && foods.every((f) => (f.food === null ? f.named : f.food.foodType === 'treat'))) e.foodUnknown = true;
+      // Shown by what is here, never by what is missing: each row is pulled in its own step.
+      const sure = bowl
+        ? bowl.status === 'mix' && bowl.components.some((c) => c.foodItemId === null || (c.food !== null && c.food.foodType !== 'treat'))
+        : r.meal_row_id !== null && (r.food_item_id === null || r.food_row_id !== null);
       e.meal = bowl
         ? {
             foods: bowl.components.map((c) => ({ key: c.foodItemId ?? c.foodKey, name: c.foodLabel || null })),
@@ -103,6 +106,7 @@ export async function readSummaryEntries(petId: string): Promise<SummaryEntry[]>
             rating: r.intake_rating,
             freeFed: isFreeFedIntakeMeal(r.food_item_id, ms, spans),
           };
+      if (!sure && !e.meal.treat) e.mealUnsure = true;
     } else if (r.event_type === 'medication') {
       const drug = r.drug_name ?? r.generic_name ?? null;
       e.dose = { drugKey: drugKeyOf(drug, r.medication_id ?? r.medication_item_id ?? r.id), drug, adherence: r.adherence };

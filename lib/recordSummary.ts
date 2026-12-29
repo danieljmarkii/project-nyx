@@ -286,7 +286,7 @@ export function drawnOf(answer: Answer, asOfMs: number, entries: readonly Summar
     if (day === null || said !== `${day}${refused ? ', which was refused' : ''}`) return null;
   }
   // One that may be a treat can't put off the last meal; with no other, the first of them stands.
-  const fedMs = latest(meals.filter((e) => !e.foodUnknown)) ?? (meals.length > 0 ? Math.min(...meals.map((e) => e.ms)) : null);
+  const fedMs = latest(meals.filter((e) => !e.mealUnsure)) ?? (meals.length > 0 ? Math.min(...meals.map((e) => e.ms)) : null);
   const unsaidMealMs = said === null && !at.eatingWarned ? fedMs : null;
   if (ranOut({ asOfMs, tz: at.tz, drawn: { unsaidMealMs } }, at.nowMs)) return null;
   const then = entries.filter((e) => e.ms <= asOfMs);
