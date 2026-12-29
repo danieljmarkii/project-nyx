@@ -688,7 +688,8 @@ export interface PhotoReadResult {
   incidentType: PhotoReadIncident | null
   /**
    *  - `cached`   — a usable read already existed; relayed, no run, no cap burn.
-   *  - `ran`      — a fresh read ran through the machinery and is relayed + persisted.
+   *  - `ran`      — a fresh read FINISHED and is relayed + persisted. Never a failed or gated run
+   *                 that came back over a row already finished (CUL-2209).
    *  - `capped`   — the daily photo-read limit is reached; no read this time (not "fine").
    *  - `unavailable` — the read couldn't run (flag off / failed / unreadable photo).
    *  - `no_photo` — the event has no photo to look at.
@@ -701,9 +702,14 @@ export interface PhotoReadResult {
    *  look" framing and separates a run from a relay for cost accounting. */
   ranLiveRead: boolean
   /** The relayable, override-aware read (present-only flags), or null when there's nothing
-   *  to relay (no run / no photo / capped / etc.). Never carries an "all clear" affordance. */
+   *  to relay. On any status but `ran` / `cached` it is the record's own read, there only because it
+   *  holds a call or a flag (`withStoredWarning`, or the row re-read after a failed run): the attempt brought nothing back, the warning stands.
+   *  Never carries an "all clear" affordance. */
   read: ProjectedRead | null
 }
+
+/** Did this attempt bring a read back? Else `read` is only a warning the record already held. */
+const readCameBack = (r: PhotoReadResult): boolean => r.status === 'ran' || r.status === 'cached'
 
 /** The pure plan for a read_photo call, decided over the already-fetched context. `run`
  *  is the only outcome that needs I/O (index.ts invokes the machinery); every other
@@ -767,27 +773,46 @@ export function planPhotoRead(
 // Defense-in-depth (never the net): the reassurance denylist gains the demonstrated leak
 // families, so even the model's recall framing can't drift into a photo verdict.
 
+const isStoolRead = (read: ProjectedRead): boolean => read.incidentType === 'stool_normal' || read.incidentType === 'diarrhea'
+
+/** What the read could not tell, said as a doubt: leaving it out would read like nothing was there. Never
+ *  about a sign another read of the entry found (`found`). */
+function readDoubt(read: ProjectedRead, found: readonly DerivedFlag[] = read.flags): string | null {
+  const f = read.fields
+  const doubt = [
+    (isStoolRead(read) ? f.stoolBloodPresent : f.bloodPresent) === 'unsure' && !found.includes('blood') && !found.includes('stool_blood') && 'blood',
+    f.foreignMaterialPresent === 'unsure' && !found.includes('foreign_material') && "something that doesn't look like food",
+  ].filter(Boolean)
+  return doubt.length > 0 ? `The read couldn't tell whether there was ${doubt.join(' or ')}.` : null
+}
+
 /** A concise, PRESENT-ONLY factual recount of a read's structured fields — the honest
  *  "what it looked like" (§7.7 permits "no blood or foreign material was flagged in this
  *  one" as a recount; being deterministic it can never drift to a wellness verdict). */
 function recountReadFacts(read: ProjectedRead): string {
   const f = read.fields
+  // What was not found is said only where the read looked for it and answered no: an unread photo leaves
+  // these empty and a doubtful one says unsure, on a finished row too (CUL-2209). Never beside a call.
+  const quiet = callWordsOf(read.tierWords) === null
+  const foreign = f.foreignMaterialNote ? `with ${f.foreignMaterialNote}` : "with something that doesn't look like food"
   const parts: string[] = []
-  if (read.incidentType === 'stool_normal' || read.incidentType === 'diarrhea') {
+  if (isStoolRead(read)) {
     if (f.stoolConsistency) parts.push(`${f.stoolConsistency.replace(/_/g, ' ')} stool`)
     if (read.flags.includes('stool_blood')) parts.push('with blood present')
     if (f.stoolMucusPresent === 'yes') parts.push('with mucus present')
-    if (!read.flags.includes('stool_blood')) parts.push('with no blood flagged')
+    if (read.flags.includes('foreign_material')) parts.push(foreign)
+    if (quiet && f.stoolBloodPresent === 'no' && !read.flags.includes('foreign_material')) parts.push('with no blood flagged')
   } else {
     const desc: string[] = []
     if (f.colour) desc.push(f.colour.replace(/_/g, ' '))
     if (Array.isArray(f.contents) && f.contents.length) desc.push(f.contents.map((c) => c.replace(/_/g, ' ')).join(', '))
     if (desc.length) parts.push(desc.join(' '))
     if (read.flags.includes('blood')) parts.push('with what looks like blood')
-    if (read.flags.includes('foreign_material')) parts.push(read.fields.foreignMaterialNote ? `with ${read.fields.foreignMaterialNote}` : "with something that doesn't look like food")
-    if (!read.flags.includes('blood') && !read.flags.includes('foreign_material')) parts.push('with no blood or foreign material flagged')
+    if (read.flags.includes('foreign_material')) parts.push(foreign)
+    if (quiet && f.bloodPresent === 'none_visible' && f.foreignMaterialPresent === 'no') parts.push('with no blood or foreign material flagged')
   }
-  return parts.length ? `Logged as ${parts.join(', ')}.` : ''
+  const facts = parts.length ? `Logged ${parts[0].startsWith('with ') ? '' : 'as '}${parts.join(', ')}.` : ''
+  return [facts, readDoubt(read)].filter(Boolean).join(' ')
 }
 
 /** Build the DETERMINISTIC owner-facing read line for a featured read_photo result. Never
@@ -803,6 +828,8 @@ export function buildReadLine(result: PhotoReadResult, petName: string): string 
       const read = result.read
       if (!read) return null
       const facts = recountReadFacts(read)
+      // The call leads, in the record's own words: the model's sentence may not carry it (CUL-2209).
+      const call = callWordsOf(read.tierWords)
       // read_text is the deterministic analyze-vomit text (monitor template on the no-flag
       // path — safe by construction). Hidden when dismissed → fall back to a safe generic.
       // CUL-1406: a stored read's dated correction is already inside readText, after the words
@@ -810,7 +837,7 @@ export function buildReadLine(result: PhotoReadResult, petName: string): string 
       const tail = read.readText
         ? read.readText
         : `A single photo on its own can't say how ${p} is doing. If you're worried, your vet is the best call.`
-      return [facts, tail].filter(Boolean).join(' ')
+      return [call && `${call}.`, facts, tail].filter(Boolean).join(' ')
     }
     case 'no_photo':
       return `There's no photo on that one to look at.`
@@ -850,22 +877,24 @@ export function callWordsOf(words: string | null): string | null {
  *  carries the actual read to the owner; the model's job is the recall framing only. */
 export function redactReadForModel(result: PhotoReadResult): Record<string, unknown> {
   const redFlags = result.read?.flags ?? []
-  const hasRead = result.status === 'ran' || result.status === 'cached'
+  const hasRead = readCameBack(result)
   const base = { kind: 'read_photo', eventId: result.eventId, eventType: result.eventType, status: result.status, ranLiveRead: result.ranLiveRead }
   // CUL-1512: a read whose words are a CALL hands the model those words, so it quotes the
   // record's "Call your vet now" rather than a phrase of its own. Escalate-only: a quiet
   // read's words ("Keep an eye out") are withheld here like every other no-flag detail. A
   // call can stand with no photo flag (a floor row the record alone raised), so this is its
   // own trigger, not a refinement of the flag branch.
-  const callWords = hasRead ? callWordsOf(result.read?.tierWords ?? null) : null
-  if (hasRead && (redFlags.length > 0 || callWords !== null)) {
+  // CUL-2209: the same for a warning the record held before an attempt that brought nothing back.
+  const callWords = callWordsOf(result.read?.tierWords ?? null)
+  if (redFlags.length > 0 || callWords !== null) {
     // Escalation — the model IS told the present flag (and the call) so it can lead with it.
     const escalation: Record<string, unknown> = { ...base }
     if (redFlags.length > 0) escalation.red_flags = redFlags
     if (callWords !== null) escalation.read_words = callWords
-    escalation.guidance = callWords !== null
+    const attempt = hasRead ? '' : 'This attempt brought no new read back, but the record already holds a warning for this one, and it still stands. '
+    escalation.guidance = attempt + (callWords !== null
       ? `This read says "${callWords}". Quote those words exactly, lead with them${redFlags.length > 0 ? ', name the red flag plainly' : ''}, and route to the vet. The factual read summary is shown to the owner directly; do not add a wellness verdict.`
-      : 'A red flag is present in this photo — lead by naming that concern plainly and route to the vet. The factual read summary is shown to the owner directly; do not add a wellness verdict.'
+      : 'A red flag is present in this photo — lead by naming that concern plainly and route to the vet. The factual read summary is shown to the owner directly; do not add a wellness verdict.')
     return escalation
   }
   if (hasRead) {
@@ -905,24 +934,46 @@ export function mentionsPhotoAppearance(text: string): boolean {
   return PHOTO_REFERENCE_RE.test(text ?? '')
 }
 
-/** True when the most-recent read_photo captured this turn is anything OTHER than a real
- *  present-flag escalation — i.e. the reassurance-on-absence risk cases that trigger the
- *  reference bar: a no-flag ran/cached read, OR a capped/unavailable/no_photo/budget/
- *  not_found/unsupported read (where there is no read at all, so a model "it looked clear"
- *  is a pure fabrication — round-3 residual 2). ONLY a real present-flag read, or a read whose
- *  words are a call, is exempt (the model SHOULD name the concern — escalate). */
-export function featuredNonEscalatingRead(captured: { name: string; result: unknown }[]): boolean {
-  for (let i = captured.length - 1; i >= 0; i--) {
-    if (captured[i].name !== 'read_photo') continue
-    const r = captured[i].result as PhotoReadResult
-    // A read whose words are a CALL is an escalation too (CUL-1512): a call the record raised
-    // with no photo flag hands the model its words to lead with, and scrubbing that headline
-    // would soften the call the record shows. Same test as redactReadForModel's, one helper.
-    const isEscalation = (r.status === 'ran' || r.status === 'cached') && !!r.read &&
-      (r.read.flags.length > 0 || callWordsOf(r.read.tierWords) !== null)
-    return !isEscalation
+/** The tools that open entries by looking them up, each carrying the read the record holds. */
+export const RECALL_TOOLS: ReadonlySet<string> = new Set(['recent_events', 'recall_event', 'last_symptom'])
+
+/** A photo this question already read, asked for again: the same read, with no second run. A repeat that
+ *  failed would hand the model the older, softer record over what the first one found. */
+export function readAlready(captured: readonly { name: string; result: unknown }[], eventId: string): PhotoReadResult | null {
+  const before = photosAsked(captured).get(eventId)
+  return before && readCameBack(before) ? { ...before, status: 'cached', ranLiveRead: false } : null
+}
+
+/** Each photo this question asked to read, by entry, with its latest attempt. An attempt that brought
+ *  nothing back never stands in for one that did. */
+function photosAsked(captured: readonly { name: string; result: unknown }[]): Map<string | null, PhotoReadResult> {
+  const photos = new Map<string | null, PhotoReadResult>()
+  for (const c of captured) {
+    if (c.name !== 'read_photo') continue
+    const r = c.result as PhotoReadResult
+    const before = photos.get(r.eventId)
+    photos.delete(r.eventId) // re-inserted, so the last one asked is last
+    photos.set(r.eventId, before && readCameBack(before) && !readCameBack(r) ? before : r)
   }
-  return false
+  return photos
+}
+
+/** Does this read hold a call or a present flag? */
+export function holdsWarning(read: ProjectedRead | null): read is ProjectedRead {
+  // A read whose words are a CALL is an escalation too (CUL-1512): a call the record raised with no
+  // photo flag. Same test as redactReadForModel's, one helper.
+  return !!read && (read.flags.length > 0 || callWordsOf(read.tierWords) !== null)
+}
+
+/** True when the last photo this question asked to read is anything OTHER than a real escalation,
+ *  i.e. the reassurance-on-absence risk cases that trigger the reference bar: a no-flag ran/cached read,
+ *  OR an attempt with no read (capped/unavailable/no_photo/budget/not_found/unsupported), where a model
+ *  "it looked clear" is a pure fabrication (round-3 residual 2), a warning the record already held
+ *  included. A sentence this cuts may have been a warning, so a warning in hand takes the headline
+ *  (finalizeAnswer). An earlier photo is screenPhotoWords' to judge, a sentence at a time. */
+export function featuredNonEscalatingRead(captured: { name: string; result: unknown }[]): boolean {
+  const last = [...photosAsked(captured).values()].at(-1)
+  return !!last && !(readCameBack(last) && holdsWarning(last.read))
 }
 
 /** How loud each call is, loudest first; a flag with no call comes after them all. */
@@ -933,46 +984,197 @@ const FLAG_WORDS: Readonly<Record<DerivedFlag, string>> = {
   stool_blood: 'blood in the stool',
 }
 
-/** A question that ended without the model's words (a stop, a failed request, a refused draft)
- *  still says every warning Ask has in hand: it never goes missing with the sentence that would have
- *  carried it (CUL-3456). One dated statement per entry, loudest first, then newest; all of them, so
- *  a softer call never stands in for a louder one. PRESENCE ONLY: never what was not found, since an
- *  entry can hold a call over a photo nothing read. With no warning in hand, nothing is added. A
- *  fresh photo read that failed falls back to the read already stored. Sends nothing to the model. */
+export interface WarningInHand {
+  id: string
+  /** The entry's day and the warning's first words: a headline on its own. */
+  lead: string
+  /** The whole warning, dated. */
+  text: string
+  /** The read's own words, when it holds a call. */
+  readText: string | null
+  call: string | null
+  flags: DerivedFlag[]
+}
+
+/** Every warning Ask has in hand, one dated statement per entry, loudest first, then newest; all of
+ *  them, so a softer call never stands in for a louder one. PRESENCE ONLY: never what was not found,
+ *  since an entry can hold a call over a photo nothing read. A photo attempt that brought nothing back
+ *  falls back to the read already stored. */
+function warningsInHand(
+  captured: readonly { name: string; result: unknown }[],
+  ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone'>,
+): WarningInHand[] {
+  // Every entry this question opened, with every read of it in hand. They are joined, never swapped: the
+  // record as it stood before a live read can be softer than what that read found, or hold a sign it
+  // does not, so the loudest call and every flag are kept.
+  const reads = new Map<string, ProjectedRead[]>()
+  const hold = (id: string, read: ProjectedRead | null | undefined) => reads.set(id, [...(reads.get(id) ?? []), ...(read ? [read] : [])])
+  for (const c of captured) {
+    const r = (c.result ?? {}) as { eventId?: string | null; read?: ProjectedRead | null; event?: RecalledEvent | null; events?: RecalledEvent[] }
+    if (c.name === 'read_photo') {
+      if (r.eventId) hold(r.eventId, r.read)
+    } else if (RECALL_TOOLS.has(c.name)) {
+      for (const e of [...(r.events ?? []), r.event]) if (e) hold(e.id, e.cachedRead)
+    }
+  }
+  const rank = (read: ProjectedRead) => { const call = callWordsOf(read.tierWords); return call === null ? CALL_LOUDNESS.length : CALL_LOUDNESS.indexOf(call) }
+  return [...reads].flatMap(([id, inHand]) => {
+    const stored = inHand.length === 0 ? storedRead(ctx, id) : null
+    const held = (stored ? [stored] : inHand).filter(holdsWarning)
+    if (held.length === 0) return []
+    // The newest of the loudest.
+    const loudest = [...held].reverse().sort((a, b) => rank(a) - rank(b))[0]
+    const call = callWordsOf(loudest.tierWords)
+    const flags = [...new Set(held.flatMap((h) => h.flags))]
+    const event = ctx.events.find((e) => e.id === id)
+    // A call word this list does not rank is still a call: it goes first, never last.
+    const loudness = rank(loudest)
+    const found = flags.length > 0 ? `Logged with ${flags.map((f) => FLAG_WORDS[f]).join(' and ')}.` : null
+    const day = entryDay(event, ctx.timezone)
+    return [{
+      id, loudness, at: event?.occurredAt ?? '',
+      lead: `${day}: ${call ? `${call}.` : found}`,
+      text: `${day}: ${[call && `${call}.`, found, readDoubt(held[held.length - 1], flags)].filter(Boolean).join(' ')}`,
+      readText: call ? loudest.readText : null,
+      call, flags,
+    }]
+  }).sort((a, b) => a.loudness - b.loudness || b.at.localeCompare(a.at))
+}
+
+/** The read the record holds for a live entry. A read outlives its deleted entry, so the entry is
+ *  asked for too. */
+function storedRead(ctx: Pick<AskDataContext, 'events' | 'reads'>, id: string): ProjectedRead | null {
+  const stored = ctx.events.some((e) => e.id === id && e.deletedAt == null) ? ctx.reads.find((r) => r.eventId === id) : undefined
+  return stored ? projectCachedRead(stored) : null
+}
+
+/** A photo attempt that brought nothing back, with the warning the record already holds for that entry
+ *  beside its outcome (CUL-2209). A quiet stored read is not attached: it says nothing that is owed. */
+export function withStoredWarning(result: PhotoReadResult, ctx: Pick<AskDataContext, 'events' | 'reads'>): PhotoReadResult {
+  if (result.read || readCameBack(result) || !result.eventId) return result
+  const held = storedRead(ctx, result.eventId)
+  return holdsWarning(held) ? { ...result, read: held } : result
+}
+
+const tapToWarnings = (warnings: readonly WarningInHand[]): AnswerProvenance['tapThrough'] => ({ kind: 'events', eventIds: warnings.map((w) => w.id) })
+
+/** A question that ended without the model's words (a decline, a stop, a failed request, a refused
+ *  draft) still says every warning Ask has in hand: it never goes missing with the sentence that would
+ *  have carried it (CUL-3456, CUL-2209). With no warning in hand, nothing is added. Sends nothing to
+ *  the model. */
 export function withWarningsInHand(
   body: AskAnswerBody,
   captured: readonly { name: string; result: unknown }[],
   ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone'>,
   wordsUnread: boolean,
 ): AskAnswerBody {
-  // Every entry this question opened, with the freshest read of it.
-  const reads = new Map<string, ProjectedRead | null>()
-  for (const c of captured) {
-    const r = (c.result ?? {}) as { eventId?: string | null; read?: ProjectedRead | null; event?: RecalledEvent | null; events?: RecalledEvent[] }
-    if (c.name === 'read_photo') {
-      if (r.eventId) reads.set(r.eventId, r.read ?? reads.get(r.eventId) ?? null)
-    } else if (c.name === 'recent_events' || c.name === 'recall_event' || c.name === 'last_symptom') {
-      for (const e of [...(r.events ?? []), r.event]) if (e) reads.set(e.id, reads.get(e.id) ?? e.cachedRead)
-    }
-  }
-  const warnings = [...reads].flatMap(([id, inHand]) => {
-    const stored = ctx.reads.find((r) => r.eventId === id)
-    const read = inHand ?? (stored ? projectCachedRead(stored) : null)
-    const call = callWordsOf(read?.tierWords ?? null)
-    const flags = read?.flags ?? []
-    if (call === null && flags.length === 0) return []
-    const event = ctx.events.find((e) => e.id === id)
-    // A call word this list does not rank is still a call: it goes first, never last.
-    const loudness = call === null ? CALL_LOUDNESS.length : CALL_LOUDNESS.indexOf(call)
-    const found = flags.length > 0 ? `Logged with ${flags.map((f) => FLAG_WORDS[f]).join(' and ')}.` : null
-    return [{ id, loudness, at: event?.occurredAt ?? '', text: `${entryDay(event, ctx.timezone)}: ${[call && `${call}.`, found].filter(Boolean).join(' ')}` }]
-  }).sort((a, b) => a.loudness - b.loudness || b.at.localeCompare(a.at))
+  const warnings = warningsInHand(captured, ctx)
   if (warnings.length === 0) return body
   return {
     ...body,
     readLine: [...warnings.map((w) => w.text), ...(wordsUnread ? [WORDS_UNREAD_LINE] : [])].join(' '),
-    provenance: { window: null, denominator: null, tapThrough: { kind: 'events', eventIds: warnings.map((w) => w.id) } },
+    provenance: { window: null, denominator: null, tapThrough: tapToWarnings(warnings) },
   }
+}
+
+/** A finished answer's photo line, and the warnings it carries (CUL-2209). Once a photo was asked for,
+ *  or the model's words cannot carry what was opened (`wordsCannot`: dropped whole beside a visit, or
+ *  written before a result came back), it lists every warning on every entry the question opened. The
+ *  entries only recalled count: "what did the last two look like" recalls the one already read and asks
+ *  for the photo of the other, and a quiet line about that one, with the model silent on the first,
+ *  reads as the answer to both. With no photo asked for and the model's words standing, this says
+ *  nothing: they carry what they recalled (rule 11). */
+export function photoLineFor(
+  captured: readonly { name: string; result: unknown }[],
+  ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone' | 'petName'>,
+  wordsCannot: boolean,
+): { line: string | null; warnings: WarningInHand[]; tapThrough: AnswerProvenance['tapThrough']; unread: boolean } {
+  const photos = photosAsked(captured)
+  const warnings = photos.size > 0 || wordsCannot ? warningsInHand(captured, ctx) : []
+  const tapThrough = warnings.length > 0 ? tapToWarnings(warnings) : null
+  // Each photo's own line. Where the reply is about several entries a line names its day, or it reads as
+  // the answer to them all, and "that photo" as the wrong one.
+  const recalled = captured.flatMap((c) => {
+    const r = (c.result ?? {}) as { event?: RecalledEvent | null; events?: RecalledEvent[] }
+    return RECALL_TOOLS.has(c.name) ? [...(r.events ?? []), r.event].flatMap((e) => (e && PHOTO_READ_EVENT_TYPES.has(e.type) ? [e.id] : [])) : []
+  })
+  const several = new Set([...photos.keys(), ...recalled, ...warnings.map((w) => w.id)]).size > 1
+  const lines = [...photos.values()].flatMap((r) => {
+    const own = buildReadLine(r, ctx.petName)
+    return own === null ? [] : [{ r, own, day: entryDay(ctx.events.find((e) => e.id === r.eventId), ctx.timezone) }]
+  })
+  // One sentence per outcome, naming every day it is true of.
+  const say = (some: typeof lines): string[] => {
+    const days = new Map<string, string[]>()
+    for (const l of some) days.set(l.own, [...new Set([...(days.get(l.own) ?? []), l.day])])
+    return [...days].map(([own, d]) => (several ? `${d.join(' and ')}: ${own}` : own))
+  }
+  const last = lines.at(-1) ?? null
+  const unread = [...photos.values()].some((r) => !readCameBack(r))
+  // Every photo that brought no answer is said, so one photo's line never covers for another.
+  const unanswered = lines.filter((l) => !holdsWarning(l.r.read) && !readAnswered(l.r) || !readCameBack(l.r))
+  if (warnings.length === 0) {
+    return { line: say(last && !unanswered.includes(last) ? [...unanswered, last] : unanswered).join(' ') || null, warnings, tapThrough, unread }
+  }
+  const [first] = warnings
+  const lastRead = last && readCameBack(last.r) ? last.r.read : null
+  // One photo, and its own read says the whole warning: its full line.
+  if (last && lastRead && !several && callWordsOf(lastRead.tierWords) === first.call && lastRead.flags.length === first.flags.length) return { line: last.own, warnings, tapThrough, unread }
+  // The warnings, and a quiet photo beside them goes unsaid. What was not answered comes after, so a
+  // warning is never taken for what a new read found.
+  const said = warnings.map((w) => [w.text, photos.has(w.id) ? w.readText : null].filter(Boolean).join(' '))
+  return { line: [...said, ...say(unanswered)].join(' '), warnings, tapThrough, unread }
+}
+
+/** Did a read come back that looked for every sign and answered no to each? A finished read of a photo
+ *  it could not make out leaves them empty or unsure. */
+function readAnswered(r: PhotoReadResult): boolean {
+  if (!readCameBack(r) || !r.read) return false
+  const f = r.read.fields
+  return isStoolRead(r.read) ? f.stoolBloodPresent === 'no' && f.foreignMaterialPresent !== 'unsure' : f.bloodPresent === 'none_visible' && f.foreignMaterialPresent === 'no'
+}
+
+// The denial must govern the sign ("no blood", "blood was not seen"), so "not eating since the bloody
+// vomit" is none.
+const SIGN = String.raw`(?:(?:visible|obvious|fresh|signs?|traces?|of|any|a|the) )*(?:blood\w*|foreign (?:material|objects?|body|bodies))`
+const SIGN_DENIAL_RE = new RegExp(
+  String.raw`\b(?:no|without|free of|free from|nothing like|neither (?:one |of them )?(?:had|has|held|showed|shows|contained)|(?:did|does|do|was|were|is|are|had|has)(?: not|n['’]t) (?:have |show |contain |hold |include )?) ?${SIGN}\b|\bnothing (?:bloody|foreign)\b|\bblood[- ]free\b|\b${SIGN} (?:(?:was|were|is|are|did|has|had)(?: not|n['’]t|  ?never)|never)\b`, 'i')
+// Every word a sentence may hold and still be nothing but "that one was quiet". CLOSED on purpose: a list
+// of words that save a sentence kept missing one ("skipped dinner", "gums look pale"), and each miss
+// deleted a warning no code restates. A word not here keeps the sentence.
+const QUIET_WORDS: ReadonlySet<string> = new Set((
+  'a an the this that these those it its her his their there and or in on of from for with to at all any no not never nothing neither nor none either both without free like ' +
+  'one ones first second third last latest later earlier other two photo photos image images picture pictures pic read reads result results scan analysis vomit vomits stool stools entry ' +
+  'was were is are did does do had has have been be came back turned up out showed shows show shown seen found noted logged flagged visible obvious fresh sign signs trace traces spotted contained contain ' +
+  'looks looked look looking seems seemed appears appeared clear clean negative blood bloody foreign material object objects blood-free ' +
+  'mon monday tue tuesday wed wednesday thu thursday fri friday sat saturday sun sunday jan january feb february mar march apr april may jun june jul july aug august sep sept september oct october nov november dec december today yesterday'
+).split(' '))
+const onlyQuietWords = (sentence: string, petName: string): boolean =>
+  (sentence.replaceAll(petName, 'it').toLowerCase().replace(/’/g, "'").match(/[\p{L}\d'-]+/gu) ?? []).every((w) => /^\d+(?:st|nd|rd|th)?$/.test(w) || QUIET_WORDS.has(w.replace(/n't$|'s$/, '')))
+
+// "Nothing came out" is a straining pet, not a photo.
+const ABOUT_A_PHOTO_RE = /\b(?:photos?|images?|pictures?|pic|reads?|results?|scan|analysis|ones?)\b/i
+// It must call the photo quiet: "that seems to be the third one today" is a count, and "did not look
+// clear" a worry.
+const QUIET_VERDICT_RE = /\b(?:clear|clean|negative|nothing)\b/i
+const NEGATED_RE = /\bnot\b|n['’]t\b/i
+const SIGN_RE = new RegExp(String.raw`\b${SIGN}\b`, 'i')
+
+/** Is this sentence nothing but "there was no blood / foreign object in that photo"? */
+export const deniesSign = (sentence: string, petName: string): boolean =>
+  SIGN_DENIAL_RE.test(sentence) && ABOUT_A_PHOTO_RE.test(sentence) && (sentence.match(new RegExp(SIGN_RE.source, 'gi')) ?? []).length === 1 && onlyQuietWords(sentence, petName)
+
+/** The model's words with what a photo's own line must say instead taken out (CUL-2209). When the last
+ *  photo it heard back on is no escalation, any mention of a photo drops the whole field, as before.
+ *  Otherwise `sentences` (a warning in hand, or a photo nobody read) drops a sentence that says only
+ *  that a photo was quiet. This is a tidy, never the protection: a warning in hand takes the headline
+ *  whatever the model wrote, so when in doubt a sentence stays. */
+export function screenPhotoWords(text: string, captured: { name: string; result: unknown }[], sentences: boolean, petName: string): string {
+  if (featuredNonEscalatingRead(captured) && mentionsPhotoAppearance(text)) return ''
+  if (!sentences) return text
+  const said = text.split(/(?<=[.?])\s+/)
+  const kept = said.filter((s) => !deniesSign(s, petName) && !(mentionsPhotoAppearance(s) && ABOUT_A_PHOTO_RE.test(s) && QUIET_VERDICT_RE.test(s) && !NEGATED_RE.test(s) && !SIGN_RE.test(s) && onlyQuietWords(s, petName)))
+  return kept.length === said.length ? text : kept.join(' ')
 }
 
 /** The entry's day where the pet lives, or no day at all when it can't be placed on one. */
@@ -1617,7 +1819,7 @@ export function buildDeflection(reason: DeflectionReason, petName: string, clari
     component: null,
     provenance: null,
     safetyLead: null, // set structurally by the I/O layer from the engine's live findings
-    readLine: null, // a deflection features no photo read
+    readLine: null, // withWarningsInHand adds what Ask already read
     followups,
     conversationCredited: false,
     generalMode: false,
