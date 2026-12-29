@@ -15,7 +15,6 @@ import { router } from 'expo-router';
 import { ChevronLeft, Mail } from 'lucide-react-native';
 import { supabase } from '../../lib/supabase';
 import { WhorlSpinner } from '../../components/brand/WhorlSpinner';
-import { updateOwnerName } from '../../lib/profile';
 import { colorRoles, theme } from '../../constants/theme';
 import { SOCIAL_AUTH_ENABLED } from '../../constants/flags';
 import { PRIVACY_POLICY_URL, TERMS_URL } from '../../constants/links';
@@ -37,9 +36,9 @@ import { ThemedText } from '../../components/ui/ThemedText';
 //     the store-readiness hardening pass (S3) — v1 nudges, never blocks.
 //
 // Why owner name lands here: until 2026-07-03 nothing wrote user_profiles names,
-// so the vet report printed "Owner: not recorded". updateOwnerName persists
-// first/last + a derived display_name = "First Last" so generate-report's existing
-// display_name read keeps working with no report-side change.
+// so the vet report printed "Owner: not recorded". This screen only parks the name on
+// the auth user; `claimSignUpName` (lib/profile.ts) moves it to the profile once a
+// session starts, whichever way the owner signs in (CUL-3440).
 //
 // Why the name is asked, never required (CUL-1840, D10 on CUL-1825): App Review
 // 5.1.1 says an account asks only for what the app needs to run, and nothing runs
@@ -84,11 +83,10 @@ export default function SignupScreen() {
         // the Supabase redirect allowlist — it is refused otherwise, and every link
         // dead-ends.
         emailRedirectTo: confirmRedirectUrl(),
-        // Park the owner's name on the auth user so the confirm screen can write it
-        // to user_profiles once a session exists. With confirmation ON the write
-        // below never runs (no session ⇒ RLS rejects it) and the app may be killed
-        // before the link is tapped, so metadata is the only place the name
-        // survives the gap — see lib/emailConfirm.ownerNameFromMetadata.
+        // Park the owner's name on the auth user. With confirmation ON there is no
+        // session to write her profile with, and the app may be killed before the link
+        // is tapped, so metadata is the only place the name survives the gap. The root
+        // hook (hooks/useClaimSignUpName.ts) claims it when a session starts.
         data: { first_name: firstName.trim(), last_name: lastName.trim() },
       },
     });
@@ -121,27 +119,13 @@ export default function SignupScreen() {
         return;
       }
       // A genuine new account awaiting confirmation → the soft verify state.
-      // We cannot write the owner name here: there is no authenticated session, so
-      // the RLS-scoped user_profiles write (auth.uid() = id) would be rejected. In
-      // v1's realistic config (email confirmation OFF) we never reach this branch —
-      // the session-present path below writes the name. Deferring the confirmation-on
-      // name write to the post-verify session is an S3 hardening concern.
       setVerifyEmail(cleanEmail);
       return;
     }
 
-    // Session present (email confirmation disabled — v1's config): we're
-    // authenticated, so write the owner name, then into onboarding. The write is
-    // best-effort — a network hiccup on it must not trap the user on this screen;
-    // the name is re-enterable in Profile, and updateOwnerName logs its own failure
-    // (no silent failure). display_name is derived inside the helper.
-    // A blank name skips the write: the trigger's row already holds nulls, and a
-    // write of nothing is a network call that can only fail.
-    if (data.user && (firstName.trim() || lastName.trim())) {
-      await updateOwnerName(data.user.id, firstName, lastName);
-    }
-    // The user_profiles row itself is created by the Supabase trigger on the
-    // auth.users insert; the upsert in updateOwnerName also creates it if absent.
+    // Session present (email confirmation disabled): straight into onboarding. The
+    // user_profiles row is created by the Supabase trigger on the auth.users insert, and
+    // the root hook fills the name in the background, so neither can hold the owner here.
     // First stop is the veterinary-disclaimer acknowledgment (B-270) — before any
     // pet data is entered — which then hands off to pet setup.
     router.replace('/onboarding/disclaimer');

@@ -2,14 +2,13 @@ import { render, fireEvent, waitFor } from '@testing-library/react-native';
 import { Linking } from 'react-native';
 import { router } from 'expo-router';
 import { supabase } from '../../lib/supabase';
-import { updateOwnerName } from '../../lib/profile';
 import { PRIVACY_POLICY_URL, TERMS_URL } from '../../constants/links';
 import SignupScreen from './signup';
 
 // Covers the load-bearing auth path (B-251 PR 6 AC): validation gate, the
 // session-present name write + onboarding route, the soft-verify branch, and the
 // already-registered redirect. Pure validation copy lives in lib/authValidation
-// (unit-tested there); the name derive/write lives in lib/profile (tested there) —
+// (unit-tested there); the name's move to the profile lives in lib/profile (tested there) —
 // here we lock the SCREEN's wiring of those pieces.
 
 jest.mock('expo-router', () => ({
@@ -18,7 +17,6 @@ jest.mock('expo-router', () => ({
 jest.mock('../../lib/supabase', () => ({
   supabase: { auth: { signUp: jest.fn(), resend: jest.fn() } },
 }));
-jest.mock('../../lib/profile', () => ({ updateOwnerName: jest.fn() }));
 // SafeAreaView needs a provider in a real tree; pass it through headless.
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');
@@ -27,7 +25,6 @@ jest.mock('react-native-safe-area-context', () => {
 
 const mockSignUp = supabase.auth.signUp as jest.Mock;
 const mockReplace = router.replace as jest.Mock;
-const mockUpdateOwnerName = updateOwnerName as jest.Mock;
 
 function fillValidForm(utils: ReturnType<typeof render>, emailValue = 'jordan@email.com') {
   fireEvent.changeText(utils.getByTestId('signup-first-name'), 'Jordan');
@@ -38,7 +35,6 @@ function fillValidForm(utils: ReturnType<typeof render>, emailValue = 'jordan@em
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockUpdateOwnerName.mockResolvedValue({ status: 'written' });
 });
 
 describe('SignupScreen — brand mark', () => {
@@ -123,8 +119,7 @@ describe('SignupScreen — validation gate', () => {
 describe('SignupScreen — session present (email confirmation off)', () => {
   it('signs up with no name at all — App Review 5.1.1, D10 on CUL-1825', async () => {
     // The defect this pins: a required name blocked an account on data nothing
-    // runs on. A blank name must reach signUp and onboarding, and skip the
-    // owner-name write (the trigger's row already holds nulls).
+    // runs on. A blank name must reach signUp and onboarding.
     mockSignUp.mockResolvedValue({ data: { user: { id: 'u1' }, session: { access_token: 't' } }, error: null });
     const utils = render(<SignupScreen />);
     fireEvent.changeText(utils.getByTestId('signup-email'), 'jordan@email.com');
@@ -135,10 +130,9 @@ describe('SignupScreen — session present (email confirmation off)', () => {
     expect(mockSignUp).toHaveBeenCalledWith(
       expect.objectContaining({ email: 'jordan@email.com', password: 'password123' }),
     );
-    expect(mockUpdateOwnerName).not.toHaveBeenCalled();
   });
 
-  it('writes a first name alone when that is all the owner gave', async () => {
+  it('parks a first name alone when that is all the owner gave', async () => {
     mockSignUp.mockResolvedValue({ data: { user: { id: 'u1' }, session: { access_token: 't' } }, error: null });
     const utils = render(<SignupScreen />);
     fireEvent.changeText(utils.getByTestId('signup-first-name'), 'Sam');
@@ -147,10 +141,10 @@ describe('SignupScreen — session present (email confirmation off)', () => {
     fireEvent.press(utils.getByTestId('signup-submit'));
 
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/onboarding/disclaimer'));
-    expect(mockUpdateOwnerName).toHaveBeenCalledWith('u1', 'Sam', '');
+    expect(mockSignUp.mock.calls[0][0].options.data).toEqual({ first_name: 'Sam', last_name: '' });
   });
 
-  it('signs up with the trimmed email, writes the owner name, and routes to onboarding', async () => {
+  it('signs up with the trimmed email, parks the owner name, and routes to onboarding', async () => {
     mockSignUp.mockResolvedValue({
       data: { session: { access_token: 't' }, user: { id: 'u1', identities: [{}] } },
       error: null,
@@ -168,28 +162,10 @@ describe('SignupScreen — session present (email confirmation off)', () => {
         // confirmation link drops the owner on a web page.
         emailRedirectTo: 'nyx:///confirm',
         // Parked on the auth user because with confirmation ON there is no session
-        // to write user_profiles with — the confirm screen writes it once there is.
+        // to write user_profiles with — claimSignUpName (lib/profile) moves it once there is.
         data: { first_name: 'Jordan', last_name: 'Rivera' },
       },
     });
-    expect(mockUpdateOwnerName).toHaveBeenCalledWith('u1', 'Jordan', 'Rivera');
-  });
-
-  it('still routes to onboarding when the owner-name write fails (best-effort, non-blocking)', async () => {
-    // The name write is intentionally best-effort — a hiccup on it must not trap
-    // the user on the account screen (the name is re-enterable in Profile, and
-    // updateOwnerName logs its own failure). Routing must proceed regardless.
-    mockSignUp.mockResolvedValue({
-      data: { session: { access_token: 't' }, user: { id: 'u1', identities: [{}] } },
-      error: null,
-    });
-    mockUpdateOwnerName.mockResolvedValue({ status: 'error' });
-    const utils = render(<SignupScreen />);
-    fillValidForm(utils);
-    fireEvent.press(utils.getByTestId('signup-submit'));
-
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/onboarding/disclaimer'));
-    expect(mockUpdateOwnerName).toHaveBeenCalled();
   });
 });
 
@@ -204,9 +180,7 @@ describe('SignupScreen — no session (email confirmation on)', () => {
     fireEvent.press(utils.getByTestId('signup-submit'));
 
     await waitFor(() => expect(utils.getByText('Check your inbox')).toBeTruthy());
-    // Soft, not enforced: the name is NOT written (no auth session) and we do not
-    // route into the app.
-    expect(mockUpdateOwnerName).not.toHaveBeenCalled();
+    // Soft, not enforced: we do not route into the app.
     expect(mockReplace).not.toHaveBeenCalled();
     expect(utils.getByTestId('verify-resend')).toBeTruthy();
     expect(utils.getByTestId('verify-continue')).toBeTruthy();

@@ -189,20 +189,15 @@ export interface OwnerNameMetadata {
 /**
  * The owner's name as `signUp` stashed it in user metadata.
  *
- * WHY IT GOES THROUGH METADATA AT ALL. `signup.tsx` writes first/last to
- * `user_profiles` right after signup — but only on the branch where `signUp`
- * returns a session. With email confirmation ON there is no session at that
- * moment (RLS would reject the write, `auth.uid()` being null), and by the time
- * the owner taps the emailed link the app may have been killed, so the names are
- * no longer in memory either. Left unaddressed, turning confirmation on would
- * silently reintroduce "Owner: not recorded" on every vet report — the exact
- * regression B-251 PR 6 fixed. Passing them through `options.data` parks them on
- * the auth user until a session exists to write them with.
+ * WHY IT GOES THROUGH METADATA AT ALL. With email confirmation ON there is no session
+ * at sign up (RLS would reject a profile write, `auth.uid()` being null), and by the time
+ * the owner taps the emailed link the app may have been killed, so the names are no longer
+ * in memory either. `options.data` parks them on the auth user until a session exists;
+ * `claimSignUpName` (lib/profile.ts) then moves them to the profile and removes this copy.
  *
  * Tolerant by design: metadata is untyped JSON from the server, and a missing or
  * malformed name must never break a confirmation. Returns null when there is
- * nothing worth writing, and the caller simply skips the write — the name stays
- * re-enterable in Profile.
+ * nothing worth writing, and the caller skips the write.
  */
 export function ownerNameFromMetadata(metadata: unknown): OwnerNameMetadata | null {
   if (!metadata || typeof metadata !== 'object') return null;

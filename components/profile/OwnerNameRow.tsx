@@ -6,7 +6,7 @@ import { ThemedText } from '../ui/ThemedText';
 import { colorRoles, theme } from '../../constants/theme';
 import { WhorlSpinner } from '../brand/WhorlSpinner';
 import { useAuthStore } from '../../store/authStore';
-import { fetchDisplayName, updateDisplayName } from '../../lib/profile';
+import { fetchDisplayName, saveOwnerName } from '../../lib/profile';
 
 // OwnerNameRow — the Account card's "Your name" field (vet-report spec §7.1).
 //
@@ -52,9 +52,10 @@ export function OwnerNameRow() {
   const dirty = draft.trim() !== (savedName ?? '');
 
   const handleSave = async () => {
-    if (!userId || saving) return;
+    // Return on an untouched field is no edit: after a failed load it would clear her name.
+    if (!userId || saving || !dirty) return;
     setSaving(true);
-    const result = await updateDisplayName(userId, draft);
+    const result = await saveOwnerName(userId, draft);
     setSaving(false);
     if (result.status === 'written') {
       setSavedName(result.displayName);

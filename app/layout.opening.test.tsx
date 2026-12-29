@@ -111,6 +111,7 @@ jest.mock('../lib/examRoomCopy', () => ({ clearExamCopy: () => {} }));
 jest.mock('../lib/betaFeatures', () => ({ hydrateBetaOptIns: async () => {} }));
 jest.mock('../hooks/useSync', () => ({ useSync: () => {} }));
 jest.mock('../hooks/useSyncTimezone', () => ({ useSyncTimezone: () => {} }));
+jest.mock('../hooks/useClaimSignUpName', () => ({ useClaimSignUpName: () => {} }));
 jest.mock('../hooks/useWidgetSnapshots', () => ({ useWidgetSnapshots: () => {} }));
 jest.mock('../hooks/useNotificationScheduling', () => ({ useNotificationScheduling: () => {} }));
 jest.mock('../hooks/useFollowUps', () => ({ useFollowUpNotificationSync: () => {} }));

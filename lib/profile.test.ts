@@ -1,12 +1,12 @@
 import {
+  claimSignUpName,
   deriveDisplayName,
   fetchDisplayName,
   fetchOwnerSurname,
   getDeviceTimezone,
   markOnboardingComplete,
+  saveOwnerName,
   syncUserTimezone,
-  updateDisplayName,
-  updateOwnerName,
 } from './profile';
 import { supabase } from './supabase';
 
@@ -14,7 +14,7 @@ import { supabase } from './supabase';
 // imports it also dodges the real module's fail-fast env-var check + AppState
 // wiring, neither of which belongs in a unit test.
 jest.mock('./supabase', () => ({
-  supabase: { from: jest.fn() },
+  supabase: { from: jest.fn(), auth: { getUser: jest.fn(), updateUser: jest.fn() } },
 }));
 
 const mockedFrom = supabase.from as jest.Mock;
@@ -216,19 +216,23 @@ describe('fetchDisplayName', () => {
 
 // CUL-2292 — the v2 filename's surname: `last_name` only, and nothing on a failed read.
 describe('fetchOwnerSurname', () => {
-  it('reads last_name alone, trimmed', async () => {
-    const t = mockNameTable({ read: { data: { last_name: '  Reyes ' } as never, error: null } });
+  const row = (r: Record<string, unknown> | null) => mockNameTable({ read: { data: r as never, error: null } });
+
+  it('is last_name, trimmed, while the parts spell her name', async () => {
+    const t = row({ display_name: 'Ana Reyes', first_name: 'Ana', last_name: '  Reyes ' });
     expect(await fetchOwnerSurname(USER_ID)).toBe('Reyes');
-    expect(t.select).toHaveBeenCalledWith('last_name');
     expect(t.eq).toHaveBeenCalledWith('id', USER_ID);
   });
 
-  it('missing row / blank / non-string → null, so the filename omits it', async () => {
-    mockNameTable({ read: { data: null, error: null } });
-    expect(await fetchOwnerSurname(USER_ID)).toBeNull();
-    mockNameTable({ read: { data: { last_name: '   ' } as never, error: null } });
-    expect(await fetchOwnerSurname(USER_ID)).toBeNull();
-    mockNameTable({ read: { data: { last_name: null } as never, error: null } });
+  it.each([
+    ['no row', null],
+    ['a blank surname', { display_name: 'Ana', first_name: 'Ana', last_name: '   ' }],
+    ['no surname', { display_name: 'Ana', first_name: 'Ana', last_name: null }],
+    // CUL-3436: saved by a build that wrote display_name alone.
+    ['a name changed since', { display_name: 'Ana Silva', first_name: 'Ana', last_name: 'Reyes' }],
+    ['a name cleared since', { display_name: null, first_name: 'Ana', last_name: 'Reyes' }],
+  ])('%s → null, so the filename omits it', async (_case, r) => {
+    row(r);
     expect(await fetchOwnerSurname(USER_ID)).toBeNull();
   });
 
@@ -238,35 +242,6 @@ describe('fetchOwnerSurname', () => {
     expect(await fetchOwnerSurname(USER_ID)).toBeNull();
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
-  });
-});
-
-describe('updateDisplayName', () => {
-  it('upserts the trimmed name (upsert, not update — a pre-trigger account has no row)', async () => {
-    const t = mockNameTable({});
-    const result = await updateDisplayName(USER_ID, '  Daniel Mark ');
-    expect(result).toEqual({ status: 'written', displayName: 'Daniel Mark' });
-    expect(t.upsert).toHaveBeenCalledWith(
-      { id: USER_ID, display_name: 'Daniel Mark' },
-      { onConflict: 'id' },
-    );
-  });
-
-  it('an empty string clears the name (writes NULL)', async () => {
-    const t = mockNameTable({});
-    const result = await updateDisplayName(USER_ID, '   ');
-    expect(result).toEqual({ status: 'written', displayName: null });
-    expect(t.upsert).toHaveBeenCalledWith(
-      { id: USER_ID, display_name: null },
-      { onConflict: 'id' },
-    );
-  });
-
-  it('write failure → error status, no silent failure', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    mockNameTable({ upsertResult: { error: { message: 'rls denied' } } });
-    expect(await updateDisplayName(USER_ID, 'X')).toEqual({ status: 'error' });
-    expect(warn).toHaveBeenCalled();
   });
 });
 
@@ -295,57 +270,147 @@ describe('deriveDisplayName', () => {
   });
 });
 
-describe('updateOwnerName', () => {
-  it('upserts trimmed first/last + a derived display_name (upsert — a pre-trigger account has no row)', async () => {
-    const t = mockNameTable({});
-    const result = await updateOwnerName(USER_ID, '  Daniel ', ' Mark ');
-    expect(result).toEqual({
-      status: 'written',
-      firstName: 'Daniel',
-      lastName: 'Mark',
-      displayName: 'Daniel Mark',
-    });
-    expect(t.upsert).toHaveBeenCalledWith(
-      { id: USER_ID, first_name: 'Daniel', last_name: 'Mark', display_name: 'Daniel Mark' },
-      { onConflict: 'id' },
-    );
+// ── Saving the name (CUL-3440, CUL-3436) ─────────────────────────────────────────
+// A small stateful stand-in, not call assertions: the bug lived BETWEEN the copies (metadata,
+// the three columns), so the tests drive sign up, Settings and sign in over one account.
+
+type Row = { display_name: string | null; first_name: string | null; last_name: string | null };
+const EMPTY: Row = { display_name: null, first_name: null, last_name: null };
+
+function account(start: { parked?: Record<string, unknown>; row?: Row | null; signedInAs?: string }) {
+  const a = {
+    parked: { ...(start.parked ?? {}) } as Record<string, unknown>,
+    row: (start.row === undefined ? { ...EMPTY } : start.row) as Row | null,
+    fail: new Set<'getUser' | 'updateUser' | 'read' | 'write'>(),
+    calls: [] as string[],
+  };
+  const err = (op: 'getUser' | 'updateUser' | 'read' | 'write') => {
+    a.calls.push(op);
+    return a.fail.has(op) ? { message: `${op} failed` } : null;
+  };
+  (supabase.auth.getUser as jest.Mock).mockImplementation(async () => {
+    const error = err('getUser');
+    return { data: { user: error ? null : { id: start.signedInAs ?? USER_ID, user_metadata: { ...a.parked } } }, error };
+  });
+  (supabase.auth.updateUser as jest.Mock).mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+    const error = err('updateUser');
+    // GoTrue merges `data`, and null removes the key.
+    if (!error) for (const [k, v] of Object.entries(data)) { if (v === null) delete a.parked[k]; else a.parked[k] = v; }
+    return { data: {}, error };
+  });
+  mockedFrom.mockImplementation(() => ({
+    select: () => ({ eq: () => ({ maybeSingle: async () => {
+      const error = err('read');
+      return { data: error ? null : a.row && { ...a.row }, error };
+    } }) }),
+    upsert: async (values: Row & { id: string }) => {
+      const error = err('write');
+      const { id, ...cols } = values;
+      expect(id).toBe(USER_ID);
+      if (!error) a.row = { ...(a.row ?? EMPTY), ...cols };
+      return { error };
+    },
+  }));
+  return a;
+}
+
+const ADA = { first_name: 'Ada', last_name: 'Okafor' };
+const ADA_ROW: Row = { display_name: 'Ada Okafor', first_name: 'Ada', last_name: 'Okafor' };
+
+describe('the owner name, across sign up, sign in and Settings', () => {
+  beforeEach(() => { jest.spyOn(console, 'warn').mockImplementation(() => {}); });
+
+  it('a name typed at sign up reaches all three columns on the first sign in, and its copy goes', async () => {
+    const a = account({ parked: { ...ADA, theme: 'kept' } });
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'written' });
+    expect(a.row).toEqual(ADA_ROW);
+    expect(a.parked).toEqual({ theme: 'kept' });
   });
 
-  it('a blank part is stored as NULL, and display_name is derived from the present part', async () => {
-    const t = mockNameTable({});
-    const result = await updateOwnerName(USER_ID, 'Daniel', '   ');
-    expect(result).toEqual({
-      status: 'written',
-      firstName: 'Daniel',
-      lastName: null,
-      displayName: 'Daniel',
-    });
-    expect(t.upsert).toHaveBeenCalledWith(
-      { id: USER_ID, first_name: 'Daniel', last_name: null, display_name: 'Daniel' },
-      { onConflict: 'id' },
-    );
+  it('a first name alone, and an account with no profile row, are both written', async () => {
+    const a = account({ parked: { first_name: ' Sam ', last_name: '' }, row: null });
+    await claimSignUpName(USER_ID, a.parked);
+    expect(a.row).toEqual({ display_name: 'Sam', first_name: 'Sam', last_name: null });
   });
 
-  it('both parts blank → all three columns NULL', async () => {
-    const t = mockNameTable({});
-    const result = await updateOwnerName(USER_ID, '  ', '');
-    expect(result).toEqual({
-      status: 'written',
-      firstName: null,
-      lastName: null,
-      displayName: null,
-    });
-    expect(t.upsert).toHaveBeenCalledWith(
-      { id: USER_ID, first_name: null, last_name: null, display_name: null },
-      { onConflict: 'id' },
-    );
+  it('no name in the session costs no request', async () => {
+    const a = account({});
+    expect(await claimSignUpName(USER_ID, { first_name: '', last_name: '' })).toEqual({ status: 'settled' });
+    expect(a.calls).toEqual([]);
   });
 
-  it('write failure → error status, no silent failure', async () => {
-    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-    mockNameTable({ upsertResult: { error: { message: 'rls denied' } } });
-    expect(await updateOwnerName(USER_ID, 'Daniel', 'Mark')).toEqual({ status: 'error' });
-    expect(warn).toHaveBeenCalled();
+  it('never writes over a name she already has', async () => {
+    const row = { display_name: 'Ada Bello', first_name: 'Ada Bello', last_name: null };
+    const a = account({ parked: ADA, row });
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'settled' });
+    expect(a.row).toEqual(row);
+    expect(a.parked).toEqual({});
+  });
+
+  it('a name cleared in Settings stays cleared on the next sign in, this phone or another', async () => {
+    // Set in Settings before the claim ever ran, so the copy is still parked at the clear.
+    const a = account({ parked: ADA, row: ADA_ROW });
+    expect(await saveOwnerName(USER_ID, '  ')).toEqual({ status: 'written', displayName: null });
+    expect(a.row).toEqual(EMPTY);
+    // The other phone's stored session still carries the name.
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'settled' });
+    expect(a.row).toEqual(EMPTY);
+  });
+
+  it('a name an older build cleared (display_name alone) is not brought back', async () => {
+    const row = { ...ADA_ROW, display_name: null };
+    const a = account({ parked: ADA, row });
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'settled' });
+    expect(a.row).toEqual(row);
+    expect(a.parked).toEqual({});
+  });
+
+  it.each(['getUser', 'updateUser', 'write'] as const)('a clear that fails at %s is told as a failure, name kept', async (op) => {
+    const a = account({ parked: ADA, row: ADA_ROW });
+    a.fail.add(op);
+    expect(await saveOwnerName(USER_ID, '')).toEqual({ status: 'error' });
+    expect(a.row).toEqual(ADA_ROW);
+  });
+
+  it('a new name in Settings replaces every column', async () => {
+    const a = account({ row: ADA_ROW });
+    expect(await saveOwnerName(USER_ID, ' Ada van der Berg ')).toEqual({ status: 'written', displayName: 'Ada van der Berg' });
+    expect(a.row).toEqual({ display_name: 'Ada van der Berg', first_name: 'Ada van der Berg', last_name: null });
+  });
+
+  it.each(['getUser', 'read', 'write'] as const)('a claim that fails at %s keeps the copy and works next time', async (op) => {
+    const a = account({ parked: ADA });
+    a.fail.add(op);
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'error' });
+    expect(a.parked).toEqual(ADA);
+    expect(a.row).toEqual(EMPTY);
+    a.fail.clear();
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'written' });
+    expect(a.row).toEqual(ADA_ROW);
+  });
+
+  it('a copy that could not be removed is an error, so it is tried again', async () => {
+    const a = account({ parked: ADA });
+    a.fail.add('updateUser');
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'error' });
+    a.fail.clear();
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'settled' });
+    expect(a.parked).toEqual({});
+  });
+
+  it("never takes another account's name", async () => {
+    const a = account({ parked: ADA, signedInAs: 'user-2' });
+    expect(await claimSignUpName(USER_ID, ADA)).toEqual({ status: 'error' });
+    expect(a.row).toEqual(EMPTY);
+    expect(a.parked).toEqual(ADA);
+  });
+
+  it('a Settings save during a slow claim lands last', async () => {
+    const a = account({ parked: ADA });
+    const claim = claimSignUpName(USER_ID, ADA);
+    const save = saveOwnerName(USER_ID, 'Ada Bello');
+    await Promise.all([claim, save]);
+    expect(a.row?.display_name).toBe('Ada Bello');
   });
 });
 
