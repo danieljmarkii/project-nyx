@@ -1201,10 +1201,13 @@ describe('the largest text: the page scrolls as one', () => {
   });
 
   it('each entry stacks: its time over its words, and no line of it cut', async () => {
+    event('noted', 'vomit', at(TODAY, 9).toISOString());
+    run("UPDATE events SET notes = 'There was blood in it and he would not get up' WHERE id = 'noted'");
     await open();
     const root = (screen as unknown as { UNSAFE_root: AnyNode }).UNSAFE_root;
     const rows = root.findAll((n) => typeof n.type === 'string' && /^spine-node-/.test(n.props.testID ?? ''));
     expect(rows.length).toBeGreaterThan(3);
+    expect(text('spine-note-noted')).toBe('“There was blood in it and he would not get up”');
     for (const row of rows) {
       expect(textOf(row as unknown as RenderedNode)).toMatch(/^\d{1,2}:\d{2}/);
       expect(row.findAll((n) => n.type === 'Text' && n.props.numberOfLines !== undefined).map((n) => textOf(n as unknown as RenderedNode))).toEqual([]);

@@ -302,6 +302,8 @@ export interface RecordCountLine {
   comparison: VisitComparison | null;
 }
 
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** Does either window hold a day with nothing logged? Then both name their logged days. */
 function comparisonHasGaps(c: VisitComparison): boolean {
   return c.since.unlogged > 0 || (c.before?.unlogged ?? 0) > 0;
@@ -335,7 +337,8 @@ export function recordCountLineOf(input: {
   const onDays = view.kind === 'all' || count === 0 ? '' : ` on ${daysText(tally.days)}`;
   const comparison = visitComparisonOf(facts, view, lastVisit, today);
 
-  const second: string[] = comparison ? comparisonParts(comparison) : [];
+  const windows = comparison ? comparisonParts(comparison).join(', ') : null;
+  const second: string[] = [];
   // All's line is History's ruled one: everything logged, with no subset (§3.2 there).
   if (view.kind !== 'all') second.push(...subsetsOf(view, tally));
   const unlogged = unloggedIn(facts, span, today);
@@ -344,14 +347,15 @@ export function recordCountLineOf(input: {
   if (emptyToday !== null) second.push(emptyToday);
   const repeats = viewFiltersOf(view).reduce((n, filter) => n + (duplicatesFor(facts.duplicates, filter) ?? 0), 0);
   if (repeats > 0) second.push(possibleRepeatsText(repeats));
-  // Last, and its own sentence, with the span first: "1 day with nothing logged before that"
-  // reads as nothing having been logged before that.
+  // Its own sentence, right after the two windows it is read against, with the span first: "1 day
+  // with nothing logged before that" reads as nothing having been logged before that.
   const whole = unlogged > 0 && comparison !== null ? `${comparisonHasGaps(comparison) ? 'In all' : 'Before that'}, ${unloggedDaysText(unlogged)}` : null;
 
+  const rest = second.join(', ');
   return {
     strong: `${countWords(view, tally)}${onDays}`,
     tail: ` since ${historyDateFormatFor(today).day(span.fromDay)}`,
-    second: [second.join(', '), whole].filter(Boolean).join('. ') || null,
+    second: (whole === null ? [windows, rest].filter(Boolean).join(', ') : [windows, whole, capital(rest)].filter(Boolean).join('. ')) || null,
     note: view.kind === 'weight' && count === 1 ? ONE_WEIGH_IN : null,
     comparison,
   };

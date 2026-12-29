@@ -427,17 +427,19 @@ export function SpineEventRow({
  *  time and the thread. */
 const NOTE_WIDTH_UNMEASURED = 230;
 
-/** The owner's note, one quoted line (rule G). It is one line at every width, so measuring it
+/** The owner's note, whole in the stacked setting: at the largest text one line holds a word,
+ *  and "There…" hides what the owner wrote. Everywhere else one quoted line (rule G). It is one line at every width, so measuring it
  *  changes only where the words stop, never the row's height. `numberOfLines` is the backstop
  *  for a script the width estimate under-charges. */
 function NoteLine({ nodeId, note }: { nodeId: string; note: string }) {
   const { fontScale } = useWindowDimensions();
   const open = useOpen();
+  const stacked = useContext(SpineSettingContext) === 'stacked';
   const [width, setWidth] = useState(NOTE_WIDTH_UNMEASURED);
   return (
     <View onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-      <ThemedText style={[styles.line2, open && styles.openLine]} numberOfLines={1} testID={`spine-note-${nodeId}`}>
-        {quoteNote(note, width, (open ? theme.textSM : theme.textXS) * fontScale)}
+      <ThemedText style={[styles.line2, open && styles.openLine]} numberOfLines={stacked ? undefined : 1} testID={`spine-note-${nodeId}`}>
+        {stacked ? `“${note}”` : quoteNote(note, width, (open ? theme.textSM : theme.textXS) * fontScale)}
       </ThemedText>
     </View>
   );

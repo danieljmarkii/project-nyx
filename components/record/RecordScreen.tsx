@@ -22,6 +22,7 @@ import { ALL_TIME, sameWindow } from '../../lib/historyWindows';
 import { viewFiltersOf } from '../../lib/recordViews';
 import { ALL_TYPES, sameFilter, useHistoryScopeStore } from '../../store/historyScopeStore';
 import { usePetStore, type Pet } from '../../store/petStore';
+import { SpineSettingContext } from '../recap/DaySpine';
 import { PetSwitcherSheet } from '../pet/PetSwitcherSheet';
 import { STACK_FONT_SCALE } from '../ui/IdentityRow';
 import { ThemedText } from '../ui/ThemedText';
@@ -177,7 +178,7 @@ function Page({ pet }: { pet: Pet }) {
       {nothing && view.kind === 'all' ? (
         <StateScroll refresh={{ refreshing: page.refreshing, onRefresh: () => void page.refresh() }}>
           {onePage ? top : null}
-          {data.preRecord.length > 0 ? <OnlyBefore petName={petName} days={data.preRecord} today={data.today} /> : <NothingLogged petName={petName} />}
+          {data.preRecord.length > 0 ? <SpineSettingContext.Provider value={onePage ? 'stacked' : 'open'}><OnlyBefore petName={petName} days={data.preRecord} today={data.today} /></SpineSettingContext.Provider> : <NothingLogged petName={petName} />}
         </StateScroll>
       ) : (
         <RecordList ref={list} page={page} data={data} view={view} petName={petName} onLead={onLead} top={onePage ? top : null} />
