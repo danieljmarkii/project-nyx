@@ -1,8 +1,8 @@
 -- Probe cases for migration 138 (CUL-3499). Each runs in its own subtransaction
 -- and is rolled back. A case runs one statement as a role, then (as postgres) a
 -- check, and records "ok:<check>" or the SQLSTATE and message. Labels:
---   U  the unique rule and the clean up   S  the save     F  a future date
---   G  the guard on a plain insert        P  who can do what
+--   S  the save    F  a future date    O  the old code, left as it is
+--   P  who can do what
 \set ON_ERROR_STOP 1
 CREATE TABLE probe_results (n serial, label text, want text, got text);
 
@@ -43,14 +43,6 @@ CREATE FUNCTION shown(pet uuid) RETURNS text LANGUAGE sql AS $$
   SELECT coalesce(string_agg(signal_text, ',' ORDER BY signal_text), 'none') FROM public.ai_signals WHERE pet_id = pet $$;
 
 \o /dev/null
--- ── U
-SELECT probe('U1 two rows: the one Home shows is kept', 'postgres', NULL, 'SELECT 1', $c$SELECT shown('aaaaaaaa-0000-4000-8000-0000000000a2')$c$, 'ok:expires last');
-SELECT probe('U2 three rows, a tie on expiry: the later start', 'postgres', NULL, 'SELECT 1', $c$SELECT shown('aaaaaaaa-0000-4000-8000-0000000000a3')$c$, 'ok:tie, newer');
-SELECT probe('U3 a pet with one row keeps it', 'postgres', NULL, 'SELECT 1', $c$SELECT shown(b1())$c$, 'ok:B private');
-SELECT probe('U4 a row cannot move onto a pet that has one', 'authenticated', a(),
-  $s$UPDATE public.ai_signals SET pet_id = 'aaaaaaaa-0000-4000-8000-0000000000a2' WHERE pet_id = 'aaaaaaaa-0000-4000-8000-0000000000a3'$s$, 'SELECT 1',
-  '23505:duplicate key value violates unique constraint "ai_signals_pet_id_key"');
-
 -- ── S
 SELECT probe('S1 the first save', 'authenticated', a(), $s$DO $d$ BEGIN IF save(a1(), 'one', -5) <> 'saved' THEN RAISE 'no'; END IF; END $d$$s$, 'SELECT shown(a1())', 'ok:one');
 SELECT probe('S2 a later start replaces', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM save(a1(), 'one', -5); IF save(a1(), 'two', -4) <> 'saved' THEN RAISE 'no'; END IF; END $d$$s$, 'SELECT shown(a1())', 'ok:two');
@@ -74,56 +66,43 @@ SELECT probe('S9 a save that fails leaves the row there', 'authenticated', a(),
 -- ── F
 SELECT probe('F1 a saved future start is replaced by a save', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM save(a1(), 'future', 9999); IF save(a1(), 'real', -5) <> 'saved' THEN RAISE 'no'; END IF; END $d$$s$, 'SELECT shown(a1())', 'ok:real');
 SELECT probe('F2 infinity too', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM save(a1(), 'x', -9); UPDATE public.ai_signals SET generated_at = 'infinity', expires_at = 'infinity' WHERE pet_id = a1(); PERFORM save(a1(), 'real', -5); END $d$$s$, 'SELECT shown(a1())', 'ok:real');
-SELECT probe('F3 and by a plain insert', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'future', 9999, calm()); PERFORM put(a1(), 'real', -5, calm()); END $d$$s$, 'SELECT shown(a1())', 'ok:real');
+SELECT probe('F3 a server clock seconds ahead: the newer build still stands', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM public.save_ai_signal(a1(), now() + interval '20 s', 'B', false, w(1), '[]', NULL, NULL, NULL); IF save(a1(), 'A', -1) <> 'newer_kept' THEN RAISE 'no'; END IF; END $d$$s$, 'SELECT shown(a1())', 'ok:B');
+SELECT probe('F4 five minutes is the line', 'authenticated', a(), $s$DO $d$ BEGIN
+     PERFORM public.save_ai_signal(a1(), now() + interval '5 min', 'on it', false, '[]', '[]', NULL, NULL, NULL); IF save(a1(), 'A', -1) <> 'newer_kept' THEN RAISE 'kept too little'; END IF;
+     UPDATE public.ai_signals SET generated_at = now() + interval '5 min 1 s' WHERE pet_id = a1(); PERFORM save(a1(), 'A', -1); END $d$$s$, 'SELECT shown(a1())', 'ok:A');
 
--- ── G: what the old code can leave
-SELECT probe('G1 level: the later start wins, landing last', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, calm()); PERFORM put(a1(), 'B', -4, calm()); END $d$$s$, 'SELECT shown(a1())', 'ok:B');
-SELECT probe('G2 level: the later start wins, landing first', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'B', -4, calm()); PERFORM put(a1(), 'A', -5, calm()); END $d$$s$, 'SELECT shown(a1())', 'ok:B');
-SELECT probe('G3 more warnings wins, older and landing first', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, w(1)); PERFORM put(a1(), 'B', -4, calm()); END $d$$s$, 'SELECT shown(a1())', 'ok:A');
-SELECT probe('G4 more warnings wins, older and landing last', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'B', -4, calm()); PERFORM put(a1(), 'A', -5, w(1)); END $d$$s$, 'SELECT shown(a1())', 'ok:A');
-SELECT probe('G5 two beats one, both ways', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, w(2)); PERFORM put(a1(), 'B', -4, w(1)); END $d$$s$, 'SELECT shown(a1())', 'ok:A');
-SELECT probe('G6 a warning level with a warning: the later start', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, w(1)); PERFORM put(a1(), 'B', -4, w(1)); END $d$$s$, 'SELECT shown(a1())', 'ok:B');
-SELECT probe('G7 many calm cards are not a warning', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, calm() || calm() || calm()); PERFORM put(a1(), 'B', -4, '[]'); END $d$$s$, 'SELECT shown(a1())', 'ok:B');
-SELECT probe('G8 counts as a warning: ' || f, 'authenticated', a(), format($s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, %L::jsonb); PERFORM put(a1(), 'B', -4, calm()); END $d$$s$, f), 'SELECT shown(a1())', 'ok:A')
-  FROM unnest(ARRAY[
-    '[{"finding":{"type":"gap_shortening","priorityClass":"insight"}}]',
-    '[{"finding":{"type":"weight_loss","priorityClass":"insight"}}]',
-    '[{"finding":{"type":"trial_response","priorityClass":"insight","comparisonDirection":"more_during_trial"}}]',
-    '[{"finding":{"type":"weight_loss"}}]', '[{"finding":{"type":"x","priorityClass":"new"}}]',
-    '[null]', '["x"]', '[{}]', '{}', '"x"', 'null']) f;
-SELECT probe('G9 a trial going well is calm', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, one('{"type":"trial_response","priorityClass":"insight","comparisonDirection":"fewer_during_trial"}')); PERFORM put(a1(), 'B', -4, '[]'); END $d$$s$, 'SELECT shown(a1())', 'ok:B');
-SELECT probe('G10 one insert of two rows', 'authenticated', a(), $s$INSERT INTO public.ai_signals (pet_id, signal_text, generated_at) VALUES (a1(), 'A', now() - interval '5 min'), (a1(), 'B', now() - interval '4 min')$s$, 'SELECT shown(a1())', 'ok:B');
-SELECT probe('G11 the everyday delete then insert', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, w(2)); DELETE FROM public.ai_signals WHERE pet_id = a1(); PERFORM put(a1(), 'B', -4, '[]'); END $d$$s$, 'SELECT shown(a1())', 'ok:B');
-SELECT probe('G12 a refused insert leaves the row there', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, calm()); BEGIN INSERT INTO public.ai_signals (pet_id, signal_text, findings) VALUES (a1(), NULL, w(2)); EXCEPTION WHEN not_null_violation THEN NULL; END; END $d$$s$, 'SELECT shown(a1())', 'ok:A');
+-- ── O: rows the old code can leave
+SELECT probe('O1 two plain inserts still leave two rows, as today', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, w(1)); PERFORM put(a1(), 'B', -4, calm()); END $d$$s$, 'SELECT shown(a1())', 'ok:A,B');
+SELECT probe('O2 a save over two rows leaves one', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, w(1)); PERFORM put(a1(), 'B', -4, calm()); PERFORM save(a1(), 'C', -3); END $d$$s$, 'SELECT shown(a1())', 'ok:C');
+SELECT probe('O3 a save between two rows leaves the later', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, w(1)); PERFORM put(a1(), 'C', -3, calm()); IF save(a1(), 'B', -4) <> 'newer_kept' THEN RAISE 'no'; END IF; END $d$$s$, 'SELECT shown(a1())', 'ok:C');
+SELECT probe('O4 a save touches no other pet', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put('aaaaaaaa-0000-4000-8000-0000000000a2', 'other', -9, '[]'); PERFORM save(a1(), 'B', -4); END $d$$s$, $c$SELECT shown(a1()) || ',' || shown('aaaaaaaa-0000-4000-8000-0000000000a2') || ',' || shown(b1())$c$, 'ok:B,other,B private');
 
 -- ── P: B's pet b1 holds 'B private'
 SELECT probe('P1 a stranger''s save', 'authenticated', a(), $s$SELECT save(b1(), 'x', -1)$s$, 'SELECT 1', '42501:save_ai_signal: no such pet');
 SELECT probe('P2 a made up pet, the same words', 'authenticated', a(), $s$SELECT save('cccccccc-0000-4000-8000-000000000003', 'x', -1)$s$, 'SELECT 1', '42501:save_ai_signal: no such pet');
+SELECT probe('P2b a stranger''s save with nothing in it, the same words', 'authenticated', a(), $s$SELECT public.save_ai_signal(b1(), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)$s$, 'SELECT 1', '42501:save_ai_signal: no such pet');
 SELECT probe('P3 signed in with no account', 'authenticated', NULL, $s$SELECT save(b1(), 'x', -1)$s$, 'SELECT 1', '42501:save_ai_signal: no such pet');
 SELECT probe('P4 signed out cannot call it', 'anon', NULL, $s$SELECT public.save_ai_signal(b1(), now(), 'x', false, '[]', '[]', NULL, NULL, NULL)$s$, 'SELECT 1', '42501:permission denied for function save_ai_signal');
 SELECT probe('P5 the service role cannot either', 'service_role', NULL, $s$SELECT public.save_ai_signal(b1(), now(), 'x', false, '[]', '[]', NULL, NULL, NULL)$s$, 'SELECT 1', '42501:permission denied for function save_ai_signal');
 SELECT probe('P6 a stranger''s insert, over a row', 'authenticated', a(), $s$SELECT put(b1(), 'x', -1, w(9))$s$, 'SELECT 1', '42501:new row violates row-level security policy for table "ai_signals"');
-SELECT probe('P7 a stranger''s insert, no such pet, the same words', 'authenticated', a(), $s$SELECT put('cccccccc-0000-4000-8000-000000000003', 'x', -1, w(9))$s$, 'SELECT 1', '42501:new row violates row-level security policy for table "ai_signals"');
-SELECT probe('P8 a stranger''s insert that skips conflicts, the same words', 'authenticated', a(), $s$INSERT INTO public.ai_signals (pet_id, signal_text) VALUES (b1(), 'x') ON CONFLICT DO NOTHING$s$, 'SELECT 1', '42501:new row violates row-level security policy for table "ai_signals"');
-SELECT probe('P9 a signed out insert', 'anon', NULL, $s$SELECT put(b1(), 'x', -1, w(9))$s$, 'SELECT 1', '42501:new row violates row-level security policy for table "ai_signals"');
 SELECT probe('P10 a stranger reads nothing', 'authenticated', a(), $s$DO $d$ BEGIN IF shown(b1()) <> 'none' THEN RAISE 'read it'; END IF; END $d$$s$, 'SELECT shown(b1())', 'ok:B private');
 SELECT probe('P11 an old owner, after the pet moved', 'postgres', NULL,
   $s$DO $d$ BEGIN UPDATE public.pets SET user_id = a() WHERE id = b1();
      PERFORM set_config('request.jwt.claim.sub', b()::text, true); SET LOCAL ROLE authenticated;
-     BEGIN PERFORM save(b1(), 'old owner', -1); EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-     BEGIN PERFORM put(b1(), 'old owner', -1, w(9)); EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+     BEGIN PERFORM save(b1(), 'old owner', -1); RAISE 'the old owner saved'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
      PERFORM set_config('request.jwt.claim.sub', a()::text, true);
      IF save(b1(), 'new owner', -1) <> 'saved' THEN RAISE 'no'; END IF; END $d$$s$, 'SELECT shown(b1())', 'ok:new owner');
-SELECT probe('P12 the guard cannot be called', 'authenticated', a(), 'SELECT public.ai_signals_one_row()', 'SELECT 1', '42501:permission denied for function ai_signals_one_row');
-SELECT probe('P13 one policy, two invoker functions, row security on', 'postgres', NULL, 'SELECT 1',
+SELECT probe('P13 one policy, row security on, the function an invoker with an empty path, no new trigger or rule', 'postgres', NULL, 'SELECT 1',
   $c$SELECT (SELECT string_agg(policyname || ' ' || cmd, ',') FROM pg_policies WHERE tablename = 'ai_signals')
-      || '|' || (SELECT string_agg(prosecdef::text, ',') FROM pg_proc WHERE proname IN ('save_ai_signal', 'ai_signals_one_row'))
-      || '|' || (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.ai_signals'::regclass)$c$, 'ok:ai_signals_owner ALL|false,false|true');
+      || '|' || (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.ai_signals'::regclass)
+      || '|' || (SELECT prosecdef || ' ' || array_to_string(proconfig, ',') FROM pg_proc WHERE proname = 'save_ai_signal')
+      || '|' || (SELECT count(*) FROM pg_trigger WHERE tgrelid = 'public.ai_signals'::regclass AND NOT tgisinternal)
+      || '|' || (SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.ai_signals'::regclass AND contype = 'u')$c$, 'ok:ai_signals_owner ALL|true|false search_path=""|0|0');
 
 \o
 SELECT CASE WHEN got = want THEN 'pass' ELSE 'FAIL' END AS r, label, CASE WHEN got = want THEN '' ELSE 'want ' || want || ' GOT ' || got END AS detail FROM probe_results ORDER BY n;
 DO $$ DECLARE bad int; total int; BEGIN
   SELECT count(*) FILTER (WHERE got IS DISTINCT FROM want), count(*) INTO bad, total FROM probe_results;
   IF bad > 0 THEN RAISE EXCEPTION '% of % probe cases failed', bad, total; END IF;
-  IF total <> 51 THEN RAISE EXCEPTION '% cases ran, not the number written', total; END IF;
+  IF total <> 27 THEN RAISE EXCEPTION '% cases ran, not the number written', total; END IF;
 END $$;

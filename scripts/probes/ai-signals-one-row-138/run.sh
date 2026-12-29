@@ -31,21 +31,14 @@ if [ -z "${PROBE_BASE_READY:-}" ]; then
   done
   sed -n '/^ALTER TABLE public\.ai_signals/,/;$/p' "$root/supabase/migrations/075_engines_v3_stamps.sql" \
     | psql -X -q -v ON_ERROR_STOP=1 -d "$base"
-  # Two accounts; the pets with two and three rows are what 138 §1 must handle.
   psql -X -q -v ON_ERROR_STOP=1 -d "$base" <<'SQL'
 INSERT INTO auth.users VALUES ('aaaaaaaa-0000-4000-8000-000000000001'), ('bbbbbbbb-0000-4000-8000-000000000002');
 INSERT INTO public.pets (id, user_id, name) VALUES
   ('aaaaaaaa-0000-4000-8000-0000000000a1', 'aaaaaaaa-0000-4000-8000-000000000001', 'A1'),
   ('aaaaaaaa-0000-4000-8000-0000000000a2', 'aaaaaaaa-0000-4000-8000-000000000001', 'A2'),
-  ('aaaaaaaa-0000-4000-8000-0000000000a3', 'aaaaaaaa-0000-4000-8000-000000000001', 'A3'),
   ('bbbbbbbb-0000-4000-8000-0000000000b1', 'bbbbbbbb-0000-4000-8000-000000000002', 'B1');
-INSERT INTO public.ai_signals (pet_id, signal_text, generated_at, expires_at) VALUES
-  ('aaaaaaaa-0000-4000-8000-0000000000a2', 'starts last',  now() - interval '1 h', now() + interval '1 h'),
-  ('aaaaaaaa-0000-4000-8000-0000000000a2', 'expires last', now() - interval '2 h', now() + interval '9 h'),
-  ('aaaaaaaa-0000-4000-8000-0000000000a3', 'tie, older',   now() - interval '3 h', '2030-01-01Z'),
-  ('aaaaaaaa-0000-4000-8000-0000000000a3', 'tie, newer',   now() - interval '1 h', '2030-01-01Z'),
-  ('aaaaaaaa-0000-4000-8000-0000000000a3', 'short',        now(),                  now() + interval '1 h'),
-  ('bbbbbbbb-0000-4000-8000-0000000000b1', 'B private',    now() - interval '1 h', now() + interval '9 h');
+INSERT INTO public.ai_signals (pet_id, signal_text, generated_at) VALUES
+  ('bbbbbbbb-0000-4000-8000-0000000000b1', 'B private', now() - interval '1 h');
 SQL
 fi
 [ "${1:-}" = base ] && exit 0

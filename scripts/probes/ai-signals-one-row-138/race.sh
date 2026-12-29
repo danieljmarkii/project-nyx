@@ -32,17 +32,29 @@ for seed in "" "INSERT INTO public.ai_signals (pet_id, signal_text, generated_at
   reset "$seed"; race "save A then B$over" "$(save A)" "$(save B)" B
   reset "$seed"; race "save B then A$over" "$(save B)" "$(save A)" B
 done
-# The old code: both deleted, the inserts overlap.
-reset; race "old inserts A then B, level"            "$(put A)"         "$(put B)"         B
-reset; race "old inserts B then A, level"            "$(put B)"         "$(put A)"         B
-reset; race "old inserts A then B, A warns"          "$(put A "$warn")" "$(put B)"         A
-reset; race "old inserts B then A, A warns"          "$(put B)"         "$(put A "$warn")" A
-# Old code beside new, while the deploy rolls out.
-reset; race "a save B, then an old insert A"         "$(save B)"        "$(put A)"         B
-reset; race "an old insert A, then a save B"         "$(put A)"         "$(save B)"        B
+# Old code beside new, while the deploy rolls out: never no row, and the later
+# start is always there. An old insert may leave a second row, as today.
+reset; race "a save B, then an old insert A"         "$(save B)"        "$(put A)"         A,B
+reset; race "an old insert A, then a save B"         "$(put A)"         "$(save B)"        A,B
+reset; race "an old insert B, then a save A"         "$(put B)"         "$(save A)"        A,B
 seed="INSERT INTO public.ai_signals (pet_id, signal_text, generated_at) VALUES ('$P', 'old', '2026-01-01 09:00Z');"
 reset "$seed"; race "a save B, and an old delete during it" "$(save B)" "$gone" B
 reset "$seed"; race "an old delete, and a save B during it" "$gone"     "$(save B)" B
+reset "$(put B)"; race "an old delete of a later row, and a save A during it" "$gone" "$(save A)" A
+
+# A row lands while a save waits to sweep an older one the first session holds.
+# A later one is never swept and stops the save; an older one, or one dated far
+# ahead, must not pass for a later one.
+landing() {  # name, the waiting save, the insert that lands, want
+  reset "$seed"
+  q "$(as_owner "UPDATE public.ai_signals SET signal_text = 'old' WHERE pet_id = '$P'; $hold")" >/dev/null & local w=$!
+  sleep 0.2; q "$(as_owner "$2")" >/dev/null & local w2=$!
+  sleep 0.2; q "$(as_owner "$3")" >/dev/null; wait $w $w2
+  say "$1" "$(rows)" "$4"
+}
+landing "a later row lands while a save waits"  "$(save A)" "$(put B)" B
+landing "an older row lands while a save waits" "$(save B)" "$(put A)" A,B
+landing "a far future row lands while a save waits" "$(save B)" "INSERT INTO public.ai_signals (pet_id, signal_text, generated_at) VALUES ('$P', 'future', 'infinity');" B,future
 
 # A reader during a save finds the old row, at once.
 reset "$seed"
@@ -57,25 +69,16 @@ sleep 0.3
 got="$(q "SET lock_timeout = '100ms'; INSERT INTO public.events (pet_id) VALUES ('$P') RETURNING 'logged'" 2>&1 || true)"; wait $w
 say "a log during a save does not wait" "$got" logged
 
-# The row the save reads is stamped after the save began to wait: still newer.
-reset
-q "$(as_owner "SELECT pg_sleep(0.6); SELECT public.save_ai_signal('$P', clock_timestamp(), 'B', false, '[]', '[]', NULL, NULL, NULL); $hold")" >/dev/null & w=$!
-sleep 0.2
-q "$(as_owner "SELECT pg_sleep(0.7); $(save A)")" >/dev/null; wait $w
-say "a queued save sees a start later than its own transaction" "$(rows)" B
-
 # A pet deleted while a save is between its locks and its insert, both ways. The
 # pause widens the gap a deadlock would need (137 R1).
 q "CREATE FUNCTION public.probe_pause() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_sleep(0.7); RETURN NEW; END';
    CREATE TRIGGER zz_pause BEFORE INSERT ON public.ai_signals FOR EACH ROW EXECUTE FUNCTION public.probe_pause();" 
-for how in save put; do
   reset "SET session_replication_role = replica; $seed"
-  ok=1; q "$(as_owner "$($how B)")" >/dev/null 2>&1 & w=$!
+  ok=1; q "$(as_owner "$(save B)")" >/dev/null 2>&1 & w=$!
   sleep 0.3; q "BEGIN; DELETE FROM public.pets WHERE id = '$P'; COMMIT;" >/dev/null 2>&1 || ok=0
   wait $w || ok=0
-  say "a pet deleted during a $how" "$ok $(rows)" "1 none"
+  say "a pet deleted during a save" "$ok $(rows)" "1 none"
   q "INSERT INTO public.pets (id, user_id, name) VALUES ('$P', '$A', 'A1');"
-done
 reset "$seed"
 q "BEGIN; DELETE FROM public.pets WHERE id = '$P'; $hold COMMIT;" >/dev/null & w=$!
 sleep 0.3; got="$(q "$(as_owner "$(save B)")" 2>&1 | grep -o 'no such pet' || true)"; wait $w
