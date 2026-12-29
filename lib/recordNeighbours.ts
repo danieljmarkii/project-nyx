@@ -103,7 +103,7 @@ export async function readEntryWalk(
 /** How far either side of the entry the list reaches. */
 export const AROUND_HOURS = 4;
 const AROUND_MINUTES = AROUND_HOURS * 60;
-const MS_PER_MINUTE = 60_000;
+const AROUND_MS = AROUND_HOURS * 3_600_000;
 
 export interface AroundRow {
   id: string;
@@ -149,8 +149,8 @@ function reachOf(row: HistoryRow): { from: number; to: number } {
 function leftOutOf(self: HistoryRow): AroundIt['leftOut'] {
   const day = self.look_local_day ?? dayOfInstant(self.occurred_at);
   const reach = reachOf(self);
-  const from = dayOfInstant(new Date(reach.from - AROUND_MINUTES * MS_PER_MINUTE).toISOString());
-  const to = dayOfInstant(new Date(reach.to + AROUND_MINUTES * MS_PER_MINUTE).toISOString());
+  const from = dayOfInstant(new Date(reach.from - AROUND_MS).toISOString());
+  const to = dayOfInstant(new Date(reach.to + AROUND_MS).toISOString());
   if (day === null || from === null || to === null) return { eveningBefore: false, afterMidnight: false };
   return { eveningBefore: from < day, afterMidnight: to > day };
 }
