@@ -5,6 +5,8 @@ import { colorRoles, shadows, theme } from '../../constants/theme';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import {
   MARKER_LINE,
+  PIN_R,
+  PIN_Y,
   PLOT_FOOT,
   PLOT_TOP,
   chartSpokenOf,
@@ -12,6 +14,7 @@ import {
   offsetAtX,
   offsetOf,
   panFor,
+  pinAt,
   recordChartLayoutOf,
   weekEndFrom,
   xOfOffset,
@@ -64,6 +67,9 @@ const REST_MS = theme.durationMedium;
 const KNOB = 18;
 const LABEL_BOX = 200;
 
+/** What brought the marker to rest: `swipe` is VoiceOver's. */
+export type SettledBy = 'drag' | 'tap' | 'swipe';
+
 export interface RecordChartHandle {
   /** The list leads: put the marker on a day. Renders nothing, calls neither callback, and is
    *  ignored while a finger is on the chart, so the two never fight. */
@@ -79,7 +85,7 @@ interface Props {
   /** The day under the finger, each time it changes. */
   onDay?: (day: string) => void;
   /** Where a drag, a tap or a swipe landed: the list goes here. */
-  onSettle?: (day: string) => void;
+  onSettle?: (day: string, by: SettledBy) => void;
   /** Written with the marker's place across the chart, for the page's thread to the list. The
    *  chart hands it to the native side, so it can drive a transform or an opacity only. */
   markerX?: Animated.Value;
@@ -172,6 +178,7 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
   const [gesture] = useState(() => {
     let finger = 0;
     let startX = 0;
+    let startY = 0;
     let moved = false;
     let frame: number | null = null;
     let frameAt = 0;
@@ -226,9 +233,9 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
       if (now.current.reducedMotion) return;
       Animated.spring(values.grip, { ...(held ? PRESS_IN_SPRING : PRESS_OUT_SPRING), toValue: held ? GRIP_SCALE : 1, useNativeDriver: true }).start();
     };
-    const settle = (): void => {
+    const settle = (by: SettledBy): void => {
       setSpokenDay(now.current.day);
-      now.current.onSettle?.(now.current.day);
+      now.current.onSettle?.(now.current.day, by);
     };
     const end = (): void => {
       stopSliding();
@@ -240,6 +247,7 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
       onStartShouldSetPanResponder: () => true,
       onPanResponderGrant: (e) => {
         startX = e.nativeEvent.locationX;
+        startY = e.nativeEvent.locationY;
         finger = startX;
         moved = false;
         dragging.current = true;
@@ -263,14 +271,16 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
         const tapped = !moved && Math.abs(g.dy) <= TAP_SLOP;
         end();
         if (tapped) {
-          moves.goTo(weekEndFrom(l, Math.floor(((startX + pan) / l.weekW) * 7), 0));
+          // A note's mark is smaller than a finger: near one, the tap means its week.
+          const pin = pinAt(l, startX + pan, startY);
+          moves.goTo(weekEndFrom(l, pin !== null ? offsetOf(l, pin) : Math.floor(((startX + pan) / l.weekW) * 7), 0));
           if (now.current.day !== day) now.current.onDay?.(now.current.day);
         }
-        if (moved || tapped) settle();
+        if (moved || tapped) settle(tapped ? 'tap' : 'drag');
       },
       onPanResponderTerminate: () => {
         end();
-        if (moved) settle();
+        if (moved) settle('drag');
       },
     });
     return { handlers: responder.panHandlers, stop: stopSliding, settle };
@@ -309,7 +319,7 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
     if (dayAtOffset(l, next) === now.current.day) return;
     moves.goTo(next);
     now.current.onDay?.(now.current.day);
-    gesture.settle();
+    gesture.settle('swipe');
   };
 
   const spoken = useMemo(() => chartSpokenOf(input, spokenDay), [input, spokenDay]);
@@ -379,6 +389,7 @@ const Drawing = memo(function Drawing({ layout, marker, strip }: { layout: Recor
           ))}
           {layout.matches.length > 0 && <Matches layout={layout} />}
           {layout.weight !== null && <Weight weight={layout.weight} layout={layout} />}
+          {layout.pins.length > 0 && <Pins layout={layout} />}
           {layout.labels.map((label) => <Name key={`${label.text}-${label.y}`} label={label} />)}
           {layout.months.map((m) => (
             <ThemedText key={m.x} maxFontSizeMultiplier={1} style={[styles.small, styles.month, { left: m.x, top: PLOT_TOP + plotH + 12 }]}>
@@ -489,6 +500,23 @@ function Matches({ layout }: { layout: RecordChartLayout }) {
       {layout.matches.map((m) => (
         <Rect key={m.x} x={m.x} y={m.y} width={m.w} height={m.h} rx={2} fill={colorRoles.action.onLight} opacity={m.shade} testID="record-chart-match" />
       ))}
+    </Svg>
+  );
+}
+
+/** The weeks with a note: a page with two lines on it, above the plot. */
+function Pins({ layout }: { layout: RecordChartLayout }) {
+  return (
+    <Svg width={layout.contentW} height={PLOT_TOP} style={styles.layer}>
+      {layout.pins.map(({ week, x }) => (
+        <SvgCircle key={week} cx={x} cy={PIN_Y} r={PIN_R} fill={theme.colorSurface} stroke={colorRoles.action.onLight} strokeWidth={1.3} testID="record-chart-pin" />
+      ))}
+      <Path
+        d={layout.pins.map(({ x }) => `M${n(x - 2)} ${PIN_Y - 1}h4M${n(x - 2)} ${n(PIN_Y + 1.4)}h2.6`).join('')}
+        stroke={colorRoles.action.onLight}
+        strokeWidth={1.1}
+        strokeLinecap="round"
+      />
     </Svg>
   );
 }

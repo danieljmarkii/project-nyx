@@ -35,6 +35,7 @@ import { router } from 'expo-router';
 import { theme } from '../../constants/theme';
 import type { RecordPage } from '../../hooks/useRecordPage';
 import { usePhotoReadingOff } from '../../hooks/usePhotoReadingOff';
+import { useNamedChapters } from '../../hooks/useRecordSummary';
 import { HISTORY_V2_SCROLL_INSET } from '../../lib/fabFootprint';
 import type { DayNode } from '../../lib/dayNodes';
 import { dayFactsOn, type DateOnlyItem } from '../../lib/historyDays';
@@ -47,6 +48,7 @@ import { gapTextOf, sectionIndexOn, sectionKeyOf, sectionRangeOf, type RecordSec
 import type { RecordPageData } from '../../lib/recordPageReads';
 import { actsAs, type RecordView } from '../../lib/recordViews';
 import { withWeighInWords } from '../../lib/recordWeight';
+import { useRecordSummaryStore } from '../../store/recordSummaryStore';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
 import { SpineSettingContext } from '../recap/DaySpine';
 import { RunRevealContext, useRunRevealHost } from '../motion/runRevealMotion';
@@ -97,6 +99,8 @@ const INITIAL_CELLS = 5 * 3;
 /** How long a jump inside the list may take to show its day at the top. */
 const LANDED_MS = theme.durationSlow;
 const MORE_ROW = theme.hitTarget;
+/** Scrolled this far, the written summary is out of the way. It comes back at the very top. */
+const TUCK_AT = 30;
 
 export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: Props) {
   const { list, open, older, newer, retry, refresh, refreshing, working, listFailed, growFailed } = page;
@@ -104,6 +108,12 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
   // A date range on its own shows everything logged in it, as All does.
   const kind = actsAs(view);
   const listRef = useRef<SectionList<RecordSection, ListSection>>(null);
+  const scrollY = useRef(0);
+  const chapters = useNamedChapters(data.petId, data.chapters);
+  // Anywhere but the top of today's list, the summary has moved aside (§1).
+  const setTucked = useRecordSummaryStore((s) => s.setTucked);
+  const atNewest = list?.atNewest ?? true;
+  useEffect(() => setTucked(!atNewest || scrollY.current > TUCK_AT), [atNewest, list?.gen, setTucked]);
 
   const sections = useMemo<ListSection[]>(
     () => (list?.sections ?? []).map((model) => ({ key: sectionKeyOf(model), model, data: [model] })),
@@ -169,7 +179,6 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
   });
 
   // ── A jump ──
-  const scrollY = useRef(0);
   const viewport = useRef(0);
   const missed = useRef(false);
   const landed = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -253,9 +262,11 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
   const onScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       scrollY.current = e.nativeEvent.contentOffset.y;
+      if (scrollY.current > TUCK_AT) setTucked(true);
+      else if (scrollY.current <= 0 && atNewest) setTucked(false);
       if (quiet.current === null) nearTop();
     },
-    [nearTop],
+    [nearTop, setTucked, atNewest],
   );
   // A pull that fails is said where any failed re-read is (`RecordBehind`).
   const onRefresh = useCallback(() => void refresh(), [refresh]);
@@ -318,12 +329,18 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
             />
           );
         case 'chapter':
-          return <ChapterRow chapter={model.chapter} counts={chapterCountsText(facts, model.chapter, view, data.views, today)} today={today} />;
+          return (
+            <ChapterRow
+              chapter={chapters.find((c) => c.range.fromDay === model.chapter.range.fromDay) ?? model.chapter}
+              counts={chapterCountsText(facts, model.chapter, view, data.views, today)}
+              today={today}
+            />
+          );
         default:
           return <GapRow text={gapTextOf(model, view, today)} testID={`record-gap-${model.toDay}`} />;
       }
     },
-    [view, kind, items, nodesByDay, rows, facts, openRuns, toggleRun, openEntry, data.views, today],
+    [view, kind, items, nodesByDay, rows, facts, openRuns, toggleRun, openEntry, data.views, chapters, today],
   );
 
   const renderItem = useCallback(

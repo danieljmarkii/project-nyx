@@ -16,6 +16,8 @@ export interface SummarySlot {
   petId: string;
   answer: Answer;
   asOfMs: number;
+  /** The zone its days were counted in. */
+  tz: string;
   /** The Signal it was read beside (`generatedAt`): beside another one nothing is drawn. */
   signalAt: string;
   /** Null while it may not be shown. */

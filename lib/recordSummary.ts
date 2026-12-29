@@ -13,7 +13,7 @@
 //
 // Anything not recognised is no answer. Nothing here throws at a caller but a failed local read.
 
-import { dayKeyFromIndex, localDayIndex } from './utils';
+import { dayKeyFromIndex, localDayIndex, resolveIanaZone } from './utils';
 import { filterNoun, type HistoryTypeKey } from './historyDays';
 import { getDeviceTimezone } from './profile';
 import type { RecordChapter } from './recordChapters';
@@ -62,7 +62,7 @@ const isDay = (v: unknown): v is string => typeof v === 'string' && DAY.test(v);
 const isCaveat = (v: unknown): v is string | null => v === null || isText(v);
 
 const KINDS: Record<'meals' | 'food' | 'doses', readonly string[]> = {
-  meals: ['meal', 'treat', 'refused', 'unfinished', 'unrated'],
+  meals: ['meal', 'treat', 'refused', 'unfinished', 'unrated', 'treat_left', 'bowl_left'],
   food: ['logged', 'refused', 'unfinished'],
   doses: ['logged', 'short', 'unmarked'],
 };
@@ -123,7 +123,7 @@ export function decodeAnswer(v: unknown): Answer | null {
 // ── The calls ────────────────────────────────────────────────────────────────────
 
 export type ReadResult =
-  | { kind: 'answer'; answer: Answer; asOfMs: number }
+  | { kind: 'answer'; answer: Answer; asOfMs: number; tz: string }
   /** The server answered, and there is nothing to show. `reason` is for the caller's next step. */
   | { kind: 'none'; reason: string }
   /** No connection: whatever was last read may stay. */
@@ -149,7 +149,8 @@ export async function readSummary(petId: string): Promise<ReadResult> {
   if (body === null || body.ok !== true) return { kind: 'none', reason: typeof body?.reason === 'string' ? body.reason : 'failed' };
   const answer = decodeAnswer(body.answer);
   const asOfMs = typeof body.as_of === 'string' ? Date.parse(body.as_of) : NaN;
-  return answer === null || !Number.isFinite(asOfMs) ? { kind: 'none', reason: 'malformed' } : { kind: 'answer', answer, asOfMs };
+  const tz = resolveIanaZone(typeof body.timezone === 'string' ? body.timezone : null);
+  return answer === null || !Number.isFinite(asOfMs) || tz === null ? { kind: 'none', reason: 'malformed' } : { kind: 'answer', answer, asOfMs, tz };
 }
 
 /** Ask for a new one. True when one was written: `readSummary` then has it. */
@@ -202,6 +203,8 @@ export function sourceLabel(src: Src, n: number, today: string): string {
         : src.kind === 'refused' ? say('meal refused', 'meals refused')
         : src.kind === 'unfinished' ? say('meal not finished', 'meals not finished')
         : src.kind === 'unrated' ? say('meal with no mark', 'meals with no mark')
+        : src.kind === 'treat_left' ? say('treat refused or not finished', 'treats refused or not finished')
+        : src.kind === 'bowl_left' ? say('meal from a bowl left out, refused or not finished', 'meals from a bowl left out, refused or not finished')
         : say('meal', 'meals');
     case 'food':
       return src.kind === 'refused' ? say('time this food was refused', 'times this food was refused')
@@ -224,7 +227,8 @@ function stillSays(seg: Seg, e: SummaryEntry): boolean {
 
 /**
  * The answer as this phone may draw it, or null for the plain page. Counted over the entries that
- * had happened by the answer's own moment, which is what its numbers say.
+ * had happened by the answer's own moment, in the zone it was counted in (`tz`), which is what its
+ * numbers say: in another zone a late entry is another day's.
  */
 export function drawnOf(answer: Answer, asOfMs: number, entries: readonly SummaryEntry[], at: { nowMs: number; tz: string; today: string }): Drawn | null {
   if (at.nowMs - asOfMs > MAX_AGE_MS) return null;

@@ -30,6 +30,7 @@ import {
   DOSE_CUE,
   FOREIGN_MATERIAL_CUE,
   INDICATION_CUE,
+  NOTE_AI_MAY_READ,
   NOTE_AI_READS,
   NOTE_MAY_PRINT,
   NOTE_MAY_PRINT_BY_FOOD,
@@ -399,7 +400,7 @@ describe('every text box says where its words go, or is listed with why not (CUL
     const boxes = textBoxes(read(file));
     // The clinic shares the line under the vet box straight after it.
     const holder = file.startsWith('components/vetvisits/') && WHERE_BOXES.test(value) ? boxes[i + 1] : boxes[i];
-    expect(holder.after).toMatch(/\{(?:eventNoteCue\(\w+\)|[A-Z_]+_CUE|[^{}]*\bLOOK_NOTE_CUE\b[^{}]*)\}/);
+    expect(holder.after).toMatch(/\{(?:eventNoteCue\(\w+, noteAiReads\)|[A-Z_]+_CUE|[^{}]*\bLOOK_NOTE_CUE\b[^{}]*)\}/);
     if (holder !== boxes[i]) {
       expect(holder.value).toMatch(/^(?:fields\.)?vet(?:Name)?$/);
       expect(holder.after).toContain('{VISIT_WHERE_CUE}');
@@ -496,13 +497,15 @@ describe('the cue is true for each type, by the report’s own source', () => {
     expect(report).toMatch(/DEDUP_OBSERVATION_TYPES = new Set<string>\(\[\.\.\.REPORT_SYMPTOM_TYPES, STOOL_NORMAL_TYPE\]\)/);
   });
 
-  it('names AI only when AI reading is on, and no screen turns that on yet', () => {
+  it('names AI only when AI reading is on, and every entry’s note box asks', () => {
     expect(eventNoteCue('vomit', true)).toBe(`${NOTE_PRINTED} ${NOTE_AI_READS}`);
     expect(eventNoteCue('other', true)).toBe(`${NOTE_NOT_PRINTED} ${NOTE_AI_READS}`);
+    expect(eventNoteCue('vomit', 'unsure')).toBe(`${NOTE_PRINTED} ${NOTE_AI_MAY_READ}`);
     for (const rel of EVENT_NOTE_BOXES) {
       const src = blankComments(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
-      expect(src).toMatch(/eventNoteCue\(\w+\)/);
-      expect(src).not.toMatch(/eventNoteCue\([^)]*,/);
+      expect(src).toMatch(/const noteAiReads = useNoteAiReads\(\);/);
+      expect(src).toMatch(/eventNoteCue\(\w+, noteAiReads\)/);
+      expect(src).not.toMatch(/eventNoteCue\(\w+\)/);
     }
   });
 });

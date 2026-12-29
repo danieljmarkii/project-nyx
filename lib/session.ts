@@ -25,6 +25,8 @@ import { useHistoryListStore } from '../store/historyListStore';
 import { useSyncStore } from '../store/syncStore';
 import { useAiConsentStore } from '../store/aiConsentStore';
 import { useMealScreenFlagStore } from '../store/mealScreenFlagStore';
+import { useRecordReadingStore } from '../store/recordReadingStore';
+import { useRecordSummaryStore } from '../store/recordSummaryStore';
 import { useVisitSummaryStore } from '../store/visitSummaryStore';
 import { clearVisitSummaryHandoffs } from './visitSummaryHandoff';
 import { clearTrialContextCache, clearTrialHeadsUpLedger } from './trialContaminant';
@@ -486,6 +488,8 @@ export async function wipeLocalSession(options: WipeOptions): Promise<void> {
     // entry could not answer for the next account, but it is that account's answer to
     // a privacy question and it does not stay on a shared phone (FR-9 parity).
     ['ai consent', () => useAiConsentStore.getState().reset()],
+    ['record reading', () => useRecordReadingStore.getState().reset()],
+    ['record summary', () => useRecordSummaryStore.getState().reset()],
     // CUL-2088: a trial heads-up waiting for a meal's screen names a food and a trial.
     ['meal screen heads-up', () => useMealScreenFlagStore.getState().reset()],
     // CUL-3026: a visit summary refusal held for a visit's row names that account's visits.

@@ -12,6 +12,7 @@ import { Header } from '../components/ui/Header';
 import { HeaderAction } from '../components/ui/HeaderAction';
 import { EVENT_TYPES, EventTypeKey, hasPerIncidentRead } from '../constants/eventTypes';
 import { eventNoteCue } from '../constants/eventNoteCue';
+import { useNoteAiReads } from '../hooks/useRecordReading';
 import { BowlEditor, type BowlPickerFood, type StagedBowlFood } from '../components/log/BowlEditor';
 import { loadMealBowls, type AppBowl } from '../lib/mealBowls';
 import { componentRowName } from '../lib/mealBowlLabel';
@@ -92,6 +93,7 @@ function isAmountUnit(u: string | null): u is AmountUnit {
 }
 
 export default function EditEventModal() {
+  const noteAiReads = useNoteAiReads();
   const { id, type, occurredAt: occurredAtParam, notes: notesParam } =
     useLocalSearchParams<{
       id: string;
@@ -1351,7 +1353,7 @@ export default function EditEventModal() {
           onChangeText={setNotes}
           maxLength={300}
         />
-        <ThemedText style={styles.noteCue}>{eventNoteCue(eventType)}</ThemedText>
+        <ThemedText style={styles.noteCue}>{eventNoteCue(eventType, noteAiReads)}</ThemedText>
       </EditBlock>
     </EditCard>
   );

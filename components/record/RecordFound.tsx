@@ -26,6 +26,8 @@ function courseOf(data: RecordPageData, found: FoundEntries): HistoryCourse | nu
 /** History's count line and its bowl line, over the date range. */
 export function FoundHead({ data, found }: { data: RecordPageData; found: FoundEntries }) {
   const { filter, search, resolved, windowFacts, range } = found;
+  // What they are is on the bar above the chart (`SourceBar`).
+  const named = filter.kind === 'entries';
   const line = useMemo(() => {
     const course = courseOf(data, found);
     return countLineOf({
@@ -43,7 +45,7 @@ export function FoundHead({ data, found }: { data: RecordPageData; found: FoundE
   return (
     <View style={styles.head} testID="record-found-head">
       {/* *Noticed* is a view here, so History's link out to Patterns is not drawn (§0.2). */}
-      {line.kind === 'noticed' ? null : <CountLine line={line} filter={filter} />}
+      {named || line.kind === 'noticed' ? null : <CountLine line={line} filter={filter} />}
       {showsBowlLine(filter, search)
         ? data.arrangements.map((bowl) => (
             <View key={bowl.id} style={styles.bowl} testID={`record-found-bowl-${bowl.id}`}>
@@ -63,6 +65,7 @@ export function FoundHead({ data, found }: { data: RecordPageData; found: FoundE
 export function FoundNothing({ data, found }: { data: RecordPageData; found: FoundEntries }) {
   const { filter, search, range, resolved } = found;
   const store = useHistoryScopeStore.getState;
+  if (filter.kind === 'entries') return <EmptyState title="These entries aren't here now" body="They were removed or changed since the summary was written." testID="record-found-nothing" />;
   if (search !== null) {
     const miss = searchInFilterMissOf(filter, search, data.courses);
     // A date range is on: the words may well be outside it, so it is said, and it goes first.

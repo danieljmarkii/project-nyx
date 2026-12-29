@@ -12,6 +12,7 @@ import { usePetStore } from '../../store/petStore';
 import { loadAiConsent, saveAiConsent } from '../../store/aiConsentStore';
 import { hasEverGrantedAiConsent, type AiConsentRow } from '../../lib/aiConsent';
 import { useAllowlistFlag } from '../../hooks/useAppConfig';
+import { RecordReadingCard } from '../../components/consent/RecordReadingCard';
 import {
   ALLOW_LABEL,
   CONSENT_WRITE_FAILED,
@@ -264,6 +265,8 @@ export default function AiReadingSettingsScreen() {
             ) : null}
           </Card>
         )}
+
+        {load.kind === 'ready' && <RecordReadingCard petName={pet} boundaryOn={load.row?.granted === true} />}
       </ScrollView>
     </SafeAreaView>
   );

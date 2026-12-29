@@ -77,7 +77,7 @@ export function dayIn(e: Entry, tz: string): { ix: number; key: string } {
   return d;
 }
 
-export function matching(src: Src, entries: readonly Entry[], tz: string): Entry[] {
+export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: string): T[] {
   if (src.what === 'entry') return entries.filter((e) => e.id === src.id);
   return entries.filter((e) => {
     const day = dayIn(e, tz).key;
