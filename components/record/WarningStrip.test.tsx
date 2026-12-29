@@ -1,0 +1,476 @@
+// The warning on top (CUL-3333; docs/nyx-record-requirements.md §9 criteria 14 and 15).
+//
+// THE TEST THAT MATTERS draws Home's real Signal zone and the strip over ONE set of findings and
+// compares what each says: Home and Record never disagree on the same fixture. The stored
+// sentence is poisoned throughout, since a model may have phrased it and no model writes here.
+
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn() },
+  // Focus, and a tab opened again: `mockOpened` re-runs every screen's focus effects.
+  useFocusEffect: (cb: () => void | (() => void)) => {
+    const React = require('react');
+    const [n, again] = React.useState(0);
+    React.useEffect(() => {
+      const f = () => again((k: number) => k + 1);
+      mockOpened.add(f);
+      return () => mockOpened.delete(f);
+    }, []);
+    React.useEffect(cb, [cb, n]);
+  },
+}));
+const mockOpened = new Set<() => void>();
+/** What the server's `ai_signals` read answers. */
+let mockServer: () => Promise<{ data: unknown; error: unknown }>;
+jest.mock('../../lib/supabase', () => ({
+  supabase: { from: (table: string) => {
+    if (table !== 'ai_signals') throw new Error(`unexpected read of ${table}`);
+    const q: Record<string, unknown> = { maybeSingle: () => mockServer() };
+    for (const k of ['select', 'eq', 'order', 'limit']) q[k] = () => q;
+    return q;
+  }, functions: { invoke: jest.fn(async () => ({ data: null, error: new Error('offline') })) } },
+}));
+jest.mock('../../lib/db', () => ({ getDb: () => ({ getAllSync: () => [] }), countRecordGaps: async () => ({ unsent: 0, refused: 0 }) }));
+jest.mock('../../lib/sync', () => ({ syncPendingEvents: jest.fn(async () => {}), syncPendingMeals: jest.fn(async () => {}) }));
+jest.mock('../../lib/emergencyDoorRead', () => ({ loadEmergencyRead: () => new Promise<never>(() => {}) }));
+jest.mock('../../hooks/useFloorOn', () => ({ useFloorOn: () => false }));
+let mockGap: { text: string | null; answered: boolean; failed: boolean };
+jest.mock('../../hooks/useGapWarning', () => ({ useGapWarning: () => ({ ...mockGap, retry: () => {}, reading: false }) }));
+jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => true }));
+const mockHaptic = jest.fn();
+jest.mock('expo-haptics', () => new Proxy({}, { get: (_t, k) => (k === '__esModule' ? true : /Async$/.test(String(k)) ? mockHaptic : {}) }));
+
+const mockScreen = jest.fn(async (..._a: unknown[]) => ({ kind: 'unanswered' }) as unknown);
+jest.mock('../../lib/signalLead', () => ({
+  loadSignalLead: () => new Promise<never>(() => {}),
+  loadSignalRowTrial: async () => null,
+  loadSignalRowScreen: (...a: unknown[]) => mockScreen(...a),
+}));
+// Reads the phone's own reads, which no test here has.
+jest.mock('../../lib/readCopy', () => ({ readNearBuild: async () => null }));
+jest.mock('../../lib/vetVisits', () => ({ visitMovedNearBuild: async () => null }));
+
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
+import { theme } from '../../constants/theme';
+import { cancelPendingSignalRegens, type CachedFinding, type SignalFinding } from '../../lib/signal';
+import type { SignalCounts } from '../../lib/signalCounts';
+import { useHistoryScopeStore } from '../../store/historyScopeStore';
+import { usePetStore, type Pet } from '../../store/petStore';
+import { useRecordWarningStore } from '../../store/recordWarningStore';
+import { useSyncStore } from '../../store/syncStore';
+import { SignalZone } from '../home/SignalZone';
+import { ThemedText } from '../ui/ThemedText';
+import { BesideWarning, WarningStrip } from './WarningStrip';
+
+const POISON = 'MODEL WORDS: she seems better, nothing to worry about.';
+const PET = 'pet-1';
+const NYX: Pet = {
+  id: PET, name: 'Nyx', species: 'cat', breed: null, date_of_birth: null, date_of_birth_precision: 'exact',
+  sex: 'female', weight_kg: null, photo_path: null,
+};
+
+const PHOTO_DAY = new Date(2026, 8, 22, 15, 0).toISOString();
+const chronic = {
+  type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit', episodeCount: 14, spanDays: 40, activeWeeks: 5, symptomDays: 12,
+  daysSinceLastEpisode: 1, firstOnsetIso: '2026-08-03T12:00:00Z', tier: 'firm', windowDays: 56,
+} as const;
+const worsening = { type: 'symptom_worsening', priorityClass: 'safety', symptomType: 'cough', currentCount: 7, priorCount: 2, currentDays: 5, priorDays: 2, trigger: 'more_days', tier: 'firm', windowDays: 7 } as const;
+const burden = { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 5, days: 4, runDays: 3, daysSinceRunEnd: 0, countArm: true, persistenceArm: true, tier: 'today', windowDays: 7 } as const;
+const eatingLess = { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 3, refusedFoodLabel: null, ratedMealsConsidered: 9 } as const;
+const redFlag = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['foreign_material'], mostRecentFlaggedIso: PHOTO_DAY, flaggedIncidentCount: 1, windowDays: 14 } as const;
+const upcoming = { on: '2026-11-14', appointmentId: 'appt-1', passed: false };
+const passed = { ...upcoming, passed: true };
+const care = (state: string, more: object = {}) => ({ careState: { state, text: null, ...more } });
+
+/** Every safety type and every care state Home draws, by name. */
+const CASES: [string, object][] = [
+  ['chronicity, firm', chronic],
+  ['chronicity, standard', { ...chronic, tier: 'standard' }],
+  ['worsening, firm', worsening],
+  ['worsening, soft', { ...worsening, tier: 'soft', trigger: 'more_episodes' }],
+  ['worsening, standard', { ...worsening, tier: 'standard' }],
+  ['burden, today', burden],
+  ['burden, soon', { ...burden, tier: 'soon', persistenceArm: false }],
+  ['eating less', eatingLess],
+  ['refused a usual food', { ...eatingLess, trigger: 'refused_normal_food', refusedFoodLabel: 'Kibble' }],
+  ['refused every bowl', { ...eatingLess, allRefused: true }],
+  ['sustained refusal', { ...eatingLess, trigger: 'sustained_refusal', sustainedRefusal: { meals: 4, refused: 4, picked: 0, days: 2, windowHours: 48, firstIso: PHOTO_DAY } }],
+  ['a refusal this build has no name for', { ...eatingLess, trigger: 'someday' }],
+  ['red flag', redFlag],
+  ['red flag, call now', { ...redFlag, tier: 'call_now', tierIso: PHOTO_DAY, tierReadIso: new Date().toISOString() }],
+  ['red flag, an old call now', { ...redFlag, tier: 'call_now', tierIso: PHOTO_DAY, tierReadIso: PHOTO_DAY }],
+  ['a read that says to call', { ...redFlag, flags: [], callOnly: true, tier: 'call_today', tierIso: PHOTO_DAY }],
+  ['red flag, visit booked', { ...redFlag, tier: 'call_today', bookedVisit: upcoming }],
+  ['your vet knows', { ...chronic, ...care('with_vet', { text: "Nyx's vomiting, your vet knows. You said so on Nov 2. 3 since." }) }],
+  ['recheck booked', { ...chronic, ...care('recheck_booked', { text: "Nyx's vomiting, your vet knows. Recheck on Nov 20." }) }],
+  ['raised again', { ...chronic, ...care('raised_again', { backLine: 'Back because it came 4 times since Nov 2.' }) }],
+  ['visit booked', { ...chronic, ...care('visit_booked', { bookedVisit: upcoming }) }],
+  ['visit come', { ...chronic, ...care('visit_booked', { bookedVisit: passed }) }],
+  ['worsening, visit booked', { ...worsening, ...care('raised', { bookedVisit: upcoming }) }],
+  ['a care state on a finding that may not have one', { ...eatingLess, ...care('with_vet', { text: 'Quiet.' }) }],
+];
+
+const cached = (finding: object, rank = 0): CachedFinding => ({ rank, text: POISON, finding: finding as SignalFinding });
+const HOUR = 3_600_000;
+/** The server's row for this pet. */
+function signal(findings: unknown, over: object = {}): void {
+  const row = { signal_text: POISON, is_building: false, findings, coverage: [], generated_at: new Date().toISOString(), expires_at: new Date(Date.now() + HOUR).toISOString(), engine_flags: null, ...over };
+  mockServer = async () => ({ data: row, error: null });
+}
+const noRow = () => void (mockServer = async () => ({ data: null, error: null }));
+const offline = () => void (mockServer = async () => { throw new Error('offline'); });
+const hangs = () => void (mockServer = () => new Promise(() => {}));
+/** Every mounted screen is opened again, as a tab is. */
+const reopen = () => act(async () => { [...mockOpened].forEach((f) => f()); for (let i = 0; i < 25; i++) await Promise.resolve(); });
+const settle = () => act(async () => { for (let i = 0; i < 25; i++) await Promise.resolve(); });
+async function said(node: React.ReactElement, id: string): Promise<string | null> {
+  const view = render(node);
+  await settle();
+  const label = (view.queryAllByTestId(id)[0]?.props.accessibilityLabel as string | undefined) ?? null;
+  view.unmount();
+  return label;
+}
+interface Drawn { children: (Drawn | string)[] }
+const textOf = (n: Drawn | string): string => (typeof n === 'string' ? n : n.children.map(textOf).join(' '));
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  cancelPendingSignalRegens(); // forgets every row read, as sign-out does
+  mockGap = { text: null, answered: true, failed: false };
+  mockScreen.mockImplementation(async () => ({ kind: 'unanswered' }));
+  usePetStore.setState({ pets: [NYX], activePet: NYX });
+  useRecordWarningStore.setState({ knownFor: null });
+});
+
+describe('Home and Record say one thing (criterion 14)', () => {
+  it.each(CASES)('%s', async (_name, finding) => {
+    signal([cached(finding)]);
+    const home = await said(<SignalZone />, 'signal-row');
+    const record = await said(<WarningStrip petId={PET} />, 'record-warning');
+    expect(home).toBeTruthy();
+    expect(record?.replace(/^Warning\. /, '')).toBe(home);
+    expect(`${home}${record}`).not.toContain('MODEL');
+  });
+
+  it.each(CASES)('%s: every word spoken is on the strip, and nothing a model wrote', async (_name, finding) => {
+    signal([cached(finding)]);
+    render(<WarningStrip petId={PET} />);
+    await settle();
+    const strip = screen.getByTestId('record-warning');
+    const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    const drawn = new Set(words(textOf(strip as unknown as Drawn)));
+    expect(words((strip.props.accessibilityLabel as string).replace(/^Warning\. /, '')).filter((w) => !drawn.has(w))).toEqual([]);
+    expect(textOf(strip as unknown as Drawn)).not.toContain('MODEL');
+  });
+
+  const counts: SignalCounts = {
+    recent: { episodes: 6, days: 4, carriedDays: 0, carriedBouts: 0, carriedIn: false },
+    prior: { episodes: 2, days: 2, carriedDays: 0, carriedBouts: 0, carriedIn: false },
+    lookbackWeeks: 8, activeWeeks: 6, carriedWeeks: 0, lookbackEpisodes: 17, daysSinceLast: 0, lastRanTo: null,
+  };
+  it.each([
+    ['answers', { kind: 'ready', title: 'Vomiting in 6 of the last 8 weeks', composed: { finding: chronic, counts, priorStated: false }, trialLineShown: null }, '17 episodes'],
+    ['sets it aside', { kind: 'set_aside', keptLine: null }, 'Worth booking a vet visit.'],
+  ])('when the screen %s, both take its count', async (_name, answer, holds) => {
+    mockScreen.mockImplementation(async () => answer);
+    signal([cached(chronic)]);
+    const home = await said(<SignalZone />, 'signal-row');
+    expect(home).toContain(holds);
+    expect(home).not.toContain('14 episodes');
+    expect(await said(<WarningStrip petId={PET} />, 'record-warning')).toBe(`Warning. ${home}`);
+  });
+
+  it('the ask is there before the screen answers', async () => {
+    mockScreen.mockImplementation(() => new Promise(() => {}));
+    signal([cached(chronic)]);
+    render(<WarningStrip petId={PET} />);
+    await settle();
+    expect(textOf(screen.getByTestId('record-warning-text') as unknown as Drawn)).toContain('Worth booking a vet visit.');
+  });
+
+  it('a new finding is never said with the last one’s count', async () => {
+    mockScreen.mockImplementationOnce(async () => ({ kind: 'ready', title: 'Vomiting in 6 of the last 8 weeks', composed: null, trialLineShown: null }));
+    signal([cached(chronic)]);
+    render(<WarningStrip petId={PET} />);
+    await settle();
+    expect(screen.getByTestId('record-warning').props.accessibilityLabel).toContain('6 of the last 8');
+    mockScreen.mockImplementation(() => new Promise(() => {}));
+    signal([cached(worsening)]);
+    await reopen();
+    expect(screen.getByTestId('record-warning').props.accessibilityLabel).toMatch(/^Warning\. Coughing on 5 of/);
+  });
+
+  it('a log re-reads the count, as Home’s row does', async () => {
+    signal([cached(chronic)]);
+    render(<WarningStrip petId={PET} />);
+    await settle();
+    expect(mockScreen).toHaveBeenCalledTimes(1);
+    await act(async () => useSyncStore.setState((s) => ({ hydrationTick: s.hydrationTick + 1 })));
+    expect(mockScreen).toHaveBeenCalledTimes(2);
+  });
+
+  it('of several, it is Home’s first row', async () => {
+    signal([cached(worsening, 2), cached(chronic, 1), cached({ type: 'reflection', priorityClass: 'insight', symptomType: 'vomit', currentCount: 1, priorCount: 5, direction: 'improving', windowDays: 14 }, 0), cached(redFlag, 0.5)]);
+    const record = await said(<WarningStrip petId={PET} />, 'record-warning');
+    const view = render(<SignalZone />);
+    await settle();
+    const rows = view.getAllByTestId('signal-row').map((r) => r.props.accessibilityLabel as string);
+    expect(record).toBe(`Warning. ${rows.find((r) => r.startsWith('Photo'))}`);
+  });
+
+  it('a finding that is not a safety one is not a warning', async () => {
+    signal([cached({ type: 'stood_down', priorityClass: 'insight', symptomType: 'vomit', recencyDays: 14, tier: 'firm', lastEpisodeIso: PHOTO_DAY, stoodDownAt: new Date().toISOString(), formerRank: 0 })]);
+    render(<WarningStrip petId={PET} />);
+    await settle();
+    expect(screen.queryByTestId('record-warning')).toBeNull();
+  });
+});
+
+describe('the summary’s slot (criterion 15)', () => {
+  const page = (petId = PET) => (
+    <>
+      <WarningStrip petId={petId} />
+      <BesideWarning petId={petId}><ThemedText>the summary</ThemedText></BesideWarning>
+    </>
+  );
+  const shows = () => ({ strip: screen.queryByTestId('record-warning') !== null, summary: screen.queryByText('the summary') !== null });
+
+  const open = async (node = page()) => {
+    const view = render(node);
+    await settle();
+    return view;
+  };
+
+  it('a Signal that was read: the summary may show, with a warning or without', async () => {
+    signal([cached(chronic)]);
+    await open();
+    expect(shows()).toEqual({ strip: true, summary: true });
+    signal([]);
+    await reopen();
+    expect(shows()).toEqual({ strip: false, summary: true });
+  });
+
+  it.each<[string, () => void]>([
+    ['not answered yet', hangs],
+    ['the server cannot be reached', offline],
+    ['no Signal was ever built', noRow],
+    ['a row that was never dated', () => signal([], { generated_at: null })],
+    ['findings that are not a list', () => signal('nope')],
+  ])('%s: neither shows', async (_name, given) => {
+    given();
+    await open();
+    expect(shows()).toEqual({ strip: false, summary: false });
+  });
+
+  it('a switch to a pet whose read is out shows nothing of the last one', async () => {
+    signal([cached(chronic)]);
+    const view = await open();
+    hangs();
+    await act(async () => usePetStore.setState({ activePet: { ...NYX, id: 'pet-2' } }));
+    view.rerender(page('pet-2'));
+    await settle();
+    expect(shows()).toEqual({ strip: false, summary: false });
+  });
+
+  // An expired row may be hiding a call that has since fallen due (the engine ends one early for
+  // a cat not eating); the warning already in hand stays, as on Home.
+  it('a Signal that has run out keeps its warning and keeps the summary away', async () => {
+    signal([cached(chronic)], { expires_at: new Date(Date.now() - HOUR).toISOString() });
+    await open();
+    expect(shows()).toEqual({ strip: true, summary: false });
+  });
+
+  // `weight_loss` until CUL-1414: Home has no words for it, so neither has the strip.
+  const weight = { type: 'weight_loss', priorityClass: 'safety', tier: 'firm' };
+  it.each<[string, unknown, boolean]>([
+    ['a safety finding with no words', [cached(weight)], false],
+    ['the same beside one with words', [cached(weight, 0), cached(chronic, 1)], true],
+    ['the server’s vomiting-gap warning', [cached({ type: 'gap_shortening', priorityClass: 'insight', symptomType: 'vomit' })], false],
+    ['a safety type stored without its class', [cached({ ...chronic, priorityClass: undefined })], false],
+    ['a type and a class this build does not know', [cached({ type: 'weight_loss', tier: 'firm' })], false],
+    ['an entry that is nothing', [null], false],
+    ['an entry with no finding', [{ rank: 0, text: 'x' }, cached(chronic, 1)], true],
+    ['a photo finding with no flags', [cached({ ...redFlag, flags: undefined })], false],
+  ])('%s keeps the summary away, and never takes the page down', async (_name, findings, strip) => {
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    signal(findings);
+    await open();
+    expect(shows()).toEqual({ strip, summary: false });
+  });
+
+  it.each([
+    ['is standing', { text: 'The gaps are getting shorter.', answered: true, failed: false }],
+    ['could not be read', { text: null, answered: true, failed: true }],
+    ['has not answered', { text: null, answered: false, failed: false }],
+  ])('Home’s vomiting-gap warning %s: no summary', async (_name, gap) => {
+    mockGap = gap;
+    signal([]);
+    await open();
+    expect(shows()).toEqual({ strip: false, summary: false });
+  });
+
+  it('sign-out’s wipe takes both, on the spot', async () => {
+    signal([cached(chronic)]);
+    await open();
+    act(() => cancelPendingSignalRegens());
+    expect(shows()).toEqual({ strip: false, summary: false });
+    expect(useRecordWarningStore.getState().knownFor).toBeNull();
+  });
+
+  it('the strip leaving takes the yes with it', async () => {
+    signal([]);
+    const view = await open();
+    expect(shows().summary).toBe(true);
+    view.rerender(<BesideWarning petId={PET}><ThemedText>the summary</ThemedText></BesideWarning>);
+    expect(shows().summary).toBe(false);
+  });
+});
+
+// Both tabs stay mounted, each with its own copy of the hook, and only the open one reads.
+describe('two screens, one answer', () => {
+  const HOME = 'signal-row';
+  const RECORD = 'record-warning';
+  const label = (view: ReturnType<typeof render>, id: string) => (view.queryAllByTestId(id)[0]?.props.accessibilityLabel as string | undefined)?.replace(/^Warning\. /, '') ?? null;
+
+  /** Opens one screen alone: only its focus effects run. */
+  async function mount(node: React.ReactElement) {
+    const before = new Set(mockOpened);
+    const view = render(node);
+    await settle();
+    const mine = [...mockOpened].filter((f) => !before.has(f));
+    return { view, reopen: () => act(async () => { mine.forEach((f) => f()); for (let i = 0; i < 25; i++) await Promise.resolve(); }) };
+  }
+  const record = () => (
+    <>
+      <WarningStrip petId={PET} />
+      <BesideWarning petId={PET}><ThemedText testID="summary">the summary</ThemedText></BesideWarning>
+    </>
+  );
+
+  it.each([['offline', offline], ['with the read still out', hangs]])('Record held an empty Signal, Home read a refusal, Record is opened %s', async (_name, then) => {
+    signal([]);
+    const rec = await mount(record());
+    expect(label(rec.view, RECORD)).toBeNull();
+    signal([cached({ ...eatingLess, allRefused: true })]);
+    const home = await mount(<SignalZone />);
+    then();
+    await rec.reopen();
+    expect(label(home.view, HOME)).toContain('Call your vet today');
+    expect(label(rec.view, RECORD)).toBe(label(home.view, HOME));
+  });
+
+  it('Record opened for the first time offline says what Home read', async () => {
+    signal([cached(redFlag)]);
+    const home = await mount(<SignalZone />);
+    offline();
+    const rec = await mount(record());
+    expect(label(rec.view, RECORD)).toBe(label(home.view, HOME));
+    expect(label(rec.view, RECORD)).toBeTruthy();
+  });
+
+  it('a warning Home reads reaches a mounted Record at once', async () => {
+    signal([]);
+    const rec = await mount(record());
+    signal([cached(redFlag)]);
+    await mount(<SignalZone />);
+    expect(label(rec.view, RECORD)).toBeTruthy();
+  });
+
+  it.each([['an empty Signal', { data: { findings: [], coverage: [], generated_at: '2026-12-01T00:00:00Z', expires_at: '2999-01-01T00:00:00Z' }, error: null }], ['no row', { data: null, error: null }]])('a slow read from before the warning, answering %s last, takes it from neither', async (_name, old) => {
+    let answer: (v: { data: unknown; error: unknown }) => void = () => {};
+    mockServer = () => new Promise((r) => (answer = r));
+    const home = await mount(<SignalZone />);
+    signal([cached({ ...eatingLess, allRefused: true })]);
+    const rec = await mount(record());
+    await home.reopen();
+    await act(async () => answer(old));
+    await settle();
+    offline();
+    await rec.reopen();
+    await home.reopen();
+    expect(label(rec.view, RECORD)).toContain('Call your vet today');
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
+  });
+
+  it('a stalled read that brings the NEWER row last is kept, though it was asked first', async () => {
+    let answer: (v: { data: unknown; error: unknown }) => void = () => {};
+    mockServer = () => new Promise((r) => (answer = r));
+    const home = await mount(<SignalZone />);
+    signal([], { generated_at: new Date(Date.now() - HOUR).toISOString() });
+    const rec = await mount(record());
+    expect(label(rec.view, RECORD)).toBeNull();
+    await act(async () => answer({ data: { findings: [cached({ ...eatingLess, allRefused: true })], coverage: [], generated_at: new Date().toISOString(), expires_at: new Date(Date.now() + HOUR).toISOString() }, error: null }));
+    await settle();
+    expect(label(rec.view, RECORD)).toContain('Call your vet today');
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
+    offline();
+    await rec.reopen();
+    await home.reopen();
+    expect(label(rec.view, RECORD)).toContain('Call your vet today');
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
+  });
+
+  it('Home’s own slow read, landing late, draws what superseded it', async () => {
+    let answer: (v: { data: unknown; error: unknown }) => void = () => {};
+    mockServer = () => new Promise((r) => (answer = r));
+    const home = await mount(<SignalZone />);
+    signal([cached({ ...eatingLess, allRefused: true })]);
+    const rec = await mount(record());
+    await act(async () => answer({ data: { findings: [], coverage: [], generated_at: '2026-12-01T00:00:00Z', expires_at: '2999-01-01T00:00:00Z' }, error: null }));
+    await settle();
+    expect(label(home.view, HOME)).toContain('Call your vet today');
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
+  });
+
+  it('a read between the server’s delete and its next row takes the warning from neither', async () => {
+    signal([cached(redFlag)]);
+    const home = await mount(<SignalZone />);
+    const rec = await mount(record());
+    noRow();
+    await rec.reopen();
+    await home.reopen();
+    expect(label(rec.view, RECORD)).toBeTruthy();
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
+  });
+
+  it('and Home opened offline says what Record read', async () => {
+    signal([]);
+    const home = await mount(<SignalZone />);
+    signal([cached(redFlag)]);
+    const rec = await mount(record());
+    offline();
+    await home.reopen();
+    expect(label(home.view, HOME)).toBe(label(rec.view, RECORD));
+    expect(label(home.view, HOME)).toBeTruthy();
+  });
+});
+
+describe('the door', () => {
+  const press = async (finding: object) => {
+    signal([cached(finding)]);
+    render(<WarningStrip petId={PET} />);
+    await settle();
+    const tick = useHistoryScopeStore.getState().doorTick;
+    fireEvent.press(screen.getByTestId('record-warning'));
+    const s = useHistoryScopeStore.getState();
+    expect(s.doorTick).toBe(tick + 1);
+    return { filter: s.filter, day: s.landedDay, hint: screen.getByTestId('record-warning').props.accessibilityHint };
+  };
+
+  it('opens the entries behind the finding, fires no haptic, and is one 44pt button', async () => {
+    expect(await press(chronic)).toEqual({ filter: { kind: 'type', type: 'vomit' }, day: null, hint: 'Opens the vomits' });
+    const strip = screen.getByTestId('record-warning');
+    expect(strip.props.accessibilityRole).toBe('button');
+    expect(StyleSheet.flatten(strip.props.style).minHeight).toBeGreaterThanOrEqual(theme.hitTarget);
+    expect(mockHaptic).not.toHaveBeenCalled();
+  });
+  it('a refusal opens the meals', async () => {
+    expect(await press(eatingLess)).toEqual({ filter: { kind: 'type', type: 'meal' }, day: null, hint: 'Opens the meals' });
+  });
+  it('meals refused and then vomiting opens everything: it is about both', async () => {
+    expect(await press({ ...eatingLess, trigger: 'refused_then_vomited', refusedThenVomited: { episodeCount: 2, dayCount: 2, firstIso: PHOTO_DAY, firstLocalDay: '2026-09-22', windowMinutes: 30 } })).toEqual({ filter: { kind: 'all' }, day: null, hint: 'Opens the entries' });
+  });
+  it('a photo opens the day of its entry', async () => {
+    expect(await press(redFlag)).toEqual({ filter: { kind: 'all' }, day: '2026-09-22', hint: 'Opens that day' });
+  });
+});

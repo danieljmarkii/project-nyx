@@ -791,6 +791,8 @@ export interface SignalCacheRow {
    *  lines (`lib/screenMasking.ts`, CUL-1440). Absent on a row built without it, which reads as
    *  "not written under EN-10", the flag-off screen. */
   engineFlags?: unknown;
+  /** `findings` was not a list, so the empty one here is not "no findings" (CUL-3333). */
+  findingsUnreadable?: true;
 }
 
 // ── Cache read (RLS-scoped to the owner via the caller's session) ─────────────
@@ -800,6 +802,7 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
   // A read already in flight at sign-out must not write the outgoing account's row back
   // into the kept map after the wipe cleared it (rls-privacy-reviewer, CUL-1219).
   const epoch = keptEpoch;
+  const asked = ++readsAsked;
   const { data, error } = await supabase
     .from('ai_signals')
     .select('signal_text, is_building, findings, coverage, generated_at, expires_at, engine_flags')
@@ -809,7 +812,7 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
     .maybeSingle();
   if (error) throw error;
   if (!data) {
-    if (epoch === keptEpoch) lastAnsweredRows.set(petId, null);
+    if (epoch === keptEpoch) keepAnswer(petId, null, asked);
     return null;
   }
   const row: SignalCacheRow = {
@@ -821,7 +824,8 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
     expiresAt: data.expires_at as string,
     engineFlags: (data as { engine_flags?: unknown }).engine_flags ?? null,
   };
-  if (epoch === keptEpoch) lastAnsweredRows.set(petId, row);
+  if (!Array.isArray(data.findings)) row.findingsUnreadable = true;
+  if (epoch === keptEpoch) keepAnswer(petId, row, asked);
   return row;
 }
 
@@ -836,6 +840,35 @@ export async function readSignalCache(petId: string): Promise<SignalCacheRow | n
 // `cancelPendingSignalRegens` (called from `wipeLocalSession`). Memory only, on purpose:
 // a copy on disk would be a new place health data rests, which is a Trust & Safety call.
 const lastAnsweredRows = new Map<string, SignalCacheRow | null>();
+/** Which read each kept row came from, in the order the reads were asked: the tie-break below. */
+const keptFrom = new Map<string, number>();
+let readsAsked = 0;
+const answerListeners = new Set<() => void>();
+
+/**
+ * Two reads of one pet can answer out of order, so the row the server BUILT last is kept, never the
+ * one that landed last: a slow read must not put an older row back over the warning a newer one
+ * brought (CUL-3333). Rows of one age, or undated, go by which read was asked later. "No row" never
+ * replaces a row: the server deletes a pet's row and then writes its next one, so a read between the
+ * two finds nothing while the warning still stands. A kept row still runs out on its own expiry.
+ */
+function keepAnswer(petId: string, row: SignalCacheRow | null, asked: number): void {
+  const kept = lastAnsweredRows.get(petId);
+  if (kept) {
+    if (row === null) return;
+    const age = Date.parse(row.generatedAt ?? '') - Date.parse(kept.generatedAt ?? '');
+    if (age < 0 || (!(age > 0) && asked < (keptFrom.get(petId) ?? 0))) return;
+  }
+  keptFrom.set(petId, asked);
+  lastAnsweredRows.set(petId, row);
+  answerListeners.forEach((heard) => heard());
+}
+
+/** Calls back whenever any pet's kept row changes, sign-out's wipe included. Returns the undo. */
+export function onSignalAnswered(heard: () => void): () => void {
+  answerListeners.add(heard);
+  return () => answerListeners.delete(heard);
+}
 /** Bumped by every wipe: a read that started under an earlier epoch keeps nothing. */
 let keptEpoch = 0;
 
@@ -843,17 +876,29 @@ export interface SignalCacheRead {
   row: SignalCacheRow | null;
   /** True when the network read threw and `row` is the last one this process answered. */
   fromLast: boolean;
+  /** The server answered "no row" and `row` is the one kept from before: a rebuild is due. */
+  serverEmpty?: true;
 }
 
 /** `readSignalCache`, falling back to the last answered row when the read throws. Throws
  *  only when the read fails and nothing has ever answered for this pet. */
 export async function readSignalCacheOrLast(petId: string): Promise<SignalCacheRead> {
   try {
-    return { row: await readSignalCache(petId), fromLast: false };
+    const row = await readSignalCache(petId);
+    // A slow read answers with the row that superseded it, so every caller holds the kept one.
+    const kept = lastAnsweredRows.get(petId) ?? row;
+    return { row: kept, fromLast: false, ...(row === null && kept !== null ? { serverEmpty: true as const } : {}) };
   } catch (e) {
     if (!lastAnsweredRows.has(petId)) throw e;
     return { row: lastAnsweredRows.get(petId) ?? null, fromLast: true };
   }
+}
+
+/** The last row ANY surface read for this pet in this process, now and with no read: null when
+ *  the read answered "no row", undefined when none has answered. Record's warning strip draws
+ *  from it (CUL-3333), so what Home has read is never missing one tab over. */
+export function lastAnsweredSignal(petId: string): SignalCacheRow | null | undefined {
+  return lastAnsweredRows.get(petId);
 }
 
 // No cached row, or the row is past its 24h TTL → a fresh regen is due.
@@ -1223,6 +1268,8 @@ export function cancelPendingSignalRegens(): void {
   regenTrailingForLog.clear();
   // The kept rows are the signing-out account's findings (CUL-1219).
   lastAnsweredRows.clear();
+  keptFrom.clear();
+  answerListeners.forEach((heard) => heard());
   readRebuiltRows.clear();
   keptEpoch += 1;
   useSyncStore.setState({ signalAcknowledging: {} });

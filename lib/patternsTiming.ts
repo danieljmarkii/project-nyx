@@ -249,6 +249,9 @@ export interface TimingPanelModel {
   untimedReasons: Record<TimingIneligibility, number>;
   /** Every collapsed vomit episode considered (eligible + untimed). */
   totalCount: number;
+  /** Of the LONG-band episodes, those whose last bowl before the onset was refused (CUL-1195,
+   *  `lib/mealTiming`'s `afterRefusal`): a subset of the long row, never added to it. */
+  longAfterRefusalCount: number;
   /** Axis words under the lane. */
   axis: TimingAxisTick[];
   /** The rapid band's right edge as a lane fraction — for the shaded head. */
@@ -337,6 +340,7 @@ export function buildTimingDistribution(input: TimingDistributionInput): TimingP
     untimedCount: dist.ineligible.length,
     untimedReasons,
     totalCount: dist.totalCount,
+    longAfterRefusalCount: dist.afterRefusalCounts.long,
     axis: patternsTimingAxis(config),
     rapidBandEnd: patternsTimingPos(config.rapidWindowMinutes, config),
     longBandStart: patternsTimingPos(config.longGapHours * 60, config),
