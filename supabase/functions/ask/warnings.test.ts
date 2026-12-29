@@ -38,7 +38,7 @@ const entry = (id: string, day: string, over: Row = {}) => ({
 })
 const EVENTS = [entry('a', '01'), entry('b', '04'), entry('c', '08')]
 
-interface World { reads?: AskCachedReadRow[]; events?: Row[]; wordsAllowed?: boolean; invoke?: () => { data?: unknown; error?: { message: string } | null }; after?: Row | null; rowFails?: boolean; visit?: boolean }
+interface World { reads?: AskCachedReadRow[]; events?: Row[]; wordsAllowed?: boolean; invoke?: () => { data?: unknown; error?: { message: string } | null }; after?: Row | null; rowFails?: boolean; visit?: boolean; general?: boolean }
 type Turn = [string, Row][]
 const photo = (id: string): [string, Row] => ['read_photo', { event_id: id }]
 const recall = (id: string): [string, Row] => ['recall_event', { event_id: id }]
@@ -72,7 +72,7 @@ async function run(world: World, ...script: (Turn | string)[]) {
   }) as typeof fetch
   console.warn = () => {}
   try {
-    const { body } = await runAskLoop(client, ctx, 'Should I worry?', [], false, 'key', 'model', { on: world.visit === true, petId: 'pet' }, () => Promise.resolve(true))
+    const { body } = await runAskLoop(client, ctx, 'Should I worry?', [], world.general === true, 'key', 'model', { on: world.visit === true, petId: 'pet' }, () => Promise.resolve(true))
     return { body, sent, invoked, line: body.readLine ?? '', tap: (body.provenance?.tapThrough as { eventIds?: string[] } | null)?.eventIds }
   } finally {
     globalThis.fetch = real.fetch
@@ -468,7 +468,7 @@ Deno.test('a quiet line names its day beside an incident only recalled, and a do
   assert.equal(both.line, "Dec 1, 2026: Logged with something that doesn't look like food. The read couldn't tell whether there was blood.")
 })
 
-Deno.test('a look-up past the recall limit still says its call, to the owner only', async () => {
+Deno.test('a look-up past the recall limit still says its call, with no result sent to the model', async () => {
   const many = Array.from({ length: 30 }, (_, i) => entry(`m${i}`, '05', { type: 'meal', hasPhoto: false }))
   const meals = Array.from({ length: 3 }, () => ['recent_events', { window: '30d', type: 'meal' }] as [string, Row])
   const world = { events: [entry('a', '01'), ...many], reads: [stored('a', CALL)] }
@@ -477,4 +477,24 @@ Deno.test('a look-up past the recall limit still says its call, to the owner onl
   assert.ok(!JSON.stringify(JSON.parse(asked.sent[2]).messages).includes('Call your vet now'))
   assert.equal((await run(world, meals, [recall('a')], decline('clinical_judgment'))).line, 'Dec 1, 2026: Call your vet now.')
   assert.equal((await run(world, meals, [recall('a')], 'null')).line, 'Dec 1, 2026: Call your vet now.')
+})
+
+// ── Code review pass 7 ──────────────────────────────────────────────────────────────────────
+
+Deno.test('general mode: a warning is never labelled as not from the record', async () => {
+  for (const look of [recall('a'), photo('a')]) {
+    const { body } = await run({ reads: [stored('a', CALL)], general: true }, [look, ...answer('Vomiting can have many causes', 'A vet can help narrow it down.')])
+    assert.equal(body.headline, 'Dec 1, 2026: Call your vet now.')
+    assert.equal(body.generalMode, false)
+    assert.equal(body.outcome, 'answer')
+    assert.equal(body.detail, "General guidance, not from Biscuit's record: Vomiting can have many causes. A vet can help narrow it down.")
+  }
+  const plain = await run({ general: true }, answer('Vomiting can have many causes.'))
+  assert.equal(plain.body.generalMode, true)
+  assert.equal(plain.body.outcome, 'general')
+})
+
+Deno.test('a doubt never contradicts a sign another read of the entry found', async () => {
+  const { line } = await run({ reads: [stored('a', { ...BLOOD, status: 'failed' })], after: row('a', { ...CALLED, status: 'uncertain', blood_present: 'unsure', foreign_material_present: 'unsure' }) }, [recall('a')], [photo('a')], answer('It is in the record.'))
+  assert.match(line, /^Dec 1, 2026: Call your vet now\. Logged with what looks like blood\. The read couldn't tell whether there was something that doesn't look like food\./)
 })

@@ -775,12 +775,13 @@ export function planPhotoRead(
 
 const isStoolRead = (read: ProjectedRead): boolean => read.incidentType === 'stool_normal' || read.incidentType === 'diarrhea'
 
-/** What the read could not tell, said as a doubt: leaving it out would read like nothing was there. */
-function readDoubt(read: ProjectedRead): string | null {
+/** What the read could not tell, said as a doubt: leaving it out would read like nothing was there. Never
+ *  about a sign another read of the entry found (`found`). */
+function readDoubt(read: ProjectedRead, found: readonly DerivedFlag[] = read.flags): string | null {
   const f = read.fields
   const doubt = [
-    (isStoolRead(read) ? f.stoolBloodPresent : f.bloodPresent) === 'unsure' && 'blood',
-    f.foreignMaterialPresent === 'unsure' && "something that doesn't look like food",
+    (isStoolRead(read) ? f.stoolBloodPresent : f.bloodPresent) === 'unsure' && !found.includes('blood') && !found.includes('stool_blood') && 'blood',
+    f.foreignMaterialPresent === 'unsure' && !found.includes('foreign_material') && "something that doesn't look like food",
   ].filter(Boolean)
   return doubt.length > 0 ? `The read couldn't tell whether there was ${doubt.join(' or ')}.` : null
 }
@@ -1033,7 +1034,7 @@ function warningsInHand(
     return [{
       id, loudness, at: event?.occurredAt ?? '',
       lead: `${day}: ${call ? `${call}.` : found}`,
-      text: `${day}: ${[call && `${call}.`, found, readDoubt(held[held.length - 1])].filter(Boolean).join(' ')}`,
+      text: `${day}: ${[call && `${call}.`, found, readDoubt(held[held.length - 1], flags)].filter(Boolean).join(' ')}`,
       readText: call ? loudest.readText : null,
       call, flags,
     }]

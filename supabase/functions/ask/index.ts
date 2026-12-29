@@ -325,8 +325,8 @@ export async function runAskLoop(
   // provenance/component source. Keyed by tool name (last-wins for featuring).
   const captured: Captured[] = []
   // What the model asked for and never got back: a look-up past the recall budget, or anything asked for
-  // in the turn that ends the question. Its words cannot carry a warning there, so the code says it (owner
-  // only: nothing here is sent, featured or counted).
+  // in the turn that ends the question. Its words cannot carry a warning there, so the code says it to the
+  // owner. No result here is sent to the model, featured or counted.
   const unheard: Captured[] = []
   // The question ended without the model's words: every warning already read still goes out.
   const ended = (reason: 'consent_unconfirmed' | 'llm_unavailable' | 'unsupported'): LoopResult =>
@@ -595,7 +595,11 @@ function finalizeAnswer(
   // The answer leads with the loudest warning, whatever the model wrote, and the model's words follow it:
   // a filter over them either missed a "no blood in either one" or deleted a refused meal (CUL-2209).
   if (photo.warnings.length > 0) {
-    detailOut = [headlineOut === SCRUBBED_READ_HEADLINE ? '' : headlineOut, detailOut].filter(Boolean).join(' ')
+    const its = [headlineOut === SCRUBBED_READ_HEADLINE ? '' : headlineOut, detailOut].filter(Boolean)
+    detailOut = its.map((t, i) => (i < its.length - 1 && !/[.?:]$/.test(t) ? `${t}.` : t)).join(' ')
+    // The card's "not from the record" label would cover the warning too, so it goes on the words it is
+    // true of.
+    if (isGeneral && detailOut) detailOut = `General guidance, not from ${petName}'s record: ${detailOut}`
     headlineOut = photo.warnings[0].lead
   }
   // A photo answer opens the entry its warning is about, not the quiet one read after it.
@@ -608,7 +612,8 @@ function finalizeAnswer(
   const readLine = wordsUnread && photoLine ? `${photoLine} ${WORDS_UNREAD_LINE}` : photoLine
   const withWordsLine = (d: string) => wordsUnread && !photoLine ? `${d} ${WORDS_UNREAD_LINE}`.trim() : d
 
-  const outcome: AskOutcome = isGeneral ? 'general' : sawSafetyFinding ? 'relayed_safety' : 'answer'
+  const general = isGeneral && photo.warnings.length === 0
+  const outcome: AskOutcome = general ? 'general' : sawSafetyFinding ? 'relayed_safety' : 'answer'
   if (visitResults.length > 0) {
     // The model's words are dropped whole: headline, detail, chips and any provenance or component
     // built from what it featured. Only code-drawn text stands beside a visit (pass 2, B1).
@@ -640,7 +645,7 @@ function finalizeAnswer(
     readLine,
     followups,
     conversationCredited: false, // set by the caller when the credit actually commits (D9)
-    generalMode: isGeneral,
+    generalMode: general,
   }
 }
 
