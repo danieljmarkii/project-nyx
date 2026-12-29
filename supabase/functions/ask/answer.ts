@@ -949,15 +949,15 @@ export function holdsWarning(read: ProjectedRead | null): read is ProjectedRead 
   return !!read && (read.flags.length > 0 || callWordsOf(read.tierWords) !== null)
 }
 
-/** True when ANY photo this question asked to read came back as something other than a real
- *  escalation: the reassurance-on-absence risk cases that trigger the reference bar. That is a
- *  no-flag ran/cached read, OR an attempt with no read (capped/unavailable/no_photo/budget/
- *  not_found/unsupported), where a model "it looked clear" is a pure fabrication (round-3 residual
- *  2), a warning the record already held included. Any of them, never only the last (CUL-2209): the
- *  model could otherwise describe a quiet photo asked for before a loud one. A sentence this cuts
- *  may have been a warning, so finalizeAnswer puts the code-drawn one in its place. */
+/** True when the last photo this question asked to read is anything OTHER than a real escalation,
+ *  i.e. the reassurance-on-absence risk cases that trigger the reference bar: a no-flag ran/cached read,
+ *  OR an attempt with no read (capped/unavailable/no_photo/budget/not_found/unsupported), where a model
+ *  "it looked clear" is a pure fabrication (round-3 residual 2), a warning the record already held
+ *  included. A sentence this cuts may have been a warning, so finalizeAnswer puts the code-drawn one in
+ *  its place. An earlier photo is screenPhotoWords' to judge, a sentence at a time. */
 export function featuredNonEscalatingRead(captured: { name: string; result: unknown }[]): boolean {
-  return [...photosAsked(captured).values()].some((r) => !(readCameBack(r) && holdsWarning(r.read)))
+  const last = [...photosAsked(captured).values()].at(-1)
+  return !!last && !(readCameBack(last) && holdsWarning(last.read))
 }
 
 /** How loud each call is, loudest first; a flag with no call comes after them all. */
@@ -1118,31 +1118,37 @@ function readAnswered(r: PhotoReadResult): boolean {
 const SIGN = String.raw`(?:(?:visible|obvious|fresh|signs?|traces?|of|any|a|the) )*(?:blood\w*|foreign (?:material|objects?|body|bodies))`
 const SIGN_DENIAL_RE = new RegExp(
   String.raw`\b(?:no|without|free of|free from|nothing like|neither (?:one |of them )?(?:had|has|held|showed|shows|contained)|(?:did|does|do|was|were|is|are|had|has)(?: not|n['’]t) (?:have |show |contain |hold |include )?) ?${SIGN}\b|\bnothing (?:bloody|foreign)\b|\bblood[- ]free\b|\b${SIGN} (?:(?:was|were|is|are|did|has|had)(?: not|n['’]t|  ?never)|never)\b`, 'i')
-// A second clause, or a word about calling the vet, eating or how the pet is.
-const SAYS_MORE_RE = /[,;:—–]|\b(?:but|and|so|since|because|though|although|except|however|while|yet|call\w*|phone|ring|vets?|veterinar\w*|clinics?|hospital|emergency|urgent\w*|today|now|eat\w*|ate|meals?|food|appetite|drink\w*|drank|water|refus\w*|weak\w*|letharg\w*|collaps\w*|pain\w*|worse\w*)\b/i
+// Every word a sentence may hold and still be nothing but "that one was quiet". CLOSED on purpose: a list
+// of words that save a sentence kept missing one ("skipped dinner", "gums look pale"), and each miss
+// deleted a warning no code restates. A word not here keeps the sentence.
+const QUIET_WORDS: ReadonlySet<string> = new Set((
+  'a an the this that these those it its her his their there and or in on of from for with to at all any no not never nothing neither nor none either both without free like ' +
+  'one ones first second third last latest later earlier other two photo photos image images picture pictures pic read reads result results scan analysis vomit vomits stool stools entry ' +
+  'was were is are did does do had has have been be came back turned up out showed shows show shown seen found noted logged flagged visible obvious fresh sign signs trace traces spotted contained contain ' +
+  'looks looked look looking seems seemed appears appeared clear clean negative blood bloody foreign material object objects blood-free ' +
+  'mon monday tue tuesday wed wednesday thu thursday fri friday sat saturday sun sunday jan january feb february mar march apr april may jun june jul july aug august sep sept september oct october nov november dec december today yesterday'
+).split(' '))
+const onlyQuietWords = (sentence: string, petName: string): boolean =>
+  (sentence.replaceAll(petName, 'it').toLowerCase().replace(/’/g, "'").match(/[\p{L}\d'-]+/gu) ?? []).every((w) => /^\d+(?:st|nd|rd|th)?$/.test(w) || QUIET_WORDS.has(w.replace(/n't$|'s$/, '')))
+
+// "Nothing came out" is a straining pet, not a photo.
+const ABOUT_A_PHOTO_RE = /\b(?:photos?|images?|pictures?|pic|reads?|results?|scan|analysis|ones?)\b/i
+const SIGN_RE = new RegExp(String.raw`\b${SIGN}\b`, 'i')
 
 /** Is this sentence nothing but "there was no blood / foreign object"? True of a quiet photo, perhaps,
- *  but beside a warning it reads as the answer to both (CUL-2209). A wider filter deleted "not eating
- *  since the bloody vomit, call your vet": a sentence that says anything more stays, and a denial left
- *  standing there still has the code's own warning beside it. */
-export const deniesSign = (sentence: string): boolean => SIGN_DENIAL_RE.test(sentence) && !SAYS_MORE_RE.test(sentence)
+ *  but beside a warning it reads as the answer to both (CUL-2209). */
+export const deniesSign = (sentence: string, petName: string): boolean => SIGN_DENIAL_RE.test(sentence) && onlyQuietWords(sentence, petName)
 
-/** The model's words with what the code must say instead taken out (CUL-2209). When the last photo it
- *  heard back on is no escalation, any mention of a photo drops the whole field, as it always has. When
- *  only another one is, or a warning is in hand, sentences go one at a time, and never one that says
- *  more: the code can restate a photo's warning, not a refused meal. */
-export function screenPhotoWords(
-  text: string,
-  captured: { name: string; result: unknown }[],
-  opened: { name: string; result: unknown }[],
-  warned: boolean,
-): string {
-  const last = [...photosAsked(captured)].at(-1)?.[1]
-  if (last && featuredNonEscalatingRead([{ name: 'read_photo', result: last }]) && mentionsPhotoAppearance(text)) return ''
-  const barred = featuredNonEscalatingRead(opened)
-  return text.split(/(?<=[.?])\s+/)
-    .filter((s) => !(barred && mentionsPhotoAppearance(s) && !SAYS_MORE_RE.test(s)) && !(warned && deniesSign(s)))
-    .join(' ')
+/** The model's words with what a photo's own line must say instead taken out (CUL-2209). When the last
+ *  photo it heard back on is no escalation, any mention of a photo drops the whole field, as before.
+ *  Otherwise, beside a warning, a sentence that says only that a photo was quiet goes, and every other
+ *  sentence stays: the code can restate a photo's warning, never a refused meal or another sign. */
+export function screenPhotoWords(text: string, captured: { name: string; result: unknown }[], warned: boolean, petName: string): string {
+  if (featuredNonEscalatingRead(captured) && mentionsPhotoAppearance(text)) return ''
+  if (!warned) return text
+  const said = text.split(/(?<=[.?])\s+/)
+  const kept = said.filter((s) => !deniesSign(s, petName) && !(mentionsPhotoAppearance(s) && ABOUT_A_PHOTO_RE.test(s) && !SIGN_RE.test(s) && onlyQuietWords(s, petName)))
+  return kept.length === said.length ? text : kept.join(' ')
 }
 
 /** The entry's day where the pet lives, or no day at all when it can't be placed on one. */

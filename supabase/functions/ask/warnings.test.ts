@@ -127,11 +127,14 @@ Deno.test('two photos: the warning is said whichever was read last, and the quie
 
 Deno.test('two photos: when the model\'s warning is cut, the code\'s takes the headline', async () => {
   const reads = [stored('a', { ...CALL, ...BLOOD }), stored('b')]
-  for (const order of [['a', 'b'], ['b', 'a']]) {
-    const { body } = await run({ reads }, order.map(photo), answer('The photo from Tuesday looks like blood.', 'The other photo came out with nothing in it.'))
-    assert.equal(body.headline, 'Dec 1, 2026: Call your vet now.')
-    assert.equal(body.detail, '')
-  }
+  const said = answer('The photo from Tuesday looks like blood.', 'The other photo looked clear.')
+  const quietLast = (await run({ reads }, [photo('a'), photo('b')], said)).body
+  assert.equal(quietLast.headline, 'Dec 1, 2026: Call your vet now.')
+  assert.equal(quietLast.detail, '')
+  // Loud last: the model's own warning stands, and what it said of the quiet one goes.
+  const loudLast = (await run({ reads }, [photo('b'), photo('a')], said)).body
+  assert.equal(loudLast.headline, 'The photo from Tuesday looks like blood.')
+  assert.equal(loudLast.detail, '')
   // Blood with no call standing.
   const { body } = await run({ reads: [stored('a', BLOOD), stored('b')] }, [photo('a'), photo('b')], answer('The photo looks like blood.'))
   assert.equal(body.headline, 'Dec 1, 2026: Logged with what looks like blood.')
@@ -393,8 +396,8 @@ Deno.test('a finished read that could not make the photo out is said beside a qu
 Deno.test('beside a warning the model cannot say there was no blood', async () => {
   const reads = [stored('a', { ...CALL, ...BLOOD }), stored('b')]
   for (const lie of ['There was no blood in either one.', 'No blood was logged.', "There wasn't any blood in Friday's vomit.", 'Blood was not seen.', 'Neither had blood.', 'Both were free of foreign material.',
-    'The later one was blood-free.', 'Nothing bloody in either.', 'It was free from blood.', 'There were no signs of blood.', 'Nothing foreign in the second one.']) {
-    assert.ok(deniesSign(lie), lie)
+    'The later one was blood-free.', 'Nothing bloody in either.', 'It was free from blood.', 'There were no signs of blood.', 'Nothing foreign in the second one.', "There was no blood in Biscuit's vomit.", 'No blood was seen in her second one.']) {
+    assert.ok(deniesSign(lie, 'Biscuit'), lie)
     const { body } = await run({ reads }, [photo('b'), photo('a')], answer(lie, lie))
     assert.equal(body.headline, 'Dec 1, 2026: Call your vet now.', lie)
     assert.equal(body.detail, '', lie)
@@ -414,13 +417,17 @@ Deno.test('no sentence with a call, a refused meal or another sign is ever cut b
     'Not eating since the bloody vomit: call your vet today.', "Don't wait, there was blood.", 'Not eating, and there was blood, so call your vet today.', "She hasn't eaten since the vomit with blood in it.",
     'No meals since Dec 1, when blood was logged.', 'There was no blood on Friday, but Biscuit refused two meals.', 'There was no blood in it and Biscuit is weak.', 'There was blood in the one from Tuesday.',
     'The photo from Dec 1 shows blood, so call your vet today.', 'Biscuit looks weak and has not finished a meal.',
+    'Biscuit seems to have skipped dinner twice this week.', "Biscuit's gums look pale.", 'This looks serious enough to get Biscuit seen right away.', "Biscuit's belly looks swollen.",
+    'Her breathing seems laboured.', 'Nothing came out.', 'That one looks painful for Biscuit.', 'No stool was seen in the last 4 days.', 'She seems to be vomiting more often.', 'Blood was not seen when Biscuit skipped dinner.', 'Biscuit seems dehydrated.\n\nStay close to your vet.',
   ]
   const reads = [stored('a', BLOOD), stored('b')]
   for (const s of kept) {
-    const { body, line } = await run({ reads }, [recall('a'), recall('b'), ['last_symptom', { symptom_type: 'vomit' }], photo('b')], [photo('a')], answer(s, s))
-    assert.equal(body.headline, s)
-    assert.equal(body.detail, s)
-    assert.match(line, /what looks like blood/)
+    for (const ends of [[[recall('a'), recall('b'), photo('b')], [photo('a')], answer(s, s)], [[recall('a'), recall('b')], [photo('b'), ...answer(s, s)]]] as Turn[][]) {
+      const { body, line } = await run({ reads }, ...ends)
+      assert.equal(body.headline, s)
+      assert.equal(body.detail, s)
+      assert.match(line, /what looks like blood/)
+    }
   }
   // One sentence goes, the rest stands.
   const { body } = await run({ reads }, [photo('b'), photo('a')], answer('Biscuit vomited twice. There was no blood in the second.', 'The second photo looks clean. Biscuit refused two meals.'))

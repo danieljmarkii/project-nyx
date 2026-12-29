@@ -536,10 +536,10 @@ function finalizeAnswer(
   // Done BEFORE validation so the scrubbed text is what's gated. The redaction already denies the
   // model the absence signal; this closes the sibling channel (headline/detail) — incl. the
   // round-3 residuals (present-tense "looks", and capped/unavailable turns). A present-flag read
-  // is exempt so the model can still name the concern (escalate). With several photos, one quiet or
-  // unread one is enough (CUL-2209); what is cut may be a warning, so the code says it instead, below.
+  // is exempt so the model can still name the concern (escalate). A cut headline may have been the
+  // photo's warning, so the code says that one in its place, below (CUL-2209).
   const photo = photoLineFor(opened, ctx, visitResults.length > 0 || unheard.length > 0)
-  const screen = (text: string) => screenPhotoWords(text, captured, opened, photo.warnings.length > 0)
+  const screen = (text: string) => screenPhotoWords(text, captured, photo.warnings.length > 0, petName)
   let headlineOut = screen(headline)
   let detailOut = screen(detail)
   const headlineCut = headline !== '' && headlineOut === ''
