@@ -67,10 +67,12 @@ const { DatabaseSync } = require('node:sqlite');
 let mockRaw: InstanceType<typeof DatabaseSync>;
 let mockFail: ((sql: string) => boolean) | null = null;
 let mockGate: Promise<void> | null = null;
+let mockHold: { when: (sql: string) => boolean; gate: Promise<void> } | null = null;
 let mockSlowVerdicts: Promise<void> | null = null;
 /** Every row read's span, so a test can say what was NOT read. */
 const mockRead = async (sql: string) => {
   if (mockGate) await mockGate;
+  if (mockHold?.when(sql)) await mockHold.gate;
   if (mockFail?.(sql)) throw new Error('disk I/O error');
 };
 jest.mock('expo-sqlite', () => ({
@@ -271,6 +273,7 @@ beforeEach(async () => {
   mockFail = null;
   mockGate = null;
   mockSlowVerdicts = null;
+  mockHold = null;
   mockScale = 1;
   mockParams = {};
   mockRowReads.length = 0;
@@ -631,8 +634,8 @@ describe('two reads at once', () => {
   });
 
   describe('a photo\'s call', () => {
-    const photo = (id: string, h: number) => {
-      event(id, 'vomit', at(TODAY, h).toISOString());
+    const photo = (id: string, h: number, day = TODAY) => {
+      event(id, 'vomit', at(day, h).toISOString());
       run(`INSERT INTO event_attachments (id, event_id, pet_id, local_uri, storage_path, mime_type, created_at) VALUES (?, ?, ?, '', 'x', 'image/jpeg', ?)`, `a-${id}`, id, NYX.id, at(TODAY, 8).toISOString());
       return claimAnalysisChain(id)!;
     };
@@ -687,6 +690,31 @@ describe('two reads at once', () => {
       await settle();
       expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
       expect(screen.getByTestId('spine-verdict-p2')).toBeTruthy();
+    });
+
+    it.each(['a re-read', 'older days', 'a jump'])('one that lands while %s is out stays, though that read cannot look at the photos itself', async (what) => {
+      const chain = photo('p1', 8, '2027-01-16');
+      await open();
+      let letGo: () => void = () => {};
+      mockHold = { when: (sql) => sql.includes('look_outcome'), gate: new Promise((r) => { letGo = r; }) };
+      const was = listNode().instance as object;
+      if (what === 'a re-read') act(() => mockFocusCallbacks.forEach((cb) => cb()));
+      else if (what === 'older days') act(() => listNode().props.onEndReached());
+      else step('decrement');
+      await settle();
+      verdict('p1');
+      chain.settle(true);
+      await settle();
+      expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
+      mockFail = (sql) => sql.includes('event_ai_verdicts');
+      mockHold = null;
+      letGo();
+      await settle();
+      await settle();
+      // The read did land: a jump is a new list, opened a week back.
+      expect(listNode().instance === was).toBe(what !== 'a jump');
+      if (what === 'a jump') expect(daysShown()[0]).toBe('2027-01-16');
+      expect(screen.getByTestId('spine-verdict-p1')).toBeTruthy();
     });
 
     it('one that lands after the opening view has looked, and before it draws, is not missed', async () => {

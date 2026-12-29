@@ -149,12 +149,19 @@ export function useRecordPage(petId: string): RecordPage {
   }, []);
   const live = (id: number): boolean => alive.current && seq.current === id;
 
-  /** These rows with what the phone holds about their photos, and the ticket that asked. */
+  /** What the phone holds about these rows' photos, and the ticket that asked. */
   const withPhotos = useCallback(async (rows: RecordRows) => {
     const ticket = ++photoAsked.current;
     const answer = await readPhotoAnswer(rows);
-    return { rows: layPhotoAnswer(rows, answer), ticket, answered: answer.answered.size > 0 };
+    return { answer, ticket, answered: answer.answered.size > 0 };
   }, []);
+  /** The rows to draw: that answer over the photo reads ON SCREEN NOW, not the ones these rows
+   *  set out with. A call can land while they are read, and if their own look then fails it is
+   *  the screen's copy that keeps it. */
+  const drawnWith = (rows: RecordRows, answer: Awaited<ReturnType<typeof readPhotoAnswer>>): RecordRows => {
+    const onScreen = current.current?.list?.rows ?? rows;
+    return layPhotoAnswer({ ...rows, analysis: onScreen.analysis, answered: onScreen.answered }, answer);
+  };
   /** Spends a ticket, in the same turn its answer is drawn: false when a later one already was.
    *  Never spent on an answer that is then dropped, or an older one still on its way to the
    *  screen would yield to a newer nobody sees. A look that failed spends nothing. */
@@ -186,7 +193,7 @@ export function useRecordPage(petId: string): RecordPage {
         let look = await withPhotos(read);
         while (live(id) && !spend(look)) look = await withPhotos(read);
         if (!live(id)) return;
-        const { rows } = look;
+        const rows = drawnWith(read, look.answer);
         asked.current = undefined;
         gen.current += 1;
         change({
@@ -231,7 +238,7 @@ export function useRecordPage(petId: string): RecordPage {
         if (!live(id)) return true;
         // The list grew while these were read: read again for all it holds now.
         if (rev.current !== from || !spend(look)) continue;
-        const { rows } = look;
+        const rows = drawnWith(read, look.answer);
         if (!keep) gen.current += 1;
         owed.current = false;
         asked.current = undefined;
@@ -434,7 +441,7 @@ export function useRecordPage(petId: string): RecordPage {
               sections,
               atNewest: start === 0,
               atOldest: end >= all.length,
-              rows: look.rows,
+              rows: drawnWith(read, look.answer),
               stretch: stretchOf(all, start, end),
             },
           });
