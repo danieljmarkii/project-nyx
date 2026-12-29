@@ -300,6 +300,17 @@ Deno.test('CUL-3483, pass 1: a dose a day does not hide the days no meal was log
   assertEquals(say(build(p, [WARNINGS.weight]), 'not_eaten'), '24 meals refused from Dec 8 to 21, 2 of them since Dec 19')
 })
 
+Deno.test('CUL-3483, pass 2: meals nobody marked never read as meals eaten beside the few refused', () => {
+  // Refused for twelve days, then four meals on the last two: marked eaten, or not marked at all.
+  const said = (rating: string, w: readonly Warning[] = []) => leftUnder((a) => (a > 13 ? 'all' : a >= 2 ? 'refused' : { rating }), w)
+  assertEquals(said('all'), '24 meals refused from Dec 8 to 21, 2 of them since Dec 19')
+  assertEquals(said('unmarked'), '24 meals refused from Dec 8 to 21, 2 of them since Dec 19, beside 4 meals with no mark for how much was eaten')
+  // After the days note, and still before the whole count.
+  assertEquals(leftUnder((a, h) => (a === 1 ? null : a === 0 ? (h === 8 ? { rating: 'unmarked' } : 'all') : a === 2 || a >= 20 ? 'refused' : 'all'), []),
+    '2 meals refused from Dec 8 to 21 (entries on 13 of 14 days), 2 of them since Dec 19 (meals logged on 2 of 3 days), beside 1 meal with no mark for how much was eaten, and 64 meals refused in all since Nov 1 (entries on 50 of 51 days)')
+  assertEquals(said('unmarked', [WARNINGS.weight]), said('all', [WARNINGS.weight]), 'the ruled line is not this change’s to word')
+})
+
 Deno.test('CUL-3483: over 300 records the last three days are said when two or more meals were left in them, and nothing else moves', () => {
   let said = 0, silent = 0, before = 0
   for (let seed = 1; seed <= 300; seed++) {
@@ -309,13 +320,15 @@ Deno.test('CUL-3483: over 300 records the last three days are said when two or m
     if (!f) continue
     const left = p.entries.filter((e) => e.ms <= NOW && ['refused', 'picked', 'some'].includes(e.meal?.rating ?? ''))
     const inDays = (n: number) => left.filter((e) => e.ms >= at(n - 1, 0)).length
-    const counted = (from: string) => f.parts.reduce((n, x) => n + (x.src && 'from' in x.src && x.src.from === from ? x.n! : 0), 0)
+    const counted = (from: string) => f.parts.reduce((n, x) => n + (x.src?.what === 'meals' && x.src.kind !== 'unrated' && x.src.from === from ? x.n! : 0), 0)
     assertEquals(counted('2026-12-19'), inDays(3) >= 2 ? inDays(3) : 0, `${seed}: ${textOf(f)}`)
     // Cut the new words out, and the two weeks and the whole count are as they were.
     const text = textOf(f)
-    const rest = text.replace(/, (?:\d+ of them|of them .+?) since Dec 19(?: \(meals logged on \d of 3 days\))?/, '')
+    const rest = text.replace(/, (?:\d+ of them|of them .+?) since Dec 19(?: \(meals logged on \d of 3 days\))?(?:, beside \d+ meals? with no mark for how much was eaten)?/, '')
     const fed = new Set(p.entries.filter((e) => e.meal && !e.meal.treat && e.ms <= NOW && e.ms >= at(2, 0)).map((e) => dayKey(e.ms))).size
     assertEquals(text.includes(`since Dec 19 (meals logged on ${fed} of 3 days)`), inDays(3) >= 2 && fed < 3, text)
+    const unmarked = p.entries.filter((e) => e.meal && !e.meal.treat && e.meal.rating === null && e.ms <= NOW && e.ms >= at(2, 0)).length
+    assertEquals(f.parts.find((x) => x.src?.what === 'meals' && x.src.kind === 'unrated')?.n, inDays(3) >= 2 && unmarked > 0 ? unmarked : undefined, text)
     assertEquals(rest !== text, inDays(3) >= 2, text)
     if (inDays(14) > 0) {
       assertEquals(counted('2026-12-08'), inDays(14), text)
