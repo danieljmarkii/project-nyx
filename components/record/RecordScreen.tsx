@@ -3,12 +3,13 @@
 // the list lead each other, and mounts each later row's own file once.
 //
 // WHAT IS PINNED. The header, the icons and the chart stand still above the list, so the day
-// under the marker and the day at the top of the entries are on screen together.
+// under the marker and the day at the top of the entries are on screen together. AT THE LARGEST
+// TEXT they would fill the phone, so there they scroll away with the entries, as one page (§7).
 //
 // THE PAGE IS KEYED BY THE PET. A switch starts it from nothing, on All and on today (§2.1), and
 // no read for one pet has another's page to land in.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from 'expo-router';
 import { ChevronDown } from 'lucide-react-native';
@@ -22,11 +23,13 @@ import { viewFiltersOf } from '../../lib/recordViews';
 import { ALL_TYPES, sameFilter, useHistoryScopeStore } from '../../store/historyScopeStore';
 import { usePetStore, type Pet } from '../../store/petStore';
 import { PetSwitcherSheet } from '../pet/PetSwitcherSheet';
+import { STACK_FONT_SCALE } from '../ui/IdentityRow';
 import { ThemedText } from '../ui/ThemedText';
 import { ChartBlock, type ChartBlockHandle } from './ChartBlock';
+import { GoToDateSheet } from './GoToDateSheet';
 import { RecordList, type RecordListHandle } from './RecordList';
 import { RecordSearch } from './RecordSearch';
-import { NothingLogged, OnlyBefore, RecordBehind, RecordFailed, RecordWaiting } from './RecordStates';
+import { NothingLogged, OnlyBefore, RecordBehind, RecordFailed, RecordWaiting, StateScroll } from './RecordStates';
 import { ViewShelf } from './ViewShelf';
 import { WarningStrip } from './WarningStrip';
 import { WrittenSummary } from './WrittenSummary';
@@ -44,7 +47,7 @@ export function RecordScreen() {
           <Page key={pet.id} pet={pet} />
         </>
       ) : (
-        <NothingLogged petName="your pet" />
+        <StateScroll><NothingLogged petName="your pet" /></StateScroll>
       )}
     </SafeAreaView>
   );
@@ -54,6 +57,7 @@ export function RecordScreen() {
 function PetHeader({ pet }: { pet: Pet }) {
   const several = usePetStore((s) => s.pets.length > 1);
   const [switching, setSwitching] = useState(false);
+  const large = useWindowDimensions().fontScale >= STACK_FONT_SCALE;
   return (
     <View style={styles.header}>
       <TouchableOpacity
@@ -64,7 +68,7 @@ function PetHeader({ pet }: { pet: Pet }) {
         accessibilityLabel={headerSwitcherLabel(pet.name, several)}
         testID="record-pet"
       >
-        <ThemedText numberOfLines={1} style={styles.petName}>{pet.name}</ThemedText>
+        <ThemedText numberOfLines={large ? undefined : 1} style={[styles.petName, large && styles.petNameLarge]}>{pet.name}</ThemedText>
         {several ? <ChevronDown size={HEADER_CHEVRON_SIZE} color={theme.colorTextSecondary} strokeWidth={1.75} style={styles.chevron} /> : null}
       </TouchableOpacity>
       <RecordSearch petId={pet.id} />
@@ -82,8 +86,18 @@ function Page({ pet }: { pet: Pet }) {
   const chart = useRef<ChartBlockHandle>(null);
   const list = useRef<RecordListHandle>(null);
 
-  const onSettle = useCallback((day: string) => list.current?.goTo(day), []);
+  const onePage = useWindowDimensions().fontScale >= STACK_FONT_SCALE;
+  const [dates, setDates] = useState(false);
+  const openDates = useCallback(() => setDates(true), []);
+  const closeDates = useCallback(() => setDates(false), []);
+
+  const onSettle = useCallback((day: string) => list.current?.goTo(day, 'chart'), []);
   const onLead = useCallback((day: string) => chart.current?.moveTo(day), []);
+  const onDate = useCallback((day: string) => {
+    setDates(false);
+    chart.current?.moveTo(day);
+    list.current?.goTo(day);
+  }, []);
   // Another view of the same place in time: the marker stays, and the entries open there.
   const today = data?.today ?? null;
   const onPick = useCallback(
@@ -142,20 +156,29 @@ function Page({ pet }: { pet: Pet }) {
   }, [landTick, filter, windowKey, ready, pet.id, pickView]);
 
   if (data === null || view === null) {
-    return page.status === 'failed' ? <RecordFailed onRetry={page.retry} /> : <RecordWaiting />;
+    return page.status === 'failed' ? <StateScroll><RecordFailed petName={petName} onRetry={page.retry} /></StateScroll> : <RecordWaiting />;
   }
   const nothing = data.facts.firsts.record === null && data.facts.firsts.look === null;
-  return (
+  const top = (
     <>
       <WrittenSummary petId={pet.id} view={view} />
       <ViewShelf data={data} view={view} width={width} onPick={onPick} />
-      <ChartBlock ref={chart} data={data} view={view} lookPet={lookPet} width={width} onSettle={onSettle} />
+      <ChartBlock ref={chart} data={data} view={view} lookPet={lookPet} width={width} onSettle={onSettle} onDates={openDates} threaded={!onePage} />
       {page.behind && !page.listFailed ? <RecordBehind onRetry={page.retry} /> : null}
+    </>
+  );
+  return (
+    <>
+      {onePage ? null : top}
       {nothing && view.kind === 'all' ? (
-        data.preRecord.length > 0 ? <OnlyBefore petName={petName} days={data.preRecord} today={data.today} /> : <NothingLogged petName={petName} />
+        <StateScroll refresh={{ refreshing: page.refreshing, onRefresh: () => void page.refresh() }}>
+          {onePage ? top : null}
+          {data.preRecord.length > 0 ? <OnlyBefore petName={petName} days={data.preRecord} today={data.today} /> : <NothingLogged petName={petName} />}
+        </StateScroll>
       ) : (
-        <RecordList ref={list} page={page} data={data} view={view} petName={petName} onLead={onLead} />
+        <RecordList ref={list} page={page} data={data} view={view} petName={petName} onLead={onLead} top={onePage ? top : null} />
       )}
+      <GoToDateSheet visible={dates} data={data} view={view} onClose={closeDates} onPick={onDate} />
     </>
   );
 }
@@ -165,5 +188,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: theme.hitTarget, paddingHorizontal: theme.space2 },
   petDoor: { flexDirection: 'row', alignItems: 'center', minHeight: theme.hitTarget, flexShrink: 1, minWidth: 0 },
   petName: { flexShrink: 1, minWidth: 0, fontSize: theme.textXL, fontWeight: theme.weightMedium, color: theme.colorTextPrimary },
+  // A size down where it grows most, so a name is not broken inside a word.
+  petNameLarge: { fontSize: theme.textLG },
   chevron: { marginLeft: HEADER_CHEVRON_GAP, flexShrink: 0 },
 });

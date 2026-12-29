@@ -29,6 +29,7 @@ import {
 import { getDb } from './db';
 import { getActiveArrangementsForPet, getBoundaryMarkers, type ActiveArrangementView } from './feedingArrangements';
 import { dateOnlyItemsOf, preRecordItemsOf, type DateOnlyItem, type PreRecordDay } from './historyDays';
+import { windowTrialOf } from './historyWindows';
 import { readHistoryCourses, readLookRows, readRecordFacts, readRecordStartDay, readWholeDays, type HistoryRow, type RecordFacts } from './historyQueries';
 import { loadLookDays } from './looks';
 import type { LookDayRow } from './lookDayCounts';
@@ -63,13 +64,16 @@ export interface RecordPageData {
   /** The same, dated before the first entry. */
   preRecord: readonly PreRecordDay[];
   arrangements: readonly ActiveArrangementView[];
+  /** A diet trial is running today, by the shared rule (`windowTrialOf`): the door to the foods
+   *  outside its diet shows. */
+  trialRunning: boolean;
 }
 
 /** Every weigh-in, never the trend card's window of twelve. */
 const ALL_WEIGH_INS = 100_000;
 
 const TRIALS_SQL = `
-  SELECT id, started_at, target_duration_days, target_protein,
+  SELECT id, started_at, target_duration_days, target_protein, status, ended_at AS typed_end,
          CASE WHEN status = 'active' THEN NULL ELSE COALESCE(ended_at, completed_at) END AS ended_at
     FROM diet_trials
    WHERE pet_id = ?
@@ -84,13 +88,21 @@ const TRIAL_FOODS_SQL = `
    WHERE t.pet_id = ? AND tf.deleted_at IS NULL AND tf.role = 'primary_diet'
    ORDER BY tf.allowed_from, tf.id`;
 
-async function readTrials(petId: string): Promise<ChapterTrial[]> {
+async function readTrials(petId: string, today: string): Promise<{ trials: ChapterTrial[]; running: boolean }> {
   const db = getDb();
   const [trials, foods] = await Promise.all([
-    db.getAllAsync<{ id: string; started_at: string; target_duration_days: number | null; target_protein: string | null; ended_at: string | null }>(TRIALS_SQL, [petId]),
+    db.getAllAsync<{ id: string; started_at: string; target_duration_days: number | null; target_protein: string | null; status: string | null; typed_end: string | null; ended_at: string | null }>(TRIALS_SQL, [petId]),
     db.getAllAsync<{ diet_trial_id: string; primary_protein: string | null }>(TRIAL_FOODS_SQL, [petId]),
   ]);
-  return trials.map((t) => ({
+  const running = trials.some((t) => {
+    const trial = windowTrialOf(
+      { startedAt: t.started_at, targetDurationDays: t.target_duration_days, status: t.status, endedAt: t.typed_end },
+      { exposureRange: null },
+      today,
+    );
+    return trial.running && trial.startDay !== null && trial.startDay <= today;
+  });
+  const chapterTrials = trials.map((t) => ({
     startedAt: t.started_at,
     endedAt: t.ended_at,
     targetDurationDays: t.target_duration_days,
@@ -101,6 +113,7 @@ async function readTrials(petId: string): Promise<ChapterTrial[]> {
       ).protein,
     ),
   }));
+  return { trials: chapterTrials, running };
 }
 
 /** A medicine's name by its library item and by its regimen: the regimen's own words first,
@@ -140,11 +153,11 @@ export async function readRecordPage(petId: string, today: string): Promise<Reco
     getActiveArrangementsForPet(petId),
     readHistoryCourses(petId),
     allowlistFlagNow('engines_v3_en14') ? readCallsForHistory(petId) : Promise.resolve([] as HistoryCallRow[]),
-    readTrials(petId),
+    readTrials(petId, today),
     getWeightHistory(petId, ALL_WEIGH_INS),
     readMedicineNames(petId),
   ]);
-  const chapterInput: ChapterInput = { examDays: examDaysOf(visits), trials };
+  const chapterInput: ChapterInput = { examDays: examDaysOf(visits), trials: trials.trials };
   const shownVisits = historyVisitRows(visits, vetContactsOnNow());
   return {
     petId,
@@ -160,6 +173,7 @@ export async function readRecordPage(petId: string, today: string): Promise<Reco
     items: dateOnlyItemsOf({ visits: shownVisits, courses, bowls, calls, range }),
     preRecord: preRecordItemsOf({ visits: shownVisits, courses, bowls, calls, recordStart: facts.firsts.record, today }),
     arrangements,
+    trialRunning: trials.running,
   };
 }
 
