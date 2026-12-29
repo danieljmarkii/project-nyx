@@ -113,6 +113,12 @@ export interface WorthRaisingRow {
    * unchecked floor counts as met. Absent for a dog and for a Signal row.
    */
   floorIfUnread?: string;
+  /**
+   * CUL-3506: a device row's own ask and trigger rank, so the row can be placed again after a
+   * page puts its rows to the clock (`placeSafetyRows`). A Signal row reads both off `finding`.
+   * Set on every device row the build makes. Never drawn.
+   */
+  devicePlace?: { urgency: number; trigger: number };
 }
 
 export interface WorthRaising {
@@ -562,6 +568,8 @@ interface PlacedRow {
   urgency: number;
   kind: number;
   trigger: number;
+  /** 1 for a row read earlier (`fromBefore`): on a tie, what the record says now leads. */
+  earlier: number;
 }
 
 /** A device decline is one of the intake detector's own triggers, so it takes that lane's kind. */
@@ -598,8 +606,9 @@ const DEVICE_DECLINE_KIND = 1;
  * Where Home would put its card: by the ask, then the kind, then the ENGINE's trigger order
  * among declines (see `INTAKE_TRIGGER_ORDER`). So a device row that calls today is never under a
  * row that asks for less, nor under a burden card its kind leads (adversarial pass 1, B2).
- * With no Signal intake row at all, the device rows lead the band — the position
- * the lone device row always held, and the one that matters most with a dead cache.
+ * A Signal with no intake row changes nothing (CUL-3506): a device row that asks for less still goes
+ * under a red flag's call. With no Signal safety rows at all (a dead cache) the device rows lead,
+ * since nothing else is there.
  */
 function mergeIntake(
   signalSafety: readonly SignalEntry[],
@@ -620,40 +629,62 @@ function mergeIntake(
     const floor = local.find((l) => l.floor && sameDecline(l, finding))?.floor;
     return floor ? { ...s, row: { ...s.row, text: `${s.row.text.trimEnd()}${floor.signalTail}` } } : s;
   });
-  // Each row's place, the way Home orders its cards (`compareWarnings`): the ask, then the kind,
-  // then the trigger among declines (CUL-3491). A row the device floored calls
-  // today whatever the saved finding asked, so it is placed as a call.
-  const placed: PlacedRow[] = firmed.map((s) => ({
-    row: s.row,
-    urgency: carriesFloorAsk(s.row.text) ? WARNING_URGENCY.call : warningUrgency(s.finding, nowMs),
-    kind: warningKind(s.finding),
-    trigger: s.finding.type === 'intake_decline' ? intakeRank(s.finding.trigger) : 0,
-  }));
-  const survivors: PlacedRow[] = local
-    .filter((l) => !signalIntake.some((f) => sameDecline(l, f)))
-    .map((l) => ({
-      row: intakeRow(l),
-      // `floor: null` is checked and not met. Met, never checked, or a decline this page cannot
-      // name is placed as a call: a row is never set lower on a check that did not run.
-      urgency: l.floor !== null || l.trigger === null || l.trigger === 'sustained_refusal' ? WARNING_URGENCY.call : WARNING_URGENCY.asks,
-      kind: DEVICE_DECLINE_KIND,
-      trigger: intakeRank(l.trigger),
-    }))
-    // Stable, so two device rows of one rank keep the detector's order.
-    .sort((a, b) => a.urgency - b.urgency || a.trigger - b.trigger);
-  if (signalIntake.length === 0) return [...survivors, ...placed].map((p) => p.row);
+  const survivors = local.filter((l) => !signalIntake.some((f) => sameDecline(l, f))).map(intakeRow);
+  return placeSafetyRows([...firmed.map((s) => s.row), ...survivors], nowMs);
+}
 
-  // Stable: the Signal's rows arrive in this order, so only a row the device just floored can move.
-  placed.sort((a, b) => a.urgency - b.urgency || a.kind - b.kind);
+/**
+ * The one placement of Get ready's safety rows, the way Home orders its cards (`compareWarnings`):
+ * the ask, then the kind, then the trigger among declines (PM ruling A, CUL-3491). The build calls
+ * it, and so does a page that puts its rows to the clock (`lib/worthRaisingCarry.ts`, CUL-3506):
+ * a row whose words firm to the call takes the call's place. Every row given comes back.
+ */
+export function placeSafetyRows(rows: readonly WorthRaisingRow[], nowMs?: number): WorthRaisingRow[] {
+  // Stable: the Signal's rows arrive in Home's order, so only a row firmed since can move, and two
+  // that tie on the ask and the kind keep the order they came in.
+  const placed = rows
+    .filter((r) => r.source === 'signal')
+    .map((r) => placeOf(r, nowMs))
+    .sort((a, b) => a.urgency - b.urgency || a.kind - b.kind);
+  // Stable, so two device rows of one rank keep the detector's order.
+  const device = rows
+    .filter((r) => r.source === 'intake')
+    .map((r) => placeOf(r, nowMs))
+    .sort((a, b) => a.urgency - b.urgency || a.trigger - b.trigger || a.earlier - b.earlier);
   // After the Signal's refusal and before its consecutive-low, and after a Signal row of its own
-  // rank (the order the owner already saw on Home comes first).
-  for (const survivor of survivors) {
+  // rank (the order the owner already saw on Home comes first), unless that row was read earlier.
+  for (const d of device) {
     const at = placed.findIndex(
-      (p) => (p.urgency - survivor.urgency || p.kind - survivor.kind || p.trigger - survivor.trigger) > 0,
+      (p) => (p.urgency - d.urgency || p.kind - d.kind || p.trigger - d.trigger || p.earlier - d.earlier) > 0,
     );
-    placed.splice(at === -1 ? placed.length : at, 0, survivor);
+    placed.splice(at === -1 ? placed.length : at, 0, d);
   }
-  return placed.map((p) => p.row);
+  // The trial's own safety row closes the band, as the build puts it (vet-visits spec §4.1 B1,
+  // ruling 4), except that placing the rows again never lowers it: a cat's trial refusal asks for a
+  // call today, so a row that asks for less and stood under it stays under it (adversarial pass 1).
+  const out = placed.map((p) => p.row);
+  rows.forEach((row, i) => {
+    if (row.source === 'signal' || row.source === 'intake') return;
+    const under = new Set(rows.slice(i + 1));
+    const at = placed.findIndex((p) => p.urgency !== WARNING_URGENCY.call && under.has(p.row));
+    out.splice(at === -1 ? out.length : at, 0, row);
+  });
+  return out;
+}
+
+function placeOf(row: WorthRaisingRow, nowMs: number | undefined): PlacedRow {
+  const f = row.finding;
+  // A row whose own words ask for the call is placed as a call, whatever the saved finding or the
+  // device's last check asked. A row that carries no ask to read is placed as one too: a row is
+  // never set lower on something this page could not see.
+  const asked = f ? warningUrgency(f, nowMs) : (row.devicePlace?.urgency ?? WARNING_URGENCY.call);
+  return {
+    row,
+    urgency: carriesFloorAsk(row.text) ? WARNING_URGENCY.call : asked,
+    kind: f ? warningKind(f) : DEVICE_DECLINE_KIND,
+    trigger: f ? (f.type === 'intake_decline' ? intakeRank(f.trigger) : 0) : (row.devicePlace?.trigger ?? intakeRank(null)),
+    earlier: row.fromBefore ? 1 : 0,
+  };
 }
 
 /** Whether a sentence already asks for the call today, in the floor's words (any case). */
@@ -766,6 +797,15 @@ function intakeRow(decline: LocalIntakeDecline): WorthRaisingRow {
     sourceLabel: 'from the record',
     isSafety: true,
     ...(decline.floorIfUnread ? { floorIfUnread: decline.floorIfUnread } : {}),
+    devicePlace: {
+      // `floor: null` is checked and not met. Met, never checked, or a decline this page cannot
+      // name is placed as a call: a row is never set lower on a check that did not run.
+      urgency:
+        decline.floor !== null || decline.trigger === null || decline.trigger === 'sustained_refusal'
+          ? WARNING_URGENCY.call
+          : WARNING_URGENCY.asks,
+      trigger: intakeRank(decline.trigger),
+    },
   };
 }
 

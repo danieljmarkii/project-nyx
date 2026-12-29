@@ -1235,7 +1235,7 @@ describe('CUL-950 — the device’s rows when the Signal has no intake row to s
     expect(rows.map((r) => r.text)).toEqual(DEVICE_ROWS);
   });
 
-  it('cache answered with a DIFFERENT safety finding: the device rows still render, and lead', () => {
+  it('cache answered with a DIFFERENT safety finding: the device rows still render, where their ask and kind put them', () => {
     const redFlag = finding({
       text: 'Mochi’s vomit on Tuesday had what looked like blood in it — worth a call to your vet.',
       rank: 0,
@@ -1250,7 +1250,9 @@ describe('CUL-950 — the device’s rows when the Signal has no intake row to s
       } satisfies SignalFinding,
     });
     const { rows } = buildWorthRaising(input({ findings: [redFlag], intakeDecline: local() }));
-    expect(rows.map((r) => r.text)).toEqual([...DEVICE_ROWS, redFlag.text]);
+    // CUL-3506: these rows' 24 hours were never checked, so they are placed as calls, and among
+    // calls a photographed red flag leads by kind, as on Home. They led it before the ruling.
+    expect(rows.map((r) => r.text)).toEqual([redFlag.text, ...DEVICE_ROWS]);
   });
 
   it('neither side holds a decline: no intake row at all', () => {
@@ -1398,6 +1400,24 @@ describe('CUL-3491 — a device decline goes where Home would put its card: the 
   it('one that asks for less stays under every call, and above a burden card that only books', () => {
     expect(order([burden('today', 0), refused(1)], [device({ floor: null })])).toEqual(['BURDEN', 'REFUSED', 'DEVICE']);
     expect(order([refused(0), burden('soon', 1)], [device({ floor: null })])).toEqual(['REFUSED', 'DEVICE', 'BURDEN']);
+  });
+  it('with no eating row in the Signal, one that asks for less still goes under every call (CUL-3506)', () => {
+    expect(order([flag], [device({ floor: null })])).toEqual(['PHOTO', 'DEVICE']);
+    expect(order([flag, burden('today', 1)], [device({ floor: null })])).toEqual(['PHOTO', 'BURDEN', 'DEVICE']);
+    expect(order([burden('soon', 0)], [device({ floor: null })])).toEqual(['DEVICE', 'BURDEN']);
+  });
+  it('with no eating row in the Signal, one that asks for the call leads a row that asks for less (CUL-3506)', () => {
+    expect(order([burden('soon', 0)], [device({ floor })])).toEqual(['DEVICE', 'BURDEN']);
+    expect(order([burden('today', 0)], [device({ floor })])).toEqual(['DEVICE', 'BURDEN']);
+    expect(order([flag, burden('soon', 1)], [device({ floor })])).toEqual(['PHOTO', 'DEVICE', 'BURDEN']);
+  });
+  it('with no Signal rows at all the device rows lead, over every optional row (CUL-3506)', () => {
+    const benign = finding({ text: 'BENIGN.', rank: 0 });
+    for (const findings of [null, [], [benign]]) {
+      const { rows } = buildWorthRaising(input({ findings, intakeDecline: [device({ floor: null })], trialStrip: RUNNING_STRIP }));
+      expect(rows[0].text).toBe('DEVICE.');
+      expect(rows.length).toBeGreaterThan(1);
+    }
   });
   it('a Signal row the device firmed to a call moves up with its new words', () => {
     const same = device({ trigger: 'refused_normal_food', refusedFoodLabel: 'Kibble', allRefused: undefined, floor });
