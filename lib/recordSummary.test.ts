@@ -12,12 +12,12 @@ jest.mock('./supabase', () => ({ supabase: { functions: { invoke: (...a: unknown
 let mockZone: string | null = 'America/New_York';
 jest.mock('./profile', () => ({ getDeviceTimezone: () => mockZone }));
 
-import { buildSheet, type PetRecord, type Sheet } from '../supabase/functions/summarize-record/facts';
+import { buildSheet, domainsOf, mealsBack, owesMore, type PetRecord, type Sheet, type Warning } from '../supabase/functions/summarize-record/facts';
 import { ANSWER_VERSION as SERVER_VERSION, checkDraft } from '../supabase/functions/summarize-record/check';
 import type { RecordView } from './recordViews';
 import { MAX_AGE_MS, type Entry } from './recordSummaryEntries';
 import type { SummaryEntry } from './recordSummaryReads';
-import { ANSWER_VERSION, cellsOf, decodeAnswer, drawnOf, enoughToWrite, namedChapters, notesOn, readSummary, isCauseLine, textOf, writeSummary, type Answer, type Drawn, type Seg } from './recordSummary';
+import { ANSWER_VERSION, cellsOf, decodeAnswer, drawnOf, eatingWarned, enoughToWrite, namedChapters, notesOn, readSummary, isCauseLine, textOf, writeSummary, type Answer, type Drawn, type Seg } from './recordSummary';
 
 // By `require`: what it imports for types has none here.
 type Rating = { rating?: string | null; treat?: boolean };
@@ -44,8 +44,8 @@ const sheetOf = (p: Pet): Sheet | null => {
 };
 /** Every fact on the sheet, each as its own line: wider than any answer the model could write. */
 const everyFact = (s: Sheet): Answer => ({ summary: s.facts.map((f) => f.parts.map((x): Seg => ({ ...x }))), more: [], chapters: [], notes: [] });
-const draw = (a: Answer, entries: readonly SummaryEntry[], over: { nowMs?: number; asOf?: number; tz?: string } = {}): Drawn | null =>
-  drawnOf(a, over.asOf ?? NOW, entries, { nowMs: over.nowMs ?? NOW, tz: over.tz ?? TZ, today: TODAY });
+const draw = (a: Answer, entries: readonly SummaryEntry[], over: { nowMs?: number; asOf?: number; tz?: string; eatingWarned?: boolean } = {}): Drawn | null =>
+  drawnOf(a, over.asOf ?? NOW, entries, { nowMs: over.nowMs ?? NOW, tz: over.tz ?? TZ, today: TODAY, eatingWarned: over.eatingWarned ?? false });
 
 describe('criterion 20: a number is exactly what it opens', () => {
   it('over 120 records and every fact they give', () => {
@@ -144,8 +144,124 @@ describe('an answer that would now hide something is not drawn', () => {
 
   it('three days on, whatever was logged', () => {
     const { pet, answer } = base();
-    expect(draw(answer, phone(pet), { asOf, nowMs: asOf + MAX_AGE_MS })).not.toBeNull();
-    expect(draw(answer, phone(pet), { asOf, nowMs: asOf + MAX_AGE_MS + 1 })).toBeNull();
+    // Under a warning about eating, so the last meal is not what takes it down first.
+    const eatingWarned = true;
+    expect(draw(answer, phone(pet), { asOf, eatingWarned, nowMs: asOf + MAX_AGE_MS })).not.toBeNull();
+    expect(draw(answer, phone(pet), { asOf, eatingWarned, nowMs: asOf + MAX_AGE_MS + 1 })).toBeNull();
+  });
+});
+
+describe('the last meal, once it is owed (CUL-3489)', () => {
+  const HOUR = 3_600_000;
+  const sheetAt = (p: Pet, ms: number, warnings: readonly Warning[] = []): Sheet => {
+    const r = buildSheet(p.record(), { asOfMs: ms, tz: TZ }, warnings);
+    if (!r.ok) throw new Error(r.reason);
+    return r.sheet;
+  };
+  const warn = (type: string, more: object = {}): Warning => ({ type, state: '', text: 'x', ...more });
+  /** Meals every day, the last of them `ago` days back at `hour`. */
+  const fedUntil = (ago: number, hour: number) => {
+    const p = new Pet().meals(40, ago + 1, undefined, { rating: 'all' }).signs('vomit', [20, 9]).weigh(30, 4).weigh(12, 4);
+    return p.meal(ago, undefined, { rating: 'all' }), move(p, ago, hour);
+  };
+  /** The day's one meal, at this hour. */
+  const move = (p: Pet, ago: number, hour: number): Pet => {
+    const last = p.entries.filter((e) => e.meal).sort((a, b) => b.ms - a.ms)[0];
+    last.ms = at(ago, hour);
+    return p;
+  };
+
+  it('the phone takes an answer down in the very hour the server would, whatever warning stands', () => {
+    const beside: [string, Warning[]][] = [
+      ['none', []], ['eating', [warn('intake_decline')]], ['weight', [warn('weight_loss')]],
+      ['vomiting', [warn('symptom_worsening', { symptomType: 'vomit' })]], ['eating and weight', [warn('weight_loss'), warn('intake_decline')]],
+    ];
+    const went = { early: 0, never: 0, said: 0 };
+    for (const [name, warnings] of beside) {
+      const findings = warnings.map((w) => ({ finding: { type: w.type, priorityClass: 'safety' } }));
+      for (const [ago, hour] of [[0, 0.25], [0, 8], [0, 11.5], [1, 0.25], [1, 8], [1, 13], [1, 23.5], [2, 23.5], [3, 8]]) {
+        const p = fedUntil(ago, hour);
+        const then = sheetAt(p, NOW, warnings);
+        const answer = everyFact(then);
+        if (then.facts.some((f) => f.id === 'last_meal')) went.said++;
+        let gone = false;
+        for (let h = 0; h <= 72; h++) {
+          const nowMs = NOW + h * HOUR;
+          const server = owesMore(then, sheetAt(p, nowMs, warnings)) || mealsBack(then, p.record(), NOW, nowMs);
+          expect([name, ago, hour, h, draw(answer, phone(p), { nowMs, eatingWarned: eatingWarned(findings) }) === null]).toEqual([name, ago, hour, h, server]);
+          gone ||= server;
+        }
+        if (gone) went.early++; else went.never++;
+      }
+    }
+    // Not vacuous: some go, some stay for their three days, and some already said it.
+    expect(Math.min(went.early, went.never, went.said)).toBeGreaterThan(5);
+  });
+
+  it('knows an eating warning exactly where the server holds eating back', () => {
+    const all = [warn('intake_decline'), warn('weight_loss'), warn('symptom_burden', { symptomType: 'vomit' }), warn('symptom_chronicity', { symptomType: 'itch' }), warn('incident_red_flag', { incidentType: 'vomit' })];
+    for (const w of all) {
+      expect([w.type, eatingWarned([{ finding: { type: w.type, priorityClass: 'safety' } }])]).toEqual([w.type, domainsOf([w])!.get('eating') === 'own']);
+    }
+    // Not plainly a live one: the words go.
+    for (const f of [{}, { finding: null }, { finding: { type: 'intake_decline', priorityClass: 'insight' } }, { finding: { type: 'stood_down', priorityClass: 'safety' } }]) expect(eatingWarned([f])).toBe(false);
+  });
+
+  // The line as the server's checker writes it, opening a sentence and inside one.
+  const written = (p: Pet, text: string): Answer => {
+    const s = sheetAt(p, NOW);
+    const c = checkDraft(s, { summary: [text, ...s.facts.filter((f) => f.required && !text.includes(`{${f.id}}`)).map((f) => `{pet} had {${f.id}}.`)], more: [], notes: [], chapters: [] });
+    if (!c.ok) throw new Error(c.reasons.join());
+    return decodeAnswer(JSON.parse(JSON.stringify(c.answer)))!;
+  };
+  it.each([['opening a sentence', '{last_meal}.'], ['inside one', 'The record shows {last_meal}.']])('reads the line the server writes, %s', (_name, text) => {
+    const p = fedUntil(3, 8);
+    const a = written(p, text);
+    expect(draw(a, phone(p), { nowMs: NOW + 40 * HOUR })).not.toBeNull();
+    const bare: Answer = { ...a, summary: a.summary.filter((l) => !/last meal/i.test(textOf(l))) };
+    expect(draw(bare, phone(p))).toBeNull();
+  });
+  it('and one that was refused', () => {
+    const p = fedUntil(3, 8);
+    p.entries.find((e) => e.ms === at(3, 8))!.meal!.rating = 'refused';
+    const a = written(p, '{last_meal}.');
+    expect(a.summary.map(textOf).join()).toContain('which was refused');
+    expect(draw(a, phone(p))).not.toBeNull();
+    // One eaten later that same day: the day still fits, and the rest of the line does not.
+    expect(draw(a, phone(p).concat({ ...phone(p)[0], id: 'new', ms: at(3, 18), touchedMs: at(3, 18) }))).toBeNull();
+  });
+
+  it('a line that names a meal which is no longer the last one is not drawn', () => {
+    const p = fedUntil(3, 8);
+    const a = everyFact(sheetAt(p, NOW));
+    const only: Answer = { ...a, summary: a.summary.filter((l) => /last meal logged/.test(textOf(l))) };
+    expect(draw(only, phone(p))).not.toBeNull();
+    expect(draw(only, phone(p).filter((e) => e.ms !== at(3, 8)))).toBeNull();
+    const nowMs = NOW + 2 * HOUR;
+    const fed = (treat: boolean): SummaryEntry[] => [...phone(p), { id: 'new', type: 'meal', ms: NOW + HOUR, touchedMs: NOW + HOUR, note: null, meal: { foods: [], treat, rating: 'all', freeFed: false } }];
+    expect(draw(only, fed(false), { nowMs })).toBeNull();
+    // A treat is not a meal, for the line or for what is owed.
+    expect(draw(only, fed(true), { nowMs })).not.toBeNull();
+  });
+
+  it('a meal whose food this phone has not got may be a treat, so it puts nothing off', () => {
+    const p = fedUntil(1, 8);
+    const a = everyFact(sheetAt(p, NOW));
+    const extra = (more: Partial<SummaryEntry>): SummaryEntry[] => [...phone(p), { id: 'new', type: 'meal', ms: NOW + 1000, touchedMs: NOW + 1000, note: null, meal: { foods: [{ key: 'x', name: null }], treat: false, rating: null, freeFed: false }, ...more }];
+    const nowMs = at(-1, 0.5);
+    expect(draw(a, extra({}), { nowMs })).not.toBeNull();
+    expect(draw(a, extra({ mealUnsure: true }), { nowMs })).toBeNull();
+    expect(draw(a, extra({ mealUnsure: true }), { nowMs: at(0, 23) })).not.toBeNull();
+    // With no meal it is sure of, the first one stands, long past.
+    const none = phone(p).map((e): SummaryEntry => (e.meal ? { ...e, mealUnsure: true } : e));
+    expect(draw(a, none)).toBeNull();
+  });
+
+  it('a last meal deleted since: the line was never written, so the words go', () => {
+    const p = fedUntil(0, 8);
+    const a: Answer = { summary: [[{ t: 'Nyx had a visit.' }]], more: [], chapters: [], notes: [] };
+    expect(draw(a, phone(p))).not.toBeNull();
+    expect(draw(a, phone(p).filter((e) => !(e.meal && e.ms > at(3))))).toBeNull();
   });
 });
 
@@ -210,7 +326,7 @@ it('there is enough to write about at ten entries over two weeks', () => {
 
 describe('names and notes', () => {
   const drawn: Drawn = {
-    asOfDay: '2026-12-19', summary: [], more: [],
+    asOfDay: '2026-12-19', unsaidMealMs: null, summary: [], more: [],
     chapters: [{ from: '2026-05-14', to: '2026-07-25', name: 'On Harbor Whitefish Pate', caveat: 'It doesn’t show the food was the cause.' }, { from: '2026-10-21', to: '2026-12-19', name: 'The rabbit trial', caveat: null }],
     notes: [
       { week: '2026-10-18', title: 'The most in any week', body: [{ t: '6 vomits' }], caveat: null, signs: ['vomit'] },

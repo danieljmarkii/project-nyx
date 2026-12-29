@@ -80,6 +80,28 @@ beforeAll(async () => {
 });
 afterAll(() => mockRaw.close());
 
+it('a meal this phone can’t show to be one says so, whichever part has not come (CUL-3489)', async () => {
+  const unsure = async (without: string) => {
+    mockRaw.exec('SAVEPOINT whole');
+    try {
+      mockRaw.exec(without);
+      return (await readSummaryEntries(PET)).filter((e) => e.mealUnsure).map((e) => e.id).sort();
+    } finally {
+      mockRaw.exec('ROLLBACK TO whole; RELEASE whole');
+    }
+  };
+  expect(await unsure('')).toEqual([]);
+  // Not the bowl with a meal in it, and not the one that names no food.
+  expect(await unsure(`DELETE FROM food_items_cache WHERE id = 't1'`)).toEqual(['treat', 'treatmix']);
+  expect(await unsure(`DELETE FROM meals WHERE event_id = 'treat'`)).toEqual(['treat']);
+  expect(await unsure(`DELETE FROM meal_components WHERE event_id = 'treatmix'`)).toEqual(['treatmix']);
+  expect(await unsure(`DELETE FROM meal_components WHERE id = 'mix-1'`)).toEqual(['mix']);
+  // Changed to one treat elsewhere: the meal says so, and its old parts are still here.
+  expect(await unsure(`UPDATE meals SET food_item_id = 't1', component_count = NULL WHERE event_id = 'mix'`)).toEqual(['mix']);
+  // A food that is here with no type is a meal, as it is on the server.
+  expect(await unsure(`UPDATE food_items_cache SET food_type = NULL WHERE id = 't1'`)).toEqual([]);
+});
+
 it('every entry reads the same on both sides, but for names, which only the server prints', async () => {
   const spans = parseFreeFedIntakeSpans([{ foodItemId: 'f1', activeFrom: '2026-12-10', activeUntil: '2026-12-12', createdAt: T(10, 0), endedAt: T(12, 23) }]);
   const courses = new Map([['c1', { id: 'c1', medication_item_id: null, drug_name: ' Motozol ' }]]);

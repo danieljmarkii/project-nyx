@@ -59,7 +59,11 @@ jest.mock('../../lib/sync', () => ({
 }));
 let mockGap: { text: string | null; answered: boolean; failed: boolean };
 jest.mock('../../hooks/useGapWarning', () => ({ useGapWarning: () => ({ ...mockGap, retry: () => {}, reading: false }) }));
-jest.mock('../../hooks/useAppActive', () => ({ useAppActive: () => true }));
+let mockActive = true;
+const mockActiveHeard = new Set<() => void>();
+jest.mock('../../hooks/useAppActive', () => ({
+  useAppActive: () => require('react').useSyncExternalStore((heard: () => void) => { mockActiveHeard.add(heard); return () => mockActiveHeard.delete(heard); }, () => mockActive),
+}));
 let mockFlags: Record<string, boolean>;
 jest.mock('../../hooks/useAppConfig', () => ({ ...jest.requireActual('../../hooks/useAppConfig'), useAllowlistFlag: (k: string) => mockFlags[k] === true, allowlistFlagNow: (k: string) => mockFlags[k] === true }));
 let mockScale = 1;
@@ -85,12 +89,13 @@ jest.mock('../../hooks/useRecordSummary', () => {
 // The gaps' own statement spans every queue; the entries' one is all these tests move.
 jest.mock('../../lib/ask', () => ({ readRecordGaps: async () => ({ unsentRows: mockRaw.prepare('SELECT COUNT(*) AS n FROM events WHERE synced = 0').get().n > 0, refusedRows: false }) }));
 let mockFocused = true;
+let mockFocus: (() => void) | null = null;
 const mockNavigation = { isFocused: () => mockFocused, addListener: () => () => {} };
 jest.mock('expo-router', () => {
   const React = require('react');
   return {
     router: { push: jest.fn() }, useLocalSearchParams: () => ({}), useNavigation: () => mockNavigation,
-    useFocusEffect: (cb: () => void) => React.useEffect(cb, [cb]),
+    useFocusEffect: (cb: () => void) => { mockFocus = cb; React.useEffect(cb, [cb]); },
   };
 });
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -216,6 +221,7 @@ beforeEach(async () => {
   mockFlags = { record_ai: true };
   mockScale = 1;
   mockFocused = true;
+  mockActive = true;
   mockAbsent = false;
   mockConsent = { ai_boundary: YES(), record_reading: YES() };
   mockSignal = signal();
@@ -350,6 +356,157 @@ describe('criterion 15: beside warnings that are known, or not at all', () => {
     mockSignal = null;
     await open();
     expect(has('record-reading-card')).toBe(false);
+  });
+});
+
+describe('the last meal comes to be owed with nothing logged and nothing asked (CUL-3489)', () => {
+  // Fed every day to yesterday at 8 am: two calendar days are up as the clock passes this midnight.
+  const MIDNIGHT = new Date(2026, 11, 22).getTime();
+  const EATING = { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 3, refusedFoodLabel: null, ratedMealsConsidered: 9, lastGoodMealIso: new Date(NOW.getTime() - 80 * 3_600_000).toISOString() };
+  let minutes: (() => void)[];
+  let every: jest.SpyInstance;
+  beforeEach(() => {
+    minutes = [];
+    const real = global.setInterval;
+    every = jest.spyOn(global, 'setInterval').mockImplementation(((f: () => void, ms?: number) => {
+      if (ms !== 60_000) return real(f, ms);
+      minutes.push(f);
+      return 0;
+    }) as never);
+    // It outlives every moment below, so a run out Signal is never why the words went.
+    mockSignal = { ...signal(), expires_at: new Date(NOW.getTime() + 90 * 3_600_000).toISOString() };
+  });
+  afterEach(() => {
+    every.mockRestore();
+    jest.setSystemTime(NOW);
+  });
+  const unreached = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+  const never = () => new Promise<unknown>(() => {});
+  const minuteAt = async (ms: number) => {
+    jest.setSystemTime(new Date(ms));
+    act(() => minutes.forEach((f) => f()));
+  };
+  const words = () => [has('record-summary'), has('record-chart-pin'), /On Harbor Whitefish/.test(tree()), anyAi()];
+  const up = [true, true, true, true];
+  const down = [false, false, false, false];
+  const known = () => useRecordWarningStore.getState().knownFor === NYX.id;
+
+  it('Record left open past midnight: the words, the names and the notes go within the minute, and it asks again', async () => {
+    await open();
+    await minuteAt(MIDNIGHT - 60_000);
+    expect(words()).toEqual(up);
+    const before = calls().length;
+    mockRead = never;
+    await minuteAt(MIDNIGHT + 1000);
+    expect([known(), words()]).toEqual([true, down]);
+    await settle();
+    expect(useRecordSummaryStore.getState().slot).toBeNull();
+    // Once: taking the words down is not a reason to ask over and over.
+    expect(calls().slice(before)).toEqual(['read']);
+  });
+
+  it('a meal just after midnight: they go at 47 hours, with no new day to say so', async () => {
+    const id = event('meal', new Date(2026, 11, 21, 0, 30).toISOString());
+    run(`INSERT INTO meals (id, event_id, pet_id, food_item_id, intake_rating, synced) VALUES (?, ?, ?, 'f1', 'all', 1)`, `m-${id}`, id, NYX.id);
+    await open();
+    mockRead = never;
+    await minuteAt(new Date(2026, 11, 22, 23, 29).getTime());
+    expect(words()).toEqual(up);
+    await minuteAt(new Date(2026, 11, 22, 23, 30).getTime());
+    expect([known(), words()]).toEqual([true, down]);
+  });
+
+  it('no connection: the check that finds the server gone does not put them back', async () => {
+    await open();
+    mockRead = unreached;
+    await act(async () => { useSyncStore.setState((s) => ({ hydrationTick: s.hydrationTick + 1 })); });
+    await settle();
+    expect(words()).toEqual(up);
+    jest.setSystemTime(new Date(MIDNIGHT + 1000));
+    await act(async () => { useSyncStore.setState((s) => ({ hydrationTick: s.hydrationTick + 1 })); });
+    await settle();
+    expect([known(), words(), useRecordSummaryStore.getState().slot]).toEqual([true, down, null]);
+  });
+
+  it('coming back to the app: they are gone before anything is read', async () => {
+    await open();
+    mockRead = never;
+    mockActive = false;
+    act(() => mockActiveHeard.forEach((f) => f()));
+    jest.setSystemTime(new Date(MIDNIGHT + 8 * 3_600_000));
+    mockActive = true;
+    act(() => mockActiveHeard.forEach((f) => f()));
+    expect([known(), words()]).toEqual([true, down]);
+  });
+
+  it('nor do words come back beside an eating warning that rose to "call today" while the app was away', async () => {
+    const fresh = { ...EATING, lastGoodMealIso: new Date(NOW.getTime() - 23 * 3_600_000).toISOString() };
+    mockSignal = { ...mockSignal, findings: [{ rank: 0, text: 'x', finding: fresh }] };
+    await open();
+    expect(has('record-summary')).toBe(true);
+    mockRead = never;
+    mockActive = false;
+    act(() => mockActiveHeard.forEach((f) => f()));
+    jest.setSystemTime(new Date(NOW.getTime() + 2 * 3_600_000));
+    mockActive = true;
+    act(() => mockActiveHeard.forEach((f) => f()));
+    expect([known(), has('record-summary')]).toEqual([true, false]);
+  });
+
+  it('another tab was open at midnight: gone there too, and asked for on the way back', async () => {
+    await open();
+    mockFocused = false;
+    const before = calls().length;
+    await minuteAt(MIDNIGHT + 1000);
+    await settle();
+    expect([words(), calls().length]).toEqual([down, before]);
+    mockFocused = true;
+    await act(async () => { mockFocus?.(); });
+    await settle();
+    expect(calls().slice(before)[0]).toBe('read');
+  });
+
+  // Each row of an entry is pulled in its own step, and a connection can drop between any two.
+  it.each<[string, { meal?: [food: string | null, parts: number | null]; parts?: string[] }, boolean]>([
+    ['whole', { meal: ['t1', null] }, false],
+    ['without its food', { meal: ['zz', null] }, false],
+    ['without its meal', {}, false],
+    ['a bowl of two, without its foods', { meal: [null, 2], parts: ['y1', 'y2'] }, false],
+    ['a bowl of two, one a treat and one without its food', { meal: [null, 2], parts: ['t1', 'y2'] }, false],
+    ['a bowl of two, without either part', { meal: [null, 2] }, false],
+    ['a bowl of two, with one part', { meal: [null, 2], parts: ['t1'] }, false],
+    ['a real meal, whole', { meal: ['f1', null] }, true],
+  ])('another phone’s treat, pulled in part, puts nothing off: %s', async (_name, { meal, parts = [] }, stays) => {
+    run(`INSERT INTO food_items_cache (id, brand, product_name, format, food_type) VALUES ('t1', '', 'Bites', 'other', 'treat')`);
+    await open();
+    mockRead = unreached;
+    const id = event('meal', new Date(2026, 11, 21, 11, 30).toISOString());
+    if (meal) run(`INSERT INTO meals (id, event_id, pet_id, food_item_id, component_count, synced) VALUES (?, ?, ?, ?, ?, 1)`, `m-${id}`, id, NYX.id, ...meal);
+    parts.forEach((food, i) => run(`INSERT INTO meal_components (id, event_id, pet_id, position, food_item_id, food_label, share_source, updated_at) VALUES (?, ?, ?, ?, ?, 'x', 'unknown', ?)`, `${id}-${i}`, id, NYX.id, i, food, NOW.toISOString()));
+    await act(async () => { useSyncStore.setState((s) => ({ hydrationTick: s.hydrationTick + 1 })); });
+    await settle();
+    expect(words()).toEqual(up);
+    await minuteAt(MIDNIGHT + 1000);
+    expect([known(), words()]).toEqual([true, stays ? up : down]);
+  });
+
+  it('under a warning about eating nothing goes: the server owes no such line there', async () => {
+    mockSignal = { ...mockSignal, findings: [{ rank: 0, text: 'x', finding: EATING }] };
+    await open();
+    mockRead = unreached;
+    await minuteAt(MIDNIGHT + 1000);
+    await settle();
+    expect([known(), has('record-summary')]).toEqual([true, true]);
+  });
+
+  it('three days old, by the clock alone', async () => {
+    mockSignal = { ...mockSignal, findings: [{ rank: 0, text: 'x', finding: EATING }] };
+    await open();
+    mockRead = never;
+    await minuteAt(NOW.getTime() + 72 * 3_600_000);
+    expect(has('record-summary')).toBe(true);
+    await minuteAt(NOW.getTime() + 72 * 3_600_000 + 1000);
+    expect([known(), has('record-summary')]).toEqual([true, false]);
   });
 });
 

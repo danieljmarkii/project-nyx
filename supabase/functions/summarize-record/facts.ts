@@ -30,7 +30,7 @@ import { dayKeyFromIndex, localDayIndex, localDayIndexOf } from '../../../lib/ut
 import { kgToLbs } from '../../../lib/weightUnits.ts'
 import { latestVisitBefore } from '../../../lib/visitWindow.ts'
 import { collapseSameMinute } from '../../../lib/sameMinuteDuplicates.ts'
-import { dayIn, type Entry, isUneaten, matching, MIN_DAYS, MIN_ENTRIES, type Span, type Src, takesDown } from '../../../lib/recordSummaryEntries.ts'
+import { dayIn, type Entry, isMeal, isUneaten, lastMealOwed, matching, MIN_DAYS, MIN_ENTRIES, type Span, type Src, takesDown } from '../../../lib/recordSummaryEntries.ts'
 import { nameOf, petNameOf, quotable, type Sex } from './words.ts'
 
 // Which entries a count names is `lib/recordSummaryEntries.ts`: the phone runs the same rule before
@@ -137,12 +137,6 @@ const PEAK_MIN = 3
 /** Two or more in the last days are said beside whatever is owed, or 5 today read as 5 in 14 days. */
 const BURST_DAYS = 3
 const BURST_MIN = 2
-/** A whole day with no meal in it. One is enough: a cat's limit is 48 hours, and with a visit in
- *  between, no other phrase on the sheet names a meal. */
-const FED_GAP_DAYS = 2
-/** Or this long, whatever the calendar says: a meal just after midnight has only one day behind it
- *  at 47 hours, and an hour more on the night the clocks go back (CUL-3475). */
-const FED_GAP_MS = 47 * 3_600_000
 /** Skin signs with no view and no noun here. Nothing logs them today; a record holding one gets
  *  no answer rather than one that leaves it out. */
 const UNNAMED_SIGNS: ReadonlySet<string> = new Set(['scratch', 'skin_reaction'])
@@ -195,7 +189,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
   const daysOf = (src: Src): string => { const d = new Set(matching(src, entries, tz).map(dayOf)).size; return n(src) > 1 ? ` on ${plural(d, 'day', 'days')}` : '' }
   /** The days that hold a meal or a treat, when some don't: a dose a day must not cover for a
    *  bowl nobody logged (adversarial pass 3, B6). */
-  const mealCover = (a: number, b: number, which: (e: Entry) => boolean = (e) => !!e.meal && !e.meal.treat): string => {
+  const mealCover = (a: number, b: number, which: (e: Entry) => boolean = isMeal): string => {
     const on = new Set(entries.filter((e) => which(e) && dayOf(e) >= a && dayOf(e) <= b).map(dayOf))
     if (on.size === 0 || on.size === b - a + 1) return ''
     return ` on ${count(on.size)} of ${count(b - a + 1)} days, the last on ${say(Math.max(...on))}`
@@ -353,11 +347,12 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     }
     // Meals that stopped. Owed: no count of them is, and with a dose a day every other phrase says
     // "entries on all 14 days" over a pet nobody logged eating (adversarial pass 4, 3).
-    const fed = entries.filter((e) => !!e.meal && !e.meal.treat)
+    const fed = entries.filter(isMeal)
     const last = fed[fed.length - 1]
-    if (last && (todayIx - dayOf(last) >= FED_GAP_DAYS || asOfMs - last.ms >= FED_GAP_MS)) {
+    if (last && lastMealOwed(last.ms, asOfMs, tz)) {
       // Two bowls at one moment: the refused one is said, whichever id sorts last.
       const refused = fed.some((e) => e.ms === last.ms && e.meal!.rating === 'refused')
+      // The phone reads these words to know the line is there (`lib/recordSummary.ts` `LAST_MEAL`).
       facts.push({ id: 'last_meal', classes: ['sign'], required: true, parts: [{ t: `the last meal logged on ${say(dayOf(last))}${refused ? ', which was refused' : ''}` }] })
     }
   }
@@ -535,7 +530,7 @@ export function owesMore(then: Sheet, now: Sheet): boolean {
 /** Did a meal come after an answer that says when the last one was? Its line is then wrong, and an
  *  answer is written with that line far more often since `owesMore` (CUL-3475). */
 export function mealsBack(then: Sheet, rec: PetRecord, asOfMs: number, nowMs: number): boolean {
-  return then.facts.some((f) => f.id === 'last_meal') && rec.entries.some((e) => e.ms > asOfMs && e.ms <= nowMs && !!e.meal && !e.meal.treat)
+  return then.facts.some((f) => f.id === 'last_meal') && rec.entries.some((e) => e.ms > asOfMs && e.ms <= nowMs && isMeal(e))
 }
 
 /** The visit and trials an answer speaks from. "Since the last visit" is false after the next one. */
