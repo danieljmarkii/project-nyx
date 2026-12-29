@@ -127,9 +127,9 @@ const PEAK_MIN = 3
 /** Two or more in the last days are said beside whatever is owed, or 5 today read as 5 in 14 days. */
 const BURST_DAYS = 3
 const BURST_MIN = 2
-/** A pet with this many meals on record, and none for this many days. */
-const FED_MIN = 5
-const FED_GAP_DAYS = 3
+/** A whole day with no meal in it. One is enough: a cat's limit is 48 hours, and with a visit in
+ *  between, no other phrase on the sheet names a meal. */
+const FED_GAP_DAYS = 2
 /** Skin signs with no view and no noun here. Nothing logs them today; a record holding one gets
  *  no answer rather than one that leaves it out. */
 const UNNAMED_SIGNS: ReadonlySet<string> = new Set(['scratch', 'skin_reaction'])
@@ -249,7 +249,9 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       const owed = [has(`${type}_recent`), covers ? has(`${type}_visit`) : -1, has(`${type}_total`)].find((i) => i >= 0)!
       const burst: Src = { what: 'sign', type, ...span(Math.max(startIx, todayIx - BURST_DAYS + 1), todayIx) }
       const lastDays: Part[] = n(burst) < BURST_MIN ? [] : [{ t: ', with ' }, { t: count(n(burst)), n: n(burst), src: burst }, { t: ` since ${say(todayIx - BURST_DAYS + 1)}` }]
-      facts[owed] = { ...facts[owed], parts: [...facts[owed].parts, ...lastDays], required: true }
+      // Straight after the count it is part of: at the end it would read as the older window's.
+      const [counted, when, ...rest] = facts[owed].parts
+      facts[owed] = { ...facts[owed], parts: [counted, when, ...lastDays, ...rest], required: true }
     }
     const weeks = new Map<number, number>()
     const raw = new Map<number, number>()
@@ -319,7 +321,7 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     // Meals that stopped. Owed: no count of them is, and with a dose a day every other phrase says
     // "entries on all 14 days" over a pet nobody logged eating (adversarial pass 4, 3).
     const fed = entries.filter((e) => !!e.meal && !e.meal.treat)
-    if (fed.length >= FED_MIN && todayIx - dayOf(fed[fed.length - 1]) >= FED_GAP_DAYS) {
+    if (fed.length > 0 && todayIx - dayOf(fed[fed.length - 1]) >= FED_GAP_DAYS) {
       facts.push({ id: 'last_meal', classes: ['sign'], required: true, parts: [{ t: `the last meal logged on ${say(dayOf(fed[fed.length - 1]))}` }] })
     }
     // Foods by name.

@@ -31,7 +31,7 @@ import { fetchRecordReading, readingAnswerOf, RECORD_READING_SCOPE, writeRecordR
 
 const read = (rel: string) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
 const dbRow = (granted: boolean, copy_version = RECORD_READING_COPY_VERSION) => ({ granted, copy_version, source: 'backstop', decided_at: '2026-12-30T12:00:00Z' });
-const slot = { petId: 'p', answer: { summary: [], more: [], chapters: [], notes: [] }, asOfMs: 0, tz: 'UTC', signalAt: 'x', drawn: null };
+const slot = { petId: 'p', answer: { summary: [], more: [], chapters: [], notes: [] }, asOfMs: 0, tz: 'UTC', signalAt: 'x', vouched: new Set<string>(), drawn: null };
 
 beforeEach(() => {
   mockCalls.length = 0;

@@ -321,6 +321,21 @@ describe('criterion 15: beside warnings that are known, or not at all', () => {
     jest.setSystemTime(NOW);
   });
 
+  it('nor does it come back when this phone’s clock is ahead and the server still answers', async () => {
+    const eating = { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 3, refusedFoodLabel: null, ratedMealsConsidered: 9, lastGoodMealIso: new Date(NOW.getTime() - 23.9 * 3_600_000).toISOString() };
+    mockSignal = signal([{ rank: 0, text: 'x', finding: eating }]);
+    await open();
+    expect(has('record-summary')).toBe(true);
+    screen.unmount();
+    // The phone is past the day; the summary was written before it, and the server has not got there.
+    jest.setSystemTime(new Date(NOW.getTime() + 12 * 60_000));
+    const before = calls().length;
+    await open();
+    expect(calls().slice(before)[0]).toBe('read');
+    expect([has('record-summary'), anyAi()]).toEqual([false, false]);
+    jest.setSystemTime(NOW);
+  });
+
   it('an answer judged beside a Signal this phone has not read is not drawn (pass 4, 7)', async () => {
     mockRead = served(ANSWER(), NOW, new Date(NOW.getTime() + 1000).toISOString());
     await open();
@@ -530,6 +545,18 @@ describe('when it is read, and when it goes', () => {
     mockRead = none(reason);
     await open();
     expect(calls()).toEqual(['read']);
+  });
+
+  it('with no signal, a meal changed to refused and sent takes it down, however slow this phone’s clock', async () => {
+    const meal = mockRaw.prepare("SELECT e.id FROM events e JOIN meals m ON m.event_id = e.id WHERE m.intake_rating = 'all' LIMIT 1").get() as { id: string };
+    await open();
+    expect(has('record-summary')).toBe(true);
+    mockRead = async () => ({ data: null, error: { name: 'FunctionsFetchError' } });
+    // By this phone's clock, five minutes before the summary was written.
+    run("UPDATE meals SET intake_rating = 'refused', updated_at = ? WHERE event_id = ?", new Date(NOW.getTime() - 300_000).toISOString(), meal.id);
+    await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+    await settle();
+    expect(has('record-summary')).toBe(false);
   });
 
   it('with no signal the last one stays, and an entry not sent yet takes it down until the server has answered', async () => {

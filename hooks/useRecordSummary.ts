@@ -3,7 +3,7 @@ import { useFocusEffect, useNavigation } from 'expo-router';
 import { readRecordGaps } from '../lib/ask';
 import { getDeviceTimezone } from '../lib/profile';
 import type { RecordChapter } from '../lib/recordChapters';
-import { drawnOf, enoughToWrite, namedChapters, NO_WRITE_AFTER, readSummary, writeSummary, type Drawn } from '../lib/recordSummary';
+import { drawnOf, enoughToWrite, namedChapters, NO_WRITE_AFTER, readSummary, stillVouched, vouchedOf, writeSummary, type Drawn } from '../lib/recordSummary';
 import { agedOut } from '../lib/recordSummaryEntries';
 import { readSummaryEntries } from '../lib/recordSummaryReads';
 import { lastAnsweredSignal, onSignalAnswered } from '../lib/signal';
@@ -38,8 +38,11 @@ function useSignalAt(petId: string): string | null {
   const row = useSyncExternalStore(onSignalAnswered, () => lastAnsweredSignal(petId)) ?? null;
   const nowMs = useMinuteNow();
   if (row?.generatedAt == null) return null;
-  return [row.generatedAt, ...row.findings.map((f) => agedOut((f?.finding ?? {}) as unknown as Record<string, unknown>, nowMs))].join('|');
+  return signalKeyAt(row, nowMs);
 }
+type SignalRow = NonNullable<ReturnType<typeof lastAnsweredSignal>>;
+const signalKeyAt = (row: SignalRow, ms: number): string =>
+  [row.generatedAt, ...row.findings.map((f) => agedOut((f?.finding ?? {}) as unknown as Record<string, unknown>, ms))].join('|');
 const builtMsOf = (signalAt: string): number => Date.parse(signalAt.split('|')[0]);
 
 /**
@@ -127,7 +130,7 @@ export async function recheckSummary(petId: string): Promise<void> {
   try {
     const entries = await readSummaryEntries(petId);
     const nowMs = Date.now();
-    stands = drawnOf(held.answer, held.asOfMs, entries, { nowMs, tz: held.tz, today: toLocalDayKey(new Date(nowMs)) }) !== null;
+    stands = stillVouched(held.vouched, entries) && drawnOf(held.answer, held.asOfMs, entries, { nowMs, tz: held.tz, today: toLocalDayKey(new Date(nowMs)) }) !== null;
   } catch (e) {
     console.error('[record] the summary could not be checked:', e);
   }
@@ -162,7 +165,7 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
     // An edit can change a fact the answer never cited (a meal marked refused in a record that had
     // none), which only the server can find. So words an unsent change took down stay down until it
     // has answered.
-    const drawn = unsentRows || held.drawn === null ? null : drawFrom(held);
+    const drawn = unsentRows || held.drawn === null || !stillVouched(held.vouched, entries) ? null : drawFrom(held);
     if (drawn === null && !unsentRows && held.drawn !== null) store.clear();
     else store.put({ ...held, drawn });
   }
@@ -177,8 +180,15 @@ async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep):
     store.clear();
     return;
   }
+  // Written while a warning still said less than it says now. The server refuses that too, but by
+  // its own clock, which a phone running ahead has already passed.
+  const row = lastAnsweredSignal(petId);
+  if (read.kind === 'answer' && (row == null || signalKeyAt(row, read.asOfMs) !== signalAt)) {
+    store.clear();
+    return;
+  }
   if (read.kind === 'answer') {
-    const slot = { petId, answer: read.answer, asOfMs: read.asOfMs, tz: read.tz, signalAt };
+    const slot = { petId, answer: read.answer, asOfMs: read.asOfMs, tz: read.tz, signalAt, vouched: vouchedOf(entries) };
     const drawn = drawFrom(slot);
     if (drawn === null) store.clear();
     else store.put({ ...slot, drawn });

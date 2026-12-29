@@ -19,6 +19,8 @@ export interface SummarySlot {
   tz: string;
   /** The Signal it was read beside (`generatedAt`): beside another one nothing is drawn. */
   signalAt: string;
+  /** The entries it answers for, as they stood when the server last gave it (`vouchedOf`). */
+  vouched: ReadonlySet<string>;
   /** Null while it may not be shown. */
   drawn: Drawn | null;
 }

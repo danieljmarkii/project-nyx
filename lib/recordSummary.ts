@@ -231,6 +231,14 @@ function stillSays(seg: Seg, e: SummaryEntry): boolean {
   return e.kg !== undefined && seg.t.startsWith(`${kgToLbs(e.kg)} lb on `);
 }
 
+/** Every entry a summary would have to answer for, as it stood when the server last vouched for the
+ *  answer. An edit made since is told by this, not by the time on it: the phone's clock and the
+ *  server's can be minutes apart. */
+export const vouchedOf = (entries: readonly SummaryEntry[]): ReadonlySet<string> =>
+  new Set(entries.filter((e) => takesDown(e, isSign)).map((e) => `${e.id} ${e.touchedMs}`));
+export const stillVouched = (then: ReadonlySet<string>, entries: readonly SummaryEntry[]): boolean =>
+  [...vouchedOf(entries)].every((k) => then.has(k));
+
 /**
  * The answer as this phone may draw it, or null for the plain page. Counted over the entries that
  * had happened by the answer's own moment, in the zone it was counted in (`tz`), which is what its
