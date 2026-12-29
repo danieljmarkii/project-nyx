@@ -17,7 +17,8 @@
 //   3. every quoted entry is live and still says its quote;
 //   4. the facts, rebuilt from the live record as of the answer's own moment, hash the same;
 //   5. no newer symptom, meal left or weigh-in, and the same last visit and trials;
-//   6. the facts built now require nothing the answer was not asked for: the last meal's date.
+//   6. the facts built now require nothing the answer was not asked for (the last meal's date), and
+//      no meal has come since an answer that gives that date.
 // A failure of 1, 3 or 4 means the row holds words that are no longer true or allowed, so it is
 // deleted (that version only). 2, 5 and 6 only hide it: the words were true when written.
 //
@@ -28,7 +29,7 @@ import { dayKeyFromIndex, localDayIndex, resolveIanaZone } from '../../../lib/ut
 import { MAX_AGE_MS } from '../../../lib/recordSummaryEntries.ts'
 import { readRecordReadingConsent } from '../_shared/aiConsent.ts'
 import { ANSWER_VERSION, type Answer, checkDraft } from './check.ts'
-import { buildSheet, contextOf, newerSign, owesMore, type PetRecord, type Sheet, type Warning } from './facts.ts'
+import { buildSheet, contextOf, mealsBack, newerSign, owesMore, type PetRecord, type Sheet, type Warning } from './facts.ts'
 import { type Owned, readConfig, readOwnership, RECORD_READING_COPY_VERSION, recordUsage } from './gate.ts'
 import { logEvent } from './log.ts'
 import { callModel, MAX_DRAFTS, secondLookPasses, secondLookRequest, WRITER_MODEL, writerRequest } from './model.ts'
@@ -120,7 +121,7 @@ export async function judge(s: Stored, rec: PetRecord, warnings: readonly Warnin
     return { hold: false, reason: 'out_of_date', remove: false }
   }
   const today = buildSheet(rec, { asOfMs: nowMs, tz: s.scope.tz }, warnings)
-  if (!today.ok || owesMore(built.sheet, today.sheet)) return { hold: false, reason: 'out_of_date', remove: false }
+  if (!today.ok || owesMore(built.sheet, today.sheet) || mealsBack(built.sheet, rec, asOfMs, nowMs)) return { hold: false, reason: 'out_of_date', remove: false }
   return { hold: true }
 }
 

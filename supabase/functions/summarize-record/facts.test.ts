@@ -537,6 +537,18 @@ Deno.test('time alone makes a record owe the last meal, and nothing else (CUL-34
   assert(moved > 20, 'no sign changed its window: the test is vacuous')
 })
 
+Deno.test('47 hours without a meal owe the last one at any hour, across the clock change too (CUL-3475)', () => {
+  const HOUR = 3_600_000
+  // 12:30 am EDT on Nov 1, 2026, the night the clocks go back: 47 hours on it is 10:30 pm on Nov 2.
+  const clocks = Date.parse('2026-11-01T04:30:00Z')
+  for (const last of [clocks, ...Array.from({ length: 24 }, (_, h) => at(0, h + 0.25))]) {
+    const p = new Pet().meals(90, 60)
+    p.entries.push({ ...p.entries[0], id: 'last', ms: last })
+    assert(fact(build(p, [], last + 47 * HOUR), 'last_meal'), new Date(last).toISOString())
+    assertEquals(fact(build(p, [], last + 23 * HOUR), 'last_meal'), undefined, 'owed inside a day')
+  }
+})
+
 Deno.test('a sign nobody had said, or a loss, is more than the answer was asked for (CUL-3475)', () => {
   const then = build(new Pet().meals(60, 0).signs('vomit', [40, 30, 3]))
   assertEquals(owesMore(then, build(new Pet().meals(60, 0).signs('vomit', [40, 30, 3]).sign('itch', 1))), true)

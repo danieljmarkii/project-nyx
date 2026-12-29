@@ -554,7 +554,7 @@ Deno.test('meals stop: the answer goes once the last meal is owed, with nothing 
   }
 })
 
-Deno.test('the answer that replaces it holds the line, stands, and is not written again (CUL-3475)', async () => {
+Deno.test('the answer that replaces it holds the line, stands, and is not written again that day (CUL-3475)', async () => {
   for (const doses of [false, true]) {
     const s = await mealsStop({ doses })
     s.now = lastMeal + 47 * HOUR
@@ -573,9 +573,41 @@ Deno.test('the answer that replaces it holds the line, stands, and is not writte
     }
     s.now = lastMeal + 72 * HOUR
     assertEquals((await ask(s, 'read')).body.ok, true)
+    // A dose since is something new, so a day later a new one may be written.
     if (!doses) assertEquals((await ask(s, 'write')).body.reason, 'unchanged')
     assertEquals([s.sent.length, s.rpcs], [0, 0], 'a paid call for an answer that already has the line')
   }
+})
+
+Deno.test('a meal just after midnight is owed at 47 hours too, and so is its rewrite (CUL-3475)', async () => {
+  const p = new Pet().meals(90, 1).meal(0, undefined, { hour: 0.5 }).signs('vomit', [70, 60, 50, 45]).sign('vomit', 20, 'Yellow with foam').exam('2026-11-14')
+  const s = await written(p)
+  s.tables.ai_signals = [signal([], 100)]
+  const last = NOW - 20.5 * HOUR // 12:30 am on Dec 21
+  s.now = last + 46.9 * HOUR // still Dec 22
+  assertEquals((await ask(s, 'read')).body.ok, true)
+  s.now = last + 47 * HOUR
+  assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'out_of_date' })
+  s.draft = OWED
+  assertEquals((await ask(s, 'write')).body.ok, true)
+  assertEquals((await ask(s, 'read')).body.ok, true)
+})
+
+Deno.test('an answer that gives the last meal’s date goes when a meal follows it, not a treat or a dose (CUL-3475)', async () => {
+  const s = await mealsStop()
+  s.now = lastMeal + 47 * HOUR
+  s.draft = OWED
+  assertEquals((await ask(s, 'write')).body.ok, true)
+  s.sent = []; s.rpcs = 0
+  const add = (id: string, p: Pet) => s.tables.events.push({ ...rowOf(p.entries[0], PET, UID), id, occurred_at: new Date(s.now + 60_000).toISOString() })
+  add('treat', new Pet().meal(0, undefined, { treat: true })); add('dose', new Pet().dose(0))
+  s.now += HOUR
+  assertEquals((await ask(s, 'read')).body.ok, true)
+  add('meal', new Pet().meal(0))
+  s.now += HOUR
+  assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'out_of_date' })
+  assertEquals((await ask(s, 'write')).body.reason, 'fresh')
+  assertEquals([s.sent.length, s.rpcs], [0, 0])
 })
 
 Deno.test('under a weight warning the last meal is owed too, and under one about eating nothing is (CUL-3475)', async () => {
