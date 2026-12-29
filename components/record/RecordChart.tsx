@@ -347,7 +347,11 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
         </Animated.View>
       </View>
       {layout.also !== null && (
-        <ThemedText style={styles.also} testID="record-chart-also">{layout.also}</ThemedText>
+        <View>
+          {/* The marker's line carries on under these words, to the page's thread below them. */}
+          <Animated.View pointerEvents="none" style={[styles.tail, { transform: [{ translateX: across.marker }] }]} testID="record-chart-tail" />
+          <ThemedText style={styles.also} testID="record-chart-also">{layout.also}</ThemedText>
+        </View>
       )}
     </View>
   );
@@ -557,6 +561,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: -MARKER_LINE / 2,
     top: PLOT_TOP,
+    bottom: 0,
+    width: MARKER_LINE,
+    backgroundColor: colorRoles.action.onLight,
+  },
+  tail: {
+    position: 'absolute',
+    left: -MARKER_LINE / 2,
+    top: 0,
     bottom: 0,
     width: MARKER_LINE,
     backgroundColor: colorRoles.action.onLight,

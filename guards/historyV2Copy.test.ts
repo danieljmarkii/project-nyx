@@ -29,7 +29,7 @@ const ROOT = path.resolve(__dirname, '..');
 
 /** Directories whose every non-test source file draws History v2 or the row it shares with
  *  Home. Walked, so a new file is read the day it lands. */
-const COPY_DIRS = ['components/historyV2', 'components/dayRow'] as const;
+const COPY_DIRS = ['components/historyV2', 'components/dayRow', 'components/record'] as const;
 
 /** The pure modules that hand those surfaces their words. */
 const COPY_MODULES = [
@@ -41,6 +41,12 @@ const COPY_MODULES = [
   'lib/recordDates.ts',
   'lib/spineNode.ts',
   'lib/dayEvents.ts',
+  // Record's own words (CUL-3325, CUL-3327).
+  'lib/recordViews.ts',
+  'lib/recordCounts.ts',
+  'lib/recordChapters.ts',
+  'lib/recordChart.ts',
+  'lib/recordList.ts',
 ] as const;
 
 /** Every string a source file holds, with its line: literals, template pieces, JSX text. */
@@ -95,6 +101,7 @@ describe('History v2 never shouts (AC 38)', () => {
     for (const file of COPY_MODULES) expect(fs.existsSync(path.join(ROOT, file))).toBe(true);
     // The walk found the screen, not an empty directory.
     expect(files.filter((f) => f.startsWith('components/historyV2/')).length).toBeGreaterThanOrEqual(10);
+    expect(files).toContain('components/record/RecordStates.tsx');
   });
 
   it('no string in them holds a `!`', () => {

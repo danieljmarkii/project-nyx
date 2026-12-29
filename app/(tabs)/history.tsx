@@ -1,9 +1,11 @@
 import { HistoryScreen } from '../../components/historyV2/HistoryScreen';
+import { RecordScreen } from '../../components/record/RecordScreen';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
 
-// The History tab is History v2 (History v2 · the record you can read; spec §5.1). The
-// screen's drawing lives in `components/historyV2/`, whose composition root takes today's
-// links into History (`useHistoryDoor`). The rollout flag and v1's screen retired at GA
-// (HV-14 / CUL-1175).
+// The tab behind `/history`: History v2, or Record where the `record` switch is open for this
+// account (CUL-3327). The route is the same for both (Record spec T-2: a widget already on a
+// phone opens it), so every link lands on whichever this draws. Off, nothing of Record mounts
+// and nothing of it reads (C-36, `history.recordFlagOff.test.tsx`).
 export default function HistoryTab() {
-  return <HistoryScreen />;
+  return useAllowlistFlag('record') ? <RecordScreen /> : <HistoryScreen />;
 }

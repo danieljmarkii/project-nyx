@@ -247,7 +247,7 @@ export function headerSnapshotFor(
 // ── The reads ───────────────────────────────────────────────────────────────────
 
 const MS_PER_HOUR = 3_600_000;
-const EMPTY_TIMING: HistoryTiming = { feedings: [], freeFedSpans: [], onsets: [] };
+export const EMPTY_TIMING: HistoryTiming = { feedings: [], freeFedSpans: [], onsets: [] };
 /** A landing pages back at most this far: past it, the day is not reachable by paging. */
 const MAX_LANDING_PAGES = 400;
 
@@ -314,7 +314,7 @@ async function looksFor(
 /** The timing lane's inputs over the loaded span: the feedings inside the lookback before
  *  its first day, the free-fed spans, and the vomit onsets inside the episode gap before it
  *  (Home's Today card reads the same three for one day). */
-async function readTiming(petId: string, span: DayRange | null): Promise<HistoryTiming> {
+export async function readTiming(petId: string, span: DayRange | null): Promise<HistoryTiming> {
   const start = span ? dayStartMs(span.fromDay) : null;
   if (start === null) return EMPTY_TIMING;
   const config = DEFAULT_MEAL_TIMING_CONFIG;
@@ -340,14 +340,14 @@ function readableIdsIn(days: ReadonlyMap<string, readonly HistoryRow[]>): Set<st
 /** What a look at the phone's copy answered: the rows it asked about and what it found, or
  *  nothing at all when the local read FAILED (`readAnalysisCopy` answers null), so "no read
  *  on this phone" and "could not look" stay two answers (CUL-1198). */
-interface ReadAnswer {
+export interface ReadAnswer {
   answered: ReadonlySet<string>;
   rows: ReadonlyMap<string, SpineAnalysisRow>;
   /** The ids a FAILED look asked about: on screen they keep only a rose (CUL-1585). */
   failed: ReadonlySet<string>;
 }
 
-async function readAnalysis(days: ReadonlyMap<string, readonly HistoryRow[]>): Promise<ReadAnswer> {
+export async function readAnalysis(days: ReadonlyMap<string, readonly HistoryRow[]>): Promise<ReadAnswer> {
   const asked = readableIdsIn(days);
   const rows = await readAnalysisCopy([...asked]);
   return rows === null
@@ -370,7 +370,7 @@ function joinAnswers(a: ReadAnswer, b: ReadAnswer): ReadAnswer {
  * (`carryRosesAcrossFailedLook`, CUL-1585); every other loaded row keeps its last answer. A
  * read for a row no longer loaded (removed meanwhile) leaves.
  */
-function settleReads(
+export function settleReads(
   prev: Pick<HistorySnapshot, 'analysis' | 'answered'> | null,
   answer: ReadAnswer,
   loaded: ReadonlyMap<string, readonly HistoryRow[]>,

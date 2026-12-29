@@ -96,6 +96,7 @@ it('the hand built facts the other suites use are the facts the reads return', (
   const built = fixtureFacts();
   expect([...facts.days].sort()).toEqual([...built.days].sort());
   expect(facts.firsts.record).toBe(built.firsts.record);
+  expect(facts.firsts.byType).toEqual(built.firsts.byType);
   expect(facts.duplicates).toEqual(built.duplicates);
   expect(views).toEqual(recordViewsOf(built, TODAY));
 });

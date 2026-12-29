@@ -23,7 +23,7 @@
 // ground-ringed dot painted on top. Adjacent rows' segments meet at the row boundary,
 // so the thread reads continuous while the first dot has nothing above it and the last
 // nothing below.
-import { memo, useCallback, type ReactNode } from 'react';
+import { createContext, memo, useCallback, useContext, type ReactNode } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { router } from 'expo-router';
 import { ChevronRight, Plus } from 'lucide-react-native';
@@ -124,6 +124,26 @@ export const SPINE_THREAD = {
   /** The row's bottom padding, which a bottom segment runs through to the next row. */
   rowGapPad: ROW_GAP_PAD,
   dayColor: GROUND.day.thread,
+} as const;
+
+/**
+ * How a day's rows are set. `card` is every surface's until Record (CUL-3327): 13 and 11 point
+ * on a white card. `open` is Record's (docs/nyx-record-requirements.md §3, "15 and 13"): one
+ * step up, with a wider time column to hold it, on the page's own ground with no card.
+ *
+ * A context, not a prop: the frame sits four components below the page, and nothing between
+ * them has a use for it. The default is what every other surface already draws.
+ */
+export type SpineSetting = 'card' | 'open';
+export const SpineSettingContext = createContext<SpineSetting>('card');
+
+/** The open setting's time column: "11:30 AM –", its widest unbroken line, is 69.4pt at 13. */
+export const OPEN_TIME_W = 70;
+/** Where the open setting's thread runs, and how it is drawn. The bead's height is the card's. */
+export const OPEN_THREAD = {
+  ...SPINE_THREAD,
+  x: OPEN_TIME_W + ROW_GAP + RAIL_W / 2,
+  dayColor: theme.colorBorderStrong,
 } as const;
 
 interface Props {
@@ -245,7 +265,9 @@ export function SpineRowFrame({
   beadScale,
   style,
 }: SpineRowFrameProps) {
-  const g = GROUND[ground];
+  const open = useContext(SpineSettingContext) === 'open';
+  // On the page's own ground the bead's ring is that ground, so it still cuts the thread.
+  const g = open ? { ...GROUND[ground], ring: theme.colorNeutralLight, thread: OPEN_THREAD.dayColor } : GROUND[ground];
   const timeColor = member ? g.detail : g.time;
   // CUL-869 — fill and ring come from the shared rule rather than from this
   // component, so a look is the hollow bead on the spine that the lane already
@@ -280,12 +302,12 @@ export function SpineRowFrame({
       {timeTag ? (
         // The tag rides in the time's own fixed column, under it, held to the same rules:
         // no line cap, nothing that clips, free to grow downward (AC 19).
-        <View style={styles.timeColumn}>
-          <ThemedText style={[styles.timeInColumn, { color: timeColor }]}>{timeColumnText(time)}</ThemedText>
-          <ThemedText style={[styles.timeTag, { color: g.detail }]}>{timeTag}</ThemedText>
+        <View style={[styles.timeColumn, open && styles.openColumn]}>
+          <ThemedText style={[styles.timeInColumn, open && styles.openTime, { color: timeColor }]}>{timeColumnText(time)}</ThemedText>
+          <ThemedText style={[styles.timeTag, open && styles.openTimeTag, { color: g.detail }]}>{timeTag}</ThemedText>
         </View>
       ) : (
-        <ThemedText style={[styles.time, { color: timeColor }]}>{timeColumnText(time)}</ThemedText>
+        <ThemedText style={[styles.time, open && styles.openColumn, open && styles.openTime, { color: timeColor }]}>{timeColumnText(time)}</ThemedText>
       )}
 
       <View style={styles.rail} testID="spine-rail">
@@ -422,6 +444,10 @@ const styles = StyleSheet.create({
     letterSpacing: theme.trackingWide,
     textTransform: 'uppercase',
   },
+
+  openColumn: { width: OPEN_TIME_W },
+  openTime: { fontSize: theme.textSM },
+  openTimeTag: { fontSize: theme.textXS },
 
   // Stretched (CUL-1718): under the row's `alignItems: 'flex-start'` the column was only as
   // tall as the dot, so its segments were confined to 14pt and the dot covered them.
