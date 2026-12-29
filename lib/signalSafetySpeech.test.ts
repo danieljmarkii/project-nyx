@@ -86,6 +86,16 @@ describe('safetyArrivalSpoken', () => {
     expect(safetyArrivalSpoken('Max', [f])).toBe(`Max: ${f.text}`);
   });
 
+  it('says one that calls today before one that asks for less, as the card shows them (CUL-3491)', () => {
+    const today: CachedFinding = {
+      rank: 1,
+      text: 'Nyx has vomited on 3 days in a row — worth a call to your vet today.',
+      finding: { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', tier: 'today' } as unknown as SignalFinding,
+    };
+    const eatingLess = intake();
+    expect(safetyArrivalSpoken('Nyx', [eatingLess, today])).toBe(`${today.text} ${eatingLess.text}`);
+  });
+
   it('says several arrivals once, in rank order, each closed as a sentence', () => {
     const a = chronicity();
     const b = intake({ rank: 0, text: 'Nyx has refused two meals — worth a call to your vet' });

@@ -1376,6 +1376,36 @@ describe('CUL-950 — two more shapes the adversarial pass tried', () => {
   });
 });
 
+describe('CUL-3491 — a device decline goes where Home would put its card: the ask, then the kind', () => {
+  const HOURS = 3_600_000;
+  const card = (rank: number, text: string, over: object): CachedFinding =>
+    ({ rank, text, finding: { priorityClass: 'safety', ...over } } as unknown as CachedFinding);
+  const now = input().nowMs;
+  const burden = (tier: string, rank: number) =>
+    card(rank, 'BURDEN', { type: 'symptom_burden', symptomType: 'vomit', count: 5, days: 4, runDays: 3, countArm: true, persistenceArm: true, tier, windowDays: 7 });
+  const refused = (rank: number) =>
+    card(rank, 'REFUSED', { type: 'intake_decline', trigger: 'refused_normal_food', species: 'cat', refusedFoodLabel: 'Kibble', ratedMealsConsidered: 9, daysBelowBaseline: 0, noGoodMeal24h: false, lastGoodMealIso: new Date(now - 5 * HOURS).toISOString() });
+  const flag = card(0, 'PHOTO', { type: 'incident_red_flag', incidentType: 'vomit', flags: ['blood'], flaggedIncidentCount: 1, mostRecentFlaggedIso: new Date(now - 9 * HOURS).toISOString(), windowDays: 14 });
+  const floor = { sentence: 'DEVICE. Call your vet today.', signalTail: ' Call your vet today.' };
+  const device = (over: object = {}) => ({ trigger: 'consecutive_low' as const, refusedFoodLabel: null, headline: 'DEVICE.', allRefused: true, ...over });
+  const order = (findings: CachedFinding[], intakeDecline: ReturnType<typeof device>[]) =>
+    buildWorthRaising(input({ findings, intakeDecline })).rows.map((r) => r.text.split(/[ .]/)[0]);
+
+  it('one that calls today leads a burden card that calls, and never a red flag (adversarial pass 1, B2)', () => {
+    expect(order([burden('today', 0), refused(1)], [device({ floor })])).toEqual(['DEVICE', 'BURDEN', 'REFUSED']);
+    expect(order([flag, burden('today', 1), refused(2)], [device({ floor })])).toEqual(['PHOTO', 'DEVICE', 'BURDEN', 'REFUSED']);
+  });
+  it('one that asks for less stays under every call, and above a burden card that only books', () => {
+    expect(order([burden('today', 0), refused(1)], [device({ floor: null })])).toEqual(['BURDEN', 'REFUSED', 'DEVICE']);
+    expect(order([refused(0), burden('soon', 1)], [device({ floor: null })])).toEqual(['REFUSED', 'DEVICE', 'BURDEN']);
+  });
+  it('a Signal row the device firmed to a call moves up with its new words', () => {
+    const same = device({ trigger: 'refused_normal_food', refusedFoodLabel: 'Kibble', allRefused: undefined, floor });
+    const { rows } = buildWorthRaising(input({ findings: [burden('today', 0), refused(1)], intakeDecline: [same] as never }));
+    expect(rows.map((r) => r.text)).toEqual(['REFUSED Call your vet today.', 'BURDEN']);
+  });
+});
+
 describe('CUL-950 — an input with no decline facts behind its sentence', () => {
   const headline = 'Mochi has eaten less than usual today.';
 

@@ -123,3 +123,36 @@ Deno.test('CUL-2605: placeCarried never moves a fresh card, orders the carried b
   // Nothing to outrank: last.
   assertEquals(placeCarried([callToday], [softLow]).map((f) => f.text), ['carried call', 'carried soft'])
 })
+
+// CUL-3491: the band is sorted by the ask first, and an incomplete read can raise a card's ask after
+// the ranker ran (`holdPriorTier`), so the held band is put in order again.
+Deno.test('CUL-3491: a burden card held at "today" leads a dog eating less, though this run ranked it as "soon"', () => {
+  const dogRows = (): SignalRows => ({
+    ...rowsOf([
+      ...usualFortnight().filter((m) => Date.parse(m.occurred_at) < Date.parse(at(2, 0))),
+      ...[2, 1, 0].flatMap((d) => [meal(d, 7, 'some', 'usual')]),
+    ]),
+    pet: { name: 'Rex', species: 'dog' },
+    symptoms: [6, 5, 3, 1].map((d, i) => ({ id: `v-${i}`, event_type: 'vomit', occurred_at: at(d, 9), occurred_at_confidence: null, severity: null })) as unknown as SignalRows['symptoms'],
+  })
+  const run = (prior: { findings: unknown; generatedAt: string } | null) =>
+    templatePayload(runSignalPipeline({
+      rows: dogRows(),
+      incompletePulls: prior ? ['symptoms'] : [],
+      prior: prior ? { ...prior, engineFlags: { on: [], readOk: true } } : null,
+      priorReadFailed: false,
+      nowMs: NOW_MS,
+      engineFlags: { on: [], readOk: true },
+      careRecord: EMPTY_CARE_RECORD,
+      careContextFacts: null,
+      weightFacts: null,
+    }))
+  const seen = (p: { findings: Entry[] }) =>
+    p.findings.map((f) => f.finding as { type: string; tier?: string; priorityClass: string }).filter((f) => f.priorityClass === 'safety').map((f) => [f.type, f.tier])
+  const first = run(null)
+  assertEquals(seen(first), [['intake_decline', undefined], ['symptom_burden', 'soon']])
+  const prior = first.findings.map((f) => (f.finding as { type: string }).type === 'symptom_burden' ? { ...f, finding: { ...f.finding, tier: 'today' } } : f)
+  const held = run({ findings: prior, generatedAt: new Date(NOW_MS - DAY / 2).toISOString() })
+  assertEquals(seen(held), [['symptom_burden', 'today'], ['intake_decline', undefined]])
+  assertEquals(held.findings.map((f) => f.rank), held.findings.map((_, i) => i))
+})

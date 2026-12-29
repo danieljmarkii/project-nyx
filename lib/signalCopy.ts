@@ -49,6 +49,7 @@ import { careClaimReason } from './careClaimScreens';
 import { correlationCluster } from './findingIdentity';
 import { DEFERENTIAL_ASK, FLOOR_ASK, WORD_STRIP_ASKS } from './incidentAskWords';
 import { TIER_WORDS } from './incidentTierWords';
+import { careStateQuietsAsk } from './careState';
 import { callNowIsDated, CALL_NOW_ASK, datedCallNowAsk, localCallDay } from './callNowDated';
 
 // A timing finding — the two types whose evidence renders as a receipt (SR-1, §4).
@@ -2084,14 +2085,15 @@ export function intakeMeetsCatFloor(finding: SignalFinding, nowMs: number = Date
  * CUL-2604: how loud a non-incident safety card's ask is, inside its own lane: 0 is the lane's
  * softest ask. An intake card asking for a call today (an all-refused card, the sustained-refusal
  * floor) is 1 over "if it carries on"; a burden card's "today" is 1 over "soon"; a chronicity or
- * worsening tier counts up to `firm`. It never compares two lanes: the lane order does that. The
+ * worsening tier counts up to `firm`. It never compares two lanes: `warningUrgency`
+ * and then the lane order do that. The
  * spoken arrival re-speaks a card whose level rises (lib/signalSafetySpeech.ts), and the cross-pet
  * banner breaks a same-lane tie by it (`bannerRankOf`).
  */
-export function safetyAskLevel(finding: SignalFinding): number {
+export function safetyAskLevel(finding: SignalFinding, nowMs?: number): number {
   switch (finding.type) {
     case 'intake_decline':
-      return finding.trigger === 'sustained_refusal' || intakeMeetsCatFloor(finding) ? 1 : 0;
+      return finding.trigger === 'sustained_refusal' || intakeMeetsCatFloor(finding, nowMs) ? 1 : 0;
     case 'symptom_burden':
       return finding.tier === 'today' ? 1 : 0;
     case 'symptom_chronicity':
@@ -2103,6 +2105,43 @@ export function safetyAskLevel(finding: SignalFinding): number {
     default:
       return 0;
   }
+}
+
+/** How soon a safety card's own ask is, most urgent first (PM ruling A, CUL-3473 and CUL-3491). */
+export const WARNING_URGENCY = { call: 0, asks: 1, vetKnows: 2 } as const;
+
+/** Whether the card's ask says to call now or today, in either register ("Call your vet today",
+ *  "worth a call to your vet today"). `signalHomeAsk` is where the words are;
+ *  `warningUrgency.test.ts` holds the two together. */
+function asksForCallToday(finding: SignalFinding, nowMs: number | undefined): boolean {
+  switch (finding.type) {
+    case 'incident_red_flag':
+      return true;
+    case 'intake_decline':
+      return (
+        intakeMeetsCatFloor(finding, nowMs) ||
+        // A sustained refusal calls for every species, and a trigger this build does not know asks
+        // at the floor (CUL-2405, CUL-2667).
+        !(['consecutive_low', 'refused_normal_food', 'refused_then_vomited'] as string[]).includes(finding.trigger)
+      );
+    case 'symptom_burden':
+      return finding.tier === 'today';
+    default:
+      return false;
+  }
+}
+
+/**
+ * The first thing every surface sorts its warnings by: Home's stack, the banner across pets and
+ * Record's strip. A kind of finding has no fixed urgency (meals refused and then vomiting asks for
+ * a mention, then for a call today once a cat has gone 24 hours without a good meal), so the kind
+ * orders cards only inside one of these. Read at DRAW time: the 24 hours can run out while the
+ * saved Signal stands. Mirrored on the server for the moment of the run (detection.ts
+ * `safetyCallsToday`).
+ */
+export function warningUrgency(finding: SignalFinding, nowMs?: number): number {
+  if (careStateQuietsAsk(finding)) return WARNING_URGENCY.vetKnows;
+  return asksForCallToday(finding, nowMs) ? WARNING_URGENCY.call : WARNING_URGENCY.asks;
 }
 
 /** CUL-2604: a red-flag card's call, as a level: a call now 2, a call today 1, no call 0. Speech only;
@@ -2751,7 +2790,8 @@ function phoneScriptFacts(
 // ranking) and the template-only sentence. The cache I/O + freshness regen live
 // in lib/signal.ts; the focus-effect + render live in the hook + component.
 
-// The banner-eligible safety types, in cross-pet priority order (lower wins).
+// The banner-eligible safety types, in cross-pet priority order (lower wins) among findings whose ask
+// is as urgent: `warningUrgency` is compared first (`leadsBanner`, CUL-3491).
 // incident_red_flag > intake_decline > symptom_chronicity > symptom_worsening — mirroring the
 // engine's per-pet SAFETY_TYPE_ORDER (detection.ts §5), so the cross-pet surface can never imply a
 // precedence between two safety lanes that contradicts the pet's own Signal.
@@ -2785,9 +2825,9 @@ function callTodaySaidSinceCallNow(f: IncidentRedFlagFinding): boolean {
   return Number.isFinite(today) && Number.isFinite(now) && today > now;
 }
 
-/** A banner finding's place in BANNER_SAFETY_PRIORITY, mirroring the engine's `safetyRankOf`: I5's
- *  `refused_then_vomited` card (PR-30s) sits below the burden card and above chronicity, so a
- *  "call your vet today" pet always takes the banner from a "mention it to your vet" one. */
+/** A banner finding's place among those that ask as urgently as it does (`warningUrgency` is read
+ *  first, `leadsBanner`), mirroring the engine's `safetyRankOf`: I5's `refused_then_vomited` card
+ *  (PR-30s) sits below the burden card and above chronicity. */
 function bannerRankOf(f: BannerSafetyFinding, nowMs: number | undefined): number {
   // Engines v3 PR-30a (CUL-1511): a new-rule "call your vet now" takes the banner from every other
   // pet's finding, a call today's included, so the household's loudest ask is never the one a
@@ -2804,22 +2844,45 @@ function bannerRankOf(f: BannerSafetyFinding, nowMs: number | undefined): number
     // a call today said before the call now leaves the dated card at 0.5, by design (ruling (a)).
     return laterCallTodayIsoOf(f) !== null || callTodaySaidSinceCallNow(f) ? BANNER_SAFETY_PRIORITY.incident_red_flag : 0.5;
   }
-  if (f.type === 'intake_decline' && f.trigger === 'refused_then_vomited') return 2.5;
+  if (f.type === 'intake_decline' && f.trigger === 'refused_then_vomited') return warningKind(f);
   // CUL-2604: inside a lane the louder ask leads, so a pet earlier in the list never takes the
   // banner with "if it carries on" from a pet whose same-lane card asks for a call today. A tenth
   // per level: never across a lane (the deepest is worsening's firm, 3.8, still under chronicity
   // at 3), never past I5 (2.5) or a dated call now (0.5).
-  return BANNER_SAFETY_PRIORITY[f.type] - BANNER_ASK_STEP * safetyAskLevel(f);
+  return BANNER_SAFETY_PRIORITY[f.type] - BANNER_ASK_STEP * safetyAskLevel(f, nowMs);
 }
 
 const BANNER_ASK_STEP = 0.1;
 
-/** Where a safety finding stands among ONE pet's others, lowest first: the banner's order, with the
+/** True when `a` takes the banner from `b`: the more urgent ask, then the kind (ruling A, CUL-3491). */
+function leadsBanner(a: BannerSafetyFinding, b: BannerSafetyFinding, nowMs: number | undefined): boolean {
+  const urgency = warningUrgency(a, nowMs) - warningUrgency(b, nowMs);
+  return urgency !== 0 ? urgency < 0 : bannerRankOf(a, nowMs) < bannerRankOf(b, nowMs);
+}
+
+/** Where a safety finding's KIND stands among ONE pet's others that ask as urgently, lowest first: the banner's order, with the
  *  weight card, which the banner never draws, where the engine's `safetyRankOf` puts it (under the
  *  burden card, over I5's). A type this build does not know goes last, as it does there. */
 export function safetyLeadOrder(f: SignalFinding, nowMs: number | undefined): number {
   if (isBannerSafetyFinding(f)) return bannerRankOf(f, nowMs);
-  return f.type === 'weight_loss' ? 2.4 : 9;
+  return warningKind(f);
+}
+
+/** A safety card's KIND, lowest first, with no ask in it: the engine's `safetyRankOf` order. */
+export function warningKind(f: SignalFinding): number {
+  if (f.type === 'intake_decline' && f.trigger === 'refused_then_vomited') return 2.5;
+  if (f.type === 'weight_loss') return 2.4;
+  return isBannerSafetyFinding(f) ? BANNER_SAFETY_PRIORITY[f.type] : 9;
+}
+
+/**
+ * The order of one pet's warnings (PM ruling A): the most urgent ask, then the kind. A tie is the
+ * caller's to break by the server's rank. The kind is compared here and never left to that rank:
+ * the rank was set by the ask each card had at the run, so when a cat's 24 hours run out her card
+ * joins the calls from below a burden card its own kind leads (adversarial pass 1, B1).
+ */
+export function compareWarnings(a: SignalFinding, b: SignalFinding, nowMs?: number): number {
+  return warningUrgency(a, nowMs) - warningUrgency(b, nowMs) || warningKind(a) - warningKind(b);
 }
 
 export type BannerSafetyFinding =
@@ -2841,15 +2904,15 @@ function isBannerSafetyFinding(f: SignalFinding): f is BannerSafetyFinding {
   );
 }
 
-// A pet's representative banner finding = its highest-priority banner-safety
-// finding (incident_red_flag preferred, then intake_decline, then chronicity). Returns null if it
+// A pet's representative banner finding = its most urgent ask, then its highest-priority kind
+// (incident_red_flag preferred, then intake_decline, then chronicity). Returns null if it
 // has none — a pet whose only findings are reflections/correlations/descriptive can't raise a banner.
 function petTopSafetyFinding(findings: CachedFinding[], nowMs: number | undefined): BannerSafetyFinding | null {
   let best: BannerSafetyFinding | null = null;
   for (const cf of findings) {
     const f = cf.finding;
     if (!isBannerSafetyFinding(f)) continue;
-    if (best === null || bannerRankOf(f, nowMs) < bannerRankOf(best, nowMs)) {
+    if (best === null || leadsBanner(f, best, nowMs)) {
       best = f;
     }
   }
@@ -2867,8 +2930,8 @@ export interface SelectedBanner<P> {
 }
 
 // Pick the ONE cross-pet banner to show (§4: at most one, never stack). Across all
-// candidate pets that have a banner-safety finding, choose the highest-priority
-// finding (incident_red_flag > intake_decline > symptom_chronicity > symptom_worsening). Ties (two same-class flags) break
+// candidate pets that have a banner-safety finding, choose the one with the most urgent ask, and
+// inside that the highest-priority kind (incident_red_flag > intake_decline > symptom_chronicity > symptom_worsening). Ties (two same-class flags) break
 // by candidate order: the caller passes pets oldest-first, so the choice is
 // deterministic and implies no false clinical precedence between them — the owner
 // reaches the other pet via the switcher. Returns null if none qualifies.
@@ -2885,11 +2948,8 @@ export function selectCrossPetSafetyFinding<P extends { id: string }>(
   for (const c of candidates) {
     const finding = petTopSafetyFinding(c.findings, nowMs);
     if (!finding) continue;
-    // Strict `<` so the FIRST candidate wins a same-priority tie (stable order).
-    if (
-      best === null ||
-      bannerRankOf(finding, nowMs) < bannerRankOf(best.finding, nowMs)
-    ) {
+    // Strictly ahead, so the FIRST candidate wins a same-priority tie (stable order).
+    if (best === null || leadsBanner(finding, best.finding, nowMs)) {
       best = { pet: c.pet, finding };
     }
   }

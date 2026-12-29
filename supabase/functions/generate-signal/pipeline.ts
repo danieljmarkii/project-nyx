@@ -905,12 +905,14 @@ export function runSignalPipeline(
     readIncomplete && priorSignal
       ? readPriorSafetyEntries(priorSignal.findings, priorSignal.generatedAt, nowMs)
       : []
-  const decoratedBase = decoratedWithOnsets.map((r, i) => ({
+  const held = decoratedWithOnsets.map((r, i) => ({
     rank: r.rank,
     finding: readIncomplete
       ? holdPriorTier({ ...strippedFindings[i], countIsFloor: true } as Finding, priorSafety)
       : strippedFindings[i],
   }))
+  // A held tier can turn a card's ask back into a call today, so the band is put in order again.
+  const decoratedBase = readIncomplete ? orderSafetyBand(held) : held
   // 3c. EN-10 (PR-22, CUL-1420): the context lines, behind `engines_v3_en10`. Last, so the
   //     step sees the finished findings and nothing downstream reads what it adds (the summary
   //     packet is built from `curated`, the stand-down from `curated` and `input`). Not over an
@@ -1353,6 +1355,13 @@ function holdPriorTier(f: Finding, prior: readonly PriorSafetyEntry[]): Finding 
   const priorTier = match ? (match.finding as { tier?: unknown }).tier : undefined
   if (typeof priorTier !== 'string' || !Object.prototype.hasOwnProperty.call(ranks, priorTier)) return f
   return ranks[priorTier] > ranks[f.tier] ? ({ ...f, tier: priorTier } as Finding) : f
+}
+
+/** The safety band (the prefix `rankFindings` put first) in its own order again; the rest stands. */
+function orderSafetyBand<T extends { rank: number; finding: Finding }>(rows: readonly T[]): T[] {
+  const isSafety = (r: T) => r.finding.priorityClass === 'safety'
+  const band = rows.filter(isSafety).sort((a, b) => compareSafetyFindings(a.finding, b.finding))
+  return [...band, ...rows.filter((r) => !isSafety(r))].map((r, i) => ({ ...r, rank: i }))
 }
 
 /** The prior safety cards this run did not reproduce, in their prior order: the finding marked

@@ -42,6 +42,13 @@ describe('withWarningsOf', () => {
     ]);
   });
 
+  it('puts a call today it adds above one that asks for less, whatever their kinds (CUL-3491)', () => {
+    const today = { ...burden, tier: 'today' };
+    expect(types(both([refusal, watched, correlation], [today]))).toEqual([
+      'symptom_burden', 'intake_decline', 'symptom_chronicity', 'food_symptom_correlation',
+    ]);
+  });
+
   it('never carries an insight across', () => {
     const base = row([]);
     expect(withWarningsOf(base, row([entry(correlation), entry(stoodDown), entry(improving), entry(fall)]), NOW)).toBe(base);
