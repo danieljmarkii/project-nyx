@@ -8,7 +8,7 @@
 
 import * as assert from 'node:assert/strict'
 import { handler, runAskLoop } from './index.ts'
-import { dropWordsDenials, EARLIER_ANSWER_WITHHELD, modelTools, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE } from './answer.ts'
+import { conversationAlreadyCredited, dropWordsDenials, EARLIER_ANSWER_WITHHELD, EARLIER_QUESTION_WITHHELD, modelTools, priorAssistantTurns, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE } from './answer.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
 type Row = Record<string, unknown>
@@ -51,7 +51,7 @@ interface Run { sent: string[]; selects: string[]; body: Row; consentKeys: strin
 interface Say { headline: string; detail: string; photo?: boolean }
 const PLAIN: Say = { headline: 'Biscuit vomited, and it is in the record.', detail: '' }
 
-async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFails = false, say: Say = PLAIN, over: Row = {}): Promise<Run> {
+async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFails = false, say: Say = PLAIN, over: Row = {}, asked: Row = {}): Promise<Run> {
   const sent: string[] = []
   const selects: string[] = []
   const consentKeys: string[] = []
@@ -105,7 +105,7 @@ async function ask(consent: Row[] | 'fails', conversation: Row[] = [], readingFa
   try {
     const res = await handler(new Request('http://localhost/ask', {
       method: 'POST', headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pet_id: PET, question: 'What happened last time?', conversation, timezone: 'America/New_York' }),
+      body: JSON.stringify({ pet_id: PET, question: 'What happened last time?', conversation, timezone: 'America/New_York', ...asked }),
     }))
     return { sent, selects, body: await res.json(), consentKeys }
   } finally {
@@ -240,4 +240,66 @@ Deno.test('CUL-3340 — without a yes no tool promises a note', () => {
   const promises = (allowed: boolean) => modelTools(false, allowed).filter((t) => /(its|date,) note\b/.test(String(t.description))).map((t) => t.name)
   assert.deepEqual(promises(true), ['last_symptom', 'recent_events', 'recall_event'])
   assert.deepEqual(promises(false), [])
+})
+
+// CUL-3456: a tapped suggestion is AI's sentence, sent as the owner's question. It can quote a note.
+const QUOTE = 'Was there PLANTED-QUOTE like you noted on Tuesday?'
+const TAPPED = [...BEFORE, { role: 'user', content: QUOTE, mayQuoteNotes: true }, { role: 'assistant', content: EARLIER, substantive: false }]
+const roles = (b: string) => (JSON.parse(b) as { messages: { role: string; content: unknown }[] }).messages
+
+for (const [name, consent, readingFails] of NO) {
+  Deno.test(`CUL-3456 — ${name}: a tapped suggestion in an earlier turn is not sent again`, opts, async () => {
+    const { sent, body } = await ask(consent, TAPPED, readingFails)
+    assert.equal(sent.length, 3)
+    for (const b of sent) {
+      assert.ok(!b.includes('PLANTED-QUOTE'))
+      // The turn stays, so every answer still has a question before it.
+      assert.deepEqual(roles(b).slice(0, 4).map((m) => [m.role, m.content]), [
+        ['user', 'When did Biscuit last vomit?'], ['assistant', EARLIER_ANSWER_WITHHELD],
+        ['user', EARLIER_QUESTION_WITHHELD], ['assistant', EARLIER_ANSWER_WITHHELD],
+      ])
+    }
+    assert.equal(body.conversationCredited, true)
+    assert.equal(body.notesReadable, false)
+  })
+
+  Deno.test(`CUL-3456 — ${name}: a suggestion tapped now is answered by the fixed reply, and nothing is sent`, opts, async () => {
+    for (const before of [[], BEFORE]) {
+      const { sent, body, selects } = await ask(consent, before, readingFails, PLAIN, {}, { question: QUOTE, question_may_quote_notes: true })
+      assert.deepEqual(sent, [])
+      assert.ok(!selects.some((s) => s.startsWith('events:')))
+      assert.ok(selects.some((s) => s.startsWith('ai_signals:')), 'the live safety finding was not looked for')
+      assert.equal(body.headline, "I can't use that suggestion now.")
+      assert.equal(body.substantive, false)
+      assert.equal(body.conversationCredited, before.length > 0)
+      assert.deepEqual(body.followups, [])
+      assert.ok(!JSON.stringify(body).includes('PLANTED-QUOTE'))
+    }
+  })
+}
+
+Deno.test('CUL-3456 — under a yes the suggestion goes, now and later, and the answer says notes were readable', opts, async () => {
+  const both = [yes('ai_boundary'), yes('record_reading')]
+  const { sent, body } = await ask(both, TAPPED, false, PLAIN, {}, { question: QUOTE, question_may_quote_notes: true })
+  assert.equal(sent.length, 3)
+  assert.equal(roles(sent[0])[2].content, QUOTE)
+  assert.ok(String(roles(sent[0])[4].content).endsWith(QUOTE))
+  assert.equal(body.notesReadable, true)
+})
+
+// An installed build sends no mark, and a mark that is not `true` is none: the words are the owner's.
+Deno.test('CUL-3456 — a turn or a question with no mark is accepted and kept', opts, async () => {
+  for (const mark of [{}, { mayQuoteNotes: false }, { mayQuoteNotes: 'true' }]) {
+    const { sent, body } = await ask(NEVER, [{ role: 'user', content: 'How is her weight?', ...mark }, BEFORE[1]], false, PLAIN, {}, 'mayQuoteNotes' in mark ? { question_may_quote_notes: mark.mayQuoteNotes } : {})
+    assert.equal(sent.length, 3)
+    assert.equal(roles(sent[0])[0].content, 'How is her weight?')
+    assert.equal(body.outcome, 'answer')
+  }
+})
+
+Deno.test('CUL-3456 — the mark changes neither the credit nor the turn count', () => {
+  const plain = TAPPED.map(({ role, content, substantive }: Row) => ({ role, content, substantive })) as Parameters<typeof priorAssistantTurns>[0]
+  const marked = TAPPED as unknown as Parameters<typeof priorAssistantTurns>[0]
+  assert.equal(priorAssistantTurns(marked), priorAssistantTurns(plain))
+  assert.equal(conversationAlreadyCredited(marked), conversationAlreadyCredited(plain))
 })

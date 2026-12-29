@@ -193,7 +193,7 @@ describe('askQuestion — the network call', () => {
     mockedInvoke.mockResolvedValue({ data: { outcome: 'answer', headline: 'ok', detail: '', followups: [] }, error: null });
     const res = await askQuestion({ petId: 'p1', question: 'when did she last vomit?', conversation: [{ role: 'user', content: 'hi' }] });
     expect(mockedInvoke).toHaveBeenCalledWith('ask', {
-      body: { pet_id: 'p1', question: 'when did she last vomit?', conversation: [{ role: 'user', content: 'hi' }], timezone: 'America/Chicago', unsent_rows: false, refused_rows: false, renders_visit: true },
+      body: { pet_id: 'p1', question: 'when did she last vomit?', conversation: [{ role: 'user', content: 'hi' }], timezone: 'America/Chicago', unsent_rows: false, refused_rows: false, renders_visit: true, question_may_quote_notes: false },
     });
     expect(res.ok).toBe(true);
   });

@@ -99,7 +99,7 @@ import {
   WORDS_UNREAD_RULE,
   WORDS_UNREAD_LINE,
   WORDS_UNREAD_HEADLINE,
-  EARLIER_ANSWER_WITHHELD,
+  priorTurnContent,
   dropWordsDenials,
   asksAboutWords,
   screenedClarifier,
@@ -297,11 +297,12 @@ export async function runAskLoop(
   //
   // CUL-3340: an earlier answer can quote a note Ask read under a yes the owner has since taken
   // back, and the phone sends that answer again with the next question. So without a standing yes
-  // each earlier answer is a fixed stub; a follow-up still has the questions it follows.
+  // each earlier answer is a fixed stub, and so is a tapped suggestion that may quote a note
+  // (CUL-3456); a follow-up still has the owner's own questions.
   const wordsAllowed = ctx.wordsAllowed === true
   const priorMessages: ClaudeMessage[] = conversation
     .slice(-MAX_CONTEXT_TURNS)
-    .map((t) => ({ role: t.role, content: wordsAllowed || t.role === 'user' ? t.content : EARLIER_ANSWER_WITHHELD }))
+    .map((t) => ({ role: t.role, content: priorTurnContent(t, wordsAllowed) }))
 
   const messages: ClaudeMessage[] = [
     ...priorMessages,
@@ -1083,7 +1084,7 @@ export const handler = async (req: Request): Promise<Response> => {
   const authHeader = req.headers.get('Authorization')
   if (!authHeader) return Response.json({ error: 'Unauthorized' }, { status: 401, headers: CORS_HEADERS })
 
-  let body: { pet_id?: string; question?: string; conversation?: AskTurn[]; timezone?: string; unsent_rows?: unknown; refused_rows?: unknown; renders_visit?: unknown }
+  let body: { pet_id?: string; question?: string; conversation?: AskTurn[]; timezone?: string; unsent_rows?: unknown; refused_rows?: unknown; renders_visit?: unknown; question_may_quote_notes?: unknown }
   try {
     body = (await req.json()) as typeof body
   } catch {
@@ -1103,7 +1104,7 @@ export const handler = async (req: Request): Promise<Response> => {
   const conversation: AskTurn[] = Array.isArray(body.conversation)
     ? (body.conversation as unknown[])
         .filter((t): t is AskTurn => !!t && typeof t === 'object' && ((t as AskTurn).role === 'user' || (t as AskTurn).role === 'assistant') && typeof (t as AskTurn).content === 'string')
-        .map((t) => ({ role: t.role, content: t.content, substantive: t.substantive === true }))
+        .map((t) => ({ role: t.role, content: t.content, substantive: t.substantive === true, mayQuoteNotes: t.mayQuoteNotes === true }))
     : []
   if (!petId) return Response.json({ error: 'pet_id required' }, { status: 400, headers: CORS_HEADERS })
   if (!question) return Response.json({ error: 'question required' }, { status: 400, headers: CORS_HEADERS })
@@ -1196,6 +1197,18 @@ export const handler = async (req: Request): Promise<Response> => {
     //     notes, the read's description or the foreign material note.
     const wordsAllowed = await readRecordReadingConsent(serviceClient(), user.id, RECORD_READING_COPY_VERSION)
 
+    // 5c. CUL-3456: a suggestion AI wrote while it could read notes, tapped after the yes was taken
+    //     back (on another phone, say). The question may quote a note, so it is not sent. The credit
+    //     stands as it was and the live safety finding still leads.
+    if (!wordsAllowed && body.question_may_quote_notes === true) {
+      const petName = pet.name || 'your pet'
+      return answerResponse({
+        ...buildDeflection('withheld_suggestion', petName),
+        safetyLead: await cachedSafetyLead(client, petId, petName),
+        conversationCredited: alreadyCredited,
+      })
+    }
+
     // 6. Fetch the working set (RLS-scoped) and run the bounded plan-loop.
     const fetched = await fetchContext(client, petId, pet as { name: string; species: string }, nowMs, requestTimezone, wordsAllowed)
     const ctx = { ...fetched, recordIncomplete: withUnsentRows(fetched.recordIncomplete, unsentRows) }
@@ -1242,7 +1255,7 @@ export const handler = async (req: Request): Promise<Response> => {
       await recordUsage(client, CONVERSATION_KEY)
       conversationCredited = true
     }
-    return answerResponse({ ...answerBody, conversationCredited })
+    return answerResponse({ ...answerBody, conversationCredited, notesReadable: wordsAllowed })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     console.error('ask error:', message)

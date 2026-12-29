@@ -26,7 +26,7 @@ import type { AskAnswerBody, AskCapReached, AskTurn } from '../lib/ask';
 // A rendered message. A user turn is the owner's question; an assistant turn is the
 // full typed answer body (or a client-built offline deflection), which the card renders.
 export type AskMessage =
-  | { id: string; role: 'user'; text: string }
+  | { id: string; role: 'user'; text: string; mayQuoteNotes?: boolean }
   | { id: string; role: 'assistant'; body: AskAnswerBody };
 
 // Idle end-trigger (S7 provisional lean: ~30-min idle OR app background). Checked on
@@ -61,8 +61,9 @@ interface AskState {
   focusPet: (petId: string | null) => void;
   /** Start a fresh conversation for the current pet (explicit-new; the "＋" affordance). */
   startNew: () => void;
-  /** Optimistically add the owner's question and enter the thinking state. */
-  pushQuestion: (text: string) => void;
+  /** Optimistically add the owner's question and enter the thinking state. `mayQuoteNotes`: it is a
+   *  tapped suggestion AI wrote while it could read notes (CUL-3456). */
+  pushQuestion: (text: string, mayQuoteNotes?: boolean) => void;
   /** Resolve the in-flight question with a server (or client-deflection) answer body. */
   resolveAnswer: (body: AskAnswerBody) => void;
   /** Resolve the in-flight question with a typed cap-reached body (§9.3). */
@@ -102,9 +103,9 @@ export const useAskStore = create<AskState>((set, get) => ({
 
   startNew: () => set((s) => ({ ...FRESH, petId: s.petId, lastActivityMs: Date.now(), conversation: s.conversation + 1 })),
 
-  pushQuestion: (text) =>
+  pushQuestion: (text, mayQuoteNotes = false) =>
     set((s) => ({
-      messages: [...s.messages, { id: uuid(), role: 'user', text }],
+      messages: [...s.messages, { id: uuid(), role: 'user', text, mayQuoteNotes }],
       thinking: true,
       capped: null,
       lastQuestion: text,
@@ -131,7 +132,7 @@ export const useAskStore = create<AskState>((set, get) => ({
     const turns: AskTurn[] = [];
     for (const m of msgs) {
       if (m.role === 'user') {
-        turns.push({ role: 'user', content: m.text });
+        turns.push({ role: 'user', content: m.text, ...(m.mayQuoteNotes ? { mayQuoteNotes: true } : {}) });
       } else {
         // The assistant turn's content is what the model "said" (headline + detail), and
         // `substantive` carries the D9 credit state so the server never double-charges.

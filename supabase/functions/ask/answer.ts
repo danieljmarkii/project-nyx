@@ -231,6 +231,9 @@ export interface AskAnswerBody {
    *  of every visit read this turn. Built by the server from the captured visit_summary results
    *  and the ids the model picked; never model prose. Absent when no visit was read. */
   visit?: VisitBlock | null
+  /** CUL-3456: true when notes could be read while this was written, so a suggestion in it may
+   *  quote one. The phone marks a tapped suggestion by it (`AskTurn.mayQuoteNotes`). */
+  notesReadable?: boolean
 }
 
 // ══════════════════════════════════════════════════════════════════════════════════
@@ -521,6 +524,18 @@ export const WORDS_UNREAD_LINE = "Notes you typed on entries aren't part of this
 export const WORDS_UNREAD_HEADLINE = "I can't see notes on entries."
 /** Stands where an earlier answer was, so the owner's questions keep their order. */
 export const EARLIER_ANSWER_WITHHELD = '(Earlier answer not shown.)'
+/** Stands where a tapped suggestion that may quote a note was (CUL-3456). A stub, never a gap: an
+ *  answer keeps a question before it, and the turn counts do not move. */
+export const EARLIER_QUESTION_WITHHELD = '(Earlier question not shown.)'
+
+/** What an earlier turn says to the model. Without a standing yes, nothing AI wrote while it could
+ *  read notes goes back: every earlier answer, and a tapped suggestion the phone marked. A turn with
+ *  no mark (a typed question, or any question from a build older than the mark) is the owner's own. */
+export function priorTurnContent(turn: AskTurn, wordsAllowed: boolean): string {
+  if (wordsAllowed) return turn.content
+  if (turn.role === 'assistant') return EARLIER_ANSWER_WITHHELD
+  return turn.mayQuoteNotes === true ? EARLIER_QUESTION_WITHHELD : turn.content
+}
 
 // A BARE denial, the whole sentence and nothing else. Anything more is kept, whatever it says about
 // notes: "Blood was noted, and he hasn't eaten since" is a warning (rls-privacy pass 2 lost it to a
@@ -1509,6 +1524,7 @@ type DeflectionReason =
   | 'consent_off'
   | 'unsent_rows'
   | 'refused_rows'
+  | 'withheld_suggestion'
 
 /** The four-way plan contract's non-answer outcomes, rendered as designed deflections
  *  (§7.4). Never blank, never an error toast; every one offers a next step (the rundown,
@@ -1622,6 +1638,16 @@ export function buildDeflection(reason: DeflectionReason, petName: string, clari
         `An entry on this phone couldn't be saved.`,
         `I'd be answering about ${p} without it, so I won't guess. Open that entry and save it again, or remove it, then ask again. The vet-visit rundown works in the meantime.`,
         ['Put together a vet-visit rundown'],
+      )
+    case 'withheld_suggestion':
+      // CUL-3456: the owner tapped a suggestion written while Ask could read notes, and there is no
+      // yes now, so the question itself may quote one and was not sent. No chips: the way on is
+      // the owner's own words. 'unsupported' so every shipped build renders it.
+      return base(
+        'unsupported',
+        `I can't use that suggestion now.`,
+        `I wrote it when I could read your notes, so it may repeat one, and I don't have your yes to read them now. Nothing was sent. Type the question yourself and I'll answer from the rest of ${p}'s record.`,
+        [],
       )
     case 'consent_off':
       // CUL-552 PR 2: the owner has not said yes to sending data to Anthropic (a recorded no,
@@ -1770,6 +1796,8 @@ export interface AskTurn {
   role: 'user' | 'assistant'
   content: string
   substantive?: boolean
+  /** CUL-3456: a suggestion the owner tapped, from an answer whose `notesReadable` was true. */
+  mayQuoteNotes?: boolean
 }
 
 /** Has this conversation already committed its free `ask_conversation` credit? True iff any
