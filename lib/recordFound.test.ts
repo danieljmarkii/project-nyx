@@ -206,7 +206,8 @@ describe('what the page says about it', () => {
     expect(headerPartsOf(data.facts.days.get(day)!, view, { isToday: false, hasItems: false })).toEqual([]);
     const caption = (d: string) => captionOf({ ...inputOf(data, view), day: d });
     expect(caption(day)).toMatchObject({ title: 'In your search', count: 'found here' });
-    expect(caption('2026-11-24')).toMatchObject({ count: 'nothing logged' });
+    // An answered look in the empty week: not nothing, and not a match. The next week holds neither.
+    expect(caption('2026-11-24')).toMatchObject({ count: 'nothing found' });
     expect(caption('2026-10-14')!.count).toBe('nothing found');
     expect(chartSpokenOf(inputOf(data, view), day)).toMatch(/^found here, /);
     for (const d of data.weeks.map((w) => w.range.toDay)) expect(caption(d)!.count).not.toMatch(/\d/);
@@ -248,6 +249,12 @@ describe('what the page says about it', () => {
     ]);
     const layout = recordChartLayoutOf(inputOf(data, november), 358)!;
     expect(layout.maxOffset - layout.minOffset).toBe(29);
+    expect(layout.also).toMatch(/Noticed/);
+    const october = await readFoundView(PET, data, { filter: ALL, window: { kind: 'month', month: '2026-10' }, search: null });
+    const quiet = recordChartLayoutOf(inputOf(data, october), 358)!;
+    expect(quiet.also).not.toMatch(/Noticed/);
+    // Picking a date range never changes the chart's height.
+    expect(quiet.plotH).toBe(recordChartLayoutOf(inputOf(data, data.views[0]), 358)!.plotH);
     expect(layout.chapters).toHaveLength(1);
   });
 

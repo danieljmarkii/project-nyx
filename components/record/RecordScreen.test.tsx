@@ -1050,6 +1050,22 @@ describe('search, filters and date ranges (CUL-3331)', () => {
     expect(text('record-caption')).toMatch(/Sep 13 to 19/);
   });
 
+  it('a link to a day over entries that failed opens that day when they are asked for again', async () => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    await open();
+    await pick('vomit');
+    mockFail = (sql) => sql.includes('look_outcome');
+    await pick('all');
+    expect(screen.getByTestId('record-failed')).toBeTruthy();
+    act(() => { useHistoryScopeStore.getState().applyDoor(NYX.id, { landOn: '2026-09-16' }); });
+    await settle();
+    mockFail = null;
+    fireEvent.press(screen.getByLabelText('Try again'));
+    await settle();
+    expect(daysShown()[0]).toBe('2026-09-16');
+    expect(text('record-caption')).toMatch(/Sep 13 to 19/);
+  });
+
   it('out of a date range, the marker and the entries go to one place', async () => {
     await open();
     await pick('eating');

@@ -3,6 +3,8 @@
 // ONE ANSWER. `readMatches` names every entry the ask shows and the local day it sits on, over
 // the whole date range at once. The chart draws those days' counts and the list draws those
 // ids, so the two cannot disagree, and the condition is the one History's own page query uses.
+// A date range with no words and no filter keeps All's drawing over the same days instead
+// (`lib/recordChart.ts`), from the record's own facts.
 //
 // WHAT THE SHEETS NEED is read once per record on screen (`findFactsOf`), only when a search is
 // opened: the trial and visit the date ranges are cut from, and the photos not read yet. The

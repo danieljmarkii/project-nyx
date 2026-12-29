@@ -8,7 +8,7 @@ Search opens in Record's header. What it finds is on the chart and in the entrie
 
 ## What was decided
 
-- **One read answers both.** `readMatches` names every matching entry and its day, over the whole date range. The chart and the list both draw from that, and it uses the condition History's own page uses. The chart cannot show a week the list does not.
+- **One read answers both.** `readMatches` names every matching entry and its day, over the whole date range. For a search or a filter, the chart and the list both draw from that, and it uses the condition History's own page uses. The chart cannot show a week the list does not.
 - **A search, a filter or a date range is one more view of the page.** Everything the page already did (jumping, growing, photo reads, re-reads) works for it unchanged.
 - **A date range alone keeps All's drawing,** cut to its days. The first cut drew bars of everything logged. For a pet fed daily that is a solid block showing how much was logged, not how she is doing.
 

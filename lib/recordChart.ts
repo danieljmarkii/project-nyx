@@ -254,7 +254,7 @@ function kindsNotUnderAll(input: RecordChartInput, inRecord: (day: string) => bo
   const names = (Object.keys(EVENT_TYPES) as EventTypeKey[])
     .filter((type) => kinds.has(type))
     .map((type) => iconOf(type) ?? (SYMPTOM_TYPES.has(type) ? symptomOccurrenceLabel(type) : EVENT_TYPES[type].label));
-  if (input.looks.length > 0) names.push('Noticed');
+  if (input.looks.some((l) => inRecord(l.localDay)) || (!input.view.found && input.looks.length > 0)) names.push('Noticed');
   return unknown ? [...names, UNKNOWN_KIND] : names;
 }
 
@@ -299,6 +299,7 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   // A date range alone is All's own drawing, over its days only.
   const [oldest, latest] = view.found ? [view.found.range.fromDay, view.found.range.toDay] : [recordStart, today];
   const inRecord = (day: string) => day >= oldest && day <= latest;
+  const anyDay = (day: string) => day >= recordStart && day <= today;
   const weekX = (w: RecordWeek) => edge(at(w.startDay));
   const mid = (w: RecordWeek) => weekX(w) + weekW / 2;
 
@@ -320,16 +321,16 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   };
   const countOn = (v: RecordView, day: string): number =>
     viewFiltersOf(v).reduce((n, filter) => n + (dayCountFor(dayFactsOn(facts.days, day), filter) ?? 0), 0);
-  const eachDay = (w: RecordWeek, fn: (day: string) => void): void => {
-    for (let day = w.range.fromDay; day <= w.range.toDay; day = shiftDay(day, 1)) if (inRecord(day)) fn(day);
+  const eachDay = (w: RecordWeek, fn: (day: string) => void, within = inRecord): void => {
+    for (let day = w.range.fromDay; day <= w.range.toDay; day = shiftDay(day, 1)) if (within(day)) fn(day);
   };
   /** A view's entries by week, one day per entry. */
-  const entriesOf = (v: RecordView): string[][] =>
+  const entriesOf = (v: RecordView, within = inRecord): string[][] =>
     weeks.map((w) => {
       const out: string[] = [];
       eachDay(w, (day) => {
         for (let n = countOn(v, day); n > 0; n--) out.push(day);
-      });
+      }, within);
       return out;
     });
 
@@ -337,12 +338,12 @@ export function recordChartLayoutOf(input: RecordChartInput, width: number): Rec
   const symptoms = views.filter((v) => v.kind === 'symptom');
   const lanes = symptoms.slice(1).map((v) => ({ v, entries: entriesOf(v) }));
   // A name over its own dots would hide them; on a strip that slides, any name could be.
-  const covers = ({ v, entries }: (typeof lanes)[number]) =>
-    entries.some((e, i) => e.length > 0 && mid(weeks[i]) - weekW / 2 < v.label.length * XS_CHAR);
+  const covers = ({ v }: (typeof lanes)[number]) =>
+    entriesOf(v, anyDay).some((e, i) => e.length > 0 && mid(weeks[i]) - weekW / 2 < v.label.length * XS_CHAR);
   const tall = contentW > width + 0.5 || lanes.some(covers);
   const laneH = tall ? TALL_LANE : lanes.length > 2 ? 11 : 12;
-  const noticed = noticedRows(input, inRecord);
-  const medicine = medicineRows(input, inRecord);
+  const noticed = noticedRows(input, anyDay);
+  const medicine = medicineRows(input, anyDay);
   const plotH = Math.max(
     MIN_PLOT,
     68 + lanes.length * (tall ? TALL_LANE : 11),

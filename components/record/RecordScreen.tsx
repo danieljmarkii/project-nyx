@@ -124,11 +124,15 @@ function Page({ pet }: { pet: Pet }) {
   const answered = found?.ask ?? null;
   const newest = useRef<string | null>(null);
   newest.current = found ? ([...found.days.keys()].sort().pop() ?? found.range.toDay) : null;
+  // Once per ask: a retry after a jump that failed opens at the jump's day, not the newest.
+  const placed = useRef<FindAsk | null>(null);
   useEffect(() => {
-    if (answered !== null && newest.current !== null) chart.current?.moveTo(newest.current);
+    if (answered === null || placed.current === answered) return;
+    placed.current = answered;
+    if (newest.current !== null) chart.current?.moveTo(newest.current);
   }, [answered]);
   // The entries change away from the field and the pills, so what came of it is said.
-  const outcome = !searching ? null : page.listFailed ? "Couldn't load the record" : !found || found.pending ? null : page.list?.sections.length ? `Showing ${view.label}` : 'Nothing found';
+  const outcome = !searching ? null : page.listFailed ? "Couldn't load the record" : !found || found.pending ? null : page.list?.sections.length ? `Showing ${view.label}` : `Nothing found${found.resolved.key.kind === 'all' ? '' : ' in this date range'}${sameFilter(found.filter, ALL_TYPES) || found.search === null ? '' : ', with a filter on'}`;
   useEffect(() => {
     if (outcome !== null) announceAfterFloor(outcome);
   }, [outcome, answered]);

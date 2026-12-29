@@ -419,8 +419,13 @@ export function useRecordPage(pet: Pet): RecordPage {
     (key: string, day: string | null) => {
       const was = current.current;
       const view = was?.data.views.find((v) => v.key === key);
-      // On screen already, unless a search is on its way over it.
-      if (!was || !view || (view.key === was.view.key && wanted.current === null)) return;
+      if (!was || !view) return;
+      // On screen already, unless a search is on its way over it. Its entries may still be on
+      // their way, or have failed: then they open where this asks.
+      if (view.key === was.view.key && wanted.current === null) {
+        if (was.list === null) void openAt(was.data, view, day, NO_RECORD_ROWS);
+        return;
+      }
       wanted.current = null;
       const have = was.list?.rows ?? NO_RECORD_ROWS;
       // The icons and the chart change on the tap. The list waits for its own rows, never

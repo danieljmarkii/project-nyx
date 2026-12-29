@@ -83,6 +83,15 @@ export function foundIn(found: FoundEntries, range: DayRange): number {
   return n;
 }
 
+/** No entry and no answered look: a look is not "nothing" (CUL-1244). */
+function saysNothing(facts: RecordCountFacts, range: DayRange): boolean {
+  for (let day = range.fromDay; day <= range.toDay; day = shiftDay(day, 1)) {
+    const f = facts.days.get(day);
+    if (f !== undefined && (f.total > 0 || f.looked)) return false;
+  }
+  return true;
+}
+
 /** The same two lines over a search, a filter or a date range. A search says whether the week
  *  holds a match and never how many (R-2 of History's spec): it reads names and notes, so its
  *  number is not a count of anything. */
@@ -95,7 +104,7 @@ function foundCaptionOf(
   if (range === null || found.pending) return null;
   const dates = spanDatesText(range, today);
   if (found.search === null) return { title: view.label, count: spanCountText(facts, range, view, views, today), dates };
-  return { title: 'In your search', count: foundIn(found, range) > 0 ? 'found here' : week.hatched ? 'nothing logged' : 'nothing found', dates };
+  return { title: 'In your search', count: foundIn(found, range) > 0 ? 'found here' : saysNothing(facts, range) ? 'nothing logged' : 'nothing found', dates };
 }
 
 /** The two lines above the chart for the day under the marker, or null for a day outside the
