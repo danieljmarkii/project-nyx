@@ -82,6 +82,7 @@ import {
   type AskCachedReadRow,
   type ProjectedRead,
   type RecalledEvent,
+  type DerivedFlag,
 } from './tools.ts'
 import {
   careClaimReason,
@@ -924,36 +925,65 @@ export function featuredNonEscalatingRead(captured: { name: string; result: unkn
   return false
 }
 
+/** How loud each call is, loudest first; a flag with no call comes after them all. */
+const CALL_LOUDNESS: readonly string[] = [TIER_WORDS.call_now.label, FLOOR_ASK.label, DEFERENTIAL_ASK.label, TIER_WORDS.worth_a_call.label]
+const FLAG_WORDS: Readonly<Record<DerivedFlag, string>> = {
+  blood: 'what looks like blood',
+  foreign_material: "something that doesn't look like food",
+  stool_blood: 'blood in the stool',
+}
+
 /** A question that ended without the model's words (a stop, a failed request, a refused draft)
- *  still says what a read already in hand says: a warning Ask has read never goes missing with the
- *  sentence that would have carried it (rls-privacy pass 2, CUL-3456). A read whose words are a call
- *  comes first, then one with a red flag, newest first; with neither, the last photo looked at. The
- *  call's words lead, since no model sentence is left to quote them. Sends nothing to the model. */
-export function withReadInHand(
+ *  still says every warning Ask has in hand: it never goes missing with the sentence that would have
+ *  carried it (CUL-3456). One dated statement per entry, loudest first, then newest; all of them, so
+ *  a softer call never stands in for a louder one. PRESENCE ONLY: never what was not found, since an
+ *  entry can hold a call over a photo nothing read. With no warning in hand, nothing is added. A
+ *  fresh photo read that failed falls back to the read already stored. Sends nothing to the model. */
+export function withWarningsInHand(
   body: AskAnswerBody,
   captured: readonly { name: string; result: unknown }[],
-  petName: string,
+  ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone'>,
   wordsUnread: boolean,
 ): AskAnswerBody {
-  const photos = captured.filter((c) => c.name === 'read_photo').map((c) => c.result as PhotoReadResult).reverse()
-  const recalled = [...captured].reverse().flatMap((c): PhotoReadResult[] => {
-    const r = (c.result ?? {}) as { event?: RecalledEvent | null; events?: RecalledEvent[] }
-    const events = c.name === 'recent_events' ? r.events ?? [] : c.name === 'recall_event' || c.name === 'last_symptom' ? [r.event] : []
-    return events.flatMap((e) => e?.cachedRead
-      ? [{ kind: 'read_photo', eventId: e.id, eventType: e.type, incidentType: null, status: 'cached', ranLiveRead: false, read: e.cachedRead }]
-      : [])
-  })
-  const all = [...photos, ...recalled]
-  const callOf = (r: PhotoReadResult) => callWordsOf(r.read?.tierWords ?? null)
-  const pick = all.find((r) => callOf(r) !== null) ?? all.find((r) => (r.read?.flags.length ?? 0) > 0) ?? photos[0]
-  const line = pick ? buildReadLine(pick, petName) : null
-  if (!pick || line === null) return body
-  const call = callOf(pick)
+  // Every entry this question opened, with the freshest read of it.
+  const reads = new Map<string, ProjectedRead | null>()
+  for (const c of captured) {
+    const r = (c.result ?? {}) as { eventId?: string | null; read?: ProjectedRead | null; event?: RecalledEvent | null; events?: RecalledEvent[] }
+    if (c.name === 'read_photo') {
+      if (r.eventId) reads.set(r.eventId, r.read ?? reads.get(r.eventId) ?? null)
+    } else if (c.name === 'recent_events' || c.name === 'recall_event' || c.name === 'last_symptom') {
+      for (const e of [...(r.events ?? []), r.event]) if (e) reads.set(e.id, reads.get(e.id) ?? e.cachedRead)
+    }
+  }
+  const warnings = [...reads].flatMap(([id, inHand]) => {
+    const stored = ctx.reads.find((r) => r.eventId === id)
+    const read = inHand ?? (stored ? projectCachedRead(stored) : null)
+    const call = callWordsOf(read?.tierWords ?? null)
+    const flags = read?.flags ?? []
+    if (call === null && flags.length === 0) return []
+    const event = ctx.events.find((e) => e.id === id)
+    // A call word this list does not rank is still a call: it goes first, never last.
+    const loudness = call === null ? CALL_LOUDNESS.length : CALL_LOUDNESS.indexOf(call)
+    const found = flags.length > 0 ? `Logged with ${flags.map((f) => FLAG_WORDS[f]).join(' and ')}.` : null
+    return [{ id, loudness, at: event?.occurredAt ?? '', text: `${entryDay(event, ctx.timezone)}: ${[call && `${call}.`, found].filter(Boolean).join(' ')}` }]
+  }).sort((a, b) => a.loudness - b.loudness || b.at.localeCompare(a.at))
+  if (warnings.length === 0) return body
   return {
     ...body,
-    readLine: `${call ? `${call}. ` : ''}${line}${wordsUnread ? ` ${WORDS_UNREAD_LINE}` : ''}`,
-    // Which entry it is, since no sentence names it.
-    provenance: pick.eventId ? { window: null, denominator: null, tapThrough: { kind: 'events', eventIds: [pick.eventId] } } : null,
+    readLine: [...warnings.map((w) => w.text), ...(wordsUnread ? [WORDS_UNREAD_LINE] : [])].join(' '),
+    provenance: { window: null, denominator: null, tapThrough: { kind: 'events', eventIds: warnings.map((w) => w.id) } },
+  }
+}
+
+/** The entry's day where the pet lives, or no day at all when it can't be placed on one. */
+function entryDay(event: AskDataContext['events'][number] | undefined, timezone: string | null): string {
+  const at = event ? new Date(event.occurredAt) : null
+  if (!event || !at || Number.isNaN(at.getTime()) || !timezone) return 'One entry'
+  try {
+    const day = new Intl.DateTimeFormat('en-US', { timeZone: timezone, month: 'short', day: 'numeric', year: 'numeric' }).format(at)
+    return event.occurredAtConfidence === 'witnessed' ? day : `Around ${day}`
+  } catch {
+    return 'One entry'
   }
 }
 

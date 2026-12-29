@@ -8,7 +8,7 @@
 
 import * as assert from 'node:assert/strict'
 import { handler, runAskLoop } from './index.ts'
-import { buildDeflection, dropWordsDenials, EARLIER_ANSWER_WITHHELD, EARLIER_QUESTION_WITHHELD, modelTools, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE, withReadInHand } from './answer.ts'
+import { buildDeflection, dropWordsDenials, EARLIER_ANSWER_WITHHELD, EARLIER_QUESTION_WITHHELD, modelTools, WORDS_UNREAD_HEADLINE, WORDS_UNREAD_LINE, WORDS_UNREAD_RULE, withWarningsInHand } from './answer.ts'
 import { RECORD_READING_COPY_VERSION } from '../summarize-record/gate.ts'
 
 type Row = Record<string, unknown>
@@ -364,19 +364,38 @@ Deno.test('CUL-3456 — a stop still says what a read in hand says, and which en
   assert.ok(String(body.readLine).endsWith(WORDS_UNREAD_LINE))
 })
 
-Deno.test('CUL-3456 — withReadInHand: a call leads, then a flag, then the last photo; nothing read adds nothing', () => {
-  const r = (id: string, over: Row) => ({ incidentType: 'vomit', status: 'completed', edited: false, flags: [], readText: `Text ${id}.`, tierWords: null, fields: {}, ...over })
-  const photo = (id: string, over: Row) => ({ name: 'read_photo', result: { kind: 'read_photo', eventId: id, status: 'cached', read: r(id, over) } })
-  const recalled = (id: string, over: Row) => ({ name: 'recall_event', result: { kind: 'recall_event', event: { id, type: 'vomit', cachedRead: r(id, over) } } })
-  const line = (...c: { name: string; result: unknown }[]) => withReadInHand(buildDeflection('llm_unavailable', 'Biscuit'), c, 'Biscuit', false)
-  const call = { tierWords: 'Call your vet now' }
-  const quiet = photo('quiet', {})
-  assert.match(String(line(photo('call', call), photo('flag', { flags: ['blood'] }), quiet).readLine), /^Call your vet now\. .*Text call\.$/)
-  assert.match(String(line(recalled('call', call), quiet).readLine), /^Call your vet now\. .*Text call\.$/)
-  assert.match(String(line(photo('flag', { flags: ['blood'] }), quiet).readLine), /looks like blood.*Text flag\.$/)
-  assert.match(String(line(photo('older', {}), quiet).readLine), /Text quiet\.$/)
-  assert.deepEqual(line(photo('flag', { flags: ['blood'] }), quiet).provenance?.tapThrough, { kind: 'events', eventIds: ['flag'] })
-  // A recalled entry with nothing raised is not volunteered, and no read is no line.
-  assert.equal(line(recalled('quiet', {})).readLine, null)
-  assert.equal(line({ name: 'count_events', result: { count: 2 } }).readLine, null)
+type Ctx = Parameters<typeof withWarningsInHand>[2]
+Deno.test('CUL-3456 — withWarningsInHand: every warning, dated, loudest first, and never what was not found', () => {
+  const r = (over: Row) => ({ incidentType: 'vomit', status: 'completed', edited: false, flags: [], readText: 'Nothing to see.', tierWords: null, fields: {}, ...over })
+  const photo = (id: string, over: Row | null) => ({ name: 'read_photo', result: { kind: 'read_photo', eventId: id, status: over ? 'cached' : 'unavailable', read: over && r(over) } })
+  const recent = (...e: [string, Row][]) => ({ name: 'recent_events', result: { events: e.map(([id, over]) => ({ id, cachedRead: r(over) })) } })
+  const NOW = { tierWords: 'Call your vet now' }
+  const WORTH = { tierWords: 'Worth a call' }
+  const BLOOD = { flags: ['blood'] }
+  // 03:00Z on the 2nd is the evening of the 1st where the pet lives.
+  const on = (id: string, day: string, conf = 'witnessed') => ({ id, type: 'vomit', occurredAt: `2026-12-${day}T03:00:00.000Z`, occurredAtConfidence: conf })
+  const events = [on('a', '02'), on('b', '05'), on('c', '09', 'estimated')]
+  const line = (captured: { name: string; result: unknown }[], over: Row = {}, unread = false) =>
+    withWarningsInHand(buildDeflection('llm_unavailable', 'Biscuit'), captured, { events, reads: [], timezone: 'America/New_York', ...over } as unknown as Ctx, unread)
+
+  // A softer, newer call never stands in for the louder one, whichever tool carried each.
+  const both = 'Dec 1, 2026: Call your vet now. Logged with what looks like blood. Dec 4, 2026: Worth a call.'
+  assert.equal(line([photo('a', { ...NOW, ...BLOOD }), photo('b', WORTH)]).readLine, both)
+  assert.equal(line([recent(['b', WORTH], ['a', { ...NOW, ...BLOOD }])]).readLine, both)
+  assert.equal(line([recent(['a', { ...NOW, ...BLOOD }]), photo('b', WORTH)]).readLine, both)
+  assert.deepEqual(line([photo('b', WORTH), photo('a', NOW)]).provenance?.tapThrough, { kind: 'events', eventIds: ['a', 'b'] })
+  // Blood with no call is kept beside a call.
+  assert.equal(line([photo('b', WORTH), photo('c', BLOOD)]).readLine, 'Dec 4, 2026: Worth a call. Around Dec 8, 2026: Logged with what looks like blood.')
+  // A call over a photo nothing read says the call and nothing about the photo.
+  assert.equal(line([recent(['a', { ...NOW, status: 'failed' }])]).readLine, 'Dec 1, 2026: Call your vet now.')
+  // The fresh read failed: what is stored still stands, and a recall already in hand too.
+  const stored = { eventId: 'a', incidentType: 'vomit', status: 'completed', dismissedAt: null, tierWords: 'Call your vet now', bloodPresent: 'fresh_red' }
+  assert.equal(line([photo('a', null)], { reads: [stored] }).readLine, 'Dec 1, 2026: Call your vet now. Logged with what looks like blood.')
+  assert.equal(line([recent(['a', NOW]), photo('a', null)]).readLine, 'Dec 1, 2026: Call your vet now.')
+  // Two tools on one entry say it once.
+  assert.equal(line([recent(['a', NOW]), photo('a', NOW)]).readLine, 'Dec 1, 2026: Call your vet now.')
+  assert.equal(line([photo('a', NOW)], { timezone: null }).readLine, 'One entry: Call your vet now.')
+  assert.ok(String(line([photo('a', NOW)], {}, true).readLine).endsWith(WORDS_UNREAD_LINE))
+  // No warning in hand: nothing is added, so nothing can reassure.
+  for (const quiet of [[photo('a', {})], [recent(['a', {}])], [photo('a', null)], [{ name: 'count_events', result: { count: 2 } }], []]) assert.equal(line(quiet).readLine, null)
 })

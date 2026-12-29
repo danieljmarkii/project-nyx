@@ -100,7 +100,7 @@ import {
   WORDS_UNREAD_LINE,
   WORDS_UNREAD_HEADLINE,
   priorTurnContent,
-  withReadInHand,
+  withWarningsInHand,
   dropWordsDenials,
   asksAboutWords,
   screenedClarifier,
@@ -320,9 +320,9 @@ export async function runAskLoop(
   // Every tool result captured this turn — the allowed-numeral union (D2/§5.4) + the
   // provenance/component source. Keyed by tool name (last-wins for featuring).
   const captured: { name: string; result: unknown }[] = []
-  // The question ended without the model's words: whatever a read already said still goes out.
+  // The question ended without the model's words: every warning already read still goes out.
   const ended = (reason: 'consent_unconfirmed' | 'llm_unavailable' | 'unsupported'): LoopResult =>
-    done(withReadInHand(buildDeflection(reason, petName), captured, petName, !wordsAllowed))
+    done(withWarningsInHand(buildDeflection(reason, petName), captured, ctx, !wordsAllowed))
   let sawSafetyFinding = false
   // Per-message scoped-recall budget (rls-privacy A4 residual a). Once the whole question has
   // surfaced this many scoped events (across all recall-family calls), further recall calls
@@ -541,7 +541,7 @@ function finalizeAnswer(
     // a designed deflection (drives the wedge). A live safety finding does NOT vanish here: the
     // handler attaches it STRUCTURALLY as `safetyLead` on EVERY model-path response, deflections
     // included (§7.2 — safety leads, never dropped; the A4 adversarial #6 fix).
-    return withReadInHand(buildDeflection(isGeneral ? 'general' : 'unsupported', petName), captured, petName, wordsUnread)
+    return withWarningsInHand(buildDeflection(isGeneral ? 'general' : 'unsupported', petName), captured, ctx, wordsUnread)
   }
 
   // Server-built provenance + component from the FEATURED tool result (never model-authored
