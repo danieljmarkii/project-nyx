@@ -1,7 +1,7 @@
 jest.mock('./supabase', () => ({ supabase: {} }));
 
 import { at, factsOf, fixtureFacts, mealDays, row, START, TODAY } from './__fixtures__/recordPage';
-import { countLineOf, shiftDay, type PopulationRow } from './historyDays';
+import { buildDayFacts, countLineOf, shiftDay, type PopulationRow } from './historyDays';
 import { historyDateFormatFor } from './historyDateFormat';
 import { ONE_WEIGH_IN, recordCountLineOf, recordSpanOf, spanCountText, visitComparisonOf } from './recordCounts';
 import { recordViewsOf, viewFiltersOf } from './recordViews';
@@ -150,7 +150,47 @@ describe('a span never says less than it holds', () => {
     const rows = [...mealDays(start, shiftDay(visit, -1)), ...vomits(early)];
     expect(say(rows, 'vomit')).toBe('nothing logged in 28 days');
     expect(say(rows, 'vomit', [visit])).toBe('no vomits logged in 28 days, 27 days with nothing logged, nothing logged yet today');
-    expect(say(mealDays(start, shiftDay(visit, -1)), 'all', [visit])).toBe('27 days with nothing logged, nothing logged yet today');
+    expect(say(mealDays(start, shiftDay(visit, -1)), 'all', [visit])).toBe('Noticed answered, 27 days with nothing logged, nothing logged yet today');
+  });
+
+  it('All names what is neither a symptom nor a meal (CUL-3428)', () => {
+    // Only `visit` holds anything in the span, and today is open. A look leaves its day unlogged.
+    const rest = '26 days with nothing logged, nothing logged yet today';
+    const old = [...mealDays(start, shiftDay(visit, -1)), ...vomits(early)];
+    const dose = (id: string, adherence: string | null) => row(id, 'medication', at(visit, 9), { isDose: true, adherence });
+    const alone = (rows: PopulationRow[], looks: string[] = []) => say([...old, ...rows], 'all', looks);
+    expect(alone(n('other', [visit]))).toBe(`no vomits logged in 28 days, 1 other entry, ${rest}`);
+    expect(alone(n('weight_check', [visit]))).toBe(`no vomits logged in 28 days, 1 weigh-in, ${rest}`);
+    expect(alone(n('stool_normal', [visit, visit]))).toBe(`no vomits logged in 28 days, 2 formed stools, ${rest}`);
+    expect(alone(n('from_a_later_build', [visit]))).toBe(`no vomits logged in 28 days, 1 entry this version of the app can’t show yet, ${rest}`);
+    expect(alone([dose('d1', 'given')])).toBe(`no vomits logged in 28 days, 1 dose logged, ${rest}`);
+    expect(alone([], [visit])).toBe(`no vomits logged in 28 days, Noticed answered, 27 days with nothing logged, nothing logged yet today`);
+    // Beside a symptom too: a week with a vomit in it holds the rest all the same.
+    expect(alone([...vomits([visit]), ...n('other', [visit])], [visit])).toBe(`1 vomit in 28 days, 1 other entry, Noticed answered, ${rest}`);
+    // Doses already named are not said twice; one given beside them is.
+    expect(alone([dose('d1', 'refused'), dose('d2', null)])).toBe(`no vomits logged in 28 days, 1 dose not given in full, 1 dose unconfirmed, ${rest}`);
+    expect(alone([dose('d1', 'refused'), dose('d2', 'given')])).toBe(`no vomits logged in 28 days, 2 doses logged, 1 dose not given in full, ${rest}`);
+    // With no symptom view the count has them already, and a view of one kind speaks only of it.
+    expect(say([...mealDays(start, today), ...n('other', [visit])], 'all')).toBe('29 logged in 28 days');
+    expect(say([...old, ...n('other', [visit])], 'vomit')).toBe(`no vomits logged in 28 days, ${rest}`);
+  });
+
+  it('food refused or left outside the intake rate is said, apart from the meals in it (CUL-3428)', () => {
+    const rated = (id: string, i: number, foodItemId: string, foodType: string, intakeRating: string | null) => row(id, 'meal', at(shiftDay(visit, i), 8), { foodItemId, foodType, intakeRating });
+    const old = [...mealDays(start, shiftDay(visit, -1)), ...vomits(early)];
+    const sayBowl = (rows: PopulationRow[], key: string) => {
+      const facts = factsOf([...old, ...rows], today);
+      const days = buildDayFacts({ rows: [...old, ...rows], lookDays: [], range: facts.range, regimens: [], freeFedSpans: [{ foodItemId: 'kibble', fromMs: at(start, 0).getTime(), untilMs: Infinity }] });
+      const views = recordViewsOf(facts, today);
+      return spanCountText({ ...facts, days }, { fromDay: visit, toDay: shiftDay(visit, 6) }, views.find((v) => v.key === key)!, views, today);
+    };
+    const week = Array.from({ length: 7 }, (_, i) => rated(`k${i}`, i, 'kibble', 'meal', 'refused'));
+    expect(sayBowl(week, 'all')).toBe('no vomits logged, 7 meals refused from a bowl left out');
+    expect(sayBowl(week, 'eating')).toBe('7 meals, 7 meals refused from a bowl left out');
+    expect(sayBowl(week, 'vomit')).toBe('no vomits logged');
+    expect(sayBowl([rated('t', 0, 'chew', 'treat', 'refused')], 'all')).toBe('no vomits logged, 1 treat refused, 6 days with nothing logged');
+    const mixed = [rated('a', 0, 'wet', 'meal', 'refused'), rated('b', 1, 'kibble', 'meal', 'some'), rated('c', 2, 'chew', 'treat', 'picked'), rated('d', 3, 'kibble', 'meal', null), rated('e', 4, 'chew', 'treat', 'all')];
+    expect(sayBowl(mixed, 'all')).toBe('no vomits logged, 1 meal refused, 1 meal not finished from a bowl left out, 1 treat not finished, 2 days with nothing logged');
   });
 
   it('refused and unfinished meals, and doses not given, travel with every count of them (B5)', () => {
