@@ -1,0 +1,556 @@
+// The function end to end over a fake database and a fake model (CUL-3338; spec §9 criterion 19;
+// the privacy list on CUL-3338). Every read, write and request is recorded, so a test can say
+// what did NOT happen.
+
+import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { assert, assertEquals, assertNotEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
+import { RECORD_READING_COPY_VERSION } from './gate.ts'
+import { DAY_MS, makeHandler, MAX_AGE_MS } from './index.ts'
+import { logEvent } from './log.ts'
+import { callModel, SECOND_LOOK_MODEL, secondLookPasses, WRITER_MODEL } from './model.ts'
+import { stateOf } from './sources.ts'
+import { NOW, Pet, rowOf, TZ } from './pets.testutil.ts'
+
+type Row = Record<string, unknown>
+const UID = '0a0a0a0a-0000-4000-8000-000000000001'
+const OTHER = '0b0b0b0b-0000-4000-8000-000000000002'
+const PET = '1a1a1a1a-0000-4000-8000-000000000001'
+const OTHERS_PET = '1b1b1b1b-0000-4000-8000-000000000002'
+
+interface State {
+  uid: string | null
+  now: number
+  tables: Record<string, Row[]>
+  calls: { table: string; op: string; columns: string; filters: string[] }[]
+  rpcs: number
+  usage: { data: unknown; error: unknown }
+  fail: Set<string>
+  /** Says a pull holds one row more than it returns. */
+  short?: string
+  writeError?: string
+  sent: { model: string; body: string }[]
+  draft: unknown
+  look: (lines: number) => unknown
+  status: number
+  /** Runs as the writer is called: what happens while the model thinks. */
+  during?: () => void
+}
+
+class Query {
+  private f: ((r: Row) => boolean)[] = []
+  private filters: string[] = []
+  private op = 'select'
+  private columns = ''
+  private values: Row = {}
+  private one = false
+  constructor(private s: State, private table: string) {}
+  select(c = '*') { this.columns = c; return this }
+  upsert(v: Row) { this.op = 'upsert'; this.values = v; return this }
+  delete() { this.op = 'delete'; return this }
+  private on(name: string, col: string, val: unknown, test: (v: unknown) => boolean) { this.filters.push(`${name} ${col} ${String(val)}`); this.f.push((r) => test(r[col])); return this }
+  eq(c: string, v: unknown) { return this.on('eq', c, v, (x) => x === v) }
+  neq(c: string, v: unknown) { return this.on('neq', c, v, (x) => x !== v) }
+  is(c: string, v: null) { return this.on('is', c, v, (x) => (x ?? null) === v) }
+  in(c: string, v: unknown[]) { return this.on('in', c, v, (x) => v.includes(x)) }
+  order() { return this }
+  limit() { return this }
+  range(from: number, to: number) { this.page = [from, to]; return this }
+  private page: [number, number] | null = null
+  maybeSingle() { this.one = true; return this }
+  then<T>(ok: (v: unknown) => T, no?: (e: unknown) => T) { return Promise.resolve().then(() => this.run()).then(ok, no) }
+  private run() {
+    this.s.calls.push({ table: this.table, op: this.op, columns: this.columns, filters: this.filters })
+    if (this.s.fail.has(this.table)) return { data: null, error: { message: 'PLANTED-DB-ERROR', details: 'PLANTED-DETAIL' }, count: null }
+    const rows = (this.s.tables[this.table] ??= [])
+    const hit = rows.filter((r) => this.f.every((t) => t(r)))
+    if (this.op === 'upsert') {
+      if (this.s.writeError) return { data: null, error: { message: this.s.writeError, details: 'PLANTED-DETAIL' } }
+      this.s.tables[this.table] = [...rows.filter((r) => r.pet_id !== this.values.pet_id), { ...this.values, written_at: new Date(this.s.now).toISOString() }]
+      return { data: null, error: null }
+    }
+    if (this.op === 'delete') { this.s.tables[this.table] = rows.filter((r) => !hit.includes(r)); return { data: null, error: null } }
+    if (this.one) return { data: hit[0] ?? null, error: null }
+    return { data: this.page ? hit.slice(this.page[0], this.page[1] + 1) : hit, error: null, count: hit.length + (this.s.short === this.table ? 1 : 0) }
+  }
+}
+
+const signal = (findings: unknown[], hours = 5): Row => ({ pet_id: PET, findings, expires_at: new Date(NOW + hours * 3_600_000).toISOString() })
+const WEIGHT = { rank: 0, text: '8.1 lb on Nov 14, down from 9.7 lb on Jun 15. Worth booking a vet visit.', finding: { type: 'weight_loss', priorityClass: 'safety' } }
+
+const DRAFT = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: ['You wrote {note_1}.', "{pet}'s record also lists {food_1}."], notes: [], chapters: [] }
+const usual = () => new Pet().meals(90, 0).signs('vomit', [70, 60, 50, 45]).sign('vomit', 20, 'Yellow with foam').exam('2026-11-14')
+
+function scene(p: Pet = usual(), over: Partial<State> = {}): State {
+  return {
+    uid: UID, now: NOW, calls: [], rpcs: 0, usage: { data: [{ day_count: 1, month_count: 1 }], error: null }, fail: new Set(), sent: [], status: 200,
+    draft: DRAFT, look: (n) => ({ lines: Array.from({ length: n }, (_, i) => ({ line: i + 1, problem: 'none' })) }),
+    tables: {
+      ai_consent: [{ user_id: UID, scope: 'ai_boundary', granted: true, copy_version: 'x' }, { user_id: UID, scope: 'record_reading', granted: true, copy_version: RECORD_READING_COPY_VERSION }],
+      app_config: [{ key: 'record_ai', value: { enabled: false, allowlist: [UID] } }],
+      pets: [{ id: PET, user_id: UID, name: p.name, sex: p.sex }, { id: OTHERS_PET, user_id: OTHER, name: 'PLANTED-OTHER-PET', sex: 'male' }],
+      ai_signals: [signal([])],
+      events: [
+        ...p.entries.map((e) => ({ ...rowOf(e, PET, UID) })),
+        { id: 'look-1', pet_id: PET, event_type: 'check_in', occurred_at: new Date(NOW - DAY_MS).toISOString(), notes: 'PLANTED-LOOK-NOTE', deleted_at: null },
+        { id: 'gone-1', pet_id: PET, event_type: 'vomit', occurred_at: new Date(NOW - DAY_MS).toISOString(), notes: 'PLANTED-DELETED-NOTE', deleted_at: new Date(NOW).toISOString() },
+        { id: 'other-1', pet_id: OTHERS_PET, event_type: 'vomit', occurred_at: new Date(NOW - DAY_MS).toISOString(), notes: 'PLANTED-OTHER-NOTE', deleted_at: null },
+      ],
+      medications: [], feeding_arrangements: [], diet_trials: [], record_summaries: [],
+      vet_visits: p.exams.map((d, i) => ({ id: `v${i}`, pet_id: PET, visited_at: d, channel: 'in_clinic', deleted_at: null })),
+    },
+    ...over,
+  }
+}
+
+async function ask(s: State, action: string, body: Row = {}): Promise<{ status: number; body: Row }> {
+  const client = {
+    from: (t: string) => new Query(s, t),
+    rpc: () => { s.rpcs++; return Promise.resolve(s.usage) },
+    auth: { getUser: () => Promise.resolve(s.uid ? { data: { user: { id: s.uid } }, error: null } : { data: { user: null }, error: { message: 'no' } }) },
+  } as unknown as SupabaseClient
+  const fetchImpl = ((_u: string, init?: RequestInit) => {
+    const text = String(init?.body)
+    const b = JSON.parse(text) as { model: string; messages: { content: string }[] }
+    s.sent.push({ model: b.model, body: text })
+    if (s.status !== 200) return Promise.resolve(new Response('PLANTED-MODEL-ERROR', { status: s.status }))
+    let out: unknown
+    if (b.model === WRITER_MODEL) { s.during?.(); out = s.draft } else out = s.look((b.messages[0].content.match(/"line": \d+/g) ?? []).length)
+    return Promise.resolve(Response.json({ model: b.model, stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(out) }] }))
+  }) as typeof fetch
+  const handler = makeHandler({ clients: () => ({ user: client, admin: client }), fetchImpl, now: () => s.now })
+  const res = await handler(new Request('http://localhost/summarize-record', {
+    method: 'POST', headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json' }, body: JSON.stringify({ action, pet_id: PET, timezone: TZ, unsent_rows: false, ...body }),
+  }))
+  return { status: res.status, body: await res.json() }
+}
+const stored = (s: State): Row | undefined => s.tables.record_summaries[0]
+const mine = (s: State) => s.tables.events.filter((e) => e.pet_id === PET && e.event_type !== 'check_in' && !e.deleted_at)
+async function written(p?: Pet): Promise<State> {
+  const s = scene(p)
+  const r = await ask(s, 'write')
+  assertEquals(r.body, { ok: true, written: '2026-12-21' })
+  s.sent = []; s.calls = []; s.rpcs = 0
+  return s
+}
+
+Deno.test('writes a checked answer, and read returns it without a model call', async () => {
+  const s = scene()
+  const w = await ask(s, 'write')
+  assertEquals(w.body, { ok: true, written: '2026-12-21' })
+  assertEquals(s.sent.map((x) => x.model), [WRITER_MODEL, SECOND_LOOK_MODEL])
+  const row = stored(s)!
+  assertEquals((row.note_quotes as Row[]).map((q) => q.quote), ['Yellow with foam'])
+  assert((row.facts as Row[]).slice(1).every((f) => ['vomit_visit', 'vomit_total', 'note_1', 'food_1'].includes(String(f.id))), 'a fact nobody cited was stored')
+  s.sent = []
+  const r = await ask(s, 'read')
+  assertEquals(r.body.ok, true)
+  assertEquals(s.sent, [])
+  assert(JSON.stringify(r.body.answer).includes('Yellow with foam'))
+})
+
+// ── Criterion 19, and the order of the gate ──────────────────────────────────────
+
+Deno.test('with no yes on file, nothing of the owner’s is read, nothing is sent and nothing is written', async () => {
+  const yes = (scope: string, over: Row = {}) => ({ user_id: UID, scope, granted: true, copy_version: RECORD_READING_COPY_VERSION, ...over })
+  const cases: [string, Row[]][] = [
+    ['no rows', []],
+    ['only the boundary', [yes('ai_boundary')]],
+    ['only the reading', [yes('record_reading')]],
+    ['a no to the boundary', [yes('ai_boundary', { granted: false }), yes('record_reading')]],
+    ['a no to the reading', [yes('ai_boundary'), yes('record_reading', { granted: false })]],
+    ['a yes to older words', [yes('ai_boundary'), yes('record_reading', { copy_version: '2026-01-01' })]],
+    ['somebody else’s yes', [yes('ai_boundary', { user_id: OTHER }), yes('record_reading', { user_id: OTHER })]],
+    ['a word for yes', [yes('ai_boundary', { granted: 'true' }), yes('record_reading')]],
+  ]
+  for (const [name, rows] of cases) for (const action of ['read', 'write']) {
+    const s = scene()
+    s.tables.ai_consent = rows
+    const r = await ask(s, action)
+    assertEquals(r.body, { ok: false, reason: 'consent_needed' }, name)
+    assertEquals([s.sent.length, s.rpcs, s.tables.record_summaries.length], [0, 0, 0], name)
+    assertEquals([...new Set(s.calls.map((c) => c.table))], ['ai_consent'], name)
+  }
+  const s = scene(undefined, { fail: new Set(['ai_consent']) })
+  assertEquals((await ask(s, 'write')).body.reason, 'consent_needed')
+  assertEquals(s.sent, [])
+})
+
+Deno.test('a yes withdrawn, or a quoted note deleted, while the model writes: no further request and no row (B1)', async () => {
+  const refusedDraft = { ...DRAFT, more: ['{pet} is fine, {food_1}.'] }
+  const quoted = (s: State) => mine(s).find((e) => e.notes === 'Yellow with foam')!
+  const stops: [string, string, (s: State) => void][] = [
+    ['the reading', 'consent_needed', (s) => { s.tables.ai_consent[1].granted = false }],
+    ['the boundary', 'consent_needed', (s) => { s.tables.ai_consent[0].granted = false }],
+    ['the note deleted', 'source_gone', (s) => { quoted(s).deleted_at = 'x' }],
+    ['the note changed', 'source_gone', (s) => { quoted(s).notes = 'Yellow' }],
+  ]
+  for (const [name, reason, stop] of stops) for (const draft of [DRAFT, refusedDraft]) {
+    const s = scene(undefined, { draft })
+    s.during = () => stop(s)
+    assertEquals((await ask(s, 'write')).body.reason, reason, name)
+    assertEquals([s.sent.length, stored(s)], [1, undefined], `${name}: something was sent after it`)
+  }
+  // A no that lands during the second look sends nothing more and saves nothing.
+  const s = scene()
+  s.look = (n) => { s.tables.ai_consent[1].granted = false; return { lines: Array.from({ length: n }, (_, i) => ({ line: i + 1, problem: 'none' })) } }
+  assertEquals((await ask(s, 'write')).body.reason, 'consent_needed')
+  assertEquals([s.sent.length, stored(s)], [2, undefined])
+})
+
+Deno.test('a child row or a food that is not this owner’s gives no name, rating or dose (B2)', async () => {
+  const p = usual().dose(5, 'Motozol')
+  const s = scene(p)
+  for (const e of mine(s)) {
+    for (const m of e.meals as { food_items: Row }[]) { m.food_items.created_by_user_id = OTHER; m.food_items.product_name = 'PLANTED-FOOD' }
+    for (const m of e.medication_administrations as { medication_items: Row }[]) { m.medication_items.created_by_user_id = OTHER; m.medication_items.generic_name = 'PLANTED-DRUG' }
+  }
+  s.draft = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: [], notes: [], chapters: [] }
+  assertEquals((await ask(s, 'write')).body.ok, true)
+  assert(!/PLANTED/.test(s.sent.map((x) => x.body).join() + JSON.stringify(stored(s))))
+  // Another pet's meal, dose and weigh-in hung on this pet's entries.
+  const t = scene(usual().dose(5, 'Motozol').weigh(20, 4).weigh(3, 5))
+  for (const e of mine(t)) for (const k of ['meals', 'medication_administrations', 'weight_checks']) for (const c of e[k] as Row[]) { c.pet_id = OTHERS_PET; if (k === 'meals') c.intake_rating = 'refused' }
+  t.draft = s.draft
+  assertEquals((await ask(t, 'write')).body.ok, true)
+  const sent = JSON.parse(t.sent[0].body).messages[0].content as string
+  assert(!/refused|Motozol|Whitefish| lb /.test(sent.slice(0, sent.indexOf('</facts>'))), 'another pet’s row was counted')
+})
+
+Deno.test('a mixed bowl: a component on another pet is absent, and another account’s food has no name or label (B2)', async () => {
+  const bowl = (components: Row[]) => {
+    const s = scene()
+    // The bowl is every meal since the visit, so its foods lead the list of foods.
+    for (const e of mine(s).filter((e) => e.event_type === 'meal' && String(e.occurred_at) > '2026-11-20')) {
+      (e.meals as Row[])[0].component_count = components.length
+      e.meal_components = components.map((c, i) => ({ id: `${e.id}-${i}`, pet_id: PET, position: i, share: null, share_source: 'unknown', amount_value: null, amount_unit: null, updated_at: '2026-11-20T00:00:00Z', deleted_at: null, ...c }))
+    }
+    s.draft = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: [], notes: [], chapters: [] }
+    return s
+  }
+  const food = (id: string, name: string, owner = UID) => ({ food_item_id: id, food_label: name, food_items: { id, brand: null, product_name: name, food_type: 'meal', created_by_user_id: owner } })
+  const good = bowl([food('f1', 'Golden Hen'), food('f2', 'Fieldstone Rabbit')])
+  assertEquals((await ask(good, 'write')).body.ok, true)
+  assert(/Golden Hen, logged \d+ times/.test(good.sent[0].body) && good.sent[0].body.includes('Fieldstone Rabbit'), 'the bowl is not read: the case is vacuous')
+  const bad = bowl([food('f1', 'Golden Hen'), food('f2', 'PLANTED food', OTHER), { ...food('f3', 'PLANTED bowl'), pet_id: OTHERS_PET }])
+  assertEquals((await ask(bad, 'write')).body.ok, true)
+  assert(bad.sent[0].body.includes('Golden Hen') && !/PLANTED/.test(bad.sent.map((x) => x.body).join() + JSON.stringify(stored(bad))))
+})
+
+Deno.test('the exact columns read, so a new one is argued here', async () => {
+  const s = scene()
+  await ask(s, 'write')
+  const cols = (t: string) => [...new Set(s.calls.filter((c) => c.table === t && c.op === 'select').map((c) => c.columns))]
+  assertEquals(cols('events'), [
+    'id, event_type, occurred_at, notes, ' +
+    'meals(pet_id, food_item_id, intake_rating, component_count, food_items(id, brand, product_name, food_type, created_by_user_id)), ' +
+    'meal_components(pet_id, id, position, food_item_id, food_label, share, share_source, amount_value, amount_unit, updated_at, deleted_at, food_items(id, brand, product_name, food_type, created_by_user_id)), ' +
+    'weight_checks(pet_id, weight_kg), ' +
+    'medication_administrations!medication_administrations_event_id_fkey(pet_id, medication_id, medication_item_id, adherence, medication_items(generic_name, created_by_user_id))',
+    'id, notes',
+  ])
+  assertEquals(['medications', 'feeding_arrangements', 'vet_visits', 'diet_trials', 'ai_signals', 'pets'].map(cols), [
+    ['id, medication_item_id, drug_name'], ['id, food_item_id, active_from, active_until, created_at, ended_at'], ['id, visited_at'],
+    ['id, started_at, ended_at, completed_at, target_duration_days, target_protein'], ['findings, expires_at'], ['id, user_id, name, sex'],
+  ])
+})
+
+Deno.test('the gate, one refusal at a time, each before anything after it', async () => {
+  const run = async (s: State, reason: string, tables: string[]) => {
+    const r = await ask(s, 'write')
+    assertEquals(r.body.reason, reason)
+    assertEquals([...new Set(s.calls.map((c) => c.table))], tables)
+    assertEquals([s.sent.length, s.rpcs], [0, 0])
+  }
+  const off = scene(); off.tables.app_config = [{ key: 'record_ai', value: { enabled: false, allowlist: [] } }]
+  await run(off, 'flag_off', ['ai_consent', 'app_config'])
+  const missing = scene(); missing.tables.app_config = []
+  await run(missing, 'flag_off', ['ai_consent', 'app_config'])
+  await run(scene(undefined, { fail: new Set(['app_config']) }), 'flag_off', ['ai_consent', 'app_config'])
+  await run(scene(undefined, { fail: new Set(['pets']) }), 'not_found', ['ai_consent', 'app_config', 'pets'])
+  const signedOut = scene(undefined, { uid: null })
+  assertEquals((await ask(signedOut, 'write')).status, 401)
+  assertEquals(signedOut.calls, [])
+})
+
+Deno.test('another account’s pet, a missing one and a malformed id are one answer, and nothing about them is read', async () => {
+  for (const pet_id of [OTHERS_PET, '1c1c1c1c-0000-4000-8000-000000000009', 'x', null, { id: PET }]) for (const action of ['read', 'write']) {
+    const s = scene()
+    s.tables.record_summaries = [{ pet_id: OTHERS_PET, answer: 'PLANTED-OTHER-ANSWER' }]
+    const r = await ask(s, action, { pet_id })
+    assertEquals([r.status, r.body], [404, { ok: false, reason: 'not_found', error: 'not_found' }])
+    assert(s.calls.every((c) => ['ai_consent', 'app_config', 'pets'].includes(c.table)))
+    for (const c of s.calls.filter((c) => c.table === 'pets')) assert(c.filters.includes(`eq user_id ${UID}`), 'the pet is asked for without its owner')
+    assertEquals(s.sent, [])
+  }
+})
+
+Deno.test('every read of the record names the pet, leaves out looks and deleted entries, and none of them is sent', async () => {
+  const s = scene()
+  await ask(s, 'write')
+  for (const c of s.calls.filter((c) => !['ai_consent', 'app_config', 'pets'].includes(c.table) && c.op === 'select')) assert(c.filters.includes(`eq pet_id ${PET}`), c.table)
+  const events = s.calls.find((c) => c.table === 'events')!
+  assert(events.filters.includes('neq event_type check_in') && events.filters.includes('is deleted_at null'))
+  assert(!s.calls.some((c) => c.table === 'looks' || /looks/.test(c.columns)))
+  const sent = s.sent.map((x) => x.body).join('\n')
+  assert(!/PLANTED/.test(sent), 'something that is not this record was sent')
+  for (const id of [PET, UID, ...mine(s).map((e) => String(e.id))]) assert(!sent.includes(id), 'an id was sent')
+})
+
+Deno.test('no action, no zone, or entries still on the phone: nothing', async () => {
+  for (const b of [{ timezone: 'Mars/Base' }, { timezone: undefined }, { unsent_rows: undefined }, { unsent_rows: 'no' }]) assertEquals((await ask(scene(), 'write', b)).status, 400)
+  assertEquals((await ask(scene(), 'summarize')).status, 400)
+  const s = scene()
+  assertEquals((await ask(s, 'write', { unsent_rows: true })).body.reason, 'unsent')
+  assertEquals(s.sent, [])
+  assertEquals((await ask(await written(), 'read', { unsent_rows: true })).body.reason, 'unsent')
+})
+
+// ── The warning ──────────────────────────────────────────────────────────────────
+
+Deno.test('a warning that can’t be read, or isn’t known, means no AI', async () => {
+  const bad: [string, Partial<State>, Row[] | null][] = [
+    ['warning_unread', {}, []],
+    ['warning_unread', { fail: new Set(['ai_signals']) }, null],
+    ['warning_unread', {}, [signal([], -1)]],
+    ['warning_unread', {}, [{ ...signal([]), findings: null }]],
+    ['warning_unread', {}, [signal([{ text: 'x' }])]],
+    ['warning_unread', {}, [signal([{ text: '', finding: { type: 'weight_loss', priorityClass: 'safety' } }])]],
+    ['warning_unread', {}, [signal([{ text: 'x', finding: { type: 'weight_loss' } }])]],
+    ['warning_unknown', {}, [signal([{ text: 'x', finding: { type: 'brand_new', priorityClass: 'safety' } }])]],
+  ]
+  for (const [reason, over, rows] of bad) {
+    const s = scene(undefined, over)
+    if (rows) s.tables.ai_signals = rows
+    assertEquals((await ask(s, 'write')).body.reason, reason)
+    assertEquals([s.sent.length, s.rpcs], [0, 0])
+  }
+})
+
+Deno.test('the second look reads the warning’s own words, and what the warning covers never reaches the writer', async () => {
+  const s = scene(usual().weigh(80, 4.4).weigh(10, 3.7))
+  s.tables.ai_signals = [signal([WEIGHT])]
+  s.draft = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: [], notes: [], chapters: [] }
+  assertEquals((await ask(s, 'write')).body.ok, true)
+  assert(!/ lb|meals logged|Whitefish/.test(s.sent[0].body))
+  assert(s.sent[1].body.includes('8.1 lb on Nov 14'))
+})
+
+Deno.test('one line the second look objects to, or a reply it can’t trust, and nothing is written', async () => {
+  const none = (n: number) => Array.from({ length: n }, (_, i) => ({ line: i + 1, problem: 'none' }))
+  const looks: State['look'][] = [
+    (n) => ({ lines: none(n).map((l, i) => (i === 0 ? { ...l, problem: 'warning' } : l)) }),
+    (n) => ({ lines: none(n).map((l, i) => (i === n - 1 ? { ...l, problem: 'reassures' } : l)) }),
+    (n) => ({ lines: none(n - 1) }), (n) => ({ lines: none(n + 1) }), (n) => ({ lines: none(n).map((l) => ({ ...l, line: 1 })) }),
+    () => ({ lines: [] }), () => ({}), () => null, () => 'fine',
+  ]
+  for (const look of looks) {
+    const s = scene(undefined, { look })
+    assertEquals((await ask(s, 'write')).body.reason, 'second_look')
+    assertEquals(s.sent.length, 2, 'it asked again until it heard yes')
+    assertEquals(stored(s), undefined)
+  }
+  assertEquals(secondLookPasses({ lines: [] }, 0), false)
+  assertEquals(secondLookPasses({ lines: [{ line: 1, problem: 'none' }, { line: 1, problem: 'none' }, { line: 2, problem: 'none' }] }, 2), false, 'a line judged twice')
+})
+
+// ── The draft ────────────────────────────────────────────────────────────────────
+
+Deno.test('a draft that breaks a rule is thrown away, three times at most, and never stored', async () => {
+  const s = scene(undefined, { draft: { ...DRAFT, more: ['{pet} is fine, {food_1}.'] } })
+  assertEquals((await ask(s, 'write')).body, { ok: false, reason: 'rejected' })
+  assertEquals(s.sent.map((x) => x.model), [WRITER_MODEL, WRITER_MODEL, WRITER_MODEL])
+  assert(s.sent[1].body.includes('is not an allowed word'))
+  assertEquals([stored(s), s.rpcs], [undefined, 1])
+})
+
+Deno.test('a model that fails, stops early or answers as another model writes nothing', async () => {
+  const s = scene(undefined, { status: 529 })
+  assertEquals((await ask(s, 'write')).body, { ok: false, reason: 'model_failed' })
+  assertEquals([s.sent.length, stored(s)], [1, undefined])
+  const says = (over: Row) => callModel({ model: 'asked' }, (() => Promise.resolve(Response.json({ model: 'asked', stop_reason: 'end_turn', content: [{ type: 'text', text: '{}' }], ...over }))) as unknown as typeof fetch)
+  assertEquals(await says({}), { ok: true, json: {} })
+  for (const over of [{ model: 'another' }, { stop_reason: 'max_tokens' }, { stop_reason: 'refusal' }, { content: [] }]) assertEquals((await says(over)).ok, false, JSON.stringify(over))
+})
+
+Deno.test('the cap: over it, unknown, or turned off, nothing is sent', async () => {
+  for (const [usage, reason] of [
+    [{ data: [{ day_count: 4, month_count: 4 }], error: null }, 'cap_reached'], [{ data: [{ day_count: 1, month_count: 41 }], error: null }, 'cap_reached'],
+    [{ data: null, error: { message: 'x' } }, 'cap_unknown'], [{ data: [], error: null }, 'cap_unknown'],
+  ] as const) {
+    const s = scene(undefined, { usage })
+    assertEquals((await ask(s, 'write')).body.reason, reason)
+    assertEquals(s.sent, [])
+  }
+  const off = scene()
+  off.tables.app_config.push({ key: 'ai_caps', value: { record_summary: { daily: 0 } } })
+  assertEquals((await ask(off, 'write')).body.reason, 'cap_reached')
+})
+
+Deno.test('a record that could not be read to its end gets nothing', async () => {
+  for (const table of ['events', 'medications', 'feeding_arrangements', 'vet_visits', 'diet_trials']) {
+    for (const over of [{ short: table }, { fail: new Set([table]) }]) {
+      const s = scene(undefined, over)
+      assertEquals((await ask(s, 'write')).body.reason, 'record_incomplete', table)
+      assertEquals(s.sent, [])
+    }
+  }
+  const s = scene()
+  s.tables.events[3].occurred_at = 'soon'
+  assertEquals((await ask(s, 'write')).body.reason, 'record_incomplete')
+})
+
+// ── What a stored answer must still be ───────────────────────────────────────────
+
+Deno.test('a stored answer goes, row and all, once its words are no longer true', async () => {
+  const quoted = (s: State) => mine(s).find((e) => e.notes === 'Yellow with foam')!
+  const edits: [string, string, (s: State) => void][] = [
+    ['the quoted entry deleted', 'quote_gone', (s) => { quoted(s).deleted_at = 'x' }],
+    ['the quoted note changed', 'quote_gone', (s) => { quoted(s).notes = 'Yellow' }],
+    ['a counted entry deleted', 'facts_changed', (s) => { mine(s).filter((e) => e.event_type === 'vomit')[0].deleted_at = 'x' }],
+    ['a counted entry moved', 'facts_changed', (s) => { mine(s).filter((e) => e.event_type === 'vomit')[0].occurred_at = '2026-12-01T15:00:00Z' }],
+    ['a food renamed', 'facts_changed', (s) => { for (const e of mine(s)) for (const m of (e.meals ?? []) as { food_items: Row }[]) m.food_items.product_name = 'Another' }],
+    ['a late entry inside the span', 'facts_changed', (s) => { s.tables.events.push({ ...rowOf(new Pet().sign('vomit', 6).entries[0], PET, UID), id: 'late' }) }],
+    ['a visit removed', 'facts_changed', (s) => { s.tables.vet_visits = [] }],
+    ['an answer from other code', 'malformed', (s) => { (stored(s)!.answer as Row).version = 'record-0' }],
+    ['a yes to other words', 'stale_wording', (s) => { stored(s)!.copy_version = '2026-01-01' }],
+    ['no scope', 'malformed', (s) => { stored(s)!.facts = [] }],
+  ]
+  for (const [name, reason, edit] of edits) {
+    const s = await written()
+    edit(s)
+    const r = await ask(s, 'read')
+    assertEquals(r.body, { ok: false, reason }, name)
+    assertEquals(stored(s), undefined, `${name}: the row stayed`)
+    assertEquals(s.sent, [])
+  }
+})
+
+Deno.test('a stored answer hides, and stays, when something newer would make it comfort', async () => {
+  const later = NOW + 3_600_000
+  const add = (s: State, p: Pet) => { s.tables.events.push({ ...rowOf(p.entries[0], PET, UID), id: 'new', occurred_at: new Date(NOW + 60_000).toISOString() }) }
+  const news: [string, (s: State) => void][] = [
+    ['a new vomit', (s) => add(s, new Pet().sign('vomit', 0))],
+    ['a meal refused', (s) => add(s, new Pet().meal(0, undefined, { rating: 'refused' }))],
+    ['a weigh-in', (s) => add(s, new Pet().weigh(0, 4))],
+    ['a warning that was not there', (s) => { s.tables.ai_signals = [signal([WEIGHT])] }],
+    ['a warning that grew more urgent', (s) => { s.tables.ai_signals = [signal([{ ...WEIGHT, finding: { ...WEIGHT.finding, tier: 'now' } }])] }],
+    ['a visit since', (s) => { s.now = NOW + 2 * DAY_MS; s.tables.ai_signals = [signal([], 100)]; s.tables.vet_visits.push({ id: 'v9', pet_id: PET, visited_at: '2026-12-22', channel: 'in_clinic', deleted_at: null }) }],
+    ['three days', (s) => { s.now = NOW + MAX_AGE_MS + 1; s.tables.ai_signals = [signal([], 100)] }],
+  ]
+  for (const [name, change] of news) {
+    const s = await written()
+    s.now = later
+    change(s)
+    assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'out_of_date' }, name)
+    assertNotEquals(stored(s), undefined, name)
+  }
+  const s = await written()
+  s.now = later
+  add(s, new Pet().meal(0))
+  assertEquals((await ask(s, 'read')).body.ok, true, 'an ordinary meal took the answer down')
+})
+
+Deno.test('an answer written beside a warning goes when that warning moves up', async () => {
+  const s = scene()
+  s.tables.ai_signals = [signal([{ ...WEIGHT, finding: { ...WEIGHT.finding, tier: 'soon' } }])]
+  s.draft = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: [], notes: [], chapters: [] }
+  assertEquals((await ask(s, 'write')).body.ok, true)
+  assertEquals((await ask(s, 'read')).body.ok, true)
+  s.tables.ai_signals = [signal([{ ...WEIGHT, finding: { ...WEIGHT.finding, tier: 'now' } }])]
+  assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'out_of_date' })
+})
+
+Deno.test('a finding’s urgency is read whatever field holds it (adversarial pass 2, C)', () => {
+  const cat = { type: 'intake_decline', priorityClass: 'safety', trigger: 'below_baseline', species: 'cat', daysBelowBaseline: 2, lastFullMealIso: '2026-12-19T10:00:00Z', refusedFoodLabel: 'Harbor Pate', noGoodMeal24h: false }
+  const same = stateOf({ ...cat, daysBelowBaseline: 3, lastFullMealIso: '2026-12-18T10:00:00Z' })
+  assertEquals(stateOf(cat), same, 'a count or a date moved it')
+  assertEquals(stateOf({ ...cat, refusedFoodLabel: 'chicken' }), same, 'a food’s name was kept')
+  assertEquals(stateOf({ flags: ['blood', 'Harbor Pate'] }), 'flags[blood]')
+  assertNotEquals(stateOf({ ...cat, lastFullMealIso: null }), same, 'no full meal on record at all')
+  for (const worse of [{ noGoodMeal24h: true }, { allRefused: true }, { trigger: 'hard_stop' }, { sustainedRefusal: { days: 3 } }, { tier: 'call_now' }, { careState: { state: 'returned' } }, { flags: ['blood'] }]) assertNotEquals(stateOf({ ...cat, ...worse }), same, JSON.stringify(worse))
+})
+
+Deno.test('a cat that stopped eating takes down an answer judged beside the milder warning', async () => {
+  const eats = (o: Row) => signal([{ rank: 0, text: 'x', finding: { type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'below_baseline', ...o } }])
+  const s = scene()
+  s.tables.ai_signals = [eats({})]
+  s.draft = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: [], notes: [], chapters: [] }
+  assertEquals((await ask(s, 'write')).body.ok, true)
+  s.tables.ai_signals = [eats({ noGoodMeal24h: true })]
+  assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'out_of_date' })
+})
+
+Deno.test('an eating warning that turns to “call today” by the clock alone takes the answer down (second look, 3)', async () => {
+  // Good meal 23 hours before the write. The engine's row outlives the crossing here on purpose:
+  // the clock must be enough without it.
+  for (const field of ['lastGoodMealIso', 'lastFullMealIso']) {
+    const s = scene()
+    s.tables.ai_signals = [signal([{ rank: 0, text: 'x', finding: { type: 'intake_decline', priorityClass: 'safety', species: 'cat', trigger: 'below_baseline', noGoodMeal24h: false, [field]: new Date(NOW - 23 * 3_600_000).toISOString() } }], 100)]
+    s.draft = { summary: ['{pet} had {vomit_visit}, and {vomit_total}.'], more: [], notes: [], chapters: [] }
+    assertEquals((await ask(s, 'write')).body.ok, true)
+    s.now = NOW + 30 * 60_000
+    assertEquals((await ask(s, 'read')).body.ok, true, 'still inside the day')
+    s.now = NOW + 2 * 3_600_000
+    assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'out_of_date' }, field)
+  }
+})
+
+Deno.test('a warning row past its hour is unread on a read too', async () => {
+  const s = await written()
+  s.now = NOW + 6 * 3_600_000
+  assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'warning_unread' })
+  assertNotEquals(stored(s), undefined)
+})
+
+Deno.test('reading a stored answer with the warning unread shows nothing and keeps the row', async () => {
+  const s = await written()
+  s.tables.ai_signals = []
+  assertEquals((await ask(s, 'read')).body, { ok: false, reason: 'warning_unread' })
+  assertNotEquals(stored(s), undefined)
+})
+
+Deno.test('a new one is written only when it is due', async () => {
+  const s = await written()
+  s.now = NOW + 3_600_000
+  assertEquals((await ask(s, 'write')).body.reason, 'fresh')
+  s.now = NOW + DAY_MS + 1
+  s.tables.ai_signals = [signal([], 48)]
+  assertEquals((await ask(s, 'write')).body.reason, 'unchanged')
+  assertEquals([s.sent.length, s.rpcs], [0, 0])
+  s.tables.events.push({ ...rowOf(new Pet().meal(0).entries[0], PET, UID), id: 'new', occurred_at: new Date(NOW + 60_000).toISOString() })
+  assertEquals((await ask(s, 'write')).body.ok, true)
+})
+
+Deno.test('the database’s own refusals are each no summary this time', async () => {
+  for (const [message, reason] of [['record_summaries: no_consent', 'no_consent'], ['record_summaries: source_gone', 'source_gone'], ['deadlock detected', 'write_refused']]) {
+    assertEquals((await ask(scene(undefined, { writeError: message }), 'write')).body, { ok: false, reason })
+  }
+})
+
+// ── What is said out loud ────────────────────────────────────────────────────────
+
+Deno.test('no log line and no refusal holds a word of the owner’s, the model’s or the database’s', async () => {
+  const lines: string[] = []
+  const real = { log: console.log, warn: console.warn, error: console.error, info: console.info }
+  for (const k of ['log', 'warn', 'error', 'info'] as const) console[k] = (...a: unknown[]) => { lines.push(a.map(String).join(' ')) }
+  const said: string[] = []
+  try {
+    const go = async (s: State, action = 'write') => { const r = await ask(s, action); if (!r.body.ok) said.push(JSON.stringify(r.body)) }
+    await go(scene())
+    await go(scene(undefined, { draft: { ...DRAFT, more: ['PLANTED-DRAFT {food_1}.'] } }))
+    await go(scene(undefined, { status: 500 }))
+    await go(scene(undefined, { look: () => ({ lines: 'PLANTED' }) }))
+    for (const t of ['app_config', 'pets', 'ai_signals', 'events', 'record_summaries']) await go(scene(undefined, { fail: new Set([t]) }))
+    await go(scene(undefined, { writeError: 'PLANTED-DB-ERROR' }))
+    const s = await written(); mine(s).find((e) => e.notes === 'Yellow with foam')!.notes = 'x'; await go(s, 'read')
+  } finally {
+    Object.assign(console, real)
+  }
+  assert(lines.length >= 10, 'nothing was logged: the test is vacuous')
+  // The logger's own rule, whoever calls it: a string that is no code is not printed.
+  const kept: string[] = []
+  console.log = (x: unknown) => { kept.push(String(x)) }
+  try { logEvent({ event: 'done', reason: 'Juniper', pet: PET, note: 'PLANTED' }) } finally { console.log = real.log }
+  assertEquals(kept, [JSON.stringify({ fn: 'summarize-record', event: 'done', reason: '[x]', pet: PET })])
+  for (const l of [...lines, ...said]) for (const word of ['PLANTED', 'Yellow', 'Juniper', 'Whitefish', 'vomits', UID]) assert(!l.includes(word), l)
+})

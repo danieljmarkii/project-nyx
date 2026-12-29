@@ -50,6 +50,12 @@ const VISIT_SUMMARY_GATED: Record<string, string> = {
   'summarize-visit/model.ts': 'the visit summary: readConsent (both scopes) → entitlement → cap → callModel',
 }
 
+// Record's written summary (CUL-3338): both the ai_boundary yes and the record_reading yes
+// (migration 137), read by this module's own `readRecordReadingConsent`. Its chain is pinned below.
+const RECORD_GATED: Record<string, string> = {
+  'summarize-record/model.ts': 'Record\'s summary: readRecordReadingConsent (both scopes) → flag → ownership → cap → callModel',
+}
+
 // The endpoint, the key, and the two headers every Anthropic request must carry: a URL or
 // a key name can be built out of pieces, the mandatory `anthropic-version` header and the
 // `x-api-key` header far less plausibly (rls-privacy-reviewer, proved by mutation).
@@ -66,7 +72,38 @@ Deno.test('consent guard — every file that reaches Anthropic is registered, an
     if (rel === '_shared/aiConsent.ts') continue // the reader itself names neither
     if (REACHES_ANTHROPIC.test(blankComments(await Deno.readTextFile(url)))) found.push(rel)
   }
-  assertEquals(found.sort(), [...Object.keys(REGISTERED), ...Object.keys(SUMMARY_GATED), ...Object.keys(VISIT_SUMMARY_GATED)].sort())
+  assertEquals(found.sort(), [...Object.keys(REGISTERED), ...Object.keys(SUMMARY_GATED), ...Object.keys(VISIT_SUMMARY_GATED), ...Object.keys(RECORD_GATED)].sort())
+})
+
+Deno.test('consent guard — Record\'s summary: both yeses for the verified uid, before the flag, the pet, the cap and any model call', async () => {
+  const index = await read('summarize-record/index.ts')
+  assert(/import \{ readRecordReadingConsent \} from '\.\.\/_shared\/aiConsent\.ts'/.test(index), 'the shared reader is not imported')
+  const body = index.slice(index.indexOf('function handle('), index.indexOf('async function write('))
+  const steps = ['user.auth.getUser()', 'uid = data.user.id', 'if (!(await readRecordReadingConsent(admin, uid, RECORD_READING_COPY_VERSION))) return', 'await readConfig(admin, uid)', 'await readOwnership(admin, uid, body.pet_id)', 'await readRow(admin, owned.petId)', 'await readRecord(admin, owned)', 'await write(']
+  const at = steps.map((x) => body.indexOf(x))
+  assert(at.every((n) => n > 0), `a step left the handler: ${steps[at.findIndex((n) => n <= 0)]}`)
+  assertEquals([...at].sort((a, b) => a - b), at, 'the gate is out of order')
+  assert(!body.includes('callModel('), 'the handler calls the model outside write')
+  // write() is reached from that one place, and asks the cap before the first call.
+  assertEquals(index.split('await write(').length - 1, 1, 'a second way into write')
+  const write = index.slice(index.indexOf('async function write('))
+  assert(write.indexOf('await recordUsage(user, owned.petId, caps)') > 0 && write.indexOf('await recordUsage(') < write.indexOf('callModel('), 'a model call before the cap')
+  // ... and both yeses again before every request and before the save (CUL-3338, B1).
+  const parts = write.split('await callModel(')
+  assertEquals(parts.length - 1, 2, 'a model call was added: ask before it, and count it here')
+  for (const before of parts.slice(0, -1)) assert(/const stop = await mayNotSend\(\)\s*if \(stop\) return none\(stop, owned\.petId\)\s*const \w+ = $/.test(before), 'a request leaves without asking again')
+  assert(/const mayNotSend = async \(\)[^=]*=>\s*!\(await readRecordReadingConsent\(admin, uid, RECORD_READING_COPY_VERSION\)\) \? 'consent_needed'/.test(write), 'mayNotSend no longer asks for the yes')
+  const last = parts[2]
+  assert(last.indexOf('readRecordReadingConsent(admin, uid, RECORD_READING_COPY_VERSION)') > 0 && last.indexOf('readRecordReadingConsent(') < last.indexOf('.upsert('), 'the yes is not asked again before the save')
+  assertEquals((await read('summarize-record/model.ts')).split('fetchWithTimeout(').length - 1, 1, 'a second fetch in model.ts')
+  for await (const url of sourceFiles(ROOT)) {
+    const rel = url.pathname.slice(ROOT.pathname.length)
+    if (!rel.startsWith('summarize-record/') || rel.includes('testutil')) continue
+    const src = await read(rel)
+    if (rel !== 'summarize-record/model.ts' && rel !== 'summarize-record/index.ts') assert(!src.includes('callModel('), `${rel} calls the model`)
+    assert(!/from\(\s*['"`](?:ai_consent|looks)['"`]|\blooks\s*\(/.test(src), `${rel} reads consent by hand, or a look`)
+    if (rel !== 'summarize-record/log.ts') assert(!/console\./.test(src), `${rel} logs outside log.ts`)
+  }
 })
 
 Deno.test('consent guard — the visit summary: both scopes for the verified uid, before the cap and the one model call', async () => {

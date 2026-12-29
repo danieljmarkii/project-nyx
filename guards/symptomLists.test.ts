@@ -83,6 +83,8 @@ const REGISTERED: Record<string, string> = {
   'supabase/functions/generate-report/render.ts':
     'symptomLabel switch — report display labels (guard-discovered 2026-08-27; safe humanizing default; proper cough/sneeze labels are 3b report co-work)',
   'supabase/functions/ask/tools.ts': 'ASK_SYMPTOM_TYPES — Ask server counts (G5; edits with 3b)',
+  'supabase/functions/summarize-record/facts.ts':
+    'SIGNS + SIGN_DOMAINS — Record\'s written summary (CUL-3338): the signs it may count, with the page\'s nouns, and which of them a live warning takes away; its walk rows are in constants/eventTypes.membership.test.ts',
   'supabase/functions/analyze-stool/index.ts':
     'concurrent-context event set (guard-discovered 2026-08-27; per-incident context contract, not W1 membership — a cough row here is its own future per-leaf call)',
 };
