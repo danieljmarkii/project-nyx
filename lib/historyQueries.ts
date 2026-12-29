@@ -639,6 +639,12 @@ function compareRows(a: HistoryRow, b: HistoryRow): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+/** The local day a row sits on: a look on its own `local_day`, the day the facts' `looked`
+ *  reads; every other row on the local day of its parsed instant. */
+function localDayOfRow(r: { event_type: string; occurred_at: string; look_local_day: string | null }): string | null {
+  return r.event_type === LOOK_EVENT_TYPE && isDayKey(r.look_local_day) ? r.look_local_day : dayOfInstant(r.occurred_at);
+}
+
 /** Every row the scope shows on the days of `range`, as whole days, newest first. */
 async function readDays(
   petId: string,
@@ -670,9 +676,7 @@ async function readDays(
   const rows = await withMealBowls(getDb(), raw);
   const byDay = new Map<string, HistoryRow[]>();
   for (const r of rows) {
-    // A look sits on its own `local_day`, the day the facts' `looked` reads; every other
-    // row on the local day of its parsed instant.
-    const day = r.event_type === LOOK_EVENT_TYPE && isDayKey(r.look_local_day) ? r.look_local_day : dayOfInstant(r.occurred_at);
+    const day = localDayOfRow(r);
     if (day === null || !inRange(day, range)) continue;
     const courseKey = keys.get(r.id) ?? null;
     if (scope.filter.kind === 'course' && courseKey !== scope.filter.courseKey) continue;
@@ -738,6 +742,44 @@ export async function readLookRows(petId: string, range: DayRange): Promise<Map<
   const scope: DayPageScope = { range, filter: { kind: 'noticed' }, search: null };
   for (const day of await readDays(petId, scope, range, [])) out.set(day.day, day.rows);
   return out;
+}
+
+/** The filters a Record view is made of (`viewFiltersOf`): what a walk reads. */
+export type WalkFilter = Extract<HistoryFilter, { kind: 'all' } | { kind: 'type' } | { kind: 'noticed' }>;
+
+/** One step of a walk: an entry and the local day it sits on. */
+export interface WalkEntry {
+  id: string;
+  day: string;
+}
+
+/**
+ * Every entry these filters show, oldest first (CUL-3332; docs/nyx-record-requirements.md §3):
+ * what Earlier and Later step along. The page's own condition per filter, its own day for a
+ * row and its own order within a day, so a walk holds exactly the entries the list shows and
+ * the counts count. An entry dated after `today` is in no window (`lib/historyWindows.ts`),
+ * so it is in no walk. Four columns and one join: it is read each time an entry opens.
+ * Rejects on a failed read.
+ */
+export async function readWalk(petId: string, filters: readonly WalkFilter[], today: string): Promise<WalkEntry[]> {
+  const found = new Map<string, WalkEntry & { ms: number }>();
+  for (const filter of filters) {
+    const where = filterCondition(filter);
+    const rows = await getDb().getAllAsync<{ id: string; event_type: string; occurred_at: string; look_local_day: string | null }>(
+      `SELECT e.id, e.event_type, e.occurred_at, lk.local_day AS look_local_day
+         FROM events e
+         LEFT JOIN looks lk ON lk.event_id = e.id
+        WHERE e.pet_id = ? AND ${where.sql}`,
+      [petId, ...where.params],
+    );
+    for (const r of rows) {
+      const day = localDayOfRow(r);
+      if (day !== null && day <= today) found.set(r.id, { id: r.id, day, ms: Date.parse(r.occurred_at) });
+    }
+  }
+  return [...found.values()]
+    .sort((a, b) => (a.day !== b.day ? (a.day < b.day ? -1 : 1) : a.ms - b.ms || (a.id < b.id ? -1 : 1)))
+    .map(({ id, day }) => ({ id, day }));
 }
 
 /**

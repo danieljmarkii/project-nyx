@@ -67,6 +67,9 @@ import { IntakeQuestion } from '../../components/event/IntakeQuestion';
 import { destructiveConfirm } from '../../lib/haptics';
 import { Badge, EmptyState, Header, PhotoViewer, SectionLabel } from '../../components/ui';
 import { ThemedText } from '../../components/ui/ThemedText';
+import { AroundIt } from '../../components/record/AroundIt';
+import { EntryPager, pagerPins } from '../../components/record/EntryPager';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { LinksSlot } from '../../components/links/LinksSection';
 import { visitClipLogName } from '../../lib/visitClips';
 import { showsLinksSection } from '../../lib/linkCards';
@@ -190,11 +193,21 @@ const REVEAL_SETTLE_MS = 400;
 const HEADER_ACTION_MAX_SCALE = 1.5;
 
 export default function EventDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, view } = useLocalSearchParams<{ id: string; view?: string | string[] }>();
+  const windowHeight = useWindowFrame().height;
+  // Record (CUL-3332): Earlier / Later and Around it. Off, neither is mounted and neither reads.
+  const recordOn = useAllowlistFlag('record');
+  // A rating or a dose's state saved here: Around it reads again.
+  const [saves, setSaves] = useState(0);
+  // The pager's bar, under the scroll frame. The Snackbar's band is measured from the window's
+  // foot, so the part of it over the bar is not over the frame. Counted only while the bar is
+  // pinned there: a height kept after it went would leave a heads-up under a message, spent.
+  const [pagerHeight, setPagerHeight] = useState(0);
+  const pagerPinned = recordOn && pagerPins(windowHeight, PixelRatio.getFontScale());
   const { removeFromToday } = useEventStore();
   const { pets } = usePetStore();
   // The hero keeps the phone's crop at regular (CUL-2238); exactly HERO_HEIGHT on a phone.
-  const heroHeight = eventHeroHeightFor(useLayoutClass().width, useColumnWidth(), useWindowFrame().height);
+  const heroHeight = eventHeroHeightFor(useLayoutClass().width, useColumnWidth(), windowHeight);
   const heroStyle = heroHeight === HERO_HEIGHT ? styles.hero : [styles.hero, { height: heroHeight }];
 
   const [event, setEvent] = useState<TimelineRow | null>(null);
@@ -327,7 +340,7 @@ export default function EventDetailScreen() {
   // under its last row. The room stays until the record is left: taking it away as the
   // message fades would drop the content under the owner's thumb (team call on CUL-3243).
   const snackSeat = useTransientSeat(false);
-  const bandInset = snackbarBandInset({ seat: snackSeat, tabHeight: TAB_HEIGHT, fontScale: PixelRatio.getFontScale() });
+  const bandInset = Math.max(0, snackbarBandInset({ seat: snackSeat, tabHeight: TAB_HEIGHT, fontScale: PixelRatio.getFontScale() }) - (pagerPinned ? pagerHeight : 0));
   const [footRoom, setFootRoom] = useState(0);
   const footRoomRef = useRef(0);
   const gainFootRoom = useCallback(async () => {
@@ -561,6 +574,7 @@ export default function EventDetailScreen() {
     try {
       // The shared write path, which also refreshes the Signal (CUL-1087).
       await rateMealIntake(event.id, next);
+      setSaves((n) => n + 1);
     } catch (e) {
       console.error('[event-detail] failed to update intake rating:', e);
       setIntakeRating(prev);
@@ -580,6 +594,7 @@ export default function EventDetailScreen() {
     setAdherence(next);
     try {
       await rateDoseAdherence(event.id, next);
+      setSaves((n) => n + 1);
     } catch (e) {
       console.error('[event-detail] failed to update adherence:', e);
       setAdherence(prev);
@@ -608,6 +623,7 @@ export default function EventDetailScreen() {
     setHowGiven(next);
     try {
       await recordDoseHowGiven(event.id, next);
+      setSaves((n) => n + 1);
     } catch (e) {
       console.error('[event-detail] failed to update vehicle:', e);
       setHowGiven(prev);
@@ -1033,6 +1049,19 @@ export default function EventDetailScreen() {
     ? [dose.brandName, dose.strength].filter(Boolean).join(' · ') || null
     : null;
 
+  // Along the view this entry was opened from (`view`), or its own type. Pinned at the foot, or
+  // the record's last row where a pinned bar would cover the read (`pagerPins`).
+  const pager = recordOn ? (
+    <EntryPager
+      eventId={event.id}
+      petId={event.pet_id}
+      eventType={event.event_type}
+      occurredAt={event.occurred_at}
+      view={typeof view === 'string' ? view : null}
+      onHeight={pagerPinned ? setPagerHeight : undefined}
+    />
+  ) : null;
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       {/* P1 (CUL-1912): Edit is the header's trailing action, and the pinned footer is gone,
@@ -1441,6 +1470,19 @@ export default function EventDetailScreen() {
             </View>
           ) : null}
 
+          {/* What else was logged within four hours, the same day: times, never a cause. */}
+          {recordOn ? (
+            <AroundIt
+              eventId={event.id}
+              petId={event.pet_id}
+              eventType={event.event_type}
+              occurredAt={event.occurred_at}
+              revision={saves}
+              species={lookPet?.species}
+              sex={lookPet?.sex}
+            />
+          ) : null}
+
           {/* P1: Remove is the record's last row, one confirm away and furthest from the
               thumb, which suits a destructive action. The box carries the 44pt floor. */}
           <TouchableOpacity
@@ -1453,8 +1495,11 @@ export default function EventDetailScreen() {
             <ThemedText style={styles.removeRowText}>{removeRowLabel(event, label)}</ThemedText>
           </TouchableOpacity>
         </View>
+        {recordOn && !pagerPinned ? pager : null}
       </ScrollView>
       </View>
+
+      {pagerPinned ? pager : null}
 
       {/* Fullscreen photo viewer */}
       <PhotoViewer
