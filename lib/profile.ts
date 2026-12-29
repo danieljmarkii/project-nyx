@@ -265,10 +265,11 @@ export type ClaimNameResult =
 // copy: a name is parked at sign up and only ever removed, so with none here and none held on
 // this phone an ordinary launch costs no request.
 //
-// ONLY BEFORE ONBOARDING IS DONE. An empty profile looks the same whether her name never
-// arrived or she cleared it in Settings, on this build or an older one. Settings opens only
-// after onboarding, so until `onboarding_completed_at` is set an empty profile is one that was
-// never filled; from then on it is left alone and the report shows her email, as Settings says.
+// ONLY BEFORE SETTINGS CAN OPEN. An empty profile looks the same whether her name never
+// arrived or she cleared it in Settings, on this build or an older one. `decideOnboarding`
+// (lib/onboarding.ts) opens the app once onboarding is marked done or she has a pet, so before
+// both an empty profile is one that was never filled. After either it is left alone and the
+// report shows her email, as Settings says. Archived pets count: she had the app open.
 export async function claimSignUpName(
   userId: string,
   sessionUser: Pick<User, 'email' | 'user_metadata'> | null,
@@ -290,9 +291,15 @@ async function claimName(userId: string): Promise<ClaimNameResult> {
   const name = (await readTypedName(user.email)) ?? ownerNameFromMetadata(user.user_metadata);
   const displayName = name && deriveDisplayName(name.firstName, name.lastName);
   let written = false;
-  if (name && displayName) {
+  const { data: pets, error: petsError } = await supabase
+    .from('pets').select('id').eq('user_id', userId).limit(1);
+  if (petsError || !pets) {
+    console.warn('[profile] pets read failed:', petsError?.message ?? 'no answer');
+    return { status: 'error' };
+  }
+  if (name && displayName && pets.length === 0) {
     // One statement checks and fills, so a name saved, or cleared, on another phone a moment
-    // ago is never undone.
+    // ago is not undone.
     const { data, error } = await supabase
       .from('user_profiles')
       .update({ first_name: name.firstName || null, last_name: name.lastName || null, display_name: displayName })
@@ -350,13 +357,9 @@ export type OnboardingCompleteResult =
 // completion write fails is never re-onboarded — they just fall through the legacy
 // path on the next cold start. We still surface the error (no silent failure) so
 // the miss is visible, rather than pretending the durable flag was set.
-//
-// Waits for a sign up name still being claimed: this flag is what ends the claim.
-export function markOnboardingComplete(userId: string): Promise<OnboardingCompleteResult> {
-  return oneAtATime(() => writeOnboardingComplete(userId));
-}
-
-async function writeOnboardingComplete(userId: string): Promise<OnboardingCompleteResult> {
+export async function markOnboardingComplete(
+  userId: string,
+): Promise<OnboardingCompleteResult> {
   const completedAt = new Date().toISOString();
   const { error } = await supabase
     .from('user_profiles')

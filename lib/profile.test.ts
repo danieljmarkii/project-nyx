@@ -9,7 +9,8 @@ import {
   syncUserTimezone,
 } from './profile';
 import { supabase } from './supabase';
-import { clearTypedNames, holdTypedName, readTypedName } from './typedName';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { holdTypedName, readTypedName } from './typedName';
 
 // Mock the Supabase client module wholesale — replacing it before profile.ts
 // imports it also dodges the real module's fail-fast env-var check + AppState
@@ -285,12 +286,13 @@ function account(start: { parked?: Record<string, unknown>; row?: Row | null; si
   const a = {
     signedInAs: start.signedInAs ?? USER_ID,
     beforeWrite: async () => {},
+    pets: [] as { id: string }[],
     parked: { ...(start.parked ?? {}) } as Record<string, unknown>,
     row: (start.row === undefined ? { ...EMPTY } : start.row) as Row | null,
-    fail: new Set<'getUser' | 'updateUser' | 'write'>(),
+    fail: new Set<'getUser' | 'updateUser' | 'pets' | 'write'>(),
     calls: [] as string[],
   };
-  const err = (op: 'getUser' | 'updateUser' | 'write') => {
+  const err = (op: 'getUser' | 'updateUser' | 'pets' | 'write') => {
     a.calls.push(op);
     return a.fail.has(op) ? { message: `${op} failed` } : null;
   };
@@ -305,7 +307,12 @@ function account(start: { parked?: Record<string, unknown>; row?: Row | null; si
     if (!error) for (const [k, v] of Object.entries(data)) { if (v === null) delete a.parked[k]; else a.parked[k] = v; }
     return { data: {}, error };
   });
-  mockedFrom.mockImplementation(() => ({
+  mockedFrom.mockImplementation((table: string) => table === 'pets' ? {
+    select: () => ({ eq: (col: string, id: string) => {
+      expect([col, id]).toEqual(['user_id', USER_ID]);
+      return { limit: async () => { const error = err('pets'); return { data: error ? null : a.pets, error }; } };
+    } }),
+  } : ({
     // The claim's one statement: an update filtered on the row's id and on columns being null.
     update: (cols: Row) => {
       const nulls: (keyof Row)[] = [];
@@ -339,7 +346,7 @@ const session = (user_metadata: Record<string, unknown> = ADA) => ({ email: EMAI
 const ADA_ROW: Row = { display_name: 'Ada Okafor', first_name: 'Ada', last_name: 'Okafor' };
 
 describe('the owner name, across sign up, sign in and Settings', () => {
-  beforeEach(async () => { jest.spyOn(console, 'warn').mockImplementation(() => {}); await clearTypedNames(); });
+  beforeEach(async () => { jest.spyOn(console, 'warn').mockImplementation(() => {}); await AsyncStorage.clear(); });
 
   it('a name typed at sign up reaches all three columns on the first sign in, and its copy goes', async () => {
     const a = account({ parked: { ...ADA, theme: 'kept' } });
@@ -421,6 +428,14 @@ describe('the owner name, across sign up, sign in and Settings', () => {
     expect(await readTypedName(EMAIL)).toBeNull();
   });
 
+  it('with a pet and onboarding never marked done, Settings has been open, so nothing is filled', async () => {
+    const a = account({ parked: ADA });
+    a.pets = [{ id: 'p1' }];
+    expect(await claimSignUpName(USER_ID, session())).toEqual({ status: 'settled' });
+    expect(a.row).toEqual(EMPTY);
+    expect(a.parked).toEqual({});
+  });
+
   it.each([
     ['display_name', { ...EMPTY, display_name: 'Ada Bello' }],
     ['first_name', { ...EMPTY, first_name: 'Ada Bello' }],
@@ -479,7 +494,7 @@ describe('the owner name, across sign up, sign in and Settings', () => {
     expect(a.row).toEqual({ display_name: 'Ada van der Berg', first_name: 'Ada van der Berg', last_name: null });
   });
 
-  it.each(['getUser', 'write'] as const)('a claim that fails at %s keeps the copy and works next time', async (op) => {
+  it.each(['getUser', 'pets', 'write'] as const)('a claim that fails at %s keeps the copy and works next time', async (op) => {
     const a = account({ parked: ADA });
     a.fail.add(op);
     expect(await claimSignUpName(USER_ID, session())).toEqual({ status: 'error' });
@@ -506,7 +521,7 @@ describe('the owner name, across sign up, sign in and Settings', () => {
     expect(a.parked).toEqual(ADA);
   });
 
-  it('a Settings save or read, and the end of onboarding, wait for a slow claim', async () => {
+  it('a Settings save or read waits for a slow claim', async () => {
     const a = account({ parked: ADA });
     let release = () => {};
     let reached = () => {};
@@ -514,17 +529,15 @@ describe('the owner name, across sign up, sign in and Settings', () => {
     a.beforeWrite = () => { reached(); return new Promise<void>((r) => { release = r; }); };
     const claim = claimSignUpName(USER_ID, session());
     await writing;
-    const done = markOnboardingComplete(USER_ID);
     const read = fetchDisplayName(USER_ID);
     const save = saveOwnerName(USER_ID, 'Ada Bello');
     await new Promise((r) => setTimeout(r, 0));
     expect(a.row).toEqual(EMPTY); // the save has not gone out under the claim
     release();
     expect(await claim).toEqual({ status: 'written' });
-    await done;
     expect(await read).toEqual({ status: 'ok', displayName: 'Ada Okafor' });
     await save;
-    expect(a.row).toMatchObject({ display_name: 'Ada Bello', onboarding_completed_at: expect.any(String) });
+    expect(a.row).toMatchObject({ display_name: 'Ada Bello' });
   });
 });
 

@@ -8,11 +8,12 @@ import { claimSignUpName } from '../lib/profile';
 // another device, a failed code exchange or one failed write lost the name, and the vet
 // report printed her account email instead.
 //
-// Runs when a session starts, then every few seconds and on each return to the app until it
-// settles: the claim ends when onboarding does, so a failed write is tried again well inside it. Keyed on the user id, as useSyncTimezone is. It waits out a
+// Runs when a session starts, then after a growing wait and on each return to the app until it
+// settles: the claim ends once she has added a pet, so a failed write is tried again soon. Keyed on the user id, as useSyncTimezone is. It waits out a
 // password reset: removing the parked copy emits USER_UPDATED, and the root listener routes
 // every session event to the reset form while one is under way.
-const RETRY_MS = 10_000;
+const FIRST_RETRY_MS = 5_000;
+const LAST_RETRY_MS = 5 * 60_000;
 
 export function useClaimSignUpName() {
   const userId = useAuthStore((s) => s.user?.id);
@@ -22,6 +23,7 @@ export function useClaimSignUpName() {
     if (!userId || resetting) return;
     let over = false;
     let running = false;
+    let wait = FIRST_RETRY_MS;
     let retry: ReturnType<typeof setTimeout> | undefined;
 
     const run = async () => {
@@ -35,7 +37,9 @@ export function useClaimSignUpName() {
         console.warn('[profile] sign up name claim failed:', e);
       }
       running = false;
-      if (!over) retry = setTimeout(() => void run(), RETRY_MS);
+      if (over) return;
+      retry = setTimeout(() => void run(), wait);
+      wait = Math.min(wait * 2, LAST_RETRY_MS);
     };
 
     void run();
