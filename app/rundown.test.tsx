@@ -37,6 +37,7 @@ let mockRecordOn = false;
 jest.mock('../hooks/useAppConfig', () => ({ useAllowlistFlag: (key: string) => key === 'record' && mockRecordOn }));
 jest.mock('../store/petStore', () => {
   const state = { activePet: { id: 'p1', name: 'Mochi' } };
+  Object.assign(state, { petsLoaded: true, pets: [{ id: 'p1', name: 'Mochi' }, { id: 'p2', name: 'Luna' }] });
   return {
     usePetStore: Object.assign(
       (selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state),
@@ -184,6 +185,26 @@ describe('the appetite tile, a door to Patterns (CUL-3335)', () => {
     });
     const { findByLabelText } = render(<RundownScreen />);
     fireEvent.press(await findByLabelText(/^Appetite:/));
+    expect((router.push as jest.Mock).mock.calls).toEqual([[href]]);
+  });
+});
+
+describe('the weight tile (CUL-3354)', () => {
+  afterEach(() => { mockParams = {}; });
+  const card = { pathname: PROFILE_ROUTE, params: { focus: 'weight', ts: expect.any(String) } };
+  const weightView = { pathname: '/(tabs)/history', params: { type: 'weight_check', ts: expect.any(String) } };
+  it.each([
+    ['closed', false, undefined, card],
+    ['open: Record\'s Weight view', true, undefined, weightView],
+    // A door that named no pet would show the pet on screen as the other one's weights, so it
+    // asks for nothing (CUL-1252 is whether it may switch the pet).
+    ['closed, a rundown about another pet', false, 'p2', card],
+    ['open, a rundown about another pet', true, 'p2', '/(tabs)/history'],
+  ])('record %s', async (_name, open, subject, href) => {
+    mockRecordOn = open;
+    if (subject) mockParams = { subject };
+    const { findByLabelText } = render(<RundownScreen />);
+    fireEvent.press(await findByLabelText(/^Weight:/));
     expect((router.push as jest.Mock).mock.calls).toEqual([[href]]);
   });
 });
