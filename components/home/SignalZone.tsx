@@ -659,6 +659,12 @@ export function SignalZone({
   const openSignal = useCallback(
     (finding: SignalFinding) => {
       if (!petId) return;
+      // A weight warning's evidence is the readings, and the list of them is the screen that
+      // exists for it today (CUL-1414).
+      if (finding.type === 'weight_loss') {
+        router.push({ pathname: '/weight-history', params: { petId } });
+        return;
+      }
       router.push(signalScreenHref(petId, foldIdentity(finding)));
     },
     [petId],
@@ -680,8 +686,7 @@ export function SignalZone({
   const rendered = visibleFindings(findings, withholdFallingVomit, Date.now(), trialAnchor);
   const drawn = rendered.filter((f) => hasSignalTitleRule(f.finding));
   // A SAFETY finding is never routed to the quiet line, titled or not (adversarial pass, PR-21):
-  // the server can carry a safety type this build has no row for (`weight_loss`, dark behind
-  // engines_v3_en8), and "No pattern right now" over it would assert the opposite of what the
+  // the server can carry a safety type this build has no row for, and "No pattern right now" over it would assert the opposite of what the
   // record holds. It keeps `live` — the shipped behaviour for an untitled set — never the quiet line.
   const holdsLive = drawn.length + rendered.filter((f) => f.finding.priorityClass === 'safety' && !hasSignalTitleRule(f.finding)).length;
   const displayState = deriveDisplayState(holdsLive, eventCount, hasRecentActivity, hasSubstantialHistory);

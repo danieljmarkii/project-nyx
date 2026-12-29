@@ -705,14 +705,14 @@ describe('SignalZone — the first gap warning plays no celebration (CUL-1937)',
 // Adversarial pass, PR-21: a safety finding this build cannot title must never fall to a
 // quiet line that asserts "No pattern right now" over it.
 describe('SignalZone — an untitled SAFETY finding holds live', () => {
-  const weightLoss = {
+  const untitledSafety = {
     rank: 0,
-    text: 'Nyx has lost weight between two weigh-ins.',
-    finding: { type: 'weight_loss', priorityClass: 'safety' },
+    text: 'A warning this build has no words for.',
+    finding: { type: 'someday_loss', priorityClass: 'safety' },
   } as unknown as CachedFinding;
 
   it('never reads "No pattern right now" or "Too early to tell" over it', () => {
-    mockUseSignal.mockReturnValue(signalState({ displayState: 'no_pattern', findings: [weightLoss] }));
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'no_pattern', findings: [untitledSafety] }));
     const view = render(<SignalZone />);
     expect(view.queryByText(NO_PATTERN_HEADLINE)).toBeNull();
     expect(view.queryByText(QUIET_TOO_EARLY_HEADER)).toBeNull();
@@ -724,17 +724,59 @@ describe('SignalZone — an untitled SAFETY finding holds live', () => {
       status: 'ready',
       facts: { refusedRecently: true, vomitCount24h: 0, lethargyRecently: false },
     });
-    mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [weightLoss] }));
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'stale', findings: [untitledSafety] }));
     const view = render(<SignalZone />);
     expect(await view.findByText(SIGNAL_DOOR_CALL_TODAY)).toBeTruthy();
     expect(view.queryByTestId('signal-zone-patterns')).toBeNull();
   });
 
   it('control: an untitled INSIGHT alone does fall to the quiet line (CUL-1941)', () => {
-    const untitledInsight = { ...weightLoss, finding: { type: 'gap_shortening', priorityClass: 'insight' } } as unknown as CachedFinding;
+    const untitledInsight = { ...untitledSafety, finding: { type: 'gap_shortening', priorityClass: 'insight' } } as unknown as CachedFinding;
     mockUseSignal.mockReturnValue(signalState({ displayState: 'no_pattern', findings: [untitledInsight] }));
     const view = render(<SignalZone />);
     expect(view.getByText(untitledInsight.text)).toBeTruthy(); // the server's own gap sentence takes the card
+  });
+});
+
+describe('SignalZone — the weight warning (CUL-1414)', () => {
+  const weight = (rank: number, over: object = {}) => ({
+    rank,
+    text: 'server sentence',
+    finding: {
+      type: 'weight_loss', priorityClass: 'safety', tier: 'firm', latestDay: '2026-11-14', highBeforeDay: '2026-06-15',
+      latest: { kg: 3.69, source: 'home_scale', confirmed: true }, highBefore: { kg: 4.4, source: 'home_scale', confirmed: false }, ...over,
+    },
+  }) as unknown as CachedFinding;
+  const HEAD = 'Weighed 8.1 lb on Nov 14, down from 9.7 lb on Jun 15';
+
+  it('draws alone, with its ask, and opens the readings of the pet it belongs to', () => {
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [weight(0)] }));
+    const view = render(<SignalZone />);
+    expect(view.getAllByTestId('signal-row')).toHaveLength(1);
+    expect(view.getByText(HEAD)).toBeTruthy();
+    expect(view.getByTestId('signal-row-ask').props.children).toMatch(/worth booking a vet visit/);
+    fireEvent.press(view.getByTestId('signal-row'));
+    expect(router.push).toHaveBeenLastCalledWith({ pathname: '/weight-history', params: { petId: 'pet-1' } });
+  });
+
+  it.each([[0, 1], [1, 0]])('draws beside a vomiting warning, whichever ranks first, and neither is dropped', (w, v) => {
+    const vomiting = {
+      rank: v,
+      text: 'x',
+      finding: { type: 'symptom_burden', priorityClass: 'safety', symptomType: 'vomit', count: 5, days: 4, runDays: 3, daysSinceRunEnd: 0, countArm: true, persistenceArm: true, tier: 'today', windowDays: 7 },
+    } as unknown as CachedFinding;
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [weight(w), vomiting] }));
+    const view = render(<SignalZone />);
+    expect(view.getAllByTestId('signal-row')).toHaveLength(2);
+    expect(view.getByText(HEAD)).toBeTruthy();
+    expect(view.getByText('Vomiting on 3 days in a row')).toBeTruthy();
+  });
+
+  it('one with nothing but its type still draws a warning', () => {
+    mockUseSignal.mockReturnValue(signalState({ displayState: 'live', findings: [{ rank: 0, text: '', finding: { type: 'weight_loss', priorityClass: 'safety' } } as unknown as CachedFinding] }));
+    const view = render(<SignalZone />);
+    expect(view.getByText('A drop in weight between two weigh-ins')).toBeTruthy();
+    expect(view.getByText('Worth booking a vet visit')).toBeTruthy();
   });
 });
 

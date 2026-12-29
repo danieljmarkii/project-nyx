@@ -180,3 +180,30 @@ Deno.test('the phrasing payload carries pounds and the tier, never kilograms or 
   assert.equal(p.earlier_lb, 9.7)
   assert.ok(!JSON.stringify(p).includes('%'))
 })
+
+// ── CUL-1414: a weight typed in long after it was taken says so ──
+
+Deno.test('a reading typed in 14 local days or more after it was taken carries the day, and the sentence says it', () => {
+  const at = (createdAt: string | undefined) => {
+    const readings = [{ ...NYX[0], createdAt }, { ...NYX[1], createdAt: '2026-09-16T09:01:00Z' }]
+    const [f] = detectWeightLoss(input({ weight: { readings, dateOfBirth: '2023-09-01' } }))
+    return f
+  }
+  const late = at('2026-10-02T18:00:00Z')
+  assert.equal(late.highBeforeEnteredDay, '2026-10-02')
+  assert.equal('latestEnteredDay' in late, false)
+  assert.match(templateWeightLoss(late, 'Nyx'), /on June 15, 2026 on a home scale, a single reading, typed in on October 2, 2026 — worth booking a vet visit\.$/)
+  assert.equal(at('2026-06-29T09:00:00Z').highBeforeEnteredDay, '2026-06-29')
+  for (const soon of ['2026-06-15T09:00:00Z', '2026-06-28T23:00:00Z', undefined, 'x']) {
+    const f = at(soon)
+    assert.equal('highBeforeEnteredDay' in f, false)
+    assert.doesNotMatch(templateWeightLoss(f, 'Nyx'), /typed in/)
+  }
+})
+
+Deno.test('the latest reading typed in late says so too, on the owner’s own day', () => {
+  const readings = [{ ...NYX[0], createdAt: NYX[0].occurredAt }, { ...NYX[1], createdAt: '2026-10-02T03:00:00Z' }]
+  const [f] = detectWeightLoss(input({ timezone: 'America/New_York', weight: { readings, dateOfBirth: '2023-09-01' } }))
+  assert.equal(f.latestEnteredDay, '2026-10-01')
+  assert.match(templateWeightLoss(f, 'Nyx'), /typed in on October 1, 2026, down from/)
+})

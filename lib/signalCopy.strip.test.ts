@@ -427,6 +427,7 @@ const EVERY_TYPE: Record<InsightType, SignalFinding[]> = {
   food_symptom_correlation: [correlation()],
   reflection: [reflection()],
   trial_response: [trial()],
+  weight_loss: [{ type: 'weight_loss', priorityClass: 'safety', tier: 'firm', latestDay: '2026-11-14' }, { type: 'weight_loss', priorityClass: 'safety', tier: 'soft' }, { type: 'weight_loss', priorityClass: 'safety' }],
   stood_down: [stoodDown],
 };
 

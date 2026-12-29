@@ -24,7 +24,7 @@ import { howDidItGoHref } from '../../../lib/visitPageDoors';
 // SignalRow — one Signal finding on Home under Design v2 (CUL-1270 · D1 = B; design
 // authority `docs/culprit-design-v2-device-mockups.html` §01, "The ruled design (B)").
 //
-//   PHOTO READ · SEP 22                                  ← the eyebrow (the photo read only)
+//   PHOTO READ · SEP 22                                  ← the eyebrow (the photo read, and Weight)
 //   Possible foreign material in a vomit photo       ›   ← the headline = the screen's title
 //   Worth a call to your vet                             ← the ask, in words, on Home
 //
@@ -72,6 +72,8 @@ import { howDidItGoHref } from '../../../lib/visitPageDoors';
  *  "Shows the evidence…". */
 export const DOOR_A11Y_HINT = 'Opens this signal';
 /** CUL-2652: in a booked visit's week the row opens "How did it go?" instead, and says so. */
+/** A weight warning's row opens the list of readings (CUL-1414). */
+export const WEIGHT_DOOR_A11Y_HINT = 'Opens the weight readings';
 export const HOW_DID_IT_GO_A11Y_HINT = 'Opens how the visit went';
 
 /** The row's floor: every door clears 44pt on its own box, with no slop to share. */
@@ -209,7 +211,7 @@ export function SignalRow({ cached, petId, onOpen, isLead = false, generatedAt, 
       onPress={open}
       accessibilityRole="button"
       accessibilityLabel={[backLine, signalHomeLabel(spoken), booked?.text, contactLine].filter((x): x is string => !!x).join(' ')}
-      accessibilityHint={howDidItGo !== null ? HOW_DID_IT_GO_A11Y_HINT : DOOR_A11Y_HINT}
+      accessibilityHint={howDidItGo !== null ? HOW_DID_IT_GO_A11Y_HINT : finding.type === 'weight_loss' ? WEIGHT_DOOR_A11Y_HINT : DOOR_A11Y_HINT}
       style={styles.row}
       testID="signal-row"
     >

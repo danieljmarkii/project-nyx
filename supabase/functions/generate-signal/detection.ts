@@ -1450,6 +1450,12 @@ export interface WeightLossFinding extends FindingBase {
   /** Each sentence reading's LOCAL calendar day ('YYYY-MM-DD', the owner's zone; UTC without one). */
   latestDay: string
   highBeforeDay: string
+  /**
+   * The LOCAL day a sentence reading was typed in, only when that is `WEIGHT_LATE_ENTRY_DAYS` or
+   * more after the day it was taken (CUL-1414): an old weight typed from memory or a bill says so.
+   */
+  latestEnteredDay?: string
+  highBeforeEnteredDay?: string
   /** What the decision COMPARED: the confirmed (or W1-fix single) high and the confirmed low. */
   high: WeightRow['high']
   low: WeightRow['low']
@@ -6029,8 +6035,8 @@ export function detectBurden(
 // A thin adapter over lib/weightStory.ts, which owns the anchor, the confirmation and the lines.
 // Dark by construction: the lane reads `input.weight` and nothing else, and the shell passes it
 // only while `engines_v3_en8` is on. Every species gets the rows (ruling sheet W8 = A). Only a
-// RAISED row emits (drop_confirmed / drop_firm); CUL-1390 W5's plain row for a single low reading
-// is a client decision still open, so `drop_unconfirmed` emits nothing here.
+// RAISED row emits (drop_confirmed / drop_firm). CUL-1390 W5's plain row for a single low reading is
+// ruled and not built: `drop_unconfirmed` still emits nothing here.
 
 /** The owner's calendar day for an instant, so the card's date matches the record's (UTC without a zone). */
 function localIsoDay(iso: string, timeZone: string | undefined): string {
@@ -6041,6 +6047,26 @@ function localIsoDay(iso: string, timeZone: string | undefined): string {
     return `${get('year')}-${get('month')}-${get('day')}`
   }
   return new Date(ms).toISOString().slice(0, 10)
+}
+
+/** A reading typed in this many local days after it was taken says when it was typed (CUL-1414). */
+export const WEIGHT_LATE_ENTRY_DAYS = 14
+
+/** The local day a named reading was typed in, when that was long after it was taken; else null. */
+function lateEntryDay(
+  p: WeightLossFinding['latest'],
+  readings: readonly WeightReading[],
+  timeZone: string | undefined,
+): string | null {
+  // Entries at one instant with one weight are the same words on the card: the last one typed counts.
+  const entered = readings
+    .filter((r) => r.occurredAt === p.occurredAt && r.kg === p.kg && r.source === p.source)
+    .map((r) => Date.parse(r.createdAt ?? ''))
+    .filter((ms) => Number.isFinite(ms))
+  if (entered.length === 0) return null
+  const day = localIsoDay(new Date(Math.max(...entered)).toISOString(), timeZone)
+  const taken = localIsoDay(p.occurredAt, timeZone)
+  return (Date.parse(day) - Date.parse(taken)) / 86_400_000 >= WEIGHT_LATE_ENTRY_DAYS ? day : null
 }
 
 export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
@@ -6056,6 +6082,8 @@ export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
   })
   const row = story.row
   if (row === null) return []
+  const latestEnteredDay = lateEntryDay(row.says.latest, input.weight.readings, input.timezone)
+  const highBeforeEnteredDay = lateEntryDay(row.says.highBefore, input.weight.readings, input.timezone)
   return [
     {
       type: 'weight_loss',
@@ -6066,6 +6094,8 @@ export function detectWeightLoss(input: DetectionInput): WeightLossFinding[] {
       highBefore: row.says.highBefore,
       latestDay: localIsoDay(row.says.latest.occurredAt, input.timezone),
       highBeforeDay: localIsoDay(row.says.highBefore.occurredAt, input.timezone),
+      ...(latestEnteredDay !== null ? { latestEnteredDay } : {}),
+      ...(highBeforeEnteredDay !== null ? { highBeforeEnteredDay } : {}),
       high: row.high,
       low: row.low,
       mixedInstruments: row.mixedInstruments,

@@ -41,6 +41,7 @@ import type {
   TimingStoryFinding,
   TrialResponseFinding,
 } from './signal';
+import { weightDetail } from './weightFinding';
 import { dateTimeFormat, localDayIndex, localDayIndexOf } from './utils';
 import type { BackBecauseReason } from './signalFold';
 import { formatTimingBandLabel } from './timingBandLabels';
@@ -687,6 +688,8 @@ export function sampleLine(finding: SignalFinding): string {
     // only keeps sampleLine total over the union (and prints nothing if ever reached).
     return '';
   }
+  // The row's own line about the two readings (CUL-1414): their sources and which one stands alone.
+  if (finding.type === 'weight_loss') return weightDetail(finding) ?? 'From two weigh-ins';
   if (finding.trigger === 'refused_normal_food') {
     return finding.ratedMealsConsidered > 0
       ? `Compared with ${count(finding.ratedMealsConsidered, 'recent meal', 'recent meals')}`
@@ -1197,6 +1200,9 @@ export function evidenceText(
     // `text`), and an evidence view under a sentence about absence would be the reassurance the
     // line exists to refuse. Kept only so evidenceText stays total over the union.
     return '';
+  }
+  if (finding.type === 'weight_loss') {
+    return `This compares ${petName}'s latest weigh-in with the highest one before it. It's a read of your logs, not a diagnosis.`;
   }
   // I5 (PR-30s): on the two other intake cards the refused-then-vomited facts follow the card's own
   // reason, as a sentence of their own (empty when the cache carries none).
@@ -2091,6 +2097,8 @@ export function safetyAskLevel(finding: SignalFinding): number {
       return finding.tier === 'firm' ? 1 : 0;
     case 'symptom_worsening':
       return finding.tier === 'firm' ? 2 : finding.tier === 'standard' ? 1 : 0;
+    case 'weight_loss':
+      return finding.tier === 'soft' ? 0 : 1;
     default:
       return 0;
   }
@@ -3211,6 +3219,8 @@ export function stripNameLine(finding: SignalFinding): string | null {
       return finding.persistenceArm
         ? `${capitalize(symptomWord(finding.symptomType))} days in a row`
         : `${capitalize(symptomWord(finding.symptomType))} this week`;
+    case 'weight_loss':
+      return 'A drop in weight';
     case 'symptom_chronicity':
       return `Recurring ${symptomWord(finding.symptomType)}`;
     case 'symptom_worsening':
@@ -3273,6 +3283,8 @@ export function stripAskLine(finding: SignalFinding, ctx: StripContext = {}): st
       // templateBurden: today → "worth a call to your vet today" (deferential, CUL-2667); soon →
       // "worth booking a vet visit soon".
       return finding.tier === 'today' ? STRIP_ASKS.callToday : STRIP_ASKS.visit;
+    case 'weight_loss':
+      return finding.tier === 'soft' ? STRIP_ASKS.tell : STRIP_ASKS.visit;
     case 'symptom_chronicity':
       // templateChronicity: firm → "worth booking a vet visit", else "worth a word with your vet".
       return finding.tier === 'firm' ? STRIP_ASKS.visit : STRIP_ASKS.tell;
@@ -3309,6 +3321,8 @@ function stripCount(finding: SignalFinding, ctx: StripContext, spoken: boolean):
   const lastLocal = ctx.lastEpisodeIso ? stripDayLocal(ctx.lastEpisodeIso) : null;
   const suffix = (day: StripDay | null): string => (day ? (spoken ? `, last ${day.spoken}` : ` · last ${day.short}`) : '');
   switch (finding.type) {
+    case 'weight_loss':
+      return weightDetail(finding) ?? 'From two weigh-ins';
     case 'symptom_burden':
       // The run only when it is the arm that fired: a count-only card's run can be 1.
       return finding.persistenceArm

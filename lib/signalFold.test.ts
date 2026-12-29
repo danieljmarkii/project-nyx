@@ -237,6 +237,15 @@ const BASE: Record<InsightType, SignalFinding> = {
   trial_response: trial,
   intake_decline: intake,
   incident_red_flag: redFlag,
+  weight_loss: {
+    type: 'weight_loss',
+    priorityClass: 'safety',
+    tier: 'firm',
+    latest: { kg: 3.69, source: 'home_scale', confirmed: true },
+    highBefore: { kg: 4.4, source: 'home_scale', confirmed: false },
+    latestDay: '2026-11-14',
+    highBeforeDay: '2026-06-15',
+  },
   stood_down: stoodDown,
 };
 // The property walks cover every FOLDABLE-OR-SAFETY type. The stood-down marker (CUL-786) is
