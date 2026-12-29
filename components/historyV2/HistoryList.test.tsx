@@ -19,7 +19,7 @@
 jest.mock('expo-file-system', () => ({ File: class {} }));
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../lib/sync', () => ({
-  syncNow: jest.fn(async () => true),
+  pullToRefresh: jest.fn(async () => true),
   syncPendingEvents: jest.fn(),
   syncPendingFeedingArrangements: jest.fn(),
   ensureEventAttachmentsSynced: jest.fn(),
@@ -158,7 +158,7 @@ import { shiftDay } from '../../lib/historyDays';
 import { LANDING_ITEM_INDEX } from '../../lib/historyScreen';
 import { dayKeyToLocalDate, toLocalDayKey } from '../../lib/utils';
 import { analysisChainOutstanding, claimAnalysisChain } from '../../lib/analysis';
-import { syncNow } from '../../lib/sync';
+import { pullToRefresh } from '../../lib/sync';
 import { REFRESH_NOT_REACHED } from '../../constants/refreshCopy';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { usePetStore, type Pet } from '../../store/petStore';
@@ -498,14 +498,14 @@ describe('AC 5 — a write, a removal, a sync tick and a pull each re-derive eve
       await list.props.refreshControl.props.onRefresh();
     });
     await settle();
-    expect(syncNow).toHaveBeenCalledTimes(1);
+    expect(pullToRefresh).toHaveBeenCalledTimes(1);
     expect(total()).toContain('8 logged');
     // The pinned row counts from the same snapshot (`useHistoryRecordFacts`, CUL-1228), so
     // the pull that moved the count line moved the pills' record with it (HV-12, AC 5).
     expect(recordTotal()).toBe(8);
   });
 
-  // CUL-3437: with no signal `syncNow` resolves false (it does not throw), and the phone's own
+  // CUL-3437: with no signal `pullToRefresh` resolves false (it does not throw), and the phone's own
   // re-read succeeds, so nothing but this line says the server was never asked.
   it.each<[string, () => Promise<boolean>, string | null]>([
     ['read everything', async () => true, null],
@@ -517,7 +517,7 @@ describe('AC 5 — a write, a removal, a sync tick and a pull each re-derive eve
     try {
       seedWeek();
       await renderList();
-      jest.mocked(syncNow).mockImplementationOnce(sync);
+      jest.mocked(pullToRefresh).mockImplementationOnce(sync);
       await act(async () => {
         await screen.getByTestId('history-list').props.refreshControl.props.onRefresh();
       });
@@ -529,6 +529,25 @@ describe('AC 5 — a write, a removal, a sync tick and a pull each re-derive eve
       act(() => useSnackbarStore.getState().hide());
       warn.mockRestore();
     }
+  });
+
+  it('the line waits behind an Undo, and a sign-out during the pull drops it', async () => {
+    act(() => useSnackbarStore.getState().hide());
+    seedWeek();
+    await renderList();
+    const pull = () => act(async () => {
+      await screen.getByTestId('history-list').props.refreshControl.props.onRefresh();
+    });
+    act(() => useSnackbarStore.getState().show({ message: 'Removed', actionLabel: 'Undo', onAction: () => undefined }));
+    jest.mocked(pullToRefresh).mockResolvedValueOnce(false);
+    await pull();
+    expect(useSnackbarStore.getState().payload?.message).toBe('Removed');
+    jest.mocked(pullToRefresh).mockImplementationOnce(async () => {
+      useSnackbarStore.getState().hide(); // the sign-out teardown
+      return false;
+    });
+    await pull();
+    expect(useSnackbarStore.getState().visible).toBe(false);
   });
 
   it('a sync tick while History is out of view reads nothing until the return, which reads it', async () => {

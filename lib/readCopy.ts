@@ -665,6 +665,8 @@ interface PulledVerdicts {
   /** The rows received cover the exact count taken before paging, every page moved the
    *  cursor forward, and the pull ran inside its time budget. */
   complete: boolean;
+  /** Every counted row was received, however long it took. */
+  covered: boolean;
 }
 
 /** Every verdict row changed at or after `floor` (all of them when `floor` is null), in
@@ -684,7 +686,7 @@ async function fetchVerdictsSince(floor: string | null, stale: () => boolean): P
     console.warn('[read-copy] count failed, skipping the pull:', countError?.message);
     return null;
   }
-  if (count === 0) return { rows: [], complete: true };
+  if (count === 0) return { rows: [], complete: true, covered: true };
 
   const rows: ServerVerdictRow[] = [];
   // Every (event, version) received. A page that adds none is a server that did not
@@ -719,7 +721,7 @@ async function fetchVerdictsSince(floor: string | null, stale: () => boolean): P
     rows.push(...received);
     if (fresh === 0) {
       console.warn('[read-copy] a page repeated rows already received; stopping the pull');
-      return { rows, complete: false };
+      return { rows, complete: false, covered: false };
     }
     const last = received[received.length - 1];
     cursor = { updated_at: last.updated_at, event_id: last.event_id };
@@ -731,7 +733,8 @@ async function fetchVerdictsSince(floor: string | null, stale: () => boolean): P
   const spanMs = Date.now() - startedAt;
   const inBudget = spanMs >= 0 && spanMs <= READ_COPY_PULL_BUDGET_MS;
   if (!inBudget) console.warn('[read-copy] the pull outran its time budget; holding the watermark');
-  return { rows, complete: distinct >= count && inBudget };
+  const covered = distinct >= count;
+  return { rows, complete: covered && inBudget, covered };
 }
 
 /**
@@ -749,7 +752,7 @@ export async function pullReadCopies(db: ReadCopyDb, stale: () => boolean): Prom
   await writeCopies(db, pulled.rows, stale);
   if (!pulled.complete) {
     console.warn('[read-copy] pull incomplete, holding the watermark for the next cycle');
-    return false;
+    return pulled.covered;
   }
   const next = advanceWatermark(
     pulled.rows.map((r) => r.updated_at),

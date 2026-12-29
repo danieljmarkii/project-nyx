@@ -136,7 +136,7 @@ import { recordWeekday } from '../../lib/recordDates';
 import { carryOpenRuns } from '../../lib/openRunCarry';
 import { mayCarryRead } from '../../lib/spineNode';
 import { readAnalysisRows } from '../../lib/spineReads';
-import { syncNow } from '../../lib/sync';
+import { pullToRefresh } from '../../lib/sync';
 import { toLocalDayKey } from '../../lib/utils';
 import { useEventStore } from '../../store/eventStore';
 import {
@@ -489,7 +489,7 @@ export function HistoryList() {
     const epoch = snackbarEpoch();
     let reached = false;
     try {
-      reached = await syncNow();
+      reached = await pullToRefresh();
     } catch (e) {
       console.warn('[history] manual sync failed:', e);
     }

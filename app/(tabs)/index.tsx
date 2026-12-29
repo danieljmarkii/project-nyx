@@ -9,7 +9,7 @@ import { useEventStore } from '../../store/eventStore';
 import { snackbarEpoch, useSnackbarStore } from '../../store/snackbarStore';
 import { REFRESH_NOT_REACHED } from '../../constants/refreshCopy';
 import { theme } from '../../constants/theme';
-import { syncNow } from '../../lib/sync';
+import { pullToRefresh } from '../../lib/sync';
 import { regenerateSignal } from '../../lib/signal';
 import { HomeHeader } from '../../components/home/HomeHeader';
 import { PullToRefreshSky } from '../../components/home/PullToRefreshSky';
@@ -274,7 +274,7 @@ export default function HomeScreen() {
     let reached = false;
     try {
       [reached] = await Promise.all([
-        syncNow().catch((e) => {
+        pullToRefresh().catch((e) => {
           console.warn('[home] refresh sync failed:', e);
           return false;
         }),
@@ -282,7 +282,7 @@ export default function HomeScreen() {
           ? regenerateSignal(pet.id).catch((e) => console.warn('[home] refresh signal failed:', e))
           : Promise.resolve(),
       ]);
-      // syncNow() is called directly here (not via the useSync wrapper), so it never
+      // The cycle is run directly here (not via the useSync wrapper), so it never
       // bumps the hydration tick the Today card re-reads on. Bump it so a pull refreshes
       // Today too — not just the Signal, which regenerateSignal ticks itself.
       useSyncStore.getState().bumpHydrationTick();

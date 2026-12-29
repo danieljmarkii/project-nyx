@@ -961,8 +961,8 @@ async function pushRows<L extends { id: string; updated_at: string }>(
 // `since` is the cold-start full pull.
 const HYDRATE_PAGE = 1000;
 // CUL-3437: how many pull steps could not read the server, ever. Each failure is swallowed so
-// the next table still gets its turn, so this count is the only trace one leaves;
-// `hydrateFromCloud` compares it before and after. Only one cycle runs at a time.
+// the next table still gets its turn, so this count is the only trace one leaves; a cycle
+// compares it before and after (`syncNow`).
 let pullMisses = 0;
 async function fetchAllRows<T>(
   table: string,
@@ -3266,7 +3266,10 @@ export async function refreshFoodCache(): Promise<void> {
   // Log on failure (CLAUDE.md "no silent failures in sync") — parity with the
   // medication twin below. A null data with no error is a non-error empty catalog.
   if (error || !data) {
-    if (error) console.warn('[sync] refreshFoodCache failed:', error.message);
+    if (error) {
+      console.warn('[sync] refreshFoodCache failed:', error.message);
+      pullMisses += 1;
+    }
     return;
   }
 
@@ -3412,7 +3415,12 @@ export async function refreshMedicationCache(): Promise<void> {
   // catalog is now account-owned too, so pull only this account's medication_items.
   // No session → nothing to scope the pull to.
   const { data: { session } } = await supabase.auth.getSession();
-  if (!session) return;
+  if (!session) {
+    // The last read of a cycle: a session lost partway had RLS answer the reads before this one
+    // empty, with no error, so the cycle cannot say it read the server.
+    pullMisses += 1;
+    return;
+  }
 
   const { data, error } = await supabase
     .from('medication_items')
@@ -3422,7 +3430,10 @@ export async function refreshMedicationCache(): Promise<void> {
   // Log on failure (don't silently swallow — CLAUDE.md "no silent failures in
   // sync"). A null data is a non-error empty catalog; only `error` is worth a warn.
   if (error || !data) {
-    if (error) console.warn('[sync] refreshMedicationCache failed:', error.message);
+    if (error) {
+      console.warn('[sync] refreshMedicationCache failed:', error.message);
+      pullMisses += 1;
+    }
     return;
   }
 
@@ -5953,9 +5964,8 @@ export async function refreshReadCopyOutcome(eventId: string): Promise<ReadCopyO
 // foreground / reconnect) and the History pull-to-refresh, so the ordering and
 // the in-flight guard live in one place. Module-level guard: only one cycle
 // runs at a time across ALL callers — overlapping cycles would double-pull and
-// interleave writes. A caller that arrives while one is running starts nothing and waits
-// for the running cycle's answer (CUL-3437): returning at once told a pull to refresh that
-// it had finished before anyone knew whether the server was reached.
+// interleave writes. A caller that arrives while one is running no-ops (the
+// running cycle covers it); a pull to refresh waits for it instead (`pullToRefresh`).
 let syncCycleInFlight: Promise<boolean> | null = null;
 
 // The slot is taken in the same tick `run` starts, so no other caller can get in between.
@@ -5966,6 +5976,7 @@ function startSyncCycle(run: () => Promise<boolean>): Promise<boolean> {
   syncCycleInFlight = cycle;
   return cycle;
 }
+
 // The PUSH half of a cycle, extracted so sign-out can drain the queue without
 // also pulling (B-430). FK order matters: events before medication_administrations
 // (the dose child FK→events), regimens before administrations, and
@@ -6538,23 +6549,34 @@ async function pushAllQueues(): Promise<void> {
   await syncPendingFoodPhotos();
 }
 
-/** Resolves whether the pull read everything the server holds (`hydrateFromCloud`). A pull
- *  with no signal does NOT throw, so a caller that tells the owner it refreshed must read
- *  this answer, not only catch (CUL-3437). */
-export function syncNow(): Promise<boolean> {
-  if (syncCycleInFlight) return syncCycleInFlight;
-  return startSyncCycle(async () => {
+export async function syncNow(): Promise<void> {
+  if (syncCycleInFlight) return;
+  await startSyncCycle(async () => {
+    const missesBefore = pullMisses;
     await pushAllQueues();
     // Pull down.
-    const reached = await hydrateFromCloud();
+    const hydrated = await hydrateFromCloud();
     // B-369 — reap dead 'Extracting…' captures BEFORE the catalog pull, so a
     // deleted orphan is neither re-hydrated into the cache nor re-shown as a
     // phantom library tile.
     await reapStalePendingFoods();
     await refreshFoodCache();
     await refreshMedicationCache();
-    return reached;
+    return hydrated && pullMisses === missesBefore;
   });
+}
+
+/** `syncNow` for an owner's pull to refresh (CUL-3437): resolves whether the server was read.
+ *  With no signal a cycle does NOT throw (each table's failure is swallowed so the next gets
+ *  its turn), so a screen that only caught an error told the owner it had refreshed. A pull
+ *  made while a cycle runs waits for that cycle's answer. */
+export async function pullToRefresh(): Promise<boolean> {
+  const running = syncCycleInFlight;
+  if (running) return running;
+  const started = syncNow(); // takes the slot in this same tick
+  const cycle = syncCycleInFlight as Promise<boolean> | null;
+  await started;
+  return (await cycle) ?? false;
 }
 
 // B-430 — drain the push queues before a DELIBERATE sign-out, so the wipe that

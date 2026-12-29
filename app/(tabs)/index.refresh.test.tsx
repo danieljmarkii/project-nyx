@@ -1,4 +1,4 @@
-// Home's pull to refresh says when it could not read the server (CUL-3437). `syncNow` does not
+// Home's pull to refresh says when it could not read the server (CUL-3437). `pullToRefresh` does not
 // throw with no signal, it answers false, so the band used to close as if it had checked.
 // Every zone is a marker (the `index.scroll.test.tsx` shape).
 jest.mock('react-native-safe-area-context', () => {
@@ -48,7 +48,7 @@ jest.mock('../../lib/dietTrialFacts', () => ({
 jest.mock('../../hooks/useDietTrial', () => ({
   useDietTrial: () => ({ input: null, inputIsForPet: true }),
 }));
-jest.mock('../../lib/sync', () => ({ syncNow: jest.fn(async () => true) }));
+jest.mock('../../lib/sync', () => ({ pullToRefresh: jest.fn(async () => true) }));
 jest.mock('../../lib/signal', () => ({ regenerateSignal: jest.fn(async () => undefined) }));
 jest.mock('../../store/syncStore', () => {
   const state = { hydrationTick: 0, bumpHydrationTick: jest.fn() };
@@ -75,7 +75,7 @@ import { act, render } from '@testing-library/react-native';
 import HomeScreen from './index';
 import { REFRESH_NOT_REACHED } from '../../constants/refreshCopy';
 import { regenerateSignal } from '../../lib/signal';
-import { syncNow } from '../../lib/sync';
+import { pullToRefresh } from '../../lib/sync';
 import { useSnackbarStore } from '../../store/snackbarStore';
 
 const said = () => {
@@ -109,19 +109,19 @@ describe('Home, pulled to refresh', () => {
 
   it('says nothing when the sync read everything', async () => {
     await pull();
-    expect(syncNow).toHaveBeenCalled();
+    expect(pullToRefresh).toHaveBeenCalled();
     expect(said()).toBeNull();
   });
 
   it('says so when the sync could not read the server', async () => {
-    jest.mocked(syncNow).mockResolvedValueOnce(false);
+    jest.mocked(pullToRefresh).mockResolvedValueOnce(false);
     const view = await pull();
     expect(said()).toBe(REFRESH_NOT_REACHED);
     expect(view.UNSAFE_getByType(RefreshControl).props.refreshing).toBe(false);
   });
 
   it('says so when the sync threw', async () => {
-    jest.mocked(syncNow).mockRejectedValueOnce(new Error('Network request failed'));
+    jest.mocked(pullToRefresh).mockRejectedValueOnce(new Error('Network request failed'));
     await pull();
     expect(said()).toBe(REFRESH_NOT_REACHED);
   });
@@ -132,14 +132,20 @@ describe('Home, pulled to refresh', () => {
     expect(said()).toBeNull();
   });
 
-  it('never takes down an Undo that is up, and drops the line if the account signs out', async () => {
+  it('never takes down an Undo that is up', async () => {
     const undo = { message: 'Removed', actionLabel: 'Undo', onAction: () => undefined };
     useSnackbarStore.getState().show(undo, { durationMs: 60_000 });
-    jest.mocked(syncNow).mockResolvedValueOnce(false);
+    jest.mocked(pullToRefresh).mockResolvedValueOnce(false);
     await pull();
     expect(said()).toBe('Removed');
-    act(() => useSnackbarStore.getState().hide()); // the sign-out teardown
-    await act(async () => { await jest.advanceTimersByTimeAsync(61_000); });
+  });
+
+  it('a sign-out during the pull drops the line', async () => {
+    jest.mocked(pullToRefresh).mockImplementationOnce(async () => {
+      useSnackbarStore.getState().hide(); // the sign-out teardown
+      return false;
+    });
+    await pull();
     expect(said()).toBeNull();
   });
 });
