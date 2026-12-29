@@ -53,7 +53,7 @@ import { chapterCountsText } from '../../lib/recordChapters';
 import { recordDay } from '../../lib/recordDates';
 import { gapTextOf, sectionIndexOn, sectionKeyOf, sectionRangeOf, type RecordSection } from '../../lib/recordList';
 import type { RecordPageData } from '../../lib/recordPageReads';
-import { actsAs, type RecordView } from '../../lib/recordViews';
+import { actsAs, newestFoundDay, type RecordView } from '../../lib/recordViews';
 import { withWeighInWords } from '../../lib/recordWeight';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
 import { SpineSettingContext } from '../recap/DaySpine';
@@ -81,6 +81,9 @@ interface Props {
   setupKg: number | null;
   /** The day at the top, as the owner scrolls. */
   onLead: (day: string) => void;
+  /** A search, a filter or a date range is on, whether or not it has been read: the whole
+   *  record's count never stands under its pills. */
+  asking: boolean;
   /** What stands above the entries on a page that scrolls as one; null when it is pinned. */
   top: ReactNode;
   ref?: Ref<RecordListHandle>;
@@ -111,7 +114,7 @@ const LANDED_MS = theme.durationSlow;
 const OPENING = 'opening';
 const MORE_ROW = theme.hitTarget;
 
-export function RecordList({ page, data, view, petName, setupKg, onLead, top, ref }: Props) {
+export function RecordList({ page, data, view, petName, setupKg, onLead, asking, top, ref }: Props) {
   const { list, open, older, newer, retry, refresh, refreshing, working, listFailed, growFailed } = page;
   const { today, facts, items, weighIns, weighInsUnread } = data;
   const onePage = top !== null;
@@ -259,10 +262,13 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, top, re
   );
   useEffect(() => endLanding, [endLanding]);
   useImperativeHandle(ref, () => ({ goTo }), [goTo]);
-  const toToday = useCallback(() => {
-    lead.current(today);
+  // Of what was found, the newest is its own newest day: on today the caption would say
+  // "nothing found" over it.
+  const found = view.found;
+  const toNewest = useCallback(() => {
+    lead.current(found === undefined ? today : newestFoundDay(found));
     goTo(null);
-  }, [today, goTo]);
+  }, [found, today, goTo]);
 
   // Another view, or another search, is read from its top, as a new list is.
   const shownAs = useRef({ key: view.key, ask: view.found?.ask });
@@ -441,7 +447,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, top, re
             onePage || list?.atNewest ? (
               <>
                 {top}
-                {view.found === undefined ? (
+                {asking && view.found === undefined ? null : view.found === undefined ? (
                   <>
                     <RecordCountLine data={data} view={view} />
                     <ViewCards data={data} view={view} />
@@ -451,7 +457,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, top, re
                   <FoundHead data={data} found={view.found} />
                 ) : null}
                 {onePage && list !== null && !list.atNewest && sections.length > 0 ? (
-                  <NewerAbove day={recordDay(sectionRangeOf(sections[0].model).toDay, today) ?? ''} label={view.found === undefined ? 'Go to today' : 'Go to the newest'} onPress={toToday} />
+                  <NewerAbove day={recordDay(sectionRangeOf(sections[0].model).toDay, today) ?? ''} label={view.found === undefined ? 'Go to today' : 'Go to the newest entry'} onPress={toNewest} />
                 ) : null}
               </>
             ) : growFailed === 'newer' ? (

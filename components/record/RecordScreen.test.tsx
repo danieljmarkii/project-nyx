@@ -1028,6 +1028,7 @@ describe('search, filters and date ranges (CUL-3331)', () => {
   it('a search that could not be read says so, and is asked again', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
     await open();
+    announce.mockClear();
     mockFail = (sql) => sql.includes('LIKE');
     await search('cough');
     expect(screen.getByTestId('record-failed')).toBeTruthy();
@@ -1577,8 +1578,27 @@ describe('the largest text: the page scrolls as one', () => {
     expect(text('record-caption')).not.toContain('Go to a date');
     for (let i = 0; i < 14; i++) step('decrement');
     await settle();
-    expect(screen.getByText('Go to the newest')).toBeTruthy();
     expect(screen.queryByText('Go to today')).toBeNull();
+    fireEvent.press(screen.getByText('Go to the newest entry'));
+    await settle();
+    expect(text('record-caption')).toMatch(/^In your searchfound here/);
+    // And so does a second tap on the tab.
+    for (let i = 0; i < 14; i++) step('decrement');
+    await settle();
+    act(() => mockNavigation.listeners.forEach((fn) => fn()));
+    await settle();
+    expect(text('record-caption')).toMatch(/^In your searchfound here/);
+  });
+
+  it('a search that cannot be read never stands over the whole record\'s count', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    await open();
+    mockFail = (sql) => sql.includes('LIKE');
+    await search('cough');
+    expect(inList('record-failed')).toBe(true);
+    expect(screen.queryByTestId('record-count-line')).toBeNull();
+    expect(screen.getByTestId('record-caption').props.accessibilityRole).toBeUndefined();
+    expect(announce.mock.calls.filter(([said]) => said === "Couldn't load these entries")).toHaveLength(1);
   });
 
   it('each entry stacks: its time over its words, and no line of it cut', async () => {

@@ -35,7 +35,13 @@ export function StateScroll({ refresh, children }: { refresh?: { refreshing: boo
 
 /** The entries alone did not load: the chart over them did. */
 export function EntriesFailed({ onRetry }: { onRetry: () => void }) {
-  return <EmptyState title="Couldn't load these entries" action={{ label: 'Try again', onPress: onRetry }} testID="record-failed" />;
+  const title = "Couldn't load these entries";
+  useLiveRegionAnnouncement(title);
+  return (
+    <View accessibilityLiveRegion="polite">
+      <EmptyState title={title} action={{ label: 'Try again', onPress: onRetry }} testID="record-failed" />
+    </View>
+  );
 }
 
 export function RecordFailed({ petName, onRetry }: { petName: string; onRetry: () => void }) {

@@ -20,7 +20,7 @@ import { useRecordPage } from '../../hooks/useRecordPage';
 import { announceAfterFloor } from '../../lib/floorSpeech';
 import { HEADER_CHEVRON_GAP, HEADER_CHEVRON_SIZE, headerSwitcherLabel } from '../../lib/headerName';
 import { ALL_TIME, sameWindow } from '../../lib/historyWindows';
-import { viewFiltersOf, type FindAsk } from '../../lib/recordViews';
+import { newestFoundDay, viewFiltersOf, type FindAsk } from '../../lib/recordViews';
 import { ALL_TYPES, effectiveSearch, sameFilter, useHistoryScopeStore } from '../../store/historyScopeStore';
 import { usePetStore, type Pet } from '../../store/petStore';
 import { SpineSettingContext } from '../recap/DaySpine';
@@ -128,7 +128,7 @@ function Page({ pet }: { pet: Pet }) {
     () =>
       navigation.addListener('tabPress', () => {
         if (!navigation.isFocused() || today === null) return;
-        chart.current?.moveTo(today);
+        chart.current?.moveTo(newest.current ?? today);
         list.current?.goTo(null);
       }),
     [navigation, today],
@@ -139,7 +139,7 @@ function Page({ pet }: { pet: Pet }) {
   const found = view?.found;
   const answered = found?.ask ?? null;
   const newest = useRef<string | null>(null);
-  newest.current = found ? ([...found.days.keys()].sort().pop() ?? found.range.toDay) : null;
+  newest.current = found ? newestFoundDay(found) : null;
   // Once per ask: a retry after a jump that failed opens at the jump's day, not the newest.
   const placed = useRef<FindAsk | null>(null);
   useEffect(() => {
@@ -148,7 +148,7 @@ function Page({ pet }: { pet: Pet }) {
     if (newest.current !== null) chart.current?.moveTo(newest.current);
   }, [answered]);
   // The entries change away from the field and the pills, so what came of it is said.
-  const outcome = !searching ? null : page.listFailed ? "Couldn't load these entries" : !found || found.pending ? null : page.list?.sections.length ? `Showing ${view.label}` : `Nothing found${found.resolved.key.kind === 'all' ? '' : ' in this date range'}${sameFilter(found.filter, ALL_TYPES) || found.search === null ? '' : ', with a filter on'}`;
+  const outcome = !searching || page.listFailed || !found || found.pending ? null : page.list?.sections.length ? `Showing ${view.label}` : `Nothing found${found.resolved.key.kind === 'all' ? '' : ' in this date range'}${sameFilter(found.filter, ALL_TYPES) || found.search === null ? '' : ', with a filter on'}`;
   useEffect(() => {
     if (outcome !== null) announceAfterFloor(outcome);
   }, [outcome, answered]);
@@ -247,6 +247,8 @@ function Page({ pet }: { pet: Pet }) {
     else if (!opening || on.key !== 'all') show('all', before.current.day);
   }, [searching, filter, windowKey, search, ask, ready, show, find]);
 
+  const asking = searching && ask !== null;
+
   if (data === null || view === null) {
     return page.status === 'failed' ? <StateScroll><RecordFailed petName={petName} onRetry={page.retry} /></StateScroll> : <RecordWaiting />;
   }
@@ -264,7 +266,7 @@ function Page({ pet }: { pet: Pet }) {
           <ViewShelf data={data} view={view} width={width} onPick={onPick} />
         </>
       )}
-      <ChartBlock ref={chart} data={data} view={view} lookPet={lookPet} width={width} onSettle={onSettle} held={markerDay} onDates={found ? null : openDates} threaded={!onePage} />
+      <ChartBlock ref={chart} data={data} view={view} lookPet={lookPet} width={width} onSettle={onSettle} held={markerDay} onDates={found || asking ? null : openDates} threaded={!onePage} />
       {onePage ? null : behind}
     </>
   );
@@ -277,9 +279,9 @@ function Page({ pet }: { pet: Pet }) {
           {data.preRecord.length > 0 ? <SpineSettingContext.Provider value={onePage ? 'stacked' : 'open'}><OnlyBefore petName={petName} days={data.preRecord} today={data.today} /></SpineSettingContext.Provider> : <NothingLogged petName={petName} />}
         </StateScroll>
       ) : (
-        <RecordList ref={list} page={page} data={data} view={view} petName={petName} setupKg={pet.weight_kg} onLead={onLead} top={onePage ? top : null} />
+        <RecordList ref={list} page={page} data={data} view={view} petName={petName} setupKg={pet.weight_kg} onLead={onLead} asking={asking} top={onePage ? top : null} />
       )}
-      <GoToDateSheet visible={dates && found === undefined} data={data} view={view} onClose={closeDates} onPick={onDate} />
+      <GoToDateSheet visible={dates && found === undefined && !asking} data={data} view={view} onClose={closeDates} onPick={onDate} />
     </>
   );
 }
