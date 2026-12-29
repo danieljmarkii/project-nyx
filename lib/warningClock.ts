@@ -1,5 +1,5 @@
 // What a saved warning asks for at the moment it is SHOWN (CUL-3505; the rule is CUL-2680's and
-// CUL-3491's, moved here from `lib/signalCopy.ts` unchanged).
+// CUL-3491's, moved here from `lib/signalCopy.ts`; a field that cannot be read is now tolerated).
 //
 // The engine writes a card's sentence and place when it runs. A cat's 24 hours without a meal rated
 // Most or All can run out hours later, while that card stands, so every surface that quotes one
@@ -152,6 +152,7 @@ export function urgencyOf(finding: WarningFields, vetKnows: boolean, nowMs?: num
 // card (Engines v3 PR-14d, CUL-1410) is added deliberately, between intake_decline and chronicity
 // exactly as the engine ranks it: a pet vomiting on three days running, with no card of any other
 // lane, must be able to raise the banner, and its ask can be "today".
+// The gate itself is `isBannerSafetyFinding` (`lib/signalCopy.ts`); this is its order.
 export const BANNER_SAFETY_PRIORITY: Record<
   'incident_red_flag' | 'intake_decline' | 'symptom_burden' | 'symptom_chronicity' | 'symptom_worsening',
   number
@@ -163,15 +164,20 @@ export const BANNER_SAFETY_PRIORITY: Record<
   symptom_worsening: 4,
 };
 
+/** `warningKind` of a type this build does not know. */
+export const UNKNOWN_KIND = 9;
+
 /** A safety card's KIND, lowest first, with no ask in it: the engine's `safetyRankOf` order. */
 export function warningKind(f: WarningFields): number {
   if (f.type === 'intake_decline' && f.trigger === 'refused_then_vomited') return 2.5;
   if (f.type === 'weight_loss') return 2.4;
-  return (BANNER_SAFETY_PRIORITY as Readonly<Record<string, number>>)[f.type as string] ?? 9;
+  const kind: unknown = (BANNER_SAFETY_PRIORITY as Readonly<Record<string, unknown>>)[f.type as string];
+  // A type named like an object's own machinery ("constructor") finds a function, never a rank.
+  return typeof kind === 'number' ? kind : UNKNOWN_KIND;
 }
 
-/** The order of one pet's warnings: the most urgent ask at `nowMs`, then the kind. 0 when they tie,
- *  which the caller breaks by the saved order. Why the kind is compared: `compareWarnings`. */
-export function compareAsks<F extends WarningFields>(a: F, b: F, vetKnows: (f: F) => boolean, nowMs?: number): number {
-  return urgencyOf(a, vetKnows(a), nowMs) - urgencyOf(b, vetKnows(b), nowMs) || warningKind(a) - warningKind(b);
+/** The order of one pet's warnings: the most urgent ask, then the kind. 0 when they tie, which the
+ *  caller breaks by the saved order. Why the kind is compared: `compareWarnings`. */
+export function compareAsks<F extends WarningFields>(a: F, b: F, urgency: (f: F) => number): number {
+  return urgency(a) - urgency(b) || warningKind(a) - warningKind(b);
 }

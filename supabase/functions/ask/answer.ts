@@ -95,7 +95,7 @@ import { localDayIndex } from '../../../lib/utils.ts'
 import type { VisitBlock } from './visits.ts'
 import { TIER_WORDS, type TierDisplay } from '../../../lib/incidentTierWords.ts'
 import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
-import { compareAsks, intakeSentenceAt, type WarningFields } from '../../../lib/warningClock.ts'
+import { compareAsks, intakeSentenceAt, UNKNOWN_KIND, urgencyOf, WARNING_URGENCY, warningKind, type WarningFields } from '../../../lib/warningClock.ts'
 
 // ── Model & loop bounds ─────────────────────────────────────────────────────────
 
@@ -210,7 +210,7 @@ export interface AskAnswerBody {
   detail: string
   component: ComponentDescriptor | null
   provenance: AnswerProvenance | null
-  /** A live engine SAFETY finding, relayed VERBATIM, that leads the answer (§7.2 — safety
+  /** A live engine SAFETY finding, in the engine's words as the clock reads them now, that leads the answer (§7.2 — safety
    *  insights always lead and are never dropped; Principle 3). Set STRUCTURALLY by the I/O
    *  layer from the engine's cached findings — NOT model-discretionary — so a symptom
    *  question can never return a bare count without the live safety finding beside it (the
@@ -1546,24 +1546,32 @@ export const GENERIC_SAFETY_LEAD =
  *  (`lib/warningClock.ts`), at the time of the answer. `nowMs` is required so no caller forgets it.
  *  Every other card is quoted verbatim.
  *
+ *  The cache is owner-writable, so a card that cannot be read is taken as the louder one: one whose
+ *  own words say to call is a call whatever its fields say, a safety type with no class is still a
+ *  safety card, and a wordless card more urgent than every worded one leads with the generic line.
+ *
  *  A concern the vet knows about (EN-9, CUL-1417; care-state spec §3.3, AC 7) still leads when it is
- *  the only one, and never ahead of a raised one, whatever order the owner-writable cache holds. */
+ *  the only one, and never ahead of a raised one, whatever order the cache holds. */
 export function leadingSafetyText(
   raw: { type?: unknown; priorityClass?: unknown; payload?: unknown }[] | null | undefined,
   petName: string,
   nowMs: number,
 ): string | null {
-  const safety = (raw ?? []).filter((f) => f?.priorityClass === 'safety')
-  const worded = safety.flatMap((f) => {
-    const payload = (typeof f.payload === 'object' && f.payload !== null ? f.payload : {}) as WarningFields & { text?: unknown }
-    const finding = { ...payload, type: f.type }
+  const cards = (raw ?? []).flatMap((f) => {
+    const payload = (typeof f?.payload === 'object' && f.payload !== null ? f.payload : {}) as WarningFields & { text?: unknown }
+    const finding = { ...payload, type: f?.type }
+    if (f?.priorityClass !== 'safety' && warningKind(finding) === UNKNOWN_KIND) return []
     const text = intakeSentenceAt(finding, petName, typeof payload.text === 'string' ? payload.text : '', nowMs).trim()
-    return text === '' ? [] : [{ finding, text }]
+    const saysCall = [FLOOR_ASK.inline, DEFERENTIAL_ASK.inline].some((ask) => text.toLowerCase().includes(ask))
+    const watched = isWatchedPayload(finding.type, finding)
+    return [{ ...finding, text, urgency: !watched && saysCall ? WARNING_URGENCY.call : urgencyOf(finding, watched, nowMs) }]
   })
+  if (cards.length === 0) return null
   // The sort is stable: a tie keeps the engine's order.
-  worded.sort((a, b) => compareAsks(a.finding, b.finding, (f) => isWatchedPayload(f.type, f), nowMs))
-  if (worded.length > 0) return worded[0].text
-  return safety.length > 0 ? GENERIC_SAFETY_LEAD.replace('{pet}', petName) : null
+  cards.sort((a, b) => compareAsks(a, b, (f) => f.urgency))
+  const worded = cards.find((f) => f.text !== '')
+  if (worded && worded.urgency === cards[0].urgency) return worded.text
+  return GENERIC_SAFETY_LEAD.replace('{pet}', petName)
 }
 
 /** A cached CONCERN whose care state carries no ask: `with_vet`, `recheck_booked`, or
@@ -1572,9 +1580,15 @@ export function leadingSafetyText(
  *  escalation is never quieted (AC 3). */
 export function isWatchedPayload(type: unknown, payload: unknown): boolean {
   if (type !== 'symptom_chronicity' && type !== 'symptom_worsening') return false
-  const state = ((payload as { careState?: unknown } | null)?.careState as { state?: unknown } | undefined)?.state
+  const care = (payload as { careState?: unknown } | null)?.careState as { state?: unknown; bookedVisit?: unknown } | null | undefined
+  const state = care?.state
   // CUL-2652: the engine quiets chronicity only; on a worsening card it is a tampered cache.
-  if (state === 'visit_booked') return type === 'symptom_chronicity'
+  // A booking that cannot be read keeps the ask, as Home does (`careStateQuietsAsk`, lib/careState.ts).
+  if (state === 'visit_booked') {
+    const visit = (care?.bookedVisit ?? {}) as { on?: unknown; appointmentId?: unknown; passed?: unknown }
+    return type === 'symptom_chronicity' && typeof visit.on === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(visit.on) &&
+      typeof visit.appointmentId === 'string' && visit.appointmentId !== '' && typeof visit.passed === 'boolean'
+  }
   return state === 'with_vet' || state === 'recheck_booked'
 }
 

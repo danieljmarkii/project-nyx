@@ -31,6 +31,9 @@ const CARDS: Record<string, object> = {
   'red flag': { type: 'incident_red_flag', incidentType: 'vomit', flags: ['blood'], mostRecentFlaggedIso: '2026-12-28T12:00:00Z', flaggedIncidentCount: 1, windowDays: 14 },
   chronic,
   'chronic, the vet knows': { ...chronic, careState: { state: 'with_vet', text: 'Your vet knows.' } },
+  'chronic, a visit booked': { ...chronic, careState: { state: 'visit_booked', text: 'Booked.', bookedVisit: { on: '2027-01-04', appointmentId: 'a', passed: false } } },
+  'chronic, a booking that cannot be read': { ...chronic, careState: { state: 'visit_booked', text: 'Booked.' } },
+  'a type not known': { type: 'constructor' },
   worse: { type: 'symptom_worsening', symptomType: 'itch', tier: 'firm', trigger: 'more_episodes', currentCount: 5, priorCount: 2, currentDays: 4, priorDays: 2, windowDays: 7 },
 };
 const NAMES = Object.keys(CARDS);

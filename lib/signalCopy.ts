@@ -2761,7 +2761,7 @@ export function safetyLeadOrder(f: SignalFinding, nowMs: number | undefined): nu
  * joins the calls from below a burden card its own kind leads (adversarial pass 1, B1).
  */
 export function compareWarnings(a: SignalFinding, b: SignalFinding, nowMs?: number): number {
-  return compareAsks(a, b, careStateQuietsAsk, nowMs);
+  return compareAsks(a, b, (f) => warningUrgency(f, nowMs));
 }
 
 export type BannerSafetyFinding =

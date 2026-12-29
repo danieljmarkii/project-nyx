@@ -16,7 +16,7 @@
 //   - the §9 cap gates (per-conversation, monthly conversation credit, message backstop);
 //   - injection-via-note (AC-14): a note is data — the validator still gates the output.
 
-import { FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
+import { DEFERENTIAL_ASK, FLOOR_ASK } from '../../../lib/incidentAskWords.ts'
 import { strict as assert } from 'node:assert'
 import {
   ASK_CAPS,
@@ -29,6 +29,7 @@ import {
   conversationAlreadyCredited,
   dispatchTool,
   isSubstantiveOutcome,
+  GENERIC_SAFETY_LEAD,
   leadingSafetyText,
   priorAssistantTurns,
   resolveAskCaps,
@@ -894,6 +895,21 @@ Deno.test('CUL-3505: a field that is missing or cannot be read counts as met, an
   // Nothing under the class at all still surfaces.
   for (const payload of [undefined, null, 'x']) assert.ok(leadingSafetyText([{ type: 'intake_decline', priorityClass: 'safety', payload }], 'Luna', NOW))
   assert.equal(leadingSafetyText([unfed(1)], 'Luna', NaN), FIRMED) // a clock that cannot be read
+})
+
+Deno.test('CUL-3505: a card that cannot be read never lets a softer one lead', () => {
+  const soft = safetyCard('symptom_chronicity', 'Since August … worth a word with your vet.', { tier: 'standard' })
+  // No tier, and its own words say to call.
+  const burden = safetyCard('symptom_burden', `Luna has vomited on 3 days in a row — ${DEFERENTIAL_ASK.inline}.`)
+  assert.equal(leadingSafetyText([burden, unfed(1, { species: 'dog' })], 'Luna', NOW), burden.payload.text)
+  // No words: the generic line, never the softer card's. A card as urgent that has words says it better.
+  for (const wordless of [unfed(1, { allRefused: true, text: '' }), unfed(1, { trigger: 'sustained_refusal', text: undefined }), safetyCard('incident_red_flag', ''), safetyCard('symptom_burden', '', { tier: 'today' })]) {
+    assert.equal(leadingSafetyText([soft, wordless], 'Luna', NOW), GENERIC_SAFETY_LEAD.replace('{pet}', 'Luna'))
+    assert.equal(leadingSafetyText([soft, wordless, unfed(25)], 'Luna', NOW), FIRMED)
+  }
+  assert.equal(leadingSafetyText([safetyCard('symptom_worsening', '', { tier: 'soft' }), soft], 'Luna', NOW), soft.payload.text)
+  // No class on a type that is only ever a safety card.
+  assert.equal(leadingSafetyText([soft, { ...unfed(25), priorityClass: undefined }], 'Luna', NOW), FIRMED)
 })
 
 Deno.test("CUL-3505: Ask's own reply checks pass every firmed line, so none can be dropped as unsafe", () => {
