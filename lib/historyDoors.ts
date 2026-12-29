@@ -27,6 +27,20 @@
 // until CUL-1251; the rundown lands on the ACTIVE pet (CUL-1252), so its scoped doors apply
 // only when the rundown is about the pet on screen.
 
+// ── THE DOORS TO PATTERNS (CUL-3335; Record spec §8, R-1) ───────────────────────────
+//
+// Record holds History and Patterns on one page, at History's route (T-2). So with `record`
+// open for the account a door to Patterns is a door to that route too, and `PATTERNS_DOORS`
+// lists each with where it lands in both states. `patternsHref` is the one place that chooses.
+// Patterns' deep screens (`/insights/timing`, `/insights/trial`, one symptom's
+// `/insights/[metric]`) are not Patterns' page: Record's own cards open them, and their doors
+// do not move (§2.5).
+//
+// The rows above need no such column: their route is the same, and Record reads the same
+// scope, so each lands on the same filter and days in both. How Record shows them: a kind with
+// an icon over All time is that view; a day is that day under All; anything else is what was
+// found, with the pills saying the filter and the days.
+
 // Types only from the reader: a sender imports this file, and the reader's module graph
 // reaches History's scope store, which a sender has no business loading.
 import type { HistoryDoorParams } from './historyDoorParams';
@@ -47,6 +61,22 @@ export interface HistoryDoor {
   /** The sender cannot ship with the app (the widget alone, H-7). */
   frozen: boolean;
 }
+
+/** One sender's row for a door to Patterns. `sends` and `lands` are for Record open. */
+export interface PatternsDoor extends Omit<HistoryDoor, 'id' | 'frozen'> {
+  id: PatternsDoorId;
+  /** Where it lands with `record` closed for the account. */
+  landsClosed: string;
+}
+
+export type PatternsDoorId =
+  | 'home-signal-foot'
+  | 'home-coverage'
+  | 'rundown-appetite'
+  | 'ask-answer'
+  | 'ask-patterns-chip'
+  | 'history-count-line'
+  | 'patterns-address';
 
 export type HistoryDoorId =
   | 'widget-day'
@@ -126,10 +156,10 @@ export const HISTORY_DOORS: readonly HistoryDoor[] = [
     id: 'rundown',
     senders: ['app/rundown.tsx'],
     builder: { file: 'lib/historyDoors.ts', fn: 'rundownHistoryHref' },
-    sends: 'per tile: `window=visit` · `type=symptoms&window=30d` · `course`, with `ts`; nothing for another pet\'s appointment',
+    sends: 'per tile: `window=visit` · `type=symptoms&window=30d` · `course` · `type=weight_check` (no tile until CUL-3354), with `ts`; nothing for another pet\'s appointment',
     lands:
       'since the last visit → Since the last vet visit; *None logged in 30 days* → All symptoms, Last 30 days; a past course ' +
-      'with no regimen → that course, All time. Only when the rundown is about the pet on screen; for another pet\'s ' +
+      'with no regimen → that course, All time; weight → every weigh-in, All time. Only when the rundown is about the pet on screen; for another pet\'s ' +
       'appointment, the bare route (CUL-1252)',
     frozen: false,
   },
@@ -183,9 +213,82 @@ export const HISTORY_DOORS: readonly HistoryDoor[] = [
   },
 ];
 
+export const PATTERNS_DOORS: readonly PatternsDoor[] = [
+  {
+    id: 'home-signal-foot',
+    senders: ['components/surfaces/signal/SignalZoneFoot.tsx'],
+    builder: { file: 'lib/historyDoors.ts', fn: 'patternsHref' },
+    sends: '`type=all`, `ts`',
+    lands: 'All, at today',
+    landsClosed: 'Patterns',
+  },
+  {
+    id: 'home-coverage',
+    senders: ['components/surfaces/home/CoverageDoor.tsx'],
+    builder: { file: 'lib/historyDoors.ts', fn: 'patternsHref' },
+    sends: '`type=all`, `ts`',
+    lands: 'All, at today',
+    landsClosed: 'Patterns',
+  },
+  {
+    id: 'rundown-appetite',
+    senders: ['app/rundown.tsx'],
+    builder: { file: 'lib/historyDoors.ts', fn: 'patternsHref' },
+    sends: '`type=meal`, `ts`; `type=all` for another pet\'s rundown',
+    lands:
+      'Eating, at today: where refused and unfinished meals are (the tile counts rated meals over 30 days, Eating every ' +
+      'meal, and each says its span). With no meal logged there is no Eating icon, so it is the Meal filter, saying so. For a rundown about a pet that is not on screen, All, ' +
+      'on the pet on screen, as Patterns itself opens (CUL-1252)',
+    landsClosed: 'Patterns',
+  },
+  {
+    id: 'ask-answer',
+    senders: ['components/ask/AskAnswerCard.tsx', 'app/ask.tsx'],
+    builder: { file: 'lib/ask.ts', fn: 'resolveTapThrough' },
+    sends: '`type=meal` for an answer that names no symptom, `type=all` for one this build does not know, and `ts` at the tap',
+    lands:
+      'Eating, at today: an answer that names no symptom is about how meals were finished, and refused and unfinished ' +
+      'meals are said there. All, at today, for a kind it does not know. The answer counts rated meals in its own days; ' +
+      'Eating counts every meal, and each says its span',
+    landsClosed: 'Patterns',
+  },
+  {
+    id: 'ask-patterns-chip',
+    senders: ['app/ask.tsx'],
+    builder: null,
+    sends: 'nothing: it opens `/insights`, which sends it on (`patterns-address`)',
+    lands: 'All, at today',
+    landsClosed: 'Patterns',
+  },
+  {
+    id: 'history-count-line',
+    // History's own count line. Record draws its own and opens only *Outside the trial diet*.
+    senders: ['components/historyV2/CountLine.tsx', 'components/record/RecordCountLine.tsx'],
+    builder: { file: 'lib/historyScreen.ts', fn: 'countLineDoorHref' },
+    sends: 'nothing: History is not drawn with Record open',
+    lands: 'not reachable; `patterns-address` would send it on',
+    landsClosed: 'Patterns, for *What you noticed* and for all symptoms',
+  },
+  {
+    id: 'patterns-address',
+    // `/insights` itself, for a door that cannot ask first and for any link left over.
+    senders: ['app/insights/index.tsx'],
+    builder: { file: 'lib/historyDoors.ts', fn: 'patternsHref' },
+    sends: '`type=all`, `ts`',
+    lands: 'All, at today, in place of Patterns, which is not left underneath',
+    landsClosed: 'Patterns',
+  },
+];
+
 // ── The builders ──────────────────────────────────────────────────────────────────
 
 const HISTORY_PATHNAME = '/(tabs)/history';
+const PATTERNS_PATHNAME = '/insights';
+
+/** The `?type=` value for everything: no event type, so the reader gives All types over All
+ *  time. Sent, not left out, because a bare route asks for nothing and Record would stay on
+ *  whatever the owner last had open. */
+export const ALL_TYPE_PARAM = 'all';
 
 /** The `?type=` value for All symptoms. Not an event type; `lib/historyDoorParams.ts`
  *  reads it. */
@@ -227,6 +330,8 @@ export function historyHref(params: HistoryLinkParams, nowMs: number = Date.now(
  *                                   sit in one and not the other
  *   • a past course, no regimen ... that course, All time: a course may end before the last
  *                                   visit, and a visit window would hide every dose of it
+ *   • weight ...................... every weigh-in, which with Record open is its Weight
+ *                                   view. No tile asks for it until CUL-3354
  */
 export function rundownHistoryHref(
   door: RundownHistoryDoor,
@@ -241,7 +346,22 @@ export function rundownHistoryHref(
       return historyHref({ type: SYMPTOMS_TYPE_PARAM, window: '30d' }, nowMs);
     case 'course':
       return historyHref({ course: door.courseKey }, nowMs);
+    case 'weight':
+      return historyHref({ type: 'weight_check' }, nowMs);
   }
+}
+
+/**
+ * A door to Patterns (`PATTERNS_DOORS`): Patterns with Record closed, exactly as it was; with it
+ * open, Record on the view the door is about, All unless it names one. `recordOpen` is the
+ * `record` switch, the one the tab reads.
+ */
+export function patternsHref(
+  recordOpen: boolean,
+  type: typeof ALL_TYPE_PARAM | 'meal' = ALL_TYPE_PARAM,
+  nowMs: number = Date.now(),
+): HistoryHref | typeof PATTERNS_PATHNAME {
+  return recordOpen ? historyHref({ type }, nowMs) : PATTERNS_PATHNAME;
 }
 
 /**

@@ -15,6 +15,7 @@
 // Its siblings mock `useDietTrial` to a constant and fire the focus effect once on mount,
 // which is why neither could see a second load.
 
+jest.mock('../../hooks/useAppConfig', () => ({ useAllowlistFlag: () => false }));
 jest.mock('react-native-gifted-charts', () => ({ LineChart: () => null }));
 jest.mock('react-native-safe-area-context', () => {
   const { View } = require('react-native');

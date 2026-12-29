@@ -17,11 +17,13 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { router, useNavigation } from 'expo-router';
 import { colorRoles, theme } from '../../../constants/theme';
+import { patternsHref } from '../../../lib/historyDoors';
 import { monthCoverage, monthCoverageLine } from '../../../lib/monthCoverage';
 import { readMonthRows, readRecordStart } from '../../../lib/spineReads';
 import { useEventStore } from '../../../store/eventStore';
 import { usePetStore } from '../../../store/petStore';
 import { useSyncStore } from '../../../store/syncStore';
+import { useAllowlistFlag } from '../../../hooks/useAppConfig';
 import { useTodayKey } from '../../../hooks/useTodayKey';
 import { HOME_CARD_INSET, HomeCard } from './HomeCard';
 import { ThemedText } from '../../ui/ThemedText';
@@ -31,6 +33,7 @@ export const COVERAGE_DOOR_LABEL = 'Patterns ›';
 
 export function CoverageDoor({ onPress }: { onPress?: () => void }) {
   const petId = usePetStore((s) => s.activePet?.id ?? null);
+  const recordOpen = useAllowlistFlag('record');
   const hydrationTick = useSyncStore((s) => s.hydrationTick);
   const todayCount = useEventStore((s) => s.todayEvents.length);
   // The window ends YESTERDAY, so it moves at midnight even when nothing is logged.
@@ -72,7 +75,7 @@ export function CoverageDoor({ onPress }: { onPress?: () => void }) {
   const text = line && line.petId === petId ? line.text : null;
   const open = () => {
     if (onPress) onPress();
-    else router.push('/insights');
+    else router.push(patternsHref(recordOpen));
   };
   return (
     <HomeCard noPadding>

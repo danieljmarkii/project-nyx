@@ -52,7 +52,7 @@ const rex = makePet('p1', 'Rex');
 const mochi = makePet('p2', 'Mochi');
 
 const scope = () => useHistoryScopeStore.getState();
-const REACH: AskHistoryReach = { trialWindowOffered: true };
+const REACH: AskHistoryReach = { trialWindowOffered: true, recordOpen: false };
 const ALL: HistoryFilter = { kind: 'all' };
 const ALL_TIME: HistoryWindowKey = { kind: 'all' };
 const DAY = '2026-09-16';

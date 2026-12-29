@@ -4,6 +4,7 @@ import { getDeviceTimezone } from './profile';
 import { recordGapsForAskSql } from './syncQueue';
 // The row predicate rather than monthReads' LOOK_EVENT_TYPE: lookDisplay has no RN or
 // lucide edge, where monthReads reaches constants/eventTypes (see the note below).
+import { ALL_TYPE_PARAM } from './historyDoors';
 import { isLookRow } from './lookDisplay';
 // Type-only: erased at build, so this module stays free of the lucide/RN dependency
 // constants/eventTypes.ts pulls in (lib/ask.ts is deliberately unit-testable offline).
@@ -421,6 +422,9 @@ export interface AskHistoryReach {
   /** History offers *Since the trial started* for this pet today (`isWindowOffered` over
    *  the same facts History reads). False while that is still being read. */
   trialWindowOffered: boolean;
+  /** Record is open for this account: a link that would open Patterns opens Record on
+   *  everything instead (`patternsHref`, CUL-3335). */
+  recordOpen: boolean;
 }
 
 /** The History `?window=` params for an Ask window History can represent EXACTLY, or null when
@@ -461,7 +465,7 @@ function historyWindow(askWindow: string | undefined, reach: AskHistoryReach): {
  *  count at its source). A symptom History can't render (scratch/skin_reaction), OR a window it
  *  can't reproduce exactly (see `historyWindow`), opens that symptom's Patterns detail — the
  *  window-agnostic view that makes no count promise, so the source can never contradict the
- *  count (G5). Any other filter opens the Patterns index. An `events` tap-through has no
+ *  count (G5). Any other filter opens the Patterns index, or Record once it is open. An `events` tap-through has no
  *  type/window to filter History by, so it opens the first (most-recent) event's detail — the
  *  honest available target. Pure, so the mapping is unit-testable and the "does this even go
  *  anywhere" decision stays out of the render path. A registered door into History
@@ -480,7 +484,12 @@ export function resolveTapThrough(tp: AskTapThrough | null | undefined, reach: A
   if (tp.symptomType && SYMPTOM_METRICS.has(tp.symptomType)) {
     return { pathname: '/insights/[metric]', params: { metric: tp.symptomType } };
   }
-  return { pathname: '/insights' };
+  if (!reach.recordOpen) return { pathname: '/insights' };
+  // A filter naming no symptom is an answer about how meals were finished (`intake_summary`,
+  // `intake_trend`: the server sends it for nothing else), so it opens Eating, where refused and
+  // unfinished meals are said, as the rundown's appetite tile does. A type this build does not
+  // know opens everything. The screen adds the nonce at the tap.
+  return { pathname: '/(tabs)/history', params: { type: tp.symptomType ? ALL_TYPE_PARAM : 'meal' } };
 }
 
 /** Does this tap-through need to know whether History offers the trial window? Only a

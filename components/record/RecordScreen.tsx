@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNavigation } from 'expo-router';
+import { useFocusEffect, useNavigation } from 'expo-router';
 import { ChevronDown } from 'lucide-react-native';
 import { theme } from '../../constants/theme';
 import { useHistoryDoor } from '../../hooks/useHistoryDoor';
@@ -36,6 +36,11 @@ import { NothingLogged, OnlyBefore, RecordBehind, RecordFailed, RecordWaiting, S
 import { ViewShelf } from './ViewShelf';
 import { PinnedWarning } from './WarningStrip';
 import { WrittenSummary } from './WrittenSummary';
+
+/** The last link a Record took. For the app, not for a screen: a door on a pushed screen (Ask, the
+ *  rundown) mounts a second set of tabs over the first, so two Records can be alive over one
+ *  scope, and a link is taken once between them (CUL-3335). */
+let linkTaken = 0;
 
 export function RecordScreen() {
   // Every link into History lands here (T-2: the route is the same).
@@ -192,13 +197,20 @@ function Page({ pet }: { pet: Pet }) {
   }, [view]);
   /** The view and the day a search was opened over: where *Cancel* goes back to. */
   const before = useRef<{ key: string; day: string | null } | null>(null);
-  const doorSeen = useRef(doorTick);
+  // Only the Record on screen takes a link: one kept alive under a pushed screen would take it
+  // where nobody can see. One that came while this was out of view is looked for on the way back.
+  const [returned, setReturned] = useState(0);
+  useFocusEffect(
+    useCallback(() => {
+      if (useHistoryScopeStore.getState().doorTick !== linkTaken) setReturned((n) => n + 1);
+    }, []),
+  );
   useEffect(() => {
     const { data: at, view: on } = latest.current;
     const scope = useHistoryScopeStore.getState();
-    if (!ready || at === null || on === null || scope.petId !== pet.id) return;
-    const linked = doorSeen.current !== scope.doorTick;
-    doorSeen.current = scope.doorTick;
+    if (!ready || at === null || on === null || scope.petId !== pet.id || !navigation.isFocused()) return;
+    const linked = linkTaken !== scope.doorTick;
+    linkTaken = scope.doorTick;
     if (linked) scope.closeSearch(pet.id);
     const day = scope.takeLanding();
     const all = sameFilter(scope.filter, ALL_TYPES);
@@ -220,7 +232,7 @@ function Page({ pet }: { pet: Pet }) {
     scope.clearLanded(pet.id);
     before.current = null;
     show(day === null && icon !== undefined ? icon.key : 'all', day);
-  }, [landTick, doorTick, filter, windowKey, ready, pet.id, show]);
+  }, [landTick, doorTick, filter, windowKey, ready, pet.id, show, navigation, returned]);
 
   const ask = useMemo<FindAsk | null>(
     () => (search === null && sameFilter(filter, ALL_TYPES) && sameWindow(windowKey, ALL_TIME) ? null : { filter, window: windowKey, search }),

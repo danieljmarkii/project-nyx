@@ -12,6 +12,7 @@ import {
   type AskNav,
   type AskVisitQuote,
 } from '../../lib/ask';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { useHistoryTrialOffered } from '../../hooks/useHistoryTrialOffered';
 
 // One assistant answer (mock §2–§4). Answer-first anatomy (D6), top to bottom:
@@ -50,7 +51,7 @@ const NO_OPEN = () => undefined;
 export function AskAnswerCard({ body, petName, onAsk, onTapThrough, onOpenVisitQuote = NO_OPEN, onOpenVisitSummary = NO_OPEN, onOpenVisitPage = NO_OPEN }: Props) {
   const prov = body.provenance;
   const trialWindowOffered = useHistoryTrialOffered(tapThroughNeedsTrialWindow(prov?.tapThrough));
-  const reach: AskHistoryReach = { trialWindowOffered };
+  const reach: AskHistoryReach = { trialWindowOffered, recordOpen: useAllowlistFlag('record') };
   const nav = resolveTapThrough(prov?.tapThrough, reach);
   const goLabel = tapThroughLabel(prov?.tapThrough, reach);
 

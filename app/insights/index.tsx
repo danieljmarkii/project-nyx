@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Stack, useFocusEffect, router } from 'expo-router';
+import { Redirect, Stack, useFocusEffect, router } from 'expo-router';
 import { colorRoles, theme } from '../../constants/theme';
 import { usePetStore } from '../../store/petStore';
 import { useRecordChangeStore } from '../../store/recordChangeStore';
@@ -35,12 +35,14 @@ import { TimingPanelCard } from '../../components/dashboard/TimingPanelCard';
 import { TrialSoFarCard } from '../../components/dashboard/TrialSoFarCard';
 import { ThemedText } from '../../components/ui/ThemedText';
 import { WhatYouNoticedCard } from '../../components/dashboard/WhatYouNoticedCard';
+import { useAllowlistFlag } from '../../hooks/useAppConfig';
 import { useDietTrial } from '../../hooks/useDietTrial';
 import { notEatingFact } from '../../lib/dietTrialCard';
 import { lookCardLive } from '../../lib/lookCard';
 import { loadLookDays, loadVomitLocalDays } from '../../lib/looks';
 import { LOOK_PAIRING_ON_PATTERNS } from '../../lib/lookPairing';
 import { loadLookWithheldFacts, lookWithheld } from '../../lib/lookWithheld';
+import { patternsHref } from '../../lib/historyDoors';
 import { buildNoticedCard, noticedCardHref, type NoticedCardModel } from '../../lib/lookPatterns';
 import { localDayIndex, dayKeyFromIndex, toLocalDayKey } from '../../lib/utils';
 import { MonthInstrument } from '../../components/surfaces/patterns/MonthInstrument';
@@ -75,7 +77,18 @@ const WEIGHT_SERIES_LIMIT = 12;
 // days included (a window may INDEX, only the total may be SPOKEN — C-3).
 const NOTICED_VOMIT_READ_DAYS = 56;
 
-export default function PatternsScreen() {
+/**
+ * Patterns, or Record where the `record` switch is open for this account (CUL-3335): Record holds
+ * both on one page, so whatever still opens this address lands there. The link is made once per
+ * visit, and Record takes this screen's place, so Patterns is not left underneath.
+ */
+export default function PatternsRoute() {
+  const recordOpen = useAllowlistFlag('record');
+  const [openedAt] = useState(() => Date.now());
+  return recordOpen ? <Redirect href={patternsHref(true, 'all', openedAt)} /> : <PatternsScreen />;
+}
+
+function PatternsScreen() {
   const { activePet } = usePetStore();
   const petName = activePet?.name ?? 'your pet';
 
