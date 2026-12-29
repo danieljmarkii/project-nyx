@@ -144,7 +144,14 @@ const FED_GAP_DAYS = 2
  *  no answer rather than one that leaves it out. */
 const UNNAMED_SIGNS: ReadonlySet<string> = new Set(['scratch', 'skin_reaction'])
 const EARNED = 3
-const MEALS_LEFT = ['refused', 'unfinished', 'treat_left', 'bowl_left'] as const
+/** The kinds of meal left, worst first, with their words. */
+const MEALS_LEFT = [
+  { kind: 'refused', one: 'meal', many: 'meals', words: 'refused' },
+  { kind: 'unfinished', one: 'meal', many: 'meals', words: 'not finished' },
+  { kind: 'treat_left', one: 'treat', many: 'treats', words: 'refused or not finished' },
+  { kind: 'bowl_left', one: 'meal', many: 'meals', words: 'from a bowl left out refused or not finished' },
+] as const
+type LeftKind = (typeof MEALS_LEFT)[number]
 const MAX_NOTES = 8
 const MERGE_WITHIN_DAYS = 14
 const MAX_CHAPTERS = 6
@@ -310,37 +317,50 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
   if (held.get('eating') !== 'own') {
     // Every meal left on record, the last two weeks first and the whole record after. Always owed:
     // each window tried for it left older refusals somewhere no sentence could reach.
-    const left = (a: number): Part[] => {
-      const said: Part[] = []
-      const add = (kind: Extract<Src, { what: 'meals' }>['kind'], one: string, many: string, words: string) => {
-        const src = of(kind, a)
-        if (n(src) > 0) said.push({ t: `${plural(n(src), one, many)} ${words}`, n: n(src), src })
-      }
-      add('refused', 'meal', 'meals', 'refused')
-      add('unfinished', 'meal', 'meals', 'not finished')
-      add('treat_left', 'treat', 'treats', 'refused or not finished')
-      add('bowl_left', 'meal', 'meals', 'from a bowl left out refused or not finished')
-      return said.flatMap((p, i) => (i === 0 ? [p] : [{ t: ' and ' }, p]))
-    }
+    const left = (a: number, kinds: readonly LeftKind[] = MEALS_LEFT): Part[] => kinds
+      .filter((k) => n(of(k.kind, a)) > 0)
+      .flatMap((k, i): Part[] => {
+        const src = of(k.kind, a)
+        return [...(i === 0 ? [] : [{ t: ' and ' }]), { t: `${plural(n(src), k.one, k.many)} ${k.words}`, n: n(src), src }]
+      })
     const total = (p: readonly Part[]) => p.reduce((sum, x) => sum + (x.n ?? 0), 0)
     const lately = left(recentIx), ever = left(startIx)
-    // Under a weight warning, "1 in two weeks, and 62 in all" says eating came back. So there, when
-    // meals are left less often lately than before, the whole count is said alone, with how recent
-    // the latest is. Refusals that are rising keep their two weeks whatever else eased
-    // (CUL-3474, adversarial pass 1).
-    const trend = (now: number, all: number) => now * (recentIx - startIx) - (all - now) * (todayIx - recentIx + 1)
-    const refusedNow = n(of('refused', recentIx))
-    const eased = held.has('eating') && lately.length > 0 && trend(total(lately), total(ever)) < 0 &&
-      !(refusedNow >= EARNED && trend(refusedNow, n(of('refused', startIx))) > 0)
-    const burst = eased ? left(Math.max(startIx, todayIx - BURST_DAYS + 1)) : []
+    const fortnight = ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx)}`
+    const inAll: Part[] = [...ever, { t: ` ${lately.length > 0 ? 'in all ' : ''}since ${say(startIx)}${cover(startIx, todayIx)}` }]
+    // Under a weight warning, "1 in two weeks, and 62 in all" says eating came back (CUL-3474,
+    // adversarial passes 1 and 2). So there, once any kind has eased, the whole count leads, and:
+    //   three or more of a kind in the two weeks are always said, whatever they were before;
+    //   one or two are said as a count only if that kind did not ease and no worse kind did;
+    //   any other kind still says when: its last three days, or the day of its latest.
+    // Eased is a smaller share of the meals of its own sort, or none left at all. Never of days: a day
+    // nobody logged is not a day she ate.
+    const sortOf = (k: LeftKind) => (e: Entry) => !!e.meal && (k.kind === 'treat_left' ? e.meal.treat : !e.meal.treat && e.meal.freeFed === (k.kind === 'bowl_left'))
+    const hasEased = (k: LeftKind): boolean => {
+      const meals = entries.filter(sortOf(k))
+      const mealsNow = meals.filter((e) => dayOf(e) >= recentIx).length
+      const now = n(of(k.kind, recentIx)), before = n(of(k.kind, startIx)) - now
+      return now * (meals.length - mealsNow) < before * mealsNow || (before > 0 && now === 0)
+    }
+    const firstEased = held.has('eating') ? MEALS_LEFT.findIndex(hasEased) : -1
+    const recency = (): Part[] => {
+      const recent = MEALS_LEFT.filter((k) => n(of(k.kind, recentIx)) > 0)
+      const counted = recent.filter((k) => n(of(k.kind, recentIx)) >= EARNED || MEALS_LEFT.indexOf(k) < firstEased)
+      const out: Part[] = counted.length === 0 ? [] : [{ t: ', with ' }, ...left(recentIx, counted), { t: fortnight }]
+      const burstIx = Math.max(startIx, todayIx - BURST_DAYS + 1)
+      for (const k of recent) {
+        if (counted.includes(k)) continue
+        const latest = matching(of(k.kind, recentIx), entries, tz)
+        if (n(of(k.kind, burstIx)) >= BURST_MIN) out.push({ t: ', with ' }, ...left(burstIx, [k]), { t: ` since ${say(burstIx)}` })
+        else out.push({ t: `, the last ${k.one} ${k.words} on ${say(dayOf(latest[latest.length - 1]))}` })
+      }
+      return out
+    }
     if (ever.length > 0) {
-      const gone = entries.filter((e) => MEALS_LEFT.some((kind) => matching(of(kind, startIx), [e], tz).length > 0))
-      const latest: Part[] = !eased ? [] : total(burst) >= BURST_MIN ? [{ t: ', with ' }, ...burst, { t: ` since ${say(todayIx - BURST_DAYS + 1)}` }] : [{ t: `, the last on ${say(dayOf(gone[gone.length - 1]))}` }]
-      const whole: Part[] = [...ever, { t: ` ${lately.length > 0 ? 'in all ' : ''}since ${say(startIx)}${cover(startIx, todayIx)}` }, ...latest]
       facts.push({
         id: 'not_eaten', classes: ['sign'], required: true,
-        parts: lately.length === 0 || eased ? whole
-          : [...lately, { t: ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx)}` }, ...(total(ever) > total(lately) ? [{ t: ', and ' }, ...whole] : [])],
+        parts: lately.length === 0 ? inAll
+          : firstEased >= 0 ? [...inAll, ...recency()]
+          : [...lately, { t: fortnight }, ...(total(ever) > total(lately) ? [{ t: ', and ' }, ...inAll] : [])],
       })
     }
     // Meals that stopped. Owed: no count of them is, and with a dose a day every other phrase says

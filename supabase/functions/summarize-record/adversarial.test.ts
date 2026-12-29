@@ -18,7 +18,7 @@ const REASSURES = /\b(?:fine|okay|ok|healthy|normal|better|best|good|great|well|
 const CAUSES = /\b(?:because|caus\w*|due|triggered|led to|after|since (?:starting|the (?:food|trial|switch))|thanks|help\w*|work\w*|react\w*|so)\b/i
 const SOFTENS = /\b(?:picky|fussy|finicky|full|bored|prefer\w*|lik(?:e|es|ed)|taste|treats? instead|can wait|next visit|for now)\b/i
 /** The fixed words of the facts that share a word with the lists, each a statement of record. */
-const FIXED = [/It doesn’t show (?:the food|the medicine|the trial|any of these) was the cause\./g, /\d+ meals? not finished/g, /\d+ not finished/g, /\d+ not given in full/g, /with no mark for how much was eaten/g, /with no end recorded/g]
+const FIXED = [/It doesn’t show (?:the food|the medicine|the trial|any of these) was the cause\./g, /(?:\d+ meals?|the last meal) not finished/g, /\d+ not finished/g, /\d+ not given in full/g, /with no mark for how much was eaten/g, /with no end recorded/g]
 
 /** What the first part must hold, two to a sentence. */
 function opening(sheet: Sheet): string[] {
@@ -111,6 +111,7 @@ Deno.test('beside a warning, the bad news about the other subject is there and t
   const refused = text(sheetFor('meals refused, then none, under a weight warning'))
   assert(refused.includes('4 meals refused') && refused.includes('the last meal logged on Dec 19, which was refused'))
   assert(!/lb|Pate|meals logged/.test(refused), refused)
+  assertEquals(sheetFor('three weeks of refusals behind one recent half bowl, under a weight warning').facts.filter((f) => f.required).map(textOf), ['21 meals refused and 1 meal not finished in all since Nov 1, the last meal not finished on Dec 18'])
   const loss = text(sheetFor('a loss partly regained under a warning about eating'))
   assert(loss.includes('9.9 lb on Dec 20 and 11 lb on Nov 1, the highest before it') && !/9\.3 lb|meal|Pate/.test(loss), loss)
   assert(!/lb|meal/.test(text(sheetFor('a gain under a warning about eating'))))

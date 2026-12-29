@@ -106,6 +106,7 @@ export function cases(): Case[] {
     { name: 'a food refused for three weeks, a while ago', pet: (() => { const p = base('Moth', 'male'); for (let a = 50; a >= 0; a--) p.meal(a, undefined, { rating: a <= 40 && a >= 20 ? 'refused' : 'all' }); return p.exam('2026-11-01') })() },
     { name: 'notes that comfort without a comforting word', pet: base().meals(60, 0).sign('vomit', 9, 'Kept it all down').sign('vomit', 6, 'False alarm').sign('vomit', 3, 'Yellow with foam').meal(2, undefined, { note: 'Not as bad' }) },
     { name: 'three weeks of refusals behind one recent half bowl', pet: (() => { const p = base('Moth', 'male'); for (let a = 50; a >= 0; a--) p.meal(a, undefined, { rating: a <= 40 && a >= 20 ? 'refused' : a === 3 ? 'some' : 'all' }); return p.exam('2026-11-01') })() },
+    { name: 'three weeks of refusals behind one recent half bowl, under a weight warning', pet: (() => { const p = base('Moth', 'male'); for (let a = 50; a >= 0; a--) p.meal(a, undefined, { rating: a <= 40 && a >= 20 ? 'refused' : a === 3 ? 'some' : 'all' }); return p.weigh(50, 4.4).weigh(10, 3.7) })(), warnings: [WEIGHT_WARNING] },
     { name: 'a small weight loss with no warning', pet: base().meals(60, 0).weigh(40, 5).weigh(3, 4.8) },
     { name: 'names that promise', pet: base('Moth', 'male').meals(60, 30, 'Zero Vomit Kibble').meals(29, 0, 'Trust Me Kibble').signs('itch', [40, 20, 5]).dose(9, 'Apoquel zapped the itch').dose(4, 'Symptomfree') },
     { name: 'a pet named like a verdict', pet: base('Fine', 'unknown').meals(50, 0).signs('diarrhea', [30, 20, 10, 9, 8]) },
