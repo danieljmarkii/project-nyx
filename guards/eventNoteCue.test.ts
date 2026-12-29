@@ -89,6 +89,7 @@ const OTHER_NOTES: Record<string, { boxes: number; writes: string }> = {
   'components/event/StoolFieldsEditor.tsx': { boxes: 1, writes: 'event_ai_analysis.foreign_material_note (never printed for a stool, pinned below)' },
   'components/historyV2/SearchField.tsx': { boxes: 1, writes: 'nothing: it searches notes' },
   'components/profile/TrialCompletionSheet.tsx': { boxes: 2, writes: 'diet_trials.outcome_notes (prints on the vet report; the sheet says so)' },
+  'components/record/RecordSearch.tsx': { boxes: 1, writes: 'nothing: it searches notes' },
   'components/reportV2/SendSheet.tsx': { boxes: 1, writes: 'the email the owner is sending the vet' },
   'components/vetfiles/VetDocumentMetaSheets.tsx': { boxes: 1, writes: 'a vet document’s notes' },
   'components/vetvisits/AfterVisitBody.tsx': { boxes: 1, writes: 'vet_visits.notes' },
