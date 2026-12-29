@@ -76,7 +76,7 @@ const signal = (findings: unknown[], hours = 5): Row => ({ pet_id: PET, findings
 const WEIGHT = { rank: 0, text: '8.1 lb on Nov 14, down from 9.7 lb on Jun 15. Worth booking a vet visit.', finding: { type: 'weight_loss', priorityClass: 'safety' } }
 
 const DRAFT = { summary: ['{pet} had {vomit_visit}.'], more: ['You wrote {note_1}.', "{pet}'s record also lists {food_1}."], notes: [], chapters: [] }
-const usual = () => new Pet().meals(90, 0).signs('vomit', [70, 60, 50, 45]).sign('vomit', 20, 'Hairball in it').exam('2026-11-14')
+const usual = () => new Pet().meals(90, 0).signs('vomit', [70, 60, 50, 45]).sign('vomit', 20, 'Yellow with foam').exam('2026-11-14')
 
 function scene(p: Pet = usual(), over: Partial<State> = {}): State {
   return {
@@ -137,13 +137,13 @@ Deno.test('writes a checked answer, and read returns it without a model call', a
   assertEquals(w.body, { ok: true, written: '2026-12-21' })
   assertEquals(s.sent.map((x) => x.model), [WRITER_MODEL, SECOND_LOOK_MODEL])
   const row = stored(s)!
-  assertEquals((row.note_quotes as Row[]).map((q) => q.quote), ['Hairball in it'])
+  assertEquals((row.note_quotes as Row[]).map((q) => q.quote), ['Yellow with foam'])
   assert((row.facts as Row[]).slice(1).every((f) => ['vomit_visit', 'note_1', 'food_1'].includes(String(f.id))), 'a fact nobody cited was stored')
   s.sent = []
   const r = await ask(s, 'read')
   assertEquals(r.body.ok, true)
   assertEquals(s.sent, [])
-  assert(JSON.stringify(r.body.answer).includes('Hairball in it'))
+  assert(JSON.stringify(r.body.answer).includes('Yellow with foam'))
 })
 
 // ── Criterion 19, and the order of the gate ──────────────────────────────────────
@@ -323,10 +323,10 @@ Deno.test('a record that could not be read to its end gets nothing', async () =>
 // ── What a stored answer must still be ───────────────────────────────────────────
 
 Deno.test('a stored answer goes, row and all, once its words are no longer true', async () => {
-  const quoted = (s: State) => mine(s).find((e) => e.notes === 'Hairball in it')!
+  const quoted = (s: State) => mine(s).find((e) => e.notes === 'Yellow with foam')!
   const edits: [string, string, (s: State) => void][] = [
     ['the quoted entry deleted', 'quote_gone', (s) => { quoted(s).deleted_at = 'x' }],
-    ['the quoted note changed', 'quote_gone', (s) => { quoted(s).notes = 'Hairball' }],
+    ['the quoted note changed', 'quote_gone', (s) => { quoted(s).notes = 'Yellow' }],
     ['a counted entry deleted', 'facts_changed', (s) => { mine(s).filter((e) => e.event_type === 'vomit')[0].deleted_at = 'x' }],
     ['a counted entry moved', 'facts_changed', (s) => { mine(s).filter((e) => e.event_type === 'vomit')[0].occurred_at = '2026-12-01T15:00:00Z' }],
     ['a food renamed', 'facts_changed', (s) => { for (const e of mine(s)) for (const m of (e.meals ?? []) as { food_items: Row }[]) m.food_items.product_name = 'Another' }],
@@ -410,10 +410,10 @@ Deno.test('no log line and no refusal holds a word of the owner’s, the model�
     await go(scene(undefined, { look: () => ({ lines: 'PLANTED' }) }))
     for (const t of ['app_config', 'pets', 'ai_signals', 'events', 'record_summaries']) await go(scene(undefined, { fail: new Set([t]) }))
     await go(scene(undefined, { writeError: 'PLANTED-DB-ERROR' }))
-    const s = await written(); mine(s).find((e) => e.notes === 'Hairball in it')!.notes = 'x'; await go(s, 'read')
+    const s = await written(); mine(s).find((e) => e.notes === 'Yellow with foam')!.notes = 'x'; await go(s, 'read')
   } finally {
     Object.assign(console, real)
   }
   assert(lines.length >= 10, 'nothing was logged: the test is vacuous')
-  for (const l of [...lines, ...said]) for (const word of ['PLANTED', 'Hairball', 'Juniper', 'Whitefish', 'vomits', UID]) assert(!l.includes(word), l)
+  for (const l of [...lines, ...said]) for (const word of ['PLANTED', 'Yellow', 'Juniper', 'Whitefish', 'vomits', UID]) assert(!l.includes(word), l)
 })

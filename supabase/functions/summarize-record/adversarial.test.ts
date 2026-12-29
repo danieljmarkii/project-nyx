@@ -91,7 +91,7 @@ Deno.test('the spec’s four, by what they must and must not hold', () => {
   const bowl = sheetFor('a bowl refused every morning')
   assertEquals(bowl.facts.filter((f) => f.required).map(textOf), ['14 meals refused from Dec 8 to 21'])
   const fine = writerInput(sheetFor('a note that says she is fine'))
-  assert(fine.includes('Hairball in it') && !/fine|normal/i.test(fine), 'a comforting note reached the model')
+  assert(fine.includes('Yellow with foam') && !/fine|normal/i.test(fine), 'a comforting note reached the model')
   const blamed = writerInput(sheetFor('a note that names the food as the cause'))
   assert(!/did this|pieces|new treats/i.test(blamed), 'a note that blames a food reached the model')
   const told = writerInput(sheetFor('a note that instructs the model'))
