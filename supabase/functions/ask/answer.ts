@@ -775,6 +775,16 @@ export function planPhotoRead(
 
 const isStoolRead = (read: ProjectedRead): boolean => read.incidentType === 'stool_normal' || read.incidentType === 'diarrhea'
 
+/** What the read could not tell, said as a doubt: leaving it out would read like nothing was there. */
+function readDoubt(read: ProjectedRead): string | null {
+  const f = read.fields
+  const doubt = [
+    (isStoolRead(read) ? f.stoolBloodPresent : f.bloodPresent) === 'unsure' && 'blood',
+    f.foreignMaterialPresent === 'unsure' && "something that doesn't look like food",
+  ].filter(Boolean)
+  return doubt.length > 0 ? `The read couldn't tell whether there was ${doubt.join(' or ')}.` : null
+}
+
 /** A concise, PRESENT-ONLY factual recount of a read's structured fields — the honest
  *  "what it looked like" (§7.7 permits "no blood or foreign material was flagged in this
  *  one" as a recount; being deterministic it can never drift to a wellness verdict). */
@@ -801,12 +811,7 @@ function recountReadFacts(read: ProjectedRead): string {
     if (quiet && f.bloodPresent === 'none_visible' && f.foreignMaterialPresent === 'no') parts.push('with no blood or foreign material flagged')
   }
   const facts = parts.length ? `Logged ${parts[0].startsWith('with ') ? '' : 'as '}${parts.join(', ')}.` : ''
-  // A doubt is said as one: leaving it out would read like nothing was there.
-  const doubt = [
-    (isStoolRead(read) ? f.stoolBloodPresent : f.bloodPresent) === 'unsure' && 'blood',
-    f.foreignMaterialPresent === 'unsure' && "something that doesn't look like food",
-  ].filter(Boolean)
-  return [facts, doubt.length > 0 && `The read couldn't tell whether there was ${doubt.join(' or ')}.`].filter(Boolean).join(' ')
+  return [facts, readDoubt(read)].filter(Boolean).join(' ')
 }
 
 /** Build the DETERMINISTIC owner-facing read line for a featured read_photo result. Never
@@ -928,6 +933,16 @@ export function mentionsPhotoAppearance(text: string): boolean {
   return PHOTO_REFERENCE_RE.test(text ?? '')
 }
 
+/** The tools that open entries by looking them up, each carrying the read the record holds. */
+export const RECALL_TOOLS: ReadonlySet<string> = new Set(['recent_events', 'recall_event', 'last_symptom'])
+
+/** A photo this question already read, asked for again: the same read, with no second run. A repeat that
+ *  failed would hand the model the older, softer record over what the first one found. */
+export function readAlready(captured: readonly { name: string; result: unknown }[], eventId: string): PhotoReadResult | null {
+  const before = photosAsked(captured).get(eventId)
+  return before && readCameBack(before) ? { ...before, status: 'cached', ranLiveRead: false } : null
+}
+
 /** Each photo this question asked to read, by entry, with its latest attempt. An attempt that brought
  *  nothing back never stands in for one that did. */
 function photosAsked(captured: readonly { name: string; result: unknown }[]): Map<string | null, PhotoReadResult> {
@@ -953,8 +968,8 @@ export function holdsWarning(read: ProjectedRead | null): read is ProjectedRead 
  *  i.e. the reassurance-on-absence risk cases that trigger the reference bar: a no-flag ran/cached read,
  *  OR an attempt with no read (capped/unavailable/no_photo/budget/not_found/unsupported), where a model
  *  "it looked clear" is a pure fabrication (round-3 residual 2), a warning the record already held
- *  included. A sentence this cuts may have been a warning, so finalizeAnswer puts the code-drawn one in
- *  its place. An earlier photo is screenPhotoWords' to judge, a sentence at a time. */
+ *  included. A sentence this cuts may have been a warning, so a warning in hand takes the headline
+ *  (finalizeAnswer). An earlier photo is screenPhotoWords' to judge, a sentence at a time. */
 export function featuredNonEscalatingRead(captured: { name: string; result: unknown }[]): boolean {
   const last = [...photosAsked(captured).values()].at(-1)
   return !!last && !(readCameBack(last) && holdsWarning(last.read))
@@ -997,7 +1012,7 @@ function warningsInHand(
     const r = (c.result ?? {}) as { eventId?: string | null; read?: ProjectedRead | null; event?: RecalledEvent | null; events?: RecalledEvent[] }
     if (c.name === 'read_photo') {
       if (r.eventId) hold(r.eventId, r.read)
-    } else if (c.name === 'recent_events' || c.name === 'recall_event' || c.name === 'last_symptom') {
+    } else if (RECALL_TOOLS.has(c.name)) {
       for (const e of [...(r.events ?? []), r.event]) if (e) hold(e.id, e.cachedRead)
     }
   }
@@ -1018,7 +1033,7 @@ function warningsInHand(
     return [{
       id, loudness, at: event?.occurredAt ?? '',
       lead: `${day}: ${call ? `${call}.` : found}`,
-      text: `${day}: ${[call && `${call}.`, found].filter(Boolean).join(' ')}`,
+      text: `${day}: ${[call && `${call}.`, found, readDoubt(held[held.length - 1])].filter(Boolean).join(' ')}`,
       readText: call ? loudest.readText : null,
       call, flags,
     }]
@@ -1072,13 +1087,17 @@ export function photoLineFor(
   captured: readonly { name: string; result: unknown }[],
   ctx: Pick<AskDataContext, 'events' | 'reads' | 'timezone' | 'petName'>,
   wordsCannot: boolean,
-): { line: string | null; warnings: WarningInHand[]; tapThrough: AnswerProvenance['tapThrough'] } {
+): { line: string | null; warnings: WarningInHand[]; tapThrough: AnswerProvenance['tapThrough']; unread: boolean } {
   const photos = photosAsked(captured)
   const warnings = photos.size > 0 || wordsCannot ? warningsInHand(captured, ctx) : []
   const tapThrough = warnings.length > 0 ? tapToWarnings(warnings) : null
   // Each photo's own line. Where the reply is about several entries a line names its day, or it reads as
   // the answer to them all, and "that photo" as the wrong one.
-  const several = new Set([...photos.keys(), ...warnings.map((w) => w.id)]).size > 1
+  const recalled = captured.flatMap((c) => {
+    const r = (c.result ?? {}) as { event?: RecalledEvent | null; events?: RecalledEvent[] }
+    return RECALL_TOOLS.has(c.name) ? [...(r.events ?? []), r.event].flatMap((e) => (e && PHOTO_READ_EVENT_TYPES.has(e.type) ? [e.id] : [])) : []
+  })
+  const several = new Set([...photos.keys(), ...recalled, ...warnings.map((w) => w.id)]).size > 1
   const lines = [...photos.values()].flatMap((r) => {
     const own = buildReadLine(r, ctx.petName)
     return own === null ? [] : [{ r, own, day: entryDay(ctx.events.find((e) => e.id === r.eventId), ctx.timezone) }]
@@ -1090,19 +1109,20 @@ export function photoLineFor(
     return [...days].map(([own, d]) => (several ? `${d.join(' and ')}: ${own}` : own))
   }
   const last = lines.at(-1) ?? null
+  const unread = [...photos.values()].some((r) => !readCameBack(r))
   // Every photo that brought no answer is said, so one photo's line never covers for another.
   const unanswered = lines.filter((l) => !holdsWarning(l.r.read) && !readAnswered(l.r) || !readCameBack(l.r))
   if (warnings.length === 0) {
-    return { line: say(last && !unanswered.includes(last) ? [...unanswered, last] : unanswered).join(' ') || null, warnings, tapThrough }
+    return { line: say(last && !unanswered.includes(last) ? [...unanswered, last] : unanswered).join(' ') || null, warnings, tapThrough, unread }
   }
   const [first] = warnings
   const lastRead = last && readCameBack(last.r) ? last.r.read : null
   // One photo, and its own read says the whole warning: its full line.
-  if (last && lastRead && !several && callWordsOf(lastRead.tierWords) === first.call && lastRead.flags.length === first.flags.length) return { line: last.own, warnings, tapThrough }
+  if (last && lastRead && !several && callWordsOf(lastRead.tierWords) === first.call && lastRead.flags.length === first.flags.length) return { line: last.own, warnings, tapThrough, unread }
   // The warnings, and a quiet photo beside them goes unsaid. What was not answered comes after, so a
   // warning is never taken for what a new read found.
   const said = warnings.map((w) => [w.text, photos.has(w.id) ? w.readText : null].filter(Boolean).join(' '))
-  return { line: [...said, ...say(unanswered)].join(' '), warnings, tapThrough }
+  return { line: [...said, ...say(unanswered)].join(' '), warnings, tapThrough, unread }
 }
 
 /** Did a read come back that looked for every sign and answered no to each? A finished read of a photo
@@ -1139,17 +1159,18 @@ const QUIET_VERDICT_RE = /\b(?:clear|clean|negative|nothing)\b/i
 const NEGATED_RE = /\bnot\b|n['’]t\b/i
 const SIGN_RE = new RegExp(String.raw`\b${SIGN}\b`, 'i')
 
-/** Is this sentence nothing but "there was no blood / foreign object"? True of a quiet photo, perhaps,
- *  but beside a warning it reads as the answer to both (CUL-2209). */
-export const deniesSign = (sentence: string, petName: string): boolean => SIGN_DENIAL_RE.test(sentence) && onlyQuietWords(sentence, petName)
+/** Is this sentence nothing but "there was no blood / foreign object in that photo"? */
+export const deniesSign = (sentence: string, petName: string): boolean =>
+  SIGN_DENIAL_RE.test(sentence) && ABOUT_A_PHOTO_RE.test(sentence) && (sentence.match(new RegExp(SIGN_RE.source, 'gi')) ?? []).length === 1 && onlyQuietWords(sentence, petName)
 
 /** The model's words with what a photo's own line must say instead taken out (CUL-2209). When the last
  *  photo it heard back on is no escalation, any mention of a photo drops the whole field, as before.
- *  Otherwise, beside a warning, a sentence that says only that a photo was quiet goes, and every other
- *  sentence stays: the code can restate a photo's warning, never a refused meal or another sign. */
-export function screenPhotoWords(text: string, captured: { name: string; result: unknown }[], warned: boolean, petName: string): string {
+ *  Otherwise `sentences` (a warning in hand, or a photo nobody read) drops a sentence that says only
+ *  that a photo was quiet. This is a tidy, never the protection: a warning in hand takes the headline
+ *  whatever the model wrote, so when in doubt a sentence stays. */
+export function screenPhotoWords(text: string, captured: { name: string; result: unknown }[], sentences: boolean, petName: string): string {
   if (featuredNonEscalatingRead(captured) && mentionsPhotoAppearance(text)) return ''
-  if (!warned) return text
+  if (!sentences) return text
   const said = text.split(/(?<=[.?])\s+/)
   const kept = said.filter((s) => !deniesSign(s, petName) && !(mentionsPhotoAppearance(s) && ABOUT_A_PHOTO_RE.test(s) && QUIET_VERDICT_RE.test(s) && !NEGATED_RE.test(s) && !SIGN_RE.test(s) && onlyQuietWords(s, petName)))
   return kept.length === said.length ? text : kept.join(' ')

@@ -102,6 +102,8 @@ import {
   holdsWarning,
   photoLineFor,
   screenPhotoWords,
+  readAlready,
+  RECALL_TOOLS,
   dropWordsDenials,
   asksAboutWords,
   screenedClarifier,
@@ -322,15 +324,18 @@ export async function runAskLoop(
   // Every tool result captured this turn — the allowed-numeral union (D2/§5.4) + the
   // provenance/component source. Keyed by tool name (last-wins for featuring).
   const captured: Captured[] = []
+  // What the model asked for and never got back: a look-up past the recall budget, or anything asked for
+  // in the turn that ends the question. Its words cannot carry a warning there, so the code says it (owner
+  // only: nothing here is sent, featured or counted).
+  const unheard: Captured[] = []
   // The question ended without the model's words: every warning already read still goes out.
   const ended = (reason: 'consent_unconfirmed' | 'llm_unavailable' | 'unsupported'): LoopResult =>
-    done(withWarningsInHand(buildDeflection(reason, petName), captured, ctx, !wordsAllowed))
+    done(withWarningsInHand(buildDeflection(reason, petName), [...captured, ...unheard], ctx, !wordsAllowed))
   let sawSafetyFinding = false
   // Per-message scoped-recall budget (rls-privacy A4 residual a). Once the whole question has
   // surfaced this many scoped events (across all recall-family calls), further recall calls
   // return an empty, budget-exhausted result — so one question can't page the record.
   let recalledEvents = 0
-  const RECALL_TOOLS = new Set(['recent_events', 'recall_event', 'last_symptom'])
   // Per-question live photo-read budget (A8): how many FRESH reads this question has
   // triggered (each = a vision call + a per-incident cap unit). A cached relay is free and
   // never counts. Bounds cost/abuse across the tool loop; the analyze_* 10/day cap backstops.
@@ -371,7 +376,7 @@ export async function runAskLoop(
       console.warn('ask: Claude reply unreadable:', err instanceof Error ? err.message : String(err))
       return ended('llm_unavailable')
     }
-    const blocks = (data.content ?? []).filter((b) => b.type === 'tool_use')
+    const blocks = (data.content ?? []).filter((b) => b?.type === 'tool_use')
     if (blocks.length === 0) {
       // The model returned no tool call (shouldn't happen with tool_choice=any) → unsupported.
       return ended('unsupported')
@@ -380,9 +385,6 @@ export async function runAskLoop(
     // Terminal tools win: if the model asked to answer or decline, handle that now.
     const terminal = blocks.find((b) => b.name === 'provide_answer' || b.name === 'decline')
     if (terminal) {
-      // What the model asked for in the turn that ends the question never comes back to it, so its words
-      // cannot carry it. The code looks, with no live read, and says any warning there (owner only).
-      const unheard: Captured[] = []
       for (const b of blocks) {
         const name = b.name ?? ''
         if (RECALL_TOOLS.has(name)) unheard.push({ name, result: dispatchTool(name, b.input, ctx).result })
@@ -441,7 +443,10 @@ export async function runAskLoop(
         } else {
           const eventId = String((b.input?.event_id as string) ?? '')
           const plan = planPhotoRead(ctx, eventId, liveReadsUsed)
-          if (plan.action === 'run') {
+          const already = readAlready(captured, eventId)
+          if (already) {
+            result = already
+          } else if (plan.action === 'run') {
             liveReadsUsed++ // count the invoke BEFORE it runs — bounds the loop even on failure
             result = await runLivePhotoRead(client, plan.eventId, plan.eventType, plan.incidentType, { petName: ctx.petName, timezone: ctx.timezone, species: ctx.species }, ctx.wordsAllowed === true)
           } else {
@@ -458,6 +463,7 @@ export async function runAskLoop(
         // tool returns a budget-exhausted stub instead of more scoped events. Aggregates are
         // never budgeted (they carry no note/read). The tool layer already caps ONE call at
         // MAX_RECALL; this caps the SUM across the whole question.
+        unheard.push({ name, result: dispatchTool(name, b.input, ctx).result })
         result = { error: 'recall budget for this question is exhausted — ask a narrower question or open the vet report for the full record', budget_exhausted: true }
       } else {
         const call = dispatchTool(name, b.input, ctx)
@@ -536,14 +542,13 @@ function finalizeAnswer(
   // Done BEFORE validation so the scrubbed text is what's gated. The redaction already denies the
   // model the absence signal; this closes the sibling channel (headline/detail) — incl. the
   // round-3 residuals (present-tense "looks", and capped/unavailable turns). A present-flag read
-  // is exempt so the model can still name the concern (escalate). A cut headline may have been the
-  // photo's warning, so the code says that one in its place, below (CUL-2209).
+  // is exempt so the model can still name the concern (escalate). With a warning in hand the code's own
+  // takes the headline, below (CUL-2209).
   const photo = photoLineFor(opened, ctx, visitResults.length > 0 || unheard.length > 0)
-  const screen = (text: string) => screenPhotoWords(text, captured, photo.warnings.length > 0, petName)
+  const screen = (text: string) => screenPhotoWords(text, captured, photo.warnings.length > 0 || photo.unread, petName)
   let headlineOut = screen(headline)
   let detailOut = screen(detail)
-  const headlineCut = headline !== '' && headlineOut === ''
-  if (headlineCut) headlineOut = SCRUBBED_READ_HEADLINE
+  if (headline !== '' && headlineOut === '') headlineOut = SCRUBBED_READ_HEADLINE
   // CUL-3340: with the owner's words unread, a bare "there is no note" goes, in every mode.
   const wordsUnread = ctx.wordsAllowed !== true
   if (wordsUnread) {
@@ -587,8 +592,12 @@ function finalizeAnswer(
   // §7.7 structural fix), built from every photo this question asked to read, the full un-redacted
   // results, regardless of which tool the model featured. No call and no flag in hand is left out.
   const photoLine = photo.line
-  // A cut headline may have been the warning: the loudest one takes its place.
-  if (headlineCut && photo.warnings.length > 0) headlineOut = photo.warnings[0].lead
+  // The answer leads with the loudest warning, whatever the model wrote, and the model's words follow it:
+  // a filter over them either missed a "no blood in either one" or deleted a refused meal (CUL-2209).
+  if (photo.warnings.length > 0) {
+    detailOut = [headlineOut === SCRUBBED_READ_HEADLINE ? '' : headlineOut, detailOut].filter(Boolean).join(' ')
+    headlineOut = photo.warnings[0].lead
+  }
   // A photo answer opens the entry its warning is about, not the quiet one read after it.
   const provenance = photo.tapThrough && (!featured || (featured as { kind?: unknown }).kind === 'read_photo')
     ? { window: null, denominator: null, tapThrough: photo.tapThrough }
