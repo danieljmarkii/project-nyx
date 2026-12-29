@@ -28,6 +28,7 @@ import { NumberField } from '../components/ui/NumberField';
 import { TimeEditSheet } from '../components/ui/TimeEditSheet';
 import { EVENT_TYPES, EventTypeKey, hasPerIncidentRead } from '../constants/eventTypes';
 import { eventNoteCue } from '../constants/eventNoteCue';
+import { useNoteAiReads } from '../hooks/useRecordReading';
 import { commitToneOf } from '../lib/commitTone';
 import { usePetStore, resolveRecordPetName } from '../store/petStore';
 import { useWidgetPetLink } from '../hooks/useWidgetPetLink';
@@ -93,6 +94,7 @@ type TimeFields = {
 };
 
 export default function LogModal() {
+  const noteAiReads = useNoteAiReads();
   const { activePet, pets } = usePetStore();
   const { user } = useAuthStore();
   const { prependEvent } = useEventStore();
@@ -1289,7 +1291,7 @@ export default function LogModal() {
           onChangeText={setNotes}
           maxLength={300}
         />
-        <ThemedText style={styles.noteCue}>{eventNoteCue(selectedType)}</ThemedText>
+        <ThemedText style={styles.noteCue}>{eventNoteCue(selectedType, noteAiReads)}</ThemedText>
       </View>
     );
   }

@@ -34,7 +34,7 @@ export const OPENERS = {
 } as const
 
 /** The words of a chapter's name, around its slots. */
-export const CHAPTER_FRAME: ReadonlySet<string> = new Set(['a', 'the', 'and', 'on', 'with', 'weeks', 'days', 'time'])
+export const CHAPTER_FRAME: ReadonlySet<string> = new Set(['a', 'the', 'and', 'on', 'with', 'weeks', 'days'])
 
 export type Sex = 'male' | 'female' | 'unknown'
 const PRONOUNS: Record<Sex, readonly string[]> = {
@@ -56,17 +56,23 @@ export const NOTE_MAX = 80
 // is here: where on the body, what it looked like, what the pet was doing, when, which spot in
 // the house. Nothing on it can comfort, blame, excuse, deny, advise or name anyone. A note that
 // can't be quoted is still on its entry, one tap from the count.
+// Some words on it could still be put together into comfort (adversarial pass 3, B4: "Tummy right
+// again", "Ears dry and pink"). So "again", "soft", "dry" and "pink" are off it, and "right" is a
+// side: it counts only straight before a part of the body.
 const NOTE_WORDS: ReadonlySet<string> = new Set((
-  'a an the and in on of with at it her his their its both again twice once two three four ' +
+  'a an the and in on of with at it her his their its both twice once two three four ' +
   'left right front back hind side top under inside outside between ' +
   'ear ears paw paws leg legs belly tummy chest neck face chin cheek eye eyes nose mouth lip lips tail rump hip hips shoulder elbow elbows armpit armpits groin toe toes pad pads skin fur ' +
-  'yellow white green brown red pink orange black grey gray dark ' +
-  'foam foamy froth frothy liquid watery runny soft mucus slimy slime chunky chunks thick blood bloody bile lumpy sticky wet dry ' +
+  'yellow white green brown red orange black grey gray dark ' +
+  'foam foamy froth frothy liquid watery runny mucus slimy slime chunky chunks thick blood bloody bile lumpy sticky wet ' +
   'licking scratching chewing biting rubbing shaking head scooting gagging retching heaving coughing sneezing limping hiding panting drooling whining ' +
   'morning night evening afternoon overnight midnight ' +
   'rug carpet floor bed couch sofa kitchen bathroom hallway stairs crate yard ' +
   'big large lots loud'
 ).split(' '))
+
+const BODY = 'ears?|paws?|legs?|belly|tummy|chest|neck|face|chin|cheek|eyes?|nose|lips?|tail|rump|hips?|shoulder|elbows?|armpits?|groin|toes?|pads?|side|front|back|hind'
+const RIGHT_SIDE = new RegExp(`\\bright (?:${BODY})\\b`, 'g')
 
 /** One line, no control or format characters, single spaces. */
 export function tidy(s: string): string {
@@ -82,7 +88,8 @@ export function quotable(note: string | null): note is string {
   if (note === null) return false
   const t = note.trim()
   if (t.length < 3 || t.length > NOTE_MAX || tidy(t) !== t || !/^[A-Za-z ,.&-]+$/.test(t)) return false
-  const words = t.toLowerCase().match(/[a-z]+/g) ?? []
+  const words: string[] = t.toLowerCase().replace(RIGHT_SIDE, 'left ').match(/[a-z]+/g) ?? []
+  if (words.includes('right')) return false
   return words.length > 0 && words.every((w) => NOTE_WORDS.has(w))
 }
 
@@ -110,12 +117,14 @@ const NOT_A_NAME: readonly RegExp[] = [
 /** "Grain free" says what a food is made of. */
 const MADE_WITHOUT = /\b(?:grain|gluten|corn|wheat|soy|egg|dairy|lactose|chicken|beef|poultry|potato|pea|legume|sugar)s?[ -]free\b/gi
 
+const VERDICT = /^(?:fine|ok|okay|well|good|great|better|healthy|normal|cured|recovered|stable|vet|safe|not|no|none|nothing|never|barely|hardly|only|just|less|fewer|thriving|recovering|improving|improved|resolved|settled|she|he|they|it)$/i
+
 /** A pet's own name. One plain word is a name whatever else it means ("Will", "May", "Happy"),
  *  short of a verdict. Anything longer is held to the same rules as a product, a hyphen included:
  *  "no-need-to-call-the-vet" is a sentence (privacy pass 4). */
 export function petNameOf(raw: string | null | undefined): string | null {
   const t = typeof raw === 'string' ? tidy(raw) : ''
-  if (/^\p{L}[\p{L}'’]{0,29}$/u.test(t) && !/^(?:fine|ok|okay|well|good|great|better|healthy|normal|cured|recovered|stable|vet|safe|not|no|she|he|they|it)$/i.test(t.normalize('NFKD').replace(/\p{M}/gu, ''))) return t
+  if (/^\p{L}[\p{L}'’]{0,29}$/u.test(t)) return VERDICT.test(t.normalize('NFKD').replace(/\p{M}/gu, '')) ? null : t
   return nameOf(raw, 40)
 }
 

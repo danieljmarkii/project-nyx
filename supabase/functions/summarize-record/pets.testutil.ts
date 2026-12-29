@@ -54,7 +54,7 @@ export function randomPet(seed: number): Pet {
   for (let a = days; a >= 0; a--) {
     if (r() < 0.12) continue
     for (let k = 0; k < 2; k++) if (r() < 0.9) p.meal(a, foods[a > days / 2 ? 0 : 1], { hour: 7 + 11 * k, rating: [null, 'all', 'most', 'some', 'picked', 'refused'][Math.floor(r() * 6)], freeFed: r() < 0.05 })
-    if (r() < 0.3) p.meal(a, foods[2], { treat: true, hour: 15 })
+    if (r() < 0.3) p.meal(a, foods[2], { treat: true, hour: 15, rating: r() < 0.2 ? 'refused' : null })
     for (const t of ['vomit', 'itch', 'diarrhea', 'cough']) if (r() < 0.12) p.sign(t, a, r() < 0.3 ? 'Front paws, licking' : null, 6 + Math.floor(r() * 16))
     if (a < 40 && r() < 0.8) p.dose(a, 'Motozol', [null, 'given', 'given', 'refused', 'partial'][Math.floor(r() * 5)])
     if (r() < 0.04) p.weigh(a, 4 + r())

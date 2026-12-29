@@ -29,7 +29,7 @@ import { ALL_TIME } from '../../lib/historyWindows';
 import { lookCardLive } from '../../lib/lookCard';
 import { findFactsOf } from '../../lib/recordFound';
 import type { RecordPageData } from '../../lib/recordPageReads';
-import { ALL_TYPES, effectiveSearch, useHistoryScopeStore } from '../../store/historyScopeStore';
+import { ALL_TYPES, effectiveSearch, useHistoryScopeStore, type HistoryFilter } from '../../store/historyScopeStore';
 import type { Pet } from '../../store/petStore';
 import { SEARCH_WRITE_DELAY_MS } from '../historyV2/SearchField';
 import { TypeSheet } from '../historyV2/TypeSheet';
@@ -37,10 +37,14 @@ import { WindowSheet } from '../historyV2/WindowSheet';
 import { STACK_FONT_SCALE } from '../ui/IdentityRow';
 import { SCOPE_PILL_HIT_SLOP } from '../ui/ScopeMenu';
 import { ThemedText } from '../ui/ThemedText';
+import { SourceBar } from './SourceBar';
 
 /** The header's right side, or the whole header while a search is open. Keyed by the pet. */
 export function RecordSearch({ petId, petName }: { petId: string; petName: string }) {
   const open = useHistoryScopeStore((s) => s.searchOpen);
+  // Over the entries behind a number the way out is on their own bar (`SourceBar`), and there is
+  // nothing to type.
+  const overEntries = useHistoryScopeStore((s) => s.filter.kind === 'entries');
   const byHand = useRef(false);
   // *Cancel* takes the field away under VoiceOver, so it goes to the button that opened it.
   const cancelled = useRef(false);
@@ -50,6 +54,7 @@ export function RecordSearch({ petId, petName }: { petId: string; petName: strin
     cancelled.current = false;
     focusAccessibilityOnTap(button.current);
   }, [open]);
+  if (open && overEntries) return <ThemedText numberOfLines={1} style={styles.whose} testID="record-source-pet">{petName}</ThemedText>;
   if (open) return <Field petId={petId} petName={petName} typing={byHand.current} onCancel={() => { cancelled.current = true; }} />;
   byHand.current = false;
   return (
@@ -143,6 +148,10 @@ function Field({ petId, petName, typing, onCancel }: { petId: string; petName: s
  *  record on screen, by History's own rules (`pinnedRowViewOf`). */
 export function SearchPills({ pet, data }: { pet: Pet; data: RecordPageData }) {
   const filter = useHistoryScopeStore((s) => s.filter);
+  return filter.kind === 'entries' ? <SourceBar filter={filter} data={data} /> : <Pills pet={pet} data={data} filter={filter} />;
+}
+
+function Pills({ pet, data, filter }: { pet: Pet; data: RecordPageData; filter: HistoryFilter }) {
   const windowKey = useHistoryScopeStore((s) => s.window);
   const search = useHistoryScopeStore(effectiveSearch);
   const readingOff = usePhotoReadingOff();
@@ -193,6 +202,8 @@ export function SearchPills({ pet, data }: { pet: Pet; data: RecordPageData }) {
 
 const styles = StyleSheet.create({
   button: { width: theme.hitTarget, height: theme.hitTarget, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+  // As the pet's own name is set, which this stands in for.
+  whose: { flex: 1, minWidth: 0, fontSize: theme.textXL, fontWeight: theme.weightMedium, color: theme.colorTextPrimary },
   field: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   input: {
     flex: 1,

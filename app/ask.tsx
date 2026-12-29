@@ -202,6 +202,7 @@ export default function AskScreen() {
       // question separately and `conversation` as prior context only (D8/D9).
       const prior = useAskStore.getState().askTurns();
       pushQuestion(question);
+      const { conversation: asked } = useAskStore.getState();
 
       // Online-only (§3.2): offline, don't burn a round-trip — answer with the honest,
       // designed llm_unavailable deflection immediately (never an error toast).
@@ -211,6 +212,8 @@ export default function AskScreen() {
       }
 
       const res = await askQuestion({ petId, question, conversation: prior });
+      // Ended while this was out: by ＋, a pet switch, or a no to AI reading notes, which this may quote.
+      if (useAskStore.getState().conversation !== asked) return;
       if (!res.ok) {
         resolveAnswer(buildOfflineDeflection(petName));
         return;

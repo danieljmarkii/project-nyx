@@ -284,3 +284,67 @@ export function recordAskVetLineBesideCall(pet: string | null): string {
 export function recordOffBesideCall(pet: string | null): string {
   return `AI reading is off. ${PetOf(pet)} log alone is worth telling your vet about.`;
 }
+
+// ── Reading the record (CUL-3339; docs/nyx-record-requirements.md §6.4) ──
+//
+// ONE YES, TWO FEATURES (PM, 2026-12-28, "Q-2 A"): Record's written summary, and the notes Ask
+// reads. So every ask names both, and *What's sent* names every field either function puts in a
+// request (`summarize-record/model.ts`, `ask/index.ts`). A field added there is a new version of
+// these words: `RECORD_READING_COPY_VERSION` here and in `summarize-record/gate.ts` change in one
+// commit, and `lib/recordReading.test.ts` holds them equal.
+//
+// The answer covers the account, so a home with several pets reads *your pet's* (`consentPetName`).
+
+export const RECORD_READING_COPY_VERSION = '2026-12-30';
+
+/** The quiet card where the summary would stand (mock round 3, "Before you've said yes to AI"). */
+export const RECORD_READING_CARD_TITLE = 'Want a short summary here?';
+export const recordReadingCardBody = (pet: string): string => `Written by AI from ${pet}'s record.`;
+export const RECORD_READING_CARD_OPEN = 'See how it works';
+export const RECORD_READING_CARD_NO = 'Not now';
+
+export const RECORD_READING_WRITING = 'Writing the first summary. It can take a minute or two.';
+
+export const WRITTEN_BY_AI = 'Written by AI';
+
+export interface RecordReadingCopy {
+  title: string;
+  /** After the bolded recipient, which leads it. */
+  body: string;
+  isNot: string;
+  sent: WhatsSentSection[];
+  without: string;
+  settings: string;
+}
+
+export function recordReadingCopy(pet: string | null): RecordReadingCopy {
+  return {
+    title: `Let AI read ${petOf(pet)} record`,
+    body: ', writes a short summary at the top of Record, with names for its chapters and a few notes on the chart. The same yes lets Ask read what you\'ve written.',
+    isNot: `It isn't a vet, and it can't tell you ${petIs(pet)} is fine.`,
+    sent: [
+      {
+        title: 'For the summary on Record',
+        body: `${PetOf(pet)} name, and whether to say she, he or they. What you logged, as counts and dates: symptoms, meals and how much was eaten, medicines and doses, and weights. Food and medicine names. A diet trial's name and dates, and the dates of vet visits. Short notes on symptoms. When a warning is showing, its words. Your photos and what you mark in Noticed are never sent for this.`,
+      },
+      {
+        title: 'For Ask, where it\'s turned on',
+        body: 'The notes on the entries your question is about, and what you typed under What it looked like and What was it? on a vomit or stool.',
+      },
+      {
+        title: 'At Anthropic',
+        body: 'Kept only for a short time, to check for misuse. Never used to train AI.',
+      },
+    ],
+    without: 'Without it, Record works as it does now, and Ask answers without your notes.',
+    settings: 'Change it any time in Settings, under AI reading. Turning it off deletes the summary.',
+  };
+}
+
+export const RECORD_READING_SETTINGS_TITLE = 'Reading the record';
+export const RECORD_READING_SETTINGS_NEEDS_BOUNDARY = 'This needs AI reading on, above.';
+export function recordReadingSettingsBody(pet: string | null): string {
+  return `A short summary on Record, and Ask reading what you've written. Culprit sends ${petOf(pet)} name, what you logged as counts and dates, food and medicine names, and your notes to ${AI_NAMED}. It can't tell you ${petIs(pet)} is fine.`;
+}
+export const RECORD_READING_SETTINGS_CHANGED = 'Off. What this sends has changed since you said yes, so it needs your answer again.';
+export const RECORD_READING_SETTINGS_OFF = 'Off. No summary is written, and Ask answers without your notes.';

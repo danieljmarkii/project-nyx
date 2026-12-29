@@ -51,6 +51,9 @@ interface AskState {
   /** The last question asked, for the §16.1 #3 symptom-shaped cap-copy branch. */
   lastQuestion: string | null;
   lastActivityMs: number;
+  /** Which conversation this is, counted by `startNew` and a pet switch: an answer asked for in an earlier one is
+   *  dropped, since that one was ended on purpose (`app/ask.tsx`; CUL-3456). */
+  conversation: number;
 
   /** Point the store at the active pet, resetting the conversation on a pet switch and
    *  expiring a stale one (idle). Call on surface focus. Idempotent for the same pet
@@ -85,17 +88,19 @@ export const useAskStore = create<AskState>((set, get) => ({
   petId: null,
   ...FRESH,
   lastActivityMs: 0,
+  conversation: 0,
 
   focusPet: (petId) => {
     const s = get();
     const switched = petId !== s.petId;
     const idle = s.messages.length > 0 && Date.now() - s.lastActivityMs > IDLE_MS;
     if (switched || idle) {
-      set({ petId, ...FRESH, lastActivityMs: Date.now() });
+      // An answer about the pet left behind must not land under this one's name.
+      set({ petId, ...FRESH, lastActivityMs: Date.now(), conversation: s.conversation + (switched ? 1 : 0) });
     }
   },
 
-  startNew: () => set((s) => ({ ...FRESH, petId: s.petId, lastActivityMs: Date.now() })),
+  startNew: () => set((s) => ({ ...FRESH, petId: s.petId, lastActivityMs: Date.now(), conversation: s.conversation + 1 })),
 
   pushQuestion: (text) =>
     set((s) => ({

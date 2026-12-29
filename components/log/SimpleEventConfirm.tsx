@@ -12,6 +12,7 @@ import { ThemedText } from '../ui/ThemedText';
 import { EventIcon } from '../event/EventIcon';
 import { EVENT_TYPES, EventTypeKey, SYMPTOM_TYPES, hasPerIncidentRead } from '../../constants/eventTypes';
 import { eventNoteCue } from '../../constants/eventNoteCue';
+import { useNoteAiReads } from '../../hooks/useRecordReading';
 import {
   buildTimeFields, resolveTimeModeChange, resolveFoundModeChange,
   sourceAfterPointEdit, refreshedNowPoint, DEFAULT_WINDOW_SPAN_MS,
@@ -125,6 +126,7 @@ export const SHEET_HEADER_DISC = 30;
 const HEADER_SPAN_GAP = 4;
 
 export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onDraftChange, beat }: Props) {
+  const noteAiReads = useNoteAiReads();
   const prependEvent = useEventStore((s) => s.prependEvent);
   // The summary pill IS the write, so it needs the SAME hardened ref-latch guard the
   // picker tiles use (B-336) — a `useState` flag only disables after React commits,
@@ -833,7 +835,7 @@ export function SimpleEventConfirm({ type, petId, petName, onBack, onLogged, onD
             maxLength={300}
           />
         </View>
-        <ThemedText style={styles.noteCue}>{eventNoteCue(type)}</ThemedText>
+        <ThemedText style={styles.noteCue}>{eventNoteCue(type, noteAiReads)}</ThemedText>
 
         </View>
 

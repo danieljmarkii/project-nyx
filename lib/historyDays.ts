@@ -123,7 +123,9 @@ export type HistoryFilter =
   /** The log carries a live clip or link (Links PR-10, `lib/historyLinksFilter.ts`). Counts
    *  logs; offered only while `links` is on. */
   | { kind: 'linked' }
-  | { kind: 'noticed' };
+  | { kind: 'noticed' }
+  /** The entries behind one number in Record's written summary (`store/historyScopeStore.ts`). */
+  | { kind: 'entries'; ids: readonly string[]; label: string };
 
 /** Every filterable type, derived from the one enum so a new leaf is filterable, counted
  *  and nouned the day it ships (the type sheet shows 0 rather than hiding one). */
@@ -411,6 +413,8 @@ export function dayCountFor(f: DayFacts, filter: HistoryFilter): number | null {
     case 'linked':
       return f.linked;
     case 'noticed':
+    // A day's facts can't tell which of its rows a list of ids names: Record counts the ids.
+    case 'entries':
       return null;
   }
 }
@@ -624,6 +628,7 @@ export function duplicatesFor(d: DuplicateCounts, filter: HistoryFilter): number
     case 'noted':
     case 'linked':
     case 'noticed':
+    case 'entries':
       return null;
   }
 }
@@ -704,6 +709,8 @@ export function firstDayFor(firsts: FirstDays, filter: HistoryFilter, course: Co
       return firsts.linked;
     case 'noticed':
       return firsts.look;
+    case 'entries':
+      return null;
   }
 }
 
@@ -825,6 +832,7 @@ export function filterNoun(filter: HistoryFilter, n: number): string {
       return 'with a video or link';
     case 'all':
     case 'noticed':
+    case 'entries':
       return one ? 'entry' : 'entries';
   }
 }
@@ -1023,6 +1031,7 @@ export function absenceText(filter: HistoryFilter, courseName: string | null = n
     case 'all':
       return 'nothing logged';
     case 'noticed':
+    case 'entries':
       return null;
     case 'course':
       return courseName ? `no ${courseName} dose logged` : 'no dose logged';
@@ -1225,7 +1234,7 @@ export function dayHeaderOf(
   filter: HistoryFilter,
   opts: { search?: boolean; isToday?: boolean; hasItems?: boolean } = {},
 ): DayHeaderPart[] {
-  if (opts.search || filter.kind === 'noticed') return [];
+  if (opts.search || filter.kind === 'noticed' || filter.kind === 'entries') return [];
   if (f.total === 0) {
     // A card with nothing in the population that still holds something (a date-only item,
     // or an answered look drawn as a row under All types, CUL-1244) shows the date alone.

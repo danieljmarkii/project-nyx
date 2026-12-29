@@ -8,7 +8,7 @@ import { shiftDay, type HistoryFacts, type PopulationRow } from './historyDays';
 import type { RecordFacts } from './historyQueries';
 import type { LookDayRow } from './lookDayCounts';
 import {
-  MARKER_LINE, chartSpokenOf, dayAtOffset, offsetAtX, offsetOf, panFor, recordChartLayoutOf, weekEndFrom, xOfOffset,
+  MARKER_LINE, chartSpokenOf, dayAtOffset, offsetAtX, offsetOf, panFor, pinAt, recordChartLayoutOf, weekEndFrom, xOfOffset,
   type RecordChartInput, type RecordChartLayout,
 } from './recordChart';
 import { recordChaptersOf, type ChapterInput } from './recordChapters';
@@ -341,5 +341,21 @@ describe('what it says aloud', () => {
     expect(chartSpokenOf(inputOf(fixture, 'noticed', { looks }), LOOK_DAYS[1])).toMatch(/Hiding, Played$/);
     const weighIns = [{ occurredAt: at(day, 12).toISOString(), weightKg: lbsToKg(8.1) }];
     expect(chartSpokenOf(inputOf(fixture, 'weight', { weighIns }), day)).toMatch(/8\.1 lb on Nov 14, 2026$/);
+  });
+});
+
+describe('the marks of AI’s notes (CUL-3339)', () => {
+  const pinned = (pins: string[]) => inputOf(fixtureFacts(), 'all', { pins });
+  it('stand over the middle of their week, are spoken there, and are nowhere without a note', () => {
+    const l = recordChartLayoutOf(pinned(['2026-10-18', '1999-01-03']), 358)!;
+    expect(l.pins).toEqual([{ week: '2026-10-18', x: (offsetOf(l, '2026-10-18') / 7 + 0.5) * l.weekW }]);
+    expect(chartSpokenOf(pinned(['2026-10-18']), '2026-10-20')).toContain('has a note written by AI');
+    expect(chartSpokenOf(pinned(['2026-10-18']), '2026-10-27')).not.toContain('AI');
+    expect(recordChartLayoutOf(inputOf(fixtureFacts(), 'all'), 358)!.pins).toEqual([]);
+  });
+  it('a tap near one means the nearest, 44pt wide, and only up there', () => {
+    const l = { pins: [{ week: 'a', x: 100 }, { week: 'b', x: 130 }] };
+    expect([78, 114, 116, 152, 153, 77].map((x) => pinAt(l, x, 10))).toEqual(['a', 'a', 'b', 'b', null, null]);
+    expect(pinAt(l, 100, 45)).toBeNull();
   });
 });

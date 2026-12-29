@@ -1,0 +1,116 @@
+// Which entries stand behind a number in Record's written summary (CUL-3339, lifted from
+// `summarize-record/facts.ts`; docs/nyx-record-requirements.md §6.3, §9 criterion 20). Pure.
+//
+// ONE RULE, RUN TWICE. The server counts with it when it writes a number, and the phone counts
+// with it again before it draws one and when that number is tapped. Two copies could drift, and
+// then a tap would open 27 entries under "28 vomits".
+//
+// Inside the Edge Functions' import closure (C-26): nothing here is owner-facing copy, and
+// nothing that only the phone needs belongs here.
+
+import { dayKeyFromIndex, localDayIndex } from './utils.ts';
+
+export interface Entry {
+  id: string;
+  type: string;
+  /** When it happened. */
+  ms: number;
+  note: string | null;
+  /** Every food in it: one, or each food of a mixed bowl. */
+  meal?: { foods: readonly { key: string; name: string | null }[]; treat: boolean; rating: string | null; freeFed: boolean };
+  dose?: { drugKey: string; drug: string | null; adherence: string | null };
+  kg?: number;
+}
+
+export interface Span { from: string; to: string }
+export type Src =
+  | ({ what: 'sign'; type: string } & Span)
+  | ({ what: 'meals'; kind: 'meal' | 'treat' | 'refused' | 'unfinished' | 'unrated' | 'treat_left' | 'bowl_left' } & Span)
+  | ({ what: 'food'; food: string; kind: 'logged' | 'refused' | 'unfinished' } & Span)
+  | ({ what: 'doses'; drug: string; kind: 'logged' | 'short' | 'unmarked' } & Span)
+  | { what: 'entry'; id: string };
+
+/** What a record needs before there is a summary to write, or to offer. */
+export const MIN_DAYS = 14;
+export const MIN_ENTRIES = 10;
+
+/** An answer this old goes, whatever the record did. With nothing logged since, "entries on all 29
+ *  days" goes on reading as today's, and the days with nothing are what an owner should see. */
+export const MAX_AGE_MS = 3 * 86_400_000;
+
+const FINISHED = new Set(['most', 'all']);
+const RATED = new Set(['refused', 'picked', 'some', 'most', 'all']);
+
+/** Meals whose rating says how much was eaten: not a treat, not a bowl left out all day. */
+const counted = (e: Entry): boolean => !!e.meal && !e.meal.treat && !e.meal.freeFed;
+
+export function isUneaten(e: Entry): boolean {
+  return counted(e) && e.meal!.rating !== null && RATED.has(e.meal!.rating) && !FINISHED.has(e.meal!.rating);
+}
+
+/** The owner marked it refused, picked at or part eaten, whatever it was. A treat or a bowl left
+ *  out all day is in no rate, and is still something they saw (adversarial pass 3, B5). */
+const isLeft = (e: Entry): boolean => {
+  const rating = e.meal?.rating ?? null;
+  return rating !== null && RATED.has(rating) && !FINISHED.has(rating);
+};
+
+/** An entry an answer written before it would hide: a sign, food left, or a weigh-in.
+ *  Ordinary entries don't take an answer down. */
+export function takesDown(e: Entry, isSign: (type: string) => boolean): boolean {
+  return isSign(e.type) || e.type === 'weight_check' || isLeft(e);
+}
+
+/** The phone raises an eating warning to "call today" by the clock alone, with no new finding
+ *  (`lib/signalCopy.ts`): so the day having passed is part of the warning's state, on the server
+ *  that judges an answer beside it and on the phone that draws one. */
+export function agedOut(f: Readonly<Record<string, unknown>>, nowMs: number): string {
+  if (f.type !== 'intake_decline') return '';
+  return ['lastGoodMealIso', 'lastFullMealIso'].map((k) => {
+    const v = f[k];
+    const ms = typeof v === 'string' ? Date.parse(v) : NaN;
+    return `${k}:${Number.isNaN(ms) ? 'none' : nowMs - ms >= 86_400_000 ? 'over a day' : 'within a day'}`;
+  }).join(';');
+}
+
+/** One medicine is one key, however a dose reached it: its course and its library item differ. */
+export function drugKeyOf(drug: string | null, fallback: string): string {
+  return drug ? drug.trim().toLowerCase() : `dose:${fallback}`;
+}
+
+// A day key costs an Intl format, and every selector asks for every entry's: read once per entry.
+const DAYS = new WeakMap<Entry, { tz: string; ms: number; ix: number; key: string }>();
+export function dayIn(e: Entry, tz: string): { ix: number; key: string } {
+  const had = DAYS.get(e);
+  if (had && had.tz === tz && had.ms === e.ms) return had;
+  const ix = localDayIndex(e.ms, tz);
+  const d = { tz, ms: e.ms, ix, key: dayKeyFromIndex(ix) };
+  DAYS.set(e, d);
+  return d;
+}
+
+export function matching<T extends Entry>(src: Src, entries: readonly T[], tz: string): T[] {
+  if (src.what === 'entry') return entries.filter((e) => e.id === src.id);
+  return entries.filter((e) => {
+    const day = dayIn(e, tz).key;
+    if (day < src.from || day > src.to) return false;
+    switch (src.what) {
+      case 'sign': return e.type === src.type;
+      case 'food':
+        if (!e.meal?.foods.some((f) => f.key === src.food)) return false;
+        return src.kind === 'logged' ? true : isLeft(e) && (src.kind === 'refused') === (e.meal.rating === 'refused');
+      case 'doses':
+        if (e.dose?.drugKey !== src.drug) return false;
+        return src.kind === 'logged' ? true : src.kind === 'unmarked' ? e.dose.adherence === null : e.dose.adherence !== null && e.dose.adherence !== 'given';
+      case 'meals':
+        if (!e.meal) return false;
+        if (src.kind === 'treat') return e.meal.treat;
+        if (src.kind === 'meal') return !e.meal.treat;
+        if (src.kind === 'refused') return counted(e) && e.meal.rating === 'refused';
+        if (src.kind === 'unfinished') return isUneaten(e) && e.meal.rating !== 'refused';
+        if (src.kind === 'treat_left') return e.meal.treat && isLeft(e);
+        if (src.kind === 'bowl_left') return !e.meal.treat && e.meal.freeFed && isLeft(e);
+        return !e.meal.treat && (e.meal.rating === null || !RATED.has(e.meal.rating));
+    }
+  });
+}

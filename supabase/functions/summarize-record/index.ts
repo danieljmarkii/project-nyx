@@ -24,6 +24,7 @@
 
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { dayKeyFromIndex, localDayIndex, resolveIanaZone } from '../../../lib/utils.ts'
+import { MAX_AGE_MS } from '../../../lib/recordSummaryEntries.ts'
 import { readRecordReadingConsent } from '../_shared/aiConsent.ts'
 import { ANSWER_VERSION, type Answer, checkDraft } from './check.ts'
 import { buildSheet, contextOf, newerSign, type PetRecord, type Sheet, type Warning } from './facts.ts'
@@ -44,9 +45,7 @@ export interface Deps {
 }
 
 export const DAY_MS = 86_400_000
-/** An answer this old goes, whatever the record did. With nothing logged since, "entries on all 29
- *  days" goes on reading as today's, and the days with nothing are what an owner should see. */
-export const MAX_AGE_MS = 3 * DAY_MS
+export { MAX_AGE_MS }
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: CORS_HEADERS })
 
@@ -180,8 +179,9 @@ function handle(deps: Deps) {
     if (row === null && action === 'read') return none('no_summary', owned.petId)
 
     const nowMs = deps.now ? deps.now() : Date.now()
-    const warnings = await readWarnings(admin, owned.petId, nowMs)
-    if (warnings === null) return none('warning_unread', owned.petId)
+    const signal = await readWarnings(admin, owned.petId, nowMs)
+    if (signal === null) return none('warning_unread', owned.petId)
+    const warnings = signal.list
     const rec = await readRecord(admin, owned)
     if (rec === null) return none('record_incomplete', owned.petId)
 
@@ -197,7 +197,8 @@ function handle(deps: Deps) {
     if (action === 'read') {
       if (!stored || !held || !held.hold) return none(held && !held.hold ? held.reason : 'no_summary', owned.petId)
       logEvent({ event: 'done', step: 'read', pet: owned.petId })
-      return json({ ok: true, answer: stored.answer, as_of: stored.scope.as_of })
+      // The zone the days were counted in: in another one a late entry is another day's (criterion 20).
+      return json({ ok: true, answer: stored.answer, as_of: stored.scope.as_of, timezone: stored.scope.tz, signal_at: signal.builtAt })
     }
     if (stored && held) {
       const asOfMs = Date.parse(stored.scope.as_of)

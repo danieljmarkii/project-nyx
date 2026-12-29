@@ -65,7 +65,10 @@ export type HistoryFilter =
   /** The log carries a live clip or link (Links PR-10): offered while `links` is on. */
   | { kind: 'linked' }
   /** The daily look: no count anywhere under it (H-9). */
-  | { kind: 'noticed' };
+  | { kind: 'noticed' }
+  /** The entries behind one number in Record's written summary (CUL-3339). `label` is what the
+   *  page calls them. No link and no sheet offers it. */
+  | { kind: 'entries'; ids: readonly string[]; label: string };
 
 export const ALL_TYPES: HistoryFilter = { kind: 'all' };
 
@@ -146,6 +149,8 @@ export function filterId(filter: HistoryFilter): string {
       return `type:${filter.type}`;
     case 'course':
       return `course:${filter.courseKey}`;
+    case 'entries':
+      return `entries:${filter.ids.join(',')}`;
     default:
       return filter.kind;
   }

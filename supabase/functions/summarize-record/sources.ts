@@ -19,6 +19,7 @@
 
 import type { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { isFreeFedIntakeMeal, parseFreeFedIntakeSpans } from '../../../lib/freeFedIntake.ts'
+import { agedOut, drugKeyOf } from '../../../lib/recordSummaryEntries.ts'
 import { bowlFoodType, bowlOf, type MealComponentJoin } from '../_shared/mealBowl.ts'
 import { fetchAll } from '../_shared/pull.ts'
 import type { Owned } from './gate.ts'
@@ -76,8 +77,7 @@ export function entryOf(r: EntryRow, who: { petId: string; uid: string }, course
     const course = a?.medication_id ? courses.get(a.medication_id) : undefined
     const item = first(a?.medication_items)
     const drug = course?.drug_name ?? (item?.created_by_user_id === who.uid ? item.generic_name : null) ?? null
-    // One medicine is one key, however a dose reached it: its course and its library item differ.
-    e.dose = { drugKey: drug ? drug.trim().toLowerCase() : `dose:${a?.medication_id ?? a?.medication_item_id ?? r.id}`, drug, adherence: a?.adherence ?? null }
+    e.dose = { drugKey: drugKeyOf(drug, a?.medication_id ?? a?.medication_item_id ?? r.id), drug, adherence: a?.adherence ?? null }
   } else if (r.event_type === 'weight_check') {
     const kg = Number(mine(r.weight_checks)?.weight_kg)
     if (Number.isFinite(kg) && kg > 0) e.kg = kg
@@ -141,20 +141,28 @@ export async function readRecord(admin: SupabaseClient, owned: Owned): Promise<P
   }
 }
 
+const SHORT_LIFE_MS = 3_600_000
+
 /**
  * The live warnings the page's strip reads (`ai_signals`, §4), or null when they are unknown: no
  * row, a failed read, a finding that can't be read, or a row past its hour. The engine sets that hour
  * at the moment a cat's 24 hours without a good meal run out, so an expired row may already be too
  * mild (second look, 3).
+ * A row that lives an hour or less was built from a record the engine could not read to its end
+ * (`INCOMPLETE_READ_TTL_MS`), or ends as a cat's not-eating call falls due: what it leaves out is
+ * not known to be absent, so it is unknown too (adversarial pass 3, B2).
+ * `builtAt` goes back with an answer: the page draws it only beside that very Signal (pass 4, 7).
  * Unknown is never "none": AI never appears on a page whose warnings are unknown.
  */
-export async function readWarnings(admin: SupabaseClient, petId: string, nowMs: number): Promise<Warning[] | null> {
+export async function readWarnings(admin: SupabaseClient, petId: string, nowMs: number): Promise<{ list: Warning[]; builtAt: string } | null> {
   try {
-    const { data, error } = await admin.from('ai_signals').select('findings, expires_at').eq('pet_id', petId)
+    const { data, error } = await admin.from('ai_signals').select('findings, expires_at, generated_at').eq('pet_id', petId)
       .order('expires_at', { ascending: false }).limit(1).maybeSingle()
     if (error || !data) return null
-    const row = data as { findings?: unknown; expires_at?: unknown }
+    const row = data as { findings?: unknown; expires_at?: unknown; generated_at?: unknown }
     if (!(typeof row.expires_at === 'string' && Date.parse(row.expires_at) > nowMs)) return null
+    const life = typeof row.generated_at === 'string' ? Date.parse(row.expires_at) - Date.parse(row.generated_at) : NaN
+    if (!(life > SHORT_LIFE_MS)) return null
     if (!Array.isArray(row.findings)) return null
     const out: Warning[] = []
     for (const raw of row.findings as { text?: unknown; finding?: Record<string, unknown> }[]) {
@@ -168,20 +176,10 @@ export async function readWarnings(admin: SupabaseClient, petId: string, nowMs: 
         ...(typeof f.incidentType === 'string' ? { incidentType: f.incidentType } : {}),
       })
     }
-    return out
+    return { list: out, builtAt: row.generated_at as string }
   } catch {
     return null
   }
-}
-
-/** The phone raises an eating warning to "call today" by the clock alone, with no new finding
- *  (`lib/signalCopy.ts`): so the day having passed is part of the warning's state. */
-function agedOut(f: Record<string, unknown>, nowMs: number): string {
-  if (f.type !== 'intake_decline') return ''
-  return ['lastGoodMealIso', 'lastFullMealIso'].map((k) => {
-    const ms = typeof f[k] === 'string' ? Date.parse(f[k]) : NaN
-    return `${k}:${Number.isNaN(ms) ? 'none' : nowMs - ms >= 86_400_000 ? 'over a day' : 'within a day'}`
-  }).join(';')
 }
 
 /** A finding's flags and named states, one level down too, with no count, date or free text. How

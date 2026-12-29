@@ -25,6 +25,9 @@ export const NOTE_MAY_PRINT_BY_FOOD = 'May be printed on the vet report, dependi
 export const NOTE_NOT_PRINTED = 'Not printed on the vet report.';
 export const NOTE_MAY_PRINT = 'May be printed on the vet report.';
 export const NOTE_AI_READS = 'AI can read it too.';
+/** The same where this phone can't reach the answer: said either way, a missing line being the
+ *  one that sends her words out unannounced. */
+export const NOTE_AI_MAY_READ = 'AI may read it too.';
 
 /**
  * The line under a medicine's schedule notes (`medications.schedule_notes`, CUL-3417). "May",
@@ -84,10 +87,11 @@ function printCue(type: string | null): string {
 }
 
 /**
- * The line under an entry's note box. `aiReads` is true only while AI reading is on AND the
- * owner has said yes to it; no caller passes it until that yes exists, so the half that names
- * AI is dark.
+ * The line under an entry's note box. `aiReads` is `useNoteAiReads`: true while a feature that
+ * reads notes is on for the account and the owner has said yes to it, 'unsure' until that answer
+ * is read.
  */
-export function eventNoteCue(type: string | null, aiReads = false): string {
-  return aiReads ? `${printCue(type)} ${NOTE_AI_READS}` : printCue(type);
+export function eventNoteCue(type: string | null, aiReads: boolean | 'unsure' = false): string {
+  if (aiReads === false) return printCue(type);
+  return `${printCue(type)} ${aiReads === true ? NOTE_AI_READS : NOTE_AI_MAY_READ}`;
 }

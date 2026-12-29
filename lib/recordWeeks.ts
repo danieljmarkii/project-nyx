@@ -67,6 +67,8 @@ export interface RecordCaption {
   count: string | null;
   /** 'Oct 18 to 24'. */
   dates: string;
+  /** What a name written by AI must carry: `RecordChapter.aside`. */
+  aside?: string;
 }
 
 /** The part of a week inside a date range, or null when none of it is. */
@@ -103,6 +105,10 @@ function foundCaptionOf(
   const range = weekInRange(week, found.range);
   if (range === null || found.pending) return null;
   const dates = spanDatesText(range, today);
+  if (found.filter.kind === 'entries') {
+    const n = foundIn(found, range);
+    return { title: 'The entries behind that number', count: n > 0 ? `${n} here` : saysNothing(facts, range) ? 'nothing logged' : 'none here', dates };
+  }
   if (found.search === null) return { title: view.label, count: spanCountText(facts, range, view, views, today), dates };
   return { title: 'In your search', count: foundIn(found, range) > 0 ? 'found here' : saysNothing(facts, range) ? 'nothing logged' : 'nothing found', dates };
 }
@@ -127,5 +133,6 @@ export function captionOf(input: {
     title: chapter.name,
     count: spanCountText(facts, week.range, view, views, today),
     dates: spanDatesText(week.range, today),
+    ...(chapter.aside !== undefined ? { aside: chapter.aside } : {}),
   };
 }

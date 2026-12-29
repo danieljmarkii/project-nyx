@@ -7,7 +7,7 @@ import { NOW, Pet, TZ } from './pets.testutil.ts'
 import { CHAPTER_FRAME, FRAME, pronounsFor } from './words.ts'
 
 function sheet(): Sheet {
-  const p = new Pet().meals(90, 45, 'Harbor Whitefish Pate').meals(44, 0, 'Fieldstone Rabbit Dry').signs('vomit', [80, 70, 60, 50, 12, 11, 10, 9])
+  const p = new Pet().meals(90, 45, 'Harbor Whitefish Pate').meals(44, 0, 'Fieldstone Rabbit Dry', { rating: 'all' }).signs('vomit', [80, 70, 60, 50, 12, 11, 10, 9])
     .sign('itch', 50).sign('itch', 20, 'Left ear').dose(15).dose(5).weigh(70, 4.3).weigh(8, 4.4).meal(4, 'Fieldstone Rabbit Dry', { rating: 'refused' }).exam('2026-11-14').trial({ startedAt: '2026-11-14' })
   const r = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
   assert(r.ok)

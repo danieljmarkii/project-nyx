@@ -43,6 +43,7 @@ import { router } from 'expo-router';
 import { theme } from '../../constants/theme';
 import type { RecordPage } from '../../hooks/useRecordPage';
 import { usePhotoReadingOff } from '../../hooks/usePhotoReadingOff';
+import { useNamedChapters } from '../../hooks/useRecordSummary';
 import { HISTORY_V2_SCROLL_INSET } from '../../lib/fabFootprint';
 import type { DayNode } from '../../lib/dayNodes';
 import { dayFactsOn, type DateOnlyItem } from '../../lib/historyDays';
@@ -55,6 +56,7 @@ import { gapTextOf, sectionIndexOn, sectionKeyOf, sectionRangeOf, type RecordSec
 import type { RecordPageData } from '../../lib/recordPageReads';
 import { actsAs, newestFoundDay, type RecordView } from '../../lib/recordViews';
 import { withWeighInWords } from '../../lib/recordWeight';
+import { useRecordSummaryStore } from '../../store/recordSummaryStore';
 import { reducedMotionNow } from '../../store/reducedMotionStore';
 import { SpineSettingContext } from '../recap/DaySpine';
 import { RunRevealContext, useRunRevealHost } from '../motion/runRevealMotion';
@@ -65,6 +67,7 @@ import { EntriesFailed, EntriesWaiting, FailedLine, NewerAbove, NothingInView, S
 import { FoundHead, FoundNothing } from './RecordFound';
 import { ViewCards } from './ViewCards';
 import { WeightView } from './WeightView';
+import { SummaryBelow } from './WrittenSummary';
 
 export interface RecordListHandle {
   /** Put a day at the top of the entries; null is today, from the very top. `by` the chart, a
@@ -113,6 +116,8 @@ const LANDED_MS = theme.durationSlow;
 /** No section's key: a jump has been asked for and its days are not in yet. */
 const OPENING = 'opening';
 const MORE_ROW = theme.hitTarget;
+/** Scrolled this far, the written summary is out of the way. It comes back at the very top. */
+const TUCK_AT = 30;
 
 export function RecordList({ page, data, view, petName, setupKg, onLead, asking, top, ref }: Props) {
   const { list, open, older, newer, retry, refresh, refreshing, working, listFailed, growFailed } = page;
@@ -121,6 +126,19 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
   // A date range on its own shows everything logged in it, as All does.
   const kind = actsAs(view);
   const listRef = useRef<SectionList<RecordSection, ListSection>>(null);
+  const scrollY = useRef(0);
+  const chapters = useNamedChapters(data.petId, data.chapters);
+  // Anywhere but the top of today's list, the summary has moved aside (§1).
+  const setTucked = useRecordSummaryStore((s) => s.setTucked);
+  const atNewest = list?.atNewest ?? true;
+  // What the summary has to fit beside.
+  const onRoom = useCallback((height: number) => useRecordSummaryStore.getState().roomFor(height), []);
+  useEffect(() => setTucked(!onePage && (!atNewest || scrollY.current > TUCK_AT)), [atNewest, list?.gen, setTucked, onePage]);
+  // A page that scrolls as one has no room to keep: a height measured before a change of text size
+  // would still move the summary below the chart.
+  useEffect(() => {
+    if (onePage) useRecordSummaryStore.setState({ room: null, below: null });
+  }, [onePage]);
 
   const sections = useMemo<ListSection[]>(
     () => (list?.sections ?? []).map((model) => ({ key: sectionKeyOf(model), model, data: [model] })),
@@ -186,7 +204,6 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
   });
 
   // ── A jump ──
-  const scrollY = useRef(0);
   const viewport = useRef(0);
   const missed = useRef(false);
   const landed = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -320,9 +337,12 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
   const onScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       scrollY.current = e.nativeEvent.contentOffset.y;
+      // On one page the summary scrolls away by itself; folding it would move the page.
+      if (scrollY.current > TUCK_AT && !onePage) setTucked(true);
+      else if (scrollY.current <= 0 && atNewest) setTucked(false);
       if (quiet.current === null) nearTop();
     },
-    [nearTop],
+    [nearTop, setTucked, atNewest, onePage],
   );
   // A pull that fails is said where any failed re-read is (`RecordBehind`).
   const onRefresh = useCallback(() => void refresh(), [refresh]);
@@ -387,12 +407,18 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
             />
           );
         case 'chapter':
-          return <ChapterRow chapter={model.chapter} counts={chapterCountsText(facts, model.chapter, view, data.views, today)} today={today} />;
+          return (
+            <ChapterRow
+              chapter={chapters.find((c) => c.range.fromDay === model.chapter.range.fromDay) ?? model.chapter}
+              counts={chapterCountsText(facts, model.chapter, view, data.views, today)}
+              today={today}
+            />
+          );
         default:
           return <GapRow text={gapTextOf(model, view, today)} testID={`record-gap-${model.toDay}`} />;
       }
     },
-    [view, kind, items, nodesByDay, rows, facts, openRuns, toggleRun, openEntry, data.views, today],
+    [view, kind, items, nodesByDay, rows, facts, openRuns, toggleRun, openEntry, data.views, chapters, today],
   );
 
   const renderItem = useCallback(
@@ -432,6 +458,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
           onLayout={(e) => {
             viewport.current = e.nativeEvent.layout.height;
             setScreenH(e.nativeEvent.layout.height);
+            if (!onePage) onRoom(e.nativeEvent.layout.height);
           }}
           onContentSizeChange={reveal.onContentSizeChange}
           onScrollToIndexFailed={() => {
@@ -449,6 +476,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, asking,
                 {top}
                 {asking && view.found === undefined ? null : view.found === undefined ? (
                   <>
+                    {view.kind === 'all' && !onePage ? <SummaryBelow petId={data.petId} /> : null}
                     <RecordCountLine data={data} view={view} />
                     <ViewCards data={data} view={view} />
                   </>

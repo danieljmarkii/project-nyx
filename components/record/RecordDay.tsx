@@ -239,7 +239,7 @@ export function ChapterRow({ chapter, counts, today }: { chapter: RecordChapter;
       <View
         accessible
         accessibilityRole="header"
-        accessibilityLabel={[chapter.name, dates, counts].filter(Boolean).join(', ')}
+        accessibilityLabel={[chapter.name, dates, counts, chapter.aside].filter(Boolean).join(', ')}
         testID={`record-chapter-${chapter.range.toDay}`}
       >
         <ThemedText style={styles.small}>{dates}</ThemedText>
@@ -248,6 +248,7 @@ export function ChapterRow({ chapter, counts, today }: { chapter: RecordChapter;
           <ThemedText style={styles.chapterName}>{chapter.name}</ThemedText>
         </View>
         {counts !== null ? <ThemedText style={styles.chapterCounts}>{counts}</ThemedText> : null}
+        {chapter.aside !== undefined ? <ThemedText style={[styles.small, styles.chapterAside]}>{chapter.aside}</ThemedText> : null}
       </View>
     </View>
   );
@@ -369,6 +370,8 @@ const styles = StyleSheet.create({
   },
   chapterName: { fontFamily: theme.fontDisplay, fontSize: theme.textXL, lineHeight: theme.lineHeightXL, color: theme.colorTextPrimary },
   chapterCounts: { marginTop: theme.space0_5, fontSize: theme.textMD, lineHeight: theme.lineHeightBody, color: theme.colorTextSecondary },
+
+  chapterAside: { marginTop: theme.space0_5 },
 
   before: { paddingLeft: ROW_INSET, paddingRight: theme.space2, paddingTop: theme.space1 },
   beforeDate: { paddingLeft: TEXT_X - ROW_INSET, paddingBottom: theme.space0_5 },

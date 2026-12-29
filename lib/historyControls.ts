@@ -336,6 +336,8 @@ export function filterLabelOf(filter: HistoryFilter, courses: readonly HistoryCo
       return courses.find((c) => c.key === filter.courseKey)?.name ?? EVENT_TYPES.medication.label;
     case 'noticed':
       return EVENT_TYPES.check_in.label;
+    case 'entries':
+      return filter.label;
     default:
       return FILTER_LABEL[filter.kind];
   }
