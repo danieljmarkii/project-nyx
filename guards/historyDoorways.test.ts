@@ -91,7 +91,7 @@ const NOT_SCANNED: Readonly<Record<string, string>> = {
 const HISTORY_RE = /(['"`])(?:nyx:\/\/\/?)?(?:\/(?:\(tabs\)\/)?history(?=[?#'"`$/])|history(?=[?#]))/;
 
 /** A string literal that is Patterns' own page: `/insights`, never a screen under it. */
-const PATTERNS_RE = /(['"`])(?:nyx:\/\/\/?)?\/?insights(?:\/index)?(?=[?#'"`])/;
+const PATTERNS_RE = /(['"`])(?:nyx:\/\/\/?)?\/?insights(?:\/index)?(?:\/?(?=[?#'"`])|(?=\$))/;
 
 /** A row as the detectors read it: the fixtures below build their own. */
 type DoorRow = Pick<HistoryDoor | PatternsDoor, 'id' | 'senders' | 'builder'>;
@@ -391,6 +391,8 @@ describe('the detectors, over a fixture repository', () => {
       'components/c.tsx': 'router.push(`/insights?ts=${n}`);',
       'widgets/d.tsx': "Linking.openURL('nyx:///insights');",
       'app/e.tsx': 'const x = <Link href="/insights/index">Patterns</Link>;',
+      'app/f.tsx': 'router.push(`/insights${query}`);',
+      'app/g.tsx': "router.push('/insights/');",
     };
     for (const [rel, src] of Object.entries(shapes)) writeFixture(root, rel, src);
     writeFixture(

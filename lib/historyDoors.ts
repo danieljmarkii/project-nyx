@@ -156,10 +156,10 @@ export const HISTORY_DOORS: readonly HistoryDoor[] = [
     id: 'rundown',
     senders: ['app/rundown.tsx'],
     builder: { file: 'lib/historyDoors.ts', fn: 'rundownHistoryHref' },
-    sends: 'per tile: `window=visit` · `type=symptoms&window=30d` · `course`, with `ts`; nothing for another pet\'s appointment',
+    sends: 'per tile: `window=visit` · `type=symptoms&window=30d` · `course` · `type=weight_check` (no tile until CUL-3354), with `ts`; nothing for another pet\'s appointment',
     lands:
       'since the last visit → Since the last vet visit; *None logged in 30 days* → All symptoms, Last 30 days; a past course ' +
-      'with no regimen → that course, All time. Only when the rundown is about the pet on screen; for another pet\'s ' +
+      'with no regimen → that course, All time; weight → every weigh-in, All time. Only when the rundown is about the pet on screen; for another pet\'s ' +
       'appointment, the bare route (CUL-1252)',
     frozen: false,
   },

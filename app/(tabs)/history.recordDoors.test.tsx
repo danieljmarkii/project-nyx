@@ -254,6 +254,18 @@ describe.each(CASES)('%s: %s', (_door, _name, href, lands) => {
     expect(shown()).toEqual(lands);
   });
 
+  // The one Record there is, asked to move: a link that carried nothing would leave it on Weight.
+  it('from Home, over a Record left on another view', async () => {
+    await openApp();
+    await go(historyHref({ type: 'weight_check' }, 1) as Href);
+    await go('/(tabs)');
+    const link = href();
+    await go(link);
+    // Patterns' address is a pushed screen, so what takes its place is a second set of tabs.
+    expect(records()).toHaveLength(link === '/insights' ? 2 : 1);
+    expect(shown()).toEqual(lands);
+  });
+
   it('from Home, with Record not opened yet', async () => {
     await openApp();
     await go(href());
