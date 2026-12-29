@@ -239,6 +239,41 @@ describe('useSignal follows the row every screen shares', () => {
       expect(result.current.findings).toEqual(findings);
     });
 
+    describe.each([
+      ['Home is reopened', async (focus: (on: boolean) => Promise<void>, lands: () => Promise<void>) => { await focus(false); await lands(); await focus(true); }],
+      ['a rebuild restarts the read', async (_focus: (on: boolean) => Promise<void>, lands: () => Promise<void>) => {
+        act(() => useSyncStore.getState().bumpSignalTick());
+        await settle();
+        await lands();
+      }],
+    ])('and when %s with its read hanging', (_when, sequence) => {
+      it.each([
+        ['a warning stored without its class', [unclassed, steady], [unclassed, steady]],
+        ['a request to weigh again', [stoodDown, recheck], [recheck]],
+        ['a calm row, over a held request to weigh again', [stoodDown], []],
+      ])('%s from another screen shows what it asks', async (_what, lands, shown) => {
+        await anotherScreenReads(PET_A.id, built(5, [recheck]), fails);
+        const { result, focus } = await mount(useSignal);
+        expect(result.current.findings).toEqual([recheck]);
+        server[PET_A.id] = hang;
+        await sequence(focus, () => anotherScreenReads(PET_A.id, built(1, lands)));
+        expect(result.current.findings).toEqual(shown);
+      });
+    });
+
+    it.each([
+      ['a list', { ...built(5, []), findings: 'damaged' }],
+      ['an entry', built(5, [null, stoodDown])],
+    ])('%s it cannot read is held, never drawn', async (_what, row) => {
+      await anotherScreenReads(PET_A.id, row, fails);
+      const { result, focus } = await mount(useSignal);
+      expect(result.current.findings).toEqual([]);
+      await focus(false);
+      await anotherScreenReads(PET_A.id, built(1, [stoodDown]), fails);
+      await focus(true);
+      expect(result.current.findings).toEqual([]);
+    });
+
     it('a newer empty row takes the held request to weigh again down', async () => {
       await anotherScreenReads(PET_A.id, built(5, [recheck]), fails);
       const { result } = await mount(useSignal);

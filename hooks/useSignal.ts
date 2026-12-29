@@ -18,7 +18,7 @@ import {
   type SignalCacheRow,
 } from '../lib/signal';
 import { bannerCopy, selectCrossPetSafetyFinding, validateBannerPhrasing } from '../lib/signalCopy';
-import { holdsWarning, raises } from '../lib/signalKept';
+import { holdsWarning } from '../lib/signalKept';
 import { QUIET_STRETCH_MS } from '../lib/signalWatching';
 import { currentSignOutEpoch } from '../lib/signOutEpoch';
 
@@ -70,7 +70,7 @@ export interface SignalState {
    * reconcile deletes any fold whose finding is absent from the set, so it must only ever
    * run against a set that was actually read (C-12: a read that hasn't answered is never
    * an empty record). Also true when the read failed and the last row was held back for being
-   * calm (CUL-3467): `findings` is then not that whole row, only that it held no warning.
+   * calm (CUL-3467): `findings` then holds only its request to weigh again, if it had one.
    * Reset with the rest on a pet switch. */
   answered: boolean;
 }
@@ -150,6 +150,12 @@ function getLocalSignalContext(petId: string): LocalSignalContext {
   }
 }
 
+/** True when the row holds a warning Home can draw, one stored without its class included. An entry
+ *  or a list it cannot read has nothing to draw, so it does not count here. */
+function warns(row: SignalCacheRow): boolean {
+  return holdsWarning({ ...row, findingsUnreadable: undefined, findings: row.findings.filter((f) => typeof f?.finding?.type === 'string') });
+}
+
 // Home Signal surface state. CACHE-ONLY on open — reads the findings set the
 // generate-signal Edge Function wrote to ai_signals; it never makes a live LLM
 // call (spec §2 hard rule). Refetches on every focus so a regen that completed on
@@ -191,7 +197,7 @@ export function useSignal(): SignalState {
   // and the findings this hook returns always describe the same pet" true by
   // construction, and every future consumer inherits that for free.
   const resetPetRef = useRef<string | null>(null);
-  // Whether a row has been drawn for that pet: `answered`, readable from the shared row's callback.
+  // Whether a row has been drawn for that pet. Not `answered`, which a held row sets too.
   const drawnRef = useRef(false);
   if (petId !== resetPetRef.current) {
     resetPetRef.current = petId;
@@ -229,28 +235,27 @@ export function useSignal(): SignalState {
         setGeneratedAt(row?.generatedAt ?? null);
         setAnswered(true);
       };
-      // The shared row is never older than the one drawn here (`keepAnswer`). A pet not drawn yet
-      // waits for its own read unless the row raises something: an old calm row is not an answer.
+      // A pet not drawn yet, over a row with no warning: an old calm row is not today's answer, and
+      // drawing it hides the quiet line's vet door (CUL-3467). So the pet still counts as not drawn.
+      // The row's request to weigh again is an ask, not calm, so it shows, alone: a card of weight
+      // rows keeps the door.
+      const hold = (row: SignalCacheRow | null) => {
+        if (cancelled || resetPetRef.current !== petId) return;
+        setFindings(row?.findings.filter((f) => f?.finding?.type === 'weight_recheck') ?? []);
+        setGeneratedAt(row?.generatedAt ?? null);
+      };
+      // The shared row is never older than the one drawn here (`keepAnswer`). For a pet not drawn yet
+      // it is held unless it warns, or landed after this focus's read failed: the server just gave it.
       const drawShared = () => {
         const kept = lastAnsweredSignal(petId);
         if (!kept) return;
-        // A row that lands after a failed read is an answer the server just gave, so it draws.
         const landed = heldBack !== undefined && kept !== heldBack;
-        if (!drawnRef.current && !landed && !kept.findings.some(raises)) return;
+        if (!drawnRef.current && !landed && !warns(kept)) {
+          hold(kept);
+          return;
+        }
         draw(kept);
         if (!cancelled) setIsLoading(false);
-      };
-      // The read failed, the pet is not drawn yet, and its last row holds no warning: an old calm row
-      // is not today's answer, and drawing it hides the quiet line's vet door (CUL-3467). So the pet
-      // still counts as not drawn. Its request to weigh again is an ask, not calm, so it shows, alone:
-      // a card of weight rows keeps the door. `answered`, because no warning stood in the last row
-      // read, so one that lands next is an arrival and is spoken.
-      const holdBack = (row: SignalCacheRow | null) => {
-        if (cancelled || resetPetRef.current !== petId) return;
-        heldBack = row;
-        setFindings(row?.findings.filter((f) => f.finding.type === 'weight_recheck') ?? []);
-        setGeneratedAt(row?.generatedAt ?? null);
-        setAnswered(true);
       };
       const unfollow = onSignalAnswered(drawShared);
       drawShared();
@@ -263,8 +268,11 @@ export function useSignal(): SignalState {
           // read for this pet, so Home and Record, each with its own hook, never hold two answers.
           const { row, fromLast, serverEmpty } = await readSignalCacheOrLast(petId);
           if (cancelled) return;
-          if (fromLast && !drawnRef.current && !(row && holdsWarning(row))) {
-            holdBack(row);
+          if (fromLast && !drawnRef.current && !(row && warns(row))) {
+            heldBack = row;
+            hold(row);
+            // No warning stood in the last row read, so one that lands next is an arrival, and spoken.
+            if (resetPetRef.current === petId) setAnswered(true);
             return;
           }
           draw(row);
