@@ -191,6 +191,15 @@ describe('what is known of the photos (CUL-3439)', () => {
     expect(says(keepPhotoAnswer(k, failed('calm'), 4), 'calm')).toBe('monitor');
   });
 
+  it('a calm asked for before a look that failed is not drawn after it; a call is', () => {
+    let k = keepPhotoAnswer(NO_KNOWN_READS, failed('a', 'b', 'c'), 3);
+    k = keepPhotoAnswer(k, found(row('a', 'monitor'), row('b', 'worth_a_call'), row('c', null, 'pending')), 2);
+    expect([says(k, 'a'), says(k, 'b')]).toEqual(['unanswered', 'worth_a_call']);
+    expect(k.analysis.get('c')?.status).toBe('pending');
+    // A look asked for after the failure settles it.
+    expect(says(keepPhotoAnswer(k, found(row('a', 'monitor')), 4), 'a')).toBe('monitor');
+  });
+
   it('a look that finds the read gone takes it down', () => {
     const k = keepPhotoAnswer(NO_KNOWN_READS, found(row('a', 'worth_a_call')), 1);
     const gone = keepPhotoAnswer(k, { answered: new Set(['a']), rows: new Map(), failed: new Set() }, 2);

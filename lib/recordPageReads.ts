@@ -255,31 +255,42 @@ export interface KnownReads {
   answered: ReadonlySet<string>;
   /** When each entry's answer was asked for (a ticket: higher is later). */
   askedAt: ReadonlyMap<string, number>;
+  /** When the last look that failed for it was asked. */
+  failedAt: ReadonlyMap<string, number>;
 }
 
-export const NO_KNOWN_READS: KnownReads = { analysis: new Map(), answered: new Set(), askedAt: new Map() };
+export const NO_KNOWN_READS: KnownReads = { analysis: new Map(), answered: new Set(), askedAt: new Map(), failedAt: new Map() };
 
 /**
  * A look's answer, kept. Entry by entry, the newest question wins whichever answer comes back
  * last. An entry it answered takes its answer, a missing row included ("no read on this phone").
  * One a FAILED look asked about keeps a call or a pending read and nothing else, never a calm
- * (`carryRosesAcrossFailedLook`, CUL-1585).
+ * (`carryRosesAcrossFailedLook`, CUL-1585). An answer asked for before that failure and back after
+ * it is held to the same rule: its calm may be from before the call the failed look went for.
  */
 export function keepPhotoAnswer(known: KnownReads, answer: ReadAnswer, ticket: number): KnownReads {
   const notOlder = (id: string): boolean => ticket >= (known.askedAt.get(id) ?? 0);
-  const kept = carryRosesAcrossFailedLook({ answered: known.answered, rows: known.analysis }, [...answer.failed].filter(notOlder));
-  const answered = new Set(kept.answered);
-  const analysis = new Map(kept.rows);
+  const answered = new Set(known.answered);
+  const rows = new Map(known.analysis);
   const askedAt = new Map(known.askedAt);
+  const failedAt = new Map(known.failedAt);
+  const unsure: string[] = [];
   for (const id of answer.answered) {
     if (!notOlder(id)) continue;
     askedAt.set(id, ticket);
     answered.add(id);
     const row = answer.rows.get(id);
-    if (row) analysis.set(id, row);
-    else analysis.delete(id);
+    if (row) rows.set(id, row);
+    else rows.delete(id);
+    if (ticket < (failedAt.get(id) ?? 0)) unsure.push(id);
   }
-  return { analysis, answered, askedAt };
+  for (const id of answer.failed) {
+    if (!notOlder(id)) continue;
+    failedAt.set(id, Math.max(ticket, failedAt.get(id) ?? 0));
+    unsure.push(id);
+  }
+  const kept = carryRosesAcrossFailedLook({ answered, rows }, unsure);
+  return { analysis: kept.rows, answered: kept.answered, askedAt, failedAt };
 }
 
 /** These rows with what is known of their photos. */
