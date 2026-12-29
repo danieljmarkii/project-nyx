@@ -282,8 +282,22 @@ Deno.test('CUL-3483: with no warning about eating or weight, meals left in the l
     assertEquals(said((a, h) => (h === 8 && (a === 1 || a === 3) ? 'refused' : 'all')), '2 meals refused from Dec 8 to 21')
     assertEquals(said((a, h) => (h === 8 && (a === 2 || a === 3) ? 'refused' : 'all')), '2 meals refused from Dec 8 to 21')
     // A day with nothing logged is said beside the days it is one of.
-    assertEquals(said((a, h) => (a === 1 ? null : a < 3 && h === 8 ? 'refused' : 'all')), '2 meals refused from Dec 8 to 21 (entries on 13 of 14 days), 2 of them since Dec 19 (entries on 2 of 3 days)')
+    assertEquals(said((a, h) => (a === 1 ? null : a < 3 && h === 8 ? 'refused' : 'all')), '2 meals refused from Dec 8 to 21 (entries on 13 of 14 days), 2 of them since Dec 19 (meals logged on 2 of 3 days)')
   }
+})
+
+Deno.test('CUL-3483, pass 1: a dose a day does not hide the days no meal was logged, so few refused never reads as eating come back', () => {
+  // Every bowl refused for eleven days, then one day's two bowls in the last three, both refused.
+  const p = new Pet().meals(50, 14, undefined, { rating: 'all' })
+  for (const a of [13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 1]) for (const hour of [8, 18]) p.meal(a, undefined, { rating: 'refused', hour })
+  for (let a = 50; a >= 0; a--) p.dose(a)
+  assertEquals(say(build(p), 'not_eaten'), '24 meals refused from Dec 8 to 21, 2 of them since Dec 19 (meals logged on 1 of 3 days)')
+  // Treats alone are not a meal.
+  const q = new Pet().meals(50, 3, undefined, { rating: 'all' })
+  for (const a of [1, 0]) q.meal(a, undefined, { rating: 'refused', treat: true })
+  assertEquals(say(build(q), 'not_eaten'), '2 treats refused or not finished from Dec 8 to 21 (entries on 13 of 14 days), 2 of them since Dec 19 (meals logged on 0 of 3 days)')
+  // The line under a weight warning is the ruled one (ask 1784), and is not this change's to word.
+  assertEquals(say(build(p, [WARNINGS.weight]), 'not_eaten'), '24 meals refused from Dec 8 to 21, 2 of them since Dec 19')
 })
 
 Deno.test('CUL-3483: over 300 records the last three days are said when two or more meals were left in them, and nothing else moves', () => {
@@ -299,7 +313,9 @@ Deno.test('CUL-3483: over 300 records the last three days are said when two or m
     assertEquals(counted('2026-12-19'), inDays(3) >= 2 ? inDays(3) : 0, `${seed}: ${textOf(f)}`)
     // Cut the new words out, and the two weeks and the whole count are as they were.
     const text = textOf(f)
-    const rest = text.replace(/, (?:\d+ of them|of them .+?) since Dec 19(?: \(entries on \d of 3 days\))?/, '')
+    const rest = text.replace(/, (?:\d+ of them|of them .+?) since Dec 19(?: \(meals logged on \d of 3 days\))?/, '')
+    const fed = new Set(p.entries.filter((e) => e.meal && !e.meal.treat && e.ms <= NOW && e.ms >= at(2, 0)).map((e) => dayKey(e.ms))).size
+    assertEquals(text.includes(`since Dec 19 (meals logged on ${fed} of 3 days)`), inDays(3) >= 2 && fed < 3, text)
     assertEquals(rest !== text, inDays(3) >= 2, text)
     if (inDays(14) > 0) {
       assertEquals(counted('2026-12-08'), inDays(14), text)
