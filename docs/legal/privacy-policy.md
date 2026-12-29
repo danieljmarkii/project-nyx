@@ -27,6 +27,7 @@ A note on scope: almost everything Culprit stores is information **about your pe
 
 **Health log (what you enter):**
 - Events you log: meals (including the foods involved and how much was eaten), symptoms (for example vomiting or stool changes), medication regimens and individual doses (including whether a dose was given, refused, or unconfirmed), weight checks, vet visits, and notes.
+- Vet care you record: visits, calls, booked appointments, the clinic's and vet's names, your notes and questions, and what you tell the app about your vet (for example, that they know about a symptom).
 - Timestamps for each event, including estimated times and time windows when you didn't witness the event directly.
 
 **Photos and files:**
@@ -74,10 +75,10 @@ Some features send specific data to **Anthropic**, the AI provider whose Claude 
   - entries: what kind each one is, its date and time (or the span you gave), whether it has a photo, and how often a symptom was logged, when, and at what time of day;
   - meals: food names, types and proteins, how often each was logged, how much was eaten, and foods left out all day;
   - medicines: their names, the dose amount you typed, whether each is current, how many doses were given, missed, not fully taken or unconfirmed, and when the last was given;
-  - weights and their dates, and how far along a current diet trial is;
+  - weights, their dates and where each was taken, and how far along a current diet trial is;
   - what earlier AI reads of vomit and stool photos found, and whether you edited them;
   - Culprit's own pattern findings and warnings about your pet, with the counts, dates and details behind them. These can include the dates of past and booked vet visits, your time zone, and what you told the app about your vet: that they know about a symptom, that you talked about it at a visit, or that they started a trial or a medicine for it;
-  - the internal codes our database uses for those entries, foods and medicines.
+  - the internal codes our database uses for those entries, foods, medicines and booked visits.
 
   If a question is about a vomit or stool photo that has not been read yet, that entry's photos can be sent as described above. Ask looks up what a question calls for, not your whole record. We do not store your questions or the answers on our servers; the conversation is held only in the app's memory, never saved on your phone.
 
@@ -124,7 +125,7 @@ Culprit is offered in the United States, and your data is processed in the Unite
 - Your data is retained while your account exists.
 - When you delete an individual log entry, it disappears from your account immediately and is permanently erased when your account is deleted.
 - When you remove a link, or the log it is on, its address, title and name are erased from our servers as soon as your phone syncs the removal. A video from your phone is deleted from the phone once the chance to undo the removal has passed.
-- We keep your pet's latest computed pattern findings. While you use the app they are worked out again about every 24 hours, or sooner when the record changes, and each new set replaces the last.
+- We keep your pet's latest computed pattern findings. While you use the app they are worked out again about every 24 hours, or sooner when the record changes, and each new set replaces the last. We also keep a dated log of which findings were worked out for your pet: the kind of finding, the symptom or foods it was about, and how urgent it was. Both are deleted with your account.
 - We keep one AI summary of the record for each pet on our servers, with the facts it uses and the notes it quotes. A new one replaces it. It is deleted when you take back either yes in Section 3, when you delete an entry it quotes or change that entry's note (as soon as your phone syncs the change), and when you delete your account. Archiving a pet keeps it with the rest of that pet's record.
 - Routine encrypted backups may hold residual copies for a short period after deletion, until they rotate out.
 
