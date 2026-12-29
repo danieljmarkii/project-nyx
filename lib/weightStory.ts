@@ -216,8 +216,9 @@ export interface UnconfirmedDrop {
   /** As `WeightRow.says`: never a reading the decision has stopped anchoring on. */
   says: { latest: WeightPoint; highBefore: WeightPoint }
   /**
-   * No earlier reading had come down from the high, so "one reading so far" is true. False over a
-   * steady fall, where every weigh-in is lower than the last and the words would play it down.
+   * "One reading so far" is true: no reading since the high had already come down past half the
+   * band, and none anywhere in the window sits near or below this one. Saying it over a fall under
+   * way, or a low already read twice, would play the loss down.
    */
   loneLow: boolean
 }
@@ -384,7 +385,9 @@ function planEndMs(plan: WeightPlan, startMs: number): number {
  * The confirmed levels over a decision set (spec §5.3):
  *   • a clinic reading is a confirmed level on its own, high and low;
  *   • two consecutive home readings confirm the lower as a high level and the higher as a low
- *     level. Two that match exactly confirm each other too;
+ *     level. Two that match exactly confirm each other too. ⚠ Once vet readings exist (PR-37), an
+ *     equal HOME reading after a vet-to-vet loss can soften its row or silence it (vet 4.5, vet
+ *     4.2, home 4.2): Q4 W7's condition must hold before anything writes one;
  *   • a home reading right after a clinic reading confirms the higher of the two as a low
  *     level (the conservative reading of "the higher of the latest two");
  *   • `withReplaced`: a home reading and any it replaced pair as two readings do, since the animal may have been weighed twice (CUL-3380). A mistyped weight pairs too, and
@@ -685,6 +688,7 @@ export function weightStory(input: WeightStoryInput): WeightStory {
         const l = lines(h.kg, h.reading.r.source !== last.r.source, juvenile, planPlan)
         if (clearsSoft(h.kg - last.r.kg, l)) {
           const high = shb ?? h.reading
+          const nearLow = last.r.kg + WEIGHT_RULES.agreeBandShare * noiseBandKg(last.r.kg) + EPS
           const nearHigh = high.r.kg - WEIGHT_RULES.agreeBandShare * noiseBandKg(high.r.kg) - EPS
           return {
             state: 'drop_unconfirmed',
@@ -693,7 +697,9 @@ export function weightStory(input: WeightStoryInput): WeightStory {
             row: null,
             unconfirmed: {
               says: { latest, highBefore: point(high, shbSupported) },
-              loneLow: set.slice(shbAt + 1, lastK).every((x) => x.r.kg >= nearHigh),
+              loneLow:
+                counted.slice(0, -1).every((x) => x.r.kg > nearLow) &&
+                set.slice(shbAt + 1, lastK).every((x) => x.r.kg >= nearHigh),
             },
             notCounted,
           }

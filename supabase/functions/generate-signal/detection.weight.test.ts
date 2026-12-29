@@ -257,6 +257,8 @@ Deno.test('one low weigh-in is a request, never a weight_loss, and it goes when 
   assert.doesNotMatch(templateWeightRecheck({ ...f, loneLow: false }, 'Miso'), /so far/)
   assert.doesNotMatch(templateWeightRecheck(f, 'Miso'), /vet\b|%|fine|normal/i)
   assert.equal(validatePhrasing(templateWeightRecheck(f, 'Miso'), f), false)
+  const [kitten] = detectWeightRecheck(weightIn([home(0.36, '2026-08-01'), home(0.36, '2026-08-20'), home(0.341, '2026-09-20')]))
+  assert.equal(templateWeightRecheck(kitten, 'Miso'), 'Miso weighed less on September 20, 2026 than on August 1, 2026. Weigh again this week to check.')
   // The exact same number again is the second weigh-in it asked for.
   const again = weightIn([...ONCE, home(3.75, '2026-09-27')])
   assert.deepEqual(detectWeightRecheck(again), [])
@@ -267,10 +269,12 @@ Deno.test('one low weigh-in is a request, never a weight_loss, and it goes when 
 Deno.test('the request sits under every warning, over the rest, and the layout cap never drops it', () => {
   const [f] = detectWeightRecheck(weightIn(ONCE))
   const chronic = { type: 'symptom_chronicity', priorityClass: 'safety', symptomType: 'vomit' } as SymptomChronicityFinding
-  const rest = ['trial_response', 'food_symptom_correlation', 'postprandial_timing', 'timeofday_clustering', 'reflection']
+  const rest = ['trial_response', 'food_symptom_correlation', 'postprandial_timing', 'gap_shortening']
     .map((type) => ({ type, priorityClass: 'insight', symptomType: 'vomit' }) as unknown as Finding)
   const ranked = curateFindings(rankFindings([...rest, f, chronic], { name: 'Miso', species: 'cat', dietTrialActive: true }))
   assert.deepEqual(ranked.slice(0, 2).map((r) => r.finding.type), ['symptom_chronicity', 'weight_recheck'])
+  assert.equal(ranked.length, 6)
+  assert.equal(ranked[5].finding.type, 'gap_shortening')
 })
 
 Deno.test('index.ts never sends the request to the model', async () => {

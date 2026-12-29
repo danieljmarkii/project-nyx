@@ -317,6 +317,10 @@ export function templateWeightLoss(f: WeightLossFinding, petName: string): strin
 export function templateWeightRecheck(f: WeightRecheckFinding, petName: string): string {
   const latest = weightReadingPhrase(f.latest, f.latestDay, false, f.latestEnteredDay)
   const high = weightReadingPhrase(f.highBefore, f.highBeforeDay, !f.highBefore.confirmed, f.highBeforeEnteredDay)
+  // Two weights that print the same would deny the drop (a small kitten), as on Home's row.
+  if (kgToLbsNum(f.latest.kg).toFixed(1) === kgToLbsNum(f.highBefore.kg).toFixed(1)) {
+    return `${petName} weighed less on ${weightDay(f.latestDay)} than on ${weightDay(f.highBeforeDay)}. Weigh again this week to check.`
+  }
   const lead = f.loneLow ? 'One reading so far. Weigh' : 'Weigh'
   return `${petName} weighed ${latest}, down from ${high}. ${lead} again this week to check.`
 }
@@ -1137,6 +1141,10 @@ export function curateFindings(ranked: RankedFinding[], cap = VISIBLE_CARD_CAP):
   for (const r of ranked) {
     if (r.finding.priorityClass === 'safety') {
       kept.push(r.finding) // never dropped — high-priority override
+    } else if (r.finding.type === 'weight_recheck') {
+      // CUL-3463: kept without taking a slot, so asking for a weigh-in never pushes out another
+      // card (the gap warning ranks last and was the one to go).
+      kept.push(r.finding)
     } else if (insightCount < cap) {
       kept.push(r.finding)
       insightCount++

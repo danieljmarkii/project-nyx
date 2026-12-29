@@ -490,6 +490,8 @@ function buildSignalRows(input: WorthRaisingInput): SignalEntry[] {
   const withhold = input.withholdFallingVomit || input.intakeUnavailable;
   return visibleFindings(input.findings, withhold, input.nowMs, input.signalAnchor)
     .filter((f) => !isStoodDown(f.finding) || ++standDowns <= 1)
+    // CUL-3463: a request to weigh again asks the owner, not the vet (W5: no vet ask).
+    .filter((f) => f.finding.type !== 'weight_recheck')
     .map((f, i) => ({
       finding: f.finding,
       row: {
