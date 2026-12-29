@@ -154,8 +154,8 @@ function Page({ pet }: { pet: Pet }) {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: theme.colorNeutralLight },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, paddingHorizontal: theme.space2 },
-  petDoor: { flexDirection: 'row', alignItems: 'center', minHeight: 44, flexShrink: 1, minWidth: 0 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: theme.hitTarget, paddingHorizontal: theme.space2 },
+  petDoor: { flexDirection: 'row', alignItems: 'center', minHeight: theme.hitTarget, flexShrink: 1, minWidth: 0 },
   petName: { flexShrink: 1, minWidth: 0, fontSize: theme.textXL, fontWeight: theme.weightMedium, color: theme.colorTextPrimary },
   chevron: { marginLeft: HEADER_CHEVRON_GAP, flexShrink: 0 },
 });

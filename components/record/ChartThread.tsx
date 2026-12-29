@@ -15,6 +15,8 @@ const HEIGHT = theme.space3;
 const BEND = theme.space1;
 const LINE = 1.5;
 const MID = HEIGHT / 2;
+/** The stroke's own half, so a bend's line stands on its place. */
+const HALF = -LINE / 2;
 /** Wider than any column, so the stretch never runs past its range. */
 const FAR = 2000;
 
@@ -62,7 +64,7 @@ const styles = StyleSheet.create({
   box: { height: HEIGHT, overflow: 'hidden' },
   side: { position: 'absolute', top: 0, width: 0, height: HEIGHT },
   mirror: { transform: [{ scaleX: -1 }] },
-  bend: { position: 'absolute', top: 0, left: 0, marginLeft: -LINE / 2 },
+  bend: { position: 'absolute', top: 0, left: 0, marginLeft: HALF },
   bar: {
     position: 'absolute',
     left: 0,

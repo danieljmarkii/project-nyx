@@ -198,7 +198,7 @@ function ItemLine({ item }: { item: DateOnlyItem }) {
 /** Days with nothing of this view. The thread goes to dots across them. */
 export function GapRow({ text, testID }: { text: string; testID: string }) {
   return (
-    <View style={styles.gap} testID={testID}>
+    <View style={styles.gapRow} testID={testID}>
       <View style={styles.gapThread} />
       <ThemedText style={styles.gapText}>{text}</ThemedText>
     </View>
@@ -231,7 +231,7 @@ export function ChapterRow({ chapter, counts, today }: { chapter: RecordChapter;
 /** The end of the thread. `text` is null for a view whose first entry is not the record's. */
 export function RecordStart({ text }: { text: string }) {
   return (
-    <View style={styles.gap} testID="record-start">
+    <View style={styles.gapRow} testID="record-start">
       <Thread half />
       <ThemedText style={styles.gapText}>{text}</ThemedText>
     </View>
@@ -256,6 +256,9 @@ const MARK = 10;
 const BAR_H = 4;
 const RING = 13;
 const LINE_W = OPEN_THREAD.lineW;
+const BEAD_TOP = MARK_Y - NODE_DOT_SIZE / 2;
+const MARK_TOP = MARK_Y - MARK / 2;
+const BAR_TOP = MARK_Y - BAR_H / 2;
 
 const styles = StyleSheet.create({
   thread: { position: 'absolute', left: RECORD_SPINE_X - LINE_W / 2, top: 0, bottom: 0, width: LINE_W, backgroundColor: OPEN_THREAD.dayColor },
@@ -277,12 +280,12 @@ const styles = StyleSheet.create({
   date: { fontSize: theme.textLG, lineHeight: theme.lineHeightLG, fontWeight: theme.weightSemibold, color: theme.colorTextPrimary },
   dateQuiet: { fontSize: theme.textMD, fontWeight: theme.weightRegular, color: theme.colorTextTertiary },
   counts: { flexShrink: 1, fontSize: theme.textSM, lineHeight: theme.lineHeightSM, color: theme.colorTextTertiary },
-  count: { fontSize: theme.textSM, color: theme.colorTextTertiary },
+  count: { fontSize: theme.textSM, fontWeight: theme.weightRegular, color: theme.colorTextTertiary },
   countSymptom: { fontWeight: theme.weightSemibold, color: theme.colorEventSymptomInk },
   countUnfinished: { color: theme.colorTextSecondary },
 
   body: { paddingLeft: ROW_INSET, paddingRight: theme.space2, paddingBottom: theme.space1 },
-  line: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.space1, minHeight: 44 },
+  line: { flexDirection: 'row', alignItems: 'flex-start', gap: theme.space1, minHeight: theme.hitTarget },
   pressed: { backgroundColor: theme.colorSurfaceSubtle, borderRadius: theme.radiusSmall },
   timeSpace: { width: OPEN_TIME_W },
   time: {
@@ -295,23 +298,23 @@ const styles = StyleSheet.create({
   },
   rail: { width: RAIL_W, alignItems: 'center' },
   bead: {
-    marginTop: MARK_Y - NODE_DOT_SIZE / 2,
+    marginTop: BEAD_TOP,
     width: NODE_DOT_SIZE,
     height: NODE_DOT_SIZE,
-    borderRadius: NODE_DOT_SIZE / 2,
+    borderRadius: theme.radiusFull,
     borderWidth: NODE_DOT_RING,
     backgroundColor: BEAD.fill,
     borderColor: BEAD.ring,
   },
   mark: { width: MARK },
-  markSquare: { marginTop: MARK_Y - MARK / 2, height: MARK, borderRadius: theme.spaceMicro, backgroundColor: theme.colorTextPrimary },
-  markCourse: { marginTop: MARK_Y - BAR_H / 2, height: BAR_H, borderRadius: BAR_H / 2, backgroundColor: theme.colorEventMedication },
-  markBowl: { marginTop: MARK_Y - BAR_H / 2, height: BAR_H, borderRadius: BAR_H / 2, backgroundColor: colorRoles.positive.fillOnLight },
+  markSquare: { marginTop: MARK_TOP, height: MARK, borderRadius: theme.radiusXS, backgroundColor: theme.colorTextPrimary },
+  markCourse: { marginTop: BAR_TOP, height: BAR_H, borderRadius: theme.radiusFull, backgroundColor: theme.colorEventMedication },
+  markBowl: { marginTop: BAR_TOP, height: BAR_H, borderRadius: theme.radiusFull, backgroundColor: colorRoles.positive.fillOnLight },
   title: { flex: 1, fontSize: theme.textMD, fontWeight: theme.weightMedium, color: theme.colorTextPrimary },
   detail: { fontWeight: theme.weightRegular, color: theme.colorTextSecondary },
   openLine: { paddingLeft: TEXT_X - ROW_INSET, fontSize: theme.textMD, lineHeight: theme.lineHeightBody, color: theme.colorTextSecondary },
 
-  gap: { paddingLeft: TEXT_X, paddingRight: theme.space2, paddingVertical: theme.space1_5 },
+  gapRow: { paddingLeft: TEXT_X, paddingRight: theme.space2, paddingVertical: theme.space1_5 },
   gapThread: {
     position: 'absolute',
     left: RECORD_SPINE_X - LINE_W / 2,
@@ -331,7 +334,7 @@ const styles = StyleSheet.create({
     top: (theme.lineHeightXL - RING) / 2,
     width: RING,
     height: RING,
-    borderRadius: RING / 2,
+    borderRadius: theme.radiusFull,
     borderWidth: LINE_W,
     borderColor: theme.colorTextPrimary,
     backgroundColor: theme.colorNeutralLight,

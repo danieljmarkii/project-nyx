@@ -92,7 +92,7 @@ const NEAR_TOP = 600;
 const HOLD_PLACE = { minIndexForVisible: 0 };
 /** A phone's worth of days on the first paint (a day is three cells). */
 const INITIAL_CELLS = 5 * 3;
-const MORE_ROW = 44;
+const MORE_ROW = theme.hitTarget;
 
 export function RecordList({ page, data, view, petName, onLead, ref }: Props) {
   const { list, open, older, newer, retry, refresh, refreshing, working, listFailed, growFailed } = page;
@@ -365,6 +365,6 @@ const styles = StyleSheet.create({
   content: { paddingBottom: HISTORY_V2_SCROLL_INSET },
   more: { paddingHorizontal: theme.space2, paddingTop: theme.space1 },
   moreText: { fontSize: theme.textSM, lineHeight: theme.lineHeightSM, color: theme.colorTextSecondary },
-  moreDoor: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  moreDoor: { minHeight: theme.hitTarget, justifyContent: 'center', alignSelf: 'flex-start' },
   moreDoorText: { fontSize: theme.textSM, fontWeight: theme.weightMedium, color: colorRoles.action.onLight },
 });

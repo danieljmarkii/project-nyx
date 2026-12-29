@@ -46,6 +46,9 @@ const ROOT = path.resolve(__dirname, '..');
 const SURFACE_DIRS = {
   home: 'components/surfaces/home',
   history: 'components/historyV2',
+  // Record (CUL-3327) draws the same days, a size larger. Its nodes are History's own
+  // (`historyNodesByDay`), so it draws and never builds.
+  record: 'components/record',
 } as const;
 
 /** A surface's pure half outside its directory, scanned as the surface's own (never a way
@@ -90,7 +93,11 @@ const ROW_MODULES: Readonly<Record<string, ReadonlySet<string>>> = {
   // `SPINE_THREAD` is where the thread itself runs, for the first paint's drawing line, which
   // stands on it while the rows land (HV-10, `components/motion/ThreadDraw.tsx`). Never the
   // frame (`SpineRowFrame`), which only the row may draw.
-  'components/recap/DaySpine': new Set(['TIME_W', 'RAIL_W', 'timeColumnText', 'SPINE_THREAD']),
+  'components/recap/DaySpine': new Set([
+    'TIME_W', 'RAIL_W', 'timeColumnText', 'SPINE_THREAD',
+    // Record's setting of the same grid, and the switch that asks for it.
+    'OPEN_TIME_W', 'OPEN_THREAD', 'SpineSettingContext',
+  ]),
 };
 
 /** The names a surface must reach for, to draw a day row at all. */
@@ -201,6 +208,7 @@ function callersIn(root: string, files: readonly string[]) {
 describe('one row, one way: Home and History draw a day only through the pipeline and DayNodeRow (AC 15)', () => {
   const homeFiles = [...walk(ROOT, SURFACE_DIRS.home), ...SURFACE_FILES.home];
   const historyFiles = [...walk(ROOT, SURFACE_DIRS.history), ...SURFACE_FILES.history];
+  const recordFiles = walk(ROOT, SURFACE_DIRS.record);
 
   it('the floor: both surface directories exist in the repository and hold source to scan', () => {
     for (const dir of Object.values(SURFACE_DIRS)) expect(fs.existsSync(path.join(ROOT, dir))).toBe(true);
@@ -214,8 +222,12 @@ describe('one row, one way: Home and History draw a day only through the pipelin
     }
   });
 
-  it('no Home or History file takes a row internal', () => {
-    expect(violationsIn(ROOT, [...homeFiles, ...historyFiles])).toEqual([]);
+  it('no Home, History or Record file takes a row internal', () => {
+    expect(violationsIn(ROOT, [...homeFiles, ...historyFiles, ...recordFiles])).toEqual([]);
+  });
+
+  it('Record draws its day through DayNodeRow, and builds no node of its own', () => {
+    expect(callersIn(ROOT, recordFiles)).toEqual({ draws: ['components/record/RecordDay.tsx'], builds: [] });
   });
 
   it('Home draws its day through DayNodeRow over the pipeline (a real call site on each side)', () => {

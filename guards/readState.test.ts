@@ -188,6 +188,12 @@ const MUST_STAY_CLEAN = [
   'components/dayRow/SpineNodeRow.tsx',
   'components/historyV2/HistoryScreen.tsx',
   'components/historyV2/HistoryList.tsx',
+  // Record draws the same rows (CUL-3327).
+  'components/record/RecordScreen.tsx',
+  'components/record/RecordList.tsx',
+  'components/record/RecordDay.tsx',
+  'hooks/useRecordPage.ts',
+  'lib/recordPageReads.ts',
 ];
 
 // ── The detector ─────────────────────────────────────────────────────────────

@@ -188,15 +188,19 @@ export function sectionIndexOn(sections: readonly RecordSection[], day: string):
 export interface ListStretch {
   toDay: string | null;
   fromDay: string;
+  /** It starts at the chapter's break over `toDay`, not at the line under it: the two stand on
+   *  one day, and a break taken in on a re-read would push the entries down. */
+  fromBreak: boolean;
 }
 
 /** A stretch's place in the sections: `[start, end)`. */
 export function stretchIn(sections: readonly RecordSection[], stretch: ListStretch): { start: number; end: number } {
-  const { toDay, fromDay } = stretch;
+  const { toDay, fromDay, fromBreak } = stretch;
   let start = 0;
   if (toDay !== null) {
     const at = sections.findIndex((s) => sectionRangeOf(s).fromDay <= toDay);
     start = at === -1 ? sections.length : at;
+    if (!fromBreak && sections[start]?.kind === 'chapter') start += 1;
   }
   let end = sections.length;
   while (end > start && sectionRangeOf(sections[end - 1]).toDay < fromDay) end -= 1;
@@ -210,6 +214,7 @@ export function stretchOf(sections: readonly RecordSection[], start: number, end
   return {
     toDay: start === 0 ? null : sectionRangeOf(sections[start]).toDay,
     fromDay: last === undefined ? '' : sectionRangeOf(last).fromDay,
+    fromBreak: start > 0 && sections[start].kind === 'chapter',
   };
 }
 
