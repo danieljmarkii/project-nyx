@@ -8,9 +8,8 @@ A="aaaaaaaa-0000-4000-8000-000000000001"; P="aaaaaaaa-0000-4000-8000-0000000000a
 q() { psql -X -q -At -v ON_ERROR_STOP=1 -d "$db" -c "$1"; }
 as_owner() { echo "BEGIN; SET LOCAL statement_timeout = '8s'; SELECT set_config('request.jwt.claim.sub', '$A', true); SET LOCAL ROLE authenticated; $1 COMMIT;"; }
 stamp() { [ "$1" = A ] && echo "'2026-01-01 10:00Z'" || echo "'2026-01-01 10:01Z'"; }
-warn='[{"finding":{"type":"x","priorityClass":"safety"}}]'
-save() { echo "SELECT public.save_ai_signal('$P', $(stamp "$1"), '$1', false, '${2:-[]}', '[]', NULL, NULL, NULL);"; }
-put()  { echo "INSERT INTO public.ai_signals (pet_id, signal_text, generated_at, findings) VALUES ('$P', '$1', $(stamp "$1"), '${2:-[]}');"; }
+save() { echo "SELECT public.save_ai_signal('$P', $(stamp "$1"), '$1', false, '[]', '[]', NULL, NULL, NULL);"; }
+put()  { echo "INSERT INTO public.ai_signals (pet_id, signal_text, generated_at, findings) VALUES ('$P', '$1', $(stamp "$1"), '[]');"; }
 gone="DELETE FROM public.ai_signals WHERE pet_id = '$P';"
 hold="SELECT pg_sleep(0.7);"
 bad=0
@@ -55,6 +54,25 @@ landing() {  # name, the waiting save, the insert that lands, want
 landing "a later row lands while a save waits"  "$(save A)" "$(put B)" B
 landing "an older row lands while a save waits" "$(save B)" "$(put A)" A,B
 landing "a far future row lands while a save waits" "$(save B)" "INSERT INTO public.ai_signals (pet_id, signal_text, generated_at) VALUES ('$P', 'future', 'infinity');" B,future
+
+# The five minute line is drawn after the wait: B lands 4 min 59 s ahead of the
+# clock while an older save has been queued behind an edit of the pet for longer
+# than the second that leaves.
+reset
+q "$(as_owner "UPDATE public.pets SET name = 'A1' WHERE id = '$P'; SELECT pg_sleep(2.2);")" >/dev/null & w=$!
+sleep 0.3; q "$(as_owner "$(save A)")" >/dev/null & w2=$!
+sleep 1.5; q "$(as_owner "INSERT INTO public.ai_signals (pet_id, signal_text, generated_at) VALUES ('$P', 'B', clock_timestamp() + interval '4 min 59 s');")" >/dev/null; wait $w $w2
+say "a row just inside the line, landing while a save is queued, is kept" "$(rows)" B
+
+# An old delete of two rows, the later first in the table, against a save that
+# starts between them. The pause holds the old delete between the two rows.
+reset "$(put B) $seed"
+q "CREATE FUNCTION public.probe_slow() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN IF OLD.signal_text = ''B'' AND current_setting(''probe.slow'', true) = ''1'' THEN PERFORM pg_sleep(0.7); END IF; RETURN OLD; END';
+   CREATE TRIGGER zz_slow BEFORE DELETE ON public.ai_signals FOR EACH ROW EXECUTE FUNCTION public.probe_slow();"
+q "$(as_owner "SELECT set_config('probe.slow', '1', true); SELECT 1 FROM public.ai_signals WHERE pet_id = '$P' AND signal_text = 'B' FOR UPDATE; $gone")" >/dev/null 2>&1 & w=$!
+sleep 0.3; ok=1; q "$(as_owner "$(save A)")" >/dev/null 2>&1 || ok=0; wait $w || ok=0
+say "an old delete of two rows and a save between them: no deadlock" "$ok $(rows)" "1 A"
+q "DROP TRIGGER zz_slow ON public.ai_signals;"
 
 # A reader during a save finds the old row, at once.
 reset "$seed"

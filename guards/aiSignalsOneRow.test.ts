@@ -16,11 +16,13 @@ import { stripSqlComments } from './sqlComments';
 // A deliberate later change is a migration that updates this file, with its own pin.
 //
 // STATED BLIND SPOTS (C-38): text, not a database; dynamic SQL and a change made by hand in the
-// dashboard are not read; a later policy or grant on ai_signals is not judged here.
+// dashboard are not read; a later policy or grant on ai_signals is not judged here, nor a
+// narrower UPDATE policy on pets (the save locks the pet through it), a new required column, or a
+// changed expires_at default (the save writes its own 24 hours).
 
 const DIR = join(__dirname, '..', 'supabase', 'migrations');
 const NUMBER = 138;
-const PROVEN = '84c5af263ee3b9ef041b06c8646d8ca5fe1ad5ffa5377ff18f67617184cecd15';
+const PROVEN = '6fbab1e5440079d71435849e6a35238f64f5fd680a997886a1a9084de81960cd';
 
 const squash = (s: string): string => s.replace(/\s+/g, ' ').trim();
 const hashOf = (sql: string): string => createHash('sha256').update(squash(sql)).digest('hex');

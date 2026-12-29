@@ -76,23 +76,24 @@ SELECT probe('O1 two plain inserts still leave two rows, as today', 'authenticat
 SELECT probe('O2 a save over two rows leaves one', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, w(1)); PERFORM put(a1(), 'B', -4, calm()); PERFORM save(a1(), 'C', -3); END $d$$s$, 'SELECT shown(a1())', 'ok:C');
 SELECT probe('O3 a save between two rows leaves the later', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put(a1(), 'A', -5, w(1)); PERFORM put(a1(), 'C', -3, calm()); IF save(a1(), 'B', -4) <> 'newer_kept' THEN RAISE 'no'; END IF; END $d$$s$, 'SELECT shown(a1())', 'ok:C');
 SELECT probe('O4 a save touches no other pet', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put('aaaaaaaa-0000-4000-8000-0000000000a2', 'other', -9, '[]'); PERFORM save(a1(), 'B', -4); END $d$$s$, $c$SELECT shown(a1()) || ',' || shown('aaaaaaaa-0000-4000-8000-0000000000a2') || ',' || shown(b1())$c$, 'ok:B,other,B private');
+SELECT probe('O5 another pet''s later row does not stop a save', 'authenticated', a(), $s$DO $d$ BEGIN PERFORM put('aaaaaaaa-0000-4000-8000-0000000000a2', 'other', -1, '[]'); IF save(a1(), 'B', -4) <> 'saved' THEN RAISE 'no'; END IF; END $d$$s$, 'SELECT shown(a1())', 'ok:B');
 
 -- ── P: B's pet b1 holds 'B private'
 SELECT probe('P1 a stranger''s save', 'authenticated', a(), $s$SELECT save(b1(), 'x', -1)$s$, 'SELECT 1', '42501:save_ai_signal: no such pet');
 SELECT probe('P2 a made up pet, the same words', 'authenticated', a(), $s$SELECT save('cccccccc-0000-4000-8000-000000000003', 'x', -1)$s$, 'SELECT 1', '42501:save_ai_signal: no such pet');
-SELECT probe('P2b a stranger''s save with nothing in it, the same words', 'authenticated', a(), $s$SELECT public.save_ai_signal(b1(), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)$s$, 'SELECT 1', '42501:save_ai_signal: no such pet');
+SELECT probe('P2, a stranger''s save with nothing in it, the same words', 'authenticated', a(), $s$SELECT public.save_ai_signal(b1(), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)$s$, 'SELECT 1', '42501:save_ai_signal: no such pet');
 SELECT probe('P3 signed in with no account', 'authenticated', NULL, $s$SELECT save(b1(), 'x', -1)$s$, 'SELECT 1', '42501:save_ai_signal: no such pet');
 SELECT probe('P4 signed out cannot call it', 'anon', NULL, $s$SELECT public.save_ai_signal(b1(), now(), 'x', false, '[]', '[]', NULL, NULL, NULL)$s$, 'SELECT 1', '42501:permission denied for function save_ai_signal');
 SELECT probe('P5 the service role cannot either', 'service_role', NULL, $s$SELECT public.save_ai_signal(b1(), now(), 'x', false, '[]', '[]', NULL, NULL, NULL)$s$, 'SELECT 1', '42501:permission denied for function save_ai_signal');
 SELECT probe('P6 a stranger''s insert, over a row', 'authenticated', a(), $s$SELECT put(b1(), 'x', -1, w(9))$s$, 'SELECT 1', '42501:new row violates row-level security policy for table "ai_signals"');
-SELECT probe('P10 a stranger reads nothing', 'authenticated', a(), $s$DO $d$ BEGIN IF shown(b1()) <> 'none' THEN RAISE 'read it'; END IF; END $d$$s$, 'SELECT shown(b1())', 'ok:B private');
-SELECT probe('P11 an old owner, after the pet moved', 'postgres', NULL,
+SELECT probe('P8 a stranger reads nothing', 'authenticated', a(), $s$DO $d$ BEGIN IF shown(b1()) <> 'none' THEN RAISE 'read it'; END IF; END $d$$s$, 'SELECT shown(b1())', 'ok:B private');
+SELECT probe('P7 an old owner, after the pet moved (115 refuses the move in production)', 'postgres', NULL,
   $s$DO $d$ BEGIN UPDATE public.pets SET user_id = a() WHERE id = b1();
      PERFORM set_config('request.jwt.claim.sub', b()::text, true); SET LOCAL ROLE authenticated;
      BEGIN PERFORM save(b1(), 'old owner', -1); RAISE 'the old owner saved'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
      PERFORM set_config('request.jwt.claim.sub', a()::text, true);
      IF save(b1(), 'new owner', -1) <> 'saved' THEN RAISE 'no'; END IF; END $d$$s$, 'SELECT shown(b1())', 'ok:new owner');
-SELECT probe('P13 one policy, row security on, the function an invoker with an empty path, no new trigger or rule', 'postgres', NULL, 'SELECT 1',
+SELECT probe('P9 one policy, row security on, the function an invoker with an empty path, no new trigger or rule', 'postgres', NULL, 'SELECT 1',
   $c$SELECT (SELECT string_agg(policyname || ' ' || cmd, ',') FROM pg_policies WHERE tablename = 'ai_signals')
       || '|' || (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.ai_signals'::regclass)
       || '|' || (SELECT prosecdef || ' ' || array_to_string(proconfig, ',') FROM pg_proc WHERE proname = 'save_ai_signal')
@@ -104,5 +105,5 @@ SELECT CASE WHEN got = want THEN 'pass' ELSE 'FAIL' END AS r, label, CASE WHEN g
 DO $$ DECLARE bad int; total int; BEGIN
   SELECT count(*) FILTER (WHERE got IS DISTINCT FROM want), count(*) INTO bad, total FROM probe_results;
   IF bad > 0 THEN RAISE EXCEPTION '% of % probe cases failed', bad, total; END IF;
-  IF total <> 27 THEN RAISE EXCEPTION '% cases ran, not the number written', total; END IF;
+  IF total <> 28 THEN RAISE EXCEPTION '% cases ran, not the number written', total; END IF;
 END $$;

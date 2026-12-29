@@ -3,8 +3,9 @@
 -- ai_signals columns and 138 verbatim. How it differs from production:
 --   * roles, auth.uid() and default privileges as Supabase sets them (anon gets
 --     every verb and EXECUTE, so 138's own REVOKEs are what the cases test);
---   * pets has only its keys, name, 115's owner rule and production's three
---     policies (select, insert, update; no delete), read 2026-12-29;
+--   * pets has only its keys, name and production's three policies (select,
+--     insert, update; no delete), read 2026-12-29. 115's owner rule is left out,
+--     so a case can move a pet and prove the old owner is refused anyway;
 --   * events is one child table with a foreign key, for the lock case.
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE ROLE anon NOLOGIN;

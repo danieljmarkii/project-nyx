@@ -48,8 +48,11 @@
 -- in the order a pet or account deletion does, so the two cannot deadlock (137,
 -- R1). An edit of the pet and a save wait for each other, for milliseconds.
 -- Each statement below sees what committed while it waited (READ COMMITTED).
--- A later row is locked before it is trusted: if old code is deleting it, this
--- waits, finds it gone, and saves.
+-- A later row is locked before it is trusted, SKIP LOCKED. No other save can hold
+-- it (they queue on the pet), so whoever does is old code deleting it, or the
+-- owner's own write: this build is then saved, which can leave a second row,
+-- never none. Waiting for it instead deadlocked with an old delete of two rows,
+-- which holds the later one and wants the older one this save holds.
 --
 -- WHO
 -- ------------------------------------------------------------
@@ -96,8 +99,7 @@ SECURITY INVOKER
 SET search_path = ''
 AS $$
 DECLARE
-  -- Past this, a stored start is no build's (header, A DATE IN THE FUTURE).
-  v_latest_real CONSTANT TIMESTAMPTZ := now() + INTERVAL '5 minutes';
+  v_latest_real TIMESTAMPTZ;
 BEGIN
   PERFORM 1 FROM public.pets p WHERE p.id = p_pet_id FOR NO KEY UPDATE;
   IF NOT FOUND THEN
@@ -108,6 +110,11 @@ BEGIN
     RAISE EXCEPTION 'save_ai_signal: a start time is required'
       USING ERRCODE = 'not_null_violation';
   END IF;
+
+  -- Past this, a stored start is no build's (header, A DATE IN THE FUTURE). The
+  -- clock is read here, after the wait for the pet, or a queued save would draw
+  -- the line too early.
+  v_latest_real := clock_timestamp() + INTERVAL '5 minutes';
 
   -- Only rows this build may replace: one that started later and landed since
   -- must not be swept with them.
@@ -120,7 +127,7 @@ BEGIN
    WHERE s.pet_id = p_pet_id
      AND s.generated_at > p_generated_at
      AND s.generated_at <= v_latest_real
-     FOR UPDATE;
+     FOR UPDATE SKIP LOCKED;
   IF FOUND THEN
     RETURN 'newer_kept';
   END IF;
