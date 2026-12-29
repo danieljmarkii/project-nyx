@@ -371,9 +371,12 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       // Any food left in the weeks the habit is read from, or since, a treat too: a log of what went wrong is about the
       // pet, and a bowl nobody marked after it does not show she ate (adversarial pass 2).
       const eaten = entries.filter((e) => e.meal && dayOf(e) > dayOf(last) - HABIT_DAYS).every((e) => [null, 'most', 'all'].includes(e.meal!.rating))
-      // Nor when anything else says the pet may be ill: a live warning, or a symptom or a dose not given
-      // in full since that meal. The habit may be real, and the silence still worth telling.
-      const ill = warnings.length > 0 || entries.some((e) => e.ms >= last.ms && (e.type in SIGNS || (e.dose && e.dose.adherence !== null && e.dose.adherence !== 'given')))
+      // Nor when anything else says the pet may be ill: a live warning, or from three days before that
+      // meal on, a symptom, a dose not given in full or a weight below an earlier one. The habit may be
+      // real, and the silence still worth telling.
+      const near = entries.filter((e) => dayOf(e) >= dayOf(last) - 3)
+      const ill = warnings.length > 0 || near.some((e) => e.type in SIGNS || (e.dose && e.dose.adherence !== null && e.dose.adherence !== 'given') ||
+        (typeof e.kg === 'number' && entries.some((x) => x.ms < e.ms && typeof x.kg === 'number' && x.kg > e.kg!)))
       const rarely = eaten && !ill && rarelyLogged([...new Set(fed.map(dayOf))], todayIx, loggedDays)
       // The phone reads these words to know the line is there (`lib/recordSummary.ts` `LAST_MEAL`).
       facts.push({ id: 'last_meal', classes: ['sign'], required: true, ...(rarely ? { plain: true as const } : {}), parts: [{ t: `the last meal logged on ${say(dayOf(last))}${refused ? ', which was refused' : ''}` }] })
