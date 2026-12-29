@@ -236,7 +236,8 @@ export const PATTERNS_DOORS: readonly PatternsDoor[] = [
     builder: { file: 'lib/historyDoors.ts', fn: 'patternsHref' },
     sends: '`type=meal`, `ts`; `type=all` for another pet\'s rundown',
     lands:
-      'Eating, at today: where refused and unfinished meals are. For a rundown about a pet that is not on screen, All, ' +
+      'Eating, at today: where refused and unfinished meals are (the tile counts rated meals over 30 days, Eating every ' +
+      'meal, and each says its span). With no meal logged there is no Eating icon, so it is the Meal filter, saying so. For a rundown about a pet that is not on screen, All, ' +
       'on the pet on screen, as Patterns itself opens (CUL-1252)',
     landsClosed: 'Patterns',
   },
@@ -244,8 +245,11 @@ export const PATTERNS_DOORS: readonly PatternsDoor[] = [
     id: 'ask-answer',
     senders: ['components/ask/AskAnswerCard.tsx', 'app/ask.tsx'],
     builder: { file: 'lib/ask.ts', fn: 'resolveTapThrough' },
-    sends: '`type=all`, and `ts` at the tap',
-    lands: 'All, at today: the answer named no symptom History can filter to',
+    sends: '`type=meal` for an answer that names no symptom, `type=all` for one this build does not know, and `ts` at the tap',
+    lands:
+      'Eating, at today: an answer that names no symptom is about how meals were finished, and refused and unfinished ' +
+      'meals are said there. All, at today, for a kind it does not know. The answer counts rated meals in its own days; ' +
+      'Eating counts every meal, and each says its span',
     landsClosed: 'Patterns',
   },
   {

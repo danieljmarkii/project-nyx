@@ -484,8 +484,12 @@ export function resolveTapThrough(tp: AskTapThrough | null | undefined, reach: A
   if (tp.symptomType && SYMPTOM_METRICS.has(tp.symptomType)) {
     return { pathname: '/insights/[metric]', params: { metric: tp.symptomType } };
   }
-  // The screen adds the nonce at the tap, as for every link into History.
-  return reach.recordOpen ? { pathname: '/(tabs)/history', params: { type: ALL_TYPE_PARAM } } : { pathname: '/insights' };
+  if (!reach.recordOpen) return { pathname: '/insights' };
+  // A filter naming no symptom is an answer about how meals were finished (`intake_summary`,
+  // `intake_trend`: the server sends it for nothing else), so it opens Eating, where refused and
+  // unfinished meals are said, as the rundown's appetite tile does. A type this build does not
+  // know opens everything. The screen adds the nonce at the tap.
+  return { pathname: '/(tabs)/history', params: { type: tp.symptomType ? ALL_TYPE_PARAM : 'meal' } };
 }
 
 /** Does this tap-through need to know whether History offers the trial window? Only a

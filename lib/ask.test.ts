@@ -594,9 +594,9 @@ describe('isRundownRequest — routes the rundown CTAs to /rundown, not the mode
 
 describe('with Record open, a link that would open Patterns opens Record (CUL-3335)', () => {
   const OPEN: AskHistoryReach = { trialWindowOffered: false, recordOpen: true };
-  it('an answer with no symptom History can filter to opens Record on everything', () => {
-    expect(resolveTapThrough({ kind: 'filter', window: '7d' }, OPEN)).toEqual({ pathname: '/(tabs)/history', params: { type: 'all' } });
-    expect(resolveTapThrough({ kind: 'filter', symptomType: 'meal' }, OPEN)).toEqual({ pathname: '/(tabs)/history', params: { type: 'all' } });
+  it('an answer about meals finished, the only kind that names no symptom, opens Eating; an unknown kind opens everything', () => {
+    expect(resolveTapThrough({ kind: 'filter', window: '7d' }, OPEN)).toEqual({ pathname: '/(tabs)/history', params: { type: 'meal' } });
+    expect(resolveTapThrough({ kind: 'filter', symptomType: 'a_later_kind' }, OPEN)).toEqual({ pathname: '/(tabs)/history', params: { type: 'all' } });
   });
   it.each<NonNullable<Parameters<typeof resolveTapThrough>[0]>>([
     { kind: 'filter', symptomType: 'vomit', window: '30d' },

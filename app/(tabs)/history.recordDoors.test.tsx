@@ -226,7 +226,8 @@ const CASES: DoorCase[] = [
   ['home-coverage', 'everything', () => patternsHref(true, 'all', 8) as Href, at0('all', TODAY)],
   ['rundown-appetite', 'Eating', () => patternsHref(true, 'meal', 7) as Href, at0('eating', TODAY)],
   ['rundown-appetite', 'another pet\'s rundown', () => patternsHref(true, 'all', 9) as Href, at0('all', TODAY)],
-  ['ask-answer', 'no symptom named', () => askHref(undefined, '7d'), at0('all', TODAY)],
+  ['ask-answer', 'meals finished', () => askHref(undefined, '7d'), at0('eating', TODAY)],
+  ['ask-answer', 'a kind this build does not know', () => askHref('a_later_kind', '7d'), at0('all', TODAY)],
   ['ask-patterns-chip', 'Patterns\' address', () => ofRoute('/insights'), at0('all', TODAY)],
   ['history-count-line', 'Patterns\' address', () => countLineDoorHref('noticed-patterns', { kind: 'noticed' }) as Href, at0('all', TODAY)],
   ['patterns-address', 'itself', () => ofRoute('/insights'), at0('all', TODAY)],
@@ -294,6 +295,13 @@ it('a link left before the page had read it lands when the owner comes back to i
   act(() => router.back());
   await settle();
   expect(shown()).toEqual(at0('vomit', TODAY));
+});
+
+it('the rundown\'s appetite with no meal logged: there is no Eating icon, so the Meal filter says there are none', async () => {
+  mockRaw.exec("DELETE FROM events WHERE event_type = 'meal'");
+  await openApp();
+  await go(patternsHref(true, 'meal', 7) as Href);
+  expect(shown()).toEqual(found('Meal, 0 logged', 'All time', null));
 });
 
 it('Patterns\' address: Record takes its place and Patterns is not left underneath', async () => {

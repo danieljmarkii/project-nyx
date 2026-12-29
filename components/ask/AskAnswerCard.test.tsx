@@ -137,7 +137,7 @@ describe('the windows History reproduces (HV-11, CUL-498)', () => {
 describe('an answer that names no symptom: the door to Patterns, in both states of `record` (CUL-3335)', () => {
   it.each([
     [false, { pathname: '/insights' }],
-    [true, { pathname: '/(tabs)/history', params: { type: 'all' } }],
+    [true, { pathname: '/(tabs)/history', params: { type: 'meal' } }],
   ])('record open: %s', (open, nav) => {
     mockRecordOn = open;
     const onTapThrough = jest.fn();
