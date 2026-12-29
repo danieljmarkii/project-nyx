@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react';
+import { VISIT_REASON_CUE, VISIT_WHERE_CUE } from '../../constants/eventNoteCue';
 import { Modal } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { VISIT_FIELD_DEBOUNCE_MS, VisitSheet } from './VisitSheet';
@@ -74,6 +75,17 @@ describe('VisitSheet — one sheet, one field', () => {
     expect(screen.getByTestId('visit-field-reason').props.value).toBe('Potential ear infection');
     expect(screen.queryByTestId('visit-field-clinic')).toBeNull();
     expect(screen.queryByTestId('visit-field-notes')).toBeNull();
+  });
+
+  // CUL-3432: a reason, a clinic and a vet can print; a visit's notes never do.
+  it.each([
+    ['reason', [VISIT_REASON_CUE]],
+    ['where', [VISIT_WHERE_CUE]],
+    ['notes', []],
+    ['date', []],
+  ] as const)('%s says where its words go', (kind, lines) => {
+    renderSheet({ kind });
+    expect(screen.queryAllByText(/printed on the vet report/i).map((n) => n.props.children)).toEqual(lines);
   });
 
   it('where and who holds the clinic and the vet, and nothing else', () => {

@@ -5,6 +5,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { colorRoles, theme } from '../../constants/theme';
+import { VISIT_REASON_CUE, VISIT_WHERE_CUE } from '../../constants/eventNoteCue';
 import { focusAccessibilityOnTap } from '../../lib/a11yFocus';
 import {
   formatVisitDate,
@@ -375,22 +376,26 @@ export function VisitSheet({
             containerStyle={styles.field}
             testID="visit-field-vet"
           />
+          <ThemedText style={styles.noteCue}>{VISIT_WHERE_CUE}</ThemedText>
         </View>
       ) : null}
 
       {shownKind === 'reason' ? (
-        <TextField
-          value={reason}
-          onChangeText={(text) => {
-            setReason(text);
-            queue({ reason: text });
-          }}
-          label={`Why ${petName} went`}
-          maxLength={VISIT_FACT_MAX_LENGTH}
-          autoFocus
-          containerStyle={styles.field}
-          testID="visit-field-reason"
-        />
+        <View>
+          <TextField
+            value={reason}
+            onChangeText={(text) => {
+              setReason(text);
+              queue({ reason: text });
+            }}
+            label={`Why ${petName} went`}
+            maxLength={VISIT_FACT_MAX_LENGTH}
+            autoFocus
+            containerStyle={styles.field}
+            testID="visit-field-reason"
+          />
+          <ThemedText style={styles.noteCue}>{VISIT_REASON_CUE}</ThemedText>
+        </View>
       ) : null}
 
       {shownKind === 'notes' ? (
@@ -506,6 +511,12 @@ const styles = StyleSheet.create({
   button: { marginTop: theme.space2 },
   secondary: { alignSelf: 'center', marginTop: theme.space1 },
   field: { marginTop: theme.space2 },
+  noteCue: {
+    fontSize: theme.textXS,
+    lineHeight: theme.lineHeightXS,
+    color: theme.colorTextTertiary,
+    marginTop: theme.space0_75,
+  },
   saved: {
     fontSize: theme.textXS,
     lineHeight: theme.lineHeightXS,

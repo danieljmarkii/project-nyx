@@ -3,6 +3,7 @@ import { type HostInstance, type LayoutChangeEvent, Platform, StyleSheet, TextIn
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { FileText, Pill, Utensils } from 'lucide-react-native';
 import { colorRoles, theme } from '../../constants/theme';
+import { VISIT_REASON_CUE, VISIT_WHERE_CUE } from '../../constants/eventNoteCue';
 import { ChipGroup } from '../ui/ChipGroup';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { SectionLabel } from '../ui/SectionLabel';
@@ -294,6 +295,7 @@ export function AfterVisitBody(props: AfterVisitBodyProps) {
         accessibilityLabel="Vet"
         containerStyle={styles.field}
       />
+      <ThemedText style={styles.noteCue}>{VISIT_WHERE_CUE}</ThemedText>
       <TextField
         value={fields.reason}
         onChangeText={(t) => onChangeField('reason', t)}
@@ -301,6 +303,7 @@ export function AfterVisitBody(props: AfterVisitBodyProps) {
         accessibilityLabel="What the visit was for"
         containerStyle={styles.field}
       />
+      <ThemedText style={styles.noteCue}>{VISIT_REASON_CUE}</ThemedText>
     </>
   );
   // The owner's notes print on the report as visit notes do (§4.7), and the contact sheet has
@@ -675,6 +678,12 @@ const styles = StyleSheet.create({
     marginBottom: theme.space1,
   },
   field: {
+    marginBottom: theme.space1,
+  },
+  noteCue: {
+    fontSize: theme.textXS,
+    lineHeight: theme.lineHeightXS,
+    color: theme.colorTextTertiary,
     marginBottom: theme.space1,
   },
   valueRow: {

@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import { VISIT_REASON_CUE, VISIT_WHERE_CUE } from '../../constants/eventNoteCue';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 // The rendered node, typed off the query that returns one.
 type ReactTestInstance = ReturnType<typeof screen.getByText>;
@@ -275,6 +276,20 @@ describe('the prefill seed is clamped by arm', () => {
     });
     fireEvent.press(screen.getByText(/Save .*’s visit/));
     expect(onSubmit.mock.calls[0][0].day).toBe(futureKey(-14));
+  });
+});
+
+describe('the clinic, the vet and the reason say they may be printed (CUL-3432)', () => {
+  afterEach(() => { mockContactsOn = false; });
+  // Off too: what is typed while the contacts list is off prints once it is on.
+  it.each([
+    ['booking, contacts off', 'booked', false],
+    ['a past visit, contacts off', 'happened', false],
+    ['a past contact, contacts on', 'happened', true],
+  ] as const)('%s', (_n, initialMode, on) => {
+    mockContactsOn = on;
+    renderSheet({ initialMode });
+    expect(screen.getAllByText(/printed on the vet report/i).map((n) => n.props.children)).toEqual([VISIT_WHERE_CUE, VISIT_REASON_CUE]);
   });
 });
 

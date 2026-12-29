@@ -1,4 +1,5 @@
 import { render, screen } from '@testing-library/react-native';
+import { VISIT_REASON_CUE, VISIT_WHERE_CUE } from '../../constants/eventNoteCue';
 import { AfterVisitBody, type AfterVisitBodyProps } from './AfterVisitBody';
 import { VisitSavedMoment } from './VisitSavedMoment';
 import { describeVisitSave } from '../../lib/vetVisitPlan';
@@ -60,6 +61,9 @@ describe('flag off: How did it go? never reads the contact namespaces', () => {
     expect(screen.getByText('How did it go?')).toBeTruthy();
     expect(screen.getByText('Paperwork')).toBeTruthy();
     expect(screen.getByText('Extended')).toBeTruthy();
+    // Said with the switch off too (CUL-3432): these words print once it is on.
+    expect(screen.getByText(VISIT_WHERE_CUE)).toBeTruthy();
+    expect(screen.getByText(VISIT_REASON_CUE)).toBeTruthy();
   });
 
   it('a visit’s saved moment renders the shipped check', () => {

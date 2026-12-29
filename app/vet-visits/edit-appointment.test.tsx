@@ -1,4 +1,5 @@
 import { Alert, Platform } from 'react-native';
+import { VISIT_REASON_CUE, VISIT_WHERE_CUE } from '../../constants/eventNoteCue';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import EditAppointmentScreen from './edit-appointment';
@@ -129,6 +130,9 @@ describe('seeding from the record', () => {
     expect(screen.getByDisplayValue('Dr. Chen')).toBeTruthy();
     expect(screen.getByDisplayValue('recheck')).toBeTruthy();
     expect(screen.getByText('3:00 pm')).toBeTruthy();
+    // CUL-3432: a booking's words travel onto its visit, which can print.
+    expect(screen.getByText(VISIT_WHERE_CUE)).toBeTruthy();
+    expect(screen.getByText(VISIT_REASON_CUE)).toBeTruthy();
   });
 
   it('shows NO time for a booking that was given none', async () => {

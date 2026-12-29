@@ -99,6 +99,7 @@ jest.mock('lucide-react-native', () => ({
 import { Alert } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { StartTrialModal } from './StartTrialModal';
+import { TRIAL_VET_CUE } from '../../constants/eventNoteCue';
 import {
   getActiveTrialForPet,
   endActiveTrial,
@@ -184,6 +185,15 @@ describe('StartTrialModal — the D-screen gate', () => {
 });
 
 describe('StartTrialModal — starting a fresh trial', () => {
+  it('says the vet’s name may be printed, once the box is on screen (CUL-3432)', async () => {
+    const screen = renderModal();
+    await waitFor(() => expect(screen.getByText('Choose the trial diet')).toBeTruthy());
+    expect(screen.queryByText(TRIAL_VET_CUE)).toBeNull();
+    fireEvent.press(screen.getByText('More options'));
+    expect(screen.getByPlaceholderText('Who prescribed it')).toBeTruthy();
+    expect(screen.getByText(TRIAL_VET_CUE)).toBeTruthy();
+  });
+
   it('creates the trial and never touches the end path', async () => {
     const screen = renderModal();
     await waitFor(() => expect(screen.getByText('Choose the trial diet')).toBeTruthy());

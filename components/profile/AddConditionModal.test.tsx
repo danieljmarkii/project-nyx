@@ -36,6 +36,7 @@ jest.mock('../../hooks/useIsOnline', () => ({ useIsOnline: () => mockOnline }));
 import React from 'react';
 import { Alert } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { CONDITION_NAME_CUE } from '../../constants/eventNoteCue';
 import { AddConditionModal, diagnosedMonthLabel, type Condition } from './AddConditionModal';
 
 const EXISTING: Condition = {
@@ -47,6 +48,13 @@ const EXISTING: Condition = {
   notes: null,
   created_at: '2026-09-01T12:00:00Z',
 };
+
+describe('the name says it is printed (CUL-3432)', () => {
+  it.each([['adding', undefined], ['editing', EXISTING]])('%s', (_n, existing) => {
+    render(<AddConditionModal visible petId="pet-1" petName="Mochi" existingCondition={existing} onClose={jest.fn()} onAdded={jest.fn()} />);
+    expect(screen.getAllByText(CONDITION_NAME_CUE)).toHaveLength(1);
+  });
+});
 
 async function pickAndAdd(picked: Date) {
   render(<AddConditionModal visible petId="pet-1" petName="Mochi" onClose={jest.fn()} onAdded={jest.fn()} />);
