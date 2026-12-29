@@ -144,6 +144,7 @@ const FED_GAP_DAYS = 2
  *  no answer rather than one that leaves it out. */
 const UNNAMED_SIGNS: ReadonlySet<string> = new Set(['scratch', 'skin_reaction'])
 const EARNED = 3
+const MEALS_LEFT = ['refused', 'unfinished', 'treat_left', 'bowl_left'] as const
 const MAX_NOTES = 8
 const MERGE_WITHIN_DAYS = 14
 const MAX_CHAPTERS = 6
@@ -323,11 +324,22 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     }
     const total = (p: readonly Part[]) => p.reduce((sum, x) => sum + (x.n ?? 0), 0)
     const lately = left(recentIx), ever = left(startIx)
+    // Under a weight warning, "1 in two weeks, and 62 in all" says eating came back. So there, when
+    // meals are left less often lately than before, the whole count is said alone, with how recent
+    // the latest is. Refusals that are rising keep their two weeks whatever else eased
+    // (CUL-3474, adversarial pass 1).
+    const trend = (now: number, all: number) => now * (recentIx - startIx) - (all - now) * (todayIx - recentIx + 1)
+    const refusedNow = n(of('refused', recentIx))
+    const eased = held.has('eating') && lately.length > 0 && trend(total(lately), total(ever)) < 0 &&
+      !(refusedNow >= EARNED && trend(refusedNow, n(of('refused', startIx))) > 0)
+    const burst = eased ? left(Math.max(startIx, todayIx - BURST_DAYS + 1)) : []
     if (ever.length > 0) {
-      const whole: Part[] = [...ever, { t: ` ${lately.length > 0 ? 'in all ' : ''}since ${say(startIx)}${cover(startIx, todayIx)}` }]
+      const gone = entries.filter((e) => MEALS_LEFT.some((kind) => matching(of(kind, startIx), [e], tz).length > 0))
+      const latest: Part[] = !eased ? [] : total(burst) >= BURST_MIN ? [{ t: ', with ' }, ...burst, { t: ` since ${say(todayIx - BURST_DAYS + 1)}` }] : [{ t: `, the last on ${say(dayOf(gone[gone.length - 1]))}` }]
+      const whole: Part[] = [...ever, { t: ` ${lately.length > 0 ? 'in all ' : ''}since ${say(startIx)}${cover(startIx, todayIx)}` }, ...latest]
       facts.push({
         id: 'not_eaten', classes: ['sign'], required: true,
-        parts: lately.length === 0 ? whole
+        parts: lately.length === 0 || eased ? whole
           : [...lately, { t: ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx)}` }, ...(total(ever) > total(lately) ? [{ t: ', and ' }, ...whole] : [])],
       })
     }
@@ -336,7 +348,9 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     const fed = entries.filter((e) => !!e.meal && !e.meal.treat)
     const last = fed[fed.length - 1]
     if (last && todayIx - dayOf(last) >= FED_GAP_DAYS) {
-      facts.push({ id: 'last_meal', classes: ['sign'], required: true, parts: [{ t: `the last meal logged on ${say(dayOf(last))}${last.meal!.rating === 'refused' ? ', which was refused' : ''}` }] })
+      // Two bowls at one moment: the refused one is said, whichever id sorts last.
+      const refused = fed.some((e) => e.ms === last.ms && e.meal!.rating === 'refused')
+      facts.push({ id: 'last_meal', classes: ['sign'], required: true, parts: [{ t: `the last meal logged on ${say(dayOf(last))}${refused ? ', which was refused' : ''}` }] })
     }
   }
   if (!held.has('eating')) {

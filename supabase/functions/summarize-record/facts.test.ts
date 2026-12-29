@@ -197,20 +197,36 @@ Deno.test('CUL-3474: under a warning about eating an owed loss is still owed, an
 Deno.test('CUL-3474: with both warnings up, neither subject is said at all, in either order', () => {
   const p = new Pet().meals(60, 5).meal(4, undefined, { rating: 'refused' }).weigh(50, 5).weigh(10, 4.2).signs('itch', [9])
   assertEquals(owedIds(build(p)), ['itch_recent', 'not_eaten', 'last_meal', 'weight'])
-  for (const w of [[WARNINGS.weight, WARNINGS.eating], [WARNINGS.eating, WARNINGS.weight]]) assertEquals(owedIds(build(p, w)), ['itch_recent'])
+  for (const w of [[WARNINGS.weight, WARNINGS.eating], [WARNINGS.eating, WARNINGS.weight]]) assertEquals(build(p, w).facts.map((f) => f.id), ['itch_total', 'itch_recent'])
 })
 
 Deno.test('CUL-3474: over 200 records, a warning about one of the two leaves only the other’s bad news', () => {
-  let eating = 0, weight = 0
+  let eating = 0, weight = 0, level = 0, fell = 0
   for (let seed = 1; seed <= 200; seed++) {
     const p = randomPet(seed)
     const open = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, [])
     if (!open.ok) continue
     const of = (s: Sheet) => s.facts.filter((f) => /^(meals|not_eaten|last_meal|food_\d|new_food_\d|weight)$/.test(f.id))
     const loss = build(p, [WARNINGS.weight]), eats = build(p, [WARNINGS.eating])
-    // Word for word what the sheet with no warning owes.
-    assertEquals(of(loss), of(open.sheet).filter((f) => f.id === 'not_eaten' || f.id === 'last_meal'), `${seed}`)
-    assertEquals(of(eats).map((f) => `${f.id} ${f.required}`), of(open.sheet).filter((f) => f.id === 'weight' && f.required).map(() => 'weight true'), `${seed}`)
+    const bad = of(open.sheet).filter((f) => f.id === 'not_eaten' || f.id === 'last_meal')
+    assertEquals(of(loss).map((f) => `${f.id} ${f.required}`), bad.map((f) => `${f.id} true`), `${seed}`)
+    assertEquals(fact(loss, 'last_meal'), fact(open.sheet, 'last_meal'))
+    // Every kind's whole count is said, and two weeks beside it only where they are no fall.
+    const f = fact(loss, 'not_eaten')
+    if (f) {
+      const left = p.entries.filter((e) => ['refused', 'picked', 'some'].includes(e.meal?.rating ?? ''))
+      const since = (ms: number, which = left) => which.filter((e) => e.ms >= ms).length
+      const refused = left.filter((e) => e.meal!.rating === 'refused' && !e.meal!.treat && !e.meal!.freeFed)
+      const recent = at(13, 0), prior = (recent - Math.min(...p.entries.map((e) => e.ms))) / 86_400_000
+      const parts = f.parts.filter((x) => x.src?.what === 'meals').map((x) => ({ n: x.n!, ...(x.src as { kind: string; from: string }) }))
+      const start = parts.map((x) => x.from).sort()[0]
+      assertEquals(parts.filter((x) => x.from === start).reduce((sum, x) => sum + x.n, 0), left.length, `${seed}: not every meal left is said`)
+      if (parts.some((x) => x.from === '2026-12-08') && start < '2026-12-08') {
+        const rose = (which = left) => since(recent, which) / 14 >= (which.length - since(recent, which)) / (prior + 1)
+        assert(rose() || (since(recent, refused) >= 3 && rose(refused)), `${seed}: a fall is said: ${textOf(f)}`)
+        level++
+      } else if (since(recent) > 0) { assert(/, the last on Dec|, with .* since Dec 19/.test(textOf(f)), textOf(f)); fell++ }
+    }
     const kg = p.entries.filter((e) => e.type === 'weight_check')
     for (const f of of(eats)) {
       const said = f.parts.flatMap((x) => (x.src?.what === 'entry' ? [kg.find((e) => e.id === (x.src as { id: string }).id)!] : []))
@@ -219,7 +235,23 @@ Deno.test('CUL-3474: over 200 records, a warning about one of the two leaves onl
     }
     eating += of(loss).length; weight += of(eats).length
   }
-  assert(eating > 150 && weight > 50, `${eating} eating and ${weight} weight facts tried`)
+  assert(eating > 150 && weight > 50 && level > 50 && fell > 10, `${eating} eating and ${weight} weight facts, ${level} level and ${fell} fallen`)
+})
+
+Deno.test('CUL-3474, adversarial pass 1: under a weight warning, refusals that eased are never set beside the few since', () => {
+  const said = (rate: (ago: number) => string, w: readonly Warning[] = [WARNINGS.weight]) => { const p = new Pet(); for (let a = 50; a >= 0; a--) p.meal(a, undefined, { rating: rate(a), hour: 8 }).meal(a, undefined, { rating: rate(a), hour: 18 }); return say(build(p, w), 'not_eaten') }
+  const old = (a: number) => a >= 20
+  // Eased: the whole count, and how recent the latest is.
+  assertEquals(said((a) => (old(a) ? 'refused' : a === 5 ? 'some' : 'all')), '62 meals refused and 2 meals not finished in all since Nov 1, the last on Dec 16')
+  assertEquals(said((a) => (old(a) || a === 5 ? 'refused' : 'all')), '64 meals refused in all since Nov 1, the last on Dec 16')
+  // Eased, and back in the last three days: that is said.
+  assertEquals(said((a) => (old(a) || a === 1 ? 'refused' : 'all')), '64 meals refused in all since Nov 1, with 2 meals refused since Dec 19')
+  assertEquals(said((a) => (old(a) ? 'some' : a === 5 ? 'refused' : 'all')), '2 meals refused and 62 meals not finished in all since Nov 1, the last on Dec 16')
+  // Rising or level keeps its two weeks, and half bowls that eased do not hide refusals that rose.
+  assertEquals(said((a) => (a < 14 ? 'refused' : a > 45 ? 'refused' : 'all')), '28 meals refused from Dec 8 to 21, and 38 meals refused in all since Nov 1')
+  assertEquals(said((a) => (a < 10 ? 'refused' : old(a) || a === 12 ? 'some' : 'all')), '20 meals refused and 2 meals not finished from Dec 8 to 21, and 20 meals refused and 64 meals not finished in all since Nov 1')
+  // With no warning the line is what it was.
+  assertEquals(said((a) => (old(a) || a === 5 ? 'refused' : 'all'), []), '2 meals refused from Dec 8 to 21, and 64 meals refused in all since Nov 1')
 })
 
 Deno.test('the last meal says it was refused only when that very one was', () => {
@@ -227,6 +259,8 @@ Deno.test('the last meal says it was refused only when that very one was', () =>
   assertEquals(last('refused'), 'the last meal logged on Dec 18, which was refused')
   assertEquals(last('refused', { freeFed: true }), 'the last meal logged on Dec 18, which was refused')
   for (const r of [null, 'picked', 'some', 'most', 'all']) assertEquals(last(r), 'the last meal logged on Dec 18')
+  // Two bowls at one moment, either id first.
+  for (const [x, y] of [['refused', 'all'], ['all', 'refused']]) assertEquals(say(build(new Pet().meals(60, 5).meal(3, undefined, { rating: x }).meal(3, undefined, { rating: y })), 'last_meal'), 'the last meal logged on Dec 18, which was refused')
   assertEquals(last('refused', { treat: true }), 'the last meal logged on Dec 17, which was refused')
 })
 
