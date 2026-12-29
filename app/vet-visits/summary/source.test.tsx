@@ -1,7 +1,7 @@
 // The source screen (CUL-3026; D1 to D3; rls-privacy-reviewer residual; pm-feature-review
 // blocking 3): the line comes from memory, and the heading says whose words these are.
 
-import { act, render } from '@testing-library/react-native';
+import { act, render, waitFor } from '@testing-library/react-native';
 
 let mockFlag = true;
 let mockParams: Record<string, string> = {};
@@ -55,8 +55,9 @@ async function settle() {
 
 it('D1: a notes line is headed as the owner\'s words, with the words marked', async () => {
   mockParams = { h: stashLine('v1', { heading: 'When to call', text: 'Call if she is still coughing.', pointer: { source: 'notes', start: 10, end: 40 } }, false) };
-  const { findByTestId, getAllByTestId } = render(<SourceScreen />);
-  expect((await findByTestId('source-title')).props.children).toBe('Your notes from Sep 16');
+  const { getByTestId, getAllByTestId } = render(<SourceScreen />);
+  // The title is there before the visit loads and gains its date after, so wait for the words, not the node.
+  await waitFor(() => expect(getByTestId('source-title').props.children).toBe('Your notes from Sep 16'));
   expect(getAllByTestId('source-mark')[0].props.children).toBe('Call if she is still coughing.');
 });
 
