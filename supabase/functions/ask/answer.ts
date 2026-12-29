@@ -553,7 +553,7 @@ const BARE_DENIAL_RE = new RegExp(
  *  (`follows`: text the caller puts behind this) is replaced, never deleted: in "You logged blood. There
  *  is no note. That's common." a gap would make "That" the blood (CUL-3468, adversarial pass 1). */
 export function dropWordsDenials(text: string, follows = false): string {
-  const said = text.split(/(?<=[.?!])\s+/)
+  const said = text.trim().split(/(?<=[.?!])\s+/)
   const denies = said.map((s) => BARE_DENIAL_RE.test(s.trim()))
   if (!denies.includes(true)) return text
   const lastKept = follows ? said.length : denies.lastIndexOf(false)
@@ -1422,7 +1422,8 @@ export type ValidateResult = { ok: true } | { ok: false; reason: string }
 export function validateAnswer(params: ValidateAnswerParams): ValidateResult {
   const t = (params.text ?? '').trim()
   if (t.length < 4) return { ok: false, reason: 'empty' }
-  if (t.length > 600) return { ok: false, reason: 'too_long' }
+  // Less the app's own stand-in: put in after the model wrote, it must not cost a warning (CUL-3468).
+  if (t.replaceAll(WORDS_UNREAD_HEADLINE, '').length > 600) return { ok: false, reason: 'too_long' }
   if (t.includes('!')) return { ok: false, reason: 'exclamation' } // nyx-voice Pattern 4
   // Never reassure (G2) — unconditional. A recall/count is a factual recount, never a
   // wellness verdict; absence of a red flag is never "she's fine".

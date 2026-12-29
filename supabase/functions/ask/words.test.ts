@@ -278,13 +278,28 @@ Deno.test('CUL-3468 — a clarifying question loses its denial, and one with not
   const ask = async (allowed: boolean, clarifier: string) => (await loop(allowed, { name: 'decline', input: { reason: 'ambiguous', clarifier } }, false)).detail
   const both = 'There is no note on that entry. Which day did you mean?'
   assert.equal(await ask(false, both), `${WORDS_UNREAD_HEADLINE} Which day did you mean? ${WORDS_UNREAD_LINE}`)
-  assert.equal(await ask(false, 'The note is blank.'), buildDeflection('ambiguous', 'Biscuit').detail)
+  for (const only of ['The note is blank.', 'The note is blank. \n']) assert.equal(await ask(false, only), buildDeflection('ambiguous', 'Biscuit').detail)
   // The screen every clarifying question passes still reads what is left.
   assert.equal(await ask(false, "There is no note on that entry. She's fine otherwise."), buildDeflection('ambiguous', 'Biscuit').detail)
   const warning = 'There is no note on that entry, but there was blood. Which day did you mean?'
   assert.equal(await ask(false, warning), `${warning} ${WORDS_UNREAD_LINE}`)
   // Under a yes the note was read, so the words are the model's to say.
   assert.equal(await ask(true, both), both)
+})
+
+// Pass 2: the stand-in is longer than the denial, and a reply over 600 characters is dropped whole.
+Deno.test('CUL-3468 — the stand-in never costs a long reply its warning', opts, async () => {
+  const warning = 'He has not eaten since Tuesday, so call your vet today.'
+  const long = (n: number) => { const start = 'The note is blank. There was a walk. The note is blank. '; return `${start}${'The walk was long. '.repeat(40).slice(0, n - start.length - warning.length - 2)}. ${warning}` }
+  for (const n of [590, 600]) {
+    assert.equal(long(n).length, n)
+    const asked = await loop(false, { name: 'decline', input: { reason: 'ambiguous', clarifier: long(n) } }, false)
+    const general = await loop(false, { name: 'provide_answer', input: { headline: long(n), detail: '' } }, true)
+    const { body } = await ask(NEVER, [], false, { headline: long(n), detail: '', photo: false }, QUIET)
+    for (const said of [asked.detail, general.headline, String(body.headline)]) assert.ok(said.includes(warning), said)
+  }
+  // The model's own words keep their limit.
+  assert.equal((await loop(false, { name: 'provide_answer', input: { headline: long(660), detail: '' } }, true)).headline.includes(warning), false)
 })
 
 Deno.test('CUL-3340 — without a yes no tool promises a note', () => {
