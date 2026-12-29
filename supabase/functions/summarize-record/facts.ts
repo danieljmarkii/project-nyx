@@ -124,9 +124,12 @@ export const textOf = (f: Pick<Fact, 'parts'>): string => f.parts.map((p) => p.t
 
 const RECENT_DAYS = 14
 const PEAK_MIN = 3
-/** A burst: this much of a window in its last days is said, or 5 in one day reads as 5 in 14. */
+/** Two or more in the last days are said beside whatever is owed, or 5 today read as 5 in 14 days. */
 const BURST_DAYS = 3
 const BURST_MIN = 2
+/** A pet with this many meals on record, and none for this many days. */
+const FED_MIN = 5
+const FED_GAP_DAYS = 3
 /** Skin signs with no view and no noun here. Nothing logs them today; a record holding one gets
  *  no answer rather than one that leaves it out. */
 const UNNAMED_SIGNS: ReadonlySet<string> = new Set(['scratch', 'skin_reaction'])
@@ -234,8 +237,6 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
           { t: `${n(prior) > 0 ? daysOf(prior) : ''} in the ${RECENT_DAYS} days before${cover(recentIx - RECENT_DAYS, recentIx - 1, true, type)}` })
       }
       parts.push(...inAll(parts.reduce((sum, p) => sum + (p.n ?? 0), 0)))
-      const burst: Src = { what: 'sign', type, ...span(todayIx - BURST_DAYS + 1, todayIx) }
-      if (n(burst) >= BURST_MIN && n(burst) * 2 >= n(lately)) parts.push({ t: ', with ' }, { t: count(n(burst)), n: n(burst), src: burst }, { t: ` since ${say(todayIx - BURST_DAYS + 1)}` })
       facts.push({ id: `${type}_recent`, classes: ['sign'], parts })
     }
     // Every sign the page has an icon for (T-5: three entries, or one in the last two weeks) is
@@ -246,7 +247,9 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
       const has = (id: string) => facts.findIndex((f) => f.id === id)
       const covers = sinceIx !== null && sinceIx <= recentIx
       const owed = [has(`${type}_recent`), covers ? has(`${type}_visit`) : -1, has(`${type}_total`)].find((i) => i >= 0)!
-      facts[owed] = { ...facts[owed], required: true }
+      const burst: Src = { what: 'sign', type, ...span(Math.max(startIx, todayIx - BURST_DAYS + 1), todayIx) }
+      const lastDays: Part[] = n(burst) < BURST_MIN ? [] : [{ t: ', with ' }, { t: count(n(burst)), n: n(burst), src: burst }, { t: ` since ${say(todayIx - BURST_DAYS + 1)}` }]
+      facts[owed] = { ...facts[owed], parts: [...facts[owed].parts, ...lastDays], required: true }
     }
     const weeks = new Map<number, number>()
     const raw = new Map<number, number>()
@@ -276,8 +279,11 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     if (n(meals) > 0) {
       const treats = of('treat', mealsIx), refused = of('refused', mealsIx), left = of('unfinished', mealsIx), unrated = of('unrated', mealsIx)
       const parts: Part[] = [{ t: plural(n(meals), 'meal', 'meals'), n: n(meals), src: meals }]
+      // Straight after the meals: the days and the last one are theirs, not the treats'.
+      const on = mealCover(mealsIx, todayIx)
+      if (on !== '') parts.push({ t: `${on},` })
       if (n(treats) > 0) parts.push({ t: ' and ' }, { t: plural(n(treats), 'treat', 'treats'), n: n(treats), src: treats })
-      parts.push({ t: ` logged ${mealsWhen}${mealCover(mealsIx, todayIx) || cover(mealsIx, todayIx)}` })
+      parts.push({ t: ` logged ${mealsWhen}${on === '' ? cover(mealsIx, todayIx) : ''}` })
       if (n(of('treat_left', mealsIx)) > 0) parts.push({ t: ', ' }, { t: `${plural(n(of('treat_left', mealsIx)), 'treat', 'treats')} refused or not finished`, n: n(of('treat_left', mealsIx)), src: of('treat_left', mealsIx) })
       if (n(of('bowl_left', mealsIx)) > 0) parts.push({ t: ', ' }, { t: `${plural(n(of('bowl_left', mealsIx)), 'meal', 'meals')} from a bowl left out refused or not finished`, n: n(of('bowl_left', mealsIx)), src: of('bowl_left', mealsIx) })
       if (n(refused) > 0) parts.push({ t: ', ' }, { t: `${plural(n(refused), 'meal', 'meals')} refused`, n: n(refused), src: refused })
@@ -309,6 +315,12 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
         parts: lately.length === 0 ? whole
           : [...lately, { t: ` from ${range(recentIx, todayIx)}${cover(recentIx, todayIx)}` }, ...(total(ever) > total(lately) ? [{ t: ', and ' }, ...whole] : [])],
       })
+    }
+    // Meals that stopped. Owed: no count of them is, and with a dose a day every other phrase says
+    // "entries on all 14 days" over a pet nobody logged eating (adversarial pass 4, 3).
+    const fed = entries.filter((e) => !!e.meal && !e.meal.treat)
+    if (fed.length >= FED_MIN && todayIx - dayOf(fed[fed.length - 1]) >= FED_GAP_DAYS) {
+      facts.push({ id: 'last_meal', classes: ['sign'], required: true, parts: [{ t: `the last meal logged on ${say(dayOf(fed[fed.length - 1]))}` }] })
     }
     // Foods by name.
     const firsts = new Map<string, number>()
@@ -403,7 +415,10 @@ export function buildSheet(rec: PetRecord, at: { asOfMs: number; tz: string }, w
     if (!first || first[1] < 5 || first[1] === second?.[1] || !foodNames.has(first[0])) return null
     // "On X" over a stretch where X was mostly left says she ate it (adversarial pass 3, B1).
     const left = (kind: 'refused' | 'unfinished') => n({ what: 'food', food: first[0], kind, ...span(a, b) })
-    return (left('refused') + left('unfinished')) * 2 < first[1] ? first[0] : null
+    const gone = left('refused') + left('unfinished')
+    // Against the meals somebody marked: one with no mark is not one she ate (pass 4, 2).
+    const marked = entries.filter((e) => dayOf(e) >= a && dayOf(e) <= b && e.meal?.rating && e.meal.foods.some((f) => f.key === first[0])).length
+    return gone === 0 || gone * 2 < marked ? first[0] : null
   })
   const foodsDiffer = new Set(topFood.filter((k) => k !== null)).size > 1
   const chapters = stretches.map(([a, b], i): Chapter => {

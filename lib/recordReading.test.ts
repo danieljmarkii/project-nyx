@@ -53,7 +53,7 @@ it('the ask names both features, who gets it, and every kind of thing the two fu
   // `summarize-record/model.ts` WHAT IS SENT, and the two columns and the notes `ask` adds on the yes.
   for (const named of [
     /summary at the top of Record/, /lets Ask read/, /Nyx's name/, /she, he or they/, /counts and dates/, /symptoms/, /how much was eaten/, /doses/, /weights/,
-    /Food and medicine names as you typed them/, /diet trial's name/, /last vet visit/, /notes on symptoms/, /warning is showing, its words/,
+    /Food and medicine names/, /diet trial's name/, /dates of vet visits/, /notes on symptoms/, /warning is showing, its words/,
     /notes on the entries/, /What it looked like/, /What was it\?/, /Never used to train AI/, /can't tell you Nyx is fine/, /Turning it off deletes the summary/,
   ]) expect(all).toMatch(named);
   expect(recordReadingCopy(null).title).toBe("Let AI read your pet's record");

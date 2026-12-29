@@ -7,8 +7,8 @@ import { useAppActive } from './useAppActive';
 import { useAllowlistFlag } from './useAppConfig';
 
 // The owner's answer to AI reading the record, as a screen draws by it (CUL-3339). Both yeses,
-// since the server needs both: the app's AI permission, preloaded by the tabs layout, and this
-// one, read here only while something that uses it is on for the account. Off, there is no
+// since the server needs both: the app's AI permission, preloaded by the tabs layout (and asked for
+// again here where that has not answered), and this one, read here only while something that uses it is on for the account. Off, there is no
 // request (§9 criterion 21).
 //
 //   'loading'   not read yet            'unread'  the read failed
@@ -32,9 +32,14 @@ export function useHeldReading(enabled: boolean): RecordReading {
   const userId = useAuthStore((s) => s.user?.id ?? null);
   const boundary = useAiConsentStore((s) => (userId !== null && s.userId === userId ? s.row : undefined));
   const row = useRecordReadingStore((s) => (userId !== null && s.userId === userId ? s.row : undefined));
-  if (!enabled || boundary === undefined || row === undefined) return { state: 'loading' };
+  const boundaryUnread = useRecordReadingStore((s) => s.boundaryUnread);
+  if (!enabled || row === undefined) return { state: 'loading' };
+  // A no to this is a no whatever was said, or never asked, about AI reading itself.
+  if (row !== 'unread' && readingAnswerOf(row) === 'declined') return { state: 'declined' };
+  if (row === 'unread') return { state: 'unread' };
+  if (boundary === undefined) return { state: boundaryUnread ? 'unread' : 'loading' };
   if (boundary === null || !boundary.granted) return { state: 'boundary', asked: boundary !== null };
-  return { state: row === 'unread' ? 'unread' : readingAnswerOf(row) };
+  return { state: readingAnswerOf(row) };
 }
 
 /** Whether AI may read a note typed on an entry (`constants/eventNoteCue.ts`). Ask reads notes on

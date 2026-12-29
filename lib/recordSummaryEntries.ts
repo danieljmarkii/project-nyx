@@ -61,6 +61,18 @@ export function takesDown(e: Entry, isSign: (type: string) => boolean): boolean 
   return isSign(e.type) || e.type === 'weight_check' || isLeft(e);
 }
 
+/** The phone raises an eating warning to "call today" by the clock alone, with no new finding
+ *  (`lib/signalCopy.ts`): so the day having passed is part of the warning's state, on the server
+ *  that judges an answer beside it and on the phone that draws one. */
+export function agedOut(f: Readonly<Record<string, unknown>>, nowMs: number): string {
+  if (f.type !== 'intake_decline') return '';
+  return ['lastGoodMealIso', 'lastFullMealIso'].map((k) => {
+    const v = f[k];
+    const ms = typeof v === 'string' ? Date.parse(v) : NaN;
+    return `${k}:${Number.isNaN(ms) ? 'none' : nowMs - ms >= 86_400_000 ? 'over a day' : 'within a day'}`;
+  }).join(';');
+}
+
 /** One medicine is one key, however a dose reached it: its course and its library item differ. */
 export function drugKeyOf(drug: string | null, fallback: string): string {
   return drug ? drug.trim().toLowerCase() : `dose:${fallback}`;

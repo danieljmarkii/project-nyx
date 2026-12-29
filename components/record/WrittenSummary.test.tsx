@@ -66,7 +66,12 @@ jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({ __esM
 let mockAbsent = false;
 jest.mock('./WrittenSummary', () => {
   const actual = jest.requireActual('./WrittenSummary');
-  return { WrittenSummary: (p: object) => (mockAbsent ? null : actual.WrittenSummary(p)) };
+  const React = require('react');
+  // As elements, so each keeps its own hooks.
+  return {
+    WrittenSummary: (p: object) => (mockAbsent ? null : React.createElement(actual.WrittenSummary, p)),
+    SummaryBelow: (p: object) => (mockAbsent ? null : React.createElement(actual.SummaryBelow, p)),
+  };
 });
 jest.mock('../../hooks/useRecordSummary', () => {
   const actual = jest.requireActual('../../hooks/useRecordSummary');
@@ -103,7 +108,7 @@ import { AccessibilityInfo } from 'react-native';
 import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
 import { RECORD_READING_COPY_VERSION } from '../../constants/aiConsentCopy';
-import { resetSummaryWrites, useWrittenByAi } from '../../hooks/useRecordSummary';
+import { useWrittenByAi } from '../../hooks/useRecordSummary';
 import { applyColumnUpgrades, BASE_SCHEMA_SQL } from '../../lib/localSchema';
 import { DIET_TRIAL_SCHEMA_SQL } from '../../lib/dietTrialMirror';
 import { MEDICATION_SCHEMA_SQL } from '../../lib/medications';
@@ -169,7 +174,7 @@ const ANSWER = () => ({
 });
 let mockRead: () => Promise<unknown>;
 let mockWrite: () => Promise<unknown>;
-const served = (answer: object = ANSWER(), asOf = NOW) => async () => ({ data: { ok: true, answer, as_of: asOf.toISOString(), timezone: TZ }, error: null });
+const served = (answer: object = ANSWER(), asOf = NOW, beside?: string) => async () => ({ data: { ok: true, answer, as_of: asOf.toISOString(), timezone: TZ, signal_at: beside ?? mockSignal?.generated_at }, error: null });
 const none = (reason: string) => async () => ({ data: { ok: false, reason }, error: null });
 const calls = () => mockInvoke.mock.calls.filter((c) => c[0] === 'summarize-record').map((c) => c[1].body.action);
 
@@ -216,8 +221,7 @@ beforeEach(async () => {
   mockRead = served();
   mockWrite = none('fresh');
   mockInvoke.mockReset();
-  mockInvoke.mockImplementation((name: string, { body }: { body: { action: string } }) => (name !== 'summarize-record' ? Promise.resolve({ data: null, error: null }) : body.action === 'read' ? mockRead() : mockWrite()));
-  resetSummaryWrites();
+  mockInvoke.mockImplementation((name: string, { body }: { body: { action: string } }) => (name !== 'summarize-record' ? new Promise(() => {}) /* a rebuild that never lands */ : body.action === 'read' ? mockRead() : mockWrite()));
   (router.push as jest.Mock).mockClear();
   useAuthStore.setState({ user: { id: 'u' } } as never);
   useAiConsentStore.getState().reset();
@@ -300,6 +304,27 @@ describe('criterion 15: beside warnings that are known, or not at all', () => {
     expect(result.current).toBeNull();
   });
 
+  it('an eating warning that rises to "call today" by the clock alone takes it down (pass 4, 4)', async () => {
+    const eating = { type: 'intake_decline', priorityClass: 'safety', trigger: 'consecutive_low', species: 'cat', daysBelowBaseline: 3, refusedFoodLabel: null, ratedMealsConsidered: 9, lastGoodMealIso: new Date(NOW.getTime() - 23.9 * 3_600_000).toISOString() };
+    mockSignal = signal([{ rank: 0, text: 'x', finding: eating }]);
+    await open();
+    expect(has('record-summary')).toBe(true);
+    screen.unmount();
+    act(() => useRecordWarningStore.setState({ knownFor: NYX.id }));
+    const held = useRecordSummaryStore.getState().slot;
+    expect(renderHook(() => useWrittenByAi(NYX.id)).result.current).not.toBeNull();
+    jest.setSystemTime(new Date(NOW.getTime() + 12 * 60_000));
+    expect(renderHook(() => useWrittenByAi(NYX.id)).result.current).toBeNull();
+    expect(useRecordSummaryStore.getState().slot).toBe(held);
+    jest.setSystemTime(NOW);
+  });
+
+  it('an answer judged beside a Signal this phone has not read is not drawn (pass 4, 7)', async () => {
+    mockRead = served(ANSWER(), NOW, new Date(NOW.getTime() + 1000).toISOString());
+    await open();
+    expect([has('record-summary'), anyAi()]).toEqual([false, false]);
+  });
+
   it('nor is it asked for permission there', async () => {
     mockConsent.record_reading = null;
     mockSignal = null;
@@ -322,6 +347,19 @@ describe('criterion 20: a tap shows exactly that many entries', () => {
     fireEvent.press(screen.getByTestId('record-source-clear'));
     await settle();
     expect([has('record-source-bar'), has('record-summary')]).toEqual([false, true]);
+  });
+
+  it('an entry changed while its bar is up: the bar stops saying the number (pass 4, 5)', async () => {
+    await open();
+    fireEvent.press(screen.getAllByTestId('ai-number')[0]);
+    await settle();
+    expect(shown('record-source-bar')).toContain('3 vomits, Dec 8 to 21');
+    run('UPDATE events SET event_type = ? WHERE id = ?', 'other', 'vomit-67');
+    await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+    await settle();
+    await settle();
+    expect(shown('record-source-bar')).toContain('The entries behind that number');
+    expect(shown('record-source-bar')).not.toMatch(/\d vomit/);
   });
 
   it('a number this phone counts differently takes all of it down: words, names and notes', async () => {
@@ -355,6 +393,39 @@ describe('what is on the page', () => {
       const { minHeight } = Object.assign({}, ...[style].flat()) as { minHeight: number };
       expect(minHeight + hitSlop.top + hitSlop.bottom).toBeGreaterThanOrEqual(44);
     }
+  });
+
+  const lay = (id: string, height: number) => act(() => { fireEvent(screen.getByTestId(id), 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 390, height } } }); });
+  const measured = (height: number) => act(() => { fireEvent(screen.getByTestId('record-summary').parent!, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 390, height } } }); });
+  it('where it would leave the entries no room it heads them, whole, and never stands in both places', async () => {
+    mockRead = none('no_summary');
+    await open();
+    lay('record-list', 300);
+    mockRead = served();
+    await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+    await settle();
+    measured(201);
+    expect([has('record-summary-tuck'), has('record-summary-below')]).toEqual([false, true]);
+    expect(within(screen.getByTestId('record-list')).getAllByTestId('record-summary')).toHaveLength(1);
+    expect(screen.getAllByTestId('record-summary')).toHaveLength(1);
+    fireEvent.press(screen.getByTestId('record-summary-more'));
+    expect(shown('record-summary')).toContain('Yellow with foam');
+    fireEvent.press(screen.getByTestId('record-view-vomit'));
+    await settle();
+    expect(has('record-summary')).toBe(false);
+  });
+
+  it('where it fits it stays above the chart, and opening the rest does not move it', async () => {
+    mockRead = none('no_summary');
+    await open();
+    lay('record-list', 300);
+    mockRead = served();
+    await act(async () => { useSyncStore.getState().bumpHydrationTick(); });
+    await settle();
+    measured(200);
+    fireEvent.press(screen.getByTestId('record-summary-more'));
+    measured(360);
+    expect([has('record-summary-tuck'), has('record-summary-below')]).toEqual([true, false]);
   });
 
   it('steps aside off All, and once the entries are scrolled', async () => {
@@ -448,6 +519,18 @@ describe('when it is read, and when it goes', () => {
     expect(has('record-summary')).toBe(true);
   });
 
+  it('AI reading turned off takes the words off the phone, so turning it on shows none the server deleted', async () => {
+    await open();
+    expect(useRecordSummaryStore.getState().slot).not.toBeNull();
+    mockRead = () => new Promise(() => {});
+    act(() => useAiConsentStore.getState().setRow('u', { granted: false, copyVersion: '', source: 'settings', decidedAt: '' }));
+    await settle();
+    expect(useRecordSummaryStore.getState().slot).toBeNull();
+    act(() => useAiConsentStore.getState().setRow('u', { granted: true, copyVersion: '', source: 'settings', decidedAt: '' }));
+    await settle();
+    expect(has('record-summary')).toBe(false);
+  });
+
   it('a removed pet and a sign out leave nothing in memory', async () => {
     await open();
     expect(useRecordSummaryStore.getState().slot).not.toBeNull();
@@ -506,6 +589,13 @@ describe('the ask', () => {
     await open();
     await press('record-reading-open');
     expect(router.push).toHaveBeenCalledWith('/settings/ai-reading');
+    // Her no is kept though AI reading itself was never answered.
+    await press('record-reading-not-now');
+    expect(has('record-reading-card')).toBe(false);
+    screen.unmount();
+    useRecordReadingStore.getState().reset();
+    await open();
+    expect(has('record-reading-card')).toBe(false);
   });
 
   it('nobody is asked with too little on record, nor when the answer could not be read', async () => {

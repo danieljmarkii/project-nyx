@@ -9,14 +9,16 @@
 // Rejects on a failed read: an unread record is not an empty one (C-12).
 
 import { getDb } from './db';
+import { parseTs } from './hydration';
 import { isFreeFedIntakeMeal, parseFreeFedIntakeSpans } from './freeFedIntake';
 import { bowlFoodType, loadMealBowls } from './mealBowls';
 import { drugKeyOf, type Entry } from './recordSummaryEntries';
 import { LOOK_EVENT_TYPE } from './monthReads';
 
-/** An entry, and when this phone holds it was logged: a late one can sit before an answer. */
+/** An entry, and when it was last touched, logged or changed: a late one can sit before an answer,
+ *  and so can an old meal marked refused today. */
 export interface SummaryEntry extends Entry {
-  loggedMs: number;
+  touchedMs: number;
 }
 
 interface Row {
@@ -24,9 +26,13 @@ interface Row {
   event_type: string;
   occurred_at: string;
   created_at: string | null;
+  updated_at: string | null;
+  meal_updated_at: string | null;
   notes: string | null;
   food_item_id: string | null;
   food_type: string | null;
+  brand: string | null;
+  product_name: string | null;
   intake_rating: string | null;
   medication_id: string | null;
   medication_item_id: string | null;
@@ -38,8 +44,8 @@ interface Row {
 
 /** Parameters: pet, the look's parent type. */
 export const SUMMARY_ENTRIES_SQL = `
-  SELECT e.id, e.event_type, e.occurred_at, e.created_at, e.notes,
-         m.food_item_id, f.food_type, m.intake_rating,
+  SELECT e.id, e.event_type, e.occurred_at, e.created_at, e.updated_at, m.updated_at AS meal_updated_at, e.notes,
+         m.food_item_id, f.food_type, f.brand, f.product_name, m.intake_rating,
          ma.medication_id, ma.medication_item_id, ma.adherence,
          c.drug_name, i.generic_name, w.weight_kg
     FROM events e
@@ -56,6 +62,11 @@ const BOWLS_SQL = `
     FROM feeding_arrangements
    WHERE pet_id = ? AND method = 'free_choice' AND deleted_at IS NULL`;
 
+/** The latest of its stamps, and never before it happened. */
+function touched(r: Row, ms: number): number {
+  return Math.max(ms, ...[r.created_at, r.updated_at, r.meal_updated_at].map((at) => parseTs(at) ?? ms));
+}
+
 export async function readSummaryEntries(petId: string): Promise<SummaryEntry[]> {
   const db = getDb();
   const [rows, out] = await Promise.all([
@@ -69,18 +80,18 @@ export async function readSummaryEntries(petId: string): Promise<SummaryEntry[]>
   return rows.map((r): SummaryEntry => {
     const ms = Date.parse(r.occurred_at);
     if (!Number.isFinite(ms)) throw new Error('an entry has no readable time');
-    const e: SummaryEntry = { id: r.id, type: r.event_type, ms, note: r.notes, loggedMs: r.created_at === null ? ms : Date.parse(r.created_at) };
+    const e: SummaryEntry = { id: r.id, type: r.event_type, ms, note: r.notes, touchedMs: touched(r, ms) };
     if (r.event_type === 'meal') {
       const bowl = bowls.get(r.id);
       e.meal = bowl
         ? {
-            foods: bowl.components.map((c) => ({ key: c.foodItemId ?? c.foodKey, name: null })),
+            foods: bowl.components.map((c) => ({ key: c.foodItemId ?? c.foodKey, name: c.foodLabel || null })),
             treat: bowlFoodType(bowl.components.map((c) => c.food?.foodType)) === 'treat',
             rating: r.intake_rating,
             freeFed: false,
           }
         : {
-            foods: r.food_item_id ? [{ key: r.food_item_id, name: null }] : [],
+            foods: r.food_item_id ? [{ key: r.food_item_id, name: `${r.brand ?? ''} ${r.product_name ?? ''}`.trim() || null }] : [],
             treat: r.food_type === 'treat',
             rating: r.intake_rating,
             freeFed: isFreeFedIntakeMeal(r.food_item_id, ms, spans),

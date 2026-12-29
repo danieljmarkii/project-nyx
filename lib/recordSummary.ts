@@ -123,7 +123,7 @@ export function decodeAnswer(v: unknown): Answer | null {
 // ── The calls ────────────────────────────────────────────────────────────────────
 
 export type ReadResult =
-  | { kind: 'answer'; answer: Answer; asOfMs: number; tz: string }
+  | { kind: 'answer'; answer: Answer; asOfMs: number; tz: string; signalAtMs: number }
   /** The server answered, and there is nothing to show. `reason` is for the caller's next step. */
   | { kind: 'none'; reason: string }
   /** No connection: whatever was last read may stay. */
@@ -150,7 +150,8 @@ export async function readSummary(petId: string): Promise<ReadResult> {
   const answer = decodeAnswer(body.answer);
   const asOfMs = typeof body.as_of === 'string' ? Date.parse(body.as_of) : NaN;
   const tz = resolveIanaZone(typeof body.timezone === 'string' ? body.timezone : null);
-  return answer === null || !Number.isFinite(asOfMs) || tz === null ? { kind: 'none', reason: 'malformed' } : { kind: 'answer', answer, asOfMs, tz };
+  const signalAtMs = typeof body.signal_at === 'string' ? Date.parse(body.signal_at) : NaN;
+  return answer === null || !Number.isFinite(asOfMs) || !Number.isFinite(signalAtMs) || tz === null ? { kind: 'none', reason: 'malformed' } : { kind: 'answer', answer, asOfMs, tz, signalAtMs };
 }
 
 /** Ask for a new one. True when one was written: `readSummary` then has it. */
@@ -189,7 +190,8 @@ export function enoughToWrite(entries: readonly SummaryEntry[], nowMs: number, t
 }
 
 /** What the page calls the entries behind a number. */
-export function sourceLabel(src: Src, n: number, today: string): string {
+export function sourceLabel(src: Src, found: readonly SummaryEntry[], today: string): string {
+  const n = found.length;
   if (src.what === 'entry') return 'One entry';
   const when = spanDatesText({ fromDay: src.from, toDay: src.to }, today);
   const say = (one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}, ${when}`;
@@ -206,14 +208,18 @@ export function sourceLabel(src: Src, n: number, today: string): string {
         : src.kind === 'treat_left' ? say('treat refused or not finished', 'treats refused or not finished')
         : src.kind === 'bowl_left' ? say('meal from a bowl left out, refused or not finished', 'meals from a bowl left out, refused or not finished')
         : say('meal', 'meals');
-    case 'food':
-      return src.kind === 'refused' ? say('time this food was refused', 'times this food was refused')
-        : src.kind === 'unfinished' ? say('time this food was not finished', 'times this food was not finished')
-        : say('entry with this food', 'entries with this food');
-    case 'doses':
-      return src.kind === 'short' ? say('dose not given in full', 'doses not given in full')
-        : src.kind === 'unmarked' ? say('dose unconfirmed', 'doses unconfirmed')
-        : say('dose logged', 'doses logged');
+    case 'food': {
+      const food = found[0]?.meal?.foods.find((f) => f.key === src.food)?.name ?? 'this food';
+      return src.kind === 'refused' ? say(`time ${food} was refused`, `times ${food} was refused`)
+        : src.kind === 'unfinished' ? say(`time ${food} was not finished`, `times ${food} was not finished`)
+        : say(`entry with ${food}`, `entries with ${food}`);
+    }
+    case 'doses': {
+      const drug = found[0]?.dose?.drug?.trim() || 'medicine';
+      return src.kind === 'short' ? say(`${drug} dose not given in full`, `${drug} doses not given in full`)
+        : src.kind === 'unmarked' ? say(`${drug} dose unconfirmed`, `${drug} doses unconfirmed`)
+        : say(`${drug} dose logged`, `${drug} doses logged`);
+    }
   }
 }
 
@@ -232,8 +238,8 @@ function stillSays(seg: Seg, e: SummaryEntry): boolean {
  */
 export function drawnOf(answer: Answer, asOfMs: number, entries: readonly SummaryEntry[], at: { nowMs: number; tz: string; today: string }): Drawn | null {
   if (at.nowMs - asOfMs > MAX_AGE_MS) return null;
-  // Something it would now hide: after it was written, or logged since and dated earlier.
-  if (entries.some((e) => e.ms <= at.nowMs && (e.ms > asOfMs || e.loggedMs > asOfMs) && takesDown(e, isSign))) return null;
+  // Something it would now hide: after it was written, or logged or changed since and dated earlier.
+  if (entries.some((e) => e.ms <= at.nowMs && (e.ms > asOfMs || e.touchedMs > asOfMs) && takesDown(e, isSign))) return null;
   const then = entries.filter((e) => e.ms <= asOfMs);
   let holds = true;
   const line = (segs: readonly Seg[]): DrawnSeg[] =>
@@ -241,7 +247,7 @@ export function drawnOf(answer: Answer, asOfMs: number, entries: readonly Summar
       if (seg.src === undefined) return { t: seg.t };
       const found = matching(seg.src, then, at.tz);
       if (seg.src.what === 'entry' ? found.length !== 1 || !stillSays(seg, found[0]) : seg.n === undefined || found.length !== seg.n) holds = false;
-      return { t: seg.t, opens: { ids: found.map((e) => e.id), label: sourceLabel(seg.src, found.length, at.today) } };
+      return { t: seg.t, opens: { ids: found.map((e) => e.id), label: sourceLabel(seg.src, found, at.today) } };
     });
   const drawn: Drawn = {
     asOfDay: dayKeyFromIndex(localDayIndex(asOfMs, at.tz)),

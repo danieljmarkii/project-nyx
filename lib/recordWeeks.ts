@@ -107,7 +107,7 @@ function foundCaptionOf(
   const dates = spanDatesText(range, today);
   if (found.filter.kind === 'entries') {
     const n = foundIn(found, range);
-    return { title: 'The entries behind it', count: n > 0 ? `${n} here` : saysNothing(facts, range) ? 'nothing logged' : 'none here', dates };
+    return { title: 'The entries behind that number', count: n > 0 ? `${n} here` : saysNothing(facts, range) ? 'nothing logged' : 'none here', dates };
   }
   if (found.search === null) return { title: view.label, count: spanCountText(facts, range, view, views, today), dates };
   return { title: 'In your search', count: foundIn(found, range) > 0 ? 'found here' : saysNothing(facts, range) ? 'nothing logged' : 'nothing found', dates };

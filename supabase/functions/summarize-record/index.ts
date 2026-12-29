@@ -179,8 +179,9 @@ function handle(deps: Deps) {
     if (row === null && action === 'read') return none('no_summary', owned.petId)
 
     const nowMs = deps.now ? deps.now() : Date.now()
-    const warnings = await readWarnings(admin, owned.petId, nowMs)
-    if (warnings === null) return none('warning_unread', owned.petId)
+    const signal = await readWarnings(admin, owned.petId, nowMs)
+    if (signal === null) return none('warning_unread', owned.petId)
+    const warnings = signal.list
     const rec = await readRecord(admin, owned)
     if (rec === null) return none('record_incomplete', owned.petId)
 
@@ -197,7 +198,7 @@ function handle(deps: Deps) {
       if (!stored || !held || !held.hold) return none(held && !held.hold ? held.reason : 'no_summary', owned.petId)
       logEvent({ event: 'done', step: 'read', pet: owned.petId })
       // The zone the days were counted in: in another one a late entry is another day's (criterion 20).
-      return json({ ok: true, answer: stored.answer, as_of: stored.scope.as_of, timezone: stored.scope.tz })
+      return json({ ok: true, answer: stored.answer, as_of: stored.scope.as_of, timezone: stored.scope.tz, signal_at: signal.builtAt })
     }
     if (stored && held) {
       const asOfMs = Date.parse(stored.scope.as_of)

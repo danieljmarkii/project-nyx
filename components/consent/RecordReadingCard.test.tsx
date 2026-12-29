@@ -22,6 +22,8 @@ jest.mock('../../lib/recordReading', () => ({
     return mockLands ? mockRow : null;
   },
 }));
+let mockBoundary: 'fails' | null = null;
+jest.mock('../../lib/aiConsent', () => ({ fetchAiConsent: async () => (mockBoundary === 'fails' ? { status: 'error' } : { status: 'ok', row: null }) }));
 jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react-native';
@@ -80,10 +82,11 @@ describe('the switch', () => {
     expect(screen.getByText("That didn't save. Check your connection and try again.")).toBeTruthy();
   });
 
-  it('a yes to older words reads as off', async () => {
+  it('a yes to older words reads as off, and says why', async () => {
     mockRow = row(true, '2026-01-01');
     await open();
     expect(isOn()).toBe(false);
+    expect(screen.getByText(/has changed since you said yes/)).toBeTruthy();
   });
 
   it('with the flag off it is nowhere, unless there is a yes to take back', async () => {
@@ -108,7 +111,8 @@ describe('the switch', () => {
     expect(screen.getByTestId('record-reading-done')).toBeTruthy();
   });
 
-  it('a failed read is said, with a retry, and is never an answer', async () => {
+  it('a failed read is said, with a retry, whatever the flag, and is never an answer', async () => {
+    mockFlags = {};
     mockRow = 'fails';
     await open();
     expect(card()).toBeNull();
@@ -144,6 +148,16 @@ describe('whether AI may read a note', () => {
     useRecordReadingStore.getState().reset();
     mockRow = 'fails';
     expect(await reads()).toBe('unsure');
+  });
+  it('is unsure too when AI reading’s own answer could not be read, with or without a yes to this', async () => {
+    mockBoundary = 'fails';
+    for (const mine of [row(true), 'fails'] as const) {
+      useAiConsentStore.getState().reset();
+      useRecordReadingStore.getState().reset();
+      mockRow = mine;
+      expect(await reads()).toBe('unsure');
+    }
+    mockBoundary = null;
   });
   it('asks nothing with both features off', async () => {
     mockFlags = {};

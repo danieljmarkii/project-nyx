@@ -13,6 +13,7 @@ import { StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import {
   CONSENT_WRITE_FAILED,
+  RECORD_READING_SETTINGS_CHANGED,
   RECORD_READING_SETTINGS_NEEDS_BOUNDARY,
   RECORD_READING_SETTINGS_OFF,
   RECORD_READING_SETTINGS_TITLE,
@@ -45,14 +46,15 @@ export function RecordReadingCard({ petName, boundaryOn }: { petName: string | n
 
   if (row === undefined) return null;
   if (row === 'unread') {
-    return flagOn ? (
+    // Whatever the flag: there may be a yes behind it to take back.
+    return (
       <Card>
         <ThemedText style={styles.body}>{SETTINGS_READ_FAILED}</ThemedText>
         <TouchableOpacity onPress={load} accessibilityRole="button" style={styles.linkWrap}>
           <ThemedText style={styles.link}>{SETTINGS_RETRY}</ThemedText>
         </TouchableOpacity>
       </Card>
-    ) : null;
+    );
   }
   if (!flagOn && row?.granted !== true) return null;
 
@@ -86,7 +88,7 @@ export function RecordReadingCard({ petName, boundaryOn }: { petName: string | n
       </View>
       <ThemedText style={styles.body}>{recordReadingSettingsBody(petName)}</ThemedText>
       <ThemedText style={styles.state}>
-        {!boundaryOn ? RECORD_READING_SETTINGS_NEEDS_BOUNDARY : on && row ? onSinceLine(row.decidedAt) : RECORD_READING_SETTINGS_OFF}
+        {!boundaryOn ? RECORD_READING_SETTINGS_NEEDS_BOUNDARY : on && row ? onSinceLine(row.decidedAt) : row?.granted ? RECORD_READING_SETTINGS_CHANGED : RECORD_READING_SETTINGS_OFF}
       </ThemedText>
       <TouchableOpacity onPress={() => setSheet(true)} accessibilityRole="button" style={styles.linkWrap} testID="record-reading-whats-sent">
         <ThemedText style={styles.link}>{WHATS_SENT_LINK}</ThemedText>

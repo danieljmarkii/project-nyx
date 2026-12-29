@@ -146,6 +146,8 @@ Deno.test('writes a checked answer, and read returns it without a model call', a
   assertEquals(r.body.ok, true)
   // Pass 3, B7: the phone counts again in the zone these were counted in.
   assertEquals(r.body.timezone, TZ)
+  // Pass 4, 7: and draws it only beside the Signal it was judged beside.
+  assertEquals(r.body.signal_at, s.tables.ai_signals[0].generated_at)
   assertEquals(s.sent, [])
   assert(JSON.stringify(r.body.answer).includes('Yellow with foam'))
 })

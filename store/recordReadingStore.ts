@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { AiConsentSource } from '../lib/aiConsent';
 import type { AiConsentRow } from '../lib/aiConsentTypes';
 import { fetchRecordReading, writeRecordReading } from '../lib/recordReading';
+import { cachedAiConsent, loadAiConsent } from './aiConsentStore';
 import { useAuthStore } from './authStore';
 import { useRecordSummaryStore } from './recordSummaryStore';
 
@@ -13,6 +14,8 @@ interface RecordReadingState {
   userId: string | null;
   /** undefined: not read yet. null: read, and no answer on file. 'unread': the read failed. */
   row: AiConsentRow | null | undefined | 'unread';
+  /** AI reading's own answer could not be read either, so what this one allows is not known. */
+  boundaryUnread: boolean;
   set: (userId: string, row: AiConsentRow | null | 'unread') => void;
   reset: () => void;
 }
@@ -20,8 +23,9 @@ interface RecordReadingState {
 export const useRecordReadingStore = create<RecordReadingState>((set) => ({
   userId: null,
   row: undefined,
+  boundaryUnread: false,
   set: (userId, row) => set({ userId, row }),
-  reset: () => set({ userId: null, row: undefined }),
+  reset: () => set({ userId: null, row: undefined, boundaryUnread: false }),
 }));
 
 /** A read that began before a write landed carries the older answer, so it is dropped. */
@@ -30,7 +34,11 @@ const isCurrent = (userId: string): boolean => useAuthStore.getState().user?.id 
 
 export async function loadRecordReading(userId: string): Promise<void> {
   const began = writes;
-  const read = await fetchRecordReading(userId);
+  const [read, boundary] = await Promise.all([
+    fetchRecordReading(userId),
+    cachedAiConsent(userId) === undefined ? loadAiConsent(userId) : null,
+  ]);
+  if (isCurrent(userId)) useRecordReadingStore.setState({ boundaryUnread: boundary?.status === 'error' });
   if (!isCurrent(userId) || writes !== began) return;
   const { set, userId: held, row } = useRecordReadingStore.getState();
   if (read.status === 'ok') {
@@ -50,6 +58,7 @@ export async function saveRecordReading(userId: string, granted: boolean, source
   writes += 1;
   if (!isCurrent(userId)) return true;
   useRecordReadingStore.getState().set(userId, row);
-  if (!row.granted) useRecordSummaryStore.getState().clear();
+  if (row.granted) useRecordSummaryStore.getState().allowed();
+  else useRecordSummaryStore.getState().clear();
   return true;
 }

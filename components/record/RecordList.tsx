@@ -59,6 +59,7 @@ import { EntriesWaiting, FailedLine, NothingInView, RecordFailed } from './Recor
 import { FoundHead, FoundNothing } from './RecordFound';
 import { ViewCards } from './ViewCards';
 import { WeightView } from './WeightView';
+import { SummaryBelow } from './WrittenSummary';
 
 export interface RecordListHandle {
   /** Put a day at the top of the entries; null is today, from the very top. */
@@ -113,6 +114,8 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
   // Anywhere but the top of today's list, the summary has moved aside (§1).
   const setTucked = useRecordSummaryStore((s) => s.setTucked);
   const atNewest = list?.atNewest ?? true;
+  // What the summary has to fit beside.
+  const onRoom = useCallback((height: number) => useRecordSummaryStore.getState().roomFor(height), []);
   useEffect(() => setTucked(!atNewest || scrollY.current > TUCK_AT), [atNewest, list?.gen, setTucked]);
 
   const sections = useMemo<ListSection[]>(
@@ -379,6 +382,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
           onLayout={(e) => {
             viewport.current = e.nativeEvent.layout.height;
             setScreenH(e.nativeEvent.layout.height);
+            onRoom(e.nativeEvent.layout.height);
           }}
           onContentSizeChange={reveal.onContentSizeChange}
           onScrollToIndexFailed={() => {
@@ -395,6 +399,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
               <FoundHead data={data} found={view.found} />
             ) : list.atNewest ? (
               <>
+                {view.kind === 'all' ? <SummaryBelow petId={data.petId} /> : null}
                 <RecordCountLine data={data} view={view} />
                 <ViewCards data={data} view={view} />
               </>

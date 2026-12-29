@@ -325,7 +325,7 @@ export function recordReadingCopy(pet: string | null): RecordReadingCopy {
     sent: [
       {
         title: 'For the summary on Record',
-        body: `${PetOf(pet)} name, and whether to say she, he or they. What you logged, as counts and dates: symptoms, meals and how much was eaten, medicines and doses, and weights. Food and medicine names as you typed them. A diet trial's name and dates, and how long since the last vet visit. Short notes on symptoms. When a warning is showing, its words. Your photos and what you mark in Noticed are never sent for this.`,
+        body: `${PetOf(pet)} name, and whether to say she, he or they. What you logged, as counts and dates: symptoms, meals and how much was eaten, medicines and doses, and weights. Food and medicine names. A diet trial's name and dates, and the dates of vet visits. Short notes on symptoms. When a warning is showing, its words. Your photos and what you mark in Noticed are never sent for this.`,
       },
       {
         title: 'For Ask, where it\'s turned on',
@@ -346,4 +346,5 @@ export const RECORD_READING_SETTINGS_NEEDS_BOUNDARY = 'This needs AI reading on,
 export function recordReadingSettingsBody(pet: string | null): string {
   return `A short summary on Record, and Ask reading what you've written. Culprit sends ${petOf(pet)} name, what you logged as counts and dates, food and medicine names, and your notes to ${AI_NAMED}. It can't tell you ${petIs(pet)} is fine.`;
 }
+export const RECORD_READING_SETTINGS_CHANGED = 'Off. What this sends has changed since you said yes, so it needs your answer again.';
 export const RECORD_READING_SETTINGS_OFF = 'Off. No summary is written, and Ask answers without your notes.';

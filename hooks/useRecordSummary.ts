@@ -4,6 +4,7 @@ import { readRecordGaps } from '../lib/ask';
 import { getDeviceTimezone } from '../lib/profile';
 import type { RecordChapter } from '../lib/recordChapters';
 import { drawnOf, enoughToWrite, namedChapters, NO_WRITE_AFTER, readSummary, writeSummary, type Drawn } from '../lib/recordSummary';
+import { agedOut } from '../lib/recordSummaryEntries';
 import { readSummaryEntries } from '../lib/recordSummaryReads';
 import { lastAnsweredSignal, onSignalAnswered } from '../lib/signal';
 import { toLocalDayKey } from '../lib/utils';
@@ -13,6 +14,7 @@ import { useRecordSummaryStore, type SummarySlot } from '../store/recordSummaryS
 import { useRecordWarningStore } from '../store/recordWarningStore';
 import { useSyncStore } from '../store/syncStore';
 import { useAllowlistFlag } from './useAppConfig';
+import { useMinuteNow } from './useIncidentFloorFacts';
 import { useHeldReading } from './useRecordReading';
 
 // Record's written summary, read and drawn (CUL-3339; docs/nyx-record-requirements.md §6).
@@ -23,10 +25,15 @@ usePetStore.subscribe(({ pets }) => {
   if (slot !== null && !pets.some((p) => p.id === slot.petId)) clear();
 });
 
-/** The Signal this phone last read for the pet, by when it was built. */
+/** The Signal this phone last read for the pet, by when it was built, and what the clock alone has
+ *  since made of its warnings: one that has risen to "call today" is another warning. */
 function useSignalAt(petId: string): string | null {
-  return useSyncExternalStore(onSignalAnswered, () => lastAnsweredSignal(petId)?.generatedAt ?? null);
+  const row = useSyncExternalStore(onSignalAnswered, () => lastAnsweredSignal(petId)) ?? null;
+  const nowMs = useMinuteNow();
+  if (row?.generatedAt == null) return null;
+  return [row.generatedAt, ...row.findings.map((f) => agedOut((f?.finding ?? {}) as unknown as Record<string, unknown>, nowMs))].join('|');
 }
+const builtMsOf = (signalAt: string): number => Date.parse(signalAt.split('|')[0]);
 
 /**
  * What AI wrote about this pet, or null for the plain page. The one gate the summary, the
@@ -53,24 +60,16 @@ export function useNamedChapters(petId: string, chapters: readonly RecordChapter
 /** One request for a new summary per pet in this long: the server's own limit is three a day. */
 const WRITE_EVERY_MS = 3_600_000;
 const DAY_MS = 86_400_000;
-const askedToWrite = new Map<string, number>();
-
-/** For tests: the module outlives each of them. */
-export function resetSummaryWrites(): void {
-  askedToWrite.clear();
-}
 
 /**
  * Keeps the store's summary true while the page is open. Mounted only with the flag on and beside
  * known warnings. Reads again when the page is opened, when this phone's entries change and when
  * the Signal is rebuilt, and each time checks what it holds against this phone's record first.
  *
- * `enough`: the record holds enough to write about, which the ask waits for too. `writing`: a new
- * one is being written, which can take two minutes.
+ * Returns whether the record holds enough to write about: the ask waits for that too.
  */
-export function useKeepSummary(petId: string, granted: boolean): { enough: boolean; writing: boolean } {
+export function useKeepSummary(petId: string, granted: boolean): boolean {
   const [enough, setEnough] = useState(false);
-  const [writing, setWriting] = useState(false);
   const signalAt = useSignalAt(petId);
   const hydrationTick = useSyncStore((s) => s.hydrationTick);
   const todayEvents = useEventStore((s) => s.todayEvents);
@@ -98,7 +97,7 @@ export function useKeepSummary(petId: string, granted: boolean): { enough: boole
       owed.current = true;
       return;
     }
-    void keep({ petId, granted, signalAt, live, setEnough, setWriting, again: () => setAgain((n) => n + 1) }).catch((e: unknown) => {
+    void keep({ petId, granted, signalAt, live, setEnough, again: () => setAgain((n) => n + 1) }).catch((e: unknown) => {
       // The phone's own record could not be read, so nothing it holds can be checked.
       console.error('[record] the summary could not be checked:', e);
       if (live()) useRecordSummaryStore.getState().clear();
@@ -107,7 +106,25 @@ export function useKeepSummary(petId: string, granted: boolean): { enough: boole
       seq.current += 1;
     };
   }, [petId, granted, signalAt, hydrationTick, todayEvents, again]);
-  return { enough, writing };
+  return enough;
+}
+
+/**
+ * Checks the summary in memory against this phone's record again, asking nothing of the server: for
+ * the entries behind a number (`SourceBar`), where the page's own keeper is not mounted.
+ */
+export async function recheckSummary(petId: string): Promise<void> {
+  const held = useRecordSummaryStore.getState().slot;
+  if (held === null || held.petId !== petId || held.drawn === null) return;
+  let stands = false;
+  try {
+    const entries = await readSummaryEntries(petId);
+    const nowMs = Date.now();
+    stands = drawnOf(held.answer, held.asOfMs, entries, { nowMs, tz: held.tz, today: toLocalDayKey(new Date(nowMs)) }) !== null;
+  } catch (e) {
+    console.error('[record] the summary could not be checked:', e);
+  }
+  if (!stands && useRecordSummaryStore.getState().slot === held) useRecordSummaryStore.getState().clear();
 }
 
 interface Keep {
@@ -116,17 +133,19 @@ interface Keep {
   signalAt: string | null;
   live: () => boolean;
   setEnough: (enough: boolean) => void;
-  setWriting: (writing: boolean) => void;
   again: () => void;
 }
 
-async function keep({ petId, granted, signalAt, live, setEnough, setWriting, again }: Keep): Promise<void> {
+async function keep({ petId, granted, signalAt, live, setEnough, again }: Keep): Promise<void> {
   const tz = getDeviceTimezone();
   const [entries, { unsentRows }] = await Promise.all([readSummaryEntries(petId), readRecordGaps()]);
   if (!live()) return;
   const store = useRecordSummaryStore.getState();
   const nowMs = Date.now();
   setEnough(tz !== null && enoughToWrite(entries, nowMs, tz));
+  // Not only a no to this: AI reading turned off takes the words off the phone too, so turning it
+  // back on can't show ones the server has deleted.
+  if (!granted) store.clear();
   if (!granted || signalAt === null) return;
 
   const drawFrom = (s: Omit<SummarySlot, 'drawn'>): Drawn | null =>
@@ -145,6 +164,12 @@ async function keep({ petId, granted, signalAt, live, setEnough, setWriting, aga
 
   const read = await readSummary(petId);
   if (!live() || read.kind === 'unreached') return;
+  // Judged beside a Signal this phone has not read: what that one warns of is not on this page.
+  // The strip's next read brings it, and this asks again.
+  if (read.kind === 'answer' && read.signalAtMs !== builtMsOf(signalAt)) {
+    store.clear();
+    return;
+  }
   if (read.kind === 'answer') {
     const slot = { petId, answer: read.answer, asOfMs: read.asOfMs, tz: read.tz, signalAt };
     const drawn = drawFrom(slot);
@@ -157,15 +182,15 @@ async function keep({ petId, granted, signalAt, live, setEnough, setWriting, aga
 
   // One is due at most once a day, so a newer answer needs no asking.
   if (read.kind === 'answer' && Date.now() - read.asOfMs < DAY_MS) return;
-  const last = askedToWrite.get(petId) ?? 0;
+  const last = useRecordSummaryStore.getState().askedAt[petId] ?? 0;
   if (Date.now() - last < WRITE_EVERY_MS) return;
-  askedToWrite.set(petId, Date.now());
+  store.noteAsked(petId, Date.now());
   // It can take two minutes and answers no words: when one was written, this reads it. Not tied
   // to `live`, since an entry logged meanwhile starts a new pass that would then find nothing.
-  setWriting(true);
+  store.setWriting(true);
   try {
     if (await writeSummary(petId)) again();
   } finally {
-    setWriting(false);
+    store.setWriting(false);
   }
 }

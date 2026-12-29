@@ -34,7 +34,7 @@ const { at, NOW, Pet, randomPet, TZ } = require('../supabase/functions/summarize
 };
 
 const TODAY = '2026-12-21';
-const phone = (p: Pet): SummaryEntry[] => p.entries.map((e) => ({ ...e, loggedMs: e.ms }));
+const phone = (p: Pet): SummaryEntry[] => p.entries.map((e) => ({ ...e, touchedMs: e.ms }));
 const sheetOf = (p: Pet): Sheet | null => {
   const r = buildSheet(p.record(), { asOfMs: NOW, tz: TZ }, []);
   return r.ok ? r.sheet : null;
@@ -127,8 +127,16 @@ describe('an answer that would now hide something is not drawn', () => {
     const { pet, answer } = base();
     const late = phone(pet);
     // A kind the answer never counted, so no number moves.
-    late.push({ id: 'late', type: 'lethargy', ms: at(12), note: null, loggedMs: NOW - 1000 });
+    late.push({ id: 'late', type: 'lethargy', ms: at(12), note: null, touchedMs: NOW - 1000 });
     expect(draw(answer, late, { asOf })).toBeNull();
+  });
+
+  it('an old meal marked refused since, in an answer that counts none', () => {
+    const { pet, answer } = base();
+    const edited = phone(pet).map((e) => (e.ms === at(6, 8) ? { ...e, meal: { ...e.meal!, rating: 'refused' }, touchedMs: NOW - 1000 } : e));
+    const noMeals = { ...answer, summary: answer.summary.filter((l) => !l.some((s) => s.src?.what === 'meals' || s.src?.what === 'food')) };
+    expect(draw(noMeals, phone(pet), { asOf })).not.toBeNull();
+    expect(draw(noMeals, edited, { asOf })).toBeNull();
   });
 
   it('three days on, whatever was logged', () => {
@@ -181,7 +189,7 @@ describe('the calls', () => {
     expect(await readSummary('p1')).toEqual({ kind: 'unreached' });
     mockInvoke.mockResolvedValue({ data: null, error: { name: 'FunctionsHttpError' } });
     expect(await readSummary('p1')).toEqual({ kind: 'none', reason: 'failed' });
-    mockInvoke.mockResolvedValue({ data: { ok: true, answer: {}, as_of: '2026-12-21T00:00:00Z', timezone: TZ }, error: null });
+    mockInvoke.mockResolvedValue({ data: { ok: true, answer: {}, as_of: '2026-12-21T00:00:00Z', timezone: TZ, signal_at: '2026-12-21T00:00:00Z' }, error: null });
     expect(await readSummary('p1')).toEqual({ kind: 'none', reason: 'malformed' });
   });
   it('with no zone nothing is asked', async () => {

@@ -93,7 +93,7 @@ Deno.test('a sign of the last two weeks is always owed, up, down or level, in th
   assertEquals(owed(new Pet().meals(13, 0).signs('vomit', [12, 11, 10, 9, 8, 7, 6, 5, 4, 1]).exam('2026-12-19')), ['vomit_total'])
   // Adversarial pass 1, finding 4: each of these had nothing owed.
   const short = build(new Pet().meals(19, 0).signs('vomit', [8, 7, 6, 5, 4, 3, 2, 1, 0]))
-  assertEquals([fact(short, 'vomit_recent')!.required, say(short, 'vomit_recent')], [true, '9 vomits on 9 days from Dec 8 to 21'])
+  assertEquals([fact(short, 'vomit_recent')!.required, say(short, 'vomit_recent')], [true, '9 vomits on 9 days from Dec 8 to 21, with 3 since Dec 19'])
   assertEquals(owed(new Pet().meals(13, 0).signs('vomit', [3, 1])), ['vomit_total'])
   assertEquals(owed(new Pet().meals(60, 0).signs('vomit', [27, 24, 20, 16, 3, 2, 1, 0])), ['vomit_recent'])
   assertEquals(owed(new Pet().meals(60, 0).signs('vomit', [9]).exam('2026-12-08')), ['vomit_visit'])
@@ -356,4 +356,41 @@ Deno.test('pass 3: a skin sign with no name here is never left out: there is no 
     assertEquals(r.ok ? 'built' : r.reason, 'sign_unknown')
   }
   for (const no of ['Nothing', 'Barely', 'Only', 'Thriving', 'Recovering']) assertEquals(petNameOf(no), null, no)
+})
+
+// ── Adversarial pass 4 (CUL-3339): what the fixes above left ─────────────────────
+
+Deno.test('pass 4, 1: the last days are said beside whatever is owed, whichever phrase that is', () => {
+  const today = (p: Pet, k: number) => { for (let i = 0; i < k; i++) p.sign('vomit', 0, null, 8 + 3 * i); return p }
+  const owed = (p: Pet) => build(p).facts.find((f) => f.required && f.id.startsWith('vomit'))!
+  const visit = owed(today(new Pet().meals(60, 0).signs('vomit', [27, 25, 23, 21, 19, 16]).exam('2026-12-08'), 5))
+  assertEquals([visit.id, textOf(visit).endsWith(', with 5 since Dec 19')], ['vomit_visit', true])
+  const short = owed(today(new Pet().meals(13, 0).sign('vomit', 12), 5))
+  assertEquals([short.id, textOf(short).endsWith(', with 5 since Dec 19')], ['vomit_total', true])
+  const small = owed(today(new Pet().meals(60, 0).signs('vomit', [27, 26, 25, 24, 23, 22, 21, 20, 12, 11, 10, 9]), 3))
+  assert(textOf(small).endsWith(', with 3 since Dec 19'), textOf(small))
+})
+
+Deno.test('pass 4, 2: a meal with no mark is not a meal eaten: a food left whenever it was marked names nothing', () => {
+  const p = new Pet().meals(70, 36, 'Harbor Whitefish Pate', { rating: 'all' }).exam('2026-11-16')
+  for (let a = 35; a >= 0; a--) p.meal(a, 'Fieldstone Rabbit Dry', { rating: a % 3 ? null : 'refused' })
+  assertEquals(build(p).chapters.flatMap((c) => c.names.map(textOf)), [])
+})
+
+Deno.test('pass 4, 3: meals that stopped are owed, however long ago and whatever else is logged', () => {
+  for (const [ago, day] of [[29, 'Nov 22'], [13, 'Dec 8'], [3, 'Dec 18']] as const) {
+    const p = new Pet().meals(60, ago).signs('vomit', [20, 5])
+    for (let a = 60; a >= 0; a--) p.dose(a)
+    p.meal(0, 'Little Bites', { treat: true })
+    const s = build(p)
+    assertEquals([say(s, 'last_meal'), fact(s, 'last_meal')!.required], [`the last meal logged on ${day}`, true])
+  }
+  assertEquals(fact(build(new Pet().meals(60, 2)), 'last_meal'), undefined)
+  assertEquals(fact(build(new Pet().meals(60, 20), [WARNINGS.eating]), 'last_meal'), undefined)
+})
+
+Deno.test('pass 4: the days and the last one belong to the meals, not the treats after them', () => {
+  const p = new Pet().meals(27, 10)
+  for (let a = 9; a >= 0; a--) p.meal(a, 'Little Bites', { treat: true })
+  assert(say(build(p), 'meals').startsWith('36 meals on 18 of 28 days, the last on Dec 11, and 10 treats logged from Nov 24 to Dec 21'), say(build(p), 'meals'))
 })

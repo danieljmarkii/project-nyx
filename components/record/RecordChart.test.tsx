@@ -115,7 +115,7 @@ describe('the drag', () => {
     up(300, 40);
     // Not vacuous: the settle is a commit the same Profiler sees.
     expect(commits).toHaveBeenCalled();
-    expect(onSettle.mock.calls).toEqual([[days[days.length - 1], 'drag']]);
+    expect(onSettle.mock.calls).toEqual([[days[days.length - 1]]]);
     expect(lit()[0]).toBe(1);
     expect(lit().slice(1).every((o) => o === CHAPTER_REST)).toBe(true);
   });
@@ -242,7 +242,7 @@ describe('VoiceOver', () => {
     render(<RecordChart input={inputFor('vomit')} width={358} onSettle={onSettle} />);
     expect(chart().props.accessibilityRole).toBe('adjustable');
     swipe('decrement');
-    expect(onSettle).toHaveBeenLastCalledWith('2027-01-16', 'swipe');
+    expect(onSettle).toHaveBeenLastCalledWith('2027-01-16');
     expect(chart().props.accessibilityValue.text).toMatch(/^1 vomit, .*Jan 10 to 16/);
     swipe('decrement');
     expect(chart().props.accessibilityValue.text).toContain('nothing logged');
@@ -250,7 +250,7 @@ describe('VoiceOver', () => {
     swipe('increment');
     swipe('increment');
     expect(onSettle).toHaveBeenCalledTimes(4);
-    expect(onSettle).toHaveBeenLastCalledWith(TODAY, 'swipe');
+    expect(onSettle).toHaveBeenLastCalledWith(TODAY);
   });
 });
 

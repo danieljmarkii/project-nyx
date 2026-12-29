@@ -1,16 +1,21 @@
 // Over the entries behind one number in the written summary (CUL-3339; the mock's `.sbar`): what
 // they are, and the way back to everything. It stands where a search's pills do.
+import { useEffect } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { colorRoles, theme } from '../../constants/theme';
+import { recheckSummary, useWrittenByAi } from '../../hooks/useRecordSummary';
 import { ALL_TIME } from '../../lib/historyWindows';
 import type { RecordPageData } from '../../lib/recordPageReads';
 import { ALL_TYPES, useHistoryScopeStore, type HistoryFilter } from '../../store/historyScopeStore';
 import { ThemedText } from '../ui/ThemedText';
 
 export function SourceBar({ filter, data }: { filter: Extract<HistoryFilter, { kind: 'entries' }>; data: RecordPageData }) {
-  // One was removed since the tap: the count in the label is no longer what is below it.
-  const here = new Set(data.facts.population.map((r) => r.id));
-  const label = filter.ids.every((id) => here.has(id)) ? filter.label : 'The entries behind it';
+  // An entry can change while its bar is up (a meal not finished, now marked refused), and then the
+  // label is no longer what is below. It is said only while the number it names still stands.
+  useEffect(() => void recheckSummary(data.petId), [data]);
+  const drawn = useWrittenByAi(data.petId);
+  const stands = drawn !== null && [...drawn.summary, ...drawn.more, ...drawn.notes.map((n) => n.body)].flat().some((s) => s.opens?.label === filter.label && s.opens.ids.join() === filter.ids.join());
+  const label = stands ? filter.label : 'The entries behind that number';
   return (
     <View style={styles.bar} testID="record-source-bar">
       <ThemedText style={styles.label} accessibilityRole="header">{label}</ThemedText>

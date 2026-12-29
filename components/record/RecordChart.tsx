@@ -67,9 +67,6 @@ const REST_MS = theme.durationMedium;
 const KNOB = 18;
 const LABEL_BOX = 200;
 
-/** What brought the marker to rest: `swipe` is VoiceOver's. */
-export type SettledBy = 'drag' | 'tap' | 'swipe';
-
 export interface RecordChartHandle {
   /** The list leads: put the marker on a day. Renders nothing, calls neither callback, and is
    *  ignored while a finger is on the chart, so the two never fight. */
@@ -85,7 +82,7 @@ interface Props {
   /** The day under the finger, each time it changes. */
   onDay?: (day: string) => void;
   /** Where a drag, a tap or a swipe landed: the list goes here. */
-  onSettle?: (day: string, by: SettledBy) => void;
+  onSettle?: (day: string) => void;
   /** Written with the marker's place across the chart, for the page's thread to the list. The
    *  chart hands it to the native side, so it can drive a transform or an opacity only. */
   markerX?: Animated.Value;
@@ -233,9 +230,9 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
       if (now.current.reducedMotion) return;
       Animated.spring(values.grip, { ...(held ? PRESS_IN_SPRING : PRESS_OUT_SPRING), toValue: held ? GRIP_SCALE : 1, useNativeDriver: true }).start();
     };
-    const settle = (by: SettledBy): void => {
+    const settle = (): void => {
       setSpokenDay(now.current.day);
-      now.current.onSettle?.(now.current.day, by);
+      now.current.onSettle?.(now.current.day);
     };
     const end = (): void => {
       stopSliding();
@@ -276,11 +273,11 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
           moves.goTo(weekEndFrom(l, pin !== null ? offsetOf(l, pin) : Math.floor(((startX + pan) / l.weekW) * 7), 0));
           if (now.current.day !== day) now.current.onDay?.(now.current.day);
         }
-        if (moved || tapped) settle(tapped ? 'tap' : 'drag');
+        if (moved || tapped) settle();
       },
       onPanResponderTerminate: () => {
         end();
-        if (moved) settle('drag');
+        if (moved) settle();
       },
     });
     return { handlers: responder.panHandlers, stop: stopSliding, settle };
@@ -319,7 +316,7 @@ function Chart({ input, layout, initialDay, onDay, onSettle, markerX, ref }: Pro
     if (dayAtOffset(l, next) === now.current.day) return;
     moves.goTo(next);
     now.current.onDay?.(now.current.day);
-    gesture.settle('swipe');
+    gesture.settle();
   };
 
   const spoken = useMemo(() => chartSpokenOf(input, spokenDay), [input, spokenDay]);

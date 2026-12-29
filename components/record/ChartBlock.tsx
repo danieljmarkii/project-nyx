@@ -18,7 +18,7 @@ import { captionOf } from '../../lib/recordWeeks';
 import { ThemedText } from '../ui/ThemedText';
 import { ChartNote } from './ChartNote';
 import { ChartThread } from './ChartThread';
-import { RecordChart, type RecordChartHandle, type SettledBy } from './RecordChart';
+import { RecordChart, type RecordChartHandle } from './RecordChart';
 import { RECORD_SPINE_X } from './RecordDay';
 
 export interface ChartBlockHandle {
@@ -72,11 +72,12 @@ export function ChartBlock({ data, view, lookPet, width, onSettle, ref }: Props)
     day: () => latest.current,
   }), [first, last, show]);
 
-  // A tap or a swipe that rests on a noted week opens its note. A drag passes over them.
+  // Coming to rest on a noted week opens its note, however it got there: a small mark says little
+  // by itself. A drag passes over the ones between.
   const settle = useCallback(
-    (to: string, by: SettledBy) => {
+    (to: string) => {
       const week = weekStartOf(to);
-      setNoted(by !== 'drag' && notes.some((n) => n.week === week) ? week : null);
+      setNoted(notes.some((n) => n.week === week) ? week : null);
       onSettle(to);
     },
     [notes, onSettle],
