@@ -1028,7 +1028,6 @@ describe('search, filters and date ranges (CUL-3331)', () => {
   it('a search that could not be read says so, and is asked again', async () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
     await open();
-    announce.mockClear();
     mockFail = (sql) => sql.includes('LIKE');
     await search('cough');
     expect(screen.getByTestId('record-failed')).toBeTruthy();
@@ -1593,6 +1592,7 @@ describe('the largest text: the page scrolls as one', () => {
   it('a search that cannot be read never stands over the whole record\'s count', async () => {
     const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
     await open();
+    announce.mockClear();
     mockFail = (sql) => sql.includes('LIKE');
     await search('cough');
     expect(inList('record-failed')).toBe(true);
