@@ -17,7 +17,8 @@ import { dayOfInstant } from './historyDays';
 import type { HistoryRow } from './historyQueries';
 import { recordDay } from './recordDates';
 import type { WeightReading } from './weight';
-import { compareWeighIns } from './weightStory';
+import { formatTime } from './utils';
+import { SAME_WEIGH_IN_MS, compareWeighIns } from './weightStory';
 import { kgToLbs, kgToLbsNum } from './weightUnits';
 
 /** One reading, however its instants are spelled (C-40), and only with the number it held. */
@@ -25,25 +26,43 @@ function readingKey(occurredAt: string, createdAt: string | undefined, kg: numbe
   return `${Date.parse(occurredAt)}|${createdAt === undefined ? '' : Date.parse(createdAt)}|${kg}`;
 }
 
-/** '0.1 lb less than on Sep 16', 'Same as on Sep 16', '0.2 lb more than the one before'. */
-export function weighInDifference(now: WeightReading, before: WeightReading, today: string): string | null {
+/** '0.1 lb less than on Sep 16', 'Same as on Sep 16', '0.2 lb more than the one before'.
+ *  `rowBetween`: another row stands between the two, so 'the one before' would point at it and
+ *  the time is named instead. */
+export function weighInDifference(now: WeightReading, before: WeightReading, today: string, rowBetween = false): string | null {
   const day = dayOfInstant(before.occurredAt);
   if (day === null) return null;
-  // Two on one day: the date would name both.
   const date = recordDay(day, today);
   if (date === null) return null;
-  const than = day === dayOfInstant(now.occurredAt) ? 'the one before' : `on ${date}`;
+  // Two on one day: the date would name both.
+  const sameDay = day === dayOfInstant(now.occurredAt);
+  const than = !sameDay ? `on ${date}` : rowBetween ? `at ${formatTime(new Date(before.occurredAt))}` : 'the one before';
   const tenths = Math.round((kgToLbsNum(now.weightKg) - kgToLbsNum(before.weightKg)) * 10);
   if (tenths === 0) return `Same as ${than}`;
   return `${(Math.abs(tenths) / 10).toFixed(1)} lb ${tenths < 0 ? 'less' : 'more'} than ${than}`;
 }
 
-/** Each weigh-in's difference, by reading. The first has none. */
-function differencesOf(weighIns: readonly WeightReading[], today: string): ReadonlyMap<string, string> {
+/**
+ * Each weigh-in's difference, by reading. The first has none.
+ *
+ * `rows` are the weigh-ins on screen, which hold two kinds the chart does not: one replaced within
+ * its minute, and one whose number has not reached this phone. The second may be the correction of
+ * a reading beside it, so a reading under a minute from one is not measured at all.
+ */
+function differencesOf(weighIns: readonly WeightReading[], rows: readonly HistoryRow[], today: string): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
+  const unvalued = rows.flatMap((r) => (r.weight_kg == null ? [Date.parse(r.occurred_at)] : []));
+  const unsure = (w: WeightReading) => unvalued.some((ms) => Math.abs(ms - Date.parse(w.occurredAt)) < SAME_WEIGH_IN_MS);
+  const rowBetween = (a: WeightReading, b: WeightReading) =>
+    rows.some((r) => {
+      const row = { occurredAt: r.occurred_at, createdAt: r.created_at };
+      return compareWeighIns(a, row) < 0 && compareWeighIns(row, b) < 0;
+    });
   const sorted = [...weighIns].sort(compareWeighIns);
   sorted.forEach((now, i) => {
-    const text = i === 0 ? null : weighInDifference(now, sorted[i - 1], today);
+    const before = sorted[i - 1];
+    if (before === undefined || unsure(now) || unsure(before)) return;
+    const text = weighInDifference(now, before, today, rowBetween(before, now));
     if (text !== null) out.set(readingKey(now.occurredAt, now.createdAt, now.weightKg), text);
   });
   return out;
@@ -63,17 +82,17 @@ export function withWeighInWords(input: {
   today: string;
 }): Map<string, DayNode[]> {
   const { nodes, rows, weighIns, today } = input;
-  const differences = input.differences ? differencesOf(weighIns, today) : null;
+  const weighed = [...rows.values()].flat().filter((r) => r.event_type === 'weight_check');
+  const differences = input.differences ? differencesOf(weighIns, weighed, today) : null;
   const out = new Map<string, DayNode[]>();
   for (const [day, list] of nodes) {
-    const weighed = new Map<string, HistoryRow>();
-    for (const r of rows.get(day) ?? []) if (r.event_type === 'weight_check') weighed.set(r.id, r);
+    const byId = new Map((rows.get(day) ?? []).filter((r) => r.event_type === 'weight_check').map((r) => [r.id, r]));
     out.set(
       day,
-      weighed.size === 0
+      byId.size === 0
         ? list
         : list.map((node) => {
-            const row = node.kind === 'event' ? weighed.get(node.id) : undefined;
+            const row = node.kind === 'event' ? byId.get(node.id) : undefined;
             if (node.kind !== 'event' || row === undefined || row.weight_kg == null) return node;
             const difference = differences?.get(readingKey(row.occurred_at, row.created_at, row.weight_kg)) ?? null;
             return { ...node, detail: `${kgToLbs(row.weight_kg)} lb`, carries: difference };

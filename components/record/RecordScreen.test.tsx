@@ -112,6 +112,7 @@ import { useHistoryListStore } from '../../store/historyListStore';
 import { defaultHistoryScope, useHistoryScopeStore } from '../../store/historyScopeStore';
 import { usePetStore, type Pet } from '../../store/petStore';
 import { useReducedMotionStore } from '../../store/reducedMotionStore';
+import { useSyncStore } from '../../store/syncStore';
 import { useSnackbarStore } from '../../store/snackbarStore';
 import { RecordScreen } from './RecordScreen';
 
@@ -158,6 +159,8 @@ async function seed(): Promise<void> {
     }
   });
   mockRaw.exec('BEGIN');
+  // This phone has read the account's entries.
+  run(`INSERT INTO sync_watermarks (table_name, watermark) VALUES ('events', '2027-01-01T00:00:00Z')`);
   for (const type of ['meal', 'treat']) {
     run(`INSERT INTO food_items_cache (id, brand, product_name, format, food_type) VALUES (?, 'Brand', ?, 'dry_kibble', ?)`, `food-${type}`, type, type);
   }
@@ -958,6 +961,40 @@ describe('the Weight view', () => {
     expect(text('record-setup-weight')).toMatch(/From Mochi’s profile.*12\.5 lb.*It isn’t a weigh-in/);
     expect([dots(), mark('line')]).toEqual([0, null]);
     expect(screen.queryAllByTestId(/^spine-node-/)).toEqual([]);
+  });
+
+  it('a phone that has not read the entries yet claims nothing about the profile\'s number, until it has', async () => {
+    run('DELETE FROM sync_watermarks');
+    await openWeight(lbs(8.1));
+    expect(text('record-weigh-ins-unread')).not.toMatch(/8\.1|isn’t a weigh-in|No weigh-ins/);
+    weigh('w1', '2026-12-19', 9.7);
+    weigh('w2', '2026-12-20', 8.1);
+    run(`INSERT INTO sync_watermarks (table_name, watermark) VALUES ('events', '2027-01-01T00:00:00Z')`);
+    act(() => useSyncStore.getState().bumpHydrationTick());
+    await settle();
+    expect(row('w2')).toContain('1.6 lb less than on Dec 19, 2026');
+  });
+
+  it('the first weigh-in, saved from here: the new number is never called one typed at setup while the page re-reads', async () => {
+    await openWeight();
+    expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
+    weigh('w1', '2027-01-20', 8.8, 9);
+    const pet = { ...MOCHI, weight_kg: lbs(8.8) };
+    act(() => usePetStore.setState({ activePet: pet, pets: [NYX, pet] }));
+    // The page has not been told to read again.
+    for (let i = 0; i < 2; i++) {
+      expect(screen.queryByTestId('record-setup-weight')).toBeNull();
+      expect(screen.queryByTestId('record-no-weigh-ins')).toBeNull();
+      expect(screen.getByTestId('record-entries-waiting', { includeHiddenElements: true })).toBeTruthy();
+      await settle();
+    }
+  });
+
+  it('a removed weigh-in\'s number left on the profile is not called one typed at setup', async () => {
+    weigh('w1', '2026-12-20', 8.1);
+    run(`UPDATE events SET deleted_at = '2026-12-21T00:00:00Z' WHERE id = 'w1'`);
+    await openWeight(lbs(8.1));
+    expect(screen.getByTestId('record-no-weigh-ins')).toBeTruthy();
   });
 
   it('one weigh-in: one dot, no line, no difference, and the setup weight and the button are gone', async () => {

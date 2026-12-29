@@ -378,7 +378,7 @@ export function RecordList({ page, data, view, petName, setupKg, onLead, ref }: 
               <MoreFailed onRetry={newer} />
             ) : undefined
           }
-          ListEmptyComponent={view.kind === 'weight' ? <WeightView petName={petName} setupKg={setupKg} /> : <NothingInView view={view} petName={petName} />}
+          ListEmptyComponent={view.kind === 'weight' ? <WeightView petId={data.petId} petName={petName} setupKg={setupKg} /> : <NothingInView view={view} petName={petName} />}
           ListFooterComponent={
             sections.length === 0 ? undefined : !list.atOldest ? (
               growFailed === 'older' ? (

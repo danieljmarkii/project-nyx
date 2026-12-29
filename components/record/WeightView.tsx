@@ -2,28 +2,61 @@
 // the drawing is docs/culprit-weight-mockups.html round 1): an invitation, or the weight typed at
 // setup said for what it is. The rows and their differences are `lib/recordWeight.ts`'s.
 //
-// It stands where the entries would, so it is drawn only once a read has answered with no
-// weigh-in (C-12), and goes at the first one.
+// WHAT IT WAITS FOR. The profile's weight can be a weigh-in's own number, so nothing is said about
+// it until `readProfileWeightIs` has answered for the number on screen (C-12). A weigh-in the page
+// has not read yet keeps the entries' placeholder; entries this phone never finished reading are
+// said to be on their way, never missing.
+import { useEffect, useState } from 'react';
 import { StyleSheet } from 'react-native';
 import { theme } from '../../constants/theme';
 import { setupWeightText } from '../../lib/recordWeight';
+import { readProfileWeightIs, type ProfileWeightIs } from '../../lib/recordWeightReads';
+import { useAuthStore } from '../../store/authStore';
+import { useSyncStore } from '../../store/syncStore';
 import { useUiStore } from '../../store/uiStore';
 import { Card } from '../ui/Card';
 import { PrimaryButton } from '../ui/PrimaryButton';
 import { ThemedText } from '../ui/ThemedText';
+import { EntriesWaiting } from './RecordStates';
 
 interface Props {
+  petId: string;
   petName: string;
-  /** The profile's weight, which with no weigh-in on record is one the owner typed. */
+  /** The profile's weight. */
   setupKg: number | null;
 }
 
-export function WeightView({ petName, setupKg }: Props) {
+export function WeightView({ petId, petName, setupKg }: Props) {
+  const userId = useAuthStore((s) => s.user?.id ?? null);
+  const hydrationTick = useSyncStore((s) => s.hydrationTick);
+  // Held with the number it was asked about: another number is a question not answered yet.
+  const [answer, setAnswer] = useState<{ kg: number | null; is: ProfileWeightIs } | null>(null);
+  useEffect(() => {
+    let live = true;
+    readProfileWeightIs(petId, setupKg, userId)
+      .catch((e): ProfileWeightIs => {
+        console.warn('[record] profile weight read failed:', e);
+        return 'unread';
+      })
+      .then((is) => {
+        if (live) setAnswer({ kg: setupKg, is });
+      });
+    return () => {
+      live = false;
+    };
+  }, [petId, setupKg, userId, hydrationTick]);
   const openLogSheet = useUiStore((s) => s.openLogSheet);
-  const setup = setupWeightText(setupKg);
+  if (answer === null || answer.kg !== setupKg || answer.is === 'weighed') return <EntriesWaiting />;
+  const unread = answer.is === 'unread';
+  const setup = answer.is === 'typed' ? setupWeightText(setupKg) : null;
   return (
-    <Card elevated style={styles.card} testID={setup === null ? 'record-no-weigh-ins' : 'record-setup-weight'}>
-      {setup === null ? (
+    <Card elevated style={styles.card} testID={unread ? 'record-weigh-ins-unread' : setup === null ? 'record-no-weigh-ins' : 'record-setup-weight'}>
+      {unread ? (
+        <>
+          <ThemedText style={styles.title}>Weigh-ins haven’t loaded yet</ThemedText>
+          <ThemedText style={styles.body}>{`Any already logged for ${petName} will show here once they reach this phone. You can still log one now.`}</ThemedText>
+        </>
+      ) : setup === null ? (
         <>
           <ThemedText style={styles.title}>No weigh-ins yet</ThemedText>
           <ThemedText style={styles.body}>{`Log one and ${petName}’s line starts here. The same scale each time works best.`}</ThemedText>

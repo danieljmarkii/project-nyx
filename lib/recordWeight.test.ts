@@ -111,6 +111,21 @@ describe('the rows', () => {
     });
   });
 
+  it('two on one day with a replaced row between them: the time is named, since "the one before" is the wrong row', () => {
+    const nine = reading('2026-11-14', 9.7, 9);
+    const wrong = reading('2026-11-14', 82, 12, 0);
+    const right = { ...reading('2026-11-14', 8.2, 12, 0), occurredAt: new Date(Date.parse(wrong.occurredAt) + 30_000).toISOString() };
+    expect(said([{ id: 'nine', r: nine }, { id: 'wrong', r: wrong }, { id: 'right', r: right }], [nine, right]).right[1]).toMatch(/^1\.5 lb less than at 0?9:00/);
+    expect(said([{ id: 'nine', r: nine }, { id: 'right', r: right }], [nine, right]).right[1]).toBe('1.5 lb less than the one before');
+  });
+
+  it('a correction whose number has not arrived: nothing is measured from what it may replace, on either side', () => {
+    const late = { ...SEP, occurredAt: new Date(Date.parse(SEP.occurredAt) + 20_000).toISOString() };
+    const rows = [{ id: 'jun', r: JUN }, { id: 'sep', r: SEP }, { id: 'late', r: late, kg: null }, { id: 'nov', r: NOV }];
+    const out = said(rows, [JUN, SEP, NOV]);
+    expect([out.sep[1], out.nov[1]]).toEqual([null, null]);
+  });
+
   it('a weigh-in whose number is not on this phone is left as it came', () => {
     expect(said([{ id: 'sep', r: SEP, kg: null }], [JUN, SEP]).sep).toEqual(['as it came', null]);
   });
@@ -154,7 +169,7 @@ it('the scan reads strings, not comments', () => {
   expect(stringsIn("// good\nconst a = `${n} lb, on track`; const b = <T>Looks stable</T>; const c = 'lb';", true).filter((s) => VERDICT.test(s))).toHaveLength(2);
 });
 
-it.each(['lib/recordWeight.ts', 'components/record/WeightView.tsx'])('%s never says whether a weight is good', (file) => {
+it.each(['lib/recordWeight.ts', 'lib/recordWeightReads.ts', 'components/record/WeightView.tsx'])('%s never says whether a weight is good', (file) => {
   const strings = stringsIn(fs.readFileSync(path.resolve(__dirname, '..', file), 'utf8'), file.endsWith('x'));
   expect(strings.length).toBeGreaterThan(5);
   expect(strings.filter((s) => VERDICT.test(s))).toEqual([]);
