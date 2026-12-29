@@ -931,6 +931,10 @@ Deno.test('CUL-3505: a card that leads as a call always says to call, and a sent
   for (const text of ['', 'Luna: worth a look.', `Luna: ${FLOOR_ASK.inline}.`]) {
     assert.match(String(leadingSafetyText([safetyCard('incident_red_flag', text, { tier: 'call_now' }), burden], 'Luna', NOW)), / Call your vet now\.$/)
   }
+  const now = safetyCard('incident_red_flag', "The read of Luna's stool says to call your vet now.", { tier: 'call_now' })
+  for (const text of ['', `Luna: ${FLOOR_ASK.inline}.`]) {
+    assert.equal(leadingSafetyText([safetyCard('incident_red_flag', text, { tier: 'call_today' }), now], 'Luna', NOW), now.payload.text)
+  }
   // Every call the engine words is quoted to the letter.
   const at = new Date(NOW - 4 * HOURS).toISOString()
   const flag = { type: 'incident_red_flag', priorityClass: 'safety', incidentType: 'vomit', flags: ['blood'], mostRecentFlaggedIso: at, flaggedIncidentCount: 1, windowDays: 14 }

@@ -1577,8 +1577,10 @@ export function leadingSafetyText(
   if (cards.length === 0) return null
   // The sort is stable: a tie keeps the engine's order.
   cards.sort((a, b) => compareAsks(a, b, (f) => f.urgency))
-  const { urgency, owes } = cards[0]
-  const worded = cards.find((f) => f.urgency === urgency && f.owes === owes && f.text !== '')
+  // A call now sets the call for the whole class, wherever the saved order put it.
+  const top = cards.filter((f) => f.urgency === cards[0].urgency)
+  const owes = top.some((f) => f.owes === CALL_NOW) ? CALL_NOW : cards[0].owes
+  const worded = top.find((f) => f.owes === owes && f.text !== '')
   const lead = worded?.text ?? GENERIC_SAFETY_LEAD.replace('{pet}', petName)
   return owes !== null && worded?.said !== true ? `${lead} ${owes}` : lead
 }
